@@ -6,7 +6,7 @@ Standing: governing | kind: decided | settled-by: named the product vision in CL
 downstream from. Not an implementation plan, not doctrine. Where this document
 and `docs/choir-doctrine.md` conflict, the doctrine is apex; where this
 document and a Definition conflict, the Definition governs. Current sequencing
-lives in `docs/ACTIVE.md`, not here.
+lives in `docs/big-picture.md` and `docs/definitions/choir-campaign-2026-11-27.md` (replacing retired `docs/archive/ACTIVE.md`), not here.
 
 ## The One Idea
 
@@ -48,7 +48,7 @@ software reaches diminishing marginal returns for more human attention.
 
 World Wire, Universal Wire and `sourcecycled` are retired names for Autopaper;
 some code identifiers keep them until the rename
-(`docs/autopaper-sw-design-2026-10-09.md` §9). The shared graph of published
+(`docs/archive/autopaper-sw-design-2026-10-09.md` §9). The shared graph of published
 objects that computers adopt onto their own tapes is **the Autopaper object
 graph**.
 
@@ -180,9 +180,9 @@ vision is the architecture supervision lives in.
 - `docs/learning-engine.md` — the core mechanism.
 - `docs/signal-is-sparse-not-the-learner-2026-08-01.md` — the foundational
   argument.
-- `docs/archive/reports/choir-state-and-vision-2026-10-14.md` — what is built, designed
+- `choir-state-and-vision-2026-10-14.md` (in git history prior to 2026-12-16) — what is built, designed
   and vision today, and the business model.
-- `docs/ACTIVE.md` — current sequencing (`docs/archive/world-wire-mission-stack-2026-09-22.md`
-  is a superseded roadmap kept for reference).
-- `docs/archive/choir-coherent-computer-convergence-2026-07-21.md` — the
+- `docs/big-picture.md` and `docs/definitions/choir-campaign-2026-11-27.md` — current sequencing (replacing retired `docs/archive/ACTIVE.md`; `world-wire-mission-stack-2026-09-22.md`
+  is a superseded roadmap in git history prior to 2026-12-16).
+- `choir-coherent-computer-convergence-2026-07-21.md` (in git history prior to 2026-12-16) — the
   ratified durable-work kernel this vision runs on.

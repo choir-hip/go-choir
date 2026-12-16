@@ -49,7 +49,7 @@ Verified in code unless marked as a doc's claim.
 | Autopaper read API | Running and public: `/api/platform/publications/{front,resolve,export,related,...}` |
 | Texture API | Running: `/api/texture/documents`, revisions, stream, events, revise; `/api/prompt-bar` |
 | Push notifications | None. No APNs or FCM code |
-| Radio program engine | Designed (`docs/archive/reports/autoradio-programming-engine-2026-10-14.md`), not built. The October browser prototype is no longer in the tree |
+| Radio program engine | Designed (`pre-2026-12-16 archive `reports/autoradio-programming-engine-2026-10-14.md` (in git history)`), not built. The October browser prototype is no longer in the tree |
 
 What the earlier docs still contribute, now that a cross-platform runtime replaces the Swift
 plan:
@@ -59,7 +59,7 @@ plan:
 - the audio layer is data, a timeline over block ids (media design,
   section 5);
 - the mobile sign-in and push designs
-  (`docs/archive/reports/autoradio-mobile-app-plan-2026-10-14.md`, §8.1,
+  (`pre-2026-12-16 archive `reports/autoradio-mobile-app-plan-2026-10-14.md` (in git history)`, §8.1,
   §8.2) and launch checklist phases 6 and 7
   (`docs/launch-checklist-2026-10-21.md:419-460`).
 

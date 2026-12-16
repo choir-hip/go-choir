@@ -6,7 +6,7 @@ Date: 2026-11-27; made the plan on 2026-12-01. Status: **the plan.** The
 owner, 2026-12-01: "we should make the big picture replace active.md, the
 mission graph, and campaign reflect the standing metamission. And we will
 revise the big picture ofc." It replaces
-[roadmap-2026-10-31.md](roadmap-2026-10-31.md), [ACTIVE.md](ACTIVE.md) and
+[roadmap-2026-10-31.md](archive/roadmap-2026-10-31.md), [ACTIVE.md](archive/ACTIVE.md) and
 the mission graph. It was written as a draft from a two-day planning session
 (2026-11-26 and 27) and the owner has not yet cut it down, so where a line
 here differs from a later owner statement in [inbox.md](inbox.md), the later

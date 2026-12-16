@@ -1,7 +1,7 @@
 # Remove zot (decision and deletion record, 2026-10-22)
 
 Station: FP10, lane `lane/fp10-remove-zot`, first-pass metamission
-(`docs/archive/definitions/choir-launch-first-pass-metamission-2026-10-21.md`).
+(`pre-2026-12-16 archive `definitions/choir-launch-first-pass-metamission-2026-10-21.md` (in git history)`).
 
 ## Decision
 
@@ -102,7 +102,7 @@ Docs (current-state docs are fixed; dated records stay as receipts):
   imported any more, so neither ships in the built bundle or binary's
   code paths.
 - Dated records (`docs/definitions/*`, `docs/design/*`, `docs/reports/*`,
-  `docs/archive/desk-rlm-rectification-plan-2026-09-23.md`,
+  `pre-2026-12-16 archive `desk-rlm-rectification-plan-2026-09-23.md` (in git history)`,
   `docs/model-pools-design-2026-10-12.md`, older `docs/problems/*`) still
   mention zot and `super-console` as they were; they are receipts.
 - Old guests keep their `/api/super-console/ws` route until refreshed; the

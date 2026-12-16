@@ -4,9 +4,8 @@ Standing: governing | kind: decided | settled-by: owner-agreed design direction 
 
 Status: owner-agreed design direction, written after an iterative review
 of the master report
-([reports/master-report-protocol-research-autopaper-2026-10-11.md](archive/reports/master-report-protocol-research-autopaper-2026-10-11.md))
-and six read-only studies
-([reports/re-engineering-studies-2026-10-12/](archive/reports/re-engineering-studies-2026-10-12/README.md)).
+(`master-report-protocol-research-autopaper-2026-10-11.md`
+and six read-only studies under `re-engineering-studies-2026-10-12/`, in git history prior to 2026-12-16).
 The owner asked for agreement before any code change ("extremely high
 stakes decision making"). This record holds what was agreed. Where an
 earlier design or a study proposes something different, this record wins
@@ -222,7 +221,7 @@ It owns its work; the runtime does not.
   inference). Desks lose the blocking search call (§12).
 - Concurrency lives on the host. Model-authored goroutines must not call
   `choir.*` network verbs until the transport correlates by request id
-  ([problems/parallel-choir-calls-cross-wire-results-2026-10-12.md](archive/problems/parallel-choir-calls-cross-wire-results-2026-10-12.md)).
+  (`parallel-choir-calls-cross-wire-results-2026-10-12.md`, in git history prior to 2026-12-16).
 - This replaces the deadline-ladder station; the 30-second tie it
   documented disappears when nothing waits on the slowest provider.
 

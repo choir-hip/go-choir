@@ -1,6 +1,6 @@
 # Crash boots re-drive platform updates and self-development applies
 
-Status: open; L1a-3a (steps 1-2, platform updates) in progress, L1a-3b (step 3, self-development) next (L1a-3 of docs/archive/definitions/choir-ledger-l1-restart-2026-10-13.md)
+Status: open; L1a-3a (steps 1-2, platform updates) in progress, L1a-3b (step 3, self-development) next (L1a-3 of pre-2026-12-16 archive `definitions/choir-ledger-l1-restart-2026-10-13.md` (in git history))
 Found: 2026-10-13, code reading against restart design v3 §6 item 1 and §9
 findings 5-7. Mutation class: red (platform update, self-development
 materialization, run lifecycle).

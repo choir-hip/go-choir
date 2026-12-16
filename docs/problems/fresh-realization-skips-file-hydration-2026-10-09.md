@@ -50,7 +50,7 @@ the checkpoint job's audited key use (seq 35).
 ## Re-run after the fix (2026-10-09 02:21–02:36Z): still fails, two new causes
 
 Lose-the-disk proof on disposable `computer-bb7eee83…`
-(receipt [`evidence/sh-lose-the-disk-2026-10-09.json`](../archive/evidence/sh-lose-the-disk-2026-10-09.json)):
+(receipt ``evidence/sh-lose-the-disk-2026-10-09.json`` (in git history prior to 2026-12-16)):
 
 - **Key: pass.** Fresh realization `vm-4db30e98…` booted 02:21:42 and logged
   `privacy key delivered from custodian escrow … (head 4)`. Transparency

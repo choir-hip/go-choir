@@ -14,7 +14,7 @@ document is green. The class of the work it describes is in §9.
   §27 item 14 (a one-line AI-written disclosure on published stories, line
   609), §27 item 19 (the forecast act, line 621).
 - Earlier intent: station LC in
-  [the ranking and contributions intent](../archive/reports/autopaper-ranking-and-contributions-intent-2026-10-14.md)
+  `the ranking and contributions intent` (`autopaper-ranking-and-contributions-intent-2026-10-14.md`, in git history prior to 2026-12-16)
   (line 56): op-eds that cite the paper's stories at pinned versions, in a
   clearly labelled Opinion section.
 - Authority: [agent product doctrine](../agent-product-doctrine.md).
@@ -119,7 +119,7 @@ argues from story X at version n".
 which need a criterion and a `resolves_by` date after the commit and at
 most seven days later (`internal/types/commitment.go:325-362`; refusals at
 `internal/store/inbox.go:216-263`). Settlement of hypotheses on the live
-paper is not built (`docs/archive/learning/precommitment-records.md` §8, line 761). A public
+paper is not built (`pre-2026-12-16 archive `learning/precommitment-records.md` (in git history)` §8, line 761). A public
 track record needs commitment hashes published when made with a signed
 receipt (same document, §6). The last report found almost every recent
 hypothesis was an assertion and one was a dated forecast

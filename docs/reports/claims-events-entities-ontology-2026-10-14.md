@@ -85,7 +85,7 @@ Other directions from the same day that this layer serves:
   from observed track records: individuals, agents, teams, organizations,
   institutions and public figures.
 - Contributions, op-eds and suggested edits
-  (`docs/archive/reports/autopaper-ranking-and-contributions-intent-2026-10-14.md`).
+  (`pre-2026-12-16 archive `reports/autopaper-ranking-and-contributions-intent-2026-10-14.md` (in git history)`).
 
 ## 0. Summary
 
@@ -191,12 +191,12 @@ two:
 **Stories are sets of captures.** L2a's design defines a story as "the
 set of captures fed into it" and a topic as "the set of stories joined by
 Jev's 'new, same topic as' answers"
-(`docs/archive/reports/l2a-synthesis-intake-design-2026-10-14.md` A3). Jev's label
+(`pre-2026-12-16 archive `reports/l2a-synthesis-intake-design-2026-10-14.md` (in git history)` A3). Jev's label
 points a capture at a *story* (`internal/store/capture_label.go:22-68`).
 Nothing in the graph says what the story is about.
 
 **Most routing errors confuse topic with event.** The after-window
-re-read (`docs/archive/problems/l2a-merge-recall-on-the-paper-2026-10-14.md`,
+re-read (`pre-2026-12-16 archive `problems/l2a-merge-recall-on-the-paper-2026-10-14.md` (in git history)`,
 now on main) found:
 - 10 wrong merges, every one of them a feed by topic: the Guardian
   Europe live blog on the grid outage fed into the Zelenskyy-in-London
@@ -222,13 +222,13 @@ desk's REPL session (`yaegikernel/search_store.go`). Only pages passed to
 (`researchtools/read.go:157-159`). Corpus search is a keyword match over
 capture metadata, not over block text (`researchtools/corpus_search.go`).
 The Mauritius stub trace shows research reading two pages and reporting
-one (`docs/archive/reports/autopaper-deepen-important-stories-2026-10-14.md`).
+one (`pre-2026-12-16 archive `reports/autopaper-deepen-important-stories-2026-10-14.md` (in git history)`).
 
 **Reputation has been designed, but there is nothing to settle.** Protocol
 §10 and the scoring design say a source's record is "a view over settled
 claims with denominators"
-(`docs/archive/learning/precommitment-records.md` §10;
-`docs/archive/definitions/choir-ledger-metamission-2026-10-13.md` must_preserve).
+(`pre-2026-12-16 archive `learning/precommitment-records.md` (in git history)` §10;
+`pre-2026-12-16 archive `definitions/choir-ledger-metamission-2026-10-13.md` (in git history)` must_preserve).
 No claim object exists to settle. The app design's R5 warns that "most
 news sentences are attributions, not predictions"
 (`docs/autopaper-sw-design-2026-10-09.md` §6).
@@ -237,7 +237,7 @@ news sentences are attributions, not predictions"
 
 - **sourcecycled's processor and reconciler** extracted claims as a host
   daemon over queue tables. It failed on its substrate, not its idea
-  (`docs/archive/world-wire-rearchitecture-2026-10-05.md`):
+  (`pre-2026-12-16 archive `world-wire-rearchitecture-2026-10-05.md` (in git history)`):
   - it ran on the wrong plane, as a host daemon with no ComputerID or
     tape;
   - the store was entangled: 8.5M og objects shared a server with control
@@ -250,7 +250,7 @@ news sentences are attributions, not predictions"
   `entity`, `thread`, `article`) and seven edges (asserts, about,
   corroborates, contradicts, supersedes). It was superseded before it was
   built
-  (`docs/archive/definitions/choir-wire-kb-graph-schema-w0-2026-10-01.md (deleted 2026-10-30, in git history)`). Two of
+  (`pre-2026-12-16 archive `definitions/choir-wire-kb-graph-schema-w0-2026-10-01.md` (in git history) (deleted 2026-10-30, in git history)`). Two of
   its rules carry forward: a cap on claims per item, and nothing is ever
   deleted, only superseded.
 
@@ -318,7 +318,7 @@ that a story can pin.
 ### 4.1 Claim is the precommitment
 
 A claim has the precommitment memo's required fields
-(`docs/archive/learning/precommitment-records.md`, "Record schema"):
+(`pre-2026-12-16 archive `learning/precommitment-records.md` (in git history)`, "Record schema"):
 
 | Memo field | Claim |
 |---|---|
@@ -996,7 +996,7 @@ point: an actor can do good and say good and still be misaligned, if
 what it does differs from what it says. The box score never folds say–do
 into a "goodness" or trust number. It sits beside whatever normative
 judgment the reader brings. This is the procedural surface of the five
-(`docs/archive/learning/precommitment-records.md` §4), kept separate from
+(`pre-2026-12-16 archive `learning/precommitment-records.md` (in git history)` §4), kept separate from
 the normative one.
 
 ### 7.2 How the graph computes it
@@ -1178,7 +1178,7 @@ coverage", and deepening has a concrete target: the uncited propositions.
   should be extracting into our object graph — that's the transformative
   work, so that we're not just copying the search result and reusing
   that"). This aligns with `choir.search_result` in
-  `docs/archive/reports/search-efficiency-and-reuse-2026-10-14.md` §2 and narrows
+  `pre-2026-12-16 archive `reports/search-efficiency-and-reuse-2026-10-14.md` (in git history)` §2 and narrows
   what it keeps.
   - **Kept verbatim, as a pointer object** (`choir.search_result`, one
     per search): query, normalized query key, run, desk, computer,
@@ -1354,7 +1354,7 @@ missing. Here it is just reading Store B plus writing local judgments.
 8. **Run extraction as research desk work.** Rejected as the default:
    - it is serial, model-turn priced, and selective about what it reads;
    - the owner moved support judgment *off* desk turns for the same
-     reason (`docs/archive/reports/support-judgement-to-jev-design-2026-10-14.md`).
+     reason (`pre-2026-12-16 archive `reports/support-judgement-to-jev-design-2026-10-14.md` (in git history)`).
    Research still contributes claims from its Reports and owns relation
    judgments that need evidence found first.
 9. **Pairwise claim–claim edges without propositions.** This is
@@ -1513,7 +1513,7 @@ complete.
 >
 > - **E0 finding F1** (scheduled captures are 95% feed summaries; full text
 >   arrives through research's targeted reads, which §4.1 never scores;
->   [claims-e0-e6a-results-2026-10-14.md](../archive/reports/claims-e0-e6a-results-2026-10-14.md)
+>   `claims-e0-e6a-results-2026-10-14.md` (in git history prior to 2026-12-16)
 >   §6 and §7 name two options and say "either needs a ruling alongside
 >   D1", without a stated recommendation). Status: D1 is ratified; the
 >   option is taken as **count a research read of a scheduled item's own
@@ -1674,7 +1674,7 @@ complete.
   - reading weights are frozen at T_commit by a blind judge;
   - "unscorable" applies to public actors only, while Choir's agents keep
     P4's "unresolvable counts as wrong". Verified against
-    `docs/archive/learning/precommitment-records.md`
+    `pre-2026-12-16 archive `learning/precommitment-records.md` (in git history)`
     §4.5;
   - the hedging argument is corrected: a hedge is a safe harbour, so it
     is countered by showing the hedge share, resolution and sharpness

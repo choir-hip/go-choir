@@ -8,13 +8,13 @@ Owner ruling, 2026-10-20 ([owner notes](owner-notes-2026-10-14.md) §27, item
 events, settled by rules first; a desk sees aggregates of its own record,
 not item verdicts; no token-budget learner yet."
 
-Reads behind this: [precommitment records](../archive/learning/precommitment-records.md), the
-[ICRL experiment](../archive/reports/icrl-calibration-experiment-2026-10-14.md), the
+Reads behind this: `precommitment records` (`precommitment-records.md`, in git history prior to 2026-12-16), the
+`ICRL experiment` (`icrl-calibration-experiment-2026-10-14.md`, in git history prior to 2026-12-16), the
 [three-day letter](choir-last-three-days-2026-10-17.md), the
 [op-ed design](op-ed-section-design-2026-10-20.md),
 witness (b),
 the [source coverage gaps](source-coverage-gap-analysis-2026-10-20.md), the
-[L3 station](../archive/definitions/choir-ledger-l3-hypotheses-settled-2026-10-13.md)
+`L3 station` (`choir-ledger-l3-hypotheses-settled-2026-10-13.md`, in git history prior to 2026-12-16)
 (which this design narrows) and
 [the signal is sparse](../signal-is-sparse-not-the-learner-2026-08-01.md),
 whose point is that correction must come from outside the learner: here, a

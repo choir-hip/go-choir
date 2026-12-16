@@ -2,8 +2,8 @@
 
 The contract between `choir trace export` (writer), `scripts/reeng_tracer.mjs`
 (driver) and `scripts/reeng_invariants.mjs` (checker). Station C0 of
-`docs/archive/definitions/choir-reeng-metamission-2026-10-12.md`; artifact (1) of
-`docs/archive/definitions/choir-reeng-cut0-eyes-2026-10-12.md`.
+`pre-2026-12-16 archive `definitions/choir-reeng-metamission-2026-10-12.md` (in git history)`; artifact (1) of
+`pre-2026-12-16 archive `definitions/choir-reeng-cut0-eyes-2026-10-12.md` (in git history)`.
 
 A bundle is one JSON file describing one trajectory on one computer, read only
 through product API routes (`https://choir.news/api/...`) under the owner's

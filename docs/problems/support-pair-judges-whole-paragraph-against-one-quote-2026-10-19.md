@@ -56,7 +56,7 @@ failure.
 - `types.SupportPairKey` hashes (block hash, cited hash, quote, matcher).
   So any edit anywhere in the paragraph makes a new key for **every**
   citation in it. That means a new judgement and, on failure, a new wake.
-- `docs/archive/reports/support-judgement-to-jev-design-2026-10-14.md` (failure
+- `pre-2026-12-16 archive `reports/support-judgement-to-jev-design-2026-10-14.md` (in git history)` (failure
   mode 4) speaks of Jev judging "the committed sentence and the captured
   block". Its guard is "unchanged code path", so the paragraph unit
   probably came over from the older management judge. Either "sentence"

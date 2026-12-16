@@ -21,7 +21,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'CONCURRENT MISSION (owner, 2026-12-16): docs archive cleanup and streamlining executed by a Gemini 4 Hydrogen subagent — delete the 624-file legacy docs/archive/, move current superseded/retired top-level docs (such as roadmap-2026-10-31.md, ACTIVE.md, NOW.md) and superseded drafts into a clean docs/archive/, and repair every citer and gate. Succeeds K1.'
+    note: 'CONCURRENT MISSION (owner, 2026-12-16): docs archive cleanup and streamlining executed by a Gemini 4 Hydrogen subagent — delete the 624-file legacy git-history-archive/, move current superseded/retired top-level docs (such as roadmap-2026-10-31.md, ACTIVE.md, NOW.md) and superseded drafts into a clean git-history-archive/, and repair every citer and gate. Succeeds K1.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
@@ -105,7 +105,7 @@ owner_rulings:
 - on: 2026-12-01
   decision: one plan
   said: "Yes, we should make the big picture replace active.md, the mission graph, and campaign reflect the standing metamission. And we will revise the big picture ofc."
-  read_as: 'docs/big-picture.md is the plan and replaces the roadmap of 2026-10-31, docs/ACTIVE.md and the mission graph (this file''s former D1, and D3 of the docs transform); the nine missions of the standing metamission are stations of this file, which is the one /goal runs; the owner revises the big picture.'
+  read_as: 'docs/big-picture.md is the plan and replaces the roadmap of 2026-10-31, docs/archive/ACTIVE.md and the mission graph (this file''s former D1, and D3 of the docs transform); the nine missions of the standing metamission are stations of this file, which is the one /goal runs; the owner revises the big picture.'
 - on: 2026-12-01
   decision: order
   said: "I think we can do the infrastructure work now while other stuff is blocking on decisions."
@@ -150,7 +150,7 @@ now:
     owner_ratification_ref: owner direction 2026-12-16
   belief:
     believed_state: 'Doctrine and machine spec are ratified (691933046), K9 and K10 are both authored as executable v7 missions, eight older stations are bridged into the changelog, and staging runs 6b4f4b2a9 cleanly.'
-    main_uncertainty: 'For K9: whether updated FourStroke.tla checks supersession exhaustively within tractable bounds and whether Phase 1 beats the lane-CI base rate. For K10: which scripts or tests hardcode paths inside docs/archive/ or retired top-level docs.'
+    main_uncertainty: 'For K9: whether updated FourStroke.tla checks supersession exhaustively within tractable bounds and whether Phase 1 beats the lane-CI base rate. For K10: which scripts or tests hardcode paths inside git-history-archive/ or retired top-level docs.'
     next_observation: 'TLC verification output on K9 WM0 and Hydrogen DC0 inventory/citer audit for K10.'
   blocker_or_risk: 'none; Mac restarted and both K9 and K10 are ready to run concurrently.'
   next_action: 'Run K9 WM0 (update FourStroke.tla + TLC proof + SPINE.v3 lane retirement) and launch K10 (Gemini 4 Hydrogen delegate in isolated worktree for DC0 -> DC1 -> DC2) concurrently.'
@@ -206,7 +206,7 @@ organisation's private scope.
 | 1.1 | finish the move to Exact on the latest Exact, with a signed-out turn that completes on the phone | phone |
 | 1.1 | the app made nice, deeper on-device models, the onboarding interview | phone |
 | after infrastructure | the conversation logic beside the voice in Exact (turn policy, hands-free state, the turn pipeline, model choice, deck rules; the old X9 to X15), as later stations of the Exact mission | phone |
-| after infrastructure; in part K8 since 2026-12-08 ([learning and trust](choir-learning-trust-2026-12-08.md) takes the radio desk's trust stroke, the edition and the paper's first scores; delegation as a protocol act and the capture desk are not in it) | the learning system for the paper and the radio: delegation as a protocol act, the capture desk in shadow and then in charge, the root as designed (the old G3 to G6); turn records, the measure and the offline results E4 and E5, which are on an unmerged lane (the old R1 to R3) | server |
+| after infrastructure; in part K8 since 2026-12-08 ([learning and trust](../archive/definitions/choir-learning-trust-2026-12-08.md) takes the radio desk's trust stroke, the edition and the paper's first scores; delegation as a protocol act and the capture desk are not in it) | the learning system for the paper and the radio: delegation as a protocol act, the capture desk in shadow and then in charge, the root as designed (the old G3 to G6); turn records, the measure and the offline results E4 and E5, which are on an unmerged lane (the old R1 to R3) | server |
 | after infrastructure | the voice pipeline's unbuilt parts: model end of turn, echo handling, the quick local decision, the served model list (the old V3 to V6, V10), and a phone proof of the models already on main | phone |
 | after infrastructure | testers and a release an agent runs (the old P7, P9) | phone, App Store |
 | when the disk next presses | a store budget: the snapshot captured in one pass, restore inside its budget, the deploy floor (the old S3 to S9) | host |
@@ -218,7 +218,7 @@ organisation's private scope.
 | now | alerts by mail to the owner when a provider refuses payment, a backup misses a night or a health check fails (owner, 2026-12-01) | host |
 | next iPhone build | alerts as push notifications in the app (owner, 2026-12-01) | phone and server |
 | 1.3 | monitoring as a desk, with public figures; the two monitoring apps in the Choir desktop rewritten as one, with the status view in it (owner, 2026-12-01: "We have 2 and they both suck") | server |
-| 1.3; a station since 2026-12-08: K8, [learning and trust](choir-learning-trust-2026-12-08.md). The owner, 2026-12-08, named what is learned: "do-say scores for entities and sources". The kept model of the world that a settled claim adds to is its later station C1 | Autopaper's lesson and trust strokes: a kept model of the world that a settled claim adds to, and a per-source weight moved by outcomes that decides which sources enter the context (owner, 2026-11-27; start from docs/design/autopaper-learning-materiality-2026-11-04.md) | server |
+| 1.3; a station since 2026-12-08: K8, [learning and trust](../archive/definitions/choir-learning-trust-2026-12-08.md). The owner, 2026-12-08, named what is learned: "do-say scores for entities and sources". The kept model of the world that a settled claim adds to is its later station C1 | Autopaper's lesson and trust strokes: a kept model of the world that a settled claim adds to, and a per-source weight moved by outcomes that decides which sources enter the context (owner, 2026-11-27; start from docs/design/autopaper-learning-materiality-2026-11-04.md) | server |
 | 1.3 | the owner's statements routed from docs/inbox.md into the document that governs each subject, and each linked from the campaign row it bears on | docs |
 | 1.4 | service VMs; Node A as an independent host | host |
 | 1.4 | the transcription and pictures services | host |

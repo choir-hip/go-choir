@@ -3,10 +3,10 @@
 Status 2026-10-30: still an open authority gap; where this record says corpusd over Dolt, read corpusd over the PostgreSQL control database. Design source for the new data system: [the data system frame](../design/choir-data-system-frame-2026-10-30.md).
 
 Date: 2026-10-15. Source: S1 of
-[principal-identity-and-signed-acts-2026-10-15.md](../archive/reports/principal-identity-and-signed-acts-2026-10-15.md)
+`principal-identity-and-signed-acts-2026-10-15.md` (in git history prior to 2026-12-16)
 (§0 "`effect_accepted` is not authorized at append", §5, §6 S1), and the
 residual named in
-[guest-can-arm-own-selfdev-mode-2026-10-15.md](../archive/problems/guest-can-arm-own-selfdev-mode-2026-10-15.md)
+`guest-can-arm-own-selfdev-mode-2026-10-15.md` (in git history prior to 2026-12-16)
 ("Heresy delta", second line). Owner rulings: the report's defaults are
 accepted ([owner-notes-2026-10-14.md §19](../reports/owner-notes-2026-10-14.md)):
 the proxy signs S1 owner-act receipts; passkey acts on `approve.choir.news`

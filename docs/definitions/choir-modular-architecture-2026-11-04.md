@@ -9,7 +9,7 @@ definition_version: 4
 #
 # Owner, 2026-11-04 ~20:55Z: "This is a whole mission here. Let's supersede
 # the current metamission and make this a new throughline."
-# Supersedes docs/definitions/choir-overnight-pd-then-selfdev-metamission-2026-11-03.md.
+# Supersedes docs/archive/definitions/choir-overnight-pd-then-selfdev-metamission-2026-11-03.md.
 # The self-development goal (choir-selfdev-apps-feature-complete-2026-11-03.md)
 # stays paused; Phase 8 resumes it.
 #
@@ -69,9 +69,9 @@ start:
     23db7bd83..e063b3d9b).
   self_development: paused by owner order (2026-11-04 ~20:05Z) until the modular architecture has landed.
   inputs:
-    - ref: branch sysmod @ 69753f045, docs/research/plugin-architectures-2026-11-04.md
-    - ref: branch sysmod @ 73e64110c, docs/design/modular-architecture-2026-11-04.md
-    - ref: branch appdesk, docs/design/app-agent-desks-2026-11-04.md
+    - ref: branch sysmod @ 69753f045, plugin-architectures-2026-11-04.md (on branch sysmod, unmerged)
+    - ref: branch sysmod @ 73e64110c, modular-architecture-2026-11-04.md (on branch sysmod, unmerged)
+    - ref: branch appdesk, app-agent-desks-2026-11-04.md (on branch appdesk, unmerged)
     - ref: main, docs/design/forced-modularity-build-2026-11-04.md (e063b3d9b)
   worktrees:
     - {path: /Users/wiz/Dev/go-choir-sysmod, status: clean, class: goal_candidate, owner: this mission, touch: goal_owned, recovery: "branch sysmod, 3 docs commits unpushed"}
@@ -86,11 +86,11 @@ start:
     canonical_ref: origin/main 9b5eb066b5beef0e4b0036776d7661e467c0651c (fetched 21:28Z)
     deploy_identity: staging build.deployed_commit 93706d53c1cbd170529a50466add51f8a586599e, deployed 2026-11-04T18:25:03Z
     plan_ref: branch modplan @ 9f32a1a90 (unpushed), docs/design/modular-architecture-plan-2026-11-04.md
-    evidence_on_modplan: docs/evidence/gvisor-desk-capsule-x86-2026-11-04.md, docs/evidence/custody-inventory-2026-11-04.md, docs/archive/learning/bayesian-trust-2026-11-04.md (copy)
+    evidence_on_modplan: docs/evidence/gvisor-desk-capsule-x86-2026-11-04.md, docs/evidence/custody-inventory-2026-11-04.md, git-history-archive/learning/bayesian-trust-2026-11-04.md (copy)
     worktrees:
       - {path: /Users/wiz/Dev/go-choir-plan, status: clean, class: goal_candidate, owner: FP0 and doc agents, touch: goal_owned, recovery: "branch modplan; lands on main after MA0.5"}
       - {path: /Users/wiz/Dev/go-choir-d0, status: clean, class: goal_candidate, owner: this mission, touch: read_only, recovery: "branch d0-protocol (632d98385, ad80f2330, e63e2f536), unpushed; bakes MessageTargets into the lock; re-cut by MA1.4 (cherry-pick tooling, drop the address surface); never merge as is"}
-      - {path: /Users/wiz/Dev/go-choir-land-docs, status: dirty, class: goal_candidate, owner: FP0, touch: read_only, recovery: "untracked docs/archive/learning/bayesian-trust-2026-11-04.md, left unpushed by owner order; the plan's copy supersedes it (Devin amendment 5)"}
+      - {path: /Users/wiz/Dev/go-choir-land-docs, status: dirty, class: goal_candidate, owner: FP0, touch: read_only, recovery: "untracked git-history-archive/learning/bayesian-trust-2026-11-04.md, left unpushed by owner order; the plan's copy supersedes it (Devin amendment 5)"}
       - {path: /Users/wiz/Dev/go-choir-apl, status: clean, class: other_agent_wip, owner: Autopaper learning design, touch: forbidden, recovery: "branch autopaper-learning, equal to origin/main 9b5eb066b; belongs to the later Autopaper mission"}
       - {path: /Users/wiz/Dev/go-choir-sysmod, status: clean, class: goal_candidate, owner: this mission, touch: read_only, recovery: "branch sysmod 73e64110c; superseded designs, referenced by the plan, not landed separately"}
       - {path: /Users/wiz/Dev/go-choir-appdesk, status: clean, class: goal_candidate, owner: this mission, touch: read_only, recovery: "branch appdesk 069c18f84; as sysmod"}
@@ -373,15 +373,15 @@ proposal put to the owner.
 **2. Settled-decision conformance.** The plan conforms to no switches (it
 deletes CHOIR_APP_DESKS, app_packages.objects and the System 1 caps), the
 restart rules (MA4.2, MA4.4) and the keep set. Gaps covered: the doctrine I26 and CLAUDE.md "system desks" amendment is
-carried by MA8.0 (or an earlier green slice); the `docs/archive/learning/precommitment-records.md`
+carried by MA8.0 (or an earlier green slice); the `git-history-archive/learning/precommitment-records.md`
 3.1 erratum pointer to R32 is in the plan (erratum, covered).
 
 **3. Deletion citers.** MA1.1, MA1.2, MA2.4 and MA4.11 carry grep gates for
 code names. MA1.1's list now covers the emit receive path (MA1.7). Residual
 obligation: each deletion slice's first step greps all four surfaces (code,
 docs, specs, skills) and repairs citers in the same commit. Known doc citers
-to repair: doctrine I26, `docs/ACTIVE.md` ("wave W8"),
-`docs/mission-graph.yaml:1215` ("resumed by wave W8"), the sysmod and appdesk
+to repair: doctrine I26, `docs/archive/ACTIVE.md` ("wave W8"),
+`mission-graph.yaml (retired 2026-12-01):1215` ("resumed by wave W8"), the sysmod and appdesk
 designs (superseded, plan section 2).
 
 **4. Single state authority.** The tape is the authority for records,
@@ -414,9 +414,9 @@ Gaps covered (MA3.2, MA6.4): the counters and the boot selftest are exposed
 through the product API. The Phase 0 gVisor measurement was done over SSH on
 choir-agents. That is acceptable as evidence, not as an operation.
 
-**9. Registry hygiene.** `docs/ACTIVE.md` and `docs/mission-graph.yaml`
+**9. Registry hygiene.** `docs/archive/ACTIVE.md` and `mission-graph.yaml (retired 2026-12-01)`
 point at this file. `docs/doc-authority-manifest.yaml` has no entry for it,
-nor for the plan. ACTIVE.md and `docs/mission-graph.yaml:1215` still speak of waves. The landing of modplan on
+nor for the plan. ACTIVE.md and `mission-graph.yaml (retired 2026-12-01):1215` still speak of waves. The landing of modplan on
 main updates all three. MA8.0 repoints them again at Phase 8.
 
 ## Notes: plan defects found while writing this file

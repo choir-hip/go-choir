@@ -25,8 +25,7 @@ Architecture stays normative in [choir-doctrine.md](choir-doctrine.md). This
 page replaces `precommitment-records.md`, `psa-theory-2026-11-08.md`,
 `design/bayesian-trust-2026-11-04.md` and
 `design/tasks-precommit-icrl-2026-10-24.md` as the place to read what the
-mechanism is for; those four are in [archive/learning/](archive/learning/) and
-keep the detail this page points to. Where this page and the code disagree,
+mechanism is for; those four (`precommitment-records.md`, `psa-theory-2026-11-08.md`, `bayesian-trust-2026-11-04.md`, `tasks-precommit-icrl-2026-10-24.md`) live in git history prior to the 2026-12-16 archive prune. Where this page and the code disagree,
 section 9 says which is the plan and which is the fact.
 
 ## 1. The engine
@@ -277,7 +276,7 @@ identity labels: "you said 0.8 on these and 5 of 9 held", not "over-confident".
 Fastest and best teacher first. Read in code on 2026-12-09 at `4a08761de`.
 Each line says whether it is built, partly built, planned or theory. Planned
 work is named by its station (G1 to G10) in
-[the graph mission](definitions/choir-learning-trust-2026-12-08.md). At that
+[the graph mission](archive/definitions/choir-learning-trust-2026-12-08.md) (now superseded by [K9](definitions/choir-world-machine-learning-engine-2026-12-16.md)). At that
 commit the mission lists every station except G7 (this page) as pending, so
 nothing marked planned below is built.
 
@@ -539,7 +538,7 @@ strokes. Both are stated in the forecast and scored at the outcome. A coverage
 miss is the natural trigger for a lesson: a wrong probability can be fixed by
 changing a number, but an omission had no number, so the only repair is a
 lesson. Their design is in
-[archive/learning/bayesian-trust-2026-11-04.md](archive/learning/bayesian-trust-2026-11-04.md),
+`bayesian-trust-2026-11-04.md` (in git history prior to the 2026-12-16 archive prune),
 section 3.4. Do not build their inputs (reference predictors, the critic
 panel, the materiality catalogue) until the four strokes run somewhere.
 

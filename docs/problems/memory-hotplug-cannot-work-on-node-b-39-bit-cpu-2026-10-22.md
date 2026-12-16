@@ -63,7 +63,7 @@ vm-c5c801f8 in
 [daemon-memory-res18-2026-10-22.md](daemon-memory-res18-2026-10-22.md),
 "J14"). **No plug has ever been recorded succeeding on Node B.** The
 2026-10-15 probe was refused before plugging
-([overnight-landing-2026-10-15.md:136](../archive/reports/overnight-landing-2026-10-15.md)),
+(`overnight-landing-2026-10-15.md:136` (`overnight-landing-2026-10-15.md`, in git history prior to 2026-12-16)),
 and FP8's RES-09 probe did not run on 2026-10-22 (host memory admission;
 metamission ledger 03:16). FP8 P5 diagnoses the refusal as a selection
 ordering bug. Once that is fixed, the probe would reach the plug and fail

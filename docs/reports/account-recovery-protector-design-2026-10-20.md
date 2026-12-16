@@ -58,7 +58,7 @@ different named operators must approve
 
 So the host can read user data today. The design archive says this on purpose:
 "recoverable-by-default… not zero-knowledge by default"
-(`docs/archive/choir-durable-substrate-2026-08-23.md` §3.2, §4), and marked it
+(`pre-2026-12-16 archive `choir-durable-substrate-2026-08-23.md` (in git history)` §3.2, §4), and marked it
 an owner values decision. I found no record of the owner ratifying it. That is
 Question 1.
 

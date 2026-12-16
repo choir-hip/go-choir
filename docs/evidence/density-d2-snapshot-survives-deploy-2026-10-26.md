@@ -1,7 +1,7 @@
 # D2 proved: a snapshot survives a deploy that moves the guest release (2026-10-26/27)
 
 Station D2 of
-[choir-consolidate-and-scale-metamission-2026-10-26.md](../definitions/choir-consolidate-and-scale-metamission-2026-10-26.md).
+`choir-consolidate-and-scale-metamission-2026-10-26.md` (in git history prior to 2026-12-16).
 Before D2, every deploy voided every snapshot, and every wake after a
 deploy was a 10 s cold boot. D2 has been switched on since train 26b
 (4831fe67d, deployed 22:46 UTC on 10-26).

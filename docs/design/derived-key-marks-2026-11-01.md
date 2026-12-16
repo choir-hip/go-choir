@@ -7,7 +7,7 @@ orchestrator's. Mutation class: red (the store's read correctness, the
 projector's transaction, the replay path). Problem:
 [derived-key-validation-rereads-og-objects-every-boot-2026-11-01.md](../problems/derived-key-validation-rereads-og-objects-every-boot-2026-11-01.md).
 Original design and rollback argument:
-[store-hot-reads-need-a-rollback-safe-side-table-2026-10-21.md](../archive/problems/store-hot-reads-need-a-rollback-safe-side-table-2026-10-21.md).
+`store-hot-reads-need-a-rollback-safe-side-table-2026-10-21.md` (in git history prior to 2026-12-16).
 
 ## Choice: (A) a persisted mark bound to the projection head, and (C) replay maintains the table
 

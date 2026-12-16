@@ -3,7 +3,7 @@
 Status 2026-10-30: the trace log (`tracelog`) exists. The text placing it beside the Dolt workspace and Dolt rows is stale: the guest store is SQLite, and aged trace/unread `choir.event` kinds leave the working store by a tape op (telemetry retirement, on by default). Design source for the new data system: [the data system frame](choir-data-system-frame-2026-10-30.md).
 
 Date: 2026-10-22. Station: FP1, step R7 of
-[`paper-dolt-journal-grows-1-6-gib-per-10-minutes-2026-10-22`](../archive/problems/paper-dolt-journal-grows-1-6-gib-per-10-minutes-2026-10-22.md),
+``paper-dolt-journal-grows-1-6-gib-per-10-minutes-2026-10-22`` (`paper-dolt-journal-grows-1-6-gib-per-10-minutes-2026-10-22.md`, in git history prior to 2026-12-16),
 section "Root cause, second investigation". Lane
 `lane/fp1-trace-segment-design`, from `origin/lane/fp1-journal-root-cause`
 `73718ec65`. Every `file:line` below is on that checkout unless it names
@@ -106,9 +106,9 @@ model, close to 53% of it. The cost is per op, not per byte: one path in
 each of the 13 prolly trees of `og_objects`, plus about 47 KiB of prepare
 and finalize per tape event.
 
-F-c (`docs/archive/design/choir-event-table-f-c-2026-10-22.md`) moves the same ten
+F-c (`pre-2026-12-16 archive `design/choir-event-table-f-c-2026-10-22.md` (in git history)`) moves the same ten
 kinds into `choir_events`, with 4 trees. The owner accepted its defaults
-at 13:20 today (`docs/archive/definitions/choir-launch-first-pass-metamission-2026-10-21.ledger.md`,
+at 13:20 today (`pre-2026-12-16 archive `definitions/choir-launch-first-pass-metamission-2026-10-21.ledger.md` (in git history)`,
 commit `0bf8a097d`) **[V]**. Deploy 1 is built on `lane/fp1-event-table`
 and deploy 2 on `lane/fp1-event-table-d2`. Neither is on `main` yet
 **[V]** (`git log origin/main..origin/lane/fp1-event-table-d2`: 38
@@ -842,7 +842,7 @@ workload.
 ### 9.2 Build notes for S0 and S1: where the code forces a change (2026-10-22)
 
 Written before the S1 code, from reading `internal/tapestore/appender.go`
-and its fail-stop history (`docs/archive/definitions/choir-tape-segments-a2-repack-2026-10-21.md`,
+and its fail-stop history (`pre-2026-12-16 archive `definitions/choir-tape-segments-a2-repack-2026-10-21.md` (in git history)`,
 rounds 1 to 5). Each item names the design text it changes. None changes
 a ruling or the S2 to S7 plan.
 

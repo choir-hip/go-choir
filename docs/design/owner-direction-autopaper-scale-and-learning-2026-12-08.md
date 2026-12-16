@@ -152,7 +152,7 @@ to build for scale".
 The lead's reading: the three missions authored from this day's direction
 ([durable hosts](../definitions/choir-durable-hosts-2026-12-08.md),
 [Autopaper at scale](../definitions/choir-autopaper-at-scale-2026-12-08.md),
-[learning and trust](../definitions/choir-learning-trust-2026-12-08.md))
+`learning and trust` (`choir-learning-trust-2026-12-08.md`, in git history prior to 2026-12-16))
 come before the return to app and product work. The campaign carries the
 ruling.
 
@@ -248,8 +248,8 @@ list after it is not complete in the words):
   says the vendor's terms allow the use; that is a separate question the
   newsroom mission records as a gate and as a decision.
 
-These words are carried by two missions: [the Autopaper object graph and
-trust](../definitions/choir-learning-trust-2026-12-08.md) (identity,
+These words are carried by two missions: `the Autopaper object graph and
+trust` (`choir-learning-trust-2026-12-08.md`, in git history prior to 2026-12-16) (identity,
 attribution, dependability, nowcast and forecast) and [the newsroom at
 scale](../definitions/choir-autopaper-at-scale-2026-12-08.md) (prerequisites,
 several paper computers, the paper's desktop, then tokens and sources).

@@ -101,14 +101,14 @@ item below:
     iCloud Drive "Choir Backups/desk-cell-confinement-2026-10-21.bundle"
     (verified). Landing is SEC-01 and SEC-03: start from `land/`.
   - Before: the branch was local to the owner's machine
-    (`docs/archive/reports/selfdev-readiness-2026-10-15.md:569-571`); paused 10-15
+    (`selfdev-readiness-2026-10-15.md:569-571`, in git history prior to 2026-12-16); paused 10-15
     as "needs a rebase and Linux Docker tests"
-    (`docs/archive/reports/handoff-2026-10-15.md:372`).
+    (`handoff-2026-10-15.md:372`, in git history prior to 2026-12-16).
   - Contents per docs: a separate unprivileged user per desk,
     `no_new_privs`, Landlock V5, an empty network namespace, seccomp
     `DeskCellSeccompFilter` (no socket/connect/exec/fork/ptrace/mount/bpf/
     io_uring; `clone` only with `CLONE_THREAD`), and the host-side guest
-    egress (mangle) policy (`docs/archive/reports/boundary-strength-ladder-2026-10-15.md:188-205`;
+    egress (mangle) policy (`boundary-strength-ladder-2026-10-15.md:188-205`, in git history prior to 2026-12-16;
     `selfdev-readiness-2026-10-15.md:335-350`).
   - Next: SEC-01 and SEC-03 land it, rebased from `land/` onto current
     main.
@@ -238,14 +238,14 @@ item below:
 - [x] **SEC-07 · P0 · red — Address guard on browser and Obscura fetches**
   (red, corrected 2026-10-21: an egress boundary on untrusted URLs, like
   SEC-03 and NET-01)
-  - Done: FP6 batch 1, 53a691be6, deploy CI 39692787991 (2026-10-21 23:36 UTC), evidence docs/archive/definitions/choir-launch-first-pass-metamission-2026-10-21.ledger.md (23:36: GET /api/browser/capabilities and POST /api/browser/sessions answer 404; the unguarded browsercontrol and Obscura fetch routes are deleted; import-url still serves). Capability 4 is the Web Lens launcher.
+  - Done: FP6 batch 1, 53a691be6, deploy CI 39692787991 (2026-10-21 23:36 UTC), evidence `choir-launch-first-pass-metamission-2026-10-21.ledger.md` (in git history prior to 2026-12-16) (23:36: GET /api/browser/capabilities and POST /api/browser/sessions answer 404; the unguarded browsercontrol and Obscura fetch routes are deleted; import-url still serves). Capability 4 is the Web Lens launcher.
   - Now: browser navigate checks only the scheme
     (`internal/browsercontrol/handler.go:79-93, 272`); the follow fetch uses
     a plain client (`:817-826, 920-930`); the alternate fetch pre-checks
     but follows redirects unguarded (`:746-757`). Guarded today:
     `sourcefetch.Client` paths (fetch_url, Read, content, sources).
   - Plans: review F5; desk-cells residual (claims a host policy that was on
-    the unlanded `land/desk-cell-confinement` branch); [research-fetch-url-has-no-address-guard-2026-10-10.md](archive/problems/research-fetch-url-has-no-address-guard-2026-10-10.md)
+    the unlanded `land/desk-cell-confinement` branch); `research-fetch-url-has-no-address-guard-2026-10-10.md` (in git history prior to 2026-12-16)
     (no "fixed" status line; its egressTables cache leak still "not fixed").
   - Plan update owed: a problem record for browser and Obscura paths.
   - Research (2026-10-21, launch checklist L2-06): no automated capture
@@ -413,7 +413,7 @@ item below:
 - [ ] **RES-02 · P0 · red — A hard memory budget per desk worker**
   - Now: soft `GOMEMLIMIT` (MemTotal/16), `RLIMIT_AS` 8 GiB (meaningless in
     an 8 GiB guest), `oom_score_adj` 1000 (f93bbfd84).
-  - Plans: [desk-cell-init-only-for-loop-never-ends-guest-oom-2026-10-16.md](archive/problems/desk-cell-init-only-for-loop-never-ends-guest-oom-2026-10-16.md)
+  - Plans: `desk-cell-init-only-for-loop-never-ends-guest-oom-2026-10-16.md` (in git history prior to 2026-12-16)
     ("still open: an RSS budget per worker"). No slice owns it.
 - [ ] **RES-03 · P1 · orange — Bound the capsule `exec-go-session` worker**
   - Now: no `MemoryLimitBytes`, rlimit or `GOMEMLIMIT`
@@ -481,7 +481,7 @@ item below:
     (deleted 2026-11-24, see sub-call-spacer-outlived-its-bucket-2026-11-24.md). Fairness, not
     spending caps (owner: track spending, don't cap).
   - Plans: none at the gateway; management-delegation design O5;
-    [research-fanout-overruns-computer-model-budget-2026-10-11.md](archive/problems/research-fanout-overruns-computer-model-budget-2026-10-11.md).
+    `research-fanout-overruns-computer-model-budget-2026-10-11.md` (in git history prior to 2026-12-16).
   - Prompt caching already landed (3f142fe2f and follow-ups).
 - [ ] **RES-12 · P2 · orange — Batch endpoints for calls that can wait**
   (CPU lever C12, `reports/computer-cpu-efficiency-2026-10-14.md:552-560`).

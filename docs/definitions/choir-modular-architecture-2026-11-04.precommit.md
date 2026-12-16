@@ -7,7 +7,7 @@ Companion to
 It applies the precommitment-records practice to the mission that builds it:
 we score our own predictions as we go, with the same mechanism the mission
 gives the desks. The mechanism and scoring rules are in
-[docs/archive/learning/precommitment-records.md](../archive/learning/precommitment-records.md), sections 2 and 5.
+`git-history-archive/learning/precommitment-records.md` (`learning/precommitment-records.md`, in git history prior to 2026-12-16), sections 2 and 5.
 The format follows the data architecture ledger
 (`choir-data-architecture-selection-2026-10-28.precommit.md`). This file
 applies them by hand until desk records carry the work.

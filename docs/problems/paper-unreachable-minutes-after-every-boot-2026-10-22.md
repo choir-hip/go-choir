@@ -39,7 +39,7 @@ Yes. Every deploy, and every crash restart, makes the paper unreachable
 for several minutes: the public front page's live reads, its desks and
 the owner's view of it. FP1's acceptance says "the paper boots in under two
 minutes", and the derived-key validation's first pass is "seconds of
-engine time" (docs/archive/definitions/choir-launch-fp1-store-throughput-2026-10-21.md).
+engine time" (pre-2026-12-16 archive `definitions/choir-launch-fp1-store-throughput-2026-10-21.md` (in git history)).
 Boot does finish in about 2 minutes, but the computer is not reachable
 until about 6.
 
@@ -218,7 +218,7 @@ confirm it.
   - every writer that marks Dolt history dirty waits on `doltCommitMu`
     (`internal/store/store.go:240`; ten call sites);
   - Dolt's session-aware GC also waits for in-flight statements on other
-    sessions to reach a safepoint (docs/archive/problems/dolt-clustering-assessment-2026-10-15.md),
+    sessions to reach a safepoint (pre-2026-12-16 archive `problems/dolt-clustering-assessment-2026-10-15.md` (in git history)),
     so a long read-store statement can stretch the GC.
   The boot GC (`run.go:206`, before the store opens) leaves a journal over
   4 GiB to this online pass by design ("a larger journal is left to the

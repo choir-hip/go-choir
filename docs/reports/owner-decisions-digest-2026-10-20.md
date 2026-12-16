@@ -1,6 +1,6 @@
 # Decisions waiting on you
 
-Status 2026-10-30: this decision list is from 2026-10-20 and part of it has since been answered; do not read it as the open-decision list. Current work state is in [ACTIVE](../ACTIVE.md).
+Status 2026-10-30: this decision list is from 2026-10-20 and part of it has since been answered; do not read it as the open-decision list. Current work state is in `ACTIVE` (`ACTIVE.md`, in git history prior to 2026-12-16).
 
 I wrote this early on October twentieth, while you are sick, from a sweep of every document written since October thirteenth. It replaces the open-question lists in older letters and status files. Several of those still list things you already decided.
 

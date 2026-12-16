@@ -12,7 +12,7 @@ Decision source: the owner, 2026-10-14, on
 platform) in its read-through form, which also answers B's open cost (a
 change that adds a new module still needs the network).
 
-Evidence: [c1e-b1-engineering-assignments-cancelled-on-arrival-2026-10-14.md](../archive/problems/c1e-b1-engineering-assignments-cancelled-on-arrival-2026-10-14.md),
+Evidence: `c1e-b1-engineering-assignments-cancelled-on-arrival-2026-10-14.md` (in git history prior to 2026-12-16),
 cause 3. proxy.golang.org answers every module zip request with a redirect
 to `storage.googleapis.com`, which the L2 egress proxy refuses, so
 `go build ./cmd/autoputer` fails in every implementation capsule and no
@@ -408,6 +408,6 @@ changes `go.sum`, and that change becomes part of its frozen subject
 ## Merged from docs/reports/capsule-go-modules-decision-2026-10-14.md (2026-10-14)
 
 **Decision: How Engineering Capsules Get Go Modules.**
-Date: 2026-10-14. For the owner. Found by the C1e B1 engineering drill (docs/archive/problems/c1e-b1-engineering-assignments-cancelled-on-arrival-2026-10-14.md).
+Date: 2026-10-14. For the owner. Found by the C1e B1 engineering drill (pre-2026-12-16 archive `problems/c1e-b1-engineering-assignments-cancelled-on-arrival-2026-10-14.md` (in git history)).
 
 (Full text in git history at the path above.)

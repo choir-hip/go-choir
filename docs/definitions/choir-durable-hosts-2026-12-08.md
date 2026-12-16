@@ -598,7 +598,7 @@ now:
 
 Standing: undecided | kind: wanted | settled-by: nothing
 
-This mission replaces [multi-host](choir-multi-host-2026-12-06.md), which the
+This mission replaces [multi-host](../archive/definitions/choir-multi-host-2026-12-06.md), which the
 owner's direction of 2026-12-08 superseded: the goal is no longer "Node A
 becomes home" but two servers, a witness and object storage that together
 survive the loss of either server. The owner's words are in

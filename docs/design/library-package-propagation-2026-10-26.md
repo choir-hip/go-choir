@@ -6,7 +6,7 @@ Status: **design, green** (docs only, no code). This is an architectural
 design that a build will follow, so it is reviewed like the change it
 designs: **tier 2** (Devin and DeepSeek). It is station SR9 of
 [the readiness metamission](../definitions/choir-selfdev-readiness-metamission-2026-10-24.md),
-and its goal file is [choir-sr9-library-2026-10-26.md](../archive/definitions/choir-sr9-library-2026-10-26.md).
+and its goal file is `choir-sr9-library-2026-10-26.md` (in git history prior to 2026-12-16).
 
 - **Superseded in part, 2026-11-03.** The owner ruled that a published
   release is public ("published releases mean published, for everyone to
@@ -364,7 +364,7 @@ previous applied patches on the host, so it is recorded as a residual.
   computers only when main merges it and the base image deploys.
 - **Why.** The owner ruled that core changes are never adopted directly
   between diverged computers [D,
-  `docs/archive/reports/selfdev-update-architecture-2026-10-15.md:46-71`].
+  `pre-2026-12-16 archive `reports/selfdev-update-architecture-2026-10-15.md` (in git history):46-71`].
 - **Mixed candidates are common today.** T1a's Reader redesign touched
   `app.css`, `read.html`, `reader.js`, `reader-chrome.css` and `theme.ts`
   beside its package [V, the T1a goal file's `now.candidate`].
@@ -1483,7 +1483,7 @@ F2).
 ### S6. The package lock and package-aware containment (red, tier 2)
 
 Build plan, reconciled with package install and the deletion of P8:
-[s6-package-lock-build-2026-11-04.md](../archive/design/s6-package-lock-build-2026-11-04.md).
+`s6-package-lock-build-2026-11-04.md` (in git history prior to 2026-12-16).
 
 **Scope:**
 

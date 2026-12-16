@@ -267,7 +267,7 @@ Findings.
   indexes 3 and 1 and filtering owner and computer on the fetched row (the
   header fetch is needed anyway for a full object read). The hazard is
   the planner, as in the 2026-10-14 incident
-  (`docs/archive/problems/guest-cpu-is-unindexed-store-scans-2026-10-14.md`,
+  (`pre-2026-12-16 archive `problems/guest-cpu-is-unindexed-store-scans-2026-10-14.md` (in git history)`,
   and `trajectoryRefsSQL`'s own comment, `sql_store.go:760-764`).
 - Overlap for events (the `store.event_table` switch was deleted 2026-11-19; its writer is unreachable in production): while it is off and events live in
   `og_objects`, every event row is in indexes 1 to 6, 18, 19, and in 7 to 12
@@ -770,7 +770,7 @@ none adds a switch (CLAUDE.md "no switches").
   split-migration pattern, one at a time.
 - **Why safe.** An index is derived; dropping it changes plans, not data.
   Risk is a hot query losing its index (the 2026-10-14 CPU incident,
-  `docs/archive/problems/guest-cpu-is-unindexed-store-scans-2026-10-14.md`).
+  `pre-2026-12-16 archive `problems/guest-cpu-is-unindexed-store-scans-2026-10-14.md` (in git history)`).
 - **Class.** Red (query plans on the guest's hot path; a store schema
   epoch), two seats.
 - **Bytes.** 1 to 2 GiB per dropped unconditional index at the paper's row

@@ -11,7 +11,7 @@ checker.
 **Revision 2026-07-31:** re-visioning additions — the tape-primary stance,
 "what is a reducer / what is the kernel", the reconceived `appagent`, and
 supervision through the commitment ledger and semantic acts. These sections are
-current and carry the [vision](archive/vision-choir-category-texture-transclusion-v0.md)
+current and carry the vision (`vision-choir-category-texture-transclusion-v0.md`, in git history prior to 2026-12-16)
 re-visioning forward.
 
 ## Spine
@@ -201,7 +201,7 @@ long-term target, not a prerequisite for the current liveness work.
 ## Reducers and the Kernel
 
 Two words that arrive in the codebase from the accepted
-[kernel contract](archive/choir-coherent-computer-convergence-2026-07-21.md)
+kernel contract (`choir-coherent-computer-convergence-2026-07-21.md`, in git history prior to 2026-12-16)
 deserve plain definitions.
 
 **A reducer** is the function that computes a projection from the tape. Two

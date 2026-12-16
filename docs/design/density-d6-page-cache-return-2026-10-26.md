@@ -3,14 +3,14 @@
 Standing: built | kind: happened | settled-by: D6 S1 b068de456, S3 f9af6e7d3, S5 fixes a7f2a7e33, active on d@e cba66873b | note: the DAMON reading (R5) is superseded and deleted 2026-11-20 (line 167)
 
 Station D (density), item D6 of
-[choir-density-2026-10-26.md](../archive/definitions/choir-density-2026-10-26.md)
+`choir-density-2026-10-26.md` (in git history prior to 2026-12-16)
 ("balloon inflation returns guest page cache", RES-10 step 3, unbuilt,
 red). Evidence:
 [start-refused-for-memory-no-reclaim-2026-10-26.md](../problems/start-refused-for-memory-no-reclaim-2026-10-26.md) §1, §3, gap 4;
 [balloon-stats-unread-no-emergency-inflation-2026-10-21.md](../problems/balloon-stats-unread-no-emergency-inflation-2026-10-21.md);
 [guest-damon-reclaim-state-unreported-2026-10-22.md](../problems/guest-damon-reclaim-state-unreported-2026-10-22.md);
 [guest-memory-return-outcomes-2026-10-22.md](../reports/guest-memory-return-outcomes-2026-10-22.md);
-[lr-guest-memory-return-2026-10-14.md](../archive/reports/lr-guest-memory-return-2026-10-14.md).
+`lr-guest-memory-return-2026-10-14.md` (in git history prior to 2026-12-16).
 
 - **Revision 2** (2026-10-26), after review 320 (tier 2: Devin, approve;
   DeepSeek v4.1 flash, "direction accepted; do not build S3/S4 as

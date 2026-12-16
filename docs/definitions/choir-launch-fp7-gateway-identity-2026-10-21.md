@@ -2,7 +2,7 @@
 definition_version: 4
 
 # Station FP7 of the launch first pass
-# (docs/archive/definitions/choir-launch-first-pass-metamission-2026-10-21.md), batch
+# (git-history-archive/definitions/choir-launch-first-pass-metamission-2026-10-21.md), batch
 # B7. Owner 2026-10-21 (owner notes section 36 and 37): the Claude delegate
 # stays on its one test computer; before any wider use the key is held by the
 # gateway; every security and density item that can land before launch does.
@@ -193,7 +193,7 @@ now:
       is a separate, later landing.
     kind: operational
     status: settled
-    evidence_ref: the Jev pin incident (docs/archive/problems/l2a-merge-recall-on-the-paper-2026-10-14.md finding 2), hostauth's observe-then-enforce rollout, and the batch 1 panel (d5a62eace)
+    evidence_ref: the Jev pin incident (git-history-archive/problems/l2a-merge-recall-on-the-paper-2026-10-14.md finding 2), hostauth's observe-then-enforce rollout, and the batch 1 panel (d5a62eace)
     owner_ratification_ref: not_applicable
   belief:
     believed_state: >-

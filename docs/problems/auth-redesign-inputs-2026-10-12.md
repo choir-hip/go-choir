@@ -3,7 +3,7 @@
 Owner, 2026-10-12: "we do need to, for our production readiness, do another
 redesign of the auth system. Not a priority right now until we get all the
 functional requirements for automatic newspaper operational." The dead-code
-census ([docs/archive/reports/dead-code-census-2026-10-12.md](../archive/reports/dead-code-census-2026-10-12.md)
+census (`pre-2026-12-16 archive `reports/dead-code-census-2026-10-12.md` (in git history)` (in git history prior to 2026-12-16)
 B8; full evidence in its routes.md, A3) found the half-built auth surfaces
 below. They stay in place until that redesign. This file collects them so
 the redesign starts from what exists.

@@ -30,7 +30,7 @@ mission is written against an invariant instead of a symptom.
 
 - Seven parallel triage agents read every `docs/problems/*.md` in full and
   recorded cluster, revealed invariant, status, enforcer and fix refs:
-  [`evidence/problem-doc-triage-2026-10-08.jsonl`](archive/evidence/problem-doc-triage-2026-10-08.jsonl).
+  `problem-doc-triage-2026-10-08.jsonl` (in git history prior to 2026-12-16).
 - **Status reflects doc text, which is often stale.** Spot checks found fixes
   recorded in commits, `ACTIVE.md` or station reports but never back-written
   to the problem doc (e.g. `sa2-appendevent-unbounded-scan` fixed in
@@ -122,7 +122,7 @@ Evidence (~9): `held-computer-boot-terminal-outcome-scan-crash`,
 Alarm: none. Proof: none general — a boot-cost budget test on an owner-scale
 store would make this enforceable. Goal: 1.
 *Update 2026-10-09:* first fleet measurement
-([evidence](archive/evidence/o7-boot-cost-vs-history-2026-10-09.md)). Health is
+(`o7-boot-cost-vs-history-2026-10-09.md`, in git history prior to 2026-12-16). Health is
 history-independent (7–11 s at 0.4–5.2 GB); runtime start grows ~4–5 s
 per GB (31 s at 5.2 GB). Partial violation, seconds not minutes; residual
 `o7-runtime-start-scales-with-store`. The boot timeline already carries
@@ -289,7 +289,7 @@ Enforcer: partial. Goal: 1.
 ## Texture — the owner's document is always the owner's
 
 Added 2026-10-09 from the Gate 1 Texture acceptance suite
-(`docs/archive/texture-acceptance-suite.md`) and the clustering assessment
+(`texture-acceptance-suite.md`, in git history prior to 2026-12-16) and the clustering assessment
 `problems/clustering-texture-obligation-closure-2026-10-09.md`. Gate 1 calls
 for Texture's own invariants; these are the first four, each with the
 suite check that measures it.
@@ -355,7 +355,7 @@ regression passed unit tests and an 8-model frozen-candidate review.
    alarm and its staging proof — those become the missions.
 
 
-## Merged from docs/state-homes-inventory-2026-10-08.md (2026-10-08)
+## Merged from state-homes-inventory-2026-10-08.md (2026-10-08, in git history)
 
 **State Homes Inventory.**
 Date: 2026-10-08. Status: **draft inventory** (read-only survey, green). Enforces the proposed operational invariant **O21 — a realization holds no unique state** in the [operational invariants register](operational-invariants-register-2026-10-08.md). Restates, operationally, what [computer-ontology.md](computer-ontology.md) already says: "a realization may be replaced without changing ComputerID" and "realization is

@@ -27,9 +27,8 @@ Supporting docs:
   mechanism, the four-stroke learning engine (forecast, outcome, lesson,
   trust); as built in
   [precommitment-records-practice-2026-11-08.md](precommitment-records-practice-2026-11-08.md).
-  The earlier statements (precommitment records, PSA) are in
-  [archive/learning/](archive/learning/README.md). The Markdown
-  [conjecture-assertion-ledger-2026-06.md](conjecture-assertion-ledger-2026-06.md)
+  The earlier statements (precommitment records, PSA; in git history prior to 2026-12-16) are retired. The Markdown
+  [conjecture-assertion-ledger-2026-06.md](archive/conjecture-assertion-ledger-2026-06.md)
   is its historical ancestor, not the live ledger.
 - [memo-per-computer-frontend-2026-08-13.md](memo-per-computer-frontend-2026-08-13.md)
   — computer-surface frontend is per-computer; host SPA is non-conformance.
@@ -119,7 +118,7 @@ deletion.
 Naming: product names are Autopaper, Autoputer and Autoradio, never camel case.
 "World Wire", "Universal Wire" and "sourcecycled" are retired names for
 Autopaper; code identifiers and routes may still say `universal-wire` until the
-code rename lands (`docs/autopaper-sw-design-2026-10-09.md` §9), which is
+code rename lands (`docs/archive/autopaper-sw-design-2026-10-09.md` §9), which is
 transitional, not endorsed framing. The shared graph of published objects that
 computers adopt onto their own tapes is **the Autopaper object graph**.
 
@@ -688,7 +687,7 @@ Self-development effects do **not** flip a global effects-ON boolean. Every
 effect class runs only through its predeclared multiagent consensus policy
 (`C14`) and audited actuator; the effect-policy shape — rehearsed,
 decision-policy-gated, restore-fenced — is carried from the superseded effects
-Definition (`archive/choir-supervised-self-development-effects-2026-08-11.md`)
+Definition (`choir-supervised-self-development-effects-2026-08-11.md`, in git history prior to 2026-12-16)
 as design evidence. Reversible computer-local effects may use a lighter qualified
 quorum because restore bounds the excursion; irreversible external or shared
 effects require stronger ex ante evidence, narrower subject binding, durable
@@ -698,7 +697,7 @@ universal approval gate. Restore remains acceptance-fenced and scoped (VM-local
 + release IN; platform/cycle OUT). Computer-surface frontend is IN by
 `C15`/`I25`; the host-global SPA is current non-conformance.
 
-The self-development gate is sequenced by `docs/ACTIVE.md`, not here. Until it
+The self-development gate is sequenced by [the campaign](definitions/choir-campaign-2026-11-27.md) (replacing retired `docs/archive/ACTIVE.md`), not here. Until it
 passes with deployed proof, do not teach "effects remain OFF forever" as the
 destination; teach it as the gate before policy-governed effects.
 Self-development is only real when built on precommitment scoring (owner,

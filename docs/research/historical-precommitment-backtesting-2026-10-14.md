@@ -8,10 +8,10 @@ until a throughline goal file authors them. Not legal advice (§5).
 
 Inherits: [claims, events and entities](../reports/claims-events-entities-ontology-2026-10-14.md)
 (the ontology, settlement by modality, five uncertainties, box score,
-say–do), the [precommitment memo](../archive/learning/precommitment-records.md)
+say–do), the `precommitment memo` (`precommitment-records.md`, in git history prior to 2026-12-16)
 (prequential discipline, the hindsight problem), and
 [media and rights](autopaper-media-and-rights-2026-10-14/README.md).
-`docs/archive/reports/object-graph-retrieval-research-2026-10-14.md` is not on
+`pre-2026-12-16 archive `reports/object-graph-retrieval-research-2026-10-14.md` (in git history)` is not on
 main at this commit and is not drawn on.
 
 ## The brief (owner, 2026-10-14, about 17:30 UTC)

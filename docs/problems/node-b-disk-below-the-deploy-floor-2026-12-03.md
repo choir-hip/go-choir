@@ -32,7 +32,7 @@ space itself.
   not disk).
 
 - The same refusal is on record five times before
-  (`docs/archive/problems/node-b-deploy-disk-headroom-2026-10-04.md`,
+  (`pre-2026-12-16 archive `problems/node-b-deploy-disk-headroom-2026-10-04.md` (in git history)`,
   `docs/problems/node-b-deploy-refused-disk-headroom-2026-11-11.md`); the
   floor was 90 GiB in October and is 60 now.
 - Growth, from the host's hourly growth meter, 02:00 UTC on 2026-12-02 to

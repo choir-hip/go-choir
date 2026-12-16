@@ -12,7 +12,7 @@ to 26), [autoradio-turns-2026-11-10.md](autoradio-turns-2026-11-10.md), the
 goal file
 [choir-autoradio-pass1-2026-11-10.md](../definitions/choir-autoradio-pass1-2026-11-10.md),
 and the archived
-[programming engine design](../archive/reports/autoradio-programming-engine-2026-10-14.md)
+`programming engine design` (`autoradio-programming-engine-2026-10-14.md`, in git history prior to 2026-12-16)
 (October; much of its stream model survives here, cut down).
 
 Evidence marks: **[code]** read in this repository at `25d6d85cd` with a

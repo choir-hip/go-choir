@@ -4,7 +4,7 @@ Status 2026-10-30: Store A and Store B are deleted; the equivalent DDL question 
 
 Status: open; documented, not fixed. Class of a fix: red (key escrow,
 store schema). Found by the Store A pre-split liveness investigation
-(docs/archive/evidence/store-a-pre-split-tables-2026-10-29.md).
+(pre-2026-12-16 archive `evidence/store-a-pre-split-tables-2026-10-29.md` (in git history)).
 
 `computer_key_escrows`, `computer_key_escrow_transparency`,
 `computer_key_unwrap_requests` and `computer_key_unwrap_approvals` are

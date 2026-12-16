@@ -42,7 +42,7 @@ finish:
     running computer no longer needs and reads older history from the tape;
     receipts held by segment; sealed payloads compressed with shared
     context; an updater directory bounded to the current release and its
-    predecessor; and a per-computer byte budget in docs/ACTIVE.md with the
+    predecessor; and a per-computer byte budget in docs/archive/ACTIVE.md with the
     measured value beside each line.
   acceptance:
     - action: read the paper's per-op tape counters over a day of ordinary work after T1 and T2 are deployed

@@ -7,7 +7,7 @@ management, research; scratchpad trace_all.sh snapshots, 18:05–18:40Z).
 
 - Every management cell ran twice under one call id. The duplicate's failure
   read as an API error after the original had already committed
-  (docs/archive/problems/responses-stream-duplicates-tool-calls-2026-10-10.md).
+  (pre-2026-12-16 archive `problems/responses-stream-duplicates-tool-calls-2026-10-10.md` (in git history)).
 - Every delegated cast was reaped before its spawn, so management's correct
   `choir.Cast("engineering", …)` never produced engineering work
   (docs/problems/delegated-cast-authority-dies-with-the-caster-turn-2026-10-10.md).
@@ -96,7 +96,7 @@ management, research; scratchpad trace_all.sh snapshots, 18:05–18:40Z).
   (`internal/store/lifecycle_texture_target.go`) requires the caller run
   to be the creating run. That run-level provenance is deliberate (the
   August 8 test "same channel is not provenance"; kept intact in
-  docs/archive/evidence/effects-red-texture-caller-reactivate-2026-08-17.md), so
+  pre-2026-12-16 archive `evidence/effects-red-texture-caller-reactivate-2026-08-17.md` (in git history)), so
   this record does not change it. The defect is the message. One error
   string covers seven conditions (wrong id, scope, trajectory, closed
   status, assignee, authority profile, provenance) and says nothing about

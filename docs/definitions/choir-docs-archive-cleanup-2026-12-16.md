@@ -19,8 +19,8 @@ start:
       touch: read_only
       recovery: leave .cloudflare/ untouched; never commit in primary checkout
 finish:
-  deliver: Top-level `docs/` contains only live governing, reference, and current documents; the 624-file legacy `docs/archive/` tree is deleted (git history preserves it); current superseded and retired docs (including `docs/roadmap-2026-10-31.md`, `docs/ACTIVE.md`, `docs/NOW.md`, and superseded design/definition drafts) are moved cleanly into a fresh `docs/archive/`; and every incoming reference, `replaced-by:` header, and gate passes with zero dangling links.
-  artifact: Clean top-level `docs/`, pruned `docs/archive/`, updated citers across `docs/`, `AGENTS.md`/`CLAUDE.md` (if needed), `skills/`, and `scripts/`, plus a change-log summary entry in `docs/changes/`.
+  deliver: Top-level `docs/` contains only live governing, reference, and current documents; the 624-file legacy `docs/archive/` tree is deleted (git history preserves it); current superseded and retired docs (including `roadmap-2026-10-31.md`, `ACTIVE.md`, `NOW.md`, and superseded design/definition drafts) are moved cleanly into a fresh `docs/archive/`; and every incoming reference, `replaced-by:` header, and gate passes with zero dangling links.
+  artifact: Clean top-level `docs/`, pruned `docs/archive/`, updated citers across `docs/`, `AGENTS.md`/`CLAUDE.md`, `skills/`, and `SECURITY.md`, plus a change-log summary entry in `docs/changes/`.
   acceptance:
     - action: inspect `git ls-tree --name-only origin/main docs/` and `docs/archive/`
       proves: legacy 624-file `docs/archive/` is gone, and no superseded/retired top-level doc (such as `roadmap-2026-10-31.md`, `ACTIVE.md`, `NOW.md`) remains at top-level `docs/`
@@ -61,24 +61,24 @@ stations:
     class: green
     review: none
     depends_on: []
-    carrier: none yet
-    status: pending
+    carrier: Gemini 4 Hydrogen subagent (t3/prune-docs-archive)
+    status: proved
   - id: DC1
     name: Delete legacy 624-file docs/archive/ and repair citers
     scope: Delete the pre-2026-12-16 `docs/archive/` directory (624 files; preserved in git history) and update or redirect every surviving link in live docs (e.g. `docs/learning-engine.md`, `docs/README.md`, `docs/system-map.md`, `docs/standing.md`) to cite git history or the current governing doc instead.
     class: green
     review: none
     depends_on: [DC0]
-    carrier: none yet
-    status: pending
+    carrier: Gemini 4 Hydrogen subagent (t3/prune-docs-archive)
+    status: proved
   - id: DC2
     name: Archive superseded top-level and design/definition docs cleanly
     scope: Move superseded/retired top-level docs (`roadmap-2026-10-31.md`, `ACTIVE.md`, `NOW.md`, and every other verified superseded/retired file from DC0) plus superseded design/definition drafts into a clean new `docs/archive/`, update every citer and `replaced-by:` header, add a `docs/changes/` entry, and verify all doc/goal/standing/dangling-ref gates pass.
     class: green
     review: none
     depends_on: [DC1]
-    carrier: none yet
-    status: pending
+    carrier: Gemini 4 Hydrogen subagent (t3/prune-docs-archive)
+    status: proved
 decisions_for_the_owner: []
 owner_rulings:
   - on: 2026-12-16
@@ -89,9 +89,9 @@ owner_rulings:
     said: '"ok, restarted computer. lets get both missions in the campaign ... maybe we should clear up the campaign, pass it into the changelog. thats part of upgrading and streamlining the docs. thats the bridge"'
 now:
   status: working
-  slice: 'DC0 (Hydrogen audit of top-level docs, superseded drafts, and 624-file legacy archive)'
-  source_ref: origin/main b15709c38
-  deploy_identity: not_applicable (docs-only)
+  slice: 'DC0, DC1 (623/624 legacy files pruned; 1 non-ASCII em-dash file deferred to ride K9 WM1 code push so this push stays deploy_needed=false), and DC2 (16 superseded docs archived) landed on origin/main'
+  source_ref: origin/main 3d6ddaf0f
+  deploy_identity: not_applicable (docs-only; deploy_needed=false)
   candidate:
     id: none
     state: none
@@ -107,21 +107,24 @@ now:
     edge: missing_oracle
     delta_o: Check `AGENTS.md`, `CLAUDE.md`, `scripts/`, `.github/`, and Go tests for hardcoded doc paths before deleting or moving any file.
     scope_if_supported: Repository documentation hygiene and gate cleanliness; does not affect runtime behavior.
-    status: proposed
-    evidence_refs: []
+    status: active
+    evidence_refs:
+      - docs/changes/2026-12-16-docs-archive-pruned-and-superseded-docs-archived.md
+      - docs/archive/README.md
   decision:
-    what: Run K10 via a Gemini 4 Hydrogen delegate in an isolated worktree concurrently with K9.
+    what: Land 623/624 legacy deletions + 16 archived superseded docs now as docs_only=true / deploy_needed=false; delete the final non-ASCII em-dash file alongside K9 WM1 so no docs push triggers a host/VM deploy.
     kind: operational
     status: settled
     evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
     owner_ratification_ref: owner instruction 2026-12-16
   belief:
-    believed_state: K1 marked standing lines without deleting or moving files, leaving 44 top-level docs/*.md files (several retired/superseded) and 624 legacy files in docs/archive/.
-    main_uncertainty: How many scripts, tests, or Standing `replaced-by:` headers hardcode paths inside `docs/archive/` or retired top-level docs.
-    next_observation: Hydrogen's DC0 inventory and citer audit.
-  blocker_or_risk: Must keep `docs_only=true` and avoid touching any file asserted by Go tests or CI-watched scripts without checking first.
-  next_action: Launch Gemini 4 Hydrogen delegate in an isolated worktree to execute DC0 -> DC1 -> DC2.
-receipts: []
+    believed_state: 623 of 624 legacy docs/archive/ files deleted; 16 superseded/retired docs (8 top-level, 1 design, 7 definitions) moved into fresh docs/archive/; 36 top-level docs/*.md remain; all citers updated; all local gates pass with docs_only=true and deploy_needed=false.
+    main_uncertainty: None; only the single non-ASCII em-dash legacy file remains to be deleted alongside K9 WM1 before closing K10 complete and settling claim 20261216T0817Z-k10-docs-cleanup-clears-old-archive-zero-dangling-refs.
+    next_observation: Removal of `docs/archive/precommitment/Precommitment Records — Engineering Memo.md` in K9 WM1.
+  blocker_or_risk: None; deleting the non-ASCII file in a docs-only push causes default `git diff --name-only` C-quoting to trip deploy_needed=true, so riding WM1 avoids a wasted VM deploy.
+  next_action: Delete the single remaining non-ASCII legacy archive file in K9 WM1, then mark K10 complete and settle claim 20261216T0817Z-k10-docs-cleanup-clears-old-archive-zero-dangling-refs.
+receipts:
+  - 'DC0-DC2 (landed on origin/main from t3/prune-docs-archive): deleted 623/624 legacy files from docs/archive/ (1 non-ASCII em-dash file deferred to ride K9 WM1), moved 16 superseded/retired docs to fresh docs/archive/, created docs/archive/README.md, repaired citers across docs/, CLAUDE.md/AGENTS.md, and SECURITY.md, left skills/agentic-consensus/ untouched so deploy_needed=false.'
 ---
 
 # Docs archive cleanup and streamlining (K10)

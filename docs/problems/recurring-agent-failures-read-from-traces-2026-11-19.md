@@ -1,7 +1,7 @@
 # Recurring agent failures read from traces, and a clustering assessment (2026-11-19)
 
 Station L1 of
-[the night's goal file](../archive/definitions/choir-night-exact-vectors-learning-2026-11-19.md).
+`the night's goal file` (`choir-night-exact-vectors-learning-2026-11-19.md`, in git history prior to 2026-12-16).
 Read-only; nothing was changed. The owner, 2026-11-19: "we need to review the
 traces and investigate all the problems eg the 3090 read loop. where we have
 repeated problems there may be solutions. but note that if the problems are at
@@ -62,9 +62,9 @@ health probe's answers waiting on the store). No `vacuumIntoCopy` or
 [compact-copy-grows-the-host-image-and-restarts-discard-it-2026-11-15.md](compact-copy-grows-the-host-image-and-restarts-discard-it-2026-11-15.md)
 is not what holds it now; the holders are object-graph reads. Earlier
 records of the same stall family:
-[the archived holder list of 2026-10-23](../archive/problems/paper-remaining-store-stall-holders-2026-10-23.md)
+`the archived holder list of 2026-10-23` (`paper-remaining-store-stall-holders-2026-10-23.md`, in git history prior to 2026-12-16)
 and the storage mission
-([ACTIVE.md](../ACTIVE.md), store once). Verdict: the rate is the same on
+(`ACTIVE.md` (in git history prior to 2026-12-16), store once). Verdict: the rate is the same on
 November 17, 18 and 19 (18, 18, 24 an hour); the 24 is within the day-to-day
 swing (the 18th alone ran 3 to 50). Not re-investigated.
 

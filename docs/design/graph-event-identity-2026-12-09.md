@@ -2,7 +2,7 @@
 
 Standing: undecided | kind: wanted | settled-by: the design review's verdict and the owner's answers in section 11, then the deployed sequential drill of section 10
 
-**Status: step 1b (the host) is built in lane `g1-step1b`, not landed; steps 1c and 2 are a proposal, not built.** Station G1 of [the learning and trust mission](../definitions/choir-learning-trust-2026-12-08.md). Step 1b follows the sameness design's `opened_by` ruling: the graph event object stores the opener capture, written once and never rewritten (a later export naming another opener is `refused:opener_changed`, the row untouched). A change entry: [graph-event-identity-host-side](../changes/2026-12-09-graph-event-identity-host-side.md).
+**Status: step 1b (the host) is built in lane `g1-step1b`, not landed; steps 1c and 2 are a proposal, not built.** Station G1 of `the learning and trust mission` (`choir-learning-trust-2026-12-08.md`, in git history prior to 2026-12-16). Step 1b follows the sameness design's `opened_by` ruling: the graph event object stores the opener capture, written once and never rewritten (a later export naming another opener is `refused:opener_changed`, the row untouched). A change entry: [graph-event-identity-host-side](../changes/2026-12-09-graph-event-identity-host-side.md).
 
 Revision 2 CUT revision 1 (history `1fab5725e`) to steps 1 and 2; merging is deferred (section 9). Revision 3 closed round 3. Revision 4 closes the delta round (seat 1 with file access, seat 2 text only) under the orchestrator's rulings A to G (section 13). It adds no mechanism beyond the rulings and the earlier rulings, and the list is complete, so each is seen:
 

@@ -25,7 +25,7 @@ mandatory for them."
    passkeys, for the sensitive acts on their own computers (publishing,
    self-development approval, sign-in from a new device, key creation).
 3. **The Autoradio app is where it lives.** The mobile plan
-   (docs/archive/reports/autoradio-mobile-app-plan-2026-10-14.md) already
+   (pre-2026-12-16 archive `reports/autoradio-mobile-app-plan-2026-10-14.md` (in git history)) already
    makes approvals "one tap plus Face ID" on the phone. The Autoradio
    mission (autoradio-mission-handoff-2026-11-09.md) builds the named,
    revocable device (lane S1) and the push relay this needs.

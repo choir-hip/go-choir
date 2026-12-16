@@ -11,7 +11,7 @@ at the end). Mutation class of the build: red (auth and session).
 Owner, 2026-10-14: "In addition to pass keys, we should have email magic link
 auth. I don't want to deal with the Google setup or Apple or other sign in
 with X systems quite yet." (station LA,
-docs/archive/reports/roadmap-sequencing-appdev-security-2026-10-14.md). Owner,
+pre-2026-12-16 archive `reports/roadmap-sequencing-appdev-security-2026-10-14.md` (in git history)). Owner,
 2026-10-31: "for mac, we should think about how to enable fully automated
 testing ... I've been meaning to have a non-passkey method actually", and "Yes,
 email signin design. Let's design and review that and move forward with it on

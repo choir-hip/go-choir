@@ -8,10 +8,9 @@ modes and how to extend each part. The theory is the four-stroke learning
 engine, [learning-engine.md](learning-engine.md) (2026-11-14), whose words map
 onto this document's: a precommitment record is a forecast, a settlement is an
 outcome. The earlier theory is
-[psa-theory-2026-11-08.md](archive/learning/psa-theory-2026-11-08.md) and the
-longer, earlier statement is
-[precommitment-records.md](archive/learning/precommitment-records.md), both
-archived; this document replaces the latter's engineering sections (4 to 6) as
+`psa-theory-2026-11-08.md` and the
+longer, earlier statement `precommitment-records.md` (both
+in git history prior to the 2026-12-16 archive prune); this document replaces the latter's engineering sections (4 to 6) as
 the description of what runs. The plan
 ([design/modular-architecture-plan-2026-11-04.md](design/modular-architecture-plan-2026-11-04.md))
 and the ledger

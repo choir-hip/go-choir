@@ -137,7 +137,7 @@ finish:
         Per app, FP0 judges the -next candidate from the engineer's real-content
         screenshots plus its own export, against every feature in the spec and
         every design-bar check, in the seven presets at 1100x750 and 390px;
-        pass or fail per item in docs/evidence/selfdev-apps-feature-judgments-2026-11.md.
+        pass or fail per item in selfdev-apps-feature-judgments-2026-11.md (planned artifact).
       proves: feature complete and designed, not asserted
       evidence_class: screenshots of real content plus code read
     - action: >-

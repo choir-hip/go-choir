@@ -329,7 +329,7 @@ hierarchical model, reader-signal custody.
 The retired-name rename (owner: "Put that on the docket ... extra credit for
 auto paper if we finish up before I re-engage tomorrow"): World Wire, Universal
 Wire and sourcecycled become Autopaper in code
-(`docs/autopaper-sw-design-2026-10-09.md` section 9). Stored names on tapes and
+(`docs/archive/autopaper-sw-design-2026-10-09.md` section 9). Stored names on tapes and
 in the object graph are a migration, not a rename; change identifiers and
 labels only, and write down what stored names remain.
 

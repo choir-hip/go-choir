@@ -290,7 +290,7 @@ receipts: []
 
 # Autoradio on Android — parity with the shipped Exact iOS app
 
-Standing: governing | kind: wanted | settled-by: owner 2026-11-25, quoted in this file's authority field (line 4); live goal in docs/ACTIVE.md
+Standing: governing | kind: wanted | settled-by: owner 2026-11-25, quoted in this file's authority field (line 4); live goal in docs/archive/ACTIVE.md
 
 This is the existing Android mission, reactivated and expanded by the owner on
 2026-11-25. Update this file in place; do not author a second Android goal.
@@ -363,8 +363,8 @@ Each behavior station lands separately with its class, review, rollback and
 `Ring-Expedite`. Red stations get their own frozen review and deployed proof;
 a send-back is repaired and re-reviewed, never re-run unchanged. Every landing
 updates `docs/changes.md`; a status change updates `current-architecture.md` and
-`system-map.md` in the same change. Update this goal, `docs/ACTIVE.md` and
-`docs/mission-graph.yaml` when a station changes state.
+`system-map.md` in the same change. Update this goal, `docs/archive/ACTIVE.md` and
+`mission-graph.yaml (retired 2026-12-01)` when a station changes state.
 
 Do not stop at a checkpoint, a passing local suite, an APK or a polished
 benchmark. Continue until every acceptance row passes or a named blocker remains

@@ -1,6 +1,6 @@
 # Start here, October twentieth
 
-Status 2026-10-30: this orientation letter is from 2026-10-20 and points at stale state. Start from [ACTIVE](../ACTIVE.md) and [the data system frame](../design/choir-data-system-frame-2026-10-30.md).
+Status 2026-10-30: this orientation letter is from 2026-10-20 and points at stale state. Start from `ACTIVE` (`ACTIVE.md`, in git history prior to 2026-12-16) and [the data system frame](../design/choir-data-system-frame-2026-10-30.md).
 
 I wrote this early on Tuesday, October twentieth, before you woke. It covers the night's work, from about ten in the evening your time until morning. It replaces the handoff file you asked me to drop. It says what changed, what needs you, and which documents to read, in order.
 
@@ -83,7 +83,7 @@ The paper now has the shape of a real paper: related reading, an honest label, a
   - docs/reports/source-coverage-gap-analysis-2026-10-20.md
   - docs/reports/yaegi-upstream-issue-draft-2026-10-20.md
   - docs/problems/related-stories-dead-end-2026-10-20.md
-  - docs/archive/problems/guest-store-compaction-scheduled-2026-10-20.md
+  - pre-2026-12-16 archive `problems/guest-store-compaction-scheduled-2026-10-20.md` (in git history)
   - docs/reports/telemetry-batching-design-2026-10-20.md
   - docs/problems/hostauth-enforce-flip-2026-10-20.md
   - docs/problems/event-layer-false-merges-at-marginal-p-2026-10-16.md, last section

@@ -233,7 +233,7 @@ receipts:
 Standing: governing | kind: decided | settled-by: owner ratification 2026-12-16 (origin/main 691933046) and instruction to make this the active throughline mission in the campaign
 
 Active mission **K9** of [the campaign](choir-campaign-2026-11-27.md), superseding
-[K8 (learning and trust)](choir-learning-trust-2026-12-08.md) while keeping
+[K8 (learning and trust)](../archive/definitions/choir-learning-trust-2026-12-08.md) while keeping
 K8's landed foundations (`G7` rectified in [docs/learning-engine.md](../learning-engine.md),
 `G10` slice 1 in `internal/messagekinds`, and `G2a`/`G1` step 1b in `7a04185c2`).
 

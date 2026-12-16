@@ -41,7 +41,7 @@ finish:
     group commit on the tape; receipts folded past a verified checkpoint; a
     collector that reaps destroyed computers and superseded snapshots by
     itself; a forecast alarm with a growth meter that covers every surface;
-    and a per-surface bound table in docs/ACTIVE.md with the measured value
+    and a per-surface bound table in docs/archive/ACTIVE.md with the measured value
     beside each bound.
   acceptance:
     - action: read the growth ledger for seven consecutive days after the last landing, with no hand release in the window

@@ -1,7 +1,7 @@
 # Restore bases design: three review rounds without convergence
 
 Date: 2026-11-15T06:52Z. Subject:
-docs/archive/design/restore-bases-store-once-2026-11-15.md. Rule applied: three
+pre-2026-12-16 archive `design/restore-bases-store-once-2026-11-15.md` (in git history). Rule applied: three
 rounds without convergence, stop patching and change the approach.
 
 ## What happened

@@ -2,7 +2,7 @@
 
 Problem record: docs/evidence/selfdev-trace-reviews-2026-10-25.md, Round 2
 section 3, and the ledger 03:1x entry in
-docs/archive/definitions/choir-selfdev-readiness-metamission-2026-10-24.ledger.md.
+pre-2026-12-16 archive `definitions/choir-selfdev-readiness-metamission-2026-10-24.ledger.md` (in git history).
 Mutation class: red (the input to Texture's canonical writes). Tier 1
 review: additive, behind a computer setting, one-act rollback.
 

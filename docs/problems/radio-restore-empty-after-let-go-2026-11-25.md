@@ -268,4 +268,4 @@ model is unavailable. Offline proof: with no account or network, the model
 changes the order and writes a transition that the phone actually speaks.
 This is agenda work, after resume, queue depth, early Desk handoff and
 offline paper downloads. The free, paid and organization offering is in
-the [roadmap](../roadmap-2026-10-31.md#autoradio-product-direction-owner-2026-11-25).
+the `roadmap` (`roadmap-2026-10-31.md`, in git history prior to 2026-12-16).

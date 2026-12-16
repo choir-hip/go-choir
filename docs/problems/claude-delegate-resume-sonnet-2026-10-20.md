@@ -53,7 +53,7 @@ less-important apps through self-development, which waits on app packages.
 ## Open risks carried from the slice
 
 - The seccomp fix for the Bun timer (fea6d7c5b,
-  `docs/archive/problems/claude-delegate-bun-timer-seccomp-2026-10-15.md`) was
+  `pre-2026-12-16 archive `problems/claude-delegate-bun-timer-seccomp-2026-10-15.md` (in git history)`) was
   verified on aarch64 in Docker only; this is its first staging run on
   x86_64.
 - Claude's own Bash tool fails inside bwrap without `CAP_SYS_ADMIN` (design

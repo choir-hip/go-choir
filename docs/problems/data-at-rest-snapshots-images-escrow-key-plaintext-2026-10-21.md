@@ -3,12 +3,12 @@
 Status 2026-10-30: SEC-06 stays an open red item; references to the guest Dolt data image are stale (guest state is now SQLite `state.db` on the guest disk, and the escrowed key lives in the control database). Design source for the new data system: [the data system frame](../design/choir-data-system-frame-2026-10-30.md).
 
 Date: 2026-10-21. Station FP9 of the launch first pass
-(`docs/archive/definitions/choir-launch-fp9-keys-recovery-2026-10-21.md`). Mutation
+(`pre-2026-12-16 archive `definitions/choir-launch-fp9-keys-recovery-2026-10-21.md` (in git history)`). Mutation
 class of the fixes: red (snapshot custody, the escrow key, the VMM's file
 view), with one orange item (file modes). Status: documented; no fix yet.
 
 This record re-reads F12 of
-[the isolation security review](../archive/reports/computer-isolation-security-review-2026-10-14.md)
+`the isolation security review` (`computer-isolation-security-review-2026-10-14.md`, in git history prior to 2026-12-16)
 (section 3.8) against main at 0cb66b4cb, because the review's line numbers
 and one number (the 36 hour age limit) have moved, and the private design
 for the blast-radius record (`host-compromise-blast-radius-2026-10-20.md`,

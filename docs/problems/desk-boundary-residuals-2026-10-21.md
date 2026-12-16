@@ -52,7 +52,7 @@ the cap.** `deskWorkerMemoryLimitBytes` is 8 GiB `RLIMIT_AS` in an 8 GiB guest
 unit has `OOMPolicy=continue` and no memory settings
 (`nix/autoputer-vm.nix:929-941`). On 2026-10-16 two runaway cells filled the
 guest and the kernel killed the daemon
-([record](../archive/problems/desk-cell-init-only-for-loop-never-ends-guest-oom-2026-10-16.md));
+(`record` (`desk-cell-init-only-for-loop-never-ends-guest-oom-2026-10-16.md`, in git history prior to 2026-12-16));
 the only mitigation since is `oom_score_adj` 1000 on the worker
 (`desk_worker_memlimit_linux.go`), which orders victims and bounds nothing.
 Capsules sit in a root-level `/sys/fs/cgroup/capsule/<id>`
@@ -173,7 +173,7 @@ Status after the second batch (lane `lane/fp2-b2-on-main`, not deployed):
 ## Merged from docs/problems/desk-cells-run-as-guest-root-and-egress-is-open-2026-10-14.md (2026-10-14)
 
 **Desk Cells Run as Guest Root, and Guest Egress Is Open.**
-Date: 2026-10-14. Found by the computer isolation security review ([docs/archive/reports/computer-isolation-security-review-2026-10-14.md](../archive/reports/computer-isolation-security-review-2026-10-14.md), findings F4 and F6). This record re-reads the code on `origin/main` (980ffaf4e) and adds the guest egress inventory the fix needs. Status: documented; not fixed on main. The fix was local to the owner's iMac until 2026-10-21, w
+Date: 2026-10-14. Found by the computer isolation security review (`pre-2026-12-16 archive `reports/computer-isolation-security-review-2026-10-14.md` (in git history)` (in git history prior to 2026-12-16), findings F4 and F6). This record re-reads the code on `origin/main` (980ffaf4e) and adds the guest egress inventory the fix needs. Status: documented; not fixed on main. The fix was local to the owner's iMac until 2026-10-21, w
 
 (Full text in git history at the path above.)
 

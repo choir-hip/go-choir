@@ -13,7 +13,7 @@ this repo; **[I]** inferred, settled by the probes and predictions in
 section 11.
 
 Owner direction this answers (2026-10-30, the last three entries of
-[the selection definition](../archive/definitions/choir-data-architecture-selection-2026-10-28.md)):
+`the selection definition` (`choir-data-architecture-selection-2026-10-28.md`, in git history prior to 2026-12-16)):
 "We need to be able to restore arbitrarily (within something like a 7, 14,
 or 30 day window for users) so anything bad that happens to a user vm can
 rewind. I think this requires host side encrypted tape and/or
@@ -29,9 +29,9 @@ Inputs, not re-derived here:
 [data at rest problem](../problems/data-at-rest-snapshots-images-escrow-key-plaintext-2026-10-21.md),
 [object storage, revision 12](object-storage-2026-10-30.md),
 [secrets vault, revision 2](secrets-vault-design-2026-10-28.md),
-[data rearchitecture](../archive/design/data-rearchitecture-2026-10-28.md),
-[apply checkpoint without replay](../archive/design/apply-checkpoint-without-replay-2026-10-26.md),
-[precommitment records](../archive/learning/precommitment-records.md) section 6,
+`data rearchitecture` (`data-rearchitecture-2026-10-28.md`, in git history prior to 2026-12-16),
+`apply checkpoint without replay` (`apply-checkpoint-without-replay-2026-10-26.md`, in git history prior to 2026-12-16),
+`precommitment records` (`precommitment-records.md`, in git history prior to 2026-12-16) section 6,
 [tape window sizing](../evidence/tape-window-sizing-2026-10-30.md),
 [new engine storage](../evidence/new-engine-storage-measurement-2026-10-30.md),
 [keep-set accounting](../evidence/keep-set-accounting-2026-10-29.md),
@@ -822,7 +822,7 @@ receipt copy; the record-batch tag.
 ## 11. Precommitted expectations
 
 Round 0k is appended in full to
-`docs/archive/definitions/choir-data-architecture-selection-2026-10-28.precommit.md`;
+`pre-2026-12-16 archive `definitions/choir-data-architecture-selection-2026-10-28.precommit.md` (in git history)`;
 this list is its index. Each record there states its estimate with an 80% interval or a probability, a
 falsifier, the resolving artifact, and what is hard to measure.
 

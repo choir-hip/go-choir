@@ -20,7 +20,7 @@ for supervised self-development first, the World Wire downstream
 Product names are never camel case: Autopaper (or autopaper),
 Autoputer, Autoradio (owner, 2026-10-09). "World Wire", "Universal Wire"
 and "sourcecycled" are retired names for Autopaper; the code rename is a
-TODO in [docs/autopaper-sw-design-2026-10-09.md](autopaper-sw-design-2026-10-09.md) §9.
+TODO in [docs/archive/autopaper-sw-design-2026-10-09.md](archive/autopaper-sw-design-2026-10-09.md) §9.
 The shared graph of published objects that computers adopt onto their own
 tapes is **the Autopaper object graph** (owner, 2026-10-14), never "the
 World Wire object graph".
@@ -154,11 +154,11 @@ file, value criterion, realism axis, typed conjecture, current-state card).
 authoring discipline for new `/goal` files and the goal-file contract the
 existing corpus is written in. The earlier generations of the lineage
 (mission-gradient → parallax → definition → throughline) are deprecated and
-kept for reference only under `docs/archive/skills/` (mirrored in the
+kept for reference only in git history prior to 2026-12-16 (mirrored in the
 `choir-hip/skills` repo under `archived/`) — do not author new `/goal` files
 with them; existing goal files remain valid. The
-roadmap to launch is [docs/roadmap-2026-10-31.md](roadmap-2026-10-31.md)
-(owner, 2026-10-31), and the live station is in [docs/ACTIVE.md](ACTIVE.md);
+roadmap to launch was [docs/archive/roadmap-2026-10-31.md](archive/roadmap-2026-10-31.md)
+(owner, 2026-10-31), and the live station was in [docs/archive/ACTIVE.md](archive/ACTIVE.md) (both retired 2026-12-01 in favor of [docs/big-picture.md](big-picture.md) and [the campaign](definitions/choir-campaign-2026-11-27.md));
 the product mechanism is the four-stroke learning engine
 (`docs/learning-engine.md`; precommitment records are its forecast stroke). For multi-agent review
 panels used at definition or phase gates (code review is risk-tiered; see
@@ -618,11 +618,11 @@ If a behavior-changing commit is pushed:
 The `/goal` string goes stale the moment a station closes. After every
 mission terminal receipt — land, close, or supersedure — **drop the landed
 goal and set the next mission's goal** before stopping: update
-`docs/ACTIVE.md`, repoint `docs/mission-graph.yaml`, and author the next
+`docs/definitions/choir-campaign-2026-11-27.md` (historically `docs/archive/ACTIVE.md` / `mission-graph.yaml`), and author the next
 station's throughline `/goal` file. Delete superseded draft `/goal` files
 outright (a stale draft is not a receipt — keep landed receipts and
-in-flight candidates only). Never leave `docs/ACTIVE.md` /
-`docs/mission-graph.yaml` / `docs/definitions/` pointing at a `blocked`
+in-flight candidates only). Never leave `docs/definitions/choir-campaign-2026-11-27.md` /
+`docs/definitions/` (historically `docs/archive/ACTIVE.md` / `mission-graph.yaml`) pointing at a `blocked`
 draft whose `start.source` anchors a pre-landing ref.
 
 ## Safety

@@ -8,7 +8,7 @@ This file is kept as the record of the design; every command below names a
 script that is gone. The last version of the driver is in git at b7c278da0.
 
 Status: design (green). Station L2 of
-[the night's goal file](../archive/definitions/choir-night-exact-vectors-learning-2026-11-19.md).
+`the night's goal file` (`choir-night-exact-vectors-learning-2026-11-19.md`, in git history prior to 2026-12-16).
 Round 2 answered seat 1's review (four blocking findings) and the lead's
 eleven decisions. Round 3 answers the second review (nineteen findings): the
 driver `scripts/e1` and its self-test were **written by this change**, and

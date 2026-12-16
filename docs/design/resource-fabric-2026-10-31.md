@@ -76,7 +76,7 @@ What exists, read for this document:
 - **Ontology:** forks, single state authority
   ([standing questions](../standing-questions.md) 5), the doctrine's
   invariant I3 ("parent/child is not a control ontology"), the Autopaper
-  object graph and [precommitment records](../archive/learning/precommitment-records.md).
+  object graph and `precommitment records` (`precommitment-records.md`, in git history prior to 2026-12-16).
 - **The Mike repository** (`~/Dev/mike`, read-only). It already ships
   on-device speech, computer-use helpers for macOS, Windows and Linux,
   workstation VMs, organizations and an audit log. §6 builds on it.
@@ -1253,7 +1253,7 @@ These come before most of the builds, and need almost nothing new:
   protocol is a replication protocol; keys in the Keychain.
 - [data system frame](choir-data-system-frame-2026-10-30.md): single writer,
   fenced.
-- [data architecture selection](../archive/definitions/choir-data-architecture-selection-2026-10-28.md):
+- `data architecture selection` (`choir-data-architecture-selection-2026-10-28.md`, in git history prior to 2026-12-16):
   the owner notes on Choir in Choir, oversubscription, the desktop as the
   main host, credits and fallback offload.
 - [outboard capsules](outboard-capsules-arch-11-12-2026-10-22.md): leased

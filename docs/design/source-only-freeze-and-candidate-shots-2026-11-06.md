@@ -18,7 +18,7 @@ A platform (Go) self-development candidate cannot freeze. Evidence is on d@e
     plus `frontend/`.
   - The capsule cannot build it. Its module fetches time out, it has one CPU
     and about 1 GiB, and the link takes about 14 minutes
-    (`docs/archive/problems/selfdev-drill-capsule-cannot-build-autoputer-2026-10-14.md`).
+    (`pre-2026-12-16 archive `problems/selfdev-drill-capsule-cannot-build-autoputer-2026-10-14.md` (in git history)`).
 - Nothing from that tree is installed.
   - Every decision is consensus-made, so the materializer always host-builds
     (`self_development_materializer.go`, `hostBuildRequired`).

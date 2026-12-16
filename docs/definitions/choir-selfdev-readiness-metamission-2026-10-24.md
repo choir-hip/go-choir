@@ -3,7 +3,7 @@ definition_version: 4
 
 # Self-development readiness: the platform upgrades the self-development
 # loop needs, landed in waves, then the first real loop, run end to end.
-# Supersedes docs/archive/definitions/choir-launch-first-pass-metamission-2026-10-21.md
+# Supersedes git-history-archive/definitions/choir-launch-first-pass-metamission-2026-10-21.md
 # (its open items carry over by name, station SR6).
 # Owner 2026-10-24, in session (ledger 19:3x to 20:1x of the first pass,
 # and this file's ledger): "self-development is our priority"; "we should do
@@ -125,7 +125,7 @@ metamission:
         uses the existing media progress kind (I27), not a file or browser
         storage.
     - id: SR6
-      path: docs/archive/definitions/choir-launch-first-pass-metamission-2026-10-21.md (carried items)
+      path: git-history-archive/definitions/choir-launch-first-pass-metamission-2026-10-21.md (carried items)
       readiness: executable
       status: working
       depends_on: []
@@ -188,7 +188,7 @@ metamission:
         published. Red (Texture canonical schema and writes), tier 2. Runs
         now in parallel; the Reader and T1a candidates use it once live.
     - id: PD3
-      path: docs/archive/definitions/choir-pd3-texture-root-desk-2026-10-11.md (drafted 2026-10-11, rewritten 2026-10-25; PD2 landed as fcb424b92)
+      path: git-history-archive/definitions/choir-pd3-texture-root-desk-2026-10-11.md (drafted 2026-10-11, rewritten 2026-10-25; PD2 landed as fcb424b92)
       readiness: executable
       status: complete  # 2026-10-26 00:40, receipts S1 and S2 in its file
       depends_on: [SR5]
@@ -210,7 +210,7 @@ metamission:
         pattern (I26). Red (Texture canonical writes, a new persistent
         agent, store refusals).
     - id: T1a
-      path: docs/archive/definitions/choir-t1a-app-self-development-2026-10-26.md
+      path: git-history-archive/definitions/choir-t1a-app-self-development-2026-10-26.md
       readiness: drafted
       status: working
       depends_on: [SR5, PD3]
@@ -228,7 +228,7 @@ metamission:
         Synthetic DeepSeek. Specs per app: the 2026-10-24 v7 brief
         (_runs/apprewrite/v7/request.txt) is the starting list.
     - id: SR9
-      path: docs/archive/definitions/choir-sr9-library-2026-10-26.md (design docs/design/library-package-propagation-2026-10-26.md; the Choir Library)
+      path: git-history-archive/definitions/choir-sr9-library-2026-10-26.md (design docs/design/library-package-propagation-2026-10-26.md; the Choir Library)
       readiness: drafted
       status: pending
       depends_on: [SR5]
@@ -284,7 +284,7 @@ metamission:
       depends_on: [SR5]
       note: >-
         Tent pole 2, an agentic red-teaming loop on the sandbox layers
-        (docs/archive/reports/boundary-strength-ladder-2026-10-15.md): break, fix,
+        (git-history-archive/reports/boundary-strength-ladder-2026-10-15.md): break, fix,
         break again, each boundary a precommitted claim settled by attack.
     - id: T3
       path: docs/design/computer-update-architecture-rnd-2026-10-24.md U2 to U7 (intent)
@@ -461,14 +461,14 @@ boundaries:
 
 now:
   # 2026-10-26 12:1x: settled checkpoint_incomplete, superseded in ordering by
-  # docs/definitions/choir-consolidate-and-scale-metamission-2026-10-26.md
+  # docs/archive/definitions/choir-consolidate-and-scale-metamission-2026-10-26.md
   # (owner ratified 12:1x). SR5's first real loop is complete; the open
   # stations (T1a apps, SR9 Library, T1c themes, SR7, SR8, the residuals)
   # carry over there by name as F, R and Z. The card below is the last
   # working state, kept as the receipt.
   status: checkpoint_incomplete
   slice: >-
-    T1a (the live station, docs/archive/definitions/choir-t1a-app-self-development-2026-10-26.md):
+    T1a (the live station, git-history-archive/definitions/choir-t1a-app-self-development-2026-10-26.md):
     the apps self-developed to a design bar, one per request, engineering on
     b@c with Synthetic DeepSeek and the Claude delegate (live on b@c since
     2026-10-26 00:12). PD3 complete (S1 and S2 live on b@c; receipt in its
@@ -578,7 +578,7 @@ The tent poles after it, in the owner's order: apps become app agents
 (T1), an agentic red-teaming loop on the sandboxes (T2), and distribution
 with forced security updates (T3). Then the focus returns to Autopaper, with
 prospective self-alignment scoring it first
-(docs/archive/learning/tasks-precommit-icrl-2026-10-24.md), then Autoradio.
+(git-history-archive/learning/tasks-precommit-icrl-2026-10-24.md), then Autoradio.
 
 Ledger: `choir-selfdev-readiness-metamission-2026-10-24.ledger.md`, beside
 this file.

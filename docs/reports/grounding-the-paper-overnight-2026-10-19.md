@@ -74,4 +74,4 @@ The paper ran all night on gpt-6-luna with a clean console. Disk metadata sits n
 - Failing-pair median text: 417, 183, 160, 220, 146, 129, 146, 176 characters. Support records per Texture run: 33, 32, 18, 22, 33, 12, 19, 23 percent.
 - Stories named: Lambie c0fb708e; Alberta referendum v14 to v18; Saudi pub62337ab28 v7; midterm travel v5; Albania v29; France protests v25 to v35.
 - Scripts (session scratchpad): grounding/measure.py, grounding/carried.py, grounding/show.py, grounding/support.py, baseline grounding/baseline-front-20261019T0152.json.
-- Handoff: docs/archive/reports/handoff-2026-10-15.md.
+- Handoff: pre-2026-12-16 archive `reports/handoff-2026-10-15.md` (in git history).

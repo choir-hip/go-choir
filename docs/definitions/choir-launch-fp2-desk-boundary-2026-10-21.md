@@ -3,7 +3,7 @@ definition_version: 4
 
 # Station FP2 of the launch first pass (batch B3, red): the guest desk
 # boundary. Run as `/goal docs/definitions/choir-launch-fp2-desk-boundary-2026-10-21.md`.
-# Spine: docs/archive/definitions/choir-launch-first-pass-metamission-2026-10-21.md.
+# Spine: git-history-archive/definitions/choir-launch-first-pass-metamission-2026-10-21.md.
 # Items: SDC ARCH-02 (the desk manifest, launch item L1-04), ARCH-05, ARCH-07,
 # SEC-01, SEC-02, SEC-13, SEC-15, RES-01, RES-02, RES-03, RES-04
 # (docs/security-density-architecture-checklist-2026-10-21.md).
@@ -393,7 +393,7 @@ would make the worker a real boundary exists on a branch 831 commits behind.
 The memory limit is a virtual address cap in an 8 GiB guest. Records:
 [desk-frame-actions-not-role-checked-by-host](../problems/desk-boundary-residuals-2026-10-21.md),
 [desk-cells-run-as-guest-root-and-egress-is-open](../problems/desk-boundary-residuals-2026-10-21.md),
-[desk-cell-init-only-for-loop-never-ends-guest-oom](../archive/problems/desk-cell-init-only-for-loop-never-ends-guest-oom-2026-10-16.md),
+`desk-cell-init-only-for-loop-never-ends-guest-oom` (`problems/desk-cell-init-only-for-loop-never-ends-guest-oom-2026-10-16.md`, in git history prior to 2026-12-16),
 and the new
 [desk-boundary-residuals-2026-10-21](../problems/desk-boundary-residuals-2026-10-21.md)
 (RES-03, RES-04, SEC-13, SEC-15, ARCH-05, ARCH-07, each with a code reference

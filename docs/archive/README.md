@@ -1,38 +1,22 @@
-# Historical Corpus
+# Choir Documentation Archive
 
-This directory holds historical designs, missions, reviews, and hypotheses
-restored by owner direction on 2026-07-14 from Git history. Most records come
-from snapshot `2783a97a2221cae812f7eb46de840550a4a802d5`; a separately deleted
-historical Vision record is preserved verbatim from its last pre-deletion
-revision (`99a995eb^`).
+Standing: governing | kind: exists | settled-by: K10 docs archive cleanup (docs/definitions/choir-docs-archive-cleanup-2026-12-16.md)
 
-It is intentionally visible and searchable. Its value is recall: an older idea
-may become useful again, may reveal a discarded alternative, or may supply a
-question the current system still has not answered.
+This directory holds superseded and retired documents moved out of top-level
+`docs/`, `docs/design/`, and `docs/definitions/` starting 2026-12-16.
 
-It is not current doctrine, an executable Definition, a current architecture
-claim, or part of the default reading packet. Before acting on a claim here,
-check it against `docs/choir-doctrine.md`, the relevant current domain contract,
-the active Definition, and observed code or staging evidence.
+Documents archived here are **historical records only** — never current
+doctrine, plan, or executable mission authority. For current work see:
 
-This corpus does not restore the pre-purge raw process-evidence or mission-ledger
-corpus. Bounded current evidence receipts remain outside this directory; deleted
-historical raw detail remains available through Git history when needed.
+- Plan: [`../big-picture.md`](../big-picture.md)
+- Active campaign: [`../definitions/choir-campaign-2026-11-27.md`](../definitions/choir-campaign-2026-11-27.md)
+- Architecture & system map: [`../current-architecture.md`](../current-architecture.md), [`../system-map.md`](../system-map.md)
+- Apex doctrine: [`../choir-doctrine.md`](../choir-doctrine.md)
 
-## 2026-10-14 prune
-
-About 580 files were deleted from the docs tree on 2026-10-14 (most of this
-directory's older holdings among them) and about 60 were moved in. The
-deleted files, their reasons and the moves are listed in
-[`PRUNED-2026-10-14.md`](PRUNED-2026-10-14.md); everything is recoverable
-from Git history. Landed station goal files are under `definitions/`, the
-precommitment-record predecessors under `precommitment/`, and the lineage
-skills under `skills/`.
-
-## 2026-11-14 prune
-
-The learning-mechanism documents that the four-stroke learning engine
-([`../learning-engine.md`](../learning-engine.md)) replaces moved to
-[`learning/`](learning/README.md). 38 archive files that nothing else in the
-repository names were deleted; they are listed in
-[`PRUNED-2026-11-14.md`](PRUNED-2026-11-14.md).
+> **Pre-2026-12-16 archive:** 623 of the 624 legacy files previously stored under
+> `docs/archive/` were pruned on 2026-12-16 by K10 to remove stale clutter
+> (`docs/archive/precommitment/Precommitment Records — Engineering Memo.md` stays
+> temporarily until the next code deploy so this docs-only push keeps
+> `deploy_needed=false` under default `git diff` path quoting). Every removed
+> file remains preserved in git history prior to the K10 cleanup commit
+> (`git log -- docs/archive/`).

@@ -118,7 +118,7 @@ metamission:
       exit: >-
         The digest retry inside the hour, mail arrival proof, R0n-09 and
         R0k-06 settled on the paper's snapshot, VM_BOOT_READY_TIMEOUT,
-        R0m-01 and R0m-04; the closing report; docs/ACTIVE.md, the mission
+        R0m-01 and R0m-04; the closing report; docs/archive/ACTIVE.md, the mission
         graph and the next goal file.
 
 start:

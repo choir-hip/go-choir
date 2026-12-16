@@ -78,7 +78,7 @@ finish:
     that holds every registered kind to exactly one writer and every writer to
     a known desk, and a write-gate refusal for a write whose declared writer
     is not the kind's writer, where the call site declares one. ARCH-03: a
-    design note, docs/archive/design/app-package-carries-app-desk-2026-10-21.md.
+    design note, git-history-archive/design/app-package-carries-app-desk-2026-10-21.md.
   acceptance:
     - action: >-
         Staging drill on a test computer (the orchestrator runs it): Cast two
@@ -168,7 +168,7 @@ standing_questions:
     Deleted: the supersede branch of reclaimSupersededAssignmentCapsules.
     Citers to grep and repair in the same commit: engineering_assignment_reclaim_test.go,
     the SDC ARCH-10 text (plan update owed: supersede versus FIFO as a doctrine
-    deviation, now repaired), docs/archive/problems/c1e-b1-engineering-assignments-cancelled-on-arrival-2026-10-14.md
+    deviation, now repaired), git-history-archive/problems/c1e-b1-engineering-assignments-cancelled-on-arrival-2026-10-14.md
     (different cause; unchanged), and any prompt text that tells management a
     new Cast supersedes.
   q4_consumers: >-
@@ -478,7 +478,7 @@ receipts:
   - id: arch03-design
     boundary: define
     identity: 58f369309
-    proof_refs: [docs/archive/design/app-package-carries-app-desk-2026-10-21.md]
+    proof_refs: [git-history-archive/design/app-package-carries-app-desk-2026-10-21.md]
     rollback_ref: git revert of the docs commit
 ---
 

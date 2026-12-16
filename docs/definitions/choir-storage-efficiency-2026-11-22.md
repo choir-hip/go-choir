@@ -222,7 +222,7 @@ receipts:
 
 # Storage efficiency: no store-sized copies, and a store that is measured
 
-Standing: governing | kind: wanted | settled-by: owner 2026-11-22, quoted in this file's authority field (line 4); live in docs/ACTIVE.md
+Standing: governing | kind: wanted | settled-by: owner 2026-11-22, quoted in this file's authority field (line 4); live in docs/archive/ACTIVE.md
 
 On 2026-11-22 Node B ran out of room because the system copies its own
 largest file twice as a matter of routine. This mission removes those copies,

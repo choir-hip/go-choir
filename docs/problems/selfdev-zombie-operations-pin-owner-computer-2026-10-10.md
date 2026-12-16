@@ -66,7 +66,7 @@ so today's work (19834f68, rerun 11) did not create these.
    while others are open. Nothing stopped five attempts in five days from
    piling up.
 
-Related: docs/archive/problems/s0-selfdev-executing-wedge-2026-10-04.md. That doc
+Related: pre-2026-12-16 archive `problems/s0-selfdev-executing-wedge-2026-10-04.md` (in git history). That doc
 covers an operation that stays in executing after its model turn ends,
 while the guest is still up. This doc covers the restart case. The fixes
 below close both cases at the next crash boot. They do not close the live

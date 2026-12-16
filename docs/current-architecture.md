@@ -251,12 +251,12 @@ fresh deploy is not immediately what a computer shows: unknown how long; settle 
 
 ## 11. Known wrong or stale claims in prominent docs (checked 2026-11-16)
 
-- `docs/ACTIVE.md` lines 17 to 18: "one play queue the DJ can edit". Four lists (section 6). Line 48: "Autoradio waits behind both" contradicts lines 12 to 30.
+- `docs/archive/ACTIVE.md` lines 17 to 18: "one play queue the DJ can edit". Four lists (section 6). Line 48: "Autoradio waits behind both" contradicts lines 12 to 30.
 - `docs/reference/AUTORADIO-TURNS.md` line 3: "not deployed". Deployed and proved (C50, C51).
 - `docs/design/autoradio-dj-programme-2026-11-11.md` line 3: "design, nothing built". Slices 1 and 2 are built and proved.
 - `internal/appdesk/required.go` line 29: required set listed as five packages; the file holds one.
 - `docs/current-architecture.md` line 7 (old text): "R-sequence in ACTIVE.md" does not exist; the file never mentions Autoradio.
-- `docs/platform-os-app-state.md` lines 24 to 30: 18 registered apps; registry now loads packages. Line 3 says it is stale.
+- `docs/archive/platform-os-app-state.md` lines 24 to 30: 18 registered apps; registry now loads packages. Line 3 says it is stale.
 - `README.md` lines 148 and 161: embedded Dolt; deleted 2026-10-30.
 - `mobile/README.md` line 183: default configuration lists choir-front, choir-desk and button to talk; the code uses the hands-free listener configuration with holder `saved-answer`. The "Desk contract (not implemented)" section was replaced on 2026-11-22 when the interface-only `ChoirDesk` stub, `RemoteSystem1` and `RemoteProgramme` were deleted.
 - `docs/reference/ON-DEVICE-MODELS.md` line 13: "everything else is untested on any phone"; true for measurement, but it does not say Qwen3-0.6B, Silero and Parakeet are wired into the app.

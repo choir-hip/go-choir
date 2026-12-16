@@ -13,7 +13,7 @@ Each proposal names its own class.
 Sources: the code at `f54f05c42` (`internal/vmmanager`, `internal/vmctl`,
 `internal/capsule`, `nix/node-b.nix`, `nix/autoputer-vm.nix`); the
 reports [vm-density-limits-2026-10-14](../reports/vm-density-limits-2026-10-14.md)
-and [roadmap-sequencing-appdev-security-2026-10-14](../archive/reports/roadmap-sequencing-appdev-security-2026-10-14.md);
+and `roadmap-sequencing-appdev-security-2026-10-14` (`roadmap-sequencing-appdev-security-2026-10-14.md`, in git history prior to 2026-12-16);
 [computer-ontology](../computer-ontology.md); the S9 and SP definitions;
 upstream release notes, docs and security advisories read today through
 the GitHub API and the web (URLs in the Sources section at the end). No

@@ -3,8 +3,8 @@
 **2026-10-01 · Status: describes the live system plus explicitly labeled Target
 transitions.** Companion to [current-architecture.md](current-architecture.md)
 (landed-state tracking) and
-[Precommitment Records — Engineering Memo.md](archive/learning/precommitment-records.md)
-(the learning theory). This document explains the multi-agent machinery itself:
+[learning-engine.md](learning-engine.md)
+(the learning theory; historical `precommitment-records.md` is in git history prior to 2026-12-16). This document explains the multi-agent machinery itself:
 desks, cells, records, packets, wakes — and the record-native messaging
 redesign the owner directed on 2026-10-01.
 
@@ -152,7 +152,7 @@ letter while the addressee never wakes — is impossible by construction.
 ### The five record kinds (target, panel-adjudicated)
 
 The legacy verb set collapses to five primitives
-(`docs/archive/agent-messaging-system-state-2026-10-01.md` §12):
+(`agent-messaging-system-state-2026-10-01.md` §12, in git history prior to 2026-12-16):
 
 - **`precommit`** — staked prediction. Addressed to a desk, it IS the ask:
   "this question will yield material evidence" — and waking the addressee is

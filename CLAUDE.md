@@ -45,8 +45,8 @@ wins unless this file carries a newer, explicitly promoted update.
 - The plan is [docs/big-picture.md](docs/big-picture.md) (owner, 2026-12-01);
   the live missions are
   [the campaign](docs/definitions/choir-campaign-2026-11-27.md), which is
-  the file `/goal` runs. The roadmap of 2026-10-31, `docs/ACTIVE.md` and the
-  mission graph are retired.
+  the file `/goal` runs. The roadmap of 2026-10-31 (`docs/archive/roadmap-2026-10-31.md`), `docs/archive/ACTIVE.md` and the
+  mission graph (in git history) are retired.
 - **Read [docs/system-map.md](docs/system-map.md) first** (owner, 2026-11-22:
   "each compaction you lose context on the complex system"). One page: the
   parts, the numbers, what is not true that a reader would assume, where the

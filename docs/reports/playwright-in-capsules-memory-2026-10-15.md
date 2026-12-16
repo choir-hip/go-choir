@@ -20,12 +20,12 @@ Sources:
   worker VM should carry Playwright/Chromium";
 - [computer ontology](../computer-ontology.md);
 - [VM density limits](vm-density-limits-2026-10-14.md);
-- [computer CPU efficiency](../archive/reports/computer-cpu-efficiency-2026-10-14.md);
+- `computer CPU efficiency` (`computer-cpu-efficiency-2026-10-14.md`, in git history prior to 2026-12-16);
 - [VM backend interface](vm-hypervisor-seam-design-2026-10-21.md);
 - [isolation runtimes](../research/isolation-runtimes-2026-10-14.md). It is
   under `docs/research/`, not `docs/reports/`;
-- [guest memory return](../archive/reports/lr-guest-memory-return-2026-10-14.md);
-- the [backend browser learnings](../archive/backend-browser-substrate-learnings.md);
+- `guest memory return` (`lr-guest-memory-return-2026-10-14.md`, in git history prior to 2026-12-16);
+- the `backend browser learnings` (`backend-browser-substrate-learnings.md`, in git history prior to 2026-12-16);
 - the code at `e9d85a71d`:
   - `internal/vmmanager/balloon.go`;
   - `internal/vmctl/host_admission.go` and `pressure_sustained.go` (both
@@ -147,7 +147,7 @@ cases:
 Free page reporting (`internal/vmmanager/balloon.go`; the balloon is
 configured with `amount_mib: 0` and `free_page_reporting: true`) works like
 this (from docs: Firecracker `docs/ballooning.md` and
-[guest memory return](../archive/reports/lr-guest-memory-return-2026-10-14.md)):
+`guest memory return` (`lr-guest-memory-return-2026-10-14.md`, in git history prior to 2026-12-16)):
 - The guest kernel reports free blocks of at least `page_reporting_order`.
   That is the pageblock order, 2 MiB on x86_64.
 - It reports about 2 seconds after the blocks become free.
@@ -780,7 +780,7 @@ The slice starts with static and mocked routes.
 - The [isolation runtimes](../research/isolation-runtimes-2026-10-14.md)
   report names "fetchers, Chromium" as host-side tools that belong under
   gVisor and are red-team targets.
-- The [security review](../archive/reports/computer-isolation-security-review-2026-10-14.md)
+- The `security review` (`computer-isolation-security-review-2026-10-14.md`, in git history prior to 2026-12-16)
   already lists in-guest Obscura's missing address guard as a finding (F5).
   A host browser driven by guests is a larger version of the same SSRF
   surface.
@@ -790,7 +790,7 @@ The slice starts with static and mocked routes.
   frontend exists only inside a capsule. Exposing a capsule port outward is
   a new ingress path into the capsule.
 - After apply, the served surface needs an owner session. The
-  [backend browser learnings](../archive/backend-browser-substrate-learnings.md)
+  `backend browser learnings` (`backend-browser-substrate-learnings.md`, in git history prior to 2026-12-16)
   already rule: "Do not claim Browser provides live VM view/control because
   a host CDP session can capture screenshots."
 

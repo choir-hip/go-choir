@@ -123,7 +123,7 @@ All citations are at `origin/main` 308513aa3.
   gateway restart (`internal/provider/opencode_keys.go:31-34`).
 - A gateway restart drains for up to 11 minutes (`nix/node-b.nix`
   go-choir-gateway `TimeoutStopSec`), and a drain has taken staging down
-  before (`docs/archive/problems/deploy-takes-staging-down-during-gateway-drain-2026-10-14.md`).
+  before (`deploy-takes-staging-down-during-gateway-drain-2026-10-14.md`, in git history prior to 2026-12-16).
 - OpenCode already has a multi-key pool. It reads `OPENCODE_API_KEY` and
   `OPENCODE_API_KEY_ALT_<n>`, parks a key on 401, 402 and 429, and keeps
   one key per session for the cache (`opencode_keys.go:17-24`, `:98-133`).
@@ -199,7 +199,7 @@ public edge (`nix/node-b.nix:771-773`).
   the sole model for the paper". FP0 did it as a computer-owned config
   write: the paper's `System/model-policy.toml` names chatgpt/gpt-6-luna
   for the defaults and every role, marked `# owner-edited`
-  (`docs/archive/definitions/choir-launch-first-pass-metamission-2026-10-21.ledger.md:875`,
+  (`choir-launch-first-pass-metamission-2026-10-21.ledger.md:875`, in git history prior to 2026-12-16,
   and the 21:53 line that confirms traffic moved).
 - This pin is **soft**. `Assign` gives a concrete model that is a member
   of the default pool the rest of that pool as fallbacks
@@ -283,7 +283,7 @@ prompt cache is kept, exactly as OpenCode does today.
   yield a key.
 
 What this does not protect, stated plainly as FP9 did for the escrow key
-(`docs/archive/definitions/choir-launch-fp9-keys-recovery-2026-10-21.md`, FP9-C2):
+(`choir-launch-fp9-keys-recovery-2026-10-21.md`, FP9-C2, in git history prior to 2026-12-16):
 a root read of Node B's filesystem gets the KEK and the records together.
 Owner ruling R5 (2026-10-23): for now the KEK is only kept out of
 backups. A TPM (`LoadCredentialEncrypted=`) or a network unlock after boot
@@ -674,7 +674,7 @@ The work runs on the owner's computer, through the desks (doctrine `I26`):
 2. Management casts research, and research returns the provider spec with
    citations.
 3. Management files a **precommitment record**
-   (`docs/archive/learning/precommitment-records.md`). It predicts each probe result from
+   (`precommitment-records.md`, in git history prior to 2026-12-16). It predicts each probe result from
    the spec, and the latency and tool-call failure band it expects at each
    stage.
 4. If no vault entry exists for the provider, management escalates "add a

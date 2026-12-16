@@ -18,7 +18,7 @@ The owner, today: working at the limit and wanting to learn faster in
 software architecture, platform engineering and security. This series is
 built for that. Each document takes one part of Choir and walks the same
 arc that the
-[computer isolation security review](../archive/reports/computer-isolation-security-review-2026-10-14.md)
+`computer isolation security review` (`computer-isolation-security-review-2026-10-14.md`, in git history prior to 2026-12-16)
 walks:
 
 1. **Primer.** The general idea, from first principles, as you would meet
@@ -66,7 +66,7 @@ sketches, and the three files most worth reading next.
   (document 1, section 6).
 - **Code still says "universal wire" and "sourcecycle".** Those are retired
   product names; the code rename is a TODO
-  ([Autopaper design](../autopaper-sw-design-2026-10-09.md) §9). Read
+  (`Autopaper design` (`autopaper-sw-design-2026-10-09.md`, in git history prior to 2026-12-16) §9). Read
   them as Autopaper (document 5).
 
 ## How the parts fit
@@ -118,7 +118,7 @@ The numbers in brackets name the document that teaches that part.
    document where availability and security pull against each other.
 4. **Document 4, the computer lifecycle.** The machine underneath: VMs,
    snapshots, memory, deploys. Read the
-   [isolation security review](../archive/reports/computer-isolation-security-review-2026-10-14.md)
+   `isolation security review` (`computer-isolation-security-review-2026-10-14.md`, in git history prior to 2026-12-16)
    right after it; document 4 points there instead of repeating it.
 5. **Document 5, publication and Autopaper.** The whole system composed
    end to end, from a feed item to the front page. It is the best test of
@@ -135,7 +135,7 @@ The numbers in brackets name the document that teaches that part.
 | "is the platform secure enough for strangers?" | 4 (sections 1, 2, 8) | the isolation review, then 3 (section 2, guest identity) and 6 (sections 6 to 8) |
 | "why did the paper stop or publish junk?" | 5 | 2 (section 6, delegation), then 6 (section 10, backpressure) |
 | "why did a deploy or restart hurt?" | 4 (section 7) | 2 (section 7), then 6 (section 9) |
-| "what does a model call cost, and why?" | 3 (sections 3 and 8) | the [prompt cache analysis](../archive/reports/prompt-cache-analysis-2026-10-14.md) |
+| "what does a model call cost, and why?" | 3 (sections 3 and 8) | the `prompt cache analysis` (`prompt-cache-analysis-2026-10-14.md`, in git history prior to 2026-12-16) |
 
 ## How to study with these documents
 
@@ -283,7 +283,7 @@ to read the series.
 [standing questions](../standing-questions.md) (the pre-flight question
 set; every question is backed by a dated failure),
 [agent product doctrine](../agent-product-doctrine.md), and the
-[state and vision report](../archive/reports/choir-state-and-vision-2026-10-14.md).
+`state and vision report` (`choir-state-and-vision-2026-10-14.md`, in git history prior to 2026-12-16).
 Then pick one open problem in `docs/problems/` a week and trace it from
 the problem doc to the code to the fix commit: that is the fastest way
 to turn the series into judgement.

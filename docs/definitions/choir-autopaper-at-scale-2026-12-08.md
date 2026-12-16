@@ -109,7 +109,7 @@ boundaries:
     - 'publisher feeds signed by the publisher, earned reach, an organisation''s private scope: later missions'
     - a worker process per beat in place of a computer per newsroom
     - replicating the paper's store between servers (the durable hosts mission, after station F1 there, here N9)
-    - 'the paper''s learning: attribution, event identity, do-say scores, the front page''s score (docs/definitions/choir-learning-trust-2026-12-08.md, the graph mission)'
+    - 'the paper''s learning: attribution, event identity, do-say scores, the front page''s score (docs/archive/definitions/choir-learning-trust-2026-12-08.md, the graph mission)'
   protected_surfaces:
     - Texture canonical writes and the revision batch
     - the tape, retirement operations and the replay that applies them
@@ -329,7 +329,7 @@ owner_rulings:
   - 'on': '2026-12-08'
     decision: accelerate; the order is prerequisites, the graph and trust, then scale
     said: 'lets accelerate scaling the paper. the prerequisites are important. its all about the "object graph" -- learning trust. then we can scale tokens and sources and. yes, start another orchestrator. and note that i think our token bottleneck can temporarily grow, since we can keep running swe-2-flash while adding opencode new temporary free models muse-ember-1.1-free and subq-savant-1.4-free (test that they work first ofc; then we have to learn their limits so we dont overuse them)'
-    read_as: 'the lead''s reading (about 23:15Z): the prerequisites are stations N1 to N3; the graph mission (docs/definitions/choir-learning-trust-2026-12-08.md) is the second step; scaling tokens and sources is N11, last. The sentence ends at "and." in the words. The two free models are station N12, gated on the vendor''s terms, a test and their limits; the first gate failed (decision ND10).'
+    read_as: 'the lead''s reading (about 23:15Z): the prerequisites are stations N1 to N3; the graph mission (docs/archive/definitions/choir-learning-trust-2026-12-08.md) is the second step; scaling tokens and sources is N11, last. The sentence ends at "and." in the words. The two free models are station N12, gated on the vendor''s terms, a test and their limits; the first gate failed (decision ND10).'
 now:
   status: working
   slice: 'N1, N2 and N3 (the prerequisites) are in motion in lanes k7-run-memory, k7-source-refs and k7-retention, started 2026-12-08 and not landed; N4, N5 and N6 have no dependency and may start in parallel lanes. N7 waits for N1 to N3, N6 and the graph mission''s G1'
@@ -381,7 +381,7 @@ earlier "Autopaper at scale" mission (K7) and becomes the newsroom mission:
 the paper's own writes, several paper computers as clients of the graph, the
 paper's desktop, and tokens and sources last. The earlier "learning and
 trust" file (K8) becomes the
-[graph mission](choir-learning-trust-2026-12-08.md): identity, attribution,
+[graph mission](../archive/definitions/choir-learning-trust-2026-12-08.md): identity, attribution,
 dependability, nowcast and forecast, with the corpus service as custodian.
 The owner, 2026-12-08: "the autopaper is really to be thought of as
 secondary to the corpus graph".
@@ -458,7 +458,7 @@ file as G8, G9 and G10. The ruling on the root Texture, once here, is there.
 
 The paper's learning (identity, attribution, do-say scores, the front
 page's score, the root's forecasts) is the
-[graph mission](choir-learning-trust-2026-12-08.md). It shares two things
+[graph mission](../archive/definitions/choir-learning-trust-2026-12-08.md). It shares two things
 with this one: the rule that a message names a settler who is neither
 sender nor recipient, and the answer to what the root Texture is (GD9), which
 station N5 writes.

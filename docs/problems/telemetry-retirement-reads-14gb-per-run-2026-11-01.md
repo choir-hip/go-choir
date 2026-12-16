@@ -1,7 +1,7 @@
 # Telemetry retirement reads about 14.5 GB of the paper's store per run
 
 Date: 2026-11-01. Found by the paper memory sampler during the guest memory
-cap benchmark (docs/archive/definitions/choir-memory-optimization-2026-11-01.md).
+cap benchmark (pre-2026-12-16 archive `definitions/choir-memory-optimization-2026-11-01.md` (in git history)).
 Mutation class of any fix: orange (store queries).
 
 ## Evidence

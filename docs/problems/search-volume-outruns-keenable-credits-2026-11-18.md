@@ -39,7 +39,7 @@ Two separate things are wrong.
 2. **Demand.** Ten thousand searches a day for one newspaper is not
    explained. Volume rose tenfold in two weeks while the paper's output did
    not. Earlier work found most searches were repeats
-   (`docs/archive/reports/search-efficiency-and-reuse-2026-10-14.md`) and
+   (`pre-2026-12-16 archive `reports/search-efficiency-and-reuse-2026-10-14.md` (in git history)`) and
    added a cache; whether it still catches them at this volume is not known.
 
 ## Investigation, 2026-11-18 (read-only; gateway journal, 41 hours, 19,882 searches)

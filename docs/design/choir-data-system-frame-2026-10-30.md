@@ -280,7 +280,7 @@ Everything Choir stores is one of these. Each has one home.
    64 MiB segments stored as blobs, plus one index row per segment in the
    control database. One copy, host-canonical (owner ruling 2026-10-30, as
    settled in
-   [the 2026-08-16 tape design](../archive/choir-unified-event-tape-design-2026-08-16.md):
+   `the 2026-08-16 tape design` (`choir-unified-event-tape-design-2026-08-16.md`, in git history prior to 2026-12-16):
    "tape is platform-canonical ... Platform must store payloads; guest must be
    able to fetch them on replay").
 2. **Blobs.** One content-addressed store for every body: file chunks, tape
@@ -496,7 +496,7 @@ that the account was deleted, not what it held.
 
 ## 8. Where every current folder goes
 
-Sizes are from the [2026-10-29 inventory](../archive/evidence/node-b-storage-inventory-2026-10-29.md)
+Sizes are from the `2026-10-29 inventory` (`node-b-storage-inventory-2026-10-29.md`, in git history prior to 2026-12-16)
 before that day's deletions; they show which things are large, not today's
 exact bytes.
 

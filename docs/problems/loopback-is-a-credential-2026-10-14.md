@@ -3,7 +3,7 @@
 Status 2026-10-30: still a live credential record. The Dolt auth stage and Dolt residuals below are historical (Dolt is deleted); the remaining exposure is the host loopback services and the PostgreSQL listener. Design source for the new data system: [the data system frame](../design/choir-data-system-frame-2026-10-30.md).
 
 Date: 2026-10-14. Source: the computer isolation security review
-(docs/archive/reports/computer-isolation-security-review-2026-10-14.md, findings
+(pre-2026-12-16 archive `reports/computer-isolation-security-review-2026-10-14.md` (in git history), findings
 F2 and F3, section 3.5), re-checked read-only on Node B at about 19:30 UTC
 and against the code at origin/main 980ffaf4e. Status (2026-10-21): the
 host-internal credential landed (44656ef90) and enforces (9a42a7abb); Dolt
@@ -116,7 +116,7 @@ rules at every service start. A non-root service needs to traverse
 `/var/lib/go-choir/services/<name>/bin/<name>`, its state is under it), and
 opening that directory to others would expose all of the above. The same
 trap already bit goproxy
-(docs/archive/problems/goproxy-unit-cannot-create-cache-2026-10-14.md). Moving
+(pre-2026-12-16 archive `problems/goproxy-unit-cannot-create-cache-2026-10-14.md` (in git history)). Moving
 services to their own users therefore needs, in order: tighten the inner
 modes, give `/var/lib/go-choir` a traversal group, then move each service
 with a recursive `StateDirectory` chown.

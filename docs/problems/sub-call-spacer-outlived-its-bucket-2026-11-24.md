@@ -21,7 +21,7 @@ rule is no switches (the switch audit of 2026-11-03 already ruled it delete).
 
 - 3faa001a1 (2026-10-10) added the spacer so research children stay under the
   gateway's per-computer bucket of 60 calls a minute
-  (`docs/archive/problems/research-fanout-overruns-computer-model-budget-2026-10-11.md`).
+  (`pre-2026-12-16 archive `problems/research-fanout-overruns-computer-model-budget-2026-10-11.md` (in git history)`).
   Its own comment names the premise: "under the gateway's default
   per-computer budget of 60".
 - 433ce4d6e (2026-10-14) extended it to management task model calls and

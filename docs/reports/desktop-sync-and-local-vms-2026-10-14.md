@@ -25,7 +25,7 @@ Inputs:
   (the `vmbackend` seam; on commit b6f27ded4, not yet on `main`)
 - [isolation-runtimes-2026-10-14.md](../research/isolation-runtimes-2026-10-14.md)
   (§5, §6: libkrun and Virtualization.framework for the desktop)
-- [choir-state-and-vision-2026-10-14.md](../archive/reports/choir-state-and-vision-2026-10-14.md)
+- `choir-state-and-vision-2026-10-14.md` (in git history prior to 2026-12-16)
   (mobile and app-store constraints)
 
 External facts come from primary sources where we could find them (Apple,
@@ -608,7 +608,7 @@ port-and-path match with the per-session `state`. Red (auth).
 ## 5. How this connects to the mobile app
 
 There is no mobile code in the repo today. The Autoradio app is vision
-([choir-state-and-vision-2026-10-14.md](../archive/reports/choir-state-and-vision-2026-10-14.md)).
+(`choir-state-and-vision-2026-10-14.md` (in git history prior to 2026-12-16)).
 What carries over:
 
 - **The sync API is the contract.** `files-sync/changes`, If-Match writes,

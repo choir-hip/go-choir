@@ -1,6 +1,6 @@
 # Launch Checklist
 
-Standing: governing | kind: wanted | settled-by: owner direction 2026-10-21 (line 9); linked from docs/ACTIVE.md | note: a living checklist; read it against docs/current-architecture.md
+Standing: governing | kind: wanted | settled-by: owner direction 2026-10-21 (line 9); historically linked from docs/archive/ACTIVE.md | note: a living checklist; read it against docs/current-architecture.md
 
 Date: 2026-10-21. Status: **living checklist, revised after a panel review**;
 tick items as they land. Mutation class of this document: green (docs only).
@@ -264,7 +264,7 @@ the panel's agreed order:
   went to 70% busy at c038df7c6. The next step, four stored generated
   columns (51667a3ce), blocked the paper's boot: adding them rewrites every
   row of `og_objects` on the boot path, holding the store's one connection
-  (docs/archive/problems/stored-column-add-blocks-paper-boot-2026-10-21.md). It was
+  (`stored-column-add-blocks-paper-boot-2026-10-21.md`, in git history prior to 2026-12-16). It was
   reverted in f2c4a3ec3. Measured locally on 20,000 rows: a plain nullable
   column adds in 8 ms and indexes in 94 ms, while a stored generated column
   takes 2.3 to 3.6 s. Next: plain columns that the four writers of
@@ -335,7 +335,7 @@ The batch plan orders them.
 ## Phase 3: self-development
 
 - [ ] **L3-01 (agent): LP S6, the commit gate.** This is the active station
-  (docs/ACTIVE.md; its goal file is reviewed).
+  (docs/archive/ACTIVE.md; its goal file is reviewed).
 - [ ] **L3-02 (agent): S7-0, every first-party app is a package**, with a
   frontend self-development drill in parallel. The branch
   `feat/s7-0-app-packages` is paused. For launch, scope it to the package
@@ -405,7 +405,7 @@ The batch plan orders them.
 - [ ] **L5-01 (agent): related stories, phase 3** (System 1 on). In flight.
 - [ ] **L5-02 (both): op-eds, the rest.** Corrected 2026-10-21: signed-in
   users publishing to an Opinion section is deployed and proven
-  (docs/ACTIVE.md). Before launch: moderation and unpublish (with L9-03).
+  (docs/archive/ACTIVE.md). Before launch: moderation and unpublish (with L9-03).
   House op-eds with forecasts move to post-launch (LP-04).
 - [ ] **L5-03 (both): forecast act and settlement loop.** Moved to
   post-launch (LP-04): the launch condition does not need it.

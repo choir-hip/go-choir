@@ -39,7 +39,7 @@ start:
       - the agents VM has 10 GiB memory and its /home is 96% full (go-build cache 76 GB)
     prior_work:
       - docs/problems/ci-wall-clock-2026-10-24.md (fix landed as 17a7b353f and 1ed31abef; its status line is stale; shard 1 is the new outlier)
-      - docs/archive/choir-ci-optimization-2026-07-16.md
+      - git-history-archive/choir-ci-optimization-2026-07-16.md
 
 finish:
   deliver: >-

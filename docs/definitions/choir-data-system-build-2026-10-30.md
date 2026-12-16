@@ -181,12 +181,12 @@ start:
       The nightly off-host backup failed on 10-30 (restic OOM). Its next
       run, about 03:00 UTC on 10-31, rewrites the 52 GB Store A copy
       inside the data directory
-      (docs/archive/problems/offhost-backup-store-a-copy-and-restic-oom-2026-10-30.md).
+      (git-history-archive/problems/offhost-backup-store-a-copy-and-restic-oom-2026-10-30.md).
     - >-
       Data stores today are Store A (platform Dolt, port 13306), Store B
       (corpus Dolt, port 13307), a Dolt store inside each computer,
       platform-artifacts CAS and tape-seg segments. Inventory in
-      docs/archive/evidence/node-b-storage-inventory-2026-10-29.md.
+      git-history-archive/evidence/node-b-storage-inventory-2026-10-29.md.
     - >-
       Evidence behind the frame, in docs/evidence/:
       tape-window-sizing-2026-10-30, paper-tape-composition-2026-10-30,
@@ -297,7 +297,7 @@ boundaries:
     canonical writes, the boot path, store schema, deletion and key
     delivery. Deleting the old data after the rollback week is black.
   authority_sources:
-    - "owner rulings 2026-10-28..30, recorded in docs/archive/definitions/choir-data-architecture-selection-2026-10-28.md (owner sections) and the frame"
+    - "owner rulings 2026-10-28..30, recorded in git-history-archive/definitions/choir-data-architecture-selection-2026-10-28.md (owner sections) and the frame"
     - CLAUDE.md (mutation classes, review tiers, landing loop, restart rules, No Blocking Asks)
     - docs/choir-doctrine.md (I26 desks, I27 one home per kind)
     - the frame, once frozen in D0
@@ -442,13 +442,13 @@ now:
        any point; checkpoint as a snapshot reference), I2, I3, I5, I6.
     2. Settle R0n-09 and R0k-06 with the paper's snapshot on 10-31.
     3. VACUUM after the paper's first retirement, as a planned act.
-    4. At mission close: the closing report, docs/ACTIVE.md, the mission
+    4. At mission close: the closing report, docs/archive/ACTIVE.md, the mission
        graph and the next station's goal file.
 
 receipts:
   - id: selection-superseded
     boundary: define
-    identity: docs/archive/definitions/choir-data-architecture-selection-2026-10-28.md (terminal receipt 2026-10-30)
+    identity: git-history-archive/definitions/choir-data-architecture-selection-2026-10-28.md (terminal receipt 2026-10-30)
     proof_refs: [docs/design/choir-data-system-frame-2026-10-30.md]
     rollback_ref: git revert of this file's commit
     disposition: the selection goal is superseded by this build; hard gates, the ledger and the differential carry forward
@@ -484,5 +484,5 @@ Owner, 2026-10-30 ~06:30 UTC: "Remember, we are working at agentic speed. We can
 
 Moves go to [`choir-data-system-build-2026-10-30.ledger.md`](choir-data-system-build-2026-10-30.ledger.md).
 Estimates go to the precommitment ledger,
-[`choir-data-architecture-selection-2026-10-28.precommit.md`](../archive/definitions/choir-data-architecture-selection-2026-10-28.precommit.md),
+``choir-data-architecture-selection-2026-10-28.precommit.md`` (`definitions/choir-data-architecture-selection-2026-10-28.precommit.md`, in git history prior to 2026-12-16),
 as new rounds. Earlier rounds are never edited.

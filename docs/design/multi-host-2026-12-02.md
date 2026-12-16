@@ -80,7 +80,7 @@ restarts auth, maild, corpusd and proxy whether or not they changed
 (`.github/scripts/node-b-ci-deploy:474-479`); the proxy's 10-second graceful
 stop gave five 502s on 2026-10-14; the gateway's drain refuses model calls
 for 2 min 39 s, and up to 11 min
-(`docs/archive/reports/l1-deploy-without-site-outage-design-2026-10-14.md:95-129`).
+(`pre-2026-12-16 archive `reports/l1-deploy-without-site-outage-design-2026-10-14.md` (in git history):95-129`).
 Each of these is fixed on one host. And because every committed event is
 already compare-and-swapped at the home before the guest finalizes it
 (`docs/computer-ontology.md`, "The tape"), a lost site loses no committed
@@ -969,7 +969,7 @@ front end embedded in choir.news and popping out to a full-screen web app
 The owner ruled on 2026-12-06 that Node A becomes home, that Node B stays a
 live second host holding a copy of the critical data and not of computers'
 images, and that the offsite copy is the owner's external disk
-([mission](../definitions/choir-multi-host-2026-12-06.md), owner_rulings).
+(`mission` (`choir-multi-host-2026-12-06.md`, in git history prior to 2026-12-16), owner_rulings).
 This section is the route; it replaces the order of stations H1, H0, H2 in
 section 9 for the first switch.
 

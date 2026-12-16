@@ -20,7 +20,7 @@ start:
     - 'The phone app runs llama.cpp on iPhone and Android with Qwen3-0.6B as its first-answer model. Its wrapper calls neither the adapter nor the grammar functions, though both are in the pinned header. The Autoradio desk has no cell: nothing on the phone writes or runs a program today.'
     - 'A desk cell''s program and result leave the working store after 7 days and the model-call row after 14; the system prompt is kept as a hash; the cell event carries no call id; no route reads the tape for training (appendix D).'
     - 'The repository has the parts of an offline grader for desk cells (the Yaegi session, staged intents, typed failures, the reducer''s check) and no evaluation harness for model-written cells (appendix E).'
-    - 'The graph learning (claims, attribution, dependability of sources and entities) is design only; its goal file is docs/definitions/choir-learning-trust-2026-12-08.md. It yields no training labels yet.'
+    - 'The graph learning (claims, attribution, dependability of sources and entities) is design only; its goal file is docs/archive/definitions/choir-learning-trust-2026-12-08.md. It yields no training labels yet.'
     - 'Unknown: every speed and memory figure on the owner''s phones for a 2B model; whether llama.cpp''s adapter converter handles Qwen3.5''s layers; whether a 2B model with an adapter writes valid code or reads as a person''s style; how many recorded cells exist and which model wrote each (needs a read-only count on the server).'
   worktrees:
     - path: the primary checkout

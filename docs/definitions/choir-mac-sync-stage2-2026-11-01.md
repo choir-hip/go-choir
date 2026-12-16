@@ -4,7 +4,7 @@ Standing: undecided | kind: wanted | settled-by: nothing found; now.status revie
 
 Run with `/goal docs/definitions/choir-mac-sync-stage2-2026-11-01.md`.
 
-Roadmap stage 2 (`docs/roadmap-2026-10-31.md`): "The owner's Mac follows its
+Roadmap stage 2 (`docs/archive/roadmap-2026-10-31.md`): "The owner's Mac follows its
 computer's tape, and the groundwork for the whole native layer is laid." Sync
 slice 1 (013c7de93) gives the Mac a verified, read-only local copy of the
 tape and snapshot, with a menu-bar status; email sign-in (d439ba098,
