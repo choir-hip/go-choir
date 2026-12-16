@@ -85,6 +85,9 @@ var builtin = []Manifest{
 		// source-to-event backings, event citations, and grace-buffered
 		// horizon settlements shared across every desk.
 		"choir.wm_entity", "choir.wm_source", "choir.wm_event", "choir.wm_backing", "choir.wm_citation", "choir.wm_settlement",
+		// Durable crash-safe schedule state for the lane-CI world-machine beat
+		// (K9 WM3b): host infrastructure state with no model call.
+		"choir.wm_ci_schedule",
 		// A computer's polls of its corpusd feeds (oped_intake, notice_intake):
 		// host infrastructure state with no model call, so the kernel is its
 		// custodian, not a desk (a desk claim would be a desk protocol change).

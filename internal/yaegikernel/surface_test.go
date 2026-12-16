@@ -50,6 +50,15 @@ func registerSurfaceProbeApp() {
 	if err := deskmanifest.RegisterApp(m); err != nil {
 		panic(err)
 	}
+	// WorldView is a first-party desk's: the read-bounded Methods desk's.
+	md, err := deskmanifest.NewAppDesk(deskmanifest.AppDeskSpec{Name: "app:methods", Verbs: []string{"WorldView", "Precommit", "Report", "Disagreement", "Done"},
+		Taint: deskmanifest.TaintUntrustedInput, UID: 62952, WorkerMaxBytes: 64 << 20, FirstParty: true})
+	if err != nil {
+		panic(err)
+	}
+	if err := deskmanifest.RegisterApp(md); err != nil {
+		panic(err)
+	}
 }
 
 func allSurfaceScopes() []*ChoirScope {

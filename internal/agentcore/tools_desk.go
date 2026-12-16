@@ -1520,6 +1520,14 @@ func (rt *Runtime) deskEgressRead(egrCtx context.Context, deskRole string, cellE
 	if action == yaegikernel.ActionReadMail {
 		return rt.readMailEgress(egrCtx, deskRole, cellExec, payload)
 	}
+	if action == yaegikernel.ActionWorldView {
+		return worldViewEgress(rt, egrCtx, deskRole, cellExec, payload)
+	}
+	if action == yaegikernel.ActionSourceAPI {
+		if err := gateAppDeskSourceAPI(deskRole, payload); err != nil {
+			return nil, err
+		}
+	}
 	if action == yaegikernel.ActionObjectGet {
 		return rt.objectGetEgress(egrCtx, deskRole, cellExec, payload)
 	}

@@ -122,3 +122,84 @@ func TestMailReaderDrillIsAFirstPartyDeskWithAMailReadCeiling(t *testing.T) {
 		t.Errorf("a non-first-party desk registered with ReadMail: %+v", set.Desks)
 	}
 }
+
+// K9 Station WM3b: lane-ci and methods are first-party desks shipped in
+// firstparty.json with image-embedded prompts. Failure modes:
+//  1. lane-ci or methods manifest or prompt is missing or refused;
+//  2. methods gains any raw read/capture/mail/object/SourceAPI verb;
+//  3. lane-ci gains PollSource or WorldView;
+//  4. a third party registers under reserved slugs lane-ci or methods, or
+//     widens either manifest;
+//  5. a non-first-party app desk registers with WorldView or SourceAPI.
+func TestLaneCIAndMethodsAreFirstPartyDesks(t *testing.T) {
+	laneFP, ok := FirstPartyDesk("lane-ci")
+	if !ok {
+		t.Fatal("(1) image ships no lane-ci desk manifest")
+	}
+	methodsFP, ok := FirstPartyDesk("methods")
+	if !ok {
+		t.Fatal("(1) image ships no methods desk manifest")
+	}
+	if p, ok := FirstPartyPrompt("lane-ci"); !ok || len(p) < 40 {
+		t.Fatalf("(1) missing lane-ci prompt: ok=%v len=%d", ok, len(p))
+	}
+	if p, ok := FirstPartyPrompt("methods"); !ok || len(p) < 40 {
+		t.Fatalf("(1) missing methods prompt: ok=%v len=%d", ok, len(p))
+	}
+
+	if rs := Validate(laneFP.Manifest); len(rs) != 0 {
+		t.Fatalf("(1) lane-ci manifest refused: %+v", rs)
+	}
+	if rs := Validate(methodsFP.Manifest); len(rs) != 0 {
+		t.Fatalf("(1) methods manifest refused: %+v", rs)
+	}
+
+	set, rs := Derive([]Event{install(1, laneFP.Manifest), install(2, methodsFP.Manifest)})
+	if len(rs) != 0 || len(set.Desks) != 2 {
+		t.Fatalf("(1) deriving lane-ci + methods: desks=%d refusals=%+v", len(set.Desks), rs)
+	}
+	byName := map[string]deskmanifest.Desk{}
+	for _, d := range set.Desks {
+		byName[d.Name] = d
+	}
+
+	laneDesk := byName["app:lane-ci"]
+	if !laneDesk.FirstParty || !laneDesk.HasVerb("SourceAPI") || !laneDesk.HasVerb("Precommit") || !laneDesk.HasVerb("Done") {
+		t.Fatalf("(1) unexpected app:lane-ci desk: %+v", laneDesk)
+	}
+	if laneDesk.HasVerb("PollSource") || laneDesk.HasVerb("WorldView") {
+		t.Fatalf("(3) app:lane-ci must not hold PollSource or WorldView: %v", laneDesk.Verbs)
+	}
+
+	methodsDesk := byName["app:methods"]
+	if !methodsDesk.FirstParty || !methodsDesk.HasVerb("WorldView") || !methodsDesk.HasGrant("world.view") || !methodsDesk.HasVerb("Done") {
+		t.Fatalf("(1) unexpected app:methods desk: %+v", methodsDesk)
+	}
+	for _, forbidden := range []string{"Read", "ReadCapture", "ReadMail", "SourceAPI", "PollSource", "Get", "List", "SearchWireCorpus", "CorpusTexts"} {
+		if methodsDesk.HasVerb(forbidden) {
+			t.Fatalf("(2) read-bounded methods desk holds forbidden raw verb %s", forbidden)
+		}
+	}
+
+	// (4) Third party or widened manifest under reserved slugs refused.
+	for slug, fp := range map[string]Required{"lane-ci": laneFP, "methods": methodsFP} {
+		wider := fp.Manifest
+		wider.Verbs = append(append([]string{}, wider.Verbs...), "ReadCapture")
+		for label, m := range map[string]Manifest{"third party": goodManifest(slug), "wider": wider} {
+			if rs := Validate(m); !hasCode(rs, CodeReservedName) {
+				t.Errorf("(4) %s %s: Validate=%+v, want reserved_name", slug, label, rs)
+			}
+		}
+	}
+
+	// (5) Non-first-party app desk cannot hold WorldView or SourceAPI.
+	for _, verb := range []string{"WorldView", "SourceAPI"} {
+		thief := goodManifest("thief-" + verb[:4])
+		thief.Package = "wm-thief"
+		thief.OwnedKinds = nil
+		thief.Verbs = append(thief.Verbs, verb)
+		if set, _ := Derive([]Event{install(1, thief)}); len(set.Desks) != 0 {
+			t.Errorf("(5) non-first-party desk registered with %s: %+v", verb, set.Desks)
+		}
+	}
+}

@@ -164,7 +164,7 @@ func TestMA66r1DisclosureSinksAreTheFrameLoopsSinks(t *testing.T) {
 		yaegikernel.ActionReadEvidence, yaegikernel.ActionListEvidence, yaegikernel.ActionGetRunMemoryEntry,
 		yaegikernel.ActionProductAPI, yaegikernel.ActionResearch, yaegikernel.ActionPollSource, yaegikernel.ActionReadCapture,
 		yaegikernel.ActionStories, yaegikernel.ActionSystem1, yaegikernel.ActionRelateStories, yaegikernel.ActionRelate,
-		yaegikernel.ActionSourceAPI, yaegikernel.ActionRequestLease, yaegikernel.ActionObjectGet, yaegikernel.ActionObjectList,
+		yaegikernel.ActionSourceAPI, yaegikernel.ActionRequestLease, yaegikernel.ActionObjectGet, yaegikernel.ActionObjectList, yaegikernel.ActionWorldView,
 	}
 	for _, a := range actions {
 		_, _, gated := egressDisclosure(a, json.RawMessage(`{}`))

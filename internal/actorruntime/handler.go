@@ -229,6 +229,8 @@ func (h *actorHandler) HandleUpdate(ctx context.Context, agentID string, u actor
 		return h.handleInstallReviewRerun(ctx, u, memory)
 	case "source_poll_due":
 		return h.handleSourcePollDue(ctx, u, memory)
+	case agentcore.WMCIDueKind:
+		return h.handleWMCIDue(ctx, u, memory)
 	case "inbox_record":
 		return h.handleInboxRecord(ctx, u, memory)
 	case agentcore.TextureRootDigestKind:
@@ -353,6 +355,19 @@ func (h *actorHandler) handleSourcePollDue(ctx context.Context, u actor.Update, 
 	}
 	if err := h.rt.HandleSourcePollDue(ctx, ownerID, computerID, u.Content); err != nil {
 		return nil, fmt.Errorf("actorruntime: source poll: %w", err)
+	}
+	return memory, nil
+}
+
+// handleWMCIDue runs one durable lane-CI world-machine poll & settlement tick
+// (K9 WM3b). The runtime re-reads the schedule, so stale or replayed wakes do nothing.
+func (h *actorHandler) handleWMCIDue(ctx context.Context, u actor.Update, memory []byte) ([]byte, error) {
+	ownerID, computerID, _, err := parseScopedActorMailboxID(u.ToAgentID)
+	if err != nil {
+		return nil, fmt.Errorf("actorruntime: resolve wm ci scope: %w", err)
+	}
+	if err := h.rt.HandleWMCIDue(ctx, ownerID, computerID, u.Content); err != nil {
+		return nil, fmt.Errorf("actorruntime: wm ci due: %w", err)
 	}
 	return memory, nil
 }

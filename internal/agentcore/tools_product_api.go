@@ -241,6 +241,9 @@ func validateProductAPIRouteFor(ctx context.Context, method, requestURI string) 
 		"/api/leases",
 		// The owner's tap on a disclosure (MA3.6): an owner act no desk reaches.
 		"/api/disclosures",
+		// World-machine raw hypergraph replay and owner CI schedule control:
+		// owner acts, never reachable through management's product_api.
+		"/api/worldmachine/",
 	} {
 		if path == strings.TrimSuffix(blocked, "/") || strings.HasPrefix(path, blocked) {
 			return fmt.Errorf("product_api refuses non-product route %s", path)

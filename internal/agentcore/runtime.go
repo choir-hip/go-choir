@@ -219,6 +219,8 @@ type Runtime struct {
 	projectorStop chan struct{}
 	// sourceSweepStop ends the periodic lost-wake sweep of source schedules.
 	sourceSweepStop chan struct{}
+	// wmCI holds the lane-CI world-machine poll & settlement schedule state.
+	wmCI wmCIScheduleState
 	// cadence is the automatic checkpoint bind (checkpoint_cadence.go).
 	cadence checkpointCadence
 	// snapshots is the periodic snapshot producer (snapshot_producer.go).
@@ -1363,10 +1365,12 @@ func (rt *Runtime) Start(ctx context.Context) {
 	})
 	bootPhase("selfdev_close_after_crash", func() { rt.closeSelfDevelopmentOperationsAfterCrash(ctx) })
 	bootPhase("source_schedules_after_restart", func() { rt.recoverSourceSchedulesAtBoot(ctx) })
+	bootPhase("wm_ci_schedules_after_restart", func() { rt.recoverWMCISchedulesAtBoot(ctx) })
 	bootPhase("platform_polls_after_restart", func() { rt.recoverPlatformPollsAtBoot(ctx, true) })
 	// The sweep repairs a wake lost while the computer stays up (an outage that
 	// poisons wakes); its first pass is one interval after boot.
 	rt.startSourceScheduleSweep(ctx)
+	rt.startWMCIScheduleSweep(ctx)
 	bootPhase("selfdev_materialization_reconcile", func() { rt.triggerSelfDevelopmentReconcile() })
 	// Automatic checkpoints: a standing intent whose ticks are new work. It
 	// binds nothing before its initial delay, and counts from the platform's
@@ -1443,6 +1447,7 @@ func (rt *Runtime) Stop() {
 	rt.stopSnapshotProducer()
 	rt.stopProjector()
 	rt.stopSourceScheduleSweep()
+	rt.stopWMCIScheduleSweep()
 	rt.stopPlatformPolls()
 	rt.stopEventLayer()
 	rt.stopIntakeLabels()

@@ -478,6 +478,7 @@ func (s *ChoirScope) ChoirExports() interp.Exports {
 		"Relate":           func() reflect.Value { return reflect.ValueOf(s.Relate) },
 		"RequestLease":     func() reflect.Value { return reflect.ValueOf(s.RequestLease) },
 		"ReadMail":         func() reflect.Value { return reflect.ValueOf(s.ReadMail) },
+		"WorldView":        func() reflect.Value { return reflect.ValueOf(s.WorldView) },
 		"Get":              func() reflect.Value { return reflect.ValueOf(s.Get) },
 		"List":             func() reflect.Value { return reflect.ValueOf(s.List) },
 		"StoryAnalysis":    func() reflect.Value { return reflect.ValueOf(s.StoryAnalysis) },
@@ -768,6 +769,33 @@ func (s *ChoirScope) ReadMail(ref string) (JSON, error) {
 	}
 	var out JSON
 	err := s.call(ActionReadMail, ReadMailPayload{Ref: strings.TrimSpace(ref)}, &out)
+	return out, err
+}
+
+// WorldView reads a bounded structured summary of this computer's world-machine
+// hypergraph (calibration, self-vs-external score differences, source trust,
+// corpus reputation, active world-model lessons, and collision counts). It is
+// served exclusively to first-party desks holding the world.view grant (such as
+// app:methods) and never returns raw captures or private document bodies.
+func (s *ChoirScope) WorldView(opts map[string]any) (JSON, error) {
+	if !s.deskModule("WorldView") {
+		return nil, fmt.Errorf("choir: WorldView requires the first-party world.view grant")
+	}
+	var payload WorldViewPayload
+	if len(opts) > 0 {
+		raw, err := jsonCellArg(opts)
+		if err != nil {
+			return nil, fmt.Errorf("choir: WorldView: opts: %w", err)
+		}
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&payload); err != nil {
+			return nil, fmt.Errorf("choir: WorldView: opts must be {desk_id, entity_ids, topic_tags, max_lessons, max_diffs, max_entities, include_trust}: %w", err)
+		}
+	}
+	payload.DeskID = strings.TrimSpace(payload.DeskID)
+	var out JSON
+	err := s.call(ActionWorldView, payload, &out)
 	return out, err
 }
 

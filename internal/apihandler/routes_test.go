@@ -70,6 +70,8 @@ func TestRegisterRoutesPreservesCanonicalTable(t *testing.T) {
 		"/api/autoradio/learning",
 		"/api/autoradio/steer",
 		"/api/trust",
+		"/api/worldmachine/replay",
+		"/api/worldmachine/ci-schedule",
 	} {
 		path := path
 		t.Run(path, func(t *testing.T) {

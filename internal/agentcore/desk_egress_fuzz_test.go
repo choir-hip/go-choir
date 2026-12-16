@@ -52,7 +52,7 @@ import (
 var (
 	fuzzEgressActions = []yaegikernel.BrokerAction{
 		yaegikernel.ActionSystem1, yaegikernel.ActionRelateStories, yaegikernel.ActionRelate, yaegikernel.ActionRequestLease,
-		yaegikernel.ActionObjectGet, yaegikernel.ActionObjectList, yaegikernel.ActionProductAPI, yaegikernel.ActionStories,
+		yaegikernel.ActionObjectGet, yaegikernel.ActionObjectList, yaegikernel.ActionWorldView, yaegikernel.ActionProductAPI, yaegikernel.ActionStories,
 		yaegikernel.ActionTextureSearch, yaegikernel.ActionReadEvidence,
 		yaegikernel.ActionListEvidence, yaegikernel.ActionGetRunMemoryEntry, yaegikernel.ActionRead, yaegikernel.ActionPollSource,
 		yaegikernel.ActionSourceAPI, yaegikernel.ActionReadCapture, yaegikernel.ActionSearchWireCorpus,

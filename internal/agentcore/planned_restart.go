@@ -244,6 +244,8 @@ var RestartWorkKinds = map[string]bool{
 	// pre-boot wake carries; the crash boot arms the schedule's next tick
 	// as a new wake (ruling 6, recoverSourceSchedulesAtBoot).
 	"source_poll_due": true,
+	// World-machine lane-CI beat schedule (K9 WM3b): same Law L6 discipline.
+	WMCIDueKind: true,
 	// Cut 1 L3a: a record's wake starts a turn; unread records wait for the
 	// next post-boot commit.
 	"inbox_record": true,

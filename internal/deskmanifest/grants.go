@@ -92,6 +92,16 @@ var catalogue = map[string]grantSpec{
 	"lease.request":     {Verbs: []string{"RequestLease"}},
 	// The Mail custodian's read of the one email a mail.read lease names.
 	"mail.read": {Verbs: []string{"ReadMail"}},
+	// Read-bounded world-machine summary view for the first-party Methods desk
+	// (K9 WM3b, docs/design/world-machine-spec-2026-12-10.md §3.1): exposes
+	// calibration, self-vs-external differences, trust, lessons, and collision
+	// counts without raw world captures or private document texts.
+	"world.view": {Verbs: []string{"WorldView"}},
+	// Host-gateway read-only source API calls (e.g., github_actions for lane-ci
+	// and research's keyed source APIs). Split from source.poll so a first-party
+	// app desk can hold SourceAPI without PollSource; FirstPartyOnlyVerb keeps
+	// non-first-party app desks out.
+	"source.api": {Verbs: []string{"SourceAPI"}},
 	// A package desk's own objects (read-only; generic direct graph writes
 	// Put/Retract were retired in WM2 per world-machine spec R30).
 	"objects.read":        {Verbs: []string{"Get", "List"}},
@@ -147,7 +157,7 @@ var catalogue = map[string]grantSpec{
 	// nothing else changes (the host serves each verb for the run's own owner
 	// and computer whatever the desk).
 	"corpus.read":    {Verbs: []string{"CorpusCaptures", "CorpusTexts", "CorpusNear", "CorpusEdges"}, Privileged: true},
-	"source.poll":    {Verbs: []string{"PollSource", "SourceAPI"}, Privileged: true},
+	"source.poll":    {Verbs: []string{"PollSource"}, Privileged: true},
 	"evidence.read":  {Verbs: []string{"ReadEvidence", "ListEvidence"}},
 	"run.memory":     {Verbs: []string{"RunMemoryEntry"}},
 	"research.spawn": {Verbs: []string{"Research"}, Privileged: true},

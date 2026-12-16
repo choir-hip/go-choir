@@ -266,6 +266,10 @@ func egressReadLabels(action yaegikernel.BrokerAction, payload, result json.RawM
 		// The owner's mail, from outside senders: private to the owner and
 		// untrusted text.
 		return types.NewLabelSet(maildesk.MailLabel, types.LabelWorldUntrusted), true
+	case yaegikernel.ActionWorldView:
+		// Bounded world-machine summaries carry the union of provenance labels
+		// of any active world-model lessons included in the answer.
+		return worldViewReadLabels(result), true
 	case yaegikernel.ActionObjectGet, yaegikernel.ActionObjectList:
 		return objectReadLabels(result), true
 	case yaegikernel.ActionListEvidence:

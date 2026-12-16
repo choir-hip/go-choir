@@ -20,6 +20,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine/laneci"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
 
@@ -776,10 +777,22 @@ func (r *rlmCallReduction) commitWorldModelLesson(ctx context.Context, lessonEve
 	} else {
 		at = at.UTC()
 	}
+	parentDeskID := ""
+	if authorID == laneci.DeskLaneCIID {
+		parentDeskID = laneci.DeskChoirSoftwareID
+		if err := wmEnsureEntity(ctx, wm, worldmachine.Entity{
+			ID:        parentDeskID,
+			Kind:      worldmachine.EntityDesk,
+			CreatedAt: at,
+		}); err != nil {
+			return err
+		}
+	}
 	if err := wmEnsureEntity(ctx, wm, worldmachine.Entity{
-		ID:        authorID,
-		Kind:      worldmachine.EntityDesk,
-		CreatedAt: at,
+		ID:             authorID,
+		Kind:           worldmachine.EntityDesk,
+		ParentEntityID: parentDeskID,
+		CreatedAt:      at,
 	}); err != nil {
 		return err
 	}

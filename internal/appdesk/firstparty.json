@@ -27,5 +27,25 @@
     "taint_class": "untrusted_input",
     "worker_max_bytes": 134217728,
     "owned_object_kinds": ["choir.app.autoradio.run_sheet"]
+  }},
+  {"package": "lane-ci", "version": "1.0.0", "manifest": {
+    "package": "lane-ci",
+    "verbs": ["Precommit", "Report", "Resolve", "SourceAPI", "Done"],
+    "taint_class": "untrusted_input",
+    "worker_max_bytes": 134217728,
+    "owned_object_kinds": [],
+    "accepts": [
+      "forecast first-attempt lane CI outcomes, inspect failing gates or tests, and write world-model lessons"
+    ]
+  }},
+  {"package": "methods", "version": "1.0.0", "manifest": {
+    "package": "methods",
+    "verbs": ["WorldView", "Precommit", "Report", "Disagreement", "Done"],
+    "taint_class": "untrusted_input",
+    "worker_max_bytes": 134217728,
+    "owned_object_kinds": [],
+    "accepts": [
+      "audit desk calibration, self-vs-external score differences, source trust, and collision patterns via WorldView"
+    ]
   }}
 ]}

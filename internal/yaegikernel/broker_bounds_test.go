@@ -207,7 +207,7 @@ var actionPayloads = map[BrokerAction]any{
 	ActionReadEvidence: ReadEvidencePayload{}, ActionListEvidence: ListEvidencePayload{},
 	ActionGetRunMemoryEntry: GetRunMemoryEntryPayload{}, ActionProductAPI: ProductAPIPayload{}, ActionStories: StoriesPayload{}, ActionShotStart: ShotStartPayload{}, ActionShotWait: ShotWaitPayload{}, ActionScreens: ScreensPayload{}, ActionInstallPacket: InstallPacketPayload{},
 	ActionSystem1: System1Payload{}, ActionRelateStories: RelateStoriesPayload{}, ActionRelate: RelatePayload{},
-	ActionRequestLease: RequestLeasePayload{}, ActionObjectGet: ObjectGetPayload{}, ActionObjectList: ObjectListPayload{}, ActionReadMail: ReadMailPayload{},
+	ActionRequestLease: RequestLeasePayload{}, ActionObjectGet: ObjectGetPayload{}, ActionObjectList: ObjectListPayload{}, ActionReadMail: ReadMailPayload{}, ActionWorldView: WorldViewPayload{},
 	ActionCorpusCaptures: CorpusCapturesPayload{}, ActionCorpusTexts: CorpusTextsPayload{}, ActionCorpusNear: CorpusNearPayload{}, ActionCorpusEdges: CorpusEdgesPayload{},
 }
 
@@ -234,6 +234,7 @@ var boundElsewhere = map[BrokerAction]map[string]string{
 	ActionSystem1:       {"questions": "handler: ValidateSystem1Questions (count, id, text, choices, refs, passages)"},
 	ActionRelate:        {"story": "handler: ValidateRelate", "entities": "handler: ValidateRelate (count, name, role, type)"},
 	ActionRelateStories: {"pairs": "handler: ValidateRelateStoriesPairs (count, refs, relation, reason)"},
+	ActionWorldView:     {"include_trust": "boolean; all counts, lists, and response bytes bounded by handler"},
 }
 
 func TestEveryPayloadFieldIsBounded(t *testing.T) {

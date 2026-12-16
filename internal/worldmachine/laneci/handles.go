@@ -16,6 +16,10 @@ const (
 	// (lane-CI) beat desk.
 	DeskChoirSoftwareID = "desk:choir-software"
 
+	// DeskLaneCIID is the world-machine entity ID emitted when the first-party
+	// app:lane-ci desk authors events or wake-end lessons via REPL bundling.
+	DeskLaneCIID = "desk:lane-ci"
+
 	// OriginGitHubActions is the external OriginPublisher stamped on GitHub
 	// Actions run sources (Law L9 external world publisher).
 	OriginGitHubActions = "github.com/choir-hip/go-choir"

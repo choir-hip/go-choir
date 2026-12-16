@@ -322,6 +322,7 @@ var verbDispatch = map[string]dispatch{
 	"Relate":           {"relate", false},
 	"RequestLease":     {"request_lease", false},
 	"ReadMail":         {"read_mail", false},
+	"WorldView":        {"world_view", false},
 	"Get":              {"object_get", false},
 	"List":             {"object_list", false},
 }
@@ -400,7 +401,7 @@ var system = []Desk{
 		// is issued one.
 		Grants: []Grant{G("act.cast"), G("act.ask"), G("act.reply"), G("act.cancel"),
 			G("act.escalate"), G("act.precommit"), G("act.report"), G("act.report_packet"), G("act.resolve"), G("act.disagree"),
-			G("world.read"), G("texture.search"), G("captures.read"), G("source.poll"), G("evidence.read"), G("run.memory"),
+			G("world.read"), G("texture.search"), G("captures.read"), G("source.poll"), G("source.api"), G("evidence.read"), G("run.memory"),
 			G("research.spawn"), G("system1.call"), G("story.relate"), G("capsule.read"), G("corpus.read")},
 		Sandbox:    Sandbox{Profile: "desk_cell", UID: 61003},
 		Taint:      TaintUntrustedInput,
@@ -779,8 +780,8 @@ func validateStructure(d Desk) error {
 var reservedAppSlugs = map[string]bool{
 	"audio": true, "autopaper": true, "autoradio": true, "browser": true, "calendar": true, "compute-monitor": true,
 	"conductor": true, "content": true, "desk": true, "desktop": true, "email": true, "engineering": true,
-	"epub": true, "mail": true, "mail-reader-drill": true,
-	"management": true, "management-task": true, "management_task": true, "owner": true, "pdf": true,
+	"epub": true, "lane-ci": true, "mail": true, "mail-reader-drill": true,
+	"management": true, "management-task": true, "management_task": true, "methods": true, "owner": true, "pdf": true,
 	"podcast": true, "prompt": true, "pulse": true, "research": true,
 	"research-child": true, "research_child": true, "research-web": true, "research_web": true,
 	"research-texture": true, "research_texture": true, "settings": true, "shell": true, "slides": true,
@@ -805,7 +806,7 @@ func Renamed(name string) (string, bool) {
 // carries its own desk under (MA4.7): the slug stays reserved for every other
 // package, and only a spec marked FirstParty, which internal/appdesk sets
 // solely for the manifest the image ships for that package, may take it.
-var firstPartyAppSlugs = map[string]bool{"mail": true, "mail-reader-drill": true, "autoradio": true}
+var firstPartyAppSlugs = map[string]bool{"mail": true, "mail-reader-drill": true, "autoradio": true, "lane-ci": true, "methods": true}
 
 // CarriedByPackage reports whether name is a registered desk that the
 // in-tree first-party package of the same name carries (Desk.Packaged): that
@@ -843,13 +844,15 @@ var leaseGrantName = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 var appDeskVerbs = map[string]bool{
 	"Cast": true, "Ask": true, "Reply": true, "CancelAct": true, "Escalate": true,
 	"Precommit": true, "Report": true, "ReportPacket": true, "Resolve": true, "Disagreement": true,
-	"ReadCapture": true, "RequestLease": true, "ReadMail": true, "Done": true,
+	"ReadCapture": true, "RequestLease": true, "ReadMail": true, "WorldView": true, "SourceAPI": true, "Done": true,
 	"Get": true, "List": true,
 }
 
 // FirstPartyOnlyVerb reports whether verb is an app-desk verb that only a
 // first-party desk (AppDeskSpec.FirstParty) may hold.
-func FirstPartyOnlyVerb(verb string) bool { return verb == "ReadMail" }
+func FirstPartyOnlyVerb(verb string) bool {
+	return verb == "ReadMail" || verb == "WorldView" || verb == "SourceAPI"
+}
 
 // AppDeskSpec is what an app package's desk manifest declares (ARCH-03).
 type AppDeskSpec struct {
@@ -900,11 +903,10 @@ func NewAppDesk(spec AppDeskSpec) (Desk, error) {
 		if !appDeskVerbs[v] {
 			return Desk{}, fmt.Errorf("app desk %s: verb %s is not available to app desks", spec.Name, v)
 		}
-		// ReadMail reaches the owner's mailbox through Mail's lease: only a
-		// first-party desk holds it while non-first-party desks stay out
-		// (R24, plan section 12.1).
+		// FirstPartyOnlyVerb gates first-party-only verbs (ReadMail, WorldView,
+		// SourceAPI) so non-first-party app desks stay out.
 		if FirstPartyOnlyVerb(v) && !spec.FirstParty {
-			return Desk{}, fmt.Errorf("app desk %s: verb ReadMail is a first-party desk's", spec.Name)
+			return Desk{}, fmt.Errorf("app desk %s: verb %s is a first-party desk's", spec.Name, v)
 		}
 	}
 	for _, k := range spec.LeaseKinds {

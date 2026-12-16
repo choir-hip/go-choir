@@ -82,6 +82,12 @@ const (
 	// (modular architecture drill P4). The host takes the reading desk and run
 	// from the session and serves the ref only when the run holds the lease.
 	ActionReadMail BrokerAction = "read_mail"
+	// ActionWorldView reads bounded world-machine summary metrics (calibration,
+	// self-vs-external differences, source trust, corpus reputation, active
+	// world-model lessons, and collision counts) for the read-bounded Methods
+	// desk: choir.WorldView (K9 WM3b). Never returns raw captures or document
+	// bodies.
+	ActionWorldView BrokerAction = "world_view"
 )
 
 // BrokerRequest is the flat DTO sent from an untrusted Yaegi activation to the broker.
@@ -427,6 +433,19 @@ type ReadMailPayload struct {
 	Ref string `json:"ref"`
 }
 
+// WorldViewPayload defines ActionWorldView: bounded summary query over the
+// computer's world-machine hypergraph (K9 WM3b). Every field is optional and
+// strictly bounded; raw captures and private document bodies are never returned.
+type WorldViewPayload struct {
+	DeskID       string   `json:"desk_id,omitempty"`
+	EntityIDs    []string `json:"entity_ids,omitempty"`
+	TopicTags    []string `json:"topic_tags,omitempty"`
+	MaxLessons   int      `json:"max_lessons,omitempty"`
+	MaxDiffs     int      `json:"max_diffs,omitempty"`
+	MaxEntities  int      `json:"max_entities,omitempty"`
+	IncludeTrust bool     `json:"include_trust,omitempty"`
+}
+
 // ObjectGetPayload defines ActionObjectGet: one object of the desk's package
 // by kind and id (MA3.8).
 type ObjectGetPayload struct {
@@ -504,7 +523,7 @@ func (r *BrokerRequest) Validate() error {
 	case ActionExec, ActionReadFile, ActionWriteFile, ActionListDir,
 		ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionTextureSearch,
 		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry,
-		ActionProductAPI, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail,
+		ActionProductAPI, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView,
 		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges:
 		return nil
 	default:
