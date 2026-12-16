@@ -1,0 +1,136 @@
+---
+definition_version: 7
+readiness: executable
+review:
+  reviewer: owner (2026-12-16 direct instruction to make docs archive cleanup a concurrent campaign mission run by a Hydrogen subagent)
+  frozen_ref: b15709c382b0d8571fbf4385d5dadaa61c0cb8a3
+  verdict: accept
+  evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
+start:
+  captured_at: 2026-12-16T08:17Z
+  source:
+    canonical_ref: origin/main b15709c38
+    deploy_identity: staging on 6b4f4b2a986bea6629e269a8963d1c0f91eba0f4 (docs-only mission; does not deploy)
+  worktrees:
+    - path: /Users/wiz/Dev/go-choir
+      status: dirty
+      class: generated_temp
+      owner: primary checkout (.cloudflare/ untracked only)
+      touch: read_only
+      recovery: leave .cloudflare/ untouched; never commit in primary checkout
+finish:
+  deliver: Top-level `docs/` contains only live governing, reference, and current documents; the 624-file legacy `docs/archive/` tree is deleted (git history preserves it); current superseded and retired docs (including `docs/roadmap-2026-10-31.md`, `docs/ACTIVE.md`, `docs/NOW.md`, and superseded design/definition drafts) are moved cleanly into a fresh `docs/archive/`; and every incoming reference, `replaced-by:` header, and gate passes with zero dangling links.
+  artifact: Clean top-level `docs/`, pruned `docs/archive/`, updated citers across `docs/`, `AGENTS.md`/`CLAUDE.md` (if needed), `skills/`, and `scripts/`, plus a change-log summary entry in `docs/changes/`.
+  acceptance:
+    - action: inspect `git ls-tree --name-only origin/main docs/` and `docs/archive/`
+      proves: legacy 624-file `docs/archive/` is gone, and no superseded/retired top-level doc (such as `roadmap-2026-10-31.md`, `ACTIVE.md`, `NOW.md`) remains at top-level `docs/`
+      evidence_class: git tree inspection
+    - action: run `scripts/check-doc-standing --base origin/main`, `scripts/check-entries --base origin/main`, `GOFLAGS=-mod=mod scripts/check-goal-files`, and the standing-questions dangling-reference check
+      proves: zero broken `Standing:` / `replaced-by:` headers, zero broken goal files, zero dangling `docs/...` citations, and `ci-impact-classify` confirms `docs_only=true`
+      evidence_class: local repo gates
+  rollback: Single git revert of the docs-only cleanup commit(s) restores every moved or deleted file.
+  landing:
+    required: true
+    environment: not_applicable
+    required_receipts: [pushed_commit]
+value:
+  better_means: Top-level `docs/` and `docs/design/` become immediately legible to humans and agents with zero stale superseded clutter and zero dead 624-file legacy archive bloat, while keeping 100% link and gate integrity.
+  goodharting_would_be: Deleting live governing docs or active K9/K10 references; moving files while leaving broken `replaced-by:` headers or dangling links; or leaving superseded files in top-level `docs/` just because a script or doc cited them instead of repairing the citer.
+homotopy:
+  realism_axis: Inventory and citer map (DC0) -> delete legacy 624-file archive + repair citers (DC1) -> move current superseded/retired docs into clean archive + repair citers + pass all gates (DC2).
+boundaries:
+  mutation_class: green
+  authority_sources:
+    - 'Owner instruction 2026-12-16: "i think you should have a hydrogen subagent go through the docs and archive the old ones, and delete the old archive (we haven needed them in a while). that should be its own mission in the campaign. i think it can run concurrently to the learning engine"'
+    - 'Owner instruction 2026-12-16: "maybe we should clear up the campaign, pass it into the changelog. thats part of upgrading and streamlining the docs. thats the bridge"'
+    - docs/standing-questions.md (Question 3: repair or redirect every citer in the same commit)
+  must_preserve:
+    - All live governing docs (`docs/choir-doctrine.md`, `docs/choir-vision.md`, `docs/computer-ontology.md`, `docs/agent-product-doctrine.md`, `docs/learning-engine.md`, `docs/big-picture.md`, `docs/system-map.md`, `docs/current-architecture.md`, `docs/standing-questions.md`, `docs/operating-contract-rationale.md`, `docs/changes.md`, `docs/changes/*`, `docs/reference/*`, `docs/calibration/*`)
+    - All K9 world-machine governing & evidence files (`docs/design/world-machine-spec-2026-12-10.md`, `docs/design/owner-rulings-2026-12-09.md`, `docs/design/world-machine-checkpoint-2026-12-10.md`, `docs/evidence/four-stroke-tla-verification-2026-12-10.md`, `docs/evidence/four-stroke-tla-2026-12-10/FourStroke.tla`, `docs/evidence/choir-self-citation-baseline-2026-12-09.md`, `docs/definitions/choir-world-machine-learning-engine-2026-12-16*`)
+    - Active campaign and K10 files (`docs/definitions/choir-campaign-2026-11-27.md`, `docs/definitions/choir-docs-archive-cleanup-2026-12-16*`)
+    - Zero broken `check-doc-standing`, `check-entries`, `check-goal-files`, or script/CI path references
+    - Strictly `docs_only=true` (do not touch Go, Nix, or CI-watched runtime scripts)
+  excluded:
+    - Modifying `docs/learning-engine.md` or `docs/design/world-machine-spec-2026-12-10.md` substance (only redirect broken `docs/archive/` links cleanly if any exist)
+    - Touching non-doc code or running staging deploys
+  protected_surfaces: []
+stations:
+  - id: DC0
+    name: Full docs and archive inventory plus citer audit
+    scope: Gemini 4 Hydrogen audits all 44 top-level `docs/*.md`, `docs/design/`, `docs/definitions/`, `docs/problems/`, and the 624 files in `docs/archive/`, listing every incoming reference across `AGENTS.md`, `CLAUDE.md`, `docs/`, `specs/`, `skills/`, `scripts/`, and `.github/` so no move or delete breaks a gate or leaves a haunting.
+    class: green
+    review: none
+    depends_on: []
+    carrier: none yet
+    status: pending
+  - id: DC1
+    name: Delete legacy 624-file docs/archive/ and repair citers
+    scope: Delete the pre-2026-12-16 `docs/archive/` directory (624 files; preserved in git history) and update or redirect every surviving link in live docs (e.g. `docs/learning-engine.md`, `docs/README.md`, `docs/system-map.md`, `docs/standing.md`) to cite git history or the current governing doc instead.
+    class: green
+    review: none
+    depends_on: [DC0]
+    carrier: none yet
+    status: pending
+  - id: DC2
+    name: Archive superseded top-level and design/definition docs cleanly
+    scope: Move superseded/retired top-level docs (`roadmap-2026-10-31.md`, `ACTIVE.md`, `NOW.md`, and every other verified superseded/retired file from DC0) plus superseded design/definition drafts into a clean new `docs/archive/`, update every citer and `replaced-by:` header, add a `docs/changes/` entry, and verify all doc/goal/standing/dangling-ref gates pass.
+    class: green
+    review: none
+    depends_on: [DC1]
+    carrier: none yet
+    status: pending
+decisions_for_the_owner: []
+owner_rulings:
+  - on: 2026-12-16
+    decision: K10 scope, Hydrogen executor, and concurrency with K9
+    said: '"i think you should have a hydrogen subagent go through the docs and archive the old ones, and delete the old archive (we haven needed them in a while). that should be its own mission in the campaign. i think it can run concurrently to the learning engine"'
+  - on: 2026-12-16
+    decision: campaign streamlining bridged via changelog
+    said: '"ok, restarted computer. lets get both missions in the campaign ... maybe we should clear up the campaign, pass it into the changelog. thats part of upgrading and streamlining the docs. thats the bridge"'
+now:
+  status: working
+  slice: 'DC0 (Hydrogen audit of top-level docs, superseded drafts, and 624-file legacy archive)'
+  source_ref: origin/main b15709c38
+  deploy_identity: not_applicable (docs-only)
+  candidate:
+    id: none
+    state: none
+    ref: none
+    base: none
+    digest: none
+    scope: []
+  conjecture:
+    id: DC-1
+    calibration_claim: 20261216T0817Z-k10-docs-cleanup-clears-old-archive-zero-dangling-refs
+    claim: A Gemini 4 Hydrogen worker can delete the 624-file legacy archive, move all superseded top-level and design/definition docs into a clean archive, and pass all repo doc gates with zero dangling citations in one clean pass.
+    test: Run check-doc-standing, check-entries, check-goal-files, and the standing-questions dangling-ref check on the resulting lane before push.
+    edge: missing_oracle
+    delta_o: Check `AGENTS.md`, `CLAUDE.md`, `scripts/`, `.github/`, and Go tests for hardcoded doc paths before deleting or moving any file.
+    scope_if_supported: Repository documentation hygiene and gate cleanliness; does not affect runtime behavior.
+    status: proposed
+    evidence_refs: []
+  decision:
+    what: Run K10 via a Gemini 4 Hydrogen delegate in an isolated worktree concurrently with K9.
+    kind: operational
+    status: settled
+    evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
+    owner_ratification_ref: owner instruction 2026-12-16
+  belief:
+    believed_state: K1 marked standing lines without deleting or moving files, leaving 44 top-level docs/*.md files (several retired/superseded) and 624 legacy files in docs/archive/.
+    main_uncertainty: How many scripts, tests, or Standing `replaced-by:` headers hardcode paths inside `docs/archive/` or retired top-level docs.
+    next_observation: Hydrogen's DC0 inventory and citer audit.
+  blocker_or_risk: Must keep `docs_only=true` and avoid touching any file asserted by Go tests or CI-watched scripts without checking first.
+  next_action: Launch Gemini 4 Hydrogen delegate in an isolated worktree to execute DC0 -> DC1 -> DC2.
+receipts: []
+---
+
+# Docs archive cleanup and streamlining (K10)
+
+Standing: governing | kind: decided | settled-by: owner instruction 2026-12-16 to run docs archive cleanup concurrently with K9 via a Gemini 4 Hydrogen subagent
+
+Concurrent campaign mission **K10**, succeeding [K1 (docs transform)](choir-docs-transform-2026-11-27.md)
+which tagged `Standing:` lines but left superseded files at top-level `docs/`
+and left the 624-file legacy `docs/archive/` intact. Runs in parallel with
+[K9 (world-machine learning engine)](choir-world-machine-learning-engine-2026-12-16.md).
+
+Companion ledger: [choir-docs-archive-cleanup-2026-12-16.ledger.md](choir-docs-archive-cleanup-2026-12-16.ledger.md).

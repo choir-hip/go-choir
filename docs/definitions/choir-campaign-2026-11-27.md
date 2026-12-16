@@ -9,61 +9,19 @@ review:
   evidence_ref: none
 metamission:
   stations:
-  - id: K1
-    path: docs/definitions/choir-docs-transform-2026-11-27.md
-    readiness: executable
-    status: working
-    depends_on: []
-    note: 'the docs transform and the landing process: this campaign and the plan landed, landings timed and batched, one file per change-log and ledger entry, a document filter that fits the readers that exist. The prerequisite of version 1.1. First on the owner''s word, 2026-11-27.'
-  # The standing metamission's other eight missions were audited on 2026-12-01 and closed out of this list (docs/evidence/old-missions-audit-2026-12-01.md; docs/changes/2026-12-01-eight-older-missions-closed-out-of-the-campaign.md). Their unfinished work is in the table below.
-  - id: M4
-    path: docs/definitions/choir-autoradio-on-android-2026-11-22.md
-    readiness: executable
-    status: working
-    depends_on: []
-    note: 'Android: Autoradio 1 with parity on the Motorola from the shared Exact code. Audited 2026-12-01: the signed-out floor (A0) and background play (A2) are proved on the phone; the passkey boundary (A1) landed and waits on the owner''s biometric act; the shell (A3), the model matrix (A5) and hands-free voice (A6) are partly landed; mail secrecy (A4, which now owes a Kotlin copy of the mail seal) and the parity proof (A7) are not built. It follows each step of the app work on its own track.'
-  - id: K3
-    path: docs/definitions/choir-finish-the-move-to-exact-2026-11-27.md
-    readiness: executable
-    status: working
-    depends_on: []
-    note: 'finishing the move of the phone app to Exact on a current Exact, and a turn that completes signed out on the phone. A prerequisite of version 1.1. At the floor it can reach without the owner on 2026-11-28: the signed-in proof passes whole; its decisions D2, D3, D4, D6 and D7 and the device checks wait. It asks the owner (its D1) whether it takes over the phone stations of M1.'
-  - id: K4
-    path: docs/definitions/choir-infrastructure-after-exact-2026-11-28.md
-    readiness: drafted
-    status: working
-    depends_on: []
-    note: 'Node A as a Choir host, a service kind of VM, and the builder, the lander and Mike as its tenants. The owner, 2026-11-28, put it after the move to Exact and before Autoradio''s fixes and features. Worked now on the owner''s word of 2026-12-01 ("we can do the infrastructure work now while other stuff is blocking on decisions"). Both hosts read (I0); the backup proved to restore as far as both databases loading (I1); the service kind designed and waiting on its four questions (I4).'
-  - id: K5
-    path: docs/definitions/choir-multi-host-2026-12-06.md
-    readiness: drafted
-    status: superseded
-    depends_on: []
-    note: 'multi-host: either machine can be lost, by a standby of home on Node A and a switch of home. Superseded on 2026-12-08: the owner asked "is the home concept itself the problem?" and directed that home be "gotten rid of entirely or really minimized". Proved and kept: the warm move, the paper''s move, the home site as a row, home''s services as a module. Its successor is K6; its unbuilt stations each name the K6 station that takes them.'
-  - id: K6
-    path: docs/definitions/choir-durable-hosts-2026-12-08.md
-    readiness: drafted
-    status: working
-    depends_on: []
-    note: 'durable hosts: either server can be lost and no one''s data is lost beyond a stated window of seconds. Two servers alike, a small witness, object storage as the third copy, an established SQLite replicator, a signed epoch and a person''s promotion; the shipping code removed. The owner, 2026-12-08: "between those three servers, we should be able to be resilient to downtime and, durable with respect to user data"; "maybe we dont need a full third server, but a micro aws box for routing plus s3 for cold storage???". Three reviewed lanes are landing. It takes over the rows "1.2 backups in a third place" and "1.6" of the table below.'
-  - id: K7
-    path: docs/definitions/choir-autopaper-at-scale-2026-12-08.md
-    readiness: drafted
-    status: working
-    depends_on: []
-    note: 'the newsroom: the paper''s own writes cut down first (run memory, source references and retention, three prerequisite lanes started 2026-12-08), then several paper computers as clients of the graph, the paper''s computer as a desktop through a linked account, and tokens and sources last. Was "Autopaper at scale". The owner, 2026-12-08: "scaling should be done with multiple vms and the right protocol for desk-to-desk comms across vms"; "the prerequisites are important". Its second paper waits for its prerequisites N1 to N3, the paper''s linked account (N6), K8''s event identity (G1) and K6''s alarms (A2); its free-model station is closed by the vendor''s stated terms (no live call was made), and the devin lane has been refusing since 2026-12-08 05:26Z.'
-  - id: K8
-    path: docs/definitions/choir-learning-trust-2026-12-08.md
-    readiness: drafted
-    status: superseded
-    depends_on: []
-    note: 'the Autopaper object graph (2026-12-08 draft): superseded on 2026-12-16 by K9 (choir-world-machine-learning-engine-2026-12-16.md) after the owner ratified the unified hypergraph world-machine learning engine (origin/main 691933046). Kept from K8: G7 (rectified in docs/learning-engine.md), G10 slices 1-2 (internal/messagekinds and self-settlement guard), and G2a/G1 step 1b (7a04185c2).'
+  # Earlier stations (K1, M4, K3, K4, K5, K6, K7, K8) were streamlined out of the active list on 2026-12-16 and bridged into docs/changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md (following the 2026-12-01 precedent). Parked phone/host items remain in the table below.
   - id: K9
     path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine (WM0-WM8) across one shared hypergraph primitive, bundled REPL strokes, Choir lane-CI + Methods live feedback, capture local-region compression, hierarchical Autopaper newsroom with multi-horizon prominence and Choir self-citation, and personal privacy / anonymous aggregate seam. Supersedes K8 and the 4 parked Dec 9 SPINE.v3 lanes. Autoradio fixes stay parked until K9 runs autonomously.'
+    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine (WM0-WM8) across one shared hypergraph primitive, bundled REPL strokes, Choir lane-CI + Methods live feedback, capture local-region compression, hierarchical Autopaper newsroom with multi-horizon prominence and Choir self-citation, and personal privacy / anonymous aggregate seam. Supersedes K7/K8 and the 4 parked Dec 9 SPINE.v3 lanes. Autoradio fixes stay parked until K9 runs autonomously.'
+  - id: K10
+    path: docs/definitions/choir-docs-archive-cleanup-2026-12-16.md
+    readiness: executable
+    status: working
+    depends_on: []
+    note: 'CONCURRENT MISSION (owner, 2026-12-16): docs archive cleanup and streamlining executed by a Gemini 4 Hydrogen subagent — delete the 624-file legacy docs/archive/, move current superseded/retired top-level docs (such as roadmap-2026-10-31.md, ACTIVE.md, NOW.md) and superseded drafts into a clean docs/archive/, and repair every citer and gate. Succeeds K1.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
@@ -129,6 +87,10 @@ decisions_for_the_owner:
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
 - on: 2026-12-16
+  decision: streamline campaign to K9 + K10 and bridge retired stations into changelog
+  said: '"i think you should have a hydrogen subagent go through the docs and archive the old ones, and delete the old archive (we haven needed them in a while). that should be its own mission in the campaign. i think it can run concurrently to the learning engine" and "lets get both missions in the campaign ... maybe we should clear up the campaign, pass it into the changelog. thats part of upgrading and streamlining the docs. thats the bridge"'
+  read_as: 'Campaign active list is streamlined to K9 (world-machine learning engine, primary) and K10 (docs archive cleanup via Gemini 4 Hydrogen, concurrent). Earlier stations K1, M4, K3, K4, K5, K6, K7, and K8 are passed into docs/changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md.'
+- on: 2026-12-16
   decision: active mission K9 (world-machine learning engine) and focus
   said: '"this should be a throughline mission, and the active mission in the campaign" and "stick to the learning engine for now. its the real core, the part that needs to be derisked. the autoradio stuff is straightforward enough"'
   read_as: 'K9 (docs/definitions/choir-world-machine-learning-engine-2026-12-16.md) is the active mission in the campaign, superseding K8. Build the unified hypergraph four-stroke engine aggressively in ordered, verified phases (WM0 -> WM1-WM3 -> WM4-WM6 -> WM7-WM8) so live feedback guides course correction. Keep Autoradio fixes parked until the learning engine runs autonomously.'
@@ -160,8 +122,8 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'K9 (ACTIVE MISSION, ratified 2026-12-16): docs/definitions/choir-world-machine-learning-engine-2026-12-16.md, starting at WM0 (Phase 0 formal TLA+ update + SPINE.v3 lane retirement), then WM1-WM3 (unified hypergraph + REPL bundling + live Choir lane-CI/Methods feedback), WM4-WM6 (capture compression + Autopaper newsroom tree + prominence/self-citation), WM7-WM8 (calibration + personal aggregate seam). K8 superseded with its landed foundations kept. Autoradio fixes parked until K9 runs autonomously.'
-  source_ref: origin/main 691933046
+  slice: 'K9 (primary active mission: world-machine learning engine, starting WM0) + K10 (concurrent mission: docs archive cleanup via Gemini 4 Hydrogen, starting DC0). Earlier stations K1, M4, K3, K4, K5, K6, K7, K8 passed into docs/changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md.'
+  source_ref: origin/main b15709c38
   deploy_identity: 'staging on 6b4f4b2a986bea6629e269a8963d1c0f91eba0f4 (verified HTTP 200 on 2026-12-16)'
   candidate:
     id: none
@@ -173,25 +135,25 @@ now:
   conjecture:
     id: K-C1
     calibration_claim: 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci
-    claim: see K9 (WM-1, claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci); this campaign file makes no separate claim of its own
-    test: K9 station tests and live 7-day lane-CI Brier replay
+    claim: see K9 (WM-1, claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci) and K10 (DC-1, claim 20261216T0817Z-k10-docs-cleanup-clears-old-archive-zero-dangling-refs); this campaign file makes no separate claim of its own
+    test: K9 and K10 station proofs
     edge: independence
-    delta_o: one verified phase at a time with deployed receipts before locking the next
+    delta_o: one verified phase at a time with real receipts before locking the next
     scope_if_supported: none of its own
     status: active
     evidence_refs: []
   decision:
-    what: K9 (unified world-machine learning engine) is the active mission; Autoradio stays parked until K9 runs autonomously
+    what: Streamlined campaign to K9 (world-machine learning engine) + K10 (concurrent docs archive cleanup via Hydrogen); Autoradio stays parked until K9 runs autonomously
     kind: architecture
     status: settled
-    evidence_ref: docs/design/world-machine-spec-2026-12-10.md
-    owner_ratification_ref: origin/main 691933046 (owner ratification 2026-12-16)
+    evidence_ref: docs/changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md
+    owner_ratification_ref: owner direction 2026-12-16
   belief:
-    believed_state: 'All Dec 9-10 durable design notes and TLA+ evidence are in the repo, learning-engine.md and world-machine-spec-2026-12-10.md are ratified with zero open contradictions (691933046), staging runs 6b4f4b2a9 cleanly, and K9 is authored as executable with K8 superseded.'
-    main_uncertainty: 'Whether updated FourStroke.tla checks supersession exhaustively within tractable bounds, and whether Phase 1 live lane-CI forecasts beat the running base rate by >= 0.02 Brier over 7 days.'
-    next_observation: 'TLC verification output on updated FourStroke.tla (K9 WM0) once the owner restarts their computer and starts the run.'
-  blocker_or_risk: 'Waiting on owner Mac restart before launching K9 WM0.'
-  next_action: 'Run K9 WM0 (update FourStroke.tla for strict per-source L4, grace-buffered L3, and exhaustive supersession; verify with TLC; document retirement of the 4 superseded Dec 9 SPINE.v3 lanes).'
+    believed_state: 'Doctrine and machine spec are ratified (691933046), K9 and K10 are both authored as executable v7 missions, eight older stations are bridged into the changelog, and staging runs 6b4f4b2a9 cleanly.'
+    main_uncertainty: 'For K9: whether updated FourStroke.tla checks supersession exhaustively within tractable bounds and whether Phase 1 beats the lane-CI base rate. For K10: which scripts or tests hardcode paths inside docs/archive/ or retired top-level docs.'
+    next_observation: 'TLC verification output on K9 WM0 and Hydrogen DC0 inventory/citer audit for K10.'
+  blocker_or_risk: 'none; Mac restarted and both K9 and K10 are ready to run concurrently.'
+  next_action: 'Run K9 WM0 (update FourStroke.tla + TLC proof + SPINE.v3 lane retirement) and launch K10 (Gemini 4 Hydrogen delegate in isolated worktree for DC0 -> DC1 -> DC2) concurrently.'
 receipts: []
 ---
 
