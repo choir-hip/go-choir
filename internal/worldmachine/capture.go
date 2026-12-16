@@ -140,6 +140,9 @@ func HasOwnerPrivateLabel(labels []string) bool {
 // commitment (wm:capture:read:<id>), which is audited externally via
 // ScoreTextureVsCapture rather than settled as a world forecast at horizon.
 func IsCaptureCompressionEvent(ev Event) bool {
+	if ev.Envelope.AuthorEntityID != CaptureDeskEntityID {
+		return false
+	}
 	if ev.Payload != nil && ev.Payload.Claim != nil && ev.Payload.Claim.TargetKind == CaptureCompressionTargetKind {
 		return true
 	}

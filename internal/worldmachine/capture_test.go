@@ -795,6 +795,18 @@ func TestWM4UTF8SafeTruncationAndCompressionHorizonIsolation(t *testing.T) {
 	if cal.SettledCount != 0 || cal.DiffCount != 0 {
 		t.Fatalf("DeskCalibrationSummary conflated capture compression commitments: %+v", cal)
 	}
+	// Non-capture desks cannot exempt themselves from settlement by forging the compression tag or TargetKind.
+	if worldmachine.IsCaptureCompressionEvent(worldmachine.Event{
+		Envelope: worldmachine.EventEnvelope{
+			AuthorEntityID: "desk:other",
+			TopicTags:      []string{worldmachine.CaptureCompressionTag},
+		},
+		Payload: &worldmachine.EventPayload{
+			Claim: &worldmachine.ClaimSpec{TargetKind: worldmachine.CaptureCompressionTargetKind},
+		},
+	}) {
+		t.Fatalf("IsCaptureCompressionEvent must require AuthorEntityID == %s", worldmachine.CaptureDeskEntityID)
+	}
 }
 
 func TestWM4BatchIngestAndScoreLinearPerformance(t *testing.T) {
