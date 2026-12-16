@@ -266,12 +266,82 @@ hh = ev2(head, TREE)
 MODS = '{ choirSite.services.probe = { site = "node-a"; }; }'
 # a host that is not home: home's own module defines none of the ring values then, so they are given
 SITE = '{ choirSite.isHome = lib.mkForce false; choirSite.siteId = lib.mkForce "node-a"; choirSite.snapshotReleaseRetain = false; choirSite.guestLayeredComputers = [ ]; choirSite.guestToolProfile = "x"; choirSite.jailerOnly = "class:test"; choirSite.vmctl = { exec = "/bin/true"; environmentHead = [ ]; environmentTail = [ "VMCTL_PORT=8093" ]; }; }'
-FACTS = r'''
+# Split across small nix eval processes so each process releases its heap before
+# the next runs (keeping peak RSS well below GitHub Actions' 7 GiB RAM).
+FACTS_IMAGES = r'''
 let
+  im = import (f.outPath + "/nix/service-images.nix") { };
+  p = im.probe; wk = im."podcast-worker";
+in {
+  workerId = wk.id; workerImageDrv = wk.image.drvPath;
+  imageDrv = p.image.drvPath; id = p.id; toplevelDrv = p.toplevel.drvPath; facts = p.facts // { healthUnit = null; };
+  healthScript = p.facts.healthUnit;
+  hostNixpkgs = lib.version;
+  hostPkgsPath = toString f.inputs.nixpkgs.outPath;
+}
+'''
+FACTS_BASE_HOME = r'''
+let
+  base = f.nixosConfigurations.go-choir-b.config;
   home = f.nixosConfigurations.go-choir-b.extendModules { modules = [ MODS ]; };
+  hc = home.config;
+in {
+  headCatalog = base.environment.etc."choir/service-catalog.json".text;
+  headHomeEnv = base.systemd.services.go-choir-vmctl.serviceConfig.Environment;
+  catalog = hc.environment.etc."choir/service-catalog.json".text;
+  homeHasCeiling = hc.environment.etc ? "choir/service-ceiling.json";
+  homeCeiling = hc.environment.etc."choir/service-ceiling.json".text;
+  homeActivation = hc.system.activationScripts.go-choir-service-release;
+  homeVhosts = builtins.attrNames hc.services.caddy.virtualHosts;
+  homeEdgeHosts = builtins.attrNames hc.choirHome.edgeUpstreams.hosts;
+  homeMatrixVhost = hc.services.caddy.virtualHosts."matrix-b.choir-ip.com".extraConfig or "";
+  homeTop = hc.system.build.toplevel.drvPath;
+}
+'''.replace("MODS", MODS)
+FACTS_SITE = r'''
+let
   site = f.nixosConfigurations.go-choir-b.extendModules { modules = [ MODS SITE ]; };
   empty = f.nixosConfigurations.go-choir-b.extendModules { modules = [ SITE { choirSite.services = lib.mkForce { }; } ]; };
   headSite = f.nixosConfigurations.go-choir-b.extendModules { modules = [ SITE ]; };
+  sc = site.config;
+in {
+  ceiling = sc.environment.etc."choir/service-ceiling.json".text;
+  emptyCeiling = empty.config.environment.etc."choir/service-ceiling.json".text;
+  siteActivation = sc.system.activationScripts.go-choir-service-release;
+  emptyHasActivation = empty.config.system.activationScripts ? go-choir-service-release;
+  siteHasCatalog = sc.environment.etc ? "choir/service-catalog.json";
+  retentionUnit = sc.systemd.services.go-choir-service-release-retention.serviceConfig.ExecStart;
+  siteTop = sc.system.build.toplevel.drvPath;
+  headCeiling = headSite.config.environment.etc."choir/service-ceiling.json".text;
+  headSiteEnv = headSite.config.systemd.services.go-choir-vmctl.serviceConfig.Environment;
+}
+'''.replace("MODS", MODS).replace("SITE", SITE)
+ING_MOD_A = r'''{
+  choirSite.services.probe = lib.mkForce {
+    site = "node-a";
+    httpIngress = {
+      guestPort = 8008;
+      hostPort = 18099;
+      publicHost = "ing-a.choir-ip.com";
+      denyPaths = [ "/_synapse/admin/*" ];
+      wellKnown = { "matrix/server" = ''{"m.server":"ing-a.choir-ip.com:443"}''; };
+    };
+  };
+}'''
+ING_MOD_B = r'''{
+  choirSite.services.probe = lib.mkForce {
+    site = "node-b";
+    httpIngress = {
+      guestPort = 8008;
+      hostPort = 18099;
+      publicHost = "ing-b.choir-ip.com";
+      denyPaths = [ "/_synapse/admin/*" ];
+      wellKnown = { "matrix/server" = ''{"m.server":"ing-b.choir-ip.com:443"}''; };
+    };
+  };
+}'''
+FACTS_NODEA = r'''
+let
   # Node A's real configuration is private; its follow build imports from go-choir exactly
   # nix/choir-site.nix, choir-site-pins.nix and choir-site-seam.nix (read on the host, 2026-12-08), never
   # nix/choir-host.nix. This stand-in imports those three and nothing else.
@@ -281,71 +351,13 @@ let
     modules = [ (f.outPath + "/nix/choir-site.nix") (f.outPath + "/nix/choir-site-pins.nix") (f.outPath + "/nix/choir-site-seam.nix")
       { boot.loader.grub.devices = [ "nodev" ]; fileSystems."/" = { device = "none"; fsType = "tmpfs"; }; system.stateVersion = "25.11"; } SITE ];
   };
-  im = import (f.outPath + "/nix/service-images.nix") { };
-  p = im.probe; wk = im."podcast-worker"; mt = im."matrix-tuwunel"; ms = im."matrix-synapse";
-  hc = home.config; sc = site.config;
-  homePlaced = f.nixosConfigurations.go-choir-b.extendModules { modules = [ { choirSite.services.probe = lib.mkForce { site = "node-b"; }; } ]; };
-  ingModA = {
-    choirSite.services.probe = lib.mkForce {
-      site = "node-a";
-      httpIngress = {
-        guestPort = 8008;
-        hostPort = 18099;
-        publicHost = "ing-a.choir-ip.com";
-        denyPaths = [ "/_synapse/admin/*" ];
-        wellKnown = { "matrix/server" = ''{"m.server":"ing-a.choir-ip.com:443"}''; };
-      };
-    };
-  };
-  ingModB = {
-    choirSite.services.probe = lib.mkForce {
-      site = "node-b";
-      httpIngress = {
-        guestPort = 8008;
-        hostPort = 18099;
-        publicHost = "ing-b.choir-ip.com";
-        denyPaths = [ "/_synapse/admin/*" ];
-        wellKnown = { "matrix/server" = ''{"m.server":"ing-b.choir-ip.com:443"}''; };
-      };
-    };
-  };
-  nodeAIng = nodeA.extendModules { modules = [ ingModA ]; };
-  homeIng = f.nixosConfigurations.go-choir-b.extendModules { modules = [ ingModB ]; };
+  nodeAIng = nodeA.extendModules { modules = [ ING_MOD_A ]; };
 in {
-  workerId = wk.id; workerImageDrv = wk.image.drvPath;
-  tuwunelId = mt.id; tuwunelImageDrv = mt.image.drvPath;
-  synapseId = ms.id; synapseImageDrv = ms.image.drvPath;
-  imageDrv = p.image.drvPath; id = p.id; toplevelDrv = p.toplevel.drvPath; facts = p.facts // { healthUnit = null; };
-  healthScript = p.facts.healthUnit;
-  catalog = hc.environment.etc."choir/service-catalog.json".text;
-  ceiling = sc.environment.etc."choir/service-ceiling.json".text;
-  emptyCeiling = empty.config.environment.etc."choir/service-ceiling.json".text;
-  siteActivation = sc.system.activationScripts.go-choir-service-release;
-  emptyHasActivation = empty.config.system.activationScripts ? go-choir-service-release;
-  homeHasCeiling = hc.environment.etc ? "choir/service-ceiling.json";
-  homeCeiling = hc.environment.etc."choir/service-ceiling.json".text;
-  homeActivation = hc.system.activationScripts.go-choir-service-release;
-  siteHasCatalog = sc.environment.etc ? "choir/service-catalog.json";
-  homePlacedCeiling = homePlaced.config.environment.etc."choir/service-ceiling.json".text;
-  homePlacedActivation = homePlaced.config.system.activationScripts.go-choir-service-release;
-  homePlacedTop = homePlaced.config.system.build.toplevel.drvPath;
-  homePlacedFailed = map (a: a.message) (lib.filter (a: !a.assertion) homePlaced.config.assertions);
-  nodeAIngCatalog = (f.nixosConfigurations.go-choir-b.extendModules { modules = [ ingModA ]; }).config.environment.etc."choir/service-catalog.json".text;
   nodeAIngCeiling = nodeAIng.config.environment.etc."choir/service-ceiling.json".text;
   nodeAIngCaddyEnable = nodeAIng.config.services.caddy.enable;
   nodeAIngVhost = nodeAIng.config.services.caddy.virtualHosts."ing-a.choir-ip.com".extraConfig or "";
-  homeIngCeiling = homeIng.config.environment.etc."choir/service-ceiling.json".text;
-  homeIngVhosts = builtins.attrNames homeIng.config.services.caddy.virtualHosts;
-  homeIngEdgeHosts = builtins.attrNames homeIng.config.choirHome.edgeUpstreams.hosts;
-  homeIngVhost = homeIng.config.services.caddy.virtualHosts."ing-b.choir-ip.com".extraConfig or "";
   nodeACaddyEnable = nodeA.config.services.caddy.enable;
   nodeAMatrixVhost = nodeA.config.services.caddy.virtualHosts."matrix-a.choir-ip.com".extraConfig or "";
-  homeVhosts = builtins.attrNames hc.services.caddy.virtualHosts;
-  homeEdgeHosts = builtins.attrNames hc.choirHome.edgeUpstreams.hosts;
-  homeMatrixVhost = hc.services.caddy.virtualHosts."matrix-b.choir-ip.com".extraConfig or "";
-  retentionUnit = sc.systemd.services.go-choir-service-release-retention.serviceConfig.ExecStart;
-  homeTop = hc.system.build.toplevel.drvPath;
-  siteTop = sc.system.build.toplevel.drvPath;
   nodeACeiling = nodeA.config.environment.etc."choir/service-ceiling.json".text;
   nodeAActivation = nodeA.config.system.activationScripts.go-choir-service-release;
   nodeAHasHostModule = nodeA.config ? choirHost;
@@ -354,15 +366,113 @@ in {
   nodeBCeiling = (nodeA.extendModules { modules = [ { choirSite.siteId = lib.mkOverride 40 "node-b"; } ]; }).config.environment.etc."choir/service-ceiling.json".text;
   nodeXCeiling = (nodeA.extendModules { modules = [ { choirSite.siteId = lib.mkOverride 40 "node-x"; } ]; }).config.environment.etc."choir/service-ceiling.json".text;
   nodeAHasCatalog = nodeA.config.environment.etc ? "choir/service-catalog.json";
-  headCatalog = f.nixosConfigurations.go-choir-b.config.environment.etc."choir/service-catalog.json".text;
-  headCeiling = headSite.config.environment.etc."choir/service-ceiling.json".text;
-  headHomeEnv = f.nixosConfigurations.go-choir-b.config.systemd.services.go-choir-vmctl.serviceConfig.Environment;
-  headSiteEnv = headSite.config.systemd.services.go-choir-vmctl.serviceConfig.Environment;
-  hostNixpkgs = lib.version;
-  hostPkgsPath = toString f.inputs.nixpkgs.outPath;
 }
-'''.replace("MODS", MODS).replace("SITE", SITE)
-h = ev(head, FACTS)
+'''.replace("SITE", SITE).replace("ING_MOD_A", ING_MOD_A)
+FACTS_HOME_PLACED = r'''
+let
+  homePlaced = f.nixosConfigurations.go-choir-b.extendModules { modules = [ { choirSite.services.probe = lib.mkForce { site = "node-b"; }; } ]; };
+in {
+  homePlacedCeiling = homePlaced.config.environment.etc."choir/service-ceiling.json".text;
+  homePlacedActivation = homePlaced.config.system.activationScripts.go-choir-service-release;
+  homePlacedTop = homePlaced.config.system.build.toplevel.drvPath;
+  homePlacedFailed = map (a: a.message) (lib.filter (a: !a.assertion) homePlaced.config.assertions);
+}
+'''
+FACTS_HOME_ING = r'''
+let
+  homeIng = f.nixosConfigurations.go-choir-b.extendModules { modules = [ ING_MOD_B ]; };
+in {
+  nodeAIngCatalog = (f.nixosConfigurations.go-choir-b.extendModules { modules = [ ING_MOD_A ]; }).config.environment.etc."choir/service-catalog.json".text;
+  homeIngCeiling = homeIng.config.environment.etc."choir/service-ceiling.json".text;
+  homeIngVhosts = builtins.attrNames homeIng.config.services.caddy.virtualHosts;
+  homeIngEdgeHosts = builtins.attrNames homeIng.config.choirHome.edgeUpstreams.hosts;
+  homeIngVhost = homeIng.config.services.caddy.virtualHosts."ing-b.choir-ip.com".extraConfig or "";
+}
+'''.replace("ING_MOD_A", ING_MOD_A).replace("ING_MOD_B", ING_MOD_B)
+FACTS_TUWUNEL = r'''
+let
+  im = import (f.outPath + "/nix/service-images.nix") { };
+  t = im."matrix-tuwunel";
+  tc = t.config;
+  tu = tc.systemd.services.matrix-tuwunel;
+in {
+  tuwunelId = t.id;
+  tuwunelImageDrv = t.image.drvPath;
+  tuwunelOut = t.image.outPath;
+  tuwunelCfg = {
+    failed = map (a: a.message) (builtins.filter (a: !a.assertion) tc.assertions);
+    workload = tc.choirService.workloadUnit;
+    httpPort = tc.choirService.httpPort;
+    secrets = tc.choirService.secrets;
+    healthEnv = tc.systemd.services.choir-service-health.environment;
+    loadCred = tu.serviceConfig.LoadCredential or null;
+    mounts = map (m: { inherit (m) what where type options; }) tc.systemd.mounts;
+    nameservers = tc.networking.nameservers;
+    resolved = tc.services.resolved.enable;
+    uid = tc.users.users.tuwunel.uid;
+    gid = tc.users.groups.tuwunel.gid;
+    serverName = tc.scripta.matrixTuwunel.serverName;
+    port = tc.scripta.matrixTuwunel.port;
+    jwtPub = tc.scripta.matrixTuwunel.jwtPublicKeyFile;
+    regSecret = tc.scripta.matrixTuwunel.registrationSharedSecretFile;
+    baseConfigDrv = tc.system.build.tuwunelBaseConfig.drvPath;
+    jwtConfigDrv = tc.system.build.tuwunelJwtConfig.drvPath;
+    execStartPre = tu.serviceConfig.ExecStartPre;
+  };
+}
+'''
+FACTS_SYNAPSE = r'''
+let
+  im = import (f.outPath + "/nix/service-images.nix") { };
+  s = im."matrix-synapse";
+  sc = s.config;
+  su = sc.systemd.services.matrix-synapse;
+in {
+  synapseId = s.id;
+  synapseImageDrv = s.image.drvPath;
+  synapseOut = s.image.outPath;
+  synapseCfg = {
+    failed = map (a: a.message) (builtins.filter (a: !a.assertion) sc.assertions);
+    workload = sc.choirService.workloadUnit;
+    httpPort = sc.choirService.httpPort;
+    secrets = sc.choirService.secrets;
+    healthEnv = sc.systemd.services.choir-service-health.environment;
+    loadCred = su.serviceConfig.LoadCredential or null;
+    mounts = map (m: { inherit (m) what where type options; }) sc.systemd.mounts;
+    tmpfiles = sc.systemd.tmpfiles.rules;
+    nameservers = sc.networking.nameservers;
+    resolved = sc.services.resolved.enable;
+    pgEnable = sc.services.postgresql.enable;
+    pgPkg = sc.services.postgresql.package.version;
+    synUid = sc.users.users.matrix-synapse.uid;
+    synGid = sc.users.groups.matrix-synapse.gid;
+    pgUid = sc.users.users.postgres.uid;
+    pgGid = sc.users.groups.postgres.gid;
+    synExtras = sc.services.matrix-synapse.extras;
+    synSettings = {
+      server_name = sc.services.matrix-synapse.settings.server_name;
+      enable_registration = sc.services.matrix-synapse.settings.enable_registration;
+      password_enabled = sc.services.matrix-synapse.settings.password_config.enabled;
+      url_preview_enabled = sc.services.matrix-synapse.settings.url_preview_enabled;
+      presence_enabled = sc.services.matrix-synapse.settings.presence.enabled;
+      enable_metrics = sc.services.matrix-synapse.settings.enable_metrics;
+      trusted_key_servers = sc.services.matrix-synapse.settings.trusted_key_servers;
+    };
+    jwtPub = sc.scripta.matrixSynapse.jwtPublicKeyFile;
+    regSecret = sc.scripta.matrixSynapse.registrationSharedSecretFile;
+  };
+}
+'''
+h = {
+    **ev(head, FACTS_IMAGES),
+    **ev(head, FACTS_TUWUNEL),
+    **ev(head, FACTS_SYNAPSE),
+    **ev(head, FACTS_BASE_HOME),
+    **ev(head, FACTS_SITE),
+    **ev(head, FACTS_NODEA),
+    **ev(head, FACTS_HOME_PLACED),
+    **ev(head, FACTS_HOME_ING),
+}
 
 # --- E3: docs-only and unrelated changes -----------------------------------------------
 def variant(name, rel, text):
@@ -720,19 +830,16 @@ check("B-7 the builder is not declared: home's catalog has no builder row and No
       "builder" not in [r["name"] for r in json.loads(h["headCatalog"])["services"]] and "builder" not in json.loads(h["headCeiling"])["services"], h["headCatalog"][:200])
 
 # --- M-1..M-6: Matrix homeserver service VMs (matrix-tuwunel on node-a, matrix-synapse on node-b) ---
-MIMG = r'''
-let im = import (f.outPath + "/nix/service-images.nix") { };
-    t = im."matrix-tuwunel"; s = im."matrix-synapse";
-in {
-  tuwunel = { out = t.image.outPath; drv = t.image.drvPath; id = t.id; };
-  synapse = { out = s.image.outPath; drv = s.image.drvPath; id = s.id; };
+m0 = {
+    "tuwunel": {"out": h["tuwunelOut"], "drv": h["tuwunelImageDrv"], "id": h["tuwunelId"]},
+    "synapse": {"out": h["synapseOut"], "drv": h["synapseImageDrv"], "id": h["synapseId"]},
 }
-'''
-m0 = ev(head, MIMG)
+MIMG_T = 'let t = (import (f.outPath + "/nix/service-images.nix") { })."matrix-tuwunel"; in { out = t.image.outPath; drv = t.image.drvPath; id = t.id; }'
+MIMG_S = 'let s = (import (f.outPath + "/nix/service-images.nix") { })."matrix-synapse"; in { out = s.image.outPath; drv = s.image.drvPath; id = s.id; }'
 def mvariant(name, rel, text):
     d = f"{tmp}/{name}"; shutil.copytree(head, d, symlinks=True)
     with open(f"{d}/{rel}", "a") as fh: fh.write(text)
-    return ev(d, MIMG)
+    return {"tuwunel": ev(d, MIMG_T), "synapse": ev(d, MIMG_S)}
 md = mvariant("mdocs", "docs/system-map.md", "\nA docs-only change.\n")
 mg = mvariant("mgo", "internal/proxy/handlers.go", "\n// An unrelated Go change.\n")
 check("M-1 matrix-tuwunel and matrix-synapse image output paths and ids are equal across a docs-only change",
@@ -741,68 +848,7 @@ check("M-1 matrix-tuwunel and matrix-synapse image output paths and ids are equa
       mg["tuwunel"] == m0["tuwunel"] and mg["synapse"] == m0["synapse"], (m0, mg))
 print(f"     service image matrix-tuwunel: id {m0['tuwunel']['id'][:12]}  matrix-synapse: id {m0['synapse']['id'][:12]}")
 
-MCFG = r'''
-let
-  im = import (f.outPath + "/nix/service-images.nix") { };
-  tc = im."matrix-tuwunel".config;
-  sc = im."matrix-synapse".config;
-  tu = tc.systemd.services.matrix-tuwunel;
-  su = sc.systemd.services.matrix-synapse;
-in {
-  tuwunel = {
-    failed = map (a: a.message) (builtins.filter (a: !a.assertion) tc.assertions);
-    workload = tc.choirService.workloadUnit;
-    httpPort = tc.choirService.httpPort;
-    secrets = tc.choirService.secrets;
-    healthEnv = tc.systemd.services.choir-service-health.environment;
-    loadCred = tu.serviceConfig.LoadCredential or null;
-    mounts = map (m: { inherit (m) what where type options; }) tc.systemd.mounts;
-    nameservers = tc.networking.nameservers;
-    resolved = tc.services.resolved.enable;
-    uid = tc.users.users.tuwunel.uid;
-    gid = tc.users.groups.tuwunel.gid;
-    serverName = tc.scripta.matrixTuwunel.serverName;
-    port = tc.scripta.matrixTuwunel.port;
-    jwtPub = tc.scripta.matrixTuwunel.jwtPublicKeyFile;
-    regSecret = tc.scripta.matrixTuwunel.registrationSharedSecretFile;
-    baseConfigDrv = tc.system.build.tuwunelBaseConfig.drvPath;
-    jwtConfigDrv = tc.system.build.tuwunelJwtConfig.drvPath;
-    execStartPre = tu.serviceConfig.ExecStartPre;
-  };
-  synapse = {
-    failed = map (a: a.message) (builtins.filter (a: !a.assertion) sc.assertions);
-    workload = sc.choirService.workloadUnit;
-    httpPort = sc.choirService.httpPort;
-    secrets = sc.choirService.secrets;
-    healthEnv = sc.systemd.services.choir-service-health.environment;
-    loadCred = su.serviceConfig.LoadCredential or null;
-    mounts = map (m: { inherit (m) what where type options; }) sc.systemd.mounts;
-    tmpfiles = sc.systemd.tmpfiles.rules;
-    nameservers = sc.networking.nameservers;
-    resolved = sc.services.resolved.enable;
-    pgEnable = sc.services.postgresql.enable;
-    pgPkg = sc.services.postgresql.package.version;
-    synUid = sc.users.users.matrix-synapse.uid;
-    synGid = sc.users.groups.matrix-synapse.gid;
-    pgUid = sc.users.users.postgres.uid;
-    pgGid = sc.users.groups.postgres.gid;
-    synExtras = sc.services.matrix-synapse.extras;
-    synSettings = {
-      server_name = sc.services.matrix-synapse.settings.server_name;
-      enable_registration = sc.services.matrix-synapse.settings.enable_registration;
-      password_enabled = sc.services.matrix-synapse.settings.password_config.enabled;
-      url_preview_enabled = sc.services.matrix-synapse.settings.url_preview_enabled;
-      presence_enabled = sc.services.matrix-synapse.settings.presence.enabled;
-      enable_metrics = sc.services.matrix-synapse.settings.enable_metrics;
-      trusted_key_servers = sc.services.matrix-synapse.settings.trusted_key_servers;
-    };
-    jwtPub = sc.scripta.matrixSynapse.jwtPublicKeyFile;
-    regSecret = sc.scripta.matrixSynapse.registrationSharedSecretFile;
-  };
-}
-'''
-mc = ev(head, MCFG)
-mt, ms = mc["tuwunel"], mc["synapse"]
+mt, ms = h["tuwunelCfg"], h["synapseCfg"]
 WANT_SECRETS = ["login-jwt-pub", "registration-shared-secret"]
 check("M-2 matrix-tuwunel guest evaluates with zero failed assertions, httpPort 8008, fixed UID/GID 3901, /var/lib bind-mount, static resolvers, and LoadCredential secrets",
       mt["failed"] == [] and mt["workload"] == "matrix-tuwunel.service" and mt["httpPort"] == 8008

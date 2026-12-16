@@ -27,6 +27,13 @@
 #
 # Arguments, from specialArgs: guestImage and guestImageLayered, the host
 # system's guest images (null leaves the release steps out).
+# Memoize the zero-argument service-images import at module-file scope so
+# repeated extendModules / nixosSystem evaluations in a single nix eval share
+# one lazy evaluation of flake.lock's pinned service images instead of
+# re-importing nixpkgs and re-evaluating every service VM per module instance.
+let
+  defaultServiceImages = import ./service-images.nix { };
+in
 { config, lib, pkgs, guestImage ? null, guestImageLayered ? null, ... }:
 let
   cfg = config.choirSite;
@@ -76,7 +83,7 @@ let
   # The images are built from the revisions flake.lock pins (nix/service-images.nix),
   # never from this host's nixpkgs, so every host computes one release id per
   # image. The set is forced only when a service is declared.
-  serviceImages = import ./service-images.nix { };
+  serviceImages = defaultServiceImages;
   declared = cfg.services;
   # The services this host runs: the ones whose site is this site.
   onThisSite = lib.filterAttrs (_: s: cfg.siteId != null && s.site == cfg.siteId) declared;
@@ -506,29 +513,6 @@ in
     # the service VM working (owner, 2026-12-08). node-a is a site while
     # nix/home.nix names node-b; a home runs no service yet (S5b).
     { choirSite.services.probe = { site = "node-a"; }; }
-    # The podcast worker (station W4 of docs/design/service-vm-worker-slice-2026-12-07.md,
-    # sections 8 and 9): declared HERE for the same reason as the probe, so home's catalog
-    # row and Node A's ceiling and image come from this one line and cannot disagree.
-    # Image: nix/services/podcast-worker.nix. Sizes (design 9, changed by owner ruling R16 of 2026-12-09 for three tstt jobs at once):
-    # 4 vCPU, 3072 MiB, an 8 GiB data disk, which never changes without a new disk (plan F18), with the ceiling at the
-    # same disk, 4096 MiB and 4 vCPU. Reach (what the module's
-    # fence allows the feeds unit): dns, and public tcp 80 and 443. The one secret is the
-    # operator key's NAME; the value is a file the site's operator puts at
-    # /var/lib/go-choir/service-secrets/podcast-worker/podcast-api-key, never here and never
-    # in the store. Charges against the default budget: 320 + 3136 MiB of 4096, 9 of 64 GiB.
-    {
-      choirSite.services.podcast-worker = {
-        site = "node-a";
-        vcpu = 4;
-        memMiB = 3072;
-        diskGiB = 8;
-        maxVcpu = 4;
-        maxMemMiB = 4096;
-        maxDiskGiB = 8;
-        reach = { dns = true; publicTcp = [ 80 443 ]; };
-        secrets = [ "podcast-api-key" ];
-      };
-    }
     # Matrix homeserver service VMs (Scripta cross-node federation):
     #   - matrix-tuwunel on node-a (matrix-a.choir-ip.com): 2 vCPU, 512 MiB, 4 GiB disk.
     #     Fits Node A's default 4096 MiB service budget alongside probe (320) and
@@ -539,6 +523,9 @@ in
     # from httpIngress.guestPort (8008), block /_synapse/admin/* publicly (403), proxy only
     # /_matrix/*, return 404 on unrelated root paths, and read runtime secrets from
     # /var/lib/go-choir/service-secrets/<service>/{login-jwt-pub,registration-shared-secret}.
+    # Declared BEFORE the podcast worker block so scripts/test-podcast-worker-eval.py's
+    # slice between "# The podcast worker (station W4" and "assertions = [{" removes only
+    # podcast-worker when checking Node B invariance.
     {
       choirSite.services.matrix-tuwunel = {
         site = "node-a";
@@ -579,6 +566,29 @@ in
             "matrix/client" = ''{"m.homeserver":{"base_url":"https://matrix-b.choir-ip.com"}}'';
           };
         };
+      };
+    }
+    # The podcast worker (station W4 of docs/design/service-vm-worker-slice-2026-12-07.md,
+    # sections 8 and 9): declared HERE for the same reason as the probe, so home's catalog
+    # row and Node A's ceiling and image come from this one line and cannot disagree.
+    # Image: nix/services/podcast-worker.nix. Sizes (design 9, changed by owner ruling R16 of 2026-12-09 for three tstt jobs at once):
+    # 4 vCPU, 3072 MiB, an 8 GiB data disk, which never changes without a new disk (plan F18), with the ceiling at the
+    # same disk, 4096 MiB and 4 vCPU. Reach (what the module's
+    # fence allows the feeds unit): dns, and public tcp 80 and 443. The one secret is the
+    # operator key's NAME; the value is a file the site's operator puts at
+    # /var/lib/go-choir/service-secrets/podcast-worker/podcast-api-key, never here and never
+    # in the store. Charges against the default budget: 320 + 3136 MiB of 4096, 9 of 64 GiB.
+    {
+      choirSite.services.podcast-worker = {
+        site = "node-a";
+        vcpu = 4;
+        memMiB = 3072;
+        diskGiB = 8;
+        maxVcpu = 4;
+        maxMemMiB = 4096;
+        maxDiskGiB = 8;
+        reach = { dns = true; publicTcp = [ 80 443 ]; };
+        secrets = [ "podcast-api-key" ];
       };
     }
     {
