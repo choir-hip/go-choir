@@ -44,13 +44,27 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/bundle"
 	"github.com/yusefmosiah/go-choir/internal/dbcred"
 	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/platform"
+	"github.com/yusefmosiah/go-choir/internal/s3cold"
+	"github.com/yusefmosiah/go-choir/internal/tapestore"
 )
+
+func openTapeReader(artifactsRoot string, stderr io.Writer) *tapestore.Reader {
+	reader := tapestore.NewReader(artifactsRoot)
+	client, err := s3cold.OpenFromEnv()
+	if err == nil {
+		reader.SetColdFetcher(client, filepath.Join(artifactsRoot, "cold-cache", tapestore.SegDirName), tapestore.DefaultColdCacheBytes)
+	} else if !errors.Is(err, s3cold.ErrNotConfigured) {
+		fmt.Fprintf(stderr, "choir-bundle: warning: S3 cold store config error (local-only): %v\n", err)
+	}
+	return reader
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -134,6 +148,7 @@ func runExport(args []string, stdout, stderr io.Writer) int {
 	opts := bundle.ExportOptions{
 		ComputerID: *computer, Out: *out, FromSeq: *fromSeq, Root: *root, OwnerID: *owner,
 		Producer: bundle.Producer{Host: host, Tool: "choir-bundle"},
+		Reader:   openTapeReader(*artifacts, stderr),
 	}
 	var m bundle.Manifest
 	if *since != "" {
@@ -283,7 +298,7 @@ func runImport(args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	defer db.Close()
-	res, err := bundle.Import(ctx, dir, db, *artifacts, trust)
+	res, err := bundle.ImportWithReader(ctx, dir, db, *artifacts, trust, openTapeReader(*artifacts, stderr))
 	if err != nil {
 		code := fail(stderr, err)
 		if errors.Is(err, bundle.ErrRefused) {

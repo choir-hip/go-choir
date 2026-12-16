@@ -32,6 +32,9 @@ type Config struct {
 	ComputerID    string
 	Head          string // the canonical event head to walk back from
 	MaxEvents     int    // at most this many events are read
+	// Reader, when non-nil, overrides tapestore.NewReader(ArtifactsRoot) so
+	// callers with S3 cold-tiering configured can walk cold-tiered segments.
+	Reader *tapestore.Reader
 }
 
 // Position is one record's place on the chain.
@@ -67,7 +70,10 @@ func Walk(ctx context.Context, cfg Config, recordIDs []string) (Result, error) {
 		}
 	}
 	res := Result{ComputerID: cfg.ComputerID, Head: cfg.Head, Found: map[string]Position{}}
-	tape := tapestore.NewReader(cfg.ArtifactsRoot)
+	tape := cfg.Reader
+	if tape == nil {
+		tape = tapestore.NewReader(cfg.ArtifactsRoot)
+	}
 	curr := cfg.Head
 	for curr != computerevent.ZeroHead && len(res.Found) < len(want) {
 		if err := ctx.Err(); err != nil {

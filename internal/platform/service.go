@@ -101,8 +101,9 @@ type Service struct {
 	acctTape accountTapeState
 	// tapeReaders caches the segment-first tape reader per artifacts root
 	// (event_artifacts.go tapeReader).
-	tapeReaderMu  sync.Mutex
-	tapeReaderVal *tapestore.Reader
+	tapeReaderMu    sync.Mutex
+	tapeReaderVal   *tapestore.Reader
+	tapeColdFetcher tapestore.ColdFetcher
 	// tapeAppenderVal is the segment writer (tape_segments_write.go), under
 	// the same lock and root rule as the reader. tapeSegMode is
 	// PLATFORM_TAPE_SEGMENTS (0 off, 1 write); tapeCount are the diagnostics

@@ -54,7 +54,7 @@ def check(name, ok, detail=""):
     print(("ok   " if ok else "FAIL ") + name + ("" if ok else ": " + str(detail)[:600]))
     if not ok: fail.append(name)
 
-# The 28 units that exist only on a home.
+# The 29 units that exist only on a home.
 HOME_ONLY = sorted([
     "caddy", "searx", "searx-init", "postgresql", "postgresql-setup",
     "go-choir-postgresql-roles", "go-choir-embedder", "go-choir-embedder-query",
@@ -64,9 +64,9 @@ HOME_ONLY = sorted([
     "go-choir-host-alerts", "go-choir-host-alerts-test", "go-choir-cold-move-stuck", "go-choir-site-computer-unsure",
     "go-choir-paper-liveness-probe", "go-choir-growth-meter", "go-choir-disk-forecast",
     "go-choir-memory-meter", "go-choir-home-ingress",
-    "go-choir-snapshot-currency",
+    "go-choir-snapshot-currency", "go-choir-cold-tier",
 ])
-assert len(HOME_ONLY) == 28
+assert len(HOME_ONLY) == 29
 # What a home must say. Every leaf here is an option with no default.
 FACTS = {"edge": "caddy", "roomReserveGiB": 100, "snapshotBudgetGiB": 48,
          "guestResolver": "my-resolver", "vm": {"cpuCount": 2, "memMib": 4096, "interactiveCpuCount": 4, "interactiveMemMib": 8192},

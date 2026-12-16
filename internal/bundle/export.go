@@ -45,6 +45,10 @@ type ExportOptions struct {
 	OwnerID   string
 	Producer  Producer
 	Now       func() time.Time
+	// Reader, when non-nil, overrides tapestore.NewReader(artifactsRoot) so
+	// callers like corpusd or CLI tools with S3 cold-tiering configured can
+	// transparently export cold-tiered tape segments.
+	Reader *tapestore.Reader
 }
 
 const receiptPage = 1024
@@ -157,7 +161,10 @@ func Export(ctx context.Context, db *sql.DB, artifactsRoot string, opts ExportOp
 			_ = objs.close()
 		}
 	}()
-	reader := tapestore.NewReader(artifactsRoot)
+	reader := opts.Reader
+	if reader == nil {
+		reader = tapestore.NewReader(artifactsRoot)
+	}
 	x := exporter{reader: reader, objs: objs, id: id, out: opts.Out, seenPayload: map[string]bool{}, seenPin: map[string]bool{}}
 	prev := m.Tape.StartHead
 	var lastRow ReceiptRow

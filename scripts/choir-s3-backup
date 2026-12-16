@@ -191,6 +191,7 @@ resolve_paths() {
     "$ART/checkpoint-scratch"
     "$ART/capture-fts"
     "$ART/sha256/projection-base"
+    "$ART/cold-cache"
   )
   local kek
   while IFS= read -r kek; do

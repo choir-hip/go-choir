@@ -69,6 +69,12 @@ var ImportHooks struct {
 // target's corpusd stopped, or at least the computer idle: a racing append
 // makes the import refuse, never interleave.
 func Import(ctx context.Context, dir string, db *sql.DB, artifactsRoot string, trust *TrustSet) (ImportResult, error) {
+	return ImportWithReader(ctx, dir, db, artifactsRoot, trust, nil)
+}
+
+// ImportWithReader behaves like Import, using reader (when non-nil) to check
+// whether tape objects already exist in local or S3 cold-tiered segments.
+func ImportWithReader(ctx context.Context, dir string, db *sql.DB, artifactsRoot string, trust *TrustSet, reader *tapestore.Reader) (ImportResult, error) {
 	if db == nil || artifactsRoot == "" {
 		return ImportResult{}, fmt.Errorf("bundle: target database and artifacts root are required")
 	}
@@ -107,7 +113,7 @@ func Import(ctx context.Context, dir string, db *sql.DB, artifactsRoot string, t
 	if err := checkSnapshotRoot(ctx, db, m); err != nil {
 		return res, err
 	}
-	written, err := importFiles(dir, artifactsRoot, m, v.ReceiptsSHA256)
+	written, err := importFiles(dir, artifactsRoot, m, v.ReceiptsSHA256, reader)
 	if err != nil {
 		return res, err
 	}
@@ -354,7 +360,7 @@ func checkSnapshotRoot(ctx context.Context, db *sql.DB, m Manifest) error {
 // the pack that no receipt names is never written. Tape objects the
 // target's reader already serves (from a segment or a legacy file) are left
 // alone.
-func importFiles(dir, root string, m Manifest, receiptsSHA string) (int64, error) {
+func importFiles(dir, root string, m Manifest, receiptsSHA string, reader *tapestore.Reader) (int64, error) {
 	var written int64
 	if m.SnapshotRoot != nil {
 		for _, digest := range m.SnapshotRoot.Chunks {
@@ -377,7 +383,9 @@ func importFiles(dir, root string, m Manifest, receiptsSHA string) (int64, error
 		return written, fmt.Errorf("bundle: open tape objects: %w", err)
 	}
 	defer objs.close()
-	reader := tapestore.NewReader(root)
+	if reader == nil {
+		reader = tapestore.NewReader(root)
+	}
 	done := newSeen(objs)
 	put := func(sub string, ns tapestore.NS, digest string) error {
 		if done.has(sub, digest) {

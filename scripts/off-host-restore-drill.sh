@@ -98,7 +98,13 @@ tape)
   find "$seg_root" -name 'seg-*.idx' -type f ! -newermt "$snap_time" > "$D/segidx.txt" \
     || { echo "find over $seg_root failed"; exit 1; }
   shuf -n 10 "$D/segidx.txt" \
-    | while read -r i; do if [ -f "${i%.idx}.seg" ]; then printf '%s\n%s\n' "${i%.idx}.seg" "$i"; fi; done > "$D/segsample.txt"
+    | while read -r i; do
+        if [ -f "${i%.idx}.seg" ]; then
+          printf '%s\n%s\n' "${i%.idx}.seg" "$i"
+        elif [ -f "${i%.idx}.seg.tiered.json" ]; then
+          printf '%s\n%s\n' "${i%.idx}.seg.tiered.json" "$i"
+        fi
+      done > "$D/segsample.txt"
   # An empty sample proves nothing; fail rather than report green.
   [ -s "$D/segsample.txt" ] || { echo "no sealed tape segment older than $snap_time under $seg_root"; exit 1; }
   { cat "$D/sample.txt" "$D/segsample.txt"

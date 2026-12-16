@@ -46,17 +46,31 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/s3cold"
 	"github.com/yusefmosiah/go-choir/internal/taperepack"
+	"github.com/yusefmosiah/go-choir/internal/tapestore"
 )
+
+func openTapeReader(root string, stderr io.Writer) *tapestore.Reader {
+	reader := tapestore.NewReader(root)
+	if client, err := s3cold.OpenFromEnv(); err == nil {
+		reader.SetColdFetcher(client, filepath.Join(root, "cold-cache", tapestore.SegDirName), tapestore.DefaultColdCacheBytes)
+	} else if !errors.Is(err, s3cold.ErrNotConfigured) {
+		fmt.Fprintf(stderr, "taperepack: warning: S3 cold store config error (local-only): %v\n", err)
+	}
+	return reader
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -156,7 +170,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	opts := taperepack.Options{Root: *root, WorkDir: *workDir, Computers: computers, Copy: sub == "copy", Apply: *apply, Fresh: *fresh, Rate: *rate}
+	opts := taperepack.Options{Root: *root, WorkDir: *workDir, Computers: computers, Copy: sub == "copy", Apply: *apply, Fresh: *fresh, Rate: *rate, Reader: openTapeReader(*root, stderr)}
 	if !*quiet {
 		opts.Progress = func(s string) { fmt.Fprintln(stderr, s) }
 	}

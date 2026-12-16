@@ -211,6 +211,7 @@ func (h *Handler) HandleTapeFollowBundle(w http.ResponseWriter, r *http.Request)
 		ComputerID: computerID, Out: out, FromSeq: -1, MaxEvents: maxEvents, ChunksByReference: true,
 		OwnerID:  strings.TrimSpace(r.Header.Get("X-Authenticated-User")),
 		Producer: bundle.Producer{Host: hostnameOr("corpusd"), Tool: "corpusd tape follow"},
+		Reader:   h.service.tapeReader(),
 	}
 	var m bundle.Manifest
 	switch {

@@ -84,6 +84,9 @@ var (
 	ErrUnsupportedVersion = errors.New("tapestore: unsupported segment format version")
 	// ErrDigestMismatch: bytes do not hash to the requested digest.
 	ErrDigestMismatch = errors.New("tapestore: digest mismatch")
+	// ErrColdStoreUnavailable: a segment is cold-tiered and no ColdFetcher is
+	// configured to fetch it.
+	ErrColdStoreUnavailable = errors.New("tapestore: cold segment store unavailable")
 )
 
 func corruptf(format string, args ...any) error {
@@ -175,6 +178,15 @@ func SegmentFileName(segno uint64) string { return fmt.Sprintf("seg-%08d.seg", s
 
 // IndexFileName is seg-NNNNNNNN.idx.
 func IndexFileName(segno uint64) string { return fmt.Sprintf("seg-%08d.idx", segno) }
+
+// TieredSidecarSuffix is appended to a segment file name for its cold-tier sidecar.
+const TieredSidecarSuffix = ".tiered.json"
+
+// TieredSidecarName is seg-NNNNNNNN.seg.tiered.json.
+func TieredSidecarName(segno uint64) string { return SegmentFileName(segno) + TieredSidecarSuffix }
+
+// TieredSidecarPath returns the sidecar path for segPath.
+func TieredSidecarPath(segPath string) string { return segPath + TieredSidecarSuffix }
 
 // parseSegName parses seg-NNNNNNNN.(seg|idx).
 func parseSegName(name string) (segno uint64, ext string, ok bool) {

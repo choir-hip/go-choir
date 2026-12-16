@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"github.com/yusefmosiah/go-choir/internal/apppackage"
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/frontimportance"
@@ -9,10 +10,13 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/keyescrow"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/platform"
+	"github.com/yusefmosiah/go-choir/internal/s3cold"
 	"github.com/yusefmosiah/go-choir/internal/server"
+	"github.com/yusefmosiah/go-choir/internal/tapestore"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 	"log"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -125,6 +129,16 @@ func main() {
 	// fsynced appends. Background, low priority, never blocks an append.
 	svc.EnableTapeSealCompaction()
 	log.Printf("corpusd: tape segments: %s", svc.TapeSegmentsMode())
+	// Cold-tiered tape-seg read-through (K11 D3a): attach the S3 cold fetcher
+	// and bounded 1 GiB local cache automatically when S3 credentials exist.
+	if coldClient, coldErr := s3cold.OpenFromEnv(); coldErr == nil {
+		svc.SetTapeColdFetcher(coldClient)
+		log.Printf("corpusd: tape cold store: enabled (prefix %s, cache %s)", coldClient.Prefix(), filepath.Join(cfg.ArtifactsRoot, "cold-cache", tapestore.SegDirName))
+	} else if errors.Is(coldErr, s3cold.ErrNotConfigured) {
+		log.Printf("corpusd: tape cold store: unconfigured (no S3 credentials)")
+	} else {
+		log.Printf("corpusd: tape cold store: disabled, configuration error: %v", coldErr)
+	}
 	// Append-receipt compaction (docs/design/append-receipt-trim-2026-10-31.md):
 	// the named computers' receipt bodies are stored in the lossless compact
 	// form, at the append and by a paced backfill; dry-run only counts and
