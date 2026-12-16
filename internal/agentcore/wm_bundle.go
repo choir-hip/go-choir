@@ -688,7 +688,7 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 				InterventionMode: worldmachine.InterventionBaseline,
 				CreatedAt:        now,
 				JoinedEntities:   joined,
-				TopicTags:        []string{"texture:write", "tense:" + string(tense)},
+				TopicTags:        []string{"document:write", "tense:" + string(tense)},
 			},
 		}
 		if stroke == worldmachine.StrokeForecast {
@@ -931,7 +931,7 @@ func (rt *Runtime) registerWorldMachineChildLineage(ctx context.Context, ownerID
 	wm := rt.store.WorldMachine(ownerID, computerID)
 	if parentDeskID != "" {
 		parentOfParent := ""
-		if parentDeskID == "desk:"+deskmanifest.ManagementTask {
+		if parentDeskID == "desk:"+deskmanifest.TaskRoleName() {
 			parentOfParent = string(objectgraph.WriterManagement)
 			_ = wmEnsureEntity(ctx, wm, worldmachine.Entity{
 				ID:        parentOfParent,
