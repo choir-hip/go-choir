@@ -1,12 +1,13 @@
 package modelpolicy
 
 // N15, the model catalogue knows the owner's models (owner 2026-12-09:
-// "free models first, then luna, then synthentic"). Ways this could fail,
-// written before the entries: a policy that names one of the three ids is
-// refused by ValidateText (the paper's file cannot carry the owner's models);
-// a misspelt id is accepted (a typo serves nothing and says nothing); a pool
-// member naming one is dropped at load; the compiled default policy or a
-// compiled pool changed (this lane catalogues; it orders nothing).
+// "free models first, then luna, then synthentic"); meta/muse-ember-1.1:free
+// was retired 2026-12-17 and is tested as retired in devin_retired_test.go.
+// Ways this could fail, written before the entries: a policy that names one of
+// the ids is refused by ValidateText (the paper's file cannot carry the owner's
+// models); a misspelt id is accepted (a typo serves nothing and says nothing);
+// a pool member naming one is dropped at load; the compiled default policy or
+// a compiled pool changed (this lane catalogues; it orders nothing).
 
 import (
 	"crypto/sha256"
@@ -20,7 +21,6 @@ import (
 )
 
 var ownerModels = []string{
-	"openrouter/meta/muse-ember-1.1:free",
 	"openrouter/~recursive/flint-latest:free",
 	"synthetic/hf:thinkingmachines/Inkling-2-Mini",
 	"opencode-go/subq-savant-1.4-free",
@@ -46,8 +46,6 @@ func TestPolicyCanNameTheOwnersModelsAsPoolMembersAndPins(t *testing.T) {
 
 func TestPolicyRefusesAMisspeltOwnerModel(t *testing.T) {
 	for _, member := range []string{
-		"openrouter/meta/muse-ember-1.1",
-		"openrouter/meta/muse-embr-1.1:free",
 		"openrouter/recursive/flint-latest:free",
 		"openrouter/~recursive/flint-latest",
 		"synthetic/hf:thinkingmachines/inkling-2-mini",

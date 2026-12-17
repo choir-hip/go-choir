@@ -94,9 +94,6 @@ func (p *OpenRouterProvider) call(ctx context.Context, req LLMRequest, onChunk f
 		ReasoningEffort: openRouterReasoningEffort(modelID, req.ReasoningEffort),
 		SessionID:       openRouterSessionID(req),
 	}
-	if openRouterIsMuse(modelID) && strings.EqualFold(strings.TrimSpace(req.ToolChoice), "none") {
-		body.Tools = nil // tool_choice "none" is not accepted: no tools is none
-	}
 	if req.MaxTokens > 0 {
 		maxTokens := req.MaxTokens
 		body.MaxTokens = &maxTokens
@@ -124,6 +121,17 @@ func (p *OpenRouterProvider) call(ctx context.Context, req LLMRequest, onChunk f
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		reason := logRejectedRequest("openrouter", resp)
+		// Structured refusal lines for the host alert sweep (PAYMENT_PATTERN,
+		// "refused payment"): HTTP 402 is insufficient account credits, HTTP
+		// 429 free-models-per-day* is the free-model daily quota, which the
+		// sweep reports as a distinct incident so the two are never confused.
+		if resp.StatusCode == http.StatusPaymentRequired {
+			log.Printf("gateway: the openrouter inference provider refused payment (402, insufficient credits)")
+		} else if resp.StatusCode == http.StatusTooManyRequests {
+			if tag, ok := openRouterFreeModelDailyQuotaTag(reason); ok {
+				log.Printf("gateway: the openrouter inference provider refused payment (429, %s)", tag)
+			}
+		}
 		// 402 is spent credits; a 429 that names a quota or limit is a
 		// spent allowance (a free model's daily cap). Both are quota: the
 		// gateway cools the model at once. Any other status keeps the
@@ -174,37 +182,22 @@ func setOpenRouterAttribution(h http.Header) {
 // the tools are still sent, and the tool loop's required-tool re-prompt
 // answers a turn that did not call the tool it was asked to.
 //
-// meta/muse-ember-1.1:free lists tool_choice, but both of its upstreams
-// support "auto" only (a forced choice is refused; mission note M9,
-// 2026-12-09, relayed: the public listing's endpoints array is empty without
-// a key, so this is not re-read here), so only "auto" reaches it. An explicit
-// "none" cannot be sent either, so call() withholds the tools instead, which
-// is what none asks for. ~recursive/flint-latest:free and the ids it resolves
-// to list no tool_choice and get none. A dropped "required" or
-// "function:<name>" is not lost: the tool loop decides from the RESPONSE, and
-// re-prompts a prose turn after an exact "function:<name>" choice
-// (internal/toolregistry/toolloop.go, the end_turn case, initial and required
-// next tool; pinned by TestRunToolLoopExactChoiceRepromptsUntilBoundThenFailsButBareRequiredAcceptsProse).
+// ~recursive/flint-latest:free and the ids it resolves to list no tool_choice
+// and get none. A dropped "required" or "function:<name>" is not lost: the
+// tool loop decides from the RESPONSE, and re-prompts a prose turn after an
+// exact "function:<name>" choice (internal/toolregistry/toolloop.go, the
+// end_turn case, initial and required next tool; pinned by
+// TestRunToolLoopExactChoiceRepromptsUntilBoundThenFailsButBareRequiredAcceptsProse).
 // It does not re-prompt after a bare "required" or "any": that prose turn is
-// accepted. The rules key on exact ids, not families: openRouterIsMuse and
-// openRouterIsFlint. The catalogue cannot express "auto only"; this does.
+// accepted. The rules key on exact ids, not families: openRouterIsFlint. The
+// catalogue cannot express "no tool_choice"; this does.
 func openRouterToolChoice(model, choice string) any {
 	m := strings.ToLower(strings.TrimSpace(model))
 	switch {
 	case strings.HasPrefix(m, "thinkingmachines/inkling-"), openRouterIsFlint(m):
 		return nil
-	case openRouterIsMuse(m):
-		if strings.EqualFold(strings.TrimSpace(choice), "auto") {
-			return "auto"
-		}
-		return nil
 	}
 	return openAIChatToolChoice(choice)
-}
-
-// openRouterIsMuse is Muse Ember 1.1 free, by its exact id.
-func openRouterIsMuse(model string) bool {
-	return strings.EqualFold(strings.TrimSpace(model), "meta/muse-ember-1.1:free")
 }
 
 // openRouterIsFlint is the Flint alias and the id it resolves to today
@@ -229,6 +222,20 @@ func openRouterRateLimitIsQuota(reason string) bool {
 		return false
 	}
 	return reasonSaysQuota(r) || strings.Contains(r, "per-day")
+}
+
+// openRouterFreeModelDailyQuotaTag returns the fixed tag for a 429 whose reason
+// names OpenRouter's free-model daily quota (free-models-per-day or
+// free-models-per-day-high-balance), and false for any other 429.
+func openRouterFreeModelDailyQuotaTag(reason string) (string, bool) {
+	r := strings.ToLower(reason)
+	if !strings.Contains(r, "free-models-per-day") {
+		return "", false
+	}
+	if strings.Contains(r, "free-models-per-day-high-balance") {
+		return "free-models-per-day-high-balance", true
+	}
+	return "free-models-per-day", true
 }
 
 // openRouterReasoningEffort maps Choir's effort to the values the models

@@ -170,8 +170,10 @@ var pricingTable = []ModelPricing{
 	{Provider: "openrouter", Model: "flint-v1.0:free", InputPerMillion: 0, OutputPerMillion: 0},
 	{Provider: "openrouter", Model: "nemotron-3.5-super-vl:free", InputPerMillion: 0, OutputPerMillion: 0},
 	// The owner's OpenRouter free models (2026-12-09), listing price 0/0.
-	// The paid meta/muse-ember (no :free) is a different rate and does not
-	// match: the ids differ by the "-1.1:free" suffix.
+	// muse-ember-1.1:free was retired from the catalogue on 2026-12-17; its
+	// zero-rate row stays so past calls still price at $0. The paid
+	// meta/muse-ember (no :free) is a different rate and does not match: the
+	// ids differ by the "-1.1:free" suffix.
 	{Provider: "openrouter", Model: "muse-ember-1.1:free", InputPerMillion: 0, OutputPerMillion: 0},
 	{Provider: "openrouter", Model: "flint-latest:free", InputPerMillion: 0, OutputPerMillion: 0},
 	// The id the Flint alias resolves to today, which the vendor returns as

@@ -328,21 +328,11 @@ func SupportedModels() []ModelInfo {
 		// The owner's models (2026-12-09), each from the vendor's public
 		// listing fetched that day, none yet proved by a call; in no pool.
 		//
-		// meta/muse-ember-1.1:free (owner: "it should work through
-		// openrouter"): 1048576-token window, 524288 max completion, text,
-		// image, video, file and audio input, tools, tool_choice, structured
-		// outputs, reasoning_effort; price 0/0. Reasoning is mandatory with
-		// default effort max. Both upstreams accept tool_choice "auto" only
-		// (internal/provider/openrouter.go sends nothing else). The
-		// catalogue has no capability flags, only the TextOnlyModels
-		// opt-out; this model takes images.
-		{
-			ID:                  "meta/muse-ember-1.1:free",
-			DisplayName:         "Muse Ember 1.1 (OpenRouter free)",
-			Provider:            "openrouter",
-			MaxOutputTokens:     524288,
-			ContextWindowTokens: 1048576,
-		},
+		// meta/muse-ember-1.1:free was retired on 2026-12-17: OpenRouter now
+		// answers it 404 "This model is unavailable for free. The paid
+		// version is available now - use this slug instead:
+		// meta/muse-ember-1.1", and the free variant flaps on its daily
+		// limit. It leaves the catalogue and the provider's request rules.
 		// ~recursive/flint-latest:free (owner: "no subq on openrouter. but
 		// this instead"): the id exactly as the public list gives it, an alias
 		// that "always redirects to the latest model in the Flint family",

@@ -58,6 +58,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"regexp"
@@ -80,11 +82,15 @@ func (c *watchClock) now() time.Time { return c.t }
 func newTestWatch(c *watchClock) (*supplyWatch, *[]string) {
 	var lines []string
 	w := newSupplyWatch(map[string][]string{
-		"devin/swe-2-flash":                   {"default:lead", "selfdev:lead"},
-		"opencode-go/iceman-contributor-free": {"default:fallback"},
+		"devin/swe-2-flash":                                 {"default:lead", "selfdev:lead"},
+		"opencode-go/iceman-contributor-free":               {"default:fallback"},
+		"synthetic/hf:deepseek-ai/DeepSeek-V4.1-Flash-1017": {"selfdev:member"},
 	}, c.now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
 	for k := range w.catalog {
 		w.upDone[k] = true // tests that count lines are not about the first success after a start
+	}
+	for p := range w.pools {
+		w.poolUpDone[p] = true
 	}
 	return w, &lines
 }
@@ -283,17 +289,109 @@ func TestSupplyCatalogNamesPoolsAsInformation(t *testing.T) {
 	}
 }
 
-// G5: a fallback in the catalogue (a computer's policy may lead with it) is
-// watched like any other catalogued model.
-func TestSupplyWatchWatchesAFallbackToo(t *testing.T) {
+// G5 (updated 2026-12-17): a free or fallback-only model never opens its own
+// down incident; its flapping is silent. Only the whole pool going down (or a
+// paid primary model) alerts. A fallback-only paid model is silent too.
+func TestSupplyWatchSilencesFreeAndFallbackOnlyModels(t *testing.T) {
 	c := &watchClock{t: time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)}
-	w, lines := newTestWatch(c)
+	var lines []string
+	w := newSupplyWatch(map[string][]string{
+		"opencode-go/iceman-contributor-free":          {"default:lead"},
+		"bedrock/us.anthropic.claude-haiku-5-5":        {"default:fallback"},
+		"openrouter/nvidia/nemotron-3.5-super-vl:free": {"default:fallback"},
+		"opencode-go/deepseek-v4.1-flash":              {"default:member"},
+	}, c.now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
+	for k := range w.catalog {
+		w.upDone[k] = true
+	}
 	for i := 0; i < 20; i++ {
 		c.t = c.t.Add(time.Minute)
 		w.observe("opencode-go", "iceman-contributor-free", context.Background(), quota403)
+		w.observe("bedrock", "us.anthropic.claude-haiku-5-5", context.Background(), quota403)
+		w.observe("openrouter", "nvidia/nemotron-3.5-super-vl:free", context.Background(), quota403)
 	}
-	if len(*lines) != 1 || !strings.Contains((*lines)[0], "model=iceman-contributor-free") || !strings.Contains((*lines)[0], "pools=default:fallback") {
-		t.Fatalf("a fallback was not watched: %v", *lines)
+	if len(lines) != 0 {
+		t.Fatalf("free or fallback-only models wrote model supply lines: %v", lines)
+	}
+	// A paid member still alerts individually. (The other members already have
+	// open refusal sequences, so the pool also becomes all-down; that is expected.)
+	for i := 0; i < 20; i++ {
+		c.t = c.t.Add(time.Minute)
+		w.observe("opencode-go", "deepseek-v4.1-flash", context.Background(), quota403)
+	}
+	foundDown := false
+	for _, l := range lines {
+		if strings.Contains(l, "SUPPLY-MODEL-DOWN provider=opencode-go model=deepseek-v4.1-flash") {
+			foundDown = true
+		}
+		if strings.Contains(l, "SUPPLY-MODEL-DOWN") && !strings.Contains(l, "model=deepseek-v4.1-flash") {
+			t.Fatalf("a free or fallback-only model wrote a model down line: %v", lines)
+		}
+	}
+	if !foundDown {
+		t.Fatalf("a paid primary model did not alert: %v", lines)
+	}
+	// ...and the pool is down once every member is refusing.
+	if !strings.Contains(strings.Join(lines, "\n"), "SUPPLY-POOL-DOWN pool=default") {
+		t.Fatalf("all members refusing wrote no pool-down line: %v", lines)
+	}
+}
+
+// Free and fallback-only models still feed the pool state: when every member
+// of a pool has refused for long enough, one SUPPLY-POOL-DOWN line opens a
+// pool:<pool> incident, and the first success writes SUPPLY-POOL-UP. A pool
+// with one healthy member never signals.
+func TestSupplyWatchPoolDownAndUp(t *testing.T) {
+	c := &watchClock{t: time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)}
+	var lines []string
+	cat := map[string][]string{
+		"opencode-go/iceman-contributor-free":          {"default:lead"},
+		"openrouter/nvidia/nemotron-3.5-super-vl:free": {"default:fallback"},
+		"chatgpt/gpt-6-luna":                           {"default:fallback"},
+	}
+	w := newSupplyWatch(cat, c.now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
+	for k := range cat {
+		w.upDone[k] = true
+	}
+	for i := 0; i < 20; i++ {
+		c.t = c.t.Add(time.Minute)
+		w.observe("opencode-go", "iceman-contributor-free", context.Background(), quota403)
+		w.observe("chatgpt", "gpt-6-luna", context.Background(), quota403)
+	}
+	if len(lines) != 0 {
+		t.Fatalf("a pool with one member not yet down wrote a pool line: %v", lines)
+	}
+	for i := 0; i < 20; i++ {
+		c.t = c.t.Add(time.Minute)
+		w.observe("openrouter", "nvidia/nemotron-3.5-super-vl:free", context.Background(), quota403)
+	}
+	var down string
+	for _, l := range lines {
+		if strings.HasPrefix(l, "gateway: SUPPLY-POOL-DOWN pool=default since=") {
+			down = l
+		}
+	}
+	if down == "" || !strings.Contains(down, "down_models=chatgpt/gpt-6-luna,opencode-go/iceman-contributor-free,openrouter/nvidia/nemotron-3.5-super-vl:free") {
+		t.Fatalf("pool with every member down wrote no complete SUPPLY-POOL-DOWN: %v", lines)
+	}
+	if n := len(lines); n != 1 {
+		t.Fatalf("want one pool-down line (individual models are silent), got %d: %v", n, lines)
+	}
+	// A success in the pool closes the pool incident.
+	c.t = c.t.Add(time.Minute)
+	w.observe("chatgpt", "gpt-6-luna", context.Background(), nil)
+	foundUp := false
+	for _, l := range lines {
+		if strings.HasPrefix(l, "gateway: SUPPLY-POOL-UP pool=default down_since=") {
+			want := "gateway: SUPPLY-POOL-UP pool=default down_since=" + strings.SplitN(strings.TrimPrefix(down, "gateway: SUPPLY-POOL-DOWN pool=default since="), " ", 2)[0]
+			if l != want {
+				t.Fatalf("pool-up line %q lacks the down_since %q", l, want)
+			}
+			foundUp = true
+		}
+	}
+	if !foundUp {
+		t.Fatalf("a success in the pool wrote no SUPPLY-POOL-UP: %v", lines)
 	}
 }
 
@@ -333,12 +431,12 @@ func TestSupplyWatchCountsAHardFailureBreakersOwnAnswer(t *testing.T) {
 	c := &watchClock{t: time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)}
 	var lines []string
 	w := newSupplyWatch(supplyCatalogFromCatalog(), c.now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
-	inner := &scriptedProvider{name: "bedrock", err: errors.New("bedrock: status 404 model_not_found")}
+	inner := &scriptedProvider{name: "synthetic", err: errors.New("synthetic: status 404 model_not_found")}
 	cbp := NewCircuitBreakingProvider(inner, health.BreakerConfig{Now: c.now})
 	cbp.supply = w
 	var openAnswers int
 	for i := 0; i < 30; i++ {
-		_, err := cbp.Call(context.Background(), provider.LLMRequest{Model: "us.anthropic.claude-haiku-5-5"})
+		_, err := cbp.Call(context.Background(), provider.LLMRequest{Model: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"})
 		if err != nil && strings.Contains(err.Error(), "circuit open") {
 			openAnswers++
 		}
@@ -349,10 +447,10 @@ func TestSupplyWatchCountsAHardFailureBreakersOwnAnswer(t *testing.T) {
 	}
 	var down, trip int
 	for _, l := range lines {
-		if strings.HasPrefix(l, "gateway: SUPPLY-MODEL-DOWN provider=bedrock model=us.anthropic.claude-haiku-5-5 ") {
+		if strings.HasPrefix(l, "gateway: SUPPLY-MODEL-DOWN provider=synthetic model=hf:deepseek-ai/DeepSeek-V4.1-Flash-1017 ") {
 			down++
 		}
-		if strings.HasPrefix(l, "gateway: SUPPLY-BREAKER-TRIP provider=bedrock model=us.anthropic.claude-haiku-5-5 trip=") {
+		if strings.HasPrefix(l, "gateway: SUPPLY-BREAKER-TRIP provider=synthetic model=hf:deepseek-ai/DeepSeek-V4.1-Flash-1017 trip=") {
 			trip++
 		}
 	}
@@ -462,7 +560,15 @@ func supplyGoldenLines(t *testing.T) []string {
 	s.rec.Today["bedrock"] = &providerDay{USD: 21.14}
 	s.rec.Today["river"] = &providerDay{USD: 3.18}
 	s.rec.Today["synthetic"] = &providerDay{USD: 21.35}
-	return append(out, s.SummaryLine())
+	s.rec.Today["chatgpt"] = &providerDay{USD: 1.23}
+	out = append(out, s.SummaryLine())
+	account, key := 4.99, 364.61
+	out = append(out,
+		formatSupplyCreditLow(4.99, openRouterLowBalanceUSD, &account, &key),
+		formatSupplyCreditOK(19.84, openRouterLowBalanceUSD),
+		formatSupplyCreditUnknown("credits", 2),
+	)
+	return out
 }
 
 func TestSupplyLinesEqualTheGoldenFileTheShellSuiteReads(t *testing.T) {
@@ -487,11 +593,21 @@ func TestSweepPatternsMatchTheGatewaysLinesAndOnlyAtTheMessageStart(t *testing.T
 	trip := shellConst(t, "TRIP_PATTERN")
 	spend := shellConst(t, "SPEND_PATTERN")
 	up := shellConst(t, "UP_PATTERN")
+	poolDown := shellConst(t, "POOL_DOWN_PATTERN")
+	poolUp := shellConst(t, "POOL_UP_PATTERN")
+	creditLow := shellConst(t, "CREDIT_LOW_PATTERN")
+	creditOK := shellConst(t, "CREDIT_OK_PATTERN")
+	creditUnknown := shellConst(t, "CREDIT_UNKNOWN_PATTERN")
 	lines := supplyGoldenLines(t)
-	if len(lines) != 6 {
-		t.Fatalf("golden lines: %d", len(lines))
+	if len(lines) != 12 {
+		t.Fatalf("golden lines: %d (%v)", len(lines), lines)
 	}
-	pats := map[string]*regexp.Regexp{"SUPPLY-MODEL-DOWN": down, "SUPPLY-BREAKER-TRIP": trip, "spend today": spend, "SUPPLY-MODEL-UP": up}
+	pats := map[string]*regexp.Regexp{
+		"SUPPLY-MODEL-DOWN": down, "SUPPLY-BREAKER-TRIP": trip, "spend today": spend,
+		"SUPPLY-MODEL-UP": up, "SUPPLY-POOL-DOWN": poolDown, "SUPPLY-POOL-UP": poolUp,
+		"SUPPLY-CREDIT-LOW": creditLow, "SUPPLY-CREDIT-OK": creditOK,
+		"SUPPLY-CREDIT-UNKNOWN": creditUnknown,
+	}
 	matched := map[string]int{}
 	for _, l := range lines {
 		for tag, re := range pats {
@@ -516,6 +632,7 @@ func TestSweepPatternsMatchTheGatewaysLinesAndOnlyAtTheMessageStart(t *testing.T
 			// a field separator or shell metacharacter in a name is no line
 			bad := strings.Replace(l, "provider=devin", "provider=de|vin", 1)
 			bad = strings.Replace(bad, "model=swe-2-flash", "model=$(touch_x)", 1)
+			bad = strings.Replace(bad, "pool=default", "pool=de|fault", 1)
 			if bad != l && re.MatchString("2026-12-08T05:42:45+0000 host gateway[1]: "+bad) {
 				t.Errorf("%s matches a line with a separator or metacharacter in a name: %s", tag, bad)
 			}
@@ -602,11 +719,15 @@ func TestSupplyCatalogFitsTheSweepsCharacterSetsAndSpelling(t *testing.T) {
 		}
 	}
 	// the gateway's own lines, for every key (pool-less models included), are
-	// lines the sweep reads
+	// lines the sweep reads; free and fallback-only models are silent on their
+	// own and only emit their breaker trip line.
 	for key := range cat {
 		c := &watchClock{t: time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC)}
 		var out []string
 		w := newSupplyWatch(cat, c.now, func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) })
+		for p := range w.pools {
+			w.poolUpDone[p] = true
+		}
 		i := strings.Index(key, "/")
 		prov, model := key[:i], key[i+1:]
 		w.observe(prov, model, context.Background(), quota403)
@@ -614,14 +735,37 @@ func TestSupplyCatalogFitsTheSweepsCharacterSetsAndSpelling(t *testing.T) {
 		w.observe(prov, model, context.Background(), quota403)
 		w.trip(prov, model, 1)
 		w.observe(prov, model, context.Background(), nil)
-		if len(out) != 3 {
-			t.Errorf("%s: want a down, a trip and an up line, got %v", key, out)
-			continue
-		}
-		for j, re := range []*regexp.Regexp{down, trip, up} {
-			if !re.MatchString(pre + out[j]) {
-				t.Errorf("the sweep cannot read the gateway's own line for %s: %s", key, out[j])
+		alerts := supplyModelAlerts(cat[key], model)
+		poolUp := shellConst(t, "POOL_UP_PATTERN")
+		poolDown := shellConst(t, "POOL_DOWN_PATTERN")
+		var modelOut []string
+		for _, l := range out {
+			if strings.Contains(l, "SUPPLY-POOL-UP") {
+				if !poolUp.MatchString(pre + l) {
+					t.Errorf("the sweep cannot read the gateway's pool-up line for %s: %s", key, l)
+				}
+				continue
 			}
+			if strings.Contains(l, "SUPPLY-POOL-DOWN") {
+				if !poolDown.MatchString(pre + l) {
+					t.Errorf("the sweep cannot read the gateway's pool-down line for %s: %s", key, l)
+				}
+				continue
+			}
+			modelOut = append(modelOut, l)
+		}
+		if alerts {
+			if len(modelOut) != 3 {
+				t.Errorf("%s: want a down, a trip and an up line, got %v", key, modelOut)
+				continue
+			}
+			for j, re := range []*regexp.Regexp{down, trip, up} {
+				if !re.MatchString(pre + modelOut[j]) {
+					t.Errorf("the sweep cannot read the gateway's own line for %s: %s", key, modelOut[j])
+				}
+			}
+		} else if len(modelOut) != 1 || !trip.MatchString(pre+modelOut[0]) {
+			t.Errorf("%s: silent model should write only its trip line, got %v", key, modelOut)
 		}
 	}
 	for name, members := range modelcatalog.Pools() {
@@ -641,11 +785,13 @@ func TestSupplySweepReadsFixtureModelSpellings(t *testing.T) {
 	trip := shellConst(t, "TRIP_PATTERN")
 	up := shellConst(t, "UP_PATTERN")
 	pre := "2026-12-08T05:42:45+0000 host gateway[1]: "
+	// Non-free spellings so each model still writes its own DOWN/UP lines
+	// (free models are pool-level only since 2026-12-17).
 	keys := []string{
-		"openrouter/~recursive/flint-latest:free",
-		"openrouter/meta/muse-ember-1.1:free",
+		"openrouter/~recursive/flint-latest",
+		"openrouter/meta/muse-ember-1.1",
 		"synthetic/hf:thinkingmachines/Inkling-2-Mini",
-		"opencode-go/subq-savant-1.4-free",
+		"opencode-go/subq-savant-1.4",
 	}
 	cat := map[string][]string{}
 	for _, k := range keys {
@@ -655,6 +801,9 @@ func TestSupplySweepReadsFixtureModelSpellings(t *testing.T) {
 		c := &watchClock{t: time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC)}
 		var out []string
 		w := newSupplyWatch(cat, c.now, func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) })
+		for p := range w.pools {
+			w.poolUpDone[p] = true
+		}
 		i := strings.Index(key, "/")
 		prov, model := key[:i], key[i+1:]
 		w.observe(prov, model, context.Background(), quota403)
@@ -810,33 +959,39 @@ func TestSupplyWatchFirstSuccessAfterStartWritesOneUp(t *testing.T) {
 	var lines []string
 	w := newSupplyWatch(supplyCatalogFromCatalog(), c.now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
 	// restart, one refusal, a success before a second refusal: nothing was reported
-	w.observe("opencode-go", "iceman-contributor-free", context.Background(), quota403)
+	w.observe("opencode-go", "deepseek-v4.1-flash", context.Background(), quota403)
 	c.t = c.t.Add(time.Minute)
-	w.observe("opencode-go", "iceman-contributor-free", context.Background(), nil)
-	want := "gateway: SUPPLY-MODEL-UP provider=opencode-go model=iceman-contributor-free down_since=- refusals=0"
+	w.observe("opencode-go", "deepseek-v4.1-flash", context.Background(), nil)
+	want := "gateway: SUPPLY-MODEL-UP provider=opencode-go model=deepseek-v4.1-flash down_since=- refusals=0"
 	if len(lines) != 1 || lines[0] != want {
 		t.Fatalf("want exactly %q, got %v", want, lines)
 	}
-	w.observe("opencode-go", "iceman-contributor-free", context.Background(), nil)
+	w.observe("opencode-go", "deepseek-v4.1-flash", context.Background(), nil)
 	if len(lines) != 1 {
 		t.Fatalf("a second success wrote a line: %v", lines)
 	}
-	// a success for a model never refused: also one, once (bounded by the catalogue)
-	w.observe("opencode-go", "deepseek-v4.1-flash", context.Background(), nil)
-	w.observe("opencode-go", "deepseek-v4.1-flash", context.Background(), nil)
-	if len(lines) != 2 {
-		t.Fatalf("the first success of another model: %v", lines)
+	// a success for a model never refused: also one model UP, once (bounded by the catalogue)
+	w.observe("synthetic", "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017", context.Background(), nil)
+	w.observe("synthetic", "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017", context.Background(), nil)
+	modelUps := 0
+	for _, l := range lines {
+		if strings.Contains(l, "SUPPLY-MODEL-UP") {
+			modelUps++
+		}
+	}
+	if modelUps != 2 {
+		t.Fatalf("the first success of another model (modelUps=%d): %v", modelUps, lines)
 	}
 	// a reported sequence's own UP keeps its real start and is not doubled
 	for i := 0; i < 20; i++ {
 		c.t = c.t.Add(time.Minute)
-		w.observe("openrouter", "nvidia/nemotron-3.5-super-vl:free", context.Background(), quota403)
+		w.observe("chatgpt", "gpt-6-luna", context.Background(), quota403)
 	}
-	w.observe("openrouter", "nvidia/nemotron-3.5-super-vl:free", context.Background(), nil)
-	w.observe("openrouter", "nvidia/nemotron-3.5-super-vl:free", context.Background(), nil)
+	w.observe("chatgpt", "gpt-6-luna", context.Background(), nil)
+	w.observe("chatgpt", "gpt-6-luna", context.Background(), nil)
 	ups := 0
 	for _, l := range lines {
-		if strings.Contains(l, "model=nvidia/nemotron-3.5-super-vl:free") && strings.Contains(l, "SUPPLY-MODEL-UP") {
+		if strings.Contains(l, "model=gpt-6-luna") && strings.Contains(l, "SUPPLY-MODEL-UP") {
 			ups++
 			if strings.Contains(l, "down_since=-") {
 				t.Fatalf("a reported sequence's UP lost its start: %s", l)
@@ -966,7 +1121,10 @@ func TestSupplyWatchLinesReachTheJournalInDecisionOrder(t *testing.T) {
 	var order []string
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	w := newSupplyWatch(map[string][]string{"devin/swe-2-flash": {"default:lead"}}, c.now, func(f string, a ...any) {
+	w := newSupplyWatch(map[string][]string{
+		"devin/swe-2-flash": {"default:lead"},
+		"other/model":       {"default:member"},
+	}, c.now, func(f string, a ...any) {
 		l := fmt.Sprintf(f, a...)
 		if strings.Contains(l, "SUPPLY-MODEL-DOWN") {
 			once.Do(func() { close(entered) })
@@ -977,6 +1135,7 @@ func TestSupplyWatchLinesReachTheJournalInDecisionOrder(t *testing.T) {
 		mu.Unlock()
 	})
 	w.upDone["devin/swe-2-flash"] = true
+	w.poolUpDone["default"] = true
 	for i := 0; i < 15; i++ {
 		w.observe("devin", "swe-2-flash", context.Background(), quota403)
 		c.t = c.t.Add(time.Minute)
@@ -1005,6 +1164,298 @@ func TestSupplyWatchLinesReachTheJournalInDecisionOrder(t *testing.T) {
 // characters of opencode-go/iceman-contributor-free were taken for a credential). It
 // reads the ids from the catalogue source with a small awk reader; this holds that
 // reader to the catalogue itself, so a new model reaches that test or this one fails.
+// OpenRouter credit/balance checker (2026-12-17): the effective balance is
+// min(credits total_credits - total_usage, key limit_remaining when present);
+// a low balance writes SUPPLY-CREDIT-LOW each check, a recovery (or the first
+// healthy check after restart) writes SUPPLY-CREDIT-OK once, neither logs the
+// API key, and both endpoints failing writes no line and returns an error.
+func TestOpenRouterBalanceCheckerMinLowAndOK(t *testing.T) {
+	var mu sync.Mutex
+	creditsJSON := `{"data":{"total_credits":228.25,"total_usage":223.26}}`
+	keyJSON := `{"data":{"limit":500,"limit_remaining":364.61}}`
+	creditsStatus, keyStatus := http.StatusOK, http.StatusOK
+	var seenAuth string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		seenAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/credits":
+			w.WriteHeader(creditsStatus)
+			if creditsStatus == http.StatusOK {
+				_, _ = fmt.Fprint(w, creditsJSON)
+			}
+		case "/api/v1/key":
+			w.WriteHeader(keyStatus)
+			if keyStatus == http.StatusOK {
+				_, _ = fmt.Fprint(w, keyJSON)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	var lines []string
+	c := &openRouterBalanceChecker{
+		apiKey: "or-secret-key-xyz", baseURL: server.URL + "/api/v1",
+		client: server.Client(), every: time.Minute, lowUSD: openRouterLowBalanceUSD,
+		logf: func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) },
+	}
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wantLow := "gateway: SUPPLY-CREDIT-LOW provider=openrouter remaining_usd=4.99 threshold_usd=5.00 account_remaining_usd=4.99 key_remaining_usd=364.61"
+	if len(lines) != 1 || lines[0] != wantLow {
+		t.Fatalf("lines = %v, want %q", lines, wantLow)
+	}
+	// Still low next check: LOW again; never spam OK.
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 2 || lines[1] != wantLow {
+		t.Fatalf("second low check lines = %v", lines)
+	}
+	// Lower of the two readings wins (key limit below account balance).
+	mu.Lock()
+	creditsJSON = `{"data":{"total_credits":100,"total_usage":98}}` // account 2.00
+	keyJSON = `{"data":{"limit":500,"limit_remaining":1.50}}`
+	mu.Unlock()
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wantMin := "gateway: SUPPLY-CREDIT-LOW provider=openrouter remaining_usd=1.50 threshold_usd=5.00 account_remaining_usd=2.00 key_remaining_usd=1.50"
+	if len(lines) != 3 || lines[2] != wantMin {
+		t.Fatalf("min lines = %v, want %q", lines, wantMin)
+	}
+	// Healthy after low: one OK; a further healthy check is silent.
+	mu.Lock()
+	creditsJSON = `{"data":{"total_credits":30,"total_usage":20}}` // account 10
+	keyJSON = `{"data":{"limit":500,"limit_remaining":8}}`
+	mu.Unlock()
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wantOK := "gateway: SUPPLY-CREDIT-OK provider=openrouter remaining_usd=8.00 threshold_usd=5.00"
+	if len(lines) != 4 || lines[3] != wantOK {
+		t.Fatalf("ok lines = %v, want %q", lines, wantOK)
+	}
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 4 {
+		t.Fatalf("a second healthy check wrote a line: %v", lines)
+	}
+	// Key limit_remaining null: account reading alone is used and key shows "-".
+	mu.Lock()
+	creditsJSON = `{"data":{"total_credits":10,"total_usage":6}}` // account 4
+	keyJSON = `{"data":{"limit":500,"limit_remaining":null}}`
+	mu.Unlock()
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wantNil := "gateway: SUPPLY-CREDIT-LOW provider=openrouter remaining_usd=4.00 threshold_usd=5.00 account_remaining_usd=4.00 key_remaining_usd=-"
+	if len(lines) != 5 || lines[4] != wantNil {
+		t.Fatalf("nil key lines = %v, want %q", lines, wantNil)
+	}
+	// Both endpoints failing: 1st failure writes no SUPPLY-CREDIT line, 2nd
+	// consecutive failure escalates to SUPPLY-CREDIT-UNKNOWN (never silent).
+	mu.Lock()
+	creditsStatus, keyStatus = http.StatusInternalServerError, http.StatusBadGateway
+	mu.Unlock()
+	if err := c.Check(context.Background()); err == nil {
+		t.Fatal("both endpoints failing should return an error")
+	}
+	if len(lines) != 5 {
+		t.Fatalf("first failed check wrote a line: %v", lines)
+	}
+	if err := c.Check(context.Background()); err == nil {
+		t.Fatal("second consecutive failure should still return an error")
+	}
+	wantUnknown := "gateway: SUPPLY-CREDIT-UNKNOWN provider=openrouter endpoint=both failures=2"
+	if len(lines) != 6 || lines[5] != wantUnknown {
+		t.Fatalf("persistent total failure lines = %v, want %q", lines, wantUnknown)
+	}
+	for _, l := range lines {
+		if strings.Contains(l, "or-secret-key-xyz") {
+			t.Fatalf("API key leaked into %q", l)
+		}
+	}
+	if seenAuth != "Bearer or-secret-key-xyz" {
+		t.Fatalf("checked endpoint did not get the key header: %q", seenAuth)
+	}
+}
+
+// Review B1: when /api/v1/credits fails while /api/v1/key still shows a high
+// per-key limit ($364.61), the checker MUST NOT emit SUPPLY-CREDIT-OK (which
+// would falsely close an open low-balance incident), MUST log a sanitized
+// degraded line, and MUST escalate to SUPPLY-CREDIT-UNKNOWN on persistent
+// failure while still emitting SUPPLY-CREDIT-LOW if the working reading is low.
+func TestOpenRouterBalanceCheckerPartialFailureNeverEmitsOKAndEscalates(t *testing.T) {
+	var mu sync.Mutex
+	creditsStatus, keyStatus := http.StatusOK, http.StatusOK
+	creditsJSON := `{"data":{"total_credits":100,"total_usage":97}}` // account 3.00 (low)
+	keyJSON := `{"data":{"limit":500,"limit_remaining":364.61}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/credits":
+			w.WriteHeader(creditsStatus)
+			if creditsStatus == http.StatusOK {
+				_, _ = fmt.Fprint(w, creditsJSON)
+			} else {
+				_, _ = fmt.Fprint(w, `{"error":"secret-body-must-not-appear"}`)
+			}
+		case "/api/v1/key":
+			w.WriteHeader(keyStatus)
+			if keyStatus == http.StatusOK {
+				_, _ = fmt.Fprint(w, keyJSON)
+			}
+		}
+	}))
+	defer server.Close()
+	var lines []string
+	c := &openRouterBalanceChecker{
+		apiKey: "or-secret-key-b1", baseURL: server.URL + "/api/v1",
+		client: server.Client(), lowUSD: openRouterLowBalanceUSD,
+		logf: func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) },
+	}
+	// Open a low-balance state first.
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "gateway: SUPPLY-CREDIT-LOW ") {
+		t.Fatalf("initial low lines = %v", lines)
+	}
+	// Now /credits returns 403 while /key still shows $364.61 remaining.
+	mu.Lock()
+	creditsStatus = http.StatusForbidden
+	mu.Unlock()
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatalf("partial degraded check returned unexpected error: %v", err)
+	}
+	if len(lines) != 2 || !strings.Contains(lines[1], "gateway: openrouter balance degraded endpoint=credits") {
+		t.Fatalf("1st degraded check lines = %v", lines)
+	}
+	for _, l := range lines {
+		if strings.Contains(l, "SUPPLY-CREDIT-OK") {
+			t.Fatalf("degraded /credits falsely emitted SUPPLY-CREDIT-OK: %v", lines)
+		}
+		if strings.Contains(l, "secret-body-must-not-appear") || strings.Contains(l, "or-secret-key-b1") {
+			t.Fatalf("leaked body or key in %q", l)
+		}
+	}
+	// 2nd consecutive degraded check escalates to SUPPLY-CREDIT-UNKNOWN.
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatalf("2nd degraded check returned unexpected error: %v", err)
+	}
+	if len(lines) != 4 || lines[3] != "gateway: SUPPLY-CREDIT-UNKNOWN provider=openrouter endpoint=credits failures=2" {
+		t.Fatalf("2nd degraded check lines = %v", lines)
+	}
+	// If the working /key reading is itself low while /credits fails, still alert LOW.
+	mu.Lock()
+	keyJSON = `{"data":{"limit":500,"limit_remaining":2.50}}`
+	mu.Unlock()
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 6 || !strings.HasPrefix(lines[5], "gateway: SUPPLY-CREDIT-LOW provider=openrouter remaining_usd=2.50 ") {
+		t.Fatalf("degraded low-key lines = %v", lines)
+	}
+	// Full recovery restores SUPPLY-CREDIT-OK once.
+	mu.Lock()
+	creditsStatus = http.StatusOK
+	creditsJSON = `{"data":{"total_credits":100,"total_usage":80}}` // account 20.00
+	keyJSON = `{"data":{"limit":500,"limit_remaining":364.61}}`
+	mu.Unlock()
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 7 || lines[6] != "gateway: SUPPLY-CREDIT-OK provider=openrouter remaining_usd=20.00 threshold_usd=5.00" {
+		t.Fatalf("recovery lines = %v", lines)
+	}
+	// Both 200 with null fields returns a clear error (not "<nil>").
+	mu.Lock()
+	creditsJSON = `{"data":{}}`
+	keyJSON = `{"data":{}}`
+	mu.Unlock()
+	err := c.Check(context.Background())
+	if err == nil || strings.Contains(err.Error(), "<nil>") {
+		t.Fatalf("both null fields err = %v, want clean non-nil error", err)
+	}
+}
+
+// Review N1: the first healthy success of a pool member after a gateway restart
+// writes one SUPPLY-POOL-UP (down_since=-) per pool so a pre-restart pool:*
+// incident closes cleanly.
+func TestSupplyWatchFirstPoolSuccessAfterRestartEmitsPoolUpOnce(t *testing.T) {
+	c := &watchClock{t: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)}
+	var lines []string
+	w := newSupplyWatch(map[string][]string{
+		"opencode-go/iceman-contributor-free": {"default:lead"},
+		"bedrock/claude-haiku":                {"default:fallback"},
+	}, c.now, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
+	w.observe("opencode-go", "iceman-contributor-free", context.Background(), nil)
+	w.observe("opencode-go", "iceman-contributor-free", context.Background(), nil)
+	w.observe("bedrock", "claude-haiku", context.Background(), nil)
+	want := "gateway: SUPPLY-POOL-UP pool=default down_since=-"
+	if len(lines) != 1 || lines[0] != want {
+		t.Fatalf("lines = %v, want [%q]", lines, want)
+	}
+}
+
+func TestOpenRouterBalanceCheckerFirstHealthyCheckAfterRestartEmitsOK(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/credits" {
+			_, _ = fmt.Fprint(w, `{"data":{"total_credits":100,"total_usage":90}}`)
+		} else {
+			_, _ = fmt.Fprint(w, `{"data":{"limit":500,"limit_remaining":50}}`)
+		}
+	}))
+	defer server.Close()
+	var lines []string
+	c := &openRouterBalanceChecker{
+		apiKey: "or-secret-key-xyz", baseURL: server.URL + "/api/v1",
+		client: server.Client(), lowUSD: openRouterLowBalanceUSD,
+		logf: func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) },
+	}
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := "gateway: SUPPLY-CREDIT-OK provider=openrouter remaining_usd=10.00 threshold_usd=5.00"
+	if len(lines) != 1 || lines[0] != want {
+		t.Fatalf("lines = %v, want %q", lines, want)
+	}
+}
+
+// chatgpt is subscription-backed (Codex OAuth): PaidSpend marks it and prints
+// "(sub)", not "(est)", so it is never treated as uncapped paid spend.
+func TestSubscriptionSpendProviderIsMarkedSub(t *testing.T) {
+	if !IsSubscriptionSpendProvider("chatgpt") || IsSubscriptionSpendProvider("synthetic") {
+		t.Fatal("subscription provider classification is wrong")
+	}
+	s := NewPaidSpend("", map[string]float64{"bedrock": 40}, func() time.Time { return time.Date(2026, 12, 17, 0, 5, 0, 0, time.UTC) })
+	s.Record("chatgpt", "vm-a", "gpt-6-luna", provider.Usage{InputTokens: 1000, OutputTokens: 100})
+	snap := s.Snapshot()
+	if p := snap.Providers["chatgpt"]; !p.Subscription || p.USD <= 0 {
+		t.Fatalf("chatgpt snapshot = %+v, want Subscription true and spend > 0", p)
+	}
+	line := s.SummaryLine()
+	if !strings.Contains(line, "chatgpt $") || !strings.Contains(line, "(sub)") || strings.Contains(line, "chatgpt $0.00 (est)") {
+		t.Fatalf("spend line does not mark chatgpt as subscription: %s", line)
+	}
+}
+
+func TestSupplyCatalogHasNoRetiredMuseEmber(t *testing.T) {
+	cat := supplyCatalogFromCatalog()
+	if _, ok := cat["openrouter/meta/muse-ember-1.1:free"]; ok {
+		t.Fatal("retired openrouter/meta/muse-ember-1.1:free is still in the supply catalogue")
+	}
+}
+
 func TestSweepCatalogueReaderEqualsTheCatalogue(t *testing.T) {
 	cmd := exec.Command("bash", "../../scripts/test-node-b-host-alerts.sh")
 	cmd.Env = append(os.Environ(), "CATALOG_KEYS_ONLY=1")

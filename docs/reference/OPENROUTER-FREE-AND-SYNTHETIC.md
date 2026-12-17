@@ -24,7 +24,10 @@ that day are the sources.
   more: 20 a minute, 1,000 a day (the vendor's published limits). The refusal
   codes name the day cap "free-models-per-day" and the minute cap
   "free-models-per-min", per account and not per model: UNVERIFIED whether a
-  second free model adds allowance.
+  second free model adds allowance. The journal also shows the high-balance
+  spelling "Rate limit exceeded: free-models-per-day-high-balance."; the
+  gateway logs it as a refused payment (429, free-models-per-day-high-balance)
+  so the host alert tells it apart from HTTP 402 insufficient credits.
 - The paper makes about 22,000 model calls a day (M8). One free model at the
   published 1,000 a day serves under 5% of that.
 - Data: providers that log are not routed to unless the account's
@@ -32,18 +35,16 @@ that day are the sources.
   Terms (Aug 31, 2026) 5.1 allow use "to the extent you incorporate the Service
   into your own products"; automated use and resale are not addressed.
 
-## The three catalogued models (public list, 2026-12-09)
+## The catalogued owner models (public list, 2026-12-09; Muse Ember free retired 2026-12-17)
 
-- `meta/muse-ember-1.1:free`: 1,048,576 context, 524,288 max output, text,
-  image, video, file and audio in; price 0/0; tools, tool_choice, structured
-  outputs, reasoning_effort. Reasoning is mandatory, default effort max. Both
-  upstreams take tool_choice "auto" only (M9, relayed; the public list's
-  endpoints array is empty without a key), so the gateway sends "auto" or no
-  tool_choice. An explicit "none" cannot be sent (auto only), so the tools are
-  withheld from that request instead. Accepted reasoning_effort values are not
-  recorded: UNVERIFIED (we send the same mapping as for other OpenRouter models).
-  The rules match the exact id `meta/muse-ember-1.1:free`; a paid
-  `meta/muse-ember-1.1` is a different, unpriced id.
+- `meta/muse-ember-1.1:free` was catalogued from 2026-12-09 until 2026-12-17,
+  when OpenRouter answered it HTTP 404 "This model is unavailable for free.
+  The paid version is available now - use this slug instead:
+  meta/muse-ember-1.1" and the free variant hit the daily free-model cap. It was
+  removed from the catalogue and from the provider's request rules; the paid
+  `meta/muse-ember-1.1` is a different, unpriced id. (Its listing was 1,048,576
+  context, 524,288 max output, text/image/video/file/audio in, price 0/0, both
+  upstreams accepted tool_choice "auto" only.)
 - `~recursive/flint-latest:free`: an alias ("always redirects to the latest
   model in the Flint family"), today `recursive/flint-v1.1`; 262,144 context,
   235,929 max output; text only; tools but no tool_choice and no

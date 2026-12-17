@@ -77,6 +77,20 @@ const (
 	paidSpendUnknownCaller = "(unknown)"
 )
 
+// subscriptionSpendProviders are flat-rate subscriptions (ChatGPT's Codex OAuth
+// route): their per-token figure is an estimate for visibility, not metered
+// spend, so they are marked "(sub)" and never treated as an uncapped paid
+// provider by the alert sweep.
+var subscriptionSpendProviders = map[string]bool{
+	"chatgpt": true,
+}
+
+// IsSubscriptionSpendProvider reports whether providerName is billed as a
+// flat-rate subscription rather than metered per-token spend.
+func IsSubscriptionSpendProvider(providerName string) bool {
+	return subscriptionSpendProviders[providerName]
+}
+
 // unpricedPaidRate prices a call on a capped provider whose model has no
 // table entry, per million tokens, so it counts against the budget instead
 // of escaping it at $0. It is the dearest Bedrock rate (an estimate).
@@ -508,6 +522,7 @@ type PaidSpendProvider struct {
 	Calls        int64              `json:"calls"`
 	Unpriced     int64              `json:"unpriced_calls,omitempty"`
 	BudgetUSD    float64            `json:"budget_usd,omitempty"`
+	Subscription bool               `json:"subscription,omitempty"`
 	Computers    map[string]float64 `json:"computers_usd,omitempty"`
 }
 
@@ -531,7 +546,8 @@ func (s *PaidSpend) blockLocked(m map[string]*providerDay, withEmptyCapped bool)
 	}
 	for name, d := range m {
 		p := PaidSpendProvider{USD: d.USD, InputTokens: d.InputTokens, CachedTokens: d.CachedTokens,
-			OutputTokens: d.OutputTokens, Calls: d.Calls, Unpriced: d.Unpriced, BudgetUSD: s.budgets[name]}
+			OutputTokens: d.OutputTokens, Calls: d.Calls, Unpriced: d.Unpriced, BudgetUSD: s.budgets[name],
+			Subscription: IsSubscriptionSpendProvider(name)}
 		if len(d.Computers) > 0 {
 			p.Computers = make(map[string]float64, len(d.Computers))
 			for c, v := range d.Computers {
@@ -583,6 +599,8 @@ func (s *PaidSpend) SummaryLine() string {
 		p := snap.Providers[n]
 		if p.BudgetUSD > 0 {
 			fmt.Fprintf(&b, " %s $%.2f/%g", n, p.USD, p.BudgetUSD)
+		} else if p.Subscription {
+			fmt.Fprintf(&b, " %s $%.2f (sub)", n, p.USD)
 		} else {
 			fmt.Fprintf(&b, " %s $%.2f (est)", n, p.USD)
 		}

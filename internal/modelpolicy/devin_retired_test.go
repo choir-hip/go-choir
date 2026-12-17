@@ -62,10 +62,11 @@ func TestPolicyPoolNamingDevinDropsTheMemberOnReadAndRefusesOnWrite(t *testing.T
 
 // opencode-go/beam-free (410 ModelDeprecated) and
 // openrouter/recursive/flint-v1.0:free (404) were removed from the catalogue
-// on 2026-12-10 (owner: "Remove ... retired models"). A stored selection or
+// on 2026-12-10 (owner: "Remove ... retired models"); openrouter/meta/muse-ember-1.1:free
+// (404 "unavailable for free") was removed on 2026-12-17. A stored selection or
 // pool that still names one reads as a retired model, as Devin's does.
 func TestRemovedDeadModelsAreRetiredLikeDevin(t *testing.T) {
-	for _, dead := range [][2]string{{"opencode-go", "beam-free"}, {"openrouter", "recursive/flint-v1.0:free"}} {
+	for _, dead := range [][2]string{{"opencode-go", "beam-free"}, {"openrouter", "recursive/flint-v1.0:free"}, {"openrouter", "meta/muse-ember-1.1:free"}} {
 		name := dead[0] + "/" + dead[1]
 		chosen, fallbacks, assignment := Assign(provideriface.LLMSelection{Provider: dead[0], Model: dead[1]}, "traj")
 		if assignment != "retired_remapped" || chosen.Model != "iceman-contributor-free" {

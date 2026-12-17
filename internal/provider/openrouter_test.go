@@ -1,10 +1,12 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -232,6 +234,56 @@ func TestOpenRouterStatusClassification(t *testing.T) {
 	}
 }
 
+// Real-time refusal lines for the host alert sweep: HTTP 402 says insufficient
+// credits, HTTP 429 free-models-per-day-high-balance says the free-model daily
+// quota (distinct; never 402); the API key never reaches the log.
+func TestOpenRouterRefusalLogLines(t *testing.T) {
+	req := LLMRequest{Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "hi"}}}}}
+	for _, tc := range []struct {
+		name       string
+		status     int
+		body, want string
+	}{
+		{"402", http.StatusPaymentRequired, `{"error":{"message":"Insufficient credits","code":402}}`,
+			"gateway: the openrouter inference provider refused payment (402, insufficient credits)"},
+		{"429 high balance", http.StatusTooManyRequests, `{"error":{"message":"Rate limit exceeded: free-models-per-day-high-balance.","code":429}}`,
+			"gateway: the openrouter inference provider refused payment (429, free-models-per-day-high-balance)"},
+		{"429 per day", http.StatusTooManyRequests, `{"error":{"message":"Rate limit exceeded: free-models-per-day.","code":429}}`,
+			"gateway: the openrouter inference provider refused payment (429, free-models-per-day)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			old := log.Writer()
+			log.SetOutput(&buf)
+			defer log.SetOutput(old)
+			p := openRouterStatusServer(t, tc.status, tc.body)
+			if _, err := p.call(context.Background(), req, func(StreamChunk) {}); err == nil {
+				t.Fatal("want error")
+			}
+			got := buf.String()
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("log = %q, want %q", got, tc.want)
+			}
+			if strings.Contains(got, "or-test-key") {
+				t.Fatalf("key leaked into log: %q", got)
+			}
+			if tc.status == http.StatusTooManyRequests && strings.Contains(got, "(402,") {
+				t.Fatalf("429 logged as 402: %q", got)
+			}
+		})
+	}
+	// A per-minute/ordinary 429 is not a payment or daily-quota refusal line.
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+	p := openRouterStatusServer(t, http.StatusTooManyRequests, `{"error":{"message":"Rate limit exceeded: free-models-per-min.","code":429}}`)
+	_, _ = p.call(context.Background(), req, func(StreamChunk) {})
+	if strings.Contains(buf.String(), "refused payment") {
+		t.Fatalf("per-minute 429 logged refused payment: %q", buf.String())
+	}
+}
+
 func TestResolveAllRegistersOpenRouterOnlyWithKeyAndModels(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "")
 	t.Setenv("OPENROUTER_BASE_URL", "")
@@ -362,12 +414,11 @@ func TestOpenRouterAttributionAndInklingToolChoice(t *testing.T) {
 	}
 }
 
-// N15: the OpenRouter listing for meta/muse-ember-1.1:free supports tool_choice
-// "auto" only (upstream endpoints: required and function are refused), and
-// ~recursive/flint-latest:free (and its resolved id recursive/flint-v1.1, with
-// and without :free) lists no tool_choice and no reasoning_effort. The rules
-// key on the exact ids. This asserts the outgoing JSON body: tool_choice,
-// tools and reasoning_effort, for each id and choice.
+// N15: ~recursive/flint-latest:free (and its resolved id recursive/flint-v1.1,
+// with and without :free) lists no tool_choice and no reasoning_effort. The
+// rules key on the exact ids. meta/muse-ember-1.1:free was retired on
+// 2026-12-17: its old auto-only rule is gone and it takes the default rules
+// (and an explicit "none" still withholds tools through the ordinary path).
 func TestOpenRouterOwnerModelsRequestBody(t *testing.T) {
 	var raw map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -379,7 +430,6 @@ func TestOpenRouterOwnerModelsRequestBody(t *testing.T) {
 	defer server.Close()
 	p := newTestOpenRouter(t, server)
 	tools := []ToolDef{{Name: "t", Description: "d", InputSchema: map[string]any{"type": "object"}}}
-	const muse = "meta/muse-ember-1.1:free"
 	flints := []string{"~recursive/flint-latest:free", "recursive/flint-v1.1", "recursive/flint-v1.1:free"}
 	type want struct {
 		choice any    // nil: tool_choice absent
@@ -390,18 +440,9 @@ func TestOpenRouterOwnerModelsRequestBody(t *testing.T) {
 		model, choice, effort string
 		want                  want
 	}{
-		// Muse: auto only; a forced choice is dropped (the loop re-prompts on
-		// the response, see toolregistry); an explicit "none" cannot be sent
-		// (auto only) so the tools are withheld instead, which is what none means.
-		{muse, "required", "low", want{nil, true, "low"}},
-		{muse, "function:t", "low", want{nil, true, "low"}},
-		{muse, "any", "low", want{nil, true, "low"}},
-		{muse, "auto", "low", want{"auto", true, "low"}},
-		{muse, "", "low", want{nil, true, "low"}},
-		{muse, "none", "low", want{nil, false, "low"}},
-		// Muse reasoning is mandatory: the disable spellings floor at minimal.
-		{muse, "auto", "none", want{"auto", true, "minimal"}},
-		// Not the listed id: the rule does not reach it.
+		// Retired Muse id: no special rule remains (ordinary tool_choice and effort).
+		{"meta/muse-ember-1.1:free", "required", "low", want{"required", true, "low"}},
+		{"meta/muse-ember-1.1:free", "auto", "none", want{"auto", true, "minimal"}},
 		{"meta/muse-ember-1.1", "required", "low", want{"required", true, "low"}},
 		{"meta/muse-ember-2:free", "required", "low", want{"required", true, "low"}},
 		{"recursive/flint-v1.0:free", "required", "low", want{"required", true, "low"}},

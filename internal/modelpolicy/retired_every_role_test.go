@@ -37,7 +37,7 @@ func TestNoRolePinnedToARetiredModelEverResolvesToIt(t *testing.T) {
 		roles[n] = true
 	}
 	retired := [][2]string{{"devin", "swe-2-flash"}, {"devin", "swe-2"}, {"openrouter", "stealth/crouton-alpha"},
-		{"opencode-go", "beam-free"}, {"openrouter", "recursive/flint-v1.0:free"}}
+		{"opencode-go", "beam-free"}, {"openrouter", "recursive/flint-v1.0:free"}, {"openrouter", "meta/muse-ember-1.1:free"}}
 	for role := range roles {
 		for _, r := range retired {
 			for _, where := range []string{"role", "defaults"} {

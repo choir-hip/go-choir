@@ -90,6 +90,11 @@ func main() {
 	paidSpend := gateway.NewPaidSpendFromEnv()
 	handler.SetPaidSpend(paidSpend)
 	go paidSpend.RunSummary(context.Background())
+	// OpenRouter account/key balance watch: one check shortly after startup
+	// and every 30 minutes, in the journal for the host alert sweep.
+	if balance := gateway.NewOpenRouterBalanceCheckerFromEnv(); balance != nil {
+		go balance.Run(context.Background())
+	}
 
 	// SEC-05: bind each computer's bearer to its own address. Unset and
 	// unknown values enforce; nix sets observe while the rollout is watched

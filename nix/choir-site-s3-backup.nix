@@ -29,7 +29,11 @@
 #     clones (excluding service VMs and moved-VM placeholders), SQLite .backup
 #     copies + deletion ledger (when present), and host state trees to S3;
 #   go-choir-s3-backup-verify, a weekly oneshot running `choir-s3-backup verify`
-#     (`choir-s3-restic check --read-data-subset=1%`).
+#     (`choir-s3-restic check --read-data-subset=1%`);
+#   go-choir-s3-backup-freshness, a oneshot on a 6h timer that fails when
+#     status.json is missing, stale (last good backup over 36 h old), or its
+#     last run failed, so a missed Persistent=false backup becomes a failed
+#     unit the host alert sweep mails.
 #
 # The existing nightly backup to the other server's append-only rest-server
 # (nix/node-b.nix, offHostBackup) stays in place until B2/B3 restore drill is
@@ -197,6 +201,36 @@ in
     timerConfig = {
       OnCalendar = "Sun *-*-* 07:00:00 UTC";
       RandomizedDelaySec = "30m";
+      Persistent = false;
+    };
+  };
+
+  systemd.services.go-choir-s3-backup-freshness = {
+    description = "go-choir S3 backup freshness check (fails when the last good backup is stale or the last run failed)";
+    restartIfChanged = false;
+    stopIfChanged = false;
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    serviceConfig = unitHardening // {
+      Type = "oneshot";
+      ExecStart = "${backupTool}/bin/choir-s3-backup freshness";
+      TimeoutStartSec = "1min";
+      # Least privilege: freshness reads local status.json only and never calls restic or S3.
+      StateDirectory = "go-choir/s3-backup";
+      StateDirectoryMode = "0700";
+      ReadWritePaths = [ "-${stateDir}" ];
+      Nice = 19;
+      IOSchedulingClass = "idle";
+      CPUWeight = 10;
+    };
+  };
+
+  systemd.timers.go-choir-s3-backup-freshness = {
+    description = "go-choir S3 backup freshness check, every 6 hours";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "20min";
+      OnUnitActiveSec = "6h";
       Persistent = false;
     };
   };

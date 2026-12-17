@@ -1,6 +1,12 @@
 gateway: SUPPLY-MODEL-UP provider=devin model=swe-2-flash down_since=- refusals=0
+gateway: SUPPLY-POOL-UP pool=default down_since=-
 gateway: SUPPLY-MODEL-DOWN provider=devin model=swe-2-flash since=2026-12-08T05:27:45Z minutes=15 refusals=16 last_success=2026-12-08T05:26:45Z pools=default:lead
+gateway: SUPPLY-POOL-DOWN pool=default since=2026-12-08T05:42:45Z down_models=devin/swe-2-flash
 gateway: SUPPLY-BREAKER-TRIP provider=devin model=swe-2-flash trip=1
 gateway: SUPPLY-BREAKER-TRIP provider=devin model=* trip=0 uncatalogued=1
 gateway: SUPPLY-MODEL-UP provider=devin model=swe-2-flash down_since=2026-12-08T05:27:45Z refusals=16
-gateway: spend today 2026-12-08 bedrock $21.14/40 river $3.18/10 synthetic $21.35 (est)
+gateway: SUPPLY-POOL-UP pool=default down_since=2026-12-08T05:42:45Z
+gateway: spend today 2026-12-08 bedrock $21.14/40 chatgpt $1.23 (sub) river $3.18/10 synthetic $21.35 (est)
+gateway: SUPPLY-CREDIT-LOW provider=openrouter remaining_usd=4.99 threshold_usd=5.00 account_remaining_usd=4.99 key_remaining_usd=364.61
+gateway: SUPPLY-CREDIT-OK provider=openrouter remaining_usd=19.84 threshold_usd=5.00
+gateway: SUPPLY-CREDIT-UNKNOWN provider=openrouter endpoint=credits failures=2

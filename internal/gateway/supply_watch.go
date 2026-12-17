@@ -62,8 +62,13 @@ type supplyState struct {
 	lastRefusal time.Time
 	refusals    int
 	lastLine    time.Time
-	wrote       bool // a SUPPLY-MODEL-DOWN line was written
+	wrote       bool // the sequence crossed the down threshold (a SUPPLY-MODEL-DOWN line was written when it alerts)
 	tripped     bool // a SUPPLY-BREAKER-TRIP line was written
+}
+
+// poolState is one model pool's open all-down period.
+type poolState struct {
+	since time.Time
 }
 
 type supplyWatch struct {
@@ -72,8 +77,10 @@ type supplyWatch struct {
 	// only after construction, so it is the bound on the watch's memory: a
 	// model name a caller makes up is not tracked.
 	catalog map[string][]string
-	now     func() time.Time
-	logf    func(string, ...any)
+	// pools is each pool's ordered (sorted) member keys, derived from catalog.
+	pools map[string][]string
+	now   func() time.Time
+	logf  func(string, ...any)
 
 	mu          sync.Mutex
 	state       map[string]*supplyState
@@ -81,12 +88,17 @@ type supplyWatch struct {
 	// upDone is each catalogued model whose first success since this process
 	// started has been written as an UP line (bounded by the catalogue).
 	upDone map[string]bool
+	// poolDown is each pool with every member refusing long enough to be down.
+	poolDown map[string]*poolState
+	// poolUpDone is each pool whose first healthy success since this process
+	// started has been written as a SUPPLY-POOL-UP line (bounded by pools).
+	poolUpDone map[string]bool
 	// uncatalogued counts breaker trips of models not in the catalog, per
 	// provider (a fixed set), and when the last line for it was written.
 	uncatalogued     map[string]int
 	uncataloguedLine map[string]time.Time
-	// lineTail is, per catalogued model, the done channel of the newest line
-	// decided and not yet known to be written (see ticket). Bounded by the catalogue.
+	// lineTail is, per catalogued model or pool, the done channel of the newest
+	// line decided and not yet known to be written (see ticket). Bounded by the catalogue.
 	lineTail map[string]chan struct{}
 }
 
@@ -145,6 +157,116 @@ func supplyCatalogFromCatalog() map[string][]string {
 	return out
 }
 
+func supplyPoolsFromCatalog(catalog map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for key, labels := range catalog {
+		seen := map[string]bool{}
+		for _, label := range labels {
+			i := strings.LastIndexByte(label, ':')
+			if i <= 0 {
+				continue
+			}
+			pool := label[:i]
+			if seen[pool] {
+				continue
+			}
+			seen[pool] = true
+			out[pool] = append(out[pool], key)
+		}
+	}
+	for name := range out {
+		sort.Strings(out[name])
+	}
+	return out
+}
+
+// supplyModelAlerts reports whether one model's own down incident should be
+// written. Free models (:free / -free) flap constantly and are only reported
+// when an entire pool has no healthy model; a model the catalogue lists only
+// as a fallback in every pool is also pool-level only. Any paid primary model
+// (and any catalogued paid model in no pool) still alerts on its own.
+func supplyModelAlerts(pools []string, model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if strings.HasSuffix(m, ":free") || strings.HasSuffix(m, "-free") {
+		return false
+	}
+	if len(pools) == 0 {
+		return true
+	}
+	for _, label := range pools {
+		role := label
+		if i := strings.LastIndexByte(label, ':'); i >= 0 {
+			role = label[i+1:]
+		}
+		if role != "fallback" {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *supplyWatch) modelAlerts(key string) bool {
+	pools, ok := w.catalog[key]
+	if !ok {
+		return false
+	}
+	model := key
+	if i := strings.IndexByte(key, '/'); i >= 0 {
+		model = key[i+1:]
+	}
+	return supplyModelAlerts(pools, model)
+}
+
+// recomputePoolsLocked updates every pool's all-down state after a model state
+// change and returns the journal writes to run after w.mu is released. A pool
+// is down only when every listed member has itself refused for at least
+// supplyDownAfter: a free model's blip is noise, but a pool with no healthy
+// model is a real outage. Caller holds w.mu.
+func (w *supplyWatch) recomputePoolsLocked(now time.Time) []func() {
+	names := make([]string, 0, len(w.pools))
+	for name := range w.pools {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var lines []func()
+	for _, name := range names {
+		members := w.pools[name]
+		allDown := len(members) > 0
+		for _, m := range members {
+			st := w.state[m]
+			if st == nil || !(st.wrote || now.Sub(st.since) >= supplyDownAfter) {
+				allDown = false
+				break
+			}
+		}
+		ps := w.poolDown[name]
+		if allDown && ps == nil {
+			w.poolDown[name] = &poolState{since: now}
+			send := w.ticket("pool:" + name)
+			pool, since := name, now.UTC().Format(time.RFC3339)
+			downModels := strings.Join(members, ",")
+			logf := w.logf
+			lines = append(lines, func() {
+				send(func() {
+					logf("gateway: SUPPLY-POOL-DOWN pool=%s since=%s down_models=%s", pool, since, downModels)
+				})
+			})
+		} else if !allDown && ps != nil {
+			delete(w.poolDown, name)
+			w.poolUpDone[name] = true
+			send := w.ticket("pool:" + name)
+			pool, since := name, ps.since.UTC().Format(time.RFC3339)
+			logf := w.logf
+			lines = append(lines, func() {
+				send(func() {
+					logf("gateway: SUPPLY-POOL-UP pool=%s down_since=%s", pool, since)
+				})
+			})
+		}
+	}
+	return lines
+}
+
 func newSupplyWatch(catalog map[string][]string, now func() time.Time, logf func(string, ...any)) *supplyWatch {
 	if now == nil {
 		now = time.Now
@@ -152,8 +274,9 @@ func newSupplyWatch(catalog map[string][]string, now func() time.Time, logf func
 	if logf == nil {
 		logf = log.Printf
 	}
-	return &supplyWatch{catalog: catalog, now: now, logf: logf,
+	return &supplyWatch{catalog: catalog, pools: supplyPoolsFromCatalog(catalog), now: now, logf: logf,
 		state: map[string]*supplyState{}, lastSuccess: map[string]time.Time{}, upDone: map[string]bool{},
+		poolDown:     map[string]*poolState{}, poolUpDone: map[string]bool{},
 		uncatalogued: map[string]int{}, uncataloguedLine: map[string]time.Time{},
 		lineTail: map[string]chan struct{}{}}
 }
@@ -228,7 +351,8 @@ func (w *supplyWatch) observe(prov, model string, ctx context.Context, err error
 		var send func(func())
 		first := !w.upDone[key]
 		w.upDone[key] = true
-		if st != nil && (st.wrote || st.tripped) {
+		alerts := w.modelAlerts(key)
+		if alerts && st != nil && (st.wrote || st.tripped) {
 			down, refusals, logf := st.since.UTC().Format(time.RFC3339), st.refusals, w.logf
 			send = w.ticket(key)
 			up = func() {
@@ -236,7 +360,7 @@ func (w *supplyWatch) observe(prov, model string, ctx context.Context, err error
 				logf("gateway: SUPPLY-MODEL-UP provider=%s model=%s down_since=%s refusals=%d",
 					prov, strings.TrimSpace(model), down, refusals)
 			}
-		} else if first {
+		} else if alerts && first {
 			// The first success of this model since the process started: a restart
 			// loses the sequence, so an incident the sweep holds open for it can be
 			// closed only by this line. down_since "-" is "not known to this process";
@@ -248,9 +372,38 @@ func (w *supplyWatch) observe(prov, model string, ctx context.Context, err error
 				logf("gateway: SUPPLY-MODEL-UP provider=%s model=%s down_since=- refusals=0", prov, strings.TrimSpace(model))
 			}
 		}
+		poolLines := w.recomputePoolsLocked(now)
+		// On the first healthy success of any member of a pool after process
+		// start, emit one SUPPLY-POOL-UP (down_since=-) per pool so a pool:*
+		// incident left open across a gateway restart closes cleanly.
+		poolNames := make([]string, 0, len(pools))
+		seenPool := map[string]bool{}
+		for _, entry := range pools {
+			if p, _, ok := strings.Cut(entry, ":"); ok && p != "" && !seenPool[p] {
+				seenPool[p] = true
+				poolNames = append(poolNames, p)
+			}
+		}
+		sort.Strings(poolNames)
+		for _, p := range poolNames {
+			if w.poolDown[p] == nil && !w.poolUpDone[p] {
+				w.poolUpDone[p] = true
+				sendPool := w.ticket("pool:" + p)
+				poolName := p
+				logf := w.logf
+				poolLines = append(poolLines, func() {
+					sendPool(func() {
+						logf("gateway: SUPPLY-POOL-UP pool=%s down_since=-", poolName)
+					})
+				})
+			}
+		}
 		w.mu.Unlock()
 		if up != nil {
 			send(up)
+		}
+		for _, f := range poolLines {
+			f()
 		}
 		return
 	}
@@ -270,31 +423,38 @@ func (w *supplyWatch) observe(prov, model string, ctx context.Context, err error
 	st.refusals++
 	var line func()
 	var send func(func())
+	alerts := w.modelAlerts(key)
 	if now.Sub(st.since) >= supplyDownAfter && (st.lastLine.IsZero() || now.Sub(st.lastLine) >= supplyDownEvery) {
 		st.lastLine = now
 		st.wrote = true
-		last := "none-since-start"
-		if t, ok := w.lastSuccess[key]; ok {
-			last = t.UTC().Format(time.RFC3339)
-		}
-		poolText := "-"
-		if len(pools) > 0 {
-			poolText = strings.Join(pools, ",")
-		}
-		since, refusals, logf := st.since.UTC().Format(time.RFC3339), st.refusals, w.logf
-		minutes := int(now.Sub(st.since) / time.Minute)
-		send = w.ticket(key)
-		line = func() {
-			// One structured line, the fixed prefix first and only
-			// catalogue-derived fields after it (the sweep's DOWN_PATTERN reads
-			// it, anchored). No error text: a refusal's body is not for a mail.
-			logf("gateway: SUPPLY-MODEL-DOWN provider=%s model=%s since=%s minutes=%d refusals=%d last_success=%s pools=%s",
-				prov, strings.TrimSpace(model), since, minutes, refusals, last, poolText)
+		if alerts {
+			last := "none-since-start"
+			if t, ok := w.lastSuccess[key]; ok {
+				last = t.UTC().Format(time.RFC3339)
+			}
+			poolText := "-"
+			if len(pools) > 0 {
+				poolText = strings.Join(pools, ",")
+			}
+			since, refusals, logf := st.since.UTC().Format(time.RFC3339), st.refusals, w.logf
+			minutes := int(now.Sub(st.since) / time.Minute)
+			send = w.ticket(key)
+			line = func() {
+				// One structured line, the fixed prefix first and only
+				// catalogue-derived fields after it (the sweep's DOWN_PATTERN reads
+				// it, anchored). No error text: a refusal's body is not for a mail.
+				logf("gateway: SUPPLY-MODEL-DOWN provider=%s model=%s since=%s minutes=%d refusals=%d last_success=%s pools=%s",
+					prov, strings.TrimSpace(model), since, minutes, refusals, last, poolText)
+			}
 		}
 	}
+	poolLines := w.recomputePoolsLocked(now)
 	w.mu.Unlock()
 	if line != nil {
 		send(line)
+	}
+	for _, f := range poolLines {
+		f()
 	}
 }
 
@@ -317,10 +477,14 @@ func (w *supplyWatch) trip(prov, model string, trips int) {
 		}
 		st.tripped = true
 		send := w.ticket(key)
+		poolLines := w.recomputePoolsLocked(now)
 		w.mu.Unlock()
 		send(func() {
 			w.logf("gateway: SUPPLY-BREAKER-TRIP provider=%s model=%s trip=%d", prov, strings.TrimSpace(model), trips)
 		})
+		for _, f := range poolLines {
+			f()
+		}
 		return
 	}
 	w.mu.Lock()

@@ -1,24 +1,20 @@
 #!/usr/bin/env bash
 # Node B host alerts: mail the owner when something on the host needs a person.
 # Every 5 minutes the go-choir-host-alerts timer runs this sweeper, which
-# looks for four things:
+# looks for three things:
 #   1. a host unit that ended failed (`systemctl list-units --failed`). This is
-#      how a failed off-host backup, a stale backup (go-choir-offhost-backup-
-#      freshness fails when the last good backup is over 36 h old) or any other
-#      failed oneshot reaches the owner. Transient run-*.scope/.service units
-#      and this sweeper's own unit are ignored.
-#   2. a model provider that refused payment, from the gateway's journal line
-#      "the Jev judgment provider refused payment (402, insufficient credits)".
-#   3. the drive copy of the backups (docs/reference/BACKUP-DRIVE.md): the Mac
-#      that copies Node A's backup repository to its external drive reports to
-#      $DRIVE_DIR/status after every run (scripts/drive-backup-sync). One
-#      incident "drive:stale" when last_good_epoch there is over 36 h old (or
-#      the file is unreadable or has no number), one "drive:failed" when the
-#      last run's result is failed (an integrity or safety refusal). A run that
-#      found the drive unmounted or Node A unreachable is not failed: it shows
-#      only as age. If $DRIVE_DIR does not exist the check is not set up and
-#      says nothing. If the Mac stops reporting, the age alert fires by itself.
-#   4. model supply (station N14, docs/problems/the-paper-changed-models-silently-
+#      how a failed or stale S3 backup (go-choir-s3-backup-freshness fails when
+#      the last good S3 backup is over 36 h old) or any other failed oneshot
+#      reaches the owner. Transient run-*.scope/.service units and this
+#      sweeper's own unit are ignored.
+#   2. a model provider that refused payment or a quota, from the gateway's
+#      journal lines: "the Jev judgment provider refused payment (402,
+#      insufficient credits)", "the openrouter inference provider refused
+#      payment (402, insufficient credits)" and the OpenRouter free-model daily
+#      quota "refused payment (429, free-models-per-day-high-balance)". HTTP
+#      402 credits and the 429 free-model daily quota are separate incidents
+#      with distinct mail text.
+#   3. model supply (station N14, docs/problems/the-paper-changed-models-silently-
 #      for-21-hours-2026-12-08.md), read from the gateway's journal. The sweep
 #      only reports: it refuses, slows and reroutes no call, and none of the
 #      thresholds below is a switch. Every pattern is anchored at the start of
@@ -53,6 +49,23 @@
 #         a day, one recovery: the 2026-12-09 flood (8 mails in 35 minutes for models
 #         that rate-limit and recover every few minutes) came from a trip opening its
 #         own incident and an UP closing it.
+#         Free (:free / -free) and fallback-only models never open their own
+#         down incident: their flapping is silent. Only a non-free primary
+#         model alerts here; a paid primary is any catalogued non-free model
+#         that is not fallback-only. A pre-existing down:* state file for a
+#         :free / -free model is dropped in silence by the first sweep that
+#         finds it.
+#         An ENTIRE pool with no healthy model opens one pool:<pool> incident:
+#         the gateway writes "gateway: SUPPLY-POOL-DOWN pool=... since=...
+#         down_models=..." when every listed member has refused long enough,
+#         and "gateway: SUPPLY-POOL-UP pool=... down_since=..." when a member
+#         succeeds again (POOL_DOWN_PATTERN, POOL_UP_PATTERN). One mail on
+#         open, one reminder a day, one recovered mail on POOL-UP, or the
+#         7-day no-longer-observed close.
+#         OpenRouter credit balance: the gateway's periodic check writes
+#         SUPPLY-CREDIT-LOW / SUPPLY-CREDIT-OK (CREDIT_LOW_PATTERN /
+#         CREDIT_OK_PATTERN); LOW opens one credit:openrouter incident, one
+#         mail, a 24 h reminder while still low, one recovered mail on OK.
 #         The gateway lines are read from the last COMPLETE sweep (a stamp in the
 #         state directory, .supply-through; see THE PRINCIPLE below), every line of a
 #         model walked in time order: the hold runs from the journal line's own time of the
@@ -86,21 +99,29 @@
 #         logged. A capped provider alerts at or over cap/24 dollars an hour, the
 #         rate that would spend its daily cap in 24 hours; one with no cap
 #         ("(est)") at any spend of one
-#         cent or more in that time. Names spend:<provider>, uncapped:<provider>;
+#         cent or more in that time. A flat-rate subscription provider is
+#         marked "(sub)" by the gateway (chatgpt OAuth) and is never alerted
+#         as uncapped, and a pre-existing uncapped:chatgpt incident is dropped
+#         in silence. Names spend:<provider>, uncapped:<provider>;
 #         they end when a later pair is under the line, or when a line of a later
 #         UTC day exists and does not list the provider (it spent nothing that day:
 #         a true recovery). When no comparison is possible, or the provider is merely
 #         missing from a line of the same day, nothing is closed.
-#      The patterns are DOWN_PATTERN, TRIP_PATTERN and SPEND_PATTERN below;
-#      internal/gateway/supply_watch_test.go reads them from this file, holds the
-#      gateway's real lines to them (a golden file, scripts/testdata/
-#      gateway-supply-lines.golden, which the shell suite reads too) and
-#      checks that quoted or mid-line copies do not match.
+#      The patterns are DOWN_PATTERN, TRIP_PATTERN, UP_PATTERN,
+#      POOL_DOWN_PATTERN, POOL_UP_PATTERN, CREDIT_LOW_PATTERN, CREDIT_OK_PATTERN,
+#      CREDIT_UNKNOWN_PATTERN and SPEND_PATTERN below; internal/gateway/supply_watch_test.go reads them
+#      from this file, holds the gateway's real lines to them (a golden file,
+#      scripts/testdata/gateway-supply-lines.golden, which the shell suite reads
+#      too) and checks that quoted or mid-line copies do not match.
 # Each is an incident with a key: "unit:<name>:<time it entered failed>" (an
 # incident for a unit is one unbroken streak of sweeps that saw it failed or
 # between runs; a timer-driven oneshot that keeps failing re-enters failed with a
 # new timestamp every run, which does not start a new incident; a sweep that sees
-# it not failed ends the streak) or "payment", "drive:stale", "drive:failed". THE STATE FILE IS
+# it not failed ends the streak), "payment" (HTTP 402 credits or another
+# provider's refusal), "payment:free-models-per-day" (OpenRouter HTTP 429
+# free-model daily quota), or supply keys pool:<pool>, credit:openrouter,
+# down:<provider>/<model>, retired:<provider>, spend:<provider>,
+# uncapped:<provider>. Obsolete drive:* state files are dropped in silence. THE STATE FILE IS
 # THE INCIDENT. One file per incident under $ALERT_STATE_DIR, named by the
 # sha256 of its key, holding key, kind, name, since, first, last_seen and
 # mailed (0 until maild accepts the first alert, then the time of the last
@@ -148,8 +169,6 @@ PAYMENT_WINDOW="${ALERT_PAYMENT_WINDOW:-10min}"
 PAYMENT_QUIET_SECS="${ALERT_PAYMENT_QUIET_SECS:-1800}"
 TAIL_LINES="${ALERT_TAIL_LINES:-15}"
 TAIL_BYTES="${ALERT_TAIL_BYTES:-5000}"
-DRIVE_DIR="${ALERT_DRIVE_DIR:-/var/lib/go-choir/drive-copy}"
-DRIVE_STALE_SECS="${ALERT_DRIVE_STALE_SECS:-129600}"  # 36 h
 SEND_BUDGET_SECS="${ALERT_SEND_BUDGET_SECS:-120}"  # well under the unit's TimeoutStartSec
 CUR=""
 BUDGET_NOTED=0
@@ -167,7 +186,12 @@ PAYMENT_PATTERN='refused payment'
 DOWN_PATTERN='^[^ ]+ [^ ]+ [^ ]+: ([0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} )?gateway: SUPPLY-MODEL-DOWN provider=([A-Za-z0-9._-]+) model=([A-Za-z0-9._:/+~-]+) since=([0-9TZ:-]+) minutes=([0-9]+) refusals=([0-9]+) last_success=([0-9A-Za-z:-]+) pools=([A-Za-z0-9._:/,+-]+)$'
 TRIP_PATTERN='^[^ ]+ [^ ]+ [^ ]+: ([0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} )?gateway: SUPPLY-BREAKER-TRIP provider=([A-Za-z0-9._-]+) model=([A-Za-z0-9._:/+~*-]+) trip=([0-9]+)( uncatalogued=([0-9]+))?$'
 UP_PATTERN='^[^ ]+ [^ ]+ [^ ]+: ([0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} )?gateway: SUPPLY-MODEL-UP provider=([A-Za-z0-9._-]+) model=([A-Za-z0-9._:/+~-]+) down_since=([0-9TZ:-]+) refusals=([0-9]+)$'
-SPEND_PATTERN='^[^ ]+ [^ ]+ [^ ]+: ([0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} )?gateway: spend today ([0-9]{4}-[0-9]{2}-[0-9]{2})( [A-Za-z0-9._-]+ [$][0-9]+[.][0-9]{2}(/[0-9.]+| [(]est[)]))*( \[.*)?$'
+POOL_DOWN_PATTERN='^[^ ]+ [^ ]+ [^ ]+: ([0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} )?gateway: SUPPLY-POOL-DOWN pool=([A-Za-z0-9._-]+) since=([0-9TZ:-]+) down_models=([A-Za-z0-9._:/+~,-]+)$'
+POOL_UP_PATTERN='^[^ ]+ [^ ]+ [^ ]+: ([0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} )?gateway: SUPPLY-POOL-UP pool=([A-Za-z0-9._-]+) down_since=([0-9TZ:-]+)$'
+CREDIT_LOW_PATTERN='^[^ ]+ [^ ]+ [^ ]+: ([0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} )?gateway: SUPPLY-CREDIT-LOW provider=openrouter remaining_usd=(-|-?[0-9]+[.][0-9]{2}) threshold_usd=(-?[0-9]+[.][0-9]{2}) account_remaining_usd=(-|-?[0-9]+[.][0-9]{2}) key_remaining_usd=(-|-?[0-9]+[.][0-9]{2})$'
+CREDIT_OK_PATTERN='^[^ ]+ [^ ]+ [^ ]+: ([0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} )?gateway: SUPPLY-CREDIT-OK provider=openrouter remaining_usd=(-|-?[0-9]+[.][0-9]{2}) threshold_usd=(-?[0-9]+[.][0-9]{2})$'
+CREDIT_UNKNOWN_PATTERN='^[^ ]+ [^ ]+ [^ ]+: ([0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} )?gateway: SUPPLY-CREDIT-UNKNOWN provider=openrouter endpoint=(credits|key|both) failures=([0-9]+)$'
+SPEND_PATTERN='^[^ ]+ [^ ]+ [^ ]+: ([0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} )?gateway: spend today ([0-9]{4}-[0-9]{2}-[0-9]{2})( [A-Za-z0-9._-]+ [$][0-9]+[.][0-9]{2}(/[0-9.]+| [(]est[)]| [(]sub[)]))*( \[.*)?$'
 # Recovery is an OBSERVED SUCCESS, never a silence. A computer that finds a model
 # refusing holds it and stops dialling it (the quota ledger, internal/toolregistry/
 # toolloop.go and quota_ledger_state.go: a quota hold to the provider's reset, which
@@ -355,21 +379,27 @@ valid_state_text() {
   v="$(printf '%s\n' "$text" | sed -n 's/^trip_mark=//p' | head -n 1)"
   case "$v" in *[!0-9A-Za-z:+.T-]*) return 1 ;; esac
   v="$(printf '%s\n' "$text" | sed -n 's/^kind=//p' | head -n 1)"
-  [ "$v" = unit ] || [ "$v" = payment ] || [ "$v" = drive ] || [ "$v" = supply ]
+  [ "$v" = unit ] || [ "$v" = payment ] || [ "$v" = supply ]
 }
 # usable FILE: false for a state file that exists but was not validated this tick.
 usable() { [ ! -e "$1" ] || grep -Fqx "$1" "$CUR/states"; }
 cleanup() { [ -n "$CUR" ] && rm -rf "$CUR"; return 0; }
 evidence_of() { printf '%s' "${1%.state}.evidence"; }
 
-# PAY_LINES: the gateway's refusal lines of the last window, set once per sweep.
+# PAY_LINES*: the gateway's refusal lines of the last window, set once per sweep.
+# PAY_LINES_402 holds every refusal except OpenRouter's free-model daily 429;
+# PAY_LINES_429 holds only that 429, so the two incidents carry distinct evidence.
 PAY_LINES=""
+PAY_LINES_402=""
+PAY_LINES_429=""
 capture_evidence() { # observed-file
   case "$(field "$1" kind)" in
     unit) journalctl -u "$(field "$1" name)" -n "$TAIL_LINES" --no-pager -o short-iso 2>/dev/null | redact | tail -c "$TAIL_BYTES" ;;
-    payment) printf '%s\n' "$PAY_LINES" | sed '/^$/d' | tail -n 5 | redact | tail -c "$TAIL_BYTES" ;;
-    drive) redact <"$DRIVE_DIR/status" 2>/dev/null | tail -c "$TAIL_BYTES" ;;
-    supply) field "$1" ev | redact_keeping "$(field "$1" name | sed 's/^[a-z]*://')" "$(field "$1" name | sed 's/^[a-z]*:[^/]*\///')" | tail -c "$TAIL_BYTES" ;;
+    payment) case "$(field "$1" name)" in
+        payment:free-models-per-day) printf '%s\n' "$PAY_LINES_429" ;;
+        *) printf '%s\n' "$PAY_LINES_402" ;;
+      esac | sed '/^$/d' | tail -n 5 | redact | tail -c "$TAIL_BYTES" ;;
+    supply) field "$1" ev | redact_supply_ev "$(field "$1" name | sed 's/^[a-z]*://')" "$(field "$1" name | sed 's/^[a-z]*:[^/]*\///')" | tail -c "$TAIL_BYTES" ;;
   esac
 }
 
@@ -397,12 +427,11 @@ incident_title() { # state-file kind(alert|reminder|recovered|combined)
   local what
   case "$(field "$1" kind)" in
     unit) what="unit $(field "$1" name) failed" ;;
-    payment) what="a model provider refused payment (credits)" ;;
-    supply) what="$(supply_title "$1")" ;;
-    drive) case "$(field "$1" name)" in
-        drive-failed) what="the drive copy of the backups failed its last run" ;;
-        *) what="the drive copy of the backups is stale" ;;
+    payment) case "$(field "$1" name)" in
+        payment:free-models-per-day) what="the OpenRouter free-model daily quota refused (HTTP 429, free-models-per-day-high-balance)" ;;
+        *) what="a model provider refused payment (credits)" ;;
       esac ;;
+    supply) what="$(supply_title "$1")" ;;
   esac
   case "$2" in
     reminder) printf 'still failing: %s' "$what" ;;
@@ -423,7 +452,6 @@ supply_trips_line() {
 
 incident_body() { # state-file kind
   local f="$1" kind="$2" name since ev first k
-  if [ "$(field "$f" kind)" = drive ]; then drive_body "$f" "$kind"; return 0; fi
   name="$(field "$f" name)"; since="$(field "$f" since)"; first="$(iso "$(field "$f" first)")"
   ev="$(cat "$(evidence_of "$f")" 2>/dev/null)"
   [ -n "$ev" ] || ev="<no journal lines were captured>"
@@ -438,6 +466,9 @@ incident_body() { # state-file kind
           case "$(field "$f" name)" in
             down:*) printf 'Recovered: %s. The gateway saw the model succeed after its refusals, and it kept succeeding for %s minutes with no new refusal line and no breaker trip. First seen %s.\n' "$(supply_title "$f")" "$((SUPPLY_UP_HOLD_SECS / 60))" "$first"
                     supply_trips_line "$f" ;;
+            pool:*) printf 'Recovered: %s. A member of the pool succeeded, so the pool has a healthy model again. First seen %s.\n' "$(supply_title "$f")" "$first" ;;
+            credit-unknown:*) printf 'Recovered: %s. Both OpenRouter balance endpoints (/api/v1/credits and /api/v1/key) are readable again. First seen %s.\n' "$(supply_title "$f")" "$first" ;;
+            credit:*) printf 'Recovered: %s. The OpenRouter balance check is at or above the low-balance threshold again. First seen %s.\n' "$(supply_title "$f")" "$first" ;;
             spend:*) printf 'Recovered: %s. Paid spend is no longer at or over its line: a later comparison of the hourly lines is under it, or the later day'"'"'s line no longer lists the provider (it spent nothing that day). First seen %s.\n' "$(supply_title "$f")" "$first" ;;
             *) printf 'Recovered: %s. A later comparison of the hourly lines shows no spend on the provider in the compared time, or the later day'"'"'s line no longer lists it. First seen %s.\n' "$(supply_title "$f")" "$first" ;;
           esac ;;
@@ -461,78 +492,24 @@ incident_body() { # state-file kind
       [ "$kind" = alert ] || [ "$kind" = reminder ] && printf '\nAfter fixing: systemctl reset-failed %s\n' "$name"
       ;;
     payment)
-      case "$kind" in
-        combined) printf 'A model provider refused payment (HTTP 402, insufficient credits), first seen %s, and the refusals have stopped. This is the only mail for it: maild did not accept earlier attempts.\n' "$first" ;;
-        recovered) printf 'The provider has not refused payment for 30 minutes. First seen %s.\n' "$first" ;;
-        *) printf 'A model provider refused payment (HTTP 402, insufficient credits). Calls to it are held until the credits are restored.\nFirst seen: %s\n' "$first" ;;
+      case "$name" in
+        payment:free-models-per-day)
+          case "$kind" in
+            combined) printf 'OpenRouter refused a free-model call with HTTP 429 free-models-per-day-high-balance (the free-model daily request cap, NOT HTTP 402 insufficient credits), first seen %s, and the refusals have stopped. This is the only mail for it: maild did not accept earlier attempts.\n' "$first" ;;
+            recovered) printf 'OpenRouter has not refused a free-model call with HTTP 429 free-models-per-day-high-balance for 30 minutes. First seen %s.\n' "$first" ;;
+            *) printf 'OpenRouter refused a free-model call with HTTP 429 free-models-per-day-high-balance. This is the free-model daily request cap, not HTTP 402 insufficient account credits; free models are held until the cap resets (paid models are unaffected).\nFirst seen: %s\n' "$first" ;;
+          esac ;;
+        *)
+          case "$kind" in
+            combined) printf 'A model provider refused payment (HTTP 402, insufficient credits), first seen %s, and the refusals have stopped. This is the only mail for it: maild did not accept earlier attempts.\n' "$first" ;;
+            recovered) printf 'The provider has not refused payment for 30 minutes. First seen %s.\n' "$first" ;;
+            *) printf 'A model provider refused payment (HTTP 402, insufficient credits). Calls to it are held until the credits are restored.\nFirst seen: %s\n' "$first" ;;
+          esac ;;
       esac
       printf '\nGateway journal lines (%s, newest last, credentials redacted):\n\n%s\n' "$GATEWAY_UNIT" "$ev"
       ;;
   esac
   return 0
-}
-
-# drive_cause_class EVIDENCE: the class of the cause line in a drive report
-# (the causes are the fixed set in scripts/drive-backup-sync): write | write-denied |
-# read-drive | source | check | other. Only "check" is an integrity or safety refusal.
-drive_cause_class() {
-  local c
-  c="$(printf '%s\n' "$1" | sed -n 's/^cause=//p' | head -n 1)"
-  case "$c" in
-    "the drive copy is not writable"*) echo write-denied ;;
-    "the drive has too little free space"*|"cannot move aside "*) echo write ;;
-    "cannot list the drive copy"*) echo read-drive ;;
-    "cannot list "*) echo source ;;
-    *"do not match their content hash"*|"source looks wrong"*|"refused to remove"*) echo check ;;
-    *) echo other ;;
-  esac
-}
-drive_failed_head() {
-  local lead='The last run copying the backup repository to the external drive'
-  case "$(drive_cause_class "$1")" in
-    write|write-denied) printf '%s could not write to the external drive' "$lead" ;;
-    read-drive) printf '%s could not read the external drive' "$lead" ;;
-    source) printf '%s could not read the backup repository on Node A (it could not reach it or list it)' "$lead" ;;
-    check) printf '%s failed an integrity or safety check' "$lead" ;;
-    *) printf '%s failed' "$lead" ;;
-  esac
-}
-drive_failed_tail() {
-  case "$(drive_cause_class "$1")" in
-    write-denied) printf 'On the Mac, macOS has probably refused the background job access to the drive: allow /bin/bash under System Settings > Privacy & Security > Full Disk Access, then run it again. Nothing was deleted on the drive. The report below has the cause; the log is ~/Library/Logs/choir-drive-backup-sync.log and the runbook docs/reference/BACKUP-DRIVE.md.' ;;
-    check) printf 'Nothing was deleted on the drive. Read ~/Library/Logs/choir-drive-backup-sync.log on the Mac and the runbook in docs/reference/BACKUP-DRIVE.md.' ;;
-    *) printf 'The report below has the cause. Read ~/Library/Logs/choir-drive-backup-sync.log on the Mac and the runbook in docs/reference/BACKUP-DRIVE.md.' ;;
-  esac
-}
-
-drive_body() { # state-file kind
-  local f="$1" kind="$2" first ev now_run r
-  first="$(iso "$(field "$f" first)")"
-  r="$(field "$DRIVE_DIR/status" result 2>/dev/null)"
-  case "$r" in
-    ok) now_run="the latest run succeeded" ;;
-    "") now_run="no report is readable now" ;;
-    *) now_run="the latest run did not fail (it was: $r; $(field "$DRIVE_DIR/status" cause 2>/dev/null | head -c 150))" ;;
-  esac
-  ev="$(cat "$(evidence_of "$f")" 2>/dev/null)"; [ -n "$ev" ] || ev="<no report was captured>"
-  case "$(field "$f" name)" in
-    drive-failed)
-      case "$kind" in
-        combined) printf 'The last run copying the backup repository to the external drive failed (first seen %s) and is already clear: %s. This is the only mail for it: maild did not accept earlier attempts.\n' "$first" "$now_run" ;;
-        recovered) printf 'The drive copy of the backups no longer reports a failure (first seen %s): %s.\n' "$first" "$now_run" ;;
-        *) printf '%s (first seen %s). %s\n' "$(drive_failed_head "$ev")" "$first" "$(drive_failed_tail "$ev")" ;;
-      esac ;;
-    *)
-      case "$kind" in
-        combined) printf 'The drive copy of the backups was over %s hours old (first seen %s; last verified good then at %s) and is already fresh again. This is the only mail for it.\n' "$((DRIVE_STALE_SECS / 3600))" "$first" "$(field "$f" since)" ;;
-        recovered) printf 'The drive copy of the backups is fresh again. It had been stale since %s.\n' "$first" ;;
-        *) printf 'The drive copy of the backups is older than %s hours (last verified good: %s). The Mac may be off, the drive unmounted or Node A unreachable; the report below says what the last run saw.\n' "$((DRIVE_STALE_SECS / 3600))" "$(field "$f" since)" ;;
-      esac ;;
-  esac
-  printf '\nLast report from the Mac when first seen (credentials redacted):\n\n%s\n' "$ev"
-  case "$kind" in recovered|combined)
-    printf '\nLatest report from the Mac (credentials redacted):\n\n%s\n' "$(redact <"$DRIVE_DIR/status" 2>/dev/null | tail -c "$TAIL_BYTES" | grep . || echo '<no report is readable now>')" ;;
-  esac
 }
 
 drop_incident() { rm -f "$1" "$(evidence_of "$1")"; }
@@ -566,7 +543,12 @@ SPEND_AWK='    function dec2c(x,   i, fr) { i = index(x, "."); if (!i) return x 
       for (k = 2; k <= n; k++) {
         if (w[k] ~ /^\[/) break
         if (w[k] ~ /^\$/) {
-          nm = w[k - 1]; v = substr(w[k], 2); c = 0
+          nm = w[k - 1]
+          # Flat-rate subscription providers are never uncapped paid spend:
+          # the gateway marks them "(sub)", and chatgpt OAuth is always a
+          # subscription even in older journal lines that still said "(est)".
+          if (nm == "chatgpt" || w[k + 1] == "(sub)") continue
+          v = substr(w[k], 2); c = 0
           j = index(v, "/"); if (j) { c = dec2c(substr(v, j + 1)); v = substr(v, 1, j - 1) }
           V[L, nm] = dec2c(v); C[L, nm] = c; H[L, nm] = 1
           if (!(nm in S)) { S[nm] = 1; order[++no] = nm }
@@ -601,12 +583,32 @@ SPEND_AWK='    function dec2c(x,   i, fr) { i = index(x, "."); if (!i) return x 
       }
     }'
 
-# --- model supply (see 4. in the header) ---------------------------------------
+# --- model supply (see 3. in the header) ---------------------------------------
+# redact_supply_ev ID...: redact_keeping for supply evidence text with the
+# structured credit field prefixes swapped for safe placeholders and restored
+# after: redact's greedy "re"+"8 characters" rule turned remaining_usd/
+# threshold_usd into [redacted] and the key_* name into a key= redaction.
+# Values are still redacted as before.
+redact_supply_ev() {
+  local text evsafe redacted
+  text="$(cat)"
+  evsafe="${text//account_remaining_usd=/ZKACCOUNT=}"
+  evsafe="${evsafe//key_remaining_usd=/ZKKEYREM=}"
+  evsafe="${evsafe//remaining_usd=/ZKREMAIN=}"
+  evsafe="${evsafe//threshold_usd=/ZKTHRESH=}"
+  redacted="$(printf '%s' "$evsafe" | redact_keeping "$@")"
+  redacted="${redacted//ZKREMAIN=/remaining_usd=}"
+  redacted="${redacted//ZKTHRESH=/threshold_usd=}"
+  redacted="${redacted//ZKACCOUNT=/account_remaining_usd=}"
+  redacted="${redacted//ZKKEYREM=/key_remaining_usd=}"
+  printf '%s' "$redacted"
+}
+
 # supply_emit NAME TITLE DETAIL SINCE EV [DAY [TRIPS MARK MARKN UP]]: one observed incident for this sweep.
 # The state file written from it holds the title and detail the mail is built from. The model id
 # in the name is a validated name (a fixed character set, matched by the anchored patterns), so it is kept
 # whole through redact: redacting it took the 35 characters of opencode-go/iceman-contributor-free for a credential
-# (2026-12-09). Whatever else the text holds is redacted as before.
+# (2026-12-09). Credit field prefixes are protected by redact_supply_ev.
 supply_emit() {
   local name="$1" title="$2" detail="$3" since="$4" ev="$5" day="${6:-}" k m
   k="${name#*:}"; m="${k#*/}"
@@ -614,7 +616,7 @@ supply_emit() {
     printf 'key=supply:%s\nkind=supply\nname=%s\nsince=%s\nday=%s\ntitle=%s\ndetail=%s\nev=%s\n' \
       "$name" "$name" "$since" "$day" "$(printf '%s' "$title" | tr '\r\n' '  ' | redact_keeping "$k" "$m")" \
       "$(printf '%s' "$detail" | tr '\r\n' '  ' | redact_keeping "$k" "$m")" \
-      "$(printf '%s' "$ev" | tr '\r\n' '  ' | redact_keeping "$k" "$m" | head -c 600)"
+      "$(printf '%s' "$ev" | tr '\r\n' '  ' | redact_supply_ev "$k" "$m" | head -c 600)"
     [ $# -lt 10 ] || printf 'trips=%s\ntrip_mark=%s\ntrip_markn=%s\nup_at=%s\n' "$7" "$8" "$9" "${10}"
   } >"$cur/$(state_name "supply:$name")" || fail_sup
 }
@@ -662,6 +664,21 @@ supply_hold() {
   case "$H_UP" in ""|*[!0-9]*) H_UP="" ;; *) [ "$H_UP" -le "$t" ] || H_UP="" ;; esac
 }
 
+# supply_model_silenced KEY POOLS: true for a free (:free / -free) model or a
+# fallback-only model (every pools= token ends :fallback). Their individual
+# flapping is silenced; only an entire pool going down alerts.
+supply_model_silenced() {
+  local key="$1" pools="$2" model role
+  model="${key#*/}"
+  case "$model" in *:free|*-free) return 0 ;; esac
+  case "$pools" in ""|-) return 1 ;; esac
+  local IFS=,
+  for role in $pools; do
+    case "$role" in *:fallback) ;; *) return 1 ;; esac
+  done
+  return 0
+}
+
 # supply_gateway_lines JOUT: the model-down, trip and up lines of the gateway journal read since the last complete sweep
 # (see THE PRINCIPLE), every line of a model applied IN TIME ORDER. One incident per catalogued model: it opens on a down line that no UP
 # followed (a DOWN then UP in one read never opens it), and it is the only incident a model has. A breaker trip is
@@ -670,7 +687,7 @@ supply_hold() {
 # down line or a trip after it clears the hold. The trip line of a name the catalogue does not hold ("model=*", the
 # gateway prints no name) opens one retired:<provider> incident, mailed once. A DOWN then an UP in one read never opens
 # the incident (it recovered before this sweep saw it); that was sure for the 10-minute window of the first version and
-# is the reading for a longer read too.
+# is the reading for a longer read too. A DOWN line for a free or fallback-only model is dropped in silence.
 supply_gateway_lines() {
   local jout="$1" kind name a b c d e f parsed row
   SUPPLY_LAST=" "; SUPPLY_UPTS=" "
@@ -706,6 +723,7 @@ supply_gateway_lines() {
   while IFS='|' read -r name a b c d e f; do
     [ -n "$name" ] || continue
     # a=pool b=since c=minutes d=refusals e=last success f=the line
+    supply_model_silenced "$name" "$a" && continue
     case "$SUPPLY_LAST" in *" T:$name "*) row=T ;; *) row=D ;; esac
     supply_hold "$name" "$row"
     if [ "$e" = none-since-start ]; then e="no success since the gateway started"; else e="last success $e"; fi
@@ -720,6 +738,76 @@ supply_gateway_lines() {
       "On provider ${name%%/*}, a model that is not in the catalogue (a retired model, or a name an old run chose; the gateway does not print it) tripped a breaker $a time(s) since the gateway started. Something still calls it: by an old run (the gateway line does not say which computer; that is a named gap). This is not a model down: no catalogued model is failing, the call is to one that is gone. This is the one mail for it: no reminder, no recovery mail, and it is not repeated." \
       "$b" "$c"
   done <"$cur/retrows"
+}
+
+# supply_pool_lines JOUT: the SUPPLY-POOL-DOWN/UP lines in time order. A pool
+# whose last line is DOWN opens/refreshes pool:<pool>; a pool whose last line
+# is UP is recorded in POOL_UP_SEEN so its open incident closes with a
+# recovered mail. A down then up in one read opens nothing.
+POOL_UP_SEEN=" "
+supply_pool_lines() {
+  local jout="$1" parsed kind pool since models line
+  POOL_UP_SEEN=" "
+  if ! parsed="$(set -o pipefail; printf '%s\n' "$jout" | { grep -E -e "$POOL_DOWN_PATTERN" -e "$POOL_UP_PATTERN" || [ $? -eq 1 ]; } |
+    sed -nE -e "s#${POOL_DOWN_PATTERN}#D|\\2|\\3|\\4|&#p" -e "s#${POOL_UP_PATTERN}#U|\\2|-|-|&#p" |
+    awk -F'|' '
+      $1 == "D" { kind[$2] = "D"; row[$2] = $0 }
+      $1 == "U" { kind[$2] = "U"; row[$2] = $0 }
+      END { for (p in kind) print row[p] }')"; then
+    err "cannot parse the pool lines of $GATEWAY_UNIT (grep, sed or awk failed); no pool incident opened or closed this sweep"
+    rc=1; SUP_OK=0; return 0
+  fi
+  while IFS='|' read -r kind pool since models line; do
+    [ -n "$pool" ] || continue
+    case "$kind" in
+      D)
+        supply_emit "pool:$pool" "model supply: model pool $pool has no healthy model since $since" \
+          "Model pool $pool has had no healthy model since $since: every listed member is refusing (down: $models). Calls fall to the next pool member if one recovers. This stays open until the gateway sees a member succeed again (SUPPLY-POOL-UP)." \
+          "$since" "$line" ;;
+      U)
+        POOL_UP_SEEN="$POOL_UP_SEEN$pool " ;;
+    esac
+  done <<<"$parsed"
+}
+
+# supply_credit_lines JOUT: the OpenRouter balance lines in time order.
+# LOW opens/refreshes credit:openrouter, UNKNOWN opens/refreshes
+# credit-unknown:openrouter (persistent failure of /credits, /key, or both),
+# and OK sets CREDIT_OK_SEEN so open credit:* and credit-unknown:* incidents
+# close with a recovered mail.
+CREDIT_OK_SEEN=0
+supply_credit_lines() {
+  local jout="$1" parsed kind a b c d line
+  CREDIT_OK_SEEN=0
+  if ! parsed="$(set -o pipefail; printf '%s\n' "$jout" | { grep -E -e "$CREDIT_LOW_PATTERN" -e "$CREDIT_OK_PATTERN" -e "$CREDIT_UNKNOWN_PATTERN" || [ $? -eq 1 ]; } |
+    sed -nE -e "s#${CREDIT_LOW_PATTERN}#L|\\2|\\3|\\4|\\5|&#p" -e "s#${CREDIT_OK_PATTERN}#O|\\2|\\3|-|-|&#p" -e "s#${CREDIT_UNKNOWN_PATTERN}#U|\\2|\\3|-|-|&#p" |
+    awk -F'|' '
+      $1 == "L" { lo = $0 }
+      $1 == "U" { un = $0 }
+      $1 == "O" { lo = $0; un = $0; ok = $0 }
+      END {
+        if (lo ~ /^L\|/) print lo
+        if (un ~ /^U\|/) print un
+        if (ok != "" && lo ~ /^O\|/ && un ~ /^O\|/) print ok
+        else if (ok != "" && (lo ~ /^O\|/ || un ~ /^O\|/)) print ok
+      }')"; then
+    err "cannot parse the OpenRouter credit lines of $GATEWAY_UNIT (grep, sed or awk failed); no credit incident opened or closed this sweep"
+    rc=1; SUP_OK=0; return 0
+  fi
+  [ -n "$parsed" ] || return 0
+  while IFS='|' read -r kind a b c d line; do
+    case "$kind" in
+      O) CREDIT_OK_SEEN=1 ;;
+      L)
+        supply_emit "credit:openrouter" "model supply: OpenRouter balance is low (\$$a remaining, threshold \$$b)" \
+          "OpenRouter has \$$a remaining, under the low-balance threshold of \$$b (account remaining from /api/v1/credits: \$$c; key limit remaining from /api/v1/key is \$$d; the lower reading is used). The gateway checks both every 30 minutes. Top up before calls fail with HTTP 402." \
+          "$(iso "$t")" "$line" ;;
+      U)
+        supply_emit "credit-unknown:openrouter" "model supply: OpenRouter balance check is failing (endpoint: $a)" \
+          "The gateway's periodic OpenRouter balance check has failed $b consecutive time(s) on endpoint $a (/api/v1/credits and/or /api/v1/key). While degraded, account credit balance may be unverified; inspect go-choir-gateway journal for the sanitized status." \
+          "$(iso "$t")" "$line" ;;
+    esac
+  done <<<"$parsed"
 }
 
 # supply_spend SPENDOUT: the spend incidents from the hourly "spend today" lines
@@ -755,10 +843,11 @@ supply_spend() {
 # supply_carry: an open supply incident that was not observed this sweep. A down incident closes ONLY when the
 # gateway saw the model succeed (an UP line) and nothing since for SUPPLY_UP_HOLD_SECS (its trips and down lines clear the hold), or
 # after UNOBSERVED_SECS with no line at all (closed as "no longer observed"; listed in $cur/unobserved); it stays open however
-# long the silence, and when the journal read failed. A retired incident ends after UNOBSERVED_SECS with no line,
-# in silence. Spend incidents close when a comparison shows the provider under the line, or when a line of a later UTC
-# day exists and does not list the provider; a provider merely missing from a line of the same day, or not compared,
-# closes nothing.
+# long the silence, and when the journal read failed. A pool incident closes on POOL-UP or after UNOBSERVED_SECS with no line;
+# a credit:openrouter incident closes on SUPPLY-CREDIT-OK or after UNOBSERVED_SECS with no line. A retired incident ends
+# after UNOBSERVED_SECS with no line, in silence. Spend incidents close when a comparison shows the provider under the line,
+# or when a line of a later UTC day exists and does not list the provider; a provider merely missing from a line of the same
+# day, or not compared, closes nothing.
 supply_carry() {
   local st name last m day ev
   while IFS= read -r st; do
@@ -788,6 +877,25 @@ supply_carry() {
           "$(field "$st" key)" "$name" "$H_TRIPS" "$H_MARK" "$H_MARKN" "$H_UP" >"$cur/$(basename "$st")" || fail_sup
         [ "$ev" = none ] || printf 'touch=1\n' >>"$cur/$(basename "$st")" || fail_sup
         continue ;;
+      pool:*)
+        m="${name#pool:}"
+        if [ "$GW_OK" = 1 ] && [ "$GAP_UNKNOWN" = 0 ]; then
+          case "$POOL_UP_SEEN" in *" $m "*) continue ;; esac
+          if [ $((t - last)) -ge "$UNOBSERVED_SECS" ]; then
+            printf '%s\n' "$(basename "$st")" >>"$cur/unobserved" || fail_sup
+            continue
+          fi
+        fi
+        printf 'key=%s\nkind=supply\nname=%s\ncarried=1\n' "$(field "$st" key)" "$name" >"$cur/$(basename "$st")" || fail_sup
+        continue ;;
+      credit:*|credit-unknown:*)
+        if [ "$CREDIT_OK_SEEN" = 1 ]; then continue; fi
+        if [ "$GW_OK" = 1 ] && [ "$GAP_UNKNOWN" = 0 ] && [ $((t - last)) -ge "$UNOBSERVED_SECS" ]; then
+          printf '%s\n' "$(basename "$st")" >>"$cur/unobserved" || fail_sup
+          continue
+        fi
+        printf 'key=%s\nkind=supply\nname=%s\ncarried=1\n' "$(field "$st" key)" "$name" >"$cur/$(basename "$st")" || fail_sup
+        continue ;;
       retired:*)
         # a retired mail maild never accepted is not dropped: it is still owed (at least once)
         if [ "$GW_OK" = 1 ] && [ "$GAP_UNKNOWN" = 0 ] && [ "$(field "$st" mailed)" != 0 ] && [ $((t - last)) -ge "$UNOBSERVED_SECS" ]; then
@@ -807,7 +915,7 @@ supply_carry() {
 }
 
 sweep() {
-  local ex props astate lstate cont nm pv mm rst
+  local ex props astate lstate cont nm pv mm rst rawkind det_pools
   local rc=0 t cur f base st n u ts key line o a b rest list jout seen=0 mailed text e ev extra
   local units_ok=1 payment_ok=1 sout
   t="$(now)"
@@ -838,36 +946,62 @@ sweep() {
     if ! text="$(cat "$st" 2>/dev/null)"; then
       err "cannot read $st; leaving it as it is this tick"; rc=1; continue
     fi
-    if valid_state_text "$text" && case "$(printf '%s\n' "$text" | sed -n 's/^name=//p' | head -n 1)" in trip:*) false ;; *) true ;; esac; then
-      printf '%s\n' "$st" >>"$cur/states" || fail_sup
-    elif valid_state_text "$text"; then
-      # A trip incident, left by the version of 2026-12-09 that mailed every trip and every recovery of a flapping
-      # model. A trip is no incident now: it is dropped in silence (no recovered or combined mail), and the
-      # model's down incident, if it has one, is untouched.
-      nm="$(printf '%s\n' "$text" | sed -n 's/^name=//p' | head -n 1)"
-      info "dropped an old breaker-trip incident without a mail: $nm"
-      case "$nm" in
-        trip:*/'*')
-          # The old incident for uncatalogued names IS the retired-model mail: carried over as the retired incident with its
-          # mail time (not told again if it was mailed; still pending, to be sent once, if maild never took it).
-          pv="${nm#trip:}"; pv="${pv%/\*}"; mm="$(printf '%s\n' "$text" | sed -n 's/^mailed=//p' | head -n 1)"
-          if [ ! -e "$STATE_DIR/$(state_name "supply:retired:$pv")" ]; then
-            rst="$STATE_DIR/$(state_name "supply:retired:$pv")"
-            if { printf 'key=supply:retired:%s\nkind=supply\nname=retired:%s\nsince=%s\nfirst=%s\nlast_seen=%s\nmailed=%s\n' "$pv" "$pv" \
-                "$(printf '%s\n' "$text" | sed -n 's/^since=//p' | head -n 1)" "$(printf '%s\n' "$text" | sed -n 's/^first=//p' | head -n 1)" \
-                "$(printf '%s\n' "$text" | sed -n 's/^last_seen=//p' | head -n 1)" "$mm"
-               printf 'title=model supply: retired model still being called on %s\ndetail=A model that is not in the catalogue (a retired model, or a name an old run chose) trips breakers on %s: by an old run. The owner was told by the earlier trip mail; this is the one incident for it and it is not mailed again.\nday=\n' "$pv" "$pv"; } | write_file "$rst"; then
-              cp "$(evidence_of "$st")" "$(evidence_of "$rst")" 2>/dev/null
-              printf '%s\n' "$rst" >>"$cur/states" || fail_sup
-            else err "cannot write $rst"; rc=1; fi
-          fi ;;
-      esac
+    rawkind="$(printf '%s\n' "$text" | sed -n 's/^kind=//p' | head -n 1)"
+    if [ "$rawkind" = drive ]; then
+      # The Mac external-drive alert is retired (the S3 freshness unit replaced it):
+      # pre-existing drive:* state files are dropped in silence.
+      info "dropped an obsolete drive incident without a mail: $(basename "$st")"
       drop_incident "$st"
-    else
+      continue
+    fi
+    if ! valid_state_text "$text"; then
       err "state file $(basename "$st") is incomplete or malformed; set aside as .corrupt"
       mv -f "$st" "${st%.state}.corrupt" || err "cannot set $st aside"
       rc=1
+      continue
     fi
+    nm="$(printf '%s\n' "$text" | sed -n 's/^name=//p' | head -n 1)"
+    case "$nm" in
+      trip:*)
+        # A trip incident, left by the version of 2026-12-09 that mailed every trip and every recovery of a flapping
+        # model. A trip is no incident now: it is dropped in silence (no recovered or combined mail), and the
+        # model's down incident, if it has one, is untouched.
+        info "dropped an old breaker-trip incident without a mail: $nm"
+        case "$nm" in
+          trip:*/'*')
+            # The old incident for uncatalogued names IS the retired-model mail: carried over as the retired incident with its
+            # mail time (not told again if it was mailed; still pending, to be sent once, if maild never took it).
+            pv="${nm#trip:}"; pv="${pv%/\*}"; mm="$(printf '%s\n' "$text" | sed -n 's/^mailed=//p' | head -n 1)"
+            if [ ! -e "$STATE_DIR/$(state_name "supply:retired:$pv")" ]; then
+              rst="$STATE_DIR/$(state_name "supply:retired:$pv")"
+              if { printf 'key=supply:retired:%s\nkind=supply\nname=retired:%s\nsince=%s\nfirst=%s\nlast_seen=%s\nmailed=%s\n' "$pv" "$pv" \
+                  "$(printf '%s\n' "$text" | sed -n 's/^since=//p' | head -n 1)" "$(printf '%s\n' "$text" | sed -n 's/^first=//p' | head -n 1)" \
+                  "$(printf '%s\n' "$text" | sed -n 's/^last_seen=//p' | head -n 1)" "$mm"
+                 printf 'title=model supply: retired model still being called on %s\ndetail=A model that is not in the catalogue (a retired model, or a name an old run chose) trips breakers on %s: by an old run. The owner was told by the earlier trip mail; this is the one incident for it and it is not mailed again.\nday=\n' "$pv" "$pv"; } | write_file "$rst"; then
+                cp "$(evidence_of "$st")" "$(evidence_of "$rst")" 2>/dev/null
+                printf '%s\n' "$rst" >>"$cur/states" || fail_sup
+              else err "cannot write $rst"; rc=1; fi
+            fi ;;
+        esac
+        drop_incident "$st"
+        continue ;;
+      down:*)
+        m="${nm#down:}"
+        det_pools="$(printf '%s\n' "$text" | sed -n 's/^detail=.*The catalogue lists it as: \([A-Za-z0-9._:/,+-]*\).*/\1/p' | head -n 1)"
+        if supply_model_silenced "$m" "${det_pools:-}"; then
+          # Free and fallback-only models are silenced individually (pools still
+          # alert through pool:<pool>); drop pre-existing down states silently.
+          info "dropped a silenced model down incident without a mail: $nm"
+          drop_incident "$st"
+          continue
+        fi ;;
+      uncapped:chatgpt)
+        # chatgpt OAuth is a flat-rate subscription, not uncapped paid spend.
+        info "dropped an obsolete uncapped-spend incident without a mail: $nm"
+        drop_incident "$st"
+        continue ;;
+    esac
+    printf '%s\n' "$st" >>"$cur/states" || fail_sup
   done
 
   # 1. observe the units. A failed read closes nothing: units_ok=0 keeps every unit incident as it is.
@@ -939,40 +1073,37 @@ sweep() {
     fi
   done <"$cur/states"
 
-  # 1b. the drive copy's report. An unreadable or malformed report is stale, not silence.
-  if [ -d "$DRIVE_DIR" ]; then
-    local good dres dsince="never"
-    good="$(field "$DRIVE_DIR/status" last_good_epoch 2>/dev/null)"
-    dres="$(field "$DRIVE_DIR/status" result 2>/dev/null)"
-    case "$good" in
-      ""|*[!0-9]*) good="" ;;
-      *) dsince="$(iso "$good")" ;;
-    esac
-    if [ -z "$good" ] || [ $((t - good)) -gt "$DRIVE_STALE_SECS" ]; then
-      printf 'key=drive:stale\nkind=drive\nname=drive-stale\nsince=%s\n' "$dsince" >"$cur/$(state_name drive:stale)" || fail_sup
-    fi
-    if [ "$dres" = failed ]; then
-      printf 'key=drive:failed\nkind=drive\nname=drive-failed\nsince=%s\n' "$(iso "$t")" >"$cur/$(state_name drive:failed)" || fail_sup
-    fi
-  fi
-
-  # 2. observe the payment refusal (one journal read; a failed read closes nothing)
+  # 2. observe provider refusals (one journal read; a failed read closes nothing).
+  # HTTP 402 / general payment and OpenRouter's HTTP 429 free-model daily quota
+  # are separate incidents with distinct mail text.
   if jout="$(journalctl -u "$GATEWAY_UNIT" --since "-$PAYMENT_WINDOW" --no-pager -o short-iso 2>&1)"; then
-    PAY_LINES="$(printf '%s\n' "$jout" | grep -F "$PAYMENT_PATTERN")"
-    [ -n "$PAY_LINES" ] && seen=1
+    PAY_LINES="$(printf '%s\n' "$jout" | grep -F "$PAYMENT_PATTERN" || true)"
+    if [ -n "$PAY_LINES" ]; then
+      PAY_LINES_429="$(printf '%s\n' "$PAY_LINES" | grep -F 'free-models-per-day' || true)"
+      PAY_LINES_402="$(printf '%s\n' "$PAY_LINES" | grep -Fv 'free-models-per-day' || true)"
+    else
+      PAY_LINES_402=""; PAY_LINES_429=""
+    fi
   else
     err "journalctl for $GATEWAY_UNIT failed: $(printf '%s' "$jout" | head -c 200 | tr '\n' ' ')"
     rc=1; payment_ok=0
   fi
-  st="$STATE_DIR/$(state_name payment)"
-  if [ "$seen" = 1 ]; then
-    printf 'key=payment\nkind=payment\nname=payment\nsince=%s\n' "$(iso "$t")" >"$cur/$(state_name payment)" || fail_sup
-  elif [ -f "$st" ] && usable "$st"; then
-    # still open: a failed read, or fewer than the quiet period since the last refusal seen
-    if [ "$payment_ok" = 0 ] || [ $((t - $(field "$st" last_seen))) -lt "$PAYMENT_QUIET_SECS" ]; then
-      printf 'key=payment\nkind=payment\nname=payment\ncarried=1\n' >"$cur/$(state_name payment)" || fail_sup
+  for pkey in payment payment:free-models-per-day; do
+    case "$pkey" in
+      payment) plines="$PAY_LINES_402" ;;
+      *) plines="$PAY_LINES_429" ;;
+    esac
+    pseen=0; [ -n "$plines" ] && pseen=1
+    st="$STATE_DIR/$(state_name "$pkey")"
+    if [ "$pseen" = 1 ]; then
+      printf 'key=%s\nkind=payment\nname=%s\nsince=%s\n' "$pkey" "$pkey" "$(iso "$t")" >"$cur/$(state_name "$pkey")" || fail_sup
+    elif [ -f "$st" ] && usable "$st"; then
+      # still open: a failed read, or fewer than the quiet period since the last refusal seen
+      if [ "$payment_ok" = 0 ] || [ $((t - $(field "$st" last_seen))) -lt "$PAYMENT_QUIET_SECS" ]; then
+        printf 'key=%s\nkind=payment\nname=%s\ncarried=1\n' "$pkey" "$pkey" >"$cur/$(state_name "$pkey")" || fail_sup
+      fi
     fi
-  fi
+  done
 
   # 2b. model supply: the lead and trip lines of the gateway window just read,
   # and the hourly spend lines (a second read, over SPEND_WINDOW). A failed read
@@ -1004,7 +1135,14 @@ sweep() {
     fi
   fi
   if [ "$GW_OK" = 0 ] && [ "$payment_ok" = 1 ]; then sjout="$jout"; GW_OK=1; fi
-  if [ "$GW_OK" = 1 ]; then supply_gateway_lines "$sjout"; fi
+  POOL_UP_SEEN=" "; CREDIT_OK_SEEN=0
+  if [ "$GW_OK" = 1 ]; then
+    supply_gateway_lines "$sjout"
+    if [ "$GW_OK" = 1 ]; then
+      supply_pool_lines "$sjout"
+      supply_credit_lines "$sjout"
+    fi
+  fi
   [ "$GW_OK" = 1 ] || SUP_OK=0
   if sout="$(journalctl -u "$GATEWAY_UNIT" --since "-$SPEND_WINDOW" --no-pager -o short-unix -g 'gateway: spend today' 2>&1)"; then
     supply_spend "$sout"

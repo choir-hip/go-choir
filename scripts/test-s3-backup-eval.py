@@ -15,9 +15,10 @@
 # Exit 0 only when every check ran and passed; a missing nix is a failure.
 #
 # FAILURE LIST (written before the module; each fails on a tree without it):
-#   E1 Node B has go-choir-s3-backup-check, go-choir-s3-backup, and
-#      go-choir-s3-backup-verify (oneshots) and their timers, plus
-#      choir-s3-restic, choir-s3-backup, choir-s3-restore-drill, and restic on PATH
+#   E1 Node B has go-choir-s3-backup-check, go-choir-s3-backup,
+#      go-choir-s3-backup-verify and go-choir-s3-backup-freshness (oneshots) and
+#      their timers, plus choir-s3-restic, choir-s3-backup, choir-s3-restore-drill,
+#      and restic on PATH
 #   E2 the stand-in Node A has the same, as a home and as a site
 #   E3 the units' and timers' settings, the tools' and restic's store paths
 #      are equal across all four (a difference needs a reason written here: none)
@@ -26,8 +27,11 @@
 #      /var/lib/go-choir/secrets/s3-backup by LoadCredential (no secret in the store),
 #      and carries the off-host backup unit's hardening; backup/verify set
 #      StateDirectory, ReadWritePaths, Nice=19, IOSchedulingClass=idle, CPUWeight=10,
-#      IOWeight=10, MemoryHigh=8G, MemoryMax=10G, MemorySwapMax=0, TimeoutStartSec=8h
-#   E5 every timer is wanted by timers.target and is not Persistent
+#      IOWeight=10, MemoryHigh=8G, MemoryMax=10G, MemorySwapMax=0, TimeoutStartSec=8h;
+#      freshness runs `choir-s3-backup freshness`, sets StateDirectory and the idle
+#      scheduling bounds
+#   E5 every timer is wanted by timers.target and is not Persistent; freshness
+#      starts 20 min after boot and repeats every 6 h
 #   E6 no value of the repository, the credentials or the password can be in the
 #      store: nothing under the units or scripts names an access key id shape
 #      (AKIA...) or a bucket in a repository string
@@ -90,6 +94,8 @@ in {
   backupTimer = timerView "go-choir-s3-backup";
   verifySvc = svcView "go-choir-s3-backup-verify";
   verifyTimer = timerView "go-choir-s3-backup-verify";
+  freshnessSvc = svcView "go-choir-s3-backup-freshness";
+  freshnessTimer = timerView "go-choir-s3-backup-freshness";
   wrapper = findPkg "choir-s3-restic";
   backupTool = findPkg "choir-s3-backup";
   drillTool = findPkg "choir-s3-restore-drill";
@@ -125,17 +131,19 @@ systems = {
 }
 ref_name, ref = next(iter(systems.items()))
 for name, s in systems.items():
-    check(f"E1/E2 {name}: check, backup, and verify services and timers exist",
-          all(s[k] is not None for k in ("svc", "timer", "backupSvc", "backupTimer", "verifySvc", "verifyTimer")))
+    check(f"E1/E2 {name}: check, backup, verify, and freshness services and timers exist",
+          all(s[k] is not None for k in ("svc", "timer", "backupSvc", "backupTimer", "verifySvc", "verifyTimer", "freshnessSvc", "freshnessTimer")))
     check(f"E1/E2 {name}: choir-s3-restic, choir-s3-backup, choir-s3-restore-drill, and restic are on the system path",
           all(bool(s[k]) for k in ("wrapper", "backupTool", "drillTool")) and len(s["resticPkgs"]) >= 1,
           (s["wrapper"], s["backupTool"], s["drillTool"], s["resticPkgs"]))
     check(f"E3 {name}: units, timers, wrappers, tools and restic equal {ref_name}'s",
           (s["svc"], s["timer"], s["backupSvc"], s["backupTimer"], s["verifySvc"], s["verifyTimer"],
+           s["freshnessSvc"], s["freshnessTimer"],
            s["wrapper"], s["backupTool"], s["drillTool"], sorted(set(s["resticPkgs"])))
           == (ref["svc"], ref["timer"], ref["backupSvc"], ref["backupTimer"], ref["verifySvc"], ref["verifyTimer"],
+              ref["freshnessSvc"], ref["freshnessTimer"],
               ref["wrapper"], ref["backupTool"], ref["drillTool"], sorted(set(ref["resticPkgs"]))),
-          [k for k in ("svc", "timer", "backupSvc", "backupTimer", "verifySvc", "verifyTimer", "wrapper", "backupTool", "drillTool", "resticPkgs") if s[k] != ref[k]])
+          [k for k in ("svc", "timer", "backupSvc", "backupTimer", "verifySvc", "verifyTimer", "freshnessSvc", "freshnessTimer", "wrapper", "backupTool", "drillTool", "resticPkgs") if s[k] != ref[k]])
 
 D = "/var/lib/go-choir/secrets/s3-backup"
 HARDENING = {
@@ -146,14 +154,18 @@ HARDENING = {
 }
 off = ref["offhost"]
 
-for label, key in (("check", "svc"), ("backup", "backupSvc"), ("verify", "verifySvc")):
+for label, key in (("check", "svc"), ("backup", "backupSvc"), ("verify", "verifySvc"), ("freshness", "freshnessSvc")):
     u = ref[key]; sc = u["sc"]
     check(f"E4 {label}: oneshot with timeout and deploy does not kill a run",
           sc["Type"] == "oneshot" and sc.get("TimeoutStartSec") not in (None, "", "0", "infinity")
           and u["restartIfChanged"] is False and u["stopIfChanged"] is False, sc)
-    check(f"E4 {label}: LoadCredential reads repository, s3-credentials, restic-password only",
-          sorted(sc["LoadCredential"]) == sorted([f"repository:{D}/repository", f"s3-credentials:{D}/s3-credentials", f"restic-password:{D}/restic-password"]),
-          sc["LoadCredential"])
+    if label == "freshness":
+        check("E4 freshness: least privilege (no S3 LoadCredential; reads local status.json only)",
+              (sc.get("LoadCredential") or []) == [], sc.get("LoadCredential"))
+    else:
+        check(f"E4 {label}: LoadCredential reads repository, s3-credentials, restic-password only",
+              sorted(sc["LoadCredential"]) == sorted([f"repository:{D}/repository", f"s3-credentials:{D}/s3-credentials", f"restic-password:{D}/restic-password"]),
+              sc["LoadCredential"])
     check(f"E4 {label}: explicit hardening (and legacy offhost-backup parity while that unit exists)",
           all(sc.get(k) == v for k, v in HARDENING.items() if k != "CapabilityBoundingSet")
           and (sorted(sc.get("CapabilityBoundingSet") or []) == ["CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH"] if label == "backup"
@@ -174,28 +186,34 @@ check("E4 check runs store script exec'ing choir-s3-restic --probe and module na
 check("E4 check has MemoryMax and Nice=19", sc.get("MemoryMax") and sc.get("Nice") == "19", sc)
 
 for label, key, expected_cmd in (("backup", "backupSvc", "/bin/choir-s3-backup backup"),
-                                 ("verify", "verifySvc", "/bin/choir-s3-backup verify")):
+                                 ("verify", "verifySvc", "/bin/choir-s3-backup verify"),
+                                 ("freshness", "freshnessSvc", "/bin/choir-s3-backup freshness")):
     bs = ref[key]["sc"]
     check(f"E4 {label}: StateDirectory, ReadWritePaths, IO/CPU/memory/timeout bounds",
           bs.get("StateDirectory") == "go-choir/s3-backup"
           and "-/var/lib/go-choir/s3-backup" in (bs.get("ReadWritePaths") or [])
           and bs.get("Nice") == "19" and bs.get("IOSchedulingClass") == "idle"
-          and bs.get("CPUWeight") == "10" and bs.get("IOWeight") == "10"
-          and bs.get("MemoryHigh") == "8G" and bs.get("MemoryMax") == "10G"
-          and bs.get("MemorySwapMax") == "0" and bs.get("TimeoutStartSec") == "8h"
+          and bs.get("CPUWeight") == "10"
+          and (label == "freshness" or (bs.get("IOWeight") == "10"
+              and bs.get("MemoryHigh") == "8G" and bs.get("MemoryMax") == "10G"
+              and bs.get("MemorySwapMax") == "0"))
+          and (label == "freshness" or bs.get("TimeoutStartSec") == "8h")
           and expected_cmd in bs.get("ExecStart", ""), bs)
 
-for label, tkey in (("check", "timer"), ("backup", "backupTimer"), ("verify", "verifyTimer")):
+for label, tkey in (("check", "timer"), ("backup", "backupTimer"), ("verify", "verifyTimer"), ("freshness", "freshnessTimer")):
     t = ref[tkey]; tc = t["timerConfig"]
     check(f"E5 {label} timer: wanted by timers.target and Persistent=false",
           t["wantedBy"] == ["timers.target"] and tc.get("Persistent") is False, t)
 check("E5 check timer has OnBootSec and OnUnitActiveSec",
       "OnBootSec" in ref["timer"]["timerConfig"] and "OnUnitActiveSec" in ref["timer"]["timerConfig"], ref["timer"])
+check("E5 freshness timer starts at 20min and repeats every 6h",
+      ref["freshnessTimer"]["timerConfig"].get("OnBootSec") == "20min"
+      and ref["freshnessTimer"]["timerConfig"].get("OnUnitActiveSec") == "6h", ref["freshnessTimer"])
 check("E5 backup timer is daily and verify timer is weekly",
       "OnCalendar" in ref["backupTimer"]["timerConfig"] and "Sun" in ref["verifyTimer"]["timerConfig"].get("OnCalendar", ""),
       (ref["backupTimer"], ref["verifyTimer"]))
 
-blob = json.dumps([ref["svc"], ref["timer"], ref["backupSvc"], ref["backupTimer"], ref["verifySvc"], ref["verifyTimer"]])
+blob = json.dumps([ref["svc"], ref["timer"], ref["backupSvc"], ref["backupTimer"], ref["verifySvc"], ref["verifyTimer"], ref["freshnessSvc"], ref["freshnessTimer"]])
 check("E6 nothing in the units or timers looks like a key id or a repository string",
       not re.search(r"AKIA|ASIA|s3:[^\"]+/|s3\.amazonaws|\.amazonaws\.com", blob), blob[:300])
 for spath in ("scripts/choir-s3-restic", "scripts/choir-s3-backup", "scripts/choir-s3-restore-drill"):

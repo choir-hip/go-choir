@@ -311,19 +311,18 @@ func TestAutoradioPool(t *testing.T) {
 	}
 }
 
-// N15 (owner 2026-12-09): the catalogue carries the owner's three models, each
+// N15 (owner 2026-12-09): the catalogue carries the owner's models, each
 // from the vendor's public listing fetched 2026-12-09. Ways it could fail: an
 // id is absent or spelt differently from the vendor's; a window or output
 // figure is the guess instead of the listing; flint-latest (text only) may
-// receive an image; the dead flint-v1.0 entry comes back (it was removed
-// 2026-12-10 and must stay out).
+// receive an image; a retired free slug comes back (meta/muse-ember-1.1:free
+// answered 404 on 2026-12-17; flint-v1.0 removed 2026-12-10).
 func TestOwnerModelsCatalogued(t *testing.T) {
 	cases := []struct {
 		provider, id string
 		context, out int
 		image        bool
 	}{
-		{"openrouter", "meta/muse-ember-1.1:free", 1048576, 524288, true},
 		{"openrouter", "~recursive/flint-latest:free", 262144, 235929, false},
 		{"synthetic", "hf:thinkingmachines/Inkling-2-Mini", 1000000, 65536, true},
 	}
@@ -340,9 +339,12 @@ func TestOwnerModelsCatalogued(t *testing.T) {
 		}
 	}
 	// flint-v1.0:free answered 404 on OpenRouter from 2026-12-09 and was
-	// removed on 2026-12-10 (owner): neither catalogued nor in any pool.
-	if _, ok := Lookup("openrouter", "recursive/flint-v1.0:free"); ok {
-		t.Fatal("flint-v1.0 is catalogued again")
+	// removed on 2026-12-10 (owner); meta/muse-ember-1.1:free answered 404
+	// "unavailable for free" on 2026-12-17 and was removed that day.
+	for _, dead := range [][2]string{{"openrouter", "recursive/flint-v1.0:free"}, {"openrouter", "meta/muse-ember-1.1:free"}} {
+		if _, ok := Lookup(dead[0], dead[1]); ok {
+			t.Fatalf("%s/%s is catalogued again", dead[0], dead[1])
+		}
 	}
 }
 
