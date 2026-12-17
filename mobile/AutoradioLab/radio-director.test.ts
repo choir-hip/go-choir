@@ -371,3 +371,23 @@ describe('a message that is not a failure to speak goes by itself (review B2-4)'
     expect(d.visibleMessage()).toBe('Can’t speak: no sound');
   });
 });
+
+describe('clip lead-in transitions survive foreground skip (review S1-B4)', () => {
+  test('skipping the story before a clip keeps the clip lead-in transition while still dropping orphaned story transitions', () => {
+    opened([]);
+    const trClip: Entry = { id: 'tr-clip', kind: 'transition', placed_by: 'desk', state: 'ahead', title: '', text: 'From Business Daily, the EU envoy on trade.', est_seconds: 4, revision: 0, between: { after: 's1', before: 'clip-1' } };
+    const clip: Entry = { ...audio({ url: 'https://x.test/ep.mp3', title: 'Business Daily on EU-India', show: 'Business Daily', start: 10, end: 95 }, 'c1'), id: 'clip-1', kind: 'clip' };
+    const trStory: Entry = { id: 'tr-story', kind: 'transition', placed_by: 'desk', state: 'ahead', title: '', text: 'Moving to markets.', est_seconds: 3, revision: 0, between: { after: 'clip-1', before: 's2' } };
+    for (const e of [story('s1'), trClip, clip, trStory, story('s2')]) deskPlace(e);
+    d.next();                                                  // s1 on air
+    expect(store.onAir()?.id).toBe('s1');
+    d.next();                                                  // skip s1: clip lead-in tr-clip must survive and air before clip-1
+    expect(store.onAir()?.id).toBe('tr-clip');
+    d.documentEnded('rs:tr-clip', true);                       // tr-clip finishes -> clip-1 airs
+    expect(store.onAir()?.id).toBe('clip-1');
+    d.next();                                                  // skip clip-1 -> orphaned story transition tr-story IS dropped, s2 airs
+    expect(store.onAir()?.id).toBe('s2');
+    expect(d.droppedFromDesk.some((x) => x.id === 'tr-story' && x.reason === 'transition_orphaned')).toBe(true);
+    expect(d.droppedFromDesk.some((x) => x.id === 'tr-clip')).toBe(false);
+  });
+});

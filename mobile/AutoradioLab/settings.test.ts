@@ -60,9 +60,10 @@ describe('settingsAccount', () => {
 
 import { aboutPage } from './settings.ts';
 describe('aboutPage', () => {
-  test('the version is the platform fact, dev without one; the server is the one origin', () => {
-    expect(aboutPage({ appVersion: '1.4' }, true)).toEqual({ app: '1.4', base: ORIGIN, signedIn: true });
-    expect(aboutPage({ appVersion: '' }, false)).toEqual({ app: 'dev', base: ORIGIN, signedIn: false });
+  test('the version is the platform fact, dev without one; appends TestFlight build number when present', () => {
+    expect(aboutPage({ appVersion: '1.4' }, true, { commit: 'abc1234', dirty: false, committed: '' })).toEqual({ app: '1.4', base: ORIGIN, signedIn: true });
+    expect(aboutPage({ appVersion: '1.1' }, true, { commit: 'abc1234', dirty: false, committed: '', buildNumber: '505322' })).toEqual({ app: '1.1 (505322)', base: ORIGIN, signedIn: true });
+    expect(aboutPage({ appVersion: '' }, false, { commit: 'abc1234', dirty: false, committed: '' })).toEqual({ app: 'dev', base: ORIGIN, signedIn: false });
   });
 });
 

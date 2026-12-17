@@ -402,5 +402,22 @@ final class DeckTests: XCTestCase {
         XCTAssertNil(d.current); XCTAssertTrue(e.log.contains("stopSpoken"), "the engine is stopped again when the start resolves after the wipe")
         XCTAssertTrue(d.journal.lines.isEmpty)
     }
+    func test23_EngineLostOrSystemPausedNeverClobbersListenerPauseAndNeverAutoResumes() async {
+        let (d, e) = makeDeck()
+        _ = await d.play(speech("story-1"))
+        d.listenerPaused()
+        XCTAssertEqual(d.why, .pausedListener)
+        e.log = []
+        // Another app records voice -> interruption/engine loss fires while listener is already paused.
+        d.engineLost()
+        XCTAssertEqual(d.why, .pausedListener, "engineLost must never overwrite listener pause with heldEngine")
+        d.systemPaused()
+        XCTAssertEqual(d.why, .pausedListener, "systemPaused must never overwrite listener pause with pausedSystem")
+        // Other app finishes recording -> iOS recommends resume: must stay silent and paused.
+        await d.systemMayResume()
+        XCTAssertEqual(d.why, .pausedListener)
+        XCTAssertFalse(e.log.contains("resumeSpoken"), "systemMayResume must never resume after listener paused")
+        XCTAssertFalse(e.log.contains("resumeRemote"))
+    }
 
 }

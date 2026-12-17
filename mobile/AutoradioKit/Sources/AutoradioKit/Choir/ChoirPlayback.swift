@@ -34,7 +34,7 @@ import Foundation
     }
     public func restartSpoken() { app.runtime.player.begin(at: 0) }
     /// The engine came back mid-entry: `play()` starts at the first block that did not play.
-    public func resumeSpoken() { app.runtime.player.play() }
+    public func resumeSpoken() { continuity?.readerTapped(); app.runtime.player.play() }
     /// Mapped server block index and wall-clock seconds (stays aligned with `spokenReport()` even when `withFastLeadBlock` splits block 0).
     public func spokenPosition() -> (block: Int, seconds: Double) { let r = spokenReport(); return (r.block, r.seconds) }
     /// Silence the spoken entry without pausing the radio: an empty document replaces it and its loop ends (the listener's pause is untouched).
@@ -43,7 +43,7 @@ import Foundation
         app.runtime.player.start(at: 0)
     }
 
-    public func pauseSpoken() { app.runtime.player.pause() }
+    public func pauseSpoken() { continuity?.readerTapped(); app.runtime.player.pause() }
     /// Sound is reaching the output: the spoken block's rendered seconds are past zero, or remote audio is playing and its position moves.
     public func rendering() -> Bool {
         if remote.isPlaying, let p = remote.position(), p.elapsed > 0.05 { return true }
@@ -61,7 +61,7 @@ import Foundation
     }
 
     public func remoteDuration(url: URL, deadline: TimeInterval) async -> Double? { await remote.duration(of: url, deadline: deadline) }
-    public func pauseRemote() { remote.pause() }
+    public func pauseRemote() { continuity?.readerTapped(); remote.pause() }
     public func resumeRemote() {
         continuity?.readerTapped()
         let rt = app.runtime, r = remote

@@ -12,6 +12,8 @@
 
 import { WORDS } from './words.ts';
 import { authedJSON, HTTPError, keyState, keptComputerId, ORIGIN, unreadableWords, isSignedOut } from './api.ts';
+import { appVersionLine, type BuildInfo } from './about.ts';
+import { BUILD_INFO } from './build-info.gen.ts';
 
 export type SettingsAccount = {
   status: string; signedIn: boolean; handle: string; keyID: string; keyLabel: string; scopes: string; computerID: string; message: string; baseURL: string;
@@ -64,6 +66,6 @@ export async function settingsAccount(args: AccountArgs): Promise<SettingsAccoun
   }
 }
 
-/** The About page's app and server rows: the app's version is a platform fact (the bundle), the server is this build's one origin. */
-export const aboutPage = (f: { appVersion: string }, signedIn: boolean): { app: string; base: string; signedIn: boolean } =>
-  ({ app: f.appVersion === '' ? 'dev' : f.appVersion, base: ORIGIN, signedIn });
+/** The About page's app and server rows: the app's version is a platform fact (with the store build number when baked in), the server is this build's one origin. */
+export const aboutPage = (f: { appVersion: string }, signedIn: boolean, info: BuildInfo | null | undefined = BUILD_INFO): { app: string; base: string; signedIn: boolean } =>
+  ({ app: appVersionLine(f.appVersion, info), base: ORIGIN, signedIn });

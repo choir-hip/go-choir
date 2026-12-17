@@ -441,10 +441,12 @@ export function loopSummaryFrom(events: TelemetryEvent[]): { count: number; entr
 
 export function loopSummary() { return loopSummaryFrom(state.events); }
 
-function sanitizeApp(app: { version?: unknown; commit?: unknown; dirty?: unknown; committed?: unknown; platform?: unknown } | undefined) {
+function sanitizeApp(app: { version?: unknown; buildNumber?: unknown; commit?: unknown; dirty?: unknown; committed?: unknown; platform?: unknown } | undefined) {
   const a = app ?? {};
+  const bn = typeof a.buildNumber === 'string' && /^[1-9][0-9]{0,8}$/.test(a.buildNumber) ? a.buildNumber : '';
   return {
     version: safeToken(a.version, 32) || 'dev',
+    ...(bn ? { build_number: bn } : {}),
     commit: typeof a.commit === 'string' && COMMIT.test(a.commit) ? a.commit : 'unknown',
     dirty: a.dirty === true,
     committed: safeLabel(a.committed, 32),
@@ -456,7 +458,7 @@ export type BundleInput = {
   events: unknown[];
   loopSummary?: unknown;
   native?: { status?: unknown; metrics?: unknown[]; audio?: unknown[] };
-  app?: { version?: unknown; commit?: unknown; dirty?: unknown; committed?: unknown; platform?: unknown };
+  app?: { version?: unknown; buildNumber?: unknown; commit?: unknown; dirty?: unknown; committed?: unknown; platform?: unknown };
   generatedAt?: number;
 };
 export type BundleResult = { body: string; bytes: number; truncated: boolean; dropped: number };

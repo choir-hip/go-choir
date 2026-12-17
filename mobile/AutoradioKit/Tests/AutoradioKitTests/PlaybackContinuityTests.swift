@@ -116,4 +116,57 @@ final class PlaybackContinuityTests: XCTestCase {
         let ok = await c.ensureReady(reason: "play")
         XCTAssertTrue(ok); XCTAssertEqual(owner.claims.count, 3, "the next Play re-establishes it")
     }
+
+    @MainActor
+    func testForegroundDoesNotAutoResumePausedSystemRemoteClipAndHeldEngineInterruptionPauses() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pc-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rt = LabRuntime(supportDir: dir, session: NullSessionOwner(), emptyProgramme: true)
+        let continuity = PlaybackContinuity(runtime: rt)
+        let savedEngine = Deck.shared.engine
+        defer { Deck.shared.wipe(); Deck.shared.engine = savedEngine }
+
+        @MainActor final class SpyEngine: PlaybackEngine {
+            var resumedRemote = 0
+            func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String) async -> Bool { true }
+            func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?) async -> Bool { true }
+            func remotePosition() -> (elapsed: Double, duration: Double?)? { (10, 60) }
+            func pauseRemote() {}
+            func resumeRemote() { resumedRemote += 1 }
+            func stopRemote() {}
+            func seekRemote(to seconds: Double) {}
+            func seekRemote(by seconds: Double) {}
+            func clearRemoteEnd() {}
+            func setRemoteRate(_ r: Double) {}
+            func setRemoteLevel(_ l: PlayLevel) {}
+            func rendering() -> Bool { true }
+        }
+        let spy = SpyEngine()
+        Deck.shared.wipe()
+        Deck.shared.engine = spy
+        // S1-B1: Remote clip interrupted with shouldResume=false must NOT auto-resume on returnedToForeground() even if player.userPaused was false.
+        rt.player.play()
+        var clip = DeckItem(id: "clip-1", kind: "audio")
+        clip.url = "https://example.com/a.mp3"
+        _ = await Deck.shared.play(clip)
+        XCTAssertEqual(Deck.shared.why, .playing)
+        continuity.interruption(began: true, shouldResume: false)
+        XCTAssertEqual(Deck.shared.why, .pausedSystem)
+        XCTAssertTrue(rt.player.userPaused, "interruption begin must pause spoken player too")
+        continuity.interruption(began: false, shouldResume: false)
+        continuity.returnedToForeground()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(Deck.shared.why, .pausedSystem)
+        XCTAssertEqual(spy.resumedRemote, 0, "foreground must never auto-resume a .pausedSystem remote clip")
+
+        // S1-B2: Interruption begin arriving after engineLost() set .heldEngine must still pause and move to .pausedSystem.
+        var speech = DeckItem(id: "story-1", kind: "speech")
+        speech.paragraphs = "Hello world."
+        _ = await Deck.shared.play(speech)
+        Deck.shared.engineLost()
+        XCTAssertEqual(Deck.shared.why, .heldEngine)
+        continuity.interruption(began: true, shouldResume: false)
+        XCTAssertEqual(Deck.shared.why, .pausedSystem)
+        XCTAssertTrue(rt.player.userPaused)
+    }
 }

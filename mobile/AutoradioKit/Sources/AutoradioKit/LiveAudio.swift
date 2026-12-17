@@ -78,9 +78,20 @@ public final class LiveAudio: @unchecked Sendable {
     private func voiceEnded() {
         lock.lock(); voiceLines = max(0, voiceLines - 1); let last = voiceLines == 0; let held = heldForVoice; if last { heldForVoice = false }; lock.unlock()
         if last { onVoiceHold?(false) }
-        guard last, held, wantPlaying else { return }
-        if virtual { virtualPaused = false } else { engineGate.lock(); if running { programmeNode.play(); nodeStopped = false }; engineGate.unlock() }
-        print("AUTORADIO resume programme reason=voice line ended")
+        guard last else { return }
+        if virtual {
+            if held && wantPlaying { virtualPaused = false; print("AUTORADIO resume programme reason=voice line ended") }
+            return
+        }
+        engineGate.lock()
+        let resumeProg = held && wantPlaying
+        if resumeProg {
+            if running, ensureEngineRunningLocked() { programmeNode.play(); nodeStopped = false }
+        } else if !wantPlaying && !micActive && !voiceIsSpeaking {
+            if running && engine.isRunning { engine.pause() }
+        }
+        engineGate.unlock()
+        if resumeProg { print("AUTORADIO resume programme reason=voice line ended") }
     }
     private var micPermitted = false
     private var micWanted = false
@@ -258,8 +269,32 @@ public final class LiveAudio: @unchecked Sendable {
     /// The output format's sample rate now (0 when not known), for the category-change line.
     public func outputRate() -> Int { if virtual { return 0 }; engineGate.lock(); defer { engineGate.unlock() }; return Int(engine.outputNode.outputFormat(forBus: 0).sampleRate) }
 
-    /// The engine should be making sound or ready to, and is not: it was taken down (interruption, failed restart) or never came back.
-    public var needsRecovery: Bool { !virtual && bus != nil && (down || !running) }
+    /// The engine should be making sound or ready to, and is not: it was taken down (interruption, failed restart) or paused while playback is wanted.
+    public var needsRecovery: Bool {
+        guard !virtual, bus != nil else { return false }
+        engineGate.lock(); defer { engineGate.unlock() }
+        return down || !running || (wantPlaying && !engine.isRunning)
+    }
+
+    /// Must be called under `engineGate` when `!virtual && running`. Wakes a paused `AVAudioEngine`;
+    /// if restarting fails (or leaves `isRunning == false`), bumps `generation`, freezes the playhead,
+    /// tears down the engine (`down = true`) and releases waiters so callers never invoke `AVAudioPlayerNode.play()`
+    /// on a stopped engine (which raises an uncatchable `NSException`) and `playProgramme` never counts an unheard block as played.
+    private func ensureEngineRunningLocked() -> Bool {
+        if engine.isRunning { return true }
+        do {
+            try engine.start()
+            if engine.isRunning { return true }
+        } catch {
+            Self.printFault("engine wake from pause failed", error)
+        }
+        lock.lock(); generation += 1; lock.unlock()
+        freezePlayhead()
+        takeDown()
+        down = true
+        releaseWaiters()
+        return false
+    }
 
     /// Restart in place (route change, interruption end): the same voice processing setting.
     public func recover(reason: String, fresh: Bool = false) {
@@ -508,11 +543,28 @@ public final class LiveAudio: @unchecked Sendable {
     // MARK: Programme node, guarded
 
     public func programmePlay() {
+        if virtual {
+            wantPlaying = true
+            if voiceIsSpeaking { lock.lock(); heldForVoice = true; lock.unlock(); return }
+            virtualPaused = false
+            return
+        }
+        engineGate.lock(); defer { engineGate.unlock() }
         wantPlaying = true
         if voiceIsSpeaking { lock.lock(); heldForVoice = true; lock.unlock(); return }      // the voice line has the output; the programme goes on after it
-        if virtual { virtualPaused = false } else { engineGate.lock(); if running { programmeNode.play(); nodeStopped = false }; engineGate.unlock() }
+        if running, ensureEngineRunningLocked() { programmeNode.play(); nodeStopped = false }
     }
-    public func programmePause() { wantPlaying = false; if virtual { virtualPaused = true } else if running { programmeNode.pause() } }
+    public func programmePause() {
+        if virtual { wantPlaying = false; virtualPaused = true; return }
+        engineGate.lock(); defer { engineGate.unlock() }
+        wantPlaying = false
+        if running {
+            programmeNode.pause()
+            // Pause AVAudioEngine hardware output while silenced with mic off so iOS Lock Screen
+            // immediately reflects the paused state (Play button instead of Pause) and audio hardware sleeps.
+            if !voiceIsSpeaking && !micActive && engine.isRunning { engine.pause() }
+        }
+    }
     public func programmeStop() { wantPlaying = false; if virtual { virtualPaused = true } else { programmeNode.stop(); nodeStopped = true; releaseWaiters() } }
     /// Speed of the programme, 0.5 to 3, pitch kept (`PlaybackSpeed`). Applies at once, also to what is already scheduled. The time-pitch
     /// unit takes 1/32 to 32, so 3 is well inside it; every voice is played through this unit, so none has a lower ceiling.
@@ -538,6 +590,11 @@ public final class LiveAudio: @unchecked Sendable {
 
     // MARK: Playing
 
+    private func startVoiceNodeIfRunning() {
+        engineGate.lock(); defer { engineGate.unlock() }
+        if running, ensureEngineRunningLocked() { voiceNode.play() }
+    }
+
     /// Play voice frames now (acknowledgement, holding lines). Returns when the last frame has been heard.
     public func playVoice(_ frames: AsyncThrowingStream<AudioFrame, Error>, reason: String = "a voice line") async {
         voiceBegan(reason: reason)
@@ -549,7 +606,7 @@ public final class LiveAudio: @unchecked Sendable {
             return
         }
         let rs = Resampler(rate: LiveAudio.playRate)
-        if running { voiceNode.play() }
+        startVoiceNodeIfRunning()
         let gate = NSLock()
         var pending = 0
         var finished = false
@@ -645,7 +702,7 @@ public final class LiveAudio: @unchecked Sendable {
                     once.arm(c)
                     programmeNode.scheduleBuffer(ob, completionCallbackType: .dataPlayedBack) { _ in once.resume(()) }
                     engineGate.lock()
-                    if running, wantPlaying, !voiceIsSpeaking, !programmeNode.isPlaying { programmeNode.play(); nodeStopped = false }
+                    if running, wantPlaying, !voiceIsSpeaking, !programmeNode.isPlaying, ensureEngineRunningLocked() { programmeNode.play(); nodeStopped = false }
                     engineGate.unlock()
                 }
             } onCancel: { once.resume(()) }
@@ -1248,13 +1305,36 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         }
     }
     func publishNowPlaying() {
-        let (doc, idx, paused, speed) = st.read { ($0.document, $0.blockIndex, $0.userPaused, $0.rate) }
-        let np = ProgrammeNowPlaying.describe(document: doc, blockIndex: idx)
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-            MPMediaItemPropertyTitle: np.title, MPMediaItemPropertyArtist: np.artist,
-            MPNowPlayingInfoPropertyPlaybackRate: paused ? 0.0 : speed,
-        ]
-        MPNowPlayingInfoCenter.default().playbackState = paused ? .paused : .playing
+        // Read live state and write MPNowPlayingInfoCenter exclusively on the main thread so queued off-main
+        // publishes can never overwrite a newer main-thread pause or RemoteAudioPlayer.publish() out of order.
+        let apply = { [weak self] in
+            guard let self else { return }
+            let (doc, idx, paused, speed) = self.st.read { ($0.document, $0.blockIndex, $0.userPaused, $0.rate) }
+            // Do not overwrite a remote podcast clip's Now Playing metadata with an empty stopped spoken doc.
+            guard !doc.blocks.isEmpty else { return }
+            let np = ProgrammeNowPlaying.describe(document: doc, blockIndex: idx)
+            let wps = BarTracker.wordsPerSecond * max(speed, 0.5)
+            func words(_ b: ProgrammeBlock) -> Double { Double((b.spokenText ?? "").split(separator: " ").count) }
+            let clamped = min(max(idx, 0), max(doc.blocks.count - 1, 0))
+            let totalWords = doc.blocks.reduce(0.0) { $0 + words($1) }
+            let beforeWords = doc.blocks.prefix(clamped).reduce(0.0) { $0 + words($1) }
+            let inBlock = self.renderPosition()?.seconds ?? 0
+            var info: [String: Any] = [
+                MPMediaItemPropertyTitle: np.title,
+                MPMediaItemPropertyArtist: np.artist,
+                MPNowPlayingInfoPropertyPlaybackRate: paused ? 0.0 : speed,
+                MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
+            ]
+            if totalWords > 0 {
+                let dur = max(1.0, totalWords / wps)
+                let elapsed = min(dur, max(0.0, beforeWords / wps + inBlock))
+                info[MPMediaItemPropertyPlaybackDuration] = dur
+                info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
+            }
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            MPNowPlayingInfoCenter.default().playbackState = paused ? .paused : .playing
+        }
+        if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
     }
 }
 

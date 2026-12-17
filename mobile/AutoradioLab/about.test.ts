@@ -6,7 +6,7 @@
 //  B4 the build info the generator writes has the shape about.ts reads (a bad value is `unknown`, not a crash).
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { bindNative, resetSession, ORIGIN } from './api.ts';
-import { aboutBuild, appCommitLine, serverCommitLine } from './about.ts';
+import { aboutBuild, appBuildNumber, appCommitLine, appVersionLine, serverCommitLine } from './about.ts';
 import { BUILD_INFO } from './build-info.gen.ts';
 
 let calls: { url: string; headers: unknown }[] = [];
@@ -40,6 +40,21 @@ describe('appCommitLine', () => {
   test('B4 the generated file has a usable shape', () => {
     expect(appCommitLine(BUILD_INFO)).not.toBe('');
     expect(typeof BUILD_INFO.dirty).toBe('boolean');
+  });
+});
+
+describe('appVersionLine & appBuildNumber', () => {
+  test('B5 appends store build number in App Store Connect / TestFlight format when baked in', () => {
+    expect(appBuildNumber({ commit: 'abc1234', dirty: false, committed: '', buildNumber: '505322' })).toBe('505322');
+    expect(appVersionLine('1.1', { commit: 'abc1234', dirty: false, committed: '', buildNumber: '505322' })).toBe('1.1 (505322)');
+    expect(appVersionLine('', { commit: 'abc1234', dirty: false, committed: '', buildNumber: '505322' })).toBe('dev (505322)');
+  });
+  test('B5 omits empty or invalid build numbers cleanly', () => {
+    expect(appBuildNumber({ commit: 'abc1234', dirty: false, committed: '', buildNumber: '' })).toBe('');
+    expect(appBuildNumber({ commit: 'abc1234', dirty: false, committed: '', buildNumber: '0123' })).toBe('');
+    expect(appBuildNumber({ commit: 'abc1234', dirty: false, committed: '', buildNumber: 'abc' })).toBe('');
+    expect(appVersionLine('1.1', { commit: 'abc1234', dirty: false, committed: '' })).toBe('1.1');
+    expect(appVersionLine('', null)).toBe('dev');
   });
 });
 

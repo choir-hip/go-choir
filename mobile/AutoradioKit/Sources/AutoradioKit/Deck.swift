@@ -528,8 +528,9 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         engine?.pauseRemote(); engine?.pauseSpoken(); why = .pausedListener; note(remote: "pause"); changed()
     }
     /// The system took the audio (an interruption began, a route was lost): not undone by a timer.
+    /// Never overwrites a listener pause, explicit stop, or `.heldSession` (which has not yet begun on the engine and needs `begin(c)`).
     public func systemPaused(routeLost: Bool = false) {
-        guard current != nil else { return }
+        guard current != nil, why == .playing || why == .heldEngine else { return }
         why = .pausedSystem; note(system: routeLost ? "route-lost" : "interruption-began"); changed()
     }
     /// The listener pressed play, or the system said to resume.
@@ -560,9 +561,10 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         engine?.stopRemote()
         finish(anyPlayed: true, seconds: r?.elapsed ?? 0)
     }
-    /// The engine was lost in the middle of the item: held, and tried again when the session is back.
+    /// The engine was lost in the middle of an actively playing item: held, and tried again when the session is back.
+    /// Never overwrites a listener pause, system pause, or stop (otherwise an interruption ending after another app records audio would auto-resume).
     public func engineLost() {
-        guard current != nil, commanded else { return }
+        guard current != nil, commanded, why == .playing else { return }
         why = .heldEngine; note(system: "engine-lost"); changed()
     }
 

@@ -489,7 +489,7 @@ export class RadioRuntime {
     const gen = this.director.generation, epoch = this.epoch, pe = this.pauseEpoch;
     const p = planEntry(e, this.director.provided.get(e.id), audioSpec(e));
     let item: DeckItem | undefined, why = '';
-    const speech = (id: string, title: string, document: string, paragraphs: string[]) => deckItem({ id, kind: 'speech', title, document, paragraphs: stripCitations(paragraphs.join('\n\n')), requiresPreviousHeard: e.kind === 'transition', segment: segmentOf(e.kind) });
+    const speech = (id: string, title: string, document: string, paragraphs: string[]) => deckItem({ id, kind: 'speech', title, document, paragraphs: stripCitations(paragraphs.join('\n\n')), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e), segment: segmentOf(e.kind) });
     let notedError = false;
     try {
       switch (p.kind) {
@@ -539,13 +539,35 @@ export class RadioRuntime {
 
   // ---- what the deck holds ----
 
+  /** True when a transition introduces an upcoming podcast clip: clip lead-ins must always be spoken even if the previous story was skipped. */
+  private isClipLeadIn(e: Entry, ordered?: readonly Entry[], index?: number): boolean {
+    if (e.kind !== 'transition') return false;
+    const beforeId = e.between?.before;
+    if (beforeId) {
+      const target = this.store.entry(beforeId);
+      if (target?.kind === 'clip') return true;
+    }
+    if (ordered && index !== undefined) {
+      const next = ordered[index + 1];
+      if (next?.kind === 'clip') return true;
+    } else {
+      const list = this.store.ahead();
+      const idx = list.findIndex((x) => x.id === e.id);
+      if (idx >= 0 && list[idx + 1]?.kind === 'clip') return true;
+      if (this.store.onAir()?.id === e.id && list[0]?.kind === 'clip') return true;
+    }
+    return false;
+  }
+
   /** Entries whose sound is in the entry: speech from its words, audio from its address. The first that is not stops the list (order is kept). */
   private holdable(): DeckItem[] {
     const out: DeckItem[] = [];
-    for (const e of this.store.ahead()) {
+    const ahead = this.store.ahead();
+    for (let i = 0; i < ahead.length; i++) {
+      const e = ahead[i];
       if (out.length >= HOLD_AHEAD) break;
       let it: DeckItem | undefined;
-      if (SPEAKS.has(e.kind) && e.text) it = deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition', segment: segmentOf(e.kind) });
+      if (SPEAKS.has(e.kind) && e.text) it = deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e, ahead, i), segment: segmentOf(e.kind) });
       else if ((e.kind === 'clip' || (e.kind === 'episode' && !e.text)) && !e.source?.ref.startsWith('file:')) {
         const s = audioSpec(e);
         if (s) it = deckItem({ id: e.id, kind: 'audio', title: s.title, show: s.show, url: s.url, start: s.start ?? 0, end: s.end ?? 0 });

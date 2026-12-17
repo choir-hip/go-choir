@@ -279,7 +279,10 @@ export class Director {
       const ahead = this.store.ahead(2);
       const prev = this.store.heard(1)[0];
       const after = ahead.length > 1 ? ahead[1] : undefined;
-      const ok = prev?.state === 'heard' && (first.between ? prev.id === first.between.after && after?.id === first.between.before : true) && after !== undefined;
+      // A transition introducing a podcast clip directly ahead must never be dropped when the previous story was skipped,
+      // so the listener always hears the spoken lead-in before podcast audio starts.
+      const clipLeadIn = after?.kind === 'clip' && (!first.between || after.id === first.between.before);
+      const ok = clipLeadIn || (prev?.state === 'heard' && (first.between ? prev.id === first.between.after && after?.id === first.between.before : true) && after !== undefined);
       if (ok) return first;
       this.droppedFromDesk.push({ id: first.id, reason: 'transition_orphaned' });
       this.store.remove(first.id, 'phone', 'transition_orphaned');

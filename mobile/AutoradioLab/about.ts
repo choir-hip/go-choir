@@ -6,11 +6,25 @@
 import { getJSON } from './api.ts';
 import { BUILD_INFO } from './build-info.gen.ts';
 
-export type BuildInfo = { commit: string; dirty: boolean; committed: string };
+export type BuildInfo = { commit: string; dirty: boolean; committed: string; buildNumber?: string };
 export type AboutBuild = { build: string; server: string };
 
 const SHORT = 9;
 const HEX = /^[0-9a-f]{7,64}$/;
+const BUILD_NUM = /^[1-9][0-9]{0,8}$/;
+
+/** The App Store Connect / TestFlight build number (CFBundleVersion / EXACT_BUILD_NUMBER), or '' on dev builds. */
+export function appBuildNumber(info: BuildInfo | null | undefined): string {
+  const o = info as Partial<BuildInfo> | null | undefined;
+  return o && typeof o.buildNumber === 'string' && BUILD_NUM.test(o.buildNumber) ? o.buildNumber : '';
+}
+
+/** "1.1 (505322)" when a store build number was baked in, else "1.1" (or "dev" when no appVersion is known). */
+export function appVersionLine(appVersion: string, info: BuildInfo | null | undefined = BUILD_INFO): string {
+  const ver = appVersion === '' ? 'dev' : appVersion;
+  const bn = appBuildNumber(info);
+  return bn === '' ? ver : `${ver} (${bn})`;
+}
 
 /** "9char[-dirty] · YYYY-MM-DD HH:MM UTC", or `unknown` when the build knew no commit. */
 export function appCommitLine(info: BuildInfo | null | undefined): string {

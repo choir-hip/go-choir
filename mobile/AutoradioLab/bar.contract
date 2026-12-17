@@ -1,7 +1,7 @@
-// The bar (round 3, owner rulings 21 and 22): a glass lens at the bottom of the screen, always visible and usable on every page, in
-// onboarding and with the launcher open. It is not a floating capsule: it spans the full width, overlaps the page
-// (which scrolls full bleed underneath and shows through the glass), covers the bottom safe area and runs off the bottom edge;
-// only its top corners are rounded. With the keyboard up it rides on top of the keyboard (`interactive-widget` on the root).
+// The bar (the lens): a floating frosted-glass dock at the bottom of the screen, always visible and usable on every page, in
+// onboarding and with the launcher open. Pages scroll full bleed underneath and around its margins, softly diffusing through the
+// frosted glass (uniform four-corner radius so iOS cornerConfiguration clips the material cleanly with zero corner triangles).
+// With the keyboard up it rides on top of the keyboard (`interactive-widget` on the root).
 //
 // Explicit controls, no hidden gestures (no hold, no drag):
 //   the mark       tap opens and closes the launcher (the web's button). One job.
@@ -134,36 +134,32 @@ component BarShell
   derive panelH = vp.height * 0.62
   view
     column testId="bar-stack" position="absolute" left=0 right=0 bottom=0 z-index=20
+      padding-left=10 padding-right=10 padding-bottom="calc(env(safe-area-inset-bottom) + 6px)" gap=8 pointer-events="none"
       if bannerOn
         SignedOutBanner()
       // the launcher rises from the lens; the lens stays under it, visible and usable
       if layer == "launcher"
-        column testId="launcher" width="100%" height=panelH animation=enter -exact-exit-animation=leave
+        column testId="launcher" width="100%" height=panelH animation=enter -exact-exit-animation=leave pointer-events="auto"
           Launcher()
-      // the lens: glass over the page, full width, top corners rounded, running off the bottom edge
-      column testId="bar" position="relative" width="100%" box-sizing="border-box" gap=4
-        padding-top=8 padding-left=12 padding-right=12 padding-bottom="calc(env(safe-area-inset-bottom) + 6px)"
-        border-top-left-radius=(th.radiusCard * 1.7) border-top-right-radius=(th.radiusCard * 1.7)
-        backgroundMaterial=(th.lensStyle == "B" ? "none" : (th.lensStyle == "C" ? "ultra-thin" : "glass"))
+      // the lens: floating frosted-glass dock over the full-bleed scrolling page.
+      // Uniform four-corner radius keeps Exact's iOS cornerConfiguration active (zero square-material corner triangles).
+      column testId="bar" position="relative" width="100%" box-sizing="border-box" gap=4 pointer-events="auto"
+        padding="8px 12px 8px 12px"
+        border-radius=(th.radiusCard * 1.9)
+        backgroundMaterial=(th.lensStyle == "B" ? "none" : (th.lensStyle == "C" ? "thin" : "ultra-thin"))
         background-color="transparent"
-        box-shadow=th.shadow3
-        // a wash of the page colour inside the glass (theme data: th.lensWash, 0 for the native glass), so the controls stay legible over busy
-        // content in light and dark (the lens itself is Exact's glass material, th.lensStyle: A native glass, B none, C ultra-thin)
-        box position="absolute" inset=0 pointer-events="none" z-index=-1 border-top-left-radius=(th.radiusCard * 1.7) border-top-right-radius=(th.radiusCard * 1.7)
-          background-color=th.paper opacity=max(th.lensWash, 0.55)
+        box-shadow=(th.scheme == "dark" ? "0 14px 36px rgba(0,0,0,0.48), inset 0 1px 0 rgba(255,255,255,0.22), inset 0 0 0 1px rgba(255,255,255,0.12)" : "0 12px 32px rgba(14,38,64,0.16), inset 0 1px 0 rgba(255,255,255,0.85), inset 0 0 0 1px rgba(255,255,255,0.48)")
+        // subtle translucent wash of the page colour inside the frosted blur: keeps ink crisp while letting scrolling content diffuse through
+        box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=(th.radiusCard * 1.9)
+          background-color=th.paper opacity=max(th.lensWash, th.scheme == "dark" ? 0.34 : 0.28)
         // the state's tint
-        box position="absolute" inset=0 pointer-events="none" border-top-left-radius=(th.radiusCard * 1.7) border-top-right-radius=(th.radiusCard * 1.7)
+        box position="absolute" inset=0 pointer-events="none" border-radius=(th.radiusCard * 1.9)
           background-color=tint opacity=tintOn
           transition=`opacity ${th.motionFastMs * calm}ms ease, background-color ${th.motionFastMs * calm}ms ease`
-        // the top edge: a crisp ceramic rim that glows with the accent while live, plus a soft glazed specular lip
-        box position="absolute" left=0 right=0 top=0 height=1 pointer-events="none"
-          background-color=(heardNow or isPlaying ? th.accent : th.rule)
-          opacity=(heardNow or isPlaying ? 0.5 : 0.28)
-          transition=`opacity ${th.motionFastMs * calm}ms ease, background-color ${th.motionFastMs * calm}ms ease`
-          border-top-left-radius=(th.radiusCard * 1.7) border-top-right-radius=(th.radiusCard * 1.7)
-        box position="absolute" left=0 right=0 top=1 height=14 pointer-events="none" border-top-left-radius=(th.radiusCard * 1.7) border-top-right-radius=(th.radiusCard * 1.7)
-          opacity=(th.scheme == "dark" ? 0.3 : 1)
-          background-image="linear-gradient(180deg, rgba(255,255,255,0.36), rgba(255,255,255,0))"
+        // sculpted Liquid-Glass-inspired specular sheen across the frosted glass (uniform rounded corners)
+        box position="absolute" inset=0 pointer-events="none" border-radius=(th.radiusCard * 1.9)
+          opacity=(th.scheme == "dark" ? 0.28 : 0.9)
+          background-image="linear-gradient(180deg, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.08) 34%, rgba(255,255,255,0) 68%, rgba(255,255,255,0.10) 100%)"
         // the content row (content.contract): for a document in the Reader or an embedded web page, one line above the "On:" line that
         // expands upward to the page's actions. The page itself carries no header; it runs down to the top of this lens.
         if onbd == false and layer == "" and ctlMode != ""
@@ -216,7 +212,7 @@ component BarShell
         if lineMode == "setup"
           text setupLine testId="bar-setup" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg line-clamp=1 padding-left=4 animation=enter -exact-exit-animation=leave
         if lineMode == "playing" or lineMode == "paused"
-          column gap=4 animation=enter -exact-exit-animation=leave background-color=th.paper2 border-radius=th.radiusControl padding="6px 10px" box-sizing="border-box" width="100%"
+          column gap=4 animation=enter -exact-exit-animation=leave padding="2px 4px" box-sizing="border-box" width="100%"
             button press=openPage("radio:", "Autoradio") testId="bar-now" appearance="none" width="100%" aria-label=`${lineMode == "playing" ? "Now playing" : "Paused"}, ${loaded}. Open the Autoradio page`
               row gap=8 align-items="center" width="100%" min-height=30 testId="bar-text"
                 if lineMode == "playing"

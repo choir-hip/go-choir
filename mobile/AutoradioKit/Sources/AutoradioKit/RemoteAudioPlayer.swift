@@ -176,6 +176,7 @@ import MediaPlayer
         controlObserver?.invalidate(); controlObserver = nil
         player?.pause(); player = nil; item = nil; wantPlaying = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
         setCommands(enabled: false)
     }
 
@@ -240,14 +241,16 @@ import MediaPlayer
     private func publish() {
         guard player != nil else { return }
         let pos = position()
+        let active = isPlaying && !held
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title, MPMediaItemPropertyArtist: show,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: pos?.elapsed ?? 0,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? rate : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: active ? rate : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: rate,
         ]
         if let d = pos?.duration { info[MPMediaItemPropertyPlaybackDuration] = d }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = active ? .playing : .paused
     }
 
     private func installCommands() {

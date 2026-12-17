@@ -150,7 +150,21 @@ public final class SessionWatcher: @unchecked Sendable {
     public func readerTapped() { memory.forget() }
 
     func interruption(began: Bool, shouldResume: Bool) {
+        let deckActive = Deck.shared.current != nil
         if began {
+            if deckActive {
+                let why = Deck.shared.why
+                let deckWasActive = why == .playing || why == .heldEngine
+                // Deck is the single authority when it owns an item: never record duplicate memory or overwrite .pausedListener / .heldSession.
+                memory.forget()
+                if deckWasActive {
+                    // Always pause spoken player too so userPaused never stays stale across remote/speech transitions or engineLost races.
+                    runtime.player.pause(reason: "system interruption")
+                    Deck.shared.systemPaused()
+                }
+                runtime.log.emit(.audioNotice(kind: "interruption", detail: "began; deckWasActive=\(deckWasActive) why=\(Deck.shared.why.rawValue)"))
+                return
+            }
             memory.began(programmePlaying: programmePlaying, remotePlaying: remotePlaying)
             if programmePlaying { runtime.player.pause(reason: "system interruption") }                       // B1: the state says what is true
             if remotePlaying { Deck.shared.systemPaused() }
@@ -159,9 +173,9 @@ public final class SessionWatcher: @unchecked Sendable {
         }
         if shouldResume { Task { @MainActor in await Deck.shared.systemMayResume() } }      // without the recommendation the listener's Play asks
         let again = memory.ended(shouldResume: shouldResume)
-        runtime.log.emit(.audioNotice(kind: "interruption", detail: "ended; shouldResume=\(shouldResume) programme=\(again.programme) remote=\(again.remote)"))
-        if again.programme { runtime.player.play() }
-        if again.remote { Task { @MainActor in await Deck.shared.resumed() } }
+        runtime.log.emit(.audioNotice(kind: "interruption", detail: "ended; shouldResume=\(shouldResume) deckActive=\(deckActive) programme=\(again.programme) remote=\(again.remote)"))
+        if !deckActive, again.programme { runtime.player.play() }
+        if !deckActive, again.remote { Task { @MainActor in await Deck.shared.resumed() } }
     }
 
     func routeLost() {
@@ -172,9 +186,19 @@ public final class SessionWatcher: @unchecked Sendable {
             return
         }
         memory.forget()
+        if Deck.shared.current != nil {
+            let why = Deck.shared.why
+            let deckWasActive = why == .playing || why == .heldEngine
+            runtime.log.emit(.audioNotice(kind: "route-lost", detail: "pausing deck (wasActive=\(deckWasActive) why=\(why.rawValue))"))
+            if deckWasActive {
+                runtime.player.pause(reason: "route lost")
+                Deck.shared.systemPaused(routeLost: true)
+            }
+            return
+        }
         runtime.log.emit(.audioNotice(kind: "route-lost", detail: "pausing (programme playing \(programmePlaying), remote playing \(remotePlaying))"))
         if programmePlaying { runtime.player.pause(reason: "route lost") }        // the listener's Play ends this one, as the system's recommendation never comes
-        if remotePlaying { Deck.shared.systemPaused() }
+        if remotePlaying { Deck.shared.systemPaused(routeLost: true) }
     }
 
     func lifecycle(_ name: String) {
@@ -195,11 +219,20 @@ public final class SessionWatcher: @unchecked Sendable {
     }
 
     /// B6: back in front. A programme that should be playing and has no engine gets its session again; failing that, it says paused.
-    /// A podcast the system paused is already marked paused. Nothing starts by itself.
+    /// A podcast or story the system paused (.pausedSystem) or listener paused (.pausedListener) is NEVER revived by opening the app.
     func returnedToForeground() {
         let rt = runtime
-        guard programmePlaying else { return }                  // a paused programme (the listener's, or an interruption that gave no go-ahead) is not revived by opening the app
-        Task { @MainActor in await Deck.shared.systemMayResume() }
+        if let cur = Deck.shared.current {
+            let why = Deck.shared.why
+            guard why == .playing || why == .heldEngine || why == .heldSession else { return }
+            if why == .heldEngine || why == .heldSession {
+                Task { @MainActor in await Deck.shared.systemMayResume() }
+                return
+            }
+            guard cur.kind == "speech" else { return }
+        } else {
+            guard programmePlaying else { return }                  // a paused programme (the listener's, or an interruption that gave no go-ahead) is not revived by opening the app
+        }
         if !rt.audio.needsRecovery { if rt.audio.programmeAudible { rt.coordinator.confirmHealthy() }; return }
         Task { @MainActor in
             let ok = await rt.ensureSessionReady(reason: "foreground")

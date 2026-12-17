@@ -132,7 +132,7 @@ export async function sendDiagnosticReport(args: ReportArgs, storage?: Storage, 
       events,
       loopSummary: loopSummary(),
       native: { status: native.status, metrics: native.metrics, audio: native.audio },
-      app: { version: args.appVersion, commit: BUILD_INFO.commit, dirty: BUILD_INFO.dirty, committed: BUILD_INFO.committed, platform: args.platform },
+      app: { version: args.appVersion, buildNumber: BUILD_INFO.buildNumber, commit: BUILD_INFO.commit, dirty: BUILD_INFO.dirty, committed: BUILD_INFO.committed, platform: args.platform },
       generatedAt: atMs,
     });
     bodyBytes = bundle.bytes;

@@ -595,3 +595,23 @@ describe('the sound heard, for the background proof', () => {
     expect(lines.length).toBe(0);
   });
 });
+
+describe('podcast clip lead-in transitions', () => {
+  test('a transition immediately preceding a podcast clip sets requiresPreviousHeard=false while story transitions keep true', async () => {
+    const s1 = story('d-1.s0', { placed_by: 'listener' });
+    const trStory = transition('d-1.s1', 'd-1.s0', 'd-1.s2');
+    const s2 = story('d-1.s2');
+    const trClip = transition('d-1.s3', 'd-1.s2', 'd-1.s4');
+    const clip = audio({ title: 'Business Daily on EU-India', show: 'Business Daily', url: 'https://example.com/ep.mp3', start: 10, end: 95 });
+    clip.id = 'd-1.s4';
+    clip.kind = 'clip';
+    clip.text = 'From Business Daily, the EU envoy on the trade talks.';
+    rt.play(s1);
+    for (const e of [trStory, s2, trClip, clip]) rt.director.applyFromDesk(placeOp(e), 'extend');
+    await idle(); await rt.pump(); await idle();
+    const heldById = new Map(deck.held.map((it) => [it.id, it]));
+    expect(heldById.get('d-1.s1')?.requiresPreviousHeard).toBe(true);
+    expect(heldById.get('d-1.s3')?.requiresPreviousHeard).toBe(false);
+    expect(heldById.get('d-1.s4')?.kind).toBe('audio');
+  });
+});
