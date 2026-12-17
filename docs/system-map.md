@@ -85,18 +85,20 @@ not released [6][CH].
   heads and receipts in Postgres [2]. Sealed `tape-seg` files older than 14 days
   are cold-tiered to S3 (`choir-cold/tape-seg/<computer>/<seg>`, encrypted as
   sealed on disk) with local `.idx` + `.tiered.json` sidecars and a bounded
-  1 GiB LRU read-through cache in corpusd (K11 D3a, built, not yet deployed).
+  1 GiB LRU read-through cache in corpusd (K11 D3a, deployed & proved live on
+  staging 2026-12-17: 5,066 segments = 136.43 GB tiered).
   Capture bodies older than 30 days follow the same path with no sidecar
   (`choir-cold/capture-bodies/<2 hex>/<sha256>`, 512 MiB read-through cache,
-  `capture_bodies` on corpusd `/health`; K11 D3b, built, not yet deployed): a
-  body missing from `capture-bodies/` is not necessarily lost.
+  `capture_bodies` on corpusd `/health`; K11 D3b, deployed & proved live on
+  staging 2026-12-17): a body missing from `capture-bodies/` is not
+  necessarily lost.
   Aged `projection_batch_recorded` receipts below a computer's oldest named
   snapshot root are archived to S3 (`choir-cold/receipts/<computer>/seq-<min>-<max>.jsonl.gz`,
   tracked in `computer_event_receipt_archives`) and deleted from the hot
   `computer_event_append_receipts` table; genesis, other event kinds and
-  everything from the oldest named root up stay (K11 D3c, built, not yet
-  deployed or run on the live table; `choir-cold-tier rehydrate-receipts`
-  undoes it).
+  everything from the oldest named root up stay (K11 D3c, deployed & proved
+  live on staging 2026-12-17: 16.35M rows archived, table compacted 30 GB to
+  4.0 GB; `choir-cold-tier rehydrate-receipts` undoes it).
 
 ### One thing through the system: a source to a spoken sentence
 

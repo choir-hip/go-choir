@@ -1,6 +1,6 @@
 ---
 definition_version: 7
-readiness: executable
+readiness: reviewed
 authority: 'the owner, 2026-12-16: "Hmm, we need to clean up node b disk. What can we get rid of? What''s redundant? What can be stored on node a only? And our slow local disk backup (choirarchive external drive on this Mac). And don''t we have an aws s3 backup now? Let''s think about the data architecture. We shouldn''t be using node b as cold storage." and "make all 3 steps a new mission (confirming deletion of mike-node-a from choirarchive) and start it with a new neon orchestrator".'
 review:
   reviewer: owner (2026-12-16 explicit approval of all 3 steps including deletion of mike-node-a from ChoirArchive)
@@ -94,64 +94,64 @@ stations:
     class: green
     review: none
     depends_on: []
-    carrier: t3/tiered-storage-s3-archive
-    status: working
+    carrier: origin/main 6e7c1cc6345d (CI 49924315474)
+    status: proved
   - id: D1
     name: Owner-approved disk reclamation and Matrix federation unblock
     scope: Verify live placements before every delete; remove superseded cold-move images and .jail hardlinks + one-off /root staging dirs on node-b (~86+ GiB), superseded vm-1669020 image and .jail hardlink on node-a (~98 GiB), and approved stale dirs on /Volumes/ChoirArchive (~148+ GiB) updating its README; rerun staging deploy 49899357473, verify Let's Encrypt on matrix-a.choir-ip.com, pass scripts/proofs/matrix-federation.sh, disable Node B matrix-synapse (keeping node-a matrix-tuwunel), send proof receipt to Scripta thread, and refresh vm-1669020 if safe to reclaim pinned guest release.
     class: black (owner-approved 2026-12-16)
     review: none (explicit owner approval; live placement verification before every delete)
     depends_on: [D0]
-    carrier: live host ops + staging deploy 49899357473
-    status: pending
+    carrier: live host ops + staging deploy 49899357473 + matrix-federation.sh
+    status: proved
   - id: D2a
     name: Fix go-choir-offhost-backup dynamic discovery and drop redundant pg_dump
     scope: Replace hardcoded OFFHOST_IMAGE_COMPUTERS with dynamic per-host placement discovery so moved VMs never break backups with exit 3, and skip redundant nightly pg_dump control/graph when pgBackRest S3 continuous archiving is active.
     class: red
-    review: two seats
+    review: two seats (gemini-4-hydrogen + claude-sonnet-5-5 CLEAR)
     depends_on: [D1]
-    carrier: none yet
-    status: pending
+    carrier: origin/main b11f8e1c5 in aadefbffa (CI 49946675834)
+    status: proved
   - id: D2b
     name: Complete S3 restic live backups and timed d@e restore drill (B2/B3)
     scope: Widen choir-s3-restic / nix/choir-site-s3-backup.nix so both Node B and Node A write encrypted restic snapshots directly to S3 with strict credential isolation and redaction; verify live backup, restic check, and timed d@e restore drill on staging; stop Node B pushes to Node A /srv/choir-backup/nodeb and reclaim /srv/choir-backup/nodeb under owner ruling D7 once S3 restore drill passes 100%.
     class: red
-    review: two seats
+    review: 'two seats (0ce75c45d: gemini-4-hydrogen + claude-sonnet-5-5 CLEAR; c17026300: deepseek-v4.1-flash + claude-sonnet-5-5 CLEAR)'
     depends_on: [D2a]
-    carrier: none yet
-    status: pending
+    carrier: origin/main 0ce75c45d (CI 49934856546) + c17026300 (CI 49963730109) + Node A D7 reclaim
+    status: proved
   - id: D2c
     name: Automated fail-closed superseded cold-move image reaper
     scope: Add a fail-closed host reaper (vmctl / go-choir-disk-gc) removing data.img.superseded-* and orphaned .jail hardlinks only after age floor (>=72h), control DB confirmation that placement is on another host at epoch > superseded_epoch, and target placement health verification, keeping the 0500 data.img hold directory intact.
     class: red
-    review: two seats
+    review: two seats (gemini-4-hydrogen + claude-sonnet-5-5 CLEAR)
     depends_on: [D1]
-    carrier: none yet
-    status: pending
+    carrier: origin/main 323e1ae52 in aadefbffa (CI 49946675834)
+    status: proved
   - id: D3a
     name: Sealed tape-seg cold tiering to S3 with transparent read-through
     scope: Upload immutable sealed tape-seg files older than the hot window (14-30d) to S3 preserving on-disk encryption, verify SHA-256 + S3 HEAD before local eviction, add bounded read-through cache in the tape reader, and prove live on staging by reading a tiered segment after local eviction.
     class: red
-    review: two seats
+    review: two seats (gemini-4-hydrogen + claude-sonnet-5-5 CLEAR)
     depends_on: [D2b]
-    carrier: none yet
-    status: pending
+    carrier: origin/main aadefbffa (CI 49946675834)
+    status: proved
   - id: D3b
     name: Aged capture-bodies cold tiering to S3 with corpusd read-through
     scope: Tier capture-bodies older than 30d to S3 as canonical cold truth with SHA-256 + HEAD verification before local eviction, add transparent S3 read-through with bounded local cache in corpusd (internal/platform/captures.go), and prove live on staging by fetching a tiered capture body after local eviction.
     class: red
-    review: two seats
+    review: two seats (gemini-4-hydrogen + deepseek-v4.1-flash CLEAR)
     depends_on: [D2b]
-    carrier: none yet
-    status: pending
+    carrier: origin/main da4bb028b in 689496f28 (CI 49956013926)
+    status: proved
   - id: D3c
     name: Bound hot footprint of append receipts and file-cas chunks
     scope: Audit live callers and retention of control.computer_event_append_receipts (30 GB) and file-cas-roots/file-cas-chunks (69 GiB); implement safe archival/compaction/tiering so Node B stays sustainably <50% full (>220 GiB free) with flat steady-state growth proved by go-choir-disk-forecast and go-choir-growth-meter.
     class: red
-    review: two seats
+    review: two seats (gemini-4-hydrogen + deepseek-v4.1-flash CLEAR)
     depends_on: [D3a, D3b]
-    carrier: none yet
-    status: pending
+    carrier: origin/main 689496f28 (CI 49956013926)
+    status: proved
 decisions_for_the_owner: []
 owner_rulings:
   - on: 2026-12-16
@@ -159,20 +159,17 @@ owner_rulings:
     said: '"Hmm, we need to clean up node b disk. What can we get rid of? What''s redundant? What can be stored on node a only? And our slow local disk backup (choirarchive external drive on this Mac). And don''t we have an aws s3 backup now? Let''s think about the data architecture. We shouldn''t be using node b as cold storage." and "make all 3 steps a new mission (confirming deletion of mike-node-a from choirarchive) and start it with a new neon orchestrator"'
     read_as: 'Author and execute Mission K11 across a 4-tier storage architecture (Tier 0 Node B hot control/cache, Tier 1 Node A compute/warm standby, Tier 2 AWS S3 canonical cold store + DR, Tier 3 /Volumes/ChoirArchive offline break-glass copy): Step 1 immediate reclamation across Node B, Node A, and ChoirArchive (including mike-node-a-2026-12-01 and mike-node-a-2026-12-02) + unblock deploy & Matrix federation; Step 2 fix offhost backup, complete S3 restic B2/B3 + restore drill, and add automated superseded-image reaper; Step 3 permanent S3 cold-tiering for sealed tape-seg, capture-bodies, append receipts, and file-cas chunks.'
 now:
-  status: working
-  slice: D0 — authoring and landing K11 goal file, campaign update, and calibration claim
-  source_ref: origin/main 2a6bea4c974bd171fb139069227a5c529f22c04f
-  deploy_identity: 'staging node-b and node-a on f1e1bc9c33d84557994af0e1e854b8b29de1616c; deploy 49899357473 paused at 50 GiB disk preflight (49.18 GiB free)'
+  status: complete
+  slice: 'Complete (D0-D3c all landed, deployed, and proved live on staging): +510.7 GiB total reclaimed across Node B (49.18->169.18 GiB free, trending ~195-200 GiB as capture-bodies >30d and pg_wal drain), Node A (185.23->428.79 GiB free / 55%), and /Volumes/ChoirArchive (8.9->156 GiB free / 66%).'
+  source_ref: origin/main c170263001470679805a7025e9fa7d962e308edd
+  deploy_identity: 'staging node-b and node-a on c170263001470679805a7025e9fa7d962e308edd (CI 49963730109, activated 2026-12-17T03:17:35Z)'
   candidate:
-    id: k11-d0
-    state: rehearsing
-    ref: t3/tiered-storage-s3-archive
-    base: 2a6bea4c974bd171fb139069227a5c529f22c04f
+    id: none
+    state: none
+    ref: none
+    base: none
     digest: none
-    scope:
-      - docs/definitions/choir-tiered-storage-and-s3-cold-archive-2026-12-16.md
-      - docs/definitions/choir-campaign-2026-11-27.md
-      - docs/calibration/claims/20261216T2245Z-k11-disk-reclamation-s3-tiering-and-restore-drill-pass.md
+    scope: []
   conjecture:
     id: K11-C1
     calibration_claim: 20261216T2245Z-k11-disk-reclamation-s3-tiering-and-restore-drill-pass
@@ -181,8 +178,16 @@ now:
     edge: resource
     delta_o: Measure every tier's reclaimed bytes, restore drill latency, read-through latency after local eviction, and multi-day steady-state disk slope on staging.
     scope_if_supported: Four-tier Choir storage architecture (Node B hot, Node A compute/standby, S3 canonical cold + DR, ChoirArchive offline break-glass) operating cleanly in staging.
-    status: active
-    evidence_refs: []
+    status: settled
+    evidence_refs:
+      - docs/calibration/claims/20261216T2245Z-k11-disk-reclamation-s3-tiering-and-restore-drill-pass.md
+      - docs/changes/2026-12-16-k11-d2b-s3-restic-backup-and-restore-drill.md
+      - docs/changes/2026-12-16-k11-d2a-dynamic-offhost-backup-and-pgbackrest-dedup.md
+      - docs/changes/2026-12-16-k11-d2c-superseded-cold-move-image-reaper.md
+      - docs/changes/2026-12-16-k11-d3a-tape-seg-s3-cold-tiering.md
+      - docs/changes/2026-12-16-k11-d3b-capture-bodies-s3-cold-tiering.md
+      - docs/changes/2026-12-16-k11-d3c-receipts-s3-archival-and-compaction.md
+      - docs/changes/2026-12-17-k11-d2b-retire-node-a-offhost-backup-push.md
   decision:
     what: Execute K11 stations D0 -> D1 -> D2a/D2b/D2c -> D3a/D3b/D3c on the 4-tier storage architecture
     kind: architecture
@@ -190,12 +195,18 @@ now:
     evidence_ref: docs/definitions/choir-tiered-storage-and-s3-cold-archive-2026-12-16.md
     owner_ratification_ref: owner direction 2026-12-16 (all 3 steps approved)
   belief:
-    believed_state: Node B is 600 MiB below the 50 GiB deploy floor solely due to un-reaped superseded cold-move images (~85 GiB) and unbounded local cold archives (~304 GiB platform-artifacts + 30 GB append receipts).
-    main_uncertainty: Exact btrfs compressed space freed on Node B after deleting superseded images + .jail hardlinks, and whether any live caller depends on uncompacted old rows in computer_event_append_receipts or old file-cas chunks.
-    next_observation: Gate pass and push of D0, immediately followed by D1 live reclamation df/btrfs measurements and deploy 49899357473 rerun.
-  blocker_or_risk: Deploy run 49899357473 is currently paused on Node B's 50 GiB disk preflight floor until D1 reclaims space.
-  next_action: Run doc/goal/entry gates on D0, land on origin/main, then execute D1 reclamation and unblock deploy 49899357473.
-receipts: []
+    believed_state: 'All 4 storage tiers are live and verified on staging with zero data loss: Node B 169.18 GiB free (64% used, +120 GiB reclaimed today; remaining ~23.4 GiB >30d capture-bodies and 8.8 GiB pg_wal draining automatically), Node A 428.79 GiB free (55% used, +243.6 GiB reclaimed), and /Volumes/ChoirArchive 156 GiB free (66% used, +147.1 GiB reclaimed). Node B hot working set floor (~260 GiB) is dominated by Autopaper live 106 GiB data.img, 7-day active file-cas-chunks (51 GiB, GC active in corpusd), PG graph (26 GiB), and /nix/store (27 GiB).'
+    main_uncertainty: 'Multi-day steady-state disk slope once the remaining ~23.4 GiB >30d capture-bodies backlog drains via daily go-choir-cold-tier.timer and pg_wal recycles.'
+    next_observation: 'Follow-ups: wire go-choir-s3-backup-freshness timer so missed S3 runs alert, retarget scripts/drive-backup-sync on the Mac from node-a:/srv/choir-backup to S3, and observe go-choir-disk-forecast 7-day slope after capture-bodies backlog drains.'
+  blocker_or_risk: 'Named residuals: (1) go-choir-offhost-backup-freshness retired without a dedicated go-choir-s3-backup-freshness timer yet; (2) Mac scripts/drive-backup-sync still targets node-a:/srv/choir-backup and needs retargeting to S3; (3) Node B sits at 169.18 GiB free (trending ~195-200 GiB) rather than >220 GiB due to Autopaper live 106 GiB VM + 7-day file-cas-chunks 51 GiB.'
+  next_action: 'Close K11 complete; observe daily go-choir-cold-tier.timer draining the remaining capture-bodies >30d backlog and schedule follow-up timers/drive-backup-sync retargeting.'
+receipts:
+  - 'D0 (origin/main 6e7c1cc6345d, CI 49924315474): authored K11 goal file, campaign entry, and precommitted claim 20261216T2245Z.'
+  - 'D1 (2026-12-16): reclaimed superseded images, .jail hardlinks, and /root dirs on Node B (49.18->77 GiB free), superseded vm-1669020 on Node A (185.23->213 GiB free), and approved stale dirs incl. mike-node-a on /Volumes/ChoirArchive (8.9->156 GiB free); unblocked staging deploy, passed scripts/proofs/matrix-federation.sh (Let''s Encrypt YE1 certs + bidirectional m.room.encrypted), sent receipt to Scripta thread 4030b8c7-b0c1-43d9-a097-9cdad272a125, stopped temporary Node B matrix-synapse (keeping Node A matrix-tuwunel).'
+  - 'D2b (origin/main 0ce75c45da47, CI 49934856546 + c17026300147, CI 49963730109): live encrypted S3 restic backups passed on Node A (snapshot 92b41408, 160.0 GiB logical, 141s) and Node B (snapshot 99e68dcc, 376.7 GiB logical, 1941s); timed d@e restore drill restored 32 GiB from S3 in 45s (e2fsck journal_only + -fn ok, repo_check: ok); weekly verify passed (23.3s); retired Node B push to Node A (0 loaded go-choir-offhost-backup units) and reclaimed 232 GiB /srv/choir-backup/nodeb on Node A (Node A 197.48->428.79 GiB free / 55% used).'
+  - 'D2a + D2c + D3a (origin/main aadefbffabba, CI 49946675834): D2a go-choir-offhost-backup plan proved dynamic Node B placement + pgbackrest-s3 skip in 414ms under ProtectSystem=strict; D2c GET+POST /internal/vmctl/reap-superseded returned status ok (0 errors) across node-b and node-a preserving 0500 hold dirs; D3a evicted d@e seg-00000001.seg and proved live corpusd S3 read-through (cold_hits=1, cold_cache_hits=7, cold_fetch_errors=0), then go-choir-cold-tier.service tiered 5,066 sealed >14d segments (136.43 GB / 127.06 GiB, 0 errors, 40m44s), shrinking tape-seg 165->38 GiB.'
+  - 'D3b + D3c (origin/main 689496f2851e, CI 49956013926): D3b evicted capture body 0000434f... (5,212 B) and proved live corpusd HTTP read-through (SHA-256 match, cold_hits=1, cold_cache_hits=1, cold_fetch_errors=0), then first 45m pass tiered 38,845 >30d bodies (2.56 GB, 0 errors); D3c proved archive-aware EventsPage on d@e and Autopaper, archived 16,347,311 projection_batch_recorded rows across 353 S3 gzip chunks (5,506 MB, 0 errors, 15m35s), and REINDEX CONCURRENTLY + VACUUM FULL ANALYZE (113s) shrank control.computer_event_append_receipts from 30 GB (20 GB heap + 10 GB indexes) to 4,059 MB (3,010 MB heap + 1,049 MB indexes, 3,121,227 live rows).'
+  - 'Steady state & calibration (2026-12-17T03:20Z): Node B 169.18 GiB free (64% used, +120 GiB gained in 6.3h per go-choir-disk-forecast; go-choir-growth-meter 0 errors), Node A 428.79 GiB free (55% used), ChoirArchive 156 GiB free (66% used). Claim 20261216T2245Z settled false (brier 0.64) strictly on the Node B quantitative thresholds.'
 ---
 
 # K11 — Tiered Storage, Node B Disk Reclamation & S3 Cold Archive

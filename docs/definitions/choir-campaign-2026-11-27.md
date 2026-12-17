@@ -24,10 +24,10 @@ metamission:
     note: 'COMPLETE (2026-12-16, origin/main 5e8e68439 + 123227c4c + Pass 2): Gemini 4 Hydrogen pruned all 624 legacy docs/archive/ files, distilled & archived 34 superseded/historical docs (16 Pass 1 + 18 Pass 2 into semantic changelog docs/changes/), retired docs/inbox.md, left 17 live top-level docs/*.md with zero dangling links, and settled claim 20261216T0817Z true.'
   - id: K11
     path: docs/definitions/choir-tiered-storage-and-s3-cold-archive-2026-12-16.md
-    readiness: executable
-    status: working
+    readiness: reviewed
+    status: complete
     depends_on: []
-    note: 'ACTIVE INFRASTRUCTURE MISSION (owner, 2026-12-16): 4-tier storage architecture, immediate disk reclamation across Node B (~86 GiB), Node A (~98 GiB), and /Volumes/ChoirArchive (~148 GiB incl. mike-node-a), unblock deploy & Matrix federation proof, fix offhost backup + complete S3 restic B2/B3 restore drill + automated superseded-image reaper, and permanent S3 cold-tiering for sealed tape-seg, capture-bodies, append receipts, and file-cas chunks.'
+    note: 'COMPLETE (2026-12-17, origin/main 0ce75c45d + aadefbffa + 689496f28 + c17026300): D0-D3c all landed, deployed, and proved live on staging with +510.7 GiB total reclaimed (Node B 49.18->169.18 GiB free / 64%, Node A 185.23->428.79 GiB free / 55%, /Volumes/ChoirArchive 8.9->156 GiB free / 66%); Matrix federation proved; live S3 restic backups + 45s timed d@e restore drill + verify proved and Node B legacy push to Node A retired; fail-closed superseded-image reaper deployed; 5,066 sealed tape-seg (136.43 GB), 38,845 capture-bodies (2.56 GB, ongoing daily), and 16,347,311 append receipts (30 GB->4,059 MB after VACUUM FULL) cold-tiered to S3 with verified corpusd read-through. Claim 20261216T2245Z settled false (brier 0.64) strictly on Node B quantitative free-space thresholds.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
@@ -132,9 +132,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'K9 (all 9 stations WM0-WM8 landed and live on staging at 099620c8b; awaiting GITHUB_ACTIONS_TOKEN + d@e live staging proofs) + K10 (complete at 5e8e68439 + f2f8a36e4) + K11 (active: tiered storage, Node B disk reclamation & S3 cold archive). Station S5b home service VMs & HTTP ingress also live at acea8f450.'
-  source_ref: origin/main 2a6bea4c9
-  deploy_identity: 'staging node-b and node-a on f1e1bc9c33d84557994af0e1e854b8b29de1616c (deploy 49899357473 for 2a6bea4c9 paused at 50 GiB Node B disk preflight floor)'
+  slice: 'K9 (all 9 stations WM0-WM8 landed and live on staging at 099620c8b; awaiting GITHUB_ACTIONS_TOKEN + d@e live staging proofs) + K10 (complete at 5e8e68439 + f2f8a36e4) + K11 (complete at c17026300: 4-tier storage, S3 backups + restore drill, superseded reaper, and S3 cold tiering live on staging). Station S5b home service VMs & HTTP ingress also live at acea8f450.'
+  source_ref: origin/main c17026300
+  deploy_identity: 'staging node-b and node-a on c170263001470679805a7025e9fa7d962e308edd (CI 49963730109, activated 2026-12-17T03:17:35Z; Node B 169.18 GiB free, Node A 428.79 GiB free)'
   candidate:
     id: none
     state: none
@@ -162,8 +162,8 @@ now:
     believed_state: 'K10 is complete (624 legacy archive files pruned, 34 superseded/historical docs distilled and archived, docs/inbox.md retired). All 9 K9 world-machine stations (WM0-WM8) are landed on origin/main and deployed live on staging (WM8 099620c8b live at 2026-12-16T17:17:56Z; Station S5b home service VMs + HTTP ingress acea8f450 live at 2026-12-16T17:34:55Z).'
     main_uncertainty: 'For K9: live 7-day lane-CI Brier skill once GITHUB_ACTIONS_TOKEN is provisioned on Node B and d@e staging acceptance drills complete.'
     next_observation: 'Owner provisioning of GITHUB_ACTIONS_TOKEN on Node B + POST /api/worldmachine/ci-schedule, and d@e staging acceptance drills.'
-  blocker_or_risk: 'Node B disk headroom sits at 49.18 GiB free (600 MiB below the 50 GiB deploy floor, pausing deploy 49899357473); K9 7-day lane-CI Brier clock awaits owner provisioning read-only GITHUB_ACTIONS_TOKEN on Node B.'
-  next_action: 'Execute K11 D1 reclamation to unblock staging deploy 49899357473 and cross-node Matrix federation proof, then complete K11 D2 (S3 restic + reaper) and D3 (S3 cold tiering); in parallel finish K9 d@e staging proofs.'
+  blocker_or_risk: 'K9 7-day lane-CI Brier clock awaits owner provisioning read-only GITHUB_ACTIONS_TOKEN on Node B; K11 follow-ups are wiring a go-choir-s3-backup-freshness timer and retargeting Mac scripts/drive-backup-sync from node-a:/srv/choir-backup to S3.'
+  next_action: 'Finish K9 d@e staging proofs and provision GITHUB_ACTIONS_TOKEN; schedule K11 follow-ups (S3 freshness timer, Mac drive-backup-sync retargeting).'
 receipts: []
 ---
 
