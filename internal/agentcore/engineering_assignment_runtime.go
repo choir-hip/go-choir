@@ -944,6 +944,7 @@ func (rt *Runtime) spawnBindActivateAssignment(ctx context.Context, assignment t
 	// (or resumed) capsule (round_receipt.go).
 	rt.markAssignmentSpawn(assignmentID, attempt, time.Since(sagaStarted))
 	cleanupCapsule := func(cause error) error {
+		rt.stopAssignmentDeskMCP(capsuleID)
 		current, loadErr := rt.store.GetEngineeringAssignment(context.Background(), ownerID, computerID, assignmentID, attempt)
 		if loadErr != nil {
 			return fmt.Errorf("%w (load opened assignment for capsule cleanup: %v)", cause, loadErr)
@@ -1096,6 +1097,11 @@ func (rt *Runtime) spawnBindActivateAssignment(ctx context.Context, assignment t
 	}
 	phaseStarted = logAssignmentSagaPhase(capsuleID, assignmentID, "bind", phaseStarted)
 	rt.armAssignedEngineeringDeadline(bound.Assignment)
+	if claude {
+		if err := rt.startAssignmentDeskMCP(ctx, bound.Assignment, run, capability.Handle); err != nil {
+			return AssignedEngineeringStart{}, cleanupCapsule(fmt.Errorf("start assignment desk MCP host: %w", err))
+		}
+	}
 	// The lifecycle Bind receipt is durable before this actor wake. No generic
 	// lifecycle-Management refusal is removed and no pre-cutover mailbox is written.
 	rt.activate(&run)

@@ -104,6 +104,19 @@ CREATE TABLE IF NOT EXISTS desktop_exchange_codes (
 );
 CREATE INDEX IF NOT EXISTS idx_desktop_exchange_expires_at ON desktop_exchange_codes(expires_at);
 
+CREATE TABLE IF NOT EXISTS client_exchange_codes (
+	code           TEXT PRIMARY KEY,
+	user_id        TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	client_id      TEXT    NOT NULL,
+	redirect_uri   TEXT    NOT NULL,
+	code_challenge TEXT    NOT NULL,
+	created_at     DATETIME NOT NULL,
+	expires_at     DATETIME NOT NULL,
+	auth_method    TEXT NOT NULL DEFAULT 'passkey',
+	not_after      DATETIME
+);
+CREATE INDEX IF NOT EXISTS idx_client_exchange_expires_at ON client_exchange_codes(expires_at);
+
 CREATE TABLE IF NOT EXISTS api_keys (
 	id           TEXT PRIMARY KEY,
 	user_id      TEXT    NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -845,6 +858,7 @@ func (s *Store) AddRecoveryCredential(c *Credential) error {
 			"UPDATE api_keys SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
 			"DELETE FROM refresh_sessions WHERE user_id = ?",
 			"DELETE FROM desktop_exchange_codes WHERE user_id = ?",
+			"DELETE FROM client_exchange_codes WHERE user_id = ?",
 			"DELETE FROM device_authorizations WHERE user_id = ?",
 			"DELETE FROM email_signin_attempts WHERE user_id = ?",
 			"DELETE FROM account_set_member WHERE user_id = ?",
@@ -893,6 +907,7 @@ func (s *Store) RevokeUnprovedAccess(exemptUserID string) (int64, error) {
 		"UPDATE api_keys SET revoked_at = ? WHERE revoked_at IS NULL AND " + where,
 		"DELETE FROM refresh_sessions WHERE " + where,
 		"DELETE FROM desktop_exchange_codes WHERE " + where,
+		"DELETE FROM client_exchange_codes WHERE " + where,
 		"DELETE FROM device_authorizations WHERE " + where,
 		"DELETE FROM email_signin_attempts WHERE " + where,
 		"DELETE FROM account_set_member WHERE " + where,
@@ -1319,6 +1334,88 @@ func (s *Store) CleanExpiredDesktopExchangeCodes() (int64, error) {
 	res, err := s.db.Exec("DELETE FROM desktop_exchange_codes WHERE expires_at < ?", time.Now().UTC())
 	if err != nil {
 		return 0, fmt.Errorf("clean expired desktop exchange codes: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+// ClientExchangeCode is a one-time registered-client sign-in handoff by PKCE.
+// The browser has already authenticated with the Choir session; redeeming the
+// code returns a minimal verified identity assertion, never a Choir session
+// cookie or bearer token.
+type ClientExchangeCode struct {
+	Code          string
+	UserID        string
+	ClientID      string
+	RedirectURI   string
+	CodeChallenge string
+	CreatedAt     time.Time
+	ExpiresAt     time.Time
+	AuthMethod    string
+	NotAfter      *time.Time
+}
+
+func hashClientExchangeCode(code string) string {
+	hash := sha256.Sum256([]byte("client:" + code))
+	return fmt.Sprintf("%x", hash)
+}
+
+// CreateClientExchangeCode inserts a new one-time registered-client code.
+func (s *Store) CreateClientExchangeCode(c *ClientExchangeCode) error {
+	res, err := s.db.Exec(
+		"INSERT INTO client_exchange_codes (code, user_id, client_id, redirect_uri, code_challenge, created_at, expires_at, auth_method, not_after) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = ? AND "+liveDeletion+")",
+		hashClientExchangeCode(c.Code), c.UserID, c.ClientID, c.RedirectURI, c.CodeChallenge, c.CreatedAt, c.ExpiresAt, normalizeAuthMethod(c.AuthMethod), c.NotAfter, c.UserID,
+	)
+	if err != nil {
+		return fmt.Errorf("create client exchange code: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrDeletionPending
+	}
+	return nil
+}
+
+// ConsumeClientExchangeCode atomically retrieves and deletes a client code.
+// Returns sql.ErrNoRows if it does not exist, is expired, or the account is
+// no longer proved.
+func (s *Store) ConsumeClientExchangeCode(code string) (*ClientExchangeCode, error) {
+	codeHash := hashClientExchangeCode(code)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	row := tx.QueryRow(
+		"SELECT user_id, client_id, redirect_uri, code_challenge, created_at, expires_at, auth_method, not_after FROM client_exchange_codes WHERE code = ? AND "+provedUserSQL("client_exchange_codes.user_id"),
+		codeHash,
+	)
+	c := &ClientExchangeCode{Code: code}
+	var sessionExpires sql.NullTime
+	if err := row.Scan(&c.UserID, &c.ClientID, &c.RedirectURI, &c.CodeChallenge, &c.CreatedAt, &c.ExpiresAt, &c.AuthMethod, &sessionExpires); err != nil {
+		return nil, err
+	}
+	if sessionExpires.Valid {
+		t := sessionExpires.Time
+		c.NotAfter = &t
+	}
+	now := time.Now().UTC()
+	if now.After(c.ExpiresAt) || (c.NotAfter != nil && now.After(*c.NotAfter)) {
+		_, _ = tx.Exec("DELETE FROM client_exchange_codes WHERE code = ?", codeHash)
+		return nil, fmt.Errorf("client exchange code expired")
+	}
+	if _, err := tx.Exec("DELETE FROM client_exchange_codes WHERE code = ?", codeHash); err != nil {
+		return nil, fmt.Errorf("delete client exchange code: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return c, nil
+}
+
+// CleanExpiredClientExchangeCodes removes expired client handoff codes.
+func (s *Store) CleanExpiredClientExchangeCodes() (int64, error) {
+	res, err := s.db.Exec("DELETE FROM client_exchange_codes WHERE expires_at < ?", time.Now().UTC())
+	if err != nil {
+		return 0, fmt.Errorf("clean expired client exchange codes: %w", err)
 	}
 	return res.RowsAffected()
 }

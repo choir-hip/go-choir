@@ -44,8 +44,8 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/provideriface"
 	"github.com/yusefmosiah/go-choir/internal/receiptsigner"
 	"github.com/yusefmosiah/go-choir/internal/selfdev"
-	"github.com/yusefmosiah/go-choir/internal/shotsandbox"
 	"github.com/yusefmosiah/go-choir/internal/selfdevprotocol"
+	"github.com/yusefmosiah/go-choir/internal/shotsandbox"
 	"github.com/yusefmosiah/go-choir/internal/workitem"
 
 	"github.com/google/uuid"
@@ -209,14 +209,14 @@ type Runtime struct {
 	// guarded by managementTaskStartMu.
 	managementTaskLastQueueLog time.Time
 
-	cfg         provideriface.Config
-	store       *store.Store
+	cfg   provideriface.Config
+	store *store.Store
 	// systemPrompts is the process's memory of kept system prompts
 	// (system_prompt_record.go).
 	systemPrompts systemPromptState
-	bus         *events.EventBus
-	provider    provideriface.Provider
-	promptStore *promptstore.Store
+	bus           *events.EventBus
+	provider      provideriface.Provider
+	promptStore   *promptstore.Store
 
 	// kernelMode, when true, drains the durable actor-wake outbox into actor
 	// updates. The live boot-time worker-update sweep remains unchanged; the
@@ -321,15 +321,15 @@ type Runtime struct {
 	// The shot verdict reuse (selfdev_shot_reuse.go): the liveness runs this
 	// process drives, and the test seams (how a run starts, how a base
 	// commit's source ids are read).
-	shotReuseMu     sync.Mutex
-	shotReuseRuns   map[string]*shotReuseRun
-	shotReuseStart  func(run func())
+	shotReuseMu    sync.Mutex
+	shotReuseRuns  map[string]*shotReuseRun
+	shotReuseStart func(run func())
 	// shotLivenessPass replaces the sandbox pass in tests; nil runs it.
 	shotLivenessPass func(ctx context.Context, operation selfdev.Operation, built hostBuiltRelease, env shotEnv) (shotsandbox.Result, error)
-	shotReuseSource func(ctx context.Context, commit string) (computerevent.ShotInputIDs, error)
-	shotJobsMu        sync.Mutex
-	shotJobsLive      map[string]chan struct{}
-	shotImageQueue    map[string][]json.RawMessage
+	shotReuseSource  func(ctx context.Context, commit string) (computerevent.ShotInputIDs, error)
+	shotJobsMu       sync.Mutex
+	shotJobsLive     map[string]chan struct{}
+	shotImageQueue   map[string][]json.RawMessage
 
 	// The sub-call judge (subcall_judge.go): batches waiting to be judged,
 	// the work in flight, and a wait group the tests and shutdown join.
@@ -357,7 +357,7 @@ type Runtime struct {
 	dispatchActorRedrive func(ctx context.Context, ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID string) error
 	// scheduleActor durably appends a deferred actor occurrence. It is bound
 	// only in kernel mode, where NotBefore is interpreted by the dispatcher.
-	scheduleActor func(ctx context.Context, ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID string, notBefore time.Time) error
+	scheduleActor        func(ctx context.Context, ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID string, notBefore time.Time) error
 	scheduleActorRedrive func(ctx context.Context, ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID string, notBefore time.Time) error
 	// admissionNow is the clock engineering admission reads to decide a
 	// queued request's expiry. Nil is the wall clock; tests set it so expiry
@@ -492,6 +492,8 @@ type Runtime struct {
 		GetEngineeringAssignment(context.Context, string, string, string, uint64) (types.EngineeringAssignment, error)
 	}
 	assignmentRuntime assignmentCapsuleRuntime
+	deskMCPMu         sync.Mutex
+	deskMCPHosts      map[string]func()
 	// assignmentFateRuntime replaces the capsule executor in the terminal
 	// report saga; nil uses capsuleExecutor (assignmentFate). The two test
 	// substitutes are separate and pair with their accessors:
@@ -560,9 +562,9 @@ type Runtime struct {
 	storeComposition     *storecomposition.Scanner
 	storeCompositionOnce sync.Once
 	storeCompositionStop atomic.Bool
-	selfdevComputerID     string
-	selfdevRealizationID  string
-	selfdevStartupMarker  string
+	selfdevComputerID    string
+	selfdevRealizationID string
+	selfdevStartupMarker string
 	// bootRestart is how this boot began: a consumed planned-restart
 	// marker, or a crash (bootRestartPlanned false).
 	bootRestart        PlannedRestart
@@ -1468,6 +1470,7 @@ func (rt *Runtime) Stop() {
 	// The sub-call settler ends before the store can: its context is
 	// cancelled and Stop waits for it, bounded.
 	rt.stopSubCallJudge()
+	rt.stopAllAssignmentDeskMCP()
 	rt.jevRecorder().Close()
 	rt.runningMu.Lock()
 	for runID, cancel := range rt.running {

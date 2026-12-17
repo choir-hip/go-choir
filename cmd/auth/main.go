@@ -138,6 +138,10 @@ func authRoutes(handler *auth.Handler) []authRoute {
 		{"POST /auth/accounts/logout-all", act, handler.HandleAccountsLogoutAll},
 		{"GET /auth/desktop/exchange-redirect", ceremony, handler.HandleDesktopExchangeRedirect},
 		{"POST /auth/desktop/redeem", ceremony, handler.HandleDesktopRedeem},
+		// Registered-client sign-in handoff (Mission 22): PKCE code bound to an
+		// exact client/redirect allowlist; redeem returns identity only.
+		{"GET /auth/client/authorize", act, handler.HandleClientAuthorize},
+		{"POST /auth/client/redeem", ceremony, handler.HandleClientRedeem},
 		{"GET /api/auth/root/status", read, handler.HandleRootStatus},
 
 		// M1: API key management (headless auth).

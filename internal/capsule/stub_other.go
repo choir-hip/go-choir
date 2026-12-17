@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -286,4 +287,14 @@ func CheckStateCopyFits(dir string, estimate int64) error { return stubErr("shot
 func StateVolumeAboveFloor(dir string) error              { return stubErr("shot state") }
 func BuildShotFilesLayer(ctx context.Context, filesRoot, sourceRoot, dest string, uid, gid int) (ComputerStateReceipt, error) {
 	return ComputerStateReceipt{}, stubErr("shot state")
+}
+
+// ListenAssignmentControlSocket is Linux-guest only.
+func (e *Executor) ListenAssignmentControlSocket(string, string) (net.Listener, error) {
+	return nil, stubErr("capsule control socket")
+}
+
+// GrantedSourcePatch is Linux-guest only.
+func (e *Executor) GrantedSourcePatch(context.Context, string, string, int) ([]byte, string, error) {
+	return nil, "", stubErr("change patch")
 }

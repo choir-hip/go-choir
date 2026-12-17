@@ -7,6 +7,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -93,6 +94,11 @@ type Config struct {
 	// EmailSessionTTL is the absolute life of a session made by email
 	// (AUTH_EMAIL_SESSION_TTL, default 7 days). Rotation never extends it.
 	EmailSessionTTL time.Duration
+
+	// ClientRedirects is the registered-client allowlist for the Scripta
+	// sign-in handoff (AUTH_CLIENT_REDIRECTS JSON array of {client_id,
+	// redirect_uri}). Only an exact registered pair may authorize.
+	ClientRedirects map[string]string
 }
 
 // DefaultEmailSessionTTL is the absolute life of an email session.
@@ -180,6 +186,14 @@ func LoadConfig() (*Config, error) {
 		}
 	}
 	cfg.EmailCodeKey = []byte(key)
+
+	if raw := strings.TrimSpace(os.Getenv("AUTH_CLIENT_REDIRECTS")); raw != "" {
+		clients, err := parseClientRedirects(raw)
+		if err != nil {
+			return nil, fmt.Errorf("auth config: AUTH_CLIENT_REDIRECTS: %w", err)
+		}
+		cfg.ClientRedirects = clients
+	}
 
 	originsStr := envOr("AUTH_RP_ORIGINS", DefaultRPOrigins)
 	cfg.RPOrigins = splitComma(originsStr)
@@ -317,4 +331,27 @@ func roomConfigFromEnv() *RoomConfig {
 		return &RoomConfig{Err: fmt.Sprintf("AUTH_ROOM_FOOTPRINT_GIB must be a whole number of GiB, at least %d (what a real user's computer takes), got %q", hostroom.MinFootprintGiB, footprint)}
 	}
 	return &RoomConfig{ReserveGiB: r, FootprintGiB: f, OwnersPath: owners}
+}
+
+
+func parseClientRedirects(raw string) (map[string]string, error) {
+	var entries []struct {
+		ClientID    string `json:"client_id"`
+		RedirectURI string `json:"redirect_uri"`
+	}
+	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, e := range entries {
+		clientID, redirect := strings.TrimSpace(e.ClientID), strings.TrimSpace(e.RedirectURI)
+		if clientID == "" || redirect == "" || !strings.HasPrefix(redirect, "https://") && !strings.HasPrefix(redirect, "http://localhost") && !strings.HasPrefix(redirect, "http://127.0.0.1") {
+			return nil, fmt.Errorf("invalid client redirect entry")
+		}
+		if _, exists := out[clientID]; exists {
+			return nil, fmt.Errorf("duplicate client_id %q", clientID)
+		}
+		out[clientID] = redirect
+	}
+	return out, nil
 }

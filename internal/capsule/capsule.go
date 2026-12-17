@@ -94,10 +94,26 @@ type Capsule struct {
 	// listenerMu guards listener: the broker watch closes it from its own
 	// goroutine, a destroy under the executor's lock.
 	listenerMu sync.Mutex
+	// controlListeners are host-served per-run control sockets inside this
+	// capsule's merged tree (for example the desk MCP socket). They close with
+	// the capsule.
+	controlListeners []net.Listener
 	// deathMu guards death: the broker's exit status and time when it died
 	// before the capsule's destroy; empty while it runs.
 	deathMu sync.Mutex
 	death   string
+}
+
+// closeControlListeners closes every host-served control socket of this
+// capsule. Called before the merged tree is unmounted.
+func (c *Capsule) closeControlListeners() {
+	c.listenerMu.Lock()
+	ls := c.controlListeners
+	c.controlListeners = nil
+	c.listenerMu.Unlock()
+	for _, l := range ls {
+		_ = l.Close()
+	}
 }
 
 // admittedMemory is what a destroy returns to the budget: what the spawn

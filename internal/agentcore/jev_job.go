@@ -1,11 +1,14 @@
 package agentcore
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/jevbudget"
+	"github.com/yusefmosiah/go-choir/internal/jevrecord"
 )
 
 // jevJob is the one entry point for asking Jev about a job: one unit of work
@@ -244,4 +247,59 @@ func abs(n int) int {
 		return -n
 	}
 	return n
+}
+
+// judgeJevJob sends a job's planned calls through the runtime's single Jev
+// record/observe entry point. One question is one call under the vendor
+// limits; if a call splits, answer maps are merged so callers still see one
+// model/answers/usage distribution keyed by question name.
+func (rt *Runtime) judgeJevJob(ctx context.Context, meta jevrecord.Meta, timeout time.Duration, job *jevJob) (json.RawMessage, error) {
+	if rt == nil || job == nil {
+		return nil, fmt.Errorf("no judge")
+	}
+	calls, err := job.Plan()
+	if err != nil {
+		return nil, err
+	}
+	if len(calls) == 0 {
+		return nil, fmt.Errorf("jev job %s has no questions", job.site)
+	}
+	if len(calls) == 1 {
+		return rt.callJevRecorded(ctx, meta, timeout, calls[0].State, calls[0].Questions)
+	}
+	merged := map[string]any{}
+	answers := map[string]json.RawMessage{}
+	for _, c := range calls {
+		raw, err := rt.callJevRecorded(ctx, meta, timeout, c.State, c.Questions)
+		if err != nil {
+			return nil, err
+		}
+		var part map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &part); err != nil {
+			return nil, err
+		}
+		if _, ok := merged["model"]; !ok {
+			if v, ok := part["model"]; ok {
+				merged["model"] = v
+			}
+		}
+		if _, ok := merged["usage"]; !ok {
+			if v, ok := part["usage"]; ok {
+				merged["usage"] = v
+			}
+		}
+		var a map[string]json.RawMessage
+		if err := json.Unmarshal(part["answers"], &a); err != nil {
+			return nil, err
+		}
+		for k, v := range a {
+			answers[k] = v
+		}
+	}
+	merged["answers"] = answers
+	raw, err := json.Marshal(merged)
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
 }

@@ -382,7 +382,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	}
 	revision := req.RevisionNumber
 	if prior, ok := findPublishedVersion(versions, revision); ok {
-		return replayedPublication(ctx, og, prior, req)
+		return s.replayedPublication(ctx, og, prior, req)
 	}
 	var previous *versionMetadata
 	previousCanonicalID := ""
@@ -724,6 +724,16 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	if err := s.graphStore.PublishTextureToGraph(ctx, graphParams); err != nil {
 		return nil, fmt.Errorf("platform publish: graph write: %w", err)
 	}
+	// The graph stores the span under its canonical object id; publish and
+	// retrieval search must name the same span id so citations resolve.
+	canonicalSpanID, err := objectgraph.BuildCanonicalID(
+		"choir.retrieval_span",
+		req.OwnerID,
+		objectgraph.StableSuffixFromKey(spanID),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("platform publish: span id: %w", err)
+	}
 	// The version's quote checks go beside it in Store B, keyed by version
 	// and citation, outside the manifest (Cut 2 2b). A failed write leaves
 	// those citations pending in the live overlay; the version stands.
@@ -741,7 +751,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 		ProjectionHash:       projectionHash,
 		RoutePath:            routePath,
 		RetrievalSourceID:    sourceID,
-		RetrievalSpanIDs:     []string{spanID},
+		RetrievalSpanIDs:     []string{canonicalSpanID},
 		CitationIDs:          citationIDs,
 		ConsentID:            consentID,
 		ReviewID:             reviewID,
@@ -758,7 +768,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 // replayedPublication answers a publish of a revision already published:
 // the same version, nothing written. A different revision under the same
 // number is refused; a revision chain never reuses a number.
-func replayedPublication(ctx context.Context, og *ObjectGraphStore, prior publishedVersion, req PublishTextureRequest) (*PublishTextureResponse, error) {
+func (s *Service) replayedPublication(ctx context.Context, og *ObjectGraphStore, prior publishedVersion, req PublishTextureRequest) (*PublishTextureResponse, error) {
 	obj, err := og.GetObject(ctx, prior.CanonicalID)
 	if err != nil {
 		return nil, fmt.Errorf("platform publish: read v%d: %w", prior.Revision, err)
@@ -770,6 +780,20 @@ func replayedPublication(ctx context.Context, og *ObjectGraphStore, prior publis
 	if meta.SourceRevisionID != req.SourceRevisionID {
 		return nil, fmt.Errorf("version v%d was published from revision %s, not %s", prior.Revision, meta.SourceRevisionID, req.SourceRevisionID)
 	}
+	// Replay cannot recompute the transient publish ids, so read the same
+	// canonical retrieval source/span ids retrieval search serves.
+	retrievalSourceID := ""
+	retrievalSpanIDs := []string{}
+	if s != nil {
+		if spans, sourceID := s.graphRetrievalSpans(ctx, og, prior.CanonicalID, ""); len(spans) > 0 {
+			retrievalSourceID = sourceID
+			for _, span := range spans {
+				if span.ID != "" {
+					retrievalSpanIDs = append(retrievalSpanIDs, span.ID)
+				}
+			}
+		}
+	}
 	return &PublishTextureResponse{
 		PublicationID:        meta.PublicationID,
 		PublicationVersionID: meta.PublicationVersionID,
@@ -778,7 +802,8 @@ func replayedPublication(ctx context.Context, og *ObjectGraphStore, prior publis
 		SourceRevisionHash:   meta.SourceRevisionHash,
 		ProjectionHash:       meta.ProjectionHash,
 		RoutePath:            meta.RoutePath,
-		RetrievalSpanIDs:     []string{},
+		RetrievalSourceID:    retrievalSourceID,
+		RetrievalSpanIDs:     retrievalSpanIDs,
 		CitationIDs:          []string{},
 		State:                "published",
 		Revision:             meta.Revision,

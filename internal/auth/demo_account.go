@@ -528,6 +528,7 @@ func ResetDemoAccess(ctx context.Context, s *Store, userID string) (keys, sessio
 	for _, q := range []string{
 		"DELETE FROM device_authorizations WHERE user_id = ?",
 		"DELETE FROM desktop_exchange_codes WHERE user_id = ?",
+		"DELETE FROM client_exchange_codes WHERE user_id = ?",
 		"DELETE FROM recovery_tokens WHERE user_id = ?",
 		"DELETE FROM email_signin_attempts WHERE user_id = ?",
 		"DELETE FROM challenge_state WHERE user_id = ?",

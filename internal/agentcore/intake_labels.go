@@ -1297,7 +1297,7 @@ func (rt *Runtime) mergeIntakeAnswers(p *intakePoll, i int, label store.CaptureL
 // question count.
 func (rt *Runtime) askIntakeCall(ctx context.Context, lib *intakeLibrary, call intakeCall) ([][]intakeCallAnswer, error) {
 	meta := jevrecord.Meta{Site: "intake_labels", DecisionID: call.first, Scope: judgmentScopeIntakeLabels, QuestionDecisions: call.decisions}
-	raw, err := rt.judgeCall(ctx, meta, intakeCallTimeout(call), call.state, call.questions)
+	raw, err := rt.callJevRecorded(ctx, meta, intakeCallTimeout(call), call.state, call.questions)
 	if err != nil {
 		return nil, err
 	}
@@ -1405,9 +1405,15 @@ type intakeAnswer struct {
 // by callJudgeWithin, and its record, success or failure, through
 // jevrecord.Observe. meta names the site and the decision the answer feeds;
 // meta.Scope is the gateway scope.
+// judgeCall is the existing direct Jev call site used by the older listed
+// entry points; new jobs should go through judgeJevJob/callJevRecorded.
 func (rt *Runtime) judgeCall(ctx context.Context, meta jevrecord.Meta, timeout time.Duration, state json.RawMessage, questions map[string]json.RawMessage) (json.RawMessage, error) {
+	return rt.callJevRecorded(ctx, meta, timeout, state, questions)
+}
+
+func (rt *Runtime) callJevRecorded(ctx context.Context, meta jevrecord.Meta, timeout time.Duration, state json.RawMessage, questions map[string]json.RawMessage) (json.RawMessage, error) {
 	switch meta.Site {
-	case "system1_verb", "subcall_judge", "desk_cast_judge", "inert_judge":
+	case "system1_verb", "subcall_judge", "desk_cast_judge", "inert_judge", "desk_mcp":
 		// Their question text is an agent's, so the record keeps its digest
 		// only.
 		meta.NoText = true
