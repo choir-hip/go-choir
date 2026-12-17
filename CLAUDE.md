@@ -145,28 +145,28 @@ A commit subject ends with its class and rollback, for example
 - Green and yellow: no model review. Orange: one seat. Red where a defect
   would be silent or irreversible: two seats. Re-review a red change after a
   blocking finding.
-- The author may not be a seat. Seat 2 is DeepSeek v4.1 flash (max) through
-  OMP (`--include omp-deepseek-v41-flash`). Seat 1 was Gemini 4 Hydrogen
-  (high) through OMP until 2026-11-17, when Google disabled Gemini Code
-  Assist on that account for third-party OAuth use
-  ([problem record](docs/problems/antigravity-login-suspended-2026-11-17.md));
-  the id is removed from the panel, not re-pointed, and it comes back only
-  through the official `agy` CLI, interactively, never an OAuth bridge
-  another tool drives. Devin, Opus, Sol and Luna do not run code review.
-- Seat 1 is Gemini 4 Hydrogen (high) through the official `agy` CLI in
-  print mode (owner, 2026-11-20: "we can now use, instead of sonnet for
-  review, agy gemini 4 hydrogen. if it hits rate limit return to sonnet"):
-  `agy --model gemini-4-hydrogen-high --mode plan -p="<prompt>"`, run in a
-  frozen copy, never through OMP or any OAuth bridge. On a rate limit seat
-  1 is a Claude Sonnet subagent (owner, 2026-11-18). Either way the seat is
-  given the code and not the author's conclusion, and is never the agent
-  that wrote the change. Tier 2 is seat 1 and seat 2 together. Re-review after a blocking finding and tier 1 use
-  seat 2.
+- The author may not be a seat. Review seats (owner, 2026-12-16: "i see we used
+  hydrogen for review. lets not do that anymore. instead, deepseek from opencode
+  and sonnet from claude as review seats"):
+  - **Seat 1:** DeepSeek v4.1 Flash via OpenCode (`providerInstanceId: "opencode"`,
+    `model: "opencode-go/deepseek-v4.1-flash"`; not OMP, which is not built into
+    T3).
+  - **Seat 2:** Claude Sonnet 5.5 via Claude (`providerInstanceId: "claudeAgent"`,
+    `model: "claude-sonnet-5-5"`).
+  Each seat is given the code and not the author's conclusion, and is never the
+  agent that wrote the change. Tier 2 (red) uses seat 1 and seat 2 together.
+  Tier 1 (orange) and re-review after a blocking finding use a non-author seat.
+  Devin, Opus, Sol, Luna and Gemini 4 Hydrogen do not run code review.
 - Guest-security paths need the `Security-Effect` and
   `Security-Effect-Reviewed-By` trailers (`scripts/check-guest-security-epoch`).
   Never write a review trailer that no review backs.
-- Models: Opus for open-ended design only; Sonnet for investigation, building
-  and review. Builders work in their own worktrees; a push to a `lane/<name>`
+- Models (owner, 2026-12-16): Gemini 4 Neon (`antigravity`/`gemini-4-neon`) for
+  orchestration (Sonnet does not orchestrate); Opus for open-ended design only;
+  for workers (investigation, building, testing), use Claude Sonnet 5.5 through
+  Antigravity (`antigravity`/`claude-sonnet-5-5`) first to conserve tokens,
+  falling back to DeepSeek v4.1 Flash via OpenCode
+  (`opencode`/`opencode-go/deepseek-v4.1-flash`) when Antigravity Sonnet runs
+  low (not Hydrogen, not OMP). Builders work in their own worktrees; a push to a `lane/<name>`
   branch runs CI on GitHub Actions with no deploy, and that is where a
   builder's full suite runs (owner, 2026-12-01: "I don't want GitHub actions
   behind a flag"). The build VM was removed on 2026-12-06 (owner); builders compile on the Mac in their lanes. Never `pkill`; kill only your own PIDs.
