@@ -28,6 +28,12 @@ metamission:
     status: complete
     depends_on: []
     note: 'COMPLETE (2026-12-17, origin/main 0ce75c45d + aadefbffa + 689496f28 + c17026300): D0-D3c all landed, deployed, and proved live on staging with +510.7 GiB total reclaimed (Node B 49.18->169.18 GiB free / 64%, Node A 185.23->428.79 GiB free / 55%, /Volumes/ChoirArchive 8.9->156 GiB free / 66%); Matrix federation proved; live S3 restic backups + 45s timed d@e restore drill + verify proved and Node B legacy push to Node A retired; fail-closed superseded-image reaper deployed; 5,066 sealed tape-seg (136.43 GB), 38,845 capture-bodies (2.56 GB, ongoing daily), and 16,347,311 append receipts (30 GB->4,059 MB after VACUUM FULL) cold-tiered to S3 with verified corpusd read-through. Claim 20261216T2245Z settled false (brier 0.64) strictly on Node B quantitative free-space thresholds.'
+  - id: K12
+    path: docs/definitions/choir-autoradio-testflight-batch1-2026-12-16.md
+    readiness: reviewed
+    status: working
+    depends_on: []
+    note: 'ACTIVE (owner, 2026-12-16, dedicated Neon orchestrator): Autoradio TestFlight Batch 1 (A0-A5) — end-to-end podcast clips, radio citation-mark stripping, measured content loading speedups & Exact 100ms turn-budget hotspots, persisted Exact playback/loading ring-buffer telemetry + loop detector + minimal native MetricKit/AVAudioSession crash/hang upload to the owner''s Choir computer, and verified iOS Release archive for internal TestFlight dogfooding.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
@@ -93,6 +99,10 @@ decisions_for_the_owner:
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
 - on: 2026-12-16
+  decision: launch K12 Autoradio TestFlight Batch 1 mission under dedicated Neon orchestrator
+  said: '"note, we still havent gotten the podcast fixes onto my phone; so theyre not on testflight or app store either. indeed, since app goes through review, i want to batch a bunch of changes. theres that, and other fixed needed. some, to speed up the loading of content, i recall trying and failing to do. others, which involve bugs that cause playback loops or crashes, are hard to describe and will require using-with-telemetry and/or reporting crash logs." and "spin up a dedicated Autoradio mission & Neon orchestrator"'
+  read_as: 'Added K12 (docs/definitions/choir-autoradio-testflight-batch1-2026-12-16.md) as an active campaign mission alongside K9 under a dedicated Gemini 4 Neon orchestrator: A0 goal file/claim, A1 podcast clips end-to-end, A2 radio citation marks fix, A3 measured loading speedups & Exact turn-budget hotspots, A4 persisted Exact ring-buffer/loop telemetry + minimal native MetricKit/AVAudioSession reporter to user''s Choir computer, A5 TestFlight Build 1 verification and Release archive.'
+- on: 2026-12-16
   decision: launch K11 tiered storage, disk reclamation, and S3 cold archive mission
   said: '"Hmm, we need to clean up node b disk. What can we get rid of? What''s redundant? What can be stored on node a only? And our slow local disk backup (choirarchive external drive on this Mac). And don''t we have an aws s3 backup now? Let''s think about the data architecture. We shouldn''t be using node b as cold storage." and "make all 3 steps a new mission (confirming deletion of mike-node-a from choirarchive) and start it with a new neon orchestrator"'
   read_as: 'Added K11 (docs/definitions/choir-tiered-storage-and-s3-cold-archive-2026-12-16.md) as an active campaign mission alongside K9 under a dedicated Gemini 4 Neon orchestrator: D1 immediate reclamation (including mike-node-a on ChoirArchive) + deploy/Matrix unblock, D2 backup fix + S3 restic B2/B3 restore drill + superseded-image reaper, D3 permanent S3 cold-tiering for sealed tape-seg, capture-bodies, append receipts, and file-cas chunks.'
@@ -132,8 +142,8 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'K9 (all 9 stations WM0-WM8 landed and live on staging at 099620c8b; awaiting GITHUB_ACTIONS_TOKEN + d@e live staging proofs) + K10 (complete at 5e8e68439 + f2f8a36e4) + K11 (complete at c17026300: 4-tier storage, S3 backups + restore drill, superseded reaper, and S3 cold tiering live on staging). Station S5b home service VMs & HTTP ingress also live at acea8f450.'
-  source_ref: origin/main c17026300
+  slice: 'K9 (all 9 stations WM0-WM8 landed and live on staging at 099620c8b; awaiting GITHUB_ACTIONS_TOKEN + d@e live staging proofs) + K10 (complete at 5e8e68439 + f2f8a36e4) + K11 (complete at c17026300) + K12 (active: Autoradio TestFlight Batch 1, stations A0-A5).'
+  source_ref: origin/main 259a7d975
   deploy_identity: 'staging node-b and node-a on c170263001470679805a7025e9fa7d962e308edd (CI 49963730109, activated 2026-12-17T03:17:35Z; Node B 169.18 GiB free, Node A 428.79 GiB free)'
   candidate:
     id: none
@@ -163,7 +173,7 @@ now:
     main_uncertainty: 'For K9: live 7-day lane-CI Brier skill once GITHUB_ACTIONS_TOKEN is provisioned on Node B and d@e staging acceptance drills complete.'
     next_observation: 'Owner provisioning of GITHUB_ACTIONS_TOKEN on Node B + POST /api/worldmachine/ci-schedule, and d@e staging acceptance drills.'
   blocker_or_risk: 'K9 7-day lane-CI Brier clock awaits owner provisioning read-only GITHUB_ACTIONS_TOKEN on Node B; K11 follow-ups are wiring a go-choir-s3-backup-freshness timer and retargeting Mac scripts/drive-backup-sync from node-a:/srv/choir-backup to S3.'
-  next_action: 'Finish K9 d@e staging proofs and provision GITHUB_ACTIONS_TOKEN; schedule K11 follow-ups (S3 freshness timer, Mac drive-backup-sync retargeting).'
+  next_action: 'Execute K12 stations A1-A5 for Autoradio TestFlight Batch 1; finish K9 d@e staging proofs and provision GITHUB_ACTIONS_TOKEN; complete K11 follow-ups (S3 freshness timer, Mac drive-backup-sync retargeting).'
 receipts: []
 ---
 
