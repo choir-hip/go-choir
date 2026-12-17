@@ -10,8 +10,21 @@ import { ORIGIN } from './app.ts';
 import { COMPUTER_ID_NAME, KEY_ID_NAME, KEY_NAME } from './app-signin.ts';
 import type { Storage } from './app.contract.d.ts';
 import { WORDS } from './words.ts';
+import { clock } from './clock.ts';
+import { recordHttp } from './telemetry.ts';
 
 export { ORIGIN };
+
+/** One HTTP telemetry mark: route template, method, status and latency from the passed clock fact only (never a URL query, header, key or body). */
+function noteHttp(method: string, path: string, status: number, started: number, outcome: 'ok' | 'http_error' | 'network' | 'timeout' | 'not_json', reqGen: number): void {
+  if (reqGen !== generation) return;
+  try {
+    const end = clock.ms;
+    const latency = started > 0 && end >= started ? end - started : 0;
+    recordHttp({ method, path, status, latencyMs: latency, outcome, at: end > 0 ? end : started });
+  } catch { /* telemetry never breaks a request */ }
+}
+const timedOut = (e: unknown): boolean => (e as { kind?: string } | null)?.kind === 'Timeout' || (e as { name?: string } | null)?.name === 'TimeoutError';
 
 /** How long a request may take before it fails (milliseconds). A deadline, not a rate limit. */
 export const TIMEOUT_MS = 15000;
@@ -26,7 +39,12 @@ export function url(path: string, query: Query = {}): string {
 
 /** GET a public route as text, for a body too large to parse whole (a published story's bundle). */
 export async function getText(path: string, query: Query = {}): Promise<string> {
-  const response = await fetch(url(path, query), { method: 'GET', headers: { accept: 'application/json' }, exactTimeout: TIMEOUT_MS } as RequestInit);
+  const started = clock.ms > 0 ? clock.ms : 0;
+  const reqGen = generation;
+  let response: Response;
+  try { response = await fetch(url(path, query), { method: 'GET', headers: { accept: 'application/json' }, exactTimeout: TIMEOUT_MS } as RequestInit); }
+  catch (e) { noteHttp('GET', path, 0, started, timedOut(e) ? 'timeout' : 'network', reqGen); throw e; }
+  noteHttp('GET', path, response.status, started, response.ok ? 'ok' : 'http_error', reqGen);
   if (!response.ok) throw new Error(`${path} answered ${response.status}`);
   return response.text();
 }
@@ -36,13 +54,24 @@ export type Reply = { body: unknown; serverTime: number | null; raw: string };
 
 /** GET a public route. Throws on a transport error, a status outside 200 to 299 or a body that is not JSON. */
 export async function getJSON(path: string, query: Query = {}): Promise<Reply> {
-  const response = await fetch(url(path, query), { method: 'GET', headers: { accept: 'application/json' }, exactTimeout: TIMEOUT_MS } as RequestInit);
-  if (!response.ok) throw new Error(`${path} answered ${response.status}`);
+  const started = clock.ms > 0 ? clock.ms : 0;
+  const reqGen = generation;
+  let response: Response;
+  try { response = await fetch(url(path, query), { method: 'GET', headers: { accept: 'application/json' }, exactTimeout: TIMEOUT_MS } as RequestInit); }
+  catch (e) { noteHttp('GET', path, 0, started, timedOut(e) ? 'timeout' : 'network', reqGen); throw e; }
+  if (!response.ok) {
+    noteHttp('GET', path, response.status, started, 'http_error', reqGen);
+    throw new Error(`${path} answered ${response.status}`);
+  }
   const raw = await response.text();
   // A large reply (a story bundle was 1.6 MB): its text and its JSON are not decoded in one turn (Exact gives a turn about 100 ms of CPU; Bun has no scheduler).
   if (raw.length > 200_000) { const sc = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler; if (sc?.yield) await sc.yield(); }
   let body: unknown;
-  try { body = JSON.parse(raw); } catch { throw new Error(`${path} answered a body that is not JSON`); }
+  try { body = JSON.parse(raw); } catch {
+    noteHttp('GET', path, response.status, started, 'not_json', reqGen);
+    throw new Error(`${path} answered a body that is not JSON`);
+  }
+  noteHttp('GET', path, response.status, started, 'ok', reqGen);
   const date = response.headers.get('date');
   const parsed = date ? Date.parse(date) : NaN;
   return { body, serverTime: Number.isFinite(parsed) ? parsed : null, raw };
@@ -344,10 +373,15 @@ async function send(path: string, opts: Authed, accept: string, extra: Record<st
   if (!path.startsWith('/auth/') && path !== STATUS_PATH) {
     try { headers['X-Choir-Computer'] = await computerId(key, sess.computerId); } catch (e) { console.log(`api: computer id failed: ${e instanceof Error ? e.name : 'error'}`); throw e; }
   }
+  const started = clock.ms > 0 ? clock.ms : 0;
+  const reqGen = generation;
   try {
-    return { r: await fetch(authedURL(path, opts.query), { method, headers, body, exactTimeout: opts.timeoutMs ?? AUTHED_TIMEOUT_MS, redirect: 'manual', ...extra } as RequestInit), key };
+    const r = await fetch(authedURL(path, opts.query), { method, headers, body, exactTimeout: opts.timeoutMs ?? AUTHED_TIMEOUT_MS, redirect: 'manual', ...extra } as RequestInit);
+    noteHttp(method, path, r.status, started, r.ok ? 'ok' : 'http_error', reqGen);
+    return { r, key };
   } catch (e) {
     const timed = (e as { kind?: string } | null)?.kind === 'Timeout' || (e as { name?: string } | null)?.name === 'TimeoutError';
+    noteHttp(method, path, 0, started, timed ? 'timeout' : 'network', reqGen);
     throw new Error(scrub(`${timed ? 'timeout' : 'network'}: ${e instanceof Error ? e.message : 'request failed'}`, key));
   }
 }

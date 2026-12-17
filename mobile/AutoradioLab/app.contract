@@ -381,6 +381,9 @@ component Autoradio
     actNow
     about
     bld
+    diag
+    diagBusy
+    sendDiagnostics
     themeDoc
     editThemeDoc
     loadThemeDoc

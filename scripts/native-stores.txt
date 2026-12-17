@@ -22,6 +22,7 @@ mobile/AutoradioKit/Sources/AutoradioKit/Core.swift | LabConfiguration | unruled
 mobile/AutoradioKit/Sources/AutoradioKit/Configurator.swift | voice-configuration.json | kept:the device probe and the plan chosen for it (chip, memory, disk, model plan); no content of the person | 2
 mobile/AutoradioKit/Sources/AutoradioKit/Choir/ClipLocator.swift | autoradio-clips | wiped:clips (ClipLocator.wipe; the folder is also emptied at launch) | 4
 mobile/AutoradioKit/Sources/AutoradioKit/TakeSession.swift | take- | wiped:takes (TakeSession.discard, AccountWipe.removeTakeScratch) | 2
+mobile/AutoradioKit/Sources/AutoradioKit/DiagnosticsCollector.swift | diagnostics.json | wiped:diagnostics (DiagnosticsCollector.wipe, registered in AccountWipe and invoked by wipeNativeDiagnostics) | 3
 mobile/AutoradioKit/Sources/AutoradioKit/Voice/SpeakerProfile.swift | MikeVoice | wiped:voice-profile (SpeakerGate.forget) | 3
 # --- UserDefaults
 mobile/AutoradioKit/Sources/AutoradioKit/PlayerControls.swift | autoradio.playbackSpeed | kept:a playback-speed setting of the phone, not the person's content | 1

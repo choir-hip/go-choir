@@ -28,6 +28,7 @@ const ALLOWED: Record<string, string> = {
   'steer.ts': 'a SignedOutError (any reason) keeps the tap queued as offline and says nothing',
   'imported-source.ts': 'a list that failed for any sign-in reason (none, refused, locked, unknown) arms no retry wait: the next read lists again; it says nothing to the person',
   'take-session.ts': 'signInNotice asks unreadableWords first',
+  'telemetry-report.ts': 'the diagnostic upload error mapping asks unreadableWords first: a locked or unknown key shows the unreadable words and is not called signed out; only none/refused are signedout, and a generation change while uploading is dropped as signed out',
   'texture-edit.ts': 'sentence asks unreadableWords first; isOffline treats an unreadable key as offline (kept and retried)',
   'textures.ts': 'failure words read e.reason: locked and unknown get WORDS.locked and WORDS.unknown',
   'themes.ts': 'failure words read e.reason: locked and unknown get WORDS.locked and WORDS.unknown',

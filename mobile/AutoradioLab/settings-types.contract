@@ -60,3 +60,8 @@ shape AboutInfo
   app: string
   base: string
   signedIn: bool
+
+// The About page's "Send Diagnostic Report" status (telemetry-report.ts): status is idle | sent | error | signedout | busy.
+shape DiagnosticStatus
+  status: string
+  message: string

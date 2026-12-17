@@ -37,6 +37,7 @@ import { loadKept, takesOf, type Kept, type Take } from './takes.ts';
 import { seamNet } from './takes.ts';
 import { clock, now as clockNow } from './clock.ts';
 import { heldClips, type Clip } from './clips.ts';
+import { recordCache } from './telemetry.ts';
 import { decodeEntry, type Entry, type Sheet } from './runsheet-model.ts';
 import type { Storage as RunStorage } from './runsheet-store.ts';
 import type { RadioFacts } from './radio-page.ts';
@@ -135,10 +136,11 @@ async function storyText(route: string, storage?: Store): Promise<{ title: strin
   // route, and a caller that hands the address loses its scheme here.
   const path = route.startsWith('pub:') ? route.slice(4) : route;
   const held = wordCache.get(path);
-  if (held) return held;
+  if (held) { recordCache('story_words', true); return held; }
   // The story the phone already holds whole (the content store's sync, content.ts): spoken from the phone, with no request. A relaunch whose queue is paper stories starts at once, and offline.
   const kept = await heldWords(path, storage);
-  if (kept) { cacheWords(path, kept); return kept; }
+  if (kept) { recordCache('story_words', true); cacheWords(path, kept); return kept; }
+  recordCache('story_words', false);
   const words = storyWords(await getText('/api/platform/publications/resolve', { route: path }));
   if (words) cacheWords(path, words);
   return words;

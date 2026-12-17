@@ -1,3 +1,6 @@
+// NATIVE CODE — platform-only seam: this host registers the Exact package names; the diagnostics bridge registered here
+// (AutoradioModule+Diagnostics.swift / DiagnosticsCollector.swift) exists only because MetricKit and AVAudioSession are
+// iOS system frameworks that shared Exact TypeScript cannot access. UI, ring buffer, redaction, upload and wipes are shared.
 // The Exact side of the lab: AutoradioKit (copied in as Kit/*.swift by scripts/sync-exact-package.sh) behind
 // the @choir/autoradio interface. Exact owns the audio session; the kit only asks this adapter for a claim.
 import AVFoundation
@@ -173,6 +176,8 @@ public final class AutoradioModule: ExactPackage {
     var runtime: LabRuntime!
     var owner: PlatformSessionOwner!
     var choir: ChoirApp!
+    /// Thin platform-only seam for MetricKit crash/hang payloads and AVAudioSession notices (DiagnosticsCollector.swift).
+    let diagnostics: DiagnosticsCollector
     /// The last page a native module asked to open (see `requestPage`).
     var pageRequestState: (id: Int, address: String, title: String) = (0, "", "")
     /// name -> handler. Looked up first in `later`; the integrator's switch below answers the rest.
@@ -192,8 +197,9 @@ public final class AutoradioModule: ExactPackage {
 
     public init(context: ExactPackageContext) {
         self.context = context
-        Self.current = self
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Autoradio")
+        self.diagnostics = DiagnosticsCollector(directory: support)
+        Self.current = self
         #if os(macOS)
         ConsoleFile.install(directory: support)
         owner = PlatformSessionOwner(context: context) { [weak self] s in self?.context.log("AUTORADIO \(s)"); print("AUTORADIO \(s)") }
@@ -226,6 +232,7 @@ public final class AutoradioModule: ExactPackage {
         try? FileManager.default.removeItem(at: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Autoradio/files"))
         // The Swift build's run sheet, steer queue, opening cache and front titles: shared code keeps its own now, nothing reads these, and they hold the old account's text. Removed once at boot (and at sign-out).
         AccountWipe.removeOldBuildFiles(support: support, caches: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0])
+        choir.accountWipe.register("diagnostics") { [diagnostics] in diagnostics.wipe() }
         choir.accountWipe.register("open-pages") { OpenPageFacts.shared.wipe() }
         choir.accountWipe.register("app-files") {
             AccountWipe.removeFiles(["onboarding.json", "recent-files.json"].map { support.appendingPathComponent($0) })
@@ -241,6 +248,7 @@ public final class AutoradioModule: ExactPackage {
         registerVoice()
         registerQueue()          // lane autoradio-queue
         registerDeck()           // the deck: shared code commands it and reads its journal (Deck.swift)
+        registerDiagnostics()    // MetricKit/AVAudioSession platform seam read/ack/wipe by shared telemetry
         registerTakes()          // takes: record, review, publish (station L7)
         registerTalk()
         registerRetrieval()     // the voice turn's ask for passages (shared code answers) and the embedding model's ops

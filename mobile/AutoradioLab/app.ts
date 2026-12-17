@@ -3,13 +3,16 @@ import { paperFront } from './paper.ts';
 import { podcastEpisode, podcastHome, podcastPlay, podcastPlayhead, podcastQueue, podcastShow, podcastSubscribe, podcastUnsubscribe } from './podcast.ts';
 import { clipAct, showClips, storyClips } from './clips.ts';
 import { fileList, fileOpen, fileResolve, fileMkdir, fileDelete, fileRename, fileUpload } from './files.ts';
-import { adoptNative, authedJSON, bindStore, HTTPError, keyState, nativeLater, segment, signedOutStatus, isSignedOut } from './api.ts';
+import { accountGeneration, adoptNative, authedJSON, bindStore, HTTPError, keyState, nativeLater, segment, signedOutStatus, isSignedOut } from './api.ts';
 import { settingsAccount, aboutPage } from './settings.ts';
 import { settingsComputer, computerAct } from './computer.ts';
 import { activityPage } from './activity.ts';
 import { onboardingPage, onboardingAct, liveEnv as onboardingEnv } from './onboarding.ts';
 import * as cards from './cards.ts';
 import { aboutBuild } from './about.ts';
+import { bindTelemetryStorage, ensureTelemetryLoaded, flushTelemetryIfDue, telemetryEpoch } from './telemetry.ts';
+import { diagnosticsStatus, sendDiagnosticReport } from './telemetry-report.ts';
+import { resetLapClock } from './lap.ts';
 import { accountNative, accountSettled, accountSignOut, adoptKey, settleAccount } from './account.ts';
 import { clearDemoLeftovers, demoLeftoversSettled } from './demo-leftovers.ts';
 import * as pages from './pages.ts';
@@ -125,6 +128,8 @@ fs.read app:/data/onboarding.json
 fs.write app:/data/onboarding.json
 fs.read app:/data/consent.json
 fs.write app:/data/consent.json
+fs.read app:/data/telemetry.json
+fs.write app:/data/telemetry.json
 sqlite.open app:/data/content.db`;
 
 // The sign-in's environment: the platform's passkey screen, the secret store of this answer, and a revoke for a key that is minted and not kept. The key passes through this data layer only.
@@ -159,6 +164,10 @@ const sources: Sources = {
   settingsAccount: ([signedIn, tick]) => settingsAccount({ signedIn, tick }),
   // The About page's build rows (about.ts): the app's baked-in commit and the server's, from /health.
   aboutBuild: ([tick]) => aboutBuild({ tick }),
+  // Send Diagnostic Report (telemetry-report.ts): the shared ring buffer + native strict MetricKit/AVAudioSession bridge,
+  // uploaded to the signed-in listener's own computer at Reports/autoradio-diag-<stamp>.json; the status row reads the result.
+  diagnosticSend: ([signedIn, appVersion, platform], _s, storage) => sendDiagnosticReport({ signedIn: signedIn === true, appVersion: String(appVersion ?? ''), platform: String(platform ?? '') }, storage as never),
+  diagnosticsStatus: ([_tick]) => diagnosticsStatus(),
   // Settings: the Computer page (computer.ts), Activity (activity.ts) and About's app rows over the native facts (`settingsFacts`).
   settingsComputer: ([signedIn, tick]) => settingsComputer({ signedIn, tick }),
   computerAct: ([op, signedIn]) => computerAct(op, signedIn),
@@ -347,5 +356,21 @@ export const answer: Answer = async (source, args, store, storage, native) => {
   // What demo mode (deleted 2026-11-20) left in the shared files of a phone that was in it (demo-leftovers.ts): one attempt per process, finished before the first source runs, so the
   // modules that keep the open pages and the recent files in memory load from the cleaned files. A failed write is retried at the next launch.
   if (source !== 'accountSignOut' && !demoLeftoversSettled()) await clearDemoLeftovers(storage);
-  return sources[source](args, store, storage, native);
+  if (source === 'accountSignOut') return sources[source](args, store, storage, native);
+  // Playback/loading telemetry: load the bounded ring buffer once, mark the start of a turn for lap timing, and
+  // coalesce writes at the answer boundary (urgent errors/loop detections flush at once; a write never blocks recording).
+  bindTelemetryStorage(storage as never);
+  const tEpoch = telemetryEpoch();
+  const entryGen = accountGeneration();
+  try { await ensureTelemetryLoaded(storage as never); } catch { /* no storage (web) keeps the ring in memory */ }
+  resetLapClock();
+  // If sign-out wiped telemetry while ensureTelemetryLoaded was awaiting disk, do not start a stale diagnosticSend under the new epoch.
+  if (source === 'diagnosticSend' && (tEpoch !== telemetryEpoch() || entryGen !== accountGeneration())) return diagnosticsStatus();
+  try {
+    return await sources[source](args, store, storage, native);
+  } finally {
+    if (tEpoch === telemetryEpoch()) {
+      try { await flushTelemetryIfDue(storage as never); } catch { /* telemetry never breaks an answer */ }
+    }
+  }
 };

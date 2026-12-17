@@ -14,7 +14,7 @@
 //   settings-about-*, settings-voice-components.
 // Every colour, face, radius and shadow is a theme token (th.*, tx.*); a theme's own preview card paints from the card's data.
 use Theme, ThemeList, ThemeCard, ThemeExtras, LearnedInfo, ThemeCards, ChoirAuth, VoiceProfile from "@choir/autoradio"
-use SettingsAccount, AboutBuild, SettingsComputer, AboutInfo from "./settings-types.contract"
+use SettingsAccount, AboutBuild, SettingsComputer, AboutInfo, DiagnosticStatus from "./settings-types.contract"
 use AccountView from "./account-state-types.contract"
 use DeleteView from "./account-types.contract"
 use ToolScroll, Card, Btn, SegmentedTrack, SegmentFace, SelectMark, RowRule, PlainList, dyn from "./ui.contract"
@@ -504,6 +504,9 @@ component AboutScreen
     tx: ThemeExtras
     about: AboutInfo
     bld: AboutBuild
+    diag: DiagnosticStatus
+    diagBusy: bool
+    sendDiagnostics: action
   view
     ToolScroll(id="settings")
       ScreenTitle(label="About", back=true)
@@ -516,3 +519,10 @@ component AboutScreen
           FactRow(label="Server build", value=(bld.server == "" ? "not reported" : bld.server), mono=true, testId="settings-about-server")
           Hairline()
           FactRow(label="Server", value=(about.base == "" ? "-" : about.base), mono=true, testId="settings-about-base")
+      SectionLabel(label="Diagnostics")
+      text "Sends recent playback events, errors, and crash or hang summaries to your own Choir computer in Reports. No messages, notes, emails or account details are included." font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted
+      column gap=8 width="100%"
+        button press=sendDiagnostics disabled=diagBusy testId="settings-about-diag" appearance="none" width="100%"
+          ActionButton(label=(diagBusy ? "Sending…" : "Send Diagnostic Report"), testId="settings-about-diag-box", primary=false, danger=false)
+        if diag.message != ""
+          text diag.message testId="settings-about-diag-message" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=(diag.status == "error" ? th.danger : th.muted)

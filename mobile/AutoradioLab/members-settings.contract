@@ -4,7 +4,7 @@
 use settingsFacts from "@choir/autoradio"
 use ThemeCards, ThemeExtras, SettingsAck, LearnedInfo, SettingsFacts from "@choir/autoradio"
 
-use SettingsAccount, AboutBuild, SettingsComputer, ActivityInfo, AboutInfo, SettingsTime from "./settings-types.contract"
+use SettingsAccount, AboutBuild, SettingsComputer, ActivityInfo, AboutInfo, SettingsTime, DiagnosticStatus from "./settings-types.contract"
 use DeleteView, DeleteEnd from "./account-types.contract"
 
 members Autoradio
@@ -42,6 +42,16 @@ members Autoradio
   // The commits (shared code, about.ts): the app's own and the server's. The tick is the Refresh button's.
   resource bld = aboutBuild(acctTick) as shape AboutBuild else empty()
   mutation sm as shape SettingsAck
+  // Send Diagnostic Report (about.ts / telemetry-report.ts): one bounded redacted bundle to the listener's own computer;
+  // the status row reads the shared module's last result after the send settles.
+  mutation diagSend as shape DiagnosticStatus then bumpDiag
+  state diagTick = 0
+  derive diagBusy = pending(diagSend)
+  resource diag = diagnosticsStatus(diagTick) as shape DiagnosticStatus else empty(status="idle", message="")
+  action bumpDiag
+    diagTick = diagTick + 1
+  action sendDiagnostics
+    send diagSend = diagnosticSend(au.signedIn, about.app, hpg.platform)
 
   // The id of a theme Texture typed in Appearance.
   state themeDoc = ""

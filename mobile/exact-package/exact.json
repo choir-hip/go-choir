@@ -127,6 +127,12 @@
       "acked": "number",
       "journal": "DeckEvent[]"
     },
+    "DiagnosticsData": {
+      "native": "string",
+      "metrics": "string",
+      "audio": "string",
+      "remaining": "number"
+    },
     "HearItRow": {
       "clipID": "string",
       "show": "string",
@@ -747,6 +753,24 @@
     {
       "send": "deckWipe",
       "answers": "DeckState"
+    },
+    {
+      "source": "diagnostics",
+      "live": true,
+      "answers": "DiagnosticsData",
+      "options": {
+        "action": "string",
+        "ids": "string",
+        "tick": "number"
+      },
+      "substitute": {
+        "default": {
+          "native": "unavailable",
+          "metrics": "[]",
+          "audio": "[]",
+          "remaining": 0
+        }
+      }
     },
     {
       "source": "voiceSetupFacts",

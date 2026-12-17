@@ -23,6 +23,7 @@ plugin({
         deckAct: (options: Record<string, unknown>) => packageCall('deckAct', options),
         deckAck: (options: Record<string, unknown>) => packageCall('deckAck', options),
         deckWipe: () => packageCall('deckWipe', {}),
+        diagnostics: (options: Record<string, unknown>) => packageCall('diagnostics', options),
       },
       loader: 'object',
     }));
@@ -38,6 +39,7 @@ async function packageCall(name: string, args: Record<string, unknown>): Promise
   const { adoptedNative } = await import('./api.ts');            // after the plugin is registered, never before
   const native = adoptedNative();
   if (native?.later) {
+    if (name === 'diagnostics') return native.later({ op: 'diagnostics', ...args });
     // The app-module bus flattened an item into the op's args; the package nests it under `item`.
     const item = (args.item ?? {}) as Record<string, unknown>;
     const flat = name === 'deckPlay' ? { ...item } : name === 'deckEnqueue' ? { ...item, at: args.at } : args;

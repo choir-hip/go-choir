@@ -69,6 +69,9 @@ path mobile/exact-package/apple/AutoradioModule.swift the module class that regi
 path mobile/exact-package/apple/AutoradioModule+Retrieval.swift the native side of the voice turn's ask: gathers the facts only native holds (the Swift run sheet, open pages, the page's text) and raises the ask
 path mobile/exact-package/apple/AutoradioModule+Voice.swift the voice cards' native side
 path mobile/exact-package/apple/AutoradioModule+Onboarding.swift first run's voice side: the models' setup, the microphone check, the hearing sentence and the voice at the topic screen, as facts and narrow calls (the steps are AutoradioLab/onboarding.ts)
+path mobile/AutoradioKit/Sources/AutoradioKit/DiagnosticsCollector.swift platform-only MetricKit (MXMetricManagerSubscriber crash/hang/CPU/disk diagnostics) and AVAudioSession interruption/route-change/media-services-reset notifications: iOS-only system frameworks shared Exact TypeScript cannot access; bounded native store only, all formatting/redaction/upload is shared code
+path mobile/exact-package/apple/AutoradioModule+Diagnostics.swift platform-only Exact bridge (read/ack/wipe) for DiagnosticsCollector's MetricKit and AVAudioSession events; decides nothing
+name diagnostics platform-only MetricKit crash/hang and AVAudioSession notice read/ack/wipe source for shared telemetry (absent/substitute default on web and Android)
 
 # --- the voice turn's own calls to the computer (the native server client exists ONLY for these: the turn's desk, System 1 and Texture stages)
 path mobile/AutoradioKit/Sources/AutoradioKit/Choir/ChoirDesk.swift the voice turn's Texture desk stage: sends the listener's words at turn time (ChoirDesk.swift:57 onward) and speaks each revision as it streams
