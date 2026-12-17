@@ -47,11 +47,12 @@ func TestScriptaCorpusHandoffPublishesAndIndexesForRetrieval(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 	owner := "owner-scripta-1"
+	scriptaUser := "scripta-user-1"
 	content := "Grounded field note: the retention schedule keeps records for seven years. Quote this sentence."
 	hash := sha256Hex([]byte(content))
 	req := testScriptaHandoff(owner, content, hash, now)
 	req.Metadata.Provenance.Origin = "scripta"
-	req.Metadata.Provenance.UserID = owner
+	req.Metadata.Provenance.UserID = scriptaUser
 	req.Metadata.Provenance.ExtractedAt = now.Format(time.RFC3339Nano)
 
 	body, err := json.Marshal(req)
@@ -75,12 +76,14 @@ func TestScriptaCorpusHandoffPublishesAndIndexesForRetrieval(t *testing.T) {
 
 	// Wrong consent/hash/content are refused by the receiver itself.
 	for name, mutate := range map[string]func(*ScriptaCorpusHandoffRequest){
-		"no consent":   func(r *ScriptaCorpusHandoffRequest) { r.Consent.Granted = false },
-		"nonpublic":    func(r *ScriptaCorpusHandoffRequest) { r.Consent.Audience = "private" },
-		"wrong owner":  func(r *ScriptaCorpusHandoffRequest) { r.Consent.GrantedBy = "someone-else" },
-		"wrong hash":   func(r *ScriptaCorpusHandoffRequest) { r.Consent.ContentSHA256 = strings.Repeat("0", 64) },
-		"bad content":  func(r *ScriptaCorpusHandoffRequest) { r.Content = "changed after consent" },
-		"wrong schema": func(r *ScriptaCorpusHandoffRequest) { r.Schema = "other" },
+		"no consent":         func(r *ScriptaCorpusHandoffRequest) { r.Consent.Granted = false },
+		"nonpublic":          func(r *ScriptaCorpusHandoffRequest) { r.Consent.Audience = "private" },
+		"wrong owner":        func(r *ScriptaCorpusHandoffRequest) { r.Consent.GrantedBy = "someone-else" },
+		"wrong hash":         func(r *ScriptaCorpusHandoffRequest) { r.Consent.ContentSHA256 = strings.Repeat("0", 64) },
+		"bad content":        func(r *ScriptaCorpusHandoffRequest) { r.Content = "changed after consent" },
+		"wrong schema":       func(r *ScriptaCorpusHandoffRequest) { r.Schema = "other" },
+		"no provenance user": func(r *ScriptaCorpusHandoffRequest) { r.Metadata.Provenance.UserID = "" },
+		"wrong origin":       func(r *ScriptaCorpusHandoffRequest) { r.Metadata.Provenance.Origin = "other" },
 	} {
 		bad := req
 		mutate(&bad)

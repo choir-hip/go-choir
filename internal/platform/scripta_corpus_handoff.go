@@ -96,9 +96,12 @@ func validateScriptaCorpusHandoff(ownerID string, req ScriptaCorpusHandoffReques
 		return fmt.Errorf("consent granted_at is stale or out of range")
 	}
 	md := req.Metadata
+	// Provenance names the Scripta user/account that owns the document; it
+	// differs from the linked Choir owner (ownerID), who authenticates this
+	// handoff and grants consent.
 	if strings.TrimSpace(md.SourceKind) != "scripta_document" ||
 		strings.TrimSpace(md.Provenance.Origin) != "scripta" ||
-		strings.TrimSpace(md.Provenance.UserID) != ownerID ||
+		strings.TrimSpace(md.Provenance.UserID) == "" ||
 		strings.TrimSpace(md.DocumentID) == "" || strings.TrimSpace(md.VersionID) == "" {
 		return fmt.Errorf("metadata must identify a Scripta document and its provenance")
 	}
