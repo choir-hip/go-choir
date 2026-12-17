@@ -2,7 +2,7 @@
   "$schema": "../.exact-src/scripts/app.schema.json",
   "name": "Autoradio 1",
   "short_name": "Autoradio 1",
-  "version": "1.0",
+  "version": "1.1",
   "id": "news.choir.autoradio",
   "start_url": "/",
   "display": "standalone",

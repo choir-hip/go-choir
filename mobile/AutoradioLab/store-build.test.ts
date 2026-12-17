@@ -87,11 +87,11 @@ const BASE = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: process.env.HOME ?? 
 
 describe('the build identity (app-identity.sh over the real app.json)', () => {
   const id = (what: string, env: Record<string, string> = {}) => run(['/bin/sh', join(MOBILE, 'scripts', 'app-identity.sh'), what], { ...BASE, ...env });
-  test('I1 no variant is the production app: news.choir.autoradio, "Autoradio 1", version 1.0', () => {
+  test('I1 no variant is the production app: news.choir.autoradio, "Autoradio 1", version 1.1', () => {
     expect(id('id').out.trim()).toBe(PROD);
     expect(id('name').out.trim()).toBe('Autoradio 1');
     expect(id('variant').out.trim()).toBe('');
-    expect(id('version').out.trim()).toBe('1.0');
+    expect(id('version').out.trim()).toBe('1.1');
     expect(APP_JSON.app.id).toBe(PROD);
     expect(APP_JSON.id).toBe(PROD);
     expect(APP_JSON.app.name).toBe('Autoradio 1');
@@ -301,7 +301,7 @@ function writeCodesign(tr: Pick<Tree, 'bin'>, over: { id?: string; taskAllow?: b
 // An ipa as Exact writes one, for check-store-ipa.py: `info` overrides or (null) removes a key; `exe` is the executable's bytes (null: none in the archive); `profile` false leaves the profile out.
 function makeIpa(tr: Tree, name: string, o: { id?: string; info?: Record<string, unknown>; exe?: string | null; profile?: boolean; corrupt?: boolean } = {}) {
   const p = join(tr.t, name);
-  const base: Record<string, unknown> = { CFBundleExecutable: 'A', CFBundleIdentifier: o.id ?? PROD, CFBundleShortVersionString: '1.0', CFBundleVersion: '7', ExactBuildKind: 'archive', ExactDevMenu: false, ITSAppUsesNonExemptEncryption: false };
+  const base: Record<string, unknown> = { CFBundleExecutable: 'A', CFBundleIdentifier: o.id ?? PROD, CFBundleShortVersionString: APP_JSON.version, CFBundleVersion: '7', ExactBuildKind: 'archive', ExactDevMenu: false, ITSAppUsesNonExemptEncryption: false };
   const info: Record<string, unknown> = { ...base, ...(o.info ?? {}) };
   for (const k of Object.keys(info)) if (info[k] === null) delete info[k];
   const r = run(['/usr/bin/python3', '-I', '-c', 'import json,plistlib,sys,zipfile\nz=zipfile.ZipFile(sys.argv[1],"w")\nz.writestr("Payload/A.app/Info.plist",b"not a plist" if sys.argv[3]=="1" else plistlib.dumps(json.loads(sys.argv[2])))\nif sys.argv[5]=="1": z.writestr("Payload/A.app/embedded.mobileprovision",b"x")\nif sys.argv[4]!="-": z.writestr("Payload/A.app/A",sys.argv[4].encode())\nz.close()',
@@ -437,16 +437,16 @@ describe.skipIf(!MAC)('archive-store.sh builds and reads the ipa back', () => {
       expect(seen).toMatch(/args=\[exact\.mjs ios --device --archive \S+\.ipa --json\]/);
       expect(seen).toContain('EXACT_VARIANT=[unset]');
       expect(seen).toContain(`APP_ID=[${PROD}]`);
-      expect(seen).toContain('EXACT_VERSION=[1.0]');
+      expect(seen).toContain('EXACT_VERSION=[' + APP_JSON.version + ']');
       expect(seen).toMatch(/EXACT_BUILD_NUMBER=\[[1-9][0-9]{0,8}\]/);
       expect(seen).toContain('EXACT_NON_EXEMPT_ENCRYPTION=[false]');
       expect(seen).toContain('EXACT_DEV_MENU=[0]');
       expect(seen).toContain(`EXACT_IDENTITY=[${SHA}]`);
       expect(seen).toContain(`EXACT_PROFILE=[${realpathSync(profile)}]`);          // R2: absolute and canonical
       const build = /EXACT_BUILD_NUMBER=\[(\d+)\]/.exec(seen)![1];
-      expect(r.out).toContain('Autoradio-1-1.0-' + build + '.ipa');
+      expect(r.out).toContain('Autoradio-1-' + APP_JSON.version + '-' + build + '.ipa');
       expect(r.out).toContain(`bundle id: ${PROD}`);
-      expect(r.out).toContain('version: 1.0');
+      expect(r.out).toContain('version: ' + APP_JSON.version);
       expect(r.out).toContain(`build number: ${build}`);
       expect(r.out).toContain('ITSAppUsesNonExemptEncryption: false');
       expect(r.out + r.err).not.toContain(SHA);                                         // S5: the identity is named by Exact's JSON `signing` and by the environment, never by this script
@@ -803,7 +803,7 @@ describe('exact.sh runs only what is on its list (A1, A3, A4, G1, G2)', () => {
       refused(tr, ['ios', '--device', '--archive', '/tmp/p.ipa'], { ...STORE_ENV(tr, profile) }, 'archive-store.sh');                   // the retired marker, the store settings: nothing an environment says makes an archive
     } finally { tr.cleanup(); }
   });
-  const STORE_ENV = (tr: Tree, profile: string, over: Record<string, string> = {}): Record<string, string> => ({ AR_BUILD_KIND: 'store', AR_STORE_ARCHIVE: '1', EXACT_VERSION: '1.0', EXACT_BUILD_NUMBER: '42',
+  const STORE_ENV = (tr: Tree, profile: string, over: Record<string, string> = {}): Record<string, string> => ({ AR_BUILD_KIND: 'store', AR_STORE_ARCHIVE: '1', EXACT_VERSION: APP_JSON.version, EXACT_BUILD_NUMBER: '42',
     EXACT_NON_EXEMPT_ENCRYPTION: 'false', EXACT_IDENTITY: SHA, EXACT_PROFILE: profile, ...over });
   test('G1 exact.sh runs no archive: --archive in any spelling, for any identity and any environment, even a perfect store one (one route: archive-store.sh)', () => {
     const tr = tree();
@@ -1168,7 +1168,7 @@ describe('D5 the identity file is not replaceable for a store script', () => {
     const tr = tree();
     try {
       const profile = writeSigning(tr);
-      const fake = join(tr.t, 'fake-app.json'); writeFileSync(fake, readFileSync(join(MOBILE, 'AutoradioLab', 'app.json'), 'utf8').replace('"version": "1.0"', '"version": "0.1.0"'));
+      const fake = join(tr.t, 'fake-app.json'); writeFileSync(fake, readFileSync(join(MOBILE, 'AutoradioLab', 'app.json'), 'utf8').replace(`"version": "${APP_JSON.version}"`, '"version": "0.1.0"'));
       const a = archive(tr, { EXACT_IDENTITY: SHA, EXACT_PROFILE: profile, AR_APP_JSON: fake });
       expect(a.code).not.toBe(0); expect(a.err).toContain('archive-store:'); expect(a.err).toContain('AR_APP_JSON'); expect(existsSync(join(tr.bin, 'bun.last'))).toBe(false);
       const u = uploadOf(tr, makeIpa(tr, 'v.ipa', { info: { CFBundleShortVersionString: '0.1.0' } }), { AR_APP_JSON: fake });
@@ -1288,7 +1288,7 @@ describe.skipIf(!MAC)('F3 the tools are the system\'s, not the caller\'s PATH', 
       cpSync(join(tr.bin, 'security'), join(only, 'security'));
       for (const t of ['codesign', 'ditto']) { const f = join(tr.bin, t); writeFileSync(f, '#!/bin/sh\ntouch "' + tr.t + '/' + t + '.used"\nexit 0\n'); chmodSync(f, 0o755); }
       const ipa = makeIpa(tr, 'real-tools.ipa');
-      const r = run(['/usr/bin/python3', '-I', join(MOBILE, 'scripts', 'check-store-ipa.py'), '--tools', only, 'direct', ipa, PROD, '1.0'], tr.env());
+      const r = run(['/usr/bin/python3', '-I', join(MOBILE, 'scripts', 'check-store-ipa.py'), '--tools', only, 'direct', ipa, PROD, APP_JSON.version], tr.env());
       expect(r.code).not.toBe(0);
       expect(r.err, 'the real ditto unpacked it and the real codesign found it unsigned').toContain('signature does not verify');
       expect(existsSync(join(tr.t, 'codesign.used')) || existsSync(join(tr.t, 'ditto.used')), 'a stub on PATH was run').toBe(false);
@@ -1309,7 +1309,7 @@ describe.skipIf(!MAC)('F3 the tools are the system\'s, not the caller\'s PATH', 
     try {
       writeSigning(tr);
       const ipa = makeIpa(tr, 'direct.ipa');
-      const direct = (tools: string[]) => run(['/usr/bin/python3', '-I', join(MOBILE, 'scripts', 'check-store-ipa.py'), ...tools, 'direct', ipa, PROD, '1.0'], BASE);
+      const direct = (tools: string[]) => run(['/usr/bin/python3', '-I', join(MOBILE, 'scripts', 'check-store-ipa.py'), ...tools, 'direct', ipa, PROD, APP_JSON.version], BASE);
       expect(direct([]).code).not.toBe(0);                                                  // no tools directory: the system's tools, which refuse a fixture
       const r = direct(['--tools', tr.bin]); expect(r.code, r.err).toBe(0);
     } finally { tr.cleanup(); }
@@ -1562,7 +1562,7 @@ describe('the Android build harness', () => {
     } finally { tr.cleanup(); }
   });
 
-  test('H2 build-lab android carries the lab-one identity, version 1.0, build number and Android environment', () => {
+  test('H2 build-lab android carries the lab-one identity, app.json version, build number and Android environment', () => {
     const tr = tree();
     try {
       const r = run(['/bin/sh', join(tr.m, 'scripts', 'build-lab.sh'), 'android', '--install'], tr.env({
@@ -1573,7 +1573,7 @@ describe('the Android build harness', () => {
       expect(seen).toContain('args=[exact.mjs android --install');
       expect(seen).toContain(`APP_ID=[${LABONE}]`);
       expect(seen).toContain('EXACT_VARIANT=[lab-one]');
-      expect(seen).toContain('EXACT_VERSION=[1.0]');
+      expect(seen).toContain('EXACT_VERSION=[' + APP_JSON.version + ']');
       expect(seen).toContain('EXACT_BUILD_NUMBER=[42]');
       expect(seen).toContain('JAVA_HOME=[/jdk-21]');
       expect(seen).toContain('ANDROID_HOME=[/android-sdk]');
