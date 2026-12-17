@@ -172,6 +172,14 @@ type citationInput struct {
 	State    string          `json:"state"`
 }
 
+// CaptureBodyStore is the service's capture body store (nil on a nil service).
+func (s *Service) CaptureBodyStore() *CaptureBodyStore {
+	if s == nil {
+		return nil
+	}
+	return s.captureBodies
+}
+
 // NewService builds a platform Service. signingKeyPath is the platform Ed25519
 // signing key (loaded or auto-created); an empty path disables D6 signing
 // (signatures omitted, publish still works) for callers that opt out.

@@ -78,6 +78,9 @@ type healthResponse struct {
 	// path and the reader (docs/reports/tape-volume-forward-fix-and-surgery-2026-10-19.md
 	// section 4.5): files created per 1,000 pins without SSH.
 	Tape *TapeDiagnostics `json:"tape,omitempty"`
+	// CaptureBodies is the capture-body store's S3 cold read-through: whether
+	// it is attached and its hit, cache-hit and fetch-error counters (K11 D3b).
+	CaptureBodies *CaptureBodiesHealth `json:"capture_bodies,omitempty"`
 	// PlacementFence is the epoch fence (placement_fence.go): active when the
 	// placements table answers. corpusd keeps no copy of any epoch: the tape
 	// head and the key release read the placement row FOR SHARE in their own
@@ -170,6 +173,7 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	if h != nil && h.service != nil {
 		tape := h.service.TapeDiagnostics()
 		resp.Tape = &tape
+		resp.CaptureBodies = h.service.CaptureBodyStore().Health()
 	}
 	if h != nil && h.service != nil && h.service.store != nil {
 		fence := h.service.store.placementFenceHealth(r.Context())

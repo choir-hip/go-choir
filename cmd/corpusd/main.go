@@ -131,8 +131,10 @@ func main() {
 	log.Printf("corpusd: tape segments: %s", svc.TapeSegmentsMode())
 	// Cold-tiered tape-seg read-through (K11 D3a): attach the S3 cold fetcher
 	// and bounded 1 GiB local cache automatically when S3 credentials exist.
+	var captureColdClient *s3cold.Client
 	if coldClient, coldErr := s3cold.OpenFromEnv(); coldErr == nil {
 		svc.SetTapeColdFetcher(coldClient)
+		captureColdClient = coldClient
 		log.Printf("corpusd: tape cold store: enabled (prefix %s, cache %s)", coldClient.Prefix(), filepath.Join(cfg.ArtifactsRoot, "cold-cache", tapestore.SegDirName))
 	} else if errors.Is(coldErr, s3cold.ErrNotConfigured) {
 		log.Printf("corpusd: tape cold store: unconfigured (no S3 credentials)")
@@ -292,6 +294,15 @@ func main() {
 	}
 	if err := ogHandler.ConfigureHostCaptureBodies(platform.CaptureBodiesRoot(cfg.ArtifactsRoot)); err != nil {
 		log.Fatalf("corpusd capture bodies: %v", err)
+	}
+	// Cold-tiered capture bodies (K11 D3b): the same S3 client reads aged
+	// bodies back through a bounded cache. The service's own store (publish,
+	// vectors, /health) shares the handler's, so one cache and one set of
+	// counters serve the process.
+	if captureColdClient != nil {
+		ogHandler.CaptureBodyStore().SetColdStore(captureColdClient, "", platform.DefaultCaptureColdCacheBytes)
+		svc.CaptureBodyStore().ShareColdStore(ogHandler.CaptureBodyStore())
+		log.Printf("corpusd: capture bodies cold store: enabled (prefix %s, cache %s)", captureColdClient.Prefix(), filepath.Join(cfg.ArtifactsRoot, "cold-cache", "capture-bodies"))
 	}
 	ogHandler.ConfigureCaptureIndex(store)
 	// Search leads: their own table and readiness, made a little after boot.

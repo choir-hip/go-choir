@@ -183,6 +183,7 @@ internal/routeledger
 internal/rssfall
 internal/runsheet
 internal/runtimeprompts
+internal/s3cold
 internal/search
 internal/searchquery
 internal/sectionlist

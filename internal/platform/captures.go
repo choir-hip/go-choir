@@ -94,6 +94,10 @@ type CaptureBodyStore struct {
 	// write holds it shared. Nil only where no collector runs (tests that
 	// build a bare store).
 	reuseMu *sync.RWMutex
+	// cold is the optional S3 read-through (K11 D3b, capture_cold.go). Nil
+	// until SetColdStore: a body absent from local disk is then simply absent.
+	coldMu sync.RWMutex
+	cold   *captureCold
 }
 
 // newCaptureBodyStore builds the store for root; reuseMu is the platform
@@ -153,7 +157,10 @@ func (s *CaptureBodyStore) PutBody(body []byte) (string, error) {
 	return "sha256:" + hash, nil
 }
 
-// Body returns the stored bytes for hash, verifying them.
+// Body returns the stored bytes for hash, verifying them. A body absent from
+// local disk is read through the S3 cold store when one is set (capture_cold.go):
+// bytes from there are verified against the hash as well, and a body that is
+// in neither place is os.ErrNotExist.
 func (s *CaptureBodyStore) Body(hash string) ([]byte, error) {
 	if len(hash) != 64 {
 		return nil, os.ErrNotExist
@@ -162,6 +169,9 @@ func (s *CaptureBodyStore) Body(hash string) ([]byte, error) {
 		return nil, os.ErrNotExist
 	}
 	body, err := os.ReadFile(s.path(hash))
+	if errors.Is(err, os.ErrNotExist) {
+		return s.coldBody(hash)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -505,6 +515,15 @@ func (s *CaptureBodyStore) Range(hash string, start, end int) ([]byte, error) {
 		return nil, os.ErrNotExist
 	}
 	f, err := os.Open(s.path(hash))
+	if errors.Is(err, os.ErrNotExist) {
+		// Cold-tiered: the verified body from the cache or S3, then the range.
+		body, cerr := s.coldBody(hash)
+		if cerr != nil {
+			return nil, cerr
+		}
+		start = min(start, len(body))
+		return body[start:min(end, len(body))], nil
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -377,6 +377,17 @@ let
     fi
     exec "${goChoirPackages.corpusd}/bin/choir-cold-tier" "$@"
   '';
+  # One daily pass, two independent steps: a failure in one (a corrupt sealed
+  # segment, say) must not keep the other from running, and must still fail the
+  # unit. Each step stops itself at its own time budget, inside the unit's
+  # timeout.
+  coldTierAllExec = pkgs.writeShellScript "go-choir-cold-tier-all" ''
+    set -u
+    rc=0
+    ${coldTierExec} tape-seg --artifacts-root ${platformArtifactsDir} --min-age 336h --time-budget 25m || rc=1
+    ${coldTierExec} capture-bodies --artifacts-root ${platformArtifactsDir} --min-age 720h --time-budget 25m || rc=1
+    exit "$rc"
+  '';
   # Common systemd service hardening options applied to all go-choir
   # services. These restrict what the service process can do at the
   # Linux kernel level, reducing the blast radius of any compromise.
@@ -1353,15 +1364,18 @@ in
   # (336h). Uploads raw sealed segment bytes preserving on-disk encryption,
   # verifies SHA-256 + S3 HEAD, writes <seg>.tiered.json atomically, and only
   # then removes the local .seg while keeping .idx locally.
+  # K11 D3b: the same pass then tiers capture bodies older than 30 days (720h)
+  # to <prefix>/capture-bodies/<2 hex>/<sha256>, with no sidecar. Roll back with
+  # `choir-cold-tier rehydrate-captures` (and `rehydrate` for tape-seg).
   systemd.services.go-choir-cold-tier = {
-    description = "Cold-tier aged sealed tape-seg files to S3";
+    description = "Cold-tier aged sealed tape-seg files and capture bodies to S3";
     restartIfChanged = false;
     stopIfChanged = false;
     after = [ "network-online.target" "go-choir-corpusd.service" ];
     wants = [ "network-online.target" ];
     serviceConfig = commonServiceHardening // {
       Type = "oneshot";
-      ExecStart = "${coldTierExec} tape-seg --artifacts-root ${platformArtifactsDir} --min-age 336h --time-budget 45m";
+      ExecStart = "${coldTierAllExec}";
       TimeoutStartSec = "60min";
       Nice = 19;
       IOSchedulingClass = "idle";
@@ -1377,7 +1391,7 @@ in
     };
   };
   systemd.timers.go-choir-cold-tier = {
-    description = "Daily S3 cold tiering for aged sealed tape-seg files";
+    description = "Daily S3 cold tiering for aged sealed tape-seg files and capture bodies";
     wantedBy = [ "timers.target" ];
     timerConfig = {
       OnCalendar = "daily";

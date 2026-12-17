@@ -1,23 +1,31 @@
-// Command choir-cold-tier tiers aged immutable artifacts (starting with sealed
-// tape-seg files) to S3 after verifying SHA-256 and S3 HEAD metadata before
-// evicting the local copy.
+// Command choir-cold-tier tiers aged immutable artifacts (sealed tape-seg
+// files, then capture bodies) to S3 after verifying SHA-256 and S3 HEAD
+// metadata before evicting the local copy.
 //
 // Usage:
 //
 //	choir-cold-tier tape-seg [--artifacts-root /var/lib/go-choir/platform-artifacts] [--min-age 336h] [--computer <id>[,<id>]] [--max-files N] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
+//	choir-cold-tier rehydrate [--artifacts-root ...] [--computer <id>[,<id>]] [--max-files N] [--dry-run] [--secrets-dir <dir>]
+//	choir-cold-tier capture-bodies [--artifacts-root ...] [--min-age 720h] [--max-files N] [--time-budget 0] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
+//	choir-cold-tier rehydrate-captures [--artifacts-root ...] [--hash <sha256>[,...]] [--dsn <graph dsn>] [--max-files N] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
 package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/dbcred"
+	"github.com/yusefmosiah/go-choir/internal/dbx"
+	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/s3cold"
 	"github.com/yusefmosiah/go-choir/internal/tapestore"
 )
@@ -72,7 +80,7 @@ func (dryRunPrefixStore) HeadObject(context.Context, string) (tapestore.ColdObje
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: choir-cold-tier tape-seg|rehydrate [flags]")
+		fmt.Fprintln(stderr, "usage: choir-cold-tier tape-seg|rehydrate|capture-bodies|rehydrate-captures [flags]")
 		return 2
 	}
 	sub := args[0]
@@ -81,8 +89,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runTapeSeg(args[1:], stdout, stderr)
 	case "rehydrate":
 		return runRehydrate(args[1:], stdout, stderr)
+	case "capture-bodies":
+		return runCaptureBodies(args[1:], stdout, stderr)
+	case "rehydrate-captures":
+		return runRehydrateCaptures(args[1:], stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "choir-cold-tier: unknown subcommand %q (expected tape-seg or rehydrate)\n", sub)
+		fmt.Fprintf(stderr, "choir-cold-tier: unknown subcommand %q (expected tape-seg, rehydrate, capture-bodies or rehydrate-captures)\n", sub)
 		return 2
 	}
 }
@@ -244,6 +256,212 @@ func runRehydrate(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stdout, string(b))
 	if err != nil {
 		fmt.Fprintf(stderr, "choir-cold-tier rehydrate: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// dryRunCaptureStore stands in for S3 on a dry run with no credentials: a dry
+// run makes no S3 call, so only the prefix is real.
+type dryRunCaptureStore struct {
+	prefix string
+}
+
+func (d dryRunCaptureStore) Prefix() string { return d.prefix }
+func (dryRunCaptureStore) GetToFile(context.Context, string, string, string) (int64, error) {
+	return 0, errors.New("dry-run store cannot fetch")
+}
+func (dryRunCaptureStore) PutFile(context.Context, string, string, string, int64) error {
+	return errors.New("dry-run store cannot put")
+}
+func (dryRunCaptureStore) HeadObject(context.Context, string) (s3cold.ObjectMeta, error) {
+	return s3cold.ObjectMeta{}, errors.New("dry-run store cannot head")
+}
+
+// openCaptureColdStore loads the S3 configuration for a capture-body command.
+// On a dry run with no credentials it returns a store that only names the
+// prefix; every other failure is returned.
+func openCaptureColdStore(secretsDir, prefix string, dryRun bool) (platform.CaptureColdStore, error) {
+	var cfg *s3cold.Config
+	var err error
+	if strings.TrimSpace(secretsDir) != "" {
+		cfg, err = s3cold.LoadConfig(strings.TrimSpace(secretsDir))
+	} else {
+		cfg, err = s3cold.LoadConfigFromEnv()
+	}
+	if err != nil {
+		if dryRun && errors.Is(err, s3cold.ErrNotConfigured) {
+			if verr := s3cold.ValidateDisjointPrefix(prefix, ""); verr != nil {
+				return nil, verr
+			}
+			return dryRunCaptureStore{prefix: strings.Trim(prefix, "/")}, nil
+		}
+		return nil, fmt.Errorf("load S3 config: %w", err)
+	}
+	client, err := s3cold.NewClient(cfg, s3cold.WithColdPrefix(prefix))
+	if err != nil {
+		return nil, fmt.Errorf("init S3 client: %w", err)
+	}
+	return client, nil
+}
+
+func runCaptureBodies(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("choir-cold-tier capture-bodies", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	artifactsRoot := fs.String("artifacts-root", "/var/lib/go-choir/platform-artifacts", "artifacts root holding capture-bodies/")
+	minAge := fs.Duration("min-age", platform.DefaultCaptureTierMinAge, "minimum age of capture bodies before tiering")
+	maxFiles := fs.Int("max-files", 0, "maximum number of bodies to tier in this run (0 = unlimited)")
+	timeBudget := fs.Duration("time-budget", 0, "soft wall-clock budget to stop cleanly with exit 0 before starting another body (0 = unlimited)")
+	prefix := fs.String("prefix", s3cold.DefaultColdPrefix, "disjoint S3 prefix for cold-tiered objects")
+	dryRun := fs.Bool("dry-run", false, "validate and report eligible bodies without uploading or deleting")
+	secretsDir := fs.String("secrets-dir", "", "override S3 secrets directory (defaults to CHOIR_S3_SECRETS_DIR, CREDENTIALS_DIRECTORY, or /var/lib/go-choir/secrets/s3-backup)")
+	quiet := fs.Bool("quiet", false, "suppress per-body progress lines on stderr")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*artifactsRoot) == "" {
+		fmt.Fprintln(stderr, "choir-cold-tier capture-bodies: --artifacts-root must not be empty")
+		return 2
+	}
+	if *minAge < 0 || *maxFiles < 0 || *timeBudget < 0 {
+		fmt.Fprintln(stderr, "choir-cold-tier capture-bodies: --min-age, --max-files and --time-budget must not be negative")
+		return 2
+	}
+	store, err := openCaptureColdStore(*secretsDir, *prefix, *dryRun)
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-cold-tier capture-bodies: %v\n", err)
+		return 1
+	}
+	opts := platform.CaptureTierOptions{
+		MinAge:       *minAge,
+		AllowZeroAge: *minAge == 0,
+		MaxFiles:     *maxFiles,
+		TimeBudget:   *timeBudget,
+		DryRun:       *dryRun,
+	}
+	if !*quiet {
+		opts.Progress = func(msg string) { fmt.Fprintf(stderr, "choir-cold-tier: %s\n", msg) }
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Minute)
+	defer cancel()
+	rep, err := platform.TierCaptureBodies(ctx, *artifactsRoot, store, opts)
+	b, _ := json.Marshal(rep)
+	fmt.Fprintln(stdout, string(b))
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-cold-tier capture-bodies: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// hostGraphTCPDSN is the graph DSN the host services use (nix/choir-home.nix
+// pgGraphDsn): loopback TCP, where nix/postgresql.nix admits the choir role by
+// password. The unix socket admits only the OS user of the same name (peer), so
+// root cannot use platform.DefaultPGGraphDSN there.
+const hostGraphTCPDSN = "postgres://choir@127.0.0.1:5432/graph?sslmode=disable"
+
+// pgPasswordConfigured reports whether dbcred.ApplyPGDSN will find a password:
+// CHOIR_PG_PASSWORD_FILE, else $CREDENTIALS_DIRECTORY/choir-pg-password.
+func pgPasswordConfigured() bool {
+	if strings.TrimSpace(os.Getenv(dbcred.EnvPGPasswordFile)) != "" {
+		return true
+	}
+	if dir := strings.TrimSpace(os.Getenv("CREDENTIALS_DIRECTORY")); dir != "" {
+		if _, err := os.Stat(filepath.Join(dir, dbcred.PGCredentialName)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveGraphDSN is the graph database DSN with its password applied the way
+// every host service applies it (dbcred.ApplyPGDSN). The DSN is --dsn, else
+// CHOIR_PG_GRAPH_DSN, else, when a PostgreSQL password is configured, the host's
+// loopback TCP DSN (a password is meaningless on the peer-authenticated socket),
+// else platform.DefaultPGGraphDSN (peer auth as the running OS user). The
+// password never appears in an error.
+func resolveGraphDSN(flagDSN string) (string, error) {
+	d := strings.TrimSpace(flagDSN)
+	if d == "" {
+		d = strings.TrimSpace(os.Getenv(platform.EnvPGGraphDSN))
+	}
+	if d == "" {
+		if pgPasswordConfigured() {
+			d = hostGraphTCPDSN
+		} else {
+			d = platform.DefaultPGGraphDSN
+		}
+	}
+	full, err := dbcred.ApplyPGDSN(d)
+	if err != nil {
+		return "", fmt.Errorf("postgres credential: %w", err)
+	}
+	return full, nil
+}
+
+func runRehydrateCaptures(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("choir-cold-tier rehydrate-captures", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	artifactsRoot := fs.String("artifacts-root", "/var/lib/go-choir/platform-artifacts", "artifacts root holding capture-bodies/")
+	var hashes listFlag
+	fs.Var(&hashes, "hash", "capture body sha256; repeat or comma-separate (empty = every body a capture row names that is absent locally, read from --dsn)")
+	dsn := fs.String("dsn", "", "graph database DSN for the capture rows, without a password (defaults to CHOIR_PG_GRAPH_DSN, then, with CHOIR_PG_PASSWORD_FILE set, "+hostGraphTCPDSN+", else the peer-auth socket default); the password comes from CHOIR_PG_PASSWORD_FILE or $CREDENTIALS_DIRECTORY/choir-pg-password; not used with --hash")
+	maxFiles := fs.Int("max-files", 0, "maximum number of bodies to rehydrate (0 = unlimited)")
+	prefix := fs.String("prefix", s3cold.DefaultColdPrefix, "S3 prefix the bodies were tiered under")
+	dryRun := fs.Bool("dry-run", false, "report bodies that would be rehydrated without downloading or modifying disk")
+	secretsDir := fs.String("secrets-dir", "", "override S3 secrets directory (defaults to CHOIR_S3_SECRETS_DIR, CREDENTIALS_DIRECTORY, or /var/lib/go-choir/secrets/s3-backup)")
+	quiet := fs.Bool("quiet", false, "suppress per-body progress lines on stderr")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*artifactsRoot) == "" {
+		fmt.Fprintln(stderr, "choir-cold-tier rehydrate-captures: --artifacts-root must not be empty")
+		return 2
+	}
+	if *maxFiles < 0 {
+		fmt.Fprintln(stderr, "choir-cold-tier rehydrate-captures: --max-files must not be negative")
+		return 2
+	}
+	var client platform.CaptureColdClient
+	if !*dryRun {
+		store, err := openCaptureColdStore(*secretsDir, *prefix, false)
+		if err != nil {
+			fmt.Fprintf(stderr, "choir-cold-tier rehydrate-captures: %v\n", err)
+			return 1
+		}
+		client = store
+	} else if verr := s3cold.ValidateDisjointPrefix(*prefix, ""); verr != nil {
+		fmt.Fprintf(stderr, "choir-cold-tier rehydrate-captures: %v\n", verr)
+		return 1
+	} else {
+		client = dryRunCaptureStore{prefix: strings.Trim(*prefix, "/")}
+	}
+
+	var db *sql.DB
+	if len(hashes) == 0 {
+		d, err := resolveGraphDSN(*dsn)
+		if err != nil {
+			fmt.Fprintf(stderr, "choir-cold-tier rehydrate-captures: %v\n", err)
+			return 1
+		}
+		db, err = dbx.OpenPostgres(d, dbx.PGOptions{MaxOpenConns: 2, MaxIdleConns: 1})
+		if err != nil {
+			fmt.Fprintf(stderr, "choir-cold-tier rehydrate-captures: open graph database: %v\n", err)
+			return 1
+		}
+		defer db.Close()
+	}
+	opts := platform.CaptureRehydrateOptions{Hashes: hashes, MaxFiles: *maxFiles, DryRun: *dryRun}
+	if !*quiet {
+		opts.Progress = func(msg string) { fmt.Fprintf(stderr, "choir-cold-tier: %s\n", msg) }
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Minute)
+	defer cancel()
+	rep, err := platform.RehydrateCaptureBodies(ctx, *artifactsRoot, db, client, opts)
+	b, _ := json.Marshal(rep)
+	fmt.Fprintln(stdout, string(b))
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-cold-tier rehydrate-captures: %v\n", err)
 		return 1
 	}
 	return 0

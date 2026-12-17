@@ -86,6 +86,10 @@ not released [6][CH].
   are cold-tiered to S3 (`choir-cold/tape-seg/<computer>/<seg>`, encrypted as
   sealed on disk) with local `.idx` + `.tiered.json` sidecars and a bounded
   1 GiB LRU read-through cache in corpusd (K11 D3a, built, not yet deployed).
+  Capture bodies older than 30 days follow the same path with no sidecar
+  (`choir-cold/capture-bodies/<2 hex>/<sha256>`, 512 MiB read-through cache,
+  `capture_bodies` on corpusd `/health`; K11 D3b, built, not yet deployed): a
+  body missing from `capture-bodies/` is not necessarily lost.
 
 ### One thing through the system: a source to a spoken sentence
 

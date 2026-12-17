@@ -143,6 +143,11 @@ var artifactGCNamespaces = []string{
 // captureBodiesNamespace is the capture body store (captures.go). It is not
 // under sha256/: its bodies sit at capture-bodies/<2 hex>/<sha256>, and a
 // body is live while any choir.web_capture row in Store B names it.
+//
+// Bodies older than 30 days may be cold-tiered to S3 (capture_cold_tier.go).
+// The sweep walks local disk only: a tiered body is neither scanned nor deleted,
+// a row naming it counts in NamedMissingOnDisk (expected, not corruption), and
+// nothing here deletes from S3 (the host has no DeleteObject authority).
 const captureBodiesNamespace = "capture-bodies"
 
 // DefaultArtifactGCActiveNamespaces is the deletion allowlist when
@@ -519,7 +524,13 @@ func (s *Service) artifactGCLiveSets(ctx context.Context) (map[string]map[string
 // captureBodyLiveSet adds to live the hash of every body any capture row
 // names. The rows are read from Store B, where the captures are written.
 func (s *Service) captureBodyLiveSet(ctx context.Context, live map[string]struct{}) error {
-	rows, err := s.store.corpus().QueryContext(ctx, `SELECT canonical_id, metadata FROM og_objects WHERE object_kind = 'choir.web_capture'`)
+	return captureBodyLiveSetFromDB(ctx, s.store.corpus(), live)
+}
+
+// captureBodyLiveSetFromDB is captureBodyLiveSet over any Store B handle: the
+// cold-tier rehydration reads the same set the collector protects.
+func captureBodyLiveSetFromDB(ctx context.Context, db *sql.DB, live map[string]struct{}) error {
+	rows, err := db.QueryContext(ctx, `SELECT canonical_id, metadata FROM og_objects WHERE object_kind = 'choir.web_capture'`)
 	if err != nil {
 		return err
 	}

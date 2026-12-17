@@ -140,3 +140,32 @@ Not before the owner says so on the record (D5: no delete without the owner).
   lands later than the grace after its bodies (a stalled writer, a restore)
   would leave live bodies counted eligible. Check `eligible_sample` ages and
   the writer's lag before admitting.
+
+## Cold tiering and the append-only S3 copy (K11 D3b, 2026-12-16)
+
+Aged capture bodies now move to S3
+([change](../changes/2026-12-16-k11-d3b-capture-bodies-s3-cold-tiering.md)). It
+changes nothing above and adds no deletion:
+
+- S3 cold-tiering is **append-only**. The host's S3 credential has no
+  `s3:DeleteObject`, and the sweep stays report-only on Node B (D5: "30 days
+  local, then archive; no delete without the owner"). Neither the collector nor
+  account purge removes an S3 object. Account purge deletes the
+  `choir.web_capture` rows (`account_purge.go`); `HandleCaptureBody` and
+  `HandleCaptureRead` check the row (`admitCaptureRead`) before `Body()`, so both
+  answer 404 before any S3 fetch and the local and S3 copies are unreachable
+  through the product. Expiring unreferenced S3 objects is an operator-side
+  bucket lifecycle decision outside the host and is not made here. (The purge's
+  comment that "the capture-bodies collector removes them past its grace" holds
+  only once the owner admits the namespace.)
+- `named_missing_on_disk` now includes cold-tiered bodies. A non-zero value is
+  expected after tiering and is not corruption: the sweep walks local disk only.
+  Read it against the count of tiered objects before treating it as loss, and
+  note the admission arithmetic above (`live` + `named_missing_on_disk` =
+  `named_by_rows`) still holds.
+- Offline tools that read local disk only (`scripts/offline-experiments/read-bodies.py`,
+  `scripts/cutover/keepset-snapshot.sh`) do not see tiered bodies.
+- `TierCaptureBodies` re-checks the file with `Lstat` just before `os.Remove`. A
+  `PutBody` in another process can still reuse or rewrite the body in that
+  window; it is safe, since S3 already holds the verified copy and every reader
+  reads through.
