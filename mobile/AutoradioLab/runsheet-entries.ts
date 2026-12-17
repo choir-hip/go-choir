@@ -8,6 +8,7 @@
 //   a podcast clip                  kind clip      source.ref clip:<id>, source.url the audio, source.start and end its range
 //   a podcast episode               kind episode   source.ref episode:<podcast key>, source.url the audio, source.start where it begins
 import { clock } from './clock.ts';
+import { stripCitations } from './citation-text.ts';
 import { Bounds, entryJSONSize, validId, type By, type Ended, type Entry, type Op } from './runsheet-model.ts';
 
 const enc = new TextEncoder();
@@ -40,8 +41,10 @@ export const paperStory = (route: string, title: string, by: By = 'listener'): E
   base(mintId(by === 'listener' ? 'l-' : 'p-'), 'page', by, cleanTitle(title), { ref: 'pub:' + route, label: cleanTitle(title) });
 
 /** A story the phone holds the whole text of (the content store): it plays with its own words when the desk cannot be reached. */
-export const heldStory = (id: string, title: string, text: string, address: string): Entry =>
-  ({ ...base(id, 'story', 'phone', cleanTitle(title), { ref: address, label: cleanTitle(title) }), text, est_seconds: estimateSeconds(text) });
+export const heldStory = (id: string, title: string, text: string, address: string): Entry => {
+  const clean = stripCitations(text);
+  return { ...base(id, 'story', 'phone', cleanTitle(title), { ref: address, label: cleanTitle(title) }), text: clean, est_seconds: estimateSeconds(clean) };
+};
 
 export function webPage(url: string, title: string, by: By = 'listener'): Entry {
   let host = '';

@@ -21,6 +21,7 @@ import { audioSpec, audio as audioEntry, book as bookEntry, filesAudio, mintId, 
 import { offlineStories, contentAt } from './content-run.ts';
 import { getText } from './api.ts';
 import { storyWords, storyParagraphs } from './story-text.ts';
+import { stripCitations } from './citation-text.ts';
 import { fileOpen } from './files.ts';
 import { lapYield, lap } from './lap.ts';
 import { firstRunOver } from './onboarding.ts';
@@ -325,9 +326,9 @@ export function requestEntry(kind: string, ref: string, title: string): Entry | 
 
 /** Words for a page's own text: paragraphs split on blank lines, the headline read first. */
 export function listenWords(title: string, text: string): { title: string; paragraphs: string[] } | undefined {
-  const ps = text.split(/\n\s*\n/).map((p) => p.replace(/\s+/g, ' ').trim()).filter((p) => p !== '');
+  const ps = stripCitations(text).split(/\n\s*\n/).map((p) => p.replace(/\s+/g, ' ').trim()).filter((p) => p !== '');
   if (ps.length === 0) return undefined;
-  const head = title.trim();
+  const head = stripCitations(title).trim();
   if (head !== '' && ps[0].toLowerCase() !== head.toLowerCase()) ps.unshift(head);
   return { title: head, paragraphs: ps };
 }

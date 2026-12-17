@@ -6,6 +6,7 @@
 // `placeOp`), and keep the sheet fed (`aheadRule`). The server validates; the phone drops only what it cannot speak.
 import { cutBytes } from './runsheet-entries.ts';
 import { estimateSeconds } from './runsheet-entries.ts';
+import { stripCitations } from './citation-text.ts';
 import { Bounds, type Entry, type Forecast, type Op } from './runsheet-model.ts';
 
 // Hoisted: a regex literal with a \p{...} class is compiled at each evaluation by Hermes (the device's engine), and these ran once per character;
@@ -260,7 +261,7 @@ export function placeOp(e: Entry, cause: string): Op {
 /** The entry a segment becomes; undefined when it cannot be one (a clip or take the phone does not have, or no words). Old kind names map as
  *  the interface says: `ident` is `opening`, `bridge` is `transition`; `story`, `update` and `headlines` are `story`; `podcast_clip` is `clip`. */
 export function entryFrom(s: Incoming, look: Lookups): Entry | undefined {
-  const text = cutBytes(s.text.trim(), Bounds.maxTextBytes);
+  const text = cutBytes(stripCitations(s.text).trim(), Bounds.maxTextBytes);
   if (text === '') return undefined;
   let kind: Entry['kind'];
   switch (s.kind) {

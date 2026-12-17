@@ -98,10 +98,12 @@ export function normalised(s: string): string {
     if (isSpace(c)) { if (!lastSpace) { out += ' '; lastSpace = true; } continue; }
     lastSpace = false;
     if (c < 128) { out += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i]; continue; }
-    if (c === 0x2018 || c === 0x2019) out += "'"; else if (c === 0x201c || c === 0x201d) out += '"'; else if (c === 0x2013 || c === 0x2014) out += '-';
+    if (c === 0x2018 || c === 0x2019) out += "'"; else if (c === 0x201c) out += '"'; else if (c === 0x201d) { if (out.endsWith(' ')) out = out.slice(0, -1); out += '"'; } else if (c === 0x2013 || c === 0x2014) out += '-';
     else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { out += s.slice(i, i + 2).toLowerCase(); i++; }
     else out += s[i].toLowerCase();
   }
+  // Matches citation-text.ts SPACE_BEFORE_CLOSING_PUNCT (with U+201D handled above before straightening to '"').
+  out = out.replace(/ ([.,;:!?)\]»])/g, '$1');       // citation removal can leave "2027 ." in a page block while the radio copy says "2027."
   return out.endsWith(' ') ? out.slice(0, -1) : out;
 }
 

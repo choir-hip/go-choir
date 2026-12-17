@@ -47,7 +47,7 @@ describe("story-text", () => {
 
   test("W5 markdown reads as plain paragraphs", () => {
     expect(storyParagraphs("# Heading\n\nThe **council** voted. See [the record](https://example.test/x) and ![a photo](x.png).\n\n> A quote.")).toEqual([
-      "Heading", "The council voted. See the record and .", "A quote.",
+      "Heading", "The council voted. See the record and.", "A quote.",
     ]);
   });
 

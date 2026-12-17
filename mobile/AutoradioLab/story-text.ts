@@ -8,6 +8,8 @@
 //
 // The keys it looks for are object keys (`"payload":{`), which cannot appear inside a JSON string
 // (there the quotes are escaped), so a scan cannot be fooled by text that mentions them.
+import { stripCitations } from './citation-text.ts';
+
 export type StoryWords = { title: string; paragraphs: string[] };
 
 /** The index just past the JSON string that starts at `quote`, or -1 when it never closes. */
@@ -44,9 +46,9 @@ function field(raw: string, from: number, key: string, stop = raw.length): strin
 
 /** Plain reading of a story's text: headings, emphasis and links lose their Markdown, paragraphs stay. */
 export function storyParagraphs(text: string): string[] {
-  const plain = text
+  const plain = stripCitations(text
     .replace(/```[\s\S]*?```/g, '')                                  // fenced code is not read aloud
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ''))
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
     .replace(/^[ \t]{0,3}>[ \t]?/gm, '')
