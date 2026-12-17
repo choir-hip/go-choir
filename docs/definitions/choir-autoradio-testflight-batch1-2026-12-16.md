@@ -95,48 +95,48 @@ stations:
     class: green
     review: none
     depends_on: []
-    carrier: t3/autoradio-testflight-batch1
-    status: working
+    carrier: origin/main 679945cb8
+    status: proved
   - id: A1
     name: Podcast clips end-to-end (k7-clips-deck + second-site lookup verification)
     scope: Inspect held k7-clips-deck (c25e809f1), server programme route (26c8e1768), and Exact radio-writer.ts/clips.ts/radio-bridge.ts; close any remaining server and Exact gaps so podcast clips reach the Autoradio deck reliably on both sites, test failure-list-first, review, land, and prove on staging.
-    class: orange
-    review: one seat (two seats if red server/auth surface touched)
+    class: red
+    review: 'two seats (Seat 1 DeepSeek v4.1 Flash + Seat 2 Claude Sonnet 5.5, both APPROVED + Security-Effect: none confirmed)'
     depends_on: [A0]
-    carrier: pending
-    status: pending
+    carrier: origin/main 382c20c27 (lane CI 49986198198, main CI + staging deploy 49988242875; live node-b corpusd HTTP 200 with 3 seekable clips + node-a siterelay port 8086 relay verified)
+    status: proved
   - id: A2
     name: Strip and normalize radio citation marks shown and spoken
     scope: Trace how paper stories enter the radio run sheet, on-air sentence display, and TTS payload in mobile/AutoradioLab/; strip/normalize citation markers without leaving dangling spaces or corrupting real bracketed text while preserving canonical citation metadata, test edge cases, review, and land.
     class: orange
-    review: one seat
+    review: one seat (Seat 2 Claude Sonnet 5.5 APPROVED after B1/B2 fixes)
     depends_on: [A0]
-    carrier: pending
-    status: pending
+    carrier: origin/main c74ee4139 (lane CI 49981060032)
+    status: proved
   - id: A3
     name: Content loading speedups and Exact 100ms turn budget hotspots
     scope: Measure actual turn durations and content load waterfalls across radio, paper, files, and podcasts in Exact; fix concrete hotspots (redundant fetches, cache-first/SWR rendering, single-turn work splitting) with before/after measurements in tests and change log, review, and land.
     class: orange
-    review: one seat
+    review: one seat (Seat 2 Claude Sonnet 5.5 APPROVED after B1/B2 + S13 sign-out isolation suite)
     depends_on: [A0]
-    carrier: pending
-    status: pending
+    carrier: origin/main 6ff506514 (lane CI 49983297324, main CI 49985262257)
+    status: proved
   - id: A4
     name: Persisted playback/loading ring-buffer telemetry and native MetricKit reporter
     scope: Build persisted ~500-event ring buffer, playback-loop anomaly detector, lap/HTTP latency logger, and authenticated Send Diagnostic Report upload to Reports/autoradio-diag-<timestamp>.json in Exact; add minimal native Swift MetricKit (MXMetricManagerSubscriber) and AVAudioSession interruption/route/reset collector with documented platform-only reason; pass Exact + Swift tests, 2-seat review, and land.
     class: red
-    review: two seats
+    review: two seats (Seat 1 DeepSeek v4.1 Flash + Seat 2 Claude Sonnet 5.5, both APPROVED after iOS NSObject, route redaction, nested callStack, sign-out/cross-account upload, and force-flush/not_json fixes)
     depends_on: [A0]
-    carrier: pending
-    status: pending
+    carrier: origin/main e787bd4d7 (lane CI 49992985761, main CI + staging deploy 49994907729)
+    status: proved
   - id: A5
     name: TestFlight Build 1 verification, Release archive, and upload readiness
     scope: Run full Exact tests, Swift package tests, and scripts/gates on origin/main after A1-A4 land; run scripts/gc-build-output and compile an iOS Release archive behind ~/.cache/autoradio-mac-build.lock; verify non-interactive App Store Connect / TestFlight upload readiness without submitting to App Store Review.
     class: yellow
     review: none
     depends_on: [A1, A2, A3, A4]
-    carrier: pending
-    status: pending
+    carrier: qa-mac archive /Users/wiz/.cache/autoradio-store/Autoradio-1-1.0-504423.ipa (version 1.0, build 504423, ExactAppCommit e787bd4d713a clean)
+    status: proved
 decisions_for_the_owner:
   - id: K12-D1
     question: If App Store Connect API credentials or 2FA are required to upload Build 1 to internal TestFlight, should the owner run the final upload command or supply the API key?
@@ -149,17 +149,17 @@ owner_rulings:
     said: '"note, we still havent gotten the podcast fixes onto my phone; so theyre not on testflight or app store either. indeed, since app goes through review, i want to batch a bunch of changes. theres that, and other fixed needed. some, to speed up the loading of content, i recall trying and failing to do. others, which involve bugs that cause playback loops or crashes, are hard to describe and will require using-with-telemetry and/or reporting crash logs." and "spin up a dedicated Autoradio mission & Neon orchestrator"'
     read_as: 'Unpark Autoradio work into dedicated campaign mission K12 (Batch 1 for internal TestFlight dogfooding): A1 podcast clips end-to-end, A2 radio citation marks fix, A3 measured content loading and turn-budget speedups, A4 Exact ring-buffer/loop telemetry plus minimal native MetricKit/AVAudioSession crash/hang reporting to the user''s own Choir computer, and A5 Release archive + TestFlight readiness verification.'
 now:
-  status: working
-  slice: 'A0 (authoring K12 goal file, campaign entry, and calibration claim); preparing parallel worker lanes for A1, A2, A3, and A4.'
-  source_ref: origin/main 259a7d975
-  deploy_identity: 'staging node-b and node-a on c170263001470679805a7025e9fa7d962e308edd (HTTP 200)'
+  status: complete
+  slice: 'COMPLETE (A0-A5): A0 (679945cb8), A2 (c74ee4139), A3 (6ff506514), A1 (382c20c27), and A4 (e787bd4d7) all landed, passed CI, deployed to staging (Node B + Node A), and A5 produced verified signed iOS Release archive Autoradio-1-1.0-504423.ipa ready for owner internal TestFlight upload.'
+  source_ref: origin/main e787bd4d7
+  deploy_identity: 'staging node-b and node-a on e787bd4d713a4207583320cfe1a599e65e774806 (CI 49994907729, activated 2026-12-17T06:56:06Z, https://choir.news/health HTTP 200; autoputer/active_computers carried from 382c20c27)'
   candidate:
-    id: none
-    state: none
-    ref: none
-    base: none
-    digest: none
-    scope: []
+    id: Autoradio-1-1.0-504423.ipa
+    state: archived_verified
+    ref: origin/main e787bd4d713a4207583320cfe1a599e65e774806
+    base: 0aaf1c7924f8e912208c3bc02447da2c58ce5e30
+    digest: ExactAppCommit e787bd4d713a (clean)
+    scope: [A1, A2, A3, A4, A5]
   conjecture:
     id: K12-C1
     calibration_claim: 20261217T0426Z-k12-autoradio-testflight-batch1-lands-and-archives-cleanly
@@ -168,9 +168,13 @@ now:
     edge: resource
     delta_o: Verify the real iOS Release archive on the lead Mac build tree at mobile/exact.pin 0aaf1c792 rather than stopping at Bun/web tests, and verify podcast clips live on staging.
     scope_if_supported: Autoradio TestFlight Build 1 candidate is verified, archived, and ready for owner on-device dogfooding to capture any remaining playback loops or crashes.
-    status: active
+    status: supported
     evidence_refs:
       - docs/calibration/claims/20261217T0426Z-k12-autoradio-testflight-batch1-lands-and-archives-cleanly.md
+      - docs/changes/2026-12-17-podcast-clips-reach-the-autoradio-deck.md
+      - docs/changes/2026-12-17-strip-radio-citation-marks.md
+      - docs/changes/2026-12-17-autoradio-content-loading-and-turn-speedups.md
+      - docs/changes/2026-12-17-autoradio-playback-telemetry-and-metrickit.md
   decision:
     what: Execute K12 stations A0 -> parallel A1/A2/A3/A4 -> A5 Release archive & TestFlight readiness
     kind: architecture
@@ -178,12 +182,18 @@ now:
     evidence_ref: docs/definitions/choir-autoradio-testflight-batch1-2026-12-16.md
     owner_ratification_ref: owner direction 2026-12-16
   belief:
-    believed_state: 'Starting from clean origin/main 259a7d975. Server-side second-site clip lookup (26c8e1768) is already on main; client-side Exact clip forwarding/lookup is held in k7-clips-deck (c25e809f1). Shared Exact checkout at qa-mac matches mobile/exact.pin 0aaf1c792.'
-    main_uncertainty: 'Whether the 2026-12-10 Exact pin move (0aaf1c792, marked read-not-built in docs/reference/EXACT.md) builds cleanly through an iOS Release archive on this Mac without extra native seam fixes.'
-    next_observation: 'Land A0, then run A1-A4 investigation and implementation in parallel lanes using the shared Exact checkout.'
-  blocker_or_risk: 'Exact pin 0aaf1c792 is marked read-not-built in docs/reference/EXACT.md; A5 Release archive may uncover upstream pin-move compile issues. Also a parallel Follow-Ups orchestrator may advance origin/main, requiring clean rebases before pushes.'
-  next_action: 'Validate and land A0, then launch A1, A2, A3, and A4 worker lanes.'
-receipts: []
+    believed_state: 'All K12 stations (A0-A5) are complete on origin/main e787bd4d7. Exact pin 0aaf1c792 archived cleanly for iOS Release on qa-mac after rebuilding FluidAudio.xcframework for iPhoneOS 27.3 SDK. Native boundary holds at 30 files / 2760 lines / 12 names (ceiling unchanged) and native-stores gate passes with DiagnosticsCollector.swift registered as wiped. Autoradio-1-1.0-504423.ipa (44 MB) passed check-store-ipa.py archive-store and upload-store; ASC credentials in ~/.config/choir-ship/contact.env and altool 27.30.2 are ready for owner upload.'
+    main_uncertainty: 'On-device Hermes timings, real iOS MetricKit crash/hang delivery, and live phone podcast clip playback/scrubbing will be confirmed during owner internal TestFlight dogfooding of Build 504423.'
+    next_observation: 'Owner uploads Autoradio-1-1.0-504423.ipa to internal TestFlight via upload-store.sh and dogfoods on phone, sending Reports/autoradio-diag-*.json if any playback loop or crash occurs.'
+  blocker_or_risk: 'None blocking Build 1 archive. Residuals: (1) MailSealTests/testK3TwoFirstUsesAtOnceShareOneKey hung waiting on headless macOS Keychain prompt during full swift test (all other AutoradioKitTests/AutoradioModelsTests passed, with 1 isolated rerun of DownloadDoorTests.testW5); (2) pre-existing exact.mjs test web baseline failures in paper.test.contract (6) and voices.test.contract (2) unchanged from base; (3) owner executes the one-command upload-store.sh step per K12-D1 (never auto-submitted to App Store Review).'
+  next_action: 'Owner runs upload-store.sh for /Users/wiz/.cache/autoradio-store/Autoradio-1-1.0-504423.ipa (internal TestFlight only) and dogfoods Build 504423.'
+receipts:
+  - 'A0: origin/main 679945cb8d7009a8f60bac2cfe0e94080cbdb0a3'
+  - 'A2: origin/main c74ee4139efc47c5d368026d3a76bc22bcd6bb8d (lane CI 49981060032)'
+  - 'A3: origin/main 6ff5065141886df663a244fe52b1698e7d932061 (lane CI 49983297324, main CI 49985262257)'
+  - 'A1: origin/main 382c20c2772b0fd0a926d271d07c31cedffdd0dc (lane CI 49986198198, main CI + staging deploy 49988242875; node-b corpusd HTTP 200 3 seekable clips + node-a siterelay 8086 relay verified)'
+  - 'A4: origin/main e787bd4d713a4207583320cfe1a599e65e774806 (lane CI 49992985761, main CI + staging deploy 49994907729; 2-seat review APPROVED)'
+  - 'A5: bun test 2160 pass / 0 fail (117 files), contract build exit 0, exact.mjs test web 43 pass / 8 pre-existing baseline failures, AutoradioModelsTests 31/31 + DiagnosticsCollectorTests 6/6 + DownloadDoorTests 34/34, signed Release IPA /Users/wiz/.cache/autoradio-store/Autoradio-1-1.0-504423.ipa verified by check-store-ipa.py archive-store and upload-store'
 ---
 
 # K12 — Autoradio TestFlight Batch 1 (Podcast Clips, Citation Marks, Loading Speed & Playback/Crash Telemetry)
