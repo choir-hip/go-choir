@@ -273,6 +273,7 @@ func (s *Store) RequestAccountDeletion(userID string, now time.Time) (*AccountDe
 	for _, stmt := range []string{
 		`DELETE FROM refresh_sessions WHERE user_id = ?`,
 		`DELETE FROM desktop_exchange_codes WHERE user_id = ?`,
+		`DELETE FROM client_exchange_codes WHERE user_id = ?`,
 		`DELETE FROM device_authorizations WHERE user_id = ?`,
 		`DELETE FROM email_signin_attempts WHERE user_id = ?`,
 		`DELETE FROM recovery_tokens WHERE user_id = ?`,

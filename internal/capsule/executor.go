@@ -970,8 +970,14 @@ func (e *Executor) startBrokerLocked(ctx context.Context, caps *Capsule, claudeT
 	if claudeToken != "" {
 		// Claude delegate (claude mode only): the broker reads the relay
 		// secret once, removes it from its environment and hands it to the
-		// claude process alone (cmd/capsule-broker/delegate.go).
-		cmd.Env = append(cmd.Env, ClaudeDelegateBrokerTokenEnv+"="+claudeToken, ClaudeDelegateBrokerBinEnv+"="+e.claudeBinary)
+		// claude process alone (cmd/capsule-broker/delegate.go). The desk MCP
+		// socket path and server binary are fixed guest paths, not secrets.
+		cmd.Env = append(cmd.Env,
+			ClaudeDelegateBrokerTokenEnv+"="+claudeToken,
+			ClaudeDelegateBrokerBinEnv+"="+e.claudeBinary,
+			"CHOIR_DESK_SOCKET=/run/capsule/desk.sock",
+			"CHOIR_DESK_MCP_BIN=/run/current-system/sw/bin/choir-desk-mcp",
+		)
 	}
 	cmd.Stdout = os.Stdout
 	// The broker's stderr goes to the journal as before and to a bounded
@@ -1093,6 +1099,7 @@ func (e *Executor) destroy(ctx context.Context, id string, signal syscall.Signal
 		_ = caps.broker.Close()
 	}
 	_ = caps.closeListener()
+	caps.closeControlListeners()
 	caps.closeEgress()
 	var cleanupErr error
 	if caps.Process != nil {

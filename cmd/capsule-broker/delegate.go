@@ -49,6 +49,11 @@ func delegateBaseEnv(lookup func(string) (string, bool)) []string {
 	path, toolchain := yaegikernel.WorkloadToolchainEnv("/run/current-system/sw/bin:/bin:/usr/bin", lookup)
 	env := append([]string{"PATH=" + path, "LANG=C.UTF-8"}, toolchain...)
 	env = append(env, capsule.BrowserJobEnv(lookup)...)
+	for _, key := range []string{claudedelegate.DeskSocketEnv, claudedelegate.DeskMCPBinEnv} {
+		if value, ok := lookup(key); ok && strings.TrimSpace(value) != "" {
+			env = append(env, key+"="+strings.TrimSpace(value))
+		}
+	}
 	return append(env, capsule.EgressProxyEnv()...)
 }
 
@@ -122,6 +127,10 @@ func runDelegateStage(runDir, binary string) error {
 	if err := os.Chdir(claudedelegate.Workdir); err != nil {
 		return err
 	}
-	argv := append([]string{binary}, claudedelegate.Args(spec)...)
+	args := claudedelegate.Args(spec)
+	if socket, mcpBin := strings.TrimSpace(os.Getenv(claudedelegate.DeskSocketEnv)), strings.TrimSpace(os.Getenv(claudedelegate.DeskMCPBinEnv)); socket != "" && mcpBin != "" {
+		args = claudedelegate.ArgsWithDeskMCP(spec, socket, mcpBin)
+	}
+	argv := append([]string{binary}, args...)
 	return syscall.Exec(binary, argv, os.Environ())
 }

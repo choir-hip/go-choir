@@ -76,6 +76,7 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc("/internal/platform/control-key", h.HandlePlatformControlPublicKey)
 	s.HandleFunc("/internal/platform/execution-identity/attest", h.HandleExecutionIdentityAttestation)
 	s.HandleFunc("/internal/platform/publications/texture", h.HandleInternalPublishTexture)
+	s.HandleFunc("/internal/platform/publications/scripta-corpus", h.HandleInternalScriptaCorpusHandoff)
 	s.HandleFunc(types.StoryVerdictsPath, h.HandleSupportVerdicts)
 	s.HandleFunc(types.StoryRelationsPath, h.HandleStoryRelations)
 	s.HandleFunc(types.StoryEntitiesPath, h.HandleStoryEntities)

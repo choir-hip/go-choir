@@ -21,11 +21,21 @@ import (
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/capsulejob"
+	"github.com/yusefmosiah/go-choir/internal/deskmcp"
 )
 
 const (
 	// SocketPath is the broker's delegate socket inside the capsule.
 	SocketPath = "/run/capsule/delegate.sock"
+	// DeskSocketPath is the host-served per-run desk MCP socket inside the
+	// capsule (docs/design/coding-agent-desk-over-mcp-2026-11-09.md).
+	DeskSocketPath = "/run/capsule/desk.sock"
+	// DeskMCPBinary is the in-guest choir-desk-mcp binary.
+	DeskMCPBinary = "/run/current-system/sw/bin/choir-desk-mcp"
+	// DeskSocketEnv and DeskMCPBinEnv carry the fixed desk paths from the
+	// executor through the broker to the delegate stage (no credential).
+	DeskSocketEnv = "CHOIR_DESK_SOCKET"
+	DeskMCPBinEnv = "CHOIR_DESK_MCP_BIN"
 	// RunRoot holds one directory per run. It is on the capsule's scratch
 	// /tmp, outside the frozen tree.
 	RunRoot = "/tmp/choir-delegate"
@@ -319,6 +329,23 @@ func Args(spec Spec) []string {
 	return append(args, "--permission-mode", "bypassPermissions")
 }
 
+// ArgsWithDeskMCP is Args with the host-served desk MCP server configured:
+// the choirdesk stdio server forwards to the per-run socket, and its tools join
+// --allowedTools. The paths are fixed guest paths, never model input.
+func ArgsWithDeskMCP(spec Spec, socket, binary string) []string {
+	args := Args(spec)
+	allowed := append(append([]string(nil), AllowedTools...), deskmcp.AllowedToolNames()...)
+	for i := 0; i+1 < len(args); i++ {
+		switch args[i] {
+		case "--mcp-config":
+			args[i+1] = deskmcp.McpConfigJSON(binary, socket)
+		case "--allowedTools":
+			args[i+1] = strings.Join(allowed, ",")
+		}
+	}
+	return args
+}
+
 // SystemContext is appended to Claude Code's system prompt. The repo's own
 // CLAUDE.md tells agents to push and deploy; this capsule can do neither.
 func SystemContext(spec Spec) string {
@@ -374,7 +401,8 @@ func Prompt(spec Spec) string {
 // of the frontend's locked dependencies and of the store Chromium, and the
 // fontconfig file, which choir-shot.mjs and choir-spec.sh need. None is a
 // credential, and no name here may ever be credential-shaped.
-var passedPathKeys = map[string]bool{"CHOIR_FRONTEND_DEPS": true, "CHOIR_BROWSER": true, "FONTCONFIG_FILE": true}
+var passedPathKeys = map[string]bool{"CHOIR_FRONTEND_DEPS": true, "CHOIR_BROWSER": true, "FONTCONFIG_FILE": true,
+	DeskSocketEnv: true, DeskMCPBinEnv: true}
 
 // deniedEnvPrefixes and deniedEnvKeys never reach the claude process, even
 // when the base environment carries them. ANTHROPIC_API_KEY would silently

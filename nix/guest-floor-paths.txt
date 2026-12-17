@@ -46,7 +46,9 @@ internal/claudedelegate
 internal/coagentpacket
 internal/computerevent
 internal/computerversion
+internal/deskjudge
 internal/deskmanifest
+internal/deskmcp
 internal/gomodule
 internal/hostlink
 internal/mirrorgrant

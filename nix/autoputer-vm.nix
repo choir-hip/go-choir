@@ -1303,6 +1303,8 @@ EOF
     # claude delegate: the cell-side client (it holds no credential; in a
     # capsule without the delegate it reports "unavailable").
     goChoirPackages.choirDelegate
+    # coding-agent desk MCP stdio server for claude-mode engineering capsules.
+    goChoirPackages.choirDeskMCP
   ];
 
   # claude delegate: admit exactly one unfree package.

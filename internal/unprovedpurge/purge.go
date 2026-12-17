@@ -85,6 +85,7 @@ var (
 		{Table: "challenge_state", Column: "user_id", By: "id"},
 		{Table: "refresh_sessions", Column: "user_id", By: "id"},
 		{Table: "desktop_exchange_codes", Column: "user_id", By: "id"},
+		{Table: "client_exchange_codes", Column: "user_id", By: "id"},
 		{Table: "api_keys", Column: "user_id", By: "id"},
 		{Table: "recovery_tokens", Column: "user_id", By: "id"},
 		{Table: "email_signin_attempts", Column: "user_id", By: "id"},

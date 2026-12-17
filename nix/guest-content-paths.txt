@@ -70,6 +70,7 @@ skills
 cmd/autoputer
 cmd/capsule-broker
 cmd/choir-delegate
+cmd/choir-desk-mcp
 cmd/choir-receipt-signer
 cmd/choir-updater
 cmd/desk-worker
@@ -111,7 +112,9 @@ internal/datavolume
 internal/dbcred
 internal/dbx
 internal/decisionpolicy
+internal/deskjudge
 internal/deskmanifest
+internal/deskmcp
 internal/deskprotocol
 internal/desktopstate
 internal/deskworker

@@ -332,6 +332,8 @@
         "cmd/pkgmirror"
         # claude delegate (docs/design/claude-delegate-slice1-2026-10-14.md)
         "cmd/choir-delegate"
+        # coding-agent desk MCP server inside engineering capsules (Mission 22 E3)
+        "cmd/choir-desk-mcp"
         # guest tool layer page-cache eviction (docs/design/guest-tools-live-load-2026-11-09.md)
         "cmd/choir-tool"
         # the desk-session worker without Dolt (RES-17)
@@ -471,6 +473,11 @@
         choirDelegate = mkGoService {
           pname = "choir-delegate";
           subPackage = "cmd/choir-delegate";
+        };
+        # coding-agent desk MCP stdio server in an engineering capsule.
+        choirDeskMCP = mkGoService {
+          pname = "choir-desk-mcp";
+          subPackage = "cmd/choir-desk-mcp";
         };
         # evicts an idle tool layer's pages (guest timer, nix/autoputer-vm.nix)
         choirTool = mkGoService {

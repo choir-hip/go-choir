@@ -154,6 +154,7 @@ func (rt *Runtime) revokeAssignedCapsuleKeeping(ctx context.Context, assignment 
 	// A revoke ends any pause of this capsule (owner cancel, a terminal
 	// trajectory): the pause entry, its TTL and its admission block go with it.
 	rt.dropCapsulePause(assignment.Binding.CapsuleID)
+	rt.stopAssignmentDeskMCP(assignment.Binding.CapsuleID)
 	intentRef := assignment.CapsuleIntentRef
 	if assignment.CapsuleDisposition != types.EngineeringCapsuleRevokeRequested && assignment.CapsuleDisposition != types.EngineeringCapsuleRevoked {
 		intentRef = "capsule-revoke-intent:" + objectgraph.SHA256([]byte(strings.Join([]string{
