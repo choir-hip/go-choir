@@ -35,10 +35,6 @@ unit go-choir-log-age
 unit go-choir-maild
 unit go-choir-memory-meter
 unit go-choir-nix-gc
-unit go-choir-offhost-backup
-unit go-choir-offhost-backup-freshness
-unit go-choir-offhost-backup-prune
-unit go-choir-offhost-backup-verify
 unit go-choir-paper-liveness-probe
 unit go-choir-pg-replication-check
 unit go-choir-pg-replication-password

@@ -1,0 +1,10 @@
+---
+date: 2026-12-17
+title: Station D2b: retire Node B's off-host backup push to Node A
+class: red
+---
+What: `offHostBackup.enable` in `nix/node-b.nix` is now `false` (was `config.choirSite.isHome`). The four units `go-choir-offhost-backup`, `-verify`, `-prune` and `-freshness` no longer exist on Node B. `scripts/testdata/node-b-home-surface.txt` and `scripts/test-state-paths-eval.py` drop them; `scripts/test-s3-backup-eval.py` keeps every explicit S3 hardening assertion (Nice, IO class, CPU weight, sandboxing, capabilities) and compares with the legacy unit only while it exists. `scripts/off-host-backup.sh`, its tests and `nix/node-a-choir-backup-target.nix` are kept.
+Why: owner ruling D7 and Mission K11 Station D2b. Live encrypted S3 restic backups replace the push, so Node A can reclaim the 215 GiB `/srv/choir-backup/nodeb` repo.
+Proof: on staging (`0ce75c45d`, CI deploy `49934856546`), `go-choir-s3-backup` ran live on Node B (snapshot `99e68dcc`, 376.7 GiB logical) and Node A (snapshot `92b41408`, 160.0 GiB logical), `go-choir-s3-backup-verify` passed (`23.3s`), and the timed `d@e` restore drill (`choir-s3-restore-drill`, `2026-12-17T00:41:30Z`) restored 32 GiB in 45s with `e2fsck` journal_only plus `-fn` ok and `repo_check: ok`. The Nix evaluation suites pass locally. Reclaiming `/srv/choir-backup/nodeb` on Node A is a separate operator step after this deploys.
+Replaced: the nightly restic push from Node B to Node A (`51.81.93.94:/srv/choir-backup/nodeb`).
+Undo: `git revert` this commit, which restores `offHostBackup.enable = config.choirSite.isHome`. Nothing was deleted. Residuals: (1) `go-choir-offhost-backup-freshness` is retired without a dedicated `go-choir-s3-backup-freshness` timer yet (`choir-s3-backup freshness` exists in the CLI and should be wired to a timer as a follow-up so missed `Persistent=false` S3 runs alert); (2) `scripts/drive-backup-sync` on the Mac still mirrors `node-a:/srv/choir-backup` (`nodeb/daily`, `nodeb/archive`) and must be retargeted to S3 or paused when `/srv/choir-backup/nodeb` is reclaimed.

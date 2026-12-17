@@ -154,12 +154,13 @@ for label, key in (("check", "svc"), ("backup", "backupSvc"), ("verify", "verify
     check(f"E4 {label}: LoadCredential reads repository, s3-credentials, restic-password only",
           sorted(sc["LoadCredential"]) == sorted([f"repository:{D}/repository", f"s3-credentials:{D}/s3-credentials", f"restic-password:{D}/restic-password"]),
           sc["LoadCredential"])
-    check(f"E4 {label}: hardening matches offhost-backup plus extra protections",
+    check(f"E4 {label}: explicit hardening (and legacy offhost-backup parity while that unit exists)",
           all(sc.get(k) == v for k, v in HARDENING.items() if k != "CapabilityBoundingSet")
           and (sorted(sc.get("CapabilityBoundingSet") or []) == ["CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH"] if label == "backup"
                else sc.get("CapabilityBoundingSet") == "")
-          and off is not None
-          and all(sc.get(k) == off[k] for k in ("PrivateTmp", "NoNewPrivileges", "ProtectHome", "ProtectSystem", "ProtectKernelModules", "ProtectKernelTunables", "ProtectControlGroups", "Nice", "IOSchedulingClass", "CPUWeight")),
+          and sc.get("Nice") == "19" and sc.get("IOSchedulingClass") == "idle" and sc.get("CPUWeight") == "10"
+          # While the legacy off-host unit exists, also match it; retired 2026-12-17 (K11 D2b) so off is None.
+          and (off is None or all(sc.get(k) == off[k] for k in ("PrivateTmp", "NoNewPrivileges", "ProtectHome", "ProtectSystem", "ProtectKernelModules", "ProtectKernelTunables", "ProtectControlGroups", "Nice", "IOSchedulingClass", "CPUWeight"))),
           sc)
     check(f"E4 {label}: waits for network-online.target",
           "network-online.target" in u["after"] and "network-online.target" in u["wants"], (u["after"], u["wants"]))

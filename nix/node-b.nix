@@ -143,7 +143,14 @@ let
     # disappear; nothing on node-a is touched).
     # With the role: a host that is not home has no state to back up (the
     # switch design's D5; after the switch the copy is the shipped one).
-    enable = config.choirSite.isHome;
+    # RETIRED 2026-12-17 (owner ruling D7, Mission K11 Station D2b): the live
+    # encrypted S3 restic backups (go-choir-s3-backup on Node B and Node A),
+    # go-choir-s3-backup-verify and the timed d@e restore drill
+    # (choir-s3-restore-drill) passed on staging, so Node A can reclaim the
+    # 215 GiB /srv/choir-backup/nodeb repo. Rollback: flip back to
+    # `enable = config.choirSite.isHome;` (or git revert); scripts/off-host-backup.sh
+    # and nix/node-a-choir-backup-target.nix are kept, nothing is deleted.
+    enable = false;
     host = "51.81.93.94"; # node-a (docs/node-a-shared-host.md)
     sshPort = 22;
     sshUser = "choir-backup";

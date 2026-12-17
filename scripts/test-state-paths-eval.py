@@ -155,8 +155,6 @@ want = {
     "go-choir-memory-meter": {"VMCTL_RECORDS_DIR": f"{D}/vm-state"},
     "go-choir-guest-release-retention": {"VMCTL_RECORDS_DIR": f"{D}/vm-state"},
 }
-for u in ("go-choir-offhost-backup", "go-choir-offhost-backup-verify", "go-choir-offhost-backup-prune", "go-choir-offhost-backup-freshness"):
-    want[u] = backup
 
 def env_dups(n, lst):
     keys = [e.split("=", 1)[0] for e in lst if isinstance(e, str) and "=" in e]
