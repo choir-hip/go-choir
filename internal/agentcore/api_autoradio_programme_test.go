@@ -699,9 +699,10 @@ func TestF35_F36_F37_F38_TheInputAndTheCall(t *testing.T) {
 		t.Fatalf("calls %d", fake.callCount())
 	}
 	req := fake.calls[0].req
-	// (F36) no tools by construction (the request type has none); reasoning low,
-	// not off; no token budget; own cache prefix; the programme prompt.
-	if req.ReasoningEffort != "low" || req.ReasoningOff || req.MaxTokens != 0 {
+	// (F36) no tools by construction (the request type has none); reasoning
+	// off by default, not low; no token budget; own cache prefix; the
+	// programme prompt.
+	if req.ReasoningEffort != "" || !req.ReasoningOff || req.MaxTokens != 0 {
 		t.Errorf("(F36) effort %q off %v max_tokens %d", req.ReasoningEffort, req.ReasoningOff, req.MaxTokens)
 	}
 	if !strings.HasPrefix(req.CacheKey, "autoradio-programme:") || strings.HasPrefix(req.CacheKey, "autoradio:") {

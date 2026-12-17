@@ -47,23 +47,25 @@ const (
 	// AutoradioProgrammeRole is the role of the Autoradio programme call, the
 	// DJ's stretch (POST /api/autoradio/programme). It is registered like
 	// AutoradioRole, in NormalizeRole, not as a registry profile. It has the
-	// same pool (River, then Bedrock Haiku 5.5) and runs with reasoning ON
-	// ("low"), on its own prompt prefix, never toggled within one prompt
-	// lineage (owner 2026-11-11).
+	// same pool (River, then Bedrock Haiku 5.5) and defaults to ReasoningOff
+	// (2026-12-17: hidden reasoning on River delayed the first content token
+	// 30-48s), on its own prompt prefix, never toggled within one prompt
+	// lineage (owner 2026-11-11). An explicit reasoning line in its section is
+	// still the owner's.
 	AutoradioProgrammeRole = "autoradio_programme"
 
-	// ReasoningOff is a reasoning setting only the autoradio role may hold:
-	// reasoning off for the call. Every other role keeps the 2026-11-09 rule
-	// that thinking is never off (the providers floor "none", "minimal" and
-	// the other off spellings at their lowest thinking setting). Owner
-	// 2026-11-11: "for auto radio, we may want to have reasoning off, at least
-	// for super fast responses, but at the same time, we definitely want
-	// reasoning on for scripting going forward ... Also to be cache aware,
-	// because I don't know if every model allows you to switch reasoning
-	// without breaking the cache." So reasoning is a property of the role,
-	// fixed per role, never toggled within one prompt lineage: the fast turn
-	// role (autoradio) runs with it off; the script role
-	// (autoradio_programme) runs with it on, on its own prompt prefix.
+	// ReasoningOff is a reasoning setting only the autoradio roles (autoradio
+	// and autoradio_programme) may hold: reasoning off for the call. Every
+	// other role keeps the 2026-11-09 rule that thinking is never off (the
+	// providers floor "none", "minimal" and the other off spellings at their
+	// lowest thinking setting). Owner 2026-11-11: "for auto radio, we may
+	// want to have reasoning off, at least for super fast responses, but at
+	// the same time, we definitely want reasoning on for scripting going
+	// forward ... Also to be cache aware, because I don't know if every model
+	// allows you to switch reasoning without breaking the cache." So
+	// reasoning is a property of the role, fixed per role, never toggled
+	// within one prompt lineage: the fast turn role (autoradio) runs with it
+	// off, and the programme role (autoradio_programme) defaults to off too.
 	// A policy file naming "off" for any other role is dropped with a
 	// diagnostic (sanitizeEffort), so no other role can reach it by accident.
 	ReasoningOff = "off"
@@ -643,10 +645,12 @@ func (p Policy) resolveAutoradio() provideriface.LLMSelection {
 // and a section in the computer's policy overrides only what it names, so a
 // file that predates the role does not send the programme to the default pool
 // and a section with no reasoning line does not inherit the Defaults' effort or
-// max_tokens. Its reasoning is on: "low", the floor of every other role.
+// max_tokens. Its default reasoning is off (2026-12-17: hidden reasoning on
+// River delayed the first content token 30-48s); an explicit reasoning line is
+// the owner's.
 func (p Policy) resolveAutoradioProgramme() provideriface.LLMSelection {
 	sel := provideriface.LLMSelection{
-		Model: modelcatalog.PoolSpecPrefix + modelcatalog.AutoradioPool, ReasoningEffort: "low", Source: "platform_fallback",
+		Model: modelcatalog.PoolSpecPrefix + modelcatalog.AutoradioPool, ReasoningEffort: ReasoningOff, Source: "platform_fallback",
 	}
 	own, ok := p.Roles[AutoradioProgrammeRole]
 	if !ok {
@@ -889,7 +893,7 @@ func fallbackPolicy(_ provideriface.Config) Policy {
 			VerifierRole:                         pool("low"),
 			MultimodalVerifierRole:               pool("low"),
 			AutoradioRole:                        {Model: modelcatalog.PoolSpecPrefix + modelcatalog.AutoradioPool, ReasoningEffort: ReasoningOff, Source: "platform_fallback"},
-			AutoradioProgrammeRole:               {Model: modelcatalog.PoolSpecPrefix + modelcatalog.AutoradioPool, ReasoningEffort: "low", Source: "platform_fallback"},
+			AutoradioProgrammeRole:               {Model: modelcatalog.PoolSpecPrefix + modelcatalog.AutoradioPool, ReasoningEffort: ReasoningOff, Source: "platform_fallback"},
 		},
 		Source: "platform_fallback",
 	}
@@ -1017,7 +1021,7 @@ func parsePolicy(raw, source string) (Policy, error) {
 	}
 	for _, role := range sortedRoleNames(policy.Roles) {
 		selection := policy.Roles[role]
-		sanitizeEffortFor("role "+role, role == AutoradioRole, &selection, &policy.Diagnostics)
+		sanitizeEffortFor("role "+role, roleAllowsReasoningOff(role), &selection, &policy.Diagnostics)
 		policy.Roles[role] = selection
 	}
 	if !validSelection(policy.Defaults) {
@@ -1116,7 +1120,7 @@ func parseOverlay(id, raw, source string, filePools map[string]Pool) (policyOver
 	sanitizeEffort("overlay defaults", &overlay.Defaults, &overlay.Diagnostics)
 	for _, role := range sortedRoleNames(overlay.Roles) {
 		selection := overlay.Roles[role]
-		sanitizeEffortFor("overlay role "+role, role == AutoradioRole, &selection, &overlay.Diagnostics)
+		sanitizeEffortFor("overlay role "+role, roleAllowsReasoningOff(role), &selection, &overlay.Diagnostics)
 		overlay.Roles[role] = selection
 	}
 	if pool := unknownPool(filePools, overlay.Defaults); pool != "" {
@@ -1245,6 +1249,12 @@ var validReasoningEfforts = map[string]bool{"none": true, "minimal": true, "low"
 // falls back to the default effort, and a diagnostic names it.
 func sanitizeEffort(where string, selection *provideriface.LLMSelection, diagnostics *[]string) {
 	sanitizeEffortFor(where, false, selection, diagnostics)
+}
+
+// roleAllowsReasoningOff reports whether role may hold ReasoningOff: the
+// autoradio roles alone.
+func roleAllowsReasoningOff(role string) bool {
+	return role == AutoradioRole || role == AutoradioProgrammeRole
 }
 
 // sanitizeEffortFor is sanitizeEffort for a role that may hold ReasoningOff.

@@ -322,6 +322,12 @@ func TestFenceBothOrdersOfFirstUseAndFirstBinderWins(t *testing.T) {
 	if status, _ := s.call("GET", "/internal/site/status?vm_id=vm-x", "", func(r *http.Request) { _ = forger.Sign(r, "status", "A", 1, "node-a", nil) }); status != http.StatusUnauthorized {
 		t.Errorf("a pair signed by another key = %d, want 401", status)
 	}
+	// A status read is read-only and does not bind the VM id. A signed
+	// mutating operation binds it; after that a second computer's status is
+	// refused.
+	if status, _ := s.call("POST", "/internal/site/stop", `{"vm_id":"vm-b"}`, s.signed("stop", "A", 1, "node-a", `{"vm_id":"vm-b"}`)); status != http.StatusOK {
+		t.Fatalf("the signed pair's first binding operation was refused: %d", status)
+	}
 	if status, _ := s.call("GET", path, "", s.signed("status", "B", 1, "node-a", "")); status != http.StatusForbidden {
 		t.Errorf("a second computer on a bound VM id = %d, want 403", status)
 	}

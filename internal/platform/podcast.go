@@ -54,7 +54,7 @@ const (
 	podcastQuoteMaxRunes         = 280
 	// podcastClipsPerStory is how many clips one story shows.
 	podcastClipsPerStory = 3
-	podcastEpisodeScan   = 5000
+	podcastEpisodeScan   = 10000
 	podcastMaxFuture     = 24 * time.Hour
 	podcastSkipLogMax    = 5
 )
@@ -311,8 +311,12 @@ func (s *Service) getPodcastEpisode(ctx context.Context, og *ObjectGraphStore, i
 }
 
 func (s *Service) putPodcastEpisode(ctx context.Context, og *ObjectGraphStore, ep PodcastEpisode, now time.Time) error {
+	feedNorm, err := NormalizeFeedURL(ep.FeedURL)
+	if err != nil {
+		feedNorm = ep.FeedURL
+	}
 	obj, err := podcastObject(ogKindPodcastEpisode, ep.EpisodeID, ep, map[string]any{
-		"published": ep.Published.UTC().Format(time.RFC3339), "has_transcript": ep.HasTranscript,
+		"published": ep.Published.UTC().Format(time.RFC3339), "has_transcript": ep.HasTranscript, "feed_norm": feedNorm,
 	}, now)
 	if err != nil {
 		return err
@@ -330,19 +334,20 @@ func (s *Service) RecordPodcastEpisodes(ctx context.Context, in []PodcastEpisode
 	if err != nil {
 		return 0, 0, 0, err
 	}
-	featured, err := s.featuredFeedSet(ctx, og)
+	featured, subscribed, err := s.podcastFeaturedAndSubscribed(ctx, og)
 	if err != nil {
 		return 0, 0, 0, err
 	}
 	// One bad item must not cost the rest of the request: an invalid item, or
-	// one of a feed that is not featured, is skipped and logged (the first few
-	// only), and the rest are recorded. Only a malformed envelope is refused.
+	// one of a feed that is neither featured nor actively subscribed, is skipped
+	// and logged (the first few only), and the rest are recorded. Only a
+	// malformed envelope is refused.
 	var checked []PodcastEpisode
 	for i, e := range in {
 		ep, err := checkPodcastEpisode(e)
 		if err == nil {
-			if n, nerr := NormalizeFeedURL(ep.FeedURL); nerr != nil || !featured[n] {
-				err = podcastInvalid("the feed is not a featured feed")
+			if n, nerr := NormalizeFeedURL(ep.FeedURL); nerr != nil || (!featured[n] && !subscribed[n]) {
+				err = podcastInvalid("the feed is not a featured or subscribed feed")
 			}
 		}
 		if err != nil {
@@ -449,30 +454,62 @@ func checkPodcastEpisode(e PodcastEpisodeIn) (PodcastEpisode, error) {
 	return ep, nil
 }
 
-// ListPodcastEpisodes lists episodes newest first by publication time. With
-// needTranscript only those with no transcript. since zero means no bound.
-func (s *Service) ListPodcastEpisodes(ctx context.Context, needTranscript bool, since time.Time, limit int) ([]PodcastEpisode, error) {
-	og, err := s.podcastStore()
-	if err != nil {
-		return nil, err
+// podcastEpisodeFetchBudget bounds how many indexed episode IDs one listing
+// reads by key when many feeds have empty queues for needTranscript. Initial
+// per-feed candidates are fetched in one batched read; further candidates are
+// fetched lazily per feed until this budget is reached (logged, not silent).
+const (
+	podcastEpisodeInitialPerFeed = 3
+	podcastEpisodeFetchBudget    = 60000
+)
+
+type podcastFeedState struct {
+	raw    []string
+	rawPos int
+	queue  []PodcastEpisode
+	cursor int
+}
+
+func podcastNewestFirst(q []PodcastEpisode) {
+	sort.SliceStable(q, func(i, j int) bool {
+		if !q[i].Published.Equal(q[j].Published) {
+			return q[i].Published.After(q[j].Published)
+		}
+		return q[i].EpisodeID < q[j].EpisodeID
+	})
+}
+
+// fallbackPodcastEpisodes finds legacy episodes of featured feeds that have no
+// feed_eps index document yet. The bounded newest scan catches rows written
+// before the per-feed index existed; when the scan is full (possibly crowded
+// by non-featured rows), per-feed metadata reads for the featured feeds find
+// their newer rows without the non-featured rows crowding them out.
+func (s *Service) fallbackPodcastEpisodes(ctx context.Context, og *ObjectGraphStore, missing []string) (map[string][]PodcastEpisode, error) {
+	missingSet := make(map[string]bool, len(missing))
+	for _, norm := range missing {
+		missingSet[norm] = true
 	}
-	if limit <= 0 || limit > 500 {
-		limit = 100
+	out := map[string][]PodcastEpisode{}
+	add := func(ep PodcastEpisode) {
+		norm, err := NormalizeFeedURL(ep.FeedURL)
+		if err != nil || !missingSet[norm] {
+			return
+		}
+		for _, have := range out[norm] {
+			if have.EpisodeID == ep.EpisodeID {
+				return
+			}
+		}
+		out[norm] = append(out[norm], ep)
+		podcastNewestFirst(out[norm])
+		if len(out[norm]) > podcastMaxEpisodesPerFeed {
+			out[norm] = out[norm][:podcastMaxEpisodesPerFeed]
+		}
 	}
 	objs, err := og.ListObjects(ctx, objectgraph.ListFilter{Kind: ogKindPodcastEpisode, OwnerID: podcastOwner, Limit: podcastEpisodeScan})
 	if err != nil {
 		return nil, err
 	}
-	if len(objs) >= podcastEpisodeScan {
-		// A bound that truncates is said, not silent (residual: no paging yet).
-		log.Printf("corpusd: podcast episodes: the listing hit its scan bound of %d; older episodes are not seen", podcastEpisodeScan)
-	}
-	// An episode of a feed that is no longer featured is not the worker's to do.
-	featured, err := s.featuredFeedSet(ctx, og)
-	if err != nil {
-		return nil, err
-	}
-	var out []PodcastEpisode
 	for _, o := range objs {
 		if o.Tombstone {
 			continue
@@ -481,20 +518,530 @@ func (s *Service) ListPodcastEpisodes(ctx context.Context, needTranscript bool, 
 		if json.Unmarshal(o.Body, &ep) != nil {
 			continue
 		}
-		if n, nerr := NormalizeFeedURL(ep.FeedURL); nerr != nil || !featured[n] {
-			continue
+		add(ep)
+	}
+	if len(objs) >= podcastEpisodeScan {
+		// The bounded legacy scan may have been crowded by other rows: query
+		// each missing featured feed's own metadata key so they cannot be lost.
+		for _, norm := range missing {
+			more, err := og.ListObjectsByMetadata(ctx, string(ogKindPodcastEpisode), "$.feed_norm", norm, podcastMaxEpisodesPerFeed)
+			if err != nil {
+				return nil, err
+			}
+			for _, o := range more {
+				if o.Tombstone {
+					continue
+				}
+				var ep PodcastEpisode
+				if json.Unmarshal(o.Body, &ep) == nil {
+					add(ep)
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// ListPodcastEpisodes lists episodes of featured and active account-subscribed
+// feeds, newest first within each feed. With needTranscript only those with no
+// transcript. since zero means no bound. When featuredOnly is true (the
+// worker's public clip matcher passes scope=featured) only operator-featured
+// feeds are considered.
+//
+// Candidates come from each active feed's own keyed index document
+// "feed_eps:<norm>" (its newest podcastMaxEpisodesPerFeed episode IDs), read in
+// one batched lookup and fetched by key: a noisy account recording thousands
+// of episodes or churning feeds cannot push another feed's episodes out of a
+// global newest-rows scan. A bounded fallback scan handles featured feeds
+// written before the per-feed index existed.
+//
+// The batch is scheduled fairly: a bounded set of now-playing hints comes
+// first (sorted by hint time newest first, round-robin across accounts, capped
+// at max(1, limit/4) slots), then featured feeds get a guaranteed share of at
+// least ceil(limit/2), and the remaining slots round-robin across all active
+// feeds one episode at a time.
+func (s *Service) ListPodcastEpisodes(ctx context.Context, needTranscript bool, since time.Time, limit int, featuredOnly ...bool) ([]PodcastEpisode, error) {
+	og, err := s.podcastStore()
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	onlyFeatured := len(featuredOnly) > 0 && featuredOnly[0]
+	featured, err := s.featuredFeedSet(ctx, og)
+	if err != nil {
+		return nil, err
+	}
+	subscribed := map[string]bool{}
+	if !onlyFeatured {
+		indexDoc, err := s.getPodcastIndex(ctx, og, podcastAccountFeedsIndexKey)
+		if err != nil {
+			return nil, err
+		}
+		for norm, count := range indexDoc.AccountFeeds {
+			if count > 0 && !featured[norm] {
+				subscribed[norm] = true
+			}
+		}
+	}
+	eligible := map[string]bool{}
+	var eligibleNorms []string
+	for norm := range featured {
+		eligible[norm] = true
+		eligibleNorms = append(eligibleNorms, norm)
+	}
+	for norm := range subscribed {
+		if !eligible[norm] {
+			eligible[norm] = true
+			eligibleNorms = append(eligibleNorms, norm)
+		}
+	}
+	sort.Strings(eligibleNorms)
+
+	// Read the per-feed episode index documents in one batched key lookup.
+	keys := make([]string, 0, len(eligibleNorms))
+	for _, norm := range eligibleNorms {
+		keys = append(keys, podcastFeedEpisodeIndexKey(norm))
+	}
+	idxDocs, err := s.getPodcastIndexDocs(ctx, og, keys)
+	if err != nil {
+		return nil, err
+	}
+	rawIDs := make(map[string][]string, len(eligibleNorms))
+	hasIndexDoc := make(map[string]bool, len(eligibleNorms))
+	var missingFeatured []string
+	for _, norm := range eligibleNorms {
+		key := podcastFeedEpisodeIndexKey(norm)
+		doc, exists := idxDocs[key]
+		if exists {
+			hasIndexDoc[norm] = true
+		}
+		ids := append([]string(nil), doc.EpisodeIDs...)
+		if len(ids) > podcastMaxEpisodesPerFeed {
+			ids = ids[:podcastMaxEpisodesPerFeed]
+		}
+		rawIDs[norm] = ids
+		if len(ids) == 0 && featured[norm] && !hasIndexDoc[norm] {
+			missingFeatured = append(missingFeatured, norm)
+		}
+	}
+	if len(missingFeatured) > 0 {
+		found, err := s.fallbackPodcastEpisodes(ctx, og, missingFeatured)
+		if err != nil {
+			return nil, err
+		}
+		s.podcastFeedMu.Lock()
+		now := time.Now().UTC()
+		for _, norm := range missingFeatured {
+			key := podcastFeedEpisodeIndexKey(norm)
+			cur, err := s.getPodcastIndex(ctx, og, key)
+			if err != nil {
+				s.podcastFeedMu.Unlock()
+				return nil, err
+			}
+			if len(cur.EpisodeIDs) > 0 {
+				rawIDs[norm] = append([]string(nil), cur.EpisodeIDs[:min(len(cur.EpisodeIDs), podcastMaxEpisodesPerFeed)]...)
+				continue
+			}
+			if cur.FeedIndexed {
+				rawIDs[norm] = nil
+				continue
+			}
+			list := found[norm]
+			podcastNewestFirst(list)
+			if len(list) > podcastMaxEpisodesPerFeed {
+				list = list[:podcastMaxEpisodesPerFeed]
+			}
+			ids := make([]string, 0, len(list))
+			for i := range list {
+				ids = append(ids, list[i].EpisodeID)
+			}
+			rawIDs[norm] = ids
+			if err := s.putPodcastIndex(ctx, og, key, podcastIndexDoc{EpisodeIDs: ids, FeedIndexed: true}, now); err != nil {
+				s.podcastFeedMu.Unlock()
+				return nil, err
+			}
+		}
+		s.podcastFeedMu.Unlock()
+	}
+
+	// Initial batched candidate fetch: up to 3 newest IDs per active feed.
+	states := make(map[string]*podcastFeedState, len(eligibleNorms))
+	canonicalFor := map[string]string{}
+	canonicalList := make([]string, 0, len(eligibleNorms)*podcastEpisodeInitialPerFeed)
+	for _, norm := range eligibleNorms {
+		st := &podcastFeedState{raw: rawIDs[norm]}
+		states[norm] = st
+		n := min(len(st.raw), podcastEpisodeInitialPerFeed)
+		for _, id := range st.raw[:n] {
+			canonical, err := podcastCanonical(ogKindPodcastEpisode, id)
+			if err != nil {
+				return nil, err
+			}
+			if _, seen := canonicalFor[id]; !seen {
+				canonicalFor[id] = canonical
+				canonicalList = append(canonicalList, canonical)
+			}
+		}
+		st.rawPos = n
+	}
+	initialObjs, err := og.GetObjects(ctx, canonicalList)
+	if err != nil {
+		return nil, err
+	}
+	acceptEpisode := func(ep PodcastEpisode) (string, bool) {
+		norm, nerr := NormalizeFeedURL(ep.FeedURL)
+		if nerr != nil || !eligible[norm] {
+			return "", false
 		}
 		if needTranscript && ep.HasTranscript {
-			continue
+			return "", false
 		}
 		if !since.IsZero() && ep.Published.Before(since) {
+			return "", false
+		}
+		if ep.EpisodeID == "" {
+			return "", false
+		}
+		return norm, true
+	}
+	decodeEpisodeObj := func(o objectgraph.Object) (PodcastEpisode, bool) {
+		if o.Tombstone {
+			return PodcastEpisode{}, false
+		}
+		var ep PodcastEpisode
+		if json.Unmarshal(o.Body, &ep) != nil {
+			return PodcastEpisode{}, false
+		}
+		return ep, true
+	}
+	for _, norm := range eligibleNorms {
+		st := states[norm]
+		seen := map[string]bool{}
+		for _, id := range st.raw[:st.rawPos] {
+			obj, ok := initialObjs[canonicalFor[id]]
+			if !ok {
+				continue
+			}
+			ep, ok := decodeEpisodeObj(obj)
+			if !ok || seen[ep.EpisodeID] {
+				continue
+			}
+			epNorm, ok := acceptEpisode(ep)
+			if !ok || epNorm != norm {
+				continue
+			}
+			seen[ep.EpisodeID] = true
+			st.queue = append(st.queue, ep)
+		}
+		podcastNewestFirst(st.queue)
+	}
+
+	fetchBudget := podcastEpisodeFetchBudget
+	budgetLogged := false
+	var loadMore func(norm string) (bool, error)
+	loadMore = func(norm string) (bool, error) {
+		st := states[norm]
+		if st == nil || st.rawPos >= len(st.raw) || fetchBudget <= 0 {
+			if fetchBudget <= 0 && !budgetLogged {
+				budgetLogged = true
+				log.Printf("corpusd: podcast episodes: the listing hit its per-feed fetch budget of %d; older candidates are not seen", podcastEpisodeFetchBudget)
+			}
+			return false, nil
+		}
+		end := len(st.raw)
+		if end-st.rawPos > fetchBudget {
+			end = st.rawPos + fetchBudget
+		}
+		ids := st.raw[st.rawPos:end]
+		st.rawPos = end
+		fetchBudget -= len(ids)
+		canonicals := make([]string, 0, len(ids))
+		for _, id := range ids {
+			canonical, err := podcastCanonical(ogKindPodcastEpisode, id)
+			if err != nil {
+				return false, err
+			}
+			canonicalFor[id] = canonical
+			canonicals = append(canonicals, canonical)
+		}
+		objs, err := og.GetObjects(ctx, canonicals)
+		if err != nil {
+			return false, err
+		}
+		have := map[string]bool{}
+		for _, ep := range st.queue {
+			have[ep.EpisodeID] = true
+		}
+		added := false
+		for _, id := range ids {
+			obj, ok := objs[canonicalFor[id]]
+			if !ok {
+				continue
+			}
+			ep, ok := decodeEpisodeObj(obj)
+			if !ok || have[ep.EpisodeID] {
+				continue
+			}
+			epNorm, ok := acceptEpisode(ep)
+			if !ok || epNorm != norm {
+				continue
+			}
+			have[ep.EpisodeID] = true
+			st.queue = append(st.queue, ep)
+			added = true
+		}
+		if added {
+			podcastNewestFirst(st.queue)
+		}
+		return added, nil
+	}
+
+	// Phase 1: bounded now-playing priority. Hints are sorted by hint At newest
+	// first, then round-robin across accounts (at most 2 active hints per
+	// account and 1 per feed), capped at max(1, limit/4) slots.
+	npDoc, err := s.getPodcastIndex(ctx, og, podcastNowPlayingIndexKey)
+	if err != nil {
+		return nil, err
+	}
+	pruned := pruneNowPlayingHints(npDoc.NowPlaying, time.Now().UTC())
+	type hintWithTime struct {
+		h  podcastNowPlayingHint
+		at time.Time
+	}
+	hints := make([]hintWithTime, 0, len(pruned))
+	for _, h := range pruned {
+		if !eligible[h.Feed] {
 			continue
 		}
-		out = append(out, ep)
+		at, err := parsePodcastHintTime(h.At)
+		if err != nil {
+			continue
+		}
+		hints = append(hints, hintWithTime{h: h, at: at})
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Published.After(out[j].Published) })
-	if len(out) > limit {
-		out = out[:limit]
+	sort.SliceStable(hints, func(i, j int) bool {
+		if !hints[i].at.Equal(hints[j].at) {
+			return hints[i].at.After(hints[j].at)
+		}
+		if hints[i].h.Feed != hints[j].h.Feed {
+			return hints[i].h.Feed < hints[j].h.Feed
+		}
+		return hints[i].h.GUID < hints[j].h.GUID
+	})
+	// Fetch hinted episodes by their deterministic keys.
+	hintCanonicals := make([]string, 0, len(hints))
+	hintCanonicalByKey := map[string]string{}
+	for _, ht := range hints {
+		id := PodcastEpisodeID(ht.h.Feed, ht.h.GUID)
+		canonical, err := podcastCanonical(ogKindPodcastEpisode, id)
+		if err != nil {
+			return nil, err
+		}
+		hintCanonicalByKey[ht.h.Feed+"\x00"+ht.h.GUID] = canonical
+		hintCanonicals = append(hintCanonicals, canonical)
+	}
+	hintObjs, err := og.GetObjects(ctx, hintCanonicals)
+	if err != nil {
+		return nil, err
+	}
+	type hintCandidate struct {
+		h  podcastNowPlayingHint
+		at time.Time
+		ep PodcastEpisode
+	}
+	perUser := map[string]int{}
+	feedSeen := map[string]bool{}
+	groups := map[string][]hintCandidate{}
+	var groupOrder []string
+	for _, ht := range hints {
+		canonical := hintCanonicalByKey[ht.h.Feed+"\x00"+ht.h.GUID]
+		obj, ok := hintObjs[canonical]
+		if !ok {
+			continue
+		}
+		ep, ok := decodeEpisodeObj(obj)
+		if !ok {
+			continue
+		}
+		epNorm, ok := acceptEpisode(ep)
+		if !ok || epNorm != ht.h.Feed || ep.GUID != ht.h.GUID {
+			continue
+		}
+		groupKey := ht.h.UserID
+		if groupKey == "" {
+			groupKey = "legacy:" + ht.h.Feed
+		}
+		if perUser[groupKey] >= 2 || feedSeen[ht.h.Feed] {
+			continue
+		}
+		perUser[groupKey]++
+		feedSeen[ht.h.Feed] = true
+		if _, ok := groups[groupKey]; !ok {
+			groupOrder = append(groupOrder, groupKey)
+		}
+		groups[groupKey] = append(groups[groupKey], hintCandidate{h: ht.h, at: ht.at, ep: ep})
+	}
+	out := make([]PodcastEpisode, 0, limit)
+	selected := map[string]bool{}
+	featuredTaken := 0
+	addOut := func(ep PodcastEpisode, feedNorm string) {
+		selected[ep.EpisodeID] = true
+		out = append(out, ep)
+		if featured[feedNorm] {
+			featuredTaken++
+		}
+	}
+	nowCap := limit / 4
+	if nowCap < 1 {
+		nowCap = 1
+	}
+	positions := make([]int, len(groupOrder))
+	for len(out) < nowCap && len(out) < limit {
+		progressed := false
+		for gi, key := range groupOrder {
+			if len(out) >= nowCap || len(out) >= limit {
+				break
+			}
+			list := groups[key]
+			if positions[gi] >= len(list) {
+				continue
+			}
+			c := list[positions[gi]]
+			positions[gi]++
+			progressed = true
+			if selected[c.ep.EpisodeID] {
+				continue
+			}
+			if n, nerr := NormalizeFeedURL(c.ep.FeedURL); nerr == nil {
+				addOut(c.ep, n)
+			}
+		}
+		if !progressed {
+			break
+		}
+	}
+
+	// Phase 2 and 3: two interleaved round-robin streams share the per-feed
+	// queues. Even positions take from the featured stream while it still owes
+	// the batch its guaranteed share of at least ceil(limit/2); the other
+	// positions take from the all-feeds stream (subscribed feeds first, then
+	// featured, cycling one episode per feed per turn, loading more of a feed's
+	// indexed candidates on demand).
+	var featuredNorms, subscribedNorms, allNorms []string
+	for _, norm := range eligibleNorms {
+		if featured[norm] {
+			featuredNorms = append(featuredNorms, norm)
+		} else {
+			subscribedNorms = append(subscribedNorms, norm)
+		}
+	}
+	sort.Strings(featuredNorms)
+	sort.Strings(subscribedNorms)
+	rotateNorms := func(norms []string, cursor uint64) []string {
+		if len(norms) <= 1 {
+			return norms
+		}
+		off := int(cursor % uint64(len(norms)))
+		if off == 0 {
+			return norms
+		}
+		out := make([]string, 0, len(norms))
+		out = append(out, norms[off:]...)
+		out = append(out, norms[:off]...)
+		return out
+	}
+	featuredNorms = rotateNorms(featuredNorms, s.podcastFeatCursor.Load())
+	subscribedNorms = rotateNorms(subscribedNorms, s.podcastSubCursor.Load())
+	allNorms = append(append([]string(nil), subscribedNorms...), featuredNorms...)
+	nextFrom := func(norms []string, cycle *int) (PodcastEpisode, string, bool, error) {
+		if len(norms) == 0 {
+			return PodcastEpisode{}, "", false, nil
+		}
+		for step := 0; step < len(norms); step++ {
+			idx := (*cycle + step) % len(norms)
+			norm := norms[idx]
+			st := states[norm]
+			for {
+				for st.cursor < len(st.queue) && selected[st.queue[st.cursor].EpisodeID] {
+					st.cursor++
+				}
+				if st.cursor < len(st.queue) {
+					ep := st.queue[st.cursor]
+					st.cursor++
+					*cycle = (idx + 1) % len(norms)
+					return ep, norm, true, nil
+				}
+				if st.rawPos >= len(st.raw) {
+					break
+				}
+				before := st.rawPos
+				added, err := loadMore(norm)
+				if err != nil {
+					return PodcastEpisode{}, "", false, err
+				}
+				if !added && st.rawPos == before {
+					break
+				}
+			}
+		}
+		return PodcastEpisode{}, "", false, nil
+	}
+	featuredGoal := (limit + 1) / 2
+	featCycle, allCycle := 0, 0
+	featSlots, allSlots := 0, 0
+	for len(out) < limit {
+		needFeatured := featuredGoal - featuredTaken
+		rem := limit - len(out)
+		takeFeatured := false
+		if needFeatured > 0 {
+			if len(out)%2 == 0 {
+				takeFeatured = true
+			} else {
+				evenLeft := rem / 2
+				if needFeatured > evenLeft {
+					takeFeatured = true
+				}
+			}
+		}
+		var ep PodcastEpisode
+		var norm string
+		var ok bool
+		fromFeatured := takeFeatured
+		if takeFeatured {
+			var err error
+			ep, norm, ok, err = nextFrom(featuredNorms, &featCycle)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if !ok {
+			fromFeatured = false
+			var err error
+			ep, norm, ok, err = nextFrom(allNorms, &allCycle)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if !ok {
+			break
+		}
+		if selected[ep.EpisodeID] {
+			continue
+		}
+		addOut(ep, norm)
+		if fromFeatured {
+			featSlots++
+		} else {
+			allSlots++
+		}
+	}
+	if featSlots > 0 {
+		s.podcastFeatCursor.Add(uint64(featSlots))
+	}
+	if allSlots > 0 {
+		s.podcastSubCursor.Add(uint64(allSlots))
 	}
 	return out, nil
 }

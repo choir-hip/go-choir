@@ -54,7 +54,8 @@
 #   E14 (K6 W4 part 2) the host modules declare the podcast worker beside the probe, from the one declaration:
 #       (a) home's catalog and Node A's ceiling (the three-file stand-in, which imports no host module) each name
 #           podcast-worker exactly once with ONE image id, the one nix/service-images.nix computes for it;
-#       (b) the sizes are the design's (4 vCPU max 4, 3072 MiB max 4096, 8 GiB max 8; owner ruling R16, 2026-12-09), the reach is dns and
+#       (b) the sizes are the design's (6 vCPU max 6, 4608 MiB max 5120, 8 GiB max 8; scaled 2026-12-17 for 5 tstt jobs
+#           and 200+ feeds, from owner ruling R16's 4 vCPU / 3072 MiB), the reach is dns and
 #           public tcp 80 and 443 in both files, cache, running, port 8085;
 #       (c) the secret NAME podcast-api-key is in the ceiling only and no value, path or key-shaped text is in
 #           either file; the probe's row and entry are byte for byte what they were (no reach, no secrets);
@@ -112,7 +113,7 @@ def host_ok(tmpfiles, ro, etc, services, activation, expect_home_activation=True
 
 CATALOG_ENV = "VMCTL_SERVICE_CATALOG=/etc/choir/service-catalog.json"
 PROBE_SHAPE = {"sizes": (1, 256, 1), "maxes": (1, 256, 1), "reach": {}, "secrets": None, "guest_port": 8085, "http_ingress": None}
-WORKER_SHAPE = {"sizes": (4, 3072, 8), "maxes": (4, 4096, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"], "guest_port": 8085, "http_ingress": None}
+WORKER_SHAPE = {"sizes": (6, 4608, 8), "maxes": (6, 5120, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"], "guest_port": 8085, "http_ingress": None}
 TUWUNEL_SHAPE = {"sizes": (2, 512, 4), "maxes": (2, 512, 4), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["login-jwt-pub", "registration-shared-secret"], "guest_port": 8090, "http_ingress": {"guest_port": 8008, "host_port": 18008}}
 SYNAPSE_SHAPE = {"sizes": (2, 1024, 8), "maxes": (2, 1024, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["login-jwt-pub", "registration-shared-secret"], "guest_port": 8091, "http_ingress": {"guest_port": 8008, "host_port": 18009}}
 def declared_ok(catalog, ceiling, home_env, site_env, services="probe", site="node-a", shape=PROBE_SHAPE):
@@ -193,9 +194,9 @@ if "--selftest" in sys.argv:
     assert declared_ok(cat, cei, [], []), "home with no catalog path passed"
     assert declared_ok(cat, cei, [CATALOG_ENV], [CATALOG_ENV]), "a site with a catalog path passed"
     # the worker's shape: sizes, maxima, reach in both files, the secret name in the ceiling only
-    wrow = {"name": "podcast-worker", "image": "c" * 32, "site": "node-a", "vcpu": 4, "mem_mib": 3072, "disk_gib": 8, "guest_port": 8085, "persistence": "cache",
+    wrow = {"name": "podcast-worker", "image": "c" * 32, "site": "node-a", "vcpu": 6, "mem_mib": 4608, "disk_gib": 8, "guest_port": 8085, "persistence": "cache",
             "reach": {"dns": True, "public_tcp": [80, 443]}, "desired": "running"}
-    wcei = {"image": "c" * 32, "max_vcpu": 4, "max_mem_mib": 4096, "max_disk_gib": 8, "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"]}
+    wcei = {"image": "c" * 32, "max_vcpu": 6, "max_mem_mib": 5120, "max_disk_gib": 8, "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"]}
     def wd(row=wrow, cei=wcei, **kw):
         return declared_ok(json.dumps({"services": [row]}), json.dumps({"services": {"podcast-worker": cei}}), [CATALOG_ENV], [], services="podcast-worker", shape=WORKER_SHAPE, **kw)
     assert wd() == [], "the good worker declaration was refused"
@@ -211,7 +212,7 @@ if "--selftest" in sys.argv:
     assert wd(cei=dict(wcei, max_mem_mib=8192)), "a bigger ceiling passed"
     assert wd(cei=dict(wcei, max_disk_gib=9)), "a disk ceiling above the design passed"
     assert declared_ok(json.dumps({"services": [wrow]}), json.dumps({"services": {"podcast-worker": wcei}}), [CATALOG_ENV], [], services="podcast-worker"), "the worker passed as a probe"
-    assert not budget_bad(2432, 4096, 9, 64) and budget_bad(4100, 4096, 9, 64) and budget_bad(100, 4096, 65, 64), "the budget check cannot fail"
+    assert not budget_bad(5568, 6144, 13, 64) and budget_bad(6145, 6144, 13, 64) and budget_bad(5568, 6144, 65, 64), "the budget check cannot fail"
     print("selftest: ok (a wrong directory, another image, an empty snippet, and a host missing or doubling the rule, the read-only path or the catalog are each refused)"); sys.exit(0)
 
 if shutil.which("nix") is None:
@@ -554,6 +555,8 @@ bud = json.loads(h["nodeACeiling"])["budget"]
 charge = sum(rowof(h["headCatalog"], n)["mem_mib"] + 64 for n in nceil); disk = sum(rowof(h["headCatalog"], n)["disk_gib"] for n in nceil)
 bad = budget_bad(charge, bud["mem_mib"], disk, bud["disk_gib"])
 check("E14 the declared services' summed charges (MiB plus 64 VMM overhead, GiB of disk) fit the budget Node A renders", not bad, (bad, charge, disk, bud))
+check("E14 Node A's service budget is 6144 MiB (min free 4096) and the summed charges are 5568 MiB (probe 320 + matrix-tuwunel 576 + podcast-worker 4672) and 13 GiB of 64",
+      bud["mem_mib"] == 6144 and bud["min_free_mem_mib"] == 4096 and charge == 5568 and disk == 13 and not bad, (bud, charge, disk, bad))
 
 # --- E7: the image ---------------------------------------------------------------------
 f = h["facts"]
@@ -711,7 +714,7 @@ check("W3-4 /var/lib is the bind mount of /mnt/persistent/var-lib", len(vl) == 1
 check("W3-4 the image has no own-address port and its fence has no empty set (an empty `tcp dport {  }` fails to load and feeds never starts)", wc["ports"] == [] and re.search(r"\{\s*\}", wc["fence"]) is None and 'oifname "lo" reject' in wc["fence"], (wc["ports"], wc["fence"]))
 check("W3-4 the secrets drive is mounted for the key's name and the health responder is given it", any(m["where"] == "/run/choir-secrets" and m["options"].startswith("ro,") for m in wc["mounts"]) and wc["secrets"] == ["podcast-api-key"] and wc["health"].get("CHOIR_SERVICE_SECRETS") == "podcast-api-key", (wc["mounts"], wc["health"]))
 check("W3-4 two public nameservers and no resolved", len(wc["nameservers"]) == 2 and wc["resolved"] is False, wc["nameservers"])
-check("W3-4 the workload is the decode unit; three tstt jobs, a 4 GiB spool, a 1 GiB floor", wc["workload"] == "go-choir-podcast-decode.service" and (wc["jobs"], wc["spool"], wc["floor"]) == (3, 4, 1), wc)
+check("W3-4 the workload is the decode unit; five tstt jobs, a 4 GiB spool, a 1 GiB floor", wc["workload"] == "go-choir-podcast-decode.service" and (wc["jobs"], wc["spool"], wc["floor"]) == (5, 4, 1), wc)
 check("W3-4 the module's users have fixed ids", all(isinstance(u, int) for u in wc["uids"]) and len(set(wc["uids"])) == 3, wc["uids"])
 check("W3-4 the package set carries the listed source directories (that the narrow source is used is W3-1's control)", wc["sourceDirs"] == [l.split("#")[0].strip() for l in open("nix/services/podcast-worker-go-dirs.txt") if l.split("#")[0].strip()], wc["sourceDirs"])
 

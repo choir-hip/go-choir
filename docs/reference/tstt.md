@@ -47,7 +47,7 @@ from memory.
 - **Parallelism:** the decode process runs `--jobs N` episodes at once, each its
   own tstt on one thread (`internal/podcastworker/spool.go`, `SpoolDecoder.Workers`).
   The feeds process keeps N episodes in flight to hand them out
-  (`ServeConfig.Concurrency`). N is 3 on the service VM (see below).
+  (`ServeConfig.Concurrency`). N is 5 on the service VM (see below).
 
 ## Licences
 
@@ -97,9 +97,17 @@ So the decode side never gives tstt more than 30 minutes (`MaxPieceSeconds`):
 **The 90 minute cut** (`--max-minutes`) is not tstt's: it was parakeet's. It is
 now 180 (the feeds side's and the decode side's default; the decode side's own `--max-minutes 0` means all, but the feeds side sends no value for 0 and then the decode side's 180 holds, so `0` is all only in the standalone `podcast-worker` path), bounded by the spool, not by tstt: one job holds
 the download (at most 600 MiB, `maxDownload`), the decoded WAV (3 hours is 346 MB)
-and one piece (58 MB) in the spool, about 1 GiB, and three jobs about 3 GiB of the
-service VM's 4 GiB spool. A full spool is a back-off on the feeds side
-(`ErrLowDisk`), never a failure. Raising or removing it needs a larger spool.
+and one piece (58 MB) in the spool, about 1 GiB, and five jobs can need about 5 GiB
+of the service VM's dedicated 4 GiB preallocated loop spool. The spool floor is
+`DefaultSpoolMinFree = 1 GiB` (`internal/podcastworker/spool.go`), one worst-case
+180-minute job: the free-space floor is checked when a job starts (not
+mid-flight). When 3 or more simultaneous 180-minute 600 MiB episodes arrive,
+the spool can still fill while they run; further spool writes fail with
+`ErrLowDisk`, which the feeds side backs off cleanly (the episodes stay pending
+and are retried when space returns, including a mid-flight retry with
+backoff), never failing an episode and never risking host ENOSPC because the
+spool is a preallocated loop image. Raising or removing the cut needs a larger
+spool.
 
 ## Numbers
 
@@ -125,13 +133,25 @@ greedily with 8-bit weights; tstt's README states greedy only, English only.
 
 Each job peaks near 0.35 GB (a 30 minute piece is 3.8 MB a minute as float32 on top
 of the model's 0.12 GB), plus an ffmpeg decode of the episode before it. The service
-VM is 4 vCPU and 3072 MiB (`nix/choir-site.nix`), up from 2 vCPU and 2048 MiB, with
-`jobs = 3`: three CPU-bound threads leave one vCPU for ffmpeg, the feeds process and
-the system. The decode unit's `MemoryHigh` is `300 + 450 * jobs` MiB (1650 MiB) and
-`MemoryMax` is 350 MiB more (2000 MiB); the feeds unit keeps 800M and 1G. The sum of
-the highs is 2450 MiB (2.39 GiB) of 3072 MiB, and the sum of the two units' `MemoryMax` is 3024 MiB (2000M plus 1G), which leaves 48 MiB for the guest's own processes and takes no account of the page cache of three 346 MB WAV writes charged to the decode unit's cgroup. The `jobs` option allows more than 3, but the formula gives 3900 and 4250 MiB for 8, over the 3072 MiB VM: only 3 is sized. 3072 MiB charges 3136 MiB against the site's 4096 MiB
-budget with the probe's 320, so it fits; 4096 MiB would not. **Not measured on the
-VM:** the figures come from the Node A benchmark and the arithmetic above.
+VM is **6 vCPU and 4608 MiB** (`nix/choir-site.nix`, 2026-12-17 scaling;
+`maxVcpu = 6`, `maxMemMiB = 5120`, and the site `serviceBudget.memMiB = 6144`),
+up from 4 vCPU and 3072 MiB, with **`jobs = 5`**: five CPU-bound tstt threads leave
+one vCPU for ffmpeg, the feeds process and the system. The decode unit's
+`MemoryHigh` is `300 + 450 * jobs` MiB (**2550 MiB** for 5 jobs) and `MemoryMax`
+is 350 MiB more (**2900 MiB**); the feeds unit's `MemoryMax` is **1024 MiB**.
+3924 MiB of the 4608 MiB VM is charged to the two main units, leaving **684 MiB**
+for the kernel, systemd and the page cache of the WAV writes charged to the decode
+unit's cgroup (five 346 MB WAV writes are still a large page-cache share, so the
+margin is deliberately kept). The `jobs` option allows more than 5, but the
+formula (`decodeHigh = 300 + 450 * jobs`, `decodeMax = high + 350`) grows past
+this VM's memory after 5. The VM charges 4608 MiB plus the VMM/probe overhead
+against the site's 6144 MiB `serviceBudget.memMiB`. The spool is a dedicated
+**4 GiB** preallocated loop image (`spoolGiB = 4`, `spoolFloorGiB = 1`) with
+`DefaultSpoolMinFree = 1 GiB` checked at job start; worst-case 3+ simultaneous
+180-minute 600 MiB episodes can still fill the spool mid-flight and hit a
+retry with backoff through `ErrLowDisk` rather than failing or filling the host.
+**Not measured on the VM:** the figures come from the Node A benchmark and the
+arithmetic above.
 
 ## Rules and mistakes
 

@@ -8,7 +8,9 @@ package proxy
 //   - an operator write route answers an anonymous caller, or a signed-in
 //     account that is not on the platform operator roster, or reaches
 //     corpusd before the roster said yes;
-//   - the episode listing forwards parameters other than need, since, limit;
+//   - the episode listing forwards parameters other than need, since, limit
+//     and scope=featured, the feeds listing forwards parameters other than
+//     numeric limit/offset, or a malformed feeds page reaches corpusd;
 //   - a method the route does not take reaches corpusd.
 
 import (
@@ -127,6 +129,7 @@ func TestOperatorPodcastRoutesPassTheRosterGate(t *testing.T) {
 		{http.MethodGet, "/api/platform/operator/podcasts/episodes"},
 		{http.MethodPut, "/api/platform/operator/podcasts/transcripts"},
 		{http.MethodPut, "/api/platform/operator/podcasts/clips"},
+		{http.MethodGet, "/api/platform/operator/podcasts/feeds"},
 		{http.MethodPut, "/api/platform/operator/podcasts/feeds/listed"},
 	}
 	for _, rt := range routes {
@@ -156,8 +159,29 @@ func TestOperatorPodcastRoutesPassTheRosterGate(t *testing.T) {
 	if w := call(http.MethodPut, "/api/platform/operator/podcasts/clips", `{"clips":[]}`, true); w.Code != http.StatusOK {
 		t.Fatalf("operator PUT clips = %d", w.Code)
 	}
+	if w := call(http.MethodGet, "/api/platform/operator/podcasts/feeds?need=transcript&evil=1", "", true); w.Code != http.StatusOK {
+		t.Fatalf("operator GET feeds = %d %s", w.Code, w.Body)
+	}
 	if w := call(http.MethodPut, "/api/platform/operator/podcasts/feeds/listed", `{"feeds":[]}`, true); w.Code != http.StatusOK {
 		t.Fatalf("operator PUT feeds/listed = %d", w.Code)
+	}
+	if w := call(http.MethodGet, "/api/platform/operator/podcasts/episodes?scope=featured&evil=1", "", true); w.Code != http.StatusOK {
+		t.Fatalf("operator GET episodes scope=featured = %d %s", w.Code, w.Body)
+	}
+	if w := call(http.MethodGet, "/api/platform/operator/podcasts/episodes?scope=other&evil=1", "", true); w.Code != http.StatusOK {
+		t.Fatalf("operator GET episodes scope=other = %d %s", w.Code, w.Body)
+	}
+	if w := call(http.MethodGet, "/api/platform/operator/podcasts/feeds?limit=500&offset=500&evil=1", "", true); w.Code != http.StatusOK {
+		t.Fatalf("operator GET feeds paging = %d %s", w.Code, w.Body)
+	}
+	beforeInvalid := count()
+	for _, query := range []string{"limit=bad", "limit=-1", "offset=bad", "offset=-1"} {
+		if w := call(http.MethodGet, "/api/platform/operator/podcasts/feeds?"+query, "", true); w.Code != http.StatusBadRequest {
+			t.Fatalf("operator GET feeds %s = %d %s, want 400", query, w.Code, w.Body)
+		}
+	}
+	if count() != beforeInvalid {
+		t.Fatalf("invalid feeds paging reached corpusd (%d calls)", count()-beforeInvalid)
 	}
 	if w := call(http.MethodPost, "/api/platform/operator/podcasts/match", `{"since_hours":72}`, true); w.Code == http.StatusOK {
 		t.Fatalf("the match route is not built: operator POST match = %d", w.Code)
@@ -172,7 +196,11 @@ func TestOperatorPodcastRoutesPassTheRosterGate(t *testing.T) {
 		"GET " + platform.PodcastEpisodesPath + "?" + url.Values{"need": {"transcript"}, "limit": {"5"}, "since": {"2026-11-15T00:00:00Z"}}.Encode(),
 		"PUT " + platform.PodcastTranscriptsPath + "?",
 		"PUT " + platform.PodcastClipsWritePath + "?",
+		"GET " + platform.PodcastOperatorFeedsPath + "?",
 		"PUT " + platform.PodcastFeedsListedPath + "?",
+		"GET " + platform.PodcastEpisodesPath + "?" + url.Values{"scope": {"featured"}}.Encode(),
+		"GET " + platform.PodcastEpisodesPath + "?",
+		"GET " + platform.PodcastOperatorFeedsPath + "?" + url.Values{"limit": {"500"}, "offset": {"500"}}.Encode(),
 	}
 	if strings.Join(podcastCalls, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("corpusd saw\n%s\nwant\n%s", strings.Join(podcastCalls, "\n"), strings.Join(want, "\n"))
@@ -182,17 +210,20 @@ func TestOperatorPodcastRoutesPassTheRosterGate(t *testing.T) {
 	}
 }
 
-// The public reads at the proxy. The popular list is public; the transcript
-// needs a sign-in; the feed filter reaches the clips read; and the report of
-// feeds by accounts is not built (design Part 2): it answers 404 at the proxy,
-// signed in or not, and reaches neither corpusd nor a computer.
-func TestPodcastPublicReadRoutesAndTheNotBuiltReport(t *testing.T) {
+// The public and signed-in podcast reads and account feed reports at the proxy.
+// The popular list is public; the transcript and account feed report require a
+// sign-in and forward trusted X-Authenticated-User (never client-supplied);
+// subpaths under /api/platform/podcast-feeds/ answer 404 and reach neither
+// corpusd nor a computer.
+func TestPodcastPublicReadRoutesAndAccountFeedReport(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
+	var seenUsers []string
 	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		seen = append(seen, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery+" body="+string(body))
+		seenUsers = append(seenUsers, r.Header.Get("X-Authenticated-User"))
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -202,10 +233,13 @@ func TestPodcastPublicReadRoutesAndTheNotBuiltReport(t *testing.T) {
 	defer autoputer.Close()
 	h, _ := opinionTestHandler(t, autoputer.URL, corpusd.URL)
 	h.SetAPIKeyValidator(ownerActsAPIKeys{})
-	call := func(method, path, body string, key bool) *httptest.ResponseRecorder {
+	call := func(method, path, body string, key bool, extraHeaders ...[2]string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "https://choir.news"+path, strings.NewReader(body))
 		if key {
 			req.Header.Set("Authorization", "Bearer "+auth.APIKeyPrefix+"test-secret")
+		}
+		for _, kv := range extraHeaders {
+			req.Header.Set(kv[0], kv[1])
 		}
 		w := httptest.NewRecorder()
 		h.HandleAPI(w, req)
@@ -216,13 +250,53 @@ func TestPodcastPublicReadRoutesAndTheNotBuiltReport(t *testing.T) {
 		defer mu.Unlock()
 		return seen[len(seen)-1]
 	}
+	lastUser := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return seenUsers[len(seenUsers)-1]
+	}
 	feeds := `{"feeds":[{"feed_url":"https://a.example.test/f.xml","title":"A"}]}`
+	// Unsigned POST to /api/platform/podcast-feeds -> 401, no corpusd call.
+	if w := call(http.MethodPost, "/api/platform/podcast-feeds", feeds, false, [2]string{"X-Authenticated-User", "spoofed"}); w.Code != http.StatusUnauthorized || len(seen) != 0 {
+		t.Fatalf("unsigned feeds report = %d with %d calls, want 401 and 0", w.Code, len(seen))
+	}
+	// Wrong method -> 405, no corpusd call.
+	if w := call(http.MethodGet, "/api/platform/podcast-feeds", "", true); w.Code != http.StatusMethodNotAllowed || len(seen) != 0 {
+		t.Fatalf("GET feeds report = %d with %d calls, want 405 and 0", w.Code, len(seen))
+	}
+	// Subpaths still answer 404, signed in or out, and reach neither corpusd nor a computer.
 	for _, signedIn := range []bool{false, true} {
-		for _, path := range []string{"/api/platform/podcast-feeds", "/api/platform/podcast-feeds/", "/api/platform/podcast-feeds/x"} {
+		for _, path := range []string{"/api/platform/podcast-feeds/", "/api/platform/podcast-feeds/x"} {
 			if w := call(http.MethodPost, path, feeds, signedIn); w.Code != http.StatusNotFound || len(seen) != 0 {
-				t.Fatalf("the feeds report %s (signed in %v) = %d with %d calls to corpusd, want 404 and none", path, signedIn, w.Code, len(seen))
+				t.Fatalf("subpath %s (signed in %v) = %d with %d calls to corpusd, want 404 and none", path, signedIn, w.Code, len(seen))
 			}
 		}
+	}
+	// A body above 64 KiB (e.g. 120 KiB, 50 full feeds) is accepted.
+	midBody := `{"feeds":[{"feed_url":"https://a.example.test/f.xml","title":"` + strings.Repeat("x", 120<<10) + `"}]}`
+	if len(midBody) <= 64<<10 || len(midBody) >= podcastAccountFeedsMaxBody {
+		t.Fatalf("120 KiB test body length %d out of expected range", len(midBody))
+	}
+	if w := call(http.MethodPost, "/api/platform/podcast-feeds", midBody, true); w.Code != http.StatusOK {
+		t.Fatalf("120 KiB feeds report = %d %s", w.Code, w.Body)
+	}
+	if len(seen) != 1 || !strings.Contains(last(), "POST "+platform.PodcastAccountFeedsPath+"? body="+midBody) {
+		t.Fatalf("120 KiB feeds report corpusd saw %q (calls=%d)", last(), len(seen))
+	}
+	// Oversized body (> 256 KiB) rejected before reaching corpusd.
+	bigBody := `{"feeds":[{"feed_url":"https://a.example.test/f.xml","title":"` + strings.Repeat("x", podcastAccountFeedsMaxBody) + `"}]}`
+	if w := call(http.MethodPost, "/api/platform/podcast-feeds", bigBody, true); w.Code != http.StatusRequestEntityTooLarge || len(seen) != 1 {
+		t.Fatalf("oversized feeds report = %d with %d calls, want 413 and no new call", w.Code, len(seen))
+	}
+	// Signed-in POST forwards body + trusted X-Authenticated-User (spoofed header stripped).
+	if w := call(http.MethodPost, "/api/platform/podcast-feeds", feeds, true, [2]string{"X-Authenticated-User", "spoofed"}); w.Code != http.StatusOK {
+		t.Fatalf("signed-in feeds report = %d %s", w.Code, w.Body)
+	}
+	if !strings.Contains(last(), "POST "+platform.PodcastAccountFeedsPath+"? body="+feeds) {
+		t.Fatalf("corpusd saw %q", last())
+	}
+	if u := lastUser(); u != "user-real" {
+		t.Fatalf("X-Authenticated-User = %q, want user-real", u)
 	}
 	if w := call(http.MethodGet, "/api/platform/podcast-popular?limit=5", "", false); w.Code != http.StatusOK || !strings.Contains(last(), "/podcast-popular?limit=5") {
 		t.Fatalf("popular: %d %s", w.Code, last())
@@ -231,8 +305,8 @@ func TestPodcastPublicReadRoutesAndTheNotBuiltReport(t *testing.T) {
 	if w := call(http.MethodGet, "/api/platform/podcast-transcript?feed=https://a.example.test/f.xml&guid=g", "", false); w.Code != http.StatusUnauthorized || len(seen) != n {
 		t.Fatalf("anonymous transcript = %d", w.Code)
 	}
-	if w := call(http.MethodGet, "/api/platform/podcast-transcript?feed=https://a.example.test/f.xml&guid=g", "", true); w.Code != http.StatusOK || !strings.Contains(last(), "/podcast-transcript?feed=https%3A%2F%2Fa.example.test%2Ff.xml&guid=g") {
-		t.Fatalf("signed-in transcript = %d %s", w.Code, last())
+	if w := call(http.MethodGet, "/api/platform/podcast-transcript?feed=https://a.example.test/f.xml&guid=g", "", true, [2]string{"X-Authenticated-User", "spoofed"}); w.Code != http.StatusOK || !strings.Contains(last(), "/podcast-transcript?feed=https%3A%2F%2Fa.example.test%2Ff.xml&guid=g") || lastUser() != "user-real" {
+		t.Fatalf("signed-in transcript = %d %s user=%q", w.Code, last(), lastUser())
 	}
 	if w := call(http.MethodGet, "/api/platform/podcast-transcript?feed=x", "", true); w.Code != http.StatusBadRequest {
 		t.Fatalf("transcript without a guid = %d", w.Code)

@@ -491,6 +491,88 @@ func (c *Client) lookupComputerContext(ctx context.Context, userID, computerID s
 	return &result, nil
 }
 
+// ComputerStatusContext reads the combined status of one computer from home's
+// vmctl. A legacy vmctl (or rolling-deploy predecessor) that does not serve the
+// route answers 404: the caller degrades to its ownership row, so (nil, nil) is
+// returned for that case, like the lookup routes.
+func (c *Client) ComputerStatusContext(ctx context.Context, userID, computerID string) (*ComputerStatus, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	computerID = strings.TrimSpace(computerID)
+	endpoint := strings.TrimRight(c.baseURL, "/") + "/internal/vmctl/computers/" + url.PathEscape(computerID) + "/status?user_id=" + url.QueryEscape(strings.TrimSpace(userID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("vmctl client: create computer status request: %w", err)
+	}
+	hostauth.MarkInternal(req)
+	setLifecycleCaller(req)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("vmctl client: computer status call failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("vmctl client: read computer status response: %w", err)
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("vmctl client: computer status failed with status %s", resp.Status)
+	}
+	var result ComputerStatus
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("vmctl client: decode computer status response: %w", err)
+	}
+	return &result, nil
+}
+
+// ComputerStatusesContext reads the combined status of every interactive
+// computer of a user from home's vmctl. A 404 from a legacy vmctl returns
+// (nil, nil) so the caller degrades to its ownership rows.
+func (c *Client) ComputerStatusesContext(ctx context.Context, userID string) ([]ComputerStatus, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	endpoint := strings.TrimRight(c.baseURL, "/") + "/internal/vmctl/computers/status?user_id=" + url.QueryEscape(strings.TrimSpace(userID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("vmctl client: create computer statuses request: %w", err)
+	}
+	hostauth.MarkInternal(req)
+	setLifecycleCaller(req)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("vmctl client: computer statuses call failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, fmt.Errorf("vmctl client: read computer statuses response: %w", err)
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("vmctl client: computer statuses failed with status %s", resp.Status)
+	}
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var list []ComputerStatus
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return nil, fmt.Errorf("vmctl client: decode computer statuses response: %w", err)
+		}
+		return list, nil
+	}
+	var result ComputerStatuses
+	if err := json.Unmarshal(trimmed, &result); err != nil {
+		return nil, fmt.Errorf("vmctl client: decode computer statuses response: %w", err)
+	}
+	return result.Computers, nil
+}
+
 // GuestOwnership is the live ownership bound to a guest tap source address.
 // Found is false when the source does not belong to any current computer.
 type GuestOwnership struct {

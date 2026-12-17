@@ -400,7 +400,7 @@ in
       description = "Read-only map of publicHost -> ingress metadata for services running on this host that declare httpIngress.publicHost.";
     };
     serviceBudget = {
-      memMiB = lib.mkOption { type = lib.types.ints.positive; default = 4096; description = "The sum of MemMiB plus the VMM overhead over starting and running services."; };
+      memMiB = lib.mkOption { type = lib.types.ints.positive; default = 6144; description = "The sum of MemMiB plus the VMM overhead over starting and running services."; };
       diskGiB = lib.mkOption { type = lib.types.ints.positive; default = 64; description = "The sum of the virtual data disks."; };
       minFreeDiskGiB = lib.mkOption { type = lib.types.ints.unsigned; default = 20; description = "Free space the state filesystem keeps after a start."; };
       minFreeMemMiB = lib.mkOption { type = lib.types.ints.unsigned; default = 4096; description = "MemAvailable kept after a start."; };
@@ -515,8 +515,8 @@ in
     { choirSite.services.probe = { site = "node-a"; }; }
     # Matrix homeserver service VMs (Scripta cross-node federation):
     #   - matrix-tuwunel on node-a (matrix-a.choir-ip.com): 2 vCPU, 512 MiB, 4 GiB disk.
-    #     Fits Node A's default 4096 MiB service budget alongside probe (320) and
-    #     podcast-worker (3136): 320 + 3136 + 576 = 4032 MiB; disk 1 + 8 + 4 = 13 of 64 GiB.
+    #     Fits Node A's default 6144 MiB service budget alongside probe (320) and
+    #     podcast-worker (4672): 320 + 576 + 4672 = 5568 MiB; disk 1 + 8 + 4 = 13 of 64 GiB.
     #   - matrix-synapse on node-b (matrix-b.choir-ip.com): 2 vCPU, 1024 MiB, 8 GiB disk
     #     (local PostgreSQL 17 + Synapse). Charge: 1088 of 4096 MiB, 8 of 64 GiB.
     # Both use 443-only federation via .well-known, distinct health guestPorts (8090 / 8091)
@@ -571,21 +571,23 @@ in
     # The podcast worker (station W4 of docs/design/service-vm-worker-slice-2026-12-07.md,
     # sections 8 and 9): declared HERE for the same reason as the probe, so home's catalog
     # row and Node A's ceiling and image come from this one line and cannot disagree.
-    # Image: nix/services/podcast-worker.nix. Sizes (design 9, changed by owner ruling R16 of 2026-12-09 for three tstt jobs at once):
-    # 4 vCPU, 3072 MiB, an 8 GiB data disk, which never changes without a new disk (plan F18), with the ceiling at the
-    # same disk, 4096 MiB and 4 vCPU. Reach (what the module's
-    # fence allows the feeds unit): dns, and public tcp 80 and 443. The one secret is the
-    # operator key's NAME; the value is a file the site's operator puts at
+    # Image: nix/services/podcast-worker.nix. Sizes (2026-12-17 scaling for the 200+ feed
+    # expansion and 5 concurrent tstt jobs on its 6 vCPUs): 6 vCPU, 4608 MiB, an 8 GiB data
+    # disk, which never changes without a new disk (plan F18), with the ceiling at the same
+    # disk, 5120 MiB and 6 vCPU. Reach (what the module's fence allows the feeds unit): dns,
+    # and public tcp 80 and 443. The one secret is the operator key's NAME; the value is a
+    # file the site's operator puts at
     # /var/lib/go-choir/service-secrets/podcast-worker/podcast-api-key, never here and never
-    # in the store. Charges against the default budget: 320 + 3136 MiB of 4096, 9 of 64 GiB.
+    # in the store. Charges against Node A's default 6144 MiB budget: probe 320 +
+    # matrix-tuwunel 576 + podcast-worker 4672 = 5568 MiB, 13 of 64 GiB disk.
     {
       choirSite.services.podcast-worker = {
         site = "node-a";
-        vcpu = 4;
-        memMiB = 3072;
+        vcpu = 6;
+        memMiB = 4608;
         diskGiB = 8;
-        maxVcpu = 4;
-        maxMemMiB = 4096;
+        maxVcpu = 6;
+        maxMemMiB = 5120;
         maxDiskGiB = 8;
         reach = { dns = true; publicTcp = [ 80 443 ]; };
         secrets = [ "podcast-api-key" ];

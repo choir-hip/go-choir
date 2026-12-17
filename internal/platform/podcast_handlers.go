@@ -3,6 +3,7 @@ package platform
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -12,7 +13,8 @@ import (
 
 // The podcast service's internal routes. The proxy answers the public read
 // and gates every operator route (a platform operator's account); corpusd
-// accepts only the proxy's host-internal credential here.
+// accepts only the proxy's host-internal credential here. The account feeds
+// route also requires the proxy's trusted X-Authenticated-User header.
 const (
 	PodcastClipsPath = "/internal/platform/podcast-clips"
 	// PublishedPodcastClipsPath is the guest-readable copy of the same read.
@@ -21,11 +23,21 @@ const (
 	PodcastTranscriptsPath    = "/internal/platform/operator/podcasts/transcripts"
 	PodcastClipsWritePath     = "/internal/platform/operator/podcasts/clips"
 	PodcastFeedsListedPath    = "/internal/platform/operator/podcasts/feeds/listed"
-	PodcastPopularPath        = "/internal/platform/podcast-popular"
-	PodcastTranscriptPath     = "/internal/platform/podcast-transcript"
+	// PodcastAccountFeedsPath takes the phone's subscription snapshot report
+	// (POST, trusted proxy caller and X-Authenticated-User required).
+	PodcastAccountFeedsPath = "/internal/platform/podcast-feeds"
+	// PodcastOperatorFeedsPath is the worker's feed roster (GET): operator
+	// featured feeds plus active account-subscribed feeds, no account identity.
+	PodcastOperatorFeedsPath = "/internal/platform/operator/podcasts/feeds"
+	PodcastPopularPath       = "/internal/platform/podcast-popular"
+	PodcastTranscriptPath    = "/internal/platform/podcast-transcript"
 
-	podcastMaxBody           = 6 << 20
-	podcastMaxEpisodeListing = 500
+	podcastMaxBody = 6 << 20
+	// podcastAccountFeedsMaxBody admits the largest valid 50-feed snapshot with
+	// maximum-length (2 KiB) feed URLs (>100 KiB) plus an optional now_playing.
+	podcastAccountFeedsMaxBody = 256 << 10
+	podcastMaxAccountBody      = podcastAccountFeedsMaxBody
+	podcastMaxEpisodeListing   = 500
 )
 
 func (h *Handler) podcastRefuse(w http.ResponseWriter, r *http.Request, method string) bool {
@@ -45,19 +57,36 @@ func podcastFail(w http.ResponseWriter, what string, err error) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
 		return
 	}
+	if errors.Is(err, ErrPodcastSignInRequired) {
+		writeJSON(w, http.StatusUnauthorized, apiError{Error: err.Error()})
+		return
+	}
+	if errors.Is(err, ErrPodcastAccountFeedLimit) {
+		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: err.Error()})
+		return
+	}
 
 	log.Printf("corpusd: podcast %s: %v", what, err)
 	writeJSON(w, http.StatusInternalServerError, apiError{Error: "podcast service failed"})
 }
 
-func decodePodcastBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, podcastMaxBody))
+func decodePodcastBodyLimit(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil || dec.More() {
+	if err := dec.Decode(v); err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid request body"})
+		return false
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid request body"})
 		return false
 	}
 	return true
+}
+
+func decodePodcastBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodePodcastBodyLimit(w, r, podcastMaxBody, v)
 }
 
 // HandlePodcastClips serves GET PodcastClipsPath: the public bulk read.
@@ -132,7 +161,8 @@ func (h *Handler) HandlePodcastEpisodes(w http.ResponseWriter, r *http.Request) 
 		if limit > podcastMaxEpisodeListing {
 			limit = podcastMaxEpisodeListing
 		}
-		list, err := h.service.ListPodcastEpisodes(r.Context(), q.Get("need") == "transcript", since, limit)
+		featuredOnly := strings.TrimSpace(q.Get("scope")) == "featured"
+		list, err := h.service.ListPodcastEpisodes(r.Context(), q.Get("need") == "transcript", since, limit, featuredOnly)
 		if err != nil {
 			podcastFail(w, "episode list", err)
 			return
@@ -211,13 +241,16 @@ func (h *Handler) HandlePodcastPopular(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"feeds": list})
 }
 
-// HandlePodcastTranscript serves GET of one episode's transcript.
+// HandlePodcastTranscript serves GET of one episode's transcript. The proxy's
+// trusted X-Authenticated-User header identifies the signed-in account, so a
+// non-featured feed's transcript is served only to its subscriber.
 func (h *Handler) HandlePodcastTranscript(w http.ResponseWriter, r *http.Request) {
 	if h.podcastRefuse(w, r, http.MethodGet) {
 		return
 	}
 	q := r.URL.Query()
-	resp, err := h.service.GetPodcastTranscriptFor(r.Context(), q.Get("feed"), q.Get("guid"))
+	userID := strings.TrimSpace(r.Header.Get("X-Authenticated-User"))
+	resp, err := h.service.GetPodcastTranscriptFor(r.Context(), q.Get("feed"), q.Get("guid"), userID)
 	if err != nil {
 		podcastFail(w, "transcript read", err)
 		return
@@ -227,6 +260,66 @@ func (h *Handler) HandlePodcastTranscript(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// HandlePodcastAccountFeeds serves POST PodcastAccountFeedsPath: a signed-in
+// account's snapshot report of its subscriptions and optional now-playing hint.
+func (h *Handler) HandlePodcastAccountFeeds(w http.ResponseWriter, r *http.Request) {
+	if h.podcastRefuse(w, r, http.MethodPost) {
+		return
+	}
+	userID := strings.TrimSpace(r.Header.Get("X-Authenticated-User"))
+	if userID == "" || len(userID) > podcastMaxUserIDBytes {
+		writeJSON(w, http.StatusUnauthorized, apiError{Error: ErrPodcastSignInRequired.Error()})
+		return
+	}
+	var req PodcastFeedsRequest
+	if !decodePodcastBodyLimit(w, r, podcastAccountFeedsMaxBody, &req) {
+		return
+	}
+	resp, err := h.service.ReportPodcastFeeds(r.Context(), userID, req)
+	if err != nil {
+		podcastFail(w, "feeds report", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// HandlePodcastOperatorFeeds serves GET PodcastOperatorFeedsPath: the worker's
+// roster of operator-featured feeds and active account-subscribed feeds, paged
+// with limit (default 500, max 1000) and offset (default 0).
+func (h *Handler) HandlePodcastOperatorFeeds(w http.ResponseWriter, r *http.Request) {
+	if h.podcastRefuse(w, r, http.MethodGet) {
+		return
+	}
+	q := r.URL.Query()
+	limit := podcastOperatorFeedsDefaultLimit
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "limit must be a positive integer"})
+			return
+		}
+		limit = n
+	}
+	if limit > podcastOperatorFeedsMaxLimit {
+		limit = podcastOperatorFeedsMaxLimit
+	}
+	offset := 0
+	if raw := strings.TrimSpace(q.Get("offset")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "offset must be a non-negative integer"})
+			return
+		}
+		offset = n
+	}
+	list, next, hasMore, err := h.service.ListPodcastOperatorFeedsPage(r.Context(), limit, offset)
+	if err != nil {
+		podcastFail(w, "operator feeds", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"feeds": list, "next_offset": next, "has_more": hasMore})
 }
 
 // HandlePodcastFeedsListed serves PUT of the operator's list of public feeds.

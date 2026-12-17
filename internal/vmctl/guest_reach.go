@@ -127,6 +127,8 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.SetHealthHandler(h.HandleHealth)
 	s.HandleFunc("/internal/vmctl/resolve", h.HandleResolve)
 	s.HandleFunc("/internal/vmctl/computers/{computerID}/cold-recover", attributedLifecycle(h.HandleColdRecover))
+	s.HandleFunc("/internal/vmctl/computers/status", h.HandleComputerStatuses)
+	s.HandleFunc("/internal/vmctl/computers/{computerID}/status", h.HandleComputerStatus)
 	s.HandleFunc("/internal/vmctl/computer-version-inputs/resolve", h.HandleResolveComputerVersionInputs)
 	s.HandleFunc("/internal/vmctl/computer-version-routes/resolve", h.HandleResolveComputerVersionRoute)
 	s.HandleFunc("/internal/vmctl/computer-version-routes/apply-self-development", h.HandleApplySelfDevelopmentRouteProjection)

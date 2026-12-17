@@ -90,6 +90,9 @@ type EndpointStatus struct {
 	// at or below which it was told to stop and will start nothing (0: never
 	// told). A computer down at or below it is down by instruction, not dead.
 	StoppedAt int64 `json:"stopped_at_placement_epoch,omitempty"`
+	// RecordPhase is the host record's phase for the VM ("starting", "running",
+	// "stopped"): a VM whose boot is in flight is down but not stopped.
+	RecordPhase string `json:"record_phase,omitempty"`
 
 	// The four fields below are the service VM contract (build plan I0.5). They
 	// are for BOTH kinds, omitempty, and nothing sets them until station S2a:

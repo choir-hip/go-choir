@@ -163,51 +163,43 @@ next week probably". So `podcast-worker serve` is the long-running mode.
   files in the image, the operator key as a credential file. More throughput
   means more such workers, which needs the claim of R7.
 
-### 3.2 The operator's feeds, and Part 2 (feeds reported by accounts: NOT BUILT)
+### 3.2 The operator's feeds, and Part 2 (feeds reported by accounts: BUILT)
 
-**Built.** The feeds are the operator's: the seed list in
+**Built.** The feeds are the operator's seed list in
 `config/podcast-feeds.json`, which the worker publishes at each intake through
-`PUT .../operator/podcasts/feeds/listed`, and nothing else. A feed row exists only
-because the operator featured the feed, "featured" is the only kind of feed, and
-episodes of a feed that is not featured are skipped at intake. Feeds are keyed by
-their normalised URL (lower-case scheme and host, a trailing dot on the host, a
-default port, the fragment and a trailing slash dropped). The worker's queue is the
-episodes with no transcript, newest first. Public reads: `podcast-clips` (4.1),
-`podcast-popular` (4.6: the featured feeds the worker has fetched, newest episode
-first, `subscribers` always 0, the title the show name the worker parsed) and
-`podcast-transcript` (4.7: a featured feed's, to a signed-in account).
+`PUT .../operator/podcasts/feeds/listed`, plus the feeds an account actively
+subscribes to. Feeds are keyed by their normalised URL (lower-case scheme and
+host, a trailing dot on the host, a default port, the fragment and a trailing
+slash dropped). The worker's queue is the episodes with no transcript, newest
+first, scheduled fairly between now-playing, featured and active subscribed
+feeds. Public reads: `podcast-clips` (4.1), `podcast-popular` (4.6: the featured
+feeds the worker has fetched, newest episode first, `subscribers` always 0, the
+title the show name the worker parsed) and `podcast-transcript` (4.7: featured,
+or subscriber-only for private feeds).
 
-**Part 2, not built: feeds reported by accounts.** Owner, 2026-11-15: "we should
-auto get the transcript of all new episodes of users' subscribed podcasts. over
-time we will mostly be working in the universe of podcasts users subscribe to, and
-we can amortise over the userbase since one of our users will probably subscribe.
-and any given user probably wants to be shown clips of only a subset of podcasts
-anyway. the long tail/new recommendations to user a will be the subscriptions of
-user b." A first version (a signed-in `POST /api/platform/podcast-feeds`, a
-stored subscription per account, now-playing priority, subscriber counts, listing
-by two accounts) went through three rounds of two-seat review on 2026-11-16 and
-every blocker of every round was in that intake: the worker fetching an address an
-account chose (repaired in the worker's dialer, which stays), a feed row an account
-could create without bound, a feed made public by cheap accounts, a scan that
-stranger rows could push the public read out of. It was removed from this branch
-whole (see the structural assessment in `docs/problems/`), and the phone's report
-answers 404, which the phone treats as silence. A proper design must answer, before
-any of it is built:
+**Part 2 is built (2026-12-17): feeds reported by accounts.** The full design,
+bounds, wire contracts and hardened invariants are in
+[podcast-feeds-intake-2026-12-17.md](podcast-feeds-intake-2026-12-17.md). In
+short: a signed-in `POST /api/platform/podcast-feeds` stores a full snapshot of
+at most 50 private feed URLs per account (keyed document, never public), the
+worker merges the operator roster (featured plus active account-subscribed
+feeds, paginated) and polls featured feeds first in a bounded Phase 1 and a
+rotating bounded slice of subscribed feeds in Phase 2; an operator act alone
+promotes a feed to featured/public; private/tokenised feeds are never public and
+their transcripts stay subscriber-only; the episode queue is indexed per feed
+(`feed_eps:<norm>`, newest 50) and scheduled fairly so one noisy account cannot
+crowd out featured or other accounts' feeds.
 
-1. What an account may cause, and at what identity cost: how many feeds, how many
-   fetches, how many transcribed minutes, and what stops a free account from being
-   a thousand.
-2. Unsubscribe, and the collection of rows nobody follows.
-3. Per-feed bounds on episodes kept, transcribed and re-fetched, and on feed size.
-4. Queue fairness between the operator's feeds, many accounts' feeds and
-   now-playing, so one cannot starve or flood the others.
-5. How a followed show becomes public ("featured"): an operator act, or a rule
-   with an identity cost per account, never a bare count.
-6. Private (tokenised, paid) feeds: they must never become a public address, and
-   their transcripts are the subscriber's alone.
-7. What the public may learn of what accounts follow: counts only, with a
-   k-anonymity floor, and never who.
-8. Everything public read by key, never from a page of the newest rows.
+The eight design questions posed after the removed 2026-11-16 intake are
+answered there: (1) a signed-in account, 50 feeds, a 5,000 distinct non-featured
+platform cap checked before writes, guarded worker fetches and budgeted
+two-phase intake; (2) full-snapshot replace and zero-follower collection;
+(3) per-feed bounds (newest 50 indexed episodes, 200/request, 3 posted per poll,
+4 MiB streaming feed parser); (4) fair queue (now-playing capped at max(1,
+limit/4) and at most 2 hints/account, featured guaranteed ceil(limit/2),
+round-robin across active feeds); (5) operator act only; (6) subscriber-only
+transcripts; (7) no public counts/identities (subscribers stays 0); (8) all
+public and roster reads by key, paginated and bounded.
 
 ### 3.3 Transcripts from a device (the owner's idea; design only tonight)
 
@@ -240,7 +232,7 @@ file names (enclosures), so the guard stays.
   IPv6 alike: `0.0.0.0/8`, `10/8`, `100.64/10`, `127/8`, `169.254/16`,
   `172.16/12`, `192.0.0/24`, `192.0.2/24`, `192.88.99/24`, `192.168/16`,
   `198.18/15`, `198.51.100/24`, `203.0.113/24`, `224/4`, `240/4`; `::/96`,
-  `64:ff9b::/96`, `100::/64`, `2001::/32` (Teredo), `2001:db8::/32`, `2002::/16`
+  `64:ff9b::/96`, `64:ff9b:1::/48` (NAT64, closing R13), `100::/64`, `2001::/32` (Teredo), `2001:db8::/32`, `2002::/16`
   (6to4), `fc00::/7`, `fe80::/10`, `ff00::/8`; IPv4-mapped forms are tested as
   their IPv4 address. It dials the address it checked (so a rebinding answer and
   a redirect meet the same check), allows at most 20 redirects and no proxy from
@@ -270,8 +262,11 @@ file names (enclosures), so the guard stays.
   operator's feeds nothing can flood it. **R11.** A transcript replaced by a
   longer one (a different download of an ad-stitched file) leaves clips made from
   the old transcript's times in place until the clips are matched again by hand. **R12.**
-  Everything about feeds reported by accounts is Part 2 (3.2). **R13.** The dial
-  guard refuses `64:ff9b::/96` but not NAT64's other prefixes (`64:ff9b:1::/48`).
+  Closed 2026-12-17: feeds reported by accounts are built in Part 2
+  ([podcast-feeds-intake-2026-12-17.md](podcast-feeds-intake-2026-12-17.md)),
+  with the documented bounds, private-feed rules and `POST /api/platform/podcast-feeds`.
+  **R13.** Closed 2026-12-17: the dial guard now refuses NAT64's `64:ff9b:1::/48`
+  as well as `64:ff9b::/96`.
   **R14.** The quote check is a word-sequence `Contains` over the clip's
   segments, so a short quote can match inside a longer word; the producers of
   quotes are the operator's own code. **R15.** A story's one-clip-per-episode
@@ -424,33 +419,41 @@ internal routes, which accept only the proxy's host credential.
 | Route | Body and answer |
 |---|---|
 | `POST /api/platform/operator/podcasts/episodes` | `{"episodes":[{"feed_url","guid","show","title","published","duration_seconds","enclosure_url","notes"}]}`, at most 200, `notes` cut to 2000 bytes; answers `{"recorded":n,"new":m,"skipped":k}`; an invalid item, or one of a feed that is not featured, is skipped, not refused |
-| `GET /api/platform/operator/podcasts/episodes?need=transcript&since=<RFC3339>&limit=<n>` | `{"episodes":[{"episode_id","feed_url","guid","show","title","published","duration_seconds","enclosure_url"}]}`, newest first, episodes with no transcript |
+| `GET /api/platform/operator/podcasts/episodes?need=transcript&since=<RFC3339>&limit=<n>&scope=featured` | `{"episodes":[{"episode_id","feed_url","guid","show","title","published","duration_seconds","enclosure_url"}]}`, scheduled fairly (newest first within each feed), episodes with no transcript; `scope=featured` restricts to featured feeds (the public clip matcher) |
+| `GET /internal/platform/operator/podcasts/feeds?limit=<n>&offset=<n>` | `{"feeds":[{"feed_url","title","class"}],"next_offset":N,"has_more":bool}`; `limit` default 200 max 500, bounded to a 1.5 MiB encoded-JSON byte budget per page, `class` featured/subscribed, no account identity |
 | `PUT /api/platform/operator/podcasts/transcripts` | `{"episode_id","engine","audio_seconds","file_seconds","segments":[{"start","end","text"}]}`, at most 6 MB; `file_seconds` (optional) is the length of the whole file as downloaded and replaces the feed's duration as the episode's `duration_seconds`; answers `{"segments":n}` |
 | `PUT /api/platform/operator/podcasts/clips` | `{"clips":[{"story_route","episode_id","start","end","quote","support"}]}`, at most 200; the story must be on the front list, the episode known, 5 to 120 s, inside the episode, quote cut to 280 characters; answers `{"clips":n}`; the quote must occur in the episode's transcript within the clip's times and is cut on a word boundary to 280 characters, and the episode's feed must be featured. The clip id is made from story, episode and the start rounded to the second, so a repeat replaces |
-| `PUT /api/platform/operator/podcasts/feeds/listed` | `{"feeds":[{"feed_url","title"}],"listed":true}` (default true), at most 200: features (or, with `listed:false`, unfeatures) feeds; the only way a feed row comes to exist; the worker puts the seed list through it at each intake; answers `{"feeds":n}` |
+| `PUT /api/platform/operator/podcasts/feeds/listed` | `{"feeds":[{"feed_url","title"}],"listed":true}` (default true), at most 200: features (or, with `listed:false`, unfeatures) feeds; it is the only way a feed becomes featured (account reports in `podcast-feeds-intake-2026-12-17.md` also create non-featured feed rows); the worker puts the seed list through it at each intake; answers `{"feeds":n}` |
 
 Enclosure and feed URLs must be `http` or `https`, with no credentials in the
 URL, at most 2048 bytes, a named host (no IP literal, `localhost`, `.local`,
 `.internal`, single-label name) and no port but 80 and 443. The server stores
 them and never fetches them; the worker does, under the policy of section 3.4.
 
-### 4.5 `POST /api/platform/podcast-feeds`: not built
+### 4.5 `POST /api/platform/podcast-feeds`: built
 
-The phone's report of the feeds its reader follows (Part 2, 3.2) answers 404 from
-the proxy, signed in or not, and reaches neither corpusd nor a computer.
+Built in Part 2 ([podcast-feeds-intake-2026-12-17.md](podcast-feeds-intake-2026-12-17.md)).
+Signed-in JSON snapshot `{"feeds":[{"feed_url","title"}],"now_playing":{"feed_url","episode_guid","audio_url"}}`
+(body cap 256 KiB, at most 50 feeds, optional `now_playing` is lenient/ignored if
+malformed or not followed/featured); answers `{"ok":true,"feeds":N,"skipped":M}`
+(400 invalid, 401 signed out, 503 global account-feed cap). Account feeds stay
+private; an operator act alone makes a feed featured/public.
 
 ### 4.6 `GET /api/platform/podcast-popular?limit=N`
 
 Public, `limit` default 30, at most 100. Answer: `{"feeds":[{"feed_url","title","subscribers","latest_episode_title","latest_published"}]}`:
 the featured feeds the worker has fetched and parsed, the one with the newest
 episode first; `title` is the show's name as the worker parsed it; `subscribers`
-is always 0 until Part 2 exists (the shape is kept so the phone's decoder is
-unchanged).
+is always 0 (featured-only and no public subscriber identity or count; Part 2's
+account feeds follow the private-feed rules in
+[podcast-feeds-intake-2026-12-17.md](podcast-feeds-intake-2026-12-17.md)).
 
 ### 4.7 `GET /api/platform/podcast-transcript?feed=<feed url>&guid=<episode guid>`
 
-A signed-in session or API key. A feed that is not featured answers 404, as an
-episode with no transcript does. Answer: `{"episode":{"show","title","published","feed_url","guid","audio_url","duration_seconds"},"source":"parakeet.cpp tdt_ctc-110m-q8_0","verified":true,"blocks":[{"start","end","text"}]}`.
+A signed-in session or API key. A featured feed's transcript is readable; a
+non-featured feed answers 200 only for a signed-in account whose own subscription
+snapshot contains that normalised feed URL, and 404 to everyone else (same as an
+episode with no transcript). Answer: `{"episode":{"show","title","published","feed_url","guid","audio_url","duration_seconds"},"source":"parakeet.cpp tdt_ctc-110m-q8_0","verified":true,"blocks":[{"start","end","text"}]}`.
 The feed is matched by its normalised URL. `blocks` are the stored sentence or
 pause bounded segments.
 

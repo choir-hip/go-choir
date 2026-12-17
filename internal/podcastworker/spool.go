@@ -79,9 +79,11 @@ const (
 	MaxSeconds = 24 * 3600
 
 	// DefaultSpoolMinFree is the free space of the spool a download needs
-	// before it starts: the enclosure (at most maxDownload) and the decode
-	// side's WAV and cuts (a few hundred MB) fit with room.
-	DefaultSpoolMinFree = 2 << 30
+	// before it starts: 1 GiB, one worst-case 180-minute job (at most 600 MiB
+	// enclosure plus the decode side's WAV and cuts) on the dedicated 4 GiB
+	// preallocated loop spool. A full spool is ErrLowDisk (a back-off on the
+	// feeds side), never an episode failure or a host ENOSPC.
+	DefaultSpoolMinFree = 1 << 30
 
 	defaultPoll = 2 * time.Second
 	// decoderStartMaxAge is how old the heartbeat may be when a job starts;

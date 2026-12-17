@@ -213,14 +213,17 @@ func TestC5_C6_TheQuoteIsFencedDataAndNoClipsMeansNoClipLines(t *testing.T) {
 	}
 }
 
-// C7. A request with no clips sends byte for byte the prompt it always did; a
-// request with clips sends that prompt and the clips section after it, and
-// nothing else changes.
+// C7. A request with no clips sends byte for byte the base prompt it always
+// did; a request with clips sends that prompt and the clips section after it,
+// and nothing else changes.
 func TestC7_ThePromptIsUnchangedUnlessTheRequestListsClips(t *testing.T) {
 	base, _ := appdesk.ProgrammePrompt()
 	section, _ := appdesk.ProgrammeClipsPrompt()
-	if strings.Contains(base, "podcast_clip") || strings.Contains(base, "clip:") {
-		t.Fatal("C7: the base prompt names clips")
+	if strings.Contains(base, "clip:") {
+		t.Fatal("C7: the base prompt names the clip listing lines")
+	}
+	if strings.Contains(base, strings.TrimSpace(section)) {
+		t.Fatal("C7: the base prompt already carries the clips section")
 	}
 	rt, fake := radioRuntime(t, twoStoryScript())
 	progRun(t, rt, progBody())

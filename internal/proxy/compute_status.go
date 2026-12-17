@@ -14,6 +14,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/computerversion"
 	"github.com/yusefmosiah/go-choir/internal/persistentdisk"
+	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/routeledger"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
@@ -47,6 +48,19 @@ type computeComputer struct {
 	RecoveryEligible  bool                      `json:"recovery_eligible"`
 	LookupStatus      string                    `json:"lookup_status"`
 	ImmutableIdentity *computeImmutableIdentity `json:"immutable_identity,omitempty"`
+
+	// Home registry holds (carried for local and remote placements alike).
+	Held       bool   `json:"held,omitempty"`
+	HoldReason string `json:"hold_reason,omitempty"`
+	HeldBy     string `json:"held_by,omitempty"`
+
+	// Placement and remote-site observation (additive; omitted for a computer
+	// on home with no placement read).
+	SiteID           string `json:"site_id,omitempty"`
+	PlacementState   string `json:"placement_state,omitempty"`
+	PlacementEpoch   int64  `json:"placement_epoch,omitempty"`
+	SiteObserved     bool   `json:"site_observed,omitempty"`
+	ObservationError string `json:"observation_error,omitempty"`
 }
 
 type computeImmutableIdentity struct {
@@ -190,7 +204,7 @@ func (h *Handler) HandleComputeStatus(w http.ResponseWriter, r *http.Request) {
 		resp.CurrentComputer.LookupStatus = "error"
 		resp.CurrentComputer.Protection = "computer lookup failed"
 		resp.Warnings = append(resp.Warnings, "current computer lookup failed")
-		listed, listWarnings := h.visibleComputersForStatus(r.Context(), authResult, resp.CurrentComputer)
+		listed, listWarnings := h.visibleComputersForStatus(r.Context(), authResult, resp.CurrentComputer, nil)
 		resp.Computers, resp.Warnings = appendComputerList(resp.Computers, resp.Warnings, listed, listWarnings)
 		h.writeComputeStatus(w, &resp, authResult.UserID, desktopID)
 		return
@@ -208,7 +222,7 @@ func (h *Handler) HandleComputeStatus(w http.ResponseWriter, r *http.Request) {
 			h.startFirstComputerForOwnerKey(r.Context(), authResult.UserID)
 			resp.Warnings = append(resp.Warnings, "the account's computer is being created; poll again")
 		}
-		listed, listWarnings := h.visibleComputersForStatus(r.Context(), authResult, resp.CurrentComputer)
+		listed, listWarnings := h.visibleComputersForStatus(r.Context(), authResult, resp.CurrentComputer, nil)
 		resp.Computers, resp.Warnings = appendComputerList(resp.Computers, resp.Warnings, listed, listWarnings)
 		h.writeComputeStatus(w, &resp, authResult.UserID, desktopID)
 		return
@@ -229,6 +243,9 @@ func (h *Handler) HandleComputeStatus(w http.ResponseWriter, r *http.Request) {
 		Reclaimable:      reclaimableWarmness(own.WarmnessClass),
 		RecoveryEligible: true,
 		LookupStatus:     "ok",
+		Held:             own.Held,
+		HoldReason:       own.HoldReason,
+		HeldBy:           own.HeldBy,
 	}
 	if resp.CurrentComputer.WarmnessClass == "" {
 		resp.CurrentComputer.WarmnessClass = currentWarmnessFallback(own.DesktopID)
@@ -243,18 +260,35 @@ func (h *Handler) HandleComputeStatus(w http.ResponseWriter, r *http.Request) {
 	} else {
 		resp.CurrentComputer.ImmutableIdentity = identity
 	}
-	if own.ComputerURL != "" && strings.EqualFold(own.State, string(vmctl.VMStateActive)) {
-		resp.Runtime = h.probeRuntimeHealthForTarget(own.ComputerURL)
+	combined := h.fetchComputerStatus(r.Context(), authResult.UserID, own.ComputerID, own.DesktopID)
+	decision := h.evaluateCombinedStatus(combined)
+	applyCombinedStatusToCompute(&resp.CurrentComputer, decision)
+	if decision.warning != "" {
+		resp.Warnings = append(resp.Warnings, decision.warning)
 	}
-	if resp.Runtime != nil && resp.Runtime.PersistentDisk != nil {
-		resp.PersistentDisk = resp.Runtime.PersistentDisk
-	} else if own.DataImage != nil {
-		resp.PersistentDisk = persistentDiskFromHostImage(own.DataImage.FileBytes, own.DataImage.CapBytes)
+	if decision.remote {
+		// Never probe the stale home ComputerURL or report the stale home data
+		// image for a computer whose realization is on another site (or whose
+		// placement is not on home). Runtime comes from the observed site status
+		// or is omitted with the warning above.
+		resp.Runtime = remoteRuntimeStatus(decision)
+		resp.PersistentDisk = nil
+	} else {
+		if own.ComputerURL != "" && strings.EqualFold(own.State, string(vmctl.VMStateActive)) {
+			resp.Runtime = h.probeRuntimeHealthForTarget(own.ComputerURL)
+		}
+		if resp.Runtime != nil && resp.Runtime.PersistentDisk != nil {
+			resp.PersistentDisk = resp.Runtime.PersistentDisk
+		} else if decision.dataImage != nil {
+			resp.PersistentDisk = persistentDiskFromHostImage(decision.dataImage.FileBytes, decision.dataImage.CapBytes)
+		} else if own.DataImage != nil {
+			resp.PersistentDisk = persistentDiskFromHostImage(own.DataImage.FileBytes, own.DataImage.CapBytes)
+		}
 	}
 	if resp.PersistentDisk != nil {
 		resp.Warnings = appendPersistentDiskWarnings(resp.Warnings, resp.PersistentDisk)
 	}
-	listed, listWarnings := h.visibleComputersForStatus(r.Context(), authResult, resp.CurrentComputer)
+	listed, listWarnings := h.visibleComputersForStatus(r.Context(), authResult, resp.CurrentComputer, combined)
 	resp.Computers, resp.Warnings = appendComputerList(resp.Computers, resp.Warnings, listed, listWarnings)
 
 	h.writeComputeStatus(w, &resp, authResult.UserID, desktopID)
@@ -285,6 +319,227 @@ func (h *Handler) currentImmutableIdentity(ctx context.Context, userID, desktopI
 		RouteReceiptID: string(receipt.ID), TransitionKind: receipt.Kind,
 		ApprovalRef: string(receipt.ApprovalRef), PromotionCertificateRef: string(receipt.PromotionCertificateRef), Joined: true,
 	}, nil
+}
+
+// combinedStatusDecision is how one combined vmctl answer maps to the public
+// compute/lifecycle vocabulary. Home-placed rows keep the old mapping exactly;
+// a row on another site (or moving, recovering, removed) is decided by the
+// placement and the site's observation, never by a stale home row, and an
+// unobserved remote row is "unknown" at epoch 0.
+type combinedStatusDecision struct {
+	known            bool
+	home             bool
+	remote           bool
+	state            string
+	epoch            int64
+	held             bool
+	holdReason       string
+	heldBy           string
+	siteID           string
+	placementState   string
+	placementEpoch   int64
+	siteObserved     bool
+	observationError string
+	warning          string
+	endpoint         *vmctl.EndpointStatus
+	dataImage        *vmctl.DataImageStats
+}
+
+func combinedStatusMatches(st *vmctl.ComputerStatus, userID, computerID, desktopID string) bool {
+	if st == nil {
+		return false
+	}
+	return strings.TrimSpace(st.ComputerID) == strings.TrimSpace(computerID) &&
+		strings.TrimSpace(st.UserID) == strings.TrimSpace(userID) &&
+		strings.TrimSpace(st.DesktopID) == strings.TrimSpace(desktopID)
+}
+
+func (h *Handler) combinedStatusIsHome(st *vmctl.ComputerStatus) bool {
+	if st == nil {
+		return false
+	}
+	// A failed or unobserved placement read leaves the placement fields empty
+	// too; it must never be mistaken for a home row and keep stale home state.
+	if !st.Observed || strings.TrimSpace(st.ObservationError) != "" {
+		return false
+	}
+	if st.OnHome {
+		return true
+	}
+	// A legacy/partial answer that predates OnHome and placement fields is a
+	// home row when its observation succeeded.
+	return strings.TrimSpace(st.PlacementState) == "" && strings.TrimSpace(st.SiteID) == ""
+}
+
+func recordPhaseStarting(phase string) bool {
+	switch strings.ToLower(strings.TrimSpace(phase)) {
+	case "starting", "booting":
+		return true
+	}
+	return false
+}
+
+func (h *Handler) evaluateCombinedStatus(st *vmctl.ComputerStatus) combinedStatusDecision {
+	if st == nil {
+		return combinedStatusDecision{}
+	}
+	d := combinedStatusDecision{
+		known:      true,
+		held:       st.Held || st.HoldReason != "" || st.HeldBy != "",
+		holdReason: st.HoldReason,
+		heldBy:     st.HeldBy,
+	}
+	ps := strings.TrimSpace(st.PlacementState)
+	switch ps {
+	case placement.StateMoving, placement.StateRecovering, placement.StateRemoved:
+		d.remote = true
+		d.state = ps
+		d.epoch = 0
+		d.siteID = strings.TrimSpace(st.SiteID)
+		d.placementState = ps
+		d.placementEpoch = st.PlacementEpoch
+		return d
+	}
+	if h.combinedStatusIsHome(st) {
+		d.home = true
+		d.state = strings.TrimSpace(st.State)
+		d.epoch = st.Epoch
+		d.dataImage = st.DataImage
+		return d
+	}
+	d.remote = true
+	d.siteID = strings.TrimSpace(st.SiteID)
+	d.placementState = ps
+	d.placementEpoch = st.PlacementEpoch
+	ep := st.SiteStatus
+	if !st.Observed || ep == nil {
+		d.state = "unknown"
+		d.epoch = 0
+		d.observationError = sanitizeObservationError(st.ObservationError)
+		if d.observationError == "" {
+			d.observationError = "site status observation unavailable"
+		}
+		d.warning = d.observationError
+		return d
+	}
+	d.siteObserved = true
+	d.endpoint = ep
+	if ep.Unknown {
+		d.state = "unknown"
+		d.epoch = 0
+		d.observationError = "site cannot determine computer state"
+		d.warning = d.observationError
+		return d
+	}
+	d.epoch = ep.BootEpoch
+	switch {
+	case ep.Running && ep.Healthy:
+		d.state = string(vmctl.VMStateActive)
+	case ep.Running:
+		d.state = string(vmctl.VMStateDegraded)
+	case recordPhaseStarting(ep.RecordPhase):
+		d.state = "starting"
+	default:
+		d.state = string(vmctl.VMStateStopped)
+	}
+	return d
+}
+
+func applyCombinedStatusToCompute(comp *computeComputer, d combinedStatusDecision) {
+	if comp == nil || !d.known {
+		return
+	}
+	if d.held {
+		comp.Held = true
+		comp.HoldReason = d.holdReason
+		comp.HeldBy = d.heldBy
+	}
+	if d.home {
+		if d.state != "" {
+			comp.State = d.state
+		}
+		if d.epoch != 0 {
+			comp.Epoch = d.epoch
+		}
+		return
+	}
+	if !d.remote {
+		return
+	}
+	comp.State = d.state
+	comp.Epoch = d.epoch
+	comp.StoppedBy = ""
+	comp.LastActiveAt = ""
+	comp.SiteID = d.siteID
+	comp.PlacementState = d.placementState
+	comp.PlacementEpoch = d.placementEpoch
+	comp.SiteObserved = d.siteObserved
+	comp.ObservationError = d.observationError
+}
+
+// fetchComputerStatus asks home's vmctl for one computer's combined status,
+// verifying that the answer names the exact authorized target. A missing
+// route (404 / rolling-deploy legacy vmctl), an error or an identity mismatch
+// answers nil so the caller keeps its ownership-row behavior.
+func (h *Handler) fetchComputerStatus(ctx context.Context, userID, computerID, desktopID string) *vmctl.ComputerStatus {
+	if h == nil || h.vmctlClient == nil {
+		return nil
+	}
+	st, err := h.vmctlClient.ComputerStatusContext(ctx, strings.TrimSpace(userID), strings.TrimSpace(computerID))
+	if err != nil || st == nil {
+		if err != nil {
+			log.Printf("proxy compute status: combined computer status unavailable: %v", err)
+		}
+		return nil
+	}
+	if !combinedStatusMatches(st, userID, computerID, desktopID) {
+		log.Printf("proxy compute status: combined status identity mismatch for computer %s", computerID)
+		return nil
+	}
+	return st
+}
+
+func sanitizeObservationError(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	switch raw {
+	case "site status observation unavailable", "site status observation timed out",
+		"site status observation mismatch", "placement changed during status read",
+		"placement unavailable", "computer status unavailable",
+		"site cannot determine computer state", "site cannot determine runtime health":
+		return raw
+	}
+	low := strings.ToLower(raw)
+	switch {
+	case strings.Contains(low, "timed out") || strings.Contains(low, "timeout") || strings.Contains(low, "deadline"):
+		return "site status observation timed out"
+	case strings.Contains(low, "changed") || strings.Contains(low, "mismatch"):
+		return "site status observation mismatch"
+	case strings.Contains(low, "placement"):
+		return "placement unavailable"
+	default:
+		return "site status observation unavailable"
+	}
+}
+
+func remoteRuntimeStatus(d combinedStatusDecision) *computeRuntimeStatus {
+	if !d.remote || !d.siteObserved || d.endpoint == nil {
+		return nil
+	}
+	ep := d.endpoint
+	rt := &computeRuntimeStatus{Reachable: ep.Running && !ep.Unknown && ep.Healthy}
+	switch {
+	case ep.Unknown:
+		rt.ObservationError = "site cannot determine runtime health"
+	case ep.Running && ep.Healthy:
+	case !ep.Running:
+		rt.ObservationError = "runtime not running"
+	default:
+		rt.ObservationError = "runtime health unavailable"
+	}
+	return rt
 }
 
 // computerIDFromRequest returns the stable ComputerID named by the request
@@ -323,7 +578,7 @@ func appendComputerList(computers []computeComputer, warnings []string, listed [
 	return computers, warnings
 }
 
-func (h *Handler) visibleComputersForStatus(ctx context.Context, authResult *AuthResult, current computeComputer) ([]computeComputer, []string) {
+func (h *Handler) visibleComputersForStatus(ctx context.Context, authResult *AuthResult, current computeComputer, currentCombined *vmctl.ComputerStatus) ([]computeComputer, []string) {
 	if authResult != nil && authResult.AuthMethod == "api_key" && strings.TrimSpace(authResult.ComputerID) != "" {
 		return []computeComputer{current}, nil
 	}
@@ -331,10 +586,10 @@ func (h *Handler) visibleComputersForStatus(ctx context.Context, authResult *Aut
 	if authResult != nil {
 		userID = authResult.UserID
 	}
-	return h.userComputersForStatus(ctx, userID, current)
+	return h.userComputersForStatus(ctx, userID, current, currentCombined)
 }
 
-func (h *Handler) userComputersForStatus(ctx context.Context, userID string, current computeComputer) ([]computeComputer, []string) {
+func (h *Handler) userComputersForStatus(ctx context.Context, userID string, current computeComputer, currentCombined *vmctl.ComputerStatus) ([]computeComputer, []string) {
 	if h.vmctlClient == nil {
 		return []computeComputer{current}, nil
 	}
@@ -342,6 +597,47 @@ func (h *Handler) userComputersForStatus(ctx context.Context, userID string, cur
 	if err != nil {
 		return []computeComputer{current}, []string{"user computer list unavailable"}
 	}
+	combinedByComputer := map[string]vmctl.ComputerStatus{}
+	if currentCombined != nil {
+		// Count owned interactive computers other than the already-fetched
+		// current computer: 0 -> no extra vmctl call; 1 -> one direct status
+		// call (avoids re-dialling current's dead site); >1 -> batched list
+		// call so the 15s deadline and per-site silence map bound dead sites.
+		var otherIdx []int
+		for i, own := range owns {
+			if own.UserID != userID {
+				continue
+			}
+			if own.Kind != "" && own.Kind != vmctl.VMKindInteractive {
+				continue
+			}
+			if combinedStatusMatches(currentCombined, own.UserID, own.ComputerID, own.DesktopID) {
+				continue
+			}
+			otherIdx = append(otherIdx, i)
+		}
+		if len(otherIdx) == 1 {
+			own := owns[otherIdx[0]]
+			if st := h.fetchComputerStatus(ctx, own.UserID, own.ComputerID, own.DesktopID); st != nil {
+				combinedByComputer[strings.TrimSpace(own.ComputerID)] = *st
+			}
+		} else if len(otherIdx) > 1 {
+			if statuses, statusErr := h.vmctlClient.ComputerStatusesContext(ctx, userID); statusErr == nil {
+				for _, st := range statuses {
+					if strings.TrimSpace(st.ComputerID) != "" {
+						combinedByComputer[strings.TrimSpace(st.ComputerID)] = st
+					}
+				}
+			}
+		}
+	} else if statuses, statusErr := h.vmctlClient.ComputerStatusesContext(ctx, userID); statusErr == nil {
+		for _, st := range statuses {
+			if strings.TrimSpace(st.ComputerID) != "" {
+				combinedByComputer[strings.TrimSpace(st.ComputerID)] = st
+			}
+		}
+	}
+	warnings := []string{}
 	seen := map[string]bool{}
 	computers := make([]computeComputer, 0, len(owns)+1)
 	for _, own := range owns {
@@ -366,11 +662,38 @@ func (h *Handler) userComputersForStatus(ctx context.Context, userID string, cur
 			Reclaimable:      reclaimableWarmness(own.WarmnessClass),
 			RecoveryEligible: true,
 			LookupStatus:     "ok",
+			Held:             own.Held,
+			HoldReason:       own.HoldReason,
+			HeldBy:           own.HeldBy,
 		}
 		if computer.WarmnessClass == "" {
 			computer.WarmnessClass = currentWarmnessFallback(own.DesktopID)
 			computer.Protection = protectionText(computer.WarmnessClass)
 			computer.Reclaimable = reclaimableWarmness(computer.WarmnessClass)
+		}
+		if currentCombined != nil && combinedStatusMatches(currentCombined, own.UserID, own.ComputerID, own.DesktopID) {
+			// HandleComputeStatus already overlaid this combined status on
+			// current (and appended its warning); reuse it here.
+			computer.State, computer.Epoch = current.State, current.Epoch
+			computer.StoppedBy, computer.LastActiveAt = current.StoppedBy, current.LastActiveAt
+			computer.Held, computer.HoldReason, computer.HeldBy = current.Held, current.HoldReason, current.HeldBy
+			computer.SiteID, computer.PlacementState, computer.PlacementEpoch = current.SiteID, current.PlacementState, current.PlacementEpoch
+			computer.SiteObserved, computer.ObservationError = current.SiteObserved, current.ObservationError
+		} else if st, ok := combinedByComputer[strings.TrimSpace(own.ComputerID)]; ok && combinedStatusMatches(&st, own.UserID, own.ComputerID, own.DesktopID) {
+			decision := h.evaluateCombinedStatus(&st)
+			applyCombinedStatusToCompute(&computer, decision)
+			if decision.warning != "" {
+				warnings = append(warnings, decision.warning)
+			}
+		} else if own.DesktopID == current.DesktopID && own.ComputerID == current.ComputerID &&
+			(current.PlacementState != "" || current.SiteID != "" || current.State == "unknown") {
+			// The single-computer read already overlaid the combined status;
+			// a legacy stub without the list route still shows it here.
+			computer.State, computer.Epoch = current.State, current.Epoch
+			computer.StoppedBy, computer.LastActiveAt = current.StoppedBy, current.LastActiveAt
+			computer.Held, computer.HoldReason, computer.HeldBy = current.Held, current.HoldReason, current.HeldBy
+			computer.SiteID, computer.PlacementState, computer.PlacementEpoch = current.SiteID, current.PlacementState, current.PlacementEpoch
+			computer.SiteObserved, computer.ObservationError = current.SiteObserved, current.ObservationError
 		}
 		computers = append(computers, computer)
 		seen[own.DesktopID] = true
@@ -387,7 +710,7 @@ func (h *Handler) userComputersForStatus(ctx context.Context, userID string, cur
 		}
 		return computers[i].DesktopID < computers[j].DesktopID
 	})
-	return computers, nil
+	return computers, warnings
 }
 
 func (h *Handler) HandleComputeRecovery(w http.ResponseWriter, r *http.Request) {

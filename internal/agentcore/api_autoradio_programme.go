@@ -816,7 +816,10 @@ func (c *programmeCall) run(ctx context.Context, streamer provideriface.TextStre
 		c.provider, c.model = sel.Provider, sel.Model
 		c.streak = 0
 		var reader lineReader
-		effort := strings.ToLower(strings.TrimSpace(sel.ReasoningEffort))
+		effort, reasoningOff := strings.ToLower(strings.TrimSpace(sel.ReasoningEffort)), false
+		if effort == modelpolicy.ReasoningOff {
+			effort, reasoningOff = "", true
+		}
 		callCtx, cancel := context.WithCancel(walkCtx)
 		c.cancelUpstream = cancel
 		// The idle deadline runs between deltas, from the first one (the time to
@@ -826,7 +829,7 @@ func (c *programmeCall) run(ctx context.Context, streamer provideriface.TextStre
 		resp, err := streamer.StreamText(provideriface.WithCaller(callCtx, provideriface.Caller{Desk: "autoradio", RunID: c.stretchID}), provideriface.TextStreamRequest{
 			Provider: sel.Provider, Model: sel.Model, ReasoningEffort: effort,
 			ConversationID: c.stretchID, CacheKey: programmeCachePrefix + c.rt.cfg.ComputerID + ":" + promptSum[:8],
-			System: prompt, StableUser: stable, User: volatile, MaxTokens: sel.MaxTokens,
+			System: prompt, StableUser: stable, User: volatile, MaxTokens: sel.MaxTokens, ReasoningOff: reasoningOff,
 		}, func(delta string) {
 			if c.firstDelta.IsZero() {
 				c.firstDelta = time.Now()
@@ -866,6 +869,9 @@ func (c *programmeCall) run(ctx context.Context, streamer provideriface.TextStre
 			c.finish(ctx, "completed", "", true)
 			return
 		case c.capped:
+			if resp != nil {
+				c.usage = resp.Usage
+			}
 			hop.Outcome = "capped"
 			c.hops = append(c.hops, hop)
 			c.finish(ctx, "completed", "", true)

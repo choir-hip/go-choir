@@ -140,8 +140,10 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 	// Clip ids the request already holds are not attached twice.
 	held := map[string]bool{}
 	arrivedClipless := make([]bool, len(req.Candidates))
+	phoneSupplied := 0
 	for i, c := range req.Candidates {
 		arrivedClipless[i] = !c.isTake() && len(c.Clips) == 0
+		phoneSupplied += len(c.Clips)
 		for _, k := range c.Clips {
 			held[k.ClipID] = true
 		}
@@ -186,7 +188,7 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 		held[k.ClipID] = true
 		attached++
 	}
-	log.Printf("autoradio programme: request %s: podcast clips attached %d for %d routes in %d ms", req.RequestID, attached, len(routes), time.Since(start).Milliseconds())
+	log.Printf("autoradio programme: request %s: podcast clips phone_supplied=%d server_attached=%d offered=%d for %d routes in %d ms", req.RequestID, phoneSupplied, attached, phoneSupplied+attached, len(routes), time.Since(start).Milliseconds())
 	return req
 }
 

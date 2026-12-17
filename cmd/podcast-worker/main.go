@@ -52,7 +52,7 @@ func main() {
 	feeds := fs.String("feeds", "config/podcast-feeds.json", "the feed list")
 	perFeed := fs.Int("per-feed", 3, "newest items of each feed to record")
 	sinceHours := fs.Int("since-hours", 72, "transcribe episodes published within this many hours")
-	maxEpisodes := fs.Int("max-episodes", 40, "most episodes to transcribe in one run")
+	maxEpisodes := fs.Int("max-episodes", 100, "most episodes to transcribe in one run")
 	maxMinutes := fs.Int("max-minutes", 180, "transcribe at most this many minutes from the start of an episode (0: all)")
 	ffmpeg := fs.String("ffmpeg", "ffmpeg", "ffmpeg binary")
 	tstt := fs.String("tstt", "tstt", "tstt CLI binary")

@@ -41,7 +41,7 @@ type Engine interface {
 // ServeConfig is the loop's tuning. Zero values take the defaults.
 type ServeConfig struct {
 	Since       time.Duration // how far back episodes are transcribed (default 72 h)
-	ListLimit   int           // episodes asked for each poll (default 40)
+	ListLimit   int           // episodes asked for each poll (default 100)
 	MinIdle     time.Duration // first idle sleep (default 30 s)
 	MaxIdle     time.Duration // longest idle sleep (default 10 min)
 	FailBackoff time.Duration // first skip of a failing episode (default 15 min)
@@ -88,7 +88,7 @@ func (c *ServeConfig) defaults() {
 		c.Since = 72 * time.Hour
 	}
 	if c.ListLimit == 0 {
-		c.ListLimit = 40
+		c.ListLimit = 100
 	}
 	if c.MinIdle == 0 {
 		c.MinIdle = 30 * time.Second
@@ -165,6 +165,8 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		endSeq  int
 		endedAt = map[string]int{}
 		holds   int // refusals for lack of space or a decoder in a row
+		// intakeRunning is the single-flight guard for background intake.
+		intakeRunning bool
 	)
 	// What the last run left: the episodes it died on and how many times in a row.
 	carry := map[string]int{}
@@ -298,9 +300,25 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			runMatch()
 		}
 		if cfg.Intake != nil && cfg.Now().Sub(lastIntake) >= cfg.IntakeEvery {
-			lastIntake = cfg.Now()
-			if err := cfg.Intake(ctx); err != nil && ctx.Err() == nil {
-				cfg.Logf("podcast-worker: intake failed: %v", err)
+			mu.Lock()
+			if !intakeRunning {
+				intakeRunning = true
+				lastIntake = cfg.Now()
+				wg.Add(1)
+				mu.Unlock()
+				go func() {
+					defer wg.Done()
+					defer func() {
+						mu.Lock()
+						intakeRunning = false
+						mu.Unlock()
+					}()
+					if err := cfg.Intake(ctx); err != nil && ctx.Err() == nil {
+						cfg.Logf("podcast-worker: intake failed: %v", err)
+					}
+				}()
+			} else {
+				mu.Unlock()
 			}
 		}
 		if busy >= cfg.Concurrency {

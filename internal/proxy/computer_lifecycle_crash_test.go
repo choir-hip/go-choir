@@ -45,6 +45,10 @@ func TestComputerStartOfACrashHeldComputerIsTheOwnersStart(t *testing.T) {
 			})
 		case "/internal/vmctl/touch":
 			_, _ = w.Write([]byte(`{"touched":true}`))
+		case "/internal/vmctl/computers/computer-crash-owner/status":
+			// A legacy vmctl without the combined status route answers 404; the
+			// proxy degrades to the ownership row.
+			http.NotFound(w, r)
 		default:
 			t.Fatalf("unexpected vmctl path %s", r.URL.Path)
 		}

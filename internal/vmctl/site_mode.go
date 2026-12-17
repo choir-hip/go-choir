@@ -303,7 +303,7 @@ func decodeBody(w http.ResponseWriter, body []byte, v any) bool {
 
 func (s *SiteController) status(w http.ResponseWriter, r *http.Request, in SiteInstruction, _ []byte) {
 	vmID := r.URL.Query().Get("vm_id")
-	if err := s.hc.Touch(vmID, in.ComputerID); err != nil {
+	if err := s.hc.VerifyVM(vmID, in.ComputerID); err != nil {
 		reply(w, err)
 		return
 	}

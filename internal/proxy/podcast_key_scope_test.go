@@ -135,6 +135,7 @@ var workerRoutes = []struct{ method, path string }{
 	{http.MethodPost, "/api/platform/operator/podcasts/episodes"},
 	{http.MethodPut, "/api/platform/operator/podcasts/transcripts"},
 	{http.MethodPut, "/api/platform/operator/podcasts/clips"},
+	{http.MethodGet, "/api/platform/operator/podcasts/feeds"},
 	{http.MethodPut, "/api/platform/operator/podcasts/feeds/listed"},
 	{http.MethodGet, "/api/platform/podcast-transcript?feed=https://a.example.test/f.xml&guid=g"},
 }
@@ -149,6 +150,7 @@ var workerKeySet = map[string]bool{
 	"POST /api/platform/operator/podcasts/episodes":    true,
 	"PUT /api/platform/operator/podcasts/transcripts":  true,
 	"PUT /api/platform/operator/podcasts/clips":        true,
+	"GET /api/platform/operator/podcasts/feeds":        true,
 	"PUT /api/platform/operator/podcasts/feeds/listed": true,
 	"GET /api/platform/podcast-transcript":             true,
 }
@@ -201,7 +203,7 @@ func TestOperatorPodcastsScopePassesTheWorkersRoutes(t *testing.T) {
 func TestOperatorPodcastsScopeStillNeedsTheRoster(t *testing.T) {
 	e := newPodcastKeyEnv(t, scopedKeys{scopes: podcastOnly})
 	e.operator = false
-	for _, rt := range workerRoutes[:5] {
+	for _, rt := range workerRoutes[:6] {
 		if code, hits := e.call(rt.method, rt.path, true); code != http.StatusForbidden || hits != 0 {
 			t.Fatalf("%s %s, account off the roster = %d with %d backend calls, want 403 and none", rt.method, rt.path, code, hits)
 		}
@@ -212,7 +214,7 @@ func TestOperatorPodcastsScopeStillNeedsTheRoster(t *testing.T) {
 // holds (the existing rule).
 func TestOperatorPodcastsScopeOnAComputerBoundKeyIsRefused(t *testing.T) {
 	e := newPodcastKeyEnv(t, scopedKeys{scopes: podcastOnly, computerID: "computer-1"})
-	for _, rt := range workerRoutes[:5] {
+	for _, rt := range workerRoutes[:6] {
 		if code, hits := e.call(rt.method, rt.path, true); code != http.StatusForbidden || hits != 0 {
 			t.Fatalf("%s %s with a bound key = %d with %d backend calls, want 403 and none", rt.method, rt.path, code, hits)
 		}
@@ -238,6 +240,9 @@ func TestOperatorPodcastsScopeRefusesOtherMethodsAndSpellings(t *testing.T) {
 		{http.MethodGet, "/api/platform/operator/podcasts/episodes/"},
 		{http.MethodPut, "/api/platform/operator/podcasts/clips/"},
 		{http.MethodPut, "/api/platform/operator/podcasts/feeds"},
+		{http.MethodPost, "/api/platform/operator/podcasts/feeds"},
+		{http.MethodGet, "/api/platform/operator/podcasts/feeds/"},
+		{http.MethodPost, "/api/platform/podcast-feeds"},
 		{http.MethodPut, "/api/platform/operator/podcasts/feeds/listed/x"},
 		{http.MethodPost, "/api/platform/operator/podcasts/match"},
 		{http.MethodGet, "/api/platform/operator/podcasts/../capacity"},

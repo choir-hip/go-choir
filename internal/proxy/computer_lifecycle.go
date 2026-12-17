@@ -127,15 +127,52 @@ func (h *Handler) HandleComputerLifecycle(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if action == "status" {
+		state, epoch := ownership.State, ownership.Epoch
+		held, holdReason, heldBy := ownership.Held, ownership.HoldReason, ownership.HeldBy
 		status := map[string]any{
 			"computer_id": ownership.ComputerID, "desktop_id": ownership.DesktopID,
-			"state": ownership.State, "realization_epoch": ownership.Epoch,
+			"state": state, "realization_epoch": epoch,
 		}
-		if ownership.Held {
+		combined := h.fetchComputerStatus(r.Context(), authResult.UserID, ownership.ComputerID, ownership.DesktopID)
+		if combined != nil {
+			decision := h.evaluateCombinedStatus(combined)
+			if decision.known {
+				if decision.held {
+					held, holdReason, heldBy = true, decision.holdReason, decision.heldBy
+				}
+				if decision.home {
+					if decision.state != "" {
+						state = decision.state
+					}
+					if decision.epoch != 0 {
+						epoch = decision.epoch
+					}
+				} else if decision.remote {
+					state = decision.state
+					epoch = decision.epoch
+					status["placement_state"] = decision.placementState
+					if decision.siteID != "" {
+						status["site_id"] = decision.siteID
+					}
+					if decision.placementEpoch != 0 {
+						status["placement_epoch"] = decision.placementEpoch
+					}
+					status["site_observed"] = decision.siteObserved
+					if decision.observationError != "" {
+						status["observation_error"] = decision.observationError
+					}
+				}
+				status["state"], status["realization_epoch"] = state, epoch
+			}
+		}
+		if held {
 			// A held computer says why (a crash loop reads "crash loop: 3
 			// crashes in 30m"); `computer start` clears a crash-loop hold.
 			status["held"] = true
-			status["hold_reason"] = ownership.HoldReason
+			status["hold_reason"] = holdReason
+			if heldBy != "" {
+				status["held_by"] = heldBy
+			}
 		}
 		writeJSON(w, http.StatusOK, status)
 		return

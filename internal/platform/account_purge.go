@@ -377,6 +377,14 @@ func (s *Service) PurgeAccountData(ctx context.Context, userID string, computerI
 	// is not held back by a slot of a computer that no longer exists.
 	c.RouteSlotsDeleted = s.deleteRouteSlotsOf(ctx, userID, &errs)
 
+	// 4c. Podcast subscriptions and now-playing hints: private/tokenised feed
+	// URLs in the account snapshot must not remain, follower counts drop, feeds
+	// nobody follows are collected with their per-feed episode indexes, and
+	// hints owned by the account are removed.
+	if err := s.purgePodcastAccountFeeds(ctx, og, userID); err != nil {
+		errs = append(errs, fmt.Errorf("podcast account feeds: %w", err))
+	}
+
 	// 5. What remains of the account's rows, by kind: named in the receipt,
 	// split into what stays by decision and what nobody decided.
 	c.RemainingByKind = map[string]int64{}

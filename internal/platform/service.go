@@ -61,6 +61,11 @@ type Service struct {
 	podcastClipRowHook func(clipID string) error
 	// podcastFeedMu serialises writes to the feed rows and indexes (podcast_feeds.go).
 	podcastFeedMu sync.Mutex
+	// podcastFeatCursor and podcastSubCursor rotate the round-robin starting
+	// point of ListPodcastEpisodes across calls so lexicographically late
+	// feeds are not starved on successive listings.
+	podcastFeatCursor atomic.Uint64
+	podcastSubCursor  atomic.Uint64
 	// takeMu serialises writes to takes (takes.go): the daily bound and a
 	// delete are read-then-write.
 	takeMu sync.Mutex

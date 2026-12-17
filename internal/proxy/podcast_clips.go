@@ -27,10 +27,12 @@ import (
 
 const (
 	podcastClipsPublicPath      = "/api/platform/podcast-clips"
+	podcastFeedsPublicPath      = "/api/platform/podcast-feeds"
 	podcastPopularPublicPath    = "/api/platform/podcast-popular"
 	podcastTranscriptPublicPath = "/api/platform/podcast-transcript"
 	podcastOperatorPrefix       = "/api/platform/operator/podcasts/"
 	podcastOperatorMaxBody      = 6 << 20
+	podcastAccountFeedsMaxBody  = 256 << 10 // 50 feeds x (2048-byte URL + 200-byte title) fits with room
 	podcastPublicMaxRoutes      = 60
 )
 
@@ -39,6 +41,7 @@ var podcastOperatorRoutes = map[string]map[string]string{
 	podcastOperatorPrefix + "episodes":     {http.MethodGet: platform.PodcastEpisodesPath, http.MethodPost: platform.PodcastEpisodesPath},
 	podcastOperatorPrefix + "transcripts":  {http.MethodPut: platform.PodcastTranscriptsPath},
 	podcastOperatorPrefix + "clips":        {http.MethodPut: platform.PodcastClipsWritePath},
+	podcastOperatorPrefix + "feeds":        {http.MethodGet: platform.PodcastOperatorFeedsPath},
 	podcastOperatorPrefix + "feeds/listed": {http.MethodPut: platform.PodcastFeedsListedPath},
 }
 
@@ -62,6 +65,7 @@ var podcastWorkerKeyRoutes = map[string]bool{
 	http.MethodPost + " " + podcastOperatorPrefix + "episodes":    true,
 	http.MethodPut + " " + podcastOperatorPrefix + "transcripts":  true,
 	http.MethodPut + " " + podcastOperatorPrefix + "clips":        true,
+	http.MethodGet + " " + podcastOperatorPrefix + "feeds":        true,
 	http.MethodPut + " " + podcastOperatorPrefix + "feeds/listed": true,
 	http.MethodGet + " " + podcastTranscriptPublicPath:            true,
 }
@@ -160,6 +164,40 @@ func (h *Handler) HandlePlatformPodcastPopular(w http.ResponseWriter, r *http.Re
 	relayJSON(w, status, raw)
 }
 
+// HandlePlatformPodcastFeeds records an authenticated account's subscribed
+// podcast feed snapshot for the platform worker roster
+// (docs/design/podcast-feeds-intake-2026-12-17.md).
+func (h *Handler) HandlePlatformPodcastFeeds(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
+		return
+	}
+	authResult, err := h.authenticate(r)
+	if err != nil || authResult == nil || strings.TrimSpace(authResult.UserID) == "" {
+		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "authentication required"})
+		return
+	}
+	if !h.authorizeAPIKeyScope(w, r, authResult) {
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, podcastAccountFeedsMaxBody))
+	if err != nil {
+		writeJSON(w, http.StatusRequestEntityTooLarge, errorResponse{Error: "request body too large"})
+		return
+	}
+	headers := map[string]string{
+		"X-Authenticated-User": authResult.UserID,
+	}
+	status, raw, err := h.corpusdCallHeaders(r.Context(), http.MethodPost, platform.PodcastAccountFeedsPath, "application/json", headers, body)
+	if err != nil {
+		log.Printf("proxy: podcast feeds report: %v", err)
+		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "podcast service unavailable"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	relayJSON(w, status, raw)
+}
+
 // HandlePlatformPodcastTranscript serves one episode's transcript to a
 // signed-in account: it is third-party text, so it is not public.
 func (h *Handler) HandlePlatformPodcastTranscript(w http.ResponseWriter, r *http.Request) {
@@ -181,11 +219,15 @@ func (h *Handler) HandlePlatformPodcastTranscript(w http.ResponseWriter, r *http
 		return
 	}
 	path := platform.PodcastTranscriptPath + "?" + url.Values{"feed": {feed}, "guid": {guid}}.Encode()
-	status, raw, err := h.corpusdCall(r.Context(), http.MethodGet, path, "", nil)
+	headers := map[string]string{
+		"X-Authenticated-User": authResult.UserID,
+	}
+	status, raw, err := h.corpusdCallHeaders(r.Context(), http.MethodGet, path, "", headers, nil)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "podcast service unavailable"})
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	relayJSON(w, status, raw)
 }
 
@@ -214,11 +256,31 @@ func (h *Handler) HandlePlatformOperatorPodcasts(w http.ResponseWriter, r *http.
 			return
 		}
 	} else {
-		// Only the listing's own parameters reach corpusd.
 		q := url.Values{}
-		for _, k := range []string{"need", "since", "limit"} {
-			if v := strings.TrimSpace(r.URL.Query().Get(k)); v != "" {
-				q.Set(k, v)
+		query := r.URL.Query()
+		switch r.URL.Path {
+		case podcastOperatorPrefix + "episodes":
+			// Only the episode listing's own parameters reach corpusd.
+			for _, k := range []string{"need", "since", "limit"} {
+				if v := strings.TrimSpace(query.Get(k)); v != "" {
+					q.Set(k, v)
+				}
+			}
+			// scope is an allowlist: only "featured" is forwarded.
+			if scope := strings.TrimSpace(query.Get("scope")); scope == "featured" {
+				q.Set("scope", scope)
+			}
+		case podcastOperatorPrefix + "feeds":
+			// Feeds paging is numeric; refuse a malformed value before corpusd.
+			for _, k := range []string{"limit", "offset"} {
+				if raw := strings.TrimSpace(query.Get(k)); raw != "" {
+					n, err := strconv.Atoi(raw)
+					if err != nil || n < 0 || (k == "limit" && n < 1) {
+						writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid " + k})
+						return
+					}
+					q.Set(k, raw)
+				}
 			}
 		}
 		if enc := q.Encode(); enc != "" {

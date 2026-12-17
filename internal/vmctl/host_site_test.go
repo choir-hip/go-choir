@@ -209,8 +209,16 @@ func TestAnInstructionIssuedBeforeTheSiteStartedIsRefused(t *testing.T) {
 
 func TestAVMIdIsBoundToTheFirstComputerThatUsesIt(t *testing.T) {
 	f := newSiteFixture(t)
+	// A status read is read-only: it does not first-bind the VM id.
 	if status, _ := f.do("status", "GET", "/internal/site/status?vm_id=vm1", "", 2); status != http.StatusOK {
-		t.Fatalf("first use = %d", status)
+		t.Fatalf("first status = %d", status)
+	}
+	if status, _ := f.call("GET", "/internal/site/status?vm_id=vm1", "", f.signed("status", "c2", 2, "node-a", "")); status != http.StatusOK {
+		t.Fatalf("status of another computer after a read-only status = %d, want 200", status)
+	}
+	// The first mutating operation binds the VM id to its computer.
+	if status, _ := f.do("stop", "POST", "/internal/site/stop", `{"vm_id":"vm1"}`, 2); status != http.StatusOK {
+		t.Fatalf("first bind = %d", status)
 	}
 	if status, _ := f.call("GET", "/internal/site/status?vm_id=vm1", "", f.signed("status", "c2", 2, "node-a", "")); status != http.StatusForbidden {
 		t.Fatalf("another computer naming the VM id = %d, want 403", status)

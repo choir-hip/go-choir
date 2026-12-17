@@ -399,7 +399,7 @@ func (h *HostController) checkStartable(vmID, computerID string, epoch int64, ex
 }
 
 // Touch validates the VM id and binds it to the computer, without taking the
-// gate: what a status needs.
+// gate.
 func (h *HostController) Touch(vmID, computerID string) error {
 	if vmID == "" {
 		return hErr(http.StatusBadRequest, nil, "vm_id is required")
@@ -408,6 +408,49 @@ func (h *HostController) Touch(vmID, computerID string) error {
 		return hErr(http.StatusBadRequest, err, "")
 	}
 	return h.bind(vmID, computerID)
+}
+
+// VerifyVM validates the VM id and the computer binding like Touch, but reads
+// only: it never first-binds st.Bound and writes nothing. A status read uses
+// this so observing a computer has zero side effects on the host's state.
+func (h *HostController) VerifyVM(vmID, computerID string) error {
+	if vmID == "" {
+		return hErr(http.StatusBadRequest, nil, "vm_id is required")
+	}
+	if _, err := h.images.vmDir(vmID); err != nil {
+		return hErr(http.StatusBadRequest, err, "")
+	}
+	if err := checkVMID(computerID, vmID); err != nil {
+		return refusalErr(err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.verifyBindingLocked(vmID, computerID)
+}
+
+// verifyBindingLocked is the read-only half of bind: the record checks and the
+// first-binder fence, without creating a binding. h.mu is held.
+func (h *HostController) verifyBindingLocked(vmID, computerID string) error {
+	if rec, present := h.st.VMs[vmID]; rec == nil && present {
+		// A null record at this id is not absence (a start would overwrite it).
+		h.noteNilRecordLocked(vmID)
+		return refusalErr(sc.Refuse(sc.CodeWrongKind, "the record of this VM is null: it fails closed"))
+	}
+	if rec := h.st.VMs[vmID]; rec != nil {
+		kind, err := recordKind(vmID, rec)
+		if err != nil {
+			log.Printf("vmctl: host %s: the record of VM %q is inconsistent (%v): every operation on it is refused", h.siteLabel(), clipID(vmID), err)
+			return refusalErr(sc.Refuse(sc.CodeWrongKind, "the record of this VM is inconsistent: it fails closed"))
+		}
+		if kind != sc.KindOfID(computerID) {
+			return refusalErr(sc.Refuse(sc.CodeWrongKind, "this VM is a %s, the operation is for a %s", kind, sc.KindOfID(computerID)))
+		}
+	}
+	owner, bound := h.st.Bound[vmID]
+	if bound && owner != computerID {
+		return hErr(http.StatusForbidden, nil, "the VM id belongs to another computer on this host")
+	}
+	return nil
 }
 
 // ---- bind, raise ------------------------------------------------------------------
@@ -452,22 +495,8 @@ func (h *HostController) bind(vmID, computerID string) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if rec, present := h.st.VMs[vmID]; rec == nil && present {
-		// A null record at this id is not absence (a start would overwrite it).
-		h.noteNilRecordLocked(vmID)
-		return refusalErr(sc.Refuse(sc.CodeWrongKind, "the record of this VM is null: it fails closed"))
-	}
-	if rec := h.st.VMs[vmID]; rec != nil {
-		kind, err := recordKind(vmID, rec)
-		if err != nil {
-			log.Printf("vmctl: host %s: the record of VM %q is inconsistent (%v): every operation on it is refused", h.siteLabel(), clipID(vmID), err)
-			return refusalErr(sc.Refuse(sc.CodeWrongKind, "the record of this VM is inconsistent: it fails closed"))
-		}
-		// Defence in depth: with checkVMID and recordKind passed this cannot
-		// differ today; it keeps the rule if either is relaxed.
-		if kind != sc.KindOfID(computerID) {
-			return refusalErr(sc.Refuse(sc.CodeWrongKind, "this VM is a %s, the operation is for a %s", kind, sc.KindOfID(computerID)))
-		}
+	if err := h.verifyBindingLocked(vmID, computerID); err != nil {
+		return err
 	}
 	owner, bound := h.st.Bound[vmID]
 	if bound && owner != computerID {
@@ -647,6 +676,7 @@ func (h *HostController) statusOf(vmID, computerID string, forPrincipal bool) En
 	if haveRec {
 		st.BootEpoch = recBoot
 		st.StartedAtMove = recPlacement
+		st.RecordPhase = recPhase
 	}
 	up, unknown := h.liveState(vmID)
 	st.Running, st.Unknown = up, unknown

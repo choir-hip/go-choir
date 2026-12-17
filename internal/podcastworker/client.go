@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -47,6 +48,25 @@ func NewClient(base, apiKey string) (*Client, error) {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	// The operator episode listing without need=transcript is the public clip
+	// matcher's read (Client.Episodes): it asks for featured feeds only
+	// (scope=featured) so an account's private/subscribed feed's episodes are
+	// never offered to the public clip matcher. PendingEpisodes sets
+	// need=transcript and is the transcription queue, which includes active
+	// subscribed feeds, so it is left unscoped.
+	if method == http.MethodGet {
+		episodesPath := opBase + "episodes"
+		if path == episodesPath || strings.HasPrefix(path, episodesPath+"?") {
+			rawQuery := ""
+			if len(path) > len(episodesPath)+1 {
+				rawQuery = path[len(episodesPath)+1:]
+			}
+			if q, err := url.ParseQuery(rawQuery); err == nil && q.Get("need") == "" && q.Get("scope") == "" {
+				q.Set("scope", "featured")
+				path = episodesPath + "?" + q.Encode()
+			}
+		}
+	}
 	var body io.Reader
 	if in != nil {
 		raw, err := json.Marshal(in)
@@ -159,6 +179,65 @@ func (c *Client) PutTranscript(ctx context.Context, episodeID, engine string, r 
 		"episode_id": episodeID, "engine": engine, "audio_seconds": r.Seconds, "file_seconds": r.FileSeconds,
 		"stable_file": r.StableFile, "segments": r.Segments,
 	}, nil)
+}
+
+// OperatorFeed is one entry of the platform's operator feed roster: an
+// operator-featured or actively account-subscribed feed, with no account
+// identity.
+type OperatorFeed struct {
+	FeedURL string `json:"feed_url"`
+	Title   string `json:"title"`
+	Class   string `json:"class"`
+}
+
+// OperatorFeeds lists the feeds the platform admits for polling: the operator's
+// featured feeds plus active account-subscribed feeds. It pages through the
+// operator roster route (limit 200, safety cap 200 pages) and stops cleanly
+// when has_more is false or a page is empty. A platform that does not yet
+// answer this route (rolling deploy) answers 404 on the first page, treated as
+// an empty roster rather than a failure so the local seed alone is polled. A
+// failure on a later page keeps the pages already collected so a partial
+// roster is still polled while the warning is logged.
+func (c *Client) OperatorFeeds(ctx context.Context) ([]OperatorFeed, error) {
+	const (
+		pageLimit = 200
+		maxPages  = 200
+	)
+	var out []OperatorFeed
+	offset := 0
+	for page := 0; page < maxPages; page++ {
+		q := url.Values{"limit": {fmt.Sprint(pageLimit)}, "offset": {fmt.Sprint(offset)}}
+		var ans struct {
+			Feeds      []OperatorFeed `json:"feeds"`
+			NextOffset int            `json:"next_offset"`
+			HasMore    bool           `json:"has_more"`
+		}
+		if err := c.do(ctx, http.MethodGet, opBase+"feeds?"+q.Encode(), nil, &ans); err != nil {
+			var he *HTTPError
+			if errors.As(err, &he) && he.Status == http.StatusNotFound {
+				if offset == 0 {
+					return nil, nil
+				}
+				log.Printf("podcast worker: operator feed roster page at offset %d returned 404 after %d feeds; continuing with the partial roster", offset, len(out))
+				return out, nil
+			}
+			if offset > 0 {
+				log.Printf("podcast worker: operator feed roster page at offset %d failed after %d feeds (%v); continuing with the partial roster", offset, len(out), err)
+				return out, nil
+			}
+			return nil, err
+		}
+		out = append(out, ans.Feeds...)
+		if !ans.HasMore || len(ans.Feeds) == 0 {
+			break
+		}
+		next := ans.NextOffset
+		if next <= offset {
+			next = offset + len(ans.Feeds)
+		}
+		offset = next
+	}
+	return out, nil
 }
 
 // ListFeeds tells the platform which feeds the operator lists as public (the

@@ -1,11 +1,11 @@
 package platform
 
-// The operator's feeds (docs/design/podcast-clips-2026-11-15.md section 3.2).
-// A feed row exists only because the operator featured the feed (the seed list
-// the worker publishes, or an operator mark), and "featured" is the only kind
-// of feed there is: nothing an account sends creates or changes one. Feeds
-// reported by accounts are Part 2 and not built (the design note lists what it
-// must answer).
+// The operator's feeds (docs/design/podcast-clips-2026-11-15.md section 3.2)
+// and the index documents shared with account feeds
+// (docs/design/podcast-feeds-intake-2026-12-17.md). A feed row exists because
+// the operator featured it (the seed list or an operator mark) or because an
+// account actively subscribes to it; only operator-featured feeds are public.
+// Feeds reported by accounts live in podcast_account_feeds.go.
 //
 // Everything public is read by key: the featured set is one small index
 // document, a story's clips another, and each feed's row remembers its newest
@@ -33,6 +33,11 @@ const (
 	podcastPopularLimit  = 100
 	// podcastMaxFeatured bounds the featured set: the operator's own list.
 	podcastMaxFeatured = 1000
+	// podcastMaxEpisodesPerFeed bounds the per-feed episode index document:
+	// only the newest 50 episode IDs per feed are candidates for listing. A
+	// noisy account recording thousands of episodes cannot push other feeds'
+	// episodes out of the queue.
+	podcastMaxEpisodesPerFeed = 50
 )
 
 // podcastFeedRow is a stored, featured feed.
@@ -50,11 +55,26 @@ type podcastFeedRow struct {
 }
 
 // podcastIndexDoc is one small index document of kind choir.podcast_index; the
-// key says which field it uses.
+// key says which field it uses. Per-account subscription snapshots are stored
+// under separate "account:" keys with the podcastAccountFeedsDoc body.
 type podcastIndexDoc struct {
-	Featured []string `json:"featured,omitempty"` // "meta": normalised URLs of the featured feeds
-	Clips    []string `json:"clips,omitempty"`    // "clips:<route>": clip ids of the story, oldest first
+	Featured     []string                `json:"featured,omitempty"`      // "meta": normalised URLs of the featured feeds
+	AccountFeeds map[string]int          `json:"account_feeds,omitempty"` // "account_feeds": norm -> active account follower count
+	NowPlaying   []podcastNowPlayingHint `json:"now_playing,omitempty"`   // "now_playing": bounded priority hints with a TTL
+	Clips        []string                `json:"clips,omitempty"`         // "clips:<route>": clip ids of the story, oldest first
+	EpisodeIDs   []string                `json:"episode_ids,omitempty"`   // "feed_eps:<norm>": newest episode ids of one feed, cap 50
+	// FeedIndexed marks a per-feed episode index document "feed_eps:<norm>"
+	// as built even when it holds zero IDs, so an empty featured feed is not
+	// re-scanned by the legacy fallback on every listing.
+	FeedIndexed bool `json:"feed_indexed,omitempty"`
+	// FollowerHashes is the sorted, deduplicated set of hashed account
+	// followers for "feed_followers:<norm>" (never raw user IDs, never
+	// exposed on any route). Its length is the feed's exact follower count.
+	FollowerHashes []string `json:"follower_hashes,omitempty"`
 }
+
+func podcastFeedEpisodeIndexKey(norm string) string { return "feed_eps:" + norm }
+func podcastFeedFollowersKey(norm string) string    { return "feed_followers:" + norm }
 
 const podcastClipsPerStoryIndex = 12
 
@@ -70,6 +90,9 @@ func (s *Service) getPodcastIndex(ctx context.Context, og *ObjectGraphStore, key
 		}
 		return podcastIndexDoc{}, err
 	}
+	if obj.Tombstone {
+		return podcastIndexDoc{}, nil
+	}
 	var d podcastIndexDoc
 	if err := json.Unmarshal(obj.Body, &d); err != nil {
 		return podcastIndexDoc{}, err
@@ -83,6 +106,61 @@ func (s *Service) putPodcastIndex(ctx context.Context, og *ObjectGraphStore, key
 		return err
 	}
 	return og.PutObject(corpusdWriter(ctx), obj)
+}
+
+// deletePodcastIndex removes one keyed index document (idempotent: deleting a
+// missing key is not an error).
+func (s *Service) deletePodcastIndex(ctx context.Context, og *ObjectGraphStore, key string) error {
+	canonical, err := podcastCanonical(ogKindPodcastIndex, key)
+	if err != nil {
+		return err
+	}
+	return og.DeleteObject(ctx, canonical)
+}
+
+// getPodcastIndexDocs reads several keyed index documents in batched key
+// queries, keyed by key. A missing or tombstoned document is absent from the
+// result.
+func (s *Service) getPodcastIndexDocs(ctx context.Context, og *ObjectGraphStore, keys []string) (map[string]podcastIndexDoc, error) {
+	out := make(map[string]podcastIndexDoc, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	canonicalToKey := make(map[string]string, len(keys))
+	canonicals := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		canonical, err := podcastCanonical(ogKindPodcastIndex, key)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := canonicalToKey[canonical]; dup {
+			continue
+		}
+		canonicalToKey[canonical] = key
+		canonicals = append(canonicals, canonical)
+	}
+	objs, err := og.GetObjects(ctx, canonicals)
+	if err != nil {
+		return nil, err
+	}
+	for canonical, obj := range objs {
+		if obj.Tombstone {
+			continue
+		}
+		key, ok := canonicalToKey[canonical]
+		if !ok {
+			continue
+		}
+		var d podcastIndexDoc
+		if err := json.Unmarshal(obj.Body, &d); err != nil {
+			return nil, err
+		}
+		out[key] = d
+	}
+	return out, nil
 }
 
 // NormalizeFeedURL makes two spellings of one feed one key: lower-case scheme
@@ -126,6 +204,9 @@ func (s *Service) getPodcastFeed(ctx context.Context, og *ObjectGraphStore, norm
 			return nil, nil
 		}
 		return nil, err
+	}
+	if obj.Tombstone {
+		return nil, nil
 	}
 	var row podcastFeedRow
 	if err := json.Unmarshal(obj.Body, &row); err != nil {
@@ -178,7 +259,8 @@ type PodcastFeedListing struct {
 
 // SetPodcastFeedsListed features (or unfeatures) feeds as the operator's own:
 // the seed list, or a feed the operator vouches for. An unchanged feed writes
-// nothing. This is the only way a feed row comes to exist.
+// nothing. It is the only way a feed becomes featured (account reports also
+// create non-featured feed rows, see podcast_account_feeds.go).
 func (s *Service) SetPodcastFeedsListed(ctx context.Context, feeds []PodcastFeedListing, listed bool) (int, error) {
 	if len(feeds) == 0 || len(feeds) > podcastMaxEpisodesPerRequest {
 		return 0, podcastInvalid("a request lists 1 to %d feeds", podcastMaxEpisodesPerRequest)
@@ -252,36 +334,134 @@ func (s *Service) SetPodcastFeedsListed(ctx context.Context, feeds []PodcastFeed
 }
 
 // notePodcastEpisodes tells the feed rows what the worker parsed: the show's
-// name and the newest episode (the popular list shows them). Only a featured feed
-// has a row; the caller has already skipped the rest.
+// name and the newest episode (the popular list shows them), and maintains the
+// per-feed episode index document "feed_eps:<norm>" holding the feed's newest
+// podcastMaxEpisodesPerFeed episode IDs. It runs under podcastFeedMu so two
+// concurrent recordings cannot lose an index update.
 func (s *Service) notePodcastEpisodes(ctx context.Context, og *ObjectGraphStore, eps []PodcastEpisode, now time.Time) error {
 	byFeed := map[string][]PodcastEpisode{}
+	allByID := make(map[string]PodcastEpisode, len(eps))
 	for _, e := range eps {
 		if n, err := NormalizeFeedURL(e.FeedURL); err == nil {
 			byFeed[n] = append(byFeed[n], e)
 		}
+		allByID[e.EpisodeID] = e
 	}
 	s.podcastFeedMu.Lock()
 	defer s.podcastFeedMu.Unlock()
-	for norm, list := range byFeed {
+	// Read the existing per-feed episode index docs and the older episodes they
+	// name (so a merge keeps them ordered by publish time) in batched reads.
+	normList := make([]string, 0, len(byFeed))
+	keys := make([]string, 0, len(byFeed))
+	for norm := range byFeed {
+		normList = append(normList, norm)
+		keys = append(keys, podcastFeedEpisodeIndexKey(norm))
+	}
+	idxDocs, err := s.getPodcastIndexDocs(ctx, og, keys)
+	if err != nil {
+		return err
+	}
+	oldIDs := map[string][]string{}
+	needIDs := map[string]bool{}
+	for _, norm := range normList {
+		doc := idxDocs[podcastFeedEpisodeIndexKey(norm)]
+		if len(doc.EpisodeIDs) > 0 {
+			oldIDs[norm] = doc.EpisodeIDs
+			for _, id := range doc.EpisodeIDs {
+				if _, cur := allByID[id]; !cur {
+					needIDs[id] = true
+				}
+			}
+		}
+	}
+	oldEps := map[string]PodcastEpisode{}
+	if len(needIDs) > 0 {
+		canonicals := make([]string, 0, len(needIDs))
+		for id := range needIDs {
+			if canonical, err := podcastCanonical(ogKindPodcastEpisode, id); err == nil {
+				canonicals = append(canonicals, canonical)
+			}
+		}
+		objs, err := og.GetObjects(ctx, canonicals)
+		if err != nil {
+			return err
+		}
+		for _, obj := range objs {
+			if obj.Tombstone {
+				continue
+			}
+			var ep PodcastEpisode
+			if json.Unmarshal(obj.Body, &ep) == nil {
+				oldEps[ep.EpisodeID] = ep
+			}
+		}
+	}
+	for _, norm := range normList {
+		list := byFeed[norm]
 		row, err := s.getPodcastFeed(ctx, og, norm)
 		if err != nil {
 			return err
 		}
-		if row == nil {
-			continue
-		}
-		before := *row
-		for _, e := range list {
-			row.Show = e.Show
-			if e.Published.After(row.LatestPublished) {
-				row.LatestPublished, row.LatestTitle = e.Published, e.Title
+		if row != nil {
+			before := *row
+			for _, e := range list {
+				row.Show = e.Show
+				if e.Published.After(row.LatestPublished) {
+					row.LatestPublished, row.LatestTitle = e.Published, e.Title
+				}
+			}
+			if row.Show != before.Show || row.LatestTitle != before.LatestTitle || !row.LatestPublished.Equal(before.LatestPublished) {
+				if err := s.putPodcastFeed(ctx, og, *row, now); err != nil {
+					return err
+				}
 			}
 		}
-		if row.Show == before.Show && row.LatestTitle == before.LatestTitle && row.LatestPublished.Equal(before.LatestPublished) {
-			continue
+		// Maintain the per-feed newest-N episode ID index.
+		merged := map[string]PodcastEpisode{}
+		for _, e := range list {
+			merged[e.EpisodeID] = e
 		}
-		if err := s.putPodcastFeed(ctx, og, *row, now); err != nil {
+		for _, id := range oldIDs[norm] {
+			if _, ok := merged[id]; ok {
+				continue
+			}
+			if ep, ok := oldEps[id]; ok {
+				merged[id] = ep
+			} else if ep, ok := allByID[id]; ok {
+				merged[id] = ep
+			}
+		}
+		next := make([]PodcastEpisode, 0, len(merged))
+		for _, ep := range merged {
+			next = append(next, ep)
+		}
+		sort.SliceStable(next, func(i, j int) bool {
+			if !next[i].Published.Equal(next[j].Published) {
+				return next[i].Published.After(next[j].Published)
+			}
+			return next[i].EpisodeID < next[j].EpisodeID
+		})
+		if len(next) > podcastMaxEpisodesPerFeed {
+			next = next[:podcastMaxEpisodesPerFeed]
+		}
+		ids := make([]string, 0, len(next))
+		for i := range next {
+			ids = append(ids, next[i].EpisodeID)
+		}
+		prev := idxDocs[podcastFeedEpisodeIndexKey(norm)].EpisodeIDs
+		if len(prev) == len(ids) {
+			same := true
+			for i := range ids {
+				if prev[i] != ids[i] {
+					same = false
+					break
+				}
+			}
+			if same {
+				continue
+			}
+		}
+		if err := s.putPodcastIndex(ctx, og, podcastFeedEpisodeIndexKey(norm), podcastIndexDoc{EpisodeIDs: ids, FeedIndexed: true}, now); err != nil {
 			return err
 		}
 	}
@@ -289,8 +469,8 @@ func (s *Service) notePodcastEpisodes(ctx context.Context, og *ObjectGraphStore,
 }
 
 // PodcastPopularFeed is one entry of the popular list. The shape is the
-// phone's decoder's; subscribers is always 0 until feeds reported by accounts
-// exist (design Part 2).
+// phone's decoder's; subscribers stays 0: popular is featured-only and never
+// exposes who follows what (docs/design/podcast-feeds-intake-2026-12-17.md).
 type PodcastPopularFeed struct {
 	FeedURL            string    `json:"feed_url"`
 	Title              string    `json:"title"`
@@ -367,10 +547,14 @@ type PodcastTranscriptEpisode struct {
 	DurationSeconds float64   `json:"duration_seconds"`
 }
 
-// GetPodcastTranscriptFor reads an episode's transcript by feed and guid; nil
-// when there is none or the feed is not featured (404 either way, so a feed's
-// existence is not revealed).
-func (s *Service) GetPodcastTranscriptFor(ctx context.Context, feedURL, guid string) (*PodcastTranscriptResponse, error) {
+// GetPodcastTranscriptFor reads an episode's transcript by feed and guid for
+// an optional trusted account id (the handler passes X-Authenticated-User; the
+// variadic form keeps featured-only callers compiling). A featured feed's
+// transcript is readable by any caller; a non-featured feed's only by an
+// account whose own subscription snapshot contains that normalized feed URL
+// (the private/tokenized feed rule). Nil for no transcript, no access or
+// nothing found (404 either way, so a feed's existence is not revealed).
+func (s *Service) GetPodcastTranscriptFor(ctx context.Context, feedURL, guid string, userID ...string) (*PodcastTranscriptResponse, error) {
 	feedURL, guid = strings.TrimSpace(feedURL), strings.TrimSpace(guid)
 	if err := checkPodcastURL("feed", feedURL); err != nil || guid == "" || len(guid) > podcastMaxURLBytes {
 		return nil, podcastInvalid("feed and guid are required")
@@ -392,7 +576,27 @@ func (s *Service) GetPodcastTranscriptFor(ctx context.Context, feedURL, guid str
 		return nil, err
 	}
 	if !featured[norm] {
-		return nil, nil
+		uid := ""
+		if len(userID) > 0 {
+			uid = strings.TrimSpace(userID[0])
+		}
+		if uid == "" || len(uid) > podcastMaxUserIDBytes {
+			return nil, nil
+		}
+		doc, err := s.getPodcastAccountFeeds(ctx, og, uid)
+		if err != nil {
+			return nil, err
+		}
+		allowed := false
+		for _, f := range doc.Feeds {
+			if f.Norm == norm {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return nil, nil
+		}
 	}
 	tr, err := s.GetPodcastTranscript(ctx, og, ep.EpisodeID)
 	if err != nil || tr == nil {

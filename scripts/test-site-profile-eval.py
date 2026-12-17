@@ -101,7 +101,7 @@ na = ev(PRE + "in view (site null \"x86_64-linux\").config")
 check("P3 a site with no hardware: derived is null", na["derived"] is None, na["derived"])
 check("P3 a site with no hardware: no profile line in vmctl's environment",
       not any(e.startswith(("VMCTL_JAILER_IO_WRITE_MIBPS=", "VMCTL_PRESSURE_MIN_")) for e in na["vmctlEnv"]), na["vmctlEnv"])
-check("P3 a site with no hardware: the default budget", json.loads(na["ceiling"])["budget"] == {"mem_mib": 4096, "disk_gib": 64, "min_free_disk_gib": 20, "min_free_mem_mib": 4096}, na["ceiling"])
+check("P3 a site with no hardware: the default budget", json.loads(na["ceiling"])["budget"] == {"mem_mib": 6144, "disk_gib": 64, "min_free_disk_gib": 20, "min_free_mem_mib": 4096}, na["ceiling"])
 
 nc = ev(PRE + "in view (site nodeC \"x86_64-linux\").config")
 check("P4 Node C evaluates with no failed assertion", nc["failed"] == [], nc["failed"])

@@ -34,8 +34,10 @@ in
 
   choirPodcastWorker = {
     apiKeyFile = "/run/choir-secrets/podcast-api-key";
-    # three tstt jobs at once, one thread each, on the VM's four vCPUs (docs/reference/tstt.md)
-    jobs = 3;
+    # five tstt jobs at once, one thread each, on the VM's six vCPUs (docs/reference/tstt.md):
+    # decode MemoryHigh = 300 + 450*5 = 2550 MiB (max 2900 MiB), feeds MemoryMax 1 GiB (1024 MiB);
+    # together 3924 MiB inside this VM's 4608 MiB (684 MiB left for kernel/systemd/page cache).
+    jobs = 5;
     spoolGiB = 4;
     spoolFloorGiB = 1;
     ownAddressTcpPorts = [ ];
