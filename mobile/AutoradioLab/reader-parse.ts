@@ -28,7 +28,8 @@ export function intOf(v: unknown): number | null {
   return null;
 }
 /** Letters and digits, for the flanking rules. Hermes has no guaranteed \p classes: cased letters, digits and the CJK blocks. */
-const wordCh = (c: string): boolean => c !== undefined && (c.toLowerCase() !== c.toUpperCase() || /[0-9぀-ヿ㐀-鿿가-힯]/.test(c));
+const CJK_OR_DIGIT = /[0-9぀-ヿ㐀-鿿가-힯]/;
+const wordCh = (c: string): boolean => c !== undefined && (c.toLowerCase() !== c.toUpperCase() || CJK_OR_DIGIT.test(c));
 
 export const MAX_VERSIONS = 500;
 export const MAX_SENTENCE_CHARS = 20000;
@@ -107,17 +108,30 @@ function refObject(v: unknown): Obj | null {
 const OUTCOMES = new Set(['exact', 'tolerant', 'failed', 'unread', 'pending']);
 const firstNonEmpty = (vals: unknown[], fallback: string): string => { for (const v of vals) if (typeof v === 'string' && trim(v) !== '') return trim(v); return fallback; };
 
-/** Lower-cased, curly quotes straightened, runs of white space collapsed. `map[u]` is the original character index of the UTF-16 unit u of `text`. */
-function normalised(s: string): { text: string; map: number[] } {
-  let out = ''; const map: number[] = []; let lastSpace = true;
-  Array.from(s).forEach((ch, i) => {
+const SPACE_CHAR = /^[\s ]$/;
+/** Lower-cased, curly quotes straightened, runs of white space collapsed. `starts[u]`/`ends[u]` are the UTF-16 bounds in the original string of the normalized unit u. */
+function normalised(s: string): { text: string; starts: number[]; ends: number[] } {
+  let out = ''; const starts: number[] = [], ends: number[] = []; let lastSpace = true;
+  let at = 0;
+  for (const ch of s) {
+    const next = at + ch.length;
     let c = ch;
     if (c === '‘' || c === '’') c = "'"; else if (c === '“' || c === '”') c = '"'; else if (c === '–' || c === '—') c = '-';
-    if (/^[\s ]$/.test(c)) { if (lastSpace) return; out += ' '; map.push(i); lastSpace = true; }
-    else { const l = c.toLowerCase(); out += l; for (let k = 0; k < l.length; k++) map.push(i); lastSpace = false; }
-  });
-  while (out.endsWith(' ')) { out = out.slice(0, -1); map.pop(); }
-  return { text: out, map };
+    if (SPACE_CHAR.test(c)) { if (!lastSpace) { out += ' '; starts.push(at); ends.push(next); lastSpace = true; } }
+    else { const l = c.toLowerCase(); out += l; for (let k = 0; k < l.length; k++) { starts.push(at); ends.push(next); } lastSpace = false; }
+    at = next;
+  }
+  while (out.endsWith(' ')) { out = out.slice(0, -1); starts.pop(); ends.pop(); }
+  return { text: out, starts, ends };
+}
+const NORM_CACHE = new Map<string, { text: string; starts: number[]; ends: number[] }>();
+function normalisedBlock(block: string): { text: string; starts: number[]; ends: number[] } {
+  const hit = NORM_CACHE.get(block);
+  if (hit) return hit;
+  const v = normalised(block);
+  if (NORM_CACHE.size >= 24) { const first = NORM_CACHE.keys().next().value; if (first !== undefined) NORM_CACHE.delete(first); }
+  NORM_CACHE.set(block, v);
+  return v;
 }
 /** Split `block` into before, hit and after around `quote`, matching through a normalisation and cutting from the original text. An ellipsis quote highlights from its first segment to its last. */
 export function contextOf(quote: string, block: string): { before: string; hit: string; after: string } {
@@ -126,18 +140,17 @@ export function contextOf(quote: string, block: string): { before: string; hit: 
   if (q === '' || block === '') return miss;
   const segs = q.split('…').join('...').split('...').map(trim).filter((x) => x !== '');
   if (segs.length === 0) return miss;
-  const { text: norm, map } = normalised(block);
+  const { text: norm, starts, ends } = normalisedBlock(block);
   const nFirst = normalised(segs[0]).text, nLast = normalised(segs[segs.length - 1]).text;
   if (nFirst === '') return miss;
   const startN = norm.indexOf(nFirst);
   if (startN < 0) return miss;
   let endN = startN + nFirst.length;
   if (segs.length > 1 && nLast !== '') { const j = norm.indexOf(nLast, endN); if (j >= 0) endN = j + nLast.length; }
-  if (!(startN < map.length && endN > startN && endN <= map.length)) return miss;
-  const chars = Array.from(block);
-  const s = map[startN], e = map[endN - 1] + 1;
-  if (!(s < e && e <= chars.length)) return miss;
-  return { before: chars.slice(0, s).join(''), hit: chars.slice(s, e).join(''), after: chars.slice(e).join('') };
+  if (!(startN < starts.length && endN > startN && endN <= starts.length)) return miss;
+  const s = starts[startN], e = ends[endN - 1];
+  if (!(s < e && e <= block.length)) return miss;
+  return { before: block.slice(0, s), hit: block.slice(s, e), after: block.slice(e) };
 }
 
 type Ctx = { entities: Map<string, Obj>; transclusions: Map<string, Obj>; resolved: Map<string, Obj>; checks: Map<string, Obj>; manifestAnchors: Map<string, Obj> };
@@ -664,12 +677,12 @@ function* parseBundleSteps(o: Obj, address: string): Generator<string, ReaderDoc
 }
 
 /** The listener's own document at a revision (GET /api/texture/revisions/{id}, its document, and the revision list). */
-export function parseRevision(rev: Obj, document: Obj, address: string, revisions: Obj[]): ReaderDoc {
+function* revisionSteps(rev: Obj, document: Obj, address: string, revisions: Obj[]): Generator<string, ReaderDoc, void> {
   const title = trim(str(document.title) !== '' ? str(document.title) : str(rev.title));
   const ctx = newCtx();
   for (const e of arr(rev.source_entities)) if (typeof e.source_entity_id === 'string') ctx.entities.set(e.source_entity_id, e);
   for (const c of arr(rev.citations)) { const a = typeof c.anchor_id === 'string' ? c.anchor_id : typeof c.id === 'string' ? c.id : null; if (a !== null) ctx.checks.set(a, c); }
-  const doc = runSteps(buildSteps(address, title, rev.body_doc, str(rev.content), ctx));
+  const doc = yield* buildSteps(address, title, rev.body_doc, str(rev.content), ctx);
   doc.kind = 'document'; doc.kicker = 'Texture';
   const ta = parseAddress(address);
   const rows: { rid: string; n: number; author: string; when: string }[] = [];
@@ -698,6 +711,9 @@ export function parseRevision(rev: Obj, document: Obj, address: string, revision
   if (doc.title === '') doc.title = 'Untitled';
   return doc;
 }
+export function parseRevision(rev: Obj, document: Obj, address: string, revisions: Obj[]): ReaderDoc { return runSteps(revisionSteps(rev, document, address, revisions)); }
+/** The same, ending the turn between the build's steps (a long Texture document must not overrun one turn in a mutation or resource). */
+export function parseRevisionAsync(rev: Obj, document: Obj, address: string, revisions: Obj[], tick: (label: string) => Promise<void>): Promise<ReaderDoc> { return runStepsAsync(revisionSteps(rev, document, address, revisions), tick); }
 
 /** The related list. The real route answers `links` (checked against choir.news, 2026-11-11); the older guesses stay readable. */
 export function parseRelated(o: unknown): ReaderDoc['related'] {

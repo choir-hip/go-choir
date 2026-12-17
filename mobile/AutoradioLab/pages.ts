@@ -163,16 +163,15 @@ export async function pagesOpen(storage: Storage | undefined, rawAddress: string
   if (gen !== accountGeneration()) return view();                          // a sign-out began while the set loaded: nothing of this open is kept
   const address = canonical(rawAddress);
   openLocked({ address, kind: kindOf(address), title: title !== '' ? title : defaultTitle(address), opener: recency[0] ?? '', pinned: false });
-  await save(storage, gen);
-  await noteRecent(storage, 'open', address);                              // the launcher's Recent rows (recent-pages.ts)
-  await mirror(gen);
+  // Independent effects started together: the open-pages write, the launcher's Recent rows (recent-pages.ts) and the voice's facts.
+  await Promise.all([save(storage, gen), noteRecent(storage, 'open', address), mirror(gen)]);
   return view();
 }
 export async function pagesFocus(storage: Storage | undefined, rawAddress: string): Promise<PageList> {
   const gen = accountGeneration(); await load(storage);
   const address = canonical(rawAddress);
   if (pages.some((x) => x.address === address)) focusLocked(address);
-  await save(storage, gen); await mirror(gen); return view();
+  await Promise.all([save(storage, gen), mirror(gen)]); return view();
 }
 /** Close a page. When it was in front, its opener (if still open) comes forward, else the next most recent. */
 export async function pagesClose(storage: Storage | undefined, rawAddress: string): Promise<PageList> {
@@ -183,10 +182,11 @@ export async function pagesClose(storage: Storage | undefined, rawAddress: strin
     const wasFront = recency[0] === address;
     pages = pages.filter((x) => x.address !== address); recency = recency.filter((a) => a !== address);
     lastClosed = p;
-    await noteRecent(storage, 'close', address);
     if (wasFront && p.opener !== '' && pages.some((x) => x.address === p.opener)) focusLocked(p.opener);
+    await Promise.all([noteRecent(storage, 'close', address), save(storage, gen), mirror(gen)]);
+    return view();
   }
-  await save(storage, gen); await mirror(gen); return view();
+  await Promise.all([save(storage, gen), mirror(gen)]); return view();
 }
 export async function pagesReopen(storage: Storage | undefined): Promise<PageList> {
   await load(storage);
@@ -194,15 +194,14 @@ export async function pagesReopen(storage: Storage | undefined): Promise<PageLis
   if (!p) return view();
   const gen = accountGeneration();
   openLocked({ ...p });                                                    // the opener it had is kept (the Swift reopen does the same)
-  await save(storage, gen);
-  await mirror(gen);
+  await Promise.all([save(storage, gen), mirror(gen)]);
   return view();
 }
 export async function pagesPin(storage: Storage | undefined, rawAddress: string): Promise<PageList> {
   const gen = accountGeneration(); await load(storage);
   const address = canonical(rawAddress);
   const p = pages.find((x) => x.address === address); if (p) p.pinned = !p.pinned;
-  await save(storage, gen); await mirror(gen); return view();
+  await Promise.all([save(storage, gen), mirror(gen)]); return view();
 }
 
 /** Sign-out and tests: only the radio stays; the file is removed by the account wipe. */

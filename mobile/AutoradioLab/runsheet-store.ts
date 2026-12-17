@@ -18,6 +18,7 @@
 //  6. A batch is over 64 ops or 256 KB: it is sent in several posts.
 //  7. A transition whose neighbours changed is hidden or removed by the phone: it is shown stale (`isStale`), never changed by the phone.
 import { now as clockNow } from './clock.ts';
+import { utf8Length } from './bytes.ts';
 import { lap } from './lap.ts';
 import { boundedOp, mintId, refTooLong } from './runsheet-entries.ts';
 import { refusedHere } from './refused.ts';
@@ -106,10 +107,17 @@ export function routePoster(request: Requester, generation?: () => number): Post
 }
 
 /** Nothing the phone posts names a place on the phone: a `file://` address, the phone's home or its temporary folder. */
-export function namesDevicePath(op: Op, home = '', tmp = ''): boolean {
-  const s = JSON.stringify(op);
-  return s.includes('file://') || (home.length > 4 && s.includes(home)) || (tmp.length > 4 && s.includes(tmp)) || s.includes('/private/var/') || s.includes('/var/mobile/');
+const DEVICE_PATHS = ['file://', '/private/var/', '/var/mobile/'] as const;
+function hasDevicePath(v: unknown, home: string, tmp: string): boolean {
+  if (typeof v === 'string') {
+    for (const n of DEVICE_PATHS) if (v.includes(n)) return true;
+    return (home.length > 4 && v.includes(home)) || (tmp.length > 4 && v.includes(tmp));
+  }
+  if (Array.isArray(v)) { for (const x of v) if (hasDevicePath(x, home, tmp)) return true; return false; }
+  if (v && typeof v === 'object') { for (const k of Object.keys(v)) if (hasDevicePath((v as Record<string, unknown>)[k], home, tmp)) return true; }
+  return false;
 }
+export function namesDevicePath(op: Op, home = '', tmp = ''): boolean { return hasDevicePath(op, home, tmp); }
 
 export type StoreOptions = {
   storage?: Storage; poster?: Poster;
@@ -143,8 +151,9 @@ export class RunSheetStore {
   private generation: () => number;
   /** Moves at every wipe: an answer that was awaited across a wipe belongs to the account that left and is dropped. */
   private era = 0;
-  private saving: Promise<void> = Promise.resolve();
-  private writes = 0;
+  private savePromise: Promise<void> | null = null;
+  private saveDirty = false;
+  private opBytes = new WeakMap<Op, number>();
 
   constructor(o: StoreOptions = {}) {
     this.storage = o.storage; this.poster = o.poster; this.now = o.now ?? clockNow;
@@ -350,7 +359,8 @@ export class RunSheetStore {
     const out: Op[] = [];
     let bytes = 0;
     for (const op of this.pending) {
-      const n = new TextEncoder().encode(JSON.stringify(op)).length;
+      let n = this.opBytes.get(op);
+      if (n === undefined) { n = utf8Length(JSON.stringify(op)); this.opBytes.set(op, n); }
       if (out.length > 0 && (out.length >= MAX_BATCH_OPS || bytes + n > MAX_BATCH_BYTES)) break;
       out.push(op); bytes += n;
     }
@@ -381,37 +391,44 @@ export class RunSheetStore {
    *  account is posted afterwards. */
   async wipe(): Promise<void> {
     this.era += 1;
-    this.sheet = emptySheet(); this.pending = []; this.sheetEpoch = 0; this.poster = undefined;
+    this.sheet = emptySheet(); this.pending = []; this.sheetEpoch = 0; this.poster = undefined; this.saveDirty = false;
     const storage = this.storage;
-    if (storage) { this.writes += 1; const p = this.saving.then(() => storage.remove()).catch(() => undefined); this.saving = p.then(() => { this.writes -= 1; }); await this.saving; }   // a save already started lands first, then the file goes
+    if (storage) {
+      // A write already started lands first, then the file goes; the write loop sees saveDirty false and stops.
+      await (this.savePromise ?? Promise.resolve()).catch(() => undefined);
+      try { await storage.remove(); } catch { /* absent */ }
+    }
     this.onChange?.();
   }
 
   // ---- saving ----
 
-  /** One write at a time, and writes made while one runs make ONE more with the state then (a desk stretch places dozens of entries in a turn: each was a whole-sheet write queued behind the last). */
-  private saveInflight = false; private saveDirty = false;
+  /** Writes are coalesced per synchronous stretch: every op calls save() and the first call schedules one drain on the next
+   *  microtask, so forty placements in one turn make ONE stringify and ONE write. A save asked while a write runs makes ONE
+   *  trailing write with the state then. */
   save(): Promise<void> {
     const storage = this.storage;
     if (!storage) return Promise.resolve();
-    if (this.saveInflight) { this.saveDirty = true; return this.saving; }
-    this.saveInflight = true;
-    const go = async (): Promise<void> => {
-      do {
-        this.saveDirty = false;
-        lap('save: before stringify');
-        const text = JSON.stringify({ sheet: this.sheet, pending: this.pending, epoch: this.sheetEpoch });
-        lap(`save: after stringify, ${text.length} chars`);        // a length only, never content
-        await storage.write(text).catch(() => undefined);
-        lap('save: after write');
-      } while (this.saveDirty);
-      this.saveInflight = false;
-    };
-    // In order: a write starts at once when none is in flight, else after the one before it (a wipe's removal is queued behind every earlier write).
-    this.writes += 1;
-    const p = this.writes === 1 ? go() : this.saving.then(go);
-    this.saving = p.then(() => { this.writes -= 1; });
-    return this.saving;
+    this.saveDirty = true;
+    if (this.savePromise) return this.savePromise;
+    const era = this.era;
+    let mine!: Promise<void>;
+    mine = (async (): Promise<void> => {
+      await Promise.resolve();                                  // let the synchronous turn's ops land before snapshotting
+      try {
+        while (this.saveDirty && era === this.era) {
+          this.saveDirty = false;
+          lap('save: before stringify');
+          const text = JSON.stringify({ sheet: this.sheet, pending: this.pending, epoch: this.sheetEpoch });
+          lap(`save: after stringify, ${text.length} chars`);        // a length only, never content
+          if (era !== this.era) break;
+          await storage.write(text).catch(() => undefined);
+          lap('save: after write');
+        }
+      } finally { if (this.savePromise === mine) this.savePromise = null; }
+    })();
+    this.savePromise = mine;
+    return mine;
   }
 
   /** The sheet and the pending ops from the last launch. Nothing plays here. An entry that was on air when the app died stays on air: it was

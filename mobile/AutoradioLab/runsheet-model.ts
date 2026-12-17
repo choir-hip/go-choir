@@ -17,6 +17,8 @@
 //  - place needs state "ahead", a fresh id and the text its kind requires;
 //  - check order: op shape, duplicate, aired's authority, reason, then the op's own rules.
 
+import { utf8Length } from './bytes.ts';
+
 export const KINDS = ['opening', 'transition', 'story', 'clip', 'take', 'episode', 'page', 'document', 'mail', 'result', 'answer'] as const;
 export type Kind = (typeof KINDS)[number];
 export const BYS = ['listener', 'desk', 'phone'] as const;
@@ -80,8 +82,7 @@ export const Bounds = {
   maxEstSeconds: 86400, maxEntryJSON: 32 * 1024,
 } as const;
 
-const enc = new TextEncoder();
-const bytes = (s: string | undefined): number => (s === undefined ? 0 : enc.encode(s).length);
+const bytes = (s: string | undefined): number => (s === undefined ? 0 : utf8Length(s));
 
 export class DecodeError extends Error {}
 
@@ -172,10 +173,10 @@ export const entryById = (s: Sheet, id: string): Entry | undefined => s.entries.
 
 /** [A-Za-z0-9][A-Za-z0-9_.-]{0,63} */
 export function validId(s: string): boolean {
-  const b = enc.encode(s);
-  if (b.length === 0 || b.length > 64) return false;
-  for (let i = 0; i < b.length; i++) {
-    const c = b[i];
+  const b = utf8Length(s);
+  if (b === 0 || b > 64) return false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
     const alnum = (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a) || (c >= 0x30 && c <= 0x39);
     if (alnum || (i > 0 && (c === 0x5f || c === 0x2e || c === 0x2d))) continue;
     return false;
@@ -196,14 +197,19 @@ export function entryJSONSize(e: Entry): number {
   });
   const inner = JSON.stringify(wire);
   let n = 0;
-  for (const ch of inner) {
-    const u = ch.codePointAt(0) as number;
+  for (let i = 0; i < inner.length; i++) {
+    const u = inner.charCodeAt(i);
     if (u === 0x22 || u === 0x5c) n += 2;
     else if (u === 0x3c || u === 0x3e || u === 0x26) n += 6;
     else if (u === 0x0a || u === 0x0d || u === 0x09) n += 2;
     else if (u < 0x20) n += 6;
     else if (u === 0x2028 || u === 0x2029) n += 7;
-    else n += enc.encode(ch).length;
+    else if (u < 0x80) n += 1;
+    else if (u < 0x800) n += 2;
+    else if (u >= 0xd800 && u <= 0xdbff) {
+      const d = i + 1 < inner.length ? inner.charCodeAt(i + 1) : 0;
+      if (d >= 0xdc00 && d <= 0xdfff) { n += 4; i++; } else n += 3;
+    } else n += 3;
   }
   return n;
 }
@@ -259,7 +265,7 @@ function putAhead(s: Sheet, entry: Entry, at: At, after: string | undefined, op:
   const e = { ...entry };
   if (at !== 'now') { s.entries.splice(slot(s, at, after), 0, e); return; }
   const oi = s.entries.findIndex((x) => x.state === 'on_air');
-  if (oi >= 0) { s.entries[oi].state = 'skipped'; s.entries[oi].ended = endedFor(op, 'cut'); }
+  if (oi >= 0) { const prev = s.entries[oi]; s.entries[oi] = { ...prev, state: 'skipped', ended: endedFor(op, 'cut') }; }
   e.state = 'on_air';
   delete e.ended;
   s.entries.splice(firstAhead(s), 0, e);
@@ -291,16 +297,16 @@ function performAired(s: Sheet, op: Op): string | undefined {
   if (cur === 'ahead' && to === 'on_air') {
     // Takeover: the entry on air lost its end op; close it as heard, outcome left, no time, no block.
     const oi = s.entries.findIndex((e) => e.state === 'on_air');
-    if (oi >= 0) { s.entries[oi].state = 'heard'; s.entries[oi].ended = { outcome: 'left', at: '', last_block: 0 }; delete s.on_air; }
-    const [e] = s.entries.splice(i, 1);
-    e.state = 'on_air';
+    if (oi >= 0) { const prev = s.entries[oi]; s.entries[oi] = { ...prev, state: 'heard', ended: { outcome: 'left', at: '', last_block: 0 } }; delete s.on_air; }
+    const [raw] = s.entries.splice(i, 1);
+    const e: Entry = { ...raw, state: 'on_air' };
     delete e.ended;
     s.entries.splice(firstAhead(s), 0, e);
     s.on_air = e.id;
     s.position_seconds = op.position_seconds ?? 0;
   } else if (cur === 'on_air' && (to === 'heard' || to === 'skipped')) {
-    s.entries[i].state = to;
-    s.entries[i].ended = op.ended ?? { outcome: to === 'heard' ? 'finished' : 'skipped', at: '', last_block: 0 };
+    const prev = s.entries[i];
+    s.entries[i] = { ...prev, state: to, ended: op.ended ?? { outcome: to === 'heard' ? 'finished' : 'skipped', at: '', last_block: 0 } };
     delete s.on_air;
     s.position_seconds = 0;
   } else return Dropped.badTransition;
@@ -346,16 +352,16 @@ function perform(s: Sheet, op: Op): string | undefined {
       if (!op.id || !op.text || bytes(op.text) > Bounds.maxTextBytes) return Dropped.invalid;
       const i = s.entries.findIndex((x) => x.id === op.id);
       if (i < 0 || s.entries[i].state !== 'ahead') return Dropped.notAhead;
-      if (entryJSONSize({ ...s.entries[i], text: op.text }) > Bounds.maxEntryJSON) return Dropped.invalid;   // after every rewrite the entry is within its bound
-      s.entries[i].text = op.text;
+      const next: Entry = { ...s.entries[i], text: op.text };
+      if (entryJSONSize(next) > Bounds.maxEntryJSON) return Dropped.invalid;   // after every rewrite the entry is within its bound
+      s.entries[i] = next;
       return undefined;
     }
     case 'skip': {
       if (!op.id) return Dropped.invalid;
       const i = s.entries.findIndex((x) => x.id === op.id);
       if (i < 0 || s.entries[i].state !== 'on_air') return Dropped.notOnAir;
-      s.entries[i].state = 'skipped';
-      s.entries[i].ended = endedFor(op, 'skipped');
+      s.entries[i] = { ...s.entries[i], state: 'skipped', ended: endedFor(op, 'skipped') };
       delete s.on_air;
       s.position_seconds = 0;
       return undefined;
@@ -366,9 +372,10 @@ function perform(s: Sheet, op: Op): string | undefined {
       s.entries.forEach((e, i) => { if (isTail(e.state)) last = i; });
       if (last < 0) return Dropped.noPrevious;
       const restored = new Set<string>();
-      s.entries.forEach((e, i) => {
-        if (i === last || e.state === 'on_air') { e.state = 'ahead'; delete e.ended; restored.add(e.id); }
-      });
+      for (let i = 0; i < s.entries.length; i++) {
+        const e = s.entries[i];
+        if (i === last || e.state === 'on_air') { const next: Entry = { ...e, state: 'ahead' }; delete next.ended; s.entries[i] = next; restored.add(e.id); }
+      }
       delete s.on_air;
       s.position_seconds = 0;
       return trimAhead(s, restored) ? undefined : Dropped.aheadFull;
@@ -400,7 +407,9 @@ export function apply(sheet: Sheet, op: Op): { sheet: Sheet; result: Result } {
     || (op.position_seconds !== undefined && (op.position_seconds < 0 || op.position_seconds > Bounds.maxEstSeconds))
     || (op.entry !== undefined && op.op !== 'place') || (op.text !== undefined && op.op !== 'rewrite')) return drop(Dropped.invalid);   // an op carries nothing it does not use
   if (op.by === 'desk' && reason === '') return drop(Dropped.reasonRequired);
-  const out = structuredClone(sheet);
+  // Shallow structural sharing: only the arrays are copied, and perform() replaces each entry it touches with a new object.
+  // The old deep structuredClone copied every entry's text (up to 8 KB each, 300-600 KB per sheet) on every op.
+  const out: Sheet = { ...sheet, entries: sheet.entries.slice(), applied_ops: sheet.applied_ops.slice() };
   const why = perform(out, op);
   if (why) return drop(why);
   trimTail(out);

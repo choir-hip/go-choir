@@ -9,16 +9,16 @@
 //   a podcast episode               kind episode   source.ref episode:<podcast key>, source.url the audio, source.start where it begins
 import { clock } from './clock.ts';
 import { stripCitations } from './citation-text.ts';
+import { utf8Length } from './bytes.ts';
 import { Bounds, entryJSONSize, validId, type By, type Ended, type Entry, type Op } from './runsheet-model.ts';
 
-const enc = new TextEncoder();
-const bytes = (s: string): number => enc.encode(s).length;
+const bytes = (s: string): number => utf8Length(s);
 
 /** At most `n` bytes of `s`, cut at a character boundary. */
 export function cutBytes(s: string, n: number): string {
   if (bytes(s) <= n) return s;
   let out = '', used = 0;
-  for (const ch of s) { const b = bytes(ch); if (used + b > n) break; out += ch; used += b; }
+  for (const ch of s) { const b = utf8Length(ch); if (used + b > n) break; out += ch; used += b; }
   return out;
 }
 export const oneLine = (s: string): string => s.split(/\s+/).filter((x) => x !== '').join(' ');
@@ -145,7 +145,13 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(Math.max(N
  *  refused; an id that is too long to cut (an id names a thing) is replaced by a fresh one of the same placer. */
 export function boundedEntry(entry: Entry): Entry {
   const B = Bounds;
-  const e: Entry = structuredClone(entry);
+  // Shallow copy, cloning only the nested records this function may change; the caller's entry is never mutated.
+  const e: Entry = { ...entry };
+  if (entry.source) e.source = { ...entry.source };
+  if (entry.ended) e.ended = { ...entry.ended };
+  if (entry.between) e.between = { ...entry.between };
+  if (entry.forecast) e.forecast = { ...entry.forecast };
+  if (entry.cites) e.cites = entry.cites.slice();
   e.title = cutBytes(oneLine(e.title), B.maxTitleBytes);
   if (e.text !== undefined) { const c = cutBytes(e.text, B.maxTextBytes); if (c === '') delete e.text; else e.text = c; }
   e.est_seconds = clamp(e.est_seconds, 0, B.maxEstSeconds);

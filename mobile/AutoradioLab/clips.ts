@@ -83,6 +83,7 @@ export const STORY_MAX = 3, SHOW_MAX = 10;
 
 const byID = new Map<string, Clip>();
 const askedFeeds = new Set<string>();
+const feedFlights = new Map<string, Promise<void>>();
 let asked = false, asking: Promise<void> | null = null;
 let lastTick = 0;
 let seq = 0;
@@ -92,20 +93,22 @@ let lastStory = '';
 /** For the sign-out test: how many clips are held in memory. */
 export const remembered = (): number => byID.size;
 
-export function forget(): void { byID.clear(); askedFeeds.clear(); asked = false; asking = null; lastTick = 0; lastStory = ''; }
+export function forget(): void { byID.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; lastTick = 0; lastStory = ''; }
 
 /** `whole`: the whole set's answer, whose order is the server's best-first; a part (a show's fetch) keeps the rank a clip already has, and a clip new to us ranks after the whole set. */
 function merge(clips: Clip[], whole = false): void { for (const c of clips) byID.set(c.clipID, { ...c, rank: whole ? ++seq : (byID.get(c.clipID)?.rank ?? ++seq) }); }
 
 /** A retry resets what was asked, so the next draw asks again. */
-function tickOver(tick: number): void { if (tick !== lastTick) { lastTick = tick; askedFeeds.clear(); asked = false; } }
+function tickOver(tick: number): void { if (tick !== lastTick) { lastTick = tick; askedFeeds.clear(); feedFlights.clear(); asked = false; } }
 
 /** The whole set (`GET /api/platform/podcast-clips?limit=200`): one request for every page, never one per story. (A data source has no clock: a pull to refresh is what asks again.) */
 function ensureAll(): Promise<void> {
-  if (asked) return asking ?? Promise.resolve();
+  if (asking) { asked = true; return asking; }                          // an ask already in flight is shared, not duplicated by a page change
+  if (asked) return Promise.resolve();
   asked = true;                                                       // once a retry: a failure is asked again by the next one, never on every draw
   const gen = accountGeneration();                                    // a clip set that lands after the account changed is not kept
-  const mine = (async () => { try { const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body; if (gen === accountGeneration()) merge(parseClips(body), true); } catch { /* the route is missing or down: nothing, silently */ } })();
+  let mine!: Promise<void>;
+  mine = (async () => { try { const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body; if (gen === accountGeneration()) merge(parseClips(body), true); } catch { /* the route is missing or down: nothing, silently */ } finally { if (asking === mine) asking = null; } })();
   asking = mine;
   return mine;
 }
@@ -123,8 +126,12 @@ export async function showClips(address: string, tick: number): Promise<Rows> {
   if (!askedFeeds.has(k)) {
     askedFeeds.add(k);
     const gen = accountGeneration();
-    try { const body = (await getJSON(CLIPS_PATH, { feed, limit: 50 })).body; if (gen === accountGeneration()) merge(parseClips(body)); } catch { /* the route is missing or down: nothing, silently */ }
+    let flight!: Promise<void>;
+    flight = (async () => { try { const body = (await getJSON(CLIPS_PATH, { feed, limit: 50 })).body; if (gen === accountGeneration()) merge(parseClips(body)); } catch { /* the route is missing or down: nothing, silently */ } finally { if (feedFlights.get(k) === flight) feedFlights.delete(k); } })();
+    feedFlights.set(k, flight);
   }
+  const flight = feedFlights.get(k);
+  if (flight) await flight;
   const mine = [...byID.values()].filter((c) => c.feedURL !== '' && feedKey(c.feedURL) === k).sort((a, b) => (a.clipID < b.clipID ? -1 : a.clipID > b.clipID ? 1 : 0));
   return { rows: mine.slice(0, SHOW_MAX).map(row) };
 }

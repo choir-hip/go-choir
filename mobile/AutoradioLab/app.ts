@@ -10,8 +10,8 @@ import { activityPage } from './activity.ts';
 import { onboardingPage, onboardingAct, liveEnv as onboardingEnv } from './onboarding.ts';
 import * as cards from './cards.ts';
 import { aboutBuild } from './about.ts';
-import { accountNative, accountSignOut, adoptKey, settleAccount } from './account.ts';
-import { clearDemoLeftovers } from './demo-leftovers.ts';
+import { accountNative, accountSettled, accountSignOut, adoptKey, settleAccount } from './account.ts';
+import { clearDemoLeftovers, demoLeftoversSettled } from './demo-leftovers.ts';
 import * as pages from './pages.ts';
 import { hostMode } from './host.ts';
 import { nativeOps } from './native-answers.ts';
@@ -342,9 +342,10 @@ export const answer: Answer = async (source, args, store, storage, native) => {
   if (source === 'accountState') { const p = String((args as unknown[])[3] ?? ''); if (p !== '') platformSeen = p; }
   if (source === 'choirAuth') { const p = String((args as unknown[])[1] ?? ''); if (p !== '') platformSeen = p; }
   // The first answer after a launch finishes a sign-out that was cut short, or wipes another account's data (account.ts settleAccount).
-  if (source !== 'accountSignOut') await settleAccount(storage, store, await accountNative(native as never, platformSeen), { platformKnown: platformSeen !== '' });
+  // Once held (accountSettled), no later answer probes the native accountStores capability again: that was one native round-trip per answer.
+  if (source !== 'accountSignOut' && !accountSettled()) await settleAccount(storage, store, await accountNative(native as never, platformSeen), { platformKnown: platformSeen !== '' });
   // What demo mode (deleted 2026-11-20) left in the shared files of a phone that was in it (demo-leftovers.ts): one attempt per process, finished before the first source runs, so the
   // modules that keep the open pages and the recent files in memory load from the cleaned files. A failed write is retried at the next launch.
-  if (source !== 'accountSignOut') await clearDemoLeftovers(storage);
+  if (source !== 'accountSignOut' && !demoLeftoversSettled()) await clearDemoLeftovers(storage);
   return sources[source](args, store, storage, native);
 };

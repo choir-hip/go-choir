@@ -42,6 +42,29 @@ const UNREACHABLE = 'Could not reach choir.news. Pull to try again.';
 // story ask nothing: one ask per list, never one per view change.
 const kept = new Map<string, Promise<Listing>>();
 let lastTick = 0;
+let memoGen = -1;
+let heldMemoEpoch = 0;
+/** The parsed held list reused while the paper is away within one pull-to-refresh tick (no repeated disk read + parse per ask). */
+let heldMemo: Listing | null = null;
+/** The last composed front reused while its listing and arguments are the same object/value (focus and account ticks recompose nothing). */
+let composeMemo: { listing: Listing; category: Story[] | null; view: string; picks: string; width: number; result: PaperFront } | null = null;
+function syncAccountGen(): void {
+  const g = accountGeneration();
+  if (g === memoGen) return;
+  memoGen = g;
+  kept.clear();
+  heldMemo = null;
+  heldMemoEpoch += 1;
+  composeMemo = null;
+}
+function composeCached(listing: Listing, category: Story[] | null, view: string, picks: string[], width: number): PaperFront {
+  const picksKey = picks.join('\n');
+  const m = composeMemo;
+  if (m && m.listing === listing && m.category === category && m.view === view && m.picks === picksKey && m.width === width) return m.result;
+  const result = composeFront(listing.stories, { view, picks, category, live: listing.sections, width, now: listing.serverTime, status: listing.status, message: listing.message });
+  composeMemo = { listing, category, view, picks: picksKey, width, result };
+  return result;
+}
 
 async function readCache(storage: Storage | undefined): Promise<unknown | null> {
   if (!storage) return null;
@@ -49,6 +72,8 @@ async function readCache(storage: Storage | undefined): Promise<unknown | null> 
 }
 
 async function writeCache(storage: Storage | undefined, raw: string, gen: number): Promise<void> {
+  heldMemo = null;
+  heldMemoEpoch += 1;
   await writeCurrent(gen, storage, CACHE_FILE, new TextEncoder().encode(raw));       // a full disk or no storage loses only the offline copy; a sign-out in flight writes nothing
 }
 
@@ -66,13 +91,11 @@ async function heldListing(storage: Storage | undefined): Promise<Listing> {
 
 /** The front list (`section` empty) or one category's list. Only the front list is written to the phone. */
 export function listing(section: string, storage: Storage | undefined): Promise<Listing> {
+  syncAccountGen();
   const hit = kept.get(section);
   if (hit) return hit;
-  // The promise is kept, so two answers asked together (the picks arrive a moment after the page) make one request.
-  const p = load(section, storage).then((r) => {
-    if (!(r.status === 'ready' && (r.stories.length > 0 || section !== ''))) kept.delete(section);
-    return r;
-  });
+  // The promise is kept until the next pull to refresh (`tick`) or account-generation change, including an error or an empty answer: switching views asks nothing.
+  const p = load(section, storage);
   kept.set(section, p);
   return p;
 }
@@ -142,30 +165,40 @@ export function composeFront(stories: Story[], o: {
 export async function paperFront(a: PaperArgs, storage?: Storage): Promise<PaperFront> {
   const view = a.view === '' ? FRONT : a.view;
   const width = a.width >= 200 ? a.width : 393;
-  if (a.tick !== lastTick) { kept.clear(); lastTick = a.tick; }
+  syncAccountGen();
+  if (a.tick !== lastTick) { kept.clear(); heldMemo = null; heldMemoEpoch += 1; composeMemo = null; lastTick = a.tick; }
   const picks = view === MINE ? pickList(a.picks) : [];
   if (a.focus === 'away' && !kept.has('')) {
     // Not on top, and nothing asked this pull: the held list, no request (and not kept: the paper coming on top asks the server).
-    const h = await heldListing(storage);
-    return composeFront(h.stories, { view, picks, category: null, live: h.sections, width, now: h.serverTime, status: h.status, message: h.message });
+    let h = heldMemo;
+    if (!h) {
+      const g = accountGeneration(), ep = heldMemoEpoch;
+      h = await heldListing(storage);
+      if (g === accountGeneration() && ep === heldMemoEpoch) heldMemo = h;
+    }
+    syncAccountGen();
+    if (kept.has('')) return composeCached(await listing('', storage), null, view, picks, width);    // another source (edition picks/cards) started the front list meanwhile: use its answer
+    return composeCached(h, null, view, picks, width);
   }
-  const r = await listing('', storage);
+  const frontP = listing('', storage);
+  const secP = isCategory(view) ? listing(view, storage) : null;
+  const r = await frontP;
   let category: Story[] | null = null;
   if (isCategory(view)) {
     const secs = sections(r.sections, r.stories);
     const id = resolveView(view, secs)?.id ?? view;
-    const c = await listing(id, storage);
+    const c = id === view && secP ? await secP : await listing(id, storage);
     if (c.status === 'ready') category = c.stories;
   }
-  return composeFront(r.stories, { view, picks, category, live: r.sections, width, now: r.serverTime, status: r.status, message: r.message });
+  return composeCached(r, category, view, picks, width);
 }
 
 /** Forget the kept lists (tests). */
-export function forget(): void { kept.clear(); lastTick = 0; }
+export function forget(): void { kept.clear(); heldMemo = null; heldMemoEpoch += 1; composeMemo = null; lastTick = 0; memoGen = -1; }
 
 /** Sign-out (account.ts): the cached front list on disk and what this session holds. Never throws. */
 export async function wipePaper(storage: Storage | undefined): Promise<void> {
-  kept.clear(); lastTick = 0;
+  kept.clear(); heldMemo = null; heldMemoEpoch += 1; composeMemo = null; lastTick = 0; memoGen = -1;
   if (!storage) return;
   try { await storage.fs.rm(CACHE_FILE); } catch { /* absent */ }
 }

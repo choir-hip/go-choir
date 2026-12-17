@@ -499,6 +499,8 @@ export async function settleAccount(storage: Storage | undefined, store: Store |
     if (mine) return out.result;                                                 // its own run, as before; not kept for the others
   }
 }
+/** Whether the launch's reconcile is held (settledValue set): app.ts then skips the per-answer native capability probe. */
+export const accountSettled = (): boolean => settledValue !== null;
 /** For tests. */
 export function resetSettled(): void { settledValue = null; settling = null; settlingKnown = null; unsureRuns = 0; settleEpoch += 1; }
 

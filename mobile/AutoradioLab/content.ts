@@ -27,6 +27,7 @@
 // Time arrives as an argument (epoch milliseconds); nothing here reads a clock.
 
 import { authedJSON, authedBytes, getJSON, SignedOutError } from './api.ts';
+import { utf8Length } from './bytes.ts';
 import { parseDate } from './paper-model.ts';
 import type { Doc } from './search.ts';
 
@@ -46,7 +47,7 @@ export type StoredItem = {
 };
 export const newItem = (o: Partial<StoredItem> & Pick<StoredItem, 'id' | 'kind' | 'title' | 'text' | 'address'>): StoredItem =>
   ({ date: null, source: '', version: '', pinned: false, syncedAt: 0, meta: {}, ...o });
-export const bytesOf = (i: { text: string; title: string }): number => new TextEncoder().encode(i.text).length + new TextEncoder().encode(i.title).length + 200;
+export const bytesOf = (i: { text: string; title: string }): number => utf8Length(i.text) + utf8Length(i.title) + 200;
 
 export type Budget = { totalBytes: number; perKindBytes: Partial<Record<Kind, number>>; retentionDays: Partial<Record<Kind, number>>; evictionOrder: Kind[] };
 export const STANDARD_BUDGET: Budget = {
@@ -109,6 +110,13 @@ export class ContentStore {
     return version === undefined ? true : str(r.rows[0][0]) === version;
   }
   async ids(kind: Kind): Promise<string[]> { return (await this.db.query('SELECT id FROM items WHERE kind = ?', [kind])).rows.map((r) => str(r[0])); }
+  /** Every held id of a kind with its version, in ONE query (sync checks N items without N native database round-trips). */
+  async versions(kind: Kind): Promise<Map<string, string>> {
+    const r = await this.db.query('SELECT id, version FROM items WHERE kind = ?', [kind]);
+    const out = new Map<string, string>();
+    for (const row of r.rows) out.set(str(row[0]), str(row[1]));
+    return out;
+  }
   async items(kind: Kind): Promise<StoredItem[]> { return (await this.db.query(`SELECT ${COLS} FROM items WHERE kind = ?`, [kind])).rows.map(rowToItem); }
   /** The item that opens at an address (a story at `pub:<route>`, a document at `texture:<id>`, a message at `mail:<id>`). */
   async itemAt(address: string): Promise<StoredItem | null> {
@@ -149,20 +157,31 @@ export class ContentStore {
   /** Drop what is past its retention, then the oldest evictable items (kind order) while over the total or a kind's own cap. Returns the ids dropped. */
   async enforceBudget(now: number): Promise<string[]> {
     const r = await this.db.query('SELECT id, kind, bytes, date, synced_at, pinned FROM items');
-    type M = { id: string; kind: Kind; bytes: number; at: number; pinned: boolean };
-    const metas: M[] = r.rows.map((x) => ({ id: str(x[0]), kind: str(x[1]) as Kind, bytes: num(x[2]), at: x[3] === null ? num(x[4]) : num(x[3]), pinned: num(x[5]) === 1 }));
+    type M = { id: string; kind: Kind; bytes: number; at: number; pinned: boolean; order: number };
+    const metas: M[] = r.rows.map((x, order) => ({ id: str(x[0]), kind: str(x[1]) as Kind, bytes: num(x[2]), at: x[3] === null ? num(x[4]) : num(x[3]), pinned: num(x[5]) === 1, order }));
     const can = (m: M): boolean => !m.pinned && evictable(m.kind);
     const gone = new Set<string>();
-    for (const m of metas) { const days = this.budget.retentionDays[m.kind]; if (can(m) && days !== undefined && now - m.at > days * 86400000) gone.add(m.id); }
-    const total = (kind?: Kind): number => metas.filter((m) => !gone.has(m.id) && (kind === undefined || m.kind === kind)).reduce((a, m) => a + m.bytes, 0);
-    const oldest = (kind: Kind): M[] => metas.filter((m) => m.kind === kind && can(m) && !gone.has(m.id)).sort((a, b) => a.at - b.at);
+    for (const m of metas) {
+      const days = this.budget.retentionDays[m.kind];
+      if (can(m) && days !== undefined && now - m.at > days * 86400000) gone.add(m.id);
+    }
+    // Totals and per-kind oldest lists in O(n log n) instead of rescanning all rows on every eviction.
+    const totals = new Map<Kind, number>();
+    let totalAll = 0;
+    for (const m of metas) if (!gone.has(m.id)) { totals.set(m.kind, (totals.get(m.kind) ?? 0) + m.bytes); totalAll += m.bytes; }
+    const oldest = new Map<Kind, M[]>();
+    for (const m of metas) if (can(m) && !gone.has(m.id)) { const list = oldest.get(m.kind); if (list) list.push(m); else oldest.set(m.kind, [m]); }
+    for (const list of oldest.values()) list.sort((a, b) => (a.at !== b.at ? a.at - b.at : a.order - b.order));
+    const evict = (m: M): void => { gone.add(m.id); totalAll -= m.bytes; const t = totals.get(m.kind) ?? 0; totals.set(m.kind, t - m.bytes); };
     for (const kind of this.budget.evictionOrder) {
       const cap = this.budget.perKindBytes[kind] ?? Infinity;
-      for (const m of oldest(kind)) { if (total(kind) <= cap) break; gone.add(m.id); }
+      let t = totals.get(kind) ?? 0;
+      for (const m of oldest.get(kind) ?? []) { if (t <= cap) break; evict(m); t -= m.bytes; }
     }
     for (const kind of this.budget.evictionOrder) {
-      for (const m of oldest(kind)) { if (total() <= this.budget.totalBytes) break; gone.add(m.id); }
+      for (const m of oldest.get(kind) ?? []) { if (totalAll <= this.budget.totalBytes) break; if (!gone.has(m.id)) evict(m); }
     }
+    // Report in the order the set was filled (stable Meta order for retention; eviction order is already captured in `gone` insertion order).
     for (const id of gone) await this.remove(id);
     return [...gone];
   }
@@ -263,16 +282,17 @@ async function syncStories(c: Ctx): Promise<SyncReport> {
   const r = report('story');
   let list: Story[];
   try { list = await c.f.stories(); } catch { r.stoppedBy = 'error'; return r; }
+  const held = await c.store.versions('story');
   for (const s of list.filter((x) => x.route !== '').sort((a, b) => (b.date ?? -Infinity) - (a.date ?? -Infinity))) {
     if (s.date !== null && c.now - s.date > 30 * 86400000) continue; // past retention: not fetched only to be dropped
     const version = s.date === null ? '0' : String(s.date / 1000), id = `pub:${s.route}`;
-    if (await c.store.has(id, version)) { r.skipped++; continue; }
+    if (held.get(id) === version) { r.skipped++; continue; }
     if (!(await gate(c, r))) return r;
     try {
       const text = await c.f.storyBody(s.route);
       if (!text) { r.failed++; continue; }
       await put(c, newItem({ id, kind: 'story', title: s.title, text, date: s.date, address: id, source: 'Autopaper', version, syncedAt: c.now }));
-      r.fetched++;
+      held.set(id, version); r.fetched++;
     } catch { r.failed++; }
   }
   return r;
@@ -282,19 +302,20 @@ async function syncDocuments(c: Ctx): Promise<SyncReport> {
   const r = report('document');
   let cursor: string | null = null;
   const seen = new Set<string>();
+  const held = await c.store.versions('document');
   for (;;) {
     if (!(await gate(c, r))) return r;
     let page: { docs: DocRow[]; next: string | null };
     try { page = await c.f.documentPage(cursor); } catch { r.failed++; r.stoppedBy = 'error'; return r; }
     for (const d of page.docs.filter((x) => x.id !== '')) {
       const id = `texture:${d.id}`;
-      if (await c.store.has(id, d.updated)) { r.skipped++; continue; }
+      if (held.get(id) === d.updated) { r.skipped++; continue; }
       if (!(await gate(c, r))) return r;
       try {
         const text = await c.f.documentBody(d.id);
         if (text === null) { r.failed++; continue; }
         await put(c, newItem({ id, kind: 'document', title: d.title === '' ? 'Untitled' : d.title, text, date: parseDate(d.updated), address: id, source: 'Texture', version: d.updated, pinned: true, syncedAt: c.now }));
-        r.fetched++;
+        held.set(id, d.updated); r.fetched++;
       } catch { r.failed++; }
     }
     if (!page.next || page.next === '' || seen.has(page.next)) break;
@@ -305,23 +326,25 @@ async function syncDocuments(c: Ctx): Promise<SyncReport> {
 
 async function syncPodcasts(c: Ctx): Promise<SyncReport> {
   const r = report('podcast');
+  const heldPodcasts = await c.store.versions('podcast');
   for (const d of c.f.podcasts().filter((x) => !x.id.startsWith('podcast-tr:'))) {
-    const id = `pc:${d.id}`, version = String(new TextEncoder().encode(d.text).length);
-    if (await c.store.has(id, version)) { r.skipped++; continue; }
+    const id = `pc:${d.id}`, version = String(utf8Length(d.text));
+    if (heldPodcasts.get(id) === version) { r.skipped++; continue; }
     await put(c, newItem({ id, kind: 'podcast', title: d.title, text: d.text, date: d.date, address: d.address, source: 'Podcasts', version, syncedAt: c.now }));
-    r.fetched++;
+    heldPodcasts.set(id, version); r.fetched++;
   }
   const tr = report('transcript');
+  const heldTranscripts = await c.store.versions('transcript');
   for (const t of c.f.transcriptTargets().slice(0, TRANSCRIPTS_PER_RUN)) {
     if (t.date !== null && c.now - t.date > TRANSCRIPT_DAYS * 86400000) continue;
     const id = `tr:${t.feed}|${t.id}`;
-    if (await c.store.has(id)) { tr.skipped++; continue; }
+    if (heldTranscripts.has(id)) { tr.skipped++; continue; }
     if (!(await gate(c, tr))) { r.stoppedBy = tr.stoppedBy; return r; }
     try {
       const text = await c.f.transcript(t.feed, t.id);
       if (!text) { tr.failed++; continue; }
       await put(c, newItem({ id, kind: 'transcript', title: t.title, text, date: t.date, address: t.address, source: 'Podcasts', version: '1', syncedAt: c.now }));
-      tr.fetched++;
+      heldTranscripts.set(id, '1'); tr.fetched++;
     } catch { tr.failed++; }
   }
   r.fetched += tr.fetched; r.skipped += tr.skipped; r.failed += tr.failed;
@@ -332,6 +355,7 @@ async function syncFiles(c: Ctx): Promise<SyncReport> {
   const r = report('file');
   const queue = ['/'];
   let visited = 0;
+  const held = await c.store.versions('file');
   while (queue.length > 0 && visited < MAX_FOLDERS) {
     const dir = queue.shift()!; visited++;
     if (!(await gate(c, r))) return r;
@@ -341,13 +365,13 @@ async function syncFiles(c: Ctx): Promise<SyncReport> {
       if (e.isDirectory) { queue.push(e.path); continue; }
       if (!TEXT_EXTENSIONS.has(extOf(e.name)) || e.size > MAX_FILE_BYTES) continue;
       const id = `file:${e.path}`, version = fileVersion(e);
-      if (await c.store.has(id, version)) { r.skipped++; continue; }
+      if (held.get(id) === version) { r.skipped++; continue; }
       if (!(await gate(c, r))) return r;
       try {
         const text = await c.f.fileText(e.path);
         if (!text) { r.failed++; continue; }
         await put(c, newItem({ id, kind: 'file', title: e.name, text, date: e.modified, address: id, source: 'Files', version, syncedAt: c.now }));
-        r.fetched++;
+        held.set(id, version); r.fetched++;
       } catch { r.failed++; }
     }
   }
@@ -356,11 +380,14 @@ async function syncFiles(c: Ctx): Promise<SyncReport> {
 
 /** Copy the heard and skipped entries, with how they ended, from a sheet snapshot. No request. */
 export async function recordRunSheet(store: ContentStore, sheet: Heard[], now: number): Promise<void> {
+  if (sheet.length === 0) return;
+  const held = await store.versions('runsheet');
   for (const e of sheet) {
     const id = `run:${e.id}`;
-    if (await store.has(id)) continue;
+    if (held.has(id)) continue;
     await store.put(newItem({ id, kind: 'runsheet', title: e.title, text: [e.title, e.text].filter((x) => x !== '').join('\n'), date: now, address: e.ref === '' ? id : e.ref,
       source: e.state === 'skipped' ? 'Skipped' : 'Heard', version: '1', syncedAt: now, meta: { outcome: e.ended === '' ? e.state : e.ended, kind: e.kind } }));
+    held.set(id, '1');
   }
 }
 

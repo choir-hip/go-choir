@@ -109,15 +109,17 @@ const real: Net = { json: (path, opts) => authedJSON(path, opts) };
 // The last list, kept in memory for the pages that are not the Textures place (the list stays while the place is behind another page); another account never sees it, and it is dropped
 // (not just hidden) the first time anything asks under a new account generation.
 let last: { gen: number; list: TextureList } | null = null;
+let inflight: { gen: number; net: Net; p: Promise<TextureList> } | null = null;
 /** Test only: forget the last list. */
-export function resetTexturesForTest(): void { last = null; }
+export function resetTexturesForTest(): void { last = null; inflight = null; }
 
-/** The source: `at` is the page in front, the contract asks it again after a stop, a restore or a reload (a document's versions change). Only the Textures place asks the computer. */
+/** The source: `at` is the page in front, the contract asks it again after a stop, a restore or a reload (a document's versions change). Only the Textures place asks the computer; overlapping asks share one request pair. */
 export async function texturesListShared(at: string, net: Net = real): Promise<TextureList> {
   if (last && last.gen !== accountGeneration()) last = null;
   if (at !== 'textures:') return last ? last.list : list('loading');
   const gen = accountGeneration();
-  const l = await loadTextures(net);
-  if (gen === accountGeneration()) last = { gen, list: l };
-  return l;
+  if (inflight && inflight.gen === gen && inflight.net === net) return inflight.p;
+  const mine = loadTextures(net).then((l) => { if (gen === accountGeneration()) last = { gen, list: l }; return l; });
+  inflight = { gen, net, p: mine };
+  try { return await mine; } finally { if (inflight?.p === mine) inflight = null; }
 }

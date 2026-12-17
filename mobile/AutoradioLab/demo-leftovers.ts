@@ -64,12 +64,18 @@ async function rewrite(storage: Storage, file: string, change: (v: unknown) => u
 }
 
 let attempt: Promise<void> | null = null;
+let settled = false;
+/** True once the one attempt has finished (answered or failed): app.ts need not await it again. */
+export const demoLeftoversSettled = (): boolean => settled;
 /** One attempt per process: every caller gets the same promise. (For tests: `resetDemoLeftovers`.) */
 export function clearDemoLeftovers(storage: Storage | undefined): Promise<void> {
-  if (!attempt) attempt = run(storage);
+  if (!attempt) {
+    attempt = run(storage);
+    attempt.then(() => { settled = true; }, () => { settled = true; }).catch(() => undefined);
+  }
   return attempt;
 }
-export function resetDemoLeftovers(): void { attempt = null; }
+export function resetDemoLeftovers(): void { attempt = null; settled = false; }
 
 async function run(storage: Storage | undefined): Promise<void> {
   if (!storage) return;

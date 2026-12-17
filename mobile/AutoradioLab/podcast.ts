@@ -51,9 +51,11 @@ const emptyLibrary = (): Library => ({ subscriptions: [], removed: [], synced: [
 // ---- state kept between answers (cleared by `forget`, which a test calls, and by `wipe`, which sign-out calls)
 
 let lib: Library | null = null;
+let libLoading: Promise<Library> | null = null;
 /** Raised by every wipe: a feed that was being fetched when the listener signed out is not kept. */
 let generation = 0;
 const feeds = new Map<string, Feed>();
+const feedReads = new Map<string, Promise<Feed | null>>();
 const known = new Map<string, Show>();
 const failed = new Map<string, string>();
 const attempted = new Set<string>();
@@ -61,6 +63,7 @@ const inflight = new Map<string, Promise<void>>();
 const transcripts = new Map<string, Transcript>();
 const transcriptAsked = new Set<string>();
 const searches = new Map<string, Show[] | 'failed'>();
+const searchFlights = new Map<string, Promise<void>>();
 let latestQuery = '';
 let suggestions: Show[] = [];
 let suggestionsAt = -1;
@@ -74,7 +77,7 @@ const played = new Set<string>();
 
 export function forget(): void {
   generation++;
-  lib = null; feeds.clear(); known.clear(); failed.clear(); attempted.clear(); inflight.clear(); transcripts.clear(); transcriptAsked.clear(); searches.clear();
+  lib = null; libLoading = null; feeds.clear(); feedReads.clear(); known.clear(); failed.clear(); attempted.clear(); inflight.clear(); transcripts.clear(); transcriptAsked.clear(); searches.clear(); searchFlights.clear();
   latestQuery = ''; suggestions = []; suggestionsAt = -1; syncAt = -1; syncNote = ''; lastTick = 0; rev = 0; reportedFeeds = false; reportedNow = ''; played.clear();
 }
 
@@ -89,7 +92,7 @@ export async function wipe(storage: Storage | undefined): Promise<void> {
 function resetFor(tick: number): void {
   if (tick === lastTick) return;
   lastTick = tick;
-  attempted.clear(); failed.clear(); transcriptAsked.clear(); searches.clear(); suggestionsAt = -1; syncAt = -1;
+  attempted.clear(); failed.clear(); transcriptAsked.clear(); searches.clear(); searchFlights.clear(); suggestionsAt = -1; syncAt = -1;
 }
 
 // ---- time: the Date header of the last answer any server gave
@@ -105,23 +108,30 @@ function sawTime(headerMs: number | null): void {
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 let libGen = 0;       // the seam's account generation the library in memory was loaded under: its file writes refuse after a sign-out began (writeCurrent)
-async function loadLibrary(storage: Storage | undefined): Promise<Library> {
-  if (lib) return lib;
+function loadLibrary(storage: Storage | undefined): Promise<Library> {
+  if (lib) return Promise.resolve(lib);
+  if (libLoading) return libLoading;
   const g = accountGeneration();
-  let l = emptyLibrary();
-  if (storage) {
-    try {
-      const o = JSON.parse(dec.decode(await storage.fs.readFile(LIBRARY_FILE))) as Partial<Library>;
-      if (o && Array.isArray(o.subscriptions)) {
-        l = { ...emptyLibrary(), ...o, subscriptions: o.subscriptions.filter((s) => s && s.show && typeof s.show.feedURL === 'string'), positions: o.positions && typeof o.positions === 'object' ? o.positions : {} };
-        if (!Array.isArray(l.removed)) l.removed = [];
-        if (!Array.isArray(l.synced)) l.synced = [];
-      }
-    } catch { /* missing or damaged: an empty library */ }
-  }
-  lib = l; libGen = g;
-  for (const s of l.subscriptions) known.set(feedKey(s.show.feedURL), s.show);
-  return l;
+  const mgen = generation;
+  const mine = (async (): Promise<Library> => {
+    let l = emptyLibrary();
+    if (storage) {
+      try {
+        const o = JSON.parse(dec.decode(await storage.fs.readFile(LIBRARY_FILE))) as Partial<Library>;
+        if (o && Array.isArray(o.subscriptions)) {
+          l = { ...emptyLibrary(), ...o, subscriptions: o.subscriptions.filter((s) => s && s.show && typeof s.show.feedURL === 'string'), positions: o.positions && typeof o.positions === 'object' ? o.positions : {} };
+          if (!Array.isArray(l.removed)) l.removed = [];
+          if (!Array.isArray(l.synced)) l.synced = [];
+        }
+      } catch { /* missing or damaged: an empty library */ }
+    }
+    if (g !== accountGeneration() || mgen !== generation) return emptyLibrary();             // signed out while reading: the old account's file is not kept
+    lib = l; libGen = g;
+    for (const s of l.subscriptions) known.set(feedKey(s.show.feedURL), s.show);
+    return l;
+  })().finally(() => { if (libLoading === mine) libLoading = null; });
+  libLoading = mine;
+  return mine;
 }
 
 async function saveLibrary(storage: Storage | undefined): Promise<void> {
@@ -144,12 +154,19 @@ async function cachedFeed(feedURL: string, storage: Storage | undefined): Promis
   const have = feeds.get(n);
   if (have) return have;
   if (!storage) return null;
+  const flight = feedReads.get(n);
+  if (flight) return flight;
   const gen = generation;                                                    // a file read that lands after a sign-out is not kept
-  try {
-    const f = JSON.parse(dec.decode(await storage.fs.readFile(feedFile(n)))) as Feed;
-    if (f && f.show && Array.isArray(f.episodes)) { if (gen === generation) feeds.set(n, f); return gen === generation ? f : null; }
-  } catch { /* none */ }
-  return null;
+  let mine!: Promise<Feed | null>;
+  mine = (async () => {
+    try {
+      const f = JSON.parse(dec.decode(await storage.fs.readFile(feedFile(n)))) as Feed;
+      if (f && f.show && Array.isArray(f.episodes)) { if (gen === generation) feeds.set(n, f); return gen === generation ? f : null; }
+    } catch { /* none */ }
+    return null;
+  })().finally(() => { if (feedReads.get(n) === mine) feedReads.delete(n); });
+  feedReads.set(n, mine);
+  return mine;
 }
 
 // ---- the network
@@ -304,17 +321,25 @@ async function loadSuggestions(): Promise<void> {
   for (const x of out) if (!known.has(feedKey(x.feedURL))) known.set(feedKey(x.feedURL), x);
 }
 
-async function runSearch(q: string): Promise<void> {
-  if (searches.has(q)) return;
-  if (search.pause > 0) await new Promise<void>((r) => setTimeout(r, search.pause));
-  if (q !== latestQuery) return;                                            // a newer query was typed while this one waited: dropped
+function runSearch(q: string): Promise<void> {
+  if (searches.has(q)) return Promise.resolve();
+  const started = searchFlights.get(q);
+  if (started) return started;
+  const tick = lastTick;
   const gen = generation;
-  try {
-    const shows = decodeSearch(await fetchJSON(searchURL(q)));
-    if (q !== latestQuery || gen !== generation) return;
-    searches.set(q, shows);
-    for (const x of shows) if (!known.has(feedKey(x.feedURL))) known.set(feedKey(x.feedURL), x);
-  } catch { if (q === latestQuery) searches.set(q, 'failed'); }
+  let mine!: Promise<void>;
+  mine = (async () => {
+    if (search.pause > 0) await new Promise<void>((r) => setTimeout(r, search.pause));
+    if (q !== latestQuery || gen !== generation || tick !== lastTick) return;   // newer query, sign-out or pull-to-refresh: dropped
+    try {
+      const shows = decodeSearch(await fetchJSON(searchURL(q)));
+      if (q !== latestQuery || gen !== generation || tick !== lastTick) return;
+      searches.set(q, shows);
+      for (const x of shows) if (!known.has(feedKey(x.feedURL))) known.set(feedKey(x.feedURL), x);
+    } catch { if (q === latestQuery && gen === generation && tick === lastTick) searches.set(q, 'failed'); }
+  })().finally(() => { if (searchFlights.get(q) === mine) searchFlights.delete(q); });
+  searchFlights.set(q, mine);
+  return mine;
 }
 
 /** Search queries are compared by their words: lower case, spaces collapsed. */
@@ -363,15 +388,18 @@ export async function podcastHome(a: HomeArgs, storage: Storage | undefined): Pr
   const v: HomeView = { status: 'ready', message: '', query: '', searchNote: '', syncNote: '', searching: false, hasQuery: false, shows: [], results: [], suggestions: [] };
   if (a.address !== HOME) { v.status = 'idle'; return v; }
   resetFor(a.tick);
+  const gen = generation;
   const l = await loadLibrary(storage);
+  if (gen !== generation) return v;                                         // signed out while reading the library: do not start searches or syncs for the old account
   const q = normalize(a.q);
   v.query = q; v.hasQuery = q !== '';
   latestQuery = q;
-  // The computer's list first (it may add shows), then everything the page needs together: one fetch per feed, and the suggestions or the search.
+  // The computer's list first (it may add shows), then everything the page needs together: one fetch per feed, the feed report, and the suggestions or the search.
   await Promise.all([syncIfDue(storage, l), q === '' ? loadSuggestions() : runSearch(q)]);
-  await Promise.all(l.subscriptions.map((s) => ensureFeed(s.show.feedURL, storage)));
+  const subs0 = l.subscriptions.map((s) => ensureFeed(s.show.feedURL, storage));
+  const report = !reportedFeeds ? (reportedFeeds = true, reportFeeds(l)) : Promise.resolve();
+  await Promise.all([report, ...subs0]);
   const subs = l.subscriptions.map((s) => s.show);                         // read after the feeds: a feed's own title replaces the address
-  if (!reportedFeeds) { reportedFeeds = true; await reportFeeds(l); }
   const shows = subs.map((s, i) => ({ r: row(l, s, true), i, t: feeds.get(feedKey(s.feedURL))?.episodes[0]?.published ?? 0 }));
   shows.sort((x, y) => (x.t !== y.t ? y.t - x.t : x.i - y.i));
   v.shows = shows.map((x) => x.r);
@@ -415,8 +443,7 @@ export async function podcastShow(a: ShowArgs, storage: Storage | undefined): Pr
   const feed = parseShow(a.address);
   if (!feed) { if (a.address.startsWith('podcast:show/')) { v.status = 'error'; v.message = "This show's address is not one the app can open."; } else v.status = ''; return v; }
   resetFor(a.tick);
-  const l = await loadLibrary(storage);
-  const f = await ensureFeed(feed, storage);
+  const [l, f] = await Promise.all([loadLibrary(storage), ensureFeed(feed, storage)]);
   const k = known.get(feedKey(feed));
   v.feedURL = feed; v.subscribed = isSubscribed(l, feed);
   v.title = k?.title ?? ''; v.author = k?.author ?? ''; v.artwork = https(k?.artworkURL ?? ''); v.summary = k?.summary ?? '';
@@ -447,8 +474,7 @@ export async function podcastEpisode(a: EpisodeArgs, storage: Storage | undefine
   if (!parsed) { if (a.address.startsWith('podcast:episode/')) { v.status = 'error'; v.message = "This episode's address is not one the app can open."; } return v; }
   const { feed, id, hint } = parsed;
   resetFor(a.tick);
-  const l = await loadLibrary(storage);
-  const f = await ensureFeed(feed, storage);
+  const [l, f] = await Promise.all([loadLibrary(storage), ensureFeed(feed, storage)]);
   const key = episodeKey(feedKey(feed), id);
   const k = known.get(feedKey(feed));
   v.status = 'loading';

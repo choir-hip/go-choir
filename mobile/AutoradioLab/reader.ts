@@ -7,7 +7,7 @@
 // so it is asked for again each time and the held copy only stands in when the ask fails. Logs carry counts only, never a title.
 import { accountGeneration, authedJSON, getJSON, HTTPError, nativeLater, segment, type Authed, type Query, type Reply, isSignedOut } from './api.ts';
 import { lapYield } from './lap.ts';
-import { blankDoc, parseAddress, parseBundleAsync, parseRelated, parseRevision, splitRoute, type ReaderDoc } from './reader-parse.ts';
+import { blankDoc, parseAddress, parseBundleAsync, parseRelated, parseRevisionAsync, splitRoute, type ReaderDoc } from './reader-parse.ts';
 import { WORDS } from './words.ts';
 
 export type { ReaderDoc };
@@ -72,17 +72,24 @@ async function fetchDoc(address: string, net: Net): Promise<ReaderDoc> {
     return d;
   }
   if (a.kind === 'texture') {
-    const docBody = (await net.authed(`/api/texture/documents/${segment(a.doc)}`)).body;
+    // Three independent reads when the address names a revision: the document, its revision list and that revision start together.
+    const docP = net.authed(`/api/texture/documents/${segment(a.doc)}`);
+    const listP = net.authed(`/api/texture/documents/${segment(a.doc)}/revisions`).then((r) => (obj(r.body) && Array.isArray(r.body.revisions) ? r.body.revisions.filter(obj) : []), () => []);
+    const namedRevP = a.rev !== '' ? net.authed(`/api/texture/revisions/${segment(a.rev)}`).then((r) => ({ ok: true as const, r }), (e: unknown) => ({ ok: false as const, e })) : null;
+    const docBody = (await docP).body;
     if (!obj(docBody)) throw new Error('the computer sent a document that is not a document');
     const docObj = obj(docBody.document) ? docBody.document : docBody;
     const rid = a.rev !== '' ? a.rev : str(docObj.current_revision_id);
-    const list = net.authed(`/api/texture/documents/${segment(a.doc)}/revisions`).then((r) => (obj(r.body) && Array.isArray(r.body.revisions) ? r.body.revisions.filter(obj) : []), () => []);
     let revObj: Record<string, unknown> = {};
     if (rid !== '') {
-      const rb = (await net.authed(`/api/texture/revisions/${segment(rid)}`)).body;
+      const out = namedRevP ? await namedRevP : { ok: true as const, r: await net.authed(`/api/texture/revisions/${segment(rid)}`) };
+      if (!out.ok) throw out.e;
+      const rb = out.r.body;
       if (obj(rb)) revObj = obj(rb.revision) ? rb.revision : rb;
     }
-    const d = parseRevision(revObj, docObj, address, await list);
+    const list = await listP;
+    await yieldTurn('document: replies decoded, before parsing');
+    const d = await decodeOne(() => parseRevisionAsync(revObj, docObj, address, list, (label) => yieldTurn(`document: ${label}`)));
     d.docId = a.doc; d.source = str(revObj.content); d.editable = a.rev === '' && d.status === 'ready';
     console.log(`reader: document blocks=${d.blocks.length} versions=${d.versions.length}`);
     return d;

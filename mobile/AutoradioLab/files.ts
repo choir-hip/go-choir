@@ -86,18 +86,30 @@ export function onFolderChange(fn: () => void): () => void { folderListeners.add
 export function folderChanged(): void { for (const f of [...folderListeners]) { try { f(); } catch { /* a listener never breaks a write */ } } }
 const wrote = async (p: Promise<unknown>): Promise<void> => { await p; folderChanged(); };
 
+/** A folder read in flight, shared by every caller asking the same path under the same account generation (fsList and fvInfo both ask). Removed when it settles: never a cached stale listing. */
+let listFlights = new WeakMap<object, Map<string, Promise<{ entries: Entry[]; now: number | null }>>>();
 function choirBackend(net: Net): Backend {
   return {
-    async list(path) {
-      const r = await reading(() => net.json(route(path)));
-      if (!Array.isArray(r.body)) throw new Error('not a file listing');
-      const entries: Entry[] = [];
-      for (const o of r.body as Record<string, unknown>[]) {
-        const name = o?.name;
-        if (typeof name !== 'string' || !M.validName(name)) continue;
-        entries.push({ name, path: M.join(path, name), isDirectory: o.type === 'directory', size: typeof o.size === 'number' ? o.size : 0, modified: M.parseDate(o.modified) });
-      }
-      return { entries, now: r.serverTime };
+    list(path) {
+      const key = `${accountGeneration()}|${path}`;
+      let flights = listFlights.get(net);
+      if (!flights) { flights = new Map(); listFlights.set(net, flights); }
+      const hit = flights.get(key);
+      if (hit) return hit;
+      let mine!: Promise<{ entries: Entry[]; now: number | null }>;
+      mine = (async () => {
+        const r = await reading(() => net.json(route(path)));
+        if (!Array.isArray(r.body)) throw new Error('not a file listing');
+        const entries: Entry[] = [];
+        for (const o of r.body as Record<string, unknown>[]) {
+          const name = o?.name;
+          if (typeof name !== 'string' || !M.validName(name)) continue;
+          entries.push({ name, path: M.join(path, name), isDirectory: o.type === 'directory', size: typeof o.size === 'number' ? o.size : 0, modified: M.parseDate(o.modified) });
+        }
+        return { entries, now: r.serverTime };
+      })().finally(() => { if (flights!.get(key) === mine) flights!.delete(key); });
+      flights.set(key, mine);
+      return mine;
     },
     async fetch(path) { return (await reading(() => net.bytes(route(path), { query: { disposition: 'inline' } }))).bytes; },
     async download(path, dest, storage) { return (await net.toFile(route(path), dest, { query: { disposition: 'inline' } }, storage)).bytes; },   // not asked again: a failed download of a big file is the person's to repeat
@@ -112,10 +124,11 @@ function choirBackend(net: Net): Backend {
 
 type Recent = { path: string; size: number; modified: number | null; openedAt: number };
 let recents: Recent[] | null = null;
+let recentsLoading: Promise<Recent[]> | null = null;
 let lastNow = 0;
 const resolved = new Map<string, Promise<FileResolved>>();
 
-export function forget(): void { recents = null; lastNow = 0; resolved.clear(); }
+export function forget(): void { recents = null; recentsLoading = null; lastNow = 0; resolved.clear(); listFlights = new WeakMap(); }
 
 /** Sign-out (account.ts): the recent list, every cached file and the pickers' copies, and what this session holds. Never throws. */
 export async function wipeFiles(storage: Storage | undefined): Promise<void> {
@@ -124,15 +137,25 @@ export async function wipeFiles(storage: Storage | undefined): Promise<void> {
   for (const p of [RECENT_FILE, CACHE_DIR, 'app:/tmp/picked']) { try { await storage.fs.rm(p); } catch { /* absent */ } }
 }
 
-async function loadRecents(storage: Storage | undefined): Promise<Recent[]> {
-  if (recents) return recents;
-  recents = [];
-  if (!storage) return recents;
-  try {
-    const v = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(RECENT_FILE)));
-    if (Array.isArray(v)) recents = v.filter((r) => r && typeof r.path === 'string' && typeof r.openedAt === 'number').slice(0, RECENT_LIMIT);
-  } catch { /* none kept yet */ }
-  return recents;
+function loadRecents(storage: Storage | undefined): Promise<Recent[]> {
+  if (recents) return Promise.resolve(recents);
+  if (!storage) { recents = []; return Promise.resolve(recents); }
+  if (!recentsLoading) {
+    const gen = accountGeneration();
+    let mine!: Promise<Recent[]>;
+    mine = (async () => {
+      let out: Recent[] = [];
+      try {
+        const v = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(RECENT_FILE)));
+        if (Array.isArray(v)) out = v.filter((r) => r && typeof r.path === 'string' && typeof r.openedAt === 'number').slice(0, RECENT_LIMIT);
+      } catch { /* none kept yet */ }
+      if (gen !== accountGeneration()) return [];                       // signed out or another account while reading: never kept
+      recents = out;
+      return out;
+    })().finally(() => { if (recentsLoading === mine) recentsLoading = null; });
+    recentsLoading = mine;
+  }
+  return recentsLoading;
 }
 async function saveRecents(storage: Storage | undefined, gen: number = accountGeneration()): Promise<void> {
   if (!recents) return;
