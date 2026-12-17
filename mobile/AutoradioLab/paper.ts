@@ -19,9 +19,43 @@ import {
   FRONT, FRONT_LIMIT, LIST_LIMIT, MINE, buildMine, belongs, dateLine, display, isCategory, parseList, parseLiveSections, relative, resolveView, sections,
   type LiveSection, type Section, type Story,
 } from './paper-model.ts';
-import { getJSON, writeCurrent, accountGeneration } from './api.ts';
+import { getJSON, writeCurrent, accountGeneration, type Reply } from './api.ts';
+import { clock } from './clock.ts';
+import { refusedHere } from './refused.ts';
 
 export const FRONT_PATH = '/api/platform/publications/front';
+/** How long a fetched front-page reply is reused across paper, radio and content sync (ms of device clock; 0 in tests without a clock only coalesces concurrent in-flight requests). */
+export const FRONT_FRESH_MS = 30_000;
+
+let frontInflight: { gen: number; limit: number; p: Promise<Reply> } | null = null;
+let frontCache: { gen: number; limit: number; at: number; reply: Reply } | null = null;
+let frontEpoch = 0;
+
+/** Shared GET /api/platform/publications/front with in-flight coalescing (let-go safe) and short-TTL reuse across paper, radio and content sync. */
+export async function fetchFrontReply(limit = LIST_LIMIT, opts?: { force?: boolean }): Promise<Reply> {
+  const gen = accountGeneration();
+  const want = Math.max(limit, LIST_LIMIT);
+  const now = clock.ms;
+  if (!opts?.force) {
+    if (frontCache && frontCache.gen === gen && frontCache.limit >= want && now > 0 && frontCache.at > 0 && now >= frontCache.at && now - frontCache.at < FRONT_FRESH_MS) {
+      return frontCache.reply;
+    }
+    if (frontInflight && frontInflight.gen === gen && frontInflight.limit >= want) {
+      try { return await frontInflight.p; }
+      catch (e) { if (!refusedHere(e)) throw e; /* the starter answer was let go: fall through and fetch in this answer */ }
+    }
+  }
+  const ep = frontEpoch;
+  let mine!: Promise<Reply>;
+  mine = getJSON(FRONT_PATH, { limit: want })
+    .then((reply) => {
+      if (gen === accountGeneration() && ep === frontEpoch) frontCache = { gen, limit: want, at: clock.ms, reply };
+      return reply;
+    })
+    .finally(() => { if (frontInflight?.p === mine) frontInflight = null; });
+  frontInflight = { gen, limit: want, p: mine };
+  return mine;
+}
 /** The last good front list, kept for an offline start. */
 export const CACHE_FILE = 'app:/data/paper-front.json';
 
@@ -56,6 +90,8 @@ function syncAccountGen(): void {
   heldMemo = null;
   heldMemoEpoch += 1;
   composeMemo = null;
+  frontInflight = null;
+  frontCache = null;
 }
 function composeCached(listing: Listing, category: Story[] | null, view: string, picks: string[], width: number): PaperFront {
   const picksKey = picks.join('\n');
@@ -103,9 +139,7 @@ export function listing(section: string, storage: Storage | undefined): Promise<
 async function load(section: string, storage: Storage | undefined): Promise<Listing> {
   const gen = accountGeneration();
   try {
-    const query: Record<string, string | number> = { limit: LIST_LIMIT };
-    if (section !== '') query.section = section;
-    const r = await getJSON(FRONT_PATH, query);
+    const r = section === '' ? await fetchFrontReply(LIST_LIMIT) : await getJSON(FRONT_PATH, { limit: LIST_LIMIT, section });
     const stories = parseList(r.body);
     if (section === '' && stories.length > 0) await writeCache(storage, r.raw, gen);
     const res: Listing = { stories, status: 'ready', message: '', sections: parseLiveSections(r.body), serverTime: r.serverTime };
@@ -166,7 +200,7 @@ export async function paperFront(a: PaperArgs, storage?: Storage): Promise<Paper
   const view = a.view === '' ? FRONT : a.view;
   const width = a.width >= 200 ? a.width : 393;
   syncAccountGen();
-  if (a.tick !== lastTick) { kept.clear(); heldMemo = null; heldMemoEpoch += 1; composeMemo = null; lastTick = a.tick; }
+  if (a.tick !== lastTick) { kept.clear(); heldMemo = null; heldMemoEpoch += 1; composeMemo = null; clearFrontCache(); lastTick = a.tick; }
   const picks = view === MINE ? pickList(a.picks) : [];
   if (a.focus === 'away' && !kept.has('')) {
     // Not on top, and nothing asked this pull: the held list, no request (and not kept: the paper coming on top asks the server).
@@ -193,12 +227,14 @@ export async function paperFront(a: PaperArgs, storage?: Storage): Promise<Paper
   return composeCached(r, category, view, picks, width);
 }
 
+/** Drop only the shared /publications/front in-flight & short-TTL cache (sign-out / radio reset / pull-to-refresh). */
+export function clearFrontCache(): void { frontEpoch += 1; frontInflight = null; frontCache = null; }
 /** Forget the kept lists (tests). */
-export function forget(): void { kept.clear(); heldMemo = null; heldMemoEpoch += 1; composeMemo = null; lastTick = 0; memoGen = -1; }
+export function forget(): void { kept.clear(); heldMemo = null; heldMemoEpoch += 1; composeMemo = null; clearFrontCache(); lastTick = 0; memoGen = -1; }
 
 /** Sign-out (account.ts): the cached front list on disk and what this session holds. Never throws. */
 export async function wipePaper(storage: Storage | undefined): Promise<void> {
-  kept.clear(); heldMemo = null; heldMemoEpoch += 1; composeMemo = null; lastTick = 0; memoGen = -1;
+  kept.clear(); heldMemo = null; heldMemoEpoch += 1; composeMemo = null; clearFrontCache(); lastTick = 0; memoGen = -1;
   if (!storage) return;
   try { await storage.fs.rm(CACHE_FILE); } catch { /* absent */ }
 }

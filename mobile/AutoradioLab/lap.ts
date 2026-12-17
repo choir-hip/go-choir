@@ -12,7 +12,7 @@ let lastAt = 0;
 /** Ends the turn (Exact gives one about 100 ms of CPU; Bun has no scheduler) and marks where the next stretch begins. */
 export async function lapYield(label: string): Promise<void> {
   const sc = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-  if (sc?.yield) { lapAt(label, clock.ms); console.log(`lap: ${label}`); await sc.yield(); }
+  if (sc?.yield) { lapAt(label, clock.ms); console.log(`lap: ${label}`); await sc.yield(); resetLapClock(); }
 }
 /** A mark with no yield (a stretch's end that is not a turn's end). */
 export function lap(label: string): void { lapAt(label, clock.ms); console.log(`lap: ${label}`); }

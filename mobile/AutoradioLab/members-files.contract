@@ -30,8 +30,8 @@ members Autoradio
   // The banner shows the last change's answer ("Deleted ..."), until the person navigates.
   state fsNoteOn = false
 
-  // `fileList` and the changes are not package names: app.ts answers them (files.ts). Arguments are positional: path, mode, sort, desc, query.
-  resource fsList = fileList(fsPath, fsMode, fsSort, fsDesc, fsQuery, acs.state) as shape FileListing else empty()
+  // `fileList` and the changes are not package names: app.ts answers them (files.ts). Arguments are positional: path, mode, sort, desc, query. Gated to Files so cold launch does not hit /api/files on Radio.
+  resource fsList = fileList(fsPath, fsMode, fsSort, fsDesc, fsQuery, acs.state) when pg.top.startsWith("file:") as shape FileListing else empty()
   mutation fsM as shape FileListing refreshes fsList, fvInfo
   derive fsNote = match fsM { case some(l) => l.message, case none => "" }
 

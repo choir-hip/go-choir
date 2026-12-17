@@ -117,11 +117,35 @@ async function load(storage: Storage | undefined): Promise<void> {
 }
 
 let saving: Promise<unknown> = Promise.resolve();
-/** Saves run one after another and each writes the set as it is WHEN IT RUNS, so the last state wins the file whatever order the host finishes the writes in. */
+let saveBusy = false;
+let saveQueued: { storage: Storage | undefined; gen: number } | null = null;
+let bgStorage: Promise<void> = Promise.resolve();
+/** Saves run one after another, starting synchronously inside the active answer when idle and coalescing rapid taps so the last state always wins the file.
+ *  Exact's main-thread runtime (LLP 1097, storage.js:128-132) moves un-awaited storage writes started in an answer to its `background` queue and runs chained continuations there. */
 function save(storage: Storage | undefined, gen: number): Promise<void> {
-  const run = saving.then(() => writeCurrent(gen, storage, PAGES_FILE, new TextEncoder().encode(JSON.stringify({ pages, recency }))), () => undefined);   // a sign-out in flight writes nothing
-  saving = run.catch(() => undefined);
-  return run.then(() => undefined);
+  if (saveBusy) {
+    saveQueued = { storage, gen };
+    return saving.then(() => undefined);
+  }
+  saveBusy = true;
+  const run = (async () => {
+    try {
+      await writeCurrent(gen, storage, PAGES_FILE, new TextEncoder().encode(JSON.stringify({ pages, recency })));
+      while (saveQueued) {
+        const next = saveQueued; saveQueued = null;
+        await writeCurrent(next.gen, next.storage, PAGES_FILE, new TextEncoder().encode(JSON.stringify({ pages, recency })));
+      }
+    } catch { /* best effort: in-memory view stands */ }
+    finally { saveBusy = false; }
+  })();
+  saving = run;
+  return run;
+}
+/** Wait for any background storage writes started by `pagesOpen` (used by `wipePages` and tests). Never waits on native `pagesMirror` so a wedged bridge call cannot stall sign-out. */
+export async function flushPages(): Promise<void> {
+  let prev: Promise<void>;
+  do { prev = bgStorage; await prev; } while (prev !== bgStorage);
+  await saving;
 }
 
 function view(): PageList {
@@ -163,8 +187,11 @@ export async function pagesOpen(storage: Storage | undefined, rawAddress: string
   if (gen !== accountGeneration()) return view();                          // a sign-out began while the set loaded: nothing of this open is kept
   const address = canonical(rawAddress);
   openLocked({ address, kind: kindOf(address), title: title !== '' ? title : defaultTitle(address), opener: recency[0] ?? '', pinned: false });
-  // Independent effects started together: the open-pages write, the launcher's Recent rows (recent-pages.ts) and the voice's facts.
-  await Promise.all([save(storage, gen), noteRecent(storage, 'open', address), mirror(gen)]);
+  // Start storage persistence (moved to Exact's background storage queue on reply, LLP 1097) and the best-effort native voice mirror synchronously inside this answer,
+  // returning the new PageList without awaiting disk I/O. Only storage writes join `bgStorage` so `wipePages` can never hang on a wedged native mirror.
+  const storageWork = Promise.all([save(storage, gen), noteRecent(storage, 'open', address)]).then(() => undefined, () => undefined);
+  bgStorage = bgStorage.then(() => storageWork, () => storageWork);
+  mirror(gen).catch(() => undefined);
   return view();
 }
 export async function pagesFocus(storage: Storage | undefined, rawAddress: string): Promise<PageList> {
@@ -205,5 +232,5 @@ export async function pagesPin(storage: Storage | undefined, rawAddress: string)
 }
 
 /** Sign-out and tests: only the radio stays; the file is removed by the account wipe. */
-export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; epoch += 1; mirrored = false; lastRequest = 0; }
-export async function wipePages(storage: Storage | undefined): Promise<void> { forget(); if (!storage) return; try { await storage.fs.rm(PAGES_FILE); } catch { /* absent */ } }
+export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; }
+export async function wipePages(storage: Storage | undefined): Promise<void> { forget(); await flushPages(); if (!storage) return; try { await storage.fs.rm(PAGES_FILE); } catch { /* absent */ } }

@@ -92,7 +92,7 @@ export async function wipe(storage: Storage | undefined): Promise<void> {
 function resetFor(tick: number): void {
   if (tick === lastTick) return;
   lastTick = tick;
-  attempted.clear(); failed.clear(); transcriptAsked.clear(); searches.clear(); searchFlights.clear(); suggestionsAt = -1; syncAt = -1;
+  attempted.clear(); failed.clear(); transcriptAsked.clear(); searches.clear(); searchFlights.clear(); suggestionsAt = -1; syncAt = -1; reportedFeeds = false;
 }
 
 // ---- time: the Date header of the last answer any server gave
@@ -300,6 +300,7 @@ async function syncIfDue(storage: Storage | undefined, l: Library): Promise<void
   if (gen !== generation) return;
   await saveLibrary(storage);
   if (gen !== generation) return;
+  if (added.length > 0 && reportedFeeds) await reportFeeds(l);
   syncNote = failedPush === 0 ? "In step with your computer's podcasts." : 'Some shows could not be sent to your computer yet.';
 }
 

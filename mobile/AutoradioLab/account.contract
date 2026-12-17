@@ -34,12 +34,12 @@ members Autoradio
     lockTick = lockTick + 1
   task rereadRejected when acs.state == "rejected" and rejTicks < 5 key=rejTicks
     after(3000, bumpRej)
-  // A page that hit a refusal (the server said 401 to this phone's key: api.ts records it) shows its error; the account sentence is asked again at that moment, not at the next tick, so the card
-  // appears when it happens. Any error asks again (the answer is the same when the error was only the network): one keystate read.
-  task noteRefusal when mbx.status == "error" or fsList.status == "error" or acctInfo.status == "failed" or (pg.top == "notebook:" and nb.docState == "offline") key=pg.top
+  // A page or background caller that hit a refusal (the server said 401 to this phone's key: api.ts records `rejectedDigest`, surfaced on `rpulse.refused`/`rpulse.refusalSeq`) triggers an
+  // accountState re-read even when Settings/Files are closed so Radio refusals show the banner without an eager /auth/whoami at launch. Every gate input is in the key so no transition is spent early.
+  task noteRefusal when (rpulse.refused and acs.state != "rejected") or csState == "signedout" or mbx.status == "error" or fsList.status == "error" or acctInfo.status == "failed" or (pg.top == "notebook:" and nb.docState == "offline") key=`${pg.top}|${rpulse.refused}|${rpulse.refusalSeq}|${csState}|${mbx.status}|${fsList.status}|${acctInfo.status}|${nb.docState}`
     after(100, bumpLock)
-  // And the other way: a page that works again clears a stale "rejected" at once (api.ts clears the digest on any 200), not at the next 3 s read.
-  task noteRecovery when acs.state == "rejected" and (mbx.status == "ready" or fsList.status == "ready" or acctInfo.status == "ok") key=pg.top
+  // And the other way: any authenticated 200 clears `rejectedDigest` and bumps `refusalSeq` (`rpulse.refusalSeq > 0 and not rpulse.refused`), clearing a stale "rejected" at once without misfiring before a pulse sees the refusal.
+  task noteRecovery when acs.state == "rejected" and ((rpulse.refusalSeq > 0 and not rpulse.refused) or csState == "done" or mbx.status == "ready" or fsList.status == "ready" or acctInfo.status == "ok") key=`${pg.top}|${rpulse.refused}|${rpulse.refusalSeq}|${csState}|${mbx.status}|${fsList.status}|${acctInfo.status}`
     after(100, bumpLock)
   // The card is the first thing in the bar's own column (bar.contract), so it sits whole above the bar at every bar height (the "On:" line, the now-playing strip, the answer card). Not over the code screen, a
   // sheet, the launcher, the bar's field or any keyboard (exactViewport: the one general keyboard fact), the content controls, the reader's aim row or a web layer.

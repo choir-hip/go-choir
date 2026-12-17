@@ -418,13 +418,16 @@ async function computerId(key: string, kept: string): Promise<string> {
 
 /** The digest of the key the server last refused (a 401): the account state says "rejected" while that key is the stored one, and another key clears it. */
 let rejected = '';
+let rejectedSeq = 0;
 export const rejectedDigest = (): string => rejected;
+/** Monotonic counter bumped whenever `rejected` transitions between empty and a refused key digest (used by account.contract to distinguish real 200 recovery from initial empty state). */
+export const refusalSequence = (): number => rejectedSeq;
 export const hasNativeHandle = (): boolean => !!reader && reader.available !== false;
 /** Is there anywhere to read a key from (the secret store, or a bound reader)? Signing in needs only this. */
 export const hasCredentialSource = (): boolean => { const c = credentials(); return !!c && c.available !== false; };
 async function check(r: Response, path: string, key: string): Promise<void> {
-  if (r.ok) { rejected = ''; return; }                                // the server took the key again: it is no longer refused
-  if (r.status === 401) { try { rejected = await digestOf(key); } catch { /* the digest is a convenience */ } throw new SignedOutError('the key was refused; sign in again', 'refused'); }
+  if (r.ok) { if (rejected !== '') { rejected = ''; rejectedSeq += 1; } return; }                                // the server took the key again: it is no longer refused
+  if (r.status === 401) { try { const d = await digestOf(key); if (d !== rejected) { rejected = d; rejectedSeq += 1; } } catch { /* the digest is a convenience */ } throw new SignedOutError('the key was refused; sign in again', 'refused'); }
   let msg = '';
   try { const o = JSON.parse(await r.text()); if (o && typeof o.error === 'string') msg = scrub(o.error, key).slice(0, 200); } catch { /* the server's string only; never the body */ }
   const retry = Number(r.headers.get('retry-after'));
@@ -503,7 +506,7 @@ export async function keyState(): Promise<{ state: KeyState; digest: string; err
 /** For tests: forget what was discovered. */
 export function resetSession(): void { discovered = null; discovering = null; }
 /** For tests: the generation and the rest as a fresh process has them. */
-export function resetSeam(): void { resetSession(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; }
+export function resetSeam(): void { resetSession(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; }
 
 /** The computer id today's sign-in kept in the Keychain, or null when there is none (the Account screen names it when the key answers none). REJECTS with a SignedOutError `unknown` when the read was refused or malformed: its one caller (settings.ts settingsAccount) catches that and shows no id. */
 export async function keptComputerId(): Promise<string | null> { return keptItem('computer-id'); }

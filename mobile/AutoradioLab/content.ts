@@ -26,9 +26,11 @@
 //
 // Time arrives as an argument (epoch milliseconds); nothing here reads a clock.
 
-import { authedJSON, authedBytes, getJSON, SignedOutError } from './api.ts';
+import { authedJSON, authedBytes, getText, SignedOutError } from './api.ts';
 import { utf8Length } from './bytes.ts';
 import { parseDate } from './paper-model.ts';
+import { fetchFrontReply } from './paper.ts';
+import { storyWords } from './story-text.ts';
 import type { Doc } from './search.ts';
 
 export type Kind = 'story' | 'mail' | 'document' | 'file' | 'podcast' | 'transcript' | 'runsheet';
@@ -82,6 +84,8 @@ export async function wipeLiveContent(): Promise<void> { for (const s of [...liv
 export class ContentStore {
   /** Bumped by `wipe`: a sync that started under another generation drops its writes. */
   generation = 0;
+  /** Empty/unrevised Texture documents seen in this session (id -> updated_at), so they are not re-fetched on every foreground return until their version changes. */
+  readonly emptyDocs = new Map<string, string>();
   constructor(readonly db: Db, public budget: Budget = STANDARD_BUDGET) { liveStores.add(this); }
 
   /** The database is closed: sign-out no longer reaches this store. */
@@ -189,6 +193,7 @@ export class ContentStore {
   /** Sign-out: delete everything. A run in progress notices by `generation`. */
   async wipe(): Promise<void> {
     this.generation++;
+    this.emptyDocs.clear();
     await this.db.execute('DELETE FROM items'); await this.db.execute('DELETE FROM checkpoints'); await this.db.execute('DELETE FROM synced');
   }
 
@@ -232,13 +237,13 @@ export const noFetchers = (): Fetchers => ({
   fileList: async () => [], fileText: async () => null, podcasts: () => [], transcriptTargets: () => [], transcript: async () => null, runSheet: async () => null, audioBusy: async () => false,
 });
 
-export const MAX_FOLDERS = 200, MAX_FILE_BYTES = 1_000_000, TRANSCRIPTS_PER_RUN = 20, TRANSCRIPT_DAYS = 14;
+export const MAX_FOLDERS = 200, MAX_FILE_BYTES = 1_000_000, TRANSCRIPTS_PER_RUN = 20, TRANSCRIPT_DAYS = 14, STORIES_PER_RUN = 10;
 const TEXT_EXTENSIONS = new Set(['md', 'markdown', 'txt', 'text', 'csv', 'json', 'rtf']);
 const extOf = (name: string): string => { const i = name.lastIndexOf('.'); return i < 0 ? '' : name.slice(i + 1).toLowerCase(); };
 export const fileVersion = (e: FileEntry): string => `${e.size}|${e.modified === null ? 0 : e.modified / 1000}`;
 
-/** `files: false` leaves the file walk out (the launch sync does: stories, documents and the small kinds only, as the Swift did); the default keeps every kind. */
-export type SyncOptions = { now: number; log?: (line: string) => void; files?: boolean };
+/** `files: false` leaves the file walk out (the launch sync does: stories, documents and the small kinds only, as the Swift did); `maxStories` bounds how many uncached stories one background sync fetches (undefined: all). */
+export type SyncOptions = { now: number; log?: (line: string) => void; files?: boolean; maxStories?: number };
 
 /** One syncer at a time: a second `syncAll` while one runs returns at once with no reports. */
 const running = new WeakSet<ContentStore>();
@@ -255,7 +260,7 @@ export async function syncAll(store: ContentStore, f: Fetchers, o: SyncOptions):
     const sheet = await f.runSheet();
     if (sheet && live()) { await recordRunSheet(store, sheet, o.now); await store.markSynced('runsheet', o.now); }
     const steps: ((c: Ctx) => Promise<SyncReport>)[] = o.files === false ? [syncStories, syncDocuments, syncPodcasts] : [syncStories, syncDocuments, syncPodcasts, syncFiles];
-    const c: Ctx = { store, f, now: o.now, live, bytes: { n: 0 } };
+    const c: Ctx = { store, f, now: o.now, live, bytes: { n: 0 }, maxStories: o.maxStories };
     for (const step of steps) {
       const b0 = c.bytes.n;
       const r = await step(c);
@@ -269,7 +274,7 @@ export async function syncAll(store: ContentStore, f: Fetchers, o: SyncOptions):
   } finally { running.delete(store); }
 }
 
-type Ctx = { store: ContentStore; f: Fetchers; now: number; live: () => boolean; bytes: { n: number } };
+type Ctx = { store: ContentStore; f: Fetchers; now: number; live: () => boolean; bytes: { n: number }; maxStories?: number };
 const put = async (c: Ctx, i: StoredItem): Promise<void> => { if (c.live()) { c.bytes.n += bytesOf(i); await c.store.put(i); } };
 /** False (and the report says why) when the run must stop before the next request. */
 async function gate(c: Ctx, r: SyncReport): Promise<boolean> {
@@ -283,11 +288,14 @@ async function syncStories(c: Ctx): Promise<SyncReport> {
   let list: Story[];
   try { list = await c.f.stories(); } catch { r.stoppedBy = 'error'; return r; }
   const held = await c.store.versions('story');
+  let tried = 0;
   for (const s of list.filter((x) => x.route !== '').sort((a, b) => (b.date ?? -Infinity) - (a.date ?? -Infinity))) {
+    if (c.maxStories !== undefined && tried >= c.maxStories) break;
     if (s.date !== null && c.now - s.date > 30 * 86400000) continue; // past retention: not fetched only to be dropped
     const version = s.date === null ? '0' : String(s.date / 1000), id = `pub:${s.route}`;
     if (held.get(id) === version) { r.skipped++; continue; }
     if (!(await gate(c, r))) return r;
+    tried++;
     try {
       const text = await c.f.storyBody(s.route);
       if (!text) { r.failed++; continue; }
@@ -309,11 +317,12 @@ async function syncDocuments(c: Ctx): Promise<SyncReport> {
     try { page = await c.f.documentPage(cursor); } catch { r.failed++; r.stoppedBy = 'error'; return r; }
     for (const d of page.docs.filter((x) => x.id !== '')) {
       const id = `texture:${d.id}`;
-      if (held.get(id) === d.updated) { r.skipped++; continue; }
+      if (held.get(id) === d.updated || c.store.emptyDocs.get(id) === d.updated) { r.skipped++; continue; }
       if (!(await gate(c, r))) return r;
       try {
         const text = await c.f.documentBody(d.id);
-        if (text === null) { r.failed++; continue; }
+        if (text === null) { c.store.emptyDocs.set(id, d.updated); r.failed++; continue; }
+        c.store.emptyDocs.delete(id);
         await put(c, newItem({ id, kind: 'document', title: d.title === '' ? 'Untitled' : d.title, text, date: parseDate(d.updated), address: id, source: 'Texture', version: d.updated, pinned: true, syncedAt: c.now }));
         held.set(id, d.updated); r.fetched++;
       } catch { r.failed++; }
@@ -440,11 +449,16 @@ export function liveFetchers(o: { podcasts?: () => Doc[]; transcriptTargets?: Fe
     },
     documentBody: (id) => textureSource(id, j),
     stories: async () => {
-      const b = (await getJSON('/api/platform/publications/front', { limit: 100 })).body;
+      const b = (await fetchFrontReply(100)).body;
       return (isObj(b) && Array.isArray(b.stories) ? b.stories : []).filter(isObj).map((x) => ({
         route: isObj(x.route) ? s(x.route, 'bare') : '', title: s(x, 'title'), date: parseDate(x.updated_at) })).filter((x) => x.route !== '' && x.title !== '');
     },
-    storyBody: async (route) => storyText((await getJSON('/api/platform/publications/resolve', { route })).body),
+    storyBody: async (route) => {
+      const raw = await getText('/api/platform/publications/resolve', { route });
+      const words = storyWords(raw);
+      if (words) return words.paragraphs.join('\n');
+      try { return storyText(JSON.parse(raw)); } catch { return null; }
+    },
     fileList: async (path) => {
       const b = await j(path === '/' ? '/api/files' : '/api/files' + path.split('/').map((p) => encodeURIComponent(p)).join('/'));
       return (Array.isArray(b) ? b : []).filter(isObj).filter((x) => s(x, 'name') !== '' && !s(x, 'name').includes('/')).map((x) => ({

@@ -7,8 +7,9 @@
 //
 // The one native fact: `{op: 'contentBusy'}` on the app module (AutoradioModule+Notebook.swift `notebookOp`): whether remote audio is on air. The player is native; a sync does not take the network from it.
 import type { Storage } from './app.contract.d.ts';
-import { ContentStore, CONTENT_DB, syncAll, liveFetchers, toDoc, type Db, type Fetchers, type StoredItem } from './content.ts';
+import { ContentStore, CONTENT_DB, STORIES_PER_RUN, syncAll, liveFetchers, toDoc, type Db, type Fetchers, type StoredItem } from './content.ts';
 import { accountGeneration, getJSON, isUnreadable, nativeLater, unreadableWords, isSignedOut } from './api.ts';
+import { clock } from './clock.ts';
 import { cut } from './takes.ts';
 import type { Doc } from './search.ts';
 
@@ -43,7 +44,11 @@ export function contentStore(storage: Storage | undefined): Promise<ContentStore
 
 export type SyncInfo = { state: 'done' | 'signedout' | 'offline' | 'unavailable'; line: string };
 export type Env = { fetchers?: Fetchers; now?: () => Promise<number | null>; busy?: () => Promise<boolean> };
-const serverNow = async (): Promise<number | null> => { try { return (await getJSON('/health')).serverTime; } catch { return null; } };
+/** Use the device clock from native facts when available so background content sync never fires a redundant GET /health. */
+const serverNow = async (): Promise<number | null> => {
+  if (clock.ms > 0) return clock.ms;
+  try { return (await getJSON('/health')).serverTime; } catch { return null; }
+};
 export const BUSY_DEADLINE_MS = 2000;
 /** Whether remote audio is on air. A native answer that never comes counts as "not busy" after the deadline, so a wedged call cannot hold the sync (and its `running` slot) forever. */
 const nativeBusy = async (): Promise<boolean> => {
@@ -63,7 +68,10 @@ export function syncContent(key: string, storage: Storage | undefined, env: Env 
   if (last?.key === key) return Promise.resolve(last.info);
   if (running?.key === key) return running.p;
   const gen = accountGeneration();                                                  // a result that lands after a sign-out is not the next account's last answer
-  const p = run(storage, env).then((info) => { if (gen === accountGeneration() && info.state !== 'unavailable' && info.state !== 'offline') last = { key, info }; return info; }).finally(() => { if (running?.p === p) running = null; });
+  const p = run(storage, env).then((info) => {
+    if (gen === accountGeneration() && info.state !== 'unavailable' && info.state !== 'offline') last = { key, info };
+    return info;
+  }).finally(() => { if (running?.p === p) running = null; });
   running = { key, p };
   return p;
 }
@@ -82,7 +90,7 @@ async function run(storage: Storage | undefined, env: Env): Promise<SyncInfo> {
   }])) as unknown as Fetchers;
   const f: Fetchers = { ...watched, audioBusy: env.busy ?? nativeBusy };
   try {
-    const reports = await syncAll(store, f, { now, files: false, log: (l) => console.log(l) });      // stories, documents and the small kinds; the file walk is not a launch job
+    const reports = await syncAll(store, f, { now, files: false, maxStories: STORIES_PER_RUN, log: (l) => console.log(l) });      // stories (bounded per pass), documents and the small kinds; the file walk is not a launch job
     if (unread) return { state: 'offline', line: unreadableWords(unread) ?? '' };
     if (signedOut) return { state: 'signedout', line: 'Signed out: nothing synced.' };
     const stopped = reports.find((r) => r.stoppedBy !== '');

@@ -1,0 +1,30 @@
+// Build 2 perf contract proof on the real Exact web runtime:
+// 1. Cold launch on Radio keeps Settings (tc, acctInfo, cmpt, bld) and Files (fsList) gated off while th/thl load.
+// 2. Rapid destination switches via non-blocking pagesOpen (Settings -> Files -> Radio) update pg.top cleanly under Exact's answer/background-storage runtime.
+test "cold launch gates Settings and Files resources until opened, and rapid pagesOpen switches work cleanly"
+  clock data
+  expect state th.id == "chrome-pastel"
+  expect state tc.rows.length == 0
+  expect state acctInfo.status == ""
+  expect state cmpt.state == ""
+  expect state fsList.status == ""
+  tap "bar-mark"
+  clock settle
+  tap "place-settings"
+  clock data
+  clock settle
+  expect state pg.top == "settings:root"
+  expect state tc.rows.length == 7
+  tap "bar-mark"
+  clock settle
+  tap "place-files"
+  clock data
+  clock settle
+  expect state pg.top == "file:/"
+  expect state fsList.status == "error"
+  tap "bar-mark"
+  clock settle
+  tap "place-radio"
+  clock data
+  clock settle
+  expect state pg.top == "radio:"

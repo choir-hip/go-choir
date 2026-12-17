@@ -43,6 +43,9 @@ shape RadioTick
   slow: bool
   // Moves once per pulse while `live`, and not otherwise.
   beat: number
+  // Whether the phone's stored key has been refused (401) by the server (api.ts `rejectedDigest`), plus a monotonic sequence incremented on every refusal/recovery transition.
+  refused: bool
+  refusalSeq: number
 
 // The heartbeat's count (heartbeat.ts).
 shape Heartbeat

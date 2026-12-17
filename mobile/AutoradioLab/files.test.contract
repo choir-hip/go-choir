@@ -4,6 +4,11 @@
 // own tree is looked at on the simulator and on Android (the deck mounts a page only when the package says which page is on top).
 test "without a session the Files place says so in words, not a spinner"
   clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-files"
+  clock data
+  clock settle
   expect state fsList.status == "error"
   expect state fsList.message == "Sign in to see your files."
   expect state fsList.count == 0

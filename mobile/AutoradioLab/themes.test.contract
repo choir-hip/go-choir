@@ -5,6 +5,11 @@ test "the default pair follows the system scheme, from shared code"
   expect state th.id == "chrome-pastel"
   expect state th.scheme == "light"
   expect state thl.rows.length == 6
+  tap "bar-mark"
+  clock settle
+  tap "place-settings"
+  clock data
+  clock settle
   expect state tc.rows.length == 7
   expect state tc.rows.0 .id == "default"
   expect state tc.rows.0 .current == true
@@ -18,6 +23,11 @@ test "the default pair follows the system scheme, from shared code"
 test "Reduce Motion is the system's: the theme's reduced values apply"
   clock data
   expect state th.reducedMotion == false
+  tap "bar-mark"
+  clock settle
+  tap "place-settings"
+  clock data
+  clock settle
   prefer prefers-reduced-motion reduce
   clock data
   expect state th.reducedMotion == true

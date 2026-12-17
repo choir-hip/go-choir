@@ -9,7 +9,7 @@
 // What stays native, and why: the sound and the facts only the audio code knows (`NativeFacts`: a turn is open, what is left of the spoken entry, the audio being played and where).
 // Nothing here is stored but the sheet's own file (the store's `Storage`), which is the store's, under app:/data, and the listener's place beside it (`place`, listen-place.ts): what was on air,
 // where in it, and whether the listener had paused it, so a relaunch takes the radio up where the listener left it.
-import { lap } from './lap.ts';
+import { lap, resetLapClock } from './lap.ts';
 import { Director, previousRestartsCurrent, plan as planEntry, type Command, type Words } from './radio-director.ts';
 import { RunSheetStore, NO_REPORT, type AirReport, type Poster, type Storage } from './runsheet-store.ts';
 import { audioSpec, displayTitle, kindWord } from './runsheet-entries.ts';
@@ -263,8 +263,9 @@ export class RadioRuntime {
   // ---- the loop ----
 
   /** Read the deck and act on what it says. One at a time; safe to call as often as shared code runs. */
-  pump(): Promise<void> {
-    const run = this.chain.then(async () => { await this.pumpOnce(); if (this.pendingStarts.length > 0 && !this.inPump) await this.pumpOnce(); });
+  pump(opts?: { freshFacts?: boolean }): Promise<void> {
+    const fresh = opts?.freshFacts === true;
+    const run = this.chain.then(async () => { await this.pumpOnce(fresh); if (this.pendingStarts.length > 0 && !this.inPump) await this.pumpOnce(false); });
     this.chain = run.catch(() => undefined);
     // what was appended to the chain meanwhile (a stop, the held list) is waited for too
     return run.then(async () => { let c: Promise<unknown>; do { c = this.chain; await c; } while (c !== this.chain); });
@@ -277,18 +278,19 @@ export class RadioRuntime {
     return st && st.item !== '' ? { block: st.block, seconds: st.seconds } : NO_REPORT;
   }
 
-  private async pumpOnce(): Promise<void> {
+  private async pumpOnce(freshFacts = false): Promise<void> {
     this.pumpCount += 1;
     const epoch = this.epoch;
     await RadioRuntime.turnEnd();
     lap('hold: pump: begin');
-    await this.refreshFacts();
+    if (!freshFacts) await this.refreshFacts();
     lap('hold: pump: facts refreshed');
     let st: DeckState;
     try { st = await this.deck.state(); } catch { return; }              // the deck could not be read: it is not an empty deck. Nothing is decided from nothing; the next pump reads again
     lap('hold: pump: deck state read');
     if (epoch !== this.epoch) return;
     this.deckState = st;
+    this.deckDirty = false;
     // State transitions the deck reports without a journal line (held session/engine, pause, resume after hold).
     if (st.why !== this.lastWhy || st.item !== this.lastWhyItem) {
       const prev = this.lastWhy;
@@ -317,7 +319,7 @@ export class RadioRuntime {
     lap('hold: pump: starts done');
     if (epoch !== this.epoch) return;
     await RadioRuntime.turnEnd();
-    await this.keepHeld();
+    await this.keepHeld(!this.deckDirty);
     lap('hold: pump: held list synced');
     this.onChange?.();
   }
@@ -388,6 +390,7 @@ export class RadioRuntime {
       // Audio and a spoken entry that has gone on were started again by the deck itself; only "the entry before this one" is left to do.
       if (remoteAudio || previousRestartsCurrent(l.block, l.seconds)) { this.director.previous({ block: l.block, seconds: l.seconds, isRemoteAudio: remoteAudio }); return; }
       const how = this.director.previous({ block: l.block, seconds: l.seconds, isRemoteAudio: false });
+      if (how === 'restart') this.deckDirty = true;
       if (how === 'restart') { const it = this.known.get(air.id); if (it) void this.deck.play(it); }
     }
   }
@@ -404,6 +407,8 @@ export class RadioRuntime {
     if (!this.inPump) void this.pump();
   }
   private inPump = false;
+  /** True after a fire-and-forget `deck.play` whose native return is `EMPTY_STATE`, until the next real `deck.state()` read. */
+  private deckDirty = false;
   /** The listener's own Pause and Play (`toggle`): counted, so a start whose words were being fetched when it was pressed can tell it was paused meanwhile and does not play over it. */
   private pauseEpoch = 0; private listenerPaused = false;
   /** The entry the listener had paused before the relaunch: on air, at its place, not handed to the deck until Play. */
@@ -468,11 +473,12 @@ export class RadioRuntime {
     this.startedAt.set(e.id, this.pumpCount);
     const played = await this.deck.play(item);
     if (played) this.deckState = played;
+    this.deckDirty = true;
     if (this.pauseEpoch !== pe && this.listenerPaused) {
       const paused = await this.deck.act('pause');
       if (paused) this.deckState = paused;
     }
-    await this.keepHeld();
+    await this.keepHeld(false);
   }
 
   /** The item as the relaunch takes it up: audio from the seconds reached, speech from the paragraph the voice was in (when the words are still the same words). Once: a later start of the same entry (Back) is from its beginning. */
@@ -497,7 +503,7 @@ export class RadioRuntime {
       if (out.length >= HOLD_AHEAD) break;
       let it: DeckItem | undefined;
       if (SPEAKS.has(e.kind) && e.text) it = deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition', segment: segmentOf(e.kind) });
-      else if ((e.kind === 'episode' || e.kind === 'clip') && !e.text && !e.source?.ref.startsWith('file:')) {
+      else if ((e.kind === 'clip' || (e.kind === 'episode' && !e.text)) && !e.source?.ref.startsWith('file:')) {
         const s = audioSpec(e);
         if (s) it = deckItem({ id: e.id, kind: 'audio', title: s.title, show: s.show, url: s.url, start: s.start ?? 0, end: s.end ?? 0 });
       }
@@ -553,11 +559,12 @@ export class RadioRuntime {
   }
 
   /** On air but not in the deck (a send let go, or words that were not held): start it from the held words. */
-  async replayOnAir(): Promise<void> {
+  async replayOnAir(opts?: { freshDeck?: boolean }): Promise<void> {
     const air = this.store.onAir();
     if (!air || this.director.playingId !== air.id || this.parked === air.id) return;
     if (this.facts.turnOpen) return;                       // the listener is speaking: an entry that ended waits for the turn, and so does its replay
     if (this.inPump || this.starting.has(air.id) || this.pendingStarts.some((e) => e.id === air.id)) return;   // a pump is already starting it (a screen verb's own pump)
+    if (opts?.freshDeck && !this.deckDirty && this.deckState?.item === air.id) return;
     const epoch = this.epoch;
     // The deck's state NOW (not the pump's read before it started anything): if the start landed,
     // its item is this entry; only a start that never reached the deck is sent again.
@@ -589,9 +596,13 @@ export class RadioRuntime {
     await this.startEntry(air, st);
   }
 
-  async peek(): Promise<void> { await this.refreshFacts(); try { this.deckState = await this.deck.state(); } catch { /* the next pulse reads again */ } this.countSpoken(); }
+  async peek(opts?: { skipFacts?: boolean; skipDeck?: boolean }): Promise<void> {
+    if (!opts?.skipFacts) await this.refreshFacts();
+    if (!opts?.skipDeck || this.deckDirty) { try { this.deckState = await this.deck.state(); this.deckDirty = false; } catch { /* the next pulse reads again */ } }
+    this.countSpoken();
+  }
   /** The deck's state as the contract read it (the package source `deckState`, handed to the pulse): the pulse makes no deck call of its own. */
-  seeDeck(st: DeckState): void { this.deckState = st; this.countSpoken(); }
+  seeDeck(st: DeckState): void { this.deckState = st; this.deckDirty = false; this.countSpoken(); }
   /** What the background proof reads as sound heard: a heartbeat that sound moved. A line is written when the deck says `playing` for the entry on air, at least 10 s of the device clock have passed since the last line (the first at once),
    *  and the deck's position (block, whole seconds) differs from the one at the last line, in either direction: seconds can fall at a block boundary (the earlier blocks are an estimate: Deck.snapshot, ChoirPlayback.spokenReport),
    *  and a new entry always differs. A deck that says playing while the position stands still writes nothing: that is the silence the check exists to catch. Numbers only. */
@@ -630,7 +641,7 @@ export class RadioRuntime {
   // Why the held list is native (a reason only native code can meet): on iOS shared code runs in the background only while audio is SOUNDING with the audio background mode, and may freeze in a gap, while a
   // block is synthesised or after a pause (docs/reference/exact/native-modules.md "Open questions", Exact docs/contract-for-agents.md:4929); on Android it freezes when the activity stops. The deck must
   // therefore hold the next entries itself (up to Deck.heldMax, only those whose sound needs no fetch) and play on alone; this keeps that list full while shared code runs. Unrun on a locked phone.
-  private async keepHeld(): Promise<void> {
+  private async keepHeld(freshDeck = false): Promise<void> {
     const epoch = this.epoch;
     const air = this.store.onAir();
     const parked = Boolean(air && this.parked === air.id);
@@ -641,7 +652,9 @@ export class RadioRuntime {
     for (const w of wanted) this.known.set(w.id, w);
     for (const id of [...this.known.keys()]) if (!this.store.entry(id)) this.known.delete(id);        // what left the sheet is forgotten (each held up to 8 KB of words)
     for (const id of [...this.heldSent.keys()]) if (!this.store.entry(id)) this.heldSent.delete(id);   // and so is what was handed to the deck for it (whole items as JSON)
-    try { await syncHeld(this.deck, wanted, this.heldSent); } catch { /* the deck did not answer: the next pump holds again */ }
+    try {
+      await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined);
+    } catch { /* the deck did not answer: the next pump holds again */ }
   }
 
   // ---- restart and sign-out ----
@@ -658,7 +671,7 @@ export class RadioRuntime {
    *  budget on the phone (the first restore was refused at 108 ms), and the mutation must complete. */
   private static async turnEnd(): Promise<void> {
     const sc = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-    if (sc?.yield) await sc.yield();
+    if (sc?.yield) { await sc.yield(); resetLapClock(); }
   }
 
   async restore(): Promise<void> {

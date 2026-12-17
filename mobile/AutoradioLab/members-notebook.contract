@@ -26,5 +26,7 @@ members Autoradio
   action contentKick
     csRun = csRun + 1
     send csync = contentSync(`${csKey}|${csRun + 1}`)
+  // Defer background content sync until after cold-launch audio startup settles so it never competes with first-sound playback.
   task contentSyncKick when acs.state == "signedIn" and hpg.visibilityState == "visible" key=csKey
-    after(1, contentKick)
+    after(3000, contentKick)
+  derive csState = match csync { case some(c) => c.state, case none => "" }

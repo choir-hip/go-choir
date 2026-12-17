@@ -42,11 +42,18 @@ export async function snapshot(call: Call): Promise<Snapshot> {
   const id = str(pick.computer_id);
   const s: Snapshot = { id, state: str(pick.state) || str(pick.status), epoch: 0, target: '' };
   const enc = segment(id);
-  try { const o = await call('GET', `/api/computers/${enc}/update`); if (isObj(o) && isObj(o.update_available)) s.target = str(o.update_available.target); } catch { /* the update signal is optional */ }
-  try {
-    const o = await call('GET', `/api/computers/${enc}/lifecycle/status`);
+  const [updRes, lifeRes] = await Promise.allSettled([
+    call('GET', `/api/computers/${enc}/update`),
+    call('GET', `/api/computers/${enc}/lifecycle/status`),
+  ]);
+  if (updRes.status === 'fulfilled') {
+    const o = updRes.value;
+    if (isObj(o) && isObj(o.update_available)) s.target = str(o.update_available.target);
+  }
+  if (lifeRes.status === 'fulfilled') {
+    const o = lifeRes.value;
     if (isObj(o)) { if (str(o.state) !== '') s.state = str(o.state); s.epoch = typeof o.realization_epoch === 'number' ? Math.trunc(o.realization_epoch) : 0; }
-  } catch { /* likewise */ }
+  }
   return s;
 }
 

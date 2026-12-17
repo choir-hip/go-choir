@@ -82,7 +82,9 @@ describe('pages', () => {
   test('P9 a write that lands after a sign-out began is removed', async () => {
     let release: () => void = () => undefined; const gate = new Promise<void>((r) => { release = r; });
     const slow = { fs: { readFile: async () => { throw new Error('ENOENT'); }, atomicWriteFile: async (p: string, d: Uint8Array) => { await gate; files.set(p, d); }, rm: async (p: string) => { files.delete(p); } } } as never;
-    const p = P.pagesOpen(slow, 'paper:front', ''); await new Promise((r) => setTimeout(r, 5)); nextGeneration(); release(); await p;
+    const v = await P.pagesOpen(slow, 'paper:front', '');
+    expect(v.top).toBe('paper:front');                                        // non-blocking: returns immediately while slow disk write is still in flight
+    await new Promise((r) => setTimeout(r, 5)); nextGeneration(); release(); await P.flushPages();
     expect(files.has(P.PAGES_FILE)).toBe(false);
   });
 });
@@ -134,6 +136,7 @@ describe('round 6', () => {
     await P.pagesView(slowFirst);
     const p1 = P.pagesOpen(slowFirst, 'paper:front', ''); await sleep(5); const p2 = P.pagesOpen(slowFirst, 'textures:', ''); await sleep(5); const p3 = P.pagesOpen(slowFirst, 'file:/', '');
     await Promise.all([p1, p2, p3]);
+    await P.flushPages();
     const saved = JSON.parse(new TextDecoder().decode(files.get(P.PAGES_FILE)!)) as { recency: string[] };
     expect(saved.recency[0]).toBe('file:/'); expect(saved.recency.length).toBe(4);
   });
