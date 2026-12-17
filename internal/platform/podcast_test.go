@@ -196,7 +196,7 @@ func TestPodcastClipsValidationAndPublicRead(t *testing.T) {
 	for name, in := range map[string]PodcastClipIn{
 		"not on the front":  clip("/nope", 10, 50),
 		"under five":        clip(harbor, 10, 12),
-		"over two minutes":  clip(harbor, 10, 200),
+		"over four minutes": clip(harbor, 10, 260),
 		"past the episode":  clip(harbor, 880, 930),
 		"unknown episode":   {StoryRoute: harbor, EpisodeID: "ep-x", Start: 1, End: 30, Quote: "q", Support: 0.9},
 		"support too high":  {StoryRoute: harbor, EpisodeID: id, Start: 1, End: 30, Quote: "the harbor", Support: 1.5},

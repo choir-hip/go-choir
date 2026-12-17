@@ -16,8 +16,8 @@ import (
 
 const (
 	podcastClipsMaxRoutes    = 60
-	podcastClipsDefaultLimit = 120
-	podcastClipsMaxLimit     = 200
+	podcastClipsDefaultLimit = 180
+	podcastClipsMaxLimit     = 300
 	podcastReadCacheTTL      = 30 * time.Second
 	podcastReadCacheEntries  = 256
 	// PodcastClipsDefaultWindow is how far back the unfiltered read looks.

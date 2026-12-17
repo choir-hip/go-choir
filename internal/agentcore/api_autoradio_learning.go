@@ -29,12 +29,15 @@ const (
 )
 
 type learningOp struct {
-	OpID            string  `json:"op_id"`
-	By              string  `json:"by,omitempty"`
-	Outcome         string  `json:"outcome,omitempty"`
-	LastBlock       int     `json:"last_block"`
-	EndedAt         string  `json:"ended_at,omitempty"`
-	PositionSeconds float64 `json:"position_seconds"`
+	OpID            string   `json:"op_id"`
+	By              string   `json:"by,omitempty"`
+	Outcome         string   `json:"outcome,omitempty"`
+	LastBlock       int      `json:"last_block"`
+	EndedAt         string   `json:"ended_at,omitempty"`
+	PositionSeconds float64  `json:"position_seconds"`
+	SecondsHeard    *float64 `json:"seconds_heard,omitempty"`
+	FractionHeard   *float64 `json:"fraction_heard,omitempty"`
+	KeepEnd         bool     `json:"keep_end,omitempty"`
 	// PositionSource says where position_seconds came from: "op" (the phone
 	// said it) or "sheet" (the sheet's own position when the op applied).
 	PositionSource string `json:"position_source,omitempty"`
@@ -45,25 +48,29 @@ type learningOp struct {
 }
 
 type learningRow struct {
-	ClaimID    string      `json:"claim_id"`
-	StretchID  string      `json:"stretch_id"`
-	SegmentID  string      `json:"segment_id"`
-	EntryID    string      `json:"entry_id"`
-	Kind       string      `json:"kind"`
-	Title      string      `json:"title"`
-	TakeID     string      `json:"take_id,omitempty"` // the take a take forecast was about
-	Telling    string      `json:"telling,omitempty"` // full or followup, as the DJ chose
-	PHeard     float64     `json:"p_heard"`
-	CausedBy   string      `json:"caused_by"`
-	ForecastAt string      `json:"forecast_at"`
-	Deadline   string      `json:"deadline"`
-	Status     string      `json:"status"` // settled, no_verdict, open or overdue
-	Outcome    string      `json:"outcome,omitempty"`
-	Heard      *bool       `json:"heard_through,omitempty"`
-	Brier      *float64    `json:"brier,omitempty"`
-	SettledAt  string      `json:"settled_at,omitempty"`
-	Reason     string      `json:"no_verdict_reason,omitempty"`
-	Op         *learningOp `json:"op,omitempty"`
+	ClaimID     string      `json:"claim_id"`
+	StretchID   string      `json:"stretch_id"`
+	SegmentID   string      `json:"segment_id"`
+	EntryID     string      `json:"entry_id"`
+	Kind        string      `json:"kind"`
+	Title       string      `json:"title"`
+	TakeID      string      `json:"take_id,omitempty"`      // the take a take forecast was about
+	ClipID      string      `json:"clip_id,omitempty"`      // the podcast clip a podcast_clip forecast was about
+	ClipShow    string      `json:"clip_show,omitempty"`    // show name of the podcast clip
+	ClipSeconds float64     `json:"clip_seconds,omitempty"` // duration of the podcast clip in seconds
+	ClipBand    string      `json:"clip_band,omitempty"`    // short (<60s), medium (60-120s), long (120s+)
+	Telling     string      `json:"telling,omitempty"`      // full or followup, as the DJ chose
+	PHeard      float64     `json:"p_heard"`
+	CausedBy    string      `json:"caused_by"`
+	ForecastAt  string      `json:"forecast_at"`
+	Deadline    string      `json:"deadline"`
+	Status      string      `json:"status"` // settled, no_verdict, open or overdue
+	Outcome     string      `json:"outcome,omitempty"`
+	Heard       *bool       `json:"heard_through,omitempty"`
+	Brier       *float64    `json:"brier,omitempty"`
+	SettledAt   string      `json:"settled_at,omitempty"`
+	Reason      string      `json:"no_verdict_reason,omitempty"`
+	Op          *learningOp `json:"op,omitempty"`
 }
 
 type learningCard struct {
@@ -196,7 +203,14 @@ func (h *APIHandler) HandleAutoradioLearning(w http.ResponseWriter, r *http.Requ
 		}
 		rows = append(rows, row)
 	}
-	ans := map[string]any{"scorecard": cs, "rows": rows, "truncated": card.Truncated || len(nvs) >= learningMaxNoVerdicts, "notebook": h.learningNotebook(ctx, ownerID, led, allClaims, card.Truncated)}
+	summary := buildListenSummary(ctx, led, ownerID, computer, allClaims, nil)
+	ans := map[string]any{
+		"scorecard":      cs,
+		"rows":           rows,
+		"truncated":      card.Truncated || len(nvs) >= learningMaxNoVerdicts,
+		"notebook":       h.learningNotebook(ctx, ownerID, led, allClaims, card.Truncated),
+		"listen_summary": summary,
+	}
 	if end < len(card.Claims) && end > start {
 		ans["next"] = card.Claims[end-1].ID
 	}
@@ -211,11 +225,41 @@ func (h *APIHandler) learningRow(ctx context.Context, led autoradioLedger, owner
 	}
 	row.EntryID = programmeEntryID(row.SegmentID)
 	row.TakeID = tagOf(v.Tags, "take:")
+	row.ClipID = tagOf(v.Tags, "clip:")
+	row.ClipBand = tagOf(v.Tags, "clip_band:")
+	if rawSec := tagOf(v.Tags, "clip_sec:"); rawSec != "" {
+		if f, perr := strconv.ParseFloat(rawSec, 64); perr == nil && f > 0 {
+			row.ClipSeconds = f
+		}
+	}
+	var clipStart float64
+	var hasClipStart bool
+	if rawStart := tagOf(v.Tags, "clip_start:"); rawStart != "" {
+		if f, perr := strconv.ParseFloat(rawStart, 64); perr == nil && f >= 0 {
+			clipStart, hasClipStart = f, true
+		}
+	}
 	row.Telling = tagOf(v.Tags, "telling:")
 	if seg, err := led.GetCommitmentRecord(ctx, ownerID, computer, segmentRecordID(row.StretchID, row.SegmentID)); err != nil {
 		return row, err
 	} else if seg != nil && seg.Directive != nil {
 		row.Title = seg.Directive.Objective
+		if show := seg.SubjectRefs["clip_show"]; show != "" {
+			row.ClipShow = show
+		}
+		if raw := seg.SubjectRefs["clip_seconds"]; raw != "" {
+			if f, perr := strconv.ParseFloat(raw, 64); perr == nil && f > 0 {
+				row.ClipSeconds = f
+			}
+		}
+		if raw := seg.SubjectRefs["clip_start"]; raw != "" {
+			if f, perr := strconv.ParseFloat(raw, 64); perr == nil && f >= 0 {
+				clipStart, hasClipStart = f, true
+			}
+		}
+	}
+	if row.ClipShow == "" {
+		row.ClipShow = tagOf(v.Tags, "show:")
 	}
 	opID := ""
 	if g, ok := calibration.Governing(v.Settlements, ""); ok {
@@ -258,6 +302,11 @@ func (h *APIHandler) learningRow(ctx context.Context, led autoradioLedger, owner
 				row.Op.Version, row.Op.By = b.Version, string(b.Op.By)
 				if b.Op.Ended != nil {
 					row.Op.Outcome, row.Op.LastBlock, row.Op.EndedAt = string(b.Op.Ended.Outcome), b.Op.Ended.LastBlock, b.Op.Ended.At
+					row.Op.KeepEnd = b.Op.Ended.KeepEnd
+					if b.Op.Ended.SecondsHeard != nil {
+						v := *b.Op.Ended.SecondsHeard
+						row.Op.SecondsHeard = &v
+					}
 				} else if b.Op.Op == runsheet.OpSkip {
 					row.Op.Outcome = string(runsheet.OutcomeSkipped)
 				} else if b.Op.State == runsheet.StateHeard {
@@ -267,9 +316,39 @@ func (h *APIHandler) learningRow(ctx context.Context, led autoradioLedger, owner
 					// The settlement's evidence is the op that cut this entry.
 					row.Op.Outcome, row.Op.Cutting = string(runsheet.OutcomeCut), true
 				}
-				// The op's position belongs to the entry the op names.
+				// The op's position belongs to the entry the op names. For podcast clips,
+				// raw position_seconds from AVPlayer/ExoPlayer is absolute episode time,
+				// so convert to clip-relative elapsed seconds only when clip_start is known.
 				if b.Op.PositionSeconds != nil && (b.Op.ID == row.EntryID || row.Status == "settled") {
 					row.Op.PositionSeconds, row.Op.PositionSource = *b.Op.PositionSeconds, "op"
+					if row.Op.SecondsHeard == nil {
+						if row.Kind == calibration.AutoradioKindClip {
+							if hasClipStart {
+								v := *b.Op.PositionSeconds - clipStart
+								if v < 0 {
+									v = 0
+								}
+								row.Op.SecondsHeard = &v
+							}
+						} else {
+							v := *b.Op.PositionSeconds
+							row.Op.SecondsHeard = &v
+						}
+					}
+				}
+				if row.Op.SecondsHeard != nil && row.ClipSeconds > 0 {
+					if row.Kind == calibration.AutoradioKindClip && !row.Op.KeepEnd && *row.Op.SecondsHeard > row.ClipSeconds+2.0 {
+						row.Op.KeepEnd = true
+					}
+					f := *row.Op.SecondsHeard / row.ClipSeconds
+					if f > 1 {
+						f = 1
+					}
+					if f < 0 {
+						f = 0
+					}
+					f = float64(int(f*100+0.5)) / 100
+					row.Op.FractionHeard = &f
 				}
 			}
 		}

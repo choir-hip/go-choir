@@ -159,11 +159,19 @@ func (c *programmeCall) writeSegment(ctx context.Context, s *programmeSegment) e
 	}
 	if s.ClipID != "" {
 		refs["clip_id"], refs["clip_seconds"] = s.ClipID, fmt.Sprint(s.ClipSeconds)
+		if s.ClipShow != "" {
+			refs["clip_show"] = s.ClipShow
+		}
+		if s.ClipRoute != "" {
+			refs["clip_route"] = s.ClipRoute
+		}
+		if s.ClipEnd > 0 {
+			refs["clip_start"], refs["clip_end"] = fmt.Sprint(s.ClipStart), fmt.Sprint(s.ClipEnd)
+		}
 		if s.ClipAudioURL != "" {
 			refs["clip_audio_url"] = s.ClipAudioURL
-			refs["clip_start"], refs["clip_end"] = fmt.Sprint(s.ClipStart), fmt.Sprint(s.ClipEnd)
-			refs["clip_show"], refs["clip_episode_title"], refs["clip_story_title"] = s.ClipShow, s.ClipEpisodeTitle, s.ClipStoryTitle
-			refs["clip_route"], refs["clip_version"] = s.ClipRoute, fmt.Sprint(s.ClipVersion)
+			refs["clip_episode_title"], refs["clip_story_title"] = s.ClipEpisodeTitle, s.ClipStoryTitle
+			refs["clip_version"] = fmt.Sprint(s.ClipVersion)
 			refs["clip_relocatable"] = fmt.Sprint(s.ClipRelocatable)
 		}
 	}
@@ -257,12 +265,13 @@ func (c *programmeCall) readSegments(ctx context.Context, stretchID string, n in
 		if id := rec.SubjectRefs["clip_id"]; id != "" {
 			s.ClipID = id
 			_, _ = fmt.Sscanf(rec.SubjectRefs["clip_seconds"], "%g", &s.ClipSeconds)
+			s.ClipShow = rec.SubjectRefs["clip_show"]
+			s.ClipRoute = rec.SubjectRefs["clip_route"]
 			if rec.SubjectRefs["clip_audio_url"] != "" {
 				s.ClipAudioURL = rec.SubjectRefs["clip_audio_url"]
 				_, _ = fmt.Sscanf(rec.SubjectRefs["clip_start"], "%g", &s.ClipStart)
 				_, _ = fmt.Sscanf(rec.SubjectRefs["clip_end"], "%g", &s.ClipEnd)
-				s.ClipShow, s.ClipEpisodeTitle, s.ClipStoryTitle = rec.SubjectRefs["clip_show"], rec.SubjectRefs["clip_episode_title"], rec.SubjectRefs["clip_story_title"]
-				s.ClipRoute = rec.SubjectRefs["clip_route"]
+				s.ClipEpisodeTitle, s.ClipStoryTitle = rec.SubjectRefs["clip_episode_title"], rec.SubjectRefs["clip_story_title"]
 				_, _ = fmt.Sscanf(rec.SubjectRefs["clip_version"], "%d", &s.ClipVersion)
 				s.ClipRelocatable = rec.SubjectRefs["clip_relocatable"] == "true"
 			}

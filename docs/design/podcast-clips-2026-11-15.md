@@ -97,8 +97,8 @@ phone / any client: GET /api/platform/podcast-clips   (public, bulk, one request
 5. **Not built tonight:** the managed transcription service; episode intake
    inside corpusd; Exa discovery (optional, second priority; if built it is
    an operator-run step that only adds feed and episode candidates to
-   intake); a desk custodian and precommitment records (R1); a forecast claim
-   per clip (a `podcast_clip` segment carries none tonight, R2); transcripts
+   intake); a desk custodian and precommitment records (R1); ~~a forecast claim
+   per clip (R2)~~ (closed 2026-12-17); transcripts
    for episodes of subscribed shows of a listener; deleting stale episodes
    and transcripts (R3: they stay until a retention rule exists); scoring of
    the support threshold; speaker labels; aligning clips across ad insertion (R4, measured 2026-11-15: NPR, NYT, Vox and Marketplace serve a different ad-stitched file on each download, 5 to 21% longer than the feed says; BBC and Pod Save America were identical). The worker stores the length it measured on the file it transcribed as `duration_seconds`; the phone skips a clip whose loaded item differs from it by more than about 3 seconds. Re-aligning by text, or keeping the exact file, is the real fix.
@@ -289,8 +289,8 @@ transcript inside its own times, on a featured feed, for a story on the front).
   `export` route, `format=txt`), the operator's episode list (`GET
   .../operator/podcasts/episodes`, all episodes, with `has_transcript`) and each
   transcribed episode's blocks (the signed-in `podcast-transcript` route); ranks
-  with `internal/podcastmatch` (overlapping 120 s windows on a 60 s stride, BM25
-  over normalised tokens with a tolerant match for names, a clip of 24 to 75 s (20 to 75 s until 2026-11-17) on
+  with `internal/podcastmatch` (updated 2026-12-17 to overlapping 240 s windows on a 90 s stride, BM25
+  over normalised tokens with a tolerant match for names, content-driven clips from the 24 s fingerprint floor and 45 s preferred substantive minimum up to 240 s on
   segment boundaries, a quote that is a prefix of what was said); keeps, for each
   story, the passages of episodes published from 48 hours before the story's last
   update to 6 hours after it, at most one per episode, best first; and writes
@@ -407,7 +407,7 @@ the clip: it looks `clip.clip_id` up in the set it fetched from 4.1 for
 `show`, `episode_title` and `quote` with the story it cites. `cites` is
 filled by the server from the clip's story, never by the model. A clip not in
 the request, or a `podcast_clip` line with no `clip`, is dropped like any
-invalid line. A `podcast_clip` carries no forecast fields (R2).
+invalid line. A `podcast_clip` carries forecast fields (`p_heard`, `caused_by`) and settles on run-sheet `ended` ops (R2 closed 2026-12-17).
 
 ### 4.3 Operator routes (the worker's, and nobody else's)
 
@@ -419,10 +419,10 @@ internal routes, which accept only the proxy's host credential.
 | Route | Body and answer |
 |---|---|
 | `POST /api/platform/operator/podcasts/episodes` | `{"episodes":[{"feed_url","guid","show","title","published","duration_seconds","enclosure_url","notes"}]}`, at most 200, `notes` cut to 2000 bytes; answers `{"recorded":n,"new":m,"skipped":k}`; an invalid item, or one of a feed that is not featured, is skipped, not refused |
-| `GET /api/platform/operator/podcasts/episodes?need=transcript&since=<RFC3339>&limit=<n>&scope=featured` | `{"episodes":[{"episode_id","feed_url","guid","show","title","published","duration_seconds","enclosure_url"}]}`, scheduled fairly (newest first within each feed), episodes with no transcript; `scope=featured` restricts to featured feeds (the public clip matcher) |
+| `GET /api/platform/operator/podcasts/episodes?need=transcript&since=<RFC3339>&limit=<n>&scope=featured&worker=<id>&claim=<k>&renew=<id,...>` | `{"episodes":[{"episode_id","feed_url","guid","show","title","published","duration_seconds","enclosure_url"}]}`, scheduled fairly (newest first within each feed), episodes with no transcript; `scope=featured` restricts to featured feeds (the public clip matcher); `worker` + `claim` (1–50) atomically leases episodes for 20 min across concurrent workers; `renew` extends active leases owned by `worker` (with `limit=0&claim=0`, renews without scanning DB) |
 | `GET /internal/platform/operator/podcasts/feeds?limit=<n>&offset=<n>` | `{"feeds":[{"feed_url","title","class"}],"next_offset":N,"has_more":bool}`; `limit` default 200 max 500, bounded to a 1.5 MiB encoded-JSON byte budget per page, `class` featured/subscribed, no account identity |
 | `PUT /api/platform/operator/podcasts/transcripts` | `{"episode_id","engine","audio_seconds","file_seconds","segments":[{"start","end","text"}]}`, at most 6 MB; `file_seconds` (optional) is the length of the whole file as downloaded and replaces the feed's duration as the episode's `duration_seconds`; answers `{"segments":n}` |
-| `PUT /api/platform/operator/podcasts/clips` | `{"clips":[{"story_route","episode_id","start","end","quote","support"}]}`, at most 200; the story must be on the front list, the episode known, 5 to 120 s, inside the episode, quote cut to 280 characters; answers `{"clips":n}`; the quote must occur in the episode's transcript within the clip's times and is cut on a word boundary to 280 characters, and the episode's feed must be featured. The clip id is made from story, episode and the start rounded to the second, so a repeat replaces |
+| `PUT /api/platform/operator/podcasts/clips` | `{"clips":[{"story_route","episode_id","start","end","quote","support"}]}`, at most 200; the story must be on the front list, the episode known, 5 to 240 s (raised from 120 s on 2026-12-17), inside the episode, quote cut to 280 characters; answers `{"clips":n}`; the quote must occur in the episode's transcript within the clip's times and is cut on a word boundary to 280 characters, and the episode's feed must be featured. Overlapping same-episode clips of the same story are superseded in place; a repeat replaces |
 | `PUT /api/platform/operator/podcasts/feeds/listed` | `{"feeds":[{"feed_url","title"}],"listed":true}` (default true), at most 200: features (or, with `listed:false`, unfeatures) feeds; it is the only way a feed becomes featured (account reports in `podcast-feeds-intake-2026-12-17.md` also create non-featured feed rows); the worker puts the seed list through it at each intake; answers `{"feeds":n}` |
 
 Enclosure and feed URLs must be `http` or `https`, with no credentials in the
@@ -475,8 +475,8 @@ path (3.5).
 
 ## 6. Residuals
 
-R1 no desk custodian (section 2). R2 no forecast claim per clip. R3 no
-retention for episodes and transcripts. R4 ad insertion offsets. R10 to R15 (section 3.4). R7 no server-side claim for more than one worker. R5 the
-window size is a guess to be scored against listening outcomes. R6 matching is by hand (3.5), so clips appear when the
+R1 no desk custodian (section 2). ~~R2 no forecast claim per clip~~ (closed 2026-12-17: `podcast_clip` emits `calib:autoradio` forecasts, settles on `ended`/`keep_end`/`seconds_heard`, and feeds deterministic listen-vs-skip summaries back into `POST /api/autoradio/programme`). R3 no
+retention for episodes and transcripts. R4 ad insertion offsets. R10 to R15 (section 3.4). ~~R7 no server-side claim for more than one worker~~ (closed 2026-12-17: short-TTL 20-minute worker leases on `GET /api/platform/operator/podcasts/episodes?need=transcript&worker=...&claim=...` coordinate `podcast-worker` on Node A and `podcast-worker-b` on Node B). R5 the
+window size is a guess to be scored against listening outcomes (now scored directly via `clip_band` short/medium/long completion rates in `listen_summary`). R6 matching is by hand (3.5), so clips appear when the
 operator runs `candidates`, judges and runs `put-clips`, not on a schedule; the
 automatic job is not built (3.6).

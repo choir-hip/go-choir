@@ -162,7 +162,25 @@ func (h *Handler) HandlePodcastEpisodes(w http.ResponseWriter, r *http.Request) 
 			limit = podcastMaxEpisodeListing
 		}
 		featuredOnly := strings.TrimSpace(q.Get("scope")) == "featured"
-		list, err := h.service.ListPodcastEpisodes(r.Context(), q.Get("need") == "transcript", since, limit, featuredOnly)
+		workerID := strings.TrimSpace(q.Get("worker"))
+		claimCount := 0
+		if rawClaim := strings.TrimSpace(q.Get("claim")); rawClaim != "" {
+			n, err := strconv.Atoi(rawClaim)
+			if err != nil || n < 0 {
+				writeJSON(w, http.StatusBadRequest, apiError{Error: "claim must be a non-negative integer"})
+				return
+			}
+			claimCount = n
+		}
+		var renewIDs []string
+		if rawRenew := strings.TrimSpace(q.Get("renew")); rawRenew != "" {
+			for _, part := range strings.Split(rawRenew, ",") {
+				if id := strings.TrimSpace(part); id != "" {
+					renewIDs = append(renewIDs, id)
+				}
+			}
+		}
+		list, err := h.service.ListPodcastEpisodesForWorker(r.Context(), q.Get("need") == "transcript", since, limit, featuredOnly, workerID, claimCount, renewIDs...)
 		if err != nil {
 			podcastFail(w, "episode list", err)
 			return

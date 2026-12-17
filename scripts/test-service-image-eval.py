@@ -113,7 +113,8 @@ def host_ok(tmpfiles, ro, etc, services, activation, expect_home_activation=True
 
 CATALOG_ENV = "VMCTL_SERVICE_CATALOG=/etc/choir/service-catalog.json"
 PROBE_SHAPE = {"sizes": (1, 256, 1), "maxes": (1, 256, 1), "reach": {}, "secrets": None, "guest_port": 8085, "http_ingress": None}
-WORKER_SHAPE = {"sizes": (6, 4608, 8), "maxes": (6, 5120, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"], "guest_port": 8085, "http_ingress": None}
+WORKER_SHAPE = {"sizes": (8, 6144, 8), "maxes": (8, 6656, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"], "guest_port": 8085, "http_ingress": None}
+WORKER_B_SHAPE = {"sizes": (6, 4608, 8), "maxes": (6, 5120, 8), "reach": {"dns": True, "public_tcp": [80, 443], "host_tcp": [8082]}, "secrets": ["podcast-api-key"], "guest_port": 8085, "http_ingress": None}
 TUWUNEL_SHAPE = {"sizes": (2, 512, 4), "maxes": (2, 512, 4), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["login-jwt-pub", "registration-shared-secret"], "guest_port": 8090, "http_ingress": {"guest_port": 8008, "host_port": 18008}}
 SYNAPSE_SHAPE = {"sizes": (2, 1024, 8), "maxes": (2, 1024, 8), "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["login-jwt-pub", "registration-shared-secret"], "guest_port": 8091, "http_ingress": {"guest_port": 8008, "host_port": 18009}}
 def declared_ok(catalog, ceiling, home_env, site_env, services="probe", site="node-a", shape=PROBE_SHAPE):
@@ -194,9 +195,9 @@ if "--selftest" in sys.argv:
     assert declared_ok(cat, cei, [], []), "home with no catalog path passed"
     assert declared_ok(cat, cei, [CATALOG_ENV], [CATALOG_ENV]), "a site with a catalog path passed"
     # the worker's shape: sizes, maxima, reach in both files, the secret name in the ceiling only
-    wrow = {"name": "podcast-worker", "image": "c" * 32, "site": "node-a", "vcpu": 6, "mem_mib": 4608, "disk_gib": 8, "guest_port": 8085, "persistence": "cache",
+    wrow = {"name": "podcast-worker", "image": "c" * 32, "site": "node-a", "vcpu": 8, "mem_mib": 6144, "disk_gib": 8, "guest_port": 8085, "persistence": "cache",
             "reach": {"dns": True, "public_tcp": [80, 443]}, "desired": "running"}
-    wcei = {"image": "c" * 32, "max_vcpu": 6, "max_mem_mib": 5120, "max_disk_gib": 8, "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"]}
+    wcei = {"image": "c" * 32, "max_vcpu": 8, "max_mem_mib": 6656, "max_disk_gib": 8, "reach": {"dns": True, "public_tcp": [80, 443]}, "secrets": ["podcast-api-key"]}
     def wd(row=wrow, cei=wcei, **kw):
         return declared_ok(json.dumps({"services": [row]}), json.dumps({"services": {"podcast-worker": cei}}), [CATALOG_ENV], [], services="podcast-worker", shape=WORKER_SHAPE, **kw)
     assert wd() == [], "the good worker declaration was refused"
@@ -212,7 +213,7 @@ if "--selftest" in sys.argv:
     assert wd(cei=dict(wcei, max_mem_mib=8192)), "a bigger ceiling passed"
     assert wd(cei=dict(wcei, max_disk_gib=9)), "a disk ceiling above the design passed"
     assert declared_ok(json.dumps({"services": [wrow]}), json.dumps({"services": {"podcast-worker": wcei}}), [CATALOG_ENV], [], services="podcast-worker"), "the worker passed as a probe"
-    assert not budget_bad(5568, 6144, 13, 64) and budget_bad(6145, 6144, 13, 64) and budget_bad(5568, 6144, 65, 64), "the budget check cannot fail"
+    assert not budget_bad(7104, 8192, 13, 64) and budget_bad(8193, 8192, 13, 64) and budget_bad(7104, 8192, 65, 64), "the budget check cannot fail"
     print("selftest: ok (a wrong directory, another image, an empty snippet, and a host missing or doubling the rule, the read-only path or the catalog are each refused)"); sys.exit(0)
 
 if shutil.which("nix") is None:
@@ -272,9 +273,10 @@ SITE = '{ choirSite.isHome = lib.mkForce false; choirSite.siteId = lib.mkForce "
 FACTS_IMAGES = r'''
 let
   im = import (f.outPath + "/nix/service-images.nix") { };
-  p = im.probe; wk = im."podcast-worker";
+  p = im.probe; wk = im."podcast-worker"; wkb = im."podcast-worker-b";
 in {
   workerId = wk.id; workerImageDrv = wk.image.drvPath;
+  workerBId = wkb.id; workerBImageDrv = wkb.image.drvPath;
   imageDrv = p.image.drvPath; id = p.id; toplevelDrv = p.toplevel.drvPath; facts = p.facts // { healthUnit = null; };
   healthScript = p.facts.healthUnit;
   hostNixpkgs = lib.version;
@@ -503,7 +505,7 @@ def wrapped(*extra):
 w1 = wrapped()
 w2 = wrapped("--override-input", "go-choir/nixpkgs", f"github:{kern['owner']}/{kern['repo']}/{kern['rev']}")
 check("E4 the two evaluations really had different host nixpkgs", w1["hostRev"] != w2["hostRev"], w1["hostRev"])
-check("E4 two host nixpkgs give one image id (home's catalog names it)", rowof(w1["catalog"], "probe")["image"] == rowof(w2["catalog"], "probe")["image"] == h["id"] and rowof(w1["catalog"], "podcast-worker")["image"] == rowof(w2["catalog"], "podcast-worker")["image"] == h["workerId"] and rowof(w1["catalog"], "matrix-tuwunel")["image"] == rowof(w2["catalog"], "matrix-tuwunel")["image"] == h["tuwunelId"] and rowof(w1["catalog"], "matrix-synapse")["image"] == rowof(w2["catalog"], "matrix-synapse")["image"] == h["synapseId"], f"{w1['catalog']} / {w2['catalog']}")
+check("E4 two host nixpkgs give one image id (home's catalog names it)", rowof(w1["catalog"], "probe")["image"] == rowof(w2["catalog"], "probe")["image"] == h["id"] and rowof(w1["catalog"], "podcast-worker")["image"] == rowof(w2["catalog"], "podcast-worker")["image"] == h["workerId"] and rowof(w1["catalog"], "podcast-worker-b")["image"] == rowof(w2["catalog"], "podcast-worker-b")["image"] == h["workerBId"] and rowof(w1["catalog"], "matrix-tuwunel")["image"] == rowof(w2["catalog"], "matrix-tuwunel")["image"] == h["tuwunelId"] and rowof(w1["catalog"], "matrix-synapse")["image"] == rowof(w2["catalog"], "matrix-synapse")["image"] == h["synapseId"], f"{w1['catalog']} / {w2['catalog']}")
 print(f"     host nixpkgs {w1['hostRev'][:8]} vs {w2['hostRev'][:8]}: one id {h['id'][:12]}")
 
 # --- E5: what the host carries (absolute; the predicate is host_ok, mutated in --selftest) ----
@@ -524,7 +526,7 @@ check("E6 the ceiling has schema 1, a positive budget and the same keys as the G
       and set(ceil["budget"]) == {"mem_mib", "disk_gib", "min_free_disk_gib", "min_free_mem_mib"} and set(c) == {"image", "max_vcpu", "max_mem_mib", "max_disk_gib"}, ceil)
 check("E6 home's catalog and the site's ceiling name the same image id", c["image"] == row["image"] == h["id"], (c["image"], row["image"], h["id"]))
 check("E6 the ceiling's maxima equal the declared sizes by default", (c["max_vcpu"], c["max_mem_mib"], c["max_disk_gib"]) == (row["vcpu"], row["mem_mib"], row["disk_gib"]), c)
-check("E6 only home renders the catalog, and both home and a site render their own ceiling (S5b)", h["homeHasCeiling"] and not h["siteHasCatalog"] and sorted(json.loads(h["homeCeiling"])["services"]) == ["matrix-synapse"])
+check("E6 only home renders the catalog, and both home and a site render their own ceiling (S5b)", h["homeHasCeiling"] and not h["siteHasCatalog"] and sorted(json.loads(h["homeCeiling"])["services"]) == ["matrix-synapse", "podcast-worker-b"])
 e = json.loads(h["emptyCeiling"])
 check("E6 a site that declares nothing still renders a valid, empty ceiling", e["schema"] == 1 and e["services"] == {}, e)
 
@@ -555,8 +557,15 @@ bud = json.loads(h["nodeACeiling"])["budget"]
 charge = sum(rowof(h["headCatalog"], n)["mem_mib"] + 64 for n in nceil); disk = sum(rowof(h["headCatalog"], n)["disk_gib"] for n in nceil)
 bad = budget_bad(charge, bud["mem_mib"], disk, bud["disk_gib"])
 check("E14 the declared services' summed charges (MiB plus 64 VMM overhead, GiB of disk) fit the budget Node A renders", not bad, (bad, charge, disk, bud))
-check("E14 Node A's service budget is 6144 MiB (min free 4096) and the summed charges are 5568 MiB (probe 320 + matrix-tuwunel 576 + podcast-worker 4672) and 13 GiB of 64",
-      bud["mem_mib"] == 6144 and bud["min_free_mem_mib"] == 4096 and charge == 5568 and disk == 13 and not bad, (bud, charge, disk, bad))
+check("E14 Node A's service budget is 8192 MiB (min free 4096) and the summed charges are 7104 MiB (probe 320 + matrix-tuwunel 576 + podcast-worker 6208) and 13 GiB of 64",
+      bud["mem_mib"] == 8192 and bud["min_free_mem_mib"] == 4096 and charge == 7104 and disk == 13 and not bad, (bud, charge, disk, bad))
+bad_wb = declared_ok(h["headCatalog"], h["homeCeiling"], h["headHomeEnv"], None, services="podcast-worker-b", site="node-b", shape=WORKER_B_SHAPE)
+check("E14b home's catalog row and Node B's ceiling name podcast-worker-b with every shared fact (6 vCPU, 4608 MiB, 8 GiB, reach dns+80/443, secret name in ceiling only)", not bad_wb, bad_wb)
+wbrow = rowof(h["headCatalog"], "podcast-worker-b")
+hceil = json.loads(h["homeCeiling"])["services"]
+check("E14b podcast-worker-b has its own valid image id distinct from podcast-worker and probe",
+      wbrow["image"] == hceil["podcast-worker-b"]["image"] == h["workerBId"] and h["workerBId"] != h["workerId"] and h["workerBId"] != h["id"] and RID.match(h["workerBId"]),
+      (wbrow["image"], hceil["podcast-worker-b"]["image"], h["workerBId"], h["workerId"]))
 
 # --- E7: the image ---------------------------------------------------------------------
 f = h["facts"]
@@ -584,10 +593,12 @@ print(f"     image drv {short(h['imageDrv'])}: home toplevel {short(h['homeTop']
 check("E10 home's toplevel derivation does not reference a service image placed only on a remote site", h["imageDrv"] not in home_cl and h["tuwunelImageDrv"] not in home_cl)
 check("E10 the site's toplevel derivation does reference its placed service images and not home-only ones", h["imageDrv"] in site_cl and h["tuwunelImageDrv"] in site_cl and h["synapseImageDrv"] not in site_cl)
 check("E10b (S5b) services placed on home (node-b) pass assertions, render into home's ceiling, materialize on home, and enter home's toplevel closure",
-      h["homePlacedFailed"] == [] and sorted(json.loads(h["homePlacedCeiling"])["services"]) == ["matrix-synapse", "probe"]
-      and activation_ok(h["homePlacedActivation"], [h["id"], h["synapseId"]]) and h["imageDrv"] in home_placed_cl and h["synapseImageDrv"] in home_cl,
+      h["homePlacedFailed"] == [] and sorted(json.loads(h["homePlacedCeiling"])["services"]) == ["matrix-synapse", "podcast-worker-b", "probe"]
+      and activation_ok(h["homePlacedActivation"], [h["id"], h["synapseId"], h["workerBId"]]) and h["imageDrv"] in home_placed_cl and h["synapseImageDrv"] in home_cl and h["workerBImageDrv"] in home_cl,
       (h["homePlacedFailed"], h["homePlacedCeiling"][:200], h["homePlacedActivation"][:200]))
-check("E14 home's toplevel derivation does not reference the worker image's derivation, and the site's does", h["workerImageDrv"] not in home_cl and h["workerImageDrv"] in site_cl, (h["workerImageDrv"] in home_cl, h["workerImageDrv"] in site_cl))
+check("E14 home's toplevel derivation does not reference the Node A worker image's derivation, and the site's does; Node B worker image is on home and not on Node A",
+      h["workerImageDrv"] not in home_cl and h["workerImageDrv"] in site_cl and h["workerBImageDrv"] in home_cl and h["workerBImageDrv"] not in site_cl,
+      (h["workerImageDrv"] in home_cl, h["workerImageDrv"] in site_cl, h["workerBImageDrv"] in home_cl, h["workerBImageDrv"] in site_cl))
 
 # --- E15 (S7): generic service HTTP ingress + automatic Caddy vhost on node-a and node-b -----
 ing_cat = rowof(h["nodeAIngCatalog"], "probe")
@@ -700,12 +711,22 @@ in {
   fence = c.choirPodcastWorker.fenceRules; ports = c.choirPodcastWorker.ownAddressTcpPorts;
   workload = c.choirService.workloadUnit; secrets = c.choirService.secrets;
   jobs = c.choirPodcastWorker.jobs; spool = c.choirPodcastWorker.spoolGiB; floor = c.choirPodcastWorker.spoolFloorGiB;
+  workerId = c.choirPodcastWorker.workerId; maxEpisodes = c.choirPodcastWorker.maxEpisodes;
+  enableIntake = c.choirPodcastWorker.enableIntake; localTracksOnly = c.choirPodcastWorker.localTracksOnly; enableRepair = c.choirPodcastWorker.enableRepair;
+  server = c.choirPodcastWorker.server; homeProxyPort = c.choirPodcastWorker.homeProxyPort;
+  hasApiProxy = s ? "go-choir-podcast-api-proxy";
+  apiProxyDynUser = if s ? "go-choir-podcast-api-proxy" then s.go-choir-podcast-api-proxy.serviceConfig.DynamicUser or false else false;
+  apiProxyCred = if s ? "go-choir-podcast-api-proxy" then s.go-choir-podcast-api-proxy.serviceConfig.LoadCredential or null else null;
+  apiProxyInaccessible = if s ? "go-choir-podcast-api-proxy" then s.go-choir-podcast-api-proxy.serviceConfig.InaccessiblePaths or [] else [];
+  apiProxyListen = if c.systemd.sockets ? "go-choir-podcast-api-proxy" then c.systemd.sockets.go-choir-podcast-api-proxy.socketConfig.ListenStream or null else null;
+  feedsIpAllow = feeds.IPAddressAllow or [];
   uids = map (n: c.users.users.${n}.uid) [ "go-choir-podcast-worker" "go-choir-podcast-decode" "go-choir-podcast-models" ];
   sourceDirs = c.system.build.podcastWorkerSourceDirs;
   health = c.systemd.services.choir-service-health.environment;
 }
 '''
 wc = ev(head, WCFG)
+wcb = ev(head, WCFG.replace('"podcast-worker"', '"podcast-worker-b"'))
 check("W3-4 the feeds unit loads the key from /run/choir-secrets and the decode unit has no credential, no key path and no network",
       wc["feedsCred"] == "podcast-api-key:/run/choir-secrets/podcast-api-key" and wc["decodeCred"] is None and wc["decodeNet"] is True and wc["decodeScriptNamesKey"] is False, wc)
 check("W3-4 every assertion of the guest holds and there is no nftables manager", wc["failed"] == [] and wc["nftables"] is False, wc["failed"])
@@ -714,7 +735,17 @@ check("W3-4 /var/lib is the bind mount of /mnt/persistent/var-lib", len(vl) == 1
 check("W3-4 the image has no own-address port and its fence has no empty set (an empty `tcp dport {  }` fails to load and feeds never starts)", wc["ports"] == [] and re.search(r"\{\s*\}", wc["fence"]) is None and 'oifname "lo" reject' in wc["fence"], (wc["ports"], wc["fence"]))
 check("W3-4 the secrets drive is mounted for the key's name and the health responder is given it", any(m["where"] == "/run/choir-secrets" and m["options"].startswith("ro,") for m in wc["mounts"]) and wc["secrets"] == ["podcast-api-key"] and wc["health"].get("CHOIR_SERVICE_SECRETS") == "podcast-api-key", (wc["mounts"], wc["health"]))
 check("W3-4 two public nameservers and no resolved", len(wc["nameservers"]) == 2 and wc["resolved"] is False, wc["nameservers"])
-check("W3-4 the workload is the decode unit; five tstt jobs, a 4 GiB spool, a 1 GiB floor", wc["workload"] == "go-choir-podcast-decode.service" and (wc["jobs"], wc["spool"], wc["floor"]) == (5, 4, 1), wc)
+check("W3-4 the workload is the decode unit; seven tstt jobs, workerId podcast-worker, maxEpisodes 150, localTracksOnly true, a 4 GiB spool, a 1 GiB floor",
+      wc["workload"] == "go-choir-podcast-decode.service" and wc["hasApiProxy"] is False and wc["feedsIpAllow"] == []
+      and (wc["jobs"], wc["spool"], wc["floor"], wc["workerId"], wc["maxEpisodes"], wc["enableIntake"], wc["localTracksOnly"], wc["enableRepair"]) == (7, 4, 1, "podcast-worker", 150, True, True, True), wc)
+check("W3-4b podcast-worker-b (Node B secondary) evaluates cleanly with 5 tstt jobs, workerId podcast-worker-b, intake=false, localTracksOnly=true, repair=false, and zero-credential loopback home proxy to :8082",
+      wcb["failed"] == [] and wcb["workload"] == "go-choir-podcast-decode.service" and wcb["feedsCred"] == "podcast-api-key:/run/choir-secrets/podcast-api-key"
+      and wcb["decodeCred"] is None and wcb["decodeNet"] is True
+      and wcb["server"] == "http://127.0.0.1:18082" and wcb["homeProxyPort"] == 18082 and wcb["ports"] == [18082]
+      and wcb["feedsIpAllow"] == ["127.0.0.1/32"] and 'oifname "lo" tcp dport { 18082 } accept' in wcb["fence"]
+      and wcb["hasApiProxy"] is True and wcb["apiProxyDynUser"] is True and wcb["apiProxyCred"] is None
+      and wcb["apiProxyListen"] == "127.0.0.1:18082" and "-/run/choir-secrets" in wcb["apiProxyInaccessible"]
+      and (wcb["jobs"], wcb["spool"], wcb["floor"], wcb["workerId"], wcb["maxEpisodes"], wcb["enableIntake"], wcb["localTracksOnly"], wcb["enableRepair"]) == (5, 4, 1, "podcast-worker-b", 150, False, True, False), wcb)
 check("W3-4 the module's users have fixed ids", all(isinstance(u, int) for u in wc["uids"]) and len(set(wc["uids"])) == 3, wc["uids"])
 check("W3-4 the package set carries the listed source directories (that the narrow source is used is W3-1's control)", wc["sourceDirs"] == [l.split("#")[0].strip() for l in open("nix/services/podcast-worker-go-dirs.txt") if l.split("#")[0].strip()], wc["sourceDirs"])
 
@@ -960,9 +991,10 @@ bad_t = declared_ok(h["headCatalog"], h["nodeACeiling"], h["headHomeEnv"], h["no
 bad_s = declared_ok(h["headCatalog"], h["homeCeiling"], h["headHomeEnv"], None, services="matrix-synapse", site="node-b", shape=SYNAPSE_SHAPE)
 check("M-4 matrix-tuwunel catalog row and Node A ceiling match every contract field (2 vCPU, 512 MiB, 4 GiB, health 8090, httpIngress 8008->18008, reach dns+80/443, secrets in ceiling only)", not bad_t, bad_t)
 check("M-4 matrix-synapse catalog row and Node B (home) ceiling match every contract field (2 vCPU, 1024 MiB, 8 GiB, health 8091, httpIngress 8008->18009, reach dns+80/443, secrets in ceiling only)", not bad_s, bad_s)
-check("M-4 home materializes matrix-synapse and Node B budget holds it (1088 <= 4096 MiB, 8 <= 64 GiB)",
-      activation_ok(h["homeActivation"], [h["synapseId"]])
-      and not budget_bad(1024 + 64, json.loads(h["homeCeiling"])["budget"]["mem_mib"], 8, json.loads(h["homeCeiling"])["budget"]["disk_gib"]),
+check("M-4 home materializes matrix-synapse and podcast-worker-b, and Node B budget holds both (5760 <= 6144 MiB, 16 <= 64 GiB)",
+      activation_ok(h["homeActivation"], [h["synapseId"], h["workerBId"]])
+      and json.loads(h["homeCeiling"])["budget"]["mem_mib"] == 6144
+      and not budget_bad((1024 + 64) + (4608 + 64), json.loads(h["homeCeiling"])["budget"]["mem_mib"], 8 + 8, json.loads(h["homeCeiling"])["budget"]["disk_gib"]),
       (h["homeActivation"], h["homeCeiling"]))
 
 def matrix_vhost_ok(vhost_text, host, host_port):

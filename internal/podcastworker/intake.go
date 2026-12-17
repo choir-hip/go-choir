@@ -24,14 +24,15 @@ type feedList struct {
 
 const (
 	// feedPollConcurrency is how many featured/seed feeds are fetched at once.
-	// Every fetch still goes through SafeClient(60 s), so one slow feed has its
-	// own deadline and a failed feed is isolated from the rest.
-	feedPollConcurrency = 8
+	// Scaled to 16 for the 500-feed catalog; every fetch still goes through
+	// SafeClient(60 s), so one slow feed has its own deadline and a failed feed
+	// is isolated from the rest.
+	feedPollConcurrency = 16
 	// subscribedFeedPollConcurrency is the Phase 2 bound for subscribed-only
 	// feeds, and subscribedFeedsPerCycle is how many of them one intake cycle
 	// takes before advancing its rotating cursor.
-	subscribedFeedPollConcurrency = 4
-	subscribedFeedsPerCycle       = 80
+	subscribedFeedPollConcurrency = 8
+	subscribedFeedsPerCycle       = 120
 	feedMaxURLBytes               = 2048
 	feedMaxShowBytes              = 200
 )
@@ -39,7 +40,7 @@ const (
 // Budgets are variables so tests can shorten them without waiting minutes.
 var (
 	// featuredIntakeBudget bounds Phase 1 (seed + featured feeds) overall.
-	featuredIntakeBudget = 4 * time.Minute
+	featuredIntakeBudget = 6 * time.Minute
 	// subscribedIntakeBudget bounds Phase 2 (subscribed-only rotating slice).
 	subscribedIntakeBudget = 3 * time.Minute
 )
@@ -314,11 +315,11 @@ func RunIntake(ctx context.Context, c *Client, path string, perFeed int) error {
 
 // Run performs one two-phase intake cycle:
 //
-//	Phase 1 (seed + featured): fetched first with concurrency 8 and a bounded
+//	Phase 1 (seed + featured): fetched first with concurrency 16 and a bounded
 //	overall deadline (featuredIntakeBudget). Whatever completed is posted even
 //	if the deadline fires.
 //	Phase 2 (subscribed-only): the next rotating slice of at most
-//	subscribedFeedsPerCycle subscribed feeds, fetched with concurrency 4 and a
+//	subscribedFeedsPerCycle subscribed feeds, fetched with concurrency 8 and a
 //	bounded deadline (subscribedIntakeBudget), posting whatever completed.
 func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed int) error {
 	raw, err := os.ReadFile(path)

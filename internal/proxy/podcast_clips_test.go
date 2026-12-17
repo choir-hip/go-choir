@@ -153,6 +153,25 @@ func TestOperatorPodcastRoutesPassTheRosterGate(t *testing.T) {
 	if w := call(http.MethodGet, "/api/platform/operator/podcasts/episodes?need=transcript&limit=5&since=2026-11-15T00:00:00Z&evil=1", "", true); w.Code != http.StatusOK {
 		t.Fatalf("operator GET episodes = %d %s", w.Code, w.Body)
 	}
+	if w := call(http.MethodGet, "/api/platform/operator/podcasts/episodes?need=transcript&limit=50&worker=podcast-worker-b-1234&claim=5&renew=ep-1,ep-2&evil=1", "", true); w.Code != http.StatusOK {
+		t.Fatalf("operator GET episodes with worker+claim+renew = %d %s", w.Code, w.Body)
+	}
+	beforeBadClaim := count()
+	for _, badQuery := range []string{
+		"need=transcript&worker=bad/id&claim=1",
+		"need=transcript&worker=ok&claim=abc",
+		"need=transcript&worker=ok&claim=-1",
+		"need=transcript&worker=ok&claim=51",
+		"need=transcript&worker=ok&renew=bad/id",
+		"need=transcript&worker=ok&renew=ep-1,,ep-2",
+	} {
+		if w := call(http.MethodGet, "/api/platform/operator/podcasts/episodes?"+badQuery, "", true); w.Code != http.StatusBadRequest {
+			t.Fatalf("operator GET episodes %s = %d %s, want 400", badQuery, w.Code, w.Body)
+		}
+	}
+	if count() != beforeBadClaim {
+		t.Fatalf("invalid worker/claim params reached corpusd (%d calls)", count()-beforeBadClaim)
+	}
 	if w := call(http.MethodPut, "/api/platform/operator/podcasts/transcripts", `{"episode_id":"x"}`, true); w.Code != http.StatusOK {
 		t.Fatalf("operator PUT transcripts = %d", w.Code)
 	}
@@ -194,6 +213,7 @@ func TestOperatorPodcastRoutesPassTheRosterGate(t *testing.T) {
 	want := []string{
 		"POST " + platform.PodcastEpisodesPath + "?",
 		"GET " + platform.PodcastEpisodesPath + "?" + url.Values{"need": {"transcript"}, "limit": {"5"}, "since": {"2026-11-15T00:00:00Z"}}.Encode(),
+		"GET " + platform.PodcastEpisodesPath + "?" + url.Values{"need": {"transcript"}, "limit": {"50"}, "worker": {"podcast-worker-b-1234"}, "claim": {"5"}, "renew": {"ep-1,ep-2"}}.Encode(),
 		"PUT " + platform.PodcastTranscriptsPath + "?",
 		"PUT " + platform.PodcastClipsWritePath + "?",
 		"GET " + platform.PodcastOperatorFeedsPath + "?",
@@ -205,7 +225,7 @@ func TestOperatorPodcastRoutesPassTheRosterGate(t *testing.T) {
 	if strings.Join(podcastCalls, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("corpusd saw\n%s\nwant\n%s", strings.Join(podcastCalls, "\n"), strings.Join(want, "\n"))
 	}
-	if bodies[0] != `{"episodes":[]}` || bodies[2] != `{"episode_id":"x"}` {
+	if bodies[0] != `{"episodes":[]}` || bodies[3] != `{"episode_id":"x"}` {
 		t.Fatalf("bodies = %q", bodies)
 	}
 }

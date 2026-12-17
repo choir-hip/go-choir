@@ -30,8 +30,8 @@ const (
 // Only what station L1 can legitimately produce is accepted: mail and
 // podcast_note wait for their sources (programme design slices 3 and 6), and
 // answer and result belong to the turn route and the hand-offs.
-var programmeContentKinds = map[string]bool{"story": true, "update": true, "headlines": true, "take": true}
-var programmeOtherKinds = map[string]bool{"opening": true, "transition": true, "podcast_clip": true}
+var programmeContentKinds = map[string]bool{"story": true, "update": true, "headlines": true, "take": true, "podcast_clip": true}
+var programmeOtherKinds = map[string]bool{"opening": true, "transition": true}
 
 // programmeKindAliases are the old names of the two station kinds. A line that
 // still uses one is accepted and renamed, so a stored stretch and an old
@@ -300,16 +300,13 @@ func (in *programmeInput) checkLine(line string) (*programmeSegment, lineClass, 
 
 // checkClipLine finishes a podcast_clip line. The line names a clip of the
 // request and carries the DJ's lead-in as its text; the cite is the clip's own
-// story, filled here and never taken from the model, and the segment carries
-// no forecast (residual R2 of docs/design/podcast-clips-2026-11-15.md).
+// story, filled here and never taken from the model, and the segment carries a
+// precommitment forecast (p_heard and caused_by, validated like a story's) so
+// listen-vs-skip outcomes settle honestly (closing residual R2 of
+// docs/design/podcast-clips-2026-11-15.md).
 func (in *programmeInput) checkClipLine(seg *programmeSegment, raw map[string]json.RawMessage) (*programmeSegment, lineClass, string) {
 	if seg.Title == "" {
 		return invalidf("a podcast_clip needs a title")
-	}
-	_, hasP := raw["p_heard"]
-	_, hasC := raw["caused_by"]
-	if hasP || hasC {
-		return invalidf("a forecast field (p_heard or caused_by) on a podcast_clip, which carries none")
 	}
 	var id string
 	if err := json.Unmarshal(raw["clip"], &id); err != nil || id == "" {
@@ -322,6 +319,24 @@ func (in *programmeInput) checkClipLine(seg *programmeSegment, raw map[string]js
 	if in.usedClips[id] {
 		return invalidf("clip %q is already used in this stretch", truncate(id, 60))
 	}
+	if _, has := raw["p_heard"]; !has {
+		return invalidf("p_heard is missing")
+	}
+	p, reason := parseP(raw["p_heard"])
+	if reason != "" {
+		return invalidf("%s", reason)
+	}
+	if _, has := raw["caused_by"]; !has {
+		return invalidf("caused_by is missing")
+	}
+	var causedBy string
+	if err := json.Unmarshal(raw["caused_by"], &causedBy); err != nil {
+		return invalidf("caused_by is not a string")
+	}
+	if reason := in.checkCause(seg, causedBy); reason != "" {
+		return invalidf("%s", reason)
+	}
+	seg.P = p
 	if in.usedClips == nil {
 		in.usedClips = map[string]bool{}
 	}
@@ -329,6 +344,9 @@ func (in *programmeInput) checkClipLine(seg *programmeSegment, raw map[string]js
 	seg.ClipID, seg.ClipSeconds = id, ref.clip.Seconds
 	seg.ClipShow, seg.ClipEpisodeTitle = ref.clip.Show, ref.clip.EpisodeTitle
 	seg.ClipStoryTitle, seg.ClipRoute, seg.ClipVersion = ref.clip.StoryTitle, ref.clip.Route, ref.clip.Version
+	if seg.ClipRoute == "" && ref.cand != nil {
+		seg.ClipRoute = clipRouteKey(ref.cand.Route)
+	}
 	seg.ClipAudioURL, seg.ClipStart, seg.ClipEnd, seg.ClipRelocatable = ref.clip.AudioURL, ref.clip.Start, ref.clip.End, ref.clip.Relocatable
 	seg.Cites = []programmeCite{{Ref: ref.cand.ref, Role: "quoted", Label: truncate(oneLine(ref.cand.Title), programmeMaxLabel)}}
 	return seg, lineOK, ""

@@ -51,7 +51,10 @@ const (
 )
 
 func clipLine(over map[string]any) string {
-	m := map[string]any{"kind": "podcast_clip", "title": "Test Show on the harbour", "clip": clipA, "text": "Here is how Test Show put it this morning."}
+	m := map[string]any{
+		"kind": "podcast_clip", "title": "Test Show on the harbour", "clip": clipA,
+		"text": "Here is how Test Show put it this morning.", "p_heard": 0.72, "caused_by": "importance",
+	}
 	for k, v := range over {
 		if v == nil {
 			delete(m, k)
@@ -107,7 +110,7 @@ func TestC1_ClipBoundsAreRequestRefusals(t *testing.T) {
 	}
 }
 
-func TestC2_C3_C4_AClipSegmentIsStreamedWithItsStoryAndNoForecast(t *testing.T) {
+func TestC2_C3_C4_AClipSegmentIsStreamedWithItsStoryAndForecast(t *testing.T) {
 	// Three invalid lines in a row end the call, so the story lines between
 	// them keep the streak short.
 	script := linesScript(
@@ -119,8 +122,8 @@ func TestC2_C3_C4_AClipSegmentIsStreamedWithItsStoryAndNoForecast(t *testing.T) 
 		clipLine(nil), // a clip plays once in a stretch: its second use is dropped
 		clipLine(map[string]any{"title": nil}),
 		titled("Third", map[string]any{"cites": []any{"pub:budget-3@v1"}}),
-		clipLine(map[string]any{"p_heard": 0.5}),
-		clipLine(map[string]any{"caused_by": "importance"}),
+		clipLine(map[string]any{"p_heard": nil}),   // missing p_heard dropped
+		clipLine(map[string]any{"caused_by": nil}), // missing caused_by dropped
 		titled("Fourth", map[string]any{"cites": []any{"pub:budget-3@v1"}}),
 		clipLine(map[string]any{"text": ""}),
 		clipLine(map[string]any{"clip": clipB, "cites": []any{"pub:budget-3@v1"}}), // the model's cite is ignored, the line stands
@@ -146,6 +149,9 @@ func TestC2_C3_C4_AClipSegmentIsStreamedWithItsStoryAndNoForecast(t *testing.T) 
 		if s["cut_at"] != "segment" {
 			t.Errorf("C3: cut_at = %v, want segment", s["cut_at"])
 		}
+		if s["claim_id"] == "" || s["claim_id"] == nil || s["p_heard"] != 0.72 || s["caused_by"] != "importance" {
+			t.Errorf("C3: clip forecast missing on segment event: %v", s)
+		}
 		clip, _ := s["clip"].(map[string]any)
 		if clip == nil || clip["clip_id"] != clipA || clip["story_ref"] != "pub:harbour-1@v1" || clip["seconds"] != 56.5 {
 			t.Errorf("C3: clip object = %v", s["clip"])
@@ -162,16 +168,16 @@ func TestC2_C3_C4_AClipSegmentIsStreamedWithItsStoryAndNoForecast(t *testing.T) 
 			t.Errorf("C3: the cite is the clip's own story, got %v", c)
 		}
 	}
-	// (C4) one claim, for the story; none for the clips.
+	// (C4) 4 story claims + 2 podcast_clip claims = 6 forecast claims.
 	id := stretchIDOf(t, evs)
-	if n := len(stretchClaims(t, rt, id)); n != 4 {
-		t.Errorf("C4: %d claims, want 4 (the four stories', none for a clip)", n)
+	if n := len(stretchClaims(t, rt, id)); n != 6 {
+		t.Errorf("C4: %d claims, want 6 (4 stories + 2 podcast clips)", n)
 	}
 	rec := getRecord(t, rt, segmentRecordID(id, clips[0]["segment_id"].(string)))
-	if rec == nil || rec.SubjectRefs["clip_id"] != clipA || rec.SubjectRefs["forecast"] != "false" {
+	if rec == nil || rec.SubjectRefs["clip_id"] != clipA || rec.SubjectRefs["forecast"] != "true" || rec.SubjectRefs["clip_show"] != "Test Show" {
 		t.Fatalf("C4: the clip segment record = %+v", rec)
 	}
-	// A replay returns the same clip segment.
+	// A replay returns the same clip segment with its claim and forecast.
 	_, again := progRun(t, rt, progBody(withClips(clipFixture(clipA))))
 	var replayed []map[string]any
 	for _, s := range segmentEvents(again) {
@@ -179,8 +185,8 @@ func TestC2_C3_C4_AClipSegmentIsStreamedWithItsStoryAndNoForecast(t *testing.T) 
 			replayed = append(replayed, s)
 		}
 	}
-	if len(replayed) != 2 || replayed[0]["clip"] == nil || replayed[0]["cut_at"] != "segment" {
-		t.Errorf("C4: the replay lost the clip: %+v", replayed)
+	if len(replayed) != 2 || replayed[0]["clip"] == nil || replayed[0]["cut_at"] != "segment" || replayed[0]["claim_id"] != clips[0]["claim_id"] {
+		t.Errorf("C4: the replay lost the clip or claim: %+v", replayed)
 	}
 }
 

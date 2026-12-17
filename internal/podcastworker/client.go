@@ -23,6 +23,10 @@ type Client struct {
 	Base string
 	key  string
 	HTTP *http.Client
+	// WorkerID, when non-empty, identifies this worker instance to the platform's
+	// multi-worker episode lease table so concurrent workers (e.g. node-a and
+	// node-b) divide transcription without duplicating downloads or work.
+	WorkerID string
 
 	requests atomic.Int64
 }
@@ -160,9 +164,21 @@ type PendingEpisode struct {
 
 // PendingEpisodes lists episodes with no transcript, newest first.
 func (c *Client) PendingEpisodes(ctx context.Context, since time.Time, limit int) ([]PendingEpisode, error) {
+	return c.PendingEpisodesClaim(ctx, since, limit, 0)
+}
+
+// PendingEpisodesClaim lists episodes with no transcript, requesting short-TTL
+// leases for up to claim episodes when WorkerID is set and claim > 0.
+func (c *Client) PendingEpisodesClaim(ctx context.Context, since time.Time, limit, claim int) ([]PendingEpisode, error) {
 	q := url.Values{"need": {"transcript"}, "limit": {fmt.Sprint(limit)}}
 	if !since.IsZero() {
 		q.Set("since", since.UTC().Format(time.RFC3339))
+	}
+	if w := strings.TrimSpace(c.WorkerID); w != "" {
+		q.Set("worker", w)
+		if claim > 0 {
+			q.Set("claim", fmt.Sprint(claim))
+		}
 	}
 	var ans struct {
 		Episodes []PendingEpisode `json:"episodes"`
@@ -171,6 +187,25 @@ func (c *Client) PendingEpisodes(ctx context.Context, since time.Time, limit int
 		return nil, err
 	}
 	return ans.Episodes, nil
+}
+
+// RenewEpisodeClaims extends this worker's in-flight episode leases on the
+// platform so long-running transcriptions (>20 min) stay leased for their full
+// duration and recover cleanly after a corpusd restart. No-op when WorkerID or
+// episodeIDs is empty.
+func (c *Client) RenewEpisodeClaims(ctx context.Context, episodeIDs []string) error {
+	w := strings.TrimSpace(c.WorkerID)
+	if w == "" || len(episodeIDs) == 0 {
+		return nil
+	}
+	q := url.Values{
+		"need":   {"transcript"},
+		"limit":  {"0"},
+		"claim":  {"0"},
+		"worker": {w},
+		"renew":  {strings.Join(episodeIDs, ",")},
+	}
+	return c.do(ctx, http.MethodGet, opBase+"episodes?"+q.Encode(), nil, nil)
 }
 
 // PutTranscript stores one episode's transcript.

@@ -24,6 +24,7 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ const (
 	podcastMaxSegmentBytes       = 2000
 	podcastMaxClipsPerRequest    = 200
 	podcastClipMinSeconds        = 5.0
-	podcastClipMaxSeconds        = 120.0
+	podcastClipMaxSeconds        = 240.0
 	podcastQuoteMaxRunes         = 280
 	// podcastClipsPerStory is how many clips one story shows.
 	podcastClipsPerStory = 3
@@ -461,7 +462,121 @@ func checkPodcastEpisode(e PodcastEpisodeIn) (PodcastEpisode, error) {
 const (
 	podcastEpisodeInitialPerFeed = 3
 	podcastEpisodeFetchBudget    = 60000
+	// podcastEpisodeClaimTTL bounds how long an in-memory worker lease holds an
+	// episode out of other workers' need=transcript listings. If a worker dies
+	// mid-episode, its lease expires automatically and another worker picks it up.
+	podcastEpisodeClaimTTL = 20 * time.Minute
+	podcastMaxClaimPerCall = 50
 )
+
+var (
+	podcastWorkerIDRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	podcastEpisodeIDRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+)
+
+type podcastEpisodeClaim struct {
+	WorkerID  string
+	ExpiresAt time.Time
+}
+
+func (s *Service) podcastNow() time.Time {
+	if s.podcastClaimClock != nil {
+		return s.podcastClaimClock().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// renewPodcastClaims extends active leases owned by workerID (or re-establishes
+// leases for unclaimed episodes, e.g. after a corpusd restart) without ever
+// stealing an active lease held by another worker.
+func (s *Service) renewPodcastClaims(workerID string, episodeIDs []string) {
+	if workerID == "" || len(episodeIDs) == 0 {
+		return
+	}
+	s.podcastClaimMu.Lock()
+	defer s.podcastClaimMu.Unlock()
+	now := s.podcastNow()
+	if s.podcastClaims == nil {
+		s.podcastClaims = map[string]podcastEpisodeClaim{}
+	} else {
+		for id, c := range s.podcastClaims {
+			if !c.ExpiresAt.After(now) {
+				delete(s.podcastClaims, id)
+			}
+		}
+	}
+	exp := now.Add(podcastEpisodeClaimTTL)
+	for _, id := range episodeIDs {
+		if existing, busy := s.podcastClaims[id]; busy && existing.WorkerID != workerID {
+			continue
+		}
+		s.podcastClaims[id] = podcastEpisodeClaim{WorkerID: workerID, ExpiresAt: exp}
+	}
+}
+
+// snapshotPodcastClaims returns the set of episode IDs currently leased by any
+// worker, pruning expired entries under podcastClaimMu.
+func (s *Service) snapshotPodcastClaims(now time.Time) map[string]bool {
+	s.podcastClaimMu.Lock()
+	defer s.podcastClaimMu.Unlock()
+	if len(s.podcastClaims) == 0 {
+		return nil
+	}
+	live := make(map[string]bool, len(s.podcastClaims))
+	for id, c := range s.podcastClaims {
+		if !c.ExpiresAt.After(now) {
+			delete(s.podcastClaims, id)
+			continue
+		}
+		live[id] = true
+	}
+	return live
+}
+
+// claimPodcastEpisodes atomically leases up to claimCount unclaimed episodes
+// from candidates for workerID under podcastClaimMu, returning only the leased
+// episodes. Concurrent workers racing on overlapping snapshots never receive
+// the same episode.
+func (s *Service) claimPodcastEpisodes(workerID string, claimCount int, candidates []PodcastEpisode) []PodcastEpisode {
+	if workerID == "" || claimCount <= 0 || len(candidates) == 0 {
+		return nil
+	}
+	s.podcastClaimMu.Lock()
+	defer s.podcastClaimMu.Unlock()
+	now := s.podcastNow()
+	if s.podcastClaims == nil {
+		s.podcastClaims = map[string]podcastEpisodeClaim{}
+	} else {
+		for id, c := range s.podcastClaims {
+			if !c.ExpiresAt.After(now) {
+				delete(s.podcastClaims, id)
+			}
+		}
+	}
+	exp := now.Add(podcastEpisodeClaimTTL)
+	claimed := make([]PodcastEpisode, 0, min(claimCount, len(candidates)))
+	for _, ep := range candidates {
+		if len(claimed) >= claimCount {
+			break
+		}
+		if _, busy := s.podcastClaims[ep.EpisodeID]; busy {
+			continue
+		}
+		s.podcastClaims[ep.EpisodeID] = podcastEpisodeClaim{WorkerID: workerID, ExpiresAt: exp}
+		claimed = append(claimed, ep)
+	}
+	return claimed
+}
+
+// releasePodcastClaim removes any active transcription lease for episodeID.
+func (s *Service) releasePodcastClaim(episodeID string) {
+	if episodeID == "" {
+		return
+	}
+	s.podcastClaimMu.Lock()
+	delete(s.podcastClaims, episodeID)
+	s.podcastClaimMu.Unlock()
+}
 
 type podcastFeedState struct {
 	raw    []string
@@ -561,14 +676,68 @@ func (s *Service) fallbackPodcastEpisodes(ctx context.Context, og *ObjectGraphSt
 // least ceil(limit/2), and the remaining slots round-robin across all active
 // feeds one episode at a time.
 func (s *Service) ListPodcastEpisodes(ctx context.Context, needTranscript bool, since time.Time, limit int, featuredOnly ...bool) ([]PodcastEpisode, error) {
+	onlyFeatured := len(featuredOnly) > 0 && featuredOnly[0]
+	return s.ListPodcastEpisodesForWorker(ctx, needTranscript, since, limit, onlyFeatured, "", 0)
+}
+
+// ListPodcastEpisodesForWorker extends ListPodcastEpisodes with optional
+// short-TTL worker leases for multi-worker transcription (e.g. node-a + node-b).
+// When workerID is non-empty (only valid with needTranscript=true), episodes
+// currently leased by any worker are excluded from the candidate scan; if
+// claimCount > 0, up to claimCount unclaimed candidates are atomically leased
+// to workerID and returned. Leases expire automatically after
+// podcastEpisodeClaimTTL if a worker crashes and are released immediately by
+// PutPodcastTranscript.
+func (s *Service) ListPodcastEpisodesForWorker(ctx context.Context, needTranscript bool, since time.Time, limit int, onlyFeatured bool, workerID string, claimCount int, renewIDs ...string) ([]PodcastEpisode, error) {
 	og, err := s.podcastStore()
 	if err != nil {
 		return nil, err
 	}
+	workerID = strings.TrimSpace(workerID)
+	if claimCount < 0 {
+		return nil, podcastInvalid("claim must be non-negative")
+	}
+	if claimCount > podcastMaxClaimPerCall {
+		claimCount = podcastMaxClaimPerCall
+	}
+	if len(renewIDs) > podcastMaxClaimPerCall {
+		return nil, podcastInvalid("renew accepts at most %d episode ids", podcastMaxClaimPerCall)
+	}
+	cleanRenew := make([]string, 0, len(renewIDs))
+	for _, raw := range renewIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if !podcastEpisodeIDRe.MatchString(id) {
+			return nil, podcastInvalid("invalid renew episode id")
+		}
+		cleanRenew = append(cleanRenew, id)
+	}
+	if workerID != "" {
+		if !podcastWorkerIDRe.MatchString(workerID) {
+			return nil, podcastInvalid("worker must be 1 to 64 letters, digits, dots, hyphens or underscores")
+		}
+		if !needTranscript {
+			return nil, podcastInvalid("worker claim requires need=transcript")
+		}
+	} else if claimCount > 0 || len(cleanRenew) > 0 {
+		return nil, podcastInvalid("claim and renew require a worker id")
+	}
+	if workerID != "" && len(cleanRenew) > 0 {
+		s.renewPodcastClaims(workerID, cleanRenew)
+		// Renewal-only heartbeat (limit=0, claim=0): skip the DB listing scan.
+		if claimCount == 0 && limit == 0 {
+			return []PodcastEpisode{}, nil
+		}
+	}
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	onlyFeatured := len(featuredOnly) > 0 && featuredOnly[0]
+	var liveClaims map[string]bool
+	if workerID != "" && needTranscript {
+		liveClaims = s.snapshotPodcastClaims(s.podcastNow())
+	}
 	featured, err := s.featuredFeedSet(ctx, og)
 	if err != nil {
 		return nil, err
@@ -696,6 +865,9 @@ func (s *Service) ListPodcastEpisodes(ctx context.Context, needTranscript bool, 
 			return "", false
 		}
 		if needTranscript && ep.HasTranscript {
+			return "", false
+		}
+		if liveClaims[ep.EpisodeID] {
 			return "", false
 		}
 		if !since.IsZero() && ep.Published.Before(since) {
@@ -1043,6 +1215,9 @@ func (s *Service) ListPodcastEpisodes(ctx context.Context, needTranscript bool, 
 	if allSlots > 0 {
 		s.podcastSubCursor.Add(uint64(allSlots))
 	}
+	if workerID != "" && claimCount > 0 {
+		return s.claimPodcastEpisodes(workerID, claimCount, out), nil
+	}
 	return out, nil
 }
 
@@ -1108,6 +1283,7 @@ func (s *Service) PutPodcastTranscript(ctx context.Context, t PodcastTranscript)
 			}
 			s.podcastCache.reset()
 		}
+		s.releasePodcastClaim(t.EpisodeID)
 		return len(existing.Segments), true, nil
 	}
 	now := time.Now().UTC()
@@ -1134,6 +1310,7 @@ func (s *Service) PutPodcastTranscript(ctx context.Context, t PodcastTranscript)
 		return 0, false, err
 	}
 	s.podcastCache.reset()
+	s.releasePodcastClaim(t.EpisodeID)
 	return len(t.Segments), false, nil
 }
 
@@ -1185,7 +1362,7 @@ func (s *Service) recentPodcastStories(ctx context.Context, window time.Duration
 
 // PutPodcastClips stores clips for recent front stories. A request is checked
 // whole: every story must be on the front, every episode known, every range
-// inside the episode and 5 to 120 seconds. It returns how many it stored.
+// inside the episode and 5 to 240 seconds. It returns how many it stored.
 func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int, error) {
 	if len(in) == 0 || len(in) > podcastMaxClipsPerRequest {
 		return 0, podcastInvalid("a request carries 1 to %d clips", podcastMaxClipsPerRequest)
@@ -1292,13 +1469,22 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 	// which the read skips and a repeat of the write completes, and never drops
 	// an id whose clip is still readable; the other order would leave a clip no
 	// read can find.
-	clipsOfRoute := map[string][]string{}
+	clipsOfRoute := map[string][]podcastClipRow{}
 	for _, row := range distinct {
-		clipsOfRoute[row.StoryRoute] = append(clipsOfRoute[row.StoryRoute], row.ClipID)
+		clipsOfRoute[row.StoryRoute] = append(clipsOfRoute[row.StoryRoute], row)
 	}
 	s.podcastFeedMu.Lock()
 	defer s.podcastFeedMu.Unlock()
-	for route, ids := range clipsOfRoute {
+	// Track existing clip IDs superseded by an overlapping re-match of the
+	// same (story, episode), removed from idx.Clips AFTER the new rows are
+	// written so a failure mid-write never drops a readable clip.
+	// Never downgrade or supersede an existing fingerprinted clip with an
+	// unfingerprinted incoming row (neither on same-ID length change nor on
+	// overlapping different-ID writes).
+	supersededOfRoute := map[string]map[string]bool{}
+	skipWrite := map[string]bool{}
+	preserveFP := map[string]*podcastfp.ClipRecord{}
+	for route, incoming := range clipsOfRoute {
 		key := "clips:" + route
 		idx, err := s.getPodcastIndex(ctx, og, key)
 		if err != nil {
@@ -1306,11 +1492,82 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 		}
 		have := podcastSet(idx.Clips)
 		changed := false
-		for _, id := range ids {
-			if !have[id] {
-				idx.Clips = append(idx.Clips, id)
-				have[id] = true
+		// Inspect existing clips for this route to protect fingerprints and
+		// identify overlapping same-episode clips superseded by a re-match.
+		var existingRows []podcastClipRow
+		existingByID := map[string]podcastClipRow{}
+		if len(idx.Clips) > 0 {
+			for _, oldID := range idx.Clips {
+				canonical, cerr := podcastCanonical(ogKindPodcastClip, oldID)
+				if cerr != nil {
+					continue
+				}
+				obj, gerr := og.GetObject(ctx, canonical)
+				if gerr != nil || obj.Tombstone {
+					continue
+				}
+				var oldRow podcastClipRow
+				if json.Unmarshal(obj.Body, &oldRow) == nil {
+					existingRows = append(existingRows, oldRow)
+					existingByID[oldRow.ClipID] = oldRow
+				}
+			}
+		}
+		for _, nr := range incoming {
+			// Also check direct same-ID row even if not currently in idx.Clips.
+			prevSame, hasPrevSame := existingByID[nr.ClipID]
+			if !hasPrevSame && nr.Fingerprint == nil {
+				if canonical, cerr := podcastCanonical(ogKindPodcastClip, nr.ClipID); cerr == nil {
+					if prevObj, gerr := og.GetObject(ctx, canonical); gerr == nil && !prevObj.Tombstone {
+						var prev podcastClipRow
+						if json.Unmarshal(prevObj.Body, &prev) == nil {
+							prevSame, hasPrevSame = prev, true
+						}
+					}
+				}
+			}
+			if nr.Fingerprint == nil {
+				if hasPrevSame && prevSame.Fingerprint != nil {
+					if math.Abs((prevSame.Fingerprint.End-prevSame.Fingerprint.Start)-(nr.End-nr.Start)) <= 1 {
+						preserveFP[nr.ClipID] = prevSame.Fingerprint
+					} else {
+						// Incoming unfingerprinted clip changed range on a fingerprinted
+						// clip ID: keep the existing fingerprinted clip intact.
+						skipWrite[nr.ClipID] = true
+						continue
+					}
+				}
+				blockedByFP := false
+				for _, old := range existingRows {
+					if old.ClipID != nr.ClipID && old.EpisodeID == nr.EpisodeID &&
+						old.Start < nr.End && nr.Start < old.End && old.Fingerprint != nil {
+						blockedByFP = true
+						break
+					}
+				}
+				if blockedByFP {
+					// Never let an unfingerprinted clip supersede or sit beside an
+					// overlapping fingerprinted clip for the same story+episode.
+					skipWrite[nr.ClipID] = true
+					continue
+				}
+			}
+			if !have[nr.ClipID] {
+				idx.Clips = append(idx.Clips, nr.ClipID)
+				have[nr.ClipID] = true
 				changed = true
+			}
+			for _, old := range existingRows {
+				if old.ClipID != nr.ClipID && old.EpisodeID == nr.EpisodeID &&
+					old.Start < nr.End && nr.Start < old.End {
+					if nr.Fingerprint == nil && old.Fingerprint != nil {
+						continue
+					}
+					if supersededOfRoute[route] == nil {
+						supersededOfRoute[route] = map[string]bool{}
+					}
+					supersededOfRoute[route][old.ClipID] = true
+				}
 			}
 		}
 		if changed {
@@ -1319,10 +1576,19 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 			}
 		}
 	}
+	written := 0
 	for _, row := range distinct {
+		if skipWrite[row.ClipID] {
+			continue
+		}
 		if s.podcastClipRowHook != nil {
 			if err := s.podcastClipRowHook(row.ClipID); err != nil {
 				return 0, err
+			}
+		}
+		if row.Fingerprint == nil {
+			if fp := preserveFP[row.ClipID]; fp != nil {
+				row.Fingerprint = fp
 			}
 		}
 		obj, err := podcastObject(ogKindPodcastClip, row.ClipID, row, map[string]any{
@@ -1334,6 +1600,7 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 		if err := og.PutObject(corpusdWriter(ctx), obj); err != nil {
 			return 0, err
 		}
+		written++
 	}
 	for route := range clipsOfRoute {
 		key := "clips:" + route
@@ -1341,15 +1608,30 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 		if err != nil {
 			return 0, err
 		}
+		changed := false
+		if drop := supersededOfRoute[route]; len(drop) > 0 {
+			kept := make([]string, 0, len(idx.Clips))
+			for _, id := range idx.Clips {
+				if !drop[id] {
+					kept = append(kept, id)
+				} else {
+					changed = true
+				}
+			}
+			idx.Clips = kept
+		}
 		if len(idx.Clips) > podcastClipsPerStoryIndex {
 			idx.Clips = idx.Clips[len(idx.Clips)-podcastClipsPerStoryIndex:]
+			changed = true
+		}
+		if changed {
 			if err := s.putPodcastIndex(ctx, og, key, idx, now); err != nil {
 				return 0, err
 			}
 		}
 	}
 	s.podcastCache.reset()
-	return len(distinct), nil
+	return written, nil
 }
 
 func truncatePodcast(s string, n int) string {

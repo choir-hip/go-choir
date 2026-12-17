@@ -270,6 +270,54 @@ func (h *Handler) HandlePlatformOperatorPodcasts(w http.ResponseWriter, r *http.
 			if scope := strings.TrimSpace(query.Get("scope")); scope == "featured" {
 				q.Set("scope", scope)
 			}
+			// Multi-worker episode lease parameters (worker id + claim count):
+			// validate shape at the edge before forwarding to corpusd.
+			if worker := strings.TrimSpace(query.Get("worker")); worker != "" {
+				if len(worker) > 64 {
+					writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid worker"})
+					return
+				}
+				for i := 0; i < len(worker); i++ {
+					c := worker[i]
+					if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+						writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid worker"})
+						return
+					}
+				}
+				q.Set("worker", worker)
+			}
+			if rawClaim := strings.TrimSpace(query.Get("claim")); rawClaim != "" {
+				n, err := strconv.Atoi(rawClaim)
+				if err != nil || n < 0 || n > 50 {
+					writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid claim"})
+					return
+				}
+				q.Set("claim", rawClaim)
+			}
+			if rawRenew := strings.TrimSpace(query.Get("renew")); rawRenew != "" {
+				parts := strings.Split(rawRenew, ",")
+				if len(parts) > 50 {
+					writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid renew"})
+					return
+				}
+				clean := make([]string, 0, len(parts))
+				for _, p := range parts {
+					id := strings.TrimSpace(p)
+					if id == "" || len(id) > 128 {
+						writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid renew"})
+						return
+					}
+					for i := 0; i < len(id); i++ {
+						c := id[i]
+						if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == ':' || c == '-') {
+							writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid renew"})
+							return
+						}
+					}
+					clean = append(clean, id)
+				}
+				q.Set("renew", strings.Join(clean, ","))
+			}
 		case podcastOperatorPrefix + "feeds":
 			// Feeds paging is numeric; refuse a malformed value before corpusd.
 			for _, k := range []string{"limit", "offset"} {

@@ -34,10 +34,16 @@ in
 
   choirPodcastWorker = {
     apiKeyFile = "/run/choir-secrets/podcast-api-key";
-    # five tstt jobs at once, one thread each, on the VM's six vCPUs (docs/reference/tstt.md):
-    # decode MemoryHigh = 300 + 450*5 = 2550 MiB (max 2900 MiB), feeds MemoryMax 1 GiB (1024 MiB);
-    # together 3924 MiB inside this VM's 4608 MiB (684 MiB left for kernel/systemd/page cache).
-    jobs = 5;
+    # seven tstt jobs at once, one thread each, on Node A's eight vCPUs (docs/reference/tstt.md):
+    # decode MemoryHigh = 300 + 450*7 = 3450 MiB (max 3800 MiB), feeds MemoryMax 1 GiB (1024 MiB);
+    # together 4824 MiB inside this VM's 6144 MiB (1320 MiB left for kernel/systemd/page cache).
+    jobs = 7;
+    workerId = "podcast-worker";
+    maxEpisodes = 150;
+    # Both Node A (podcast-worker) and Node B (podcast-worker-b) match only
+    # episodes whose fingerprint tracks live on their own persistent disk so
+    # neither worker writes unfingerprinted clips for the other's episodes.
+    localTracksOnly = true;
     spoolGiB = 4;
     spoolFloorGiB = 1;
     ownAddressTcpPorts = [ ];

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -444,15 +445,19 @@ type programmeCall struct {
 	// The member answering now, and the one that wrote the first segment.
 	provider, model string
 
-	segmentIDs []string
-	claimIDs   []string
-	dropped    []droppedLine
-	lineNo     int
-	streak     int
-	segCount   int
-	usage      provideriface.TokenUsage
-	hops       []autoradioHop
-	timingsAt  map[string]time.Time
+	segmentIDs    []string
+	claimIDs      []string
+	dropped       []droppedLine
+	lineNo        int
+	streak        int
+	segCount      int
+	modelSegCount int
+	modelToActual []int
+	lastSegID     string
+	lastSegKind   string
+	usage         provideriface.TokenUsage
+	hops          []autoradioHop
+	timingsAt     map[string]time.Time
 
 	// How the call ended.
 	fatal    error // a store write failed: no index, no walk
@@ -483,10 +488,11 @@ type programmeCall struct {
 	// The notebook (L5): Texture's service, the notebook lines the model wrote
 	// (raw, read after the stream), the title of the entry on air, and the
 	// summary the done event and the index carry.
-	nb         notebook.Service
-	nbLines    []string
-	onAirTitle func(ctx context.Context) string
-	nbSummary  string
+	nb                notebook.Service
+	nbLines           []string
+	onAirTitle        func(ctx context.Context) string
+	recentTransitions func(ctx context.Context) []string
+	nbSummary         string
 
 	// sheet is the listener's server run sheet, the door the handler binds.
 	sheet               programmeSheet
@@ -595,6 +601,9 @@ func (c *programmeCall) segmentEvent(s programmeSegment) map[string]any {
 			cl["route"], cl["version"], cl["relocatable"] = s.ClipRoute, s.ClipVersion, s.ClipRelocatable
 		}
 		ev["clip"] = cl
+		if s.Content {
+			ev["p_heard"], ev["caused_by"] = s.P, s.CausedBy
+		}
 	}
 	if s.TakeID != "" {
 		// The publisher's audio is played whole, between segments, never cut.
@@ -672,6 +681,7 @@ func (h *APIHandler) HandleAutoradioProgramme(w http.ResponseWriter, r *http.Req
 	c.sheet = programmeSheetOf{h: h, ownerID: ownerID}
 	c.nb = h.notebook
 	c.onAirTitle = func(ctx context.Context) string { return h.sheetOnAirTitle(ctx, ownerID) }
+	c.recentTransitions = func(ctx context.Context) []string { return h.sheetRecentTransitions(ctx, ownerID) }
 
 	prior, err := c.get(ctx, requestRecordPrefix+req.RequestID)
 	if err != nil {
@@ -919,7 +929,7 @@ func (c *programmeCall) handleLine(line string, tooLong bool) bool {
 	c.lineNo++
 	var seg *programmeSegment
 	class, reason := lineInvalid, ""
-	c.input.nextSeg = c.segCount
+	c.input.nextSeg = c.modelSegCount
 	if tooLong {
 		reason = fmt.Sprintf("line is over %d bytes", programmeMaxLine)
 	} else {
@@ -975,7 +985,7 @@ func (c *programmeCall) handleLine(line string, tooLong bool) bool {
 		programmeDroppedTotal.Add(1)
 		return true
 	}
-	if c.segCount >= c.maxSegments() {
+	if c.modelSegCount >= c.maxSegments() {
 		c.dropped = append(c.dropped, droppedLine{N: c.lineNo, Reason: fmt.Sprintf("segment cap %d reached: the stretch ended", c.maxSegments())})
 		c.capped, c.stop = true, true
 		if c.cancelUpstream != nil {
@@ -987,12 +997,49 @@ func (c *programmeCall) handleLine(line string, tooLong bool) bool {
 	return c.commit(seg)
 }
 
-// commit writes a valid segment and sends its event. A content segment's claim
-// is checked before anything is written, so a line the constructor refuses
-// leaves no segment record.
+// commit writes a valid model-authored segment and sends its event. For a
+// podcast_clip with non-empty lead-in text not already preceded by a
+// transition, it first validates the clip's forecast and emits a spoken
+// transition segment carrying that lead-in so the phone speaks the intro aloud
+// before starting the podcast MP3 (the phone's deck only speaks SPEAKS kinds,
+// dropping text on kind=clip). The synthesized transition is linked via between
+// and does not count against modelSegCount's 6-segment cap.
 func (c *programmeCall) commit(seg *programmeSegment) bool {
-	seg.ID = fmt.Sprintf("%s.s%d", c.stretchID, c.segCount)
-	seg.BetweenAfter, seg.BetweenBefore = c.qualify(seg.BetweenAfter), c.qualify(seg.BetweenBefore)
+	if seg.Kind == "podcast_clip" && strings.TrimSpace(seg.Text) != "" && c.lastSegKind != "transition" {
+		// Validate the clip's forecast before emitting any lead-in transition so
+		// a refused clip never leaves an orphan spoken intro.
+		probe := *seg
+		probe.ID = fmt.Sprintf("%s.s%d", c.stretchID, c.segCount+1)
+		probe.Blocks = len(calibration.SplitBlocks(probe.Text))
+		probe.SHA256 = sha256Hex(probe.Text)
+		if _, err := calibration.NewAutoradioForecast(c.forecastInput(&probe), time.Now()); err != nil {
+			return c.drop("the forecast was refused: " + err.Error())
+		}
+		leadIn := &programmeSegment{
+			Kind:          "transition",
+			Content:       false,
+			Text:          seg.Text,
+			Cites:         append([]programmeCite(nil), seg.Cites...),
+			BetweenAfter:  c.lastSegID,
+			BetweenBefore: fmt.Sprintf("%s.s%d", c.stretchID, c.segCount+1),
+			lineNo:        seg.lineNo,
+		}
+		if !c.commitOne(leadIn, false) {
+			return false
+		}
+	}
+	return c.commitOne(seg, true)
+}
+
+// commitOne persists, places on the sheet, and streams one segment. When
+// fromModel is true, between refs are qualified from model indices and
+// modelSegCount/modelToActual are updated.
+func (c *programmeCall) commitOne(seg *programmeSegment, fromModel bool) bool {
+	actualIdx := c.segCount
+	seg.ID = fmt.Sprintf("%s.s%d", c.stretchID, actualIdx)
+	if fromModel {
+		seg.BetweenAfter, seg.BetweenBefore = c.qualify(seg.BetweenAfter), c.qualify(seg.BetweenBefore)
+	}
 	seg.Blocks = len(calibration.SplitBlocks(seg.Text))
 	seg.SHA256 = sha256Hex(seg.Text)
 	if seg.Content {
@@ -1023,7 +1070,13 @@ func (c *programmeCall) commit(seg *programmeSegment) bool {
 	// so an op the phone posts about it always finds it.
 	c.placeOnSheet(ctx, seg)
 	c.segmentIDs = append(c.segmentIDs, seg.ID)
+	c.lastSegID = seg.ID
+	c.lastSegKind = seg.Kind
 	c.segCount++
+	if fromModel {
+		c.modelToActual = append(c.modelToActual, actualIdx)
+		c.modelSegCount++
+	}
 	c.trailing = nil
 	if seg.BetweenBefore == fmt.Sprintf("%s.s%d", c.stretchID, c.segCount) {
 		c.trailing = seg
@@ -1040,9 +1093,22 @@ func (c *programmeCall) commit(seg *programmeSegment) bool {
 }
 
 func (c *programmeCall) forecastInput(s *programmeSegment) calibration.AutoradioForecastInput {
+	storyRoute := s.ClipRoute
+	if storyRoute == "" {
+		for _, ct := range s.Cites {
+			if rest, ok := strings.CutPrefix(ct.Ref, "pub:"); ok {
+				route, _, _ := strings.Cut(rest, "@v")
+				storyRoute = clipRouteKey(route)
+				break
+			}
+		}
+	}
 	return calibration.AutoradioForecastInput{
 		StretchID: c.stretchID, SegmentID: s.ID, Kind: s.Kind, Title: s.Title, Model: c.memberName(), P: s.P,
-		Cause: s.Cause, CausedBy: s.CausedBy, LessonID: s.LessonID, TakeID: s.TakeID, Telling: s.Telling, TextSHA256: s.SHA256, Blocks: s.Blocks, StretchStart: c.startedAt,
+		Cause: s.Cause, CausedBy: s.CausedBy, LessonID: s.LessonID, TakeID: s.TakeID,
+		ClipID: s.ClipID, ClipShow: s.ClipShow, ClipSeconds: s.ClipSeconds,
+		ClipStart: s.ClipStart, ClipEnd: s.ClipEnd, StoryRoute: storyRoute,
+		Telling: s.Telling, TextSHA256: s.SHA256, Blocks: s.Blocks, StretchStart: c.startedAt,
 	}
 }
 
@@ -1120,7 +1186,15 @@ func (c *programmeCall) finish(ctx context.Context, status, reason string, index
 // and the record carry a segment_id; an ahead:<n> stays as the model wrote it,
 // for the phone to resolve against the ahead_titles it sent.
 func (c *programmeCall) qualify(ref string) string {
-	if strings.HasPrefix(ref, "s") {
+	if rest, ok := strings.CutPrefix(ref, "s"); ok {
+		if idx, err := strconv.Atoi(rest); err == nil && idx >= 0 {
+			if idx < len(c.modelToActual) {
+				return fmt.Sprintf("%s.s%d", c.stretchID, c.modelToActual[idx])
+			}
+			if idx == c.modelSegCount+1 {
+				return fmt.Sprintf("%s.s%d", c.stretchID, c.segCount+1)
+			}
+		}
 		return c.stretchID + "." + ref
 	}
 	return ref

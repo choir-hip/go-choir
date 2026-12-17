@@ -92,17 +92,19 @@ type ServiceReach struct {
 	DNS       bool  `json:"dns,omitempty"`        // TCP and UDP port 53 forwarded to public addresses (no resolver on the host)
 	PublicTCP []int `json:"public_tcp,omitempty"` // only 80 and 443; sorted, unique
 	PublicUDP []int `json:"public_udp,omitempty"` // must be empty in revision 7
+	HostTCP   []int `json:"host_tcp,omitempty"`   // only 8082 (home proxy, when a service runs on home); sorted, unique
 }
 
 // IsZero reports the zero reach: nothing. An empty non-nil list is zero.
 func (r ServiceReach) IsZero() bool {
-	return !r.DNS && len(r.PublicTCP) == 0 && len(r.PublicUDP) == 0
+	return !r.DNS && len(r.PublicTCP) == 0 && len(r.PublicUDP) == 0 && len(r.HostTCP) == 0
 }
 
 // Validate refuses, as reach_not_supported, a reach this revision does not
-// carry: any public_udp, a TCP port other than 80 or 443, a repeat, or a list
-// that is not sorted. The zero value is valid. D-W3: widening the accepted
-// ports is a contract change with its own review.
+// carry: any public_udp, a public TCP port other than 80 or 443, a host TCP
+// port other than 8082 (home proxy), a repeat, or a list that is not sorted.
+// The zero value is valid. D-W3: widening the accepted ports is a contract
+// change with its own review.
 func (r ServiceReach) Validate() error {
 	if len(r.PublicUDP) != 0 {
 		return Refuse(CodeReachNotSupported, "public_udp is not supported: it must be empty")
@@ -117,6 +119,16 @@ func (r ServiceReach) Validate() error {
 		}
 		prev = p
 	}
+	prev = 0
+	for _, p := range r.HostTCP {
+		if p != 8082 {
+			return Refuse(CodeReachNotSupported, "host_tcp port %d is not supported: only 8082", p)
+		}
+		if p <= prev {
+			return Refuse(CodeReachNotSupported, "host_tcp must be sorted and unique")
+		}
+		prev = p
+	}
 	return nil
 }
 
@@ -127,7 +139,7 @@ func (r ServiceReach) Within(c ServiceReach) bool {
 	if r.DNS && !c.DNS {
 		return false
 	}
-	return subsetInts(r.PublicTCP, c.PublicTCP) && subsetInts(r.PublicUDP, c.PublicUDP)
+	return subsetInts(r.PublicTCP, c.PublicTCP) && subsetInts(r.PublicUDP, c.PublicUDP) && subsetInts(r.HostTCP, c.HostTCP)
 }
 
 func subsetInts(a, of []int) bool {
@@ -199,6 +211,7 @@ func (l ServiceLaunch) Digest() string {
 		DNS:       l.Reach.DNS,
 		PublicTCP: sortedCopy(l.Reach.PublicTCP),
 		PublicUDP: sortedCopy(l.Reach.PublicUDP),
+		HostTCP:   sortedCopy(l.Reach.HostTCP),
 	}
 	raw, err := json.Marshal(c) // a struct of strings and ints cannot fail
 	if err != nil {

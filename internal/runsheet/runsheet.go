@@ -194,11 +194,15 @@ func (a *At) UnmarshalJSON(b []byte) error {
 }
 
 // Ended says how an entry stopped being on air. At is RFC3339 and is empty
-// when the placer supplied none (the reducer reads no clock).
+// when the placer supplied none (the reducer reads no clock). SecondsHeard and
+// KeepEnd are optional additive fields reported by the phone when known
+// (KeepEnd is true when the listener tapped "Keep listening" on a clip).
 type Ended struct {
-	Outcome   Outcome `json:"outcome"`
-	At        string  `json:"at"`
-	LastBlock int     `json:"last_block"`
+	Outcome      Outcome  `json:"outcome"`
+	At           string   `json:"at"`
+	LastBlock    int      `json:"last_block"`
+	SecondsHeard *float64 `json:"seconds_heard,omitempty"`
+	KeepEnd      bool     `json:"keep_end,omitempty"`
 }
 
 type Source struct {

@@ -153,7 +153,7 @@ func TestS1_AClipLineIsStreamedForAServerAttachedClip(t *testing.T) {
 	p := newClipProxy(t, clipReply(platformClip(srvClipA, "/harbour-1", 10, 66.5)))
 	rt, _ := radioRuntime(t, linesScript(
 		titled("First", nil),
-		progLine(m2(map[string]any{"kind": "podcast_clip", "title": "Test Show on the harbour", "clip": srvClipA, "text": "Here is how Test Show put it."})),
+		progLine(m2(map[string]any{"kind": "podcast_clip", "title": "Test Show on the harbour", "clip": srvClipA, "text": "Here is how Test Show put it.", "p_heard": 0.7, "caused_by": "importance"})),
 	))
 	rt.cfg.CorpusdURL = p.srv.URL
 	_, evs := progRun(t, rt, progBody())
@@ -355,7 +355,7 @@ func TestS10_TheSegmentCarriesPlaybackDetailsAndReplayKeepsThem(t *testing.T) {
 	p := newClipProxy(t, clipReply(platformClip(srvClipA, "/harbour-1", 10, 66.5)))
 	rt, _ := radioRuntime(t, linesScript(
 		titled("First", nil),
-		progLine(m2(map[string]any{"kind": "podcast_clip", "title": "Test Show on the harbour", "clip": srvClipA, "text": "Here is how Test Show put it."})),
+		progLine(m2(map[string]any{"kind": "podcast_clip", "title": "Test Show on the harbour", "clip": srvClipA, "text": "Here is how Test Show put it.", "p_heard": 0.7, "caused_by": "importance"})),
 	))
 	rt.cfg.CorpusdURL = p.srv.URL
 	_, evs := progRun(t, rt, progBody())

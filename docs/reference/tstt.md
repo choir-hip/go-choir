@@ -132,22 +132,31 @@ greedily with 8-bit weights; tstt's README states greedy only, English only.
 ## Sizing the VM
 
 Each job peaks near 0.35 GB (a 30 minute piece is 3.8 MB a minute as float32 on top
-of the model's 0.12 GB), plus an ffmpeg decode of the episode before it. The service
-VM is **6 vCPU and 4608 MiB** (`nix/choir-site.nix`, 2026-12-17 scaling;
-`maxVcpu = 6`, `maxMemMiB = 5120`, and the site `serviceBudget.memMiB = 6144`),
-up from 4 vCPU and 3072 MiB, with **`jobs = 5`**: five CPU-bound tstt threads leave
-one vCPU for ffmpeg, the feeds process and the system. The decode unit's
-`MemoryHigh` is `300 + 450 * jobs` MiB (**2550 MiB** for 5 jobs) and `MemoryMax`
-is 350 MiB more (**2900 MiB**); the feeds unit's `MemoryMax` is **1024 MiB**.
-3924 MiB of the 4608 MiB VM is charged to the two main units, leaving **684 MiB**
-for the kernel, systemd and the page cache of the WAV writes charged to the decode
-unit's cgroup (five 346 MB WAV writes are still a large page-cache share, so the
-margin is deliberately kept). The `jobs` option allows more than 5, but the
-formula (`decodeHigh = 300 + 450 * jobs`, `decodeMax = high + 350`) grows past
-this VM's memory after 5. The VM charges 4608 MiB plus the VMM/probe overhead
-against the site's 6144 MiB `serviceBudget.memMiB`. The spool is a dedicated
-**4 GiB** preallocated loop image (`spoolGiB = 4`, `spoolFloorGiB = 1`) with
-`DefaultSpoolMinFree = 1 GiB` checked at job start; worst-case 3+ simultaneous
+of the model's 0.12 GB), plus an ffmpeg decode of the episode before it. Two service
+VMs share transcription across Node A and Node B (`nix/choir-site.nix`, 2026-12-17
+Phase 2 scaling, coordinated via short-TTL server-side episode leases):
+
+- **Node A (`podcast-worker`, `nix/services/podcast-worker.nix`):** **8 vCPU and
+  6144 MiB** (`maxVcpu = 8`, `maxMemMiB = 6656`, default site `serviceBudget.memMiB
+  = 8192`), with **`jobs = 7`**: seven CPU-bound tstt threads leave one vCPU for
+  ffmpeg, the feeds process (which owns 500-feed RSS intake and fingerprint repair)
+  and the system. The decode unit's `MemoryHigh` is `300 + 450 * 7 = 3450 MiB`
+  (`MemoryMax = 3800 MiB`); the feeds unit's `MemoryMax` is `1024 MiB` — 4824 MiB
+  charged inside 6144 MiB, leaving **1320 MiB** for the kernel, systemd and WAV page
+  cache. Charges against Node A's 8192 MiB budget: `probe` (320) + `matrix-tuwunel`
+  (576) + `podcast-worker` (6208) = **7104 MiB**, 13 of 64 GiB disk.
+- **Node B (`podcast-worker-b`, `nix/services/podcast-worker-b.nix`):** **6 vCPU and
+  4608 MiB** (`maxVcpu = 6`, `maxMemMiB = 5120`, Node B `choirSite.serviceBudget.memMiB
+  = 6144`), with **`jobs = 5`**: decode `MemoryHigh = 2550 MiB` (`MemoryMax = 2900 MiB`),
+  feeds `MemoryMax = 1024 MiB`, 3924 MiB inside 4608 MiB (**684 MiB** headroom).
+  Runs with `--worker-id podcast-worker-b --no-intake --local-tracks-only --no-repair`
+  so it divides transcription without duplicating Node A's RSS polling. Charges against
+  Node B's 6144 MiB budget: `matrix-synapse` (1088) + `podcast-worker-b` (4672) =
+  **5760 MiB**, 16 of 64 GiB disk.
+
+Both VMs keep a dedicated **4 GiB** preallocated loop spool (`spoolGiB = 4`,
+`spoolFloorGiB = 1`) with `DefaultSpoolMinFree = 1 GiB` checked at job start;
+worst-case simultaneous 180-minute episodes back off cleanly on `ErrLowDisk`.
 180-minute 600 MiB episodes can still fill the spool mid-flight and hit a
 retry with backoff through `ErrLowDisk` rather than failing or filling the host.
 **Not measured on the VM:** the figures come from the Node A benchmark and the

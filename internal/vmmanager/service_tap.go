@@ -33,8 +33,13 @@ import (
 //	  2  -o <tap>                                         DROP  nothing is forwarded to it
 //
 // For a ZERO reach there is no ACCEPT in this policy, no nat rule, no DNS, no egress entry in
-// CHOIR-GUEST-TAPS. A tap whose launch record is missing or invalid gets the
-// closed variant: rule 1, every INPUT packet dropped, and the FORWARD drops.
+// CHOIR-GUEST-TAPS, and route_localnet stays 0. When reach.HostTCP declares an allowed host
+// loopback port (currently only 8082 for home-hosted services that cannot hairpin to home's
+// public IP), INPUT inserts a narrow `-s <guest> -d 127.0.0.1 -i <tap> -p tcp --dport <p> ACCEPT`
+// immediately after the anti-spoof DROP and before the non-ESTABLISHED DROP, nat PREROUTING
+// DNATs `<tap host IP>:<p>` to `127.0.0.1:<p>`, and route_localnet/accept_local are enabled
+// on that tap only (failing closed on sysctl error). A tap whose launch record is missing or
+// invalid gets the closed variant: rule 1, every INPUT packet dropped, and the FORWARD drops.
 //
 // Why flat rules and not a per-tap chain: a RETURN inside a builtin chain
 // ends it at the policy and would skip the host's own INPUT rules, so a chain
@@ -131,12 +136,27 @@ type tapRuleSet struct {
 	filterFwd  [][]string // filter FORWARD drops (no reach)
 	guestTaps  [][]string // filter CHOIR-GUEST-TAPS accepts (reach)
 	masq       [][]string // nat POSTROUTING (reach)
+	prerouting [][]string // nat PREROUTING DNATs (host_tcp reach)
 	mangleFwd  [][]string // mangle FORWARD, in order
 	chain      string     // the mangle chain ("" when the tap has none)
 	chainRules [][]string // its rules, in order
 }
 
-func (r tapRuleSet) hasReach() bool { return r.chain != "" }
+func (r tapRuleSet) hasReach() bool     { return r.chain != "" }
+func (r tapRuleSet) hasHostReach() bool { return len(r.prerouting) > 0 }
+
+// tapHostIPForGuest derives the host end (.1) of a Firecracker /30 tap subnet
+// from the guest address (.2), matching Manager.guestAndHostIP.
+func tapHostIPForGuest(guestIP string) (string, bool) {
+	ip := net.ParseIP(guestIP).To4()
+	if ip == nil || ip[3]%4 != 2 {
+		return "", false
+	}
+	host := make(net.IP, 4)
+	copy(host, ip)
+	host[3]--
+	return host.String(), true
+}
 
 // serviceTapPolicy compiles a launch record's port and reach to the rules of
 // one tap (pure). guestIP "" is the total close; guestPort <= 0 the closed
@@ -159,6 +179,18 @@ func serviceTapPolicyWithIngress(tap, guestIP string, guestPort int, reach sc.Se
 	if httpIngress != nil {
 		httpPort = httpIngress.GuestPort
 	}
+	hostIP := ""
+	if len(reach.HostTCP) > 0 && guestIP != "" {
+		var ok bool
+		hostIP, ok = tapHostIPForGuest(guestIP)
+		if !ok {
+			// Cannot derive the tap's /30 host address for host_tcp DNAT: fail closed.
+			rs.input = [][]string{{"-i", tap, "-m", "comment", "--comment", c, "-j", "DROP"}}
+			rs.filterFwd = serviceTapForwardSpecs(tap)
+			rs.mangleFwd = serviceForwardSpecs(tap)
+			return rs
+		}
+	}
 	switch {
 	case guestIP == "" || reach.Validate() != nil || (httpIngress != nil && httpIngress.Validate(guestPort) != nil):
 		// The total close: no address, so every packet in from the tap is
@@ -167,8 +199,29 @@ func serviceTapPolicyWithIngress(tap, guestIP string, guestPort int, reach sc.Se
 		rs.input = [][]string{{"-i", tap, "-m", "comment", "--comment", c, "-j", "DROP"}}
 	default:
 		rs.input = serviceTapInputSpecsWithIngress(tap, guestIP, guestPort, httpPort)
+		if guestPort > 0 && len(reach.HostTCP) > 0 {
+			// Insert host_tcp INPUT accepts immediately after the anti-spoof
+			// drop (index 0) and before the non-ESTABLISHED DROP. Each rule
+			// pins source to guestIP/32 and destination to 127.0.0.1/32, which
+			// only this tap's PREROUTING DNAT reaches.
+			withHost := make([][]string, 0, len(rs.input)+len(reach.HostTCP))
+			withHost = append(withHost, rs.input[0])
+			for _, p := range reach.HostTCP {
+				portStr := strconv.Itoa(p)
+				withHost = append(withHost, tapHostServiceInputRuleSpec(tap, guestIP, "tcp", portStr, c))
+				rs.prerouting = append(rs.prerouting, []string{
+					"-s", guestIP + "/32", "-d", hostIP + "/32", "-i", tap,
+					"-p", "tcp", "-m", "tcp", "--dport", portStr,
+					"-m", "comment", "--comment", c,
+					"-j", "DNAT", "--to-destination", "127.0.0.1:" + portStr,
+				})
+			}
+			withHost = append(withHost, rs.input[1:]...)
+			rs.input = withHost
+		}
 	}
-	if len(rs.input) == 1 || guestPort <= 0 || reach.IsZero() {
+	hasForwardReach := reach.DNS || len(reach.PublicTCP) > 0
+	if len(rs.input) == 1 || guestPort <= 0 || !hasForwardReach {
 		rs.filterFwd = serviceTapForwardSpecs(tap)
 		rs.mangleFwd = serviceForwardSpecs(tap)
 		return rs
@@ -300,7 +353,7 @@ func (h *hostNet) ensureServiceTapLocked(tap, guestIP string, guestPort int, rea
 	}
 	pol := serviceTapPolicyWithIngress(tap, guestIP, guestPort, reach, httpIngress)
 	err := h.installServiceTapLocked(tap, pol)
-	if err == nil || !pol.hasReach() {
+	if err == nil || (!pol.hasReach() && !pol.hasHostReach()) {
 		return err
 	}
 	// The reach did not install or verify: nothing of it may stand.
@@ -370,9 +423,27 @@ func (h *hostNet) installServiceTapLocked(tap string, pol tapRuleSet) error {
 	if err := h.reconcileTapChainLocked("nat", "POSTROUTING", tap, appended(pol.masq)); err != nil {
 		return err
 	}
-	for _, chain := range []string{"PREROUTING", "OUTPUT"} {
-		if err := h.reconcileTapChainLocked("nat", chain, tap, nil); err != nil {
-			return err
+	if err := h.reconcileTapChainLocked("nat", "PREROUTING", tap, appended(pol.prerouting)); err != nil {
+		return err
+	}
+	if err := h.reconcileTapChainLocked("nat", "OUTPUT", tap, nil); err != nil {
+		return err
+	}
+	if pol.hasHostReach() {
+		// Linux silently drops DNAT to 127.0.0.1 arriving on a non-loopback
+		// tap unless route_localnet=1 is enabled on that tap (matching
+		// setupHostNetworking). Filter INPUT is already locked down above
+		// (anti-spoof first, pinned guestIP->127.0.0.1:<port> ACCEPT, then
+		// non-ESTABLISHED DROP for every other port), so enabling it here
+		// exposes only the declared host_tcp port(s). Fail closed on error.
+		if h.writeProc == nil {
+			return fmt.Errorf("enable route_localnet on %s: writeProc unavailable", tap)
+		}
+		if err := h.writeProc(fmt.Sprintf("/proc/sys/net/ipv4/conf/%s/route_localnet", tap), "1"); err != nil {
+			return fmt.Errorf("enable route_localnet on %s: %w", tap, err)
+		}
+		if err := h.writeProc(fmt.Sprintf("/proc/sys/net/ipv4/conf/%s/accept_local", tap), "1"); err != nil {
+			return fmt.Errorf("enable accept_local on %s: %w", tap, err)
 		}
 	}
 	if pol.hasReach() {
@@ -380,6 +451,9 @@ func (h *hostNet) installServiceTapLocked(tap string, pol tapRuleSet) error {
 		if err := h.reconcileTapChainLocked("filter", "FORWARD", tap, nil); err != nil {
 			return err
 		}
+		return h.verifyServiceTapLocked(tap, pol)
+	}
+	if pol.hasHostReach() {
 		return h.verifyServiceTapLocked(tap, pol)
 	}
 	return nil
@@ -395,12 +469,16 @@ func (h *hostNet) verifyServiceTapLocked(tap string, pol tapRuleSet) error {
 		{"filter", "INPUT", pol.input},
 		{"filter", guestTapsChain, pol.guestTaps},
 		{"nat", "POSTROUTING", pol.masq},
+		{"nat", "PREROUTING", pol.prerouting},
 	} {
 		for _, spec := range c.specs {
 			if _, err := h.ipt(c.table, append([]string{"-C", c.chain}, spec...)...); err != nil {
 				return fmt.Errorf("verify %s/%s rule of %s %v: %w", c.table, c.chain, tap, spec, err)
 			}
 		}
+	}
+	if !pol.hasReach() {
+		return nil
 	}
 	return h.egress.verifyServiceReachMangle(tap, pol.mangleFwd, pol.chain, pol.chainRules)
 }

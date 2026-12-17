@@ -31,20 +31,29 @@ type Window struct {
 }
 
 const (
-	// WindowSeconds and StrideSeconds are the TREC baseline: overlapping two
-	// minute segments, here with a one minute stride.
-	WindowSeconds = 120.0
-	StrideSeconds = 60.0
+	// WindowSeconds and StrideSeconds define the overlapping retrieval windows
+	// (4 minutes wide on a 90 second stride) so sustained multi-minute podcast
+	// discussions are scored whole rather than chopped at 60–75 s.
+	WindowSeconds = 240.0
+	StrideSeconds = 90.0
 	// ClipMinSeconds and ClipMaxSeconds bound a chosen clip.
-	ClipMinSeconds = 24.0 // a clip under 24 s cannot carry a fingerprint (podcastfp.Cut)
-	ClipMaxSeconds = 75.0
+	// ClipMinSeconds stays at the 24 s audio-fingerprint floor (podcastfp.Cut),
+	// while content-driven expansion keeps full multi-sentence discussions
+	// whole up to ClipMaxSeconds (4 minutes) and stops at real topic shifts or
+	// ad breaks instead of trimming with a fixed threshold.
+	ClipMinSeconds          = 24.0
+	ClipPreferredMinSeconds = 45.0
+	ClipMaxSeconds          = 240.0
+	// TopicPauseSeconds is a long silence gap that indicates a section or topic
+	// boundary between consecutive transcript segments.
+	TopicPauseSeconds = 2.5
 
 	bm25K1 = 1.2
 	bm25B  = 0.75
 	// fuzzyWeight is the share of a term's weight a near-miss spelling earns.
 	fuzzyWeight = 0.5
-	// MaxWindowsPerTranscript bounds the windows of one transcript (about seven
-	// hours at one a minute), so no transcript costs the ranking without bound.
+	// MaxWindowsPerTranscript bounds the windows of one transcript (over ten
+	// hours at a 90 s stride), so no transcript costs the ranking without bound.
 	MaxWindowsPerTranscript = 420
 	// QuoteMaxRunes is the longest display quote.
 	QuoteMaxRunes = 280
@@ -360,11 +369,14 @@ type Clip struct {
 	Text       string // the spoken words of the range, for judging
 }
 
-// ChooseClip picks the range of consecutive segments inside (and a segment or
-// two around) the window that best carries the query's terms: the run of 20 to
-// 75 seconds that maximises the sum of each segment's weight minus a quarter
-// of the best segment's weight, so irrelevant edges are trimmed. It returns
-// false when no run of segments fits the bounds.
+// ChooseClip picks a content-driven range of consecutive segments around the
+// window that carries the story's discussion whole: it anchors on the highest-
+// scoring topical core, expands outward across contiguous on-topic segments
+// (tracking story terms, shared discussion vocabulary, lead-in context for
+// mid-thought/pronoun openings, and conclusion carry-through), and stops at
+// genuine topic shifts, sponsor/ad breaks, or long section pauses rather than
+// chopping mid-argument. It returns false when no valid run fits
+// [ClipMinSeconds, ClipMaxSeconds].
 func ChooseClip(segs []Segment, win Window, query string) (Clip, bool) {
 	return chooseClip(segs, win, query, false)
 }
@@ -396,16 +408,142 @@ func endsClean(segs []Segment, j int) bool {
 	return j == len(segs)-1 || SentenceEnd(segs[j].Text) || segs[j+1].Start-segs[j].End >= PauseEdgeSeconds
 }
 
+// topicShiftPrefixes are explicit spoken pivot/section/sign-off phrases that
+// mark a genuine topic change rather than a continuation of the current story.
+// Discourse connectors used inside a single story (such as "meanwhile") are
+// deliberately excluded so mid-story perspective shifts do not falsely truncate.
+var topicShiftPrefixes = []string{
+	"turning now to",
+	"in other news",
+	"moving on to",
+	"next up",
+	"our next story",
+	"the next segment",
+	"switching gears",
+	"coming up",
+	"after the break",
+	"before we go",
+	"thanks for listening",
+	"that's all for",
+	"that is all for",
+	"welcome back",
+	"on another note",
+	"shifting to",
+	"a listener wrote in",
+	"elsewhere today",
+	"let's move on",
+	"let us move on",
+}
+
+// continuationPrefixes are opening words that indicate a segment continues the
+// immediately preceding thought or refers back to an antecedent via pronoun.
+var continuationPrefixes = []string{
+	"and ", "but ", "so ", "because ", "however", "still,", "also,",
+	"it ", "it's ", "it’s ", "its ", "this ", "that ", "that's ", "that’s ",
+	"these ", "those ", "they ", "they're ", "they’re ", "their ", "them ",
+	"he ", "he's ", "he’s ", "his ", "she ", "she's ", "she’s ", "her ",
+	"which ", "for example", "in fact", "specifically", "ultimately",
+	"as a result", "on top of that", "even so", "yet ", "mean ",
+}
+
+func isTopicShift(text string) bool {
+	low := strings.ToLower(strings.TrimSpace(text))
+	for _, p := range topicShiftPrefixes {
+		if strings.HasPrefix(low, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func needsLeadInOrContinues(text string) bool {
+	low := strings.ToLower(strings.TrimSpace(text))
+	for _, p := range continuationPrefixes {
+		if strings.HasPrefix(low, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAdSegment(segs []Segment, i int) bool {
+	if isAdRead(segs[i].Text) {
+		return true
+	}
+	// Two promo signals can span two adjacent segments (e.g. "Use code NEWS"
+	// followed by "Terms apply"). Treat a segment that carries a promo signal
+	// alongside an adjacent promo-signal segment as part of an ad break.
+	low := strings.ToLower(segs[i].Text)
+	hasSignal := false
+	for _, p := range adSignals {
+		if strings.Contains(low, p) {
+			hasSignal = true
+			break
+		}
+	}
+	if !hasSignal {
+		return false
+	}
+	if i > 0 && isAdRead(segs[i-1].Text+" "+segs[i].Text) {
+		return true
+	}
+	if i+1 < len(segs) && isAdRead(segs[i].Text+" "+segs[i+1].Text) {
+		return true
+	}
+	return false
+}
+
+func tokenOverlap(a, b map[string]bool) int {
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	n := 0
+	for t := range a {
+		if b[t] {
+			n++
+		}
+	}
+	return n
+}
+
 func chooseClip(segs []Segment, win Window, query string, edges bool) (Clip, bool) {
+	if len(segs) == 0 || win.First < 0 || win.Last >= len(segs) || win.First > win.Last {
+		return Clip{}, false
+	}
 	q := map[string]bool{}
 	for _, t := range Tokens(query) {
 		q[t] = true
 	}
-	lo, hi := max(0, win.First-2), min(len(segs)-1, win.Last+2)
-	weight := make([]float64, len(segs))
-	best := 0.0
+	if len(q) == 0 {
+		return Clip{}, false
+	}
+
+	// Search envelope: allow expanding beyond the retrieval window's edges up
+	// to ClipMaxSeconds on either side so a sustained discussion straddling a
+	// window boundary is kept whole.
+	lo := win.First
+	for lo > 0 && segs[win.First].Start-segs[lo-1].Start <= ClipMaxSeconds {
+		lo--
+	}
+	hi := win.Last
+	for hi+1 < len(segs) && segs[hi+1].End-segs[win.Last].End <= ClipMaxSeconds {
+		hi++
+	}
+
+	n := len(segs)
+	weight := make([]float64, n)
+	segToks := make([]map[string]bool, n)
+	adSeg := make([]bool, n)
+	shiftSeg := make([]bool, n)
+
 	for i := lo; i <= hi; i++ {
-		for _, t := range Tokens(segs[i].Text) {
+		toks := Tokens(segs[i].Text)
+		m := make(map[string]bool, len(toks))
+		for _, t := range toks {
+			m[t] = true
 			if q[t] {
 				weight[i]++
 			} else if len(t) >= 6 {
@@ -417,37 +555,319 @@ func chooseClip(segs []Segment, win Window, query string, edges bool) (Clip, boo
 				}
 			}
 		}
-		best = math.Max(best, weight[i])
+		segToks[i] = m
+		adSeg[i] = isAdSegment(segs, i)
+		shiftSeg[i] = isTopicShift(segs[i].Text)
 	}
-	if best == 0 {
-		return Clip{}, false
-	}
-	tau := 0.25 * best
-	found, bestScore := false, math.Inf(-1)
-	var pick Clip
-	for i := lo; i <= hi; i++ {
-		score := 0.0
-		if edges && !startsClean(segs, i) {
+
+	// 1. Anchor on the highest-scoring non-ad segment inside the retrieval window.
+	peak := -1
+	peakW, peakLocal := 0.0, 0.0
+	for i := win.First; i <= win.Last; i++ {
+		if adSeg[i] || weight[i] <= 0 {
 			continue
 		}
-		for j := i; j <= hi; j++ {
-			dur := segs[j].End - segs[i].Start
-			if dur > ClipMaxSeconds {
-				break
-			}
-			score += weight[j] - tau
-			if edges && !endsClean(segs, j) {
-				continue
-			}
-			if dur >= ClipMinSeconds && score > bestScore {
-				found, bestScore = true, score
-				pick = Clip{Start: segs[i].Start, End: segs[j].End, First: i, Last: j}
+		local := weight[i]
+		if i > lo && !adSeg[i-1] {
+			local += 0.5 * weight[i-1]
+		}
+		if i < hi && !adSeg[i+1] {
+			local += 0.5 * weight[i+1]
+		}
+		if weight[i] > peakW || (weight[i] == peakW && local > peakLocal) {
+			peak, peakW, peakLocal = i, weight[i], local
+		}
+	}
+	if peak < 0 {
+		// Fall back to any positive-weight segment in the window (e.g. ad read
+		// fixtures, which auto.go's RuleAd will inspect and reject explicitly).
+		for i := win.First; i <= win.Last; i++ {
+			if weight[i] > peakW {
+				peak, peakW = i, weight[i]
 			}
 		}
 	}
-	if !found {
+	if peak < 0 || peakW == 0 {
 		return Clip{}, false
 	}
+
+	// Helper: reports whether stepping across boundary (a -> a+1) crosses a
+	// hard section break (long pause, ad break, or topic-shift marker at a+1).
+	hardBreakBefore := func(idx int) bool {
+		if idx <= lo || idx > hi {
+			return true
+		}
+		if adSeg[idx] != adSeg[peak] {
+			return true
+		}
+		if shiftSeg[idx] {
+			return true
+		}
+		return segs[idx].Start-segs[idx-1].End >= TopicPauseSeconds
+	}
+
+	// 2. Build the dense topical core [coreL, coreR] around peak by absorbing
+	// nearby query-bearing segments that are not separated by a hard break or a
+	// long gap.
+	coreL, coreR := peak, peak
+	const maxCoreBridgeSegs = 3
+	const maxCoreBridgeSec = 35.0
+
+	for step := coreL - 1; step >= lo; step-- {
+		if hardBreakBefore(step + 1) {
+			break
+		}
+		if shiftSeg[step] || adSeg[step] != adSeg[peak] {
+			break
+		}
+		if segs[coreR].End-segs[step].Start > ClipMaxSeconds {
+			break
+		}
+		if coreL-step > maxCoreBridgeSegs+1 || segs[coreL].Start-segs[step].End > maxCoreBridgeSec {
+			break
+		}
+		if weight[step] > 0 {
+			coreL = step
+		}
+	}
+	for step := coreR + 1; step <= hi; step++ {
+		if hardBreakBefore(step) {
+			break
+		}
+		if adSeg[step] != adSeg[peak] {
+			break
+		}
+		if segs[step].End-segs[coreL].Start > ClipMaxSeconds {
+			break
+		}
+		if step-coreR > maxCoreBridgeSegs+1 || segs[step].Start-segs[coreR].End > maxCoreBridgeSec {
+			break
+		}
+		if weight[step] > 0 {
+			coreR = step
+		}
+	}
+
+	// Build the discussion's topical vocabulary from query terms plus terms
+	// introduced in the core segments (query-bearing segments or terms repeated
+	// across the core).
+	coreVocab := make(map[string]bool, len(q)+32)
+	for t := range q {
+		coreVocab[t] = true
+	}
+	coreFreq := map[string]int{}
+	for i := coreL; i <= coreR; i++ {
+		for t := range segToks[i] {
+			coreFreq[t]++
+			if weight[i] > 0 {
+				coreVocab[t] = true
+			}
+		}
+	}
+	for t, f := range coreFreq {
+		if f >= 2 {
+			coreVocab[t] = true
+		}
+	}
+
+	// 3. Content-driven outward expansion along contiguous on-topic segments,
+	// allowing up to 2 short bridge/interjection segments if the topic resumes,
+	// and stopping at topic shifts, ad breaks, long pauses, or ClipMaxSeconds.
+	isOnTopic := func(idx, neighbor int) bool {
+		if weight[idx] > 0 {
+			return true
+		}
+		cv := tokenOverlap(segToks[idx], coreVocab)
+		if cv >= 2 {
+			return true
+		}
+		if cv >= 1 && tokenOverlap(segToks[idx], segToks[neighbor]) >= 1 {
+			return true
+		}
+		return false
+	}
+
+	const maxBridgeLookahead = 2
+	L, R := coreL, coreR
+
+	// Backward expansion from coreL.
+	for probe := L - 1; probe >= lo && L-probe <= maxBridgeLookahead+1; probe-- {
+		if hardBreakBefore(probe + 1) {
+			break
+		}
+		if shiftSeg[probe] || adSeg[probe] != adSeg[peak] || segs[R].End-segs[probe].Start > ClipMaxSeconds {
+			break
+		}
+		if isOnTopic(probe, probe+1) {
+			for k := probe; k < L; k++ {
+				for t := range segToks[k] {
+					coreFreq[t]++
+					if coreFreq[t] >= 2 || weight[k] > 0 {
+						coreVocab[t] = true
+					}
+				}
+			}
+			L = probe
+		}
+	}
+
+	// Lead-in context: if the clip opens mid-pronoun or mid-thought, pull in
+	// the immediately preceding context sentence when no hard break separates
+	// them.
+	if L > lo && !hardBreakBefore(L) && adSeg[L-1] == adSeg[peak] && !shiftSeg[L-1] &&
+		(needsLeadInOrContinues(segs[L].Text) || (edges && !startsClean(segs, L))) &&
+		segs[R].End-segs[L-1].Start <= ClipMaxSeconds {
+		L--
+	}
+
+	// Forward expansion from coreR through the speaker's conclusion.
+	for probe := R + 1; probe <= hi && probe-R <= maxBridgeLookahead+1; probe++ {
+		if hardBreakBefore(probe) {
+			break
+		}
+		if adSeg[probe] != adSeg[peak] || segs[probe].End-segs[L].Start > ClipMaxSeconds {
+			break
+		}
+		if isOnTopic(probe, probe-1) {
+			for k := R + 1; k <= probe; k++ {
+				for t := range segToks[k] {
+					coreFreq[t]++
+					if coreFreq[t] >= 2 || weight[k] > 0 {
+						coreVocab[t] = true
+					}
+				}
+			}
+			R = probe
+			continue
+		}
+		// Conclusion carry-through: a single immediately adjacent continuation
+		// sentence (pronoun/connective opening sharing a term with the recent
+		// discussion, or concluding an incomplete sentence) completes the point
+		// without pulling in a new topic.
+		if probe == R+1 && needsLeadInOrContinues(segs[probe].Text) {
+			recentOverlap := tokenOverlap(segToks[probe], coreVocab) > 0 || tokenOverlap(segToks[probe], segToks[R]) > 0
+			if recentOverlap {
+				R = probe
+				continue
+			}
+		}
+	}
+
+	// 4. Snap to clean sentence/turn boundaries when requested.
+	if edges {
+		for !startsClean(segs, L) {
+			if L > lo && !hardBreakBefore(L) && !shiftSeg[L-1] && adSeg[L-1] == adSeg[peak] && segs[R].End-segs[L-1].Start <= ClipMaxSeconds {
+				L--
+			} else {
+				break
+			}
+		}
+		for !startsClean(segs, L) && L < R {
+			L++
+		}
+		for !endsClean(segs, R) {
+			if R < hi && !hardBreakBefore(R+1) && adSeg[R+1] == adSeg[peak] && segs[R+1].End-segs[L].Start <= ClipMaxSeconds {
+				R++
+			} else {
+				break
+			}
+		}
+		for !endsClean(segs, R) && R > L {
+			R--
+		}
+	}
+
+	// 5. If the natural topical span is shorter than the 24 s fingerprint
+	// floor, expand by minimal clean sentence steps within the same topic
+	// (never crossing an ad break, an explicit topic shift, or a >=2.5 s pause).
+	canStepLeft := func() (int, bool) {
+		cand := L - 1
+		if cand < lo || adSeg[cand] != adSeg[peak] {
+			return 0, false
+		}
+		if shiftSeg[L] || shiftSeg[cand] || segs[L].Start-segs[cand].End >= TopicPauseSeconds {
+			return 0, false
+		}
+		if edges {
+			for cand > lo && !startsClean(segs, cand) {
+				if adSeg[cand-1] != adSeg[peak] || shiftSeg[cand] || shiftSeg[cand-1] || segs[cand].Start-segs[cand-1].End >= TopicPauseSeconds {
+					return 0, false
+				}
+				cand--
+			}
+			if !startsClean(segs, cand) {
+				return 0, false
+			}
+		}
+		if segs[R].End-segs[cand].Start > ClipMaxSeconds {
+			return 0, false
+		}
+		return cand, true
+	}
+	canStepRight := func() (int, bool) {
+		cand := R + 1
+		if cand > hi || adSeg[cand] != adSeg[peak] {
+			return 0, false
+		}
+		if shiftSeg[cand] || segs[cand].Start-segs[R].End >= TopicPauseSeconds {
+			return 0, false
+		}
+		if edges {
+			for cand < hi && !endsClean(segs, cand) {
+				if adSeg[cand+1] != adSeg[peak] || shiftSeg[cand+1] || segs[cand+1].Start-segs[cand].End >= TopicPauseSeconds {
+					return 0, false
+				}
+				cand++
+			}
+			if !endsClean(segs, cand) {
+				return 0, false
+			}
+		}
+		if segs[cand].End-segs[L].Start > ClipMaxSeconds {
+			return 0, false
+		}
+		return cand, true
+	}
+
+	for segs[R].End-segs[L].Start < ClipMinSeconds {
+		lc, lok := canStepLeft()
+		rc, rok := canStepRight()
+		if !lok && !rok {
+			break
+		}
+		pickRight := false
+		switch {
+		case lok && !rok:
+			pickRight = false
+		case rok && !lok:
+			pickRight = true
+		default:
+			lScore := weight[lc] + 0.25*float64(tokenOverlap(segToks[lc], coreVocab))
+			rScore := weight[rc] + 0.25*float64(tokenOverlap(segToks[rc], coreVocab))
+			if rScore != lScore {
+				pickRight = rScore > lScore
+			} else {
+				lGap := segs[L].Start - segs[L-1].End
+				rGap := segs[R+1].Start - segs[R].End
+				pickRight = rGap <= lGap
+			}
+		}
+		if pickRight {
+			R = rc
+		} else {
+			L = lc
+		}
+	}
+
+	dur := segs[R].End - segs[L].Start
+	if dur < ClipMinSeconds || dur > ClipMaxSeconds {
+		return Clip{}, false
+	}
+	if edges && (!startsClean(segs, L) || !endsClean(segs, R)) {
+		return Clip{}, false
+	}
+
+	pick := Clip{Start: segs[L].Start, End: segs[R].End, First: L, Last: R}
 	var spoken strings.Builder
 	quoteSeg, quoteW := pick.First, -1.0
 	for k := pick.First; k <= pick.Last; k++ {
@@ -458,6 +878,9 @@ func chooseClip(segs []Segment, win Window, query string, edges bool) (Clip, boo
 		if weight[k] > quoteW {
 			quoteSeg, quoteW = k, weight[k]
 		}
+	}
+	if quoteW <= 0 {
+		return Clip{}, false
 	}
 	pick.Text = spoken.String()
 	pick.Quote = cutRunes(strings.Join(strings.Fields(segs[quoteSeg].Text), " "), QuoteMaxRunes)

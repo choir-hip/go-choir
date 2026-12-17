@@ -193,6 +193,11 @@ func endedFor(op Op, outcome Outcome) *Ended {
 	if op.Ended != nil {
 		e.At = op.Ended.At
 		e.LastBlock = op.Ended.LastBlock
+		e.KeepEnd = op.Ended.KeepEnd
+		if op.Ended.SecondsHeard != nil {
+			v := *op.Ended.SecondsHeard
+			e.SecondsHeard = &v
+		}
 	}
 	return e
 }
@@ -216,7 +221,13 @@ func (s *RunSheet) putAhead(e Entry, at At, after string, op Op) {
 }
 
 func validEnded(e *Ended) bool {
-	return e.Outcome.valid() && len(e.At) <= MaxTimeBytes && e.LastBlock >= 0
+	if !e.Outcome.valid() || len(e.At) > MaxTimeBytes || e.LastBlock < 0 {
+		return false
+	}
+	if e.SecondsHeard != nil && (*e.SecondsHeard < 0 || *e.SecondsHeard > MaxEstSeconds) {
+		return false
+	}
+	return true
 }
 
 func validEntry(e *Entry) bool {

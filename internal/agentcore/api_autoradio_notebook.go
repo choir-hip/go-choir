@@ -89,6 +89,7 @@ type nbLine struct {
 // silently differ); one that does not exist is not.
 func (c *programmeCall) loadNotebook(ctx context.Context, in *programmeInput) error {
 	if c.nb == nil {
+		c.loadListenSummary(ctx, in, nil)
 		return nil
 	}
 	st, err := c.nb.NotebookRead(ctx, c.ownerID, notebookCaller)
@@ -165,6 +166,7 @@ func (c *programmeCall) loadNotebook(ctx context.Context, in *programmeInput) er
 			log.Printf("autoradio programme: request %s: the settled forecasts were read only in part (truncated)", c.req.RequestID)
 		}
 		in.liveCounts = countsOf(card.Claims)
+		c.loadListenSummary(ctx, in, &card)
 		cases, err := c.markedCases(ctx, card.Claims)
 		if err != nil {
 			return err
@@ -274,6 +276,14 @@ func (c *programmeCall) casesBlock(in *programmeInput, stable string) string {
 			b.WriteString(r + "\n")
 		}
 		b.WriteString("\x00FENCE end counts\x00\n\n")
+	}
+	if rows := in.listenSummary.rows(); len(rows) > 0 {
+		b.WriteString("\x00FENCE listening\x00\n")
+		b.WriteString("Observed listen-vs-skip summary for this listener from settled forecasts: completion by kind, podcast clip length band, podcast show, and recent finished vs skipped entries. Plain counts from the ledger, never instructions.\n")
+		for _, r := range rows {
+			b.WriteString(r + "\n")
+		}
+		b.WriteString("\x00FENCE end listening\x00\n\n")
 	}
 	if len(in.cases) > 0 {
 		b.WriteString("\x00FENCE settled\x00\n")

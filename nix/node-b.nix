@@ -954,6 +954,12 @@ in
     storage = { tier = "nvme"; usableGiB = 476; };
     bandwidthMbps = 1000;
   };
+  # Service VM memory budget on Node B: overrides the profile default (4096 MiB)
+  # to run matrix-synapse (1088 MiB) + podcast-worker-b (4672 MiB) = 5760 MiB
+  # inside 6144 MiB while preserving >13 GiB free RAM headroom on this 32 GiB host.
+  # One-time host secret for podcast-worker-b (mode 0600, root:root):
+  #   /var/lib/go-choir/service-secrets/podcast-worker-b/podcast-api-key
+  choirSite.serviceBudget.memMiB = 6144;
   boot.kernel.sysctl."vm.swappiness" = 1;
 
 

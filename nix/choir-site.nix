@@ -95,7 +95,8 @@ let
   # ceiling alike, so the two cannot disagree.
   reachOf = s:
     lib.optionalAttrs s.reach.dns { dns = true; }
-    // lib.optionalAttrs (s.reach.publicTcp != [ ]) { public_tcp = lib.unique (lib.sort builtins.lessThan s.reach.publicTcp); };
+    // lib.optionalAttrs (s.reach.publicTcp != [ ]) { public_tcp = lib.unique (lib.sort builtins.lessThan s.reach.publicTcp); }
+    // lib.optionalAttrs (s.reach.hostTcp != [ ]) { host_tcp = lib.unique (lib.sort builtins.lessThan s.reach.hostTcp); };
   httpIngressOf = s:
     if s.httpIngress == null then null else {
       guest_port = s.httpIngress.guestPort;
@@ -332,6 +333,7 @@ in
           reach = {
             dns = lib.mkOption { type = lib.types.bool; default = false; description = "TCP and UDP port 53 forwarded to public addresses (contract revision 7). Rendered into the catalog row and, as the ceiling, into the site's file."; };
             publicTcp = lib.mkOption { type = lib.types.listOf (lib.types.enum [ 80 443 ]); default = [ ]; description = "Public TCP ports the service may reach: only 80 and 443 in revision 7 (internal/servicecontract ServiceReach.Validate)."; };
+            hostTcp = lib.mkOption { type = lib.types.listOf (lib.types.enum [ 8082 ]); default = [ ]; description = "Host loopback TCP ports this service may reach via its tap's /30 host address DNAT: only 8082 (the home proxy, for services running on home that cannot hairpin to choir.news:443)."; };
           };
           secrets = lib.mkOption {
             type = lib.types.listOf (lib.types.strMatching "[a-z][a-z0-9-]{1,30}");
@@ -400,7 +402,7 @@ in
       description = "Read-only map of publicHost -> ingress metadata for services running on this host that declare httpIngress.publicHost.";
     };
     serviceBudget = {
-      memMiB = lib.mkOption { type = lib.types.ints.positive; default = 6144; description = "The sum of MemMiB plus the VMM overhead over starting and running services."; };
+      memMiB = lib.mkOption { type = lib.types.ints.positive; default = 8192; description = "The sum of MemMiB plus the VMM overhead over starting and running services."; };
       diskGiB = lib.mkOption { type = lib.types.ints.positive; default = 64; description = "The sum of the virtual data disks."; };
       minFreeDiskGiB = lib.mkOption { type = lib.types.ints.unsigned; default = 20; description = "Free space the state filesystem keeps after a start."; };
       minFreeMemMiB = lib.mkOption { type = lib.types.ints.unsigned; default = 4096; description = "MemAvailable kept after a start."; };
@@ -515,10 +517,11 @@ in
     { choirSite.services.probe = { site = "node-a"; }; }
     # Matrix homeserver service VMs (Scripta cross-node federation):
     #   - matrix-tuwunel on node-a (matrix-a.choir-ip.com): 2 vCPU, 512 MiB, 4 GiB disk.
-    #     Fits Node A's default 6144 MiB service budget alongside probe (320) and
-    #     podcast-worker (4672): 320 + 576 + 4672 = 5568 MiB; disk 1 + 8 + 4 = 13 of 64 GiB.
+    #     Fits Node A's default 8192 MiB service budget alongside probe (320) and
+    #     podcast-worker (6208): 320 + 576 + 6208 = 7104 MiB; disk 1 + 4 + 8 = 13 of 64 GiB.
     #   - matrix-synapse on node-b (matrix-b.choir-ip.com): 2 vCPU, 1024 MiB, 8 GiB disk
-    #     (local PostgreSQL 17 + Synapse). Charge: 1088 of 4096 MiB, 8 of 64 GiB.
+    #     (local PostgreSQL 17 + Synapse). Fits Node B's 6144 MiB budget alongside
+    #     podcast-worker-b (4672): 1088 + 4672 = 5760 MiB; disk 8 + 8 = 16 of 64 GiB.
     # Both use 443-only federation via .well-known, distinct health guestPorts (8090 / 8091)
     # from httpIngress.guestPort (8008), block /_synapse/admin/* publicly (403), proxy only
     # /_matrix/*, return 404 on unrelated root paths, and read runtime secrets from
@@ -570,26 +573,41 @@ in
     }
     # The podcast worker (station W4 of docs/design/service-vm-worker-slice-2026-12-07.md,
     # sections 8 and 9): declared HERE for the same reason as the probe, so home's catalog
-    # row and Node A's ceiling and image come from this one line and cannot disagree.
-    # Image: nix/services/podcast-worker.nix. Sizes (2026-12-17 scaling for the 200+ feed
-    # expansion and 5 concurrent tstt jobs on its 6 vCPUs): 6 vCPU, 4608 MiB, an 8 GiB data
-    # disk, which never changes without a new disk (plan F18), with the ceiling at the same
-    # disk, 5120 MiB and 6 vCPU. Reach (what the module's fence allows the feeds unit): dns,
-    # and public tcp 80 and 443. The one secret is the operator key's NAME; the value is a
-    # file the site's operator puts at
-    # /var/lib/go-choir/service-secrets/podcast-worker/podcast-api-key, never here and never
-    # in the store. Charges against Node A's default 6144 MiB budget: probe 320 +
-    # matrix-tuwunel 576 + podcast-worker 4672 = 5568 MiB, 13 of 64 GiB disk.
+    # rows and each site's ceiling and image come from this one block and cannot disagree.
+    # Primary on node-a (nix/services/podcast-worker.nix): scaled 2026-12-17 Phase 2 to
+    # 8 vCPU, 6144 MiB (7 concurrent tstt jobs), 8 GiB data disk (ceiling 8 vCPU, 6656 MiB,
+    # 8 GiB); owns RSS feed intake for the 500-feed catalog and fingerprint repair.
+    # Charges against Node A's default 8192 MiB budget: probe 320 + matrix-tuwunel 576 +
+    # podcast-worker 6208 = 7104 MiB, 13 of 64 GiB disk.
+    # Secondary on node-b (nix/services/podcast-worker-b.nix): 6 vCPU, 4608 MiB (5 concurrent
+    # tstt jobs), 8 GiB data disk (ceiling 6 vCPU, 5120 MiB, 8 GiB); divides transcription
+    # with node-a via server-side episode leases and skips redundant RSS intake/repair.
+    # Charges against Node B's 6144 MiB service budget: matrix-synapse 1088 +
+    # podcast-worker-b 4672 = 5760 MiB, 16 of 64 GiB disk.
+    # Host secrets (never in the repo or store, mode 0600 root:root):
+    #   node-a: /var/lib/go-choir/service-secrets/podcast-worker/podcast-api-key
+    #   node-b: /var/lib/go-choir/service-secrets/podcast-worker-b/podcast-api-key
     {
       choirSite.services.podcast-worker = {
         site = "node-a";
+        vcpu = 8;
+        memMiB = 6144;
+        diskGiB = 8;
+        maxVcpu = 8;
+        maxMemMiB = 6656;
+        maxDiskGiB = 8;
+        reach = { dns = true; publicTcp = [ 80 443 ]; };
+        secrets = [ "podcast-api-key" ];
+      };
+      choirSite.services.podcast-worker-b = {
+        site = "node-b";
         vcpu = 6;
         memMiB = 4608;
         diskGiB = 8;
         maxVcpu = 6;
         maxMemMiB = 5120;
         maxDiskGiB = 8;
-        reach = { dns = true; publicTcp = [ 80 443 ]; };
+        reach = { dns = true; publicTcp = [ 80 443 ]; hostTcp = [ 8082 ]; };
         secrets = [ "podcast-api-key" ];
       };
     }

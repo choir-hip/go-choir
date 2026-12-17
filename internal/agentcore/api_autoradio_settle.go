@@ -179,6 +179,51 @@ func (ls *liveSheet) settleEntry(ctx context.Context, env sheetEnv, sheetPositio
 		return ls.writeNoVerdict(ctx, env, claimID, sheetPosition, e, op, outcome, reason, now)
 	}
 	heard := outcome == runsheet.OutcomeFinished
+	// A clip where the listener tapped "Keep listening" (keep_end) kept playing
+	// into the full podcast episode past the clip's end. When explicit
+	// clip-relative Ended.SecondsHeard is present, compare it directly against
+	// clip_sec. When only raw op/sheet position_seconds is present (iOS AVPlayer
+	// and Android ExoPlayer report absolute MP3 episode timestamps), subtract
+	// the clip's known episode offset (clip_start tag) before comparing; if
+	// clip_start is unknown, never mistake an absolute MP3 position for
+	// clip-relative elapsed time.
+	if !heard && e.Kind == runsheet.KindClip &&
+		(outcome == runsheet.OutcomeSkipped || outcome == runsheet.OutcomeCut) {
+		var secHeard float64
+		var hasSec bool
+		if e.Ended != nil && e.Ended.SecondsHeard != nil {
+			secHeard = *e.Ended.SecondsHeard
+			hasSec = true
+		} else if rawStart := claimTag(*claim, "clip_start:"); rawStart != "" {
+			if clipStart, perr := strconv.ParseFloat(rawStart, 64); perr == nil && clipStart >= 0 {
+				var absPos float64
+				var hasPos bool
+				if op.PositionSeconds != nil && (op.ID == e.ID || outcome == runsheet.OutcomeCut) {
+					absPos, hasPos = *op.PositionSeconds, true
+				} else if sheetPosition > 0 {
+					absPos, hasPos = sheetPosition, true
+				}
+				if hasPos {
+					secHeard = absPos - clipStart
+					if secHeard < 0 {
+						secHeard = 0
+					}
+					hasSec = true
+				}
+			}
+		}
+		// Compare against the clip's own duration from the claim tag when present
+		// (falling back to entry EstSeconds).
+		clipTarget := e.EstSeconds
+		if rawSec := claimTag(*claim, "clip_sec:"); rawSec != "" {
+			if v, perr := strconv.ParseFloat(rawSec, 64); perr == nil && v > 0 {
+				clipTarget = v
+			}
+		}
+		if hasSec && clipTarget > 0 && secHeard >= clipTarget {
+			heard = true
+		}
+	}
 	_, err = calibration.SettleAutoradio(ctx, env.led, ls.ownerID, env.computer, claimID, calibration.AutoradioHeardRule, heard, op.OpID, opAt)
 	var bad *calibration.ValidationError
 	if errors.As(err, &bad) {

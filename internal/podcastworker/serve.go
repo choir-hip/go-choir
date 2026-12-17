@@ -32,6 +32,20 @@ type Backend interface {
 	PutTranscript(ctx context.Context, episodeID, engine string, r Result) error
 }
 
+// ClaimBackend is an optional extension of Backend that requests short-TTL
+// episode leases for up to claim slots in a single poll so concurrent workers
+// across hosts divide the transcription queue without duplicating work.
+type ClaimBackend interface {
+	Backend
+	PendingEpisodesClaim(ctx context.Context, since time.Time, limit, claim int) ([]PendingEpisode, error)
+}
+
+// RenewBackend is an optional extension of Backend that periodically renews
+// in-flight episode leases while transcriptions are running.
+type RenewBackend interface {
+	RenewEpisodeClaims(ctx context.Context, episodeIDs []string) error
+}
+
 // Engine transcribes one enclosure.
 type Engine interface {
 	Transcribe(ctx context.Context, enclosureURL string) (Result, error)
@@ -75,9 +89,13 @@ type ServeConfig struct {
 	// marker of the retry). The feeds process no longer decodes, so the kill it
 	// guards against is a crash of its own or the host's.
 	KillMarkerPath string
-	Now            func() time.Time
-	Sleep          func(ctx context.Context, d time.Duration) // a test seam
-	Logf           func(format string, args ...any)
+	// LeaseRenewEvery is how often active in-flight episode leases are renewed
+	// when the backend implements RenewBackend (default 5 min, well under the
+	// 20 min server-side TTL).
+	LeaseRenewEvery time.Duration
+	Now             func() time.Time
+	Sleep           func(ctx context.Context, d time.Duration) // a test seam
+	Logf            func(format string, args ...any)
 }
 
 func (c *ServeConfig) defaults() {
@@ -113,6 +131,9 @@ func (c *ServeConfig) defaults() {
 	}
 	if c.ReportEvery == 0 {
 		c.ReportEvery = time.Hour
+	}
+	if c.LeaseRenewEvery == 0 {
+		c.LeaseRenewEvery = 5 * time.Minute
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -290,7 +311,42 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 	}
 	done := make(chan struct{}, 1)
 	var wg sync.WaitGroup
-	defer func() { wg.Wait(); report(true) }()
+	renewCtx, stopRenew := context.WithCancel(ctx)
+	var renewWG sync.WaitGroup
+	if rb, ok := b.(RenewBackend); ok {
+		renewWG.Add(1)
+		go func() {
+			defer renewWG.Done()
+			t := time.NewTicker(cfg.LeaseRenewEvery)
+			defer t.Stop()
+			for {
+				select {
+				case <-renewCtx.Done():
+					return
+				case <-t.C:
+					mu.Lock()
+					ids := make([]string, 0, len(inflight))
+					for id := range inflight {
+						ids = append(ids, id)
+					}
+					mu.Unlock()
+					if len(ids) == 0 {
+						continue
+					}
+					sort.Strings(ids)
+					if err := rb.RenewEpisodeClaims(renewCtx, ids); err != nil && renewCtx.Err() == nil {
+						cfg.Logf("podcast-worker: lease renewal failed: %v", err)
+					}
+				}
+			}
+		}()
+	}
+	defer func() {
+		wg.Wait()
+		stopRenew()
+		renewWG.Wait()
+		report(true)
+	}()
 	for ctx.Err() == nil {
 		report(false)
 		mu.Lock()
@@ -337,7 +393,16 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			}
 		}
 		mu.Unlock()
-		pending, err := b.PendingEpisodes(ctx, cfg.Now().Add(-cfg.Since), cfg.ListLimit)
+		slots := cfg.Concurrency - busy
+		var (
+			pending []PendingEpisode
+			err     error
+		)
+		if cb, ok := b.(ClaimBackend); ok {
+			pending, err = cb.PendingEpisodesClaim(ctx, cfg.Now().Add(-cfg.Since), cfg.ListLimit, slots)
+		} else {
+			pending, err = b.PendingEpisodes(ctx, cfg.Now().Add(-cfg.Since), cfg.ListLimit)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				break
@@ -347,21 +412,30 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			idle = min(idle*2, cfg.MaxIdle)
 			continue
 		}
-		var next *PendingEpisode
+		var toLaunch []PendingEpisode
 		mu.Lock()
 		for i := range pending {
-			if inflight[pending[i].EpisodeID] || endedAt[pending[i].EpisodeID] > listedAt {
+			if len(toLaunch) >= slots {
+				break
+			}
+			ep := pending[i]
+			if inflight[ep.EpisodeID] || endedAt[ep.EpisodeID] > listedAt {
 				continue // in flight, or ended since this listing was asked for
 			}
-			if f, bad := failed[pending[i].EpisodeID]; bad && cfg.Now().Before(f.until) {
+			if f, bad := failed[ep.EpisodeID]; bad && cfg.Now().Before(f.until) {
 				continue
 			}
-			next = &pending[i]
-			break
+			inflight[ep.EpisodeID] = true
+			decoding[ep.EpisodeID] = true
+			toLaunch = append(toLaunch, ep)
+		}
+		if len(toLaunch) > 0 {
+			idle = cfg.MinIdle
+			writeMarker()
 		}
 		dirty := matchDirty
 		mu.Unlock()
-		if next == nil {
+		if len(toLaunch) == 0 {
 			if cfg.Match != nil && dirty {
 				runMatch()
 			}
@@ -386,26 +460,22 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			idle = min(idle*2, cfg.MaxIdle)
 			continue
 		}
-		mu.Lock()
-		idle = cfg.MinIdle
-		inflight[next.EpisodeID] = true
-		decoding[next.EpisodeID] = true
-		writeMarker()
-		mu.Unlock()
-		wg.Add(1)
-		go func(ep PendingEpisode) {
-			defer wg.Done()
-			process(ep)
-			mu.Lock()
-			delete(inflight, ep.EpisodeID) // only now may it be handed out again
-			endSeq++
-			endedAt[ep.EpisodeID] = endSeq
-			mu.Unlock()
-			select {
-			case done <- struct{}{}:
-			default:
-			}
-		}(*next)
+		for _, ep := range toLaunch {
+			wg.Add(1)
+			go func(ep PendingEpisode) {
+				defer wg.Done()
+				process(ep)
+				mu.Lock()
+				delete(inflight, ep.EpisodeID) // only now may it be handed out again
+				endSeq++
+				endedAt[ep.EpisodeID] = endSeq
+				mu.Unlock()
+				select {
+				case done <- struct{}{}:
+				default:
+				}
+			}(ep)
+		}
 	}
 	return ctx.Err()
 }

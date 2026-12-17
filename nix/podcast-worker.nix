@@ -297,7 +297,12 @@ let
     "--spool-dir" spoolDir
     "--state-dir" stateDir
     "--jobs" (toString cfg.jobs)
-  ];
+  ]
+  ++ lib.optionals (cfg.maxEpisodes != null) [ "--max-episodes" (toString cfg.maxEpisodes) ]
+  ++ lib.optionals (cfg.workerId != "") [ "--worker-id" cfg.workerId ]
+  ++ lib.optionals (!cfg.enableIntake) [ "--no-intake" ]
+  ++ lib.optionals cfg.localTracksOnly [ "--local-tracks-only" ]
+  ++ lib.optionals (!cfg.enableRepair) [ "--no-repair" ];
   quoteArg = a: if lib.hasPrefix "\"" a then a else lib.escapeShellArg a;
   feedsScript = pkgs.writeShellScript "${feedsName}-start" ''
     set -euo pipefail
@@ -481,7 +486,7 @@ in
     jobs = lib.mkOption {
       type = lib.types.ints.between 1 8;
       default = 2;
-      description = "Episodes decoded at once, on both sides (feeds --jobs, decode --jobs). Each runs tstt on ONE thread. Keep it under the machine's vCPUs by at least one (ffmpeg, the feeds process and the system need one); the decode unit's MemoryHigh is 300 MiB plus 450 MiB a job. The service VM sets 5 jobs on its 6 vCPUs and 4608 MiB (decode 2550 MiB high / 2900 MiB max, feeds 1024 MiB max, 3924 MiB max together, leaving 684 MiB); the default 2 is for a smaller host. Docs: docs/reference/tstt.md.";
+      description = "Episodes decoded at once, on both sides (feeds --jobs, decode --jobs). Each runs tstt on ONE thread. Keep it under the machine's vCPUs by at least one (ffmpeg, the feeds process and the system need one); the decode unit's MemoryHigh is 300 MiB plus 450 MiB a job. Node A's podcast-worker sets 7 jobs on 8 vCPUs / 6144 MiB (decode 3450 high / 3800 max, feeds 1024 max, 4824 max inside 6144 MiB); Node B's podcast-worker-b sets 5 jobs on 6 vCPUs / 4608 MiB (decode 2550 high / 2900 max, feeds 1024 max, 3924 max inside 4608 MiB); the default 2 is for a smaller host. Docs: docs/reference/tstt.md.";
     };
     spoolGiB = lib.mkOption {
       type = lib.types.ints.positive;
@@ -523,6 +528,36 @@ in
       default = ../config/podcast-feeds.json;
       description = "The operator's feed list; the default is the repository's, in the store (not secret).";
     };
+    workerId = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = "Optional worker identity prefix (--worker-id) for server-side multi-worker episode leases. Empty omits the flag.";
+    };
+    maxEpisodes = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = null;
+      description = "Optional --max-episodes override for pending-episode polling. Null keeps podcast-feeds's built-in default.";
+    };
+    enableIntake = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Whether this worker polls RSS feeds. Secondary workers set false (--no-intake) so only the primary polls the 500-feed catalog.";
+    };
+    localTracksOnly = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "When true (--local-tracks-only), match clips only for episodes whose fingerprint tracks are stored locally on this worker.";
+    };
+    enableRepair = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Whether this worker runs the fingerprint repair pass. Secondary workers set false (--no-repair) so only the primary repairs.";
+    };
+    homeProxyPort = lib.mkOption {
+      type = lib.types.nullOr lib.types.port;
+      default = null;
+      description = "Optional loopback TCP port inside a home-hosted service VM (e.g. podcast-worker-b on Node B) where a zero-credential systemd-socket-proxyd forwards 127.0.0.1:<port> to the tap gateway's port 8082 (home proxy), because CHOIR-GUEST-EGRESS drops hairpins to the home host's public IP by design (SEC-03). Null omits the proxy units.";
+    };
   };
 
   config = {
@@ -534,6 +569,10 @@ in
       {
         assertion = !config.networking.nftables.enable;
         message = "choirPodcastWorker: the fence is a table of its own, and the host's nftables manager (networking.nftables.enable) flushes tables it does not own, which would drop the fence while the unit runs; declare the fence through that manager before enabling it here";
+      }
+      {
+        assertion = cfg.homeProxyPort == null || builtins.elem cfg.homeProxyPort cfg.ownAddressTcpPorts;
+        message = "choirPodcastWorker: homeProxyPort must be listed in ownAddressTcpPorts so the feeds nftables fence admits the loopback forwarder";
       }
     ];
 
@@ -646,12 +685,72 @@ in
       };
     };
 
+    systemd.sockets = lib.mkIf (cfg.homeProxyPort != null) {
+      go-choir-podcast-api-proxy = {
+        description = "go-choir podcast worker home API loopback proxy socket";
+        wantedBy = [ "sockets.target" ];
+        socketConfig = {
+          ListenStream = "127.0.0.1:${toString cfg.homeProxyPort}";
+          BindIPv6Only = "both";
+        };
+      };
+    };
+
+    systemd.services.go-choir-podcast-api-proxy = lib.mkIf (cfg.homeProxyPort != null) {
+      description = "go-choir podcast worker home API loopback forwarder (zero credentials; reaches tap gateway :8082 only)";
+      requires = [ "go-choir-podcast-api-proxy.socket" ];
+      after = [ "network-online.target" "go-choir-podcast-api-proxy.socket" ];
+      wants = [ "network-online.target" ];
+      serviceConfig = {
+        Type = "simple";
+        DynamicUser = true;
+        ExecStart = pkgs.writeShellScript "go-choir-podcast-api-proxy-start" ''
+          set -euo pipefail
+          gw=$(${pkgs.iproute2}/bin/ip -4 -o route show default | ${pkgs.gawk}/bin/awk '{for (i=1;i<=NF;i++) if ($i=="via") {print $(i+1); exit}}')
+          [ -n "$gw" ] || { echo "podcast api proxy: no default gateway found" >&2; exit 1; }
+          exec ${config.systemd.package}/lib/systemd/systemd-socket-proxyd --exit-idle-time=infinity "$gw:8082"
+        '';
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        TemporaryFileSystem = tmpfsCaps;
+        PrivateDevices = true;
+        PrivateIPC = true;
+        NoNewPrivileges = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectProc = "invisible";
+        LockPersonality = true;
+        MemoryDenyWriteExecute = true;
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        RemoveIPC = true;
+        CapabilityBoundingSet = "";
+        AmbientCapabilities = "";
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [ "@system-service" "~@privileged" "~@mount" "~@debug" ];
+        SystemCallErrorNumber = "EPERM";
+        RestrictAddressFamilies = [ "AF_INET" ];
+        IPAddressDeny = [ "any" ];
+        IPAddressAllow = [ "127.0.0.1/32" "10.0.0.0/8" ];
+        InaccessiblePaths = [ "-/run/choir-secrets" "-${stateDir}" "-${spoolDir}" "-/var/lib/go-choir/secrets" "-/var/lib/go-choir/unit-env" ];
+        MemoryMax = "64M";
+        MemorySwapMax = "0";
+      };
+    };
+
     # ---- feeds: holds the key, talks to the public internet, starts no decoder
     systemd.services.${feedsName} = {
       description = "go-choir podcast worker, feeds: polls the feeds, downloads, posts transcripts (holds the operator key; starts no decoder)";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network-online.target" "go-choir-podcast-spool.service" "${fenceName}.service" ];
-      wants = [ "network-online.target" ];
+      after = [ "network-online.target" "go-choir-podcast-spool.service" "${fenceName}.service" ]
+        ++ lib.optional (cfg.homeProxyPort != null) "go-choir-podcast-api-proxy.socket";
+      wants = [ "network-online.target" ]
+        ++ lib.optional (cfg.homeProxyPort != null) "go-choir-podcast-api-proxy.socket";
       # A boundary the manager enforces, not a check made once at start: if the
       # fence or the spool is stopped or restarted (a deploy, a hand, the watch)
       # this process is stopped or restarted with it, so it never runs unfenced
@@ -679,9 +778,11 @@ in
         ProcSubset = "pid";
         # Exactly these two families (pinned by the evaluation test, Q1).
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
-        # No reach to anything local; only the resolver (dnsAddresses) is let back in.
+        # No reach to anything local; only the resolver (dnsAddresses) and, on
+        # a home-hosted worker, the loopback homeProxyPort (further pinned to
+        # that single TCP port by the nftables fence) are let back in.
         IPAddressDeny = deniedRanges;
-        IPAddressAllow = cfg.dnsAddresses;
+        IPAddressAllow = cfg.dnsAddresses ++ lib.optional (cfg.homeProxyPort != null) "127.0.0.1/32";
       };
     };
 

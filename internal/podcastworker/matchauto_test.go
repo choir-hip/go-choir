@@ -359,8 +359,10 @@ func TestB1_TheServersThreeClipsFillTheStory(t *testing.T) {
 }
 
 func TestB1_TheWrittenKeyIsTheServersClipIdentity(t *testing.T) {
-	if clipKey("/r", "e", 32.6) != clipKey("/r", "e", 32.7) || clipKey("/r", "e", 32.4) == clipKey("/r", "e", 33.6) {
-		t.Fatal("B1: the key is not int(round(start))")
+	if clipKey("/r", "e", 32.6, 90.4) != clipKey("/r", "e", 32.7, 90.2) ||
+		clipKey("/r", "e", 32.4, 90.0) == clipKey("/r", "e", 33.6, 90.0) ||
+		clipKey("/r", "e", 32.6, 61.0) == clipKey("/r", "e", 32.6, 130.0) {
+		t.Fatal("B1: the key must reflect int(round(start)) and int(round(end))")
 	}
 }
 

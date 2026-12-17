@@ -45,9 +45,28 @@ const (
 	// (mine:<8 hex>) or a tap (tap:<entry id>) is CauseInstruction.
 	CauseTrying = "trying"
 
+	// AutoradioKindClip is the segment kind of a podcast clip: the DJ's
+	// lead-in followed by real podcast audio. Its forecast carries project
+	// "podcast_clip" and clip metadata tags (clip:<id>, clip_band:<band>,
+	// clip_sec:<n>, show:<slug>, route:<slug>).
+	AutoradioKindClip = "podcast_clip"
+
 	maxCriterionRef = maxTextLen - len("caused_by=")
 	maxTitleBytes   = 200
 )
+
+// ClipDurationBand classifies a podcast clip's length into a coarse band for
+// listen-vs-skip learning: short (<60 s), medium (60-120 s), long (>120 s).
+func ClipDurationBand(seconds float64) string {
+	switch {
+	case seconds < 60:
+		return "short"
+	case seconds <= 120:
+		return "medium"
+	default:
+		return "long"
+	}
+}
 
 var (
 	stretchIDRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$`)
@@ -56,6 +75,7 @@ var (
 	kindRe         = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	lessonIDRe     = regexp.MustCompile(`^L[0-9]{1,9}$`)
 	tryIDRe        = regexp.MustCompile(`^T[0-9]{1,9}$`)
+	clipIDRe       = regexp.MustCompile(`^clip-[0-9a-f]{12,64}$`)
 	sha256HexRe    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	instructionRef = regexp.MustCompile(`^(instruction:(turn/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|note/[a-z0-9]{1,32})|mine:[0-9a-f]{8}|tap:[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$`)
 	editionRef     = regexp.MustCompile(`^edition:P[1-9][0-9]{0,5}$`)
@@ -127,6 +147,17 @@ type AutoradioForecastInput struct {
 	// TakeID is the take a take segment leads in: required when, and only
 	// when, Kind is "take", and tagged take:<id> (design 11.5).
 	TakeID string
+	// ClipID, ClipShow, ClipSeconds, ClipStart, ClipEnd and StoryRoute carry
+	// podcast clip metadata when Kind is "podcast_clip" (ClipID required iff
+	// Kind == "podcast_clip"). ClipStart/ClipEnd are populated for clips with
+	// known episode offsets (ClipEnd > 0) so absolute playback position_seconds
+	// from AVPlayer/ExoPlayer can be converted to clip-relative elapsed time.
+	ClipID      string
+	ClipShow    string
+	ClipSeconds float64
+	ClipStart   float64
+	ClipEnd     float64
+	StoryRoute  string
 	// Telling is "followup" when the DJ wrote a short follow-up to something the
 	// listener heard; anything else is "full". It becomes the telling: tag.
 	Telling    string
@@ -160,6 +191,14 @@ func checkAutoradioInput(in AutoradioForecastInput) (criterionRef string, err er
 	}
 	if (in.Kind == AutoradioKindTake) != (in.TakeID != "") || (in.TakeID != "" && !types.TakeIDRe.MatchString(in.TakeID)) {
 		return "", invalid("a take forecast names its take (take-<16 hex>), and no other kind does")
+	}
+	if (in.Kind == AutoradioKindClip) != (in.ClipID != "") || (in.ClipID != "" && !clipIDRe.MatchString(in.ClipID)) {
+		return "", invalid("a podcast_clip forecast names its clip (clip-<hex>), and no other kind does")
+	}
+	if in.Kind == AutoradioKindClip {
+		if math.IsNaN(in.ClipSeconds) || math.IsInf(in.ClipSeconds, 0) || in.ClipSeconds < 5 || in.ClipSeconds > 300 {
+			return "", invalid("a podcast_clip forecast needs clip_seconds between 5 and 300")
+		}
 	}
 	if !sha256HexRe.MatchString(in.TextSHA256) {
 		return "", invalid("text hash must be 64 lower-case hex digits")
@@ -229,6 +268,35 @@ func NewAutoradioForecast(in AutoradioForecastInput, now time.Time) (types.Commi
 	}
 	if in.TakeID != "" {
 		tags = append(tags, "take:"+in.TakeID)
+	}
+	if in.ClipID != "" {
+		if t := "clip:" + in.ClipID; len(t) <= maxTagLen {
+			tags = append(tags, t)
+		}
+		tags = append(tags, "clip_band:"+ClipDurationBand(in.ClipSeconds), fmt.Sprintf("clip_sec:%d", int(math.Round(in.ClipSeconds))))
+		if in.ClipEnd > 0 && !math.IsNaN(in.ClipStart) && !math.IsInf(in.ClipStart, 0) && in.ClipStart >= 0 {
+			tags = append(tags, fmt.Sprintf("clip_start:%.1f", in.ClipStart))
+		}
+		if rawShow := strings.TrimSpace(in.ClipShow); rawShow != "" {
+			if slug := Slug(rawShow); slug != "" {
+				if len(slug) > maxTagLen-len("show:") {
+					slug = strings.TrimRight(slug[:maxTagLen-len("show:")], "-")
+				}
+				if slug != "" {
+					tags = append(tags, "show:"+slug)
+				}
+			}
+		}
+	}
+	if rawRoute := strings.TrimLeft(strings.TrimSpace(in.StoryRoute), "/"); rawRoute != "" {
+		if routeSlug := Slug(rawRoute); routeSlug != "" {
+			if len(routeSlug) > maxTagLen-len("route:") {
+				routeSlug = strings.TrimRight(routeSlug[:maxTagLen-len("route:")], "-")
+			}
+			if routeSlug != "" {
+				tags = append(tags, "route:"+routeSlug)
+			}
+		}
 	}
 	// A forecast a notebook line caused names the line (design 4: line:<ref>,
 	// within 64 bytes), so the line's count is read from the ledger.

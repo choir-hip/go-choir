@@ -37,6 +37,10 @@ import (
 // for stories of the front updated within 72 hours (podcast_read.go).
 const StoryWindow = 72 * time.Hour
 
+// matcherAlgoVersion is hashed into each story's episode-set digest so an
+// upgrade of the clip extractor re-matches recent transcripts once cleanly.
+const matcherAlgoVersion = "content-v2"
+
 // MatchBackend is all the matcher can reach: platform reads and the clips write.
 type MatchBackend interface {
 	Front(ctx context.Context, limit int) ([]FrontStory, error)
@@ -52,8 +56,9 @@ type storyState struct {
 }
 
 type matchState struct {
-	Stories map[string]storyState `json:"stories"`
-	Written map[string]time.Time  `json:"written"`
+	AlgoVersion string                `json:"algo_version,omitempty"`
+	Stories     map[string]storyState `json:"stories"`
+	Written     map[string]time.Time  `json:"written"`
 }
 
 // Matcher is one worker's matcher.
@@ -72,6 +77,12 @@ type Matcher struct {
 	Tracks interface {
 		Load(episodeID string) (*Track, error)
 	}
+	// LocalTracksOnly, when true (secondary workers such as podcast-worker-b),
+	// writes clips only for episodes whose fingerprint track is held locally on
+	// this worker, so each worker fingerprints clips from the episodes it
+	// transcribed without writing unfingerprinted clips for another worker's
+	// episodes.
+	LocalTracksOnly bool
 
 	downgraded  bool // the fingerprint downgrade was logged this process
 	state       *matchState
@@ -98,13 +109,13 @@ func (m *Matcher) load() {
 	if m.state != nil {
 		return
 	}
-	m.state = &matchState{Stories: map[string]storyState{}, Written: map[string]time.Time{}}
+	m.state = &matchState{AlgoVersion: matcherAlgoVersion, Stories: map[string]storyState{}, Written: map[string]time.Time{}}
 	if m.StatePath == "" {
 		return
 	}
 	if raw, err := os.ReadFile(m.StatePath); err == nil {
 		var st matchState
-		if json.Unmarshal(raw, &st) == nil {
+		if json.Unmarshal(raw, &st) == nil && st.AlgoVersion == matcherAlgoVersion {
 			if st.Stories != nil {
 				m.state.Stories = st.Stories
 			}
@@ -146,10 +157,10 @@ func (m *Matcher) logf(f string, a ...any) {
 	fmt.Fprintf(os.Stderr, f+"\n", a...)
 }
 
-// clipKey is the platform's clip identity: story, episode and the start
-// rounded to the second (internal/platform podcastClipID).
-func clipKey(route, episodeID string, start float64) string {
-	return fmt.Sprintf("%s|%s|%d", route, episodeID, int(math.Round(start)))
+// clipKey identifies one written clip range so an upgraded clip with the same
+// rounded start second but a new end second is written instead of skipped.
+func clipKey(route, episodeID string, start, end float64) string {
+	return fmt.Sprintf("%s|%s|%d-%d", route, episodeID, int(math.Round(start)), int(math.Round(end)))
 }
 
 // DefaultMatchStatePath is where the matcher's state lives when none is named:
@@ -274,7 +285,7 @@ func (m *Matcher) Run(ctx context.Context) (MatchReport, error) {
 			}
 		}
 		sort.Strings(ids)
-		sum := sha256.Sum256([]byte(strings.Join(ids, ",")))
+		sum := sha256.Sum256([]byte(matcherAlgoVersion + "|" + strings.Join(ids, ",")))
 		digests[st.Route.Bare] = hex.EncodeToString(sum[:8])
 		if old, ok := m.state.Stories[st.Route.Bare]; ok && old.Version == st.LatestRevision && old.Digest == digests[st.Route.Bare] {
 			rep.Unchanged++
@@ -337,7 +348,7 @@ func (m *Matcher) Run(ctx context.Context) (MatchReport, error) {
 				ak = h.FeedURL + "\x00" + h.GUID
 			}
 		}
-		held[h.Route] = append(held[h.Route], podcastmatch.Held{AudioKey: ak, Text: h.Quote})
+		held[h.Route] = append(held[h.Route], podcastmatch.Held{AudioKey: ak, Text: h.Quote, Duration: h.End - h.Start})
 	}
 	var ms []podcastmatch.Story
 	byRoute := map[string]FrontStory{}
@@ -353,13 +364,16 @@ func (m *Matcher) Run(ctx context.Context) (MatchReport, error) {
 	var fresh []ClipIn
 	var freshKeys []string
 	for _, a := range res.Accepted {
-		key := clipKey(a.StoryID, a.EpisodeKey, a.Start)
+		key := clipKey(a.StoryID, a.EpisodeKey, a.Start, a.End)
 		if _, done := m.state.Written[key]; done {
 			rep.AlreadyWritten++
 			continue
 		}
 		in := ClipIn{StoryRoute: a.StoryID, EpisodeID: a.EpisodeKey, Start: a.Start, End: a.End, Quote: a.Quote, Support: a.Support}
 		in.Fingerprint = m.fingerprint(a.EpisodeKey, a.Start, a.End)
+		if m.LocalTracksOnly && in.Fingerprint == nil {
+			continue
+		}
 		fresh = append(fresh, in)
 		freshKeys = append(freshKeys, key)
 		if m.DryRun && m.Out != nil {

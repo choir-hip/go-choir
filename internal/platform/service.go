@@ -66,6 +66,13 @@ type Service struct {
 	// feeds are not starved on successive listings.
 	podcastFeatCursor atomic.Uint64
 	podcastSubCursor  atomic.Uint64
+	// podcastClaimMu guards podcastClaims, the in-memory short-TTL lease table
+	// that lets concurrent transcription workers (e.g. node-a and node-b)
+	// divide GET /internal/platform/operator/podcasts/episodes?need=transcript
+	// without duplicating downloads or transcription.
+	podcastClaimMu    sync.Mutex
+	podcastClaims     map[string]podcastEpisodeClaim
+	podcastClaimClock func() time.Time
 	// takeMu serialises writes to takes (takes.go): the daily bound and a
 	// delete are read-then-write.
 	takeMu sync.Mutex
