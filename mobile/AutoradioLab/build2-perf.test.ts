@@ -118,17 +118,21 @@ describe('P1 & P2 zero-sleep, event-driven startup', () => {
     };
     adoptNative(native as never, 'test');
     const m = memStorage();
-    // 1st pulse: not restored yet -> hold=true, slow=false
-    const p1 = await radioPulse(m.storage, native as never, EMPTY_DS);
+    // 1st pulse (radioTick=0): not restored yet -> hold=true, slow=false
+    const p1 = await radioPulse(m.storage, native as never, EMPTY_DS, 0);
     expect(p1.hold).toBe(true);
     expect(p1.slow).toBe(false);
-    // 2nd pulse immediately after while holdFlag is still marked 'due': hold=false, STILL slow=false!
-    const p2 = await radioPulse(m.storage, native as never, EMPTY_DS);
+    // Same-tick re-evaluation (e.g. ds/rnote settling right after boot): keeps hold=true so Exact never cancels holdKick's after(1, holdNow).
+    const p1b = await radioPulse(m.storage, native as never, EMPTY_DS, 0);
+    expect(p1b.hold).toBe(true);
+    expect(p1b.slow).toBe(false);
+    // Next radioTick (radioTick=1) while holdFlag is still marked 'due': hold=false (no duplicate hold), STILL slow=false!
+    const p2 = await radioPulse(m.storage, native as never, EMPTY_DS, 1);
     expect(p2.hold).toBe(false);
     expect(p2.slow).toBe(false);
     // After restore finishes while onboarding is not finished yet (!started, nothing on air): STILL slow=false!
     await radioHold(m.storage, native as never);
-    const p3 = await radioPulse(m.storage, native as never, EMPTY_DS);
+    const p3 = await radioPulse(m.storage, native as never, EMPTY_DS, 2);
     expect(p3.slow).toBe(false);
   });
 

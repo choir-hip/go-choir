@@ -46,20 +46,20 @@ const native = {
 
 type Res = { name: string; args: () => string; run: () => Promise<unknown>; value?: unknown; last?: string; asks: number; native?: boolean };
 async function simulate(seconds: number): Promise<{ asks: Record<string, number>; calls: Record<string, number>; pulses: number; beat: number }> {
-  let radioTick = 0, noteTick = 0, barFactsRev = 0, viewRev = 0, slowNow = false;
+  let radioTick = 0, noteTick = 0, barFactsRev = 0, viewRev = 0, slowNow = false, liveNow = false;
   const v = (n: string): any => res.find((r) => r.name === n)!.value ?? {};
   const posKey = (): number => (v('rpulse').live && front ? v('rpulse').beat : 0);
   const res: Res[] = [
     { name: 'ds', native: true, args: () => `ds${radioTick}`, run: () => native.later({ op: 'deck', name: 'deckState' }), asks: 0 },       // the package source, read once per radio tick (spine.contract)
     { name: 'rnote', native: true, args: () => `note${noteTick}`, run: async () => ({ tick: noteTick }), asks: 0 },
     { name: 'bf', native: true, args: () => `bf${barFactsRev}`, run: async () => (calls.barFacts = (calls.barFacts ?? 0) + 1, { at: (BASE + nowMs) / 1000 }), asks: 0 },
-    { name: 'ri', native: true, args: () => `ri${viewRev}`, run: async () => (calls.radioView = (calls.radioView ?? 0) + 1, { rev: viewRev }), asks: 0 },
-    { name: 'rpulse', args: () => `${JSON.stringify(v('ds'))}|${v('rnote').tick}|${radioTick}`, run: () => radioPulse(undefined, native as never, v('ds')), asks: 0 },
+    { name: 'ri', native: true, args: () => `ri${viewRev}`, run: async () => (calls.radioView = (calls.radioView ?? 0) + 1, { rev: viewRev, speedValue: 1 }), asks: 0 },
+    { name: 'rpulse', args: () => `${JSON.stringify(v('ds'))}|${v('rnote').tick}|${radioTick}`, run: () => radioPulse(undefined, native as never, v('ds'), radioTick), asks: 0 },
     { name: 'rair', args: () => `${v('rpulse').tick}|${posKey()}|${v('ds').item}`, run: () => radioAir(undefined, native as never), asks: 0 },
     { name: 'brun', args: () => `${v('rpulse').tick}|${posKey()}|${JSON.stringify(v('ds'))}|${JSON.stringify(v('rair'))}`, run: () => barRun(undefined, native as never, v('ds'), v('rair')), asks: 0 },
     { name: 'qv', args: () => `${v('rpulse').tick}|${posKey()}`, run: () => queueView(undefined, native as never), asks: 0 },
     { name: 'rpfacts', args: () => `${v('rpulse').tick}|${posKey()}|${JSON.stringify(v('ds'))}|${JSON.stringify(v('rair'))}`, run: () => radioPageFacts(undefined, native as never, v('ds'), v('rair')), asks: 0 },
-    { name: 'rp', args: () => JSON.stringify([v('rpfacts'), v('bf')]), run: async () => radioPage(v('rpfacts'), v('bf'), { entries: [] }, 0), asks: 0 },
+    { name: 'rp', args: () => JSON.stringify([v('rpfacts'), v('bf'), v('ri').speedValue]), run: async () => radioPage(v('rpfacts'), v('bf'), { entries: [] }, 0, v('ri').speedValue), asks: 0 },
     { name: 'lnc', args: () => `${v('rpfacts').at}`, run: async () => ({ at: v('rpfacts').at }), asks: 0 },
     { name: 'bi', args: () => JSON.stringify([v('bf'), v('brun')]), run: async () => barInfo({ ...v('bf'), ...v('brun') }, { entries: [] }), asks: 0 },
   ];
@@ -68,6 +68,7 @@ async function simulate(seconds: number): Promise<{ asks: Record<string, number>
       let again = false;
       for (const r of res) { const k = r.args(); if (k !== r.last) { r.last = k; r.value = await r.run(); r.asks += 1; again = true; } }
       slowNow = !!v('rpulse').slow;
+      liveNow = !!v('rpulse').live && front;
       if (!again) return;
     }
     throw new Error('the resources never settled: a loop');
@@ -75,10 +76,10 @@ async function simulate(seconds: number): Promise<{ asks: Record<string, number>
   await settle();
   for (const r of res) r.asks = 0;
   calls = {};
-  let clockAt = 1000, touchAt = 400;
+  let clockAt = liveNow ? 500 : slowNow ? 5000 : 1000, touchAt = 400;
   for (nowMs = 0; nowMs <= seconds * 1000; nowMs += 50) {
     let fired = false;
-    if (nowMs >= clockAt) { radioTick += 1; clockAt = nowMs + (slowNow ? 5000 : 1000); fired = true; }
+    if (nowMs >= clockAt) { radioTick += 1; clockAt = nowMs + (liveNow ? 500 : slowNow ? 5000 : 1000); fired = true; }
     if (timerTouches && dk.why === 'playing' && nowMs >= touchAt) { touchAt = nowMs + 400; barFactsRev += 1; viewRev += 1; if (timerWakesPump) noteTick += 1; fired = true; }
     if (fired) await settle();
   }
@@ -94,10 +95,11 @@ describe('C1 the model is the contract', () => {
     expect(declared('rpulse')).toBe('ds,rnote.tick,radioTick');
     expect(/resource ds = deckState\(tick=radioTick\)/.test(contracts)).toBe(true);
     expect(declared('brun')).toBe('rpulse.tick,posKey,ds,rair,signedOutTick,acs.state'); expect(declared('qv')).toBe('rpulse.tick,posKey'); expect(declared('rpfacts')).toBe('rpulse.tick,posKey,ds,rair'); expect(declared('rair')).toBe('rpulse.tick,posKey,ds.item,signedOutTick,acs.state');
-    expect(declared('rp')).toBe('rpfacts,bf,cvraw'); expect(declared('lnc')).toBe('lq,pg.count,rpfacts.at');
+    expect(declared('rp')).toBe('rpfacts,bf,cvraw,ri.speedValue'); expect(declared('lnc')).toBe('lq,pg.count,rpfacts.at');
     expect(declared('bi')).toContain('bf,brun,cvraw');
     expect(/derive posKey = rpulse\.live and hpg\.visibilityState == "visible" \? rpulse\.beat : 0/.test(contracts)).toBe(true);
-    expect(/task radioClock when rpulse\.tick >= 0 and not rpulse\.slow key=radioTick\n\s+after\(1000, radioBump\)/.test(contracts)).toBe(true);
+    expect(/task radioClockLive when rpulse\.tick >= 0 and rpulse\.live and hpg\.visibilityState == "visible"\n\s+every\(500, radioBump\)/.test(contracts)).toBe(true);
+    expect(/task radioClock when rpulse\.tick >= 0 and not rpulse\.slow and not \(rpulse\.live and hpg\.visibilityState == "visible"\) key=radioTick\n\s+after\(1000, radioBump\)/.test(contracts)).toBe(true);
   });
 });
 
@@ -106,11 +108,11 @@ describe('C2 while the programme plays in front, for a simulated minute', () => 
     await getRadio(undefined, native as never); await playing();
     const r = await simulate(60);
     console.log(`C2 ${timerTouches ? (timerWakesPump ? 'the timer wakes the pump' : 'the timer touches but does not wake the pump') : 'there is no timer touch'}: asks ${JSON.stringify(r.asks)}; native calls ${JSON.stringify(r.calls)}`);
-    expect(r.pulses).toBeGreaterThanOrEqual(55); expect(r.pulses).toBeLessThanOrEqual(2 * 60 + 5);   // the clock's one a second (not fewer: a dead pulse is red), and a little for what really changed
-    expect(r.beat).toBeGreaterThanOrEqual(55);                                     // the beat moved about once a second: the position labels are not frozen
-    for (const n of ['brun', 'qv', 'rpfacts']) { expect(r.asks[n], n).toBeGreaterThanOrEqual(55); expect(r.asks[n], n).toBeLessThanOrEqual(60 + 5); }   // the position moves once a second
+    expect(r.pulses).toBeGreaterThanOrEqual(115); expect(r.pulses).toBeLessThanOrEqual(2 * 60 + 10);  // fixed-rate 500 ms live clock in front (2 Hz), not native timer spam
+    expect(r.beat).toBeGreaterThanOrEqual(115);                                     // the beat moved at 2 Hz: the position labels are smooth and drift-free
+    for (const n of ['brun', 'qv', 'rpfacts']) { expect(r.asks[n], n).toBeGreaterThanOrEqual(115); expect(r.asks[n], n).toBeLessThanOrEqual(2 * 60 + 10); }   // the position moves twice a second while live in front
     const nativeCalls = Object.values(r.calls).reduce((a, b) => a + b, 0);
-    expect(nativeCalls / 60).toBeGreaterThanOrEqual(2); expect(nativeCalls / 60).toBeLessThanOrEqual(9);    // the pulse's 2 a second, the deck's state and the facts (and 5 more if a timer touch of barFacts and radioView came back)
+    expect(nativeCalls / 60).toBeGreaterThanOrEqual(4); expect(nativeCalls / 60).toBeLessThanOrEqual(9);    // 2 Hz deckState + radioFacts (4/s) with zero native timer touches
     expect(timerTouches, 'native touches the bar\'s facts on events, not on a timer').toBe(false);
   });
 });

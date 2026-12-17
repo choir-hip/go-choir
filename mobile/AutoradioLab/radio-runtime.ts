@@ -12,7 +12,7 @@
 import { lap, resetLapClock } from './lap.ts';
 import { Director, previousRestartsCurrent, plan as planEntry, type Command, type Words } from './radio-director.ts';
 import { RunSheetStore, NO_REPORT, type AirReport, type Poster, type Storage } from './runsheet-store.ts';
-import { audioSpec, displayTitle, kindWord } from './runsheet-entries.ts';
+import { audioSpec, displayTitle, estimateSeconds, kindWord } from './runsheet-entries.ts';
 import { clockLabel } from './radio-model.ts';
 import { clock } from './clock.ts';
 import { item as deckItem, DECK_HELD_MAX, type DeckEvent, type DeckItem, type DeckPort, type DeckState } from './deck.ts';
@@ -54,8 +54,10 @@ export type NativeFacts = {
   wants: boolean;
   /** The app is in front (not backgrounded, the phone not locked): native's own fact, the one the voice already uses to give the microphone up. A host that does not say is in front (the page's visibility still gates). */
   foreground: boolean;
+  /** Live playback speed (0.5..3, default 1.0) from native `BarTracker.shared.speed`. */
+  speed?: number;
 };
-export const NO_FACTS: NativeFacts = { turnOpen: false, remainder: '', position: { block: 0, seconds: 0 }, wants: false, foreground: true };
+export const NO_FACTS: NativeFacts = { turnOpen: false, remainder: '', position: { block: 0, seconds: 0 }, wants: false, foreground: true, speed: 1 };
 
 /** What the phone fetches before the deck is told: the sound of these is not in the entry. Each answers undefined when it cannot be had. */
 export type Resolvers = {
@@ -114,6 +116,15 @@ export class RadioRuntime {
   /** The time the voice has run on the spoken entry on air (milliseconds): counted from the device's clock while the deck says it plays, held when it does not. A spoken entry may carry no estimate (one played from a paper page
    *  before its words are loaded), and the page still shows the time heard; `last` is the clock at the last read while playing, -1 when it was not. */
   private spoken = { id: '', ms: 0, last: -1 };
+  /** True when `useFacts` just populated fresh native facts in this turn, so an immediately-following pump skips a redundant `radioFacts` round-trip. */
+  private factsFresh = false;
+  /** Per-entry measured 1.0x block durations from `DeckState.place` (Empirical-Bayes calibration for spoken seek bar). */
+  private blockDurations: { id: string; digest: string; units: Map<number, { length: number; total: number }> } = { id: '', digest: '', units: new Map() };
+  /** Cached 1.0x word-count prior for the current entry's handed text so 2 Hz polls never re-split the whole story. */
+  private spokenPriorCache: { id: string; text: string; sec: number } = { id: '', text: '', sec: 0 };
+  /** One-shot launch milestone markers (device ms) to prove first-sound latency in diagnostic reports. */
+  private launchPlayNoted = false;
+  private launchSoundNoted = false;
   private desk: DeskState = { notice: '', writing: false, dry: false };
   /** The items handed to the deck (played or held), by entry id: what a journal line is read against. */
   private known = new Map<string, DeckItem>();
@@ -163,11 +174,21 @@ export class RadioRuntime {
   remove(index: number): void { this.director.remove(index); }
   playUpcoming(index: number): void { this.parked = undefined; this.director.playUpcoming(index); }
   clear(): void { this.director.clearUpcoming(); }
-  /** Skip, next, a swipe on the card, the lock screen's next: one op. */
+  /** Skip, next, a swipe on the card, the lock screen's next: one op. A clip the listener explicitly chose "Keep listening" on settles as heard/finished rather than skipped. */
   skip(): void {
     const air = this.store.onAir();
+    const rep = this.report();
+    this.parked = undefined;
+    if (air && air.kind === 'clip' && this.kept.has(air.id)) {
+      this.note('advance', air.id, 'keep_end_finish');
+      this.director.wants = true;
+      this.director.finish(air.id, true, rep);
+      // `finish` clears `playingId` before `airedEnded`, so when nothing is ahead to start next, `reconcile` does not emit `stop`; stop the deck explicitly so the episode stops sounding.
+      if (!this.store.onAir()) this.command({ kind: 'stop', gen: this.director.generation });
+      return;
+    }
     if (air) this.note('advance', air.id, 'skip');
-    this.parked = undefined; this.director.next(this.report());
+    this.director.next(rep);
   }
   /** Play or pause what is on air; with nothing on air, start what is next (or say the host should open the radio). */
   async toggle(): Promise<'paused' | 'resumed' | 'started' | 'nothing'> {
@@ -214,6 +235,7 @@ export class RadioRuntime {
     if (st.item !== air.id) return;
     const it = deckItem({ id: air.id, kind: 'audio', title: spec.title, show: spec.show, url: spec.url, start: 0, end: 0, seconds: st.seconds });
     this.kept.add(air.id); this.known.set(air.id, it);
+    this.note('hold', air.id, 'keep_end');
     await this.deck.play(it);
     this.onChange?.();
   }
@@ -275,7 +297,8 @@ export class RadioRuntime {
 
   private report(): AirReport {
     const st = this.deckState;
-    return st && st.item !== '' ? { block: st.block, seconds: st.seconds } : NO_REPORT;
+    const air = this.store.onAir();
+    return st && st.item !== '' && (!air || st.item === air.id) ? { block: st.block, seconds: st.seconds } : NO_REPORT;
   }
 
   private async pumpOnce(freshFacts = false): Promise<void> {
@@ -283,13 +306,20 @@ export class RadioRuntime {
     const epoch = this.epoch;
     await RadioRuntime.turnEnd();
     lap('hold: pump: begin');
-    if (!freshFacts) await this.refreshFacts();
+    const skipFacts = freshFacts || this.factsFresh;
+    this.factsFresh = false;
+    if (!skipFacts) {
+      await this.refreshFacts();
+      // Async native bridge wait updates clock.ms across an await boundary; reset turn baseline so prior elapsed time is never misreported as a synchronous JS turn overrun.
+      resetLapClock();
+    }
     lap('hold: pump: facts refreshed');
     let st: DeckState;
     try { st = await this.deck.state(); } catch { return; }              // the deck could not be read: it is not an empty deck. Nothing is decided from nothing; the next pump reads again
     lap('hold: pump: deck state read');
     if (epoch !== this.epoch) return;
     this.deckState = st;
+    this.observePlace(st.place);
     this.deckDirty = false;
     // State transitions the deck reports without a journal line (held session/engine, pause, resume after hold).
     if (st.why !== this.lastWhy || st.item !== this.lastWhyItem) {
@@ -335,7 +365,10 @@ export class RadioRuntime {
         this.note('play', l.item, 'deck_started');
         break;
       }
-      case 'sounding': if (known && this.director.playingId === l.item) this.director.started(l.item, known.document || undefined); break;
+      case 'sounding':
+        if (!this.launchSoundNoted) { this.launchSoundNoted = true; this.note('recover', l.item, 'launch_first_sound'); }
+        if (known && this.director.playingId === l.item) this.director.started(l.item, known.document || undefined);
+        break;
       case 'ended': {
         const endCode = l.end || 'ended';
         this.note('end', l.item, endCode);
@@ -352,7 +385,8 @@ export class RadioRuntime {
       case 'remote': {
         const air = this.store.onAir();
         if (air) {
-          if (l.command === 'next' || l.command === 'previous') this.note('advance', air.id, `remote_${l.command}`);
+          if (l.command === 'next' && air.kind === 'clip' && this.kept.has(air.id)) this.note('advance', air.id, 'keep_end_finish');
+          else if (l.command === 'next' || l.command === 'previous') this.note('advance', air.id, `remote_${l.command}`);
           else if (l.command === 'seek') this.note('seek', air.id, 'remote_seek', { position: l.seconds });
           else if (l.command === 'pause') this.note('pause', air.id, 'remote_pause');
           else if (l.command === 'play') this.note('resume', air.id, 'remote_play');
@@ -382,7 +416,15 @@ export class RadioRuntime {
   /** A lock-screen or headset command. The deck acted on it at once (Deck.swift `remoteNext`, `remotePrevious`): the line says where the item was when it came, and this makes the sheet agree. */
   private remote(l: DeckEvent): void {
     const where: AirReport = { block: l.block, seconds: l.seconds, at: l.at };
-    if (l.command === 'next') this.director.next(where);                      // one skip, cut where it was; the next entry the deck played on to is found already playing
+    if (l.command === 'next') {
+      const air = this.store.onAir();
+      if (air && air.kind === 'clip' && this.kept.has(air.id)) {
+        this.director.wants = true;
+        this.director.finish(air.id, true, where);
+      } else {
+        this.director.next(where);                      // one skip, cut where it was; the next entry the deck played on to is found already playing
+      }
+    }
     else if (l.command === 'previous') {
       const air = this.store.onAir();
       if (!air) { this.director.previous({ block: 0, seconds: 0, isRemoteAudio: false }); return; }
@@ -471,8 +513,9 @@ export class RadioRuntime {
     item = this.takeUp(e.id, item);
     this.known.set(e.id, item);
     this.startedAt.set(e.id, this.pumpCount);
+    if (!this.launchPlayNoted) { this.launchPlayNoted = true; this.note('recover', e.id, 'launch_deck_play'); }
     const played = await this.deck.play(item);
-    if (played) this.deckState = played;
+    if (played) { this.deckState = played; this.observePlace(played.place); }
     this.deckDirty = true;
     if (this.pauseEpoch !== pe && this.listenerPaused) {
       const paused = await this.deck.act('pause');
@@ -512,6 +555,18 @@ export class RadioRuntime {
     }
     return out;
   }
+  /** Fast id-only counterpart to `holdable()` for `needsWork()`: avoids running `stripCitations` over up to 100 entries (1+ MB) on every radio pulse. */
+  private holdableIds(): string[] {
+    const out: string[] = [];
+    for (const e of this.store.ahead()) {
+      if (out.length >= HOLD_AHEAD) break;
+      const ok = (SPEAKS.has(e.kind) && Boolean(e.text))
+        || ((e.kind === 'clip' || (e.kind === 'episode' && !e.text)) && !e.source?.ref.startsWith('file:') && audioSpec(e) !== undefined);
+      if (!ok) break;
+      out.push(e.id);
+    }
+    return out;
+  }
   /** Is there pump work a pulse might be let go in the middle of: an entry to start, or a held list that is not the sheet's next entries? (A mutation then does it and stays until it is done.) */
   /** What the deck last said it holds and plays (for the console). */
   knownCount(): number { return this.known.size; }
@@ -522,10 +577,37 @@ export class RadioRuntime {
   }
   heldSentCount(): number { return this.heldSent.size; }
   deckLine(): { held: number; item: string } { return { held: this.deckState?.held.length ?? 0, item: this.deckState?.item ?? '' }; }
+  deckSeq(): number { return this.deckState?.seq ?? 0; }
+  hasUnreadJournal(): boolean { return this.deckState?.journal?.some((l) => l.seq > this.lastSeq) === true; }
   /** The app is in front, as of the last read of the native facts. */
   inFront = (): boolean => this.facts.foreground;
+  /** Active playback speed (0.5..3, default 1.0) from native facts. */
+  speed = (): number => { const s = this.facts.speed; return typeof s === 'number' && Number.isFinite(s) && s > 0 ? Math.min(3, Math.max(0.5, s)) : 1; };
+  /** Record measured 1.0x audio duration of the current spoken unit from `DeckState.place`. */
+  private observePlace(p: DeckState['place'] | undefined): void {
+    if (!p || p.entry === '' || !(p.length > 0) || !(p.total > 0) || !Number.isFinite(p.total)) return;
+    if (this.blockDurations.id !== p.entry || this.blockDurations.digest !== p.digest) this.blockDurations = { id: p.entry, digest: p.digest, units: new Map() };
+    this.blockDurations.units.set(p.start, { length: p.length, total: p.total });
+  }
+  /** True 1.0x spoken duration estimate (seconds) from actual `handedText`, smoothly calibrated by measured synthesized unit durations. */
+  spokenDuration1x(entryId: string, handedText: string): number {
+    if (handedText.trim() === '') return 0;
+    let priorTotal: number;
+    if (this.spokenPriorCache.id === entryId && this.spokenPriorCache.text === handedText) priorTotal = this.spokenPriorCache.sec;
+    else { priorTotal = estimateSeconds(handedText); this.spokenPriorCache = { id: entryId, text: handedText, sec: priorTotal }; }
+    const totalChars = handedText.length;
+    if (this.blockDurations.id !== entryId || this.blockDurations.units.size === 0 || totalChars <= 0) return priorTotal;
+    let measuredChars = 0, measuredSec = 0;
+    for (const u of this.blockDurations.units.values()) { measuredChars += u.length; measuredSec += u.total; }
+    if (measuredChars <= 0 || measuredSec <= 0) return priorTotal;
+    // Empirical-Bayes blend: ~1-2 blocks of prior weight prevents jumpy totals on short headlines while converging to the real voice speed.
+    const priorWeight = Math.min(400, totalChars * 0.25);
+    const priorRate = priorTotal / totalChars;
+    const secPerChar = (measuredSec + priorWeight * priorRate) / (measuredChars + priorWeight);
+    return Math.max(1, secPerChar * totalChars);
+  }
   /** The native facts a caller has just read (the bridge's `getRadio`): kept as `refreshFacts` would keep them. */
-  useFacts(f: NativeFacts): void { this.facts = f; }
+  useFacts(f: NativeFacts): void { this.facts = f; this.factsFresh = true; }
   /** One read of the deck and the native facts, no more (a mutation's last look, `radioHold`): the pump is `radioHold`'s. */
   /** The route of the on-air story whose words are not held, if any. The plan (not the entry's kind)
    *  says what is a story: `plan` turns a `page` whose ref is `pub:` into a story. */
@@ -602,7 +684,16 @@ export class RadioRuntime {
     this.countSpoken();
   }
   /** The deck's state as the contract read it (the package source `deckState`, handed to the pulse): the pulse makes no deck call of its own. */
-  seeDeck(st: DeckState): void { this.deckState = st; this.deckDirty = false; this.countSpoken(); }
+  seeDeck(st: DeckState): void {
+    this.deckState = st;
+    this.observePlace(st.place);
+    if (!this.launchSoundNoted && st.why === 'playing' && st.item !== '' && ((Number.isFinite(st.seconds) && st.seconds > 0) || ((st.place?.seconds ?? 0) > 0))) {
+      this.launchSoundNoted = true;
+      this.note('recover', st.item, 'launch_first_sound');
+    }
+    this.deckDirty = false;
+    this.countSpoken();
+  }
   /** What the background proof reads as sound heard: a heartbeat that sound moved. A line is written when the deck says `playing` for the entry on air, at least 10 s of the device clock have passed since the last line (the first at once),
    *  and the deck's position (block, whole seconds) differs from the one at the last line, in either direction: seconds can fall at a block boundary (the earlier blocks are an estimate: Deck.snapshot, ChoirPlayback.spokenReport),
    *  and a new entry always differs. A deck that says playing while the position stands still writes nothing: that is the silence the check exists to catch. Numbers only. */
@@ -634,9 +725,9 @@ export class RadioRuntime {
     if (air && !parked && this.deckState && this.deckState.item !== air.id && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
     if (this.deckState?.journal.some((l) => l.seq > this.lastSeq)) return true;               // lines the deck wrote that the pump has not read
     // While a relaunched entry is parked paused, the native deck has current == nil and why == empty: enqueueing ahead entries would immediately trigger Deck.playOn() out loud.
-    const wanted = !parked && (this.director.wants || air) ? this.holdable() : [];
+    const wanted = !parked && (this.director.wants || air) ? this.holdableIds() : [];
     const held = this.deckState?.held ?? [];
-    return wanted.length !== held.length || wanted.some((w, i) => w.id !== held[i]);
+    return wanted.length !== held.length || wanted.some((id, i) => id !== held[i]);
   }
   // Why the held list is native (a reason only native code can meet): on iOS shared code runs in the background only while audio is SOUNDING with the audio background mode, and may freeze in a gap, while a
   // block is synthesised or after a pause (docs/reference/exact/native-modules.md "Open questions", Exact docs/contract-for-agents.md:4929); on Android it freezes when the activity stops. The deck must
@@ -674,12 +765,12 @@ export class RadioRuntime {
     if (sc?.yield) { await sc.yield(); resetLapClock(); }
   }
 
-  async restore(): Promise<void> {
+  async restore(preloadedText?: string): Promise<void> {
     if (this.isRestored) return;
     const epoch = this.epoch;
     let st: DeckState | undefined;
     try { st = await this.deck.state(); } catch (e) { if (refusedHere(e)) throw e; /* no deck: the entry on air is closed as interrupted */ }
-    const text = await this.store.readSaved();
+    const text = preloadedText !== undefined ? preloadedText : await this.store.readSaved();
     let place: ListenPlace | undefined;
     if (text && this.placeStore) { try { place = decodePlace(await this.placeStore.read()); } catch (e) { if (refusedHere(e)) throw e; /* no place: the entry on air starts from its beginning */ } }
     if (this.isRestored || epoch !== this.epoch) return;
@@ -769,7 +860,7 @@ export class RadioRuntime {
     if (this.store.poster) await this.store.settlePending(3000);          // the `left` report reaches the computer while the old key is still held; what is not answered by then is dropped, never sent under a later account
     await this.store.wipe();
     if (this.placeStore) { try { await this.placeStore.remove(); } catch { /* the bridge's wipe removes the file too */ } }
-    this.facts = NO_FACTS; this.deckState = undefined; this.heldSent.clear(); this.spoken = { id: '', ms: 0, last: -1 };
+    this.facts = NO_FACTS; this.factsFresh = false; this.deckState = undefined; this.blockDurations = { id: '', digest: '', units: new Map() }; this.spokenPriorCache = { id: '', text: '', sec: 0 }; this.heldSent.clear(); this.spoken = { id: '', ms: 0, last: -1 };
     this.onChange?.();
   }
 }

@@ -68,17 +68,20 @@ let latestQuery = '';
 let suggestions: Show[] = [];
 let suggestionsAt = -1;
 let syncAt = -1;
+let syncFlight: Promise<void> | null = null;
 let syncNote = '';
 let lastTick = 0;
 let rev = 0;
 let reportedFeeds = false;
+let feedReportFlight: Promise<boolean> | null = null;
+let feedReportFailAt = -1;
 let reportedNow = '';
 const played = new Set<string>();
 
 export function forget(): void {
   generation++;
   lib = null; libLoading = null; feeds.clear(); feedReads.clear(); known.clear(); failed.clear(); attempted.clear(); inflight.clear(); transcripts.clear(); transcriptAsked.clear(); searches.clear(); searchFlights.clear();
-  latestQuery = ''; suggestions = []; suggestionsAt = -1; syncAt = -1; syncNote = ''; lastTick = 0; rev = 0; reportedFeeds = false; reportedNow = ''; played.clear();
+  latestQuery = ''; suggestions = []; suggestionsAt = -1; syncAt = -1; syncFlight = null; syncNote = ''; lastTick = 0; rev = 0; reportedFeeds = false; feedReportFlight = null; feedReportFailAt = -1; reportedNow = ''; played.clear();
 }
 
 /** Sign-out: the library, every cached feed and transcript, and the files. Called by the sign-out wipe (lane exact-signin). */
@@ -92,7 +95,7 @@ export async function wipe(storage: Storage | undefined): Promise<void> {
 function resetFor(tick: number): void {
   if (tick === lastTick) return;
   lastTick = tick;
-  attempted.clear(); failed.clear(); transcriptAsked.clear(); searches.clear(); searchFlights.clear(); suggestionsAt = -1; syncAt = -1; reportedFeeds = false;
+  attempted.clear(); failed.clear(); transcriptAsked.clear(); searches.clear(); searchFlights.clear(); suggestionsAt = -1; syncAt = -1; reportedFeeds = false; feedReportFailAt = -1;
 }
 
 // ---- time: the Date header of the last answer any server gave
@@ -270,38 +273,73 @@ async function pushShow(s: Show): Promise<boolean> {
   } catch { return false; }
 }
 
-async function reportFeeds(l: Library, nowPlaying: { feedURL: string; episodeGuid: string; audioURL: string } | null = null): Promise<void> {
-  try { await authedJSON('/api/platform/podcast-feeds', { method: 'POST', body: reportBody(l.subscriptions.map((s) => s.show), nowPlaying) }); } catch { /* 404, signed out or offline: silent */ }
+async function reportFeeds(l: Library, nowPlaying: { feedURL: string; episodeGuid: string; audioURL: string } | null = null): Promise<boolean> {
+  try { await authedJSON('/api/platform/podcast-feeds', { method: 'POST', body: reportBody(l.subscriptions.map((s) => s.show), nowPlaying) }); return true; } catch { return false; /* 404, signed out or offline: silent */ }
+}
+
+/** Coalesced, backoff-aware feed report: prevents overlapping POSTs between podcastHome and background sync and avoids repeating failed POSTs on every render when offline/404. */
+function reportFeedsOnce(l: Library, gen: number): Promise<boolean> {
+  if (reportedFeeds) return Promise.resolve(false);
+  const t = now();
+  if (feedReportFailAt >= 0 && t > 0 && t - feedReportFailAt < 300) return Promise.resolve(false);
+  if (feedReportFlight) return feedReportFlight;
+  let mine!: Promise<boolean>;
+  mine = reportFeeds(l).then((ok) => {
+    if (gen === generation) {
+      if (ok) { reportedFeeds = true; feedReportFailAt = -1; }
+      else if (now() > 0) feedReportFailAt = now();
+    }
+    return ok;
+  }).finally(() => { if (feedReportFlight === mine) feedReportFlight = null; });
+  feedReportFlight = mine;
+  return mine;
+}
+
+/** Background sync helper (called after launch by content-run.ts, never blocking launch): syncs subscriptions if due and reports subscribed feeds to POST /api/platform/podcast-feeds once per launch/sync when signed in and subscriptions exist, even if the listener never opens the Podcasts tab. */
+export async function reportSubscribedFeedsIfDue(storage: Storage | undefined): Promise<boolean> {
+  if (reportedFeeds) return false;
+  const gen = generation;
+  const l = await loadLibrary(storage);
+  if (gen !== generation) return false;
+  await syncIfDue(storage, l);
+  if (gen !== generation || reportedFeeds || l.subscriptions.length === 0) return false;
+  return reportFeedsOnce(l, gen);
 }
 
 async function syncIfDue(storage: Storage | undefined, l: Library): Promise<void> {
   const t = now();
   if (syncAt >= 0 && t > 0 && t - syncAt < 600) return;
   if (syncAt >= 0 && t === 0) return;
-  syncAt = t;
+  if (syncFlight) return syncFlight;
   const gen = generation;                                                    // the answer of an account that was signed out meanwhile is dropped
-  let list: Show[];
-  try { list = decodeSubscriptions((await authedJSON('/api/podcast/subscriptions', { query: { limit: 200 } })).body); }
-  catch (e) { if (gen !== generation) return; syncNote = isSignedOut(e) ? '' : "Not in step with your computer's podcasts yet: it did not answer. Subscriptions here are kept on this phone."; return; }
-  if (gen !== generation) return;
-  const removed = new Set(l.removed.map(feedKey));
-  const added: Show[] = [];
-  for (const s of list) {
-    const n = feedKey(s.feedURL);
-    if (removed.has(n) || isSubscribed(l, n)) continue;
-    l.subscriptions.push({ show: s, at: now() }); known.set(n, s);
-    if (!l.synced.includes(n)) l.synced.push(n);
-    added.push(s);
-  }
-  const onServer = new Set(list.map((s) => feedKey(s.feedURL)));
-  const toPush = l.subscriptions.map((s) => s.show).filter((s) => !onServer.has(feedKey(s.feedURL)));
-  let failedPush = 0;
-  for (const s of toPush) { if (await pushShow(s)) { const n = feedKey(s.feedURL); if (!l.synced.includes(n)) l.synced.push(n); } else failedPush++; }
-  if (gen !== generation) return;
-  await saveLibrary(storage);
-  if (gen !== generation) return;
-  if (added.length > 0 && reportedFeeds) await reportFeeds(l);
-  syncNote = failedPush === 0 ? "In step with your computer's podcasts." : 'Some shows could not be sent to your computer yet.';
+  let mine!: Promise<void>;
+  mine = (async () => {
+    let list: Show[];
+    try { list = decodeSubscriptions((await authedJSON('/api/podcast/subscriptions', { query: { limit: 200 } })).body); }
+    catch (e) { if (gen !== generation) return; if (t > 0) syncAt = t; syncNote = isSignedOut(e) ? '' : "Not in step with your computer's podcasts yet: it did not answer. Subscriptions here are kept on this phone."; return; }
+    if (gen !== generation) return;
+    syncAt = t;
+    const removed = new Set(l.removed.map(feedKey));
+    const added: Show[] = [];
+    for (const s of list) {
+      const n = feedKey(s.feedURL);
+      if (removed.has(n) || isSubscribed(l, n)) continue;
+      l.subscriptions.push({ show: s, at: now() }); known.set(n, s);
+      if (!l.synced.includes(n)) l.synced.push(n);
+      added.push(s);
+    }
+    const onServer = new Set(list.map((s) => feedKey(s.feedURL)));
+    const toPush = l.subscriptions.map((s) => s.show).filter((s) => !onServer.has(feedKey(s.feedURL)));
+    let failedPush = 0;
+    for (const s of toPush) { if (await pushShow(s)) { const n = feedKey(s.feedURL); if (!l.synced.includes(n)) l.synced.push(n); } else failedPush++; }
+    if (gen !== generation) return;
+    await saveLibrary(storage);
+    if (gen !== generation) return;
+    if (added.length > 0 && reportedFeeds) await reportFeeds(l);
+    syncNote = failedPush === 0 ? "In step with your computer's podcasts." : 'Some shows could not be sent to your computer yet.';
+  })().finally(() => { if (syncFlight === mine) syncFlight = null; });
+  syncFlight = mine;
+  return mine;
 }
 
 async function loadSuggestions(): Promise<void> {
@@ -398,7 +436,7 @@ export async function podcastHome(a: HomeArgs, storage: Storage | undefined): Pr
   // The computer's list first (it may add shows), then everything the page needs together: one fetch per feed, the feed report, and the suggestions or the search.
   await Promise.all([syncIfDue(storage, l), q === '' ? loadSuggestions() : runSearch(q)]);
   const subs0 = l.subscriptions.map((s) => ensureFeed(s.show.feedURL, storage));
-  const report = !reportedFeeds ? (reportedFeeds = true, reportFeeds(l)) : Promise.resolve();
+  const report = !reportedFeeds ? reportFeedsOnce(l, gen) : Promise.resolve(false);
   await Promise.all([report, ...subs0]);
   const subs = l.subscriptions.map((s) => s.show);                         // read after the feeds: a feed's own title replaces the address
   const shows = subs.map((s, i) => ({ r: row(l, s, true), i, t: feeds.get(feedKey(s.feedURL))?.episodes[0]?.published ?? 0 }));

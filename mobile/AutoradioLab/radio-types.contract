@@ -15,6 +15,9 @@ shape RadioPageFacts
   remoteAudio: bool
   remoteElapsed: number
   spokenElapsed: number
+  // True 1.0x spoken duration estimate from the text handed to the deck (calibrated by measured block audio), and the live playback rate (0.5..3).
+  spokenDuration: number
+  speed: number
   remoteDuration: number
   wants: bool
   message: string

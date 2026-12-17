@@ -684,6 +684,8 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         var loop: Task<Void, Never>?
         var epoch = 0                           // bumped by every start: a loop that is no longer the current one writes nothing
         var docGen = 0                          // bumped when the document is replaced or revised: a playhead scheduled under another one is not this document's
+        /// Cached remainder for `(docGen, blockIndex)` so `radioFacts()` never re-joins the entire story on every poll (voice/audio fast path).
+        var remainderCache: (gen: Int, index: Int, text: String?)?
     }
     private let st: Locked<State>
     public var document: ProgrammeDocument { st.read { $0.document } }
@@ -739,9 +741,87 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         var why = ""
         return await synthesize("Ready.", with: cfg, why: &why) != nil
     }
+    /// First-sentence split threshold for block 0 so the very first spoken unit hits small warm TTS buckets and plays immediately while block 1 synthesizes via lookahead.
+    public static let leadSentenceMinSplitChars = 120
+
+    /// Split a multi-sentence lead block at its first sentence boundary, preserving exact UTF-16 offsets when possible.
+    public static func splitFirstSentence(_ text: String) -> (head: String, gapUTF16: Int, tail: String)? {
+        guard text.count > leadSentenceMinSplitChars else { return nil }
+        var firstRange: Range<String.Index>?
+        text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .bySentences) { _, range, _, stop in
+            firstRange = range
+            stop = true
+        }
+        guard let r = firstRange, r.upperBound < text.endIndex else { return nil }
+        let rawHead = text[r]
+        let head = rawHead.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard head.count >= 16 else { return nil }
+        let restSlice = text[r.upperBound...]
+        let leadingRest = restSlice.prefix(while: { $0.isWhitespace })
+        let tail = String(restSlice.dropFirst(leadingRest.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard tail.count >= 16 else { return nil }
+        // Exact UTF-16 gap between end of trimmed head and start of trimmed tail.
+        let trailingHead = rawHead.reversed().prefix(while: { $0.isWhitespace })
+        let gapUTF16 = String(trailingHead).utf16.count + String(leadingRest).utf16.count
+        let leadingHead = rawHead.prefix(while: { $0.isWhitespace })
+        guard leadingHead.isEmpty else { return nil }
+        return (head, gapUTF16, tail)
+    }
+
+    /// The exact first spoken unit that `setDocument` will play for `paragraphs` (for parallel cold-start TTS prefetch while AVAudioEngine starts).
+    public static func leadUtterance(of paragraphs: [String]) -> String? {
+        for raw in paragraphs {
+            let flat = raw.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+            guard !flat.isEmpty else { continue }
+            guard let first = ChoirText.split(flat, maxChars: ChoirText.speechChars).first(where: { !$0.isEmpty }) else { continue }
+            if let split = splitFirstSentence(first) { return split.head }
+            return first
+        }
+        return nil
+    }
+
+    /// Split block 0 of a deck-sourced segment at its first sentence so first audio schedules fast while lookahead synthesizes the remainder; preserves `unitRanges`, `sourceDigest` and `unitServerBlocks`.
+    static func withFastLeadBlock(_ d: ProgrammeDocument) -> ProgrammeDocument {
+        guard d.segments.count == 1, d.segments[0].firstBlock == 0, !d.blocks.isEmpty,
+              case .speech(let firstText) = d.blocks[0],
+              let split = splitFirstSentence(firstText) else { return d }
+        var out = d
+        var seg = d.segments[0]
+        if let ranges = seg.unitRanges {
+            guard !ranges.isEmpty else { return d }
+            let r0 = ranges[0]
+            // Only split when UTF-16 length matches verbatim (no collapsed internal newlines), so `DeckPlace` ranges stay bit-exact.
+            guard r0.length == firstText.utf16.count,
+                  split.head.utf16.count + split.gapUTF16 + split.tail.utf16.count == r0.length else { return d }
+            var newRanges = ranges
+            newRanges[0] = UnitRange(start: r0.start, length: split.head.utf16.count)
+            newRanges.insert(UnitRange(start: r0.start + split.head.utf16.count + split.gapUTF16, length: split.tail.utf16.count), at: 1)
+            seg.unitRanges = newRanges
+        }
+        out.blocks[0] = .speech(text: split.head)
+        out.blocks.insert(.speech(text: split.tail), at: 1)
+        seg.blockCount += 1
+        if !seg.unitServerBlocks.isEmpty { seg.unitServerBlocks.insert(seg.unitServerBlocks[0], at: 1) }
+        out.segments[0] = seg
+        return out
+    }
+
     /// Per-document state dies with the document: the block index and where the loop ran dry (`resumeAt`).
     public func setDocument(_ d: ProgrammeDocument) {
-        st.write { $0.document = d; $0.blockIndex = 0; $0.resumeAt = nil; $0.docGen += 1 }
+        let prepared = Self.withFastLeadBlock(d)
+        st.write { $0.document = prepared; $0.blockIndex = 0; $0.resumeAt = nil; $0.docGen += 1; $0.remainderCache = nil }
+    }
+
+    /// Pre-synthesize the first spoken unit of `paragraphs` into the lookahead cache in parallel with cold engine startup (native voice fast path).
+    public func prefetchFirstSentence(of paragraphs: [String]) {
+        guard let text = Self.leadUtterance(of: paragraphs), !text.isEmpty else { return }
+        lock.lock(); let cfg = configuration; lock.unlock()
+        let key = Self.lookaheadKey(text, cfg)
+        let already = ahead.read { $0?.key == key }
+        if already { return }
+        let task = Task { [weak self] in await self?.synthesize(text) }
+        let old = ahead.write { a -> Task<Synthesized?, Never>? in let o = a; a = (key, task); return o?.task }
+        old?.cancel()
     }
 
     // MARK: Transport
@@ -807,6 +887,7 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
                 guard seg.firstBlock < keep else { return nil }
                 var x = seg; x.blockCount = min(x.blockCount, keep - x.firstBlock); x.unitServerBlocks = Array(x.unitServerBlocks.prefix(x.blockCount)); return x
             }
+            s.remainderCache = nil
         }
         onChange?()
     }
@@ -820,6 +901,7 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
             guard s.document.id == documentID else { return (false, nil) }
             let old = s.document.blocks.count
             guard s.document.append(p) else { return (false, nil) }
+            s.remainderCache = nil
             return (true, s.loop == nil && !s.userPaused ? old : nil)
         }
         if let at = resumeAt { start(at: at) }
@@ -979,8 +1061,9 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
                 guard let x = a, x.key == key else { return nil }
                 a = nil; return x.task
             }
-            let made: Synthesized?
-            if let hit { made = await hit.value } else { made = await synthesize(t) }
+            var made: Synthesized?
+            if let hit { made = await hit.value }
+            if made == nil, !Task.isCancelled { made = await synthesize(t) }
             if Task.isCancelled { return false }
             guard let made else {
                 if tag == firstTag { print("AUTORADIO on air \(st.read { $0.document.id }) FAILED \(speakFailure ?? "no sound")") }
@@ -1100,11 +1183,18 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         return SpokenCut(blockIndex: i, full: full, spoken: SpeechCut.text(of: full, upTo: p.fraction), fraction: p.fraction)
     }
     /// What of the document is still to be said, from the start of the block being spoken (a block is a sentence or a short run of them).
+    /// Cached per `(docGen, blockIndex)` so frequent `radioFacts()` polls do not re-join the entire story on `@MainActor`.
     public func remainingText() -> String? {
-        st.read { s -> String? in
-            guard s.document.blocks.indices.contains(s.blockIndex) else { return nil }
+        st.write { s -> String? in
+            if let c = s.remainderCache, c.gen == s.docGen, c.index == s.blockIndex { return c.text }
+            guard s.document.blocks.indices.contains(s.blockIndex) else {
+                s.remainderCache = (s.docGen, s.blockIndex, nil)
+                return nil
+            }
             let t = s.document.blocks[s.blockIndex...].compactMap { $0.spokenText }.joined(separator: " ")
-            return t.isEmpty ? nil : t
+            let res: String? = t.isEmpty ? nil : t
+            s.remainderCache = (s.docGen, s.blockIndex, res)
+            return res
         }
     }
     public func setLevel(_ l: PlayLevel) async {
@@ -1120,7 +1210,7 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     }
     public func speak(_ frames: AsyncThrowingStream<AudioFrame, Error>) async { await audio.playVoice(frames) }
     public func stopVoice() async { audio.stopVoice() }
-    public func apply(_ r: Revision) async { st.write { $0.document = $0.document.applying(r); $0.jumpTo = r.fromBlock; $0.docGen += 1 }; onChange?() }
+    public func apply(_ r: Revision) async { st.write { $0.document = $0.document.applying(r); $0.jumpTo = r.fromBlock; $0.docGen += 1; $0.remainderCache = nil }; onChange?() }
     public func resume() async {
         let jump = st.write { s -> Int? in
             guard let j = s.jumpTo else { return nil }

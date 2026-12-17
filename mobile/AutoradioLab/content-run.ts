@@ -11,6 +11,7 @@ import { ContentStore, CONTENT_DB, STORIES_PER_RUN, syncAll, liveFetchers, toDoc
 import { accountGeneration, getJSON, isUnreadable, nativeLater, unreadableWords, isSignedOut } from './api.ts';
 import { clock } from './clock.ts';
 import { cut } from './takes.ts';
+import { reportSubscribedFeedsIfDue } from './podcast.ts';
 import type { Doc } from './search.ts';
 
 type Closable = Db & { close?: () => Promise<void> };
@@ -43,7 +44,7 @@ export function contentStore(storage: Storage | undefined): Promise<ContentStore
 }
 
 export type SyncInfo = { state: 'done' | 'signedout' | 'offline' | 'unavailable'; line: string };
-export type Env = { fetchers?: Fetchers; now?: () => Promise<number | null>; busy?: () => Promise<boolean> };
+export type Env = { fetchers?: Fetchers; now?: () => Promise<number | null>; busy?: () => Promise<boolean>; reportPodcastFeeds?: () => Promise<boolean> };
 /** Use the device clock from native facts when available so background content sync never fires a redundant GET /health. */
 const serverNow = async (): Promise<number | null> => {
   if (clock.ms > 0) return clock.ms;
@@ -93,6 +94,9 @@ async function run(storage: Storage | undefined, env: Env): Promise<SyncInfo> {
     const reports = await syncAll(store, f, { now, files: false, maxStories: STORIES_PER_RUN, log: (l) => console.log(l) });      // stories (bounded per pass), documents and the small kinds; the file walk is not a launch job
     if (unread) return { state: 'offline', line: unreadableWords(unread) ?? '' };
     if (signedOut) return { state: 'signedout', line: 'Signed out: nothing synced.' };
+    // Auto-report user-subscribed podcast feeds once per launch/sync when signed in (off the launch critical path).
+    const feedReporter = env.reportPodcastFeeds ?? (env.fetchers ? undefined : () => reportSubscribedFeedsIfDue(storage));
+    if (feedReporter) { try { await feedReporter(); } catch { /* silent: never fails content sync */ } }
     const stopped = reports.find((r) => r.stoppedBy !== '');
     if (reports.length > 0 && reports.every((r) => r.stoppedBy === 'error') ) return { state: 'offline', line: 'The computer could not be reached.' };
     return { state: 'done', line: reports.map((r) => `${r.fetched} ${r.kind === 'story' ? 'stories' : r.kind + 's'}`).join(', ') + (stopped ? `; stopped: ${stopped.stoppedBy}` : '') };

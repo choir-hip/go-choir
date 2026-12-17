@@ -12,12 +12,12 @@ import { relative } from './paper-model.ts';
 
 export type RadioFacts = {
   at: number; sheet: string; playing: boolean; sentence: string; progress: number;
-  ready: boolean; onAir: boolean; waiting: boolean; remoteAudio: boolean; remoteElapsed: number; spokenElapsed: number; remoteDuration: number; wants: boolean; message: string; notice: string; writing: boolean; dry: boolean;
+  ready: boolean; onAir: boolean; waiting: boolean; remoteAudio: boolean; remoteElapsed: number; spokenElapsed: number; spokenDuration: number; speed: number; remoteDuration: number; wants: boolean; message: string; notice: string; writing: boolean; dry: boolean;
   /** The title and route of the programme on air (the headline being read and the story it is); "" when none. */
   airTitle: string; airRoute: string; publishedAt: number; versionRoutes: string[]; versionNumbers: number[]; stale: string[]; takeTranscript: string; takeRecord: string;
 };
 export const EMPTY_FACTS: RadioFacts = {
-  at: 0, sheet: '', playing: false, sentence: '', progress: 0, ready: false, onAir: false, waiting: false, remoteAudio: false, remoteElapsed: 0, spokenElapsed: 0, remoteDuration: 0, wants: false, message: '', notice: '', writing: false, dry: false,
+  at: 0, sheet: '', playing: false, sentence: '', progress: 0, ready: false, onAir: false, waiting: false, remoteAudio: false, remoteElapsed: 0, spokenElapsed: 0, spokenDuration: 0, speed: 1, remoteDuration: 0, wants: false, message: '', notice: '', writing: false, dry: false,
   airTitle: '', airRoute: '', publishedAt: 0, versionRoutes: [], versionNumbers: [], stale: [], takeTranscript: '', takeRecord: '',
 };
 
@@ -52,8 +52,8 @@ function namedOnAir(sheet: Sheet, airTitle: string, airRoute: string, remote: bo
 /** The listener's zone as minutes east of UTC, read from the platform (a date made from a given time, never the clock). */
 const zoneMinutes = (at: number): number => { try { return -new Date(at * 1000).getTimezoneOffset(); } catch { return 0; } };
 
-/** The page for the native facts, the bar's facts and the conversation's entries. `offsetMinutes` overrides the zone (tests). */
-export function radioPage(rawFacts: unknown, rawBar: unknown, rawEntries: unknown, offsetMinutes?: number): PageInfo {
+/** The page for the native facts, the bar's facts and the conversation's entries. `offsetMinutes` overrides the zone (tests). `rawSpeed` is `ri.speedValue` when supplied by the contract. */
+export function radioPage(rawFacts: unknown, rawBar: unknown, rawEntries: unknown, offsetMinutes?: number, rawSpeed?: unknown): PageInfo {
   const f = obj(rawFacts);
   const at = num(f.at) > 0 ? num(f.at) : 0;   // a non-positive time is no clock (a host with no native facts): no date, no greeting, no relative time
   const b = barInfo({ ...obj(rawBar), ready: false }, rawEntries);       // the voice's state only (a turn open, an error held): what plays is the run's, in `playing` below, the same `runOf` answer the bar reads
@@ -63,6 +63,7 @@ export function radioPage(rawFacts: unknown, rawBar: unknown, rawEntries: unknow
   const remote = f.remoteAudio === true, duration = num(f.remoteDuration), elapsed = num(f.remoteElapsed);
   const published = num(f.publishedAt);
   const takeTranscript = str(f.takeTranscript), takeRecord = str(f.takeRecord);
+  const speed = num(rawSpeed) > 0 ? num(rawSpeed) : (num(f.speed) > 0 ? num(f.speed) : 1);
   return make({
     sheet: namedOnAir(readSheet(str(f.sheet)), str(f.airTitle), str(f.airRoute), remote),
     barState: b.state, heardWords: b.text,
@@ -71,7 +72,7 @@ export function radioPage(rawFacts: unknown, rawBar: unknown, rawEntries: unknow
     remoteAudio: remote, elapsedLabel: remote ? clockLabel(elapsed) : '', remainingLabel: remote && duration > 0 ? '-' + clockLabel(Math.max(0, duration - elapsed)) : '',
     message: str(f.message), notice: str(f.notice), writing: f.writing === true, dry: f.dry === true, wants: f.wants === true,
     published: at > 0 && published > 0 ? relative(published * 1000, at * 1000) : '',
-    spokenElapsed: Math.max(0, num(f.spokenElapsed)), stale: strs(f.stale), versions,
+    spokenElapsed: Math.max(0, num(f.spokenElapsed)), spokenDuration: Math.max(0, num(f.spokenDuration)), speed, stale: strs(f.stale), versions,
     takeLookup: takeTranscript !== '' || takeRecord !== '' ? () => ({ transcript: takeTranscript, record_words: takeRecord }) : undefined,
     now: at * 1000, utcOffsetMinutes: offsetMinutes ?? (at > 0 ? zoneMinutes(at) : 0),
   });

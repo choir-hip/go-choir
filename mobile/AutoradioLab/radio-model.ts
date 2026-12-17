@@ -40,7 +40,12 @@ export type PageInput = {
   /** 0...1 through the entry on air. */
   progress?: number;
   /** Remote audio's own labels ("1:12", "-3:40"); the entry is not spoken. */
-  remoteAudio?: boolean; spokenElapsed?: number; elapsedLabel?: string; remainingLabel?: string;
+  remoteAudio?: boolean; spokenElapsed?: number;
+  /** True 1.0x spoken duration from the handed text + measured block audio (seconds); overrides stale/missing `air.est_seconds`. */
+  spokenDuration?: number;
+  /** Active playback speed (0.5..3, default 1.0) used to scale spoken elapsed/remaining to honest wall-clock listening time. */
+  speed?: number;
+  elapsedLabel?: string; remainingLabel?: string;
   /** The player's message ("Can't speak: ...", "Could not play ..."); "" when all is well. */
   message?: string; notice?: string; writing?: boolean; dry?: boolean;
   /** The radio is wanted (it was started and not stopped): what is written next starts by itself. */
@@ -217,10 +222,15 @@ export function make(i: PageInput): PageInfo {
     const p = i.progress ?? 0;
     o.fraction = Math.min(1, Math.max(0, Number.isFinite(p) ? p : 0));
     if (i.remoteAudio) { o.elapsed = i.elapsedLabel ?? ''; o.remaining = i.remainingLabel ?? ''; }
-    else if (air.est_seconds >= 1) {
-      const done = air.est_seconds * o.fraction;
-      o.elapsed = clockLabel(done); o.remaining = '-' + clockLabel(Math.max(0, air.est_seconds - done));
-    } else if ((i.spokenElapsed ?? 0) >= 1) o.elapsed = clockLabel(i.spokenElapsed ?? 0);        // no estimate (a story played from its page before its words were loaded): the time the voice has run, and no time left to say
+    else {
+      const rate = i.speed !== undefined && Number.isFinite(i.speed) && i.speed > 0 ? Math.min(3, Math.max(0.5, i.speed)) : 1;
+      const baseTotal = i.spokenDuration !== undefined && Number.isFinite(i.spokenDuration) && i.spokenDuration >= 1 ? i.spokenDuration : air.est_seconds;
+      if (baseTotal >= 1) {
+        const effective = baseTotal / rate;
+        const done = effective * o.fraction;
+        o.elapsed = clockLabel(done + 1e-6); o.remaining = '-' + clockLabel(Math.max(0, effective - done) + 1e-6);
+      } else if ((i.spokenElapsed ?? 0) >= 1) o.elapsed = clockLabel(i.spokenElapsed ?? 0);        // no estimate (a story played from its page before its words were loaded): the time the voice has run, and no time left to say
+    }
     if (air.kind === 'answer') { const h = held(i.sheet); if (h) o.thenBack = `Then back to: ${displayTitle(h)}`; }
     // Why this: the desk's own cause and forecast when the entry carries them, else a sentence built from what the entry does carry.
     const f = air.forecast;

@@ -185,7 +185,7 @@ const sources: Sources = {
   barInfo: ([facts, run, entries, _tick]) => barInfo({ ...(facts as object), ...(run as object) }, entries),
   // The radio (radio-bridge.ts over radio-runtime.ts): the run sheet, its writer and the deck's journal are shared code; the deck is native (the one `deck` op).
   heartbeat: ([_tick]) => heartbeat(),
-  radioPulse: ([deck, _note, _tick], _s, storage, native) => radioBridge.radioPulse(storage as never, native as never, deck),
+  radioPulse: ([deck, _note, tick], _s, storage, native) => radioBridge.radioPulse(storage as never, native as never, deck, typeof tick === 'number' ? tick : 0),
   radioWrite: ([_tick], _s, storage, native) => radioBridge.radioWrite(storage as never, native as never),
   radioHold: ([_tick], _s, storage, native) => radioBridge.radioHold(storage as never, native as never),
   queueView: ([_t, _pos], _s, storage, native) => radioBridge.queueView(storage as never, native as never),
@@ -202,8 +202,8 @@ const sources: Sources = {
   radioHandWords: ([op, id, title, at, text], _s, storage, native) => radioBridge.radioHandWords(storage as never, native as never, op, id, title, at, text),
   radioListen: ([address, title, text], _s, storage, native) => radioBridge.radioListen(storage as never, native as never, address, title, text),
   radioMove: ([move], _s, storage, native) => radioBridge.radioMove(storage as never, native as never, move),
-  // The Autoradio page (radio-page.ts): the native facts, the bar's facts and the entries in; the page out.
-  radioPage: ([facts, bar, entries]) => radioPage(facts, bar, entries),
+  // The Autoradio page (radio-page.ts): the native facts, the bar's facts, the entries, and active playback speed in; the page out.
+  radioPage: ([facts, bar, entries, speed]) => radioPage(facts, bar, entries, undefined, speed),
   texturesList: ([at]) => texturesListShared(at),
   textureCreate: () => createTexture(),
   // Editing your own Texture document (texture-edit.ts): one editor per signed-in account; what it says, the opening, the typed text, the save, and the listener's choice after the head moved. The waits are the contract's.
@@ -353,16 +353,17 @@ export const answer: Answer = async (source, args, store, storage, native) => {
   // The first answer after a launch finishes a sign-out that was cut short, or wipes another account's data (account.ts settleAccount).
   // Once held (accountSettled), no later answer probes the native accountStores capability again: that was one native round-trip per answer.
   if (source !== 'accountSignOut' && !accountSettled()) await settleAccount(storage, store, await accountNative(native as never, platformSeen), { platformKnown: platformSeen !== '' });
-  // What demo mode (deleted 2026-11-20) left in the shared files of a phone that was in it (demo-leftovers.ts): one attempt per process, finished before the first source runs, so the
-  // modules that keep the open pages and the recent files in memory load from the cleaned files. A failed write is retried at the next launch.
-  if (source !== 'accountSignOut' && !demoLeftoversSettled()) await clearDemoLeftovers(storage);
   if (source === 'accountSignOut') return sources[source](args, store, storage, native);
   // Playback/loading telemetry: load the bounded ring buffer once, mark the start of a turn for lap timing, and
   // coalesce writes at the answer boundary (urgent errors/loop detections flush at once; a write never blocks recording).
   bindTelemetryStorage(storage as never);
   const tEpoch = telemetryEpoch();
   const entryGen = accountGeneration();
-  try { await ensureTelemetryLoaded(storage as never); } catch { /* no storage (web) keeps the ring in memory */ }
+  // Run demo leftover cleanup and telemetry load concurrently on first boot so they never serialize on cold launch.
+  await Promise.all([
+    !demoLeftoversSettled() ? clearDemoLeftovers(storage) : Promise.resolve(),
+    ensureTelemetryLoaded(storage as never).catch(() => undefined),
+  ]);
   resetLapClock();
   // If sign-out wiped telemetry while ensureTelemetryLoaded was awaiting disk, do not start a stale diagnosticSend under the new epoch.
   if (source === 'diagnosticSend' && (tEpoch !== telemetryEpoch() || entryGen !== accountGeneration())) return diagnosticsStatus();

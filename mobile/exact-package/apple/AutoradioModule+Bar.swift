@@ -106,11 +106,11 @@ extension AutoradioModule {
     /// `foreground`: the app is in front. Only native knows it on a locked iPhone, because Exact does not establish that the page turns `hidden` there (docs/reference/exact/ui-model.md "Page facts"); shared code stops re-asking the screens
     /// each second while it is false (spine.contract `posKey`). A host that does not give it is taken as in front.
     @MainActor public func radioFacts() -> [String: Any] {
-        let s = runtime.snapshot(), deck = Deck.shared
+        let deck = Deck.shared
         let pos = runtime.player.storyPosition()
-        var o: [String: Any] = ["at": Date().timeIntervalSince1970 * 1000, "turnOpen": s.phase != "playing", "remainder": runtime.player.remainingText() ?? "",
+        var o: [String: Any] = ["at": Date().timeIntervalSince1970 * 1000, "turnOpen": runtime.phase != "playing", "remainder": runtime.player.remainingText() ?? "",
                                 "position": ["block": pos.block, "seconds": pos.seconds], "wants": !runtime.player.userPaused, "foreground": !runtime.coordinator.isBackgrounded, "ready": OnboardingController.shared?.finished ?? false,
-                                "inbox": RadioBridge.shared.drain()]
+                                "speed": BarTracker.shared.speed, "inbox": RadioBridge.shared.drain()]
         if let c = deck.current, c.kind == "audio", let r = deck.engine?.remotePosition() {
             o["audio"] = ["url": c.url, "title": c.title, "show": c.show, "start": c.start, "elapsed": r.elapsed] as [String: Any]
             o["remote"] = ["elapsed": r.elapsed, "duration": r.duration ?? 0] as [String: Any]

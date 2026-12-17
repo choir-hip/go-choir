@@ -15,15 +15,16 @@ import Foundation
     }
     public func spokenPlace() -> DeckPlace { app.runtime.player.spokenPlace() }
 
-    /// The server block being spoken, the last one, and the seconds into the entry (the words before this block at the speaking rate, plus the
-    /// rendered seconds in it).
+    /// The server block being spoken, the last one, and the wall-clock seconds into the entry (the words before this block at the speaking rate, plus the
+    /// rendered seconds in it scaled by playback rate so both terms share the same wall-clock unit).
     public func spokenReport() -> (block: Int, final: Int, seconds: Double) {
         let p = app.runtime.player, d = p.document
         let idx = min(max(p.blockIndex, 0), max(d.blocks.count - 1, 0))
-        let rate = BarTracker.wordsPerSecond * max(p.rate, 0.5)
+        let speed = max(p.rate, 0.5)
+        let rate = BarTracker.wordsPerSecond * speed
         func words(_ b: ProgrammeBlock) -> Double { Double((b.spokenText ?? "").split(separator: " ").count) }
         let before = d.blocks.prefix(idx).reduce(0.0) { $0 + words($1) } / rate
-        let inBlock = p.renderPosition()?.seconds ?? 0
+        let inBlock = (p.renderPosition()?.seconds ?? 0) / speed
         if let si = d.segmentIndex(containingBlock: idx) {
             let seg = d.segments[si]
             let k = idx - seg.firstBlock
@@ -34,7 +35,8 @@ import Foundation
     public func restartSpoken() { app.runtime.player.begin(at: 0) }
     /// The engine came back mid-entry: `play()` starts at the first block that did not play.
     public func resumeSpoken() { app.runtime.player.play() }
-    public func spokenPosition() -> (block: Int, seconds: Double) { app.runtime.player.storyPosition() }
+    /// Mapped server block index and wall-clock seconds (stays aligned with `spokenReport()` even when `withFastLeadBlock` splits block 0).
+    public func spokenPosition() -> (block: Int, seconds: Double) { let r = spokenReport(); return (r.block, r.seconds) }
     /// Silence the spoken entry without pausing the radio: an empty document replaces it and its loop ends (the listener's pause is untouched).
     public func stopSpoken() {
         app.runtime.player.setDocument(ProgrammeDocument(id: "none", title: "", blocks: []))

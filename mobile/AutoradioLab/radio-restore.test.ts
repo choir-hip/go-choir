@@ -280,13 +280,14 @@ describe('a restore that finishes after a sign-out', () => {
 });
 
 describe('one hold at a time', () => {
-  test('R12 the pulse that calls for a hold marks it: the next pulse, before the hold starts, does not call again; an unsent mark goes stale', async () => {
+  test('R12 the pulse that calls for a hold marks it: same-tick pulses keep hold open (no holdKick cancel), a later tick before the hold starts does not call again, and an unsent mark goes stale', async () => {
     const native = phone({ ops: [] }); adoptNative(native as never, 'test');
     const d = disk({ [SHEET_FILE]: await sixAhead() });
-    expect((await asCall(newCall(), () => radioPulse(d.storage, native as never, EMPTY_DS))).hold).toBe(true);
-    expect((await asCall(newCall(), () => radioPulse(d.storage, native as never, EMPTY_DS))).hold).toBe(false);
+    expect((await asCall(newCall(), () => radioPulse(d.storage, native as never, EMPTY_DS, 0))).hold).toBe(true);
+    expect((await asCall(newCall(), () => radioPulse(d.storage, native as never, EMPTY_DS, 0))).hold).toBe(true);  // same holdKey: keeps holdKick's after(1, holdNow) armed
+    expect((await asCall(newCall(), () => radioPulse(d.storage, native as never, EMPTY_DS, 1))).hold).toBe(false); // new holdKey while still due: no duplicate hold
     const r = await asCall(newCall(), () => getRadio(d.storage, native as never, false));
-    r.holdFlag = { phase: 'due', at: -1_000_000 };                                         // the mark of a pulse long ago whose hold was never sent
-    expect((await asCall(newCall(), () => radioPulse(d.storage, native as never, EMPTY_DS))).hold).toBe(true);
+    r.holdFlag = { phase: 'due', at: -1_000_000, key: '0|0' };                              // the mark of a pulse long ago whose hold was never sent
+    expect((await asCall(newCall(), () => radioPulse(d.storage, native as never, EMPTY_DS, 1))).hold).toBe(true);
   });
 });

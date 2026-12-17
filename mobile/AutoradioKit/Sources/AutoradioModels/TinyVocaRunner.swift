@@ -69,6 +69,8 @@ public final class TinyVoca: @unchecked Sendable {
     public let encoderBuckets: [Int], decoderBuckets: [Int]
     public let neuralUnits: MLComputeUnits, vocoderUnits: MLComputeUnits
     private var cache: [String: MLModel] = [:]
+    /// Per-key locks so concurrent callers (background boot warm-up + first speak) coalesce onto one Core ML load per function instead of compiling twice.
+    private var keyLocks: [String: NSLock] = [:]
     private let lock = NSLock()
     /// Load time in seconds of every model function loaded so far, in load order.
     public private(set) var loadTimes: [(name: String, seconds: Double)] = []
@@ -106,9 +108,15 @@ public final class TinyVoca: @unchecked Sendable {
         return sizes
     }
 
-    /// One MLModel per function, loaded once.
+    /// One MLModel per function, loaded once (concurrent callers for the same function share the one load).
     public func model(_ name: String, function: String? = nil) throws -> MLModel {
         let key = function.map { "\(name)/\($0)" } ?? name
+        if let model = lock.withLock({ cache[key] }) { return model }
+        let keyLock: NSLock = lock.withLock {
+            if let existing = keyLocks[key] { return existing }
+            let fresh = NSLock(); keyLocks[key] = fresh; return fresh
+        }
+        keyLock.lock(); defer { keyLock.unlock() }
         if let model = lock.withLock({ cache[key] }) { return model }
         let configuration = MLModelConfiguration()
         configuration.computeUnits = name == "Vocoder" ? vocoderUnits : neuralUnits
@@ -121,6 +129,17 @@ public final class TinyVoca: @unchecked Sendable {
             loadTimes.append((key, seconds))
             cache[key] = model
             return model
+        }
+    }
+
+    /// Preload the smallest/first-sentence buckets and Vocoder in parallel on boot so the first real spoken sentence hits warm Core ML functions.
+    /// Native voice optimization: Core ML multifunction buckets otherwise cold-load serially on the first real sentence (~1.5-2.5 s).
+    public func warmFirstSentenceBuckets() {
+        var targets: [(String, String?)] = [("Vocoder", nil)]
+        for b in encoderBuckets.prefix(3) { targets.append(("Encoder", "n\(b)")) }
+        for b in decoderBuckets.prefix(3) { targets.append(("Decoder", "t\(b)")) }
+        DispatchQueue.concurrentPerform(iterations: targets.count) { i in
+            _ = try? model(targets[i].0, function: targets[i].1)
         }
     }
 

@@ -161,6 +161,9 @@ public final class TinyVocaVoice: Voice, @unchecked Sendable {
                 #endif
                 do {
                     let runner = try await TinyVoca(modelsDirectory: directory, vocoderUnits: vocoder)
+                    // Pre-warm Vocoder and first-sentence Encoder/Decoder buckets in parallel on a background task so the first real story sentence does not cold-load Core ML models (~1.5-2.5 s).
+                    // Native voice optimization: does not touch AVAudioSession or microphone.
+                    Task.detached(priority: .userInitiated) { runner.warmFirstSentenceBuckets() }
                     return EngineBox(engine: runner, phonemizer: phonemizer)
                 } catch { throw Failure.model("\(error)") }
             }

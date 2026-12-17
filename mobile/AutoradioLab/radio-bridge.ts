@@ -37,8 +37,8 @@ import { loadKept, takesOf, type Kept, type Take } from './takes.ts';
 import { seamNet } from './takes.ts';
 import { clock, now as clockNow } from './clock.ts';
 import { heldClips, type Clip } from './clips.ts';
-import { recordCache } from './telemetry.ts';
-import { decodeEntry, type Entry, type Sheet } from './runsheet-model.ts';
+import { recordCache, recordPlayback } from './telemetry.ts';
+import { decodeEntry, decodeSheet, onAirEntry, type Entry, type Sheet } from './runsheet-model.ts';
 import type { Storage as RunStorage } from './runsheet-store.ts';
 import type { RadioFacts } from './radio-page.ts';
 
@@ -56,8 +56,8 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** A mutation in flight (or called for): `due` is a pulse that said the work is due and the mutation not started yet, `running` the mutation's body. Each goes stale (WORK_STALE_MS) so a continuation that never ends cannot stop the radio. */
-type Flag = { phase: 'due' | 'running'; at: number };
-type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; restoreFails: number; restoreTold: boolean; pulses: number; beatSecond: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; stories: { route: string; title: string }[] }; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(): Promise<unknown>; native?: NativeReader };
+type Flag = { phase: 'due' | 'running'; at: number; key?: string };
+type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; lastRadioTick: number; lastHoldDone?: { sig: string; dsSeq: number; at: number }; restoreFails: number; restoreTold: boolean; pulses: number; beatHalfSec: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; stories: { route: string; title: string }[] }; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(): Promise<unknown>; native?: NativeReader; bootPreview?: { gen: number; raw: string; sheet: Sheet }; bootPreviewMissing?: number; launchBootNoted: boolean; launchContentNoted: boolean; launchRestoredNoted: boolean };
 let radio: Radio | undefined;
 
 /** Fresh state (tests; a sign-out wipes through `wipeRadio`). */
@@ -114,6 +114,7 @@ async function readFacts(r: { inbox: string[] } & Partial<Radio>): Promise<Nativ
       // A host that gives no `foreground` (Android has no native module in this repo, a host with no native package, the web) is taken as IN FRONT: shared code cannot tell otherwise, and the page's own visibility
       // (spine.contract `posKey`) still gates there. The cost of being wrong is one more read a second, never a frozen position.
       foreground: o.foreground !== false,
+      speed: num(o.speed) > 0 ? Math.min(3, Math.max(0.5, num(o.speed))) : 1,
       audio: str(a.url) !== '' ? { url: str(a.url), title: str(a.title), show: str(a.show), start: num(a.start), end: a.end === undefined ? undefined : num(a.end), episode_id: str(a.episode_id) || undefined, elapsed: num(a.elapsed) } : undefined,
       remote: rem.duration !== undefined ? { elapsed: num(rem.elapsed), duration: num(rem.duration) } : undefined,
     };
@@ -195,7 +196,7 @@ function resolvers(storage: Store | undefined): Partial<Resolvers> {
 }
 
 async function makeRadio(storage: Store | undefined, native: NativeReader | undefined): Promise<Radio> {
-  const state: Radio = { frontFresh: false, frontTriedAt: -1, restoreFails: 0, restoreTold: false, pulses: 0, beatSecond: -1, gen: accountGeneration(), setKey: '', rt: undefined as never, writer: undefined as never, storage, web: { url: '' }, inbox: [], takeList: [], front: { at: 0, published: {}, versions: {}, lines: [], stories: [] }, tick: 0, beat: 0, started: false, ready: false, readySince: 0, fetchFront: undefined as never, native };
+  const state: Radio = { frontFresh: false, frontTriedAt: -1, lastRadioTick: 0, restoreFails: 0, restoreTold: false, pulses: 0, beatHalfSec: -1, gen: accountGeneration(), setKey: '', rt: undefined as never, writer: undefined as never, storage, web: { url: '' }, inbox: [], takeList: [], front: { at: 0, published: {}, versions: {}, lines: [], stories: [] }, tick: 0, beat: 0, started: false, ready: false, readySince: 0, fetchFront: undefined as never, native, launchBootNoted: false, launchContentNoted: false, launchRestoredNoted: false };
   const rt = new RadioRuntime({
     deck: deckPort(), storage: runStorage(storage), poster: routePoster(signedInRequester(authedJSON)), generation: accountGeneration, resolvers: resolvers(storage), hasWords: (route) => wordCache.has(route), prefetchWords: async (route) => { await storyText(route, storage); }, place: placeStorage(storage),
     native: { facts: () => readFacts(state) },
@@ -287,13 +288,39 @@ export async function getRadio(storage: Store | undefined, native: NativeReader 
   return r;
 }
 
+/** Pure read-only fast-boot preview of SHEET_FILE before `radioHold` finishes restoring: lets `radioPage` paint the saved on-air card and Up next queue on the very first frame without mutating store/deck state. Never shares an in-flight promise across Exact answers (`docs/reference/exact/answers-let-go.md`): only resolved values (or `ENOENT` negative cache) are kept on `Radio`. */
+async function peekBootSheet(r: Radio, storage: Store | undefined): Promise<Sheet | undefined> {
+  if (r.rt.restored || !storage || sheetFileStuck) return undefined;
+  const gen = accountGeneration();
+  if (r.bootPreview && r.bootPreview.gen === gen) return r.bootPreview.sheet;
+  if (r.bootPreviewMissing === gen) return undefined;
+  try {
+    const raw = new TextDecoder().decode(await storage.fs.readFile(SHEET_FILE));
+    if (!raw || radio !== r || r.rt.restored || gen !== accountGeneration()) return undefined;
+    const parsed = JSON.parse(raw) as { sheet?: unknown };
+    const sheet = decodeSheet(parsed.sheet);
+    if (radio === r && !r.rt.restored && gen === accountGeneration()) r.bootPreview = { gen, raw, sheet };
+    return sheet;
+  } catch (e) {
+    if (absent(e) && !refusedHere(e) && radio === r && gen === accountGeneration()) r.bootPreviewMissing = gen;
+    return undefined;
+  }
+}
+
 /** The sheet from its file, once per radio, in the mutation that asks (a mutation is not let go by the next pulse). The outcome is the runtime's value (`rt.restored`); a read that fails leaves it
  *  false, and the pulse keeps saying `hold` until a hold restores it. Never a kept promise: another answer's refusal must not become this one's empty sheet. */
 async function restoreOf(r: Radio, storage: Store | undefined): Promise<boolean> {
   if (r.rt.restored) return true;
-  if (sheetFileStuck) { try { await storage?.fs.rm(SHEET_FILE); sheetFileStuck = false; } catch { /* still there: not read either */ } r.rt.markRestored(); return true; }
-  try { await r.rt.restore(); return true; }
+  if (sheetFileStuck) { r.bootPreview = undefined; try { await storage?.fs.rm(SHEET_FILE); sheetFileStuck = false; } catch { /* still there: not read either */ } r.rt.markRestored(); return true; }
+  const preloaded = r.bootPreview && r.bootPreview.gen === accountGeneration() ? r.bootPreview.raw : undefined;
+  try {
+    await r.rt.restore(preloaded);
+    r.bootPreview = undefined;
+    if (!r.launchRestoredNoted) { r.launchRestoredNoted = true; recordPlayback('recover', { reason: 'launch_restored', at: clock.ms }); }
+    return true;
+  }
   catch (e) {
+    r.bootPreview = undefined;
     const why = e instanceof Error ? e.message : String(e);
     // A refusal is this answer let go, not the file: it passes, and is not counted. A read that fails as the disk's own failure is counted, and a refusal of the grant itself (`denied`, `unsupported`,
     // `bake`: storage.js `storageError`) will not pass: then, or after RESTORE_TRIES failures, the file is moved aside (kept for a person to look at) and the radio starts with an empty sheet. One line
@@ -373,9 +400,10 @@ export async function queueView(storage: Store | undefined, native: NativeReader
  *  The work is in mutations, which stay until they are done: `radioHold` (the sheet's restore from its file, what the voice handed over, the radio's start, the deck's journal and held list) and `radioWrite` (the desk's ask, the sheet's post).
  *  docs/reference/exact/answers-let-go.md; radio-pulse-rule.test.ts fails when this body fetches or pumps. */
 export type Pulse = { tick: number; write: boolean; hold: boolean; live: boolean; beat: number; slow: boolean; refused: boolean; refusalSeq: number };
-/** `deck`: the deck's state as the contract read it (spine.contract `ds`, the package source `deckState`, read once per radio tick): the pulse makes no deck call of its own. */
-export async function radioPulse(storage: Store | undefined, native: NativeReader | undefined, deck?: unknown): Promise<Pulse> {
+/** `deck`: the deck's state as the contract read it (spine.contract `ds`, the package source `deckState`, read once per radio tick): the pulse makes no deck call of its own. `radioTick`: the contract's tick so `holdFlag` keeps `hold: true` across same-tick `ds`/`rnote` arrivals without cancelling `holdKick`. */
+export async function radioPulse(storage: Store | undefined, native: NativeReader | undefined, deck?: unknown, radioTick = 0): Promise<Pulse> {
   const r = await getRadio(storage, native);
+  if (!r.launchBootNoted && clock.ms > 0) { r.launchBootNoted = true; recordPlayback('recover', { reason: 'launch_boot', at: clock.ms }); }
   const st = contractDeck(deck);
   if (st) r.rt.seeDeck(st);                                                // the contract's placeholder (not read yet) leaves what was last known
   // The generation this RADIO was made under, not the one the pulse happens to read: a pulse that begins after the sign-out began reads the new generation while the radio still holds the old account's sheet, and
@@ -393,20 +421,26 @@ export async function radioPulse(storage: Store | undefined, native: NativeReade
   const responds = respondsOf(r.rt.store.onAir());
   if (later && restored && setKey !== r.setKey) { try { const ans = await later({ op: 'radioSet', gen, snapshot: turnQueueJSON(r.rt, 0), facts: voiceFacts(r.rt.store.sheet.entries), respondsRoute: responds?.route ?? '', respondsTitle: responds?.title ?? '', candidates }); if ((ans as { ok?: unknown } | null)?.ok !== false) r.setKey = setKey; else console.log(`radio: native refused the radioSet push (stamped ${gen}, the account moved on); it is sent again with the next pulse's stamp`); } catch { /* the next pulse sets it */ } }       // a push native refused (ok: false: stamped for an account that moved on) is not recorded as sent: the next pulse sends it again with that pulse's stamp
   const posting = r.rt.store.canPost;                                     // pending ops and not backing off (the route's Retry-After, or 30 s doubling): the pulse does not call for a post it would not make
-  // `live`: something is sounding and the app is in front (native's `foreground`: with the screen off or the app away the audio plays on and nothing here asks again), so the position is moving and the screens that show it are asked again each second (spine.contract `posKey`). `beat` moves once per pulse while it is, and not otherwise:
+  // `live`: something is sounding and the app is in front (native's `foreground`: with the screen off or the app away the audio plays on and nothing here asks again), so the position is moving and the screens that show it are asked again smoothly (spine.contract `posKey`). `beat` moves once per 500 ms bucket while it is, and not otherwise:
   // the key is the beat, so the screens are asked after THIS pulse's read of the deck (they never read a position older than the pulse that said so), and a pause or a hidden page leaves the key still.
   const live = r.rt.view().playing && r.rt.inFront();
-  // The beat moves once per device SECOND, not once per pulse: the pulse is asked again whenever native touches the radio note (a state change), and each beat asks the three screens and
-  // what reads them again. The position label changes once a second at the most.
-  const second = Math.floor(clock.ms / 1000);
-  if (live && (second !== r.beatSecond || clock.ms <= 0)) { r.beat += 1; r.beatSecond = second; }
+  const halfSec = Math.floor(clock.ms / 500);
+  if (live && (halfSec !== r.beatHalfSec || clock.ms <= 0)) { r.beat += 1; r.beatHalfSec = halfSec; }
   r.pulses += 1;
   const awaitingWords = r.rt.wantsWords();
   const writeDue = restored && !flagBusy(r, r.writeFlag) && (r.writer.wouldAsk() || posting || awaitingWords || frontDue(r));
   if (writeDue) r.writeFlag = { phase: 'due', at: flagNow(r) };            // marked by the pulse that calls for it: a pulse computed before the mutation's body starts cannot call for a second send (the gate closing cancels the first's pending `after`)
-  const holdDue = !flagBusy(r, r.holdFlag, HOLD_DUE_STALE_MS, HOLD_RUNNING_STALE_MS) && (!restored || r.rt.needsWork() || r.inbox.length > 0 || startDue(r) || r.rt.placeDue());
-  if (holdDue) r.holdFlag = { phase: 'due', at: flagNow(r) };              // marked like the write: a second hold sent before the first's body starts would replace it (the first let go mid-restore)
-  const out = { tick: r.tick, write: writeDue, live, beat: r.beat, hold: holdDue, slow: false, refused: rejectedDigest() !== '', refusalSeq: refusalSequence() };
+  r.lastRadioTick = radioTick;
+  const dsSeq = st?.seq ?? r.rt.deckSeq();
+  const holdSig = `${r.tick}|${radioTick}`;
+  const holdBusy = flagBusy(r, r.holdFlag, HOLD_DUE_STALE_MS, HOLD_RUNNING_STALE_MS);
+  // Prevent a tight 1 ms hold loop when `radioHold` just finished on the exact same (r.tick, radioTick, ds.seq) with no unread journal lines, no new inbox, and no pending start (e.g. web host where deckPlay is NotSupportedError, or fire-and-forget deckPlay before native state updates).
+  const holdDoneThisTick = r.lastHoldDone !== undefined && r.lastHoldDone.sig === holdSig && r.lastHoldDone.dsSeq === dsSeq && (flagNow(r) - r.lastHoldDone.at < 500) && r.inbox.length === 0 && !startDue(r) && !r.rt.hasUnreadJournal();
+  // Keep `hold: true` while `holdFlag` is still `due` for the SAME `holdKey` (`rpulse.tick|radioTick`): when `ds` or `rnote` resolves milliseconds after boot, flipping `hold` to `false` cancelled `holdKick`'s pending `after(1, holdNow)` and stalled cold launch for HOLD_DUE_STALE_MS (2 s+). Once `radioHold` starts (`phase: 'running'`) or `holdKey` advances, `hold` turns `false` so no duplicate hold is sent.
+  const holdSameDue = holdBusy && r.holdFlag?.phase === 'due' && r.holdFlag.key === holdSig;
+  const holdDue = !holdDoneThisTick && (holdSameDue || (!holdBusy && (!restored || r.rt.needsWork() || r.inbox.length > 0 || startDue(r) || r.rt.placeDue())));
+  if (holdDue && !holdSameDue) r.holdFlag = { phase: 'due', at: flagNow(r), key: holdSig };
+  const out = { tick: r.tick, write: writeDue, hold: holdDue, live, beat: r.beat, slow: false, refused: rejectedDigest() !== '', refusalSeq: refusalSequence() };
   // Never arm the 5 s idle clock (`radioClockSlow`) before restore + startup are complete: only once started (or already on air) and genuinely idle/paused/locked.
   const startupDone = restored && (r.started || r.rt.store.onAir() !== undefined);
   out.slow = startupDone && !out.live && !out.write && !out.hold && !r.writer.inFlight;          // nothing sounds in front, nothing is due: the clock asks again in five seconds, not one (what native has to say wakes it at once: the deck's seq and the radio note are keys of the pulse)
@@ -453,21 +487,25 @@ async function holdInner(r: Radio, storage: Store | undefined): Promise<Pulse> {
     r.started = true; r.writer.openAhead(false);
   }
 
-  await r.rt.pump({ freshFacts: wasRestored });
+  await r.rt.pump({ freshFacts: true });
   lap('hold: pumped');
   if (gone()) return EMPTY_PULSE;
 
-  await turnEnd();
-  if (gone()) return EMPTY_PULSE;
-  if (!r.ready) r.ready = await firstRunOver(storage as never);
-  lap('hold: first run checked');
-  if (gone()) return EMPTY_PULSE;
+  if (!r.ready) {
+    await turnEnd();
+    if (gone()) return EMPTY_PULSE;
+    r.ready = await firstRunOver(storage as never);
+    lap('hold: first run checked');
+    if (gone()) return EMPTY_PULSE;
+  }
 
-  await turnEnd();
-  if (gone()) return EMPTY_PULSE;
-  lap('hold: inbox drain begins');
   const hadInbox = r.inbox.length > 0;
-  while (r.inbox.length > 0) { if (gone()) return EMPTY_PULSE; await handle(r, r.inbox.shift() as string); }
+  if (hadInbox) {
+    await turnEnd();
+    if (gone()) return EMPTY_PULSE;
+    lap('hold: inbox drain begins');
+    while (r.inbox.length > 0) { if (gone()) return EMPTY_PULSE; await handle(r, r.inbox.shift() as string); }
+  }
   lap('hold: inbox drained');
 
   await turnEnd();
@@ -478,10 +516,10 @@ async function holdInner(r: Radio, storage: Store | undefined): Promise<Pulse> {
   lap('hold: on-air replayed');
   if (gone()) return EMPTY_PULSE;
 
-  await turnEnd();
-  if (gone()) return EMPTY_PULSE;
   let startedHere = false;
   if (startDue(r)) {
+    await turnEnd();
+    if (gone()) return EMPTY_PULSE;
     startedHere = true;
     if (r.readySince === 0) r.readySince = clock.ms;
     // The radio starts from what the phone holds, with no request on the way to the first sound: the entry left on air (the restore took it up), else the saved queue in its order, else the
@@ -495,18 +533,18 @@ async function holdInner(r: Radio, storage: Store | undefined): Promise<Pulse> {
     await startRadioOf(r);
     lap('hold: radio started');
     if (gone()) return EMPTY_PULSE;
+  }
 
+  if (hadInbox || startedHere) {
     await turnEnd();
     if (gone()) return EMPTY_PULSE;
   }
-
-  await turnEnd();
-  if (gone()) return EMPTY_PULSE;
   await r.rt.peek({ skipFacts: true, skipDeck: !hadInbox && !startedHere });
   lap('hold: peeked');
   if (gone()) return EMPTY_PULSE;
   await r.rt.savePlace();                                          // the listener's place, when it moved (listen-place.ts): what a relaunch takes up
 
+  r.lastHoldDone = { sig: `${r.tick}|${r.lastRadioTick}`, dsSeq: r.rt.deckSeq(), at: flagNow(r) };
   console.log(`radio: hold: ${r.rt.store.ahead().length} ahead on the sheet, the deck holds ${r.rt.deckLine().held}, playing ${r.rt.deckLine().item || 'nothing'}`);
   return { tick: r.tick, write: false, hold: false, live: false, beat: 0, slow: false, refused: rejectedDigest() !== '', refusalSeq: refusalSequence() };
 }
@@ -570,7 +608,7 @@ export async function queueAdd(storage: Store | undefined, native: NativeReader 
   const r = await workRadio(storage, native); r.writer.listenerActed();
   const e = requestEntry(kind, ref, title);
   if (e) { if (mode === 'now') r.rt.play(e); else if (mode === 'next') r.rt.playNext(e); else r.rt.queue(e); }
-  await r.rt.pump();
+  await r.rt.pump({ freshFacts: true });
   return queueView(storage, native);
 }
 
@@ -592,7 +630,7 @@ export async function queueAct(storage: Store | undefined, native: NativeReader 
     case 'closeWeb': r.web.url = ''; break;
     default: break;
   }
-  await rt.pump();
+  await rt.pump({ freshFacts: true });
   return queueView(storage, native);
 }
 
@@ -617,7 +655,7 @@ async function startRadioOf(r: Radio): Promise<void> {
   r.started = true;
   r.writer.openAhead(false);                                 // the desk is asked from now on (the pulse starts the ask)
   if (!air) r.rt.director.advanceIfIdle();                   // the saved queue's first entry goes on air (a transition whose neighbours are gone is dropped on the way)
-  await r.rt.pump();
+  await r.rt.pump({ freshFacts: true });
 }
 
 /** With nothing at all held (a first launch, no front list kept), the opening waits this long at most for the front list it names headlines from: there is nothing else to play meanwhile. A real bound
@@ -641,7 +679,7 @@ async function openRadioOf(r: Radio): Promise<void> {
   r.rt.director.open(phoneOpening(lines, clockNow(), -clockNow().getTimezoneOffset(), mintId('p-')));
   r.writer.openAhead(false);
   r.started = true;
-  await r.rt.pump();
+  await r.rt.pump({ freshFacts: true });
 }
 
 /** Play or queue one audio address (an episode, a clip's episode): the podcast page's Play and Add to queue. The audio is the deck's; the entry and the order are the sheet's. */
@@ -655,7 +693,7 @@ export async function radioPlayAudio(storage: Store | undefined, native: NativeR
   const r = await workRadio(storage, native); r.writer.listenerActed();
   const e = audioEntry({ url, title: title === '' ? 'Episode' : title, show, ...(start > 0 ? { start } : {}), ...(id !== '' ? { episode_id: id } : {}) });
   if (op === 'queue') r.rt.queue(e); else r.rt.play(e);
-  await r.rt.pump();
+  await r.rt.pump({ freshFacts: true });
   return { status: 'ok', message: '' };
 }
 
@@ -663,7 +701,7 @@ export async function radioPlayAudio(storage: Store | undefined, native: NativeR
 export async function radioPlayEntry(storage: Store | undefined, native: NativeReader | undefined, op: string, e: Entry): Promise<void> {
   const r = await workRadio(storage, native); r.writer.listenerActed();
   if (op === 'queue') r.rt.queue(e); else r.rt.play(e);
-  await r.rt.pump();
+  await r.rt.pump({ freshFacts: true });
 }
 
 /** Read an imported document aloud (or queue it): the words are the document's own, one line per block from block `at`; the entry is the sheet's book entry. */
@@ -672,9 +710,9 @@ export async function radioHandWords(storage: Store | undefined, native: NativeR
   if (id === '' || paragraphs.length === 0) return { ok: false, message: 'This document has nothing to read.' };
   const r = await workRadio(storage, native); r.writer.listenerActed();
   const e = bookEntry(id, title, at), words = { title, paragraphs };
-  if (op === 'queue') { r.rt.queue(e, words); await r.rt.pump(); return { ok: true, message: 'Added to the queue.' }; }
+  if (op === 'queue') { r.rt.queue(e, words); await r.rt.pump({ freshFacts: true }); return { ok: true, message: 'Added to the queue.' }; }
   r.rt.play(e, words);
-  await r.rt.pump();
+  await r.rt.pump({ freshFacts: true });
   return { ok: true, message: '' };
 }
 
@@ -684,7 +722,7 @@ export async function radioPlayStory(storage: Store | undefined, native: NativeR
   const r = await workRadio(storage, native); r.writer.listenerActed();
   if (route !== '') r.rt.play(paperStory(route, title));
   await turnEnd();
-  await r.rt.pump();
+  await r.rt.pump({ freshFacts: true });
   const air = r.rt.store.onAir();
   console.log(`radio: play story ${route === '' ? '(no route)' : route.slice(0, 60)}: on air ${air ? air.id + ' ' + air.state : 'nothing'}, ahead ${r.rt.store.ahead().length}, director playing ${r.rt.director.playingId ?? 'none'}, message "${r.rt.director.message}"`);
   return ACK;
@@ -693,12 +731,12 @@ export async function radioListen(storage: Store | undefined, native: NativeRead
   const r = await workRadio(storage, native); r.writer.listenerActed();
   const w = listenWords(title, text);
   if (w) { const e = readAloud(address, title); e.est_seconds = estimateSeconds(w.paragraphs.join(' ')); r.rt.play(e, w); }
-  await r.rt.pump(); return ACK;
+  await r.rt.pump({ freshFacts: true }); return ACK;
 }
 export async function radioMove(storage: Store | undefined, native: NativeReader | undefined, move: string): Promise<Ack> {
   const r = await workRadio(storage, native); r.writer.listenerActed();
   if (move === 'previous') await r.rt.previous(); else r.rt.skip();
-  await r.rt.pump(); return ACK;
+  await r.rt.pump({ freshFacts: true }); return ACK;
 }
 
 /** The gestures on the Autoradio page: reorder (one `move`), remove (a swipe), play (a tap on a row), replay (a tap on Heard). */
@@ -712,7 +750,7 @@ export async function radioPageAct(storage: Store | undefined, native: NativeRea
     else if (a.kind === 'playUpcoming') r.rt.playUpcoming(a.index);
     else if (a.kind === 'placeNow') r.rt.play(a.entry);
   }
-  await r.rt.pump(); return ACK;
+  await r.rt.pump({ freshFacts: true }); return ACK;
 }
 
 /** What the bar shows of what plays, for both phones: a pure function of the deck's state and the on-air entry (radio-follow.ts `runOf`), both arguments (the contract's `ds` and `rair`). It reads no runtime state. */
@@ -733,26 +771,38 @@ function sheetText(sheet: Sheet): string {
 /** The entry on air as the contract needs it for the sentence follow (members-radio.contract `rair`): its id, its page's address, and what was last handed to the deck under that id. Asked on the pulse and the beat. */
 export async function radioAir(storage: Store | undefined, native: NativeReader | undefined): Promise<{ id: string; address: string; handedId: string; handedText: string; title: string; audio: boolean }> {
   const r = await getRadio(storage, native, false);
-  const e = r.rt.store.onAir(), v = r.rt.view();
-  const h = e ? r.rt.handed(e.id) : { id: '', text: '' };
+  const preview = !r.rt.restored ? await peekBootSheet(r, storage) : undefined;
+  const e = r.rt.restored ? r.rt.store.onAir() : (preview ? onAirEntry(preview) : undefined);
+  const v = r.rt.view();
+  const h = e && r.rt.restored ? r.rt.handed(e.id) : { id: '', text: '' };
   // the title and the audio flag are the entry's own, read in the same step as its id and its handed text: the bar's run (`runOf`) is a function of this and the deck's state, nothing else
-  return { id: e?.id ?? '', address: airAddressOf(e), handedId: h.id, handedText: h.text, title: e ? v.current : '', audio: e ? v.audio : false };
+  return { id: e?.id ?? '', address: airAddressOf(e), handedId: h.id, handedText: h.text, title: e ? (r.rt.restored ? v.current : e.title) : '', audio: e ? (r.rt.restored ? v.audio : audioSpec(e) !== undefined) : false };
 }
 
-export async function radioPageFacts(storage: Store | undefined, native: NativeReader | undefined, deck: unknown, air: unknown): Promise<RadioFacts> {
+export async function radioPageFacts(storage: Store | undefined, native: NativeReader | undefined, deck?: unknown, air?: unknown): Promise<RadioFacts> {
   const r = await getRadio(storage, native, false);
+  const preview = !r.rt.restored ? await peekBootSheet(r, storage) : undefined;
+  const sheet = r.rt.restored ? r.rt.store.sheet : (preview ?? r.rt.store.sheet);
+  if (!r.launchContentNoted && sheet.entries.length > 0) {
+    r.launchContentNoted = true;
+    recordPlayback('recover', { reason: r.rt.restored ? 'launch_content_restored' : 'launch_content_preview', at: clock.ms });
+  }
   const v = r.rt.view();
   const now = nowOf(deck, air);
   const prog = r.rt.programme(), route = prog.route;
-  const airEntry = r.rt.store.onAir(), takeRef = airEntry?.kind === 'take' && airEntry.source?.ref.startsWith('take:') ? airEntry.source.ref.slice(5) : '';
+  const airEntry = r.rt.restored ? r.rt.store.onAir() : onAirEntry(sheet);
+  const takeRef = airEntry?.kind === 'take' && airEntry.source?.ref.startsWith('take:') ? airEntry.source.ref.slice(5) : '';
   const take = takeRef !== '' ? r.takeList.find((t) => t.takeID === takeRef) : undefined;
   const published = route !== '' ? r.front.published[route] ?? 0 : 0;
   const versions = Object.entries(r.front.versions);
+  const airObj = obj(air);
+  const handedText = str(airObj.handedText) || (airEntry && r.rt.restored ? r.rt.handed(airEntry.id).text : '');
+  const spokenDuration = !v.audio && airEntry ? r.rt.spokenDuration1x(airEntry.id, handedText) : 0;
   return {
-    at: clock.ms / 1000, sheet: sheetText(r.rt.store.sheet), playing: v.playing, sentence: v.audio ? '' : now.sentence, progress: v.audio ? v.fraction : now.progress,
-    ready: true, onAir: v.onAir, waiting: v.waiting, remoteAudio: v.audio, remoteElapsed: v.elapsed, spokenElapsed: v.spokenElapsed, remoteDuration: v.duration, wants: r.rt.director.wants, message: v.message, notice: v.notice, writing: v.writing, dry: v.dry,
+    at: clock.ms / 1000, sheet: sheetText(sheet), playing: v.playing, sentence: v.audio ? '' : now.sentence, progress: v.audio ? v.fraction : now.progress,
+    ready: true, onAir: r.rt.restored ? v.onAir : airEntry !== undefined, waiting: v.waiting, remoteAudio: r.rt.restored ? v.audio : (airEntry ? audioSpec(airEntry) !== undefined : false), remoteElapsed: v.elapsed, spokenElapsed: v.spokenElapsed, spokenDuration, speed: r.rt.speed(), remoteDuration: v.duration, wants: r.rt.director.wants, message: v.message, notice: v.notice, writing: v.writing, dry: v.dry,
     airTitle: prog.title, airRoute: route, publishedAt: published, versionRoutes: versions.map(([k]) => k), versionNumbers: versions.map(([, n]) => n),
-    stale: r.rt.store.ahead().filter((e) => r.rt.store.isStale(e)).map((e) => e.id), takeTranscript: take?.transcript ?? '', takeRecord: take?.record?.summary ?? '',
+    stale: r.rt.restored ? r.rt.store.ahead().filter((e) => r.rt.store.isStale(e)).map((e) => e.id) : [], takeTranscript: take?.transcript ?? '', takeRecord: take?.record?.summary ?? '',
   };
 }
 

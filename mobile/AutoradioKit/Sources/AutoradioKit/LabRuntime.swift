@@ -463,6 +463,9 @@ public final class LabRuntime: @unchecked Sendable {
     }
     // MARK: Views for hosts
 
+    /// Fast O(1) read of the voice turn phase without taking the mach `residentBytes()` syscall (native voice state for `radioFacts`).
+    public var phase: String { lock.lock(); defer { lock.unlock() }; return snap.phase }
+
     public func snapshot() -> LabSnapshot {
         lock.lock(); var s = snap; lock.unlock()
         s.residentMB = Double(residentBytes()) / 1_048_576

@@ -27,5 +27,6 @@ members Autoradio
   // The listener's takes and record are read when the phone is signed in (take-session.ts refresh: the programme copy is pushed first; nothing is carried from the pre-release build's files).
   action takesLoad
     send tpm = takesAct("refresh", "")
+  // Defer takes refresh past cold-launch startup so /api/compute/status and /api/platform/takes never compete with first content/audio.
   task takesLoadTask when au.signedIn key=au.signedIn
-    after(10, takesLoad)
+    after(3500, takesLoad)

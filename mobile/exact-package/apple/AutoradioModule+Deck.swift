@@ -30,8 +30,13 @@ extension AutoradioModule {
         Task { @MainActor in
             switch name {
             case "deckPlay":
-                if !runtime.snapshot().running { await runtime.start(virtual: virtualEngine) }
-                _ = await Deck.shared.play(deckItem(args["item"] as? [String: Any] ?? [:]))
+                let item = deckItem(args["item"] as? [String: Any] ?? [:])
+                // Native audio/voice fast path: overlap block-0 TTS synthesis with cold AVAudioSession/AVAudioEngine startup so first sound arrives immediately without touching AVAudioSession early.
+                if !runtime.snapshot().running {
+                    if item.kind == "speech" { runtime.player.prefetchFirstSentence(of: item.paragraphList) }
+                    await runtime.start(virtual: virtualEngine)
+                }
+                _ = await Deck.shared.play(item)
             case "deckEnqueue":
                 let at = (args["at"] as? NSNumber).map { Int(truncating: $0) }
                 Deck.shared.enqueue(deckItem(args["item"] as? [String: Any] ?? [:]), at: (at ?? -1) < 0 ? nil : at)

@@ -86,9 +86,11 @@ members Autoradio
   resource ds = deckState(tick=radioTick) as shape DeckState else empty()
   resource rnote = radioNote() as shape RadioNote else empty()
   resource rpulse = radioPulse(ds, rnote.tick, radioTick) as shape RadioTick else empty()
-  // One second while something sounds in front or something is due; five when nothing is (the pulse says `slow`): an idle, paused or locked phone is not asked about once a second. What native has to say moves `ds.seq`
+  // Fixed-rate 500 ms tick while something sounds in front (zero cumulative drift after ds + radioPulse latency); 1 s during startup/active work when not live; 5 s when idle, paused or locked (`slow`). What native has to say moves `ds.seq`
   // or `rnote.tick`, which ask the pulse at once, whatever the clock.
-  task radioClock when rpulse.tick >= 0 and not rpulse.slow key=radioTick
+  task radioClockLive when rpulse.tick >= 0 and rpulse.live and hpg.visibilityState == "visible"
+    every(500, radioBump)
+  task radioClock when rpulse.tick >= 0 and not rpulse.slow and not (rpulse.live and hpg.visibilityState == "visible") key=radioTick
     after(1000, radioBump)
   task radioClockSlow when rpulse.tick >= 0 and rpulse.slow key=radioTick
     after(5000, radioBump)
