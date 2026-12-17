@@ -285,7 +285,18 @@ func (h *Handler) computerStatusFor(ctx context.Context, own *VMOwnership, opts 
 	home := h.homeSiteIDForStatus(readCtx)
 	switch p.State {
 	case placement.StatePlaced:
-		if home == "" || p.SiteID == home {
+		if home == "" {
+			st.OnHome = false
+			st.State = ""
+			st.Epoch = 0
+			st.StoppedBy = ""
+			st.LastActiveAt = ""
+			st.DataImage = nil
+			st.Observed = false
+			st.ObservationError = "placement unavailable"
+			return st
+		}
+		if p.SiteID == home {
 			st.OnHome = true
 			st.Observed = true
 			return st
@@ -385,9 +396,7 @@ func (h *Handler) homeSiteIDForStatus(ctx context.Context) string {
 	if site := strings.TrimSpace(h.placementSiteID); site != "" {
 		return site
 	}
-	// A test seam with a placement reader but no site row still needs to know
-	// which site a placed row runs on; node-b is the default home id.
-	return placement.DefaultHomeSiteID
+	return ""
 }
 
 // readRemoteSiteStatus asks the site named by a placed row for its status. It
