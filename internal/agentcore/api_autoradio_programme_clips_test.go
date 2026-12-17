@@ -150,6 +150,9 @@ func TestC2_C3_C4_AClipSegmentIsStreamedWithItsStoryAndNoForecast(t *testing.T) 
 		if clip == nil || clip["clip_id"] != clipA || clip["story_ref"] != "pub:harbour-1@v1" || clip["seconds"] != 56.5 {
 			t.Errorf("C3: clip object = %v", s["clip"])
 		}
+		if _, has := clip["audio_url"]; has {
+			t.Errorf("C3: a phone-supplied clip got server playback details: %v", clip)
+		}
 		cites, _ := s["cites"].([]any)
 		if len(cites) != 1 {
 			t.Fatalf("C3: cites = %v", cites)

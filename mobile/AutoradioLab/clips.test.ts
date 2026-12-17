@@ -157,6 +157,16 @@ describe('H2 one bulk request', () => {
   });
 });
 
+describe('H5 the writer\'s held set', () => {
+  test('heldClips asks the whole set once and returns the server\'s best-first order', async () => {
+    const r = await C.heldClips();
+    expect(calls.length).toBe(1); expect(calls[0]).toContain('/api/platform/podcast-clips?'); expect(calls[0]).toContain('limit=200');
+    expect(r.map((c) => c.clipID)).toEqual(['clip-000000000001', 'clip-000000000002', 'clip-000000000003', 'clip-000000000004']);
+    await C.heldClips();
+    expect(calls.length).toBe(1);
+  });
+});
+
 describe('H4 refresh, replacement, order and the account', () => {
   test('a story reached again from another page asks again, and a failed first ask is retried then (no tick needed)', async () => {
     handler = () => new Response('', { status: 500 });

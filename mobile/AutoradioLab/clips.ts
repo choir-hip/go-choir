@@ -113,6 +113,9 @@ function ensureAll(): Promise<void> {
   return mine;
 }
 
+/** The whole set as held, the server's best-first order: what the desk's writer copies a story's clips from (programme route `candidates[].clips`). One request for everything, shared with the story page. */
+export async function heldClips(): Promise<Clip[]> { await ensureAll(); return [...byID.values()].sort((a, b) => a.rank - b.rank); }
+
 export function row(c: Clip): Rows['rows'][number] {
   return { clipID: c.clipID, show: c.show, episode: c.episodeTitle, length: lengthLabel(c), quote: c.quote, story: c.storyTitle, episodeOnly: !usable(c.fingerprint) };
 }

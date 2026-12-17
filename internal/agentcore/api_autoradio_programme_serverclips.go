@@ -26,6 +26,9 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
+
+	"github.com/yusefmosiah/go-choir/internal/podcastfp"
 )
 
 const (
@@ -61,14 +64,40 @@ type platformClipsAnswer struct {
 		Story  struct {
 			Route   string `json:"route"`
 			Version int    `json:"version"`
+			Title   string `json:"title"`
 		} `json:"story"`
-		Show         string  `json:"show"`
-		EpisodeTitle string  `json:"episode_title"`
-		Published    string  `json:"published"`
-		Start        float64 `json:"start"`
-		End          float64 `json:"end"`
-		Quote        string  `json:"quote"`
+		Show         string                `json:"show"`
+		EpisodeTitle string                `json:"episode_title"`
+		Published    string                `json:"published"`
+		AudioURL     string                `json:"audio_url"`
+		Start        float64               `json:"start"`
+		End          float64               `json:"end"`
+		Quote        string                `json:"quote"`
+		Fingerprint  *podcastfp.ClipRecord `json:"fingerprint"`
 	} `json:"clips"`
+}
+
+// clipRelocatable is the phone's usable(fingerprint) test (clips.ts): only a
+// clip it can find again in a served file may reach the desk as a clip.
+func clipRelocatable(fp *podcastfp.ClipRecord) bool {
+	if fp == nil || fp.Version != podcastfp.Version || !fp.SeekableByBitrate || fp.BitrateKbps <= 0 || !(fp.End > fp.Start) {
+		return false
+	}
+	return fp.Validate() == nil
+}
+
+// clipAudioPlayable is the phone's parseClip address check: an http(s) URL on
+// a named host, within the phone's 2048-byte URL bound, with no Unicode whitespace.
+func clipAudioPlayable(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 2048 || strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) && u.Host != ""
 }
 
 // candidateVersion is the candidate's version as text, number or string.
@@ -123,6 +152,9 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 		if !wanted[key] || held[a.ClipID] {
 			continue
 		}
+		if !clipRelocatable(a.Fingerprint) || !clipAudioPlayable(a.AudioURL) {
+			continue // the phone would drop a clip it cannot find in a served file or cannot stream
+		}
 		// Only a candidate that arrived with no clips takes one, the one of the
 		// clip's own story version when the route has several, else the first.
 		target := -1
@@ -143,7 +175,10 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 			continue
 		}
 		c := &req.Candidates[target]
-		k := programmeClip{ClipID: a.ClipID, Show: a.Show, EpisodeTitle: a.EpisodeTitle, Published: a.Published, Seconds: a.End - a.Start, Quote: a.Quote}
+		k := programmeClip{
+			ClipID: a.ClipID, Show: a.Show, EpisodeTitle: a.EpisodeTitle, Published: a.Published, Seconds: a.End - a.Start, Quote: a.Quote,
+			AudioURL: a.AudioURL, Start: a.Start, End: a.End, StoryTitle: a.Story.Title, Route: clipRouteKey(a.Story.Route), Version: a.Story.Version, Relocatable: true,
+		}
 		if err := k.check(target, len(c.Clips)); err != nil {
 			continue // the programme's own check: a clip it would refuse is not attached
 		}

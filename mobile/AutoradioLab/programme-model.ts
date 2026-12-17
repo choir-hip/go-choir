@@ -17,7 +17,11 @@ const CONTROL = /\p{Cc}/u;
 // ---- segments ----
 
 export type Cite = { ref: string; role: string; label: string };
-export type ClipRef = { clip_id: string; story_ref: string; seconds: number };
+/** A clip a `podcast_clip` line names. The base fields are the contract; the playback fields are sent when the server attached the clip itself (so the phone can place one it did not carry). */
+export type ClipRef = {
+  clip_id: string; story_ref: string; seconds: number;
+  audio_url?: string; start?: number; end?: number; show?: string; episode_title?: string; story_title?: string; route?: string; version?: number; relocatable?: boolean;
+};
 export type Incoming = {
   stretch_id: string; segment_id: string; kind: string; title: string; text: string; cites: Cite[];
   /** The server's `block_count`, when sent. */
@@ -181,7 +185,21 @@ export class StretchDecoder {
         if (!isKnownKind(kind) || text.trim() === '') { this.droppedCount++; return []; }
         let clip: ClipRef | undefined;
         const c = o.clip as Record<string, unknown> | undefined;
-        if (c && typeof c === 'object' && nonEmpty(c.clip_id)) clip = { clip_id: c.clip_id as string, story_ref: str(c.story_ref) ?? '', seconds: typeof c.seconds === 'number' ? c.seconds : 0 };
+        if (c && typeof c === 'object' && nonEmpty(c.clip_id)) {
+          const parsed: ClipRef = { clip_id: c.clip_id as string, story_ref: str(c.story_ref) ?? '', seconds: typeof c.seconds === 'number' ? c.seconds : 0 };
+          if (nonEmpty(c.audio_url) && typeof c.start === 'number' && Number.isFinite(c.start) && typeof c.end === 'number' && Number.isFinite(c.end)) {
+            parsed.audio_url = c.audio_url as string; parsed.start = c.start; parsed.end = c.end;
+            const show = str(c.show) ?? '', ep = str(c.episode_title) ?? '', story = str(c.story_title) ?? '', route = (str(c.route) ?? '').replace(/^\//, '');
+            if (show !== '') parsed.show = show;
+            if (ep !== '') parsed.episode_title = ep;
+            if (story !== '') parsed.story_title = story;
+            if (route !== '') parsed.route = route;
+            const version = StretchDecoder.wholeNumber(c.version);
+            if (version !== undefined) parsed.version = version;
+            if (typeof c.relocatable === 'boolean') parsed.relocatable = c.relocatable;
+          }
+          clip = parsed;
+        }
         if (kind === 'podcast_clip' && !clip) { this.droppedCount++; return []; }
         // ASSUMED wire: `take` is the id, or an object with `take_id`; the forecast is `forecast{p_heard,caused_by,claim_id}` or the line's own flat fields.
         let takeID: string | undefined;
@@ -241,6 +259,16 @@ export type ClipInfo = { clip_id: string; show: string; audio_url: string; start
 export type TakeInfo = { take_id: string; publisher: string; duration: number; title: string; responds_to?: { route: string; title: string } };
 export type Lookups = { clip(id: string): ClipInfo | undefined; take(id: string): TakeInfo | undefined };
 
+/** The clip info a server-attached clip's segment carries, when it is playable (the server checked the fingerprint; still check the address and range here). */
+function clipFromRef(r: ClipRef): ClipInfo | undefined {
+  if (r.audio_url === undefined || r.start === undefined || r.end === undefined || r.relocatable !== true) return undefined;
+  if (!/^https?:\/\/[^\s/]+/i.test(r.audio_url) || !Number.isFinite(r.start) || !Number.isFinite(r.end) || r.start < 0 || r.end <= r.start) return undefined;
+  return {
+    clip_id: r.clip_id, show: r.show ?? '', audio_url: r.audio_url, start: r.start, end: r.end, seconds: r.seconds > 0 ? r.seconds : r.end - r.start,
+    route: r.route ?? '', version: r.version ?? 1, story_title: r.story_title ?? '', episode_title: r.episode_title ?? '', relocatable: true,
+  };
+}
+
 /** `d-<segment id>`, kept to the characters an id may have and 64 bytes. */
 export function entryID(segmentID: string): string {
   let out = 'd-';
@@ -288,7 +316,9 @@ export function entryFrom(s: Incoming, look: Lookups): Entry | undefined {
   if (p) e.source = { ref: p.ref, label: p.label };
   if (s.between) e.between = { after: entryID(s.between.after), before: entryID(s.between.before) };
   if (kind === 'clip') {
-    const c = s.clip ? look.clip(s.clip.clip_id) : undefined;
+    const local = s.clip ? look.clip(s.clip.clip_id) : undefined;
+    const remote = s.clip ? clipFromRef(s.clip) : undefined;
+    const c = local?.relocatable ? local : remote ?? local;             // a clip the phone holds; else the details the server attached it with
     if (!s.clip || !c || !c.relocatable) return undefined;              // a clip the phone does not have, or cannot find in a served file (no fingerprint)
     e.source = { ref: 'clip:' + c.clip_id, label: c.show, url: c.audio_url, start: c.start, end: c.end, clip_id: c.clip_id };
     e.est_seconds += c.seconds;

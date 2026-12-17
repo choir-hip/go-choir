@@ -7,7 +7,10 @@
 //  W6 an answer that arrives after a sign-out (stop) is dropped whole.
 //  W7 the phone's opening is a greeting by the hour, the first story with its dek once, at most two more headlines; with none it says it has no front page yet.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { Writer, ASK_DEADLINE_MS, DRY_FLOOR_MS, FRONT_CHECK_MS, fromFront, shapeText, candidateBody, requestBody, phoneOpening, type WriterDeps } from './radio-writer.ts';
+import { Writer, ASK_DEADLINE_MS, DRY_FLOOR_MS, FRONT_CHECK_MS, fromFront, shapeText, candidateBody, requestBody, phoneOpening, clipBody, clipsByRoute, type WriterDeps } from './radio-writer.ts';
+import { parseClips, type Clip } from './clips.ts';
+import { kindLabel } from './radio-model.ts';
+import { readFileSync } from 'node:fs';
 import { RadioRuntime } from './radio-runtime.ts';
 import type { DeckPort, DeckState } from './deck.ts';
 import type { Entry } from './runsheet-model.ts';
@@ -273,5 +276,119 @@ describe('the dry precheck sees the edition (gen review)', () => {
     skewMs += FRONT_CHECK_MS + 1000; expect(w.wouldAsk()).toBe(true); w.checkAhead(); await settle();
     expect(bodies.length).toBe(2);
     expect(bodies[1].edition_text).toBe('topics: harbours, jazz');
+  });
+});
+
+// Podcast clips reach the deck (K1-K8; failure list written first):
+//  K1 a candidate whose story has clips in the held set carries `clips` (at most 3, best first) with exactly the fields the programme route takes: clip_id, show, episode_title, published, seconds, quote; no audio address, no fingerprint.
+//  K2 a story with no clip carries no `clips` key; a clip the phone cannot find again (no usable fingerprint) or one the route would refuse (under 5 s, no quote) is not offered.
+//  K3 a clip is offered once, to the first story it fits; a story reached as `/a/v2` takes the clips of `/a`.
+//  K4 the writer asks the desk with the clips: the request body holds them, and a podcast_clip line of the answer becomes a `clip` entry (kind label Podcast) with the clip's audio range and its story.
+//  K5 a podcast_clip line naming a clip the request did not carry (and carrying no playback details) is no entry; a writer with no clip source (or one that fails) asks as before, with no `clips`.
+//  K6 a clip server attached to a candidate that arrived without clips (not held by the phone, so not in the request) becomes a `clip` entry from the segment's own playback details (audio_url, start, end, show, episode_title, story_title, route, version, relocatable).
+//  K7 server playback details that are unusable (relocatable false, no audio_url, no http(s) audio, an empty range) are no entry; a relocatable server detail wins over a stale local clip whose fingerprint is unusable.
+//  K8 the dry precheck sees the clips: a dry answer holds no ask back once a clip for a current story is offered.
+describe('podcast clips in the deck', () => {
+  const fx = JSON.parse(readFileSync(new URL('../fixtures/podcasts/clips.json', import.meta.url), 'utf8')) as { clips: Record<string, unknown>[] };
+  const clips = parseClips(fx);                                                    // 1, 3 and 4 carry a usable fingerprint; 2 has none
+  const cand = (route: string, version = 2) => ({ route, version, title: `T ${route}`, dek: 'D.' });
+  const withClips = (set: (() => Promise<Clip[]>) | undefined) => { (w as unknown as { d: WriterDeps }).d.clips = set as never; };
+  const cid = clips[0].clipID;
+  const clipSeg = (id: string, extra: Record<string, unknown> = {}) => seg({ segment_id: 'st-1/2', kind: 'podcast_clip', title: 'Synthetic Hour on the harbour', text: 'Here is how the show put it.', clip: { clip_id: id, story_ref: 'pub:/a@v2', seconds: 60, ...extra }, cites: [{ ref: 'pub:/a@v2', role: 'quoted', label: 'Story 1' }] });
+  test('K1 K2 a candidate carries its story\'s clips with the route\'s own fields', () => {
+    const own = clips.filter((c) => c.route === 'a');
+    const b = candidateBody([cand('/a'), cand('/zzz')], {}, [], clipsByRoute([cand('/a'), cand('/zzz')], clips));
+    const got = b[0].clips as Record<string, unknown>[];
+    expect(got.length).toBeGreaterThan(0); expect(got.length).toBeLessThanOrEqual(3);
+    expect(Object.keys(got[0]).sort()).toEqual(['clip_id', 'episode_title', 'published', 'quote', 'seconds', 'show']);
+    expect(got[0]).toEqual({ clip_id: own[0].clipID, show: own[0].show, episode_title: own[0].episodeTitle, published: '2026-11-16T09:00:00Z', seconds: own[0].end - own[0].start, quote: own[0].quote });
+    expect(b[1].clips).toBeUndefined();
+    expect(clips.some((c) => c.fingerprint === null)).toBe(true);
+    expect(got.map((g) => g.clip_id)).not.toContain(clips.find((c) => c.fingerprint === null)!.clipID);   // the clip with no fingerprint is not offered
+    const short = { ...own[0], clipID: 'clip-0000000000ff', end: own[0].start + 2 }, noQuote = { ...own[0], clipID: 'clip-0000000000fe', quote: '  ' };
+    expect(clipBody(short)).toBeNull(); expect(clipBody(noQuote)).toBeNull();
+    // Unicode control runes (e.g. U+0085 NEL, U+007F DEL, U+0000 NUL) are stripped so Go unicode.IsControl never 400s the request
+    const ctrl = clipBody({ ...own[0], show: 'Test\u0085Show\u007fOne', episodeTitle: 'Ep\u0000One', quote: 'Quote\u0085text' });
+    expect(ctrl).toMatchObject({ show: 'Test Show One', episode_title: 'Ep One', quote: 'Quote text' });
+    // Strict RFC 3339 check drops impossible dates/offsets Go's time.Parse(RFC3339) would reject
+    for (const badPub of ['2026-02-30T09:00:00Z', '2026-13-01T00:00:00Z', '2026-11-16T24:00:00Z', '2026-11-16T09:00:00+25:00', '2026-11-16T09:00Z']) {
+      expect(clipBody({ ...own[0], raw: { ...own[0].raw, published: badPub } })?.published).toBeUndefined();
+    }
+    expect(clipBody({ ...own[0], raw: { ...own[0].raw, published: '2024-02-29T23:59:59.123-05:00' } })?.published).toBe('2024-02-29T23:59:59.123-05:00');
+  });
+  test('K1 at most three clips to a story', () => {
+    const many = Array.from({ length: 6 }, (_, i) => ({ ...clips[0], clipID: `clip-00000000000${i}`, route: 'a' }));
+    expect((candidateBody([cand('/a')], {}, [], clipsByRoute([cand('/a')], many))[0].clips as unknown[]).length).toBe(3);
+  });
+  test('K3 a clip is offered once; a versioned route takes the story\'s clips', () => {
+    const one = [{ ...clips[0], route: 'a' }];
+    const m = clipsByRoute([cand('/a'), cand('/a/v2')], one);
+    expect([...m.keys()]).toEqual(['/a']);
+    expect([...clipsByRoute([cand('/a/v2')], one).keys()]).toEqual(['/a/v2']);
+  });
+  describe('the writer', () => {
+    beforeEach(() => { fr = front([row('/a'), row('/pub/b')]); });
+    test('K4 the request carries the clips and the desk\'s podcast_clip line becomes a Podcast entry', async () => {
+      withClips(async () => clips);
+      reply = async () => answer(seg({ segment_id: 'st-1/0', kind: 'ident', text: 'Hello.' }), clipSeg(cid));
+      w.open(); await settle();
+      const sent = (bodies[0].candidates as { route: string; clips?: { clip_id: string }[] }[]).find((c) => c.route === '/a');
+      expect(sent?.clips?.map((c) => c.clip_id)).toContain(cid);
+      expect(JSON.stringify(sent?.clips)).not.toContain('audio_url');
+      expect(JSON.stringify(sent?.clips)).not.toContain('fingerprint');
+      const e = rt.store.ahead().find((x) => x.kind === 'clip');
+      expect(e).toBeDefined();
+      expect(e!.source).toMatchObject({ ref: 'clip:' + cid, label: clips[0].show, clip_id: cid, url: clips[0].audioURL, start: clips[0].start, end: clips[0].end });
+      expect(kindLabel(e!)).toBe('Podcast');
+    });
+    test('K5 a clip the request did not carry is no entry; no clip source asks with no clips', async () => {
+      withClips(async () => clips);
+      reply = async () => answer(clipSeg('clip-00000000dead'));
+      w.open(); await settle();
+      expect(rt.store.ahead().some((x) => x.kind === 'clip')).toBe(false);
+      for (const set of [undefined, async () => { throw new Error('down'); }]) {
+        bodies.length = 0; withClips(set as never); w.stop();
+        const d = (w as unknown as { d: WriterDeps }).d; w = new Writer(d); w.open(); await settle();
+        expect(bodies.length).toBeGreaterThan(0); expect(JSON.stringify(bodies[0])).not.toContain('"clips"');
+      }
+    });
+    test('K6 a server-attached clip not held by the phone becomes an entry from the segment\'s playback details', async () => {
+      withClips(async () => []);
+      const id = 'clip-0000000000de';
+      reply = async () => answer(seg({ segment_id: 'st-1/0', kind: 'ident', text: 'Hello.' }), clipSeg(id, {
+        audio_url: clips[0].audioURL, start: clips[0].start, end: clips[0].end, show: clips[0].show, episode_title: clips[0].episodeTitle,
+        story_title: clips[0].storyTitle, route: clips[0].route, version: 2, relocatable: true,
+      }));
+      w.open(); await settle();
+      const e = rt.store.ahead().find((x) => x.kind === 'clip');
+      expect(e).toBeDefined();
+      expect(e!.source).toMatchObject({ ref: 'clip:' + id, label: clips[0].show, clip_id: id, url: clips[0].audioURL, start: clips[0].start, end: clips[0].end });
+      expect(e!.cites?.some((c) => c.ref === 'pub:a@v2')).toBe(true);
+    });
+    test('K7 unusable server playback details are no entry; usable server details win over a stale local clip', async () => {
+      const id = clips[1].clipID;                                                    // the fixture clip with no fingerprint
+      const good = { audio_url: clips[1].audioURL, start: clips[1].start, end: clips[1].end, show: clips[1].show, episode_title: clips[1].episodeTitle, story_title: clips[1].storyTitle, route: clips[1].route, version: 2, relocatable: true };
+      for (const bad of [
+        { ...good, relocatable: false }, { ...good, audio_url: undefined }, { ...good, audio_url: 'file:///x.mp3' }, { ...good, start: 80, end: 70 },
+      ]) {
+        withClips(async () => clips);
+        reply = async () => answer(clipSeg(id, bad as Record<string, unknown>));
+        w.stop(); w = new Writer((w as unknown as { d: WriterDeps }).d); w.open(); await settle();
+        expect(rt.store.ahead().some((x) => x.kind === 'clip')).toBe(false);
+      }
+      withClips(async () => clips);                                                  // holds clip 2, not relocatable locally
+      reply = async () => answer(clipSeg(id, good));
+      w.stop(); w = new Writer((w as unknown as { d: WriterDeps }).d); w.open(); await settle();
+      const e = rt.store.ahead().find((x) => x.kind === 'clip');
+      expect(e?.source).toMatchObject({ ref: 'clip:' + id, url: clips[1].audioURL, start: clips[1].start, end: clips[1].end });
+    });
+    test('K8 the dry precheck sees the clips', async () => {
+      reply = async () => answer();
+      w.openAhead(false); w.checkAhead(); await settle(); expect(bodies.length).toBe(1);
+      withClips(async () => clips);
+      skewMs = FRONT_CHECK_MS + 1000; expect(w.wouldAsk()).toBe(true); w.checkAhead(); await settle();
+      expect(bodies.length).toBe(2);
+      expect(JSON.stringify(bodies[1].candidates)).toContain(cid);
+    });
   });
 });

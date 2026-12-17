@@ -23,7 +23,12 @@ package agentcore
 //   S9. a clip is attached to a candidate that arrived with clips, or to the
 //       wrong version when two candidates share a route;
 //   S7. more candidate routes than the public route takes could be sent in one
-//       call.
+//       call;
+//   S10. a server-attached clip's segment event lacks the playback details the
+//       phone needs (audio_url, start, end, show, episode_title, story_title,
+//       route, version, relocatable), or a replay loses them;
+//   S11. a clip without a usable fingerprint or an http(s) audio address is
+//       attached (the phone would drop every podcast_clip line naming it).
 
 import (
 	"bytes"
@@ -35,6 +40,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/podcastfp"
 )
 
 type clipProxy struct {
@@ -62,12 +69,26 @@ func (p *clipProxy) count() int {
 	return len(p.calls)
 }
 
+// testClipFingerprint builds a v1 fingerprint packed from empty frame tracks.
+func testClipFingerprint(start, end float64) map[string]any {
+	track := make([]byte, podcastfp.ClipFrames*podcastfp.Bands)
+	head, _ := podcastfp.Pack(track)
+	tail, _ := podcastfp.Pack(track)
+	return map[string]any{
+		"version": 1, "head": head, "tail": tail,
+		"head_at": start, "tail_at": end - 12, "start": start, "end": end,
+		"file_bytes": 14400000, "file_seconds": 900, "first_frame_offset": 0,
+		"bitrate_kbps": 128, "seekable_by_bitrate": true,
+	}
+}
+
 func platformClip(id, route string, start, end float64) map[string]any {
 	return map[string]any{
 		"clip_id": id, "story": map[string]any{"route": route, "version": 1, "title": "t"},
 		"show": "Test Show", "episode_title": "Episode one", "published": "2026-11-16T09:00:00Z",
 		"audio_url": "https://x.example/a.mp3", "start": start, "end": end,
 		"quote": "the harbour reopened after repairs", "support": 0.9,
+		"fingerprint": testClipFingerprint(start, end),
 	}
 }
 
@@ -327,5 +348,77 @@ func TestS9_ClipsGoToClipLessCandidatesOfTheirOwnVersion(t *testing.T) {
 	i2, iB, iA := strings.Index(input, "pub:harbour-1@v2"), strings.Index(input, "clip: "+srvClipB), strings.Index(input, "clip: "+srvClipA)
 	if i2 < 0 || iB < i2 || iA > i2 {
 		t.Errorf("S9: clip B is not under the v2 candidate (v2 at %d, B at %d, A at %d)", i2, iB, iA)
+	}
+}
+
+func TestS10_TheSegmentCarriesPlaybackDetailsAndReplayKeepsThem(t *testing.T) {
+	p := newClipProxy(t, clipReply(platformClip(srvClipA, "/harbour-1", 10, 66.5)))
+	rt, _ := radioRuntime(t, linesScript(
+		titled("First", nil),
+		progLine(m2(map[string]any{"kind": "podcast_clip", "title": "Test Show on the harbour", "clip": srvClipA, "text": "Here is how Test Show put it."})),
+	))
+	rt.cfg.CorpusdURL = p.srv.URL
+	_, evs := progRun(t, rt, progBody())
+	var got map[string]any
+	for _, s := range segmentEvents(evs) {
+		if s["kind"] == "podcast_clip" {
+			got = s
+		}
+	}
+	if got == nil {
+		t.Fatal("S10: no podcast_clip segment")
+	}
+	clip, _ := got["clip"].(map[string]any)
+	want := map[string]any{
+		"clip_id": srvClipA, "story_ref": "pub:harbour-1@v1", "seconds": 56.5,
+		"audio_url": "https://x.example/a.mp3", "start": 10.0, "end": 66.5,
+		"show": "Test Show", "episode_title": "Episode one", "story_title": "t",
+		"route": "harbour-1", "version": 1.0, "relocatable": true,
+	}
+	for k, v := range want {
+		if clip[k] != v {
+			t.Errorf("S10: clip[%q] = %v (%T), want %v (%T)", k, clip[k], clip[k], v, v)
+		}
+	}
+	// A replay reads the details back from the segment record too.
+	_, again := progRun(t, rt, progBody())
+	var replayed map[string]any
+	for _, s := range segmentEvents(again) {
+		if s["kind"] == "podcast_clip" {
+			replayed, _ = s["clip"].(map[string]any)
+		}
+	}
+	if replayed == nil {
+		t.Fatal("S10: the replay lost the clip segment")
+	}
+	for k, v := range want {
+		if replayed[k] != v {
+			t.Errorf("S10: replayed clip[%q] = %v (%T), want %v (%T)", k, replayed[k], replayed[k], v, v)
+		}
+	}
+}
+
+func TestS11_NoClipWithoutAUsableFingerprintOrAudioIsAttached(t *testing.T) {
+	noFP := platformClip(srvClipA, "/harbour-1", 10, 66)
+	delete(noFP, "fingerprint")
+	notSeekable := platformClip(srvClipC, "/harbour-1", 10, 66)
+	notSeekable["fingerprint"].(map[string]any)["seekable_by_bitrate"] = false
+	badAudio := platformClip(srvClipD, "/harbour-1", 10, 66)
+	badAudio["audio_url"] = "file:///tmp/a.mp3"
+	longAudio := platformClip("clip-4444444444444444", "/harbour-1", 10, 66)
+	longAudio["audio_url"] = "https://x.example/" + strings.Repeat("a", 2040) + ".mp3"
+	spaceAudio := platformClip("clip-5555555555555555", "/harbour-1", 10, 66)
+	spaceAudio["audio_url"] = "https://x.example/a\u00a0b.mp3"
+	p := newClipProxy(t, clipReply(noFP, notSeekable, badAudio, longAudio, spaceAudio, platformClip(srvClipB, "/budget-3", 10, 60)))
+	rt, fake := clipRuntime(t, p)
+	progRun(t, rt, progBody())
+	input := fake.calls[0].req.StableUser
+	for _, bad := range []string{srvClipA, srvClipC, srvClipD, "clip-4444444444444444", "clip-5555555555555555"} {
+		if strings.Contains(input, bad) {
+			t.Errorf("S11: unplayable clip %s reached the model", bad)
+		}
+	}
+	if !strings.Contains(input, "clip: "+srvClipB) {
+		t.Errorf("S11: the playable clip %s is missing from the model input", srvClipB)
 	}
 }

@@ -7,6 +7,8 @@ import { cutBytes, oneLine, paperStory } from './runsheet-entries.ts';
 import { AHEAD_FLOOR_SECONDS, StretchDecoder, askOutcome, entryFrom, placeOp, plainWords, shouldAskMore, toldRoutes, type Incoming } from './programme-model.ts';
 import { parseStory, weight } from './paper-model.ts';
 import { candidateJSON, candidates as takeCandidates, merged, title as takeTitle, type Kept, type Take } from './takes.ts';
+import { usable, type Clip } from './clips.ts';
+import type { ClipInfo } from './programme-model.ts';
 import type { RadioRuntime } from './radio-runtime.ts';
 import type { Entry } from './runsheet-model.ts';
 
@@ -66,12 +68,58 @@ export function shapeText(paragraphs: string[]): string | undefined {
   return out === '' ? undefined : out;
 }
 
-/** The request's `candidates`: the stories with the first ten's text, then the takes (together at most 40). */
-export function candidateBody(items: Candidate[], texts: Record<string, string[]>, takes: Take[]): Record<string, unknown>[] {
+/** The clips the desk may lead in, by story: the whole clip set clips.ts already holds (one request for everything, never one per story), at most three a story, the server's order (best first). Only a clip the phone can
+ *  find in a served file (`usable`: both fingerprints) is offered: the entry builder drops any other, so the desk is never given a clip it could not place. A clip is offered once, to the first story it fits. */
+export const MAX_CLIPS_PER_STORY = 3;
+const bareRoute = (r: string): string => r.replace(/^\//, '').replace(/\/v[1-9][0-9]*$/, '');
+const clipLine = (v: string, max = 200): string => cutBytes(oneLine(v.replace(/\p{Cc}/gu, ' ')), max);
+/** Pure RFC 3339 check matching Go's time.Parse(time.RFC3339) without using Date.parse or new Date(). */
+function isStrictRFC3339(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-](\d{2}):(\d{2}))$/.exec(s);
+  if (!m) return false;
+  const yr = +m[1], mo = +m[2], dy = +m[3], hr = +m[4], mi = +m[5], sc = +m[6];
+  if (mo < 1 || mo > 12 || hr > 23 || mi > 59 || sc > 59) return false;
+  if (m[7] !== 'Z' && (+m[8] > 23 || +m[9] > 59)) return false;
+  const leap = (yr % 4 === 0 && yr % 100 !== 0) || yr % 400 === 0;
+  const days = [0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return dy >= 1 && dy <= days[mo];
+}
+/** One clip as the programme route's `candidates[].clips` takes it (Go programmeClip: clip_id, show, episode_title, published, seconds, quote; the audio address stays on the phone), or null when the route would refuse it
+ *  (a refused clip fails the whole request): show and episode title one line of 1-200 bytes (no Unicode control runes), 5 to 300 seconds, a quote of 1-400 bytes, `published` strict RFC 3339 or left out. */
+export function clipBody(c: Clip): Record<string, unknown> | null {
+  const seconds = Math.round((c.end - c.start) * 10) / 10, show = clipLine(c.show), ep = clipLine(c.episodeTitle), quote = clipLine(c.quote, 400);
+  if (!/^clip-[0-9a-f]{12,64}$/.test(c.clipID) || show === '' || ep === '' || quote === '' || !(seconds >= 5 && seconds <= 300) || !usable(c.fingerprint)) return null;
+  const o: Record<string, unknown> = { clip_id: c.clipID, show, episode_title: ep, seconds, quote };
+  const pub = typeof c.raw.published === 'string' ? c.raw.published : '';
+  if (pub !== '' && isStrictRFC3339(pub)) o.published = pub;
+  return o;
+}
+/** Clips by candidate route, at most three each, each clip once. */
+export function clipsByRoute(items: Candidate[], clips: Clip[]): Map<string, Clip[]> {
+  const out = new Map<string, Clip[]>(), used = new Set<string>();
+  for (const c of items.slice(0, MAX_ITEMS)) {
+    const want = bareRoute(c.route), exact = c.route.replace(/^\//, '');
+    const mine = clips.filter((k) => !used.has(k.clipID) && (k.route === exact || bareRoute(k.route) === want) && clipBody(k) !== null).slice(0, MAX_CLIPS_PER_STORY);
+    for (const k of mine) used.add(k.clipID);
+    if (mine.length) out.set(c.route, mine);
+  }
+  return out;
+}
+/** What the entry builder looks a clip up by when the desk leads one in: only the clips the request carried. */
+export function clipLookup(items: Candidate[], found: Map<string, Clip[]>): (id: string) => ClipInfo | undefined {
+  const by = new Map<string, ClipInfo>();
+  for (const c of items) for (const k of found.get(c.route) ?? []) by.set(k.clipID, { clip_id: k.clipID, show: k.show, audio_url: k.audioURL, start: k.start, end: k.end, seconds: k.end - k.start, route: k.route, version: c.version, story_title: k.storyTitle, episode_title: k.episodeTitle, relocatable: usable(k.fingerprint) });
+  return (id) => by.get(id);
+}
+
+/** The request's `candidates`: the stories with the first ten's text and the clips found for each, then the takes (together at most 40). */
+export function candidateBody(items: Candidate[], texts: Record<string, string[]>, takes: Take[], clips: Map<string, Clip[]> = new Map()): Record<string, unknown>[] {
   const stories = items.slice(0, MAX_ITEMS).map((c, i) => {
     const t = i < MAX_TEXT_ITEMS ? shapeText(texts[c.route] ?? []) : undefined;
     const o: Record<string, unknown> = { route: c.route, version: c.version, title: c.title, dek: c.dek };
     if (t) o.text = t;
+    const k = (clips.get(c.route) ?? []).map(clipBody).filter((x): x is Record<string, unknown> => x !== null);
+    if (k.length) o.clips = k;
     return o;
   });
   return merged(stories, takes);
@@ -112,6 +160,8 @@ export type WriterDeps = {
   front(): Promise<unknown>;
   /** The paragraphs of the first stories' text, by route, within a deadline; a story whose text is late goes without it. */
   texts(routes: string[]): Promise<Record<string, string[]>>;
+  /** The podcast clips the phone holds (clips.ts: the whole set, one request), best first; late or failed is none. Optional: a writer without it asks the desk with no clips. */
+  clips?(): Promise<Clip[]>;
   takes(): Promise<{ takes: Take[]; kept: Kept }>;
   edition(): Promise<string>;
   /** POST the programme route; the whole answer as text. Throws with `kind` 'signedOut' | 'transport' | 'other'. */
@@ -250,14 +300,17 @@ export class Writer {
         // The takes and the edition are read before the precheck (a local read each): a dry answer's inputs are the front list, the takes the desk may play and the edition; any of them changing is a reason to ask.
         const { takes: all, kept } = await this.d.takes();
         const editionText = await this.d.edition();
+        const held = this.d.clips ? await this.d.clips().catch(() => [] as Clip[]) : [];
+        const found = clipsByRoute(items, held);
         const picked = takeCandidates(all, kept);
-        fkey = `${items.map((c) => `${c.route}@${c.version}`).join('|')}#${picked.map((t) => t.takeID).join(',')}#${editionText}`;
+        const clipKey = items.map((c) => `${c.route}@${c.version}:${(found.get(c.route) ?? []).map((k) => k.clipID).join('+')}`).join('|');
+        fkey = `${items.map((c) => `${c.route}@${c.version}`).join('|')}#${picked.map((t) => t.takeID).join(',')}#${editionText}#${clipKey}`;
         const before = this.dryAt >= 0 && this.nowMs() > 0 && this.nowMs() - this.dryAt < DRY_FLOOR_MS;      // inside the floor a dry answer's inputs are compared; after it the desk is asked whatever they say
         if (cause !== 'open' && before && this.dryFrontKey !== '' && fkey === this.dryFrontKey) { this.dryChecked = this.nowMs(); throw Object.assign(new Error('unchanged'), { kind: 'unchanged' }); }     // the same inputs as when the desk had nothing: no story loads, no model call
         const texts = await this.d.texts(items.slice(0, MAX_TEXT_ITEMS).map((c) => c.route));
         await yieldTurn('after takes');
         await yieldTurn('before candidates');
-        const body = requestBody(cause, candidateBody(items, texts, picked), store.ahead(20).map((e) => e.title || ''), editionText, now, this.d.tz(), this.d.requestId());
+        const body = requestBody(cause, candidateBody(items, texts, picked, found), store.ahead(20).map((e) => e.title || ''), editionText, now, this.d.tz(), this.d.requestId());
         sig = JSON.stringify([body.candidates, body.edition_text ?? '']);
         if (cause !== 'open' && this.dryAt >= 0 && this.nowMs() - this.dryAt < DRY_FLOOR_MS && this.dryKey !== '' && sig === this.dryKey) throw Object.assign(new Error('unchanged'), { kind: 'unchanged' });     // nothing the desk is given has changed since it had nothing to add: no model call
         await yieldTurn('before post');
@@ -267,7 +320,7 @@ export class Writer {
         if (this.applied !== fl.epoch) { console.log(`writer: the desk's ask ${fl.id} answered after a newer one was applied; its answer is dropped`); this.drop(fl); return; }
         const dec = new StretchDecoder();
         const takeById = new Map(picked.map((t) => [t.takeID, t]));
-        const look = { clip: () => undefined, take: (id: string) => { const t = takeById.get(id); return t ? { take_id: t.takeID, publisher: t.publisher, duration: t.duration, title: takeTitle(t.transcript), responds_to: t.respondsTo ? { route: t.respondsTo.route, title: t.respondsTo.title } : undefined } : undefined; } };
+        const look = { clip: clipLookup(items, found), take: (id: string) => { const t = takeById.get(id); return t ? { take_id: t.takeID, publisher: t.publisher, duration: t.duration, title: takeTitle(t.transcript), responds_to: t.respondsTo ? { route: t.respondsTo.route, title: t.respondsTo.title } : undefined } : undefined; } };
         for (const ev of [...dec.feed(raw), ...dec.finish()]) {
           if (ev.type === 'segment') {
             if (!live() || this.applied !== fl.epoch + added) return;          // let go, stopped, or another ask placed entries meanwhile: nothing more of its answer is placed

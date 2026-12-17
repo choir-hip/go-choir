@@ -36,6 +36,7 @@ import { parseEpisodeKey, episodeAddress } from './podcast-model.ts';
 import { loadKept, takesOf, type Kept, type Take } from './takes.ts';
 import { seamNet } from './takes.ts';
 import { clock, now as clockNow } from './clock.ts';
+import { heldClips, type Clip } from './clips.ts';
 import { decodeEntry, type Entry, type Sheet } from './runsheet-model.ts';
 import type { Storage as RunStorage } from './runsheet-store.ts';
 import type { RadioFacts } from './radio-page.ts';
@@ -208,6 +209,7 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
       await Promise.race([Promise.all(routes.map(async (r) => { try { const w = await storyText(r); if (!w) return; const ps: string[] = []; let n = 0; for (const p of w.paragraphs) { ps.push(p); n += p.length; if (n > 24 * 1024) break; } out[r] = ps; } catch { /* goes without text */ } })), new Promise((res) => setTimeout(res, 3000))]);
       return out;
     },
+    clips: async () => await Promise.race([heldClips(), new Promise<Clip[]>((res) => setTimeout(() => res([]), 3000))]),     // a late set is merged for the next ask; this one goes without
     takes: async () => {
       let takes: Take[] = []; let kept: Kept = await loadKept(storage as never);
       try { takes = takesOf((await seamNet('GET', '/api/platform/takes', { query: { limit: 50 } })).json); } catch { /* none offered */ }

@@ -123,6 +123,14 @@ describe('reading the stretch (F01 to F07)', () => {
     expect(got[0].clip).toEqual({ clip_id: 'clip-000000000001', story_ref: 'pub:a@v2', seconds: 56.5 });
     expect(d.droppedCount).toBe(1);
   });
+  test('C3b: a server-attached clip carries its playback details; a plain clip keeps only the base fields', () => {
+    const d = new StretchDecoder();
+    const details = { clip_id: 'clip-000000000001', story_ref: 'pub:a@v2', seconds: 56.5, audio_url: 'https://example.test/a.mp3', start: 10, end: 66.5, show: 'Show', episode_title: 'Episode', story_title: 'Story', route: '/a', version: 2, relocatable: true };
+    const got = segs(d.feed(line({ kind: 'podcast_clip', title: 'T', text: 'Lead.', clip: details }) + '\n'));
+    expect(got[0].clip).toEqual({ ...details, route: 'a' });
+    const plain = segs(d.feed(line({ kind: 'podcast_clip', title: 'T', text: 'Lead.', clip: { clip_id: 'clip-000000000002', story_ref: '', seconds: 30 } }) + '\n'));
+    expect(plain[0].clip).toEqual({ clip_id: 'clip-000000000002', story_ref: '', seconds: 30 });
+  });
   test('F1: a forecast carrying only the claim id keeps no probability and no cause; a full one keeps all three', () => {
     const d = new StretchDecoder();
     const only = segs(d.feed(line({ kind: 'story', title: 'T', text: 'Words.', claim_id: 'c9' }) + '\n'))[0];
@@ -192,6 +200,24 @@ describe('a segment becomes an entry (12, 22)', () => {
     expect(e.est_seconds).toBeGreaterThan(60);
     const missing = { ...look, clip: () => ({ ...clip, relocatable: false }) };
     expect(entryFrom(seg('h', 'podcast_clip', { clip: { clip_id: clip.clip_id, story_ref: '', seconds: 0 } }), missing)).toBeUndefined();
+  });
+  test('a server-attached clip the phone did not hold builds its entry from the segment playback details', () => {
+    const id = 'clip-0000000000c1';
+    const details = { clip_id: id, story_ref: 'pub:a@v2', seconds: 56.5, audio_url: 'https://example.test/c.mp3', start: 10, end: 66.5, show: 'Show', episode_title: 'Episode', story_title: 'Story', route: 'a', version: 2, relocatable: true };
+    const e = entryFrom(seg('h', 'podcast_clip', { title: 'Podcast clip', cites: [], clip: details }), none) as Entry;
+    expect(e).toBeDefined(); expect(e.kind).toBe('clip'); expect(e.title).toBe('Episode');
+    expect(e.source).toEqual({ ref: 'clip:' + id, label: 'Show', url: 'https://example.test/c.mp3', start: 10, end: 66.5, clip_id: id });
+    expect(e.cites?.map((c) => c.ref)).toEqual(['pub:a@v2']);
+    expect(e.est_seconds).toBeGreaterThan(56.5);
+    for (const bad of [
+      { ...details, relocatable: false },
+      { ...details, audio_url: undefined },
+      { ...details, audio_url: 'file:///tmp/c.mp3' },
+      { ...details, start: 70, end: 70 },
+    ]) expect(entryFrom(seg('h', 'podcast_clip', { title: 'T', clip: bad as never }), none)).toBeUndefined();
+    const localDead = { ...look, clip: () => ({ ...clip, clip_id: id, relocatable: false }) };
+    const fromServer = entryFrom(seg('h', 'podcast_clip', { title: 'T', clip: details }), localDead) as Entry;
+    expect(fromServer.source?.url).toBe('https://example.test/c.mp3');
   });
   test('a take the phone holds becomes an entry with its publisher; one it does not hold is not played', () => {
     const e = entryFrom(seg('k', 'take', { take_id: 'take-1', forecast: { p_heard: 0.5, caused_by: 'x', claim_id: 'c' } }), look) as Entry;

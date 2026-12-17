@@ -74,8 +74,19 @@ type programmeSegment struct {
 	SHA256  string
 
 	// ClipID and ClipSeconds name the clip a podcast_clip segment leads in.
-	ClipID      string
-	ClipSeconds float64
+	// The rest are the playback details of a clip the server attached itself
+	// (empty for a clip the phone supplied in the request).
+	ClipID           string
+	ClipSeconds      float64
+	ClipShow         string
+	ClipEpisodeTitle string
+	ClipStoryTitle   string
+	ClipRoute        string
+	ClipAudioURL     string
+	ClipStart        float64
+	ClipEnd          float64
+	ClipVersion      int
+	ClipRelocatable  bool
 	// TakeID and TakeSeconds name the take a take segment leads in.
 	TakeID        string
 	TakeSeconds   float64
@@ -316,6 +327,9 @@ func (in *programmeInput) checkClipLine(seg *programmeSegment, raw map[string]js
 	}
 	in.usedClips[id] = true
 	seg.ClipID, seg.ClipSeconds = id, ref.clip.Seconds
+	seg.ClipShow, seg.ClipEpisodeTitle = ref.clip.Show, ref.clip.EpisodeTitle
+	seg.ClipStoryTitle, seg.ClipRoute, seg.ClipVersion = ref.clip.StoryTitle, ref.clip.Route, ref.clip.Version
+	seg.ClipAudioURL, seg.ClipStart, seg.ClipEnd, seg.ClipRelocatable = ref.clip.AudioURL, ref.clip.Start, ref.clip.End, ref.clip.Relocatable
 	seg.Cites = []programmeCite{{Ref: ref.cand.ref, Role: "quoted", Label: truncate(oneLine(ref.cand.Title), programmeMaxLabel)}}
 	return seg, lineOK, ""
 }

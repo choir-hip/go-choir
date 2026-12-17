@@ -169,6 +169,17 @@ type programmeClip struct {
 	Published    string  `json:"published,omitempty"`
 	Seconds      float64 `json:"seconds"`
 	Quote        string  `json:"quote"`
+
+	// Playback details of a clip the server looked up itself (withServerClips):
+	// never accepted from the wire, sent back on the segment event so the
+	// phone can place a clip it did not carry.
+	AudioURL    string  `json:"-"`
+	Start       float64 `json:"-"`
+	End         float64 `json:"-"`
+	StoryTitle  string  `json:"-"`
+	Route       string  `json:"-"`
+	Version     int     `json:"-"`
+	Relocatable bool    `json:"-"`
 }
 
 const (
@@ -568,14 +579,22 @@ func (c *programmeCall) segmentEvent(s programmeSegment) map[string]any {
 		ev["between"] = map[string]any{"after_segment": s.BetweenAfter, "before_segment": s.BetweenBefore}
 	}
 	if s.ClipID != "" {
-		// Real audio is cut only between segments (design 1.3), and the phone
-		// finds the audio address of the clip in the set it fetched.
+		// Real audio is cut only between segments (design 1.3). A clip the
+		// phone supplied is looked up in the set it holds; one the server
+		// attached carries its own playback details so the phone can place it
+		// without holding it.
 		ev["cut_at"] = "segment"
 		storyRef := ""
 		if len(cites) > 0 {
 			storyRef = cites[0].Ref
 		}
-		ev["clip"] = map[string]any{"clip_id": s.ClipID, "story_ref": storyRef, "seconds": s.ClipSeconds}
+		cl := map[string]any{"clip_id": s.ClipID, "story_ref": storyRef, "seconds": s.ClipSeconds}
+		if s.ClipAudioURL != "" {
+			cl["audio_url"], cl["start"], cl["end"] = s.ClipAudioURL, s.ClipStart, s.ClipEnd
+			cl["show"], cl["episode_title"], cl["story_title"] = s.ClipShow, s.ClipEpisodeTitle, s.ClipStoryTitle
+			cl["route"], cl["version"], cl["relocatable"] = s.ClipRoute, s.ClipVersion, s.ClipRelocatable
+		}
+		ev["clip"] = cl
 	}
 	if s.TakeID != "" {
 		// The publisher's audio is played whole, between segments, never cut.
