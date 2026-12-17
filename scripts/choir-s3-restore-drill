@@ -104,7 +104,7 @@ cleanup() {
     rm -rf "$work/meta" "$work/restore" "$work/restic-cache" \
       "$work/snapshots.json" "$work/snapshots.err" "$work/meta.err" \
       "$work/ls.json" "$work/ls.err" "$work/restore.out" "$work/restore.err" \
-      "$work/fsck.out" "$work/check.out" "$work/check.err" 2>/dev/null || true
+      "$work/fsck.out" "$work/fsck-journal.out" "$work/check.out" "$work/check.err" 2>/dev/null || true
   fi
 }
 trap cleanup EXIT
@@ -135,11 +135,18 @@ fi
 
 # 2. If --computer-id was given (or to resolve computer_id for receipt), inspect restored metadata.
 if [ -z "$vm_id" ] || [ -z "$computer_id" ]; then
+  records_dir="${VMCTL_RECORDS_DIR:-${OFFHOST_RECORDS_DIR:-}}"
+  meta_includes=(
+    --include "*/ownerships.json"
+    --include "*/vm-state/.site-instructions.json"
+    --include "*/vm-state/host-ops-state.json"
+    --include "*/s3-backup/staging/manifest.json"
+  )
+  if [ -n "$records_dir" ]; then
+    meta_includes+=(--include "${records_dir%/}/ownerships.json")
+  fi
   "$RESTIC_WRAPPER" restore "$snap_id" --target "$work/meta" \
-    --include "*/vm-state/ownerships.json" \
-    --include "*/vm-state/.site-instructions.json" \
-    --include "*/vm-state/host-ops-state.json" \
-    --include "*/s3-backup/staging/manifest.json" \
+    "${meta_includes[@]}" \
     >"/dev/null" 2>"$work/meta.err" || true
 
   own_file="$(find "$work/meta" -name ownerships.json -type f 2>/dev/null | head -1 || true)"
