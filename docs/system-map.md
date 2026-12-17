@@ -90,6 +90,13 @@ not released [6][CH].
   (`choir-cold/capture-bodies/<2 hex>/<sha256>`, 512 MiB read-through cache,
   `capture_bodies` on corpusd `/health`; K11 D3b, built, not yet deployed): a
   body missing from `capture-bodies/` is not necessarily lost.
+  Aged `projection_batch_recorded` receipts below a computer's oldest named
+  snapshot root are archived to S3 (`choir-cold/receipts/<computer>/seq-<min>-<max>.jsonl.gz`,
+  tracked in `computer_event_receipt_archives`) and deleted from the hot
+  `computer_event_append_receipts` table; genesis, other event kinds and
+  everything from the oldest named root up stay (K11 D3c, built, not yet
+  deployed or run on the live table; `choir-cold-tier rehydrate-receipts`
+  undoes it).
 
 ### One thing through the system: a source to a spoken sentence
 

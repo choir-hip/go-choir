@@ -96,6 +96,10 @@ type tapePurgeTable struct {
 // order (approvals read requests, so they go first).
 var tapePurgeTables = []tapePurgeTable{
 	{name: "computer_event_append_receipts", where: "computer_id=?"},
+	// Where the archived receipts of the computer sit in cold storage
+	// (receipt_archive.go). The purge drops the rows; the objects stay in the
+	// bucket under their own retention.
+	{name: "computer_event_receipt_archives", where: "computer_id=?"},
 	{name: "computer_event_receipt_compaction", where: "computer_id=?"},
 	{name: "computer_event_receipt_compaction_v2", where: "computer_id=?"},
 	{name: "tape_sweep_ref_chunks", where: "computer_id=?", derived: true},

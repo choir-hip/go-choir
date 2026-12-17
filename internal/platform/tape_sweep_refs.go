@@ -229,17 +229,24 @@ func (s *Store) deleteTapeRefChunks(ctx context.Context, computerID string, from
 
 // tapeAnchorAt returns the event digest the receipt table holds at one
 // sequence, through the same expanded-receipt read the walk uses.
-func (s *Service) tapeAnchorAt(ctx context.Context, computerID string, seq uint64) (string, error) {
-	var digest string
+//
+// archived is true when the row at seq has moved to cold storage
+// (receipt_archive.go): the table no longer holds its digest, so the stored
+// anchor cannot be compared and the archive row (written in the transaction
+// that deleted the receipts, with the object's SHA-256) stands for it.
+func (s *Service) tapeAnchorAt(ctx context.Context, computerID string, seq uint64) (digest string, archived bool, err error) {
 	found := false
-	err := s.walkTapeChain(ctx, computerID, seq-1, seq, false, func(row tapeChainRow) error {
+	skipped, err := s.walkTapeChainWith(ctx, nil, computerID, seq-1, seq, false, func(row tapeChainRow) error {
 		digest, found = row.EventDigest, true
 		return nil
 	})
-	if err != nil || !found {
-		return "", err
+	if err != nil {
+		return "", false, err
 	}
-	return digest, nil
+	if !found {
+		return "", skipped > 0, nil
+	}
+	return digest, false, nil
 }
 
 // tapeRefChunkBlob reads one chunk's set and its stored checksum.
@@ -298,10 +305,12 @@ func (s *Service) loadTapeRefChunks(ctx context.Context, computerID string, head
 	rows.Close()
 	for i := 0; bad == "" && i < len(chunks); i++ {
 		c := chunks[i]
-		anchor, err := s.tapeAnchorAt(ctx, computerID, c.To)
+		anchor, archived, err := s.tapeAnchorAt(ctx, computerID, c.To)
 		switch {
 		case err != nil:
 			bad = fmt.Sprintf("anchor at %d unreadable: %v", c.To, err)
+		case archived:
+			// The anchor's row is in cold storage; nothing to compare.
 		case anchor != c.Anchor:
 			bad = fmt.Sprintf("anchor at %d is %s, stored %s", c.To, anchor, c.Anchor)
 		}
@@ -372,6 +381,10 @@ func (e *tapeRefPersistError) Unwrap() error { return e.err }
 type tapeRefWalk struct {
 	Resumed uint64 // rows taken from stored chunks
 	Walked  uint64 // rows read from the chain
+	// Skipped is the rows the chain walk passed over because an archive row
+	// (receipt_archive.go) covers them: they count toward the chain, but their
+	// references were not read. A chunk that skipped rows is never stored.
+	Skipped uint64
 }
 
 // walkTapeRefs adds every reference of the computer's chain 1..head to set.
@@ -400,6 +413,7 @@ func (s *Service) walkTapeRefs(ctx context.Context, computerID string, head uint
 
 	size := s.tapeRefChunkEvents()
 	written := len(chunks)
+	noStore := false
 	// One view for every chunk of this walk: the digest index is built once.
 	var wv *tapeWalkView
 	if needReads && pos < head {
@@ -412,7 +426,7 @@ func (s *Service) walkTapeRefs(ctx context.Context, computerID string, head uint
 		allReadable := needReads
 		anchor := ""
 		visited := uint64(0)
-		err := s.walkTapeChainWith(ctx, wv, computerID, pos, end, needReads, func(row tapeChainRow) error {
+		skipped, err := s.walkTapeChainWith(ctx, wv, computerID, pos, end, needReads, func(row tapeChainRow) error {
 			visited++
 			for _, v := range tapeRowPrefixes(row) {
 				set.addPrefix(v)
@@ -424,12 +438,27 @@ func (s *Service) walkTapeRefs(ctx context.Context, computerID string, head uint
 					unreadable(row)
 				}
 			}
-			anchor = row.EventDigest
+			// The anchor is the digest at `end`; a chunk whose last
+			// sequence is archived has none (loadTapeRefChunks accepts that).
+			if row.Sequence == end {
+				anchor = row.EventDigest
+			}
 			return nil
 		})
 		out.Walked += visited
+		out.Skipped += skipped
 		if err != nil {
 			return out, err
+		}
+		if skipped > 0 {
+			// Its set lacks the archived rows' references: storing it would
+			// let a later run resume it as complete. No later chunk of this
+			// walk is stored either (chunks must tile).
+			noStore = true
+		}
+		if noStore {
+			pos = end
+			continue
 		}
 		refs := make([]uint64, 0, len(local))
 		for v := range local {

@@ -2,12 +2,21 @@
 // files, then capture bodies) to S3 after verifying SHA-256 and S3 HEAD
 // metadata before evicting the local copy.
 //
+// It also archives aged projection_batch_recorded append receipts of the
+// control database to S3 (receipts) and restores them (rehydrate-receipts).
+//
 // Usage:
 //
 //	choir-cold-tier tape-seg [--artifacts-root /var/lib/go-choir/platform-artifacts] [--min-age 336h] [--computer <id>[,<id>]] [--max-files N] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
 //	choir-cold-tier rehydrate [--artifacts-root ...] [--computer <id>[,<id>]] [--max-files N] [--dry-run] [--secrets-dir <dir>]
 //	choir-cold-tier capture-bodies [--artifacts-root ...] [--min-age 720h] [--max-files N] [--time-budget 0] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
 //	choir-cold-tier rehydrate-captures [--artifacts-root ...] [--hash <sha256>[,...]] [--dsn <graph dsn>] [--max-files N] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
+//	choir-cold-tier receipts [--dsn <dsn>] [--min-age 336h] [--chunk-rows 50000] [--computer <id>[,<id>]] [--max-chunks N] [--time-budget 15m] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
+//	choir-cold-tier rehydrate-receipts [--dsn <dsn>] [--computer <id>[,<id>]] [--max-chunks N] [--dry-run] [--secrets-dir <dir>]
+//
+// receipts and rehydrate-receipts read the database DSN from --dsn or
+// $CHOIR_PG_CONTROL_DSN; the password is never part of it: it comes from the
+// credential store (internal/dbcred) and is never printed.
 package main
 
 import (
@@ -80,7 +89,7 @@ func (dryRunPrefixStore) HeadObject(context.Context, string) (tapestore.ColdObje
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: choir-cold-tier tape-seg|rehydrate|capture-bodies|rehydrate-captures [flags]")
+		fmt.Fprintln(stderr, "usage: choir-cold-tier tape-seg|rehydrate|capture-bodies|rehydrate-captures|receipts|rehydrate-receipts [flags]")
 		return 2
 	}
 	sub := args[0]
@@ -93,8 +102,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runCaptureBodies(args[1:], stdout, stderr)
 	case "rehydrate-captures":
 		return runRehydrateCaptures(args[1:], stdout, stderr)
+	case "receipts":
+		return runReceipts(args[1:], stdout, stderr)
+	case "rehydrate-receipts":
+		return runRehydrateReceipts(args[1:], stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "choir-cold-tier: unknown subcommand %q (expected tape-seg, rehydrate, capture-bodies or rehydrate-captures)\n", sub)
+		fmt.Fprintf(stderr, "choir-cold-tier: unknown subcommand %q (expected tape-seg, rehydrate, capture-bodies, rehydrate-captures, receipts or rehydrate-receipts)\n", sub)
 		return 2
 	}
 }
@@ -462,6 +475,163 @@ func runRehydrateCaptures(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stdout, string(b))
 	if err != nil {
 		fmt.Fprintf(stderr, "choir-cold-tier rehydrate-captures: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// openControlDB opens the control database. The DSN carries no password: it
+// is applied from the credential store, and an error never repeats the DSN.
+func openControlDB(dsn string) (*sql.DB, error) {
+	applied, err := dbcred.ApplyPGDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	db, err := dbx.OpenPostgres(applied, dbx.PGOptions{MaxOpenConns: 4, MaxIdleConns: 2})
+	if err != nil {
+		return nil, errors.New("open control database: connection refused or invalid DSN")
+	}
+	return db, nil
+}
+
+func loadS3Config(secretsDir string) (*s3cold.Config, error) {
+	if strings.TrimSpace(secretsDir) != "" {
+		return s3cold.LoadConfig(strings.TrimSpace(secretsDir))
+	}
+	return s3cold.LoadConfigFromEnv()
+}
+
+func runReceipts(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("choir-cold-tier receipts", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dsn := fs.String("dsn", envOr(platform.EnvPGControlDSN, platform.DefaultPGControlDSN), "platform control database DSN (the password comes from the credential store)")
+	minAge := fs.Duration("min-age", platform.DefaultReceiptArchiveMinAge, "hot window: receipts younger than this are never archived")
+	chunkRows := fs.Int("chunk-rows", platform.DefaultReceiptArchiveChunkRows, "rows per S3 object and per delete transaction")
+	var computers listFlag
+	fs.Var(&computers, "computer", "computer id; repeat or comma-separate (empty = all computers)")
+	maxChunks := fs.Int("max-chunks", 0, "maximum number of objects to archive in this run (0 = unlimited)")
+	timeBudget := fs.Duration("time-budget", 0, "soft wall-clock budget to stop cleanly with exit 0 before starting another object (0 = unlimited)")
+	prefix := fs.String("prefix", s3cold.DefaultColdPrefix, "disjoint S3 prefix for cold-tiered objects")
+	dryRun := fs.Bool("dry-run", false, "count eligible receipts without uploading or deleting")
+	secretsDir := fs.String("secrets-dir", "", "override S3 secrets directory (defaults to CHOIR_S3_SECRETS_DIR, CREDENTIALS_DIRECTORY, or /var/lib/go-choir/secrets/s3-backup)")
+	quiet := fs.Bool("quiet", false, "suppress per-object progress lines on stderr")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *minAge < 0 || *chunkRows < 0 || *maxChunks < 0 || *timeBudget < 0 {
+		fmt.Fprintln(stderr, "choir-cold-tier receipts: --min-age, --chunk-rows, --max-chunks and --time-budget must not be negative")
+		return 2
+	}
+
+	var store tapestore.ColdSegmentStore
+	cfg, err := loadS3Config(*secretsDir)
+	switch {
+	case err == nil:
+		client, cerr := s3cold.NewClient(cfg, s3cold.WithColdPrefix(*prefix))
+		if cerr != nil {
+			fmt.Fprintf(stderr, "choir-cold-tier receipts: init S3 client: %v\n", cerr)
+			return 1
+		}
+		store = s3ColdAdapter{client}
+	case *dryRun && errors.Is(err, s3cold.ErrNotConfigured):
+		if verr := s3cold.ValidateDisjointPrefix(*prefix, ""); verr != nil {
+			fmt.Fprintf(stderr, "choir-cold-tier receipts: %v\n", verr)
+			return 1
+		}
+		store = dryRunPrefixStore{prefix: strings.Trim(*prefix, "/")}
+	default:
+		fmt.Fprintf(stderr, "choir-cold-tier receipts: load S3 config: %v\n", err)
+		return 1
+	}
+
+	db, err := openControlDB(*dsn)
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-cold-tier receipts: %v\n", err)
+		return 1
+	}
+	defer db.Close()
+
+	opts := platform.ReceiptArchiveOptions{
+		Computers:    computers,
+		MinAge:       *minAge,
+		AllowZeroAge: *minAge == 0,
+		ChunkRows:    *chunkRows,
+		MaxChunks:    *maxChunks,
+		TimeBudget:   *timeBudget,
+		DryRun:       *dryRun,
+	}
+	if !*quiet {
+		opts.Progress = func(msg string) { fmt.Fprintf(stderr, "choir-cold-tier: %s\n", msg) }
+	}
+	// The budget is soft (it stops before the next object); the context is the
+	// hard bound beyond it.
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Minute)
+	defer cancel()
+	rep, err := platform.ArchiveAppendReceipts(ctx, db, store, opts)
+	b, _ := json.Marshal(rep)
+	fmt.Fprintln(stdout, string(b))
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-cold-tier receipts: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runRehydrateReceipts(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("choir-cold-tier rehydrate-receipts", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dsn := fs.String("dsn", envOr(platform.EnvPGControlDSN, platform.DefaultPGControlDSN), "platform control database DSN (the password comes from the credential store)")
+	var computers listFlag
+	fs.Var(&computers, "computer", "computer id; repeat or comma-separate (empty = all computers)")
+	maxChunks := fs.Int("max-chunks", 0, "maximum number of objects to restore in this run (0 = unlimited)")
+	dryRun := fs.Bool("dry-run", false, "report archived objects that would be restored without downloading or writing")
+	secretsDir := fs.String("secrets-dir", "", "override S3 secrets directory (defaults to CHOIR_S3_SECRETS_DIR, CREDENTIALS_DIRECTORY, or /var/lib/go-choir/secrets/s3-backup)")
+	quiet := fs.Bool("quiet", false, "suppress per-object progress lines on stderr")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *maxChunks < 0 {
+		fmt.Fprintln(stderr, "choir-cold-tier rehydrate-receipts: --max-chunks must not be negative")
+		return 2
+	}
+	var fetcher tapestore.ColdFetcher
+	if !*dryRun {
+		cfg, err := loadS3Config(*secretsDir)
+		if err != nil {
+			fmt.Fprintf(stderr, "choir-cold-tier rehydrate-receipts: load S3 config: %v\n", err)
+			return 1
+		}
+		client, cerr := s3cold.NewClient(cfg)
+		if cerr != nil {
+			fmt.Fprintf(stderr, "choir-cold-tier rehydrate-receipts: init S3 client: %v\n", cerr)
+			return 1
+		}
+		fetcher = client
+	}
+	db, err := openControlDB(*dsn)
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-cold-tier rehydrate-receipts: %v\n", err)
+		return 1
+	}
+	defer db.Close()
+	opts := platform.ReceiptRehydrateOptions{Computers: computers, MaxChunks: *maxChunks, DryRun: *dryRun}
+	if !*quiet {
+		opts.Progress = func(msg string) { fmt.Fprintf(stderr, "choir-cold-tier: %s\n", msg) }
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Minute)
+	defer cancel()
+	rep, err := platform.RehydrateAppendReceipts(ctx, db, fetcher, opts)
+	b, _ := json.Marshal(rep)
+	fmt.Fprintln(stdout, string(b))
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-cold-tier rehydrate-receipts: %v\n", err)
 		return 1
 	}
 	return 0

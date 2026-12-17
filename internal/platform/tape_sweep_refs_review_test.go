@@ -222,6 +222,7 @@ func TestAppendReceiptRowWritersAreKnown(t *testing.T) {
 	table := receiptTableName
 	allowed := map[string]string{
 		"internal/platform/receipt_compaction.go": "the lossless rewrite (C2, C9)",
+		"internal/platform/receipt_archive.go":    "the archive (A1): moves one run of projection_batch_recorded rows below the oldest snapshot root to S3 and deletes exactly those rows in the transaction that records them (computer_event_receipt_archives); the sweep counts archived rows, so no tape_sweep_ref_chunks are dropped (they hold the references of the archived rows). The rehydrate puts the rows back",
 		"internal/platform/tape_purge.go":         "writer: deletes the destroyed computer's rows after the sweep has deleted its files (tape_sweep_apply.go), chunks first, rows in a later transaction",
 		// Readers and inserters whose text merely contains a keyword (comments,
 		// ON CONFLICT clauses, "updated_at"-style words, shell tools). Each was

@@ -834,8 +834,15 @@ func (s *Service) tapeReceiptsMatchSnapshot(ctx context.Context, heads map[strin
 		if err := s.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM computer_event_append_receipts WHERE computer_id=? AND sequence<=?`, id, heads[id].Sequence).Scan(&bounded); err != nil {
 			return "", err
 		}
-		if bounded != walked[id] {
-			return fmt.Sprintf("computer %s: append receipts (%d) up to snapshot head sequence %d do not match the head-bounded chain (%d)", id, bounded, heads[id].Sequence, walked[id]), nil
+		// Rows moved to cold storage (receipt_archive.go) are still part of
+		// the chain: each archive row says how many it holds, and the walk
+		// counted the sequences those rows cover.
+		archived, err := s.archivedReceiptRows(ctx, id, heads[id].Sequence)
+		if err != nil {
+			return "", err
+		}
+		if bounded+archived != walked[id] {
+			return fmt.Sprintf("computer %s: append receipts (%d, plus %d archived) up to snapshot head sequence %d do not match the head-bounded chain (%d)", id, bounded, archived, heads[id].Sequence, walked[id]), nil
 		}
 	}
 	for _, m := range maxes {
@@ -900,7 +907,18 @@ func (s *Service) walkTapeChain(ctx context.Context, computerID string, from, to
 		wv = s.openTapeWalkView(computerID, events)
 		defer wv.finish(from, to)
 	}
-	return s.walkTapeChainWith(ctx, wv, computerID, from, to, readEvents, visit)
+	skipped, err := s.walkTapeChainWith(ctx, wv, computerID, from, to, readEvents, visit)
+	if err != nil {
+		return err
+	}
+	// A caller of this walk reads every row of the range (the destroyed
+	// listing, the apply pass's delta); rows in cold storage were not read, so
+	// the walk does not pass quietly (receipt_archive.go): the receipts are
+	// rehydrated first.
+	if skipped > 0 {
+		return fmt.Errorf("tape sweep: chain %s (%d,%d]: %d archived append receipts were not walked; rehydrate them first (choir-cold-tier rehydrate-receipts)", computerID, from, to, skipped)
+	}
+	return nil
 }
 
 // tapeWalkIndexMinEvents is the walk length from which the view builds its
@@ -946,11 +964,20 @@ func (w *tapeWalkView) finish(from, to uint64) {
 	}
 }
 
-func (s *Service) walkTapeChainWith(ctx context.Context, wv *tapeWalkView, computerID string, from, to uint64, readEvents bool, visit func(tapeChainRow) error) error {
+// walkTapeChainWith is walkTapeChain over a shared view. It also returns how
+// many sequences of (from, to] it did not visit because a
+// computer_event_receipt_archives row covers them (receipt_archive.go): the
+// rows were moved to cold storage whole, so their absence is not a gap, and
+// their references are not seen by this walk (the caller decides what that
+// means). A sequence absent from the table and covered by no archive row is
+// still a gap, and an archive row may cover no more absent sequences than the
+// rows it holds.
+func (s *Service) walkTapeChainWith(ctx context.Context, wv *tapeWalkView, computerID string, from, to uint64, readEvents bool, visit func(tapeChainRow) error) (uint64, error) {
 	var view *tapestore.SegmentView
 	if wv != nil {
 		view = wv.view
 	}
+	cover := &receiptArchiveCover{s: s, computerID: computerID, from: from, to: to}
 	for start := from + 1; start <= to; start += tapeSweepSeqChunk {
 		end := min(to, start+tapeSweepSeqChunk-1)
 		args := []any{computerID}
@@ -960,7 +987,7 @@ func (s *Service) walkTapeChainWith(ctx context.Context, wv *tapeWalkView, compu
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")
 		rows, err := s.store.db.QueryContext(ctx, `SELECT `+appendReceiptRowColumns+` FROM computer_event_append_receipts WHERE computer_id=? AND sequence IN (`+placeholders+`) ORDER BY sequence`, args...)
 		if err != nil {
-			return fmt.Errorf("tape sweep: chain %s: %w", computerID, err)
+			return cover.skipped, fmt.Errorf("tape sweep: chain %s: %w", computerID, err)
 		}
 		expected := start
 		var batch []tapeChainRow
@@ -969,18 +996,26 @@ func (s *Service) walkTapeChainWith(ctx context.Context, wv *tapeWalkView, compu
 			stored, rawReceipt, err := scanExpandedAppendReceipt(rows)
 			if err != nil {
 				rows.Close()
-				return fmt.Errorf("tape sweep: chain %s: %w", computerID, err)
+				return cover.skipped, fmt.Errorf("tape sweep: chain %s: %w", computerID, err)
 			}
 			row.Sequence, row.EventDigest, row.EventPin = stored.Sequence, stored.EventDigest, stored.EventPinReceiptDigest
-			if row.Sequence != expected {
+			if row.Sequence < expected {
 				rows.Close()
-				return fmt.Errorf("tape sweep: chain %s: gap at sequence %d", computerID, expected)
+				return cover.skipped, fmt.Errorf("tape sweep: chain %s: gap at sequence %d", computerID, expected)
+			}
+			// Sequences below this row that the table does not hold must be
+			// archived ones; anything else is a gap.
+			for ; expected < row.Sequence; expected++ {
+				if err := cover.skip(ctx, expected); err != nil {
+					rows.Close()
+					return cover.skipped, err
+				}
 			}
 			expected++
 			var receipt computerevent.Receipt
 			if err := json.Unmarshal(rawReceipt, &receipt); err != nil {
 				rows.Close()
-				return fmt.Errorf("tape sweep: chain %s sequence %d: decode receipt: %w", computerID, row.Sequence, err)
+				return cover.skipped, fmt.Errorf("tape sweep: chain %s sequence %d: decode receipt: %w", computerID, row.Sequence, err)
 			}
 			if pins, ok := receiptPinDigests(receipt.KindFields); ok && len(pins) > 1 {
 				row.PayloadPins = hex64RE.FindAllString(strings.Join(pins[1:], " "), -1)
@@ -989,11 +1024,13 @@ func (s *Service) walkTapeChainWith(ctx context.Context, wv *tapeWalkView, compu
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return fmt.Errorf("tape sweep: chain %s: %w", computerID, err)
+			return cover.skipped, fmt.Errorf("tape sweep: chain %s: %w", computerID, err)
 		}
 		rows.Close()
-		if expected != end+1 {
-			return fmt.Errorf("tape sweep: chain %s: gap at sequence %d", computerID, expected)
+		for ; expected <= end; expected++ {
+			if err := cover.skip(ctx, expected); err != nil {
+				return cover.skipped, err
+			}
 		}
 		for _, row := range batch {
 			if readEvents {
@@ -1008,7 +1045,7 @@ func (s *Service) walkTapeChainWith(ctx context.Context, wv *tapeWalkView, compu
 					raw, _, err = s.tapeReader().Read(computerID, tapestore.NSEvent, row.EventDigest)
 				}
 				if errors.Is(err, tapestore.ErrCorrupt) {
-					return fmt.Errorf("tape sweep: chain %s sequence %d: %w", computerID, row.Sequence, err)
+					return cover.skipped, fmt.Errorf("tape sweep: chain %s sequence %d: %w", computerID, row.Sequence, err)
 				}
 				if err == nil && computerevent.DigestBytes(raw) == row.EventDigest {
 					row.EventReadable = true
@@ -1016,11 +1053,11 @@ func (s *Service) walkTapeChainWith(ctx context.Context, wv *tapeWalkView, compu
 				}
 			}
 			if err := visit(row); err != nil {
-				return err
+				return cover.skipped, err
 			}
 		}
 	}
-	return nil
+	return cover.skipped, nil
 }
 
 // tapeExtraRefQueries are the non-chain records that may name a tape digest.
@@ -1287,7 +1324,27 @@ func (s *Service) tapeSweepDryRun(ctx context.Context, jobID string, p tapeSweep
 				livingUnreadable = fmt.Sprintf("event %s (computer %s sequence %d) is unreadable; its payload references are unknown", row.EventDigest, id, row.Sequence)
 			}
 		})
-		walkedRows[id] = walk.Resumed + walk.Walked
+		walkedRows[id] = walk.Resumed + walk.Walked + walk.Skipped
+		if walk.Skipped > 0 {
+			// The walk passed over append receipts that sit in cold storage:
+			// it cannot see the files their events name, and a live file must
+			// never be listed as an orphan because its only reference was not
+			// read. Orphan deletion refuses until the archive is rehydrated;
+			// a resumed walk, whose stored chunks already hold those
+			// references, never lands here.
+			reason := fmt.Sprintf("computer %s: %d archived append receipts were not walked; the references of their events are unknown until they are rehydrated (choir-cold-tier rehydrate-receipts)", id, walk.Skipped)
+			if report.OrphansRefused == "" {
+				report.OrphansRefused = reason
+			}
+			report.Warnings = append(report.Warnings, reason)
+			// A payload a destroyed computer shares with this one may be
+			// named only by an archived receipt of this one: the live set is
+			// incomplete, so no destroyed computer's payload is safe to
+			// delete (the same refusal as an unreadable living chain).
+			if !deletable(id) && livingUnreadable == "" {
+				livingUnreadable = reason
+			}
+		}
 		report.ChainEventsResumed += walk.Resumed
 		report.ChainEventsWalked += walk.Walked
 		var persistErr *tapeRefPersistError

@@ -377,15 +377,16 @@ let
     fi
     exec "${goChoirPackages.corpusd}/bin/choir-cold-tier" "$@"
   '';
-  # One daily pass, two independent steps: a failure in one (a corrupt sealed
-  # segment, say) must not keep the other from running, and must still fail the
-  # unit. Each step stops itself at its own time budget, inside the unit's
-  # timeout.
+  # One daily pass, three independent steps (K11 D3a tape-seg, D3b
+  # capture-bodies, D3c receipts): a failure in one must not keep the others
+  # from running, and must still fail the unit. Each step stops itself at its
+  # own soft time budget, inside the unit's 90-minute timeout.
   coldTierAllExec = pkgs.writeShellScript "go-choir-cold-tier-all" ''
     set -u
     rc=0
     ${coldTierExec} tape-seg --artifacts-root ${platformArtifactsDir} --min-age 336h --time-budget 25m || rc=1
     ${coldTierExec} capture-bodies --artifacts-root ${platformArtifactsDir} --min-age 720h --time-budget 25m || rc=1
+    ${coldTierExec} receipts --min-age 336h --time-budget 15m || rc=1
     exit "$rc"
   '';
   # Common systemd service hardening options applied to all go-choir
@@ -1367,16 +1368,23 @@ in
   # K11 D3b: the same pass then tiers capture bodies older than 30 days (720h)
   # to <prefix>/capture-bodies/<2 hex>/<sha256>, with no sidecar. Roll back with
   # `choir-cold-tier rehydrate-captures` (and `rehydrate` for tape-seg).
+  # K11 D3c: the same pass then archives aged projection_batch_recorded append
+  # receipts of the control database to S3 (receipts): an object is written and
+  # verified before its rows are deleted, in bounded chunks, inside a soft time
+  # budget. The database password reaches it as a systemd credential, like the
+  # other database clients; the DSN carries none. Rollback: stop the timer and
+  # run `choir-cold-tier rehydrate-receipts`.
   systemd.services.go-choir-cold-tier = {
-    description = "Cold-tier aged sealed tape-seg files and capture bodies to S3";
+    description = "Cold-tier aged sealed tape-seg files, capture bodies, and append receipts to S3";
     restartIfChanged = false;
     stopIfChanged = false;
-    after = [ "network-online.target" "go-choir-corpusd.service" ];
+    after = [ "network-online.target" "go-choir-corpusd.service" ] ++ pgClientAfter;
     wants = [ "network-online.target" ];
+    requires = [ "postgresql.service" ];
     serviceConfig = commonServiceHardening // {
       Type = "oneshot";
       ExecStart = "${coldTierAllExec}";
-      TimeoutStartSec = "60min";
+      TimeoutStartSec = "90min";
       Nice = 19;
       IOSchedulingClass = "idle";
       CPUWeight = 10;
@@ -1384,10 +1392,11 @@ in
       OOMScoreAdjust = 1000;
       ReadWritePaths = [ platformArtifactsDir ];
       InaccessiblePaths = hiddenSecretsExcept [ ];
-      LoadCredential = [
+      LoadCredential = pgClientCredential ++ [
         "repository:/var/lib/go-choir/secrets/s3-backup/repository"
         "s3-credentials:/var/lib/go-choir/secrets/s3-backup/s3-credentials"
       ];
+      Environment = pgControlEnv;
     };
   };
   systemd.timers.go-choir-cold-tier = {

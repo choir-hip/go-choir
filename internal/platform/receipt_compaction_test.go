@@ -293,6 +293,7 @@ func TestAppendReceiptJSONReadersExpand(t *testing.T) {
 		"internal/platform/receipt_compaction.go": true, // the column list and the backfill
 		"internal/bundle/store.go":                true, // receiptColumns; readReceipts expands
 		"internal/bundle/bundle.go":               true, // the bundle line's field tag
+		"internal/platform/receipt_archive.go":    true, // copies the stored column (full or c1:) verbatim to S3 and back; it reads no field of a receipt
 	}
 	allowed["scripts/chaos/s2-corpusd-crash.sh"] = true // counts rows by the c1: prefix, which every format shares
 	allowed["scripts/receipts-index-swap-test"] = true  // creates a throwaway table with this column; reads no receipt

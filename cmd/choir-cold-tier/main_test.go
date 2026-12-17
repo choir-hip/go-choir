@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -20,9 +23,17 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/dbcred"
+	"github.com/yusefmosiah/go-choir/internal/dbx"
+	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
 	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/tapestore"
 )
+
+func TestMain(m *testing.M) {
+	// pgx scans timestamptz as time.Local; hosts run in UTC, so tests do too.
+	time.Local = time.UTC
+	os.Exit(dbxtest.Main(m))
+}
 
 type cliMockS3 struct {
 	mu      sync.Mutex
@@ -522,4 +533,208 @@ func TestRehydrateCapturesDatabasePathAppliesThePostgresPassword(t *testing.T) {
 			t.Fatalf("rc=%d stderr=%s", rc, stderr.String())
 		}
 	})
+}
+
+// receiptCLIFixture is a control database holding one computer of ten
+// receipts: genesis, seven aged projection batches (2..8), a message (9) and
+// a batch (10), with one snapshot root at sequence 9, beside a mock S3.
+type receiptCLIFixture struct {
+	dsn     string
+	db      *sql.DB
+	secrets string
+	s3      *cliMockS3
+}
+
+func newReceiptCLIFixture(t *testing.T) *receiptCLIFixture {
+	t.Helper()
+	dsn := dbxtest.PostgresDSN(t)
+	db, err := dbx.OpenPostgres(dsn, dbx.PGOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	graph, err := dbx.OpenPostgres(dbxtest.PostgresDSN(t), dbx.PGOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = graph.Close() })
+	if err := platform.NewStore(db, graph).Bootstrap(context.Background()); err != nil {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	const cid = "computer-receipts-cli"
+	old := time.Now().Add(-30 * 24 * time.Hour).UTC()
+	for seq := 1; seq <= 10; seq++ {
+		kind := "projection_batch_recorded"
+		switch seq {
+		case 1:
+			kind = "genesis_imported"
+		case 9:
+			kind = "message_recorded"
+		case 10:
+			// The event that names root-1 (key snapshot:<root>, after its
+			// head): only a named root sets the archive's cutoff.
+			kind = "snapshot_recorded"
+		}
+		key := fmt.Sprintf("key-%d", seq)
+		if seq == 10 {
+			key = "snapshot:root-1"
+		}
+		if _, err := db.Exec(`INSERT INTO computer_event_append_receipts (computer_id, idempotency_key, request_commitment, sequence, event_kind, event_digest, event_pin_receipt_digest, event_head_receipt_id, event_head_receipt_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+			cid, key, fmt.Sprintf("%064d", 1000+seq), seq, kind, fmt.Sprintf("%064d", seq), fmt.Sprintf("%064d", 2000+seq), fmt.Sprintf("receipt-%d", seq), fmt.Sprintf(`{"sequence":%d,"é":"unicode <&> kept as stored"}`, seq), old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO computer_event_heads (computer_id, sequence, canonical_event_head, desired_event_head, effective_event_head, desired_state_commitment, effective_state_commitment, pending_transition_ref, reducer_version, credential_revocation_epoch, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		cid, 10, fmt.Sprintf("%064d", 10), fmt.Sprintf("%064d", 10), fmt.Sprintf("%064d", 10), fmt.Sprintf("%064d", 7), fmt.Sprintf("%064d", 7), nil, 1, 0, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO computer_snapshot_roots (computer_id, root, head_sequence, chunks, created_at) VALUES (?,?,?,?,?)`, cid, "root-1", 9, "[]", old); err != nil {
+		t.Fatal(err)
+	}
+
+	const bucket = "choir-cli-bucket"
+	s3 := &cliMockS3{bucket: bucket, objects: map[string][]byte{}}
+	srv := httptest.NewServer(s3)
+	t.Cleanup(srv.Close)
+	secrets := t.TempDir()
+	endpoint := strings.TrimPrefix(srv.URL, "http://")
+	if err := os.WriteFile(filepath.Join(secrets, "repository"), []byte("RESTIC_REPOSITORY=s3:http://"+endpoint+"/"+bucket+"/restic\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(secrets, "s3-credentials"), []byte("AWS_ACCESS_KEY_ID=AKIACLI123\nAWS_SECRET_ACCESS_KEY=SecretCLI123\nAWS_REGION=us-east-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &receiptCLIFixture{dsn: dsn, db: db, secrets: secrets, s3: s3}
+}
+
+func (f *receiptCLIFixture) count(t *testing.T, table string) int64 {
+	t.Helper()
+	var n int64
+	if err := f.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func (f *receiptCLIFixture) run(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	rc := run(append(args, "--dsn", f.dsn, "--secrets-dir", f.secrets), &stdout, &stderr)
+	return rc, stdout.String(), stderr.String()
+}
+
+func TestChoirColdTierReceiptsAndRehydrateReceiptsCLI(t *testing.T) {
+	f := newReceiptCLIFixture(t)
+	before := func() string {
+		rows, err := f.db.Query(`SELECT idempotency_key, sequence, event_head_receipt_json, created_at FROM computer_event_append_receipts ORDER BY sequence`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var b strings.Builder
+		for rows.Next() {
+			var k, body string
+			var seq int64
+			var at time.Time
+			if err := rows.Scan(&k, &seq, &body, &at); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&b, "%s|%d|%s|%s\n", k, seq, body, at.UTC().Format(time.RFC3339Nano))
+		}
+		return b.String()
+	}
+	original := before()
+
+	rc, out, errOut := f.run(t, "receipts", "--min-age", "336h", "--chunk-rows", "3", "--dry-run")
+	if rc != 0 {
+		t.Fatalf("dry run rc=%d stderr=%s", rc, errOut)
+	}
+	var dry platform.ReceiptArchiveReport
+	if err := json.Unmarshal([]byte(out), &dry); err != nil || dry.WouldArchiveRows != 7 || dry.WouldArchiveChunks != 3 || dry.Rows != 0 {
+		t.Fatalf("dry run report = %+v (%s) %v", dry, out, err)
+	}
+	if f.count(t, "computer_event_append_receipts") != 10 || len(f.s3.objects) != 0 {
+		t.Fatal("the dry run changed something")
+	}
+
+	rc, out, errOut = f.run(t, "receipts", "--min-age", "336h", "--chunk-rows", "3")
+	if rc != 0 {
+		t.Fatalf("receipts rc=%d stderr=%s", rc, errOut)
+	}
+	var rep platform.ReceiptArchiveReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil || rep.Rows != 7 || rep.Chunks != 3 {
+		t.Fatalf("report = %+v (%s) %v", rep, out, err)
+	}
+	if n := f.count(t, "computer_event_append_receipts"); n != 3 {
+		t.Fatalf("%d receipts left, want genesis, the message and the batch at the root", n)
+	}
+	if f.count(t, "computer_event_receipt_archives") != 3 || len(f.s3.objects) != 3 {
+		t.Fatalf("archive rows %d, objects %d, want 3 and 3", f.count(t, "computer_event_receipt_archives"), len(f.s3.objects))
+	}
+	for key := range f.s3.objects {
+		if !strings.HasPrefix(key, "choir-cold/receipts/computer-receipts-cli/seq-") {
+			t.Fatalf("object key %q", key)
+		}
+	}
+
+	rc, out, errOut = f.run(t, "rehydrate-receipts", "--dry-run")
+	var dryReh platform.ReceiptRehydrateReport
+	if rc != 0 || json.Unmarshal([]byte(out), &dryReh) != nil || dryReh.WouldRehydrate != 3 || dryReh.WouldRows != 7 {
+		t.Fatalf("rehydrate dry run rc=%d report=%s stderr=%s", rc, out, errOut)
+	}
+	rc, out, errOut = f.run(t, "rehydrate-receipts")
+	var reh platform.ReceiptRehydrateReport
+	if rc != 0 || json.Unmarshal([]byte(out), &reh) != nil || reh.Chunks != 3 || reh.Rows != 7 {
+		t.Fatalf("rehydrate rc=%d report=%s stderr=%s", rc, out, errOut)
+	}
+	if got := before(); got != original {
+		t.Fatalf("the restored table differs:\n got %s\nwant %s", got, original)
+	}
+	if f.count(t, "computer_event_receipt_archives") != 0 || len(f.s3.objects) != 3 {
+		t.Fatal("archive rows left, or the objects were removed")
+	}
+}
+
+func TestChoirColdTierReceiptsHonorsMaxChunksComputerAndBudget(t *testing.T) {
+	f := newReceiptCLIFixture(t)
+	rc, out, errOut := f.run(t, "receipts", "--min-age", "336h", "--chunk-rows", "3", "--max-chunks", "1", "--computer", "computer-receipts-cli")
+	var rep platform.ReceiptArchiveReport
+	if rc != 0 || json.Unmarshal([]byte(out), &rep) != nil || rep.Chunks != 1 || rep.Rows != 3 {
+		t.Fatalf("rc=%d report=%s stderr=%s", rc, out, errOut)
+	}
+	rc, out, errOut = f.run(t, "receipts", "--min-age", "336h", "--computer", "no-such-computer")
+	if rc != 0 || json.Unmarshal([]byte(out), &rep) != nil || rep.Rows != 0 || rep.SkippedNoSnapshot != 1 {
+		t.Fatalf("rc=%d report=%s stderr=%s", rc, out, errOut)
+	}
+	// A spent budget stops cleanly with exit 0 before the first object.
+	rc, out, errOut = f.run(t, "receipts", "--min-age", "336h", "--time-budget", "1ns")
+	if rc != 0 || json.Unmarshal([]byte(out), &rep) != nil || !rep.StoppedByBudget {
+		t.Fatalf("rc=%d report=%s stderr=%s", rc, out, errOut)
+	}
+}
+
+func TestChoirColdTierReceiptsNeverPrintsSecrets(t *testing.T) {
+	f := newReceiptCLIFixture(t)
+	var stdout, stderr bytes.Buffer
+	rc := run([]string{"receipts", "--dsn", "postgres://choir:hunter2secret@127.0.0.1:1/control?sslmode=disable&connect_timeout=1", "--secrets-dir", f.secrets, "--min-age", "336h"}, &stdout, &stderr)
+	if rc == 0 {
+		t.Fatal("an unreachable database succeeded")
+	}
+	for _, text := range []string{stdout.String(), stderr.String()} {
+		for _, secret := range []string{"hunter2secret", "SecretCLI123"} {
+			if strings.Contains(text, secret) {
+				t.Fatalf("output leaks %q: %s", secret, text)
+			}
+		}
+	}
+}
+
+func TestChoirColdTierReceiptsFlagErrors(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if rc := run([]string{"receipts", "--min-age", "-1h"}, &stdout, &stderr); rc != 2 {
+		t.Fatalf("negative min-age rc=%d", rc)
+	}
+	if rc := run([]string{"rehydrate-receipts", "--max-chunks", "-1"}, &stdout, &stderr); rc != 2 {
+		t.Fatalf("negative max-chunks rc=%d", rc)
+	}
 }

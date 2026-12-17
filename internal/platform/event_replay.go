@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -41,12 +42,26 @@ func (s *EventArtifactService) EventsPage(ctx context.Context, computerID string
 		}
 	}
 	last := min(head.Sequence, afterSequence+uint64(pageSize))
-	args := []any{computerID}
-	for sequence := afterSequence + 1; sequence <= last; sequence++ {
-		args = append(args, sequence)
+	// A computer with archived receipts (receipt_archive.go) has holes in the
+	// table that are not damage. A read that starts below an archive row's
+	// last sequence takes the archive-aware path; every other read, which is
+	// every read of a computer without an archive and every read at or above
+	// the oldest snapshot root, runs the point lookups below unchanged.
+	archives, err := loadReceiptArchiveIntervals(ctx, s.platform.store.db, computerID, afterSequence)
+	if err != nil {
+		return nil, fmt.Errorf("event replay: %w", err)
 	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")
-	rows, err := s.platform.store.db.QueryContext(ctx, `SELECT `+appendReceiptRowColumns+` FROM computer_event_append_receipts WHERE computer_id=? AND sequence IN (`+placeholders+`) ORDER BY sequence`, args...)
+	var rows *sql.Rows
+	if len(archives) == 0 {
+		args := []any{computerID}
+		for sequence := afterSequence + 1; sequence <= last; sequence++ {
+			args = append(args, sequence)
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)-1), ",")
+		rows, err = s.platform.store.db.QueryContext(ctx, `SELECT `+appendReceiptRowColumns+` FROM computer_event_append_receipts WHERE computer_id=? AND sequence IN (`+placeholders+`) ORDER BY sequence`, args...)
+	} else {
+		rows, err = s.platform.store.db.QueryContext(ctx, `SELECT `+appendReceiptRowColumns+` FROM computer_event_append_receipts WHERE computer_id=? AND sequence > ? ORDER BY sequence ASC LIMIT ?`, computerID, afterSequence, pageSize)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("event replay: query chain: %w", err)
 	}
@@ -61,10 +76,27 @@ func (s *EventArtifactService) EventsPage(ctx context.Context, computerID string
 		}
 		sequence := row.Sequence
 		record.Request.EventDigest, record.Request.EventPinReceiptDigest = row.EventDigest, row.EventPinReceiptDigest
-		if sequence != expected {
-			return nil, fmt.Errorf("event replay: chain gap at sequence %d below head %d", expected, head.Sequence)
+		if archives == nil {
+			if sequence != expected {
+				return nil, fmt.Errorf("event replay: chain gap at sequence %d below head %d", expected, head.Sequence)
+			}
+		} else {
+			if sequence > head.Sequence {
+				break // nothing above the head belongs to the chain
+			}
+			// The sequences below this row that the table does not hold must
+			// all sit inside archive rows; the first one that does not is a
+			// gap. Checked as an interval: a hole is up to 16.8 million long.
+			if sequence < expected {
+				return nil, fmt.Errorf("event replay: chain gap at sequence %d below head %d", expected, head.Sequence)
+			}
+			if sequence > expected {
+				if first, covered := archives.covers(expected, sequence-1); !covered {
+					return nil, fmt.Errorf("event replay: chain gap at sequence %d below head %d", first, head.Sequence)
+				}
+			}
 		}
-		expected++
+		expected = sequence + 1
 		eventJSON, _, err := s.platform.tapeReader().Read(computerID, tapestore.NSEvent, record.Request.EventDigest)
 		if err != nil {
 			return nil, fmt.Errorf("event replay: read event sequence %d: %w", sequence, err)
@@ -116,8 +148,16 @@ func (s *EventArtifactService) EventsPage(ctx context.Context, computerID string
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if expected <= last {
-		return nil, fmt.Errorf("event replay: chain gap at sequence %d below head %d", expected, head.Sequence)
+	if archives == nil {
+		if expected <= last {
+			return nil, fmt.Errorf("event replay: chain gap at sequence %d below head %d", expected, head.Sequence)
+		}
+	} else if len(records) < pageSize && expected <= head.Sequence {
+		// The table ended before the page did: what is left up to the head
+		// must be archived.
+		if first, covered := archives.covers(expected, head.Sequence); !covered {
+			return nil, fmt.Errorf("event replay: chain gap at sequence %d below head %d", first, head.Sequence)
+		}
 	}
 	return records, nil
 }
