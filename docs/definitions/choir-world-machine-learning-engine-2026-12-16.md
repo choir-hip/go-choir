@@ -115,8 +115,8 @@ stations:
     class: red
     review: two seats
     depends_on: [WM1, WM2]
-    carrier: origin/main 89cea0f7d (CI 49803884659, deploy 49807827973)
-    status: landed
+    carrier: origin/main 89cea0f7d (CI 49803884659, deploy 49807827973) + proved live on d@e 2026-12-17 (30 captures, 25 collisions across all four relations, 47 texture_vs_capture raw-text scores; ledger)
+    status: proved
   - id: WM5
     name: Hierarchical Autopaper newsroom tree (front, beats, offbeats, stories)
     scope: Wire persistent addressable sub-RLM tree (front -> beats + offbeats -> story Texture sub-RLMs) on the shared hypergraph; parent forecast sets ground, surprises cast down, emergent sub-beats from offbeats; front taught by beats and world (never directly by reader attention); crash-safe marker-backed bootstrap.
@@ -173,9 +173,9 @@ owner_rulings:
     said: 'idea supervision ui is texture... no need to worry about that as a separate thing. and i want to go aggressive with a hybrid of option a and option b. we should build everything, but do so in a way that lets us gain feedback and course correct as we build. ... so we should stick to the learning engine for now. its the real core, the part that needs to be derisked. ... this should be a throughline mission, and the active mission in the campaign.'
 now:
   status: working
-  slice: All 9 stations (WM0-WM8) landed and live on staging; awaiting owner GITHUB_ACTIONS_TOKEN provisioning + POST /api/worldmachine/ci-schedule (7-day live Brier clock) and d@e staging acceptance drills
-  source_ref: origin/main acea8f450
-  deploy_identity: staging on acea8f450b108c90a1d50e1ff941242782257014 (WM8 099620c8b deployed 2026-12-16T17:17:56Z; S5b acea8f450 deployed 2026-12-16T17:34:55Z; verified HTTP 200 via https://choir.news/health)
+  slice: 'WM0, WM1 and WM4 proved; WM2, WM3, WM5-WM8 landed. GITHUB_ACTIONS_TOKEN loaded on Node B (5000/day) and K9 7-day lane-CI Brier clock armed on d@e 2026-12-17T04:02:10.772287Z (schedule_id lane-ci, generation 1, interval 300s, active; 4 polls, 0 errors, 35 completed_saved; awaits 7 live days and n >= 30). d@e staging drills ran live: WM4 proved; WM5-WM8/WorldView exercised with recorded gaps/defects; L6 chaos --execute refused pre-flight paper_health 000.'
+  source_ref: origin/main c17026300
+  deploy_identity: 'staging https://choir.news on c170263001470679805a7025e9fa7d962e308edd (deployed 2026-12-17T03:17:35Z; HTTP 200 /health). d@e guest refreshed 2026-12-17T04:01:42Z to c1702630, then clean-rebase applied layered build 2ceefab3d41080f248c00b771c14159e22d45990 (built_at 20261217024410, deployed_commit c1702630) at 04:11:50Z; see problem doc for site selfdev defects.'
   candidate:
     id: none
     state: none
@@ -201,11 +201,11 @@ now:
     evidence_ref: docs/design/world-machine-spec-2026-12-10.md
     owner_ratification_ref: origin/main 691933046 (owner ratification 2026-12-16)
   belief:
-    believed_state: 'All 9 stations of K9 (WM0 through WM8) have cleared independent code review, passed full 16-shard -race lane CI, landed on origin/main, and deployed live to staging on both Node B and Node A (latest WM8 099620c8b690 deployed at 2026-12-16T17:17:56Z, verified HTTP 200 via https://choir.news/health). Stations WM2-WM8 remain honestly marked landed (not proved) until live staging acceptance proofs run: the 7-day lane-CI Brier clock (blocked on owner provisioning read-only GITHUB_ACTIONS_TOKEN on Node B and arming POST /api/worldmachine/ci-schedule) and d@e staging drills covering capture collisions, newsroom tree, L6 restart safety, and WM8 privacy/aggregate boundaries.'
-    main_uncertainty: 'Whether live 7-day lane/* first CI runs beat the running base rate by >= 0.02 Brier once GITHUB_ACTIONS_TOKEN is provisioned, and whether live d@e staging drills surface any runtime edge case under real guest/host traffic.'
-    next_observation: 'Owner provisions read-only GITHUB_ACTIONS_TOKEN on Node B and arms POST /api/worldmachine/ci-schedule, plus d@e staging acceptance drill receipts.'
-  blocker_or_risk: 'Read-only GITHUB_ACTIONS_TOKEN (actions:read on choir-hip/go-choir) is not yet provisioned on Node B for the live lane-CI 7-day Brier clock; Node B root disk sits around 89-90% utilization (~52 GiB free after standard retention/GC).'
-  next_action: 'Provision GITHUB_ACTIONS_TOKEN on Node B, arm POST /api/worldmachine/ci-schedule to start the 7-day Brier window for claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci, and run the d@e staging acceptance drills.'
+    believed_state: 'All 9 stations of K9 (WM0 through WM8) cleared review, landed on origin/main and deployed to staging (https://choir.news at c1702630). WM0, WM1 and WM4 are proved with deployed receipts; WM2, WM3, WM5-WM8 remain honestly landed. GITHUB_ACTIONS_TOKEN is loaded on Node B (03:48:44Z, 5000/day) and the 7-day lane-CI Brier clock is armed and running on d@e: POST /api/worldmachine/ci-schedule 2026-12-17T04:02:10.772287Z returned active=true schedule_id=lane-ci generation=1 interval=300s, next_due updated to 04:28:39Z; 4 live polls all errors=0, completed_saved=35 (gateway lane_runs upstream=200 at 04:02:12, 04:10:35, 04:18:08, 04:23:39), 0 forecasts issued yet because first poll saw only completed historical runs. d@e live drills exercised all four registered worldmachine routes, live capture collisions (30 captures, 25 collisions: adds 18, confirms 3, repeats 1, contradicts 3), texture_vs_capture raw-text scoring (47 events; desk:texture raw_audited 17/30 ratio 0.5667, floor 0.05, recommended share 0.3926), tree (front -> offbeats -> 15 story sub-RLMs, 0 beats), WM8 consent toggle/restore, and derived views. WM5-WM8 are not proved: no beats/ground-surprise casts/emergent promotions, no prominence forecasts/self-citation/public L9 corroboration, carry weight not learned (0 settled chains), and My notebook revision edit failed 409 lifecycle has no open Texture target work item; L6 chaos execute aborted pre-flight paper_health 000 and d@e on Node A reports stale compute/status hibernated + recovery 502.'
+    main_uncertainty: 'Whether live 7-day lane/* first CI runs supply n >= 30 settled forecasts and beat the running base rate by >= 0.02 Brier without second-half degradation; whether compute-status/site refresh, clean-rebase route projection, notebook edit, and L6 harness defects are fixed without weakening staging safety.'
+    next_observation: 'Evaluate the armed 7-day clock after 2026-12-24T04:02:10Z with scripts/prove-wm3-lane-ci over live GET /api/worldmachine/replay; rerun WM5-WM8 and L6 drills after defects are repaired.'
+  blocker_or_risk: 'GITHUB_ACTIONS_TOKEN is no longer a blocker. Residual risks/findings: (1) d@e is placed on Node A and home compute/status reports state hibernated with POST /api/compute/recovery 502 despite a live guest; Node B ownerships do not map its running firecracker (scripts/chaos assumes Node B). (2) Stuck clean-rebase operations on site d@e pin deploy refresh/actor work (guest apply attempts spent; site route projection 403 this route is not relayed to home); two stale ops were closed by owner abandon on 2026-12-17, recorded in docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md. (3) POST /api/texture/documents/2d3abb59.../revisions for My notebook returns 409 lifecycle has no open Texture target work item, blocking the promised editable-text round-trip; readable_text remains unchanged (sha256 3d305520...). (4) L6 chaos --execute aborted at pre-flight paper_health expected 200 actual 000 (artifacts recorded; dry-runs had passed at 04:06). (5) WM6 has 0 prominence events and 0 self-citation (owner_private Texture revisions excluded from L9; 0 underlying outlets); WM7 LearnCarryWeight fallback 0.5 learned=false (0 settled chains).'
+  next_action: 'Keep the 7-day lane-CI clock running and evaluate after 2026-12-24T04:02:10Z; repair the recorded site selfdev, compute-status, notebook-edit and chaos-host defects; then rerun WM5-WM8 and L6 staging acceptance drills on d@e.'
 receipts:
   - id: ratify-2026-12-16
     boundary: define
@@ -252,8 +252,9 @@ receipts:
       - scripts/prove-wm3-lane-ci
       - docs/changes/2026-12-16-k9-wm3a-github-actions-gateway-and-laneci-replay.md
       - docs/changes/2026-12-16-k9-wm3b-lane-ci-methods-and-replay-route.md
+      - docs/definitions/choir-world-machine-learning-engine-2026-12-16.ledger.md
     rollback_ref: revert 10d411773 and 0f60fde18
-    disposition: landed & deployed — WM3a CI 49774868387 / deploy 49779354882; WM3b two-seat RED CLEAR, CI 49793826347 / deploy 49796593023 (Node B + Node A), deskprotocol 22.0.0; live 7-day Brier clock awaits GITHUB_ACTIONS_TOKEN
+    disposition: landed & deployed — WM3a CI 49774868387 / deploy 49779354882; WM3b two-seat RED CLEAR, CI 49793826347 / deploy 49796593023 (Node B + Node A), deskprotocol 22.0.0; GITHUB_ACTIONS_TOKEN loaded on Node B 2026-12-17T03:48:44Z; 7-day Brier clock armed on d@e 2026-12-17T04:02:10.772287Z (schedule lane-ci, gen 1, 300s, active; 4 polls, 0 errors, completed_saved 35, replay 35 outcomes); awaits 7 live days and n >= 30
   - id: WM4
     boundary: deploy
     identity: origin/main 89cea0f7dd0b
@@ -261,8 +262,9 @@ receipts:
       - internal/agentcore/wm_capture.go
       - internal/worldmachine/capture.go
       - docs/changes/2026-12-16-k9-wm4-capture-compression-and-texture-scoring.md
+      - docs/definitions/choir-world-machine-learning-engine-2026-12-16.ledger.md
     rollback_ref: revert 89cea0f7dd0b
-    disposition: landed & deployed — two-seat RED rev2 CLEAR (Hydrogen + Sonnet 5.5), lane CI 49803884659 green, main deploy 49807827973 green (Node B + Node A), verified https://choir.news/health 200 OK at 2026-12-16T13:49:24Z
+    disposition: 'proved — two-seat RED rev2 CLEAR (Hydrogen + Sonnet 5.5), lane CI 49803884659 green, main deploy 49807827973 green (Node B + Node A), verified https://choir.news/health 200 OK at 2026-12-16T13:49:24Z; live d@e staging drill 2026-12-17: 30 captures, 25 collisions from live source polls (adds 18, confirms 3, repeats 1, contradicts 3), 47 texture_vs_capture raw-text scores (desk:texture raw_audited 17/30 ratio 0.5667, recommended share 0.3926, floor 0.05); source schedules restored stopped, 30 capture reads/self-scores, 14 outcome events, 25 collisions and 22 texture revisions in replay; see ledger.'
   - id: WM5
     boundary: deploy
     identity: origin/main 8e89cfb16361
@@ -296,8 +298,19 @@ receipts:
       - internal/platform/wm_anon_aggregates.go
       - internal/agentcore/personalization_text.go
       - docs/changes/2026-12-16-k9-wm8-personal-privacy-boundary-and-anon-aggregates.md
+      - docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md
     rollback_ref: revert 099620c8b690 and bf749feedf1f
-    disposition: landed & deployed — two-seat RED rev2 CLEAR (Hydrogen + Sonnet 5.5) + Seat 2 delta CLEAR, lane CI 49850444841 green, main deploy 49853224807 green (Node B + Node A), verified https://choir.news/health 200 OK at 2026-12-16T17:17:56Z
+    disposition: 'landed & deployed — two-seat RED rev2 CLEAR (Hydrogen + Sonnet 5.5) + Seat 2 delta CLEAR, lane CI 49850444841 green, main deploy 49853224807 green (Node B + Node A), verified https://choir.news/health 200 OK at 2026-12-16T17:17:56Z; live d@e drill 2026-12-17 verified consent default opt-out, min_k 4 -> 400, POST opt-in/DELETE opt-out restored default and readable_text unchanged (sha256 3d305520...), owner-acts/texture-publish mint 200, public edge internal routes 403; My notebook revision POST failed 409 lifecycle has no open Texture target work item (not proved; see problem doc).'
+  - id: K9-dae-staging-2026-12-17
+    boundary: deploy
+    identity: 'https://choir.news c170263001470679805a7025e9fa7d962e308edd; d@e computer-59c902c5d46caecc0a180a8557164e72 guest layered 2ceefab3d41080f248c00b771c14159e22d45990'
+    proof_refs:
+      - docs/definitions/choir-world-machine-learning-engine-2026-12-16.ledger.md
+      - docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md
+      - internal/worldmachine/capture.go
+      - internal/agentcore/wm_ci_schedule.go
+    rollback_ref: revert this docs commit; receipt only, no runtime behavior changed
+    disposition: 'd@e staging drills executed 2026-12-17: WM4 proved; WM5-WM8/WorldView exercised with recorded gaps; lane-ci schedule armed 04:02:10Z and 4 live polls errors 0; L6 chaos --execute aborted pre-flight paper_health 000 (dry-run passed 04:06); see ledger.'
 ---
 
 # The world machine: unified four-stroke learning engine (K9)

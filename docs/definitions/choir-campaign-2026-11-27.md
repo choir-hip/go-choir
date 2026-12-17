@@ -15,7 +15,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine (WM0-WM8) across one shared hypergraph primitive, bundled REPL strokes, Choir lane-CI + Methods live feedback, capture local-region compression, hierarchical Autopaper newsroom with multi-horizon prominence and Choir self-citation, and personal privacy / anonymous aggregate seam. Supersedes K7/K8 and the 4 parked Dec 9 SPINE.v3 lanes. Autoradio fixes stay parked until K9 runs autonomously.'
+    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine (WM0-WM8) across one shared hypergraph primitive, bundled REPL strokes, Choir lane-CI + Methods live feedback, capture local-region compression, hierarchical Autopaper newsroom with multi-horizon prominence and Choir self-citation, and personal privacy / anonymous aggregate seam. Supersedes K7/K8 and the 4 parked Dec 9 SPINE.v3 lanes. Autoradio fixes stay parked until K9 runs autonomously. As of 2026-12-17: WM0/WM1/WM4 proved; 7-day lane-CI clock armed and running on d@e (polls 4, errors 0); WM2/WM3/WM5-WM8 landed with d@e live drills and defects recorded in the K9 ledger.'
   - id: K10
     path: docs/definitions/choir-docs-archive-cleanup-2026-12-16.md
     readiness: reviewed
@@ -142,9 +142,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'K9 (all 9 stations WM0-WM8 landed and live on staging at 099620c8b; awaiting GITHUB_ACTIONS_TOKEN + d@e live staging proofs) + K10 (complete at 5e8e68439 + f2f8a36e4) + K11 (complete at c17026300) + K12 (active: Autoradio TestFlight Batch 1, stations A0-A5).'
-  source_ref: origin/main 259a7d975
-  deploy_identity: 'staging node-b and node-a on c170263001470679805a7025e9fa7d962e308edd (CI 49963730109, activated 2026-12-17T03:17:35Z; Node B 169.18 GiB free, Node A 428.79 GiB free)'
+  slice: 'K9 (WM0/WM1/WM4 proved; WM2/WM3/WM5-WM8 landed; GITHUB_ACTIONS_TOKEN loaded on Node B and 7-day lane-CI Brier clock armed on d@e 2026-12-17T04:02:10Z with 4 polls/errors 0/completed_saved 35; live d@e drills proved WM4 and exercised WM5-WM8/WorldView with recorded gaps/defects) + K10 (complete at 5e8e68439 + f2f8a36e4) + K11 (complete at c17026300) + K12 (active: Autoradio TestFlight Batch 1, stations A0-A5).'
+  source_ref: origin/main 679945cb8
+  deploy_identity: 'staging node-b and node-a on c170263001470679805a7025e9fa7d962e308edd (CI 49963730109, activated 2026-12-17T03:17:35Z; Node B 169.18 GiB free, Node A 428.79 GiB free); d@e guest refreshed to c1702630 at 2026-12-17T04:01:42Z then layered build 2ceefab3d41080f248c00b771c14159e22d45990 at 04:11:50Z (problem doc records site selfdev defects)'
   candidate:
     id: none
     state: none
@@ -169,11 +169,11 @@ now:
     evidence_ref: docs/changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md
     owner_ratification_ref: owner direction 2026-12-16
   belief:
-    believed_state: 'K10 is complete (624 legacy archive files pruned, 34 superseded/historical docs distilled and archived, docs/inbox.md retired). All 9 K9 world-machine stations (WM0-WM8) are landed on origin/main and deployed live on staging (WM8 099620c8b live at 2026-12-16T17:17:56Z; Station S5b home service VMs + HTTP ingress acea8f450 live at 2026-12-16T17:34:55Z).'
-    main_uncertainty: 'For K9: live 7-day lane-CI Brier skill once GITHUB_ACTIONS_TOKEN is provisioned on Node B and d@e staging acceptance drills complete.'
-    next_observation: 'Owner provisioning of GITHUB_ACTIONS_TOKEN on Node B + POST /api/worldmachine/ci-schedule, and d@e staging acceptance drills.'
-  blocker_or_risk: 'K9 7-day lane-CI Brier clock awaits owner provisioning read-only GITHUB_ACTIONS_TOKEN on Node B; K11 follow-ups are wiring a go-choir-s3-backup-freshness timer and retargeting Mac scripts/drive-backup-sync from node-a:/srv/choir-backup to S3.'
-  next_action: 'Execute K12 stations A1-A5 for Autoradio TestFlight Batch 1; finish K9 d@e staging proofs and provision GITHUB_ACTIONS_TOKEN; complete K11 follow-ups (S3 freshness timer, Mac drive-backup-sync retargeting).'
+    believed_state: 'K10 is complete (624 legacy archive files pruned, 34 superseded/historical docs distilled and archived, docs/inbox.md retired). K11 is complete at c17026300. K12 (Autoradio TestFlight Batch 1, stations A0-A5) is active. For K9, all 9 world-machine stations (WM0-WM8) are landed/deployed on staging at c1702630; WM0, WM1 and WM4 are proved (WM4 by live d@e drill 2026-12-17: 30 captures, 25 collisions across all four relations, 47 texture_vs_capture raw-text scores, raw audit ratio 0.5667 with floor 0.05). GITHUB_ACTIONS_TOKEN is loaded on Node B (5000/day; 03:48:44Z) and the 7-day lane-CI Brier clock is armed and running on d@e: POST /api/worldmachine/ci-schedule 2026-12-17T04:02:10.772287Z returned active=true, schedule_id=lane-ci, generation 1, interval 300s; 4 live polls all errors=0 with completed_saved=35 and gateway github_actions.lane_runs upstream=200 (04:02:12, 04:10:35, 04:18:08, 04:23:39); next tick 04:28:39Z; 0 forecasts issued yet. WM5-WM8 remain landed: live tree shows front -> offbeats -> 15 stories with 0 beats, 0 prominence, 0 self-citation, carry weight fallback 0.5 learned=false, consent default/toggle/restore verified, but My notebook revision edit failed 409 lifecycle has no open Texture target work item and L6 chaos --execute aborted pre-flight paper_health 000.'
+    main_uncertainty: 'Whether the armed 7-day lane-CI window yields n >= 30 settled forecasts and >= 0.02 Brier improvement without second-half degradation; whether site selfdev, compute-status, notebook-edit and L6 chaos-host defects are fixed.'
+    next_observation: 'Evaluate lane-ci replay after 2026-12-24T04:02:10Z; repair recorded defects and rerun WM5-WM8/L6 drills on d@e.'
+  blocker_or_risk: 'GITHUB_ACTIONS_TOKEN no longer blocks K9. Residual: 7-day window running (not complete); d@e on Node A reports stale compute/status hibernated + recovery 502 and is unmappable by Node B-only scripts/chaos; stuck clean-rebase site route projection 403 ops pinned refresh/actor work until owner abandon (docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md); My notebook edit 409 blocks editable personalization round-trip; L6 chaos --execute pre-flight paper_health 000; WM6/WM7 live gaps (0 prominence/self-citation, 0 settled carry chains). K11 follow-up S3 freshness timer & alert hygiene is in progress.'
+  next_action: 'Execute K12 stations A1-A5 for Autoradio TestFlight Batch 1; keep the 7-day K9 lane-CI clock running and evaluate after 2026-12-24T04:02:10Z; fix documented site selfdev/compute-status/notebook-edit/chaos-host defects and rerun WM5-WM8/L6 drills; land K11 alert hygiene & S3 freshness timer.'
 receipts: []
 ---
 
