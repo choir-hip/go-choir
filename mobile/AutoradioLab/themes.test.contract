@@ -4,13 +4,13 @@ test "the default pair follows the system scheme, from shared code"
   clock data
   expect state th.id == "chrome-pastel"
   expect state th.scheme == "light"
-  expect state thl.rows.length == 6
+  expect state thl.rows.length == 7
   tap "bar-mark"
   clock settle
   tap "place-settings"
   clock data
   clock settle
-  expect state tc.rows.length == 7
+  expect state tc.rows.length == 8
   expect state tc.rows.0 .id == "default"
   expect state tc.rows.0 .current == true
   expect state tx.sizeBody == 18
@@ -19,6 +19,27 @@ test "the default pair follows the system scheme, from shared code"
   expect state th.id == "liquid-metal"
   expect state th.scheme == "dark"
   expect state tc.scheme == "dark"
+
+test "Gzhel switches cleanly between light porcelain and dark kiln-night schemes"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-settings"
+  clock data
+  clock settle
+  tap "settings-theme-gzhel"
+  clock data
+  clock settle
+  expect state th.id == "gzhel"
+  expect state th.scheme == "light"
+  expect state th.paper == "#F9FAFD"
+  expect state th.accent == "#1440A6"
+  prefer prefers-color-scheme dark
+  clock data
+  expect state th.id == "gzhel"
+  expect state th.scheme == "dark"
+  expect state th.paper == "#0A1324"
+  expect state th.accent == "#74B0FF"
 
 test "Reduce Motion is the system's: the theme's reduced values apply"
   clock data

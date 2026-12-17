@@ -155,19 +155,26 @@ component BarShell
         box position="absolute" inset=0 pointer-events="none" border-top-left-radius=(th.radiusCard * 1.7) border-top-right-radius=(th.radiusCard * 1.7)
           background-color=tint opacity=tintOn
           transition=`opacity ${th.motionFastMs * calm}ms ease, background-color ${th.motionFastMs * calm}ms ease`
-        // the top edge: a hairline and a soft highlight, the lip of the glass
-        box position="absolute" left=0 right=0 top=0 height=1 pointer-events="none" background-color=th.rule opacity=0.22
+        // the top edge: a crisp ceramic rim that glows with the accent while live, plus a soft glazed specular lip
+        box position="absolute" left=0 right=0 top=0 height=1 pointer-events="none"
+          background-color=(heardNow or isPlaying ? th.accent : th.rule)
+          opacity=(heardNow or isPlaying ? 0.5 : 0.28)
+          transition=`opacity ${th.motionFastMs * calm}ms ease, background-color ${th.motionFastMs * calm}ms ease`
           border-top-left-radius=(th.radiusCard * 1.7) border-top-right-radius=(th.radiusCard * 1.7)
         box position="absolute" left=0 right=0 top=1 height=14 pointer-events="none" border-top-left-radius=(th.radiusCard * 1.7) border-top-right-radius=(th.radiusCard * 1.7)
-          background-image="linear-gradient(180deg, rgba(255,255,255,0.35), rgba(255,255,255,0))"
+          opacity=(th.scheme == "dark" ? 0.3 : 1)
+          background-image="linear-gradient(180deg, rgba(255,255,255,0.36), rgba(255,255,255,0))"
         // the content row (content.contract): for a document in the Reader or an embedded web page, one line above the "On:" line that
         // expands upward to the page's actions. The page itself carries no header; it runs down to the top of this lens.
         if onbd == false and layer == "" and ctlMode != ""
           ContentRow()
         // the deck's quiet count: where you are, in a hairline of text at the top of the lens (not over the page)
         if onbd == false and layer == ""
-          row width="100%" align-items="center" justify-content="space-between" gap=8
-            text `On: ${aimTitle} · ${stackCount} in the deck` testId="page-indicator" aria-label=`On ${aimTitle}. ${stackCount} pages in the deck` line-clamp=1 flex=1 min-width=0 font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
+          row width="100%" align-items="center" justify-content="space-between" gap=8 padding="0px 4px" box-sizing="border-box"
+            row align-items="center" gap=6 flex=1 min-width=0
+              box width=3 height=10 aria-hidden=true pointer-events="none" background-color=(heardNow or isPlaying ? th.accent : th.rule)
+                transition=`background-color ${th.motionFastMs * calm}ms ease`
+              text `On: ${aimTitle} · ${stackCount} in the deck` testId="page-indicator" aria-label=`On ${aimTitle}. ${stackCount} ${stackCount == 1 ? "page" : "pages"} in the deck` line-clamp=1 flex=1 min-width=0 font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
             if topAddr.startsWith("pub:")
               button press=moreOfThis(topAddr) testId="story-more" appearance="none" aria-label="More stories like this one"
                 row padding="6px 4px" align-items="center"
@@ -209,19 +216,19 @@ component BarShell
         if lineMode == "setup"
           text setupLine testId="bar-setup" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg line-clamp=1 padding-left=4 animation=enter -exact-exit-animation=leave
         if lineMode == "playing" or lineMode == "paused"
-          column gap=4 animation=enter -exact-exit-animation=leave
+          column gap=4 animation=enter -exact-exit-animation=leave background-color=th.paper2 border-radius=th.radiusControl padding="6px 10px" box-sizing="border-box" width="100%"
             button press=openPage("radio:", "Autoradio") testId="bar-now" appearance="none" width="100%" aria-label=`${lineMode == "playing" ? "Now playing" : "Paused"}, ${loaded}. Open the Autoradio page`
-              row gap=8 align-items="center" width="100%" padding-left=4 min-height=30 testId="bar-text"
+              row gap=8 align-items="center" width="100%" min-height=30 testId="bar-text"
                 if lineMode == "playing"
                   image "symbol:waveform" color=th.accent
                 if lineMode == "paused"
                   image "symbol:pause" color=th.accent
                 column flex=1 min-width=0 gap=1 align-items="flex-start"
-                  text (lineMode == "playing" ? "NOW PLAYING" : "PAUSED") font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=th.muted
+                  text (lineMode == "playing" ? "NOW PLAYING" : "PAUSED") font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=(lineMode == "playing" ? th.accent : th.muted)
                   text loaded font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1 text-align="left"
                 image "symbol:forward-chevron" color=th.muted
-            box testId="bar-progress" height=2 background-color="transparent" opacity=(ri.level == "play" ? 1 : 0.4) transition=`opacity ${th.motionFastMs}ms ease`
-              box height=2 width=`${floor(bi.progress * 100)}%` background-color=th.accent
+            box testId="bar-progress" height=3 background-color=th.rule opacity=(ri.level == "play" ? 1 : 0.4) transition=`opacity ${th.motionFastMs}ms ease`
+              box height=3 width=`${floor(bi.progress * 100)}%` background-color=th.accent
         if lineMode == "listen"
           column gap=3 animation=enter -exact-exit-animation=leave padding-left=4
             if yielded
@@ -264,6 +271,9 @@ component BarShell
           if typing == false and canHandsFree
             button testId="bar-mic" press=micTap appearance="none" width=52 height=48 aria-label=(micOn ? "Hands-free on. Turn it off" : "Hands-free off. Turn it on")
               box position="relative" width=52 height=48
+                if micOn or heardNow
+                  box position="absolute" top=0 left=14 right=14 height=2 background-color=th.accent pointer-events="none"
+                    animation=(heardNow and still == false ? "barPulse 1.4s ease-in-out infinite" : "none")
                 BarGlyph(glyph="mic", caption=(micOn ? "Voice on" : "Voice off"), on=micOn)
           button testId="bar-play" press=radioPlay appearance="none" width=52 height=48 aria-label=playLabel
             BarGlyph(glyph=(isPlaying ? "pause" : "play"), caption=playWord, on=isPlaying)

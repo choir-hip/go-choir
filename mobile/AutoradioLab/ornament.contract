@@ -1,0 +1,96 @@
+// Ceramic and editorial ornaments inspired by Gzhel underglaze porcelain brushwork.
+// Pure Exact SVG and hairlines bound solely to theme tokens (th.accent, th.accent2, th.fg, th.rule, th.muted):
+// adapts to every theme and sings in Gzhel cobalt-on-porcelain. Respects th.reducedMotion strictly.
+use Theme from "@choir/autoradio"
+
+keyframes ornamentBreathe
+  50% opacity=0.42
+
+// The signature masthead double-rule with a centered Gzhel botanical rosette and symmetric cobalt scrollwork.
+// Graces AUTORADIO and AUTOPAPER so both pages feel like facing plates of the same porcelain edition.
+component MastheadRule
+  inject
+    th: Theme
+  view
+    column gap=2 width="100%" aria-hidden=true pointer-events="none"
+      row align-items="center" gap=8 width="100%"
+        box flex=1 height=1 background-color=th.fg opacity=0.72
+        svg viewBox="0 0 96 16" width=96 height=16 fill="none" pointer-events="none"
+          // central four-petal Gzhel diamond rosette
+          path d="M48 1.5 C50 4.2 50 5.8 48 7.4 C46 5.8 46 4.2 48 1.5 Z" fill=th.accent
+          path d="M48 14.5 C50 11.8 50 10.2 48 8.6 C46 10.2 46 11.8 48 14.5 Z" fill=th.accent
+          path d="M41.5 8 C44.2 6 45.8 6 47.4 8 C45.8 10 44.2 10 41.5 8 Z" fill=th.accent
+          path d="M54.5 8 C51.8 6 50.2 6 48.6 8 C50.2 10 51.8 10 54.5 8 Z" fill=th.accent
+          circle cx=48 cy=8 r=1.15 fill=th.accent2
+          // symmetric brushstroke leaves (shaded cobalt slip)
+          path d="M38.5 6.6 C34.5 2.4 29 2.4 25.8 5.6 C29.8 6.6 34.4 7.1 38.5 6.6 Z" fill=th.accent fill-opacity=0.68
+          path d="M38.5 9.4 C34.5 13.6 29 13.6 25.8 10.4 C29.8 9.4 34.4 8.9 38.5 9.4 Z" fill=th.accent fill-opacity=0.68
+          path d="M57.5 6.6 C61.5 2.4 67 2.4 70.2 5.6 C66.2 6.6 61.6 7.1 57.5 6.6 Z" fill=th.accent fill-opacity=0.68
+          path d="M57.5 9.4 C61.5 13.6 67 13.6 70.2 10.4 C66.2 9.4 61.6 8.9 57.5 9.4 Z" fill=th.accent fill-opacity=0.68
+          // delicate sweeping porcelain tendrils and terminal dots
+          path d="M23.5 8 C18.5 4.4 13 4.4 8 8" stroke=th.accent2 stroke-width=1.15 stroke-linecap="round"
+          path d="M19.5 8.2 C16.6 10.8 13.4 11.2 10.6 9.8" stroke=th.accent2 stroke-width=1.0 stroke-linecap="round" stroke-opacity=0.72
+          path d="M72.5 8 C77.5 4.4 83 4.4 88 8" stroke=th.accent2 stroke-width=1.15 stroke-linecap="round"
+          path d="M76.5 8.2 C79.4 10.8 82.6 11.2 85.4 9.8" stroke=th.accent2 stroke-width=1.0 stroke-linecap="round" stroke-opacity=0.72
+          circle cx=4 cy=8 r=1.2 fill=th.accent2
+          circle cx=92 cy=8 r=1.2 fill=th.accent2
+        box flex=1 height=1 background-color=th.fg opacity=0.72
+      box height=1 width="100%" background-color=th.rule
+
+// A light mid-page ceramic section divider: twin tapering hairlines framing a tiny cobalt petal flourish.
+component CeramicDivider
+  inject
+    th: Theme
+  view
+    row align-items="center" gap=8 width="100%" aria-hidden=true pointer-events="none"
+      box flex=1 height=1 background-color=th.rule opacity=0.78
+      svg viewBox="0 0 48 12" width=48 height=12 fill="none" pointer-events="none"
+        path d="M24 2 L27.5 6 L24 10 L20.5 6 Z" fill=th.accent fill-opacity=0.82
+        path d="M16.5 6 C13.5 3.6 10.2 3.8 8.2 6 C10.2 8.2 13.5 8.4 16.5 6 Z" fill=th.accent fill-opacity=0.52
+        path d="M31.5 6 C34.5 3.6 37.8 3.8 39.8 6 C37.8 8.2 34.5 8.4 31.5 6 Z" fill=th.accent fill-opacity=0.52
+        circle cx=4 cy=6 r=1.1 fill=th.accent2 fill-opacity=0.75
+        circle cx=44 cy=6 r=1.1 fill=th.accent2 fill-opacity=0.75
+      box flex=1 height=1 background-color=th.rule opacity=0.78
+
+// Live broadcast wave-diamond emblem beside the on-air status eyebrow. Static when paused or under Reduce Motion.
+component OnAirPulse
+  inject
+    th: Theme
+  props
+    active: bool
+  view
+    row align-items="center" justify-content="center" width=18 height=14 aria-hidden=true pointer-events="none"
+      animation=(active and th.reducedMotion == false ? "ornamentBreathe 1.8s ease-in-out infinite" : "none")
+      svg viewBox="0 0 18 14" width=18 height=14 fill="none" pointer-events="none"
+        path d="M9 3.6 L11.4 7 L9 10.4 L6.6 7 Z" fill=(active ? th.accent : th.muted)
+        if active
+          path d="M4.6 4.4 C3.4 5.8 3.4 8.2 4.6 9.6" stroke=th.accent stroke-width=1.3 stroke-linecap="round"
+          path d="M13.4 4.4 C14.6 5.8 14.6 8.2 13.4 9.6" stroke=th.accent stroke-width=1.3 stroke-linecap="round"
+          path d="M2.2 2.8 C0.6 5.1 0.6 8.9 2.2 11.2" stroke=th.accent2 stroke-width=1.1 stroke-linecap="round" stroke-opacity=0.72
+          path d="M15.8 2.8 C17.4 5.1 17.4 8.9 15.8 11.2" stroke=th.accent2 stroke-width=1.1 stroke-linecap="round" stroke-opacity=0.72
+
+// Miniature Gzhel ceramic rosette medallion for Theme Gallery specimen cards, coloured by the previewed theme itself.
+component SpecimenMedallion
+  props
+    accent: string
+    accent2: string
+  view
+    svg viewBox="0 0 28 28" width=22 height=22 fill="none" aria-hidden=true pointer-events="none"
+      path d="M14 2.5 C16.4 6.2 16.4 9.2 14 12.2 C11.6 9.2 11.6 6.2 14 2.5 Z" fill=accent
+      path d="M14 25.5 C16.4 21.8 16.4 18.8 14 15.8 C11.6 18.8 11.6 21.8 14 25.5 Z" fill=accent
+      path d="M2.5 14 C6.2 11.6 9.2 11.6 12.2 14 C9.2 16.4 6.2 16.4 2.5 14 Z" fill=accent
+      path d="M25.5 14 C21.8 11.6 18.8 11.6 15.8 14 C18.8 16.4 21.8 16.4 25.5 14 Z" fill=accent
+      path d="M6.2 6.2 C8.8 7 10.2 8.4 11 11 C8.4 10.2 7 8.8 6.2 6.2 Z" fill=accent2 fill-opacity=0.72
+      path d="M21.8 6.2 C21 8.8 19.6 10.2 17 11 C17.8 8.4 19.2 7 21.8 6.2 Z" fill=accent2 fill-opacity=0.72
+      path d="M6.2 21.8 C7 19.2 8.4 17.8 11 17 C10.2 19.6 8.8 21 6.2 21.8 Z" fill=accent2 fill-opacity=0.72
+      path d="M21.8 21.8 C19.2 21 17.8 19.6 17 17 C19.6 17.8 21 19.2 21.8 21.8 Z" fill=accent2 fill-opacity=0.72
+      circle cx=14 cy=14 r=2.0 fill=accent2
+
+// Clean cross-platform SVG magnifying glass for search inputs (zero platform-symbol warnings).
+component SearchGlyph
+  props
+    tint: string
+  view
+    svg viewBox="0 0 20 20" width=16 height=16 fill="none" aria-hidden=true pointer-events="none"
+      circle cx=8.8 cy=8.8 r=5.4 stroke=tint stroke-width=1.6
+      path d="M12.9 12.9 L16.8 16.8" stroke=tint stroke-width=1.7 stroke-linecap="round"

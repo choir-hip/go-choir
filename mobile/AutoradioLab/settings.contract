@@ -18,6 +18,7 @@ use SettingsAccount, AboutBuild, SettingsComputer, AboutInfo, DiagnosticStatus f
 use AccountView from "./account-state-types.contract"
 use DeleteView from "./account-types.contract"
 use ToolScroll, Card, Btn, SegmentedTrack, SegmentFace, SelectMark, RowRule, PlainList, dyn from "./ui.contract"
+use SpecimenMedallion, CeramicDivider from "./ornament.contract"
 use ModelsTabBar, ModelsTabBody from "./models.contract"
 use LearnCard from "./learn.contract"
 use SkeletonLine from "./transitions.contract"
@@ -155,8 +156,8 @@ component ModePicker
       ModeSegment(mode="dark", label="Dark", testId="settings-mode-dark")
       ModeSegment(mode="system", label="System", testId="settings-mode-system")
 
-// One theme as a preview card, painted from the card's own colours, faces, radius and shadow (not the app's), so each theme
-// is seen as it will look. `compact` drops the sample paragraph.
+// One theme as a miniature porcelain/paper specimen card, painted from the card's own colours, faces, radius and shadow (not the app's),
+// so choosing a theme (especially Gzhel) feels like lifting a physical edition off a gallery shelf. `compact` keeps the specimen concise.
 component ThemePreview
   inject
     th: Theme
@@ -169,31 +170,45 @@ component ThemePreview
     column width="100%" gap=6 box-sizing="border-box"
       button press=setTheme(t.id) testId=`settings-theme-${t.id}` role="radio" aria-checked=t.current appearance="none" width="100%" box-sizing="border-box"
         aria-label=`${t.name}${t.current ? ", selected" : ""}`
-        column width="100%" box-sizing="border-box" align-items="stretch" gap=10 padding=16 background-color=t.paper border-radius=th.radiusCard box-shadow=t.shadow
-          row align-items="center" gap=8 width="100%"
-            text t.name font-family=th.fontHead font-size="-exact-title2" font-weight=700 color=t.fg text-align="left" flex=1 min-width=0
-            if t.contrast == "AAA"
-              text "AAA contrast" font-family=th.fontLabel font-size="-exact-caption1" color=t.muted
-            if t.current
-              row align-items="center" gap=4
-                image "symbol:checkmark" width=14 height=14 color=t.accent
-                text "In use" font-family=th.fontLabel font-size="-exact-footnote" color=t.accent
-          if compact == false
-            text "The harbor barrier vote moves to Thursday, and the council wants the storm-surge figures first." font-family=th.fontText font-size="-exact-subheadline" line-height=1.45 color=t.fg
-          row gap=8 align-items="center" width="100%"
-            box width=22 height=22 background-color=t.accent border-radius=t.radiusControl
-            box width=22 height=22 background-color=t.accent2 border-radius=t.radiusControl
-            box width=22 height=22 background-color=t.fg border-radius=t.radiusControl
-            box width=22 height=22 background-color=t.muted border-radius=t.radiusControl
-            box width=22 height=22 background-color=t.paper2 border-radius=t.radiusControl
-            row flex=1 min-width=0 justify-content="flex-end"
-              text `${t.scale} · ${t.schemes.replaceAll(",", " + ")}${t.origin == "bundled" ? "" : " · " + t.origin}` font-family=th.fontLabel font-size="-exact-caption1" color=t.muted
-          if compact == false
-            row gap=8 align-items="center"
-              row padding="8px 4px"
-                text "Listen" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=t.accent
-              row padding="8px 4px"
-                text "Ask the desk" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=t.accent
+        column width="100%" box-sizing="border-box" align-items="stretch" background-color=t.paper border-radius=th.radiusCard box-shadow=t.shadow
+          column width="100%" box-sizing="border-box" border-radius=th.radiusCard overflow="hidden"
+            // glazed top crest stripe in the previewed theme's own accent
+            box height=3 width="100%" background-color=t.accent opacity=(t.current ? 1 : 0.52)
+            column width="100%" box-sizing="border-box" align-items="stretch" gap=10 padding="14px 16px 16px 16px"
+              // specimen nameplate header with Gzhel ceramic rosette medallion
+              row align-items="center" gap=8 width="100%"
+                SpecimenMedallion(accent=t.accent, accent2=t.accent2)
+                text t.name font-family=th.fontHead font-size="-exact-title2" font-weight=700 color=t.fg text-align="left" flex=1 min-width=0
+                if t.contrast == "AAA"
+                  text "AAA contrast" font-family=th.fontLabel font-size="-exact-caption2" color=t.muted
+                if t.current
+                  row align-items="center" gap=4
+                    image "symbol:checkmark" width=14 height=14 color=t.accent
+                    text "In use" font-family=th.fontLabel font-size="-exact-footnote" color=t.accent
+              // miniature masthead double-rule
+              column gap=2 width="100%" aria-hidden=true pointer-events="none"
+                box height=1 width="100%" background-color=t.fg opacity=0.65
+                box height=1 width="100%" background-color=t.rule
+              // nested porcelain/paper surface specimen (t.paper2 on t.paper)
+              column width="100%" box-sizing="border-box" gap=8 padding="10px 12px" background-color=t.paper2 border-radius=t.radiusControl
+                if compact == false
+                  row gap=8 width="100%" align-items="stretch"
+                    box width=2 align-self="stretch" background-color=t.accent
+                    text "The harbor barrier vote moves to Thursday, and the council wants the storm-surge figures first." font-family=th.fontText font-size="-exact-subheadline" line-height=1.45 color=t.fg text-align="left" flex=1 min-width=0
+                row gap=6 align-items="center" width="100%"
+                  box width=18 height=18 background-color=t.accent border-radius=t.radiusControl
+                  box width=18 height=18 background-color=t.accent2 border-radius=t.radiusControl
+                  box width=18 height=18 background-color=t.fg border-radius=t.radiusControl
+                  box width=18 height=18 background-color=t.muted border-radius=t.radiusControl
+                  row flex=1 min-width=0 justify-content="flex-end"
+                    text `${t.scale} · ${t.schemes.replaceAll(",", " + ")}${t.origin == "bundled" ? "" : " · " + t.origin}` font-family=th.fontLabel font-size="-exact-caption1" color=t.muted
+              if compact == false
+                row gap=12 align-items="center"
+                  row padding="4px 2px"
+                    text "Listen" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=t.accent
+                  box width=1 height=14 background-color=t.rule
+                  row padding="4px 2px"
+                    text "Ask the desk" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=t.muted
       if t.origin != "bundled" and compact == false
         button press=removeTheme(t.id) testId=`settings-theme-remove-${t.id}` appearance="none"
           text "Remove this theme" font-family=th.fontLabel font-size="-exact-footnote" color=th.danger padding="2px 6px"
@@ -225,6 +240,7 @@ component RootScreen
       PlainList(testId="settings-card-appearance")
         NavRow(address="settings:appearance", title="Appearance in detail", subtitle="Type, depth, a theme from a Texture", testId="settings-nav-appearance")
       text `Showing ${th.name} (${th.scheme})` testId="settings-current" font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted
+      CeramicDivider()
       SectionLabel(label="You and your computer")
       PlainList(testId="settings-card-you")
         NavRow(address="settings:account", title="Account and devices", subtitle=(acctInfo.handle == "" ? "Who is signed in on this phone" : acctInfo.handle), testId="settings-nav-account")

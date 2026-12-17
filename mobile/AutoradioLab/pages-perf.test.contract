@@ -14,7 +14,7 @@ test "cold launch gates Settings and Files resources until opened, and rapid pag
   clock data
   clock settle
   expect state pg.top == "settings:root"
-  expect state tc.rows.length == 7
+  expect state tc.rows.length == 8
   tap "bar-mark"
   clock settle
   tap "place-files"

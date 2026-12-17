@@ -18,10 +18,10 @@ component QueueScrub
     row gap=8 align-items="center" width="100%" testId="queue-audio-progress"
       text qv.elapsedLabel testId="queue-elapsed" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted width=52 font-variant-numeric="tabular-nums"
       column flex=1 min-width=0 height=44 justify-content="center" pan=scrubMove panrelease=scrubEnd testId="queue-scrub" aria-label="Position"
-        row width="100%" height=22 align-items="center" padding-left=11
+        row width="100%" height=22 align-items="center" padding-left=11 box-sizing="border-box"
           box width=`${scrubPct}%` height=4 background-color=th.accent
-          row width=22 height=22 margin-left=-11 justify-content="center"
-            box width=3 height=22 background-color=th.accent
+          row width=22 height=22 margin-left=-11 justify-content="center" align-items="center"
+            box width=3 height=20 background-color=th.accent
           box flex=1 height=4 background-color=th.rule
       text qv.remainingLabel testId="queue-remaining" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted width=60 text-align="right" font-variant-numeric="tabular-nums"
 
@@ -35,22 +35,27 @@ component QueueAudio
   view
     if qv.audio and qv.clip
       Card(level=1, testId="queue-audio", minHeight=0)
-        column padding=16 gap=12
-          column gap=2
-            text "CLIP" font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 color=th.muted
-            text `From ${qv.keepTitle}` font-family=th.fontLabel font-size="-exact-subheadline" color=th.fg line-clamp=2
-          button press=queueDo("keep", "") testId="player-keep" appearance="none" width="100%" aria-label=`Keep listening to ${qv.keepTitle}`
-            Btn(label="Keep listening", primary=false, wide=false)
-          // lane autoradio-joins: the clip's episode page, opened at the clip's time (the queue's `openEpisode` op)
-          if qv.canOpenEpisode
-            button press=queueDo("openEpisode", "") testId="queue-open-episode" appearance="none" aria-label=`Open the episode ${qv.keepTitle}`
-              row min-height=44 align-items="center"
-                text "Open episode" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.muted
+        row padding=14 gap=12 width="100%" box-sizing="border-box" align-items="stretch"
+          box width=3 align-self="stretch" background-color=th.accent aria-hidden=true pointer-events="none"
+          column flex=1 min-width=0 gap=8 align-items="flex-start"
+            column gap=2 width="100%"
+              text "PODCAST CLIP" font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.9 color=th.accent
+              text `From ${qv.keepTitle}` font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=2
+            row gap=12 align-items="center" width="100%" flex-wrap="wrap"
+              button press=queueDo("keep", "") testId="player-keep" appearance="none" aria-label=`Keep listening to ${qv.keepTitle}`
+                Btn(label="Keep listening", primary=false, wide=false)
+              // lane autoradio-joins: the clip's episode page, opened at the clip's time (the queue's `openEpisode` op)
+              if qv.canOpenEpisode
+                box width=1 height=16 background-color=th.rule aria-hidden=true pointer-events="none"
+                button press=queueDo("openEpisode", "") testId="queue-open-episode" appearance="none" aria-label=`Open the episode ${qv.keepTitle}`
+                  row min-height=44 align-items="center"
+                    text "Open episode" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.muted
     // lane autoradio-joins: a whole episode has its page too
     if qv.audio and qv.clip == false and qv.canOpenEpisode
       button press=queueDo("openEpisode", "") testId="queue-open-episode" appearance="none" aria-label="Open the episode"
-        row min-height=44 align-items="center"
+        row min-height=44 align-items="center" gap=6
           text "Open episode" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent
+          image "symbol:forward-chevron" color=th.accent pointer-events="none"
 
 keyframes barWebGrow
   from opacity=0 scale=0.96

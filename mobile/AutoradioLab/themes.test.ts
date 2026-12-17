@@ -19,7 +19,7 @@ import { resetSeam, bindNative, HTTPError, SignedOutError, type Reply } from './
 import { WORDS } from './words.ts';
 import demoJSON from './fixtures/texture/theme-ember.json';
 
-const ALL = ['chrome-pastel', 'depth', 'lantern', 'liquid-metal', 'newsprint', 'signal'];
+const ALL = ['chrome-pastel', 'depth', 'gzhel', 'lantern', 'liquid-metal', 'newsprint', 'signal'];
 const light: T.Host = { scheme: 'light', reduceMotion: false };
 const dark: T.Host = { scheme: 'dark', reduceMotion: false };
 const doc = (id: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ schema_version: 3, id, name: id.toUpperCase(), colors: { paper: '#FFFFFF', fg: '#111111', muted: '#444444', accent: '#0000CC', onAccent: '#FFFFFF' }, ...extra });
@@ -165,9 +165,40 @@ describe('the loader (ThemeLoaderTests)', () => {
     const t = s.current(light); expect(t.scheme).toBe('dark');
     expect(T.ratio(T.rgb(t.onAccent)!, T.rgb(t.accent)!)).toBeGreaterThanOrEqual(3);
   });
-  test('F1 signal is high contrast and the others AA', () => {
+  test('F1 signal and gzhel are high contrast (AAA) and lantern AA', () => {
     const by = Object.fromEntries(store().cards(light).map((c) => [c.id, c]));
-    expect(by.signal.contrast).toBe('AAA'); expect(by.lantern.contrast).toBe('AA');
+    expect(by.signal.contrast).toBe('AAA'); expect(by.gzhel.contrast).toBe('AAA'); expect(by.lantern.contrast).toBe('AA');
+  });
+  test('Gzhel loads in light (porcelain & cobalt) and dark (kiln night) with AAA contrast, reduced motion and bundled immutability', () => {
+    const s = store();
+    s.setTheme('gzhel');
+    expect(s.lockedScheme).toBeNull();
+    // Light scheme: warm porcelain ground and fired cobalt accent
+    const gl = s.current(light);
+    expect(gl.id).toBe('gzhel'); expect(gl.name).toBe('Gzhel'); expect(gl.scheme).toBe('light'); expect(gl.schemes).toBe('light,dark');
+    expect(gl.paper).toBe('#F9FAFD'); expect(gl.paper2).toBe('#ECF2FA'); expect(gl.accent).toBe('#1440A6');
+    expect(gl.fontHead).toBe('ui-serif'); expect(gl.fontText).toBe('ui-serif'); expect(gl.fontLabel).toBe('system-ui');
+    expect(gl.material2).toBe('glass'); expect(gl.material3).toBe('glass');
+    expect(T.contrastProblem(gl)).toBeNull();
+    expect(T.ratio(T.rgb(gl.fg)!, T.rgb(gl.paper)!)).toBeGreaterThanOrEqual(7);
+    expect(T.ratio(T.rgb(gl.muted)!, T.rgb(gl.paper2)!)).toBeGreaterThanOrEqual(7);
+    expect(T.ratio(T.rgb(gl.onAccent)!, T.rgb(gl.accent)!)).toBeGreaterThanOrEqual(4.5);
+    expect(T.ratio(T.rgb(gl.accent)!, T.rgb(gl.paper)!)).toBeGreaterThanOrEqual(4.5);
+    // Dark scheme: midnight cobalt porcelain
+    const gd = s.current(dark);
+    expect(gd.id).toBe('gzhel'); expect(gd.scheme).toBe('dark');
+    expect(gd.paper).toBe('#0A1324'); expect(gd.paper2).toBe('#12203B'); expect(gd.accent).toBe('#74B0FF');
+    expect(T.contrastProblem(gd)).toBeNull();
+    expect(T.ratio(T.rgb(gd.fg)!, T.rgb(gd.paper)!)).toBeGreaterThanOrEqual(7);
+    expect(T.ratio(T.rgb(gd.muted)!, T.rgb(gd.paper2)!)).toBeGreaterThanOrEqual(7);
+    expect(T.ratio(T.rgb(gd.onAccent)!, T.rgb(gd.accent)!)).toBeGreaterThanOrEqual(4.5);
+    expect(T.ratio(T.rgb(gd.accent)!, T.rgb(gd.paper)!)).toBeGreaterThanOrEqual(4.5);
+    // Reduced motion zeroes entrance, stagger, and mark drift
+    const gr = s.current({ scheme: 'light', reduceMotion: true });
+    expect(gr.reducedMotion).toBe(true); expect(gr.motionEnterMs).toBe(0); expect(gr.staggerMs).toBe(0); expect(gr.markDriftS).toBe(0); expect(gr.behindScale3).toBe(1);
+    // Bundled immutability: cannot be shadowed or removed
+    expect(() => s.installFromTexture(doc('gzhel', { name: 'Fake Gzhel' }))).toThrow();
+    expect(s.remove('gzhel')).toBe(false);
   });
   test('F2 stacks reduce to the faces Exact resolves', () => {
     expect(T.face("ui-serif, 'Iowan Old Style', Charter, Georgia, serif")).toBe('ui-serif');

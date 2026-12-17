@@ -197,8 +197,9 @@ component ListGroup
     testId: string
   slot
   view
-    column testId=testId width="100%" box-sizing="border-box" min-width=0 overflow="hidden" border-radius=th.radiusCard background-color=th.paper2
-      children
+    column testId=testId width="100%" box-sizing="border-box" min-width=0 border-radius=th.radiusCard background-color=th.paper2 box-shadow=th.shadow1
+      column width="100%" box-sizing="border-box" min-width=0 overflow="hidden" border-radius=th.radiusCard
+        children
 
 // A plain list: rows on the page's own surface with hairlines between them, no box (the page's one left edge is the rows' left edge). Use it where a list
 // is the page (Podcasts); ListGroup is for a list that sits among other things.
@@ -270,7 +271,7 @@ component SelectMark
       if part
         box width=12 height=2 background-color=th.accent
       if off
-        image "symbol:sf/plus" width=14 height=14 color=th.muted
+        image "symbol:add" width=14 height=14 color=th.muted
 
 // A choice in a set of words (a wrapping row of sections, filters): the chosen word at full strength with a short accent rule under it, the
 // others muted. The rule's space is there in every state (transparent when not chosen), so choosing moves nothing. No capsule, no outline.
