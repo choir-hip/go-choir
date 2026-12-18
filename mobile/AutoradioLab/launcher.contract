@@ -6,8 +6,22 @@
 // testIds: launcher-layer, launcher-search, launcher-open-<address>, launcher-close-<address>, search-hit-<address>,
 // place-<slug> (radio, notebook, paper, textures, files, mail, books, podcasts, settings as glyphs; activity, told, components in More), launcher-nohits.
 use Theme, PageList, LauncherData, LauncherHit from "@choir/autoradio"
-use Layer, Card, stackName, kindOf, kindWord, isFixed, pageName, SectionHeader, RowRule from "./ui.contract"
+use Layer, stackName, kindOf, kindWord, isFixed, pageName, SectionHeader, RowRule from "./ui.contract"
 use SearchGlyph, CeramicDivider from "./ornament.contract"
+
+// A well inside the glass sheet (owner, 2026-12-18: the sheet should be glassy like the bottom input area): a faint wash of the text colour, not a solid slab (and no outline: the design rule),
+// so the glass shows through the key glyphs, the deck and the lists. Same props as Card; the wash sits under the content as the lens's does (bar.contract).
+component GlassWell
+  inject
+    th: Theme
+  props
+    testId: string
+    minHeight: number
+  slot
+  view
+    column testId=testId position="relative" min-height=minHeight border-radius=th.radiusCard
+      box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=th.radiusCard background-color=th.fg opacity=0.05
+      children
 
 component PlaceRow
   inject
@@ -124,14 +138,15 @@ component Launcher
           // subtle ceramic sheet grip at the crown of the navigator
           row width="100%" justify-content="center" padding="0px 0px 4px 0px" aria-hidden=true pointer-events="none"
             box width=36 height=3 background-color=th.rule opacity=0.72
-          row align-items="center" gap=8 width="100%" padding="0px 12px" box-sizing="border-box" background-color=th.paper2 border-radius=th.radiusControl
+          row align-items="center" gap=8 width="100%" padding="0px 12px" box-sizing="border-box" position="relative" border-radius=th.radiusControl
+            box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=th.radiusControl background-color=th.fg opacity=0.05
             SearchGlyph(tint=th.muted)
             input type="search" value=lq input=editLq placeholder="Search the paper and your pages" aria-label="Search" testId="launcher-search" flex=1 min-width=0
               font-family=th.fontText font-size=17 color=th.fg min-height=44 padding="8px 0px" border-width=0 background-color="transparent"
               ::placeholder
                 color=th.muted
           if lnc.hasQuery
-            Card(level=1, testId="launcher-hits-card", minHeight=0)
+            GlassWell(testId="launcher-hits-card", minHeight=0)
               column width="100%" padding="4px 14px" box-sizing="border-box" gap=0
                 for h, hi in shownHits key=h.address
                   if hi > 0
@@ -149,7 +164,7 @@ component Launcher
             if shownHits.length == 0 and shownNote == ""
               text "Nothing found." testId="launcher-nohits" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted
           if lnc.hasQuery == false
-            Card(level=1, testId="launcher-key-card", minHeight=0)
+            GlassWell(testId="launcher-key-card", minHeight=0)
               row flex-wrap="wrap" gap=0 width="100%" padding="8px 4px" box-sizing="border-box" testId="launcher-key-pages"
                 // nine glyphs: a row holds `cols` of them (3), so three even rows
                 KeyGlyph(slug="radio", name="Autoradio", address="radio:", cols=3)
@@ -163,14 +178,14 @@ component Launcher
                 KeyGlyph(slug="settings", name="Settings", address="settings:root", cols=3)
             CeramicDivider()
             SectionHeader(label="In the deck, top first")
-            Card(level=1, testId="launcher-deck-card", minHeight=0)
+            GlassWell(testId="launcher-deck-card", minHeight=0)
               column width="100%" padding="4px 14px" box-sizing="border-box" gap=0
                 for a, i in stackAddrs key=a
                   if i > 0
                     RowRule(indent=0)
                   StackRow(address=a, index=i)
             SectionHeader(label="More")
-            Card(level=1, testId="launcher-more-card", minHeight=0)
+            GlassWell(testId="launcher-more-card", minHeight=0)
               column width="100%" padding="4px 14px" box-sizing="border-box" gap=0
                 PlaceRow(slug="activity", name="Activity", address="activity:", line="What your computer has been doing")
                 RowRule(indent=0)

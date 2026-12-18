@@ -160,13 +160,14 @@ A commit subject ends with its class and rollback, for example
 - Guest-security paths need the `Security-Effect` and
   `Security-Effect-Reviewed-By` trailers (`scripts/check-guest-security-epoch`).
   Never write a review trailer that no review backs.
-- Models (owner, 2026-12-16): Gemini 4 Neon (`antigravity`/`gemini-4-neon`) for
-  orchestration (Sonnet does not orchestrate); Opus for open-ended design only;
-  for workers (investigation, building, testing), use Claude Sonnet 5.5 through
-  Antigravity (`antigravity`/`claude-sonnet-5-5`) first to conserve tokens,
-  falling back to DeepSeek v4.1 Flash via OpenCode
-  (`opencode`/`opencode-go/deepseek-v4.1-flash`) when Antigravity Sonnet runs
-  low (not Hydrogen, not OMP). Builders work in their own worktrees; a push to a `lane/<name>`
+- Models (owner, 2026-12-16, updated 2026-12-18): Gemini 4 Neon
+  (`antigravity`/`gemini-4-neon`) for orchestration and for open-ended design
+  (Opus is no longer the default for design; Sonnet does not orchestrate); for
+  workers (investigation, building, testing), split the work evenly between
+  DeepSeek v4.1 Flash via OpenCode (`opencode`/`opencode-go/deepseek-v4.1-flash`)
+  and Claude Sonnet 5.5 (`claudeAgent`/`claude-sonnet-5-5`, or
+  `antigravity`/`claude-sonnet-5-5` while Antigravity quota allows), balanced
+  between the two (not Hydrogen, not OMP). Builders work in their own worktrees; a push to a `lane/<name>`
   branch runs CI on GitHub Actions with no deploy, and that is where a
   builder's full suite runs (owner, 2026-12-01: "I don't want GitHub actions
   behind a flag"). The build VM was removed on 2026-12-06 (owner); builders compile on the Mac in their lanes. Never `pkill`; kill only your own PIDs.

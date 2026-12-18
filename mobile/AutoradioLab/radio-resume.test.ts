@@ -7,6 +7,8 @@
 //  P5  the listener's pause is kept: an entry paused when the app died (the place, or a lock-screen pause the deck journalled after the place) waits on air for Play, nothing plays,
 //      the hold is not called for it again and again; Play takes it up at its place and the radio goes on after it.
 //  P6  a resumed entry that cannot start goes to the next saved entry (failed by the phone, never heard).
+//  P8  opening on an entry under way says where we are first: a welcome-back line (a deck item of its own, never on the sheet or posted) plays and the entry is held right behind it; a pause of
+//      five minutes or more is let go of (the line, then the entry), a younger pause or one with no time stays (listen-place.test.ts, radio-runtime.test.ts W1 to W8).
 //  P7  the place is written when a new entry is on air or the listener pauses, and otherwise at most every PLACE_EVERY_MS while it moves; a sign-out removes it.
 // Through the bridge (the app's mutations, with the network hanging):
 //  B1  a relaunch with an entry on air: the first hold hands it to the deck with no request made and no opening placed in front of it.
@@ -42,7 +44,7 @@ class FakeDeck implements DeckPort {
   played: DeckItem[] = []; ops: DeckOp[] = []; current?: DeckItem;
   line(type: DeckEvent['type'], item: string, o: Partial<DeckEvent> = {}): void {
     this.seq += 1;
-    this.journal.push({ seq: this.seq, type, item, at: '2026-12-10T10:00:00Z', block: 0, seconds: 0, final: 0, rendered: false, end: '', command: '', reason: '', ...o });
+    this.journal.push({ seq: this.seq, type, item, at: new Date(clock.ms || 1).toISOString(), block: 0, seconds: 0, final: 0, rendered: false, end: '', command: '', reason: '', ...o });
   }
   async state(): Promise<DeckState> {
     return { why: this.why, item: this.item, block: this.block, seconds: this.seconds, duration: 0, place: this.place, held: this.held.map((h) => h.id), seq: this.seq, acked: this.acked, journal: this.journal.filter((l) => l.seq > this.acked) };
@@ -110,7 +112,8 @@ describe('the listener\'s place, through the runtime', () => {
     await b.restore(); await idle();
     expect(b.store.onAir()?.id).toBe(id); expect(b.store.entry(id)?.ended).toBeUndefined();
     expect(b.store.pending.length).toBe(pending);                                   // no `failed` op
-    expect(deck2.played.map((i) => [i.id, i.seconds])).toEqual([[id, 125]]);
+    expect(deck2.played.map((i) => i.id)).toEqual(['welcome-back-' + id]);          // opening on it under way: the line first
+    expect(deck2.held.map((i) => [i.id, i.seconds])).toEqual([[id, 122]]);           // the entry right behind it, three seconds back from the place so it does not come in mid-word
   });
 
   test('P2 speech is taken up at the paragraph the voice was in; the place then counts paragraphs of the whole text', async () => {
@@ -123,8 +126,10 @@ describe('the listener\'s place, through the runtime', () => {
     expect(decodePlace(files.get('place'))).toMatchObject({ id: 's', para: 1, digest: digestOf(handed) });
     const deck2 = deck.killed(); const b = make(deck2);
     await b.restore(); await idle();
-    expect(deck2.played[0].paragraphs).toBe('Two of s.\n\nThree of s.');
-    deck2.place = { entry: 's', digest: digestOf(deck2.played[0].paragraphs), start: deck2.played[0].paragraphs.indexOf('Three'), length: 5, seconds: 0, total: 0 }; await b.peek();
+    expect(deck2.held[0].paragraphs).toBe('Two of s.\n\nThree of s.');
+    deck2.end(); await b.pump(); await idle();                                       // the welcome-back line is heard; the story goes on from the paragraph
+    const said = deck2.current!.paragraphs;
+    deck2.place = { entry: 's', digest: digestOf(said), start: said.indexOf('Three'), length: 5, seconds: 0, total: 0 }; await b.peek();
     expect(b.listenPlace()).toMatchObject({ id: 's', para: 2, digest: digestOf(handed) });       // the whole text's paragraph, so a second relaunch is not off by one
   });
 
@@ -133,10 +138,10 @@ describe('the listener\'s place, through the runtime', () => {
     a.director.applyFromDesk(placeOp(story('s')), 'extend'); a.director.advanceIfIdle(); await idle(); await a.pump();
     files.set('place', encodePlace({ id: 'other', seconds: 0, para: 2, digest: 'x', paused: true }));
     let deck2 = deck.killed(); let b = make(deck2); await b.restore(); await idle();
-    expect(deck2.played[0].paragraphs.startsWith('One of s.')).toBe(true);                     // and not paused: the place was not this entry's
+    expect(deck2.held[0].paragraphs.startsWith('One of s.')).toBe(true);                       // and not paused: the place was not this entry's
     files.set('place', encodePlace({ id: 's', seconds: 0, para: 2, digest: digestOf('other words'), paused: false }));
     deck2 = deck.killed(); b = make(deck2); await b.restore(); await idle();
-    expect(deck2.played[0].paragraphs.startsWith('One of s.')).toBe(true);
+    expect(deck2.held[0].paragraphs.startsWith('One of s.')).toBe(true);
     expect(resumeText('a\n\nb', 1, digestOf('a\n\nb'))).toBe('b'); expect(resumeText('a\n\nb', 5, digestOf('a\n\nb'))).toBeUndefined();
     expect(paragraphAt('a\n\nb\n\nc', 0)).toBe(0); expect(paragraphAt('a\n\nb\n\nc', 3)).toBe(1); expect(paragraphAt('a\n\nb\n\nc', 6)).toBe(2);
   });
@@ -150,8 +155,8 @@ describe('the listener\'s place, through the runtime', () => {
     const deck2 = deck.killed(); const b = make(deck2);
     await b.restore(); await idle();
     expect(b.store.entry('a')?.state).toBe('heard');
-    expect(b.store.onAir()?.id).toBe('b'); expect(deck2.played.map((i) => i.id)).toEqual(['b']);
-    expect(deck2.played[0].paragraphs.startsWith('One of b.')).toBe(true);
+    expect(b.store.onAir()?.id).toBe('b'); expect(deck2.played.map((i) => i.id)).toEqual(['welcome-back-b']); expect(deck2.held[0].id).toBe('b');
+    expect(deck2.held[0].paragraphs.startsWith('One of b.')).toBe(true);
   });
 
   test('P4b lock-screen skip journalled while frozen settles the skipped entry and takes up the next entry instead of replaying', async () => {
@@ -169,7 +174,7 @@ describe('the listener\'s place, through the runtime', () => {
     expect(b.store.entry('s1')?.state).toBe('skipped');
     expect(b.store.entry('s1')?.ended?.outcome).toBe('skipped');
     expect(b.store.onAir()?.id).toBe('s2');
-    expect(deck2.played.map((i) => i.id)).toEqual(['s2']);
+    expect(deck2.played.map((i) => i.id)).toEqual(['welcome-back-s2']); expect(deck2.held[0].id).toBe('s2');
   });
 
   test('P5 a pause the listener made is kept across the relaunch; Play takes the entry up and the radio goes on after it', async () => {
@@ -294,7 +299,7 @@ describe('the launch starts from what the phone holds (the bridge)', () => {
     const d = disk({ [SHEET_FILE]: await savedSheet('a', ['b', 'c']) });
     await radioHold(d.storage, nativeFacts as never);
     await radioHold(d.storage, nativeFacts as never);
-    expect(deck.played.map((i) => i.id)).toEqual(['a']);
+    expect(deck.played.map((i) => i.id)).toEqual(['welcome-back-a']); expect(deck.held[0]?.id).toBe('a');      // the line first, the entry held right behind it
     const r = await getRadio(d.storage, nativeFacts as never, false);
     expect(r.rt.store.sheet.entries.some((e) => e.kind === 'opening')).toBe(false);
     expect(r.rt.store.ahead().map((e) => e.id)).toEqual(['b', 'c']);
@@ -334,7 +339,7 @@ describe('the launch starts from what the phone holds (the bridge)', () => {
     const store = await contentStore(d.storage);
     await store!.put(newItem({ id: 'pub:/pub/held', kind: 'story', title: 'Held', text: 'The first line.\nThe second line.', date: null, address: 'pub:/pub/held' }));
     await radioHold(d.storage, nativeFacts as never); await radioHold(d.storage, nativeFacts as never);
-    expect(deck.played.map((i) => i.paragraphs)).toEqual(['The first line.\n\nThe second line.']);
+    expect(deck.played.map((i) => i.id.startsWith('welcome-back-'))).toEqual([true]); expect(deck.held[0]?.paragraphs).toBe('The first line.\n\nThe second line.');
     expect(urls.filter((u) => u.includes('/resolve'))).toEqual([]);
   });
 
@@ -347,6 +352,19 @@ describe('the launch starts from what the phone holds (the bridge)', () => {
     expect(deck.played.map((i) => [i.id, i.paragraphs])).toEqual([['a', 'Two of a.\n\nThree of a.']]);
     expect(q.playing || deck.why === 'playing').toBe(true);
   });
+
+  test('B5b a place paused six minutes ago: the hold says the welcome-back line and plays on; a pause of two minutes waits', async () => {
+    const paused = (agoMs: number) => encodePlace({ id: 'a', seconds: 0, para: 1, digest: digestOf(story('a').text!), paused: true, pausedAt: clock.ms - agoMs });
+    let deck = new FakeDeck(); packageDeck(deck);
+    let d = disk({ [SHEET_FILE]: await savedSheet('a', ['b']), [PLACE_FILE]: paused(2 * 60_000) });
+    await radioHold(d.storage, nativeFacts as never); await radioHold(d.storage, nativeFacts as never);
+    expect(deck.played).toEqual([]);
+    await wipeRadio(d.storage); resetRadio();
+    deck = new FakeDeck(); packageDeck(deck);
+    d = disk({ [SHEET_FILE]: await savedSheet('a', ['b']), [PLACE_FILE]: paused(6 * 60_000) });
+    await radioHold(d.storage, nativeFacts as never); await radioHold(d.storage, nativeFacts as never);
+    expect(deck.played.map((i) => i.id)).toEqual(['welcome-back-a']); expect(deck.held[0]).toMatchObject({ id: 'a', paragraphs: 'Two of a.\n\nThree of a.' });
+  }, 15_000);
 
   test('B6 sign-out removes the place with the sheet: the next radio takes nothing up', async () => {
     const deck = new FakeDeck(); packageDeck(deck);

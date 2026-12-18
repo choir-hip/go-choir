@@ -14,14 +14,14 @@ import { Director, previousRestartsCurrent, plan as planEntry, type Command, typ
 import { RunSheetStore, NO_REPORT, type AirReport, type Poster, type Storage } from './runsheet-store.ts';
 import { audioSpec, displayTitle, estimateSeconds, kindWord } from './runsheet-entries.ts';
 import { clockLabel } from './radio-model.ts';
-import { clock } from './clock.ts';
+import { clock, now as clockNow } from './clock.ts';
 import { item as deckItem, DECK_HELD_MAX, type DeckEvent, type DeckItem, type DeckPort, type DeckState } from './deck.ts';
 import { syncHeld } from './deck-ops.ts';
 import { stripCitations } from './citation-text.ts';
 import { parseEpisodeKey } from './podcast-model.ts';
 import { refusedHere } from './refused.ts';
 import type { Entry } from './runsheet-model.ts';
-import { decodePlace, encodePlace, paragraphAt, placeDue, resumeText, type ListenPlace } from './listen-place.ts';
+import { decodePlace, encodePlace, paragraphAt, placeDue, resumeText, shouldAutoplayOnLaunch, type ListenPlace } from './listen-place.ts';
 import { digestOf } from './radio-follow.ts';
 import { recordPlayback, type PlaybackAction } from './telemetry.ts';
 
@@ -100,6 +100,41 @@ const SPEAKS = new Set<Entry['kind']>(['opening', 'transition', 'story', 'answer
 /** What the voice names a spoken entry (its segment): the entry's kind for the ones it distinguishes, a story for the rest. */
 const segmentOf = (k: Entry['kind']): string => (k === 'opening' || k === 'transition' || k === 'answer' || k === 'result' || k === 'mail' ? k : 'story');
 
+/** A title as the voice may say it: one line, no trailing punctuation, not too long, and never an address, a route or an id (those come out as ''). */
+function crisp(t: string): string {
+  let s = t.replace(/\s+/g, ' ').trim().replace(/[\s.!?:;,\u2014-]+$/u, '');
+  if (/^(?:https?:|pub:|rs:|clip:|episode:|file:|take:|\/)/i.test(s) || /^[a-z]{1,2}-[0-9a-f]{8,}/i.test(s) || /^[0-9a-f-]{24,}$/i.test(s)) return '';
+  if (s.length > 80) { s = s.slice(0, 80); const sp = s.lastIndexOf(' '); if (sp > 40) s = s.slice(0, sp); s = s.replace(/[\s.!?:;,\u2014-]+$/u, ''); }
+  return s;
+}
+/** What the voice calls an entry in a signpost: a podcast by its show (else its title), anything else by its title. */
+function nameOf(e: Entry): string {
+  if (e.kind === 'clip' || e.kind === 'episode') return crisp(e.source?.label ?? '') || crisp(e.title);
+  return crisp(displayTitle(e));
+}
+
+/** The one sentence the radio says when it opens by itself on an entry already under way (owner, 2026-12-18: "I just open the app and it opens straight into the middle of a podcast. Very jarring"):
+ *  the time of day, what it is picking up with (a podcast by its show), and up to two stories after it. '' for an opening or a transition, which are introductions already. Pure: the clock is `now`. */
+export function buildWelcomeBackLine(air: Entry, ahead: readonly Entry[], now: Date): string {
+  if (air.kind === 'opening' || air.kind === 'transition') return '';
+  const h = now.getHours();
+  const opener = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const names: string[] = [];
+  for (const e of ahead) {
+    if (names.length >= 2) break;
+    if (e.kind === 'transition' || e.kind === 'opening') continue;
+    const n = nameOf(e);
+    if (n !== '' && !names.includes(n)) names.push(n);
+  }
+  const now_ = nameOf(air);
+  return `${opener}, picking up ${now_ === '' ? 'where you left off' : 'with ' + now_}${names.length > 0 ? ' — and after that, ' + names.join(' and ') : ''}.`;
+}
+/** The id of the transient line spoken before `airId`: never on the sheet, never posted (a deck item only). */
+const WELCOME_PREFIX = 'welcome-back-';
+const welcomeId = (airId: string): string => WELCOME_PREFIX + airId;
+/** Maps a welcome-back item id back to the entry it introduces; other item ids pass through unchanged. */
+const targetItemId = (itemId: string): string => (itemId.startsWith(WELCOME_PREFIX) ? itemId.slice(WELCOME_PREFIX.length) : itemId);
+
 export class RadioRuntime {
   readonly store: RunSheetStore;
   readonly director: Director;
@@ -109,6 +144,7 @@ export class RadioRuntime {
   private resolvers: Partial<Resolvers>;
   private native?: { facts(): Promise<NativeFacts> };
   private onChange?: () => void;
+  private now: () => Date;
   private hasWords: (route: string) => boolean = () => true;                 // a host with no prefetcher (tests, the web) starts from its resolver
   private prefetchWords: (route: string) => Promise<void> = async () => undefined;
   private facts: NativeFacts = NO_FACTS;
@@ -136,6 +172,7 @@ export class RadioRuntime {
   private epoch = 0;
 
   constructor(d: RuntimeDeps) {
+    this.now = d.now ?? clockNow;
     this.deck = d.deck; this.resolvers = d.resolvers ?? {}; this.native = d.native; this.onChange = d.onChange;
     this.hasWords = d.hasWords ?? this.hasWords; this.prefetchWords = d.prefetchWords ?? this.prefetchWords;
     this.placeStore = d.place;
@@ -168,17 +205,25 @@ export class RadioRuntime {
     } catch { /* telemetry never breaks playback */ }
   }
   /** Play this now. What was on air is cut at where it was; what was ahead stays ahead. */
-  play(e: Entry, words?: Words): void { this.parked = undefined; this.director.playNow(e, words, this.report()); }
+  play(e: Entry, words?: Words): void { this.parked = undefined; this.dropWelcome(); this.director.playNow(e, words, this.report()); }
   playNext(e: Entry, words?: Words): void { this.director.playNext(e, words); }
   queue(e: Entry, words?: Words): void { this.director.queue(e, words); }
   remove(index: number): void { this.director.remove(index); }
-  playUpcoming(index: number): void { this.parked = undefined; this.director.playUpcoming(index); }
+  playUpcoming(index: number): void { this.parked = undefined; this.dropWelcome(); this.director.playUpcoming(index); }
   clear(): void { this.director.clearUpcoming(); }
   /** Skip, next, a swipe on the card, the lock screen's next: one op. A clip the listener explicitly chose "Keep listening" on settles as heard/finished rather than skipped. */
   skip(): void {
     const air = this.store.onAir();
     const rep = this.report();
     this.parked = undefined;
+    const lead = this.lead;
+    if (air && lead && lead.air === air.id && this.deckState?.item === lead.id) {
+      // The welcome-back line is what plays: a skip ends the line and goes on into the entry the line was introducing. The entry itself is not skipped (it was never heard, and is not the listener's to skip yet).
+      this.note('advance', air.id, 'skip_welcome');
+      this.lead = undefined; this.welcomePending.delete(air.id);
+      this.chain = this.chain.then(async () => { const s = await this.deck.play(lead.item); if (s) this.deckState = s; this.deckDirty = true; await this.keepHeld(false); }).then(() => undefined, () => undefined);       // in the pump's chain, as a stop is: the answer that pumps waits for it
+      return;
+    }
     if (air && air.kind === 'clip' && this.kept.has(air.id)) {
       this.note('advance', air.id, 'keep_end_finish');
       this.director.wants = true;
@@ -187,7 +232,7 @@ export class RadioRuntime {
       if (!this.store.onAir()) this.command({ kind: 'stop', gen: this.director.generation });
       return;
     }
-    if (air) this.note('advance', air.id, 'skip');
+    if (air) { this.welcomePending.delete(air.id); this.note('advance', air.id, 'skip'); }
     this.director.next(rep);
   }
   /** Play or pause what is on air; with nothing on air, start what is next (or say the host should open the radio). */
@@ -197,15 +242,15 @@ export class RadioRuntime {
     if (air && this.parked === air.id) {
       // The listener had paused it before the relaunch: Play takes it up at its place (the deck has never been handed it in this launch, so a `resume` would play the deck's next held item instead).
       this.note('resume', air.id, 'parked_resume');
-      this.parked = undefined; this.pauseEpoch += 1; this.listenerPaused = false; this.director.wants = true;
+      this.parked = undefined; this.pauseStamp = undefined; this.restoredPause = undefined; this.livePauseAt = undefined; this.pauseEpoch += 1; this.listenerPaused = false; this.director.wants = true;
       if (st.item !== air.id && !this.pendingStarts.some((e) => e.id === air.id)) this.pendingStarts.push(air);
       await this.pump();
       return 'resumed';
     }
     if (air) {
-      if (st.why === 'playing') { this.note('pause', air.id, 'listener'); this.pauseEpoch += 1; this.listenerPaused = true; await this.deck.act('pause'); return 'paused'; }
+      if (st.why === 'playing') { this.note('pause', air.id, 'listener'); this.pauseEpoch += 1; this.listenerPaused = true; this.pauseStamp = undefined; this.restoredPause = undefined; this.livePauseAt = undefined; await this.deck.act('pause'); return 'paused'; }
       this.note('resume', air.id, 'listener');
-      this.pauseEpoch += 1; this.listenerPaused = false;
+      this.pauseEpoch += 1; this.listenerPaused = false; this.pauseStamp = undefined; this.restoredPause = undefined; this.livePauseAt = undefined;
       await this.deck.act('resume'); return 'resumed';
     }
     this.director.advanceIfIdle();
@@ -270,7 +315,7 @@ export class RadioRuntime {
     const air = this.store.onAir(), st = this.deckState;
     const spec = air ? audioSpec(air) : undefined;
     const why = st?.why ?? 'empty';
-    const duration = st?.duration ?? 0, raw = air && spec ? (st?.seconds ?? 0) : 0;
+    const onLead = this.leadOn(st), duration = onLead ? 0 : st?.duration ?? 0, raw = air && spec ? (onLead ? this.lead?.item.seconds ?? 0 : st?.seconds ?? 0) : 0;      // while the welcome-back line speaks, the entry shows the place it will take up at
     const elapsed = duration > 0 ? Math.min(raw, duration) : raw;       // the audio's place can run a moment past its length before the deck ends it: never shown past the end
     return {
       onAir: air !== undefined, current: air ? displayTitle(air) : '', currentKind: air ? kindWord(air) : '', audio: spec !== undefined,
@@ -336,6 +381,7 @@ export class RadioRuntime {
     lines.forEach((l, i) => { if (l.type === 'started') lastStart.set(l.item, i); });
     for (let i = 0; i < lines.length; i++) this.read(lines[i], (id) => (lastStart.get(id) ?? -1) > i);
     lap('hold: pump: journal read');
+    if (this.lead && st.item !== this.lead.id && this.pumpCount > this.lead.pump) this.lead = undefined;      // the line is over (heard, skipped or replaced; its journal lines are read above): the entry plays
     if (lines.length > 0) {
       this.lastSeq = lines[lines.length - 1].seq;
       await this.deck.ack(this.lastSeq);
@@ -392,6 +438,15 @@ export class RadioRuntime {
           else if (l.command === 'play') this.note('resume', air.id, 'remote_play');
           else if (l.command === 'toggle' && this.deckState?.why === 'playing') this.note('pause', air.id, 'remote_toggle');
         }
+        if (l.command === 'pause') {
+          const ms = Date.parse(l.at);
+          if (Number.isFinite(ms) && ms > 0) {
+            this.livePauseAt = { id: targetItemId(l.item), at: ms };
+            this.pauseStamp = undefined; this.restoredPause = undefined;
+          }
+        } else if (l.command === 'play') {
+          this.pauseStamp = undefined; this.livePauseAt = undefined; this.restoredPause = undefined;
+        }
         this.remote(l);
         break;
       }
@@ -415,6 +470,7 @@ export class RadioRuntime {
 
   /** A lock-screen or headset command. The deck acted on it at once (Deck.swift `remoteNext`, `remotePrevious`): the line says where the item was when it came, and this makes the sheet agree. */
   private remote(l: DeckEvent): void {
+    if (this.lead && l.item === this.lead.id) return;       // a command on the welcome-back line is the line's, not the entry's: the deck skipped or restarted the line, and the entry it introduces plays on from the deck's held list
     const where: AirReport = { block: l.block, seconds: l.seconds, at: l.at };
     if (l.command === 'next') {
       const air = this.store.onAir();
@@ -457,6 +513,12 @@ export class RadioRuntime {
   parked?: string;
   /** The entry the restore found on air and took up (playing or parked): the launch's start is that (radio-bridge.ts `holdInner`). */
   tookUp?: string;
+  /** The welcome-back line to speak before an entry the launch took up (by the entry's id): used once, by that entry's first start. */
+  private welcomePending = new Map<string, string>();
+  /** The welcome-back line the deck is speaking, with the entry it introduces (held right behind it) and the pump that handed it over. */
+  private lead?: { id: string; air: string; item: DeckItem; pump: number };
+  private leadOn(st: DeckState | undefined): boolean { return this.lead !== undefined && st?.item === this.lead.id; }
+  private dropWelcome(): void { this.welcomePending.clear(); this.lead = undefined; }
   /** Where the relaunch takes an entry up (its id): used once, by its first start. */
   private resumeAt = new Map<string, ListenPlace>();
   /** An entry taken up mid-way: the paragraph it was taken up at, the whole text's digest, and the text handed (so the place counts paragraphs of the whole text). */
@@ -486,6 +548,7 @@ export class RadioRuntime {
 
   private async startEntryInner(e: Entry, st: DeckState): Promise<void> {
     if (st.item === e.id) return;                               // the deck is already playing it
+    if (this.lead && this.lead.air === e.id && st.item === this.lead.id) return;      // its welcome-back line is playing, the entry held right behind it
     const gen = this.director.generation, epoch = this.epoch, pe = this.pauseEpoch;
     const p = planEntry(e, this.director.provided.get(e.id), audioSpec(e));
     let item: DeckItem | undefined, why = '';
@@ -508,13 +571,24 @@ export class RadioRuntime {
       }
     } catch (err) { if (refusedHere(err)) return; why = 'it could not be loaded'; notedError = true; this.note('error', e.id, reasonCodeOf(why)); }   // an Exact refusal is this answer let go, not a failed story: the next hold starts it again
     // cut, skipped or signed out while the words were being fetched: never played late
-    if (epoch !== this.epoch || this.director.generation !== gen || this.director.playingId !== e.id) return;
-    if (!item) { if (!notedError) this.note('error', e.id, reasonCodeOf(why)); console.log(`radio: ${e.id} did not start: ${why}`); this.director.failedToStart(e.id, why); return; }
+    if (epoch !== this.epoch || this.director.generation !== gen || this.director.playingId !== e.id) { this.welcomePending.delete(e.id); return; }
+    if (!item) { this.welcomePending.delete(e.id); if (!notedError) this.note('error', e.id, reasonCodeOf(why)); console.log(`radio: ${e.id} did not start: ${why}`); this.director.failedToStart(e.id, why); return; }
+    const savedResume = this.resumeAt.get(e.id);
     item = this.takeUp(e.id, item);
     this.known.set(e.id, item);
     this.startedAt.set(e.id, this.pumpCount);
     if (!this.launchPlayNoted) { this.launchPlayNoted = true; this.note('recover', e.id, 'launch_deck_play'); }
-    const played = await this.deck.play(item);
+    const line = this.welcomePending.get(e.id);
+    this.welcomePending.delete(e.id);
+    let played: DeckState | undefined;
+    if (line) {
+      // Opening the app on an entry under way: say where we are first. The line is a deck item of its own (never on the sheet, never posted), and the entry is held right behind it so it rolls in with no gap.
+      const li = deckItem({ id: welcomeId(e.id), kind: 'speech', title: 'Welcome back', document: 'welcome:' + e.id, paragraphs: line, requiresPreviousHeard: false, segment: 'opening' });
+      this.lead = { id: li.id, air: e.id, item, pump: this.pumpCount };
+      this.known.set(li.id, li);
+      played = await this.deck.play(li);
+      try { await this.deck.enqueue(item, 0); } catch { if (savedResume) this.resumeAt.set(e.id, savedResume); /* the line plays alone and the entry is started after it (`replayOnAir`) */ }
+    } else played = await this.deck.play(item);
     if (played) { this.deckState = played; this.observePlace(played.place); }
     this.deckDirty = true;
     if (this.pauseEpoch !== pe && this.listenerPaused) {
@@ -529,7 +603,7 @@ export class RadioRuntime {
     const at = this.resumeAt.get(id);
     if (!at) return it;
     this.resumeAt.delete(id);
-    if (it.kind === 'audio') return at.seconds > 0 ? { ...it, seconds: at.seconds } : it;
+    if (it.kind === 'audio') return at.seconds > 0 ? { ...it, seconds: at.seconds > 5 ? Math.max(0, at.seconds - 3) : at.seconds } : it;      // a few seconds back, so the audio does not come in mid-word
     const rest = resumeText(it.paragraphs, at.para, at.digest);
     if (rest === undefined) return it;
     this.resumeBase.set(id, { para: at.para, digest: at.digest, text: rest });
@@ -668,7 +742,7 @@ export class RadioRuntime {
     if (!air || this.director.playingId !== air.id || this.parked === air.id) return;
     if (this.facts.turnOpen) return;                       // the listener is speaking: an entry that ended waits for the turn, and so does its replay
     if (this.inPump || this.starting.has(air.id) || this.pendingStarts.some((e) => e.id === air.id)) return;   // a pump is already starting it (a screen verb's own pump)
-    if (opts?.freshDeck && !this.deckDirty && this.deckState?.item === air.id) return;
+    if (opts?.freshDeck && !this.deckDirty && (this.deckState?.item === air.id || this.leadOn(this.deckState))) return;
     const epoch = this.epoch;
     // The deck's state NOW (not the pump's read before it started anything): if the start landed,
     // its item is this entry; only a start that never reached the deck is sent again.
@@ -676,7 +750,7 @@ export class RadioRuntime {
     try { st = await this.deck.state(); } catch { return; }
     if (epoch !== this.epoch || this.director.playingId !== air.id || this.store.onAir()?.id !== air.id) return;
     if (this.inPump || this.starting.has(air.id) || this.pendingStarts.some((e) => e.id === air.id)) return;   // the pump that was just asked has it
-    if (st.item === air.id) return;
+    if (st.item === air.id || this.leadOn(st)) return;
     // The deck's own last word wins: an entry it stopped, the listener paused, or that ended or
     // failed since the pump read its journal is not played again.
     if (st.why === 'stopped') return;
@@ -744,8 +818,9 @@ export class RadioRuntime {
     const air = this.store.onAir();
     const parked = Boolean(air && this.parked === air.id);
     const why = this.deckState?.why;
-    if (air && !parked && this.deckState && this.deckState.item !== air.id && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
+    if (air && !parked && this.deckState && this.deckState.item !== air.id && !this.leadOn(this.deckState) && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
     if (this.deckState?.journal.some((l) => l.seq > this.lastSeq)) return true;               // lines the deck wrote that the pump has not read
+    if (this.leadOn(this.deckState)) return false;      // the welcome-back line speaks with the entry held right behind it: the held list is not the sheet's next entries until the entry plays
     // While a relaunched entry is parked paused, the native deck has current == nil and why == empty: enqueueing ahead entries would immediately trigger Deck.playOn() out loud.
     const wanted = !parked && (this.director.wants || air) ? this.holdableIds() : [];
     const held = this.deckState?.held ?? [];
@@ -810,8 +885,15 @@ export class RadioRuntime {
   private recover(store: RunSheetStore, st: DeckState | undefined, place: ListenPlace | undefined): void {
     const lines = (st?.journal ?? []).filter((l) => l.seq > this.lastSeq).sort((a, b) => a.seq - b.seq);
     const pausedBy = new Map<string, boolean>();
+    const pausedAtBy = new Map<string, number>();        // when the deck says a lock-screen pause was made (its own clock), for the pauses that were
     for (const l of lines) {
-      if (l.type === 'remote' && (l.command === 'pause' || l.command === 'play')) pausedBy.set(l.item, l.command === 'pause');
+      if (l.type === 'remote' && (l.command === 'pause' || l.command === 'play')) {
+        // A pause/play made while the welcome-back line was speaking belongs to the entry it introduces.
+        const key = targetItemId(l.item);
+        pausedBy.set(key, l.command === 'pause');
+        const ms = Date.parse(l.at);
+        if (l.command === 'pause' && Number.isFinite(ms) && ms > 0) pausedAtBy.set(key, ms); else pausedAtBy.delete(key);
+      }
       if (l.type === 'started') {
         if (!store.onAir() && store.ahead(1)[0]?.id === l.item) store.airedOnAir(l.item);
       } else if (l.type === 'ended') {
@@ -827,12 +909,21 @@ export class RadioRuntime {
     const air = store.onAir();
     if (!air) return;
     const at = place && place.id === air.id ? place : undefined;
-    const paused = pausedBy.get(air.id) ?? at?.paused ?? false;
+    const wasPaused = pausedBy.get(air.id) ?? at?.paused ?? false;
+    // A pause of five minutes or more is let go of: opening the app plays on (owner, 2026-12-18). The pause's time is the deck's own for a lock-screen pause, else the place's; none known (a place from before `pausedAt`) stays paused.
+    const pausedAt = pausedBy.get(air.id) === true ? pausedAtBy.get(air.id) : pausedBy.has(air.id) ? undefined : at?.paused ? at.pausedAt : undefined;
+    const stalePause = wasPaused && shouldAutoplayOnLaunch({ id: air.id, seconds: 0, para: 0, digest: '', paused: true, ...(pausedAt === undefined ? {} : { pausedAt }) }, this.now().getTime());
+    const paused = wasPaused && !stalePause;
     if (at && (at.seconds > 0 || at.para > 0)) this.resumeAt.set(air.id, at);
     this.tookUp = air.id;
-    this.note('recover', air.id, paused ? 'restore_paused' : 'restore');
-    if (paused) this.parked = air.id; else this.director.wants = true;          // the radio was playing: what follows the entry plays after it, with no press
-    console.log(`radio: restore: ${air.id} was on air: ${paused ? 'paused by the listener, it waits for Play' : 'taken up'}${at ? ' at its place' : ' from its beginning'}`);
+    this.note('recover', air.id, paused ? 'restore_paused' : stalePause ? 'restore_stale_pause' : 'restore');
+    if (paused) { this.parked = air.id; this.restoredPause = { id: air.id, at: pausedAt }; } else { this.restoredPause = undefined; this.director.wants = true; }          // the radio was playing: what follows the entry plays after it, with no press
+    // Opening on an entry under way is jarring with no word of where we are: the radio says it first. Not over a deck that is already on this entry (its audio outlived the process), and not before an opening or a transition (they are introductions already).
+    if (!paused && st?.item !== air.id) {
+      const line = buildWelcomeBackLine(air, store.ahead(), this.now());
+      if (line !== '') this.welcomePending.set(air.id, line);
+    }
+    console.log(`radio: restore: ${air.id} was on air: ${paused ? 'paused by the listener, it waits for Play' : stalePause ? 'paused long ago, it plays on' : 'taken up'}${at ? ' at its place' : ' from its beginning'}`);
   }
 
   // ---- the listener's place ----
@@ -841,18 +932,34 @@ export class RadioRuntime {
   listenPlace(): ListenPlace {
     const air = this.store.onAir(), st = this.deckState;
     if (!air) return { id: '', seconds: 0, para: 0, digest: '', paused: false };
-    const paused = this.parked === air.id || (st?.item === air.id && st.why === 'paused_listener');
+    const paused = this.parked === air.id || (st?.item === air.id && st.why === 'paused_listener') || (this.leadOn(st) && st?.why === 'paused_listener');
+    // When it was paused: the same time for as long as the same pause stands (so a standing pause is not rewritten), taken from the restored pause only while that restored pause stands, else from the deck journal's pause time, else the device's time now
+    // (none while the device's time is not known). Play clears it, so a later pause is stamped afresh even before `savePlace` flushes.
+    if (!paused) { this.pauseStamp = undefined; this.restoredPause = undefined; this.livePauseAt = undefined; }
+    else if (this.pauseStamp?.id !== air.id) {
+      if (this.restoredPause?.id === air.id) this.pauseStamp = { id: air.id, at: this.restoredPause.at };
+      else if (this.livePauseAt?.id === air.id) this.pauseStamp = { id: air.id, at: this.livePauseAt.at };
+      else {
+        const ms = this.now().getTime();
+        this.pauseStamp = { id: air.id, at: Number.isFinite(ms) && ms > 0 ? ms : undefined };
+      }
+    }
+    const stamp = paused ? this.pauseStamp?.at : undefined;
+    const at = (p: ListenPlace): ListenPlace => { const { pausedAt: _drop, ...rest } = p; return stamp === undefined ? rest : { ...rest, pausedAt: stamp }; };
     const it = this.known.get(air.id);
     if (!st || st.item !== air.id || !it) {
       const last = this.savedPlace && this.savedPlace.id === air.id ? this.savedPlace : undefined;
       const pending = this.resumeAt.get(air.id);
-      return { ...(pending ?? last ?? { id: air.id, seconds: 0, para: 0, digest: '' }), id: air.id, paused };
+      return at({ ...(pending ?? last ?? { id: air.id, seconds: 0, para: 0, digest: '' }), id: air.id, paused });
     }
-    if (it.kind === 'audio') return { id: air.id, seconds: Math.max(0, st.seconds || 0), para: 0, digest: '', paused };
+    if (it.kind === 'audio') return at({ id: air.id, seconds: Math.max(0, st.seconds || 0), para: 0, digest: '', paused });
     const base = this.resumeBase.get(air.id), text = base?.text === it.paragraphs ? base : undefined;
     const local = st.place?.entry === air.id ? paragraphAt(it.paragraphs, st.place.start) : 0;
-    return { id: air.id, seconds: 0, para: (text?.para ?? 0) + local, digest: text?.digest ?? this.digestFor(air.id, it.paragraphs), paused };
+    return at({ id: air.id, seconds: 0, para: (text?.para ?? 0) + local, digest: text?.digest ?? this.digestFor(air.id, it.paragraphs), paused });
   }
+  private pauseStamp?: { id: string; at: number | undefined };
+  private restoredPause?: { id: string; at: number | undefined };
+  private livePauseAt?: { id: string; at: number };
   private digestSeen = { id: '', length: -1, digest: '' };
   private digestFor(id: string, text: string): string {
     const d = this.digestSeen;
@@ -876,8 +983,8 @@ export class RadioRuntime {
   async signOut(): Promise<void> {
     this.epoch += 1;
     this.director.stopAll(this.report());
-    this.pendingStarts = []; this.known.clear(); this.kept.clear();
-    this.parked = undefined; this.tookUp = undefined; this.resumeAt.clear(); this.resumeBase.clear(); this.savedPlace = undefined; this.savedPlaceAt = 0;
+    this.pendingStarts = []; this.known.clear(); this.kept.clear(); this.dropWelcome();
+    this.parked = undefined; this.pauseStamp = undefined; this.restoredPause = undefined; this.livePauseAt = undefined; this.tookUp = undefined; this.resumeAt.clear(); this.resumeBase.clear(); this.savedPlace = undefined; this.savedPlaceAt = 0;
     try { await this.deck.act('stop'); } catch { /* the deck is gone */ }
     if (this.store.poster) await this.store.settlePending(3000);          // the `left` report reaches the computer while the old key is still held; what is not answered by then is dropped, never sent under a later account
     await this.store.wipe();

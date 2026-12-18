@@ -6,6 +6,9 @@
 //  G3 true native Liquid Glass: the lens and Layer use Exact's "glass"/"glass-clear" material with uniform four-corner radius
 //     (so UIGlassEffect clips cleanly with no corner triangles), the optional wash is exactly th.lensWash (0 for native glass),
 //     and there is no opaque frost gradient or heavy inner white stroke over the glass.
+//  G4 the tetramark's launcher menu is as glassy as the bottom input area (owner, 2026-12-18): the Layer's page-colour backing is a whisper
+//     (the lens's own clarity), not the 0.86-0.88 paper slab, with the lens's floating shadow; the launcher's inner wells are a faint wash and a
+//     wash over the glass (no outline: the design rule), not solid card slabs, and keep their test ids and touch targets.
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -83,11 +86,45 @@ describe('G3 native Liquid Glass lens and Layer', () => {
     expect(bar).not.toContain('inset 0 1px 0');
     expect(bar).not.toContain('inset 0 0 0 1px');
   });
-  test('Layer is native glass with uniform corners and a legible theme backing', () => {
+  test('Layer is native glass with uniform corners and only a whisper of backing (the lens\'s clarity)', () => {
     const ui = read('ui.contract');
-    expect(ui).toContain('backgroundMaterial=(th.material3 == "glass" ? "glass" : "none")');
-    expect(ui).toContain('border-radius=(th.radiusCard * 1.6)');
-    expect(ui).toContain('background-color=th.paper opacity=th.layerBacking');
+    const layer = ui.slice(ui.indexOf('component Layer'), ui.indexOf('component PaperCard'));
+    expect(layer).toContain('backgroundMaterial=(th.material3 == "glass" and th.lensStyle != "B" ? "glass" : "none")');
+    expect(layer).toContain('border-radius=(th.radiusCard * 1.6)');
+    expect(layer).toContain('opacity=(th.lensStyle == "B" ? th.layerBacking : (th.scheme == "dark" ? 0.14 : 0.10))');
+    expect(layer).not.toContain('opacity=th.layerBacking\n');                      // the heavy slab is only for the opaque lens style
+    expect(layer).toContain('box-shadow=(th.scheme == "dark" ? "0 14px 36px rgba(0,0,0,0.44)" : "0 12px 32px rgba(14,38,64,0.14)")');
+    expect(layer).not.toContain('box-shadow=th.shadow3');
     expect(ui).not.toContain('backgroundMaterial=(th.material3 == "glass" ? "thin" : "none")');
+  });
+});
+
+describe('G4 the launcher menu is glassy like the bottom dock', () => {
+  const launcher = read('launcher.contract');
+  test('the sheet is a Layer and its wells are not solid cards', () => {
+    expect(launcher).toContain('Layer(testId="launcher-layer")');
+    expect(launcher).not.toContain('Card(level=');
+    expect(launcher).not.toContain('background-color=th.paper2');
+    for (const id of ['launcher-hits-card', 'launcher-key-card', 'launcher-deck-card', 'launcher-more-card']) expect(launcher).toContain(`GlassWell(testId="${id}", minHeight=0)`);
+  });
+  test('a well is a faint wash over the glass, with no outline', () => {
+    const well = launcher.slice(launcher.indexOf('component GlassWell'), launcher.indexOf('component PlaceRow'));
+    expect(well).not.toContain('border-color');
+    expect(well).not.toContain('border-style');
+    expect(well).toContain('background-color=th.fg opacity=0.05');
+    expect(well).not.toContain('th.paper2');
+    expect(well).not.toContain('backgroundMaterial');                                 // the sheet is the glass; a second glass inside it would stack
+  });
+  test('the search field is the same wash, with its test id and 44pt height kept', () => {
+    expect(launcher).toContain('testId="launcher-search"');
+    expect(launcher).toContain('min-height=44');
+    const field = launcher.slice(launcher.indexOf('testId="launcher-search"') - 700, launcher.indexOf('testId="launcher-search"'));
+    expect(field).toContain('background-color=th.fg opacity=0.05');
+  });
+  test('the key glyphs, the ceramic divider and the deck rows are kept', () => {
+    expect(launcher).toContain('CeramicDivider()');
+    expect(launcher).toContain('stroke=th.accent');
+    expect(launcher).toContain('min-height=64 padding="6px 2px"');
+    expect(launcher).toContain('testId=`launcher-open-${address}`');
   });
 });

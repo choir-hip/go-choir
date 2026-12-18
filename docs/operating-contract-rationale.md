@@ -473,6 +473,19 @@ only, and sonnet for investigations, linear implementation, optimizing
 metrics, code review, etc". The 2026-11-09 ruling replaces Opus with Fable in
 that rule.
 
+**Agent models, 2026-12-18** (owner: "Do we have some note in eg Claude.md
+asking for opus for design? That's a remnant of last month we had Claude max
+ultra, now we switched to Gemini agy subscription (we still have $20/mo
+Claude, useful for some sonnet stuff)"; and, on the worker split, "Split
+between DeepSeek and sonnet. Balance."): the Opus and Fable design rules above
+came from a Claude Max subscription that is gone. Gemini 4 Neon
+(`antigravity`/`gemini-4-neon`) now orchestrates and does open-ended design;
+Opus is not a default for design. Workers (investigation, building, testing)
+are split evenly between DeepSeek v4.1 Flash via OpenCode and Claude Sonnet
+5.5 (through Claude, or through Antigravity while its quota allows), never
+Hydrogen and never OMP. The review seats of 2026-12-16 (DeepSeek v4.1 Flash via
+OpenCode, Claude Sonnet 5.5 via Claude) are unchanged.
+
 **Hard problems: change the frame before the patch** (owner, 2026-10-31:
 "when having a recurring problem, ask foundational questions, redefine it, go
 to the physics... we should be calling this more"). When a problem recurs,

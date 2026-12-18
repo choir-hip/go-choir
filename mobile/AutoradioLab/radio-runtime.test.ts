@@ -13,6 +13,14 @@
 //  T10 the listener's turn is open: the end waits for it and the next starts when it ends; a listener pause stops nothing from starting by itself.
 //  T11 the screens' view (what is on air, the scrubber labels, the desk's notice) comes from the store, the deck's state and the player's own facts: nothing is invented.
 //  T12 a restart restores the sheet from the runtime's own file; what was on air stays on air, unjudged, and is handed to the deck again (the listener's place: radio-resume.test.ts).
+//  W1  a relaunch after a pause of under five minutes keeps it: nothing plays, no welcome-back line; a place with no pause time (written before `pausedAt`) is kept paused too.
+//  W2  a relaunch after a pause of five minutes or more plays on: a spoken welcome-back line (the show and what is coming) first, then the podcast clip, backed up three seconds; the line is never on the sheet nor posted.
+//  W3  the listener's skip, or the lock screen's next, during the welcome-back line goes on into the entry; it is never marked skipped.
+//  W4  the deck already sounding the entry on air (the audio outlived the process) is not interrupted by a welcome-back line.
+//  W5  an opening or a transition on air is already an introduction: no second one.
+//  W6  a lock-screen pause the deck journalled is kept while young and let go of at five minutes, by the journal line's own time.
+//  W7  the pause time is stamped when the listener pauses, kept as it was while the pause stands, and cleared on Play.
+//  W8  `buildWelcomeBackLine`: the time of day, the podcast or title, at most two stories after it, clean titles (never an address or an id); nothing for an opening or a transition.
 //  T13 a sign-out wipe forgets the sheet, the held items and what was on air: the deck is stopped and a late journal line for the old account does nothing.
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { RadioRuntime, type Resolvers, type NativeFacts } from './radio-runtime.ts';
@@ -21,6 +29,8 @@ import type { Storage } from './runsheet-store.ts';
 import type { Entry, Op } from './runsheet-model.ts';
 import { clock } from './clock.ts';
 import { audio, paperStory, readAloud, book, webPage, filesAudio } from './runsheet-entries.ts';
+import { buildWelcomeBackLine } from './radio-runtime.ts';
+import { AUTOPLAY_AFTER_PAUSE_MS, decodePlace, encodePlace, type ListenPlace } from './listen-place.ts';
 
 const story = (id: string, o: Partial<Entry> = {}): Entry => ({ id, kind: 'story', placed_by: 'desk', state: 'ahead', title: `T ${id}`, text: `Words of ${id}.`, est_seconds: 10, revision: 0, ...o });
 const transition = (id: string, after: string, before: string): Entry => ({ id, kind: 'transition', placed_by: 'desk', state: 'ahead', title: '', text: 'And now.', est_seconds: 3, revision: 0, between: { after, before } });
@@ -55,6 +65,7 @@ class FakeDeck implements DeckPort {
     if (op === 'trim') this.held.splice(value ?? 0);
     if (op === 'pause') this.why = 'paused_listener';
     if (op === 'resume') this.why = 'playing';
+    if (op === 'skip') this.end('skipped');
     return this.state();
   }
   async ack(seq: number): Promise<DeckState> { this.acks.push(seq); this.acked = Math.max(this.acked, seq); return this.state(); }
@@ -390,13 +401,13 @@ describe('a launch after the deck played while shared code was gone', () => {
     expect(again.store.entry('a')?.ended).toMatchObject({ outcome: 'finished', last_block: 1 });
     expect(again.store.entry('b')?.state).toBe('heard'); expect(again.store.entry('b')?.ended?.at).toBe('2023-11-14T03:05:00Z');
     expect(again.store.onAir()?.id).toBe('c'); expect(again.store.entry('c')?.ended).toBeUndefined();      // c was sounding when the process died: no verdict, and it is taken up
-    expect(deck.played.map((i) => i.id)).toEqual(['c']); expect(deck.acks[0]).toBe(5);              // a and b are not played again; the launch's lines are acknowledged first
+    expect(deck.played.map((i) => i.id)).toEqual(['welcome-back-c']); expect(deck.held[0]?.id).toBe('c'); expect(deck.acks[0]).toBe(5);       // c is introduced, then taken up              // a and b are not played again; the launch's lines are acknowledged first
   });
   test('T12c with no journal an entry on air at the kill stays on air and plays again', async () => {
     rt.play(story('a', { placed_by: 'listener' })); await idle();
     deck = new FakeDeck(); const again = make(); await again.restore(); await idle();
     expect(again.store.onAir()?.id).toBe('a'); expect(again.store.entry('a')?.ended).toBeUndefined();
-    expect(deck.played.map((i) => i.id)).toEqual(['a']);
+    expect(deck.played.map((i) => i.id)).toEqual(['welcome-back-a']); expect(deck.held[0]?.id).toBe('a');      // opened with no word of where we are would be jarring: the line first, the entry held right behind it
   });
 });
 
@@ -406,7 +417,9 @@ describe('restart and sign-out', () => {
     expect(files.has('sheet')).toBe(true);
     deck = new FakeDeck(); const again = make(); await again.restore(); await idle();
     expect(again.store.onAir()?.id).toBe('a'); expect(again.store.entry('a')?.ended).toBeUndefined(); expect(again.store.ahead().map((e) => e.id)).toEqual(['b']);
-    expect(deck.played.map((i) => i.id)).toEqual(['a']);
+    expect(deck.played.map((i) => i.id)).toEqual(['welcome-back-a']); expect(deck.held.map((i) => i.id)).toEqual(['a']);
+    deck.end(); await again.pump(); await idle();                                    // the welcome-back line is heard; a plays on
+    expect(deck.item).toBe('a'); expect(again.store.entry('a')?.ended).toBeUndefined(); expect(again.store.onAir()?.id).toBe('a');
     deck.end(); await again.pump(); await idle();
     expect(again.store.entry('a')?.state).toBe('heard'); expect(again.store.onAir()?.id).toBe('b');       // the radio was on: what follows plays after it
   });
@@ -613,5 +626,268 @@ describe('podcast clip lead-in transitions', () => {
     expect(heldById.get('d-1.s1')?.requiresPreviousHeard).toBe(true);
     expect(heldById.get('d-1.s3')?.requiresPreviousHeard).toBe(false);
     expect(heldById.get('d-1.s4')?.kind).toBe('audio');
+  });
+});
+
+
+// ---- W: the relaunch after a pause, and the welcome-back line
+
+describe('autoplay on launch and the welcome-back line', () => {
+  const NOW_MS = NOW.getTime();
+  const MIN = 60_000;
+  const placeStore = (): Storage => ({ read: async () => files.get('place'), write: async (t) => { files.set('place', t); }, remove: async () => { files.delete('place'); } });
+  const launchOn = (d: FakeDeck, nowMs = NOW_MS): RadioRuntime => new RadioRuntime({ deck: d, storage: storage(), place: placeStore(), now: () => new Date(nowMs), resolvers, native: { facts: async () => facts } });
+  const welcomeIn = (d: FakeDeck): DeckItem | undefined => d.played.find((i) => i.id.startsWith('welcome-back-'));
+  /** A podcast clip on air with two stories (and the transitions the desk puts between) after it, written to the sheet's file by a first launch. */
+  const sheetWithClip = async (): Promise<string> => {
+    const clip = audio({ title: 'EU-India talks', show: 'Business Daily', url: 'https://example.com/ep.mp3', start: 10, end: 900 }, 'clip-1');
+    rt.play(clip);
+    for (const e of [transition('tr1', clip.id, 's1'), story('s1', { title: 'Fed holds rates' }), transition('tr2', 's1', 's2'), story('s2', { title: 'Chip stocks rally' })]) rt.director.applyFromDesk(placeOp(e), 'extend');
+    await idle(); await rt.pump(); await idle();
+    return clip.id;
+  };
+  const savePlace = (p: ListenPlace) => files.set('place', encodePlace(p));
+  const placeOf = (id: string, o: Partial<ListenPlace> = {}): ListenPlace => ({ id, seconds: 125, para: 0, digest: '', paused: true, ...o });
+
+  test('W1 a pause of two minutes is kept: nothing plays and no welcome-back line; a pause with no time is kept too', async () => {
+    const id = await sheetWithClip();
+    for (const p of [placeOf(id, { pausedAt: NOW_MS - 2 * MIN }), placeOf(id, { pausedAt: NOW_MS - AUTOPLAY_AFTER_PAUSE_MS + 1 }), placeOf(id)]) {
+      savePlace(p);
+      const d = new FakeDeck(); const b = launchOn(d);
+      await b.restore(); await idle(); await b.pump(); await idle();
+      expect(d.played).toEqual([]); expect(b.parked).toBe(id); expect(b.store.onAir()?.id).toBe(id);
+      expect(b.view()).toMatchObject({ onAir: true, playing: false, paused: true });
+    }
+  });
+
+  test('W2 a pause of six minutes plays on: the welcome-back line first (the show, then the two stories), then the clip three seconds back; nothing is posted for the line', async () => {
+    const id = await sheetWithClip();
+    savePlace(placeOf(id, { pausedAt: NOW_MS - 6 * MIN }));
+    const d = new FakeDeck(); const b = launchOn(d);
+    await b.restore(); await idle(); await b.pump(); await idle();
+    const pending = b.store.pending.length;                                        // what the first launch left to post, restored from the sheet's file
+    expect(b.parked).toBeUndefined();
+    expect(d.played.map((i) => i.id)).toEqual(['welcome-back-' + id]);
+    const w = d.played[0];
+    expect(w).toMatchObject({ kind: 'speech', segment: 'opening', requiresPreviousHeard: false });
+    expect(w.paragraphs).toMatch(/^Good (morning|afternoon|evening), picking up with Business Daily — and after that, Fed holds rates and Chip stocks rally\.$/);
+    expect(d.held.map((i) => i.id)[0]).toBe(id);                                   // the clip is held right behind the line: it rolls in with no gap
+    expect(d.held[0]).toMatchObject({ kind: 'audio', url: 'https://example.com/ep.mp3', seconds: 122 });
+    expect(b.store.onAir()?.id).toBe(id);
+    d.end(); await b.pump(); await idle();                                         // the line is heard; the deck plays on into the clip
+    expect(d.item).toBe(id); expect(b.store.onAir()?.id).toBe(id); expect(b.store.entry(id)?.ended).toBeUndefined();
+    expect(b.store.entry('welcome-back-' + id)).toBeUndefined();
+    expect(b.store.pending.length).toBe(pending);                                  // no op for the line, none for the clip
+    expect(JSON.stringify(b.store.pending)).not.toContain('welcome-back');
+    expect(d.held.map((i) => i.id)).toEqual(['tr1', 's1', 'tr2', 's2']);          // and what follows is held behind the clip again
+  });
+
+  test('W2 a place backs audio up three seconds only past five seconds', async () => {
+    const id = await sheetWithClip();
+    for (const [seconds, want] of [[4, 4], [5, 5], [6, 3], [125, 122]] as const) {
+      savePlace(placeOf(id, { paused: false, seconds }));
+      const d = new FakeDeck(); const b = launchOn(d);
+      await b.restore(); await idle();
+      expect((d.held[0] ?? d.played.find((i) => i.id === id))?.seconds).toBe(want);
+    }
+  });
+
+  test('W3 skipping during the welcome-back line goes on into the clip, which is never skipped', async () => {
+    const id = await sheetWithClip();
+    savePlace(placeOf(id, { pausedAt: NOW_MS - 7 * MIN }));
+    const d = new FakeDeck(); const b = launchOn(d);
+    await b.restore(); await idle(); await b.pump(); await idle();
+    expect(welcomeIn(d)).toBeDefined();
+    b.skip(); await idle(); await b.pump(); await idle();
+    expect(d.item).toBe(id); expect(d.played.at(-1)).toMatchObject({ id, kind: 'audio', seconds: 122 });
+    expect(b.store.onAir()?.id).toBe(id); expect(b.store.entry(id)?.ended).toBeUndefined(); expect(b.store.entry(id)?.state).not.toBe('skipped');
+    expect(JSON.stringify(b.store.pending)).not.toContain('"skip"');
+  });
+
+  test('W3 the lock screen\'s next during the welcome-back line goes on into the clip, which is never skipped', async () => {
+    const id = await sheetWithClip();
+    savePlace(placeOf(id, { pausedAt: NOW_MS - 7 * MIN }));
+    const d = new FakeDeck(); const b = launchOn(d);
+    await b.restore(); await idle(); await b.pump(); await idle();
+    d.remoteNext(); await b.pump(); await idle();
+    expect(d.item).toBe(id);
+    expect(b.store.onAir()?.id).toBe(id); expect(b.store.entry(id)?.ended).toBeUndefined();
+    expect(JSON.stringify(b.store.pending)).not.toContain('"skip"');
+  });
+
+  test('W3 a pump while the line plays does not start the clip over it', async () => {
+    const id = await sheetWithClip();
+    savePlace(placeOf(id, { pausedAt: NOW_MS - 7 * MIN }));
+    const d = new FakeDeck(); const b = launchOn(d);
+    await b.restore(); await idle();
+    for (let i = 0; i < 6; i++) { await b.pump(); await b.replayOnAir(); await idle(); }
+    expect(d.played.map((i) => i.id)).toEqual(['welcome-back-' + id]);
+    expect(b.needsWork()).toBe(false);
+  });
+
+  test('W4 a deck already sounding the entry on air is not interrupted by a welcome-back line', async () => {
+    const id = await sheetWithClip();                                              // the first launch's deck is still playing the clip: the audio outlived the process
+    savePlace(placeOf(id, { paused: false, seconds: 30 }));
+    expect(deck.item).toBe(id); expect(deck.why).toBe('playing');
+    const before = deck.played.length;
+    const b = launchOn(deck);
+    await b.restore(); await idle(); await b.pump(); await idle();
+    expect(deck.played.length).toBe(before); expect(welcomeIn(deck)).toBeUndefined(); expect(deck.item).toBe(id);
+    expect(b.parked).toBeUndefined();
+  });
+
+  test('W5 an opening or a transition on air is not introduced again', async () => {
+    rt.director.open({ ...story('p-open'), kind: 'opening', placed_by: 'phone', title: 'Opening' });
+    await idle();
+    let d = new FakeDeck(); let b = launchOn(d);
+    await b.restore(); await idle(); await b.pump(); await idle();
+    expect(d.played.map((i) => i.id)).toEqual(['p-open']);
+    files.delete('sheet');
+    rt = make(); rt.play({ ...transition('tr-now', 'a', 'b'), placed_by: 'listener' }); await idle();
+    d = new FakeDeck(); b = launchOn(d);
+    await b.restore(); await idle(); await b.pump(); await idle();
+    expect(d.played.map((i) => i.id)).toEqual(['tr-now']);
+  });
+
+  test('W6 a lock-screen pause the deck journalled is kept while young and let go of at five minutes', async () => {
+    const id = await sheetWithClip();
+    savePlace(placeOf(id, { paused: false }));
+    const pausedAgo = (ms: number): FakeDeck => {
+      const d = new FakeDeck(); d.seq = 1;
+      d.journal.push({ seq: 1, type: 'remote', item: id, at: new Date(NOW_MS - ms).toISOString(), block: 0, seconds: 0, final: 0, rendered: false, end: '', command: 'pause', reason: '' });
+      return d;
+    };
+    let d = pausedAgo(1 * MIN); let b = launchOn(d);
+    await b.restore(); await idle();
+    expect(d.played).toEqual([]); expect(b.parked).toBe(id);
+    d = pausedAgo(9 * MIN); b = launchOn(d);
+    await b.restore(); await idle(); await b.pump(); await idle();
+    expect(b.parked).toBeUndefined(); expect(d.played.map((i) => i.id)).toEqual(['welcome-back-' + id]);
+  });
+
+  test('W7 the pause is stamped on the listener\'s pause, kept while it stands and cleared on Play', async () => {
+    const id = await sheetWithClip();
+    let t = NOW_MS;
+    const mk = (d: FakeDeck): RadioRuntime => new RadioRuntime({ deck: d, storage: storage(), place: placeStore(), now: () => new Date(t), resolvers, native: { facts: async () => facts } });
+    savePlace(placeOf(id, { pausedAt: NOW_MS - 2 * MIN }));
+    const p = mk(new FakeDeck()); await p.restore(); await idle(); await p.pump();
+    t = NOW_MS + 3 * MIN;
+    expect(p.parked).toBe(id);
+    expect(p.listenPlace()).toMatchObject({ id, paused: true, pausedAt: NOW_MS - 2 * MIN });   // the stamp of the first pause stands: it is not moved to the later clock
+    expect(p.placeDue()).toBe(false);                                                // so a standing pause writes nothing more
+    files.delete('place'); files.delete('sheet');
+    const q = mk(new FakeDeck()); q.markRestored();
+    q.play(story('q1', { placed_by: 'listener' })); await idle(); await q.pump(); await idle();
+    expect(q.listenPlace()).toMatchObject({ id: 'q1', paused: false }); expect(q.listenPlace().pausedAt).toBeUndefined();
+    expect(await q.toggle()).toBe('paused'); await q.peek();
+    expect(q.listenPlace()).toMatchObject({ paused: true, pausedAt: t });
+    await q.savePlace(); expect(decodePlace(files.get('place'))).toMatchObject({ id: 'q1', paused: true, pausedAt: t });
+    const stamped = t; t += 20 * MIN; await q.peek();
+    expect(q.listenPlace().pausedAt).toBe(stamped);                                  // as stamped, not the later clock
+    expect(await q.toggle()).toBe('resumed'); await q.peek();
+    expect(q.listenPlace().pausedAt).toBeUndefined(); expect(q.listenPlace().paused).toBe(false);
+    await q.savePlace(); expect(decodePlace(files.get('place'))?.pausedAt).toBeUndefined();
+  });
+
+  test('W9 a fresh pause before savePlace flushes stamps now, never the stale savedPlace.pausedAt', async () => {
+    const id = await sheetWithClip();
+    let t = NOW_MS;
+    const mk = (d: FakeDeck): RadioRuntime => new RadioRuntime({ deck: d, storage: storage(), place: placeStore(), now: () => new Date(t), resolvers, native: { facts: async () => facts } });
+    // Case A: stale pause (>= 5 min) autoplays on launch; listener pauses immediately during welcome-back BEFORE savePlace has flushed the unpaused place.
+    const staleAt = NOW_MS - 10 * MIN;
+    savePlace(placeOf(id, { paused: true, pausedAt: staleAt }));
+    const d1 = new FakeDeck();
+    const r1 = mk(d1); await r1.restore(); await idle(); await r1.pump(); await idle();
+    expect(d1.item).toBe('welcome-back-' + id);
+    t = NOW_MS + 5_000;
+    expect(await r1.toggle()).toBe('paused'); await r1.peek();
+    expect(r1.listenPlace()).toMatchObject({ id, paused: true, pausedAt: t });       // fresh pause stamp, NEVER staleAt
+    expect(r1.placeDue()).toBe(true);
+    // Case B: young parked pause -> listener presses Play -> pauses again BEFORE savePlace writes the unpaused file.
+    t = NOW_MS;
+    const youngAt = NOW_MS - 2 * MIN;
+    savePlace(placeOf(id, { paused: true, pausedAt: youngAt }));
+    const d2 = new FakeDeck();
+    const r2 = mk(d2); await r2.restore(); await idle(); await r2.pump();
+    expect(r2.parked).toBe(id);
+    t = NOW_MS + 10_000;
+    expect(await r2.toggle()).toBe('resumed'); await idle();
+    expect(r2.listenPlace().paused).toBe(false);
+    // Notice we do NOT call savePlace() here: savedPlace in memory still has paused: true, pausedAt: youngAt.
+    t = NOW_MS + 20_000;
+    expect(await r2.toggle()).toBe('paused'); await r2.peek();
+    expect(r2.listenPlace()).toMatchObject({ id, paused: true, pausedAt: t });       // fresh pause stamp, NOT youngAt
+    expect(r2.placeDue()).toBe(true);
+  });
+
+  test('W10 a pause journalled on welcome-back-<id> survives relaunch under the five-minute rule; skip during welcome trims duplicate held item', async () => {
+    const id = await sheetWithClip();
+    savePlace(placeOf(id, { paused: false }));
+    const welcomePauseDeck = (agoMs: number): FakeDeck => {
+      const d = new FakeDeck(); d.seq = 1;
+      d.journal.push({ seq: 1, type: 'remote', item: 'welcome-back-' + id, at: new Date(NOW_MS - agoMs).toISOString(), block: 0, seconds: 0, final: 0, rendered: false, end: '', command: 'pause', reason: '' });
+      return d;
+    };
+    let d = welcomePauseDeck(1 * MIN); let b = launchOn(d);
+    await b.restore(); await idle();
+    expect(d.played).toEqual([]); expect(b.parked).toBe(id);
+    expect(b.listenPlace()).toMatchObject({ id, paused: true, pausedAt: NOW_MS - 1 * MIN });
+    d = welcomePauseDeck(8 * MIN); b = launchOn(d);
+    await b.restore(); await idle(); await b.pump(); await idle();
+    expect(b.parked).toBeUndefined(); expect(d.played.map((i) => i.id)).toEqual(['welcome-back-' + id]);
+    // Skip during welcome-back immediately removes the duplicate held entry without waiting for a later pump.
+    b.skip(); await idle();
+    expect(d.item).toBe(id);
+    expect(d.held.some((h) => h.id === id)).toBe(false);
+  });
+
+  test('W11 remote play + remote pause in one unread journal batch replaces pauseStamp with the new pause time', async () => {
+    const id = await sheetWithClip();
+    const t1 = NOW_MS - 10 * MIN, t2 = NOW_MS - 30_000;
+    let t = t1;
+    const d = new FakeDeck();
+    const r = new RadioRuntime({ deck: d, storage: storage(), place: placeStore(), now: () => new Date(t), resolvers, native: { facts: async () => facts } });
+    savePlace(placeOf(id, { paused: false }));
+    await r.restore(); await idle(); await r.pump(); await idle();
+    // Skip welcome-back into the clip, then pause at t1 and persist.
+    r.skip(); await idle(); await r.pump(); await idle();
+    expect(await r.toggle()).toBe('paused'); await r.peek();
+    expect(r.listenPlace()).toMatchObject({ id, paused: true, pausedAt: t1 });
+    await r.savePlace();
+    // While shared code is frozen, lock screen journals play then pause at t2 in one unread batch.
+    t = NOW_MS;
+    d.seq += 1; d.journal.push({ seq: d.seq, type: 'remote', item: id, at: new Date(t2 - 5_000).toISOString(), block: 0, seconds: 0, final: 0, rendered: false, end: '', command: 'play', reason: '' });
+    d.seq += 1; d.journal.push({ seq: d.seq, type: 'remote', item: id, at: new Date(t2).toISOString(), block: 0, seconds: 0, final: 0, rendered: false, end: '', command: 'pause', reason: '' });
+    d.why = 'paused_listener';
+    await r.pump(); await idle();
+    expect(r.listenPlace()).toMatchObject({ id, paused: true, pausedAt: t2 });
+    expect(r.placeDue()).toBe(true);
+  });
+});
+
+describe('the welcome-back line', () => {
+  const at = (h: number): Date => new Date(2026, 11, 18, h, 30, 0);
+  const clip = audio({ title: 'EU-India talks', show: 'Business Daily', url: 'https://example.com/ep.mp3', start: 10, end: 90 }, 'clip-1');
+  const ep = audio({ title: 'Long Episode', show: '', url: 'https://example.com/e.mp3' });
+  test('W8 the time of day, the podcast or title, at most two stories after it', () => {
+    expect(buildWelcomeBackLine(clip, [story('a', { title: 'Fed holds rates' })], at(9))).toBe('Good morning, picking up with Business Daily — and after that, Fed holds rates.');
+    expect(buildWelcomeBackLine(clip, [story('a', { title: 'One' }), story('b', { title: 'Two' }), story('c', { title: 'Three' })], at(13))).toBe('Good afternoon, picking up with Business Daily — and after that, One and Two.');
+    expect(buildWelcomeBackLine(ep, [], at(19))).toBe('Good evening, picking up with Long Episode.');
+    expect(buildWelcomeBackLine(story('x', { title: 'Fed holds rates' }), [story('y', { title: 'Next one' })], at(0))).toBe('Good morning, picking up with Fed holds rates — and after that, Next one.');
+    expect(buildWelcomeBackLine(story('x', { title: 'Fed holds rates' }), [], at(12))).toBe('Good afternoon, picking up with Fed holds rates.');
+    expect(buildWelcomeBackLine(story('x', { title: 'Late' }), [], at(18))).toMatch(/^Good evening/);
+    expect(buildWelcomeBackLine(story('x', { title: 'Early' }), [], at(11))).toMatch(/^Good morning/);
+  });
+  test('W8 transitions are not named; titles are trimmed and never an address or an id', () => {
+    const t = transition('tr', 'a', 'b');
+    const line = buildWelcomeBackLine(story('x', { title: '  Fed   holds\nrates.  ' }), [t, story('y', { title: 'https://x.example/a?b=1' }), story('z', { title: 'p-0123456789abcdef' }), story('w', { title: 'Real one!' })], at(9));
+    expect(line).toBe('Good morning, picking up with Fed holds rates — and after that, Real one.');
+    expect(line).not.toMatch(/https?:|p-0123|pub:|rs:|clip:/);
+    const long = buildWelcomeBackLine(story('x', { title: 'word '.repeat(60) }), [], at(9));
+    expect(long.length).toBeLessThan(120);
+  });
+  test('W8 an opening or a transition gets no line', () => {
+    expect(buildWelcomeBackLine({ ...story('o'), kind: 'opening' }, [story('a')], at(9))).toBe('');
+    expect(buildWelcomeBackLine(transition('t', 'a', 'b'), [story('a')], at(9))).toBe('');
   });
 });
