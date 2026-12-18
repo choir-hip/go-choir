@@ -100,16 +100,16 @@ describe('rows', () => {
       entry('t', 'transition', { title: '' }), entry('a'), entry('b')]));
     expect(p.ahead.map((r) => r.id)).toEqual(['a', 'b']); expect(p.heard.map((r) => r.id)).toEqual(['hh']);
   });
-  test('7d: the entry on air is not listed in up next; all of it appears when more than five are ahead', () => {
+  test('7d: the entry on air is not listed in up next; all of it appears when more than three are ahead', () => {
     const p = make(input([entry('h', 'story', { state: 'heard', outcome: 'finished' }), entry('on', 'opening', { placed_by: 'phone', state: 'on_air', title: 'Opening' }), entry('a'), entry('b')]));
     expect(p.ahead.map((r) => r.id)).toEqual(['a', 'b']); expect(p.title).toBe('Opening'); expect(p.aheadMore).toBe(0);
     const nine = make(input([entry('on', 'story', { state: 'on_air' }), ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => entry(`e${n}`))]));
-    expect(nine.ahead.length).toBe(8); expect(nine.aheadMore).toBe(3);
+    expect(nine.ahead.length).toBe(8); expect(nine.aheadMore).toBe(5);
   });
   test('7: up next has every entry in order with who placed each', () => {
     const es = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => entry(`e${n}`, 'story', { placed_by: n === 2 ? 'listener' : 'desk', est_seconds: n === 3 ? 0 : 200 }));
     const p = make(input(es));
-    expect(p.ahead.map((r) => r.id)).toEqual(es.map((e) => e.id)); expect(p.ahead.map((r) => r.n)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]); expect(p.aheadMore).toBe(3);
+    expect(p.ahead.map((r) => r.id)).toEqual(es.map((e) => e.id)); expect(p.ahead.map((r) => r.n)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]); expect(p.aheadMore).toBe(5);
     expect(p.ahead[1].byWord).toBe('You'); expect(p.ahead[0].byWord).toBe('Desk');
     expect(p.ahead[0].length).toBe('3 min'); expect(p.ahead[2].length).toBe(''); expect(p.ahead[0].kind).toBe('Story');
   });
@@ -258,5 +258,93 @@ describe('the gestures', () => {
     const v = s.sheet.version;
     expect(act(s, { kind: 'playNow', id: 'gone' })).toBeUndefined(); expect(act(s, { kind: 'remove', id: 'gone' })).toBeUndefined();
     expect(s.sheet.version).toBe(v);
+  });
+});
+
+describe('unified page model: one canonical builtOn, polymorphic stage metadata, related rows', () => {
+  test('17a: builtOn deduplicates leading-slash, pub/ and bare texture/ forms of one story and keeps the valid address', () => {
+    const e = entry('a', 'story', { state: 'on_air', title: 'Harbour barrier passes' });
+    e.cites = [
+      { ref: 'pub:/pub/texture/harbour-barrier@v12', role: 'subject', label: 'Harbour barrier passes' },
+      { ref: 'pub:pub/texture/harbour-barrier', role: 'quoted', label: 'Harbour barrier passes' },
+      { ref: 'pub:texture/harbour-barrier', role: 'mentioned', label: 'Harbour barrier passes' },
+    ];
+    e.source = { ref: 'pub:/pub/texture/harbour-barrier@v12', label: 'Harbour barrier passes' };
+    const p = make(input([e], { versions: { 'pub/texture/harbour-barrier': 13 } }));
+    expect(p.builtOn).toHaveLength(1);
+    expect(p.builtOn[0]).toMatchObject({ n: 0, title: 'Harbour barrier passes', address: 'pub:pub/texture/harbour-barrier', note: 'cited v12, now v13' });
+    expect(p.openAddress).toBe('pub:pub/texture/harbour-barrier');     // one built-on piece is the title's page
+    expect(p.openLabel).toBe('Read story');
+  });
+  test('17b: two distinct built-on pieces stay two rows; the title keeps its own page when it has one', () => {
+    const e = entry('a', 'page', { state: 'on_air', title: 'Story', source: { ref: 'pub:pub/texture/one', label: 'One' } });
+    e.cites = [
+      { ref: 'pub:/pub/texture/one@v2', role: 'subject', label: 'One' },
+      { ref: 'pub:pub/texture/two', role: 'quoted', label: 'Two' },
+    ];
+    const p = make(input([e]));
+    expect(p.builtOn.map((b) => b.address)).toEqual(['pub:pub/texture/one', 'pub:pub/texture/two']);
+    expect(p.openAddress).toBe('pub:pub/texture/one');
+  });
+  test('17c: stage badges and open labels follow what is on air: story, podcast, file, web, email, take', () => {
+    const air = (e: Entry) => make(input([{ ...e, state: 'on_air' }], { playing: true }));
+    const story = air(entry('s', 'story', { title: 'A story' }));
+    expect(story.stageBadge).toBe('STORY'); expect(story.openLabel).toBe('');
+    const clip = air(entry('c', 'clip', { title: 'Harbour clip', text: 'The clip transcript.', source: { ref: 'clip:abc', label: 'Harbour Hour', url: 'https://x.test/c.mp3', start: 0, end: 15 }, cites: [{ ref: 'pub:pub/texture/one', role: 'subject', label: 'One' }] }));
+    expect(clip.stageBadge).toBe('PODCAST · Harbour Hour'); expect(clip.openAddress).toBe('pub:pub/texture/one'); expect(clip.openLabel).toBe('Read story');
+    expect(clip.liveQuote).toBe('The clip transcript.'); expect(clip.sentence).toBe('');     // remote audio has no sentence; the fallback fills the locked slot
+    const ep = air(entry('e', 'episode', { title: 'Episode 7', source: { ref: 'episode:pod/show', label: 'Harbour Hour', url: 'https://x.test/e.mp3' } }));
+    expect(ep.stageBadge).toBe('PODCAST · Harbour Hour'); expect(ep.liveQuote).toBe('Harbour Hour · Episode 7');
+    const file = air(entry('f', 'episode', { title: 'Council minutes', source: { ref: 'file:/Documents/Council minutes.m4a', label: 'Files' } }));
+    expect(file.stageBadge).toBe('FILE · Council minutes'); expect(file.openAddress).toBe('file:/Documents/Council minutes.m4a'); expect(file.openLabel).toBe('Open file');
+    const book = air(entry('b', 'document', { title: 'A Book', source: { ref: 'doc:bk1', label: 'A Book', start: 3 } }));
+    expect(book.stageBadge).toBe('FILE · A Book'); expect(book.openAddress).toBe('doc:bk1'); expect(book.openLabel).toBe('Open file');
+    const web = air(entry('w', 'page', { title: 'A web page', source: { ref: 'url:https://www.example.com/a?b=1', label: 'example.com', url: 'https://www.example.com/a?b=1' } }));
+    expect(web.stageBadge).toBe('WEB · example.com'); expect(web.openAddress).toBe('https://www.example.com/a?b=1'); expect(web.openLabel).toBe('Open page');
+    const mail = air(entry('m', 'mail', { title: 'Council reply', source: { ref: 'mail:em_1', label: 'Council' } }));
+    expect(mail.stageBadge).toBe('EMAIL'); expect(mail.openAddress).toBe('mail:em_1'); expect(mail.openLabel).toBe('Open thread');
+    const take = air(entry('t', 'take', { title: 'A take', source: { ref: 'take:abc', label: 'Ana' } }));
+    expect(take.stageBadge).toBe('TAKE · Ana'); expect(take.openLabel).toBe('');
+    const page = air(entry('p', 'page', { title: 'Paper story', source: { ref: 'pub:/pub/texture/slug', label: 'Paper story' } }));
+    expect(page.stageBadge).toBe('STORY'); expect(page.openAddress).toBe('pub:pub/texture/slug'); expect(page.openLabel).toBe('Read story');
+  });
+  test('17d: related stories & segments are derived from the held front and clips with no network', () => {
+    const front = {
+      sections: [{ id: 'world', label: 'World' }, { id: 'sports', label: 'Sports' }],
+      bands: [{ id: 'b1', items: [
+        { route: '/pub/texture/harbour-barrier', title: 'Harbour barrier passes', dek: 'The council voted for the sea wall.', section: 'world', entityLabels: 'Harbour, Council' },
+        { route: '/pub/texture/harbour-strike', title: 'Harbour strike ends', dek: 'Dock workers return.', section: 'world', entityLabels: 'Harbour' },
+        { route: '/pub/texture/sports-final', title: 'A final in the rain', dek: 'A late goal.', section: 'sports' },
+      ] }],
+      routes: ['/pub/texture/harbour-barrier', '/pub/texture/harbour-strike', '/pub/texture/sports-final'],
+      titles: ['Harbour barrier passes', 'Harbour strike ends', 'A final in the rain'],
+    };
+    const clips = { rows: [{ clipID: 'clip-1', show: 'Harbour Hour', episode: 'Ep 7', length: '45 s', quote: 'Dock workers return.', story: 'Harbour strike ends', episodeOnly: false }] };
+    const e = entry('a', 'story', { state: 'on_air', title: 'Harbour barrier passes' });
+    const p = make(input([e], { front, clips }));
+    expect(p.related).toHaveLength(1);
+    expect(p.related[0]).toMatchObject({ title: 'Harbour strike ends', kind: 'clip', kindLabel: 'Podcast', address: 'pub:pub/texture/harbour-strike', route: '/pub/texture/harbour-strike', playable: true, queueKind: 'story' });
+    expect(p.related[0].meta).toContain('Harbour Hour');
+    // Once a related story is queued in Up next, it drops out of Related immediately.
+    const queued = entry('b', 'story', { state: 'ahead', title: 'Harbour strike ends', source: { ref: 'pub:/pub/texture/harbour-strike', label: 'Harbour strike ends' } });
+    expect(make(input([e, queued], { front, clips })).related).toEqual([]);
+  });
+  test('17e: a web page, file or mail entry that cites one story keeps its own openAddress rather than overwriting it', () => {
+    const web = entry('w', 'page', {
+      state: 'on_air', title: 'Original essay',
+      source: { ref: 'url:https://example.com/essay', label: 'example.com' },
+      cites: [{ ref: 'pub:/pub/texture/cited-story', label: 'Cited story', role: 'quoted' }],
+    });
+    const pw = make(input([web]));
+    expect(pw.openAddress).toBe('https://example.com/essay');
+    expect(pw.openLabel).toBe('Open page');
+    const mail = entry('m', 'mail', {
+      state: 'on_air', title: 'Board note',
+      source: { ref: 'mail:thread-7', label: 'Alice' },
+      cites: [{ ref: 'pub:/pub/texture/cited-story', label: 'Cited story', role: 'quoted' }],
+    });
+    const pm = make(input([mail]));
+    expect(pm.openAddress).toBe('mail:thread-7');
+    expect(pm.openLabel).toBe('Open thread');
   });
 });

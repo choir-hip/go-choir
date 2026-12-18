@@ -800,7 +800,7 @@ export async function radioPageFacts(storage: Store | undefined, native: NativeR
   const spokenDuration = !v.audio && airEntry ? r.rt.spokenDuration1x(airEntry.id, handedText) : 0;
   return {
     at: clock.ms / 1000, sheet: sheetText(sheet), playing: v.playing, sentence: v.audio ? '' : now.sentence, progress: v.audio ? v.fraction : now.progress,
-    ready: true, onAir: r.rt.restored ? v.onAir : airEntry !== undefined, waiting: v.waiting, remoteAudio: r.rt.restored ? v.audio : (airEntry ? audioSpec(airEntry) !== undefined : false), remoteElapsed: v.elapsed, spokenElapsed: v.spokenElapsed, spokenDuration, speed: r.rt.speed(), remoteDuration: v.duration, wants: r.rt.director.wants, message: v.message, notice: v.notice, writing: v.writing, dry: v.dry,
+    ready: r.rt.restored || sheet.entries.length > 0 || storage === undefined, onAir: r.rt.restored ? v.onAir : airEntry !== undefined, waiting: v.waiting, remoteAudio: r.rt.restored ? v.audio : (airEntry ? audioSpec(airEntry) !== undefined : false), remoteElapsed: v.elapsed, spokenElapsed: v.spokenElapsed, spokenDuration, speed: r.rt.speed(), remoteDuration: v.duration, wants: r.rt.director.wants, message: v.message, notice: v.notice, writing: v.writing, dry: v.dry,
     airTitle: prog.title, airRoute: route, publishedAt: published, versionRoutes: versions.map(([k]) => k), versionNumbers: versions.map(([, n]) => n),
     stale: r.rt.restored ? r.rt.store.ahead().filter((e) => r.rt.store.isStale(e)).map((e) => e.id) : [], takeTranscript: take?.transcript ?? '', takeRecord: take?.record?.summary ?? '',
   };

@@ -459,10 +459,15 @@ component Autoradio
     mkPrev
     mkFrom
     // ---- the Autoradio page ----
+    rpfacts
     rp
     radioAll
     whyFor
     heardOpen
+    queueTab
+    setQueueTab
+    speedOpen
+    radioToggleSpeed
     toggleHeardBuilt
     radioToggleAll
     radioToggleWhy

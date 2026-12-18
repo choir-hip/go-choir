@@ -18,18 +18,19 @@
 //     a tap is the same op "play now" sends (`move` at now); replay from Heard is one `place` at now of a fresh copy
 // 14  an op for an entry that is no longer ahead changes nothing (the reducer drops it); the page does not mint a second way
 // 15  a time of zero or unknown is no length, not "0 sec"
-import { audioSpec, bookOf, byWords, displayTitle, filesAddress, mintId, paperRoute } from './runsheet-entries.ts';
+import { audioSpec, bookOf, byWords, displayTitle, filesAddress, mintId, paperRoute, webURL } from './runsheet-entries.ts';
 import { ahead as aheadOf, onAirEntry, type Entry, type Op, type Sheet } from './runsheet-model.ts';
+import { canonicalPub, relatedFor, type RadioRelatedRow } from './radio-related.ts';
 
 export type BuiltOn = { n: number; title: string; address: string; role: string; note: string };
 export type PageRow = { n: number; id: string; kind: string; title: string; length: string; by: string; byWord: string; note: string; builtOn: BuiltOn[] };
 export type HeardRow = { n: number; id: string; kind: string; title: string; outcome: string; builtOn: BuiltOn[]; publisher: string };
 export type PageInfo = {
   state: string; statusLine: string; dim: boolean; playing: boolean; dateLine: string;
-  onAir: boolean; kindLabel: string; title: string; source: string; published: string; sentence: string;
-  elapsed: string; remaining: string; fraction: number; thenBack: string; openAddress: string; why: string; forecast: string; canWhy: boolean;
+  onAir: boolean; kindLabel: string; stageBadge: string; title: string; source: string; published: string; sentence: string; liveQuote: string;
+  elapsed: string; remaining: string; fraction: number; thenBack: string; openAddress: string; openLabel: string; why: string; forecast: string; canWhy: boolean;
   cannotSpeak: string; action: string; heardWords: string; greeting: string; ahead: PageRow[]; aheadMore: number; writing: boolean; emptyNote: string;
-  notice: string; heard: HeardRow[]; builtOn: BuiltOn[]; canPlay: boolean; takePublisher: string; takeTranscript: string; takeRecord: string;
+  notice: string; heard: HeardRow[]; builtOn: BuiltOn[]; related: RadioRelatedRow[]; canPlay: boolean; takePublisher: string; takeTranscript: string; takeRecord: string;
 };
 
 export type PageInput = {
@@ -60,9 +61,11 @@ export type PageInput = {
   takeLookup?: (id: string) => { transcript: string; record_words: string } | undefined;
   /** Epoch milliseconds, and the listener's zone as minutes east of UTC. */
   now: number; utcOffsetMinutes?: number;
+  /** The Autopaper front and the clip rows already held in the phone: related stories & segments read them, never the network. */
+  front?: unknown; clips?: unknown;
 };
 
-export const NEXT_SHOWN = 5;
+export const NEXT_SHOWN = 3;
 export const HEARD_SHOWN = 5;
 /** Nothing played yet: nothing heard, or what was heard last ended more than half an hour ago (an earlier listening). */
 export const COLD_AFTER_SECONDS = 30 * 60;
@@ -123,16 +126,90 @@ export function greeting(ahead: Entry[], now: number, off = 0): string {
   return `${hello(now, off)}. ${things}, ${about}. Press play and I’ll start with ${start}.`;
 }
 
-/** The page an entry's title opens: a story, a book, a file. */
+/** The page an entry's title opens: a story, a book, a file, a web page or a mail thread. */
 export function openAddress(e: Entry): string {
   const r = paperRoute(e);
-  if (r !== undefined) return 'pub:' + r;
-  // A desk story (kind story) names the story it tells in `source` (the first pub: cite): its title opens that story.
-  const s = e.source?.ref;
-  if (s && s.startsWith('pub:') && e.kind === 'story') return 'pub:' + s.slice(4).split('@')[0];
+  if (r !== undefined) return canonicalPub('pub:' + r);
+  const w = webURL(e);
+  if (w !== undefined && w !== '') return w;
   const b = bookOf(e);
   if (b) return 'doc:' + b.id;
-  return filesAddress(e) ?? '';
+  const f = filesAddress(e);
+  if (f) return f;
+  const ref = (e.source?.ref ?? '').trim();
+  if (ref.startsWith('pub:') || ref.startsWith('texture:')) {
+    // A desk story (kind story) names the story it tells in `source` (the first pub: cite): its title opens that story.
+    // A result or answer's source is its story too; a clip/episode's own source is clip:/episode:/file:.
+    if (e.kind === 'story' || e.kind === 'page' || e.kind === 'result' || e.kind === 'answer') return canonicalPub(ref);
+  }
+  if (ref.startsWith('mail:') || ref.startsWith('file:') || ref.startsWith('doc:')) return ref;
+  if (ref.startsWith('url:')) return ref.slice(4);
+  if (ref.startsWith('web:')) return ref.slice(4);
+  if (ref.startsWith('http://') || ref.startsWith('https://')) return ref;
+  if (e.source?.url && (ref === '' || ref === 'url:' || ref === 'web:')) return e.source.url;
+  return '';
+}
+
+/** The action word beside the title for the page it opens. */
+export function openLabelFor(address: string): string {
+  if (address === '') return '';
+  if (address.startsWith('pub:') || address.startsWith('texture:')) return 'Read story';
+  if (address.startsWith('doc:') || address.startsWith('file:')) return 'Open file';
+  if (address.startsWith('mail:')) return 'Open thread';
+  if (address.startsWith('http://') || address.startsWith('https://') || address.startsWith('web:')) return 'Open page';
+  return 'Open';
+}
+
+function hostOf(raw: string): string {
+  const s = raw.trim();
+  if (s === '') return '';
+  try { return new URL(s.includes('://') ? s : 'https://' + s).host.replace(/^www\./, ''); } catch {
+    const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i.exec(s);
+    return m ? m[1].replace(/^www\./, '') : '';
+  }
+}
+
+/** The stage's eyebrow: what kind of thing is on air, in the object's own terms (story, podcast, file, web page, email, take). */
+export function stageBadge(e: Entry): string {
+  const title = displayTitle(e).trim();
+  const show = (audioSpec(e)?.show ?? e.source?.label ?? '').trim();
+  switch (e.kind) {
+    case 'clip': case 'episode':
+      if (filesAddress(e) !== undefined) return `FILE · ${title}`;
+      return show !== '' ? `PODCAST · ${show}` : 'PODCAST';
+    case 'story': return 'STORY';
+    case 'page': {
+      if (paperRoute(e) !== undefined) return 'STORY';
+      const u = webURL(e) ?? (e.source?.ref.startsWith('url:') ? e.source.ref.slice(4) : (e.source?.url ?? ''));
+      if (u !== '') { const host = hostOf(u); return host !== '' ? `WEB · ${host}` : 'WEB'; }
+      return 'PAGE';
+    }
+    case 'document': return `FILE · ${title}`;
+    case 'mail': return 'EMAIL';
+    case 'take': { const p = (e.source?.label ?? '').trim(); return p !== '' ? `TAKE · ${p}` : 'TAKE'; }
+    case 'opening': return 'OPENING';
+    case 'transition': return 'TRANSITION';
+    case 'result': return 'RESULT';
+    case 'answer': return 'ANSWER';
+    default: return kindLabel(e).toUpperCase();
+  }
+}
+
+const excerpt = (s: string, max = 320): string => {
+  const t = s.replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max), sp = cut.lastIndexOf(' ');
+  return (sp > max * 0.6 ? cut.slice(0, sp) : cut).trimEnd() + '…';
+};
+/** The locked caption's fallback when the deck has no sentence yet (or is remote audio): the entry's own words, or the show/episode line. */
+function liveQuoteOf(e: Entry, title: string): string {
+  const text = excerpt(e.text ?? '');
+  if (text !== '') return text;
+  if ((e.kind === 'clip' || e.kind === 'episode') && filesAddress(e) === undefined) {
+    const show = (audioSpec(e)?.show ?? e.source?.label ?? '').trim();
+    return [show, title.trim()].filter((x) => x !== '').join(' · ');
+  }
+  return '';
 }
 
 /** The stories an entry was built on: its cites and its source that name a story's page (`pub:<route>[@version]` or `texture:<id>`), once each,
@@ -141,12 +218,17 @@ export function builtOn(e: Entry, versions: Record<string, number> = {}): BuiltO
   const seen = new Set<string>(), out: BuiltOn[] = [];
   const add = (ref: string, label: string, role?: string) => {
     if (!ref.startsWith('pub:') && !ref.startsWith('texture:')) return;
-    const address = ref.startsWith('pub:') ? 'pub:' + ref.slice(4).split('@')[0] : ref;
+    const raw = ref.trim();
+    const address = raw.startsWith('pub:') ? canonicalPub(raw) : raw;
     if (address.length <= 4 || seen.has(address)) return;
     seen.add(address);
     const b: BuiltOn = { n: out.length, title: '', address, role: role && role !== 'subject' ? role : '', note: '' };
-    const m = /^pub:[^@]*@v(\d+)$/.exec(ref);
-    if (m) { const now = versions[address.slice(4)]; if (now !== undefined && now !== Number(m[1])) b.note = `cited v${m[1]}, now v${now}`; }
+    const m = /(?:@|\/)v(\d+)$/.exec(raw);
+    if (m && address.startsWith('pub:')) {
+      const key = address.slice(4);
+      const now = versions[key] ?? versions['/' + key];
+      if (now !== undefined && now !== Number(m[1])) b.note = `cited v${m[1]}, now v${now}`;
+    }
     const t = label.trim();
     b.title = t !== '' ? t : address.slice(address.indexOf(':') + 1);
     out.push(b);
@@ -197,28 +279,40 @@ export function make(i: PageInput): PageInfo {
   const tail = i.sheet.entries.filter((e) => isTail(e) && e.kind !== 'transition');
   const playing = i.playing ?? false, notice = i.notice ?? '', writing = i.writing ?? false;
   const o: PageInfo = {
-    state: 'ready', statusLine: '', dim: false, playing: air !== undefined && playing, dateLine: i.now > 0 ? dateLine(i.now, off) : '', onAir: false, kindLabel: '', title: '',
-    source: '', published: '', sentence: '', elapsed: '', remaining: '', fraction: 0, thenBack: '', openAddress: '',
+    state: 'ready', statusLine: '', dim: false, playing: air !== undefined && playing, dateLine: i.now > 0 ? dateLine(i.now, off) : '', onAir: false, kindLabel: '', stageBadge: '', title: '',
+    source: '', published: '', sentence: '', liveQuote: '', elapsed: '', remaining: '', fraction: 0, thenBack: '', openAddress: '', openLabel: '',
     why: '', forecast: '', canWhy: false, cannotSpeak: '', action: '', heardWords: '', greeting: '', ahead: [], aheadMore: 0, writing, emptyNote: '', notice,
-    heard: [], builtOn: [], canPlay: true, takePublisher: '', takeTranscript: '', takeRecord: '',
+    heard: [], builtOn: [], related: [], canPlay: true, takePublisher: '', takeTranscript: '', takeRecord: '',
   };
 
   // the on-air card
   if (air) {
     o.onAir = true;
     o.kindLabel = kindLabel(air);
+    o.stageBadge = stageBadge(air);
     o.title = displayTitle(air);
     const show = audioSpec(air)?.show;
     o.source = show ? show : (air.source?.label ?? '');
     o.published = i.published ?? '';
     o.openAddress = openAddress(air);
     o.builtOn = builtOn(air, i.versions);
+    // Built on one piece: that single story is the title's page when the entry has no distinct non-story address (e.g. a desk story or a podcast clip cut from one story; web pages, files and mail keep their own destination).
+    if (o.builtOn.length === 1 && (o.openAddress === '' || o.openAddress.startsWith('pub:') || o.openAddress.startsWith('texture:'))) o.openAddress = o.builtOn[0].address;
+    o.openLabel = openLabelFor(o.openAddress);
+    o.liveQuote = liveQuoteOf(air, o.title);
     if (air.kind === 'take') {
       o.takePublisher = air.source?.label ?? '';
       const id = takeId(air), t = id ? i.takeLookup?.(id) : undefined;
       if (t) { o.takeTranscript = t.transcript; o.takeRecord = t.record_words; }
     }
     if (!i.remoteAudio) o.sentence = i.sentence ?? '';   // no "N of M": the sentence is the one in the unit on air, so a total would change under the listener
+    const queuedAddrs: string[] = [];
+    for (const ae of ahead) {
+      const a = openAddress(ae);
+      if (a.startsWith('pub:')) queuedAddrs.push(a);
+      for (const b of builtOn(ae, i.versions)) if (b.address.startsWith('pub:')) queuedAddrs.push(b.address);
+    }
+    o.related = relatedFor({ title: o.title, address: o.openAddress, source: o.source, builtOn: o.builtOn, excludeAddresses: queuedAddrs, sentence: o.sentence, front: i.front, clips: i.clips });
     const p = i.progress ?? 0;
     o.fraction = Math.min(1, Math.max(0, Number.isFinite(p) ? p : 0));
     if (i.remoteAudio) { o.elapsed = i.elapsedLabel ?? ''; o.remaining = i.remainingLabel ?? ''; }

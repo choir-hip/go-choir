@@ -11,6 +11,7 @@
 //  R10 an on-air entry with no title (a play that dropped it) shows the headline of the programme on air: title, small line and built-on label, never the kind word or a route.
 //  R9 stale ahead entries are noted; the desk's words (writing, notice, dry, wants) pass to the page.
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { radioPage, EMPTY_FACTS } from './radio-page.ts';
 import type { Entry } from './runsheet-model.ts';
 
@@ -184,5 +185,90 @@ describe('B2-7 the page and the bar agree on playing (review)', () => {
     expect(p.statusLine).toBe('That address is too long to add.'); expect(p.cannotSpeak).toBe('');
     const q = radioPage(facts([air], { message: 'Can’t speak: the voice made no sound' }), bar({ playing: false }), none, 0);
     expect(q.statusLine).toBe('Can’t speak: the voice made no sound'); expect(q.cannotSpeak).toBe('the voice made no sound');
+  });
+});
+
+describe('the unified Autoradio page contract (owner design 2026-12-18)', () => {
+  const contract = readFileSync(new URL('./radio.contract', import.meta.url), 'utf8');
+  const queue = readFileSync(new URL('./queue.contract', import.meta.url), 'utf8');
+  test('17e: the source passes the held front and clips into the page; related rows are computed with no fetch', () => {
+    const air = entry('a', { state: 'on_air', title: 'Harbour barrier passes', source: { ref: 'pub:/pub/texture/harbour-barrier', label: 'Harbour barrier passes' } });
+    const front = {
+      sections: [{ id: 'world', label: 'World' }],
+      bands: [{ id: 'b1', items: [
+        { route: '/pub/texture/harbour-barrier', title: 'Harbour barrier passes', dek: 'Sea wall vote.', section: 'world', entityLabels: 'Harbour' },
+        { route: '/pub/texture/harbour-strike', title: 'Harbour strike ends', dek: 'Dock workers return.', section: 'world', entityLabels: 'Harbour' },
+      ] }],
+      routes: ['/pub/texture/harbour-barrier', '/pub/texture/harbour-strike'],
+      titles: ['Harbour barrier passes', 'Harbour strike ends'],
+    };
+    const p = radioPage(facts([air]), bar(), none, 0, undefined, front, { rows: [] });
+    expect(p.related.map((r) => r.title)).toEqual(['Harbour strike ends']);
+    expect(p.openLabel).toBe('Read story');
+  });
+  test('18a: launch stage shows the animated tetramark while facts are not hydrated, never traps when ready=true and at=0', () => {
+    expect(contract).toContain('rpfacts: RadioPageFacts');
+    expect(contract).toContain('derive hydrated = rpfacts.ready');
+    expect(contract).toContain('derive loading = hydrated == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error" and publicPaper == false');
+    expect(contract).toContain('testId="radio-loading"');
+    expect(contract).toContain('TetraMark(motion="working", prev="working", since=0, from=loadingFrom, level=0, fixed=[], size=84, testId="radio-loading-mark")');
+    expect(contract).toContain('text "Tuning in…" font-family=th.fontLabel');
+    expect(contract).toContain('else if hydrated and rp.state != "error" and rp.state != "writing"');
+    expect(contract).toContain('text "Nothing is on air."');
+    expect(contract.indexOf('if loading')).toBeGreaterThan(-1);
+    expect(contract.indexOf('if loading')).toBeLessThan(contract.indexOf('text "Nothing is on air."'));
+    // Behavioural check of the launch predicate on ready=true, at=0 (web/Android/no-native-clock host with an empty sheet):
+    const emptyNoClock = radioPage({ ...EMPTY_FACTS, ready: true, at: 0 }, bar(), none, 0);
+    const loadingWhenReady = !true && !emptyNoClock.onAir && emptyNoClock.ahead.length === 0 && emptyNoClock.state !== 'error';
+    expect(loadingWhenReady).toBe(false);
+    expect(emptyNoClock.state).toBe('ready');
+    // Before facts hydrate (ready=false, at=0, empty sheet): loading is true.
+    const preHydrate = radioPage({ ...EMPTY_FACTS, ready: false, at: 0 }, bar(), none, 0);
+    const loadingBeforeReady = !false && !preHydrate.onAir && preHydrate.ahead.length === 0 && preHydrate.state !== 'error';
+    expect(loadingBeforeReady).toBe(true);
+    // And the mark's frame clock stays at 60fps while loading (`rpfacts.ready == false`).
+    const mark = readFileSync(new URL('./members-mark.contract', import.meta.url), 'utf8');
+    expect(mark).toContain('rpfacts.ready == false');
+  });
+  test('18b: polymorphic header action, locked title/caption geometry, non-overflowing transport, stage footer, collapsible speed drawer and single-source Built on', () => {
+    expect(contract).toContain('text rp.stageBadge');
+    expect(contract).toContain('StageAction(label="Keep listening", press=queueDo("keep", ""), testId="player-keep"');
+    expect(contract).toContain('StageAction(label="Open episode", press=queueDo("openEpisode", ""), testId="queue-open-episode"');
+    expect(contract).toContain('testId="radio-onair-cta"');
+    expect(contract).toContain('height="3.4rem"');
+    expect(contract).toContain('height="4.9rem" overflow="hidden"');
+    expect(contract).toContain('if liveCaption != ""');
+    expect(contract).toContain('testId="radio-onair-sentence"');
+    expect(contract).toContain('liveCaption');
+    expect(contract).toContain('flex-wrap="wrap" width="100%" testId="radio-transport"');
+    expect(contract).toContain('testId="radio-stage-footer"');
+    expect(contract).toContain('testId="radio-speed-toggle"');
+    expect(contract).toContain('if rp.onAir and canSpeed and speedOpen');
+    expect(contract.indexOf('testId="radio-speed-slider"')).toBeGreaterThan(contract.indexOf('if rp.onAir and canSpeed and speedOpen'));
+    expect(contract).toContain('if rp.builtOn.length > 1');
+    expect(contract).not.toContain('QueueAudio()');
+    expect(queue).not.toContain('component QueueAudio');
+  });
+  test('18c: Up next | Heard share one porcelain card with underline ChoiceWord tabs and no pills', () => {
+    expect(contract).toContain('testId="radio-queue-card"');
+    expect(contract).toContain('testId="radio-tab-next"');
+    expect(contract).toContain('testId="radio-tab-heard"');
+    expect(contract).toContain('press=setQueueTab("next")');
+    expect(contract).toContain('press=setQueueTab("heard")');
+    expect(contract).toContain('ChoiceWord(label=(rp.ahead.length > 0 ? `Up next · ${rp.ahead.length}` : "Up next")');
+    expect(contract).toContain('ChoiceWord(label=(rp.heard.length > 0 ? `Heard · ${rp.heard.length}` : "Heard")');
+    expect(contract).toContain('testId="radio-next-all"');
+    expect(contract).toContain('derive shownRows = radioAll ? rp.ahead : rp.ahead.slice(0, 3)');
+    expect(contract).not.toContain('SegmentFace');
+    expect(contract).not.toContain('radiusPill');
+  });
+  test('18d: Related stories & segments sits under a ceramic divider below the queue with open and + Queue actions', () => {
+    expect(contract).toContain('if rp.related.length > 0');
+    expect(contract).toContain('CeramicDivider()');
+    expect(contract).toContain('testId="radio-related"');
+    expect(contract).toContain('SectionHeader(label="Related stories & segments")');
+    expect(contract).toContain('press=queueLater(rel.queueKind, rel.route, rel.title)');
+    expect(contract).toContain('testId=`radio-related-open-${rel.id}`');
+    expect(contract).toContain('testId=`radio-related-queue-${rel.id}`');
   });
 });

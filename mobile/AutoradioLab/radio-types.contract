@@ -71,6 +71,17 @@ shape RadioBuiltOn
   role: string
   note: string
 
+shape RadioRelatedRow
+  id: string
+  kind: string
+  kindLabel: string
+  title: string
+  meta: string
+  address: string
+  route: string
+  playable: bool
+  queueKind: string
+
 shape RadioPageRow
   n: number
   id: string
@@ -99,15 +110,18 @@ shape RadioPageInfo
   dateLine: string
   onAir: bool
   kindLabel: string
+  stageBadge: string
   title: string
   source: string
   published: string
   sentence: string
+  liveQuote: string
   elapsed: string
   remaining: string
   fraction: number
   thenBack: string
   openAddress: string
+  openLabel: string
   why: string
   forecast: string
   canWhy: bool
@@ -122,6 +136,7 @@ shape RadioPageInfo
   notice: string
   heard: RadioHeardRow[]
   builtOn: RadioBuiltOn[]
+  related: RadioRelatedRow[]
   canPlay: bool
   takePublisher: string
   takeTranscript: string
