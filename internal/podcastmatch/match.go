@@ -38,12 +38,13 @@ const (
 	StrideSeconds = 90.0
 	// ClipMinSeconds and ClipMaxSeconds bound a chosen clip.
 	// ClipMinSeconds stays at the 24 s audio-fingerprint floor (podcastfp.Cut),
-	// while content-driven expansion keeps full multi-sentence discussions
-	// whole up to ClipMaxSeconds (4 minutes) and stops at real topic shifts or
-	// ad breaks instead of trimming with a fixed threshold.
+	// while content-driven expansion keeps full podcast segments whole up to
+	// ClipMaxSeconds (15 minutes: a full segment or deep-dive interview) and
+	// stops at real topic shifts, ad breaks or section pauses instead of
+	// trimming with a fixed threshold.
 	ClipMinSeconds          = 24.0
 	ClipPreferredMinSeconds = 45.0
-	ClipMaxSeconds          = 240.0
+	ClipMaxSeconds          = 900.0
 	// TopicPauseSeconds is a long silence gap that indicates a section or topic
 	// boundary between consecutive transcript segments.
 	TopicPauseSeconds = 2.5
@@ -417,15 +418,27 @@ var topicShiftPrefixes = []string{
 	"in other news",
 	"moving on to",
 	"next up",
+	"up next",
 	"our next story",
+	"for our next story",
 	"the next segment",
 	"switching gears",
 	"coming up",
+	"coming up next",
+	"when we come back",
+	"we'll be right back",
+	"we will be right back",
 	"after the break",
+	"after a quick break",
+	"stick around",
+	"in a moment",
 	"before we go",
 	"thanks for listening",
 	"that's all for",
+	"that's all for today",
 	"that is all for",
+	"that's our first story",
+	"that wraps up",
 	"welcome back",
 	"on another note",
 	"shifting to",
@@ -446,10 +459,28 @@ var continuationPrefixes = []string{
 	"as a result", "on top of that", "even so", "yet ", "mean ",
 }
 
+// hasPhrasePrefix reports whether low starts with the whole-word phrase p.
+func hasPhrasePrefix(low, p string) bool {
+	if !strings.HasPrefix(low, p) {
+		return false
+	}
+	if len(low) == len(p) {
+		return true
+	}
+	c := low[len(p)]
+	return !(c >= 'a' && c <= 'z')
+}
+
 func isTopicShift(text string) bool {
 	low := strings.ToLower(strings.TrimSpace(text))
+	low = strings.ReplaceAll(low, "’", "'")
+	// Mid-story discourse that merely shares a signpost's opening words is not
+	// a segment boundary.
+	if strings.HasPrefix(low, "in a moment of") || strings.HasPrefix(low, "coming up with") {
+		return false
+	}
 	for _, p := range topicShiftPrefixes {
-		if strings.HasPrefix(low, p) {
+		if hasPhrasePrefix(low, p) {
 			return true
 		}
 	}
@@ -492,6 +523,19 @@ func isAdSegment(segs []Segment, i int) bool {
 	}
 	return false
 }
+
+// bridgeGeneric are high-frequency temporal, numeric, and conversational words
+// that appear across unrelated news stories. They are never promoted into
+// chooseClip's rolling coreVocab (unless explicitly in the story query), so
+// sharing words like "today", "million", or "week" never bridges into an
+// unmarked second story.
+var bridgeGeneric = func() map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(`today yesterday tomorrow morning afternoon evening tonight week month year time day hour minute second spring summer fall winter million billion thousand hundred percent since still first last next new old good great big long little other same every another make made take took come came know knew think thought look want give gave tell told ask work seem feel try leave call keep let begin began start end move live believe bring happen write wrote provide sit stand lose pay meet include continue set learn change lead understand watch follow stop create speak read allow add spend grow open walk win offer remember love consider appear buy wait serve die send expect build stay fall cut reach kill remain people thing part way lot much many back right point case place number group problem fact report news story show`) {
+		m[stem(w)] = true
+	}
+	return m
+}()
 
 func tokenOverlap(a, b map[string]bool) int {
 	if len(a) == 0 || len(b) == 0 {
@@ -608,10 +652,11 @@ func chooseClip(segs []Segment, win Window, query string, edges bool) (Clip, boo
 
 	// 2. Build the dense topical core [coreL, coreR] around peak by absorbing
 	// nearby query-bearing segments that are not separated by a hard break or a
-	// long gap.
+	// long gap. A multi-sentence anecdote, quote or interjection inside the same
+	// discussion does not fragment the core.
 	coreL, coreR := peak, peak
-	const maxCoreBridgeSegs = 3
-	const maxCoreBridgeSec = 35.0
+	const maxCoreBridgeSegs = 8
+	const maxCoreBridgeSec = 75.0
 
 	for step := coreL - 1; step >= lo; step-- {
 		if hardBreakBefore(step + 1) {
@@ -648,67 +693,112 @@ func chooseClip(segs []Segment, win Window, query string, edges bool) (Clip, boo
 		}
 	}
 
-	// Build the discussion's topical vocabulary from query terms plus terms
-	// introduced in the core segments (query-bearing segments or terms repeated
-	// across the core).
+	// Build the discussion's discriminative topical vocabulary:
+	//   - coreVocab: query terms plus non-generic stems from weight>0 segments
+	//     or repeated (>=2) across on-topic segments (enables smooth adjacent
+	//     elaboration right out of the opening core).
+	//   - strongVocab: query terms plus non-generic stems repeated across >=2
+	//     on-topic segments (required to bridge across a gap or carry a single-
+	//     stem continuation, so one-off incidental words and generic words like
+	//     "today"/"million"/"spring" can never bridge into an unmarked story B).
 	coreVocab := make(map[string]bool, len(q)+32)
+	strongVocab := make(map[string]bool, len(q)+32)
 	for t := range q {
 		coreVocab[t] = true
+		strongVocab[t] = true
 	}
 	coreFreq := map[string]int{}
 	for i := coreL; i <= coreR; i++ {
 		for t := range segToks[i] {
 			coreFreq[t]++
-			if weight[i] > 0 {
+			if weight[i] > 0 && !bridgeGeneric[t] {
 				coreVocab[t] = true
 			}
 		}
 	}
 	for t, f := range coreFreq {
-		if f >= 2 {
+		if f >= 2 && !bridgeGeneric[t] {
 			coreVocab[t] = true
+			strongVocab[t] = true
+		}
+	}
+	addVocab := func(idx int) {
+		for t := range segToks[idx] {
+			coreFreq[t]++
+			if !bridgeGeneric[t] {
+				if weight[idx] > 0 {
+					coreVocab[t] = true
+				}
+				if coreFreq[t] >= 2 {
+					coreVocab[t] = true
+					strongVocab[t] = true
+				}
+			}
 		}
 	}
 
-	// 3. Content-driven outward expansion along contiguous on-topic segments,
-	// allowing up to 2 short bridge/interjection segments if the topic resumes,
-	// and stopping at topic shifts, ad breaks, long pauses, or ClipMaxSeconds.
-	isOnTopic := func(idx, neighbor int) bool {
+	// 3. Content-driven outward expansion along contiguous on-topic segments.
+	// Up to 6 consecutive bridged segments (at most 60 s of gap between
+	// on-topic anchors) are absorbed when the topic resumes, so a natural
+	// on-segment anecdote or reporting digression stays whole, while every
+	// genuine boundary (ad break, explicit topic shift, >=2.5 s pause) stops
+	// expansion strictly. Bridging across a gap requires a strong topical
+	// return (weight > 0, or >= 2 coreVocab stems including at least one
+	// strongVocab query/repeated stem) so one-off or generic stems never bridge
+	// into a preamble or an unmarked second story, and only verified on-topic
+	// anchor segments (never skipped gap segments) update vocab.
+	isOnTopic := func(idx, anchor int) bool {
 		if weight[idx] > 0 {
 			return true
 		}
 		cv := tokenOverlap(segToks[idx], coreVocab)
-		if cv >= 2 {
-			return true
-		}
-		if cv >= 1 && tokenOverlap(segToks[idx], segToks[neighbor]) >= 1 {
-			return true
-		}
-		return false
-	}
-
-	const maxBridgeLookahead = 2
-	L, R := coreL, coreR
-
-	// Backward expansion from coreL.
-	for probe := L - 1; probe >= lo && L-probe <= maxBridgeLookahead+1; probe-- {
-		if hardBreakBefore(probe + 1) {
-			break
-		}
-		if shiftSeg[probe] || adSeg[probe] != adSeg[peak] || segs[R].End-segs[probe].Start > ClipMaxSeconds {
-			break
-		}
-		if isOnTopic(probe, probe+1) {
-			for k := probe; k < L; k++ {
-				for t := range segToks[k] {
-					coreFreq[t]++
-					if coreFreq[t] >= 2 || weight[k] > 0 {
-						coreVocab[t] = true
-					}
+		sv := tokenOverlap(segToks[idx], strongVocab)
+		if absInt(idx-anchor) == 1 {
+			if cv >= 2 {
+				return true
+			}
+			if sv >= 1 {
+				if tokenOverlap(segToks[idx], segToks[anchor]) >= 2 {
+					return true
+				}
+				if needsLeadInOrContinues(segs[idx].Text) {
+					return true
 				}
 			}
-			L = probe
+			return false
 		}
+		return cv >= 2 && sv >= 1
+	}
+
+	const maxBridgeLookahead = 6
+	const maxBridgeGapSec = 60.0
+	L, R := coreL, coreR
+
+	// Backward expansion from coreL: find the nearest prior on-topic anchor
+	// within the bridge window, absorbing the digression between them only when
+	// the discussion resumes before any hard break.
+	for L > lo {
+		found := -1
+		for probe := L - 1; probe >= lo && L-probe <= maxBridgeLookahead; probe-- {
+			if hardBreakBefore(probe + 1) {
+				break
+			}
+			if shiftSeg[probe] || adSeg[probe] != adSeg[peak] || segs[R].End-segs[probe].Start > ClipMaxSeconds {
+				break
+			}
+			if segs[L].Start-segs[probe].End > maxBridgeGapSec {
+				break
+			}
+			if isOnTopic(probe, L) {
+				found = probe
+				break
+			}
+		}
+		if found < 0 {
+			break
+		}
+		addVocab(found)
+		L = found
 	}
 
 	// Lead-in context: if the clip opens mid-pronoun or mid-thought, pull in
@@ -717,40 +807,48 @@ func chooseClip(segs []Segment, win Window, query string, edges bool) (Clip, boo
 	if L > lo && !hardBreakBefore(L) && adSeg[L-1] == adSeg[peak] && !shiftSeg[L-1] &&
 		(needsLeadInOrContinues(segs[L].Text) || (edges && !startsClean(segs, L))) &&
 		segs[R].End-segs[L-1].Start <= ClipMaxSeconds {
+		addVocab(L - 1)
 		L--
 	}
 
-	// Forward expansion from coreR through the speaker's conclusion.
-	for probe := R + 1; probe <= hi && probe-R <= maxBridgeLookahead+1; probe++ {
-		if hardBreakBefore(probe) {
-			break
-		}
-		if adSeg[probe] != adSeg[peak] || segs[probe].End-segs[L].Start > ClipMaxSeconds {
-			break
-		}
-		if isOnTopic(probe, probe-1) {
-			for k := R + 1; k <= probe; k++ {
-				for t := range segToks[k] {
-					coreFreq[t]++
-					if coreFreq[t] >= 2 || weight[k] > 0 {
-						coreVocab[t] = true
-					}
-				}
+	// Forward expansion from coreR through the speaker's conclusion, bridging
+	// up to 6 consecutive digression segments (<= 60 s of gap) when the topic
+	// resumes before a hard break, and stopping at sustained off-topic drift.
+	for R < hi {
+		found := -1
+		for probe := R + 1; probe <= hi && probe-R <= maxBridgeLookahead; probe++ {
+			if hardBreakBefore(probe) {
+				break
 			}
-			R = probe
+			if adSeg[probe] != adSeg[peak] || segs[probe].End-segs[L].Start > ClipMaxSeconds {
+				break
+			}
+			if segs[probe].Start-segs[R].End > maxBridgeGapSec {
+				break
+			}
+			if isOnTopic(probe, R) {
+				found = probe
+				break
+			}
+		}
+		if found >= 0 {
+			addVocab(found)
+			R = found
 			continue
 		}
-		// Conclusion carry-through: a single immediately adjacent continuation
-		// sentence (pronoun/connective opening sharing a term with the recent
-		// discussion, or concluding an incomplete sentence) completes the point
-		// without pulling in a new topic.
-		if probe == R+1 && needsLeadInOrContinues(segs[probe].Text) {
+		// Conclusion carry-through: at most one immediately adjacent
+		// continuation sentence (pronoun/connective opening sharing a term with
+		// the absorbed discussion) completes the point without chaining into a
+		// new topic.
+		probe := R + 1
+		if probe <= hi && !hardBreakBefore(probe) && adSeg[probe] == adSeg[peak] && !shiftSeg[probe] &&
+			segs[probe].End-segs[L].Start <= ClipMaxSeconds && needsLeadInOrContinues(segs[probe].Text) {
 			recentOverlap := tokenOverlap(segToks[probe], coreVocab) > 0 || tokenOverlap(segToks[probe], segToks[R]) > 0
 			if recentOverlap {
 				R = probe
-				continue
 			}
 		}
+		break
 	}
 
 	// 4. Snap to clean sentence/turn boundaries when requested.

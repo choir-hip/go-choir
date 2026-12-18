@@ -11,9 +11,9 @@ package podcastmatch
 //        sentence, or ends mid-sentence before the speaker's conclusion;
 //   CD4. a long content-driven clip (120-235 s) fails sentence/speaker boundary
 //        invariants or podcastfp.Cut / ClipRecord.Validate;
-//   CD5. an existing cramped held clip (< 45 s) cannot be upgraded by a
-//        materially longer content-driven clip from the same episode without
-//        exceeding PerStory, or an already substantive clip is churned.
+//   CD5. an existing cramped held clip cannot be upgraded by a materially
+//        longer content-driven clip from the same episode without exceeding
+//        PerStory, or a clip that is not materially shorter is churned.
 
 import (
 	"context"
@@ -263,7 +263,7 @@ func TestCD5_ShortHeldClipUpgradesWithoutExceedingCap(t *testing.T) {
 		t.Fatalf("CD5: upgraded clip duration %.1f s, want >= 80 s", dur)
 	}
 
-	// Once already substantive (>= 45 s), the same episode is NOT re-accepted.
+	// A held clip that is not materially shorter (95 s vs ~104 s) is NOT re-accepted.
 	heldSubstantive := map[string][]Held{
 		story.ID: {
 			{AudioKey: "https://cdn.example/long.mp3", Text: "Federal judges in Wilmington struck down the Hargreaves tariff.", Duration: 95.0},

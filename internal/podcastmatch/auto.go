@@ -14,7 +14,7 @@ package podcastmatch
 //	          story's last update and no more than Params.After after it, so
 //	          an old discussion of a recurring subject is not passed off as
 //	          about today's event;
-//	clip      a clip of 24 to 240 seconds exists on segment edges (preferring
+//	clip      a clip of 24 to 900 seconds exists on segment edges (preferring
 //	          substantive >= 45 s content-driven spans when available);
 //	boundary  and its edges are sentence or speaker-turn edges (a pause of 0.9 s
 //	          or more) of the transcript, never mid-sentence or mid-word;
@@ -151,8 +151,9 @@ func Match(ctx context.Context, stories []Story, eps []Episode, p Params) (Resul
 
 // Held is a clip the platform already holds for a story: it counts toward the
 // story's cap, and its audio and words are not offered again unless Duration is
-// recorded below ClipPreferredMinSeconds and a new content-driven clip from the
-// same episode is materially longer (replacing the cramped clip in place).
+// recorded below ClipMaxSeconds and a new full-segment content-driven clip
+// from the same episode is materially longer (replacing the cramped or capped
+// clip in place).
 type Held struct {
 	AudioKey string
 	Text     string  // the clip's quote
@@ -253,12 +254,12 @@ func MatchSubjects(ctx context.Context, stories []Story, subjects map[string]boo
 		res.Scored += len(wins)
 		res.Candidates += len(hits)
 		taken := map[string]bool{}
-		upgradeable := map[string]float64{} // audio key -> held short clip duration (< ClipPreferredMinSeconds)
+		upgradeable := map[string]float64{} // audio key -> held clip duration (< ClipMaxSeconds)
 		accepted := len(held[st.ID])
 		var said []string
 		for _, h := range held[st.ID] {
 			taken[h.AudioKey] = true
-			if h.Duration > 0 && h.Duration < ClipPreferredMinSeconds {
+			if h.Duration > 0 && h.Duration < ClipMaxSeconds {
 				upgradeable[h.AudioKey] = h.Duration
 			} else {
 				said = append(said, h.Text)
@@ -274,9 +275,9 @@ func MatchSubjects(ctx context.Context, stories []Story, subjects map[string]boo
 			if rule == "" {
 				epAudio := ep.audio()
 				dur := acc.End - acc.Start
-				if oldDur, canUpgrade := upgradeable[epAudio]; canUpgrade && dur >= ClipPreferredMinSeconds && dur >= oldDur+15.0 {
-					// Replaces the cramped held clip for the same episode without
-					// consuming an extra slot against p.PerStory.
+				if oldDur, canUpgrade := upgradeable[epAudio]; canUpgrade && dur >= oldDur*1.25 && dur >= oldDur+15.0 {
+					// Replaces the cramped or capped held clip for the same episode
+					// without consuming an extra slot against p.PerStory.
 					delete(upgradeable, epAudio)
 					said = append(said, acc.Text)
 					res.Accepted = append(res.Accepted, acc)
@@ -537,18 +538,24 @@ func (c *corpus) entityGate(e entitySet, qterms map[string]int, cw *Window, clip
 	}
 	// Require substantive direct story anchors (a roundup or tangential prior
 	// mention has few direct hits). For short clips (<= 60 s) keep the strict
-	// direct-segment focus ratio; for longer sustained discussions (> 60 s)
-	// allow elaboration segments that share multiple rare discussion terms with
-	// the direct story segments while still requiring strong direct density.
+	// direct-segment focus ratio; for longer full segments (> 60 s) allow
+	// elaboration segments that share multiple rare discussion terms with the
+	// direct story segments, require an overall direct-anchor density floor,
+	// and check focus on the clip OR on the best 240 s core window inside it
+	// (headline names appear in the opening/core, followed by pronouns and
+	// context). RuleScore, RuleEntity's whole-clip entity share/rare term,
+	// RuleMargin and MaxOthers stay unchanged for roundup rejection.
 	if clip.End-clip.Start <= 60.0 || nSegs <= 8 {
 		return float64(directOn)/float64(nSegs) >= p.MinFocus
 	}
-	if directOn < 3 || float64(directOn)/float64(nSegs) < 0.25 {
+	if directOn < 3 || float64(directOn)/float64(nSegs) < 0.10 {
 		return false
 	}
+	cohesive := make([]bool, nSegs)
 	cohesiveOn := directOn
 	for idx := range segWins {
 		if direct[idx] {
+			cohesive[idx] = true
 			continue
 		}
 		shared := 0
@@ -556,13 +563,36 @@ func (c *corpus) entityGate(e entitySet, qterms map[string]int, cw *Window, clip
 			if coreRare[t] {
 				shared++
 				if shared >= 2 {
+					cohesive[idx] = true
 					cohesiveOn++
 					break
 				}
 			}
 		}
 	}
-	return float64(cohesiveOn)/float64(nSegs) >= p.MinFocus
+	if float64(cohesiveOn)/float64(nSegs) >= p.MinFocus {
+		return true
+	}
+	const coreWindowSeconds = 240.0
+	for startIdx := 0; startIdx < nSegs; startIdx++ {
+		endIdx := startIdx
+		for endIdx+1 < nSegs && segs[clip.First+endIdx+1].End-segs[clip.First+startIdx].Start <= coreWindowSeconds {
+			endIdx++
+		}
+		on := 0
+		for k := startIdx; k <= endIdx; k++ {
+			if cohesive[k] {
+				on++
+			}
+		}
+		if float64(on)/float64(endIdx-startIdx+1) >= p.MinFocus {
+			return true
+		}
+		if endIdx == nSegs-1 {
+			break
+		}
+	}
+	return false
 }
 
 // entityHits counts the entity terms the clip carries (a near-miss spelling of

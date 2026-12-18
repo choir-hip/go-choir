@@ -189,7 +189,7 @@ const (
 	programmeTakeTextMax     = 2000
 	programmeMaxClipsPerCand = 3
 	programmeClipMinSeconds  = 5
-	programmeClipMaxSeconds  = 300
+	programmeClipMaxSeconds  = 900
 	programmeClipQuoteMax    = 400
 	programmeClipLineMax     = 200
 )

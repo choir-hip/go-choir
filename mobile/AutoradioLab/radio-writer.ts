@@ -85,10 +85,10 @@ function isStrictRFC3339(s: string): boolean {
   return dy >= 1 && dy <= days[mo];
 }
 /** One clip as the programme route's `candidates[].clips` takes it (Go programmeClip: clip_id, show, episode_title, published, seconds, quote; the audio address stays on the phone), or null when the route would refuse it
- *  (a refused clip fails the whole request): show and episode title one line of 1-200 bytes (no Unicode control runes), 5 to 300 seconds, a quote of 1-400 bytes, `published` strict RFC 3339 or left out. */
+ *  (a refused clip fails the whole request): show and episode title one line of 1-200 bytes (no Unicode control runes), 5 to 900 seconds (full podcast segments up to 15 minutes), a quote of 1-400 bytes, `published` strict RFC 3339 or left out. */
 export function clipBody(c: Clip): Record<string, unknown> | null {
   const seconds = Math.round((c.end - c.start) * 10) / 10, show = clipLine(c.show), ep = clipLine(c.episodeTitle), quote = clipLine(c.quote, 400);
-  if (!/^clip-[0-9a-f]{12,64}$/.test(c.clipID) || show === '' || ep === '' || quote === '' || !(seconds >= 5 && seconds <= 300) || !usable(c.fingerprint)) return null;
+  if (!/^clip-[0-9a-f]{12,64}$/.test(c.clipID) || show === '' || ep === '' || quote === '' || !(seconds >= 5 && seconds <= 900) || !usable(c.fingerprint)) return null;
   const o: Record<string, unknown> = { clip_id: c.clipID, show, episode_title: ep, seconds, quote };
   const pub = typeof c.raw.published === 'string' ? c.raw.published : '';
   if (pub !== '' && isStrictRFC3339(pub)) o.published = pub;

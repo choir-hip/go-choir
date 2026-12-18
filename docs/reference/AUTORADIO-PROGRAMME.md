@@ -196,7 +196,7 @@ Design: [podcast-clips-2026-11-15.md](../design/podcast-clips-2026-11-15.md).
 Request: a candidate's `clips` are `{clip_id, show, episode_title, published?, seconds, quote}`
 (unknown fields refused): `clip_id` matches `clip-[0-9a-f]{12,64}` and is unique
 in the request; `show` and `episode_title` are one line of at most 200 bytes;
-`seconds` is 5 to 300; `quote` is 1 to 400 bytes; at most 3 clips a candidate.
+`seconds` is 5 to 900 (full podcast segments up to 15 minutes); `quote` is 1 to 400 bytes; at most 3 clips a candidate.
 Over a bound is 400. The clip lines reach the model inside the candidates fence,
 each as one fence-safe line. The prompt section that names `podcast_clip`
 (`autoradio_programme_clips.md`) is appended to the programme prompt only when the

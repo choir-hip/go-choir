@@ -9,7 +9,7 @@ package platform
 //      transcribed twice;
 //   4. a transcript for an unknown episode is accepted;
 //   5. a clip for a story that is not on the front, a range under 5 s or over
-//      120 s, or one past the end of the episode is accepted;
+//      900 s, or one past the end of the episode is accepted;
 //   6. the public read leaks transcript text, or a quote over 280 runes;
 //   7. the public read shows more than three clips for one story, or clips
 //      of a story that was asked for by another route;
@@ -194,15 +194,15 @@ func TestPodcastClipsValidationAndPublicRead(t *testing.T) {
 		return PodcastClipIn{StoryRoute: route, EpisodeID: id, Start: start, End: end, Quote: "the harbor reopened", Support: 0.9}
 	}
 	for name, in := range map[string]PodcastClipIn{
-		"not on the front":  clip("/nope", 10, 50),
-		"under five":        clip(harbor, 10, 12),
-		"over four minutes": clip(harbor, 10, 260),
-		"past the episode":  clip(harbor, 880, 930),
-		"unknown episode":   {StoryRoute: harbor, EpisodeID: "ep-x", Start: 1, End: 30, Quote: "q", Support: 0.9},
-		"support too high":  {StoryRoute: harbor, EpisodeID: id, Start: 1, End: 30, Quote: "the harbor", Support: 1.5},
-		"empty quote":       {StoryRoute: harbor, EpisodeID: id, Start: 1, End: 30, Quote: "  ", Support: 0.9},
-		"words nobody said": {StoryRoute: harbor, EpisodeID: id, Start: 100, End: 140, Quote: "the minister resigned", Support: 0.9},
-		"said elsewhere":    {StoryRoute: harbor, EpisodeID: id, Start: 100, End: 140, Quote: long, Support: 0.9}, // the long run of harbor is at 500 s
+		"not on the front":     clip("/nope", 10, 50),
+		"under five":           clip(harbor, 10, 12),
+		"over fifteen minutes": clip(harbor, 10, 911),
+		"past the episode":     clip(harbor, 880, 930),
+		"unknown episode":      {StoryRoute: harbor, EpisodeID: "ep-x", Start: 1, End: 30, Quote: "q", Support: 0.9},
+		"support too high":     {StoryRoute: harbor, EpisodeID: id, Start: 1, End: 30, Quote: "the harbor", Support: 1.5},
+		"empty quote":          {StoryRoute: harbor, EpisodeID: id, Start: 1, End: 30, Quote: "  ", Support: 0.9},
+		"words nobody said":    {StoryRoute: harbor, EpisodeID: id, Start: 100, End: 140, Quote: "the minister resigned", Support: 0.9},
+		"said elsewhere":       {StoryRoute: harbor, EpisodeID: id, Start: 100, End: 140, Quote: long, Support: 0.9}, // the long run of harbor is at 500 s
 	} {
 		if _, err := f.svc.PutPodcastClips(ctx, []PodcastClipIn{clip(harbor, 100, 140), in}); !errors.Is(err, ErrPodcastInvalid) {
 			t.Fatalf("%s: err = %v, want ErrPodcastInvalid", name, err)
@@ -276,6 +276,27 @@ func TestPodcastClipsValidationAndPublicRead(t *testing.T) {
 	capped, _ := f.svc.ListPodcastClips(ctx, nil, nil, 1)
 	if len(capped.Clips) != 1 {
 		t.Fatalf("limit 1 gave %d clips", len(capped.Clips))
+	}
+}
+
+func TestPodcastClipsAcceptFullSegmentLengthsUpToFifteenMinutes(t *testing.T) {
+	f := newFrontFixture(t)
+	ctx := context.Background()
+	listFeeds(t, f, "https://feeds.example.test/news.xml")
+	if _, _, _, err := recordFeatured(f, ctx, []PodcastEpisodeIn{podcastFixtureEpisode("g-full", 1200)}); err != nil {
+		t.Fatal(err)
+	}
+	id := PodcastEpisodeID("https://feeds.example.test/news.xml", "g-full")
+	seedTranscript(t, f, id, 1200, "the harbor reopened after repairs", nil)
+	harbor := f.routes["doc-harbor"]
+	clip := func(start, end float64) PodcastClipIn {
+		return PodcastClipIn{StoryRoute: harbor, EpisodeID: id, Start: start, End: end, Quote: "the harbor reopened", Support: 0.9}
+	}
+	if _, err := f.svc.PutPodcastClips(ctx, []PodcastClipIn{clip(10, 911)}); !errors.Is(err, ErrPodcastInvalid) {
+		t.Fatalf("901 s clip: err = %v, want ErrPodcastInvalid", err)
+	}
+	if n, err := f.svc.PutPodcastClips(ctx, []PodcastClipIn{clip(60, 660), clip(100, 1000)}); err != nil || n != 2 {
+		t.Fatalf("full segment clips (600 s, 900 s): n=%d err=%v", n, err)
 	}
 }
 

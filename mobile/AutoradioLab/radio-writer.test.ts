@@ -307,6 +307,10 @@ describe('podcast clips in the deck', () => {
     expect(got.map((g) => g.clip_id)).not.toContain(clips.find((c) => c.fingerprint === null)!.clipID);   // the clip with no fingerprint is not offered
     const short = { ...own[0], clipID: 'clip-0000000000ff', end: own[0].start + 2 }, noQuote = { ...own[0], clipID: 'clip-0000000000fe', quote: '  ' };
     expect(clipBody(short)).toBeNull(); expect(clipBody(noQuote)).toBeNull();
+    // Full-segment clips up to 15 minutes are offered to the programme route; over 900 s is refused.
+    expect(clipBody({ ...own[0], clipID: 'clip-0000000000fd', end: own[0].start + 600 })?.seconds).toBe(600);
+    expect(clipBody({ ...own[0], clipID: 'clip-0000000000fc', end: own[0].start + 900 })?.seconds).toBe(900);
+    expect(clipBody({ ...own[0], clipID: 'clip-0000000000fb', end: own[0].start + 901 })).toBeNull();
     // Unicode control runes (e.g. U+0085 NEL, U+007F DEL, U+0000 NUL) are stripped so Go unicode.IsControl never 400s the request
     const ctrl = clipBody({ ...own[0], show: 'Test\u0085Show\u007fOne', episodeTitle: 'Ep\u0000One', quote: 'Quote\u0085text' });
     expect(ctrl).toMatchObject({ show: 'Test Show One', episode_title: 'Ep One', quote: 'Quote text' });

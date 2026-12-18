@@ -136,6 +136,45 @@ func TestNewAutoradioForecastFields(t *testing.T) {
 	}
 }
 
+func TestClipDurationBandAndForecastBoundsCoverFullSegments(t *testing.T) {
+	for _, tc := range []struct {
+		seconds float64
+		want    string
+	}{
+		{0, "short"}, {59.9, "short"},
+		{60, "medium"}, {120, "medium"},
+		{120.1, "long"}, {300, "long"}, {900, "long"},
+	} {
+		if got := ClipDurationBand(tc.seconds); got != tc.want {
+			t.Errorf("ClipDurationBand(%v) = %q, want %q", tc.seconds, got, tc.want)
+		}
+	}
+	now := mustTime(t, testNow)
+	for _, secs := range []float64{5, 300, 600, 900} {
+		in := forecastInput(t, "st-full", 0)
+		in.Kind = AutoradioKindClip
+		in.ClipID = "clip-0123456789abcdef"
+		in.ClipSeconds = secs
+		rec, err := NewAutoradioForecast(in, now)
+		if err != nil {
+			t.Fatalf("clip_seconds %v refused: %v", secs, err)
+		}
+		tags := strings.Join(rec.Calibration.Claim.Tags, " ")
+		if !contains(rec.Calibration.Claim.Tags, "clip_band:"+ClipDurationBand(secs)) || !strings.Contains(tags, "clip_sec:") {
+			t.Fatalf("clip_seconds %v tags = %v", secs, rec.Calibration.Claim.Tags)
+		}
+	}
+	for _, secs := range []float64{4.9, 900.1, math.NaN(), math.Inf(1)} {
+		in := forecastInput(t, "st-full", 0)
+		in.Kind = AutoradioKindClip
+		in.ClipID = "clip-0123456789abcdef"
+		in.ClipSeconds = secs
+		if _, err := NewAutoradioForecast(in, now); err == nil {
+			t.Fatalf("clip_seconds %v accepted", secs)
+		}
+	}
+}
+
 func TestNewAutoradioForecastCauseClasses(t *testing.T) {
 	now := mustTime(t, testNow)
 	for _, tc := range []struct {

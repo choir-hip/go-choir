@@ -196,8 +196,8 @@ func checkAutoradioInput(in AutoradioForecastInput) (criterionRef string, err er
 		return "", invalid("a podcast_clip forecast names its clip (clip-<hex>), and no other kind does")
 	}
 	if in.Kind == AutoradioKindClip {
-		if math.IsNaN(in.ClipSeconds) || math.IsInf(in.ClipSeconds, 0) || in.ClipSeconds < 5 || in.ClipSeconds > 300 {
-			return "", invalid("a podcast_clip forecast needs clip_seconds between 5 and 300")
+		if math.IsNaN(in.ClipSeconds) || math.IsInf(in.ClipSeconds, 0) || in.ClipSeconds < 5 || in.ClipSeconds > 900 {
+			return "", invalid("a podcast_clip forecast needs clip_seconds between 5 and 900")
 		}
 	}
 	if !sha256HexRe.MatchString(in.TextSHA256) {

@@ -13,7 +13,7 @@ package agentcore
 //   S3. a candidate the phone did send clips for is asked about again, its clips
 //       are doubled, or a clip id the request already holds is attached twice;
 //   S4. more than 3 clips are attached to one candidate, or a clip outside the
-//       programme's own 5 to 300 second check or its field bounds is attached;
+//       programme's own 5 to 900 second check or its field bounds is attached;
 //   S5. a lookup that fails (500, garbage, a stall past the deadline, no proxy
 //       URL) fails the programme, or leaves no log line;
 //   S6. a request with nothing to look up (every candidate has clips, or only
@@ -196,7 +196,7 @@ func TestS3_PhoneClipsAreKeptAndNotDoubled(t *testing.T) {
 }
 
 func TestS4_AtMostThreePerCandidateAndOnlyClipsTheProgrammeAccepts(t *testing.T) {
-	long := platformClip(srvClipD, "/harbour-1", 0, 301)
+	long := platformClip(srvClipD, "/harbour-1", 0, 901)
 	short := platformClip(srvClipE, "/harbour-1", 0, 4)
 	noQuote := platformClip("clip-4444444444444444dddddddd", "/harbour-1", 0, 30)
 	noQuote["quote"] = ""
@@ -218,6 +218,17 @@ func TestS4_AtMostThreePerCandidateAndOnlyClipsTheProgrammeAccepts(t *testing.T)
 		if strings.Contains(input, bad) {
 			t.Errorf("S4: %s reached the model", bad)
 		}
+	}
+}
+
+func TestS4_FullSegmentClipIsAttached(t *testing.T) {
+	full := platformClip("clip-7777777777777777aaaaaaaa", "/harbour-1", 0, 600)
+	p := newClipProxy(t, clipReply(full))
+	rt, fake := clipRuntime(t, p)
+	progRun(t, rt, progBody())
+	input := fake.calls[0].req.StableUser
+	if !strings.Contains(input, "clip: clip-7777777777777777aaaaaaaa") {
+		t.Fatalf("S4: a 600 s full-segment clip was not attached:\n%s", input)
 	}
 }
 

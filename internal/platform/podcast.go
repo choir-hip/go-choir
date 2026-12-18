@@ -51,7 +51,7 @@ const (
 	podcastMaxSegmentBytes       = 2000
 	podcastMaxClipsPerRequest    = 200
 	podcastClipMinSeconds        = 5.0
-	podcastClipMaxSeconds        = 240.0
+	podcastClipMaxSeconds        = 900.0
 	podcastQuoteMaxRunes         = 280
 	// podcastClipsPerStory is how many clips one story shows.
 	podcastClipsPerStory = 3
@@ -1362,7 +1362,8 @@ func (s *Service) recentPodcastStories(ctx context.Context, window time.Duration
 
 // PutPodcastClips stores clips for recent front stories. A request is checked
 // whole: every story must be on the front, every episode known, every range
-// inside the episode and 5 to 240 seconds. It returns how many it stored.
+// inside the episode and 5 to 900 seconds (15 minutes: a full podcast
+// segment). It returns how many it stored.
 func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int, error) {
 	if len(in) == 0 || len(in) > podcastMaxClipsPerRequest {
 		return 0, podcastInvalid("a request carries 1 to %d clips", podcastMaxClipsPerRequest)

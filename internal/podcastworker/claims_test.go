@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -339,6 +341,42 @@ func TestContentV2InvalidatesPersistedV1WrittenStateAndUpgradesSameStartClip(t *
 	got := b.puts[0][0]
 	if got.End-got.Start < 55 {
 		t.Fatalf("upgraded clip duration = %.1f s, want >= 55 s", got.End-got.Start)
+	}
+}
+
+// TestFullSegmentV3InvalidatesPersistedContentV2State proves that bumping
+// matcherAlgoVersion from "content-v2" to "full-segment-v3" forces recent
+// stories to re-match once so legacy 30-60 s and 240 s-capped clips upgrade.
+func TestFullSegmentV3InvalidatesPersistedContentV2State(t *testing.T) {
+	b := newFakeMatch()
+	statePath := t.TempDir() + "/match-state.json"
+	m := &Matcher{B: b, Params: podcastmatch.DefaultParams, StatePath: statePath, Logf: func(string, ...any) {}, Now: func() time.Time { return matchNow }}
+	if _, err := m.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted := strings.Replace(string(raw), `"algo_version": "full-segment-v3"`, `"algo_version": "content-v2"`, 1)
+	if persisted == string(raw) {
+		t.Fatalf("state file did not carry full-segment-v3: %s", raw)
+	}
+	if err := os.WriteFile(statePath, []byte(persisted), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.held = nil
+	m2 := &Matcher{B: b, Params: podcastmatch.DefaultParams, StatePath: statePath, Logf: func(string, ...any) {}, Now: func() time.Time { return matchNow }}
+	rep, err := m2.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Unchanged != 0 || rep.Stories == 0 || rep.Written == 0 {
+		t.Fatalf("full-segment-v3 did not invalidate content-v2 state: %+v", rep)
+	}
+	rewritten, err := os.ReadFile(statePath)
+	if err != nil || !strings.Contains(string(rewritten), `"algo_version": "full-segment-v3"`) {
+		t.Fatalf("state was not rewritten with full-segment-v3: %s (%v)", rewritten, err)
 	}
 }
 

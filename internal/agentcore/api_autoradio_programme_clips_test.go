@@ -5,7 +5,7 @@ package agentcore
 // and store; the model provider is the only fake.
 //
 //   C1. a candidate's clips are not bounded: a fourth clip, a clip id off the
-//       grammar, a duplicate id across candidates, a length outside 5 to 300
+//       grammar, a duplicate id across candidates, a length outside 5 to 900
 //       seconds, a multi-line show, an over-long quote are accepted;
 //   C2. a podcast_clip line that names a clip the request did not carry (or
 //       none, or no title, or a forecast field) is streamed;
@@ -82,7 +82,7 @@ func TestC1_ClipBoundsAreRequestRefusals(t *testing.T) {
 		"upper id":   withClips(clipFixture("clip-ABCDEF0123456789")),
 		"duplicate":  withClips(clipFixture(clipA), clipFixture(clipA)),
 		"too short":  withClips(func() map[string]any { k := clipFixture(clipA); k["seconds"] = 2; return k }()),
-		"too long":   withClips(func() map[string]any { k := clipFixture(clipA); k["seconds"] = 301; return k }()),
+		"too long":   withClips(func() map[string]any { k := clipFixture(clipA); k["seconds"] = 901; return k }()),
 		"two lines":  withClips(func() map[string]any { k := clipFixture(clipA); k["show"] = "a\nb"; return k }()),
 		"no show":    withClips(func() map[string]any { k := clipFixture(clipA); k["show"] = " "; return k }()),
 		"long quote": withClips(func() map[string]any { k := clipFixture(clipA); k["quote"] = strings.Repeat("q", 401); return k }()),
@@ -105,8 +105,10 @@ func TestC1_ClipBoundsAreRequestRefusals(t *testing.T) {
 	if fake.callCount() != 0 {
 		t.Errorf("C1: a refused request reached the model")
 	}
-	if rec, _ := progPost(rt, progBody(withClips(clipFixture(clipA), clipFixture(clipB)), withRequestID("c1-ok"))); rec.Code != http.StatusOK {
-		t.Errorf("C1: two valid clips refused: %d %s", rec.Code, rec.Body.String())
+	fullSegment := clipFixture(clipA)
+	fullSegment["seconds"] = 900
+	if rec, _ := progPost(rt, progBody(withClips(fullSegment, clipFixture(clipB)), withRequestID("c1-ok"))); rec.Code != http.StatusOK {
+		t.Errorf("C1: two valid clips (including a 900 s full segment) refused: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
