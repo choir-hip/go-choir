@@ -113,7 +113,8 @@ component RadioPage
       // an opaque band under the status bar: the page scrolls beneath it, never under the clock
       box position="absolute" top=0 left=0 right=0 height="env(safe-area-inset-top)" background-color=th.paper z-index=5 pointer-events="none" testId="radio-statusbar-band"
       scroll id="radio" testId="radio-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%"
-        column width="100%" box-sizing="border-box" min-width=0 padding-top="calc(env(safe-area-inset-top) + 12px)" padding-left=20 padding-right=20 gap=16
+        // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset)
+        column width="100%" box-sizing="border-box" min-width=0 padding-top="calc(var(--exact-safe-area-inset-top, 0px) + 6px)" padding-left=20 padding-right=20 gap=16
           font-family=th.fontText color=th.fg
           // the masthead: the nameplate in the paper's type, the Gzhel ceramic double rule, the date, and one line in plain words
           column gap=6 width="100%"

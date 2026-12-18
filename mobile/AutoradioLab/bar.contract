@@ -1,7 +1,8 @@
-// The bar (the lens): a floating frosted-glass dock at the bottom of the screen, always visible and usable on every page, in
-// onboarding and with the launcher open. Pages scroll full bleed underneath and around its margins, softly diffusing through the
-// frosted glass (uniform four-corner radius so iOS cornerConfiguration clips the material cleanly with zero corner triangles).
-// With the keyboard up it rides on top of the keyboard (`interactive-widget` on the root).
+// The bar (the lens): a floating Liquid Glass dock at the bottom of the screen, always visible and usable on every page, in
+// onboarding and with the launcher open. Pages scroll full bleed underneath and around its margins, showing through the native
+// glass (th.lensStyle: A glass, B none with the theme's wash, C glass-clear). Uniform four-corner radius keeps Exact's iOS
+// cornerConfiguration active on UIGlassEffect (zero corner triangles). With the keyboard up it rides on top of the keyboard
+// (`interactive-widget` on the root).
 //
 // Explicit controls, no hidden gestures (no hold, no drag):
 //   the mark       tap opens and closes the launcher (the web's button). One job.
@@ -134,32 +135,29 @@ component BarShell
   derive panelH = vp.height * 0.62
   view
     column testId="bar-stack" position="absolute" left=0 right=0 bottom=0 z-index=20
-      padding-left=10 padding-right=10 padding-bottom="calc(env(safe-area-inset-bottom) + 6px)" gap=8 pointer-events="none"
+      padding-left=10 padding-right=10 padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" gap=8 pointer-events="none"
       if bannerOn
         SignedOutBanner()
       // the launcher rises from the lens; the lens stays under it, visible and usable
       if layer == "launcher"
         column testId="launcher" width="100%" height=panelH animation=enter -exact-exit-animation=leave pointer-events="auto"
           Launcher()
-      // the lens: floating frosted-glass dock over the full-bleed scrolling page.
-      // Uniform four-corner radius keeps Exact's iOS cornerConfiguration active (zero square-material corner triangles).
+      // the lens: floating Liquid Glass dock over the full-bleed scrolling page.
+      // Uniform four-corner radius keeps Exact's iOS cornerConfiguration active on the native glass (zero corner triangles).
       column testId="bar" position="relative" width="100%" box-sizing="border-box" gap=4 pointer-events="auto"
         padding="8px 12px 8px 12px"
         border-radius=(th.radiusCard * 1.9)
-        backgroundMaterial=(th.lensStyle == "B" ? "none" : (th.lensStyle == "C" ? "thin" : "ultra-thin"))
+        backgroundMaterial=(th.lensStyle == "B" ? "none" : (th.lensStyle == "C" ? "glass-clear" : "glass"))
         background-color="transparent"
-        box-shadow=(th.scheme == "dark" ? "0 14px 36px rgba(0,0,0,0.48), inset 0 1px 0 rgba(255,255,255,0.22), inset 0 0 0 1px rgba(255,255,255,0.12)" : "0 12px 32px rgba(14,38,64,0.16), inset 0 1px 0 rgba(255,255,255,0.85), inset 0 0 0 1px rgba(255,255,255,0.48)")
-        // subtle translucent wash of the page colour inside the frosted blur: keeps ink crisp while letting scrolling content diffuse through
+        box-shadow=(th.scheme == "dark" ? "0 12px 32px rgba(0,0,0,0.42)" : "0 10px 28px rgba(14,38,64,0.12)")
+        // an optional wash of the page colour inside the lens (theme data: th.lensWash, 0 for the native glass and nonzero for a theme
+        // that explicitly asks for one, such as style B), so the controls stay legible without frosting the native glass
         box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=(th.radiusCard * 1.9)
-          background-color=th.paper opacity=max(th.lensWash, th.scheme == "dark" ? 0.34 : 0.28)
+          background-color=th.paper opacity=th.lensWash
         // the state's tint
         box position="absolute" inset=0 pointer-events="none" border-radius=(th.radiusCard * 1.9)
           background-color=tint opacity=tintOn
           transition=`opacity ${th.motionFastMs * calm}ms ease, background-color ${th.motionFastMs * calm}ms ease`
-        // sculpted Liquid-Glass-inspired specular sheen across the frosted glass (uniform rounded corners)
-        box position="absolute" inset=0 pointer-events="none" border-radius=(th.radiusCard * 1.9)
-          opacity=(th.scheme == "dark" ? 0.28 : 0.9)
-          background-image="linear-gradient(180deg, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.08) 34%, rgba(255,255,255,0) 68%, rgba(255,255,255,0.10) 100%)"
         // the content row (content.contract): for a document in the Reader or an embedded web page, one line above the "On:" line that
         // expands upward to the page's actions. The page itself carries no header; it runs down to the top of this lens.
         if onbd == false and layer == "" and ctlMode != ""

@@ -5,8 +5,8 @@
 //
 // What the row is shown for (`ctlMode`): a page typed into the bar (barweb), a source page opened over a story (web), or the
 // document in front when it is open and ready (doc). Everything else has no row and no clearance.
-// `ctlClear` is how far the content's frame stops above the bottom edge (the bar's lens plus this row): 124 with the bar idle
-// (8 + the "On:" line + the controls + the row), 168 while a line shows above the controls (now playing, heard, holding, error).
+// `ctlClear` is how far the content's frame stops above the bar's bottom clearance (the bar's lens content plus this row): 118
+// with the bar idle (8 + the "On:" line + the controls + the row + a small gap), 162 while a line shows above the controls (now playing, heard, holding, error).
 use readerOpenExternal from "@choir/autoradio"
 use TextureEditInfo from "./textedit-types.contract"
 use TextureMade from "./textures-types.contract"
@@ -55,7 +55,7 @@ members Autoradio
   derive ctlMode = qv.webUrl != "" ? "barweb" : ((webUrl != "" and webFor == topAddr) ? "web" : ((topAddr.startsWith("doc:") and ldInfo.address == topAddr and ldInfo.status == "ready") ? "doc" : (edReady ? "texture" : "")))
   derive ctlKey = ctlMode == "barweb" ? qv.webUrl : (ctlMode == "web" ? webUrl : topAddr)
   derive ctlUp = ctlMode != "" and ctlOpen and ctlFor == ctlKey
-  derive ctlClear = ctlMode == "" ? 0 : (bi.state == "idle" ? 124 : 168)
+  derive ctlClear = ctlMode == "" ? 0 : (bi.state == "idle" ? 118 : 162)
   derive ctlTitle = ctlMode == "barweb" ? qv.webHost : (ctlMode == "web" ? webHost : (ctlMode == "texture" ? rdoc.title : ldInfo.title))
   derive ctlBusy = (ctlMode == "barweb" or ctlMode == "web") and webBusy
   derive ctlPos = (ctlMode == "doc" and ldInfo.sections.length > 0) ? `${(ldSec + 1).toFixed(0)} of ${ldInfo.sections.length.toFixed(0)}` : (ctlMode == "texture" ? (edInfo.notice != "" ? edInfo.notice : edInfo.label) : "")

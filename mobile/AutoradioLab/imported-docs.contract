@@ -98,7 +98,7 @@ component DocPage
       // The PDF as its pages: the Files viewer's frame (PDFKit in an iframe), one page at a time, re-created on a page change. The frame
       // starts under the status bar and stops at the top of the lens (ctlClear: the lens and the content row).
       column flex=1 min-height=0 width="100%" testId="doc-pages" padding-top="env(safe-area-inset-top)" box-sizing="border-box"
-        column flex=1 min-height=0 margin-bottom=`calc(env(safe-area-inset-bottom) + ${ctlClear}px)` overflow="hidden"
+        column flex=1 min-height=0 margin-bottom=`calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + ${ctlClear}px)` overflow="hidden"
           for n in [ldChap.page] key=n
             iframe src=`${ldInfo.src}#page=${ldChap.page.toFixed(0)}` testId="doc-frame" aria-label=ldInfo.title width="100%" flex=1 min-height=0
     else

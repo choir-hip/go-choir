@@ -69,7 +69,7 @@ component BarWebLayer
     webMsg: action
     ctlClear: number
   view
-    column testId="bar-web" position="absolute" left=0 right=0 top=0 bottom=`calc(env(safe-area-inset-bottom) + ${ctlClear}px)` z-index=8
+    column testId="bar-web" position="absolute" left=0 right=0 top=0 bottom=`calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + ${ctlClear}px)` z-index=8
       background-color=th.paper box-shadow=th.shadow2 border-bottom-left-radius=th.radiusCard border-bottom-right-radius=th.radiusCard overflow="hidden"
       padding-top="env(safe-area-inset-top)" box-sizing="border-box"
       animation=(th.reducedMotion ? "none" : `barWebGrow ${th.motionEnterMs * 2}ms ease-out both`)

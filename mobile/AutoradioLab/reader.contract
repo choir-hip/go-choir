@@ -245,7 +245,7 @@ component WebLayer
     webMsg: action
     ctlClear: number
   view
-    column testId="reader-web" position="absolute" left=0 right=0 top=0 bottom=`calc(env(safe-area-inset-bottom) + ${ctlClear}px)` z-index=8
+    column testId="reader-web" position="absolute" left=0 right=0 top=0 bottom=`calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + ${ctlClear}px)` z-index=8
       background-color=th.paper box-shadow=th.shadow2 border-bottom-left-radius=th.radiusCard border-bottom-right-radius=th.radiusCard
       padding-top="env(safe-area-inset-top)" box-sizing="border-box"
       overflow="hidden"
@@ -374,7 +374,8 @@ component ReaderBody
   view
     column position="absolute" inset=0
       scroll id="reader-scroll" testId="reader-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%"
-        column width="100%" align-items="center" padding-top=`calc(env(safe-area-inset-top) + ${rdoc.revising ? 72 : 12}px)`
+        // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset); while revising, leave room for the overlay below
+        column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)`
           animation=(th.reducedMotion ? "none" : `readerEmerge ${th.motionEnterMs * 1.6}ms ease-out both`)
           column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
             // header: kicker, menu, headline, standfirst, byline and version line
@@ -454,7 +455,7 @@ component ReaderBody
                         text r.dek font-family=th.fontText font-size="-exact-subheadline" line-height=1.4 color=th.muted text-align="left" line-clamp=2
                       image "symbol:forward-chevron" color=th.muted
           BarClear()
-      // the desk is writing a new version
+      // the desk is writing a new version: this overlay sits above the scroller (outside its native content inset), so it uses the document's inset
       if rdoc.revising
         row testId="reader-revising" position="absolute" left=16 right=16 top="calc(env(safe-area-inset-top) + 8px)" z-index=5
           align-items="center" gap=10 padding="10px 14px" box-sizing="border-box" border-radius=th.radiusCard
@@ -524,7 +525,7 @@ component TextureEditArea
     ctlClear: number
   view
     column flex=1 min-height=0 width="100%" testId="texture-edit-area" padding-top="env(safe-area-inset-top)" box-sizing="border-box"
-      column flex=1 min-height=0 margin-bottom=`calc(env(safe-area-inset-bottom) + ${ctlClear}px)`
+      column flex=1 min-height=0 margin-bottom=`calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + ${ctlClear}px)`
         textarea id="texture-editor" markup="markdown" value=edDraft input=edInput select=edSelected testId="texture-editor" aria-label=`Edit ${rdoc.title}`
           width="100%" flex=1 min-height=0 box-sizing="border-box" padding="16px 20px" border-width=0 background-color="transparent"
           font-family=th.fontText font-size="-exact-body" line-height=1.5 color=th.fg
