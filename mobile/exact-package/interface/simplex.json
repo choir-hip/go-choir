@@ -1,0 +1,16 @@
+{
+ "shapes": {},
+ "names": [],
+ "views": {
+  "simplex-view": {
+   "props": {
+    "phase": "string",
+    "mode": "string",
+    "impulse": "number",
+    "reduceMotion": "bool",
+    "hidden": "bool"
+   },
+   "events": []
+  }
+ }
+}

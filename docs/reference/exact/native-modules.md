@@ -262,6 +262,68 @@ printed; see the open problem in `testing-and-debugging.md`.
 
 - Native view cost, props, `context.frames` and the `CATransformLayer` recipe:
   `rendering-and-motion.md` sections 6 and 8a.
+- **`simplex-view` (Track 1c, K13, 2026-12-19).** The Autoradio bar mark on iOS is
+  the native package view `simplex-view`, declared in
+  `mobile/exact-package/interface/simplex.json` (`phase`, `mode`, `impulse`,
+  `reduceMotion`, `hidden`; no events) and served by
+  `AutoradioModule+Simplex.swift` alongside `web-page`. It is a transparent,
+  zero-ink, non-interactive anchor (`SimplexAnchorView: ExactPackageView`)
+  mounted inside `bar-mark` only on iOS (`simplexOn` in
+  `members-radio.contract` guards it with `match hpg.platform { case "ios" =>
+  ... }`; every other host keeps the pure-Contract `BarMark` fallback). The
+  anchor only publishes its window-space rectangle and props through the
+  lock-protected `SimplexMailbox`; it never intercepts touches and adds no
+  accessibility elements, so the Exact button's 48×48 hit rectangle and label
+  are unchanged. On iOS, `bar.contract` drives `phase="loading"` from the real
+  `launchLoading` derive (`phase="docked"` only when hydration ends), and
+  `app.contract` keeps `radio-loading` mounted with transparent styling and no
+  duplicate porcelain `TetraMarkLaunchHero` (the `radio-loading-slot` is
+  transparent too); `hidden="1"` when `authOpen` or a gate sheet covers the bar
+  fades and hides the overlay (`overlay.isHidden = true`, draw submission
+  skipped) instead of floating above full-screen sign-in/gate screens.
+  The persistent visual surface is a separate scene-owned transparent
+  `SimplexOverlayView` (`CAMetalLayer`, `isOpaque = false`,
+  `presentsWithTransaction = false`, `isUserInteractionEnabled = false`,
+  `pixelFormat = .bgra8Unorm`, sRGB colorspace) driven on a dedicated background
+  `Thread` + `RunLoop` + `CADisplayLink` (triple-buffered Metal submission).
+  `AutoradioModule` init eagerly calls `SimplexMetalHost.shared.warmUp()` to
+  start the background MSL compile and cold `simplex.bin` load and attach the
+  overlay to the key window as soon as one exists. It draws four premultiplied
+  passes from embedded MSL compiled once off the main thread via
+  `MTLDevice.makeLibrary(source:options:)` (no `.metal` build phase): Cinnabar
+  wash with breathing Rothko Chardonnay perimeter glow, darker-edge /
+  luminous-core painted Verdigris strings (Section 15), bound core wave-packets,
+  and unbound Chardonnay mediating-field crescents/bridges (Section 16). The
+  launch-to-dock camera is a logarithmic scale + cubic Bézier + Hermite retarget
+  (`SimplexTrajectorySolver`) into the anchor rect with an explicit
+  `.launchHold` trajectory phase while `phase == "loading"` (`dockT = 0`,
+  `washAlpha = 1`, canonical full-bleed pose regardless of anchor rect) that
+  starts its one 1.9 s smooth flight only on `.loading -> .docked` (or a direct
+  non-loading boot, never snapping); a mid-flight retarget captures the current
+  `dockT` and resumes monotonically (`dockT` never decreases, `washAlpha =
+  1 - dockT` never increases). `washAlpha` dissolves to premultiplied
+  `(0,0,0,0)` at `dockT == 1`. Cross-launch state is an exact 128-byte
+  `simplex.bin` (`"SPLX"`, CRC32 over bytes 0..123, explicit little-endian
+  offsets, atomic POSIX `tmp` + `fsync` + `rename` off-thread) in
+  `Library/Application Support/Simplex/`; cold start reads it in parallel with
+  Metal setup, cools it analytically offline and converges visibly from the
+  canonical launch pose over 450–700 ms. Saves happen on `willResignActive` /
+  `didEnterBackground` (synchronous lock-protected `isBackgrounded` gate checked
+  in `tick()` before any `nextDrawable()` / command encoding, separate
+  background-task slots for resign vs enter-background, and the display link
+  paused) and periodically; the app resumes on `didBecomeActive`. Reduce Motion
+  (`reduceMotion` prop or `UIAccessibility.isReduceMotionEnabled`) skips the
+  flight and suppresses continuous spin. Native-boundary reasons live beside
+  each file in
+  `mobile/AutoradioKit/Sources/AutoradioKit/Simplex{State,Physics,MetalShaders,MetalHost}.swift`
+  and `mobile/exact-package/apple/AutoradioModule+Simplex.swift`; those five
+  paths are listed in `scripts/autoradio-native-voice-list.txt` as the platform
+  seam shared Exact cannot drive. Tests: `SimplexTests.swift` (snapshot codec,
+  CRC/header rejection, atomic store, offline cooling, geometry, Section 15
+  luminance invariant, trajectory C1/retarget, convergence, physics, struct
+  layouts, MSL compilation when Metal is available) and the Simplex tests in
+  `mobile/AutoradioLab/tetramark.test.ts`. `SimplexMetalHost.swift` is
+  `#if os(iOS)`; macOS and web keep the Contract fallback.
 - `mutation exp as shape X` reads as `option<X>`; a field read is
   `type-not-a-record`. Use `derive v = match exp { case some(e) => e.field,
   case none => "" }` (lane `ar-integrate` report [run]). `share(title=,

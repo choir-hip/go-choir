@@ -357,3 +357,74 @@ describe('F7 the large mark is the same design', () => {
     expect(MEMBERS).not.toContain('tetramark-data');
   });
 });
+
+// Track 1c (K13) — continuous persistent off-main-thread Metal GPU Simplex. Failure list, written first:
+//  T1 bar.contract does not mount `simplex-view` inside bar-mark on iOS only, or drops the TetraMark fallback.
+//  T2 radio.contract loses `radio-loading` semantics or testId while signalling the launch phase.
+//  T3 interface/simplex.json, generated exact.json or sync-exact-package.sh does not declare/bind both views.
+//  T4 the new native files lack the platform-only reason beside them, or the four-pass MSL / Section 15 palette is gone.
+describe('T1-T4 Simplex contract hook and native seams', () => {
+  test('T1 bar.contract mounts simplex-view inside bar-mark only on iOS and keeps the TetraMark fallback', () => {
+    const bar = read('bar.contract');
+    expect(bar).toContain('    simplexOn: bool\n    launchLoading: bool\n    authOpen: bool\n    gate: string\n    pg: PageList');
+    expect(bar).toContain('derive simplexPhase = launchLoading ? "loading" : "docked"');
+    expect(bar).toContain('derive simplexMode = layer == "launcher" ? "menu"');
+    expect(bar).toContain('derive simplexImpulse = layer == "launcher" ? 1 : 0');
+    expect(bar).toContain('derive simplexHidden = authOpen or gate != ""');
+    expect(bar).toContain('simplex-view phase=simplexPhase mode=simplexMode impulse=simplexImpulse reduceMotion=still hidden=simplexHidden width=36 height=36 pointer-events="none" testId="mark-glyph"');
+    const mark = bar.slice(bar.indexOf('button testId="bar-mark"'), bar.indexOf('input appearance="none"'));
+    expect(mark).toContain('if simplexOn');
+    expect(mark).toContain('box testId="mark" width=44 height=44 position="relative" pointer-events="none"');
+    expect(mark).toContain('else\n                BarMark()');
+    expect(bar).not.toMatch(/platform ==|"android"/);
+  });
+  test('T2 radio.contract preserves the loading derive, testId and order for existing tests', () => {
+    const radio = read('radio.contract');
+    const app = read('app.contract');
+    const mradio = read('members-radio.contract');
+    expect(radio).toContain('derive loading = hydrated == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error" and publicPaper == false');
+    expect(radio).toContain('background-color=(simplexOn ? "transparent" : th.paper) testId="radio-loading-slot"');
+    expect(radio.indexOf('if loading')).toBeGreaterThan(-1);
+    expect(radio.indexOf('if loading')).toBeLessThan(radio.indexOf('text "Nothing is on air."'));
+    // B1: launchLoading drives the real Simplex phase; on iOS the launch stage keeps its testId but paints no
+    // porcelain background or duplicate TetraMarkLaunchHero beneath the native Cinnabar+Simplex overlay.
+    expect(mradio).toContain('derive simplexOn = match hpg.platform { case "ios" => true, else => false }');
+    expect(app).toContain('launchLoading\n    simplexOn');
+    expect(app).toContain('if launchLoading\n          if simplexOn');
+    expect(app).toContain('background-color="transparent" z-index=10 pointer-events="none" testId="radio-loading"');
+    expect(app).not.toContain('if simplexOn\n            fake');
+  });
+  test('T3 interface, generated exact.json and sync script declare and bind both views', () => {
+    const simplex = JSON.parse(read('../exact-package/interface/simplex.json')) as { views: Record<string, { props: Record<string, string> }> };
+    expect(Object.keys(simplex.views)).toEqual(['simplex-view']);
+    expect(simplex.views['simplex-view'].props).toEqual({ phase: 'string', mode: 'string', impulse: 'number', reduceMotion: 'bool', hidden: 'bool' });
+    const iface = JSON.parse(read('../exact-package/exact.json')) as { views: Record<string, unknown> };
+    expect(Object.keys(iface.views).sort()).toEqual(['simplex-view', 'web-page']);
+    expect(read('../scripts/sync-exact-package.sh')).toContain('"views": ["web-page", "simplex-view"]');
+    expect(read('../exact-package/apple/AutoradioModule+Reader.swift')).toContain('if tag == "simplex-view" { let v = SimplexAnchorView(id: id); try v.setProps(props); return v }');
+    expect(read('../exact-package/apple/AutoradioModule+Simplex.swift')).toContain('final class SimplexAnchorView: NSObject, ExactPackageView');
+  });
+  test('T4 native files carry their platform-only reason; MSL has four passes and Section 15 palette', () => {
+    for (const f of ['SimplexState.swift', 'SimplexPhysics.swift', 'SimplexMetalShaders.swift', 'SimplexMetalHost.swift']) {
+      const src = read(`../AutoradioKit/Sources/AutoradioKit/${f}`);
+      expect(src).toContain('NATIVE CODE — platform-only reason');
+    }
+    expect(read('../exact-package/apple/AutoradioModule+Simplex.swift')).toContain('NATIVE CODE — platform-only reason');
+    const shaders = read('../AutoradioKit/Sources/AutoradioKit/SimplexMetalShaders.swift');
+    for (const fn of ['simplexWashVertex', 'simplexWashFragment', 'simplexStrokeVertex', 'simplexStrokeFragment', 'simplexQuantumVertex', 'simplexQuantumFragment', 'simplexBridgeVertex', 'simplexBridgeFragment']) {
+      expect(shaders).toMatch(new RegExp(`\\b(vertex|fragment)\\s+\\w+\\s+${fn}\\b`));
+    }
+    for (const token of ['CINNABAR_CENTER', 'CHARDONNAY_CORE', 'CHARDONNAY_LIGHT', 'VERDIGRIS_MINT', 'PINE_ABYSS', 'PRUSSIAN_SHADOW']) expect(shaders).toContain(token);
+    const state = read('../AutoradioKit/Sources/AutoradioKit/SimplexState.swift');
+    expect(state).toContain('public static let byteCount = 128');
+    expect(state).toContain('simplex.bin');
+    expect(state).toContain('fsync(fd)');
+    expect(state).toContain('rename(tmpPath, finalPath)');
+    const host = read('../AutoradioKit/Sources/AutoradioKit/SimplexMetalHost.swift');
+    for (const token of ['presentsWithTransaction = false', 'isUserInteractionEnabled = false', 'CADisplayLink', 'CADisplayLink(target: self', 'maximumDrawableCount = 3', 'bgra8Unorm', 'didEnterBackgroundNotification', 'willResignActiveNotification', 'didBecomeActiveNotification', 'isReduceMotionEnabled']) expect(host).toContain(token);
+    const physics = read('../AutoradioKit/Sources/AutoradioKit/SimplexPhysics.swift');
+    expect(physics).toContain('public static func color(radius r: Float, energy: Float, along s: Float) -> SimplexColor');
+    expect(physics).toContain('SimplexTrajectorySolver');
+    expect(physics).toContain('smootherstep');
+  });
+});

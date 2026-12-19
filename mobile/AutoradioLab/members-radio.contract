@@ -15,6 +15,8 @@ members Autoradio
   derive radioPublicPaper = (acs.state == "signedOut" or acs.state == "locked" or acs.state == "rejected" or acs.state == "noSignIn") and pfront.routes.length > 0
   derive radioLoading = rpfacts.ready == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error" and radioPublicPaper == false
   derive launchLoading = (pg.top == "" or pg.top == "radio:") and radioLoading and onbd == false and authOpen == false
+  // True on iOS where the native Simplex host drives the bar mark and the full-screen launch wash.
+  derive simplexOn = match hpg.platform { case "ios" => true, else => false }
   // The gestures stay native until the queue and its posted ops move: the native side carries them out and the page is read again.
   mutation rpm as shape SettingsAck refreshes rpfacts, rair, brun, rp, rpulse
   // The desk's ask and the sheet's post (radio-bridge.ts radioWrite): long fetches, so a mutation that stays until they are done (a resource answer is let go when the next pulse is asked).

@@ -67,6 +67,10 @@ component BarGlyph
 component BarShell
   inject
     th: Theme
+    simplexOn: bool
+    launchLoading: bool
+    authOpen: bool
+    gate: string
     pg: PageList
     bi: BarInfo
     ri: RadioInfo
@@ -124,6 +128,14 @@ component BarShell
   derive tint = st == "error" ? th.danger : (st == "revised" ? th.success : (st == "playing" ? th.accent2 : th.accent))
   derive tintOn = (lineMode == "none" or lineMode == "aim" or lineMode == "paused" or lineMode == "listen") ? 0 : (st == "playing" ? 0.08 : 0.12)
   derive markState = heardNow ? "listening" : (st == "paused" ? "idle" : st)
+  // Simplex (Track 1c): on iOS the bar mark is a transparent `simplex-view` anchor; the persistent
+  // off-main-thread Metal surface draws the mark and tracks this slot's exact screen rectangle. Every other
+  // host (web, macOS, hostless) keeps the pure-Contract TetraMark fallback.
+  derive simplexPhase = launchLoading ? "loading" : "docked"
+  derive simplexMode = layer == "launcher" ? "menu" : (heardNow or st == "listening" or st == "talking" ? "listening" : (st == "heard" or st == "holding" or st == "revised" ? "thinking" : (st == "playing" ? "playing" : "paused")))
+  derive simplexImpulse = layer == "launcher" ? 1 : 0
+  // Full-screen sign-in (`authOpen`) or gate sheet (`gate != ""`) covers the bar; hide the native overlay.
+  derive simplexHidden = authOpen or gate != ""
   // One truth for the button and the strip: whether the deck is playing the entry on air (bar.ts, from the run sheet and the deck; the voice states above it do not stop the radio underneath).
   derive isPlaying = bi.playing
   derive playWord = isPlaying ? "Pause" : "Play"
@@ -254,7 +266,11 @@ component BarShell
         row align-items="center" gap=6
           button testId="bar-mark" press=toggleLauncher appearance="none" width=48 height=48 aria-label=(layer == "launcher" ? "Close the launcher" : "Open the launcher")
             column width=48 height=48 align-items="center" justify-content="center"
-              BarMark()
+              if simplexOn
+                box testId="mark" width=44 height=44 position="relative" pointer-events="none"
+                  simplex-view phase=simplexPhase mode=simplexMode impulse=simplexImpulse reduceMotion=still hidden=simplexHidden width=36 height=36 pointer-events="none" testId="mark-glyph"
+              else
+                BarMark()
           input appearance="none" value=ask input=editAsk submit=sendAsk focus=barFocus blur=barBlur placeholder=(vp.width < 360 ? (canAsk ? "Ask…" : (opsKnown ? "Web address…" : "")) : aim) aria-label=aim testId="bar-field" enterkeyhint="send" flex=1 min-width=0 min-height=44
             font-family=(ask == "" ? th.fontLabel : th.fontText) font-size=(vp.width < 360 ? 16 : 17) color=th.fg padding="8px 6px" border-width=0 background-color="transparent"
             ::placeholder
