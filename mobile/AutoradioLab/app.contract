@@ -37,6 +37,7 @@ component Autoradio
   members "./members-consent.contract"       // lane onboard-consent: what was agreed, the sheets in front of an ask
   // ---- lane autoradio-podcasts ----
   members "./members-podcasts.contract"
+  members "./members-shows.contract"          // Shows (Slice 1a): the five tabs and the official YouTube player page
   // ---- lane autoradio-joins ----
   members "./members-joins.contract"
   // ---- end of members ----
@@ -515,6 +516,17 @@ component Autoradio
     podPlayEpisode
     podQueueEpisode
     retryPodcasts
+    // ---- Shows (YouTube, slice 1a) ----
+    showsTab
+    showsTabTo
+    podLatest
+    ytRecents
+    ytVideo
+    ytLink
+    editYtLink
+    ytOpenLink
+    ytNote
+    ytOpenOnYouTube
 
   view
     main testId="app" width="100%" height="100%" position="relative" overflow="hidden" box-sizing="border-box"

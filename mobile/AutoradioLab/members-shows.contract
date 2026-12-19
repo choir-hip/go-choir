@@ -1,0 +1,53 @@
+// Members file (Shows, Slice 1a): the Shows home's tab, the paste field, the Latest shelves, the recently opened YouTube links and the video page, as if written in the root.
+// The podcast half is members-podcasts.contract (the same `podHome`, `podShow`, `podEp`); this file adds what the other tabs and the YouTube page read. Nothing here is native and nothing
+// asks Google or YouTube for anything: a pasted link is read in shows-youtube-model.ts and shown in YouTube's own player (the iframe of YouTubeVideoPage). Every name a child component
+// injects is in the Shows band of the `provide` list in app.contract.
+use ShowsLatestView, ShowsRecentsView, ShowsVideoView, ShowsLinkAck from "./shows-types.contract"
+
+members Autoradio
+  // The tab the Shows home is on: latest | podcasts | youtube | playlists | subscriptions. A page is one tab at a time; each tab keeps its own scroll (the page id carries the tab).
+  state showsTab = "latest"
+  // What was typed or pasted in the YouTube tab's field, and the change that bumps its lists after a video was opened.
+  state ytLink = ""
+  state ytTick = 0
+  // The video page the radio was already paused for (once per visit, so coming back to the page pauses it again).
+  state ytPaused = ""
+
+  resource podLatest = podcastLatest(pg.top, podTick, showsTab, podHead.rev) as shape ShowsLatestView else empty()
+  resource ytRecents = youtubeRecents(pg.top, showsTab, ytTick) as shape ShowsRecentsView else empty()
+  resource ytVideo = youtubeVideo(pg.top, ytTick) as shape ShowsVideoView else empty()
+  mutation ytAck as shape ShowsLinkAck then afterYtLink
+
+  derive ytNote = match ytAck { case some(a) => a.message, case none => "" }
+  derive ytOpenAddress = match ytAck { case some(a) => a.open, case none => "" }
+  derive ytOpenTitle = match ytAck { case some(a) => a.openTitle, case none => "" }
+
+  action showsTabTo(tab: string)
+    showsTab = tab
+  action editYtLink(v: string)
+    ytLink = v
+  action ytOpenLink
+    send ytAck = youtubeOpenLink(ytLink)
+  // A good link opens its page (the deck takes it on top); the field is cleared and the recent list is read again.
+  action afterYtLink
+    if ytOpenAddress != ""
+      ytLink = ""
+      ytTick = ytTick + 1
+      openPage(ytOpenAddress, ytOpenTitle)
+
+  // "Open in YouTube": the video's own page on YouTube, at the same second, in the system's browser (a video that will not embed, or a player that cannot picture in picture).
+  action ytOpenOnYouTube
+    openURL(ytVideo.watchUrl)
+
+  // One audible source: the YouTube player is another app's sound, so the radio is held (paused, where it was) as the page comes to the front, once per visit. The player is mounted
+  // only while its page is in front (podcasts.contract YouTubeVideoPage), so leaving the page stops it; the radio then waits for the listener's Play.
+  task ytPauseRadio when pg.top.startsWith("youtube:") and ytPaused != pg.top key=pg.top
+    after(1, ytPauseRadioNow)
+  action ytPauseRadioNow
+    if pg.top.startsWith("youtube:")
+      ytPaused = pg.top
+      queueDo("pause", "")
+  task ytPauseReset when pg.top.startsWith("youtube:") == false and ytPaused != "" key=pg.top
+    after(1, ytPauseClear)
+  action ytPauseClear
+    ytPaused = ""

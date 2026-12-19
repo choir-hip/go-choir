@@ -631,6 +631,7 @@ export async function queueAct(storage: Store | undefined, native: NativeReader 
   const rt = r.rt;
   switch (op) {
     case 'toggle': await radioPlayPauseOf(r); break;
+    case 'pause': await rt.pauseIfPlaying(); break;                       // the Shows page's YouTube player: one audible source (nothing playing: nothing happens)
     case 'back15': await rt.seekBy(-15); break;
     case 'fwd15': await rt.seekBy(15); break;
     case 'seek': { const f = Number(arg), d = rt.view().duration; if (Number.isFinite(f) && d > 0) await rt.seekTo(Math.min(Math.max(f, 0), 1) * d); break; }

@@ -17,7 +17,7 @@ members Autoradio
   // Its playhead, kept every 5 s of progress; `rev` changes when positions did, so the pages below read them again.
   resource podHead = podcastPlayhead(podNow.episodeId, podNow.clip, podNow.elapsed, podNow.duration) as shape PodHead else empty()
   // Arguments are positional (named ones belong to a package's sources).
-  resource podHome = podcastHome(podQ, pg.top, podTick) as shape PodHomeView else empty()
+  resource podHome = podcastHome(podQ, pg.top, podTick, showsTab) as shape PodHomeView else empty()
   resource podShow = podcastShow(pg.top, podTick, podNow.episodeId, podHead.rev) as shape PodShowView else empty()
   resource podEp = podcastEpisode(pg.top, podFind, podTick, podNow.episodeId, podNow.clip, podNow.start, podNow.elapsed, podNow.duration, podHead.rev) as shape PodEpisodeView else empty()
   mutation pak as shape PodAck then afterPod
@@ -51,6 +51,7 @@ members Autoradio
   // After a write: the pages read again; a play answers the audio to play as data, and the player is handed it.
   action afterPod
     refresh podHome
+    refresh podLatest
     refresh podShow
     refresh podEp
     if podPlayOp != "" and (podPlayUrl != "" or podPlayOp == "keep")

@@ -4,7 +4,7 @@
 // plus search over pages, files and stories. Titles are human: a page's title, else one made from its slug; never an address.
 // The panel is placed by the bar (bar.contract); the scrim behind the page is the root's.
 // testIds: launcher-layer, launcher-search, launcher-open-<address>, launcher-close-<address>, search-hit-<address>,
-// place-<slug> (radio, notebook, paper, textures, files, mail, books, podcasts, settings as glyphs; activity, told, components in More), launcher-nohits.
+// place-<slug> (radio, notebook, paper, textures, files, mail, books, podcasts (named Shows), settings as glyphs; activity, told, components in More), launcher-nohits.
 use Theme, PageList, LauncherData, LauncherHit from "@choir/autoradio"
 use Layer, stackName, kindOf, kindWord, isFixed, pageName, SectionHeader, Breath from "./ui.contract"
 use SearchGlyph, CeramicOrnament from "./ornament.contract"
@@ -174,7 +174,7 @@ component Launcher
                 KeyGlyph(slug="files", name="Files", address="file:/", cols=3)
                 KeyGlyph(slug="mail", name="Mail", address="mailbox:inbox", cols=3)
                 KeyGlyph(slug="imported", name="Imported documents", address="imported:", cols=3)
-                KeyGlyph(slug="podcasts", name="Podcasts", address="podcasts:", cols=3)
+                KeyGlyph(slug="podcasts", name="Shows", address="shows:", cols=3)           // the old Podcasts square: same slot, glyph and test id (place-podcasts); `podcasts:` still resolves to shows:
                 KeyGlyph(slug="settings", name="Settings", address="settings:root", cols=3)
             CeramicOrnament()
             SectionHeader(label="In the deck, top first")

@@ -1,12 +1,15 @@
-// Podcasts: the podcast app inside Autoradio. Three pages: the home (podcasts:), a show (podcast:show/<feed>) and an episode
-// (podcast:episode/<feed>/<guid>), which a clip opens into. Built only from the design components of ui.contract. Playback goes through
+// Shows: the podcast app and the YouTube player inside Autoradio (the old Podcasts square). Pages: the home (shows:, which podcasts: resolves to; five tabs), a show (podcast:show/<feed>), an
+// episode (podcast:episode/<feed>/<guid>), which a clip opens into, and a YouTube video (youtube:video/<id>[@<sec>]). Built only from the design components of ui.contract. Playback goes through
 // the one queue (the module's adapter); nothing here plays audio. The pages read their model with `podHome`, `podShow`, `podEp`.
 // testIds: podcasts-search, podcasts-results, podcasts-shows, podcasts-suggestions, podcasts-empty, podcast-row-<feed>, podcast-subscribe,
 //   podcast-unsubscribe, podcast-episode-<key>, podcast-play-<key>, podcast-resume, podcast-play, podcast-queue, podcast-keep, podcast-note,
 //   podcast-playing-from, podcast-retry, podcast-notes.
-use Theme from "@choir/autoradio"
+//   Shows: shows-tabs, shows-tab-<latest|podcasts|youtube|playlists|subscriptions>, shows-continue, shows-recent-episodes, shows-recent-youtube, youtube-link, youtube-link-open, youtube-link-note,
+//   youtube-recents, youtube-recent-<id>, youtube-player, youtube-open, youtube-back, youtube-invalid, youtube-away, shows-playlists-disconnected, shows-subscriptions-podcasts, shows-subscriptions-youtube.
+use Theme, PageList from "@choir/autoradio"
 use PodHomeView, PodShowView, PodEpisodeView, ClipRows from "./podcast-types.contract"
-use PageScroll, PageHeader, SectionHeader, PlainList, LineRow, EmptyState, Emerge from "./ui.contract"
+use ShowsLatestView, ShowsRecentsView, ShowsVideoView from "./shows-types.contract"
+use PageScroll, PageHeader, SectionHeader, PlainList, LineRow, EmptyState, Emerge, ChoiceWord from "./ui.contract"
 use SkeletonRows, SkeletonBody from "./transitions.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
 
@@ -55,16 +58,80 @@ component PodShowItem
           column flex=1 min-width=0
             LineRow(label=title, detail=detail, trailing=trailing, chevron=true)
 
-component PodcastsHome
+// ---- Shows (Slice 1a): the home with five text tabs, and the official YouTube player page. No line, no border, no capsule: type, space and the paper/paper2 tone carry the structure.
+
+// A quiet line of explanation or state.
+component ShowsNote
+  inject
+    th: Theme
+  props
+    message: string
+    testId: string
+  view
+    text message testId=testId font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.muted
+
+// A video the listener opened from a pasted link: it opens the same page again, at the same second.
+component YtRecentItem
+  inject
+    th: Theme
+    openPage: action
+  props
+    videoId: string
+    address: string
+    title: string
+    detail: string
+  view
+    column width="100%" min-width=0
+      button press=openPage(address, "YouTube video") testId=`youtube-recent-${videoId}` appearance="none" width="100%" aria-label=`Open YouTube video ${videoId}`
+        LineRow(label=title, detail=detail, trailing="", chevron=true)
+
+// Latest: where to go on, then what is new, as separate shelves (never blended): episodes begun, the newest episodes of the shows followed, and the videos opened from YouTube links.
+component ShowsLatestTab
+  inject
+    th: Theme
+    podLatest: ShowsLatestView
+    ytRecents: ShowsRecentsView
+  view
+    column gap=8 width="100%"
+      if podLatest.status == ""
+        Emerge(delay=0)
+          SkeletonRows(rows=3, testId="shows-latest-skeleton")
+      if podLatest.continuing.length > 0
+        Emerge(delay=0)
+          column gap=8 width="100%"
+            SectionHeader(label="Continue listening")
+            PlainList(testId="shows-continue")
+              for e in podLatest.continuing key=e.key
+                PodEpisodeItem(ekey=e.key, address=e.address, title=e.title, detail=e.detail, trailing=e.progress, playable=e.playable)
+      if podLatest.recent.length > 0
+        Emerge(delay=40)
+          column gap=8 width="100%"
+            SectionHeader(label="Recent episodes")
+            PlainList(testId="shows-recent-episodes")
+              for e in podLatest.recent key=e.key
+                PodEpisodeItem(ekey=e.key, address=e.address, title=e.title, detail=e.detail, trailing=e.progress, playable=e.playable)
+      if podLatest.status == "empty"
+        Emerge(delay=40)
+          EmptyState(message="Follow a podcast on the Podcasts tab and its newest episodes will be here.", detail="", testId="shows-latest-empty")
+      Emerge(delay=80)
+        column gap=8 width="100%"
+          SectionHeader(label="Recently opened on YouTube")
+          if ytRecents.rows.length > 0
+            PlainList(testId="shows-recent-youtube")
+              for r in ytRecents.rows key=r.videoId
+                YtRecentItem(videoId=r.videoId, address=r.address, title=r.title, detail=r.detail)
+          if ytRecents.rows.length == 0
+            ShowsNote(message="Videos you open from a YouTube link will be listed here.", testId="shows-youtube-none")
+
+// Podcasts: the whole podcast library as it was (search the directory, your shows, popular shows); a show and an episode open their own pages.
+component ShowsPodcastsTab
   inject
     th: Theme
     podHome: PodHomeView
     podQ: string
     editPodQ: action
   view
-    PageScroll(id="podcasts")
-      Emerge(delay=0)
-        PageHeader(title="Podcasts", subtitle="Your shows, and where to find more", subId="podcasts-sub")
+    column gap=12 width="100%"
       input type="search" value=podQ input=editPodQ placeholder="Search podcasts" aria-label="Search podcasts" testId="podcasts-search"
         enterkeyhint="search" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
         ::placeholder
@@ -103,6 +170,130 @@ component PodcastsHome
                   PodShowItem(feed=r.feedURL, address=r.address, title=r.title, detail=r.author, artwork=r.artwork, trailing="")
         if podHome.syncNote != ""
           text podHome.syncNote testId="podcasts-sync" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+
+// YouTube: any YouTube link opens in YouTube's own player, signed in or not. Connecting a Google account (subscriptions, playlists) is the next step, and is said plainly.
+component ShowsYouTubeTab
+  inject
+    th: Theme
+    ytRecents: ShowsRecentsView
+    ytLink: string
+    editYtLink: action
+    ytOpenLink: action
+    ytNote: string
+  view
+    column gap=12 width="100%"
+      SectionHeader(label="Watch a YouTube link")
+      input type="url" value=ytLink input=editYtLink placeholder="Paste a YouTube link" aria-label="YouTube link" testId="youtube-link"
+        enterkeyhint="go" autocapitalize="none" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+        ::placeholder
+          color=th.muted
+      button press=ytOpenLink testId="youtube-link-open" appearance="none" width="100%" aria-label="Open the YouTube link"
+        PodAction(label="Open", icon="symbol:play-fill", strong=true)
+      if ytNote != ""
+        ShowsNote(message=ytNote, testId="youtube-link-note")
+      ShowsNote(message="Paste any YouTube link (youtube.com, youtu.be, a Short or a live stream) and it plays here in YouTube's own player. Connecting your Google account, for your subscriptions and playlists, is coming in the next step. Watching a pasted link works now, and podcasts never need Google.", testId="youtube-disconnected")
+      if ytRecents.rows.length > 0
+        Emerge(delay=0)
+          column gap=8 width="100%"
+            SectionHeader(label="Recent links")
+            PlainList(testId="youtube-recents")
+              for r in ytRecents.rows key=r.videoId
+                YtRecentItem(videoId=r.videoId, address=r.address, title=r.title, detail=r.detail)
+
+// Playlists: your YouTube playlists once connected. Until then, a plain state.
+component ShowsPlaylistsTab
+  view
+    column gap=12 width="100%"
+      EmptyState(message="Your YouTube playlists will be here once YouTube is connected.", detail="Connecting is coming in the next step. Saved lists from other channels, and Watch Later, may be missing: YouTube does not always share them.", testId="shows-playlists-disconnected")
+
+// Subscriptions: the podcasts you follow (a show's page has Unsubscribe) and, apart from them and read-only, the YouTube channels you subscribe to.
+component ShowsSubscriptionsTab
+  inject
+    th: Theme
+    podHome: PodHomeView
+  view
+    column gap=8 width="100%"
+      if podHome.status == ""
+        Emerge(delay=0)
+          SkeletonRows(rows=3, testId="shows-subscriptions-skeleton")
+      SectionHeader(label="Podcasts you follow")
+      if podHome.shows.length > 0
+        Emerge(delay=0)
+          PlainList(testId="shows-subscriptions-podcasts")
+            for r in podHome.shows key=r.feedURL
+              PodShowItem(feed=r.feedURL, address=r.address, title=r.title, detail=r.detail, artwork=r.artwork, trailing="Manage")
+      if podHome.status == "empty"
+        Emerge(delay=0)
+          EmptyState(message="You do not follow any podcasts yet. Find one on the Podcasts tab.", detail="", testId="shows-subscriptions-empty")
+      SectionHeader(label="YouTube channels")
+      EmptyState(message="The YouTube channels you subscribe to will be listed here, read-only, once YouTube is connected.", detail="Podcasts work without a Google account. Choir never changes your YouTube subscriptions.", testId="shows-subscriptions-youtube")
+
+// The Shows home: one masthead, five words in a row that scrolls sideways, and the tab chosen. Each tab keeps its own scroll (the page id carries it).
+component ShowsHome
+  inject
+    th: Theme
+    showsTab: string
+    showsTabTo: action
+  view
+    PageScroll(id=`shows-${showsTab}`)
+      Emerge(delay=0)
+        PageHeader(title="Shows", subtitle="Podcasts and YouTube, in one place", subId="shows-sub")
+      scroll testId="shows-tabs" overflow-x="auto" overflow-y="hidden" width="100%" flex-shrink=0
+        row role="tablist" gap=20 align-items="flex-start" padding="0px 20px 0px 0px"
+          button press=showsTabTo("latest") testId="shows-tab-latest" role="tab" aria-selected=(showsTab == "latest") appearance="none" flex-shrink=0 aria-label="Latest"
+            ChoiceWord(label="Latest", selected=(showsTab == "latest"))
+          button press=showsTabTo("podcasts") testId="shows-tab-podcasts" role="tab" aria-selected=(showsTab == "podcasts") appearance="none" flex-shrink=0 aria-label="Podcasts"
+            ChoiceWord(label="Podcasts", selected=(showsTab == "podcasts"))
+          button press=showsTabTo("youtube") testId="shows-tab-youtube" role="tab" aria-selected=(showsTab == "youtube") appearance="none" flex-shrink=0 aria-label="YouTube"
+            ChoiceWord(label="YouTube", selected=(showsTab == "youtube"))
+          button press=showsTabTo("playlists") testId="shows-tab-playlists" role="tab" aria-selected=(showsTab == "playlists") appearance="none" flex-shrink=0 aria-label="Playlists"
+            ChoiceWord(label="Playlists", selected=(showsTab == "playlists"))
+          button press=showsTabTo("subscriptions") testId="shows-tab-subscriptions" role="tab" aria-selected=(showsTab == "subscriptions") appearance="none" flex-shrink=0 aria-label="Subscriptions"
+            ChoiceWord(label="Subscriptions", selected=(showsTab == "subscriptions"))
+      if showsTab == "latest"
+        ShowsLatestTab()
+      if showsTab == "podcasts"
+        ShowsPodcastsTab()
+      if showsTab == "youtube"
+        ShowsYouTubeTab()
+      if showsTab == "playlists"
+        ShowsPlaylistsTab()
+      if showsTab == "subscriptions"
+        ShowsSubscriptionsTab()
+
+// The official YouTube player, whole and unobstructed (YouTube's embed in an iframe of the app: full width, never under 220 tall, controls, picture in picture and full screen as YouTube and the
+// system allow: Exact 2's `iframe` has no `allow` attribute, so the permissions are the web view's own, which is the native host's configuration (a later step), with the same moment on YouTube itself one tap away for a video that will not embed. It is mounted only while this page is in front, so leaving the page stops the video; the
+// radio was held as the page came up (members-shows.contract). Nothing is drawn over the player. The app takes no part in the video's sound or pictures.
+component YouTubeVideoPage
+  inject
+    th: Theme
+    pg: PageList
+    ytVideo: ShowsVideoView
+    openPage: action
+    ytOpenOnYouTube: action
+  props
+    address: string
+    title: string
+  view
+    PageScroll(id="youtube-video")
+      Emerge(delay=0)
+        PageHeader(title="YouTube video", subtitle=(ytVideo.startLabel != "" ? `From ${ytVideo.startLabel}` : "Played by YouTube"), subId="youtube-sub")
+      if pg.top == address
+        if ytVideo.status == "ready"
+          iframe src=ytVideo.embedUrl title="YouTube video player" width="100%" height=240 testId="youtube-player"
+        if ytVideo.status == "invalid"
+          EmptyState(message=ytVideo.message, detail="", testId="youtube-invalid")
+        if ytVideo.status == ""
+          SkeletonBody(testId="youtube-skeleton")
+      if pg.top != address
+        ShowsNote(message="The video stops when you leave this page. Come back to watch it again.", testId="youtube-away")
+      if ytVideo.status == "ready"
+        column gap=4 width="100%"
+          button press=ytOpenOnYouTube testId="youtube-open" appearance="none" width="100%" aria-label="Open this video on YouTube"
+            PodAction(label="Open in YouTube", icon="symbol:forward-chevron", strong=true)
+          ShowsNote(message="If the video does not play here, or the player cannot show it in a small window, YouTube's own page does not have those limits.", testId="youtube-restricted")
+      button press=openPage("shows:", "Shows") testId="youtube-back" appearance="none" width="100%" aria-label="Back to Shows"
+        PodAction(label="Back to Shows", icon="", strong=false)
 
 // One episode of a show: title, a line (date, length, where you stopped), a play button beside it.
 component PodEpisodeItem
@@ -294,8 +485,10 @@ component PodcastPage
     address: string
     title: string
   view
-    if address == "podcasts:"
-      PodcastsHome()
+    if address == "shows:" or address == "podcasts:"
+      ShowsHome()
+    if address.startsWith("youtube:")
+      YouTubeVideoPage(address=address, title=title)
     if address.startsWith("podcast:show/")
       PodcastShowPage(address=address, title=title)
     if address.startsWith("podcast:episode/")

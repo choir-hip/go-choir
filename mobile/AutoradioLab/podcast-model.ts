@@ -163,7 +163,9 @@ export function parseEpisodeKey(key: string): { feed: string; id: string } | nul
   return f && i ? { feed: f, id: i } : null;
 }
 
-export const HOME = 'podcasts:';
+/** The Shows home (`shows:`; shows-youtube-model.ts). `podcasts:`, its old address, is still read as the same page. */
+export const HOME = 'shows:';
+export const LEGACY_HOME = 'podcasts:';
 export const showAddress = (feed: string): string => 'podcast:show/' + segment(feed);
 
 /** What an episode page may carry from a clip: the audio the clip played, where it began, and the words it had. Part of the address, so the

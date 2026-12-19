@@ -30,7 +30,7 @@ import { authedJSON, getJSON, TIMEOUT_MS, writeCurrent, accountGeneration, isSig
 import { NotAFeed, parseFeed } from './podcast-feed.ts';
 import { artworkAddress } from './artwork.ts';
 import {
-  HOME, TOP_URL, clock, decodeChartNews, decodePopular, decodeSearch, decodeSubscriptions, decodeTranscript, durationLabel, durationsAgree, episodeAddress,
+  HOME, LEGACY_HOME, TOP_URL, clock, decodeChartNews, decodePopular, decodeSearch, decodeSubscriptions, decodeTranscript, durationLabel, durationsAgree, episodeAddress,
   episodeKey, feedKey, https, lookupURL, parseEpisode, parseEpisodeKey, parseShow, relative, reportBody, searchURL, show as makeShow, showAddress, webURL,
   type Episode, type Feed, type Hint, type Show, type Transcript,
 } from './podcast-model.ts';
@@ -422,20 +422,22 @@ function tzOffset(): number {
   try { return -new Date(now() * 1000).getTimezoneOffset(); } catch { return 0; }
 }
 
-export type HomeArgs = { q: string; address: string; tick: number };
+/** `suggest` false: the Shows tabs other than Podcasts read the library and the feeds only, and ask the popular list for nothing. */
+export type HomeArgs = { q: string; address: string; tick: number; suggest?: boolean };
 
 export async function podcastHome(a: HomeArgs, storage: Storage | undefined): Promise<HomeView> {
   const v: HomeView = { status: 'ready', message: '', query: '', searchNote: '', syncNote: '', searching: false, hasQuery: false, shows: [], results: [], suggestions: [] };
-  if (a.address !== HOME) { v.status = 'idle'; return v; }
+  if (a.address !== HOME && a.address !== LEGACY_HOME) { v.status = 'idle'; return v; }               // `podcasts:` is the same page as `shows:` (pages.ts canonical)
   resetFor(a.tick);
   const gen = generation;
   const l = await loadLibrary(storage);
   if (gen !== generation) return v;                                         // signed out while reading the library: do not start searches or syncs for the old account
-  const q = normalize(a.q);
+  const suggest = a.suggest !== false;
+  const q = suggest ? normalize(a.q) : '';                                  // the other tabs show the library, never a search left over from the Podcasts tab
   v.query = q; v.hasQuery = q !== '';
   latestQuery = q;
   // The computer's list first (it may add shows), then everything the page needs together: one fetch per feed, the feed report, and the suggestions or the search.
-  await Promise.all([syncIfDue(storage, l), q === '' ? loadSuggestions() : runSearch(q)]);
+  await Promise.all([syncIfDue(storage, l), q !== '' ? runSearch(q) : suggest ? loadSuggestions() : Promise.resolve()]);
   const subs0 = l.subscriptions.map((s) => ensureFeed(s.show.feedURL, storage));
   const report = !reportedFeeds ? reportFeedsOnce(l, gen) : Promise.resolve(false);
   await Promise.all([report, ...subs0]);
@@ -445,7 +447,7 @@ export async function podcastHome(a: HomeArgs, storage: Storage | undefined): Pr
   v.shows = shows.map((x) => x.r);
   v.syncNote = syncNote;
   if (q === '') {
-    v.suggestions = suggestions.filter((s) => !isSubscribed(l, s.feedURL)).map((s) => row(l, s, false));
+    v.suggestions = !suggest ? [] : suggestions.filter((s) => !isSubscribed(l, s.feedURL)).map((s) => row(l, s, false));
   } else {
     const found = searches.get(q);
     if (found === 'failed') v.searchNote = 'Could not search podcasts right now. Check your connection and try again.';
@@ -456,6 +458,57 @@ export async function podcastHome(a: HomeArgs, storage: Storage | undefined): Pr
   }
   v.status = subs.length === 0 ? 'empty' : 'ready';
   v.message = subs.length === 0 ? 'You have not subscribed to any podcasts yet. Search for a show above, subscribe, and its episodes will be here.' : '';
+  return v;
+}
+
+// ---- the Latest tab: what to go on with, and what is new
+
+/** One episode in a Latest shelf: where it is from, how long, how far you are. */
+export type LatestRow = { key: string; address: string; title: string; show: string; detail: string; progress: string; playable: boolean };
+export type LatestView = { status: string; continuing: LatestRow[]; recent: LatestRow[] };
+export type LatestArgs = { address: string; tick: number; tab: string; rev: number };
+export const LATEST_CONTINUE = 5;
+export const LATEST_RECENT = 12;
+const PER_SHOW = 3;
+
+function latestRow(l: Library, e: Episode, feed: Show): LatestRow {
+  const r = episodeRow(l, e, feed.feedURL, '');
+  return {
+    key: r.key, address: r.address, title: e.title, show: feed.title,
+    detail: [feed.title, r.stamp, r.duration].filter((x) => x !== '').join(' · '), progress: r.progress, playable: e.playable,
+  };
+}
+
+/**
+ * The Latest tab's two podcast shelves, kept apart (never blended): "Continue listening" (episodes begun and not finished, the most recently played first) and "Recent episodes"
+ * (the newest of each followed show, newest first, without the ones already in the first shelf). The YouTube shelf is another list (shows-youtube.ts). Read only on the Shows home's Latest tab.
+ */
+export async function podcastLatest(a: LatestArgs, storage: Storage | undefined): Promise<LatestView> {
+  const v: LatestView = { status: 'idle', continuing: [], recent: [] };
+  if ((a.address !== HOME && a.address !== LEGACY_HOME) || a.tab !== 'latest') return v;
+  resetFor(a.tick);
+  const gen = generation;
+  const l = await loadLibrary(storage);
+  if (gen !== generation) return v;
+  await Promise.all(l.subscriptions.map((s) => ensureFeed(s.show.feedURL, storage)));
+  if (gen !== generation) return v;
+  const begun: { row: LatestRow; at: number }[] = [];
+  const fresh: { row: LatestRow; t: number; i: number }[] = [];
+  let i = 0;
+  for (const s of l.subscriptions) {
+    const f = feeds.get(feedKey(s.show.feedURL));
+    if (!f) continue;
+    f.episodes.forEach((e, n) => {
+      const key = episodeKey(feedKey(f.show.feedURL), e.id), pos = position(l, key);
+      if (pos && !pos.finished && pos.seconds >= 5 && e.playable) begun.push({ row: latestRow(l, e, f.show), at: pos.at });
+      else if (n < PER_SHOW && e.playable && pos === null) fresh.push({ row: latestRow(l, e, f.show), t: e.published ?? 0, i: i++ });
+    });
+  }
+  begun.sort((x, y) => y.at - x.at);
+  fresh.sort((x, y) => (x.t !== y.t ? y.t - x.t : x.i - y.i));
+  v.continuing = begun.slice(0, LATEST_CONTINUE).map((x) => x.row);
+  v.recent = fresh.slice(0, LATEST_RECENT).map((x) => x.row);
+  v.status = v.continuing.length === 0 && v.recent.length === 0 ? 'empty' : 'ready';
   return v;
 }
 

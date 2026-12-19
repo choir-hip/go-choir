@@ -24,7 +24,7 @@ members Autoradio
       send racct = radioPlayStory(first, firstTitle)
     if second != ""
       send qm = queueAdd("add", "story", second, secondTitle, "")
-  // toggle | back15 | fwd15 | keep | remove | playAt | skip | clear | openWeb | closeWeb
+  // toggle | pause (only when playing: the Shows page's YouTube player) | back15 | fwd15 | keep | remove | playAt | skip | clear | openWeb | closeWeb
   action queueDo(op: string, arg: string)
     send qm = queueAct(op, arg)
 

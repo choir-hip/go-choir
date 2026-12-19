@@ -20,6 +20,7 @@
 // the page is told which stores failed. A native call that outlives its deadline keeps its continuation, and the marker stays until it answers or the next launch reconciles.
 import type { Storage, Store } from './app.contract.d.ts';
 import * as podcast from './podcast.ts';
+import * as showsYouTube from './shows-youtube.ts';
 import { wipeMail } from './mail.ts';
 import { wipeFiles } from './files.ts';
 import { wipeImported, PLACES_FILE as IMPORTED_PLACES } from './imported.ts';
@@ -69,6 +70,7 @@ const rmAll = async (storage: Storage | undefined, paths: string[]): Promise<voi
 /** Every store the shared modules keep. A module that moves in adds one line here (and its path to WIPED_PATHS). */
 export const WIPES: Wipe[] = [
   { name: 'podcasts', run: (s) => podcast.wipe(s) },
+  { name: 'shows-youtube', run: (s) => showsYouTube.wipe(s) },                                                      // the recently opened YouTube links (shows-youtube.ts): memory and the file
   { name: 'mail', run: (s) => wipeMail(s) },
   { name: 'files', run: (s) => wipeFiles(s) },
   { name: 'imported-documents', run: (s) => wipeImported(s) },
@@ -100,7 +102,7 @@ export const WIPES: Wipe[] = [
 /** (A function, not a constant: api.ts imports app.ts, which imports this, so a constant read at load can meet a module not yet initialised.)
  * The paths the wipes above cover (account.test.ts S4 compares them with every `app:/` literal in the shared modules). `app:/tmp/picked` is files'. */
 export const wipedPaths = (): string[] => [
-  podcast.LIBRARY_FILE, podcast.FEED_DIR, 'app:/data/mail', 'app:/data/recent-files.json', 'app:/cache/files', 'app:/tmp/picked', IMPORTED_PLACES, PAPER_FRONT, KEPT_FILE, NOTEBOOK_CACHE, PICKS_FILE, SHEET_FILE, SHEET_BAD_FILE, PLACE_FILE, ONBOARDING_FILE, CONSENT_FILE,
+  podcast.LIBRARY_FILE, podcast.FEED_DIR, showsYouTube.RECENTS_FILE, 'app:/data/mail', 'app:/data/recent-files.json', 'app:/cache/files', 'app:/tmp/picked', IMPORTED_PLACES, PAPER_FRONT, KEPT_FILE, NOTEBOOK_CACHE, PICKS_FILE, SHEET_FILE, SHEET_BAD_FILE, PLACE_FILE, ONBOARDING_FILE, CONSENT_FILE,
   VECTORS_DIR, CONTENT_DB, PAGES_FILE, TOLD_FILE, RECENT_FILE, STEER_FILE, DEMO_MARKER, PENDING_FILE, STAMP_FILE, PENDING_REVOKE_FILE, TEXTURE_PENDING, TOPICS_MARKER, TELEMETRY_FILE,
 ];
 

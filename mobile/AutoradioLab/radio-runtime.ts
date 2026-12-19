@@ -259,6 +259,23 @@ export class RadioRuntime {
     this.director.advanceIfIdle();
     return this.store.onAir() ? 'started' : 'nothing';
   }
+  /** Pause what is playing and only that: a second call, or nothing on air, changes nothing (never plays, never starts the radio). The Shows page's YouTube player takes the one audible source with it. */
+  async pauseIfPlaying(): Promise<boolean> {
+    const air = this.store.onAir();
+    if (!air || this.parked === air.id) return false;
+    const st = await this.deck.state(); this.deckState = st;
+    if (st.why !== 'playing') return false;
+    const nowAir = this.store.onAir();
+    if (!nowAir || this.parked === nowAir.id) return false;
+    this.note('pause', nowAir.id, 'listener');
+    this.pauseEpoch += 1;
+    this.listenerPaused = true;
+    this.pauseStamp = undefined;
+    this.restoredPause = undefined;
+    this.livePauseAt = undefined;
+    await this.deck.act('pause');
+    return true;
+  }
   /** The listener's pause or the voice's yield: the deck's transport. */
   async act(op: 'pause' | 'resume' | 'stop' | 'clearEnd'): Promise<void> {
     const air = this.store.onAir();

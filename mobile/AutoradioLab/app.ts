@@ -1,6 +1,6 @@
 import type { Answer, Sources, Storage, Store } from './app.contract.d.ts';
 import { paperFront } from './paper.ts';
-import { podcastEpisode, podcastHome, podcastPlay, podcastPlayhead, podcastQueue, podcastShow, podcastSubscribe, podcastUnsubscribe } from './podcast.ts';
+import { podcastEpisode, podcastHome, podcastLatest, podcastPlay, podcastPlayhead, podcastQueue, podcastShow, podcastSubscribe, podcastUnsubscribe } from './podcast.ts';
 import { clipAct, showClips, storyClips } from './clips.ts';
 import { fileList, fileOpen, fileResolve, fileMkdir, fileDelete, fileRename, fileUpload } from './files.ts';
 import { accountGeneration, adoptNative, authedJSON, bindStore, HTTPError, keyState, nativeLater, segment, signedOutStatus, isSignedOut } from './api.ts';
@@ -47,6 +47,7 @@ import { reviewerRun, signInCancel, signInCancelDeletion, signInReset, signInRun
 import { radioPlayClip } from './clip-play.ts';
 import { textureEditInfo, textureEditOpen, textureEdit, textureFlush, textureDiscard, textureOverwrite } from './texture-edit.ts';
 import { podcastNow } from './podcast-now.ts';
+import { youtubeOpenLink, youtubeRecents, youtubeVideo } from './shows-youtube.ts';
 
 // The app's data module: one line per source it answers, each in a module of its own (paper.ts, api.ts).
 // A source this file does not name is the Swift package's (the voice, and the pages not yet moved); a name is
@@ -74,6 +75,8 @@ fs.read app:/data/podcasts-library.json
 fs.write app:/data/podcasts-library.json
 fs.read app:/data/podcast-feeds
 fs.write app:/data/podcast-feeds
+fs.read app:/data/shows-youtube-recents.json
+fs.write app:/data/shows-youtube-recents.json
 net.fetch https:
 fs.read app:/data/recent-files.json
 fs.write app:/data/recent-files.json
@@ -276,7 +279,11 @@ const sources: Sources = {
   accountDeleteRun: async ([platform], store, storage, native) => { const p = String(platform ?? ''); if (p !== '') platformSeen = p; const v = await deleteRun(deleteEnv(store, storage, native, platformSeen)); return { phase: v.phase, rev: v.rev }; },
   accountDeleteOpen: () => { const v = deleteReset(); return { phase: v.phase, rev: v.rev }; },
   accountDeleteView: ([_key]) => deleteView(),
-  podcastHome: ([q, address, tick], _store, storage) => podcastHome({ q, address, tick }, storage),
+  podcastHome: ([q, address, tick, tab], _store, storage) => podcastHome({ q, address, tick, suggest: tab === undefined || tab === '' || tab === 'podcasts' }, storage),
+  podcastLatest: ([address, tick, tab, rev], _store, storage) => podcastLatest({ address, tick, tab, rev }, storage),
+  youtubeRecents: ([address, tab, tick], _store, storage) => youtubeRecents({ address, tab, tick }, storage),
+  youtubeVideo: ([address, tick], _store, storage) => youtubeVideo({ address, tick }, storage),
+  youtubeOpenLink: ([text]) => youtubeOpenLink(text),
   podcastShow: ([address, tick, nowId, rev], _store, storage) => podcastShow({ address, tick, nowId, rev }, storage),
   podcastEpisode: ([address, find, tick, nowId, nowClip, nowStart, nowElapsed, nowDuration, rev], _store, storage) =>
     podcastEpisode({ address, find, tick, nowId, nowClip, nowStart, nowElapsed, nowDuration, rev }, storage),

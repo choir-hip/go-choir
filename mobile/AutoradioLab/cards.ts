@@ -223,17 +223,18 @@ export type Place = { slug: string; name: string; address: string; line: string 
 export type Hit = { address: string; title: string; kind: string; detail: string };
 export type LauncherData = { query: string; hasQuery: boolean; places: Place[]; recent: Hit[]; hits: Hit[]; stories: number; searchNote: string };
 
-export const PLACES: { name: string; address: string }[] = [
+export const PLACES: { name: string; address: string; slug?: string; line?: string }[] = [
   { name: 'Paper', address: 'paper:front' }, { name: 'Textures', address: 'textures:' }, { name: 'Files', address: 'file:/' }, { name: 'Mail', address: 'mailbox:inbox' },
-  { name: 'Podcasts', address: 'podcasts:' }, { name: 'Activity', address: 'activity:' }, { name: 'Settings', address: 'settings:root' },
+  // Shows is the old Podcasts square: its slug (the glyph, the test id) stays
+  { name: 'Shows', address: 'shows:', slug: 'podcasts', line: 'Podcasts and YouTube' }, { name: 'Activity', address: 'activity:' }, { name: 'Settings', address: 'settings:root' },
 ];
 
 const oneLine = (s: string): string => { const flat = s.split(/\s+/).filter((x) => x !== '').join(' '); return [...flat].length > 60 ? [...flat].slice(0, 59).join('') + '…' : flat; };
 /** The launcher's places, in order, each with a one-line "what is new there"; the paper's line is the top story's title. */
 export function places(topStory: string | undefined, extra: Record<string, string> = {}): Place[] {
   return PLACES.map((p) => {
-    const slug = p.name.toLowerCase();
-    let line = extra[slug] ?? '';
+    const slug = p.slug ?? p.name.toLowerCase();
+    let line = extra[slug] ?? p.line ?? '';
     if (slug === 'paper' && topStory) line = topStory;
     return { slug, name: p.name, address: p.address, line: oneLine(line) };
   });

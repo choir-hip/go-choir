@@ -161,7 +161,7 @@ step "tap settings-theme-default"; wait_ 500
 place textures 900; view real-08-textures-list 3500
 place files 900; view real-09-files-root 3500
 place mail 900; view real-10-mail-inbox 3500
-place podcasts 900; view real-10b-podcasts 3500
+place podcasts 900; step "tap shows-tab-podcasts"; view real-10b-podcasts 3500      # the Shows square (slug podcasts); its Podcasts tab lists the shows
 place notebook 900; view real-10c-notebook 4000
 step logs
 run_drive survey light "" --touch platform
@@ -338,7 +338,7 @@ fi
 step "clock data"; wait_ 5000
 place files 900; wait_ 2500
 [ -n "$FILE1" ] && { step "tap \"$FILE1\""; view real-30-files-file 4000; }
-place podcasts 900; view real-31-podcasts 3500
+place podcasts 900; step "tap shows-tab-podcasts"; view real-31-podcasts 3500
 [ -n "$POD1" ] && { step "tap \"$POD1\""; view real-32-podcast-show 3500; }
 place notebook 900; view real-33-notebook 4000
 place settings 900; step "tap settings-nav-account"; view real-34-settings-account 3500
@@ -784,7 +784,7 @@ chk "themes: the default pair, dark (Rothko)" 'Showing Rothko in dark' "$SP"
 chk "themes: Newsprint light" 'Showing Newsprint in light' "$SP"
 chk "themes: Newsprint dark" 'Showing Newsprint in dark' "$SP"
 [ -n "$FILE1" ] && chk "files: a file opened" '\[(page-title|viewer-[a-z]+|csv-card|image-view)\]' "$SHOTS/drive-tour.txt"
-chk "podcasts: the place opened" '\[(podcasts-[a-z]+|podcast-row-[^]]*)\]' "$SHOTS/drive-tour.txt"
+chk "shows: the place opened (the Podcasts tab)" '\[(shows-[a-z-]+|podcasts-[a-z]+|podcast-row-[^]]*)\]' "$SHOTS/drive-tour.txt"
 chk "notebook: the page opened" '\[notebook-(page|title)\]' "$SHOTS/drive-tour.txt"
 NB="$SHOTS/drive-notebook.txt"
 chk "notebook: the page, from shared code" '\[notebook-page\]' "$NB"

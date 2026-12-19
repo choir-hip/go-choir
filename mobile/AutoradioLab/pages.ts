@@ -5,6 +5,7 @@
 import type { Storage } from './app.contract.d.ts';
 import { accountGeneration, nativeLater, writeCurrent } from './api.ts';
 import { note as noteRecent } from './recent-pages.ts';
+import { canonicalShows } from './shows-youtube-model.ts';
 
 export const PAGES_FILE = 'app:/data/open-pages-shared.json';
 export const RADIO = 'radio:';
@@ -17,7 +18,8 @@ export type PageList = { rows: Page[]; top: string; topKind: string; topTitle: s
 export function canonical(address: string): string {
   const doc = /^doc:(.+)@\d+$/.exec(address);                         // a search hit's block is remembered by the Swift reader; here the document page opens
   if (doc) return `doc:${doc[1]}`;
-  return address.trim().toLowerCase() === 'texture:my-edition' ? EDITION : address;
+  if (address.trim().toLowerCase() === 'texture:my-edition') return EDITION;
+  return canonicalShows(address);                                     // `podcasts:` (saved links, the voice, old page files) is the Shows home
 }
 export function kindOf(address: string): string {
   const i = address.indexOf(':');
@@ -25,7 +27,8 @@ export function kindOf(address: string): string {
     case 'radio': return 'radio'; case 'notebook': return 'notebook'; case 'paper': return 'paper'; case 'pub': case 'texture': return 'reader';
     case 'textures': return 'textures'; case 'file': return 'file'; case 'mail': return 'mail'; case 'mailbox': return 'mailbox'; case 'activity': return 'activity';
     case 'settings': return 'settings'; case 'lab': return 'lab'; case 'imported': return 'imported'; case 'doc': return 'doc'; case 'conversation': return 'conversation';
-    case 'podcasts': case 'podcast': return 'podcast'; case 'onboarding': return 'onboarding'; default: return 'unknown';
+    case 'shows': case 'podcasts': case 'podcast': case 'youtube': return 'podcast';          // one page host for Shows: the home, the podcast pages and a YouTube video
+    case 'onboarding': return 'onboarding'; default: return 'unknown';
   }
 }
 export function defaultTitle(address: string): string {
@@ -33,7 +36,7 @@ export function defaultTitle(address: string): string {
   switch (address) {
     case 'radio:': return 'Autoradio'; case 'notebook:': return 'My notebook'; case 'paper:front': return 'Paper'; case 'textures:': return 'Textures'; case 'activity:': return 'Activity';
     case 'settings:': case 'settings:root': return 'Settings'; case 'settings:voiceprint': return 'Your voice'; case 'lab:components': return 'Components'; case 'lab:trace': return 'Trace'; case 'conversation:': return 'Conversation';
-    case 'onboarding:setup': return 'Make it yours'; case 'onboarding:edit': return 'My edition'; case 'mailbox:inbox': return 'Mail'; case 'podcasts:': return 'Podcasts';
+    case 'onboarding:setup': return 'Make it yours'; case 'onboarding:edit': return 'My edition'; case 'mailbox:inbox': return 'Mail'; case 'shows:': case 'podcasts:': return 'Shows';
     case 'file:/': case 'file:': return 'Files'; case 'imported:': return 'Imported documents';
   }
   switch (kindOf(address)) {
@@ -43,7 +46,7 @@ export function defaultTitle(address: string): string {
     case 'mailbox': return 'Mail · ' + rest;
     case 'mail': return 'Message';
     case 'doc': return 'Document';
-    case 'podcast': return rest.startsWith('episode/') ? 'Episode' : 'Show';
+    case 'podcast': return address.startsWith('youtube:') ? 'YouTube video' : rest.startsWith('episode/') ? 'Episode' : 'Show';
     case 'reader': return rest === '' ? 'Story' : rest;
     default: return address;
   }

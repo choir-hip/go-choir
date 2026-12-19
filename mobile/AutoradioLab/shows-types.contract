@@ -1,0 +1,42 @@
+// The shapes of the Shows page's data (Slice 1a): the Latest tab's podcast shelves, the recently opened videos, a video page, and the paste field's answer. Declared here in Contract;
+// app.ts answers them (podcast.ts podcastLatest, shows-youtube.ts) and the generated app.contract.d.ts gives those modules their types from these lines.
+
+shape ShowsEpisodeRow
+  key: string
+  address: string
+  title: string
+  show: string
+  detail: string
+  progress: string
+  playable: bool
+
+shape ShowsLatestView
+  status: string
+  continuing: ShowsEpisodeRow[]
+  recent: ShowsEpisodeRow[]
+
+shape ShowsRecentRow
+  videoId: string
+  startSec: number
+  address: string
+  title: string
+  detail: string
+  watchUrl: string
+
+shape ShowsRecentsView
+  rows: ShowsRecentRow[]
+
+shape ShowsVideoView
+  status: string
+  message: string
+  videoId: string
+  startSec: number
+  startLabel: string
+  embedUrl: string
+  watchUrl: string
+
+shape ShowsLinkAck
+  status: string
+  message: string
+  open: string
+  openTitle: string
