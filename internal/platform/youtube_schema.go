@@ -21,12 +21,14 @@ CREATE TABLE IF NOT EXISTS youtube_oauth_states (
 	owner_id TEXT NOT NULL,
 	session_binding_hash TEXT NOT NULL,
 	return_target TEXT NOT NULL,
+	client_state TEXT NOT NULL DEFAULT '',
 	verifier_nonce BYTEA NOT NULL,
 	verifier_ciphertext BYTEA NOT NULL,
 	created_at TIMESTAMPTZ NOT NULL,
 	expires_at TIMESTAMPTZ NOT NULL,
 	consumed_at TIMESTAMPTZ NULL
 );
+ALTER TABLE youtube_oauth_states ADD COLUMN IF NOT EXISTS client_state TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_youtube_oauth_states_owner ON youtube_oauth_states (owner_id);
 CREATE INDEX IF NOT EXISTS idx_youtube_oauth_states_expires ON youtube_oauth_states (expires_at);
 

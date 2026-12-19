@@ -45,9 +45,9 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-# Every scope the auth service accepts, from the registry source.
+# Every key-mintable scope the auth service accepts, from the registry source (excluding app-only passkey scopes).
 scopes="$(awk '/^var validScopes = map\[string\]bool\{/{p=1;next} p&&/^\}/{exit} p' "$repo/internal/auth/handlers.go" \
-  | grep -oE '^[[:space:]]*"[^"]+"' | tr -d ' \t"' | sort -u | paste -sd, -)"
+  | grep -oE '^[[:space:]]*"[^"]+"' | tr -d ' \t"' | grep -vx 'app:session' | sort -u | paste -sd, -)"
 for must in admin owner:acts; do
   [[ ",$scopes," == *",$must,"* ]] || { echo "FAIL scope registry parse lost $must; read internal/auth/handlers.go validScopes" >&2; exit 1; }
 done

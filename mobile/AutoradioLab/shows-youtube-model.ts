@@ -172,7 +172,7 @@ const CODE = /(youtube_[a-z_]{1,40}|not_configured|sign_in_required)/;
 export function failureOf(status: number, text: string, signedOut = false): YtFailure {
   const code = CODE.exec(text)?.[1] ?? '';
   if (signedOut) return { state: 'signed_out', message: 'Sign in to connect YouTube.', code };
-  if (status === 403 && /signed-in session/.test(text)) return { state: 'session_required', message: 'Connecting YouTube needs a full sign-in on this device, and this sign-in cannot hold it yet. Nothing was connected.', code: 'session_required' };
+  if (status === 403 && /signed-in session/.test(text)) return { state: 'session_required', message: 'Sign out and sign back in with your passkey to connect YouTube.', code: 'session_required' };
   if (code === 'not_configured' || status === 503) return { state: 'not_configured', message: 'YouTube connection is not set up on this server yet. Pasted links still play, and podcasts never need Google.', code: 'not_configured' };
   if (code === 'youtube_revoked') return { state: 'revoked', message: 'Google ended the YouTube connection (access was removed there). Your saved YouTube data was deleted. Connect YouTube again to continue.', code };
   if (code === 'youtube_expired') return { state: 'expired', message: 'The YouTube connection ended after 30 days without use, and its saved data was deleted. Connect YouTube again to continue.', code };

@@ -77,7 +77,7 @@ func scopesOf(t *testing.T, v any) []string {
 	return out
 }
 
-// S2: AllScopes is validScopes minus the retired scope, sorted.
+// S2: AllScopes is validScopes minus retired and app-only scopes, sorted.
 func TestAllScopesIsTheRegistryMinusRetired(t *testing.T) {
 	all := AllScopes()
 	if !sort.StringsAreSorted(all) {
@@ -85,7 +85,7 @@ func TestAllScopesIsTheRegistryMinusRetired(t *testing.T) {
 	}
 	want := 0
 	for s := range validScopes {
-		if s != retiredScopeSelfDevPropose {
+		if s != retiredScopeSelfDevPropose && s != AppSessionScope {
 			want++
 		}
 	}
@@ -111,6 +111,37 @@ func TestAllScopesIsTheRegistryMinusRetired(t *testing.T) {
 	all[0] = "mutated"
 	if AllScopes()[0] == "mutated" {
 		t.Fatal("AllScopes returns shared storage")
+	}
+}
+
+// A cookie, admin or app key must never be able to manufacture an app session.
+func TestAppSessionCannotBeRequestedOrDelegated(t *testing.T) {
+	for _, scopes := range [][]string{AllScopes(), DelegableScopes()} {
+		if apiKeyHasScope(scopes, AppSessionScope) {
+			t.Fatal("app session in generic grant")
+		}
+	}
+	h, priv := testHandlerEnv(t)
+	u, err := h.store.CreateUser("app-only", "app-only@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, parent := range [][]string{nil, {"admin"}, {AppSessionScope}, {"manage:keys", AppSessionScope}, {"admin", AppSessionScope}} {
+		body := map[string]any{"label": "child", "scopes": []string{AppSessionScope}}
+		req := passkeyCookieReq(http.MethodPost, "/auth/api-keys", body, priv, u.ID)
+		if parent != nil {
+			_, secret, err := h.store.CreateAPIKey(t.Context(), u.ID, "parent", parent, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req = jsonReq(http.MethodPost, "/auth/api-keys", body, "")
+			req.Header.Set("Authorization", "Bearer "+secret)
+		}
+		rec := httptest.NewRecorder()
+		h.HandleCreateAPIKey(rec, req)
+		if rec.Code != 400 && rec.Code != 403 {
+			t.Fatalf("parent %v: %d", parent, rec.Code)
+		}
 	}
 }
 
@@ -176,7 +207,7 @@ func TestCreateAPIKeyOmittedScopesFromKeyIsDelegable(t *testing.T) {
 	if len(adminChild) != len(AllScopes())-1 {
 		t.Fatalf("admin child %v, want every scope but owner:acts", adminChild)
 	}
-	mgrChild := mint([]string{"manage:keys", "read:texture", OwnerActsScope})
+	mgrChild := mint([]string{"manage:keys", AppSessionScope, "read:texture", OwnerActsScope})
 	if strings.Join(mgrChild, ",") != "manage:keys,read:texture" {
 		t.Fatalf("manager child %v", mgrChild)
 	}

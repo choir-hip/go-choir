@@ -473,8 +473,8 @@ component YouTubeVideoPage
         ShowsNote(message="The video stops when you leave this page. Come back to watch it again.", testId="youtube-away")
       if ytVideo.status == "ready"
         column gap=4 width="100%"
-          button press=ytOpenOnYouTube testId="youtube-open" appearance="none" width="100%" aria-label="Open this video on YouTube"
-            PodAction(label="Open in YouTube", icon="symbol:forward-chevron", strong=true)
+          button press=ytOpenOnYouTube testId="youtube-open" appearance="none" width="100%" aria-label="Open in Safari / YouTube"
+            PodAction(label="Open in Safari / YouTube", icon="symbol:forward-chevron", strong=true)
           ShowsNote(message="If the video does not play here, or the player cannot show it in a small window, YouTube's own page does not have those limits.", testId="youtube-restricted")
       button press=openPage("shows:", "Shows") testId="youtube-back" appearance="none" width="100%" aria-label="Back to Shows"
         PodAction(label="Back to Shows", icon="", strong=false)

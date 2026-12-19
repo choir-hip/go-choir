@@ -174,22 +174,24 @@ func (c *Config) client() *http.Client {
 
 // ReturnURL maps a client return target to the one URL the callback may send
 // the browser to. "web" is the Shows page on the callback's own origin; "app"
-// is the verified app link when one is configured. Nothing else is accepted.
+// defaults to /app/shows on that origin unless configured explicitly. Nothing else is accepted.
 func (c *Config) ReturnURL(target string) (string, bool) {
+	path := "/shows"
 	switch target {
-	case "web":
-		u, err := httpsURL(c.RedirectURI)
-		if err != nil {
-			return "", false
-		}
-		return (&url.URL{Scheme: "https", Host: u.Host, Path: "/shows"}).String(), true
 	case "app":
-		if c.AppReturnURL == "" {
-			return "", false
+		if c.AppReturnURL != "" {
+			return c.AppReturnURL, true
 		}
-		return c.AppReturnURL, true
+		path = "/app/shows"
+	case "web":
+	default:
+		return "", false
 	}
-	return "", false
+	u, err := httpsURL(c.RedirectURI)
+	if err != nil {
+		return "", false
+	}
+	return (&url.URL{Scheme: "https", Host: u.Host, Path: path}).String(), true
 }
 
 // AppendQuery adds one parameter to a return URL (never a fragment).

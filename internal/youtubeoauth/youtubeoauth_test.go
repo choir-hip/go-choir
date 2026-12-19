@@ -154,12 +154,15 @@ func TestReturnTargetsAreAnAllowlist(t *testing.T) {
 	if u, ok := c.ReturnURL("web"); !ok || u != "https://choir.news/shows" {
 		t.Fatalf("web = %q %v", u, ok)
 	}
-	for _, bad := range []string{"app", "", "https://evil.example/", "//evil.example", "web/../x"} {
+	if u, ok := c.ReturnURL("app"); !ok || u != "https://choir.news/app/shows" {
+		t.Fatalf("app = %q %v", u, ok)
+	}
+	for _, bad := range []string{"", "https://evil.example/", "//evil.example", "web/../x"} {
 		if _, ok := c.ReturnURL(bad); ok {
 			t.Fatalf("%q resolved", bad)
 		}
 	}
-	c.AppReturnURL = "https://choir.news/app/shows"
+	c.AppReturnURL = "https://choir.news/custom/shows"
 	if u, ok := c.ReturnURL("app"); !ok || u != c.AppReturnURL {
 		t.Fatalf("app = %q %v", u, ok)
 	}

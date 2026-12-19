@@ -1,8 +1,8 @@
 package proxy
 
 // Failure list for the YouTube proxy routes (written before the code):
-//  1. a read, connect or disconnect reaches corpusd without a signed-in cookie
-//     session, or with an API key, or with a client-supplied X-Authenticated-User;
+//  1. a read, connect or disconnect reaches corpusd without a cookie or unbound app
+//     session, or with a client-supplied X-Authenticated-User;
 //  2. a POST without application/json (a cross-site form) reaches corpusd;
 //  3. a GET forwards a query parameter beyond page_token, playlist_id, ids;
 //  4. the Google callback needs a session, forwards more than code, state and
@@ -11,6 +11,7 @@ package proxy
 //  6. an unknown route or a wrong method reaches corpusd.
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +22,40 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/auth"
 )
 
-func TestYouTubeRoutesNeedACookieSessionAndForwardOnlyWhatTheyShould(t *testing.T) {
+type youtubeKeys struct {
+	ownerActsAPIKeys
+	key auth.APIKey
+}
+
+func (k youtubeKeys) GetAPIKeyByHash(context.Context, string) (*auth.APIKey, error) {
+	return &k.key, nil
+}
+
+func TestYouTubeAppSessionBoundary(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) }))
+	defer srv.Close()
+	h, _ := opinionTestHandler(t, srv.URL, srv.URL)
+	for _, tc := range []struct {
+		scopes   []string
+		computer string
+		want     int
+	}{
+		{[]string{auth.AppSessionScope}, "", 200},
+		{[]string{auth.AppSessionScope}, "computer-1", 403},
+		{[]string{"admin"}, "", 403}, {[]string{auth.OwnerActsScope}, "", 403}, {auth.AllScopes(), "", 403},
+	} {
+		h.SetAPIKeyValidator(youtubeKeys{key: auth.APIKey{ID: "key-1", UserID: "user-real", Scopes: tc.scopes, ComputerID: tc.computer}})
+		r := httptest.NewRequest("GET", "https://choir.news/api/platform/youtube/status", nil)
+		r.Header.Set("Authorization", "Bearer "+auth.APIKeyPrefix+"test-secret")
+		w := httptest.NewRecorder()
+		h.HandleAPI(w, r)
+		if w.Code != tc.want {
+			t.Errorf("scopes %v bound %q: %d want %d", tc.scopes, tc.computer, w.Code, tc.want)
+		}
+	}
+}
+
+func TestYouTubeRoutesNeedASessionAndForwardOnlyWhatTheyShould(t *testing.T) {
 	var mu sync.Mutex
 	var seen, users []string
 	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

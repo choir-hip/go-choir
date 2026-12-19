@@ -28,6 +28,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -213,9 +214,12 @@ type YouTubeStartResponse struct {
 }
 
 // Start opens a connect transaction for the owner.
-func (s *YouTubeService) Start(ctx context.Context, owner, returnTarget string) (*YouTubeStartResponse, error) {
+func (s *YouTubeService) Start(ctx context.Context, owner, returnTarget, clientState string) (*YouTubeStartResponse, error) {
 	if !s.Configured() {
 		return nil, ytErr(http.StatusServiceUnavailable, "not_configured")
+	}
+	if clientState != "" && !youtubeClientState.MatchString(clientState) {
+		return nil, ytErr(http.StatusBadRequest, "youtube_bad_request")
 	}
 	if returnTarget == "" {
 		returnTarget = "web"
@@ -246,8 +250,8 @@ func (s *YouTubeService) Start(ctx context.Context, owner, returnTarget string) 
 	if _, err := db.ExecContext(ctx, `DELETE FROM youtube_oauth_states WHERE owner_id = ? AND (expires_at <= ? OR consumed_at IS NOT NULL)`, owner, now); err != nil {
 		return nil, ytErr(http.StatusInternalServerError, "youtube_store_failed")
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO youtube_oauth_states (state_hash, owner_id, session_binding_hash, return_target, verifier_nonce, verifier_ciphertext, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		stateHash, owner, youtubeoauth.Hash(binding), returnTarget, nonce, ct, now, expires); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO youtube_oauth_states (state_hash, owner_id, session_binding_hash, return_target, client_state, verifier_nonce, verifier_ciphertext, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		stateHash, owner, youtubeoauth.Hash(binding), returnTarget, clientState, nonce, ct, now, expires); err != nil {
 		return nil, ytErr(http.StatusInternalServerError, "youtube_store_failed")
 	}
 	// Bound what one account can leave open.
@@ -256,6 +260,9 @@ func (s *YouTubeService) Start(ctx context.Context, owner, returnTarget string) 
 	}
 	return &YouTubeStartResponse{AuthorizeURL: s.cfg.AuthorizeURL(state, youtubeoauth.Challenge(verifier)), ExpiresAt: expires.Format(time.RFC3339), SessionBinding: binding}, nil
 }
+
+// The client nonce is independent of Google's one-use state and the secret binding.
+var youtubeClientState = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // --- connect: callback ---
 
@@ -292,12 +299,12 @@ func (s *YouTubeService) Callback(ctx context.Context, q url.Values) (*YouTubeCa
 	now := s.now()
 	stateHash := youtubeoauth.Hash(state)
 	db := s.db()
-	var owner, bindingHash, target string
+	var owner, bindingHash, target, clientState string
 	var vnonce, vct []byte
 	// The single atomic consume: a replay, an expired state or an unknown
 	// state matches no row.
-	err := db.QueryRowContext(ctx, `UPDATE youtube_oauth_states SET consumed_at = ? WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ? RETURNING owner_id, session_binding_hash, return_target, verifier_nonce, verifier_ciphertext`,
-		now, stateHash, now).Scan(&owner, &bindingHash, &target, &vnonce, &vct)
+	err := db.QueryRowContext(ctx, `UPDATE youtube_oauth_states SET consumed_at = ? WHERE state_hash = ? AND consumed_at IS NULL AND expires_at > ? RETURNING owner_id, session_binding_hash, return_target, client_state, verifier_nonce, verifier_ciphertext`,
+		now, stateHash, now).Scan(&owner, &bindingHash, &target, &clientState, &vnonce, &vct)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ytErr(http.StatusBadRequest, "youtube_invalid_state")
 	}
@@ -305,6 +312,9 @@ func (s *YouTubeService) Callback(ctx context.Context, q url.Values) (*YouTubeCa
 		return nil, ytErr(http.StatusInternalServerError, "youtube_store_failed")
 	}
 	back, ok := s.cfg.ReturnURL(target)
+	if ok && clientState != "" {
+		back = youtubeoauth.AppendQuery(back, "state", clientState)
+	}
 	if !ok {
 		_, _ = db.ExecContext(ctx, `DELETE FROM youtube_oauth_states WHERE state_hash = ?`, stateHash)
 		return nil, ytErr(http.StatusBadRequest, "youtube_invalid_state")
@@ -1029,11 +1039,12 @@ func (h *Handler) HandleYouTube(w http.ResponseWriter, r *http.Request) {
 	case "connect/start":
 		var req struct {
 			ReturnTarget string `json:"return_target"`
+			ClientState  string `json:"client_state"`
 		}
 		if !decodeYouTubeBody(w, r, &req) {
 			return
 		}
-		resp, err := svc.Start(r.Context(), owner, req.ReturnTarget)
+		resp, err := svc.Start(r.Context(), owner, req.ReturnTarget, req.ClientState)
 		reply(resp, err)
 	case "connect/inspect":
 		var req YouTubeCompletionRequest

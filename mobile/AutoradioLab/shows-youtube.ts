@@ -246,16 +246,45 @@ export type YtAck = { status: string; message: string; openUrl: string };
 const ack = (status: string, message = '', openUrl = ''): YtAck => ({ status, message, openUrl });
 const TRY_AGAIN = 'YouTube could not be connected just now. Try again in a moment.';
 
-/** Connect YouTube: the server starts a transaction; Google's consent screen opens in the system browser. The binding stays in memory. */
-export async function youtubeConnect(): Promise<YtAck> {
-  const g = accountGeneration();
-  let r = await call('connect/start', { method: 'POST', body: { return_target: 'app' } });
-  if (!r.ok && r.fail.code === 'youtube_bad_return_target') r = await call('connect/start', { method: 'POST', body: { return_target: 'web' } });       // no verified app link on this server: the web page is where Google returns
+type AuthSession = (url: string, options: { callback: string; state: string }) => Promise<string>;
+
+/** Exact checks the callback and its state. Only the server can redeem the separate binding. */
+export async function youtubeConnect(authSession: AuthSession | undefined = typeof openAuthSession === 'function' ? openAuthSession : undefined): Promise<YtAck> {
+  const g = accountGeneration(), mine = epoch;
+  const state = crypto.randomUUID();
+  const stale = () => g !== accountGeneration() || mine !== epoch;
+  let r = await call('connect/start', { method: 'POST', body: { return_target: 'app', client_state: state } });
+  if (stale()) return ack('');
+  if (!r.ok && r.fail.code === 'youtube_bad_return_target') {
+    authSession = undefined;
+    r = await call('connect/start', { method: 'POST', body: { return_target: 'web' } });
+  }
   if (!r.ok) return r.dropped ? ack('') : ack('error', ['session_required', 'not_configured', 'signed_out'].includes(r.fail.state) ? r.fail.message : TRY_AGAIN);
   const url = r.body.authorize_url, binding = r.body.session_binding;
   if (!authorizeOk(url) || typeof binding !== 'string' || !/^[A-Za-z0-9._~\/-]{1,128}$/.test(binding)) return ack('error', TRY_AGAIN);
-  if (g !== accountGeneration()) return ack('');
-  started = { binding, gen: g }; pending = null;
+  if (stale()) return ack('');
+  const attempt = { binding, gen: g };
+  started = attempt; pending = null;
+  if (authSession) {
+    let back: string | undefined;
+    try {
+      back = await authSession(url, { callback: 'https://choir.news/app/shows', state });
+    } catch (error) {
+      if (stale() || started !== attempt) return ack('');
+      const failure = error as { status?: number; code?: string } | null;
+      if (failure?.status !== 501) {
+        started = null;
+        if (failure?.status === 499 || failure?.code === 'cancelled') return ack('cancelled', 'YouTube sign-in was cancelled.');
+        return ack('error', 'The YouTube sign-in window could not finish. Tap Connect YouTube to try again.');
+      }
+    }
+    if (stale() || started !== attempt) return ack('');
+    if (back !== undefined) {
+      const result = await youtubeHandle(back);
+      if (started === attempt && result.status === 'error') started = null;
+      return result;
+    }
+  }
   return ack('opened', "Google's page is open. When you come back, paste the address you landed on here, or tap Refresh.", url);
 }
 
@@ -265,8 +294,9 @@ export async function youtubeHandle(text: string): Promise<YtAck> {
   if (h.error !== '') return ack('error', connectErrorMessage(h.error));
   if (h.handle === '') return ack('error', typeof text === 'string' && text.trim() === '' ? 'Paste the address you landed on after Google, or tap Connect YouTube.' : 'That is not a connection link. Paste the whole address you landed on after Google.');
   if (!started || started.gen !== accountGeneration()) return ack('error', 'This connection was not started on this device (or the app restarted). Tap Connect YouTube to start again.');
-  const binding = started.binding;
+  const attempt = started, binding = attempt.binding;
   const r = await call('connect/inspect', { method: 'POST', body: { handle: h.handle, session_binding: binding } });
+  if (started !== attempt) return ack('');
   if (!r.ok) { if (r.dropped) return ack(''); if (r.fail.code.startsWith('youtube_handle') || r.fail.code === 'youtube_bad_request') started = null; return ack('error', handleFailure(r.fail)); }
   const id = r.body.channel_id, title = r.body.channel_title;
   if (typeof id !== 'string' || id === '' || id.length > 128 || typeof title !== 'string') return ack('error', 'YouTube did not answer as expected. Tap Connect YouTube to start again.');

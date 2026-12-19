@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/yusefmosiah/go-choir/internal/auth"
 	"github.com/yusefmosiah/go-choir/internal/platform"
 )
 
@@ -20,8 +21,8 @@ import (
 //	POST /api/platform/youtube/disconnect        revoke, bump the epoch, purge
 //	GET  /api/platform/youtube/{status,subscriptions,playlists,playlist-items,videos}
 //
-// Only a browser or app cookie session may use these: an API key never holds a
-// YouTube grant. The proxy sends corpusd the account in X-Authenticated-User
+// Only cookie sessions and unbound app sessions may hold a YouTube grant.
+// The proxy sends corpusd the account in X-Authenticated-User
 // and nothing from Google ever comes back to the client except typed data and
 // a redirect. Every answer is no-store.
 
@@ -48,6 +49,13 @@ func youtubeNoStore(w http.ResponseWriter) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 }
 
+func canHoldYouTubeGrant(a *AuthResult) bool {
+	if a == nil || strings.TrimSpace(a.UserID) == "" {
+		return false
+	}
+	return a.AuthMethod == "cookie" || (a.AuthMethod == "api_key" && strings.TrimSpace(a.ComputerID) == "" && hasAPIKeyScope(a.Scopes, auth.AppSessionScope))
+}
+
 // HandlePlatformYouTube serves every /api/platform/youtube/ route.
 func (h *Handler) HandlePlatformYouTube(w http.ResponseWriter, r *http.Request) {
 	youtubeNoStore(w)
@@ -70,7 +78,7 @@ func (h *Handler) HandlePlatformYouTube(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusUnauthorized, errorResponse{Error: "authentication required"})
 		return
 	}
-	if authResult.AuthMethod != "cookie" {
+	if !canHoldYouTubeGrant(authResult) {
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: "a signed-in session is required"})
 		return
 	}

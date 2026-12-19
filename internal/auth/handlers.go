@@ -1724,8 +1724,15 @@ var validScopes = map[string]bool{
 	// OwnerActsScope lets a key perform owner acts (arm, approve, restore,
 	// rematerialize, bootstrap-chain). Only the owner's signed-in session may
 	// grant it; no key, `admin` included, can mint or delegate it.
-	"owner:acts": true, // OwnerActsScope; a literal so cmd/choir's registry test can read it
+	"app:session": true,
+	"owner:acts":  true, // OwnerActsScope; a literal so cmd/choir's registry test can read it
 }
+
+// AppSessionScope marks a key issued through the allowlisted app passkey ceremony.
+// It cannot be requested, even by an owner cookie, or inherited by another key.
+const AppSessionScope = "app:session"
+
+var appOnlyScopes = map[string]bool{AppSessionScope: true}
 
 // OwnerActsScope is the proxy's owner-act gate scope
 // (docs/problems/auth-boundary-gaps-from-surface-audit-2026-10-14.md F4).
@@ -1740,7 +1747,7 @@ const PodcastOperatorScope = "operator:podcasts"
 const retiredScopeSelfDevPropose = "computer:self_development:propose"
 
 // AllScopes is every scope a full-access key carries, sorted: the registry
-// (validScopes) minus the retired propose scope. A key created with scopes
+// (validScopes) minus retired and app-only scopes. A key created with scopes
 // omitted gets this list (docs/design/cli-agent-onboarding-2026-11-03.md);
 // it is the one definition of "all".
 func AllScopes() []string {
@@ -1761,7 +1768,7 @@ func DelegableScopes() []string {
 func registryScopes(delegable bool) []string {
 	out := make([]string, 0, len(validScopes))
 	for s := range validScopes {
-		if s != retiredScopeSelfDevPropose && !(delegable && sessionOnlyScopes[s]) {
+		if !appOnlyScopes[s] && s != retiredScopeSelfDevPropose && !(delegable && sessionOnlyScopes[s]) {
 			out = append(out, s)
 		}
 	}
@@ -1782,7 +1789,7 @@ func defaultKeyScopes(callerKey *APIKey) []string {
 	}
 	out := make([]string, 0, len(from))
 	for _, s := range from {
-		if !sessionOnlyScopes[s] && s != retiredScopeSelfDevPropose && validScopes[s] && !apiKeyHasScope(out, s) {
+		if !appOnlyScopes[s] && !sessionOnlyScopes[s] && s != retiredScopeSelfDevPropose && validScopes[s] && !apiKeyHasScope(out, s) {
 			out = append(out, s)
 		}
 	}
@@ -1940,7 +1947,7 @@ func apiKeyToResponse(ak *APIKey) apiKeyResponse {
 // It returns an error naming the first invalid scope.
 func validateScopes(scopes []string) error {
 	for _, sc := range scopes {
-		if !validScopes[sc] {
+		if !validScopes[sc] || appOnlyScopes[sc] {
 			return fmt.Errorf("invalid scope: %q", sc)
 		}
 	}
@@ -1949,7 +1956,7 @@ func validateScopes(scopes []string) error {
 
 // HandleCreateAPIKey handles POST /auth/api-keys.
 // Omitted scopes mean every scope (defaultKeyScopes).
-// Cookie-authenticated owners may create any valid key. Bearer callers require
+// Cookie-authenticated owners may request any non-app scope. Bearer callers require
 // manage:keys or admin and may delegate only a subset of their own scopes.
 // A key with computer-selecting scopes is owner-wide when computer_id is
 // omitted, or attenuated to exactly one stable ComputerID when provided. The

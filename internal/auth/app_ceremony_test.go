@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -251,8 +252,10 @@ func TestAppCreatesAnAccountAndSignsInWithoutAnEmail(t *testing.T) {
 	if ak.UserID != user.ID || ak.ID != created["key_id"] {
 		t.Fatalf("key belongs to %q, want %q", ak.UserID, user.ID)
 	}
-	if got, want := strings.Join(ak.Scopes, ","), strings.Join(AllScopes(), ","); got != want {
-		t.Fatalf("scopes = %v, want the device grant %v", ak.Scopes, AllScopes())
+	wantScopes := append(AllScopes(), AppSessionScope)
+	sort.Strings(wantScopes)
+	if got, want := strings.Join(ak.Scopes, ","), strings.Join(wantScopes, ","); got != want {
+		t.Fatalf("scopes = %v, want app grant %v", ak.Scopes, wantScopes)
 	}
 	if ak.ExpiresAt != nil || ak.ComputerID != "" {
 		t.Fatalf("the key should be owner-wide and without an expiry: %+v", ak)

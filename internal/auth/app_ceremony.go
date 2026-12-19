@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"sort"
 	"sync"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 // The phone app signs in and creates an account with the platform's passkey
 // screen, inside the app (owner, 2026-11-23). The ceremony is the web's own
 // (register/begin, then a finish), with two differences: the finish ends in a
-// bearer key for the app, with the grant the device approval gives, and the
+// bearer key for the app, with the device grant plus app:session, and the
 // sign-in ceremony needs no email (a discoverable credential).
 //
 //	POST /auth/register/mail      {email, binding}  the web's routes, shared: mail an 8-digit code to the address
@@ -199,8 +200,8 @@ func writeKeyJSON(w http.ResponseWriter, key *appKeyResponse) {
 	writeJSON(w, http.StatusOK, key)
 }
 
-// mintAppKey gives the app the grant a device approval gives: a full-access key
-// (every scope), owner-wide, until revoked.
+// mintAppKey adds the non-delegable app session only after passkey verification.
+// The app name is checked against the registry. It is not device attestation.
 func (h *Handler) mintAppKey(ctx context.Context, user *User, app string) (*appKeyResponse, error) {
 	if h.demoOff(user.ID) {
 		return nil, ErrAccountOff
@@ -209,7 +210,11 @@ func (h *Handler) mintAppKey(ctx context.Context, user *User, app string) (*appK
 	if h.store.AccountAccessRevoked(user.ID) {
 		return nil, ErrDeletionPending
 	}
-	scopes := AllScopes()
+	if !appids.Known(app) {
+		return nil, errors.New("unknown app")
+	}
+	scopes := append(AllScopes(), AppSessionScope)
+	sort.Strings(scopes)
 	label := appKeyLabel + app
 	if h.demoMintHook != nil {
 		h.demoMintHook()

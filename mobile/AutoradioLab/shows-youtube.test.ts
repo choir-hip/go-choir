@@ -13,7 +13,7 @@
 //  Y8 opening a video page (the resource) records it once and answers the player facts; a bad address answers a plain sentence; pasting a link answers the address to open or a sentence.
 //  Y9 one audible source: queueAct('pause') pauses what plays and only that (nothing on air: nothing starts); the contract sends it when a youtube page is in front, once per page.
 //  Y10 the YouTube page: the official iframe is mounted only while the page is in front, at least 220 tall and the full width, no `allow` (Exact 2's iframe has none: residual), nothing laid over it; the
-//      "Open in YouTube" link and "Back to Shows" are there; no stream, caption or ad code anywhere in the shared source.
+//      "Open in Safari / YouTube" link and "Back to Shows" are there; no stream, caption or ad code anywhere in the shared source.
 //  Y11 five tabs, in order (Latest, Podcasts, YouTube, Playlists, Subscriptions), each a ChoiceWord with the page header "Shows"; no 1px, no border, no pill; Color Field tokens only; the podcast pages stay.
 //  Y12 the podcast home answers on `shows:` and on `podcasts:`; suggestions only on the Podcasts tab.
 import { beforeEach, describe, expect, test } from 'bun:test';
@@ -413,8 +413,8 @@ describe('Y10 the YouTube page', () => {
     expect(page).not.toMatch(/z-index|position="absolute"|position="fixed"|-exact-exit-animation/);
     expect(page).not.toMatch(/sandbox/);
   });
-  test('Open in YouTube (the timestamped link), Back to Shows, and a sentence when the player cannot show it', () => {
-    expect(page).toContain('Open in YouTube'); expect(page).toContain('testId="youtube-open"'); expect(page).toContain('press=ytOpenOnYouTube'); expect(src('members-shows.contract')).toMatch(/action ytOpenOnYouTube\n\s+openURL\(ytVideo\.watchUrl\)/);
+  test('Open in Safari / YouTube (the timestamped link), Back to Shows, and a sentence when the player cannot show it', () => {
+    expect(page).toContain('Open in Safari / YouTube'); expect(page).toContain('testId="youtube-open"'); expect(page).toContain('press=ytOpenOnYouTube'); expect(src('members-shows.contract')).toMatch(/action ytOpenOnYouTube\n\s+openURL\(ytVideo\.watchUrl\)/);
     expect(page).toContain('Back to Shows'); expect(page).toContain('testId="youtube-back"'); expect(page).toMatch(/openPage\("shows:", "Shows"\)/);
     expect(page).toMatch(/restricted|unavailable|does not allow/i);
   });
@@ -618,9 +618,9 @@ describe('L1 the connection, in every state', () => {
   test('a sign-in that cannot hold a Google grant (the proxy answers 403 to a key)', async () => {
     answer = () => ({ status: 403, body: { error: 'a signed-in session is required' } });
     const v = await S.youtubeStatus(tabArgs('playlists'));
-    expect(v.state).toBe('session_required'); expect(v.message).toMatch(/cannot hold it yet/);
+    expect(v.state).toBe('session_required'); expect(v.message).toMatch(/Sign out and sign back in with your passkey/);
     const a = await S.youtubeConnect();
-    expect(a.status).toBe('error'); expect(a.message).toMatch(/cannot hold it yet/); expect(a.openUrl).toBe('');
+    expect(a.status).toBe('error'); expect(a.message).toMatch(/Sign out and sign back in with your passkey/); expect(a.openUrl).toBe('');
   });
   test('signed out, unreachable, and a sentence for a body that is not a status', async () => {
     signedIn(false);
@@ -746,9 +746,53 @@ describe('L4 connecting', () => {
     expect(JSON.stringify(a)).not.toContain('bind-1');
     expect(files.size).toBe(0);
   });
+  // Losing state, redeeming without confirmation, or accepting a stale sheet would cross the account boundary.
+  test('the sheet gets fresh state and inspects the returned handle before confirmation', async () => {
+    const states = new Set<string>();
+    for (let i = 0; i < 2; i++) {
+      start();
+      const result = await S.youtubeConnect(async (url, options) => {
+        expect(url).toBe(GOOGLE);
+        expect(options.callback).toBe('https://choir.news/app/shows');
+        expect(options.state).toMatch(/^[A-Za-z0-9._-]{1,128}$/);
+        expect(hits.at(-1)?.body).toEqual({ return_target: 'app', client_state: options.state });
+        states.add(options.state);
+        answer = () => ({ status: 200, body: { channel_id: 'UC9', channel_title: 'Synthetic Channel' } });
+        return options.callback + '?state=' + options.state + '&youtube_connect=hand-1';
+      });
+      expect(result).toMatchObject({ status: 'pending', openUrl: '' });
+      expect(result.message).toContain('Connect Synthetic Channel?');
+      expect(hits.at(-1)).toMatchObject({ path: BASE + 'connect/inspect', body: { handle: 'hand-1', session_binding: 'bind-1' } });
+    }
+    expect(states.size).toBe(2);
+    expect(hits.length).toBe(4);
+  });
+  test('only a missing host falls back, cancellation and failure discard the binding', async () => {
+    for (const status of [499, 502, 500, 501]) {
+      start();
+      const result = await S.youtubeConnect(async () => { throw { status }; });
+      expect(result.status).toBe(status === 501 ? 'opened' : status === 499 ? 'cancelled' : 'error');
+      expect(result.openUrl).toBe(status === 501 ? GOOGLE : '');
+      if (status !== 501) expect((await S.youtubeHandle('hand-1')).message).toContain('not started');
+    }
+  });
+  test('a stale sheet cannot inspect a handle or report an error to another account', async () => {
+    for (const wipe of [S.forget, nextGeneration]) {
+      start();
+      const result = await S.youtubeConnect(async () => { wipe(); return 'https://choir.news/app/shows?youtube_connect=hand-1'; });
+      expect(result.status).toBe('');
+    }
+    expect(hits.length).toBe(2);
+  });
+  test('a denial from the sheet ends the attempt', async () => {
+    start();
+    const result = await S.youtubeConnect(async () => 'https://choir.news/app/shows?youtube_connect_error=access_denied');
+    expect(result.message).toContain('not granted');
+    expect((await S.youtubeHandle('hand-1')).message).toContain('not started');
+  });
   test('no verified app link on the server: the web return is asked next', async () => {
     answer = (h) => (h.body && (h.body as { return_target: string }).return_target === 'app' ? { status: 400, body: { error: 'youtube_bad_return_target' } } : { status: 200, body: { authorize_url: GOOGLE, session_binding: 'bind-1' } });
-    const a = await S.youtubeConnect();
+    const a = await S.youtubeConnect(async () => { throw new Error('unexpected sheet'); });
     expect(a.status).toBe('opened'); expect(hits.map((h) => (h.body as { return_target: string }).return_target)).toEqual(['app', 'web']);
   });
   test('an address that is not Google\'s, or a binding that is not one, is refused and nothing opens', async () => {

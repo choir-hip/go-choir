@@ -64,6 +64,8 @@ export const ORIGIN = 'https://choir.news';
 // (one of its fixed list); each install has its own (app.json: the production app's literal in app-id.ts, each variant's `env.APP_ID`).
 // The key is kept as three Exact secrets (the Keychain on Apple); the voice code in Swift reads the same items. Names: app-signin.ts KEY_NAME, KEY_ID_NAME, COMPUTER_ID_NAME (the literals here are what the build reads).
 export const grants = `auth.passkey choir.news
+auth.session https://accounts.google.com
+auth.callback https://choir.news/app/shows
 secret.keep choir.key
 secret.keep choir.key-id
 secret.keep choir.computer-id

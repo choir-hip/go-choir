@@ -45,13 +45,13 @@ write_state() { # name stage [mode]
   chmod "${3:-600}" "$f"
 }
 
-# F1: scopes come from the registry source.
+# F1: scopes come from the registry source (excluding non-mintable app:session).
 scopes="$("$script" --print-scopes)"
 want="$(awk '/^var validScopes = map\[string\]bool\{/{p=1;next} p&&/^\}/{exit} p' "$repo/internal/auth/handlers.go" \
-  | grep -oE '^[[:space:]]*"[^"]+"' | tr -d ' \t"' | sort -u)"
+  | grep -oE '^[[:space:]]*"[^"]+"' | tr -d ' \t"' | grep -vx 'app:session' | sort -u)"
 got="$(tr ',' '\n' <<<"$scopes" | sort -u)"
 if [[ -n "$want" && "$got" == "$want" ]] && grep -qx admin <<<"$got" && grep -qx owner:acts <<<"$got" \
-  && grep -qx computer:self_development:approve <<<"$got"; then
+  && grep -qx computer:self_development:approve <<<"$got" && ! grep -qx 'app:session' <<<"$got"; then
   pass "F1 scope list is the registry ($(wc -l <<<"$got" | tr -d ' ') scopes, admin and owner:acts included)"
 else
   fail "F1 scope list differs from internal/auth/handlers.go validScopes"

@@ -15,7 +15,12 @@ const appleAppSiteAssociationPath = "/.well-known/apple-app-site-association"
 
 // appleAppSiteAssociationBody is the served file, built once from the list.
 var appleAppSiteAssociationBody = func() []byte {
-	b, err := json.Marshal(map[string]any{"webcredentials": map[string]any{"apps": appids.WebCredentialApps()}})
+	b, err := json.Marshal(map[string]any{
+		"webcredentials": map[string]any{"apps": appids.WebCredentialApps()},
+		"applinks": map[string]any{"details": []map[string]any{{
+			"appIDs": appids.WebCredentialApps(), "components": []map[string]string{{"/": "/app/shows"}},
+		}}},
+	})
 	if err != nil {
 		panic(err)
 	}

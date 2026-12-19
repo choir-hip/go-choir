@@ -49,20 +49,24 @@ func TestAppleAppSiteAssociationThroughRealChain(t *testing.T) {
 		if rec.Body.Len() != len(appleAppSiteAssociationBody) {
 			t.Fatalf("body is %d bytes, want %d", rec.Body.Len(), len(appleAppSiteAssociationBody))
 		}
-		var top map[string]map[string][]string
-		dec := json.NewDecoder(bytes.NewReader(rec.Body.Bytes()))
-		if err := dec.Decode(&top); err != nil {
-			t.Fatalf("body is not the expected JSON shape: %v", err)
-		}
-		if len(top) != 1 || len(top["webcredentials"]) != 1 {
-			t.Fatalf("body has extra keys: %s", rec.Body.String())
-		}
 		var body struct {
-			WebCredentials struct {
-				Apps []string `json:"apps"`
-			} `json:"webcredentials"`
+			WebCredentials struct{ Apps []string }
+			AppLinks       struct {
+				Details []struct {
+					AppIDs     []string
+					Components []map[string]string
+				}
+			}
 		}
-		body.WebCredentials.Apps = top["webcredentials"]["apps"]
+		dec := json.NewDecoder(bytes.NewReader(rec.Body.Bytes()))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		details := body.AppLinks.Details
+		if len(details) != 1 || !reflect.DeepEqual(details[0].AppIDs, body.WebCredentials.Apps) || !reflect.DeepEqual(details[0].Components, []map[string]string{{"/": "/app/shows"}}) {
+			t.Fatalf("unexpected links: %v", details)
+		}
 		want := []string{
 			"S47GERGJZ3.news.choir.autoradio",
 			"S47GERGJZ3.news.choir.autoradio.lab.one",

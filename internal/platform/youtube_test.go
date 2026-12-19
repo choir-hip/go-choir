@@ -472,12 +472,48 @@ func TestYouTubeRoutesRefuseUntrustedCallersWrongMethodsAndNoUser(t *testing.T) 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("open redirect target = %d", rec.Code)
 	}
-	if rec = f.call(http.MethodPost, "connect/start", "owner-a", map[string]string{"return_target": "app"}); rec.Code != http.StatusBadRequest {
+	if rec = f.call(http.MethodPost, "connect/start", "owner-a", map[string]string{"return_target": "app"}); rec.Code != http.StatusOK {
 		t.Fatalf("app target without a configured link = %d", rec.Code)
 	}
 	rec = f.call(http.MethodPost, "connect/start", "owner-a", map[string]any{"return_target": "web", "scope": "x"})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field = %d", rec.Code)
+	}
+}
+
+// Never mix the Google state and the app state, lose it on denial, or echo arbitrary input.
+func TestYouTubeClientState(t *testing.T) {
+	f := newYTFixture(t)
+	start := func(state string) *httptest.ResponseRecorder {
+		return f.call(http.MethodPost, "connect/start", "owner-a", map[string]string{"return_target": "app", "client_state": state})
+	}
+	for _, bad := range []string{"a&b", "a/b", " x", "x\n", "~", "é", strings.Repeat("a", 129)} {
+		if r := start(bad); r.Code != 400 || !strings.Contains(r.Body.String(), "youtube_bad_request") {
+			t.Fatalf("bad state %q = %d", bad, r.Code)
+		}
+	}
+	for _, state := range []string{"", "a.B_-99", strings.Repeat("x", 128)} {
+		for _, deny := range []bool{false, true} {
+			var out ytStartOut
+			r := start(state)
+			if r.Code != 200 {
+				t.Fatal(r.Code)
+			}
+			f.decode(r, &out)
+			q := f.g.authorize(out.AuthorizeURL)
+			if q.Get("state") == state {
+				t.Fatal("client state used as Google state")
+			}
+			if deny {
+				q.Del("code")
+				q.Set("error", "access_denied")
+			}
+			code, back := f.callback(q)
+			u, err := url.Parse(back)
+			if err != nil || code != 200 || u.Path != "/app/shows" || u.Query().Get("state") != state || u.Query().Has("state") != (state != "") || (deny && u.Query().Get("youtube_connect_error") != "access_denied") || (!deny && u.Query().Get("youtube_connect") == "") {
+				t.Fatalf("callback %d %q", code, back)
+			}
+		}
 	}
 }
 
