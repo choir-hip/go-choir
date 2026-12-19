@@ -341,6 +341,9 @@ type wmHorizonSweepState struct {
 	stop     chan struct{}
 	interval time.Duration
 	now      func() time.Time
+	// providerBackoff, when set, replaces the default provider-backoff reader
+	// (see wmProviderBackoffActive). Tests inject it.
+	providerBackoff func(ctx context.Context, now time.Time) bool
 }
 
 func (rt *Runtime) wmHorizonNow() time.Time {
@@ -434,6 +437,76 @@ func (rt *Runtime) sweepAllDueWorldMachineForecasts(ctx context.Context, now tim
 	return totalSettled, firstErr
 }
 
+// runWMHorizonSweepPass is one timer pass: settle every due forecast (Law L3),
+// then run the K15 beat lifecycle sweep over the settled state. Both are pure
+// scans of stored hypergraph state (Law L6): neither resumes interrupted work.
+// It returns the number of forecasts settled.
+func (rt *Runtime) runWMHorizonSweepPass(ctx context.Context, now time.Time) (int, error) {
+	settled, err := rt.sweepAllDueWorldMachineForecasts(ctx, now)
+	if lerr := rt.sweepAllNewsroomBeatLifecycle(ctx, now); lerr != nil && err == nil && !errors.Is(lerr, context.Canceled) {
+		err = lerr
+	}
+	return settled, err
+}
+
+// sweepAllNewsroomBeatLifecycle runs RunNewsroomBeatLifecycleSweep for every
+// known world-machine owner on this computer. Owners without a newsroom tree
+// are skipped by the sweep itself.
+func (rt *Runtime) sweepAllNewsroomBeatLifecycle(ctx context.Context, now time.Time) error {
+	if rt == nil || rt.store == nil {
+		return nil
+	}
+	computerID := strings.TrimSpace(rt.TextureComputerID())
+	if computerID == "" {
+		return nil
+	}
+	var firstErr error
+	for _, ownerID := range rt.knownWorldMachineOwners(ctx) {
+		res, err := rt.RunNewsroomBeatLifecycleSweep(ctx, ownerID, computerID, now)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if n := len(res.Activated) + len(res.Rewarmed) + len(res.Dormant) + len(res.Promoted) + len(res.Deferred); n > 0 || len(res.Errors) > 0 {
+			log.Printf("worldmachine: beat lifecycle sweep owner=%s activated=%d rewarmed=%d dormant=%d promoted=%d deferred=%d errors=%d",
+				ownerID, len(res.Activated), len(res.Rewarmed), len(res.Dormant), len(res.Promoted), len(res.Deferred), len(res.Errors))
+		}
+	}
+	return firstErr
+}
+
+// wmProviderBackoffActive reports whether a provider is currently refusing us,
+// so beat splits defer instead of piling work onto it. It is a learned
+// backoff, never a count, window or cap on our own calls: the only signal read
+// is an unexpired BackoffUntil that a provider's own refusal stamped on a WM CI
+// schedule. The gateway's model-provider pacer
+// (docs/definitions/choir-learned-pacer-2026-12-09.md, slice 2) is not built
+// yet; when it exposes an in-process reader it replaces this one through
+// wmHorizon.providerBackoff.
+func (rt *Runtime) wmProviderBackoffActive(ctx context.Context, now time.Time) bool {
+	if rt == nil || rt.store == nil {
+		return false
+	}
+	rt.wmHorizon.mu.Lock()
+	hook := rt.wmHorizon.providerBackoff
+	rt.wmHorizon.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, now)
+	}
+	scheds, err := rt.store.ListWMCISchedules(wmCIScheduleCustodianRead(ctx), "")
+	if err != nil {
+		return false
+	}
+	for _, sched := range scheds {
+		if sched.BackoffUntil.After(now) {
+			return true
+		}
+	}
+	return false
+}
+
 // startWMHorizonSweep starts the periodic horizon-settlement timer.
 // Crash-safe (Law L6): never runs synchronously at boot to resume interrupted
 // work; its first pass fires one interval after Start returns.
@@ -458,7 +531,7 @@ func (rt *Runtime) startWMHorizonSweep(ctx context.Context) {
 	go func() {
 		defer rt.wg.Done()
 		wmCIScheduleSweepLoop(ctx, stop, interval, func() (int, error) {
-			settled, err := rt.sweepAllDueWorldMachineForecasts(ctx, rt.wmHorizonNow())
+			settled, err := rt.runWMHorizonSweepPass(ctx, rt.wmHorizonNow())
 			if err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("worldmachine: horizon sweep error: %v", err)
 			}

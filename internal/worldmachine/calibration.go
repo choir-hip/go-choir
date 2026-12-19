@@ -412,7 +412,7 @@ func buildCausalReputationTimeline(snap *Snapshot) []causalRepDelta {
 		if author == "" || author == CorpusEntityID {
 			continue
 		}
-		if ev.Envelope.Sealed || IsCaptureCompressionEvent(ev) || IsOwnerPrivateEvent(ev) {
+		if ev.Envelope.Sealed || IsCaptureCompressionEvent(ev) || IsBeatStructuralEvent(ev) || IsOwnerPrivateEvent(ev) {
 			continue
 		}
 		if ev.Payload == nil || ev.Payload.Claim == nil || !validProb(ev.Payload.Claim.Probability) {
@@ -675,7 +675,7 @@ func isEligibleAggregateForecast(ev Event, superseded map[string]bool, snap *Sna
 	if !validProb(ev.Payload.Claim.Probability) {
 		return false
 	}
-	if IsOwnerPrivateEvent(ev) || IsCaptureCompressionEvent(ev) {
+	if IsOwnerPrivateEvent(ev) || IsCaptureCompressionEvent(ev) || IsBeatStructuralEvent(ev) {
 		return false
 	}
 	if superseded[ev.Envelope.ID] {
@@ -1149,7 +1149,7 @@ func reconstructEligibleChain(snap *Snapshot, head Event) ([]Event, bool) {
 		if !validProb(cur.Payload.Claim.Probability) {
 			return nil, false
 		}
-		if IsOwnerPrivateEvent(cur) || IsCaptureCompressionEvent(cur) {
+		if IsOwnerPrivateEvent(cur) || IsCaptureCompressionEvent(cur) || IsBeatStructuralEvent(cur) {
 			return nil, false
 		}
 		chain = append(chain, cur)

@@ -186,6 +186,14 @@ func writeNewsroomNodeBounded(lb *wmLimitedBuffer, node worldmachine.NewsroomNod
 			return err
 		}
 	}
+	if node.WakeEligible != nil {
+		if err := lb.writeString(`,"wake_eligible":`); err != nil {
+			return err
+		}
+		if err := lb.writeJSONValue(*node.WakeEligible); err != nil {
+			return err
+		}
+	}
 	if len(node.TopicEntities) > 0 {
 		if err := lb.writeString(`,"topic_entities":`); err != nil {
 			return err
@@ -265,6 +273,24 @@ func writeNewsroomNodeBounded(lb *wmLimitedBuffer, node worldmachine.NewsroomNod
 			return err
 		}
 		for i, st := range node.Stories {
+			if i > 0 {
+				if err := lb.writeString(`,`); err != nil {
+					return err
+				}
+			}
+			if err := writeNewsroomNodeBounded(lb, st); err != nil {
+				return err
+			}
+		}
+		if err := lb.writeString(`]`); err != nil {
+			return err
+		}
+	}
+	if len(node.FoldedStories) > 0 {
+		if err := lb.writeString(`,"folded_stories":[`); err != nil {
+			return err
+		}
+		for i, st := range node.FoldedStories {
 			if i > 0 {
 				if err := lb.writeString(`,`); err != nil {
 					return err
@@ -845,6 +871,15 @@ func (h *APIHandler) HandleWorldMachineBeats(w http.ResponseWriter, r *http.Requ
 			}
 			log.Printf("runtime api: worldmachine beats seed %s: %v", spec.Slug, err)
 			writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to register beat"})
+			return
+		}
+		if err := rt.RecordNewsroomBeatSeed(r.Context(), ownerID, computerID, ent.ID, now); err != nil {
+			if errors.Is(err, worldmachine.ErrInvalidInput) {
+				writeAPIJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
+				return
+			}
+			log.Printf("runtime api: worldmachine beats seed lifecycle %s: %v", spec.Slug, err)
+			writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to record beat seed lifecycle"})
 			return
 		}
 		ids = append(ids, ent.ID)

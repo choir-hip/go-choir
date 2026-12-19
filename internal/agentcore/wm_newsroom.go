@@ -438,6 +438,52 @@ func (rt *Runtime) DetectAndPromoteEmergentBeats(ctx context.Context, ownerID, c
 	return proposals, promoted, nil
 }
 
+// RecordNewsroomBeatSeed appends the seed lifecycle event and the initial
+// value forecast of a freshly seeded beat. Idempotent; it never demotes a beat
+// that already carries a lifecycle event or any activity.
+func (rt *Runtime) RecordNewsroomBeatSeed(ctx context.Context, ownerID, computerID, beatID string, at time.Time) error {
+	if rt == nil || rt.store == nil {
+		return fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if computerID == "" {
+		computerID = rt.TextureComputerID()
+	}
+	if ownerID == "" || computerID == "" {
+		return fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	return worldmachine.RecordBeatSeed(wmKernelContext(ctx), rt.store.WorldMachine(ownerID, computerID), beatID, at)
+}
+
+// RunNewsroomBeatLifecycleSweep is one pure scan of the owner's stored
+// hypergraph state (K15 slice 3b, Law L6): it activates or re-warms beats whose
+// arrival density crossed k_high, folds beats that stayed quiet for T windows,
+// and promotes split-grade clusters, deferring (never dropping) promotions
+// while a provider is refusing us. Every write has a deterministic ID, so a
+// rescan or a crash restart appends nothing it already appended; it resumes no
+// interrupted work. An owner without a newsroom tree is a no-op.
+func (rt *Runtime) RunNewsroomBeatLifecycleSweep(ctx context.Context, ownerID, computerID string, now time.Time) (worldmachine.BeatLifecycleSweepResult, error) {
+	if rt == nil || rt.store == nil {
+		return worldmachine.BeatLifecycleSweepResult{}, fmt.Errorf("%w: runtime store unavailable", worldmachine.ErrInvalidInput)
+	}
+	ownerID = strings.TrimSpace(ownerID)
+	computerID = strings.TrimSpace(computerID)
+	if computerID == "" {
+		computerID = rt.TextureComputerID()
+	}
+	if ownerID == "" || computerID == "" {
+		return worldmachine.BeatLifecycleSweepResult{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
+	}
+	if now.IsZero() {
+		now = rt.wmHorizonNow()
+	}
+	wmCtx := wmKernelContext(ctx)
+	return worldmachine.RunBeatLifecycleSweep(wmCtx, rt.store.WorldMachine(ownerID, computerID), now, worldmachine.BeatLifecycleSweepOptions{
+		ProviderBackoffActive: rt.wmProviderBackoffActive(wmCtx, now),
+	})
+}
+
 // RecordFrontTeachingScore records a beat-level or world/host teaching score
 // targeting desk:newsroom:front, structurally refusing reader-attention scores.
 func (rt *Runtime) RecordFrontTeachingScore(ctx context.Context, ownerID, computerID string, in worldmachine.FrontTeachingScoreInput) (worldmachine.Event, error) {
