@@ -16,6 +16,9 @@ const (
 	SourceTypeTelegram   SourceType = "telegram"
 	SourceTypeGDELT      SourceType = "gdelt"
 	SourceTypePolymarket SourceType = "polymarket"
+	// SourceTypeGitHubRepo polls a single GitHub repository's releases, pull
+	// requests and commits through the host gateway's github_repo provider.
+	SourceTypeGitHubRepo SourceType = "github_repo"
 )
 
 // SourceStandingSocialLead marks a row whose items are social posts (a
@@ -165,10 +168,14 @@ type Item struct {
 	SourceAuthPolicy   string     `json:"source_auth_policy,omitempty"`
 	StoreBodyPolicy    string     `json:"store_body_policy,omitempty"`
 	RawJSON            string     `json:"raw_json,omitempty"`
-	EvidenceLevel      string     `json:"evidence_level,omitempty"`
-	VintagePolicy      string     `json:"vintage_policy,omitempty"`
-	LookaheadStatus    string     `json:"lookahead_status,omitempty"`
-	ReleaseDate        string     `json:"release_date,omitempty"`
+	// Metadata carries provider-supplied capture metadata (for example
+	// github_repo's evidence_class, repo and sha) through the capture writer
+	// to the world machine. It is never rendered as user text.
+	Metadata        map[string]string `json:"metadata,omitempty"`
+	EvidenceLevel   string            `json:"evidence_level,omitempty"`
+	VintagePolicy   string            `json:"vintage_policy,omitempty"`
+	LookaheadStatus string            `json:"lookahead_status,omitempty"`
+	ReleaseDate     string            `json:"release_date,omitempty"`
 	// Summary is the feed's own summary of the item, kept beside a body a
 	// reader snapshot replaced, and Outlet is the source's name. Both are
 	// reported with the capture for intake labelling (L2a A5), not stored.
@@ -207,6 +214,8 @@ func BodyKindForSourceType(sourceType SourceType, body string) string {
 		return BodyKindMetadataPacket
 	case SourceTypeTelegram:
 		return BodyKindSocialPost
+	case SourceTypeGitHubRepo:
+		return BodyKindMetadataPacket
 	default:
 		return BodyKindSourceBody
 	}

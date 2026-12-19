@@ -43,8 +43,17 @@ const (
 	// EnvGitHubActionsToken is the dedicated least-privilege host token for
 	// github_actions read-only endpoints (no fallback to broad GITHUB_TOKEN).
 	EnvGitHubActionsToken = "GITHUB_ACTIONS_TOKEN"
+	// EnvGitHubRepoToken is the dedicated least-privilege host token for
+	// github_repo read-only metadata endpoints (no fallback to broad
+	// GITHUB_TOKEN or to GITHUB_ACTIONS_TOKEN).
+	EnvGitHubRepoToken = "GITHUB_REPO_TOKEN"
+	// EnvGitHubRepoAllowlist adds owner-configured owner/repo entries to the
+	// github_repo provider allowlist, comma-separated. The default
+	// choir-hip/go-choir repository is always allowed.
+	EnvGitHubRepoAllowlist = "CHOIR_GITHUB_REPO_ALLOWLIST"
 
 	gitHubActionsBasePath       = "/repos/choir-hip/go-choir/actions"
+	gitHubRepoDefaultAllowed    = "choir-hip/go-choir"
 	gitHubJobLogDefaultMaxBytes = 32 << 10
 	gitHubJobLogMaxBytes        = 64 << 10
 	// gitHubJobLogStreamMaxBytes caps total bytes streamed for one job log so a
@@ -89,6 +98,9 @@ const (
 	paramNumericID
 	paramGitHubLaneBranch
 	paramGitHubCreated
+	paramGitHubRepo
+	paramGitHubRef
+	paramGitHubDateOrTime
 )
 
 type sourceParamPlace int
@@ -152,6 +164,10 @@ type sourceProvider struct {
 	extraHeaders map[string]string
 	daily        int
 	endpoints    map[string]sourceEndpoint
+	// allowedRepos is the strict owner/repo allowlist for providers that
+	// accept a repo parameter (github_repo); nil means the provider takes no
+	// repo parameter.
+	allowedRepos map[string]bool
 }
 
 var (
@@ -166,6 +182,8 @@ var (
 	reNumericID         = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 	reGitHubLaneBranch  = regexp.MustCompile(`^lane/[A-Za-z0-9._/-]{1,120}$`)
 	reGitHubCreatedPart = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?$`)
+	reGitHubRepo        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	reGitHubRef         = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,200}$`)
 )
 
 func keyPlaceRef(p keyPlace) *keyPlace { return &p }
@@ -333,6 +351,86 @@ func sourceProviders() map[string]*sourceProvider {
 				},
 			},
 		},
+		"github_repo": {
+			name:      "github_repo",
+			envKey:    EnvGitHubRepoToken,
+			base:      "https://api.github.com",
+			keyPlace:  keyHeader,
+			keyName:   "Authorization",
+			keyPrefix: "Bearer ",
+			extraHeaders: map[string]string{
+				"Accept":               "application/vnd.github+json",
+				"X-GitHub-Api-Version": "2022-11-28",
+			},
+			// Gateway UTC-day budget for github_repo, separate from
+			// github_actions. Real GitHub API 403/429 refusals also activate
+			// provider backoff keyed by provider name.
+			daily:        5000,
+			allowedRepos: gitHubRepoAllowlistFromEnv(),
+			endpoints: map[string]sourceEndpoint{
+				"releases": {
+					method: http.MethodGet,
+					pathFn: gitHubRepoResourcePath("releases"),
+					params: []sourceParam{
+						{name: "repo", kind: paramGitHubRepo, place: inLocal, required: true},
+						{name: "per_page", kind: paramInt, min: 1, max: 100},
+						{name: "page", kind: paramInt, min: 1, max: 10},
+					},
+				},
+				"pulls": {
+					method: http.MethodGet,
+					pathFn: gitHubRepoResourcePath("pulls"),
+					params: []sourceParam{
+						{name: "repo", kind: paramGitHubRepo, place: inLocal, required: true},
+						{name: "state", kind: paramEnum, enum: []string{"open", "closed", "all"}},
+						{name: "sort", kind: paramEnum, enum: []string{"created", "updated", "popularity", "long-running"}},
+						{name: "direction", kind: paramEnum, enum: []string{"asc", "desc"}},
+						{name: "per_page", kind: paramInt, min: 1, max: 100},
+						{name: "page", kind: paramInt, min: 1, max: 10},
+					},
+				},
+				"commits": {
+					method: http.MethodGet,
+					pathFn: gitHubRepoResourcePath("commits"),
+					params: []sourceParam{
+						{name: "repo", kind: paramGitHubRepo, place: inLocal, required: true},
+						{name: "sha", kind: paramGitHubRef},
+						{name: "since", kind: paramGitHubDateOrTime},
+						{name: "until", kind: paramGitHubDateOrTime},
+						{name: "per_page", kind: paramInt, min: 1, max: 100},
+						{name: "page", kind: paramInt, min: 1, max: 10},
+					},
+				},
+			},
+		},
+	}
+}
+
+func gitHubRepoAllowlistFromEnv() map[string]bool {
+	allowed := map[string]bool{gitHubRepoDefaultAllowed: true}
+	for _, part := range strings.Split(os.Getenv(EnvGitHubRepoAllowlist), ",") {
+		repo := strings.ToLower(strings.TrimSpace(part))
+		if isValidGitHubRepoSlug(repo) {
+			allowed[repo] = true
+		}
+	}
+	return allowed
+}
+
+func isValidGitHubRepoSlug(s string) bool {
+	if !reGitHubRepo.MatchString(s) || strings.Contains(s, "..") {
+		return false
+	}
+	return true
+}
+
+func gitHubRepoResourcePath(resource string) func(map[string]string, map[string]any) (string, error) {
+	return func(_ map[string]string, localVals map[string]any) (string, error) {
+		repo, _ := localVals["repo"].(string)
+		if !isValidGitHubRepoSlug(repo) {
+			return "", badSourceRequest("repo: want owner/repo")
+		}
+		return "/repos/" + repo + "/" + resource, nil
 	}
 }
 
@@ -418,7 +516,7 @@ func defaultSourceAPIClient() *SourceAPIClient {
 // without the key.
 func (c *SourceAPIClient) Status() string {
 	var parts []string
-	for _, name := range []string{"fred", "congress", "courtlistener", "youtube", "newsapi_ai", "github_actions"} {
+	for _, name := range []string{"fred", "congress", "courtlistener", "youtube", "newsapi_ai", "github_actions", "github_repo"} {
 		p := c.providers[name]
 		state := "no key"
 		if c.keys[name] != "" {
@@ -580,6 +678,21 @@ func (sp sourceParam) value(raw json.RawMessage) (any, error) {
 			return nil, badSourceRequest("%s: want an RFC 3339 time", sp.name)
 		}
 		return t.UTC().Format("2006-01-02T15:04:05Z"), nil
+	case paramGitHubRepo:
+		if !isValidGitHubRepoSlug(s) {
+			return nil, badSourceRequest("%s: want owner/repo", sp.name)
+		}
+		return s, nil
+	case paramGitHubRef:
+		if !isValidGitHubRef(s) {
+			return nil, badSourceRequest("%s: want a branch, tag or commit sha", sp.name)
+		}
+		return s, nil
+	case paramGitHubDateOrTime:
+		if !isValidGitHubTimestampOrDate(s) {
+			return nil, badSourceRequest("%s: want a date or UTC timestamp", sp.name)
+		}
+		return s, nil
 	case paramGitHubLaneBranch:
 		if !isValidGitHubLaneBranch(s) {
 			return nil, badSourceRequest("%s: want a lane/* branch name (excluding lane/land-*)", sp.name)
@@ -673,6 +786,12 @@ func (c *SourceAPIClient) build(req SourceAPIRequest) (*sourceProvider, sourceEn
 	}
 	if err != nil {
 		return nil, sourceEndpoint{}, nil, nil, nil, nil, err
+	}
+	if p.allowedRepos != nil {
+		repo, _ := localVals["repo"].(string)
+		if !p.allowedRepos[strings.ToLower(strings.TrimSpace(repo))] {
+			return nil, sourceEndpoint{}, nil, nil, nil, nil, badSourceRequest("repo %q is not allowed for %s", repo, p.name)
+		}
 	}
 	u, err := url.Parse(p.base)
 	if err != nil {
@@ -1099,6 +1218,19 @@ func isValidGitHubLaneBranch(s string) bool {
 		return false
 	}
 	if strings.HasSuffix(s, "/") || strings.HasSuffix(s, ".") {
+		return false
+	}
+	return true
+}
+
+func isValidGitHubRef(s string) bool {
+	if len(s) == 0 || len(s) > 200 || !reGitHubRef.MatchString(s) {
+		return false
+	}
+	if strings.Contains(s, "..") || strings.Contains(s, "//") || strings.Contains(s, "?") || strings.Contains(s, "#") {
+		return false
+	}
+	if strings.HasPrefix(s, "/") || strings.HasSuffix(s, "/") || strings.HasSuffix(s, ".") {
 		return false
 	}
 	return true

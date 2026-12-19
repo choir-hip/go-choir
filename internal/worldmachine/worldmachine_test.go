@@ -901,10 +901,10 @@ func TestF8LawL9UnderlyingOutletsRecursiveAndCycleSafe(t *testing.T) {
 		}
 	}
 	// story1 backed by reuters; story2 backed by reuters + cites story1 (MUST still be only 1 outlet: reuters!).
-	_ = s.Arrive(ctx, worldmachine.Source{ID: "src:r1", ArrivedAt: t0, BodyRef: "cap://r1", OriginPublisher: "reuters", Mentions: []string{"ent:a"}})
-	_ = s.Arrive(ctx, worldmachine.Source{ID: "src:r2", ArrivedAt: t0.Add(time.Minute), BodyRef: "cap://r2", OriginPublisher: "reuters", Mentions: []string{"ent:a"}})
+	_ = s.Arrive(ctx, worldmachine.Source{ID: "src:r1", ArrivedAt: t0, BodyRef: "cap://r1", OriginPublisher: "reuters.com", Mentions: []string{"ent:a"}})
+	_ = s.Arrive(ctx, worldmachine.Source{ID: "src:r2", ArrivedAt: t0.Add(time.Minute), BodyRef: "cap://r2", OriginPublisher: "reuters.com", Mentions: []string{"ent:a"}})
 	_ = s.Arrive(ctx, worldmachine.Source{ID: "src:choir-self", ArrivedAt: t0.Add(2 * time.Minute), BodyRef: "cap://choir", OriginPublisher: "choir.news", SourceDeskID: "desk:story", Mentions: []string{"ent:a"}})
-	_ = s.Arrive(ctx, worldmachine.Source{ID: "src:ap", ArrivedAt: t0.Add(3 * time.Minute), BodyRef: "cap://ap", OriginPublisher: "ap", Mentions: []string{"ent:a"}})
+	_ = s.Arrive(ctx, worldmachine.Source{ID: "src:ap", ArrivedAt: t0.Add(3 * time.Minute), BodyRef: "cap://ap", OriginPublisher: "apnews.com", Mentions: []string{"ent:a"}})
 
 	_ = s.Attach(ctx, "src:r1", "ev:story1", "desk:capture", t0)
 	_ = s.Attach(ctx, "src:r2", "ev:story2", "desk:capture", t0)
@@ -921,7 +921,7 @@ func TestF8LawL9UnderlyingOutletsRecursiveAndCycleSafe(t *testing.T) {
 
 	snap, _ := s.Snapshot(ctx)
 	res2 := worldmachine.UnderlyingOutlets(snap, "ev:story2")
-	if !reflect.DeepEqual(res2.Outlets, []string{"reuters"}) || res2.Corroborated(worldmachine.CorroborationMinOutlets) {
+	if !reflect.DeepEqual(res2.Outlets, []string{"reuters.com"}) || res2.Corroborated(worldmachine.CorroborationMinOutlets) {
 		t.Fatalf("L9 violated: story2 citing story1 (both reuters + internal choir source) got %+v, want only [reuters] and uncorroborated", res2)
 	}
 
@@ -944,7 +944,7 @@ func TestF8LawL9UnderlyingOutletsRecursiveAndCycleSafe(t *testing.T) {
 	}
 	snap, _ = s.Snapshot(ctx)
 	res2 = worldmachine.UnderlyingOutlets(snap, "ev:story2")
-	if !reflect.DeepEqual(res2.Outlets, []string{"reuters"}) || res2.Corroborated(worldmachine.CorroborationMinOutlets) {
+	if !reflect.DeepEqual(res2.Outlets, []string{"reuters.com"}) || res2.Corroborated(worldmachine.CorroborationMinOutlets) {
 		t.Fatalf("L9 violated: structural collision_contradicts link leaked ap into story2: %+v", res2)
 	}
 
@@ -954,7 +954,7 @@ func TestF8LawL9UnderlyingOutletsRecursiveAndCycleSafe(t *testing.T) {
 	}
 	snap, _ = s.Snapshot(ctx)
 	res2 = worldmachine.UnderlyingOutlets(snap, "ev:story2")
-	if !reflect.DeepEqual(res2.Outlets, []string{"ap", "reuters"}) || !res2.Corroborated(worldmachine.CorroborationMinOutlets) {
+	if !reflect.DeepEqual(res2.Outlets, []string{"apnews.com", "reuters.com"}) || !res2.Corroborated(worldmachine.CorroborationMinOutlets) {
 		t.Fatalf("expected corroborated [ap reuters], got %+v", res2)
 	}
 }

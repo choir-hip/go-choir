@@ -19,7 +19,7 @@ import (
 
 func registerFirstPartyWMDesks(t *testing.T) {
 	t.Helper()
-	for slug, uid := range map[string]uint32{"lane-ci": 62971, "methods": 62972} {
+	for slug, uid := range map[string]uint32{"lane-ci": 62971, "methods": 62972, "oss-reporter": 62973} {
 		if _, ok := deskmanifest.Lookup("app:" + slug); ok {
 			continue
 		}

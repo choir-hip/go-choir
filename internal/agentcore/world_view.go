@@ -569,9 +569,11 @@ func worldViewReadLabels(result json.RawMessage) types.LabelSet {
 }
 
 // gateAppDeskSourceAPI fails closed on any desk lacking the source.api grant,
-// and confines first-party app desks holding SourceAPI (such as app:lane-ci)
-// strictly to the read-only github_actions provider. System desks holding
-// source.api (such as research) keep their existing source_api table untouched.
+// and confines first-party app desks holding SourceAPI strictly to the
+// read-only provider(s) declared for that desk: app:lane-ci to github_actions
+// and app:oss-reporter to github_repo, never widening either. System desks
+// holding source.api (such as research) keep their existing source_api table
+// untouched.
 func gateAppDeskSourceAPI(deskRole string, payload json.RawMessage) error {
 	d, ok := resolveWorldViewDesk(deskRole)
 	if !ok || !d.HasGrant("source.api") {
@@ -587,8 +589,21 @@ func gateAppDeskSourceAPI(deskRole string, payload json.RawMessage) error {
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return fmt.Errorf("choir.SourceAPI: decode payload: %w", err)
 	}
-	if strings.TrimSpace(req.Provider) != "github_actions" {
-		return fmt.Errorf("choir.SourceAPI: desk %q may only call provider \"github_actions\" (refused %q)", d.Name, strings.TrimSpace(req.Provider))
+	provider := strings.TrimSpace(req.Provider)
+	var allowed []string
+	switch d.Name {
+	case "app:lane-ci":
+		allowed = []string{"github_actions"}
+	case "app:oss-reporter":
+		allowed = []string{"github_repo"}
 	}
-	return nil
+	for _, a := range allowed {
+		if provider == a {
+			return nil
+		}
+	}
+	if len(allowed) == 1 {
+		return fmt.Errorf("choir.SourceAPI: desk %q may only call provider %q (refused %q)", d.Name, allowed[0], provider)
+	}
+	return fmt.Errorf("choir.SourceAPI: desk %q has no allowed source_api providers (refused %q)", d.Name, provider)
 }

@@ -7106,6 +7106,32 @@
       "store_body_policy": "excerpt_only",
       "retention_days": 30,
       "source_standing": "social_lead"
+    },
+    {
+      "id": "github_repo:choir-hip/go-choir",
+      "type": "github_repo",
+      "name": "GitHub choir-hip/go-choir",
+      "url": "https://github.com/choir-hip/go-choir",
+      "relay_kind": "mixed",
+      "verticals": [
+        "ai",
+        "software"
+      ],
+      "languages": [
+        "en"
+      ],
+      "regions": [
+        "global"
+      ],
+      "poll_interval_seconds": 3600,
+      "max_items_per_poll": 30,
+      "rate_limit": "GitHub REST authenticated rate limit; gateway provider backoff on 429/403",
+      "conditional_request_mode": "none",
+      "tos_class": "public_repository",
+      "robots_policy": "github_api",
+      "auth_policy": "gateway_bearer",
+      "store_body_policy": "bounded_metadata",
+      "retention_days": 90
     }
   ]
 }

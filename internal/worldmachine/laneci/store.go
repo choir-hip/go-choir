@@ -135,6 +135,7 @@ func RecordQueuedRun(ctx context.Context, st *worldmachine.Store, run WorkflowRu
 		ArrivedAt:       at,
 		BodyRef:         runBodyRef(run) + "#queued",
 		OriginPublisher: OriginGitHubActions,
+		SourceDeskID:    SourceDeskID,
 		Mentions:        mentions,
 		Metadata: map[string]string{
 			"run_id":        strconv.FormatInt(run.ID, 10),
@@ -196,6 +197,7 @@ func RecordCompletedRun(ctx context.Context, st *worldmachine.Store, run Workflo
 		ArrivedAt:       at,
 		BodyRef:         runBodyRef(run) + "#outcome",
 		OriginPublisher: OriginGitHubActions,
+		SourceDeskID:    SourceDeskID,
 		Mentions:        mentions,
 		Metadata: map[string]string{
 			"run_id":                          strconv.FormatInt(run.ID, 10),
@@ -336,4 +338,3 @@ func IsRunMechanicalMissingTrailer(snap *worldmachine.Snapshot, runID int64) boo
 	}
 	return src.Metadata["mechanical_missing_trailer_only"] == "true"
 }
-

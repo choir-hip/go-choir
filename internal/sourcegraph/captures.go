@@ -112,6 +112,10 @@ type CapturedItem struct {
 	Script   string `json:"script,omitempty"`
 	Summary  string `json:"summary,omitempty"`
 	Outlet   string `json:"outlet,omitempty"`
+	// Metadata carries per-item provider metadata (for example github_repo's
+	// evidence_class, repo and sha) from the capture writer to the world
+	// machine. It never carries a page body.
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 // captureScriptBodyRunes bounds how much of a body stands in for a missing
@@ -120,6 +124,23 @@ const captureScriptBodyRunes = 400
 
 // capturedScript guesses an item's script from its title and summary, or
 // from the start of its body when the feed gave no summary.
+func copyCaptureMetadata(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
+		out[k] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func capturedScript(title, summary, body string) string {
 	text := strings.TrimSpace(summary)
 	if text == "" {
@@ -186,7 +207,8 @@ func WriteCaptures(ctx context.Context, graph *objectgraph.Service, bodies BodyS
 		}
 		captured := CapturedItem{CaptureID: id, Title: req.Title, URL: req.CanonicalURL, DocHash: docHash, BlockCount: len(blocks),
 			Language: strings.TrimSpace(item.Language), Script: capturedScript(req.Title, item.Summary, projection),
-			Summary: strings.TrimSpace(item.Summary), Outlet: strings.TrimSpace(item.Outlet)}
+			Summary: strings.TrimSpace(item.Summary), Outlet: strings.TrimSpace(item.Outlet),
+			Metadata: copyCaptureMetadata(item.Metadata)}
 		if !item.Published.IsZero() {
 			captured.PublishedAt = item.Published.UTC().Format(time.RFC3339)
 		}
