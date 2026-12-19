@@ -155,30 +155,53 @@ fragment float4 simplexWashFragment(WashOut in [[stage_in]],
         return float4(0.0);
     }
     float2 p = in.position.xy / scale;
-    float2 c = size * float2(0.52, 0.54);
-    float r = max(size.x, size.y) * 0.72;
-    float u01 = saturate((length(p - c) / max(r, 1.0) - 0.08) / 0.92);
-    float3 rgb = mix(CINNABAR_CENTER, CINNABAR_MID, saturate(u01 / 0.68));
-    rgb = mix(rgb, CINNABAR_EDGE, saturate((u01 - 0.68) / 0.32));
-    // Clouded crimson brush mists.
+    float2 uv = p / size;
     float shortSide = max(1.0, min(size.x, size.y));
-    float m1 = saturate(1.0 - length(p - size * float2(0.08, 0.10)) / (0.54 * shortSide));
-    float m2 = saturate(1.0 - length(p - size * float2(0.92, 0.16)) / (0.44 * shortSide));
-    rgb = mix(rgb, CINNABAR_DEEP, 0.35 * m1);
-    rgb = mix(rgb, CINNABAR_EDGE, 0.18 * m2);
-    // Breathing Rothko Chardonnay perimeter glow (the live counterpart to the painted app-icon border).
-    float2 centered = p / size - float2(0.5);
-    float2 q = abs(centered) * 2.0;
-    // Superellipse (n = 4) distance: a rounded-square falloff with no diagonal miter creases at the four corners.
-    float superR = pow(pow(max(q.x, 1e-4), 4.0) + pow(max(q.y, 1e-4), 4.0), 0.25);
-    float edgeDist = max(0.0, 1.0 - superR);
     float motion = 1.0 - saturate(u.wash.z); // Reduce Motion freezes every time-varying term
     float breathing = 0.5 + 0.5 * sin(time * 0.85 * motion);
-    float perimeter = exp(-max(edgeDist, 0.0) * 4.6);
-    float corners = exp(-length(centered) * 3.0) * 0.10;
-    float glowAmount = saturate(perimeter * (0.40 + 0.26 * breathing) + corners);
-    float3 glowColor = mix(CHARDONNAY_DEEP, CHARDONNAY_LIGHT, saturate(0.35 + 0.65 * breathing));
-    rgb = mix(rgb, glowColor, glowAmount * 0.78);
+
+    // Mark Rothko rectangular color-field composition:
+    // A tall vertical rectangle of deep, luminous Cinnabar red suspended inside a warm Chardonnay ochre
+    // rectangular surround. Built as a separable product of horizontal and vertical feathered brush masks
+    // (insideX * insideY) so all four straight edges stay architectural and the four corners soften naturally
+    // with zero 45-degree miter crease and zero oval/radial reverse vignette.
+    float marginX = shortSide * 0.062;
+    float marginY = shortSide * 0.068;
+    float2 halfBox = max(float2(1.0), size * 0.5 - float2(marginX, marginY));
+
+    // Anisotropic hand-brushed Rothko scumble along the vertical sides and horizontal top/bottom edges.
+    float2 normP = p / shortSide;
+    float scumbleX = (fbm2(float2(normP.x * 9.0, normP.y * 4.5) + float2(3.1, 1.7)) - 0.5) * shortSide * 0.026
+                   + (fbm2(float2(normP.x * 20.0, normP.y * 12.0) + float2(9.4, 5.2)) - 0.5) * shortSide * 0.011;
+    float scumbleY = (fbm2(float2(normP.x * 4.5, normP.y * 9.0) + float2(5.7, 2.3)) - 0.5) * shortSide * 0.026
+                   + (fbm2(float2(normP.x * 12.0, normP.y * 20.0) + float2(1.9, 8.6)) - 0.5) * shortSide * 0.011;
+    float feather = shortSide * 0.052;
+    float dx = abs(p.x - size.x * 0.5) - halfBox.x + scumbleX;
+    float dy = abs(p.y - size.y * 0.5) - halfBox.y + scumbleY;
+    float insideX = 1.0 - smoothstep(-feather, feather * 0.65, dx);
+    float insideY = 1.0 - smoothstep(-feather, feather * 0.65, dy);
+    float insideRect = insideX * insideY;
+    // 0 = pure inner Cinnabar rectangle, 1 = pure outer Rothko Chardonnay rectangular border.
+    float borderMix = 1.0 - insideRect;
+
+    // Layered horizontal Rothko Cinnabar underpainting inside the rectangle (no circular radial vignette).
+    float strata = fbm2(float2(uv.x * 2.2, uv.y * 5.4) + float2(1.3, 4.7));
+    float cloud = fbm2(float2(uv.x * 4.8, uv.y * 3.6) + float2(7.2, 2.1));
+    float dyGlow = (uv.y - 0.42) / 0.34;
+    float upperGlow = exp(-(dyGlow * dyGlow));
+    float3 redField = mix(CINNABAR_DEEP, CINNABAR_CENTER, saturate(0.42 + 0.48 * strata + 0.16 * upperGlow));
+    redField = mix(redField, CINNABAR_MID, saturate((cloud - 0.34) * 0.62));
+    // Warm translucent edge where the red pigment thins over the Chardonnay ground along the rectangular rim.
+    float rimX = 1.0 - smoothstep(-feather * 2.1, feather * 0.2, dx);
+    float rimY = 1.0 - smoothstep(-feather * 2.1, feather * 0.2, dy);
+    float rimThin = saturate(1.0 - rimX * rimY);
+    redField = mix(redField, CINNABAR_EDGE, rimThin * 0.42);
+
+    // Warm Rothko Chardonnay ochre rectangular surround, gently breathing with time.
+    float3 borderCol = mix(CHARDONNAY_DEEP, CHARDONNAY_MID, saturate(0.42 + 0.34 * breathing + 0.18 * (strata - 0.5)));
+    borderCol = mix(borderCol, CHARDONNAY_LIGHT, saturate(0.16 + 0.24 * breathing + 0.12 * (cloud - 0.5)));
+    float3 rgb = mix(redField, borderCol, borderMix);
+
     // Soft Chardonnay halo around the docked anchor pulling inward during docking.
     float dockT = saturate(u.camera.w);
     float2 anchorCenter = u.anchor.xy + u.anchor.zw * 0.5;

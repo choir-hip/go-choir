@@ -6,7 +6,7 @@
   "id": "news.choir.autoradio",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#BD6542",
+  "background_color": "#DBB764",
   "app": {
     "id": "news.choir.autoradio",
     "name": "Autoradio 1"
@@ -16,7 +16,7 @@
   ],
   "host": {
     "ios": {
-      "launchImage": { "src": "launch-bg.png", "width": 440 },
+      "launchImage": { "src": "launch-bg.png", "width": 402 },
       "minimumOS": "18.0",
       "deviceFamily": ["iphone"],
       "backgroundModes": ["audio"],

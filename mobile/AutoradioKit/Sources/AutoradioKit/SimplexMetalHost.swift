@@ -60,6 +60,8 @@ public final class SimplexMetalHost: NSObject, @unchecked Sendable {
 
     // Main-thread UI state.
     private weak var overlay: SimplexOverlayView?
+    private weak var launchCurtain: UIImageView?
+    private var firstFramePresented = false
     private weak var window: UIWindow?
     private var anchors: [WeakAnchor] = []
     private var pollTimer: Timer?
@@ -221,22 +223,80 @@ public final class SimplexMetalHost: NSObject, @unchecked Sendable {
         return nil
     }
 
+    private static func loadLaunchScreenImage() -> UIImage? {
+        if let screen = Bundle.main.infoDictionary?["UILaunchScreen"] as? [String: Any],
+           let name = screen["UIImageName"] as? String, !name.isEmpty,
+           let img = UIImage(named: name) {
+            return img
+        }
+        return nil
+    }
+
+    private func ensureLaunchCurtain(in root: UIView, bounds: CGRect) {
+        guard !firstFramePresented else { return }
+        let curtain: UIImageView
+        if let existing = launchCurtain {
+            curtain = existing
+            if curtain.superview !== root {
+                curtain.removeFromSuperview()
+                curtain.frame = bounds
+                curtain.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                root.addSubview(curtain)
+            }
+        } else {
+            let created = UIImageView(frame: bounds)
+            created.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            // Match the static UILaunchScreen Rothko Chardonnay surround so no yellow page frame can
+            // flash while the Metal pipeline compiles and presents frame 0.
+            created.backgroundColor = UIColor(red: 0.859, green: 0.718, blue: 0.392, alpha: 1.0)
+            created.image = Self.loadLaunchScreenImage()
+            created.contentMode = .scaleAspectFill
+            created.clipsToBounds = true
+            created.isOpaque = true
+            created.isUserInteractionEnabled = false
+            created.isAccessibilityElement = false
+            created.accessibilityElementsHidden = true
+            created.layer.zPosition = 9998
+            root.addSubview(created)
+            launchCurtain = created
+            curtain = created
+        }
+        curtain.layer.zPosition = 9998
+    }
+
+    fileprivate func dismissLaunchCurtain() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.dismissLaunchCurtain() }
+            return
+        }
+        firstFramePresented = true
+        guard let curtain = launchCurtain else { return }
+        launchCurtain = nil
+        curtain.removeFromSuperview()
+    }
+
     private func ensureOverlay(in win: UIWindow) -> SimplexOverlayView? {
         if window !== win { window = win }
         let root = rootView(for: win)
+        let targetBounds = root.bounds.width > 0.5 && root.bounds.height > 0.5 ? root.bounds : win.bounds
+        // Install the opaque launch curtain synchronously BEFORE Metal compiles/presents frame 0, so
+        // Exact's underlying Rothko Daylight yellow page never flashes between UILaunchScreen and Metal.
+        ensureLaunchCurtain(in: root, bounds: targetBounds)
         let ov: SimplexOverlayView
         if let existing = overlay {
             ov = existing
             if ov.superview !== root {
                 ov.removeFromSuperview()
-                ov.frame = root.bounds
+                ov.frame = targetBounds
                 ov.autoresizingMask = [.flexibleWidth, .flexibleHeight]
                 root.addSubview(ov)
             }
+            ov.layer.zPosition = 9999
             ov.metalLayer.contentsScale = win.screen.scale
         } else {
-            let created = SimplexOverlayView(frame: root.bounds)
+            let created = SimplexOverlayView(frame: targetBounds)
             created.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            created.layer.zPosition = 9999
             created.isHidden = overlayHidden
             created.alpha = overlayHidden ? 0 : 1
             created.onLayout = { [weak self] size, scale in
@@ -262,6 +322,8 @@ public final class SimplexMetalHost: NSObject, @unchecked Sendable {
                                             height: max(1, created.bounds.height * win.screen.scale))
                 mailbox.publishSurface(size: created.bounds.size, scale: win.screen.scale)
                 startRenderThread(layer: layer)
+            } else {
+                dismissLaunchCurtain()
             }
         }
         if ov.superview?.subviews.last !== ov { ov.superview?.bringSubviewToFront(ov) }
@@ -279,6 +341,7 @@ public final class SimplexMetalHost: NSObject, @unchecked Sendable {
     private func applyOverlayHidden(_ hidden: Bool) {
         guard hidden != overlayHidden else { return }
         overlayHidden = hidden
+        launchCurtain?.isHidden = hidden
         guard let overlay else { return }
         if hidden {
             UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
@@ -488,6 +551,7 @@ public final class SimplexMetalHost: NSObject, @unchecked Sendable {
                 self.renderRunLoop = nil
                 self.renderThread = nil
                 self.renderLock.unlock()
+                self.dismissLaunchCurtain()
                 return
             }
             self.renderLock.lock()
@@ -541,6 +605,7 @@ private final class RenderEngine: NSObject {
     private var paused = false
     private var coldStartApplied = false
     private var frameIndex = 0
+    private var firstFrameSignaled = false
     private var lastPeriodicSave: CFTimeInterval = 0
 
     private var washPipeline: MTLRenderPipelineState?
@@ -586,6 +651,7 @@ private final class RenderEngine: NSObject {
             library = compiled
         } else {
             NSLog("AUTORADIO simplex Metal source failed to compile")
+            host?.dismissLaunchCurtain()
             return
         }
         let format = layer.pixelFormat
@@ -593,6 +659,9 @@ private final class RenderEngine: NSObject {
         strokePipeline = makePipeline(library, vertex: SimplexMetalShaders.strokeVertex, fragment: SimplexMetalShaders.strokeFragment, format: format)
         quantumPipeline = makePipeline(library, vertex: SimplexMetalShaders.quantumVertex, fragment: SimplexMetalShaders.quantumFragment, format: format)
         bridgePipeline = makePipeline(library, vertex: SimplexMetalShaders.bridgeVertex, fragment: SimplexMetalShaders.bridgeFragment, format: format)
+        if washPipeline == nil || strokePipeline == nil || quantumPipeline == nil || bridgePipeline == nil {
+            host?.dismissLaunchCurtain()
+        }
     }
 
     private func makePipeline(_ library: MTLLibrary, vertex: String, fragment: String, format: MTLPixelFormat) -> MTLRenderPipelineState? {
@@ -763,6 +832,15 @@ private final class RenderEngine: NSObject {
         }
 
         encoder.endEncoding()
+        if !firstFrameSignaled {
+            firstFrameSignaled = true
+            drawable.addPresentedHandler { [weak host] _ in
+                host?.dismissLaunchCurtain()
+            }
+            commandBuffer.addCompletedHandler { [weak host] _ in
+                host?.dismissLaunchCurtain()
+            }
+        }
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }
