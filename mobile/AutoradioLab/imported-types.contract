@@ -1,5 +1,5 @@
-// The shapes of the imported documents (PDFs and e-books the person imports to read and hear). Declared here and answered by `app.ts` (imported.ts); they were
-// the Swift package's (interface/books.json: ShelfListing and the rest) before the page moved to shared code. Reading aloud hands the words to the shared radio.
+// The shapes of the imported documents (documents, slides, web pages, Markdown and text the person imports to read and hear). Declared here and answered by `app.ts` (imported.ts);
+// they were the Swift package's (interface/books.json: ShelfListing and the rest) before the page moved to shared code. Reading aloud hands the words to the shared radio.
 
 shape ImportedRow
   id: string

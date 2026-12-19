@@ -453,7 +453,11 @@ export async function fileEntries(path: string, net: Net = realNet): Promise<{ e
 export async function fileDownload(path: string, dest: string, storage: Storage, net: Net = realNet): Promise<number> {
   return makeBackend(net).download(M.normalize(path) ?? '/', dest, storage);
 }
-/** The `texture:` page the computer made of a PDF or an e-book (it read the text itself, decision D4), or why not. */
+/** The bytes of a file of the computer (a small text file read on the phone itself): through the Files client's signed-in read. */
+export async function fileBytes(path: string, _storage?: Storage, net: Net = realNet): Promise<Uint8Array> {
+  return makeBackend(net).fetch(M.normalize(path) ?? '/');
+}
+/** The `texture:` page the computer made of a document (it reads the text itself, decision D4), or why not. */
 export async function fileTexture(entry: Entry, storage: Storage | undefined, net: Net = realNet): Promise<FileResolved> {
   return resolveEntry(entry, storage, net);
 }

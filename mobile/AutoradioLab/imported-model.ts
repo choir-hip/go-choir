@@ -1,22 +1,127 @@
-// The imported documents' pure half: PDFs and e-books the person imports to read and hear. An imported document is a FILE ON THE PERSON'S COMPUTER (in the
-// folder FOLDER, put there through the Files client, files.ts); the computer reads its text (internal/content/extract.go: pdftotext, pandoc) and this file turns
-// that text into sections and blocks the reader page draws, searches and hands to the player. Nothing here reads the clock, the network or a file.
-// It replaces the Swift ReaderShelf.swift and Epub.swift (a zip and XML parser, PDFKit): the computer does the parsing now.
+// The imported documents' pure half: documents, slides, web pages, Markdown, plain text and pasted text the person imports to read and hear. An imported document is a FILE ON THE
+// PERSON'S COMPUTER (in the folder FOLDER, put there through the Files client, files.ts); the phone reads small text directly (fileBytes) and the computer reads rich formats
+// (internal/content/extract.go: pdftotext, pandoc, RTF/ODT projections) and this file turns that text into sections and blocks the reader page draws, searches and hands to the
+// player, plus the pure helpers that make a web address or pasted text a safe Markdown file name and document. Nothing here reads the clock, the network or a file.
 import * as F from './files-model.ts';
 
 /** The folder of the person's computer the imported documents live in. */
 export const FOLDER = '/Imported documents';
 
-export type DocKind = 'pdf' | 'epub';
+export type DocKind = 'pdf' | 'epub' | 'docx' | 'pptx' | 'html' | 'md' | 'txt';
 export type Block = { kind: 'heading' | 'paragraph' | 'quote' | 'item' | 'code'; level: number; text: string; marker: string; section: number };
 export type Section = { title: string; start: number; count: number };
 export type DocText = { sections: Section[]; blocks: Block[] };
 
 // ---------------------------------------------------------------- names and addresses
 
+const KIND_OF_EXT: Record<string, DocKind> = {
+  pdf: 'pdf', epub: 'epub', docx: 'docx', pptx: 'pptx',
+  html: 'html', htm: 'html', xhtml: 'html',
+  md: 'md', markdown: 'md',
+  txt: 'txt', text: 'txt', rtf: 'txt', odt: 'txt', rst: 'txt', org: 'txt', tex: 'txt', csv: 'txt', tsv: 'txt', json: 'txt',
+};
 export function kindOfName(name: string): DocKind | null {
+  return KIND_OF_EXT[F.extOf(name)] ?? null;
+}
+/** True for a small text file the phone reads straight from its bytes (Markdown, plain text and tables); false for rich formats the computer extracts. */
+export function isDirectTextName(name: string): boolean {
+  const k = kindOfName(name);
+  if (k === 'md') return true;
+  if (k !== 'txt') return false;
   const e = F.extOf(name);
-  return e === 'pdf' || e === 'epub' ? e : null;
+  return e !== 'rtf' && e !== 'odt';
+}
+/** A web address: http(s), or a bare domain that becomes https. Other schemes, spaces and garbage are refused (null). */
+function bareHost(host: string): boolean {
+  if (host === '' || /[\s\\]/.test(host)) return false;
+  let name = host;
+  const port = /:(\d+)$/.exec(name);
+  if (port) { name = name.slice(0, port.index); const n = Number(port[1]); if (!(n >= 1 && n <= 65535)) return false; }
+  if (name === 'localhost') return true;
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(name)) return name.split('.').every((x) => Number(x) <= 255);
+  return /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(name);
+}
+export function normalizeImportUrl(raw: string): string | null {
+  const t = String(raw ?? '').trim();
+  if (t === '' || /[\s\u0000-\u001f\u007f]/.test(t)) return null;
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(t);
+  if (scheme) {
+    const s = scheme[1].toLowerCase(), rest = t.slice(scheme[0].length);
+    if (s === 'http' || s === 'https') {
+      if (!rest.startsWith('//')) return null;
+      const authority = rest.slice(2).split(/[/?#]/)[0];
+      const host = authority.replace(/^[^@]*@/, '');
+      if (host === '' || /[\s\\]/.test(host) || host.startsWith('.') || host.startsWith(':')) return null;
+      return `${s}://${rest.slice(2)}`;
+    }
+    if (!/^\d+(?:[/?#]|$)/.test(rest)) return null;                       // a host with a port, not a scheme like javascript: or file:
+  }
+  const host = t.split(/[/?#]/)[0].replace(/^[^@]*@/, '');
+  if (!bareHost(host)) return null;
+  return `https://${t}`;
+}
+export function hostOfUrl(url: string): string {
+  const m = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]+)/.exec(String(url ?? '').trim());
+  return m ? m[1].replace(/^[^@]*@/, '').toLowerCase() : '';
+}
+/** A file name for a document title: path characters and controls become spaces, runs collapse, the stem is capped at 80 characters, and it is never empty. */
+export function safeDocFileName(title: string, fallback: string, ext = '.md'): string {
+  const clean = (s: string): string => s
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[/\\:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|\.+$/g, '')
+    .trim();
+  let stem = clean(String(title ?? ''));
+  if (ext !== '' && stem.toLowerCase().endsWith(ext.toLowerCase())) stem = stem.slice(0, -ext.length).trim();
+  const fb = clean(String(fallback ?? '')) || 'Imported document';
+  let out = Array.from(stem === '' || stem === '.' || stem === '..' ? fb : stem).slice(0, 80).join('').trim().replace(/^\.+|\.+$/g, '').trim();
+  if (out === '' || out === '.' || out === '..') out = 'Imported document';
+  return out + ext;
+}
+/** A parsed web page as Markdown: its title, a source link that reads as the host, and the readable body. */
+export function formatImportedUrlMarkdown(title: string, sourceUrl: string, text: string): string {
+  const host = hostOfUrl(sourceUrl);
+  const clean = String(title ?? '').replace(/\s+/g, ' ').trim() || host || 'Imported page';
+  const source = host !== '' ? `Source: [${host}](${sourceUrl})` : `Source: ${sourceUrl}`;
+  const body = String(text ?? '').trim();
+  return `# ${clean}\n\n${source}\n\n${body}\n`;
+}
+function pastedTitleFirstLine(line: string): string {
+  let s = line.trim().replace(/^>\s?/, '').replace(/^([-*+•]|\d+[.)])\s+/, '').replace(/[#*_`>]/g, ' ').replace(/\s+/g, ' ').trim();
+  const stop = s.search(/[.!?](?:\s|$)/);
+  if (stop > 0) s = s.slice(0, stop).trim();
+  else if (s.length > 60) {
+    const head = s.slice(0, 60), sp = head.lastIndexOf(' ');
+    s = (sp > 20 ? head.slice(0, sp) : head).trim();
+  }
+  return s || 'Pasted note';
+}
+/** Pasted text as Markdown: an explicit title, else a leading # heading or the first meaningful line/clause, else "Pasted note". */
+export function formatPastedTextMarkdown(title: string, body: string): { fileName: string; content: string } {
+  const given = String(title ?? '').replace(/\s+/g, ' ').trim();
+  const normalized = String(body ?? '').replace(/\r\n?/g, '\n');
+  let docTitle = given, docBody = normalized.trim();
+  if (given === '') {
+    const lines = normalized.split('\n');
+    const at = lines.findIndex((l) => l.trim() !== '');
+    if (at < 0) { docTitle = 'Pasted note'; docBody = ''; }
+    else {
+      const first = lines[at].trim();
+      const heading = /^#{1,6}\s+(.+?)(?:\s+#+)?\s*$/.exec(first);
+      if (heading) {
+        docTitle = heading[1].replace(/[#*_`>]/g, ' ').replace(/\s+/g, ' ').trim() || 'Pasted note';
+        docBody = [...lines.slice(0, at), ...lines.slice(at + 1)].join('\n').trim();
+      } else {
+        docTitle = pastedTitleFirstLine(first);
+      }
+    }
+  }
+  const clean = docTitle || 'Pasted note';
+  const fileName = safeDocFileName(clean, 'Pasted note');
+  const content = docBody === '' ? `# ${clean}\n` : `# ${clean}\n\n${docBody}\n`;
+  return { fileName, content };
 }
 /** The id of a document is its file name, percent-encoded: no "@" (an address's block mark) and no "/" in it. */
 export const idOf = (name: string): string => encodeURIComponent(name);
@@ -137,6 +242,21 @@ function* pdfSteps(text: string): Generator<void, DocText, void> {
     sections.push({ title: `Page ${i + 1}`, start, count: ps.length });
   }
   return { sections, blocks };
+}
+
+/** Plain text (txt, CSV, JSON, RST, ORG, TEX …) becomes paragraphs and parts, not pages. */
+export function fromPlainText(text: string): DocText { return runSteps(plainSteps(text)); }
+export function fromPlainTextAsync(text: string, tick: () => Promise<void>): Promise<DocText> { return runStepsAsync(plainSteps(text), tick); }
+function* plainSteps(text: string): Generator<void, DocText, void> {
+  const ps = paragraphs(String(text ?? '').replace(/\f/g, '\n'));
+  const blocks: Block[] = [];
+  let work = 0;
+  yield;
+  for (const p of ps) {
+    blocks.push({ kind: 'paragraph', level: 0, text: p, marker: '', section: 0 });
+    work += p.length; if (work >= WORK_CHARS) { work = 0; yield; }
+  }
+  return parts(blocks);
 }
 
 /** Characters of text worked through between two yields at most. */
@@ -280,4 +400,5 @@ export function progressLabel(p: Place | undefined): string {
   const x = progressOf(p);
   return x > 0 ? `${Math.round(x * 100)}% read` : 'Not started';
 }
-export const kindLabel = (k: DocKind): string => (k === 'pdf' ? 'PDF' : 'EPUB');
+const KIND_LABELS: Record<DocKind, string> = { pdf: 'PDF', epub: 'EPUB', docx: 'Word', pptx: 'Slides', html: 'Web page', md: 'Markdown', txt: 'Text' };
+export const kindLabel = (k: DocKind): string => KIND_LABELS[k] ?? 'Document';

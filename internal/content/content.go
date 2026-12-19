@@ -1691,10 +1691,28 @@ func DetectMediaType(sourceURL, filePath, contentType string) string {
 	switch ext {
 	case ".md", ".markdown":
 		return "text/markdown"
-	case ".txt":
+	case ".txt", ".text":
 		return "text/plain"
 	case ".html", ".htm":
 		return "text/html"
+	case ".xhtml":
+		return "application/xhtml+xml"
+	case ".csv":
+		return "text/csv"
+	case ".tsv":
+		return "text/tab-separated-values"
+	case ".rst":
+		return "text/x-rst"
+	case ".org":
+		return "text/org"
+	case ".tex":
+		return "text/x-tex"
+	case ".json":
+		return "application/json"
+	case ".rtf":
+		return "application/rtf"
+	case ".odt":
+		return "application/vnd.oasis.opendocument.text"
 	case ".pdf":
 		return "application/pdf"
 	case ".docx":
@@ -1746,10 +1764,10 @@ func AppHintForMedia(mediaType, sourceURL, filePath string) string {
 		return "slides"
 	case mediaType == "application/rss+xml" || strings.Contains(strings.ToLower(sourceURL+filePath), "podcast"):
 		return "podcast"
-	case mediaType == "text/markdown" || mediaType == "text/plain":
-		return deskmanifest.DocumentCustodianName()
 	case mediaType == "text/html" || mediaType == "application/xhtml+xml":
 		return "browser"
+	case isTextMedia(mediaType) || mediaType == "application/rtf" || mediaType == "text/rtf" || mediaType == "application/vnd.oasis.opendocument.text":
+		return deskmanifest.DocumentCustodianName()
 	default:
 		return "files"
 	}
@@ -1783,7 +1801,11 @@ func IsDocumentMedia(mediaType string) bool {
 	case "application/pdf",
 		"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 		"application/epub+zip",
-		"application/vnd.openxmlformats-officedocument.presentationml.presentation":
+		"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+		"application/xhtml+xml",
+		"application/rtf",
+		"text/rtf",
+		"application/vnd.oasis.opendocument.text":
 		return true
 	default:
 		return false

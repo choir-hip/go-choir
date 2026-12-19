@@ -1,9 +1,10 @@
-// The imported documents' data: PDFs and e-books the person imports to read and hear. An imported document is a FILE ON THE PERSON'S COMPUTER, in the folder
-// FOLDER (imported-model.ts); it is put there through the Files client (files.ts: fileUpload), listed by it (fileEntries), and its text is what the computer read
-// (files.ts fileTexture: POST /api/texture/files/open, then GET /api/texture/revisions/{id}: the server's pdftotext and pandoc, internal/content/extract.go).
-// So the list is the same on every device signed in to the same computer, and an imported document is never deleted from here: it is the person's file; the Files page deletes.
-// The phone keeps only what it can fetch again (under app:/cache/files/<key>/: the text as blocks, and the original for the page view and the share sheet) and the
-// reading place of each document (app:/data/imported-places.json: small, per device).
+// The imported documents' data: documents, slides, web pages, Markdown, plain text and pasted notes the person imports to read and hear. An imported document is a FILE ON THE
+// PERSON'S COMPUTER, in the folder FOLDER (imported-model.ts); it is put there through the Files client (files.ts: fileUpload), listed by it (fileEntries), and its text is what
+// the phone read directly (fileBytes) or what the computer read (files.ts fileTexture: POST /api/texture/files/open, then GET /api/texture/revisions/{id}: the server's
+// pdftotext and pandoc, internal/content/extract.go). A web address is parsed by the computer's POST /api/content/import-url into readable text and saved here as Markdown,
+// and pasted text is saved here as Markdown too. So the list is the same on every device signed in to the same computer, and an imported document is never deleted from here:
+// it is the person's file; the Files page deletes. The phone keeps only what it can fetch again (under app:/cache/files/<key>/: the text as blocks, and the original for the
+// page view and the share sheet) and the reading place of each document (app:/data/imported-places.json: small, per device).
 //
 // `importedReadAloud` and `importedQueue` answer the words (one line per block from a block to the end) as data; the page hands them to the shared radio (radioHandWords).
 //
@@ -52,8 +53,16 @@ const LRU_MAX = 200;
 
 const NO_PLAY = { op: '', id: '', title: '', at: 0, text: '' };
 const ack = (ok: boolean, message: string, play = NO_PLAY): ImportedAck => ({ ok, message, play });
-const EMPTY_MESSAGE = 'Import a PDF or an EPUB to read it here, hear it read aloud and search it. It is kept on your computer.';
-const NO_TEXT = { pdf: 'This PDF has no text to read.', epub: 'This EPUB has no readable chapters.' };
+const EMPTY_MESSAGE = 'Import a file, web page, or pasted text to read it here, hear it read aloud and search it. It is kept on your computer.';
+const NO_TEXT: Record<M.DocKind, string> = {
+  pdf: 'This PDF has no text to read.',
+  epub: 'This EPUB has no readable chapters.',
+  docx: 'This Word document has no readable text.',
+  pptx: 'This presentation has no readable slides.',
+  html: 'This web page has no readable text.',
+  md: 'This Markdown file has no text to read.',
+  txt: 'This file has no text to read.',
+};
 const GONE = 'This document is not on your computer any more.';
 
 // ---------------------------------------------------------------- state between answers (cleared by forget())
@@ -137,7 +146,18 @@ async function entryOf(id: string, net: F.Net, refresh = false): Promise<FM.Entr
 type Text = { status: 'ready' | 'empty' | 'error'; message: string; doc?: Loaded };
 const remember = (l: Loaded, gen: number): Loaded => { if (gen !== accountGeneration()) return l; sync(); open = [...open.filter((o) => o.key !== l.key), l].slice(-OPEN_DOCUMENTS); return l; };
 
-/** The text of a document: held in memory, else read from the phone's copy of what the computer read, else asked of the computer (and kept). */
+/** The text of a document: held in memory, else read from the phone's copy of what the computer read, else read directly (small text) or asked of the computer (and kept). */
+async function computerText(e: FM.Entry, kind: M.DocKind, storage: Storage | undefined, net: F.Net): Promise<{ ok: true; text: M.DocText } | { ok: false; message: string }> {
+  try {
+    const r = await F.fileTexture(e, storage, net);
+    if (r.status !== 'ready' || !r.target.startsWith('texture:')) return { ok: false, message: r.message === '' ? 'Your computer could not read this document.' : r.message };
+    const md = await textureSource(r.target.slice('texture:'.length), async (p) => (await net.json(p)).body);
+    const text = kind === 'pdf' ? await M.fromPdfTextAsync(md ?? '', lapTick) : await M.fromMarkdownAsync(md ?? '', lapTick);
+    return { ok: true, text };
+  } catch (err) {
+    return { ok: false, message: say(err) };
+  }
+}
 async function textOf(e: FM.Entry, storage: Storage | undefined, net: F.Net): Promise<Text> {
   sync();
   const gen = accountGeneration();
@@ -153,10 +173,18 @@ async function textOf(e: FM.Entry, storage: Storage | undefined, net: F.Net): Pr
     } catch { /* not kept yet */ }
   }
   try {
-    const r = await F.fileTexture(e, storage, net);
-    if (r.status !== 'ready' || !r.target.startsWith('texture:')) return { status: 'error', message: r.message === '' ? 'Your computer could not read this document.' : r.message };
-    const md = await textureSource(r.target.slice('texture:'.length), async (p) => (await net.json(p)).body);
-    const text = kind === 'pdf' ? await M.fromPdfTextAsync(md ?? '', lapTick) : await M.fromMarkdownAsync(md ?? '', lapTick);   // a long book is read over several turns (each turn is about 100 ms of CPU)
+    let text: M.DocText | null = null;
+    if (M.isDirectTextName(e.name) && e.size <= FM.MEMORY_MAX) {
+      try {
+        const raw = new TextDecoder('utf-8', { fatal: true }).decode(await F.fileBytes(e.path, storage, net));
+        text = kind === 'md' ? await M.fromMarkdownAsync(raw, lapTick) : await M.fromPlainTextAsync(raw, lapTick);
+      } catch { text = null; }                                        // bytes not had or not UTF-8: the computer's reader is asked instead
+    }
+    if (!text) {
+      const r = await computerText(e, kind, storage, net);
+      if (!r.ok) return { status: 'error', message: r.message };
+      text = r.text;
+    }
     if (text.blocks.length === 0) return { status: 'empty', message: NO_TEXT[kind] };
     await lapTick();
     if (storage && gen === accountGeneration()) {
@@ -319,7 +347,7 @@ export async function importedAdd(a: { from: string; name: string }, storage?: S
   const again = (message: string): Promise<ImportedList> => importedList(PLACE, storage, net, message);
   if (a.from === '' || !storage) return again('Nothing was chosen to add.');
   const kind = M.kindOfName(a.name);
-  if (!kind) return again('Only PDF and EPUB files can be imported.');
+  if (!kind) return again('Only documents, slides, web pages, Markdown and text files can be imported.');
   let size: number;
   try { size = (await storage.fs.stat(a.from)).size; } catch { return again('Nothing was chosen to add.'); }
   if (size > UPLOAD_MAX) return again(`This file is ${FM.sizeLabel(size)}, too large to import from this phone (the limit is ${FM.sizeLabel(UPLOAD_MAX)}).`);
@@ -339,4 +367,73 @@ export async function importedAdd(a: { from: string; name: string }, storage?: S
   console.log(`imported: added kind=${kind} text=${t.status}`);
   const title = M.titleOf(name);
   return again(t.status === 'ready' ? `Imported “${title}”.` : `“${title}” is on your computer. ${t.message}`);
+}
+
+// ---------------------------------------------------------------- importing a web address or pasted text as Markdown
+
+let uploadSeq = 0;
+const urlError = (e: unknown): string => {
+  const status = (e as { status?: number })?.status;
+  if (status === 400) return 'That web address could not be read.';
+  if (status === 404) return 'This computer cannot import web pages yet.';
+  if (status === 502 || status === 503 || status === 504) return 'That web page could not be reached. Check the address and try again.';
+  if (typeof status === 'number' && status !== 401) return 'That web page could not be imported. Check the address and try again.';
+  return say(e);
+};
+/** Write generated Markdown as a `.md` file in the person's Imported documents folder through the Files client (staged under the cache, never a second copy kept). */
+async function saveImportedMarkdown(fileName: string, content: string, storage: Storage, net: F.Net, succeeded: (title: string) => string): Promise<ImportedList> {
+  const again = (message: string): Promise<ImportedList> => importedList(PLACE, storage, net, message);
+  const payload = new TextEncoder().encode(content);
+  if (payload.length > UPLOAD_MAX) return again(`This is ${FM.sizeLabel(payload.length)}, too large to import from this phone (the limit is ${FM.sizeLabel(UPLOAD_MAX)}).`);
+  let existing: FM.Entry[];
+  try { existing = await entries(net); } catch (e) { return again(say(e)); }
+  const name = M.uniqueName(fileName, new Set(existing.map((e) => e.name)));
+  if (!FM.validName(name)) return again('That name cannot be used. Avoid slashes and empty names.');
+  if (!folderKnown) { try { await F.fileMkdir({ dir: '/', name: M.FOLDER.slice(1) }, storage, net); } catch { /* the upload says why not */ } }
+  const temp = `${F.CACHE_DIR}/imported-${++uploadSeq}.md`;
+  try {
+    await storage.fs.mkdir(F.CACHE_DIR).catch(() => {});
+    await storage.fs.writeFile(temp, payload);
+    const up = await F.fileUpload({ from: temp, name, dir: M.FOLDER }, storage, net);
+    let landed: FM.Entry | undefined;
+    try { landed = (await entries(net)).find((e) => e.name === name && e.size === payload.length); } catch { /* the list below says */ }
+    if (!landed) return again(up.message.startsWith('Added') ? 'The document could not be imported.' : up.message);
+    F.folderChanged();
+    const t = await textOf(landed, storage, net);
+    const title = M.titleOf(name);
+    console.log(`imported: added kind=${M.kindOfName(name)} text=${t.status}`);
+    return again(t.status === 'ready' ? succeeded(title) : `“${title}” is on your computer. ${t.message}`);
+  } catch (e) {
+    return again(say(e));
+  } finally {
+    try { await storage.fs.rm(temp); } catch { /* absent */ }
+  }
+}
+/** Import a web page: POST /api/content/import-url with { url } only, save the parsed text as /Imported documents/<Title>.md. */
+export async function importedAddUrl(rawUrl: string, storage?: Storage, net: F.Net = F.realNet): Promise<ImportedList> {
+  const again = (message: string): Promise<ImportedList> => importedList(PLACE, storage, net, message);
+  const target = M.normalizeImportUrl(rawUrl);
+  if (!target) return again('Enter a web address that starts with http:// or https://.');
+  if (!storage) return again('Sign in to import a web page.');
+  let reply;
+  try { reply = await net.json('/api/content/import-url', { method: 'POST', body: { url: target } }); }
+  catch (e) { return again(urlError(e)); }
+  const item = reply?.body && typeof reply.body === 'object' ? (reply.body as Record<string, unknown>) : null;
+  const text = item && typeof item.text_content === 'string' ? item.text_content.trim() : '';
+  if (text === '') return again('No readable text was found at that address.');
+  const sourceUrl = item && typeof item.source_url === 'string' && item.source_url.trim() !== '' ? item.source_url.trim() : target;
+  const rawTitle = item && typeof item.title === 'string' ? item.title.trim() : '';
+  const title = rawTitle !== '' ? rawTitle : (M.hostOfUrl(sourceUrl) || 'Imported page');
+  const md = M.formatImportedUrlMarkdown(title, sourceUrl, text);
+  const fileName = M.safeDocFileName(title, M.hostOfUrl(sourceUrl) || 'Imported page');
+  return saveImportedMarkdown(fileName, md, storage, net, (t) => `Imported “${t}”.`);
+}
+/** Save pasted text or Markdown as /Imported documents/<Title>.md, inferring a title when none is given. */
+export async function importedAddText(title: string, rawText: string, storage?: Storage, net: F.Net = F.realNet): Promise<ImportedList> {
+  const again = (message: string): Promise<ImportedList> => importedList(PLACE, storage, net, message);
+  const body = String(rawText ?? '');
+  if (body.trim() === '') return again('Paste some text to import.');
+  if (!storage) return again('Sign in to save a pasted note.');
+  const made = M.formatPastedTextMarkdown(String(title ?? ''), body);
+  return saveImportedMarkdown(made.fileName, made.content, storage, net, (t) => `Saved “${t}”.`);
 }

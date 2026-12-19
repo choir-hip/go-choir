@@ -12,16 +12,27 @@
 //  7. Search folds case, accents and punctuation, finds every word (the last one as a prefix), ranks a phrase first, and an empty or punctuation-only query finds nothing.
 //  8. A position beyond the end or below zero is clamped.
 //  9. The words handed to the player are the blocks from a position to the end, one line each.
+//  10. Every supported document kind is recognised (PDF, EPUB, Word, slides, web pages, Markdown, text and tables); unsupported binaries are not.
+//  11. A web address is normalised to http(s) or refused, and a file name made from a title is safe, capped and never empty.
+//  12. URL Markdown carries the title, source and body; pasted text infers a title from a heading or first line and becomes Markdown.
+//  13. Plain text becomes paragraphs and parts, not pages.
 import { describe, expect, test } from 'bun:test';
 import * as M from './imported-model.ts';
 
 describe('names and addresses', () => {
-  test('only a PDF or an e-book is a document', () => {
+  test('every supported document kind is recognised; other binaries are not', () => {
     expect(M.kindOfName('Report.PDF')).toBe('pdf');
     expect(M.kindOfName('book.epub')).toBe('epub');
-    expect(M.kindOfName('notes.txt')).toBeNull();
-    expect(M.kindOfName('pdf')).toBeNull();
-    expect(M.kindOfName('')).toBeNull();
+    expect(M.kindOfName('brief.docx')).toBe('docx');
+    expect(M.kindOfName('deck.pptx')).toBe('pptx');
+    expect(M.kindOfName('page.html')).toBe('html');
+    expect(M.kindOfName('page.htm')).toBe('html');
+    expect(M.kindOfName('page.xhtml')).toBe('html');
+    expect(M.kindOfName('note.md')).toBe('md');
+    expect(M.kindOfName('note.markdown')).toBe('md');
+    for (const n of ['note.txt', 'note.text', 'note.rtf', 'note.odt', 'table.csv', 'table.tsv', 'doc.rst', 'doc.org', 'paper.tex', 'data.json']) expect(M.kindOfName(n)).toBe('txt');
+    for (const n of ['app.exe', 'archive.zip', 'clip.mp4', 'photo.png', 'pdf', '']) expect(M.kindOfName(n)).toBeNull();
+    expect(['pdf', 'epub', 'docx', 'pptx', 'html', 'md', 'txt'].map((k) => M.kindLabel(k as M.DocKind))).toEqual(['PDF', 'EPUB', 'Word', 'Slides', 'Web page', 'Markdown', 'Text']);
   });
   test('an id is the file name and comes back whole', () => {
     for (const n of ['a.pdf', 'My report @ 2026 (final) 100%.pdf', 'Ünï cödé — 日本語.epub', 'a b#c?d.pdf']) {
@@ -50,6 +61,55 @@ describe('names and addresses', () => {
   test('a title is the name without its extension and underscores', () => {
     expect(M.titleOf('My_Notes.pdf')).toBe('My Notes');
     expect(M.titleOf('The Keeper.epub')).toBe('The Keeper');
+  });
+  test('a web address is normalised to http(s) or refused', () => {
+    expect(M.normalizeImportUrl('  https://example.com/a?b=1  ')).toBe('https://example.com/a?b=1');
+    expect(M.normalizeImportUrl('http://example.com')).toBe('http://example.com');
+    expect(M.normalizeImportUrl('example.com/article')).toBe('https://example.com/article');
+    expect(M.normalizeImportUrl('example.com:8080/x')).toBe('https://example.com:8080/x');
+    for (const bad of ['', '   ', 'not a url', 'javascript:alert(1)', 'file:/etc/passwd', 'data:text/plain,hi', 'mailto:a@b.com', 'ftp://example.com/x', 'hello world', 'https://']) expect(M.normalizeImportUrl(bad)).toBeNull();
+  });
+  test('a file name made from a title is safe, capped and never empty', () => {
+    expect(M.safeDocFileName('My Notes', 'Imported document')).toBe('My Notes.md');
+    expect(M.safeDocFileName('A/B: C? "D" <E>|*', 'Imported document')).toBe('A B C D E.md');
+    expect(M.safeDocFileName('  many   spaces  ', 'Imported document')).toBe('many spaces.md');
+    expect(M.safeDocFileName('note.md', 'Imported document')).toBe('note.md');
+    expect(M.safeDocFileName('', 'Fallback')).toBe('Fallback.md');
+    expect(M.safeDocFileName('..', 'Fallback')).toBe('Fallback.md');
+    expect(M.safeDocFileName('a\u0000b\nc', 'Fallback')).toBe('a b c.md');
+    const long = M.safeDocFileName('word '.repeat(40), 'Fallback');
+    expect(long.endsWith('.md')).toBe(true); expect(Array.from(long).length).toBeLessThanOrEqual(83); expect(long).not.toContain('  ');
+    expect(M.safeDocFileName('Title', 'Fallback', '.txt')).toBe('Title.txt');
+  });
+  test('URL Markdown carries the title, source attribution and body', () => {
+    const md = M.formatImportedUrlMarkdown('A Report', 'https://example.com/a', '  First line.\n\nSecond.  ');
+    expect(md).toBe('# A Report\n\nSource: [example.com](https://example.com/a)\n\nFirst line.\n\nSecond.\n');
+    expect(M.hostOfUrl('example.com/x')).toBe('');
+    expect(M.hostOfUrl('https://Example.com:8080/x')).toBe('example.com:8080');
+    expect(M.formatImportedUrlMarkdown('', 'https://example.com/a', 'Body')).toMatch(/^# example\.com\n/);
+  });
+  test('pasted text takes an explicit title, a heading, or its first meaningful line as the title', () => {
+    expect(M.formatPastedTextMarkdown('My Note', 'Body words.')).toEqual({ fileName: 'My Note.md', content: '# My Note\n\nBody words.\n' });
+    expect(M.formatPastedTextMarkdown('', '# Heading\n\nBody from heading.')).toEqual({ fileName: 'Heading.md', content: '# Heading\n\nBody from heading.\n' });
+    const plain = M.formatPastedTextMarkdown('', 'Shopping list\nmilk\neggs');
+    expect(plain.fileName).toBe('Shopping list.md');
+    expect(plain.content).toBe('# Shopping list\n\nShopping list\nmilk\neggs\n');
+    const clause = M.formatPastedTextMarkdown('', 'First clause. More words follow.');
+    expect(clause.fileName).toBe('First clause.md');
+    const long = M.formatPastedTextMarkdown('', 'word '.repeat(30));
+    expect(long.fileName.length).toBeLessThanOrEqual(83); expect(long.fileName.endsWith('.md')).toBe(true);
+    expect(M.formatPastedTextMarkdown('', '   \n ')).toEqual({ fileName: 'Pasted note.md', content: '# Pasted note\n' });
+    expect(M.formatPastedTextMarkdown('A/B', 'Body')).toEqual({ fileName: 'A B.md', content: '# A/B\n\nBody\n' });
+  });
+  test('plain text becomes paragraphs and parts, never pages', () => {
+    const t = M.fromPlainText('First line\nsecond line\n\nNew paragraph.\fNot a page\fmark');
+    expect(t.sections.map((s) => s.title)).toEqual(['Part 1']);
+    expect(t.blocks.map((b) => b.text)).toEqual(['First line second line', 'New paragraph. Not a page mark']);
+    const long = Array.from({ length: 90 }, (_, i) => `Paragraph ${i}.`).join('\n\n');
+    const parts = M.fromPlainText(long);
+    expect(parts.sections.length).toBeGreaterThan(1); expect(parts.blocks.length).toBe(90);
+    expect(M.isDirectTextName('a.md')).toBe(true); expect(M.isDirectTextName('a.txt')).toBe(true); expect(M.isDirectTextName('a.csv')).toBe(true);
+    for (const n of ['a.rtf', 'a.odt', 'a.html', 'a.docx', 'a.pdf', 'a.epub']) expect(M.isDirectTextName(n)).toBe(false);
   });
 });
 

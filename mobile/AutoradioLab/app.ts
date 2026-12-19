@@ -304,7 +304,7 @@ const sources: Sources = {
   editionToggle: ([label], _s, storage) => picks.toggle(storage, label),
   editionExpand: ([label], _s, storage) => picks.expand(storage, label),
   editionAdd: ([text], _s, storage) => picks.addTyped(storage, text),
-  // Imported documents (imported.ts): PDFs and e-books that are files on the listener's computer, read through the Files client. Reading aloud is the shared radio's (radioHandWords).
+  // Imported documents (imported.ts): documents, slides, web pages, Markdown and plain text in the listener's computer's Imported documents folder, read directly or through the Files client; web pages and pasted text are saved there as Markdown.
   importedList: ([at, _acct], _s, storage) => imported.importedList(at, storage),
   importedDoc: ([address, _acct], _s, storage) => imported.importedDoc(address, storage),
   importedSection: ([address, index, _acct], _s, storage) => imported.importedSection(address, index, storage),
@@ -313,6 +313,8 @@ const sources: Sources = {
   importedReadAloud: ([address, section, block], _s, storage) => imported.importedReadAloud({ address, section, block }, storage),
   importedQueue: ([address, section, block], _s, storage) => imported.importedQueue({ address, section, block }, storage),
   importedAdd: ([from, name], _s, storage) => imported.importedAdd({ from, name }, storage),
+  importedAddUrl: ([url], _s, storage) => imported.importedAddUrl(url, storage),
+  importedAddText: ([title, body], _s, storage) => imported.importedAddText(title, body, storage),
   paperFront: ([view, width, tick, focus, picks], _store, storage) => paperFront({ view, width, tick, focus, picks }, storage),
   // Mail (mail.ts): the phone's copy is sealed under app:/data/mail by the platform cipher (the native pair mailSeal/mailOpen, mail-seal.ts); "Show original" is written under app:/cache/mail-*.html.
   mailBox: ([address, _acct], _store, storage) => mail.mailBox(address, { storage }),

@@ -1,6 +1,6 @@
-// Members file (imported documents): the imported documents place and one document's page, as if written in the root. The data and the acts run in app.ts (imported.ts;
-// shapes in imported-types.contract): a document is a file on the person's computer, listed, opened and imported through the Files client. Reading aloud hands the words to the shared
-// radio (radioHandWords); no name here is the Swift package's.
+// Members file (imported documents): the imported documents place ('imported:' and 'doc:'), as if written in the root. The data and the acts run in app.ts (imported.ts;
+// shapes in imported-types.contract): a document is a file on the person's computer, listed, opened and imported through the Files client; a web address is parsed by the
+// computer and pasted text is saved as Markdown there too. Reading aloud hands the words to the shared radio (radioHandWords); no name here is the Swift package's.
 // Every name a child component injects is in the reader-documents band of the `provide` list in app.contract. Prefixes: lb = the place, ld = one document.
 use ImportedList, ImportedDocInfo, ImportedSection, ImportedFind, ImportedAck, ImportedHanded from "./imported-types.contract"
 
@@ -15,6 +15,29 @@ members Autoradio
   action lbPicked(ps: Picked[])
     if ps.length > 0
       send lbM = importedAdd((match ps.at(0) { case some(p) => p.path, case none => "" }), (match ps.at(0) { case some(p) => p.name, case none => "" }))
+  // Import from a URL: the computer parses the page, and the readable text is saved as Markdown in the folder.
+  state lbUrl = ""
+  action lbEditUrl(v: string)
+    lbUrl = v
+  action lbImportUrl
+    send lbM = importedAddUrl(lbUrl)
+    lbUrl = ""
+  // Paste text or Markdown under an optional title; a blank body says so and nothing is sent.
+  state lbPasteOpen = false
+  state lbPasteTitle = ""
+  state lbPasteBody = ""
+  action lbTogglePaste
+    lbPasteOpen = not lbPasteOpen
+  action lbEditPasteTitle(v: string)
+    lbPasteTitle = v
+  action lbEditPasteBody(v: string)
+    lbPasteBody = v
+  action lbImportText
+    send lbM = importedAddText(lbPasteTitle, lbPasteBody)
+    if lbPasteBody.trim() != ""
+      lbPasteTitle = ""
+      lbPasteBody = ""
+      lbPasteOpen = false
 
   // ------------------------------------------------------------------ one document (doc:<id>)
   // Asked for every page; the source answers an empty "loading" record for any address that is not a document.

@@ -222,6 +222,16 @@ component Autoradio
     lbNote
     lbImport
     lbPicked
+    lbUrl
+    lbEditUrl
+    lbImportUrl
+    lbPasteOpen
+    lbTogglePaste
+    lbPasteTitle
+    lbEditPasteTitle
+    lbPasteBody
+    lbEditPasteBody
+    lbImportText
     ldInfo
     ldChap
     ldFound

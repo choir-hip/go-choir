@@ -305,12 +305,8 @@ func (h *Handler) ensureTextureOriginalContentItem(ctx context.Context, ownerID,
 }
 
 func textureFileTypeCanStoreTextProjection(mediaType string) bool {
-	switch contentowner.NormalizeMediaType(mediaType) {
-	case "text/plain", "text/markdown", "text/html":
-		return true
-	default:
-		return false
-	}
+	mt := contentowner.NormalizeMediaType(mediaType)
+	return strings.HasPrefix(mt, "text/") || mt == "application/json"
 }
 
 func buildTextureFileImportProjection(sourcePath, initialContent string) textureFileImportProjection {
@@ -345,7 +341,7 @@ func buildTextureFileImportProjection(sourcePath, initialContent string) texture
 			pdfProjection.OriginalContentHash = projection.OriginalContentHash
 			pdfProjection.OriginalContentHashState = projection.OriginalContentHashState
 			return pdfProjection.withProjectionFallback(initialContent)
-		case "application/epub+zip", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "text/html":
+		case "application/epub+zip", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "text/html", "application/xhtml+xml", "application/rtf", "text/rtf", "application/vnd.oasis.opendocument.text":
 			documentProjection := extractTextureProjectionFromDocument(context.Background(), sourcePath, mediaType, bytes)
 			documentProjection.SourcePath = sourcePath
 			documentProjection.MediaType = mediaType

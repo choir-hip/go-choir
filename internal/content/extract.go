@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/doctool"
@@ -64,6 +65,10 @@ func ExtractDocument(ctx context.Context, sourceName, mediaType string, raw []by
 			Text:     text,
 			Adapter:  "html_readability_lite",
 			Metadata: map[string]any{"source_name": strings.TrimSpace(sourceName)}}
+	case "application/rtf", "text/rtf":
+		extraction = extractRTFDocument(ctx, sourceName, raw)
+	case "application/vnd.oasis.opendocument.text":
+		extraction = extractODTDocument(ctx, sourceName, raw)
 	default:
 		if isTextMedia(mediaType) {
 			text := strings.TrimSpace(string(raw))
@@ -208,6 +213,265 @@ func extractPPTXDocument(ctx context.Context, sourceName string, raw []byte) Ext
 		extraction.Warnings = appendIfMissing(extraction.Warnings, "pptx_text_extraction_empty")
 	}
 	return extraction
+}
+
+func extractRTFDocument(ctx context.Context, sourceName string, raw []byte) Extraction {
+	extraction := Extraction{MediaType: "application/rtf",
+		AppHint:  deskmanifest.DocumentCustodianName(),
+		Adapter:  "rtf_pandoc_markdown",
+		Metadata: map[string]any{"source_name": strings.TrimSpace(sourceName)}}
+	text, warnings := runDocumentToolOnTempFile(ctx, "pandoc", []string{"-f", "rtf", "-t", "markdown"}, ".rtf", raw, nil)
+	extraction.Warnings = append(extraction.Warnings, warnings...)
+	if strings.TrimSpace(text) == "" {
+		extraction.Adapter = "rtf_plain_text_projection"
+		extraction.Warnings = appendIfMissing(extraction.Warnings, "rtf_pandoc_unavailable_or_empty")
+		text = extractRTFPlainText(raw)
+	}
+	extraction.Text = strings.TrimSpace(text)
+	extraction.Selectors = markdownStructureSelectors(extraction.Text)
+	if strings.TrimSpace(extraction.Text) == "" {
+		extraction.Warnings = appendIfMissing(extraction.Warnings, "rtf_text_extraction_empty")
+	}
+	return extraction
+}
+
+func extractODTDocument(ctx context.Context, sourceName string, raw []byte) Extraction {
+	extraction := Extraction{MediaType: "application/vnd.oasis.opendocument.text",
+		AppHint:  deskmanifest.DocumentCustodianName(),
+		Adapter:  "odt_pandoc_markdown",
+		Metadata: map[string]any{"source_name": strings.TrimSpace(sourceName)}}
+	text, warnings := runDocumentToolOnTempFile(ctx, "pandoc", []string{"-f", "odt", "-t", "markdown"}, ".odt", raw, nil)
+	extraction.Warnings = append(extraction.Warnings, warnings...)
+	if strings.TrimSpace(text) == "" {
+		extraction.Adapter = "odt_content_xml_projection"
+		extraction.Warnings = appendIfMissing(extraction.Warnings, "odt_pandoc_unavailable_or_empty")
+		text = extractODTTextFromZip(raw)
+	}
+	extraction.Text = strings.TrimSpace(text)
+	extraction.Selectors = markdownStructureSelectors(extraction.Text)
+	if strings.TrimSpace(extraction.Text) == "" {
+		extraction.Warnings = appendIfMissing(extraction.Warnings, "odt_text_extraction_empty")
+	}
+	return extraction
+}
+
+func isRTFLetter(b byte) bool { return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+func isRTFDigit(b byte) bool  { return b >= '0' && b <= '9' }
+
+// extractRTFPlainText projects RTF to plain words when pandoc is absent: destination groups go, control words give way to their text or spacing, and escaped characters decode.
+func extractRTFPlainText(raw []byte) string {
+	s := stripRTFDestinations(string(raw))
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c == '{' || c == '}' {
+			i++
+			continue
+		}
+		if c == '\\' {
+			if i+1 >= len(s) {
+				i++
+				continue
+			}
+			n := s[i+1]
+			if n == '\'' && i+3 < len(s) {
+				if v, err := strconv.ParseUint(s[i+2:i+4], 16, 8); err == nil {
+					b.WriteRune(rune(v))
+					i += 4
+					continue
+				}
+				i += 2
+				continue
+			}
+			switch n {
+			case '\\', '{', '}':
+				b.WriteByte(n)
+				i += 2
+				continue
+			case '~':
+				b.WriteByte(' ')
+				i += 2
+				continue
+			case '-', '_', '\n', '\r':
+				i += 2
+				if n == '\r' && i < len(s) && s[i] == '\n' {
+					i++
+				}
+				continue
+			}
+			if !isRTFLetter(n) {
+				i += 2
+				continue
+			}
+			j := i + 1
+			for j < len(s) && isRTFLetter(s[j]) {
+				j++
+			}
+			word := s[i+1 : j]
+			num := 0
+			hasNum := false
+			if j < len(s) && (s[j] == '-' || isRTFDigit(s[j])) {
+				start := j
+				if s[j] == '-' {
+					j++
+				}
+				for j < len(s) && isRTFDigit(s[j]) {
+					j++
+				}
+				if v, err := strconv.Atoi(s[start:j]); err == nil {
+					num, hasNum = v, true
+				}
+			}
+			if j < len(s) && s[j] == ' ' {
+				j++
+			}
+			switch word {
+			case "u":
+				if hasNum {
+					u := num
+					if u < 0 {
+						u += 65536
+					}
+					b.WriteRune(rune(u))
+				}
+				if j < len(s) && s[j] != '\\' && s[j] != '{' && s[j] != '}' {
+					j++ // the substitute character RTF writes after \uN
+				}
+			case "par", "sect", "page":
+				b.WriteString("\n\n")
+			case "line":
+				b.WriteString("\n")
+			case "tab":
+				b.WriteByte('\t')
+			case "emdash":
+				b.WriteRune('—')
+			case "endash":
+				b.WriteRune('–')
+			case "lquote":
+				b.WriteRune('‘')
+			case "rquote":
+				b.WriteRune('’')
+			case "ldblquote":
+				b.WriteRune('“')
+			case "rdblquote":
+				b.WriteRune('”')
+			case "bullet":
+				b.WriteRune('•')
+			}
+			i = j
+			continue
+		}
+		if c == '\r' || c == '\n' || c == '\t' {
+			b.WriteByte(' ')
+			i++
+			continue
+		}
+		if c >= 0x80 {
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if r == utf8.RuneError && size <= 1 {
+				b.WriteRune(rune(c))
+				i++
+			} else {
+				b.WriteRune(r)
+				i += size
+			}
+			continue
+		}
+		b.WriteByte(c)
+		i++
+	}
+	lines := strings.Split(b.String(), "\n")
+	var out []string
+	for _, line := range lines {
+		line = strings.Join(strings.Fields(line), " ")
+		if line != "" || (len(out) > 0 && out[len(out)-1] != "") {
+			out = append(out, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+func stripRTFDestinations(s string) string {
+	prefixes := []string{`\fonttbl`, `\colortbl`, `\stylesheet`, `\info`, `\pict`, `\header`, `\footer`, `\headerl`, `\headerr`, `\footerl`, `\footerr`, `\footnote`, `\field`, `\*\`}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '{' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		j := i + 1
+		skip := false
+		for _, p := range prefixes {
+			if strings.HasPrefix(s[j:], p) {
+				skip = true
+				break
+			}
+		}
+		if !skip {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		depth := 1
+		for j < len(s) && depth > 0 {
+			if s[j] == '\\' && j+1 < len(s) {
+				j += 2
+				continue
+			}
+			if s[j] == '{' {
+				depth++
+			} else if s[j] == '}' {
+				depth--
+			}
+			j++
+		}
+		i = j
+	}
+	return b.String()
+}
+
+func extractODTTextFromZip(raw []byte) string {
+	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return ""
+	}
+	var content []byte
+	for _, file := range reader.File {
+		if file.Name != "content.xml" {
+			continue
+		}
+		rc, err := file.Open()
+		if err != nil {
+			return ""
+		}
+		data, err := io.ReadAll(io.LimitReader(rc, maxImportedContentBytes))
+		_ = rc.Close()
+		if err != nil {
+			return ""
+		}
+		content = data
+		break
+	}
+	if len(content) == 0 {
+		return ""
+	}
+	text := string(content)
+	paragraphRE := regexp.MustCompile(`(?is)<text:p(?:\s+[^>]*)?>(.*?)</text:p>`)
+	tagRE := regexp.MustCompile(`(?s)<[^>]+>`)
+	breaks := strings.NewReplacer("<text:tab/>", "\t", "<text:line-break/>", "\n")
+	var parts []string
+	for _, match := range paragraphRE.FindAllStringSubmatch(text, -1) {
+		inner := tagRE.ReplaceAllString(breaks.Replace(match[1]), "")
+		if inner = strings.TrimSpace(htmlEntityText(inner)); inner != "" {
+			parts = append(parts, inner)
+		}
+	}
+	if len(parts) == 0 {
+		plain := tagRE.ReplaceAllString(text, " ")
+		return strings.TrimSpace(strings.Join(strings.Fields(htmlEntityText(plain)), " "))
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n\n"))
 }
 
 // runDocumentToolOnTempFile runs a document tool on raw bytes, sandboxed

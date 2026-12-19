@@ -22,10 +22,11 @@ async function kept(e: FM.Entry, storage: Storage): Promise<M.DocText | null> {
 export function docOf(e: FM.Entry, t: M.DocText): Doc | null {
   const kind = M.kindOfName(e.name);
   if (!kind) return null;
+  const word = kind === 'pdf' ? 'page' : (kind === 'epub' ? 'chapter' : (kind === 'pptx' ? 'slide' : 'section'));
   const parts: NonNullable<Doc['parts']> = [];
   t.sections.forEach((s, i) => {
     const text = t.blocks.slice(s.start, s.start + s.count).filter((b) => b.kind !== 'code' && b.text !== '').map((b) => b.text).join('\n');
-    if (text !== '') parts.push({ label: `${kind === 'pdf' ? 'page' : 'chapter'} ${i + 1}${s.title ? ': ' + s.title : ''}`, text, block: s.start });
+    if (text !== '') parts.push({ label: `${word} ${i + 1}${s.title ? ': ' + s.title : ''}`, text, block: s.start });
   });
   if (parts.length === 0) return null;
   return { id: 'imported:' + M.idOf(e.name), kind: 'document', title: M.titleOf(e.name), text: '', date: e.modified, source: 'Imported documents', address: M.addressOf(M.idOf(e.name)), parts, key: `${e.size}|${e.modified ?? ''}` };

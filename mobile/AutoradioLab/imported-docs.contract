@@ -1,12 +1,13 @@
-// Imported documents: the PDFs and e-books the person imports to read and hear. They are files on the person's computer (the Imported documents folder of Files),
-// so any device signed in to the same computer lists them. `imported:` is the place (a list, Add); `doc:<id>` is one document, read on
-// screen (a PDF as its pages or as text, an EPUB as text), read aloud from where the listener is, and searched. States and actions are in
+// Imported documents: files, web pages and pasted text the person imports to read and hear (PDF, EPUB, Word, slides, web pages, Markdown and text). They live in the Imported
+// documents folder of Files on the person's computer, so any device signed in to the same computer lists them. `imported:` is the place (a list, Add); `doc:<id>` is one
+// document, read on screen (a PDF as its pages or as text, everything else as text), read aloud from where the listener is, and searched. States and actions are in
 // members-imported.contract. Built from the shared design components in ui.contract; no one-off styles.
 // An open document has no header, tabs, actions, find field or stepper above it (owner, 2026-11-16): the page fills the screen to the top of the
 // bar, and its controls are the content row in the bar's lens (content.contract: doc-read, doc-queue, doc-toc, doc-find, doc-hit-<n>, doc-mode-*,
 // doc-prev, doc-next, doc-position, doc-close).
-// testIds here: reader-import, reader-list, reader-row-<id>, reader-empty, reader-error, reader-note, doc-block-<n>, doc-frame, doc-pages,
-// doc-prev-end, doc-next-end; page-title on the places and on a document that is opening or missing.
+// testIds here: reader-import, reader-url-input, reader-url-add, reader-paste-toggle, reader-paste-title, reader-paste-body, reader-paste-add,
+// reader-list, reader-row-<id>, reader-empty, reader-error, reader-note, doc-block-<n>, doc-frame, doc-pages, doc-prev-end, doc-next-end;
+// page-title on the places and on a document that is opening or missing.
 use Theme, PageList from "@choir/autoradio"
 use ImportedList, ImportedDocInfo, ImportedSection, ImportedBlock from "./imported-types.contract"
 use SkeletonBody from "./transitions.contract"
@@ -19,6 +20,16 @@ component ImportedDocsPage
     lbNote: string
     lbImport: action
     lbPicked: action
+    lbUrl: string
+    lbEditUrl: action
+    lbImportUrl: action
+    lbPasteOpen: bool
+    lbTogglePaste: action
+    lbPasteTitle: string
+    lbEditPasteTitle: action
+    lbPasteBody: string
+    lbEditPasteBody: action
+    lbImportText: action
     openPage: action
   view
     PageScroll(id="imported")
@@ -31,20 +42,39 @@ component ImportedDocsPage
           EmptyState(message=lbList.message, detail="", testId="reader-error")
       if lbList.status == "empty"
         Emerge(delay=th.staggerMs)
-          EmptyState(message="Import a PDF or an EPUB to read it here, hear it read aloud and search it. It is kept on your computer.", detail="", testId="reader-empty")
-            button press=lbImport testId="reader-import" appearance="none" aria-label="Import a PDF or an EPUB"
-              Btn(label="Import a PDF or an EPUB", primary=false, wide=false)
+          EmptyState(message="Import a file, web page, or pasted text to read it here, hear it read aloud and search it. It is kept on your computer.", detail="", testId="reader-empty")
       if lbList.status == "ready"
-        Emerge(delay=th.staggerMs)
-          button press=lbImport testId="reader-import" appearance="none" aria-label="Import a PDF or an EPUB"
-            Btn(label="Import a PDF or an EPUB", primary=false, wide=false)
         Emerge(delay=(2 * th.staggerMs))
           PlainList(testId="reader-list")
             for r in lbList.rows key=r.id
               button press=openPage(r.address, r.title) testId=`reader-row-${r.id}` appearance="none" width="100%" aria-label=`Open ${r.title}`
                 LineRow(label=r.title, detail=r.detail, trailing="", chevron=true)
+      // Importing: a file through the system picker, a web page through the computer's parser, or text pasted here.
+      column gap=10 width="100%" box-sizing="border-box"
+        Emerge(delay=th.staggerMs)
+          row align-items="center" gap=8 width="100%"
+            button press=lbImport testId="reader-import" appearance="none" aria-label="Import file"
+              Btn(label="Import file", primary=false, wide=false)
+        Emerge(delay=th.staggerMs)
+          row align-items="center" gap=8 width="100%"
+            input value=lbUrl input=lbEditUrl submit=lbImportUrl placeholder="Paste a web address…" aria-label="Web address to import" testId="reader-url-input" enterkeyhint="go" flex=1 min-width=0 min-height=44
+              font-family=th.fontText font-size=16 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+            button press=lbImportUrl testId="reader-url-add" appearance="none" aria-label="Import web address"
+              Btn(label="Import URL", primary=false, wide=false)
+        Emerge(delay=th.staggerMs)
+          column gap=8 width="100%" box-sizing="border-box"
+            button press=lbTogglePaste testId="reader-paste-toggle" appearance="none" aria-label=(lbPasteOpen ? "Close paste" : "Paste text")
+              Btn(label=(lbPasteOpen ? "Close paste" : "Paste text"), primary=false, wide=false)
+            if lbPasteOpen
+              column gap=8 width="100%" box-sizing="border-box"
+                input value=lbPasteTitle input=lbEditPasteTitle placeholder="Title (optional)" aria-label="Title (optional)" testId="reader-paste-title" min-height=44
+                  font-family=th.fontText font-size=16 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+                textarea value=lbPasteBody input=lbEditPasteBody placeholder="Paste text or Markdown…" aria-label="Pasted text" testId="reader-paste-body" appearance="none" width="100%" min-height=180 box-sizing="border-box"
+                  font-family=th.fontText font-size=17 line-height=1.5 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+                button press=lbImportText testId="reader-paste-add" appearance="none" aria-label="Save pasted text"
+                  Btn(label="Save pasted text", primary=false, wide=false)
       // The system file picker (Add) opens this input; its copy lands under app:/tmp/picked.
-      input type="file" id="lib-pick" change=lbPicked aria-label="Choose a PDF or an EPUB to import" width=1 height=1 opacity=0
+      input type="file" id="lib-pick" change=lbPicked aria-label="Choose a file to import" width=1 height=1 opacity=0
 
 // One paragraph, heading, quote or list item. A tap chooses it (read aloud starts here) and lights it. Choosing
 // changes only the background colour: the padding is the same either way, so nothing moves.
@@ -80,7 +110,7 @@ component DocPage
     address: string
     title: string
   derive pdf = ldInfo.kind == "pdf"
-  derive unitWord = pdf ? "Page" : "Chapter"
+  derive unitWord = pdf ? "Page" : (ldInfo.kind == "pptx" ? "Slide" : (ldInfo.kind == "epub" ? "Chapter" : "Section"))
   view
     if ldInfo.address != address or ldInfo.status == "loading"
       PageScroll(id="doc-loading")
@@ -113,6 +143,6 @@ component DocPage
             ChipFace(label="‹ Previous", selected=false)
           button press=ldGo(ldSec + 1) testId="doc-next-end" appearance="none" aria-label=`Next ${unitWord}`
             ChipFace(label="Next ›", selected=false)
-        if not pdf
+        if ldInfo.kind == "epub" or ldInfo.kind == "docx" or ldInfo.kind == "pptx"
           text "Pictures in the document are not shown yet." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
         box width="100%" height=44
