@@ -151,6 +151,16 @@ var (
 			Key{Table: "computer_key_unwrap_approvals", Column: "approver", By: "id", Proof: true},
 			// A guest address bound on a site (station R1): the account ran a computer there.
 			Key{Table: "site_guests", Column: "user_id", By: "id", Proof: true},
+			// Automated Media Team distribution desk (Track 4b): operational records
+			// owned by the account in Store B; their presence means the account used
+			// the platform, so they refuse the account rather than being half deleted.
+			Key{Table: "distribution_takes", Column: "owner_id", By: "id", Proof: true},
+			Key{Table: "distribution_drafts", Column: "owner_id", By: "id", Proof: true},
+			Key{Table: "distribution_approvals", Column: "owner_id", By: "id", Proof: true},
+			Key{Table: "distribution_claims", Column: "owner_id", By: "id", Proof: true},
+			Key{Table: "distribution_claim_settlements", Column: "owner_id", By: "id", Proof: true},
+			Key{Table: "distribution_metrics", Column: "owner_id", By: "id", Proof: true},
+			Key{Table: "distribution_lessons", Column: "owner_id", By: "id", Proof: true},
 		)
 		// The control database encodes the owner in the route slot id "computer:<owner>:<computer>".
 		for _, t := range []string{"computer_version_route_slots", "computer_version_route_transition_receipts", "computer_version_route_authorization_evidence", "computer_version_route_authority_modes"} {

@@ -160,7 +160,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func forbidden(w http.ResponseWriter) {
-	writeJSON(w, http.StatusForbidden, errorBody{Error: "the autoradio namespace is reserved for the server"})
+	writeJSON(w, http.StatusForbidden, errorBody{Error: "the autoradio and distribution namespaces are reserved for the server"})
 }
 
 // reservedRequest reports whether a claim request names the reserved

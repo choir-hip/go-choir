@@ -25,6 +25,10 @@ const (
 	AutoradioAgent = "autoradio-dj"
 	// AutoradioNamespace is the prefix of every reserved agent slug and tag.
 	AutoradioNamespace = "autoradio"
+	// DistributionNamespace is the prefix of the Distribution desk's reserved
+	// agent slug and tags (K16 Track 4b). Generic claim routes refuse it so a
+	// client cannot forge a distribution forecast or rule settlement.
+	DistributionNamespace = "distribution"
 	// AutoradioHeardRule is the one rule of the closed registry, bound to
 	// AutoradioAgent.
 	AutoradioHeardRule = "autoradio_heard"
@@ -91,13 +95,15 @@ var (
 // hyphen-led variant (" Autoradio-DJ", "-autoradio-dj") is reserved
 // while "my-autoradio" is not. Slug trims only hyphens, so "_autoradio" is not.
 func IsReservedAgent(name string) bool {
-	return strings.HasPrefix(Slug(name), AutoradioNamespace)
+	slug := Slug(name)
+	return strings.HasPrefix(slug, AutoradioNamespace) || strings.HasPrefix(slug, DistributionNamespace)
 }
 
-// IsReservedTag reports whether a tag begins "autoradio" in any case, once
-// trimmed.
+// IsReservedTag reports whether a tag begins a reserved namespace ("autoradio"
+// or "distribution") in any case, once trimmed.
 func IsReservedTag(tag string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(tag)), AutoradioNamespace)
+	lower := strings.ToLower(strings.TrimSpace(tag))
+	return strings.HasPrefix(lower, AutoradioNamespace) || strings.HasPrefix(lower, DistributionNamespace)
 }
 
 // IsReservedRecord reports whether a calibration record (a claim or a

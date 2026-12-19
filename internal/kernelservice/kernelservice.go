@@ -116,7 +116,9 @@ var builtin = []Manifest{
 		"choir.retrieval_manifest", "choir.publication_source_entity", "choir.publication_transclusion",
 		"choir.publication_policy", "choir.verifier_attestation", "choir.publication_resolved_blocks",
 		"choir.publication_check", "choir.support_judgement", "choir.entity", "choir.entity_review",
-		"choir.entity_stopword", "choir.podcast_episode", "choir.podcast_transcript", "choir.podcast_clip", "choir.podcast_feed", "choir.podcast_index", "choir.take", "choir.take_audio", "choir.take_outcome", "choir.software_release", "choir.package_release", "choir.release_listing",
+		"choir.entity_stopword", "choir.podcast_episode", "choir.podcast_transcript", "choir.podcast_clip", "choir.podcast_feed", "choir.podcast_index", "choir.take", "choir.take_audio", "choir.take_outcome",
+		"choir.distribution_draft", "choir.distribution_approval", "choir.distribution_metric", "choir.distribution_lesson",
+		"choir.software_release", "choir.package_release", "choir.release_listing",
 		"choir.package_force_request",
 		// Graph event identity (G1 step 1b): the event and the capture's claim.
 		"choir.event_projection", "choir.event_claim",

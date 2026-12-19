@@ -446,6 +446,14 @@ func TestPersonalizationRegistryNoHiddenDossiers(t *testing.T) {
 		"choir.package_release":             true,
 		"choir.release_listing":             true,
 		"choir.package_force_request":       true,
+		// Automated Media Team distribution desk: operational Store B records
+		// (drafts, owner-act approval receipts, externally ingested metric
+		// readings, settled forecast lessons). They model editorial operations,
+		// not anyone's person or preferences.
+		"choir.distribution_draft":    true,
+		"choir.distribution_approval": true,
+		"choir.distribution_metric":   true,
+		"choir.distribution_lesson":   true,
 	}
 
 	nonPersonalizationEdgeKinds := map[string]bool{

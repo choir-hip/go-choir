@@ -277,6 +277,14 @@ func DefaultRegistry() *Registry {
 		{Kind: "choir.take", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeRow"},
 		{Kind: "choir.take_audio", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeAudioRow"},
 		{Kind: "choir.take_outcome", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeOutcomeRow"},
+		// K16 Track 4b Automated Media Team distribution records (Seam 3):
+		// draft, owner-act approval, external metric snapshot and lesson.
+		// corpusd is the sole writer; the first-party distribution package
+		// desk owns the namespaced choir.app.distribution.* kinds.
+		{Kind: "choir.distribution_draft", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "distribution.DistributionDraft"},
+		{Kind: "choir.distribution_approval", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "distribution.ApprovalRow"},
+		{Kind: "choir.distribution_metric", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "distribution.MetricSnapshot"},
+		{Kind: "choir.distribution_lesson", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "distribution.Lesson"},
 		// Graph event identity (G1 step 1b, docs/design/
 		// graph-event-identity-2026-12-09.md section 3): one event per
 		// occurrence, keyed by the guest's event id (the object stores the

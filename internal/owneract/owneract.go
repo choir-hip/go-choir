@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -100,6 +101,12 @@ const (
 	// WM8 rev2: host-authoritative opt-in; the proxy never trusts guest VM
 	// self-attestation).
 	ActAnonAggregateSubmit = "worldmachine.anon_aggregate.submit"
+	// ActDistributionPublish is an explicit owner authorization to publish one
+	// exact distribution draft version to an exact sorted set of platforms
+	// (K16 Track 4b Automated Media Team). Its computer id is
+	// PlatformComputerID; corpusd verifies the receipt before recording the
+	// approval or posting anywhere.
+	ActDistributionPublish = "distribution.publish"
 )
 
 // TexturePublishSubject builds the signed owner-act subject binding one exact
@@ -116,6 +123,28 @@ func TexturePublishSubject(docID, revisionID string) map[string]any {
 func AnonAggregateSubmitSubject(dayBucket string) map[string]any {
 	return map[string]any{
 		"day_bucket": strings.TrimSpace(dayBucket),
+	}
+}
+
+// DistributionPublishSubject builds the signed owner-act subject binding one
+// exact distribution draft, its version hash and the sorted platform list
+// authorized to publish for ActDistributionPublish.
+func DistributionPublishSubject(draftID, versionHash string, platforms []string) map[string]any {
+	sorted := make([]string, 0, len(platforms))
+	seen := map[string]bool{}
+	for _, p := range platforms {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		sorted = append(sorted, p)
+	}
+	sort.Strings(sorted)
+	return map[string]any{
+		"draft_id":     strings.TrimSpace(draftID),
+		"version_hash": strings.TrimSpace(versionHash),
+		"platforms":    sorted,
 	}
 }
 

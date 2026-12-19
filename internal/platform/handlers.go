@@ -65,6 +65,9 @@ type Handler struct {
 	// docs/design/platform-operator-account-2026-11-06.md). Empty: no
 	// account holds it.
 	platformOperatorUsers map[string]bool
+	// distributionOwnerActs verifies the owneract.ActDistributionPublish
+	// receipt on internal approval routes (K16 Track 4b).
+	distributionOwnerActs *OwnerActAuthority
 }
 type healthResponse struct {
 	Status  string         `json:"status"`
