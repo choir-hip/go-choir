@@ -1015,7 +1015,7 @@ func StoryRelatedAndPredictions(snap *Snapshot, storyDocID string, extraTopical 
 		items := neighborhoodFiltered(snap, NeighborhoodQuery{
 			Entities: topical,
 		}, func(ev Event) bool {
-			return !IsOwnerPrivateEvent(ev) && !ev.Envelope.Sealed && !IsCaptureCompressionEvent(ev)
+			return !IsOwnerPrivateEvent(ev) && !ev.Envelope.Sealed && !IsCaptureCompressionEvent(ev) && !IsBeatStructuralEvent(ev)
 		}, backingsByEvent)
 
 		for _, it := range items {

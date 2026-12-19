@@ -190,7 +190,7 @@ func sanitizeSnapshotForAnonAggregate(snap *Snapshot) *Snapshot {
 		out.Sources[id] = src
 	}
 	for id, ev := range snap.Events {
-		if IsOwnerPrivateEvent(ev) || ev.Envelope.Sealed || IsCaptureCompressionEvent(ev) {
+		if IsOwnerPrivateEvent(ev) || ev.Envelope.Sealed || IsCaptureCompressionEvent(ev) || IsBeatStructuralEvent(ev) {
 			continue
 		}
 		out.Events[id] = ev

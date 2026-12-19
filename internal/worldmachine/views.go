@@ -407,7 +407,7 @@ func MatchSource(snap *Snapshot, sourceID, senderEntityID string) []DeliveryMatc
 		if ev.Envelope.Stroke != StrokeForecast {
 			continue
 		}
-		if IsCaptureCompressionEvent(ev) {
+		if IsCaptureCompressionEvent(ev) || IsBeatStructuralEvent(ev) {
 			continue
 		}
 		if _, settled := snap.Settlements[ev.Envelope.ID]; settled {

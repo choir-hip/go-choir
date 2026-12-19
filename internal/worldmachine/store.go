@@ -1457,7 +1457,16 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 			witnessEventID  string
 			superseded      bool
 		)
-		if IsProminenceEvent(fc) {
+		if IsBeatValueForecastEvent(fc) {
+			vchk, err := BeatValueCheck(snap, forecastEventID, now)
+			if err != nil {
+				return HorizonSettlement{}, err
+			}
+			liveMet = vchk.LiveMet
+			witnessSourceID = vchk.WitnessSourceID
+			witnessEventID = vchk.WitnessEventID
+			superseded = vchk.Superseded
+		} else if IsProminenceEvent(fc) {
 			pchk, err := ProminenceCheck(snap, forecastEventID, now)
 			if err != nil {
 				return HorizonSettlement{}, err

@@ -725,6 +725,11 @@ func RecordParentGroundForecast(ctx context.Context, wm *Store, in ParentGroundF
 	if err != nil {
 		return Event{}, err
 	}
+	// A dormant beat has no wake-eligible work and issues no new ground
+	// forecasts (K15 slice 3b); it re-warms through the lifecycle sweep first.
+	if IsNewsroomBeat(parentID) && BeatLifecycle(snap, parentID) == BeatLifecycleDormant {
+		return Event{}, fmt.Errorf("%w: dormant beat %s issues no new ground forecasts", ErrInvalidInput, parentID)
+	}
 	// Carry active lineage lesson IDs onto the ground forecast (R28).
 	parentLessons := WorldModelLessons(snap, parentID)
 	lessonIDs := make([]string, 0, len(parentLessons))
@@ -917,6 +922,7 @@ type newsroomIndex struct {
 	beatSubtreeForecasts map[string]int                 // beatID -> forecasts authored in subtree
 	beatSubtreePromotion map[string]bool                // beatID -> promotion event in subtree
 	beatFoldedStories    map[string]int                 // beatID -> stories under dormant beats in subtree
+	beatFoldedStoryIDs   map[string][]string            // nearest live ancestor (or front) -> stories folded into it
 }
 
 func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
@@ -2814,15 +2820,23 @@ type NewsroomLessonSummary struct {
 // NewsroomNodeView summarizes one persistent addressable desk in the newsroom
 // hierarchy (front, beat, sub-beat, offbeats, or story Texture sub-RLM).
 type NewsroomNodeView struct {
-	EntityID             string                  `json:"entity_id"`
-	Role                 string                  `json:"role"`
-	Label                string                  `json:"label,omitempty"`
-	Slug                 string                  `json:"slug,omitempty"`
-	ParentEntityID       string                  `json:"parent_entity_id,omitempty"`
-	Emergent             bool                    `json:"emergent,omitempty"`
-	Lifecycle            BeatLifecycleState      `json:"lifecycle,omitempty"`
-	BeatOrigin           BeatOrigin              `json:"beat_origin,omitempty"`
-	FoldedStoryCount     int                     `json:"folded_story_count,omitempty"`
+	EntityID         string             `json:"entity_id"`
+	Role             string             `json:"role"`
+	Label            string             `json:"label,omitempty"`
+	Slug             string             `json:"slug,omitempty"`
+	ParentEntityID   string             `json:"parent_entity_id,omitempty"`
+	Emergent         bool               `json:"emergent,omitempty"`
+	Lifecycle        BeatLifecycleState `json:"lifecycle,omitempty"`
+	BeatOrigin       BeatOrigin         `json:"beat_origin,omitempty"`
+	FoldedStoryCount int                `json:"folded_story_count,omitempty"`
+	// WakeEligible is the derived capacity_budget view for beats: false for a
+	// dormant beat (no wake-eligible work). It is not a call quota. Absent on
+	// non-beat nodes.
+	WakeEligible *bool `json:"wake_eligible,omitempty"`
+	// FoldedStories lists, on the nearest live ancestor (or the front), the
+	// stories of dormant descendants that fold into it. The stories themselves
+	// stay under their own dormant beat; they are not counted twice.
+	FoldedStories        []NewsroomNodeView      `json:"folded_stories,omitempty"`
 	TopicEntities        []string                `json:"topic_entities,omitempty"`
 	TopicTags            []string                `json:"topic_tags,omitempty"`
 	OwnLessons           []NewsroomLessonSummary `json:"own_lessons,omitempty"`
@@ -3050,6 +3064,7 @@ func NewsroomTreeSnapshot(snap *Snapshot) NewsroomTreeView {
 			Lifecycle:            idx.beatLifecycleFor(beatID),
 			BeatOrigin:           beatOriginOfEntity(ent),
 			FoldedStoryCount:     idx.beatFoldedStories[beatID],
+			WakeEligible:         beatWakeEligiblePtr(idx.beatLifecycleFor(beatID)),
 			TopicEntities:        mapKeysSorted(idx.beatTopicEntities[beatID]),
 			TopicTags:            mapKeysSorted(idx.beatTopicTags[beatID]),
 			OwnLessons:           ownLessons,
@@ -3071,6 +3086,9 @@ func NewsroomTreeSnapshot(snap *Snapshot) NewsroomTreeView {
 			node.Stories = append(node.Stories, buildStoryNode(storyID))
 			view.TotalNodes++
 			view.TotalStories++
+		}
+		for _, storyID := range idx.beatFoldedStoryIDs[beatID] {
+			node.FoldedStories = append(node.FoldedStories, buildStoryNode(storyID))
 		}
 		return node
 	}
@@ -3097,6 +3115,9 @@ func NewsroomTreeSnapshot(snap *Snapshot) NewsroomTreeView {
 		}
 		for _, beatID := range idx.beatsByParent[NewsroomFrontEntityID] {
 			frontNode.FoldedStoryCount += idx.beatFoldedStories[beatID]
+		}
+		for _, storyID := range idx.beatFoldedStoryIDs[NewsroomFrontEntityID] {
+			frontNode.FoldedStories = append(frontNode.FoldedStories, buildStoryNode(storyID))
 		}
 		view.Front = &frontNode
 		view.TotalNodes++
