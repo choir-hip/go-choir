@@ -61,14 +61,16 @@ public struct SimplexSnapshot: Equatable, Sendable {
     }
 
     /// The canonical launch pose for frame zero. A saved snapshot always converges from this pose rather than
-    /// popping, so the first presented drawable matches the canonical launch artwork.
+    /// popping, so the first presented drawable matches the canonical launch artwork. Build 14: a lively 3D
+    /// tetrahedron (d = 2.85, E = 1.65, apex-up, a four-quantum cohort already circulating) that cools during
+    /// `loading` toward the flat Tetramark with a figure-skater spin. The 128-byte v1 layout is unchanged.
     public static func canonicalLaunch(wallMillis: Int64 = 0) -> SimplexSnapshot {
-        SimplexSnapshot(wallMillis: wallMillis, rng: 0x9E37_79B9_7F4A_7C15, dimension: 3.0,
-                        dimensionVelocity: 0, energy: 0.12,
+        SimplexSnapshot(wallMillis: wallMillis, rng: 0x9E37_79B9_7F4A_7C15, dimension: 2.85,
+                        dimensionVelocity: 0, energy: 1.65,
                         angles: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-                        omega: [0.18, 0.0, 0.0, 0.0, 0.0, 0.0],
+                        omega: [0.90, 0.0, 0.0, 0.0, 0.0, 0.0],
                         strokePhase: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-                        emissionAccumulator: 0, nextOrganism: 1, quantumSeed: 1, quantumSummary: 0)
+                        emissionAccumulator: 0, nextOrganism: 1, quantumSeed: 1, quantumSummary: 0x0000_0104)
     }
 
     public func validationError() -> String? {
@@ -77,7 +79,7 @@ public struct SimplexSnapshot: Equatable, Sendable {
         for i in 0..<6 {
             guard angles[i].isFinite, omega[i].isFinite, strokePhase[i].isFinite else { return "non-finite-array" }
         }
-        guard dimension >= 2.0 - 0.001, dimension <= 5.0 + 0.001 else { return "dimension-range" }
+        guard dimension >= 1.0 - 0.001, dimension <= 5.0 + 0.001 else { return "dimension-range" }
         guard energy >= -0.0001, energy <= 4.2001 else { return "energy-range" }
         for w in omega where abs(w) > 3.61 { return "omega-range" }
         return nil
@@ -333,7 +335,9 @@ public extension SimplexSnapshot {
         let dim = SimplexSnapshot.coolDimension(d0: Double(dimension),
                                                 v0: Double(dimensionVelocity),
                                                 e0: e0, t: t)
-        out.dimension = Float(min(5, max(2, dim.d)))
+        // A listening snapshot (d = 1, the speech line segment) relaxes toward the d = 2 triangle; every other
+        // snapshot stays at or above 2 exactly as before.
+        out.dimension = Float(min(5, max(dimension < 2 ? 1 : 2, dim.d)))
         out.dimensionVelocity = Float(dim.v)
         out.energy = Float(min(4.2, max(0, e)))
         out.emissionAccumulator = 0
@@ -341,7 +345,7 @@ public extension SimplexSnapshot {
     }
 
     private static func coolDimension(d0: Double, v0: Double, e0: Double, t: Double) -> (d: Double, v: Double) {
-        let x0 = min(3, max(0, d0 - 2))
+        let x0 = min(3, max(-1, d0 - 2))
         let v = min(3.6, max(-3.6, v0))
         if t <= 0 { return (2 + x0, v) }
         if e0 <= 0.38 {
@@ -441,7 +445,7 @@ public struct SimplexRestoreBlend: Equatable, Sendable {
 
     public func visibleDimension(live: Float, at time: Double) -> Float {
         let s = fraction(at: time)
-        return min(5, max(2, live + (1 - s) * (canonicalDimension - restoredDimension)))
+        return min(5, max(1, live + (1 - s) * (canonicalDimension - restoredDimension)))
     }
 
     public func visibleStrokePhase(live: [Float], at time: Double) -> [Float] {

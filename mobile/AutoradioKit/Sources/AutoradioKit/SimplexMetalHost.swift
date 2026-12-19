@@ -551,7 +551,6 @@ private final class RenderEngine: NSObject {
     private struct SlotBuffers {
         var uniforms: MTLBuffer?
         var strokes: MTLBuffer?
-        var boundQuanta: MTLBuffer?
         var freeQuanta: MTLBuffer?
         var bridges: MTLBuffer?
     }
@@ -697,12 +696,12 @@ private final class RenderEngine: NSObject {
         lastFrameTime = CACurrentMediaTime()
     }
 
-    // MARK: - Metal drawing (four pipelines in one pass, premultiplied source-over)
+    // MARK: - Metal drawing (wash, stroke, free-quantum, bridge pipelines in one pass, premultiplied source-over)
 
     private func render(_ frame: SimplexFrame, layer: CAMetalLayer) {
         guard let host, !host.isBackgrounded() else { return }
         guard let washPipeline, let strokePipeline, let quantumPipeline, let bridgePipeline else { return }
-        let empty = frame.washAlpha <= 0.0001 && frame.strokes.isEmpty && frame.boundQuanta.isEmpty && frame.freeQuanta.isEmpty && frame.bridges.isEmpty
+        let empty = frame.washAlpha <= 0.0001 && frame.strokes.isEmpty && frame.freeQuanta.isEmpty && frame.bridges.isEmpty
         if empty { return }
         // Final synchronous gate before acquiring a drawable / encoding any Metal command.
         guard !host.isBackgrounded() else { return }
@@ -744,15 +743,7 @@ private final class RenderEngine: NSObject {
             encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 0)
             encoder.setVertexBuffer(strokeBuffer, offset: 0, index: 1)
             encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 28 * 6, instanceCount: frame.strokes.count)
-        }
-
-        if !frame.boundQuanta.isEmpty, let boundBuffer = upload(frame.boundQuanta, into: &slots[slotIndex].boundQuanta) {
-            encoder.setRenderPipelineState(quantumPipeline)
-            encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 0)
-            encoder.setVertexBuffer(boundBuffer, offset: 0, index: 1)
-            encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: frame.boundQuanta.count)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: SimplexMetalShaders.strokeSegments * 6, instanceCount: frame.strokes.count)
         }
 
         if !frame.freeQuanta.isEmpty, let freeBuffer = upload(frame.freeQuanta, into: &slots[slotIndex].freeQuanta) {
@@ -768,7 +759,7 @@ private final class RenderEngine: NSObject {
             encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 0)
             encoder.setVertexBuffer(bridgeBuffer, offset: 0, index: 1)
             encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 24 * 6, instanceCount: frame.bridges.count)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: SimplexMetalShaders.bridgeSegments * 6, instanceCount: frame.bridges.count)
         }
 
         encoder.endEncoding()

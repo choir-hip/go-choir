@@ -121,8 +121,8 @@ describe('G4 the launcher menu is glassy like the bottom dock', () => {
     const field = launcher.slice(launcher.indexOf('testId="launcher-search"') - 700, launcher.indexOf('testId="launcher-search"'));
     expect(field).toContain('background-color=th.fg opacity=0.05');
   });
-  test('the key glyphs, the breath between groups (no divider line) and the deck rows are kept', () => {
-    expect(launcher).toContain('Breath(size=12)'); expect(launcher).not.toContain('CeramicDivider');
+  test('the key glyphs, the Gzhel ornament between groups (no divider line) and the deck rows are kept', () => {
+    expect(launcher).toContain('CeramicOrnament()'); expect(launcher).not.toContain('CeramicDivider');
     expect(launcher).toContain('stroke=th.accent');
     expect(launcher).toContain('min-height=64 padding="6px 2px"');
     expect(launcher).toContain('testId=`launcher-open-${address}`');

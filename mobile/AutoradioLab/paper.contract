@@ -8,6 +8,7 @@
 use Theme, ChoirAuth from "@choir/autoradio"
 use PaperFront, PaperBand, PaperItem from "./paper-types.contract"
 use Card, CardFill, Btn, BarClear, sectionName, SegmentedTrack, SegmentFace, ChoiceWord, Emerge, Breath, dyn from "./ui.contract"
+use MastheadOrnament, CeramicOrnament from "./ornament.contract"
 use FirstRunCard from "./onboarding.contract"
 
 // The two actions of a story, one form everywhere (a card, a brief, a follow-up): an icon and one short word each on one line, Play in the accent and
@@ -212,6 +213,7 @@ component PaperPage
             row justify-content="space-between" width="100%"
               text ((pfront.viewId == "front" or pfront.viewId == "mine" or pfront.viewLabel == "") ? "" : pfront.viewLabel) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted testId="paper-section-title"
               text pfront.updated font-family=th.fontLabel font-size="-exact-caption1" color=th.muted testId="paper-updated"
+            MastheadOrnament()
           // the views: Front page and My edition as a segmented pair, then the categories the paper has (its live section list, in house order) as quiet chips
           column gap=10 width="100%"
             SegmentedTrack(testId="paper-views")
@@ -226,7 +228,7 @@ component PaperPage
               row flex-wrap="wrap" gap=8 width="100%" testId="paper-sections"
                 for sec in pfront.sections key=sec.id
                   ViewChip(vid=sec.id, label=sec.label, segment=false)
-          Breath(size=8)
+          CeramicOrnament()
           // My edition: what it is built from, and the way to change it (the edit page is `onboarding:edit`, the topic tree with the saved picks preselected; the paper has no other edit link: the owner asked for it in My edition)
           if pfront.viewId == "mine"
             column gap=10 width="100%" align-items="flex-start"

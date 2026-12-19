@@ -266,9 +266,9 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     expect(contract).not.toContain('SegmentFace');
     expect(contract).not.toContain('radiusPill');
   });
-  test('18d: Related stories & segments sits under a breath of space (no divider line) below the queue with open and + Queue actions', () => {
+  test('18d: Related stories & segments sits under a Gzhel ornament (no divider line) below the queue with open and + Queue actions', () => {
     expect(contract).toContain('if rp.related.length > 0');
-    expect(contract).toContain('Breath(size=12)'); expect(contract).not.toContain('CeramicDivider');
+    expect(contract).toContain('CeramicOrnament()'); expect(contract).not.toContain('CeramicDivider');
     expect(contract).toContain('testId="radio-related"');
     expect(contract).toContain('SectionHeader(label="Related stories & segments")');
     expect(contract).toContain('press=queueLater(rel.queueKind, rel.route, rel.title)');

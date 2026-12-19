@@ -7,7 +7,7 @@
 // place-<slug> (radio, notebook, paper, textures, files, mail, books, podcasts, settings as glyphs; activity, told, components in More), launcher-nohits.
 use Theme, PageList, LauncherData, LauncherHit from "@choir/autoradio"
 use Layer, stackName, kindOf, kindWord, isFixed, pageName, SectionHeader, Breath from "./ui.contract"
-use SearchGlyph from "./ornament.contract"
+use SearchGlyph, CeramicOrnament from "./ornament.contract"
 
 // A well inside the glass sheet (owner, 2026-12-18: the sheet should be glassy like the bottom input area): a faint wash of the text colour, not a solid slab (and no outline: the design rule),
 // so the glass shows through the key glyphs, the deck and the lists. Same props as Card; the wash sits under the content as the lens's does (bar.contract).
@@ -174,7 +174,7 @@ component Launcher
                 KeyGlyph(slug="imported", name="Imported documents", address="imported:", cols=3)
                 KeyGlyph(slug="podcasts", name="Podcasts", address="podcasts:", cols=3)
                 KeyGlyph(slug="settings", name="Settings", address="settings:root", cols=3)
-            Breath(size=12)
+            CeramicOrnament()
             SectionHeader(label="In the deck, top first")
             GlassWell(testId="launcher-deck-card", minHeight=0)
               column width="100%" padding="4px 14px" box-sizing="border-box" gap=0

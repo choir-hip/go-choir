@@ -1,9 +1,52 @@
 // Editorial ornaments: pure Exact SVG bound solely to theme tokens (th.accent, th.accent2, th.fg, th.muted), adapting to every theme. Respects th.reducedMotion strictly.
-// The masthead double rule and the mid-page divider are gone (Rothko, 2026-12-19: no line structures a page; type, negative space and tonal fields do: ui.contract `Breath`).
+// No line structures a page (Rothko, 2026-12-19: type, negative space and tonal fields do: ui.contract `Breath`). The Gzhel brushwork motifs are back (owner, 2026-12-19: "The gzhel designs were good though. And they were color palette matching")
+// as pure theme-coloured ornaments with every horizontal line removed: MastheadOrnament and CeramicOrnament.
 use Theme from "@choir/autoradio"
 
 keyframes ornamentBreathe
   50% opacity=0.42
+
+// The masthead Gzhel ornament: ONLY the centered four-petal diamond rosette with symmetric brushstroke leaves, sweeping tendrils and terminal
+// dots, painted in the theme's own accent and accent2 (it recolours with every theme). No line of any kind: the rosette stands alone on the page.
+// Graces AUTORADIO and AUTOPAPER so both pages feel like facing plates of the same porcelain edition.
+component MastheadOrnament
+  inject
+    th: Theme
+  view
+    row justify-content="center" width="100%" aria-hidden=true pointer-events="none"
+      svg viewBox="0 0 96 16" width=96 height=16 fill="none" pointer-events="none"
+        // central four-petal Gzhel diamond rosette
+        path d="M48 1.5 C50 4.2 50 5.8 48 7.4 C46 5.8 46 4.2 48 1.5 Z" fill=th.accent
+        path d="M48 14.5 C50 11.8 50 10.2 48 8.6 C46 10.2 46 11.8 48 14.5 Z" fill=th.accent
+        path d="M41.5 8 C44.2 6 45.8 6 47.4 8 C45.8 10 44.2 10 41.5 8 Z" fill=th.accent
+        path d="M54.5 8 C51.8 6 50.2 6 48.6 8 C50.2 10 51.8 10 54.5 8 Z" fill=th.accent
+        circle cx=48 cy=8 r=1.15 fill=th.accent2
+        // symmetric brushstroke leaves (shaded cobalt slip)
+        path d="M38.5 6.6 C34.5 2.4 29 2.4 25.8 5.6 C29.8 6.6 34.4 7.1 38.5 6.6 Z" fill=th.accent fill-opacity=0.68
+        path d="M38.5 9.4 C34.5 13.6 29 13.6 25.8 10.4 C29.8 9.4 34.4 8.9 38.5 9.4 Z" fill=th.accent fill-opacity=0.68
+        path d="M57.5 6.6 C61.5 2.4 67 2.4 70.2 5.6 C66.2 6.6 61.6 7.1 57.5 6.6 Z" fill=th.accent fill-opacity=0.68
+        path d="M57.5 9.4 C61.5 13.6 67 13.6 70.2 10.4 C66.2 9.4 61.6 8.9 57.5 9.4 Z" fill=th.accent fill-opacity=0.68
+        // delicate sweeping porcelain tendrils and terminal dots
+        path d="M23.5 8 C18.5 4.4 13 4.4 8 8" stroke=th.accent2 stroke-width=1.15 stroke-linecap="round"
+        path d="M19.5 8.2 C16.6 10.8 13.4 11.2 10.6 9.8" stroke=th.accent2 stroke-width=1.0 stroke-linecap="round" stroke-opacity=0.72
+        path d="M72.5 8 C77.5 4.4 83 4.4 88 8" stroke=th.accent2 stroke-width=1.15 stroke-linecap="round"
+        path d="M76.5 8.2 C79.4 10.8 82.6 11.2 85.4 9.8" stroke=th.accent2 stroke-width=1.0 stroke-linecap="round" stroke-opacity=0.72
+        circle cx=4 cy=8 r=1.2 fill=th.accent2
+        circle cx=92 cy=8 r=1.2 fill=th.accent2
+
+// A light mid-page Gzhel section ornament: a tiny diamond with twin brushstroke petals and terminal dots, centered, in the theme's accent and
+// accent2. It marks a section break where a divider line used to be, and draws no line itself.
+component CeramicOrnament
+  inject
+    th: Theme
+  view
+    row justify-content="center" width="100%" padding="4px 0px" box-sizing="border-box" aria-hidden=true pointer-events="none"
+      svg viewBox="0 0 48 12" width=48 height=12 fill="none" pointer-events="none"
+        path d="M24 2 L27.5 6 L24 10 L20.5 6 Z" fill=th.accent fill-opacity=0.82
+        path d="M16.5 6 C13.5 3.6 10.2 3.8 8.2 6 C10.2 8.2 13.5 8.4 16.5 6 Z" fill=th.accent fill-opacity=0.52
+        path d="M31.5 6 C34.5 3.6 37.8 3.8 39.8 6 C37.8 8.2 34.5 8.4 31.5 6 Z" fill=th.accent fill-opacity=0.52
+        circle cx=4 cy=6 r=1.1 fill=th.accent2 fill-opacity=0.75
+        circle cx=44 cy=6 r=1.1 fill=th.accent2 fill-opacity=0.75
 
 // Live broadcast wave-diamond emblem beside the on-air status eyebrow. Static when paused or under Reduce Motion.
 component OnAirPulse

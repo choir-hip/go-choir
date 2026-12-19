@@ -292,14 +292,22 @@ printed; see the open problem in `testing-and-debugging.md`.
   passes from embedded MSL compiled once off the main thread via
   `MTLDevice.makeLibrary(source:options:)` (no `.metal` build phase): Cinnabar
   wash with breathing Rothko Chardonnay perimeter glow, darker-edge /
-  luminous-core painted Verdigris strings (Section 15), bound core wave-packets,
-  and unbound Chardonnay mediating-field crescents/bridges (Section 16). The
-  launch-to-dock camera is a logarithmic scale + cubic Bézier + Hermite retarget
-  (`SimplexTrajectorySolver`) into the anchor rect with an explicit
+  luminous-core painted Verdigris arms (Section 15: two separate bowed arms per
+  vertex, round brush tips, no black outline; bound energy brightens the stroke
+  core, never as orbs), and unbound Chardonnay mediating-field crescents/bridges
+  (Section 16). Each mode IS its simplex, at the dock button as much as at hero
+  size (no optical clamp): `listening` is the 1-simplex (one continuous Verdigris
+  line segment over -0.88...+0.88 of the radius, held horizontal, rippled by
+  multi-harmonic standing waves in the vertex shader driven by the speech
+  envelope, with a vocal idle shimmer), `paused` the 2-simplex triangle,
+  `playing` the 3-simplex tetrahedron and `thinking` the 4-simplex 5-cell;
+  the dimension glides continuously between them (`d` in [1, 5]). The launch camera (`SimplexTrajectorySolver`) has an explicit
   `.launchHold` trajectory phase while `phase == "loading"` (`dockT = 0`,
-  `washAlpha = 1`, canonical full-bleed pose regardless of anchor rect) that
-  starts its one 1.9 s smooth flight only on `.loading -> .docked` (or a direct
-  non-loading boot, never snapping); a mid-flight retarget captures the current
+  `washAlpha = 1`) that zooms the Simplex OUT from 2.55x to the centered hero
+  radius over 1.8 s (Reduce Motion: hero at once), regardless of anchor rect; on
+  `.loading -> .docked` (or a direct non-loading boot) one 1.35 s flight
+  (logarithmic scale + cubic Bézier + Hermite retarget) starts from the exact
+  live pose and radial velocity, never snapping; a mid-flight retarget captures the current
   `dockT` and resumes monotonically (`dockT` never decreases, `washAlpha =
   1 - dockT` never increases). `washAlpha` dissolves to premultiplied
   `(0,0,0,0)` at `dockT == 1`. Cross-launch state is an exact 128-byte

@@ -1,7 +1,7 @@
 // The Autoradio page (docs/design/autoradio-page-2026-11-17.md): the app opens here. It is the run sheet made readable: what is on air, what comes
 // next, how to talk to it, where to go, what was heard. It replaces the sheet that rose from the bar (that view is deleted); the bar's now-playing
 // line comes here. The model is shared code (radio-model.ts / radio-page.ts); this file only draws it and sends the gestures.
-// Type is the Autopaper's: the masthead and its ceramic double rule (ornament.contract), the headline face for titles, the label face for what describes,
+// Type is the Autopaper's: the masthead and its Gzhel rosette ornament, no rule (ornament.contract), the headline face for titles, the label face for what describes,
 // the action face for what is pressed (mobile/docs/typography.md). No second scale. No pills: tabs and actions are words with accent rules.
 // takes testIds: radio-takes, takes-record, takes-stop, takes-elapsed, takes-review, takes-transcript, takes-preview, takes-rerecord, takes-discard, takes-publish, takes-notice, takes-mine-<n>, takes-delete-<n>, takes-muted-<n>, takes-unmute-<n>, radio-take, radio-take-mute, radio-heard-mute-<n>.
 // notebook link: radio-notebook. radio-take-start (the Take control beside Next), radio-take-flow (the flow's panel under the on-air section).
@@ -16,7 +16,7 @@ use QueueInfo from "./queue-types.contract"
 use RadioPageInfo, RadioPageFacts from "./radio-types.contract"
 use TakesPageInfo from "./takes-types.contract"
 use Card, Btn, SectionHeader, BarClear, ChoiceWord, Breath from "./ui.contract"
-use OnAirPulse from "./ornament.contract"
+use OnAirPulse, MastheadOrnament, CeramicOrnament from "./ornament.contract"
 use AccountView from "./account-state-types.contract"
 use PaperFront from "./paper-types.contract"
 use QueueScrub from "./queue.contract"
@@ -232,6 +232,7 @@ component RadioPage
                 if rp.action != ""
                   button press=radioPlay testId="radio-retry" appearance="none" flex-shrink=0 aria-label=rp.action
                     Btn(label=rp.action, primary=false, wide=false)
+              MastheadOrnament()
             // Signed out the radio still has something to read aloud: the PUBLIC paper's front page (the same list the paper shows: shared code, paper.ts). Play reads the first story and queues the
             // second; each row plays or queues its own. The programme and the voice need the owner's computer (the card above the bar says so, with the one way in). Locked, refused and no-sign-in states offer the public paper too: it is public either way..
             if publicPaper
@@ -391,7 +392,7 @@ component RadioPage
                               if b.role != "" or b.note != ""
                                 text (b.role != "" and b.note != "" ? `${b.role} · ${b.note}` : `${b.role}${b.note}`) font-family=th.fontLabel font-size="-exact-caption2" color=th.muted line-clamp=1
                             image "symbol:forward-chevron" color=th.muted pointer-events="none"
-            Breath(size=12)
+            CeramicOrnament()
             // the Broadcast Timeline: Up next and Heard share one porcelain card and underline tabs (no pills).
             column gap=8 width="100%" testId="radio-queue"
               Card(level=1, testId="radio-queue-card", minHeight=0)
@@ -466,7 +467,7 @@ component RadioPage
                                           image "symbol:forward-chevron" color=th.muted pointer-events="none"
             // related stories & segments from the Autopaper object graph: below the queue, one tonal card, open or add to Up next
             if rp.related.length > 0
-              Breath(size=12)
+              CeramicOrnament()
               column gap=6 width="100%" testId="radio-related"
                 SectionHeader(label="Related stories & segments")
                 Card(level=1, testId="radio-related-card", minHeight=0)

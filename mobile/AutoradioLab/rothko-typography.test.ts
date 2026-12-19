@@ -5,6 +5,8 @@
 //  RT3 th.rule paints something other than a progress track, a level meter or the sheet's grabber (a bar 3 to 10 points thick).
 //  RT4 the dividers' components are still defined (ornament.contract, ui.contract, settings.contract), so a page could use them again.
 //  RT5 the page keeps its structure by type and space: Breath exists, the section eyebrow is tracked caps in the muted colour, a field is a tonal field (th.paper2), not a stroke.
+//  RT7 the Gzhel ornaments are back, theme-coloured and line-free: MastheadOrnament and CeramicOrnament exist in ornament.contract using only th.accent / th.accent2 SVG paths and circles (no box, no th.rule, no horizontal line),
+//      the AUTORADIO and AUTOPAPER mastheads hold MastheadOrnament, and the launcher and the page breaks hold CeramicOrnament.
 //  RT6 the app icon files are three opaque 1024 RGB PNGs, none the same as another.
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -66,8 +68,55 @@ describe('no line structures a page', () => {
     expect(ui).toMatch(/text label role="heading" aria-level=2 font-family=th\.fontLabel[^\n]*letter-spacing=1\.3 text-transform="uppercase" color=th\.muted/);
     expect(ui).toContain('border-radius=th.radiusCard background-color=th.paper2');          // ListGroup: a tonal field
     expect(ui).not.toMatch(/box-shadow=[^\n]*inset/);                                        // no inset edge
-    for (const f of ['paper.contract', 'radio.contract', 'launcher.contract', 'settings.contract']) expect(read(f)).toContain('Breath(size=');
+    for (const f of ['paper.contract', 'settings.contract']) expect(read(f)).toContain('Breath(size=');
+    for (const f of ['paper.contract', 'radio.contract', 'launcher.contract']) expect(read(f)).toContain('CeramicOrnament()');
     for (const f of ['files', 'mail', 'content', 'podcasts', 'textures']) expect(read(`${f}.contract`)).toContain('border-radius=th.radiusControl border-width=0 background-color=th.paper2');
+  });
+});
+
+describe('the Gzhel ornaments, theme-coloured and without a single line', () => {
+  /** The lines of one component of ornament.contract, comments removed. */
+  const component = (name: string): string[] => {
+    const ls = code('ornament.contract');
+    const start = ls.findIndex((l) => l.startsWith(`component ${name}`));
+    expect(start).toBeGreaterThanOrEqual(0);
+    const end = ls.findIndex((l, i) => i > start && /^component /.test(l));
+    return ls.slice(start, end === -1 ? undefined : end);
+  };
+  for (const name of ['MastheadOrnament', 'CeramicOrnament']) {
+    test(`RT7 ${name} is centered SVG painted only in th.accent and th.accent2, with no box, rule, border or horizontal line`, () => {
+      const body = component(name);
+      const text = body.join('\n');
+      expect(text).toMatch(/row justify-content="center" width="100%"/);
+      expect(text).toContain('svg viewBox=');
+      expect(body.some((l) => /^\s+box\s/.test(l))).toBe(false); expect(text).not.toMatch(/\bheight=1(\s|$)/);
+      expect(text).not.toMatch(/\b(th|t)\.rule\b/); expect(text).not.toMatch(/\bborder-(width|style|color|top|bottom|left|right)\b|\bborder=|\boutline|background-color=/);
+      const shapes = body.filter((l) => /^\s+(path|circle)\b/.test(l));
+      expect(shapes.length).toBeGreaterThanOrEqual(5);
+      for (const l of shapes) {
+        expect(l).toMatch(/(fill|stroke)=th\.accent2?(\s|$)/);
+        expect(l).not.toMatch(/th\.(fg|rule|muted|paper|danger)/);
+        // never a straight horizontal line: a path is a closed petal or a curve, never "M x y L x2 y" at the same y
+        const d = /d="([^"]*)"/.exec(l)?.[1] ?? '';
+        if (/^M[\d. ]+L/.test(d) && !/C/.test(d)) expect(/ Z$/.test(d)).toBe(true);
+      }
+    });
+  }
+  test('RT7 the rosette is 96x16 and the section ornament 48x12, and the old line components stay gone', () => {
+    expect(component('MastheadOrnament').join('\n')).toContain('svg viewBox="0 0 96 16" width=96 height=16');
+    expect(component('CeramicOrnament').join('\n')).toContain('svg viewBox="0 0 48 12" width=48 height=12');
+    expect(read('ornament.contract')).not.toMatch(/component (MastheadRule|CeramicDivider)/);
+  });
+  test('RT7 the mastheads and the section breaks hold the ornaments', () => {
+    for (const f of ['radio.contract', 'paper.contract']) {
+      const c = read(f);
+      expect(c).toMatch(/use [^\n]*MastheadOrnament[^\n]* from "\.\/ornament\.contract"/);
+      expect((c.match(/^\s+MastheadOrnament\(\)$/gm) ?? []).length).toBe(1);
+    }
+    for (const f of ['radio.contract', 'paper.contract', 'launcher.contract']) expect(read(f)).toMatch(/^\s+CeramicOrnament\(\)$/m);
+    const launcher = read('launcher.contract');
+    expect(launcher.indexOf('CeramicOrnament()')).toBeGreaterThan(launcher.indexOf('KeyGlyph(slug="settings"'));
+    expect(launcher.indexOf('CeramicOrnament()')).toBeLessThan(launcher.indexOf('SectionHeader(label="In the deck, top first")'));
   });
 });
 
