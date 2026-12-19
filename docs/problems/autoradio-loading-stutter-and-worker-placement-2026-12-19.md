@@ -1,6 +1,6 @@
 # Autoradio loading-screen animation stuttering and Exact worker-placement constraints (2026-12-19)
 
-Standing: governing | kind: exists | settled-by: Exact primary-source reads (`ExactCore/Owner.swift`, `ExactKit/Frames.swift`, `ExactSvg/SvgScene.swift`, `js/src/source.rs:305-313`, `js/src/prelude.js:621-630`) and owner device observation on Build 8 (`507116`) | note: Build 9 (`507182`) briefly enabled native `placement: "worker"` before Seat 1 review caught `source.rs:305-313`; reverted in Build 10
+Standing: governing | kind: exists | settled-by: Exact primary-source reads (`ExactCore/Owner.swift`, `ExactKit/Frames.swift`, `ExactSvg/SvgScene.swift`, `host/apple/src/svg_lower.rs`, `js/src/source.rs:305-313`, `js/src/prelude.js:621-630`) and owner device observations on Builds 8 (`507116`) and 10 (`507224`) | note: Build 11 moves launch loading onto Core Animation (`CAKeyframeAnimation` on `backboardd`) from frame 0 and pauses `every(frame)` (`mkHot`) during `launchLoading`; worker-placement constraint remains governing for future background Hermes work
 
 ## Problem
 

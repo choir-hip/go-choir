@@ -32,7 +32,6 @@ describe('the clock', () => {
     'members-mark.contract: let now = performanceNow()', // mkEntered: a local, into mkFrom and mkSince
     'members-mark.contract: mkT = performanceNow()', // the mark's frame clock (mkStep); read by mkHot and the mark's derives, which no resource names
     'members-settings.contract: actNow = performanceNow()', // the Activity page's clock, set at open, on Refresh and every 30 s; read only by activity.contract
-    'radio.contract: derive dvdSeed = stime.epochAtZero - 100000 * floor(stime.epochAtZero / 100000)', // per-launch DVD spawn/vector seed in RadioLoadingBouncer; reaches no resource
     'settings-types.contract: epochAtZero: number', // the shape of exactTime's answer
     'spine.contract: mkCloseAt = performanceNow()', // when the launcher was closed; read by the mark
     'spine.contract: mkPressAt = performanceNow()', // when the mark was pressed; read by the mark

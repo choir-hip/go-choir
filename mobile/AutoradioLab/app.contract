@@ -8,6 +8,7 @@ use SignInScreen from "./onboarding.contract"
 use SignedOutBanner from "./signedout.contract"
 use BarWebLayer from "./queue.contract"
 use GateSheet from "./consent.contract"
+use TetraMarkLaunchHero, launchFadeOut from "./tetramark.contract"
 
 component Autoradio
   members "./spine.contract"
@@ -509,6 +510,13 @@ component Autoradio
         scale=(layer != "" ? th.behindScale3 : 1)
         transition=`scale -exact-spring(${th.springStiffness}, ${th.springDamping}, ${th.springMass})`
         PageDeck()
+        // Launch hero (owner, 2026-12-19): mounted from frame 0 (pg.top == "") through pg.top == "radio:" hydration with zero restart,
+        // driven 100% by Core Animation on backboardd so Hermes startup turns never stutter it.
+        if launchLoading
+          column position="absolute" inset=0 align-items="center" justify-content="center" padding-bottom=56 overflow="hidden" background-color=th.paper z-index=10 pointer-events="none" testId="radio-loading" -exact-exit-animation=(th.reducedMotion ? "none" : "launchFadeOut 220ms ease-out both")
+            TetraMarkLaunchHero(testId="radio-loading-mark")
+            column position="absolute" left=0 right=0 bottom=128 align-items="center" pointer-events="none"
+              text "Tuning in…" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="radio-loading-label"
       // lane autoradio-queue: the page a URL typed in the bar opened, in place above the bar
       if qv.webUrl != ""
         BarWebLayer()

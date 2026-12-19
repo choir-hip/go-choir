@@ -206,13 +206,17 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     expect(p.related.map((r) => r.title)).toEqual(['Harbour strike ends']);
     expect(p.openLabel).toBe('Read story');
   });
-  test('18a: launch stage shows the animated tetramark while facts are not hydrated, never traps when ready=true and at=0', () => {
+  test('18a: launch stage shows the render-server zoom-out tetramark from frame 0 while facts are not hydrated, never traps when ready=true and at=0', () => {
+    const app = readFileSync(new URL('./app.contract', import.meta.url), 'utf8');
+    const mradio = readFileSync(new URL('./members-radio.contract', import.meta.url), 'utf8');
     expect(contract).toContain('rpfacts: RadioPageFacts');
     expect(contract).toContain('derive hydrated = rpfacts.ready');
     expect(contract).toContain('derive loading = hydrated == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error" and publicPaper == false');
-    expect(contract).toContain('testId="radio-loading"');
-    expect(contract).toContain('TetraMark(motion="working", prev="working", since=0, from=loadingFrom, level=0, fixed=[], size=84, testId="radio-loading-mark")');
-    expect(contract).toContain('text "Tuning in…" font-family=th.fontLabel');
+    expect(contract).toContain('testId="radio-loading-slot"');
+    expect(mradio).toContain('derive launchLoading = (pg.top == "" or pg.top == "radio:") and radioLoading and onbd == false and authOpen == false');
+    expect(app).toContain('testId="radio-loading"');
+    expect(app).toContain('TetraMarkLaunchHero(testId="radio-loading-mark")');
+    expect(app).toContain('text "Tuning in…" font-family=th.fontLabel');
     expect(contract).toContain('else if hydrated and rp.state != "error" and rp.state != "writing"');
     expect(contract).toContain('text "Nothing is on air."');
     expect(contract.indexOf('if loading')).toBeGreaterThan(-1);
@@ -226,9 +230,9 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     const preHydrate = radioPage({ ...EMPTY_FACTS, ready: false, at: 0 }, bar(), none, 0);
     const loadingBeforeReady = !false && !preHydrate.onAir && preHydrate.ahead.length === 0 && preHydrate.state !== 'error';
     expect(loadingBeforeReady).toBe(true);
-    // And the mark's frame clock stays at 60fps whenever Reduce Motion is off (including launch loading).
+    // And the bar mark's frame clock pauses during launchLoading (unless the launcher is open) so Hermes startup gets 100% of Owner.shared.
     const mark = readFileSync(new URL('./members-mark.contract', import.meta.url), 'utf8');
-    expect(mark).toContain('derive mkHot = th.reducedMotion == false or mkT - mkSince < 400');
+    expect(mark).toContain('derive mkHot = (launchLoading == false or layer == "launcher") and (th.reducedMotion == false or mkT - mkSince < 400)');
   });
   test('18b: polymorphic header action, locked title/caption geometry, non-overflowing transport, stage footer, collapsible speed drawer and single-source Built on', () => {
     expect(contract).toContain('text rp.stageBadge');

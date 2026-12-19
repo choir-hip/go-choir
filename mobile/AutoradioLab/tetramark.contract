@@ -23,6 +23,42 @@ use PageScroll, Btn, dyn from "./ui.contract"
 keyframes markfade
   50% opacity=0.65
 
+keyframes launchZoom
+  from scale=3.5 opacity=0.4
+  to scale=0.62 opacity=1
+
+keyframes launchSpin
+  0% rotate=0
+  33% rotate=120
+  67% rotate=240
+  100% rotate=360
+
+keyframes launchBreathe
+  0% scale=0.94 translate="0px 7px"
+  50% scale=1.09 translate="0px -9px"
+  100% scale=0.94 translate="0px 7px"
+
+keyframes launchBlade0
+  0% translate="13px -14px" rotate=9 scale=1.06 opacity=1
+  33% translate="-4px 4px" rotate=-6 scale=0.95 opacity=0.76
+  67% translate="5px -5px" rotate=2 scale=1.01 opacity=0.9
+  100% translate="13px -14px" rotate=9 scale=1.06 opacity=1
+
+keyframes launchBlade1
+  0% translate="-6px 4px" rotate=2 scale=1.01 opacity=0.9
+  33% translate="-16px 10px" rotate=9 scale=1.06 opacity=1
+  67% translate="5px -3px" rotate=-6 scale=0.95 opacity=0.76
+  100% translate="-6px 4px" rotate=2 scale=1.01 opacity=0.9
+
+keyframes launchBlade2
+  0% translate="-2px -5px" rotate=-6 scale=0.95 opacity=0.76
+  33% translate="3px 6px" rotate=2 scale=1.01 opacity=0.9
+  67% translate="7px 18px" rotate=9 scale=1.06 opacity=1
+  100% translate="-2px -5px" rotate=-6 scale=0.95 opacity=0.76
+
+keyframes launchFadeOut
+  to opacity=0
+
 fn tat(xs: number[], i: number): number = match xs.at(i) { case some(v) => v, case none => 0 }
 fn tstr(xs: string[], i: number): string = match xs.at(i) { case some(v) => v, case none => "" }
 fn tarr(xs: number[][], i: number): number[] = match xs.at(i) { case some(v) => v, case none => [0, 1, 2] }
@@ -212,10 +248,18 @@ component TetraMarkFace
   // END tetramark-data
   view
     box testId=testId width=size height=size position="relative" role="img" aria-label=label
-      box position="absolute" inset=0 animation=(pulse ? `markfade ${th.motionEnterMs * 10}ms ease-in-out infinite` : "none")
-        svg viewBox="0 0 512 512" width=size height=size overflow="visible"
-          for p in polys key=p.id
-            polygon points=p.pts fill=p.fill fill-opacity=p.op
+      if step == -2
+        box position="absolute" inset=0 pointer-events="none" animation=(pulse ? "none" : "launchSpin 5400ms ease-in-out infinite")
+          box position="absolute" inset=0 pointer-events="none" animation=(pulse ? "none" : "launchBreathe 2800ms ease-in-out infinite")
+            for p in polys key=p.id
+              box position="absolute" inset=0 pointer-events="none" aria-hidden=true animation=(pulse ? "none" : (p.id == 0 ? "launchBlade0 2400ms ease-in-out infinite" : (p.id == 1 ? "launchBlade1 2400ms ease-in-out infinite" : "launchBlade2 2400ms ease-in-out infinite")))
+                svg viewBox="0 0 512 512" width=size height=size overflow="visible"
+                  polygon points=p.pts fill=p.fill fill-opacity=p.op
+      else
+        box position="absolute" inset=0 animation=(pulse ? `markfade ${th.motionEnterMs * 10}ms ease-in-out infinite` : "none")
+          svg viewBox="0 0 512 512" width=size height=size overflow="visible"
+            for p in polys key=p.id
+              polygon points=p.pts fill=p.fill fill-opacity=p.op
 
 // The bar's mark: the 48 pt button face. The root keeps the motion (members-mark.contract): the current motion, the motion
 // before it, when it began and the pose that was on screen then.
@@ -256,3 +300,18 @@ component TetraMark
   derive pose = fixed.length > 0 ? fixed : (calm ? still : live)
   view
     TetraMarkFace(pose=pose, size=size, step=-1, tint="", label="TetraMark", pulse=false, testId=testId)
+
+// Render-server launch hero (owner, 2026-12-19): centered, starts larger than the rectangular phone screen (360 x 3.5 = 1260 pt) and
+// zooms smoothly out to 223 pt while rotating in 120-degree beats, breathing and dancing per blade. Every animated wrapper is a plain
+// non-interactive box with one keyframes track on scale/rotate/translate/opacity (no transform=, no % translate, no color keyframes),
+// so Exact lowers every track to CAKeyframeAnimation on Core Animation's separate GPU render server (`backboardd`): locked 120 fps
+// with zero CPU contention on Owner.shared while Hermes hydrates at launch.
+component TetraMarkLaunchHero
+  inject
+    th: Theme
+  props
+    testId: string
+  derive rest = tRest()
+  view
+    box testId=testId width=360 height=360 scale=0.62 position="relative" pointer-events="none" role="img" aria-label="TetraMark" animation=(th.reducedMotion ? "none" : "launchZoom 1700ms cubic-bezier(0.16, 1, 0.3, 1) both")
+      TetraMarkFace(pose=rest, size=360, step=-2, tint="", label="", pulse=th.reducedMotion, testId="radio-loading-face")

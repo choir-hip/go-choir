@@ -255,9 +255,9 @@ describe('F5 scale-aware: the small mark is gentler than the large', () => {
 });
 
 describe('F6 the bar\'s mark runs every frame, and its one-shots are tactile', () => {
-  test('markFrame runs whenever Reduce Motion is off; no 200 ms idle trickle remains; Reduce Motion keeps only the cross-fade', () => {
+  test('markFrame runs whenever Reduce Motion is off (paused during launchLoading so Owner.shared hydrates without contention); no 200 ms idle trickle remains; Reduce Motion keeps only the cross-fade', () => {
     const c = noComments(MEMBERS);
-    expect(c).toContain('derive mkHot = th.reducedMotion == false or mkT - mkSince < 400');
+    expect(c).toContain('derive mkHot = (launchLoading == false or layer == "launcher") and (th.reducedMotion == false or mkT - mkSince < 400)');
     expect(c).toContain('task markFrame when mkHot\n    every(frame, mkStep)');
     for (const bad of ['every(200', 'markIdle', 'mkIdle', 'au.signedIn', 'bi.state != "idle"']) expect(c).not.toContain(bad);
   });
@@ -280,44 +280,43 @@ describe('F6 the bar\'s mark runs every frame, and its one-shots are tactile', (
     expect(noComments(MEMBERS)).toContain('derive mkMotion = (layer == "launcher" or mkT - mkCloseAt < 380) ? mkBase : (mkPressed ? "pressed" : mkBase)');
     expect(TM).not.toContain('tback((ee');
   });
-  test('loading screen bounces the large Tetramark in an isolated component via translate with randomized spawn and vector per launch, and stays centered under Reduce Motion', () => {
+  test('launch screen scraps DVD motion and renders a centered, larger-than-screen zoom-out Tetramark on Core Animation (backboardd) from frame 0 with zero mkT contention', () => {
     const radio = read('radio.contract');
-    expect(radio).toContain('component RadioLoadingBouncer');
-    expect(radio).toContain('fn dvdTri(z: number): number');
-    expect(radio).toContain('fn dvdHash(s: number, k: number, o: number): number');
-    expect(radio).toContain('testId="radio-loading-bouncer"');
-    expect(radio).toContain('translate=`${dvdX}px ${dvdY}px`');
-    expect(radio).not.toContain('left=dvdX top=dvdY');
+    const app = read('app.contract');
+    const mradio = read('members-radio.contract');
+    // DVD bouncer is completely removed
+    for (const bad of ['RadioLoadingBouncer', 'dvdTri', 'dvdHash', 'dvdSeed', 'radio-loading-bouncer']) {
+      expect(radio).not.toContain(bad);
+      expect(app).not.toContain(bad);
+    }
     // RadioPage and TransportDeck must NOT inject mkT so loaded pages never re-evaluate 60x/sec
     const transport = radio.split('component TransportDeck')[1].split('component RadioPage')[0];
     const page = radio.split('component RadioPage')[1];
     expect(transport).not.toContain('mkT: number');
     expect(page).not.toContain('mkT: number');
-    // Mathematical verification of dvdTri and dvdHash: distinct launches yield varied spawn positions and velocity directions across all 4 quadrants.
-    const tri = (z: number): number => { const w = z - 2 * Math.floor(z / 2); return 1 - Math.max(1 - w, w - 1); };
-    const frac = (v: number): number => v - Math.floor(v);
-    const hash = (s: number, k: number, o: number): number => frac(Math.sin(s * k + o) * 43758.5453);
-    for (let z = 0; z < 20; z += 0.13) { const v = tri(z); expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1); }
-    const quads = new Set<string>();
-    const xs = new Set<number>();
-    for (const stamp of [1797650001111, 1797650012345, 1797650045678, 1797650078901, 1797650091234, 1797650033333, 1797650055555, 1797650088888]) {
-      const s = stamp - 100000 * Math.floor(stamp / 100000);
-      const xf = 0.14 + 0.72 * hash(s, 0.137, 1.1);
-      const yf = 0.14 + 0.72 * hash(s, 0.293, 2.7);
-      const sx = hash(s, 0.577, 5.9) < 0.5 ? -1 : 1;
-      const sy = hash(s, 0.719, 7.3) < 0.5 ? -1 : 1;
-      expect(xf).toBeGreaterThanOrEqual(0.14); expect(xf).toBeLessThanOrEqual(0.86);
-      expect(yf).toBeGreaterThanOrEqual(0.14); expect(yf).toBeLessThanOrEqual(0.86);
-      // Verify t = 0 starts at (xf, yf) regardless of sign
-      const px0 = sx < 0 ? 2 - xf : xf;
-      const py0 = sy < 0 ? 2 - yf : yf;
-      expect(tri(px0)).toBeCloseTo(xf, 9);
-      expect(tri(py0)).toBeCloseTo(yf, 9);
-      quads.add(`${sx},${sy}`);
-      xs.add(Math.round(xf * 1000));
+    // Root mounts the launch hero continuously from frame 0 (pg.top == "") through pg.top == "radio:" hydration
+    expect(mradio).toContain('derive launchLoading = (pg.top == "" or pg.top == "radio:") and radioLoading and onbd == false and authOpen == false');
+    expect(app).toContain('if launchLoading');
+    expect(app).toContain('testId="radio-loading"');
+    expect(app).toContain('TetraMarkLaunchHero(testId="radio-loading-mark")');
+    expect(app).toContain('-exact-exit-animation=(th.reducedMotion ? "none" : "launchFadeOut 220ms ease-out both")');
+    // TetraMarkLaunchHero starts larger than any phone screen (360 x 3.5 = 1260 pt -> 223 pt), injects no mkT, and keeps every keyframe Core Animation box_eligible
+    const hero = TM.split('component TetraMarkLaunchHero')[1];
+    expect(hero).not.toContain('mkT');
+    expect(hero).toContain('width=360 height=360 scale=0.62');
+    expect(hero).toContain('launchZoom 1700ms cubic-bezier(0.16, 1, 0.3, 1) both');
+    expect(hero).toContain('TetraMarkFace(pose=rest, size=360, step=-2');
+    for (const kf of ['keyframes launchZoom', 'keyframes launchSpin', 'keyframes launchBreathe', 'keyframes launchBlade0', 'keyframes launchBlade1', 'keyframes launchBlade2', 'keyframes launchFadeOut']) {
+      expect(TM).toContain(kf);
     }
-    expect(quads.size).toBe(4);
-    expect(xs.size).toBeGreaterThanOrEqual(7);
+    const kfBlock = TM.split('keyframes launchZoom')[1].split('\nfn ')[0];
+    expect(kfBlock).toContain('from scale=3.5 opacity=0.4');
+    expect(kfBlock).toContain('to scale=0.62 opacity=1');
+    // Core Animation box_eligible invariants: no transform=, no % translate, no color keyframes
+    expect(kfBlock).not.toMatch(/transform=|translate="[^"]*%[^"]*"|background-color|light-dark/);
+    // Starting span 360 * 3.5 = 1260 pt overflows even an iPhone Pro Max (440 x 956 pt), settling at 223.2 pt centered
+    expect(360 * 3.5).toBeGreaterThan(1000);
+    expect(360 * 0.62).toBeCloseTo(223.2, 1);
   });
   test('app.json keeps Hermes on main placement while cross-answer shared promises exist, and bounded HTTP callers forward exactTimeout', () => {
     const appJson = JSON.parse(read('app.json')) as { typescript?: { placement?: string; platforms?: Record<string, { placement?: string }> } };

@@ -10,6 +10,11 @@ members Autoradio
   // `rair` is declared in spine.contract (the bar reads it too).
   resource rpfacts = radioPageFacts(rpulse.tick, posKey, ds, rair) as shape RadioPageFacts else empty()
   resource rp = radioPage(rpfacts, bf, cvraw, ri.speedValue, pfront, hearClips) as shape RadioPageInfo else empty()
+  // True while the app hydrates its opening Autoradio run sheet (from frame 0 before `pages` arrives through `pg.top == "radio:"`
+  // until `rpfacts.ready`, something on air/ahead, an error, or a signed-out public paper arrives).
+  derive radioPublicPaper = (acs.state == "signedOut" or acs.state == "locked" or acs.state == "rejected" or acs.state == "noSignIn") and pfront.routes.length > 0
+  derive radioLoading = rpfacts.ready == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error" and radioPublicPaper == false
+  derive launchLoading = (pg.top == "" or pg.top == "radio:") and radioLoading and onbd == false and authOpen == false
   // The gestures stay native until the queue and its posted ops move: the native side carries them out and the page is read again.
   mutation rpm as shape SettingsAck refreshes rpfacts, rair, brun, rp, rpulse
   // The desk's ask and the sheet's post (radio-bridge.ts radioWrite): long fetches, so a mutation that stays until they are done (a resource answer is let go when the next pulse is asked).
