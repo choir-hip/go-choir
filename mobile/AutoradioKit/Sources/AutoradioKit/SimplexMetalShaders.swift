@@ -31,6 +31,10 @@ public enum SimplexMetalShaders {
 using namespace metal;
 
 constant float PI = 3.14159265358979323846;
+// Reference launch canvas (iPhone 16 Pro Max, 440 x 956 pt). Every wash coordinate is centered on
+// this canvas so any modern iPhone renders the exact centered crop of the exported launch art.
+constant float REF_SHORT = 440.0;
+constant float REF_TALL = 956.0;
 
 struct SimplexUniforms {
     float4 sizeAndScale; // x=w, y=h in points, z=scale, w=time
@@ -148,20 +152,25 @@ fragment float4 simplexWashFragment(WashOut in [[stage_in]],
         return float4(0.0);
     }
     float2 p = in.position.xy / scale;
-    float2 uv = p / size;
-    float shortSide = max(1.0, min(size.x, size.y));
+    // Screen-centered pixel position in points. Subtracting the scaled center before the divide
+    // keeps the result bit-identical for the same centered crop at any even-pixel screen size.
+    float2 pc = (in.position.xy - size * (0.5 * scale)) / scale;
+    float2 refP = pc + float2(REF_SHORT * 0.5, REF_TALL * 0.5);
+    float2 uv = refP / float2(REF_SHORT, REF_TALL);
     float motion = 1.0 - saturate(u.wash.z); // Reduce Motion freezes every time-varying term
     float breathing = 0.5 + 0.5 * sin(time * 0.85 * motion);
 
     // A brush travels across the linen in long, overlapping horizontal passes. Keep the
-    // support still under the breathing glaze. Coordinates are in widths of the canvas.
-    float2 q = p / shortSide;
+    // support still under the breathing glaze. Coordinates are in widths of the fixed reference
+    // canvas around screen center (shifted by the reference half-extent so 440 x 956 samples the
+    // exact same noise coordinates as before), never the live viewport.
+    float2 q = refP / REF_SHORT;
     float ground = vnoise2(q * float2(2.8, 5.1) + 8.7) - 0.5;
     float glaze = vnoise2(q * float2(2.2, 12.0) + 2.1) - 0.5;
     float drag = fbm2(q * float2(5.0, 41.0) + 5.7) - 0.5;
     float stroke = vnoise2(q * float2(13.0, 172.0) + 7.1) - 0.5;
     float nap = vnoise2(q * 94.0 + 13.9) - 0.5;
-    float tooth = hash21(floor(in.position.xy)) - 0.5;
+    float tooth = hash21(floor(refP * scale)) - 0.5;
     float2 threads = q * 380.0;
     float linen = sin(2.0 * PI * threads.x + 2.3 * nap) * sin(2.0 * PI * threads.y + 1.9 * drag);
     float fibre = (tooth * 12.0 + linen * 2.4 + nap * 7.0 + stroke * 3.0) / 255.0;
@@ -176,25 +185,31 @@ fragment float4 simplexWashFragment(WashOut in [[stage_in]],
     float2 side = step(0.5, uv);
     float2 lean = mix(float2(0.007, -0.006), float2(-0.004, 0.007), side);
     float2 belly = mix(float2(-0.005, -0.004), float2(-0.006, -0.007), side);
-    float2 margin = float2(0.068, 0.073) + lean * (a - 0.5) + belly * (4.0 * a * (1.0 - a));
+    float2 margin = lean * (a - 0.5) + belly * (4.0 * a * (1.0 - a));
     float2 sweep = q.yx + float2(4.3, 8.7) + 9.0 * side;
     float2 lay = float2(fbm1(sweep.x * 3.3), fbm1(sweep.y * 4.1)) - 0.5;
+    // Fixed-in-points inner red rectangle (360 x 808 pt). Only a smaller or unusual viewport
+    // shrinks it smoothly to keep a painted border.
+    float2 fixedHalfBox = float2(180.0, 404.0);
+    float2 halfBox = min(fixedHalfBox, max(float2(1.0), size * 0.5 - float2(14.0, 16.0)));
     // Turn the brush just before the end of the pull. Each axis eases independently,
-    // so the junction has neither a mitre seam nor a hard square stamp.
-    float2 inset = min(p, size - p) / shortSide;
-    float2 turn = 1.0 - smoothstep(0.055, 0.132, inset.yx);
+    // so the junction has neither a mitre seam nor a hard square stamp. The turn follows the
+    // fixed reference canvas edges so it is identical on every screen size.
+    float2 inset = (halfBox - abs(pc)) / REF_SHORT;
+    float2 edgeInset = (float2(REF_SHORT, REF_TALL) * 0.5 - abs(pc)) / REF_SHORT;
+    float2 turn = 1.0 - smoothstep(0.055, 0.132, edgeInset.yx);
     float2 d = inset - margin - 0.015 * turn * turn + 0.016 * lay;
-    float pt = 1.0 / shortSide;
+    float pt = 1.0 / REF_SHORT;
     float bare = 1.0;      // fraction of the ochre left uncovered
     float bareInside = 1.0;
     for (int k = 0; k < 3; k++) {
         float fk = float(k);
         float reach = (2.2 - 2.6 * fk) * pt;          // the thin stain reaches farthest, the loaded coat least
-        float band = p.y / (13.0 + 6.0 * fk) + 23.0 * fk + 5.0 * side.x;
+        float band = refP.y / (13.0 + 6.0 * fk) + 23.0 * fk + 5.0 * side.x;
         float rowEnd = (vnoise1(band) - 0.5) * 3.4 + (vnoise1(band * 2.3 + 4.0) - 0.5) * 1.1;
-        float waver = (fbm1(p.x / 95.0 + 6.0 * fk + 3.0 * side.y) - 0.5) * 3.0;
-        float dragX = vnoise2(float2(p.x / 46.0, p.y / 1.8) + float2(13.0, 3.0) * fk) - 0.5;
-        float dragY = vnoise2(float2(p.x / 14.0, p.y / 2.6) + float2(7.0, 17.0) * fk) - 0.5;
+        float waver = (fbm1(refP.x / 95.0 + 6.0 * fk + 3.0 * side.y) - 0.5) * 3.0;
+        float dragX = vnoise2(float2(refP.x / 46.0, refP.y / 1.8) + float2(13.0, 3.0) * fk) - 0.5;
+        float dragY = vnoise2(float2(refP.x / 14.0, refP.y / 2.6) + float2(7.0, 17.0) * fk) - 0.5;
         float2 dk = d + reach + pt * float2(rowEnd + 1.6 * dragY, waver + 2.4 * dragX);
         dk += 0.002 * nap + 0.0015 * tooth;
         float soft = (1.5 + 0.8 * fk) * pt;

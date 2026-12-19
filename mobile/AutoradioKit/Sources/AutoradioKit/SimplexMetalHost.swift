@@ -250,7 +250,9 @@ public final class SimplexMetalHost: NSObject, @unchecked Sendable {
             // flash while the Metal pipeline compiles and presents frame 0.
             created.backgroundColor = UIColor(red: 219 / 255, green: 184 / 255, blue: 107 / 255, alpha: 1)
             created.image = Self.loadLaunchScreenImage()
-            created.contentMode = .scaleAspectFill
+            // UILaunchScreen draws UIImageName at 1:1 point size centered; the curtain must match it
+            // (and the centered 440x956 Metal reference crop) exactly across every iPhone size.
+            created.contentMode = .center
             created.clipsToBounds = true
             created.isOpaque = true
             created.isUserInteractionEnabled = false

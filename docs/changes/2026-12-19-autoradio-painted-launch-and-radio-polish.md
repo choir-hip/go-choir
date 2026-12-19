@@ -66,3 +66,34 @@ with the export written (including tail-point continuity across `d = 4 -> 5`),
 the four repo gates held. The owner approved the rendered Metal frames
 ("Yeah that's good"); a cold launch on physical iPhone hardware in Build 18
 remains unproved (claim `20261219T2225Z-build18-launch-continuity`).
+
+Centered launch alignment (Build 19)
+
+The owner's Build 18 iPhone screenshots showed the static `UILaunchScreen`
+drawing `launch-bg.png` centered 1:1 at 402×874 pt inside 440×956 pt with a
+19 pt L/R and 41 pt T/B flat `#DBB86B` matte band, while live Metal anchored
+the red rectangle to the 440×956 pt viewport, so the border jumped outward at
+handoff. Claim `20261219T2225Z-build18-launch-continuity` is settled false
+(Brier 0.64).
+
+Now `simplexWashFragment` anchors every wash, glaze, linen and grain
+coordinate to screen center on a fixed 440×956 pt reference canvas
+(`REF_SHORT = 440.0`, `REF_TALL = 956.0`, shifted by the reference half
+extent so 440×956 samples the same noise as before) with a fixed-in-points
+360×808 pt inner red rectangle (`fixedHalfBox = float2(180.0, 404.0)`, only
+shrunk on smaller viewports for a painted border). The three-coat crimson
+palette and brush style are unchanged. `launch-bg.png` is re-exported at
+1320×2868 (440×956 pt @ 3×, opaque 8-bit RGB, IHDR color type 2), the
+manifest `launchImage.width` is 440, and `launchCurtain.contentMode` is
+`.center`, so the static launch screen, curtain, and live Metal frame 0 are
+the same centered crop on every modern iPhone (440×956, 402×874, 393×852,
+390×844). The outer 16 pt border mean is still `#DBB86B` (interior `#8E1717`),
+so `background_color`, the curtain colour and the artwork test stay in sync.
+
+Build 19 evidence: locked `swift test --filter SimplexTests` passed 38 of 38 with the
+export written, including byte-exact centered-crop equality between 440×956
+and 402×874 (also 390×844) and between the exported PNG crop and live
+402×874 frame 0, plus 393×852 outer-edge/red-border continuity;
+`bun test autoradio-artwork.test.ts tetramark.test.ts` passed 55 of 55; the
+four repo gates held. Real iOS cold launch remains to be proved by the owner
+on Build 19 (claim `20261219T2315Z-build19-centered-launch-alignment`).

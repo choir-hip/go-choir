@@ -1332,13 +1332,14 @@ final class SimplexTests: XCTestCase {
             XCTAssertGreaterThan(red.max()! - red.min()!, 0.035)
         }
         if let outPath = ProcessInfo.processInfo.environment["SIMPLEX_EXPORT_LAUNCH_BG"], !outPath.isEmpty {
-            let ew = 1206, eh = 2622
+            let ew = 1320, eh = 2868
             var ef = f
             ef.surfaceSize = SIMD2(Float(ew) / 3.0, Float(eh) / 3.0)
             ef.surfaceScale = 3
             ef.anchorRect = SIMD4(12, Float(eh) / 3.0 - 64, 36, 36)
             let hi = r.render(ef, width: ew, height: eh, clear: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0))
             var first = launch
+            first.surfaceSize = SIMD2(Float(ew) / 3.0, Float(eh) / 3.0)
             first.surfaceScale = 3
             XCTAssertTrue(hi == r.render(first, width: ew, height: eh, clear: MTLClearColor()), "3x first frame matches export")
             var sums = [Int](repeating: 0, count: 3)
@@ -1356,6 +1357,156 @@ final class SimplexTests: XCTestCase {
             let png = try Data(contentsOf: url)
             XCTAssertEqual(Array(png[24...25]), [8, 2], "8-bit RGB without alpha")
         }
+    }
+
+    /// Build 19: the launch wash is centered on the fixed 440x956 pt reference canvas, so the
+    /// static UILaunchScreen image, launchCurtain and live Metal frame 0 align to 0 pt on every
+    /// modern iPhone size instead of jumping with the viewport.
+    func testLaunchWashIsCenteredAcrossModernIphonesAndMatchesExportedLaunchImage() throws {
+        let r = try renderer()
+        let scale = 3
+        func makeFrame(_ w: Int, _ h: Int) -> SimplexFrame {
+            var f = SimplexFrame()
+            f.time = 0
+            f.surfaceSize = SIMD2(Float(w), Float(h))
+            f.surfaceScale = Float(scale)
+            f.washAlpha = 1
+            f.detail = 1
+            f.reduceMotion = false
+            f.dockT = 0
+            return f
+        }
+        let devices: [(w: Int, h: Int)] = [(440, 956), (402, 874), (393, 852), (390, 844)]
+        var renders: [Int: [UInt8]] = [:]
+        var edgeOffsets: [Int: (left: Double, right: Double, top: Double, bottom: Double)] = [:]
+        for (w, h) in devices {
+            let pw = w * scale, ph = h * scale
+            let bytes = r.render(makeFrame(w, h), width: pw, height: ph,
+                                 clear: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0))
+            renders[w] = bytes
+            func px(_ x: Int, _ y: Int) -> (r: Double, g: Double, b: Double) {
+                let i = (y * pw + x) * 4
+                return (Double(bytes[i + 2]) / 255.0, Double(bytes[i + 1]) / 255.0, Double(bytes[i]) / 255.0)
+            }
+            // Every outer edge is warm golden Chardonnay ochre across its span, never red.
+            let inset = 3 * scale
+            for x in stride(from: (w / 10) * scale, to: (w * 9 / 10) * scale, by: scale) {
+                for (name, y) in [("top", inset), ("bottom", ph - 1 - inset)] {
+                    let c = px(x, y)
+                    XCTAssertGreaterThan(c.g, 0.45, "\(w)x\(h) \(name) edge is golden ochre at x=\(x / scale)")
+                    XCTAssertGreaterThan(c.r, 0.65, "\(w)x\(h) \(name) edge is warm ochre at x=\(x / scale)")
+                    XCTAssertLessThan(c.r - c.g, 0.30, "\(w)x\(h) \(name) edge is never clipped into red at x=\(x / scale)")
+                }
+            }
+            for y in stride(from: (h / 10) * scale, to: (h * 9 / 10) * scale, by: scale) {
+                for (name, x) in [("left", inset), ("right", pw - 1 - inset)] {
+                    let c = px(x, y)
+                    XCTAssertGreaterThan(c.g, 0.45, "\(w)x\(h) \(name) edge is golden ochre at y=\(y / scale)")
+                    XCTAssertGreaterThan(c.r, 0.65, "\(w)x\(h) \(name) edge is warm ochre at y=\(y / scale)")
+                    XCTAssertLessThan(c.r - c.g, 0.30, "\(w)x\(h) \(name) edge is never clipped into red at y=\(y / scale)")
+                }
+            }
+            // Half-tone red-edge crossing measured from each screen edge, in points from center.
+            let cx = pw / 2, cy = ph / 2
+            let left = try XCTUnwrap((0..<cx).first { px($0, cy).g < 0.39 })
+            let right = try XCTUnwrap((0..<cx).first { px(pw - 1 - $0, cy).g < 0.39 })
+            let top = try XCTUnwrap((0..<cy).first { px(cx, $0).g < 0.39 })
+            let bottom = try XCTUnwrap((0..<cy).first { px(cx, ph - 1 - $0).g < 0.39 })
+            func offset(_ edgeDistance: Int, centerPixels: Int) -> Double {
+                (Double(centerPixels) - Double(edgeDistance) - 0.5) / Double(scale)
+            }
+            let o = (left: offset(left, centerPixels: cx), right: offset(right, centerPixels: cx),
+                     top: offset(top, centerPixels: cy), bottom: offset(bottom, centerPixels: cy))
+            edgeOffsets[w] = o
+            // The fixed 360 x 808 pt red rectangle sits at 180 pt L/R and 404 pt T/B from center.
+            for (name, value) in [("left", o.left), ("right", o.right)] {
+                XCTAssertEqual(value, 180, accuracy: 20, "\(w)x\(h) \(name) red edge sits at the fixed half-box")
+            }
+            for (name, value) in [("top", o.top), ("bottom", o.bottom)] {
+                XCTAssertEqual(value, 404, accuracy: 20, "\(w)x\(h) \(name) red edge sits at the fixed half-box")
+            }
+        }
+        func assertOffsetsMatch(_ other: Int, _ reference: Int, accuracy: Double) {
+            let a = edgeOffsets[other]!, b = edgeOffsets[reference]!
+            for (name, x, y) in [("left", a.left, b.left), ("right", a.right, b.right),
+                                 ("top", a.top, b.top), ("bottom", a.bottom, b.bottom)] {
+                XCTAssertEqual(x, y, accuracy: accuracy, "\(other)x \(name) edge matches \(reference)x offset")
+            }
+        }
+        // Even-pixel sizes (440, 402, 390 @ 3x) are exact centered crops: identical red offsets.
+        assertOffsetsMatch(402, 440, accuracy: 1e-6)
+        assertOffsetsMatch(390, 440, accuracy: 1e-6)
+        // 393x852 @ 3x has an odd 1179 px width: its center falls on a pixel column, so allow
+        // sub-pixel quantization while keeping exact edge continuity.
+        assertOffsetsMatch(393, 440, accuracy: 0.75)
+
+        // Byte-exact centered crop: 402x874 live frame 0 equals the centered crop of 440x956.
+        let big = renders[440]!, small402 = renders[402]!
+        let ox = (1320 - 1206) / 2, oy = (2868 - 2622) / 2
+        var cropDiff = 0
+        for y in 0..<2622 {
+            let bRow = (y + oy) * 1320 * 4 + ox * 4
+            let sRow = y * 1206 * 4
+            for x in 0..<1206 {
+                let bi = bRow + x * 4, si = sRow + x * 4
+                if big[bi] != small402[si] || big[bi + 1] != small402[si + 1] || big[bi + 2] != small402[si + 2] {
+                    cropDiff += 1
+                }
+            }
+        }
+        XCTAssertEqual(cropDiff, 0, "402x874 live frame 0 is the byte-exact centered crop of 440x956")
+        // 390x844 is also an even-pixel exact centered crop.
+        let small390 = renders[390]!
+        let ox390 = (1320 - 1170) / 2, oy390 = (2868 - 2532) / 2
+        var cropDiff390 = 0
+        for y in 0..<2532 {
+            let bRow = (y + oy390) * 1320 * 4 + ox390 * 4
+            let sRow = y * 1170 * 4
+            for x in 0..<1170 {
+                let bi = bRow + x * 4, si = sRow + x * 4
+                if big[bi] != small390[si] || big[bi + 1] != small390[si + 1] || big[bi + 2] != small390[si + 2] {
+                    cropDiff390 += 1
+                }
+            }
+        }
+        XCTAssertEqual(cropDiff390, 0, "390x844 live frame 0 is the byte-exact centered crop of 440x956")
+
+        // The committed 1320x2868 opaque 8-bit RGB launch-bg.png, cropped to 402x874 @ 3x,
+        // matches the live 402x874 Metal frame 0 in every color byte.
+        let pngURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("AutoradioLab/launch-bg.png")
+        let pngData = try Data(contentsOf: pngURL)
+        XCTAssertEqual(Array(pngData[24...25]), [8, 2], "launch-bg.png is 8-bit RGB without alpha")
+        let decoded = try XCTUnwrap(decodePNG(pngData, width: 1320, height: 2868))
+        var pngDiff = 0
+        for y in 0..<2622 {
+            let bRow = (y + oy) * 1320 * 4 + ox * 4
+            let sRow = y * 1206 * 4
+            for x in 0..<1206 {
+                let bi = bRow + x * 4, si = sRow + x * 4
+                if decoded[bi] != small402[si] || decoded[bi + 1] != small402[si + 1] || decoded[bi + 2] != small402[si + 2] {
+                    pngDiff += 1
+                }
+            }
+        }
+        XCTAssertEqual(pngDiff, 0, "centered crop of exported launch-bg.png matches live 402x874 frame 0")
+    }
+
+    private func decodePNG(_ data: Data, width: Int, height: Int) -> [UInt8]? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        var out = [UInt8](repeating: 0, count: width * height * 4)
+        let info = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        let ok = out.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: info) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return ok ? out : nil
     }
 
     func testApexIsOpenBecausePaintFadesAlongEveryRay() throws {

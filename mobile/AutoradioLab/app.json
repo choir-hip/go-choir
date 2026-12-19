@@ -16,7 +16,7 @@
   ],
   "host": {
     "ios": {
-      "launchImage": { "src": "launch-bg.png", "width": 402 },
+      "launchImage": { "src": "launch-bg.png", "width": 440 },
       "minimumOS": "18.0",
       "deviceFamily": ["iphone"],
       "backgroundModes": ["audio"],
