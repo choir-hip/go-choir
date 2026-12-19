@@ -131,14 +131,6 @@ func (ls *liveSheet) settleEntry(ctx context.Context, env sheetEnv, sheetPositio
 		log.Printf("autoradio settle: entry %s names claim %s, which is not that entry's forecast; nothing settled", e.ID, claimID)
 		return ls.writeNoVerdict(ctx, env, claimID, sheetPosition, e, op, endedOutcome(e), noVerdictRefused, now)
 	}
-	settledID := calibration.SettlementRecordID(claimID, types.CalibrationScorerRule, calibration.AutoradioHeardRule)
-	prior, err := env.led.GetCommitmentRecord(ctx, ls.ownerID, env.computer, settledID)
-	if err != nil {
-		return err
-	}
-	if prior != nil {
-		return nil // settled once; a settlement never changes
-	}
 	outcome := endedOutcome(e)
 	// The op's own time is what the deadline is judged on: not its arrival,
 	// and not before the claim was made. The listener's own device says it, so
@@ -155,6 +147,18 @@ func (ls *liveSheet) settleEntry(ctx context.Context, env sheetEnv, sheetPositio
 	}
 	if c, perr := time.Parse(time.RFC3339Nano, claim.Provenance.CommittedAt); perr == nil && opAt.Before(c) {
 		opAt = c
+	}
+	settledID := calibration.SettlementRecordID(claimID, types.CalibrationScorerRule, calibration.AutoradioHeardRule)
+	prior, err := env.led.GetCommitmentRecord(ctx, ls.ownerID, env.computer, settledID)
+	if err != nil {
+		return err
+	}
+	if prior != nil {
+		// settled once; a settlement never changes. Re-assert the K9 mirror
+		// idempotently in case a crash happened between the ledger write and
+		// the mirror.
+		ls.mirrorSettlement(ctx, env, *claim, *prior, opAt)
+		return nil
 	}
 	reason := ""
 	switch {
@@ -224,13 +228,20 @@ func (ls *liveSheet) settleEntry(ctx context.Context, env sheetEnv, sheetPositio
 			heard = true
 		}
 	}
-	_, err = calibration.SettleAutoradio(ctx, env.led, ls.ownerID, env.computer, claimID, calibration.AutoradioHeardRule, heard, op.OpID, opAt)
+	res, err := calibration.SettleAutoradio(ctx, env.led, ls.ownerID, env.computer, claimID, calibration.AutoradioHeardRule, heard, op.OpID, opAt)
 	var bad *calibration.ValidationError
 	if errors.As(err, &bad) {
 		log.Printf("autoradio settle: claim %s refused: %v", claimID, err)
 		return ls.writeNoVerdict(ctx, env, claimID, sheetPosition, e, op, outcome, noVerdictRefused, now)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// K14: only a listener end-op settlement that reached the calibration
+	// ledger mirrors the outcome + ScoreHostRule stroke; no_verdict, desk-caused
+	// endings and listener feedback never reach here.
+	ls.mirrorSettlement(ctx, env, *claim, res.Record, opAt)
+	return nil
 }
 
 func deadlinePassed(deadline string, at time.Time) bool {

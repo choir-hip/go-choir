@@ -1072,6 +1072,10 @@ func (c *programmeCall) commitOne(seg *programmeSegment, fromModel bool) bool {
 		if err := c.writeClaim(ctx, claim); err != nil {
 			return c.failStore(err)
 		}
+		// K14: mirror the forecast onto the listener's own-computer K9
+		// hypergraph, owner-private. Best effort: a mirror failure never loses
+		// the primary calibration ledger write.
+		c.mirrorForecast(ctx, claim, c.segmentSection(seg))
 		c.claimIDs = append(c.claimIDs, claim.RecordID)
 		if seg.Telling == tellingFollowup {
 			c.followups++

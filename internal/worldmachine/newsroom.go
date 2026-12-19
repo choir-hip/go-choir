@@ -2415,6 +2415,8 @@ var readerAttentionTokens = []string{
 	"engagement",
 	"ctr",
 	"listener:",
+	"desk:autoradio",
+	"wm:autoradio:",
 	"autoradio:listener",
 	"autoradio:plays",
 	"personal_edition",

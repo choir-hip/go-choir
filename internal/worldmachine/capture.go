@@ -228,6 +228,20 @@ func IsOwnerPrivateSource(src Source) bool {
 	return false
 }
 
+// IsOwnerPrivateEntity reports whether ent carries owner-private metadata
+// (owner_private=true or an owner_private: provenance label).
+func IsOwnerPrivateEntity(ent Entity) bool {
+	if strings.EqualFold(strings.TrimSpace(ent.Metadata["owner_private"]), "true") {
+		return true
+	}
+	for _, lbl := range strings.Split(ent.Metadata["provenance_labels"], ",") {
+		if IsOwnerPrivateLabel(lbl) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsOwnerPrivateEvent reports whether ev carries owner-private provenance tags.
 func IsOwnerPrivateEvent(ev Event) bool {
 	for _, tag := range ev.Envelope.TopicTags {
