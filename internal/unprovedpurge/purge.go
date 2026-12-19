@@ -161,6 +161,14 @@ var (
 			Key{Table: "distribution_claim_settlements", Column: "owner_id", By: "id", Proof: true},
 			Key{Table: "distribution_metrics", Column: "owner_id", By: "id", Proof: true},
 			Key{Table: "distribution_lessons", Column: "owner_id", By: "id", Proof: true},
+			// The Shows YouTube grant (internal/platform/youtube_schema.go): a pending connect, a
+			// staged completion, a grant (or its epoch counter), cached provider rows and a cleanup
+			// receipt are all rows of an account that used the platform, so they refuse the account.
+			Key{Table: "youtube_oauth_states", Column: "owner_id", By: "id", Proof: true},
+			Key{Table: "youtube_completions", Column: "owner_id", By: "id", Proof: true},
+			Key{Table: "youtube_grants", Column: "owner_id", By: "id", Proof: true},
+			Key{Table: "youtube_cache", Column: "owner_id", By: "id", Proof: true},
+			Key{Table: "youtube_cleanup_receipts", Column: "owner_id", By: "id", Proof: true},
 		)
 		// The control database encodes the owner in the route slot id "computer:<owner>:<computer>".
 		for _, t := range []string{"computer_version_route_slots", "computer_version_route_transition_receipts", "computer_version_route_authorization_evidence", "computer_version_route_authority_modes"} {

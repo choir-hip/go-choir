@@ -1194,6 +1194,9 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	case path == takesYankPath:
 		h.HandlePlatformOperatorTakeYank(w, r)
 		return
+	case isYouTubePath(path):
+		h.HandlePlatformYouTube(w, r)
+		return
 	case path == podcastClipsPublicPath:
 		h.HandlePlatformPodcastClips(w, r)
 		return

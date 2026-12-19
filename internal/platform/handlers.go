@@ -27,8 +27,11 @@ type Handler struct {
 	consensus            *ConsensusActuator
 	checkpointAuthority  *CheckpointAuthority
 	keyEscrow            *keyEscrowRuntime
-	guestLookup          guestOwnershipLookup
-	hostBuild            *hostbuild.Service
+	// youtube is the Shows YouTube grant (youtube.go); nil or unconfigured
+	// answers not_configured.
+	youtube     *YouTubeService
+	guestLookup guestOwnershipLookup
+	hostBuild   *hostbuild.Service
 	// siteBaseMismatch counts the site computers whose booted base home does
 	// not hold (host_build_admission.go; /health host_build).
 	siteBaseMismatch siteBaseMismatches

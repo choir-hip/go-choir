@@ -127,3 +127,65 @@ func TestARealDeliveryRecordRefusesTheOwnerAndAUserTarget(t *testing.T) {
 		t.Fatalf("hits = %v: the owner and a user target refuse; a proposal target does not", hits)
 	}
 }
+
+// Failure list (Shows YouTube grant): a youtube table is created by the real
+// platform schema but is missing from the registry (the run is then refused as
+// unregistered), or a row of any of them does not refuse the account it names.
+// Every table below is created by Store.Bootstrap, not by hand.
+func TestEveryYouTubeTableIsRegisteredAndRefusesItsAccount(t *testing.T) {
+	ctx := context.Background()
+	svcs := realServices(t)
+	// The corpus tables live in the database the platform store's corpus pool
+	// reads; find the one that holds them.
+	tables := []string{"youtube_oauth_states", "youtube_completions", "youtube_grants", "youtube_cache", "youtube_cleanup_receipts"}
+	var svc Service
+	for _, s := range svcs[2:] {
+		var reg *string
+		if err := s.DB.QueryRow(`SELECT to_regclass('youtube_grants')::text`).Scan(&reg); err == nil && reg != nil {
+			svc = s
+		}
+	}
+	if svc.DB == nil {
+		t.Fatal("no platform database holds the youtube tables")
+	}
+	keys, err := svc.present(ctx)
+	if err != nil {
+		t.Fatalf("an unregistered user column: %v", err)
+	}
+	registered := map[string]bool{}
+	for _, k := range keys {
+		if k.Column == "owner_id" && k.Proof {
+			registered[k.Table] = true
+		}
+	}
+	now := time.Now().UTC()
+	inserts := map[string]string{
+		"youtube_oauth_states":     `INSERT INTO youtube_oauth_states (state_hash, owner_id, session_binding_hash, return_target, verifier_nonce, verifier_ciphertext, created_at, expires_at) VALUES ('s', 'yt-user', 'b', 'web', '\x00', '\x00', $1, $1)`,
+		"youtube_completions":      `INSERT INTO youtube_completions (handle_hash, owner_id, session_binding_hash, refresh_nonce, refresh_ciphertext, channel_id, channel_title, created_at, expires_at) VALUES ('h', 'yt-user', 'b', '\x00', '\x00', 'c', 't', $1, $1)`,
+		"youtube_grants":           `INSERT INTO youtube_grants (owner_id, grant_epoch, state, updated_at) VALUES ('yt-user', 1, 'revoked', $1)`,
+		"youtube_cache":            `INSERT INTO youtube_cache (owner_id, grant_epoch, cache_key, body, fetched_at, expires_at) VALUES ('yt-user', 1, 'k', '{}', $1, $1)`,
+		"youtube_cleanup_receipts": `INSERT INTO youtube_cleanup_receipts (receipt_id, owner_id, grant_epoch, reason, upstream_revoked, created_at) VALUES ('r', 'yt-user', 1, 'disconnect', true, $1)`,
+	}
+	for _, table := range tables {
+		if !registered[table] {
+			t.Fatalf("%s is not in the purge registry as a refusing key", table)
+		}
+		if _, err := svc.DB.Exec(inserts[table], now); err != nil {
+			t.Fatalf("insert %s: %v", table, err)
+		}
+		var hit bool
+		for _, k := range keys {
+			if k.Table != table {
+				continue
+			}
+			h, err := svc.proofHits(ctx, k, []string{"yt-user", "someone-else"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hit = h["yt-user"] && !h["someone-else"]
+		}
+		if !hit {
+			t.Fatalf("a row of %s does not refuse its account", table)
+		}
+	}
+}

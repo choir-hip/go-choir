@@ -303,6 +303,9 @@ func (s *Store) Bootstrap(ctx context.Context) error {
 	if _, err := s.corpus().ExecContext(ctx, distributionSchemaDDL); err != nil {
 		return fmt.Errorf("platform store: bootstrap distribution schema: %w", err)
 	}
+	if _, err := s.corpus().ExecContext(ctx, youtubeSchemaDDL); err != nil {
+		return fmt.Errorf("platform store: bootstrap youtube schema: %w", err)
+	}
 	return nil
 }
 

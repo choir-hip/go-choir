@@ -197,6 +197,7 @@ type AccountPurgeCounts struct {
 	// synced documents; nothing a published piece reads (a piece carries its
 	// own text), so they go.
 	RouteSlotsDeleted       int64 `json:"route_slots_deleted"`
+	YouTubeRowsDeleted      int64 `json:"youtube_rows_deleted,omitempty"`
 	TextureDocumentsDeleted int   `json:"texture_documents_deleted"`
 	TextureRevisionsDeleted int   `json:"texture_revisions_deleted"`
 	// RemainingByKind is every row of the account still in the object graph.
@@ -383,6 +384,20 @@ func (s *Service) PurgeAccountData(ctx context.Context, userID string, computerI
 	// hints owned by the account are removed.
 	if err := s.purgePodcastAccountFeeds(ctx, og, userID); err != nil {
 		errs = append(errs, fmt.Errorf("podcast account feeds: %w", err))
+	}
+
+	// 4d. The YouTube grant: the credential is revoked upstream (best effort)
+	// and every grant, pending transaction and cached provider row goes.
+	if s.youtube != nil {
+		n, err := s.youtube.PurgeOwner(ctx, userID)
+		c.YouTubeRowsDeleted = n
+		if err != nil {
+			errs = append(errs, fmt.Errorf("youtube: %w", err))
+		}
+	} else if n, err := purgeYouTubeRows(ctx, s.store.corpus(), userID); err != nil {
+		errs = append(errs, fmt.Errorf("youtube: %w", err))
+	} else {
+		c.YouTubeRowsDeleted = n
 	}
 
 	// 5. What remains of the account's rows, by kind: named in the receipt,

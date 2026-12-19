@@ -14,6 +14,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/tapestore"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
+	"github.com/yusefmosiah/go-choir/internal/youtubeoauth"
 	"log"
 	"os"
 	"path/filepath"
@@ -281,6 +282,18 @@ func main() {
 	}
 	s := server.NewServer("corpusd", cfg.Port)
 	platform.RegisterRoutes(s, handler)
+	// The Shows YouTube grant: configured only from the environment; without
+	// the client credentials every route answers not_configured.
+	ytCfg, ytErr := youtubeoauth.ConfigFromEnv(os.Getenv)
+	if ytErr != nil {
+		log.Printf("corpusd: youtube oauth disabled: %v", ytErr)
+		ytCfg = nil
+	}
+	if err := handler.ConfigureYouTube(ytCfg); err != nil {
+		log.Fatalf("corpusd youtube oauth: %v", err)
+	}
+	platform.RegisterYouTubeRoutes(s, handler)
+	handler.StartYouTubeSweep(context.Background())
 	// A scheduled tape sweep is stopped at a batch boundary and waited for
 	// up to the shutdown deadline, before the store closes (its tombstone
 	// counts are written per batch, so a wait that runs out leaves them

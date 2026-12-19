@@ -36,7 +36,10 @@ const (
 )
 
 type Service struct {
-	store        *Store
+	store *Store
+	// youtube lets an account purge revoke the YouTube grant upstream before its
+	// rows go (youtube.go); nil still purges the rows.
+	youtube      *YouTubeService
 	imageGateway *imageGateway
 	// askVectorHook replaces the story-vector half of AskPublished (tests).
 	askVectorHook func(ctx context.Context, query string, n int) ([]askVectorHit, string)

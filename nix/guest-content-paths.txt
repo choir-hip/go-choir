@@ -233,4 +233,5 @@ internal/vocabmigrate
 internal/workitem
 internal/worldmachine
 internal/yaegikernel
+internal/youtubeoauth
 cmd/choir-tool

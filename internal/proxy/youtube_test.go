@@ -1,0 +1,130 @@
+package proxy
+
+// Failure list for the YouTube proxy routes (written before the code):
+//  1. a read, connect or disconnect reaches corpusd without a signed-in cookie
+//     session, or with an API key, or with a client-supplied X-Authenticated-User;
+//  2. a POST without application/json (a cross-site form) reaches corpusd;
+//  3. a GET forwards a query parameter beyond page_token, playlist_id, ids;
+//  4. the Google callback needs a session, forwards more than code, state and
+//     error, or answers anything but a 302 to the https URL corpusd chose;
+//  5. any answer is cacheable by a shared cache;
+//  6. an unknown route or a wrong method reaches corpusd.
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/yusefmosiah/go-choir/internal/auth"
+)
+
+func TestYouTubeRoutesNeedACookieSessionAndForwardOnlyWhatTheyShould(t *testing.T) {
+	var mu sync.Mutex
+	var seen, users []string
+	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery+" body="+string(body))
+		users = append(users, r.Header.Get("X-Authenticated-User"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/connect/callback") {
+			_, _ = w.Write([]byte(`{"redirect_to":"https://choir.news/shows?youtube_connect=HANDLE"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer corpusd.Close()
+	autoputer := httptest.NewServer(http.NewServeMux())
+	defer autoputer.Close()
+	h, priv := opinionTestHandler(t, autoputer.URL, corpusd.URL)
+	h.SetAPIKeyValidator(ownerActsAPIKeys{})
+	calls := func() int { mu.Lock(); defer mu.Unlock(); return len(seen) }
+
+	do := func(method, path, body, ctype string, cookie, key bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "https://choir.news"+path, strings.NewReader(body))
+		if ctype != "" {
+			req.Header.Set("Content-Type", ctype)
+		}
+		if cookie {
+			req.AddCookie(&http.Cookie{Name: "choir_access", Value: issueTestAccessJWT(priv, "user-1")})
+		}
+		if key {
+			req.Header.Set("Authorization", "Bearer "+auth.APIKeyPrefix+"test-secret")
+		}
+		req.Header.Set("X-Authenticated-User", "spoofed")
+		w := httptest.NewRecorder()
+		h.HandleAPI(w, req)
+		return w
+	}
+
+	// 1. no session, an API key, and a spoofed header all stop at the proxy.
+	for _, p := range []string{"/api/platform/youtube/status", "/api/platform/youtube/subscriptions"} {
+		if w := do(http.MethodGet, p, "", "", false, false); w.Code != http.StatusUnauthorized {
+			t.Fatalf("anonymous %s = %d", p, w.Code)
+		}
+		if w := do(http.MethodGet, p, "", "", false, true); w.Code != http.StatusForbidden && w.Code != http.StatusUnauthorized {
+			t.Fatalf("api key %s = %d", p, w.Code)
+		}
+	}
+	if w := do(http.MethodPost, "/api/platform/youtube/connect/start", `{}`, "application/json", false, true); w.Code == http.StatusOK {
+		t.Fatalf("an API key started a connect")
+	}
+	if calls() != 0 {
+		t.Fatalf("corpusd was called %d times without a cookie session", calls())
+	}
+
+	// 2. JSON only.
+	if w := do(http.MethodPost, "/api/platform/youtube/connect/start", `return_target=web`, "application/x-www-form-urlencoded", true, false); w.Code != http.StatusUnsupportedMediaType || calls() != 0 {
+		t.Fatalf("form post = %d with %d calls", w.Code, calls())
+	}
+	w := do(http.MethodPost, "/api/platform/youtube/connect/start", `{"return_target":"web"}`, "application/json", true, false)
+	if w.Code != http.StatusOK || !strings.Contains(seen[0], "POST /internal/platform/youtube/connect/start? body={\"return_target\":\"web\"}") || users[0] != "user-1" {
+		t.Fatalf("start = %d %s; corpusd saw %v as %v", w.Code, w.Body, seen, users)
+	}
+	if cc := w.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") || !strings.Contains(cc, "private") {
+		t.Fatalf("Cache-Control = %q", cc)
+	}
+
+	// 3. only the three parameters are forwarded.
+	if w := do(http.MethodGet, "/api/platform/youtube/playlist-items?playlist_id=PL1&page_token=ab&access_token=x&key=y", "", "", true, false); w.Code != http.StatusOK {
+		t.Fatalf("playlist-items = %d", w.Code)
+	}
+	if got := seen[len(seen)-1]; got != "GET /internal/platform/youtube/playlist-items?page_token=ab&playlist_id=PL1 body=" {
+		t.Fatalf("corpusd saw %q", got)
+	}
+
+	// 4. the callback needs no session and redirects to what corpusd chose.
+	n := calls()
+	w = do(http.MethodGet, "/api/platform/youtube/connect/callback?code=C&state=S&scope=zzz&access_token=q", "", "", false, false)
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "https://choir.news/shows?youtube_connect=HANDLE" {
+		t.Fatalf("callback = %d Location %q", w.Code, w.Header().Get("Location"))
+	}
+	if got := seen[n]; got != "GET /internal/platform/youtube/connect/callback?code=C&state=S body=" || users[n] != "spoofed" && users[n] != "" {
+		t.Fatalf("callback forwarded %q as user %q", got, users[n])
+	}
+	if users[n] != "" {
+		t.Fatalf("the callback carried a user header %q to corpusd", users[n])
+	}
+	if cc := w.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+		t.Fatalf("callback Cache-Control = %q", cc)
+	}
+
+	// 6. unknown routes and wrong methods stop here.
+	n = calls()
+	if w := do(http.MethodGet, "/api/platform/youtube/tokens", "", "", true, false); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown route = %d", w.Code)
+	}
+	if w := do(http.MethodGet, "/api/platform/youtube/disconnect", "", "", true, false); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET disconnect = %d", w.Code)
+	}
+	if w := do(http.MethodPost, "/api/platform/youtube/status", `{}`, "application/json", true, false); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST status = %d", w.Code)
+	}
+	if calls() != n {
+		t.Fatalf("a refused request reached corpusd")
+	}
+}
