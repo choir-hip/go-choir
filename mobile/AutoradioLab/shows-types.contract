@@ -40,3 +40,32 @@ shape ShowsLinkAck
   message: string
   open: string
   openTitle: string
+
+// Slice 1c, the live YouTube account (shows-youtube.ts youtubeStatus, youtubeSubscriptions, youtubePlaylists, youtubePlaylistItems and the connect acts).
+shape ShowsYtStatus
+  state: string
+  message: string
+  channelTitle: string
+  connectedAt: string
+  expiresAt: string
+  pendingTitle: string
+
+shape ShowsYtRow
+  key: string
+  id: string
+  title: string
+  detail: string
+  address: string
+  playable: bool
+
+shape ShowsYtList
+  status: string
+  message: string
+  rows: ShowsYtRow[]
+  more: bool
+  stale: bool
+
+shape ShowsYtAck
+  status: string
+  message: string
+  openUrl: string

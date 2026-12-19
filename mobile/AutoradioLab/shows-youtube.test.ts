@@ -25,7 +25,7 @@ import * as M from './podcast-model.ts';
 import * as Pg from './pages.ts';
 import * as C from './cards.ts';
 import { WIPES, wipeAll, wipedPaths } from './account.ts';
-import { adoptNative, bindNative, nextGeneration, resetSeam, resetSession } from './api.ts';
+import { adoptNative, bindNative, nextGeneration, rejectedDigest, resetSeam, resetSession } from './api.ts';
 import { forgetOnboarding } from './onboarding.ts';
 import { queueAct, radioPlayAudio, wipeRadio } from './radio-bridge.ts';
 
@@ -455,7 +455,7 @@ describe('Y11 the five tabs', () => {
     expect(t.indexOf('Continue listening')).toBeLessThan(t.indexOf('Recent episodes')); expect(t.indexOf('Recent episodes')).toBeLessThan(t.indexOf('Recently opened on YouTube'));
     expect(t).not.toMatch(/\.concat\(|\.\.\./);
   });
-  test('YouTube: a paste field, Open, the recent links, and the plain note about connecting later', () => {
+  test('YouTube: a paste field, Open, the recent links, and the note about where to connect', () => {
     const t = sliceOf('ShowsYouTubeTab');
     expect(t).toContain('testId="youtube-link"'); expect(t).toContain('testId="youtube-link-open"'); expect(t).toContain('testId="youtube-recents"');
     expect(t).toMatch(/subscriptions and playlists/i); expect(t).toMatch(/Google/); expect(t).toMatch(/pasted? (a )?(YouTube )?link|any YouTube link/i);
@@ -465,6 +465,7 @@ describe('Y11 the five tabs', () => {
     expect(p).toMatch(/playlists/i); expect(p).toMatch(/Watch Later/); expect(p).toContain('testId="shows-playlists-disconnected"');
     expect(s).toContain('Podcasts you follow'); expect(s).toContain('YouTube channels'); expect(s).toContain('Manage'); expect(s).toContain('testId="shows-subscriptions-youtube"');
     expect(s).toMatch(/without (a )?Google|work without/i); expect(s).toMatch(/read.only/i);
+    expect(p).toContain('ShowsYouTubeAccount()'); expect(s).toContain('ShowsYouTubeAccount()');
   });
   test('Podcasts: the whole existing home is kept on its tab (search, shows, suggestions, sync note)', () => {
     const t = sliceOf('ShowsPodcastsTab');
@@ -478,7 +479,7 @@ describe('Y11 the five tabs', () => {
     expect(sliceOf('PodcastPage')).toContain('address.startsWith("podcast:show/")'); expect(sliceOf('PodcastPage')).toContain('address.startsWith("podcast:episode/")');
   });
   test('design: no line, no border, no pill, no 1px, only the theme\'s paper and accent', () => {
-    const mine = ['ShowsHome', 'ShowsLatestTab', 'ShowsPodcastsTab', 'ShowsYouTubeTab', 'ShowsPlaylistsTab', 'ShowsSubscriptionsTab', 'YouTubeVideoPage', 'ShowsNote'].map(sliceOf).join('\n');
+    const mine = ['ShowsHome', 'ShowsLatestTab', 'ShowsPodcastsTab', 'ShowsYouTubeTab', 'ShowsPlaylistsTab', 'ShowsSubscriptionsTab', 'YouTubeVideoPage', 'ShowsNote', 'ShowsYouTubeAccount', 'ShowsYtListState', 'YtVideoRow', 'YtOpenItems', 'YtListEntry'].map(sliceOf).join('\n');
     expect(mine).not.toMatch(/1px|border-width=[1-9]|border-style|border-color|border=|outline|th\.radiusPill|border-radius=(1[3-9]|[2-9]\d|\d{3})|box-shadow|border-top|border-bottom|th\.rule/);
     expect(mine).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgb\(|rgba\(/);
     expect(mine).toMatch(/th\.paper2/); expect(mine).toMatch(/th\.muted/); expect(mine).toMatch(/PodAction|th\.accent/);   // the accent comes through PodAction (th.accent text, no capsule)
@@ -529,5 +530,418 @@ describe('Y12 the podcast home', () => {
     const other = await P.podcastLatest({ address: 'shows:', tick: 0, tab: 'youtube', rev: 0 }, storage);
     expect(other.status).toBe('idle');
     expect(FEED_URL).toContain('example.com');
+  });
+});
+
+
+// ---- Slice 1c: the live YouTube account.
+// Failure list, written before the code:
+//  L1 status: not_configured (200 configured:false, no login faked), disconnected, connected (channel, dates), revoked and expired (read from a list's 401, then status), a sign-in that cannot hold the grant
+//     (403 "a signed-in session is required"), signed out, unavailable (502); a list's quota (429) is a sentence, not a status.
+//  L2 a 401 with a `youtube_*` code is the Google grant's answer: it never marks the Choir key refused; a plain 401 still does.
+//  L3 subscriptions, playlists and a playlist's videos: asked only on their own tab and only while connected; pages chain by next_page_token; a duplicate video stays (keyed by the playlist item);
+//     an unavailable entry is a row that opens nothing; a video opens `youtube:video/<id>`; a stale answer says so.
+//  L4 connect: start (app, then web when the server has no verified app link), only Google's own address is opened, the binding goes back with the handle, the channel is shown before it is attached, the
+//     handle is read from a return address, an error code is a sentence, a handle with no start is refused, Not this one drops it.
+//  L5 disconnect empties the memory first, posts `{}`, and a failure is told plainly.
+//  L6 sign-out and an account change empty every bit of it, and an answer in flight is dropped; nothing of Google is written to a file or kept by the phone.
+//  L7 the pages: no line or border, the iframe is hatched `youtube`, the native hook is eight lines, platform-only, and sets exactly the two flags.
+type Hit = { method: string; path: string; query: Record<string, string>; body: unknown; auth: string };
+const hits: Hit[] = [];
+type Answer = { status: number; body?: unknown };
+let answer: (h: Hit) => Answer | Promise<Answer> = () => ({ status: 404, body: { error: 'not found' } });
+const signedIn = (on = true): void => {
+  bindNative(on ? { later: async ({ op }: { op?: string }) => (op === 'session' ? { found: true, value: 'test-key', computerId: 'computer-1' } : { found: false }) } as never : null);
+};
+const live = (): void => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(String(input));
+    const raw = typeof init?.body === 'string' ? init.body : '';
+    const h: Hit = { method: init?.method ?? 'GET', path: u.pathname, query: Object.fromEntries(u.searchParams), body: raw === '' ? null : JSON.parse(raw), auth: String((init?.headers as Record<string, string> | undefined)?.Authorization ?? '') };
+    hits.push(h);
+    const a = await answer(h);
+    return new Response(a.body === undefined ? '' : JSON.stringify(a.body), { status: a.status, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+};
+const BASE = '/api/platform/youtube/';
+const tabArgs = (tab: string, tick = 0) => ({ address: 'shows:', tab, tick });
+const listArgs = (tab: string, over: Partial<{ connected: boolean; tick: number; pages: number }> = {}) => ({ address: 'shows:', tab, connected: true, tick: 0, pages: 1, ...over });
+const reset = (): void => { S.forget(); files.clear(); resetSeam(); signedIn(); hits.length = 0; answer = () => ({ status: 404, body: { error: 'not found' } }); live(); };
+const connectedStatus = { configured: true, connected: true, grant_epoch: 2, channel_title: 'Synthetic Channel', channel_id: 'UC123', connected_at: '2026-12-19T10:00:00Z', expires_at: '2027-01-18T10:00:00Z' };
+const sub = (n: number) => ({ subscription_id: `s${n}`, channel_id: `UCx${n}`, title: `Channel ${n}`, uploads_playlist_id: `UUx${n}`, subscriber_count: 1500 * n, video_count: 12 });
+const pl = (n: number) => ({ playlist_id: `PLx${n}`, title: `List ${n}`, item_count: n, privacy_status: 'private' });
+const item = (n: number, over: Record<string, unknown> = {}) => ({ playlist_item_id: `pi${n}`, video_id: vid(n), title: `Video ${n}`, channel_title: 'Some Channel', position: n, available: true, ...over });
+
+describe('L1 the connection, in every state', () => {
+  beforeEach(reset);
+  test('not configured: said plainly, nothing faked, and the lists are not asked', async () => {
+    answer = () => ({ status: 200, body: { configured: false, connected: false, grant_epoch: 0 } });
+    const v = await S.youtubeStatus(tabArgs('playlists'));
+    expect(v.state).toBe('not_configured'); expect(v.message).toMatch(/not set up/i); expect(v.channelTitle).toBe('');
+    expect(hits.map((h) => `${h.method} ${h.path}`)).toEqual([`GET ${BASE}status`]);
+    expect((await S.youtubePlaylists(listArgs('playlists', { connected: v.state === 'connected' }))).status).toBe('idle');
+    expect(hits.length).toBe(1);
+  });
+  test('a server that answers 503 not_configured to a write says the same', async () => {
+    answer = () => ({ status: 503, body: { error: 'not_configured', configured: false } });
+    const a = await S.youtubeConnect();
+    expect(a.status).toBe('error'); expect(a.message).toMatch(/not set up/i); expect(a.openUrl).toBe('');
+  });
+  test('disconnected, with the read-only promise', async () => {
+    answer = () => ({ status: 200, body: { configured: true, connected: false, grant_epoch: 0 } });
+    const v = await S.youtubeStatus(tabArgs('subscriptions'));
+    expect(v.state).toBe('disconnected'); expect(v.message).toMatch(/never changes anything on YouTube/);
+  });
+  test('connected: the channel and the two dates, no id and no token', async () => {
+    answer = () => ({ status: 200, body: connectedStatus });
+    const v = await S.youtubeStatus(tabArgs('playlists'));
+    expect(v).toEqual({ state: 'connected', message: '', channelTitle: 'Synthetic Channel', connectedAt: '2026-12-19', expiresAt: '2027-01-18', pendingTitle: '' });
+    expect(JSON.stringify(v)).not.toMatch(/UC123/);
+  });
+  test('not asked off the Playlists and Subscriptions tabs, or off the Shows home', async () => {
+    for (const a of [tabArgs('latest'), tabArgs('youtube'), tabArgs('podcasts'), { address: 'radio:', tab: 'playlists', tick: 0 }]) expect((await S.youtubeStatus(a)).state, a.tab).toBe('idle');
+    expect(hits).toEqual([]);
+  });
+  test('revoked by Google: a list says so, then the status (which only knows "not connected") names it, until the next connect', async () => {
+    answer = (h) => (h.path.endsWith('/playlists') ? { status: 401, body: { error: 'youtube_revoked' } } : { status: 200, body: { configured: true, connected: false, grant_epoch: 3 } });
+    const l = await S.youtubePlaylists(listArgs('playlists'));
+    expect(l.status).toBe('revoked'); expect(l.message).toMatch(/Connect YouTube again/);
+    const v = await S.youtubeStatus(tabArgs('playlists', 1));
+    expect(v.state).toBe('revoked'); expect(v.message).toMatch(/deleted/);
+  });
+  test('expired after 30 days', async () => {
+    answer = (h) => (h.path.endsWith('/subscriptions') ? { status: 401, body: { error: 'youtube_expired' } } : { status: 200, body: { configured: true, connected: false, grant_epoch: 3 } });
+    expect((await S.youtubeSubscriptions(listArgs('subscriptions'))).status).toBe('expired');
+    const v = await S.youtubeStatus(tabArgs('subscriptions', 1));
+    expect(v.state).toBe('expired'); expect(v.message).toMatch(/30 days/);
+  });
+  test('a sign-in that cannot hold a Google grant (the proxy answers 403 to a key)', async () => {
+    answer = () => ({ status: 403, body: { error: 'a signed-in session is required' } });
+    const v = await S.youtubeStatus(tabArgs('playlists'));
+    expect(v.state).toBe('session_required'); expect(v.message).toMatch(/cannot hold it yet/);
+    const a = await S.youtubeConnect();
+    expect(a.status).toBe('error'); expect(a.message).toMatch(/cannot hold it yet/); expect(a.openUrl).toBe('');
+  });
+  test('signed out, unreachable, and a sentence for a body that is not a status', async () => {
+    signedIn(false);
+    expect((await S.youtubeStatus(tabArgs('playlists'))).state).toBe('signed_out');
+    signedIn();
+    answer = () => ({ status: 502, body: { error: 'youtube service unavailable' } });
+    expect((await S.youtubeStatus(tabArgs('playlists'))).state).toBe('unavailable');
+    answer = () => ({ status: 200, body: { nope: true } });
+    expect((await S.youtubeStatus(tabArgs('playlists'))).state).toBe('error');
+    answer = () => ({ status: 500, body: { error: 'youtube_failed' } });
+    expect((await S.youtubeStatus(tabArgs('playlists'))).state).toBe('error');
+  });
+  test('quota is a list sentence, never a status', async () => {
+    answer = () => ({ status: 429, body: { error: 'youtube_quota' } });
+    const l = await S.youtubePlaylists(listArgs('playlists'));
+    expect(l.status).toBe('quota'); expect(l.message).toMatch(/daily limit/); expect(l.rows).toEqual([]);
+    expect((await S.youtubeStatus(tabArgs('playlists'))).state).toBe('error');
+  });
+  test('the call carries the listener\'s own key and nothing of Google, on the one prefix', async () => {
+    answer = () => ({ status: 200, body: connectedStatus });
+    await S.youtubeStatus(tabArgs('playlists'));
+    expect(hits[0].auth).toBe('Bearer test-key'); expect(hits[0].path.startsWith(BASE)).toBe(true);
+  });
+});
+
+describe('L2 a Google answer is not a refusal of the Choir key', () => {
+  beforeEach(reset);
+  test('401 youtube_revoked leaves the key accepted; a plain 401 marks it refused', async () => {
+    answer = () => ({ status: 401, body: { error: 'youtube_revoked' } });
+    await S.youtubePlaylists(listArgs('playlists'));
+    expect(rejectedDigest()).toBe('');
+    answer = () => ({ status: 401, body: { error: 'sign_in_required' } });
+    expect((await S.youtubeStatus(tabArgs('playlists'))).state).toBe('signed_out');
+    expect(rejectedDigest()).not.toBe('');
+  });
+  test('youtube_not_connected is "not connected", not a sign-out', async () => {
+    answer = () => ({ status: 401, body: { error: 'youtube_not_connected' } });
+    expect((await S.youtubePlaylists(listArgs('playlists'))).status).toBe('disconnected');
+    expect(rejectedDigest()).toBe('');
+  });
+});
+
+describe('L3 subscriptions, playlists and their videos', () => {
+  beforeEach(reset);
+  test('subscriptions: channel lines with counts, uploads list for a tap, read-only, one page', async () => {
+    answer = () => ({ status: 200, body: { items: [sub(1), sub(2)], next_page_token: 'CAUQAA', fetched_at: '2026-12-19T10:00:00Z', stale: false } });
+    const l = await S.youtubeSubscriptions(listArgs('subscriptions'));
+    expect(l.status).toBe('ready'); expect(l.more).toBe(true); expect(l.stale).toBe(false);
+    expect(l.rows[0]).toEqual({ key: 's1', id: 'UUx1', title: 'Channel 1', detail: '1.5K subscribers · 12 videos', address: '', playable: false });
+    expect(hits.map((h) => `${h.method} ${h.path}`)).toEqual([`GET ${BASE}subscriptions`]);
+    expect(hits[0].query).toEqual({});
+  });
+  test('only on its own tab and only while connected: nothing is asked otherwise', async () => {
+    answer = () => ({ status: 200, body: { items: [sub(1)] } });
+    for (const a of [listArgs('latest'), listArgs('playlists'), listArgs('youtube'), listArgs('subscriptions', { connected: false }), { ...listArgs('subscriptions'), address: 'radio:' }]) expect((await S.youtubeSubscriptions(a)).status).toBe('idle');
+    expect(await S.youtubePlaylists(listArgs('subscriptions'))).toMatchObject({ status: 'idle', rows: [] });
+    expect((await S.youtubePlaylistItems({ ...listArgs('playlists'), playlist: '../x' })).status).toBe('idle');
+    expect((await S.youtubePlaylistItems({ ...listArgs('latest'), playlist: 'PLx1' })).status).toBe('idle');
+    expect(hits).toEqual([]);
+  });
+  test('pages chain by the server\'s own token; a later page is asked only when wanted; a repeat row is one', async () => {
+    answer = (h) => (h.query.page_token === 'T2' ? { status: 200, body: { items: [pl(3), pl(2)] } } : { status: 200, body: { items: [pl(1), pl(2)], next_page_token: 'T2' } });
+    const one = await S.youtubePlaylists(listArgs('playlists'));
+    expect(one.rows.map((r) => r.id)).toEqual(['PLx1', 'PLx2']); expect(one.more).toBe(true); expect(hits.length).toBe(1);
+    const two = await S.youtubePlaylists(listArgs('playlists', { pages: 2 }));
+    expect(two.rows.map((r) => r.id)).toEqual(['PLx1', 'PLx2', 'PLx3']); expect(two.more).toBe(false);
+    expect(hits.length).toBe(2); expect(hits[1].query).toEqual({ page_token: 'T2' });
+    expect(two.rows[0].detail).toBe('1 video · Private');
+  });
+  test('a refresh (the tick) asks again; the same tick does not', async () => {
+    answer = () => ({ status: 200, body: { items: [pl(1)] } });
+    await S.youtubePlaylists(listArgs('playlists')); await S.youtubePlaylists(listArgs('playlists')); expect(hits.length).toBe(1);
+    await S.youtubePlaylists(listArgs('playlists', { tick: 1 })); expect(hits.length).toBe(2);
+  });
+  test('a playlist\'s videos open `youtube:video/<id>`; a duplicate stays; an unavailable one opens nothing', async () => {
+    answer = () => ({ status: 200, body: { playlist_id: 'PLx1', items: [item(1), item(2), item(1, { playlist_item_id: 'pi9', position: 9 }), item(3, { available: false, video_id: '', title: 'Deleted video' }), item(4, { video_id: 'bad id' })] } });
+    const l = await S.youtubePlaylistItems({ ...listArgs('playlists'), playlist: 'PLx1' });
+    expect(hits[0].path).toBe(`${BASE}playlist-items`); expect(hits[0].query).toEqual({ playlist_id: 'PLx1' });
+    expect(l.rows.map((r) => r.key)).toEqual(['pi1', 'pi2', 'pi9', 'pi3', 'pi4']);
+    expect(l.rows[0]).toMatchObject({ address: `youtube:video/${vid(1)}`, playable: true, title: 'Video 1', detail: 'Some Channel' });
+    expect(l.rows[2].address).toBe(`youtube:video/${vid(1)}`);
+    expect(l.rows[3]).toMatchObject({ playable: false, address: '', title: 'Unavailable video' });
+    expect(l.rows[4]).toMatchObject({ playable: false, address: '' });
+    expect(Y.parseYouTubeAddress(l.rows[0].address)).toEqual({ videoId: vid(1), startSec: 0 });
+  });
+  test('a channel\'s uploads open from the Subscriptions tab the same way', async () => {
+    answer = () => ({ status: 200, body: { items: [item(5)] } });
+    const l = await S.youtubePlaylistItems({ ...listArgs('subscriptions'), playlist: 'UUx1' });
+    expect(l.rows[0].address).toBe(`youtube:video/${vid(5)}`); expect(hits[0].query.playlist_id).toBe('UUx1');
+  });
+  test('a saved copy is said to be one; an empty list is empty; a missing playlist is a sentence', async () => {
+    answer = () => ({ status: 200, body: { items: [pl(1)], stale: true, fetched_at: '2026-12-01T00:00:00Z' } });
+    expect((await S.youtubePlaylists(listArgs('playlists'))).stale).toBe(true);
+    S.forget(); live();
+    answer = () => ({ status: 200, body: { items: [] } });
+    expect((await S.youtubePlaylists(listArgs('playlists'))).status).toBe('empty');
+    answer = () => ({ status: 404, body: { error: 'youtube_not_found' } });
+    expect((await S.youtubePlaylistItems({ ...listArgs('playlists'), playlist: 'PLgone' })).status).toBe('not_found');
+  });
+  test('a page that fails after one was read keeps what was read', async () => {
+    answer = (h) => (h.query.page_token ? { status: 429, body: { error: 'youtube_quota' } } : { status: 200, body: { items: [pl(1)], next_page_token: 'T2' } });
+    const l = await S.youtubePlaylists(listArgs('playlists', { pages: 2 }));
+    expect(l.status).toBe('ready'); expect(l.rows.length).toBe(1); expect(l.more).toBe(true);
+  });
+  test('the pure readers: strangers dropped, counts compact, a bad answer is nothing', () => {
+    expect(Y.compact(999)).toBe('999'); expect(Y.compact(1500)).toBe('1.5K'); expect(Y.compact(2_300_000)).toBe('2.3M'); expect(Y.compact(undefined)).toBe(''); expect(Y.compact(-1)).toBe('');
+    expect(Y.decodePlaylists('x')).toBeNull(); expect(Y.decodeSubscriptions({ items: 'x' })).toBeNull(); expect(Y.decodePlaylistItems(null)).toBeNull();
+    expect(Y.decodePlaylists({ items: [{ playlist_id: 'a b', title: 'x' }, { playlist_id: 'PLok', title: '' }, null, { playlist_id: 'PLok2', title: 'Fine', token: 'x' }] })!.rows.map((r) => r.id)).toEqual(['PLok2']);
+    expect(Y.decodeSubscriptions({ items: [{ subscription_id: 's', title: 'T', uploads_playlist_id: 'has space' }] })!.rows[0].id).toBe('');
+    expect(Y.dateOf('2026-12-19T10:00:00Z')).toBe('2026-12-19'); expect(Y.dateOf('soon')).toBe('');
+  });
+});
+
+describe('L4 connecting', () => {
+  beforeEach(reset);
+  const GOOGLE = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=y';
+  const start = (over: Record<string, unknown> = {}): void => { answer = (h) => (h.path === `${BASE}connect/start` ? { status: 200, body: { authorize_url: GOOGLE, expires_at: '2026-12-19T10:10:00Z', session_binding: 'bind-1', ...over } } : { status: 404, body: { error: 'x' } }); };
+  test('start asks for the app return, opens only Google\'s own address, and keeps the binding in memory', async () => {
+    start();
+    const a = await S.youtubeConnect();
+    expect(a.status).toBe('opened'); expect(a.openUrl).toBe(GOOGLE);
+    expect(hits[0]).toMatchObject({ method: 'POST', path: `${BASE}connect/start`, body: { return_target: 'app' } });
+    expect(JSON.stringify(a)).not.toContain('bind-1');
+    expect(files.size).toBe(0);
+  });
+  test('no verified app link on the server: the web return is asked next', async () => {
+    answer = (h) => (h.body && (h.body as { return_target: string }).return_target === 'app' ? { status: 400, body: { error: 'youtube_bad_return_target' } } : { status: 200, body: { authorize_url: GOOGLE, session_binding: 'bind-1' } });
+    const a = await S.youtubeConnect();
+    expect(a.status).toBe('opened'); expect(hits.map((h) => (h.body as { return_target: string }).return_target)).toEqual(['app', 'web']);
+  });
+  test('an address that is not Google\'s, or a binding that is not one, is refused and nothing opens', async () => {
+    for (const over of [{ authorize_url: 'https://evil.example/o/oauth2/v2/auth' }, { authorize_url: 'http://accounts.google.com/x' }, { authorize_url: 'https://accounts.google.com.evil.example/x' }, { authorize_url: 'javascript:alert(1)' }, { session_binding: 'has space' }, { session_binding: 5 }]) {
+      start(over); const a = await S.youtubeConnect();
+      expect(a.status, JSON.stringify(over)).toBe('error'); expect(a.openUrl).toBe('');
+    }
+    expect(Y.authorizeOk(GOOGLE)).toBe(true);
+  });
+  test('the return address, a bare handle and a refusal code are read', () => {
+    expect(Y.readHandle('H-andle_1.2~3')).toEqual({ handle: 'H-andle_1.2~3', error: '' });
+    expect(Y.readHandle('https://choir.news/shows?youtube_connect=abc-123_x&other=1')).toEqual({ handle: 'abc-123_x', error: '' });
+    expect(Y.readHandle('  https://choir.news/shows?x=1&youtube_connect=abc#frag ').handle).toBe('abc');
+    expect(Y.readHandle('https://choir.news/shows?youtube_connect_error=access_denied')).toEqual({ handle: '', error: 'access_denied' });
+    expect(Y.readHandle('https://choir.news/shows?youtube_connect_error=%3Cscript%3E').error).toBe('failed');
+    for (const bad of ['', 'two words', 'https://choir.news/shows', 'a'.repeat(129), '<script>', 'a=b']) expect(Y.readHandle(bad), bad).toEqual({ handle: '', error: '' });
+  });
+  test('inspect shows the channel, the yes attaches it with the binding and the channel id; the handle then leaves memory', async () => {
+    start(); await S.youtubeConnect(); hits.length = 0;
+    answer = (h) => (h.path === `${BASE}connect/inspect` ? { status: 200, body: { channel_id: 'UC9', channel_title: 'Synthetic Channel', expires_at: 'x' } } : h.path === `${BASE}connect/redeem` ? { status: 200, body: connectedStatus } : { status: 404, body: { error: 'x' } });
+    const p = await S.youtubeHandle('https://choir.news/shows?youtube_connect=hand-1');
+    expect(p.status).toBe('pending'); expect(p.message).toMatch(/Connect Synthetic Channel\?/); expect(p.message).toMatch(/only read/);
+    expect(hits[0].body).toEqual({ handle: 'hand-1', session_binding: 'bind-1' });
+    const view = await S.youtubeStatus(tabArgs('playlists')); expect(view.pendingTitle).toBe('Synthetic Channel');
+    answer = (h) => (h.path === `${BASE}connect/redeem` ? { status: 200, body: connectedStatus } : { status: 200, body: connectedStatus });
+    const c = await S.youtubeConfirm();
+    expect(c.status).toBe('connected'); expect(c.message).toMatch(/never changes anything on YouTube/);
+    const redeem = hits.find((h) => h.path === `${BASE}connect/redeem`)!;
+    expect(redeem).toMatchObject({ method: 'POST', body: { handle: 'hand-1', session_binding: 'bind-1', confirm_channel_id: 'UC9' } });
+    expect((await S.youtubeConfirm()).status).toBe('error');                          // nothing left to confirm
+    expect((await S.youtubeHandle('hand-1')).status).toBe('error');                   // the binding is gone with the transaction
+  });
+  test('a handle with no start on this device, a nonsense paste and Google\'s refusal are sentences, and call nothing', async () => {
+    expect((await S.youtubeHandle('hand-1')).message).toMatch(/not started on this device/);
+    start(); await S.youtubeConnect(); hits.length = 0;
+    expect((await S.youtubeHandle('two words')).message).toMatch(/not a connection link/);
+    expect((await S.youtubeHandle('')).message).toMatch(/Paste/);
+    expect((await S.youtubeHandle('https://choir.news/shows?youtube_connect_error=access_denied')).message).toMatch(/not granted/);
+    expect(hits).toEqual([]);
+  });
+  test('the server\'s handle refusals are told, and burn the held start', async () => {
+    const cases: [number, string, RegExp][] = [[410, 'youtube_handle_expired', /expired/], [404, 'youtube_handle_invalid', /not one this account started/], [403, 'youtube_handle_forbidden', /another sign-in/], [400, 'youtube_bad_request', /not a connection link/]];
+    for (const [status, code, re] of cases) {
+      start(); await S.youtubeConnect();
+      answer = () => ({ status, body: { error: code } });
+      const a = await S.youtubeHandle('hand-1');
+      expect(a.status, code).toBe('error'); expect(a.message, code).toMatch(re);
+      expect((await S.youtubeHandle('hand-1')).message, code).toMatch(/not started on this device/);
+    }
+  });
+  test('a channel that changed under the yes: nothing is connected', async () => {
+    start(); await S.youtubeConnect();
+    answer = (h) => (h.path === `${BASE}connect/inspect` ? { status: 200, body: { channel_id: 'UC9', channel_title: 'C' } } : { status: 409, body: { error: 'youtube_channel_mismatch' } });
+    await S.youtubeHandle('hand-1');
+    const c = await S.youtubeConfirm(); expect(c.status).toBe('error'); expect(c.message).toMatch(/channel changed/);
+  });
+  test('Not this one drops the held channel', async () => {
+    start(); await S.youtubeConnect();
+    answer = () => ({ status: 200, body: { channel_id: 'UC9', channel_title: 'C' } });
+    await S.youtubeHandle('hand-1');
+    expect((await S.youtubeCancel()).status).toBe('cancelled');
+    expect((await S.youtubeConfirm()).status).toBe('error');
+    answer = () => ({ status: 200, body: { configured: true, connected: false, grant_epoch: 1 } });
+    expect((await S.youtubeStatus(tabArgs('playlists'))).pendingTitle).toBe('');
+  });
+});
+
+describe('L5 disconnecting', () => {
+  beforeEach(reset);
+  test('the lists leave memory first, then `{}` is posted, and the next read asks the server again', async () => {
+    answer = () => ({ status: 200, body: { items: [pl(1)] } });
+    await S.youtubePlaylists(listArgs('playlists')); expect(hits.length).toBe(1);
+    let during = -1;
+    answer = (h) => { if (h.path === `${BASE}disconnect`) during = hits.length; return { status: 200, body: { disconnected: true } }; };
+    const a = await S.youtubeDisconnect();
+    expect(a.status).toBe('disconnected'); expect(a.message).toMatch(/deleted/);
+    expect(hits[hits.length - 1]).toMatchObject({ method: 'POST', path: `${BASE}disconnect`, body: {} }); expect(during).toBe(2);
+    answer = () => ({ status: 200, body: { items: [pl(1)] } });
+    await S.youtubePlaylists(listArgs('playlists')); expect(hits.length).toBe(3);        // not served from the memory the disconnect emptied
+  });
+  test('a failure is told, and the screen still holds nothing of the account', async () => {
+    answer = () => ({ status: 200, body: { items: [pl(1)] } });
+    await S.youtubePlaylists(listArgs('playlists'));
+    answer = () => ({ status: 502, body: { error: 'youtube service unavailable' } });
+    const a = await S.youtubeDisconnect();
+    expect(a.status).toBe('error'); expect(a.message).toMatch(/could not be disconnected/); expect(a.message).toMatch(/tap Disconnect again/);
+    answer = () => ({ status: 200, body: { items: [pl(1)] } });
+    const n = hits.length; await S.youtubePlaylists(listArgs('playlists')); expect(hits.length).toBe(n + 1);
+  });
+});
+
+describe('L6 sign-out and a new account', () => {
+  beforeEach(reset);
+  test('the wipe empties the memory: no start, no pending channel, no lists', async () => {
+    answer = (h) => (h.path.endsWith('connect/start') ? { status: 200, body: { authorize_url: 'https://accounts.google.com/x', session_binding: 'bind-1' } } : h.path.endsWith('connect/inspect') ? { status: 200, body: { channel_id: 'UC9', channel_title: 'C' } } : { status: 200, body: { items: [pl(1)] } });
+    await S.youtubeConnect(); await S.youtubeHandle('hand-1'); await S.youtubePlaylists(listArgs('playlists'));
+    expect(WIPES.some((w) => w.name === 'shows-youtube')).toBe(true);
+    expect(await wipeAll(storage, undefined, WIPES.filter((w) => w.name === 'shows-youtube'))).toEqual([]);
+    expect((await S.youtubeConfirm()).status).toBe('error');
+    expect((await S.youtubeHandle('hand-1')).message).toMatch(/not started on this device/);
+    hits.length = 0; await S.youtubePlaylists(listArgs('playlists')); expect(hits.length).toBe(1);
+  });
+  test('another account: a start made under the old generation is not used', async () => {
+    answer = () => ({ status: 200, body: { authorize_url: 'https://accounts.google.com/x', session_binding: 'bind-1' } });
+    await S.youtubeConnect(); nextGeneration();
+    expect((await S.youtubeHandle('hand-1')).message).toMatch(/not started on this device/);
+  });
+  test('an answer that was in flight at sign-out is dropped, never shown to the next account', async () => {
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+    answer = async () => { await gate; return { status: 200, body: { items: [pl(1), pl(2)] } }; };
+    const pending = S.youtubePlaylists(listArgs('playlists'));
+    await new Promise((r) => setTimeout(r, 5));
+    nextGeneration(); release();
+    expect((await pending).status).toBe('idle');
+    const st = (() => { answer = async () => { await gate; return { status: 200, body: connectedStatus }; }; return S.youtubeStatus(tabArgs('playlists')); })();
+    nextGeneration(); expect((await st).state).toBe('idle');
+  });
+  test('the phone holds no Google credential: nothing is written, and no file or source names a token', () => {
+    expect(files.size).toBe(0);
+    const code = ['shows-youtube.ts', 'shows-youtube-model.ts'].map(src).join('\n').replace(/\/\/[^\n]*/g, '');
+    expect(code).not.toMatch(/access_token|refresh_token|id_token|client_secret|localStorage|sessionStorage|document\.cookie|secret\.keep|keychain/i);
+    expect(code).not.toMatch(/googleapis\.com|oauth2\.googleapis|accounts\.google\.com\/o\/oauth2\/(token|revoke)/);
+    expect(src('app.ts')).not.toMatch(/fs\.(read|write) app:\/data\/[a-z-]*youtube-(token|grant|account)/);
+  });
+});
+
+describe('L7 the pages, and the native hook', () => {
+  const swift = (): string => readFileSync(new URL('./modules/apple/YouTubeEmbedModule.swift', import.meta.url), 'utf8');
+  test('the iframe is hatched `youtube` and the app names the hatch for iOS only', () => {
+    expect(sliceOf('YouTubeVideoPage')).toMatch(/iframe[^\n]*testId="youtube-player" hatch="youtube"/);
+    expect(JSON.parse(src('app.json')).hatches).toEqual({ youtube: ['ios'] });
+    expect(podcasts.split('\n').filter((l) => !l.trim().startsWith('//') && /\bhatch="/.test(l)).length).toBe(1);
+  });
+  test('the native hook: iOS WebKit only, the one hatch word, exactly the two flags, and nothing else', () => {
+    const t = swift();
+    expect(t).toMatch(/platform-only/); expect(t).toMatch(/#if os\(iOS\) && canImport\(WebKit\)/);
+    expect(t).toContain('override func elementConfiguration(_ element: ExactElement, _ configuration: AnyObject)');
+    expect(t).toContain('element.hatch?.name == "youtube"'); expect(t).toContain('configuration as? WKWebViewConfiguration');
+    expect(t).toContain('cfg.allowsInlineMediaPlayback = true'); expect(t).toContain('cfg.allowsPictureInPictureMediaPlayback = true');
+    const flags = [...t.matchAll(/cfg\.(\w+) =/g)].map((m) => m[1]).sort();
+    expect(flags).toEqual(['allowsInlineMediaPlayback', 'allowsPictureInPictureMediaPlayback']);
+    expect(t.split('\n').filter((l) => l.trim() !== '' && !l.trim().startsWith('//')).length).toBeLessThanOrEqual(18);
+    expect(t).not.toMatch(/URLSession|userContentController|WKUserScript|evaluateJavaScript|AVAudioSession|googlevideo/);
+    expect(readFileSync(new URL('./modules/apple/ModelsEntry.swift', import.meta.url), 'utf8')).toMatch(/final class ModelsModule: YouTubeEmbedModule \{/);
+  });
+  test('the contract: every state has a testId, the lists are for a connected account only, and a tap opens the page', () => {
+    const acc = sliceOf('ShowsYouTubeAccount');
+    for (const id of ['shows-yt-skeleton', 'shows-yt-refresh', 'shows-yt-disconnect', 'shows-yt-not-configured', 'shows-yt-problem', 'shows-yt-state', 'shows-yt-connect', 'shows-yt-pending', 'shows-yt-confirm', 'shows-yt-cancel', 'shows-yt-handle', 'shows-yt-handle-open', 'shows-yt-note']) expect(acc, id).toContain(`"${id}"`);
+    for (const st of ['not_configured', 'disconnected', 'revoked', 'expired', 'session_required', 'signed_out', 'unavailable', 'connected']) expect(acc, st).toContain(`"${st}"`);
+    expect(sliceOf('YtVideoRow')).toContain('press=openPage(address, "YouTube video")');
+    expect(sliceOf('YtListEntry')).toContain('press=ytOpenList(id)');
+    expect(sliceOf('ShowsPlaylistsTab')).toMatch(/if ytStatus\.state == "connected"[\s\S]*ytLists/);
+    expect(sliceOf('ShowsSubscriptionsTab')).toMatch(/if ytStatus\.state == "connected"[\s\S]*ytSubs/);
+    const m = src('members-shows.contract');
+    expect(m).toContain('resource ytStatus = youtubeStatus(pg.top, showsTab, ytAuthTick, ytAcctKey)');
+    expect(m).toMatch(/resource ytSubs = youtubeSubscriptions\(pg\.top, showsTab, ytStatus\.state == "connected"/);
+    expect(m).toMatch(/action ytDisconnect\n\s+ytPlaylist = ""\n\s+ytAckEpoch = ytAccountEpoch\n\s+send ytAccountAck = youtubeDisconnect\(\)/);
+    expect(m).toMatch(/openURL\(ytAccountOpen\)/);
+    expect(m).toMatch(/action showsTabTo\(tab: string\)\n\s+showsTab = tab\n\s+ytPlaylist = ""/);
+    for (const n of ['ytStatus', 'ytSubs', 'ytLists', 'ytItems', 'ytConnect', 'ytHandleSubmit', 'ytConfirm', 'ytCancel', 'ytDisconnect', 'ytRefresh', 'ytAccountNote', 'ytAccountStatus', 'ytOpenList', 'ytMoreSubs', 'ytMoreLists', 'ytMoreItems', 'ytPlaylist', 'editYtHandle', 'ytHandle'])
+      expect(src('app.contract'), n).toMatch(new RegExp(`^\\s+${n}$`, 'm'));
+    const t = src('app.ts');
+    for (const f of ['youtubeStatus', 'youtubeSubscriptions', 'youtubePlaylists', 'youtubePlaylistItems', 'youtubeConnect', 'youtubeHandle', 'youtubeConfirm', 'youtubeCancel', 'youtubeDisconnect']) expect(t, f).toMatch(new RegExp(`${f}: \\(`));
+  });
+  test('the routes the code calls are exactly the proxy\'s (internal/proxy/youtube.go)', () => {
+    const go = readFileSync(new URL('../../internal/proxy/youtube.go', import.meta.url), 'utf8');
+    expect(go).toContain('youtubePublicPrefix = "/api/platform/youtube/"'); expect(Y.YT_BASE).toBe('/api/platform/youtube/');
+    const code = src('shows-youtube.ts');
+    const routes = [...code.matchAll(/call\('([a-z\/-]+)'/g)].map((m) => m[1]);
+    expect(new Set(routes)).toEqual(new Set(['status', 'connect/start', 'connect/inspect', 'connect/redeem', 'disconnect']));
+    for (const r of [...routes, 'subscriptions', 'playlists', 'playlist-items']) expect(go, r).toContain(`"${r}"`);
+  });
+
+  test('L11 sign-out and account switch clear all live YouTube contract state and gate stale acks', () => {
+    const acct = src('account.contract');
+    for (const action of ['action signOut', 'action finishAuth']) {
+      const start = acct.indexOf(action);
+      const next = acct.indexOf('\n  action ', start + 10);
+      const body = acct.slice(start, next === -1 ? undefined : next);
+      expect(body).toContain('ytHandle = ""');
+      expect(body).toContain('ytPlaylist = ""');
+      expect(body).toContain('ytAccountEpoch = ytAccountEpoch + 1');
+      expect(body).toContain('ytAuthTick = ytAuthTick + 1');
+    }
+    const members = src('members-shows.contract');
+    expect(members).toContain('derive ytAcctKey = `${signedOutTick}|${ytAccountEpoch}`');
+    expect(members).toContain('youtubeStatus(pg.top, showsTab, ytAuthTick, ytAcctKey)');
+    expect(members).toContain('youtubeSubscriptions(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytSubsPages, ytAcctKey)');
+    expect(members).toContain('youtubePlaylists(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytListPages, ytAcctKey)');
+    expect(members).toContain('youtubePlaylistItems(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytItemPages, ytPlaylist, ytAcctKey)');
+    expect(members).toContain('derive ytAckFresh = ytAckEpoch == ytAccountEpoch');
+    expect(members).toContain('derive ytAccountNote = ytAckFresh ?');
+    expect(members).toContain('derive ytAccountOpen = ytAckFresh ?');
+    expect(members).toContain('derive ytAccountStatus = ytAckFresh ?');
   });
 });

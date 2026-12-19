@@ -25,6 +25,7 @@ const ALLOWED: Record<string, string> = {
   'refused.ts': 'a comment names SignedOutError; refusedHere reads its noStore flag, so a refused key read from a let-go answer is a quiet stop for every caller of refusedHere and for texture-edit isLetGo',
   'reader.ts': 'failDoc words read e.reason (locked and unknown get the unreadable words); a held page is not served for a SignedOutError, the error page says why',
   'settings.ts': 'plainAccountError asks unreadableWords first; a signed-out account line asks the key state and uses the unreadable words when the key could not be read',
+  'shows-youtube.ts': 'call() asks unreadableWords first on isSignedOut(e): locked and unknown map to unavailable with the shared unreadable words, never signed_out; only none and refused are signed_out',
   'steer.ts': 'a SignedOutError (any reason) keeps the tap queued as offline and says nothing',
   'imported-source.ts': 'a list that failed for any sign-in reason (none, refused, locked, unknown) arms no retry wait: the next read lists again; it says nothing to the person',
   'take-session.ts': 'signInNotice asks unreadableWords first',

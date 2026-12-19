@@ -427,6 +427,12 @@ export const hasNativeHandle = (): boolean => !!reader && reader.available !== f
 export const hasCredentialSource = (): boolean => { const c = credentials(); return !!c && c.available !== false; };
 async function check(r: Response, path: string, key: string): Promise<void> {
   if (r.ok) { if (rejected !== '') { rejected = ''; rejectedSeq += 1; } return; }                                // the server took the key again: it is no longer refused
+  // A 401 that carries a `youtube_*` code (revoked, expired, not connected) is the Google grant's answer on /api/platform/youtube/*, not a refusal of the Choir key: it never marks the key refused.
+  if (r.status === 401 && path.startsWith('/api/platform/youtube/')) {
+    let code = '';
+    try { const o = JSON.parse(await r.text()); if (o && typeof o.error === 'string') code = o.error; } catch { /* no body */ }
+    if (/^youtube_[a-z_]{1,40}$/.test(code)) throw new HTTPError(401, `HTTP 401: ${code}`);
+  }
   if (r.status === 401) { try { const d = await digestOf(key); if (d !== rejected) { rejected = d; rejectedSeq += 1; } } catch { /* the digest is a convenience */ } throw new SignedOutError('the key was refused; sign in again', 'refused'); }
   let msg = '';
   try { const o = JSON.parse(await r.text()); if (o && typeof o.error === 'string') msg = scrub(o.error, key).slice(0, 200); } catch { /* the server's string only; never the body */ }

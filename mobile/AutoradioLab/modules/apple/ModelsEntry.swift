@@ -22,7 +22,7 @@ import ExactPkg_autoradio
 //
 // The page in front, `{op: "pageText", address, title, dek, kind, blocks}` (later only): the shared reader hands the voice the page it is showing (HeldPages); nothing is read back. It goes when the voice's page text is its own.
 //
-final class ModelsModule: ExactModule {
+final class ModelsModule: YouTubeEmbedModule {
     override func call(_ request: [String: Any]) -> [String: Any] {
         #if targetEnvironment(simulator)
         // The real-data proof only (compiled out of device builds): the `proof-key` file is imported into the Keychain by the package module's init, which can run AFTER the first
