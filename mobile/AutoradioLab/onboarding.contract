@@ -14,7 +14,7 @@
 //   ob-topics, ob-explainer, edit-edition, edit-edition-done, edit-edition-link, edit-edition-retry, edit-edition-leave, ob-topic-<label>, ob-topic-open-<label>, ob-trow-<row key>, ob-topic-input, ob-topic-add, ob-selection, ob-talk, ob-topics-done, ob-wait-slot, ob-writing-line,
 //   ob-edition-retry, ob-continue-anyway, ob-edition, ob-edition-open, ob-start-radio, firstrun-card, firstrun-open.
 use Theme, ChoirAuth, Onboarding from "@choir/autoradio"
-use Card, PaperCard, PageScroll, Btn, ListGroup, RowRule, SelectMark, PageHeader, dyn from "./ui.contract"
+use Card, PaperCard, PageScroll, Btn, ListGroup, SelectMark, PageHeader, dyn from "./ui.contract"
 use Mark from "./mark.contract"
 use VoiceStep from "./voice.contract"
 use AccountView from "./account-state-types.contract"
@@ -75,18 +75,16 @@ component SignInScreen
           text "New here?" testId="signin-or" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="center"
           column width="100%"
             input type="text" inputmode="email" autocapitalize="none" autocorrect="off" value=authEmail input=editAuthEmail submit=emailSubmit placeholder="Your email address" aria-label="Your email address" testId="signup-email" enterkeyhint="go" min-height=44
-              font-family=th.fontText font-size=17 color=th.fg padding="8px 0px" border-width=0 background-color="transparent"
+              font-family=th.fontText font-size=17 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
               ::placeholder
                 color=th.muted
-            RowRule(indent=0)
           // A user name in the field (no "@"): a second field and Sign in. An address keeps the flow below exactly.
           if nameLogin
             column width="100%" gap=8
               input type="password" value=namePass input=editNamePass submit=nameSignIn aria-label="Secret" testId="name-pass" autocomplete="current-password" enterkeyhint="go" min-height=44
-                font-family=th.fontText font-size=17 color=th.fg padding="8px 0px" border-width=0 background-color="transparent"
+                font-family=th.fontText font-size=17 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
                 ::placeholder
                   color=th.muted
-              RowRule(indent=0)
             button press=nameSignIn testId="name-submit" appearance="none" width="100%"
               Btn(label="Sign in", primary=true, wide=true)
           if not nameLogin
@@ -95,10 +93,9 @@ component SignInScreen
               column width="100%" gap=8
                 text "We emailed you an 8-digit code. Type it here and tap Create account. If this email already has an account, no code will come: we emailed a recovery link instead. Open it on choir.news to add a passkey, then sign in here with the passkey." testId="signup-code-sent" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.muted
                 input type="text" value=authCode input=editAuthCode submit=createAccount placeholder="8-digit code" aria-label="8-digit code" testId="signup-code" enterkeyhint="go" min-height=44
-                  font-family=th.fontText font-size=17 color=th.fg padding="8px 0px" border-width=0 background-color="transparent"
+                  font-family=th.fontText font-size=17 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
                   ::placeholder
                     color=th.muted
-                RowRule(indent=0)
             // The one place a person agrees (owner, 2026-11-23): readable, above the button, in the page's own text colour. Tapping "Create account" is the agreement.
             text "By creating an account you confirm you are 16 or older and agree to the Privacy Policy and Terms. What you ask the radio is sent to outside AI companies, which during the beta may use it to train their models." testId="signup-consent" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.fg text-align="center"
             row gap=24 justify-content="center"
@@ -199,7 +196,6 @@ component TopicRowItem
     expandable: bool
     expanded: bool
     note: string
-    first: bool
   derive discLabel = expanded ? `Close ${label}` : `Open ${label}`
   derive pickLabel = partial ? `${label}, some inside picked` : label
   derive markState = selected ? "on" : (partial ? "partial" : "off")
@@ -211,8 +207,6 @@ component TopicRowItem
       if kind == "yoursHead"
         text "Yours" testId="ob-topics-yours" font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted padding="16px 16px 6px 16px"
       if kind != "yoursHead"
-        if first == false
-          RowRule(indent=48)
         row align-items="center" width="100%" min-height=rowH position="relative" testId=`ob-trow-${rowId}`
           animation=((sub and th.reducedMotion == false) ? "obReveal 220ms ease-out" : "none")
           box position="absolute" inset=0 pointer-events="none" background-color=th.accent opacity=wash transition=`opacity ${th.motionFastMs}ms ease`
@@ -227,8 +221,7 @@ component TopicRowItem
           if kind == "yours"
             box width=16 height=rowH
           if sub
-            row width=48 align-self="stretch" justify-content="center"
-              box width=1 align-self="stretch" background-color=th.rule
+            box width=48 align-self="stretch"
           button press=obToggleTopic(label) testId=`ob-topic-${label}` role="radio" aria-checked=selected aria-label=pickLabel appearance="none" flex=1 min-width=0
             row align-items="center" gap=12 width="100%" box-sizing="border-box" min-height=rowH padding="0px 16px 0px 0px"
               column flex=1 min-width=0 gap=1 align-items="flex-start"
@@ -257,15 +250,14 @@ component TopicPicker
     column width="100%" gap=16
       text "Tap a topic to pick it. Open one to see what is inside; a topic that fits under several says “also in”." testId="ob-explainer" font-family=th.fontLabel font-size="-exact-subheadline" line-height=1.4 color=th.muted
       ListGroup(testId="ob-topics")
-        for r, i in ep.tree key=r.key
-          TopicRowItem(rowId=r.key, label=r.label, kind=r.kind, selected=r.selected, partial=r.partial, expandable=r.expandable, expanded=r.expanded, note=r.note, first=(i == 0))
+        for r in ep.tree key=r.key
+          TopicRowItem(rowId=r.key, label=r.label, kind=r.kind, selected=r.selected, partial=r.partial, expandable=r.expandable, expanded=r.expanded, note=r.note)
       row gap=8 align-items="center" width="100%"
         column flex=1 min-width=0
           input value=obTopicText input=editObTopic submit=obAddTopic placeholder="Add your own topic" aria-label="Add your own topic" testId="ob-topic-input" enterkeyhint="done" min-height=44
-            font-family=th.fontText font-size=17 color=th.fg padding="8px 0px" border-width=0 background-color="transparent"
+            font-family=th.fontText font-size=17 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
             ::placeholder
               color=th.muted
-          RowRule(indent=0)
         button press=obAddTopic testId="ob-topic-add" appearance="none" aria-label="Add this topic"
           Btn(label="Add", primary=false, wide=false)
       text ep.selectionLine testId="ob-selection" font-family=th.fontLabel font-size="-exact-subheadline" line-height=1.4 color=th.muted

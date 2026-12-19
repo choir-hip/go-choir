@@ -26,7 +26,7 @@ echo "screenshots: $SHOTS"
 reset_state() {
   SIM terminate "$EXACT_SIM" $APP >/dev/null 2>&1
   sleep 2
-  # A fresh install has NO theme chosen: the default pair shows (Chrome Pastel in light, Liquid Metal in dark; themes.test.ts pins that). The simulator's preferences daemon keeps the OLD keys
+  # A fresh install has NO theme chosen: the default pair shows (Rothko in light and in dark; themes.test.ts pins that). The simulator's preferences daemon keeps the OLD keys
   # after the plist removal below: both are deleted here (the old-choice drill seeds them again on purpose, to see that nothing reads them).
   for k in AutoradioThemeID AutoradioThemeMode; do SIM spawn "$EXACT_SIM" defaults delete $APP $k >/dev/null 2>&1; done
   for k in talkMode swipeLeft swipeRight; do SIM spawn "$EXACT_SIM" defaults delete $APP "AutoradioSetting.$k" >/dev/null 2>&1; done
@@ -608,12 +608,12 @@ bad "paper: no error banner" '\[paper-status\] "(Could not|Offline)' "$SV"
 bad "paper: no sign-in card" '\[paper-signin-card\]' "$SV"
 chk "settings: the account shows a handle" '\[settings-account-handle\][^"]*"writer-' "$SV"
 bad "settings: account has no failure message" '\[settings-account-message\] "(This|Could|The server)' "$SV"
-for T in default chrome-pastel depth lantern liquid-metal newsprint signal; do chk "themes (shared code): $T is listed" "\\[settings-theme-$T\\]" "$SV"; done
+for T in default chrome-pastel depth lantern liquid-metal newsprint rothko signal; do chk "themes (shared code): $T is listed" "\\[settings-theme-$T\\]" "$SV"; done
 chk "themes (shared code): a non-default theme is applied by a tap (Lantern, light)" '\[settings-current\] "Showing Lantern in light' "$SV"
 bad "themes (shared code): no theme problems on the survey" '\[settings-theme-problems\]' "$SV"
-chk "themes (shared code): the system is dark, no choice: the dark default (Liquid Metal) shows" 'Showing Liquid Metal (\(dark\)| in dark)' "$SHOTS/drive-sysdark.txt"
+chk "themes (shared code): the system is dark, no choice: the dark default (Rothko) shows" 'Showing Rothko (\(dark\)| in dark)' "$SHOTS/drive-sysdark.txt"
 bad "themes (shared code): the system is dark: the light default does not show" 'Showing Chrome Pastel' "$SHOTS/drive-sysdark.txt"
-chk "themes (old choice ignored): the default shows, not the old build's choice" 'Showing Chrome Pastel' "$SHOTS/drive-migrate.txt"
+chk "themes (old choice ignored): the default shows, not the old build's choice" 'Showing Rothko' "$SHOTS/drive-migrate.txt"
 bad "themes (old choice ignored): the old choice (Depth) is not shown" 'Showing Depth' "$SHOTS/drive-migrate.txt"
 bad "themes (old choice ignored): the old user theme is not listed" '\[settings-theme-drill-user\]' "$SHOTS/drive-migrate.txt"
 if [ -s "$SHOTS/migrated-theme-choice.json" ]; then bad "themes (old choice ignored): the kept choice file carries nothing over" 'migrated|depth' "$SHOTS/migrated-theme-choice.json"; fi
@@ -779,8 +779,8 @@ if [ -n "$STORY_CARDS" ]; then
   chk "cards: what the paper has learned holds the act (a story-more that wrote nothing leaves no row)" '\[settings-learned-row\]' "$CD"
   chk "cards: Reset empties the list (the empty line appears only with no rows)" '\[settings-learned-empty\]' "$CD"
 fi
-chk "themes: a fresh install shows the default pair, light (Chrome Pastel)" 'Showing Chrome Pastel in light' "$SP"
-chk "themes: the default pair, dark (Liquid Metal)" 'Showing Liquid Metal in dark' "$SP"
+chk "themes: a fresh install shows the default pair, light (Rothko)" 'Showing Rothko in light' "$SP"
+chk "themes: the default pair, dark (Rothko)" 'Showing Rothko in dark' "$SP"
 chk "themes: Newsprint light" 'Showing Newsprint in light' "$SP"
 chk "themes: Newsprint dark" 'Showing Newsprint in dark' "$SP"
 [ -n "$FILE1" ] && chk "files: a file opened" '\[(page-title|viewer-[a-z]+|csv-card|image-view)\]' "$SHOTS/drive-tour.txt"

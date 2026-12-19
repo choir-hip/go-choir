@@ -10,7 +10,7 @@
 //   e-book chapters become Markdown for `text markup="markdown"` (no EPUB element in Exact; Kit/Epub.swift parses the book)
 use Theme from "@choir/autoradio"
 use FileInfo from "./files-types.contract"
-use PageScroll, Card, RowRule, PlainList from "./ui.contract"
+use PageScroll, Card, PlainList from "./ui.contract"
 use SkeletonBody from "./transitions.contract"
 
 // The one control of the Files place and the viewers, drawn as a word (no pill: owner, 2026-11-15): a text action in the accent; when `active` (a

@@ -2,22 +2,24 @@
 // Reduce Motion read from Exact's own viewport facts (no native package). The resolution, the gate, the choice kept under app:/data and the migration are proven by themes.test.ts (bun test).
 test "the default pair follows the system scheme, from shared code"
   clock data
-  expect state th.id == "chrome-pastel"
+  expect state th.id == "rothko"
   expect state th.scheme == "light"
-  expect state thl.rows.length == 7
+  expect state th.paper == "#FAF3E3"
+  expect state thl.rows.length == 8
   tap "bar-mark"
   clock settle
   tap "place-settings"
   clock data
   clock settle
-  expect state tc.rows.length == 8
+  expect state tc.rows.length == 9
   expect state tc.rows.0 .id == "default"
   expect state tc.rows.0 .current == true
   expect state tx.sizeBody == 18
   prefer prefers-color-scheme dark
   clock data
-  expect state th.id == "liquid-metal"
+  expect state th.id == "rothko"
   expect state th.scheme == "dark"
+  expect state th.paper == "#1A0908"
   expect state tc.scheme == "dark"
 
 test "Gzhel switches cleanly between light porcelain and dark kiln-night schemes"

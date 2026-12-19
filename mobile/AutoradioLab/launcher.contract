@@ -6,8 +6,8 @@
 // testIds: launcher-layer, launcher-search, launcher-open-<address>, launcher-close-<address>, search-hit-<address>,
 // place-<slug> (radio, notebook, paper, textures, files, mail, books, podcasts, settings as glyphs; activity, told, components in More), launcher-nohits.
 use Theme, PageList, LauncherData, LauncherHit from "@choir/autoradio"
-use Layer, stackName, kindOf, kindWord, isFixed, pageName, SectionHeader, RowRule from "./ui.contract"
-use SearchGlyph, CeramicDivider from "./ornament.contract"
+use Layer, stackName, kindOf, kindWord, isFixed, pageName, SectionHeader, Breath from "./ui.contract"
+use SearchGlyph from "./ornament.contract"
 
 // A well inside the glass sheet (owner, 2026-12-18: the sheet should be glassy like the bottom input area): a faint wash of the text colour, not a solid slab (and no outline: the design rule),
 // so the glass shows through the key glyphs, the deck and the lists. Same props as Card; the wash sits under the content as the lens's does (bar.contract).
@@ -148,9 +148,7 @@ component Launcher
           if lnc.hasQuery
             GlassWell(testId="launcher-hits-card", minHeight=0)
               column width="100%" padding="4px 14px" box-sizing="border-box" gap=0
-                for h, hi in shownHits key=h.address
-                  if hi > 0
-                    RowRule(indent=0)
+                for h in shownHits key=h.address
                   button press=openPage(h.address, pageName(h.title, h.address)) testId=`search-hit-${h.address}` appearance="none" width="100%"
                     row padding="10px 0" gap=8 align-items="center" width="100%"
                       column gap=2 align-items="flex-start" flex=1 min-width=0
@@ -176,19 +174,15 @@ component Launcher
                 KeyGlyph(slug="imported", name="Imported documents", address="imported:", cols=3)
                 KeyGlyph(slug="podcasts", name="Podcasts", address="podcasts:", cols=3)
                 KeyGlyph(slug="settings", name="Settings", address="settings:root", cols=3)
-            CeramicDivider()
+            Breath(size=12)
             SectionHeader(label="In the deck, top first")
             GlassWell(testId="launcher-deck-card", minHeight=0)
               column width="100%" padding="4px 14px" box-sizing="border-box" gap=0
                 for a, i in stackAddrs key=a
-                  if i > 0
-                    RowRule(indent=0)
                   StackRow(address=a, index=i)
             SectionHeader(label="More")
             GlassWell(testId="launcher-more-card", minHeight=0)
               column width="100%" padding="4px 14px" box-sizing="border-box" gap=0
                 PlaceRow(slug="activity", name="Activity", address="activity:", line="What your computer has been doing")
-                RowRule(indent=0)
                 PlaceRow(slug="edit-edition", name="Edit my edition", address="onboarding:edit", line="Topics you follow")
-                RowRule(indent=0)
                 PlaceRow(slug="told", name="What I've told the paper", address="settings:learned", line="")

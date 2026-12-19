@@ -17,7 +17,7 @@
 //   reader-web-read, reader-web-add, reader-web-safari (the page typed into the bar: bar-web-host, bar-web-close, bar-web-read, bar-web-add, bar-web-safari).
 use Theme from "@choir/autoradio"
 use ImportedDocInfo, ImportedSection, ImportedFind from "./imported-types.contract"
-use StackVp, Btn, ChipFace, ChoiceWord, PlainList, LineRow, RowRule from "./ui.contract"
+use StackVp, Btn, ChipFace, ChoiceWord, PlainList, LineRow from "./ui.contract"
 
 // A list under the actions: it scrolls inside the panel only when it is long (the page behind it never moves).
 component Capped
@@ -84,21 +84,16 @@ component DocExpanded
         button press=ctlStep(ldSec + 1) testId="doc-next" appearance="none" aria-label=`Next ${unitWord}`
           ChipFace(label="Next ›", selected=false)
       if ctlPanel == "contents"
-        RowRule(indent=0)
         Capped(tall=(ldInfo.sections.length > 5))
           PlainList(testId="doc-contents")
-            for s, i in ldInfo.sections key=s.index
-              if i > 0
-                RowRule(indent=0)
+            for s in ldInfo.sections key=s.index
               button press=ctlGo(s.index) testId=`doc-chapter-${s.index}` appearance="none" width="100%"
                 LineRow(label=s.title, detail="", trailing=(s.index == ldSec ? "Here" : ""), chevron=false)
       if ctlPanel == "find"
-        RowRule(indent=0)
         row gap=8 align-items="center" width="100%"
           column flex=1 min-width=0
             input type="search" value=ldFindDraft input=ldEditFind submit=ldDoFind placeholder="Find in this document" aria-label="Find in this document" testId="doc-find"
-              enterkeyhint="search" min-width=0 font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="8px 0px" border-width=0 background-color="transparent"
-            RowRule(indent=0)
+              enterkeyhint="search" min-width=0 font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
           if ldFind != ""
             button press=ldClearFind testId="doc-find-clear" appearance="none" aria-label="Clear the search"
               ChipFace(label="Clear", selected=false)
@@ -108,9 +103,7 @@ component DocExpanded
           else
             Capped(tall=(ldFound.hits.length > 3))
               PlainList(testId="doc-hits")
-                for h, i in ldFound.hits key=h.block
-                  if i > 0
-                    RowRule(indent=0)
+                for h in ldFound.hits key=h.block
                   button press=ctlJump(h.section, h.block) testId=`doc-hit-${h.block}` appearance="none" width="100%" aria-label=`Go to ${h.label}`
                     LineRow(label=h.label, detail=h.snippet, trailing="", chevron=false)
 
@@ -178,7 +171,7 @@ component TextureExpanded
       if ctlPanel == "link"
         row gap=8 align-items="center" width="100%"
           input id="texture-link-url" value=edUrl input=edUrlChanged submit=edApplyLink aria-label="Link address" placeholder="https://" testId="texture-link-url"
-            min-width=0 flex=1 font-family=th.fontLabel font-size=16 color=th.fg min-height=44 padding="8px 0px" border-width=0 background-color="transparent"
+            min-width=0 flex=1 font-family=th.fontLabel font-size=16 color=th.fg min-height=44 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
           button press=edApplyLink retainFocus=true testId="texture-link-apply" appearance="none" aria-label="Apply the link"
             ChipFace(label="Apply", selected=false)
 

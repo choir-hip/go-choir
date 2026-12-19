@@ -51,14 +51,14 @@ export type Ack = { ok: boolean; message: string };
 /** The two host facts, from `exactViewport()`: the system's colour scheme ("light" or "dark"; anything else reads as light) and Reduce Motion. */
 export type Host = { scheme: string; reduceMotion: boolean };
 
-export const DEFAULT_LIGHT_ID = 'chrome-pastel';
-export const DEFAULT_DARK_ID = 'liquid-metal';
+export const DEFAULT_LIGHT_ID = 'rothko';
+export const DEFAULT_DARK_ID = 'rothko';
 /** The id Settings sends to go back to the default pair (it clears the choice). No theme may take it. */
 export const DEFAULT_CHOICE = 'default';
 
 export const defaultTheme = (): Theme => ({
   id: '', name: '', scheme: 'light', schemes: 'light,dark',
-  paper: '#FFFFFF', paper2: '#FFFFFF', fg: '#000000', muted: '#555555', accent: '#0066CC', accent2: '#004499', success: '#0C6644', danger: '#A3142F', onAccent: '#FFFFFF', rule: '#999999', scrim: 'rgba(0,0,0,.7)', onScrim: '#FFFFFF',
+  paper: '#FAF3E3', paper2: '#F2E5C8', fg: '#2C0D0B', muted: '#6E3830', accent: '#0B6B6B', accent2: '#9E2119', success: '#0E7268', danger: '#A81E17', onAccent: '#FAF3E3', rule: 'rgba(158,33,25,.10)', scrim: 'rgba(44,13,11,.84)', onScrim: '#FAF3E3',
   fontRead: 'ui-serif', fontUi: 'system-ui', fontMono: 'ui-monospace', fontHead: 'ui-serif', fontText: 'ui-serif', fontLabel: 'system-ui', fontAction: 'system-ui', scale: 'editorial',
   radiusCard: 12, radiusControl: 6, radiusPill: 6, radiusRules: 0,
   shadow1: 'none', shadow2: 'none', shadow3: 'none', edge1: 'none', edge2: 'none', edge3: 'none', material1: 'solid', material2: 'solid', material3: 'solid',

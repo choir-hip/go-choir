@@ -72,7 +72,7 @@ component SkeletonRows
   view
     column testId=testId width="100%" aria-hidden=true
       for i in lines key=i
-        column gap=8 padding="14px 0" width="100%" border-top-width=1 border-right-width=0 border-bottom-width=0 border-left-width=0 border-style="solid" border-color=th.rule
+        column gap=8 padding="14px 0" width="100%"
           animation=(th.reducedMotion ? "none" : `tSkel 1.2s ${i * 90}ms ease-in-out infinite`)
           box height=12 width=`${40 + (i * 13) % 30}%` border-radius=2 background-color=th.paper2
           box height=12 width=`${70 + (i * 7) % 25}%` border-radius=2 background-color=th.paper2

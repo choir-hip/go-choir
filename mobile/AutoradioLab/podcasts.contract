@@ -6,7 +6,7 @@
 //   podcast-playing-from, podcast-retry, podcast-notes.
 use Theme from "@choir/autoradio"
 use PodHomeView, PodShowView, PodEpisodeView, ClipRows from "./podcast-types.contract"
-use PageScroll, PageHeader, SectionHeader, PlainList, LineRow, RowRule, EmptyState, Emerge from "./ui.contract"
+use PageScroll, PageHeader, SectionHeader, PlainList, LineRow, EmptyState, Emerge from "./ui.contract"
 use SkeletonRows, SkeletonBody from "./transitions.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
 
@@ -47,11 +47,8 @@ component PodShowItem
     detail: string
     artwork: string
     trailing: string
-    first: bool
   view
     column width="100%" min-width=0
-      if first == false
-        RowRule(indent=72)
       button press=openPage(address, title) testId=`podcast-row-${feed}` appearance="none" width="100%" aria-label=title
         row align-items="center" gap=16 width="100%" box-sizing="border-box" padding="8px 0px"
           PodArt(src=artwork, size=56)
@@ -69,18 +66,17 @@ component PodcastsHome
       Emerge(delay=0)
         PageHeader(title="Podcasts", subtitle="Your shows, and where to find more", subId="podcasts-sub")
       input type="search" value=podQ input=editPodQ placeholder="Search podcasts" aria-label="Search podcasts" testId="podcasts-search"
-        enterkeyhint="search" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="8px 0px" border-width=0 background-color="transparent"
+        enterkeyhint="search" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
         ::placeholder
           color=th.muted
-      RowRule(indent=0)
       if podHome.hasQuery
         if podHome.results.length > 0
           Emerge(delay=0)
             column gap=8 width="100%"
               SectionHeader(label="Podcasts found")
               PlainList(testId="podcasts-results")
-                for r, i in podHome.results key=r.feedURL
-                  PodShowItem(feed=r.feedURL, address=r.address, title=r.title, detail=r.author, artwork=r.artwork, trailing=(r.subscribed ? "Subscribed" : ""), first=(i == 0))
+                for r in podHome.results key=r.feedURL
+                  PodShowItem(feed=r.feedURL, address=r.address, title=r.title, detail=r.author, artwork=r.artwork, trailing=(r.subscribed ? "Subscribed" : ""))
         if podHome.searchNote != ""
           Emerge(delay=0)
             EmptyState(message=podHome.searchNote, detail="", testId="podcasts-search-note")
@@ -96,15 +92,15 @@ component PodcastsHome
             column gap=8 width="100%"
               SectionHeader(label="Your shows")
               PlainList(testId="podcasts-shows")
-                for r, i in podHome.shows key=r.feedURL
-                  PodShowItem(feed=r.feedURL, address=r.address, title=r.title, detail=r.detail, artwork=r.artwork, trailing=(r.unplayedCount > 0 ? `${r.unplayedCount} new` : ""), first=(i == 0))
+                for r in podHome.shows key=r.feedURL
+                  PodShowItem(feed=r.feedURL, address=r.address, title=r.title, detail=r.detail, artwork=r.artwork, trailing=(r.unplayedCount > 0 ? `${r.unplayedCount} new` : ""))
         if podHome.suggestions.length > 0
           Emerge(delay=60)
             column gap=8 width="100%"
               SectionHeader(label="Popular in news")
               PlainList(testId="podcasts-suggestions")
-                for r, i in podHome.suggestions key=r.feedURL
-                  PodShowItem(feed=r.feedURL, address=r.address, title=r.title, detail=r.author, artwork=r.artwork, trailing="", first=(i == 0))
+                for r in podHome.suggestions key=r.feedURL
+                  PodShowItem(feed=r.feedURL, address=r.address, title=r.title, detail=r.author, artwork=r.artwork, trailing="")
         if podHome.syncNote != ""
           text podHome.syncNote testId="podcasts-sync" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
 
@@ -121,11 +117,8 @@ component PodEpisodeItem
     detail: string
     trailing: string
     playable: bool
-    first: bool
   view
     column width="100%" min-width=0
-      if first == false
-        RowRule(indent=0)
       row align-items="center" width="100%" box-sizing="border-box"
         button press=openPage(address, title) testId=`podcast-episode-${ekey}` appearance="none" flex=1 min-width=0 aria-label=title
           LineRow(label=title, detail=detail, trailing=trailing, chevron=false)
@@ -186,9 +179,7 @@ component PodcastShowPage
           Emerge(delay=60)
             column gap=0 width="100%" testId="podcast-clips"
               SectionHeader(label="Clips")
-              for r, i in shClips.rows key=r.clipID
-                if i > 0
-                  RowRule(indent=0)
+              for r in shClips.rows key=r.clipID
                 ClipRow(r=r, byStory=true, pad=0)
               if clipNote != ""
                 text clipNote testId="podcast-clip-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
@@ -197,8 +188,8 @@ component PodcastShowPage
             column gap=8 width="100%"
               SectionHeader(label=(podShow.unplayedLine != "" ? `Episodes · ${podShow.unplayedLine}` : "Episodes"))
               PlainList(testId="podcast-episodes")
-                for e, i in podShow.episodes key=e.key
-                  PodEpisodeItem(ekey=e.key, address=e.address, title=e.title, detail=(e.stamp + (e.duration != "" ? ` · ${e.duration}` : "")), trailing=(e.progress != "" ? e.progress : (e.unplayed ? "New" : "")), playable=e.playable, first=(i == 0))
+                for e in podShow.episodes key=e.key
+                  PodEpisodeItem(ekey=e.key, address=e.address, title=e.title, detail=(e.stamp + (e.duration != "" ? ` · ${e.duration}` : "")), trailing=(e.progress != "" ? e.progress : (e.unplayed ? "New" : "")), playable=e.playable)
 
 component PodcastEpisodePage
   inject
@@ -272,10 +263,9 @@ component PodcastEpisodePage
             column gap=8 width="100%" testId="podcast-transcript"
               SectionHeader(label="Transcript")
               input type="search" value=podFind input=editPodFind placeholder="Find in the transcript" aria-label="Find in the transcript" testId="podcast-find"
-                enterkeyhint="search" font-family=th.fontLabel font-size=16 color=th.fg min-height=44 padding="8px 0px" border-width=0 background-color="transparent"
+                enterkeyhint="search" font-family=th.fontLabel font-size=16 color=th.fg min-height=44 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
                 ::placeholder
                   color=th.muted
-              RowRule(indent=0)
               if podEp.transcriptNote != ""
                 text podEp.transcriptNote testId="podcast-transcript-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
               for t in podEp.transcript key=t.key

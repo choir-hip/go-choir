@@ -6,9 +6,10 @@ import gzhel from './themes/gzhel.json';
 import lantern from './themes/lantern.json';
 import liquidMetal from './themes/liquid-metal.json';
 import newsprint from './themes/newsprint.json';
+import rothko from './themes/rothko.json';
 import signal from './themes/signal.json';
 
 /** File name (no extension) to the theme document. Sorted by name, as the Swift loader read them. */
 export const BUNDLED: Record<string, unknown> = {
-  'chrome-pastel': chromePastel, depth, gzhel, lantern, 'liquid-metal': liquidMetal, newsprint, signal,
+  'chrome-pastel': chromePastel, depth, gzhel, lantern, 'liquid-metal': liquidMetal, newsprint, rothko, signal,
 };

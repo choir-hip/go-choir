@@ -15,8 +15,8 @@ use Theme from "@choir/autoradio"
 use QueueInfo from "./queue-types.contract"
 use RadioPageInfo, RadioPageFacts from "./radio-types.contract"
 use TakesPageInfo from "./takes-types.contract"
-use Card, Btn, SectionHeader, RowRule, BarClear, ChoiceWord from "./ui.contract"
-use MastheadRule, CeramicDivider, OnAirPulse from "./ornament.contract"
+use Card, Btn, SectionHeader, BarClear, ChoiceWord, Breath from "./ui.contract"
+use OnAirPulse from "./ornament.contract"
 use AccountView from "./account-state-types.contract"
 use PaperFront from "./paper-types.contract"
 use QueueScrub from "./queue.contract"
@@ -141,8 +141,6 @@ component TransportDeck
         button press=queueDo("fwd15", "") testId="radio-fwd15" appearance="none" aria-label="Forward 15 seconds" width=44 height=44
           row width=44 height=44 align-items="center" justify-content="center" pointer-events="none"
             image "symbol:skip-forward-15" color=th.fg pointer-events="none"
-      if qv.audio == false and (rp.onAir or tp.state == "idle")
-        box width=1 height=22 background-color=th.rule aria-hidden=true pointer-events="none"
       if rp.onAir
         button press=nextStory testId="radio-next" appearance="none" aria-label="Next" height=44
           row min-height=44 padding="0px 6px" align-items="center" gap=6
@@ -158,7 +156,6 @@ component TransportDeck
         button press=radioToggleSpeed testId="radio-speed-toggle" appearance="none" aria-label=`Playback speed ${speedShown}×`
           column min-height=44 align-items="center" justify-content="center" gap=2
             text `${speedShown}×` font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent font-variant-numeric="tabular-nums"
-            box width=18 height=2 background-color=th.accent
 
 component RadioPage
   inject
@@ -223,12 +220,11 @@ component RadioPage
           // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset)
           column width="100%" box-sizing="border-box" min-width=0 padding-top="calc(var(--exact-safe-area-inset-top, 0px) + 6px)" padding-left=20 padding-right=20 gap=16
             font-family=th.fontText color=th.fg
-            // the masthead: the nameplate in the paper's type, the Gzhel ceramic double rule, the date, and one line in plain words
-            column gap=6 width="100%"
+            // the masthead: the nameplate in the paper's type, the date, and one line in plain words (negative space, no rule)
+            column gap=10 width="100%"
               row align-items="baseline" justify-content="space-between" width="100%"
                 text "AUTORADIO" font-family=th.fontHead font-size="-exact-large-title" font-weight=700 letter-spacing=-0.3 color=th.fg testId="radio-title" role="heading" aria-level=1
                 text rp.dateLine font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-date"
-              MastheadRule()
               row align-items="center" gap=8 width="100%"
                 text rp.statusLine font-family=th.fontLabel font-size="-exact-subheadline" color=(isError ? th.danger : th.muted) testId="radio-status" line-clamp=3 flex=1 min-width=0
                 if rp.action != ""
@@ -246,8 +242,6 @@ component RadioPage
                       button press=playPublic(pfront.routes.slice(0, 1).join(""), pfront.titles.slice(0, 1).join(""), pfront.routes.slice(1, 2).join(""), pfront.titles.slice(1, 2).join("")) testId="radio-play-public" appearance="none" aria-label="Play the public paper"
                         Btn(label="Play the public paper", primary=false, wide=false)
                   for r, i in pfront.routes.slice(0, 6) key=r
-                    if i > 0
-                      RowRule(indent=0)
                     row gap=10 width="100%" align-items="center" padding="6px 0" testId=`radio-public-row-${i}`
                       if noNative
                         button press=openPage(`pub:${r}`, pfront.titles.slice(i, i + 1).join("")) testId=`radio-public-open-${i}` appearance="none" flex=1 min-width=0 aria-label=`Open ${pfront.titles.slice(i, i + 1).join("")}`
@@ -265,8 +259,6 @@ component RadioPage
             column gap=12 width="100%" testId="radio-onair" opacity=(rp.dim ? 0.4 : 1) transition=(th.reducedMotion ? "none" : `opacity ${th.motionFastMs}ms ease`)
               Card(level=1, testId="radio-onair-stage", minHeight=0)
                 column width="100%" box-sizing="border-box" border-radius=th.radiusCard overflow="hidden"
-                  // kiln-fired ceramic glaze crest along the top rim of the on-air stage
-                  box height=2 width="100%" aria-hidden=true pointer-events="none" background-color=(rp.playing ? th.accent : th.rule) transition=(th.reducedMotion ? "none" : `background-color ${th.motionFastMs}ms ease`)
                   column padding="16px 16px 12px 16px" gap=12 width="100%" box-sizing="border-box"
                     if rp.onAir
                       for entryKey in [rp.title] key=entryKey
@@ -310,8 +302,6 @@ component RadioPage
                           TransportDeck()
                           // 4. locked three-line live caption / transcript slot below the transport (4.9rem keeps 3rd-line descenders clear)
                           row gap=10 width="100%" height="4.9rem" overflow="hidden" align-items="stretch" padding="2px 0"
-                            if liveCaption != ""
-                              box width=3 align-self="stretch" background-color=th.accent aria-hidden=true pointer-events="none"
                             text liveCaption font-family=th.fontText font-size="-exact-body" line-height=1.42 color=th.fg line-clamp=3 flex=1 min-width=0 testId="radio-onair-sentence"
                           // 5. consistent stage footer: Take (always same spot on every entry) and Open episode on podcast clips
                           row align-items="center" justify-content="space-between" gap=8 width="100%" min-height=44 testId="radio-stage-footer"
@@ -336,11 +326,9 @@ component RadioPage
                     // what the listener said, as it was recognised
                     if rp.heardWords != ""
                       row gap=10 width="100%" align-items="stretch"
-                        box width=2 align-self="stretch" background-color=th.accent2 aria-hidden=true pointer-events="none"
                         text rp.heardWords font-family=th.fontText font-size="-exact-body" font-style="italic" color=th.fg line-clamp=3 flex=1 min-width=0 testId="radio-heard-words"
                     // the collapsible speed drawer: closed by default to keep Up next above the fold
                     if rp.onAir and canSpeed and speedOpen
-                      RowRule(indent=0)
                       row gap=4 width="100%" align-items="center" testId="radio-speed-drawer"
                         text "Speed" font-family=th.fontLabel font-size="-exact-caption1" color=th.muted width="2.7rem"
                         text `${speedShown}×` testId="radio-speed" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg width="2.5rem" font-variant-numeric="tabular-nums"
@@ -365,7 +353,6 @@ component RadioPage
               if showWhy
                 Card(level=1, testId="radio-why-panel", minHeight=0)
                   row padding=14 gap=10 width="100%" box-sizing="border-box" align-items="stretch"
-                    box width=3 align-self="stretch" background-color=th.accent2
                     column gap=4 flex=1 min-width=0
                       text "WHY THIS" font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.9 color=th.muted
                       if rp.why != ""
@@ -381,7 +368,6 @@ component RadioPage
               if rp.takePublisher != ""
                 Card(level=1, testId="radio-take", minHeight=0)
                   row padding=14 gap=10 width="100%" box-sizing="border-box" align-items="stretch"
-                    box width=3 align-self="stretch" background-color=th.accent2
                     column gap=6 flex=1 min-width=0 align-items="flex-start"
                       if rp.takeTranscript != ""
                         text rp.takeTranscript font-family=th.fontText font-size="-exact-callout" line-height=1.45 color=th.fg line-clamp=6 testId="radio-take-transcript"
@@ -395,9 +381,7 @@ component RadioPage
                   SectionHeader(label="Built on")
                   Card(level=1, testId="radio-builton-card", minHeight=0)
                     column gap=0 width="100%" padding="4px 14px" box-sizing="border-box"
-                      for b, bi in rp.builtOn key=b.address
-                        if bi > 0
-                          RowRule(indent=0)
+                      for b in rp.builtOn key=b.address
                         button press=openPage(b.address, b.title) testId=`radio-builton-${b.n}` appearance="none" width="100%" aria-label=`Open ${b.title}`
                           row align-items="center" gap=8 width="100%" min-height=44 padding="6px 0"
                             column flex=1 min-width=0 gap=2 align-items="flex-start"
@@ -405,12 +389,11 @@ component RadioPage
                               if b.role != "" or b.note != ""
                                 text (b.role != "" and b.note != "" ? `${b.role} · ${b.note}` : `${b.role}${b.note}`) font-family=th.fontLabel font-size="-exact-caption2" color=th.muted line-clamp=1
                             image "symbol:forward-chevron" color=th.muted pointer-events="none"
-            CeramicDivider()
+            Breath(size=12)
             // the Broadcast Timeline: Up next and Heard share one porcelain card and underline tabs (no pills).
             column gap=8 width="100%" testId="radio-queue"
               Card(level=1, testId="radio-queue-card", minHeight=0)
                 column width="100%" box-sizing="border-box" overflow="hidden" border-radius=th.radiusCard
-                  box height=2 width="100%" background-color=th.accent aria-hidden=true pointer-events="none"
                   column padding="4px 14px 6px 14px" gap=0 width="100%" box-sizing="border-box"
                     row align-items="flex-end" justify-content="space-between" gap=8 width="100%"
                       row align-items="flex-end" gap=16
@@ -422,7 +405,6 @@ component RadioPage
                         button press=radioToggleAll testId="radio-next-all" appearance="none" aria-label=(radioAll ? "Show fewer" : "Show all of it")
                           row min-height=44 align-items="center"
                             text (radioAll ? "Fewer" : `All · ${rp.ahead.length}`) font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
-                    RowRule(indent=0)
                     if queueTab == "next"
                       column gap=4 width="100%" testId="radio-up-next"
                         if rp.notice != ""
@@ -458,9 +440,7 @@ component RadioPage
                           text "Nothing heard yet." font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="radio-heard-empty"
                         else
                           column gap=0 width="100%" padding="4px 0" box-sizing="border-box"
-                            for h, k in rp.heard key=h.id
-                              if k > 0
-                                RowRule(indent=0)
+                            for h in rp.heard key=h.id
                               column gap=0 align-items="flex-start" width="100%"
                                 button press=radioDo("replay", h.id) testId=`radio-heard-${h.n}` appearance="none" width="100%" animation=tIn(th.reducedMotion, 0) -exact-layout-transition=tLayout(th.reducedMotion) -exact-exit-animation=tOut(th.reducedMotion, 0) aria-label=`Play ${h.title} again`
                                   row align-items="center" gap=8 width="100%" min-height=52 padding="4px 0"
@@ -482,16 +462,14 @@ component RadioPage
                                         row align-items="center" gap=8 width="100%" min-height=44 padding-left=10 box-sizing="border-box"
                                           text b.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left" line-clamp=2 flex=1 min-width=0
                                           image "symbol:forward-chevron" color=th.muted pointer-events="none"
-            // related stories & segments from the Autopaper object graph: below the queue, one accent-rule card, open or add to Up next
+            // related stories & segments from the Autopaper object graph: below the queue, one tonal card, open or add to Up next
             if rp.related.length > 0
-              CeramicDivider()
+              Breath(size=12)
               column gap=6 width="100%" testId="radio-related"
                 SectionHeader(label="Related stories & segments")
                 Card(level=1, testId="radio-related-card", minHeight=0)
                   column gap=0 width="100%" padding="4px 14px" box-sizing="border-box"
-                    for rel, k in rp.related key=rel.id
-                      if k > 0
-                        RowRule(indent=0)
+                    for rel in rp.related key=rel.id
                       row align-items="center" gap=8 width="100%" min-height=52 testId=`radio-related-row-${rel.id}`
                         button press=openPage(rel.address, rel.title) testId=`radio-related-open-${rel.id}` appearance="none" flex=1 min-width=0 aria-label=`Open ${rel.title}`
                           row align-items="center" gap=8 width="100%"
@@ -508,7 +486,6 @@ component RadioPage
             Card(level=1, testId="radio-notebook-card", minHeight=0)
               button press=openPage("notebook:", "My notebook") testId="radio-notebook" appearance="none" width="100%" aria-label="Open my notebook"
                 row align-items="center" gap=12 width="100%" min-height=56 padding="12px 14px" box-sizing="border-box"
-                  box width=3 height=30 background-color=th.accent aria-hidden=true pointer-events="none"
                   column flex=1 min-width=0 gap=3 align-items="flex-start"
                     text "My notebook" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent text-align="left"
                     text "What Autoradio has learned about you, and the scorecard" font-family=th.fontLabel font-size="-exact-caption2" line-height=1.35 color=th.muted text-align="left"
@@ -525,8 +502,6 @@ component RadioPage
                 Card(level=1, testId="takes-mine", minHeight=0)
                   column gap=0 width="100%" padding="4px 14px" box-sizing="border-box"
                     for t, k in tp.mine key=t.id
-                      if k > 0
-                        RowRule(indent=0)
                       row align-items="center" gap=8 width="100%" min-height=52 testId=`takes-mine-${k}`
                         column flex=1 min-width=0 gap=2 align-items="flex-start"
                           text t.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left" line-clamp=1
@@ -539,8 +514,6 @@ component RadioPage
                   Card(level=1, testId="takes-muted-card", minHeight=0)
                     column gap=0 width="100%" padding="4px 14px" box-sizing="border-box"
                       for m, k in tp.muted key=m.handle
-                        if k > 0
-                          RowRule(indent=0)
                         row align-items="center" gap=8 width="100%" min-height=44 testId=`takes-muted-${k}`
                           text m.line font-family=th.fontLabel font-size="-exact-footnote" color=th.muted flex=1 min-width=0
                           button press=takesDo("unmute", m.handle) testId=`takes-unmute-${k}` appearance="none" aria-label=`Hear ${m.handle} again`

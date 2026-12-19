@@ -3,7 +3,7 @@
 // 2. Rapid destination switches via non-blocking pagesOpen (Settings -> Files -> Radio) update pg.top cleanly under Exact's answer/background-storage runtime.
 test "cold launch gates Settings and Files resources until opened, and rapid pagesOpen switches work cleanly"
   clock data
-  expect state th.id == "chrome-pastel"
+  expect state th.id == "rothko"
   expect state tc.rows.length == 0
   expect state acctInfo.status == ""
   expect state cmpt.state == ""

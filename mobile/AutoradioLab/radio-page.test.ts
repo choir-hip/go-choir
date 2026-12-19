@@ -241,7 +241,7 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     expect(contract).toContain('testId="radio-onair-cta"');
     expect(contract).toContain('height="3.4rem"');
     expect(contract).toContain('height="4.9rem" overflow="hidden"');
-    expect(contract).toContain('if liveCaption != ""');
+    expect(contract).not.toContain('background-color=th.accent aria-hidden=true pointer-events="none"');   // the caption's side bar is gone (no line structures the stage)
     expect(contract).toContain('testId="radio-onair-sentence"');
     expect(contract).toContain('liveCaption');
     expect(contract).toContain('flex-wrap="wrap" width="100%" testId="radio-transport"');
@@ -266,9 +266,9 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     expect(contract).not.toContain('SegmentFace');
     expect(contract).not.toContain('radiusPill');
   });
-  test('18d: Related stories & segments sits under a ceramic divider below the queue with open and + Queue actions', () => {
+  test('18d: Related stories & segments sits under a breath of space (no divider line) below the queue with open and + Queue actions', () => {
     expect(contract).toContain('if rp.related.length > 0');
-    expect(contract).toContain('CeramicDivider()');
+    expect(contract).toContain('Breath(size=12)'); expect(contract).not.toContain('CeramicDivider');
     expect(contract).toContain('testId="radio-related"');
     expect(contract).toContain('SectionHeader(label="Related stories & segments")');
     expect(contract).toContain('press=queueLater(rel.queueKind, rel.route, rel.title)');

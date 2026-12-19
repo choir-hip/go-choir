@@ -7,7 +7,7 @@
 use Theme from "@choir/autoradio"
 use AccountView from "./account-state-types.contract"
 use FileListing, FileInfo, FileRow from "./files-types.contract"
-use PageScroll, Card, RowRule, PlainList from "./ui.contract"
+use PageScroll, Card, PlainList from "./ui.contract"
 use Swap, SkeletonRows, SkeletonBody from "./transitions.contract"
 use Chip, ChoiceChip, NoPreview, FileWaiting, ImageViewer, VideoViewer, AudioViewer, CsvViewer from "./viewers.contract"
 
@@ -66,7 +66,6 @@ component FileRowItem
     fsDelete: action
   props
     item: FileRow
-    last: bool
   view
     column width="100%"
       row width="100%" align-items="center"
@@ -81,15 +80,12 @@ component FileRowItem
       if fsSel == item.path
         column padding="0 0 14px 0" gap=10
           input value=fsRenameText input=fsEditName submit=fsRename placeholder="New name" aria-label="New name" testId="files-rename-input"
-            font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="8px 0px" border-width=0 background-color="transparent"
-          RowRule(indent=0)
+            font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
           row gap=8 align-items="center"
             Chip(label="Rename", active=false, testId="files-rename-go", press=fsRename)
             button press=fsDelete(item.path) testId=`files-delete-${item.path}` appearance="none" padding="0px 12px 0px 0px"
               row min-height=44 align-items="center"
                 text "Delete" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.danger
-      if not last
-        box height=1 margin-left=40 background-color=th.rule opacity=0.35
 
 component FileTile
   inject
@@ -153,10 +149,9 @@ component FilesPlace
       // Search the names under this folder (a bounded walk); Enter sends it. The field is the system's search field.
       if acs.state == "signedIn"
         input type="search" value=fsDraft input=fsEditQuery submit=fsSearch placeholder="Search files" aria-label="Search files" testId="files-search"
-          enterkeyhint="search" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="8px 0px" border-width=0 background-color="transparent"
+          enterkeyhint="search" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
           ::placeholder
             color=th.muted
-      RowRule(indent=0)
       // one row: the two modes (a set) at the left; at the right the sort (tap to change what it sorts by; the arrow turns it round) and the view
       row gap=4 align-items="center" width="100%" testId="files-sorts"
         ChoiceChip(label="Browse", active=(fsMode == "browse"), testId="files-mode-browse", press=fsSetMode("browse"))
@@ -179,8 +174,7 @@ component FilesPlace
           row gap=8 align-items="center"
             column flex=1 min-width=0
               input value=fsNewName input=fsEditNew submit=fsMakeFolder placeholder="Folder name" aria-label="Folder name" testId="files-new-input"
-                min-width=0 font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="8px 0px" border-width=0 background-color="transparent"
-              RowRule(indent=0)
+                min-width=0 font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
             Chip(label="Create", active=true, testId="files-new-go", press=fsMakeFolder)
       if fsList.mode == "search"
         row gap=8 align-items="center"
@@ -199,8 +193,8 @@ component FilesPlace
       if fsList.status == "ready" and fsGrid == false
         PlainList(testId="files-list")
           column width="100%" padding="4px 0"
-            for r, i in fsList.rows key=r.path
-              FileRowItem(item=r, last=(i == fsList.rows.length - 1))
+            for r in fsList.rows key=r.path
+              FileRowItem(item=r)
       if fsList.status == "ready" and fsGrid
         // Two columns of tiles, even rows left and odd rows right (percent widths in a padded page resolve against the
         // full frame, so the columns share the row by flex instead).

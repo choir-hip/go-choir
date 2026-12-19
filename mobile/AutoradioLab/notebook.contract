@@ -8,7 +8,7 @@
 use Theme from "@choir/autoradio"
 use NotebookPageInfo from "./notebook-types.contract"
 use AccountView from "./account-state-types.contract"
-use ToolScroll, Btn, SectionHeader, RowRule from "./ui.contract"
+use ToolScroll, Btn, SectionHeader from "./ui.contract"
 
 component NotebookPage
   inject
@@ -38,9 +38,7 @@ component NotebookPage
         for s in nb.sections key=s.key
           column gap=0 width="100%" testId=`notebook-section-${s.key}`
             SectionHeader(label=s.heading)
-            for l, k in s.lines key=l.id
-              if k > 0
-                RowRule(indent=0)
+            for l in s.lines key=l.id
               button press=notebookDo("select", l.id) testId=`notebook-line-${l.id}` appearance="none" width="100%" aria-label=(l.canWhy ? `${l.text}. Show the forecasts behind it` : l.text)
                 row gap=8 align-items="center" width="100%" min-height=44 padding="6px 0px"
                   column flex=1 min-width=0 gap=2 align-items="flex-start"
@@ -80,8 +78,6 @@ component NotebookPage
         column gap=0 width="100%" testId="notebook-held"
           SectionHeader(label="What is held about you, and where you read it")
           for h, n in nb.held key=h.what
-            if n > 0
-              RowRule(indent=0)
             column gap=2 width="100%" padding="8px 0px" testId=`notebook-held-${n}`
               text h.what font-family=th.fontText font-size="-exact-footnote" color=th.fg
               text h.whereRead font-family=th.fontLabel font-size="-exact-caption2" color=th.muted

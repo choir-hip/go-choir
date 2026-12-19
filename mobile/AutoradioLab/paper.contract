@@ -7,8 +7,7 @@
 // testIds: page-title, paper-section-front, paper-section-mine, paper-section-<id>, paper-mine-from, paper-edit-edition, paper-choose-topics, paper-mine-note, paper-band-<id>, paper-story-<route>, paper-play-<route>, paper-status.
 use Theme, ChoirAuth from "@choir/autoradio"
 use PaperFront, PaperBand, PaperItem from "./paper-types.contract"
-use Card, CardFill, Btn, BarClear, sectionName, SegmentedTrack, SegmentFace, ChoiceWord, Emerge, dyn from "./ui.contract"
-use MastheadRule, CeramicDivider from "./ornament.contract"
+use Card, CardFill, Btn, BarClear, sectionName, SegmentedTrack, SegmentFace, ChoiceWord, Emerge, Breath, dyn from "./ui.contract"
 use FirstRunCard from "./onboarding.contract"
 
 // The two actions of a story, one form everywhere (a card, a brief, a follow-up): an icon and one short word each on one line, Play in the accent and
@@ -74,7 +73,7 @@ component BriefRow
   view
     column width="100%"
       if first == false
-        box height=1 background-color=th.rule width="100%"
+        Breath(size=6)
       row align-items="center" gap=4 width="100%" padding="10px 0" box-sizing="border-box"
         column flex=1 min-width=0 gap=3 align-items="flex-start"
           if kicker
@@ -85,7 +84,7 @@ component BriefRow
             text s.byline font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
           StoryActions(s=s, tall=40)
 
-// A cluster follow-up: indented under the lead behind an accent rule.
+// A cluster follow-up: indented under the lead by negative space (no side rule).
 component FollowRow
   inject
     th: Theme
@@ -96,8 +95,7 @@ component FollowRow
     s: PaperItem
   view
     row align-items="center" gap=4 width="100%"
-      box width=2 align-self="stretch" background-color=th.accent
-      column flex=1 min-width=0 gap=2 align-items="flex-start" padding="8px 0 8px 10px"
+      column flex=1 min-width=0 gap=2 align-items="flex-start" padding="8px 0 8px 18px"
         button press=openPage(`pub:${s.route}`, s.title) appearance="none" testId=`paper-story-${s.route}` width="100%"
           text s.title font-family=th.fontHead font-size=dyn(s.size) font-weight=s.weight line-height=s.lineHeight color=th.fg text-align="left"
         if s.entityLabels != ""
@@ -116,7 +114,6 @@ component Band
       if b.module == "lead"
         Card(level=1, testId=`paper-band-${b.id}`, minHeight=0)
           column width="100%" box-sizing="border-box" border-radius=th.radiusCard overflow="hidden"
-            box height=2 width="100%" background-color=th.accent
             column padding=16 gap=10 width="100%" box-sizing="border-box"
               for s in b.items key=s.route
                 Story(s=s, kicker=true, listen=true)
@@ -207,12 +204,11 @@ component PaperPage
         // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset)
         column width="100%" box-sizing="border-box" min-width=0 padding-top="calc(var(--exact-safe-area-inset-top, 0px) + 6px)" padding-left=20 padding-right=20 gap=14
           font-family=th.fontText color=th.fg
-          // the masthead: nameplate, the Gzhel ceramic double rule, the date and when it was last updated
-          column gap=6 width="100%"
+          // the masthead: nameplate, the date and when it was last updated (negative space, no rule)
+          column gap=10 width="100%"
             row align-items="baseline" justify-content="space-between" width="100%"
               text "AUTOPAPER" font-family=th.fontHead font-size="-exact-large-title" font-weight=700 letter-spacing=-0.3 color=th.fg testId="page-title" role="heading" aria-level=1
               text pfront.dateLine font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="paper-date"
-            MastheadRule()
             row justify-content="space-between" width="100%"
               text ((pfront.viewId == "front" or pfront.viewId == "mine" or pfront.viewLabel == "") ? "" : pfront.viewLabel) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted testId="paper-section-title"
               text pfront.updated font-family=th.fontLabel font-size="-exact-caption1" color=th.muted testId="paper-updated"
@@ -230,7 +226,7 @@ component PaperPage
               row flex-wrap="wrap" gap=8 width="100%" testId="paper-sections"
                 for sec in pfront.sections key=sec.id
                   ViewChip(vid=sec.id, label=sec.label, segment=false)
-          CeramicDivider()
+          Breath(size=8)
           // My edition: what it is built from, and the way to change it (the edit page is `onboarding:edit`, the topic tree with the saved picks preselected; the paper has no other edit link: the owner asked for it in My edition)
           if pfront.viewId == "mine"
             column gap=10 width="100%" align-items="flex-start"

@@ -10,7 +10,7 @@
 use Theme, PageList from "@choir/autoradio"
 use ImportedList, ImportedDocInfo, ImportedSection, ImportedBlock from "./imported-types.contract"
 use SkeletonBody from "./transitions.contract"
-use PageScroll, BarClear, Emerge, PageHeader, SectionHeader, RowRule, PlainList, LineRow, ChipFace, Btn, EmptyState, dyn from "./ui.contract"
+use PageScroll, BarClear, Emerge, PageHeader, SectionHeader, PlainList, LineRow, ChipFace, Btn, EmptyState, dyn from "./ui.contract"
 
 component ImportedDocsPage
   inject
@@ -40,9 +40,7 @@ component ImportedDocsPage
             Btn(label="Import a PDF or an EPUB", primary=false, wide=false)
         Emerge(delay=(2 * th.staggerMs))
           PlainList(testId="reader-list")
-            for r, i in lbList.rows key=r.id
-              if i > 0
-                RowRule(indent=0)
+            for r in lbList.rows key=r.id
               button press=openPage(r.address, r.title) testId=`reader-row-${r.id}` appearance="none" width="100%" aria-label=`Open ${r.title}`
                 LineRow(label=r.title, detail=r.detail, trailing="", chevron=true)
       // The system file picker (Add) opens this input; its copy lands under app:/tmp/picked.

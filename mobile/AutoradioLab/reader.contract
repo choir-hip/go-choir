@@ -11,7 +11,7 @@
 //          reader-sheet(-layer, -scrim), reader-web(-view; the host, close, read, add and safari are in content.contract), reader-revising, reader-stop, reader-aim, reader-aim-clear, reader-md, reader-newer.
 use Theme, ReaderDoc, ReaderBlock, ReaderRun, ReaderCite from "@choir/autoradio"
 use ReaderAimInfo, ReaderFollowInfo from "./reader-types.contract"
-use PageScroll, Card, Layer, Btn, BarClear, RowRule from "./ui.contract"
+use PageScroll, Card, Layer, Btn, BarClear, Breath from "./ui.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
 use ClipRows from "./podcast-types.contract"
 
@@ -81,8 +81,6 @@ component CiteCard
     address: string
   view
     row width="100%" margin-bottom=remv(1) gap=8 align-items="stretch" testId=`reader-card-row-${c.anchor}`
-      if c.kind == "texture"
-        box width=3 background-color=th.accent2
       column flex=1 min-width=0
         Card(level=1, testId=`reader-card-${c.anchor}`, minHeight=0)
           column padding=14 gap=8
@@ -93,8 +91,7 @@ component CiteCard
                 image "symbol:close" color=th.muted
             text c.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg
             if c.quote != ""
-              row gap=10
-                box width=2 background-color=th.accent
+              row gap=10 padding="10px 12px" border-radius=th.radiusControl background-color=th.paper
                 text `“${c.quote}”` font-family=th.fontText font-style="italic" font-size="-exact-subheadline" line-height=1.5 color=th.fg flex=1 min-width=0
             if c.kind != "texture"
               row align-items="center" gap=6
@@ -174,8 +171,7 @@ component BlockView
             contextmenu=aimAt(address, b.id, clip(b.text, 64))
             Runs(runs=b.runs, address=address, size=size, weight=400, lh=lh, hi=hi, italic=false)
       if b.kind == "quote"
-        row gap=14 width="100%" margin-bottom=remv(0.9) padding-left=remv((b.depth - 1) * 1.0)
-          box width=2 background-color=th.accent
+        row gap=14 width="100%" margin-bottom=remv(0.9) margin-left=remv((b.depth - 1) * 1.0) padding="10px 14px" box-sizing="border-box" border-radius=th.radiusControl background-color=th.paper2
           text testId=`reader-block-${b.id}` flex=1 min-width=0 font-family=th.fontText font-size=remv(size) line-height=lh overflow-wrap="anywhere" color=th.fg
             contextmenu=aimAt(address, b.id, clip(b.text, 64))
             Runs(runs=b.runs, address=address, size=size, weight=400, lh=lh, hi=hi, italic=true)
@@ -183,14 +179,14 @@ component BlockView
         column width="100%" margin-bottom=remv(0.9) border-radius=th.radiusControl background-color=th.paper2 box-sizing="border-box"
           text b.text testId=`reader-block-${b.id}` white-space="pre-wrap" overflow-wrap="anywhere" min-width=0 font-family=th.fontMono font-size=remv(size * 0.85) line-height=1.5 color=th.fg padding=12
       if b.kind == "rule"
-        box width="100%" height=1 margin-top=remv(0.6) margin-bottom=remv(1.1) background-color=th.rule
+        text "·    ·    ·" aria-hidden=true width="100%" text-align="center" font-family=th.fontText font-size=remv(size) color=th.muted margin-top=remv(0.6) margin-bottom=remv(1.1)
       if b.kind == "table"
         column width="100%" margin-bottom=remv(1.1) testId=`reader-block-${b.id}` box-sizing="border-box"
           column width="100%" box-sizing="border-box"
             for r in b.rows key=r.id
               row width="100%"
                 for cell in r.cells key=cell.id
-                  column flex=1 min-width=0 padding="8px 12px" border-bottom-width=1 border-bottom-style="solid" border-bottom-color=th.rule
+                  column flex=1 min-width=0 padding="10px 12px"
                     background-color=(cell.header ? th.paper2 : "")
                     text
                       Runs(runs=cell.runs, address=address, size=(size * 0.88), weight=(cell.header ? 700 : 400), lh=1.4, hi=(0 - 1), italic=false)
@@ -400,7 +396,7 @@ component ReaderBody
               for v in rdoc.versions.filter(v => v.number == rdoc.latest) key=v.number
                 button press=openPage(v.address, rdoc.title) testId="reader-newer" appearance="none"
                   Btn(label="A newer version exists. Open it", primary=false, wide=false)
-            box width="100%" height=1 background-color=th.rule margin-top=remv(0.8) margin-bottom=remv(1.1)
+            Breath(size=22)
             // the body
             if mdMode
               text rdoc.markdown markup="markdown" atoms="citation" atompress=mdPress testId="reader-md"
@@ -414,9 +410,7 @@ component ReaderBody
             if hearClips.rows.length > 0
               column testId="reader-hear-it" width="100%" margin-top=remv(1.4) gap=0
                 text "Hear it" role="heading" aria-level=2 font-family=th.fontHead font-size=remv(1.1875 * k) font-weight=600 color=th.fg margin-bottom=2
-                for r, i in hearClips.rows key=r.clipID
-                  if i > 0
-                    RowRule(indent=0)
+                for r in hearClips.rows key=r.clipID
                   ClipRow(r=r, byStory=false, pad=0)
                 if clipNote != ""
                   text clipNote testId="reader-hear-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted

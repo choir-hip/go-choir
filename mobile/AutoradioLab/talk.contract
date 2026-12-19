@@ -5,7 +5,7 @@
 use Theme, ThemeExtras from "@choir/autoradio"
 use ConversationInfo, ConversationRow from "./conversation-types.contract"
 use ToolScroll, Card, Btn, dyn from "./ui.contract"
-use ScreenTitle, SectionLabel, Hairline from "./settings.contract"
+use ScreenTitle, SectionLabel from "./settings.contract"
 
 component ConversationPage
   inject
@@ -20,10 +20,8 @@ component ConversationPage
       ScreenTitle(label="Conversation", back=false)
       if cv.empty
         text "Nothing asked yet. Type in the bar, or turn the voice on and ask." testId="conversation-empty" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.muted
-      for r, i in cv.rows key=r.id
+      for r in cv.rows key=r.id
         column width="100%"
-          if i > 0
-            Hairline()
           ConversationEntryCard(r=r)
 
 component ConversationEntryCard

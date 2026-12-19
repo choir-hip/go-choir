@@ -1,7 +1,7 @@
 // The themes in shared code under bun test (themes.ts). Ported from the Swift tests this replaces: ThemeDefaultsTests (D1-D12), the ThemeLoaderTests of SettingsDataTests (F1-F7), ThemeLensTests (L1-L3),
 // the two theme tests of SpineTests, DesignRulesTests R1 (radii) and TypographyRulesTests T8 (role faces). Then what the move adds:
 // Failure list (written before the code; each line has a test):
-//  D1-D12 the default pair (Chrome Pastel light, Liquid Metal dark), an explicit mode, a chosen theme that survives a relaunch, the default never stored as a choice, removing the chosen theme,
+//  D1-D12 the default pair (Rothko in light and in dark: Cinnabar, Verdigris, Chardonnay), an explicit mode, a chosen theme that survives a relaunch, the default never stored as a choice, removing the chosen theme,
 //         nothing shadows a bundled theme, a single-scheme theme locks the mode, the Default card previews the pair and is first.
 //  F1-F7  the contrast gate, faces, CSS in a value, a missing role or wrong version, the type scale, reduced motion, a dark-only theme never shown light, an install that survives a relaunch and writes nothing when refused, problems not duplicated.
 //  L1-L3  the lens.   S1 S2 the bundled six load in both schemes; an unreadable theme is refused.   R1 the radius rule.   T8 the role faces.
@@ -19,7 +19,7 @@ import { resetSeam, bindNative, HTTPError, SignedOutError, type Reply } from './
 import { WORDS } from './words.ts';
 import demoJSON from './fixtures/texture/theme-ember.json';
 
-const ALL = ['chrome-pastel', 'depth', 'gzhel', 'lantern', 'liquid-metal', 'newsprint', 'signal'];
+const ALL = ['chrome-pastel', 'depth', 'gzhel', 'lantern', 'liquid-metal', 'newsprint', 'rothko', 'signal'];
 const light: T.Host = { scheme: 'light', reduceMotion: false };
 const dark: T.Host = { scheme: 'dark', reduceMotion: false };
 const doc = (id: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ schema_version: 3, id, name: id.toUpperCase(), colors: { paper: '#FFFFFF', fg: '#111111', muted: '#444444', accent: '#0000CC', onAccent: '#FFFFFF' }, ...extra });
@@ -47,24 +47,24 @@ beforeEach(() => { resetSeam(); T.resetThemes(); });
 const store = (bundled?: Record<string, unknown>) => new T.ThemeStore(bundled);
 
 describe('the default pair (ThemeDefaultsTests)', () => {
-  test('D1 a light scheme shows Chrome Pastel', () => {
+  test('D1 a light scheme shows Rothko', () => {
     const s = store();
-    expect(s.themeID(light)).toBe('chrome-pastel');
-    expect(s.current(light).scheme).toBe('light'); expect(s.current(light).paper).toBe('#F7FBFE');
-    expect(s.list(light).find((t) => t.current)?.id).toBe('chrome-pastel');
+    expect(s.themeID(light)).toBe('rothko');
+    expect(s.current(light).scheme).toBe('light'); expect(s.current(light).paper).toBe('#FAF3E3');
+    expect(s.list(light).find((t) => t.current)?.id).toBe('rothko');
   });
-  test('D2 a dark scheme shows Liquid Metal; the Default card is the one in use and comes first', () => {
+  test('D2 a dark scheme shows Rothko; the Default card is the one in use and comes first', () => {
     const s = store();
-    expect(s.themeID(dark)).toBe('liquid-metal');
-    expect(s.current(dark).scheme).toBe('dark'); expect(s.current(dark).paper).toBe('#1C242E');
+    expect(s.themeID(dark)).toBe('rothko');
+    expect(s.current(dark).scheme).toBe('dark'); expect(s.current(dark).paper).toBe('#1A0908');
     expect(s.cards(dark).find((c) => c.current)?.id).toBe('default');
-    expect(s.cards(dark)[0].id).toBe('default'); expect(s.cards(dark)[0].paper).toBe('#1C242E');
+    expect(s.cards(dark)[0].id).toBe('default'); expect(s.cards(dark)[0].paper).toBe('#1A0908');
   });
   test('D3 an explicit mode decides the default', () => {
     const a = store(); a.setMode('dark');
-    expect(a.themeID(light)).toBe('liquid-metal'); expect(a.effectiveScheme(light)).toBe('dark');
+    expect(a.themeID(light)).toBe('rothko'); expect(a.effectiveScheme(light)).toBe('dark'); expect(a.current(light).paper).toBe('#1A0908');
     const b = store(); b.setMode('light');
-    expect(b.themeID(dark)).toBe('chrome-pastel'); expect(b.effectiveScheme(dark)).toBe('light');
+    expect(b.themeID(dark)).toBe('rothko'); expect(b.effectiveScheme(dark)).toBe('light'); expect(b.current(dark).paper).toBe('#FAF3E3');
   });
   test('D4 a chosen theme wins in either scheme and after a relaunch', async () => {
     const m = memFs();
@@ -81,11 +81,11 @@ describe('the default pair (ThemeDefaultsTests)', () => {
     const s = await T.themeStore(m.storage);
     s.current(dark); s.cards(dark); s.themeID(dark); await T.schemeSet('light', m.storage); s.current(dark);
     expect(kept(m).theme).toBeNull();
-    expect(s.themeID(dark)).toBe('chrome-pastel');
+    expect(s.themeID(dark)).toBe('rothko'); expect(s.current(dark).scheme).toBe('light');
   });
   test('D6 both defaults pass the gate and carry every token', () => {
     const s = store(); expect(s.problems).toEqual([]);
-    for (const [mode, id] of [['light', 'chrome-pastel'], ['dark', 'liquid-metal']] as const) {
+    for (const [mode, id] of [['light', 'rothko'], ['dark', 'rothko']] as const) {
       s.setMode(mode);
       expect(s.themeID(light)).toBe(id);
       const t = s.current(light);
@@ -97,8 +97,8 @@ describe('the default pair (ThemeDefaultsTests)', () => {
       expect(T.ratio(T.rgb(t.onScrim)!, T.rgb('#000000')!)).toBeGreaterThanOrEqual(4.5);
     }
   });
-  test('D7 the body reads in the web\'s sans', () => {
-    for (const mode of ['light', 'dark']) { const s = store(); s.setMode(mode); expect(s.current(light).fontRead).toBe('system-ui'); expect(s.current(light).fontUi).toBe('system-ui'); }
+  test('D7 the body reads in the serif and the labels in the sans (editorial type)', () => {
+    for (const mode of ['light', 'dark']) { const s = store(); s.setMode(mode); expect(s.current(light).fontRead).toBe('ui-serif'); expect(s.current(light).fontUi).toBe('system-ui'); expect(s.current(light).scale).toBe('editorial'); }
   });
   test('D8 removing the chosen theme returns to the default and clears the kept choice', async () => {
     const m = memFs();
@@ -106,7 +106,7 @@ describe('the default pair (ThemeDefaultsTests)', () => {
     await T.themeFromTexture('t1', m.storage, { net: async () => reply({ doc_id: 't1', theme: doc('ember') }) });
     await T.themeSet('ember', m.storage); expect(s.themeID(dark)).toBe('ember');
     await T.themeRemove('ember', m.storage);
-    expect(kept(m).theme).toBeNull(); expect(s.themeID(dark)).toBe('liquid-metal');
+    expect(kept(m).theme).toBeNull(); expect(s.themeID(dark)).toBe('rothko');
     expect(m.files.has(`${T.THEMES_DIR}/texture-ember.json`)).toBe(false);
   });
   test('D9 nothing replaces a bundled theme (an install, a file, the reserved id), and removing it does nothing', async () => {
@@ -120,7 +120,7 @@ describe('the default pair (ThemeDefaultsTests)', () => {
     const ack = await T.themeFromTexture('x', m.storage, { net: async () => reply({ theme: doc('chrome-pastel') }) });
     expect(ack.ok).toBe(false); expect(m.files.has(`${T.THEMES_DIR}/texture-chrome-pastel.json`)).toBe(false);
     await T.themeRemove('chrome-pastel', m.storage);
-    expect(s.themeID(light)).toBe('chrome-pastel'); expect(s.current(light).paper).toBe(paper);
+    expect(s.themeID(light)).toBe('rothko'); expect(s.current(light).paper).toBe(paper);
     expect(() => s.installFromTexture(doc('default'))).toThrow();
   });
   test('D10 a chosen single-scheme theme locks the mode honestly; a two-scheme theme or the Default gives it back', () => {
@@ -134,16 +134,16 @@ describe('the default pair (ThemeDefaultsTests)', () => {
     expect(s.lockedScheme).toBeNull(); expect(s.schemeMode).toBe('dark'); expect(s.current(light).scheme).toBe('dark');
     s.setTheme('chrome-pastel'); s.setTheme('default');
     expect(s.lockedScheme).toBeNull(); expect(s.schemeMode).toBe('dark');
-    expect(s.themeID(light)).toBe('liquid-metal'); expect(s.current(light).scheme).toBe('dark');
+    expect(s.themeID(light)).toBe('rothko'); expect(s.current(light).scheme).toBe('dark');
   });
   test('D12 the Default card previews the default, not the chosen theme', () => {
     const l = store(); l.setTheme('lantern');
-    expect(l.cards(light)[0].id).toBe('default'); expect(l.cards(light)[0].paper).toBe('#F7FBFE');
+    expect(l.cards(light)[0].id).toBe('default'); expect(l.cards(light)[0].paper).toBe('#FAF3E3');
     expect(l.cards(light)[0].paper).not.toBe(l.cards(light).find((c) => c.id === 'lantern')!.paper);
     const d = store(); d.setTheme('depth');
-    expect(d.cards(dark)[0].paper).toBe('#1C242E');
-    const k = store(); k.setTheme('chrome-pastel');                               // light-locked, the phone asks dark
-    expect(k.cards(dark)[0].paper).toBe('#1C242E');
+    expect(d.cards(dark)[0].paper).toBe('#1A0908');
+    const k = store(); k.setTheme('chrome-pastel');                               // light-locked, the phone asks dark: every card shows the scheme in force (light), and Rothko has both
+    expect(k.cards(dark)[0].paper).toBe('#FAF3E3');
   });
   test('D11 the Default entry is first, clears the choice, and is in use only without one; it survives a relaunch', async () => {
     const m = memFs();
@@ -153,8 +153,8 @@ describe('the default pair (ThemeDefaultsTests)', () => {
     await T.themeSet('lantern', m.storage);
     expect(s.cards(light).filter((c) => c.current).map((c) => c.id)).toEqual(['lantern']); expect(kept(m).theme).toBe('lantern');
     await T.themeSet('default', m.storage);
-    expect(kept(m).theme).toBeNull(); expect(s.cards(light).filter((c) => c.current).map((c) => c.id)).toEqual(['default']); expect(s.themeID(light)).toBe('chrome-pastel');
-    T.resetThemes(); s = await T.themeStore(m.storage); expect(s.themeID(light)).toBe('chrome-pastel');
+    expect(kept(m).theme).toBeNull(); expect(s.cards(light).filter((c) => c.current).map((c) => c.id)).toEqual(['default']); expect(s.themeID(light)).toBe('rothko');
+    T.resetThemes(); s = await T.themeStore(m.storage); expect(s.themeID(light)).toBe('rothko');
   });
 });
 
@@ -165,9 +165,9 @@ describe('the loader (ThemeLoaderTests)', () => {
     const t = s.current(light); expect(t.scheme).toBe('dark');
     expect(T.ratio(T.rgb(t.onAccent)!, T.rgb(t.accent)!)).toBeGreaterThanOrEqual(3);
   });
-  test('F1 signal and gzhel are high contrast (AAA) and lantern AA', () => {
+  test('F1 signal, gzhel and rothko are high contrast (AAA) and lantern AA', () => {
     const by = Object.fromEntries(store().cards(light).map((c) => [c.id, c]));
-    expect(by.signal.contrast).toBe('AAA'); expect(by.gzhel.contrast).toBe('AAA'); expect(by.lantern.contrast).toBe('AA');
+    expect(by.signal.contrast).toBe('AAA'); expect(by.gzhel.contrast).toBe('AAA'); expect(by.rothko.contrast).toBe('AAA'); expect(by.lantern.contrast).toBe('AA');
   });
   test('Gzhel loads in light (porcelain & cobalt) and dark (kiln night) with AAA contrast, reduced motion and bundled immutability', () => {
     const s = store();
@@ -199,6 +199,37 @@ describe('the loader (ThemeLoaderTests)', () => {
     // Bundled immutability: cannot be shadowed or removed
     expect(() => s.installFromTexture(doc('gzhel', { name: 'Fake Gzhel' }))).toThrow();
     expect(s.remove('gzhel')).toBe(false);
+  });
+  test('Rothko (Cinnabar, Verdigris, Chardonnay) is the default, passes AAA in light and dark, has no edge lines, and cannot be shadowed or removed', () => {
+    const s = store();
+    expect(s.lockedScheme).toBeNull(); expect(s.choice.theme).toBeNull();
+    const rl = s.current(light);
+    expect(rl.id).toBe('rothko'); expect(rl.name).toBe('Rothko'); expect(rl.scheme).toBe('light'); expect(rl.schemes).toBe('light,dark');
+    expect([rl.paper, rl.paper2, rl.fg, rl.muted, rl.accent, rl.accent2]).toEqual(['#FAF3E3', '#F2E5C8', '#2C0D0B', '#6E3830', '#0B6B6B', '#9E2119']);
+    expect([rl.success, rl.danger, rl.onAccent, rl.rule, rl.scrim, rl.onScrim]).toEqual(['#0E7268', '#A81E17', '#FAF3E3', 'rgba(158,33,25,.10)', 'rgba(44,13,11,.84)', '#FAF3E3']);
+    const rd = s.current(dark);
+    expect(rd.id).toBe('rothko'); expect(rd.scheme).toBe('dark');
+    expect([rd.paper, rd.paper2, rd.fg, rd.muted, rd.accent, rd.accent2]).toEqual(['#1A0908', '#280F0D', '#F6E6BF', '#CEB07C', '#3BC4BE', '#E8C46A']);
+    expect([rd.success, rd.danger, rd.onAccent, rd.rule, rd.scrim, rd.onScrim]).toEqual(['#45CEBF', '#FF7A6B', '#062426', 'rgba(246,230,191,.12)', 'rgba(18,5,4,.88)', '#F6E6BF']);
+    for (const t of [rl, rd]) {
+      expect(T.contrastProblem(t)).toBeNull();
+      expect(T.ratio(T.rgb(t.fg)!, T.rgb(t.paper)!)).toBeGreaterThanOrEqual(7); expect(T.ratio(T.rgb(t.fg)!, T.rgb(t.paper2)!)).toBeGreaterThanOrEqual(7);
+      expect(T.ratio(T.rgb(t.muted)!, T.rgb(t.paper)!)).toBeGreaterThanOrEqual(7); expect(T.ratio(T.rgb(t.muted)!, T.rgb(t.paper2)!)).toBeGreaterThanOrEqual(7);
+      expect(T.ratio(T.rgb(t.onAccent)!, T.rgb(t.accent)!)).toBeGreaterThanOrEqual(4.5); expect(T.ratio(T.rgb(t.accent)!, T.rgb(t.paper)!)).toBeGreaterThanOrEqual(4.5);
+      expect(T.ratio(T.rgb(t.accent2)!, T.rgb(t.paper)!)).toBeGreaterThanOrEqual(4.5); expect(T.ratio(T.rgb(t.onScrim)!, T.rgb('#000000')!)).toBeGreaterThanOrEqual(4.5);
+      expect(t.fontRead).toBe('ui-serif'); expect(t.fontUi).toBe('system-ui'); expect(t.fontMono).toBe('ui-monospace'); expect(t.scale).toBe('editorial');
+      expect(t.radiusCard).toBe(12); expect(t.radiusPill).toBeLessThanOrEqual(6); expect(t.radiusRules).toBe(0);
+      expect([t.edge1, t.edge2, t.edge3]).toEqual(['none', 'none', 'none']);                // no 1px highlight edge: the surface is a tonal field, not a drawn box
+      expect(t.shadow1).toContain('rgba(44,13,11'); expect(t.material2).toBe('glass'); expect(t.material3).toBe('glass');
+    }
+    // switching: a chosen theme wins, and the Default card (first) is Rothko again once it is cleared
+    s.setTheme('gzhel'); expect(s.current(light).id).toBe('gzhel'); s.setTheme('rothko'); expect(s.current(dark).id).toBe('rothko');
+    s.setTheme('default'); expect(s.choice.theme).toBeNull(); expect(s.cards(light)[0].paper).toBe('#FAF3E3'); expect(s.cards(light).find((c) => c.id === 'rothko')?.name).toBe('Rothko');
+    expect(s.list(light).map((t) => t.id)).toContain('rothko');
+    // built in: immutable
+    expect(() => s.installFromTexture(doc('rothko', { name: 'Fake Rothko' }))).toThrow(); expect(s.remove('rothko')).toBe(false); expect(s.originOf('rothko')).toBe('bundled');
+    // reduced motion still zeroes the entrance
+    const rr = s.current({ scheme: 'dark', reduceMotion: true }); expect(rr.motionEnterMs).toBe(0); expect(rr.markDriftS).toBe(0);
   });
   test('F2 stacks reduce to the faces Exact resolves', () => {
     expect(T.face("ui-serif, 'Iowan Old Style', Charter, Georgia, serif")).toBe('ui-serif');
@@ -364,7 +395,7 @@ describe('a user theme the new gate refuses is told, not replaced (E2)', () => {
     const cards = await T.themeCardsShared('light', false, m.storage);
     expect(cards.rows.find((c) => c.id === 'old-glass')).toBeUndefined();
     expect(cards.problems).toEqual(['old-glass.json: paper is transparent in light']);
-    expect(cards.themeID).toBe('chrome-pastel');                                               // a person who had chosen it sees the default, and the line saying why
+    expect(cards.themeID).toBe('rothko');                                               // a person who had chosen it sees the default, and the line saying why
   });
   test('E2 an unknown mode in a kept choice is the system\'s, and the list says when a theme locks the mode', async () => {
     const m = memFs(); m.put(T.CHOICE_FILE, JSON.stringify({ theme: 'chrome-pastel', mode: 'purple' }));
@@ -399,8 +430,8 @@ describe('the first frame (P1)', () => {
 describe('the host facts (H1)', () => {
   test('H1 the scheme and Reduce Motion are the arguments; the mode wins over the system; a locked theme limits the scheme', async () => {
     const m = memFs();
-    expect((await T.themeShared('dark', false, m.storage)).id).toBe('liquid-metal');
-    expect((await T.themeShared('light', false, m.storage)).id).toBe('chrome-pastel');
+    expect((await T.themeShared('dark', false, m.storage)).id).toBe('rothko');
+    expect((await T.themeShared('light', false, m.storage)).id).toBe('rothko');
     expect((await T.themeShared('', false, m.storage)).scheme).toBe('light');                    // no fact yet: light
     expect((await T.themeShared('dark', true, m.storage)).reducedMotion).toBe(true);
     expect((await T.themeExtrasShared('dark', true, m.storage)).reduceMotion).toBe(true);
@@ -412,7 +443,7 @@ describe('the host facts (H1)', () => {
   test('H1 Android: no native handle, no storage trouble: the same themes, no migration', async () => {
     const m = memFs();                                                                          // resetSeam: no native reader bound
     const l = await T.themeListShared('light', false, m.storage);
-    expect(l.rows.map((r) => r.id).sort()).toEqual(ALL); expect(l.themeID).toBe('chrome-pastel'); expect(l.problems).toEqual([]);
+    expect(l.rows.map((r) => r.id).sort()).toEqual(ALL); expect(l.themeID).toBe('rothko'); expect(l.problems).toEqual([]);
     expect(m.files.size).toBe(0);                                                               // nothing was written by looking
   });
   test('Z1 the sources answer every field the contracts bind', async () => {
