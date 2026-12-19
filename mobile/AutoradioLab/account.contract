@@ -144,6 +144,14 @@ members Autoradio
     namePass = ""
     authEmail = ""
     authCode = ""
+    // A new account signing in never inherits the previous account's live YouTube handle, playlist, or ack banner.
+    ytHandle = ""
+    ytPlaylist = ""
+    ytSubsPages = 1
+    ytListPages = 1
+    ytItemPages = 1
+    ytAccountEpoch = ytAccountEpoch + 1
+    ytAuthTick = ytAuthTick + 1
     send signedOpen = signInOpen()
   // Only a finished attempt puts the screen away: not while any sign-in call is still answering (a stale "done" before a new attempt starts must not close the new screen).
   task authDone when siv.phase == "done" and authOpen and not pending(siv) and not pending(signedRun) and not pending(revRun) and not pending(signedOpen) key=sivTick
@@ -161,6 +169,14 @@ members Autoradio
     edDraft = ""
     edUrl = ""
     edCurLink = ""
+    // Live YouTube account UI state (pasted handle, open playlist, pagination, and ack message/URL) belongs to the leaving account.
+    ytHandle = ""
+    ytPlaylist = ""
+    ytSubsPages = 1
+    ytListPages = 1
+    ytItemPages = 1
+    ytAccountEpoch = ytAccountEpoch + 1
+    ytAuthTick = ytAuthTick + 1
     send so = accountSignOut(hpg.platform)
     // A signed-out phone starts the next sign-in from idle: the last attempt's done is not carried across.
     send signedOpen = signInOpen()

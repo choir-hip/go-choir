@@ -48,7 +48,9 @@ import { reviewerRun, signInCancel, signInCancelDeletion, signInReset, signInRun
 import { radioPlayClip } from './clip-play.ts';
 import { textureEditInfo, textureEditOpen, textureEdit, textureFlush, textureDiscard, textureOverwrite } from './texture-edit.ts';
 import { podcastNow } from './podcast-now.ts';
-import { youtubeOpenLink, youtubeRecents, youtubeVideo } from './shows-youtube.ts';
+import {
+  youtubeCancel, youtubeConfirm, youtubeConnect, youtubeDisconnect, youtubeHandle, youtubeOpenLink, youtubePlaylistItems, youtubePlaylists, youtubeRecents, youtubeStatus, youtubeSubscriptions, youtubeVideo,
+} from './shows-youtube.ts';
 
 // The app's data module: one line per source it answers, each in a module of its own (paper.ts, api.ts).
 // A source this file does not name is the Swift package's (the voice, and the pages not yet moved); a name is
@@ -293,6 +295,15 @@ const sources: Sources = {
   youtubeRecents: ([address, tab, tick], _store, storage) => youtubeRecents({ address, tab, tick }, storage),
   youtubeVideo: ([address, tick], _store, storage) => youtubeVideo({ address, tick }, storage),
   youtubeOpenLink: ([text]) => youtubeOpenLink(text),
+  youtubeStatus: ([address, tab, tick]) => youtubeStatus({ address, tab, tick }),
+  youtubeSubscriptions: ([address, tab, connected, tick, pages]) => youtubeSubscriptions({ address, tab, connected: connected === true, tick, pages }),
+  youtubePlaylists: ([address, tab, connected, tick, pages]) => youtubePlaylists({ address, tab, connected: connected === true, tick, pages }),
+  youtubePlaylistItems: ([address, tab, connected, tick, pages, playlist]) => youtubePlaylistItems({ address, tab, connected: connected === true, tick, pages, playlist }),
+  youtubeConnect: () => youtubeConnect(),
+  youtubeHandle: ([text]) => youtubeHandle(text),
+  youtubeConfirm: () => youtubeConfirm(),
+  youtubeCancel: () => youtubeCancel(),
+  youtubeDisconnect: () => youtubeDisconnect(),
   podcastShow: ([address, tick, nowId, rev], _store, storage) => podcastShow({ address, tick, nowId, rev }, storage),
   podcastEpisode: ([address, find, tick, nowId, nowClip, nowStart, nowElapsed, nowDuration, rev], _store, storage) =>
     podcastEpisode({ address, find, tick, nowId, nowClip, nowStart, nowElapsed, nowDuration, rev }, storage),

@@ -2,7 +2,7 @@
 // The podcast half is members-podcasts.contract (the same `podHome`, `podShow`, `podEp`); this file adds what the other tabs and the YouTube page read. Nothing here is native and nothing
 // asks Google or YouTube for anything: a pasted link is read in shows-youtube-model.ts and shown in YouTube's own player (the iframe of YouTubeVideoPage). Every name a child component
 // injects is in the Shows band of the `provide` list in app.contract.
-use ShowsLatestView, ShowsRecentsView, ShowsVideoView, ShowsLinkAck from "./shows-types.contract"
+use ShowsLatestView, ShowsRecentsView, ShowsVideoView, ShowsLinkAck, ShowsYtStatus, ShowsYtList, ShowsYtAck from "./shows-types.contract"
 
 members Autoradio
   // The tab the Shows home is on: latest | podcasts | youtube | playlists | subscriptions. A page is one tab at a time; each tab keeps its own scroll (the page id carries the tab).
@@ -24,6 +24,10 @@ members Autoradio
 
   action showsTabTo(tab: string)
     showsTab = tab
+    ytPlaylist = ""
+    ytSubsPages = 1
+    ytListPages = 1
+    ytItemPages = 1
   action editYtLink(v: string)
     ytLink = v
   action ytOpenLink
@@ -52,3 +56,67 @@ members Autoradio
     after(1, ytPauseClear)
   action ytPauseClear
     ytPaused = ""
+
+  // ---- the live YouTube account (Slice 1c) ----
+  // The Playlists and Subscriptions tabs read the connection (`ytStatus`) and, only while it is connected, the lists. Every call goes to the server's /api/platform/youtube/* routes with the
+  // listener's own sign-in; the Google grant lives only on the server (shows-youtube.ts). `ytAuthTick` is the one refresh: Connect, Confirm, Disconnect and Refresh each raise it.
+  state ytAuthTick = 0
+  // Epoch bumped on every sign-out and sign-in completion (account.contract) so stale mutation acks from a prior account never surface.
+  state ytAccountEpoch = 0
+  state ytAckEpoch = -1
+  // What was pasted from Google's return address, the playlist (or channel uploads) opened in a list, and how many pages of each list are asked for.
+  state ytHandle = ""
+  state ytPlaylist = ""
+  state ytSubsPages = 1
+  state ytListPages = 1
+  state ytItemPages = 1
+
+  derive ytAcctKey = `${signedOutTick}|${au.signedIn}|${ytAccountEpoch}`
+  resource ytStatus = youtubeStatus(pg.top, showsTab, ytAuthTick, ytAcctKey) as shape ShowsYtStatus else empty()
+  resource ytSubs = youtubeSubscriptions(pg.top, showsTab, au.signedIn and ytStatus.state == "connected", ytAuthTick, ytSubsPages, ytAcctKey) as shape ShowsYtList else empty()
+  resource ytLists = youtubePlaylists(pg.top, showsTab, au.signedIn and ytStatus.state == "connected", ytAuthTick, ytListPages, ytAcctKey) as shape ShowsYtList else empty()
+  resource ytItems = youtubePlaylistItems(pg.top, showsTab, au.signedIn and ytStatus.state == "connected", ytAuthTick, ytItemPages, ytPlaylist, ytAcctKey) as shape ShowsYtList else empty()
+  mutation ytAccountAck as shape ShowsYtAck then afterYtAccount
+
+  derive ytAckFresh = ytAckEpoch == ytAccountEpoch and au.signedIn
+  derive ytAccountNote = ytAckFresh ? match ytAccountAck { case some(a) => a.message, case none => "" } : ""
+  derive ytAccountOpen = ytAckFresh ? match ytAccountAck { case some(a) => a.openUrl, case none => "" } : ""
+  derive ytAccountStatus = ytAckFresh ? match ytAccountAck { case some(a) => a.status, case none => "" } : ""
+
+  action editYtHandle(v: string)
+    ytHandle = v
+  action ytConnect
+    ytAckEpoch = ytAccountEpoch
+    send ytAccountAck = youtubeConnect()
+  action ytHandleSubmit
+    ytAckEpoch = ytAccountEpoch
+    send ytAccountAck = youtubeHandle(ytHandle)
+  action ytConfirm
+    ytAckEpoch = ytAccountEpoch
+    send ytAccountAck = youtubeConfirm()
+  action ytCancel
+    ytAckEpoch = ytAccountEpoch
+    send ytAccountAck = youtubeCancel()
+  action ytDisconnect
+    ytPlaylist = ""
+    ytAckEpoch = ytAccountEpoch
+    send ytAccountAck = youtubeDisconnect()
+  // A connect opens Google's page in the system browser (the one address the app opens outside itself, checked in shows-youtube-model.ts authorizeOk); every answer raises the refresh.
+  action afterYtAccount
+    if ytAckFresh and ytAccountOpen != ""
+      openURL(ytAccountOpen)
+    if ytAckFresh and (ytAccountStatus == "pending" or ytAccountStatus == "connected" or ytAccountStatus == "disconnected" or ytAccountStatus == "cancelled")
+      ytHandle = ""
+    ytAuthTick = ytAuthTick + 1
+  action ytRefresh
+    ytAuthTick = ytAuthTick + 1
+  // A playlist (or a channel's uploads) opens under its row; the same row again closes it. Pages restart at the first.
+  action ytOpenList(id: string)
+    ytItemPages = 1
+    ytPlaylist = (ytPlaylist == id ? "" : id)
+  action ytMoreSubs
+    ytSubsPages = ytSubsPages + 1
+  action ytMoreLists
+    ytListPages = ytListPages + 1
+  action ytMoreItems
+    ytItemPages = ytItemPages + 1

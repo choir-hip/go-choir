@@ -6,9 +6,11 @@
 //   podcast-playing-from, podcast-retry, podcast-notes.
 //   Shows: shows-tabs, shows-tab-<latest|podcasts|youtube|playlists|subscriptions>, shows-continue, shows-recent-episodes, shows-recent-youtube, youtube-link, youtube-link-open, youtube-link-note,
 //   youtube-recents, youtube-recent-<id>, youtube-player, youtube-open, youtube-back, youtube-invalid, youtube-away, shows-playlists-disconnected, shows-subscriptions-podcasts, shows-subscriptions-youtube.
+//   Live YouTube account (Slice 1c): shows-yt-skeleton, shows-yt-connected, shows-yt-disconnect, shows-yt-refresh, shows-yt-connect, shows-yt-state, shows-yt-problem, shows-yt-not-configured, shows-yt-note, shows-yt-handle, shows-yt-handle-open,
+//   shows-yt-pending, shows-yt-confirm, shows-yt-cancel, shows-yt-playlists, shows-yt-playlist-<id>, shows-yt-items, shows-yt-video-<key>, shows-yt-more-playlists, shows-yt-more-subs, shows-yt-more-items, shows-yt-stale, shows-yt-list-problem.
 use Theme, PageList from "@choir/autoradio"
 use PodHomeView, PodShowView, PodEpisodeView, ClipRows from "./podcast-types.contract"
-use ShowsLatestView, ShowsRecentsView, ShowsVideoView from "./shows-types.contract"
+use ShowsLatestView, ShowsRecentsView, ShowsVideoView, ShowsYtStatus, ShowsYtList from "./shows-types.contract"
 use PageScroll, PageHeader, SectionHeader, PlainList, LineRow, EmptyState, Emerge, ChoiceWord from "./ui.contract"
 use SkeletonRows, SkeletonBody from "./transitions.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
@@ -191,7 +193,7 @@ component ShowsYouTubeTab
         PodAction(label="Open", icon="symbol:play-fill", strong=true)
       if ytNote != ""
         ShowsNote(message=ytNote, testId="youtube-link-note")
-      ShowsNote(message="Paste any YouTube link (youtube.com, youtu.be, a Short or a live stream) and it plays here in YouTube's own player. Connecting your Google account, for your subscriptions and playlists, is coming in the next step. Watching a pasted link works now, and podcasts never need Google.", testId="youtube-disconnected")
+      ShowsNote(message="Paste any YouTube link (youtube.com, youtu.be, a Short or a live stream) and it plays here in YouTube's own player. To see your subscriptions and playlists, connect your Google account on the Subscriptions or Playlists tab. Watching a pasted link never needs it, and podcasts never need Google.", testId="youtube-disconnected")
       if ytRecents.rows.length > 0
         Emerge(delay=0)
           column gap=8 width="100%"
@@ -200,17 +202,187 @@ component ShowsYouTubeTab
               for r in ytRecents.rows key=r.videoId
                 YtRecentItem(videoId=r.videoId, address=r.address, title=r.title, detail=r.detail)
 
-// Playlists: your YouTube playlists once connected. Until then, a plain state.
+// The YouTube connection: one place for its state on the Playlists and Subscriptions tabs. The server holds the Google grant (read-only: subscriptions, playlists, a playlist's videos); the app holds none.
+// Every state is said plainly: not set up on this server, not connected, ended by Google or by 30 days, a sign-in that cannot hold it, or a problem reaching YouTube. No login is ever faked.
+component ShowsYouTubeAccount
+  inject
+    th: Theme
+    ytStatus: ShowsYtStatus
+    ytAccountNote: string
+    ytAccountStatus: string
+    ytHandle: string
+    editYtHandle: action
+    ytConnect: action
+    ytHandleSubmit: action
+    ytConfirm: action
+    ytCancel: action
+    ytDisconnect: action
+    ytRefresh: action
+  view
+    column gap=8 width="100%"
+      if ytStatus.state == ""
+        Emerge(delay=0)
+          SkeletonRows(rows=2, testId="shows-yt-skeleton")
+      if ytStatus.state == "connected"
+        Emerge(delay=0)
+          column gap=4 width="100%"
+            LineRow(label=`Connected: ${ytStatus.channelTitle}`, detail=(ytStatus.connectedAt != "" ? `Since ${ytStatus.connectedAt}. Read-only: Choir never changes your YouTube. Kept until ${ytStatus.expiresAt}, unless you use it again.` : "Read-only: Choir never changes your YouTube."), trailing="", chevron=false)
+            row gap=24 width="100%" align-items="center"
+              button press=ytRefresh testId="shows-yt-refresh" appearance="none" aria-label="Refresh YouTube"
+                PodAction(label="Refresh", icon="", strong=false)
+              button press=ytDisconnect testId="shows-yt-disconnect" appearance="none" aria-label="Disconnect YouTube"
+                PodAction(label="Disconnect", icon="", strong=false)
+      if ytStatus.state == "not_configured"
+        Emerge(delay=0)
+          EmptyState(message=ytStatus.message, detail="Podcasts work without a Google account.", testId="shows-yt-not-configured")
+      if ytStatus.state == "session_required" or ytStatus.state == "signed_out" or ytStatus.state == "unavailable" or ytStatus.state == "error"
+        Emerge(delay=0)
+          EmptyState(message=ytStatus.message, detail="", testId="shows-yt-problem")
+        if ytStatus.state == "unavailable" or ytStatus.state == "error"
+          button press=ytRefresh testId="shows-yt-refresh" appearance="none" width="100%" aria-label="Try YouTube again"
+            PodAction(label="Try again", icon="", strong=true)
+      if ytStatus.state == "disconnected" or ytStatus.state == "revoked" or ytStatus.state == "expired"
+        Emerge(delay=0)
+          column gap=8 width="100%"
+            ShowsNote(message=ytStatus.message, testId="shows-yt-state")
+            if ytStatus.pendingTitle != ""
+              column gap=4 width="100%" testId="shows-yt-pending"
+                text `Connect ${ytStatus.pendingTitle}?` font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
+                row gap=24 width="100%" align-items="center"
+                  button press=ytConfirm testId="shows-yt-confirm" appearance="none" aria-label="Connect this channel"
+                    PodAction(label="Connect", icon="", strong=true)
+                  button press=ytCancel testId="shows-yt-cancel" appearance="none" aria-label="Do not connect"
+                    PodAction(label="Not this one", icon="", strong=false)
+            if ytStatus.pendingTitle == ""
+              button press=ytConnect testId="shows-yt-connect" appearance="none" width="100%" aria-label="Connect YouTube"
+                PodAction(label="Connect YouTube", icon="symbol:forward-chevron", strong=true)
+              if ytAccountStatus == "opened" or ytAccountStatus == "error"
+                input type="url" value=ytHandle input=editYtHandle placeholder="Paste the address you landed on after Google" aria-label="Connection address" testId="shows-yt-handle"
+                  enterkeyhint="go" autocapitalize="none" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+                  ::placeholder
+                    color=th.muted
+                button press=ytHandleSubmit testId="shows-yt-handle-open" appearance="none" width="100%" aria-label="Finish connecting YouTube"
+                  PodAction(label="Finish connecting", icon="", strong=false)
+      if ytAccountNote != ""
+        ShowsNote(message=ytAccountNote, testId="shows-yt-note")
+
+// What a list under the connection says when it is not a list: loading, nothing in it, a saved copy, or a problem. `status`, `message`, `stale` come from the list.
+component ShowsYtListState
+  inject
+    th: Theme
+    ytRefresh: action
+  props
+    status: string
+    message: string
+    stale: bool
+    empty: string
+  view
+    column gap=8 width="100%"
+      if status == ""
+        Emerge(delay=0)
+          SkeletonRows(rows=3, testId="shows-yt-list-skeleton")
+      if status == "empty"
+        Emerge(delay=0)
+          EmptyState(message=empty, detail="", testId="shows-yt-list-empty")
+      if status == "quota" or status == "unavailable" or status == "error" or status == "not_found" or status == "revoked" or status == "expired"
+        Emerge(delay=0)
+          EmptyState(message=message, detail="", testId="shows-yt-list-problem")
+        button press=ytRefresh testId="shows-yt-list-refresh" appearance="none" width="100%" aria-label="Refresh the list"
+          PodAction(label="Refresh", icon="", strong=false)
+      if stale
+        ShowsNote(message="Showing what was saved earlier, because YouTube could not be reached just now.", testId="shows-yt-stale")
+
+// One video of a playlist or of a channel's uploads: a tap opens it in YouTube's own player (`youtube:video/<id>`). An unavailable entry stays a row and opens nothing.
+component YtVideoRow
+  inject
+    th: Theme
+    openPage: action
+  props
+    rowKey: string
+    title: string
+    detail: string
+    address: string
+    playable: bool
+  view
+    column width="100%" min-width=0
+      if playable
+        button press=openPage(address, "YouTube video") testId=`shows-yt-video-${rowKey}` appearance="none" width="100%" aria-label=title
+          LineRow(label=title, detail=detail, trailing="", chevron=true)
+      if playable == false
+        column testId=`shows-yt-video-${rowKey}` width="100%"
+          LineRow(label=title, detail=detail, trailing="", chevron=false)
+
+// The videos of the playlist (or channel) that is open, under its row.
+component YtOpenItems
+  inject
+    th: Theme
+    ytItems: ShowsYtList
+    ytMoreItems: action
+  view
+    column gap=4 width="100%" padding="0px 0px 8px 16px" box-sizing="border-box" testId="shows-yt-items"
+      ShowsYtListState(status=ytItems.status, message=ytItems.message, stale=ytItems.stale, empty="Nothing in this list.")
+      if ytItems.rows.length > 0
+        PlainList(testId="shows-yt-items-list")
+          for v in ytItems.rows key=v.key
+            YtVideoRow(rowKey=v.key, title=v.title, detail=v.detail, address=v.address, playable=v.playable)
+      if ytItems.more
+        button press=ytMoreItems testId="shows-yt-more-items" appearance="none" width="100%" aria-label="Show more videos"
+          PodAction(label="More videos", icon="", strong=false)
+
+// A playlist, or a subscribed channel: a tap opens its videos under it, the same tap closes them. A channel with no uploads list stays a plain line.
+component YtListEntry
+  inject
+    th: Theme
+    ytPlaylist: string
+    ytOpenList: action
+  props
+    rowKey: string
+    id: string
+    title: string
+    detail: string
+  view
+    column width="100%" min-width=0
+      if id != ""
+        button press=ytOpenList(id) testId=`shows-yt-playlist-${rowKey}` appearance="none" width="100%" aria-label=title aria-expanded=(ytPlaylist == id)
+          LineRow(label=title, detail=detail, trailing=(ytPlaylist == id ? "Close" : "Videos"), chevron=false)
+        if ytPlaylist == id
+          YtOpenItems()
+      if id == ""
+        column testId=`shows-yt-playlist-${rowKey}` width="100%"
+          LineRow(label=title, detail=detail, trailing="", chevron=false)
+
+// Playlists: your YouTube playlists once connected; a tap opens a playlist's videos. Until then, the connection's own state. Saved lists from other channels, and Watch Later, may be missing.
 component ShowsPlaylistsTab
+  inject
+    th: Theme
+    ytStatus: ShowsYtStatus
+    ytLists: ShowsYtList
+    ytMoreLists: action
   view
     column gap=12 width="100%"
-      EmptyState(message="Your YouTube playlists will be here once YouTube is connected.", detail="Connecting is coming in the next step. Saved lists from other channels, and Watch Later, may be missing: YouTube does not always share them.", testId="shows-playlists-disconnected")
+      ShowsYouTubeAccount()
+      if ytStatus.state == "disconnected" or ytStatus.state == "revoked" or ytStatus.state == "expired"
+        EmptyState(message="Your YouTube playlists will be here once YouTube is connected.", detail="Saved lists from other channels, and Watch Later, may be missing: YouTube does not always share them.", testId="shows-playlists-disconnected")
+      if ytStatus.state == "connected"
+        SectionHeader(label="Your playlists")
+        ShowsYtListState(status=ytLists.status, message=ytLists.message, stale=ytLists.stale, empty="You have no YouTube playlists. Saved lists from other channels, and Watch Later, may be missing: YouTube does not always share them.")
+        if ytLists.rows.length > 0
+          Emerge(delay=0)
+            PlainList(testId="shows-yt-playlists")
+              for r in ytLists.rows key=r.key
+                YtListEntry(rowKey=r.key, id=r.id, title=r.title, detail=r.detail)
+        if ytLists.more
+          button press=ytMoreLists testId="shows-yt-more-playlists" appearance="none" width="100%" aria-label="Show more playlists"
+            PodAction(label="More playlists", icon="", strong=false)
 
-// Subscriptions: the podcasts you follow (a show's page has Unsubscribe) and, apart from them and read-only, the YouTube channels you subscribe to.
+// Subscriptions: the podcasts you follow (a show's page has Unsubscribe) and, apart from them and read-only, the YouTube channels you subscribe to once YouTube is connected.
 component ShowsSubscriptionsTab
   inject
     th: Theme
     podHome: PodHomeView
+    ytStatus: ShowsYtStatus
+    ytSubs: ShowsYtList
+    ytMoreSubs: action
   view
     column gap=8 width="100%"
       if podHome.status == ""
@@ -226,7 +398,19 @@ component ShowsSubscriptionsTab
         Emerge(delay=0)
           EmptyState(message="You do not follow any podcasts yet. Find one on the Podcasts tab.", detail="", testId="shows-subscriptions-empty")
       SectionHeader(label="YouTube channels")
-      EmptyState(message="The YouTube channels you subscribe to will be listed here, read-only, once YouTube is connected.", detail="Podcasts work without a Google account. Choir never changes your YouTube subscriptions.", testId="shows-subscriptions-youtube")
+      ShowsYouTubeAccount()
+      if ytStatus.state == "disconnected" or ytStatus.state == "revoked" or ytStatus.state == "expired"
+        EmptyState(message="The YouTube channels you subscribe to will be listed here, read-only, once YouTube is connected.", detail="Podcasts work without a Google account. Choir never changes your YouTube subscriptions.", testId="shows-subscriptions-youtube")
+      if ytStatus.state == "connected"
+        ShowsYtListState(status=ytSubs.status, message=ytSubs.message, stale=ytSubs.stale, empty="You do not subscribe to any YouTube channels.")
+        if ytSubs.rows.length > 0
+          Emerge(delay=0)
+            PlainList(testId="shows-subscriptions-youtube")
+              for r in ytSubs.rows key=r.key
+                YtListEntry(rowKey=r.key, id=r.id, title=r.title, detail=r.detail)
+        if ytSubs.more
+          button press=ytMoreSubs testId="shows-yt-more-subs" appearance="none" width="100%" aria-label="Show more channels"
+            PodAction(label="More channels", icon="", strong=false)
 
 // The Shows home: one masthead, five words in a row that scrolls sideways, and the tab chosen. Each tab keeps its own scroll (the page id carries it).
 component ShowsHome
@@ -262,7 +446,7 @@ component ShowsHome
         ShowsSubscriptionsTab()
 
 // The official YouTube player, whole and unobstructed (YouTube's embed in an iframe of the app: full width, never under 220 tall, controls, picture in picture and full screen as YouTube and the
-// system allow: Exact 2's `iframe` has no `allow` attribute, so the permissions are the web view's own, which is the native host's configuration (a later step), with the same moment on YouTube itself one tap away for a video that will not embed. It is mounted only while this page is in front, so leaving the page stops the video; the
+// system allow: Exact 2's `iframe` has no `allow` attribute, so the permissions are the web view's own: on iOS `hatch="youtube"` hands the native module the web view's configuration, which sets inline playback and picture in picture (modules/apple/YouTubeEmbedModule.swift, platform-only), with the same moment on YouTube itself one tap away for a video that will not embed. It is mounted only while this page is in front, so leaving the page stops the video; the
 // radio was held as the page came up (members-shows.contract). Nothing is drawn over the player. The app takes no part in the video's sound or pictures.
 component YouTubeVideoPage
   inject
@@ -280,7 +464,7 @@ component YouTubeVideoPage
         PageHeader(title="YouTube video", subtitle=(ytVideo.startLabel != "" ? `From ${ytVideo.startLabel}` : "Played by YouTube"), subId="youtube-sub")
       if pg.top == address
         if ytVideo.status == "ready"
-          iframe src=ytVideo.embedUrl title="YouTube video player" width="100%" height=240 testId="youtube-player"
+          iframe src=ytVideo.embedUrl title="YouTube video player" width="100%" height=240 testId="youtube-player" hatch="youtube"
         if ytVideo.status == "invalid"
           EmptyState(message=ytVideo.message, detail="", testId="youtube-invalid")
         if ytVideo.status == ""

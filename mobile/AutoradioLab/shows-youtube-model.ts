@@ -140,3 +140,121 @@ export function decodeRecents(raw: unknown): Recent[] {
   }
   return out;
 }
+
+// ---- the live YouTube account (Slice 1c): what the server's /api/platform/youtube/* routes answer, read strictly. The server holds the Google grant; nothing here is a credential.
+
+export const YT_BASE = '/api/platform/youtube/';
+/** The one place the consent screen may be. The server builds the address; the app opens it only when it is Google's own. */
+export const authorizeOk = (u: unknown): u is string => typeof u === 'string' && u.length <= 4096 && /^https:\/\/accounts\.google\.com\/[^\s]*$/.test(u);
+
+/** A completion handle (an opaque word: letters, digits, - _ . / ~) or the return address that carries it as `youtube_connect=`; the second answer is the error code of `youtube_connect_error=`. */
+export function readHandle(text: string): { handle: string; error: string } {
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (t === '' || t.length > 4096 || /\s/.test(t)) return { handle: '', error: '' };
+  const q = /[?&#]youtube_connect=([^&#\s]*)/.exec(t), e = /[?&#]youtube_connect_error=([^&#\s]*)/.exec(t);
+  if (e) { let c = ''; try { c = decodeURIComponent(e[1]); } catch { /* raw */ } return { handle: '', error: /^[a-z_]{1,32}$/.test(c) ? c : 'failed' }; }
+  let h = t;
+  if (q) { try { h = decodeURIComponent(q[1]); } catch { return { handle: '', error: '' }; } }
+  else if (/^[A-Za-z][A-Za-z0-9+.-]*:|\/\//.test(t) || /[?&=#]/.test(t)) return { handle: '', error: '' };      // an address with no handle in it
+  return /^[A-Za-z0-9._~\/-]{1,128}$/.test(h) ? { handle: h, error: '' } : { handle: '', error: '' };
+}
+
+/** The sentence for the consent screen's own refusal, named by the return address's code. */
+export const connectErrorMessage = (code: string): string =>
+  code === 'access_denied' ? 'YouTube was not connected: access was not granted. Nothing was changed.' : 'YouTube could not be connected this time. Try Connect YouTube again.';
+
+export type YtState = '' | 'idle' | 'not_configured' | 'disconnected' | 'connected' | 'revoked' | 'expired' | 'signed_out' | 'session_required' | 'unavailable' | 'error';
+
+export type YtFailure = { state: YtState | 'quota' | 'not_found'; message: string; code: string };
+
+const CODE = /(youtube_[a-z_]{1,40}|not_configured|sign_in_required)/;
+/** An error from a signed-in call as the state the page shows. `status` is the HTTP status (0 for none), `text` the HTTPError message (only the server's own short `error` string is in it). */
+export function failureOf(status: number, text: string, signedOut = false): YtFailure {
+  const code = CODE.exec(text)?.[1] ?? '';
+  if (signedOut) return { state: 'signed_out', message: 'Sign in to connect YouTube.', code };
+  if (status === 403 && /signed-in session/.test(text)) return { state: 'session_required', message: 'Connecting YouTube needs a full sign-in on this device, and this sign-in cannot hold it yet. Nothing was connected.', code: 'session_required' };
+  if (code === 'not_configured' || status === 503) return { state: 'not_configured', message: 'YouTube connection is not set up on this server yet. Pasted links still play, and podcasts never need Google.', code: 'not_configured' };
+  if (code === 'youtube_revoked') return { state: 'revoked', message: 'Google ended the YouTube connection (access was removed there). Your saved YouTube data was deleted. Connect YouTube again to continue.', code };
+  if (code === 'youtube_expired') return { state: 'expired', message: 'The YouTube connection ended after 30 days without use, and its saved data was deleted. Connect YouTube again to continue.', code };
+  if (code === 'youtube_not_connected' || (status === 401 && code === '')) return { state: 'disconnected', message: 'YouTube is not connected.', code: code || 'youtube_not_connected' };
+  if (code === 'youtube_quota' || status === 429) return { state: 'quota', message: 'YouTube\'s daily limit was reached, so nothing newer can be shown. Try again later.', code: code || 'youtube_quota' };
+  if (code === 'youtube_not_found' || status === 404) return { state: 'not_found', message: 'YouTube does not have that any more.', code };
+  if (code === 'youtube_unavailable' || status === 502 || status === 0) return { state: 'unavailable', message: 'YouTube could not be reached just now. Try again in a moment.', code: code || 'youtube_unavailable' };
+  return { state: 'error', message: 'YouTube did not answer as expected. Try again in a moment.', code };
+}
+
+/** The connect step's refusals, named: the handle's own codes. */
+export function handleFailure(f: YtFailure): string {
+  switch (f.code) {
+    case 'youtube_handle_expired': return 'That connection link has expired. Tap Connect YouTube to start again.';
+    case 'youtube_handle_invalid': return 'That connection link is not one this account started. Tap Connect YouTube to start again.';
+    case 'youtube_handle_forbidden': return 'That connection link belongs to another sign-in, so it was cancelled. Tap Connect YouTube to start again.';
+    case 'youtube_channel_mismatch': return 'The channel changed since you looked at it, so nothing was connected. Tap Connect YouTube to start again.';
+    case 'youtube_bad_request': return 'That is not a connection link. Paste the whole address you landed on after Google, or tap Connect YouTube again.';
+    default: return f.message;
+  }
+}
+
+export type YtStatus = { configured: boolean; connected: boolean; channelId: string; channelTitle: string; connectedAt: string; expiresAt: string };
+const str = (v: unknown, max = 500): string => (typeof v === 'string' ? v.slice(0, max) : '');
+const obj = (v: unknown): Record<string, unknown> | null => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+
+export function decodeStatus(raw: unknown): YtStatus | null {
+  const o = obj(raw);
+  if (!o || typeof o.configured !== 'boolean') return null;
+  return { configured: o.configured, connected: o.connected === true, channelId: str(o.channel_id, 128), channelTitle: str(o.channel_title, 200), connectedAt: str(o.connected_at, 40), expiresAt: str(o.expires_at, 40) };
+}
+
+/** `2026-12-19T10:00:00Z` as `2026-12-19`: a date for a line of text (the phone's clock is never read). */
+export const dateOf = (s: string): string => (/^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : '');
+
+/** 999, 1.5K, 2.3M. */
+export function compact(n: unknown): string {
+  if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) return '';
+  const r = (x: number): string => String(Math.round(x * 10) / 10);
+  return n >= 1e9 ? `${r(n / 1e9)}B` : n >= 1e6 ? `${r(n / 1e6)}M` : n >= 1e3 ? `${r(n / 1e3)}K` : String(Math.floor(n));
+}
+
+export type YtRow = { key: string; id: string; title: string; detail: string; address: string; playable: boolean };
+export type YtPage = { rows: YtRow[]; next: string; stale: boolean };
+const plural = (n: unknown, one: string, many: string): string => { const c = compact(n); return c === '' ? '' : `${c} ${n === 1 ? one : many}`; };
+const join = (...p: string[]): string => p.filter((x) => x !== '').join(' · ');
+
+const PLAYLIST_ID = /^[A-Za-z0-9_-]{2,64}$/;
+const pageOf = (o: Record<string, unknown>, rows: YtRow[]): YtPage => ({ rows, next: typeof o.next_page_token === 'string' && /^[A-Za-z0-9_\-=%.]{1,512}$/.test(o.next_page_token) ? o.next_page_token : '', stale: o.stale === true });
+const items = (o: Record<string, unknown>): Record<string, unknown>[] => (Array.isArray(o.items) ? o.items.map(obj).filter((x): x is Record<string, unknown> => x !== null) : []);
+
+export function decodeSubscriptions(raw: unknown): YtPage | null {
+  const o = obj(raw); if (!o || !Array.isArray(o.items)) return null;
+  const rows = items(o).flatMap((s): YtRow[] => {
+    const key = str(s.subscription_id, 128) || str(s.channel_id, 128), title = str(s.title, 200);
+    if (key === '' || title === '') return [];
+    const up = str(s.uploads_playlist_id, 64);
+    return [{ key, id: PLAYLIST_ID.test(up) ? up : '', title, detail: join(plural(s.subscriber_count, 'subscriber', 'subscribers'), plural(s.video_count, 'video', 'videos')), address: '', playable: false }];
+  });
+  return pageOf(o, rows);
+}
+
+export function decodePlaylists(raw: unknown): YtPage | null {
+  const o = obj(raw); if (!o || !Array.isArray(o.items)) return null;
+  const rows = items(o).flatMap((p): YtRow[] => {
+    const id = str(p.playlist_id, 64), title = str(p.title, 200);
+    if (!PLAYLIST_ID.test(id) || title === '') return [];
+    const priv = str(p.privacy_status, 20);
+    return [{ key: id, id, title, detail: join(plural(p.item_count, 'video', 'videos'), priv === 'private' ? 'Private' : priv === 'unlisted' ? 'Unlisted' : ''), address: '', playable: false }];
+  });
+  return pageOf(o, rows);
+}
+
+/** A playlist's videos. Keyed by the playlist item (a video can be in a list twice); an unavailable entry stays a row, said plainly, and opens nothing. A tap opens `youtube:video/<id>`. */
+export function decodePlaylistItems(raw: unknown): YtPage | null {
+  const o = obj(raw); if (!o || !Array.isArray(o.items)) return null;
+  const rows = items(o).flatMap((v): YtRow[] => {
+    const key = str(v.playlist_item_id, 128); if (key === '') return [];
+    const vid = typeof v.video_id === 'string' ? v.video_id : '';
+    const ok = v.available !== false && isVideoId(vid);
+    const title = str(v.title, 200);
+    return [{ key, id: ok ? vid : '', title: ok ? (title || 'Untitled video') : 'Unavailable video', detail: ok ? str(v.channel_title, 120) : 'Private, deleted or hidden by its owner', address: ok ? youtubeAddress(vid) : '', playable: ok }];
+  });
+  return pageOf(o, rows);
+}

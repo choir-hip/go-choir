@@ -89,6 +89,11 @@ path mobile/AutoradioKit/Sources/AutoradioKit/DiagnosticsCollector.swift platfor
 path mobile/exact-package/apple/AutoradioModule+Diagnostics.swift platform-only Exact bridge (read/ack/wipe) for DiagnosticsCollector's MetricKit and AVAudioSession events; decides nothing
 name diagnostics platform-only MetricKit crash/hang and AVAudioSession notice read/ack/wipe source for shared telemetry (absent/substitute default on web and Android)
 
+# --- Shows (Slice 1c, 2026-12-19): YouTube's own embed in a web view, inline and in picture in picture.
+# Platform-only reason: `WKWebViewConfiguration.allowsInlineMediaPlayback` and `allowsPictureInPictureMediaPlayback` can be set only on the configuration object
+# the host hands native code before the web view exists (Exact 2's `iframe` has no such attribute). Eight lines; the page and its logic are shared Exact code.
+path mobile/AutoradioLab/modules/apple/YouTubeEmbedModule.swift platform-only WKWebViewConfiguration inline-media and picture-in-picture flags for the `hatch="youtube"` frame; decides nothing
+
 # --- the voice turn's own calls to the computer (the native server client exists ONLY for these: the turn's desk, System 1 and Texture stages)
 path mobile/AutoradioKit/Sources/AutoradioKit/Choir/ChoirDesk.swift the voice turn's Texture desk stage: sends the listener's words at turn time (ChoirDesk.swift:57 onward) and speaks each revision as it streams
 path mobile/AutoradioKit/Sources/AutoradioKit/Choir/AutoradioDesk.swift the voice turn's Autoradio desk stage: POST /api/autoradio/turns, the answer streamed and spoken sentence by sentence (AutoradioDesk.swift:159 onward)
