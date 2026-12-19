@@ -127,13 +127,17 @@ func TestReliesOnIgnoresForeignHostsAndUnknownRoutes(t *testing.T) { // R2, R3
 }
 
 // R6: the link is data. No source outside its writer and its registration
-// names the edge kind, and no prompt or overlay mentions it.
+// R6: the link was written as data and is now read only by the
+// related-stories walk (referenced extensions) for cited/cited_by links; no
+// prompt, search ranker or overlay mentions it.
 func TestReliesOnIsReadByNothing(t *testing.T) {
 	root := filepath.Join("..", "..")
 	allowed := map[string]bool{
-		filepath.Join("internal", "objectgraph", "registry.go"):          true,
-		filepath.Join("internal", "objectgraph", "reliance.go"):          true,
-		filepath.Join("internal", "platform", "publication_reliance.go"): true,
+		filepath.Join("internal", "objectgraph", "registry.go"):                    true,
+		filepath.Join("internal", "objectgraph", "reliance.go"):                    true,
+		filepath.Join("internal", "platform", "publication_reliance.go"):           true,
+		filepath.Join("internal", "platform", "publication_related.go"):            true,
+		filepath.Join("internal", "platform", "publication_related_extensions.go"): true,
 	}
 	var offenders []string
 	for _, dir := range []string{"internal", "cmd"} {
@@ -160,6 +164,6 @@ func TestReliesOnIsReadByNothing(t *testing.T) {
 		})
 	}
 	if len(offenders) > 0 {
-		t.Fatalf("the reliance link is read or named outside its writer and registration: %v", offenders)
+		t.Fatalf("the reliance link is read or named outside its writer, registration and the related-stories walk: %v", offenders)
 	}
 }

@@ -15,11 +15,10 @@ package platform
 // repeat writes the same edge. The probability, the System 1 receipt and the
 // reason stay on the tape.
 //
-// Two switches, both off by default. The writing computer's research.related_story
-// setting gates the verb. CORPUSD_RELATED_STORY=on gates the read below
-// (corpusd-retrieval.env and a corpusd restart, as CORPUSD_CAPTURE_SEARCH),
-// so pairs can be written and audited before any reader sees them. The
-// capture threshold and the capture hub cutoff are not touched.
+// The writing computer's research.related_story setting gates the verb (on by
+// default). The read is always on, with no host kill switch (CORPUSD_RELATED
+// is the walk-wide rollback). The capture threshold and the capture hub cutoff
+// are not touched.
 
 import (
 	"context"
@@ -27,7 +26,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -38,18 +36,8 @@ import (
 )
 
 // edgeRelatedStory is the edge between two publications the research desk
-// judged related. It is read only by the related-stories walk, and only with
-// the read switch on.
+// judged related. It is read only by the related-stories walk.
 const edgeRelatedStory objectgraph.EdgeKind = "related_story"
-
-// relatedStoryEnv is the read switch: CORPUSD_RELATED_STORY=on makes the walk
-// read related_story edges. Absent or any other value, it does not. Read per
-// request, so it flips with a corpusd restart and no deploy.
-const relatedStoryEnv = "CORPUSD_RELATED_STORY"
-
-func relatedStoryOn() bool {
-	return strings.EqualFold(strings.TrimSpace(os.Getenv(relatedStoryEnv)), "on")
-}
 
 // relatedModeRelations is the basis mode of an answer that read the edges.
 const relatedModeRelations = "captures+relations"

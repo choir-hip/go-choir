@@ -612,6 +612,32 @@ func (w *writer) frameSourceByCaptureKey(id string) (Source, bool) {
 	return found, found.CaptureID != ""
 }
 
+// frameSourceTitleForCapture finds a frame source matching a capture by its
+// capture id or URL and returns its title, if one carries it.
+func (w *writer) frameTitleForCapture(c Capture) string {
+	for _, src := range w.in.Handles {
+		if (c.Doc != "" && src.CaptureID != "" && src.CaptureID == c.Doc) || (c.URL != "" && strings.TrimSpace(src.URL) == strings.TrimSpace(c.URL)) {
+			if title := strings.TrimSpace(src.Title); title != "" {
+				return title
+			}
+		}
+	}
+	return ""
+}
+
+// frameURLForCapture finds a frame source matching a capture by its capture
+// id and returns its URL, if one carries it.
+func (w *writer) frameURLForCapture(c Capture) string {
+	for _, src := range w.in.Handles {
+		if c.Doc != "" && src.CaptureID != "" && src.CaptureID == c.Doc {
+			if u := strings.TrimSpace(src.URL); u != "" {
+				return u
+			}
+		}
+	}
+	return ""
+}
+
 // frameHandleList names the frame's citable handles for a refusal.
 func (w *writer) frameHandleList() string {
 	handles := make([]string, 0, len(w.in.Handles))
@@ -644,9 +670,11 @@ func (w *writer) citation(t Token) (texturedoc.Node, bool) {
 		return texturedoc.Node{Type: "source_ref", Attrs: map[string]any{"id": w.newID("ref", ""), "source_entity_id": t.Handle, "display_mode": "numbered_ref"}}, true
 	}
 	key, label := t.Handle, t.Handle
+	sourceTitle, sourceURL := "", ""
 	if src, ok := w.in.Handles[t.Handle]; ok {
 		key = src.Key()
 		label = t.Handle + " (" + key + ")"
+		sourceTitle, sourceURL = strings.TrimSpace(src.Title), strings.TrimSpace(src.URL)
 	} else if frameHandleRE.MatchString(t.Handle) {
 		w.errs.add(t.Line, "%s is not a source in your frame; frame sources are listed under the records as rN.cM", t.Handle)
 		return texturedoc.Node{}, false
@@ -655,6 +683,8 @@ func (w *writer) citation(t Token) (texturedoc.Node, bool) {
 	if errors.Is(err, ErrNotCaptured) {
 		if src, ok := w.frameSourceByCaptureKey(key); ok {
 			key = src.Key()
+			sourceTitle = firstNonEmpty(sourceTitle, strings.TrimSpace(src.Title))
+			sourceURL = firstNonEmpty(sourceURL, strings.TrimSpace(src.URL))
 			capture, err = w.capture(key)
 		}
 	}
@@ -665,6 +695,12 @@ func (w *writer) citation(t Token) (texturedoc.Node, bool) {
 			w.errs.add(t.Line, "%s could not be read from the capture store: %v", label, err)
 		}
 		return texturedoc.Node{}, false
+	}
+	if strings.TrimSpace(capture.Title) == "" {
+		capture.Title = firstNonEmpty(sourceTitle, w.frameTitleForCapture(capture))
+	}
+	if strings.TrimSpace(capture.URL) == "" {
+		capture.URL = firstNonEmpty(sourceURL, w.frameURLForCapture(capture))
 	}
 	ref := types.Ref{Doc: capture.Doc, Version: capture.Version}
 	tier := ""
@@ -749,15 +785,20 @@ func (w *writer) entityFor(c Capture) string {
 	if c.URL != "" {
 		kind = "web_url"
 	}
+	targetMeta := map[string]any{
+		"capture_doc": c.Doc, "capture_version": c.Version,
+	}
+	if route := ChoirStoryRoute(c.URL); route != "" {
+		targetMeta["target_route"] = route
+		targetMeta["target_kind"] = "story"
+	}
 	w.entities[id] = texturedoc.SourceEntity{
 		SourceEntityID: id,
-		Target: texturedoc.SourceTarget{Kind: kind, URI: c.URL, ID: c.Doc, Metadata: map[string]any{
-			"capture_doc": c.Doc, "capture_version": c.Version,
-		}},
-		Selectors:  []texturedoc.SourceSelector{{Kind: sourcecontract.SelectorKindWholeResource}},
-		Display:    texturedoc.SourceDisplay{Mode: "numbered_ref", Title: c.Title},
-		Evidence:   texturedoc.SourceEvidence{State: sourcecontract.EvidenceStateAvailable, OpenSurface: sourcecontract.OpenSurfaceSource},
-		Provenance: texturedoc.SourceEntityProvenance{CreatedBy: "texture_write"},
+		Target:         texturedoc.SourceTarget{Kind: kind, URI: c.URL, ID: c.Doc, Metadata: targetMeta},
+		Selectors:      []texturedoc.SourceSelector{{Kind: sourcecontract.SelectorKindWholeResource}},
+		Display:        texturedoc.SourceDisplay{Mode: "numbered_ref", Title: c.Title},
+		Evidence:       texturedoc.SourceEvidence{State: sourcecontract.EvidenceStateAvailable, OpenSurface: sourcecontract.OpenSurfaceSource},
+		Provenance:     texturedoc.SourceEntityProvenance{CreatedBy: "texture_write"},
 	}
 	return id
 }

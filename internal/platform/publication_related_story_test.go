@@ -3,19 +3,18 @@ package platform
 // Ways the related_story edge can fail (docs/problems/related-stories-thin-no-subject-nodes-2026-10-20.md,
 // "Build: the related_story edge"), written before the code. The edge is the
 // research desk's judged pair relation, exported to Store B and read by the
-// related-stories walk behind CORPUSD_RELATED_STORY.
+// related-stories walk.
 //
-//  S1 The read switch is off (absent, "off", anything but "on") and an edge
-//     still changes a list, or its basis, or a cached answer.
-//  S2 The switch is on and an edge does not return its pair, in both
-//     directions, or only when the story also cites a capture (the walk's
-//     early return for a story with no captures hides the edges).
+//  S1 The retired host kill switch or an odd env value changes a list, its
+//     basis, or a cached answer.
+//  S2 An edge does not return its pair, in both directions, or only when the
+//     story also cites a capture (the walk's early return for a story with no
+//     captures hides the edges).
 //  S3 A self edge, a duplicate of a pair the capture walk already lists, an
 //     edge to a retracted story, an edge to a story that is not a published
 //     Autopaper story, or a tombstoned edge links.
 //  S4 The edge lowers the capture threshold or the hub cutoff: a hub capture
-//     links its citers, or a below-threshold capture pair links, because the
-//     switch is on.
+//     links its citers, or a below-threshold capture pair links.
 //  S5 A story with more related_story edges than MaxRelatedEdges is a hub for
 //     this signal and still votes; the write route lets a story pass the
 //     bound.
@@ -50,13 +49,11 @@ import (
 
 const labComputer = "computer-paper"
 
-// relatedStoryLab is a related lab whose computer is platform tier and whose
-// read switch is on.
+// relatedStoryLab is a related lab whose computer is platform tier.
 func newRelatedStoryLab(t *testing.T) *relatedLab {
 	t.Helper()
 	l := newRealisticLab(t)
 	l.svc.relationTier = func(computerID string) (bool, error) { return computerID == labComputer, nil }
-	t.Setenv(relatedStoryEnv, "on")
 	// These tests are about the related_story signal alone; the entity
 	// signal (on by default) has its own (publication_related_entities_test.go).
 	t.Setenv(relatedEntitiesEnv, "off")
@@ -113,36 +110,24 @@ func titlesOf(r *RelatedStories) []string {
 	return out
 }
 
-func TestRelatedStoryEdgeIsInertUntilTheReadSwitchIsOn(t *testing.T) { // S1
+func TestRelatedStoryEdgeIsReadWithNoHostKillSwitch(t *testing.T) { // S1
 	l := newRelatedStoryLab(t)
 	a := l.publish("doc-a", 1, "Vucic concedes", l.capture("https://wire.example/a", "", "Vucic conceded the election to the opposition"))
 	b := l.publish("doc-b", 1, "Opposition claims win", l.capture("https://other.example/b", "", "The opposition claimed victory in Serbia"))
 	l.relate(types.StoryRelationSameIncident, a, b)
 
-	for _, off := range []string{"", "off", "1", "true", "yes"} {
-		t.Setenv(relatedStoryEnv, off)
+	// The read is always on: the retired CORPUSD_RELATED_STORY env value
+	// neither disables the signal nor changes the basis mode.
+	for _, retired := range []string{"", "off", "on", "0"} {
+		t.Setenv("CORPUSD_RELATED_STORY", retired)
 		got := l.related(a.RoutePath)
-		if len(got.Links) != 0 || got.Basis.Mode != relatedModeCaptures {
-			t.Fatalf("switch %q: links %v mode %q, want none and the captures mode", off, titlesOf(got), got.Basis.Mode)
+		if len(got.Links) != 1 || got.Basis.Mode != relatedModeRelations {
+			t.Fatalf("env %q: links %v mode %q, want the judged pair and the relations mode", retired, titlesOf(got), got.Basis.Mode)
 		}
 	}
-
-	// The cache key carries the mode: an answer cached with the switch off is
-	// not served once it is on, and the other way round.
-	t.Setenv(relatedStoryEnv, "off")
 	l.svc.related.reset()
-	if first, err := l.svc.RelatedStories(context.Background(), a.RoutePath, 0); err != nil || len(first.Links) != 0 {
-		t.Fatalf("off: %v %v", first, err)
-	}
-	t.Setenv(relatedStoryEnv, "on")
-	on, err := l.svc.RelatedStories(context.Background(), a.RoutePath, 0)
-	if err != nil || len(on.Links) != 1 {
-		t.Fatalf("on after an off answer was cached: links %v, %v; the cache served the off answer", titlesOf(on), err)
-	}
-	t.Setenv(relatedStoryEnv, "off")
-	back, err := l.svc.RelatedStories(context.Background(), a.RoutePath, 0)
-	if err != nil || len(back.Links) != 0 {
-		t.Fatalf("off after an on answer was cached: links %v, %v", titlesOf(back), err)
+	if got, err := l.svc.RelatedStories(context.Background(), a.RoutePath, 0); err != nil || len(got.Links) != 1 || got.Basis.Mode != relatedModeRelations {
+		t.Fatalf("cached read: links %v mode %q, %v", titlesOf(got), got.Basis.Mode, err)
 	}
 }
 
@@ -288,17 +273,16 @@ func TestRelatedStoryEdgeLeavesTheThresholdAndTheHubCutoffAlone(t *testing.T) { 
 	lone := l2.publish("doc-lone", 1, "Lone story", l2.capture("https://wire.example/lone", "", "Nobody else cites this"))
 	l2.relate(types.StoryRelationSameSubject, first, lone)
 	got := l2.related(first.RoutePath)
-	if len(got.Links) != 5 || got.Links[0].Title != "Lone story" || got.Links[0].Reason != types.StoryRelationSameSubject || got.Links[1].Reason != relatedReasonCapture {
-		t.Fatalf("first's links = %v, want the judged pair first, then capture links (the default 5)", titlesOf(got))
+	if len(got.Links) != 6 || got.Links[0].Title != "Lone story" || got.Links[0].Reason != types.StoryRelationSameSubject || got.Links[1].Reason != relatedReasonCapture {
+		t.Fatalf("first's links = %v, want the judged pair first, then all five capture links", titlesOf(got))
 	}
 	if gotLone := l2.related(lone.RoutePath); len(gotLone.Links) != 1 || gotLone.Links[0].Title != "Six citer 0" {
 		t.Fatalf("lone links = %v, want only the judged pair", titlesOf(gotLone))
 	}
 
 	// The threshold: in a paper of two stories a shared capture scores below
-	// it (idf is small), and the switch being on does not lift it.
+	// it (idf is small), and the related_story signal does not lift it.
 	small := newRelatedLab(t)
-	t.Setenv(relatedStoryEnv, "on")
 	sx := small.capture("https://wire.example/sx", "", "A source two stories cite")
 	sa := small.publish("doc-small-a", 1, "Small A", sx)
 	small.publish("doc-small-b", 1, "Small B", sx)

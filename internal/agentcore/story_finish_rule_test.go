@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
@@ -61,6 +62,7 @@ func (f *analysisFixture) relateOwn(t *testing.T, runID string) error {
 
 func TestFinishRuleAppliesOnlyToAStoryResearchDeskWithTheSettingOn(t *testing.T) { // F1
 	f := newAnalysisFixture(t)
+	f.turnOff(t)
 	if err := f.finishGate(t, "run-f1", "research:doc-story", agentprofile.Research); err != nil {
 		t.Fatalf("setting off: %v, want no rule", err)
 	}
@@ -73,6 +75,41 @@ func TestFinishRuleAppliesOnlyToAStoryResearchDeskWithTheSettingOn(t *testing.T)
 	}
 	if err := f.finishGate(t, "run-f1", "research:doc-story", agentprofile.Research); err == nil || !strings.Contains(err.Error(), "choir.Relate") {
 		t.Fatalf("story research desk with no record: %v, want the refusal to name choir.Relate", err)
+	}
+}
+
+func TestFinishRuleKeysOnAPublishAutoStoryNotEveryResearchDesk(t *testing.T) {
+	f := newAnalysisFixture(t)
+	// A plain lifecycle document (not a publish-auto story) gets no story
+	// analysis, prompt ask or finish rule even with the setting's new
+	// default-on value.
+	now := time.Now().UTC()
+	trajectoryID, texture := "trajectory-doc-plain", agentprofile.Texture+":doc-plain"
+	start := types.StartLifecycleRequest{
+		OwnerID: f.owner, ComputerID: f.computer, CommandID: "start-doc-plain", TrajectoryID: trajectoryID, Kind: types.TrajectoryKindDocument,
+		SubjectRefs:     map[string]string{"artifact": "texture://documents/doc-plain", "doc_id": "doc-plain"},
+		SettlementRule:  types.SettlementRule{Version: types.LifecycleReducerVersion, RequireNoOpenWorkItems: true, RequiredSubjectRefs: []string{"artifact"}},
+		InitialWork:     types.WorkItemRecord{WorkItemID: "work-doc-plain", Objective: "write", AssignedAgentID: texture, AuthorityProfile: agentprofile.Texture},
+		InitialDocument: types.Document{DocID: "doc-plain", OwnerID: f.owner, ComputerID: f.computer, TrajectoryID: trajectoryID, Title: "Plain note", CreatedAt: now, UpdatedAt: now},
+		InitialRevision: types.Revision{RevisionID: "rev-doc-plain", DocID: "doc-plain", OwnerID: f.owner, ComputerID: f.computer, TrajectoryID: trajectoryID, AuthorKind: types.AuthorUser, AuthorLabel: f.owner, Content: "A plain note.", CreatedAt: now},
+		Agent:           types.AgentRecord{AgentID: texture, OwnerID: f.owner, ComputerID: f.computer, Profile: agentprofile.Texture, Role: agentprofile.Texture, ChannelID: "doc-plain", CreatedAt: now, UpdatedAt: now},
+	}
+	start.StartRequestDigest, _ = store.ComputeStartLifecycleRequestDigest(start)
+	if _, err := f.s.StartLifecycle(context.Background(), start); err != nil {
+		t.Fatalf("start plain doc: %v", err)
+	}
+	if err := f.finishGate(t, "run-plain", "research:doc-plain", agentprofile.Research); err != nil {
+		t.Fatalf("plain document research desk was held by the story finish rule: %v", err)
+	}
+	if p := f.rt.recordsInboxPrompt(context.Background(), f.owner, f.computer, "research:doc-plain"); strings.Contains(p, "choir.StoryAnalysis()") {
+		t.Fatalf("plain document prompt asks for story analysis: %q", p)
+	}
+	if a := f.analyse(t, agentprofile.Research, "run-plain", "doc-plain"); a != nil {
+		t.Fatalf("plain document got a story analysis: %+v", a)
+	}
+	// The publish-auto story desk is still held with the default-on setting.
+	if err := f.finishGate(t, "run-story-default", "research:doc-story", agentprofile.Research); err == nil {
+		t.Fatal("publish-auto story report passed with no entities record on the default-on setting")
 	}
 }
 
@@ -261,6 +298,7 @@ func TestResearchWakePromptAsksForTheStoryEntitiesWhenTheRuleApplies(t *testing.
 	asks := func(p string) bool {
 		return strings.Contains(p, "choir.StoryAnalysis()") && strings.Contains(p, `choir.Relate("", entities)`)
 	}
+	f.turnOff(t)
 	if p := f.rt.recordsInboxPrompt(ctx, f.owner, f.computer, "research:doc-story"); asks(p) || !strings.Contains(p, "choir.Records()") {
 		t.Fatalf("setting off: prompt = %q, want the plain research prompt", p)
 	}

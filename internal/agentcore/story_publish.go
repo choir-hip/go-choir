@@ -371,6 +371,12 @@ func (rt *Runtime) citedOutletsInScope(ctx context.Context, ownerID, computerID,
 						addOutlet(u)
 					}
 				}
+			} else {
+				// An own-host story capture never counts as an independent
+				// external outlet itself, whether its WM revision event
+				// resolves or it predates WM6; the other cited external
+				// outlets alone decide Law L9's >= 2 outlet gate.
+				log.Printf("story publish: own-host cited story %s has no resolvable WM revision event; it counts no external outlet itself", capture.URL)
 			}
 			continue
 		}
@@ -490,6 +496,31 @@ type httpStoryPublisher struct {
 	proxyURL    string
 	platformURL string
 	client      *http.Client
+	routeMu     sync.Mutex
+	routes      map[string]string
+}
+
+// StoryRoutePublisher is the optional route memory of a StoryPublisher: the
+// bare public route observed when a version published, keyed by owner and
+// computer, so frames and citations can show a citable route without another
+// network read.
+type StoryRoutePublisher interface {
+	PublishedRoute(ownerID, computerID, docID string) (string, bool)
+}
+
+func publishedRouteKey(ownerID, computerID, docID string) string {
+	return strings.TrimSpace(ownerID) + "\x00" + strings.TrimSpace(computerID) + "\x00" + strings.TrimSpace(docID)
+}
+
+// PublishedRoute returns this process's last observed bare route of docID.
+func (p *httpStoryPublisher) PublishedRoute(ownerID, computerID, docID string) (string, bool) {
+	if p == nil {
+		return "", false
+	}
+	p.routeMu.Lock()
+	defer p.routeMu.Unlock()
+	route, ok := p.routes[publishedRouteKey(ownerID, computerID, docID)]
+	return route, ok && route != ""
 }
 
 // NewHTTPStoryPublisher publishes versions to proxyURL (choir.proxy_url) and
@@ -497,7 +528,7 @@ type httpStoryPublisher struct {
 // proxy URL is a gap whose error says so.
 func NewHTTPStoryPublisher(proxyURL, platformURL string) StoryPublisher {
 	trim := func(s string) string { return strings.TrimRight(strings.TrimSpace(s), "/") }
-	return &httpStoryPublisher{proxyURL: trim(proxyURL), platformURL: trim(platformURL), client: &http.Client{Timeout: storyPublishTimeout}}
+	return &httpStoryPublisher{proxyURL: trim(proxyURL), platformURL: trim(platformURL), client: &http.Client{Timeout: storyPublishTimeout}, routes: map[string]string{}}
 }
 
 // platformStatusError is a platform answer that is not a success. A 4xx is
@@ -571,6 +602,14 @@ func (p *httpStoryPublisher) PublishVersion(ctx context.Context, v StoryVersion)
 	}
 	if resp.Revision != v.Revision {
 		return fmt.Errorf("published as v%d, want v%d", resp.Revision, v.Revision)
+	}
+	if bare := bareStoryRouteFromPermalink(resp.PermalinkPath); bare != "" {
+		p.routeMu.Lock()
+		if p.routes == nil {
+			p.routes = map[string]string{}
+		}
+		p.routes[publishedRouteKey(v.OwnerID, v.ComputerID, v.DocID)] = bare
+		p.routeMu.Unlock()
 	}
 	return nil
 }

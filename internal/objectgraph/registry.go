@@ -406,7 +406,7 @@ func DefaultRegistry() *Registry {
 		// corpusd: a publication to a publication the research desk judged
 		// related (the relation is symmetric; stored once, from < to). The
 		// export of the computer's story.relation tape records, read by the
-		// related-stories walk behind CORPUSD_RELATED_STORY.
+		// related-stories walk signal (always on; no host kill switch).
 		{Kind: "related_story", Owner: OwnerCorpusd},
 		// corpusd: a published story to an earlier published story of the
 		// paper whose capture it cites (reliance.go). Data only: it ranks

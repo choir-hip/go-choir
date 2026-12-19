@@ -153,6 +153,9 @@ func readPage(ctx context.Context, deps Dependencies, ownerID, computerID, targe
 		doc, warnings = contentowner.PDFBlocks(ctx, body)
 	case mediaType == "text/plain" || mediaType == "text/markdown":
 		doc = sourcefetch.Document{Extractor: sourcefetch.TextExtractorVersion, Blocks: sourcefetch.TextBlocks(string(body))}
+		if strings.TrimSpace(doc.Title) == "" && isPublicationExportReadURL(target) {
+			doc.Title = publicationExportTitle(resp.Header.Get("X-Publication-Title"), string(body), target)
+		}
 	default:
 		return ReadResult{}, fmt.Errorf("read %s: cannot read %s; Read takes HTML, PDF and plain text", target, mediaType)
 	}
@@ -257,6 +260,79 @@ func readLead(doc sourcefetch.Document) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// isPublicationExportReadURL reports whether raw is the paper's raw text
+// publication export (a Choir story read as text/plain by research).
+func isPublicationExportReadURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	if strings.Trim(u.Path, "/") != "api/platform/publications/export" {
+		return false
+	}
+	route := strings.TrimSpace(u.Query().Get("route"))
+	return strings.HasPrefix(route, "/pub/texture/")
+}
+
+// publicationExportTitle names a plain-text publication export capture so its
+// capture metadata keeps the story's headline instead of an empty title. A
+// heading line in the exported markdown wins, then a response header, then
+// the route's slug metadata.
+func publicationExportTitle(headerTitle, body, pageURL string) string {
+	if title := strings.TrimSpace(headerTitle); title != "" {
+		return clipRunes(title, 180)
+	}
+	firstLine := ""
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if firstLine == "" {
+			firstLine = strings.TrimSpace(strings.TrimLeft(line, "#"))
+		}
+		if strings.HasPrefix(line, "#") {
+			if title := strings.TrimSpace(strings.TrimLeft(line, "#")); title != "" {
+				return clipRunes(title, 180)
+			}
+		}
+	}
+	if firstLine != "" {
+		// A plain export may lead with the headline as its first non-empty
+		// line even when the markdown has no heading marker.
+		return clipRunes(firstLine, 180)
+	}
+	u, err := url.Parse(strings.TrimSpace(pageURL))
+	if err != nil {
+		return ""
+	}
+	route := strings.TrimSpace(u.Query().Get("route"))
+	slug := strings.TrimPrefix(route, "/pub/texture/")
+	if i := strings.Index(slug, "/"); i >= 0 {
+		slug = slug[:i]
+	}
+	if i := strings.LastIndex(slug, "-pub"); i > 0 {
+		suffix := slug[i+4:]
+		if len(suffix) > 0 && len(suffix) <= 12 && isLowerHex(suffix) {
+			slug = slug[:i]
+		}
+	}
+	words := strings.Fields(strings.ReplaceAll(slug, "-", " "))
+	if len(words) == 0 {
+		return ""
+	}
+	return clipRunes(strings.Join(words, " "), 180)
+}
+
+func isLowerHex(s string) bool {
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func firstNonEmptyText(values ...string) string {

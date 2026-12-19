@@ -44,8 +44,8 @@ func TestRelatedLinksStoriesThatShareACentralEntity(t *testing.T) { // X1
 	l.attachEntities(c, central("Golden Gate Bridge", types.EntityTypePlace))
 
 	gotA := l.related(a.RoutePath)
-	if gotA.Basis.Mode != relatedModeCaptures+relatedModeEntitiesSuffix {
-		t.Fatalf("A basis mode = %q, want the entities mode by default", gotA.Basis.Mode)
+	if gotA.Basis.Mode != relatedModeRelations+relatedModeEntitiesSuffix {
+		t.Fatalf("A basis mode = %q, want the relations+entities mode by default", gotA.Basis.Mode)
 	}
 	if len(gotA.Links) != 1 || gotA.Links[0].Title != "Vucic meets the opposition" {
 		t.Fatalf("A links = %v, want only B", titlesOf(gotA))
@@ -132,8 +132,8 @@ func TestRelatedEntityKillSwitch(t *testing.T) { // X4
 	}
 	t.Setenv(relatedEntitiesEnv, "off")
 	got := l.related(a.RoutePath)
-	if len(got.Links) != 0 || got.Basis.Mode != relatedModeCaptures {
-		t.Fatalf("off: links %v mode %q, want none and the captures mode", titlesOf(got), got.Basis.Mode)
+	if len(got.Links) != 0 || got.Basis.Mode != relatedModeRelations {
+		t.Fatalf("off: links %v mode %q, want none and the relations mode", titlesOf(got), got.Basis.Mode)
 	}
 
 	// The cache key carries the mode.
@@ -149,7 +149,6 @@ func TestRelatedEntityKillSwitch(t *testing.T) { // X4
 
 func TestRelatedEntityRanking(t *testing.T) { // X5
 	l := newEntityLab(t)
-	t.Setenv(relatedStoryEnv, "on")
 	x := l.capture("https://wire.example/x", "", "Port authority said the harbor reopens")
 	self := l.publish("doc-self", 1, "Harbor reopens", x)
 	capOnly := l.publish("doc-cap", 1, "Ferries resume", x)

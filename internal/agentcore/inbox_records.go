@@ -958,13 +958,14 @@ func (r *rlmCallReduction) requireChildOutcomesRead(ctx context.Context, convers
 	return nil
 }
 
-// requireStoryEntitiesRecorded is the finish rule of a story's research
-// desk (docs/problems/related-stories-no-entity-layer-2026-10-26.md, slice
-// c): with research.related_story on, its final Report waits until the tape
-// holds a story.entities record for the story, or this run's choir.Relate
-// failed on the platform's side (review 304 item 2). Off, or on a desk bound
-// to no story, it is today's rule. It adds no wake and no resumer: a run that
-// ends without its final Report has its round closed at run end.
+// requireStoryEntitiesRecorded is the finish rule of a publish-auto story's
+// research desk (docs/problems/related-stories-no-entity-layer-2026-10-26.md,
+// slice c): with research.related_story on (the default; off is the
+// rollback), its final Report waits until the tape holds a story.entities
+// record for the story, or this run's choir.Relate failed on the platform's
+// side (review 304 item 2). Off, or on a desk bound to no publish-auto story,
+// it is today's rule. It adds no wake and no resumer: a run that ends without
+// its final Report has its round closed at run end.
 func (r *rlmCallReduction) requireStoryEntitiesRecorded(ctx context.Context) error {
 	return r.storyEntitiesGate(ctx, true)
 }
@@ -983,8 +984,8 @@ func (r *rlmCallReduction) storyEntitiesGate(ctx context.Context, mayDefault boo
 	if !rt.computerSettingOn(ctx, owner, computer, store.SettingResearchRelatedStory) {
 		return nil
 	}
-	doc, err := rt.researchDeskDoc(ctx, r.scope.DeskAgentID, owner, computer)
-	if err != nil {
+	doc, isStory := rt.storyRuleDoc(ctx, r.scope.DeskAgentID, owner, computer)
+	if !isStory {
 		return nil
 	}
 	story := types.StoryPublicationID(owner, doc)
@@ -1092,7 +1093,7 @@ func (rt *Runtime) recordsInboxPrompt(ctx context.Context, ownerID, computerID, 
 	if !rt.computerSettingOn(ctx, ownerID, computerID, store.SettingResearchRelatedStory) {
 		return prompt
 	}
-	if _, err := rt.researchDeskDoc(ctx, deskAgentID, ownerID, computerID); err != nil {
+	if _, isStory := rt.storyRuleDoc(ctx, deskAgentID, ownerID, computerID); !isStory {
 		return prompt
 	}
 	return prompt + " " + researchStoryEntitiesPrompt

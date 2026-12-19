@@ -148,6 +148,28 @@ type PublicationSourceEntity struct {
 	DisplayPolicy  string          `json:"display_policy"`
 	OpenSurface    string          `json:"open_surface,omitempty"`
 	Entity         json.RawMessage `json:"entity"`
+	// Excerpt and TargetRoute are response-only enrichments: the best clean
+	// excerpt for the cited source and the canonical Choir story route when
+	// the source is a cited own-host story. Stored entities never carry them.
+	Excerpt     string `json:"excerpt,omitempty"`
+	TargetRoute string `json:"target_route,omitempty"`
+}
+
+// PublicationReference is one enriched citation card on a publication bundle.
+// Kind is "cited" (a source the document cites) or "related"; TargetKind is
+// "story" for an own-host published Choir story and "external" otherwise.
+type PublicationReference struct {
+	ID              string `json:"id"`
+	Kind            string `json:"kind"`
+	TargetKind      string `json:"target_kind"`
+	Title           string `json:"title"`
+	Excerpt         string `json:"excerpt,omitempty"`
+	URL             string `json:"url,omitempty"`
+	Host            string `json:"host,omitempty"`
+	Route           string `json:"route,omitempty"`
+	PublicationID   string `json:"publication_id,omitempty"`
+	CitationNumbers []int  `json:"citation_numbers,omitempty"`
+	Reason          string `json:"reason,omitempty"`
 }
 
 type PublicationTransclusion struct {
@@ -238,11 +260,15 @@ type PublicationBundle struct {
 	SourceEntities []PublicationSourceEntity `json:"source_entities"`
 	// Entities are the story's central subjects (live, not part of the
 	// immutable payload); absent when it has none.
-	Entities      []StoryEntityRef              `json:"entities,omitempty"`
-	Transclusions []PublicationTransclusion     `json:"transclusions"`
-	Policy        PublicationPolicy             `json:"policy"`
-	Proposals     PublicationProposalCapability `json:"proposals"`
-	Provenance    PublicationProvenanceSummary  `json:"provenance"`
+	Entities      []StoryEntityRef          `json:"entities,omitempty"`
+	Transclusions []PublicationTransclusion `json:"transclusions"`
+	// References are the enriched citation cards for each cited source: the
+	// story identity and route for cited own-host stories, and the best real
+	// headline/excerpt available for external sources.
+	References []PublicationReference        `json:"references,omitempty"`
+	Policy     PublicationPolicy             `json:"policy"`
+	Proposals  PublicationProposalCapability `json:"proposals"`
+	Provenance PublicationProvenanceSummary  `json:"provenance"`
 	// Payload is the version's immutable payload: fixed forever once
 	// published. Nav and Checks are live and served beside it.
 	Payload PublicationVersionPayload `json:"payload"`

@@ -24,17 +24,25 @@ import (
 // transclusion) and crash-safe periodic horizon-settlement sweep (Law L3/L6).
 
 type choirStoryURLRef struct {
-	Slug       string
-	Version    int
-	ExplicitID string // explicit rev= or revision_id= query param when present
+	Slug        string
+	Version     int
+	ExplicitID  string // explicit rev= or revision_id= query param when present
 	ExplicitDoc string // explicit doc= query param when present
 }
 
 // parseChoirStoryURL extracts story slug, optional /v<n> version, and optional
 // query doc/rev IDs from a Choir-owned story URL (e.g. choir.news/pub/texture/<slug>[/v<n>],
-// /autopaper/<slug>[/v<n>], /stories/<docID>[/v<n>], /docs/<docID>[/v<n>]).
+// /autopaper/<slug>[/v<n>], /stories/<docID>[/v<n>], /docs/<docID>[/v<n>]), or
+// from the own-host plain-text publication export URL
+// /api/platform/publications/export?route=<story route>.
 func parseChoirStoryURL(rawURL string) (choirStoryURLRef, bool) {
-	rawURL = strings.TrimSpace(rawURL)
+	return parseChoirStoryURLDepth(strings.TrimSpace(rawURL), 0)
+}
+
+func parseChoirStoryURLDepth(rawURL string, depth int) (choirStoryURLRef, bool) {
+	if depth > 3 {
+		return choirStoryURLRef{}, false
+	}
 	if rawURL == "" {
 		return choirStoryURLRef{}, false
 	}
@@ -47,6 +55,7 @@ func parseChoirStoryURL(rawURL string) (choirStoryURLRef, bool) {
 		if key, _ := outlet.PublisherKey(rawURL); key == "" || !worldmachine.IsChoirOwnedHost(key) {
 			return choirStoryURLRef{}, false
 		}
+		outerQuery := u.RawQuery
 		if idx := strings.Index(u.Path, "http://"); idx >= 0 {
 			if inner, ierr := url.Parse(u.Path[idx:]); ierr == nil {
 				u = inner
@@ -56,6 +65,47 @@ func parseChoirStoryURL(rawURL string) (choirStoryURLRef, bool) {
 				u = inner
 			}
 		}
+		if u.RawQuery == "" {
+			u.RawQuery = outerQuery
+		}
+	}
+
+	// Publication export URLs wrap the cited story route in ?route=. The
+	// export route is the exact same own-host story URL a reader cites, and
+	// research reads the export to capture a story, so resolve it as the
+	// story route the export names (never as a separate page). A route that
+	// names no story path is refused here.
+	if strings.Trim(u.Path, "/") == "api/platform/publications/export" {
+		route := strings.TrimSpace(u.Query().Get("route"))
+		if route == "" {
+			return choirStoryURLRef{}, false
+		}
+		innerURL := route
+		if !strings.Contains(route, "://") {
+			base := &url.URL{Scheme: u.Scheme, Host: u.Host}
+			if base.Scheme == "" {
+				base.Scheme = "https"
+			}
+			resolved, rerr := base.Parse(route)
+			if rerr != nil {
+				return choirStoryURLRef{}, false
+			}
+			innerURL = resolved.String()
+		}
+		if parsed, perr := url.Parse(innerURL); perr != nil || !isChoirStoryRoutePath(parsed.Path) {
+			return choirStoryURLRef{}, false
+		}
+		ref, ok := parseChoirStoryURLDepth(innerURL, depth+1)
+		if !ok {
+			return choirStoryURLRef{}, false
+		}
+		if ref.ExplicitID == "" {
+			ref.ExplicitID = strings.TrimSpace(firstNonEmpty(u.Query().Get("rev"), u.Query().Get("revision_id")))
+		}
+		if ref.ExplicitDoc == "" {
+			ref.ExplicitDoc = strings.TrimSpace(firstNonEmpty(u.Query().Get("doc"), u.Query().Get("doc_id")))
+		}
+		return ref, true
 	}
 
 	var ref choirStoryURLRef
@@ -107,6 +157,16 @@ func parseChoirStoryURL(rawURL string) (choirStoryURLRef, bool) {
 		return choirStoryURLRef{}, false
 	}
 	return ref, true
+}
+
+func isChoirStoryRoutePath(path string) bool {
+	path = strings.Trim(path, "/")
+	for _, prefix := range []string{"pub/" + deskmanifest.DocumentCustodianName() + "/", "autopaper/", "stories/", "docs/", "documents/", "s/"} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func shortPubIDSuffix(pubID string) string {

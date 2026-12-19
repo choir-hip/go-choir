@@ -23,9 +23,9 @@ import (
 )
 
 // The story analysis (docs/problems/related-stories-no-entity-layer-
-// 2026-10-26.md, slice c0 §3 and §4). With research.related_story on, a
-// story's research desk (research:<doc>) gets its story's entity analysis
-// at its first cell, and every cell's frame carries it
+// 2026-10-26.md, slice c0 §3 and §4). A publish-auto story's research desk
+// gets its story's entity analysis at its first cell (research.related_story
+// is on by default; off is the rollback), and every cell's frame carries it
 // (choir.StoryAnalysis()). The host builds it once a run:
 //   - the doc's head revision, title and text;
 //   - the computer's own extraction (entitytext.Propose, weighted by the
@@ -134,8 +134,8 @@ func (rt *Runtime) storyAnalysisFor(ctx context.Context, deskRole string, exec t
 	if !rt.computerSettingOn(ctx, owner, computer, store.SettingResearchRelatedStory) {
 		return nil
 	}
-	doc, err := rt.researchDeskDoc(ctx, exec.AgentID, owner, computer)
-	if err != nil {
+	doc, isStory := rt.storyRuleDoc(ctx, exec.AgentID, owner, computer)
+	if !isStory {
 		return nil
 	}
 	e := rt.analyses.entry(runID + "\x00" + doc)

@@ -43,6 +43,9 @@ func TestRelatedReviewRouteIsTheOwnersBoundedAct(t *testing.T) {
 	if got := relatedReviewRequest(t, handler, http.MethodPost, owner, map[string]any{"limit": 5}); got.Code != http.StatusBadRequest {
 		t.Fatalf("no batch id = %d", got.Code)
 	}
+	if err := handler.Store.PutComputerSetting(t.Context(), store.ComputerSetting{OwnerID: owner, ComputerID: doc.ComputerID, Key: store.SettingResearchRelatedStory, Value: false, UpdatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
 	if got := relatedReviewRequest(t, handler, http.MethodPost, owner, body); got.Code != http.StatusConflict {
 		t.Fatalf("setting off = %d %s, want 409", got.Code, got.Body.String())
 	}

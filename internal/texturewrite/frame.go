@@ -235,6 +235,10 @@ type FrameRelated struct {
 	SharedEntities   []string
 	Summary          string
 	ProvenanceLabels []string
+	// Route and ReadURL carry the related story's published link when it has
+	// one, so the writer can cite or transclude it instead of guessing a path.
+	Route   string
+	ReadURL string
 }
 
 // FramePrediction is one retrievable Choir prediction rendered into a Texture
@@ -268,6 +272,12 @@ func FormatFrameRelatedLine(r FrameRelated) string {
 		strings.TrimSpace(r.EventID), strings.TrimSpace(r.DocID), strings.TrimSpace(r.AuthorDesk), rel, prov)
 	if len(r.SharedEntities) > 0 {
 		fmt.Fprintf(&b, " entities=[%s]", strings.Join(r.SharedEntities, ","))
+	}
+	if route := sanitizeFrameToken(r.Route); route != "" {
+		fmt.Fprintf(&b, " route=%s", route)
+	}
+	if readURL := sanitizeFrameToken(r.ReadURL); readURL != "" {
+		fmt.Fprintf(&b, " read_url=%s", readURL)
 	}
 	if sum := strings.TrimSpace(r.Summary); sum != "" {
 		fmt.Fprintf(&b, " %s", clip(sum, 240))

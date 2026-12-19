@@ -112,6 +112,13 @@ func (f *relateFixture) turnOn(t *testing.T) {
 	}
 }
 
+func (f *relateFixture) turnOff(t *testing.T) {
+	t.Helper()
+	if err := f.s.PutComputerSetting(context.Background(), store.ComputerSetting{OwnerID: f.owner, ComputerID: f.computer, Key: store.SettingResearchRelatedStory, Value: false, UpdatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // judged asks System 1 one question in the run and returns its receipt.
 func (f *relateFixture) judged(t *testing.T, runID, questionID string) string {
 	t.Helper()
@@ -174,6 +181,7 @@ func TestRelateStoriesIsResearchOnlyAndOffUntilTheOwnerTurnsItOn(t *testing.T) {
 	receipt := f.judged(t, "run-b1", "q1")
 	pair := f.pair(receipt, "q1", types.StoryRelationSameIncident)
 
+	f.turnOff(t)
 	_, err := f.relate(agentprofile.Research, "run-b1", pair)
 	if err == nil || !strings.Contains(err.Error(), store.SettingResearchRelatedStory) {
 		t.Fatalf("setting off: err = %v, want the refusal to name %s", err, store.SettingResearchRelatedStory)

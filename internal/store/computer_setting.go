@@ -33,15 +33,12 @@ const SettingIntakeLabels = "intake.labels"
 const SettingTelemetryBatch = "telemetry.batch"
 
 // SettingResearchRelatedStory lets the research desk record judged pair
-// relations (choir.RelateStories) and export them to Store B as related_story
-// edges (docs/problems/related-stories-thin-no-subject-nodes-2026-10-20.md,
-// "Build: the related_story edge"). The edges show only when corpusd's
-// CORPUSD_RELATED_STORY read switch is also on. Off by default, held: its
-// finish rule treats every research:<doc> desk as a story desk, so on an
-// owner computer it would hold research rounds to record entities for a
-// story that was never published
-// (docs/problems/default-off-switches-audit-2026-11-03.md); off is the
-// rollback: the verb refuses and nothing is recorded or exported.
+// relations (choir.RelateStories), record what a story is about
+// (choir.Relate) and export them to Store B (docs/problems/related-stories-
+// thin-no-subject-nodes-2026-10-20.md, "Build: the related_story edge"). On
+// by default (owner, 2026-12-19: the story rules key on a publish-auto story,
+// so default-on no longer holds owner research rounds for unpublished
+// documents); a stored off is the rollback and refuses the verbs and reads.
 const SettingResearchRelatedStory = "research.related_story"
 
 // SettingEngineeringProgressToTexture makes each engineering progress Report
@@ -179,7 +176,7 @@ const (
 var KnownComputerSettings = map[string]bool{
 	SettingIntakeLabels:                 true,
 	SettingTelemetryBatch:               true,
-	SettingResearchRelatedStory:         false,
+	SettingResearchRelatedStory:         true,
 	SettingEngineeringProgressToTexture: true,
 	SettingEvidenceGraph:                false,
 	SettingEngineeringSlotsGraph:        true,

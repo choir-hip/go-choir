@@ -1204,13 +1204,6 @@ in
         # query there and never on the bulk unit, which the worker keeps busy.
         # Down is "vector half unavailable", not a fallback to the bulk unit.
         "CORPUSD_EMBEDDER_QUERY_URL=http://127.0.0.1:8091"
-        # Related stories read switch (internal/platform/publication_related_story.go):
-        # the walk reads the research desk's judged related_story pairs. On by
-        # owner direction (2026-10-26: "Ofc I want it switched on"). Rollback
-        # without a deploy: write CORPUSD_RELATED_STORY=off to
-        # /var/lib/go-choir/unit-env/corpusd-retrieval.env and restart corpusd
-        # (an EnvironmentFile overrides Environment).
-        "CORPUSD_RELATED_STORY=on"
         "CORPUSD_ARTIFACTS_ROOT=${platformArtifactsDir}"
       ] ++ pgClientEnv ++ [
         "CORPUSD_VMCTL_URL=http://127.0.0.1:8083"

@@ -23,11 +23,12 @@ package platform
 //  5. score = sum of idf(source) over shared sources, times a recency
 //     factor; a candidate must clear Threshold and pass frontStory (the
 //     front list's own test of a public story).
-//  6. With CORPUSD_RELATED_STORY=on, the story's related_story edges (a pair
-//     the research desk judged related, publication_related_story.go) add
-//     candidates. A judged pair needs no score and ranks ahead of capture
+//  6. The story's related_story edges (a pair the research desk judged
+//     related, publication_related_story.go) add candidates. A judged pair
+//     needs no score and ranks ahead of capture
 //     links, by relation; the threshold and the hub cutoff above are not
-//     changed.
+//     changed. relied_on edges (story-to-story citations) rank as first-class
+//     cited/cited_by links, and vec_story_passages supplies semantic neighbors.
 //  7. Unless CORPUSD_RELATED_ENTITIES=off, the stories centrally about an
 //     entity the story is centrally about (mentions_entity edges, written by
 //     the research desk's choir.Relate, publication_related_entities.go) add
@@ -66,18 +67,12 @@ func relatedDisabled() bool {
 }
 
 // Basis modes: which signals the answer used. relatedModeRelations (the
-// related_story edges too) is in publication_related_story.go.
-const (
-	relatedModeCaptures = "captures"
-	relatedModeOff      = "off"
-)
+// related_story edges and the other signals) is in publication_related_story.go.
+const relatedModeOff = "off"
 
 // relatedMode is the mode a walk now runs in.
 func relatedMode() string {
-	mode := relatedModeCaptures
-	if relatedStoryOn() {
-		mode = relatedModeRelations
-	}
+	mode := relatedModeRelations
 	if relatedEntitiesOn() {
 		mode += relatedModeEntitiesSuffix
 	}
@@ -86,10 +81,17 @@ func relatedMode() string {
 
 // Link reasons.
 const (
-	relatedReasonCapture = "capture" // a capture both stories cite
-	relatedReasonSource  = "source"  // a recapture of one page
-	relatedReasonEntity  = "entity"  // a central entity both stories are about
+	relatedReasonCapture  = "capture"  // a capture both stories cite
+	relatedReasonSource   = "source"   // a recapture of one page
+	relatedReasonEntity   = "entity"   // a central entity both stories are about
+	relatedReasonCited    = "cited"    // this story relies_on an earlier story
+	relatedReasonCitedBy  = "cited_by" // a later story relies_on this story
+	relatedReasonSemantic = "semantic" // a stored story-passage vector neighbour
 )
+
+// relatedRelianceRank orders the two relies_on reasons (outgoing citation
+// first, then stories that cite this story).
+var relatedRelianceRank = map[string]int{relatedReasonCited: 0, relatedReasonCitedBy: 1}
 
 // relatedTuning is the one table of starting values (design 5.5, D5): they
 // are hypotheses to calibrate on live data, and a calibration is a
@@ -140,11 +142,15 @@ type relatedTuning struct {
 	PoolTTL         time.Duration
 	PoolRetry       time.Duration
 	PoolReadTimeout time.Duration
+	// VectorLimit bounds semantic neighbors read from vec_story_passages;
+	// VectorThreshold is the least cosine score one needs to link.
+	VectorLimit     int
+	VectorThreshold float64
 }
 
 func defaultRelatedTuning() relatedTuning {
 	return relatedTuning{
-		MaxCaptures:      24,
+		MaxCaptures:      60,
 		MaxSiblings:      20,
 		MaxRawHits:       200,
 		HubStories:       6,
@@ -155,9 +161,9 @@ func defaultRelatedTuning() relatedTuning {
 		RecencyFloor:     0.2,
 		SameSection:      1.1,
 		Threshold:        1.0,
-		DefaultLinks:     5,
-		MaxLinks:         10,
-		Budget:           400 * time.Millisecond,
+		DefaultLinks:     12,
+		MaxLinks:         30,
+		Budget:           800 * time.Millisecond,
 		TTL:              5 * time.Minute,
 		CacheCap:         500,
 		VersionPubCap:    50000,
@@ -166,6 +172,8 @@ func defaultRelatedTuning() relatedTuning {
 		PoolTTL:          2 * time.Minute,
 		PoolRetry:        30 * time.Second,
 		PoolReadTimeout:  10 * time.Second,
+		VectorLimit:      24,
+		VectorThreshold:  0.55,
 	}
 }
 
@@ -363,6 +371,12 @@ type relatedCandidate struct {
 	// Entities counts the shared central entities that voted; a candidate
 	// with any needs no score.
 	Entities int
+	// Reliance is "cited" or "cited_by" when a relies_on edge joins the two
+	// stories (outgoing: this story relies on an earlier one).
+	Reliance string
+	// Semantic is the best cosine score of the story's stored
+	// vec_story_passages neighbour against this story's latest version.
+	Semantic float64
 }
 
 // recencyFactor halves every HalfLifeDays, never below RecencyFloor; a
@@ -396,12 +410,14 @@ func rankRelated(self FrontStory, cands []relatedCandidate, now time.Time, t rel
 		}
 		age := now.Sub(c.Story.UpdatedAt).Hours() / 24
 		score := c.Raw * recencyFactor(age, t)
-		// A judged pair (c.Relation) needs no score; any other candidate
-		// must clear the threshold.
-		if c.Relation == "" && c.Entities == 0 && score < t.Threshold {
+		// A judged pair (c.Relation), a relied_on citation (c.Reliance), an
+		// entity link, or a vector neighbour above the semantic threshold
+		// needs no capture score; any other candidate must clear Threshold.
+		if c.Relation == "" && c.Reliance == "" && c.Entities == 0 &&
+			c.Semantic < t.VectorThreshold && score < t.Threshold {
 			continue
 		}
-		rank := score
+		rank := score + c.Semantic
 		if self.Section != "" && self.Section == c.Story.Section {
 			rank *= t.SameSection
 		}
@@ -409,13 +425,20 @@ func rankRelated(self FrontStory, cands []relatedCandidate, now time.Time, t rel
 	}
 	sort.SliceStable(kept, func(i, j int) bool {
 		a, b := kept[i], kept[j]
-		// Judged pairs first, by relation, then newer; then entity links
-		// by shared entities, then rank; then capture links by rank.
+		// Judged pairs first, by relation, then newer; relied_on citations
+		// next; then entity links by shared entities, then rank (capture +
+		// semantic).
 		if (a.c.Relation != "") != (b.c.Relation != "") {
 			return a.c.Relation != ""
 		}
 		if a.c.Relation != "" {
 			if ra, rb := storyRelationRank[a.c.Relation], storyRelationRank[b.c.Relation]; ra != rb {
+				return ra < rb
+			}
+		} else if (a.c.Reliance != "") != (b.c.Reliance != "") {
+			return a.c.Reliance != ""
+		} else if a.c.Reliance != "" {
+			if ra, rb := relatedRelianceRank[a.c.Reliance], relatedRelianceRank[b.c.Reliance]; ra != rb {
 				return ra < rb
 			}
 		} else {
@@ -437,14 +460,17 @@ func rankRelated(self FrontStory, cands []relatedCandidate, now time.Time, t rel
 	links := make([]RelatedLink, 0, len(kept))
 	for _, k := range kept {
 		reason := relatedReasonSource
-		if k.c.Exact {
-			reason = relatedReasonCapture
-		}
-		if k.c.Entities > 0 {
-			reason = relatedReasonEntity
-		}
-		if k.c.Relation != "" {
+		switch {
+		case k.c.Relation != "":
 			reason = k.c.Relation
+		case k.c.Reliance != "":
+			reason = k.c.Reliance
+		case k.c.Entities > 0:
+			reason = relatedReasonEntity
+		case k.c.Exact:
+			reason = relatedReasonCapture
+		case k.c.Sources == 0 && k.c.Semantic > 0:
+			reason = relatedReasonSemantic
 		}
 		links = append(links, RelatedLink{
 			FrontStory: k.c.Story,
@@ -622,7 +648,6 @@ func (s *Service) RelatedStories(ctx context.Context, routePath string, limit in
 	res, err := s.relatedWalk(ctx, bare, limit, t, now, out)
 	if err != nil {
 		if ctx.Err() != nil {
-			// Over budget: empty, flagged partial, never cached.
 			partial := &RelatedStories{Route: bare, Links: []RelatedLink{}, GeneratedAt: now.UTC(), Basis: RelatedBasis{Mode: out.Basis.Mode}, Partial: true}
 			return partial, nil
 		}
@@ -638,6 +663,10 @@ func (s *Service) relatedWalk(ctx context.Context, bare string, limit int, t rel
 		if errors.Is(err, sql.ErrNoRows) {
 			return out, nil
 		}
+		if ctx.Err() != nil {
+			out.Partial = true
+			return out, nil
+		}
 		return nil, err
 	}
 	og := head.og
@@ -650,11 +679,19 @@ func (s *Service) relatedWalk(ctx context.Context, bare string, limit int, t rel
 
 	pubObj, err := og.GetObject(ctx, head.routeMeta.TargetID)
 	if err != nil {
+		if ctx.Err() != nil {
+			out.Partial = true
+			return out, nil
+		}
 		return nil, fmt.Errorf("related: get publication: %w", err)
 	}
 	selfRow := frontPublicationRow{CanonicalID: pubObj.CanonicalID, Metadata: pubObj.Metadata, UpdatedAt: pubObj.UpdatedAt.UTC()}
 	self, ok, err := s.frontStory(ctx, og, selfRow)
 	if err != nil {
+		if ctx.Err() != nil {
+			out.Partial = true
+			return out, nil
+		}
 		return nil, err
 	}
 	if !ok {
@@ -665,22 +702,39 @@ func (s *Service) relatedWalk(ctx context.Context, bare string, limit int, t rel
 	s.attachFrontImportance(selfs)
 	self = selfs[0]
 
+	partial := false
 	cited, err := s.relatedCitedCaptures(ctx, og, latest.CanonicalID)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			partial = true
+			cited = nil
+		} else {
+			return nil, err
+		}
 	}
 	out.Basis.Captures = len(cited)
 	walked := cited
 	if len(walked) > t.MaxCaptures {
 		walked = walked[:t.MaxCaptures]
 	}
-	cands, err := s.relatedCandidates(ctx, og, self, pubObj.CanonicalID, walked, t, now)
+	cands, candPartial, err := s.relatedCandidates(ctx, og, self, pubObj.CanonicalID, latest.CanonicalID, walked, t, now)
+	partial = partial || candPartial
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			partial = true
+		} else {
+			return nil, err
+		}
 	}
 	out.Links = rankRelated(self, cands, now, t, limit)
 	if relatedFloorOn(t) && len(out.Links) < min(t.MinLinks, limit) {
 		out.Links = floorRelated(self, out.Links, s.relatedFloorPool(ctx, t), now, t, min(t.MinLinks, limit))
+	}
+	if partial || ctx.Err() != nil {
+		// Over budget: keep whatever strong, vector, relies_on and floor
+		// links were collected, flag partial, and never cache the answer.
+		out.Partial = true
+		return out, nil
 	}
 	c.put(key, out)
 	return out, nil
@@ -707,57 +761,156 @@ func (s *Service) relatedCitedCaptures(ctx context.Context, og *ObjectGraphStore
 }
 
 // relatedCandidates are the stories that share a source with the story (the
-// capture walk) and, with CORPUSD_RELATED_STORY=on, the stories the research
-// desk judged related to it. The judged ones are read even for a story that
-// cites no capture.
-func (s *Service) relatedCandidates(ctx context.Context, og *ObjectGraphStore, self FrontStory, selfPub string, captures []string, t relatedTuning, now time.Time) ([]relatedCandidate, error) {
-	cands, err := s.relatedCaptureCandidates(ctx, og, self, selfPub, captures, t, now)
-	if err != nil {
-		return nil, err
-	}
-	if relatedStoryOn() {
-		judged, err := s.relatedStoryCandidates(ctx, og, selfPub, t)
-		if err != nil {
-			return nil, err
+// capture walk), its relied_on citation pairs, stored story-vector neighbors,
+// the stories the research desk judged related to it, and the stories
+// centrally about its entities. The non-capture signals are read even for a
+// story that cites no capture.
+func (s *Service) relatedCandidates(ctx context.Context, og *ObjectGraphStore, self FrontStory, selfPub, selfVersion string, captures []string, t relatedTuning, now time.Time) ([]relatedCandidate, bool, error) {
+	var cands []relatedCandidate
+	partial := false
+	stageErr := func(err error) bool {
+		if err == nil {
+			return false
 		}
+		if ctx.Err() != nil {
+			partial = true
+			return false
+		}
+		return true
+	}
+	// Cheap high-signal signals first, so a capture walk over many sources
+	// that passes the budget still leaves relies_on and semantic links.
+	if relied, err := s.relatedRelianceCandidates(ctx, og, selfPub, t); err != nil {
+		if stageErr(err) {
+			return nil, false, err
+		}
+	} else {
+		cands = mergeRelatedRelianceCandidates(cands, relied)
+	}
+	if ctx.Err() != nil {
+		return cands, true, nil
+	}
+	if semantic, err := s.relatedVectorCandidates(ctx, og, selfPub, selfVersion, t); err != nil {
+		if ctx.Err() != nil {
+			partial = true
+			return cands, true, nil
+		}
+		// A vector read failure is unavailable meaning, not a failed walk.
+		log.Printf("related: story vectors unavailable: %v", err)
+	} else {
+		cands = mergeRelatedSemanticCandidates(cands, semantic)
+	}
+	if ctx.Err() != nil {
+		return cands, true, nil
+	}
+	judged, err := s.relatedStoryCandidates(ctx, og, selfPub, t)
+	if err != nil {
+		if stageErr(err) {
+			return nil, false, err
+		}
+	} else {
 		cands = mergeRelatedStoryCandidates(cands, judged)
+	}
+	if ctx.Err() != nil {
+		return cands, true, nil
 	}
 	if relatedEntitiesOn() {
 		shared, err := s.relatedEntityCandidates(ctx, og, selfPub, t)
 		if err != nil {
-			return nil, err
+			if stageErr(err) {
+				return nil, false, err
+			}
+		} else {
+			cands = mergeRelatedEntityCandidates(cands, shared)
 		}
-		cands = mergeRelatedEntityCandidates(cands, shared)
 	}
-	return cands, nil
+	if ctx.Err() != nil {
+		return cands, true, nil
+	}
+	capCands, capPartial, err := s.relatedCaptureCandidates(ctx, og, self, selfPub, captures, t, now)
+	partial = partial || capPartial
+	if err != nil {
+		if stageErr(err) {
+			return nil, false, err
+		}
+	} else {
+		cands = mergeRelatedCaptureCandidates(cands, capCands)
+	}
+	return cands, partial || ctx.Err() != nil, nil
 }
 
-func (s *Service) relatedCaptureCandidates(ctx context.Context, og *ObjectGraphStore, self FrontStory, selfPub string, captures []string, t relatedTuning, now time.Time) ([]relatedCandidate, error) {
+// mergeRelatedCaptureCandidates adds the capture-walk scores to candidates
+// other signals already found (keeping their judged/entity/relied-on/vector
+// evidence) and appends capture-only candidates once.
+func mergeRelatedCaptureCandidates(cands, captureCands []relatedCandidate) []relatedCandidate {
+	byPub := map[string]int{}
+	for i, c := range cands {
+		byPub[c.Story.PublicationID] = i
+	}
+	for _, c := range captureCands {
+		if i, ok := byPub[c.Story.PublicationID]; ok {
+			cands[i].Raw = c.Raw
+			cands[i].Sources = c.Sources
+			cands[i].Exact = c.Exact
+			cands[i].Citers = c.Citers
+			continue
+		}
+		byPub[c.Story.PublicationID] = len(cands)
+		cands = append(cands, c)
+	}
+	return cands
+}
+
+func (s *Service) relatedCaptureCandidates(ctx context.Context, og *ObjectGraphStore, self FrontStory, selfPub string, captures []string, t relatedTuning, now time.Time) ([]relatedCandidate, bool, error) {
 	if len(captures) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	groups, err := s.relatedGroups(ctx, captures, t)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, true, nil
+		}
+		return nil, false, err
+	}
+	if ctx.Err() != nil {
+		return nil, true, nil
 	}
 
-	// Versions that cite any member of each group (the reverse index).
-	live := false
+	// Versions that cite any member of each group: one batched reverse-edge
+	// read for every cited capture (bounded per capture), not one query per
+	// capture.
 	groupVersions := make([]map[string]bool, len(groups)) // version -> via an own capture
-	hub := make([]bool, len(groups))
 	allVersions := map[string]bool{}
+	var memberIDs []string
+	seenMember := map[string]bool{}
+	for _, g := range groups {
+		if g.live {
+			continue
+		}
+		for _, m := range g.members {
+			if !seenMember[m] {
+				seenMember[m] = true
+				memberIDs = append(memberIDs, m)
+			}
+		}
+	}
+	edgesByMember, _, err := s.relatedCitingCaptureEdges(ctx, memberIDs, t.MaxRawHits)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, true, nil
+		}
+		return nil, false, fmt.Errorf("related: stories citing captures: %w", err)
+	}
+	if ctx.Err() != nil {
+		return nil, true, nil
+	}
 	for gi, g := range groups {
 		groupVersions[gi] = map[string]bool{}
+		if g.live {
+			continue
+		}
 		for _, m := range g.members {
-			edges, err := og.ListEdges(ctx, objectgraph.EdgeFilter{ToID: m, Kind: edgeCitesCapture, Tombstone: &live, Limit: t.MaxRawHits})
-			if err != nil {
-				return nil, fmt.Errorf("related: stories citing %s: %w", m, err)
-			}
-			if len(edges) >= t.MaxRawHits {
-				hub[gi] = true
-				break
-			}
-			for _, e := range edges {
+			for _, e := range edgesByMember[m] {
 				groupVersions[gi][e.FromID] = groupVersions[gi][e.FromID] || g.own[m]
 				allVersions[e.FromID] = true
 			}
@@ -766,14 +919,32 @@ func (s *Service) relatedCaptureCandidates(ctx context.Context, og *ObjectGraphS
 
 	// Version -> publication, then publication -> (object, latest version).
 	pubOf := map[string]string{}
+	var missingVersions []string
 	for v := range allVersions {
-		p, err := s.relatedPublicationOf(ctx, og, v)
-		if err != nil {
-			return nil, err
+		if p, ok := s.related.pubOf(v); ok {
+			if p != "" {
+				pubOf[v] = p
+			}
+			continue
 		}
-		if p != "" {
-			pubOf[v] = p
+		missingVersions = append(missingVersions, v)
+	}
+	if len(missingVersions) > 0 {
+		got, berr := s.relatedPublicationOfBatch(ctx, og, missingVersions)
+		if berr != nil {
+			if ctx.Err() != nil {
+				return nil, true, nil
+			}
+			return nil, false, berr
 		}
+		for v, p := range got {
+			if p != "" {
+				pubOf[v] = p
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, true, nil
 	}
 	pubIDs := map[string]bool{}
 	for _, p := range pubOf {
@@ -781,7 +952,10 @@ func (s *Service) relatedCaptureCandidates(ctx context.Context, og *ObjectGraphS
 	}
 	pubs, err := s.relatedPublications(ctx, og, pubIDs)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, true, nil
+		}
+		return nil, false, err
 	}
 
 	n := s.relatedStoryCount(ctx, t, now)
@@ -793,7 +967,7 @@ func (s *Service) relatedCaptureCandidates(ctx context.Context, og *ObjectGraphS
 	}
 	tallies := map[string]*tally{}
 	for gi := range groups {
-		if hub[gi] || groups[gi].live {
+		if groups[gi].live {
 			continue
 		}
 		// The stories whose latest version cites this source.
@@ -808,13 +982,20 @@ func (s *Service) relatedCaptureCandidates(ctx context.Context, og *ObjectGraphS
 		}
 		citing[selfPub] = citing[selfPub] || true
 		df := len(citing)
-		if df > t.HubStories {
+		if df == 0 {
 			continue
 		}
 		if n < df {
 			n = df
 		}
 		idf := math.Log(1 + float64(n)/float64(1+df))
+		// A source cited by more than HubStories stories is a hub: it is
+		// dampened by 1/log2(citers), never dropped to zero, so sharing a
+		// hub plus other sources still counts (and a hub alone falls below
+		// the threshold as before).
+		if df > t.HubStories {
+			idf /= math.Log2(float64(df))
+		}
 		for p, exact := range citing {
 			if p == selfPub {
 				continue
@@ -856,11 +1037,20 @@ func (s *Service) relatedCaptureCandidates(ctx context.Context, og *ObjectGraphS
 	}
 	var stories []FrontStory
 	var order []string
+	partial := false
 	for _, p := range picks {
+		if ctx.Err() != nil {
+			partial = true
+			break
+		}
 		info := pubs[p.pub]
 		row, ok, err := s.frontStory(ctx, og, frontPublicationRow{CanonicalID: p.pub, Metadata: info.obj.Metadata, UpdatedAt: info.obj.UpdatedAt.UTC()})
 		if err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				partial = true
+				break
+			}
+			return nil, false, err
 		}
 		if ok {
 			stories = append(stories, row)
@@ -873,7 +1063,7 @@ func (s *Service) relatedCaptureCandidates(ctx context.Context, og *ObjectGraphS
 		ta := tallies[order[i]]
 		cands = append(cands, relatedCandidate{Story: story, Raw: ta.raw, Sources: ta.sources, Exact: ta.exact, Citers: ta.citers})
 	}
-	return cands, nil
+	return cands, partial, nil
 }
 
 // relatedGroups groups the story's cited captures by the page they are of,
@@ -913,20 +1103,32 @@ func (s *Service) relatedGroups(ctx context.Context, captures []string, t relate
 		g.live = g.live || isLivePageURL(row.url) || isLivePageURL(row.canonicalURL)
 		g.add(id)
 	}
-	for _, g := range groups {
+	// Recaptures of each page: one batched read for every group's key rather
+	// than one query per cited source.
+	var siblingGroup []int
+	var siblingKeys []captureSiblingKey
+	for gi, g := range groups {
 		if g.column == "" {
 			continue
 		}
-		siblings, err := s.store.capturesSharingKey(ctx, g.owner, g.computer, g.column, g.key, t.MaxSiblings)
+		siblingGroup = append(siblingGroup, gi)
+		siblingKeys = append(siblingKeys, captureSiblingKey{idx: gi, owner: g.owner, computer: g.computer, column: g.column, key: g.key})
+	}
+	if len(siblingKeys) > 0 {
+		siblings, err := s.store.capturesSharingKeysBatched(ctx, siblingKeys, t.MaxSiblings)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
+			// The projection is a derived index: without it exact shared
+			// captures still link.
 			log.Printf("corpusd: related: siblings unavailable, using exact captures: %v", err)
-			continue
-		}
-		for _, id := range siblings {
-			g.add(id)
+		} else {
+			for i, gi := range siblingGroup {
+				for _, id := range siblings[i] {
+					groups[gi].add(id)
+				}
+			}
 		}
 	}
 	return groups, nil
@@ -980,20 +1182,29 @@ func (s *Service) relatedPublications(ctx context.Context, og *ObjectGraphStore,
 		}
 	}
 	out := make(map[string]relatedPubInfo, len(objs))
+	var stories []string
 	for id, obj := range objs {
 		info := relatedPubInfo{obj: obj}
 		var meta frontPublicationMeta
 		if err := json.Unmarshal(obj.Metadata, &meta); err == nil && !obj.Tombstone && meta.State == "published" && s.isAutopaperStory(meta) {
-			versions, err := publishedVersions(ctx, og, id)
-			if err != nil {
-				return nil, fmt.Errorf("related: versions of %s: %w", id, err)
-			}
-			if len(versions) > 0 {
-				info.eligible = true
-				info.latest = versions[len(versions)-1].CanonicalID
-			}
+			stories = append(stories, id)
 		}
 		out[id] = info
+	}
+	if len(stories) > 0 {
+		sort.Strings(stories)
+		byPub, err := s.store.publishedVersionsOf(ctx, stories)
+		if err != nil {
+			return nil, fmt.Errorf("related: versions of publications: %w", err)
+		}
+		for _, id := range stories {
+			if versions := byPub[id]; len(versions) > 0 {
+				info := out[id]
+				info.eligible = true
+				info.latest = versions[len(versions)-1].CanonicalID
+				out[id] = info
+			}
+		}
 	}
 	return out, nil
 }

@@ -102,8 +102,8 @@ func seedStoryDoc(t *testing.T, s *store.Store, owner, computer, docID, title, t
 	trajectoryID, texture := "trajectory-"+docID, agentprofile.Texture+":"+docID
 	now := time.Now().UTC()
 	start := types.StartLifecycleRequest{
-		OwnerID: owner, ComputerID: computer, CommandID: "start-" + docID, TrajectoryID: trajectoryID, Kind: types.TrajectoryKindDocument,
-		SubjectRefs:     map[string]string{"artifact": "texture://documents/" + docID, "doc_id": docID},
+		OwnerID: owner, ComputerID: computer, CommandID: "start-" + docID, TrajectoryID: trajectoryID, Kind: types.TrajectoryKindStory,
+		SubjectRefs:     map[string]string{"artifact": "texture://documents/" + docID, "doc_id": docID, types.StoryRefPublish: types.CastPublishAuto},
 		SettlementRule:  types.SettlementRule{Version: types.LifecycleReducerVersion, RequireNoOpenWorkItems: true, RequiredSubjectRefs: []string{"artifact"}},
 		InitialWork:     types.WorkItemRecord{WorkItemID: "work-" + docID, Objective: "write the story", AssignedAgentID: texture, AuthorityProfile: agentprofile.Texture},
 		InitialDocument: types.Document{DocID: docID, OwnerID: owner, ComputerID: computer, TrajectoryID: trajectoryID, Title: title, CreatedAt: now, UpdatedAt: now},
@@ -278,6 +278,7 @@ func TestStoryAnalysisReplaysAcrossRunsAsAFreshEventOfTheNewRun(t *testing.T) { 
 
 func TestStoryAnalysisIsAbsentOffUnboundOrForAnotherDesk(t *testing.T) { // G9
 	f := newAnalysisFixture(t)
+	f.turnOff(t)
 	if a := f.analyse(t, agentprofile.Research, "run-off", "doc-story"); a != nil {
 		t.Fatalf("setting off: analysis = %+v, want none", a)
 	}

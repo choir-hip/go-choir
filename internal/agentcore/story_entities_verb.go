@@ -33,7 +33,7 @@ import (
 //
 // What it guarantees, as choir.RelateStories does (story_relation_verb.go):
 //   - research only, and only with the research.related_story setting on
-//     (one switch for the related-stories graph; off is the rollback);
+//     (on by default since 2026-12-19; off remains the rollback);
 //   - every role rests on an answered System 1 question of this run whose
 //     choices include it; the probability is read from that answer;
 //   - the desk decides: a role System 1 did not rank first needs a reason of
@@ -322,6 +322,34 @@ func (rt *Runtime) relateEgress(ctx context.Context, deskRole string, exec toolr
 func deskDocOf(agentID string) string {
 	doc, _ := strings.CutPrefix(strings.TrimSpace(agentID), deskmanifest.ResearcherName()+":")
 	return strings.TrimSpace(doc)
+}
+
+// storyRuleDoc is the doc of a research desk bound to a publish-auto story:
+// the story-entity finish/prompt rules and analysis apply only to a desk
+// whose story publishes to the paper, never to every research:<doc> desk on
+// an owner computer (docs/problems/default-off-switches-audit-2026-11-03.md,
+// keying the story rules on publication so the setting can default on).
+func (rt *Runtime) storyRuleDoc(ctx context.Context, agentID, owner, computer string) (string, bool) {
+	if rt == nil || rt.store == nil {
+		return "", false
+	}
+	// Routing reads the story's document to key the rules; as the wake
+	// test pins, that is the host reading on the custodian's behalf, not
+	// the research desk reading Texture's data.
+	ctx = objectgraph.WithCustodianReader(ctx, "choir.texture_document")
+	doc, err := rt.researchDeskDoc(ctx, agentID, owner, computer)
+	if err != nil {
+		return "", false
+	}
+	record, err := rt.store.GetLifecycleDocument(ctx, owner, computer, doc)
+	if err != nil || strings.TrimSpace(record.TrajectoryID) == "" {
+		return "", false
+	}
+	trajectory, err := rt.store.GetLifecycleTrajectory(ctx, owner, computer, record.TrajectoryID)
+	if err != nil || !types.StoryPublishesAuto(trajectory) {
+		return "", false
+	}
+	return doc, true
 }
 
 // researchDeskDoc is the doc a research desk is bound to: its agent id is

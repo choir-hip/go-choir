@@ -229,6 +229,8 @@ func (s *Service) GetPublicationBundleByRoute(ctx context.Context, routePath str
 	if !publicationAccessPolicyAllowsPublicRoute(policy.Access) {
 		return nil, sql.ErrNoRows
 	}
+	references, sourceEntities := s.enrichPublicationCitations(ctx, og, versionObj.OwnerID, bodyDoc, resolvedBlocks, sourceEntities, transclusions)
+	steps.mark("references")
 
 	// 5. The live fields: nav among the published versions, and the check
 	// overlay keyed by this version and its citations.
@@ -270,6 +272,7 @@ func (s *Service) GetPublicationBundleByRoute(ctx context.Context, routePath str
 		},
 		Citations:      citations,
 		SourceEntities: sourceEntities,
+		References:     references,
 		Entities:       storyCentralEntities(ctx, h.og, h.routeMeta.TargetID),
 		Transclusions:  transclusions,
 		Policy:         policy,

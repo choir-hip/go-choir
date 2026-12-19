@@ -681,37 +681,6 @@
    "ready_to_retire": true
   },
   {
-   "id": "corpusd_related_story",
-   "kind": "host_env",
-   "life": "release",
-   "owner": "intake",
-   "class": "orange",
-   "surface": "paper",
-   "introduced": "2026-10-28",
-   "nix": [
-    "CORPUSD_RELATED_STORY"
-   ],
-   "ladder": [
-    "on"
-   ],
-   "target_ring": "R4",
-   "expires": "2026-11-11",
-   "ring": "all",
-   "nix_value": "on",
-   "promote": [
-    {
-     "metric": "related_story_pairs_audited",
-     "bound": ">= 1 audit read"
-    }
-   ],
-   "retire": "delete the line; the read half follows the setting",
-   "gate": {
-    "act": "FP0 audited the first pairs (design section 7); recorded once"
-   },
-   "ready_to_retire": true,
-   "note": "On in nix; the audit listed the env-file value as unknown. Verify the unit-env file and nix agree."
-  },
-  {
    "id": "maild_digest",
    "kind": "host_env",
    "life": "release",
@@ -1627,7 +1596,7 @@
     }
    ],
    "retire": "delete the key and its readers; the behavior is the default (after F-0)",
-   "note": "On for the paper since 2026-10-26; route refuses non-platform tiers. Read half is CORPUSD_RELATED_STORY. Default off, held 2026-11-03: its finish rule (requireStoryEntitiesRecorded) treats every research:<doc> desk as a story desk, so default-on would hold owner research rounds to record entities for unpublished documents. Fix: key the story rules on a published story, then default on."
+   "note": "On for the paper since 2026-10-26; route refuses non-platform tiers. Default ON for every computer from 2026-12-19: the story finish/prompt rules and analysis key on a publish-auto story (StoryPublishesAuto), not every research:<doc> desk, so an owner research round for an unpublished document is not held; a stored off remains the rollback. The read half is always on with no host switch (CORPUSD_RELATED is the walk-wide rollback)."
   },
   {
    "id": "store_telemetry_retire",

@@ -39,7 +39,7 @@ func seedStory(t *testing.T, s *store.Store, owner, computer, docID, title, text
 	now := time.Now().UTC()
 	start := types.StartLifecycleRequest{
 		OwnerID: owner, ComputerID: computer, CommandID: "start-" + docID, TrajectoryID: trajectoryID, Kind: types.TrajectoryKindStory,
-		SubjectRefs:     map[string]string{"artifact": "texture://documents/" + docID, "doc_id": docID},
+		SubjectRefs:     map[string]string{"artifact": "texture://documents/" + docID, "doc_id": docID, types.StoryRefPublish: types.CastPublishAuto},
 		SettlementRule:  types.SettlementRule{Version: types.LifecycleReducerVersion, RequireNoOpenWorkItems: true, RequiredSubjectRefs: []string{"artifact"}},
 		InitialWork:     types.WorkItemRecord{WorkItemID: "work-" + docID, Objective: "write the story", AssignedAgentID: texture, AuthorityProfile: agentprofile.Texture},
 		InitialDocument: types.Document{DocID: docID, OwnerID: owner, ComputerID: computer, TrajectoryID: trajectoryID, Title: title, CreatedAt: now, UpdatedAt: now},
@@ -79,8 +79,16 @@ func openStory(t *testing.T, s *store.Store, owner, computer, id, headline strin
 	return inbox[len("texture:"):]
 }
 
+func newBackfillFixture(t *testing.T) *analysisFixture {
+	t.Helper()
+	f := newEntityFixture(t)
+	cpub := &fakeCandidatePublisher{fakeEntityPublisher: f.epub}
+	f.rt.SetStoryPublisher(cpub)
+	return &analysisFixture{entityFixture: f, cpub: cpub}
+}
+
 func TestStoryEntitiesBackfillAsksOnlyStoriesWithNoRecord(t *testing.T) {
-	f := newAnalysisFixture(t)
+	f := newBackfillFixture(t)
 	ctx := context.Background()
 	var docs []string
 	for i := 0; i < 3; i++ {
@@ -89,6 +97,7 @@ func TestStoryEntitiesBackfillAsksOnlyStoriesWithNoRecord(t *testing.T) {
 	// D6: a story with only its seed is not asked.
 	seedOnly := openStory(t, f.s, f.owner, f.computer, "open-seed", "A story not written yet")
 	// D2: off refuses.
+	f.turnOff(t)
 	if _, err := f.rt.StoryEntitiesBackfill(ctx, f.owner, f.computer, "batch-1", 10); err == nil {
 		t.Fatal("the backfill ran with research.related_story off")
 	}
@@ -132,7 +141,7 @@ func TestStoryEntitiesBackfillAsksOnlyStoriesWithNoRecord(t *testing.T) {
 
 // The Texture controller reads the quiet round as no work (D5).
 func TestStoryEntitiesBackfillRoundLeavesTextureNoWork(t *testing.T) {
-	f := newAnalysisFixture(t)
+	f := newBackfillFixture(t)
 	ctx := context.Background()
 	doc := seedStory(t, f.s, f.owner, f.computer, "doc-quiet", "A quiet story", "A harbor reopens after the storm.")
 	f.turnOn(t)
@@ -173,7 +182,7 @@ func TestStoryEntitiesBackfillRoundLeavesTextureNoWork(t *testing.T) {
 }
 
 func TestStoryEntitiesBackfillScanIsBoundedAndGoesOn(t *testing.T) { // D7
-	f := newAnalysisFixture(t)
+	f := newBackfillFixture(t)
 	f.turnOn(t)
 	ctx := context.Background()
 	defer func(n int) { storyEntitiesBackfillScanMax = n }(storyEntitiesBackfillScanMax)
@@ -201,7 +210,7 @@ func TestStoryEntitiesBackfillScanIsBoundedAndGoesOn(t *testing.T) { // D7
 }
 
 func TestStoryEntitiesBackfillRecordsAStoryAboutNone(t *testing.T) { // D8
-	f := newAnalysisFixture(t)
+	f := newBackfillFixture(t)
 	f.turnOn(t)
 	ctx := context.Background()
 	doc := seedStory(t, f.s, f.owner, f.computer, "doc-none", "An essay on patience", "Patience is a virtue that most of us forget.")
@@ -231,7 +240,7 @@ func TestStoryEntitiesBackfillRecordsAStoryAboutNone(t *testing.T) { // D8
 // Review 327 Nit 4: a scan bound under one still reads a story, and never
 // panics.
 func TestStoryEntitiesBackfillScanBoundIsAtLeastOne(t *testing.T) {
-	f := newAnalysisFixture(t)
+	f := newBackfillFixture(t)
 	f.turnOn(t)
 	defer func(n int) { storyEntitiesBackfillScanMax = n }(storyEntitiesBackfillScanMax)
 	storyEntitiesBackfillScanMax = 0
@@ -248,7 +257,7 @@ func TestStoryEntitiesBackfillScanBoundIsAtLeastOne(t *testing.T) {
 // cursor to go on from, so its receipt returns before the guest server's
 // write timeout (docs/problems/related-review-act-outlives-its-request-2026-10-27.md).
 func TestStoryEntitiesBackfillWallBoundReturnsThePartialReceipt(t *testing.T) {
-	f := newAnalysisFixture(t)
+	f := newBackfillFixture(t)
 	f.turnOn(t)
 	ctx := context.Background()
 	defer func(d time.Duration) { storyEntitiesBackfillWallMax = d }(storyEntitiesBackfillWallMax)

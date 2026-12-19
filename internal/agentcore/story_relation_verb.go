@@ -28,7 +28,8 @@ import (
 //
 // What it guarantees:
 //   - research only, and only on a computer whose owner turned on the
-//     research.related_story setting (off by default; off is the rollback);
+//     research.related_story setting (on by default; off is the rollback,
+//     refusing the verb and recording nothing);
 //   - a relation rests on a System 1 answer of this run: the receipt must be
 //     an answered system1.judgment event of this run and computer, the
 //     question must be in it, and the relation must be one of its choices; the

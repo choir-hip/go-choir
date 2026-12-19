@@ -180,6 +180,7 @@ func TestRelateIsResearchOnlyAndOffUntilTheOwnerTurnsItOn(t *testing.T) { // E1
 	receipt := f.judgedEntity(t, "run-e1", "q1")
 	ent := newVucic(receipt, "q1", types.EntityRoleCentral)
 
+	f.turnOff(t)
 	if _, err := f.attach(agentprofile.Research, "run-e1", ent); err == nil || !strings.Contains(err.Error(), "research.related_story") {
 		t.Fatalf("setting off: err = %v, want the refusal to name research.related_story", err)
 	}

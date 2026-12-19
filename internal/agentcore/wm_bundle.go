@@ -1338,6 +1338,7 @@ func (rt *Runtime) worldMachineFrameContext(ctx context.Context, ownerID, comput
 		if len(relSummaries) > 0 {
 			candRel := make([]texturewrite.FrameRelated, 0, len(relSummaries))
 			for _, r := range relSummaries {
+				route, readURL := rt.relatedStoryRoute(ctx, ownerID, computerID, r.DocID)
 				candRel = append(candRel, texturewrite.FrameRelated{
 					DocID:            r.DocID,
 					EventID:          r.EventID,
@@ -1347,6 +1348,8 @@ func (rt *Runtime) worldMachineFrameContext(ctx context.Context, ownerID, comput
 					SharedEntities:   r.SharedEntities,
 					Summary:          r.Summary,
 					ProvenanceLabels: types.NewLabelSet(r.ProvenanceLabels...).Strings(),
+					Route:            route,
+					ReadURL:          readURL,
 				})
 			}
 			keptRelated, _ = texturewrite.BoundFrameRelated(texturewrite.FrameRelatedHeader, candRel)
