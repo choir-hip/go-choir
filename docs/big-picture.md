@@ -30,7 +30,7 @@ Each fact below says how it is known: **measured** (a command was run),
 | Computer | user computers, all on Node B | an organisation computer; a computer on a person's desktop |
 | Host | Node B (production). Node A (a Nix builder, an agents VM, a runner VM and the off-host backup target, all declared in the Mike repository) | Node A as a Choir host; a third machine; a person's desktop |
 | Service | Autopaper; podcast work; mail; the model gateway | a vault; pictures; transcription on a server; builders and landers as VMs the platform places |
-| Client | the web desktop at choir.news; Autoradio on iPhone (App Store, 2026-11-25); Autoradio on Android (4 of 28 journeys proved, read); the `choir` command; `choir mcp`; the Mac app in `cmd/desktop` (a window and a one-way follower; it runs no VM, read) | Mike, as a chat client; outside agents (Claude Code, Codex) through the command and MCP |
+| Client | the web desktop at choir.news; Autoradio on iPhone (App Store, 2026-11-25); Autoradio on Android (4 of 28 journeys proved, read; on hold until marketing readiness, owner 2026-12-19); the `choir` command; `choir mcp`; the Mac app in `cmd/desktop` (a window and a one-way follower; it runs no VM, read) | Mike, as a chat client; outside agents (Claude Code, Codex) through the command and MCP |
 
 A chatbot is one client among several (owner, this session): good for
 debugging a computer and for using it as a tool, and not something to put
@@ -340,6 +340,40 @@ The lead's reading, not the owner's words: item 1 is stations H1, H0, H2
 and R1 of [the multi-host design](design/multi-host-2026-12-02.md); the
 Mac as a site (A1) belongs with item 4. This order replaces the version
 table above where the two disagree.
+
+## The product sequence to marketing (owner, 2026-12-19)
+
+**Android is on hold until marketing readiness.** That unblocks the immediate
+Exact 3 cutover on iOS and Web. The owner's refined product sequence to
+marketing:
+
+1. **Design touches:** Exact 3 cutover plus continuous persistent GPU
+   **Simplex** (`simplex.bin` cross-launch state).
+2. **App onboarding and on-device model configuration streamlining.**
+3. **Signed-out / no-Choir-computer local voice turns and retrieval.**
+4. **Autoradio desk in the Choir computer and K9 listener learning** (clip
+   length, listen versus skip).
+5. **Recording, publishing and distributing takes unified into the Automated
+   Media Team / Metaplatform.**
+6. **Autopaper K9 revisit and sparse, dynamically grown hierarchical beats**
+   (`AI -> Multi-Agent Systems / Multiplayer AI -> Choir` seeded; autonomous
+   GitHub and sandbox code reporting on Choir and OSS tech).
+7. **Rights-clean Image Corpus plus on-demand generation** serving Texture,
+   Autoradio, Dynamic Island, and Social.
+8. **Better email and external data sources.**
+9. **Marketing launch** powered by Choir's own Automated Media Team, which is
+   also offered as a flagship paid product: "let Choir automate your own media
+   team!".
+
+**Metaplatform insight:** listening to news alone does not inspire people to
+record takes. Automating multi-platform content publishing (X, Bluesky,
+LinkedIn, audiograms, newsletters) turns Choir into a metaplatform and a key
+distribution channel.
+
+The live campaign tracks this sequence as K13-K16, working in parallel beside
+K9, with three decoupling seams: Listener Feedback Event, Story/Segment Image
+Attachment, and Take & Distribution Draft API. See
+[the campaign](definitions/choir-campaign-2026-11-27.md).
 
 ## Designs that already cover parts of this
 
