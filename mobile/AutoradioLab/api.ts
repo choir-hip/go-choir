@@ -53,11 +53,11 @@ export async function getText(path: string, query: Query = {}): Promise<string> 
 export type Reply = { body: unknown; serverTime: number | null; raw: string };
 
 /** GET a public route. Throws on a transport error, a status outside 200 to 299 or a body that is not JSON. */
-export async function getJSON(path: string, query: Query = {}): Promise<Reply> {
+export async function getJSON(path: string, query: Query = {}, timeoutMs?: number): Promise<Reply> {
   const started = clock.ms > 0 ? clock.ms : 0;
   const reqGen = generation;
   let response: Response;
-  try { response = await fetch(url(path, query), { method: 'GET', headers: { accept: 'application/json' }, exactTimeout: TIMEOUT_MS } as RequestInit); }
+  try { response = await fetch(url(path, query), { method: 'GET', headers: { accept: 'application/json' }, exactTimeout: timeoutMs ?? TIMEOUT_MS } as RequestInit); }
   catch (e) { noteHttp('GET', path, 0, started, timedOut(e) ? 'timeout' : 'network', reqGen); throw e; }
   if (!response.ok) {
     noteHttp('GET', path, response.status, started, 'http_error', reqGen);

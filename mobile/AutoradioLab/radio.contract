@@ -19,12 +19,42 @@ use Card, Btn, SectionHeader, RowRule, BarClear, ChoiceWord, StackVp from "./ui.
 use MastheadRule, CeramicDivider, OnAirPulse from "./ornament.contract"
 use AccountView from "./account-state-types.contract"
 use PaperFront from "./paper-types.contract"
+use SettingsTime from "./settings-types.contract"
 use QueueScrub from "./queue.contract"
 use tIn, tOut, tLayout, tRiseInOf, tRiseOutOf from "./transitions.contract"
 use TetraMark, tRest from "./tetramark.contract"
 
-// Triangle wave in [0, 1] for full-screen DVD-style wall bouncing on the loading screen.
+// Triangle wave in [0, 1] and deterministic per-launch pseudo-random helpers for full-screen DVD wall bouncing (seeded from exactTime's launch stamp).
 fn dvdTri(z: number): number = sum([z - 2 * floor(z / 2)].map(w => 1 - max(1 - w, w - 1)))
+fn dvdFrac(v: number): number = v - floor(v)
+fn dvdHash(s: number, k: number, o: number): number = dvdFrac(sin(s * k + o) * 43758.5453)
+
+// Isolated launch bouncer: only this tiny leaf injects `mkT` and `vp`, and moves via `translate` (no per-frame layout), so RadioPage never re-evaluates 60x/sec once loaded.
+component RadioLoadingBouncer
+  inject
+    th: Theme
+    vp: StackVp
+    mkT: number
+    stime: SettingsTime
+  derive loadingFrom = tRest()
+  derive dvdSeed = stime.epochAtZero - 100000 * floor(stime.epochAtZero / 100000)
+  derive xFrac = 0.14 + 0.72 * dvdHash(dvdSeed, 0.137, 1.1)
+  derive yFrac = 0.14 + 0.72 * dvdHash(dvdSeed, 0.293, 2.7)
+  derive ang = 0.44 + 0.7 * dvdHash(dvdSeed, 0.419, 4.3)
+  derive sx = dvdHash(dvdSeed, 0.577, 5.9) < 0.5 ? -1 : 1
+  derive sy = dvdHash(dvdSeed, 0.719, 7.3) < 0.5 ? -1 : 1
+  derive vx = 132 * cos(ang)
+  derive vy = 132 * sin(ang)
+  derive px0 = sx < 0 ? 2 - xFrac : xFrac
+  derive py0 = sy < 0 ? 2 - yFrac : yFrac
+  derive dvdSpanX = max(20, vp.width - 116)
+  derive dvdSpanY = max(20, vp.height - 320)
+  derive dvdT = mkT / 1000
+  derive dvdX = th.reducedMotion ? max(16, (vp.width - 84) / 2) : 16 + dvdSpanX * dvdTri(px0 + dvdT * vx / dvdSpanX)
+  derive dvdY = th.reducedMotion ? max(68, (vp.height - 200) / 2) : 68 + dvdSpanY * dvdTri(py0 + dvdT * vy / dvdSpanY)
+  view
+    box position="absolute" left=0 top=0 translate=`${dvdX}px ${dvdY}px` width=84 height=84 pointer-events="none" testId="radio-loading-bouncer"
+      TetraMark(motion="working", prev="working", since=0, from=loadingFrom, level=0, fixed=[], size=84, testId="radio-loading-mark")
 
 // The take flow, once: recording, the wait, the review (transcript, Re-record, Discard, Publish), the notice and the line after a publish.
 // The page draws it directly under the on-air section whenever it has something to show (a take is under way, a notice, a take just published);
@@ -117,8 +147,6 @@ component StageTitleText
 component TransportDeck
   inject
     th: Theme
-    vp: StackVp
-    mkT: number
     rp: RadioPageInfo
     qv: QueueInfo
     tp: TakesPageInfo
@@ -169,8 +197,6 @@ component TransportDeck
 component RadioPage
   inject
     th: Theme
-    vp: StackVp
-    mkT: number
     rp: RadioPageInfo
     rpfacts: RadioPageFacts
     tp: TakesPageInfo
@@ -212,13 +238,6 @@ component RadioPage
   derive publicPaper = (acs.state == "signedOut" or acs.state == "locked" or acs.state == "rejected" or acs.state == "noSignIn") and pfront.routes.length > 0
   derive hydrated = rpfacts.ready
   derive loading = hydrated == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error" and publicPaper == false
-  derive loadingFrom = tRest()
-  // Full-screen DVD-style wall bounce for the launch Tetramark (owner, 2026-12-18); centered under Reduce Motion.
-  derive dvdSpanX = max(20, vp.width - 116)
-  derive dvdSpanY = max(20, vp.height - 300)
-  derive dvdT = mkT / 1000
-  derive dvdX = th.reducedMotion ? (vp.width - 84) / 2 : 16 + dvdSpanX * dvdTri(0.5 + dvdT * 108 / dvdSpanX)
-  derive dvdY = th.reducedMotion ? (vp.height - 200) / 2 : 68 + dvdSpanY * dvdTri(0.45 + dvdT * 82 / dvdSpanY)
   derive openIsWeb = rp.openAddress.startsWith("http://") or rp.openAddress.startsWith("https://")
   derive singleBuiltTitle = match rp.builtOn.at(0) { case some(b) => (rp.builtOn.length == 1 ? b.title : ""), case none => "" }
   derive bylineSource = (rp.source != "" and rp.source != rp.title and rp.source != singleBuiltTitle and rp.stageBadge.includes(rp.source) == false) ? rp.source : ""
@@ -233,8 +252,7 @@ component RadioPage
       // Launch: facts have not hydrated and nothing is on air yet. The Tetramark glides across the full screen bouncing off walls (classic DVD style) while running its four fluid styles instead of flashing "Nothing is on air."
       if loading
         box flex=1 min-height=0 width="100%" position="relative" overflow="hidden" background-color=th.paper testId="radio-loading"
-          box position="absolute" left=dvdX top=dvdY width=84 height=84 pointer-events="none" testId="radio-loading-bouncer"
-            TetraMark(motion="working", prev="working", since=0, from=loadingFrom, level=0, fixed=[], size=84, testId="radio-loading-mark")
+          RadioLoadingBouncer()
           column position="absolute" left=0 right=0 bottom=128 align-items="center" pointer-events="none"
             text "Tuning in…" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="radio-loading-label"
       else

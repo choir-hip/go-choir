@@ -57,7 +57,7 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 
 /** A mutation in flight (or called for): `due` is a pulse that said the work is due and the mutation not started yet, `running` the mutation's body. Each goes stale (WORK_STALE_MS) so a continuation that never ends cannot stop the radio. */
 type Flag = { phase: 'due' | 'running'; at: number; key?: string };
-type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; lastRadioTick: number; lastHoldDone?: { sig: string; dsSeq: number; at: number }; restoreFails: number; restoreTold: boolean; pulses: number; beatHalfSec: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; stories: { route: string; title: string }[] }; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(): Promise<unknown>; native?: NativeReader; bootPreview?: { gen: number; raw: string; sheet: Sheet }; bootPreviewMissing?: number; launchBootNoted: boolean; launchContentNoted: boolean; launchRestoredNoted: boolean };
+type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; lastRadioTick: number; lastHoldDone?: { sig: string; dsSeq: number; at: number }; restoreFails: number; restoreTold: boolean; pulses: number; beatHalfSec: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; stories: { route: string; title: string }[] }; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(timeoutMs?: number): Promise<unknown>; native?: NativeReader; bootPreview?: { gen: number; raw: string; sheet: Sheet }; bootPreviewMissing?: number; launchBootNoted: boolean; launchContentNoted: boolean; launchRestoredNoted: boolean };
 let radio: Radio | undefined;
 
 /** Fresh state (tests; a sign-out wipes through `wipeRadio`). */
@@ -205,9 +205,9 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
   });
   state.rt = rt;
   if (!storage) rt.markRestored();                                // no storage (a host without app storage, a test): there is no file to read
-  const front = async (): Promise<unknown> => {
+  const front = async (timeoutMs?: number): Promise<unknown> => {
     let body: unknown, stories: Story[];
-    try { body = (await fetchFrontReply(FRONT_LIMIT)).body; await yieldTurn('front list received'); stories = parseList(body); state.frontFresh = true; }
+    try { body = (await fetchFrontReply(FRONT_LIMIT, timeoutMs ? { timeoutMs } : undefined)).body; await yieldTurn('front list received'); stories = parseList(body); state.frontFresh = true; }
     catch (e) {
       // Offline: the radio opens from the paper's last good front list (paper.ts keeps it for an offline start) and the desk is not asked; the error stands for the caller.
       stories = (await listing('', storage as never)).stories;
@@ -665,7 +665,8 @@ async function frontWithin(r: Radio, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined, late: Promise<void>;
   try { late = new Promise<void>((res) => { timer = setTimeout(res, ms); }); } catch { return; }      // no timer here (an answer that has replied): no wait, the opening goes without
   r.frontTriedAt = clock.ms > 0 ? clock.ms : 0;
-  await Promise.race([r.fetchFront().then(() => undefined, () => undefined), late]);
+  // Pass `ms` as `exactTimeout` too so worker-placed Hermes (where setTimeout does not preempt an awaited fetch) enforces the same 2 s bound natively.
+  await Promise.race([r.fetchFront(ms).then(() => undefined, () => undefined), late]);
   if (timer !== undefined) clearTimeout(timer);
 }
 

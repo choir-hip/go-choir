@@ -31,8 +31,9 @@ let frontInflight: { gen: number; limit: number; p: Promise<Reply> } | null = nu
 let frontCache: { gen: number; limit: number; at: number; reply: Reply } | null = null;
 let frontEpoch = 0;
 
-/** Shared GET /api/platform/publications/front with in-flight coalescing (let-go safe) and short-TTL reuse across paper, radio and content sync. */
-export async function fetchFrontReply(limit = LIST_LIMIT, opts?: { force?: boolean }): Promise<Reply> {
+/** Shared GET /api/platform/publications/front with in-flight coalescing (let-go safe) and short-TTL reuse across paper, radio and content sync.
+ *  When `opts.timeoutMs` is given (e.g. launch `frontWithin`), pass it directly as `exactTimeout` and skip coalescing onto a slower full-timeout in-flight request (worker-placed timers do not preempt an awaited fetch). */
+export async function fetchFrontReply(limit = LIST_LIMIT, opts?: { force?: boolean; timeoutMs?: number }): Promise<Reply> {
   const gen = accountGeneration();
   const want = Math.max(limit, LIST_LIMIT);
   const now = clock.ms;
@@ -40,20 +41,20 @@ export async function fetchFrontReply(limit = LIST_LIMIT, opts?: { force?: boole
     if (frontCache && frontCache.gen === gen && frontCache.limit >= want && now > 0 && frontCache.at > 0 && now >= frontCache.at && now - frontCache.at < FRONT_FRESH_MS) {
       return frontCache.reply;
     }
-    if (frontInflight && frontInflight.gen === gen && frontInflight.limit >= want) {
+    if (!opts?.timeoutMs && frontInflight && frontInflight.gen === gen && frontInflight.limit >= want) {
       try { return await frontInflight.p; }
       catch (e) { if (!refusedHere(e)) throw e; /* the starter answer was let go: fall through and fetch in this answer */ }
     }
   }
   const ep = frontEpoch;
   let mine!: Promise<Reply>;
-  mine = getJSON(FRONT_PATH, { limit: want })
+  mine = getJSON(FRONT_PATH, { limit: want }, opts?.timeoutMs)
     .then((reply) => {
       if (gen === accountGeneration() && ep === frontEpoch) frontCache = { gen, limit: want, at: clock.ms, reply };
       return reply;
     })
     .finally(() => { if (frontInflight?.p === mine) frontInflight = null; });
-  frontInflight = { gen, limit: want, p: mine };
+  if (!opts?.timeoutMs) frontInflight = { gen, limit: want, p: mine };
   return mine;
 }
 /** The last good front list, kept for an offline start. */

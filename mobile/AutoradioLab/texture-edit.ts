@@ -129,7 +129,7 @@ const same = (a: string, b: string): boolean => a === b || Body.canon(a) === Bod
 export const PENDING_DIR = 'app:/data/texture-pending';
 /** One network call of the editor ends in this: a link that answers nothing must not hold a document's queue. The unsent text is on disk before any call. */
 export const NET_TIMEOUT_MS = 20_000;
-export type Net = { json(path: string, opts?: { method?: 'GET' | 'POST'; body?: unknown }): Promise<Reply> };
+export type Net = { json(path: string, opts?: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number }): Promise<Reply> };
 export type Info = { status: string; label: string; notice: string; address: string; editable: boolean; writable: boolean; kept: string; hasKept: boolean; waiting: number; stamp: number; head: string; opened: boolean };
 export type Deps = { net: Net; storage: Storage | undefined; account: string; timeoutMs?: number };
 type Entry = { text: string; from: string | null; base: string; key: string };
@@ -186,7 +186,8 @@ export class Editor {
     if (this.dead) throw new Error('the editor was closed');
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('timeout: no answer from the computer')), this.timeoutMs); });
-    try { const r = await Promise.race([this.net.json(path, opts), late]); if (this.dead) throw new Error('the editor was closed'); return r; } finally { clearTimeout(timer); }
+    // Forward `timeoutMs` into `authedJSON` (`exactTimeout`) so worker-placed Hermes enforces the 20 s bound natively without waiting for the 120 s default.
+    try { const r = await Promise.race([this.net.json(path, { ...opts, timeoutMs: this.timeoutMs }), late]); if (this.dead) throw new Error('the editor was closed'); return r; } finally { clearTimeout(timer); }
   }
   // ----------------------------------------------------------------------------------------------------------------- the file: read once, one writer
   private ready(): Promise<void> {

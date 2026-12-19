@@ -28,22 +28,23 @@ EYE = 8
 TAU = 6.2831853
 
 NEEDLES = (
-    "fn tPer(m: string): number = m == \"working\" ? 4.2 : (m == \"playing\" ? 4.8 : (m == \"listening\" ? 3.2 : 7.2))",
+    "fn tPer(m: string): number = m == \"working\" ? 3.6 : (m == \"playing\" ? 4.6 : (m == \"listening\" ? 3.0 : 6.8))",
     "m == \"working\" ? 1 : (m == \"playing\" ? 0.78 : (m == \"listening\" ? 0.6 + 0.4 * tclamp(lv) : 0.28))",
     "fn tSeq(): number[] = [0, 1, 2, 3, 1, 3, 0, 2, 3, 2, 0, 1]",
     "fn tbump(x: number): number = 0.5 - 0.5 * cos(6.2831853 * x)",
-    "fn tGlide(u: number, a: number): number = u + a * (sin(6.2831853 * u) - 0.5 * sin(12.5663706 * u)) / 6.2831853",
+    "fn tEdgeTurn(u: number): number = tquint(tclamp((u - 0.08) / 0.84))",
+    "fn tEdge(i: number): number = i == 0 ? 0.953 : (i == 1 ? -1.176 : 3.105)",
     "(sty * 3 + floor(ee / T)) % 12",
     "fn tcf(ph: number[], k: number): number = tat(ph, 6 + k)",
     # the blade
     "tbl(tat(z, 1) * (tcf(ph, 15) * sin(b) + tcf(ph, 21) * sin(2 * b + 1)), tat(z, 1) * tcf(ph, 16) * (0.5 - 0.5 * cos(b)), 1 + tat(z, 1) * tcf(ph, 17) * (0.5 - 0.5 * cos(b)), 1 - tat(z, 1) * tcf(ph, 18) * (0.5 - 0.5 * cos(b)), tat(z, 1) * tat(z, 2) * tcf(ph, 19) * (0.5 + 0.5 * sin(b)))",
     "tarr([tat(z, 0) - i * tcf(ph, 14)].map(b =>",
     # the whole
-    "tat(ph, 5) == 1 ? (tat(z, 4) + tGlide(tat(z, 3), tcf(ph, 13))) * 2.0943951 : (tat(ph, 5) == 2 ? tGlide(tat(z, 3), tcf(ph, 13)) * 6.2831853 : tat(z, 1) * tcf(ph, 20) * sin(tat(z, 0)))",
+    "tat(ph, 5) == 1 ? (tat(z, 4) + tEdgeTurn(tat(z, 3))) * 2.0943951 : (tat(ph, 5) == 2 ? tEdgeTurn(tat(z, 3)) * 6.2831853 : tat(z, 1) * tcf(ph, 20) * sin(tat(z, 0)))",
     "tat(z, 1) * tat(z, 2) * tcf(ph, 0) * (1 + tcf(ph, 1) * sin(tcf(ph, 2) * tat(z, 0) + tcf(ph, 3)))",
-    "tcf(ph, 4) + tcf(ph, 5) * tat(z, 0), tcf(ph, 6) + tcf(ph, 7) * sin(tat(z, 0))",
+    "tEdge(tat(z, 4) % 3) + tcf(ph, 4) + tcf(ph, 5) * tat(z, 0), tcf(ph, 6) + tcf(ph, 7) * sin(tat(z, 0))",
     "tat(z, 1) * tat(z, 2) * tcf(ph, 8) * (0.55 + 0.45 * sin(tcf(ph, 9) * tat(z, 0) + tcf(ph, 10)))",
-    "1 + tat(z, 1) * tcf(ph, 11), 1, tat(z, 2) < 0.85 ? tat(z, 1) * 0.13 * (0.82 * sin(tat(z, 0)) - 0.285 * sin(2 * tat(z, 0))) : tat(z, 1) * tcf(ph, 22) * sin(tat(z, 0) + 1), tat(z, 2) < 0.85 ? tat(z, 1) * 0.13 * (0.57 * sin(tat(z, 0)) + 0.41 * sin(2 * tat(z, 0))) : tat(z, 1) * tcf(ph, 12) * sin(tat(z, 0))",
+    "1 + tat(z, 1) * tcf(ph, 11), 1, tat(z, 2) < 0.85 ? tat(z, 1) * 0.105 * (0.82 * sin(tat(z, 0)) - 0.285 * sin(2 * tat(z, 0))) : tat(z, 1) * tcf(ph, 22) * sin(tat(z, 0) + 1), tat(z, 2) < 0.85 ? tat(z, 1) * 0.105 * (0.57 * sin(tat(z, 0)) + 0.41 * sin(2 * tat(z, 0))) : tat(z, 1) * tcf(ph, 12) * sin(tat(z, 0))",
     "[6.2831853 * tat(ph, 1), tbump(tat(ph, 1)) * tat(ph, 4), tat(ph, 3), tat(ph, 1), tat(ph, 0)]",
     # the drawing
     "max(8 - (tat(mq, 6) * tat(p, 0) + tat(mq, 7) * tat(p, 1) + tat(mq, 8) * tat(p, 2)), 4)",
@@ -89,6 +90,10 @@ def settle(x): c = min(1, max(0, x)); return 1 - (1 - c) ** 3 * math.cos(4.71238
 def spring(x): c = min(1, max(0, x)); return (1 - c) ** 3 * math.cos(7.853982 * c)
 
 
+def edge_turn(u): return quint((u - 0.08) / 0.84)
+def edge_axis(i): return 0.953 if i == 0 else (-1.176 if i == 1 else 3.105)
+
+
 def blade_p(c, g, ks, w, i):
     b = w - i * c[14]
     bump = 0.5 - 0.5 * math.cos(b)
@@ -99,13 +104,13 @@ def phrase(style, u, gain, ks, slot=0, kind=0):
     """The 24 numbers of tPhrase: [roll, tumble, az, el, beta, sc, al, dx, dy, 3 x (phase, spread, length, scale, beta)]."""
     c = CO[style]
     w, g = TAU * u, env(u) * gain
-    roll = (slot + glide(u, c[13])) * 2.0943951 if kind == 1 else (glide(u, c[13]) * TAU if kind == 2 else g * c[20] * math.sin(w))
+    roll = (slot + edge_turn(u)) * 2.0943951 if kind == 1 else (edge_turn(u) * TAU if kind == 2 else g * c[20] * math.sin(w))
     tumble = g * ks * c[0] * (1 + c[1] * math.sin(c[2] * w + c[3]))
-    az, el = c[4] + c[5] * w, c[6] + c[7] * math.sin(w)
+    az, el = edge_axis(slot % 3) + c[4] + c[5] * w, c[6] + c[7] * math.sin(w)
     beta = g * ks * c[8] * (0.55 + 0.45 * math.sin(c[9] * w + c[10]))
     if ks < 0.85:
-        dx = g * 0.13 * (0.82 * math.sin(w) - 0.285 * math.sin(2 * w))
-        dy = g * 0.13 * (0.57 * math.sin(w) + 0.41 * math.sin(2 * w))
+        dx = g * 0.105 * (0.82 * math.sin(w) - 0.285 * math.sin(2 * w))
+        dy = g * 0.105 * (0.57 * math.sin(w) + 0.41 * math.sin(2 * w))
     else:
         dx, dy = g * c[22] * math.sin(w + 1), g * c[12] * math.sin(w)
     sc = 1 + g * c[11]
@@ -193,7 +198,7 @@ def main():
                 for gain in gs:
                     for n in range(0, 801):
                         u = n / 800
-                        for kind, slot in (((0, 0), (1, 0), (1, 1), (1, 2)) if st == "working" else ((0, 0),)):
+                        for kind, slot in (((1, 0), (1, 1), (1, 2)) if st != "idle" else ((0, 0),)):
                             see(phrase(style, u, gain, ks, slot, kind), f"{st} style {style} ks {ks} gain {gain} slot {slot} u {u:.3f}", True)
             for n in range(0, 801):
                 see(phrase(1, n / 800, 1.0, ks, 0, 2), f"success ks {ks} u {n / 800:.3f}", True)
@@ -232,8 +237,8 @@ def main():
                                 want = (slot + (0 if u == 0 else 1)) * 2.0943951
                                 if abs(a - want) > 1e-6:
                                     sys.exit(f"FAIL: style {style} roll at u={u} is {a}, want {want}")
-                                if abs(abs(b - a) / h - 2.0943951) > 1e-3 * 2.0943951:
-                                    sys.exit(f"FAIL: style {style} roll slope at u={u} is {abs(b - a) / h}, want {2.0943951}")
+                                if abs(abs(b - a) / h) > 1e-4:
+                                    sys.exit(f"FAIL: style {style} roll slope at u={u} is {abs(b - a) / h}, want 0 (flat settle)")
                                 continue
                             neutral = 1 if k in (5, 6, 11, 12, 16, 17, 21, 22) else 0   # the scales, alpha and the lengths
                             if k in (2, 3):             # the axis is free when the tumble is 0

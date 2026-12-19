@@ -7,16 +7,15 @@
 // Reduce Motion: a still pose per motion, and a cross-fade of alpha when it changes.
 //
 // The continuous motions (idle, working, playing, listening) run in PHRASES (owner, 2026-12-18: "smoothly continuously cycle between
-// them since they all start and end at the neutral position"). A phrase of period T has phase u in [0, 1) and an envelope
-// env(u) = 0.5 - 0.5 cos(2 pi u): zero, with zero slope, at both ends. Every departure from the brand drawing (tumble, beta, the
-// scale, the move, each blade's phase, spread, length, scale and beta) is multiplied by env(u), so at u = 0 and u = 1 the mark is
-// exactly the brand drawing and has no velocity: the next phrase begins there, in another of the four styles, and nothing is
-// cross-faded and one style is evaluated per frame. The roll of "working" is the exception that is not a departure: it advances
-// 120 degrees a phrase by the glide tGlide, whose value and slope are 0 and 1 at u = 0 and 1 for every amplitude, so the mark
-// passes through each rotated drawing at a constant speed. Four styles (a row of tCo each): 0 Liquid Silk, 1 Kinetic Sculpture,
-// 2 Porcelain Drift, 3 Fluid Classic Wave. The style of phrase n is read from a 12-step sequence started by the root's `mkStyle`.
-// Only the blades are drawn, lit by the way each faces: there is no filled solid (owner: a light sharp pyramid emerging as the
-// mark turned "is too obvious").
+// them since they all start and end at the neutral position", and "for the 3d rotation, it would be cool to rotate along an edge then
+// flatten, so the 3d rotation turns into a 120 degree rotation"). A phrase of period T has phase u in [0, 1) and an envelope
+// env(u) = 0.5 - 0.5 cos(2 pi u): zero, with zero slope, at both ends. Every departure from the flat brand drawing (tumble, beta, scale,
+// move, each blade's phase, spread, length, scale and beta) is multiplied by env(u). In active motions (working, playing, listening) each
+// phrase hinges up in 3D along one of the mark's three physical edges (tEdge: 54.6 deg, -67.4 deg, 177.9 deg), sweeps smoothly through
+// +120 degrees while lifted (tEdgeTurn, quintic ease with zero slope at both ends), and flattens cleanly back onto the plane at the
+// 120-degree-rotated neutral pose before lifting off the next edge in the next style. Four styles (a row of tCo each): 0 Edge-Fold 120,
+// 1 Kinetic Edge-Swing 120, 2 Porcelain Edge-Glide 120, 3 Fluid Blade-Wave 120. The style of phrase n is read from a 12-step sequence
+// started by the root's `mkStyle`. Only the blades are drawn, lit by the way each faces: there is no filled solid.
 use Theme from "@choir/autoradio"
 use RadioInfo from "@choir/autoradio"
 use PageScroll, Btn, dyn from "./ui.contract"
@@ -41,9 +40,11 @@ fn twrap(a: number): number = a - 6.2831853 * floor((a + 3.1415927) / 6.2831853)
 fn tquint(x: number): number = sum([tclamp(x)].map(c => c * c * c * (10 - 15 * c + 6 * c * c)))
 fn tSettle(x: number): number = sum([tclamp(x)].map(c => 1 - (1 - c) * (1 - c) * (1 - c) * cos(4.712389 * c)))
 fn tSpring(x: number): number = sum([tclamp(x)].map(c => (1 - c) * (1 - c) * (1 - c) * cos(7.853982 * c)))
-// The glide of a roll: 0 at u = 0, 1 at u = 1, and slope 1 at both for every a (so it joins a steady turn without a kink); it does not
-// run backward while a <= 0.5.
-fn tGlide(u: number, a: number): number = u + a * (sin(6.2831853 * u) - 0.5 * sin(12.5663706 * u)) / 6.2831853
+// The edge-turn ease: holds flat at 0 while the mark first hinges up off an edge (u in [0, 0.08]), sweeps smoothly through +120 deg
+// while lifted in 3D, and finishes at 1 with zero slope and curvature before the mark flattens onto the plane (u in [0.92, 1]).
+fn tEdgeTurn(u: number): number = tquint(tclamp((u - 0.08) / 0.84))
+// The three physical outer edge axes of the brand TetraMark (rad): top-right (54.6 deg), left (-67.4 deg), bottom (177.9 deg).
+fn tEdge(i: number): number = i == 0 ? 0.953 : (i == 1 ? -1.176 : 3.105)
 
 // 24 numbers from the nine whole-mark ones and three blades (phase, spread, length, scale, beta).
 fn tpose(roll: number, tumble: number, az: number, el: number, beta: number, sc: number, al: number, dx: number, dy: number, b0: number[], b1: number[], b2: number[]): number[] = [roll, tumble, az, el, beta, sc, al, dx, dy].concat(b0).concat(b1).concat(b2)
@@ -66,29 +67,30 @@ fn tError(ee: number): number[] = tarr([[min(1, ee / 0.9), tsmooth(ee / 0.12)]].
 
 // ---- the phrases ----
 // The period and the gain of each continuous motion (the gain is the size of its departures; listening grows with the mic level).
-fn tPer(m: string): number = m == "working" ? 4.2 : (m == "playing" ? 4.8 : (m == "listening" ? 3.2 : 7.2))
+fn tPer(m: string): number = m == "working" ? 3.6 : (m == "playing" ? 4.6 : (m == "listening" ? 3.0 : 6.8))
 fn tGain(m: string, lv: number): number = m == "working" ? 1 : (m == "playing" ? 0.78 : (m == "listening" ? 0.6 + 0.4 * tclamp(lv) : 0.28))
 // The style of phrase n from the 12-step sequence (no style twice in a row, the wrap included, each style three times), started by mkStyle.
 fn tSeq(): number[] = [0, 1, 2, 3, 1, 3, 0, 2, 3, 2, 0, 1]
-// One row per style, 23 numbers (read by tcf): 0 tumble amplitude, 1 its modulation, 2 its harmonic, 3 its phase, 4 axis azimuth,
-// 5 axis precession per turn of the phrase, 6 axis elevation, 7 its sway, 8 beta amplitude, 9 its harmonic, 10 its phase, 11 scale
-// swell, 12 vertical float, 13 the roll's glide amplitude, 14 the stagger between blades (rad), 15 each blade's phase swing, 16 spread,
-// 17 length swell, 18 scale dip, 19 blade beta, 20 roll sway (not working), 21 a second harmonic of the blade phase, 22 sideways drift.
+// One row per style, 23 numbers (read by tcf): 0 tumble amplitude (edge hinge), 1 its modulation, 2 its harmonic, 3 its phase,
+// 4 edge-axis offset, 5 edge-axis gentle precession, 6 axis elevation (near 0 = pure in-plane edge hinge), 7 elevation sway,
+// 8 beta amplitude, 9 its harmonic, 10 its phase, 11 scale swell, 12 vertical float, 13 glide amplitude (kept for one-shots),
+// 14 blade stagger (rad), 15 blade phase swing, 16 spread, 17 length swell, 18 scale dip, 19 blade beta, 20 roll sway (idle),
+// 21 second harmonic of blade phase, 22 sideways drift.
 fn tCo(): number[][] = [
-  [0.62, 0.35, 2, 0.5, 0.4, 1, 0.45, 0.2, 0.45, 1, -1.2, 0.04, 0.02, 0.32, 2.0943951, 0.3, 0.06, 0.06, 0.06, 0.22, 0.08, 0.05, 0],
-  [0.68, 0.4, 1, -1, 0.9, 2, 0.6, 0.25, 0.88, 1, -1.5707963, 0.05, 0.03, 0.2, 2.0943951, 0.18, 0.05, 0.05, 0.1, 0.35, 0.05, 0.03, 0],
-  [0.3, 0.3, 1.618, 0, 0, 0.5, 0.8, 0.1, 0.16, 1.618, 0.4, 0.02, 0.015, 0.1, 2.399, 0.1, 0.035, 0.03, 0.03, 0.1, 0.04, 0.06, 0.012],
-  [0.25, 0.2, 1, 0, 0, 0.3, 0.3, 0, 0.2, 1, 0, 0.03, 0.01, 0.25, 2.0943951, 0.35, 0.1, 0.08, 0.12, 0, 0, 0, 0]]
-// The head of a phrase's list (6 numbers: the phrase number, u, the style, the scale of the 3D motion, the gain, the roll kind: 0 sway,
-// 1 working's 120 degree glide, 2 a full turn) and then its style's row, so everything reads one list.
+  [0.78, 0.24, 1, -1.35, 0, 0, 0, 0.04, 0.42, 1, -1.2, 0.025, 0.02, 0.32, 2.0943951, 0.26, 0.055, 0.055, 0.055, 0.22, 0.08, 0.04, 0],
+  [0.72, 0.32, 1, -0.3, 0.08, 0.1, 0.12, 0.08, 0.78, 1, -1.5707963, 0.045, 0.025, 0.2, 2.0943951, 0.18, 0.05, 0.05, 0.09, 0.34, 0.05, 0.03, 0],
+  [0.52, 0.24, 1.618, 0, 0, 0.06, 0.08, 0.06, 0.2, 1.618, 0.4, 0.02, 0.015, 0.1, 2.399, 0.12, 0.035, 0.03, 0.03, 0.12, 0.04, 0.05, 0.012],
+  [0.42, 0.2, 1, 0.15, 0, 0, 0, 0, 0.22, 1, 0, 0.03, 0.01, 0.25, 2.0943951, 0.35, 0.09, 0.08, 0.11, 0.08, 0.06, 0.03, 0]]
+// The head of a phrase's list (6 numbers: the phrase number, u, the style, the scale of the 3D motion, the gain, the roll kind: 0 idle sway,
+// 1 edge-hinge 120 degree turn, 2 full turn) and then its style's row, so everything reads one list.
 fn tPhHead(h: number[]): number[] = tarr([h].map(g => g.concat(tarr(tCo(), tat(g, 2)))), 0)
-fn tPh(m: string, ee: number, sty: number, ks: number, lv: number): number[] = tarr([tPer(m)].map(T => tPhHead([floor(ee / T), ee / T - floor(ee / T), tat(tSeq(), (sty * 3 + floor(ee / T)) % 12), ks, tGain(m, lv), m == "working" ? 1 : 0])), 0)
+fn tPh(m: string, ee: number, sty: number, ks: number, lv: number): number[] = tarr([tPer(m)].map(T => tPhHead([floor(ee / T), ee / T - floor(ee / T), tat(tSeq(), (sty * 3 + floor(ee / T)) % 12), ks, tGain(m, lv), (m == "working" or m == "playing" or m == "listening") ? 1 : 0])), 0)
 // A phrase played once from the start, never repeated (success), of length T, in a style, with a roll kind.
 fn tPhOnce(ee: number, T: number, sty: number, ks: number, kind: number): number[] = tPhHead([0, min(1, ee / T), sty, ks, 1, kind])
 fn tcf(ph: number[], k: number): number = tat(ph, 6 + k)
 // Blade i of a phrase. z = [w, g, ks, u, slot]: w the angle, g = env(u) x gain, b the blade's own angle (staggered).
 fn tPhBlade(ph: number[], z: number[], i: number): number[] = tarr([tat(z, 0) - i * tcf(ph, 14)].map(b => tbl(tat(z, 1) * (tcf(ph, 15) * sin(b) + tcf(ph, 21) * sin(2 * b + 1)), tat(z, 1) * tcf(ph, 16) * (0.5 - 0.5 * cos(b)), 1 + tat(z, 1) * tcf(ph, 17) * (0.5 - 0.5 * cos(b)), 1 - tat(z, 1) * tcf(ph, 18) * (0.5 - 0.5 * cos(b)), tat(z, 1) * tat(z, 2) * tcf(ph, 19) * (0.5 + 0.5 * sin(b)))), 0)
-fn tPhrase(ph: number[]): number[] = tarr([[6.2831853 * tat(ph, 1), tbump(tat(ph, 1)) * tat(ph, 4), tat(ph, 3), tat(ph, 1), tat(ph, 0)]].map(z => tpose(tat(ph, 5) == 1 ? (tat(z, 4) + tGlide(tat(z, 3), tcf(ph, 13))) * 2.0943951 : (tat(ph, 5) == 2 ? tGlide(tat(z, 3), tcf(ph, 13)) * 6.2831853 : tat(z, 1) * tcf(ph, 20) * sin(tat(z, 0))), tat(z, 1) * tat(z, 2) * tcf(ph, 0) * (1 + tcf(ph, 1) * sin(tcf(ph, 2) * tat(z, 0) + tcf(ph, 3))), tcf(ph, 4) + tcf(ph, 5) * tat(z, 0), tcf(ph, 6) + tcf(ph, 7) * sin(tat(z, 0)), tat(z, 1) * tat(z, 2) * tcf(ph, 8) * (0.55 + 0.45 * sin(tcf(ph, 9) * tat(z, 0) + tcf(ph, 10))), 1 + tat(z, 1) * tcf(ph, 11), 1, tat(z, 2) < 0.85 ? tat(z, 1) * 0.13 * (0.82 * sin(tat(z, 0)) - 0.285 * sin(2 * tat(z, 0))) : tat(z, 1) * tcf(ph, 22) * sin(tat(z, 0) + 1), tat(z, 2) < 0.85 ? tat(z, 1) * 0.13 * (0.57 * sin(tat(z, 0)) + 0.41 * sin(2 * tat(z, 0))) : tat(z, 1) * tcf(ph, 12) * sin(tat(z, 0)), tPhBlade(ph, z, 0), tPhBlade(ph, z, 1), tPhBlade(ph, z, 2))), 0)
+fn tPhrase(ph: number[]): number[] = tarr([[6.2831853 * tat(ph, 1), tbump(tat(ph, 1)) * tat(ph, 4), tat(ph, 3), tat(ph, 1), tat(ph, 0)]].map(z => tpose(tat(ph, 5) == 1 ? (tat(z, 4) + tEdgeTurn(tat(z, 3))) * 2.0943951 : (tat(ph, 5) == 2 ? tEdgeTurn(tat(z, 3)) * 6.2831853 : tat(z, 1) * tcf(ph, 20) * sin(tat(z, 0))), tat(z, 1) * tat(z, 2) * tcf(ph, 0) * (1 + tcf(ph, 1) * sin(tcf(ph, 2) * tat(z, 0) + tcf(ph, 3))), tEdge(tat(z, 4) % 3) + tcf(ph, 4) + tcf(ph, 5) * tat(z, 0), tcf(ph, 6) + tcf(ph, 7) * sin(tat(z, 0)), tat(z, 1) * tat(z, 2) * tcf(ph, 8) * (0.55 + 0.45 * sin(tcf(ph, 9) * tat(z, 0) + tcf(ph, 10))), 1 + tat(z, 1) * tcf(ph, 11), 1, tat(z, 2) < 0.85 ? tat(z, 1) * 0.105 * (0.82 * sin(tat(z, 0)) - 0.285 * sin(2 * tat(z, 0))) : tat(z, 1) * tcf(ph, 22) * sin(tat(z, 0) + 1), tat(z, 2) < 0.85 ? tat(z, 1) * 0.105 * (0.57 * sin(tat(z, 0)) + 0.41 * sin(2 * tat(z, 0))) : tat(z, 1) * tcf(ph, 12) * sin(tat(z, 0)), tPhBlade(ph, z, 0), tPhBlade(ph, z, 1), tPhBlade(ph, z, 2))), 0)
 // A still blend of the poles (the lab's "pose:n").
 fn tPoseN(b: number): number[] = tpose(0, 0, 0, 0, b, 1, 1, 0, 0, tbl(0, 0, 1, 1, b), tbl(0, 0, 1, 1, b), tbl(0, 0, 1, 1, b))
 

@@ -131,11 +131,20 @@ live-updating timeline, battery, Hermes turn cost per answer. `perf` and
 
 ## Concurrency model [src]
 
-Main thread: runner, kernel, UIKit, all module entry points. Hermes: an engine
-thread (`js/src/engine.rs`) at `76cd50f9e`; at `de212e671` the manifest's
-`typescript.placement` is `main` (the default) or `worker`, and `worker` makes
-answers arrive `Later`, outside the action's transaction (`docs/reference.md:4665`;
-`docs/agent-pitfalls.md:956-958`). Package and module work: our queues;
+Main thread: UIKit and module entry points; Rust runtime, kernel and Contract
+`every(frame)` tasks run on Exact's single `Owner.shared` thread
+(`ExactCore/Owner.swift`). Hermes: an engine thread (`js/src/engine.rs`) at
+`76cd50f9e`; at `de212e671` the manifest's `typescript.placement` is `main`
+(the default, sharing `Owner.shared`) or `worker` (its own OS thread via
+`exact_data::Placed`), overridable per platform under `typescript.platforms.<p>.placement`.
+`AutoradioLab/app.json` sets `"placement": "worker"` for `ios`, `macos` and
+`android` (keeping `web` on `main`) so startup Hermes turns never block
+`every(frame)` animation on `Owner.shared`. On a worker: answers arrive `Later`,
+outside the action's transaction (`docs/reference.md:4665`;
+`docs/agent-pitfalls.md:1225-1226`), fire-and-forget storage writes are awaited
+before the answer returns (`storage.js:131`), and `setTimeout` does not preempt
+an awaited `fetch` or host call (`prelude.js:621-630`, so bounded HTTP calls
+must pass `exactTimeout`). Package and module work: our queues;
 replies from any thread are copied and hopped to main
 (`NativeModule.swift:55-60`). A stale (destroyed-instance) nonce is dropped
 and logged.

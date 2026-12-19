@@ -44,5 +44,12 @@
     "lab-one": { "idSuffix": ".lab.one", "name": "Autoradio 1 Dev", "env": { "APP_ID": "news.choir.autoradio.lab.one" } }
   },
   "audio_session": "playback",
-  "typescript": { "sources": { "fixtures": "../fixtures", "layouts": "../layouts", "themes": "../themes" } }
+  "typescript": {
+    "platforms": {
+      "ios": { "placement": "worker" },
+      "macos": { "placement": "worker" },
+      "android": { "placement": "worker" }
+    },
+    "sources": { "fixtures": "../fixtures", "layouts": "../layouts", "themes": "../themes" }
+  }
 }

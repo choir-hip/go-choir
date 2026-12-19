@@ -33,22 +33,24 @@ const rows = (): number[][] => {
 const CO = rows();
 const SEQ = TM.match(/fn tSeq\(\): number\[\] = \[([\d, ]+)\]/)![1].split(',').map(Number);
 
-// ---- the port of tPhrase / tPhBlade / tGlide ----
+// ---- the port of tPhrase / tPhBlade / tEdgeTurn / tEdge ----
 const env = (u: number): number => 0.5 - 0.5 * Math.cos(TAU * u);
-const glide = (u: number, a: number): number => u + (a * (Math.sin(TAU * u) - 0.5 * Math.sin(2 * TAU * u))) / TAU;
-const dglide = (u: number, a: number): number => 1 + a * (Math.cos(TAU * u) - Math.cos(2 * TAU * u));
-/** The 24 numbers of tPhrase. kind: 0 sway, 1 working's 120 degree glide, 2 a full turn. */
+const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
+const quint = (x: number): number => { const c = clamp01(x); return c * c * c * (10 - 15 * c + 6 * c * c); };
+const edgeTurn = (u: number): number => quint((u - 0.08) / 0.84);
+const edgeAxis = (i: number): number => (i === 0 ? 0.953 : i === 1 ? -1.176 : 3.105);
+/** The 24 numbers of tPhrase. kind: 0 idle sway, 1 edge-hinge 120 degree turn, 2 full turn. */
 function phrase(style: number, u: number, gain: number, ks: number, slot = 0, kind = 0): number[] {
   const c = CO[style];
   const w = TAU * u;
   const g = env(u) * gain;
-  const roll = kind === 1 ? (slot + glide(u, c[13])) * THIRD : kind === 2 ? glide(u, c[13]) * TAU : g * c[20] * Math.sin(w);
-  const dx = ks < 0.85 ? g * 0.13 * (0.82 * Math.sin(w) - 0.285 * Math.sin(2 * w)) : g * c[22] * Math.sin(w + 1);
-  const dy = ks < 0.85 ? g * 0.13 * (0.57 * Math.sin(w) + 0.41 * Math.sin(2 * w)) : g * c[12] * Math.sin(w);
+  const roll = kind === 1 ? (slot + edgeTurn(u)) * THIRD : kind === 2 ? edgeTurn(u) * TAU : g * c[20] * Math.sin(w);
+  const dx = ks < 0.85 ? g * 0.105 * (0.82 * Math.sin(w) - 0.285 * Math.sin(2 * w)) : g * c[22] * Math.sin(w + 1);
+  const dy = ks < 0.85 ? g * 0.105 * (0.57 * Math.sin(w) + 0.41 * Math.sin(2 * w)) : g * c[12] * Math.sin(w);
   const out = [
     roll,
     g * ks * c[0] * (1 + c[1] * Math.sin(c[2] * w + c[3])),
-    c[4] + c[5] * w,
+    edgeAxis(slot % 3) + c[4] + c[5] * w,
     c[6] + c[7] * Math.sin(w),
     g * ks * c[8] * (0.55 + 0.45 * Math.sin(c[9] * w + c[10])),
     1 + g * c[11],
@@ -73,9 +75,10 @@ describe('the four styles are read from the contract', () => {
     for (const r of CO) expect(r.length).toBe(23);
     // glide amplitudes 0.32, 0.20, 0.10, 0.25 (Liquid Silk, Kinetic Sculpture, Porcelain Drift, Fluid Classic Wave)
     expect(CO.map((r) => r[13])).toEqual([0.32, 0.2, 0.1, 0.25]);
-    // Kinetic Sculpture: tumble up to ~0.95 and beta up to ~0.88 (x the scale)
-    expect(CO[1][0] * (1 + CO[1][1])).toBeCloseTo(0.95, 2);
-    expect(CO[1][8]).toBeCloseTo(0.88, 2);
+    // Edge-Fold 120 and Kinetic Edge-Swing 120 keep strong 3D lift and near-in-plane edge hinges
+    expect(CO[0][6]).toBe(0);
+    expect(CO[1][0] * (1 + CO[1][1])).toBeCloseTo(0.9504, 2);
+    expect(CO[1][8]).toBeCloseTo(0.78, 2);
     // the glide never runs backward (slope 1 - 2a >= 0)
     for (const r of CO) expect(r[13]).toBeLessThanOrEqual(0.5);
   });
@@ -143,37 +146,36 @@ describe('F2 a phrase begins and ends on the brand drawing with no velocity, so 
   });
 });
 
-describe('F3 the roll of working: 120 degrees a phrase, a steady turn through each rotated drawing', () => {
-  test('the glide is 0 at u = 0, 1 at u = 1, with slope 1 at both, for every style\'s amplitude and for any amplitude up to 0.5', () => {
-    for (const a of [...CO.map((r) => r[13]), 0, 0.05, 0.3, 0.5]) {
-      expect(glide(0, a)).toBe(0);
-      expect(glide(1, a)).toBeCloseTo(1, 12);
-      expect(dglide(0, a)).toBeCloseTo(1, 12);
-      expect(dglide(1, a)).toBeCloseTo(1, 12);
-      let prev = 0;
-      for (let n = 1; n <= 1000; n++) { const g = glide(n / 1000, a); expect(g).toBeGreaterThanOrEqual(prev - 1e-12); prev = g; } // never backward
-    }
-    expect(TM).toContain('fn tGlide(u: number, a: number): number = u + a * (sin(6.2831853 * u) - 0.5 * sin(12.5663706 * u)) / 6.2831853');
+describe('F3 edge-hinge 3D rotation flattening into 120 degrees a phrase', () => {
+  test('tEdgeTurn holds flat at 0 while the mark first hinges off an edge, sweeps smoothly to 1 while lifted, and flattens with zero slope at both ends', () => {
+    expect(edgeTurn(0)).toBe(0);
+    expect(edgeTurn(0.08)).toBe(0);
+    expect(edgeTurn(0.5)).toBeCloseTo(0.5, 9);
+    expect(edgeTurn(0.92)).toBe(1);
+    expect(edgeTurn(1)).toBe(1);
+    let prev = 0;
+    for (let n = 1; n <= 1000; n++) { const g = edgeTurn(n / 1000); expect(g).toBeGreaterThanOrEqual(prev - 1e-12); prev = g; }
+    expect(TM).toContain('fn tEdgeTurn(u: number): number = tquint(tclamp((u - 0.08) / 0.84))');
+    expect(TM).toContain('fn tEdge(i: number): number = i == 0 ? 0.953 : (i == 1 ? -1.176 : 3.105)');
   });
-  test('roll at the start of phrase n is n thirds of a turn, in every style, and the speed across a boundary is the same on both sides', () => {
+  test('roll at the start of phrase n is n thirds of a turn, in every style, and settles flat with zero slope across every boundary', () => {
     for (const style of [0, 1, 2, 3]) {
       for (let slot = 0; slot < 6; slot++) {
         expect(phrase(style, 0, 1, 1, slot, 1)[0]).toBeCloseTo(slot * THIRD, 6);
         expect(phrase(style, 1, 1, 1, slot, 1)[0]).toBeCloseTo((slot + 1) * THIRD, 6);
       }
     }
-    // the turn's speed on both sides of a boundary between any two styles (per phrase length T, in u): THIRD x slope
     const h = 1e-6;
     for (const a of [0, 1, 2, 3]) for (const b of [0, 1, 2, 3]) {
       const before = (phrase(a, 1, 1, 1, 0, 1)[0] - phrase(a, 1 - h, 1, 1, 0, 1)[0]) / h;
       const after = (phrase(b, h, 1, 1, 1, 1)[0] - phrase(b, 0, 1, 1, 1, 1)[0]) / h;
-      expect(before).toBeCloseTo(THIRD, 3);
-      expect(after).toBeCloseTo(THIRD, 3);
+      expect(Math.abs(before)).toBeLessThan(1e-4);
+      expect(Math.abs(after)).toBeLessThan(1e-4);
     }
   });
-  test('the contract rolls working by thirds, and the other states by a sway that begins and ends at 0', () => {
-    expect(TM).toContain('tat(ph, 5) == 1 ? (tat(z, 4) + tGlide(tat(z, 3), tcf(ph, 13))) * 2.0943951');
-    expect(TM).toContain('m == "working" ? 1 : 0');
+  test('the contract rotates active motions along an edge into 120 degrees and keeps idle as a calm sway', () => {
+    expect(TM).toContain('tat(ph, 5) == 1 ? (tat(z, 4) + tEdgeTurn(tat(z, 3))) * 2.0943951');
+    expect(TM).toContain('(m == "working" or m == "playing" or m == "listening") ? 1 : 0');
   });
   test('a handoff keeps the picture and takes the short way round: roll is wrapped by whole turns (the drawing is not three-fold symmetric, so thirds would swap the blades)', () => {
     const cap = TM_CODE.split('\n').find((l) => l.startsWith('fn tCapture'))!;
@@ -234,16 +236,21 @@ describe('F5 scale-aware: the small mark is gentler than the large', () => {
     }
     // Small mark traces a diagonal figure-8 inside its bounding box (non-zero mid-phrase, neutral at ends).
     const smallMid = phrase(0, 0.25, 0.78, 0.68, 0, 0);
-    expect(Math.hypot(smallMid[7], smallMid[8])).toBeGreaterThan(0.05);
+    expect(Math.hypot(smallMid[7], smallMid[8])).toBeGreaterThan(0.04);
     expect(TM).toContain('derive ph = tPh(motion, ms / 1000, mkStyle, size < 52 ? 0.68 : 1, level)');
     expect(MARK).toContain('size < 52 ? 0.68 : 1');
     expect(TM).toContain('tPh(m, max(0, ms) / 1000, sty, 0.68, lv)'); // the capture is of the bar's 36 pt mark
   });
-  test('Kinetic Sculpture reaches ~0.95 tumble and ~0.88 beta at the large scale, and the small is 0.68 of that', () => {
-    let tum = 0; let bet = 0;
-    for (let n = 0; n <= 1000; n++) { const p = phrase(1, n / 1000, 1, 1, 0, 0); tum = Math.max(tum, p[1]); bet = Math.max(bet, p[4]); }
-    expect(tum).toBeGreaterThan(0.85); expect(tum).toBeLessThanOrEqual(0.95 + 1e-9);
-    expect(bet).toBeGreaterThan(0.78); expect(bet).toBeLessThanOrEqual(0.88 + 1e-9);
+  test('Edge-Fold 120 and Kinetic Edge-Swing 120 reach rich 3D lift at the large scale, and the small is 0.68 of that', () => {
+    let tum0 = 0; let tum1 = 0; let bet1 = 0;
+    for (let n = 0; n <= 1000; n++) {
+      const p0 = phrase(0, n / 1000, 1, 1, 0, 1);
+      const p1 = phrase(1, n / 1000, 1, 1, 1, 1);
+      tum0 = Math.max(tum0, p0[1]); tum1 = Math.max(tum1, p1[1]); bet1 = Math.max(bet1, p1[4]);
+    }
+    expect(tum0).toBeGreaterThan(0.82); expect(tum0).toBeLessThanOrEqual(1.05);
+    expect(tum1).toBeGreaterThan(0.75); expect(tum1).toBeLessThanOrEqual(0.96);
+    expect(bet1).toBeGreaterThan(0.68); expect(bet1).toBeLessThanOrEqual(0.80);
   });
 });
 
@@ -273,20 +280,55 @@ describe('F6 the bar\'s mark runs every frame, and its one-shots are tactile', (
     expect(noComments(MEMBERS)).toContain('derive mkMotion = (layer == "launcher" or mkT - mkCloseAt < 380) ? mkBase : (mkPressed ? "pressed" : mkBase)');
     expect(TM).not.toContain('tback((ee');
   });
-  test('loading screen bounces the large Tetramark across the full viewport (classic DVD wall bounce) and stays centered under Reduce Motion', () => {
+  test('loading screen bounces the large Tetramark in an isolated component via translate with randomized spawn and vector per launch, and stays centered under Reduce Motion', () => {
     const radio = read('radio.contract');
+    expect(radio).toContain('component RadioLoadingBouncer');
     expect(radio).toContain('fn dvdTri(z: number): number');
+    expect(radio).toContain('fn dvdHash(s: number, k: number, o: number): number');
     expect(radio).toContain('testId="radio-loading-bouncer"');
-    expect(radio).toContain('left=dvdX top=dvdY');
-    expect(radio).toContain('th.reducedMotion ? (vp.width - 84) / 2');
-    // Mathematical verification of dvdTri: always in [0, 1], reverses smoothly at wall boundaries.
+    expect(radio).toContain('translate=`${dvdX}px ${dvdY}px`');
+    expect(radio).not.toContain('left=dvdX top=dvdY');
+    // RadioPage and TransportDeck must NOT inject mkT so loaded pages never re-evaluate 60x/sec
+    const transport = radio.split('component TransportDeck')[1].split('component RadioPage')[0];
+    const page = radio.split('component RadioPage')[1];
+    expect(transport).not.toContain('mkT: number');
+    expect(page).not.toContain('mkT: number');
+    // Mathematical verification of dvdTri and dvdHash: distinct launches yield varied spawn positions and velocity directions across all 4 quadrants.
     const tri = (z: number): number => { const w = z - 2 * Math.floor(z / 2); return 1 - Math.max(1 - w, w - 1); };
-    expect(tri(0)).toBeCloseTo(0, 12);
-    expect(tri(0.5)).toBeCloseTo(0.5, 12);
-    expect(tri(1)).toBeCloseTo(1, 12);
-    expect(tri(1.5)).toBeCloseTo(0.5, 12);
-    expect(tri(2)).toBeCloseTo(0, 12);
+    const frac = (v: number): number => v - Math.floor(v);
+    const hash = (s: number, k: number, o: number): number => frac(Math.sin(s * k + o) * 43758.5453);
     for (let z = 0; z < 20; z += 0.13) { const v = tri(z); expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1); }
+    const quads = new Set<string>();
+    const xs = new Set<number>();
+    for (const stamp of [1797650001111, 1797650012345, 1797650045678, 1797650078901, 1797650091234, 1797650033333, 1797650055555, 1797650088888]) {
+      const s = stamp - 100000 * Math.floor(stamp / 100000);
+      const xf = 0.14 + 0.72 * hash(s, 0.137, 1.1);
+      const yf = 0.14 + 0.72 * hash(s, 0.293, 2.7);
+      const sx = hash(s, 0.577, 5.9) < 0.5 ? -1 : 1;
+      const sy = hash(s, 0.719, 7.3) < 0.5 ? -1 : 1;
+      expect(xf).toBeGreaterThanOrEqual(0.14); expect(xf).toBeLessThanOrEqual(0.86);
+      expect(yf).toBeGreaterThanOrEqual(0.14); expect(yf).toBeLessThanOrEqual(0.86);
+      // Verify t = 0 starts at (xf, yf) regardless of sign
+      const px0 = sx < 0 ? 2 - xf : xf;
+      const py0 = sy < 0 ? 2 - yf : yf;
+      expect(tri(px0)).toBeCloseTo(xf, 9);
+      expect(tri(py0)).toBeCloseTo(yf, 9);
+      quads.add(`${sx},${sy}`);
+      xs.add(Math.round(xf * 1000));
+    }
+    expect(quads.size).toBe(4);
+    expect(xs.size).toBeGreaterThanOrEqual(7);
+  });
+  test('app.json places Hermes TypeScript on a dedicated worker thread on native platforms and bounded HTTP callers forward exactTimeout', () => {
+    const appJson = JSON.parse(read('app.json')) as { typescript?: { platforms?: Record<string, { placement?: string }> } };
+    expect(appJson.typescript?.platforms?.ios?.placement).toBe('worker');
+    expect(appJson.typescript?.platforms?.macos?.placement).toBe('worker');
+    expect(appJson.typescript?.platforms?.android?.placement).toBe('worker');
+    expect(read('api.ts')).toContain('exactTimeout: timeoutMs ?? TIMEOUT_MS');
+    expect(read('paper.ts')).toContain('if (!opts?.timeoutMs && frontInflight');
+    expect(read('paper.ts')).toContain('getJSON(FRONT_PATH, { limit: want }, opts?.timeoutMs)');
+    expect(read('radio-bridge.ts')).toContain('r.fetchFront(ms)');
+    expect(read('texture-edit.ts')).toContain('this.net.json(path, { ...opts, timeoutMs: this.timeoutMs })');
   });
 });
 
