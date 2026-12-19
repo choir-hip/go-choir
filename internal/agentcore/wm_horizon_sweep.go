@@ -374,6 +374,12 @@ func (rt *Runtime) SweepDueWorldMachineForecasts(ctx context.Context, ownerID, c
 	}
 	wmCtx := wmKernelContext(ctx)
 	wm := rt.store.WorldMachine(ownerID, computerID)
+	// K14: owner-private mirrored desk:autoradio forecasts (wm:autoradio:fc:*)
+	// carry their 12h lapse deadline as Horizon. A pure scan of stored state
+	// settles an unclosed entry VerdictLapsed here; a heard outcome's
+	// owner-private witness source yields VerdictMet, and a skipped outcome
+	// lapses. Already-settled forecasts are skipped, so a crash restart and a
+	// repeat sweep are idempotent and never resume crashed work (Law L6).
 	return worldmachine.SettleDueForecasts(wmCtx, wm, now)
 }
 

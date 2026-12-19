@@ -158,8 +158,14 @@ func ClassifyDeskEntityID(snap *Snapshot, deskEntityID string) AnonDeskClass {
 	return AnonDeskClassOther
 }
 
+// SanitizeSnapshotForAnonAggregate exposes the anonymous-aggregate snapshot
+// sanitization pass to other packages without duplicating its rules.
+func SanitizeSnapshotForAnonAggregate(snap *Snapshot) *Snapshot {
+	return sanitizeSnapshotForAnonAggregate(snap)
+}
+
 // sanitizeSnapshotForAnonAggregate returns a read-only snapshot stripped of all
-// owner-private sources, owner-private events, sealed events, and capture
+// owner-private entities, sources, and events, sealed events, and capture
 // compression events so private/sealed material can never influence any
 // aggregate statistic.
 func sanitizeSnapshotForAnonAggregate(snap *Snapshot) *Snapshot {
@@ -175,13 +181,19 @@ func sanitizeSnapshotForAnonAggregate(snap *Snapshot) *Snapshot {
 		}
 	}
 	out := &Snapshot{
-		Entities:      snap.Entities,
+		Entities:      make(map[string]Entity, len(snap.Entities)),
 		Sources:       make(map[string]Source, len(snap.Sources)),
 		Events:        make(map[string]Event, len(snap.Events)),
 		Backings:      make(map[string]Backing, len(snap.Backings)),
 		Citations:     make(map[string]Citation, len(snap.Citations)),
 		Supersessions: make(map[string]string, len(snap.Supersessions)),
 		Settlements:   make(map[string]HorizonSettlement, len(snap.Settlements)),
+	}
+	for id, ent := range snap.Entities {
+		if IsOwnerPrivateEntity(ent) {
+			continue
+		}
+		out.Entities[id] = ent
 	}
 	for id, src := range snap.Sources {
 		if IsOwnerPrivateSource(src) {

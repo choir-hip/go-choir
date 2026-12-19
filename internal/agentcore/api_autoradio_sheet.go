@@ -177,10 +177,11 @@ func (rt *Runtime) sheetStore() *sheetStore {
 type sheetEnv struct {
 	led      autoradioLedger
 	computer string
+	rt       *Runtime
 }
 
 func (h *APIHandler) sheetEnv() sheetEnv {
-	return sheetEnv{led: h.programmeLedger(), computer: h.rt.cfg.ComputerID}
+	return sheetEnv{led: h.programmeLedger(), computer: h.rt.cfg.ComputerID, rt: h.rt}
 }
 
 // get returns the live sheet, replaying it from the tape when it is not in

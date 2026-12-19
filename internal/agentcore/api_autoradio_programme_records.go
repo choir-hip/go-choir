@@ -147,6 +147,18 @@ func (c *programmeCall) writeStart(ctx context.Context) error {
 	return c.append(ctx, req)
 }
 
+// segmentSection is the section of the first story a segment cites, as the
+// request listed it (empty when none or when the segment cites no candidate).
+func (c *programmeCall) segmentSection(s *programmeSegment) string {
+	if c == nil || c.input == nil || s == nil || len(s.Cites) == 0 {
+		return ""
+	}
+	if cand := c.input.byRef[s.Cites[0].Ref]; cand != nil {
+		return strings.TrimSpace(cand.Section)
+	}
+	return ""
+}
+
 // writeSegment writes the segment record: the text the claim's hash names.
 func (c *programmeCall) writeSegment(ctx context.Context, s *programmeSegment) error {
 	cites, _ := json.Marshal(s.Cites)
@@ -178,10 +190,8 @@ func (c *programmeCall) writeSegment(ctx context.Context, s *programmeSegment) e
 	// The section of the first story this segment cites, as the request listed
 	// it: the topic by_topic_band counts the segment under. Written here, by the
 	// server, from the candidate it matched; nothing a model wrote.
-	if c.input != nil && len(s.Cites) > 0 {
-		if cand := c.input.byRef[s.Cites[0].Ref]; cand != nil && cand.Section != "" {
-			refs["section"] = cand.Section
-		}
+	if section := c.segmentSection(s); section != "" {
+		refs["section"] = section
 	}
 	if s.TakeID != "" {
 		refs["take_id"], refs["take_seconds"], refs["take_publisher"] = s.TakeID, fmt.Sprint(s.TakeSeconds), s.TakePublisher
