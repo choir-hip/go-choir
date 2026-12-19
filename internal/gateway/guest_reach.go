@@ -15,6 +15,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/guestident"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/hostfetch"
+	"github.com/yusefmosiah/go-choir/internal/provider"
 	"github.com/yusefmosiah/go-choir/internal/server"
 )
 
@@ -169,6 +170,7 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	// SEC-16: host jobs (front-importance) reach Jev through the gateway
 	// with the host-internal credential instead of holding the key.
 	s.HandleFunc("/provider/v1/host/judgments", h.HandleHostJudgment)
+	s.HandleFunc(provider.HostImageGenerationPath, h.HandleHostImageGeneration)
 	s.HandleFunc("/provider/openai/v1/chat/completions", h.HandleOpenAIChatCompletions)
 	s.HandleFunc("/provider/openai/v1/models", h.HandleOpenAIModels)
 	s.HandleFunc("/provider/v1/models", h.HandleModels)

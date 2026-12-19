@@ -82,6 +82,7 @@ const (
 	bodyCeilingModel   = "model_ceiling"
 	bodyRouteSearch    = "search"
 	bodyRouteSourceAPI = "source_api"
+	bodyRouteImage     = "image"
 	bodyRouteJudgment  = "judgment"
 	bodyRouteOperator  = "operator"
 	// bodyInFlight is the limit on all bodies held at once, and the
@@ -107,6 +108,7 @@ func defaultBodyLimits() map[string]int64 {
 		bodyRouteSearch:    DefaultSearchBodyLimit,
 		bodyRouteSourceAPI: sourceAPIMaxRequest,
 		bodyRouteJudgment:  jevTransportMaxBodySize,
+		bodyRouteImage:     32 * 1024,
 		bodyRouteOperator:  DefaultOperatorBodyLimit,
 		bodyInFlight:       DefaultBodyInFlight,
 		bodyPerCaller:      DefaultBodyPerCaller,

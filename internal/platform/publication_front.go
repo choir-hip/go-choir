@@ -34,6 +34,7 @@ const (
 // FrontStory is one row of the front list: one story publication, shown by
 // its latest version.
 type FrontStory struct {
+	ImageFields
 	PublicationID  string     `json:"publication_id"`
 	Title          string     `json:"title"`
 	Dek            string     `json:"dek"`
@@ -545,6 +546,7 @@ func (s *Service) frontRow(ctx context.Context, og *ObjectGraphStore, pub frontP
 		kind, author = "opinion", meta.AuthorLabel
 	}
 	return FrontStory{
+		ImageFields:    s.readImageAttachment(ctx, publicationImageSubject, versionMeta.PublicationVersionID),
 		Kind:           kind,
 		Author:         author,
 		PublicationID:  firstNonEmpty(meta.PublicationID, versionMeta.PublicationID),

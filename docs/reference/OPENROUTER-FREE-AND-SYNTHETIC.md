@@ -101,3 +101,21 @@ account has extra usage on is not recorded here.
 - Synthetic public `GET /openai/v1/models` and `/docs/api/models`: fields above.
 - Mission notes M8 and M9 (raw reads of Synthetic's models and pricing pages,
   OpenRouter's limits and terms pages, and the gateway journal).
+
+## Editorial image generation
+
+The host gateway uses `POST /api/v1/images` with
+`OPENROUTER_API_KEY` and the operator's `GATEWAY_IMAGE_MODEL`. Corpusd reaches the
+gateway on loopback port 8084 by default. `CORPUSD_GATEWAY_URL` can supply the
+local gateway address. The gateway sends `n: 1` and
+`response_format: "b64_json"`, reads `data[0].b64_json`, checks the image signature, and records the provider's
+positive `usage.cost` in the OpenRouter daily ledger. Missing or unusable cost
+is estimated at $0.10 per attempt and counted as unpriced.
+`GATEWAY_PAID_BUDGET_OPENROUTER_USD` overrides the $5 per UTC day budget. The
+host route returns HTTP 429 once recorded spend reaches the budget. There is no default
+model. Check the vendor's image model and endpoint parameters before selecting
+one. Local tests use a fixture response. The unauthenticated endpoint probe
+returned 401 on 2026-12-19. A paid model call awaits staging proof.
+
+[OpenRouter quickstart](https://openrouter.ai/docs/quickstart)
+and [Images API guide](https://openrouter.ai/docs/guides/overview/multimodal/image-generation).

@@ -43,18 +43,23 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 )
 
 const (
-	vecStoryTable   = "vec_story_passages"
-	vecCaptureTable = "vec_captures"
-	vecStoryIndex   = "idx_vsp_hnsw"
-	vecCaptureIndex = "idx_vc_hnsw"
-	// Advisory lock keys of the two index builds: one process builds an index
+	vecStoryTable       = "vec_story_passages"
+	vecCaptureTable     = "vec_captures"
+	vecStoryIndex       = "idx_vsp_hnsw"
+	vecCaptureIndex     = "idx_vc_hnsw"
+	vecImageCorpusTable = "vec_image_corpus"
+	vecImageCorpusIndex = "idx_vic_hnsw"
+	// Advisory lock keys of the index builds: one process builds an index
 	// at a time, and a process that finds the lock taken goes on.
-	vecStoryIndexLockKey   = 7330212470811
-	vecCaptureIndexLockKey = 7330212470812
+	vecStoryIndexLockKey       = 7330212470811
+	vecCaptureIndexLockKey     = 7330212470812
+	vecImageCorpusIndexLockKey = 7330212470814
 )
 
 // The tables. A row with a NULL embedding and a non-empty refused is a passage
@@ -316,13 +321,9 @@ func (s *Store) vectorTablesPresent(ctx context.Context) (bool, error) {
 	return ok, err
 }
 
-// ensureVectorTables checks pgvector is installed (creating it where the
-// role may), creates the tables and plain indexes that are missing and builds
-// the HNSW indexes. It is idempotent and safe to call concurrently, and does
-// nothing to a table that is complete. A missing extension is an error that
-// names the host unit that makes it. It runs DDL, so it is called by the
-// worker and the import, never on a search's path.
-func (s *Store) ensureVectorTables(ctx context.Context) error {
+var errVectorExtensionUnavailable = errors.New("pgvector unavailable")
+
+func (s *Store) ensureVectorExtension(ctx context.Context) error {
 	db := s.corpus()
 	var have bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')`).Scan(&have); err != nil {
@@ -330,6 +331,13 @@ func (s *Store) ensureVectorTables(ctx context.Context) error {
 	}
 	if !have {
 		if _, err := db.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) {
+				switch pgErr.Code {
+				case "0A000", "42501", "58P01": // unavailable extension, insufficient privilege, missing file
+					err = errors.Join(errVectorExtensionUnavailable, err)
+				}
+			}
 			return fmt.Errorf("vectors: the pgvector extension is not installed in this database and this role cannot create it (go-choir-postgresql-roles makes it as postgres): %w", err)
 		}
 	}
@@ -344,9 +352,37 @@ func (s *Store) ensureVectorTables(ctx context.Context) error {
 		why := fmt.Sprintf("pgvector %s is older than the %s the vector search needs (hnsw.iterative_scan)", extver, vectorMinPgvector)
 		s.vec.unsupported.Store(why)
 		log.Printf("corpusd vectors disabled: %s", why)
-		return errors.New("vectors: " + why)
+		return fmt.Errorf("%w: %s", errVectorExtensionUnavailable, why)
 	}
 	s.vec.unsupported.Store("")
+	return nil
+}
+
+func (s *Store) ensureImageCorpusVectorTable(ctx context.Context) error {
+	db := s.corpus()
+	var present bool
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('vec_image_corpus') IS NOT NULL`).Scan(&present); err != nil {
+		return fmt.Errorf("vectors: check image corpus table: %w", err)
+	}
+	if !present {
+		if _, err := db.ExecContext(ctx, imageCorpusVectorTableDDL); err != nil {
+			return fmt.Errorf("vectors: create image corpus table: %w", err)
+		}
+	}
+	return nil
+}
+
+// ensureVectorTables checks pgvector is installed (creating it where the
+// role may), creates the tables and plain indexes that are missing and builds
+// the HNSW indexes. It is idempotent and safe to call concurrently, and does
+// nothing to a table that is complete. A missing extension is an error that
+// names the host unit that makes it. It runs DDL, so it is called by the
+// worker and the import, never on a search's path.
+func (s *Store) ensureVectorTables(ctx context.Context) error {
+	if err := s.ensureVectorExtension(ctx); err != nil {
+		return err
+	}
+	db := s.corpus()
 	present, err := s.vectorTablesPresent(ctx)
 	if err != nil {
 		return fmt.Errorf("vectors: read tables: %w", err)
@@ -373,10 +409,14 @@ func (s *Store) ensureVectorTables(ctx context.Context) error {
 			return fmt.Errorf("vectors: create index %s: %w", ix.name, err)
 		}
 	}
+	if err := s.ensureImageCorpusVectorTable(ctx); err != nil {
+		return err
+	}
 	s.vec.ready.Store(true)
 	var firstErr error
 	for _, ix := range []struct{ table, name, key string }{
 		{vecStoryTable, vecStoryIndex, "story"}, {vecCaptureTable, vecCaptureIndex, "capture"},
+		{vecImageCorpusTable, vecImageCorpusIndex, "image"},
 	} {
 		if err := s.ensureVectorIndex(ctx, ix.table, ix.name, ix.key); err != nil {
 			log.Printf("corpusd retrieval vector index=%s err=%v", ix.name, err)
@@ -431,8 +471,11 @@ func (s *Store) migrateVectorColumns(ctx context.Context) error {
 // is repaired on the next one.
 func (s *Store) ensureVectorIndex(ctx context.Context, table, index, which string) error {
 	lockKey := int64(vecStoryIndexLockKey)
-	if which == "capture" {
+	switch which {
+	case "capture":
 		lockKey = vecCaptureIndexLockKey
+	case "image":
+		lockKey = vecImageCorpusIndexLockKey
 	}
 	conn, err := s.corpus().Conn(ctx)
 	if err != nil {

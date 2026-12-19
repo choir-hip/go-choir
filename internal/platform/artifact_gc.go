@@ -135,6 +135,7 @@ var artifactGCNamespaces = []string{
 	basemanifest.PartsNamespace,
 	"platform-update",
 	captureBodiesNamespace,
+	imageCorpusNamespace,
 	"file-cas-roots",
 	"file-cas-chunks",
 	"og",
@@ -313,7 +314,7 @@ func (s *Service) runArtifactGC(ctx context.Context, cfg ArtifactGCConfig) (Arti
 			return report, err
 		}
 		rep := ArtifactGCNamespaceReport{}
-		if ns == captureBodiesNamespace && live[ns] == nil {
+		if (ns == captureBodiesNamespace || ns == imageCorpusNamespace) && live[ns] == nil {
 			// The live set could not be computed completely (artifactGCLiveSets
 			// warned): classify nothing, mark nothing eligible.
 			rep.Mode = ArtifactGCModeDryRun
@@ -323,7 +324,7 @@ func (s *Service) runArtifactGC(ctx context.Context, cfg ArtifactGCConfig) (Arti
 		}
 		candidates, nsWarnings, err := s.classifyArtifactNamespace(ctx, ns, live[ns], cutoff, &rep)
 		report.Warnings = append(report.Warnings, nsWarnings...)
-		participates := len(cfg.ActiveNamespaces) == 0 || allowed[ns]
+		participates := ns != imageCorpusNamespace && (len(cfg.ActiveNamespaces) == 0 || allowed[ns])
 		if err != nil {
 			report.Warnings = append(report.Warnings, fmt.Sprintf("%s: %v (namespace not swept)", ns, err))
 			participates = false
@@ -507,6 +508,11 @@ func (s *Service) artifactGCLiveSets(ctx context.Context) (map[string]map[string
 	if err := s.captureBodyLiveSet(ctx, live[captureBodiesNamespace]); err != nil {
 		live[captureBodiesNamespace] = nil
 		warnings = append(warnings, "capture-bodies live set: "+err.Error()+" (namespace not swept)")
+	}
+
+	if err := s.imageCorpusLiveSet(ctx, live[imageCorpusNamespace]); err != nil {
+		live[imageCorpusNamespace] = nil
+		warnings = append(warnings, "image-corpus live set: "+err.Error()+" (namespace not swept)")
 	}
 
 	// og: exact body_ref reachability (basename of sha256/og/<digest>.bin).
@@ -763,6 +769,11 @@ func (s *Service) classifyArtifactNamespace(ctx context.Context, ns string, live
 	}
 	if ns == captureBodiesNamespace {
 		out, err := s.classifyCaptureBodies(ctx, live, cutoff, rep)
+		return out, nil, err
+	}
+	if ns == imageCorpusNamespace {
+		var out []gcCandidate
+		err := s.classifyFlatDir(ns, filepath.Join(s.artifactsRoot, ns, "sha256"), live, cutoff, rep, &out)
 		return out, nil, err
 	}
 	dir, err := s.artifactPath(filepath.Join("sha256", ns))

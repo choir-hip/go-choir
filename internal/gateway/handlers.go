@@ -227,7 +227,9 @@ type Handler struct {
 	bodyCaps *bodyCaps
 	// paidSpend counts every provider call in dollars and holds the paid
 	// providers to their daily budgets (paid_budget.go); may be nil.
-	paidSpend *PaidSpend
+	paidSpend     *PaidSpend
+	imageProvider provider.ImageGenProvider
+	imageModel    string
 }
 
 // StartCallTally starts the one timer that logs each closed hour of the

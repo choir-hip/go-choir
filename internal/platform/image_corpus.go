@@ -1,0 +1,475 @@
+package platform
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/embedder"
+	"github.com/yusefmosiah/go-choir/internal/imageblob"
+	"github.com/yusefmosiah/go-choir/internal/imagecorpus"
+)
+
+const (
+	ImageCorpusPath         = "/internal/platform/images"
+	PublicImageCorpusPrefix = "/api/platform/images/"
+	imageCorpusNamespace    = "image-corpus"
+	publicationImageSubject = "publication_version"
+	// Starting editorial threshold. See the identical-query claim in
+	// docs/calibration/claims/20261219T0929Z-image-corpus-identical-query-reuses-artwork.md.
+	imageCorpusReuseMinScore = 0.80
+)
+
+type ImageFields struct {
+	ImageURL        string           `json:"image_url,omitempty"`
+	ImageAlt        string           `json:"image_alt,omitempty"`
+	ImageProvenance *ImageProvenance `json:"image_provenance,omitempty"`
+}
+
+type ImageProvenance struct {
+	Rights      string   `json:"rights"`
+	Attribution string   `json:"attribution"`
+	License     string   `json:"license,omitempty"`
+	LicenseURL  string   `json:"license_url,omitempty"`
+	SourceURL   string   `json:"source_url,omitempty"`
+	Creator     string   `json:"creator,omitempty"`
+	ImageID     string   `json:"corpus_image_id"`
+	SourceKind  string   `json:"source_kind"`
+	AI          bool     `json:"ai_generated"`
+	Disclosure  string   `json:"disclosure,omitempty"`
+	MatchScore  *float64 `json:"match_score,omitempty"`
+}
+
+type ImageSubject struct {
+	Kind        string   `json:"subject_kind"`
+	ID          string   `json:"subject_id"`
+	Title       string   `json:"title"`
+	Description string   `json:"description,omitempty"`
+	Entities    []string `json:"entities,omitempty"`
+}
+
+func (s ImageSubject) valid() bool {
+	switch s.Kind {
+	case publicationImageSubject, "autoradio_segment", "take", "distribution_draft":
+		return strings.TrimSpace(s.ID) != "" && len(s.ID) <= 512
+	default:
+		return false
+	}
+}
+
+type ImageRegistration struct {
+	imagecorpus.Rights
+	Data        []byte `json:"data_base64"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Alt         string `json:"alt_text,omitempty"`
+	Caption     string `json:"caption,omitempty"`
+}
+
+type corpusImage struct {
+	Asset      imagecorpus.Asset
+	Rights     imagecorpus.Rights
+	Alt        string
+	SourceKind string
+}
+
+const imageCorpusColumns = `i.sha256,i.mime,i.width,i.height,i.bytes,i.variants_json,i.alt_text,i.source_kind,
+	i.rights,i.attribution_text,i.license_name,i.license_url,i.creator,i.source_url,
+	i.ai_generated,i.disclosure,i.provider,i.model,i.prompt_sha256`
+
+func (i *corpusImage) scan(row interface{ Scan(...any) error }, extra ...any) error {
+	var variants string
+	a, p := &i.Asset, &i.Rights
+	cols := []any{&a.Digest, &a.MIME, &a.Width, &a.Height, &a.Bytes, &variants, &i.Alt, &i.SourceKind,
+		&p.Kind, &p.Attribution, &p.License, &p.LicenseURL, &p.Creator, &p.SourceURL,
+		&p.AI, &p.Disclosure, &p.Provider, &p.Model, &p.PromptSHA}
+	if err := row.Scan(append(cols, extra...)...); err != nil {
+		return err
+	}
+	if err := json.Unmarshal([]byte(variants), &a.Variants); err != nil {
+		return err
+	}
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	for _, name := range []string{"web", "thumb", "square"} {
+		if v := a.Variants[name]; !imagecorpus.ValidDigest(v.Digest) || v.MIME != "image/jpeg" {
+			return errors.New("invalid corpus image variants")
+		}
+	}
+	return nil
+}
+
+func (s *Service) imageCAS() *imageblob.Store {
+	return imageblob.New(filepath.Join(s.artifactsRoot, imageCorpusNamespace))
+}
+
+func (s *Service) readCorpusImage(ctx context.Context, id string) (corpusImage, error) {
+	var item corpusImage
+	err := item.scan(s.store.corpus().QueryRowContext(ctx, `SELECT `+imageCorpusColumns+
+		` FROM image_corpus_items i WHERE i.image_id=? AND NOT i.tombstone`, id))
+	return item, err
+}
+
+func (s *Service) registerCorpusImage(ctx context.Context, req ImageRegistration) (corpusImage, error) {
+	p := req.Rights
+	if err := p.Validate(); err != nil {
+		return corpusImage{}, err
+	}
+	id := "img-" + sha256Hex(req.Data)
+	if item, err := s.readCorpusImage(ctx, id); !errors.Is(err, sql.ErrNoRows) {
+		if err == nil {
+			s.tryIndexCorpusImage(ctx, id)
+		}
+		return item, err
+	}
+	a, err := imagecorpus.Store(s.imageCAS(), req.Data)
+	if err != nil {
+		return corpusImage{}, err
+	}
+	source := "upload"
+	switch p.Kind {
+	case "cc-by", "source-licensed":
+		source = "source-licensed"
+	case "generated":
+		source = "generated"
+	}
+	text := imagecorpus.IndexText(req.Title, req.Description, req.Alt)
+	_, err = s.store.corpus().ExecContext(ctx, `INSERT INTO image_corpus_items (
+		image_id,sha256,rights,attribution_text,license_name,license_url,creator,source_url,source_kind,
+		ai_generated,disclosure,provider,model,prompt_sha256,width,height,mime,bytes,variants_json,alt_text,caption,index_text
+	) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (sha256) DO NOTHING`,
+		id, a.Digest, p.Kind, p.Attribution, p.License, p.LicenseURL, p.Creator, p.SourceURL, source,
+		p.AI, p.Disclosure, p.Provider, p.Model, p.PromptSHA, a.Width, a.Height, a.MIME, a.Bytes, mustJSON(a.Variants),
+		req.Alt, req.Caption, text)
+	if err != nil {
+		return corpusImage{}, err
+	}
+	s.tryIndexCorpusImage(ctx, id)
+	return s.readCorpusImage(ctx, id)
+}
+
+func corpusVector(ctx context.Context, emb embedder.Embedder, input string) ([]float32, error) {
+	if emb == nil {
+		return nil, errors.New("no image corpus embedder is configured")
+	}
+	vs, err := emb.Embed(ctx, []string{input})
+	if err != nil {
+		return nil, err
+	}
+	if len(vs) != 1 {
+		return nil, errors.New("image corpus embedder returned the wrong vector count")
+	}
+	return embedder.Reduce(vs[0])
+}
+
+// Both registration and the worker derive their input from the metadata
+// that won deduplication. index_text already includes the title when supplied.
+const corpusImagesMissingVector = `FROM image_corpus_items i
+	LEFT JOIN vec_image_corpus v ON v.image_id=i.image_id AND v.model=? AND v.embedding IS NOT NULL
+	WHERE NOT i.tombstone AND v.image_id IS NULL`
+
+func (s *Service) tryIndexCorpusImage(ctx context.Context, id string) {
+	emb := s.store.embedder()
+	if emb == nil {
+		return
+	}
+	var indexText string
+	err := s.store.corpus().QueryRowContext(ctx, `SELECT i.index_text `+corpusImagesMissingVector+
+		` AND i.image_id=?`, embedder.ModelHash, id).Scan(&indexText)
+	if errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	if err == nil {
+		input := embedder.DocumentInput("", indexText)
+		var vector []float32
+		vector, err = corpusVector(ctx, emb, input)
+		if err == nil {
+			err = s.writeCorpusImageVector(ctx, id, input, vector)
+		}
+	}
+	if err != nil {
+		log.Printf("corpusd: image index %s unavailable: %v", id, err)
+	}
+}
+
+func (s *Service) writeCorpusImageVector(ctx context.Context, id, input string, vector []float32) error {
+	_, err := s.store.corpus().ExecContext(ctx, `INSERT INTO vec_image_corpus (image_id,text_sha,model,embedding)
+		VALUES (?,?,?,?::halfvec) ON CONFLICT (image_id) DO UPDATE SET
+		text_sha=excluded.text_sha, model=excluded.model, embedding=excluded.embedding, refused='', embedded_on=CURRENT_DATE
+		WHERE vec_image_corpus.embedding IS NULL OR vec_image_corpus.model<>excluded.model`,
+		id, sha256Hex([]byte(input)), embedder.ModelHash, vecLiteral(vector))
+	return err
+}
+
+func (s *Service) backfillCorpusImageVectors(ctx context.Context, emb embedder.Embedder) error {
+	afterID := ""
+	for {
+		rows, err := s.store.corpus().QueryContext(ctx, `SELECT i.image_id,i.index_text `+corpusImagesMissingVector+
+			` AND i.image_id>? ORDER BY i.image_id LIMIT ?`, embedder.ModelHash, afterID, vectorBatch)
+		if err != nil {
+			return err
+		}
+		var ids, inputs []string
+		for rows.Next() {
+			var id, indexText string
+			if err := rows.Scan(&id, &indexText); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+			inputs = append(inputs, embedder.DocumentInput("", indexText))
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		afterID = ids[len(ids)-1]
+		vectors, err := emb.Embed(ctx, inputs)
+		if err != nil {
+			return fmt.Errorf("%w: %v", errEmbedderDown, err)
+		}
+		if len(vectors) != len(ids) {
+			return fmt.Errorf("%w: image corpus embedder returned the wrong vector count", errEmbedderDown)
+		}
+		for i, id := range ids {
+			vector, err := embedder.Reduce(vectors[i])
+			if err != nil {
+				return fmt.Errorf("%w: image corpus vector: %v", errEmbedderDown, err)
+			}
+			if err := s.writeCorpusImageVector(ctx, id, inputs[i], vector); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (s *Service) lookupCorpusImage(ctx context.Context, query string) (corpusImage, float64, error) {
+	var item corpusImage
+	v, err := corpusVector(ctx, s.store.searchEmbedder(), embedder.QueryInput(query))
+	if err != nil {
+		return item, 0, err
+	}
+	var score float64
+	literal := vecLiteral(v)
+	rows, err := s.store.corpus().QueryContext(ctx, `SELECT `+imageCorpusColumns+`,1-(v.embedding <=> ?::halfvec)
+		FROM vec_image_corpus v JOIN image_corpus_items i USING(image_id)
+		WHERE v.model=? AND v.embedding IS NOT NULL AND NOT i.tombstone
+		ORDER BY v.embedding <=> ?::halfvec LIMIT 24`, literal, embedder.ModelHash, literal)
+	if err != nil {
+		return item, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := item.scan(rows, &score); err == nil && score >= imageCorpusReuseMinScore && score <= 1.000001 {
+			web := item.Asset.Variants["web"]
+			if _, mime, err := s.imageCAS().Get("artifact:sha256:" + web.Digest); err == nil && mime == web.MIME {
+				return item, min(score, 1), nil
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return item, 0, err
+	}
+	return corpusImage{}, 0, sql.ErrNoRows
+}
+
+// StartImageCorpus closes unfinished work and readies the image vector table
+// before the listener can accept requests. Boot never resumes a prior claim.
+func (s *Service) StartImageCorpus(ctx context.Context, gatewayURL string) error {
+	if _, err := s.store.corpus().ExecContext(ctx, `UPDATE image_attachments
+		SET status='failed',error='interrupted by a restart',updated_at=NOW() WHERE status='pending'`); err != nil {
+		return fmt.Errorf("close interrupted image attachments: %w", err)
+	}
+	if err := s.store.ensureVectorExtension(ctx); err != nil {
+		if !errors.Is(err, errVectorExtensionUnavailable) {
+			return err
+		}
+		log.Printf("corpusd: image corpus vector table unavailable: %v", err)
+	} else if err := s.store.ensureImageCorpusVectorTable(ctx); err != nil {
+		return err
+	}
+	s.imageGateway = newImageGateway(gatewayURL)
+	return nil
+}
+
+// EnsureImage claims the subject before doing any lookups or paid work. A
+// concurrent caller sees the existing attachment or an empty result while
+// the first caller works. A failed lookup releases its claim before paid work.
+func (s *Service) EnsureImage(ctx context.Context, subject ImageSubject) (ImageFields, error) {
+	return s.ensureImage(ctx, subject, true)
+}
+
+func (s *Service) ensureImage(ctx context.Context, subject ImageSubject, allowPaid bool) (fields ImageFields, err error) {
+	query := imagecorpus.IndexText(subject.Title, subject.Description, strings.Join(subject.Entities, " "))
+	if !subject.valid() || query == "" {
+		return fields, errors.New("invalid image subject or missing editorial context")
+	}
+	result, err := s.store.corpus().ExecContext(ctx, `INSERT INTO image_attachments (subject_kind,subject_id,status)
+		VALUES (?,?,'pending') ON CONFLICT (subject_kind, subject_id) DO NOTHING`, subject.Kind, subject.ID)
+	if err != nil {
+		return fields, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return fields, err
+	}
+	if n == 0 {
+		return s.readImageAttachment(ctx, subject.Kind, subject.ID), nil
+	}
+
+	failure := ""
+	defer func() {
+		if err == nil && failure != "" {
+			return
+		}
+		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if failure == "" {
+			if releaseErr := s.releaseImageClaim(save, subject); releaseErr != nil {
+				log.Printf("corpusd: image attachment claim could not be released: %v", releaseErr)
+				err = errors.Join(err, releaseErr)
+			}
+			return
+		}
+		if _, saveErr := s.store.corpus().ExecContext(save, `UPDATE image_attachments SET status='failed',error=?,updated_at=NOW()
+			WHERE subject_kind=? AND subject_id=? AND status='pending'`, failure, subject.Kind, subject.ID); saveErr != nil {
+			log.Printf("corpusd: image attachment failure could not be recorded: %v", saveErr)
+		}
+	}()
+	item, score, err := s.lookupCorpusImage(ctx, query)
+	var match *float64
+	source := "generated"
+	switch {
+	case err == nil:
+		source, match = "corpus-reuse", &score
+	case errors.Is(err, sql.ErrNoRows):
+		if !allowPaid {
+			// A reuse-only miss has attempted no generation. The host may
+			// still attach artwork to the subject explicitly.
+			return fields, nil
+		}
+		failure = "image generation unavailable"
+		prompt := imagecorpus.EditorialPrompt(query)
+		generated, genErr := s.imageGateway.generate(ctx, prompt)
+		if genErr != nil {
+			return fields, genErr
+		}
+		failure = "generated image could not be stored"
+		item, err = s.registerCorpusImage(ctx, ImageRegistration{
+			Rights: imagecorpus.Rights{Kind: "generated", Attribution: "AI illustration generated by Choir",
+				AI: true, Disclosure: imagecorpus.Disclosure, Provider: generated.Provider, Model: generated.Model,
+				PromptSHA: sha256Hex([]byte(prompt))},
+			Data: generated.Data, Title: subject.Title,
+			Description: imagecorpus.IndexText(subject.Description, strings.Join(subject.Entities, " ")),
+			Alt:         "Abstract illustration for " + imagecorpus.IndexText(subject.Title),
+		})
+		if err != nil {
+			return fields, err
+		}
+		if item.Rights.Kind != "generated" || item.Rights.PromptSHA != sha256Hex([]byte(prompt)) {
+			source = "corpus-reuse"
+		}
+	default:
+		return fields, err
+	}
+	p := item.provenance(source, match)
+	failure = "image attachment could not be written"
+	result, err = s.store.corpus().ExecContext(ctx, `UPDATE image_attachments SET status='ready',image_id=?,alt_text=?,
+		provenance_json=?,match_score=?,updated_at=NOW() WHERE subject_kind=? AND subject_id=? AND status='pending'`,
+		item.Asset.ID(), item.Alt, mustJSON(p), match, subject.Kind, subject.ID)
+	if err != nil {
+		return fields, err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return fields, errors.New("image subject no longer has a pending claim")
+	}
+	return s.imageFields(item.Asset.ID(), "web", item.Alt, p), nil
+}
+
+func (s *Service) releaseImageClaim(ctx context.Context, subject ImageSubject) error {
+	_, err := s.store.corpus().ExecContext(ctx, `DELETE FROM image_attachments
+		WHERE subject_kind=? AND subject_id=? AND status='pending'`, subject.Kind, subject.ID)
+	return err
+}
+
+func (i corpusImage) provenance(source string, match *float64) *ImageProvenance {
+	p := i.Rights
+	return &ImageProvenance{Rights: p.Kind, Attribution: p.Attribution, License: p.License, LicenseURL: p.LicenseURL,
+		Creator: p.Creator, SourceURL: p.SourceURL, ImageID: i.Asset.ID(), SourceKind: source, AI: p.AI,
+		Disclosure: p.Disclosure, MatchScore: match}
+}
+
+func (s *Service) imageFields(id, variant, alt string, p *ImageProvenance) ImageFields {
+	return ImageFields{ImageURL: s.publicBase() + PublicImageCorpusPrefix + id + "/" + variant, ImageAlt: alt, ImageProvenance: p}
+}
+
+func (s *Service) readImageAttachment(ctx context.Context, kind, subjectID string) ImageFields {
+	var id, variant, alt, raw string
+	err := s.store.corpus().QueryRowContext(ctx, `SELECT a.image_id,a.variant,a.alt_text,a.provenance_json
+		FROM image_attachments a JOIN image_corpus_items i USING(image_id)
+		WHERE a.subject_kind=? AND a.subject_id=? AND a.status='ready' AND NOT i.tombstone`,
+		kind, subjectID).Scan(&id, &variant, &alt, &raw)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("corpusd: image attachment read: %v", err)
+		}
+		return ImageFields{}
+	}
+	var p ImageProvenance
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return ImageFields{}
+	}
+	return s.imageFields(id, variant, alt, &p)
+}
+
+func (s *Service) queuePublicationImage(publicationCanonicalID string, subject ImageSubject, allowPaid bool) {
+	if s.imageGateway == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		for _, entity := range storyCentralEntities(ctx, s.ogStore(), publicationCanonicalID) {
+			subject.Entities = append(subject.Entities, entity.Label)
+		}
+		if _, err := s.ensureImage(ctx, subject, allowPaid); err != nil {
+			// Subject text, provider body and bytes stay out of logs.
+			log.Printf("corpusd: artwork unavailable for publication version %s: %v", subject.ID, err)
+		}
+	}()
+}
+
+func (s *Service) imageCorpusLiveSet(ctx context.Context, live map[string]struct{}) error {
+	rows, err := s.store.corpus().QueryContext(ctx, `SELECT sha256,variants_json FROM image_corpus_items WHERE NOT tombstone`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var digest, raw string
+		if err := rows.Scan(&digest, &raw); err != nil {
+			return err
+		}
+		var variants map[string]imagecorpus.Blob
+		if err := json.Unmarshal([]byte(raw), &variants); err != nil {
+			return fmt.Errorf("invalid image corpus metadata: %w", err)
+		}
+		live[digest] = struct{}{}
+		for _, v := range variants {
+			live[v.Digest] = struct{}{}
+		}
+	}
+	return rows.Err()
+}
+
+var errImageGatewayUnavailable = errors.New("image generation is not available")

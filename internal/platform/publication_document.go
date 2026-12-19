@@ -14,9 +14,11 @@ import (
 )
 
 type PublicationDocument struct {
-	Title    string
-	Blocks   []publicationDocumentBlock
-	Manifest publicationSourceManifest
+	ImageFields
+	Description string
+	Title       string
+	Blocks      []publicationDocumentBlock
+	Manifest    publicationSourceManifest
 }
 
 type publicationDocumentBlock struct {
@@ -72,9 +74,11 @@ func buildPublicationDocument(bundle *PublicationBundle) PublicationDocument {
 		return PublicationDocument{}
 	}
 	doc := PublicationDocument{
-		Title:    firstNonEmpty(bundle.Publication.Title, defaultPublishedTextureTitle),
-		Blocks:   publicationDocumentBlocks(bundle.Artifact.Content),
-		Manifest: buildPublicationSourceManifest(bundle),
+		ImageFields: bundle.ImageFields,
+		Description: dekFromText(bundle.Artifact.Content),
+		Title:       firstNonEmpty(bundle.Publication.Title, defaultPublishedTextureTitle),
+		Blocks:      publicationDocumentBlocks(bundle.Artifact.Content),
+		Manifest:    buildPublicationSourceManifest(bundle),
 	}
 	if blocks, ok := publicationDocumentBlocksFromStructured(bundle.Artifact.BodyDoc, bundle.Artifact.SourceEntities); ok {
 		doc.Blocks = blocks

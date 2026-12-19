@@ -15,6 +15,15 @@ func renderPublicationHTML(doc PublicationDocument, profile publicationExportPro
 	b.WriteString("<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>")
 	b.WriteString(html.EscapeString(doc.Title))
 	b.WriteString(`</title><meta name="generator" content="Choir">`)
+	if doc.ImageURL != "" {
+		for _, meta := range []struct{ name, content string }{
+			{"og:image", doc.ImageURL}, {"og:image:alt", doc.ImageAlt},
+			{"og:title", doc.Title}, {"og:description", doc.Description},
+		} {
+			fmt.Fprintf(&b, `<meta property="%s" content="%s">`, meta.name, html.EscapeString(meta.content))
+		}
+		b.WriteString(`<meta name="twitter:card" content="summary_large_image">`)
+	}
 	b.WriteString(`<meta name="choir-export-profile" content="`)
 	b.WriteString(html.EscapeString(profile.ID))
 	b.WriteString(`"><script type="application/json" id="choir-export-profile">`)
@@ -181,7 +190,7 @@ func publicationJSONLD(doc PublicationDocument) string {
 		}
 		citations = append(citations, citation)
 	}
-	raw, err := json.Marshal(map[string]any{
+	fields := map[string]any{
 		"@context": "https://schema.org",
 		"@type":    "CreativeWork",
 		"name":     doc.Title,
@@ -190,7 +199,21 @@ func publicationJSONLD(doc PublicationDocument) string {
 			"publication_version_id": doc.Manifest.PublicationVersionID,
 		},
 		"citation": citations,
-	})
+	}
+	if doc.ImageURL != "" {
+		img := map[string]string{"@type": "ImageObject", "contentUrl": doc.ImageURL, "description": doc.ImageAlt}
+		if p := doc.ImageProvenance; p != nil {
+			img["creditText"] = p.Attribution
+			if p.Disclosure != "" {
+				img["caption"] = p.Disclosure
+			}
+			if p.LicenseURL != "" {
+				img["license"] = p.LicenseURL
+			}
+		}
+		fields["image"] = img
+	}
+	raw, err := json.Marshal(fields)
 	if err != nil {
 		return "{}"
 	}

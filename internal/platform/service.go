@@ -35,7 +35,8 @@ const (
 )
 
 type Service struct {
-	store *Store
+	store        *Store
+	imageGateway *imageGateway
 	// askVectorHook replaces the story-vector half of AskPublished (tests).
 	askVectorHook func(ctx context.Context, query string, n int) ([]askVectorHit, string)
 	// askRowFault fails a row read of AskPublished (tests).
@@ -751,6 +752,18 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	// those citations pending in the live overlay; the version stands.
 	if err := s.writeVersionChecks(ctx, req.OwnerID, versionID, anchors, req.Metadata, now); err != nil {
 		log.Printf("platform publish: %s checks: %v", versionID, err)
+	}
+
+	if publicationAccessPolicyAllowsPublicRoute(sourceMetadata.AccessPolicy) {
+		// Only the existing Autopaper publication authority may trigger spend
+		// automatically. Other public pieces may reuse a corpus match.
+		allowPaid := req.PublishMode == PublishModeAuto && s.isAutopaperStory(frontPublicationMeta{
+			PublishMode: publishMode, OwnerID: publicationOwner,
+		})
+		s.queuePublicationImage(ident.CanonicalID, ImageSubject{
+			Kind: publicationImageSubject, ID: versionID, Title: req.Title,
+			Description: dekFromText(req.Content),
+		}, allowPaid)
 	}
 
 	return &PublishTextureResponse{

@@ -32,9 +32,9 @@ import (
 // be pretty cool."
 //
 // Every provider call is counted (cost = llmcost price x usage), per UTC day,
-// per provider and per computer. Bedrock and River also have a platform-wide
-// daily dollar budget; Synthetic and the free providers are counted and shown
-// and never capped (Synthetic is a usage-limited subscription whose own 429s
+// per provider and per computer. Bedrock, River and OpenRouter use a platform-wide
+// daily dollar budget. Synthetic and known free chat models are counted and
+// shown and never capped (Synthetic is a usage-limited subscription whose own 429s
 // already drive the availability memory). The budgets are the owner's spend
 // grant, like the Claude delegate's daily token cap, not a feature switch.
 //
@@ -54,12 +54,13 @@ import (
 //   - the log line prints per call, not once per refusal kind per day;
 //   - the snapshot hides which computer spent.
 const (
-	// PaidBudgetBedrockEnv and PaidBudgetRiverEnv override the daily dollar
-	// budgets; PaidSpendFileEnv names the file that holds the day's spend
+	// The budget environment variables override the daily dollar budgets.
+	// PaidSpendFileEnv names the file that holds the day's spend
 	// across gateway restarts.
-	PaidBudgetBedrockEnv = "GATEWAY_PAID_BUDGET_BEDROCK_USD"
-	PaidBudgetRiverEnv   = "GATEWAY_PAID_BUDGET_RIVER_USD"
-	PaidSpendFileEnv     = "GATEWAY_PAID_SPEND_FILE"
+	PaidBudgetBedrockEnv    = "GATEWAY_PAID_BUDGET_BEDROCK_USD"
+	PaidBudgetRiverEnv      = "GATEWAY_PAID_BUDGET_RIVER_USD"
+	PaidBudgetOpenRouterEnv = "GATEWAY_PAID_BUDGET_OPENROUTER_USD"
+	PaidSpendFileEnv        = "GATEWAY_PAID_SPEND_FILE"
 
 	// defaultBedrockDailyUSD: about $200 of credits that must last through
 	// Thursday and keep the paper running through the owner's meetings.
@@ -71,7 +72,8 @@ const (
 	// swe-2-flash's downtime." The orchestrator's conservative reading is $10
 	// a day (was $1: self-development only; River now also takes about a tenth
 	// of the default pool's tail, modelcatalog.Pools).
-	defaultRiverDailyUSD = 10.0
+	defaultRiverDailyUSD      = 10.0
+	defaultOpenRouterDailyUSD = 5.0
 
 	paidSpendSummaryEvery  = time.Hour
 	paidSpendUnknownCaller = "(unknown)"
@@ -165,8 +167,12 @@ func NewPaidSpendFromEnv() *PaidSpend {
 }
 
 func newPaidSpendFromGetenv(get func(string) string) *PaidSpend {
-	budgets := map[string]float64{"bedrock": defaultBedrockDailyUSD, "river": defaultRiverDailyUSD}
-	for name, env := range map[string]string{"bedrock": PaidBudgetBedrockEnv, "river": PaidBudgetRiverEnv} {
+	budgets := map[string]float64{
+		"bedrock": defaultBedrockDailyUSD, "river": defaultRiverDailyUSD, "openrouter": defaultOpenRouterDailyUSD,
+	}
+	for name, env := range map[string]string{
+		"bedrock": PaidBudgetBedrockEnv, "river": PaidBudgetRiverEnv, "openrouter": PaidBudgetOpenRouterEnv,
+	} {
 		// An unset, unreadable, non-positive or infinite value is the default,
 		// never none.
 		if v, err := strconv.ParseFloat(strings.TrimSpace(get(env)), 64); err == nil && v > 0 && !math.IsInf(v, 0) {
@@ -211,6 +217,25 @@ func paidCallCost(providerName, model string, u provider.Usage, capped bool) (us
 
 // Record counts one finished call and returns its cost.
 func (s *PaidSpend) Record(providerName, computerID, model string, u provider.Usage) float64 {
+	return s.record(providerName, computerID, model, u, nil)
+}
+
+type imageCharge struct {
+	usd      float64
+	reported bool
+}
+
+func (s *PaidSpend) recordImage(providerName, caller, model string, u provider.Usage, cost *float64) float64 {
+	// Image billing can be per image or megapixel. Without reported usage
+	// cost, count an explicit estimate rather than applying chat token prices.
+	charge := imageCharge{usd: 0.10}
+	if cost != nil && *cost > 0 && !math.IsInf(*cost, 0) {
+		charge = imageCharge{usd: *cost, reported: true}
+	}
+	return s.record(providerName, caller, model, u, &charge)
+}
+
+func (s *PaidSpend) record(providerName, computerID, model string, u provider.Usage, image *imageCharge) float64 {
 	if s == nil {
 		return 0
 	}
@@ -222,6 +247,9 @@ func (s *PaidSpend) Record(providerName, computerID, model string, u provider.Us
 	s.rollLocked()
 	_, capped := s.budgets[providerName]
 	usd, priced := paidCallCost(providerName, model, u, capped)
+	if image != nil {
+		usd, priced = image.usd, image.reported
+	}
 	call := providerDay{USD: usd, InputTokens: int64(u.InputTokens), CachedTokens: int64(u.CachedInputTokens),
 		OutputTokens: int64(u.OutputTokens), Calls: 1, Computers: map[string]float64{computerID: usd}}
 	if !priced {
@@ -638,7 +666,7 @@ type paidSpendProvider struct {
 }
 
 func (p *paidSpendProvider) Call(ctx context.Context, req provider.LLMRequest) (*provider.LLMResponse, error) {
-	if err := p.spend.Refusal(p.inner.Name(), req.Model); err != nil {
+	if err := p.refusal(req.Model); err != nil {
 		return nil, err
 	}
 	resp, err := p.inner.Call(ctx, req)
@@ -647,12 +675,24 @@ func (p *paidSpendProvider) Call(ctx context.Context, req provider.LLMRequest) (
 }
 
 func (p *paidSpendProvider) Stream(ctx context.Context, req provider.LLMRequest, onChunk func(provider.StreamChunk)) (*provider.LLMResponse, error) {
-	if err := p.spend.Refusal(p.inner.Name(), req.Model); err != nil {
+	if err := p.refusal(req.Model); err != nil {
 		return nil, err
 	}
 	resp, err := p.inner.Stream(ctx, req, onChunk)
 	p.count(ctx, req, resp, err)
 	return resp, err
+}
+
+func (p *paidSpendProvider) refusal(model string) error {
+	name := p.inner.Name()
+	if name == "openrouter" {
+		// OpenRouter supplies both paid and catalogued free chat models.
+		if price, ok := llmcost.LookupProviderPricing(name, model); ok &&
+			price.InputPerMillion == 0 && price.OutputPerMillion == 0 && price.CachedInputPerMillion == 0 {
+			return nil
+		}
+	}
+	return p.spend.Refusal(name, model)
 }
 
 func (p *paidSpendProvider) count(ctx context.Context, req provider.LLMRequest, resp *provider.LLMResponse, err error) {

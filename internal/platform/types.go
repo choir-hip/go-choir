@@ -228,6 +228,7 @@ type PublicationProvenanceSummary struct {
 }
 
 type PublicationBundle struct {
+	ImageFields
 	Route          PublicationRoute          `json:"route"`
 	Publication    PublicationSummary        `json:"publication"`
 	Version        PublicationVersionSummary `json:"version"`

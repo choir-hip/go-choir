@@ -820,6 +820,9 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 	}
 
 	s.store.vec.remaining.Store(0)
+	if err := s.backfillCorpusImageVectors(ctx, emb); err != nil {
+		return res, fmt.Errorf("vectors: backfill image corpus: %w", err)
+	}
 	if res.Worked() || res.Skipped > 0 {
 		el := time.Since(started).Seconds()
 		rate := 0.0

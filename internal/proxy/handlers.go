@@ -27,6 +27,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/owneract"
 	"github.com/yusefmosiah/go-choir/internal/placement"
+	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/routeledger"
 	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -1153,6 +1154,9 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	case path == "/api/platform/publications/export":
 		h.HandlePlatformPublicationExport(w, r)
+		return
+	case strings.HasPrefix(path, platform.PublicImageCorpusPrefix):
+		h.HandlePlatformImage(w, r)
 		return
 	case path == "/api/platform/publications/front":
 		h.HandlePlatformFrontStories(w, r)

@@ -77,6 +77,13 @@ func main() {
 	// CORPUSD_AUTOPAPER_OWNERS is set; every owner's when unset.
 	svc.SetAutopaperOwners(platform.ParseAutopaperOwners(cfg.AutopaperOwnersRaw))
 	svc.SetPublicBaseURL(cfg.PublicBaseURL)
+	imageGatewayURL := strings.TrimSpace(os.Getenv("CORPUSD_GATEWAY_URL"))
+	if imageGatewayURL == "" {
+		imageGatewayURL = "http://127.0.0.1:8084"
+	}
+	if err := svc.StartImageCorpus(context.Background(), imageGatewayURL); err != nil {
+		log.Fatalf("corpusd: start image corpus: %v", err)
+	}
 	// The published-piece search index is derived from Store B; build it
 	// beside the listener (a search before it is whole says capped).
 	go svc.WarmPublishedPieceIndex(context.Background())

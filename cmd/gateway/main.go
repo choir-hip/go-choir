@@ -89,6 +89,13 @@ func main() {
 	// the owner's daily budgets (internal/gateway/paid_budget.go).
 	paidSpend := gateway.NewPaidSpendFromEnv()
 	handler.SetPaidSpend(paidSpend)
+	if model := strings.TrimSpace(os.Getenv("GATEWAY_IMAGE_MODEL")); model != "" {
+		if images, err := provider.NewOpenRouterImageProviderFromEnv(model); err == nil {
+			handler.SetImageProvider(images, model)
+		} else {
+			log.Print("gateway: image generation requires an OpenRouter key")
+		}
+	}
 	go paidSpend.RunSummary(context.Background())
 	// OpenRouter account/key balance watch: one check shortly after startup
 	// and every 30 minutes, in the journal for the host alert sweep.

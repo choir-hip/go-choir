@@ -242,6 +242,7 @@ func (s *Service) GetPublicationBundleByRoute(ctx context.Context, routePath str
 	steps.mark("overlay")
 
 	return &PublicationBundle{
+		ImageFields: s.readImageAttachment(ctx, publicationImageSubject, versionMeta.PublicationVersionID),
 		Route:       h.route(),
 		Publication: h.publication(),
 		Version: PublicationVersionSummary{

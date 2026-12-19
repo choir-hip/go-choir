@@ -141,6 +141,7 @@ internal/hostfetch
 internal/hostlink
 internal/hostroom
 internal/imageblob
+internal/imagecorpus
 internal/installreview
 internal/jevbudget
 internal/jevrecord
