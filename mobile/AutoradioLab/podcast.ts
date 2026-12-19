@@ -28,6 +28,7 @@
 import type { Result, Storage } from './app.contract.d.ts';
 import { authedJSON, getJSON, TIMEOUT_MS, writeCurrent, accountGeneration, isSignedOut } from './api.ts';
 import { NotAFeed, parseFeed } from './podcast-feed.ts';
+import { artworkAddress } from './artwork.ts';
 import {
   HOME, TOP_URL, clock, decodeChartNews, decodePopular, decodeSearch, decodeSubscriptions, decodeTranscript, durationLabel, durationsAgree, episodeAddress,
   episodeKey, feedKey, https, lookupURL, parseEpisode, parseEpisodeKey, parseShow, relative, reportBody, searchURL, show as makeShow, showAddress, webURL,
@@ -665,6 +666,24 @@ export async function podcastDocuments(storage: Storage | undefined): Promise<{ 
   const out: { show: Show; episodes: Episode[] }[] = [];
   for (const s of l.subscriptions) out.push({ show: s.show, episodes: (await cachedFeed(s.show.feedURL, storage))?.episodes ?? [] });
   return out;
+}
+
+/** The picture for a podcast play, from what the phone already holds and with no request: the episode's own artwork (its cached feed), else the show's (cached feed, subscription or
+ *  directory entry), matched by the episode key's feed and then by show title. "" when nothing is held: the lock screen shows the app icon. Synchronous on purpose (a deck start never waits). */
+export function episodeArtwork(episodeId: string | undefined, showTitle: string): string {
+  const parsed = episodeId ? parseEpisodeKey(episodeId) : null;
+  if (parsed) {
+    const n = feedKey(parsed.feed);
+    const f = feeds.get(n);
+    const own = f?.episodes.find((e) => e.id === parsed.id)?.artworkURL ?? '';
+    const art = [own, f?.show.artworkURL, known.get(n)?.artworkURL].map((a) => artworkAddress(a)).find((a) => a !== '');
+    if (art) return art;
+  }
+  const t = showTitle.trim().toLowerCase();
+  if (t === '') return '';
+  for (const s of known.values()) if (s.title.trim().toLowerCase() === t && artworkAddress(s.artworkURL) !== '') return artworkAddress(s.artworkURL);
+  for (const f of feeds.values()) if (f.show.title.trim().toLowerCase() === t && artworkAddress(f.show.artworkURL) !== '') return artworkAddress(f.show.artworkURL);
+  return '';
 }
 
 /** The position of an episode, for tests and for the pages. */

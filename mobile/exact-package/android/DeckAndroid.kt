@@ -63,7 +63,7 @@ object DeckAndroid {
         args.optString("id"), if (args.optString("kind") == "audio") "audio" else "speech",
         args.optString("title"), args.optString("show"), args.optString("document"), args.optString("paragraphs"), args.optString("url"),
         args.optDouble("start", 0.0), args.optDouble("end", 0.0), args.optInt("block", 0), args.optDouble("seconds", 0.0),
-        args.optBoolean("requiresPreviousHeard", false), args.optString("segment"),
+        args.optBoolean("requiresPreviousHeard", false), args.optString("segment"), args.optString("artwork"),
     )
 
     private fun state(s: DeckState): JSONObject = JSONObject().put("why", s.why).put("item", s.item)

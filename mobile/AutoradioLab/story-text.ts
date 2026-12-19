@@ -9,8 +9,10 @@
 // The keys it looks for are object keys (`"payload":{`), which cannot appear inside a JSON string
 // (there the quotes are escaped), so a scan cannot be fooled by text that mentions them.
 import { stripCitations } from './citation-text.ts';
+import { firstImageOf } from './artwork.ts';
 
-export type StoryWords = { title: string; paragraphs: string[] };
+/** `artwork` is the first https image the story's own text carries ("" or absent when none): the lock screen shows it while the story is read. */
+export type StoryWords = { title: string; paragraphs: string[]; artwork?: string };
 
 /** The index just past the JSON string that starts at `quote`, or -1 when it never closes. */
 function stringEnd(raw: string, quote: number): number {
@@ -78,5 +80,6 @@ export function storyWords(raw: string): StoryWords | undefined {
   if (text === undefined || text === '') return undefined;
   const paragraphs = storyParagraphs(text);
   if (paragraphs.length === 0) return undefined;
-  return { title: title ?? '', paragraphs };
+  const artwork = firstImageOf(text);
+  return artwork === '' ? { title: title ?? '', paragraphs } : { title: title ?? '', paragraphs, artwork };
 }

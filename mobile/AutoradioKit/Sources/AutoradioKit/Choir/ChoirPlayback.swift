@@ -9,8 +9,9 @@ import Foundation
 
     public init(app: ChoirApp) { self.app = app }
 
-    public func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String) async -> Bool {
+    public func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String, artwork: String) async -> Bool {
         remote.stop()
+        app.runtime.player.setArtwork(artwork, forDocument: documentID)      // before the document is set, so the first lock-screen publish already has the picture (or the app icon)
         return await app.speakSegment(documentID: documentID, entryID: entryID, title: title, kind: kind, paragraphs: paragraphs, source: source)
     }
     public func spokenPlace() -> DeckPlace { app.runtime.player.spokenPlace() }
@@ -39,6 +40,7 @@ import Foundation
     public func spokenPosition() -> (block: Int, seconds: Double) { let r = spokenReport(); return (r.block, r.seconds) }
     /// Silence the spoken entry without pausing the radio: an empty document replaces it and its loop ends (the listener's pause is untouched).
     public func stopSpoken() {
+        app.runtime.player.setArtwork("", forDocument: "")                  // nothing is spoken: the lock screen's picture goes with it
         app.runtime.player.setDocument(ProgrammeDocument(id: "none", title: "", blocks: []))
         app.runtime.player.start(at: 0)
     }
@@ -55,9 +57,9 @@ import Foundation
 
     public func endSpokenAfterCurrentBlock() { app.runtime.player.endAfterCurrentBlock() }
 
-    public func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?) async -> Bool {
+    public func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String) async -> Bool {
         stopSpoken()                                    // the programme's voice stops (the listener's pause is not touched)
-        return await remote.play(url: url, title: title, show: show, start: start, end: end, rate: BarTracker.shared.speed, generation: 0)
+        return await remote.play(url: url, title: title, show: show, start: start, end: end, rate: BarTracker.shared.speed, generation: 0, artworkURL: artwork)
     }
 
     public func remoteDuration(url: URL, deadline: TimeInterval) async -> Double? { await remote.duration(of: url, deadline: deadline) }

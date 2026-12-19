@@ -11,9 +11,11 @@ final class FakeEngine: PlaybackEngine {
     var position: (block: Int, seconds: Double) = (0, 0)
     var holdSpeak: (() async -> Void)?
     var sources: [String] = []
+    /// The artwork address each start was handed, in order.
+    var artworks: [String] = []
     var place = DeckPlace()
     func spokenPlace() -> DeckPlace { place }
-    func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String) async -> Bool { await holdSpeak?(); sources.append(source); log.append("speak:\(entryID)"); return !failSpeak.contains(entryID) }
+    func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String, artwork: String) async -> Bool { await holdSpeak?(); artworks.append(artwork); sources.append(source); log.append("speak:\(entryID)"); return !failSpeak.contains(entryID) }
     var report: (block: Int, final: Int, seconds: Double) = (0, 0, 0)
     func spokenReport() -> (block: Int, final: Int, seconds: Double) { report }
     func restartSpoken() { log.append("restart") }
@@ -26,7 +28,8 @@ final class FakeEngine: PlaybackEngine {
     func spokenPosition() -> (block: Int, seconds: Double) { position }
     func stopSpoken() { log.append("stopSpoken") }
     func endSpokenAfterCurrentBlock() { log.append("endAfterBlock") }
-    func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?) async -> Bool {
+    func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String) async -> Bool {
+        artworks.append(artwork)
         log.append("remote:\(url.lastPathComponent):\(start ?? -1):\(end ?? -1)"); return true
     }
     func pauseRemote() { log.append("pauseRemote") }

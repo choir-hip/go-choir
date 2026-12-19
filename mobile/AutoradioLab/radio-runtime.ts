@@ -19,6 +19,7 @@ import { item as deckItem, DECK_HELD_MAX, type DeckEvent, type DeckItem, type De
 import { syncHeld } from './deck-ops.ts';
 import { stripCitations } from './citation-text.ts';
 import { parseEpisodeKey } from './podcast-model.ts';
+import { firstArtwork, firstImageOf } from './artwork.ts';
 import { refusedHere } from './refused.ts';
 import type { Entry } from './runsheet-model.ts';
 import { decodePlace, encodePlace, paragraphAt, placeDue, resumeText, shouldAutoplayOnLaunch, type ListenPlace } from './listen-place.ts';
@@ -68,6 +69,8 @@ export type Resolvers = {
   take(id: string): Promise<{ url: string } | undefined>;
   /** The phone's copy of an audio file in Files. */
   file(address: string): Promise<{ url: string } | undefined>;
+  /** The picture for a podcast episode or clip, from what the phone already holds (the cached feed's episode and show artwork): synchronous, never a request. "" when none. */
+  artwork(episodeId: string | undefined, show: string): string;
 };
 
 export type DeskState = { notice: string; writing: boolean; dry: boolean };
@@ -278,7 +281,7 @@ export class RadioRuntime {
     if (!air || !spec || !spec.is_clip || this.kept.has(air.id)) return;
     const st = await this.deck.state(); this.deckState = st;
     if (st.item !== air.id) return;
-    const it = deckItem({ id: air.id, kind: 'audio', title: spec.title, show: spec.show, url: spec.url, start: 0, end: 0, seconds: st.seconds });
+    const it = deckItem({ id: air.id, kind: 'audio', title: spec.title, show: spec.show, url: spec.url, start: 0, end: 0, seconds: st.seconds, artwork: this.audioArtwork(spec) });
     this.kept.add(air.id); this.known.set(air.id, it);
     this.note('hold', air.id, 'keep_end');
     await this.deck.play(it);
@@ -539,6 +542,12 @@ export class RadioRuntime {
   private starting = new Set<string>();
   private pumpCount = 0;
 
+  /** The lock-screen picture of podcast audio (an episode or a clip), from what the phone already holds. Never a request: "" shows the app icon. */
+  private audioArtwork(spec: { episode_id?: string; show: string } | undefined): string {
+    if (!spec) return '';
+    try { return firstArtwork(this.resolvers.artwork?.(spec.episode_id, spec.show)); } catch { return ''; }
+  }
+
   /** One start at a time per entry: a pump and a replay can both see the deck without it. */
   private async startEntry(e: Entry, st: DeckState): Promise<void> {
     if (this.starting.has(e.id)) return;
@@ -552,7 +561,7 @@ export class RadioRuntime {
     const gen = this.director.generation, epoch = this.epoch, pe = this.pauseEpoch;
     const p = planEntry(e, this.director.provided.get(e.id), audioSpec(e));
     let item: DeckItem | undefined, why = '';
-    const speech = (id: string, title: string, document: string, paragraphs: string[]) => deckItem({ id, kind: 'speech', title, document, paragraphs: stripCitations(paragraphs.join('\n\n')), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e), segment: segmentOf(e.kind) });
+    const speech = (id: string, title: string, document: string, paragraphs: string[], artwork = '') => deckItem({ id, kind: 'speech', title, document, paragraphs: stripCitations(paragraphs.join('\n\n')), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e), segment: segmentOf(e.kind), artwork: firstArtwork(artwork, firstImageOf(e.text)) });
     let notedError = false;
     try {
       switch (p.kind) {
@@ -560,13 +569,13 @@ export class RadioRuntime {
         case 'story': {
           // The words come from the writer's cache when it has them; a miss fetches here (a pump on a
           // slow network can be let go, and `replayOnAir` sends the start again on the next hold).
-          const w = await this.resolvers.story?.(p.route); if (w) item = speech(e.id, w.title || e.title, 'pub:' + p.route, w.paragraphs); else why = 'the story could not be loaded'; break;
+          const w = await this.resolvers.story?.(p.route); if (w) item = speech(e.id, w.title || e.title, 'pub:' + p.route, w.paragraphs, w.artwork); else why = 'the story could not be loaded'; break;
         }
         case 'webPage': { const w = await this.resolvers.webPage?.(p.url, p.title); if (w) item = speech(e.id, w.title || e.title, 'rs:' + e.id, w.paragraphs); else why = 'the page could not be read'; break; }
         case 'book': { const w = await this.resolvers.book?.(p.id, p.at); if (w) item = speech(e.id, w.title || e.title, 'rs:' + e.id, w.paragraphs); else why = 'the book could not be read'; break; }
         case 'take': { const t = await this.resolvers.take?.(p.id); if (t) item = deckItem({ id: e.id, kind: 'audio', title: e.title, show: e.source?.label ?? '', url: t.url }); else why = 'the take could not be had'; break; }
         case 'file': { const f = await this.resolvers.file?.(p.address); if (f) item = deckItem({ id: e.id, kind: 'audio', title: p.title, show: 'Files', url: f.url }); else why = 'the file could not be found'; break; }
-        case 'audio': item = deckItem({ id: e.id, kind: 'audio', title: p.title, show: p.show, url: p.url, start: p.start ?? 0, end: p.end ?? 0 }); break;
+        case 'audio': item = deckItem({ id: e.id, kind: 'audio', title: p.title, show: p.show, url: p.url, start: p.start ?? 0, end: p.end ?? 0, artwork: this.audioArtwork(audioSpec(e)) }); break;
         case 'cannot': why = p.why; break;
       }
     } catch (err) { if (refusedHere(err)) return; why = 'it could not be loaded'; notedError = true; this.note('error', e.id, reasonCodeOf(why)); }   // an Exact refusal is this answer let go, not a failed story: the next hold starts it again
@@ -583,7 +592,7 @@ export class RadioRuntime {
     let played: DeckState | undefined;
     if (line) {
       // Opening the app on an entry under way: say where we are first. The line is a deck item of its own (never on the sheet, never posted), and the entry is held right behind it so it rolls in with no gap.
-      const li = deckItem({ id: welcomeId(e.id), kind: 'speech', title: 'Welcome back', document: 'welcome:' + e.id, paragraphs: line, requiresPreviousHeard: false, segment: 'opening' });
+      const li = deckItem({ id: welcomeId(e.id), kind: 'speech', title: 'Welcome back', document: 'welcome:' + e.id, paragraphs: line, requiresPreviousHeard: false, segment: 'opening', artwork: item.artwork });
       this.lead = { id: li.id, air: e.id, item, pump: this.pumpCount };
       this.known.set(li.id, li);
       played = await this.deck.play(li);
@@ -641,10 +650,10 @@ export class RadioRuntime {
       const e = ahead[i];
       if (out.length >= HOLD_AHEAD) break;
       let it: DeckItem | undefined;
-      if (SPEAKS.has(e.kind) && e.text) it = deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e, ahead, i), segment: segmentOf(e.kind) });
+      if (SPEAKS.has(e.kind) && e.text) it = deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e, ahead, i), segment: segmentOf(e.kind), artwork: firstImageOf(e.text) });
       else if ((e.kind === 'clip' || (e.kind === 'episode' && !e.text)) && !e.source?.ref.startsWith('file:')) {
         const s = audioSpec(e);
-        if (s) it = deckItem({ id: e.id, kind: 'audio', title: s.title, show: s.show, url: s.url, start: s.start ?? 0, end: s.end ?? 0 });
+        if (s) it = deckItem({ id: e.id, kind: 'audio', title: s.title, show: s.show, url: s.url, start: s.start ?? 0, end: s.end ?? 0, artwork: this.audioArtwork(s) });
       }
       if (!it) break;
       out.push(it);

@@ -303,7 +303,16 @@ class DeckMediaEngine(
         .setArtist(item.show.ifEmpty { "Autoradio" })
         .setAlbumTitle("Autoradio")
         .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK_CHAPTER)
+        .apply { artworkUri(item.artwork)?.let { setArtworkUri(it) } }
         .build()
+
+    /** The item's picture for the media notification and lock screen: only an https address (shared code's choice, artwork.ts); anything else keeps the app's own artwork. */
+    private fun artworkUri(raw: String): Uri? {
+        val t = raw.trim()
+        if (t.isEmpty() || t.length > 2048 || !t.startsWith("https://", ignoreCase = true)) return null
+        val u = Uri.parse(t)
+        return if (u.host.isNullOrEmpty()) null else u
+    }
 
     private fun audioUri(raw: String): Uri? {
         if (raw.isEmpty()) return null

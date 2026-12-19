@@ -19,6 +19,8 @@ export type DeckItem = {
   requiresPreviousHeard: boolean;
   /** What a speech item is, for the voice's segment naming: opening, transition, answer, result, mail or story ("" is story). */
   segment: string;
+  /** The picture the lock screen and the Dynamic Island show while this plays: an https address, or "" for the app icon. Shared code chooses it from what the phone already holds (artwork.ts); native never searches. */
+  artwork: string;
 };
 
 export type DeckWhy = 'playing' | 'paused_listener' | 'paused_system' | 'held_session' | 'held_engine' | 'stopped' | 'empty';
@@ -94,7 +96,7 @@ export type DeckPort = {
 };
 
 export const EMPTY_ITEM: DeckItem = {
-  id: '', kind: 'speech', title: '', show: '', document: '', paragraphs: '', url: '', start: 0, end: 0, block: 0, seconds: 0, requiresPreviousHeard: false, segment: '',
+  id: '', kind: 'speech', title: '', show: '', document: '', paragraphs: '', url: '', start: 0, end: 0, block: 0, seconds: 0, requiresPreviousHeard: false, segment: '', artwork: '',
 };
 
 /** A DeckItem with every field present, so what crosses the interface never carries a missing one. */

@@ -29,7 +29,7 @@ export const retryDelay = (attempt: number): number => SESSION_RETRY_DELAYS[Math
 /** How long a message that is not a failure to speak stays on the page (the bar holds a message for four). */
 export const MESSAGE_SECONDS = 8;
 export type Command = { kind: 'start'; entry: Entry; press: boolean } | { kind: 'stop'; gen: number };
-export type Words = { title: string; paragraphs: string[] };
+export type Words = { title: string; paragraphs: string[]; /** The story's own first https image, when it has one (artwork.ts). */ artwork?: string };
 
 /** What the deck driver does to start an entry: the decision, as data. */
 export type Plan =

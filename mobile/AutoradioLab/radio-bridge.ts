@@ -20,7 +20,8 @@ export const programmeFailKind = (e: unknown): 'signedOut' | 'transport' | 'othe
 import { audioSpec, audio as audioEntry, book as bookEntry, filesAudio, mintId, paperStory, readAloud, webPage, estimateSeconds, heldStory, forgetLongURLs } from './runsheet-entries.ts';
 import { offlineStories, contentAt } from './content-run.ts';
 import { getText } from './api.ts';
-import { storyWords, storyParagraphs } from './story-text.ts';
+import { storyWords, storyParagraphs, type StoryWords } from './story-text.ts';
+import { firstImageOf } from './artwork.ts';
 import { stripCitations } from './citation-text.ts';
 import { fileOpen } from './files.ts';
 import { lapYield, lap, resetLapClock } from './lap.ts';
@@ -33,6 +34,7 @@ import { htmlToText } from './mail-model.ts';
 import { parseList, weight, FRONT_LIMIT, type Story } from './paper-model.ts';
 import { listing, heldFront, fetchFrontReply, clearFrontCache } from './paper.ts';
 import { parseEpisodeKey, episodeAddress } from './podcast-model.ts';
+import { episodeArtwork } from './podcast.ts';
 import { loadKept, takesOf, type Kept, type Take } from './takes.ts';
 import { seamNet } from './takes.ts';
 import { clock, now as clockNow } from './clock.ts';
@@ -123,10 +125,10 @@ async function readFacts(r: { inbox: string[] } & Partial<Radio>): Promise<Nativ
 
 /** The story words the desk's writer has already fetched, by route: the deck's start uses them, so a
  *  pump never waits on the network (an answer that waits is let go and its deck call with it). */
-const wordCache = new Map<string, { title: string; paragraphs: string[] }>();
+const wordCache = new Map<string, StoryWords>();
 /** Coalesce concurrent /publications/resolve calls for the same story route (let-go safe). */
-const storyInflight = new Map<string, { gen: number; p: Promise<{ title: string; paragraphs: string[] } | undefined> }>();
-const cacheWords = (route: string, words: { title: string; paragraphs: string[] }): void => {
+const storyInflight = new Map<string, { gen: number; p: Promise<StoryWords | undefined> }>();
+const cacheWords = (route: string, words: StoryWords): void => {
   wordCache.delete(route); wordCache.set(route, words);
   while (wordCache.size > 48) { const first = wordCache.keys().next().value as string | undefined; if (first === undefined) break; wordCache.delete(first); }
 };
@@ -134,7 +136,7 @@ const cacheWords = (route: string, words: { title: string; paragraphs: string[] 
 /** A story's words from its resolve bundle without parsing the bundle: one JSON.parse of a 1.4 MB
  *  bundle is over Exact's turn budget on the phone and the radio is refused (`story-text.ts`).
  *  The reader page still parses it for its blocks and citations. */
-async function storyText(route: string, storage?: Store): Promise<{ title: string; paragraphs: string[] } | undefined> {
+async function storyText(route: string, storage?: Store): Promise<StoryWords | undefined> {
   // The server's route (`/pub/texture/…`), not the app's address (`pub:…`): the plan hands the
   // route, and a caller that hands the address loses its scheme here.
   const path = route.startsWith('pub:') ? route.slice(4) : route;
@@ -150,7 +152,7 @@ async function storyText(route: string, storage?: Store): Promise<{ title: strin
     catch (e) { if (!refusedHere(e)) throw e; /* starter answer was let go: fetch inside this answer */ }
   }
   recordCache('story_words', false);
-  let mine!: Promise<{ title: string; paragraphs: string[] } | undefined>;
+  let mine!: Promise<StoryWords | undefined>;
   mine = getText('/api/platform/publications/resolve', { route: path })
     .then((raw) => {
       const words = storyWords(raw);
@@ -163,18 +165,21 @@ async function storyText(route: string, storage?: Store): Promise<{ title: strin
 }
 
 /** A story's words from the content store (`pub:<route>`), or undefined when the phone does not hold it (or the store cannot be read: the network is asked then). */
-async function heldWords(path: string, storage: Store | undefined): Promise<{ title: string; paragraphs: string[] } | undefined> {
+async function heldWords(path: string, storage: Store | undefined): Promise<StoryWords | undefined> {
   if (!storage) return undefined;
   let it: Awaited<ReturnType<typeof contentAt>>;
   try { it = await contentAt(storage as never, 'pub:' + path); } catch (e) { if (refusedHere(e)) throw e; return undefined; }
   if (!it || it.kind !== 'story' || it.text.trim() === '') return undefined;
   const paragraphs = storyParagraphs(it.text.split('\n').join('\n\n'));          // the store keeps one readable line per paragraph (content.ts `storyText`)
-  return paragraphs.length > 0 ? { title: it.title, paragraphs } : undefined;
+  if (paragraphs.length === 0) return undefined;
+  const artwork = firstImageOf(it.text);
+  return artwork === '' ? { title: it.title, paragraphs } : { title: it.title, paragraphs, artwork };
 }
 
 function resolvers(storage: Store | undefined): Partial<Resolvers> {
   return {
     story: (route) => storyText(route, storage),
+    artwork: (episodeId, show) => episodeArtwork(episodeId, show),
     webPage: async (url, title) => {
       const res = await fetch(url, { method: 'GET', headers: { accept: 'text/html' } } as RequestInit);
       if (!res.ok) return undefined;
@@ -371,7 +376,7 @@ export function requestEntry(kind: string, ref: string, title: string): Entry | 
 }
 
 /** Words for a page's own text: paragraphs split on blank lines, the headline read first. */
-export function listenWords(title: string, text: string): { title: string; paragraphs: string[] } | undefined {
+export function listenWords(title: string, text: string): StoryWords | undefined {
   const ps = stripCitations(text).split(/\n\s*\n/).map((p) => p.replace(/\s+/g, ' ').trim()).filter((p) => p !== '');
   if (ps.length === 0) return undefined;
   const head = stripCitations(title).trim();

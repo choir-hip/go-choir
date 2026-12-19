@@ -1,7 +1,11 @@
 import Foundation
 import AVFoundation
+import MediaPlayer
 #if canImport(UIKit)
 import UIKit
+#endif
+#if canImport(ImageIO)
+import ImageIO
 #endif
 
 // Playback through the background, the lock screen, an interruption and a route change (owner, 2026-11-16: "podcasts and everything else
@@ -240,4 +244,151 @@ public final class SessionWatcher: @unchecked Sendable {
             if !ok { rt.player.pause(reason: "foreground recovery failed") }
         }
     }
+}
+
+
+// MARK: The lock screen's and the Dynamic Island's picture
+// Native because only the platform's Now Playing center (MPNowPlayingInfoCenter, MPMediaItemArtwork) can show it, and the app's own icon is in the app bundle. WHICH picture is shared code's
+// (artwork.ts chooses an https address from what the phone already holds and hands it on the deck item); native never searches. It shows the app icon at once and swaps in the item's own
+// picture when its address has been fetched, so the Dynamic Island is never blank.
+
+/// An artwork address is used only when it is an https URL with a host (http, file and other schemes are refused: the app icon shows).
+public enum NowPlayingArtworkAddress {
+    public static let maxLength = 2048
+    public static func url(_ s: String?) -> URL? {
+        guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, t.count <= maxLength,
+              let u = URL(string: t), u.scheme?.lowercased() == "https", let h = u.host, !h.isEmpty else { return nil }
+        return u
+    }
+}
+
+/// A bounded in-memory cache of fetched pictures with one fetch per address in flight. `Value` is the platform picture (an `MPMediaItemArtwork`); a test uses a plain object.
+/// A fetch that fails is remembered (bounded) so the once-a-second lock-screen publish does not ask again.
+@MainActor public final class ArtworkLoader<Value: AnyObject> {
+    nonisolated public static var countLimit: Int { 40 }
+    nonisolated public static var totalCostLimit: Int { 24 * 1024 * 1024 }
+    nonisolated public static var maxBytes: Int { 4 * 1024 * 1024 }
+    private let cache = NSCache<NSString, Value>()
+    private var waiting: [String: [@MainActor (String, Value) -> Void]] = [:]
+    private var failed: [String] = []
+    private let fetch: @Sendable (URL) async -> Data?
+    private let decode: @MainActor (Data) -> Value?
+    public var fetchesStarted = 0
+
+    public init(fetch: @escaping @Sendable (URL) async -> Data?, decode: @escaping @MainActor (Data) -> Value?) {
+        self.fetch = fetch; self.decode = decode
+        cache.countLimit = Self.countLimit; cache.totalCostLimit = Self.totalCostLimit
+    }
+
+    public func cached(_ address: String) -> Value? { cache.object(forKey: address as NSString) }
+    public func insert(_ value: Value, for address: String, cost: Int = 0) { cache.setObject(value, forKey: address as NSString, cost: cost) }
+    public var inFlight: Int { waiting.count }
+
+    /// The picture when it is held; else nil (the caller shows the app icon) and one fetch is started, whose end calls `onReady` on the main actor with the address it was for.
+    /// The caller decides whether that address is still the one it wants: a late answer for a picture no longer wanted must change nothing.
+    @discardableResult
+    public func resolve(_ address: String?, onReady: @escaping @MainActor (String, Value) -> Void) -> Value? {
+        guard let url = NowPlayingArtworkAddress.url(address) else { return nil }
+        let key = url.absoluteString
+        if let hit = cached(key) { return hit }
+        if failed.contains(key) { return nil }
+        if waiting[key] != nil { waiting[key]?.append(onReady); return nil }       // one fetch per address; every asker is told
+        waiting[key] = [onReady]
+        fetchesStarted += 1
+        let get = fetch
+        Task { @MainActor [weak self] in
+            let data = await get(url)
+            self?.finish(key, data)
+        }
+        return nil
+    }
+
+    private func finish(_ key: String, _ data: Data?) {
+        let askers = waiting.removeValue(forKey: key) ?? []
+        guard let data, data.count <= Self.maxBytes, let value = decode(data) else {
+            failed.append(key); if failed.count > 64 { failed.removeFirst(failed.count - 64) }
+            return
+        }
+        cache.setObject(value, forKey: key as NSString, cost: data.count)
+        for ask in askers { ask(key, value) }
+    }
+}
+
+/// The picture for Now Playing: the segment's own when it is held, else the app icon. Compiles everywhere; the pictures themselves exist where UIKit does (the phone).
+@MainActor public enum NowPlayingArtwork {
+    #if canImport(UIKit)
+    private static var icon: MPMediaItemArtwork?
+    private static var iconLoaded = false
+    private static let session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 8
+        cfg.timeoutIntervalForResource = 12
+        cfg.urlCache = nil
+        cfg.httpMaximumConnectionsPerHost = 2
+        return URLSession(configuration: cfg)
+    }()
+    private static let loader = ArtworkLoader<MPMediaItemArtwork>(
+        fetch: { url in
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+            req.setValue("image/*", forHTTPHeaderField: "Accept")
+            let cap = ArtworkLoader<MPMediaItemArtwork>.maxBytes
+            guard let (bytes, resp) = try? await session.bytes(for: req),
+                  let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+            if resp.expectedContentLength > Int64(cap) { return nil }
+            return try? await Self.readBounded(bytes, maxBytes: cap)
+        },
+        decode: { data in
+            guard let cg = Self.decodeBoundedCGImage(data, maxPixelSize: 1024) else { return nil }
+            return make(UIImage(cgImage: cg))
+        })
+
+    private static func make(_ image: UIImage) -> MPMediaItemArtwork { MPMediaItemArtwork(boundsSize: image.size) { _ in image } }
+
+    /// The app's icon, loaded once: the bundled `assets/appicon/default.png`, else the app's `AppIcon`, else the largest icon the Info.plist names.
+    public static func defaultArtwork() -> MPMediaItemArtwork? {
+        if iconLoaded { return icon }
+        iconLoaded = true
+        var image: UIImage?
+        if let u = Bundle.main.url(forResource: "default", withExtension: "png", subdirectory: "assets/appicon"), let d = try? Data(contentsOf: u) { image = UIImage(data: d) }
+        if image == nil { image = UIImage(named: "AppIcon") }
+        if image == nil,
+           let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any], let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+           let files = primary["CFBundleIconFiles"] as? [String], let last = files.last { image = UIImage(named: last) }
+        icon = image.map { make($0) }
+        return icon
+    }
+
+    /// What Now Playing shows for `urlString` right now: the item's picture when it is cached, else the app icon. A miss starts one fetch whose end calls `onReady(address, artwork)`.
+    public static func resolve(urlString: String?, onReady: @escaping @MainActor (String, MPMediaItemArtwork) -> Void) -> MPMediaItemArtwork? {
+        loader.resolve(urlString, onReady: onReady) ?? defaultArtwork()
+    }
+    #else
+    public static func defaultArtwork() -> MPMediaItemArtwork? { nil }
+    public static func resolve(urlString: String?, onReady: @escaping @MainActor (String, MPMediaItemArtwork) -> Void) -> MPMediaItemArtwork? { nil }
+    #endif
+
+    /// Reads at most `maxBytes` from a byte stream; stops and returns nil the instant the stream exceeds the cap so a hostile/broken response is never buffered whole.
+    public nonisolated static func readBounded<S: AsyncSequence>(_ stream: S, maxBytes: Int) async throws -> Data? where S.Element == UInt8 {
+        var out = Data()
+        for try await byte in stream {
+            if out.count >= maxBytes { return nil }
+            out.append(byte)
+        }
+        return out
+    }
+
+    #if canImport(ImageIO)
+    /// Decodes compressed image data directly into a bounded thumbnail (`<= maxPixelSize` on its longest side) without first allocating a full uncompressed bitmap.
+    public nonisolated static func decodeBoundedCGImage(_ data: Data, maxPixelSize: Int = 1024) -> CGImage? {
+        let createOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let src = CGImageSourceCreateWithData(data as CFData, createOpts as CFDictionary) else { return nil }
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary)
+    }
+    #endif
 }

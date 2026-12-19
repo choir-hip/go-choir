@@ -743,6 +743,9 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         var docGen = 0                          // bumped when the document is replaced or revised: a playhead scheduled under another one is not this document's
         /// Cached remainder for `(docGen, blockIndex)` so `radioFacts()` never re-joins the entire story on every poll (voice/audio fast path).
         var remainderCache: (gen: Int, index: Int, text: String?)?
+        /// The lock-screen picture for the deck item spoken as `artworkDoc`: an https address, or "" for the app icon. It belongs to that document only: another document (or the empty one) has none.
+        var artworkDoc = ""
+        var artworkURL = ""
     }
     private let st: Locked<State>
     public var document: ProgrammeDocument { st.read { $0.document } }
@@ -866,8 +869,13 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     /// Per-document state dies with the document: the block index and where the loop ran dry (`resumeAt`).
     public func setDocument(_ d: ProgrammeDocument) {
         let prepared = Self.withFastLeadBlock(d)
-        st.write { $0.document = prepared; $0.blockIndex = 0; $0.resumeAt = nil; $0.docGen += 1; $0.remainderCache = nil }
+        st.write { $0.document = prepared; $0.blockIndex = 0; $0.resumeAt = nil; $0.docGen += 1; $0.remainderCache = nil; if $0.artworkDoc != d.id { $0.artworkDoc = ""; $0.artworkURL = "" } }
     }
+
+    /// The picture the lock screen and the Dynamic Island show while the document `id` plays ("" for the app icon). Set before `setDocument`; a different document drops it.
+    public func setArtwork(_ address: String, forDocument id: String) { st.write { $0.artworkURL = address; $0.artworkDoc = address.isEmpty ? "" : id } }
+    /// The address now wanted for the document playing ("" when none).
+    public var artworkURL: String { st.read { $0.document.id == $0.artworkDoc ? $0.artworkURL : "" } }
 
     /// Pre-synthesize the first spoken unit of `paragraphs` into the lookahead cache in parallel with cold engine startup (native voice fast path).
     public func prefetchFirstSentence(of paragraphs: [String]) {
@@ -1331,6 +1339,8 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
                 info[MPMediaItemPropertyPlaybackDuration] = dur
                 info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
             }
+            // The segment's own picture when it is held, else the app icon at once (never blank); a fetch that lands later republishes only while this document still wants that address.
+            if let art = MainActor.assumeIsolated({ NowPlayingArtwork.resolve(urlString: self.artworkURL, onReady: { [weak self] address, _ in if self?.artworkURL == address { self?.publishNowPlaying() } }) }) { info[MPMediaItemPropertyArtwork] = art }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
             MPNowPlayingInfoCenter.default().playbackState = paused ? .paused : .playing
         }

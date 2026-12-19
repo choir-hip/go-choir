@@ -52,7 +52,8 @@ Apple: its host has no app-module bus).
 
 An item is scalars only (the gate refuses a name that takes an opaque payload): `id`, `kind` (`speech` or `audio`), `title`, `show`,
 `document`, `paragraphs` (the text, a blank line between paragraphs), `url`, `start`, `end` (0: to the end), `block`, `seconds`
-(where to begin), `requiresPreviousHeard`.
+(where to begin), `requiresPreviousHeard`, `segment` (what a speech item is, for the voice) and `artwork` (an https address, or "": the picture the lock screen and the Dynamic Island show while it plays).
+Shared code chooses `artwork` from what the phone already holds (`artwork.ts`: the episode's or show's picture from the cached feed, or a story's first image), with no request; native only fetches the address (a bounded cache, one fetch per address, 4 MiB, 8 s) and shows the app icon until it arrives and whenever there is none.
 
 ## The rules the deck applies by itself
 

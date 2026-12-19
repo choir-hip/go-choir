@@ -128,8 +128,8 @@ final class PlaybackContinuityTests: XCTestCase {
 
         @MainActor final class SpyEngine: PlaybackEngine {
             var resumedRemote = 0
-            func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String) async -> Bool { true }
-            func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?) async -> Bool { true }
+            func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String, artwork: String) async -> Bool { true }
+            func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String) async -> Bool { true }
             func remotePosition() -> (elapsed: Double, duration: Double?)? { (10, 60) }
             func pauseRemote() {}
             func resumeRemote() { resumedRemote += 1 }

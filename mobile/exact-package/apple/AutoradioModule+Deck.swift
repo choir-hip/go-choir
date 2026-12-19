@@ -11,6 +11,7 @@ extension AutoradioModule {
         i.paragraphs = a["paragraphs"] as? String ?? ""; i.url = playableAudioAddress(a["url"] as? String ?? "")
         i.start = num(a, "start"); i.end = num(a, "end"); i.block = Int(num(a, "block")); i.seconds = num(a, "seconds")
         i.requiresPreviousHeard = (a["requiresPreviousHeard"] as? Bool) ?? false; i.segment = a["segment"] as? String ?? ""
+        i.artwork = a["artwork"] as? String ?? "" // the lock screen / Dynamic Island picture; the https address shared code chose (artwork.ts); native only shows it
         return i
     }
 

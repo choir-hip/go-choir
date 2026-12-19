@@ -15,6 +15,8 @@ import MediaPlayer
     private var endObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
     private var title = "", show = ""
+    /// The https address of the picture for the lock screen ("" shows the app icon); cleared by `stop()`. A fetch that finishes for another address changes nothing.
+    private(set) var artworkURL = ""
     private var rate = 1.0
     private var level: PlayLevel = .play
     private var wantPlaying = false
@@ -65,11 +67,11 @@ import MediaPlayer
     public var isLoaded: Bool { player != nil }
     public var isPlaying: Bool { wantPlaying && level != .pause }
 
-    public func play(url: URL, title: String, show: String, start: Double?, end: Double?, rate: Double, generation: Int) async -> Bool {
+    public func play(url: URL, title: String, show: String, start: Double?, end: Double?, rate: Double, generation: Int, artworkURL: String = "") async -> Bool {
         stop()
         startToken &+= 1
         let token = startToken
-        self.generation = generation; self.title = title; self.show = show; self.rate = PlaybackSpeed.clamp(rate); self.level = .play
+        self.generation = generation; self.title = title; self.show = show; self.artworkURL = artworkURL; self.rate = PlaybackSpeed.clamp(rate); self.level = .play
         let it = AVPlayerItem(url: url)
         it.audioTimePitchAlgorithm = .timeDomain          // speech: keeps the pitch, no warble, 1/32x to 32x
         let p = AVPlayer(playerItem: it)
@@ -174,7 +176,7 @@ import MediaPlayer
         if let o = endObserver { NotificationCenter.default.removeObserver(o); endObserver = nil }
         statusObserver?.invalidate(); statusObserver = nil
         controlObserver?.invalidate(); controlObserver = nil
-        player?.pause(); player = nil; item = nil; wantPlaying = false
+        player?.pause(); player = nil; item = nil; wantPlaying = false; artworkURL = ""
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
         setCommands(enabled: false)
@@ -221,7 +223,7 @@ import MediaPlayer
         publish()
     }
     public var isHeld: Bool { held }
-    func installPlayerForTest() { player = AVPlayer(); wantPlaying = true }
+    func installPlayerForTest(artworkURL: String = "") { player = AVPlayer(); wantPlaying = true; self.artworkURL = artworkURL }
     var playerRateForTest: Float { player?.rate ?? 0 }
 
     public func setLevel(_ l: PlayLevel) {
@@ -249,6 +251,9 @@ import MediaPlayer
             MPNowPlayingInfoPropertyDefaultPlaybackRate: rate,
         ]
         if let d = pos?.duration { info[MPMediaItemPropertyPlaybackDuration] = d }
+        // The segment's own picture when it is held, else the app icon at once (never blank); a fetch that lands later republishes only while this item still wants that address.
+        let wanted = artworkURL
+        if let art = NowPlayingArtwork.resolve(urlString: wanted, onReady: { [weak self] address, _ in if self?.artworkURL == address { self?.publish() } }) { info[MPMediaItemPropertyArtwork] = art }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = active ? .playing : .paused
     }

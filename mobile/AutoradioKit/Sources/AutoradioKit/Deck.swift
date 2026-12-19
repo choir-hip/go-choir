@@ -31,7 +31,7 @@ import Foundation
 @MainActor public protocol PlaybackEngine: AnyObject {
     /// Speak `paragraphs` as the document `documentID` (one segment named by what it is: `kind` is opening, transition, answer, result, mail; "" a story), replacing what is playing. False: nothing started.
     /// `source` is the item's `paragraphs` string exactly as the deck received it: the place reported while it speaks is a range into it.
-    func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String) async -> Bool
+    func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String, artwork: String) async -> Bool
     /// The spoken entry from the block that did not play (the engine was lost mid-entry and is back).
     func resumeSpoken()
     /// The spoken entry from its start.
@@ -51,7 +51,7 @@ import Foundation
     /// The spoken entry says no more than the block it is on (the rest is replaced): whole sentences, no word cut.
     func endSpokenAfterCurrentBlock()
     /// Play remote audio from `start` (seconds) and stop at `end` when there is one.
-    func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?) async -> Bool
+    func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String) async -> Bool
     func pauseRemote()
     func resumeRemote()
     /// Silence remote audio.
@@ -103,6 +103,8 @@ public struct DeckItem: Equatable, Sendable {
     public var requiresPreviousHeard = false
     /// What a speech item is for the voice's segment naming: opening, transition, answer, result, mail; "" is a story.
     public var segment = ""
+    /// The https address of the picture the lock screen and the Dynamic Island show while this plays; "" is the app icon. Shared code chooses it (artwork.ts); native only shows it.
+    public var artwork = ""
     public init(id: String, kind: String) { self.id = id; self.kind = kind }
     var paragraphList: [String] { paragraphs.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
     var documentID: String { document.isEmpty ? "deck:" + id : document }
@@ -610,9 +612,9 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         why = .playing
         var ok = false
         if item.kind == "audio", let url = URL(string: item.url) {
-            ok = await engine.playRemote(url: url, title: item.title, show: item.show, start: item.seconds > 0 ? item.seconds : (item.start > 0 ? item.start : nil), end: item.end > 0 ? item.end : nil)
+            ok = await engine.playRemote(url: url, title: item.title, show: item.show, start: item.seconds > 0 ? item.seconds : (item.start > 0 ? item.start : nil), end: item.end > 0 ? item.end : nil, artwork: item.artwork)
         } else if item.kind == "speech" {
-            ok = await engine.speak(documentID: item.documentID, entryID: item.id, title: item.title, kind: item.segment, paragraphs: item.paragraphList, source: item.paragraphs)
+            ok = await engine.speak(documentID: item.documentID, entryID: item.id, title: item.title, kind: item.segment, paragraphs: item.paragraphList, source: item.paragraphs, artwork: item.artwork)
         }
         guard my == generation, current?.id == item.id else { if ok, current == nil { stopEngine() }; return ok }       // wiped while it started: no sound for the next account
         if ok, item.kind == "audio" { soundBegan(block: 0, seconds: item.start) }        // the player took the audio and started it: the journal's `sounding` line (speech: `senseSound`, from what the engine renders)

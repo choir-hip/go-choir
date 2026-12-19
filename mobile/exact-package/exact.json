@@ -92,7 +92,8 @@
       "block": "number",
       "seconds": "number",
       "requiresPreviousHeard": "bool",
-      "segment": "string"
+      "segment": "string",
+      "artwork": "string"
     },
     "DeckEvent": {
       "seq": "number",
