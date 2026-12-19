@@ -3,6 +3,14 @@
 // An address is accepted only as https (http is upgraded, as podcast-model's `https` does), else "" and the app icon shows.
 import { https, webURL } from './podcast-model.ts';
 
+export type StoryImage = { url: string; alt: string };
+
+/** The optional image attachment supplied by the publication and front-list APIs. */
+export function storyImage(url: unknown, alt: unknown): StoryImage | undefined {
+  const address = typeof url === 'string' ? artworkAddress(url) : '';
+  return address === '' ? undefined : { url: address, alt: typeof alt === 'string' ? alt : '' };
+}
+
 /** The artwork address as https, or "" when it is empty, not a web address, or carries a space. */
 export function artworkAddress(s: string | undefined | null): string {
   const t = (s ?? '').trim();

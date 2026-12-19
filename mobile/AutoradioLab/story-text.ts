@@ -9,31 +9,66 @@
 // The keys it looks for are object keys (`"payload":{`), which cannot appear inside a JSON string
 // (there the quotes are escaped), so a scan cannot be fooled by text that mentions them.
 import { stripCitations } from './citation-text.ts';
-import { firstImageOf } from './artwork.ts';
+import { firstImageOf, storyImage, type StoryImage } from './artwork.ts';
 
-/** `artwork` is the first https image the story's own text carries ("" or absent when none): the lock screen shows it while the story is read. */
-export type StoryWords = { title: string; paragraphs: string[]; artwork?: string };
+/** The attachment and the resolved artwork address for the lock screen. */
+export type StoryWords = { title: string; paragraphs: string[]; artwork?: string; image?: StoryImage };
 
 /** The index just past the JSON string that starts at `quote`, or -1 when it never closes. */
 function stringEnd(raw: string, quote: number): number {
-  for (let i = quote + 1; i < raw.length; i++) {
-    const c = raw.charCodeAt(i);
-    if (c === 0x5c) { i += 1; continue; }                 // a backslash escapes the next character
-    if (c === 0x22) return i + 1;
+  const delimiter = /["\\]/g;
+  delimiter.lastIndex = quote + 1;
+  for (let match = delimiter.exec(raw); match; match = delimiter.exec(raw)) {
+    if (match[0] === '"') return delimiter.lastIndex;
+    delimiter.lastIndex += 1;                            // a backslash escapes the next character
   }
   return -1;
 }
 
-/** The index just past the object that starts at `from` (braces inside strings do not count), or raw.length. */
+/** The index just past the object or array that starts at `from`, or raw.length. */
 function objectEnd(raw: string, from: number): number {
   let depth = 0;
   for (let i = from; i < raw.length; i++) {
     const c = raw.charCodeAt(i);
     if (c === 0x22) { const e = stringEnd(raw, i); if (e < 0) return raw.length; i = e - 1; continue; }
-    if (c === 0x7b) depth += 1;
-    else if (c === 0x7d) { depth -= 1; if (depth === 0) return i + 1; }
+    if (c === 0x7b || c === 0x5b) depth += 1;
+    else if (c === 0x7d || c === 0x5d) { depth -= 1; if (depth === 0) return i + 1; }
   }
   return raw.length;
+}
+
+/** Read only root fields. A citation, nested publication or quoted story passage can carry the same keys. */
+function bundleImage(raw: string): StoryImage | undefined {
+  if (!raw.includes('"image_url"')) return undefined;
+  const member = /[\s,]*("(?:[^"\\]|\\.)*")\s*:\s*/y;
+  const scalarEnd = /[,}]/g;
+  let at = raw.indexOf('{') + 1;
+  let url: string | undefined;
+  let alt: string | undefined;
+  while (at > 0 && at < raw.length) {
+    member.lastIndex = at;
+    const match = member.exec(raw);
+    if (!match) break;
+    const start = member.lastIndex;
+    const first = raw[start];
+    if (first === '{' || first === '[') {
+      at = objectEnd(raw, start);
+    } else if (first === '"') {
+      at = stringEnd(raw, start);
+      if (at < 0) break;
+      if (match[1] === '"image_url"') url = decodeString(raw.slice(start, at));
+      if (match[1] === '"image_alt"') alt = decodeString(raw.slice(start, at));
+      if (url !== undefined && alt !== undefined) break;
+    } else {
+      scalarEnd.lastIndex = start;
+      at = scalarEnd.exec(raw)?.index ?? raw.length;
+    }
+  }
+  return storyImage(url, alt);
+}
+
+function decodeString(literal: string): string | undefined {
+  try { return JSON.parse(literal); } catch { return undefined; }
 }
 
 /** The decoded string at `key` inside the object that starts at `from`, or undefined. */
@@ -43,7 +78,7 @@ function field(raw: string, from: number, key: string, stop = raw.length): strin
   const quote = at + key.length + 3;                     // `"key":"` is key.length + 4 characters
   const end = stringEnd(raw, quote);
   if (end < 0 || end > stop) return undefined;
-  try { const value = JSON.parse(raw.slice(quote, end)); return typeof value === 'string' ? value : undefined; } catch { return undefined; }
+  return decodeString(raw.slice(quote, end));
 }
 
 /** Plain reading of a story's text: headings, emphasis and links lose their Markdown, paragraphs stay. */
@@ -80,6 +115,8 @@ export function storyWords(raw: string): StoryWords | undefined {
   if (text === undefined || text === '') return undefined;
   const paragraphs = storyParagraphs(text);
   if (paragraphs.length === 0) return undefined;
+  const image = bundleImage(raw);
+  if (image) return { title: title ?? '', paragraphs, artwork: image.url, image };
   const artwork = firstImageOf(text);
   return artwork === '' ? { title: title ?? '', paragraphs } : { title: title ?? '', paragraphs, artwork };
 }

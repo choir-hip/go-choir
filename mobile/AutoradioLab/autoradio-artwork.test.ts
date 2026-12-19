@@ -13,6 +13,10 @@ import { DECK_HELD_MAX, EMPTY_ITEM, item, type DeckEvent, type DeckItem, type De
 import { nativeDeck } from './deck-native.ts';
 import { artworkAddress, firstArtwork, firstImageOf } from './artwork.ts';
 import { storyWords } from './story-text.ts';
+import { parseStory } from './paper-model.ts';
+import { adoptedNative, bindNative } from './api.ts';
+import { clock } from './clock.ts';
+import { getRadio, radioPlayStory, resetRadio, wipeRadio } from './radio-bridge.ts';
 import { audio } from './runsheet-entries.ts';
 import type { Entry } from './runsheet-model.ts';
 import type { Storage } from './runsheet-store.ts';
@@ -95,6 +99,71 @@ describe('R3 and R4 the address and the story image', () => {
     const bare = storyWords('{"publication":{"id":"p1","title":"Q"},"payload":{"revision":1,"text":"Just words.","manifest":{}}}');
     expect(bare?.artwork).toBeUndefined();
   });
+  test('the resolve attachment takes priority over Markdown and preserves its alt text', () => {
+    const payload = { revision: 1, text: 'Words. ![markdown](https://img.example.com/markdown.jpg)' };
+    const raw = JSON.stringify({
+      publication: { id: 'p1', title: 'Quay', image_url: 'https://img.example.com/nested.jpg' },
+      payload, image_alt: 'The quay at "dawn"', image_url: 'http://img.example.com/quay.jpg',
+    });
+    expect(storyWords(raw)).toMatchObject({
+      artwork: 'https://img.example.com/quay.jpg',
+      image: { url: 'https://img.example.com/quay.jpg', alt: 'The quay at "dawn"' },
+    });
+  });
+  test('nested and invalid image URLs leave Markdown artwork in place', () => {
+    const publication = { id: 'p1', title: 'Quay', image_url: 'https://img.example.com/nested.jpg' };
+    const payload = { revision: 1, text: 'Words. ![markdown](https://img.example.com/markdown.jpg)' };
+    const words = storyWords(JSON.stringify({ publication, payload, image_url: 'file:///quay.jpg', image_alt: 'Quay' }));
+    expect(words?.artwork).toBe('https://img.example.com/markdown.jpg');
+    expect(words?.image).toBeUndefined();
+  });
+  test('a front story preserves the artwork address and alt text', () => {
+    expect(parseStory({ route: { bare: '/quay' }, title: 'Quay', image_url: 'http://img.example.com/front.jpg', image_alt: 'At the quay' })?.image)
+      .toEqual({ url: 'https://img.example.com/front.jpg', alt: 'At the quay' });
+  });
+});
+
+test('the radio sends front artwork to the deck when the resolve bundle has only Markdown artwork', async () => {
+  const fetchBefore = globalThis.fetch;
+  const nativeBefore = adoptedNative();
+  const timeBefore = clock.ms;
+  const deck = new Deck();
+  const native = {
+    available: true,
+    later: async (request: { op: string; name?: string; args?: DeckItem }) => {
+      if (request.op !== 'deck') return { ok: true, ready: true, at: 1_700_000_000_000 };
+      if (request.name === 'deckPlay' && request.args) return deck.play(request.args);
+      return deck.state();
+    },
+  };
+  resetRadio();
+  bindNative(native as never);
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/publications/front')) return Response.json({ stories: [
+        { route: { bare: '/artwork-test/front' }, title: 'Quay', image_url: 'https://img.example.com/front.jpg', image_alt: 'At the quay' },
+      ] });
+      if (url.includes('/publications/resolve')) return Response.json({
+        publication: { id: 'p1', title: 'Quay' },
+        payload: { revision: 1, text: 'Words. ![markdown](https://img.example.com/markdown.jpg)' },
+      });
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+    const radio = await getRadio(undefined, native as never);
+    radio.rt.store.poster = undefined;
+    await radio.fetchFront();
+    await radioPlayStory(undefined, native as never, '/artwork-test/front', 'Quay');
+    await idle();
+    expect(deck.played.at(-1)?.artwork).toBe('https://img.example.com/front.jpg');
+  } finally {
+    try { await wipeRadio(undefined); }
+    finally {
+      globalThis.fetch = fetchBefore;
+      bindNative(nativeBefore);
+      clock.ms = timeBefore;
+    }
+  }
 });
 
 // ---- R5: the podcast's own cached feed, no request

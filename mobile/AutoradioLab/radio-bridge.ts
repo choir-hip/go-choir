@@ -21,7 +21,7 @@ import { audioSpec, audio as audioEntry, book as bookEntry, filesAudio, mintId, 
 import { offlineStories, contentAt } from './content-run.ts';
 import { getText } from './api.ts';
 import { storyWords, storyParagraphs, type StoryWords } from './story-text.ts';
-import { firstImageOf } from './artwork.ts';
+import { firstImageOf, type StoryImage } from './artwork.ts';
 import { stripCitations } from './citation-text.ts';
 import { fileOpen } from './files.ts';
 import { lapYield, lap, resetLapClock } from './lap.ts';
@@ -59,7 +59,7 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 
 /** A mutation in flight (or called for): `due` is a pulse that said the work is due and the mutation not started yet, `running` the mutation's body. Each goes stale (WORK_STALE_MS) so a continuation that never ends cannot stop the radio. */
 type Flag = { phase: 'due' | 'running'; at: number; key?: string };
-type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; lastRadioTick: number; lastHoldDone?: { sig: string; dsSeq: number; at: number }; restoreFails: number; restoreTold: boolean; pulses: number; beatHalfSec: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; stories: { route: string; title: string }[] }; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(timeoutMs?: number): Promise<unknown>; native?: NativeReader; bootPreview?: { gen: number; raw: string; sheet: Sheet }; bootPreviewMissing?: number; launchBootNoted: boolean; launchContentNoted: boolean; launchRestoredNoted: boolean };
+type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; lastRadioTick: number; lastHoldDone?: { sig: string; dsSeq: number; at: number }; restoreFails: number; restoreTold: boolean; pulses: number; beatHalfSec: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; images: Map<string, StoryImage>; stories: { route: string; title: string }[] }; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(timeoutMs?: number): Promise<unknown>; native?: NativeReader; bootPreview?: { gen: number; raw: string; sheet: Sheet }; bootPreviewMissing?: number; launchBootNoted: boolean; launchContentNoted: boolean; launchRestoredNoted: boolean };
 let radio: Radio | undefined;
 
 /** Fresh state (tests; a sign-out wipes through `wipeRadio`). */
@@ -176,9 +176,14 @@ async function heldWords(path: string, storage: Store | undefined): Promise<Stor
   return artwork === '' ? { title: it.title, paragraphs } : { title: it.title, paragraphs, artwork };
 }
 
-function resolvers(storage: Store | undefined): Partial<Resolvers> {
+function resolvers(state: Radio): Partial<Resolvers> {
+  const storage = state.storage;
   return {
-    story: (route) => storyText(route, storage),
+    story: async (route) => {
+      const words = await storyText(route, storage);
+      const image = state.front.images.get(route);
+      return words && !words.image && image ? { ...words, artwork: image.url, image } : words;
+    },
     artwork: (episodeId, show) => episodeArtwork(episodeId, show),
     webPage: async (url, title) => {
       const res = await fetch(url, { method: 'GET', headers: { accept: 'text/html' } } as RequestInit);
@@ -201,9 +206,9 @@ function resolvers(storage: Store | undefined): Partial<Resolvers> {
 }
 
 async function makeRadio(storage: Store | undefined, native: NativeReader | undefined): Promise<Radio> {
-  const state: Radio = { frontFresh: false, frontTriedAt: -1, lastRadioTick: 0, restoreFails: 0, restoreTold: false, pulses: 0, beatHalfSec: -1, gen: accountGeneration(), setKey: '', rt: undefined as never, writer: undefined as never, storage, web: { url: '' }, inbox: [], takeList: [], front: { at: 0, published: {}, versions: {}, lines: [], stories: [] }, tick: 0, beat: 0, started: false, ready: false, readySince: 0, fetchFront: undefined as never, native, launchBootNoted: false, launchContentNoted: false, launchRestoredNoted: false };
+  const state: Radio = { frontFresh: false, frontTriedAt: -1, lastRadioTick: 0, restoreFails: 0, restoreTold: false, pulses: 0, beatHalfSec: -1, gen: accountGeneration(), setKey: '', rt: undefined as never, writer: undefined as never, storage, web: { url: '' }, inbox: [], takeList: [], front: { at: 0, published: {}, versions: {}, lines: [], images: new Map(), stories: [] }, tick: 0, beat: 0, started: false, ready: false, readySince: 0, fetchFront: undefined as never, native, launchBootNoted: false, launchContentNoted: false, launchRestoredNoted: false };
   const rt = new RadioRuntime({
-    deck: deckPort(), storage: runStorage(storage), poster: routePoster(signedInRequester(authedJSON)), generation: accountGeneration, resolvers: resolvers(storage), hasWords: (route) => wordCache.has(route), prefetchWords: async (route) => { await storyText(route, storage); }, place: placeStorage(storage),
+    deck: deckPort(), storage: runStorage(storage), poster: routePoster(signedInRequester(authedJSON)), generation: accountGeneration, resolvers: resolvers(state), hasWords: (route) => wordCache.has(route), prefetchWords: async (route) => { await storyText(route, storage); }, place: placeStorage(storage),
     native: { facts: () => readFacts(state) },
     fill: (removed) => frontFill(state.front.stories, state.rt.store.sheet.entries, undefined, removed),
     onChange: () => { state.tick += 1; },
@@ -261,8 +266,12 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
 function useStories(state: Radio, stories: Story[]): void {
   const now = clock.ms;
   const byWeight = stories.map((s, i) => ({ s, i, w: weight(s, now) })).sort((a, b) => (a.w !== b.w ? b.w - a.w : a.i - b.i)).map((x) => ({ route: x.s.route, title: x.s.title }));
-  state.front = { at: now / 1000, published: {}, versions: {}, lines: stories.slice(0, 10).map((s) => ({ title: s.title, dek: s.dek })), stories: byWeight };
-  for (const s of stories) { if (s.updated !== null) state.front.published[s.route] = s.updated / 1000; state.front.versions[s.route] = s.versions; }
+  state.front = { at: now / 1000, published: {}, versions: {}, lines: stories.slice(0, 10).map((s) => ({ title: s.title, dek: s.dek })), images: new Map(), stories: byWeight };
+  for (const story of stories) {
+    if (story.updated !== null) state.front.published[story.route] = story.updated / 1000;
+    state.front.versions[story.route] = story.versions;
+    if (story.image) state.front.images.set(story.route, story.image);
+  }
 }
 
 /** The front list the phone already holds (the paper's last good one, paper.ts), with no request: what the radio starts from. A fresh one comes in the background (`radioWrite`). */

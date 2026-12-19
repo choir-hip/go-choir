@@ -9,11 +9,14 @@ const MARKS = /\p{M}/gu;
 // PaperViews.swift, EditionSetup.swift's EditionTopics); the failure list V1 to V10 is in paper.test.ts.
 // Time arrives as an argument (epoch milliseconds); nothing here reads a clock.
 
+import { storyImage, type StoryImage } from './artwork.ts';
+
 export type Entity = { id: string; label: string };
 
 export type Story = {
   route: string; title: string; dek: string; section: string; words: number; importance: number; sources: number;
   versions: number; updated: number | null; kind: string; author: string; entities: Entity[]; sections: string[];
+  image?: StoryImage;
 };
 
 export type LiveSection = { id: string; label: string };
@@ -57,11 +60,13 @@ export function parseStory(o: unknown): Story | null {
   if (Array.isArray(o.entities)) {
     for (const e of o.entities) if (isObj(e) && typeof e.id === 'string' && str(e.label) !== '') entities.push({ id: e.id, label: str(e.label) });
   }
+  const image = storyImage(o.image_url, o.image_alt);
   return {
     route, title, dek: tidy(str(o.dek)), section: str(o.section), words: int(o.words) ?? 0, importance: int(o.importance) ?? 5,
     sources: int(o.source_count) ?? 0, versions: Math.max(1, int(o.version_count) ?? 1), updated: parseDate(o.updated_at),
     kind: str(o.kind), author: str(o.author), entities,
     sections: Array.isArray(o.sections) ? o.sections.filter((x): x is string => typeof x === 'string' && x !== '') : [],
+    ...(image ? { image } : {}),
   };
 }
 
