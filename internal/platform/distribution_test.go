@@ -519,6 +519,54 @@ func TestDistributionDraftFlowApprovalAndPublish(t *testing.T) {
 	}
 }
 
+func TestDistributionTextureStoryDraftRepairsImageWhenReady(t *testing.T) {
+	clearDistributionEnv(t)
+	f := newDistributionTestFixture(t)
+	ctx := context.Background()
+	if err := f.svc.StartDistribution(ctx); err != nil {
+		t.Fatal(err)
+	}
+	imgItem, err := f.svc.registerCorpusImage(ctx, ImageRegistration{
+		Rights: imagecorpus.Rights{Kind: "cc0", Attribution: "Fixture author"}, Data: corpusTestPNG(t), Title: "Harbor body",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := f.svc.PublishTexture(ctx, PublishTextureRequest{
+		OwnerID: f.owner, SourceDocID: "doc-dist-repair", SourceRevisionID: "doc-dist-repair-rev-1",
+		RevisionNumber: 1, Title: "Harbor repair",
+		Content: "The harbor reopened at dawn after a week of storms.", RequestedBy: f.owner, PublishMode: PublishModeOwner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := distributionCreateDraftRequest{
+		SourceKind: distribution.SourceTextureStory, SourceID: pub.PublicationVersionID,
+		Platforms: []string{distribution.PlatformBluesky},
+	}
+	before := f.createDraft(body)
+	if before.Source.Image != nil {
+		t.Fatalf("draft before ready image = %+v", before.Source.Image)
+	}
+	prov := imgItem.provenance("upload", nil)
+	if _, err := f.store.corpus().ExecContext(ctx, `INSERT INTO image_attachments
+		(subject_kind,subject_id,image_id,variant,alt_text,provenance_json,status) VALUES (?,?,?,?,?,?,'ready')`,
+		publicationImageSubject, pub.PublicationVersionID, imgItem.Asset.ID(), "web", "Harbor illustration", mustJSON(prov)); err != nil {
+		t.Fatal(err)
+	}
+	repaired := f.createDraft(body)
+	if repaired.DraftID != before.DraftID {
+		t.Fatalf("repaired draft id = %s, want %s", repaired.DraftID, before.DraftID)
+	}
+	if repaired.Source.Image == nil || repaired.Source.Image.ImageURL == "" || repaired.Source.Image.ImageProvenance == nil ||
+		repaired.Source.Image.ImageProvenance.Attribution != "Fixture author" {
+		t.Fatalf("repaired source image = %+v", repaired.Source.Image)
+	}
+	if len(repaired.Cuts) == 0 || repaired.Cuts[0].Image == nil || repaired.Cuts[0].Image.ImageAlt != "Harbor illustration" {
+		t.Fatalf("repaired cut image = %+v", repaired.Cuts)
+	}
+}
+
 func TestDistributionUnconfiguredSocialReturns503AndStaysApproved(t *testing.T) {
 	clearDistributionEnv(t)
 	f := newDistributionTestFixture(t)

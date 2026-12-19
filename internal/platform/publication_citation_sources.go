@@ -465,6 +465,134 @@ func citationHost(raw string) string {
 	return strings.TrimPrefix(host, "www.")
 }
 
+// citationAbbreviations are abbreviations whose trailing period does not
+// end a sentence. Lower-case, without the dot; dotted initialisms (U.S.,
+// e.g., i.e.) are recognized separately from their shape.
+var citationAbbreviations = map[string]struct{}{
+	"dr": {}, "mr": {}, "ms": {}, "mrs": {}, "mx": {}, "prof": {},
+	"st": {}, "inc": {}, "ltd": {}, "corp": {}, "co": {}, "no": {},
+	"vs": {}, "v": {}, "etc": {}, "jr": {}, "sr": {}, "fig": {},
+	"dept": {}, "est": {}, "approx": {}, "al": {}, "eg": {}, "ie": {},
+}
+
+// citationAbbreviationBefore reports whether the period at dot follows an
+// abbreviation, an initial, or a dotted initialism rather than ending a
+// sentence.
+func citationAbbreviationBefore(runes []rune, dot int) bool {
+	if dot <= 0 {
+		return false
+	}
+	j := dot - 1
+	for j >= 0 && (unicode.IsLetter(runes[j]) || runes[j] == '.') {
+		j--
+	}
+	token := string(runes[j+1 : dot])
+	if token == "" {
+		return false
+	}
+	if _, ok := citationAbbreviations[strings.ToLower(token)]; ok {
+		return true
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) == 1 {
+		r := []rune(token)
+		return len(r) == 1 && unicode.IsLetter(r[0])
+	}
+	letters := 0
+	for _, part := range parts {
+		r := []rune(part)
+		if len(r) == 0 || len(r) > 2 {
+			return false
+		}
+		for _, ch := range r {
+			if !unicode.IsLetter(ch) {
+				return false
+			}
+			letters++
+		}
+	}
+	return letters > 0
+}
+
+// citationTerminatorEndsSentence reports whether the punctuation rune at i is
+// a sentence terminator rather than part of a decimal number, ellipsis or
+// abbreviation.
+func citationTerminatorEndsSentence(runes []rune, i int) bool {
+	if runes[i] != '.' {
+		return true
+	}
+	if (i > 0 && runes[i-1] == '.') || (i+1 < len(runes) && runes[i+1] == '.') {
+		return false
+	}
+	if i > 0 && i+1 < len(runes) && unicode.IsDigit(runes[i-1]) && unicode.IsDigit(runes[i+1]) {
+		return false
+	}
+	return !citationAbbreviationBefore(runes, i)
+}
+
+func citationClosingRune(r rune) bool {
+	switch r {
+	case '"', '\'', '”', '’', ')', ']':
+		return true
+	}
+	return false
+}
+
+func citationSentenceStartRune(r rune) bool {
+	if unicode.IsUpper(r) || unicode.IsDigit(r) {
+		return true
+	}
+	switch r {
+	case '"', '\'', '“', '‘', '«', '(', '[':
+		return true
+	}
+	return false
+}
+
+// citationSplitSentences splits normalized text at real sentence boundaries.
+// A boundary needs a terminator that is not part of a decimal, domain,
+// ellipsis or abbreviation, and the next non-space rune must be upper-case,
+// a quote/opening bracket, a digit, or end of text.
+func citationSplitSentences(text string) []string {
+	runes := []rune(text)
+	var sentences []string
+	start := 0
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		if r != '.' && r != '!' && r != '?' {
+			continue
+		}
+		if !citationTerminatorEndsSentence(runes, i) {
+			continue
+		}
+		end := i
+		for end+1 < len(runes) && citationClosingRune(runes[end+1]) {
+			end++
+		}
+		if end+1 < len(runes) && !unicode.IsSpace(runes[end+1]) {
+			continue
+		}
+		next := end + 1
+		for next < len(runes) && unicode.IsSpace(runes[next]) {
+			next++
+		}
+		if next < len(runes) && !citationSentenceStartRune(runes[next]) {
+			continue
+		}
+		if s := strings.TrimSpace(string(runes[start : end+1])); s != "" {
+			sentences = append(sentences, s)
+		}
+		start = end + 1
+		i = end
+	}
+	if start < len(runes) {
+		if tail := strings.TrimSpace(string(runes[start:])); tail != "" {
+			sentences = append(sentences, tail)
+		}
+	}
+	return sentences
+}
+
 // citationExcerpt normalizes whitespace and keeps one or two clean sentences
 // up to 220 runes.
 func citationExcerpt(raw string) string {
@@ -473,27 +601,9 @@ func citationExcerpt(raw string) string {
 		return ""
 	}
 	const maxRunes = 220
-	runes := []rune(text)
-	var sentences []string
-	start := 0
-	for i := 0; i < len(runes); i++ {
-		if runes[i] != '.' && runes[i] != '!' && runes[i] != '?' {
-			continue
-		}
-		if i+1 < len(runes) && !unicode.IsSpace(runes[i+1]) {
-			continue
-		}
-		if s := strings.TrimSpace(string(runes[start : i+1])); s != "" {
-			sentences = append(sentences, s)
-		}
-		start = i + 1
-	}
-	if start < len(runes) {
-		if tail := strings.TrimSpace(string(runes[start:])); tail != "" {
-			sentences = append(sentences, tail)
-		}
-	}
+	sentences := citationSplitSentences(text)
 	var out string
+	kept := 0
 	for _, sent := range sentences {
 		if sent == "" {
 			continue
@@ -504,7 +614,8 @@ func citationExcerpt(raw string) string {
 		}
 		if utf8.RuneCountInString(candidate) <= maxRunes {
 			out = candidate
-			if len(strings.Fields(out)) > 0 && len(sentences) > 1 && strings.Count(out, ".")+strings.Count(out, "!")+strings.Count(out, "?") >= 2 {
+			kept++
+			if kept >= 2 {
 				break
 			}
 			continue
@@ -527,13 +638,35 @@ func citationTitleFromExcerpt(excerpt string) string {
 	if text == "" {
 		return ""
 	}
-	if i := strings.IndexAny(text, ".!?"); i > 0 {
-		text = strings.TrimSpace(text[:i])
+	if sentences := citationSplitSentences(text); len(sentences) > 0 {
+		text = trimCitationSentenceEnd(sentences[0])
 	}
 	if text == "" {
 		return ""
 	}
 	return clipCitationText(text, 90)
+}
+
+// trimCitationSentenceEnd removes a sentence-ending punctuation run (but not
+// a terminal abbreviation or ellipsis) from a title fragment.
+func trimCitationSentenceEnd(s string) string {
+	r := []rune(strings.TrimSpace(s))
+	for len(r) > 0 {
+		last := r[len(r)-1]
+		if last != '.' && last != '!' && last != '?' {
+			break
+		}
+		if last == '.' {
+			if len(r) >= 2 && r[len(r)-2] == '.' {
+				break
+			}
+			if citationAbbreviationBefore(r, len(r)-1) {
+				break
+			}
+		}
+		r = r[:len(r)-1]
+	}
+	return strings.TrimSpace(string(r))
 }
 
 // clipCitationText cuts to max runes at a word boundary and marks the cut.

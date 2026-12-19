@@ -310,3 +310,128 @@ func TestRelatedVectorCapsQueryPassagesNotJoinedRows(t *testing.T) {
 		t.Fatalf("passage ordinal 2 match dropped; related links = %v", titlesOf(got))
 	}
 }
+
+func TestCitationExcerptAndTitleSentenceBoundaries(t *testing.T) {
+	cases := []struct {
+		name        string
+		raw         string
+		wantTitle   string
+		wantExcerpt string
+	}{
+		{
+			name:        "decimal number",
+			raw:         "The utility paid a total of 2.36 billion dollars for the upgrades. Regulators approved the plan.",
+			wantTitle:   "The utility paid a total of 2.36 billion dollars for the upgrades",
+			wantExcerpt: "The utility paid a total of 2.36 billion dollars for the upgrades. Regulators approved the plan.",
+		},
+		{
+			name:        "money percent and version decimal",
+			raw:         "Inflation rose 3.14% even as the fund grew to $1.5 billion. The v1.4 release followed.",
+			wantTitle:   "Inflation rose 3.14% even as the fund grew to $1.5 billion",
+			wantExcerpt: "Inflation rose 3.14% even as the fund grew to $1.5 billion. The v1.4 release followed.",
+		},
+		{
+			name:        "dotted initialism",
+			raw:         "U.S. officials met in London. They issued a joint statement.",
+			wantTitle:   "U.S. officials met in London",
+			wantExcerpt: "U.S. officials met in London. They issued a joint statement.",
+		},
+		{
+			name:        "u k initialism",
+			raw:         "U.K. ministers met in London. They issued a note.",
+			wantTitle:   "U.K. ministers met in London",
+			wantExcerpt: "U.K. ministers met in London. They issued a note.",
+		},
+		{
+			name:        "doctor title",
+			raw:         "Dr. Smith briefed reporters on the harbor plan. He cited the new report.",
+			wantTitle:   "Dr. Smith briefed reporters on the harbor plan",
+			wantExcerpt: "Dr. Smith briefed reporters on the harbor plan. He cited the new report.",
+		},
+		{
+			name:        "incorporation suffix",
+			raw:         "Acme Inc. reported higher harbor sales. Shares rose after the opening bell.",
+			wantTitle:   "Acme Inc. reported higher harbor sales",
+			wantExcerpt: "Acme Inc. reported higher harbor sales. Shares rose after the opening bell.",
+		},
+		{
+			name:        "domain name",
+			raw:         "Visit choir.news for the latest updates. The live feed runs all night.",
+			wantTitle:   "Visit choir.news for the latest updates",
+			wantExcerpt: "Visit choir.news for the latest updates. The live feed runs all night.",
+		},
+		{
+			name:        "ellipsis",
+			raw:         "The harbor reopened... then closed again before noon. Officials were unsure why.",
+			wantTitle:   "The harbor reopened... then closed again before noon",
+			wantExcerpt: "The harbor reopened... then closed again before noon. Officials were unsure why.",
+		},
+		{
+			name:        "numbered abbreviation",
+			raw:         "Route No. 5 reopened today. Drivers cheered.",
+			wantTitle:   "Route No. 5 reopened today",
+			wantExcerpt: "Route No. 5 reopened today. Drivers cheered.",
+		},
+		{
+			name:        "versus abbreviation",
+			raw:         "The debate was harbor vs. ferry funding. The council voted.",
+			wantTitle:   "The debate was harbor vs. ferry funding",
+			wantExcerpt: "The debate was harbor vs. ferry funding. The council voted.",
+		},
+		{
+			name:        "saint abbreviation",
+			raw:         "St. Mary's church hosted the meeting. Neighbors filled the hall.",
+			wantTitle:   "St. Mary's church hosted the meeting",
+			wantExcerpt: "St. Mary's church hosted the meeting. Neighbors filled the hall.",
+		},
+		{
+			name:        "company abbreviations",
+			raw:         "Harbor Ltd. and Dock Corp. signed the lease. Work begins Monday.",
+			wantTitle:   "Harbor Ltd. and Dock Corp. signed the lease",
+			wantExcerpt: "Harbor Ltd. and Dock Corp. signed the lease. Work begins Monday.",
+		},
+		{
+			name:        "for example abbreviation",
+			raw:         "Use a low gear, e.g. second or third. Keep the brakes ready.",
+			wantTitle:   "Use a low gear, e.g. second or third",
+			wantExcerpt: "Use a low gear, e.g. second or third. Keep the brakes ready.",
+		},
+		{
+			name:        "that is abbreviation",
+			raw:         "Trade i.e. shipping slowed. Ports remained open.",
+			wantTitle:   "Trade i.e. shipping slowed",
+			wantExcerpt: "Trade i.e. shipping slowed. Ports remained open.",
+		},
+		{
+			name:        "honorific abbreviations",
+			raw:         "Mrs. Lee met Mr. Doe and Ms. Patel. They agreed.",
+			wantTitle:   "Mrs. Lee met Mr. Doe and Ms. Patel",
+			wantExcerpt: "Mrs. Lee met Mr. Doe and Ms. Patel. They agreed.",
+		},
+		{
+			name:        "normal multi sentence excerpt keeps two sentences",
+			raw:         "The harbor reopened at dawn. Ferries resumed their normal schedule. Officials thanked the crews.",
+			wantTitle:   "The harbor reopened at dawn",
+			wantExcerpt: "The harbor reopened at dawn. Ferries resumed their normal schedule.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := citationExcerpt(tc.raw); got != tc.wantExcerpt {
+				t.Fatalf("citationExcerpt(%q) = %q, want %q", tc.raw, got, tc.wantExcerpt)
+			}
+			if got := citationTitleFromExcerpt(tc.raw); got != tc.wantTitle {
+				t.Fatalf("citationTitleFromExcerpt(%q) = %q, want %q", tc.raw, got, tc.wantTitle)
+			}
+		})
+	}
+	if got := citationTitleFromExcerpt("Acme Inc."); got != "Acme Inc." {
+		t.Fatalf("terminal abbreviation title = %q, want unchanged", got)
+	}
+	if got := citationExcerpt("Really? Yes! Done."); got != "Really? Yes!" {
+		t.Fatalf("question and exclamation excerpt = %q, want two sentences", got)
+	}
+	if got := citationTitleFromExcerpt("Really? Yes!"); got != "Really" {
+		t.Fatalf("question title = %q, want Really", got)
+	}
+}

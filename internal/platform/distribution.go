@@ -325,6 +325,7 @@ func (s *Service) CreateDistributionDraft(ctx context.Context, ownerID string, r
 	}
 	var src distribution.DistributionSource
 	sourceKey := ""
+	publicationVersionID := ""
 	switch {
 	case req.Source != nil:
 		src = *req.Source
@@ -342,11 +343,11 @@ func (s *Service) CreateDistributionDraft(ctx context.Context, ownerID string, r
 		if sourceID == "" {
 			return zero, false, &distribution.InvalidError{Field: "source_id", Reason: "is required for texture_story"}
 		}
-		resolved, key, err := s.resolveTextureDistributionSource(ctx, ownerID, sourceID)
+		resolved, key, versionID, err := s.resolveTextureDistributionSource(ctx, ownerID, sourceID)
 		if err != nil {
 			return zero, false, err
 		}
-		src, sourceKey = resolved, key
+		src, sourceKey, publicationVersionID = resolved, key, versionID
 	case sourceKind == distribution.SourceSpokenTake:
 		if sourceID == "" {
 			return zero, false, &distribution.InvalidError{Field: "source_id", Reason: "is required for spoken_take"}
@@ -382,11 +383,42 @@ func (s *Service) CreateDistributionDraft(ctx context.Context, ownerID string, r
 		}
 		return zero, false, &distribution.InvalidError{Field: "source", Reason: "is required"}
 	}
-	return s.createDistributionDraftFromResolvedSource(ctx, ownerID, src, sourceKey, req)
+	return s.createDistributionDraftFromResolvedSource(ctx, ownerID, src, sourceKey, publicationVersionID, req)
 }
 
-func (s *Service) createDistributionDraftFromResolvedSource(ctx context.Context, ownerID string, src distribution.DistributionSource, sourceKey string, req distributionCreateDraftRequest) (distribution.DistributionDraft, bool, error) {
+func distributionImageMissing(img *distribution.ImageFields) bool {
+	return img == nil || strings.TrimSpace(img.ImageURL) == ""
+}
+
+func distributionDraftLacksImage(draft distribution.DistributionDraft) bool {
+	if distributionImageMissing(draft.Source.Image) {
+		return true
+	}
+	for i := range draft.Cuts {
+		if distributionImageMissing(draft.Cuts[i].Image) {
+			return true
+		}
+	}
+	return false
+}
+
+// distributionDraftImageRepairable reports whether a draft returned by an
+// idempotent create can still take a newly ready source image. Approved,
+// publishing and published drafts are immutable and keep their old hash.
+func distributionDraftImageRepairable(state string) bool {
+	return state == distribution.StateDraft || state == distribution.StatePendingApproval
+}
+
+func (s *Service) createDistributionDraftFromResolvedSource(ctx context.Context, ownerID string, src distribution.DistributionSource, sourceKey, publicationVersionID string, req distributionCreateDraftRequest) (distribution.DistributionDraft, bool, error) {
 	draftID := distribution.NewDraftID()
+	if src.Kind == distribution.SourceTextureStory && strings.TrimSpace(publicationVersionID) != "" && distributionImageMissing(src.Image) {
+		// A texture story's publication image may finish (or be attached)
+		// after the source snapshot was resolved, e.g. the async publish
+		// path racing the publication image. Prefer the ready attachment.
+		if fields := s.readImageAttachment(ctx, publicationImageSubject, publicationVersionID); fields.ImageURL != "" {
+			src.Image = toDistributionImageFields(fields)
+		}
+	}
 	if src.Image == nil && strings.TrimSpace(src.Title) != "" {
 		fields, err := s.ensureImage(ctx, ImageSubject{
 			Kind: "distribution_draft", ID: draftID, Title: src.Title, Description: src.Excerpt,
@@ -403,10 +435,47 @@ func (s *Service) createDistributionDraftFromResolvedSource(ctx context.Context,
 		Cuts: req.Cuts, Model: req.Model, State: req.State,
 	}
 	rt := s.distributionRuntimeReady()
-	return rt.svc.CreateDraft(ctx, ownerID, input)
+	stored, created, err := rt.svc.CreateDraft(ctx, ownerID, input)
+	if err != nil {
+		return stored, created, err
+	}
+	if stored.Source.Kind == distribution.SourceTextureStory && strings.TrimSpace(publicationVersionID) != "" &&
+		distributionDraftLacksImage(stored) && distributionDraftImageRepairable(stored.State) {
+		image := src.Image
+		if distributionImageMissing(image) {
+			if fields := s.readImageAttachment(ctx, publicationImageSubject, publicationVersionID); fields.ImageURL != "" {
+				image = toDistributionImageFields(fields)
+			}
+		}
+		if !distributionImageMissing(image) {
+			repairedSrc := stored.Source
+			repairedSrc.Image = image
+			repaired, rerr := rt.svc.EditDraft(ctx, ownerID, stored.DraftID, distribution.EditDraftInput{
+				Source: &repairedSrc,
+				Cuts:   distributionCutsWithImage(stored.Cuts, image),
+			})
+			if rerr == nil {
+				stored = repaired
+			} else if !errors.Is(rerr, distribution.ErrConflict) {
+				log.Printf("corpusd: distribution draft %s image refresh: %v", stored.DraftID, rerr)
+			}
+		}
+	}
+	return stored, created, nil
 }
 
-func (s *Service) resolveTextureDistributionSource(ctx context.Context, ownerID, sourceID string) (distribution.DistributionSource, string, error) {
+func distributionCutsWithImage(cuts []distribution.DistributionCut, image *distribution.ImageFields) []distribution.DistributionCut {
+	out := append([]distribution.DistributionCut(nil), cuts...)
+	for i := range out {
+		if distributionImageMissing(out[i].Image) {
+			cp := *image
+			out[i].Image = &cp
+		}
+	}
+	return out
+}
+
+func (s *Service) resolveTextureDistributionSource(ctx context.Context, ownerID, sourceID string) (distribution.DistributionSource, string, string, error) {
 	var zero distribution.DistributionSource
 	var bundle *PublicationBundle
 	var err error
@@ -415,27 +484,27 @@ func (s *Service) resolveTextureDistributionSource(ctx context.Context, ownerID,
 	} else if strings.HasPrefix(sourceID, "pub-") {
 		meta, merr := s.lookupPublicationVersionMeta(ctx, ownerID, sourceID)
 		if merr != nil {
-			return zero, "", merr
+			return zero, "", "", merr
 		}
 		route := meta.PermalinkPath
 		if route == "" && meta.RoutePath != "" {
 			route = strings.TrimRight(meta.RoutePath, "/") + "/v" + strconv.Itoa(meta.Revision)
 		}
 		if route == "" {
-			return zero, "", distribution.ErrNotFound
+			return zero, "", "", distribution.ErrNotFound
 		}
 		bundle, err = s.GetPublicationBundleByRoute(ctx, route)
 	} else {
-		return zero, "", &distribution.InvalidError{Field: "source_id", Reason: "texture_story source_id must be a /pub/... route or publication/version id"}
+		return zero, "", "", &distribution.InvalidError{Field: "source_id", Reason: "texture_story source_id must be a /pub/... route or publication/version id"}
 	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, objectgraph.ErrNotFound) {
-			return zero, "", distribution.ErrNotFound
+			return zero, "", "", distribution.ErrNotFound
 		}
-		return zero, "", err
+		return zero, "", "", err
 	}
 	if bundle == nil {
-		return zero, "", distribution.ErrNotFound
+		return zero, "", "", distribution.ErrNotFound
 	}
 	excerpt := distributionTextExcerpt(bundle.Artifact.Content, 600)
 	if excerpt == "" {
@@ -459,7 +528,7 @@ func (s *Service) resolveTextureDistributionSource(ctx context.Context, ownerID,
 		Image:    toDistributionImageFields(bundle.ImageFields),
 	}
 	key := distribution.SourceTextureStory + ":" + bundle.Publication.ID + ":" + bundle.Version.ID
-	return src, key, nil
+	return src, key, bundle.Version.ID, nil
 }
 
 func (s *Service) lookupPublicationVersionMeta(ctx context.Context, ownerID, sourceID string) (versionMetadata, error) {
@@ -727,7 +796,7 @@ func (s *Service) CreateDistributionTake(ctx context.Context, in distributionTak
 		// C3: a new spoken take queues a draft. Drafting failure never fails
 		// the take record itself.
 		if _, _, derr := s.createDistributionDraftFromResolvedSource(ctx, ownerID,
-			distributionSourceFromTake(stored, s.publicBase()), distribution.SourceSpokenTake+":"+stored.TakeRecordID,
+			distributionSourceFromTake(stored, s.publicBase()), distribution.SourceSpokenTake+":"+stored.TakeRecordID, "",
 			distributionCreateDraftRequest{}); derr != nil && !errors.Is(derr, distribution.ErrConflict) {
 			log.Printf("corpusd: distribution draft from take %s unavailable: %v", stored.TakeRecordID, derr)
 		}
@@ -859,12 +928,15 @@ func (s *Service) queueDistributionFromPublication(ownerID, versionID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		src, key, err := s.resolveTextureDistributionSource(ctx, ownerID, versionID)
+		src, key, resolvedVersionID, err := s.resolveTextureDistributionSource(ctx, ownerID, versionID)
 		if err != nil {
 			log.Printf("corpusd: distribution draft for publication version %s unavailable: %v", versionID, err)
 			return
 		}
-		if _, _, err := s.createDistributionDraftFromResolvedSource(ctx, ownerID, src, key, distributionCreateDraftRequest{}); err != nil {
+		if resolvedVersionID == "" {
+			resolvedVersionID = versionID
+		}
+		if _, _, err := s.createDistributionDraftFromResolvedSource(ctx, ownerID, src, key, resolvedVersionID, distributionCreateDraftRequest{}); err != nil {
 			log.Printf("corpusd: distribution draft for publication version %s unavailable: %v", versionID, err)
 		}
 	}()
