@@ -145,14 +145,17 @@ members Autoradio
   // A URL in the bar is not a question: it opens in place with Read aloud and Add to queue; any other text is asked. The rule is a pure function of the field (`barUrlOf`, above), so it is decided in the
   // same step as the send: nothing is waited for, nothing can be overwritten by a second Send, and the field is cleared once the chosen send is issued (as it was before the rule moved from Swift).
   derive askUrl = barUrlOf(ask)
+  // sendAsk binds the field and the URL rule's answer first (`askText`, `askLink`): an action reads the state as it was at its start, and the field is cleared in a branch, so the other branch's send must not read it after.
   action sendAsk
-    if askGate != "" and (canAsk or askUrl != "")
+    let askText = ask
+    let askLink = askUrl
+    if askGate != "" and (canAsk or askLink != "")
       gate = askGate
-    if au.signedIn and askUrl != ""
-      send qm = queueAct("openWeb", askUrl)
+    if au.signedIn and askLink != ""
+      send qm = queueAct("openWeb", askLink)
       ask = ""
-    if au.signedIn and askUrl == "" and canAsk
-      send acct = choirAsk(text=ask, aim=pg.top)
+    if au.signedIn and askLink == "" and canAsk
+      send acct = choirAsk(text=askText, aim=pg.top)
       ask = ""
   // The microphone button is the hands-free switch (owner, 2026-11-15): ON, the microphone is open and turns open and close by
   // themselves; OFF, nothing is heard. One state, OFF at every launch and on until the listener has been quiet for three minutes or taps it off (bi.handsFree, owner 2026-11-16); no tap to talk, no push to talk.

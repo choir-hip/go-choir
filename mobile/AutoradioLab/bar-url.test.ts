@@ -22,10 +22,12 @@ describe('the bar sends an address or an ask', () => {
   });
   test('S2 one step, two branches on askUrl', () => {
     expect(spine).toContain('derive askUrl = barUrlOf(ask)');
-    expect(sendAsk).toContain('if au.signedIn and askUrl != ""');
-    expect(sendAsk).toContain('send qm = queueAct("openWeb", askUrl)');
-    expect(sendAsk).toContain('if au.signedIn and askUrl == "" and canAsk');
-    expect(sendAsk).toContain('send acct = choirAsk(text=ask, aim=pg.top)');
+    expect(sendAsk).toContain('let askLink = askUrl');                 // the rule's answer, read once at the start (an action reads the state as it was then)
+    expect(sendAsk).toContain('let askText = ask');
+    expect(sendAsk).toContain('if au.signedIn and askLink != ""');
+    expect(sendAsk).toContain('send qm = queueAct("openWeb", askLink)');
+    expect(sendAsk).toContain('if au.signedIn and askLink == "" and canAsk');
+    expect(sendAsk).toContain('send acct = choirAsk(text=askText, aim=pg.top)');
   });
   test('S3 the field is cleared after the chosen send, in each branch', () => {
     const a = sendAsk.indexOf('send qm = queueAct'), b = sendAsk.indexOf('send acct = choirAsk');
@@ -34,7 +36,7 @@ describe('the bar sends an address or an ask', () => {
     expect(sendAsk.indexOf('ask = ""')).toBeGreaterThan(a);          // none before the first send
   });
   test('S4 signed out opens the sign-in sheet and keeps the text', () => {
-    expect(sendAsk).toContain('if askGate != "" and (canAsk or askUrl != "")\n      gate = askGate');
+    expect(sendAsk).toContain('if askGate != "" and (canAsk or askLink != "")\n      gate = askGate');
   });
   test('S5 the Swift module and the radio verbs', () => {
     expect(read('../exact-package/apple/AutoradioModule+Spine.swift')).not.toContain('BarURL');

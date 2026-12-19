@@ -110,13 +110,14 @@ members Autoradio
       sivTick = sivTick + 1
   // The email field's Go key: the name's sign-in for a name, the account creation for an address (each action also guards itself).
   action emailSubmit
+    let tickNext = sivTick + 1
     if nameLogin
       send revRun = reviewerRun(authEmail, namePass)
       namePass = ""
-      sivTick = sivTick + 1
+      sivTick = tickNext
     if not nameLogin
       send signedRun = signInRun("create", authEmail, authCode)
-      sivTick = sivTick + 1
+      sivTick = tickNext
   // "Sign in": the passkey screen with no email typed (a discoverable credential).
   action signInPasskey
     send signedRun = signInRun("signin", "", "")

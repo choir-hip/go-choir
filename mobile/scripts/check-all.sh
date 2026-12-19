@@ -25,7 +25,7 @@ echo "ok: generators, strings, no-loading, tetramark"
 # 2. the wiring the contract and the Kit depend on
 C="$M/AutoradioLab"
 grep -q 'send up = choirTalkCancel()' "$C/spine.contract" || fail "wiring" "micCancel does not call choirTalkCancel (a cancelled turn would be sent)"
-grep -q 'choirAsk(text=ask, aim=pg.top)' "$C/spine.contract" || fail "wiring" "a typed ask does not carry the aim"
+grep -q 'choirAsk(text=askText, aim=pg.top)' "$C/spine.contract" || fail "wiring" "a typed ask does not carry the aim"
 if grep -rIniE --exclude-dir=target --exclude-dir=node_modules --exclude-dir=.exact 'hold to talk|hold or tap|modeLabel|setLensStyle|lens-[abc]\b' "$C" "$M/exact-package/interface" "$M/AutoradioKit/Sources" >/dev/null 2>&1; then
   fail "wiring" "hold-to-talk wording, RadioInfo.modeLabel or the lens-variant switch is still in the app"
 fi

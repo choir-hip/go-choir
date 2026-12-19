@@ -83,8 +83,8 @@ describe('the sign-in sheet rule', () => {
     expect(sends.length).toBeGreaterThan(3);
     const spine = readFileSync(join(here, 'spine.contract'), 'utf8');
     // the three sites that send an ask or open a URL in the bar: signed in only
-    expect(spine).toMatch(/if au\.signedIn and askUrl != ""\n\s+send qm = queueAct\("openWeb", askUrl\)/);
-    expect(spine).toMatch(/if au\.signedIn and askUrl == "" and canAsk\n\s+send acct = choirAsk\(text=ask, aim=pg\.top\)/);
+    expect(spine).toMatch(/if au\.signedIn and askLink != ""\n\s+send qm = queueAct\("openWeb", askLink\)/);
+    expect(spine).toMatch(/if au\.signedIn and askLink == "" and canAsk\n\s+send acct = choirAsk\(text=askText, aim=pg\.top\)/);
     expect(readFileSync(join(here, 'members-mail.contract'), 'utf8')).toMatch(/if au\.signedIn\n\s+send acct = choirAsk\(text=q, aim=pg\.top\)/);
   });
 
@@ -102,13 +102,15 @@ describe('the sign-in sheet rule', () => {
     expect(m).not.toBeNull();
     const body = m![1].split('\n').map(trim).filter(Boolean);
     expect(body).toEqual([
-      'if askGate != "" and (canAsk or askUrl != "")',
+      'let askText = ask',
+      'let askLink = askUrl',
+      'if askGate != "" and (canAsk or askLink != "")',
       'gate = askGate',
-      'if au.signedIn and askUrl != ""',
-      'send qm = queueAct("openWeb", askUrl)',
+      'if au.signedIn and askLink != ""',
+      'send qm = queueAct("openWeb", askLink)',
       'ask = ""',
-      'if au.signedIn and askUrl == "" and canAsk',
-      'send acct = choirAsk(text=ask, aim=pg.top)',
+      'if au.signedIn and askLink == "" and canAsk',
+      'send acct = choirAsk(text=askText, aim=pg.top)',
       'ask = ""',
     ]);
   });

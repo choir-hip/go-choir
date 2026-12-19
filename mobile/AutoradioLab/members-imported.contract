@@ -66,10 +66,11 @@ members Autoradio
     ldScrollTo = -1
 
   action ldGo(n: number)
-    ldSec = max(0, min(n, max(0, ldInfo.sections.length - 1)))
+    let secNext = max(0, min(n, max(0, ldInfo.sections.length - 1)))
+    ldSec = secNext
     ldToc = false
     ldBlock = -1
-    send ldAck = importedPlace(pg.top, ldSec, -1)
+    send ldAck = importedPlace(pg.top, secNext, -1)
   action ldJump(section: number, block: number)
     ldSec = section
     ldBlock = block

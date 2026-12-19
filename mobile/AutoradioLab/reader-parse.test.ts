@@ -7,10 +7,11 @@
 //  P7 Markdown tables and unmatched markers stay literal.   P8 versions from nav, clamped; newer only when latest > revision.   P9 addresses.   P10 hosts, check labels, quote context.
 //  P11 a private document: revision rows newest first, revising, trajectory.   P12 3000 blocks stay fast.   P13 golden documents equal their committed projections.
 //  P16 ONE splitter decides the sentences: sentenceTexts(b)[i] is exactly what the runs numbered sent=i say (a sentence made only of a citation keeps its place, never shifting the next), on a paragraph with abbreviations, decimals and quotes where a plain split on full stops would differ.
+//  P17 each block carries the citations that sit in it (`citeRows`), joined once in the model so the page's row reads its own and never searches the document's list; a table cell has an id its row keys by.
 //  P14 tables, embeds (caption, title, alt, kind), legacy ** bold, adjacent published citations of one source collapse.   P15 related reads `links`.
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
-import { checkLabel, contextOf, hostOf, mdBlocks, mdInline, parseAddress, parseBundle, parseRelated, parseRevision, sentenceTexts, splitRoute } from './reader-parse.ts';
+import { block, checkLabel, contextOf, hostOf, joinCites, mdBlocks, mdInline, parseAddress, parseBundle, parseRelated, parseRevision, sentenceTexts, splitRoute } from './reader-parse.ts';
 
 const bodyDoc = (content: string) => `{"schema":"choir.texture_doc.v1","doc":{"type":"doc","content":[${content}]}}`;
 const bundle = (o: { body: string; entities?: string; trans?: string; checks?: string; resolved?: string; nav?: string; text?: string }) => JSON.parse(`
@@ -142,6 +143,31 @@ describe('reader document model', () => {
     const t = Date.now();
     const d = parseBundle(bundle({ body: bodyDoc(paras.join(',')) }), 'pub:x');
     expect(d.blocks.length).toBe(3000); expect(Date.now() - t).toBeLessThan(5000); expect(d.blocks[2999].ordinal).toBe(2999);
+  });
+  test('P17 joinCites gives each block its own citations in document order, none to a block with none, and leaves a cite with no block out', () => {
+    const cite = (anchor: string, blockId: string) => ({ anchor, number: 1, blockId, entityId: '', title: '', host: '', url: '', kind: 'unknown', target: '', quote: '', before: '', hit: '', after: '', check: 'pending', checkLabel: '' });
+    const a = block('b1', 'p'), b = block('b2', 'p'), c = block('b3', 'p');
+    expect(a.citeRows).toEqual([]);
+    joinCites([a, b, c], [cite('x', 'b1'), cite('y', 'b3'), cite('z', 'b1'), cite('orphan', '')]);
+    expect(a.citeRows.map((x) => x.anchor)).toEqual(['x', 'z']); expect(b.citeRows).toEqual([]); expect(c.citeRows.map((x) => x.anchor)).toEqual(['y']);
+    joinCites([a], []);
+    expect(a.citeRows).toEqual([]);                                                                       // a second join replaces the first, it never adds to it
+  });
+  test('P17 a parsed document: each block\'s citeRows are exactly the doc cites whose blockId is that block, and a table cell has an id unique in its row', () => {
+    const body = bodyDoc(`{"type":"paragraph","content":[{"type":"text","text":"One."},{"type":"source_ref","attrs":{"id":"a1","source_entity_id":"e1"}}]},
+      {"type":"paragraph","content":[{"type":"text","text":"Plain."}]},
+      {"type":"paragraph","content":[{"type":"text","text":"Two."},{"type":"source_ref","attrs":{"id":"a2","source_entity_id":"e1"}},{"type":"source_ref","attrs":{"id":"a3","source_entity_id":"e1"}}]},
+      {"type":"table","content":[{"type":"table_row","content":[{"type":"table_cell","content":[{"type":"paragraph","content":[{"type":"text","text":"1"}]}]},{"type":"table_cell","content":[{"type":"paragraph","content":[{"type":"text","text":"2"}]}]}]}]}`);
+    const ents = '[{"source_entity_id":"e1","entity":{"target":{"kind":"web_url","uri":"https://e.example.com"},"display":{"title":"E"}}}]';
+    const d = parseBundle(bundle({ body, entities: ents }), 'pub:x');
+    expect(d.cites.length).toBe(3);
+    for (const blk of d.blocks) expect(blk.citeRows).toEqual(d.cites.filter((c) => c.blockId === blk.id));
+    expect(d.blocks.map((blk) => blk.citeRows.length)).toEqual([1, 0, 2, 0]);
+    const cells = d.blocks[3].rows[0].cells;
+    expect(cells.map((c) => c.id)).toEqual(['c0', 'c1']);
+    const md = parseRevision({ revision_id: 'r1', version_number: 0, content: '| A | B |\n|---|---|\n| 1 | 2 |\n' }, { doc_id: 'd', title: 'T' }, 'texture:d', []);
+    const mdCells = md.blocks.find((x) => x.kind === 'table')?.rows[0].cells ?? [];
+    expect(mdCells.map((c) => c.id)).toEqual(['c0', 'c1']);
   });
   test('P14 tables, embeds, legacy bold, adjacent published citations of one source collapse', () => {
     const body = bodyDoc(`{"type":"table","content":[{"type":"table_row","content":[{"type":"table_header","content":[{"type":"paragraph","content":[{"type":"text","text":"A"}]}]},{"type":"table_header","content":[{"type":"paragraph","content":[{"type":"text","text":"B"}]}]}]},{"type":"table_row","content":[{"type":"table_cell","content":[{"type":"paragraph","content":[{"type":"text","text":"1"}]}]},{"type":"table_cell","content":[{"type":"paragraph","content":[{"type":"text","text":"2"}]}]}]}]},

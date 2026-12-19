@@ -18,7 +18,7 @@ component TextureRowView
   view
     button press=openPage(r.address, r.title) testId=`textures-doc-${r.address}` appearance="none" width="100%" margin-bottom=10
       Card(level=(pinned ? 2 : 1), testId=`textures-card-${r.address}`, minHeight=0)
-        column padding=16 gap=6 align-items="flex-start" width="100%"
+        column padding=16 gap=6 align-items="flex-start" width="100%" box-sizing="border-box"
           if pinned
             text "YOUR EDITION" font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing="0.08em" color=th.muted
           text r.title font-family=th.fontHead font-size="-exact-title3" font-weight=600 line-height=1.2 color=th.fg text-align="left"

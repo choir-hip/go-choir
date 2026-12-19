@@ -107,7 +107,7 @@ component StackRow
     row width="100%" align-items="center" gap=4 min-height=48
       button press=focusPage(address) testId=`launcher-open-${address}` appearance="none" flex=1 min-width=0 aria-label=`${here ? "Current page, " : "Go to "}${name}, ${word}`
         row align-items="center" gap=10 width="100%" padding="6px 0"
-          text `${index + 1}` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted width=18 font-variant-numeric="tabular-nums"
+          text `${index + 1}` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted width="1.125rem" font-variant-numeric="tabular-nums"
           column flex=1 min-width=0 gap=1 align-items="flex-start"
             text name font-family=th.fontHead font-size="-exact-callout" font-weight=600 color=th.fg line-clamp=1 text-align="left"
             if name.startsWith(word) == false

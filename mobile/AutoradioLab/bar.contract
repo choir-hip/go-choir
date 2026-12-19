@@ -47,7 +47,7 @@ component BarGlyph
     on: bool
   derive tone = on ? th.accent : th.muted
   view
-    column align-items="center" justify-content="center" gap=2 width=52 height=48
+    column align-items="center" justify-content="center" gap=2 width="3.25rem" height=48
       // the state is in the shape as well as the colour: the microphone is solid when on and crossed out when off
       if glyph == "mic"
         if on
@@ -260,14 +260,14 @@ component BarShell
             ::placeholder
               color=th.muted
           if typing and sendOffered
-            button testId="bar-send" press=sendAsk retainFocus=true appearance="none" width=52 height=48 aria-label="Send"
+            button testId="bar-send" press=sendAsk retainFocus=true appearance="none" width="3.25rem" height=48 aria-label="Send"
               BarGlyph(glyph="send", caption="Send", on=true)
           if typing == false and canHandsFree
-            button testId="bar-mic" press=micTap appearance="none" width=52 height=48 aria-label=(micOn ? "Hands-free on. Turn it off" : "Hands-free off. Turn it on")
-              box position="relative" width=52 height=48
+            button testId="bar-mic" press=micTap appearance="none" width="3.25rem" height=48 aria-label=(micOn ? "Hands-free on. Turn it off" : "Hands-free off. Turn it on")
+              box position="relative" width="3.25rem" height=48
                 if micOn or heardNow
                   box position="absolute" top=0 left=14 right=14 height=2 background-color=th.accent pointer-events="none"
                     animation=(heardNow and still == false ? "barPulse 1.4s ease-in-out infinite" : "none")
                 BarGlyph(glyph="mic", caption=(micOn ? "Voice on" : "Voice off"), on=micOn)
-          button testId="bar-play" press=radioPlay appearance="none" width=52 height=48 aria-label=playLabel
+          button testId="bar-play" press=radioPlay appearance="none" width="3.25rem" height=48 aria-label=playLabel
             BarGlyph(glyph=(isPlaying ? "pause" : "play"), caption=playWord, on=isPlaying)

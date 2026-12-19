@@ -77,7 +77,7 @@ component FileRowItem
           button press=openPage(item.address, item.name) testId=`files-row-${item.path}` appearance="none" flex=1 min-width=0
             RowBody(item=item)
         button press=fsSelect(item.path, item.name) testId=`files-more-${item.path}` aria-label=`Actions for ${item.name}` appearance="none" width=44 height=44 flex-shrink=0
-          image "symbol:sf/ellipsis" color=th.muted
+          image "symbol:ellipsis" color=th.muted
       if fsSel == item.path
         column padding="0 0 14px 0" gap=10
           input value=fsRenameText input=fsEditName submit=fsRename placeholder="New name" aria-label="New name" testId="files-rename-input"

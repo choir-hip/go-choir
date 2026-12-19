@@ -50,10 +50,10 @@ component Runs
   view
     for r in runs key=r.id
       if r.kind == "cite"
-        text r.text testId=`reader-cite-${r.anchor}` press=toggleCite(ckey(address, r.anchor)) aria-label=`Source ${r.label}`
+        text r.text testId=`reader-cite-${r.anchor}` press=toggleCite(ckey(address, r.anchor)) role="button" aria-label=`Source ${r.label}`
           font-family=th.fontAction font-size=remv(size * 0.8) font-weight=600 line-height=lh color=th.accent
       else if r.kind == "ref"
-        text r.text testId=`reader-ref-${r.anchor}` press=toggleCite(ckey(address, r.anchor)) aria-label=`Document ${r.label}`
+        text r.text testId=`reader-ref-${r.anchor}` press=toggleCite(ckey(address, r.anchor)) role="button" aria-label=`Document ${r.label}`
           font-family=th.fontAction font-size=remv(size * 0.82) font-weight=600 line-height=lh color=th.accent2
       else if r.kind == "code"
         text r.text font-family=th.fontMono font-size=remv(size * 0.88) line-height=lh color=th.fg
@@ -131,7 +131,6 @@ component SideNote
 component BlockView
   inject
     th: Theme
-    rdoc: ReaderDoc
     rfollow: ReaderFollowInfo
     raim: ReaderAimInfo
     openCites: string[]
@@ -146,7 +145,7 @@ component BlockView
   derive hi = rfollow.address == address and rfollow.blockId == b.id ? rfollow.sentence : -1
   derive following = rfollow.address == address and rfollow.blockId == b.id
   derive aimed = raim.address == address and raim.blockId == b.id
-  derive openHere = rdoc.cites.filter(c => c.blockId == b.id and openCites.includes(ckey(address, c.anchor)))
+  derive openHere = b.citeRows.filter(c => openCites.includes(ckey(address, c.anchor)))
   derive noted = sideOn and b.kind == "p" and openHere.length > 0
   derive stacked = noted ? openHere.slice(1) : openHere
   view
@@ -157,7 +156,7 @@ component BlockView
             text testId=`reader-block-${b.id}` font-family=th.fontText font-size=remv(size) line-height=lh hyphens="auto" overflow-wrap="anywhere" color=th.fg
               Runs(runs=b.runs, address=address, size=size, weight=400, lh=lh, hi=hi, italic=false)
             for c in openHere.slice(0, 1) key=c.anchor
-              box position="absolute" right=0 top=0 width=150 wrap-flow="both" shape-outside="inset(0 round 12px)" shape-margin=10
+              box position="absolute" right=0 top=0 width="9.375rem" wrap-flow="both" shape-outside="inset(0 round 12px)" shape-margin=10
                 SideNote(c=c, address=address)
         else
           text testId=`reader-block-${b.id}` font-family=th.fontText font-size=remv(size) line-height=lh hyphens="auto" overflow-wrap="anywhere" color=th.fg
@@ -190,7 +189,7 @@ component BlockView
           column width="100%" box-sizing="border-box"
             for r in b.rows key=r.id
               row width="100%"
-                for cell, ci in r.cells key=ci
+                for cell in r.cells key=cell.id
                   column flex=1 min-width=0 padding="8px 12px" border-bottom-width=1 border-bottom-style="solid" border-bottom-color=th.rule
                     background-color=(cell.header ? th.paper2 : "")
                     text
@@ -219,7 +218,7 @@ component SheetFrame
   slot
   view
     column position="absolute" inset=0 testId=testId
-      box position="absolute" inset=0 background-color=th.fg opacity=th.behindDim3 press=hideSheet testId=`${testId}-scrim`
+      box position="absolute" inset=0 background-color=th.fg opacity=th.behindDim3 press=hideSheet role="button" aria-label="Close" testId=`${testId}-scrim`
       column position="absolute" left=0 right=0 bottom=0 height=pct
         Layer(testId=`${testId}-layer`)
           scroll overflow-x="hidden" flex=1 min-height=0
@@ -385,7 +384,7 @@ component ReaderBody
               button press=listen(address, rdoc.title, rdoc.plain) testId="reader-listen" appearance="none" aria-label=`Listen to ${rdoc.title}`
                 Btn(label="Listen", primary=false, wide=false)
               button press=showSheet("menu") testId="reader-menu" appearance="none" aria-label="Page menu" width=44 height=44
-                image "symbol:sf/ellipsis" color=th.muted
+                image "symbol:ellipsis" color=th.muted
             text rdoc.title role="heading" aria-level=1 testId="page-title" text-wrap="balance"
               font-family=th.fontHead font-size=remv(titleSize) font-weight=600 line-height=1.12 color=th.fg margin-bottom=remv(0.6)
             if rdoc.dek != ""
@@ -431,7 +430,7 @@ component ReaderBody
                   if s.kind == "texture"
                     button press=openPage(s.target, s.title) testId=`reader-source-${s.number}` appearance="none" width="100%"
                       row padding="8px 0" gap=10 align-items="flex-start" width="100%"
-                        text `${s.number}` font-family=th.fontLabel font-size="-exact-footnote" color=th.accent width=24 text-align="center" font-variant-numeric="tabular-nums"
+                        text `${s.number}` font-family=th.fontLabel font-size="-exact-footnote" color=th.accent width="1.5rem" text-align="center" font-variant-numeric="tabular-nums"
                         column flex=1 min-width=0 gap=2 align-items="flex-start"
                           text s.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left"
                           text "Another Texture. Opens as a page" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="left"
@@ -439,7 +438,7 @@ component ReaderBody
                   else
                     button press=openLink(s.url, s.host) testId=`reader-source-${s.number}` appearance="none" width="100%"
                       row padding="8px 0" gap=10 align-items="flex-start" width="100%"
-                        text `${s.number}` font-family=th.fontLabel font-size="-exact-footnote" color=th.accent width=24 text-align="center" font-variant-numeric="tabular-nums"
+                        text `${s.number}` font-family=th.fontLabel font-size="-exact-footnote" color=th.accent width="1.5rem" text-align="center" font-variant-numeric="tabular-nums"
                         column flex=1 min-width=0 gap=2 align-items="flex-start"
                           text s.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left"
                           text s.host font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="left"
@@ -504,7 +503,7 @@ component ReaderMessage
       // The title is already the real one: the body is drawn as quiet lines that rise in one after another, not a spinner.
       if busy
         column gap=12 width="100%" margin-top=12 testId="reader-loading"
-          for w, i in bars key=i
+          for w, i in bars key=w
             box height=14 border-radius=th.radiusControl background-color=th.paper2 width=`${floor(w * 100)}%`
               animation=(still ? "none" : `readerEmerge ${th.motionEnterMs}ms ${th.staggerMs * (i + 1)}ms ease-out both`)
       if message != ""

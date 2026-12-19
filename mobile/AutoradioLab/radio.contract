@@ -245,21 +245,21 @@ component RadioPage
                     if noNative == false
                       button press=playPublic(pfront.routes.slice(0, 1).join(""), pfront.titles.slice(0, 1).join(""), pfront.routes.slice(1, 2).join(""), pfront.titles.slice(1, 2).join("")) testId="radio-play-public" appearance="none" aria-label="Play the public paper"
                         Btn(label="Play the public paper", primary=false, wide=false)
-                  for t, i in pfront.titles.slice(0, 6) key=i
+                  for r, i in pfront.routes.slice(0, 6) key=r
                     if i > 0
                       RowRule(indent=0)
                     row gap=10 width="100%" align-items="center" padding="6px 0" testId=`radio-public-row-${i}`
                       if noNative
-                        button press=openPage(`pub:${pfront.routes.slice(i, i + 1).join("")}`, t) testId=`radio-public-open-${i}` appearance="none" flex=1 min-width=0 aria-label=`Open ${t}`
+                        button press=openPage(`pub:${r}`, pfront.titles.slice(i, i + 1).join("")) testId=`radio-public-open-${i}` appearance="none" flex=1 min-width=0 aria-label=`Open ${pfront.titles.slice(i, i + 1).join("")}`
                           row gap=8 width="100%" align-items="center"
-                            text t font-family=th.fontHead font-size="-exact-body" color=th.fg line-clamp=2 text-align="left" flex=1 min-width=0
+                            text pfront.titles.slice(i, i + 1).join("") font-family=th.fontHead font-size="-exact-body" color=th.fg line-clamp=2 text-align="left" flex=1 min-width=0
                             image "symbol:forward-chevron" color=th.muted flex-shrink=0
                       else
-                        button press=playStory(pfront.routes.slice(i, i + 1).join(""), t) testId=`radio-public-play-${i}` appearance="none" flex=1 min-width=0 aria-label=`Play ${t}`
+                        button press=playStory(r, pfront.titles.slice(i, i + 1).join("")) testId=`radio-public-play-${i}` appearance="none" flex=1 min-width=0 aria-label=`Play ${pfront.titles.slice(i, i + 1).join("")}`
                           row gap=8 width="100%" align-items="center"
-                            text t font-family=th.fontHead font-size="-exact-body" color=th.fg line-clamp=2 text-align="left" flex=1 min-width=0
+                            text pfront.titles.slice(i, i + 1).join("") font-family=th.fontHead font-size="-exact-body" color=th.fg line-clamp=2 text-align="left" flex=1 min-width=0
                             text "Play" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent flex-shrink=0
-                        button press=queueLater("story", pfront.routes.slice(i, i + 1).join(""), t) testId=`radio-public-queue-${i}` appearance="none" flex-shrink=0 aria-label=`Add ${t} to the queue`
+                        button press=queueLater("story", r, pfront.titles.slice(i, i + 1).join("")) testId=`radio-public-queue-${i}` appearance="none" flex-shrink=0 aria-label=`Add ${pfront.titles.slice(i, i + 1).join("")} to the queue`
                           text "Add" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.muted
             // on air: the porcelain-glazed hero stage; it dims while the listener speaks
             column gap=12 width="100%" testId="radio-onair" opacity=(rp.dim ? 0.4 : 1) transition=(th.reducedMotion ? "none" : `opacity ${th.motionFastMs}ms ease`)
@@ -433,7 +433,7 @@ component RadioPage
                           column padding="4px 0" width="100%" box-sizing="border-box"
                             list id="radio-next" testId="radio-next-list" appearance="none" virtualized=true reorderdrop=radioDrop width="100%" height=(shownRows.length * 64) overflow-x="hidden"
                               for r in shownRows key=r.id
-                                row testId=`radio-next-${r.n}` -exact-layout-transition=tLayout(th.reducedMotion) -exact-exit-animation=tOut(th.reducedMotion, 0) swipe=radioDo("remove", r.id) swipe-follow="left" touch-action="pan-y" height=64 align-items="center" gap=8 width="100%"
+                                row testId=`radio-next-${r.n}` -exact-layout-transition=tLayout(th.reducedMotion) -exact-exit-animation=tOut(th.reducedMotion, 0) height=64 align-items="center" gap=8 width="100%"
                                   text `${r.n + 1}` font-family=th.fontLabel font-size="-exact-footnote" font-variant-numeric="tabular-nums" color=(r.n == 0 ? th.accent : th.muted) width="1.25rem" text-align="center"
                                   button press=radioDo("play", r.id) testId=`radio-next-play-${r.n}` appearance="none" flex=1 min-width=0 aria-label=`Play ${r.title} now`
                                     column gap=2 align-items="flex-start" width="100%"
@@ -444,6 +444,9 @@ component RadioPage
                                         text r.title font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg text-align="left" line-clamp=1 flex=1 min-width=0
                                         image "symbol:forward-chevron" color=th.muted pointer-events="none"
                                   text r.length font-family=th.fontLabel font-size="-exact-footnote" font-variant-numeric="tabular-nums" color=th.muted
+                                  button press=radioDo("remove", r.id) testId=`radio-next-remove-${r.n}` appearance="none" aria-label=`Remove ${r.title} from up next` width=44 height=44
+                                    row width=44 height=44 align-items="center" justify-content="center" pointer-events="none"
+                                      image "symbol:close" color=th.muted
                                   box reorderFor="radio-next" touch-action="none" testId=`radio-next-grip-${r.n}` aria-label=`Drag ${r.title} to reorder` width=44 height=44
                                     row width=44 height=44 align-items="center" justify-content="center"
                                       image "symbol:reorder" color=th.muted

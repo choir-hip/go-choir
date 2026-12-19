@@ -46,7 +46,7 @@ export function blankDoc(address: string, status = 'loading', message = ''): Rea
   };
 }
 export const run = (id: string, text: string, o: Partial<Run> = {}): Run => ({ id, text, kind: 't', weight: 400, slant: 'normal', anchor: '', label: '', sent: 0, href: '', ...o });
-export const block = (id: string, kind: string, o: Partial<Block> = {}): Block => ({ id, kind, level: 0, depth: 0, marker: '', runs: [], rows: [], text: '', ordinal: -1, cites: [], sentences: 0, ...o });
+export const block = (id: string, kind: string, o: Partial<Block> = {}): Block => ({ id, kind, level: 0, depth: 0, marker: '', runs: [], rows: [], text: '', ordinal: -1, cites: [], sentences: 0, citeRows: [], ...o });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 // Addresses
@@ -188,6 +188,12 @@ function makeCite(anchor: string, number: number, blockId: string, entityId: str
   return c;
 }
 /** One row per distinct source, numbered in reading order. */
+/** Gives each block the citations that sit in it (`citeRows`, in the document's order), once here, so a row of the page reads its own and does not search the whole document's list for them on every update (the page's per-row lookup was blocks × cites). */
+export function joinCites(blocks: Block[], cites: Cite[]): void {
+  const byBlock = new Map<string, Cite[]>();
+  for (const c of cites) { const l = byBlock.get(c.blockId); if (l === undefined) byBlock.set(c.blockId, [c]); else l.push(c); }
+  for (const x of blocks) x.citeRows = byBlock.get(x.id) ?? [];
+}
 export function sourcesOf(cites: Cite[]): ReaderDoc['sources'] {
   const order: string[] = []; const by = new Map<string, ReaderDoc['sources'][number]>();
   for (const c of cites) {
@@ -419,7 +425,7 @@ class Builder {
           for (const c of arr(r.content)) {
             let inl = arr(c.content);
             if (str(inl[0]?.type) === 'paragraph') inl = inl.flatMap((x) => arr(x.content));
-            cells.push({ runs: this.inline(inl, true).runs, header: str(c.type) === 'table_header' || str(c.type) === 'th' });
+            cells.push({ id: `c${cells.length}`, runs: this.inline(inl, true).runs, header: str(c.type) === 'table_header' || str(c.type) === 'th' });
           }
           if (cells.length > 0) rows.push({ id: `r${ri}`, cells });
         });
@@ -474,7 +480,7 @@ class Builder {
     switch (m.kind) {
       case 'rule': this.blocks.push(block(id, 'rule')); return;
       case 'code': this.blocks.push(block(id, 'code', { text: m.text })); return;
-      case 'table': this.blocks.push(block(id, 'table', { rows: m.rows.map((r, i) => ({ id: `r${i}`, cells: r.map((c) => ({ runs: mdInline(c, `t${id}${i}`), header: i === 0 && m.header })) })) })); return;
+      case 'table': this.blocks.push(block(id, 'table', { rows: m.rows.map((r, i) => ({ id: `r${i}`, cells: r.map((c, j) => ({ id: `c${j}`, runs: mdInline(c, `t${id}${i}`), header: i === 0 && m.header })) })) })); return;
       default: {
         const runs = mdInline(m.text, id); const raw = runs.map((r) => r.text).join('');
         if (runs.length === 0 || trim(raw) === '') return;
@@ -618,6 +624,7 @@ function* buildSteps(address: string, title: string, bodyDoc: unknown, markdown:
   const doc = blankDoc(address, 'ready'); doc.title = title; doc.blocks = blocks;
   doc.cites = b.finishCites(new Set(blocks.map((x) => x.id)));
   yield `cites ${doc.cites.length}`;
+  joinCites(blocks, doc.cites);
   doc.sources = sourcesOf(doc.cites);
   doc.plain = blocks.filter((x) => x.kind !== 'code').map((x) => x.text).filter((t) => t !== '').join('\n\n');
   yield 'plain text';

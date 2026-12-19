@@ -263,6 +263,7 @@
       "href": "string"
     },
     "ReaderCell": {
+      "id": "string",
       "runs": "ReaderRun[]",
       "header": "bool"
     },
@@ -281,7 +282,8 @@
       "text": "string",
       "ordinal": "number",
       "cites": "string[]",
-      "sentences": "number"
+      "sentences": "number",
+      "citeRows": "ReaderCite[]"
     },
     "ReaderCite": {
       "anchor": "string",

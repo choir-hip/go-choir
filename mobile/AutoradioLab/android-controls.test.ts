@@ -115,14 +115,14 @@ describe('a control is offered only when its op is answered', () => {
   test('K5 a question nothing answers stays in the field and is not sent', () => {
     const i = spine.indexOf('  action sendAsk'); const j = spine.indexOf('\n  //', i);
     const send = spine.slice(i, j);
-    expect(send).toContain('if askGate != "" and (canAsk or askUrl != "")\n      gate = askGate');
-    expect(send).toContain('if au.signedIn and askUrl != ""\n      send qm = queueAct("openWeb", askUrl)\n      ask = ""');
-    expect(send).toContain('if au.signedIn and askUrl == "" and canAsk\n      send acct = choirAsk(text=ask, aim=pg.top)\n      ask = ""');
+    expect(send).toContain('if askGate != "" and (canAsk or askLink != "")\n      gate = askGate');
+    expect(send).toContain('if au.signedIn and askLink != ""\n      send qm = queueAct("openWeb", askLink)\n      ask = ""');
+    expect(send).toContain('if au.signedIn and askLink == "" and canAsk\n      send acct = choirAsk(text=askText, aim=pg.top)\n      ask = ""');
     expect(send.match(/ask = ""/g)?.length).toBe(2);
     expect(spine).toContain('derive sendOffered = canAsk or askUrl != ""');
   });
   test('K6 the bar and mail still send the question with the same arguments', () => {
-    expect(spine).toContain('send acct = choirAsk(text=ask, aim=pg.top)');
+    expect(spine).toContain('send acct = choirAsk(text=askText, aim=pg.top)');
     expect(read('./members-mail.contract')).toContain('send acct = choirAsk(text=q, aim=pg.top)');
     expect(bar).toContain('button testId="bar-send" press=sendAsk retainFocus=true');
     expect(bar).toContain('button testId="bar-mic" press=micTap');
@@ -145,8 +145,8 @@ describe('a control is offered only when its op is answered', () => {
   test('K8 while the platform is unknown a question is kept and nothing is sent; an address still opens', () => {
     const i = spine.indexOf('  action sendAsk'); const j = spine.indexOf('\n  //', i);
     const send = spine.slice(i, j);
-    expect(send).not.toContain('choirAsk(text=ask, aim=pg.top)\n      ask = ""\n    if');   // the only clearing send is behind canAsk (K5)
-    expect(send).toContain('if au.signedIn and askUrl == "" and canAsk');
+    expect(send).not.toContain('choirAsk(text=askText, aim=pg.top)\n      ask = ""\n    if');   // the only clearing send is behind canAsk (K5)
+    expect(send).toContain('if au.signedIn and askLink == "" and canAsk');
     expect(spine).toContain('derive sendOffered = canAsk or askUrl != ""');       // canAsk is false while unknown
   });
   test('parser self-check: a multi-line branch, a comment, a digit in a name', () => {

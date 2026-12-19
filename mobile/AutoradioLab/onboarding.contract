@@ -55,13 +55,13 @@ component SignInScreen
     emailSubmit: action
   view
     column position="absolute" inset=0 padding=24 gap=20 align-items="center" justify-content="center" overflow-y="auto"
-      box testId="ob-mark-slot" width=72 height=72 align-items="center" justify-content="center"
+      column testId="ob-mark-slot" width=72 height=72 align-items="center" justify-content="center"
         Mark(state="idle")
       column gap=8 align-items="center"
         text "Autoradio" font-size="-exact-large-title" font-weight=700 role="heading" aria-level=2 font-family=th.fontHead color=th.fg
         text "Sign in with a passkey, or create an account. A new account first checks your email address with a code we send." testId="signin-intro" text-align="center" font-size="-exact-body" line-height=1.45 font-family=th.fontText color=th.muted
       if siv.pending or signRunning
-        column gap=12 align-items="center" width="100%" max-width=420
+        column gap=12 align-items="center" width="100%" max-width="26.25rem"
           if nameLogin
             text "Signing in." testId="signin-waiting" text-align="center" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted
           if not nameLogin
@@ -69,7 +69,7 @@ component SignInScreen
           button press=cancelSignIn testId="signin-cancel" appearance="none"
             Btn(label="Cancel", primary=false, wide=false)
       if not siv.pending and not signRunning
-        column gap=16 align-items="center" width="100%" max-width=420
+        column gap=16 align-items="center" width="100%" max-width="26.25rem"
           button press=signInPasskey testId="signin" appearance="none" width="100%"
             Btn(label="Sign in with a passkey", primary=true, wide=true)
           text "New here?" testId="signin-or" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="center"
@@ -359,7 +359,7 @@ component OnboardingPage
   view
     PageScroll(id="onboarding")
       row gap=14 align-items="center"
-        box testId="ob-mark-slot" width=56 height=56 align-items="center" justify-content="center"
+        column testId="ob-mark-slot" width=56 height=56 align-items="center" justify-content="center"
           Mark(state=markState)
         column flex=1 min-width=0 gap=2
           text eyebrow font-family=th.fontLabel font-size="-exact-caption1" color=th.accent
@@ -503,7 +503,7 @@ component OnboardingPage
       if ob.step == "writing"
         Card(level=2, testId="ob-writing", minHeight=0)
           column padding=22 gap=14 align-items="center"
-            box testId="ob-wait-slot" width=96 height=96 align-items="center" justify-content="center"
+            column testId="ob-wait-slot" width=96 height=96 align-items="center" justify-content="center"
               Mark(state="holding")
             if ob.editionStatus == "writing"
               text ob.writingLine testId="ob-writing-line" font-family=th.fontText font-size="-exact-title3" text-align="center"

@@ -24,8 +24,9 @@ members Autoradio
   // Each kick gets its own run number, so a return to the front is a new key for the sync (the same visibility value would otherwise answer the last result).
   state csRun = 0
   action contentKick
-    csRun = csRun + 1
-    send csync = contentSync(`${csKey}|${csRun + 1}`)
+    let runNext = csRun + 1
+    csRun = runNext
+    send csync = contentSync(`${csKey}|${runNext}`)
   // Defer background content sync until after cold-launch audio startup settles so it never competes with first-sound playback.
   task contentSyncKick when acs.state == "signedIn" and hpg.visibilityState == "visible" key=csKey
     after(3000, contentKick)

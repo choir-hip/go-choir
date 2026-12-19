@@ -282,11 +282,11 @@ component PodcastEpisodePage
                 if t.seekable
                   button press=podPlayEpisode(podEp.address, `at:${t.seconds}`) testId=`podcast-line-${t.key}` appearance="none" width="100%" aria-label=`Play from ${t.time}`
                     row gap=12 align-items="flex-start" width="100%" padding="6px 0" box-sizing="border-box"
-                      text t.time font-family=th.fontLabel font-size="-exact-footnote" color=(t.current ? th.accent : th.muted) width=48 flex-shrink=0 font-variant-numeric="tabular-nums"
+                      text t.time font-family=th.fontLabel font-size="-exact-footnote" color=(t.current ? th.accent : th.muted) width="3rem" flex-shrink=0 font-variant-numeric="tabular-nums"
                       text t.text font-family=th.fontText font-size="-exact-body" line-height=1.45 color=(t.current ? th.accent : th.fg) font-weight=(t.current ? 700 : 400) text-align="left" flex=1 min-width=0
                 if t.seekable == false
                   row gap=12 align-items="flex-start" width="100%" padding="6px 0" box-sizing="border-box" testId=`podcast-line-${t.key}`
-                    text t.time font-family=th.fontLabel font-size="-exact-footnote" color=th.muted width=48 flex-shrink=0 font-variant-numeric="tabular-nums"
+                    text t.time font-family=th.fontLabel font-size="-exact-footnote" color=th.muted width="3rem" flex-shrink=0 font-variant-numeric="tabular-nums"
                     text t.text font-family=th.fontText font-size="-exact-body" line-height=1.45 color=th.fg text-align="left" flex=1 min-width=0
         if podEp.transcriptState == "pending"
           Emerge(delay=60)

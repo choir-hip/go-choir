@@ -85,17 +85,19 @@ members Autoradio
     ctlPanel = ""
     share(title=ldInfo.title, files=[ldInfo.shareSrc])
   action ctlGo(n: number)
-    ldSec = max(0, min(n, max(0, ldInfo.sections.length - 1)))
+    let secNext = max(0, min(n, max(0, ldInfo.sections.length - 1)))
+    ldSec = secNext
     ldToc = false
     ldBlock = -1
     ctlOpen = false
     ctlPanel = ""
-    send ldAck = importedPlace(pg.top, ldSec, -1)
+    send ldAck = importedPlace(pg.top, secNext, -1)
   action ctlStep(n: number)
-    ldSec = max(0, min(n, max(0, ldInfo.sections.length - 1)))
+    let secNext = max(0, min(n, max(0, ldInfo.sections.length - 1)))
+    ldSec = secNext
     ldToc = false
     ldBlock = -1
-    send ldAck = importedPlace(pg.top, ldSec, -1)
+    send ldAck = importedPlace(pg.top, secNext, -1)
   action ctlJump(section: number, block: number)
     ldSec = section
     ldBlock = block
@@ -174,9 +176,10 @@ members Autoradio
       edDraft = edOpenText
   // Every keystroke names what the field showed BEFORE it (an action reads the state as it was at its start): the editor posts over the head only when that was the head's text.
   action edInput(value: string)
+    let was = edDraft
     edUntouched = false
     edDraft = value
-    send edm = textureEdit(edFor, value, edDraft)
+    send edm = textureEdit(edFor, value, was)
   // The pause in typing: 2 s after the last keystroke (the key is the draft, so each keystroke restarts the wait) the text is posted. A source cannot sleep between answers, so the wait is here.
   action edSave
     send edf = textureFlush(edFor)

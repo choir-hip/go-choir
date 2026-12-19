@@ -125,7 +125,7 @@ component MailHeaderLine
     value: string
   view
     row gap=8 align-items="baseline"
-      text label font-family=th.fontLabel font-size="-exact-footnote" color=th.muted width=52
+      text label font-family=th.fontLabel font-size="-exact-footnote" color=th.muted width="3.25rem"
       text value testId=testId font-family=th.fontLabel font-size="-exact-subheadline" color=th.fg flex=1 min-width=0
 
 component MailMessage
@@ -208,14 +208,14 @@ component MailMessage
             if a.available
               button press=openPage(a.address, a.filename) testId=`mail-attachment-${a.id}` appearance="none" width="100%"
                 Card(level=1, testId=`mail-attachment-card-${a.id}`, minHeight=0)
-                  row gap=10 padding=12 align-items="center" width="100%"
+                  row gap=10 padding=12 align-items="center" width="100%" box-sizing="border-box"
                     column flex=1 min-width=0 gap=2 align-items="flex-start"
                       text a.filename font-family=th.fontHead font-size="-exact-callout" font-weight=600 color=th.fg line-clamp=1
                       text `${a.kind} · ${a.size}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
                     image "symbol:forward-chevron" color=th.muted
             if a.available == false
               Card(level=1, testId=`mail-attachment-${a.id}`, minHeight=0)
-                column gap=2 padding=12 width="100%"
+                column gap=2 padding=12 width="100%" box-sizing="border-box"
                   text a.filename font-family=th.fontHead font-size="-exact-callout" font-weight=600 color=th.fg line-clamp=1
                   text `${a.kind} · ${a.size}. ${a.note}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
         if mmsg.thread.length > 1
