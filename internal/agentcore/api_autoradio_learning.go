@@ -208,7 +208,7 @@ func (h *APIHandler) HandleAutoradioLearning(w http.ResponseWriter, r *http.Requ
 		"scorecard":      cs,
 		"rows":           rows,
 		"truncated":      card.Truncated || len(nvs) >= learningMaxNoVerdicts,
-		"notebook":       h.learningNotebook(ctx, ownerID, led, allClaims, card.Truncated),
+		"notebook":       h.learningNotebook(ctx, ownerID, led, allClaims, card.Truncated, summary.rows()),
 		"listen_summary": summary,
 	}
 	if end < len(card.Claims) && end > start {

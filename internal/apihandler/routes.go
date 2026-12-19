@@ -35,6 +35,7 @@ func RegisterRoutes(s *server.Server, h *agentcore.APIHandler, texture *textureo
 	s.HandleFunc("/api/autoradio/sheet/stream", h.HandleAutoradioSheetStream)
 	s.HandleFunc("/api/autoradio/learning", h.HandleAutoradioLearning)
 	s.HandleFunc("/api/autoradio/steer", h.HandleAutoradioSteer)
+	s.HandleFunc("/api/autoradio/feedback", h.HandleAutoradioFeedback)
 	s.HandleFunc("/api/subcalls", h.HandleSubCalls)
 	s.HandleFunc("/api/trust", h.HandleTrust)
 	s.HandleFunc("/api/worldmachine/replay", h.HandleWorldMachineReplay)

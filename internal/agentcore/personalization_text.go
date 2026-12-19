@@ -15,7 +15,12 @@ import (
 // view for GET /api/autoradio/learning (K9 WM8: zero hidden dossiers).
 // When archived is true, an explicit archived notice is rendered instead of
 // claiming no notebook has been written yet.
-func RenderPersonalizationNotebookText(headText string, archived bool, retired, struck, steering []map[string]any) string {
+//
+// listening is the "How you listen" section: the plain counts the desk reads
+// about what the listener played, skipped and reported (listenSummary.rows).
+// It is always shown, with a line saying so when nothing has been counted, so
+// the listener never has to wonder whether a tally is being kept out of sight.
+func RenderPersonalizationNotebookText(headText string, archived bool, retired, struck, steering []map[string]any, listening []string) string {
 	var b strings.Builder
 	head := strings.TrimSpace(headText)
 	switch {
@@ -32,6 +37,17 @@ func RenderPersonalizationNotebookText(headText string, archived bool, retired, 
 		for _, s := range steering {
 			if line, _ := s["line"].(string); strings.TrimSpace(line) != "" {
 				fmt.Fprintf(&b, "- %s\n", strings.TrimSpace(line))
+			}
+		}
+	}
+	b.WriteString("\n## How you listen\n")
+	if len(listening) == 0 {
+		b.WriteString("(Nothing counted yet: no forecast of yours has been settled by your own plays.)\n")
+	} else {
+		b.WriteString("Counted on this computer from what you played and skipped, and from what your player reported. These are plain counts, not a profile, and they stay on this computer. The most settled 24 topics and 12 shows are listed; the desk reads the same lines. Your own notebook lines outrank them.\n")
+		for _, row := range listening {
+			if line := strings.TrimSpace(row); line != "" {
+				fmt.Fprintf(&b, "- %s\n", line)
 			}
 		}
 	}

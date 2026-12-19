@@ -25,6 +25,7 @@ const (
 	listenSummaryMaxClaims   = 200
 	listenSummaryMaxShows    = 12
 	listenSummaryMaxExamples = 8
+	listenSummaryMaxTopics   = 24
 )
 
 type kindListenStats struct {
@@ -50,6 +51,21 @@ type showListenStats struct {
 	Kept  int    `json:"kept,omitempty"`
 }
 
+// topicBandListenStats is one row of by_topic_band: the plays of one section
+// of the paper (the published story's, recorded on the segment when the
+// programme was made) at one clip length band. A story or take has no clip
+// band, so its row carries the segment kind in the label alone.
+type topicBandListenStats struct {
+	Section string `json:"section"`
+	Kind    string `json:"kind"`
+	Band    string `json:"band,omitempty"`
+	Label   string `json:"label"`
+	Heard   int    `json:"heard"`
+	Skipped int    `json:"skipped"`
+	Total   int    `json:"total"`
+	Kept    int    `json:"kept,omitempty"`
+}
+
 type listenExample struct {
 	Kind          string   `json:"kind"`
 	Title         string   `json:"title"`
@@ -61,13 +77,20 @@ type listenExample struct {
 }
 
 type listenSummary struct {
-	TotalSettled   int                   `json:"total_settled"`
-	TotalHeard     int                   `json:"total_heard"`
-	ByKind         []kindListenStats     `json:"by_kind"`
-	ByClipBand     []clipBandListenStats `json:"by_clip_band"`
-	ByShow         []showListenStats     `json:"by_show"`
-	RecentFinished []listenExample       `json:"recent_finished"`
-	RecentSkipped  []listenExample       `json:"recent_skipped"`
+	TotalSettled int                    `json:"total_settled"`
+	TotalHeard   int                    `json:"total_heard"`
+	ByKind       []kindListenStats      `json:"by_kind"`
+	ByClipBand   []clipBandListenStats  `json:"by_clip_band"`
+	ByShow       []showListenStats      `json:"by_show"`
+	ByTopicBand  []topicBandListenStats `json:"by_topic_band"`
+	// FeedbackEntries counts the entries the player itself reported on
+	// (POST /api/autoradio/feedback); Rewound those it rewound or replayed;
+	// MeanSpeed is the mean of the speeds it reported.
+	FeedbackEntries int             `json:"feedback_entries,omitempty"`
+	Rewound         int             `json:"rewound,omitempty"`
+	MeanSpeed       *float64        `json:"mean_speed,omitempty"`
+	RecentFinished  []listenExample `json:"recent_finished"`
+	RecentSkipped   []listenExample `json:"recent_skipped"`
 }
 
 func clipBandLabel(band string) string {
@@ -87,9 +110,51 @@ type opPlaybackInfo struct {
 	SecondsHeard    *float64
 	PositionSeconds *float64
 	KeepEnd         bool
+	// KeepEndKnown: the player said how the entry ended, so keep_end is its
+	// word (true or false) and the summary does not infer it from elapsed time.
+	KeepEndKnown bool
+	// The rest is only ever what the player reported (feedback records).
+	FromFeedback bool
+	Rewinds      int
+	Seeks        int
+	Speed        *float64
 }
 
-func readOpPlaybackInfo(ctx context.Context, led autoradioLedger, ownerID, computer, opID string) opPlaybackInfo {
+// readOpPlaybackInfo is what the settling op said about the playback, with
+// what the player's feedback records said about the entry laid over it: an
+// explicit value from the player wins over the op's and over any inference.
+// Feedback never changes a settlement; it only changes how one is read. fb
+// may be nil.
+func readOpPlaybackInfo(ctx context.Context, led autoradioLedger, ownerID, computer, opID, entryID string, fb map[string]*entryFeedback) opPlaybackInfo {
+	info := readOpOnly(ctx, led, ownerID, computer, opID)
+	f := fb[entryID]
+	if f == nil {
+		return info
+	}
+	info.FromFeedback = true
+	if f.secondsHeard != nil {
+		v := *f.secondsHeard
+		info.SecondsHeard = &v
+	}
+	if f.position != nil {
+		v := *f.position
+		info.PositionSeconds = &v
+	}
+	if f.speed != nil {
+		v := *f.speed
+		info.Speed = &v
+	}
+	if f.keepEndKnown {
+		info.KeepEndKnown = true
+		info.KeepEnd = f.keepEnd
+	} else if f.keepEnd {
+		info.KeepEnd = true
+	}
+	info.Rewinds, info.Seeks = f.rewinds, f.seeks
+	return info
+}
+
+func readOpOnly(ctx context.Context, led autoradioLedger, ownerID, computer, opID string) opPlaybackInfo {
 	if opID == "" {
 		return opPlaybackInfo{}
 	}
@@ -132,6 +197,7 @@ func buildListenSummary(ctx context.Context, led autoradioLedger, ownerID, compu
 		ByKind:         []kindListenStats{},
 		ByClipBand:     []clipBandListenStats{},
 		ByShow:         []showListenStats{},
+		ByTopicBand:    []topicBandListenStats{},
 		RecentFinished: []listenExample{},
 		RecentSkipped:  []listenExample{},
 	}
@@ -146,10 +212,18 @@ func buildListenSummary(ctx context.Context, led autoradioLedger, ownerID, compu
 		secN, fracN        int
 	}
 	type showAcc struct{ heard, total, kept int }
+	type topicAcc struct {
+		section, kind, band string
+		heard, total, kept  int
+	}
 
 	kinds := map[string]*kindAcc{}
 	bands := map[string]*bandAcc{}
 	shows := map[string]*showAcc{}
+	topics := map[string]*topicAcc{}
+	feedback := loadFeedback(ctx, led, ownerID, computer)
+	var speedSum float64
+	var speedN int
 
 	seenSettled := 0
 	for _, v := range claims {
@@ -197,7 +271,17 @@ func buildListenSummary(ctx context.Context, led autoradioLedger, ownerID, compu
 			title = strings.TrimSpace(segRec.Directive.Objective)
 		}
 
-		opInfo := readOpPlaybackInfo(ctx, led, ownerID, computer, settlingOpID(g))
+		opInfo := readOpPlaybackInfo(ctx, led, ownerID, computer, settlingOpID(g), programmeEntryID(tagOf(v.Tags, "seg:")), feedback)
+		if opInfo.FromFeedback {
+			out.FeedbackEntries++
+			if opInfo.Rewinds > 0 {
+				out.Rewound++
+			}
+			if opInfo.Speed != nil {
+				speedSum += *opInfo.Speed
+				speedN++
+			}
+		}
 		if v.Project != calibration.AutoradioKindClip && opInfo.SecondsHeard == nil && opInfo.PositionSeconds != nil {
 			val := *opInfo.PositionSeconds
 			opInfo.SecondsHeard = &val
@@ -250,7 +334,7 @@ func buildListenSummary(ctx context.Context, led autoradioLedger, ownerID, compu
 			// Infer keep_end when clip-relative elapsed seconds clearly exceeded
 			// the clip's own duration (standard phone ops do not yet emit explicit
 			// keep_end when clearEnd lets the episode run past clip end).
-			if !opInfo.KeepEnd && opInfo.SecondsHeard != nil && clipSec > 0 && *opInfo.SecondsHeard > clipSec+2.0 {
+			if !opInfo.KeepEnd && !opInfo.KeepEndKnown && opInfo.SecondsHeard != nil && clipSec > 0 && *opInfo.SecondsHeard > clipSec+2.0 {
 				opInfo.KeepEnd = true
 			}
 			if band == "" && clipSec > 0 {
@@ -298,6 +382,27 @@ func buildListenSummary(ctx context.Context, led autoradioLedger, ownerID, compu
 				}
 				if opInfo.KeepEnd {
 					sa.kept++
+				}
+			}
+		}
+
+		// The topic is the published story's section, recorded on the segment
+		// by the server when the programme was made; a segment with none is
+		// not counted by topic (nothing is guessed).
+		if segRec != nil {
+			if section := strings.TrimSpace(segRec.SubjectRefs["section"]); section != "" {
+				key := section + "\x00" + v.Project + "\x00" + band
+				ta := topics[key]
+				if ta == nil {
+					ta = &topicAcc{section: section, kind: v.Project, band: band}
+					topics[key] = ta
+				}
+				ta.total++
+				if heard {
+					ta.heard++
+				}
+				if opInfo.KeepEnd {
+					ta.kept++
 				}
 			}
 		}
@@ -372,6 +477,38 @@ func buildListenSummary(ctx context.Context, led autoradioLedger, ownerID, compu
 		out.ByShow = out.ByShow[:listenSummaryMaxShows]
 	}
 
+	// Deterministic topic order: most settled first, then section, kind, band.
+	for _, a := range topics {
+		label := a.kind
+		if a.kind == calibration.AutoradioKindClip && a.band != "" {
+			label = "podcast clip " + clipBandLabel(a.band)
+		}
+		out.ByTopicBand = append(out.ByTopicBand, topicBandListenStats{
+			Section: a.section, Kind: a.kind, Band: a.band, Label: label,
+			Heard: a.heard, Skipped: a.total - a.heard, Total: a.total, Kept: a.kept,
+		})
+	}
+	sort.Slice(out.ByTopicBand, func(i, j int) bool {
+		x, y := out.ByTopicBand[i], out.ByTopicBand[j]
+		if x.Total != y.Total {
+			return x.Total > y.Total
+		}
+		if x.Section != y.Section {
+			return x.Section < y.Section
+		}
+		if x.Kind != y.Kind {
+			return x.Kind < y.Kind
+		}
+		return x.Band < y.Band
+	})
+	if len(out.ByTopicBand) > listenSummaryMaxTopics {
+		out.ByTopicBand = out.ByTopicBand[:listenSummaryMaxTopics]
+	}
+	if speedN > 0 {
+		m := math.Round(speedSum/float64(speedN)*10) / 10
+		out.MeanSpeed = &m
+	}
+
 	return out
 }
 
@@ -415,6 +552,20 @@ func (s listenSummary) rows() []string {
 			parts = append(parts, item)
 		}
 		out = append(out, "podcast shows: "+strings.Join(parts, "; "))
+	}
+	if len(s.ByTopicBand) > 0 {
+		parts := make([]string, 0, len(s.ByTopicBand))
+		for _, t := range s.ByTopicBand {
+			item := fmt.Sprintf("%s, %s: heard %d, skipped %d", boundText(safeLine(paperSection(t.Section)), 40), safeLine(t.Label), t.Heard, t.Skipped)
+			if t.Kept > 0 {
+				item += fmt.Sprintf(", %d kept listening", t.Kept)
+			}
+			parts = append(parts, item)
+		}
+		out = append(out, "by topic and length (section of the paper): "+strings.Join(parts, "; "))
+	}
+	if s.FeedbackEntries > 0 {
+		out = append(out, feedbackNote(s.FeedbackEntries, s.Rewound, s.MeanSpeed))
 	}
 	formatEx := func(prefix string, list []listenExample) {
 		for _, ex := range list {

@@ -44,6 +44,14 @@ var AutoradioRecordKinds = []AutoradioRecordKind{
 	// notebook_patch: the desk's ask to Texture to apply a patch to the
 	// listener's notebook, and Texture's answer (docs/reference/AUTORADIO-NOTEBOOK.md).
 	{"autoradio.notebook_patch", "autoradio_notebook_patch"},
+	// listener_feedback: what the listener's phone or web player said it did
+	// with an entry (played to the end, skipped, sought, replayed, kept
+	// listening, changed speed, or tapped more/less/mute). Written only by
+	// POST /api/autoradio/feedback, id fb:<event_id>, on the listener's own
+	// computer; it never leaves it and never settles a forecast (settlement
+	// stays with the run sheet's end-op rule). It only enriches how a settled
+	// forecast is read (docs/changes/2026-12-19-autoradio-listener-feedback-seam1.md).
+	{"autoradio.listener_feedback", "autoradio_listener_feedback"},
 }
 
 // AutoradioKindPrefix begins every Autoradio record_kind.

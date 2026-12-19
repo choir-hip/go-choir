@@ -126,6 +126,7 @@ func (r programmeRequest) hasClips() bool {
 
 var programmeCauses = map[string]bool{"open": true, "extend": true, "turn": true, "result": true}
 var programmeVersionRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var programmeSectionRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 var programmeIntRe = regexp.MustCompile(`^[0-9]{1,12}$`)
 
 type programmeCandidate struct {
@@ -134,6 +135,11 @@ type programmeCandidate struct {
 	Title   string          `json:"title"`
 	Dek     string          `json:"dek"`
 	Text    string          `json:"text,omitempty"`
+	// Section is the section of the paper the story stands in (a front row's
+	// section id, such as world_news). The server writes it on the segment
+	// record at programme time, and the listening summary's by_topic_band reads
+	// it back there; it is never taken from a feedback event.
+	Section string `json:"section,omitempty"`
 	// Clips are the podcast clips that source this story, copied by the phone
 	// from GET /api/platform/podcast-clips (docs/design/podcast-clips-2026-11-15.md 4.2).
 	Clips []programmeClip `json:"clips,omitempty"`
@@ -382,6 +388,9 @@ func (c *programmeCandidate) check(i int) error {
 		if c.Kind != "take" {
 			return fmt.Errorf("candidates[%d].kind must be absent or take", i)
 		}
+		if c.Section != "" {
+			return fmt.Errorf("candidates[%d] is a take and carries a section", i)
+		}
 		return c.checkTake(i)
 	}
 	if c.TakeID != "" || c.Publisher != "" || c.Transcript != "" || c.DurationSeconds != 0 || c.RespondsTo != nil || c.Record != "" {
@@ -404,6 +413,9 @@ func (c *programmeCandidate) check(i int) error {
 	c.Title = strings.TrimSpace(c.Title)
 	if c.Title == "" || len(c.Title) > 300 || hasControl(c.Title) {
 		return fmt.Errorf("candidates[%d].title must be one line of 1 to 300 bytes", i)
+	}
+	if c.Section = strings.TrimSpace(c.Section); c.Section != "" && !programmeSectionRe.MatchString(c.Section) {
+		return fmt.Errorf("candidates[%d].section must be a section id like world_news (lowercase letters, digits and _, 1 to 40)", i)
 	}
 	if c.Dek = strings.TrimSpace(c.Dek); c.Dek == "" || len(c.Dek) > 1000 {
 		return fmt.Errorf("candidates[%d].dek must be 1 to 1000 bytes (design 12.7: each candidate has title, dek, route and version)", i)

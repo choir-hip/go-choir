@@ -69,6 +69,7 @@ func TestRegisterRoutesPreservesCanonicalTable(t *testing.T) {
 		"/api/autoradio/sheet/stream",
 		"/api/autoradio/learning",
 		"/api/autoradio/steer",
+		"/api/autoradio/feedback",
 		"/api/trust",
 		"/api/worldmachine/replay",
 		"/api/worldmachine/ci-schedule",

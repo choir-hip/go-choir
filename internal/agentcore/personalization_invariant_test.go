@@ -115,7 +115,7 @@ func PersonalizationSurfaces() []PersonalizationSurface {
 			LocalOnly:       true,
 		},
 
-		// --- All 17 autoradio.* per-listener learning/personalization record kinds ---
+		// --- All 18 autoradio.* per-listener learning/personalization record kinds ---
 		{
 			Kind:            "autoradio.turn",
 			Scope:           "commitment_record_kind",
@@ -233,6 +233,13 @@ func PersonalizationSurfaces() []PersonalizationSurface {
 			Scope:           "commitment_record_kind",
 			ReadableSurface: "GET /api/autoradio/learning (notebook.patches)",
 			EditableVia:     "Owner edits/archives My notebook (every patch is transparent and reversible via revisions)",
+			LocalOnly:       true,
+		},
+		{
+			Kind:            "autoradio.listener_feedback",
+			Scope:           "commitment_record_kind",
+			ReadableSurface: "GET /api/autoradio/learning (notebook.readable_text \"How you listen\" and listen_summary)",
+			EditableVia:     "Owner edits or strikes the notebook lines the desk writes from it; POST /api/autoradio/steer for taps",
 			LocalOnly:       true,
 		},
 	}
