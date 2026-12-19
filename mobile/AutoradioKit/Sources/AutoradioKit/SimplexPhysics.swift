@@ -53,7 +53,7 @@ public struct SimplexColor: Equatable, Sendable {
 public enum SimplexPalette {
     // Cinnabar field
     public static let cinnabarDeep = SimplexColor(hex: 0x8F1D18)
-    public static let cinnabarMid = SimplexColor(hex: 0xA3241D)
+    public static let cinnabarMid = SimplexColor(hex: 0x9D1E1C)
     public static let cinnabarEdge = SimplexColor(hex: 0xB8494C)
     // Rothko Chardonnay mediating field
     public static let chardonnayLight = SimplexColor(hex: 0xF5DB94)
@@ -267,27 +267,36 @@ public enum SimplexGeometry {
         return out
     }
 
-    /// Number of vertices in the lower (fully drawn) simplex cycle. For fractional d the extra growing vertex is
-    /// NOT spliced into the outer-arm cycle: the base cycle stays whole (so a 2D triangle never loses a side the
-    /// moment d passes 2) and the new vertex draws its own arms, fading in with `vertexWeights`.
+    /// The projected fourth vertex receives all three rays. It does not add another
+    /// corner to the perimeter. The fifth vertex opens the 5-cell's five-corner cycle.
     public static func baseVertexCount(dimension d: Float, total: Int) -> Int {
-        let clamped = min(5, max(1, d))
-        let lo = Int(floor(clamped))
-        let frac = clamped - Float(lo)
-        // Between d = 1 and d = 2 the whole triangle cycle is drawn (its arms fade in with the growing apex while
-        // the speech line segment fades out), so the base cycle is the full triangle there.
-        return (lo >= 2 && lo < 5 && frac >= 1e-5 && total > lo + 1) ? lo + 1 : total
+        if d < 3.5 { return min(3, total) }
+        return d < 5 ? min(5, total) : total
     }
 
     public static func nextVertex(_ i: Int, base nb: Int) -> Int {
-        i < nb ? (i + 1) % max(1, nb) : 0
+        // The painted cycle runs left -> top -> right -> left in screen coordinates.
+        i < nb ? (i + nb - 1) % max(1, nb) : 0
     }
 
-    /// Outer-arm tail with an explicit successor cycle: T_i = V_i + 0.79 (V_next - V_i).
+    /// In the painting the loaded corner is on the vertex, but the brush lifts off
+    /// outside the face. The displacement is opposite the third vertex, so the three
+    /// gaps turn with the face. Free quanta use these very same points as catchers.
     public static func tailPoint(vertices verts: [SimplexV5], index i: Int, base nb: Int) -> SimplexV5 {
         let a = verts[i]
-        let b = verts[nextVertex(i, base: nb)]
-        return a + (b - a) * 0.79
+        if verts.count == 6 {
+            let poly5 = SimplexV5.lerp(a, verts[nextVertex(i, base: 5)], 0.79)
+            let poly6 = SimplexV5.lerp(a, verts[nextVertex(i, base: 6)], 0.79)
+            return SimplexV5.lerp(poly5, poly6, max(0, min(1, verts[5].v)))
+        }
+        let cycle = verts.count == 5 ? 5 : nb
+        let polygon = SimplexV5.lerp(a, verts[nextVertex(i, base: cycle)], 0.79)
+        guard i < 3, verts.count >= 3, verts.count <= 5 else { return polygon }
+        let b = verts[nextVertex(i, base: 3)]
+        let opposite = verts[(i + 1) % 3]
+        let outward = ((a + b) * 0.5 - opposite) / 1.5
+        let face = SimplexV5.lerp(a, b, 0.75) + outward * 0.145
+        return SimplexV5.lerp(face, polygon, verts.count == 5 ? verts[4].w : 0)
     }
 
     /// Model space has the triangle apex at +y; screen space is y-down, so negate y before rotating.
@@ -312,29 +321,32 @@ public enum SimplexGeometry {
         return sum / Float(verts.count)
     }
 
-    /// The outer arm's TAIL point: T_i = V_i + 0.79 (V_{i+1} - V_i). The outer arm runs from this tail to the
-    /// CORNER V_i; the 21% of the edge between the tail and V_{i+1} stays open (the Tetramark's open vertex).
+    /// The chiral target follows the same outward sweep as the rendered arm.
     public static func chiralTarget(vertices verts: [SimplexV5], index i: Int) -> SimplexV5 {
         guard verts.count > 1 else { return verts.first ?? .zero }
-        let a = verts[i % verts.count]
-        let b = verts[(i + 1) % verts.count]
-        return a + (b - a) * 0.79
+        return tailPoint(vertices: verts, index: i % verts.count, base: verts.count)
     }
 
-    /// Inner nozzle reach: triangle 0.90 (the three inner strokes radiate from the single central apex point toward
-    /// the three outer corners, with the center negative space created by soft opacity dissolution near the center);
-    /// higher-dimensional chords 0.48 (opposing pairs) or 0.68.
+    /// A ray reaches the actual apex. Only the paint fades. Higher-dimensional diagonals
+    /// stop short so they do not close up the much denser 5-cell.
     public static func nozzleReach(vertexCount: Int) -> Float {
-        if vertexCount <= 3 { return 0.90 }
-        if vertexCount == 4 { return 0.48 }
+        if vertexCount <= 4 { return 1 }
         return 0.68
     }
 
-    /// The inner arm's NOZZLE: from the CORNER V_i toward the centroid.
     public static func nozzle(vertices verts: [SimplexV5], index i: Int) -> SimplexV5 {
-        let corner = verts[i % max(1, verts.count)]
-        let c = centroid(verts)
-        return SimplexV5.lerp(corner, c, nozzleReach(vertexCount: verts.count))
+        guard verts.count >= 4 else { return centroid(verts) }
+        if verts.count == 4 { return verts[3] }
+        let corner = verts[i % verts.count]
+        let diagonal = SimplexV5.lerp(corner, verts[(i + 2) % verts.count], nozzleReach(vertexCount: verts.count))
+        // The newly growing fifth vertex has w = smoothstep(d - 3).
+        if verts.count == 5 && i < 3 { return SimplexV5.lerp(verts[3], diagonal, verts[4].w) }
+        // Preserve the five-corner cycle during a small spring overshoot above d=4.
+        if verts.count == 6 && i < 5 {
+            let prior = SimplexV5.lerp(corner, verts[(i + 2) % 5], nozzleReach(vertexCount: 5))
+            return SimplexV5.lerp(prior, diagonal, verts[5].v)
+        }
+        return diagonal
     }
 
     /// The catcher advances by the largest integer at most N/2 coprime to N.
@@ -382,6 +394,16 @@ public enum SimplexGeometry {
             let nu = u * c - t * s
             let nt = u * s + t * c
             u = nu; t = nt
+        }
+        // Orient the 5-cell before the live rotations. These four plane rotations
+        // align its regular basis with (cos θ, sin θ, cos 2θ, sin 2θ) / √2,
+        // θ = 126° − 72° i. The fifth corner separates from the receding fourth
+        // even at button scale, while both depth coordinates remain in perspective.
+        if d4 > 0 {
+            pair(&z, &w, -0.7762795 * d4)
+            pair(&y, &z, -0.6154797 * d4)
+            pair(&y, &w, .pi / 4 * d4)
+            pair(&x, &w, 1.017222 * d4)
         }
         pair(&x, &y, a(0) + menu)
         if d3 > 0.001 { pair(&x, &z, a(1) * d3); pair(&y, &z, a(2) * d3) }
@@ -535,7 +557,11 @@ public struct SimplexTrajectorySolver: Sendable {
     /// Loading pose and its log-radial velocity (per second) at `elapsed` seconds since loading began.
     public static func loadingPose(elapsed: Double, size: CGSize, reduceMotion: Bool) -> (pose: SimplexCameraPose, dlogRadius: Float) {
         let hero = heroPose(size)
-        if reduceMotion { return (hero, 0) }
+        if reduceMotion {
+            var still = hero
+            still.figureAlpha = elapsed <= 0 ? 0 : 1
+            return (still, 0)
+        }
         let k = max(0, min(1, elapsed / launchZoomDuration))
         let ease = 1 - pow(1 - k, 3.4)
         let logStart = log(Double(launchStartRadius(size)))
@@ -936,7 +962,7 @@ public final class SimplexPhysics {
 
         // Core pressure / pair coupling in normalized simulation geometry (independent of rendering).
         let verts = SimplexGeometry.vertices(dimension: state.dimension)
-        let activeCount = min(verts.count, SimplexGeometry.activeVertexCount(dimension: state.dimension))
+        let activeCount = SimplexGeometry.baseVertexCount(dimension: state.dimension, total: verts.count)
         var positions: [SimplexV5] = []
         positions.reserveCapacity(quanta.count)
         var sumAE: Float = 0
@@ -992,6 +1018,14 @@ public final class SimplexPhysics {
             let wrapped = state.angles[0] - 2 * Float.pi * (state.angles[0] / (2 * Float.pi)).rounded()
             state.omega[0] += (-24.0 * wrapped - 8.0 * state.omega[0]) * hold * dt
         }
+        // Land the launch spin on the next painted face, a few degrees past upright.
+        // Apply torque, never snap the stored angle or reset the spin on docking.
+        if mode == .loading && !reduceMotion && hingeProgress == nil {
+            let turn = 2 * Float.pi / 3
+            let delta = (0.025 - state.angles[0]).remainder(dividingBy: turn)
+            let target = loadingElapsed < 0.8 && delta < 0.12 ? delta + turn : delta
+            state.omega[0] += (9 * target - 4.4 * state.omega[0]) * dt
+        }
         // Face-on restoring spring on XZ / YZ toward a readable sculpted tilt inside the viewing cone
         // (xz 0.28...0.48, yz 0.28...0.48 rad): never face-on flat, never edge-on. Calm static under Reduce Motion.
         let d3 = SimplexGeometry.gate(d - 2.02)
@@ -1021,9 +1055,7 @@ public final class SimplexPhysics {
         }
         stepHinge(dt)
 
-        // Calibrated dimension envelope: a mode-driven target keeps the simplex readably triangular most of
-        // the time (paused 2.0, playing 2.0...2.55, listening 2.2...3.1, thinking 2.8...3.8, loading cooling
-        // from the lively 2.85 launch down to ~2.1). The dimension spring is unchanged: d'' = 3.8(d* - d) - 2.6 d'.
+        // The same spring carries the loading cooldown and all four mode transitions.
         let dTarget = dimensionTarget()
         state.dimensionVelocity += (3.8 * (dTarget - state.dimension) - 2.6 * state.dimensionVelocity) * dt
         state.dimension += state.dimensionVelocity * dt
@@ -1198,10 +1230,9 @@ public final class SimplexPhysics {
     public func quantumPosition5D(_ q: SimplexQuantum, verts: [SimplexV5]? = nil, activeCount: Int? = nil, base: Int? = nil) -> SimplexV5 {
         let vertices = verts ?? SimplexGeometry.vertices(dimension: state.dimension)
         let count = activeCount ?? min(vertices.count, SimplexGeometry.activeVertexCount(dimension: state.dimension))
-        let n = max(1, count)
-        let edge = ((q.edge % n) + n) % n
-        // Outer arm: TAIL (V_i + 0.79 (V_{i+1} - V_i)) -> CORNER V_i; inner arm: CORNER -> NOZZLE toward the center.
         let nb = base ?? SimplexGeometry.baseVertexCount(dimension: state.dimension, total: vertices.count)
+        let n = max(1, min(nb, count))
+        let edge = ((q.edge % n) + n) % n
         let tail = SimplexGeometry.tailPoint(vertices: vertices, index: edge, base: nb)
         let corner = vertices[edge]
         let nozzle = SimplexGeometry.nozzle(vertices: vertices, index: edge)
@@ -1229,7 +1260,8 @@ public final class SimplexPhysics {
         nextQuantumID &+= 1
         let seed = Float((rng & 0xFFFFFF) % 10000) / 10000
         let pairPhase = Float((rng >> 24) & 0xFFFF) / 65536 * 2 * Float.pi
-        let count = SimplexGeometry.activeVertexCount(dimension: state.dimension)
+        let count = SimplexGeometry.baseVertexCount(dimension: state.dimension,
+                                                    total: SimplexGeometry.activeVertexCount(dimension: state.dimension))
         var q = SimplexQuantum(id: id, energy: e, phase: phase, progress: max(0, min(1, progress)),
                                organism: 0, edge: ((edge % max(1, count)) + max(1, count)) % max(1, count),
                                seed: seed, pairPhase: pairPhase, freeFrom: .zero, freeTargetEdge: 0,
@@ -1254,8 +1286,7 @@ public final class SimplexPhysics {
         var slot = 0
         while remaining > 0.001 && quanta.count < 32 {
             let e = min(remaining, 0.75)
-            let count = SimplexGeometry.activeVertexCount(dimension: state.dimension)
-            spawnQuantum(energy: e, phase: 0, progress: 0, edge: slot % max(1, count), applyEmissionKick: false)
+            spawnQuantum(energy: e, phase: 0, progress: 0, edge: slot, applyEmissionKick: false)
             remaining -= e
             slot += 1
             if e < 0.001 { break }
@@ -1309,12 +1340,19 @@ public final class SimplexPhysics {
                           anchorVisible: Bool,
                           reduceMotion: Bool) -> SimplexFrame {
         // The dock button shows the TRUE simplex dimension of the mode (1-simplex line segment, 2-simplex triangle,
-        // 3-simplex tetrahedron, 4-simplex 5-cell): no optical clamp and no tilt damping. `compact` below only
+        // 3-simplex tetrahedron, 4-simplex 5-cell). `compact` below only
         // tunes stroke width and inner-chord contrast so all four stay crisp at 44 pt.
         let dimension = displayedDimension(at: time)
-        let finalAngles = displayedAngles(at: time)
+        var finalAngles = displayedAngles(at: time)
+        // Look almost squarely into the triangular face. The original's fourth vertex is
+        // slightly off-axis behind it. The 5-cell opens back into the wider viewing cone.
+        let cell = smoothstep(3, 4, dimension)
+        let relief = smoothstep(2, 2.45, dimension) * (1 - cell)
+        finalAngles[1] *= 1 - 0.79 * relief - 0.70 * cell
+        finalAngles[2] *= 1 - 0.60 * relief - 0.65 * cell
+        finalAngles[3] *= 1 - 0.65 * cell
         let hinge = hingeTilt()
-        let lift = (xz: hinge.xz, yz: hinge.yz)
+        let lift = (xz: hinge.xz - 0.10 * relief, yz: hinge.yz + 0.045 * relief)
         let strokePhase = displayedStrokePhase(at: time)
         let allVertices = SimplexGeometry.vertices(dimension: dimension)
         let activeCount = max(2, min(allVertices.count, SimplexGeometry.activeVertexCount(dimension: dimension)))
@@ -1326,20 +1364,26 @@ public final class SimplexPhysics {
         let sidePoints = Float(radius * 2)
         let detail = smoothstep(36, 160, sidePoints)
         let compact = 1 - detail
-        let scaleFactor = Float(radius) * scale
+        let scaleFactor = Float(radius) * scale * (1 + 0.10 * cell)
         let menu = menuAngle
 
+        // Lower the optical center of the upright face on the canvas. This offset
+        // travels with the mark and vanishes continuously during the flight to the dock.
+        let drop = 0.135 * relief * (1 - camera.dockT)
         func project(_ p: SimplexV5) -> (pt: CGPoint, depth: Float) {
-            let rotated = SimplexGeometry.rotateGated(SimplexGeometry.screenFlip(p), angles: finalAngles,
+            var view = SimplexGeometry.screenFlip(p)
+            view.z = -view.z
+            let rotated = SimplexGeometry.rotateGated(view, angles: finalAngles,
                                                       menu: menu, dimension: dimension, lift: lift)
             let pr = SimplexGeometry.projectStaged(rotated, dimension: dimension)
-            return (CGPoint(x: center.x + CGFloat(pr.x * scaleFactor), y: center.y + CGFloat(pr.y * scaleFactor)), pr.depth)
+            return (CGPoint(x: center.x + CGFloat(pr.x * scaleFactor), y: center.y + CGFloat((pr.y * (1 + 0.11 * relief) + drop) * scaleFactor)), pr.depth)
         }
         func screen(_ p: SimplexV5) -> CGPoint { project(p).pt }
         func floatPoint(_ p: CGPoint) -> SIMD2<Float> { SIMD2(Float(p.x), Float(p.y)) }
 
         var frame = SimplexFrame()
-        frame.time = Float(time)
+        // Shader time starts on the exported wash even when the host clock is far past zero.
+        frame.time = camera.figureAlpha == 0 ? 0 : Float(elapsed)
         frame.surfaceSize = SIMD2(Float(surfaceSize.width), Float(surfaceSize.height))
         frame.surfaceScale = Float(max(1, surfaceScale))
         frame.cameraCenter = floatPoint(center)
@@ -1363,23 +1407,16 @@ public final class SimplexPhysics {
 
         // ---- Pass 2: TWO separate, gently bowed arms per vertex (prototype geometry), depth-sorted.
         let n = vs.count
-        let centroid5 = SimplexGeometry.centroid(vs)
-        let centerFade = 1 - SimplexGeometry.gate((dimension - 2.15) / 0.85)
-        let chordFade = SimplexGeometry.gate((dimension - 2.10) / 0.85)
-        let chordCount = max(1, n / 2 - 1)
+        let sixth = n == 6 ? weights[5] : 0
+        let chordCount = sixth > 0.02 ? 2 : 1
         var outerHits = [[(u: Float, e: Float)]](repeating: [], count: n)
-        var innerHits = [[(u: Float, e: Float)]](repeating: [], count: n)
         var chordHits = [[(u: Float, e: Float)]](repeating: [], count: n * chordCount)
         for q in quanta where q.active {
-            let edge = ((q.edge % n) + n) % n
+            let edge = ((q.edge % baseCount) + baseCount) % baseCount
             if q.phase == 0 {
                 outerHits[edge].append((q.progress, q.energy))
             } else if q.phase == 1 {
-                if n >= 4 && centerFade <= 0.5 {
-                    chordHits[edge * chordCount + Int(q.id) % chordCount].append((q.progress, q.energy))
-                } else {
-                    innerHits[edge].append((q.progress, q.energy))
-                }
+                chordHits[edge * chordCount + Int(q.id) % chordCount].append((q.progress, q.energy))
             }
         }
         // Between d = 1 and d = 2 the speech line segment fades out while the triangle's arms fade in with the
@@ -1388,40 +1425,33 @@ public final class SimplexPhysics {
         let triangleGate: Float = n >= 3 ? (dimension < 2 ? weights[2] : 1) : 0
         var arms: [Arm] = []
         arms.reserveCapacity(24)
+        // The face keeps its winding as the fourth vertex recedes from its centroid.
+        // Draw each of the six tetrahedron edges once. A four-edge perimeter would cut
+        // through the face and make two pairs of opposing half-diagonals.
         for i in 0..<n where n >= 3 {
-            let wi = weights[i] * triangleGate
-            // The base cycle is always whole; only the growing extra vertex fades its own outer arm in.
-            let wOut: Float = i < baseCount ? triangleGate : wi
             let corner = project(vs[i])
+            let wi = weights[i] * triangleGate
+            let wOut = i < 3 ? triangleGate : wi * cell
             if wOut > 0.02 {
                 let tail = project(SimplexGeometry.tailPoint(vertices: vs, index: i, base: baseCount))
                 arms.append(Arm(a: tail.pt, b: corner.pt, depth: (tail.depth + corner.depth) * 0.5, weight: wOut,
                                 kind: 0, vertex: i, hits: outerHits[i]))
             }
-            if centerFade > 0.01 && wi > 0.02 {
-                let tip = project(vs[i] + (centroid5 - vs[i]) * SimplexGeometry.nozzleReach(vertexCount: 3))
-                arms.append(Arm(a: corner.pt, b: tip.pt, depth: (corner.depth + tip.depth) * 0.5, weight: wi * centerFade,
-                                kind: 1, vertex: i, hits: innerHits[i]))
-            }
-            if n >= 4 && chordFade > 0.01 {
-                for cIdx in 0..<chordCount {
-                    let step = 2 + cIdx
-                    if step > n - 2 { continue }
-                    let j = (i + step) % n
-                    let wCh = min(wi, weights[j]) * chordFade
-                    if wCh < 0.02 { continue }
-                    let reach: Float = SimplexGeometry.nozzleReach(vertexCount: (step * 2 == n) ? 4 : 5)
-                    let tip = project(vs[i] + (vs[j] - vs[i]) * reach)
-                    arms.append(Arm(a: corner.pt, b: tip.pt, depth: (corner.depth + tip.depth) * 0.5, weight: wCh,
-                                    kind: 2, vertex: i, hits: chordHits[i * chordCount + cIdx]))
-                }
+            for cIdx in 0..<chordCount {
+                let wCh = cIdx > 0 ? wi * sixth : (i < 3 ? wi : wi * cell)
+                if wCh < 0.02 { continue }
+                let nozzle = cIdx == 0 ? SimplexGeometry.nozzle(vertices: vs, index: i)
+                    : SimplexV5.lerp(vs[i], vs[(i + 2 + cIdx) % n], 0.48)
+                let tip = project(nozzle)
+                arms.append(Arm(a: corner.pt, b: tip.pt, depth: (corner.depth + tip.depth) * 0.5,
+                                weight: wCh, kind: n >= 4 ? 2 : 1, vertex: i, hits: chordHits[i * chordCount + cIdx]))
             }
         }
         arms.sort { $0.depth < $1.depth }
 
         let radiusScaled = radius * CGFloat(scale)
-        // Hero strokes are ~1.25x fuller (lush painted presence); button-size strokes stay organically full rather than sharp needles.
-        let baseHalf = max(1.6, radiusScaled * (0.0975 * CGFloat(detail) + 0.138 * CGFloat(compact)))
+        // Allow for the dry perimeter when sizing the painted core. Keep the brush fuller in the dock.
+        let baseHalf = max(1.6, radiusScaled * (0.134 * CGFloat(detail) + 0.144 * CGFloat(compact)))
         // The docked 4D 5-cell button breathes: a 0.76x thinner stroke once d >= 3.5 and dockT > 0.5 (eased in, no pop).
         let airy = 1 - 0.24 * smoothstep(3.5, 3.9, dimension) * smoothstep(0.5, 0.7, camera.dockT)
         let dimThin = max(0.60, 1 - max(0, dimension - 2) * 0.085) * airy
@@ -1429,14 +1459,12 @@ public final class SimplexPhysics {
         var strokes: [SimplexStrokeInstance] = []
         strokes.reserveCapacity(arms.count)
         for arm in arms.prefix(24) {
-            let depthScale = max(0.56, min(1.24, 0.96 + 0.16 * arm.depth))
+            let depthScale = max(0.56, min(1.24, 0.98 + (0.16 - 0.08 * cell) * arm.depth))
             let chord = arm.kind == 2
-            // Arms of the growing vertex grow in like a fresh brush stroke: width and alpha both ramp with weight.
-            // Inner chords stay thinner and slightly lighter than the primary frame (the shader paints them in a
-            // luminous saturated Verdigris, never a translucent grey), and at button size
-            // (`compact` -> 1) they are widened and brightened so the 3-simplex diagonals and the 5-cell chords read.
-            let chordWidth: Float = 0.72 + 0.16 * Float(compact)
-            let chordAlpha: Float = 0.84 + 0.08 * Float(compact)
+            // Receding rays lose a little weight. The denser 5-cell gets finer diagonals,
+            // with some width and opacity restored in the dock.
+            let chordWidth: Float = 1 - 0.04 * relief + cell * (-0.28 + 0.16 * compact)
+            let chordAlpha: Float = 1 - 0.02 * relief + cell * (-0.16 + 0.08 * compact)
             let half = Float(baseHalf) * depthScale * dimThin * (chord ? chordWidth : 1.0) * (0.40 + 0.60 * arm.weight)
             // Primary arms stay rich (core alpha >= 0.88) so translucent teal over Cinnabar never muddies to grey.
             let richness = max(0.88, min(1.0, 0.94 + 0.10 * arm.depth))
@@ -1445,7 +1473,8 @@ public final class SimplexPhysics {
             // A growing vertex's arms start as a near-zero-length stub (a faint dot) and a ghost hairline: a stub shorter
             // than its own brush width fades out entirely, and an arm too faint to read as paint is not drawn at all.
             let stubFade = smoothstep(1.0 * half, 3.0 * half, Float(len))
-            let baseAlpha = max(0, min(1, richness * (arm.kind == 0 ? arm.weight * arm.weight : pow(arm.weight, 1.4)) * (chord ? chordAlpha : 1.0) * stubFade))
+            let coverage = arm.kind == 0 ? arm.weight * arm.weight : pow(arm.weight, 1.4)
+            let baseAlpha = max(0, min(1, richness * coverage * (chord ? chordAlpha : 1.0) * stubFade))
             if baseAlpha < 0.12 { continue }
             let alpha = baseAlpha * figAlpha
             var nrm = CGPoint(x: -ab.y / len, y: ab.x / len)

@@ -248,7 +248,7 @@ public final class SimplexMetalHost: NSObject, @unchecked Sendable {
             created.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             // Match the static UILaunchScreen Rothko Chardonnay surround so no yellow page frame can
             // flash while the Metal pipeline compiles and presents frame 0.
-            created.backgroundColor = UIColor(red: 0.859, green: 0.718, blue: 0.392, alpha: 1.0)
+            created.backgroundColor = UIColor(red: 219 / 255, green: 184 / 255, blue: 107 / 255, alpha: 1)
             created.image = Self.loadLaunchScreenImage()
             created.contentMode = .scaleAspectFill
             created.clipsToBounds = true
@@ -728,8 +728,12 @@ private final class RenderEngine: NSObject {
             let reduceMotion = props.reduceMotion
             let targetRect: CGRect? = geometry.visible ? geometry.rect : nil
             let phase = SimplexViewPhase(rawValue: props.phase) ?? .docked
-            let pose = trajectory.pose(at: now, targetRect: targetRect, generation: geometry.generation,
-                                       reduceMotion: reduceMotion, phase: phase)
+            // A drawable may be unavailable on the first tick, or Exact may already have
+            // published the dock. The first submitted drawable still starts on the launch art.
+            let pose = firstFrameSignaled
+                ? trajectory.pose(at: now, targetRect: targetRect, generation: geometry.generation,
+                                  reduceMotion: reduceMotion, phase: phase)
+                : SimplexTrajectorySolver.loadingPose(elapsed: 0, size: surfaceSize, reduceMotion: reduceMotion).pose
             physics.advance(by: dt)
             let frame = physics.makeFrame(time: now, surfaceSize: surfaceSize, surfaceScale: mailbox.surfaceScale,
                                           camera: pose, anchorRect: geometry.rect, anchorVisible: geometry.visible,
@@ -837,8 +841,10 @@ private final class RenderEngine: NSObject {
             drawable.addPresentedHandler { [weak host] _ in
                 host?.dismissLaunchCurtain()
             }
-            commandBuffer.addCompletedHandler { [weak host] _ in
-                host?.dismissLaunchCurtain()
+            // GPU completion can precede presentation. Keep the curtain until the
+            // drawable is on screen, except if the command buffer itself failed.
+            commandBuffer.addCompletedHandler { [weak host] buffer in
+                if buffer.status == .error { host?.dismissLaunchCurtain() }
             }
         }
         commandBuffer.present(drawable)

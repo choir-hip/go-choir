@@ -49,13 +49,17 @@ describe('R1 the app icon', () => {
   test('the launch mark is untouched (it is not the app icon)', () => { expect(statSync(here('launch-mark.png')).size).toBeGreaterThan(0); });
   test('the iOS launch screen uses the painted Cinnabar + Chardonnay background without a simplex', () => {
     const manifest = JSON.parse(readFileSync(here('app.json'), 'utf8')) as { background_color?: string; host?: { ios?: { launchImage?: { src: string; width: number } } } };
-    expect(manifest.background_color).toBe('#DBB764');
+    expect(manifest.background_color).toBe('#DBB86B');
     expect(manifest.host?.ios?.launchImage).toEqual({ src: 'launch-bg.png', width: 402 });
     const bg = readFileSync(here('launch-bg.png')), h = ihdr(bg);
     expect(bg.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
     expect([h.w, h.h]).toEqual([1206, 2622]);
     expect(h.type).toBe(2);
     expect(h.depth).toBe(8);
+    expect(chunks(bg)).not.toContain('tRNS');
+    const host = readFileSync(here('../AutoradioKit/Sources/AutoradioKit/SimplexMetalHost.swift'), 'utf8');
+    expect(host).toContain('created.backgroundColor = UIColor(red: 219 / 255, green: 184 / 255, blue: 107 / 255, alpha: 1)');
+    expect(host).toContain('drawable.addPresentedHandler');
   });
 });
 

@@ -3,8 +3,8 @@
 // drive. This file embeds the complete Metal Shading Language source so Exact 2 / Exact 3 need no .metal build
 // phase: it is compiled once off the main thread via MTLDevice.makeLibrary(source:options:).
 // Passes, all premultiplied source-over:
-//   1. Cinnabar wash + breathing Rothko Chardonnay perimeter glow (dissolves to (0,0,0,0) at dockT = 1)
-//   2. Painterly Verdigris arms (Section 15): true rounded brush tips (2D capsule distance, never square cuts),
+//   1. Cinnabar wash in three translucent coats over the Chardonnay ochre (dissolves to (0,0,0,0) at dockT = 1)
+//   2. Painterly Verdigris arms (Section 15): loaded round corner, tapering dry-brush lifted tail (never square cuts),
 //      a luminous core that darkens smoothly into Pine-Teal and feathers broadly into the field (no opaque
 //      black outline); bound peristaltic energy brightens the core INSIDE the stroke, never as spherical orbs
 //   3. (retired in Build 14: bound spherical packets; the pipeline is kept for the free quanta only)
@@ -65,10 +65,9 @@ struct SimplexBridgeInstance {
 };
 
 // ---- palette (sRGB values matching SimplexPalette.swift) ----
-constant float3 CINNABAR_CENTER = float3(0.5882, 0.0235, 0.0431); // #96060b
+constant float3 CINNABAR_CENTER = float3(126, 15, 17) / 255.0;
 constant float3 CINNABAR_DEEP   = float3(0.5608, 0.1137, 0.0941); // #8F1D18
-constant float3 CINNABAR_MID    = float3(0.6392, 0.1412, 0.1137); // #A3241D
-constant float3 CINNABAR_EDGE   = float3(0.7216, 0.2863, 0.2980); // #B8494C
+constant float3 CINNABAR_MID    = float3(157, 30, 28) / 255.0;
 constant float3 CHARDONNAY_LIGHT= float3(0.9608, 0.8588, 0.5804); // #F5DB94
 constant float3 CHARDONNAY_CORE = float3(0.9882, 0.9216, 0.7216); // #FCEBB8
 constant float3 CHARDONNAY_MID  = float3(0.8784, 0.7412, 0.3882); // #E0BD63
@@ -125,12 +124,6 @@ float fbm2(float2 p) {
     return (vnoise2(p) * 0.55 + vnoise2(p * 2.03 + float2(11.7, 3.9)) * 0.30 + vnoise2(p * 4.07 + float2(2.3, 8.1)) * 0.15);
 }
 
-float paperNoise(float2 p) {
-    float n1 = hash21(floor(p * 0.55));
-    float n2 = hash21(floor(p * 0.30) + 7.0);
-    return n1 * 0.6 + n2 * 0.4;
-}
-
 // ============================================================
 // Pass 1 — Cinnabar atmosphere + breathing Rothko Chardonnay perimeter glow
 // ============================================================
@@ -160,59 +153,76 @@ fragment float4 simplexWashFragment(WashOut in [[stage_in]],
     float motion = 1.0 - saturate(u.wash.z); // Reduce Motion freezes every time-varying term
     float breathing = 0.5 + 0.5 * sin(time * 0.85 * motion);
 
-    // Mark Rothko rectangular color-field composition:
-    // A tall vertical rectangle of deep, luminous Cinnabar red suspended inside a warm Chardonnay ochre
-    // rectangular surround. Built as a separable product of horizontal and vertical feathered brush masks
-    // (insideX * insideY) so all four straight edges stay architectural and the four corners soften naturally
-    // with zero 45-degree miter crease and zero oval/radial reverse vignette.
-    float marginX = shortSide * 0.062;
-    float marginY = shortSide * 0.068;
-    float2 halfBox = max(float2(1.0), size * 0.5 - float2(marginX, marginY));
+    // A brush travels across the linen in long, overlapping horizontal passes. Keep the
+    // support still under the breathing glaze. Coordinates are in widths of the canvas.
+    float2 q = p / shortSide;
+    float ground = vnoise2(q * float2(2.8, 5.1) + 8.7) - 0.5;
+    float glaze = vnoise2(q * float2(2.2, 12.0) + 2.1) - 0.5;
+    float drag = fbm2(q * float2(5.0, 41.0) + 5.7) - 0.5;
+    float stroke = vnoise2(q * float2(13.0, 172.0) + 7.1) - 0.5;
+    float nap = vnoise2(q * 94.0 + 13.9) - 0.5;
+    float tooth = hash21(floor(in.position.xy)) - 0.5;
+    float2 threads = q * 380.0;
+    float linen = sin(2.0 * PI * threads.x + 2.3 * nap) * sin(2.0 * PI * threads.y + 1.9 * drag);
+    float fibre = (tooth * 12.0 + linen * 2.4 + nap * 7.0 + stroke * 3.0) / 255.0;
 
-    // Anisotropic hand-brushed Rothko scumble along the vertical sides and horizontal top/bottom edges.
-    float2 normP = p / shortSide;
-    float scumbleX = (fbm2(float2(normP.x * 9.0, normP.y * 4.5) + float2(3.1, 1.7)) - 0.5) * shortSide * 0.026
-                   + (fbm2(float2(normP.x * 20.0, normP.y * 12.0) + float2(9.4, 5.2)) - 0.5) * shortSide * 0.011;
-    float scumbleY = (fbm2(float2(normP.x * 4.5, normP.y * 9.0) + float2(5.7, 2.3)) - 0.5) * shortSide * 0.026
-                   + (fbm2(float2(normP.x * 12.0, normP.y * 20.0) + float2(1.9, 8.6)) - 0.5) * shortSide * 0.011;
-    float feather = shortSide * 0.052;
-    float dx = abs(p.x - size.x * 0.5) - halfBox.x + scumbleX;
-    float dy = abs(p.y - size.y * 0.5) - halfBox.y + scumbleY;
-    float insideX = 1.0 - smoothstep(-feather, feather * 0.65, dx);
-    float insideY = 1.0 - smoothstep(-feather, feather * 0.65, dy);
-    float insideRect = insideX * insideY;
-    // 0 = pure inner Cinnabar rectangle, 1 = pure outer Rothko Chardonnay rectangular border.
+    // The red is laid in three translucent coats of wide horizontal passes over the ochre, as
+    // Rothko built his fields. Each coat stops a little short of the one beneath it, so the
+    // perimeter is a stack of thin glazes rather than one crisp patch or a uniform blur. On the
+    // left and right the horizontal passes end at staggered lengths, one brush-width band at a
+    // time; along the top and bottom the passes run parallel to the edge, so it wavers slowly and
+    // the dry bristles drag streaks of ochre into the red.
+    float2 a = uv.yx;
+    float2 side = step(0.5, uv);
+    float2 lean = mix(float2(0.007, -0.006), float2(-0.004, 0.007), side);
+    float2 belly = mix(float2(-0.005, -0.004), float2(-0.006, -0.007), side);
+    float2 margin = float2(0.068, 0.073) + lean * (a - 0.5) + belly * (4.0 * a * (1.0 - a));
+    float2 sweep = q.yx + float2(4.3, 8.7) + 9.0 * side;
+    float2 lay = float2(fbm1(sweep.x * 3.3), fbm1(sweep.y * 4.1)) - 0.5;
+    // Turn the brush just before the end of the pull. Each axis eases independently,
+    // so the junction has neither a mitre seam nor a hard square stamp.
+    float2 inset = min(p, size - p) / shortSide;
+    float2 turn = 1.0 - smoothstep(0.055, 0.132, inset.yx);
+    float2 d = inset - margin - 0.015 * turn * turn + 0.016 * lay;
+    float pt = 1.0 / shortSide;
+    float bare = 1.0;      // fraction of the ochre left uncovered
+    float bareInside = 1.0;
+    for (int k = 0; k < 3; k++) {
+        float fk = float(k);
+        float reach = (2.2 - 2.6 * fk) * pt;          // the thin stain reaches farthest, the loaded coat least
+        float band = p.y / (13.0 + 6.0 * fk) + 23.0 * fk + 5.0 * side.x;
+        float rowEnd = (vnoise1(band) - 0.5) * 3.4 + (vnoise1(band * 2.3 + 4.0) - 0.5) * 1.1;
+        float waver = (fbm1(p.x / 95.0 + 6.0 * fk + 3.0 * side.y) - 0.5) * 3.0;
+        float dragX = vnoise2(float2(p.x / 46.0, p.y / 1.8) + float2(13.0, 3.0) * fk) - 0.5;
+        float dragY = vnoise2(float2(p.x / 14.0, p.y / 2.6) + float2(7.0, 17.0) * fk) - 0.5;
+        float2 dk = d + reach + pt * float2(rowEnd + 1.6 * dragY, waver + 2.4 * dragX);
+        dk += 0.002 * nap + 0.0015 * tooth;
+        float soft = (1.5 + 0.8 * fk) * pt;
+        float2 ck = smoothstep(-soft, soft, dk);
+        float opacity = k == 0 ? 0.40 : (k == 1 ? 0.58 : 0.90);
+        bare *= 1.0 - opacity * ck.x * ck.y;
+        bareInside *= 1.0 - opacity;
+    }
+    float insideRect = saturate((1.0 - bare) / (1.0 - bareInside));
     float borderMix = 1.0 - insideRect;
 
-    // Layered horizontal Rothko Cinnabar underpainting inside the rectangle (no circular radial vignette).
-    float strata = fbm2(float2(uv.x * 2.2, uv.y * 5.4) + float2(1.3, 4.7));
-    float cloud = fbm2(float2(uv.x * 4.8, uv.y * 3.6) + float2(7.2, 2.1));
-    float dyGlow = (uv.y - 0.42) / 0.34;
-    float upperGlow = exp(-(dyGlow * dyGlow));
-    float3 redField = mix(CINNABAR_DEEP, CINNABAR_CENTER, saturate(0.42 + 0.48 * strata + 0.16 * upperGlow));
-    redField = mix(redField, CINNABAR_MID, saturate((cloud - 0.34) * 0.62));
-    // Warm translucent edge where the red pigment thins over the Chardonnay ground along the rectangular rim.
-    float rimX = 1.0 - smoothstep(-feather * 2.1, feather * 0.2, dx);
-    float rimY = 1.0 - smoothstep(-feather * 2.1, feather * 0.2, dy);
-    float rimThin = saturate(1.0 - rimX * rimY);
-    redField = mix(redField, CINNABAR_EDGE, rimThin * 0.42);
+    // Alizarin under the cinnabar, then a warmer, thinner coat just inside the perimeter.
+    float2 loaded = smoothstep(-0.005, 0.077, d + 0.012 * drag);
+    float redLoad = 0.50 + 0.73 * ground + 0.42 * glaze + 0.34 * drag;
+    float3 redField = mix(CINNABAR_CENTER, CINNABAR_MID, saturate(redLoad));
+    redField += (1.0 - loaded.x * loaded.y) * float3(0.038, 0.020, 0.012);
+    float sizeCoat = fbm2(q * float2(9.0, 13.0) + 2.8) - 0.5;
+    float ochre = 0.52 + 0.36 * ground + 0.27 * glaze + 0.23 * drag + 0.10 * stroke + 0.46 * sizeCoat;
+    float3 borderCol = mix(CHARDONNAY_DEEP, CHARDONNAY_LIGHT, clamp(ochre + 0.10 * (breathing - 0.5), 0.22, 0.93));
+    float3 rgb = mix(redField, borderCol, borderMix) + fibre * mix(0.79, 1.12, borderMix);
 
-    // Warm Rothko Chardonnay ochre rectangular surround, gently breathing with time.
-    float3 borderCol = mix(CHARDONNAY_DEEP, CHARDONNAY_MID, saturate(0.42 + 0.34 * breathing + 0.18 * (strata - 0.5)));
-    borderCol = mix(borderCol, CHARDONNAY_LIGHT, saturate(0.16 + 0.24 * breathing + 0.12 * (cloud - 0.5)));
-    float3 rgb = mix(redField, borderCol, borderMix);
-
-    // Soft Chardonnay halo around the docked anchor pulling inward during docking.
+    // The anchor may not exist on the first drawable. Its light arrives only during flight.
     float dockT = saturate(u.camera.w);
     float2 anchorCenter = u.anchor.xy + u.anchor.zw * 0.5;
     float anchorSide = max(min(u.anchor.z, u.anchor.w), 1.0);
     float inner = exp(-max(0.0, length(p - anchorCenter) - anchorSide * 0.85) / (anchorSide * 0.65));
-    rgb = mix(rgb, CHARDONNAY_CORE, saturate(inner * 0.22 * (0.3 + 0.7 * dockT)));
-    // Deterministic grain anchored in screen coordinates (temporally stable).
-    float grain = paperNoise(p) - 0.5;
-    rgb += grain * float3(0.010, 0.006, 0.005);
-    float a = washAlpha;
-    return float4(clamp(rgb, 0.0, 1.0) * a, a);
+    rgb = mix(rgb, CHARDONNAY_CORE, inner * 0.22 * dockT);
+    return float4(saturate(rgb) * washAlpha, washAlpha);
 }
 
 // ============================================================
@@ -234,7 +244,7 @@ vertex StrokeOut simplexStrokeVertex(uint vid [[vertex_id]],
                                      constant SimplexUniforms& u [[buffer(0)]],
                                      const device SimplexStrokeInstance* strokes [[buffer(1)]]) {
     const uint segments = \#(strokeSegments);
-    const float pad = 2.4; // quad half-extent in halfWidth units (covers the wide dry-brush penumbra, meander and round caps)
+    const float pad = 2.8; // quad half-extent in halfWidth units (covers the wide dry-brush penumbra, meander and round caps)
     uint seg = vid / 6;
     uint corner = vid % 6;
     uint station = seg;
@@ -341,26 +351,35 @@ fragment float4 simplexStrokeFragment(StrokeOut in [[stage_in]],
     float uT = (isString > 0.5)
         ? (1.0 - abs(uArc * 2.0 - 1.0))
         : (isInner > 0.5 ? (1.0 - uArc) : uArc);        // 0 = fading center origin / open tail, 1 = loaded corner
-    float meanderEnv = 0.45 + 0.55 * sin(PI * uArc);    // the hand stays near the corners it joins
-    float meander = (fbm1(uArc * 3.8 + seed * 17.0) - 0.5) * (0.38 + 0.24 * detail) * meanderEnv;
-    float pressure = 0.72 + 0.42 * fbm1(uArc * 5.2 + seed * 31.0);
-    float taper = mix(0.62, 1.0, smoothstep(0.0, 0.56, uT)) * (1.0 - 0.14 * smoothstep(0.82, 1.0, uT));
-    float swell = 0.86 + 0.14 * sin(PI * uArc);
+    float meanderEnv = 0.20 + 0.80 * sin(PI * uArc);    // the hand stays near the corners it joins
+    float meander = (fbm1(uArc * 3.8 + seed * 17.0) - 0.5) * (0.25 + 0.14 * detail) * meanderEnv;
+    // A painted pull is never the same at both ends. The brush is loaded where it presses
+    // into the corner (uT = 1): full there, with a small swell where the hand turns. Pressure
+    // drains along the pull and the brush lifts at the open end (uT = 0), so the width falls
+    // to a quarter and the bristles part. The speech string thins toward both pinned ends.
+    float pressure = 0.86 + 0.28 * fbm1(uArc * 4.6 + seed * 31.0);
+    float load = smoothstep(0.0, 0.64, uT);
+    float taper = (isString > 0.5) ? mix(0.55, 1.0, smoothstep(0.0, 0.40, uT))
+                                   : mix(0.24 + 0.10 * isInner, 1.0, sqrt(load)) * (1.0 + 0.12 * smoothstep(0.80, 1.0, uT));
     float sway = (0.014 + 0.022 * min(1.0, meta)) * (0.50 * sin(PI * uArc) + 0.42 * sin(3.0 * PI * uArc - phase * 2.4 * motion));
     float crossC = cross - sway - meander;
     float sideSel = clamp(crossC * 1.6, -1.0, 1.0);     // smooth left/right selector (no seam on the spine)
-    float edgeJitter = (fbm2(float2(uArc * 8.5 + seed * 13.0, sideSel * 1.7 + seed * 5.0)) - 0.5) * (0.30 + 0.18 * detail);
+    float edgeJitter = (fbm2(float2(uArc * 8.5 + seed * 13.0, sideSel * 1.7 + seed * 5.0)) - 0.5) * (0.22 + 0.10 * detail);
     // The 1-simplex string breathes in width with the speech envelope (params.y) along its length.
     float timeS = u.sizeAndScale.w * motion;
     float stringDrive = saturate(in.params.y);
-    float stringBreath = isString * stringDrive * (0.10 + 0.22 * (0.5 + 0.5 * sin(2.0 * PI * uArc + 5.0 * timeS + phase)));
-    float radiusMod = max(0.001, pressure * taper * swell * (1.0 + 0.34 * min(1.3, meta) + stringBreath) * (1.0 + edgeJitter));
-    // True 2D capsule distance to the (meandering) centerline: both ends are round, softly feathered brush tips.
-    float dist = length(float2(in.cap, crossC));
+    float stringBreath = isString * stringDrive * (0.10 + 0.22 * (0.5 + 0.5 * sin(2.0 * PI * uArc + 5.0 * timeS + phase * motion)));
+    float radiusMod = max(0.001, pressure * taper * (1.0 + 0.20 * min(1.3, meta) + stringBreath) * (1.0 + edgeJitter));
+    // Distance to the meandering centreline. The loaded end is a round press; past the lifted
+    // end the hairs trail out, so that cap is drawn out to a point rather than a blunt dome.
+    float capStretch = mix(0.42, 1.0, step(0.5, uT));
+    float dist = length(float2(in.cap * capStretch, crossC));
     float r = dist / radiusMod;
+    float crossN = crossC / radiusMod;                  // position across the brush at its present width
 
-    // ---- Directional bristle streaks (elongated ALONG the stroke) and stroke-anchored chalk stipple.
-    float bristle = fbm2(float2(uArc * 5.0 + seed * 11.0, cross * 5.5 + seed * 3.0));
+    // ---- Directional bristle streaks (elongated ALONG the stroke, converging with the brush as it narrows)
+    // and stroke-anchored chalk stipple.
+    float bristle = fbm2(float2(uArc * 5.0 + seed * 11.0, crossN * 4.2 + seed * 3.0));
     float stipple = 0.62 * vnoise2(float2(uArc * 48.0, cross * 26.0) + float2(seed * 73.0, seed * 29.0))
                   + 0.38 * vnoise2(float2(uArc * 117.0, cross * 61.0) + float2(seed * 41.0, seed * 17.0));
 
@@ -368,7 +387,7 @@ fragment float4 simplexStrokeFragment(StrokeOut in [[stage_in]],
     // included): it NEVER glows on its own. Only where a bound quantum's pulse is right here (energy > 0) does the
     // spine ramp to luminous halo -> mint -> hot entanglement crest.
     float eNorm = saturate(energy / 1.6);
-    float streakLift = (bristle - 0.5) * (0.55 + 0.35 * detail);
+    float streakLift = (bristle - 0.5) * (0.45 + 0.12 * detail);
     float3 restCore = mix(VERDIGRIS_REST, streakLift > 0.0 ? VERDIGRIS_REST_LIGHT : VERDIGRIS_REST_DEEP,
                           saturate(abs(streakLift) * (0.9 + 0.5 * detail)));
     float3 core;
@@ -388,27 +407,34 @@ fragment float4 simplexStrokeFragment(StrokeOut in [[stage_in]],
     float pigment = 0.010 * sin(2.0 * PI * uArc * 1.5 + 1.1) * (0.4 + 0.6 * eNorm);
     rim += float3(pigment * 0.35, pigment * 0.65, pigment);
     float3 edge = mix(rim, CINNABAR_DEEP, 0.38 * smoothstep(0.62, 1.30, r)); // the smoky edge melts into the field
-    float darken = smoothstep(0.30, 0.90, r + 0.06 * (bristle - 0.5)) * 0.85;
+    float darken = smoothstep(0.36, 1.02, r + 0.06 * (bristle - 0.5)) * 0.63;
     float3 col = mix(core, edge, darken);
 
-    // ---- Soft smoky dry-brush alpha: starts fading early and melts wide into the field (no outline, no cutoff).
-    // Kept soft and organic at button scale too so docked strokes never look sharp or angular.
-    float outerEdge = 1.24 + 0.18 * saturate(detail) + 0.24 * bristle * saturate(detail + 0.45);
-    float alpha = 0.94 * (1.0 - smoothstep(0.24, outerEdge, r));
-    // Center-origin & lifted-tail opacity dissolution: inner strokes radiate from the single central apex (reach 0.90)
-    // and dissolve smoothly to 0 opacity at uT -> 0 so the negative space at the center comes from faded paint rather
-    // than a blunt early cutoff; outer tails lift off softly while the shared outer corners (uT -> 1) stay dense.
-    float endFadeLen = mix(0.20, 0.42, isInner);
-    float endFade = smoothstep(0.0, endFadeLen, uT);
-    float centerVeil = mix(endFade, pow(endFade, 1.15), isInner) * (1.0 + 0.16 * eNorm * isInner * (1.0 - endFade));
-    alpha *= mix(centerVeil, smoothstep(0.0, 0.12, uT), isString);
-    // Lifted tail / center mist: the dry brush skips, leaving bristle gaps that thicken toward the origin/tip.
-    float tailT = 1.0 - smoothstep(0.0, 0.44, uT);
-    alpha *= mix(1.0, saturate(0.42 + 0.92 * bristle), tailT * (0.34 + 0.52 * saturate(detail)));
+    // ---- Soft smoky dry-brush alpha. Everything scales with the present brush width, so the
+    // penumbra narrows with the taper instead of leaving a constant-width glow around the tail.
+    // The loaded corner holds a denser body with a firmer edge.
+    float outerEdge = 1.30 + 0.22 * detail + 0.16 * (bristle - 0.5) + 0.10 * smoothstep(0.75, 1.0, uT);
+    float body = 1.0 - smoothstep(0.16, outerEdge, r);
+    float alpha = mix(0.86, 0.96, load) * mix(body, 1.0 - smoothstep(0.02, 1.95, r), 0.24 * detail);
+    // Opacity drains with the paint. A ray's apex end is open; a lifted outer tail thins over its last third.
+    float lift = uT - 0.055 * min(1.0, r * r);
+    float endFade = isInner > 0.5 ? smoothstep(0.055, 0.315, lift) : smoothstep(0.0, 0.34, lift);
+    alpha *= mix(endFade, smoothstep(0.0, 0.12, uT), isString);
+    // Dry-brush lift: as the brush leaves the canvas the bristles part into separate tracks, the
+    // gaps widening toward the end. Long hairs carry paint farthest. Drawn along the pull, never across.
+    float tailT = (1.0 - smoothstep(0.0, 0.52, uT)) * (1.0 - isString);
+    float hairs = 0.70 * vnoise2(float2(uArc * 2.4 + seed * 7.0, crossN * 3.6 + seed * 19.0))
+                + 0.30 * vnoise2(float2(uArc * 6.5 + seed * 3.0, crossN * 8.0 + seed * 11.0));
+    float part = tailT * (0.62 + 0.10 * detail) * (1.0 - 0.30 * isInner); // a receding ray thins more gently
+    float tracks = smoothstep(part - 0.30, part + 0.14, hairs);
+    alpha *= mix(1.0, tracks, saturate(tailT * (0.70 + 0.30 * detail)));
+    // The ragged boundary of the lifted brush: hairs at the edge drop out first.
+    alpha *= 1.0 - tailT * smoothstep(0.35, 1.0, abs(crossN)) * (0.55 + 0.35 * (1.0 - bristle));
     // Chalky airbrush stipple concentrated in the outer penumbra.
     float penumbra = smoothstep(0.55, 1.05, r) * saturate(0.20 + detail);
     alpha *= mix(1.0, saturate(0.22 + 1.45 * stipple), 0.75 * penumbra);
-    alpha *= alphaMod;
+    float dry = hash21(floor(in.position.xy)) - 0.5;
+    alpha = saturate(alpha * (1.0 + detail * dry * (0.11 + 0.34 * penumbra))) * alphaMod;
     if (alpha <= 0.001) return float4(0.0);
     float3 rgb = clamp(col, 0.0, 1.0);
     return float4(rgb * alpha, alpha);

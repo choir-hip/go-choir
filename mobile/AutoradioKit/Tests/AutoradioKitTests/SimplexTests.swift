@@ -20,7 +20,7 @@ import ImageIO
 //  S8  the physics step produces NaN/Inf or leaves physical ranges; tap/mode/snapshot summary/quantum phases fail.
 //  S9  the embedded MSL source does not compile on Metal, misses a pass function, or GPU struct layouts mismatch Swift.
 //  S10 the mailbox loses the latest value or races between threads.
-//  S11 Build 14 geometry: the d = 2 Tetramark is not two separate gently bowed arms per vertex (apex up, 21% open
+//  S11 Build 14 geometry: the d = 2 Tetramark is not two separate gently bowed arms per vertex (apex up, 25% open
 //      gap at each vertex, a hairpin Bezier, a reversing tangent, a perpendicular stub), or higher-D chords are not
 //      thinner and more translucent than the primary silhouette.
 //  S12 a mode does not settle to its simplex dimension (listening 1 line segment, paused 2 triangle, playing 3
@@ -31,6 +31,10 @@ import ImageIO
 //      loading -> docked hand-over jumps in position, radius or radial velocity for any loading duration.
 //  S14 the stroke shader draws square ribbon cuts, an opaque black outline, spherical bound orbs, or ignores Reduce
 //      Motion in the wash / quantum / bridge time terms (real offscreen Metal renders when a device exists).
+//  S15 launch paint changes with uptime or dock location, the edge is broadly blurred or dented,
+//      or the two pigments have no texture.
+//  S16 the outer cycle is mirrored, the three painted rays miss their shared fourth vertex, or
+//      paint disappears too far from the center to suggest depth.
 final class SimplexTests: XCTestCase {
 
     private func fixCRC(_ bytes: inout [UInt8]) {
@@ -242,10 +246,10 @@ final class SimplexTests: XCTestCase {
         // Chiral target and nozzle reaches.
         let tri = SimplexGeometry.vertices(dimension: 2)
         let target = SimplexGeometry.chiralTarget(vertices: tri, index: 0)
-        let expected = tri[0] + (tri[1] - tri[0]) * 0.79
+        let expected = tri[0] + (tri[2] - tri[0]) * 0.75 - tri[1] * 0.145
         XCTAssertEqual((target - expected).length, 0, accuracy: 1e-5)
-        XCTAssertEqual(SimplexGeometry.nozzleReach(vertexCount: 3), 0.90, accuracy: 1e-6)
-        XCTAssertEqual(SimplexGeometry.nozzleReach(vertexCount: 4), 0.48, accuracy: 1e-6)
+        XCTAssertEqual(SimplexGeometry.nozzleReach(vertexCount: 3), 1.0, accuracy: 1e-6)
+        XCTAssertEqual(SimplexGeometry.nozzleReach(vertexCount: 4), 1.0, accuracy: 1e-6)
         XCTAssertEqual(SimplexGeometry.nozzleReach(vertexCount: 5), 0.68, accuracy: 1e-6)
         XCTAssertEqual(SimplexGeometry.catcherAdvance(count: 3), 1)
         XCTAssertEqual(SimplexGeometry.catcherAdvance(count: 4), 1)
@@ -255,6 +259,28 @@ final class SimplexTests: XCTestCase {
         let p = SimplexV5(x: 0.3, y: -0.4, z: 0.5, w: -0.2, v: 0.1)
         let rotated = SimplexGeometry.rotate(p, angles: [0.4, -0.3, 0.8, 0.2, -0.6, 0.9])
         XCTAssertEqual(rotated.length, p.length, accuracy: 1e-4)
+    }
+
+    func testTailPointIsContinuousAcrossDimension4And5() {
+        // Crossing d = 4 -> 4+ and d = 5- -> 5 must not jump any outer-arm tail.
+        let v4 = SimplexGeometry.vertices(dimension: 4.0)
+        let b4 = SimplexGeometry.baseVertexCount(dimension: 4.0, total: v4.count)
+        let v4p = SimplexGeometry.vertices(dimension: 4.001)
+        let b4p = SimplexGeometry.baseVertexCount(dimension: 4.001, total: v4p.count)
+        for i in 0..<5 {
+            let tA = SimplexGeometry.tailPoint(vertices: v4, index: i, base: b4)
+            let tB = SimplexGeometry.tailPoint(vertices: v4p, index: i, base: b4p)
+            XCTAssertLessThan((tB - tA).length, 1e-3, "no tail jump crossing d = 4 for vertex \(i)")
+        }
+        let v5m = SimplexGeometry.vertices(dimension: 4.999)
+        let b5m = SimplexGeometry.baseVertexCount(dimension: 4.999, total: v5m.count)
+        let v5 = SimplexGeometry.vertices(dimension: 5.0)
+        let b5 = SimplexGeometry.baseVertexCount(dimension: 5.0, total: v5.count)
+        for i in 0..<6 {
+            let tA = SimplexGeometry.tailPoint(vertices: v5m, index: i, base: b5m)
+            let tB = SimplexGeometry.tailPoint(vertices: v5, index: i, base: b5)
+            XCTAssertLessThan((tB - tA).length, 1e-3, "no tail jump crossing d = 5 for vertex \(i)")
+        }
     }
 
     // MARK: Differential longitudinal illumination (owner 2026-12-19: "The whole stroke looks evenly lit. That's not right.")
@@ -803,10 +829,10 @@ final class SimplexTests: XCTestCase {
             XCTAssertEqual(sway1, sway2, accuracy: 1e-3, "one single-arc bow, never an S or a stub")
             XCTAssertLessThan(abs(sway1), 0.046 * chord)
             XCTAssertGreaterThan(abs(sway1), 0.020 * chord)
-            if abs(chord - 0.79 * edge) < 3 { outer.append(stroke) } else if abs(chord - 0.90 * r) < 3 { inner.append(stroke) }
+            if abs(chord - hypot(0.75 * edge, 0.145 * r)) < 3 { outer.append(stroke) } else if abs(chord - r) < 3 { inner.append(stroke) }
         }
-        XCTAssertEqual(outer.count, 3, "outer arms span 79% of an edge")
-        XCTAssertEqual(inner.count, 3, "inner arms radiate 90% from the center point with soft opacity fade")
+        XCTAssertEqual(outer.count, 3, "outer arms sweep three quarters of an edge and lift outward")
+        XCTAssertEqual(inner.count, 3, "inner arms meet at the center point with soft opacity fade")
         XCTAssertTrue(outer.allSatisfy { $0.params.y > 0 }, "outer arms orient lifted tail at u=0, loaded corner at u=1")
         XCTAssertTrue(inner.allSatisfy { $0.params.y < 0 }, "inner arms orient loaded corner at u=0, fading center origin at u=1")
         // Apex points UP (smallest y) straight above the center, bottom vertices below it.
@@ -815,13 +841,13 @@ final class SimplexTests: XCTestCase {
         XCTAssertEqual(apex.0, Double(hero.center.x), accuracy: 1.5)
         XCTAssertEqual(apex.1, Double(hero.center.y) - r, accuracy: 1.5)
         XCTAssertEqual(corners.filter { $0.1 > Double(hero.center.y) }.count, 2)
-        // The 21% open gap: each outer arm's tail stops short of the next vertex by 21% of the edge.
+        // The brush lifts a quarter-edge early and 0.145 radii outside the face.
         for arm in outer {
             let tail = pt(arm.p0)
             let nearest = corners.map { hypot($0.0 - tail.0, $0.1 - tail.1) }.min()!
-            XCTAssertEqual(nearest, 0.21 * edge, accuracy: 1.5, "21% open gap at each vertex")
+            XCTAssertEqual(nearest, hypot(0.25 * edge, 0.145 * r), accuracy: 1.5, "open gap at each vertex")
         }
-        // Each inner arm starts at the corner where an outer arm ends and makes ~30 degrees with the edge.
+        // Each inner arm starts at the corner where an outer arm ends and opens beyond the 30-degree bisector.
         for arm in inner {
             let start = pt(arm.p0)
             let owner = outer.first { hypot(Double($0.p3.x) - start.0, Double($0.p3.y) - start.1) < 0.5 }
@@ -830,7 +856,33 @@ final class SimplexTests: XCTestCase {
             let ex = Double(owner.p0.x - owner.p3.x), ey = Double(owner.p0.y - owner.p3.y)
             let ix = Double(arm.p3.x - arm.p0.x), iy = Double(arm.p3.y - arm.p0.y)
             let cosA = (ex * ix + ey * iy) / (hypot(ex, ey) * hypot(ix, iy))
-            XCTAssertEqual(acos(cosA) * 180 / .pi, 30, accuracy: 1.0)
+            XCTAssertEqual(acos(cosA) * 180 / .pi, 36.37, accuracy: 1.0)
+        }
+    }
+
+    func testTetrahedronHasThreeOpenEdgesAndThreeRaysToOneProjectedFourthCorner() throws {
+        let size = CGSize(width: 393, height: 852)
+        for camera in [SimplexTrajectorySolver.heroPose(size), .init(center: CGPoint(x: 22, y: 22), radius: 16.72, dockT: 1, washAlpha: 0)] {
+            let physics = flatPhysics(dimension: 3, mode: .playing)
+            physics.state.angles = [0.08, 0.38, 0.34, 0, 0, 0]
+            let frame = physics.makeFrame(time: 0, surfaceSize: size, surfaceScale: 3, camera: camera,
+                                          anchorRect: .zero, anchorVisible: false, reduceMotion: false)
+            let outside = frame.strokes.filter { $0.params.y > 0 }
+            let rays = frame.strokes.filter { $0.params.y < 0 }
+            XCTAssertEqual(outside.count, 3)
+            XCTAssertEqual(rays.count, 3)
+            let apex = try XCTUnwrap(rays.first).p3
+            let center = frame.cameraCenter
+            let offset = hypot(apex.x - center.x, apex.y - center.y) / frame.cameraRadius
+            XCTAssertGreaterThan(offset, 0.05, "fourth vertex is off the face center in perspective")
+            XCTAssertLessThan(offset, 0.30)
+            for ray in rays {
+                XCTAssertEqual(ray.p3, apex)
+                XCTAssertEqual(outside.filter { $0.p3 == ray.p0 }.count, 1)
+                XCTAssertGreaterThan(ray.params.x, 0.085 * frame.cameraRadius)
+            }
+            let lengths = rays.map { hypot($0.p0.x - apex.x, $0.p0.y - apex.y) }
+            XCTAssertGreaterThan(try XCTUnwrap(lengths.max()) / XCTUnwrap(lengths.min()), 1.12)
         }
     }
 
@@ -845,6 +897,17 @@ final class SimplexTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(solid.count, 3, "d=\(dimension): the base triangle never loses a side")
             let ghosts = frame.strokes.filter { $0.extra.z == 0 && $0.extra.x <= 0.6 }
             XCTAssertTrue(ghosts.allSatisfy { $0.extra.x < 0.4 }, "the growing vertex fades in, never pops")
+        }
+    }
+
+    func testSpringOvershootKeepsTheFiveCellIntact() {
+        let size = CGSize(width: 393, height: 852)
+        for d: Float in [3.99, 4, 4.01, 4.05] {
+            let physics = flatPhysics(dimension: d, mode: .thinking)
+            let frame = physics.makeFrame(time: 0, surfaceSize: size, surfaceScale: 3,
+                                          camera: SimplexTrajectorySolver.heroPose(size),
+                                          anchorRect: .zero, anchorVisible: false, reduceMotion: false)
+            XCTAssertEqual(frame.strokes.count, 10, "no extra diagonals during spring overshoot at d=\(d)")
         }
     }
 
@@ -1062,14 +1125,21 @@ final class SimplexTests: XCTestCase {
         let (tri, _) = dockedFrame(.paused)
         XCTAssertEqual(tri.strokes.filter { $0.extra.z == 0 && $0.extra.w == 0 }.count, 6)
         XCTAssertEqual(tri.strokes.filter { $0.extra.z == 1 }.count, 0)
-        // 3D tetrahedron (the dock no longer clamps it back to a triangle): 4 outer + 4 diagonal chords.
+        // 3D tetrahedron: six distinct edges of four vertices. Three rays converge behind the face.
         let (tet, _) = dockedFrame(.playing)
-        XCTAssertEqual(tet.strokes.filter { $0.extra.z == 0 }.count, 4)
-        XCTAssertEqual(tet.strokes.filter { $0.extra.z == 1 }.count, 4)
+        XCTAssertEqual(tet.strokes.filter { $0.extra.z == 0 }.count, 3)
+        XCTAssertEqual(tet.strokes.filter { $0.extra.z == 1 }.count, 3)
         // 4D 5-cell: 5 outer + 5 chords.
         let (cell, _) = dockedFrame(.thinking)
         XCTAssertEqual(cell.strokes.filter { $0.extra.z == 0 }.count, 5)
         XCTAssertEqual(cell.strokes.filter { $0.extra.z == 1 }.count, 5)
+        let corners = cell.strokes.filter { $0.extra.z == 0 }.map { $0.p3 }
+        for (index, a) in corners.enumerated() {
+            for b in corners.dropFirst(index + 1) {
+                XCTAssertGreaterThan(hypot(a.x - b.x, a.y - b.y), cell.cameraRadius * 0.40,
+                                     "the five projected corners stay distinct at button size")
+            }
+        }
         // Inner chords stay legible at button size (widened and brightened at compact scale).
         for frame in [tet, cell] {
             let chordAlpha = frame.strokes.filter { $0.extra.z == 1 }.map { $0.extra.x }.min() ?? 0
@@ -1144,13 +1214,14 @@ final class SimplexTests: XCTestCase {
         let src = SimplexMetalShaders.source
         XCTAssertTrue(src.contains("sin(time * 0.85 * motion)"), "wash breathing is gated on Reduce Motion")
         XCTAssertTrue(src.contains("cos(time * 5.4 * motion"), "bridge standing wave is gated on Reduce Motion")
-        XCTAssertTrue(src.contains("length(float2(in.cap, crossC))"), "true 2D capsule distance (along the meandering spine), round brush tips")
+        XCTAssertTrue(src.contains("length(float2(in.cap * capStretch, crossC))"), "2D distance along the meandering spine: a round loaded end, a drawn-out lifted end")
+        XCTAssertTrue(src.contains("mix(0.24 + 0.10 * isInner, 1.0, sqrt(load))"), "the brush tapers from the loaded corner to the lifted end")
         XCTAssertFalse(src.contains("float core = exp(-d * d * 5.5)"), "no spherical bound bokeh orbs")
         XCTAssertFalse(src.contains("smoothstep(0.0, 0.025, uArc)"), "no square ribbon cut at the arm ends")
         XCTAssertEqual(SimplexMetalShaders.strokeSegments, 30)
         // Mark Rothko rectangular color-field frame: separable feathered brush mask (insideX * insideY),
         // zero 45-degree miter crease and never an oval/radial superellipse reverse vignette.
-        XCTAssertTrue(src.contains("float insideRect = insideX * insideY;"))
+        XCTAssertTrue(src.contains("bare *= 1.0 - opacity * ck.x * ck.y;"), "three translucent coats, each separable in x and y")
         XCTAssertTrue(src.contains("float borderMix = 1.0 - insideRect;"))
         XCTAssertFalse(src.contains("float superR = pow(pow(max(q.x, 1e-4), 4.0)"), "no oval superellipse reverse vignette")
         XCTAssertFalse(src.contains("float edgeDist = 1.0 - max(q.x, q.y);"), "no diagonal X creases")
@@ -1220,6 +1291,46 @@ final class SimplexTests: XCTestCase {
         let innerCorner = px(Int(Double(w) * 0.18), Int(Double(h) * 0.12))
         XCTAssertLessThan(innerCorner.g, 0.24, "inner corner of the Rothko rectangle stays red, not oval vignette yellow")
 
+        let pose = SimplexTrajectorySolver.loadingPose(elapsed: 0, size: CGSize(width: w, height: h), reduceMotion: false).pose
+        let advancing = SimplexPhysics()
+        advancing.advance(by: 0.10)
+        let launch = advancing.makeFrame(time: 89452, surfaceSize: CGSize(width: w, height: h), surfaceScale: 1,
+                                                camera: pose, anchorRect: .zero, anchorVisible: false, reduceMotion: false)
+        XCTAssertTrue(bytes == r.render(launch, width: w, height: h, clear: MTLClearColor()), "frame zero is independent of uptime and anchor")
+
+        let still = SimplexTrajectorySolver.loadingPose(elapsed: 0, size: CGSize(width: w, height: h), reduceMotion: true).pose
+        XCTAssertEqual(still.figureAlpha, 0)
+        let stillHero = SimplexTrajectorySolver.loadingPose(elapsed: 0.01, size: CGSize(width: w, height: h), reduceMotion: true).pose
+        XCTAssertEqual(stillHero.figureAlpha, 1)
+        // Trace scanline crossings on all four sides. The short transition is distinct from
+        // the slower drift of a hand-painted edge. Measure variation in BOTH pigments.
+        for side in 0..<4 {
+            let length = side < 2 ? h : w
+            var crossings = [Int](), gold = [Double](), red = [Double]()
+            for i in stride(from: 50, to: length - 50, by: 3) {
+                func sample(_ d: Int) -> (r: Double, g: Double, b: Double) {
+                    switch side {
+                    case 0: return px(d, i)
+                    case 1: return px(w - 1 - d, i)
+                    case 2: return px(i, d)
+                    default: return px(i, h - 1 - d)
+                    }
+                }
+                gold.append(sample(9).g)
+                red.append(sample(70).r)
+                // Measure the connected transition around the half-tone crossing. A dark
+                // linen thread out in the ochre is not the beginning of the red edge.
+                let mid = try XCTUnwrap((10...45).first { sample($0).g < 0.39 })
+                let outer = try XCTUnwrap((10...mid).last { sample($0).g >= 0.61 }) + 1
+                let inner = try XCTUnwrap((mid...45).first { sample($0).g < 0.20 })
+                XCTAssertLessThanOrEqual(inner - outer, 9)
+                crossings.append(mid)
+            }
+            let drift = crossings.max()! - crossings.min()!
+            XCTAssertTrue((2...8).contains(drift), "edge drift in points \(drift)")
+            XCTAssertGreaterThan(gold.max()! - gold.min()!, 0.07)
+            XCTAssertGreaterThan(red.max()! - red.min()!, 0.035)
+        }
         if let outPath = ProcessInfo.processInfo.environment["SIMPLEX_EXPORT_LAUNCH_BG"], !outPath.isEmpty {
             let ew = 1206, eh = 2622
             var ef = f
@@ -1227,7 +1338,91 @@ final class SimplexTests: XCTestCase {
             ef.surfaceScale = 3
             ef.anchorRect = SIMD4(12, Float(eh) / 3.0 - 64, 36, 36)
             let hi = r.render(ef, width: ew, height: eh, clear: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0))
-            try writePNG(hi, width: ew, height: eh, to: URL(fileURLWithPath: outPath))
+            var first = launch
+            first.surfaceScale = 3
+            XCTAssertTrue(hi == r.render(first, width: ew, height: eh, clear: MTLClearColor()), "3x first frame matches export")
+            var sums = [Int](repeating: 0, count: 3)
+            var count = 0
+            for y in 0..<eh {
+                for x in 0..<ew where x < 48 || x >= ew - 48 || y < 48 || y >= eh - 48 {
+                    let offset = (y * ew + x) * 4
+                    for c in 0..<3 { sums[c] += Int(hi[offset + 2 - c]) }
+                    count += 1
+                }
+            }
+            XCTAssertEqual(sums.map { ($0 + count / 2) / count }, [219, 184, 107], "outer 16 pt mean matches launch curtain")
+            let url = URL(fileURLWithPath: outPath)
+            try writePNG(hi, width: ew, height: eh, to: url, opaque: true)
+            let png = try Data(contentsOf: url)
+            XCTAssertEqual(Array(png[24...25]), [8, 2], "8-bit RGB without alpha")
+        }
+    }
+
+    func testApexIsOpenBecausePaintFadesAlongEveryRay() throws {
+        let renderer = try renderer()
+        let size = CGSize(width: 402, height: 874)
+        for d: Float in [2, 2.5, 3] {
+            let physics = flatPhysics(dimension: d)
+            var frame = physics.makeFrame(time: 0, surfaceSize: size, surfaceScale: 1,
+                                          camera: SimplexTrajectorySolver.heroPose(size),
+                                          anchorRect: .zero, anchorVisible: false, reduceMotion: false)
+            frame.washAlpha = 0
+            let pixels = renderer.render(frame, width: 402, height: 874, clear: MTLClearColor())
+            let rays = frame.strokes.filter { $0.params.y < 0 }
+            XCTAssertEqual(rays.count, 3)
+            for ray in rays {
+                func opacity(_ t: Float) -> UInt8 {
+                    let a = ray.p3 + (ray.p0 - ray.p3) * t
+                    return pixels[(Int(a.y) * 402 + Int(a.x)) * 4 + 3]
+                }
+                XCTAssertLessThan(opacity(0), 5, "open central apex")
+                XCTAssertGreaterThan(opacity(0.22), 60, "paint is visible a fifth of the way out")
+                XCTAssertLessThan(opacity(0.22), opacity(0.60), "the ray gains opacity toward the corner")
+                XCTAssertGreaterThan(opacity(0.60), 170)
+            }
+        }
+    }
+
+    /// A painted pull is loaded at the corner and lifts off at the open end: the brush is
+    /// narrower and the paint thinner near the tail, never a constant-width capsule.
+    func testOuterArmsTaperAndFadeFromTheLoadedCornerToTheLiftedTail() throws {
+        let renderer = try renderer()
+        let w = 402, h = 874
+        let physics = flatPhysics()
+        var frame = physics.makeFrame(time: 0, surfaceSize: CGSize(width: w, height: h), surfaceScale: 1,
+                                      camera: SimplexTrajectorySolver.heroPose(CGSize(width: w, height: h)),
+                                      anchorRect: .zero, anchorVisible: false, reduceMotion: false)
+        frame.washAlpha = 0
+        let pixels = renderer.render(frame, width: w, height: h, clear: MTLClearColor())
+        let arms = frame.strokes.filter { $0.params.y > 0 && $0.extra.w == 0 }
+        XCTAssertEqual(arms.count, 3)
+        for arm in arms {
+            let axis = arm.p3 - arm.p0
+            let length = (axis.x * axis.x + axis.y * axis.y).squareRoot()
+            let normal = SIMD2<Float>(-axis.y, axis.x) / length
+            func bezier(_ s: Float) -> SIMD2<Float> {
+                let m = 1 - s
+                return m * m * m * arm.p0 + 3 * m * m * s * arm.p1 + 3 * m * s * s * arm.p2 + s * s * s * arm.p3
+            }
+            // Width = transverse run with more than a quarter coverage; paint = the densest pixel across.
+            func profile(_ s: Float) -> (width: Int, peak: UInt8) {
+                var width = 0
+                var peak: UInt8 = 0
+                let c = bezier(s)
+                for k in -Int(arm.params.x * 3)...Int(arm.params.x * 3) {
+                    let p = c + normal * Float(k)
+                    let x = Int(p.x.rounded()), y = Int(p.y.rounded())
+                    guard x >= 0, x < w, y >= 0, y < h else { continue }
+                    let a = pixels[(y * w + x) * 4 + 3]
+                    if a > 64 { width += 1 }
+                    peak = max(peak, a)
+                }
+                return (width, peak)
+            }
+            let tail = profile(0.08), corner = profile(0.85)
+            XCTAssertLessThan(Double(tail.width), Double(corner.width) * 0.65, "the lifted tail is narrower than the loaded corner")
+            XCTAssertLessThan(tail.peak, corner.peak, "the paint thins toward the tail")
+            XCTAssertGreaterThan(corner.peak, 200, "the corner is fully loaded")
         }
     }
 
@@ -1268,9 +1463,8 @@ final class SimplexTests: XCTestCase {
         XCTAssertLessThan(coverage(at: 1.8), 0.08, "no square ribbon extends past the round cap")
     }
 
-    /// Normally returns immediately. With `SIMPLEX_RENDER_SNAPSHOT_DIR` set it renders eight real PNGs (four
-    /// 786x1704 iPhone 2x launch frames and four 256x256 3x dock-button crops, one per mode) through the real Metal
-    /// shaders + pipelines and writes them for visual inspection.
+    /// With `SIMPLEX_RENDER_SNAPSHOT_DIR` set, render launch frames plus each mode at both hero
+    /// and dock scale through the real Metal pipelines for visual inspection.
     func testRenderMetalPreviewFramesWhenRequested() throws {
         guard let dir = ProcessInfo.processInfo.environment["SIMPLEX_RENDER_SNAPSHOT_DIR"], !dir.isEmpty else { return }
         let r = try renderer()
@@ -1321,6 +1515,14 @@ final class SimplexTests: XCTestCase {
             for _ in 0..<Int(9 * hz) { p.advance(by: 1 / hz) }
             let f = p.makeFrame(time: 9.35, surfaceSize: size, surfaceScale: 3, camera: dockedPose, anchorRect: anchor,
                                 anchorVisible: true, reduceMotion: false)
+            let hero = p.makeFrame(time: 9.35, surfaceSize: size, surfaceScale: 2,
+                                   camera: SimplexTrajectorySolver.heroPose(size), anchorRect: anchor,
+                                   anchorVisible: true, reduceMotion: false)
+            let heroName = name.replacingOccurrences(of: "05", with: "06").replacingOccurrences(of: "btn", with: "hero")
+            let heroPixels = r.render(hero, width: 786, height: 1704, clear: glass)
+            try writePNG(heroPixels, width: 786, height: 1704, to: out.appendingPathComponent(heroName))
+            written.append(heroName)
+            XCTAssertEqual(hero.strokes.count, f.strokes.count, "same simplex at both scales")
             buttonStrokes[mode] = f.strokes.count
             let big = r.render(f, width: 1179, height: 2556, clear: glass)
             let cx = Int(anchor.midX * 3), cy = Int(anchor.midY * 3)
@@ -1335,19 +1537,20 @@ final class SimplexTests: XCTestCase {
         }
         XCTAssertEqual(buttonStrokes[.listening], 1)
         XCTAssertEqual(buttonStrokes[.paused], 6)
-        XCTAssertEqual(buttonStrokes[.playing], 8)
+        XCTAssertEqual(buttonStrokes[.playing], 6)
         XCTAssertEqual(buttonStrokes[.thinking], 10)
-        XCTAssertEqual(written.count, 8)
+        XCTAssertEqual(written.count, 12)
         for name in written {
             let attrs = try FileManager.default.attributesOfItem(atPath: out.appendingPathComponent(name).path)
             XCTAssertGreaterThan((attrs[.size] as? NSNumber)?.intValue ?? 0, 1000, "\(name) is a non-empty PNG")
         }
     }
 
-    private func writePNG(_ bgra: [UInt8], width: Int, height: Int, to url: URL) throws {
+    private func writePNG(_ bgra: [UInt8], width: Int, height: Int, to url: URL, opaque: Bool = false) throws {
         var data = bgra
         let cs = CGColorSpace(name: CGColorSpace.sRGB)!
-        let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        let alpha: CGImageAlphaInfo = opaque ? .noneSkipFirst : .premultipliedFirst
+        let info = alpha.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         guard let image: CGImage = data.withUnsafeMutableBytes({ raw -> CGImage? in
             guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: width * 4, space: cs, bitmapInfo: info) else { return nil }

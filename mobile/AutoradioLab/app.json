@@ -6,7 +6,7 @@
   "id": "news.choir.autoradio",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#DBB764",
+  "background_color": "#DBB86B",
   "app": {
     "id": "news.choir.autoradio",
     "name": "Autoradio 1"
