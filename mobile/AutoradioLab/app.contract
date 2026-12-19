@@ -134,6 +134,8 @@ component Autoradio
     playStory
     listen
     // ---- lane 1: bar, radio, talk ----
+    launchLoading
+    simplexOn
     ri
     typing
     barFocus
@@ -513,10 +515,16 @@ component Autoradio
         // Launch hero (owner, 2026-12-19): mounted from frame 0 (pg.top == "") through pg.top == "radio:" hydration with zero restart,
         // driven 100% by Core Animation on backboardd so Hermes startup turns never stutter it.
         if launchLoading
-          column position="absolute" inset=0 align-items="center" justify-content="center" padding-bottom=56 overflow="hidden" background-color=th.paper z-index=10 pointer-events="none" testId="radio-loading" -exact-exit-animation=(th.reducedMotion ? "none" : "launchFadeOut 220ms ease-out both")
-            TetraMarkLaunchHero(testId="radio-loading-mark")
-            column position="absolute" left=0 right=0 bottom=128 align-items="center" pointer-events="none"
-              text "Tuning in…" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="radio-loading-label"
+          if simplexOn
+            // On iOS the persistent native Metal Simplex host paints the full-bleed Cinnabar wash and breathing
+            // Simplex from frame 0; keep `radio-loading` mounted for testId/accessibility semantics only, with no
+            // porcelain background or duplicate TetraMarkLaunchHero beneath the native overlay.
+            column position="absolute" inset=0 align-items="center" justify-content="center" padding-bottom=56 overflow="hidden" background-color="transparent" z-index=10 pointer-events="none" testId="radio-loading" aria-label="Tuning in…" -exact-exit-animation=(th.reducedMotion ? "none" : "launchFadeOut 220ms ease-out both")
+          else
+            column position="absolute" inset=0 align-items="center" justify-content="center" padding-bottom=56 overflow="hidden" background-color=th.paper z-index=10 pointer-events="none" testId="radio-loading" -exact-exit-animation=(th.reducedMotion ? "none" : "launchFadeOut 220ms ease-out both")
+              TetraMarkLaunchHero(testId="radio-loading-mark")
+              column position="absolute" left=0 right=0 bottom=128 align-items="center" pointer-events="none"
+                text "Tuning in…" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="radio-loading-label"
       // lane autoradio-queue: the page a URL typed in the bar opened, in place above the bar
       if qv.webUrl != ""
         BarWebLayer()

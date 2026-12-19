@@ -200,6 +200,11 @@ public final class AutoradioModule: ExactPackage {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Autoradio")
         self.diagnostics = DiagnosticsCollector(directory: support)
         Self.current = self
+        #if os(iOS)
+        // Pre-warm the continuous Metal Simplex host as early as module init: background MSL compile,
+        // cold simplex.bin load and key-window overlay attachment so launch shows no porcelain cut.
+        SimplexMetalHost.shared.warmUp()
+        #endif
         #if os(macOS)
         ConsoleFile.install(directory: support)
         owner = PlatformSessionOwner(context: context) { [weak self] s in self?.context.log("AUTORADIO \(s)"); print("AUTORADIO \(s)") }

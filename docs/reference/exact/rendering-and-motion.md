@@ -274,6 +274,19 @@ that `clock +N` moves the view. Cost: "a hatched node is a view of its own and
 leaves Exact's fast path" (`gaps.md` #7). Details of packaging are in
 `native-modules.md`.
 
+The deliberate exception is Autoradio's `simplex-view` (Track 1c, K13): a
+transparent, non-interactive anchor whose persistent off-main-thread Metal
+surface (`CAMetalLayer`, dedicated `Thread` + `RunLoop` + `CADisplayLink`,
+`presentsWithTransaction = false`) must keep presenting through main-thread
+stalls, so it does not use `context.frames`. It is iOS-only
+(`simplexOn` from `match hpg.platform { case "ios" => ... }` in
+`members-radio.contract`, injected by `bar.contract`), mounts inside `bar-mark`,
+passes through all touches and accessibility, hides smoothly when a full-screen
+sign-in or gate sheet covers the bar (`hidden` prop), holds the canonical
+Cinnabar/Simplex composition while `launchLoading` is true, and every other host
+keeps the pure-Contract `TetraMark`. See `native-modules.md` under "Native views
+and mutation results".
+
 ## 7. Data-bound styling and themes
 
 - Any style attribute accepts an expression. Upstream examples [src]:

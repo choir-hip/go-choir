@@ -160,6 +160,7 @@ component TransportDeck
 component RadioPage
   inject
     th: Theme
+    simplexOn: bool
     rp: RadioPageInfo
     rpfacts: RadioPageFacts
     tp: TakesPageInfo
@@ -213,8 +214,9 @@ component RadioPage
       // an opaque band under the status bar: the page scrolls beneath it, never under the clock
       box position="absolute" top=0 left=0 right=0 height="env(safe-area-inset-top)" background-color=th.paper z-index=5 pointer-events="none" testId="radio-statusbar-band"
       // Launch: facts have not hydrated and nothing is on air yet. Hold porcelain behind app.contract's render-server TetraMarkLaunchHero overlay instead of flashing "Nothing is on air."
+      // On iOS the Simplex host carries the canonical Cinnabar wash / Verdigris mark across this same loading window and glides into the bar mark; `radio-loading-slot` stays the exact launch-phase slot (testId and semantics kept).
       if loading
-        box flex=1 min-height=0 width="100%" background-color=th.paper testId="radio-loading-slot"
+        box flex=1 min-height=0 width="100%" background-color=(simplexOn ? "transparent" : th.paper) testId="radio-loading-slot"
       else
         scroll id="radio" testId="radio-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%"
           // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset)

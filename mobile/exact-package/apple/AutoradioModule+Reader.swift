@@ -68,12 +68,12 @@ final class WebPageView: NSObject, ExactPackageView, WKNavigationDelegate, WKUID
 }
 
 extension AutoradioModule {
-    /// The package's one native view: `web-page`, declared in interface/reader.json and listed in apple/exact.json "views".
+    /// The package's native views: `web-page` (declared in interface/reader.json) and `simplex-view`
+    /// (declared in interface/simplex.json). Both are listed in apple/exact.json "views".
     public func view(_ tag: String, id: String, props: [String: String], events: ExactPackageEvents) throws -> ExactPackageView {
+        if tag == "simplex-view" { let v = SimplexAnchorView(id: id); try v.setProps(props); return v }
         guard tag == "web-page" else { throw ExactPackageRefusal("no view \(tag)") }
-        let v = WebPageView(events: events)
-        try v.setProps(props)
-        return v
+        let v = WebPageView(events: events); try v.setProps(props); return v
     }
 
     /// The shared reader hands over the page in front (AutoradioModule's app-module op `pageText`, ModelsEntry.swift): held for the voice turn's page text and the corpus.
