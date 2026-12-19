@@ -319,11 +319,10 @@ describe('F6 the bar\'s mark runs every frame, and its one-shots are tactile', (
     expect(quads.size).toBe(4);
     expect(xs.size).toBeGreaterThanOrEqual(7);
   });
-  test('app.json places Hermes TypeScript on a dedicated worker thread on native platforms and bounded HTTP callers forward exactTimeout', () => {
-    const appJson = JSON.parse(read('app.json')) as { typescript?: { platforms?: Record<string, { placement?: string }> } };
-    expect(appJson.typescript?.platforms?.ios?.placement).toBe('worker');
-    expect(appJson.typescript?.platforms?.macos?.placement).toBe('worker');
-    expect(appJson.typescript?.platforms?.android?.placement).toBe('worker');
+  test('app.json keeps Hermes on main placement while cross-answer shared promises exist, and bounded HTTP callers forward exactTimeout', () => {
+    const appJson = JSON.parse(read('app.json')) as { typescript?: { placement?: string; platforms?: Record<string, { placement?: string }> } };
+    expect(appJson.typescript?.placement).toBeUndefined();
+    expect(appJson.typescript?.platforms).toBeUndefined();
     expect(read('api.ts')).toContain('exactTimeout: timeoutMs ?? TIMEOUT_MS');
     expect(read('paper.ts')).toContain('if (!opts?.timeoutMs && frontInflight');
     expect(read('paper.ts')).toContain('getJSON(FRONT_PATH, { limit: want }, opts?.timeoutMs)');

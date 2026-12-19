@@ -137,13 +137,14 @@ Main thread: UIKit and module entry points; Rust runtime, kernel and Contract
 `76cd50f9e`; at `de212e671` the manifest's `typescript.placement` is `main`
 (the default, sharing `Owner.shared`) or `worker` (its own OS thread via
 `exact_data::Placed`), overridable per platform under `typescript.platforms.<p>.placement`.
-`AutoradioLab/app.json` sets `"placement": "worker"` for `ios`, `macos` and
-`android` (keeping `web` on `main`) so startup Hermes turns never block
-`every(frame)` animation on `Owner.shared`. On a worker: answers arrive `Later`,
-outside the action's transaction (`docs/reference.md:4665`;
-`docs/agent-pitfalls.md:1225-1226`), fire-and-forget storage writes are awaited
-before the answer returns (`storage.js:131`), and `setTimeout` does not preempt
-an awaited `fetch` or host call (`prelude.js:621-630`, so bounded HTTP calls
+`AutoradioLab/app.json` stays on `main` for now because Exact's worker placement
+refuses any answer that awaits a promise started by another answer
+(`js/src/source.rs:305-313`, `FailureKind::Unsupported` — hit by shared in-flight
+promises such as `account.ts:settling`, `paper.ts:frontInflight`, `api.ts:discovering.p`,
+etc.; see `docs/problems/autoradio-loading-stutter-and-worker-placement-2026-12-19.md`),
+awaits fire-and-forget storage before replying (`storage.js:131`), delivers answers
+`Later` (`docs/agent-pitfalls.md:1225-1226`), and does not let `setTimeout` preempt
+an awaited `fetch` or `native.later` (`prelude.js:621-630`, so bounded HTTP calls
 must pass `exactTimeout`). Package and module work: our queues;
 replies from any thread are copied and hopped to main
 (`NativeModule.swift:55-60`). A stale (destroyed-instance) nonce is dropped
