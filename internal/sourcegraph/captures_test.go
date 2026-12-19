@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -239,7 +240,7 @@ func TestWriteCapturesReportsLanguageScriptSummaryAndOutlet(t *testing.T) {
 	if err != nil || len(again.Repeats) != 2 {
 		t.Fatalf("repeat write = %+v, %v", again, err)
 	}
-	if again.Repeats[0] != ja || again.Repeats[1] != en {
+	if !reflect.DeepEqual(again.Repeats[0], ja) || !reflect.DeepEqual(again.Repeats[1], en) {
 		t.Fatalf("repeats report %+v, first write reported %+v", again.Repeats, first.Captured)
 	}
 }

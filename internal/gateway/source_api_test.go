@@ -24,6 +24,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -342,5 +343,346 @@ func TestSourceAPIStatusNamesProvidersNotKeys(t *testing.T) {
 	s := c.Status()
 	if strings.Contains(s, testSourceKey) || !strings.Contains(s, "fred: key loaded, 2000 a day") || !strings.Contains(s, "youtube: no key") {
 		t.Fatalf("Status = %q", strings.ReplaceAll(s, testSourceKey, "[key]"))
+	}
+}
+
+// github_repo provider failure list (written before the code):
+//  1. An owner/repo outside the strict allowlist (default choir-hip/go-choir
+//     plus CHOIR_GITHUB_REPO_ALLOWLIST), a path traversal, URL, query,
+//     unknown endpoint or unknown/invalid parameter is refused 400 with zero
+//     upstream calls.
+//  2. releases, pulls and commits reach exactly /repos/<owner>/<repo>/... with
+//     GitHub API headers, inject Authorization: Bearer <GITHUB_REPO_TOKEN>,
+//     never leak the token into responses or logs, and scrub echoed tokens.
+//  3. Real 429/403 rate-limit refusals start provider backoff separate from
+//     github_actions; the 60s no-header fallback applies.
+//  4. Missing GITHUB_REPO_TOKEN is 503 with no fallback to GITHUB_ACTIONS_TOKEN
+//     or GITHUB_TOKEN; Status names github_repo without its key.
+//  5. Redirects are NOT followed (no key forwarded), oversized responses are
+//     truncated at sourceAPIMaxBody, upstream timeouts return 502, and the
+//     request body cap stays 413.
+
+func TestGitHubRepoAllowlistAndParamRefusals(t *testing.T) {
+	srv, seen := newSourceUpstream(t, 200, `[]`)
+	h, token := sourceTestHandler(t, srv.URL, []string{"github_repo"}, nil)
+
+	allowed := []string{
+		`{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir","per_page":5}}`,
+		`{"provider":"github_repo","endpoint":"pulls","params":{"repo":"choir-hip/go-choir","state":"all","sort":"updated","direction":"desc","per_page":5}}`,
+		`{"provider":"github_repo","endpoint":"commits","params":{"repo":"choir-hip/go-choir","sha":"main","since":"2026-12-01T00:00:00Z","until":"2026-12-19","per_page":5}}`,
+	}
+	for _, body := range allowed {
+		if w := callSourceAPI(h, token, body); w.Code != http.StatusOK {
+			t.Fatalf("allowed request failed: %d %s", w.Code, w.Body.String())
+		}
+	}
+	callsAfterAllowed := seen.calls.Load()
+	if int(callsAfterAllowed) != len(allowed) {
+		t.Fatalf("upstream calls = %d, want %d", callsAfterAllowed, len(allowed))
+	}
+
+	refused := map[string]string{
+		"missing repo":            `{"provider":"github_repo","endpoint":"releases","params":{}}`,
+		"repo not allowlisted":    `{"provider":"github_repo","endpoint":"releases","params":{"repo":"evil/repo"}}`,
+		"repo traversal":          `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/../go-choir"}}`,
+		"repo nested traversal":   `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir/../../etc"}}`,
+		"repo query injection":    `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir?x=1"}}`,
+		"repo arbitrary URL":      `{"provider":"github_repo","endpoint":"releases","params":{"repo":"https://github.com/choir-hip/go-choir"}}`,
+		"repo encoded slash":      `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip%2Fgo-choir"}}`,
+		"repo scheme":             `{"provider":"github_repo","endpoint":"releases","params":{"repo":"git@github.com:choir-hip/go-choir"}}`,
+		"unknown endpoint":        `{"provider":"github_repo","endpoint":"tags","params":{"repo":"choir-hip/go-choir"}}`,
+		"unknown parameter":       `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir","url":"https://evil.example"}}`,
+		"per_page zero":           `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir","per_page":0}}`,
+		"per_page over 100":       `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir","per_page":101}}`,
+		"page over 10":            `{"provider":"github_repo","endpoint":"pulls","params":{"repo":"choir-hip/go-choir","page":11}}`,
+		"bad pull state":          `{"provider":"github_repo","endpoint":"pulls","params":{"repo":"choir-hip/go-choir","state":"merged"}}`,
+		"bad pull sort":           `{"provider":"github_repo","endpoint":"pulls","params":{"repo":"choir-hip/go-choir","sort":"random"}}`,
+		"bad pull direction":      `{"provider":"github_repo","endpoint":"pulls","params":{"repo":"choir-hip/go-choir","direction":"sideways"}}`,
+		"bad commit sha":          `{"provider":"github_repo","endpoint":"commits","params":{"repo":"choir-hip/go-choir","sha":"../../etc"}}`,
+		"bad commit sha query":    `{"provider":"github_repo","endpoint":"commits","params":{"repo":"choir-hip/go-choir","sha":"main?x=1"}}`,
+		"bad commit since":        `{"provider":"github_repo","endpoint":"commits","params":{"repo":"choir-hip/go-choir","since":"yesterday"}}`,
+		"bad commit until":        `{"provider":"github_repo","endpoint":"commits","params":{"repo":"choir-hip/go-choir","until":"2026-99-99"}}`,
+		"arbitrary token param":   `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir","token":"x"}}`,
+		"arbitrary owner param":   `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir","owner":"evil"}}`,
+		"arbitrary path override": `{"provider":"github_repo","endpoint":"commits","params":{"repo":"choir-hip/go-choir","path":"../../x"}}`,
+	}
+	for name, body := range refused {
+		t.Run(name, func(t *testing.T) {
+			w := callSourceAPI(h, token, body)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (body=%s)", w.Code, w.Body.String())
+			}
+		})
+	}
+	if n := seen.calls.Load(); n != callsAfterAllowed {
+		t.Fatalf("upstream called %d times for refused requests", n-callsAfterAllowed)
+	}
+
+	// Owner-configured OSS repos arrive through CHOIR_GITHUB_REPO_ALLOWLIST.
+	t.Setenv(EnvGitHubRepoAllowlist, "oss/tool, bad/repo/extra, ,invalid")
+	h2, token2 := sourceTestHandler(t, srv.URL, []string{"github_repo"}, nil)
+	if w := callSourceAPI(h2, token2, `{"provider":"github_repo","endpoint":"releases","params":{"repo":"oss/tool"}}`); w.Code != http.StatusOK {
+		t.Fatalf("owner-configured repo refused: %d %s", w.Code, w.Body.String())
+	}
+	for _, body := range []string{
+		`{"provider":"github_repo","endpoint":"releases","params":{"repo":"bad/repo/extra"}}`,
+		`{"provider":"github_repo","endpoint":"releases","params":{"repo":"invalid"}}`,
+		`{"provider":"github_repo","endpoint":"releases","params":{"repo":"oss/other"}}`,
+	} {
+		if w := callSourceAPI(h2, token2, body); w.Code != http.StatusBadRequest {
+			t.Fatalf("malformed/unlisted allowlist entry admitted: %d %s", w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestGitHubRepoEndpointsInjectTokenAndNeverLeak(t *testing.T) {
+	logs := captureGatewayLog(t)
+	type callSeen struct {
+		path, query string
+		header      http.Header
+	}
+	var calls []callSeen
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, callSeen{path: r.URL.EscapedPath(), query: r.URL.RawQuery, header: r.Header.Clone()})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"echo":"`+testSourceKey+`","ok":true}`)
+	}))
+	t.Cleanup(srv.Close)
+	h, token := sourceTestHandler(t, srv.URL, []string{"github_repo"}, nil)
+
+	requests := []struct {
+		body     string
+		path     string
+		contains []string
+	}{
+		{`{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir","per_page":5,"page":2}}`,
+			"/repos/choir-hip/go-choir/releases", []string{"per_page=5", "page=2"}},
+		{`{"provider":"github_repo","endpoint":"pulls","params":{"repo":"choir-hip/go-choir","state":"all","sort":"updated","direction":"desc","per_page":10}}`,
+			"/repos/choir-hip/go-choir/pulls", []string{"state=all", "sort=updated", "direction=desc", "per_page=10"}},
+		{`{"provider":"github_repo","endpoint":"commits","params":{"repo":"choir-hip/go-choir","sha":"lane/k9","since":"2026-12-01T00:00:00Z","until":"2026-12-19","per_page":10}}`,
+			"/repos/choir-hip/go-choir/commits", []string{"sha=lane%2Fk9", "since=2026-12-01T00%3A00%3A00Z", "until=2026-12-19", "per_page=10"}},
+	}
+	for i, req := range requests {
+		w := callSourceAPI(h, token, req.body)
+		if w.Code != http.StatusOK {
+			t.Fatalf("request %d: status %d: %s", i, w.Code, w.Body.String())
+		}
+		if len(calls) != i+1 {
+			t.Fatalf("request %d: upstream calls = %d", i, len(calls))
+		}
+		seen := calls[i]
+		if seen.path != req.path {
+			t.Fatalf("request %d: path = %q, want %q", i, seen.path, req.path)
+		}
+		if seen.header.Get("Authorization") != "Bearer "+testSourceKey {
+			t.Fatalf("request %d: Authorization header missing or wrong", i)
+		}
+		if seen.header.Get("X-GitHub-Api-Version") != "2022-11-28" || !strings.Contains(seen.header.Get("Accept"), "application/vnd.github+json") {
+			t.Fatalf("request %d: GitHub API headers missing: %+v", i, seen.header)
+		}
+		for _, want := range req.contains {
+			if !strings.Contains(seen.query, want) {
+				t.Fatalf("request %d: query %q lacks %q", i, seen.query, want)
+			}
+		}
+		if strings.Contains(w.Body.String(), testSourceKey) || strings.Contains(logs.String(), testSourceKey) {
+			t.Fatalf("request %d: token leaked into response or logs", i)
+		}
+		var env SourceAPIResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+			t.Fatalf("request %d: unmarshal envelope: %v", i, err)
+		}
+		if env.Provider != "github_repo" || env.UpstreamStatus != 200 || !strings.Contains(string(env.Body), "[redacted]") {
+			t.Fatalf("request %d: unexpected envelope: %+v body=%s", i, env, string(env.Body))
+		}
+	}
+
+	// The guest request body cap is the shared source-api cap.
+	big := strings.Repeat(" ", sourceAPIMaxRequest+1024) + `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir"}}`
+	if w := callSourceAPI(h, token, big); w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized source-api body = %d, want 413", w.Code)
+	}
+}
+
+func TestGitHubRepoRateLimitBackoffSeparateFromGitHubActions(t *testing.T) {
+	logs := captureGatewayLog(t)
+	var repoCalls, actionCalls atomic.Int32
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/choir-hip/go-choir/releases":
+			if repoCalls.Add(1) == 1 {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+				w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(now.Add(120*time.Second).Unix(), 10))
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"message":"API rate limit exceeded for token `+testSourceKey+`"}`)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `[]`)
+		case "/repos/choir-hip/go-choir/actions/workflows/ci.yml/runs":
+			actionCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"total_count":0,"workflow_runs":[]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	h, gwTok := sourceTestHandler(t, srv.URL, []string{"github_repo", "github_actions"}, nil)
+	h.sourceAPI.now = func() time.Time { return now }
+
+	w1 := callSourceAPI(h, gwTok, `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir"}}`)
+	if w1.Code != http.StatusOK {
+		t.Fatalf("first call status %d: %s", w1.Code, w1.Body.String())
+	}
+	if strings.Contains(w1.Body.String(), testSourceKey) || strings.Contains(w1.Body.String(), "API rate limit exceeded") || strings.Contains(logs.String(), testSourceKey) {
+		t.Fatalf("github_repo rate-limit body or token leaked: %s", w1.Body.String())
+	}
+	var env SourceAPIResponse
+	if err := json.Unmarshal(w1.Body.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if env.UpstreamStatus != 403 || env.RetryAfterSeconds != 120 {
+		t.Fatalf("unexpected rate-limit envelope: %+v", env)
+	}
+
+	// During github_repo backoff, github_repo is refused locally...
+	w2 := callSourceAPI(h, gwTok, `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir"}}`)
+	if w2.Code != http.StatusTooManyRequests || w2.Header().Get("Retry-After") == "" {
+		t.Fatalf("during github_repo backoff = %d %q, want 429 + Retry-After", w2.Code, w2.Header().Get("Retry-After"))
+	}
+	if repoCalls.Load() != 1 {
+		t.Fatalf("github_repo upstream called %d times during backoff", repoCalls.Load())
+	}
+	// ...while github_actions has its own independent backoff and still works.
+	w3 := callSourceAPI(h, gwTok, `{"provider":"github_actions","endpoint":"lane_runs","params":{}}`)
+	if w3.Code != http.StatusOK || actionCalls.Load() != 1 {
+		t.Fatalf("github_actions blocked by github_repo backoff: %d calls=%d %s", w3.Code, actionCalls.Load(), w3.Body.String())
+	}
+	now = now.Add(121 * time.Second)
+	w4 := callSourceAPI(h, gwTok, `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir"}}`)
+	if w4.Code != http.StatusOK || repoCalls.Load() != 2 {
+		t.Fatalf("after backoff = %d calls=%d %s", w4.Code, repoCalls.Load(), w4.Body.String())
+	}
+
+	// 429 without Retry-After or X-RateLimit-Reset uses GitHub's 60s guidance.
+	now2 := time.Date(2026, 12, 19, 11, 0, 0, 0, time.UTC)
+	srv2, _ := newSourceUpstream(t, http.StatusTooManyRequests, `{"message":"secondary rate limit"}`)
+	h2, gwTok2 := sourceTestHandler(t, srv2.URL, []string{"github_repo"}, nil)
+	h2.sourceAPI.now = func() time.Time { return now2 }
+	w := callSourceAPI(h2, gwTok2, `{"provider":"github_repo","endpoint":"pulls","params":{"repo":"choir-hip/go-choir"}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("429 fallback status = %d, want 200", w.Code)
+	}
+	var env2 SourceAPIResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &env2); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if env2.UpstreamStatus != http.StatusTooManyRequests || env2.RetryAfterSeconds != 60 {
+		t.Fatalf("unexpected 60s fallback envelope: %+v", env2)
+	}
+}
+
+func TestGitHubRepoRequiresDedicatedTokenRedirectRefusedAndCaps(t *testing.T) {
+	// Missing key: 503 and zero upstream calls.
+	srv, seen := newSourceUpstream(t, 200, `[]`)
+	h, gwTok := sourceTestHandler(t, srv.URL, nil, nil)
+	if w := callSourceAPI(h, gwTok, `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir"}}`); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("missing key status = %d, want 503", w.Code)
+	}
+	if seen.calls.Load() != 0 {
+		t.Fatalf("upstream called without key")
+	}
+
+	// No fallback to GITHUB_ACTIONS_TOKEN or broad GITHUB_TOKEN.
+	t.Setenv(EnvGitHubRepoToken, "")
+	t.Setenv(EnvGitHubActionsToken, "ghp_actions000000000000000000000000000000")
+	t.Setenv("GITHUB_TOKEN", "ghp_broad00000000000000000000000000000000")
+	c1 := NewSourceAPIClientFromEnv()
+	if c1.keys["github_repo"] != "" {
+		t.Fatalf("github_repo fell back to another GitHub token: %q", c1.keys["github_repo"][:4])
+	}
+	if s := c1.Status(); !strings.Contains(s, "github_repo: no key") {
+		t.Fatalf("Status missing github_repo: no key: %q", s)
+	}
+	const dedicated = "ghp_repodedicated000000000000000000000000"
+	t.Setenv(EnvGitHubRepoToken, dedicated)
+	c2 := NewSourceAPIClientFromEnv()
+	if c2.keys["github_repo"] != dedicated {
+		t.Fatalf("GITHUB_REPO_TOKEN not loaded")
+	}
+	if s := c2.Status(); strings.Contains(s, dedicated) || !strings.Contains(s, "github_repo: key loaded, 5000 a day") {
+		t.Fatalf("unexpected Status(): %q", strings.ReplaceAll(s, dedicated, "[redacted]"))
+	}
+	if c2.http.Timeout != sourceAPITimeout {
+		t.Fatalf("github_repo client timeout = %s, want %s", c2.http.Timeout, sourceAPITimeout)
+	}
+
+	// Redirect refused: nothing is followed and the token is never forwarded.
+	logs := captureGatewayLog(t)
+	var evilHit atomic.Int32
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		evilHit.Add(1)
+		_, _ = io.WriteString(w, "stolen")
+	}))
+	t.Cleanup(evil.Close)
+	autoFollow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", evil.URL+"/steal")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(autoFollow.Close)
+	hRedir, tokRedir := sourceTestHandler(t, autoFollow.URL, []string{"github_repo"}, nil)
+	wRedir := callSourceAPI(hRedir, tokRedir, `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir"}}`)
+	if wRedir.Code != http.StatusOK {
+		t.Fatalf("redirect status = %d, want 200 envelope", wRedir.Code)
+	}
+	var redirEnv SourceAPIResponse
+	if err := json.Unmarshal(wRedir.Body.Bytes(), &redirEnv); err != nil {
+		t.Fatalf("unmarshal redirect envelope: %v", err)
+	}
+	if redirEnv.UpstreamStatus != http.StatusFound || redirEnv.Error == "" || len(redirEnv.Body) != 0 {
+		t.Fatalf("unexpected redirect envelope: %+v", redirEnv)
+	}
+	if evilHit.Load() != 0 {
+		t.Fatalf("github_repo followed a redirect and contacted %d external host(s)", evilHit.Load())
+	}
+	if strings.Contains(wRedir.Body.String(), testSourceKey) || strings.Contains(logs.String(), testSourceKey) {
+		t.Fatalf("token leaked through redirect refusal")
+	}
+
+	// Oversized response bounded at sourceAPIMaxBody.
+	big := `{"x":"` + strings.Repeat("a", sourceAPIMaxBody+2048) + `"}`
+	srvBig, _ := newSourceUpstream(t, 200, big)
+	hBig, tokBig := sourceTestHandler(t, srvBig.URL, []string{"github_repo"}, nil)
+	wBig := callSourceAPI(hBig, tokBig, `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir"}}`)
+	if wBig.Code != http.StatusOK {
+		t.Fatalf("big response status = %d", wBig.Code)
+	}
+	var bigEnv SourceAPIResponse
+	if err := json.Unmarshal(wBig.Body.Bytes(), &bigEnv); err != nil {
+		t.Fatalf("unmarshal big envelope: %v", err)
+	}
+	if !bigEnv.Truncated || len(bigEnv.Text) > sourceAPIMaxBody || len(bigEnv.Body) != 0 {
+		t.Fatalf("expected bounded truncation, got truncated=%v text=%d body=%d", bigEnv.Truncated, len(bigEnv.Text), len(bigEnv.Body))
+	}
+
+	// Upstream timeout returns 502 without leaking the token.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(500 * time.Millisecond):
+			_, _ = io.WriteString(w, `[]`)
+		}
+	}))
+	t.Cleanup(slow.Close)
+	hSlow, tokSlow := sourceTestHandler(t, slow.URL, []string{"github_repo"}, nil)
+	hSlow.sourceAPI.http.Timeout = 50 * time.Millisecond
+	wSlow := callSourceAPI(hSlow, tokSlow, `{"provider":"github_repo","endpoint":"releases","params":{"repo":"choir-hip/go-choir"}}`)
+	if wSlow.Code != http.StatusBadGateway {
+		t.Fatalf("timeout status = %d, want 502", wSlow.Code)
+	}
+	if strings.Contains(wSlow.Body.String(), testSourceKey) || strings.Contains(logs.String(), testSourceKey) {
+		t.Fatalf("token leaked through timeout error")
 	}
 }

@@ -45,8 +45,8 @@ func TestEveryRegistryRowHasAKnownRelayKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reg.Sources) != 253 {
-		t.Fatalf("registry has %d rows; update this count with the rows (the design counted 253)", len(reg.Sources))
+	if len(reg.Sources) != 254 {
+		t.Fatalf("registry has %d rows; update this count with the rows (the design counted 253 plus github_repo)", len(reg.Sources))
 	}
 	for _, s := range reg.Sources {
 		if s.RelayKind == "" {

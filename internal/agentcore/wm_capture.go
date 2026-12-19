@@ -595,22 +595,31 @@ func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, compute
 	wm := rt.store.WorldMachine(ownerID, computerID)
 	now := time.Now().UTC()
 
+	if isOSSReporterSource(sourceID, captured) {
+		if err := rt.registerOSSReporterLineage(wmCtx, ownerID, computerID, now); err != nil {
+			log.Printf("worldmachine: oss-reporter lineage owner=%s computer=%s: %v", ownerID, computerID, err)
+		}
+	}
 	inputs := make([]worldmachine.CaptureIngestInput, 0, len(captured))
 	for _, item := range captured {
 		capID := strings.TrimSpace(item.CaptureID)
 		if capID == "" {
 			continue
 		}
+		bodyRef, sourceDeskID, metadata := ossReporterCaptureFields(sourceID, item)
 		inputs = append(inputs, worldmachine.CaptureIngestInput{
 			CaptureID:        capID,
 			URL:              strings.TrimSpace(item.URL),
 			Title:            strings.TrimSpace(item.Title),
 			Summary:          strings.TrimSpace(item.Summary),
 			OriginPublisher:  wmCapturePublisherKey(item.URL, item.Outlet),
+			SourceDeskID:     sourceDeskID,
 			SourceFeedID:     sourceID,
 			ArrivedAt:        now,
 			PublishedAt:      strings.TrimSpace(item.PublishedAt),
 			DocHash:          strings.TrimSpace(item.DocHash),
+			BodyRef:          bodyRef,
+			ExtraMetadata:    metadata,
 			Mentions:         wmExtractCaptureMentions(item.Title, item.Summary),
 			ProvenanceLabels: []string{types.LabelWorldUntrusted},
 		})
@@ -794,10 +803,10 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 		var req yaegikernel.ReadCapturePayload
 		_ = json.Unmarshal(payload, &req)
 		var rec struct {
-			CaptureID       string `json:"capture_id"`
-			OwnerID         string `json:"owner_id"`
-			Body            string `json:"body"`
-			Blocks          []struct {
+			CaptureID string `json:"capture_id"`
+			OwnerID   string `json:"owner_id"`
+			Body      string `json:"body"`
+			Blocks    []struct {
 				Text string `json:"text"`
 			} `json:"blocks"`
 			Truncated       bool     `json:"truncated"`

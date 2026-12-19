@@ -12,6 +12,7 @@ https://feeds.bbci.co.uk/news/world/rss.xml	publisher_key="bbc.com"	registrable_
 https://feeds.feedburner.com/	publisher_key=""	registrable_domain="feedburner.com"	outlet_of="feedburner.com"
 https://feeds.feedburner.com/zerohedge/feed	publisher_key=""	registrable_domain="feedburner.com"	outlet_of="feedburner.com"
 https://feeds.folha.uol.com.br/	publisher_key="folha.uol.com.br"	registrable_domain="uol.com.br"	outlet_of="uol.com.br"
+https://github.com/	publisher_key=""	registrable_domain="github.com"	outlet_of="github.com"
 https://github.com/a/b	publisher_key=""	registrable_domain="github.com"	outlet_of="github.com"
 https://lobste.rs/	publisher_key=""	registrable_domain="lobste.rs"	outlet_of=""
 https://mastodon.social/@alice/109876543210	publisher_key=""	registrable_domain="mastodon.social"	outlet_of=""

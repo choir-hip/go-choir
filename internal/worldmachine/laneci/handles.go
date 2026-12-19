@@ -20,9 +20,15 @@ const (
 	// app:lane-ci desk authors events or wake-end lessons via REPL bundling.
 	DeskLaneCIID = "desk:lane-ci"
 
-	// OriginGitHubActions is the external OriginPublisher stamped on GitHub
-	// Actions run sources (Law L9 external world publisher).
+	// OriginGitHubActions is the OriginPublisher stamped on GitHub Actions
+	// run sources. github.com is a platform host under Law L9's publisher-key
+	// sanitizer; the source also carries SourceDeskID so it is explicitly a
+	// Choir self-report.
 	OriginGitHubActions = "github.com/choir-hip/go-choir"
+
+	// SourceDeskID is the internal Choir desk stamped on lane-CI self-report
+	// sources so Law L9 never counts them as independent external outlets.
+	SourceDeskID = DeskChoirSoftwareID
 
 	// GateCheckGuestSecurityEpoch is the canonical gate handle for the guest
 	// security-epoch trailer gate.
@@ -91,23 +97,23 @@ type LogHandles struct {
 }
 
 var (
-	reANSI          = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-	reLogTimestamp  = regexp.MustCompile(`^\S+Z\s+`)
-	reShardSuffix   = regexp.MustCompile(`(?i)[,\s]*shard\s+(?:\d+|\*)`)
-	reNonSlug       = regexp.MustCompile(`[^a-z0-9]+`)
-	reNonHostSlug   = regexp.MustCompile(`[^a-z0-9.]+`)
-	reGateFailLine         = regexp.MustCompile(`^FAIL:\s+(.+)$`)
-	reEpochFailLine        = regexp.MustCompile(`(?i)^guest-security-epoch:\s*FAIL(?::|\s|$)`)
-	reEpochAnyFail         = regexp.MustCompile(`(?i)^guest-security-epoch:\s*FAIL\b`)
-	reEpochMissingTrailer  = regexp.MustCompile(`^guest-security-epoch: FAIL [0-9a-f]{12} ".*" touches `)
-	reEpochProblemCount    = regexp.MustCompile(`^guest-security-epoch:\s+\d+\s+problem\(s\)\s+in\s+`)
-	reMissingTrailerLine   = regexp.MustCompile(`^missing trailer: Security-Effect(?::|-Reviewed-By:)`)
-	reUnaccountedFailLine  = regexp.MustCompile(`^(?:FAIL(?:\t|\s|$)|---\s+FAIL:|#\s+github\.com/)`)
-	reSelftestFail         = regexp.MustCompile(`(?i)\bselftest\b.*\b(?:fail|failed)\b`)
-	reGoTestFail           = regexp.MustCompile(`^\s*---\s+FAIL:\s+(\S+)`)
-	reGoPkgFail            = regexp.MustCompile(`^FAIL\s+(github\.com/yusefmosiah/go-choir\S*)\s`)
-	reGoBuildPkg           = regexp.MustCompile(`^#\s+(github\.com/yusefmosiah/go-choir\S*)$`)
-	reInfraStep            = regexp.MustCompile(`(?i)(set up|setup|check ?out|install|put postgresql|cache|prune|download|upload|restore|initiali[sz]e|complete job|^post |^pre )`)
+	reANSI                = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	reLogTimestamp        = regexp.MustCompile(`^\S+Z\s+`)
+	reShardSuffix         = regexp.MustCompile(`(?i)[,\s]*shard\s+(?:\d+|\*)`)
+	reNonSlug             = regexp.MustCompile(`[^a-z0-9]+`)
+	reNonHostSlug         = regexp.MustCompile(`[^a-z0-9.]+`)
+	reGateFailLine        = regexp.MustCompile(`^FAIL:\s+(.+)$`)
+	reEpochFailLine       = regexp.MustCompile(`(?i)^guest-security-epoch:\s*FAIL(?::|\s|$)`)
+	reEpochAnyFail        = regexp.MustCompile(`(?i)^guest-security-epoch:\s*FAIL\b`)
+	reEpochMissingTrailer = regexp.MustCompile(`^guest-security-epoch: FAIL [0-9a-f]{12} ".*" touches `)
+	reEpochProblemCount   = regexp.MustCompile(`^guest-security-epoch:\s+\d+\s+problem\(s\)\s+in\s+`)
+	reMissingTrailerLine  = regexp.MustCompile(`^missing trailer: Security-Effect(?::|-Reviewed-By:)`)
+	reUnaccountedFailLine = regexp.MustCompile(`^(?:FAIL(?:\t|\s|$)|---\s+FAIL:|#\s+github\.com/)`)
+	reSelftestFail        = regexp.MustCompile(`(?i)\bselftest\b.*\b(?:fail|failed)\b`)
+	reGoTestFail          = regexp.MustCompile(`^\s*---\s+FAIL:\s+(\S+)`)
+	reGoPkgFail           = regexp.MustCompile(`^FAIL\s+(github\.com/yusefmosiah/go-choir\S*)\s`)
+	reGoBuildPkg          = regexp.MustCompile(`^#\s+(github\.com/yusefmosiah/go-choir\S*)$`)
+	reInfraStep           = regexp.MustCompile(`(?i)(set up|setup|check ?out|install|put postgresql|cache|prune|download|upload|restore|initiali[sz]e|complete job|^post |^pre )`)
 )
 
 // IsScoreableLaneBranch reports whether branch is a scoreable lane/* branch

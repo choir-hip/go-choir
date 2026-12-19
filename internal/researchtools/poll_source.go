@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/search"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/sources"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
@@ -195,7 +196,7 @@ func pollDefinedSource(ctx context.Context, deps Dependencies, reg sources.Regis
 		limit = source.MaxItemsPerPoll
 	}
 	source.MaxItemsPerPoll = maxPollMaxItems
-	p, err := pollerFor(source, reg.UserAgent)
+	p, err := pollerFor(source, reg.UserAgent, deps.SourceAPI)
 	if err != nil {
 		return PollReport{}, err
 	}
@@ -352,7 +353,7 @@ func newReadCaptureTool(deps Dependencies) toolregistry.Tool {
 		}}
 }
 
-func pollerFor(source sources.Source, userAgent string) (poller, error) {
+func pollerFor(source sources.Source, userAgent string, sourceAPI search.SourceAPIClient) (poller, error) {
 	ua := source.EffectiveUserAgent(userAgent)
 	switch source.Type {
 	case sources.SourceTypeRSS:
@@ -363,6 +364,8 @@ func pollerFor(source sources.Source, userAgent string) (poller, error) {
 		return sources.NewTelegramScraper(ua), nil
 	case sources.SourceTypeGDELT:
 		return sources.NewGDELTFetcher(ua), nil
+	case sources.SourceTypeGitHubRepo:
+		return newGitHubRepoPoller(sourceAPI)
 	default:
 		return nil, fmt.Errorf("poll_source: source %s has type %q, which has no poller", source.ID, source.Type)
 	}

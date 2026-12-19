@@ -813,8 +813,11 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 			if strings.TrimSpace(src.SourceDeskID) != "" {
 				continue
 			}
-			pub := strings.ToLower(strings.TrimSpace(src.OriginPublisher))
-			if pub != "" && !IsChoirOwnedHost(pub) {
+			// Sanitize through the same publisher-key rule as
+			// PromoteEmergentBeat and story_publish so platform hosts
+			// (github.com), shorteners, aggregators and Choir-owned hosts
+			// never count as independent external outlets.
+			if pub := sanitizeExternalPublisher(src.OriginPublisher); pub != "" {
 				outlets[pub] = struct{}{}
 			}
 		}

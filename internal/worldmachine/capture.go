@@ -325,13 +325,20 @@ func SelectRawReadSpotChecks(captureIDs []string, requestedShare float64, seed s
 // CaptureIngestInput describes one newly arriving capture to ingest into the
 // world machine's capture desk local-region compression loop.
 type CaptureIngestInput struct {
-	CaptureID          string
-	URL                string
-	Title              string
-	Summary            string // feed/capture-authored compression summary (kept separate from raw text)
-	OriginPublisher    string // independent external publisher key (empty if unknown/internal)
-	SourceDeskID       string // non-empty ONLY for internal Choir desk artifacts (Law L9!)
-	SourceFeedID       string // originating feed/source id (e.g. rss:reuters)
+	CaptureID       string
+	URL             string
+	Title           string
+	Summary         string // feed/capture-authored compression summary (kept separate from raw text)
+	OriginPublisher string // independent external publisher key (empty if unknown/internal)
+	SourceDeskID    string // non-empty ONLY for internal Choir desk artifacts (Law L9!)
+	SourceFeedID    string // originating feed/source id (e.g. rss:reuters)
+	// BodyRef optionally overrides the source's body_ref (default
+	// cap://<captureID>); oss-reporter captures use the GitHub URL.
+	BodyRef string
+	// ExtraMetadata optionally adds non-reserved Source.Metadata keys (for
+	// example evidence_class, repo, sha); reserved internal keys cannot be
+	// overwritten and owner-private captures drop it.
+	ExtraMetadata      map[string]string
 	ArrivedAt          time.Time
 	PublishedAt        string
 	DocHash            string
@@ -776,6 +783,38 @@ func (b *captureCommitBatch) commit(ctx context.Context, wm *Store) error {
 	})
 }
 
+func captureSourceBodyRef(in CaptureIngestInput, captureID string) string {
+	if ref := strings.TrimSpace(in.BodyRef); ref != "" {
+		return ref
+	}
+	return CaptureSourceID(captureID)
+}
+
+var captureReservedMetadataKeys = map[string]bool{
+	"capture_id":        true,
+	"ingested_by":       true,
+	"provenance_labels": true,
+	"owner_private":     true,
+	"title":             true,
+	"url":               true,
+	"doc_hash":          true,
+	"source_feed_id":    true,
+	"published_at":      true,
+}
+
+func mergeCaptureExtraMetadata(meta map[string]string, extra map[string]string, ownerPrivate bool) {
+	if ownerPrivate || len(extra) == 0 {
+		return
+	}
+	for k, v := range extra {
+		k = strings.TrimSpace(k)
+		if k == "" || captureReservedMetadataKeys[k] {
+			continue
+		}
+		meta[k] = clipCaptureText(strings.TrimSpace(v), 512)
+	}
+}
+
 func stageCaptureIngest(wm *Store, preSnap *Snapshot, backingsByEvent map[string][]string, batch *captureCommitBatch, in CaptureIngestInput) (CaptureIngestResult, error) {
 	captureID := strings.TrimSpace(in.CaptureID)
 	if captureID == "" {
@@ -926,6 +965,7 @@ func stageCaptureIngest(wm *Store, preSnap *Snapshot, backingsByEvent map[string
 		"ingested_by":       CaptureDeskEntityID,
 		"provenance_labels": strings.Join(provLabels, ","),
 	}
+	mergeCaptureExtraMetadata(meta, in.ExtraMetadata, ownerPrivate)
 	if ownerPrivate {
 		meta["owner_private"] = "true"
 	} else {
@@ -949,7 +989,7 @@ func stageCaptureIngest(wm *Store, preSnap *Snapshot, backingsByEvent map[string
 	src := Source{
 		ID:              sourceID,
 		ArrivedAt:       arrivedAt,
-		BodyRef:         CaptureSourceID(captureID),
+		BodyRef:         captureSourceBodyRef(in, captureID),
 		OriginPublisher: originPub,
 		SourceDeskID:    sourceDeskID,
 		Mentions:        mentions,
@@ -1340,6 +1380,7 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, preSnap *Sn
 		"ingested_by":       CaptureDeskEntityID,
 		"provenance_labels": strings.Join(provLabels, ","),
 	}
+	mergeCaptureExtraMetadata(meta, in.ExtraMetadata, ownerPrivate)
 	if ownerPrivate {
 		meta["owner_private"] = "true"
 	} else {
@@ -1361,7 +1402,7 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, preSnap *Sn
 	}
 
 	src := Source{
-		ID: sourceID, ArrivedAt: arrivedAt, BodyRef: CaptureSourceID(captureID),
+		ID: sourceID, ArrivedAt: arrivedAt, BodyRef: captureSourceBodyRef(in, captureID),
 		OriginPublisher: originPub, SourceDeskID: sourceDeskID, Mentions: mentions, Vector: in.Vector, Metadata: meta,
 	}
 	if existingSrc, hasSrc := preSnap.Sources[sourceID]; hasSrc {

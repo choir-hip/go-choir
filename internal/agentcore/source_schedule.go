@@ -112,6 +112,11 @@ func (rt *Runtime) startSourceSchedule(ctx context.Context, ownerID, computerID,
 	}
 	source, ok := reg.Lookup(sourceID)
 	if !ok {
+		if repo, isRepo := sources.GitHubRepoFromSourceID(sourceID); isRepo {
+			source = sources.NewGitHubRepoSource(repo)
+			feed := &store.SourceSchedule{FeedURL: source.URL, FeedKind: string(source.Type), FeedName: source.Name}
+			return rt.startScheduleFor(ctx, ownerID, computerID, source, feed, interval, maxItems, fixtureRun, ownerAct)
+		}
 		return store.SourceSchedule{}, fmt.Errorf("unknown source %q", sourceID)
 	}
 	return rt.startScheduleFor(ctx, ownerID, computerID, source, nil, interval, maxItems, fixtureRun, ownerAct)
