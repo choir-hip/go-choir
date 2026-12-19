@@ -37,10 +37,9 @@ describe('G1 no double top safe area inside full-bleed scrollers', () => {
     // the revising overlay is outside the scroller and keeps the document inset
     expect(reader).toContain('top="calc(env(safe-area-inset-top) + 8px)"');
   });
-  test('the Radio status-bar band outside the scroller keeps the document inset', () => {
+  test('the Radio page has no opaque status-bar band so the whole page flows into the top safe area', () => {
     const radio = read('radio.contract');
-    expect(radio).toContain('top=0 left=0 right=0 height="env(safe-area-inset-top)"');
-    expect(radio).toContain('testId="radio-statusbar-band"');
+    expect(radio).not.toContain('testId="radio-statusbar-band"');
   });
 });
 

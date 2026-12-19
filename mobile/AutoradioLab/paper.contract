@@ -8,7 +8,7 @@
 use Theme, ChoirAuth from "@choir/autoradio"
 use PaperFront, PaperBand, PaperItem from "./paper-types.contract"
 use Card, CardFill, Btn, BarClear, sectionName, SegmentedTrack, SegmentFace, ChoiceWord, Emerge, Breath, dyn from "./ui.contract"
-use MastheadOrnament, CeramicOrnament, FieldWash from "./ornament.contract"
+use MastheadOrnament, CeramicOrnament from "./ornament.contract"
 use FirstRunCard from "./onboarding.contract"
 
 // The two actions of a story, one form everywhere (a card, a brief, a follow-up): an icon and one short word each on one line, Play in the accent and
@@ -215,7 +215,6 @@ component PaperPage
               text ((pfront.viewId == "front" or pfront.viewId == "mine" or pfront.viewLabel == "") ? "" : pfront.viewLabel) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted testId="paper-section-title"
               text pfront.updated font-family=th.fontLabel font-size="-exact-caption1" color=th.muted testId="paper-updated"
             MastheadOrnament()
-            FieldWash()
           // the views: Front page and My edition as a segmented pair, then the categories the paper has (its live section list, in house order) as quiet chips
           column gap=10 width="100%"
             SegmentedTrack(testId="paper-views")

@@ -16,7 +16,7 @@ use QueueInfo from "./queue-types.contract"
 use RadioPageInfo, RadioPageFacts from "./radio-types.contract"
 use TakesPageInfo from "./takes-types.contract"
 use Card, Btn, SectionHeader, BarClear, ChoiceWord, Breath from "./ui.contract"
-use OnAirPulse, MastheadOrnament, CeramicOrnament, FieldWash from "./ornament.contract"
+use OnAirPulse, MastheadOrnament, CeramicOrnament from "./ornament.contract"
 use AccountView from "./account-state-types.contract"
 use PaperFront from "./paper-types.contract"
 use QueueScrub from "./queue.contract"
@@ -214,10 +214,7 @@ component RadioPage
   view
     column flex=1 min-height=0 width="100%" position="relative" testId="radio-page"
       background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
-      // an opaque band under the status bar: the page scrolls beneath it, never under the clock; the full-height inner layer aligns th.fieldGround (canvas diamond weave + top wash) pixel-for-pixel from y=0 with no compression seam
-      box position="absolute" top=0 left=0 right=0 height="env(safe-area-inset-top)" overflow="hidden" background-color=th.paper z-index=5 pointer-events="none" testId="radio-statusbar-band"
-        if th.fieldMode == "color-field"
-          box position="absolute" top=0 left=0 right=0 height="100vh" background-image=th.fieldGround pointer-events="none" aria-hidden=true
+      // No opaque status-bar band: the whole Radio page (content and Color Field canvas) flows edge-to-edge into the top safe area behind the status bar and Dynamic Island.
       // Launch: facts have not hydrated and nothing is on air yet. Hold porcelain behind app.contract's render-server TetraMarkLaunchHero overlay instead of flashing "Nothing is on air."
       // On iOS the Simplex host carries the canonical Cinnabar wash / Verdigris mark across this same loading window and glides into the bar mark; `radio-loading-slot` stays the exact launch-phase slot (testId and semantics kept).
       if loading
@@ -238,7 +235,6 @@ component RadioPage
                   button press=radioPlay testId="radio-retry" appearance="none" flex-shrink=0 aria-label=rp.action
                     Btn(label=rp.action, primary=false, wide=false)
               MastheadOrnament()
-              FieldWash()
             // Signed out the radio still has something to read aloud: the PUBLIC paper's front page (the same list the paper shows: shared code, paper.ts). Play reads the first story and queues the
             // second; each row plays or queues its own. The programme and the voice need the owner's computer (the card above the bar says so, with the one way in). Locked, refused and no-sign-in states offer the public paper too: it is public either way..
             if publicPaper

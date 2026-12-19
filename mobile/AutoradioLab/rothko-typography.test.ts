@@ -131,22 +131,22 @@ describe('Color Field surfaces in the Exact contracts', () => {
   test('C1 viewport ground, masthead wash, player bloom, quote bars, sheet crown and dock glow are wired for Color Field only', () => {
     for (const f of ['app.contract', 'radio.contract', 'paper.contract', 'reader.contract', 'pages.contract']) expect(read(f)).toContain('th.fieldGround');
     expect(read('app.contract')).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")');
-    expect(read('ornament.contract')).toContain('component FieldWash'); expect(read('ornament.contract')).toContain('background-image=th.fieldWashRule');
+    expect(read('ornament.contract')).not.toContain('component FieldWash');
     for (const f of ['radio.contract', 'paper.contract']) {
       const c = read(f);
-      expect(c).toMatch(/^\s+MastheadOrnament\(\)\n\s+FieldWash\(\)$/m);
+      expect(c).toContain('MastheadOrnament()');
+      expect(c).not.toContain('FieldWash');
     }
     const radio = read('radio.contract');
     expect(radio).toContain('th.fieldCardElevated'); expect(radio).toContain('opacity=(rp.playing ? th.fieldStateBloom : 0)');
     expect(radio).toContain('transition=(th.reducedMotion ? "none" : `opacity ${th.motionFastMs}ms ease`)');
-    // Segment text has no vertical bar (owner, 2026-12-19); Play/Pause is a borderless accent editorial control, never a flat colored box; statusbar-band aligns th.fieldGround into the top safe area.
+    // Segment text has no vertical bar (owner, 2026-12-19); Play/Pause is a borderless accent editorial control, never a flat colored box; no opaque statusbar-band clips the page or canvas at the top safe area.
     expect(radio).not.toContain('th.fieldQuoteBar');
     const playBlock = radio.slice(radio.indexOf('testId="radio-play"'), radio.indexOf('testId="radio-fwd15"'));
     expect(playBlock).not.toContain('background-color=th.accent');
     expect(playBlock).toContain('background-color="transparent"');
     expect(playBlock).toContain('color=th.accent');
-    const sbBlock = radio.slice(radio.indexOf('testId="radio-statusbar-band"'), radio.indexOf('testId="radio-loading-slot"'));
-    expect(sbBlock).toContain('background-image=th.fieldGround');
+    expect(radio).not.toContain('testId="radio-statusbar-band"');
     expect(read('reader.contract')).toContain('background-image=th.fieldQuoteBar');
     const ui = read('ui.contract');
     for (const c of ['Card', 'CardFill', 'PaperCard', 'ListGroup']) {
