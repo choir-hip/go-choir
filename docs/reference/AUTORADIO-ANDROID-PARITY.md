@@ -4,6 +4,10 @@ Checked 2026-11-26 against the shipped Exact iOS source and the physical
 Motorola evidence. This is the inventory required by station A0 and the scorecard
 station A7 must fill. It is not a claim that Android has parity.
 
+Android is **ON HOLD** until marketing readiness (owner, 2026-12-19).
+The app compile gate reports the hold when Android inputs change. Shared-code
+tests still run, including their Android-facing assertions.
+
 ## Status words
 
 - **proved** — the named Android journey has physical-device or staging evidence.

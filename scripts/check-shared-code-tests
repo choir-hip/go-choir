@@ -5,6 +5,8 @@ CI has a job, "Autoradio Shared-Code Tests" (.github/workflows/ci.yml): no Exact
 package for @exact/passkeys, `bun install --frozen-lockfile`, `bun test` in mobile/AutoradioLab, with
 the pinned Bun. A landing turned main red because nothing local ran it
 (docs/problems/a-landing-turned-main-red-because-landings-do-not-run-the-shared-code-tests-2026-11-28.md).
+Android native compilation is ON HOLD until marketing readiness (owner, 2026-12-19).
+The shared-code suite still runs in full, including its Android-facing assertions.
 
   scripts/check-shared-code-tests --changed-from <ref>          the landing step (the landing script runs it after the gates)
   scripts/check-shared-code-tests --needed --changed-from <ref> exit 0 when the diff <ref>..HEAD needs it, 1 when not
@@ -133,7 +135,8 @@ def run_check(top, bun, runner=real_runner, timeout=TIMEOUT, tmpdir=None, out=No
                 print("--- failing tests\n" + "\n".join("  " + n for n in names[:30]), file=out)
             return 1
         tail = [l.strip() for l in log.splitlines() if re.match(r"^\s*\d+ (pass|fail|skip)\b", l)]
-        print("check-shared-code-tests: passed (bun %s, as CI runs it, no Exact checkout): %s" % (BUN_PIN, ", ".join(tail) or "no count in the log"), file=out)
+        print("check-shared-code-tests: passed (bun %s, as CI runs it, no Exact checkout): %s. Android native build ON HOLD." %
+              (BUN_PIN, ", ".join(tail) or "no count in the log"), file=out)
         return 0
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

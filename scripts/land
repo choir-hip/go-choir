@@ -373,7 +373,7 @@ make_plan() { # $1 = base
   files=$(git diff --name-only --no-renames "$1" HEAD)
   NIX=0; FE=0; GH=0; DOCS=0; APP=0; SCT=0
   # app-side Swift, or what the app compiles against, changed: the app is compiled in the build tree (verify, below)
-  APP_PLATFORMS=$(python3 -I "$SELF_DIR/check-app-compiles" --needed --changed-from "$1" 2>/dev/null) && APP=1 || APP_PLATFORMS=""
+  python3 -I "$SELF_DIR/check-app-compiles" --needed --changed-from "$1" >/dev/null 2>&1 && APP=1
   # a path the shared-code tests read changed: they run as CI runs them (verify, below)
   python3 -I "$SELF_DIR/check-shared-code-tests" --needed --changed-from "$1" >/dev/null 2>&1 && SCT=1
   printf '%s\n' "$files" | grep -qE '^(nix/|flake\.)' && NIX=1
@@ -393,7 +393,7 @@ print_plan() {
   [ "$NIX" = 1 ] && echo "  nix/flake changed: will nix eval both nixosConfigurations"
   [ "$FE" = 1 ] && echo "  frontend/ changed: will run the frontend build (pnpm install --frozen-lockfile && pnpm run build)"
   [ "$GH" = 1 ] && echo "  .github/ changed: will run .github/scripts/*-test"
-  [ "$APP" = 1 ] && echo "  app-side native code (or what it compiles against) changed: will compile the $(printf '%s' "$APP_PLATFORMS" | sed 's/ios/iPhone/; s/android/Android/; s/ / and /') app in the build tree (iPhone about 10 min, Android about 2 min, under the Mac build lock; refused if that tree is dirty)"
+  [ "$APP" = 1 ] && echo "  app-side native code (or what it compiles against) changed: will compile the iPhone app in the build tree under the Mac build lock (Android ON HOLD)"
   [ "$SCT" = 1 ] && echo "  the phone-app shared-code tests read a changed path: will run them as CI does (pinned Bun, no Exact checkout, scratch copy; several minutes)"
   if [ "$VERIFY" = actions ]; then echo "  suites run: on GitHub Actions (branch land-verify/<sha>-<pid>-<time>, then the same sha to main)"
   elif [ "$LOCAL" = 1 ]; then echo "  suites run: locally ($(pwd -P))"; else echo "  suites run: on $VM (ssh), -race only for changed packages"; fi
@@ -678,12 +678,12 @@ verify() { # $1 = run suites (1/0)
       nix eval '.#nixosConfigurations.go-choir-b.config.systemd.services.go-choir-gateway.serviceConfig.Environment' >"$out" 2>&1 || fail_step "nix eval go-choir-b" "$out"
     else say "WARNING: nix changed but nix is not installed here; evals SKIPPED (CI evaluates them)"; fi
   fi
-  # The iPhone and Android apps are compiled only by the app build, in the one build tree (scripts/check-app-compiles;
+  # The iPhone app is compiled only by the app build, in the one build tree (scripts/check-app-compiles;
   # docs/problems/main-broke-the-iphone-app-build-for-a-day-and-no-check-saw-it-2026-11-28.md). It runs after the
   # gates and before anything is pushed; it prints one line and passes when no path it cares about changed.
   lt_step "app compile"; say "app compile (scripts/check-app-compiles)"
-  python3 -I "$SELF_DIR/check-app-compiles" --changed-from "$BASE" >"$out" 2>&1 || fail_step "app compile (the iPhone or Android app does not compile, or the build tree is not free: see below)" "$out"
-  tail -n1 "$out"
+  python3 -I "$SELF_DIR/check-app-compiles" --changed-from "$BASE" >"$out" 2>&1 || fail_step "app compile (the iPhone app does not compile, or the build tree is not free: see below)" "$out"
+  awk '/^check-app-compiles: Android ON HOLD/ { hold = $0 } { last = $0 } END { if (hold && hold != last) print hold; print last }' "$out"
   # The phone-app shared-code tests, as CI runs them (scripts/check-shared-code-tests; docs/problems/a-landing-turned-main-red-because-landings-do-not-run-the-shared-code-tests-2026-11-28.md).
   lt_step "shared-code tests"; say "shared-code tests (scripts/check-shared-code-tests)"
   python3 -I "$SELF_DIR/check-shared-code-tests" --changed-from "$BASE" >"$out" 2>&1 || fail_step "shared-code tests (the phone-app bun test fails as CI runs it: the failing tests are named below)" "$out"
