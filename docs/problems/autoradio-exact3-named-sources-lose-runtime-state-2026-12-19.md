@@ -1,0 +1,66 @@
+# Autoradio's data module needs a new runtime boundary on Exact 3
+
+Standing: governing | kind: happened | settled-by: Exact 956bacbae hostless named-source probe and iOS admission, 2026-12-19
+
+Track 1b assumed a pin and interface migration after the Contract work in
+`eb99eafcf`. AutoradioLab's dispatcher is also the owner of the shared
+radio runtime, the account generation and sign-out reconciliation, and
+request coalescing. Exact 2 supplies secret, file, SQLite and native handles
+to each answer. Callers depend on one process-wide state machine across
+answers and on negotiated HTTP requests.
+
+On Exact `956bacbaeced0a8b035e2dbd16f0b9acf733a774`, the following probe
+uses two successive resource calls with different arguments.
+
+```contract
+type Report = { count: number, fetchType: string, injected: bool }
+component App:
+  state current = 0
+  resource facts = probe(current) as shape Report
+  action increment:
+    current = current + 1
+  view:
+    column:
+      button "Increment" press=increment testId="increment"
+      text facts.fetchType testId="fetch"
+      text (facts.injected ? "injected" : "absent") testId="store"
+```
+
+```ts
+let count = 0;
+export function probe(_current: number, ...injected: unknown[]) {
+  return { count: ++count, fetchType: typeof fetch, injected: injected.length !== 0 };
+}
+```
+
+```contract
+test "native named source boundary":
+  clock settle
+  expect state facts.count == 1
+  expect text "fetch" == "undefined"
+  expect text "store" == "absent"
+  tap "increment"
+  clock settle
+  expect state facts.count == 1
+```
+
+With these files in an app whose manifest declares only its ID and name,
+`exact test` reported `1 tests, 0 failed` and exit 0. Adding
+``export const grants = `sqlite.open app:/data/content.db`;`` to `app.ts`
+made `exact check ios app.contract` return exit 1 with
+`contract-ts-grants`. The compiler said named TypeScript sources receive
+only their Contract arguments and have no SQLite provider. Claim
+`20261219T1057Z-exact3-named-sources-cannot-carry-exact2-runtime` settled true.
+
+The pinned `docs/site/pages/typescript.md` specifies fresh invocation state
+in ibex3 and Contract-declared HTTP. Trusted browser sources have a separate
+web-only mode. An app-owned operation can await a native request or contain a
+SQLite transaction, but cannot give the next named source call the previous
+call's TypeScript state. A port needs an explicit owner for the shared
+run sheet and account state, a transport and storage boundary, and proof
+that sign-out fences in-flight work and removes account data.
+
+The remaining uncertainty is which supported state and capability boundaries
+carry those invariants without duplicating app logic in Swift. The pin stays
+at Exact 2 while those are designed. Native device and Web publication proof
+remain pending.

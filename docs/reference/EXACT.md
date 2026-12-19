@@ -21,6 +21,15 @@ local changes to the pinned source are patch files in `mobile/exact-patches/`
 (applied by `mobile/scripts/setup-exact.sh`; each one explained in that
 directory's README and, for the Markdown editor, in `exact/capabilities.md`).
 
+**Exact 3 cutover trial, 2026-12-19.** At `956bacbaeced0a8b035e2dbd16f0b9acf733a774`,
+the Rust `exact` and `contract` CLIs use named `app.ts` exports and ibex3.
+The iOS and Web port needs app-owned `local/autoradio` and `local/passkeys`
+providers. Android is on hold until marketing readiness. The Exact 2 pin
+remains in use while the shared runtime boundary is redesigned. The hostless
+probe found fresh module state on each call, no injected storage or secrets,
+no `fetch`, and a rejected `sqlite.open` grant. See the
+[problem record](../problems/autoradio-exact3-named-sources-lose-runtime-state-2026-12-19.md).
+
 Owner ruling (2026-11-10): the app shell is built on Exact, with no SwiftUI
 host ("no swiftui please. lets do all exact"). This page and the subpages are
 the single reference an agent reads before touching Exact: the Contract
