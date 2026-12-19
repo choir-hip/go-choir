@@ -8,6 +8,7 @@
 import { accountGeneration, authedJSON, getJSON, HTTPError, nativeLater, segment, type Authed, type Query, type Reply, isSignedOut } from './api.ts';
 import { lapYield } from './lap.ts';
 import { blankDoc, parseAddress, parseBundleAsync, parseRelated, parseRevisionAsync, splitRoute, type ReaderDoc } from './reader-parse.ts';
+import { mergeRelated, orderRefs } from './reader-refs.ts';
 import { WORDS } from './words.ts';
 
 export type { ReaderDoc };
@@ -68,6 +69,7 @@ async function fetchDoc(address: string, net: Net): Promise<ReaderDoc> {
     await yieldTurn(`story: reply decoded, before the bundle's decoding`);   // the reply's own text and JSON are done: the decoding of a large story starts in a turn of its own
     const d = await decodeOne(() => parseBundleAsync(body, address, (label) => yieldTurn(`story: ${label}`)));
     d.related = await related;                                  // "Hear it" is the page's own source (clips.ts storyClips): a slow clip route does not hold the story
+    d.refs = orderRefs(mergeRelated(d.refs, d.related));        // one list: a related story the story also cites is one row (reader-refs.ts)
     console.log(`reader: story blocks=${d.blocks.length} cites=${d.cites.length} related=${d.related.length}`);
     return d;
   }

@@ -1,5 +1,5 @@
 /**
- * "More on this" on the deployed Autopaper (related-stories design section 9,
+ * "Sources & related stories" (once "More on this") on the deployed Autopaper (related-stories design section 9,
  * docs/reports/related-stories-graph-design-2026-10-19.md, phase 1).
  *
  * Runs against the deployed origin (CHOIR_DEPLOYED_BASE_URL, default
@@ -40,8 +40,9 @@
  *   - the related request starts after the resolve answered, so the list is
  *     fetched after the article and never inside resolve;
  *   - scrolled to its end, the article shows [data-texture-related] below
- *     the last paragraph, headed "More on this", with 1 to 5 links, and
- *     nothing scrolls horizontally at 375px;
+ *     the last paragraph, headed "Sources & related stories", at most six rows
+ *     until its toggle opens the rest, every related story the route answered
+ *     among the rows, and nothing scrolls horizontally at 375px;
  *   - a click on the first link (a real anchor to /pub/texture/<slug>) moves the
  *     Texture window to that story, the reader's
  *     publication id changes, and the new story renders;
@@ -208,7 +209,7 @@ test('every front story has a well-formed related answer, and some are linked', 
   expect(linked.length, `no story has a related list; the first five stories' basis:\n${firstFive}`).toBeGreaterThan(0);
 });
 
-test('a story with links shows "More on this" after the article, and a click opens the linked story', async ({ page, request }) => {
+test('a story with links shows "Sources & related stories" after the article, and a click opens the linked story', async ({ page, request }) => {
   const { stories, answers } = await allRelated(request);
   test.skip(stories.length === 0, 'no Autopaper story is published yet');
   const linked = answers.find((a) => a.related.links.length > 0);
@@ -243,12 +244,25 @@ test('a story with links shows "More on this" after the article, and a click ope
   // Scrolled to the end, the block sits below the last paragraph.
   await reader.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await expect(block).toBeInViewport();
-  await expect(block.locator('h2')).toHaveText('More on this');
+  await expect(block.locator('h2')).toHaveText('Sources & related stories');
+  // Collapsed, the unified list holds at most six rows (cited and related together); a toggle opens the rest.
+  const rows = block.locator('.reference-item');
+  const toggle = block.locator('[data-references-toggle]');
+  expect(await rows.count(), 'collapsed: at most six rows').toBeLessThanOrEqual(6);
+  if (await toggle.count()) {
+    const collapsedRows = await rows.count();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(await rows.count(), 'expanded: more rows than collapsed').toBeGreaterThan(collapsedRows);
+  }
+  // Every related story the route answered is a row (a story that is also cited is the same row): an in-app anchor to it.
   const anchors = block.locator('[data-related-link]');
   const count = await anchors.count();
-  expect(count, 'between 1 and 5 links').toBeGreaterThanOrEqual(1);
-  expect(count).toBeLessThanOrEqual(MAX_LINKS);
-  expect(count, 'the block shows what the route answered').toBe(expectedCount);
+  expect(count, 'the list shows at least what the related route answered').toBeGreaterThanOrEqual(expectedCount);
+  for (const link of linked.related.links.slice(0, MAX_LINKS)) {
+    await expect(block.locator(`a[href="/pub/texture/${slugOf(link.route.bare)}"]`), `related story ${link.route.bare}`).toHaveCount(1);
+  }
   const below = await reader.evaluate((el) => {
     const section = el.querySelector('[data-texture-related]');
     const last = [...el.querySelectorAll('p')].filter((p) => !section.contains(p)).pop();
@@ -258,17 +272,15 @@ test('a story with links shows "More on this" after the article, and a click ope
   await expectNoHorizontalScroll(page, 'story with related links');
 
   // A click moves to the linked story.
-  const first = anchors.first();
-  const href = await first.getAttribute('href');
   const target = linked.related.links[0];
-  expect(href).toBe(`/pub/texture/${slugOf(target.route.bare)}`);
+  const first = block.locator(`a[href="/pub/texture/${slugOf(target.route.bare)}"]`);
   await first.click();
   await expect(reader).toHaveAttribute('data-publication-route', target.route.bare, { timeout: 30_000 });
   expect(await reader.getAttribute('data-publication-id'), 'the reader moved to another publication').not.toBe(firstId);
   await expect(reader).not.toBeEmpty();
 });
 
-test('a story with no related links shows no block and no heading', async ({ page, request }) => {
+test('a story with no related links shows no related-story row in Sources & related stories', async ({ page, request }) => {
   const { stories, answers } = await allRelated(request);
   test.skip(stories.length === 0, 'no Autopaper story is published yet');
   const empty = answers.find((a) => a.related.links.length === 0 && !a.related.partial && a.related.basis.mode !== 'off');
@@ -281,8 +293,9 @@ test('a story with no related links shows no block and no heading', async ({ pag
   // Give the related request time to answer, then assert nothing was drawn.
   await page.waitForResponse((res) => res.url().includes('/api/platform/publications/related'), { timeout: 30_000 }).catch(() => null);
   await page.waitForTimeout(500);
-  await expect(page.locator('[data-texture-related]')).toHaveCount(0);
-  await expect(page.getByText('More on this')).toHaveCount(0);
+  // The section is unified: a story with citations still shows it, but with no related-story row in it.
+  await expect(page.locator('[data-texture-related] [data-reference-kind="related"]')).toHaveCount(0);
+  await expect(page.locator('[data-texture-related] [data-reference-kind="both"]')).toHaveCount(0);
 });
 
 // The entity loop's growth series, once per run.

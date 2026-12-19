@@ -342,6 +342,7 @@
       "sources": "ReaderSource[]",
       "versions": "ReaderVersion[]",
       "related": "ReaderRelated[]",
+      "refs": "ReaderRef[]",
       "revision": "number",
       "latest": "number",
       "newer": "bool",
@@ -359,6 +360,22 @@
     },
     "ReaderAck": {
       "ok": "bool"
+    },
+    "ReaderRef": {
+      "key": "string",
+      "kind": "string",
+      "targetKind": "string",
+      "title": "string",
+      "excerpt": "string",
+      "url": "string",
+      "host": "string",
+      "route": "string",
+      "address": "string",
+      "publicationId": "string",
+      "citationLabel": "string",
+      "firstNumber": "number",
+      "metaLabel": "string",
+      "reason": "string"
     },
     "RetrievalAsk": {
       "id": "string",

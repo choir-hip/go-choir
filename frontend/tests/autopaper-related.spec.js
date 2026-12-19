@@ -1,5 +1,5 @@
 /**
- * "More on this" on a published story (related-stories design 5.8,
+ * The related stories of a published story, drawn in "Sources & related stories" (related-stories design 5.8,
  * docs/reports/related-stories-graph-design-2026-10-19.md), against the
  * built frontend with the public routes mocked. The deployed proof is
  * autopaper-related-deployed.spec.js; this spec pins the UI's own failure
@@ -10,7 +10,7 @@
  *      writes the titles): markup in them must render as text, and a link
  *      whose route is not a /pub/texture/ story never becomes a link.
  *   U2 An empty, failed, partial or malformed answer leaves a heading or a
- *      placeholder on the page ("More on this" over nothing).
+ *      placeholder on the page ("Sources & related stories" over nothing).
  *   U3 More than five links, or one story twice.
  *   U4 The list is fetched inside resolve or before the article renders, so
  *      a slow list holds up the story: the article must be on screen while
@@ -31,9 +31,12 @@ import { expect, test } from '@playwright/test';
 
 import { closeSources, loadSource } from './helpers/source-modules.js';
 
-let RELATED_MAX_LINKS, relatedAgeLabel, relatedLinkTarget, renderRelatedHTML, visibleRelatedLinks;
+let RELATED_MAX_LINKS, relatedAgeLabel, relatedLinkTarget, visibleRelatedLinks, renderRelatedHTML;
 test.beforeAll(async () => {
-  ({ RELATED_MAX_LINKS, relatedAgeLabel, relatedLinkTarget, renderRelatedHTML, visibleRelatedLinks } = await loadSource('/src/packages/texture/texture-related-stories.ts'));
+  ({ RELATED_MAX_LINKS, relatedAgeLabel, relatedLinkTarget, visibleRelatedLinks } = await loadSource('/src/packages/texture/texture-related-stories.ts'));
+  // The related stories are drawn inside the unified "Sources & related stories" section (texture-references.ts); a story with no citations shows only them.
+  const refs = await loadSource('/src/packages/texture/texture-references.ts');
+  renderRelatedHTML = (answer, now) => refs.renderReferencesHTML(refs.orderReferences(refs.unifyReferences({}, null, answer, now)), false);
 });
 test.afterAll(closeSources);
 
@@ -67,14 +70,14 @@ test.describe('renderRelatedHTML', () => {
       link('c'),
     ]), NOW);
     expect(html).toContain('data-texture-related');
-    expect(html).toContain('More on this');
+    expect(html).toContain('Sources &amp; related stories');
     expect(html).not.toContain('<img');
     expect(html).not.toContain('<script');
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt; &amp; &quot;quotes&quot;');
     expect(html).toContain('href="/pub/texture/story-b"');
     expect(html).toContain('data-related-link');
     expect(html).toContain('data-related-reason="capture"');
-    expect(html).toContain('3 h ago · World');
+    expect(html).toContain('Related story · 3 h ago');
   });
 
   test('renders nothing for an empty, failed or malformed answer (U2)', () => {
@@ -185,7 +188,7 @@ test.describe('the block on a story page', () => {
     await expect(reader).toBeVisible({ timeout: 30_000 });
     const block = reader.locator('[data-texture-related]');
     await expect(block).toHaveCount(1, { timeout: 15_000 });
-    await expect(block.locator('h2')).toHaveText('More on this');
+    await expect(block.locator('h2')).toHaveText('Sources & related stories');
     await expect(block.locator('[data-related-link]')).toHaveCount(3);
     // Inside the article, after the last paragraph.
     const order = await reader.evaluate((el) => {
@@ -233,7 +236,7 @@ test.describe('the block on a story page', () => {
       await expect(reader).toContainText('Paragraph 1 of Story A', { timeout: 30_000 });
       await page.waitForTimeout(600);
       await expect(page.locator('[data-texture-related]'), JSON.stringify(answer)).toHaveCount(0);
-      await expect(page.getByText('More on this')).toHaveCount(0);
+      await expect(page.getByText('Sources & related stories')).toHaveCount(0);
       await expect(page.locator('[data-texture-error], .error-banner')).toHaveCount(0);
     }
   });

@@ -36,6 +36,20 @@ mobile/scripts/exact.sh agent android --storage "$STORAGE" --bind autoradio \
   'clock +5000 real' 'clock data' tree logs > "$OUT/discover.log" 2>&1
 STORY=$(sed -n 's/.*\[\(paper-story-[^]]*\)\].*/\1/p' "$OUT/discover.log" | head -1)
 [ -n "$STORY" ] || { echo "no paper story in the physical tree" >&2; exit 1; }
+# The unified "Sources & related stories" list: its rows are reader-reference-<key> (the server's keys) and only the first six show until
+# reader-refs-toggle is tapped (the toggle exists only above six rows). Find the first external source row (labelled "SOURCE · <host>") in the list.
+refs_tree() {
+  mobile/scripts/exact.sh agent android --storage "$STORAGE" --bind autoradio \
+    'clock +6000 real' 'clock data' 'tap bar-mark' \
+    'clock +600 real' 'clock data' 'tap place-paper' \
+    'clock +5000 real' 'clock data' "tap $STORY" \
+    'clock +5000 real' 'clock data' "$@" tree logs > "$OUT/refs.log" 2>&1
+}
+refs_tree
+EXPAND='clock data'
+if grep -q '\[reader-refs-toggle\]' "$OUT/refs.log"; then EXPAND='tap reader-refs-toggle'; refs_tree "$EXPAND" 'clock +1000 real' 'clock data'; fi
+SOURCE_ROW=$(awk '/\[reader-reference-[^]]*\]/ { match($0, /\[reader-reference-[^]]*\]/); id=substr($0, RSTART+1, RLENGTH-2) } /SOURCE · / && id != "" { print id; exit }' "$OUT/refs.log")
+[ -n "$SOURCE_ROW" ] || { echo "no external source row in Sources & related stories" >&2; exit 1; }
 open_story() {
   mobile/scripts/exact.sh agent android --storage "$STORAGE" --bind autoradio \
     'clock +6000 real' 'clock data' 'tap bar-mark' \
@@ -43,21 +57,21 @@ open_story() {
     'clock +5000 real' 'clock data' "tap $STORY" \
     'clock +5000 real' 'clock data' "$@"
 }
-open_story 'tap reader-source-5' 'clock +8000 real' 'clock data' tree \
+open_story "$EXPAND" "tap $SOURCE_ROW" 'clock +8000 real' 'clock data' tree \
   "screenshot $OUT/web.png" logs > "$OUT/web.log" 2>&1
 grep -q 'NativeView.*\[reader-web-view\]' "$OUT/web.log"
 HOST=$(sed -n 's/.*\[reader-web-host\] "\([^"]*\)".*/\1/p' "$OUT/web.log" | head -1)
 [ -n "$HOST" ] || { echo "the source WebView did not report its host" >&2; exit 1; }
 printf 'source_host=%s\n' "$HOST" > "$OUT/observed.txt"
 
-open_story 'tap reader-source-5' 'clock +8000 real' 'clock data' \
+open_story "$EXPAND" "tap $SOURCE_ROW" 'clock +8000 real' 'clock data' \
   'tap content-toggle' 'clock +1000 real' 'clock data' \
   'tap reader-web-safari' 'clock +3000 real' logs > "$OUT/external.log" 2>&1
 "$ADB" -s "$SERIAL" shell dumpsys activity activities > "$OUT/external-activity.txt"
 grep -q 'topResumedActivity=.*com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity' "$OUT/external-activity.txt"
 grep -q 'act=android.intent.action.VIEW' "$OUT/external-activity.txt"
 
-open_story 'tap reader-source-5' 'clock +8000 real' 'clock data' \
+open_story "$EXPAND" "tap $SOURCE_ROW" 'clock +8000 real' 'clock data' \
   'tap reader-web-close' 'clock +2000 real' 'clock data' \
   tree "screenshot $OUT/closed.png" logs > "$OUT/close.log" 2>&1
 if grep -q 'NativeView.*\[reader-web-view\]' "$OUT/close.log"; then

@@ -12,6 +12,7 @@
 //  12. Versions: a story's revision above latest is clamped (a document's list raises latest instead); "newer" only when latest > revision; a corrupt count is capped at 500 rows.   13. A first heading equal to the title is dropped.
 import type { Result } from './app.contract.d.ts';
 import { shortDate } from './textures.ts';
+import { orderRefs, refsFromReferences, refsFromSources } from './reader-refs.ts';
 
 export type ReaderDoc = Result<'readerDocShared'>;
 export type Block = ReaderDoc['blocks'][number];
@@ -41,7 +42,7 @@ export const NOTICE_OPINION = 'Opinion. Written and published by a reader; Autop
 
 export function blankDoc(address: string, status = 'loading', message = ''): ReaderDoc {
   return {
-    address, status, message, title: '', kicker: '', dek: '', byline: '', meta: '', kind: 'document', disclosure: '', blocks: [], cites: [], sources: [], versions: [], related: [],
+    address, status, message, title: '', kicker: '', dek: '', byline: '', meta: '', kind: 'document', disclosure: '', blocks: [], cites: [], sources: [], versions: [], related: [], refs: [],
     revision: 0, latest: 0, newer: false, historical: false, revising: false, revisingNote: '', trajectory: '', permalink: '', plain: '', textBlocks: 0, markdown: '', editable: false, source: '', docId: '',
   };
 }
@@ -626,6 +627,7 @@ function* buildSteps(address: string, title: string, bodyDoc: unknown, markdown:
   yield `cites ${doc.cites.length}`;
   joinCites(blocks, doc.cites);
   doc.sources = sourcesOf(doc.cites);
+  doc.refs = orderRefs(refsFromSources(doc.sources));
   doc.plain = blocks.filter((x) => x.kind !== 'code').map((x) => x.text).filter((t) => t !== '').join('\n\n');
   yield 'plain text';
   doc.textBlocks = ord; doc.markdown = yield* markdownSourceSteps(blocks);
@@ -663,6 +665,8 @@ function* parseBundleSteps(o: Obj, address: string): Generator<string, ReaderDoc
   else if (doc.kind === 'opinion') { doc.kicker = 'Opinion'; doc.byline = author === '' ? '' : `by ${author}`; doc.disclosure = author === '' ? NOTICE_OPINION : `${NOTICE_OPINION} Author: ${author}.`; }
   else doc.kicker = 'Texture';
   doc.dek = trim(str(pub.dek));
+  // Slice A's unified references (citations and related stories); an older bundle has none and keeps the rows built from its citations.
+  if (Array.isArray(o.references) && o.references.length > 0) doc.refs = orderRefs(refsFromReferences(o.references, doc.sources));
   const version = obj(o.version) ? o.version : {};
   let rev = intOf(nav.revision) ?? intOf(version.revision) ?? intOf(payload.revision) ?? 0;
   const latest = Math.min(Math.max(0, intOf(nav.latest) ?? rev), MAX_VERSIONS);

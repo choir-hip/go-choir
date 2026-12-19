@@ -1,38 +1,36 @@
-/* "More on this": the related stories drawn at the end of a published
-   story, inside the scrolling article (texture-related-stories.ts). */
+/* "Sources & related stories": what a published story cites and the stories
+   related to it, one list at the end of the scrolling article
+   (texture-references.ts). Typography and spacing only: no rule, no box. */
 
-.rendered-doc .related-stories {
+.rendered-doc .references {
   margin: 2.2rem 0 0.4rem;
-  padding-top: 1.1rem;
-  border-top: 1px solid var(--choir-border-strong);
 }
 
-.rendered-doc .related-stories-heading {
-  margin: 0 0 0.6rem;
-  color: var(--choir-text-muted, var(--choir-text-primary));
-  font-size: 0.78rem;
-  font-weight: 760;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.rendered-doc .references-heading {
+  margin: 0 0 0.5rem;
+  color: var(--choir-text-primary);
+  font-size: 1.15rem;
+  font-weight: 700;
 }
 
-.rendered-doc .related-stories ul.related-stories-list {
+.rendered-doc .references ul.references-list {
   display: grid;
-  gap: 0.2rem;
+  gap: 0.1rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.rendered-doc .related-stories-item {
+.rendered-doc .reference-item {
   margin: 0;
   padding: 0;
 }
 
-.rendered-doc a.related-story {
+.rendered-doc .reference-link {
   display: block;
   min-width: 0;
-  padding: 0.62rem 0.7rem;
+  padding: 0.55rem 0.7rem;
+  margin: 0 -0.7rem;
   border-radius: 8px;
   color: var(--choir-text-primary);
   text-decoration: none;
@@ -40,22 +38,32 @@
   overflow-wrap: anywhere;
 }
 
-.rendered-doc a.related-story:hover,
-.rendered-doc a.related-story:focus-visible {
+.rendered-doc a.reference-link:hover,
+.rendered-doc a.reference-link:focus-visible {
   background: var(--choir-state-hover);
   outline: none;
 }
 
-.rendered-doc a.related-story:focus-visible {
+.rendered-doc a.reference-link:focus-visible {
   box-shadow: inset 0 0 0 2px var(--choir-accent);
 }
 
-.rendered-doc .related-story-title {
+.rendered-doc .reference-label {
+  display: block;
+  margin-bottom: 0.15rem;
+  color: var(--choir-text-muted, var(--choir-text-primary));
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.rendered-doc .reference-title {
   display: block;
   font-weight: 720;
 }
 
-.rendered-doc .related-story-dek {
+.rendered-doc .reference-excerpt {
   display: -webkit-box;
   margin-top: 0.15rem;
   overflow: hidden;
@@ -65,11 +73,24 @@
   -webkit-box-orient: vertical;
 }
 
-.rendered-doc .related-story-meta {
+.rendered-doc .references-toggle {
   display: block;
-  margin-top: 0.2rem;
-  color: var(--choir-text-muted, var(--choir-text-primary));
-  font-size: 0.74rem;
+  margin: 0.4rem 0 0;
+  padding: 0.45rem 0;
+  border: 0;
+  background: none;
+  color: var(--choir-accent);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 650;
+  cursor: pointer;
+  text-align: left;
+}
+
+.rendered-doc .references-toggle:hover,
+.rendered-doc .references-toggle:focus-visible {
+  text-decoration: underline;
+  outline: none;
 }
 
 /* The AI-written disclosure at the bottom of an Autopaper story, before the

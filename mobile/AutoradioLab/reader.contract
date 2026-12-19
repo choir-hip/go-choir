@@ -7,9 +7,9 @@
 // A citation is a tappable pill (no hover): the card opens under its paragraph and pushes the text down; "Open source" opens
 // the source page in place, over the story and above the bar (WebLayer), with no sheet between. A transclusion of another Texture is a nested card that opens as its own page.
 // testIds: page-title, reader-menu, reader-versions, reader-block-<id>, reader-cite-<anchor>, reader-card-<anchor>,
-//          reader-card-source-<anchor>, reader-card-open-<anchor>, reader-source-<n>, reader-sources, reader-related-<address>,
+//          reader-card-source-<anchor>, reader-card-open-<anchor>, reader-sources, reader-reference-<key>, reader-refs-toggle,
 //          reader-sheet(-layer, -scrim), reader-web(-view; the host, close, read, add and safari are in content.contract), reader-revising, reader-stop, reader-aim, reader-aim-clear, reader-md, reader-newer.
-use Theme, ReaderDoc, ReaderBlock, ReaderRun, ReaderCite from "@choir/autoradio"
+use Theme, ReaderDoc, ReaderBlock, ReaderRun, ReaderCite, ReaderRef from "@choir/autoradio"
 use ReaderAimInfo, ReaderFollowInfo from "./reader-types.contract"
 use PageScroll, Card, Layer, Btn, BarClear, Breath from "./ui.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
@@ -337,6 +337,42 @@ component MenuSheet
           text "Reload" font-family=th.fontAction font-size="-exact-body" font-weight=600 color=th.fg flex=1 text-align="left"
           image "symbol:forward-chevron" color=th.muted
 
+// One row of "Sources & related stories": a quiet uppercase label (the citation numbers, CITED STORY, RELATED STORY or SOURCE · host), the headline and a two-line excerpt (reader-refs.ts guarantees a headline that is
+// not just the host). A story, cited or related, opens in the app as its own page; a source on the web opens in place. No rule, no box.
+component RefRow
+  inject
+    th: Theme
+    openLink: action
+    openPage: action
+  props
+    r: ReaderRef
+    k: number
+  view
+    if r.address != ""
+      button press=openPage(r.address, r.title) testId=`reader-reference-${r.key}` appearance="none" width="100%"
+        RefText(r=r, k=k)
+    else if r.url != ""
+      button press=openLink(r.url, r.host) testId=`reader-reference-${r.key}` appearance="none" width="100%"
+        RefText(r=r, k=k)
+    else
+      column testId=`reader-reference-${r.key}` width="100%"
+        RefText(r=r, k=k)
+
+component RefText
+  inject
+    th: Theme
+  props
+    r: ReaderRef
+    k: number
+  view
+    row align-items="center" gap=8 width="100%"
+      column padding="9px 0" gap=3 align-items="flex-start" flex=1 min-width=0
+        text ((r.kind == "related" or r.citationLabel == "") ? r.metaLabel : `${r.citationLabel} · ${r.metaLabel}`) font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.6 text-transform="uppercase" color=th.muted text-align="left" line-clamp=1
+        text r.title font-family=th.fontHead font-size=remv(1.0625 * k) font-weight=600 line-height=1.25 color=th.fg text-align="left" line-clamp=3
+        if r.excerpt != ""
+          text r.excerpt font-family=th.fontText font-size="-exact-subheadline" line-height=1.4 color=th.muted text-align="left" line-clamp=2
+      image "symbol:forward-chevron" color=th.muted
+
 // ---------------------------------------------------------------------------------------------------------------------
 component ReaderBody
   inject
@@ -353,6 +389,9 @@ component ReaderBody
     showSheet: action
     openLink: action
     openPage: action
+    refsOpen: bool
+    refsFor: string
+    toggleRefs: action
     stopRevision: action
     clearAim: action
     mdPress: action
@@ -421,36 +460,15 @@ component ReaderBody
             // the end: disclosure, sources, related
             if rdoc.disclosure != ""
               text rdoc.disclosure testId="reader-disclosure" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.45 color=th.muted margin-top=remv(1.2)
-            if rdoc.sources.length > 0
+            // one list of what the story cites and the stories related to it: the first six rows hold both kinds, the rest open on a tap
+            if rdoc.refs.length > 0
               column id="reader-sources" testId="reader-sources" width="100%" margin-top=remv(1.6) gap=2
-                text "Sources" role="heading" aria-level=2 font-family=th.fontHead font-size=remv(1.1875 * k) font-weight=600 color=th.fg margin-bottom=6
-                for s in rdoc.sources key=s.number
-                  if s.kind == "texture"
-                    button press=openPage(s.target, s.title) testId=`reader-source-${s.number}` appearance="none" width="100%"
-                      row padding="8px 0" gap=10 align-items="flex-start" width="100%"
-                        text `${s.number}` font-family=th.fontLabel font-size="-exact-footnote" color=th.accent width="1.5rem" text-align="center" font-variant-numeric="tabular-nums"
-                        column flex=1 min-width=0 gap=2 align-items="flex-start"
-                          text s.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left"
-                          text "Another Texture. Opens as a page" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="left"
-                        image "symbol:forward-chevron" color=th.muted
-                  else
-                    button press=openLink(s.url, s.host) testId=`reader-source-${s.number}` appearance="none" width="100%"
-                      row padding="8px 0" gap=10 align-items="flex-start" width="100%"
-                        text `${s.number}` font-family=th.fontLabel font-size="-exact-footnote" color=th.accent width="1.5rem" text-align="center" font-variant-numeric="tabular-nums"
-                        column flex=1 min-width=0 gap=2 align-items="flex-start"
-                          text s.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left"
-                          text s.host font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="left"
-                        image "symbol:forward-chevron" color=th.muted
-            if rdoc.related.length > 0
-              column width="100%" margin-top=remv(1.6) gap=2
-                text "More on this" role="heading" aria-level=2 font-family=th.fontHead font-size=remv(1.1875 * k) font-weight=600 color=th.fg margin-bottom=6
-                for r in rdoc.related key=r.address
-                  button press=openPage(r.address, r.title) testId=`reader-related-${r.address}` appearance="none" width="100%"
-                    row align-items="center" gap=8 width="100%"
-                      column padding="8px 0" gap=2 align-items="flex-start" flex=1 min-width=0
-                        text r.title font-family=th.fontHead font-size=remv(1.0625 * k) font-weight=600 line-height=1.25 color=th.fg text-align="left"
-                        text r.dek font-family=th.fontText font-size="-exact-subheadline" line-height=1.4 color=th.muted text-align="left" line-clamp=2
-                      image "symbol:forward-chevron" color=th.muted
+                text "Sources & related stories" role="heading" aria-level=2 font-family=th.fontHead font-size=remv(1.1875 * k) font-weight=600 color=th.fg margin-bottom=6
+                for r in rdoc.refs.slice(0, (refsOpen and refsFor == address) ? rdoc.refs.length : 6) key=r.key
+                  RefRow(r=r, k=k)
+                if rdoc.refs.length > 6
+                  button press=toggleRefs(address) testId="reader-refs-toggle" appearance="none" width="100%"
+                    text ((refsOpen and refsFor == address) ? "Show fewer" : `Show all ${rdoc.refs.length} sources & related stories`) font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent text-align="left" padding="10px 0"
           BarClear()
       // the desk is writing a new version: this overlay sits above the scroller (outside its native content inset), so it uses the document's inset
       if rdoc.revising

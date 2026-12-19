@@ -1,5 +1,8 @@
-// "More on this": the other published stories about the subject of the one
+// The related stories: the other published stories about the subject of the one
 // being read (docs/reports/related-stories-graph-design-2026-10-19.md, 5.8).
+// They are drawn with the story's citations as one "Sources & related stories"
+// section (texture-references.ts); this module fetches and filters the list and
+// reads a click on one of its links.
 //
 // The list is served by GET /api/platform/publications/related, computed
 // from the object graph in Store B and cached for five minutes. The reader
@@ -11,10 +14,9 @@
 // is rendered into that HTML after the last paragraph rather than placed
 // beside the article.
 
-import { AUTOPAPER_SECTIONS, parsePublicationRoute, storyPath } from '../../lib/app-sdk';
-import { escapeHTML } from '../../lib/app-sdk';
+import { parsePublicationRoute } from '../../lib/app-sdk';
 
-/** The most links the block shows, whatever the server sends. */
+/** The most related links the server's list may add, whatever it sends. */
 export const RELATED_MAX_LINKS = 5;
 
 export type RelatedLink = {
@@ -89,48 +91,6 @@ export function relatedAgeLabel(updatedAt: string | undefined, now: number = Dat
   const days = Math.floor(hours / 24);
   if (days <= 14) return `${days} d ago`;
   return new Date(ms).toISOString().slice(0, 10);
-}
-
-function sectionLabel(id: string | undefined): string {
-  return AUTOPAPER_SECTIONS.find((s) => s.id === id && id !== 'front')?.label || '';
-}
-
-/**
- * The block, as HTML for the article. Everything the server sent is
- * escaped. Empty when there is nothing to show: no heading, no placeholder.
- * Each link is a real anchor to /pub/texture/<slug>, so a reader can open it
- * in a new tab; a plain click is taken over by the reader
- * (relatedLinkTarget).
- */
-export function renderRelatedHTML(related: RelatedStories | null | undefined, now: number = Date.now()): string {
-  const links = visibleRelatedLinks(related);
-  if (links.length === 0) return '';
-  const items = links
-    .map((link) => {
-      const bare = String(link.route.bare);
-      const { slug } = parsePublicationRoute(bare);
-      const title = String(link.title).trim();
-      const dek = String(link.dek || '').trim();
-      const meta = [relatedAgeLabel(link.updated_at, now), sectionLabel(link.section)].filter(Boolean).join(' · ');
-      return (
-        `<li class="related-stories-item">` +
-        `<a class="related-story" href="${escapeHTML(storyPath(slug))}" data-related-link` +
-        ` data-related-route="${escapeHTML(bare)}" data-related-title="${escapeHTML(title)}"` +
-        ` data-related-publication-id="${escapeHTML(link.publication_id || '')}"` +
-        ` data-related-reason="${escapeHTML(link.reason || '')}">` +
-        `<span class="related-story-title">${escapeHTML(title)}</span>` +
-        (dek ? `<span class="related-story-dek">${escapeHTML(dek)}</span>` : '') +
-        (meta ? `<span class="related-story-meta">${escapeHTML(meta)}</span>` : '') +
-        `</a></li>`
-      );
-    })
-    .join('');
-  return (
-    `<section class="related-stories" data-texture-related contenteditable="false">` +
-    `<h2 class="related-stories-heading">More on this</h2>` +
-    `<ul class="related-stories-list">${items}</ul>` +
-    `</section>`
-  );
 }
 
 /**

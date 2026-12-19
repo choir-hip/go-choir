@@ -82,7 +82,8 @@
     publishedCitationPayload as publishedCitationPayloadFromContext,
     titleForPublishedBundle,
   } from './texture-publication-context';
-  import { fetchRelatedStories, relatedLinkTarget, renderRelatedHTML } from './texture-related-stories';
+  import { fetchRelatedStories, relatedLinkTarget } from './texture-related-stories';
+  import { orderReferences, referencesToggleTarget, renderReferencesHTML, unifyReferences } from './texture-references';
   import './texture-source-flow.css';
   import './texture-published-citations.css';
   import './texture-related-stories.css';
@@ -153,12 +154,14 @@
   let publishedDerivativeActive = false;
   let publishedTransclusions = [];
   let publishedProposal = null;
-  // "More on this": the related stories of the open published story, asked
+  // "Sources & related stories": the related stories of the open published story, asked
   // for after the article renders (texture-related-stories.ts). relatedBare
   // is the story the list belongs to; relatedToken drops a late answer.
   let publishedRelated = null;
   let relatedBare = '';
   let relatedToken = 0;
+  // The unified Sources & related stories list shows its first six rows; the button shows them all (for the open story only).
+  let referencesExpanded = false;
   let publishedActionPending = false;
   let publishResult = null;
   let publishMenuOpen = false;
@@ -931,6 +934,7 @@
     toolbarHideSettleUntil = 0;
     sourcePanelOpen = false;
     publishedSourcesOpen = false;
+    referencesExpanded = false;
     sourceDiagnosis = null;
     sourceDiagnosisPending = false;
     modelProvenance = null;
@@ -1757,6 +1761,13 @@
       void handleRevertClick(event.target, fetchWithRenewal, (text) => window.confirm(text));
       return;
     }
+    if (referencesToggleTarget(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      referencesExpanded = !referencesExpanded;
+      if (!referencesExpanded) void tick().then(() => editorSurface?.querySelector?.('[data-texture-references]')?.scrollIntoView?.({ block: 'nearest' }));
+      return;
+    }
     const related = relatedLinkTarget(event);
     if (related) {
       event.preventDefault();
@@ -2019,7 +2030,7 @@
   $: sourceDecisions = sourceDecisionEvidence(sourceDiagnosis);
   $: editEvidence = sourceEditEvidence(currentRevision, sourceDiagnosis);
   $: renderedMarkdown = renderDocumentHTML(editorValue, editorBodyDoc, publishedCitations);
-  $: relatedHTML = isPublishedReadOnly && publishedBundle ? renderRelatedHTML(publishedRelated) : '';
+  $: relatedHTML = isPublishedReadOnly && publishedBundle ? renderReferencesHTML(orderReferences(unifyReferences(publishedBundle, publishedCitations, publishedRelated)), referencesExpanded) : '';
   // The closing line is the AI-written label of an Autopaper story or the
   // human-author notice of an opinion piece, chosen by the server's record
   // (owner notes §28). An opinion piece also opens with its Opinion label.

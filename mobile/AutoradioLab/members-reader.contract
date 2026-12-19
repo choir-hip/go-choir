@@ -29,6 +29,12 @@ members Autoradio
 
   // Open citation cards, keyed "<address>|<anchor>": several can be open, and a card is open for one page only.
   state openCites: string[] = []
+  // "Sources & related stories" shows its first six rows; `refsOpen` shows them all, for the page `refsFor` (another story starts collapsed again).
+  state refsOpen = false
+  state refsFor = ""
+  action toggleRefs(address: string)
+    refsOpen = refsFor == address ? refsOpen == false : true
+    refsFor = address
   // The sheet over the reader: "" | "menu" | "versions", for the page `sheetFor`.
   state sheet = ""
   state sheetFor = ""

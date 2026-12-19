@@ -651,7 +651,7 @@ bad "mail: no error screen" '\[mail-status\] "(Could not|You are offline)' "$SV"
 bad "reader: no error message" '\[reader-message\] "(Could not|Sign in)' "$RD"
 chk "reader: body blocks" '\[reader-block-' "$RD"
 # "more on this" depends on the live stories (some have no related items: two runs lacked it with everything else fine), so it is told, not required
-if grep -qE '\[reader-related-pub:' "$RD"; then echo "ok: reader: more on this"; else echo "info: reader: neither story had a 'more on this' list (live content, not a defect)"; fi
+if grep -qE 'RELATED STORY' "$RD"; then echo "ok: reader: related stories are in the unified list"; else echo "info: reader: neither story had a related story in 'Sources & related stories' (live content, not a defect)"; fi
 # "Hear it" depends on the live stories (a story has clips only when a podcast discussed it), so it is told, not required; but when the heading is drawn it must carry its rows
 # (the shared storyClips answers it, not the native reader), each with its Play button, so a heading over nothing fails here.
 # The public clip set says whether the story the drive opened (STORY1) has clips: when it does the heading is REQUIRED (a broken hearClips wiring or a refused row fails here, not skipped); when it does not, or the route is
@@ -674,8 +674,8 @@ if [ -n "$READER_STORY" ]; then
   if out=$(blocks_have_text "$R1" 2); then echo "ok: reader: the text is there (the first two blocks carry sentences)"; else echo "MISSING: reader: the text is there: $out"; FAILS="$FAILS [reader text]"; fi
   chk "reader: the kicker and the disclosure (a story from the paper)" '\[reader-disclosure\] "Written by AI' "$R1"
   chk "reader: a citation mark is in the text" '\[reader-cite-' "$R1"
-  chk "reader: the Sources list is there and has a row" '\[reader-source-1\]' "$R1"
-  if grep -qE '\[reader-related-pub:' "$R1"; then echo "ok: reader: related stories listed"; else echo "info: reader: this story had no related list (live content)"; fi
+  chk "reader: the Sources & related stories list is there and has a row" '\[reader-reference-' "$R1"
+  if grep -qE 'RELATED STORY' "$R1"; then echo "ok: reader: related stories listed in the unified list"; else echo "info: reader: this story had no related story in the unified list (live content)"; fi
   [ -n "$CITE1" ] && chk "reader: tapping a citation opens its card" '\[reader-card-[^]]*\]' "$R2"
   chk "reader: the page menu opens" '\[reader-menu-versions\]' "$R2"
   chk "reader: the Versions sheet lists a version or says there is one" '\[reader-version-[0-9]+\]|This page has one version' "$R2"
