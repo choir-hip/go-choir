@@ -127,4 +127,13 @@ describe('G4 the launcher menu is glassy like the bottom dock', () => {
     expect(launcher).toContain('min-height=64 padding="6px 2px"');
     expect(launcher).toContain('testId=`launcher-open-${address}`');
   });
+  test('opening the launcher casts no grey veil over the screen while keeping tap-outside-to-close', () => {
+    const app = read('app.contract');
+    const line = app.split('\n').find((l) => l.includes('testId="layer-scrim"')) ?? '';
+    expect(line).toContain('background-color="transparent"');
+    expect(line).toContain('press=hideLayer');
+    expect(line).not.toContain('background-color=th.fg');
+    expect(line).not.toContain('behindDim3');
+    expect(line).not.toContain('opacity=');
+  });
 });

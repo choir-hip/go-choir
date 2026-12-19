@@ -524,9 +524,9 @@ component Autoradio
       // the content row is expanded: a tap on the page puts it away (a barely-there veil so the tap lands; the page does not dim)
       if ctlUp and layer == ""
         box testId="content-scrim" position="absolute" inset=0 z-index=9 background-color=th.fg opacity=0.02 press=ctlHide aria-label="Close the controls"
-      // a sheet is up (the launcher or the player): the page dims behind it; a tap on it puts the sheet away
+      // the launcher is up: an invisible tap catcher puts it away without casting a grey veil over the page (owner, 2026-12-18)
       if layer != ""
-        box testId="layer-scrim" position="absolute" inset=0 background-color=th.fg opacity=(max(th.behindDim3, 0.4)) press=hideLayer
+        box testId="layer-scrim" position="absolute" inset=0 background-color="transparent" press=hideLayer aria-label="Close the launcher"
       // elevation 2: the glass bar, always on top, with the launcher and the player rising from it
       BarShell()
       // The sheet in front of a signed-out ask (consent.contract).
