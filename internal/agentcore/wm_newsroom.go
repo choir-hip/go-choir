@@ -28,13 +28,136 @@ import (
 //     blocking HandleSourcePollDue or deskEgress, strictly skipping replayed and
 //     owner-private captures).
 
+// wmStoryOpenCastMeta is the optional sparse-beat routing metadata a story
+// opening Cast may carry in its JSON statement or commitment subject refs.
+type wmStoryOpenCastMeta struct {
+	beatSlug string
+	beat     string
+	entities []string
+	tags     []string
+	captures []string
+}
+
+func wmParseStringListRaw(raw json.RawMessage) []string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return nil
+	}
+	var arr []string
+	if json.Unmarshal([]byte(s), &arr) == nil {
+		return arr
+	}
+	var single string
+	if json.Unmarshal([]byte(s), &single) == nil {
+		return wmParseCommaList(single)
+	}
+	return nil
+}
+
+func wmParseCommaList(s string) []string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	if strings.HasPrefix(s, "[") {
+		var arr []string
+		if json.Unmarshal([]byte(s), &arr) == nil {
+			return arr
+		}
+	}
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if v := strings.TrimSpace(p); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func wmStoryOpenCastMetaFromRaw(probe map[string]json.RawMessage) wmStoryOpenCastMeta {
+	var m wmStoryOpenCastMeta
+	takeString := func(keys ...string) string {
+		for _, k := range keys {
+			raw, ok := probe[k]
+			if !ok {
+				continue
+			}
+			var s string
+			if json.Unmarshal(raw, &s) == nil {
+				if v := strings.TrimSpace(s); v != "" {
+					return v
+				}
+			}
+		}
+		return ""
+	}
+	takeList := func(keys ...string) []string {
+		for _, k := range keys {
+			raw, ok := probe[k]
+			if !ok {
+				continue
+			}
+			if vals := wmParseStringListRaw(raw); len(vals) > 0 {
+				return vals
+			}
+		}
+		return nil
+	}
+	m.beatSlug = takeString("beat_slug")
+	m.beat = takeString("beat")
+	m.entities = append(m.entities, takeList("topic_entities", "entities")...)
+	m.tags = append(m.tags, takeList("topic_tags", "tags")...)
+	m.captures = append(m.captures, takeList("captures")...)
+	return m
+}
+
+func wmStoryOpenResolveInputs(snap *worldmachine.Snapshot, meta wmStoryOpenCastMeta, committed *types.CommitmentRecord, in yaegikernel.StagedIntent) (entities, tags []string) {
+	entities = append(entities, meta.entities...)
+	tags = append(tags, meta.tags...)
+	captures := append([]string(nil), meta.captures...)
+	captures = append(captures, in.Captures...)
+	if committed != nil {
+		if committed.Cast != nil {
+			captures = append(captures, committed.Cast.Captures...)
+		}
+		if refs := committed.SubjectRefs; len(refs) > 0 {
+			for _, k := range []string{"topic_entities", "entities"} {
+				entities = append(entities, wmParseCommaList(refs[k])...)
+			}
+			for _, k := range []string{"topic_tags", "tags"} {
+				tags = append(tags, wmParseCommaList(refs[k])...)
+			}
+		}
+	}
+	if snap != nil {
+		for _, capID := range captures {
+			capID = strings.TrimSpace(capID)
+			if capID == "" {
+				continue
+			}
+			srcID := capID
+			if !strings.HasPrefix(srcID, "capture:") {
+				srcID = worldmachine.CaptureSourceID(capID)
+			}
+			if src, ok := snap.Sources[srcID]; ok {
+				entities = append(entities, src.Mentions...)
+			}
+		}
+	}
+	return entities, tags
+}
+
 // wmOpenedStoryBeatAndLabel resolves any beat slug and story label carried on a
 // story-opening Cast so inbox_records attaches newly opened stories directly
 // under an already-registered desk:newsroom:beat:<slug> (or
 // desk:newsroom:offbeats when absent or unregistered, never minting new
 // persistent beat entities from untrusted cell text) rather than locking
-// immutable ParentEntityID to desk:management.
-func wmOpenedStoryBeatAndLabel(rec *types.RunRecord, scope ReductionScope, in yaegikernel.StagedIntent, committed *types.CommitmentRecord) (beatSlug, label string) {
+// immutable ParentEntityID to desk:management. When the Cast carries no
+// explicit beat slug, the pure read-only ResolveBeat router resolves the
+// deepest live matching seeded beat from the story's entities/tags (statement
+// metadata, subject refs, and the mentions of its named captures).
+func wmOpenedStoryBeatAndLabel(ctx context.Context, rt *Runtime, rec *types.RunRecord, scope ReductionScope, in yaegikernel.StagedIntent, committed *types.CommitmentRecord) (beatSlug, label string) {
 	candidate := ""
 	if author := wmAuthorEntityID(rec, scope.FromRole, scope.DeskAgentID); worldmachine.IsNewsroomBeat(author) {
 		candidate = worldmachine.NewsroomBeatSlug(author)
@@ -47,25 +170,38 @@ func wmOpenedStoryBeatAndLabel(rec *types.RunRecord, scope ReductionScope, in ya
 			}
 		}
 	}
-	if candidate == "" {
-		raw := strings.TrimSpace(in.Statement)
-		if strings.HasPrefix(raw, "{") {
-			var meta struct {
-				BeatSlug string `json:"beat_slug"`
-				Beat     string `json:"beat"`
-			}
-			if err := json.Unmarshal([]byte(raw), &meta); err == nil {
-				if v := strings.TrimSpace(meta.BeatSlug); v != "" {
-					candidate = v
-				} else if v := strings.TrimSpace(meta.Beat); v != "" {
-					candidate = v
-				}
-			}
+	var meta wmStoryOpenCastMeta
+	if raw := strings.TrimSpace(in.Statement); strings.HasPrefix(raw, "{") {
+		var probe map[string]json.RawMessage
+		if json.Unmarshal([]byte(raw), &probe) == nil {
+			meta = wmStoryOpenCastMetaFromRaw(probe)
 		}
 	}
-	if candidate != "" && candidate != worldmachine.NewsroomOffbeatsEntityID && !strings.EqualFold(candidate, worldmachine.NewsroomRoleOffbeats) {
+	if candidate == "" {
+		if meta.beatSlug != "" {
+			candidate = meta.beatSlug
+		} else if meta.beat != "" {
+			candidate = meta.beat
+		}
+	}
+	explicit := candidate != ""
+	if explicit && candidate != worldmachine.NewsroomOffbeatsEntityID && !strings.EqualFold(candidate, worldmachine.NewsroomRoleOffbeats) {
 		if norm, err := worldmachine.NormalizeBeatSlug(candidate); err == nil {
 			beatSlug = norm
+		}
+	}
+	if !explicit && rt != nil && rt.store != nil && strings.TrimSpace(scope.OwnerID) != "" {
+		computerID := strings.TrimSpace(scope.ComputerID)
+		if computerID == "" {
+			computerID = rt.TextureComputerID()
+		}
+		if computerID != "" {
+			if snap, err := rt.store.WorldMachine(scope.OwnerID, computerID).Snapshot(wmKernelContext(ctx)); err == nil && snap != nil {
+				entities, tags := wmStoryOpenResolveInputs(snap, meta, committed, in)
+				if beatID, slug := worldmachine.ResolveBeatForSnapshot(snap, entities, tags); beatID != "" && beatID != worldmachine.NewsroomOffbeatsEntityID && slug != "" {
+					beatSlug = slug
+				}
+			}
 		}
 	}
 	label = strings.TrimSpace(in.Objective)

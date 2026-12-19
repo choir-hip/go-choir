@@ -900,7 +900,7 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 					recPtr = &records[i]
 					openedAt = wmRecordCommittedAt(records[i])
 				}
-				beatSlug, storyLabel := wmOpenedStoryBeatAndLabel(r.rec, r.scope, in, recPtr)
+				beatSlug, storyLabel := wmOpenedStoryBeatAndLabel(ctx, rt, r.rec, r.scope, in, recPtr)
 				if _, wmErr := rt.RegisterNewsroomStory(ctx, r.scope.OwnerID, r.scope.ComputerID, docID, beatSlug, storyLabel, openedAt); wmErr != nil {
 					log.Printf("worldmachine: register newsroom story lineage %s: %v", docID, wmErr)
 				}

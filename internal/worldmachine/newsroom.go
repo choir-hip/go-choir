@@ -63,6 +63,8 @@ const (
 	NewsroomEmergentKey    = "emergent"
 	NewsroomClusterKeyMeta = "cluster_key"
 	NewsroomStoryDocIDKey  = "doc_id"
+	NewsroomBeatOriginKey  = "beat_origin"
+	NewsroomSeedRefKey     = "seed_ref"
 
 	// NewsroomRole values.
 	NewsroomRoleFront    = "front"
@@ -77,6 +79,8 @@ const (
 	NewsroomSurpriseCastTargetKind  = "newsroom_surprise_cast"
 	NewsroomBeatPromotionTag        = "newsroom:beat_promotion"
 	NewsroomBeatPromotionTargetKind = "newsroom_beat_promotion"
+	NewsroomBeatLifecycleTag        = "newsroom:beat_lifecycle"
+	NewsroomBeatLifecycleTargetKind = "newsroom_beat_lifecycle"
 
 	// DefaultSurpriseThreshold is the minimum surprise magnitude in [0, 1] that
 	// triggers casting a surprise down from a parent desk to a child beat/story.
@@ -290,13 +294,22 @@ func NewsroomFrontScoreEventID(scorerDeskID, forecastEventID string, direction S
 
 // NewsroomBeatSpec describes a beat or sub-beat desk in the newsroom tree.
 type NewsroomBeatSpec struct {
-	Slug           string   `json:"slug"`
-	Label          string   `json:"label,omitempty"`
-	ParentBeatSlug string   `json:"parent_beat_slug,omitempty"` // empty -> parent is desk:newsroom:front
-	TopicEntities  []string `json:"topic_entities,omitempty"`
-	TopicTags      []string `json:"topic_tags,omitempty"`
-	Emergent       bool     `json:"emergent,omitempty"`
-	ClusterKey     string   `json:"cluster_key,omitempty"`
+	Slug           string     `json:"slug"`
+	Label          string     `json:"label,omitempty"`
+	ParentBeatSlug string     `json:"parent_beat_slug,omitempty"` // empty -> parent is desk:newsroom:front
+	TopicEntities  []string   `json:"topic_entities,omitempty"`
+	TopicTags      []string   `json:"topic_tags,omitempty"`
+	Emergent       bool       `json:"emergent,omitempty"`
+	ClusterKey     string     `json:"cluster_key,omitempty"`
+	BeatOrigin     BeatOrigin `json:"beat_origin,omitempty"`
+	SeedRef        string     `json:"seed_ref,omitempty"`
+}
+
+// NewsroomBeatOptions carries optional append-once provenance metadata stamped
+// on a newly registered beat. Zero values preserve the legacy registration.
+type NewsroomBeatOptions struct {
+	BeatOrigin BeatOrigin
+	SeedRef    string
 }
 
 // NewsroomBootstrapResult reports which newsroom entities were newly registered
@@ -388,6 +401,19 @@ func makeBeatEntity(spec NewsroomBeatSpec, at time.Time) (Entity, error) {
 	}
 	if ck := strings.TrimSpace(spec.ClusterKey); ck != "" {
 		meta[NewsroomClusterKeyMeta] = ck
+	}
+	origin := spec.BeatOrigin
+	if origin == "" && spec.Emergent {
+		origin = BeatOriginEmergent
+	}
+	if origin != "" {
+		if !origin.Valid() {
+			return Entity{}, fmt.Errorf("%w: invalid beat_origin %q", ErrInvalidInput, origin)
+		}
+		meta[NewsroomBeatOriginKey] = string(origin)
+	}
+	if ref := strings.TrimSpace(spec.SeedRef); ref != "" {
+		meta[NewsroomSeedRefKey] = ref
 	}
 	return Entity{
 		ID:             NewsroomBeatPrefix + slug,
@@ -510,6 +536,19 @@ func BootstrapNewsroomTree(ctx context.Context, wm *Store, beats []NewsroomBeatS
 // RegisterNewsroomBeat idempotently registers one beat (or sub-beat) along with
 // its ancestor chain up to desk:newsroom:front.
 func RegisterNewsroomBeat(ctx context.Context, wm *Store, spec NewsroomBeatSpec, at time.Time) (Entity, error) {
+	return RegisterNewsroomBeatWithOptions(ctx, wm, spec, NewsroomBeatOptions{}, at)
+}
+
+// RegisterNewsroomBeatWithOptions idempotently registers one beat (or sub-beat)
+// along with its ancestor chain, applying optional origin/seed-ref metadata on
+// creation. Existing beats are never rewritten (append-once entities).
+func RegisterNewsroomBeatWithOptions(ctx context.Context, wm *Store, spec NewsroomBeatSpec, opts NewsroomBeatOptions, at time.Time) (Entity, error) {
+	if opts.BeatOrigin != "" {
+		spec.BeatOrigin = opts.BeatOrigin
+	}
+	if ref := strings.TrimSpace(opts.SeedRef); ref != "" {
+		spec.SeedRef = ref
+	}
 	if at.IsZero() {
 		at = time.Now().UTC()
 	} else {
@@ -851,49 +890,56 @@ type NewsroomCastDecision struct {
 // emergent-beat detection, and NewsroomTreeSnapshot all run in O(|Entities| +
 // |Events| + |Backings| + |Sources|).
 type newsroomIndex struct {
-	snap              *Snapshot
-	backingsByEvent   map[string][]string
-	sourcesByEntity   map[string][]attachedSource
-	validatedScores   []Event
-	scoresByForecast  map[string][]Event
-	scoresBySubject   map[string][]Event
+	snap                 *Snapshot
+	backingsByEvent      map[string][]string
+	sourcesByEntity      map[string][]attachedSource
+	validatedScores      []Event
+	scoresByForecast     map[string][]Event
+	scoresBySubject      map[string][]Event
 	lessonsByScope       map[string][]Event
 	ownActiveLessonCount map[string]int
 	retractedLessons     map[string]bool
-	beatTopicEntities map[string]map[string]struct{} // beatID -> entity set
-	beatTopicTags     map[string]map[string]struct{} // beatID -> tag set
-	beatsByParent     map[string][]string            // parentID -> sorted child beat IDs
-	storiesByParent   map[string][]string            // parentID -> sorted child story IDs
-	storyEntities     map[string]map[string]struct{} // storyID -> entity set
-	ownedByAnyBeat      map[string]bool                // entity handle owned by >= 1 non-offbeats beat
-	beatClusterKeys     map[string]bool                // cluster keys already promoted to a beat
-	citesByFrom         map[string][]string            // author-verified corroborating cites for Law L9
-	outletsCache        map[string][]string            // memoized Law L9 underlying outlets per event
-	settlementsByAuthor map[string][]string            // authorEntityID -> settled forecast event IDs
-	lessonCheckCache    map[string]ForecastCheck       // memoized ForecastCheck per lesson ID
+	beatTopicEntities    map[string]map[string]struct{} // beatID -> entity set
+	beatTopicTags        map[string]map[string]struct{} // beatID -> tag set
+	beatsByParent        map[string][]string            // parentID -> sorted child beat IDs
+	storiesByParent      map[string][]string            // parentID -> sorted child story IDs
+	storyEntities        map[string]map[string]struct{} // storyID -> entity set
+	ownedByAnyBeat       map[string]bool                // entity handle owned by >= 1 non-offbeats beat
+	beatClusterKeys      map[string]bool                // cluster keys already promoted to a beat
+	citesByFrom          map[string][]string            // author-verified corroborating cites for Law L9
+	outletsCache         map[string][]string            // memoized Law L9 underlying outlets per event
+	settlementsByAuthor  map[string][]string            // authorEntityID -> settled forecast event IDs
+	lessonCheckCache     map[string]ForecastCheck       // memoized ForecastCheck per lesson ID
+	subtreeTopics        map[string]beatTopicSet        // beatID -> union of own + descendant entities/tags
+	beatLifecycleLatest  map[string]beatLifecycleRecord // beatID -> latest lifecycle event
+	beatLifecycle        map[string]BeatLifecycleState  // beatID -> derived lifecycle state
+	beatSubtreeStories   map[string]int                 // beatID -> stories in subtree
+	beatSubtreeForecasts map[string]int                 // beatID -> forecasts authored in subtree
+	beatSubtreePromotion map[string]bool                // beatID -> promotion event in subtree
+	beatFoldedStories    map[string]int                 // beatID -> stories under dormant beats in subtree
 }
 
 func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
 	idx := &newsroomIndex{
-		snap:                snap,
-		backingsByEvent:     buildBackingsByEvent(snap),
-		sourcesByEntity:     buildSourcesByEntity(snap),
-		scoresByForecast:    make(map[string][]Event),
-		scoresBySubject:     make(map[string][]Event),
+		snap:                 snap,
+		backingsByEvent:      buildBackingsByEvent(snap),
+		sourcesByEntity:      buildSourcesByEntity(snap),
+		scoresByForecast:     make(map[string][]Event),
+		scoresBySubject:      make(map[string][]Event),
 		lessonsByScope:       make(map[string][]Event),
 		ownActiveLessonCount: make(map[string]int),
 		retractedLessons:     make(map[string]bool),
-		beatTopicEntities:   make(map[string]map[string]struct{}),
-		beatTopicTags:       make(map[string]map[string]struct{}),
-		beatsByParent:       make(map[string][]string),
-		storiesByParent:     make(map[string][]string),
-		storyEntities:       make(map[string]map[string]struct{}),
-		ownedByAnyBeat:      make(map[string]bool),
-		beatClusterKeys:     make(map[string]bool),
-		citesByFrom:         make(map[string][]string),
-		outletsCache:        make(map[string][]string),
-		settlementsByAuthor: make(map[string][]string),
-		lessonCheckCache:    make(map[string]ForecastCheck),
+		beatTopicEntities:    make(map[string]map[string]struct{}),
+		beatTopicTags:        make(map[string]map[string]struct{}),
+		beatsByParent:        make(map[string][]string),
+		storiesByParent:      make(map[string][]string),
+		storyEntities:        make(map[string]map[string]struct{}),
+		ownedByAnyBeat:       make(map[string]bool),
+		beatClusterKeys:      make(map[string]bool),
+		citesByFrom:          make(map[string][]string),
+		outletsCache:         make(map[string][]string),
+		settlementsByAuthor:  make(map[string][]string),
+		lessonCheckCache:     make(map[string]ForecastCheck),
 	}
 	if snap == nil {
 		return idx
@@ -1063,6 +1109,7 @@ func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
 	for author := range idx.settlementsByAuthor {
 		sort.Strings(idx.settlementsByAuthor[author])
 	}
+	idx.buildBeatGraphIndex()
 	return idx
 }
 
@@ -1505,8 +1552,8 @@ func evaluateSurpriseRoutingIndexed(idx *newsroomIndex, opts SurpriseCastOptions
 
 		if IsNewsroomFront(parentID) {
 			path = append(path, NewsroomFrontEntityID)
-			beatID := idx.matchChildBeat(NewsroomFrontEntityID, routeEnts, routeTags)
-			if beatID == "" {
+			resolvedBeatID, _ := ResolveBeat(idx, routeEnts, routeTags)
+			if resolvedBeatID == "" || resolvedBeatID == NewsroomOffbeatsEntityID {
 				targetChildID = NewsroomOffbeatsEntityID
 				targetBeatID = NewsroomOffbeatsEntityID
 				path = append(path, NewsroomOffbeatsEntityID)
@@ -1517,25 +1564,21 @@ func evaluateSurpriseRoutingIndexed(idx *newsroomIndex, opts SurpriseCastOptions
 					needsNewStory = true
 				}
 			} else {
-				targetChildID = beatID
-				targetBeatID = beatID
-				path = append(path, beatID)
-				// Walk down any deeper sub-beats owning the entities.
-				deepest := beatID
-				visited := map[string]bool{beatID: true}
-				for {
-					sub := idx.matchChildBeat(deepest, routeEnts, routeTags)
-					if sub == "" || visited[sub] {
-						break
-					}
-					visited[sub] = true
-					deepest = sub
-					targetBeatID = sub
-					path = append(path, sub)
+				chain := idx.beatChainBelow(NewsroomFrontEntityID, resolvedBeatID)
+				if len(chain) == 0 {
+					chain = []string{resolvedBeatID}
 				}
-				targetStoryID = idx.matchStoryUnder(deepest, routeEnts)
-				if targetStoryID == "" && deepest != beatID {
-					targetStoryID = idx.matchStoryUnder(beatID, routeEnts)
+				targetChildID = chain[0]
+				targetBeatID = resolvedBeatID
+				path = append(path, chain...)
+				targetStoryID = idx.matchStoryUnder(resolvedBeatID, routeEnts)
+				if targetStoryID == "" {
+					for i := len(chain) - 2; i >= 0; i-- {
+						if st := idx.matchStoryUnder(chain[i], routeEnts); st != "" {
+							targetStoryID = st
+							break
+						}
+					}
 				}
 				if targetStoryID != "" {
 					path = append(path, targetStoryID)
@@ -1547,11 +1590,28 @@ func evaluateSurpriseRoutingIndexed(idx *newsroomIndex, opts SurpriseCastOptions
 			// Parent is a beat desk: cast down to child sub-beat -> story, or offbeats if out-of-scope.
 			path = append(path, parentID)
 			sub := idx.matchChildBeat(parentID, routeEnts, routeTags)
+			if resolvedBeatID, _ := ResolveBeat(idx, routeEnts, routeTags); resolvedBeatID != "" &&
+				resolvedBeatID != NewsroomOffbeatsEntityID && resolvedBeatID != parentID &&
+				isSelfOrAncestor(idx.snap, parentID, resolvedBeatID) {
+				sub = resolvedBeatID
+			}
 			if sub != "" {
+				chain := idx.beatChainBelow(parentID, sub)
+				if len(chain) == 0 {
+					chain = []string{sub}
+				}
 				targetChildID = sub
 				targetBeatID = sub
-				path = append(path, sub)
+				path = append(path, chain...)
 				targetStoryID = idx.matchStoryUnder(sub, routeEnts)
+				if targetStoryID == "" {
+					for i := len(chain) - 2; i >= 0; i-- {
+						if st := idx.matchStoryUnder(chain[i], routeEnts); st != "" {
+							targetStoryID = st
+							break
+						}
+					}
+				}
 				if targetStoryID != "" {
 					path = append(path, targetStoryID)
 				} else {
@@ -2760,6 +2820,9 @@ type NewsroomNodeView struct {
 	Slug                 string                  `json:"slug,omitempty"`
 	ParentEntityID       string                  `json:"parent_entity_id,omitempty"`
 	Emergent             bool                    `json:"emergent,omitempty"`
+	Lifecycle            BeatLifecycleState      `json:"lifecycle,omitempty"`
+	BeatOrigin           BeatOrigin              `json:"beat_origin,omitempty"`
+	FoldedStoryCount     int                     `json:"folded_story_count,omitempty"`
 	TopicEntities        []string                `json:"topic_entities,omitempty"`
 	TopicTags            []string                `json:"topic_tags,omitempty"`
 	OwnLessons           []NewsroomLessonSummary `json:"own_lessons,omitempty"`
@@ -2984,6 +3047,9 @@ func NewsroomTreeSnapshot(snap *Snapshot) NewsroomTreeView {
 			Slug:                 NewsroomBeatSlug(beatID),
 			ParentEntityID:       ent.ParentEntityID,
 			Emergent:             strings.EqualFold(ent.Metadata[NewsroomEmergentKey], "true"),
+			Lifecycle:            idx.beatLifecycleFor(beatID),
+			BeatOrigin:           beatOriginOfEntity(ent),
+			FoldedStoryCount:     idx.beatFoldedStories[beatID],
 			TopicEntities:        mapKeysSorted(idx.beatTopicEntities[beatID]),
 			TopicTags:            mapKeysSorted(idx.beatTopicTags[beatID]),
 			OwnLessons:           ownLessons,
@@ -3028,6 +3094,9 @@ func NewsroomTreeSnapshot(snap *Snapshot) NewsroomTreeView {
 			Calibration:          cal,
 			Trust:                idx.frontTrustEstimate(),
 			RecentCasts:          casts,
+		}
+		for _, beatID := range idx.beatsByParent[NewsroomFrontEntityID] {
+			frontNode.FoldedStoryCount += idx.beatFoldedStories[beatID]
 		}
 		view.Front = &frontNode
 		view.TotalNodes++

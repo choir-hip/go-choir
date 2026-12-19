@@ -19,6 +19,7 @@ import (
 //   - GET /api/worldmachine/replay: read-only authenticated snapshot export
 //   - GET/POST/DELETE /api/worldmachine/ci-schedule: durable wm_ci_due schedule
 //   - GET /api/worldmachine/tree: read-only hierarchical Autopaper newsroom tree
+//   - POST /api/worldmachine/beats: owner-authenticated sparse beat seed route
 
 // wmReplayMaxResponseBytes caps the serialized snapshot response size so a
 // runaway store cannot exhaust memory or response budgets on one GET.
@@ -158,6 +159,30 @@ func writeNewsroomNodeBounded(lb *wmLimitedBuffer, node worldmachine.NewsroomNod
 	}
 	if node.Emergent {
 		if err := lb.writeString(`,"emergent":true`); err != nil {
+			return err
+		}
+	}
+	if node.Lifecycle != "" {
+		if err := lb.writeString(`,"lifecycle":`); err != nil {
+			return err
+		}
+		if err := lb.writeJSONValue(node.Lifecycle); err != nil {
+			return err
+		}
+	}
+	if node.BeatOrigin != "" {
+		if err := lb.writeString(`,"beat_origin":`); err != nil {
+			return err
+		}
+		if err := lb.writeJSONValue(node.BeatOrigin); err != nil {
+			return err
+		}
+	}
+	if node.FoldedStoryCount != 0 {
+		if err := lb.writeString(`,"folded_story_count":`); err != nil {
+			return err
+		}
+		if err := lb.writeJSONValue(node.FoldedStoryCount); err != nil {
 			return err
 		}
 	}
@@ -701,4 +726,158 @@ func (h *APIHandler) HandleWorldMachineAnonAggregateConsent(w http.ResponseWrite
 	default:
 		writeAPIJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
 	}
+}
+
+const wmBeatSeedMaxBodyBytes = 64 << 10
+
+type wmBeatSeedSpecRequest struct {
+	Slug          string   `json:"slug"`
+	Label         string   `json:"label,omitempty"`
+	TopicEntities []string `json:"topic_entities,omitempty"`
+	TopicTags     []string `json:"topic_tags,omitempty"`
+}
+
+type wmBeatSeedPostRequest struct {
+	Beats   []wmBeatSeedSpecRequest `json:"beats"`
+	Origin  string                  `json:"origin,omitempty"`
+	SeedRef string                  `json:"seed_ref,omitempty"`
+}
+
+// HandleWorldMachineBeats serves POST /api/worldmachine/beats.
+// Owner-authenticated via authenticateUser, bound to rt.TextureComputerID(),
+// Cache-Control: no-store, strict JSON (DisallowUnknownFields, bounded body),
+// and blocked from desk product_api by the /api/worldmachine/ prefix rule.
+// It idempotently registers only the sparse requested beat spine (plus any
+// missing path ancestors, never sibling beats) with beat_origin metadata and
+// returns the registered beat IDs and a current tree summary.
+func (h *APIHandler) HandleWorldMachineBeats(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	ownerID, err := authenticateUser(r)
+	if err != nil {
+		writeAPIJSON(w, http.StatusUnauthorized, apiError{Error: "authentication required"})
+		return
+	}
+	rt := h.rt
+	if rt == nil || rt.store == nil {
+		writeAPIJSON(w, http.StatusServiceUnavailable, apiError{Error: "store unavailable"})
+		return
+	}
+	computerID := rt.TextureComputerID()
+	if r.Method != http.MethodPost {
+		writeAPIJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
+		return
+	}
+	var req wmBeatSeedPostRequest
+	if r.Body == nil {
+		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "request body is required"})
+		return
+	}
+	body, readErr := io.ReadAll(io.LimitReader(r.Body, wmBeatSeedMaxBodyBytes+1))
+	if readErr != nil {
+		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "failed to read request body"})
+		return
+	}
+	if len(body) > wmBeatSeedMaxBodyBytes {
+		writeAPIJSON(w, http.StatusRequestEntityTooLarge, apiError{Error: "request body too large"})
+		return
+	}
+	if len(strings.TrimSpace(string(body))) == 0 {
+		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "request body is required"})
+		return
+	}
+	if err := decodeStrict(body, &req); err != nil {
+		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "invalid JSON body"})
+		return
+	}
+	if len(req.Beats) == 0 {
+		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "beats is required"})
+		return
+	}
+	origin := worldmachine.BeatOrigin(strings.TrimSpace(req.Origin))
+	if origin == "" {
+		origin = worldmachine.BeatOriginOwnerSeed
+	}
+	if origin != worldmachine.BeatOriginOwnerSeed && origin != worldmachine.BeatOriginOrgSeed {
+		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "origin must be owner_seed or org_seed"})
+		return
+	}
+	seedRef := strings.TrimSpace(req.SeedRef)
+
+	specs := make([]worldmachine.NewsroomBeatSpec, 0, len(req.Beats))
+	seenSlugs := make(map[string]bool, len(req.Beats))
+	for _, b := range req.Beats {
+		norm, err := worldmachine.NormalizeBeatSlug(b.Slug)
+		if err != nil {
+			writeAPIJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
+			return
+		}
+		if strings.Count(norm, "/")+1 > 4 {
+			writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "beat slug exceeds depth bounds"})
+			return
+		}
+		if seenSlugs[norm] {
+			continue
+		}
+		seenSlugs[norm] = true
+		specs = append(specs, worldmachine.NewsroomBeatSpec{
+			Slug:          norm,
+			Label:         strings.TrimSpace(b.Label),
+			TopicEntities: append([]string(nil), b.TopicEntities...),
+			TopicTags:     append([]string(nil), b.TopicTags...),
+			BeatOrigin:    origin,
+			SeedRef:       seedRef,
+		})
+	}
+	// Register ancestors before descendants so a seeded parent's metadata is
+	// written before any child bootstraps it as a bare intermediate.
+	sort.SliceStable(specs, func(i, j int) bool {
+		return strings.Count(specs[i].Slug, "/") < strings.Count(specs[j].Slug, "/")
+	})
+
+	now := time.Now().UTC()
+	ids := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		ent, err := rt.RegisterNewsroomBeat(r.Context(), ownerID, computerID, spec, now)
+		if err != nil {
+			if errors.Is(err, worldmachine.ErrInvalidInput) {
+				writeAPIJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
+				return
+			}
+			log.Printf("runtime api: worldmachine beats seed %s: %v", spec.Slug, err)
+			writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to register beat"})
+			return
+		}
+		ids = append(ids, ent.ID)
+	}
+	sort.Strings(ids)
+	tree, err := rt.WorldMachineNewsroomTree(r.Context(), ownerID, computerID)
+	if err != nil {
+		log.Printf("runtime api: worldmachine beats tree: %v", err)
+		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to load newsroom tree"})
+		return
+	}
+	beatIDs := make([]string, 0)
+	var collectBeatIDs func([]worldmachine.NewsroomNodeView)
+	collectBeatIDs = func(nodes []worldmachine.NewsroomNodeView) {
+		for _, n := range nodes {
+			if n.Role == worldmachine.NewsroomRoleBeat {
+				beatIDs = append(beatIDs, n.EntityID)
+			}
+			collectBeatIDs(n.SubBeats)
+		}
+	}
+	collectBeatIDs(tree.Beats)
+	sort.Strings(beatIDs)
+	writeAPIJSON(w, http.StatusOK, map[string]any{
+		"computer_id":         computerID,
+		"origin":              string(origin),
+		"registered_beat_ids": ids,
+		"tree": map[string]any{
+			"bootstrapped":  tree.Bootstrapped,
+			"total_beats":   tree.TotalBeats,
+			"total_stories": tree.TotalStories,
+			"total_nodes":   tree.TotalNodes,
+			"beat_ids":      beatIDs,
+		},
+	})
 }
