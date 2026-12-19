@@ -84,6 +84,10 @@ func main() {
 	if err := svc.StartImageCorpus(context.Background(), imageGatewayURL); err != nil {
 		log.Fatalf("corpusd: start image corpus: %v", err)
 	}
+	if err := svc.StartDistribution(context.Background()); err != nil {
+		log.Fatalf("corpusd: start distribution: %v", err)
+	}
+	svc.StartDistributionScheduler(context.Background(), time.Minute)
 	// The published-piece search index is derived from Store B; build it
 	// beside the listener (a search before it is whole says capped).
 	go svc.WarmPublishedPieceIndex(context.Background())
@@ -189,6 +193,7 @@ func main() {
 	// under the same mode; a base parent is read from the deploy checkout's
 	// object store the host build already uses, read only.
 	handler.ConfigurePackageOwnerActs(ownerActs)
+	handler.ConfigureDistributionOwnerActs(ownerActs)
 	handler.ConfigurePackageBase(context.Background(), os.Getenv("CORPUSD_HOST_BUILD_SOURCE_DIR"))
 	// A package published by decision shows its maker by the numbered Choir
 	// address maild owns, asked as the proxy asks it (host-local maild).

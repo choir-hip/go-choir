@@ -57,5 +57,20 @@
     "accepts": [
       "audit desk calibration, self-vs-external score differences, source trust, and collision patterns via WorldView"
     ]
+  }},
+  {"package": "distribution", "version": "1.0.0", "manifest": {
+    "package": "distribution",
+    "verbs": ["Report", "Done"],
+    "taint_class": "untrusted_input",
+    "worker_max_bytes": 134217728,
+    "owned_object_kinds": [
+      "choir.app.distribution.draft",
+      "choir.app.distribution.approval",
+      "choir.app.distribution.metric",
+      "choir.app.distribution.lesson"
+    ],
+    "accepts": [
+      "draft, review and distribute published stories, radio segments and spoken takes across platforms"
+    ]
   }}
 ]}

@@ -136,6 +136,7 @@ var artifactGCNamespaces = []string{
 	"platform-update",
 	captureBodiesNamespace,
 	imageCorpusNamespace,
+	distributionCardsNamespace,
 	"file-cas-roots",
 	"file-cas-chunks",
 	"og",
@@ -513,6 +514,10 @@ func (s *Service) artifactGCLiveSets(ctx context.Context) (map[string]map[string
 	if err := s.imageCorpusLiveSet(ctx, live[imageCorpusNamespace]); err != nil {
 		live[imageCorpusNamespace] = nil
 		warnings = append(warnings, "image-corpus live set: "+err.Error()+" (namespace not swept)")
+	}
+	if err := newDistributionRepo(s.store).distributionCardsLiveSet(ctx, live[distributionCardsNamespace]); err != nil {
+		live[distributionCardsNamespace] = nil
+		warnings = append(warnings, "distribution-cards live set: "+err.Error()+" (namespace not swept)")
 	}
 
 	// og: exact body_ref reachability (basename of sha256/og/<digest>.bin).

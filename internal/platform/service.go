@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	"github.com/yusefmosiah/go-choir/internal/distribution"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/tapestore"
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -77,6 +78,12 @@ type Service struct {
 	// takeMu serialises writes to takes (takes.go): the daily bound and a
 	// delete are read-then-write.
 	takeMu sync.Mutex
+	// distribution is the Automated Media Team desk runtime (distribution.go).
+	distMu              sync.Mutex
+	dist                *distributionRuntime
+	distPublishers      map[string]distribution.CutPublisher
+	distMaildURL        string
+	distSchedulerCancel context.CancelFunc
 	// anonAggMu serialises daily anonymous aggregate merges (wm_anon_aggregates.go).
 	anonAggMu sync.Mutex
 	// The notice sequence (publication_links.go): seeded from storage before
@@ -765,6 +772,9 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 			Description: dekFromText(req.Content),
 		}, allowPaid)
 	}
+	// K16 Track 4b: enqueue an Automatic Media Team draft off the publish
+	// response path. Idempotent on (publication_id, version_id).
+	s.queueDistributionFromPublication(req.OwnerID, versionID)
 
 	return &PublishTextureResponse{
 		PublicationID:        ident.PublicationID,

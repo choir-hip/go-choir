@@ -95,6 +95,7 @@ internal/buildinfo
 internal/bundle
 internal/calibration
 internal/capfloor
+internal/distribution
 internal/capsule
 internal/capsule/transaction
 internal/capsulejob

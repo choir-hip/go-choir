@@ -185,6 +185,25 @@ func (a *OwnerActAuthority) refuse(sentinel error, what, computerID, reason stri
 	return nil
 }
 
+// VerifyPlatformOwnerAct verifies a host-signed owner-act receipt for a
+// platform act (computer_id owneract.PlatformComputerID). It fails closed
+// whenever the verifier is absent or the receipt is invalid, independent of
+// the observe/enforce mode used by legacy self-development writes.
+func (a *OwnerActAuthority) VerifyPlatformOwnerAct(receiptHeader, actKind string) (*owneract.Verified, error) {
+	if a == nil || a.verifier == nil {
+		return nil, fmt.Errorf("owner act: verifier is not configured")
+	}
+	receipt, err := owneract.Decode(receiptHeader)
+	if err != nil {
+		return nil, err
+	}
+	verified, err := a.verifier.Verify(receipt, owneract.PlatformComputerID, actKind, a.now())
+	if err != nil {
+		return nil, err
+	}
+	return &verified, nil
+}
+
 // OwnerActKindForMode names the owner act a mode write is: off and apply
 // are both selfdev.mode.set. The retired arm kinds (selfdev.approve,
 // selfdev.autonomy.arm) survive only as historic owner_act_receipts rows.

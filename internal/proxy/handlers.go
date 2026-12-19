@@ -1158,6 +1158,12 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, platform.PublicImageCorpusPrefix):
 		h.HandlePlatformImage(w, r)
 		return
+	case strings.HasPrefix(path, platform.PublicDistributionCardsPrefix):
+		h.HandlePlatformDistributionCard(w, r)
+		return
+	case isDistributionPath(path):
+		h.HandleDistributionAPI(w, r)
+		return
 	case path == "/api/platform/publications/front":
 		h.HandlePlatformFrontStories(w, r)
 		return
