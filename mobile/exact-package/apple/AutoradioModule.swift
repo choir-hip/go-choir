@@ -253,6 +253,7 @@ public final class AutoradioModule: ExactPackage {
         registerVoice()
         registerQueue()          // lane autoradio-queue
         registerDeck()           // the deck: shared code commands it and reads its journal (Deck.swift)
+        registerPiP()            // Universal Radio Picture-in-Picture: disposable visual track (no boot auto-resume)
         registerDiagnostics()    // MetricKit/AVAudioSession platform seam read/ack/wipe by shared telemetry
         registerTakes()          // takes: record, review, publish (station L7)
         registerTalk()

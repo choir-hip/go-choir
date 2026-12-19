@@ -71,6 +71,14 @@ path mobile/AutoradioKit/Sources/AutoradioKit/SimplexPhysics.swift continuous n-
 path mobile/AutoradioKit/Sources/AutoradioKit/SimplexMetalShaders.swift embedded MSL source compiled once off-main-thread via makeLibrary(source:) (zero .metal build phase)
 path mobile/AutoradioKit/Sources/AutoradioKit/SimplexMetalHost.swift persistent scene-owned CAMetalLayer, dedicated background Thread+RunLoop+CADisplayLink, lifecycle save/pause/resume (iOS only)
 path mobile/exact-package/apple/AutoradioModule+Simplex.swift platform-only ExactPackageView bridge for simplex-view: transparent non-interactive anchor publishing rect/props to the mailbox
+# --- Universal Radio Picture-in-Picture (Release 3, 2026-12-19): disposable AVKit visual track for every deck item.
+# Platform-only reasons: `AVSampleBufferDisplayLayer`, `AVPictureInPictureController`,
+# `AVPictureInPictureSampleBufferPlaybackDelegate`, CoreGraphics `CVPixelBuffer`/IOSurface rasterization and
+# `Deck.swift` audio clock sync cannot be carried by shared Exact code. Planning, privacy, theme palette, captions
+# and UI are shared code (`AutoradioLab/pip-plan.ts`, `pip-bridge.ts`, `radio.contract`).
+path mobile/AutoradioKit/Sources/AutoradioKit/RadioPiPRenderer.swift platform-only CoreGraphics/CoreText/CoreVideo IOSurface-backed CVPixelBuffer rasterization, bounded ImageIO decode and CMSampleBuffer wrapping
+path mobile/AutoradioKit/Sources/AutoradioKit/RadioPiPController.swift platform-only AVSampleBufferDisplayLayer, AVPictureInPictureController, AVPictureInPictureSampleBufferPlaybackDelegate, CMTimebase and read-only Deck clock sync; audio never mutated by PiP lifecycle
+path mobile/exact-package/apple/AutoradioModule+PiP.swift platform-only ExactPackage bridge for pipState/pipStart/pipUpdate/pipStop forwarding plain plans to the native visual track; decides nothing
 path mobile/exact-package/android/AutoradioModule.kt Android-only WebView and external-URL platform seam for Exact parity; shared TypeScript owns all page logic and the native call's reason is written beside it
 path mobile/AutoradioKit/Package.swift the Swift package manifest of the native side
 path mobile/exact-package/apple/AutoradioModule.swift the module class that registers the native names with Exact
@@ -93,6 +101,7 @@ name voice* the voice cards and the speaker profile
 name choirTalkCancel cancels the open microphone turn
 name choirHandsFreeToggle opens and closes the microphone
 name deck* the deck: play, hold, pause, seek, acknowledge, and the state and journal it keeps (the audio session and the lock screen are native)
+name pip* platform-only Universal Radio Picture-in-Picture: support/state and start/update/stop of the disposable AVKit visual track; shared Exact code owns plan, privacy, theme, captions and UI
 
 # --- NOT on this list, so COUNTED against the ceiling (non-voice native code: debt, or a platform seam). Only the audio session, the microphone, speech and the on-device models are voice
 # (owner, CLAUDE.md: "only voice is native"). Each of these has its reason, and none of them is voice:

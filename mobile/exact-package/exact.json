@@ -251,6 +251,41 @@
       "line": "string",
       "ms": "number"
     },
+    "PiPPlan": {
+      "entryId": "string",
+      "generation": "number",
+      "revision": "number",
+      "title": "string",
+      "subtitle": "string",
+      "kind": "string",
+      "artworkUrl": "string",
+      "artworkAlt": "string",
+      "artworkCredit": "string",
+      "caption": "string",
+      "privacy": "string",
+      "paper": "string",
+      "paper2": "string",
+      "ink": "string",
+      "accent": "string",
+      "glow": "string",
+      "playing": "bool",
+      "seconds": "number",
+      "duration": "number"
+    },
+    "PiPState": {
+      "supported": "bool",
+      "active": "bool",
+      "pending": "bool",
+      "entry": "string",
+      "generation": "number",
+      "revision": "number",
+      "privacy": "string",
+      "degraded": "bool",
+      "playing": "bool",
+      "seconds": "number",
+      "duration": "number",
+      "error": "string"
+    },
     "ReaderRun": {
       "id": "string",
       "text": "string",
@@ -894,6 +929,51 @@
           "modelTests": []
         }
       }
+    },
+    {
+      "source": "pipState",
+      "live": true,
+      "answers": "PiPState",
+      "options": {
+        "tick": "number"
+      },
+      "substitute": {
+        "default": {
+          "supported": false,
+          "active": false,
+          "pending": false,
+          "entry": "",
+          "generation": 0,
+          "revision": 0,
+          "privacy": "",
+          "degraded": false,
+          "playing": false,
+          "seconds": 0,
+          "duration": 0,
+          "error": ""
+        }
+      }
+    },
+    {
+      "send": "pipStart",
+      "options": {
+        "plan": "PiPPlan"
+      },
+      "answers": "PiPState"
+    },
+    {
+      "send": "pipUpdate",
+      "options": {
+        "plan": "PiPPlan"
+      },
+      "answers": "PiPState"
+    },
+    {
+      "send": "pipStop",
+      "options": {
+        "entry": "string"
+      },
+      "answers": "PiPState"
     },
     {
       "send": "readerOpenExternal",

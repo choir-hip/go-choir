@@ -1,6 +1,7 @@
 // Lane members file (the Autoradio page): the run sheet made readable, and the gestures on it. Owned by lane autoradio-page.
 // Source and send are declared in exact-package/interface/radio.json. The page (radio.contract) only reads `rp` and sends these.
 use SettingsAck from "@choir/autoradio"
+use pipState, PiPState from "@choir/autoradio"
 use RadioPageInfo, RadioPageFacts, RadioTick from "./radio-types.contract"
 
 members Autoradio
@@ -10,6 +11,24 @@ members Autoradio
   // `rair` is declared in spine.contract (the bar reads it too).
   resource rpfacts = radioPageFacts(rpulse.tick, posKey, ds, rair) as shape RadioPageFacts else empty()
   resource rp = radioPage(rpfacts, bf, cvraw, ri.speedValue, pfront, hearClips) as shape RadioPageInfo else empty()
+  // Universal Radio Picture-in-Picture (Release 3): the native source reports host support and whether the disposable
+  // visual track is active; while active, shared code pushes the current plan (item, artwork, caption, palette, playback).
+  resource pips = pipState(tick=rpulse.tick) as shape PiPState else empty(supported=false, active=false, pending=false, entry="", generation=0, revision=0, privacy="", degraded=false, playing=false, seconds=0, duration=0, error="")
+  // `pipSync` is a side effect no view displays: this keyed task reads `pipSync.ok` in its gate so Exact keeps the resource
+  // live on every input change (deck item, on-air air, caption, palette, privacy, playback), and ticks it every 500 ms while
+  // the visual track is active or pending so the current sentence/seconds follow. Each ask pushes only a changed plan to native.
+  derive pipLive = pips.active or pips.pending
+  state pipTick = 0
+  action pipSyncTick
+    pipTick = pipTick + 1
+  resource pipSync = radioPiPSync(ds, rair, th.paper, th.paper2, th.fg, th.accent, th.underpaintingGlow, pipLive, pipTick) as shape SettingsAck else empty(ok=true, message="")
+  task pipSyncDrive when pipSync.ok and pipLive key=pipLive
+    every(500, pipSyncTick)
+  mutation pipm as shape SettingsAck refreshes pips, rpulse
+  action radioPipToggle
+    send pipm = radioPiPToggle(ds, rair, th.paper, th.paper2, th.fg, th.accent, th.underpaintingGlow)
+  action radioPipStop
+    send pipm = radioPiPStop("")
   // True while the app hydrates its opening Autoradio run sheet (from frame 0 before `pages` arrives through `pg.top == "radio:"`
   // until `rpfacts.ready`, something on air/ahead, an error, or a signed-out public paper arrives).
   derive radioPublicPaper = (acs.state == "signedOut" or acs.state == "locked" or acs.state == "rejected" or acs.state == "noSignIn") and pfront.routes.length > 0

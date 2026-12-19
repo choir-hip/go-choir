@@ -24,6 +24,10 @@ plugin({
         deckAck: (options: Record<string, unknown>) => packageCall('deckAck', options),
         deckWipe: () => packageCall('deckWipe', {}),
         diagnostics: (options: Record<string, unknown>) => packageCall('diagnostics', options),
+        pipState: (options: Record<string, unknown> = {}) => packageCall('pipState', options),
+        pipStart: (options: Record<string, unknown>) => packageCall('pipStart', options),
+        pipUpdate: (options: Record<string, unknown>) => packageCall('pipUpdate', options),
+        pipStop: (options: Record<string, unknown> = {}) => packageCall('pipStop', options),
       },
       loader: 'object',
     }));
@@ -40,6 +44,7 @@ async function packageCall(name: string, args: Record<string, unknown>): Promise
   const native = adoptedNative();
   if (native?.later) {
     if (name === 'diagnostics') return native.later({ op: 'diagnostics', ...args });
+    if (name.startsWith('pip')) return native.later({ op: 'pip', name, args });
     // The app-module bus flattened an item into the op's args; the package nests it under `item`.
     const item = (args.item ?? {}) as Record<string, unknown>;
     const flat = name === 'deckPlay' ? { ...item } : name === 'deckEnqueue' ? { ...item, at: args.at } : args;

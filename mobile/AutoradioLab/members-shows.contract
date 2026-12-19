@@ -47,6 +47,7 @@ members Autoradio
     if pg.top.startsWith("youtube:")
       ytPaused = pg.top
       queueDo("pause", "")
+      radioPipStop()
   task ytPauseReset when pg.top.startsWith("youtube:") == false and ytPaused != "" key=pg.top
     after(1, ytPauseClear)
   action ytPauseClear

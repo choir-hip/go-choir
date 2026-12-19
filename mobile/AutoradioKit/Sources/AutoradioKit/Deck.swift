@@ -364,6 +364,20 @@ public enum DeckDigest {
     }
 }
 
+/// Minimal read-only audio clock observation for the native visual track (RadioPiPController.swift): where the deck is
+/// without writing a journal line or touching audio. `seconds` is the rendered position (spoken: entry-relative wall
+/// seconds including prior blocks; audio: the player's media time), separated from clip-local/absolute semantics.
+public struct DeckClock: Codable, Equatable, Sendable {
+    public var item = ""
+    public var kind = ""
+    public var why: DeckWhy = .empty
+    public var block = 0
+    public var seconds = 0.0
+    public var duration = 0.0
+    public var playing = false
+    public init() {}
+}
+
 /// What `deckState` answers.
 public struct DeckSnapshot: Codable, Equatable, Sendable {
     public var why: DeckWhy
@@ -649,6 +663,24 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     }
 
     // MARK: What shared code reads
+
+    /// Read-only clock observation for PiP/frame sync: no journal line, no `senseSound`, no audio mutation.
+    public func clock() -> DeckClock {
+        var c = DeckClock()
+        c.why = why
+        guard let cur = current else { return c }
+        c.item = cur.id; c.kind = cur.kind; c.playing = why == .playing
+        if cur.kind == "audio" {
+            let r = engine?.remotePosition()
+            c.seconds = max(0, r?.elapsed ?? 0)
+            c.duration = max(0, r?.duration ?? 0)
+        } else {
+            let r = engine?.spokenReport() ?? (block: 0, final: 0, seconds: 0)
+            c.block = r.block
+            c.seconds = max(0, r.seconds)
+        }
+        return c
+    }
 
     public func snapshot() -> DeckSnapshot {
         senseSound()

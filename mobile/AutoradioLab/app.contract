@@ -469,6 +469,9 @@ component Autoradio
     // ---- the Autoradio page ----
     rpfacts
     rp
+    pips
+    radioPipToggle
+    radioPipStop
     radioAll
     whyFor
     heardOpen

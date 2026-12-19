@@ -32,6 +32,7 @@ import { aimView, setAim } from './reader-aim.ts';
 import { heartbeat } from './heartbeat.ts';
 import * as radioBridge from './radio-bridge.ts';
 import { radioPage } from './radio-page.ts';
+import * as pipBridge from './pip-bridge.ts';
 import { followOf } from './radio-follow.ts';
 import { retrievalServe, paperSearch } from './retrieval-live.ts';
 import * as imported from './imported.ts';
@@ -189,6 +190,10 @@ const sources: Sources = {
   // The radio (radio-bridge.ts over radio-runtime.ts): the run sheet, its writer and the deck's journal are shared code; the deck is native (the one `deck` op).
   heartbeat: ([_tick]) => heartbeat(),
   radioPulse: ([deck, _note, tick], _s, storage, native) => radioBridge.radioPulse(storage as never, native as never, deck, typeof tick === 'number' ? tick : 0),
+  // Universal Radio Picture-in-Picture: toggle/stop the disposable visual track and sync plan changes while it is active.
+  radioPiPToggle: ([deck, air, paper, paper2, ink, accent, glow], _s, storage, native) => pipBridge.radioPiPToggle(storage as never, native as never, { paper, paper2, ink, accent, glow } as never, deck, air),
+  radioPiPSync: ([deck, air, paper, paper2, ink, accent, glow, active, _tick], _s, storage, native) => pipBridge.radioPiPSync(storage as never, native as never, { paper, paper2, ink, accent, glow } as never, deck, air, active === true),
+  radioPiPStop: ([entry], _s, storage, native) => pipBridge.radioPiPStop(storage as never, native as never, typeof entry === 'string' ? entry : ''),
   radioWrite: ([_tick], _s, storage, native) => radioBridge.radioWrite(storage as never, native as never),
   radioHold: ([_tick], _s, storage, native) => radioBridge.radioHold(storage as never, native as never),
   queueView: ([_t, _pos], _s, storage, native) => radioBridge.queueView(storage as never, native as never),
@@ -227,7 +232,11 @@ const sources: Sources = {
   themeRemove: ([id], _s, storage) => themes.themeRemove(id, storage),
   // The Takes section (take-session.ts): the recorder's snapshot (the native source takesRecorder: the voice) in, the page out; a press is takesAct. One overlay (the shared half of the session) per process.
   takesPage: ([rec, _tick], _s, storage) => takesPageFor(takesEnv(storage), takes(), rec),
-  takesAct: ([op, arg], _s, storage) => takesAct(takesEnv(storage), takes(), op, arg),
+  // Recording a take releases the disposable visual track first (one audio owner at a time); audio pauses through the existing take flow.
+  takesAct: ([op, arg], _s, storage, native) => {
+    if (op === 'record') pipBridge.radioPiPStop(storage as never, native as never, '').catch(() => undefined);
+    return takesAct(takesEnv(storage), takes(), op, arg);
+  },
   // The reader (reader.ts): the story or document in front, and what its page does to it.
   readerDocShared: ([address, acc, saved, _tick]) => readerDocShared(address, acc, saved),
   // What the bar's prompt is aimed at (reader-aim.ts): shared code, so Android has it. The open pages and the document in front are arguments, so an aim at a page that closed or a block that went is dropped.

@@ -381,7 +381,7 @@ describe('Y9 one audible source', () => {
   test('the contract sends it once when a youtube page comes to the front, and re-guards inside the action', () => {
     const t = src('members-shows.contract');
     expect(t).toMatch(/task ytPauseRadio when pg\.top\.startsWith\("youtube:"\) and ytPaused != pg\.top key=pg\.top\n\s+after\(1, ytPauseRadioNow\)/);
-    expect(t).toMatch(/action ytPauseRadioNow\n\s+if pg\.top\.startsWith\("youtube:"\)\n\s+ytPaused = pg\.top\n\s+queueDo\("pause", ""\)/);
+    expect(t).toMatch(/action ytPauseRadioNow\n\s+if pg\.top\.startsWith\("youtube:"\)\n\s+ytPaused = pg\.top\n\s+queueDo\("pause", ""\)\n\s+radioPipStop\(\)/);
   });
 });
 

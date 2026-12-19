@@ -12,7 +12,7 @@ test('the shared radio wipe sends deckWipe, not deckAct stop', async () => {
   const calls: string[] = [];
   globals.__autoradioDeckPackage = async (name) => { calls.push(name); return empty; };
   resetRadio(); await wipeRadio(undefined);
-  expect(calls).toEqual(['deckWipe']);
+  expect(calls).toEqual(['pipStop', 'deckWipe']);
 });
 
 test('a refused deckWipe still removes both shared sheet files', async () => {
@@ -27,5 +27,5 @@ test('the account wipe list includes the radio adapter that sends deckWipe', asy
   const calls: string[] = [];
   globals.__autoradioDeckPackage = async (name) => { calls.push(name); return empty; };
   const failed = await wipeAll(undefined, undefined, WIPES.filter((w) => w.name === 'radio'));
-  expect(failed).toEqual([]); expect(calls).toEqual(['deckWipe']);
+  expect(failed).toEqual([]); expect(calls).toEqual(['pipStop', 'deckWipe']);
 });

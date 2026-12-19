@@ -8,10 +8,10 @@
 // testIds: radio-page, radio-scroll, radio-loading, radio-loading-mark, radio-loading-label, radio-title, radio-date, radio-status, radio-onair, radio-onair-kind, radio-onair-title, radio-onair-open,
 // radio-onair-cta, radio-onair-byline, radio-onair-sentence, radio-greeting, radio-heard-words, radio-cannot, radio-retry, radio-then-back,
 // radio-progress, radio-elapsed, radio-remaining, radio-play, radio-next, radio-why, radio-why-text, radio-forecast, radio-back15, radio-fwd15,
-// radio-speed, radio-speed-toggle, radio-speed-slider, radio-speed-down, radio-speed-up, radio-speed-reset, radio-next-list, radio-next-<n>, radio-next-play-<n>,
+// radio-speed, radio-speed-toggle, radio-speed-slider, radio-speed-down, radio-speed-up, radio-speed-reset, radio-pip-toggle, radio-next-list, radio-next-<n>, radio-next-play-<n>,
 // radio-next-grip-<n>, radio-next-all, radio-next-writing, radio-next-empty, radio-notice, radio-builton-<n>, radio-heard-<n>, radio-heard-built-<n>, radio-heard-builton-<n>-<m>,
 // radio-tab-next, radio-tab-heard, radio-queue, radio-related, radio-related-open-<id>, radio-related-queue-<id>, player-keep, queue-open-episode, queue-scrub.
-use Theme from "@choir/autoradio"
+use Theme, PiPState from "@choir/autoradio"
 use QueueInfo from "./queue-types.contract"
 use RadioPageInfo, RadioPageFacts from "./radio-types.contract"
 use TakesPageInfo from "./takes-types.contract"
@@ -123,7 +123,10 @@ component TransportDeck
     queueDo: action
     takesDo: action
     radioToggleSpeed: action
+    pips: PiPState
+    radioPipToggle: action
   derive playLabel = rp.playing ? "Pause the radio" : "Play the radio"
+  derive pipOn = pips.active or pips.pending
   view
     row align-items="center" gap=6 flex-wrap="wrap" width="100%" testId="radio-transport"
       if qv.audio
@@ -158,6 +161,11 @@ component TransportDeck
         button press=radioToggleSpeed testId="radio-speed-toggle" appearance="none" aria-label=`Playback speed ${speedShown}×`
           column min-height=44 align-items="center" justify-content="center" gap=2
             text `${speedShown}×` font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent font-variant-numeric="tabular-nums"
+      // Universal Radio Picture-in-Picture: a borderless typographic action beside transport, shown only where the host reports support.
+      if pips.supported
+        button press=radioPipToggle testId="radio-pip-toggle" appearance="none" min-height=44 flex-shrink=0 aria-label=(pipOn ? "Close Picture in Picture" : "Show Picture in Picture")
+          row min-height=44 align-items="center" padding="0px 6px"
+            text (pipOn ? "Close PiP" : "Picture in Picture") font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=(pipOn ? th.accent : th.fg)
 
 component RadioPage
   inject
