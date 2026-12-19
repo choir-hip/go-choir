@@ -340,8 +340,11 @@ describe('what each kind of entry starts with', () => {
     expect(plan({ ...pg, source: { ref: 'url:https://x.test/p', label: 'x' } }).kind).toBe('webPage');
     expect(plan({ ...pg, source: { ref: 'weird', label: 'x' } }).kind).toBe('cannot');
   });
-  test('a book reads from its block; a take fetches its audio with its lead-in; a clip carries its lead-in and range', () => {
-    expect(plan({ ...story('b'), kind: 'document', source: { ref: 'doc:bk1', label: 'B', start: 3 } })).toEqual({ kind: 'book', id: 'bk1', at: 3 });
+  test('a book speaks its provided words directly and falls back to its book resolver without them; a take fetches its audio with its lead-in; a clip carries its lead-in and range', () => {
+    const doc = { ...story('b'), kind: 'document' as const, source: { ref: 'doc:bk1', label: 'B', start: 3 } };
+    expect(plan(doc)).toEqual({ kind: 'book', id: 'bk1', at: 3 });
+    expect(plan(doc, { title: 'B', paragraphs: [] })).toEqual({ kind: 'book', id: 'bk1', at: 3 });
+    expect(plan(doc, { title: 'B', paragraphs: ['First paragraph.', 'Second paragraph.'] })).toEqual({ kind: 'speak', document: 'rs:b', paragraphs: ['First paragraph.', 'Second paragraph.'] });
     expect(plan({ ...story('t'), kind: 'take', source: { ref: 'take:t1', label: 'voice-aa' }, text: 'A take.' })).toEqual({ kind: 'take', id: 't1', lead: 'A take.' });
     const c = { ...audio({ url: 'https://x.test/a.mp3', title: 'T', show: 'S', start: 10, end: 30, episode_id: 'e' }, 'clip-1'), text: 'From a podcast.' };
     const p = plan(c, undefined, audioSpec(c));

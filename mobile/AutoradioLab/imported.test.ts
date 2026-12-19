@@ -21,6 +21,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import * as I from './imported.ts';
 import * as F from './files.ts';
 import * as M from './imported-model.ts';
+import { RadioRuntime } from './radio-runtime.ts';
+import { book as bookEntry } from './runsheet-entries.ts';
+import type { DeckItem, DeckPort, DeckState } from './deck.ts';
+import type { Entry } from './runsheet-model.ts';
 import { SignedOutError, type Reply } from './api.ts';
 import { readFileSync } from 'node:fs';
 import { WIPES, wipedPaths } from './account.ts';
@@ -540,5 +544,68 @@ describe('I22 only the imported documents place lists the folder', () => {
     expect((await I.importedList('imported:', storage, net)).rows.length).toBe(1);
     expect(calls.filter((c) => c.method === 'GET').length).toBe(1); expect(told).toBe(1);
     off?.();
+  });
+});
+
+// Regression for Build 15 real-device trace autoradio-diag-20261219T181730Z.json (seq 4193/4198/4205):
+// hitting Read aloud on an imported URL document cut the current segment, failed with book_load_failed,
+// and skipped straight to the next queued segment because plan() ignored `provided` for kind:'document'
+// and resolvers.book returned undefined.
+describe('I26 Read aloud on an imported URL document plays it instead of skipping', () => {
+  test('I26 importedReadAloud plays the imported URL document on the deck with provided words and via importedWords after relaunch', async () => {
+    urlItem = () => ({ content_id: 'u1', title: 'Imported Article', source_url: 'https://example.com/article', canonical_url: 'https://example.com/article', media_type: 'text/markdown', text_content: 'Opening paragraph.\n\nSecond paragraph.', metadata: {} });
+    const added = await I.importedAddUrl('https://example.com/article', storage, net);
+    expect(added.rows.length).toBe(1);
+    const addr = added.rows[0].address;
+    const info = await I.importedDoc(addr, storage, net);
+    expect(info.status).toBe('ready');
+    const hand = await I.importedReadAloud({ address: addr, section: 0, block: -1 }, storage, net);
+    expect(hand.ok).toBe(true);
+    expect(hand.play.op).toBe('play');
+    expect(hand.play.text).toContain('Opening paragraph.');
+
+    const played: DeckItem[] = [];
+    let st: DeckState = { why: 'empty', item: '', block: 0, seconds: 0, duration: 0, held: [], seq: 0, acked: 0, journal: [] };
+    const deck: DeckPort = {
+      state: async () => st,
+      play: async (it) => { played.push(it); st = { ...st, why: 'playing', item: it.id, seq: st.seq + 1 }; return st; },
+      enqueue: async () => st,
+      remove: async () => st,
+      replace: async () => st,
+      act: async () => st,
+      ack: async () => {},
+    };
+    const rt = new RadioRuntime({
+      deck,
+      resolvers: { book: async (id, at) => I.importedWords(id, at, storage, net) },
+      native: { facts: async () => ({ foreground: true, at: 1_700_000_000_000, ready: true, turnOpen: false, position: { block: 0, seconds: 0 }, wants: false, inbox: [], sentences: [], sentenceIndex: 0, progress: 0 }) },
+    });
+    rt.markRestored();
+    const nextSeg: Entry = { id: 'd-next', kind: 'story', placed_by: 'desk', state: 'ahead', title: 'Next Queue Story', text: 'Queue words.', est_seconds: 10, revision: 0 };
+    rt.store.place(nextSeg, 'end');
+
+    // Case 1: immediate Read aloud with provided words (same session)
+    const e1 = bookEntry(hand.play.id, hand.play.title, hand.play.at);
+    rt.play(e1, { title: hand.play.title, paragraphs: hand.play.text.split('\n').filter((p) => p !== '') });
+    await rt.pump();
+    expect(rt.store.onAir()?.id).toBe(e1.id);
+    expect(played.length).toBe(1);
+    expect(played[0].id).toBe(e1.id);
+    expect(played[0].paragraphs).toContain('Opening paragraph.');
+    expect(rt.store.ahead().map((x) => x.id)).toContain('d-next');
+
+    // Case 2: persisted document entry played without in-memory provided words (relaunch/sync fallback via resolvers.book -> importedWords)
+    const e2 = bookEntry(hand.play.id, hand.play.title, 2);
+    rt.play(e2);
+    await rt.pump();
+    expect(rt.store.onAir()?.id).toBe(e2.id);
+    expect(played.length).toBe(2);
+    expect(played[1].id).toBe(e2.id);
+    expect(played[1].paragraphs).toContain('Opening paragraph.');
+    expect(played[1].paragraphs).not.toContain('Imported Article');
+
+    // Missing document returns undefined cleanly
+    expect(await I.importedWords('no-such-doc', 0, storage, net)).toBeUndefined();
+    expect(await I.importedWords('', 0, storage, net)).toBeUndefined();
   });
 });

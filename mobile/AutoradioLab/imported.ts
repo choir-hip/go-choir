@@ -340,6 +340,16 @@ async function hand(op: 'play' | 'queue', a: { address: string; section: number;
 export const importedReadAloud = (a: { address: string; section: number; block: number }, storage?: Storage, net: F.Net = F.realNet): Promise<ImportedAck> => hand('play', a, storage, net);
 export const importedQueue = (a: { address: string; section: number; block: number }, storage?: Storage, net: F.Net = F.realNet): Promise<ImportedAck> => hand('queue', a, storage, net);
 
+/** Spoken words for an imported document from block `at`, used by the radio runtime when a persisted `document` entry starts without in-memory `provided` words (e.g. after relaunch or sync). */
+export async function importedWords(id: string, at: number, storage?: Storage, net: F.Net = F.realNet): Promise<{ title: string; paragraphs: string[] } | undefined> {
+  if (id === '') return undefined;
+  const h = await held(M.addressOf(id), storage, net);
+  if (!h) return undefined;
+  const paragraphs = M.spokenFrom(h.d.text, at);
+  if (paragraphs.length === 0) return undefined;
+  return { title: M.titleOf(h.e.name), paragraphs };
+}
+
 // ---------------------------------------------------------------- importing
 
 /** Put a picked file on the person's computer, in the Imported documents folder, through the Files client. `from` is the system picker's copy under app:/tmp/picked. Answers the list. */

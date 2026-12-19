@@ -55,6 +55,7 @@ export function plan(e: Entry, provided?: Words, spec?: { url: string; start?: n
       return { kind: 'cannot', why: 'it has no words to read' };
     }
     case 'document': {
+      if (provided && provided.paragraphs.length > 0) return { kind: 'speak', document: 'rs:' + e.id, paragraphs: provided.paragraphs };
       const ref = e.source?.ref ?? '';
       return ref.startsWith('doc:') ? { kind: 'book', id: ref.slice(4), at: Math.trunc(e.source?.start ?? 0) } : { kind: 'cannot', why: 'it names no book' };
     }

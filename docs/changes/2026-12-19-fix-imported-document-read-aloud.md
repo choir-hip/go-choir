@@ -1,0 +1,10 @@
+---
+date: 2026-12-19
+title: Fix imported documents Read aloud skipping to the next segment
+class: orange
+---
+What: `plan()` in `mobile/AutoradioLab/radio-director.ts` now honors `provided` words for `kind: 'document'` (matching `case 'page': case 'mail':`), returning `{ kind: 'speak', document: 'rs:' + e.id, paragraphs: provided.paragraphs }` when non-empty paragraphs are supplied. Exported `importedWords(id, at, storage, net)` in `mobile/AutoradioLab/imported.ts` and wired `resolvers.book` in `mobile/AutoradioLab/radio-bridge.ts` to call it instead of returning `undefined`, so queued or relaunched `document` entries persisted in the run sheet also resolve and play cleanly without in-memory `provided` words.
+Why: Real-device Build 15 diagnostic report `Reports/autoradio-diag-20261219T181730Z.json` (build `507971`, commit `a4794fe44ae6`) showed three consecutive Read aloud taps on a URL-imported document (`seq 4193`, `4198`, `4205`) cutting the current segment, failing immediately with `kind: "document", reason: "book_load_failed"`, and skipping straight to the next queued segment. `radioHandWords` passed `words` into `r.rt.play(e, words)`, but `plan()` ignored `provided` for `case 'document':` and fell through to `resolvers.book`, which was hard-coded to `async () => undefined`.
+Proof: Not yet proved on a device (pending TestFlight Build 16). Local: `bun test radio-director.test.ts imported.test.ts radio-runtime.test.ts radio.test.ts radio-start.test.ts radio-restore.test.ts` (192 pass, 0 fail, including new regression tests in `radio-director.test.ts` and `I26` in `imported.test.ts` covering both same-session `provided` playback and relaunch `resolvers.book` fallback); `scripts/check-entries`, `scripts/check-doc-standing`, `scripts/check-autoradio-native-boundary`, and `scripts/check-native-stores` pass.
+Replaced: The `resolvers.book: async () => undefined` stub in `radio-bridge.ts` and the `provided`-ignoring `case 'document'` branch in `radio-director.ts`.
+Undo: Revert this commit.

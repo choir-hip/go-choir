@@ -24,6 +24,7 @@ import { storyWords, storyParagraphs, type StoryWords } from './story-text.ts';
 import { firstImageOf, type StoryImage } from './artwork.ts';
 import { stripCitations } from './citation-text.ts';
 import { fileOpen } from './files.ts';
+import { importedWords } from './imported.ts';
 import { lapYield, lap, resetLapClock } from './lap.ts';
 import { firstRunOver } from './onboarding.ts';
 import { deskMode } from './consent.ts';
@@ -191,8 +192,8 @@ function resolvers(state: Radio): Partial<Resolvers> {
       const text = htmlToText(await res.text()).split(/\n{2,}/).map((p) => p.replace(/\s+/g, ' ').trim()).filter((p) => p !== '');
       return text.length ? { title, paragraphs: text } : undefined;
     },
-    // A book's words come with its entry (imported.ts hands them through radioHandWords): the sheet holds no way to read one by id.
-    book: async () => undefined,
+    // A book's words normally come inline via radioHandWords (`provided`), and this fallback resolves persisted/queued `document` entries after a relaunch or cross-device sync.
+    book: async (id, at) => importedWords(id, at, storage as never),
     take: async (id) => {
       const dest = `app:/cache/files/take-${id}/audio.m4a`;
       try { await authedToFile(`/api/platform/takes/${encodeURIComponent(id)}/audio`, dest, storage as never); return { url: dest }; } catch { return undefined; }
