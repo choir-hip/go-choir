@@ -1148,9 +1148,11 @@ final class SimplexTests: XCTestCase {
         XCTAssertFalse(src.contains("float core = exp(-d * d * 5.5)"), "no spherical bound bokeh orbs")
         XCTAssertFalse(src.contains("smoothstep(0.0, 0.025, uArc)"), "no square ribbon cut at the arm ends")
         XCTAssertEqual(SimplexMetalShaders.strokeSegments, 30)
-        // Silky Rothko corner glow: a superellipse distance, not the creased max(|x|,|y|) miter.
-        XCTAssertTrue(src.contains("float superR = pow(pow(max(q.x, 1e-4), 4.0) + pow(max(q.y, 1e-4), 4.0), 0.25);"))
-        XCTAssertTrue(src.contains("float edgeDist = max(0.0, 1.0 - superR);"))
+        // Mark Rothko rectangular color-field frame: separable feathered brush mask (insideX * insideY),
+        // zero 45-degree miter crease and never an oval/radial superellipse reverse vignette.
+        XCTAssertTrue(src.contains("float insideRect = insideX * insideY;"))
+        XCTAssertTrue(src.contains("float borderMix = 1.0 - insideRect;"))
+        XCTAssertFalse(src.contains("float superR = pow(pow(max(q.x, 1e-4), 4.0)"), "no oval superellipse reverse vignette")
         XCTAssertFalse(src.contains("float edgeDist = 1.0 - max(q.x, q.y);"), "no diagonal X creases")
         // 1-simplex speech string: multi-harmonic standing waves displaced in the vertex shader, gated on Reduce Motion.
         XCTAssertTrue(src.contains("sin(2.0 * PI * s + a1 * t)") && src.contains("sin(3.0 * PI * s - a2 * t)"))
@@ -1184,6 +1186,49 @@ final class SimplexTests: XCTestCase {
         let live0 = r.render(frame(time: 0.3, reduce: false), width: 160, height: 320, clear: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0))
         let live1 = r.render(frame(time: 7.9, reduce: false), width: 160, height: 320, clear: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0))
         XCTAssertNotEqual(live0, live1, "without Reduce Motion the wash breathes")
+    }
+
+    func testRothkoWashHasRectangularChardonnayBorderAndInnerCinnabarField() throws {
+        let r = try renderer()
+        let w = 402, h = 874
+        var f = SimplexFrame()
+        f.time = 0
+        f.surfaceSize = SIMD2(Float(w), Float(h))
+        f.surfaceScale = 1
+        f.washAlpha = 1
+        f.detail = 1
+        f.reduceMotion = false
+        f.dockT = 0
+        f.anchorRect = SIMD4(12, Float(h) - 64, 36, 36)
+        let bytes = r.render(f, width: w, height: h, clear: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0))
+        func px(_ x: Int, _ y: Int) -> (r: Double, g: Double, b: Double) {
+            let idx = (y * w + x) * 4
+            return (Double(bytes[idx + 2]) / 255.0, Double(bytes[idx + 1]) / 255.0, Double(bytes[idx]) / 255.0)
+        }
+        // Center of the rectangle is rich deep Cinnabar red (high R, low G/B).
+        let center = px(w / 2, h / 2)
+        XCTAssertGreaterThan(center.r, 0.50)
+        XCTAssertLessThan(center.g, 0.20, "interior must stay deep Cinnabar red")
+        // Midpoints of all four straight edges are warm Rothko Chardonnay ochre (elevated R and G).
+        let edges = [px(w / 2, 4), px(w / 2, h - 5), px(4, h / 2), px(w - 5, h / 2)]
+        for e in edges {
+            XCTAssertGreaterThan(e.r, 0.72, "outer Rothko border must be bright warm ochre")
+            XCTAssertGreaterThan(e.g, 0.54, "outer Rothko border must carry golden Chardonnay green channel")
+        }
+        // Rectangular corners stay sharp/architectural (not an oval reverse vignette pulling far inward):
+        // 18% inset from top-left corner must already be deep inside the Cinnabar rectangle, not washed yellow.
+        let innerCorner = px(Int(Double(w) * 0.18), Int(Double(h) * 0.12))
+        XCTAssertLessThan(innerCorner.g, 0.24, "inner corner of the Rothko rectangle stays red, not oval vignette yellow")
+
+        if let outPath = ProcessInfo.processInfo.environment["SIMPLEX_EXPORT_LAUNCH_BG"], !outPath.isEmpty {
+            let ew = 1206, eh = 2622
+            var ef = f
+            ef.surfaceSize = SIMD2(Float(ew) / 3.0, Float(eh) / 3.0)
+            ef.surfaceScale = 3
+            ef.anchorRect = SIMD4(12, Float(eh) / 3.0 - 64, 36, 36)
+            let hi = r.render(ef, width: ew, height: eh, clear: MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0))
+            try writePNG(hi, width: ew, height: eh, to: URL(fileURLWithPath: outPath))
+        }
     }
 
     func testPaintedArmsAreRoundTippedSoftEdgedAndNeverBlackInked() throws {
