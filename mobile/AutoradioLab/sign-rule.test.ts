@@ -26,7 +26,6 @@ const SIGNED_IN_LINES: Record<string, string[]> = {
   'account.contract': ['the key that asks `acs` again (an input of the account state, no sheet)'],
   'members-consent.contract': ['the key that asks the consent words again', 'the key that asks the microphone permission again'],
   'members-mail.contract': ['askMail sends choirAsk only when signed in'],
-  'members-mark.contract': ['the mark animates while signed out (no sheet)'],
   'members-notebook.contract': ['out of scope: passed to the notebook source as a boolean'],
   'members-onboarding.contract': ['obOfferTask: asks the onboarding module to offer the first run (no sheet)'],
   'members-settings.contract': ['out of scope: passed to the sources as a boolean (nine uses)', '', '', '', '', '', '', '', '', 'diagnosticSend gets signedIn as a boolean (signed out shows a message, no request, no sheet)'],

@@ -226,9 +226,9 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     const preHydrate = radioPage({ ...EMPTY_FACTS, ready: false, at: 0 }, bar(), none, 0);
     const loadingBeforeReady = !false && !preHydrate.onAir && preHydrate.ahead.length === 0 && preHydrate.state !== 'error';
     expect(loadingBeforeReady).toBe(true);
-    // And the mark's frame clock stays at 60fps while loading (`rpfacts.ready == false`).
+    // And the mark's frame clock stays at 60fps whenever Reduce Motion is off (including launch loading).
     const mark = readFileSync(new URL('./members-mark.contract', import.meta.url), 'utf8');
-    expect(mark).toContain('rpfacts.ready == false');
+    expect(mark).toContain('derive mkHot = th.reducedMotion == false or mkT - mkSince < 400');
   });
   test('18b: polymorphic header action, locked title/caption geometry, non-overflowing transport, stage footer, collapsible speed drawer and single-source Built on', () => {
     expect(contract).toContain('text rp.stageBadge');
