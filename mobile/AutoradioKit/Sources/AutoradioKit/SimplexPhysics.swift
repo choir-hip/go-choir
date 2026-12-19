@@ -435,9 +435,13 @@ public struct SimplexCameraPose: Equatable, Sendable {
     public var radius: CGFloat
     public var dockT: Float
     public var washAlpha: Float
+    /// Opacity of the Simplex figure (strokes, quanta, bridges). Starts at 0 at launch frame 0 so the
+    /// painted Cinnabar + Chardonnay launch screen hands off with no simplex, then fades smoothly to 1
+    /// over `launchRevealDuration` as the animation begins.
+    public var figureAlpha: Float
 
-    public init(center: CGPoint, radius: CGFloat, dockT: Float, washAlpha: Float) {
-        self.center = center; self.radius = radius; self.dockT = dockT; self.washAlpha = washAlpha
+    public init(center: CGPoint, radius: CGFloat, dockT: Float, washAlpha: Float, figureAlpha: Float = 1) {
+        self.center = center; self.radius = radius; self.dockT = dockT; self.washAlpha = washAlpha; self.figureAlpha = figureAlpha
     }
 }
 
@@ -470,6 +474,7 @@ public enum SimplexTrajectoryPhase: String, Equatable, Sendable {
 /// Reduce Motion skips the oversized zoom (hero immediately) and the flight (docked immediately).
 public struct SimplexTrajectorySolver: Sendable {
     public static let launchZoomDuration: Double = 1.8
+    public static let launchRevealDuration: Double = 0.38
     public static let startZoomFactor: CGFloat = 2.55
 
     public var duration: Double
@@ -538,7 +543,8 @@ public struct SimplexTrajectorySolver: Sendable {
         let logR = logStart + (logHero - logStart) * ease
         let easeRate = k >= 1 ? 0 : 3.4 * pow(1 - k, 2.4) / launchZoomDuration
         let dlog = (logHero - logStart) * easeRate
-        let pose = SimplexCameraPose(center: heroCenter(size), radius: CGFloat(exp(logR)), dockT: 0, washAlpha: 1)
+        let reveal = Float(SimplexRestoreBlend.smootherstep(max(0, min(1, elapsed / launchRevealDuration))))
+        let pose = SimplexCameraPose(center: heroCenter(size), radius: CGFloat(exp(logR)), dockT: 0, washAlpha: 1, figureAlpha: reveal)
         return (pose, Float(dlog))
     }
 
@@ -662,7 +668,8 @@ public struct SimplexTrajectorySolver: Sendable {
             let logR = logR0 * hf00 + dlogR0 * hf10 + logR1 * hf01
             let radius = CGFloat(exp(Double(logR)))
             let dockT = dockStart + (1 - dockStart) * dd
-            pose = SimplexCameraPose(center: CGPoint(x: x, y: y), radius: radius, dockT: dockT, washAlpha: 1 - dockT)
+            let reveal: Float = loadingStart.map { Float(SimplexRestoreBlend.smootherstep(max(0, min(1, (time - $0) / SimplexTrajectorySolver.launchRevealDuration)))) } ?? 1
+            pose = SimplexCameraPose(center: CGPoint(x: x, y: y), radius: radius, dockT: dockT, washAlpha: 1 - dockT, figureAlpha: reveal)
         case .hermite(let start, let end, let p0, let m0, let p1, let logR0, let dlogR0, let logR1, let dockStart):
             let s = max(0, min(1, (time - start) / max(1e-6, end - start)))
             let ss = SimplexRestoreBlend.smootherstep(s)
@@ -685,7 +692,8 @@ public struct SimplexTrajectorySolver: Sendable {
                 // Monotonic dock progress: retargeting resumes from the current dockT instead of
                 // restarting at 0 (which would flash the opaque Cinnabar wash back over the screen).
                 let dockT = dockStart + (1 - dockStart) * Float(ss)
-                pose = SimplexCameraPose(center: CGPoint(x: x, y: y), radius: radius, dockT: dockT, washAlpha: 1 - dockT)
+                let reveal: Float = loadingStart.map { Float(SimplexRestoreBlend.smootherstep(max(0, min(1, (time - $0) / SimplexTrajectorySolver.launchRevealDuration)))) } ?? 1
+                pose = SimplexCameraPose(center: CGPoint(x: x, y: y), radius: radius, dockT: dockT, washAlpha: 1 - dockT, figureAlpha: reveal)
             }
         }
         return pose
@@ -1342,6 +1350,11 @@ public final class SimplexPhysics {
         frame.reduceMotion = reduceMotion
         frame.anchorRect = SIMD4(Float(anchorRect.origin.x), Float(anchorRect.origin.y), Float(anchorRect.width), Float(anchorRect.height))
         frame.anchorVisible = anchorVisible
+        let figAlpha = max(0, min(1, camera.figureAlpha))
+        if figAlpha <= 0.001 {
+            // Frame 0 launch handoff: pure painted Cinnabar + Chardonnay canvas with no simplex yet.
+            return frame
+        }
 
         // Bound quanta never draw as spheres: their energy lives strictly inside the Verdigris strokes.
         var positions5D: [SimplexV5] = []
@@ -1407,8 +1420,8 @@ public final class SimplexPhysics {
         arms.sort { $0.depth < $1.depth }
 
         let radiusScaled = radius * CGFloat(scale)
-        // Hero strokes are ~1.25x fuller (lush painted presence); button-size width is unchanged.
-        let baseHalf = max(1.35, radiusScaled * (0.0975 * CGFloat(detail) + 0.11 * CGFloat(compact)))
+        // Hero strokes are ~1.25x fuller (lush painted presence); button-size strokes stay organically full rather than sharp needles.
+        let baseHalf = max(1.6, radiusScaled * (0.0975 * CGFloat(detail) + 0.138 * CGFloat(compact)))
         // The docked 4D 5-cell button breathes: a 0.76x thinner stroke once d >= 3.5 and dockT > 0.5 (eased in, no pop).
         let airy = 1 - 0.24 * smoothstep(3.5, 3.9, dimension) * smoothstep(0.5, 0.7, camera.dockT)
         let dimThin = max(0.60, 1 - max(0, dimension - 2) * 0.085) * airy
@@ -1432,8 +1445,9 @@ public final class SimplexPhysics {
             // A growing vertex's arms start as a near-zero-length stub (a faint dot) and a ghost hairline: a stub shorter
             // than its own brush width fades out entirely, and an arm too faint to read as paint is not drawn at all.
             let stubFade = smoothstep(1.0 * half, 3.0 * half, Float(len))
-            let alpha = max(0, min(1, richness * (arm.kind == 0 ? arm.weight * arm.weight : pow(arm.weight, 1.4)) * (chord ? chordAlpha : 1.0) * stubFade))
-            if alpha < 0.12 { continue }
+            let baseAlpha = max(0, min(1, richness * (arm.kind == 0 ? arm.weight * arm.weight : pow(arm.weight, 1.4)) * (chord ? chordAlpha : 1.0) * stubFade))
+            if baseAlpha < 0.12 { continue }
+            let alpha = baseAlpha * figAlpha
             var nrm = CGPoint(x: -ab.y / len, y: ab.x / len)
             if arm.kind == 0 {
                 // Outer arms belly gently away from the center (a convex, hand-painted silhouette).
@@ -1441,9 +1455,9 @@ public final class SimplexPhysics {
                 if nrm.x * mid.x + nrm.y * mid.y < 0 { nrm = CGPoint(x: -nrm.x, y: -nrm.y) }
             }
             let sp = strokePhase[arm.vertex % 6]
-            // One gentle single-arc bow, 2.5%...4.5% of the arm length; control points at 1/3 and 2/3 along
-            // the arm so the tangent never reverses (no hairpin, no perpendicular stub).
-            let bow = CGFloat((0.025 + 0.020 * (0.5 + 0.5 * sin(sp * 1.3 + Float(arm.vertex) * 1.7 + seedBase * 6.28))) * (0.6 + 0.4 * detail)) * len
+            // One gentle organic brush arc, 2.5%...4.5% of the arm length (kept at 95% strength at button scale
+            // too so docked strokes read as painted curves instead of straight geometric sticks).
+            let bow = CGFloat((0.025 + 0.020 * (0.5 + 0.5 * sin(sp * 1.3 + Float(arm.vertex) * 1.7 + seedBase * 6.28))) * (0.95 + 0.05 * detail)) * len
             let p0 = arm.a
             let p3 = arm.b
             let p1 = CGPoint(x: arm.a.x + ab.x / 3 + nrm.x * bow, y: arm.a.y + ab.y / 3 + nrm.y * bow)
@@ -1483,7 +1497,7 @@ public final class SimplexPhysics {
                 let swell = 0.5 + 0.5 * sin(3 * Float.pi * u - Float(time) * 6.0 * (motionOn ? 1 : 0) + sp)
                 samples[k] = min(4.2, drive * 3.2 * swell * swell * swell * (0.55 + 0.45 * sin(Float.pi * u)))
             }
-            let a0 = max(0.88, min(1, 0.94)) * lineWeight
+            let a0 = max(0.88, min(1, 0.94)) * lineWeight * figAlpha
             strokes.append(SimplexStrokeInstance(
                 p0: floatPoint(pa), p1: floatPoint(q1), p2: floatPoint(q2), p3: floatPoint(pb),
                 params: SIMD4<Float>(half, drive, sp, seedBase + 0.31),
@@ -1511,7 +1525,7 @@ public final class SimplexPhysics {
             let energy = max(0.05, q.energy)
             let amp = max(0.08, quantumAmplitude(q))
             let size = max(2.2, particleScale * (0.80 + 0.30 * min(1.5, energy)))
-            let alpha = min(0.85, 0.28 + 0.45 * energy) * amp
+            let alpha = min(0.85, 0.28 + 0.45 * energy) * amp * figAlpha
             freeQuanta.append(SimplexQuantumInstance(position: floatPoint(screenPos), tangent: SIMD2<Float>(tx, ty),
                                                      params: SIMD4<Float>(size, energy, q.pairPhase, 1),
                                                      extra: SIMD4<Float>(alpha, q.seed, Float(q.edge), detail)))
@@ -1532,7 +1546,7 @@ public final class SimplexPhysics {
                 guard dist > radius * 0.12 else { continue }
                 bridges.append(SimplexBridgeInstance(a: floatPoint(screenA), b: floatPoint(screenB),
                                                      params: SIMD4<Float>(min(0.9, coupling2 * 4), bridgeWidth, q.pairPhase + other.pairPhase, Float(j)),
-                                                     extra: SIMD4<Float>(min(0.34, coupling2 * 0.28), 0, other.seed, 0)))
+                                                     extra: SIMD4<Float>(min(0.34, coupling2 * 0.28) * figAlpha, 0, other.seed, 0)))
             }
         }
         // Cross-quantum entanglement among unbound (free) pairs with strong coupling; bound quanta live inside the strokes and never draw hairlines across the figure.
@@ -1545,7 +1559,7 @@ public final class SimplexPhysics {
                     let b = screen(positions5D[j])
                     bridges.append(SimplexBridgeInstance(a: floatPoint(a), b: floatPoint(b),
                                                          params: SIMD4<Float>(min(1, c * 5), bridgeWidth, quanta[i].pairPhase + quanta[j].pairPhase, Float(i * 16 + j)),
-                                                         extra: SIMD4<Float>(min(0.34, c * 0.28), 0, quanta[i].seed, 0)))
+                                                         extra: SIMD4<Float>(min(0.34, c * 0.28) * figAlpha, 0, quanta[i].seed, 0)))
                 }
             }
         }

@@ -132,7 +132,7 @@ component BarShell
   // off-main-thread Metal surface draws the mark and tracks this slot's exact screen rectangle. Every other
   // host (web, macOS, hostless) keeps the pure-Contract TetraMark fallback.
   derive simplexPhase = launchLoading ? "loading" : "docked"
-  derive simplexMode = layer == "launcher" ? "menu" : (heardNow or st == "listening" or st == "talking" ? "listening" : (st == "heard" or st == "holding" or st == "revised" ? "thinking" : (st == "playing" ? "playing" : "paused")))
+  derive simplexMode = layer == "launcher" ? "menu" : (st == "heard" or st == "holding" or st == "revised" ? "thinking" : (micOn or heardNow or st == "listening" or st == "talking" ? "listening" : (st == "playing" ? "playing" : "paused")))
   derive simplexImpulse = layer == "launcher" ? 1 : 0
   // Full-screen sign-in (`authOpen`) or gate sheet (`gate != ""`) covers the bar; hide the native overlay.
   derive simplexHidden = authOpen or gate != ""

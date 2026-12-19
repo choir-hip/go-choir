@@ -131,12 +131,14 @@ component TransportDeck
           row width=44 height=44 align-items="center" justify-content="center" pointer-events="none"
             image "symbol:skip-back-15" color=th.fg pointer-events="none"
       if rp.canPlay
-        button press=radioPlay testId="radio-play" appearance="none" width=56 height=56 aria-label=playLabel
-          row width=56 height=56 align-items="center" justify-content="center" border-radius=(th.fieldMode == "color-field" ? th.radiusControl : th.radiusCard) background-color=th.accent box-shadow=(th.fieldMode == "color-field" ? "none" : th.shadow2) pointer-events="none"
+        button press=radioPlay testId="radio-play" appearance="none" height=48 aria-label=playLabel
+          row min-height=48 padding="0px 10px" align-items="center" justify-content="center" gap=6 background-color="transparent" pointer-events="none"
             if rp.playing
-              image "symbol:pause-fill" width=26 height=26 color=th.onAccent pointer-events="none"
+              image "symbol:pause-fill" width=24 height=24 color=th.accent pointer-events="none"
+              text "Pause" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent pointer-events="none"
             else
-              image "symbol:play-fill" width=26 height=26 color=th.onAccent pointer-events="none"
+              image "symbol:play-fill" width=24 height=24 color=th.accent pointer-events="none"
+              text "Play" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent pointer-events="none"
       if qv.audio
         button press=queueDo("fwd15", "") testId="radio-fwd15" appearance="none" aria-label="Forward 15 seconds" width=44 height=44
           row width=44 height=44 align-items="center" justify-content="center" pointer-events="none"
@@ -212,8 +214,10 @@ component RadioPage
   view
     column flex=1 min-height=0 width="100%" position="relative" testId="radio-page"
       background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
-      // an opaque band under the status bar: the page scrolls beneath it, never under the clock (plain th.paper avoids compressing a second full-viewport radial wash into the narrow top band)
-      box position="absolute" top=0 left=0 right=0 height="env(safe-area-inset-top)" background-color=th.paper z-index=5 pointer-events="none" testId="radio-statusbar-band"
+      // an opaque band under the status bar: the page scrolls beneath it, never under the clock; the full-height inner layer aligns th.fieldGround (canvas diamond weave + top wash) pixel-for-pixel from y=0 with no compression seam
+      box position="absolute" top=0 left=0 right=0 height="env(safe-area-inset-top)" overflow="hidden" background-color=th.paper z-index=5 pointer-events="none" testId="radio-statusbar-band"
+        if th.fieldMode == "color-field"
+          box position="absolute" top=0 left=0 right=0 height="100vh" background-image=th.fieldGround pointer-events="none" aria-hidden=true
       // Launch: facts have not hydrated and nothing is on air yet. Hold porcelain behind app.contract's render-server TetraMarkLaunchHero overlay instead of flashing "Nothing is on air."
       // On iOS the Simplex host carries the canonical Cinnabar wash / Verdigris mark across this same loading window and glides into the bar mark; `radio-loading-slot` stays the exact launch-phase slot (testId and semantics kept).
       if loading
@@ -311,10 +315,8 @@ component RadioPage
                                   text rp.elapsed font-family=th.fontLabel font-size="-exact-footnote" font-variant-numeric="tabular-nums" color=th.muted testId="radio-elapsed"
                                   text rp.remaining font-family=th.fontLabel font-size="-exact-footnote" font-variant-numeric="tabular-nums" color=th.muted testId="radio-remaining"
                           TransportDeck()
-                          // 4. locked three-line live caption / transcript slot below the transport (4.9rem keeps 3rd-line descenders clear)
+                          // 4. locked three-line live caption / transcript slot below the transport (4.9rem keeps 3rd-line descenders clear; pure typography, no vertical bar)
                           row gap=10 width="100%" height="4.9rem" overflow="hidden" align-items="stretch" padding="2px 0"
-                            if th.fieldMode == "color-field"
-                              box width=3 align-self="stretch" background-image=th.fieldQuoteBar pointer-events="none" aria-hidden=true
                             text liveCaption font-family=th.fontText font-size="-exact-body" line-height=1.42 color=th.fg line-clamp=3 flex=1 min-width=0 testId="radio-onair-sentence"
                           // 5. consistent stage footer: Take (always same spot on every entry) and Open episode on podcast clips
                           row align-items="center" justify-content="space-between" gap=8 width="100%" min-height=44 testId="radio-stage-footer"

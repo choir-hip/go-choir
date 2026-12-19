@@ -292,18 +292,8 @@ export class RadioRuntime {
     if (how === 'seekStart') { if (air) this.note('seek', air.id, 'previous', { position: 0 }); await this.deck.act('seekTo', 0); }
     else if (how === 'restart' && air) { this.note('recover', air.id, 'previous_restart'); const it = this.known.get(air.id); if (it) await this.deck.play(it); }
   }
-  /** "Keep listening": the clip stops being a clip; the episode goes on from where it is, past the clip's end. */
-  async keepListening(): Promise<void> {
-    const air = this.store.onAir(), spec = air ? audioSpec(air) : undefined;
-    if (!air || !spec || !spec.is_clip || this.kept.has(air.id)) return;
-    const st = await this.deck.state(); this.deckState = st;
-    if (st.item !== air.id) return;
-    const it = deckItem({ id: air.id, kind: 'audio', title: spec.title, show: spec.show, url: spec.url, start: 0, end: 0, seconds: st.seconds, artwork: this.audioArtwork(spec) });
-    this.kept.add(air.id); this.known.set(air.id, it);
-    this.note('hold', air.id, 'keep_end');
-    await this.deck.play(it);
-    this.onChange?.();
-  }
+  /** "Keep listening": the clip stops being a clip without restarting or rebuffering the stream (`clearEnd`); the episode goes on continuously from where it is. */
+  async keepListening(): Promise<void> { await this.keepEnd(); }
   /** "Keep listening" with no restart: the deck stops ending the clip (`clearEnd`), the entry is recorded as kept (the run sheet's view and the episode page read it) and the screens are told. Nothing when no clip is on air. */
   async keepEnd(episodeId = ''): Promise<void> {
     const air = this.store.onAir(), spec = air ? audioSpec(air) : undefined;
@@ -314,6 +304,8 @@ export class RadioRuntime {
     const after = await this.deck.act('clearEnd');
     if (!after || after.why === 'empty') return;                              // the deck did not take it: the clip would still end, so it is not recorded as kept
     this.kept.add(air.id);
+    const prev = this.known.get(air.id);
+    if (prev) this.known.set(air.id, { ...prev, end: 0 });
     this.note('hold', air.id, 'keep_end');
     this.onChange?.();
   }

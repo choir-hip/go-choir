@@ -319,14 +319,14 @@ fragment float4 simplexStrokeFragment(StrokeOut in [[stage_in]],
         ? (1.0 - abs(uArc * 2.0 - 1.0))
         : (isInner > 0.5 ? (1.0 - uArc) : uArc);        // 0 = fading center origin / open tail, 1 = loaded corner
     float meanderEnv = 0.45 + 0.55 * sin(PI * uArc);    // the hand stays near the corners it joins
-    float meander = (fbm1(uArc * 3.8 + seed * 17.0) - 0.5) * (0.28 + 0.34 * detail) * meanderEnv;
+    float meander = (fbm1(uArc * 3.8 + seed * 17.0) - 0.5) * (0.38 + 0.24 * detail) * meanderEnv;
     float pressure = 0.72 + 0.42 * fbm1(uArc * 5.2 + seed * 31.0);
-    float taper = mix(0.68, 1.0, smoothstep(0.0, 0.55, uT)) * (1.0 - 0.06 * smoothstep(0.86, 1.0, uT));
+    float taper = mix(0.62, 1.0, smoothstep(0.0, 0.56, uT)) * (1.0 - 0.14 * smoothstep(0.82, 1.0, uT));
     float swell = 0.86 + 0.14 * sin(PI * uArc);
     float sway = (0.014 + 0.022 * min(1.0, meta)) * (0.50 * sin(PI * uArc) + 0.42 * sin(3.0 * PI * uArc - phase * 2.4 * motion));
     float crossC = cross - sway - meander;
     float sideSel = clamp(crossC * 1.6, -1.0, 1.0);     // smooth left/right selector (no seam on the spine)
-    float edgeJitter = (fbm2(float2(uArc * 8.5 + seed * 13.0, sideSel * 1.7 + seed * 5.0)) - 0.5) * (0.24 + 0.22 * detail);
+    float edgeJitter = (fbm2(float2(uArc * 8.5 + seed * 13.0, sideSel * 1.7 + seed * 5.0)) - 0.5) * (0.30 + 0.18 * detail);
     // The 1-simplex string breathes in width with the speech envelope (params.y) along its length.
     float timeS = u.sizeAndScale.w * motion;
     float stringDrive = saturate(in.params.y);
@@ -369,9 +369,9 @@ fragment float4 simplexStrokeFragment(StrokeOut in [[stage_in]],
     float3 col = mix(core, edge, darken);
 
     // ---- Soft smoky dry-brush alpha: starts fading early and melts wide into the field (no outline, no cutoff).
-    // At button scale the falloff tightens so small shapes stay crisp.
-    float outerEdge = 1.10 + 0.28 * saturate(detail) + 0.22 * bristle * saturate(detail + 0.25);
-    float alpha = 0.94 * (1.0 - smoothstep(0.28, outerEdge, r));
+    // Kept soft and organic at button scale too so docked strokes never look sharp or angular.
+    float outerEdge = 1.24 + 0.18 * saturate(detail) + 0.24 * bristle * saturate(detail + 0.45);
+    float alpha = 0.94 * (1.0 - smoothstep(0.24, outerEdge, r));
     // Center-origin & lifted-tail opacity dissolution: inner strokes radiate from the single central apex (reach 0.90)
     // and dissolve smoothly to 0 opacity at uT -> 0 so the negative space at the center comes from faded paint rather
     // than a blunt early cutoff; outer tails lift off softly while the shared outer corners (uT -> 1) stay dense.

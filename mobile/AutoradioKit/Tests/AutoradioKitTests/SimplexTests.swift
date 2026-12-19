@@ -584,6 +584,27 @@ final class SimplexTests: XCTestCase {
         XCTAssertLessThanOrEqual(b.washAlpha, a.washAlpha + 1e-5)
     }
 
+    func testLaunchRevealStartsWithoutSimplexAndFadesIn() {
+        let size = CGSize(width: 440, height: 956)
+        let p0 = SimplexTrajectorySolver.loadingPose(elapsed: 0, size: size, reduceMotion: false).pose
+        XCTAssertEqual(p0.washAlpha, 1, accuracy: 1e-5)
+        XCTAssertEqual(p0.figureAlpha, 0, accuracy: 1e-5)
+        let pMid = SimplexTrajectorySolver.loadingPose(elapsed: SimplexTrajectorySolver.launchRevealDuration * 0.5, size: size, reduceMotion: false).pose
+        XCTAssertGreaterThan(pMid.figureAlpha, 0.2)
+        XCTAssertLessThan(pMid.figureAlpha, 0.8)
+        let pEnd = SimplexTrajectorySolver.loadingPose(elapsed: SimplexTrajectorySolver.launchRevealDuration, size: size, reduceMotion: false).pose
+        XCTAssertEqual(pEnd.figureAlpha, 1, accuracy: 1e-5)
+
+        let physics = SimplexPhysics()
+        let f0 = physics.makeFrame(time: 0, surfaceSize: size, surfaceScale: 3, camera: p0, anchorRect: .zero, anchorVisible: false, reduceMotion: false)
+        XCTAssertEqual(f0.washAlpha, 1, accuracy: 1e-5)
+        XCTAssertTrue(f0.strokes.isEmpty, "frame 0 shows pure painted red background with no simplex")
+        XCTAssertTrue(f0.freeQuanta.isEmpty)
+        XCTAssertTrue(f0.bridges.isEmpty)
+        let fEnd = physics.makeFrame(time: 0.4, surfaceSize: size, surfaceScale: 3, camera: pEnd, anchorRect: .zero, anchorVisible: false, reduceMotion: false)
+        XCTAssertFalse(fEnd.strokes.isEmpty, "simplex appears cleanly once the animation starts")
+    }
+
     // MARK: S7 canonical-to-restored convergence
 
     func testRestoreConvergenceRunsInWindowAndStartsAtCanonical() {

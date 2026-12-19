@@ -139,8 +139,14 @@ describe('Color Field surfaces in the Exact contracts', () => {
     const radio = read('radio.contract');
     expect(radio).toContain('th.fieldCardElevated'); expect(radio).toContain('opacity=(rp.playing ? th.fieldStateBloom : 0)');
     expect(radio).toContain('transition=(th.reducedMotion ? "none" : `opacity ${th.motionFastMs}ms ease`)');
-    expect(radio).toContain('background-image=th.fieldQuoteBar'); expect(radio).toContain('border-radius=(th.fieldMode == "color-field" ? th.radiusControl : th.radiusCard)');
-    expect(radio).toContain('box-shadow=(th.fieldMode == "color-field" ? "none" : th.shadow2)');
+    // Segment text has no vertical bar (owner, 2026-12-19); Play/Pause is a borderless accent editorial control, never a flat colored box; statusbar-band aligns th.fieldGround into the top safe area.
+    expect(radio).not.toContain('th.fieldQuoteBar');
+    const playBlock = radio.slice(radio.indexOf('testId="radio-play"'), radio.indexOf('testId="radio-fwd15"'));
+    expect(playBlock).not.toContain('background-color=th.accent');
+    expect(playBlock).toContain('background-color="transparent"');
+    expect(playBlock).toContain('color=th.accent');
+    const sbBlock = radio.slice(radio.indexOf('testId="radio-statusbar-band"'), radio.indexOf('testId="radio-loading-slot"'));
+    expect(sbBlock).toContain('background-image=th.fieldGround');
     expect(read('reader.contract')).toContain('background-image=th.fieldQuoteBar');
     const ui = read('ui.contract');
     for (const c of ['Card', 'CardFill', 'PaperCard', 'ListGroup']) {
@@ -155,6 +161,7 @@ describe('Color Field surfaces in the Exact contracts', () => {
     expect(bar).toContain('box-shadow=(th.fieldMode == "color-field" ? th.shadow2 :');
     expect(bar).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none")');
     expect(bar).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldDockGlow : "none")');
+    expect(bar).toContain('micOn or heardNow or st == "listening" or st == "talking" ? "listening"');
     expect(bar).toContain('simplexMode == "listening" or simplexMode == "thinking") and th.fieldStateBloom > 0');
     expect(bar).toContain('min(1, th.fieldStateBloom * 4.5)');
     expect(bar).toContain('transition=(still ? "none" : `opacity ${th.motionFastMs}ms ease`)');

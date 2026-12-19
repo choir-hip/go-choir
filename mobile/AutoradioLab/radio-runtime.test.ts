@@ -439,11 +439,13 @@ describe('restart and sign-out', () => {
 //  T17 sign-out reports the entry on air as `left` while the old key is held, then forgets what was never answered: nothing is posted afterwards.
 import type { Poster, PostOutcome } from './runsheet-store.ts';
 describe('the clip card', () => {
-  test('T18 keep listening plays the episode on past the clip from where it is; the card stops being a clip', async () => {
+  test('T18 keep listening clears the clip end in place with no restart; the card stops being a clip', async () => {
     rt.play(audio({ url: 'https://x/a.mp3', title: 'Ep', show: 'Show', start: 10, end: 40, episode_id: 'pod:f/g' }, 'clip-1')); await idle();
     expect(rt.view()).toMatchObject({ clip: true, keepTitle: 'Ep (Show)' });
+    expect(deck.played.length).toBe(1);
     deck.seconds = 25; await rt.keepListening(); await idle();
-    expect(deck.played.at(-1)).toMatchObject({ kind: 'audio', url: 'https://x/a.mp3', end: 0, seconds: 25 });
+    expect(deck.played.length).toBe(1);                             // zero restart / zero 2s rebuffer pause
+    expect(deck.ops.some((o) => o.op === 'clearEnd')).toBe(true);
     expect(rt.view().clip).toBe(false); expect(rt.store.onAir()?.id).toBe(deck.played[0].id);
   });
 });

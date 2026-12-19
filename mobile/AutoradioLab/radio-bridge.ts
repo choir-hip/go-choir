@@ -640,7 +640,7 @@ export async function queueAct(storage: Store | undefined, native: NativeReader 
     case 'playAt': { const i = Number(arg); if (Number.isInteger(i)) rt.playUpcoming(i); break; }
     case 'skip': rt.skip(); break;
     case 'clear': rt.clear(); break;
-    case 'keep': await rt.keepListening(); break;
+    case 'keep': await rt.keepEnd(); break;
     case 'openEpisode': await openEpisodeOf(r); break;
     case 'openWeb': r.web.url = arg; break;
     case 'closeWeb': r.web.url = ''; break;
