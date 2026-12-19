@@ -8,6 +8,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/sources"
 	"github.com/yusefmosiah/go-choir/internal/texturedoc"
+	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -18,6 +19,9 @@ import (
 // next revision that passes publishes as its own number. A hold costs no
 // model call; the only loop is the writer revising, which its turn bounds
 // already limit.
+//
+// The raw-cite hold (docs/problems/autopaper-stories-accrete-without-bound-
+// 2026-12-19.md) is not one-shot either: its cure is always possible.
 //
 // The length hold is a guard, not a wall: it holds a story's revision once.
 // If the story's next revision is still under the floor, the writer was told
@@ -55,6 +59,13 @@ func qualityHold(blocks []texturedoc.TextBlock, version int, lengthHeldBefore bo
 	var all []string
 	for _, b := range blocks {
 		all = append(all, b.Text)
+	}
+	// An unresolved {{cite}} printed in the text is never a story a reader
+	// should get (v192 onward of pub2d1fe1299 published one). The commit path
+	// refuses it first (textureowner); this is the backstop for any revision
+	// that reaches the publish gate another way.
+	if marker := texturewrite.RawCiteMarker(blocks); marker != "" {
+		return fmt.Sprintf("its text carries an unresolved citation token (%q): a citation is a {{cite <handle> \"quote\"}} outside any backticks, and a LaTeX-style ``quote'' (two backticks) must not be used, because its backticks can pair into a code span that prints the token instead of resolving it; rewrite that sentence with the cite after the words it supports, so v%d stays a gap; the next revision without a raw token publishes", marker, version)
 	}
 	if line := processTextLine(blocks); line != "" {
 		return fmt.Sprintf("it carries process text (%q): a story reads as news for a reader who never sees the work, with no bare Status or Revision lines and no \"In this revision,\" openers, so v%d stays a gap; the next revision without them publishes", line, version)

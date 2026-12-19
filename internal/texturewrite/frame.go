@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -546,12 +547,14 @@ func (f Frame) renderDoc(b *strings.Builder) {
 		}
 		return
 	}
-	fmt.Fprintf(b, "Document blocks, digested: the document is %d characters. Headings and the blocks the last revision edited are in full; read every block with choir.ReadDoc() before rewriting a section you only see digested.\n", total)
-	budget := FrameDocBudget
+	oversized := f.oversizedBlocks()
+	fmt.Fprintf(b, "Document blocks, digested: the document is %d characters. Headings, the largest oversized blocks and the blocks the last revision edited are in full; every other block shows its size and a digest. Read every block with choir.ReadDoc() before rewriting a section you only see digested.\n", total)
+	if len(oversized) > 0 {
+		b.WriteString(f.oversizedNotice(oversized))
+	}
+	full := f.fullBlocks(oversized)
 	for _, blk := range f.Blocks {
-		full := blk.Kind == "heading" || f.Changed[blk.ID]
-		if full && budget-len(blk.Text) >= 0 {
-			budget -= len(blk.Text)
+		if full[blk.Alias] {
 			writeBlock(b, blk.Alias, blk.Text)
 			continue
 		}
@@ -559,12 +562,116 @@ func (f Frame) renderDoc(b *strings.Builder) {
 		if len(digest) > 80 {
 			digest = strings.TrimSpace(digest[:80]) + "…"
 		}
-		cited := ""
-		if n := strings.Count(blk.Text, "{{cite") + strings.Count(blk.Text, "{{ref"); n > 0 {
-			cited = fmt.Sprintf(", %d citations", n)
-		}
-		fmt.Fprintf(b, "%s [%s, %d chars%s] %s\n", blk.Alias, blk.Kind, len(blk.Text), cited, digest)
+		fmt.Fprintf(b, "%s [%s, %s] %s\n", blk.Alias, blk.Kind, blockSize(blk), digest)
 	}
+}
+
+// Frame digest priorities (docs/problems/autopaper-stories-accrete-without-
+// bound-2026-12-19.md). The digest used to show headings and the blocks the
+// last revision edited and hide the rest, so each new sentence landed in the
+// paragraph the writer had just edited, which stayed in full, while the
+// bloated blocks and what contradicted them stayed hidden: pub2d1fe1299 grew
+// to 3,808 words that way. The digest now flags every oversized block with
+// its size, shows the largest ones in full ahead of the recently edited
+// blocks, and bounds how many edited blocks it shows.
+const (
+	// frameOversizedFull is how many of the largest oversized blocks a
+	// digested frame shows in full (budget permitting).
+	frameOversizedFull = 2
+	// frameChangedFull is how many of the blocks the last revision edited a
+	// digested frame shows in full (budget permitting).
+	frameChangedFull = 8
+)
+
+// oversizedBlock is a body block over OversizedParagraphWords.
+type oversizedBlock struct {
+	Block     Block
+	Words     int
+	Sentences int
+}
+
+func isProseKind(kind string) bool {
+	switch kind {
+	case "heading", "embed", "code_block", "horizontal_rule":
+		return false
+	}
+	return true
+}
+
+// blockSize is the size a digest line states: characters, words, sentences
+// and citations, and an OVERSIZED flag past OversizedParagraphWords.
+func blockSize(blk Block) string {
+	parts := []string{fmt.Sprintf("%d chars", len(blk.Text))}
+	if isProseKind(blk.Kind) {
+		words := WordCount(blk.Text)
+		parts = append(parts, fmt.Sprintf("%d words", words), fmt.Sprintf("%d sentences", len(SplitSentences(PlainText(blk.Text)))))
+		if words > OversizedParagraphWords {
+			parts[0] = "OVERSIZED, " + parts[0]
+		}
+	}
+	if n := strings.Count(blk.Text, "{{cite") + strings.Count(blk.Text, "{{ref"); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d citations", n))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// oversizedBlocks lists the body blocks over OversizedParagraphWords, the
+// largest first (ties by position).
+func (f Frame) oversizedBlocks() []oversizedBlock {
+	var out []oversizedBlock
+	for _, blk := range f.Blocks {
+		if !isProseKind(blk.Kind) {
+			continue
+		}
+		if words := WordCount(blk.Text); words > OversizedParagraphWords {
+			out = append(out, oversizedBlock{Block: blk, Words: words, Sentences: len(SplitSentences(PlainText(blk.Text)))})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Words > out[j].Words })
+	return out
+}
+
+func (f Frame) oversizedNotice(oversized []oversizedBlock) string {
+	var parts []string
+	for _, o := range oversized {
+		parts = append(parts, fmt.Sprintf("%s (%d words, %d sentences)", o.Block.Alias, o.Words, o.Sentences))
+	}
+	return fmt.Sprintf("Oversized blocks, over %d words, largest first: %s. Condense these before adding to them: merge outlets that report one event into one sentence with combined citations, retire text the news has overtaken, and do not append another sentence to an oversized block. If the story's beat has moved on, leave it as it stands so management can open a successor story with \"succeeds\" rather than retitling it.\n", OversizedParagraphWords, strings.Join(parts, ", "))
+}
+
+// fullBlocks chooses the blocks a digested frame shows in full, in priority
+// order while the budget lasts: headings, the largest oversized blocks, then
+// the blocks the last revision edited. The result is a set of block aliases; the
+// frame still renders in document order, so it is deterministic.
+func (f Frame) fullBlocks(oversized []oversizedBlock) map[string]bool {
+	full := map[string]bool{}
+	budget := FrameDocBudget
+	take := func(blk Block) {
+		if full[blk.Alias] || budget-len(blk.Text) < 0 {
+			return
+		}
+		budget -= len(blk.Text)
+		full[blk.Alias] = true
+	}
+	for _, blk := range f.Blocks {
+		if blk.Kind == "heading" {
+			take(blk)
+		}
+	}
+	for i, o := range oversized {
+		if i >= frameOversizedFull {
+			break
+		}
+		take(o.Block)
+	}
+	shown := 0
+	for _, blk := range f.Blocks {
+		if f.Changed[blk.ID] && blk.Kind != "heading" && shown < frameChangedFull {
+			take(blk)
+			shown++
+		}
+	}
+	return full
 }
 
 func writeBlock(b *strings.Builder, alias, text string) {

@@ -30,10 +30,15 @@ import (
 
 // Built-prompt sizes before the cut, on the same build (labels and event
 // wakes on for management): texture 15,878, management 49,855, task 12,163.
+//
+// taskPromptBound rose 12,100 to 12,300 on 2026-12-19 for one sentence that
+// says a story whose beat moved on gets a successor and a corroborating
+// outlet is fed for its cite (docs/problems/autopaper-stories-accrete-
+// without-bound-2026-12-19.md); the texture bound was kept.
 const (
 	texturePromptBound    = 15200
 	managementPromptBound = 36000
-	taskPromptBound       = 12100
+	taskPromptBound       = 12300
 )
 
 func promptCutRuns(owner, computer string) map[string]*types.RunRecord {

@@ -90,7 +90,18 @@ func scanInline(s string, line int) ([]piece, *LineError) {
 			ps = append(ps, piece{token: tok, pair: -1})
 			i = len(s) - len(rest)
 		case s[i] == '`':
-			if j := strings.IndexByte(s[i+1:], '`'); j > 0 {
+			// A run of two or more backticks is never a code span: it is a
+			// LaTeX-style ``quote'' (or stray punctuation). Read pairwise, its
+			// second backtick paired with the next backtick in the line, and
+			// the span between them swallowed a {{cite}} as literal code text:
+			// the leak of v192 onward of pub2d1fe1299 (docs/problems/autopaper-
+			// stories-accrete-without-bound-2026-12-19.md).
+			if run := backtickRun(s[i:]); run > 1 {
+				text.WriteString(s[i : i+run])
+				i += run
+				continue
+			}
+			if j := strings.IndexByte(s[i+1:], '`'); j > 0 && !tokenStartsIn(s, i+1, i+1+j, line) {
 				flush()
 				ps = append(ps, piece{text: s[i+1 : i+1+j], code: true, pair: -1})
 				i += j + 2
@@ -131,6 +142,115 @@ func scanInline(s string, line int) ([]piece, *LineError) {
 	}
 	flush()
 	return ps, nil
+}
+
+// backtickRun is the length of the run of backticks at the start of s.
+func backtickRun(s string) int {
+	n := 0
+	for n < len(s) && s[n] == '`' {
+		n++
+	}
+	return n
+}
+
+// tokenStartsIn reports a well-formed citation token completely contained in
+// s[from:to], the text between a pair of backticks. A code span's contents
+// are literal, but a pair of stray backticks around a real {{cite}} is not a
+// writer's code span: the span is not made, so the citation resolves and the
+// backticks stay text. A token that does not parse inside s[from:to] (as in
+// the prose of a document about the syntax, or a span ending before }})
+// leaves the span a span. Strictly O(to-from) in the worst case.
+func tokenStartsIn(s string, from, to, _ int) bool {
+	span := s[from:to]
+	lastClose := strings.LastIndex(span, "}}")
+	if lastClose < 0 {
+		return false
+	}
+	failBeforeStraight := -1
+	failBeforeCurly := -1
+	for k := 0; k < lastClose; {
+		rel := strings.Index(span[k:lastClose], "{{")
+		if rel < 0 {
+			return false
+		}
+		k += rel + 2
+		p := skipInlineSpaces(span, k)
+		// Match O(1) keyword prefix: cite or ref followed by space/tab.
+		var isCite bool
+		if hasTokenKind(span[p:], TokenCite) {
+			isCite = true
+			p += len(TokenCite)
+		} else if hasTokenKind(span[p:], TokenRef) {
+			p += len(TokenRef)
+		} else {
+			continue
+		}
+		p = skipInlineSpaces(span, p)
+		hEnd := strings.IndexAny(span[p:], " \t}\"“")
+		if hEnd <= 0 {
+			continue
+		}
+		p = skipInlineSpaces(span, p+hEnd)
+		if !isCite {
+			if strings.HasPrefix(span[p:], "}}") {
+				return true
+			}
+			continue
+		}
+		if p >= len(span) {
+			continue
+		}
+		var failBefore *int
+		switch {
+		case span[p] == '"':
+			failBefore = &failBeforeStraight
+		case strings.HasPrefix(span[p:], "“"):
+			failBefore = &failBeforeCurly
+		default:
+			continue
+		}
+		if p < *failBefore {
+			continue
+		}
+		quote, rest, ok := readQuote(span[p:])
+		if !ok {
+			*failBefore = len(span)
+			continue
+		}
+		afterQuote := len(span) - len(rest)
+		rest = strings.TrimLeft(rest, " \t")
+		if strings.HasPrefix(rest, "}}") && strings.TrimSpace(quote) != "" {
+			return true
+		}
+		// Any earlier quote of the same style closes at the exact same closer
+		// and fails the same suffix check; record its position so each byte
+		// inside span is scanned at most once per quote style.
+		closePos := afterQuote - 1
+		if span[p] != '"' {
+			closePos = afterQuote - len("”")
+		}
+		if closePos > *failBefore {
+			*failBefore = closePos
+		}
+	}
+	return false
+}
+
+func skipInlineSpaces(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return i
+}
+
+func hasTokenKind(s, kind string) bool {
+	if len(s) <= len(kind) {
+		return false
+	}
+	if !strings.EqualFold(s[:len(kind)], kind) {
+		return false
+	}
+	return s[len(kind)] == ' ' || s[len(kind)] == '\t'
 }
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

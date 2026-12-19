@@ -68,3 +68,26 @@ func TestLengthHoldCountsTheBodyAndAppliesOnce(t *testing.T) {
 		t.Errorf("process text after a length hold: %q, want the process-text hold", got)
 	}
 }
+
+// A raw {{cite}} in the text of a revision is held (the leak of v192 onward of
+// pub2d1fe1299: a LaTeX-style “racist” paired its backticks with the next
+// one and the code span printed the token). Ways it can fail: the v192 text
+// publishes; a body that only talks about citing ("cite the source", braces)
+// is held; the reason does not tell the writer how to repair it.
+func TestRawCiteTokenInTheTextIsHeldWithARepair(t *testing.T) {
+	leaked := "Critics called the plan `racist'' {{cite obj:choir.web_capture:owner:key-0123456789abcdef \"the plan is racist\"}}, and later ``unfair'' too. " + words(120)
+	got := qualityHold([]texturedoc.TextBlock{blk("heading", "Plan"), blk("paragraph", leaked)}, 192, true)
+	for _, want := range []string{"unresolved citation token", "{{cite obj:choir.web_capture:", "outside any backticks", "v192 stays a gap"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("hold %q lacks %q", got, want)
+		}
+	}
+	clean := []texturedoc.TextBlock{blk("heading", "Plan"), blk("paragraph", "Cite the source for every claim, in braces if you must. "+words(120))}
+	if got := qualityHold(clean, 192, true); got != "" {
+		t.Errorf("a body that only talks about citing was held: %s", got)
+	}
+	// A first publish is held for the leak too.
+	if got := qualityHold([]texturedoc.TextBlock{blk("heading", "Plan"), blk("paragraph", leaked)}, 2, false); !strings.Contains(got, "unresolved citation token") {
+		t.Errorf("v2 with a raw cite was not held: %q", got)
+	}
+}

@@ -380,6 +380,11 @@ func (h *Handler) commitTextureWrite(ctx context.Context, rec *types.RunRecord, 
 	if content == "" {
 		return "", fmt.Errorf("choir.Write refused, nothing committed: the document would have no text")
 	}
+	// A story revision that prints a raw citation, runs on, or only piles
+	// on restated reports (texture_story_accretion.go).
+	if refusal := h.storyWriteRefusal(ctx, rec, doc, baseRev, bodyDoc, durableLifecycle); refusal != "" {
+		return "", fmt.Errorf("choir.Write refused, nothing committed: %s", refusal)
+	}
 	// After the Write's own checks, so a script error is named first: a
 	// Write that leaves the owner's request open names its next actor, or
 	// nothing commits (texture_next_actor.go).

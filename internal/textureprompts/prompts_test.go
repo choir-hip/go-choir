@@ -375,3 +375,33 @@ func TestRootSectionCastsOnlyForARebaseNotice(t *testing.T) {
 		t.Error("the root section teaches a Cast to research")
 	}
 }
+
+// Stories accreted without bound (docs/problems/autopaper-stories-accrete-
+// without-bound-2026-12-19.md): one sentence and one source per capture, eight
+// outlets restating one event in a 644-word paragraph, a headline retitled in
+// place three times over a story that kept its pre-vote sentences. Ways the
+// prompt can fail: it does not say a second outlet's report is a cite on the
+// existing sentence; it does not say an oversized story condenses before it
+// grows (and that the commit refuses otherwise); it does not say resolved
+// events retire their pre-event tense; it lets a long story be retitled in
+// place instead of opening a successor.
+func TestPromptCoreMergesOutletReportsRetiresPreEventTenseAndOpensSuccessors(t *testing.T) {
+	prompt := DefaultSystemPrompt()
+	for _, want := range []string{
+		"Merge, do not pile on:",
+		`adds its cite after that sentence`,
+		`never a new "X reports … Y reports …" sentence`,
+		"long story condenses (merge restated reports, drop what the news overtook) before it grows",
+		"is refused",
+		"retire its pre-event tense",
+		"do not retitle a long story in place",
+		`so management can open a successor with "succeeds"`,
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt core lacks %q", want)
+		}
+	}
+	if n := len(prompt); n > 12000 {
+		t.Errorf("prompt core is %d characters; the sanity bound is 12k", n)
+	}
+}
