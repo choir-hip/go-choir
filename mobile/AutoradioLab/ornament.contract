@@ -48,6 +48,15 @@ component CeramicOrnament
         circle cx=4 cy=6 r=1.1 fill=th.accent2 fill-opacity=0.75
         circle cx=44 cy=6 r=1.1 fill=th.accent2 fill-opacity=0.75
 
+// A softly feathered horizontal underpainting wash beneath the masthead fleuron in Color Field themes: height 3, never a hairline or a th.rule.
+component FieldWash
+  inject
+    th: Theme
+  view
+    if th.fieldMode == "color-field"
+      row justify-content="center" width="100%" aria-hidden=true pointer-events="none"
+        box height=3 width="100%" background-image=th.fieldWashRule
+
 // Live broadcast wave-diamond emblem beside the on-air status eyebrow. Static when paused or under Reduce Motion.
 component OnAirPulse
   inject

@@ -35,6 +35,8 @@ export type Theme = {
   press1: number; behindScale3: number; behindDim3: number; barBacking: number; layerBacking: number; lensStyle: string; lensWash: number;
   motionFastMs: number; motionEnterMs: number; motionSheetMs: number; staggerMs: number; springStiffness: number; springDamping: number; springMass: number;
   reducedMotion: boolean; markDriftS: number; markListenScale: number; markTumble: string;
+  fieldMode: string; fieldElevated: string; signalLuminous: string; underpaintingGlow: string;
+  fieldGround: string; fieldCard: string; fieldCardElevated: string; fieldWashRule: string; fieldQuoteBar: string; fieldSheetCrown: string; fieldDockGlow: string; fieldStateBloom: number;
 };
 export type ThemeExtras = {
   sizeNameplate: number; sizeHeadline: number; sizeH2: number; sizeBody: number; sizeLabel: number; sizeMeta: number; lineBody: number; lineHeadline: number; weightHeadline: number; weightUi: number;
@@ -58,13 +60,15 @@ export const DEFAULT_CHOICE = 'default';
 
 export const defaultTheme = (): Theme => ({
   id: '', name: '', scheme: 'light', schemes: 'light,dark',
-  paper: '#FAF3E3', paper2: '#F2E5C8', fg: '#2C0D0B', muted: '#6E3830', accent: '#0B6B6B', accent2: '#9E2119', success: '#0E7268', danger: '#A81E17', onAccent: '#FAF3E3', rule: 'rgba(158,33,25,.10)', scrim: 'rgba(44,13,11,.84)', onScrim: '#FAF3E3',
+  paper: '#3A070B', paper2: '#560D13', fg: '#F4ECE2', muted: '#D6BEA6', accent: '#27B2AA', accent2: '#E8C67D', success: '#35BCB4', danger: '#FF8577', onAccent: '#072221', rule: 'rgba(223,172,84,0.18)', scrim: 'rgba(26,4,6,0.88)', onScrim: '#F4ECE2',
   fontRead: 'ui-serif', fontUi: 'system-ui', fontMono: 'ui-monospace', fontHead: 'ui-serif', fontText: 'ui-serif', fontLabel: 'system-ui', fontAction: 'system-ui', scale: 'editorial',
   radiusCard: 12, radiusControl: 6, radiusPill: 6, radiusRules: 0,
   shadow1: 'none', shadow2: 'none', shadow3: 'none', edge1: 'none', edge2: 'none', edge3: 'none', material1: 'solid', material2: 'solid', material3: 'solid',
   press1: 1, behindScale3: 1, behindDim3: 0, barBacking: 0.94, layerBacking: 0.86, lensStyle: 'A', lensWash: 0,
   motionFastMs: 120, motionEnterMs: 320, motionSheetMs: 260, staggerMs: 40, springStiffness: 240, springDamping: 26, springMass: 1,
   reducedMotion: false, markDriftS: 60, markListenScale: 1.15, markTumble: '3.3s,5.9s',
+  fieldMode: '', fieldElevated: '#560D13', signalLuminous: '#27B2AA', underpaintingGlow: '#E8C67D',
+  fieldGround: 'none', fieldCard: 'none', fieldCardElevated: 'none', fieldWashRule: 'none', fieldQuoteBar: 'none', fieldSheetCrown: 'none', fieldDockGlow: 'none', fieldStateBloom: 0,
 });
 export const defaultExtras = (): ThemeExtras => ({
   sizeNameplate: 36, sizeHeadline: 28, sizeH2: 19, sizeBody: 18, sizeLabel: 15, sizeMeta: 13, lineBody: 1.6, lineHeadline: 1.12, weightHeadline: 700, weightUi: 600,
@@ -78,6 +82,7 @@ export class ThemeError extends Error { constructor(message: string) { super(mes
 type Obj = Record<string, unknown>;
 type SchemeColor = { light: string; dark: string };
 type Level = { shadow?: string; edge?: string; material?: string; press?: number; pressTint?: boolean; backing?: number; behind?: { scale?: number; dim?: number } };
+type FieldDoc = { underpaintingGlow?: SchemeColor; underpaintingMid?: SchemeColor; fieldElevated?: SchemeColor; signalLuminous?: SchemeColor; featherSpread?: number; toothOpacity?: number; stateBloom?: number };
 export type ThemeDoc = {
   schema_version: number; id: string; name: string; schemes?: string[]; colors: Record<string, SchemeColor>;
   type?: { read?: string; ui?: string; mono?: string; scale?: string; sizes?: Record<string, number> };
@@ -85,6 +90,7 @@ export type ThemeDoc = {
   motion?: { fast?: string; enter?: string; sheet?: string; stagger?: string; spring?: { stiffness?: number; damping?: number; mass?: number }; reduced?: { enter?: string; spring?: string } };
   mark?: { drift?: string; tumble?: string[]; listenScale?: number; flip?: { stiffness?: number; damping?: number }; reduced?: string };
   lens?: { style?: string; wash?: number };
+  field?: FieldDoc;
 };
 
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -98,6 +104,7 @@ const strList = (o: Obj, k: string, path = ''): string[] | undefined => {
   const v = o[k]; if (absent(v)) return undefined;
   return Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : bad(path + k, 'a list of text');
 };
+const optColor = (o: Obj, k: string, path = ''): SchemeColor | undefined => (absent(o[k]) ? undefined : schemeColor(o[k], path + k));
 const map = <T>(o: Obj, k: string, one: (v: unknown, path: string) => T, path = ''): Record<string, T> | undefined => {
   const m = sub(o, k, path); if (!m) return undefined;
   const out: Record<string, T> = {};
@@ -145,6 +152,12 @@ export function decode(raw: unknown): ThemeDoc {
   const mk = sub(raw, 'mark');
   if (mk) { const fl = sub(mk, 'flip', 'mark.'); doc.mark = { drift: str(mk, 'drift', 'mark.'), tumble: strList(mk, 'tumble', 'mark.'), listenScale: num(mk, 'listenScale', 'mark.'), flip: fl ? { stiffness: num(fl, 'stiffness'), damping: num(fl, 'damping') } : undefined, reduced: str(mk, 'reduced', 'mark.') }; }
   const ln = sub(raw, 'lens'); if (ln) doc.lens = { style: str(ln, 'style', 'lens.'), wash: num(ln, 'wash', 'lens.') };
+  const fd = sub(raw, 'field');
+  if (fd) doc.field = {
+    underpaintingGlow: optColor(fd, 'underpaintingGlow', 'field.'), underpaintingMid: optColor(fd, 'underpaintingMid', 'field.'),
+    fieldElevated: optColor(fd, 'fieldElevated', 'field.'), signalLuminous: optColor(fd, 'signalLuminous', 'field.'),
+    featherSpread: num(fd, 'featherSpread', 'field.'), toothOpacity: num(fd, 'toothOpacity', 'field.'), stateBloom: num(fd, 'stateBloom', 'field.'),
+  };
   return doc;
 }
 
@@ -276,6 +289,19 @@ export function validate(d: ThemeDoc): void {
     if (d.lens.style !== undefined && !['A', 'B', 'C'].includes(d.lens.style)) throw new ThemeError('lens.style is A, B or C');
     if (d.lens.wash !== undefined && !(d.lens.wash >= 0 && d.lens.wash <= 1)) throw new ThemeError('lens.wash is between 0 and 1');
   }
+  if (d.field) {
+    const f = d.field;
+    for (const [k, c] of [['field.underpaintingGlow', f.underpaintingGlow], ['field.underpaintingMid', f.underpaintingMid], ['field.fieldElevated', f.fieldElevated], ['field.signalLuminous', f.signalLuminous]] as const) {
+      if (c === undefined) continue;
+      for (const s of [c.light, c.dark]) {
+        if (!safe(s) || rgb(s) === null) throw new ThemeError(`colour ${k} is not hex or rgb()`);
+        if (alphaOf(s) < 1) throw new ThemeError(`${k} is transparent`);
+      }
+    }
+    if (f.featherSpread !== undefined && !(f.featherSpread >= 0 && f.featherSpread <= 1)) throw new ThemeError('field.featherSpread is between 0 and 1');
+    if (f.toothOpacity !== undefined && !(f.toothOpacity >= 0 && f.toothOpacity <= 0.08)) throw new ThemeError('field.toothOpacity is between 0 and 0.08');
+    if (f.stateBloom !== undefined && !(f.stateBloom >= 0 && f.stateBloom <= 0.35)) throw new ThemeError('field.stateBloom is between 0 and 0.35');
+  }
   const tu = d.mark?.tumble;
   if (tu !== undefined && (tu.length !== 2 || tu.some((s) => ms(s) === null))) throw new ThemeError('mark.tumble is two durations');
   for (const scheme of sides) {
@@ -325,6 +351,46 @@ export function resolve(d: ThemeDoc, scheme: string, reduced: boolean): Theme {
   }
   if (d.lens) { t.lensStyle = d.lens.style ?? t.lensStyle; t.lensWash = d.lens.wash ?? t.lensWash; }
   if (d.mark) { t.markDriftS = (ms(d.mark.drift) ?? 0) / 1000; t.markListenScale = d.mark.listenScale ?? 1; t.markTumble = (d.mark.tumble ?? []).join(','); }
+  if (d.field) {
+    const fd = d.field;
+    const fc = (k: 'underpaintingGlow' | 'underpaintingMid' | 'fieldElevated' | 'signalLuminous', fallback: string): string => {
+      const v = fd[k]; return v ? (scheme === 'dark' ? v.dark : v.light) : fallback;
+    };
+    const glow = fc('underpaintingGlow', t.accent2), mid = fc('underpaintingMid', t.accent2), elevated = fc('fieldElevated', t.paper2), signal = fc('signalLuminous', t.accent);
+    const feather = fd.featherSpread ?? 0.85, tooth = fd.toothOpacity ?? 0.032;
+    const rgba = (c: string, a: number): string => { const p = parseColor(c); const [r, g, b] = p ? p.rgb : [0, 0, 0]; return `rgba(${r},${g},${b},${Number(a.toFixed(3))})`; };
+    const pct = (n: number): string => `${Math.max(0, Math.min(100, Math.round(n)))}`;
+    const ink = rgba(t.fg, tooth);
+    t.fieldMode = 'color-field';
+    t.fieldElevated = elevated; t.signalLuminous = signal; t.underpaintingGlow = glow;
+    t.fieldGround = [
+      `radial-gradient(${pct(112 + feather * 28)}% ${pct(68 + feather * 22)}% at 10% 0%, ${rgba(glow, 0.16)} 0%, ${rgba(glow, 0.06)} ${pct(36 + feather * 8)}%, transparent ${pct(64 + feather * 10)}%)`,
+      `radial-gradient(${pct(104 + feather * 24)}% ${pct(72 + feather * 22)}% at 92% 100%, ${rgba(mid, 0.14)} 0%, ${rgba(mid, 0.05)} ${pct(38 + feather * 10)}%, transparent ${pct(68 + feather * 10)}%)`,
+      `repeating-linear-gradient(-45deg, ${ink} 0px, ${ink} 1px, transparent 1px, transparent 6px)`,
+      `repeating-linear-gradient(45deg, ${ink} 0px, ${ink} 1px, transparent 1px, transparent 6px)`,
+    ].join(', ');
+    t.fieldCard = [
+      `radial-gradient(${pct(118 + feather * 16)}% ${pct(84 + feather * 16)}% at 88% 8%, ${rgba(glow, 0.24)} 0%, ${rgba(glow, 0.09)} ${pct(38 + feather * 6)}%, transparent ${pct(68 + feather * 8)}%)`,
+      `radial-gradient(105% 82% at 8% 96%, ${rgba(mid, 0.22)} 0%, ${rgba(mid, 0.08)} ${pct(40 + feather * 8)}%, transparent ${pct(70 + feather * 8)}%)`,
+      `radial-gradient(${pct(64 + feather * 16)}% ${pct(50 + feather * 14)}% at 20% 18%, ${rgba(glow, 0.10)} 0%, transparent ${pct(54 + feather * 12)}%)`,
+    ].join(', ');
+    t.fieldCardElevated = [
+      `radial-gradient(125% 90% at 50% 0%, ${rgba(glow, 0.80)} 0%, ${rgba(glow, 0.34)} 42%, transparent 74%)`,
+      `radial-gradient(100% 85% at 100% 100%, ${rgba(signal, 0.48)} 0%, ${rgba(signal, 0.18)} 46%, transparent 76%)`,
+      `radial-gradient(85% 70% at 0% 65%, ${rgba(elevated, 0.55)} 0%, transparent 68%)`,
+    ].join(', ');
+    t.fieldWashRule = `linear-gradient(90deg, transparent 0%, ${rgba(glow, 0.34)} 50%, transparent 100%)`;
+    t.fieldQuoteBar = `linear-gradient(180deg, transparent 0%, ${rgba(t.accent, 0.70)} 22%, ${rgba(signal, 0.55)} 78%, transparent 100%)`;
+    t.fieldSheetCrown = `radial-gradient(120% 46% at 50% 0%, ${rgba(glow, 0.26)} 0%, ${rgba(glow, 0.08)} 44%, transparent 74%)`;
+    t.fieldDockGlow = [
+      `radial-gradient(64% 130% at 8% 100%, ${rgba(t.accent, 0.28)} 0%, ${rgba(signal, 0.12)} 44%, transparent 74%)`,
+      `radial-gradient(42% 110% at 18% 92%, ${rgba(signal, 0.18)} 0%, transparent 68%)`,
+    ].join(', ');
+    t.fieldStateBloom = reduced ? 0 : (fd.stateBloom ?? 0.15);
+  } else {
+    t.fieldMode = ''; t.fieldElevated = t.paper2; t.signalLuminous = t.accent; t.underpaintingGlow = t.accent2;
+    t.fieldGround = 'none'; t.fieldCard = 'none'; t.fieldCardElevated = 'none'; t.fieldWashRule = 'none'; t.fieldQuoteBar = 'none'; t.fieldSheetCrown = 'none'; t.fieldDockGlow = 'none'; t.fieldStateBloom = 0;
+  }
   if (reduced) {
     // F6: the system's Reduce Motion wins. Entrances use the theme's reduced value (default instant), the spring settles at once (critically damped and stiff), the mark stops drifting when its reduced form is static.
     t.reducedMotion = true;

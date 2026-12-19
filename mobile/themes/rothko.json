@@ -1,21 +1,30 @@
 {
   "schema_version": 3,
   "id": "rothko",
-  "name": "Rothko",
-  "schemes": ["light", "dark"],
+  "name": "Rothko Triad",
+  "schemes": ["dark"],
   "colors": {
-    "paper":    { "light": "#FAF3E3", "dark": "#1A0908" },
-    "paper2":   { "light": "#F2E5C8", "dark": "#280F0D" },
-    "fg":       { "light": "#2C0D0B", "dark": "#F6E6BF" },
-    "muted":    { "light": "#6E3830", "dark": "#CEB07C" },
-    "accent":   { "light": "#0B6B6B", "dark": "#3BC4BE" },
-    "accent2":  { "light": "#9E2119", "dark": "#E8C46A" },
-    "success":  { "light": "#0E7268", "dark": "#45CEBF" },
-    "danger":   { "light": "#A81E17", "dark": "#FF7A6B" },
-    "onAccent": { "light": "#FAF3E3", "dark": "#062426" },
-    "rule":     { "light": "rgba(158,33,25,.10)", "dark": "rgba(246,230,191,.12)" },
-    "scrim":    { "light": "rgba(44,13,11,.84)", "dark": "rgba(18,5,4,.88)" },
-    "onScrim":  { "light": "#FAF3E3", "dark": "#F6E6BF" }
+    "paper":    "#3A070B",
+    "paper2":   "#560D13",
+    "fg":       "#F4ECE2",
+    "muted":    "#D6BEA6",
+    "accent":   "#27B2AA",
+    "accent2":  "#E8C67D",
+    "success":  "#35BCB4",
+    "danger":   "#FF8577",
+    "onAccent": "#072221",
+    "rule":     "rgba(223,172,84,0.18)",
+    "scrim":    "rgba(26,4,6,0.88)",
+    "onScrim":  "#F4ECE2"
+  },
+  "field": {
+    "underpaintingGlow": "#DFAC54",
+    "underpaintingMid":  "#B9782C",
+    "fieldElevated":     "#6B131A",
+    "signalLuminous":    "#35BCB4",
+    "featherSpread":     0.85,
+    "toothOpacity":      0.032,
+    "stateBloom":        0.15
   },
   "type": {
     "read": "ui-serif, 'Iowan Old Style', Charter, Georgia, serif",
@@ -25,9 +34,9 @@
   },
   "radii": { "card": "12px", "control": "6px", "pill": "6px", "rules": "0px" },
   "elevation": {
-    "1": { "shadow": "0 2px 6px rgba(44,13,11,.06), 0 12px 30px rgba(44,13,11,.08)", "edge": "none", "press": 0.98 },
-    "2": { "backing": 0.94, "material": "glass", "shadow": "0 14px 36px rgba(44,13,11,.16)", "edge": "none" },
-    "3": { "backing": 0.86, "material": "glass", "shadow": "0 24px 60px rgba(44,13,11,.26)", "edge": "none", "behind": { "scale": 0.96, "dim": 0.10 } }
+    "1": { "shadow": "0 2px 6px rgba(43,7,9,0.28), 0 12px 30px rgba(223,172,84,0.08)", "edge": "none", "press": 0.98 },
+    "2": { "backing": 0.96, "material": "solid", "shadow": "0 14px 36px rgba(43,7,9,0.34), 0 4px 12px rgba(223,172,84,0.06)", "edge": "none" },
+    "3": { "backing": 0.96, "material": "solid", "shadow": "0 24px 60px rgba(43,7,9,0.46), 0 6px 18px rgba(223,172,84,0.08)", "edge": "none", "behind": { "scale": 0.96, "dim": 0.12 } }
   },
   "motion": {
     "fast": "120ms ease", "enter": "320ms cubic-bezier(0.16,1,0.3,1)", "sheet": "260ms cubic-bezier(0.2,0.8,0.2,1)",
@@ -35,5 +44,5 @@
     "reduced": { "enter": "0ms", "spring": "none" }
   },
   "mark": { "drift": "60s", "tumble": ["3.6s", "6.4s"], "flip": { "stiffness": 280, "damping": 22 }, "listenScale": 1.16, "reduced": "static" },
-  "lens": { "style": "A", "wash": 0 }
+  "lens": { "style": "B", "wash": 0.96 }
 }

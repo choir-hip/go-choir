@@ -161,15 +161,20 @@ component BarShell
         border-radius=(th.radiusCard * 1.9)
         backgroundMaterial=(th.lensStyle == "B" ? "none" : (th.lensStyle == "C" ? "glass-clear" : "glass"))
         background-color="transparent"
-        box-shadow=(th.scheme == "dark" ? "0 12px 32px rgba(0,0,0,0.42)" : "0 10px 28px rgba(14,38,64,0.12)")
+        box-shadow=(th.fieldMode == "color-field" ? th.shadow2 : (th.scheme == "dark" ? "0 12px 32px rgba(0,0,0,0.42)" : "0 10px 28px rgba(14,38,64,0.12)"))
         // an optional wash of the page colour inside the lens (theme data: th.lensWash, 0 for the native glass and nonzero for a theme
         // that explicitly asks for one, such as style B), so the controls stay legible without frosting the native glass
         box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=(th.radiusCard * 1.9)
-          background-color=th.paper opacity=th.lensWash
+          background-color=th.paper opacity=th.lensWash background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none")
         // the state's tint
         box position="absolute" inset=0 pointer-events="none" border-radius=(th.radiusCard * 1.9)
           background-color=tint opacity=tintOn
           transition=`opacity ${th.motionFastMs * calm}ms ease, background-color ${th.motionFastMs * calm}ms ease`
+        // oxidized verdigris radiance blooming from the left Simplex along the dock edge during listening or thinking (Color Field; scales with stateBloom and drops to 0 under Reduce Motion)
+        box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=(th.radiusCard * 1.9)
+          background-image=(th.fieldMode == "color-field" ? th.fieldDockGlow : "none")
+          opacity=((th.fieldMode == "color-field" and (simplexMode == "listening" or simplexMode == "thinking") and th.fieldStateBloom > 0) ? min(1, th.fieldStateBloom * 4.5) : 0)
+          transition=(still ? "none" : `opacity ${th.motionFastMs}ms ease`)
         // the content row (content.contract): for a document in the Reader or an embedded web page, one line above the "On:" line that
         // expands upward to the page's actions. The page itself carries no header; it runs down to the top of this lens.
         if onbd == false and layer == "" and ctlMode != ""

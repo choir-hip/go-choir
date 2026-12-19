@@ -22,21 +22,28 @@ const light: T.Host = { scheme: 'light', reduceMotion: false };
 const dark: T.Host = { scheme: 'dark', reduceMotion: false };
 
 describe('Rothko, the default theme', () => {
-  test('RT1 rothko is bundled and is the default in light and in dark, AAA in both', () => {
-    expect(Object.keys(BUNDLED)).toContain('rothko');
+  test('RT1 Rothko Triad is bundled and is the default in both hosts (AAA dark oxblood Color Field), and Rothko Daylight is the light Color Field theme (AAA)', () => {
+    expect(Object.keys(BUNDLED)).toContain('rothko'); expect(Object.keys(BUNDLED)).toContain('rothko-daylight');
     const s = new T.ThemeStore();
     expect(s.problems).toEqual([]);
     expect(s.themeID(light)).toBe('rothko'); expect(s.themeID(dark)).toBe('rothko');
     expect(T.DEFAULT_LIGHT_ID).toBe('rothko'); expect(T.DEFAULT_DARK_ID).toBe('rothko');
     expect(s.cards(light).find((c) => c.id === 'rothko')?.contrast).toBe('AAA');
+    expect(s.cards(light).find((c) => c.id === 'rothko-daylight')?.contrast).toBe('AAA');
     for (const h of [light, dark]) {
       const t = s.current(h);
+      expect(t.scheme).toBe('dark'); expect(t.fieldMode).toBe('color-field'); expect(t.fieldStateBloom).toBe(0.15);
       expect(T.contrastProblem(t)).toBeNull();
       for (const [a, b] of [[t.fg, t.paper], [t.fg, t.paper2], [t.muted, t.paper], [t.muted, t.paper2]]) expect(T.ratio(T.rgb(a)!, T.rgb(b)!)).toBeGreaterThanOrEqual(7);
       expect(T.ratio(T.rgb(t.onAccent)!, T.rgb(t.accent)!)).toBeGreaterThanOrEqual(4.5);
     }
-    expect(s.current(light).accent).toBe('#0B6B6B'); expect(s.current(light).accent2).toBe('#9E2119'); expect(s.current(dark).paper).toBe('#1A0908');
+    expect(s.current(light).accent).toBe('#27B2AA'); expect(s.current(light).accent2).toBe('#E8C67D'); expect(s.current(dark).paper).toBe('#3A070B');
     expect(T.defaultTheme().paper).toBe(s.current(light).paper);                        // the fallback in a store with no theme is the same paper
+    const on = s.current({ scheme: 'light', reduceMotion: true });
+    expect(on.fieldMode).toBe('color-field'); expect(on.fieldStateBloom).toBe(0); expect(on.fieldGround).not.toBe('none');
+    s.setTheme('rothko-daylight'); const d = s.current(light);
+    expect(d.id).toBe('rothko-daylight'); expect(d.scheme).toBe('light'); expect(d.paper).toBe('#ECD5A4'); expect(d.fieldMode).toBe('color-field');
+    expect(T.contrastProblem(d)).toBeNull(); expect(T.ratio(T.rgb(d.fg)!, T.rgb(d.paper)!)).toBeGreaterThanOrEqual(7);
   });
 });
 
@@ -117,6 +124,40 @@ describe('the Gzhel ornaments, theme-coloured and without a single line', () => 
     const launcher = read('launcher.contract');
     expect(launcher.indexOf('CeramicOrnament()')).toBeGreaterThan(launcher.indexOf('KeyGlyph(slug="settings"'));
     expect(launcher.indexOf('CeramicOrnament()')).toBeLessThan(launcher.indexOf('SectionHeader(label="In the deck, top first")'));
+  });
+});
+
+describe('Color Field surfaces in the Exact contracts', () => {
+  test('C1 viewport ground, masthead wash, player bloom, quote bars, sheet crown and dock glow are wired for Color Field only', () => {
+    for (const f of ['app.contract', 'radio.contract', 'paper.contract', 'reader.contract', 'pages.contract']) expect(read(f)).toContain('th.fieldGround');
+    expect(read('app.contract')).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")');
+    expect(read('ornament.contract')).toContain('component FieldWash'); expect(read('ornament.contract')).toContain('background-image=th.fieldWashRule');
+    for (const f of ['radio.contract', 'paper.contract']) {
+      const c = read(f);
+      expect(c).toMatch(/^\s+MastheadOrnament\(\)\n\s+FieldWash\(\)$/m);
+    }
+    const radio = read('radio.contract');
+    expect(radio).toContain('th.fieldCardElevated'); expect(radio).toContain('opacity=(rp.playing ? th.fieldStateBloom : 0)');
+    expect(radio).toContain('transition=(th.reducedMotion ? "none" : `opacity ${th.motionFastMs}ms ease`)');
+    expect(radio).toContain('background-image=th.fieldQuoteBar'); expect(radio).toContain('border-radius=(th.fieldMode == "color-field" ? th.radiusControl : th.radiusCard)');
+    expect(radio).toContain('box-shadow=(th.fieldMode == "color-field" ? "none" : th.shadow2)');
+    expect(read('reader.contract')).toContain('background-image=th.fieldQuoteBar');
+    const ui = read('ui.contract');
+    for (const c of ['Card', 'CardFill', 'PaperCard', 'ListGroup']) {
+      const start = ui.indexOf(`component ${c}`); const end = ui.indexOf('component ', start + 8);
+      const body = ui.slice(start, end === -1 ? undefined : end);
+      expect(body).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")');
+    }
+    const layer = ui.slice(ui.indexOf('component Layer'), ui.indexOf('component PaperCard'));
+    expect(layer).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none")');
+    expect(layer).toContain('box-shadow=(th.fieldMode == "color-field" ? th.shadow3 :');
+    const bar = read('bar.contract');
+    expect(bar).toContain('box-shadow=(th.fieldMode == "color-field" ? th.shadow2 :');
+    expect(bar).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none")');
+    expect(bar).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldDockGlow : "none")');
+    expect(bar).toContain('simplexMode == "listening" or simplexMode == "thinking") and th.fieldStateBloom > 0');
+    expect(bar).toContain('min(1, th.fieldStateBloom * 4.5)');
+    expect(bar).toContain('transition=(still ? "none" : `opacity ${th.motionFastMs}ms ease`)');
   });
 });
 

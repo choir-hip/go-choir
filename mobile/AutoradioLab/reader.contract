@@ -92,6 +92,8 @@ component CiteCard
             text c.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg
             if c.quote != ""
               row gap=10 padding="10px 12px" border-radius=th.radiusControl background-color=th.paper
+                if th.fieldMode == "color-field"
+                  box width=3 align-self="stretch" background-image=th.fieldQuoteBar pointer-events="none" aria-hidden=true
                 text `“${c.quote}”` font-family=th.fontText font-style="italic" font-size="-exact-subheadline" line-height=1.5 color=th.fg flex=1 min-width=0
             if c.kind != "texture"
               row align-items="center" gap=6
@@ -172,6 +174,8 @@ component BlockView
             Runs(runs=b.runs, address=address, size=size, weight=400, lh=lh, hi=hi, italic=false)
       if b.kind == "quote"
         row gap=14 width="100%" margin-bottom=remv(0.9) margin-left=remv((b.depth - 1) * 1.0) padding="10px 14px" box-sizing="border-box" border-radius=th.radiusControl background-color=th.paper2
+          if th.fieldMode == "color-field"
+            box width=3 align-self="stretch" background-image=th.fieldQuoteBar pointer-events="none" aria-hidden=true
           text testId=`reader-block-${b.id}` flex=1 min-width=0 font-family=th.fontText font-size=remv(size) line-height=lh overflow-wrap="anywhere" color=th.fg
             contextmenu=aimAt(address, b.id, clip(b.text, 64))
             Runs(runs=b.runs, address=address, size=size, weight=400, lh=lh, hi=hi, italic=true)
@@ -367,7 +371,7 @@ component ReaderBody
   derive titleSize = (rdoc.kind == "document" ? 1.75 : 1.875) * k
   derive sheetOn = sheet != "" and sheetFor == address
   view
-    column position="absolute" inset=0
+    column position="absolute" inset=0 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
       scroll id="reader-scroll" testId="reader-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%"
         // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset); while revising, leave room for the overlay below
         column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)`

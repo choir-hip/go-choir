@@ -80,9 +80,10 @@ describe('G3 native Liquid Glass lens and Layer', () => {
   test('the lens wash is exactly th.lensWash and the frost gradient and heavy inner strokes are gone', () => {
     const bar = read('bar.contract');
     expect(bar).toContain('background-color=th.paper opacity=th.lensWash');
+    expect(bar).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none")');
     expect(bar).not.toContain('max(th.lensWash');
     expect(bar).not.toContain('background-image="linear-gradient(180deg');
-    expect(bar).toContain('box-shadow=(th.scheme == "dark" ? "0 12px 32px rgba(0,0,0,0.42)" : "0 10px 28px rgba(14,38,64,0.12)")');
+    expect(bar).toContain('box-shadow=(th.fieldMode == "color-field" ? th.shadow2 : (th.scheme == "dark" ? "0 12px 32px rgba(0,0,0,0.42)" : "0 10px 28px rgba(14,38,64,0.12)"))');
     expect(bar).not.toContain('inset 0 1px 0');
     expect(bar).not.toContain('inset 0 0 0 1px');
   });
@@ -93,7 +94,7 @@ describe('G3 native Liquid Glass lens and Layer', () => {
     expect(layer).toContain('border-radius=(th.radiusCard * 1.6)');
     expect(layer).toContain('opacity=(th.lensStyle == "B" ? th.layerBacking : (th.scheme == "dark" ? 0.14 : 0.10))');
     expect(layer).not.toContain('opacity=th.layerBacking\n');                      // the heavy slab is only for the opaque lens style
-    expect(layer).toContain('box-shadow=(th.scheme == "dark" ? "0 14px 36px rgba(0,0,0,0.44)" : "0 12px 32px rgba(14,38,64,0.14)")');
+    expect(layer).toContain('box-shadow=(th.fieldMode == "color-field" ? th.shadow3 : (th.scheme == "dark" ? "0 14px 36px rgba(0,0,0,0.44)" : "0 12px 32px rgba(14,38,64,0.14)"))');
     expect(layer).not.toContain('box-shadow=th.shadow3');
     expect(ui).not.toContain('backgroundMaterial=(th.material3 == "glass" ? "thin" : "none")');
   });
@@ -101,18 +102,18 @@ describe('G3 native Liquid Glass lens and Layer', () => {
 
 describe('G4 the launcher menu is glassy like the bottom dock', () => {
   const launcher = read('launcher.contract');
-  test('the sheet is a Layer and its wells are not solid cards', () => {
+  test('the sheet is a Layer and its wells are not solid cards (glass themes stay a faint wash; Color Field gets nested pigment wells)', () => {
     expect(launcher).toContain('Layer(testId="launcher-layer")');
     expect(launcher).not.toContain('Card(level=');
-    expect(launcher).not.toContain('background-color=th.paper2');
     for (const id of ['launcher-hits-card', 'launcher-key-card', 'launcher-deck-card', 'launcher-more-card']) expect(launcher).toContain(`GlassWell(testId="${id}", minHeight=0)`);
   });
-  test('a well is a faint wash over the glass, with no outline', () => {
+  test('a well is a faint wash over the glass, with no outline; the Color Field nested well is conditional on fieldMode', () => {
     const well = launcher.slice(launcher.indexOf('component GlassWell'), launcher.indexOf('component PlaceRow'));
     expect(well).not.toContain('border-color');
     expect(well).not.toContain('border-style');
     expect(well).toContain('background-color=th.fg opacity=0.05');
-    expect(well).not.toContain('th.paper2');
+    expect(well).toContain('background-color=(th.fieldMode == "color-field" ? th.paper2 : "transparent")');
+    expect(well).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")');
     expect(well).not.toContain('backgroundMaterial');                                 // the sheet is the glass; a second glass inside it would stack
   });
   test('the search field is the same wash, with its test id and 44pt height kept', () => {

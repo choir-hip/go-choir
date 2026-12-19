@@ -3,15 +3,16 @@
 test "the default pair follows the system scheme, from shared code"
   clock data
   expect state th.id == "rothko"
-  expect state th.scheme == "light"
-  expect state th.paper == "#FAF3E3"
-  expect state thl.rows.length == 8
+  expect state th.scheme == "dark"
+  expect state th.paper == "#3A070B"
+  expect state th.fieldMode == "color-field"
+  expect state thl.rows.length == 9
   tap "bar-mark"
   clock settle
   tap "place-settings"
   clock data
   clock settle
-  expect state tc.rows.length == 9
+  expect state tc.rows.length == 10
   expect state tc.rows.0 .id == "default"
   expect state tc.rows.0 .current == true
   expect state tx.sizeBody == 18
@@ -19,7 +20,7 @@ test "the default pair follows the system scheme, from shared code"
   clock data
   expect state th.id == "rothko"
   expect state th.scheme == "dark"
-  expect state th.paper == "#1A0908"
+  expect state th.paper == "#3A070B"
   expect state tc.scheme == "dark"
 
 test "Gzhel switches cleanly between light porcelain and dark kiln-night schemes"

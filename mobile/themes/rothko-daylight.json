@@ -1,0 +1,48 @@
+{
+  "schema_version": 3,
+  "id": "rothko-daylight",
+  "name": "Rothko Daylight",
+  "schemes": ["light"],
+  "colors": {
+    "paper":    "#ECD5A4",
+    "paper2":   "#FBF1DC",
+    "fg":       "#2B0709",
+    "muted":    "#63221B",
+    "accent":   "#076362",
+    "accent2":  "#9C1D15",
+    "success":  "#076362",
+    "danger":   "#A81E17",
+    "onAccent": "#FBF1DC",
+    "rule":     "rgba(156,29,21,0.12)",
+    "scrim":    "rgba(43,7,9,0.82)",
+    "onScrim":  "#FBF1DC"
+  },
+  "field": {
+    "underpaintingGlow": "#C94B2B",
+    "underpaintingMid":  "#A62C1E",
+    "fieldElevated":     "#FFF7E8",
+    "signalLuminous":    "#128280",
+    "featherSpread":     0.85,
+    "toothOpacity":      0.032,
+    "stateBloom":        0.15
+  },
+  "type": {
+    "read": "ui-serif, 'Iowan Old Style', Charter, Georgia, serif",
+    "ui": "system-ui, Inter, sans-serif",
+    "mono": "ui-monospace, Menlo, monospace",
+    "scale": "editorial"
+  },
+  "radii": { "card": "12px", "control": "6px", "pill": "6px", "rules": "0px" },
+  "elevation": {
+    "1": { "shadow": "0 2px 6px rgba(99,34,27,0.10), 0 12px 30px rgba(201,75,43,0.12)", "edge": "none", "press": 0.98 },
+    "2": { "backing": 0.96, "material": "solid", "shadow": "0 14px 36px rgba(99,34,27,0.14)", "edge": "none" },
+    "3": { "backing": 0.96, "material": "solid", "shadow": "0 24px 60px rgba(99,34,27,0.20)", "edge": "none", "behind": { "scale": 0.96, "dim": 0.10 } }
+  },
+  "motion": {
+    "fast": "120ms ease", "enter": "320ms cubic-bezier(0.16,1,0.3,1)", "sheet": "260ms cubic-bezier(0.2,0.8,0.2,1)",
+    "spring": { "stiffness": 260, "damping": 26, "mass": 1 }, "stagger": "40ms",
+    "reduced": { "enter": "0ms", "spring": "none" }
+  },
+  "mark": { "drift": "60s", "tumble": ["3.6s", "6.4s"], "flip": { "stiffness": 280, "damping": 22 }, "listenScale": 1.16, "reduced": "static" },
+  "lens": { "style": "B", "wash": 0.96 }
+}

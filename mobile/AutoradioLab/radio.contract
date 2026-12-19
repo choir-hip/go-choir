@@ -16,7 +16,7 @@ use QueueInfo from "./queue-types.contract"
 use RadioPageInfo, RadioPageFacts from "./radio-types.contract"
 use TakesPageInfo from "./takes-types.contract"
 use Card, Btn, SectionHeader, BarClear, ChoiceWord, Breath from "./ui.contract"
-use OnAirPulse, MastheadOrnament, CeramicOrnament from "./ornament.contract"
+use OnAirPulse, MastheadOrnament, CeramicOrnament, FieldWash from "./ornament.contract"
 use AccountView from "./account-state-types.contract"
 use PaperFront from "./paper-types.contract"
 use QueueScrub from "./queue.contract"
@@ -132,7 +132,7 @@ component TransportDeck
             image "symbol:skip-back-15" color=th.fg pointer-events="none"
       if rp.canPlay
         button press=radioPlay testId="radio-play" appearance="none" width=56 height=56 aria-label=playLabel
-          row width=56 height=56 align-items="center" justify-content="center" border-radius=th.radiusCard background-color=th.accent box-shadow=th.shadow2 pointer-events="none"
+          row width=56 height=56 align-items="center" justify-content="center" border-radius=(th.fieldMode == "color-field" ? th.radiusControl : th.radiusCard) background-color=th.accent box-shadow=(th.fieldMode == "color-field" ? "none" : th.shadow2) pointer-events="none"
             if rp.playing
               image "symbol:pause-fill" width=26 height=26 color=th.onAccent pointer-events="none"
             else
@@ -211,7 +211,8 @@ component RadioPage
   derive liveCaption = rp.sentence != "" ? rp.sentence : rp.liveQuote
   view
     column flex=1 min-height=0 width="100%" position="relative" testId="radio-page"
-      // an opaque band under the status bar: the page scrolls beneath it, never under the clock
+      background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
+      // an opaque band under the status bar: the page scrolls beneath it, never under the clock (plain th.paper avoids compressing a second full-viewport radial wash into the narrow top band)
       box position="absolute" top=0 left=0 right=0 height="env(safe-area-inset-top)" background-color=th.paper z-index=5 pointer-events="none" testId="radio-statusbar-band"
       // Launch: facts have not hydrated and nothing is on air yet. Hold porcelain behind app.contract's render-server TetraMarkLaunchHero overlay instead of flashing "Nothing is on air."
       // On iOS the Simplex host carries the canonical Cinnabar wash / Verdigris mark across this same loading window and glides into the bar mark; `radio-loading-slot` stays the exact launch-phase slot (testId and semantics kept).
@@ -233,6 +234,7 @@ component RadioPage
                   button press=radioPlay testId="radio-retry" appearance="none" flex-shrink=0 aria-label=rp.action
                     Btn(label=rp.action, primary=false, wide=false)
               MastheadOrnament()
+              FieldWash()
             // Signed out the radio still has something to read aloud: the PUBLIC paper's front page (the same list the paper shows: shared code, paper.ts). Play reads the first story and queues the
             // second; each row plays or queues its own. The programme and the voice need the owner's computer (the card above the bar says so, with the one way in). Locked, refused and no-sign-in states offer the public paper too: it is public either way..
             if publicPaper
@@ -261,6 +263,12 @@ component RadioPage
             // on air: the porcelain-glazed hero stage; it dims while the listener speaks
             column gap=12 width="100%" testId="radio-onair" opacity=(rp.dim ? 0.4 : 1) transition=(th.reducedMotion ? "none" : `opacity ${th.motionFastMs}ms ease`)
               Card(level=1, testId="radio-onair-stage", minHeight=0)
+                if th.fieldMode == "color-field"
+                  box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=th.radiusCard
+                    background-color=th.fieldElevated
+                    background-image=th.fieldCardElevated
+                    opacity=(rp.playing ? th.fieldStateBloom : 0)
+                    transition=(th.reducedMotion ? "none" : `opacity ${th.motionFastMs}ms ease`)
                 column width="100%" box-sizing="border-box" border-radius=th.radiusCard overflow="hidden"
                   column padding="16px 16px 12px 16px" gap=12 width="100%" box-sizing="border-box"
                     if rp.onAir
@@ -305,6 +313,8 @@ component RadioPage
                           TransportDeck()
                           // 4. locked three-line live caption / transcript slot below the transport (4.9rem keeps 3rd-line descenders clear)
                           row gap=10 width="100%" height="4.9rem" overflow="hidden" align-items="stretch" padding="2px 0"
+                            if th.fieldMode == "color-field"
+                              box width=3 align-self="stretch" background-image=th.fieldQuoteBar pointer-events="none" aria-hidden=true
                             text liveCaption font-family=th.fontText font-size="-exact-body" line-height=1.42 color=th.fg line-clamp=3 flex=1 min-width=0 testId="radio-onair-sentence"
                           // 5. consistent stage footer: Take (always same spot on every entry) and Open episode on podcast clips
                           row align-items="center" justify-content="space-between" gap=8 width="100%" min-height=44 testId="radio-stage-footer"

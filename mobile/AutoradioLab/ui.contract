@@ -54,6 +54,7 @@ component Card
     column testId=testId position="relative" min-height=minHeight border-radius=th.radiusCard
       backgroundMaterial=(glass ? "glass" : "none")
       background-color=(glass ? "transparent" : th.paper2)
+      background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")
       box-shadow=(level >= 3 ? th.shadow3 : level == 2 ? th.shadow2 : th.shadow1)
       children
 
@@ -68,6 +69,7 @@ component CardFill
   slot
   view
     column testId=testId position="relative" flex=1 min-height=minHeight border-radius=th.radiusCard background-color=th.paper2
+      background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")
       box-shadow=(level >= 3 ? th.shadow3 : level == 2 ? th.shadow2 : th.shadow1)
       children
 
@@ -82,11 +84,11 @@ component Layer
       border-radius=(th.radiusCard * 1.6)
       backgroundMaterial=(th.material3 == "glass" and th.lensStyle != "B" ? "glass" : "none")
       background-color=(th.material3 == "glass" and th.lensStyle != "B" ? "transparent" : th.paper2)
-      // the same floating shadow as the bar's lens (bar.contract), so the sheet and the dock read as one glass
-      box-shadow=(th.scheme == "dark" ? "0 14px 36px rgba(0,0,0,0.44)" : "0 12px 32px rgba(14,38,64,0.14)")
+      // the same floating shadow as the bar's lens (bar.contract), so the sheet and the dock read as one glass; Color Field themes use their warm theme shadow3 instead of black/navy
+      box-shadow=(th.fieldMode == "color-field" ? th.shadow3 : (th.scheme == "dark" ? "0 14px 36px rgba(0,0,0,0.44)" : "0 12px 32px rgba(14,38,64,0.14)"))
       // only a whisper of the page colour under the glass, as the lens has (owner, 2026-12-18: "the menu that opens when you hit the tetramark should have the same kind of glassy background as the bottom input area"):
       // the native glass refracts the page, and the text on it stays legible. A theme that asks for the opaque style (lensStyle B, no native glass in the lens either) keeps its full backing, th.layerBacking.
-      box position="absolute" inset=0 pointer-events="none" z-index=-1 background-color=th.paper opacity=(th.lensStyle == "B" ? th.layerBacking : (th.scheme == "dark" ? 0.14 : 0.10))
+      box position="absolute" inset=0 pointer-events="none" z-index=-1 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none") opacity=(th.lensStyle == "B" ? th.layerBacking : (th.scheme == "dark" ? 0.14 : 0.10))
         border-radius=(th.radiusCard * 1.6)
       children
 
@@ -100,7 +102,9 @@ component PaperCard
     minHeight: number
   slot
   view
-    column testId=testId position="relative" min-height=minHeight border-radius=th.radiusCard background-color=th.paper2 box-shadow=th.shadow3
+    column testId=testId position="relative" min-height=minHeight border-radius=th.radiusCard background-color=th.paper2
+      background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")
+      box-shadow=th.shadow3
       children
 
 // The one button face. primary: THE action of the page, a flat block in the accent (radius 4 to 6, never a capsule); otherwise a text action
@@ -201,6 +205,7 @@ component ListGroup
   slot
   view
     column testId=testId width="100%" box-sizing="border-box" min-width=0 border-radius=th.radiusCard background-color=th.paper2 box-shadow=th.shadow1
+      background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")
       column width="100%" box-sizing="border-box" min-width=0 overflow="hidden" border-radius=th.radiusCard
         children
 

@@ -19,7 +19,7 @@ import { resetSeam, bindNative, HTTPError, SignedOutError, type Reply } from './
 import { WORDS } from './words.ts';
 import demoJSON from './fixtures/texture/theme-ember.json';
 
-const ALL = ['chrome-pastel', 'depth', 'gzhel', 'lantern', 'liquid-metal', 'newsprint', 'rothko', 'signal'];
+const ALL = ['chrome-pastel', 'depth', 'gzhel', 'lantern', 'liquid-metal', 'newsprint', 'rothko', 'rothko-daylight', 'signal'];
 const light: T.Host = { scheme: 'light', reduceMotion: false };
 const dark: T.Host = { scheme: 'dark', reduceMotion: false };
 const doc = (id: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ schema_version: 3, id, name: id.toUpperCase(), colors: { paper: '#FFFFFF', fg: '#111111', muted: '#444444', accent: '#0000CC', onAccent: '#FFFFFF' }, ...extra });
@@ -47,24 +47,24 @@ beforeEach(() => { resetSeam(); T.resetThemes(); });
 const store = (bundled?: Record<string, unknown>) => new T.ThemeStore(bundled);
 
 describe('the default pair (ThemeDefaultsTests)', () => {
-  test('D1 a light scheme shows Rothko', () => {
+  test('D1 a light scheme shows Rothko Triad (dark-only) as the default', () => {
     const s = store();
     expect(s.themeID(light)).toBe('rothko');
-    expect(s.current(light).scheme).toBe('light'); expect(s.current(light).paper).toBe('#FAF3E3');
+    expect(s.current(light).id).toBe('rothko'); expect(s.current(light).scheme).toBe('dark'); expect(s.current(light).paper).toBe('#3A070B');
     expect(s.list(light).find((t) => t.current)?.id).toBe('rothko');
   });
-  test('D2 a dark scheme shows Rothko; the Default card is the one in use and comes first', () => {
+  test('D2 a dark scheme shows Rothko Triad; the Default card is the one in use and comes first', () => {
     const s = store();
     expect(s.themeID(dark)).toBe('rothko');
-    expect(s.current(dark).scheme).toBe('dark'); expect(s.current(dark).paper).toBe('#1A0908');
+    expect(s.current(dark).scheme).toBe('dark'); expect(s.current(dark).paper).toBe('#3A070B');
     expect(s.cards(dark).find((c) => c.current)?.id).toBe('default');
-    expect(s.cards(dark)[0].id).toBe('default'); expect(s.cards(dark)[0].paper).toBe('#1A0908');
+    expect(s.cards(dark)[0].id).toBe('default'); expect(s.cards(dark)[0].paper).toBe('#3A070B');
   });
-  test('D3 an explicit mode decides the default', () => {
+  test('D3 an explicit mode keeps the default pair on Rothko Triad (limited to its dark scheme)', () => {
     const a = store(); a.setMode('dark');
-    expect(a.themeID(light)).toBe('rothko'); expect(a.effectiveScheme(light)).toBe('dark'); expect(a.current(light).paper).toBe('#1A0908');
+    expect(a.themeID(light)).toBe('rothko'); expect(a.effectiveScheme(light)).toBe('dark'); expect(a.current(light).paper).toBe('#3A070B');
     const b = store(); b.setMode('light');
-    expect(b.themeID(dark)).toBe('rothko'); expect(b.effectiveScheme(dark)).toBe('light'); expect(b.current(dark).paper).toBe('#FAF3E3');
+    expect(b.themeID(dark)).toBe('rothko'); expect(b.effectiveScheme(dark)).toBe('dark'); expect(b.current(dark).paper).toBe('#3A070B');
   });
   test('D4 a chosen theme wins in either scheme and after a relaunch', async () => {
     const m = memFs();
@@ -81,7 +81,7 @@ describe('the default pair (ThemeDefaultsTests)', () => {
     const s = await T.themeStore(m.storage);
     s.current(dark); s.cards(dark); s.themeID(dark); await T.schemeSet('light', m.storage); s.current(dark);
     expect(kept(m).theme).toBeNull();
-    expect(s.themeID(dark)).toBe('rothko'); expect(s.current(dark).scheme).toBe('light');
+    expect(s.themeID(dark)).toBe('rothko'); expect(s.current(dark).scheme).toBe('dark');
   });
   test('D6 both defaults pass the gate and carry every token', () => {
     const s = store(); expect(s.problems).toEqual([]);
@@ -89,9 +89,9 @@ describe('the default pair (ThemeDefaultsTests)', () => {
       s.setMode(mode);
       expect(s.themeID(light)).toBe(id);
       const t = s.current(light);
-      expect(t.scheme).toBe(mode);
+      expect(t.scheme).toBe('dark');
       expect(t.scrim).not.toBe(''); expect(t.scrim).not.toBe('rgba(0,0,0,.7)'); expect(t.onScrim).not.toBe('');
-      expect(t.barBacking).toBe(0.94); expect(t.layerBacking).toBe(0.86); expect(t.material2).toBe('glass'); expect(t.material3).toBe('glass');
+      expect(t.barBacking).toBe(0.96); expect(t.layerBacking).toBe(0.96); expect(t.material2).toBe('solid'); expect(t.material3).toBe('solid'); expect(t.lensStyle).toBe('B'); expect(t.lensWash).toBe(0.96);
       expect(T.ratio(T.rgb(t.fg)!, T.rgb(t.paper)!)).toBeGreaterThanOrEqual(4.5);
       expect(T.ratio(T.rgb(t.muted)!, T.rgb(t.paper2)!)).toBeGreaterThanOrEqual(4.5);
       expect(T.ratio(T.rgb(t.onScrim)!, T.rgb('#000000')!)).toBeGreaterThanOrEqual(4.5);
@@ -138,12 +138,12 @@ describe('the default pair (ThemeDefaultsTests)', () => {
   });
   test('D12 the Default card previews the default, not the chosen theme', () => {
     const l = store(); l.setTheme('lantern');
-    expect(l.cards(light)[0].id).toBe('default'); expect(l.cards(light)[0].paper).toBe('#FAF3E3');
-    expect(l.cards(light)[0].paper).not.toBe(l.cards(light).find((c) => c.id === 'lantern')!.paper);
+    expect(l.cards(light)[0].id).toBe('default'); expect(l.cards(light)[0].paper).toBe('#3A070B');
+    expect(l.cards(light)[0].name).toBe('Default');
     const d = store(); d.setTheme('depth');
-    expect(d.cards(dark)[0].paper).toBe('#1A0908');
-    const k = store(); k.setTheme('chrome-pastel');                               // light-locked, the phone asks dark: every card shows the scheme in force (light), and Rothko has both
-    expect(k.cards(dark)[0].paper).toBe('#FAF3E3');
+    expect(d.cards(dark)[0].paper).toBe('#3A070B');
+    const k = store(); k.setTheme('chrome-pastel');                               // light-locked, the phone asks dark: every card shows the scheme in force (light)
+    expect(k.cards(dark)[0].paper).toBe('#3A070B');                                 // the default pair is Rothko Triad, limited to its own dark scheme
   });
   test('D11 the Default entry is first, clears the choice, and is in use only without one; it survives a relaunch', async () => {
     const m = memFs();
@@ -167,7 +167,7 @@ describe('the loader (ThemeLoaderTests)', () => {
   });
   test('F1 signal, gzhel and rothko are high contrast (AAA) and lantern AA', () => {
     const by = Object.fromEntries(store().cards(light).map((c) => [c.id, c]));
-    expect(by.signal.contrast).toBe('AAA'); expect(by.gzhel.contrast).toBe('AAA'); expect(by.rothko.contrast).toBe('AAA'); expect(by.lantern.contrast).toBe('AA');
+    expect(by.signal.contrast).toBe('AAA'); expect(by.gzhel.contrast).toBe('AAA'); expect(by.rothko.contrast).toBe('AAA'); expect(by['rothko-daylight'].contrast).toBe('AAA'); expect(by.lantern.contrast).toBe('AA');
   });
   test('Gzhel loads in light (porcelain & cobalt) and dark (kiln night) with AAA contrast, reduced motion and bundled immutability', () => {
     const s = store();
@@ -200,36 +200,88 @@ describe('the loader (ThemeLoaderTests)', () => {
     expect(() => s.installFromTexture(doc('gzhel', { name: 'Fake Gzhel' }))).toThrow();
     expect(s.remove('gzhel')).toBe(false);
   });
-  test('Rothko (Cinnabar, Verdigris, Chardonnay) is the default, passes AAA in light and dark, has no edge lines, and cannot be shadowed or removed', () => {
+  test('Rothko Triad is the default in both hosts, passes AAA, is dark-only Color Field with a deep oxblood lens and cannot be shadowed or removed', () => {
     const s = store();
     expect(s.lockedScheme).toBeNull(); expect(s.choice.theme).toBeNull();
-    const rl = s.current(light);
-    expect(rl.id).toBe('rothko'); expect(rl.name).toBe('Rothko'); expect(rl.scheme).toBe('light'); expect(rl.schemes).toBe('light,dark');
-    expect([rl.paper, rl.paper2, rl.fg, rl.muted, rl.accent, rl.accent2]).toEqual(['#FAF3E3', '#F2E5C8', '#2C0D0B', '#6E3830', '#0B6B6B', '#9E2119']);
-    expect([rl.success, rl.danger, rl.onAccent, rl.rule, rl.scrim, rl.onScrim]).toEqual(['#0E7268', '#A81E17', '#FAF3E3', 'rgba(158,33,25,.10)', 'rgba(44,13,11,.84)', '#FAF3E3']);
-    const rd = s.current(dark);
-    expect(rd.id).toBe('rothko'); expect(rd.scheme).toBe('dark');
-    expect([rd.paper, rd.paper2, rd.fg, rd.muted, rd.accent, rd.accent2]).toEqual(['#1A0908', '#280F0D', '#F6E6BF', '#CEB07C', '#3BC4BE', '#E8C46A']);
-    expect([rd.success, rd.danger, rd.onAccent, rd.rule, rd.scrim, rd.onScrim]).toEqual(['#45CEBF', '#FF7A6B', '#062426', 'rgba(246,230,191,.12)', 'rgba(18,5,4,.88)', '#F6E6BF']);
+    const rl = s.current(light); const rd = s.current(dark);
+    expect(rl.id).toBe('rothko'); expect(rl.name).toBe('Rothko Triad'); expect(rl.scheme).toBe('dark'); expect(rl.schemes).toBe('dark');
+    expect(rd.id).toBe('rothko'); expect(rd.scheme).toBe('dark'); expect(rd.paper).toBe('#3A070B');
+    expect([rd.paper, rd.paper2, rd.fg, rd.muted, rd.accent, rd.accent2]).toEqual(['#3A070B', '#560D13', '#F4ECE2', '#D6BEA6', '#27B2AA', '#E8C67D']);
+    expect([rd.success, rd.danger, rd.onAccent, rd.rule, rd.scrim, rd.onScrim]).toEqual(['#35BCB4', '#FF8577', '#072221', 'rgba(223,172,84,0.18)', 'rgba(26,4,6,0.88)', '#F4ECE2']);
+    expect([rd.fieldMode, rd.fieldElevated, rd.signalLuminous, rd.underpaintingGlow, rd.fieldStateBloom]).toEqual(['color-field', '#6B131A', '#35BCB4', '#DFAC54', 0.15]);
     for (const t of [rl, rd]) {
-      expect(T.contrastProblem(t)).toBeNull();
+      expect(T.contrastProblem(t)).toBeNull(); expect(T.contrastLevel(T.decode(BUNDLED.rothko))).toBe('AAA');
       expect(T.ratio(T.rgb(t.fg)!, T.rgb(t.paper)!)).toBeGreaterThanOrEqual(7); expect(T.ratio(T.rgb(t.fg)!, T.rgb(t.paper2)!)).toBeGreaterThanOrEqual(7);
       expect(T.ratio(T.rgb(t.muted)!, T.rgb(t.paper)!)).toBeGreaterThanOrEqual(7); expect(T.ratio(T.rgb(t.muted)!, T.rgb(t.paper2)!)).toBeGreaterThanOrEqual(7);
       expect(T.ratio(T.rgb(t.onAccent)!, T.rgb(t.accent)!)).toBeGreaterThanOrEqual(4.5); expect(T.ratio(T.rgb(t.accent)!, T.rgb(t.paper)!)).toBeGreaterThanOrEqual(4.5);
       expect(T.ratio(T.rgb(t.accent2)!, T.rgb(t.paper)!)).toBeGreaterThanOrEqual(4.5); expect(T.ratio(T.rgb(t.onScrim)!, T.rgb('#000000')!)).toBeGreaterThanOrEqual(4.5);
       expect(t.fontRead).toBe('ui-serif'); expect(t.fontUi).toBe('system-ui'); expect(t.fontMono).toBe('ui-monospace'); expect(t.scale).toBe('editorial');
       expect(t.radiusCard).toBe(12); expect(t.radiusPill).toBeLessThanOrEqual(6); expect(t.radiusRules).toBe(0);
-      expect([t.edge1, t.edge2, t.edge3]).toEqual(['none', 'none', 'none']);                // no 1px highlight edge: the surface is a tonal field, not a drawn box
-      expect(t.shadow1).toContain('rgba(44,13,11'); expect(t.material2).toBe('glass'); expect(t.material3).toBe('glass');
+      expect([t.edge1, t.edge2, t.edge3]).toEqual(['none', 'none', 'none']);
+      expect(t.shadow1).toContain('rgba(43,7,9'); expect(t.shadow1).not.toContain('#000000');
+      expect(t.material2).toBe('solid'); expect(t.material3).toBe('solid'); expect(t.lensStyle).toBe('B'); expect(t.lensWash).toBe(0.96);
+      expect(t.barBacking).toBe(0.96); expect(t.layerBacking).toBe(0.96);
+      for (const g of [t.fieldGround, t.fieldCard, t.fieldCardElevated, t.fieldWashRule, t.fieldQuoteBar, t.fieldSheetCrown, t.fieldDockGlow]) {
+        expect(g).not.toBe('none'); expect(g).not.toMatch(/url\(|calc\(|var\(|;/); expect((g.match(/gradient\(/g) ?? []).length).toBeGreaterThanOrEqual(1); expect((g.match(/gradient\(/g) ?? []).length).toBeLessThanOrEqual(4);
+      }
     }
-    // switching: a chosen theme wins, and the Default card (first) is Rothko again once it is cleared
-    s.setTheme('gzhel'); expect(s.current(light).id).toBe('gzhel'); s.setTheme('rothko'); expect(s.current(dark).id).toBe('rothko');
-    s.setTheme('default'); expect(s.choice.theme).toBeNull(); expect(s.cards(light)[0].paper).toBe('#FAF3E3'); expect(s.cards(light).find((c) => c.id === 'rothko')?.name).toBe('Rothko');
+    // switching: a chosen theme wins, and clearing it returns to Rothko Triad
+    s.setTheme('rothko-daylight'); expect(s.current(dark).id).toBe('rothko-daylight'); expect(s.current(dark).scheme).toBe('light');
+    s.setTheme('default'); expect(s.choice.theme).toBeNull(); expect(s.cards(light)[0].paper).toBe('#3A070B'); expect(s.cards(light).find((c) => c.id === 'rothko')?.name).toBe('Rothko Triad');
     expect(s.list(light).map((t) => t.id)).toContain('rothko');
-    // built in: immutable
     expect(() => s.installFromTexture(doc('rothko', { name: 'Fake Rothko' }))).toThrow(); expect(s.remove('rothko')).toBe(false); expect(s.originOf('rothko')).toBe('bundled');
-    // reduced motion still zeroes the entrance
-    const rr = s.current({ scheme: 'dark', reduceMotion: true }); expect(rr.motionEnterMs).toBe(0); expect(rr.markDriftS).toBe(0);
+    const rr = s.current({ scheme: 'dark', reduceMotion: true }); expect(rr.motionEnterMs).toBe(0); expect(rr.markDriftS).toBe(0); expect(rr.fieldStateBloom).toBe(0);
+  });
+  test('Rothko Daylight is bundled, light-only and passes AAA with Color Field tokens', () => {
+    expect(Object.keys(BUNDLED)).toContain('rothko-daylight');
+    const s = store(); s.setTheme('rothko-daylight');
+    expect(s.lockedScheme).toBe('light'); expect(s.schemeMode).toBe('light');
+    const dl = s.current(light); const dd = s.current(dark);
+    expect(dl.id).toBe('rothko-daylight'); expect(dl.name).toBe('Rothko Daylight'); expect(dl.scheme).toBe('light'); expect(dl.schemes).toBe('light');
+    expect(dd.scheme).toBe('light'); expect(dd.paper).toBe('#ECD5A4');
+    expect([dl.paper, dl.paper2, dl.fg, dl.muted, dl.accent, dl.accent2]).toEqual(['#ECD5A4', '#FBF1DC', '#2B0709', '#63221B', '#076362', '#9C1D15']);
+    expect([dl.onAccent, dl.fieldMode, dl.fieldElevated, dl.signalLuminous, dl.underpaintingGlow, dl.fieldStateBloom]).toEqual(['#FBF1DC', 'color-field', '#FFF7E8', '#128280', '#C94B2B', 0.15]);
+    expect(T.contrastProblem(dl)).toBeNull(); expect(T.contrastLevel(T.decode(BUNDLED['rothko-daylight']))).toBe('AAA');
+    expect(T.ratio(T.rgb(dl.fg)!, T.rgb(dl.paper)!)).toBeGreaterThanOrEqual(7); expect(T.ratio(T.rgb(dl.fg)!, T.rgb(dl.paper2)!)).toBeGreaterThanOrEqual(7);
+    expect(T.ratio(T.rgb(dl.muted)!, T.rgb(dl.paper)!)).toBeGreaterThanOrEqual(7); expect(T.ratio(T.rgb(dl.muted)!, T.rgb(dl.paper2)!)).toBeGreaterThanOrEqual(7);
+    expect(T.ratio(T.rgb(dl.onAccent)!, T.rgb(dl.accent)!)).toBeGreaterThanOrEqual(4.5); expect(T.ratio(T.rgb(dl.accent)!, T.rgb(dl.paper)!)).toBeGreaterThanOrEqual(4.5);
+    expect([dl.edge1, dl.edge2, dl.edge3]).toEqual(['none', 'none', 'none']); expect(dl.lensStyle).toBe('B'); expect(dl.lensWash).toBe(0.96);
+    expect(dl.barBacking).toBe(0.96); expect(dl.layerBacking).toBe(0.96); expect(dl.material3).toBe('solid');
+    expect(dl.fieldGround).not.toBe('none'); expect(dl.fieldCard).toContain('radial-gradient'); expect(dl.fieldQuoteBar).toContain('linear-gradient(180deg');
+    const red = s.current({ scheme: 'light', reduceMotion: true }); expect(red.fieldStateBloom).toBe(0); expect(red.fieldGround).not.toBe('none');
+  });
+  test('Color Field schema: field colours and bounds are validated, non-Color-Field themes fall back cleanly', () => {
+    const base = (): Record<string, unknown> => JSON.parse(JSON.stringify(BUNDLED.depth));
+    const withField = (field: unknown): Record<string, unknown> => { const o = base(); o.id = 'field-test'; o.name = 'Field test'; o.field = field; return o; };
+    const okField = () => ({ underpaintingGlow: '#DFAC54', underpaintingMid: '#B9782C', fieldElevated: '#6B131A', signalLuminous: '#35BCB4', featherSpread: 0.85, toothOpacity: 0.032, stateBloom: 0.15 });
+    const s = store();
+    expect(s.installFromTexture(withField(okField()))).toBe('field-test');
+    s.setTheme('field-test'); const ft = s.current(light);
+    expect(ft.fieldMode).toBe('color-field'); expect(ft.fieldElevated).toBe('#6B131A'); expect(ft.signalLuminous).toBe('#35BCB4'); expect(ft.underpaintingGlow).toBe('#DFAC54'); expect(ft.fieldStateBloom).toBe(0.15);
+    s.installFromTexture(withField(okField()));
+    // a partial field falls back to the theme's tokens and defaults
+    s.installFromTexture(withField({})); s.setTheme('field-test'); const pf = s.current(light);
+    expect(pf.fieldMode).toBe('color-field'); expect(pf.fieldElevated).toBe(pf.paper2); expect(pf.signalLuminous).toBe(pf.accent); expect(pf.underpaintingGlow).toBe(pf.accent2); expect(pf.fieldStateBloom).toBe(0.15);
+    // non-Color-Field theme: every field surface is none and bloom is 0
+    const d = store(); d.setTheme('depth'); const dt = d.current(light);
+    expect(dt.fieldMode).toBe(''); expect(dt.fieldElevated).toBe(dt.paper2); expect(dt.signalLuminous).toBe(dt.accent); expect(dt.underpaintingGlow).toBe(dt.accent2);
+    for (const g of [dt.fieldGround, dt.fieldCard, dt.fieldCardElevated, dt.fieldWashRule, dt.fieldQuoteBar, dt.fieldSheetCrown, dt.fieldDockGlow]) expect(g).toBe('none');
+    expect(dt.fieldStateBloom).toBe(0);
+    // unsafe, transparent or invalid field colours are refused
+    for (const bad of ['rgba(223,172,84,0.5)', '#FFFFFF80', 'url(x)', 'red', '#GGGGGG', '#12345', 'rgb(1;2;3)', 'transparent']) {
+      const b = store(); expect(() => b.installFromTexture(withField({ ...okField(), underpaintingGlow: bad }))).toThrow();
+      expect(b.add(withField({ ...okField(), underpaintingGlow: bad }), 'bad.json', 'file')).toBeNull();
+      expect(b.problems.some((x) => /field\.|not hex|transparent|not a colour/.test(x))).toBe(true);
+    }
+    // numeric bounds: featherSpread [0,1], toothOpacity [0,0.08], stateBloom [0,0.35]
+    for (const [k, v] of [['featherSpread', -0.01], ['featherSpread', 1.01], ['toothOpacity', -0.001], ['toothOpacity', 0.081], ['stateBloom', -0.01], ['stateBloom', 0.351]] as const) {
+      const b = store(); expect(() => b.installFromTexture(withField({ ...okField(), [k]: v }))).toThrow();
+      expect(b.add(withField({ ...okField(), [k]: v }), 'bad.json', 'file')).toBeNull(); expect(b.problems.some((x) => x.includes(`field.${k}`))).toBe(true);
+    }
+    const wrong = store(); expect(() => wrong.installFromTexture(withField({ ...okField(), featherSpread: 'wide' }))).toThrow();
+    const notObj = store(); expect(() => notObj.installFromTexture(withField('color-field'))).toThrow();
+    // multiple layers are within Exact's four-gradient ceiling
+    for (const g of [ft.fieldGround, ft.fieldCard, ft.fieldCardElevated, ft.fieldWashRule, ft.fieldQuoteBar, ft.fieldSheetCrown, ft.fieldDockGlow]) expect((g.match(/gradient\(/g) ?? []).length).toBeLessThanOrEqual(4);
   });
   test('F2 stacks reduce to the faces Exact resolves', () => {
     expect(T.face("ui-serif, 'Iowan Old Style', Charter, Georgia, serif")).toBe('ui-serif');
@@ -320,9 +372,13 @@ describe('the loader (ThemeLoaderTests)', () => {
 
 describe('the lens (ThemeLensTests)', () => {
   const withLens = (lens: unknown): Record<string, unknown> => { const o = JSON.parse(JSON.stringify(BUNDLED.depth)); o.id = 'lens-test'; o.name = 'Lens test'; if (lens === undefined) delete o.lens; else o.lens = lens; return o; };
-  test('L1 every bundled theme says native glass and no wash; one without a lens key defaults to it', () => {
-    for (const [name, o] of Object.entries(BUNDLED)) { const l = (o as { lens?: { style?: string; wash?: number } }).lens; expect(l?.style).toBe('A'); expect(l?.wash).toBe(0); void name; }
-    const s = store(); expect(s.current(light).lensStyle).toBe('A'); expect(s.current(light).lensWash).toBe(0);
+  test('L1 glass themes say native glass and no wash, Color Field themes use the opaque oxblood lens B with a 0.96 wash; one without a lens key defaults to native glass', () => {
+    for (const [name, o] of Object.entries(BUNDLED)) {
+      const l = (o as { lens?: { style?: string; wash?: number } }).lens;
+      const field = (o as { field?: unknown }).field !== undefined;
+      expect(l?.style).toBe(field ? 'B' : 'A'); expect(l?.wash).toBe(field ? 0.96 : 0); void name;
+    }
+    const s = store(); expect(s.current(light).lensStyle).toBe('B'); expect(s.current(light).lensWash).toBe(0.96);
     s.installFromTexture(withLens(undefined)); s.setTheme('lens-test');
     expect(s.current(light).lensStyle).toBe('A'); expect(s.current(light).lensWash).toBe(0);
   });
@@ -432,11 +488,11 @@ describe('the host facts (H1)', () => {
     const m = memFs();
     expect((await T.themeShared('dark', false, m.storage)).id).toBe('rothko');
     expect((await T.themeShared('light', false, m.storage)).id).toBe('rothko');
-    expect((await T.themeShared('', false, m.storage)).scheme).toBe('light');                    // no fact yet: light
+    expect((await T.themeShared('', false, m.storage)).scheme).toBe('dark');                     // no fact yet: light, limited to Rothko Triad's dark scheme
     expect((await T.themeShared('dark', true, m.storage)).reducedMotion).toBe(true);
     expect((await T.themeExtrasShared('dark', true, m.storage)).reduceMotion).toBe(true);
     await T.schemeSet('light', m.storage);
-    expect((await T.themeShared('dark', false, m.storage)).scheme).toBe('light');
+    expect((await T.themeShared('dark', false, m.storage)).scheme).toBe('dark');
     await T.schemeSet('system', m.storage); await T.themeSet('chrome-pastel', m.storage);
     expect((await T.themeShared('dark', false, m.storage)).scheme).toBe('light');                // a light-only theme in a dark phone
   });

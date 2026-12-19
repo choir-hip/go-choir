@@ -518,7 +518,19 @@
       "reducedMotion": "bool",
       "markDriftS": "number",
       "markListenScale": "number",
-      "markTumble": "string"
+      "markTumble": "string",
+      "fieldMode": "string",
+      "fieldElevated": "string",
+      "signalLuminous": "string",
+      "underpaintingGlow": "string",
+      "fieldGround": "string",
+      "fieldCard": "string",
+      "fieldCardElevated": "string",
+      "fieldWashRule": "string",
+      "fieldQuoteBar": "string",
+      "fieldSheetCrown": "string",
+      "fieldDockGlow": "string",
+      "fieldStateBloom": "number"
     },
     "ThemeInfo": {
       "id": "string",

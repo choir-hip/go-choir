@@ -118,12 +118,12 @@ component PageDeck
   derive tr = (th.reducedMotion or pdrag) ? "none" : `translate ${sp}, scale ${sp}, rotate ${sp}`
   view
     if onbd
-      column testId="page-deck-takeover" position="absolute" inset=0 background-color=th.paper
+      column testId="page-deck-takeover" position="absolute" inset=0 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
         PageHost(address=pg.top, kind=pg.topKind, title=pg.topTitle)
     else
       column testId="page-deck" position="absolute" inset=0 overflow="hidden" background-color=th.paper2 pan=pageDrag panrelease=pageRelease touch-action="pan-y"
         for a, i in deckWin key=a
-          column testId=`deck-slot-${a}` position="absolute" inset=0 background-color=th.paper overflow="hidden" z-index=(3 - i)
+          column testId=`deck-slot-${a}` position="absolute" inset=0 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none") overflow="hidden" z-index=(3 - i)
             border-radius=((i > 0 or px != 0) ? th.radiusCard : 0) box-shadow=(i > 0 or px != 0 ? th.shadow3 : "none")
             translate=(i == 0 ? `${px}px 0px` : `0px ${(i - prog) * 14}px`)
             scale=(i == 0 ? 1 : 1 - 0.06 * i + 0.06 * prog)

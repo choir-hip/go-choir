@@ -20,6 +20,8 @@ component GlassWell
   slot
   view
     column testId=testId position="relative" min-height=minHeight border-radius=th.radiusCard
+      background-color=(th.fieldMode == "color-field" ? th.paper2 : "transparent")
+      background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")
       box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=th.radiusCard background-color=th.fg opacity=0.05
       children
 

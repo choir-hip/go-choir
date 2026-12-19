@@ -8,7 +8,7 @@
 use Theme, ChoirAuth from "@choir/autoradio"
 use PaperFront, PaperBand, PaperItem from "./paper-types.contract"
 use Card, CardFill, Btn, BarClear, sectionName, SegmentedTrack, SegmentFace, ChoiceWord, Emerge, Breath, dyn from "./ui.contract"
-use MastheadOrnament, CeramicOrnament from "./ornament.contract"
+use MastheadOrnament, CeramicOrnament, FieldWash from "./ornament.contract"
 use FirstRunCard from "./onboarding.contract"
 
 // The two actions of a story, one form everywhere (a card, a brief, a follow-up): an icon and one short word each on one line, Play in the accent and
@@ -201,6 +201,7 @@ component PaperPage
     secOpen = secOpen == false
   view
     column flex=1 min-height=0 width="100%" resize=paperFit
+      background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
       scroll id="paper" testId="paper-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%" refresh=paperReload refreshing=paperLoading
         // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset)
         column width="100%" box-sizing="border-box" min-width=0 padding-top="calc(var(--exact-safe-area-inset-top, 0px) + 6px)" padding-left=20 padding-right=20 gap=14
@@ -214,6 +215,7 @@ component PaperPage
               text ((pfront.viewId == "front" or pfront.viewId == "mine" or pfront.viewLabel == "") ? "" : pfront.viewLabel) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted testId="paper-section-title"
               text pfront.updated font-family=th.fontLabel font-size="-exact-caption1" color=th.muted testId="paper-updated"
             MastheadOrnament()
+            FieldWash()
           // the views: Front page and My edition as a segmented pair, then the categories the paper has (its live section list, in house order) as quiet chips
           column gap=10 width="100%"
             SegmentedTrack(testId="paper-views")
