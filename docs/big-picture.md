@@ -32,9 +32,13 @@ Each fact below says how it is known: **measured** (a command was run),
 | Service | Autopaper; podcast work; mail; the model gateway | a vault; pictures; transcription on a server; builders and landers as VMs the platform places |
 | Client | the web desktop at choir.news; Autoradio on iPhone (App Store, 2026-11-25); Autoradio on Android (4 of 28 journeys proved, read; on hold until marketing readiness, owner 2026-12-19); the `choir` command; `choir mcp`; the Mac app in `cmd/desktop` (a window and a one-way follower; it runs no VM, read) | Mike, as a chat client; outside agents (Claude Code, Codex) through the command and MCP |
 
-A chatbot is one client among several (owner, this session): good for
-debugging a computer and for using it as a tool, and not something to put
-inside the web desktop or Autoradio.
+A chatbot is one client among several (owner, the 2026-11-27 planning
+session): good for debugging a computer and for using it as a tool, and not
+something to put inside the web desktop or Autoradio. **Revised by the owner
+on 2026-12-20:** that placement was superseded. The Autoradio prompt/text
+input bar unfolds to full screen as the manual-mode chatbot, and the chat box
+generalizes to multi-agent and human chat over Matrix. See
+[Architectural principles (owner, 2026-12-20)](#architectural-principles-owner-2026-12-20).
 
 ## What is offered
 
@@ -374,6 +378,77 @@ The live campaign tracks this sequence as K13-K16, working in parallel beside
 K9, with three decoupling seams: Listener Feedback Event, Story/Segment Image
 Attachment, and Take & Distribution Draft API. See
 [the campaign](definitions/choir-campaign-2026-11-27.md).
+
+**Updated by the owner on 2026-12-20:** the product sequence is **Autoputer →
+Autopaper → Autoradio → Autocapital**. Onboarding waits until after the core
+systems and the pricing/credit logics; getting Autoradio solid is the proof
+positive. Autocapital is the next major unlock. The full principles are in
+[Architectural principles (owner, 2026-12-20)](#architectural-principles-owner-2026-12-20)
+below.
+
+## Architectural principles (owner, 2026-12-20)
+
+These are the owner's architectural rulings of 2026-12-20, recorded verbatim
+in intent and dated here so they sit beside the earlier plan rather than
+rewriting its history. Where an earlier line here or in
+[operating-contract-rationale.md](operating-contract-rationale.md) disagrees,
+these win.
+
+### 1. Textures ARE Exact
+
+Markdown ("Gruber markdown gray") is done. Textures are not static Markdown
+and not chat-shaped verbose explainer widgets ("grade inflation"). **Textures
+ARE Exact:** compiled native interactive editorial documents with strong
+typographic and design defaults, authored and maintained by Go RLM/Yaegi desks
+and beats.
+
+### 2. Desks, beats and sub-beats are all RLMs
+
+Double down on the Go RLM + Yaegi system (`internal/yaegikernel`,
+`internal/agentcore/rlm_reduce.go`) and run self-analysis on it. Desks
+(custodian RLMs) and beats/sub-beats (scoped editorial RLMs) share one
+recursive RLM substrate.
+
+### 3. Product sequence and the deferral of onboarding
+
+The sequence is **Autoputer → Autopaper → Autoradio → Autocapital**.
+
+- Onboarding waits until after the core systems and the pricing/credit logics.
+- Getting Autoradio solid is the proof positive.
+- **Autocapital** is the next major unlock: compute credits for users who
+  self-serve or contribute their own models or devices for service computing,
+  matched by credits to source content providers.
+
+### 4. Shared thin-client voice pipeline is an architectural invariant
+
+Serving the voice model pipeline (TTS, STT and speech) for thin and low-RAM
+clients — weak Androids, 512 MB devices such as Kobo, and the web — is a
+permanent architectural invariant, and a direct on-ramp for Autocapital
+compute credits. This is our own pipeline serving thin clients, not the
+third-party cloud voice models refused on 2026-11-27.
+
+### 5. Autoradio UX primitives: multi-dimensional content, not a card stack
+
+- **Retire the uniform card-stack / Tinder-swiping metaphor.** Every content
+  type gets its own sections arranged by its own logic.
+- **Gzhel separators** signify horizontal swiping changing semantics: swiping
+  left/right on a section shows more content or responds to content. Tab-viewed
+  pairs such as Up Next / Heard become snappy horizontal scroll/swipe.
+- **Simplex button opens a menu**, preserving the math-hop Simplex aesthetic.
+- **Prompt / text input bar unfolds to full screen on focus** as the
+  manual-mode **chatbot**: targeted edits, commentary development, file upload,
+  `/skill-macros`, menus, and both dictation and live voice as in
+  `/Dev/scripta`.
+- **Learned reprompt policy:** the prompt bar placeholder (currently
+  `"Ask about this page"`) is a learned per-user reprompt policy, and may
+  intentionally be empty.
+- **Local <2B + Autoradio Cloud Desk → multi-agent and hybrid-encrypted Matrix
+  chat:** loop the Autoradio cloud desk behind the <2B on-device model for full
+  context; generalize the chat box to address individual desks/agents and human
+  users over the hybrid-encrypted Matrix chat protocol already added to the
+  repo (`nix/services/matrix-*.nix`), **re-unifying Scripta as a client of
+  Choir**. (The Matrix service VMs are built, not deployed; see
+  [current-architecture.md](current-architecture.md).)
 
 ## Designs that already cover parts of this
 

@@ -331,6 +331,11 @@ Not true, though a reader would assume it:
   exists [3].
 - Management has two live control planes: records and the older
   coagent-packet lifecycle; the share each carries is unknown [3].
+- **Owner direction 2026-12-20 (not built):** desks (custodian RLMs) and
+  beats/sub-beats (scoped editorial RLMs) share one recursive Go RLM + Yaegi
+  substrate; the existing cell-based runtime (`desk_go_eval`, `rlm_reduce.go`)
+  is the base to double down on. See
+  [big-picture.md](big-picture.md#architectural-principles-owner-2026-12-20).
 
 ## 5. The Autopaper pipeline [4]
 
@@ -487,6 +492,14 @@ Not true, though a reader would assume it:
 - On-device models: download state on the owner's phone is unknown [6].
 - Tests passing on a fake host do not predict the real host (the round-11
   failure was a Keychain error no unit test could show) [6].
+- **Owner direction 2026-12-20 (not built):** retire the uniform card-stack
+  metaphor for multi-dimensional content; Gzhel separators mark horizontal
+  swipe semantics, the Simplex button opens a menu, and the prompt bar unfolds
+  to the manual-mode chatbot (local <2B plus cloud desk, then multi-agent and
+  human Matrix chat via the built, not deployed `nix/services/matrix-*.nix`
+  service VMs). See
+  [current-architecture.md](current-architecture.md) for the Matrix row and
+  [big-picture.md](big-picture.md#architectural-principles-owner-2026-12-20).
 
 ## 8. Web, APIs and surfaces [7]
 

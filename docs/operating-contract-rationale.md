@@ -701,3 +701,58 @@ Between 2026-11-26 and 2026-12-02, durable owner direction was captured in a pla
 - **Exact shared code & native security boundary (`Security > dev velocity`) (2026-12-01):** *"The rule isn't about voice qua voice but about making everything that can be shared code in exact shared. As much exact as possible. Obviously shared code is preferred as it enables multiplatform upgrades. The mail encryption issue is that android sandboxing sucks so we do need to protect data with native code... it's not voice that's the constraint but general nonfunctional requirements. (Security > dev velocity)"*
 - **Owner alerts & desktop monitoring rewrite (2026-12-01):** *"Emailing me for notifications is something we can do now. App notifications in the next iOS app build (later this week). A status page is good too, but I'd rather it integrated into an app in my choir desktop. One of our tasks is to rewrite the monitoring apps in the choir desktop. We have 2 and they both suck."*
 - **GitHub Actions by default on lanes & multi-host zero-downtime deploys (2026-12-01 / 2026-12-02):** *"I don't want GitHub actions behind a flag. It should be default as much as possible. Can we get it working for non-main branches too?"*; *"maybe we should accelerate multi host, both additional server hosts and also Mac workstation host. Since this will enable zero downtime deployments"*; Node A: *"Site now, independent later. I think ultimate design splits host out from VMs."* and *"we can move the running VMs from node b to node a without service disruption."*
+
+## Architectural Principles (owner, 2026-12-20)
+
+These are the owner's architectural principles of 2026-12-20, dated here so
+they sit beside the earlier rulings without erasing them. This section revised
+the earlier 2026-11-27 statement that a chatbot was "not something to put
+inside the web desktop or Autoradio." Strategic context is in
+[docs/big-picture.md](big-picture.md#architectural-principles-owner-2026-12-20).
+
+1. **Textures ARE Exact.** Markdown ("Gruber markdown gray") is done.
+   Textures are not static Markdown or chat-shaped verbose explainer widgets
+   ("grade inflation"). **Textures ARE Exact**: compiled native interactive
+   editorial documents with strong typographic/design defaults, authored and
+   maintained by Go RLM/Yaegi desks and beats.
+
+2. **Desks, beats and sub-beats are all RLMs.** Double down on the Go RLM +
+   Yaegi system (`internal/yaegikernel`, `internal/agentcore/rlm_reduce.go`)
+   and run self-analysis on it. Desks (custodian RLMs) and beats/sub-beats
+   (scoped editorial RLMs) share one recursive RLM substrate.
+
+3. **Product sequence and deferral of onboarding.** The sequence is
+   **Autoputer → Autopaper → Autoradio → Autocapital**. Onboarding waits until
+   after the core systems and the pricing/credit logics. Getting Autoradio
+   solid is the proof positive. **Autocapital** — compute credits for users who
+   self-serve or contribute their own models or devices for service computing,
+   matched by credits to source content providers — is the next major unlock.
+
+4. **Shared thin-client voice pipeline as an architectural invariant.**
+   Serving the voice model pipeline (TTS/STT/speech) for thin and low-RAM
+   clients (weak Androids, 512 MB devices such as Kobo, web) is a permanent
+   architectural invariant and a direct on-ramp for Autocapital compute
+   credits. It is our own pipeline, not the third-party cloud voice models
+   refused on 2026-11-27.
+
+5. **Autoradio UX primitives are multi-dimensional content, not a card stack.**
+   - Retire the uniform card-stack / Tinder-swiping metaphor. Every content
+     type gets its own sections arranged by its own logic.
+   - **Gzhel separators** signify horizontal swiping changing semantics:
+     swiping left/right on a section shows more content or responds to content;
+     tab-viewed pairs such as Up Next / Heard become snappy horizontal
+     scroll/swipe.
+   - **Simplex button** opens a menu, preserving the math-hop Simplex aesthetic.
+   - **Prompt / text input bar** unfolds to full screen on focus as the
+     manual-mode **chatbot**: targeted edits, commentary development, file
+     upload, `/skill-macros`, menus, both dictation and live voice as in
+     `/Dev/scripta`.
+   - **Learned reprompt policy:** the prompt bar placeholder (currently
+     `"Ask about this page"`) is a learned per-user reprompt policy, and may
+     intentionally be empty.
+   - **Local <2B + Autoradio Cloud Desk → multi-agent and hybrid-encrypted
+     Matrix chat:** loop the Autoradio cloud desk behind the <2B on-device
+     model for full context; generalize the chat box to address individual
+     desks/agents and human users over the hybrid-encrypted Matrix chat
+     protocol already added to the repo (`nix/services/matrix-*.nix`),
+     **re-unifying Scripta as a client of Choir**.
