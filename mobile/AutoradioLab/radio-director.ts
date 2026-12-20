@@ -13,7 +13,8 @@
 //  8. Nothing ahead and something arrives later: the director starts it when the radio was playing and is not paused.
 // 21. THE ONE OPENING RULE: a listener never hears two openings in a row.
 // 22. A transition plays only when the entry before it was heard to its end and the entry after it is the one it was written for.
-import { estimateSeconds, mintId } from './runsheet-entries.ts';
+import { estimateSeconds, mintId, videoOf } from './runsheet-entries.ts';
+import type { AudioTwin } from './shows-normalize.ts';
 import { apply as reduce, type Entry, type Op } from './runsheet-model.ts';
 import { NO_REPORT, type AirReport, type RunSheetStore } from './runsheet-store.ts';
 
@@ -40,11 +41,17 @@ export type Plan =
   | { kind: 'take'; id: string; lead?: string }                                // fetch the take's audio (signed in); say the lead-in first when there is one
   | { kind: 'audio'; url: string; start?: number; end?: number; lead?: string; clipId?: string; title: string; show: string }
   | { kind: 'file'; address: string; title: string }                           // resolve a Files address to the phone's copy, then play it
+  | { kind: 'video'; videoId: string; startSec: number; title: string; channel: string; embedUrl: string; watchUrl: string; audioFallback?: AudioTwin }   // YouTube's own player on the radio stage; the deck plays nothing of it (the twin only while the phone is locked)
   | { kind: 'cannot'; why: string };
 
 /** Which way an entry is started. `provided` is what the page's own text said (held for the entry: the entry itself is a pointer). */
-export function plan(e: Entry, provided?: Words, spec?: { url: string; start?: number; end?: number; show: string; title: string }): Plan {
+export function plan(e: Entry, provided?: Words, spec?: { url: string; start?: number; end?: number; show: string; title: string }, twin?: AudioTwin): Plan {
   switch (e.kind) {
+    case 'video': {
+      const v = videoOf(e);
+      if (!v) return { kind: 'cannot', why: 'it names no YouTube video' };
+      return { kind: 'video', videoId: v.videoId, startSec: v.startSec, title: e.title, channel: v.channel, embedUrl: v.embedUrl, watchUrl: v.watchUrl, ...(twin ? { audioFallback: twin } : {}) };
+    }
     case 'opening': case 'transition': case 'story': case 'answer': case 'result':
       return { kind: 'speak', document: 'rs:' + e.id, paragraphs: [e.text ?? ''] };
     case 'page': case 'mail': {
@@ -85,6 +92,8 @@ export type Hooks = {
   spokenRemainder?: () => string | undefined;
   /** The audio being played now (not spoken) and where it is, for keeping the place while an answer speaks. */
   audioPlace?: () => { url: string; title: string; show: string; start: number; end?: number; episode_id?: string; elapsed: number } | undefined;
+  /** May this entry go on air now? A YouTube video cannot while the phone is locked unless a podcast twin plays for it: it is passed over, never failed, and stays ahead. Absent: every entry may. */
+  canAir?: (e: Entry) => boolean;
   /** The writer wants to know the time ahead may be short. */
   aheadChanged?: () => void;
   onChange?: () => void;
@@ -272,12 +281,17 @@ export class Director {
 
   /** The first entry ahead that should be aired. A transition is written for the two entries it sits between: it plays only when the entry just
    *  before it was heard to its end (not skipped past) and the entry after it is the one it was written for; otherwise it is dropped. */
+  /** What is ahead that may go on air now, in order (a video the phone cannot play is not in it, and is not removed). */
+  airable(): Entry[] { const all = this.store.ahead(), ok = this.hooks.canAir; return ok ? all.filter((e) => ok(e)) : all; }
+  /** The first entry ahead that may go on air now, with no side effect (`nextToAir` also drops a transition whose neighbours are gone). */
+  firstAirable(): Entry | undefined { return this.airable()[0]; }
   nextToAir(): Entry | undefined {
     for (;;) {
-      const first = this.store.ahead(1)[0];
+      const list = this.airable();
+      const first = list[0];
       if (!first) return undefined;
       if (first.kind !== 'transition') return first;
-      const ahead = this.store.ahead(2);
+      const ahead = list.slice(0, 2);
       const prev = this.store.heard(1)[0];
       const after = ahead.length > 1 ? ahead[1] : undefined;
       // A transition introducing a podcast clip directly ahead must never be dropped when the previous story was skipped,

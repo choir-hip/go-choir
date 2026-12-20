@@ -29,6 +29,7 @@ import type { Result, Storage } from './app.contract.d.ts';
 import { authedJSON, getJSON, TIMEOUT_MS, writeCurrent, accountGeneration, isSignedOut } from './api.ts';
 import { NotAFeed, parseFeed } from './podcast-feed.ts';
 import { artworkAddress } from './artwork.ts';
+import type { PodcastCandidate } from './shows-normalize.ts';
 import {
   HOME, LEGACY_HOME, TOP_URL, clock, decodeChartNews, decodePopular, decodeSearch, decodeSubscriptions, decodeTranscript, durationLabel, durationsAgree, episodeAddress,
   episodeKey, feedKey, https, lookupURL, parseEpisode, parseEpisodeKey, parseShow, relative, reportBody, searchURL, show as makeShow, showAddress, webURL,
@@ -718,6 +719,21 @@ export async function podcastDocuments(storage: Storage | undefined): Promise<{ 
   const l = await loadLibrary(storage);
   const out: { show: Show; episodes: Episode[] }[] = [];
   for (const s of l.subscriptions) out.push({ show: s.show, episodes: (await cachedFeed(s.show.feedURL, storage))?.episodes ?? [] });
+  return out;
+}
+
+/** The episodes of the shows the phone follows, as the show matcher reads them (shows-normalize.ts findAudioTwin): only what is already in memory (a feed read for the Latest tab or a show page), never a request.
+ *  Synchronous on purpose: a YouTube video queued in Autoradio looks for the same show's audio to play while the phone is locked, and a start never waits. */
+export function cachedCandidates(): PodcastCandidate[] {
+  const follows = lib ? new Set(lib.subscriptions.map((s) => feedKey(s.show.feedURL))) : null;
+  const out: PodcastCandidate[] = [];
+  for (const [key, f] of feeds) {
+    if (follows && !follows.has(key)) continue;
+    for (const e of f.episodes) {
+      if (!e.playable || e.enclosureURL === '') continue;
+      out.push({ show: f.show.title, title: e.title, publishedAt: e.published === null ? null : e.published * 1000, url: e.enclosureURL, episodeId: episodeKey(feedKey(f.show.feedURL), e.id), playable: true });
+    }
+  }
   return out;
 }
 

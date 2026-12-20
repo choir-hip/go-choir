@@ -1,5 +1,6 @@
 // Shows and YouTube, the pure part: the addresses (`shows:` and `youtube:video/<id>[@<sec>]`), the strict reader of a pasted YouTube link, the two official player addresses built from a
 // validated id, the five tabs, and the list of recently opened videos (newest first, one per video, at most 50). No file, no network, no clock: shows-youtube.ts keeps the file.
+// Slice 2 (flat Shows) adds the list page address (`youtube:list/<id>`), the strict readers of the latest and search answers, and the pure ranking of recommendations.
 // Shared Exact code on every host. Nothing here asks YouTube for anything: the page shows YouTube's own player and links to YouTube (App Store guideline 5.2.3: YouTube's player is shown whole,
 // and none of its media is ever taken into the app's own audio or speech paths).
 
@@ -106,6 +107,17 @@ export function parseYouTubeAddress(address: string): { videoId: string; startSe
   if (typeof address !== 'string') return null;
   const m = /^youtube:video\/([A-Za-z0-9_-]{11})(?:@(\d{1,12}))?$/.exec(address);
   return m ? { videoId: m[1], startSec: m[2] === undefined ? 0 : clampStart(Number(m[2])) } : null;
+}
+
+// ---- the address of a list page (a playlist, Liked videos, or a channel's uploads): one flat page of videos, never a fold-out under a row
+
+const LIST_ID = /^[A-Za-z0-9_-]{2,64}$/;
+/** `youtube:list/<id>`: the id is a playlist id (Liked videos is `LL`) or a channel's uploads list. Empty when the id is not one. */
+export const youtubeListAddress = (id: string): string => (typeof id === 'string' && LIST_ID.test(id) ? `youtube:list/${id}` : '');
+export function parseYouTubeListAddress(address: string): string | null {
+  if (typeof address !== 'string') return null;
+  const m = /^youtube:list\/([A-Za-z0-9_-]{2,64})$/.exec(address);
+  return m ? m[1] : null;
 }
 
 /** `1:30`, `1:02:03`: a start for a line of text. */
@@ -215,7 +227,9 @@ export function compact(n: unknown): string {
   return n >= 1e9 ? `${r(n / 1e9)}B` : n >= 1e6 ? `${r(n / 1e6)}M` : n >= 1e3 ? `${r(n / 1e3)}K` : String(Math.floor(n));
 }
 
-export type YtRow = { key: string; id: string; title: string; detail: string; address: string; playable: boolean };
+/** One line of a list. A channel or a playlist has `id` (what it opens); a video has `videoId`, its `channel`, its `published` time (the server's own RFC 3339 text) and a `thumb` that is https or nothing. */
+export type YtRow = { key: string; id: string; title: string; detail: string; address: string; playable: boolean; videoId: string; channel: string; published: string; thumb: string };
+const channelRow = (r: { key: string; id: string; title: string; detail: string }): YtRow => ({ ...r, address: '', playable: false, videoId: '', channel: '', published: '', thumb: '' });
 export type YtPage = { rows: YtRow[]; next: string; stale: boolean };
 const plural = (n: unknown, one: string, many: string): string => { const c = compact(n); return c === '' ? '' : `${c} ${n === 1 ? one : many}`; };
 const join = (...p: string[]): string => p.filter((x) => x !== '').join(' · ');
@@ -230,7 +244,7 @@ export function decodeSubscriptions(raw: unknown): YtPage | null {
     const key = str(s.subscription_id, 128) || str(s.channel_id, 128), title = str(s.title, 200);
     if (key === '' || title === '') return [];
     const up = str(s.uploads_playlist_id, 64);
-    return [{ key, id: PLAYLIST_ID.test(up) ? up : '', title, detail: join(plural(s.subscriber_count, 'subscriber', 'subscribers'), plural(s.video_count, 'video', 'videos')), address: '', playable: false }];
+    return [channelRow({ key, id: PLAYLIST_ID.test(up) ? up : '', title, detail: join(plural(s.subscriber_count, 'subscriber', 'subscribers'), plural(s.video_count, 'video', 'videos')) })];
   });
   return pageOf(o, rows);
 }
@@ -241,7 +255,7 @@ export function decodePlaylists(raw: unknown): YtPage | null {
     const id = str(p.playlist_id, 64), title = str(p.title, 200);
     if (!PLAYLIST_ID.test(id) || title === '') return [];
     const priv = str(p.privacy_status, 20);
-    return [{ key: id, id, title, detail: join(plural(p.item_count, 'video', 'videos'), priv === 'private' ? 'Private' : priv === 'unlisted' ? 'Unlisted' : ''), address: '', playable: false }];
+    return [channelRow({ key: id, id, title, detail: join(plural(p.item_count, 'video', 'videos'), priv === 'private' ? 'Private' : priv === 'unlisted' ? 'Unlisted' : '') })];
   });
   return pageOf(o, rows);
 }
@@ -254,7 +268,68 @@ export function decodePlaylistItems(raw: unknown): YtPage | null {
     const vid = typeof v.video_id === 'string' ? v.video_id : '';
     const ok = v.available !== false && isVideoId(vid);
     const title = str(v.title, 200);
-    return [{ key, id: ok ? vid : '', title: ok ? (title || 'Untitled video') : 'Unavailable video', detail: ok ? str(v.channel_title, 120) : 'Private, deleted or hidden by its owner', address: ok ? youtubeAddress(vid) : '', playable: ok }];
+    const channel = ok ? str(v.channel_title, 120) : '';
+    return [{ key, id: ok ? vid : '', title: ok ? (title || 'Untitled video') : 'Unavailable video', detail: ok ? channel : 'Private, deleted or hidden by its owner', address: ok ? youtubeAddress(vid) : '', playable: ok,
+      videoId: ok ? vid : '', channel, published: ok ? stamp(v.published_at) : '', thumb: ok ? safeThumb(v.thumbnail) : '' }];
   });
   return pageOf(o, rows);
+}
+
+// ---- Slice 2: the latest and search answers (GET latest, GET search), read strictly
+
+/** A picture address: https, a plain host, a path, no whitespace or quote, short. Anything else is no picture (the row has a blank tile). */
+export function safeThumb(u: unknown): string {
+  return typeof u === 'string' && u.length <= 512 && /^https:\/\/[A-Za-z0-9.-]+\/[^\s"'<>\\]*$/.test(u) ? u : '';
+}
+/** The server's time text, kept only when it looks like one. */
+const stamp = (v: unknown): string => { const t = str(v, 40); return /^\d{4}-\d{2}-\d{2}(?:T[\d:.+\-Z]*)?$/.test(t) ? t : ''; };
+
+/** A video the latest or the search answers: keyed by its id (one row per video), opening `youtube:video/<id>`. `live_broadcast_content` (search) puts Live / Upcoming before the channel. */
+function videoRows(o: Record<string, unknown>): YtRow[] {
+  const seen = new Set<string>();
+  return items(o).flatMap((v): YtRow[] => {
+    const id = typeof v.video_id === 'string' ? v.video_id : '', title = str(v.title, 200);
+    if (!isVideoId(id) || title === '' || seen.has(id)) return [];
+    seen.add(id);
+    const channel = str(v.channel_title, 120), published = stamp(v.published_at), live = str(v.live_broadcast_content, 12);
+    const state = live === 'live' ? 'Live' : live === 'upcoming' ? 'Upcoming' : '';
+    return [{ key: id, id: '', title, detail: join(state, channel, dateOf(published)), address: youtubeAddress(id), playable: true, videoId: id, channel, published, thumb: safeThumb(v.thumbnail) }];
+  });
+}
+/** What GET latest answers: the newest uploads of the channels subscribed to. */
+export function decodeLatest(raw: unknown): YtPage | null {
+  const o = obj(raw); if (!o || !Array.isArray(o.items)) return null;
+  return pageOf(o, videoRows(o));
+}
+/** What GET search answers: a page of videos for the submitted query. */
+export function decodeSearch(raw: unknown): YtPage | null {
+  const o = obj(raw); if (!o || !Array.isArray(o.items)) return null;
+  return pageOf(o, videoRows(o));
+}
+
+/** The Latest tab's filter words. */
+export const SHOWS_LATEST_FILTERS: { key: string; label: string }[] = [{ key: 'all', label: 'All' }, { key: 'podcasts', label: 'Podcasts' }, { key: 'youtube', label: 'YouTube' }];
+
+// ---- recommendations: a ranking over rows already held, never a call
+
+const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'you', 'your', 'how', 'why', 'what', 'new', 'about']);
+const wordsOf = (s: string): string[] => s.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter((w) => w.length >= 3 && !STOP.has(w));
+/**
+ * The latest videos ranked for the listener: a video that shares words (in its title or its channel) with what is in the queue and on air ranks higher, then the newer one, then the one that came first.
+ * Only playable rows, one per video, at most `limit`. Pure: the rows and the topics in, the rows out. Nothing is asked of YouTube.
+ */
+export function recommend(rows: readonly YtRow[], topics: readonly string[], limit = 8): YtRow[] {
+  const want = new Set(topics.flatMap((t) => (typeof t === 'string' ? wordsOf(t) : [])));
+  const seen = new Set<string>();
+  const scored = rows.flatMap((r, i) => {
+    if (!r.playable || r.videoId === '' || seen.has(r.videoId)) return [];
+    seen.add(r.videoId);
+    const have = new Set(wordsOf(`${r.title} ${r.channel}`));
+    let score = 0;
+    for (const w of want) if (have.has(w)) score++;
+    const t = Date.parse(r.published);
+    return [{ r, score, t: Number.isFinite(t) ? t : 0, i }];
+  });
+  scored.sort((a, b) => b.score - a.score || b.t - a.t || a.i - b.i);
+  return scored.slice(0, Math.max(0, limit)).map((x) => x.r);
 }

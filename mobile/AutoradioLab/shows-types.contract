@@ -35,11 +35,18 @@ shape ShowsVideoView
   embedUrl: string
   watchUrl: string
 
-shape ShowsLinkAck
+// The one bar on the YouTube tab (shows-youtube.ts youtubeSubmit): a link opens its page; anything else is a search term, asked only on this explicit submit.
+shape ShowsSubmitAck
   status: string
   message: string
   open: string
   openTitle: string
+  search: string
+
+// What a play or a queue of a YouTube video answers (radio-bridge.ts radioPlayVideo, radioQueueVideos): ok (on air now), queued (ahead), or error.
+shape ShowsPlayAck
+  status: string
+  message: string
 
 // Slice 1c, the live YouTube account (shows-youtube.ts youtubeStatus, youtubeSubscriptions, youtubePlaylists, youtubePlaylistItems and the connect acts).
 shape ShowsYtStatus
@@ -57,6 +64,11 @@ shape ShowsYtRow
   detail: string
   address: string
   playable: bool
+  // A video's own facts ("" for a playlist or a channel): its id, its channel, the server's publish time and a picture that is https or nothing.
+  videoId: string
+  channel: string
+  published: string
+  thumb: string
 
 shape ShowsYtList
   status: string

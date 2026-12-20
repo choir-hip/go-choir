@@ -16,6 +16,17 @@
 //      "Open in Safari / YouTube" link and "Back to Shows" are there; no stream, caption or ad code anywhere in the shared source.
 //  Y11 five tabs, in order (Latest, Podcasts, YouTube, Playlists, Subscriptions), each a ChoiceWord with the page header "Shows"; no 1px, no border, no pill; Color Field tokens only; the podcast pages stay.
 //  Y12 the podcast home answers on `shows:` and on `podcasts:`; suggestions only on the Podcasts tab.
+// Slice 2 (flat Shows), failure list written before the code:
+//  F1 `youtube:list/<id>` is a page of its own (strict id, same alphabet as a playlist id); `youtube:video/` keeps working; the default title is "YouTube list"; no nested accordion remains.
+//  F2 the latest and search answers are read strictly: a stranger is dropped, a thumbnail is https or nothing, a bad video id is no row, the next page token is kept, `published` is the server's own time.
+//  F3 Latest (GET latest) is asked only while connected and only for the tabs/pages that read it, once per tick, with `refresh=1` only on an explicit refresh; a refusal is a sentence; the answer is the account's.
+//  F4 Search (GET search?q=) is asked only for a SUBMITTED, non-empty query (never while typing), only while connected, pages by the server's token; the smart bar sends a YouTube link to its page and anything else to search.
+//  F5 the playlists list shows "Liked videos" first as the server sends it; a playlist or channel drills into `youtube:list/<id>`; the list page reads its videos from its own address, on any tab.
+//  F6 the subscriptions filter is local: typing asks nothing of YouTube; the filtered rows are a subset in order.
+//  F7 recommendations are pure ranking over the latest rows by the queue's topics and recency: no call, stable, bounded, never a row twice.
+//  F8 the connected strip is one line (Connected: <channel> · Refresh · Disconnect); every other state keeps its full prompt.
+//  F9 a video row plays in Autoradio on a tap and queues from its own + button (aria-label "Queue <title>"); Queue all queues up to 15 playable videos; the video page offers Play in Autoradio and Queue and keeps its one official iframe.
+//  F10 sign-out and a new account empty every new cache and state (latest, search, filter, list page).
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import * as Y from './shows-youtube-model.ts';
@@ -380,8 +391,9 @@ describe('Y9 one audible source', () => {
   });
   test('the contract sends it once when a youtube page comes to the front, and re-guards inside the action', () => {
     const t = src('members-shows.contract');
-    expect(t).toMatch(/task ytPauseRadio when pg\.top\.startsWith\("youtube:"\) and ytPaused != pg\.top key=pg\.top\n\s+after\(1, ytPauseRadioNow\)/);
-    expect(t).toMatch(/action ytPauseRadioNow\n\s+if pg\.top\.startsWith\("youtube:"\)\n\s+ytPaused = pg\.top\n\s+queueDo\("pause", ""\)\n\s+radioPipStop\(\)/);
+    expect(t).toMatch(/task ytPauseRadio when pg\.top\.startsWith\("youtube:video\/"\) and ytPaused != pg\.top key=pg\.top\n\s+after\(1, ytPauseRadioNow\)/);
+    expect(t).toMatch(/action ytPauseRadioNow\n\s+if pg\.top\.startsWith\("youtube:video\/"\)\n\s+ytPaused = pg\.top\n\s+queueDo\("pause", ""\)\n\s+radioPipStop\(\)/);
+    expect(t).toMatch(/task ytPauseReset when pg\.top\.startsWith\("youtube:video\/"\) == false and ytPaused != ""/);
   });
 });
 
@@ -421,8 +433,8 @@ describe('Y10 the YouTube page', () => {
   test('no stream extraction, caption overlay, ad handling or YouTube media in the radio deck or the transcription path (App Store 5.2.3)', () => {
     const own = ['shows-youtube-model.ts', 'shows-youtube.ts', 'members-shows.contract', 'shows-types.contract'].map(src).join('\n') + page;
     expect(own).not.toMatch(/googlevideo|videoplayback|get_video_info|youtubei|ytInitialPlayerResponse|youtube-dl|yt-dlp|adblock|skipAd|hideAd|captionOverlay|transcri/i);
-    expect(own).not.toMatch(/radioPlay|radioHandWords|queueAdd|audioEntry|deckPlay|enclosure/);
-    const radio = ['radio-bridge.ts', 'runsheet-entries.ts', 'podcast.ts', 'podcast-feed.ts'].map(src).join('\n');
+    expect(own).not.toMatch(/radioPlayAudio|radioHandWords|queueAdd|audioEntry|deckPlay|enclosure/);        // a video is a run sheet video entry (radioPlayVideo: the official embed on the radio stage); never audio or media of YouTube's
+    const radio = ['radio-bridge.ts', 'runsheet-entries.ts', 'podcast.ts', 'podcast-feed.ts', 'shows-normalize.ts'].map(src).join('\n');
     expect(radio).not.toMatch(/youtube\.com|youtu\.be/i);
   });
   test('no native file was added for Shows', () => {
@@ -449,16 +461,25 @@ describe('Y11 the five tabs', () => {
     expect(home).toMatch(/aria-selected|aria-pressed|aria-current/);
   });
   test('each tab keeps its own scroll', () => { expect(home).toMatch(/PageScroll\(id=`shows-\$\{showsTab\}`\)/); });
-  test('Latest: continue listening, recent podcast episodes, and recent YouTube videos, as three shelves, never blended', () => {
+  test('Latest: filter words, continue listening, the YouTube subscriptions stream, recent episodes and recently opened: separate, labeled shelves', () => {
     const t = sliceOf('ShowsLatestTab');
-    expect(t).toContain('Continue listening'); expect(t).toContain('Recent episodes'); expect(t).toContain('Recently opened on YouTube');
-    expect(t.indexOf('Continue listening')).toBeLessThan(t.indexOf('Recent episodes')); expect(t.indexOf('Recent episodes')).toBeLessThan(t.indexOf('Recently opened on YouTube'));
+    for (const w of ['Continue listening', 'Latest from Subscriptions', 'Recent episodes', 'Recently opened on YouTube']) expect(t, w).toContain(w);
+    const at = (w: string): number => t.indexOf(w);
+    expect(at('Continue listening')).toBeLessThan(at('Latest from Subscriptions')); expect(at('Latest from Subscriptions')).toBeLessThan(at('Recent episodes')); expect(at('Recent episodes')).toBeLessThan(at('Recently opened on YouTube'));
     expect(t).not.toMatch(/\.concat\(|\.\.\./);
+    for (const f of ['all', 'podcasts', 'youtube']) expect(t, f).toContain(`showsLatestFilterTo("${f}")`);
+    expect([...t.matchAll(/ChoiceWord\(label="([A-Za-z]+)"/g)].map((m) => m[1])).toEqual(['All', 'Podcasts', 'YouTube']);
+    expect(t).toMatch(/showsLatestFilter == "all" or showsLatestFilter == "podcasts"[\s\S]*Continue listening/);
+    expect(t).toMatch(/showsLatestFilter == "all" or showsLatestFilter == "youtube"[\s\S]*Latest from Subscriptions/);
+    expect(t).toContain('ytLatest.rows');
   });
-  test('YouTube: a paste field, Open, the recent links, and the note about where to connect', () => {
+  test('YouTube: one smart bar (a link or a search), explicit submit, results, Liked videos, recommendations and recent links', () => {
     const t = sliceOf('ShowsYouTubeTab');
     expect(t).toContain('testId="youtube-link"'); expect(t).toContain('testId="youtube-link-open"'); expect(t).toContain('testId="youtube-recents"');
-    expect(t).toMatch(/subscriptions and playlists/i); expect(t).toMatch(/Google/); expect(t).toMatch(/pasted? (a )?(YouTube )?link|any YouTube link/i);
+    expect(t).toMatch(/placeholder="Paste a YouTube link or search"/); expect(t).toMatch(/submit=ytSubmit/);
+    expect(t).toContain('testId="youtube-search-results"'); expect(t).toContain('testId="shows-yt-more-search"'); expect(t).toContain('testId="youtube-liked"'); expect(t).toContain('testId="youtube-recommended"');
+    expect(t).toContain('Recommended from your subscriptions'); expect(t).toContain('Liked videos');
+    expect(t).toMatch(/Google/); expect(t).toMatch(/ShowsYouTubeAccount\(\)/);
   });
   test('Playlists and Subscriptions: the disconnected state, the follows with Manage, YouTube read-only', () => {
     const p = sliceOf('ShowsPlaylistsTab'), s = sliceOf('ShowsSubscriptionsTab');
@@ -466,6 +487,7 @@ describe('Y11 the five tabs', () => {
     expect(s).toContain('Podcasts you follow'); expect(s).toContain('YouTube channels'); expect(s).toContain('Manage'); expect(s).toContain('testId="shows-subscriptions-youtube"');
     expect(s).toMatch(/without (a )?Google|work without/i); expect(s).toMatch(/read.only/i);
     expect(p).toContain('ShowsYouTubeAccount()'); expect(s).toContain('ShowsYouTubeAccount()');
+    expect(s).toContain('placeholder="Filter channels"'); expect(s).toContain('testId="shows-subscriptions-filter"');
   });
   test('Podcasts: the whole existing home is kept on its tab (search, shows, suggestions, sync note)', () => {
     const t = sliceOf('ShowsPodcastsTab');
@@ -479,7 +501,7 @@ describe('Y11 the five tabs', () => {
     expect(sliceOf('PodcastPage')).toContain('address.startsWith("podcast:show/")'); expect(sliceOf('PodcastPage')).toContain('address.startsWith("podcast:episode/")');
   });
   test('design: no line, no border, no pill, no 1px, only the theme\'s paper and accent', () => {
-    const mine = ['ShowsHome', 'ShowsLatestTab', 'ShowsPodcastsTab', 'ShowsYouTubeTab', 'ShowsPlaylistsTab', 'ShowsSubscriptionsTab', 'YouTubeVideoPage', 'ShowsNote', 'ShowsYouTubeAccount', 'ShowsYtListState', 'YtVideoRow', 'YtOpenItems', 'YtListEntry'].map(sliceOf).join('\n');
+    const mine = ['ShowsHome', 'ShowsLatestTab', 'ShowsPodcastsTab', 'ShowsYouTubeTab', 'ShowsPlaylistsTab', 'ShowsSubscriptionsTab', 'YouTubeVideoPage', 'ShowsNote', 'ShowsYouTubeAccount', 'ShowsYtListState', 'YtVideoRow', 'YtThumb', 'YtListEntry', 'YouTubeListPage'].map(sliceOf).join('\n');
     expect(mine).not.toMatch(/1px|border-width=[1-9]|border-style|border-color|border=|outline|th\.radiusPill|border-radius=(1[3-9]|[2-9]\d|\d{3})|box-shadow|border-top|border-bottom|th\.rule/);
     expect(mine).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgb\(|rgba\(/);
     expect(mine).toMatch(/th\.paper2/); expect(mine).toMatch(/th\.muted/); expect(mine).toMatch(/PodAction|th\.accent/);   // the accent comes through PodAction (th.accent text, no capsule)
@@ -598,9 +620,12 @@ describe('L1 the connection, in every state', () => {
     expect(v).toEqual({ state: 'connected', message: '', channelTitle: 'Synthetic Channel', connectedAt: '2026-12-19', expiresAt: '2027-01-18', pendingTitle: '' });
     expect(JSON.stringify(v)).not.toMatch(/UC123/);
   });
-  test('not asked off the Playlists and Subscriptions tabs, or off the Shows home', async () => {
-    for (const a of [tabArgs('latest'), tabArgs('youtube'), tabArgs('podcasts'), { address: 'radio:', tab: 'playlists', tick: 0 }]) expect((await S.youtubeStatus(a)).state, a.tab).toBe('idle');
+  test('not asked off the tabs that read it (Latest, YouTube, Playlists, Subscriptions) and the list page, or off the Shows home', async () => {
+    for (const a of [tabArgs('podcasts'), { address: 'radio:', tab: 'playlists', tick: 0 }, { address: 'radio:', tab: 'latest', tick: 0 }, { address: 'podcast:show/x', tab: 'youtube', tick: 0 }]) expect((await S.youtubeStatus(a)).state, a.tab).toBe('idle');
     expect(hits).toEqual([]);
+    answer = () => ({ status: 200, body: connectedStatus });
+    for (const a of [tabArgs('latest'), tabArgs('youtube'), { address: 'youtube:list/LL', tab: 'latest', tick: 0 }]) expect((await S.youtubeStatus(a)).state, a.address + a.tab).toBe('connected');
+    expect(hits.length).toBe(3);
   });
   test('revoked by Google: a list says so, then the status (which only knows "not connected") names it, until the next connect', async () => {
     answer = (h) => (h.path.endsWith('/playlists') ? { status: 401, body: { error: 'youtube_revoked' } } : { status: 200, body: { configured: true, connected: false, grant_epoch: 3 } });
@@ -669,7 +694,7 @@ describe('L3 subscriptions, playlists and their videos', () => {
     answer = () => ({ status: 200, body: { items: [sub(1), sub(2)], next_page_token: 'CAUQAA', fetched_at: '2026-12-19T10:00:00Z', stale: false } });
     const l = await S.youtubeSubscriptions(listArgs('subscriptions'));
     expect(l.status).toBe('ready'); expect(l.more).toBe(true); expect(l.stale).toBe(false);
-    expect(l.rows[0]).toEqual({ key: 's1', id: 'UUx1', title: 'Channel 1', detail: '1.5K subscribers · 12 videos', address: '', playable: false });
+    expect(l.rows[0]).toEqual({ key: 's1', id: 'UUx1', title: 'Channel 1', detail: '1.5K subscribers · 12 videos', address: '', playable: false, videoId: '', channel: '', published: '', thumb: '' });
     expect(hits.map((h) => `${h.method} ${h.path}`)).toEqual([`GET ${BASE}subscriptions`]);
     expect(hits[0].query).toEqual({});
   });
@@ -679,6 +704,7 @@ describe('L3 subscriptions, playlists and their videos', () => {
     expect(await S.youtubePlaylists(listArgs('subscriptions'))).toMatchObject({ status: 'idle', rows: [] });
     expect((await S.youtubePlaylistItems({ ...listArgs('playlists'), playlist: '../x' })).status).toBe('idle');
     expect((await S.youtubePlaylistItems({ ...listArgs('latest'), playlist: 'PLx1' })).status).toBe('idle');
+    expect((await S.youtubePlaylistItems({ ...listArgs('latest'), address: 'radio:', playlist: 'PLx1' })).status).toBe('idle');
     expect(hits).toEqual([]);
   });
   test('pages chain by the server\'s own token; a later page is asked only when wanted; a repeat row is one', async () => {
@@ -942,17 +968,18 @@ describe('L7 the pages, and the native hook', () => {
     const acc = sliceOf('ShowsYouTubeAccount');
     for (const id of ['shows-yt-skeleton', 'shows-yt-refresh', 'shows-yt-disconnect', 'shows-yt-not-configured', 'shows-yt-problem', 'shows-yt-state', 'shows-yt-connect', 'shows-yt-pending', 'shows-yt-confirm', 'shows-yt-cancel', 'shows-yt-handle', 'shows-yt-handle-open', 'shows-yt-note']) expect(acc, id).toContain(`"${id}"`);
     for (const st of ['not_configured', 'disconnected', 'revoked', 'expired', 'session_required', 'signed_out', 'unavailable', 'connected']) expect(acc, st).toContain(`"${st}"`);
-    expect(sliceOf('YtVideoRow')).toContain('press=openPage(address, "YouTube video")');
-    expect(sliceOf('YtListEntry')).toContain('press=ytOpenList(id)');
+    expect(sliceOf('YtVideoRow')).toContain('press=ytPlayVideo(videoId, title, channel, 0, published)');
+    expect(sliceOf('YtListEntry')).toContain('press=openPage(`youtube:list/${id}`, title)');
     expect(sliceOf('ShowsPlaylistsTab')).toMatch(/if ytStatus\.state == "connected"[\s\S]*ytLists/);
     expect(sliceOf('ShowsSubscriptionsTab')).toMatch(/if ytStatus\.state == "connected"[\s\S]*ytSubs/);
     const m = src('members-shows.contract');
     expect(m).toContain('resource ytStatus = youtubeStatus(pg.top, showsTab, ytAuthTick, ytAcctKey)');
     expect(m).toMatch(/resource ytSubs = youtubeSubscriptions\(pg\.top, showsTab, ytStatus\.state == "connected"/);
-    expect(m).toMatch(/action ytDisconnect\n\s+ytPlaylist = ""\n\s+ytAckEpoch = ytAccountEpoch\n\s+send ytAccountAck = youtubeDisconnect\(\)/);
+    expect(m).toMatch(/action ytDisconnect\n\s+ytAckEpoch = ytAccountEpoch\n\s+send ytAccountAck = youtubeDisconnect\(\)/);
     expect(m).toMatch(/openURL\(ytAccountOpen\)/);
-    expect(m).toMatch(/action showsTabTo\(tab: string\)\n\s+showsTab = tab\n\s+ytPlaylist = ""/);
-    for (const n of ['ytStatus', 'ytSubs', 'ytLists', 'ytItems', 'ytConnect', 'ytHandleSubmit', 'ytConfirm', 'ytCancel', 'ytDisconnect', 'ytRefresh', 'ytAccountNote', 'ytAccountStatus', 'ytOpenList', 'ytMoreSubs', 'ytMoreLists', 'ytMoreItems', 'ytPlaylist', 'editYtHandle', 'ytHandle'])
+    expect(m).toMatch(/action showsTabTo\(tab: string\)\n\s+showsTab = tab\n\s+ytSubsPages = 1/);
+    expect(m).not.toContain('ytOpenList'); expect(m).not.toContain('ytPlaylist');
+    for (const n of ['ytStatus', 'ytSubs', 'ytLists', 'ytItems', 'ytConnect', 'ytHandleSubmit', 'ytConfirm', 'ytCancel', 'ytDisconnect', 'ytRefresh', 'ytAccountNote', 'ytAccountStatus', 'ytMoreSubs', 'ytMoreLists', 'ytMoreItems', 'editYtHandle', 'ytHandle'])
       expect(src('app.contract'), n).toMatch(new RegExp(`^\\s+${n}$`, 'm'));
     const t = src('app.ts');
     for (const f of ['youtubeStatus', 'youtubeSubscriptions', 'youtubePlaylists', 'youtubePlaylistItems', 'youtubeConnect', 'youtubeHandle', 'youtubeConfirm', 'youtubeCancel', 'youtubeDisconnect']) expect(t, f).toMatch(new RegExp(`${f}: \\(`));
@@ -964,6 +991,8 @@ describe('L7 the pages, and the native hook', () => {
     const routes = [...code.matchAll(/call\('([a-z\/-]+)'/g)].map((m) => m[1]);
     expect(new Set(routes)).toEqual(new Set(['status', 'connect/start', 'connect/inspect', 'connect/redeem', 'disconnect']));
     for (const r of [...routes, 'subscriptions', 'playlists', 'playlist-items']) expect(go, r).toContain(`"${r}"`);
+    // Slice 1d's two routes (latest, search) are paged() routes of the same prefix; the server lands them separately, so they are named here and not checked against the Go table yet.
+    expect(code).toMatch(/paged\('latest', ''[^\n]*'latest'/); expect(code).toMatch(/paged\('search', [^\n]*'search'/);
   });
 
   test('L11 sign-out and account switch clear all live YouTube contract state and gate stale acks', () => {
@@ -973,19 +1002,271 @@ describe('L7 the pages, and the native hook', () => {
       const next = acct.indexOf('\n  action ', start + 10);
       const body = acct.slice(start, next === -1 ? undefined : next);
       expect(body).toContain('ytHandle = ""');
-      expect(body).toContain('ytPlaylist = ""');
+      for (const reset of ['ytLink = ""', 'ytSearchTerm = ""', 'ytSearchPages = 1', 'ytSubFilter = ""', 'ytLatestTick = 0', 'showsLatestFilter = "all"']) expect(body, reset).toContain(reset);
       expect(body).toContain('ytAccountEpoch = ytAccountEpoch + 1');
       expect(body).toContain('ytAuthTick = ytAuthTick + 1');
     }
     const members = src('members-shows.contract');
     expect(members).toContain('derive ytAcctKey = `${signedOutTick}|${ytAccountEpoch}`');
     expect(members).toContain('youtubeStatus(pg.top, showsTab, ytAuthTick, ytAcctKey)');
-    expect(members).toContain('youtubeSubscriptions(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytSubsPages, ytAcctKey)');
+    expect(members).toContain('youtubeSubscriptions(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytSubsPages, ytSubFilter, ytAcctKey)');
     expect(members).toContain('youtubePlaylists(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytListPages, ytAcctKey)');
-    expect(members).toContain('youtubePlaylistItems(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytItemPages, ytPlaylist, ytAcctKey)');
+    expect(members).toContain('youtubePlaylistItems(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytItemPages, ytListId, ytAcctKey)');
+    expect(members).toContain('youtubeLatest(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytLatestTick, ytAcctKey)');
+    expect(members).toContain('youtubeSearch(pg.top, showsTab, ytStatus.state == "connected", ytSearchTerm, ytSearchPages, ytAuthTick, ytAcctKey)');
     expect(members).toContain('derive ytAckFresh = ytAckEpoch == ytAccountEpoch');
     expect(members).toContain('derive ytAccountNote = ytAckFresh ?');
     expect(members).toContain('derive ytAccountOpen = ytAckFresh ?');
     expect(members).toContain('derive ytAccountStatus = ytAckFresh ?');
+  });
+});
+
+// ---- Slice 2: the flat Shows (F1 .. F10)
+
+const lat = (n: number, over: Record<string, unknown> = {}) => ({ video_id: vid(n), title: `Latest ${n}`, channel_id: `UCc${n}`, channel_title: `Chan ${n}`, published_at: `2026-12-${String(10 + n).padStart(2, '0')}T01:00:00Z`, thumbnail: `https://i.ytimg.com/vi/${vid(n)}/mqdefault.jpg`, ...over });
+const found = (n: number, over: Record<string, unknown> = {}) => ({ ...lat(n), live_broadcast_content: 'none', ...over });
+const latestArgs = (over: Partial<{ address: string; tab: string; connected: boolean; tick: number; refresh: boolean }> = {}) => ({ address: 'shows:', tab: 'latest', connected: true, tick: 0, refresh: false, ...over });
+const searchArgs = (query: string, over: Partial<{ address: string; tab: string; connected: boolean; tick: number; pages: number }> = {}) => ({ address: 'shows:', tab: 'youtube', connected: true, query, tick: 0, pages: 1, ...over });
+
+describe('F1 the list page address', () => {
+  test('youtube:list/<id> round-trips with the playlist alphabet, and nothing else is a list', () => {
+    expect(Y.youtubeListAddress('LL')).toBe('youtube:list/LL'); expect(Y.youtubeListAddress('UUx1-_a')).toBe('youtube:list/UUx1-_a');
+    expect(Y.parseYouTubeListAddress('youtube:list/PLabc123')).toBe('PLabc123'); expect(Y.parseYouTubeListAddress('youtube:list/LL')).toBe('LL');
+    for (const bad of ['', 'a', 'x'.repeat(65), 'a b', '../x', 'a/b', 'a?b', 'a@1', 'a\n']) { expect(Y.youtubeListAddress(bad), bad).toBe(''); expect(Y.parseYouTubeListAddress('youtube:list/' + bad), bad).toBeNull(); }
+    expect(Y.parseYouTubeListAddress('youtube:video/' + ID)).toBeNull(); expect(Y.parseYouTubeListAddress('shows:')).toBeNull(); expect(Y.parseYouTubeListAddress(undefined as never)).toBeNull();
+    expect(Y.parseYouTubeAddress('youtube:list/LL')).toBeNull();                        // a list is not a video page
+    expect(Y.parseYouTubeAddress(`youtube:video/${ID}@30`)).toEqual({ videoId: ID, startSec: 30 });
+  });
+  test('the page host: one default title, the podcast page kind, and no nested accordion in the contract', () => {
+    expect(Pg.defaultTitle('youtube:list/LL')).toBe('YouTube list'); expect(Pg.defaultTitle(`youtube:video/${ID}`)).toBe('YouTube video');
+    expect(Pg.kindOf('youtube:list/LL')).toBe('podcast'); expect(Pg.canonical('youtube:list/LL')).toBe('youtube:list/LL');
+    expect(sliceOf('PodcastPage')).toMatch(/if address\.startsWith\("youtube:list\/"\)\n\s+YouTubeListPage\(address=address, title=title\)/);
+    expect(sliceOf('PodcastPage')).toMatch(/if address\.startsWith\("youtube:video\/"\)\n\s+YouTubeVideoPage\(address=address, title=title\)/);
+    expect(podcasts).not.toContain('component YtOpenItems'); expect(podcasts).not.toContain('aria-expanded'); expect(src('members-shows.contract')).not.toMatch(/ytOpenList|ytPlaylist\b/);
+    expect(src('ui.contract')).toContain('a.startsWith("youtube:")');                    // kindOf / kindWord / rawTitle already take every youtube: address
+  });
+  test('the list page: header from the page title, Queue all, flat rows, more, the states', () => {
+    const t = sliceOf('YouTubeListPage');
+    expect(t).toContain('PageHeader(title=title'); expect(t).toContain('testId="youtube-list-queue-all"'); expect(t).toContain('Queue all'); expect(t).toContain('press=ytQueueAll');
+    expect(t).toContain('ShowsYtListState(status=ytItems.status'); expect(t).toContain('YtVideoRow('); expect(t).toContain('testId="shows-yt-more-items"');
+    expect(t).toContain('testId="youtube-list-back"'); expect(t).not.toMatch(/iframe/);
+  });
+});
+
+describe('F2 the strict readers', () => {
+  test('latest: rows with a safe thumbnail, a channel and a date; strangers and bad ids dropped', () => {
+    const p = Y.decodeLatest({ items: [lat(1), lat(2, { thumbnail: 'http://i.ytimg.com/x.jpg' }), lat(3, { video_id: 'bad id' }), lat(4, { title: '' }), null, lat(5, { thumbnail: 'https://a b/x' }), lat(6, { secret: 'x' })], fetched_at: '2026-12-20T04:00:00Z', stale: true, channels_checked: 20 })!;
+    expect(p.rows.map((r) => r.videoId)).toEqual([vid(1), vid(2), vid(5), vid(6)]);
+    expect(p.rows[0]).toEqual({ key: vid(1), id: '', title: 'Latest 1', detail: 'Chan 1 · 2026-12-11', address: `youtube:video/${vid(1)}`, playable: true, videoId: vid(1), channel: 'Chan 1', published: '2026-12-11T01:00:00Z', thumb: `https://i.ytimg.com/vi/${vid(1)}/mqdefault.jpg` });
+    expect(p.rows[1].thumb).toBe(''); expect(p.rows[2].thumb).toBe(''); expect(p.stale).toBe(true);
+    expect(Y.decodeLatest('x')).toBeNull(); expect(Y.decodeLatest({ items: 'x' })).toBeNull();
+  });
+  test('search: the same rows, a live badge, the next page token', () => {
+    const p = Y.decodeSearch({ query: 'q', items: [found(1), found(2, { live_broadcast_content: 'live' }), found(3, { live_broadcast_content: 'upcoming' })], next_page_token: 'CAUQAA', fetched_at: 'x', stale: false })!;
+    expect(p.rows.map((r) => r.detail)).toEqual(['Chan 1 · 2026-12-11', 'Live · Chan 2 · 2026-12-12', 'Upcoming · Chan 3 · 2026-12-13']);
+    expect(p.next).toBe('CAUQAA'); expect(Y.decodeSearch({ items: [found(1)], next_page_token: 'bad token!' })!.next).toBe('');
+  });
+  test('the safe thumbnail is https with a host and a path, or nothing', () => {
+    expect(Y.safeThumb('https://i.ytimg.com/vi/x/mq.jpg')).toBe('https://i.ytimg.com/vi/x/mq.jpg');
+    for (const bad of ['http://i.ytimg.com/x.jpg', 'javascript:alert(1)', 'https://user@evil.example/x', 'https://x/"onload=1', '//x/y', '', 42, null, 'https://i.ytimg.com/' + 'a'.repeat(600)]) expect(Y.safeThumb(bad as never), String(bad)).toBe('');
+  });
+  test('the playlists the server sends keep Liked videos first; playlist items carry the picture and channel', () => {
+    const p = Y.decodePlaylists({ items: [{ playlist_id: 'LL', title: 'Liked videos', privacy_status: 'private' }, pl(1)] })!;
+    expect(p.rows.map((r) => r.id)).toEqual(['LL', 'PLx1']); expect(p.rows[0].detail).toBe('Private');
+    const i = Y.decodePlaylistItems({ items: [item(1, { thumbnail: 'https://i.ytimg.com/a.jpg', published_at: '2026-12-01T00:00:00Z' })] })!;
+    expect(i.rows[0]).toMatchObject({ videoId: vid(1), channel: 'Some Channel', thumb: 'https://i.ytimg.com/a.jpg', published: '2026-12-01T00:00:00Z' });
+  });
+});
+
+describe('F3 latest from subscriptions', () => {
+  beforeEach(reset);
+  test('asked once, only while connected, for the Latest and YouTube tabs; nothing otherwise', async () => {
+    answer = () => ({ status: 200, body: { items: [lat(1), lat(2)], channels_checked: 20, fetched_at: '2026-12-20T04:00:00Z', stale: false } });
+    const l = await S.youtubeLatest(latestArgs());
+    expect(l.status).toBe('ready'); expect(l.rows.map((r) => r.videoId)).toEqual([vid(1), vid(2)]);
+    expect(hits.map((h) => `${h.method} ${h.path}`)).toEqual([`GET ${BASE}latest`]); expect(hits[0].query).toEqual({});
+    await S.youtubeLatest(latestArgs()); expect(hits.length).toBe(1);                         // the same tick: the answer is kept
+    for (const a of [latestArgs({ tab: 'podcasts' }), latestArgs({ connected: false }), latestArgs({ address: 'radio:' })]) expect((await S.youtubeLatest(a)).status).toBe('idle');
+    expect((await S.youtubeLatest(latestArgs({ tab: 'youtube' }))).status).toBe('ready'); expect(hits.length).toBe(1);   // the same list serves both tabs
+    expect(hits.length).toBe(1);
+  });
+  test('refresh=1 only when the listener pressed refresh; a new tick without it asks plainly', async () => {
+    answer = () => ({ status: 200, body: { items: [lat(1)] } });
+    await S.youtubeLatest(latestArgs());
+    await S.youtubeLatest(latestArgs({ tick: 1, refresh: true })); expect(hits[1].query).toEqual({ refresh: '1' });
+    await S.youtubeLatest(latestArgs({ tick: 2, refresh: false })); expect(hits[2].query).toEqual({});
+  });
+  test('a saved copy is said to be one; quota and an unreachable YouTube are sentences', async () => {
+    answer = () => ({ status: 200, body: { items: [lat(1)], stale: true } }); expect((await S.youtubeLatest(latestArgs())).stale).toBe(true);
+    S.forget(); live(); answer = () => ({ status: 429, body: { error: 'youtube_quota' } });
+    const q = await S.youtubeLatest(latestArgs()); expect(q.status).toBe('quota'); expect(q.message).toMatch(/limit/);
+    S.forget(); live(); answer = () => ({ status: 502, body: { error: 'youtube_unavailable' } }); expect((await S.youtubeLatest(latestArgs())).status).toBe('unavailable');
+  });
+  test('the list page asks it too: the latest is also the home of recommendations (the YouTube tab)', async () => {
+    answer = () => ({ status: 200, body: { items: [lat(1)] } });
+    expect((await S.youtubeLatest(latestArgs({ tab: 'youtube' }))).rows.length).toBe(1);
+  });
+});
+
+describe('F4 search: only when submitted', () => {
+  beforeEach(reset);
+  test('an empty or blank query asks nothing; a submitted one asks once with q', async () => {
+    answer = () => ({ status: 200, body: { query: 'cats', items: [found(1), found(2)], next_page_token: 'T2' } });
+    for (const q of ['', '   ', '\n']) expect((await S.youtubeSearch(searchArgs(q))).status).toBe('idle');
+    expect(hits).toEqual([]);
+    const r = await S.youtubeSearch(searchArgs('  cats  '));
+    expect(r.status).toBe('ready'); expect(r.more).toBe(true); expect(r.rows.map((x) => x.videoId)).toEqual([vid(1), vid(2)]);
+    expect(hits.map((h) => `${h.method} ${h.path}`)).toEqual([`GET ${BASE}search`]); expect(hits[0].query).toEqual({ q: 'cats' });
+    await S.youtubeSearch(searchArgs('cats')); expect(hits.length).toBe(1);
+  });
+  test('not while disconnected, off the YouTube tab, or off the Shows home; a long query is cut', async () => {
+    answer = () => ({ status: 200, body: { items: [found(1)] } });
+    for (const a of [searchArgs('x', { connected: false }), searchArgs('x', { tab: 'latest' }), searchArgs('x', { address: 'radio:' })]) expect((await S.youtubeSearch(a)).status).toBe('idle');
+    expect(hits).toEqual([]);
+    await S.youtubeSearch(searchArgs('y'.repeat(500))); expect(hits[0].query.q.length).toBe(200);
+  });
+  test('more results chain by the server token; a new query is a new list', async () => {
+    answer = (h) => (h.query.page_token === 'T2' ? { status: 200, body: { items: [found(3)] } } : { status: 200, body: { items: [found(1), found(2)], next_page_token: 'T2' } });
+    await S.youtubeSearch(searchArgs('a'));
+    const two = await S.youtubeSearch(searchArgs('a', { pages: 2 }));
+    expect(two.rows.map((r) => r.videoId)).toEqual([vid(1), vid(2), vid(3)]); expect(two.more).toBe(false); expect(hits[1].query).toEqual({ q: 'a', page_token: 'T2' });
+    await S.youtubeSearch(searchArgs('b')); expect(hits[2].query).toEqual({ q: 'b' });
+  });
+  test('the smart bar: a YouTube link opens its page, anything else is a search term', async () => {
+    const a = await S.youtubeSubmit(`https://youtu.be/${ID}?t=30`);
+    expect(a).toEqual({ status: 'link', message: '', open: `youtube:video/${ID}@30`, openTitle: 'YouTube video', search: '' });
+    expect(await S.youtubeSubmit('  lofi hip hop  ')).toEqual({ status: 'search', message: '', open: '', openTitle: '', search: 'lofi hip hop' });
+    expect((await S.youtubeSubmit('')).status).toBe('error'); expect((await S.youtubeSubmit('   ')).status).toBe('error');
+    expect((await S.youtubeSubmit('javascript:alert(1)')).status).toBe('search');                // not a YouTube link: it is only ever text
+    expect(hits).toEqual([]);                                                                  // deciding is local; nothing is asked
+  });
+});
+
+describe('F4b typing never searches', () => {
+  test('the contract: the search term is set by the submit and cleared by Clear, and by nothing the field does', () => {
+    const m = src('members-shows.contract');
+    expect(m).toMatch(/action editYtLink\(v: string\)\n\s+ytLink = v\n/);
+    expect([...m.matchAll(/^\s+ytSearchTerm = (.*)$/gm)].map((x) => x[1])).toEqual(['ytSearchAsk', '""']);
+    expect(sliceOf('ShowsYouTubeTab')).toMatch(/input type="search" value=ytLink input=editYtLink submit=ytSubmit/);
+    expect(src('app.ts')).toMatch(/youtubeSubmit: \(\[text\]\) => youtubeSubmit\(text\)/);
+  });
+});
+
+describe('F5 F6 the lists, flat', () => {
+  beforeEach(reset);
+  test('the list page reads its own videos from its address, on any tab', async () => {
+    answer = () => ({ status: 200, body: { items: [item(1), item(2)] } });
+    const a = { address: 'youtube:list/LL', tab: 'latest', connected: true, tick: 0, pages: 1, playlist: 'LL' };
+    const l = await S.youtubePlaylistItems(a);
+    expect(l.rows.map((r) => r.videoId)).toEqual([vid(1), vid(2)]); expect(hits[0].query).toEqual({ playlist_id: 'LL' });
+    expect((await S.youtubePlaylistItems({ ...a, playlist: 'PLx9', address: 'youtube:list/LL' })).status).toBe('ready');
+    expect((await S.youtubePlaylistItems({ ...a, address: 'youtube:video/' + ID })).status).toBe('idle');
+    expect((await S.youtubePlaylistItems({ ...a, address: 'youtube:list/../x' })).status).toBe('idle');
+    expect((await S.youtubePlaylistItems({ address: 'shows:', tab: 'playlists', connected: true, tick: 0, pages: 1, playlist: '../x' })).status).toBe('idle');
+  });
+  test('the subscriptions filter is local: it asks nothing and keeps order', async () => {
+    answer = () => ({ status: 200, body: { items: [sub(1), sub(2), { ...sub(3), title: 'Another one' }] } });
+    const all = await S.youtubeSubscriptions(listArgs('subscriptions')); expect(all.rows.length).toBe(3);
+    const f = await S.youtubeSubscriptions({ ...listArgs('subscriptions'), filter: 'chan' });
+    expect(f.rows.map((r) => r.title)).toEqual(['Channel 1', 'Channel 2']);
+    expect((await S.youtubeSubscriptions({ ...listArgs('subscriptions'), filter: '  ANOTHER ' })).rows.map((r) => r.title)).toEqual(['Another one']);
+    expect((await S.youtubeSubscriptions({ ...listArgs('subscriptions'), filter: 'zzz' })).status).toBe('empty');
+    expect(hits.length).toBe(1);
+  });
+  test('the contract: playlists and channels open the list page flat; the filter is a field with its own state', () => {
+    const m = src('members-shows.contract');
+    expect(m).toContain('derive ytListId = pg.top.startsWith("youtube:list/") ? pg.top.slice(13) : ""');
+    expect(m).toMatch(/state ytSubFilter = ""/); expect(m).toMatch(/action editYtSubFilter\(v: string\)\n\s+ytSubFilter = v/);
+    expect(m).toContain('youtubeSubscriptions(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytSubsPages, ytSubFilter, ytAcctKey)');
+    expect(sliceOf('ShowsSubscriptionsTab')).toMatch(/input[^\n]*value=ytSubFilter input=editYtSubFilter/);
+    expect(sliceOf('ShowsPlaylistsTab')).toContain('YtListEntry('); expect(sliceOf('ShowsSubscriptionsTab')).toContain('YtListEntry(');
+  });
+});
+
+describe('F7 recommendations are a ranking, not a call', () => {
+  const row = (n: number, title: string, channel: string, published: string): Y.YtRow => ({ key: vid(n), id: '', title, detail: channel, address: `youtube:video/${vid(n)}`, playable: true, videoId: vid(n), channel, published, thumb: '' });
+  const rows = [
+    row(1, 'Gardening tips for spring', 'Green Thumb', '2026-12-19T00:00:00Z'),
+    row(2, 'The budget fight, explained', 'The Daily Show', '2026-12-10T00:00:00Z'),
+    row(3, 'Cooking pasta', 'Chef Joy', '2026-12-20T00:00:00Z'),
+    row(4, 'Budget talks continue', 'News Hour', '2026-12-18T00:00:00Z'),
+  ];
+  test('a topic of the queue lifts the matching videos; recency orders the rest; stable', () => {
+    const r = Y.recommend(rows, ['The Daily Show', 'budget fight'], 8);
+    expect(r.map((x) => x.videoId)).toEqual([vid(2), vid(4), vid(3), vid(1)]);
+    expect(Y.recommend(rows, ['The Daily Show', 'budget fight'], 8).map((x) => x.key)).toEqual(r.map((x) => x.key));
+  });
+  test('no topics is plain recency; a bound is kept; a row is never twice; nothing in is nothing out', () => {
+    expect(Y.recommend(rows, [], 8).map((x) => x.videoId)).toEqual([vid(3), vid(1), vid(4), vid(2)]);
+    expect(Y.recommend(rows, [], 2).length).toBe(2);
+    expect(Y.recommend([...rows, rows[0]], [], 20).length).toBe(4);
+    expect(Y.recommend([], ['x'], 8)).toEqual([]);
+    expect(Y.recommend(rows.map((r) => ({ ...r, playable: false })), [], 8)).toEqual([]);
+  });
+  test('the source is pure: no route, no fetch', () => {
+    const f = Y.recommend.toString();
+    expect(f).not.toMatch(/call\(|fetch|authedJSON/);
+    expect(src('members-shows.contract')).toMatch(/resource ytRecommended = youtubeRecommended\(ytLatest, ytTopics\) as shape ShowsYtList else empty\(\)/);
+  });
+});
+
+describe('F8 F9 the strip, the rows and the video page', () => {
+  test('connected: one line with Refresh and Disconnect; no paragraph about dates or promises', () => {
+    const a = sliceOf('ShowsYouTubeAccount');
+    const i = a.indexOf('if ytStatus.state == "connected"'); const block = a.slice(i, a.indexOf('if ytStatus.state == "not_configured"'));
+    expect(block).toContain('testId="shows-yt-connected"'); expect(block).toContain('`Connected: ${ytStatus.channelTitle}`'); expect(block).toContain('testId="shows-yt-refresh"'); expect(block).toContain('testId="shows-yt-disconnect"');
+    expect(block).not.toMatch(/LineRow|Since |Kept until|Read-only: Choir/);
+    expect(block.split('\n').filter((l) => /^\s+row /.test(l)).length).toBe(1);               // one row holds all three
+    for (const st of ['not_configured', 'disconnected', 'revoked', 'expired']) expect(a, st).toContain(`"${st}"`);
+  });
+  test('a video row: the whole row plays in Autoradio, the + queues it, with a safe thumbnail', () => {
+    const r = sliceOf('YtVideoRow');
+    expect(r).toContain('press=ytPlayVideo(videoId, title, channel, 0, published)'); expect(r).toContain('testId=`shows-yt-video-${rowKey}`');
+    expect(r).toContain('press=ytQueueVideo(videoId, title, channel, published)'); expect(r).toContain('aria-label=`Queue ${title}`'); expect(r).toContain('testId=`shows-yt-queue-${rowKey}`');
+    expect(r).toContain('YtThumb('); expect(r).toMatch(/if playable == false/);
+    const th = sliceOf('YtThumb'); expect(th).toContain('width=64'); expect(th).toContain('height=40'); expect(th).toMatch(/if src != ""/); expect(th).toContain('object-fit="cover"');
+  });
+  test('Queue all: up to 15 playable videos', () => {
+    const m = src('members-shows.contract');
+    expect(m).toContain('derive ytQueueable = ytItems.rows.filter(r => r.playable).slice(0, 15)');
+    expect(m).toMatch(/action ytQueueAll\n[\s\S]*?send ytPlayAck = radioQueueVideos\(ytQueueable\.map\(r => r\.videoId\)\.join\(","\), ytQueueable\.map\(r => r\.title\)\.join\("\\u001F"\), ytQueueable\.map\(r => r\.channel\)\.join\("\\u001F"\), ytQueueable\.map\(r => r\.published\)\.join\("\\u001F"\)\)/);
+    expect(src('app.ts')).toMatch(/radioQueueVideos/);
+    expect(src('radio-bridge.ts')).toMatch(/export async function radioQueueVideos/);
+  });
+  test('the video page: Play in Autoradio and Queue beside the one official iframe', () => {
+    const p = sliceOf('YouTubeVideoPage');
+    expect(p).toContain('testId="youtube-play-radio"'); expect(p).toContain('Play in Autoradio'); expect(p).toContain('testId="youtube-queue"'); expect(p).toContain('press=ytPlayVideo(ytVideo.videoId, title, "YouTube", ytVideo.startSec, "")'); expect(p).toContain('press=ytQueueVideo(ytVideo.videoId, title, "YouTube", "")');
+    expect(p).toMatch(/iframe src=ytVideo\.embedUrl title="YouTube video player" width="100%" height=240 testId="youtube-player" hatch="youtube"/);
+    expect(podcasts.split('\n').filter((l) => !l.trim().startsWith('//') && /\bhatch="/.test(l)).length).toBe(1);
+  });
+  test('the actions: play and queue send one account-gated ack, a play opens the radio stage, a queue stays on Shows with a note', () => {
+    const m = src('members-shows.contract');
+    expect(m).toMatch(/mutation ytPlayAck as shape ShowsPlayAck then afterYtPlay/);
+    expect(m).toContain('derive ytPlayFresh = ytPlayEpoch == ytAccountEpoch');
+    expect(m).toMatch(/action ytPlayVideo\(videoId: string, title: string, channel: string, startSec: number, published: string\)\n[\s\S]*?send ytPlayAck = radioPlayVideo\("now", videoId, title, channel, startSec, published\)/);
+    expect(m).toMatch(/action ytQueueVideo\(videoId: string, title: string, channel: string, published: string\)\n[\s\S]*?send ytPlayAck = radioPlayVideo\("queued", videoId, title, channel, 0, published\)/);
+    expect(m).toMatch(/action afterYtPlay\n\s+if ytPlayFresh and ytPlayStatus == "ok"\n\s+openPage\("radio:", "Autoradio"\)/);
+    expect(m).toContain('derive ytPlayNote'); expect(sliceOf('ShowsYouTubeTab')).toContain('ytPlayNote');
+  });
+});
+
+describe('F10 the account\'s state is the account\'s', () => {
+  beforeEach(reset);
+  test('forget empties latest and search; a read in flight at sign-out is dropped', async () => {
+    answer = () => ({ status: 200, body: { items: [lat(1)] } });
+    await S.youtubeLatest(latestArgs()); await S.youtubeSearch(searchArgs('x')); expect(hits.length).toBe(2);
+    S.forget(); live();
+    await S.youtubeLatest(latestArgs()); await S.youtubeSearch(searchArgs('x')); expect(hits.length).toBe(4);       // nothing of the old account was kept
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+    answer = async () => { await gate; return { status: 200, body: { items: [lat(2)] } }; };
+    const pending = S.youtubeSearch(searchArgs('y')); await new Promise((r) => setTimeout(r, 5)); nextGeneration(); release();
+    expect((await pending).status).toBe('idle');
+  });
+  test('the contract names every new state to clear on sign-out and on a new account', () => {
+    const acct = src('account.contract');
+    for (const action of ['action signOut', 'action finishAuth']) {
+      const start = acct.indexOf(action), next = acct.indexOf('\n  action ', start + 10), body = acct.slice(start, next === -1 ? undefined : next);
+      for (const reset of ['ytLink = ""', 'ytSearchTerm = ""', 'ytSearchPages = 1', 'ytSubFilter = ""', 'ytLatestTick = 0', 'ytPlayNoteFor = ""']) expect(body, action + reset).toContain(reset);
+    }
   });
 });

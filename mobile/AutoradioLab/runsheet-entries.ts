@@ -7,10 +7,13 @@
 //   a book or a PDF                 kind document  source.ref doc:<id>, source.start the block it is read from
 //   a podcast clip                  kind clip      source.ref clip:<id>, source.url the audio, source.start and end its range
 //   a podcast episode               kind episode   source.ref episode:<podcast key>, source.url the audio, source.start where it begins
+//   a YouTube video                 kind video     source.ref youtube:<id>, source.label the channel, source.url the watch link, source.start the second; no words and no audio of YouTube's: the radio stage shows the official embed
 import { clock } from './clock.ts';
 import { stripCitations } from './citation-text.ts';
 import { utf8Length } from './bytes.ts';
 import { Bounds, entryJSONSize, validId, type By, type Ended, type Entry, type Op } from './runsheet-model.ts';
+import { MAX_START, embedUrl, isVideoId, watchUrl } from './shows-youtube-model.ts';
+import type { AudioTwin } from './shows-normalize.ts';
 
 const bytes = (s: string): number => utf8Length(s);
 
@@ -68,7 +71,43 @@ export type Audio = { url: string; title: string; show: string; start?: number; 
 /** Addresses too long for the server's bound (2048 bytes), kept on the phone by entry id: the entry names the audio by its ref and leaves its url out. */
 const longURLs = new Map<string, string>();
 /** Sign-out: the long web addresses of the account's entries (keyed by entry id) are forgotten. */
-export function forgetLongURLs(): void { longURLs.clear(); }
+export function forgetLongURLs(): void { longURLs.clear(); videoTwins.clear(); videoPublished.clear(); }
+
+// ---- a YouTube video (kind video): the entry points at the video; it never carries YouTube's media
+
+const clampSec = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), MAX_START) : 0);
+/** A YouTube video as a run sheet entry, placed by the listener. Undefined when the id is not a video id (nothing the player could open). */
+export function videoEntry(a: { videoId: string; title: string; channel: string; startSec: number; estSeconds: number }): Entry | undefined {
+  if (!isVideoId(a.videoId)) return undefined;
+  const start = clampSec(a.startSec), url = watchUrl(a.videoId, start);
+  if (!url) return undefined;
+  const e = base(mintId('l-'), 'video', 'listener', cleanTitle(a.title), { ref: 'youtube:' + a.videoId, label: cleanTitle(a.channel), url, start });
+  e.est_seconds = Math.max(0, Math.min(Number.isFinite(a.estSeconds) ? Math.floor(a.estSeconds) : 0, Bounds.maxEstSeconds));
+  return e;
+}
+export type VideoFacts = { videoId: string; startSec: number; channel: string; embedUrl: string; watchUrl: string };
+/** What a `video` entry points at, read from the entry's own ref (a stranger's ref is no video): the id, the second, the channel, and YouTube's two official addresses built from the validated id. */
+export function videoOf(e: Entry): VideoFacts | undefined {
+  if (e.kind !== 'video' || !e.source || !e.source.ref.startsWith('youtube:')) return undefined;
+  const id = e.source.ref.slice(8);
+  if (!isVideoId(id)) return undefined;
+  const start = clampSec(e.source.start), embed = embedUrl(id, start), watch = watchUrl(id, start);
+  return embed && watch ? { videoId: id, startSec: start, channel: e.source.label, embedUrl: embed, watchUrl: watch } : undefined;
+}
+/** The podcast audio that stands in for a video while the phone is locked, by entry id: found when the video was placed (shows-normalize.ts, from the episodes the phone already holds), kept in memory only, forgotten at sign-out. */
+const videoTwins = new Map<string, AudioTwin>();
+export function setVideoTwin(id: string, twin: AudioTwin): void { videoTwins.set(id, twin); while (videoTwins.size > 200) { const first = videoTwins.keys().next().value as string | undefined; if (first === undefined) break; videoTwins.delete(first); } }
+export const videoTwinOf = (id: string): AudioTwin | undefined => videoTwins.get(id);
+/** Publish timestamps of placed YouTube videos, keyed by entry id and video id, so lock-screen twin resolution enforces the 72-hour date guard even after re-resolution; forgotten at sign-out. */
+const videoPublished = new Map<string, string>();
+export function setVideoPublished(entryId: string, videoId: string, publishedAt: string): void {
+  const p = typeof publishedAt === 'string' ? publishedAt.trim() : '';
+  if (p === '') return;
+  if (entryId !== '') videoPublished.set('e:' + entryId, p);
+  if (videoId !== '') videoPublished.set('v:' + videoId, p);
+  while (videoPublished.size > 400) { const first = videoPublished.keys().next().value as string | undefined; if (first === undefined) break; videoPublished.delete(first); }
+}
+export const videoPublishedOf = (entryId: string, videoId: string): string | undefined => videoPublished.get('e:' + entryId) ?? videoPublished.get('v:' + videoId);
 export const longURL = (id: string): string | undefined => longURLs.get(id);
 
 export function audio(a: Audio, clipID?: string, by: By = 'listener'): Entry {
@@ -117,6 +156,7 @@ export function kindWord(e: Entry): string {
     case 'episode': return 'audio';
     case 'page': return paperRoute(e) !== undefined ? 'story' : 'page';
     case 'document': return 'book';
+    case 'video': return 'video';
     default: return e.kind;
   }
 }

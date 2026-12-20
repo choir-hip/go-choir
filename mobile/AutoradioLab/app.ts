@@ -49,7 +49,7 @@ import { radioPlayClip } from './clip-play.ts';
 import { textureEditInfo, textureEditOpen, textureEdit, textureFlush, textureDiscard, textureOverwrite } from './texture-edit.ts';
 import { podcastNow } from './podcast-now.ts';
 import {
-  youtubeCancel, youtubeConfirm, youtubeConnect, youtubeDisconnect, youtubeHandle, youtubeOpenLink, youtubePlaylistItems, youtubePlaylists, youtubeRecents, youtubeStatus, youtubeSubscriptions, youtubeVideo,
+  youtubeCancel, youtubeConfirm, youtubeConnect, youtubeDisconnect, youtubeHandle, youtubeLatest, youtubePlaylistItems, youtubePlaylists, youtubeRecents, youtubeRecommended, youtubeSearch, youtubeStatus, youtubeSubmit, youtubeSubscriptions, youtubeVideo,
 } from './shows-youtube.ts';
 
 // The app's data module: one line per source it answers, each in a module of its own (paper.ts, api.ts).
@@ -167,6 +167,14 @@ const deleteEnv = (store: Store, storage: Storage | undefined, native: unknown, 
   log: (l) => console.log(l),
 });
 let takesOverlay: ReturnType<typeof newTakes> | undefined;
+/** The Latest list is asked with `refresh=1` only on the listener's own Refresh: the tick that Refresh raised, seen once. The list is kept for the sum of the two ticks (either one moving asks again). */
+let latestSeen = 0;
+function youtubeLatestFor(address: unknown, tab: unknown, connected: boolean, authTick: unknown, latestTick: unknown) {
+  const a = typeof authTick === 'number' ? authTick : 0, l = typeof latestTick === 'number' ? latestTick : 0;
+  const refresh = l > 0 && l !== latestSeen;
+  latestSeen = l;
+  return youtubeLatest({ address: String(address ?? ''), tab: String(tab ?? ''), connected, tick: a + l, refresh });
+}
 const takes = (): ReturnType<typeof newTakes> => (takesOverlay ??= newTakes());      // lazily: app.ts and take-session.ts import each other through api.ts, and a module-level call would run before take-session.ts is evaluated
 const sources: Sources = {
   settingsAccount: ([signedIn, tick]) => settingsAccount({ signedIn, tick }),
@@ -210,6 +218,8 @@ const sources: Sources = {
   radioPlayPause: (_a, _s, storage, native) => radioBridge.radioPlayPause(storage as never, native as never),
   radioStart: (_a, _s, storage, native) => radioBridge.radioStart(storage as never, native as never),
   radioPlayStory: ([route, title], _s, storage, native) => radioBridge.radioPlayStory(storage as never, native as never, route, title),
+  radioPlayVideo: ([mode, id, title, channel, start, published], _s, storage, native) => radioBridge.radioPlayVideo(storage as never, native as never, mode, id, title, channel, start, published),
+  radioQueueVideos: ([ids, titles, channels, publisheds], _s, storage, native) => radioBridge.radioQueueVideos(storage as never, native as never, ids, titles, channels, publisheds),
   radioPlayAudio: ([op, id, url, title, show, start], _s, storage, native) => radioBridge.radioPlayAudio(storage as never, native as never, op, id, url, title, show, start),
   radioHandWords: ([op, id, title, at, text], _s, storage, native) => radioBridge.radioHandWords(storage as never, native as never, op, id, title, at, text),
   radioListen: ([address, title, text], _s, storage, native) => radioBridge.radioListen(storage as never, native as never, address, title, text),
@@ -296,10 +306,13 @@ const sources: Sources = {
   podcastLatest: ([address, tick, tab, rev], _store, storage) => podcastLatest({ address, tick, tab, rev }, storage),
   youtubeRecents: ([address, tab, tick], _store, storage) => youtubeRecents({ address, tab, tick }, storage),
   youtubeVideo: ([address, tick], _store, storage) => youtubeVideo({ address, tick }, storage),
-  youtubeOpenLink: ([text]) => youtubeOpenLink(text),
+  youtubeSubmit: ([text]) => youtubeSubmit(text),
   youtubeStatus: ([address, tab, tick]) => youtubeStatus({ address, tab, tick }),
-  youtubeSubscriptions: ([address, tab, connected, tick, pages]) => youtubeSubscriptions({ address, tab, connected: connected === true, tick, pages }),
+  youtubeSubscriptions: ([address, tab, connected, tick, pages, filter]) => youtubeSubscriptions({ address, tab, connected: connected === true, tick, pages, filter: typeof filter === 'string' ? filter : '' }),
   youtubePlaylists: ([address, tab, connected, tick, pages]) => youtubePlaylists({ address, tab, connected: connected === true, tick, pages }),
+  youtubeLatest: ([address, tab, connected, tick, latestTick]) => youtubeLatestFor(address, tab, connected === true, tick, latestTick),
+  youtubeSearch: ([address, tab, connected, query, pages, tick]) => youtubeSearch({ address, tab, connected: connected === true, query, pages, tick }),
+  youtubeRecommended: ([latest, topics]) => youtubeRecommended(latest as never, topics),
   youtubePlaylistItems: ([address, tab, connected, tick, pages, playlist]) => youtubePlaylistItems({ address, tab, connected: connected === true, tick, pages, playlist }),
   youtubeConnect: () => youtubeConnect(),
   youtubeHandle: ([text]) => youtubeHandle(text),

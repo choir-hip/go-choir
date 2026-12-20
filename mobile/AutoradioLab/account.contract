@@ -146,7 +146,14 @@ members Autoradio
     authCode = ""
     // A new account signing in never inherits the previous account's live YouTube handle, playlist, or ack banner.
     ytHandle = ""
-    ytPlaylist = ""
+    ytLink = ""
+    ytSearchTerm = ""
+    ytSearchPages = 1
+    ytSubFilter = ""
+    ytLatestTick = 0
+    ytPlayEpoch = -1
+    ytPlayNoteFor = ""
+    showsLatestFilter = "all"
     ytSubsPages = 1
     ytListPages = 1
     ytItemPages = 1
@@ -171,7 +178,14 @@ members Autoradio
     edCurLink = ""
     // Live YouTube account UI state (pasted handle, open playlist, pagination, and ack message/URL) belongs to the leaving account.
     ytHandle = ""
-    ytPlaylist = ""
+    ytLink = ""
+    ytSearchTerm = ""
+    ytSearchPages = 1
+    ytSubFilter = ""
+    ytLatestTick = 0
+    ytPlayEpoch = -1
+    ytPlayNoteFor = ""
+    showsLatestFilter = "all"
     ytSubsPages = 1
     ytListPages = 1
     ytItemPages = 1

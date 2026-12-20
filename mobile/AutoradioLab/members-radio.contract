@@ -29,6 +29,12 @@ members Autoradio
     send pipm = radioPiPToggle(ds, rair, th.paper, th.paper2, th.fg, th.accent, th.underpaintingGlow)
   action radioPipStop
     send pipm = radioPiPStop("")
+  // A YouTube video on air plays in YouTube's own player on the stage, which has Picture in Picture of its own: the radio's yields (the visual track would be a second picture of nothing).
+  task pipYieldVideo when rp.videoEmbedUrl != "" and pipLive key=rp.title
+    after(1, radioPipStop)
+  // "Open in Safari / YouTube" on the stage: the video's own page, at the same second (a video that will not embed, or a player that cannot picture in picture).
+  action ytOpenRadioVideo
+    openURL(rp.videoWatchUrl)
   // True while the app hydrates its opening Autoradio run sheet (from frame 0 before `pages` arrives through `pg.top == "radio:"`
   // until `rpfacts.ready`, something on air/ahead, an error, or a signed-out public paper arrives).
   derive radioPublicPaper = (acs.state == "signedOut" or acs.state == "locked" or acs.state == "rejected" or acs.state == "noSignIn") and pfront.routes.length > 0

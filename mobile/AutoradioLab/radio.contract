@@ -11,7 +11,8 @@
 // radio-speed, radio-speed-toggle, radio-speed-slider, radio-speed-down, radio-speed-up, radio-speed-reset, radio-pip-toggle, radio-next-list, radio-next-<n>, radio-next-play-<n>,
 // radio-next-grip-<n>, radio-next-all, radio-next-writing, radio-next-empty, radio-notice, radio-builton-<n>, radio-heard-<n>, radio-heard-built-<n>, radio-heard-builton-<n>-<m>,
 // radio-tab-next, radio-tab-heard, radio-queue, radio-related, radio-related-open-<id>, radio-related-queue-<id>, player-keep, queue-open-episode, queue-scrub.
-use Theme, PiPState from "@choir/autoradio"
+// A YouTube video on air (kind video): radio-youtube-player (YouTube's own embed, whole and unobstructed, only while radio: is in front), radio-youtube-open (Open in Safari / YouTube), radio-youtube-away; Next is radio-next.
+use Theme, PiPState, PageList from "@choir/autoradio"
 use QueueInfo from "./queue-types.contract"
 use RadioPageInfo, RadioPageFacts from "./radio-types.contract"
 use TakesPageInfo from "./takes-types.contract"
@@ -156,13 +157,13 @@ component TransportDeck
           row min-height=44 padding="0px 6px" align-items="center" gap=6
             image "symbol:microphone" color=th.accent pointer-events="none"
             text "Take" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent
-      if rp.onAir and canSpeed
+      if rp.onAir and canSpeed and rp.videoEmbedUrl == ""
         box flex=1
         button press=radioToggleSpeed testId="radio-speed-toggle" appearance="none" aria-label=`Playback speed ${speedShown}×`
           column min-height=44 align-items="center" justify-content="center" gap=2
             text `${speedShown}×` font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent font-variant-numeric="tabular-nums"
       // Universal Radio Picture-in-Picture: a borderless typographic action beside transport, shown only where the host reports support.
-      if pips.supported
+      if pips.supported and rp.videoEmbedUrl == ""
         button press=radioPipToggle testId="radio-pip-toggle" appearance="none" min-height=44 flex-shrink=0 aria-label=(pipOn ? "Close Picture in Picture" : "Show Picture in Picture")
           row min-height=44 align-items="center" padding="0px 6px"
             text (pipOn ? "Close PiP" : "Picture in Picture") font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=(pipOn ? th.accent : th.fg)
@@ -171,6 +172,7 @@ component RadioPage
   inject
     th: Theme
     simplexOn: bool
+    pg: PageList
     rp: RadioPageInfo
     rpfacts: RadioPageFacts
     tp: TakesPageInfo
@@ -199,6 +201,7 @@ component RadioPage
     radioToggleSpeed: action
     radioDrop: action
     radioDo: action
+    ytOpenRadioVideo: action
     speedShown: number
     speedPct: number
     speedMove: action
@@ -307,8 +310,15 @@ component RadioPage
                             StageTitleText(title=rp.title)
                           if byline != ""
                             text byline font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-onair-byline"
-                          // 3. progress above the transport, so thumbs never chase a moving button
-                          if qv.audio
+                          // 3. progress above the transport, so thumbs never chase a moving button. A YouTube video on air is YouTube's own player, whole and unobstructed (the page's iframe is hatched `youtube` for the web view's
+                          // inline and picture-in-picture flags): mounted only while this page is in front, so leaving it stops the video; nothing is laid over it, and the radio's picture in picture yields to YouTube's.
+                          if rp.onAir and rp.videoEmbedUrl != "" and pg.top == "radio:"
+                            iframe src=rp.videoEmbedUrl title="YouTube video player" width="100%" height=240 testId="radio-youtube-player" hatch="youtube"
+                            // Next (the transport below) goes on to the next queued segment; the link is YouTube's own page for a video that will not play here.
+                            StageAction(label="Open in Safari / YouTube", press=ytOpenRadioVideo, testId="radio-youtube-open", ariaLabel="Open in Safari / YouTube")
+                          else if rp.videoEmbedUrl != ""
+                            text "The video plays here when you come back to Autoradio." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-youtube-away"
+                          else if qv.audio
                             QueueScrub()
                           else
                             column gap=4 width="100%" min-height=44 justify-content="center" testId="radio-progress" aria-label=`Progress ${floor(rp.fraction * 1000) / 10} percent`
@@ -347,7 +357,7 @@ component RadioPage
                       row gap=10 width="100%" align-items="stretch"
                         text rp.heardWords font-family=th.fontText font-size="-exact-body" font-style="italic" color=th.fg line-clamp=3 flex=1 min-width=0 testId="radio-heard-words"
                     // the collapsible speed drawer: closed by default to keep Up next above the fold
-                    if rp.onAir and canSpeed and speedOpen
+                    if rp.onAir and canSpeed and speedOpen and rp.videoEmbedUrl == ""
                       row gap=4 width="100%" align-items="center" testId="radio-speed-drawer"
                         text "Speed" font-family=th.fontLabel font-size="-exact-caption1" color=th.muted width="2.7rem"
                         text `${speedShown}×` testId="radio-speed" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg width="2.5rem" font-variant-numeric="tabular-nums"

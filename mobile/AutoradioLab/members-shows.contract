@@ -1,43 +1,69 @@
-// Members file (Shows, Slice 1a): the Shows home's tab, the paste field, the Latest shelves, the recently opened YouTube links and the video page, as if written in the root.
+// Members file (Shows, Slice 1a, flat in Slice 2): the Shows home's tab, the smart bar, the Latest shelves, the recently opened YouTube links, the video page and the list page, as if written in the root.
 // The podcast half is members-podcasts.contract (the same `podHome`, `podShow`, `podEp`); this file adds what the other tabs and the YouTube page read. Nothing here is native and nothing
 // asks Google or YouTube for anything: a pasted link is read in shows-youtube-model.ts and shown in YouTube's own player (the iframe of YouTubeVideoPage). Every name a child component
 // injects is in the Shows band of the `provide` list in app.contract.
-use ShowsLatestView, ShowsRecentsView, ShowsVideoView, ShowsLinkAck, ShowsYtStatus, ShowsYtList, ShowsYtAck from "./shows-types.contract"
+use ShowsLatestView, ShowsRecentsView, ShowsVideoView, ShowsSubmitAck, ShowsPlayAck, ShowsYtStatus, ShowsYtList, ShowsYtAck from "./shows-types.contract"
 
 members Autoradio
   // The tab the Shows home is on: latest | podcasts | youtube | playlists | subscriptions. A page is one tab at a time; each tab keeps its own scroll (the page id carries the tab).
   state showsTab = "latest"
-  // What was typed or pasted in the YouTube tab's field, and the change that bumps its lists after a video was opened.
+  // The Latest tab's filter: all | podcasts | youtube.
+  state showsLatestFilter = "all"
+  // What was typed or pasted in the YouTube tab's one bar, and the change that bumps its lists after a video was opened. A search is asked only for `ytSearchTerm`, which only a submit sets (never as the
+  // listener types: a search costs the day's YouTube quota). `ytSearchPages` is how many pages of it are shown; `ytSubFilter` narrows the channels already read (local, instant).
   state ytLink = ""
   state ytTick = 0
-  // The video page the radio was already paused for (once per visit, so coming back to the page pauses it again).
+  state ytSearchTerm = ""
+  state ytSearchPages = 1
+  state ytSubFilter = ""
+  // Raised by the Latest tab's own Refresh: the one time the server is told to ask YouTube again (`refresh=1`).
+  state ytLatestTick = 0
+  // The page a play or queue note belongs to ("" none), so one page's note never shows on another.
+  state ytPlayNoteFor = ""
+  // The video page the radio was already paused for (once per visit, so coming back to the page pauses it again). A list page plays nothing, so it pauses nothing.
   state ytPaused = ""
 
   resource podLatest = podcastLatest(pg.top, podTick, showsTab, podHead.rev) as shape ShowsLatestView else empty()
   resource ytRecents = youtubeRecents(pg.top, showsTab, ytTick) as shape ShowsRecentsView else empty()
   resource ytVideo = youtubeVideo(pg.top, ytTick) as shape ShowsVideoView else empty()
-  mutation ytAck as shape ShowsLinkAck then afterYtLink
+  mutation ytAck as shape ShowsSubmitAck then afterYtLink
 
   derive ytNote = match ytAck { case some(a) => a.message, case none => "" }
   derive ytOpenAddress = match ytAck { case some(a) => a.open, case none => "" }
   derive ytOpenTitle = match ytAck { case some(a) => a.openTitle, case none => "" }
+  derive ytSearchAsk = match ytAck { case some(a) => a.search, case none => "" }
 
   action showsTabTo(tab: string)
     showsTab = tab
-    ytPlaylist = ""
     ytSubsPages = 1
     ytListPages = 1
     ytItemPages = 1
+  action showsLatestFilterTo(f: string)
+    showsLatestFilter = f
+  // Typing only edits the text. Nothing is asked of YouTube until Go (or Enter) sends it.
   action editYtLink(v: string)
     ytLink = v
-  action ytOpenLink
-    send ytAck = youtubeOpenLink(ytLink)
-  // A good link opens its page (the deck takes it on top); the field is cleared and the recent list is read again.
+  action ytSubmit
+    send ytAck = youtubeSubmit(ytLink)
+  // A YouTube link opens its page (the deck takes it on top); the field is cleared and the recent list is read again. Anything else becomes the search term, which is the one thing that asks YouTube.
   action afterYtLink
     if ytOpenAddress != ""
       ytLink = ""
       ytTick = ytTick + 1
       openPage(ytOpenAddress, ytOpenTitle)
+    if ytSearchAsk != ""
+      ytSearchTerm = ytSearchAsk
+      ytSearchPages = 1
+  action ytClearSearch
+    ytSearchTerm = ""
+    ytSearchPages = 1
+    ytLink = ""
+  action ytMoreSearch
+    ytSearchPages = ytSearchPages + 1
+  action editYtSubFilter(v: string)
+    ytSubFilter = v
+  action ytRefreshLatest
+    ytLatestTick = ytLatestTick + 1
 
   // "Open in YouTube": the video's own page on YouTube, at the same second, in the system's browser (a video that will not embed, or a player that cannot picture in picture).
   action ytOpenOnYouTube
@@ -45,14 +71,14 @@ members Autoradio
 
   // One audible source: the YouTube player is another app's sound, so the radio is held (paused, where it was) as the page comes to the front, once per visit. The player is mounted
   // only while its page is in front (podcasts.contract YouTubeVideoPage), so leaving the page stops it; the radio then waits for the listener's Play.
-  task ytPauseRadio when pg.top.startsWith("youtube:") and ytPaused != pg.top key=pg.top
+  task ytPauseRadio when pg.top.startsWith("youtube:video/") and ytPaused != pg.top key=pg.top
     after(1, ytPauseRadioNow)
   action ytPauseRadioNow
-    if pg.top.startsWith("youtube:")
+    if pg.top.startsWith("youtube:video/")
       ytPaused = pg.top
       queueDo("pause", "")
       radioPipStop()
-  task ytPauseReset when pg.top.startsWith("youtube:") == false and ytPaused != "" key=pg.top
+  task ytPauseReset when pg.top.startsWith("youtube:video/") == false and ytPaused != "" key=pg.top
     after(1, ytPauseClear)
   action ytPauseClear
     ytPaused = ""
@@ -64,18 +90,23 @@ members Autoradio
   // Epoch bumped on every sign-out and sign-in completion (account.contract) so stale mutation acks from a prior account never surface.
   state ytAccountEpoch = 0
   state ytAckEpoch = -1
-  // What was pasted from Google's return address, the playlist (or channel uploads) opened in a list, and how many pages of each list are asked for.
+  // What was pasted from Google's return address, and how many pages of each list are asked for. The list a page shows is the page's own address (`youtube:list/<id>`): `ytListId`.
   state ytHandle = ""
-  state ytPlaylist = ""
   state ytSubsPages = 1
   state ytListPages = 1
   state ytItemPages = 1
 
+  derive ytListId = pg.top.startsWith("youtube:list/") ? pg.top.slice(13) : ""
   derive ytAcctKey = `${signedOutTick}|${ytAccountEpoch}`
   resource ytStatus = youtubeStatus(pg.top, showsTab, ytAuthTick, ytAcctKey) as shape ShowsYtStatus else empty()
-  resource ytSubs = youtubeSubscriptions(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytSubsPages, ytAcctKey) as shape ShowsYtList else empty()
+  resource ytSubs = youtubeSubscriptions(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytSubsPages, ytSubFilter, ytAcctKey) as shape ShowsYtList else empty()
   resource ytLists = youtubePlaylists(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytListPages, ytAcctKey) as shape ShowsYtList else empty()
-  resource ytItems = youtubePlaylistItems(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytItemPages, ytPlaylist, ytAcctKey) as shape ShowsYtList else empty()
+  resource ytItems = youtubePlaylistItems(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytItemPages, ytListId, ytAcctKey) as shape ShowsYtList else empty()
+  // Slice 2: the newest videos of the channels subscribed to (Latest and YouTube tabs), a search for the submitted term, and recommendations ranked from the latest by what is queued and on air (no call).
+  resource ytLatest = youtubeLatest(pg.top, showsTab, ytStatus.state == "connected", ytAuthTick, ytLatestTick, ytAcctKey) as shape ShowsYtList else empty()
+  resource ytSearch = youtubeSearch(pg.top, showsTab, ytStatus.state == "connected", ytSearchTerm, ytSearchPages, ytAuthTick, ytAcctKey) as shape ShowsYtList else empty()
+  derive ytTopics = `${rp.title} ${rp.source} ${rp.ahead.slice(0, 5).map(r => r.title).join(" ")}`
+  resource ytRecommended = youtubeRecommended(ytLatest, ytTopics) as shape ShowsYtList else empty()
   mutation ytAccountAck as shape ShowsYtAck then afterYtAccount
 
   derive ytAckFresh = ytAckEpoch == ytAccountEpoch
@@ -98,7 +129,6 @@ members Autoradio
     ytAckEpoch = ytAccountEpoch
     send ytAccountAck = youtubeCancel()
   action ytDisconnect
-    ytPlaylist = ""
     ytAckEpoch = ytAccountEpoch
     send ytAccountAck = youtubeDisconnect()
   // A connect opens Google's page in the system browser (the one address the app opens outside itself, checked in shows-youtube-model.ts authorizeOk); every answer raises the refresh.
@@ -110,13 +140,36 @@ members Autoradio
     ytAuthTick = ytAuthTick + 1
   action ytRefresh
     ytAuthTick = ytAuthTick + 1
-  // A playlist (or a channel's uploads) opens under its row; the same row again closes it. Pages restart at the first.
-  action ytOpenList(id: string)
-    ytItemPages = 1
-    ytPlaylist = (ytPlaylist == id ? "" : id)
   action ytMoreSubs
     ytSubsPages = ytSubsPages + 1
   action ytMoreLists
     ytListPages = ytListPages + 1
   action ytMoreItems
     ytItemPages = ytItemPages + 1
+
+  // ---- YouTube videos as Autoradio segments (Slice 2) ----
+  // A tap on a video plays it in Autoradio (a `video` entry on air: the official embed on the radio stage, radio-bridge.ts radioPlayVideo); the + beside it queues it in Up next and stays here. The audio deck never
+  // takes any YouTube media: a video is a pointer to YouTube's own player, and its audio twin (the same show's podcast episode, when the phone holds one) plays only while the phone is locked.
+  state ytPlayEpoch = -1
+  mutation ytPlayAck as shape ShowsPlayAck then afterYtPlay
+  derive ytPlayFresh = ytPlayEpoch == ytAccountEpoch
+  derive ytPlayStatus = ytPlayFresh ? match ytPlayAck { case some(a) => a.status, case none => "" } : ""
+  derive ytPlayNoteRaw = ytPlayFresh ? match ytPlayAck { case some(a) => a.message, case none => "" } : ""
+  derive ytPlayNote = ytPlayNoteFor == pg.top ? ytPlayNoteRaw : ""
+  action ytPlayVideo(videoId: string, title: string, channel: string, startSec: number, published: string)
+    ytPlayEpoch = ytAccountEpoch
+    ytPlayNoteFor = pg.top
+    send ytPlayAck = radioPlayVideo("now", videoId, title, channel, startSec, published)
+  action ytQueueVideo(videoId: string, title: string, channel: string, published: string)
+    ytPlayEpoch = ytAccountEpoch
+    ytPlayNoteFor = pg.top
+    send ytPlayAck = radioPlayVideo("queued", videoId, title, channel, 0, published)
+  // "Queue all": up to 15 playable videos of the list on this page, in order.
+  derive ytQueueable = ytItems.rows.filter(r => r.playable).slice(0, 15)
+  action ytQueueAll
+    ytPlayEpoch = ytAccountEpoch
+    ytPlayNoteFor = pg.top
+    send ytPlayAck = radioQueueVideos(ytQueueable.map(r => r.videoId).join(","), ytQueueable.map(r => r.title).join("\u001F"), ytQueueable.map(r => r.channel).join("\u001F"), ytQueueable.map(r => r.published).join("\u001F"))
+  action afterYtPlay
+    if ytPlayFresh and ytPlayStatus == "ok"
+      openPage("radio:", "Autoradio")

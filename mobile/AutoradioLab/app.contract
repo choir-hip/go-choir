@@ -527,9 +527,26 @@ component Autoradio
     ytVideo
     ytLink
     editYtLink
-    ytOpenLink
+    ytSubmit
     ytNote
     ytOpenOnYouTube
+    // ---- Shows (flat, slice 2) ----
+    showsLatestFilter
+    showsLatestFilterTo
+    ytLatest
+    ytRecommended
+    ytSearch
+    ytSearchTerm
+    ytMoreSearch
+    ytClearSearch
+    ytSubFilter
+    editYtSubFilter
+    ytRefreshLatest
+    ytPlayVideo
+    ytQueueVideo
+    ytQueueAll
+    ytPlayNote
+    ytOpenRadioVideo
     // ---- Shows (the live YouTube account, slice 1c) ----
     ytStatus
     ytSubs
@@ -537,7 +554,6 @@ component Autoradio
     ytItems
     ytHandle
     editYtHandle
-    ytPlaylist
     ytConnect
     ytHandleSubmit
     ytConfirm
@@ -546,7 +562,6 @@ component Autoradio
     ytRefresh
     ytAccountNote
     ytAccountStatus
-    ytOpenList
     ytMoreSubs
     ytMoreLists
     ytMoreItems

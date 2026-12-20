@@ -12,7 +12,8 @@
 import { lap, resetLapClock } from './lap.ts';
 import { Director, previousRestartsCurrent, plan as planEntry, type Command, type Words } from './radio-director.ts';
 import { RunSheetStore, NO_REPORT, type AirReport, type Poster, type Storage } from './runsheet-store.ts';
-import { audioSpec, displayTitle, estimateSeconds, kindWord } from './runsheet-entries.ts';
+import { audioSpec, displayTitle, estimateSeconds, kindWord, videoOf, videoPublishedOf, videoTwinOf } from './runsheet-entries.ts';
+import type { AudioTwin } from './shows-normalize.ts';
 import { clockLabel } from './radio-model.ts';
 import { clock, now as clockNow } from './clock.ts';
 import { item as deckItem, DECK_HELD_MAX, type DeckEvent, type DeckItem, type DeckPort, type DeckState } from './deck.ts';
@@ -71,6 +72,8 @@ export type Resolvers = {
   file(address: string): Promise<{ url: string } | undefined>;
   /** The picture for a podcast episode or clip, from what the phone already holds (the cached feed's episode and show artwork): synchronous, never a request. "" when none. */
   artwork(episodeId: string | undefined, show: string): string;
+  /** The podcast episode that is this YouTube video (shows-normalize.ts, from the episodes the phone already holds): synchronous, never a request. Undefined when there is none. */
+  twin(v: { entryId: string; videoId: string; title: string; channel: string; publishedAt?: string }): AudioTwin | undefined;
 };
 
 export type DeskState = { notice: string; writing: boolean; dry: boolean };
@@ -185,6 +188,7 @@ export class RadioRuntime {
       spokenPaused: () => this.deckState?.why === 'paused_listener',
       spokenRemainder: () => (this.facts.remainder === '' ? undefined : this.facts.remainder),
       audioPlace: () => this.facts.audio,
+      canAir: (e) => this.canAir(e),
       aheadChanged: () => { this.chain = this.chain.then(() => this.keepHeld()).then(() => undefined, () => undefined); },       // in the pump's chain: the answer that pumps waits for it (a native call started outside an answer is never run)
       onChange: () => this.onChange?.(),
       fill: d.fill,
@@ -419,7 +423,7 @@ export class RadioRuntime {
     switch (l.type) {
       case 'started': {
         // The deck played this entry by itself (it held it): the sheet airs it now, in order.
-        if (known && !air && this.director.playingId === undefined && this.store.ahead(1)[0]?.id === l.item) this.store.airedOnAir(l.item);
+        if (known && !air && this.director.playingId === undefined && this.director.firstAirable()?.id === l.item) this.store.airedOnAir(l.item);
         this.note('play', l.item, 'deck_started');
         break;
       }
@@ -551,6 +555,42 @@ export class RadioRuntime {
   private starting = new Set<string>();
   private pumpCount = 0;
 
+  // ---- YouTube videos (kind video)
+  //
+  // A video is the official YouTube player on the Autoradio stage; the deck takes none of YouTube's media. The rules (owner, Shows slice 2):
+  //  - IN FRONT: when it goes on air the deck is stopped (one audible source) and the entry stays on air as a video. It is never switched to audio while it is watched, with or without a podcast twin.
+  //  - LOCKED (`facts.foreground === false`): YouTube's player cannot run. A video with a podcast twin plays the twin's audio on the deck under the video's own entry id; a YouTube-only video is passed over (the
+  //    director never airs it, and it stays `ahead` for when the phone is open again).
+  //  - HELD LIST (why this is native: shared code freezes on a locked phone, so the deck must already hold what plays next): locked, a twin is held as audio in the video's place and a YouTube-only video is left out
+  //    so the deck plays on over it; in front, the list stops at the video, which is the next entry and airs from shared code (a video the deck played over would be lost).
+  private locked(): boolean { return this.facts.foreground === false; }
+  private twinCache = new Map<string, { at: number; twin: AudioTwin | undefined }>();
+  /** The podcast twin of a video entry: the one found when it was placed, else a lookup in the episodes the phone holds (kept; a miss is tried again after a few pumps, when feeds may have loaded). */
+  private twinOf(e: Entry): AudioTwin | undefined {
+    const placed = videoTwinOf(e.id);
+    if (placed) return placed;
+    const v = videoOf(e);
+    if (!v) return undefined;
+    const c = this.twinCache.get(e.id);
+    if (c && (c.twin !== undefined || this.pumpCount - c.at < 20)) return c.twin;
+    let twin: AudioTwin | undefined;
+    try { twin = this.resolvers.twin?.({ entryId: e.id, videoId: v.videoId, title: e.title, channel: v.channel, publishedAt: videoPublishedOf(e.id, v.videoId) }); } catch { twin = undefined; }
+    this.twinCache.set(e.id, { at: this.pumpCount, twin });
+    return twin;
+  }
+  /** May this entry go on air now: anything but a YouTube-only video on a locked phone. */
+  private canAir(e: Entry): boolean { return e.kind !== 'video' || !this.locked() || this.twinOf(e) !== undefined; }
+  /** The video on air is the YouTube player's (the deck makes no sound for it): in front always, locked only when it has no twin. */
+  private isVideoPlayer(e: Entry | undefined): boolean { return e !== undefined && e.kind === 'video' && !(this.locked() && this.twinOf(e) !== undefined); }
+  /** A video took the air: the deck's sound stops (what played was cut by the sheet already), and the held list is dropped with it. */
+  private async stopForVideo(e: Entry): Promise<void> {
+    this.note('hold', e.id, 'video_on_air');
+    this.lead = undefined;
+    const st = await this.deck.act('stop');
+    if (st) this.deckState = st;
+    this.deckDirty = true;
+  }
+
   /** The lock-screen picture of podcast audio (an episode or a clip), from what the phone already holds. Never a request: "" shows the app icon. */
   private audioArtwork(spec: { episode_id?: string; show: string } | undefined): string {
     if (!spec) return '';
@@ -568,8 +608,8 @@ export class RadioRuntime {
     if (st.item === e.id) return;                               // the deck is already playing it
     if (this.lead && this.lead.air === e.id && st.item === this.lead.id) return;      // its welcome-back line is playing, the entry held right behind it
     const gen = this.director.generation, epoch = this.epoch, pe = this.pauseEpoch;
-    const p = planEntry(e, this.director.provided.get(e.id), audioSpec(e));
-    let item: DeckItem | undefined, why = '';
+    const p = planEntry(e, this.director.provided.get(e.id), audioSpec(e), e.kind === 'video' && this.locked() ? this.twinOf(e) : undefined);
+    let item: DeckItem | undefined, why = '', videoPlayer = false;
     const speech = (id: string, title: string, document: string, paragraphs: string[], artwork = '') => deckItem({ id, kind: 'speech', title, document, paragraphs: stripCitations(paragraphs.join('\n\n')), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e), segment: segmentOf(e.kind), artwork: firstArtwork(artwork, firstImageOf(e.text)) });
     let notedError = false;
     try {
@@ -585,11 +625,16 @@ export class RadioRuntime {
         case 'take': { const t = await this.resolvers.take?.(p.id); if (t) item = deckItem({ id: e.id, kind: 'audio', title: e.title, show: e.source?.label ?? '', url: t.url }); else why = 'the take could not be had'; break; }
         case 'file': { const f = await this.resolvers.file?.(p.address); if (f) item = deckItem({ id: e.id, kind: 'audio', title: p.title, show: 'Files', url: f.url }); else why = 'the file could not be found'; break; }
         case 'audio': item = deckItem({ id: e.id, kind: 'audio', title: p.title, show: p.show, url: p.url, start: p.start ?? 0, end: p.end ?? 0, artwork: this.audioArtwork(audioSpec(e)) }); break;
+        case 'video':
+          if (p.audioFallback) { const t = p.audioFallback; item = deckItem({ id: e.id, kind: 'audio', title: t.title, show: t.show, url: t.url, artwork: this.audioArtwork({ episode_id: t.episodeId, show: t.show }) }); }
+          else videoPlayer = true;
+          break;
         case 'cannot': why = p.why; break;
       }
     } catch (err) { if (refusedHere(err)) return; why = 'it could not be loaded'; notedError = true; this.note('error', e.id, reasonCodeOf(why)); }   // an Exact refusal is this answer let go, not a failed story: the next hold starts it again
     // cut, skipped or signed out while the words were being fetched: never played late
     if (epoch !== this.epoch || this.director.generation !== gen || this.director.playingId !== e.id) { this.welcomePending.delete(e.id); return; }
+    if (videoPlayer) { this.welcomePending.delete(e.id); await this.stopForVideo(e); return; }
     if (!item) { this.welcomePending.delete(e.id); if (!notedError) this.note('error', e.id, reasonCodeOf(why)); console.log(`radio: ${e.id} did not start: ${why}`); this.director.failedToStart(e.id, why); return; }
     const savedResume = this.resumeAt.get(e.id);
     item = this.takeUp(e.id, item);
@@ -659,7 +704,13 @@ export class RadioRuntime {
       const e = ahead[i];
       if (out.length >= HOLD_AHEAD) break;
       let it: DeckItem | undefined;
-      if (SPEAKS.has(e.kind) && e.text) it = deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e, ahead, i), segment: segmentOf(e.kind), artwork: firstImageOf(e.text) });
+      if (e.kind === 'video') {
+        if (!this.locked()) break;                                  // in front the video is next, and airs from shared code
+        const t = this.twinOf(e);
+        if (!t) continue;                                           // YouTube-only: the deck plays on over it, and it stays ahead
+        it = deckItem({ id: e.id, kind: 'audio', title: t.title, show: t.show, url: t.url, artwork: this.audioArtwork({ episode_id: t.episodeId, show: t.show }) });
+      }
+      else if (SPEAKS.has(e.kind) && e.text) it = deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e, ahead, i), segment: segmentOf(e.kind), artwork: firstImageOf(e.text) });
       else if ((e.kind === 'clip' || (e.kind === 'episode' && !e.text)) && !e.source?.ref.startsWith('file:')) {
         const s = audioSpec(e);
         if (s) it = deckItem({ id: e.id, kind: 'audio', title: s.title, show: s.show, url: s.url, start: s.start ?? 0, end: s.end ?? 0, artwork: this.audioArtwork(s) });
@@ -674,6 +725,7 @@ export class RadioRuntime {
     const out: string[] = [];
     for (const e of this.store.ahead()) {
       if (out.length >= HOLD_AHEAD) break;
+      if (e.kind === 'video') { if (!this.locked()) break; if (this.twinOf(e) === undefined) continue; out.push(e.id); continue; }
       const ok = (SPEAKS.has(e.kind) && Boolean(e.text))
         || ((e.kind === 'clip' || (e.kind === 'episode' && !e.text)) && !e.source?.ref.startsWith('file:') && audioSpec(e) !== undefined);
       if (!ok) break;
@@ -697,6 +749,8 @@ export class RadioRuntime {
   hasUnreadJournal(): boolean { return this.deckState?.journal?.some((l) => l.seq > this.lastSeq) === true; }
   /** The app is in front, as of the last read of the native facts. */
   inFront = (): boolean => this.facts.foreground;
+  /** One fresh read of the native facts, then whether the app is in front (a host that does not say is in front). */
+  async facing(): Promise<boolean> { await this.refreshFacts(); return this.facts.foreground !== false; }
   /** Active playback speed (0.5..3, default 1.0) from native facts. */
   speed = (): number => { const s = this.facts.speed; return typeof s === 'number' && Number.isFinite(s) && s > 0 ? Math.min(3, Math.max(0.5, s)) : 1; };
   /** Record measured 1.0x audio duration of the current spoken unit from `DeckState.place`. */
@@ -760,6 +814,7 @@ export class RadioRuntime {
   async replayOnAir(opts?: { freshDeck?: boolean }): Promise<void> {
     const air = this.store.onAir();
     if (!air || this.director.playingId !== air.id || this.parked === air.id) return;
+    if (this.isVideoPlayer(air)) { if (this.deckState && this.deckState.why === 'playing' && !this.starting.has(air.id)) await this.stopForVideo(air); return; }      // the deck has nothing of a video: only a sound that is still going stops
     if (this.facts.turnOpen) return;                       // the listener is speaking: an entry that ended waits for the turn, and so does its replay
     if (this.inPump || this.starting.has(air.id) || this.pendingStarts.some((e) => e.id === air.id)) return;   // a pump is already starting it (a screen verb's own pump)
     if (opts?.freshDeck && !this.deckDirty && (this.deckState?.item === air.id || this.leadOn(this.deckState))) return;
@@ -838,7 +893,8 @@ export class RadioRuntime {
     const air = this.store.onAir();
     const parked = Boolean(air && this.parked === air.id);
     const why = this.deckState?.why;
-    if (air && !parked && this.deckState && this.deckState.item !== air.id && !this.leadOn(this.deckState) && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
+    if (this.isVideoPlayer(air)) { if (why === 'playing' && !this.starting.has(air!.id)) return true; }       // a video on air: the deck is silent; a sound still going is stopped (`replayOnAir`)
+    else if (air && !parked && this.deckState && this.deckState.item !== air.id && !this.leadOn(this.deckState) && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
     if (this.deckState?.journal.some((l) => l.seq > this.lastSeq)) return true;               // lines the deck wrote that the pump has not read
     if (this.leadOn(this.deckState)) return false;      // the welcome-back line speaks with the entry held right behind it: the held list is not the sheet's next entries until the entry plays
     // While a relaunched entry is parked paused, the native deck has current == nil and why == empty: enqueueing ahead entries would immediately trigger Deck.playOn() out loud.
@@ -859,6 +915,7 @@ export class RadioRuntime {
     if (epoch !== this.epoch) return;
     for (const w of wanted) this.known.set(w.id, w);
     for (const id of [...this.known.keys()]) if (!this.store.entry(id)) this.known.delete(id);        // what left the sheet is forgotten (each held up to 8 KB of words)
+    for (const id of [...this.twinCache.keys()]) if (!this.store.entry(id)) this.twinCache.delete(id);
     for (const id of [...this.heldSent.keys()]) if (!this.store.entry(id)) this.heldSent.delete(id);   // and so is what was handed to the deck for it (whole items as JSON)
     try {
       await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined);

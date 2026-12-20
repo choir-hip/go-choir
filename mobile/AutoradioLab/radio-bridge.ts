@@ -17,7 +17,9 @@ export const programmeFailKind = (e: unknown): 'signedOut' | 'transport' | 'othe
   const s = (e as { status?: number } | null)?.status;
   return isSignedOut(e) && !isUnreadable(e) ? 'signedOut' : s === undefined ? 'transport' : 'other';
 };
-import { audioSpec, audio as audioEntry, book as bookEntry, filesAudio, mintId, paperStory, readAloud, webPage, estimateSeconds, heldStory, forgetLongURLs } from './runsheet-entries.ts';
+import { audioSpec, audio as audioEntry, book as bookEntry, filesAudio, mintId, paperStory, readAloud, webPage, estimateSeconds, heldStory, forgetLongURLs, setVideoPublished, setVideoTwin, videoEntry, videoPublishedOf } from './runsheet-entries.ts';
+import { findAudioTwin } from './shows-normalize.ts';
+import { isVideoId } from './shows-youtube-model.ts';
 import { offlineStories, contentAt } from './content-run.ts';
 import { getText } from './api.ts';
 import { storyWords, storyParagraphs, type StoryWords } from './story-text.ts';
@@ -35,13 +37,13 @@ import { htmlToText } from './mail-model.ts';
 import { parseList, weight, FRONT_LIMIT, type Story } from './paper-model.ts';
 import { listing, heldFront, fetchFrontReply, clearFrontCache } from './paper.ts';
 import { parseEpisodeKey, episodeAddress } from './podcast-model.ts';
-import { episodeArtwork } from './podcast.ts';
+import { cachedCandidates, episodeArtwork } from './podcast.ts';
 import { loadKept, takesOf, type Kept, type Take } from './takes.ts';
 import { seamNet } from './takes.ts';
 import { clock, now as clockNow } from './clock.ts';
 import { heldClips, type Clip } from './clips.ts';
 import { recordCache, recordPlayback } from './telemetry.ts';
-import { stopPiPForWipe } from './pip-bridge.ts';
+import { radioPiPStop, stopPiPForWipe } from './pip-bridge.ts';
 import { decodeEntry, decodeSheet, onAirEntry, type Entry, type Sheet } from './runsheet-model.ts';
 import type { Storage as RunStorage } from './runsheet-store.ts';
 import type { RadioFacts } from './radio-page.ts';
@@ -189,6 +191,8 @@ function resolvers(state: Radio): Partial<Resolvers> {
       return words && !words.image && image ? { ...words, artwork: image.url, image } : words;
     },
     artwork: (episodeId, show) => episodeArtwork(episodeId, show),
+    // The same show's podcast episode for a queued YouTube video, from the episodes already in memory (shows-normalize.ts); the lock-screen audio for it, never a request.
+    twin: (v) => findAudioTwin({ title: v.title, channel: v.channel, publishedAt: v.publishedAt ?? videoPublishedOf(v.entryId, v.videoId) }, cachedCandidates()) ?? undefined,
     webPage: async (url, title) => {
       const res = await fetch(url, { method: 'GET', headers: { accept: 'text/html' } } as RequestInit);
       if (!res.ok) return undefined;
@@ -715,6 +719,51 @@ export async function radioPlayAudio(storage: Store | undefined, native: NativeR
   if (op === 'queue') r.rt.queue(e); else r.rt.play(e);
   await r.rt.pump({ freshFacts: true });
   return { status: 'ok', message: '' };
+}
+
+/** Play or queue one YouTube video as an Autoradio segment (Shows: a row's tap and its +, the video page's Play in Autoradio and Queue). `mode` is now | next | queued.
+ *  The entry is a `video` on the run sheet: the official YouTube player shows on the radio stage, and the deck makes no sound of YouTube's. NOW cuts what is on air, stops the deck (one audible source) and Picture in Picture
+ *  (YouTube's own takes over) and answers `ok` (the page then opens the radio stage); next and queued place it ahead, play nothing, and answer `queued` so the Shows page stays where it is. While the phone is locked YouTube's player
+ *  cannot run: a video with a podcast twin (the same show's episode, from what the phone holds) plays that audio, and one without is placed next and says so, rather than going silent. */
+export async function radioPlayVideo(storage: Store | undefined, native: NativeReader | undefined, mode: string, videoId: string, title: string, channel: string, startSec: number, published = ''): Promise<{ status: string; message: string }> {
+  const e = videoEntry({ videoId, title: typeof title === 'string' ? title : '', channel: typeof channel === 'string' ? channel : '', startSec: typeof startSec === 'number' ? startSec : 0, estSeconds: 0 });
+  if (!e) return { status: 'error', message: 'That is not a YouTube video the radio can play.' };
+  const r = await workRadio(storage, native); r.writer.listenerActed();
+  const pub = typeof published === 'string' ? published.trim() : '';
+  if (pub !== '') setVideoPublished(e.id, videoId, pub);
+  const twin = findAudioTwin({ title: e.title, channel: e.source?.label ?? '', publishedAt: pub || undefined }, cachedCandidates());
+  if (twin) setVideoTwin(e.id, twin);
+  const front = await r.rt.facing();
+  let m = mode === 'now' ? 'now' : mode === 'next' ? 'next' : 'queued';
+  const downgraded = m === 'now' && !front && !twin;
+  if (downgraded) m = 'next';
+  if (m === 'now') {
+    r.rt.play(e);
+    try { await radioPiPStop(storage as never, native as never, ''); } catch { /* no picture-in-picture to stop */ }
+  } else if (m === 'next') r.rt.playNext(e); else r.rt.queue(e);
+  await r.rt.pump({ freshFacts: true });
+  if (m === 'now') return { status: 'ok', message: '' };
+  return { status: 'queued', message: downgraded ? 'YouTube plays when the app is open. It is next in your Autoradio queue.' : 'Added to the Autoradio queue.' };
+}
+
+/** "Queue all" on a list: up to 15 of its playable videos, in order, after what the listener already queued. Ids are joined by commas, titles/channels/publish times by U+001F (the contract's own join). */
+export async function radioQueueVideos(storage: Store | undefined, native: NativeReader | undefined, ids: string, titles: string, channels: string, publisheds = ''): Promise<{ status: string; message: string }> {
+  const vs = String(ids ?? '').split(',').filter((x) => x !== ''), ts = String(titles ?? '').split('\u001F'), cs = String(channels ?? '').split('\u001F'), ps = String(publisheds ?? '').split('\u001F');
+  const items = vs.slice(0, 15).flatMap((id, i) => {
+    if (!isVideoId(id)) return [];
+    const e = videoEntry({ videoId: id, title: ts[i] ?? '', channel: cs[i] ?? '', startSec: 0, estSeconds: 0 });
+    return e ? [{ entry: e, videoId: id, published: (ps[i] ?? '').trim() }] : [];
+  });
+  if (items.length === 0) return { status: 'error', message: 'There are no videos here to queue.' };
+  const r = await workRadio(storage, native); r.writer.listenerActed();
+  for (const { entry: e, videoId: id, published: pub } of items) {
+    if (pub !== '') setVideoPublished(e.id, id, pub);
+    const twin = findAudioTwin({ title: e.title, channel: e.source?.label ?? '', publishedAt: pub || undefined }, cachedCandidates());
+    if (twin) setVideoTwin(e.id, twin);
+    r.rt.queue(e);
+  }
+  await r.rt.pump({ freshFacts: true });
+  return { status: 'queued', message: items.length === 1 ? 'Added 1 video to the Autoradio queue.' : `Added ${items.length} videos to the Autoradio queue.` };
 }
 
 /** Play or queue one entry that shared code made (a clip row's Play and Queue: clip-play.ts). */

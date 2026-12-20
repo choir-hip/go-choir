@@ -19,7 +19,7 @@
 
 import { utf8Length } from './bytes.ts';
 
-export const KINDS = ['opening', 'transition', 'story', 'clip', 'take', 'episode', 'page', 'document', 'mail', 'result', 'answer'] as const;
+export const KINDS = ['opening', 'transition', 'story', 'clip', 'take', 'episode', 'page', 'document', 'mail', 'result', 'answer', 'video'] as const;
 export type Kind = (typeof KINDS)[number];
 export const BYS = ['listener', 'desk', 'phone'] as const;
 export type By = (typeof BYS)[number];
@@ -35,7 +35,7 @@ export type OpName = (typeof OPS)[number];
 export const ATS = ['now', 'next', 'queued', 'end', 'after'] as const;
 export type At = (typeof ATS)[number];
 
-/** Entries of these kinds carry words to speak. */
+/** Entries of these kinds carry words to speak. A `video` (a YouTube video, the official embed on the radio stage) carries none: it names the video in `source`. */
 export const textRequired = (k: Kind): boolean => k === 'opening' || k === 'transition' || k === 'story' || k === 'answer' || k === 'result';
 const isTail = (s: State): boolean => s === 'heard' || s === 'skipped';
 

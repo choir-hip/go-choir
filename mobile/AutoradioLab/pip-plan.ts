@@ -72,11 +72,11 @@ const PRIVATE_KINDS = new Set(['mail', 'notebook', 'imported', 'document', 'resu
 const PRIVATE_SEGMENTS = new Set(['mail', 'notebook', 'imported', 'document', 'result', 'answer']);
 const PRIVATE_REF_PREFIXES = ['mail:', 'notebook:', 'imported:', 'file:', 'doc:', 'texture:', 'take:'];
 // Public content references only: notebook:, imported:, file:, doc:, mail:, texture:, take: and unknown refs fail closed.
-const PUBLIC_REF_PREFIXES = ['pub:', 'url:', 'clip:', 'episode:', 'podcast:'];
+const PUBLIC_REF_PREFIXES = ['pub:', 'url:', 'clip:', 'episode:', 'podcast:', 'youtube:'];
 const CONTINUITY_KINDS = new Set(['opening', 'transition']);
 const GENERIC_TITLE: Record<string, string> = {
   mail: 'Mail', notebook: 'Notebook', imported: 'Document', document: 'Document', file: 'Document', take: 'Take',
-  clip: 'Podcast', episode: 'Podcast', story: 'Story', page: 'Story', opening: 'Autoradio', transition: 'Autoradio',
+  clip: 'Podcast', episode: 'Podcast', video: 'YouTube', story: 'Story', page: 'Story', opening: 'Autoradio', transition: 'Autoradio',
   answer: 'Answer', result: 'Result', texture: 'Document',
 };
 

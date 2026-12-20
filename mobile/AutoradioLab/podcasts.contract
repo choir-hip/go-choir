@@ -1,5 +1,5 @@
 // Shows: the podcast app and the YouTube player inside Autoradio (the old Podcasts square). Pages: the home (shows:, which podcasts: resolves to; five tabs), a show (podcast:show/<feed>), an
-// episode (podcast:episode/<feed>/<guid>), which a clip opens into, and a YouTube video (youtube:video/<id>[@<sec>]). Built only from the design components of ui.contract. Playback goes through
+// episode (podcast:episode/<feed>/<guid>), which a clip opens into, a YouTube video (youtube:video/<id>[@<sec>]) and a flat YouTube list (youtube:list/<id>: a playlist, Liked videos, a channel's uploads). Built only from the design components of ui.contract. Playback goes through
 // the one queue (the module's adapter); nothing here plays audio. The pages read their model with `podHome`, `podShow`, `podEp`.
 // testIds: podcasts-search, podcasts-results, podcasts-shows, podcasts-suggestions, podcasts-empty, podcast-row-<feed>, podcast-subscribe,
 //   podcast-unsubscribe, podcast-episode-<key>, podcast-play-<key>, podcast-resume, podcast-play, podcast-queue, podcast-keep, podcast-note,
@@ -7,7 +7,10 @@
 //   Shows: shows-tabs, shows-tab-<latest|podcasts|youtube|playlists|subscriptions>, shows-continue, shows-recent-episodes, shows-recent-youtube, youtube-link, youtube-link-open, youtube-link-note,
 //   youtube-recents, youtube-recent-<id>, youtube-player, youtube-open, youtube-back, youtube-invalid, youtube-away, shows-playlists-disconnected, shows-subscriptions-podcasts, shows-subscriptions-youtube.
 //   Live YouTube account (Slice 1c): shows-yt-skeleton, shows-yt-connected, shows-yt-disconnect, shows-yt-refresh, shows-yt-connect, shows-yt-state, shows-yt-problem, shows-yt-not-configured, shows-yt-note, shows-yt-handle, shows-yt-handle-open,
-//   shows-yt-pending, shows-yt-confirm, shows-yt-cancel, shows-yt-playlists, shows-yt-playlist-<id>, shows-yt-items, shows-yt-video-<key>, shows-yt-more-playlists, shows-yt-more-subs, shows-yt-more-items, shows-yt-stale, shows-yt-list-problem.
+//   shows-yt-pending, shows-yt-confirm, shows-yt-cancel, shows-yt-playlists, shows-yt-playlist-<id>, shows-yt-items-list, shows-yt-video-<key>, shows-yt-more-playlists, shows-yt-more-subs, shows-yt-more-items, shows-yt-stale, shows-yt-list-problem.
+//   Flat Shows (Slice 2): the lists are pages, not fold-outs (youtube:list/<id>, YouTubeListPage). shows-latest-filter, shows-latest-filter-<all|podcasts|youtube>, shows-latest-youtube, shows-latest-youtube-refresh, shows-yt-connected,
+//   shows-yt-queue-<key> (the + beside a video), youtube-search, youtube-search-results, shows-yt-more-search, youtube-search-clear, youtube-search-connect, youtube-liked, youtube-recommended, youtube-play-note, youtube-play-radio, youtube-queue,
+//   youtube-list-queue-all, youtube-list-note, youtube-list-connect, youtube-list-back, shows-subscriptions-filter.
 use Theme, PageList from "@choir/autoradio"
 use PodHomeView, PodShowView, PodEpisodeView, ClipRows from "./podcast-types.contract"
 use ShowsLatestView, ShowsRecentsView, ShowsVideoView, ShowsYtStatus, ShowsYtList from "./shows-types.contract"
@@ -87,43 +90,76 @@ component YtRecentItem
       button press=openPage(address, "YouTube video") testId=`youtube-recent-${videoId}` appearance="none" width="100%" aria-label=`Open YouTube video ${videoId}`
         LineRow(label=title, detail=detail, trailing="", chevron=true)
 
-// Latest: where to go on, then what is new, as separate shelves (never blended): episodes begun, the newest episodes of the shows followed, and the videos opened from YouTube links.
+// Latest: where to go on, then what is new, as separate labeled shelves (never blended): episodes begun, the newest videos of the YouTube channels subscribed to (once connected), the newest episodes of the shows
+// followed, and the videos opened from YouTube links. All, Podcasts and YouTube filter the shelves; a video plays in Autoradio on a tap and queues from its + button.
 component ShowsLatestTab
   inject
     th: Theme
     podLatest: ShowsLatestView
     ytRecents: ShowsRecentsView
+    ytStatus: ShowsYtStatus
+    ytLatest: ShowsYtList
+    showsLatestFilter: string
+    showsLatestFilterTo: action
+    ytRefreshLatest: action
+    ytPlayNote: string
   view
     column gap=8 width="100%"
-      if podLatest.status == ""
+      row gap=20 align-items="flex-start" width="100%" testId="shows-latest-filter"
+        button press=showsLatestFilterTo("all") testId="shows-latest-filter-all" aria-pressed=(showsLatestFilter == "all") appearance="none" flex-shrink=0 aria-label="Show everything"
+          ChoiceWord(label="All", selected=(showsLatestFilter == "all"))
+        button press=showsLatestFilterTo("podcasts") testId="shows-latest-filter-podcasts" aria-pressed=(showsLatestFilter == "podcasts") appearance="none" flex-shrink=0 aria-label="Show podcasts only"
+          ChoiceWord(label="Podcasts", selected=(showsLatestFilter == "podcasts"))
+        button press=showsLatestFilterTo("youtube") testId="shows-latest-filter-youtube" aria-pressed=(showsLatestFilter == "youtube") appearance="none" flex-shrink=0 aria-label="Show YouTube only"
+          ChoiceWord(label="YouTube", selected=(showsLatestFilter == "youtube"))
+      if podLatest.status == "" and showsLatestFilter != "youtube"
         Emerge(delay=0)
           SkeletonRows(rows=3, testId="shows-latest-skeleton")
-      if podLatest.continuing.length > 0
-        Emerge(delay=0)
+      if showsLatestFilter == "all" or showsLatestFilter == "podcasts"
+        if podLatest.continuing.length > 0
+          Emerge(delay=0)
+            column gap=8 width="100%"
+              SectionHeader(label="Continue listening")
+              PlainList(testId="shows-continue")
+                for e in podLatest.continuing key=e.key
+                  PodEpisodeItem(ekey=e.key, address=e.address, title=e.title, detail=e.detail, trailing=e.progress, playable=e.playable)
+      if showsLatestFilter == "all" or showsLatestFilter == "youtube"
+        Emerge(delay=20)
+          column gap=8 width="100%" testId="shows-latest-youtube"
+            SectionHeader(label="Latest from Subscriptions")
+            if ytStatus.state == "connected"
+              ShowsYtListState(status=ytLatest.status, message=ytLatest.message, stale=ytLatest.stale, empty="Nothing new from the channels you subscribe to.")
+              if ytLatest.rows.length > 0
+                PlainList(testId="shows-latest-youtube-list")
+                  for v in ytLatest.rows key=v.key
+                    YtVideoRow(rowKey=v.key, videoId=v.videoId, title=v.title, detail=v.detail, channel=v.channel, published=v.published, thumb=v.thumb, playable=v.playable)
+              if ytPlayNote != ""
+                ShowsNote(message=ytPlayNote, testId="youtube-play-note")
+              button press=ytRefreshLatest testId="shows-latest-youtube-refresh" appearance="none" min-height=44 aria-label="Refresh the latest videos"
+                text "Refresh" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
+            if ytStatus.state != "connected"
+              ShowsYouTubeAccount()
+      if showsLatestFilter == "all" or showsLatestFilter == "podcasts"
+        if podLatest.recent.length > 0
+          Emerge(delay=40)
+            column gap=8 width="100%"
+              SectionHeader(label="Recent episodes")
+              PlainList(testId="shows-recent-episodes")
+                for e in podLatest.recent key=e.key
+                  PodEpisodeItem(ekey=e.key, address=e.address, title=e.title, detail=e.detail, trailing=e.progress, playable=e.playable)
+        if podLatest.status == "empty"
+          Emerge(delay=40)
+            EmptyState(message="Follow a podcast on the Podcasts tab and its newest episodes will be here.", detail="", testId="shows-latest-empty")
+      if showsLatestFilter == "all" or showsLatestFilter == "youtube"
+        Emerge(delay=80)
           column gap=8 width="100%"
-            SectionHeader(label="Continue listening")
-            PlainList(testId="shows-continue")
-              for e in podLatest.continuing key=e.key
-                PodEpisodeItem(ekey=e.key, address=e.address, title=e.title, detail=e.detail, trailing=e.progress, playable=e.playable)
-      if podLatest.recent.length > 0
-        Emerge(delay=40)
-          column gap=8 width="100%"
-            SectionHeader(label="Recent episodes")
-            PlainList(testId="shows-recent-episodes")
-              for e in podLatest.recent key=e.key
-                PodEpisodeItem(ekey=e.key, address=e.address, title=e.title, detail=e.detail, trailing=e.progress, playable=e.playable)
-      if podLatest.status == "empty"
-        Emerge(delay=40)
-          EmptyState(message="Follow a podcast on the Podcasts tab and its newest episodes will be here.", detail="", testId="shows-latest-empty")
-      Emerge(delay=80)
-        column gap=8 width="100%"
-          SectionHeader(label="Recently opened on YouTube")
-          if ytRecents.rows.length > 0
-            PlainList(testId="shows-recent-youtube")
-              for r in ytRecents.rows key=r.videoId
-                YtRecentItem(videoId=r.videoId, address=r.address, title=r.title, detail=r.detail)
-          if ytRecents.rows.length == 0
-            ShowsNote(message="Videos you open from a YouTube link will be listed here.", testId="shows-youtube-none")
+            SectionHeader(label="Recently opened on YouTube")
+            if ytRecents.rows.length > 0
+              PlainList(testId="shows-recent-youtube")
+                for r in ytRecents.rows key=r.videoId
+                  YtRecentItem(videoId=r.videoId, address=r.address, title=r.title, detail=r.detail)
+            if ytRecents.rows.length == 0
+              ShowsNote(message="Videos you open from a YouTube link will be listed here.", testId="shows-youtube-none")
 
 // Podcasts: the whole podcast library as it was (search the directory, your shows, popular shows); a show and an episode open their own pages.
 component ShowsPodcastsTab
@@ -173,36 +209,7 @@ component ShowsPodcastsTab
         if podHome.syncNote != ""
           text podHome.syncNote testId="podcasts-sync" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
 
-// YouTube: any YouTube link opens in YouTube's own player, signed in or not. Connecting a Google account (subscriptions, playlists) is the next step, and is said plainly.
-component ShowsYouTubeTab
-  inject
-    th: Theme
-    ytRecents: ShowsRecentsView
-    ytLink: string
-    editYtLink: action
-    ytOpenLink: action
-    ytNote: string
-  view
-    column gap=12 width="100%"
-      SectionHeader(label="Watch a YouTube link")
-      input type="url" value=ytLink input=editYtLink placeholder="Paste a YouTube link" aria-label="YouTube link" testId="youtube-link"
-        enterkeyhint="go" autocapitalize="none" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-        ::placeholder
-          color=th.muted
-      button press=ytOpenLink testId="youtube-link-open" appearance="none" width="100%" aria-label="Open the YouTube link"
-        PodAction(label="Open", icon="symbol:play-fill", strong=true)
-      if ytNote != ""
-        ShowsNote(message=ytNote, testId="youtube-link-note")
-      ShowsNote(message="Paste any YouTube link (youtube.com, youtu.be, a Short or a live stream) and it plays here in YouTube's own player. To see your subscriptions and playlists, connect your Google account on the Subscriptions or Playlists tab. Watching a pasted link never needs it, and podcasts never need Google.", testId="youtube-disconnected")
-      if ytRecents.rows.length > 0
-        Emerge(delay=0)
-          column gap=8 width="100%"
-            SectionHeader(label="Recent links")
-            PlainList(testId="youtube-recents")
-              for r in ytRecents.rows key=r.videoId
-                YtRecentItem(videoId=r.videoId, address=r.address, title=r.title, detail=r.detail)
-
-// The YouTube connection: one place for its state on the Playlists and Subscriptions tabs. The server holds the Google grant (read-only: subscriptions, playlists, a playlist's videos); the app holds none.
+// The YouTube connection: one place for its state (the Latest, YouTube, Playlists and Subscriptions tabs). Connected, it is one quiet line: the channel, Refresh and Disconnect. The server holds the Google grant (read-only: subscriptions, playlists, a playlist's videos); the app holds none.
 // Every state is said plainly: not set up on this server, not connected, ended by Google or by 30 days, a sign-in that cannot hold it, or a problem reaching YouTube. No login is ever faked.
 component ShowsYouTubeAccount
   inject
@@ -225,13 +232,12 @@ component ShowsYouTubeAccount
           SkeletonRows(rows=2, testId="shows-yt-skeleton")
       if ytStatus.state == "connected"
         Emerge(delay=0)
-          column gap=4 width="100%"
-            LineRow(label=`Connected: ${ytStatus.channelTitle}`, detail=(ytStatus.connectedAt != "" ? `Since ${ytStatus.connectedAt}. Read-only: Choir never changes your YouTube. Kept until ${ytStatus.expiresAt}, unless you use it again.` : "Read-only: Choir never changes your YouTube."), trailing="", chevron=false)
-            row gap=24 width="100%" align-items="center"
-              button press=ytRefresh testId="shows-yt-refresh" appearance="none" aria-label="Refresh YouTube"
-                PodAction(label="Refresh", icon="", strong=false)
-              button press=ytDisconnect testId="shows-yt-disconnect" appearance="none" aria-label="Disconnect YouTube"
-                PodAction(label="Disconnect", icon="", strong=false)
+          row gap=16 width="100%" align-items="center" testId="shows-yt-connected"
+            text `Connected: ${ytStatus.channelTitle}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted flex=1 min-width=0 line-clamp=1
+            button press=ytRefresh testId="shows-yt-refresh" appearance="none" min-height=44 flex-shrink=0 aria-label="Refresh YouTube"
+              text "Refresh" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
+            button press=ytDisconnect testId="shows-yt-disconnect" appearance="none" min-height=44 flex-shrink=0 aria-label="Disconnect YouTube"
+              text "Disconnect" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
       if ytStatus.state == "not_configured"
         Emerge(delay=0)
           EmptyState(message=ytStatus.message, detail="Podcasts work without a Google account.", testId="shows-yt-not-configured")
@@ -292,49 +298,54 @@ component ShowsYtListState
       if stale
         ShowsNote(message="Showing what was saved earlier, because YouTube could not be reached just now.", testId="shows-yt-stale")
 
-// One video of a playlist or of a channel's uploads: a tap opens it in YouTube's own player (`youtube:video/<id>`). An unavailable entry stays a row and opens nothing.
+// A video's picture: a 64 by 40 crop of an https address (shows-youtube-model.ts safeThumb), or a blank paper tile when there is none.
+component YtThumb
+  inject
+    th: Theme
+  props
+    src: string
+  view
+    box width=64 height=40 flex-shrink=0 border-radius=th.radiusControl background-color=th.paper2 overflow="hidden"
+      if src != ""
+        image src width=64 height=40 object-fit="cover"
+
+// One video of a list, of the latest or of a search: a picture, its title, its channel and date. A tap on the row plays it in Autoradio; the + beside it queues it in Up next and leaves the page where it is.
+// An unavailable entry stays a row, said plainly, and plays nothing.
 component YtVideoRow
   inject
     th: Theme
-    openPage: action
+    ytPlayVideo: action
+    ytQueueVideo: action
   props
     rowKey: string
+    videoId: string
     title: string
     detail: string
-    address: string
+    channel: string
+    published: string
+    thumb: string
     playable: bool
   view
     column width="100%" min-width=0
       if playable
-        button press=openPage(address, "YouTube video") testId=`shows-yt-video-${rowKey}` appearance="none" width="100%" aria-label=title
-          LineRow(label=title, detail=detail, trailing="", chevron=true)
+        row align-items="center" width="100%" box-sizing="border-box"
+          button press=ytPlayVideo(videoId, title, channel, 0, published) testId=`shows-yt-video-${rowKey}` appearance="none" flex=1 min-width=0 aria-label=`Play ${title} in Autoradio`
+            row align-items="center" gap=12 width="100%" box-sizing="border-box" padding="4px 0px"
+              YtThumb(src=thumb)
+              column flex=1 min-width=0
+                LineRow(label=title, detail=detail, trailing="", chevron=false)
+          button press=ytQueueVideo(videoId, title, channel, published) testId=`shows-yt-queue-${rowKey}` appearance="none" width=52 height=52 flex-shrink=0 aria-label=`Queue ${title}`
+            row width=52 height=52 align-items="center" justify-content="center"
+              image "symbol:add" color=th.accent
       if playable == false
         column testId=`shows-yt-video-${rowKey}` width="100%"
           LineRow(label=title, detail=detail, trailing="", chevron=false)
 
-// The videos of the playlist (or channel) that is open, under its row.
-component YtOpenItems
-  inject
-    th: Theme
-    ytItems: ShowsYtList
-    ytMoreItems: action
-  view
-    column gap=4 width="100%" padding="0px 0px 8px 16px" box-sizing="border-box" testId="shows-yt-items"
-      ShowsYtListState(status=ytItems.status, message=ytItems.message, stale=ytItems.stale, empty="Nothing in this list.")
-      if ytItems.rows.length > 0
-        PlainList(testId="shows-yt-items-list")
-          for v in ytItems.rows key=v.key
-            YtVideoRow(rowKey=v.key, title=v.title, detail=v.detail, address=v.address, playable=v.playable)
-      if ytItems.more
-        button press=ytMoreItems testId="shows-yt-more-items" appearance="none" width="100%" aria-label="Show more videos"
-          PodAction(label="More videos", icon="", strong=false)
-
-// A playlist, or a subscribed channel: a tap opens its videos under it, the same tap closes them. A channel with no uploads list stays a plain line.
+// A playlist (Liked videos first, as the server sends it) or a subscribed channel: a tap opens its own flat page (`youtube:list/<id>`), never a fold-out. A channel with no uploads list stays a plain line.
 component YtListEntry
   inject
     th: Theme
-    ytPlaylist: string
-    ytOpenList: action
+    openPage: action
   props
     rowKey: string
     id: string
@@ -343,15 +354,87 @@ component YtListEntry
   view
     column width="100%" min-width=0
       if id != ""
-        button press=ytOpenList(id) testId=`shows-yt-playlist-${rowKey}` appearance="none" width="100%" aria-label=title aria-expanded=(ytPlaylist == id)
-          LineRow(label=title, detail=detail, trailing=(ytPlaylist == id ? "Close" : "Videos"), chevron=false)
-        if ytPlaylist == id
-          YtOpenItems()
+        button press=openPage(`youtube:list/${id}`, title) testId=`shows-yt-playlist-${rowKey}` appearance="none" width="100%" aria-label=title
+          LineRow(label=title, detail=detail, trailing="", chevron=true)
       if id == ""
         column testId=`shows-yt-playlist-${rowKey}` width="100%"
           LineRow(label=title, detail=detail, trailing="", chevron=false)
 
-// Playlists: your YouTube playlists once connected; a tap opens a playlist's videos. Until then, the connection's own state. Saved lists from other channels, and Watch Later, may be missing.
+// YouTube: one bar. Paste a YouTube link and it plays in YouTube's own player; type anything else and Go (or Enter) searches YouTube (only on that submit: a search spends the day's YouTube quota, so it never runs as you type).
+// Under the bar: the results, or Liked videos, recommendations from the latest videos of your subscriptions (ranked on the phone, no call), and the links opened before. Connecting a Google account is said plainly.
+component ShowsYouTubeTab
+  inject
+    th: Theme
+    ytStatus: ShowsYtStatus
+    ytRecents: ShowsRecentsView
+    ytLink: string
+    editYtLink: action
+    ytSubmit: action
+    ytNote: string
+    ytPlayNote: string
+    ytSearchTerm: string
+    ytSearch: ShowsYtList
+    ytMoreSearch: action
+    ytClearSearch: action
+    ytLists: ShowsYtList
+    ytRecommended: ShowsYtList
+  view
+    column gap=12 width="100%"
+      input type="search" value=ytLink input=editYtLink submit=ytSubmit placeholder="Paste a YouTube link or search" aria-label="Paste a YouTube link or search YouTube" testId="youtube-link"
+        enterkeyhint="go" autocapitalize="none" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+        ::placeholder
+          color=th.muted
+      button press=ytSubmit testId="youtube-link-open" appearance="none" width="100%" aria-label="Open the link or search YouTube"
+        PodAction(label="Go", icon="symbol:play-fill", strong=true)
+      if ytNote != ""
+        ShowsNote(message=ytNote, testId="youtube-link-note")
+      if ytPlayNote != ""
+        ShowsNote(message=ytPlayNote, testId="youtube-play-note")
+      if ytSearchTerm != ""
+        Emerge(delay=0)
+          column gap=8 width="100%" testId="youtube-search"
+            SectionHeader(label=`Results for "${ytSearchTerm}"`)
+            if ytStatus.state == "connected"
+              ShowsYtListState(status=ytSearch.status, message=ytSearch.message, stale=ytSearch.stale, empty="YouTube found nothing for that.")
+              if ytSearch.rows.length > 0
+                PlainList(testId="youtube-search-results")
+                  for v in ytSearch.rows key=v.key
+                    YtVideoRow(rowKey=v.key, videoId=v.videoId, title=v.title, detail=v.detail, channel=v.channel, published=v.published, thumb=v.thumb, playable=v.playable)
+              if ytSearch.more
+                button press=ytMoreSearch testId="shows-yt-more-search" appearance="none" width="100%" aria-label="Show more results"
+                  PodAction(label="More results", icon="", strong=false)
+            if ytStatus.state != "connected"
+              ShowsNote(message="Searching YouTube needs your YouTube connection: connect it below. Pasted links always play, and podcasts never need Google.", testId="youtube-search-connect")
+            button press=ytClearSearch testId="youtube-search-clear" appearance="none" width="100%" aria-label="Clear the search"
+              PodAction(label="Clear search", icon="", strong=false)
+      if ytSearchTerm == ""
+        if ytStatus.state == "connected"
+          Emerge(delay=0)
+            column gap=8 width="100%"
+              SectionHeader(label="Liked videos")
+              PlainList(testId="youtube-liked")
+                for r in ytLists.rows.filter(x => x.title == "Liked videos") key=r.key
+                  YtListEntry(rowKey=r.key, id=r.id, title=r.title, detail=r.detail)
+                if ytLists.rows.filter(x => x.title == "Liked videos").length == 0
+                  YtListEntry(rowKey="LL", id="LL", title="Liked videos", detail="")
+          if ytRecommended.rows.length > 0
+            Emerge(delay=40)
+              column gap=8 width="100%"
+                SectionHeader(label="Recommended from your subscriptions")
+                PlainList(testId="youtube-recommended")
+                  for v in ytRecommended.rows key=v.key
+                    YtVideoRow(rowKey=v.key, videoId=v.videoId, title=v.title, detail=v.detail, channel=v.channel, published=v.published, thumb=v.thumb, playable=v.playable)
+        if ytRecents.rows.length > 0
+          Emerge(delay=60)
+            column gap=8 width="100%"
+              SectionHeader(label="Recent links")
+              PlainList(testId="youtube-recents")
+                for r in ytRecents.rows key=r.videoId
+                  YtRecentItem(videoId=r.videoId, address=r.address, title=r.title, detail=r.detail)
+        ShowsNote(message="Paste any YouTube link (youtube.com, youtu.be, a Short or a live stream) and it plays in Autoradio. To search, and to see your subscriptions and playlists, connect your Google account below. Watching a pasted link never needs it, and podcasts never need Google.", testId="youtube-disconnected")
+      ShowsYouTubeAccount()
+
+// Playlists: Liked videos first, then your YouTube playlists, once connected; a tap opens the list's own page. Until then, the connection's own state. Saved lists from other channels, and Watch Later, may be missing.
 component ShowsPlaylistsTab
   inject
     th: Theme
@@ -364,7 +447,6 @@ component ShowsPlaylistsTab
       if ytStatus.state == "disconnected" or ytStatus.state == "revoked" or ytStatus.state == "expired"
         EmptyState(message="Your YouTube playlists will be here once YouTube is connected.", detail="Saved lists from other channels, and Watch Later, may be missing: YouTube does not always share them.", testId="shows-playlists-disconnected")
       if ytStatus.state == "connected"
-        SectionHeader(label="Your playlists")
         ShowsYtListState(status=ytLists.status, message=ytLists.message, stale=ytLists.stale, empty="You have no YouTube playlists. Saved lists from other channels, and Watch Later, may be missing: YouTube does not always share them.")
         if ytLists.rows.length > 0
           Emerge(delay=0)
@@ -375,7 +457,8 @@ component ShowsPlaylistsTab
           button press=ytMoreLists testId="shows-yt-more-playlists" appearance="none" width="100%" aria-label="Show more playlists"
             PodAction(label="More playlists", icon="", strong=false)
 
-// Subscriptions: the podcasts you follow (a show's page has Unsubscribe) and, apart from them and read-only, the YouTube channels you subscribe to once YouTube is connected.
+// Subscriptions: the podcasts you follow (a show's page has Unsubscribe) and, apart from them and read-only, the YouTube channels you subscribe to once YouTube is connected. A field narrows the channels at once, on the
+// phone; a channel with an uploads list opens its own page.
 component ShowsSubscriptionsTab
   inject
     th: Theme
@@ -383,6 +466,8 @@ component ShowsSubscriptionsTab
     ytStatus: ShowsYtStatus
     ytSubs: ShowsYtList
     ytMoreSubs: action
+    ytSubFilter: string
+    editYtSubFilter: action
   view
     column gap=8 width="100%"
       if podHome.status == ""
@@ -402,7 +487,11 @@ component ShowsSubscriptionsTab
       if ytStatus.state == "disconnected" or ytStatus.state == "revoked" or ytStatus.state == "expired"
         EmptyState(message="The YouTube channels you subscribe to will be listed here, read-only, once YouTube is connected.", detail="Podcasts work without a Google account. Choir never changes your YouTube subscriptions.", testId="shows-subscriptions-youtube")
       if ytStatus.state == "connected"
-        ShowsYtListState(status=ytSubs.status, message=ytSubs.message, stale=ytSubs.stale, empty="You do not subscribe to any YouTube channels.")
+        input type="search" value=ytSubFilter input=editYtSubFilter placeholder="Filter channels" aria-label="Filter channels" testId="shows-subscriptions-filter"
+          enterkeyhint="search" autocapitalize="none" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+          ::placeholder
+            color=th.muted
+        ShowsYtListState(status=ytSubs.status, message=ytSubs.message, stale=ytSubs.stale, empty=(ytSubFilter != "" ? "No channel matches that." : "You do not subscribe to any YouTube channels."))
         if ytSubs.rows.length > 0
           Emerge(delay=0)
             PlainList(testId="shows-subscriptions-youtube")
@@ -455,6 +544,9 @@ component YouTubeVideoPage
     ytVideo: ShowsVideoView
     openPage: action
     ytOpenOnYouTube: action
+    ytPlayVideo: action
+    ytQueueVideo: action
+    ytPlayNote: string
   props
     address: string
     title: string
@@ -473,10 +565,52 @@ component YouTubeVideoPage
         ShowsNote(message="The video stops when you leave this page. Come back to watch it again.", testId="youtube-away")
       if ytVideo.status == "ready"
         column gap=4 width="100%"
+          button press=ytPlayVideo(ytVideo.videoId, title, "YouTube", ytVideo.startSec, "") testId="youtube-play-radio" appearance="none" width="100%" aria-label="Play in Autoradio"
+            PodAction(label="Play in Autoradio", icon="symbol:play-fill", strong=true)
+          button press=ytQueueVideo(ytVideo.videoId, title, "YouTube", "") testId="youtube-queue" appearance="none" width="100%" aria-label="Add to the Autoradio queue"
+            PodAction(label="Queue", icon="symbol:add", strong=false)
+          if ytPlayNote != ""
+            ShowsNote(message=ytPlayNote, testId="youtube-play-note")
           button press=ytOpenOnYouTube testId="youtube-open" appearance="none" width="100%" aria-label="Open in Safari / YouTube"
             PodAction(label="Open in Safari / YouTube", icon="symbol:forward-chevron", strong=true)
           ShowsNote(message="If the video does not play here, or the player cannot show it in a small window, YouTube's own page does not have those limits.", testId="youtube-restricted")
       button press=openPage("shows:", "Shows") testId="youtube-back" appearance="none" width="100%" aria-label="Back to Shows"
+        PodAction(label="Back to Shows", icon="", strong=false)
+
+// A YouTube list on a page of its own (youtube:list/<id>): a playlist, Liked videos, or a channel's uploads, flat. The page header is the list's name (the title the row opened it with). Queue all adds up to 15 of its playable
+// videos to Up next; a tap on a video plays it in Autoradio, its + queues it. Nothing here plays: the radio does.
+component YouTubeListPage
+  inject
+    th: Theme
+    ytStatus: ShowsYtStatus
+    ytItems: ShowsYtList
+    ytMoreItems: action
+    ytQueueAll: action
+    ytPlayNote: string
+    openPage: action
+  props
+    address: string
+    title: string
+  view
+    PageScroll(id="youtube-list")
+      Emerge(delay=0)
+        PageHeader(title=title, subtitle="YouTube", subId="youtube-list-sub")
+      if ytStatus.state != "connected" and ytStatus.state != ""
+        ShowsNote(message="Connect YouTube on the Playlists tab to see this list.", testId="youtube-list-connect")
+      if ytStatus.state == "connected"
+        ShowsYtListState(status=ytItems.status, message=ytItems.message, stale=ytItems.stale, empty="Nothing in this list.")
+        if ytItems.rows.length > 0
+          button press=ytQueueAll testId="youtube-list-queue-all" appearance="none" width="100%" aria-label="Queue all the videos in this list"
+            PodAction(label="Queue all", icon="symbol:add", strong=true)
+          if ytPlayNote != ""
+            ShowsNote(message=ytPlayNote, testId="youtube-list-note")
+          PlainList(testId="shows-yt-items-list")
+            for v in ytItems.rows key=v.key
+              YtVideoRow(rowKey=v.key, videoId=v.videoId, title=v.title, detail=v.detail, channel=v.channel, published=v.published, thumb=v.thumb, playable=v.playable)
+        if ytItems.more
+          button press=ytMoreItems testId="shows-yt-more-items" appearance="none" width="100%" aria-label="Show more videos"
+            PodAction(label="More videos", icon="", strong=false)
+      button press=openPage("shows:", "Shows") testId="youtube-list-back" appearance="none" width="100%" aria-label="Back to Shows"
         PodAction(label="Back to Shows", icon="", strong=false)
 
 // One episode of a show: title, a line (date, length, where you stopped), a play button beside it.
@@ -671,7 +805,11 @@ component PodcastPage
   view
     if address == "shows:" or address == "podcasts:"
       ShowsHome()
-    if address.startsWith("youtube:")
+    if address.startsWith("youtube:list/")
+      YouTubeListPage(address=address, title=title)
+    if address.startsWith("youtube:video/")
+      YouTubeVideoPage(address=address, title=title)
+    if address.startsWith("youtube:") and address.startsWith("youtube:video/") == false and address.startsWith("youtube:list/") == false
       YouTubeVideoPage(address=address, title=title)
     if address.startsWith("podcast:show/")
       PodcastShowPage(address=address, title=title)

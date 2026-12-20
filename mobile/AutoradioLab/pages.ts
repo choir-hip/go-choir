@@ -46,7 +46,7 @@ export function defaultTitle(address: string): string {
     case 'mailbox': return 'Mail · ' + rest;
     case 'mail': return 'Message';
     case 'doc': return 'Document';
-    case 'podcast': return address.startsWith('youtube:') ? 'YouTube video' : rest.startsWith('episode/') ? 'Episode' : 'Show';
+    case 'podcast': return address.startsWith('youtube:list/') ? 'YouTube list' : address.startsWith('youtube:') ? 'YouTube video' : rest.startsWith('episode/') ? 'Episode' : 'Show';
     case 'reader': return rest === '' ? 'Story' : rest;
     default: return address;
   }

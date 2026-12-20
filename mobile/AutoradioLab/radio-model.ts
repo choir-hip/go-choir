@@ -18,7 +18,7 @@
 //     a tap is the same op "play now" sends (`move` at now); replay from Heard is one `place` at now of a fresh copy
 // 14  an op for an entry that is no longer ahead changes nothing (the reducer drops it); the page does not mint a second way
 // 15  a time of zero or unknown is no length, not "0 sec"
-import { audioSpec, bookOf, byWords, displayTitle, filesAddress, mintId, paperRoute, webURL } from './runsheet-entries.ts';
+import { audioSpec, bookOf, byWords, displayTitle, filesAddress, mintId, paperRoute, videoOf, webURL } from './runsheet-entries.ts';
 import { ahead as aheadOf, onAirEntry, type Entry, type Op, type Sheet } from './runsheet-model.ts';
 import { canonicalPub, relatedFor, type RadioRelatedRow } from './radio-related.ts';
 
@@ -31,6 +31,8 @@ export type PageInfo = {
   elapsed: string; remaining: string; fraction: number; thenBack: string; openAddress: string; openLabel: string; why: string; forecast: string; canWhy: boolean;
   cannotSpeak: string; action: string; heardWords: string; greeting: string; ahead: PageRow[]; aheadMore: number; writing: boolean; emptyNote: string;
   notice: string; heard: HeardRow[]; builtOn: BuiltOn[]; related: RadioRelatedRow[]; canPlay: boolean; takePublisher: string; takeTranscript: string; takeRecord: string;
+  /** A YouTube video on air: YouTube's official embed address, its page on YouTube, and its channel ("" for every other entry). The stage mounts the player; nothing of YouTube's media is the radio's. */
+  videoEmbedUrl: string; videoWatchUrl: string; videoChannel: string;
 };
 
 export type PageInput = {
@@ -83,6 +85,7 @@ export function kindLabel(e: Entry): string {
     case 'mail': return 'Mail';
     case 'result': return 'Result';
     case 'answer': return 'Answer';
+    case 'video': return 'YouTube';
   }
 }
 /** "45 sec", "3 min"; "" when the entry has no estimate. */
@@ -191,6 +194,7 @@ export function stageBadge(e: Entry): string {
     case 'transition': return 'TRANSITION';
     case 'result': return 'RESULT';
     case 'answer': return 'ANSWER';
+    case 'video': { const c = (videoOf(e)?.channel ?? e.source?.label ?? '').trim(); return c !== '' ? `YOUTUBE · ${c}` : 'YOUTUBE'; }
     default: return kindLabel(e).toUpperCase();
   }
 }
@@ -283,6 +287,7 @@ export function make(i: PageInput): PageInfo {
     source: '', published: '', sentence: '', liveQuote: '', elapsed: '', remaining: '', fraction: 0, thenBack: '', openAddress: '', openLabel: '',
     why: '', forecast: '', canWhy: false, cannotSpeak: '', action: '', heardWords: '', greeting: '', ahead: [], aheadMore: 0, writing, emptyNote: '', notice,
     heard: [], builtOn: [], related: [], canPlay: true, takePublisher: '', takeTranscript: '', takeRecord: '',
+    videoEmbedUrl: '', videoWatchUrl: '', videoChannel: '',
   };
 
   // the on-air card
@@ -300,6 +305,8 @@ export function make(i: PageInput): PageInfo {
     if (o.builtOn.length === 1 && (o.openAddress === '' || o.openAddress.startsWith('pub:') || o.openAddress.startsWith('texture:'))) o.openAddress = o.builtOn[0].address;
     o.openLabel = openLabelFor(o.openAddress);
     o.liveQuote = liveQuoteOf(air, o.title);
+    const video = videoOf(air);
+    if (video) { o.videoEmbedUrl = video.embedUrl; o.videoWatchUrl = video.watchUrl; o.videoChannel = video.channel; o.playing = true; o.canPlay = false; }       // the player is YouTube's: it plays while it is on the stage
     if (air.kind === 'take') {
       o.takePublisher = air.source?.label ?? '';
       const id = takeId(air), t = id ? i.takeLookup?.(id) : undefined;
@@ -374,7 +381,8 @@ export function make(i: PageInput): PageInfo {
   } else if (notice !== '') {
     o.state = 'offline'; o.statusLine = 'Offline: the desk cannot write ahead';
   } else if (air) {
-    o.state = playing ? 'onair' : 'paused'; o.statusLine = playing ? 'On air' : 'Paused';
+    const watching = air.kind === 'video' && o.videoEmbedUrl !== '';
+    o.state = playing || watching ? 'onair' : 'paused'; o.statusLine = playing || watching ? 'On air' : 'Paused';
   } else if (writing) {
     o.state = 'writing';
     o.statusLine = i.wants ? 'Writing the next stretch. It will start by itself.' : 'Writing the next stretch';

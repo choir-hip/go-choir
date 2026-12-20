@@ -1,5 +1,6 @@
 // Shows, the YouTube half: the list of recently opened videos (`app:/data/shows-youtube-recents.json`), the answers the video page and the YouTube tab read, and the paste field's answer.
 // Shared Exact code. A link the person pastes or opens is parsed here (shows-youtube-model.ts) and shown in YouTube's own player; what is kept is the video id and its start second, nothing YouTube sent.
+// Slice 2 (flat Shows) adds the Latest and Search reads, the smart bar's answer (`youtubeSubmit`), the local channel filter and the pure recommendations; a list is a page of its own (`youtube:list/<id>`).
 // Slice 1c adds the live account: the signed-in routes /api/platform/youtube/* (internal/proxy/youtube.go) for the connection's status, connecting, disconnecting, the subscriptions, the playlists and a
 // playlist's videos. The Google grant lives only on the server: the phone holds no Google token, writes no file for it and keeps nothing YouTube sent beyond this process's memory, which every
 // sign-out, account change and disconnect empties (the server deletes its own copy at 30 days). The only secret held, in memory and for a few minutes, is the session binding the server hands the starting client.
@@ -12,8 +13,8 @@
 import type { Storage } from './app.contract.d.ts';
 import { accountGeneration, authedJSON, HTTPError, isSignedOut, unreadableWords, writeCurrent } from './api.ts';
 import {
-  isShowsHome, noteRecent, decodeRecents, embedUrl, parseYouTubeAddress, parseYouTubeUrl, startLabel, watchUrl, youtubeAddress, type Recent,
-  YT_BASE, authorizeOk, connectErrorMessage, dateOf, decodePlaylistItems, decodePlaylists, decodeStatus, decodeSubscriptions, failureOf, handleFailure, readHandle,
+  isShowsHome, noteRecent, decodeRecents, embedUrl, parseYouTubeAddress, parseYouTubeListAddress, parseYouTubeUrl, startLabel, watchUrl, youtubeAddress, type Recent,
+  YT_BASE, authorizeOk, connectErrorMessage, dateOf, decodeLatest, decodePlaylistItems, decodePlaylists, decodeSearch, decodeStatus, decodeSubscriptions, failureOf, handleFailure, readHandle, recommend,
   type YtFailure, type YtPage, type YtRow, type YtState,
 } from './shows-youtube-model.ts';
 
@@ -86,7 +87,7 @@ const noVideo = (status: string, message = ''): VideoView => ({ status, message,
 
 /** The page `youtube:video/<id>[@<sec>]`: the official player's address and the link to the same second on YouTube. Opening it is what puts the video in the recent list. */
 export async function youtubeVideo(a: { address: string; tick: number }, storage: Storage | undefined): Promise<VideoView> {
-  if (typeof a.address !== 'string' || !a.address.startsWith('youtube:')) return noVideo('');
+  if (typeof a.address !== 'string' || !a.address.startsWith('youtube:') || parseYouTubeListAddress(a.address) !== null) return noVideo('');      // a list page (youtube:list/<id>) is not a video page
   const p = parseYouTubeAddress(a.address);
   if (!p) return noVideo('invalid', 'This YouTube link is not one the app can open. Paste a youtube.com or youtu.be video link on the Shows page.');
   const embed = embedUrl(p.videoId, p.startSec), watch = watchUrl(p.videoId, p.startSec);
@@ -107,6 +108,16 @@ export async function youtubeOpenLink(text: string): Promise<LinkAck> {
   return { status: 'ok', message: '', open: youtubeAddress(p.videoId, p.startSec), openTitle: 'YouTube video' };
 }
 
+/** What the one bar on the YouTube tab answers: `link` (open this page), `search` (ask YouTube for this text, on an explicit submit only) or `error` (a sentence). Deciding is local; nothing is asked here. */
+export type SubmitAck = { status: string; message: string; open: string; openTitle: string; search: string };
+export const SEARCH_MAX = 200;
+export async function youtubeSubmit(text: string): Promise<SubmitAck> {
+  const raw = typeof text === 'string' ? text.trim() : '';
+  if (raw === '') return { status: 'error', message: 'Paste a YouTube link, or type what to search for.', open: '', openTitle: '', search: '' };
+  const p = parseYouTubeUrl(raw);
+  if (p) return { status: 'link', message: '', open: youtubeAddress(p.videoId, p.startSec), openTitle: 'YouTube video', search: '' };
+  return { status: 'search', message: '', open: '', openTitle: '', search: raw.slice(0, SEARCH_MAX) };
+}
 
 // ---- the live account (Slice 1c)
 //
@@ -161,10 +172,12 @@ async function call(route: string, opts: { method?: 'GET' | 'POST'; query?: Reco
 const noteEnded = (f: YtFailure): void => { if (f.state === 'revoked' || f.state === 'expired') { ended = f.state; caches.clear(); } };
 
 const onLiveTab = (a: { address: string; tab: string }, tabs: string[]): boolean => isShowsHome(a.address) && tabs.includes(a.tab);
+/** A list page (`youtube:list/<id>`) reads the account on any tab: the page is its own. */
+const onListPage = (a: { address: string }): boolean => parseYouTubeListAddress(a.address) !== null;
 
-/** The connection, for the Playlists and Subscriptions tabs: one GET status. */
+/** The connection, for the Latest, YouTube, Playlists and Subscriptions tabs and the list pages: one GET status. */
 export async function youtubeStatus(a: { address: string; tab: string; tick: number }): Promise<YtStatusView> {
-  if (!onLiveTab(a, ['playlists', 'subscriptions'])) return noStatus('idle');
+  if (!onLiveTab(a, ['latest', 'youtube', 'playlists', 'subscriptions']) && !onListPage(a)) return noStatus('idle');
   const pendingTitle = pending?.channelTitle ?? '';
   const c = await call('status');
   if (!c.ok) {
@@ -223,20 +236,45 @@ async function paged(kind: string, id: string, route: string, query: Record<stri
 
 export type ListArgs = { address: string; tab: string; connected: boolean; tick: number; pages: number };
 
-/** The channels the person subscribes to (read-only), on the Subscriptions tab while connected. */
-export function youtubeSubscriptions(a: ListArgs): Promise<YtListView> {
-  if (!onLiveTab(a, ['subscriptions']) || !a.connected) return Promise.resolve(idleList);
-  return paged('subscriptions', '', 'subscriptions', {}, decodeSubscriptions, a.tick, a.pages);
+/** The channels the person subscribes to (read-only), on the Subscriptions tab while connected. `filter` narrows the rows already read (a local, instant filter: nothing is asked of YouTube for it). */
+export async function youtubeSubscriptions(a: ListArgs & { filter?: string }): Promise<YtListView> {
+  if (!onLiveTab(a, ['subscriptions']) || !a.connected) return idleList;
+  const v = await paged('subscriptions', '', 'subscriptions', {}, decodeSubscriptions, a.tick, a.pages);
+  const f = typeof a.filter === 'string' ? a.filter.trim().toLowerCase() : '';
+  if (f === '' || v.status !== 'ready') return v;
+  const rows = v.rows.filter((r) => r.title.toLowerCase().includes(f));
+  return { ...v, rows, status: rows.length === 0 ? 'empty' : 'ready' };
 }
-/** The person's playlists, on the Playlists tab while connected. */
+/** The person's playlists, on the Playlists tab while connected (and on the YouTube tab, whose pinned Liked videos row is the first of them). */
 export function youtubePlaylists(a: ListArgs): Promise<YtListView> {
-  if (!onLiveTab(a, ['playlists']) || !a.connected) return Promise.resolve(idleList);
+  if (!onLiveTab(a, ['playlists', 'youtube']) || !a.connected) return Promise.resolve(idleList);
   return paged('playlists', '', 'playlists', {}, decodePlaylists, a.tick, a.pages);
 }
-/** The videos of the playlist opened on the Playlists tab, or of the channel's uploads opened on the Subscriptions tab. A tap on a row opens `youtube:video/<id>`. */
+/** The videos of a playlist (Liked videos is `LL`) or of a channel's uploads, on its own page `youtube:list/<id>` (the id in the address is the list asked for). */
 export function youtubePlaylistItems(a: ListArgs & { playlist: string }): Promise<YtListView> {
-  if (!onLiveTab(a, ['playlists', 'subscriptions']) || !a.connected || !/^[A-Za-z0-9_-]{2,64}$/.test(a.playlist)) return Promise.resolve(idleList);
-  return paged('items', a.playlist, 'playlist-items', { playlist_id: a.playlist }, decodePlaylistItems, a.tick, a.pages);
+  const id = parseYouTubeListAddress(a.address) ?? a.playlist;
+  if ((!onListPage(a) && !onLiveTab(a, ['playlists', 'subscriptions'])) || !a.connected || !/^[A-Za-z0-9_-]{2,64}$/.test(id)) return Promise.resolve(idleList);
+  return paged('items', id, 'playlist-items', { playlist_id: id }, decodePlaylistItems, a.tick, a.pages);
+}
+
+/** The newest videos of the channels subscribed to, for the Latest and YouTube tabs while connected. One list serves both tabs. `refresh` is the listener's own Refresh (the server then asks YouTube again); otherwise the server's saved copy answers. */
+export function youtubeLatest(a: { address: string; tab: string; connected: boolean; tick: number; refresh: boolean }): Promise<YtListView> {
+  if (!onLiveTab(a, ['latest', 'youtube']) || !a.connected) return Promise.resolve(idleList);
+  return paged('latest', '', 'latest', a.refresh ? { refresh: '1' } : {}, decodeLatest, a.tick, 1);
+}
+
+/** Search, for a SUBMITTED query only (the bar's Go or Enter: never as the listener types, so the daily quota is not spent on half a word). Pages by the server's own token. */
+export function youtubeSearch(a: { address: string; tab: string; connected: boolean; query: string; tick: number; pages: number }): Promise<YtListView> {
+  const q = typeof a.query === 'string' ? a.query.trim().slice(0, SEARCH_MAX) : '';
+  if (!onLiveTab(a, ['youtube']) || !a.connected || q === '') return Promise.resolve(idleList);
+  return paged('search', q, 'search', { q }, decodeSearch, a.tick, a.pages);
+}
+
+/** Recommended from your subscriptions: the latest rows already read, ranked by what is queued and on air (`topics`) and by recency. Pure: no call is made. */
+export async function youtubeRecommended(latest: { status?: string; message?: string; rows?: YtRow[]; stale?: boolean }, topics: string): Promise<YtListView> {
+  const rows = Array.isArray(latest?.rows) ? recommend(latest.rows, [typeof topics === 'string' ? topics : ''], 8) : [];
+  if (rows.length === 0) return { status: latest?.status === 'ready' ? 'empty' : (latest?.status ?? 'idle'), message: latest?.message ?? '', rows: [], more: false, stale: false };
+  return { status: 'ready', message: '', rows, more: false, stale: latest.stale === true };
 }
 
 // ---- connecting and disconnecting
