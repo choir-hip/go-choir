@@ -208,6 +208,7 @@ internal/sourcefetch
 internal/sourcegraph
 internal/sourceproj
 internal/sources
+internal/speechcache
 internal/speechsplit
 internal/steptrace
 internal/store

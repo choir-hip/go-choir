@@ -64,7 +64,7 @@ shared with the Swift twin by fixtures `23`, `24`, `32`): `id` 64; `title`
 300; `text` 8 KB; `source.ref` and `source.url` 2048 (real feed and enclosure
 URLs run long), `source.label` and `clip_id` 512; at most 12 `cites`, each
 `ref` 2048 and `label` 512; `between` ids 64; `forecast.p_heard` in 0 to 1,
-`caused_by` and `claim_id` 160; `ended.at` and `air_at` 40; `origin` 160;
+`caused_by` and `claim_id` 160; `ended.at`, `air_at` and `updated_at` 40; `origin` 160;
 `est_seconds` 0 to 86400; and the entry at most 32 KB **as a record carries
 it**: the entry's compact JSON (HTML escaping off) marshalled as a JSON string,
 as a record body is, minus the two quotes. So a plain ASCII byte costs 1, `<`
@@ -211,6 +211,11 @@ Residuals:
   recorded in the types and on the tape, not interpreted: the reducer neither
   sets nor reads them (fixture `25`). Rule 8 and the `revision` increment are
   not built.
+- **The 2026-12-20 addition** (K17 S2): `updated_at` on an entry, the RFC 3339
+  time the story the entry tells was last published, copied by the programme
+  route from the desk candidate onto the entry it places. Recorded, bounded to
+  40 bytes, not interpreted; a phone that does not know it ignores it. The thin
+  client routes show it ([autoradio-thin-client.md](autoradio-thin-client.md)).
 - Reducer bounds, listed above, are part of the interface (fixtures `23`,
   `24`, `32`), as are two op-shape rules (an `entry` on any op but `place`,
   and `text` on any op but `rewrite`, are `invalid`) and the sheet field

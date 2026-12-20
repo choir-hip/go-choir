@@ -202,6 +202,8 @@ type APIHandler struct {
 	// notebook is Texture's notebook service (the grants notebook.read and
 	// notebook.patch); set at route registration, nil in tests that have none.
 	notebook notebook.Service
+	// thinState is the thin-client speech cache (api_autoradio_thin.go).
+	thinState
 }
 
 // NewAPIHandler creates an APIHandler for the given runtime.

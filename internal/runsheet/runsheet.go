@@ -251,6 +251,12 @@ type Entry struct {
 	AirAt    string `json:"air_at,omitempty"`
 	Origin   string `json:"origin,omitempty"`
 	Revision int    `json:"revision,omitempty"`
+	// UpdatedAt is the 2026-12-20 addition (K17 S2): when the story this entry
+	// tells was last published (RFC 3339), as the desk's candidate carried it,
+	// so a thin client can show a story's true age. Recorded, not interpreted:
+	// the reducer only bounds it, and a phone that does not know the field
+	// ignores it.
+	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
 // RunSheet is the ordered list: heard/skipped tail (most recent 50), the entry

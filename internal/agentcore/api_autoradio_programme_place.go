@@ -149,6 +149,9 @@ func (c *programmeCall) programmeEntry(s *programmeSegment) (runsheet.Entry, boo
 	for _, ct := range e.Cites {
 		if kind != runsheet.KindTake && strings.HasPrefix(ct.Ref, "pub:") {
 			e.Source = &runsheet.Source{Ref: ct.Ref, Label: ct.Label}
+			// The story's own age travels with the entry (K17 S2), so a thin
+			// client shows when it was published without asking the desk.
+			e.UpdatedAt = c.candidateUpdatedAt(ct.Ref)
 			break
 		}
 	}
@@ -169,6 +172,17 @@ func (c *programmeCall) programmeEntry(s *programmeSegment) (runsheet.Entry, boo
 		e.Forecast = &runsheet.Forecast{PHeard: s.P, CausedBy: cutBytes(s.CausedBy, runsheet.MaxShortBytes), ClaimID: s.ClaimID}
 	}
 	return e, true
+}
+
+// candidateUpdatedAt is the updated_at of the request candidate a ref names, or
+// empty (a take, or a ref the request did not carry).
+func (c *programmeCall) candidateUpdatedAt(ref string) string {
+	for i := range c.req.Candidates {
+		if c.req.Candidates[i].ref == ref {
+			return c.req.Candidates[i].UpdatedAt
+		}
+	}
+	return ""
 }
 
 // placeOnSheet puts the segment's entry at the end of the sheet, by the desk.

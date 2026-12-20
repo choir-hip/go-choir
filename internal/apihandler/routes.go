@@ -33,6 +33,11 @@ func RegisterRoutes(s *server.Server, h *agentcore.APIHandler, texture *textureo
 	s.HandleFunc("/api/autoradio/sheet", h.HandleAutoradioSheet)
 	s.HandleFunc("/api/autoradio/sheet/ops", h.HandleAutoradioSheetOps)
 	s.HandleFunc("/api/autoradio/sheet/stream", h.HandleAutoradioSheetStream)
+	// The thin-client views of the same run sheet, and the server-side speech
+	// cache (K17 S2, docs/reference/autoradio-thin-client.md).
+	s.HandleFunc("/api/autoradio/thin/programme", h.HandleAutoradioThinProgramme)
+	s.HandleFunc("/api/autoradio/thin/queue", h.HandleAutoradioThinQueue)
+	s.HandleFunc("/api/autoradio/thin/speech/", h.HandleAutoradioThinSpeech)
 	s.HandleFunc("/api/autoradio/learning", h.HandleAutoradioLearning)
 	s.HandleFunc("/api/autoradio/steer", h.HandleAutoradioSteer)
 	s.HandleFunc("/api/autoradio/feedback", h.HandleAutoradioFeedback)

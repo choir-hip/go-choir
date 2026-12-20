@@ -244,7 +244,7 @@ func validEntry(e *Entry) bool {
 		return false
 	}
 	if e.EstSeconds < 0 || e.EstSeconds > MaxEstSeconds || e.Revision < 0 ||
-		len(e.AirAt) > MaxTimeBytes || len(e.Origin) > MaxShortBytes {
+		len(e.AirAt) > MaxTimeBytes || len(e.UpdatedAt) > MaxTimeBytes || len(e.Origin) > MaxShortBytes {
 		return false
 	}
 	if s := e.Source; s != nil {

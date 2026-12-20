@@ -67,6 +67,9 @@ func TestRegisterRoutesPreservesCanonicalTable(t *testing.T) {
 		"/api/autoradio/sheet",
 		"/api/autoradio/sheet/ops",
 		"/api/autoradio/sheet/stream",
+		"/api/autoradio/thin/programme",
+		"/api/autoradio/thin/queue",
+		"/api/autoradio/thin/speech/entry-1",
 		"/api/autoradio/learning",
 		"/api/autoradio/steer",
 		"/api/autoradio/feedback",
@@ -143,6 +146,42 @@ func TestRegisterRoutesGatesTestAPIs(t *testing.T) {
 	disabled.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("PUT /api/prompts/* while test APIs disabled = %d, want 404", rec.Code)
+	}
+}
+
+// K17 S2: the thin-client Autoradio routes are signed-in only. A stranger's
+// request is a 401 whether or not the entry exists, and nothing is written.
+func TestThinAutoradioRoutesRequireSignIn(t *testing.T) {
+	t.Parallel()
+	srv := server.NewServer("apihandler-thin-autoradio-test", "0")
+	registerRoutesForTest(t, srv, false)
+	for _, path := range []string{
+		"/api/autoradio/thin/programme",
+		"/api/autoradio/thin/queue",
+		"/api/autoradio/thin/speech/entry-1",
+		"/api/autoradio/thin/speech/anything-else",
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("GET %s unauthenticated = %d, want 401 (%s)", path, rec.Code, rec.Body.String())
+		}
+	}
+	// Signed in (host-sourced identity) and with nothing placed: an empty programme,
+	// and speech for an entry that does not exist is a 404, never audio.
+	req := httptest.NewRequest(http.MethodGet, "/api/autoradio/thin/programme", nil)
+	req.Header.Set("X-Authenticated-User", "owner-1")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"queue":[]`) {
+		t.Fatalf("signed-in programme = %d %s", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/autoradio/thin/speech/entry-1", nil)
+	req.Header.Set("X-Authenticated-User", "owner-1")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("signed-in speech for nothing = %d, want 404", rec.Code)
 	}
 }
 
