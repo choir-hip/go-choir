@@ -50,6 +50,8 @@ const (
 	youtubeReceiptRetention = 30 * 24 * time.Hour
 	youtubeAccessSkew       = 60 * time.Second
 	youtubeRevokeDeadline   = 15 * time.Second
+	youtubeLatestFreshTTL   = 15 * time.Minute
+	youtubeSearchFreshTTL   = 10 * time.Minute
 )
 
 // ytError is an answer the handler returns to the proxy: a status and a code.
@@ -669,12 +671,30 @@ type ytFetch func(ctx context.Context, cfg *youtubeoauth.Config, token string) (
 // read runs one typed read for the owner: live from Google when it can, else
 // the last cached row that has not reached its day-30 expiry.
 func (s *YouTubeService) read(ctx context.Context, owner, cacheKey string, fetch ytFetch) ([]byte, error) {
+	return s.readWithFreshness(ctx, owner, cacheKey, 0, fetch)
+}
+
+// readWithFreshness is read, optionally serving a fresh unexpired cached row
+// without calling Google when fetched_at + freshTTL > now. It never extends
+// expires_at on a cache hit.
+func (s *YouTubeService) readWithFreshness(ctx context.Context, owner, cacheKey string, freshTTL time.Duration, fetch ytFetch) ([]byte, error) {
 	if !s.Configured() {
 		return nil, ytErr(http.StatusServiceUnavailable, "not_configured")
 	}
 	g, err := s.activeGrant(ctx, owner)
 	if err != nil {
 		return nil, err
+	}
+	if freshTTL > 0 {
+		var cached string
+		var fetched time.Time
+		now := s.now()
+		if err := s.db().QueryRowContext(ctx, `SELECT body, fetched_at FROM youtube_cache WHERE owner_id = ? AND grant_epoch = ? AND cache_key = ? AND expires_at > ?`,
+			g.Owner, g.Epoch, cacheKey, now).Scan(&cached, &fetched); err == nil {
+			if now.Sub(fetched) < freshTTL {
+				return envelope([]byte(cached), fetched, false), nil
+			}
+		}
 	}
 	var result any
 	var upErr error
@@ -806,6 +826,33 @@ func (s *YouTubeService) Videos(ctx context.Context, owner string, ids []string)
 	}
 	return s.read(ctx, owner, "videos:"+strings.Join(clean, ","), func(c context.Context, cfg *youtubeoauth.Config, t string) (any, error) {
 		return cfg.Videos(c, t, clean)
+	})
+}
+
+// Latest reads a merged newest-first feed of recent uploads across the user's
+// subscribed YouTube channels. Cached for youtubeLatestFreshTTL unless
+// forceRefresh is true; hard day-30 TTL and disconnect purge still apply.
+func (s *YouTubeService) Latest(ctx context.Context, owner string, forceRefresh bool) ([]byte, error) {
+	ttl := youtubeLatestFreshTTL
+	if forceRefresh {
+		ttl = 0
+	}
+	return s.readWithFreshness(ctx, owner, "latest", ttl, func(c context.Context, cfg *youtubeoauth.Config, t string) (any, error) {
+		return cfg.LatestFromSubscriptions(c, t, youtubeoauth.DefaultLatestChannels)
+	})
+}
+
+// Search queries YouTube search.list for embeddable videos (100 quota units
+// per uncached call; cached for youtubeSearchFreshTTL under an opaque hashed
+// cache key, with hard day-30 TTL and immediate purge on disconnect).
+func (s *YouTubeService) Search(ctx context.Context, owner, query, pageToken string) ([]byte, error) {
+	query = strings.TrimSpace(query)
+	if !youtubeoauth.ValidSearchQuery(query) || (pageToken != "" && !youtubeoauth.ValidPageToken(pageToken)) {
+		return nil, ytErr(http.StatusBadRequest, "youtube_bad_request")
+	}
+	cacheKey := "search:" + youtubeoauth.Hash(strings.ToLower(query)+"\x00"+pageToken)
+	return s.readWithFreshness(ctx, owner, cacheKey, youtubeSearchFreshTTL, func(c context.Context, cfg *youtubeoauth.Config, t string) (any, error) {
+		return cfg.Search(c, t, query, pageToken)
 	})
 }
 
@@ -968,6 +1015,7 @@ func (h *Handler) HandleYouTube(w http.ResponseWriter, r *http.Request) {
 		"status": http.MethodGet, "connect/start": http.MethodPost, "connect/callback": http.MethodGet,
 		"connect/inspect": http.MethodPost, "connect/redeem": http.MethodPost, "disconnect": http.MethodPost,
 		"subscriptions": http.MethodGet, "playlists": http.MethodGet, "playlist-items": http.MethodGet, "videos": http.MethodGet,
+		"latest": http.MethodGet, "search": http.MethodGet,
 	}
 	want, known := methods[route]
 	if !known {
@@ -1082,6 +1130,10 @@ func (h *Handler) HandleYouTube(w http.ResponseWriter, r *http.Request) {
 			ids = append(ids, strings.TrimSpace(id))
 		}
 		rawBytes(svc.Videos(r.Context(), owner, ids))
+	case "latest":
+		rawBytes(svc.Latest(r.Context(), owner, q.Get("refresh") == "1"))
+	case "search":
+		rawBytes(svc.Search(r.Context(), owner, q.Get("q"), q.Get("page_token")))
 	}
 }
 

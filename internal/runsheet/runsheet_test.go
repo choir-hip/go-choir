@@ -114,6 +114,34 @@ func TestUnknownOpIsAnError(t *testing.T) {
 	}
 }
 
+func TestVideoKindPlacesWithoutTextAndRoundTrips(t *testing.T) {
+	startSec := 12.0
+	v := Entry{
+		ID:         "vid-1",
+		Kind:       KindVideo,
+		PlacedBy:   ByListener,
+		State:      StateAhead,
+		Title:      "Mark Rothko lecture",
+		Source:     &Source{Ref: "youtube:dQw4w9WgXcQ", Label: "Tate", URL: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", Start: &startSec},
+		EstSeconds: 600,
+	}
+	if KindVideo.TextRequired() {
+		t.Fatal("KindVideo must not require spoken text")
+	}
+	s, r, err := Apply(RunSheet{Entries: []Entry{}}, Op{OpID: "op-v1", By: ByListener, Op: OpPlace, At: AtQueued, Entry: &v})
+	if err != nil || !r.Applied || len(s.Entries) != 1 || s.Entries[0].Kind != KindVideo {
+		t.Fatalf("place video = %+v %+v %v", s, r, err)
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded RunSheet
+	if err := json.Unmarshal(raw, &decoded); err != nil || len(decoded.Entries) != 1 || decoded.Entries[0].Kind != KindVideo {
+		t.Fatalf("round-trip video = %+v %v", decoded, err)
+	}
+}
+
 func TestAppliedOpsAreBounded(t *testing.T) {
 	s := RunSheet{Entries: []Entry{}}
 	for i := 0; i < MaxAppliedOps+10; i++ {

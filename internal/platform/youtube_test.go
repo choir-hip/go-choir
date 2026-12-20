@@ -72,6 +72,9 @@ type mockGoogle struct {
 	revokeStatus   int
 	subsPages      map[string]string // pageToken -> body
 	channelTitle   string
+	likesPlaylist  string
+	searchCalls    int
+	playlistCalls  int
 	tokenFormsSeen []url.Values
 }
 
@@ -161,6 +164,10 @@ func (g *mockGoogle) serve(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimPrefix(r.URL.Path, "/youtube/v3/") {
 		case "channels":
 			if q.Get("mine") == "true" {
+				if g.likesPlaylist != "" {
+					jsonOut(200, fmt.Sprintf(`{"items":[{"id":"UCada0000000000000000000","snippet":{"title":%q},"contentDetails":{"relatedPlaylists":{"likes":%q}}}]}`, g.channelTitle, g.likesPlaylist))
+					return
+				}
 				jsonOut(200, fmt.Sprintf(`{"items":[{"id":"UCada0000000000000000000","snippet":{"title":%q}}]}`, g.channelTitle))
 				return
 			}
@@ -184,10 +191,14 @@ func (g *mockGoogle) serve(w http.ResponseWriter, r *http.Request) {
 		case "playlists":
 			jsonOut(200, `{"nextPageToken":"PLNEXT","items":[{"id":"PL111","snippet":{"title":"Watch later","thumbnails":{"medium":{"url":"https://i.ytimg.com/p.jpg"}}},"contentDetails":{"itemCount":3},"status":{"privacyStatus":"private"}}]}`)
 		case "playlistItems":
+			g.playlistCalls++
 			jsonOut(200, `{"nextPageToken":"PINEXT","items":[
- {"id":"PI-a","snippet":{"title":"Same","position":0,"resourceId":{"videoId":"aaaaaaaaaaa"}},"contentDetails":{"videoId":"aaaaaaaaaaa"},"status":{"privacyStatus":"public"}},
- {"id":"PI-b","snippet":{"title":"Same","position":1,"resourceId":{"videoId":"aaaaaaaaaaa"}},"contentDetails":{"videoId":"aaaaaaaaaaa"},"status":{"privacyStatus":"public"}},
+ {"id":"PI-a","snippet":{"title":"Same","videoOwnerChannelTitle":"Alpha","publishedAt":"2026-12-19T12:00:00Z","position":0,"resourceId":{"videoId":"aaaaaaaaaaa"}},"contentDetails":{"videoId":"aaaaaaaaaaa"},"status":{"privacyStatus":"public"}},
+ {"id":"PI-b","snippet":{"title":"Same","videoOwnerChannelTitle":"Alpha","publishedAt":"2026-12-18T12:00:00Z","position":1,"resourceId":{"videoId":"aaaaaaaaaaa"}},"contentDetails":{"videoId":"aaaaaaaaaaa"},"status":{"privacyStatus":"public"}},
  {"id":"PI-c","snippet":{"title":"Private video","position":2,"resourceId":{"videoId":"bbbbbbbbbbb"}},"contentDetails":{"videoId":"bbbbbbbbbbb"},"status":{"privacyStatus":"private"}}]}`)
+		case "search":
+			g.searchCalls++
+			jsonOut(200, `{"nextPageToken":"SNEXT","items":[{"id":{"kind":"youtube#video","videoId":"eeeeeeeeeee"},"snippet":{"title":"Found Video","channelId":"UCaaaaaaaaaaaaaaaaaaaaaa","channelTitle":"Alpha","publishedAt":"2026-12-19T08:00:00Z","thumbnails":{"medium":{"url":"https://i.ytimg.com/vi/e/mqdefault.jpg"}}}}]}`)
 		case "videos":
 			jsonOut(200, `{"items":[{"id":"aaaaaaaaaaa","snippet":{"title":"Same","channelId":"UCaaaaaaaaaaaaaaaaaaaaaa","channelTitle":"A"},"contentDetails":{"duration":"PT4M5S"},"statistics":{"viewCount":"77","likeCount":"3"},"status":{"embeddable":true,"privacyStatus":"public"}}]}`)
 		default:
@@ -1305,6 +1316,90 @@ func TestYouTubeUpstreamErrorDetailNeverReachesTheClient(t *testing.T) {
 	f.g.mu.Unlock()
 	if rec = f.call(http.MethodGet, "playlists", "owner-a", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("not found = %d", rec.Code)
+	}
+	f.noLeaks()
+}
+
+func TestYouTubeLikedVideosLatestAndSearchRespectFreshnessQuotaAndPurge(t *testing.T) {
+	f := newYTFixture(t)
+	f.g.mu.Lock()
+	f.g.likesPlaylist = "LL"
+	f.g.subsPages = map[string]string{
+		"": `{"items":[{"id":"S1","snippet":{"title":"Alpha","resourceId":{"channelId":"UCaaaaaaaaaaaaaaaaaaaaaa"}}}]}`,
+	}
+	f.g.mu.Unlock()
+	f.connect("owner-a")
+
+	// 1. Playlists page 1 prepends Liked videos ("LL").
+	rec := f.call(http.MethodGet, "playlists", "owner-a", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("playlists = %d %s", rec.Code, rec.Body)
+	}
+	var pl struct {
+		Items []youtubeoauth.Playlist `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &pl); err != nil || len(pl.Items) < 2 || pl.Items[0].PlaylistID != "LL" || pl.Items[0].Title != "Liked videos" {
+		t.Fatalf("liked videos not prepended: %s", rec.Body)
+	}
+
+	// 2. Latest caches for 15 minutes; refresh=1 forces a live call; quota falls back to stale cache.
+	rec = f.call(http.MethodGet, "latest", "owner-a", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"aaaaaaaaaaa"`) || !strings.Contains(rec.Body.String(), `"stale":false`) {
+		t.Fatalf("latest 1 = %d %s", rec.Code, rec.Body)
+	}
+	f.g.mu.Lock()
+	callsAfterFirst := f.g.playlistCalls
+	f.g.mu.Unlock()
+	rec = f.call(http.MethodGet, "latest", "owner-a", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("latest cached = %d", rec.Code)
+	}
+	f.g.mu.Lock()
+	callsAfterCached := f.g.playlistCalls
+	f.g.mu.Unlock()
+	if callsAfterCached != callsAfterFirst {
+		t.Fatalf("latest freshness cache missed: %d -> %d", callsAfterFirst, callsAfterCached)
+	}
+	rec = f.call(http.MethodGet, "latest?refresh=1", "owner-a", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("latest refresh = %d", rec.Code)
+	}
+	f.g.mu.Lock()
+	callsAfterRefresh := f.g.playlistCalls
+	f.g.apiStatus, f.g.apiReason = 403, "quotaExceeded"
+	f.g.mu.Unlock()
+	if callsAfterRefresh <= callsAfterCached {
+		t.Fatalf("refresh=1 did not bypass freshness cache")
+	}
+	rec = f.call(http.MethodGet, "latest?refresh=1", "owner-a", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"stale":true`) {
+		t.Fatalf("latest stale fallback = %d %s", rec.Code, rec.Body)
+	}
+
+	// 3. Search validates q, caches for 10 minutes, and is purged on disconnect.
+	f.g.mu.Lock()
+	f.g.apiStatus, f.g.apiReason = 0, ""
+	f.g.mu.Unlock()
+	if bad := f.call(http.MethodGet, "search?q=", "owner-a", nil); bad.Code != http.StatusBadRequest {
+		t.Fatalf("empty search = %d", bad.Code)
+	}
+	rec = f.call(http.MethodGet, "search?q=Rothko", "owner-a", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"eeeeeeeeeee"`) {
+		t.Fatalf("search 1 = %d %s", rec.Code, rec.Body)
+	}
+	rec = f.call(http.MethodGet, "search?q=rothko", "owner-a", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search 2 = %d", rec.Code)
+	}
+	f.g.mu.Lock()
+	sc := f.g.searchCalls
+	f.g.mu.Unlock()
+	if sc != 1 {
+		t.Fatalf("search freshness cache missed: searchCalls=%d", sc)
+	}
+	f.call(http.MethodPost, "disconnect", "owner-a", map[string]string{})
+	if n := f.count("youtube_cache", "owner-a"); n != 0 {
+		t.Fatalf("disconnect left %d cache rows (latest/search)", n)
 	}
 	f.noLeaks()
 }

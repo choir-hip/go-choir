@@ -285,4 +285,125 @@ func TestStrictIdentifierValidation(t *testing.T) {
 	if !ValidPageToken("CAoQAA") || ValidPageToken("a b") || ValidPageToken("") || ValidPageToken(strings.Repeat("a", 513)) {
 		t.Fatal("page token validation wrong")
 	}
+	if !ValidSearchQuery("mark rothko") || ValidSearchQuery("") || ValidSearchQuery("   ") || ValidSearchQuery("bad\x00query") || ValidSearchQuery(strings.Repeat("a", MaxSearchQueryRunes+1)) {
+		t.Fatal("search query validation wrong")
+	}
+}
+
+func TestPlaylistsPrependsLikedVideosOnFirstPageOnly(t *testing.T) {
+	c := tlsConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/youtube/v3/channels":
+			_, _ = w.Write([]byte(`{"items":[{"id":"UCmine","snippet":{"title":"Mine"},"contentDetails":{"relatedPlaylists":{"likes":"LL"}}}]}`))
+		case "/youtube/v3/playlists":
+			if r.URL.Query().Get("pageToken") == "P2" {
+				_, _ = w.Write([]byte(`{"items":[{"id":"PL2","snippet":{"title":"Second"},"status":{"privacyStatus":"public"}}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"nextPageToken":"P2","items":[{"id":"PL1","snippet":{"title":"First"},"status":{"privacyStatus":"private"}}]}`))
+		}
+	}))
+	p1, err := c.Playlists(context.Background(), "AT", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p1.Items) != 2 || p1.Items[0].PlaylistID != "LL" || p1.Items[0].Title != "Liked videos" || p1.Items[1].PlaylistID != "PL1" {
+		t.Fatalf("page 1 = %+v", p1.Items)
+	}
+	p2, err := c.Playlists(context.Background(), "AT", "P2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p2.Items) != 1 || p2.Items[0].PlaylistID != "PL2" {
+		t.Fatalf("page 2 duplicated liked videos: %+v", p2.Items)
+	}
+}
+
+func TestSearchValidatesQueryAndReturnsEmbeddableVideos(t *testing.T) {
+	var sawEmbeddable, sawType string
+	c := tlsConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/youtube/v3/search" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		sawEmbeddable = r.URL.Query().Get("videoEmbeddable")
+		sawType = r.URL.Query().Get("type")
+		_, _ = w.Write([]byte(`{"nextPageToken":"S2","items":[
+			{"id":{"kind":"youtube#video","videoId":"aaaaaaaaaaa"},"snippet":{"title":"Talk","channelId":"UC1","channelTitle":"Ch1","publishedAt":"2026-12-19T10:00:00Z","thumbnails":{"medium":{"url":"https://i.ytimg.com/vi/a/mqdefault.jpg"}}}},
+			{"id":{"kind":"youtube#channel","channelId":"UC2"},"snippet":{"title":"Channel Result"}},
+			{"id":{"kind":"youtube#video","videoId":"bad"},"snippet":{"title":"Bad ID"}}
+		]}`))
+	}))
+	if _, err := c.Search(context.Background(), "AT", "   ", ""); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("empty query err = %v", err)
+	}
+	res, err := c.Search(context.Background(), "AT", "rothko", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sawEmbeddable != "true" || sawType != "video" {
+		t.Fatalf("params embeddable=%q type=%q", sawEmbeddable, sawType)
+	}
+	if len(res.Items) != 1 || res.Items[0].VideoID != "aaaaaaaaaaa" || res.NextPageToken != "S2" {
+		t.Fatalf("search = %+v", res)
+	}
+}
+
+func TestLatestFromSubscriptionsMergesSortsDedupesAndHandlesErrors(t *testing.T) {
+	c := tlsConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/youtube/v3/subscriptions":
+			_, _ = w.Write([]byte(`{"items":[
+				{"id":"S1","snippet":{"title":"Alpha","resourceId":{"channelId":"UCaaaaaaaaaaaaaaaaaaaaaa"}}},
+				{"id":"S2","snippet":{"title":"Beta","resourceId":{"channelId":"UCbbbbbbbbbbbbbbbbbbbbbb"}}},
+				{"id":"S3","snippet":{"title":"Empty","resourceId":{"channelId":"UCcccccccccccccccccccccc"}}}
+			]}`))
+		case "/youtube/v3/channels":
+			_, _ = w.Write([]byte(`{"items":[
+				{"id":"UCaaaaaaaaaaaaaaaaaaaaaa","contentDetails":{"relatedPlaylists":{"uploads":"UUaaaaaaaaaaaaaaaaaaaaaa"}}},
+				{"id":"UCbbbbbbbbbbbbbbbbbbbbbb","contentDetails":{"relatedPlaylists":{"uploads":"UUbbbbbbbbbbbbbbbbbbbbbb"}}},
+				{"id":"UCcccccccccccccccccccccc","contentDetails":{"relatedPlaylists":{"uploads":"UUcccccccccccccccccccccc"}}}
+			]}`))
+		case "/youtube/v3/playlistItems":
+			switch r.URL.Query().Get("playlistId") {
+			case "UUaaaaaaaaaaaaaaaaaaaaaa":
+				_, _ = w.Write([]byte(`{"items":[
+					{"id":"P1","snippet":{"title":"Older","videoOwnerChannelTitle":"Alpha","publishedAt":"2026-12-18T10:00:00Z","resourceId":{"videoId":"aaaaaaaaaaa"}},"contentDetails":{"videoId":"aaaaaaaaaaa"},"status":{"privacyStatus":"public"}},
+					{"id":"P2","snippet":{"title":"Shared","videoOwnerChannelTitle":"Alpha","publishedAt":"2026-12-19T12:00:00Z","resourceId":{"videoId":"ddddddddddd"}},"contentDetails":{"videoId":"ddddddddddd"},"status":{"privacyStatus":"public"}}
+				]}`))
+			case "UUbbbbbbbbbbbbbbbbbbbbbb":
+				_, _ = w.Write([]byte(`{"items":[
+					{"id":"P3","snippet":{"title":"Newest","videoOwnerChannelTitle":"Beta","publishedAt":"2026-12-20T01:00:00Z","resourceId":{"videoId":"bbbbbbbbbbb"}},"contentDetails":{"videoId":"bbbbbbbbbbb"},"status":{"privacyStatus":"public"}},
+					{"id":"P4","snippet":{"title":"Shared Dup","videoOwnerChannelTitle":"Beta","publishedAt":"2026-12-19T11:00:00Z","resourceId":{"videoId":"ddddddddddd"}},"contentDetails":{"videoId":"ddddddddddd"},"status":{"privacyStatus":"public"}}
+				]}`))
+			case "UUcccccccccccccccccccccc":
+				w.WriteHeader(404)
+				_, _ = w.Write([]byte(`{"error":{"code":404,"errors":[{"reason":"playlistNotFound"}]}}`))
+			}
+		}
+	}))
+	page, err := c.LatestFromSubscriptions(context.Background(), "AT", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.ChannelsChecked != 3 || len(page.Items) != 3 {
+		t.Fatalf("latest = %+v", page)
+	}
+	if page.Items[0].VideoID != "bbbbbbbbbbb" || page.Items[1].VideoID != "ddddddddddd" || page.Items[2].VideoID != "aaaaaaaaaaa" {
+		t.Fatalf("order/dedupe wrong: %+v", page.Items)
+	}
+	// All uploads playlists returning 500 must fail (so caller serves stale cache instead of overwriting with empty).
+	cFail := tlsConfig(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/youtube/v3/subscriptions":
+			_, _ = w.Write([]byte(`{"items":[{"id":"S1","snippet":{"title":"Alpha","resourceId":{"channelId":"UCaaaaaaaaaaaaaaaaaaaaaa"}}}]}`))
+		case "/youtube/v3/channels":
+			_, _ = w.Write([]byte(`{"items":[{"id":"UCaaaaaaaaaaaaaaaaaaaaaa","contentDetails":{"relatedPlaylists":{"uploads":"UUaaaaaaaaaaaaaaaaaaaaaa"}}}]}`))
+		case "/youtube/v3/playlistItems":
+			w.WriteHeader(503)
+			_, _ = w.Write([]byte(`{"error":{"code":503}}`))
+		}
+	}))
+	if _, err := cFail.LatestFromSubscriptions(context.Background(), "AT", 10); !errors.Is(err, ErrTransient) {
+		t.Fatalf("all-transient err = %v, want ErrTransient", err)
+	}
 }

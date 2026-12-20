@@ -123,12 +123,24 @@ func TestYouTubeRoutesNeedASessionAndForwardOnlyWhatTheyShould(t *testing.T) {
 		t.Fatalf("Cache-Control = %q", cc)
 	}
 
-	// 3. only the three parameters are forwarded.
+	// 3. only allowlisted parameters are forwarded (including latest & search).
 	if w := do(http.MethodGet, "/api/platform/youtube/playlist-items?playlist_id=PL1&page_token=ab&access_token=x&key=y", "", "", true, false); w.Code != http.StatusOK {
 		t.Fatalf("playlist-items = %d", w.Code)
 	}
 	if got := seen[len(seen)-1]; got != "GET /internal/platform/youtube/playlist-items?page_token=ab&playlist_id=PL1 body=" {
 		t.Fatalf("corpusd saw %q", got)
+	}
+	if w := do(http.MethodGet, "/api/platform/youtube/latest?refresh=1&evil=1", "", "", true, false); w.Code != http.StatusOK {
+		t.Fatalf("latest = %d", w.Code)
+	}
+	if got := seen[len(seen)-1]; got != "GET /internal/platform/youtube/latest?refresh=1 body=" {
+		t.Fatalf("latest forwarded %q", got)
+	}
+	if w := do(http.MethodGet, "/api/platform/youtube/search?q=rothko&page_token=S2&evil=1", "", "", true, false); w.Code != http.StatusOK {
+		t.Fatalf("search = %d", w.Code)
+	}
+	if got := seen[len(seen)-1]; got != "GET /internal/platform/youtube/search?page_token=S2&q=rothko body=" {
+		t.Fatalf("search forwarded %q", got)
 	}
 
 	// 4. the callback needs no session and redirects to what corpusd chose.

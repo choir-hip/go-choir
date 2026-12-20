@@ -35,10 +35,11 @@ var youtubeRoutes = map[string]string{
 	"status": http.MethodGet, "connect/start": http.MethodPost, "connect/callback": http.MethodGet,
 	"connect/inspect": http.MethodPost, "connect/redeem": http.MethodPost, "disconnect": http.MethodPost,
 	"subscriptions": http.MethodGet, "playlists": http.MethodGet, "playlist-items": http.MethodGet, "videos": http.MethodGet,
+	"latest": http.MethodGet, "search": http.MethodGet,
 }
 
 // youtubeQueryParams are the only query parameters forwarded to a read.
-var youtubeQueryParams = []string{"page_token", "playlist_id", "ids"}
+var youtubeQueryParams = []string{"page_token", "playlist_id", "ids", "q", "refresh"}
 
 func isYouTubePath(path string) bool { return strings.HasPrefix(path, youtubePublicPrefix) }
 

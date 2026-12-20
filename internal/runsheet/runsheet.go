@@ -66,6 +66,7 @@ const (
 	KindClip       Kind = "clip"
 	KindTake       Kind = "take"
 	KindEpisode    Kind = "episode"
+	KindVideo      Kind = "video"
 	KindPage       Kind = "page"
 	KindDocument   Kind = "document"
 	KindMail       Kind = "mail"
@@ -74,7 +75,7 @@ const (
 )
 
 var kinds = map[Kind]bool{KindOpening: true, KindTransition: true, KindStory: true, KindClip: true, KindTake: true,
-	KindEpisode: true, KindPage: true, KindDocument: true, KindMail: true, KindResult: true, KindAnswer: true}
+	KindEpisode: true, KindVideo: true, KindPage: true, KindDocument: true, KindMail: true, KindResult: true, KindAnswer: true}
 
 func (k Kind) valid() bool { return kinds[k] }
 func (k *Kind) UnmarshalJSON(b []byte) error {
