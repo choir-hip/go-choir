@@ -30,7 +30,7 @@ final class FakeEngine: PlaybackEngine {
     func endSpokenAfterCurrentBlock() { log.append("endAfterBlock") }
     func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String) async -> Bool {
         artworks.append(artwork)
-        log.append("remote:\(url.lastPathComponent):\(start ?? -1):\(end ?? -1)"); return true
+        log.append("remote:\(url.lastPathComponent):\(start ?? -1):\(end ?? -1)"); return !failRemoteLastPath.contains(url.lastPathComponent)
     }
     func pauseRemote() { log.append("pauseRemote") }
     func resumeRemote() { log.append("resumeRemote") }
@@ -43,8 +43,31 @@ final class FakeEngine: PlaybackEngine {
     func setRemoteLevel(_ l: PlayLevel) {}
     func remoteDuration(url: URL, deadline: TimeInterval) async -> Double? { log.append("duration"); return duration }
     var speaks: [String] { log.filter { $0.hasPrefix("speak:") } }
+    var failRemoteLastPath: Set<String> = []
 }
 
+
+/// A deterministic draggable clip locator for the deck tests: records each call, can hold `locate` on a continuation, and counts discards and wipes.
+final class DeckFakeClipLocator: ClipLocating, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _located: [String] = [], _discarded: [String] = [], _cancelled: [String] = [], _wiped = 0
+    private let result: ClipLocation
+    var hold: (() async -> Void)?
+    var respectCancellation = false
+    init(_ result: ClipLocation) { self.result = result }
+    var located: [String] { lock.lock(); defer { lock.unlock() }; return _located }
+    var discarded: [String] { lock.lock(); defer { lock.unlock() }; return _discarded }
+    var cancelled: [String] { lock.lock(); defer { lock.unlock() }; return _cancelled }
+    var wiped: Int { lock.lock(); defer { lock.unlock() }; return _wiped }
+    func locate(_ clip: PodcastClip) async -> ClipLocation {
+        lock.lock(); _located.append(clip.clipID); let h = hold; let r = result; lock.unlock()
+        await h?()
+        if respectCancellation && Task.isCancelled { lock.lock(); _cancelled.append(clip.clipID); lock.unlock(); return .refused("cancelled") }
+        return r
+    }
+    func discard(_ clip: PodcastClip) { lock.lock(); _discarded.append(clip.clipID); lock.unlock() }
+    func wipe() { lock.lock(); _wiped += 1; lock.unlock() }
+}
 
 // The deck (station X4). No audio is played: the engine is the run sheet tests' FakeEngine, and nothing here reaches a device.
 // Failure list, written before the code (each is a test below):
@@ -72,6 +95,249 @@ final class DeckTests: XCTestCase {
         var i = DeckItem(id: id, kind: "speech"); i.paragraphs = "One.\n\nTwo."; i.requiresPreviousHeard = requires; return i
     }
     func ends(_ d: Deck) -> [String] { d.journal.lines.filter { $0.type == "ended" }.map { "\($0.item):\($0.end):\($0.rendered)" } }
+    // 25 clip relocation by fingerprint: prefetch, play the cut file, refusals, stale locates, Keep listening, previous
+    func test26_AHeldClipIsPrefetchedOnceAndPlayedFromTheLocatedFileWithItsOffsetLogged() async {
+        let (d, e) = makeDeck()
+        let loc = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c1.mp3"), seconds: 30, offsetSeconds: 12.34, bytes: 4096, clipEndInEpisode: 142.34)))
+        d.locator = loc
+        let item = clipItem("c1", recordID: "clip-0000000000c1")
+        _ = await d.play(speech("a"))
+        d.enqueue(item)
+        await settle()
+        XCTAssertEqual(loc.located, ["clip-0000000000c1"], "prefetched while the preceding speech plays")
+        d.soundBegan()
+        d.documentEnded(id: "deck:a", anyPlayed: true)
+        await settle(); await settle()
+        XCTAssertEqual(d.current?.id, "c1")
+        XCTAssertEqual(loc.located, ["clip-0000000000c1"], "the prefetched location is reused, not fetched again")
+        XCTAssertTrue(e.log.contains("remote:clip-clip-0000000000c1.mp3:0.0:-1.0"), "plays the cut local file from 0 to its end: \(e.log)")
+        let note = d.journal.lines.first { $0.type == "system" && $0.command.hasPrefix("clip-located ") }
+        XCTAssertEqual(note?.command, "clip-located offset_s=12.34")
+        XCTAssertTrue(d.journal.lines.contains { $0.type == "sounding" && $0.item == "c1" && $0.seconds == 100 }, "sounding reports episode-time seconds (baseStart 100)")
+        d.remoteEnded(); await settle()
+        XCTAssertEqual(ends(d).last, "c1:finished:true")
+        XCTAssertEqual(loc.discarded, ["clip-0000000000c1"], "the cut file is discarded when the clip ends")
+    }
+
+    func test27_ARefusedClipFailsCleanlyAndAdvancesNeverPlayingTheRawEpisodeStart() async {
+        let (d, e) = makeDeck()
+        let loc = DeckFakeClipLocator(.refused("not in the window"))
+        d.locator = loc
+        _ = await d.play(speech("a"))
+        d.enqueue(clipItem("c1", recordID: "clip-0000000000c1"))
+        d.enqueue(speech("b"))
+        await settle()
+        d.soundBegan()
+        d.documentEnded(id: "deck:a", anyPlayed: true)
+        await settle(); await settle(); await settle()
+        XCTAssertEqual(d.current?.id, "b")
+        let failed = d.journal.lines.first { $0.type == "ended" && $0.item == "c1" }
+        XCTAssertEqual(failed?.end, "failed")
+        XCTAssertEqual(failed?.reason, "clip locate failed: not in the window")
+        XCTAssertFalse(e.log.contains { $0.hasPrefix("remote:") }, "never plays the raw DAI stream: \(e.log)")
+    }
+
+    func test28_AnUnusableClipRecordFailsCleanlyAndNeverPlaysRemote() async {
+        let (d, e) = makeDeck()
+        var bad = DeckItem(id: "c1", kind: "audio"); bad.title = "Ep"; bad.url = "https://cdn.example/ep.mp3"; bad.start = 100; bad.end = 130; bad.clipRecord = "{not json"
+        let playedBad = await d.play(bad)
+        XCTAssertFalse(playedBad)
+        let line = d.journal.lines.last { $0.type == "ended" && $0.item == "c1" }
+        XCTAssertEqual(line?.end, "failed"); XCTAssertEqual(line?.reason, "clip fingerprint unusable")
+        var noFp = clipItem("c2", recordID: "clip-0000000000c2")
+        noFp.clipRecord = clipRecordJSON(id: "clip-0000000000c2", fingerprint: false)
+        let playedNoFp = await d.play(noFp)
+        XCTAssertFalse(playedNoFp)
+        let line2 = d.journal.lines.last { $0.type == "ended" && $0.item == "c2" }
+        XCTAssertEqual(line2?.end, "failed"); XCTAssertEqual(line2?.reason, "clip fingerprint unusable")
+        XCTAssertFalse(e.log.contains { $0.hasPrefix("remote:") }, "never plays an unrelocatable clip: \(e.log)")
+    }
+
+    func test29_SkipOrWipeWhileLocatingIgnoresTheLateResultAndWipeClearsTheLocator() async {
+        let (d, e) = makeDeck()
+        let loc = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c1.mp3"), seconds: 30, offsetSeconds: 1, bytes: 10, clipEndInEpisode: 131)))
+        d.locator = loc
+        var release: CheckedContinuation<Void, Never>?
+        loc.hold = { await withCheckedContinuation { release = $0 } }
+        let playing = Task { @MainActor in await d.play(self.clipItem("c1", recordID: "clip-0000000000c1")) }
+        await settle()
+        XCTAssertEqual(loc.located, ["clip-0000000000c1"])
+        await d.act("skip")
+        release?.resume(); release = nil
+        _ = await playing.value
+        await settle()
+        XCTAssertNil(d.current)
+        XCTAssertFalse(e.log.contains { $0.hasPrefix("remote:") }, "a skipped clip is never started late: \(e.log)")
+        XCTAssertEqual(loc.discarded, ["clip-0000000000c1"], "the late located file is discarded")
+
+        let loc2 = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c2.mp3"), seconds: 30, offsetSeconds: 1, bytes: 10, clipEndInEpisode: 131)))
+        d.locator = loc2
+        var release2: CheckedContinuation<Void, Never>?
+        loc2.hold = { await withCheckedContinuation { release2 = $0 } }
+        let playing2 = Task { @MainActor in await d.play(self.clipItem("c2", recordID: "clip-0000000000c2")) }
+        await settle()
+        XCTAssertEqual(loc2.located, ["clip-0000000000c2"])
+        d.wipe()
+        XCTAssertEqual(loc2.wiped, 1, "wipe clears the locator's files")
+        release2?.resume(); release2 = nil
+        _ = await playing2.value
+        await settle()
+        XCTAssertNil(d.current); XCTAssertTrue(d.held.isEmpty)
+        XCTAssertFalse(e.log.contains { $0.hasPrefix("remote:") }, "a wiped deck never plays the old account's clip: \(e.log)")
+    }
+
+    func test30_KeepListeningOnALocatedClipDoesNotInterruptAndContinuesTheEpisodeAtTheMeasuredEnd() async {
+        let (d, e) = makeDeck()
+        let resolved = URL(string: "https://cdn.example/redirected.mp3")!
+        let loc = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c1.mp3"), seconds: 30, offsetSeconds: -60, bytes: 1000, resolvedURL: resolved, clipEndInEpisode: 342.5)))
+        d.locator = loc
+        _ = await d.play(clipItem("c1", recordID: "clip-0000000000c1"))
+        XCTAssertEqual(e.log.filter { $0.hasPrefix("remote:") }.count, 1)
+        e.log = []
+        await d.act("clearEnd")
+        XCTAssertTrue(e.log.isEmpty, "Keep listening never restarts or interrupts the local clip: \(e.log)")
+        d.remoteEnded(); await settle(); await settle()
+        XCTAssertTrue(e.log.contains("remote:redirected.mp3:342.5:-1.0"), "continues on the resolved URL at clipEndInEpisode with no end: \(e.log)")
+        XCTAssertEqual(d.current?.id, "c1", "the entry continues on air through the episode")
+        XCTAssertTrue(loc.discarded.contains("clip-0000000000c1"), "the local clip file is discarded after handoff")
+
+        // A located clip with no resolved URL falls back to the record's audio URL; a plain stream keeps clearRemoteEnd unchanged.
+        let (d2, e2) = makeDeck()
+        let loc2 = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c2.mp3"), seconds: 30, offsetSeconds: 0, bytes: 1000, resolvedURL: nil, clipEndInEpisode: 130)))
+        d2.locator = loc2
+        _ = await d2.play(clipItem("c2", recordID: "clip-0000000000c2"))
+        await d2.act("clearEnd")
+        d2.remoteEnded(); await settle(); await settle()
+        XCTAssertTrue(e2.log.contains("remote:ep.mp3:130.0:-1.0"), "falls back to the record's audio_url: \(e2.log)")
+        let (d3, e3) = makeDeck()
+        var plain = DeckItem(id: "plain", kind: "audio"); plain.url = "https://cdn.example/ep.mp3"; plain.start = 10; plain.end = 40
+        _ = await d3.play(plain)
+        await d3.act("clearEnd")
+        XCTAssertTrue(e3.log.contains("clearEnd"), "a non-located stream still clears the remote end in place")
+    }
+
+    func test31_RemotePreviousOnALocatedClipSeeksToZeroNotTheEpisodeStart() async {
+        let (d, e) = makeDeck()
+        let loc = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c1.mp3"), seconds: 30, offsetSeconds: 0, bytes: 100, clipEndInEpisode: 130)))
+        d.locator = loc
+        _ = await d.play(clipItem("c1", recordID: "clip-0000000000c1", start: 100, end: 130))
+        e.elapsed = 22
+        d.remotePrevious()
+        XCTAssertTrue(e.log.contains("seekTo:0.0"), "the local cut clip restarts at 0: \(e.log)")
+        XCTAssertFalse(e.log.contains("seekTo:100.0"), "never seeks to the episode's start in the local cut file")
+    }
+
+    func test32_ALocatedClipReportsEpisodeTimeAndDurationAndResumesAtItsPlace() async {
+        let (d, e) = makeDeck()
+        let loc = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c1.mp3"), seconds: 30, offsetSeconds: 0, bytes: 100, clipEndInEpisode: 130)))
+        d.locator = loc
+        var item = clipItem("c1", recordID: "clip-0000000000c1", start: 100, end: 130)
+        item.seconds = 112
+        _ = await d.play(item)
+        XCTAssertTrue(e.log.contains("remote:clip-clip-0000000000c1.mp3:12.0:-1.0"), "resume mapped from episode time into the cut file: \(e.log)")
+        XCTAssertEqual(d.journal.lines.first { $0.type == "sounding" && $0.item == "c1" }?.seconds, 112)
+        e.elapsed = 12.5
+        let snap = d.snapshot()
+        XCTAssertEqual(snap.seconds, 112.5, accuracy: 0.001)
+        XCTAssertEqual(snap.duration, 900, accuracy: 0.001, "the episode's own file length")
+        let ck = d.clock()
+        XCTAssertEqual(ck.seconds, 112.5, accuracy: 0.001)
+        XCTAssertEqual(ck.duration, 900, accuracy: 0.001)
+        d.remoteEnded(); await settle()
+        let end = d.journal.lines.last { $0.type == "ended" && $0.item == "c1" }
+        XCTAssertEqual(end?.seconds ?? 0, 112.5, accuracy: 0.001, "settle sees episode-time position")
+
+        let (d2, e2) = makeDeck()
+        let loc2 = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c2.mp3"), seconds: 30, offsetSeconds: 0, bytes: 100, clipEndInEpisode: 130)))
+        d2.locator = loc2
+        var late = clipItem("c2", recordID: "clip-0000000000c2", start: 100, end: 130)
+        late.seconds = 200
+        _ = await d2.play(late)
+        XCTAssertTrue(e2.log.contains("remote:clip-clip-0000000000c2.mp3:29.5:-1.0"), "resume never seeks past the cut file's end: \(e2.log)")
+    }
+
+    func test33_PlayStopsTheOldEngineBeforeASlowLocateAndIgnoresItsLateEnd() async {
+        let (d, e) = makeDeck()
+        var old = DeckItem(id: "old", kind: "audio"); old.url = "https://cdn.example/old.mp3"
+        _ = await d.play(old)
+        e.log = []
+        let loc = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c1.mp3"), seconds: 30, offsetSeconds: 0, bytes: 100, clipEndInEpisode: 130)))
+        d.locator = loc
+        var release: CheckedContinuation<Void, Never>?
+        loc.hold = { await withCheckedContinuation { release = $0 } }
+        let playing = Task { @MainActor in await d.play(self.clipItem("c1", recordID: "clip-0000000000c1")) }
+        await settle()
+        XCTAssertEqual(loc.located, ["clip-0000000000c1"])
+        XCTAssertTrue(e.log.contains("stopRemote"), "the old audio is stopped before the locate await: \(e.log)")
+        XCTAssertLessThan(e.log.firstIndex(of: "stopRemote") ?? Int.max, e.log.firstIndex { $0.hasPrefix("remote:") } ?? Int.max)
+        d.remoteEnded()      // the old track's end arrives late while the clip is still being located
+        XCTAssertEqual(d.current?.id, "c1")
+        XCTAssertFalse(d.journal.lines.contains { $0.type == "ended" && $0.item == "c1" }, "a late end during the locate never completes the clip")
+        release?.resume(); release = nil
+        _ = await playing.value
+        await settle()
+        XCTAssertEqual(d.journal.lines.filter { $0.type == "ended" && $0.item == "c1" }.count, 0)
+        XCTAssertEqual(d.current?.id, "c1")
+        XCTAssertTrue(e.log.contains("remote:clip-clip-0000000000c1.mp3:0.0:-1.0"))
+    }
+
+    func test34_KeepListeningFallsBackToTheClipAudioURLAndPreviousSeeksToTheRelocatedStart() async {
+        let (d, e) = makeDeck()
+        let resolved = URL(string: "https://cdn.example/redirected.mp3")!
+        let loc = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c1.mp3"), seconds: 30, offsetSeconds: -60, bytes: 100, resolvedURL: resolved, clipEndInEpisode: 342.5)))
+        d.locator = loc
+        e.failRemoteLastPath = ["redirected.mp3"]
+        _ = await d.play(clipItem("c1", recordID: "clip-0000000000c1", start: 100, end: 130))
+        await d.act("clearEnd")
+        e.log = []
+        d.remoteEnded(); await settle(); await settle()
+        XCTAssertEqual(e.log.filter { $0.hasPrefix("remote:") }, ["remote:redirected.mp3:342.5:-1.0", "remote:ep.mp3:342.5:-1.0"], "one fallback to the record's own audio URL: \(e.log)")
+        e.log = []
+        d.remotePrevious()
+        XCTAssertTrue(e.log.contains("seekTo:40.0"), "previous returns to the relocated clip start (baseStart 100 plus offset -60): \(e.log)")
+        XCTAssertFalse(e.log.contains("seekTo:0.0")); XCTAssertFalse(e.log.contains("seekTo:100.0"))
+    }
+
+    func test35_WipeCancelsAPrefetchAndNothingPlaysLate() async {
+        let (d, e) = makeDeck()
+        let loc = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c1.mp3"), seconds: 30, offsetSeconds: 0, bytes: 100, clipEndInEpisode: 130)))
+        loc.respectCancellation = true
+        d.locator = loc
+        _ = await d.play(speech("a"))
+        var release: CheckedContinuation<Void, Never>?
+        loc.hold = { await withCheckedContinuation { release = $0 } }
+        d.enqueue(clipItem("c1", recordID: "clip-0000000000c1"))
+        await settle()
+        XCTAssertEqual(loc.located, ["clip-0000000000c1"])
+        d.wipe()
+        XCTAssertEqual(loc.wiped, 1)
+        release?.resume(); release = nil
+        await settle()
+        XCTAssertEqual(loc.cancelled, ["clip-0000000000c1"], "the prefetch task is cancelled before writing")
+        XCTAssertFalse(e.log.contains { $0.hasPrefix("remote:") }, "nothing plays for the old account: \(e.log)")
+        XCTAssertNil(d.current)
+    }
+
+    func clipRecordJSON(id: String, start: Double = 100, end: Double = 130, fingerprint: Bool = true) -> String {
+        var row: [String: Any] = ["clip_id": id, "show": "Show", "episode_title": "Ep", "episode_guid": "g", "feed_url": "https://feed.example/x.xml",
+                                  "audio_url": "https://cdn.example/ep.mp3", "duration_seconds": 900, "start": start, "end": end, "quote": "q", "support": 0.9,
+                                  "story": ["route": "/a", "version": 1, "title": "S"]]
+        if fingerprint {
+            let packed = ClipFingerprint.pack([UInt8](repeating: 8, count: ClipFingerprintRecord.frames * ClipFingerprint.bands))!
+            let b64 = Data(packed).base64EncodedString()
+            row["fingerprint"] = ["version": 1, "head": b64, "tail": b64, "head_at": start, "tail_at": end - 12, "start": start, "end": end,
+                                  "file_bytes": 1_000_000, "file_seconds": 900, "first_frame_offset": 44, "bitrate_kbps": 128, "seekable_by_bitrate": true]
+        }
+        return String(data: try! JSONSerialization.data(withJSONObject: row), encoding: .utf8)!
+    }
+
+    func clipItem(_ id: String, recordID: String, start: Double = 100, end: Double = 130) -> DeckItem {
+        var i = DeckItem(id: id, kind: "audio")
+        i.title = "Ep"; i.show = "Show"; i.url = "https://cdn.example/ep.mp3"; i.start = start; i.end = end
+        i.clipRecord = clipRecordJSON(id: recordID, start: start, end: end)
+        return i
+    }
+
     func settle() async { for _ in 0..<5 { await Task.yield() }; try? await Task.sleep(nanoseconds: 30_000_000) }
 
     // 1

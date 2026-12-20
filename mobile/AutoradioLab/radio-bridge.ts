@@ -41,7 +41,7 @@ import { cachedCandidates, episodeArtwork } from './podcast.ts';
 import { loadKept, takesOf, type Kept, type Take } from './takes.ts';
 import { seamNet } from './takes.ts';
 import { clock, now as clockNow } from './clock.ts';
-import { heldClips, type Clip } from './clips.ts';
+import { ensureClipRecord, clipRecordFor, heldClips, type Clip } from './clips.ts';
 import { recordCache, recordPlayback } from './telemetry.ts';
 import { radioPiPStop, stopPiPForWipe } from './pip-bridge.ts';
 import { decodeEntry, decodeSheet, onAirEntry, type Entry, type Sheet } from './runsheet-model.ts';
@@ -191,6 +191,8 @@ function resolvers(state: Radio): Partial<Resolvers> {
       return words && !words.image && image ? { ...words, artwork: image.url, image } : words;
     },
     artwork: (episodeId, show) => episodeArtwork(episodeId, show),
+    clipRecordSync: (clipId) => clipRecordFor(clipId),
+    clipRecord: (clipId) => ensureClipRecord(clipId),
     // The same show's podcast episode for a queued YouTube video, from the episodes already in memory (shows-normalize.ts); the lock-screen audio for it, never a request.
     twin: (v) => findAudioTwin({ title: v.title, channel: v.channel, publishedAt: v.publishedAt ?? videoPublishedOf(v.entryId, v.videoId) }, cachedCandidates()) ?? undefined,
     webPage: async (url, title) => {

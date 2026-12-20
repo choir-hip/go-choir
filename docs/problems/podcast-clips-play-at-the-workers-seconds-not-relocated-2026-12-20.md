@@ -1,7 +1,8 @@
 # Podcast clips play at the worker's seconds without fingerprint relocation (2026-12-20)
 
-Status: open. Mutation class of this record: green (docs). Recorded before the
-fix lands ([docs/memo-problem-documentation-first.md](../memo-problem-documentation-first.md)).
+Status: fixed-pending-device-proof (substrate fix written 2026-12-20; device
+proof pending). Mutation class of this record: green (docs). Recorded before
+the fix lands ([docs/memo-problem-documentation-first.md](../memo-problem-documentation-first.md)).
 
 ## Problem
 
@@ -130,3 +131,32 @@ episode resumes at the true end of the clip.
 3. **Server-side clip audio hosting (requires owner decision):** Serve cut
    clip audio from the platform/worker directly. Avoids phone relocation but
    reverses the 2026-11-17 decision not to host third-party podcast audio.
+
+## Fix (2026-12-20, orange; rollback: revert)
+
+The substrate fix (this lane's commit) wires the existing native `ClipLocator.swift` into the deck:
+
+- `DeckItem` carries an additive `clipRecord` string (the clip's server row as
+  JSON, fingerprint included) in `interface/deck.json`, `exact.json`, `deck.ts`,
+  `deck-types.contract`, `Deck.swift`, the Apple adapter and Android's
+  `DeckState.kt` / `DeckAndroid.kt`.
+- Shared Exact (`clips.ts`, `clip-play.ts`, `radio-writer.ts`, `radio-runtime.ts`,
+  `radio-bridge.ts`) always supplies the record (`clipRecordFor` / `ensureClipRecord`,
+  one deduped `GET /api/platform/podcast-clips` on a cache miss, generation-checked),
+  uses `fingerprint.start` / `fingerprint.end` instead of repaired top-level
+  times, does not hold a clip ahead until its record is usable, and refuses to
+  play a clip with no usable record when the locator is configured.
+- On iOS, `Deck.swift` prefetches `locator.locate(clip)` when a clip is enqueued,
+  plays the exact cut local file from 0 to its end (never the DAI-shifted stream
+  at the worker's seconds), logs `clip-located offset_s=<seconds>` in the deck
+  journal, discards the cut file on end/skip/wipe, and on "Keep listening"
+  (`clearEnd`) lets the local clip finish with no interruption then continues
+  the full episode at `clipEndInEpisode` on `resolvedURL ?? audio_url`. Refused
+  locates and unusable records fail cleanly and advance; the lock screen's
+  previous on a located clip seeks to 0.
+- Android carries the schema field (compiles, schema-aligned) but relocation
+  still waits for an Android-native locator (see Remaining error).
+
+Status stays `fixed-pending-device-proof` until the Build 21 device play of a
+DAI-shifted clip shows the logged `clip-located offset_s=` line and the accurate
+opening/ending (claim `20261220T0615Z-podcast-clip-relocation-wired`).

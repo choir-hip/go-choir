@@ -52,8 +52,10 @@ Apple: its host has no app-module bus).
 
 An item is scalars only (the gate refuses a name that takes an opaque payload): `id`, `kind` (`speech` or `audio`), `title`, `show`,
 `document`, `paragraphs` (the text, a blank line between paragraphs), `url`, `start`, `end` (0: to the end), `block`, `seconds`
-(where to begin), `requiresPreviousHeard`, `segment` (what a speech item is, for the voice) and `artwork` (an https address, or "": the picture the lock screen and the Dynamic Island show while it plays).
+(where to begin), `requiresPreviousHeard`, `segment` (what a speech item is, for the voice), `artwork` (an https address, or "": the picture the lock screen and the Dynamic Island show while it plays) and `clipRecord` (a podcast clip's server row as JSON, fingerprint included, when an `audio` item is a clip; "" for everything else).
 Shared code chooses `artwork` from what the phone already holds (`artwork.ts`: the episode's or show's picture from the cached feed, or a story's first image), with no request; native only fetches the address (a bounded cache, one fetch per address, 4 MiB, 8 s) and shows the app icon until it arrives and whenever there is none.
+
+A clip item is relocated by fingerprint before playback (iOS `Deck.swift` over `ClipLocator.swift`): it is prefetched while the entry before the clip plays, the deck plays the exact cut local file from 0 to its end (never the DAI-shifted served stream at the worker's seconds), journals a `system` line `clip-located offset_s=<seconds>` with the measured shift, and discards the file when the item ends, is skipped or is wiped. A refused locate or an unusable `clipRecord` fails the item cleanly and plays on; it never falls back to the raw episode timestamps. "Keep listening" (`clearEnd`) on a located clip lets the local cut file finish without interruption, then continues the full episode at `clipEndInEpisode` on the resolved URL (or the record's `audio_url`); the lock screen's previous on a located clip seeks to 0. Android carries `clipRecord` in its schema and adapter but does not relocate yet (the Android-native locator is not built).
 
 ## The rules the deck applies by itself
 

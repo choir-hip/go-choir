@@ -3,7 +3,7 @@
     "DeckItem": {
       "id": "string", "kind": "string", "title": "string", "show": "string", "document": "string",
       "paragraphs": "string", "url": "string", "start": "number", "end": "number", "block": "number",
-      "seconds": "number", "requiresPreviousHeard": "bool", "segment": "string", "artwork": "string"
+      "seconds": "number", "requiresPreviousHeard": "bool", "segment": "string", "artwork": "string", "clipRecord": "string"
     },
     "DeckEvent": {
       "seq": "number", "type": "string", "item": "string", "at": "string", "block": "number", "seconds": "number", "final": "number",

@@ -108,7 +108,11 @@ export function clipsByRoute(items: Candidate[], clips: Clip[]): Map<string, Cli
 /** What the entry builder looks a clip up by when the desk leads one in: only the clips the request carried. */
 export function clipLookup(items: Candidate[], found: Map<string, Clip[]>): (id: string) => ClipInfo | undefined {
   const by = new Map<string, ClipInfo>();
-  for (const c of items) for (const k of found.get(c.route) ?? []) by.set(k.clipID, { clip_id: k.clipID, show: k.show, audio_url: k.audioURL, start: k.start, end: k.end, seconds: k.end - k.start, route: k.route, version: c.version, story_title: k.storyTitle, episode_title: k.episodeTitle, relocatable: usable(k.fingerprint) });
+  for (const c of items) for (const k of found.get(c.route) ?? []) {
+    const bound = usable(k.fingerprint) ? k.fingerprint! : null;
+    const start = bound ? bound.start : k.start, end = bound ? bound.end : k.end;
+    by.set(k.clipID, { clip_id: k.clipID, show: k.show, audio_url: k.audioURL, start, end, seconds: end - start, route: k.route, version: c.version, story_title: k.storyTitle, episode_title: k.episodeTitle, relocatable: bound !== null });
+  }
   return (id) => by.get(id);
 }
 

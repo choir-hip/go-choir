@@ -17,6 +17,8 @@ data class DeckItem(
     val segment: String = "",
     /** The https address of the picture the media notification and lock screen show while this plays; "" keeps the app's own artwork. Shared code chooses it (artwork.ts). */
     val artwork: String = "",
+    /** A podcast clip's server row as JSON (fingerprint included) when this is a clip; "" for everything else. */
+    val clipRecord: String = "",
 ) {
     val paragraphList: List<String>
         get() = paragraphs.split("\n\n").map { it.trim() }.filter { it.isNotEmpty() }

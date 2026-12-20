@@ -12,6 +12,7 @@ extension AutoradioModule {
         i.start = num(a, "start"); i.end = num(a, "end"); i.block = Int(num(a, "block")); i.seconds = num(a, "seconds")
         i.requiresPreviousHeard = (a["requiresPreviousHeard"] as? Bool) ?? false; i.segment = a["segment"] as? String ?? ""
         i.artwork = a["artwork"] as? String ?? "" // the lock screen / Dynamic Island picture; the https address shared code chose (artwork.ts); native only shows it
+        i.clipRecord = a["clipRecord"] as? String ?? "" // a podcast clip's server row (fingerprint included) for the deck's native locator; "" for other audio
         return i
     }
 

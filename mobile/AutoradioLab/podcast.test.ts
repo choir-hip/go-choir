@@ -245,6 +245,20 @@ describe('5 unplayed, resume, finished', () => {
     e = await P.podcastEpisode(epArgs(M.episodeAddress(FEED_URL, 'guid-1')), storage); expect(e.hasResume).toBe(false);
     expect((await home()).shows[0].unplayedCount).toBe(2);
   });
+  test('a bounded clip playhead never overwrites the episode position or marks it finished', async () => {
+    await P.podcastSubscribe(FEED_URL, storage);
+    const key = M.episodeKey(FEED_URL, 'guid-1');
+    await P.podcastPlayhead({ id: key, clip: false, elapsed: 120, duration: 3723 }, storage);
+    const before = await P.positionOf(key, storage);
+    const rev0 = (await P.podcastPlayhead({ id: key, clip: false, elapsed: 122, duration: 3723 }, storage)).rev;
+    const r = await P.podcastPlayhead({ id: key, clip: true, elapsed: 3712, duration: 3723 }, storage);
+    expect(r.rev).toBe(rev0);
+    expect(await P.positionOf(key, storage)).toEqual(before);
+    expect((await P.positionOf(key, storage))?.finished).toBe(false);
+    const other = M.episodeKey(FEED_URL, 'guid-2');
+    await P.podcastPlayhead({ id: other, clip: true, elapsed: 10, duration: 2710 }, storage);
+    expect(await P.positionOf(other, storage)).toBeNull();
+  });
   test('4 a position for an id that is not a podcast key is ignored; progress under 5 s is not kept apart', async () => {
     await P.podcastPlayhead({ id: 'not-a-pod-id', clip: false, elapsed: 50, duration: 100 }, storage);
     expect(await P.positionOf('not-a-pod-id', storage)).toBeNull();

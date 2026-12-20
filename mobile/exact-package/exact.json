@@ -93,7 +93,8 @@
       "seconds": "number",
       "requiresPreviousHeard": "bool",
       "segment": "string",
-      "artwork": "string"
+      "artwork": "string",
+      "clipRecord": "string"
     },
     "DeckEvent": {
       "seq": "number",

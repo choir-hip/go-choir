@@ -105,6 +105,8 @@ public struct DeckItem: Equatable, Sendable {
     public var segment = ""
     /// The https address of the picture the lock screen and the Dynamic Island show while this plays; "" is the app icon. Shared code chooses it (artwork.ts); native only shows it.
     public var artwork = ""
+    /// A podcast clip's server row as JSON (fingerprint included), when this audio item is a clip; native relocates it before playing. Empty for everything else.
+    public var clipRecord = ""
     public init(id: String, kind: String) { self.id = id; self.kind = kind }
     var paragraphList: [String] { paragraphs.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
     var documentID: String { document.isEmpty ? "deck:" + id : document }
@@ -400,6 +402,8 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
 
     public let journal: DeckJournal
     public var engine: PlaybackEngine?
+    /// Relocates a podcast clip by fingerprint before playback (ClipLocator.shared in the app; injectable for tests).
+    public var locator: ClipLocating = ClipLocator.shared
     /// Called before every start the deck makes itself: the host claims the audio session and readies the engine. nil: ready; else why not.
     public var sessionReady: ((String) async -> String?)?
     public var onChange: (() -> Void)?
@@ -408,6 +412,19 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
 
     public private(set) var current: DeckItem?
     public private(set) var held: [DeckItem] = []
+    private struct Prefetch {
+        let token: UUID
+        let task: Task<ClipLocation, Never>
+        init(_ task: Task<ClipLocation, Never>) { self.token = UUID(); self.task = task }
+    }
+    /// Deduplicated in-flight/completed clip locations by clip id (prefetched while the entry before the clip plays).
+    private var prefetchedClips: [String: Prefetch] = [:]
+    /// The located clip on air: the exact cut local file being played, and whether "Keep listening" was asked.
+    private var activeClip: (itemId: String, clip: PodcastClip, located: LocatedClip, kept: Bool)? = nil
+    /// Where the relocated clip begins in the served episode after "Keep listening" hands off to the full stream (for remotePrevious).
+    private var continuedClipStart: (itemId: String, episodeStart: Double)? = nil
+    /// True while an item is being started (session hold or slow clip locate): a late end of the previous engine is not this item's.
+    private var starting = false
     /// The one state of why the deck is silent. `playing` when an item is on and nothing holds it; `empty` with nothing.
     public private(set) var why: DeckWhy = .empty
     /// The current item was started by `play` or by playing on (shared code commands the deck), not by the Swift player.
@@ -424,9 +441,13 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     /// Sign-out: the item on air, the held items and the reason go with the journal, the engine stops: a late end writes nothing for the next account.
     public func wipe() {
         retryTask?.cancel(); retryTask = nil; generation += 1
+        for t in prefetchedClips.values { t.task.cancel() }
+        prefetchedClips = [:]
+        activeClip = nil; continuedClipStart = nil
         let wasPlaying = current != nil
         current = nil; held = []; why = .empty; sounded = false; commanded = false; silentRun = 0; lastHeard = false; attempts = 0
         if wasPlaying { stopEngine() }
+        locator.wipe()
         journal.wipe()
         changed()
     }
@@ -464,6 +485,17 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         let how = (how == .finished && !rendered) ? How.failed : how
         let line = journal.append("ended", item: c.id, block: block, seconds: seconds, final: final, rendered: rendered, end: how.rawValue,
                                   reason: how == .failed && reason.isEmpty ? "ended with no sound rendered" : reason)
+        if let active = activeClip, active.itemId == c.id {
+            locator.discard(active.clip)
+            prefetchedClips[active.clip.clipID]?.task.cancel()
+            prefetchedClips[active.clip.clipID] = nil
+            activeClip = nil
+        }
+        if let clip = clipOf(c) {
+            prefetchedClips[clip.clipID]?.task.cancel()
+            prefetchedClips[clip.clipID] = nil
+        }
+        continuedClipStart = nil
         current = nil; sounded = false; commanded = false; retryTask?.cancel(); retryTask = nil; attempts = 0; generation += 1
         lastHeard = how == .finished && rendered
         silentRun = rendered ? 0 : silentRun + 1
@@ -495,13 +527,18 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     public func enqueue(_ item: DeckItem, at: Int? = nil) {
         held.removeAll { $0.id == item.id }
         if let at, at >= 0, at < held.count { held.removeSubrange(at...) }
-        guard held.count < Self.heldMax else { changed(); return }
+        guard held.count < Self.heldMax else { prunePrefetched(); changed(); return }
         held.append(item)
+        if let clip = clipOf(item), prefetchedClips[clip.clipID] == nil {
+            let loc = locator
+            prefetchedClips[clip.clipID] = Prefetch(Task { await loc.locate(clip) })
+        }
+        prunePrefetched()
         if current == nil, why != .stopped { Task { @MainActor in await self.playOn() } }
         changed()
     }
 
-    public func trim(keeping n: Int) { if held.count > max(0, n) { held.removeSubrange(max(0, n)...); changed() } }
+    public func trim(keeping n: Int) { if held.count > max(0, n) { held.removeSubrange(max(0, n)...); prunePrefetched(); changed() } }
 
     public func act(_ op: String, value: Double = 0) async {
         switch op {
@@ -509,14 +546,26 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         case "resume": await resumed()
         case "stop":
             if current != nil { ended(.stopped, block: engine?.spokenPosition().block ?? 0, seconds: position().seconds) }
-            held = []; stopEngine(); why = .stopped; changed()
+            held = []; prunePrefetched(); stopEngine(); why = .stopped; changed()
         case "skip":
             if current != nil { ended(.skipped, block: engine?.spokenPosition().block ?? 0, seconds: position().seconds, final: engine?.spokenReport().final ?? 0); stopEngine() }
             await playOn()
-        case "seekTo": engine?.seekRemote(to: value)
+        case "seekTo":
+            if let c = clipOnAir() {
+                engine?.seekRemote(to: value >= c.baseStart ? max(0, min(c.located.seconds, value - c.baseStart)) : 0)
+            } else {
+                engine?.seekRemote(to: value)
+            }
         case "seekBy": engine?.seekRemote(by: value)
         case "trim": trim(keeping: Int(value))
-        case "clearEnd": engine?.clearRemoteEnd()          // "Keep listening" to a clip: it no longer ends, the episode goes on from where it is
+        case "clearEnd":
+            // "Keep listening" to a located clip: let the local cut file play to its end with no restart; the episode continues at clipEndInEpisode.
+            if var active = activeClip, active.itemId == current?.id {
+                active.kept = true
+                activeClip = active
+            } else {
+                engine?.clearRemoteEnd()          // a plain stream: the clip's end is lifted in place
+            }
         default: break
         }
     }
@@ -534,7 +583,16 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         note(remote: "previous")
         guard let c = current else { return }
         let p = position()
-        if c.kind == "audio" { engine?.seekRemote(to: c.start) } else if p.block > 0 || p.seconds >= 3 { engine?.restartSpoken() }
+        if c.kind == "audio" {
+            // A located clip is its own local cut file: its beginning is 0, not the entry's episode start.
+            if let active = activeClip, active.itemId == c.id {
+                engine?.seekRemote(to: 0)
+            } else if let cont = continuedClipStart, cont.itemId == c.id {
+                engine?.seekRemote(to: cont.episodeStart)
+            } else {
+                engine?.seekRemote(to: c.start)
+            }
+        } else if p.block > 0 || p.seconds >= 3 { engine?.restartSpoken() }
     }
 
     public func ack(through n: Int) { journal.ack(through: n); changed() }
@@ -572,10 +630,36 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     }
     /// Remote audio reached its end.
     public func remoteEnded() {
-        guard let c = current, commanded, c.kind == "audio" else { return }
+        guard let c = current, commanded, c.kind == "audio", !starting else { return }
+        if let active = activeClip, active.itemId == c.id, active.kept {
+            // "Keep listening" on a located clip: the local cut file ran out; continue the full episode at the measured clip end.
+            let clip = active.clip, loc = active.located
+            let baseStart = clip.fingerprint?.start ?? clip.start
+            activeClip = nil
+            continuedClipStart = (itemId: c.id, episodeStart: baseStart + loc.offsetSeconds)
+            locator.discard(clip)
+            prefetchedClips[clip.clipID]?.task.cancel()
+            prefetchedClips[clip.clipID] = nil
+            let url = loc.resolvedURL ?? clip.audioURL
+            let start = loc.clipEndInEpisode
+            let my = generation
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                var ok = await self.engine?.playRemote(url: url, title: c.title, show: c.show, start: start, end: nil, artwork: c.artwork) ?? false
+                // NB-3: a redirected URL the engine rejects falls back once to the record's own audio URL.
+                if !ok, let resolved = loc.resolvedURL, resolved != clip.audioURL {
+                    ok = await self.engine?.playRemote(url: clip.audioURL, title: c.title, show: c.show, start: start, end: nil, artwork: c.artwork) ?? false
+                }
+                guard my == self.generation, self.current?.id == c.id else { if ok, self.current == nil { self.stopEngine() }; return }
+                if !ok { self.finish(anyPlayed: true, seconds: baseStart + loc.seconds) }      // the clip itself was heard: end normally as finished
+            }
+            return
+        }
         let r = engine?.remotePosition()
+        let seconds: Double
+        if let c = clipOnAir() { seconds = c.baseStart + (r?.elapsed ?? 0) } else { seconds = r?.elapsed ?? 0 }
         engine?.stopRemote()
-        finish(anyPlayed: true, seconds: r?.elapsed ?? 0)
+        finish(anyPlayed: true, seconds: seconds)
     }
     /// The engine was lost in the middle of an actively playing item: held, and tried again when the session is back.
     /// Never overwrites a listener pause, system pause, or stop (otherwise an interruption ending after another app records audio would auto-resume).
@@ -616,6 +700,8 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
 
     private func begin(_ item: DeckItem) async -> Bool {
         let my = generation
+        starting = true
+        defer { starting = false }
         if let notReady = await sessionReady?(item.kind) {
             guard my == generation, current?.id == item.id else { return false }
             hold(item, why: notReady)
@@ -625,6 +711,61 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         if why == .heldSession { note(system: "session-back") }
         why = .playing
         var ok = false
+        if item.kind == "audio", !item.clipRecord.isEmpty {
+            guard let clip = PodcastClip.parse(record: item.clipRecord), clip.isRelocatable else {
+                if let broken = PodcastClip.parse(record: item.clipRecord) {
+                    prefetchedClips[broken.clipID]?.task.cancel()
+                    prefetchedClips[broken.clipID] = nil
+                }
+                ended(.failed, reason: "clip fingerprint unusable")
+                await playOn()
+                return false
+            }
+            let task: Prefetch
+            if let existing = prefetchedClips[clip.clipID] {
+                task = existing
+            } else {
+                let loc = locator
+                task = Prefetch(Task { await loc.locate(clip) })
+                prefetchedClips[clip.clipID] = task
+            }
+            // NB-1: stop the previous engine before a slow locate; its end must never be taken for this clip's.
+            stopEngine()
+            let result = await task.task.value
+            guard my == generation, current?.id == item.id else {
+                if case .located = result { locator.discard(clip) }
+                if prefetchedClips[clip.clipID]?.token == task.token { prefetchedClips[clip.clipID] = nil }
+                return false
+            }
+            switch result {
+            case .refused(let why):
+                if prefetchedClips[clip.clipID]?.token == task.token { prefetchedClips[clip.clipID] = nil }
+                locator.discard(clip)
+                ended(.failed, reason: "clip locate failed: \(why)")
+                await playOn()
+                return false
+            case .located(let loc):
+                activeClip = (itemId: item.id, clip: clip, located: loc, kept: false)
+                note(system: "clip-located offset_s=\(String(format: "%.2f", loc.offsetSeconds))")
+                let baseStart = clip.fingerprint?.start ?? clip.start
+                // Resume position is episode-time: map it back into the cut file's own seconds without seeking past its end.
+                let clipStart = item.seconds > baseStart ? min(max(0, loc.seconds - 0.5), item.seconds - baseStart) : 0
+                ok = await engine.playRemote(url: loc.file, title: item.title, show: item.show, start: clipStart, end: nil, artwork: item.artwork)
+                guard my == generation, current?.id == item.id else { if ok, current == nil { stopEngine() }; return ok }
+                if ok {
+                    soundBegan(block: 0, seconds: baseStart + clipStart)
+                } else {
+                    if let active = activeClip, active.itemId == item.id {
+                        locator.discard(active.clip)
+                        if prefetchedClips[active.clip.clipID]?.token == task.token { prefetchedClips[active.clip.clipID] = nil }
+                        activeClip = nil
+                    }
+                    ended(.failed, reason: "the engine could not start it")
+                    await playOn()
+                }
+                return ok
+            }
+        }
         if item.kind == "audio", let url = URL(string: item.url) {
             ok = await engine.playRemote(url: url, title: item.title, show: item.show, start: item.seconds > 0 ? item.seconds : (item.start > 0 ? item.start : nil), end: item.end > 0 ? item.end : nil, artwork: item.artwork)
         } else if item.kind == "speech" {
@@ -637,6 +778,23 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
             await playOn()
         }
         return ok
+    }
+
+    /// The podcast clip a deck item is, when it carries a parsed clip record.
+    private func clipOf(_ item: DeckItem) -> PodcastClip? {
+        guard item.kind == "audio", !item.clipRecord.isEmpty else { return nil }
+        return PodcastClip.parse(record: item.clipRecord)
+    }
+
+    /// Drop prefetched clips that are neither the item on air nor any held item.
+    private func prunePrefetched() {
+        var keep = Set<String>()
+        if let cur = current, let c = clipOf(cur) { keep.insert(c.clipID) }
+        for item in held { if let c = clipOf(item) { keep.insert(c.clipID) } }
+        for id in Array(prefetchedClips.keys) where !keep.contains(id) {
+            prefetchedClips[id]?.task.cancel()
+            prefetchedClips.removeValue(forKey: id)
+        }
     }
 
     /// The session cannot be taken: the item stays on air, held, no outcome; tried again at 1, 2, 4, 8, 15 s.
@@ -656,8 +814,21 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
 
     private func stopEngine() { engine?.stopRemote(); engine?.stopSpoken() }
 
+    /// The located clip on air, when the current item is playing its cut file: its episode-time start and episode duration.
+    private func clipOnAir() -> (clip: PodcastClip, located: LocatedClip, baseStart: Double, episodeDuration: Double)? {
+        guard let a = activeClip, a.itemId == current?.id else { return nil }
+        let baseStart = a.clip.fingerprint?.start ?? a.clip.start
+        let fileSeconds = a.clip.fingerprint?.fileSeconds ?? 0
+        let duration = fileSeconds > 0 ? fileSeconds : baseStart + a.located.seconds
+        return (a.clip, a.located, baseStart, duration)
+    }
+
     private func position() -> (block: Int, seconds: Double) {
-        if current?.kind == "audio" { return (0, engine?.remotePosition()?.elapsed ?? 0) }
+        if current?.kind == "audio" {
+            let local = engine?.remotePosition()?.elapsed ?? 0
+            if let c = clipOnAir() { return (0, c.baseStart + local) }
+            return (0, local)
+        }
         let r = engine?.spokenReport() ?? (block: 0, final: 0, seconds: 0)
         return (r.block, r.seconds)
     }
@@ -672,8 +843,13 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         c.item = cur.id; c.kind = cur.kind; c.playing = why == .playing
         if cur.kind == "audio" {
             let r = engine?.remotePosition()
-            c.seconds = max(0, r?.elapsed ?? 0)
-            c.duration = max(0, r?.duration ?? 0)
+            if let clip = clipOnAir() {
+                c.seconds = max(0, clip.baseStart + (r?.elapsed ?? 0))
+                c.duration = max(0, clip.episodeDuration)
+            } else {
+                c.seconds = max(0, r?.elapsed ?? 0)
+                c.duration = max(0, r?.duration ?? 0)
+            }
         } else {
             let r = engine?.spokenReport() ?? (block: 0, final: 0, seconds: 0)
             c.block = r.block
@@ -685,7 +861,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     public func snapshot() -> DeckSnapshot {
         senseSound()
         let p = position()
-        let dur = current?.kind == "audio" ? (engine?.remotePosition()?.duration ?? 0) : 0
+        let dur = current?.kind == "audio" ? (clipOnAir()?.episodeDuration ?? engine?.remotePosition()?.duration ?? 0) : 0
         var place = current?.kind == "speech" ? engine?.spokenPlace() ?? DeckPlace() : DeckPlace()
         if place.entry != current?.id { place = DeckPlace() }       // the place is for the item on air, or nothing
         return DeckSnapshot(why: why, item: current?.id ?? "", block: p.block, seconds: current == nil ? 0 : p.seconds, duration: dur, place: place,

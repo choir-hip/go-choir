@@ -696,6 +696,7 @@ export async function podcastQueue(address: string, storage: Storage | undefined
  *  platform is told what is playing once per episode. Answers a revision that changes whenever positions did, so the pages read them again. */
 export type HeadArgs = { id: string; clip: boolean; elapsed: number; duration: number };
 export async function podcastPlayhead(a: HeadArgs, storage: Storage | undefined): Promise<Result<'podcastPlayhead'>> {
+  if (a.clip) return { rev };                    // a bounded clip never overwrites the episode's saved resume position or marks it finished
   const parsed = parseEpisodeKey(a.id);
   if (!parsed || !(a.elapsed > 0)) return { rev };
   const l = await loadLibrary(storage);

@@ -10,6 +10,8 @@
 // between paragraphs, because a name's options hold no lists. `block` and `seconds` are where to begin: a paragraph index and the
 // seconds into it (speech), or `seconds` alone (audio). `requiresPreviousHeard` is the one rule the deck applies to the item
 // itself: it plays only if the item before it ended "finished" with sound rendered (a transition after a skipped story is not played).
+// `clipRecord` is a podcast clip's server row as JSON (fingerprint included), when `kind` is "audio" and the item is a clip: the deck
+// relocates the clip in the served file by fingerprint before playing and plays the exact cut clip bytes; "" for everything else.
 shape DeckItem
   id: string
   kind: string
@@ -25,6 +27,7 @@ shape DeckItem
   requiresPreviousHeard: bool
   segment: string
   artwork: string
+  clipRecord: string
 
 // One line of the journal. `type`: "started" (the item began; `rendered` is false until sound reaches the output, so a
 // "started" line is written again as "sounding" with rendered true), "sounding", "ended" (`end` says how), "remote" (the lock

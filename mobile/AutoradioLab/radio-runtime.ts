@@ -72,6 +72,10 @@ export type Resolvers = {
   file(address: string): Promise<{ url: string } | undefined>;
   /** The picture for a podcast episode or clip, from what the phone already holds (the cached feed's episode and show artwork): synchronous, never a request. "" when none. */
   artwork(episodeId: string | undefined, show: string): string;
+  /** A podcast clip's server row as JSON (fingerprint included) when this phone holds a usable fingerprint for it, else "" (clips.ts `clipRecordFor`). Synchronous, never a request. */
+  clipRecordSync?(clipId: string): string;
+  /** A podcast clip's server row as JSON, fetching the clip set on a cache miss (clips.ts `ensureClipRecord`). */
+  clipRecord?(clipId: string): Promise<string>;
   /** The podcast episode that is this YouTube video (shows-normalize.ts, from the episodes the phone already holds): synchronous, never a request. Undefined when there is none. */
   twin(v: { entryId: string; videoId: string; title: string; channel: string; publishedAt?: string }): AudioTwin | undefined;
 };
@@ -309,7 +313,7 @@ export class RadioRuntime {
     if (!after || after.why === 'empty') return;                              // the deck did not take it: the clip would still end, so it is not recorded as kept
     this.kept.add(air.id);
     const prev = this.known.get(air.id);
-    if (prev) this.known.set(air.id, { ...prev, end: 0 });
+    if (prev) this.known.set(air.id, { ...prev, end: 0, clipRecord: '' });
     this.note('hold', air.id, 'keep_end');
     this.onChange?.();
   }
@@ -624,7 +628,23 @@ export class RadioRuntime {
         case 'book': { const w = await this.resolvers.book?.(p.id, p.at); if (w) item = speech(e.id, w.title || e.title, 'rs:' + e.id, w.paragraphs); else why = 'the book could not be read'; break; }
         case 'take': { const t = await this.resolvers.take?.(p.id); if (t) item = deckItem({ id: e.id, kind: 'audio', title: e.title, show: e.source?.label ?? '', url: t.url }); else why = 'the take could not be had'; break; }
         case 'file': { const f = await this.resolvers.file?.(p.address); if (f) item = deckItem({ id: e.id, kind: 'audio', title: p.title, show: 'Files', url: f.url }); else why = 'the file could not be found'; break; }
-        case 'audio': item = deckItem({ id: e.id, kind: 'audio', title: p.title, show: p.show, url: p.url, start: p.start ?? 0, end: p.end ?? 0, artwork: this.audioArtwork(audioSpec(e)) }); break;
+        case 'audio': {
+          const spec = audioSpec(e);
+          const clipId = this.clipIdOf(e);
+          let clipRecord = '';
+          if (spec?.is_clip && clipId !== '') {
+            clipRecord = this.resolvers.clipRecordSync?.(clipId) ?? '';
+            if (clipRecord === '' && this.resolvers.clipRecord) {
+              try { clipRecord = await this.resolvers.clipRecord(clipId); } catch { clipRecord = ''; }
+              // cut, skipped or signed out while the clip's row was being fetched: never played late
+              if (epoch !== this.epoch || this.director.generation !== gen || this.director.playingId !== e.id) { this.welcomePending.delete(e.id); return; }
+            }
+            // A configured clip locator is authoritative: never play unlocated DAI-shifted audio when the clip has no usable record.
+            if ((this.resolvers.clipRecord !== undefined || this.resolvers.clipRecordSync !== undefined) && clipRecord === '') { why = 'the clip could not be relocated'; break; }
+          }
+          item = deckItem({ id: e.id, kind: 'audio', title: p.title, show: p.show, url: p.url, start: p.start ?? 0, end: p.end ?? 0, artwork: this.audioArtwork(spec), clipRecord });
+          break;
+        }
         case 'video':
           if (p.audioFallback) { const t = p.audioFallback; item = deckItem({ id: e.id, kind: 'audio', title: t.title, show: t.show, url: t.url, artwork: this.audioArtwork({ episode_id: t.episodeId, show: t.show }) }); }
           else videoPlayer = true;
@@ -696,6 +716,25 @@ export class RadioRuntime {
     return false;
   }
 
+  /** Kick off the clip row's fetch so the next start finds it warm (`ensureClipRecord` is deduped); `startEntryInner` awaits it before playing. */
+  private warmClipRecord(clipId: string): void {
+    if (clipId === '' || !this.resolvers.clipRecord) return;
+    const p = this.resolvers.clipRecord(clipId);
+    p.catch(() => undefined);
+  }
+
+  /** The clip id an entry names (`source.clip_id`, or a `clip:<clip-…>` ref whose bare id is a real clip id). Bounded audio's `clip:<episode_id>` / `clip:x` names none. */
+  private clipIdOf(e: Entry): string {
+    const id = e.source?.clip_id ?? '';
+    if (id !== '') return id;
+    const ref = e.source?.ref ?? '';
+    if (ref.startsWith('clip:')) {
+      const bare = ref.slice(5).split('#')[0];
+      if (/^clip-[0-9a-f]{12,64}$/.test(bare)) return bare;
+    }
+    return '';
+  }
+
   /** Entries whose sound is in the entry: speech from its words, audio from its address. The first that is not stops the list (order is kept). */
   private holdable(): DeckItem[] {
     const out: DeckItem[] = [];
@@ -713,7 +752,21 @@ export class RadioRuntime {
       else if (SPEAKS.has(e.kind) && e.text) it = deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e, ahead, i), segment: segmentOf(e.kind), artwork: firstImageOf(e.text) });
       else if ((e.kind === 'clip' || (e.kind === 'episode' && !e.text)) && !e.source?.ref.startsWith('file:')) {
         const s = audioSpec(e);
-        if (s) it = deckItem({ id: e.id, kind: 'audio', title: s.title, show: s.show, url: s.url, start: s.start ?? 0, end: s.end ?? 0, artwork: this.audioArtwork(s) });
+        if (s) {
+          let clipRecord = '';
+          if (e.kind === 'clip' && this.resolvers.clipRecordSync) {
+            const clipId = this.clipIdOf(e);
+            if (clipId !== '') {
+              clipRecord = this.resolvers.clipRecordSync(clipId);
+              if (clipRecord === '') {
+                // No usable clip row held yet: do not hold it ahead; startEntryInner fetches it before playing. Warm the cache meanwhile.
+                this.warmClipRecord(clipId);
+                break;
+              }
+            }
+          }
+          it = deckItem({ id: e.id, kind: 'audio', title: s.title, show: s.show, url: s.url, start: s.start ?? 0, end: s.end ?? 0, artwork: this.audioArtwork(s), clipRecord });
+        }
       }
       if (!it) break;
       out.push(it);
@@ -729,6 +782,16 @@ export class RadioRuntime {
       const ok = (SPEAKS.has(e.kind) && Boolean(e.text))
         || ((e.kind === 'clip' || (e.kind === 'episode' && !e.text)) && !e.source?.ref.startsWith('file:') && audioSpec(e) !== undefined);
       if (!ok) break;
+      if (e.kind === 'clip' && this.resolvers.clipRecordSync) {
+        const clipId = this.clipIdOf(e);
+        if (clipId !== '') {
+          const rec = this.resolvers.clipRecordSync(clipId);
+          if (rec === '') {
+            this.warmClipRecord(clipId);
+            break;
+          }
+        }
+      }
       out.push(e.id);
     }
     return out;

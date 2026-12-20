@@ -5,8 +5,9 @@ import AVFoundation
 // The owner's decision (2026-11-17): fetch one window by byte range, find the clip in it by fingerprint, and play THE BYTES JUST FETCHED AND
 // MEASURED. The host is not asked again (one host serves a different file on every request). One path for every host.
 //
-// NOT CALLED: since the run sheet player was deleted (the deck flip) no production code calls `locate`; a clip entry plays from its start to its end in the served file. The subsystem is kept (decoding
-// the served bytes to PCM and fingerprinting them is native by nature) for the player lane to wire to the deck's remote audio; docs/problems/autoradio-app-logic-is-swift-not-exact-2026-11-18.md, 2026-11-23.
+// CALLED by the deck: Deck.swift relocates a podcast clip by fingerprint here before playback (prefetched while the
+// preceding entry plays), plays the exact cut local bytes, logs the measured offset in its journal (`clip-located offset_s=...`),
+// and on "Keep listening" continues the full episode at `clipEndInEpisode` (the measured end in the served file).
 
 // MARK: The clip, as the locator needs it (the server's row, handed whole by shared code; there is no native store of clips any more)
 
@@ -105,6 +106,10 @@ public struct LocatedClip: Sendable, Equatable {
     /// Where the clip starts in the served file minus where it started in the file the fingerprint was cut from (an estimate for the log).
     public var offsetSeconds: Double
     public var bytes: Int
+    /// The URL the host finally served after redirects, when the fetcher can tell (nil: the record's audioURL is used).
+    public var resolvedURL: URL? = nil
+    /// Where the clip ends in the episode the host serves now: `fingerprint.start + offsetSeconds + clip length`.
+    public var clipEndInEpisode: Double = 0
 }
 
 public enum ClipLocation: Sendable, Equatable {
@@ -116,7 +121,10 @@ public protocol ClipLocating: Sendable {
     func locate(_ clip: PodcastClip) async -> ClipLocation
     /// Forget the file made for this clip (the entry ended, or was dropped).
     func discard(_ clip: PodcastClip)
+    /// Sign-out: every file the locator holds.
+    func wipe()
 }
+public extension ClipLocating { func wipe() {} }
 
 /// The container of the fetched bytes: where a frame boundary is, and how to cut a playable file out of aligned bytes.
 public protocol ClipContainer: Sendable {
@@ -140,20 +148,36 @@ public protocol ClipDecoding: Sendable {
 
 // MARK: The real parts
 
-public struct URLSessionClipFetcher: ClipRangeFetching {
+/// The final URL each ranged request landed on after redirects (a host may serve the episode from another address).
+public final class ClipURLBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var urls: [String: URL] = [:]
+    func set(_ from: URL, _ to: URL) { lock.lock(); urls[from.absoluteString] = to; lock.unlock() }
+    func get(_ from: URL) -> URL? { lock.lock(); defer { lock.unlock() }; return urls[from.absoluteString] }
+}
+/// A fetcher that can report the final URL a request landed on (redirects followed). Fetchers that cannot (test doubles) need only ClipRangeFetching.
+public protocol ClipURLReporting: Sendable {
+    func resolvedURL(for url: URL) -> URL?
+}
+
+public struct URLSessionClipFetcher: ClipRangeFetching, ClipURLReporting {
     public var session: URLSession
+    private let urls = ClipURLBox()
     public init(session: URLSession = .shared) { self.session = session }
+    public func resolvedURL(for url: URL) -> URL? { urls.get(url) }
     public func fetch(url: URL, range: ClosedRange<Int>, deadline: TimeInterval) async throws -> Data {
         var req = URLRequest(url: url)
         req.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range")
         req.timeoutInterval = max(5, min(deadline, 30))
         let session = self.session
+        let box = urls
         return try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
                 do {
                     let (bytes, resp) = try await session.bytes(for: req)
                     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                     guard code == 206 else { throw ClipFetchError.status(code) }       // 200: the host ignored the range; the whole file is not fetched
+                    if let landed = resp.url { box.set(url, landed) }
                     var out = Data(); out.reserveCapacity(range.count)
                     for try await b in bytes { out.append(b); if out.count >= range.count { break } }
                     return out
@@ -304,6 +328,7 @@ public final class ClipLocator: ClipLocating, @unchecked Sendable {
         do { raw = try await fetcher.fetch(url: clip.audioURL, range: lo...hi, deadline: fetchDeadline) }
         catch { return refuse(clip, "fetch failed (\(error))", fetchMs: ms(t0)) }
         let fetchMs = ms(t0)
+        let resolved = (fetcher as? ClipURLReporting)?.resolvedURL(for: clip.audioURL)
         guard let aligned = container.align(raw) else { return refuse(clip, "no audio frame in the fetched bytes", bytes: raw.count, fetchMs: fetchMs) }
         raw = Data()
 
@@ -333,10 +358,12 @@ public final class ClipLocator: ClipLocating, @unchecked Sendable {
         let s0 = h.seconds, s1 = t.seconds + Double(tail.count / ClipFingerprint.bands) / ClipFingerprint.fps, length = s1 - s0
         guard length > 0, s1 <= Double(pcm.count) / 16_000 + 0.2 else { return fail("the clip runs past the window") }
         guard let bytes = container.cut(aligned, from: s0, to: s1) else { return fail("no whole frames for the clip") }
+        if Task.isCancelled { return refuse(clip, "cancelled") }             // a wipe mid-locate leaves no orphan cut file for the next account
         let file = path(clip.clipID, container.fileExtension)
         do { try bytes.write(to: file) } catch { return fail("could not keep the clip (\((error as NSError).localizedDescription))") }
         log("AUTORADIO clip locate id=\(clip.clipID) bytes=\(aligned.count) fetch_ms=\(fetchMs) decode_ms=\(decodeMs) fp_ms=\(fpMs) head_peak=\(f(h.peak)) head_margin=\(f(h.margin)) tail_peak=\(f(t.peak)) offset_s=\(f(est)) ok=true why=")
-        return .located(LocatedClip(file: file, seconds: length, offsetSeconds: est, bytes: bytes.count))
+        let clipEnd = max(0, rec.start + est + length)
+        return .located(LocatedClip(file: file, seconds: length, offsetSeconds: est, bytes: bytes.count, resolvedURL: resolved, clipEndInEpisode: clipEnd))
     }
 
     private func f(_ v: Double) -> String { String(format: "%.2f", v) }

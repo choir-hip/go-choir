@@ -157,6 +157,63 @@ describe('H2 one bulk request', () => {
   });
 });
 
+describe('R the clip record handed to the deck', () => {
+  test('rememberClip keeps a fresher row, and clipRecordFor only answers for a usable fingerprint', () => {
+    const c = C.parseClip(body.clips[0])!;
+    expect(C.clipRecordFor(c.clipID)).toBe('');
+    C.rememberClip(c);
+    expect(JSON.parse(C.clipRecordFor(c.clipID)).clip_id).toBe(c.clipID);
+    const noFp = C.parseClip(body.clips[1])!;
+    C.rememberClip(noFp);
+    expect(C.clipRecordFor(noFp.clipID)).toBe('');
+    C.rememberClip({ ...c, raw: { ...c.raw, quote: 'A fresher quote.' } });
+    expect(JSON.parse(C.clipRecordFor(c.clipID)).quote).toBe('A fresher quote.');
+    expect(calls.length).toBe(0);
+  });
+  test('ensureClipRecord answers from memory and on a miss fetches the set once, deduped', async () => {
+    const c = C.parseClip(body.clips[0])!;
+    C.rememberClip(c);
+    expect(JSON.parse(await C.ensureClipRecord(c.clipID)).clip_id).toBe(c.clipID);
+    expect(calls.length).toBe(0);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    globalThis.fetch = (async (input: RequestInfo | URL) => { calls.push(String(input)); await gate; return new Response(JSON.stringify(body), { status: 200 }); }) as typeof fetch;
+    const a = C.ensureClipRecord('clip-000000000004'), b = C.ensureClipRecord('clip-000000000004');
+    await Promise.resolve();
+    release();
+    expect(JSON.parse(await a).clip_id).toBe('clip-000000000004');
+    expect(JSON.parse(await b).clip_id).toBe('clip-000000000004');
+    expect(calls.length).toBe(1);
+    expect(calls[0]).toContain('/api/platform/podcast-clips?'); expect(calls[0]).toContain('limit=200');
+  });
+  test('a clip missing from the whole set is fetched at most once per account generation', async () => {
+    expect(await C.ensureClipRecord('clip-ffffffffffff')).toBe('');
+    expect(calls.length).toBe(1);
+    expect(await C.ensureClipRecord('clip-ffffffffffff')).toBe('');
+    expect(calls.length).toBe(1, 'the same missing id is not fetched again in this generation');
+    expect(await C.ensureClipRecord('clip-eeeeeeeeeeee')).toBe('');
+    expect(calls.length).toBe(2);
+    expect(await C.ensureClipRecord('clip-eeeeeeeeeeee')).toBe('');
+    expect(calls.length).toBe(2);
+    const c = C.parseClip({ ...body.clips[0], clip_id: 'clip-ffffffffffff' })!;
+    C.rememberClip(c);
+    expect(JSON.parse(await C.ensureClipRecord('clip-ffffffffffff')).clip_id).toBe('clip-ffffffffffff');
+    expect(calls.length).toBe(2, 'a remembered clip clears the miss without a request');
+    C.forget();
+    expect(await C.ensureClipRecord('clip-ffffffffffff')).toBe('');
+    expect(calls.length).toBe(3, 'a new account generation asks again');
+  });
+  test('ensureClipRecord drops a set that lands after the account changed', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    globalThis.fetch = (async (input: RequestInfo | URL) => { calls.push(String(input)); await gate; return new Response(JSON.stringify(body), { status: 200 }); }) as typeof fetch;
+    const pending = C.ensureClipRecord('clip-000000000001');
+    nextGeneration(); C.forget();
+    release();
+    expect(await pending).toBe('');
+  });
+});
+
 describe('H5 the writer\'s held set', () => {
   test('heldClips asks the whole set once and returns the server\'s best-first order', async () => {
     const r = await C.heldClips();

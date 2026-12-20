@@ -89,6 +89,20 @@ fileprivate func clip(_ rec: ClipFingerprintRecord?, id: String = "clip-00000000
     PodcastClip(clipID: id, route: "a", version: 1, storyTitle: "S", show: "Show", episodeTitle: "Ep", episodeGUID: "g", feedURL: nil, published: "", audioURL: URL(string: "https://example.test/ep.mp3")!,
                 duration: 200, start: topStart ?? rec?.start ?? 100, end: topEnd ?? rec?.end ?? 130, quote: "q", support: 0.9, fingerprint: rec)
 }
+fileprivate final class GatedFetch: ClipRangeFetching, @unchecked Sendable {
+    let bytes: Data
+    private let lock = NSLock()
+    private var _entered = false, gate: CheckedContinuation<Void, Never>?
+    init(_ source: [Int16]) { bytes = wav(source) }
+    var entered: Bool { lock.lock(); defer { lock.unlock() }; return _entered }
+    func fetch(url: URL, range: ClosedRange<Int>, deadline: TimeInterval) async throws -> Data {
+        lock.lock(); _entered = true; lock.unlock()
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in lock.lock(); gate = c; lock.unlock() }
+        let lo = min(range.lowerBound, bytes.count), hi = min(range.upperBound + 1, bytes.count)
+        return bytes.subdata(in: lo..<hi)
+    }
+    func release() { lock.lock(); let g = gate; gate = nil; lock.unlock(); g?.resume() }
+}
 fileprivate func tmpDir() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("clip-" + UUID().uuidString) }
 
 /// A clip row's `fingerprint` object for tests that need a relocatable clip (synthetic; 10 to 70 s).
@@ -252,6 +266,22 @@ final class ClipLocatorTests: XCTestCase {
         XCTAssertFalse(r.isUsable)
         r = fpRecord(of: synth(seconds: 40, seed: 3), start: 5, end: 35)
         XCTAssertTrue(r.isUsable)
+    }
+
+    func test9_ACancelledLocateWritesNoCutFile() async throws {
+        let source = synth(seconds: 200, seed: 7), rec = fpRecord(of: source)
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let fetch = GatedFetch(source)
+        let l = locator(fetch, dir: dir)
+        let t = Task { await l.locate(clip(rec)) }
+        while !fetch.entered { try await Task.sleep(nanoseconds: 1_000_000) }
+        t.cancel()
+        fetch.release()
+        let r = await t.value
+        guard case .refused(let why) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(why, "cancelled")
+        let kept = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        XCTAssertTrue(kept.isEmpty, "a cancelled locate leaves no cut file: \(kept)")
     }
 
     // 8

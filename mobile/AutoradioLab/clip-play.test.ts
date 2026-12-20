@@ -7,7 +7,7 @@
 //  P4 queue adds, play plays now; any other op does nothing; a record that is not that clip says it is not available; a missing record likewise.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { parseClips } from './clips.ts';
+import { clipRecordFor, forget as forgetClips, parseClips } from './clips.ts';
 import { clipEntryOf, radioPlayClip } from './clip-play.ts';
 import { audioSpec } from './runsheet-entries.ts';
 import { episodeKey } from './podcast-model.ts';
@@ -37,6 +37,14 @@ describe('the entry', () => {
     const e = clipEntryOf(noFp);
     expect(e.kind).toBe('episode'); expect(e.source?.start).toBeUndefined(); expect(e.source?.end).toBeUndefined();
   });
+  test('P1b a repaired clip uses its fingerprint bounds, never the stale top-level times', () => {
+    const repaired = { ...withFp, start: withFp.start + 26.6, end: withFp.end + 26.6 };
+    const e = clipEntryOf(repaired);
+    expect(e.kind).toBe('clip');
+    expect(e.source?.start).toBe(withFp.fingerprint!.start);
+    expect(e.source?.end).toBe(withFp.fingerprint!.end);
+    expect(e.source?.start).not.toBe(repaired.start);
+  });
   test('P3 the episode id', () => {
     const e = clipEntryOf({ ...noFp, episodeGUID: 'g1' });
     expect(e.source?.ref).toBe('episode:' + episodeKey(noFp.feedURL, 'g1'));
@@ -59,6 +67,13 @@ describe('the act', () => {
     expect((await radioPlayClip(undefined, undefined, 'play', 'other-id', rec, place)).status).toBe('error');
     expect((await radioPlayClip(undefined, undefined, 'play', withFp.clipID, 'not json', place)).message).toBe('That clip is not available any more.');
     expect(placed.length).toBe(2);
+  });
+  test('P4c radioPlayClip remembers the clip row so the deck can relocate it', async () => {
+    forgetClips();
+    expect(clipRecordFor(withFp.clipID)).toBe('');
+    expect(await radioPlayClip(undefined, undefined, 'play', withFp.clipID, rec, place)).toEqual({ status: 'ok', message: '' });
+    expect(JSON.parse(clipRecordFor(withFp.clipID)).clip_id).toBe(withFp.clipID);
+    forgetClips();
   });
 });
 

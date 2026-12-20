@@ -31,6 +31,7 @@ import { clock } from './clock.ts';
 import { audio, paperStory, readAloud, book, webPage, filesAudio } from './runsheet-entries.ts';
 import { buildWelcomeBackLine } from './radio-runtime.ts';
 import { AUTOPLAY_AFTER_PAUSE_MS, decodePlace, encodePlace, type ListenPlace } from './listen-place.ts';
+import { clipRecordFor, ensureClipRecord, forget as forgetClips } from './clips.ts';
 
 const story = (id: string, o: Partial<Entry> = {}): Entry => ({ id, kind: 'story', placed_by: 'desk', state: 'ahead', title: `T ${id}`, text: `Words of ${id}.`, est_seconds: 10, revision: 0, ...o });
 const transition = (id: string, after: string, before: string): Entry => ({ id, kind: 'transition', placed_by: 'desk', state: 'ahead', title: '', text: 'And now.', est_seconds: 3, revision: 0, between: { after, before } });
@@ -447,6 +448,102 @@ describe('the clip card', () => {
     expect(deck.played.length).toBe(1);                             // zero restart / zero 2s rebuffer pause
     expect(deck.ops.some((o) => o.op === 'clearEnd')).toBe(true);
     expect(rt.view().clip).toBe(false); expect(rt.store.onAir()?.id).toBe(deck.played[0].id);
+  });
+});
+
+describe('clip relocation records (T20)', () => {
+  test('T20 a clip item carries its clipRecord on play and when held ahead', async () => {
+    const rec1 = JSON.stringify({ clip_id: 'clip-0000000000c1', audio_url: 'https://x/clip1.mp3' });
+    const rec2 = JSON.stringify({ clip_id: 'clip-0000000000c2', audio_url: 'https://x/clip2.mp3' });
+    const held: Record<string, string> = { 'clip-0000000000c1': rec1, 'clip-0000000000c2': rec2 };
+    resolvers.clipRecordSync = (id) => held[id] ?? '';
+    resolvers.clipRecord = async (id) => held[id] ?? '';
+    const clip1 = audio({ url: 'https://x/clip1.mp3', title: 'Clip One', show: 'Show', start: 10, end: 40 }, 'clip-0000000000c1');
+    rt.play(clip1); await idle();
+    expect(deck.played[0]).toMatchObject({ kind: 'audio', clipRecord: rec1, start: 10, end: 40 });
+    const clip2 = audio({ url: 'https://x/clip2.mp3', title: 'Clip Two', show: 'Show', start: 20, end: 50 }, 'clip-0000000000c2');
+    rt.director.applyFromDesk(placeOp(clip2), 'extend'); await idle(); await rt.pump(); await idle();
+    expect(deck.held.find((h) => h.id === clip2.id)?.clipRecord).toBe(rec2);
+  });
+  test('T20b a clip with no held record is not held ahead; the fetch warms and play attaches it', async () => {
+    const rec = JSON.stringify({ clip_id: 'clip-0000000000c3', audio_url: 'https://x/clip3.mp3' });
+    const asked: string[] = [];
+    resolvers.clipRecordSync = () => '';
+    resolvers.clipRecord = async (id) => { asked.push(id); return rec; };
+    rt.play(story('a', { placed_by: 'listener' })); await idle(); await rt.pump(); await idle();
+    const clip = audio({ url: 'https://x/clip3.mp3', title: 'Clip Three', show: 'Show', start: 5, end: 35 }, 'clip-0000000000c3');
+    rt.director.applyFromDesk(placeOp(clip), 'extend'); await idle(); await rt.pump(); await idle();
+    expect(deck.held.map((h) => h.id)).not.toContain(clip.id);
+    expect(asked).toContain('clip-0000000000c3');
+    deck.end('finished', { block: 1, seconds: 8 }); await rt.pump(); await idle(); await rt.pump(); await idle();
+    expect(asked.filter((x) => x === 'clip-0000000000c3').length).toBeGreaterThanOrEqual(2);
+    expect(deck.played.at(-1)).toMatchObject({ id: clip.id, clipRecord: rec });
+  });
+  test('T20b2 a clip missing from the server set is fetched once per account generation across pumps', async () => {
+    const realFetch = globalThis.fetch;
+    const fetched: string[] = [];
+    forgetClips();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      fetched.push(String(input));
+      return new Response(JSON.stringify({ clips: [] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      resolvers.clipRecordSync = (id) => clipRecordFor(id);
+      resolvers.clipRecord = (id) => ensureClipRecord(id);
+      rt.play(story('a', { placed_by: 'listener' })); await idle(); await rt.pump(); await idle();
+      const clip = audio({ url: 'https://x/missing.mp3', title: 'Missing', show: 'Show', start: 5, end: 35 }, 'clip-0000000000ff');
+      rt.director.applyFromDesk(placeOp(clip), 'extend');
+      await idle(); await rt.pump(); await idle(); await rt.pump(); await idle();
+      expect(fetched.length).toBe(1);
+      deck.end('finished', { block: 1, seconds: 8 });
+      await rt.pump(); await idle(); await rt.pump(); await idle(); await rt.pump(); await idle();
+      expect(fetched.length).toBe(1);
+      expect(deck.played.map((p) => p.id)).not.toContain(clip.id);
+      expect(rt.store.entry(clip.id)?.ended?.outcome).toBe('failed');
+    } finally {
+      globalThis.fetch = realFetch;
+      forgetClips();
+    }
+  });
+  test('T20b3 bounded audio with clip:<episode_id> or clip:x refs plays normally without relocation', async () => {
+    const asked: string[] = [];
+    resolvers.clipRecordSync = () => '';
+    resolvers.clipRecord = async (id) => { asked.push(id); return ''; };
+    const bounded = audio({ url: 'https://x/bounded.mp3', title: 'Bounded', show: 'Show', start: 5, end: 35, episode_id: 'pod:f/e' });
+    expect(bounded.source?.ref).toBe('clip:pod:f/e'); expect(bounded.source?.clip_id).toBeUndefined();
+    rt.play(bounded); await idle();
+    expect(deck.played[0]).toMatchObject({ id: bounded.id, kind: 'audio', url: 'https://x/bounded.mp3', start: 5, end: 35 });
+    expect(deck.played[0]?.clipRecord ?? '').toBe('');
+    expect(rt.store.entry(bounded.id)?.ended).toBeUndefined();
+    rt.play(story('a', { placed_by: 'listener' })); await idle();
+    const x = audio({ url: 'https://x/x.mp3', title: 'X', show: 'Show', start: 1, end: 4 });
+    expect(x.source?.ref).toBe('clip:x');
+    rt.director.applyFromDesk(placeOp(x), 'extend'); await idle(); await rt.pump(); await idle();
+    expect(deck.held.map((h) => h.id)).toContain(x.id);
+    expect(asked).toEqual([]);
+  });
+  test('T20e Keep listening clears the known clipRecord so a later deck play does not re-locate the clip', async () => {
+    const rec = JSON.stringify({ clip_id: 'clip-0000000000c5', audio_url: 'https://x/c5.mp3' });
+    resolvers.clipRecordSync = (id) => id === 'clip-0000000000c5' ? rec : '';
+    const clip = audio({ url: 'https://x/c5.mp3', title: 'Clip Five', show: 'Show', start: 5, end: 35 }, 'clip-0000000000c5');
+    rt.play(clip); await idle();
+    expect(rt.deckItemFor(clip.id)?.clipRecord).toBe(rec);
+    expect(rt.deckItemFor(clip.id)?.end).toBe(35);
+    deck.seconds = 25; await rt.keepListening(); await idle();
+    expect(rt.isKept(clip.id)).toBe(true);
+    expect(rt.deckItemFor(clip.id)?.clipRecord).toBe('');
+    expect(rt.deckItemFor(clip.id)?.end).toBe(0);
+  });
+  test('T20c a clip with no usable record is neither held nor played when a clipRecord resolver is configured', async () => {
+    resolvers.clipRecordSync = () => '';
+    resolvers.clipRecord = async () => '';
+    rt.play(story('a', { placed_by: 'listener' })); await idle(); await rt.pump(); await idle();
+    const clip = audio({ url: 'https://x/clip4.mp3', title: 'Clip Four', show: 'Show', start: 5, end: 35 }, 'clip-0000000000c4');
+    rt.director.applyFromDesk(placeOp(clip), 'extend'); await idle(); await rt.pump(); await idle();
+    expect(deck.held.map((h) => h.id)).not.toContain(clip.id);
+    deck.end('finished', { block: 1, seconds: 8 }); await rt.pump(); await idle(); await rt.pump(); await idle();
+    expect(deck.played.map((p) => p.id)).not.toContain(clip.id);
+    expect(rt.store.entry(clip.id)?.ended?.outcome).toBe('failed');
   });
 });
 

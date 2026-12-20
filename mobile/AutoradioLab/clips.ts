@@ -1,10 +1,12 @@
 // The clips pages: a show's "Clips" rows and what a clip row does (Play, Queue, Open episode). Replaces the Swift HearIt.rows(feed:), ClipActions and
 // the Joins module. The clip set is the server's public `GET /api/platform/podcast-clips` (a show's own with `?feed=`).
 //
-// "Clips play from fingerprinted audio" (owner rule): NOT MET TODAY. This file decides WHICH clip and whether the row can offer the clip at all (`usable`: the same test as the Swift
-// ClipFingerprintRecord.isUsable), and clip-play.ts makes the entry (the episode's audio from the clip's start to its end, in the file the publisher serves). Finding the clip again in that file
-// by fingerprint (ClipLocator.swift, native: decoding to PCM) is not wired to the deck: since the run sheet player was deleted nothing calls it, and the native store of clip records is gone.
-// A clip with no usable fingerprint is offered as its episode ("Play episode"); it is never played as a clip. OWED: the player lane wires the locator to the deck, handing it the row.
+// "Clips play from fingerprinted audio" (owner rule): MET. This file decides WHICH clip and whether the row can offer the clip at all
+// (`usable`: the same test as the Swift ClipFingerprintRecord.isUsable), hands the clip's whole server row (fingerprint included) to the deck via
+// `clipRecordFor` / `ensureClipRecord`, and clip-play.ts makes the entry from the fingerprint's own bounds (never a repaired clip's stale top-level
+// times). The native ClipLocator.swift finds the clip again in the served file by fingerprint (decoding to PCM), cuts the exact measured bytes,
+// and the deck plays that file; nothing plays the DAI-shifted stream at the worker's seconds.
+// A clip with no usable fingerprint is offered as its episode ("Play episode"); it is never played as a clip.
 //
 // Ways this can fail:
 //  1. A row with no id, no http(s) audio, or an empty or negative range: dropped.        2. A bad body, a 404 or a failure: no rows, silently.
@@ -82,9 +84,12 @@ type Ack = Result<'clipAct'>;
 export const STORY_MAX = 3, SHOW_MAX = 10;
 
 const byID = new Map<string, Clip>();
+/** Clip ids a fetch of the whole set did not carry, per account generation: no re-fetch on every pump. */
+const missedIDs = new Set<string>();
 const askedFeeds = new Set<string>();
 const feedFlights = new Map<string, Promise<void>>();
 let asked = false, asking: Promise<void> | null = null;
+let clipMiss: { gen: number; p: Promise<void> } | null = null;
 let lastTick = 0;
 let seq = 0;
 /** The story page last asked for ('' when the last page asked was not a story): a story reached from another page asks the whole set again. */
@@ -93,10 +98,49 @@ let lastStory = '';
 /** For the sign-out test: how many clips are held in memory. */
 export const remembered = (): number => byID.size;
 
-export function forget(): void { byID.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; lastTick = 0; lastStory = ''; }
+export function forget(): void { byID.clear(); missedIDs.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; clipMiss = null; lastTick = 0; lastStory = ''; }
 
 /** `whole`: the whole set's answer, whose order is the server's best-first; a part (a show's fetch) keeps the rank a clip already has, and a clip new to us ranks after the whole set. */
-function merge(clips: Clip[], whole = false): void { for (const c of clips) byID.set(c.clipID, { ...c, rank: whole ? ++seq : (byID.get(c.clipID)?.rank ?? ++seq) }); }
+function merge(clips: Clip[], whole = false): void { for (const c of clips) { byID.set(c.clipID, { ...c, rank: whole ? ++seq : (byID.get(c.clipID)?.rank ?? ++seq) }); missedIDs.delete(c.clipID); } }
+
+/** Keep one clip in the in-memory set (a fresh record replaces the held one for the same id; its rank is kept when it had one). */
+export function rememberClip(c: Clip): void {
+  const cur = byID.get(c.clipID);
+  byID.set(c.clipID, { ...c, rank: c.rank !== 0 ? c.rank : (cur?.rank ?? ++seq) });
+  missedIDs.delete(c.clipID);
+}
+
+/** The clip's server row as JSON (fingerprint included) when the phone holds a usable fingerprint for it, else "". */
+export function clipRecordFor(clipID: string): string {
+  const c = byID.get(clipID);
+  return c && usable(c.fingerprint) ? JSON.stringify(c.raw) : '';
+}
+
+/** The clip's row for the deck, fetching the whole set once (deduped, generation-checked) when the clip is not held yet (a server-attached programme clip). */
+export async function ensureClipRecord(clipID: string): Promise<string> {
+  const have = clipRecordFor(clipID);
+  if (have !== '' || byID.has(clipID)) return have;
+  if (missedIDs.has(clipID)) return '';
+  const gen = accountGeneration();
+  if (!clipMiss || clipMiss.gen !== gen) {
+    let mine!: Promise<void>;
+    const flight = { gen, p: undefined as unknown as Promise<void> };
+    mine = (async () => {
+      try {
+        const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body;
+        if (gen === accountGeneration()) merge(parseClips(body), true);
+      } catch { /* the route is missing or down: nothing, silently */ }
+      finally { if (clipMiss === flight) clipMiss = null; }
+    })();
+    flight.p = mine;
+    clipMiss = flight;
+  }
+  await clipMiss.p;
+  const rec = clipRecordFor(clipID);
+  // A fetch that carried no such clip (a server-attached programme clip the phone has never seen): remember the miss for this account generation.
+  if (gen === accountGeneration() && !byID.has(clipID)) missedIDs.add(clipID);
+  return rec;
+}
 
 /** A retry resets what was asked, so the next draw asks again. */
 function tickOver(tick: number): void { if (tick !== lastTick) { lastTick = tick; askedFeeds.clear(); feedFlights.clear(); asked = false; } }
@@ -162,7 +206,7 @@ const NONE = { op: '', id: '', url: '', title: '', show: '', start: 0, clip: '',
 const ack = (message: string, extra: Partial<Ack> = {}): Ack => ({ status: 'ok', message, play: NONE, open: '', openTitle: '', ...extra });
 
 /** What a clip row's Play, Queue and Open episode do. Play and Queue answer `play.clip`: the page hands the clip's id and row to `radioPlayClip`
- *  (clip-play.ts then makes the entry; the fingerprint locator is not wired: see the head of this file). */
+ *  (clip-play.ts then makes the entry from the fingerprint bounds; the deck relocates it by fingerprint with the row handed in `clipRecord`). */
 export async function clipAct(op: string, id: string): Promise<Ack> {
   const c = await find(id);
   if (!c) return ack(GONE);
