@@ -1,8 +1,8 @@
-// The Autoradio root: the page deck (full bleed), the glass bar over its bottom edge, and the sheets that rise from the bar.
+// The Autoradio root: the page stage (full bleed; each surface owns its Gzhel horizontal axes), the glass bar over its bottom edge, and the sheets that rise from the bar.
 // Everything else lives in other files. SHARED FILE: lanes edit this file in exactly two places, each a band of
 // their own, one line each: the `members` line (already present for every lane) and their `provide` band.
 // Nothing else here is a lane's to change (the spine owns the view).
-use PageDeck from "./pages.contract"
+use PageStage from "./pages.contract"
 use BarShell from "./bar.contract"
 use SignInScreen from "./onboarding.contract"
 use SignedOutBanner from "./signedout.contract"
@@ -157,6 +157,15 @@ component Autoradio
     pickView
     paperReload
     paperFit
+    paperAxis
+    paperAxisDx
+    paperAxisDragging
+    paperAxisLocked
+    paperAxisPan
+    paperAxisRelease
+    paperAxisJump
+    paperViewIds
+    paperViewLabels
     // ---- lane 3: texture reader ----
     rdoc
     tlist
@@ -192,7 +201,7 @@ component Autoradio
     reloadDoc
     openLink
     shareDoc
-    // ---- lane 4 (round 3): launcher search, the page deck ----
+    // ---- lane 4 (round 3): launcher search and open-page navigation ----
     lq
     lnc
     shownHits
@@ -202,21 +211,13 @@ component Autoradio
     moreOfThis
     vp
     order
-    px
-    pdrag
-    flying
     onbd
     topAddr
     stackAddrs
     stackCount
-    deckWin
     shown
     frontName
     frontKind
-    prog
-    pageDrag
-    pageRelease
-    cycleDeck
     syncDeck
     // ---- lane autoradio-reader: reader and documents ----
     lbList
@@ -256,6 +257,18 @@ component Autoradio
     ldClearFind
     ldRead
     ldQueue
+    readerInPaper
+    readerIdx
+    readerCount
+    readerPrevLabel
+    readerNextLabel
+    readerAxis
+    readerAxisDx
+    readerAxisDragging
+    readerAxisLocked
+    readerAxisPan
+    readerAxisRelease
+    readerAxisJump
     // ---- the content row (members-content.contract, content.contract) ----
     ctlOpen
     ctlFor
@@ -475,8 +488,13 @@ component Autoradio
     radioAll
     whyFor
     heardOpen
-    queueTab
-    setQueueTab
+    radioAxis
+    radioAxisDx
+    radioAxisDragging
+    radioAxisLocked
+    radioAxisPan
+    radioAxisRelease
+    radioAxisJump
     speedOpen
     radioToggleSpeed
     toggleHeardBuilt
@@ -521,7 +539,15 @@ component Autoradio
     retryPodcasts
     // ---- Shows (YouTube, slice 1a) ----
     showsTab
-    showsTabTo
+    showsAxis
+    showsAxisDx
+    showsAxisDragging
+    showsAxisLocked
+    showsAxisPan
+    showsAxisRelease
+    showsAxisJump
+    showsViewIds
+    showsViewLabels
     podLatest
     ytRecents
     ytVideo
@@ -570,11 +596,11 @@ component Autoradio
     main testId="app" width="100%" height="100%" position="relative" overflow="hidden" box-sizing="border-box"
       viewport-fit="cover" interactive-widget="resizes-content"
       background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none") color=th.fg font-family=th.fontText
-      // elevation 0: the deck of pages, full bleed; it steps back when a sheet is up
+      // elevation 0: the page stage (one page at a time, each surface owning its Gzhel horizontal axes), full bleed; it steps back when a sheet is up
       column position="absolute" inset=0
         scale=(layer != "" ? th.behindScale3 : 1)
         transition=`scale -exact-spring(${th.springStiffness}, ${th.springDamping}, ${th.springMass})`
-        PageDeck()
+        PageStage()
         // Launch hero (owner, 2026-12-19): mounted from frame 0 (pg.top == "") through pg.top == "radio:" hydration with zero restart,
         // driven 100% by Core Animation on backboardd so Hermes startup turns never stutter it.
         if launchLoading
@@ -594,9 +620,9 @@ component Autoradio
       // the content row is expanded: a tap on the page puts it away (a barely-there veil so the tap lands; the page does not dim)
       if ctlUp and layer == ""
         box testId="content-scrim" position="absolute" inset=0 z-index=9 background-color=th.fg opacity=0.02 press=ctlHide role="button" aria-label="Close the controls"
-      // the launcher is up: an invisible tap catcher puts it away without casting a grey veil over the page (owner, 2026-12-18)
+      // the menu sheet is up: an invisible tap catcher puts it away without casting a grey veil over the page (owner, 2026-12-18)
       if layer != ""
-        box testId="layer-scrim" position="absolute" inset=0 background-color="transparent" press=hideLayer role="button" aria-label="Close the launcher"
+        box testId="layer-scrim" position="absolute" inset=0 background-color="transparent" press=hideLayer role="button" aria-label="Close the menu"
       // elevation 2: the glass bar, always on top, with the launcher and the player rising from it
       BarShell()
       // The sheet in front of a signed-out ask (consent.contract).

@@ -41,6 +41,13 @@ describe('G1 no double top safe area inside full-bleed scrollers', () => {
     const radio = read('radio.contract');
     expect(radio).not.toContain('testId="radio-statusbar-band"');
   });
+  test('K18 axis pages keep BarClear at the foot of every vertical pane and the safe-area inset at the top', () => {
+    const paper = read('paper.contract'), shows = read('podcasts.contract'), reader = read('reader.contract');
+    expect(paper).toContain('BarClear()'); expect(paper).toContain(localTop);
+    expect(shows).toContain('BarClear()'); expect(shows).toContain(localTop);
+    expect(reader).toContain('BarClear()'); expect(reader).toContain(localTop);
+    expect((shows.match(/BarClear\(\)/g) ?? []).length).toBeGreaterThanOrEqual(5);   // five panes each clear the bar
+  });
 });
 
 describe('G2 tightened bottom dock clearance', () => {

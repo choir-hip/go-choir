@@ -107,8 +107,8 @@ members Autoradio
   mutation pms as shape PageList refreshes pgs
   mutation pcs as shape PageList refreshes pgs
 
-  // The layer above the page: "" (none), "launcher" (the stack's pages and the destinations). The expanded player is gone: the
-  // Autoradio page (radio.contract, the deck's first card) is where the radio is read.
+  // The layer above the page: "" (none), "menu" (the mark's navigation sheet, launcher-layer). The expanded player is gone: the
+  // Autoradio page (radio.contract, the app's opening surface) is where the radio is read.
   state layer = ""
   // The Ask field in the bar.
   state ask = ""
@@ -117,10 +117,11 @@ members Autoradio
   action hideLayer
     layer = ""
   action toggleLauncher
+    let wasMenu = layer == "menu"
     mkPressAt = performanceNow()
-    if layer == "launcher"
+    if wasMenu
       mkCloseAt = performanceNow()
-    layer = layer == "launcher" ? "" : "launcher"
+    layer = wasMenu ? "" : "menu"
   action pinPage(address: string)
     send pms = pagesPin(address)
   action reopenPage

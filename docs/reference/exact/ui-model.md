@@ -145,7 +145,18 @@ tablist must be pushed, not selected.
 **Drag events.** A `pan` event supplies the delta since the last event, not the
 total from the press (`docs/contract-grammar.md:1862-1863` [src]); accumulate
 into state or decide in `panrelease`, which appends release velocity. See
-`rendering-and-motion.md` section 3.
+`rendering-and-motion.md` section 3. **Horizontal axes (2026-12-20, built in
+`mobile/AutoradioLab/axis.contract`, proved by `axis.test.contract` on the web
+host):** `AxisView` binds `pan`/`panrelease` only on its clipped viewport and
+keeps the accumulated raw delta from the press (an unlocked drag must pass 8
+points and be more horizontal than vertical before it locks; vertical drags
+stay with the page's `pan-y`). Rubber-band resistance (0.35) applies to a side
+with no neighbour, the release commits on 0.30 viewport width or 650 pt/s, and
+the track's `translate` springs continuously to the committed pane; reduced
+motion sets both transitions to `none`. A style attribute accepts an optional
+`none` (`height=(fill ? none : height)`) so one viewport can be a numeric-height
+pane or a flex child; the component stores nothing and each surface's
+`members-*.contract` owns its axis index/offset state.
 
 ## Buttons, scroll, text and tap targets (our app build)
 

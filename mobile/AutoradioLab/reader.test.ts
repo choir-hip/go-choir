@@ -304,3 +304,30 @@ describe('the voice holds the page in front', () => {
     } finally { console.log = real; }
   });
 });
+
+describe('K18 G1 the Reader article axis within the current view', () => {
+  const read = (f: string): string => require('node:fs').readFileSync(new URL(f, import.meta.url), 'utf8');
+  test('members-reader owns readerAxis state/actions over pfront.routes and prefetches the neighbours', () => {
+    const m = read('./members-reader.contract');
+    expect(m).toContain('state readerAxis = 0');
+    expect(m).toContain('action readerAxisJump(index: number)');
+    expect(m).toContain('action readerAxisPan(dx: number, dy: number)');
+    expect(m).toContain('action readerAxisRelease(vx: number, vy: number)');
+    expect(m).toContain('derive readerInPaper = readerRoute != "" and pfront.routes.indexOf(readerRoute) >= 0');
+    expect(m).toContain('readerPrevAddr');
+    expect(m).toContain('readerNextAddr');
+    expect(m).toContain('readerPrefetchShared(readerPrevAddr, readerNextAddr)');
+    expect(m).toContain('openPage(`pub:${go}`, goTitle)');
+  });
+  test('reader.contract draws the axis under the header only for paper stories, wraps story content in the pager, keeps web-page untouched', () => {
+    const c = read('./reader.contract');
+    expect(c).toContain('GzhelAxis(testId="reader-axis"');
+    expect(c).toContain('AxisView(testId="reader-axis-view"');
+    expect(c).toContain('if readerInPaper');
+    expect(c).toContain('leftLabel=readerPrevLabel, rightLabel=readerNextLabel');
+    expect(c).toContain('for r, ri in pfront.routes key=r');
+    expect(c).toContain('scroll id="reader-scroll" testId="reader-scroll" overflow-x="hidden"');
+    expect(c).toContain('web-page page=webUrl message=webMsg testId="reader-web-view"');
+    expect(c).toContain('padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)`');
+  });
+});

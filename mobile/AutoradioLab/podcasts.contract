@@ -4,7 +4,7 @@
 // testIds: podcasts-search, podcasts-results, podcasts-shows, podcasts-suggestions, podcasts-empty, podcast-row-<feed>, podcast-subscribe,
 //   podcast-unsubscribe, podcast-episode-<key>, podcast-play-<key>, podcast-resume, podcast-play, podcast-queue, podcast-keep, podcast-note,
 //   podcast-playing-from, podcast-retry, podcast-notes.
-//   Shows: shows-tabs, shows-tab-<latest|podcasts|youtube|playlists|subscriptions>, shows-continue, shows-recent-episodes, shows-recent-youtube, youtube-link, youtube-link-open, youtube-link-note,
+//   Shows: shows-axis, shows-axis-prev, shows-axis-next, shows-pane-<latest|podcasts|youtube|playlists|subscriptions>, shows-continue, shows-recent-episodes, shows-recent-youtube, youtube-link, youtube-link-open, youtube-link-note,
 //   youtube-recents, youtube-recent-<id>, youtube-player, youtube-open, youtube-back, youtube-invalid, youtube-away, shows-playlists-disconnected, shows-subscriptions-podcasts, shows-subscriptions-youtube.
 //   Live YouTube account (Slice 1c): shows-yt-skeleton, shows-yt-connected, shows-yt-disconnect, shows-yt-refresh, shows-yt-connect, shows-yt-state, shows-yt-problem, shows-yt-not-configured, shows-yt-note, shows-yt-handle, shows-yt-handle-open,
 //   shows-yt-pending, shows-yt-confirm, shows-yt-cancel, shows-yt-playlists, shows-yt-playlist-<id>, shows-yt-items-list, shows-yt-video-<key>, shows-yt-more-playlists, shows-yt-more-subs, shows-yt-more-items, shows-yt-stale, shows-yt-list-problem.
@@ -14,9 +14,10 @@
 use Theme, PageList from "@choir/autoradio"
 use PodHomeView, PodShowView, PodEpisodeView, ClipRows from "./podcast-types.contract"
 use ShowsLatestView, ShowsRecentsView, ShowsVideoView, ShowsYtStatus, ShowsYtList from "./shows-types.contract"
-use PageScroll, PageHeader, SectionHeader, PlainList, LineRow, EmptyState, Emerge, ChoiceWord from "./ui.contract"
+use PageScroll, PageHeader, SectionHeader, PlainList, LineRow, EmptyState, Emerge, ChoiceWord, BarClear from "./ui.contract"
 use SkeletonRows, SkeletonBody from "./transitions.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
+use GzhelAxis, AxisView from "./axis.contract"
 
 // A text action: no capsule, no outline. Accent text (strong ones heavier) with an optional symbol; the caller wraps it in a button.
 component PodAction
@@ -501,38 +502,55 @@ component ShowsSubscriptionsTab
           button press=ytMoreSubs testId="shows-yt-more-subs" appearance="none" width="100%" aria-label="Show more channels"
             PodAction(label="More channels", icon="", strong=false)
 
-// The Shows home: one masthead, five words in a row that scrolls sideways, and the tab chosen. Each tab keeps its own scroll (the page id carries it).
+// The Shows home: one masthead, one Gzhel horizontal axis over five full-height panes (Latest, Podcasts, YouTube, Playlists,
+// Subscriptions) and each pane's own vertical scroll (the scroll id carries its tab, so per-tab scroll is preserved).
 component ShowsHome
   inject
     th: Theme
-    showsTab: string
-    showsTabTo: action
+    showsAxis: number
+    showsAxisDx: number
+    showsAxisDragging: bool
+    showsAxisLocked: bool
+    showsAxisJump: action
+    showsAxisPan: action
+    showsAxisRelease: action
+  derive viewIds = ["latest", "podcasts", "youtube", "playlists", "subscriptions"]
+  derive viewLabels = ["Latest", "Podcasts", "YouTube", "Playlists", "Subscriptions"]
+  derive leftLabel = showsAxis > 0 ? viewLabels.slice(showsAxis - 1, showsAxis).join("") : ""
+  derive rightLabel = showsAxis < 4 ? viewLabels.slice(showsAxis + 1, showsAxis + 2).join("") : ""
   view
-    PageScroll(id=`shows-${showsTab}`)
-      Emerge(delay=0)
-        PageHeader(title="Shows", subtitle="Podcasts and YouTube, in one place", subId="shows-sub")
-      scroll testId="shows-tabs" overflow-x="auto" overflow-y="hidden" width="100%" flex-shrink=0
-        row role="tablist" gap=20 align-items="flex-start" padding="0px 20px 0px 0px"
-          button press=showsTabTo("latest") testId="shows-tab-latest" role="tab" aria-selected=(showsTab == "latest") appearance="none" flex-shrink=0 aria-label="Latest"
-            ChoiceWord(label="Latest", selected=(showsTab == "latest"))
-          button press=showsTabTo("podcasts") testId="shows-tab-podcasts" role="tab" aria-selected=(showsTab == "podcasts") appearance="none" flex-shrink=0 aria-label="Podcasts"
-            ChoiceWord(label="Podcasts", selected=(showsTab == "podcasts"))
-          button press=showsTabTo("youtube") testId="shows-tab-youtube" role="tab" aria-selected=(showsTab == "youtube") appearance="none" flex-shrink=0 aria-label="YouTube"
-            ChoiceWord(label="YouTube", selected=(showsTab == "youtube"))
-          button press=showsTabTo("playlists") testId="shows-tab-playlists" role="tab" aria-selected=(showsTab == "playlists") appearance="none" flex-shrink=0 aria-label="Playlists"
-            ChoiceWord(label="Playlists", selected=(showsTab == "playlists"))
-          button press=showsTabTo("subscriptions") testId="shows-tab-subscriptions" role="tab" aria-selected=(showsTab == "subscriptions") appearance="none" flex-shrink=0 aria-label="Subscriptions"
-            ChoiceWord(label="Subscriptions", selected=(showsTab == "subscriptions"))
-      if showsTab == "latest"
-        ShowsLatestTab()
-      if showsTab == "podcasts"
-        ShowsPodcastsTab()
-      if showsTab == "youtube"
-        ShowsYouTubeTab()
-      if showsTab == "playlists"
-        ShowsPlaylistsTab()
-      if showsTab == "subscriptions"
-        ShowsSubscriptionsTab()
+    column flex=1 min-height=0 width="100%"
+      column width="100%" box-sizing="border-box" min-width=0 padding-top="calc(var(--exact-safe-area-inset-top, 0px) + 6px)" padding-left=20 padding-right=20 gap=8
+        Emerge(delay=0)
+          PageHeader(title="Shows", subtitle="Podcasts and YouTube, in one place", subId="shows-sub")
+      column width="100%" box-sizing="border-box" padding-left=20 padding-right=20
+        GzhelAxis(testId="shows-axis", index=showsAxis, count=5, dx=showsAxisDx, dragging=showsAxisDragging, mode="reveal", leftLabel=leftLabel, rightLabel=rightLabel, hasPrev=showsAxis > 0, hasNext=showsAxis < 4, prevPress=showsAxisJump(showsAxis - 1), nextPress=showsAxisJump(showsAxis + 1))
+      AxisView(testId="shows-axis-view", index=showsAxis, count=5, dx=showsAxisDx, height=0, fill=true, touchable=true, axisLocked=showsAxisLocked, axisPan=showsAxisPan, axisRelease=showsAxisRelease)
+        column testId="shows-pane-latest" width="100%" flex-shrink=0 height="100%" min-height=0
+          scroll id="shows-latest" overflow-x="hidden" flex=1 min-height=0 width="100%"
+            column width="100%" box-sizing="border-box" min-width=0 padding-top=8 padding-left=20 padding-right=20 gap=12 font-family=th.fontText color=th.fg
+              ShowsLatestTab()
+              BarClear()
+        column testId="shows-pane-podcasts" width="100%" flex-shrink=0 height="100%" min-height=0
+          scroll id="shows-podcasts" overflow-x="hidden" flex=1 min-height=0 width="100%"
+            column width="100%" box-sizing="border-box" min-width=0 padding-top=8 padding-left=20 padding-right=20 gap=12 font-family=th.fontText color=th.fg
+              ShowsPodcastsTab()
+              BarClear()
+        column testId="shows-pane-youtube" width="100%" flex-shrink=0 height="100%" min-height=0
+          scroll id="shows-youtube" overflow-x="hidden" flex=1 min-height=0 width="100%"
+            column width="100%" box-sizing="border-box" min-width=0 padding-top=8 padding-left=20 padding-right=20 gap=12 font-family=th.fontText color=th.fg
+              ShowsYouTubeTab()
+              BarClear()
+        column testId="shows-pane-playlists" width="100%" flex-shrink=0 height="100%" min-height=0
+          scroll id="shows-playlists" overflow-x="hidden" flex=1 min-height=0 width="100%"
+            column width="100%" box-sizing="border-box" min-width=0 padding-top=8 padding-left=20 padding-right=20 gap=12 font-family=th.fontText color=th.fg
+              ShowsPlaylistsTab()
+              BarClear()
+        column testId="shows-pane-subscriptions" width="100%" flex-shrink=0 height="100%" min-height=0
+          scroll id="shows-subscriptions" overflow-x="hidden" flex=1 min-height=0 width="100%"
+            column width="100%" box-sizing="border-box" min-width=0 padding-top=8 padding-left=20 padding-right=20 gap=12 font-family=th.fontText color=th.fg
+              ShowsSubscriptionsTab()
+              BarClear()
 
 // The official YouTube player, whole and unobstructed (YouTube's embed in an iframe of the app: full width, never under 220 tall, controls, picture in picture and full screen as YouTube and the
 // system allow: Exact 2's `iframe` has no `allow` attribute, so the permissions are the web view's own: on iOS `hatch="youtube"` hands the native module the web view's configuration, which sets inline playback and picture in picture (modules/apple/YouTubeEmbedModule.swift, platform-only), with the same moment on YouTube itself one tap away for a video that will not embed. It is mounted only while this page is in front, so leaving the page stops the video; the

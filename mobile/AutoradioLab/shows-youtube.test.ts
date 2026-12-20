@@ -196,7 +196,7 @@ describe('Y6 the launcher', () => {
   });
   test('the real-device proof still looks for the place it drives', () => {
     const p = readFileSync(new URL('../scripts/proof-real.sh', import.meta.url), 'utf8');
-    expect(p).toMatch(/shows-\[a-z-\]\+/); expect(p).toContain('place podcasts 900; step "tap shows-tab-podcasts"');
+    expect(p).toMatch(/shows-\[a-z-\]\+/); expect(p).toContain('place podcasts 900; step "tap shows-axis-next"');
   });
 });
 
@@ -449,18 +449,20 @@ describe('Y10 the YouTube page', () => {
 describe('Y11 the five tabs', () => {
   const home = sliceOf('ShowsHome');
   const all = podcasts;
-  test('the tabs, in order, as ChoiceWords in one scrolling row, 44 tall', () => {
+  test('five panes in order under one Gzhel axis with prev/next tap zones, no sideways scroller or tab roles', () => {
     expect(Y.SHOWS_TABS.map((t) => t.label)).toEqual(['Latest', 'Podcasts', 'YouTube', 'Playlists', 'Subscriptions']);
     expect(Y.SHOWS_TABS.map((t) => t.key)).toEqual(['latest', 'podcasts', 'youtube', 'playlists', 'subscriptions']);
-    for (const t of Y.SHOWS_TABS) expect(home, t.label).toContain(`ChoiceWord(label="${t.label}", selected=(showsTab == "${t.key}"))`);
-    const labels = [...home.matchAll(/ChoiceWord\(label="([A-Za-z]+)"/g)].map((m) => m[1]);
-    expect(labels).toEqual(['Latest', 'Podcasts', 'YouTube', 'Playlists', 'Subscriptions']);
-    expect(home).toMatch(/scroll[^\n]*overflow-x="auto"|overflow-x="auto"/);
+    expect(home).toContain('derive viewLabels = ["Latest", "Podcasts", "YouTube", "Playlists", "Subscriptions"]');
+    expect(home).toContain('GzhelAxis(testId="shows-axis"');
+    expect(home).toContain('AxisView(testId="shows-axis-view"');
+    expect(home).toContain('prevPress=showsAxisJump(showsAxis - 1)');
+    expect(home).toContain('nextPress=showsAxisJump(showsAxis + 1)');
     expect(home).toContain('PageHeader(title="Shows"');
-    for (const t of Y.SHOWS_TABS) expect(home).toContain(`testId="shows-tab-${t.key}"`);
-    expect(home).toMatch(/aria-selected|aria-pressed|aria-current/);
+    for (const t of Y.SHOWS_TABS) expect(home).toContain(`testId="shows-pane-${t.key}"`);
+    expect(home).not.toContain('shows-tabs'); expect(home).not.toContain('shows-tab-');
+    expect(home).not.toContain('overflow-x="auto"'); expect(home).not.toContain('role="tab"');
   });
-  test('each tab keeps its own scroll', () => { expect(home).toMatch(/PageScroll\(id=`shows-\$\{showsTab\}`\)/); });
+  test('each pane keeps its own scroll id', () => { for (const t of Y.SHOWS_TABS) expect(home).toContain(`scroll id="shows-${t.key}" overflow-x="hidden"`); });
   test('Latest: filter words, continue listening, the YouTube subscriptions stream, recent episodes and recently opened: separate, labeled shelves', () => {
     const t = sliceOf('ShowsLatestTab');
     for (const w of ['Continue listening', 'Latest from Subscriptions', 'Recent episodes', 'Recently opened on YouTube']) expect(t, w).toContain(w);
@@ -507,6 +509,16 @@ describe('Y11 the five tabs', () => {
     expect(mine).toMatch(/th\.paper2/); expect(mine).toMatch(/th\.muted/); expect(mine).toMatch(/PodAction|th\.accent/);   // the accent comes through PodAction (th.accent text, no capsule)
     expect(mine).toMatch(/PageScroll/); expect(mine).toMatch(/PageHeader/); expect(mine).toMatch(/SectionHeader/); expect(mine).toMatch(/PlainList/); expect(mine).toMatch(/EmptyState/);
     expect(mine).not.toMatch(/\bCard\(/); expect(mine).not.toMatch(/primary=true/);
+  });
+  test('the five-view axis state and jump live in members-shows with showsTab derived from showsAxis', () => {
+    const m = src('members-shows.contract');
+    expect(m).toContain('state showsAxis = 0');
+    expect(m).toContain('derive showsViewIds = ["latest", "podcasts", "youtube", "playlists", "subscriptions"]');
+    expect(m).toContain('derive showsTab = showsViewIds.slice(showsAxis, showsAxis + 1).join("")');
+    expect(m).toContain('action showsAxisJump(index: number)');
+    expect(m).toContain('action showsAxisPan(dx: number, dy: number)');
+    expect(m).toContain('action showsAxisRelease(vx: number, vy: number)');
+    expect(m).not.toContain('state showsTab');
   });
   test('the page host, the types and the members file are wired', () => {
     expect(src('app.contract')).toContain('members "./members-shows.contract"');
@@ -977,7 +989,8 @@ describe('L7 the pages, and the native hook', () => {
     expect(m).toMatch(/resource ytSubs = youtubeSubscriptions\(pg\.top, showsTab, ytStatus\.state == "connected"/);
     expect(m).toMatch(/action ytDisconnect\n\s+ytAckEpoch = ytAccountEpoch\n\s+send ytAccountAck = youtubeDisconnect\(\)/);
     expect(m).toMatch(/openURL\(ytAccountOpen\)/);
-    expect(m).toMatch(/action showsTabTo\(tab: string\)\n\s+showsTab = tab\n\s+ytSubsPages = 1/);
+    expect(m).toMatch(/action showsAxisJump\(index: number\)\n\s+let n = min\(max\(index, 0\), 4\)/);
+    expect(m).toMatch(/action showsAxisJump[\s\S]*?ytSubsPages = 1/);
     expect(m).not.toContain('ytOpenList'); expect(m).not.toContain('ytPlaylist');
     for (const n of ['ytStatus', 'ytSubs', 'ytLists', 'ytItems', 'ytConnect', 'ytHandleSubmit', 'ytConfirm', 'ytCancel', 'ytDisconnect', 'ytRefresh', 'ytAccountNote', 'ytAccountStatus', 'ytMoreSubs', 'ytMoreLists', 'ytMoreItems', 'editYtHandle', 'ytHandle'])
       expect(src('app.contract'), n).toMatch(new RegExp(`^\\s+${n}$`, 'm'));

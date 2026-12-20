@@ -137,6 +137,10 @@ shape RadioPageInfo
   heard: RadioHeardRow[]
   builtOn: RadioBuiltOn[]
   related: RadioRelatedRow[]
+  // Plain numeric pane heights for the Up next / Heard horizontal axis (never measured natively): Up next rows are 64 each,
+  // Heard rows are 52 plus 44 for a mute action row and 44 for a Built on disclosure (and 44 per expanded Built on row).
+  nextHeight: number
+  heardHeight: number
   canPlay: bool
   takePublisher: string
   takeTranscript: string

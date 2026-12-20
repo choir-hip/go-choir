@@ -257,7 +257,7 @@ describe('F5 scale-aware: the small mark is gentler than the large', () => {
 describe('F6 the bar\'s mark runs every frame, and its one-shots are tactile', () => {
   test('markFrame runs whenever Reduce Motion is off (paused during launchLoading so Owner.shared hydrates without contention); no 200 ms idle trickle remains; Reduce Motion keeps only the cross-fade', () => {
     const c = noComments(MEMBERS);
-    expect(c).toContain('derive mkHot = (launchLoading == false or layer == "launcher") and (th.reducedMotion == false or mkT - mkSince < 400)');
+    expect(c).toContain('derive mkHot = (launchLoading == false or layer == "menu") and (th.reducedMotion == false or mkT - mkSince < 400)');
     expect(c).toContain('task markFrame when mkHot\n    every(frame, mkStep)');
     for (const bad of ['every(200', 'markIdle', 'mkIdle', 'au.signedIn', 'bi.state != "idle"']) expect(c).not.toContain(bad);
   });
@@ -277,7 +277,7 @@ describe('F6 the bar\'s mark runs every frame, and its one-shots are tactile', (
     expect(TM).toContain('2.0943951 * (open ? si - s0 : s0 - si)');
     expect(TM).toContain('0.12 * sin(r), 0.12 * (1 - cos(r))');
     expect(TM).toContain('"trayOpen" or m == "trayClose" ? 0.06');
-    expect(noComments(MEMBERS)).toContain('derive mkMotion = (layer == "launcher" or mkT - mkCloseAt < 380) ? mkBase : (mkPressed ? "pressed" : mkBase)');
+    expect(noComments(MEMBERS)).toContain('derive mkMotion = (layer == "menu" or mkT - mkCloseAt < 380) ? mkBase : (mkPressed ? "pressed" : mkBase)');
     expect(TM).not.toContain('tback((ee');
   });
   test('launch screen scraps DVD motion and renders a centered, larger-than-screen zoom-out Tetramark on Core Animation (backboardd) from frame 0 with zero mkT contention', () => {
@@ -368,8 +368,11 @@ describe('T1-T4 Simplex contract hook and native seams', () => {
     const bar = read('bar.contract');
     expect(bar).toContain('    simplexOn: bool\n    launchLoading: bool\n    authOpen: bool\n    gate: string\n    pg: PageList');
     expect(bar).toContain('derive simplexPhase = launchLoading ? "loading" : "docked"');
-    expect(bar).toContain('derive simplexMode = layer == "launcher" ? "menu"');
-    expect(bar).toContain('derive simplexImpulse = layer == "launcher" ? 1 : 0');
+    expect(bar).toContain('derive simplexMode = st == "heard" or st == "holding" or st == "revised" ? "thinking"');
+    expect(bar).toContain('derive simplexImpulse = 0');
+    expect(bar).not.toContain('simplexMode = layer');
+    expect(bar).not.toContain('"menu" :');
+    expect(bar).toContain('if layer == "menu"');
     expect(bar).toContain('derive simplexHidden = authOpen or gate != ""');
     expect(bar).toContain('simplex-view phase=simplexPhase mode=simplexMode impulse=simplexImpulse reduceMotion=still hidden=simplexHidden width=36 height=36 pointer-events="none" testId="mark-glyph"');
     const mark = bar.slice(bar.indexOf('button testId="bar-mark"'), bar.indexOf('input appearance="none"'));

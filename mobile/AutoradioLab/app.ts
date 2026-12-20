@@ -225,7 +225,7 @@ const sources: Sources = {
   radioListen: ([address, title, text], _s, storage, native) => radioBridge.radioListen(storage as never, native as never, address, title, text),
   radioMove: ([move], _s, storage, native) => radioBridge.radioMove(storage as never, native as never, move),
   // The Autoradio page (radio-page.ts): the native facts, the bar's facts, the entries, active speed, and the held front/clips in; the page out.
-  radioPage: ([facts, bar, entries, speed, front, clips]) => radioPage(facts, bar, entries, undefined, speed, front, clips),
+  radioPage: ([facts, bar, entries, speed, front, clips, heardOpen]) => radioPage(facts, bar, entries, undefined, speed, front, clips, heardOpen),
   texturesList: ([at]) => texturesListShared(at),
   textureCreate: () => createTexture(),
   // Editing your own Texture document (texture-edit.ts): one editor per signed-in account; what it says, the opening, the typed text, the save, and the listener's choice after the head moved. The waits are the contract's.

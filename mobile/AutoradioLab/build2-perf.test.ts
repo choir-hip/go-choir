@@ -10,7 +10,7 @@
 //  P8 Accurate lap telemetry: clock jumps across lapYield / readFacts async boundaries never emit false overrun_risk events, while genuine lapAt / lapTimed slow stretches still record warn/overrun_risk.
 //  P9 Podcast clip & feed reporting: desk podcast_clip segments with lead-in text are held on the deck (holdable) as audio items and played cleanly; POST /api/platform/podcast-feeds retries after pull-to-refresh and reports newly synced subscriptions.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
 import { adoptNative, bindNative, nextGeneration, resetSeam, resetSession } from './api.ts';
 import { clock } from './clock.ts';
@@ -478,6 +478,26 @@ describe('P9 podcast clip playback & feed reporting compatibility', () => {
     expect(deck.heldItems.map((i) => ({ id: i.id, kind: i.kind, start: i.start, end: i.end }))).toEqual([
       { id: e1.id, kind: 'audio', start: 120, end: 165 },
     ]);
+  });
+
+  test('P9c K18 G1: PageDeck and its global pan are retired, every added axis id exists and every removed id is gone, while kept ids remain', () => {
+    const lab = new URL('./', import.meta.url).pathname;
+    const files = readdirSync(lab).filter((f) => f.endsWith('.contract') && !f.includes('.test.')).sort();
+    const code = files.map((f) => ({ name: f, lines: readFileSync(lab + f, 'utf8').split('\n').map((l) => l.replace(/(^|\s)\/\/.*$/, '')) }));
+    const all = code.map((f) => f.lines.join('\n')).join('\n');
+    const pages = code.find((f) => f.name === 'pages.contract')!.lines.join('\n');
+    expect(pages).not.toContain('Placard'); expect(pages).not.toContain('PageDeck');
+    expect(pages).not.toMatch(/\bpan=/); expect(pages).not.toContain('deck-slot-'); expect(pages).not.toContain('page-placard-');
+    const app = code.find((f) => f.name === 'app.contract')!.lines.join('\n');
+    expect(app).not.toContain('page-deck'); expect(app).toContain('PageStage()');
+    for (const gone of ['radio-tab-next', 'radio-tab-heard', 'paper-views', 'paper-sections-toggle', 'paper-sections', 'shows-tabs', 'shows-tab-', 'page-deck', 'deck-slot-', 'page-placard-']) {
+      expect(all, gone).not.toContain(`testId="${gone}`); expect(all, gone).not.toContain(`testId=\`${gone}`);
+    }
+    for (const added of ['testId="radio-axis"', 'testId="paper-axis"', 'testId="shows-axis"', 'testId="reader-axis"', 'testId="radio-axis-view"', 'testId="paper-axis-view"', 'testId="shows-axis-view"', 'testId="reader-axis-view"', 'testId="shows-pane-latest"', 'testId="shows-pane-podcasts"', 'testId="shows-pane-youtube"', 'testId="shows-pane-playlists"', 'testId="shows-pane-subscriptions"']) expect(all, added).toContain(added);
+    const axis = code.find((f) => f.name === 'axis.contract')!.lines.join('\n');
+    expect(axis).toContain('testId=`${testId}-prev`'); expect(axis).toContain('testId=`${testId}-next`');
+    expect(axis).toContain('component GzhelAxis'); expect(axis).toContain('component AxisView'); expect(axis).toContain('component AxisPager');
+    for (const kept of ['testId="radio-next-list"', 'testId="radio-heard"', 'testId="paper-scroll"', 'testId=`paper-band-', 'testId="radio-page"', 'testId="launcher-layer"', 'testId="bar-mark"']) expect(all, kept).toContain(kept);
   });
 
   test('P9b POST /api/platform/podcast-feeds retries on pull-to-refresh after a failure and succeeds on 200', async () => {

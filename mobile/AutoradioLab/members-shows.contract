@@ -3,10 +3,20 @@
 // asks Google or YouTube for anything: a pasted link is read in shows-youtube-model.ts and shown in YouTube's own player (the iframe of YouTubeVideoPage). Every name a child component
 // injects is in the Shows band of the `provide` list in app.contract.
 use ShowsLatestView, ShowsRecentsView, ShowsVideoView, ShowsSubmitAck, ShowsPlayAck, ShowsYtStatus, ShowsYtList, ShowsYtAck from "./shows-types.contract"
+use axisLocks, axisPanDx, axisStep from "./axis.contract"
 
 members Autoradio
-  // The tab the Shows home is on: latest | podcasts | youtube | playlists | subscriptions. A page is one tab at a time; each tab keeps its own scroll (the page id carries the tab).
-  state showsTab = "latest"
+  // The Shows home's five-view Gzhel horizontal axis: latest | podcasts | youtube | playlists | subscriptions. One source of truth:
+  // showsTab is derived from showsAxis's index so every resource and per-tab scroll key keeps its string id.
+  state showsAxis = 0
+  state showsAxisDx = 0
+  state showsAxisDragging = false
+  state showsAxisLocked = false
+  state showsAxisRawX = 0
+  state showsAxisRawY = 0
+  derive showsViewIds = ["latest", "podcasts", "youtube", "playlists", "subscriptions"]
+  derive showsViewLabels = ["Latest", "Podcasts", "YouTube", "Playlists", "Subscriptions"]
+  derive showsTab = showsViewIds.slice(showsAxis, showsAxis + 1).join("")
   // The Latest tab's filter: all | podcasts | youtube.
   state showsLatestFilter = "all"
   // What was typed or pasted in the YouTube tab's one bar, and the change that bumps its lists after a video was opened. A search is asked only for `ytSearchTerm`, which only a submit sets (never as the
@@ -33,11 +43,37 @@ members Autoradio
   derive ytOpenTitle = match ytAck { case some(a) => a.openTitle, case none => "" }
   derive ytSearchAsk = match ytAck { case some(a) => a.search, case none => "" }
 
-  action showsTabTo(tab: string)
-    showsTab = tab
+  action showsAxisJump(index: number)
+    let n = min(max(index, 0), 4)
+    showsAxis = n
+    showsAxisDx = 0
+    showsAxisDragging = false
+    showsAxisLocked = false
+    showsAxisRawX = 0
+    showsAxisRawY = 0
+    // Moving the axis keeps every YouTube field, filter and search; only the per-list page counters reset on a tab change.
     ytSubsPages = 1
     ytListPages = 1
     ytItemPages = 1
+  action showsAxisPan(dx: number, dy: number)
+    let rx = showsAxisRawX + dx
+    let ry = showsAxisRawY + dy
+    if showsAxisLocked
+      let next = axisPanDx(showsAxis, 5, rx, max(vp.width, 1))
+      showsAxisRawX = rx
+      showsAxisRawY = ry
+      showsAxisDx = next
+    else
+      showsAxisRawX = rx
+      showsAxisRawY = ry
+      if axisLocks(false, rx, ry)
+        let locked = axisPanDx(showsAxis, 5, rx, max(vp.width, 1))
+        showsAxisLocked = true
+        showsAxisDragging = true
+        showsAxisDx = locked
+  action showsAxisRelease(vx: number, vy: number)
+    let next = axisStep(showsAxis, 5, showsAxisDx, vx, max(vp.width, 1))
+    showsAxisJump(next)
   action showsLatestFilterTo(f: string)
     showsLatestFilter = f
   // Typing only edits the text. Nothing is asked of YouTube until Go (or Enter) sends it.

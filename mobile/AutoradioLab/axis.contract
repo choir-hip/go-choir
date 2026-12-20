@@ -1,0 +1,146 @@
+// The Gzhel horizontal axis (design 2026-12-20, Slice 1): a pure-Contract ornament seam announcing off-screen horizontal
+// content and the clipped track that owns a surface's horizontal pan. No global page swipe: only an AxisView viewport
+// binds pan, and it stores nothing itself (each surface keeps its own axis index/dx state in members-*.contract).
+// Pure grammar and gesture helpers: threshold, lock, rubber band, commit.
+use Theme from "@choir/autoradio"
+use StackVp from "./ui.contract"
+
+fn axisAbs(x: number): number = x < 0 ? 0 - x : x
+// Horizontal lock only after a move past 8 points, and only when the move is more horizontal than vertical.
+fn axisLocks(locked: bool, dx: number, dy: number): bool = locked or ((axisAbs(dx) > 8 or axisAbs(dy) > 8) and axisAbs(dx) > axisAbs(dy))
+// Rubber-band resistance 0.35 toward a side with no neighbour, clamped to one viewport width.
+fn axisPanDx(index: number, count: number, raw: number, width: number): number =
+  min(max((raw > 0 and index <= 0) or (raw < 0 and index >= count - 1) ? raw * 0.35 : raw, 0 - width), width)
+// Commit one pane when the drag passed 0.30 of the viewport width or the release velocity passed 650 pt/s.
+fn axisStep(index: number, count: number, dx: number, vx: number, width: number): number =
+  axisAbs(dx) > width * 0.30 ? (dx > 0 ? max(index - 1, 0) : min(index + 1, max(count - 1, 0))) : (vx > 650 ? max(index - 1, 0) : (vx < 0 - 650 ? min(index + 1, max(count - 1, 0)) : index))
+fn axisProgress(dx: number, width: number, mode: string): number =
+  mode == "respond" ? min(1, axisAbs(dx) / 72) : min(1, axisAbs(dx) / max(width * 0.30, 1))
+// Destination caption with a count when the count is nonzero: "Up next · 3", or the bare name at zero.
+fn axisCountLabel(name: string, count: number): string = count > 0 ? `${name} · ${count}` : name
+// One line, at most 24 characters, for an adjacent story title on the Reader axis.
+fn axisClipTitle(title: string, fallback: string): string =
+  (title.trim() == "" ? fallback : title.trim()).length > 24 ? `${(title.trim() == "" ? fallback : title.trim()).slice(0, 23)}…` : (title.trim() == "" ? fallback : title.trim())
+
+keyframes gzhelRespond
+  0% opacity=0.95
+  50% opacity=0.38
+  100% opacity=0.95
+
+// The Gzhel axis seam: a 44 pt row with optional destination captions at each side and a 72x20 pure-SVG rosette between them.
+// No line, no stroke spanning the row, no box, no rule: only paths and circles in th.accent / th.accent2. The two 44 pt tap
+// zones are the accessible path (aria-label "Go to <destination>"); the ornament is aria-hidden. Static under Reduce Motion.
+component GzhelAxis
+  inject
+    th: Theme
+    vp: StackVp
+  props
+    testId: string
+    index: number
+    count: number
+    dx: number
+    dragging: bool
+    mode: string
+    leftLabel: string
+    rightLabel: string
+    hasPrev: bool
+    hasNext: bool
+    prevPress: action
+    nextPress: action
+  derive still = th.reducedMotion
+  derive sp = `-exact-spring(${th.springStiffness}, ${th.springDamping}, ${th.springMass})`
+  derive progress = still ? 0 : axisProgress(dx, vp.width, mode)
+  derive leftShift = dx > 0 ? 0 - progress * 6 : 0
+  derive rightShift = dx < 0 ? progress * 6 : 0
+  derive centerScale = 1 + 0.08 * progress
+  derive motionTr = (still or dragging) ? "none" : `translate ${sp}`
+  derive scaleTr = (still or dragging) ? "none" : `scale ${sp}`
+  derive leftCurrent = count == 2 and index == 0
+  derive rightCurrent = count == 2 and index == 1
+  derive rowLabel = leftLabel != "" and rightLabel != "" ? `${leftLabel}, ${rightLabel}` : (leftLabel != "" ? leftLabel : rightLabel)
+  derive pulseOn = mode == "respond" and progress >= 1 and still == false
+  view
+    row testId=testId height=44 align-items="center" justify-content="center" gap=8 width="100%" role="group" aria-live="polite" aria-label=rowLabel
+      button press=prevPress testId=`${testId}-prev` appearance="none" disabled=(hasPrev == false) flex=1 min-width=0 height=44 aria-label=`Go to ${leftLabel == "" ? "previous" : leftLabel}`
+        row height=44 align-items="center" justify-content="flex-end" gap=8 width="100%"
+          if leftLabel != ""
+            text leftLabel font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=(leftCurrent ? th.fg : th.muted) line-clamp=1
+      svg viewBox="0 0 72 20" width=72 height=20 fill="none" pointer-events="none" aria-hidden=true
+        // central four-petal/diamond rosette derived from CeramicOrnament
+        path d="M36 4 L40.5 10 L36 16 L31.5 10 Z" fill=th.accent fill-opacity=0.82 transform-box="fill-box" transform-origin="center" scale=centerScale transition=scaleTr
+        path d="M36 3 C37.8 5.2 37.8 6.8 36 8.4 C34.2 6.8 34.2 5.2 36 3 Z" fill=th.accent
+        path d="M36 17 C37.8 14.8 37.8 13.2 36 11.6 C34.2 13.2 34.2 14.8 36 17 Z" fill=th.accent
+        path d="M30.5 10 C33.2 8 34.8 8 36.4 10 C34.8 12 33.2 12 30.5 10 Z" fill=th.accent2 fill-opacity=0.78
+        path d="M41.5 10 C38.8 8 37.2 8 35.6 10 C37.2 12 38.8 12 41.5 10 Z" fill=th.accent2 fill-opacity=0.78
+        circle cx=36 cy=10 r=1.2 fill=th.accent2
+        // left wing: a petal and terminal dot, full when a previous pane exists and dim when it does not
+        path d="M30 10 C26.5 6.4 20.5 6.4 17 10 C20.5 13.6 26.5 13.6 30 10 Z" fill=th.accent2 fill-opacity=(hasPrev ? 0.68 : 0.22) translate=`${leftShift}px 0px` transition=motionTr animation=(pulseOn and mode == "respond" and dx > 0 ? "gzhelRespond 300ms ease-out both" : "none")
+        circle cx=5 cy=10 r=1.6 fill=(hasPrev ? th.accent : th.accent2) fill-opacity=(hasPrev ? 1 : 0.25) translate=`${leftShift}px 0px` transition=motionTr
+        // right wing
+        path d="M42 10 C45.5 6.4 51.5 6.4 55 10 C51.5 13.6 45.5 13.6 42 10 Z" fill=th.accent2 fill-opacity=(hasNext ? 0.68 : 0.22) translate=`${rightShift}px 0px` transition=motionTr animation=(pulseOn and mode == "respond" and dx < 0 ? "gzhelRespond 300ms ease-out both" : "none")
+        circle cx=67 cy=10 r=1.6 fill=(hasNext ? th.accent : th.accent2) fill-opacity=(hasNext ? 1 : 0.25) translate=`${rightShift}px 0px` transition=motionTr
+      button press=nextPress testId=`${testId}-next` appearance="none" disabled=(hasNext == false) flex=1 min-width=0 height=44 aria-label=`Go to ${rightLabel == "" ? "next" : rightLabel}`
+        row height=44 align-items="center" justify-content="flex-start" gap=8 width="100%"
+          if rightLabel != ""
+            text rightLabel font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=(rightCurrent ? th.fg : th.muted) line-clamp=1
+
+// The clipped horizontal track (the pager mechanics): a full-width viewport, panning only after horizontal lock,
+// rubber-banding at boundaries and springing continuously to the committed pane. Height transitions numerically when a
+// numeric height is supplied; full-height surfaces pass fill=true and let the parent column give it flex=1.
+component AxisView
+  inject
+    th: Theme
+    vp: StackVp
+  props
+    testId: string
+    index: number
+    count: number
+    dx: number
+    height: number
+    fill: bool
+    touchable: bool
+    axisLocked: bool
+    axisPan: action
+    axisRelease: action
+  slot
+  derive sp = `-exact-spring(${th.springStiffness}, ${th.springDamping}, ${th.springMass})`
+  derive off = (0 - index) * vp.width + dx
+  derive panning = axisLocked or dx != 0
+  derive tr = (th.reducedMotion or panning) ? "none" : `translate ${sp}`
+  derive hTr = th.reducedMotion ? "none" : "height 200ms ease"
+  view
+    column testId=testId width="100%" position="relative" overflow="hidden" padding=0
+      flex=(fill ? 1 : 0) min-height=0 height=(fill ? none : height) transition=hTr
+      touch-action="pan-y" pan=axisPan panrelease=axisRelease
+      row width="100%" height="100%" min-height=0 flex-shrink=0 translate=`${off}px 0px` transition=tr
+        children
+
+// The one-call axis: GzhelAxis seam above an AxisView track. Pages may also place the two components separately.
+component AxisPager
+  inject
+    th: Theme
+  props
+    testId: string
+    index: number
+    count: number
+    dx: number
+    dragging: bool
+    mode: string
+    leftLabel: string
+    rightLabel: string
+    hasPrev: bool
+    hasNext: bool
+    height: number
+    fill: bool
+    touchable: bool
+    axisLocked: bool
+    prevPress: action
+    nextPress: action
+    axisPan: action
+    axisRelease: action
+  slot
+  view
+    column width="100%" min-width=0 flex=(fill ? 1 : 0) min-height=0
+      GzhelAxis(testId=testId, index=index, count=count, dx=dx, dragging=dragging, mode=mode, leftLabel=leftLabel, rightLabel=rightLabel, hasPrev=hasPrev, hasNext=hasNext, prevPress=prevPress, nextPress=nextPress)
+      AxisView(testId=`${testId}-view`, index=index, count=count, dx=dx, height=height, fill=fill, touchable=touchable, axisLocked=axisLocked, axisPan=axisPan, axisRelease=axisRelease)
+        children

@@ -492,12 +492,15 @@ Not true, though a reader would assume it:
 - On-device models: download state on the owner's phone is unknown [6].
 - Tests passing on a fake host do not predict the real host (the round-11
   failure was a Keychain error no unit test could show) [6].
-- **Owner direction 2026-12-20 (not built):** retire the uniform card-stack
-  metaphor for multi-dimensional content; Gzhel separators mark horizontal
-  swipe semantics, the Simplex button opens a menu, and the prompt bar unfolds
-  to the manual-mode chatbot (local <2B plus cloud desk, then multi-agent and
-  human Matrix chat via the built, not deployed `nix/services/matrix-*.nix`
-  service VMs). See
+- **Owner direction 2026-12-20 (G1 built in this change; later slices not built):**
+  retire the uniform card-stack metaphor for multi-dimensional content; G1 now
+  gives Radio (`Up next ↔ Heard`), Paper views, Shows' five views and Reader
+  article neighbours their own `GzhelAxis` + `AxisView` horizontal axes and
+  retires the `PageDeck` global swipe, and the Simplex button opens the menu
+  layer (`layer == "menu"`) with no Simplex mode or impulse. The prompt bar
+  still unfolds to the manual-mode chatbot only in the later slices (local <2B
+  plus cloud desk, then multi-agent and human Matrix chat via the built, not
+  deployed `nix/services/matrix-*.nix` service VMs). See
   [current-architecture.md](current-architecture.md) for the Matrix row and
   [big-picture.md](big-picture.md#architectural-principles-owner-2026-12-20).
 

@@ -54,7 +54,7 @@ const zoneMinutes = (at: number): number => { try { return -new Date(at * 1000).
 
 /** The page for the native facts, the bar's facts and the conversation's entries. `offsetMinutes` overrides the zone (tests). `rawSpeed` is `ri.speedValue` when supplied by the contract.
  *  `rawFront` and `rawClips` are the already-held Autopaper front and clip rows (`pfront`, `hearClips`) for related stories & segments; no fetch is made here. */
-export function radioPage(rawFacts: unknown, rawBar: unknown, rawEntries: unknown, offsetMinutes?: number, rawSpeed?: unknown, rawFront?: unknown, rawClips?: unknown): PageInfo {
+export function radioPage(rawFacts: unknown, rawBar: unknown, rawEntries: unknown, offsetMinutes?: number, rawSpeed?: unknown, rawFront?: unknown, rawClips?: unknown, rawHeardOpen?: unknown): PageInfo {
   const f = obj(rawFacts);
   const at = num(f.at) > 0 ? num(f.at) : 0;   // a non-positive time is no clock (a host with no native facts): no date, no greeting, no relative time
   const b = barInfo({ ...obj(rawBar), ready: false }, rawEntries);       // the voice's state only (a turn open, an error held): what plays is the run's, in `playing` below, the same `runOf` answer the bar reads
@@ -76,6 +76,6 @@ export function radioPage(rawFacts: unknown, rawBar: unknown, rawEntries: unknow
     spokenElapsed: Math.max(0, num(f.spokenElapsed)), spokenDuration: Math.max(0, num(f.spokenDuration)), speed, stale: strs(f.stale), versions,
     takeLookup: takeTranscript !== '' || takeRecord !== '' ? () => ({ transcript: takeTranscript, record_words: takeRecord }) : undefined,
     now: at * 1000, utcOffsetMinutes: offsetMinutes ?? (at > 0 ? zoneMinutes(at) : 0),
-    front: rawFront, clips: rawClips,
+    front: rawFront, clips: rawClips, heardOpen: str(rawHeardOpen),
   });
 }

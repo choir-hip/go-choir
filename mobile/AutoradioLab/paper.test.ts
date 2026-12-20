@@ -328,6 +328,31 @@ describe('the grants', () => {
   });
 });
 
+describe('K18 G1 the Paper horizontal view axis', () => {
+  const read = (f: string): string => require('node:fs').readFileSync(new URL(f, import.meta.url), 'utf8');
+  test('members-paper maps the axis index to paperView and pickView routes through paperAxisJump', () => {
+    const m = read('./members-paper.contract');
+    expect(m).toContain('derive paperViewIds = ["front", "mine"].concat(pfront.sections.map(s => s.id))');
+    expect(m).toContain('state paperAxis = 0');
+    expect(m).toContain('action paperAxisJump(index: number)');
+    expect(m).toContain('paperView = id == "" ? "front" : id');
+    expect(m).toMatch(/action pickView\(v: string\)\n\s+let i = paperViewIds\.indexOf\(v\)\n\s+paperAxisJump\(/);
+  });
+  test('paper.contract renders one GzhelAxis + AxisView over the view list, active pane scroll keeps refresh and bars, retired chip/segmented controls are gone', () => {
+    const c = read('./paper.contract');
+    expect(c).toContain('GzhelAxis(testId="paper-axis"');
+    expect(c).toContain('AxisView(testId="paper-axis-view"');
+    expect(c).toContain('for v, vi in paperViewIds key=v');
+    expect(c).toContain('testId="paper-scroll"');
+    expect(c).toContain('refresh=paperReload refreshing=paperLoading');
+    expect(c).toContain('testId=`paper-section-${v}`');
+    expect(c).toContain('Band(b=b)');
+    expect(c).not.toContain('ViewChip'); expect(c).not.toContain('SegmentedTrack');
+    expect(c).not.toContain('secOpen'); expect(c).not.toContain('toggleSections');
+    expect(c).not.toContain('paper-views'); expect(c).not.toContain('paper-sections');
+  });
+});
+
 describe('the paper masthead date is the reader\'s local date', () => {
   test('02:38 UTC on 20 Nov is Thu 19 Nov in New York (the date was UTC: Fri 20 in the evening in the Americas)', () => {
     // a child process with its own zone: the zone of this process is shared with every other test file

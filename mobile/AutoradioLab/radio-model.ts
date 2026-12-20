@@ -30,7 +30,7 @@ export type PageInfo = {
   onAir: boolean; kindLabel: string; stageBadge: string; title: string; source: string; published: string; sentence: string; liveQuote: string;
   elapsed: string; remaining: string; fraction: number; thenBack: string; openAddress: string; openLabel: string; why: string; forecast: string; canWhy: boolean;
   cannotSpeak: string; action: string; heardWords: string; greeting: string; ahead: PageRow[]; aheadMore: number; writing: boolean; emptyNote: string;
-  notice: string; heard: HeardRow[]; builtOn: BuiltOn[]; related: RadioRelatedRow[]; canPlay: boolean; takePublisher: string; takeTranscript: string; takeRecord: string;
+  notice: string; heard: HeardRow[]; builtOn: BuiltOn[]; related: RadioRelatedRow[]; nextHeight: number; heardHeight: number; canPlay: boolean; takePublisher: string; takeTranscript: string; takeRecord: string;
   /** A YouTube video on air: YouTube's official embed address, its page on YouTube, and its channel ("" for every other entry). The stage mounts the player; nothing of YouTube's media is the radio's. */
   videoEmbedUrl: string; videoWatchUrl: string; videoChannel: string;
 };
@@ -65,6 +65,8 @@ export type PageInput = {
   now: number; utcOffsetMinutes?: number;
   /** The Autopaper front and the clip rows already held in the phone: related stories & segments read them, never the network. */
   front?: unknown; clips?: unknown;
+  /** The Heard entry whose Built on list is expanded ("" when none), for the pane height. */
+  heardOpen?: string;
 };
 
 export const NEXT_SHOWN = 3;
@@ -286,7 +288,7 @@ export function make(i: PageInput): PageInfo {
     state: 'ready', statusLine: '', dim: false, playing: air !== undefined && playing, dateLine: i.now > 0 ? dateLine(i.now, off) : '', onAir: false, kindLabel: '', stageBadge: '', title: '',
     source: '', published: '', sentence: '', liveQuote: '', elapsed: '', remaining: '', fraction: 0, thenBack: '', openAddress: '', openLabel: '',
     why: '', forecast: '', canWhy: false, cannotSpeak: '', action: '', heardWords: '', greeting: '', ahead: [], aheadMore: 0, writing, emptyNote: '', notice,
-    heard: [], builtOn: [], related: [], canPlay: true, takePublisher: '', takeTranscript: '', takeRecord: '',
+    heard: [], builtOn: [], related: [], nextHeight: 64, heardHeight: 52, canPlay: true, takePublisher: '', takeTranscript: '', takeRecord: '',
     videoEmbedUrl: '', videoWatchUrl: '', videoChannel: '',
   };
 
@@ -352,6 +354,7 @@ export function make(i: PageInput): PageInfo {
   }));
   o.ahead = rows;
   o.aheadMore = Math.max(0, rows.length - NEXT_SHOWN);
+  o.nextHeight = rows.length === 0 ? 64 : Math.min(rows.length, NEXT_SHOWN) * 64 + 8;
   if (rows.length === 0) {
     o.emptyNote = writing ? 'The desk is writing what comes next.'
       : notice !== '' ? 'Nothing is coming up yet.'
@@ -362,6 +365,8 @@ export function make(i: PageInput): PageInfo {
   o.heard = tail.filter((e) => e.ended?.outcome !== 'failed').reverse().slice(0, HEARD_SHOWN).map((e, k) => ({
     n: k, id: e.id, kind: kindLabel(e), title: displayTitle(e), outcome: outcomeWord(e), publisher: e.kind === 'take' ? (e.source?.label ?? '') : '', builtOn: builtOn(e, i.versions),
   }));
+  const heardOpen = i.heardOpen ?? '';
+  o.heardHeight = o.heard.length === 0 ? 52 : o.heard.reduce((sum, h) => sum + 52 + (h.publisher !== '' ? 44 : 0) + (h.builtOn.length > 0 ? 44 : 0) + (heardOpen === h.id ? h.builtOn.length * 44 : 0), 8);
 
   // the status line, one state at a time; the first that is true wins
   // (the greeting is not offered while the radio cannot speak: it would say "Press play" over the reason)

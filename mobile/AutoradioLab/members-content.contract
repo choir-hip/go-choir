@@ -117,7 +117,6 @@ members Autoradio
     ctlOpen = false
     ctlPanel = ""
     order = order.filter(a => a != gone)
-    px = 0
     send pms = pagesOpen(nxt, "")
     send pcs = pagesClose(gone)
 

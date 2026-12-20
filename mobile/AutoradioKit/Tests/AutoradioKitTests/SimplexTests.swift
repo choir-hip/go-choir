@@ -766,6 +766,34 @@ final class SimplexTests: XCTestCase {
         #endif
     }
 
+    // MARK: S10b menu decoupled from Simplex (K18 G1, design 2026-12-20 4.1)
+
+    func testSameModePropsChangeWithZeroImpulseLeavesPhysicsModeAndDimensionUnchanged() {
+        // The app no longer emits mode "menu" or an impulse for the menu layer: publishing a props change from playing to
+        // playing with impulse 0 must not call applyTap() and must keep mode and dimension. The .menu enum case stays for
+        // backward compatibility with saved/test props.
+        XCTAssertEqual(SimplexMode.from("menu"), .menu)
+        let mailbox = SimplexMailbox()
+        let before = SimplexViewProps(phase: "docked", mode: "playing", impulse: 0, reduceMotion: false)
+        let after = SimplexViewProps(phase: "docked", mode: "playing", impulse: 0, reduceMotion: false)
+        mailbox.publishProps(before)
+        mailbox.publishProps(after)
+        let held = mailbox.snapshot().props
+        XCTAssertEqual(held, after)
+        XCTAssertEqual(held.impulse, 0)
+        XCTAssertEqual(SimplexMode.from(held.mode), .playing)
+        let physics = SimplexPhysics(mode: .playing)
+        physics.setAudioRms(0)
+        for _ in 0..<120 { physics.advance(by: 1.0 / 60.0) }
+        let dimBefore = physics.state.dimension, omegaBefore = physics.state.omega[0]
+        if held.impulse != before.impulse { physics.applyTap() }
+        physics.setReduceMotion(held.reduceMotion)
+        physics.setMode(SimplexMode.from(held.mode))
+        XCTAssertEqual(physics.mode, .playing)
+        XCTAssertEqual(physics.state.dimension, dimBefore, accuracy: 1e-6)
+        XCTAssertEqual(physics.state.omega[0], omegaBefore, accuracy: 1e-6)
+    }
+
     // MARK: S10 mailbox
 
     func testMailboxKeepsLatestValuesThreadSafely() {

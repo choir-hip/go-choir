@@ -26,10 +26,16 @@ final class NavigationTests: XCTestCase {
     static let lab = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("AutoradioLab")
 
     // 1.1 to 1.5 and 1.7 (the stack's order, once each, no wrap, strangers) are paper.test.ts now: the stack is built by paper.ts.
-    // 1.6: the contract steps through the stack of the OPEN VIEW (Front page, My edition or a category) while an article is open: the view is state, not the page on top.
+    // 1.6: the Reader owns the article axis within the OPEN VIEW's route list (Front page, My edition or a category);
+    // the paper view is state, not a page of the deck, and the retired deck no longer derives a neighbour stack.
     func testContractStepsThroughTheFrontStack() throws {
         let stack = try String(contentsOf: Self.lab.appendingPathComponent("members-stack.contract"), encoding: .utf8)
-        XCTAssertTrue(stack.contains("pfront.routes"))
+        XCTAssertFalse(stack.contains("derive prevAddr"), "the uniform page deck swiping is retired")
+        XCTAssertFalse(stack.contains("derive nextAddr"), "the uniform page deck swiping is retired")
+        let reader = try String(contentsOf: Self.lab.appendingPathComponent("members-reader.contract"), encoding: .utf8)
+        XCTAssertTrue(reader.contains("pfront.routes"), "the Reader's own axis reads the current paper view's route list")
+        XCTAssertTrue(reader.contains("readerPrevAddr"))
+        XCTAssertTrue(reader.contains("readerNextAddr"))
         let paper = try String(contentsOf: Self.lab.appendingPathComponent("members-paper.contract"), encoding: .utf8)
         XCTAssertTrue(paper.contains("state paperView = \"front\""), "an open article does not change the view: the list is the one the reader came from")
         XCTAssertFalse(paper.contains("paper:section/"), "a category is a view of the paper page, not a page of the deck")
@@ -68,8 +74,9 @@ final class NavigationTests: XCTestCase {
         let mail = try text("mail.contract")
         XCTAssertTrue(mail.contains("row flex-wrap=\"wrap\" gap=8 width=\"100%\"\n        for n in tabs key=n"))
         for id in ["files-sorts", "files-crumbs"] { XCTAssertTrue(try text("files.contract").contains("width=\"100%\" testId=\"\(id)\"")) }
-        XCTAssertTrue(try text("paper.contract").contains("row flex-wrap=\"wrap\" gap=8 width=\"100%\" testId=\"paper-sections\""))
-        XCTAssertTrue(try text("launcher.contract").contains("row flex-wrap=\"wrap\" gap=0 width=\"100%\" testId=\"launcher-key-pages\""))
+        XCTAssertTrue(try text("paper.contract").contains("testId=\"paper-axis\""))
+        XCTAssertFalse(try text("paper.contract").contains("testId=\"paper-sections\""))
+        XCTAssertTrue(try text("launcher.contract").contains("row flex-wrap=\"wrap\" gap=0 width=\"100%\" padding=\"8px 4px\" box-sizing=\"border-box\" testId=\"launcher-key-pages\""))
     }
 
     // Owner, 2026-11-18: no Why this button on the radio page; the tray's glyphs carry their names as text.

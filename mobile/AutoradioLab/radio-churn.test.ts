@@ -59,7 +59,8 @@ async function simulate(seconds: number): Promise<{ asks: Record<string, number>
     { name: 'brun', args: () => `${v('rpulse').tick}|${posKey()}|${JSON.stringify(v('ds'))}|${JSON.stringify(v('rair'))}`, run: () => barRun(undefined, native as never, v('ds'), v('rair')), asks: 0 },
     { name: 'qv', args: () => `${v('rpulse').tick}|${posKey()}`, run: () => queueView(undefined, native as never), asks: 0 },
     { name: 'rpfacts', args: () => `${v('rpulse').tick}|${posKey()}|${JSON.stringify(v('ds'))}|${JSON.stringify(v('rair'))}`, run: () => radioPageFacts(undefined, native as never, v('ds'), v('rair')), asks: 0 },
-    { name: 'rp', args: () => JSON.stringify([v('rpfacts'), v('bf'), v('ri').speedValue, v('pfront'), v('hearClips')]), run: async () => radioPage(v('rpfacts'), v('bf'), { entries: [] }, 0, v('ri').speedValue, v('pfront'), v('hearClips')), asks: 0 },
+    { name: 'rp', args: () => JSON.stringify([v('rpfacts'), v('bf'), v('ri').speedValue, v('pfront'), v('hearClips'), v('heardOpen')]), run: async () => radioPage(v('rpfacts'), v('bf'), { entries: [] }, 0, v('ri').speedValue, v('pfront'), v('hearClips'), v('heardOpen')), asks: 0 },
+    { name: 'heardOpen', args: () => '', run: async () => '', asks: 0 },
     { name: 'pfront', args: () => 'pfront', run: async () => ({}), asks: 0 },
     { name: 'hearClips', args: () => 'hearClips', run: async () => ({ rows: [] }), asks: 0 },
     { name: 'lnc', args: () => `${v('rpfacts').at}`, run: async () => ({ at: v('rpfacts').at }), asks: 0 },
@@ -97,7 +98,7 @@ describe('C1 the model is the contract', () => {
     expect(declared('rpulse')).toBe('ds,rnote.tick,radioTick');
     expect(/resource ds = deckState\(tick=radioTick\)/.test(contracts)).toBe(true);
     expect(declared('brun')).toBe('rpulse.tick,posKey,ds,rair,signedOutTick,acs.state'); expect(declared('qv')).toBe('rpulse.tick,posKey'); expect(declared('rpfacts')).toBe('rpulse.tick,posKey,ds,rair'); expect(declared('rair')).toBe('rpulse.tick,posKey,ds.item,signedOutTick,acs.state');
-    expect(declared('rp')).toBe('rpfacts,bf,cvraw,ri.speedValue,pfront,hearClips'); expect(declared('lnc')).toBe('lq,pg.count,rpfacts.at');
+    expect(declared('rp')).toBe('rpfacts,bf,cvraw,ri.speedValue,pfront,hearClips,heardOpen'); expect(declared('lnc')).toBe('lq,pg.count,rpfacts.at');
     expect(declared('bi')).toContain('bf,brun,cvraw');
     expect(/derive posKey = rpulse\.live and hpg\.visibilityState == "visible" \? rpulse\.beat : 0/.test(contracts)).toBe(true);
     expect(/task radioClockLive when rpulse\.tick >= 0 and rpulse\.live and hpg\.visibilityState == "visible"\n\s+every\(500, radioBump\)/.test(contracts)).toBe(true);

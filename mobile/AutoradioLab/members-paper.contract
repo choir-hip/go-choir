@@ -5,11 +5,18 @@
 // page, the topic screen above all, asks again so My edition is built from the picks as they are now; paper.ts answers from its kept lists).
 use EditionPicks from "./edition-types.contract"
 use PaperFront from "./paper-types.contract"
+use axisLocks, axisPanDx, axisStep from "./axis.contract"
 
 members Autoradio
   state paperWidth = 0
   state paperView = "front"
   state paperTick = 0
+  state paperAxis = 0
+  state paperAxisDx = 0
+  state paperAxisDragging = false
+  state paperAxisLocked = false
+  state paperAxisRawX = 0
+  state paperAxisRawY = 0
   derive paperFocus = pg.top.startsWith("paper:") ? "paper" : (pg.top.startsWith("pub:") ? "article" : "away")
   // The reader's saved picks (a topic per line), shared code (edition-picks.ts); asked again when the reader comes back to the paper and when the account changes.
   resource epicks = editionPicks(paperFocus, signedOutTick) as shape EditionPicks else empty()
@@ -18,10 +25,43 @@ members Autoradio
   // and composes the bands for the width the page reports.
   resource pfront = paperFront(paperView, paperWidth, paperTick, paperFocus, epicks.picks) as shape PaperFront else empty()
   derive paperLoading = pending(pfront)
+  // The paper's views in one horizontal list: Front page, My edition, then the live sections in house order.
+  derive paperViewIds = ["front", "mine"].concat(pfront.sections.map(s => s.id))
+  derive paperViewLabels = ["Front page", "My edition"].concat(pfront.sections.map(s => s.label))
   action paperReload
     paperTick = paperTick + 1
-  // Switch the paper's view. The list the article stack and the player read is the new view's (pfront.routes, PaperCurrentList).
+  action paperAxisJump(index: number)
+    let n = min(max(index, 0), max(paperViewIds.length - 1, 0))
+    let id = paperViewIds.slice(n, n + 1).join("")
+    paperAxis = n
+    paperView = id == "" ? "front" : id
+    paperAxisDx = 0
+    paperAxisDragging = false
+    paperAxisLocked = false
+    paperAxisRawX = 0
+    paperAxisRawY = 0
+  action paperAxisPan(dx: number, dy: number)
+    let rx = paperAxisRawX + dx
+    let ry = paperAxisRawY + dy
+    if paperAxisLocked
+      let next = axisPanDx(paperAxis, paperViewIds.length, rx, max(vp.width, 1))
+      paperAxisRawX = rx
+      paperAxisRawY = ry
+      paperAxisDx = next
+    else
+      paperAxisRawX = rx
+      paperAxisRawY = ry
+      if axisLocks(false, rx, ry)
+        let locked = axisPanDx(paperAxis, paperViewIds.length, rx, max(vp.width, 1))
+        paperAxisLocked = true
+        paperAxisDragging = true
+        paperAxisDx = locked
+  action paperAxisRelease(vx: number, vy: number)
+    let next = axisStep(paperAxis, paperViewIds.length, paperAxisDx, vx, max(vp.width, 1))
+    paperAxisJump(next)
+  // Switch the paper's view (the river's section link): the axis lands on the view's index; the list the article stack and the player read is the new view's (pfront.routes, PaperCurrentList).
   action pickView(v: string)
-    paperView = v
+    let i = paperViewIds.indexOf(v)
+    paperAxisJump(i >= 0 ? i : 0)
   action paperFit(w: number, h: number)
     paperWidth = w

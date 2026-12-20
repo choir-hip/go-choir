@@ -123,7 +123,31 @@ describe('the Gzhel ornaments, theme-coloured and without a single line', () => 
     for (const f of ['radio.contract', 'paper.contract', 'launcher.contract']) expect(read(f)).toMatch(/^\s+CeramicOrnament\(\)$/m);
     const launcher = read('launcher.contract');
     expect(launcher.indexOf('CeramicOrnament()')).toBeGreaterThan(launcher.indexOf('KeyGlyph(slug="settings"'));
-    expect(launcher.indexOf('CeramicOrnament()')).toBeLessThan(launcher.indexOf('SectionHeader(label="In the deck, top first")'));
+    expect(launcher.indexOf('CeramicOrnament()')).toBeLessThan(launcher.indexOf('SectionHeader(label="Open pages, recent first")'));
+  });
+  test('RT7 the GzhelAxis seam is pure-SVG paths and circles in th.accent/th.accent2 only: no box, rule, border, line or stroke spanning the row, and reduced motion disables animation', () => {
+    const axis = read('axis.contract');
+    const ls = code('axis.contract').map((l) => l.replace(/(^|\s)\/\/.*$/, ''));
+    const start = ls.findIndex((l) => l.startsWith('component GzhelAxis'));
+    const end = ls.findIndex((l, i) => i > start && l.startsWith('component AxisView'));
+    expect(start).toBeGreaterThanOrEqual(0); expect(end).toBeGreaterThan(start);
+    const body = ls.slice(start, end).join('\n');
+    expect(body).toContain('svg viewBox="0 0 72 20" width=72 height=20');
+    expect(ls.slice(start, end).some((l) => /^\s+box\b/.test(l))).toBe(false);
+    expect(body).not.toMatch(/\bth\.rule\b/);
+    expect(body).not.toMatch(/\bheight=1(\s|$)/);
+    expect(body).not.toMatch(/\bborder-(width|style|color|top|bottom|left|right)\b|\bborder=|\boutline/);
+    const svgStart = body.indexOf('svg viewBox="0 0 72 20"');
+    const svgEnd = body.indexOf('\n      button', svgStart);
+    const svg = body.slice(svgStart, svgEnd < 0 ? undefined : svgEnd);
+    expect(svg).not.toMatch(/<line\b|\bstroke=|\bstroke-/);
+    const shapes = svg.split('\n').filter((l) => /^\s+(path|circle)\b/.test(l));
+    expect(shapes.length).toBeGreaterThanOrEqual(10);
+    for (const l of shapes) expect(l).toMatch(/(fill|stroke)=[^\s]*th\.accent2?|th\.accent2?/);
+    for (const l of shapes) expect(l).not.toMatch(/th\.(fg|rule|muted|paper|danger)/);
+    expect(axis).toContain('derive still = th.reducedMotion');
+    expect(axis).toContain('(still or dragging) ? "none"');
+    expect(axis).toContain('(th.reducedMotion or panning) ? "none"');
   });
 });
 

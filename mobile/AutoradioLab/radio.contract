@@ -10,14 +10,15 @@
 // radio-progress, radio-elapsed, radio-remaining, radio-play, radio-next, radio-why, radio-why-text, radio-forecast, radio-back15, radio-fwd15,
 // radio-speed, radio-speed-toggle, radio-speed-slider, radio-speed-down, radio-speed-up, radio-speed-reset, radio-pip-toggle, radio-next-list, radio-next-<n>, radio-next-play-<n>,
 // radio-next-grip-<n>, radio-next-all, radio-next-writing, radio-next-empty, radio-notice, radio-builton-<n>, radio-heard-<n>, radio-heard-built-<n>, radio-heard-builton-<n>-<m>,
-// radio-tab-next, radio-tab-heard, radio-queue, radio-related, radio-related-open-<id>, radio-related-queue-<id>, player-keep, queue-open-episode, queue-scrub.
+// radio-axis, radio-axis-prev, radio-axis-next, radio-axis-view, radio-up-next, radio-heard, radio-queue, radio-related, radio-related-open-<id>, radio-related-queue-<id>, player-keep, queue-open-episode, queue-scrub.
 // A YouTube video on air (kind video): radio-youtube-player (YouTube's own embed, whole and unobstructed, only while radio: is in front), radio-youtube-open (Open in Safari / YouTube), radio-youtube-away; Next is radio-next.
 use Theme, PiPState, PageList from "@choir/autoradio"
 use QueueInfo from "./queue-types.contract"
 use RadioPageInfo, RadioPageFacts from "./radio-types.contract"
 use TakesPageInfo from "./takes-types.contract"
-use Card, Btn, SectionHeader, BarClear, ChoiceWord, Breath from "./ui.contract"
+use Card, Btn, SectionHeader, BarClear, Breath from "./ui.contract"
 use OnAirPulse, MastheadOrnament, CeramicOrnament from "./ornament.contract"
+use GzhelAxis, AxisView, axisCountLabel from "./axis.contract"
 use AccountView from "./account-state-types.contract"
 use PaperFront from "./paper-types.contract"
 use QueueScrub from "./queue.contract"
@@ -179,8 +180,13 @@ component RadioPage
     takesDo: action
     qv: QueueInfo
     radioAll: bool
-    queueTab: string
-    setQueueTab: action
+    radioAxis: number
+    radioAxisDx: number
+    radioAxisDragging: bool
+    radioAxisLocked: bool
+    radioAxisJump: action
+    radioAxisPan: action
+    radioAxisRelease: action
     speedOpen: bool
     whyFor: string
     heardOpen: string
@@ -222,6 +228,7 @@ component RadioPage
   derive showWhy = rp.canWhy and whyFor == rp.title
   derive isError = rp.state == "error"
   derive liveCaption = rp.sentence != "" ? rp.sentence : rp.liveQuote
+  derive axisHeight = radioAxis == 0 ? ((radioAll and rp.ahead.length > 3 ? rp.ahead.length * 64 + 8 : rp.nextHeight) + (rp.aheadMore > 0 ? 44 : 0)) : rp.heardHeight
   view
     column flex=1 min-height=0 width="100%" position="relative" testId="radio-page"
       background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
@@ -419,78 +426,73 @@ component RadioPage
                                 text (b.role != "" and b.note != "" ? `${b.role} · ${b.note}` : `${b.role}${b.note}`) font-family=th.fontLabel font-size="-exact-caption2" color=th.muted line-clamp=1
                             image "symbol:forward-chevron" color=th.muted pointer-events="none"
             CeramicOrnament()
-            // the Broadcast Timeline: Up next and Heard share one porcelain card and underline tabs (no pills).
+            // the Broadcast Timeline: Up next and Heard share one porcelain card through a Gzhel horizontal axis.
             column gap=8 width="100%" testId="radio-queue"
               Card(level=1, testId="radio-queue-card", minHeight=0)
                 column width="100%" box-sizing="border-box" overflow="hidden" border-radius=th.radiusCard
-                  column padding="4px 14px 6px 14px" gap=0 width="100%" box-sizing="border-box"
-                    row align-items="flex-end" justify-content="space-between" gap=8 width="100%"
-                      row align-items="flex-end" gap=16
-                        button press=setQueueTab("next") testId="radio-tab-next" appearance="none" aria-label="Show Up next"
-                          ChoiceWord(label=(rp.ahead.length > 0 ? `Up next · ${rp.ahead.length}` : "Up next"), selected=(queueTab == "next"))
-                        button press=setQueueTab("heard") testId="radio-tab-heard" appearance="none" aria-label="Show Heard"
-                          ChoiceWord(label=(rp.heard.length > 0 ? `Heard · ${rp.heard.length}` : "Heard"), selected=(queueTab == "heard"))
-                      if queueTab == "next" and rp.aheadMore > 0
-                        button press=radioToggleAll testId="radio-next-all" appearance="none" aria-label=(radioAll ? "Show fewer" : "Show all of it")
-                          row min-height=44 align-items="center"
-                            text (radioAll ? "Fewer" : `All · ${rp.ahead.length}`) font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
-                    if queueTab == "next"
-                      column gap=4 width="100%" testId="radio-up-next"
-                        if rp.notice != ""
-                          text rp.notice font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-notice"
-                        if rp.ahead.length == 0
-                          text rp.emptyNote font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="radio-next-empty"
-                        else
-                          column padding="4px 0" width="100%" box-sizing="border-box"
-                            list id="radio-next" testId="radio-next-list" appearance="none" virtualized=true reorderdrop=radioDrop width="100%" height=(shownRows.length * 64) overflow-x="hidden"
-                              for r in shownRows key=r.id
-                                row testId=`radio-next-${r.n}` -exact-layout-transition=tLayout(th.reducedMotion) -exact-exit-animation=tOut(th.reducedMotion, 0) height=64 align-items="center" gap=8 width="100%"
-                                  text `${r.n + 1}` font-family=th.fontLabel font-size="-exact-footnote" font-variant-numeric="tabular-nums" color=(r.n == 0 ? th.accent : th.muted) width="1.25rem" text-align="center"
-                                  button press=radioDo("play", r.id) testId=`radio-next-play-${r.n}` appearance="none" flex=1 min-width=0 aria-label=`Play ${r.title} now`
-                                    column gap=2 align-items="flex-start" width="100%"
-                                      row gap=6 align-items="baseline"
-                                        text r.kind font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=(r.n == 0 ? th.accent : th.muted)
-                                        text (r.note != "" ? `${r.byWord} · ${r.note}` : r.byWord) font-family=th.fontLabel font-size="-exact-caption2" color=th.muted line-clamp=1
-                                      row align-items="center" gap=6 width="100%"
-                                        text r.title font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg text-align="left" line-clamp=1 flex=1 min-width=0
+                  column padding="0px 14px" box-sizing="border-box" gap=0 width="100%"
+                    GzhelAxis(testId="radio-axis", index=radioAxis, count=2, dx=radioAxisDx, dragging=radioAxisDragging, mode="reveal", leftLabel=axisCountLabel("Up next", rp.ahead.length), rightLabel=axisCountLabel("Heard", rp.heard.length), hasPrev=radioAxis > 0, hasNext=radioAxis < 1, prevPress=radioAxisJump(0), nextPress=radioAxisJump(1))
+                  AxisView(testId="radio-axis-view", index=radioAxis, count=2, dx=radioAxisDx, height=axisHeight, fill=false, touchable=true, axisLocked=radioAxisLocked, axisPan=radioAxisPan, axisRelease=radioAxisRelease)
+                    column gap=0 width="100%" flex-shrink=0 padding="4px 14px 4px 14px" box-sizing="border-box" testId="radio-up-next"
+                      if rp.notice != ""
+                        text rp.notice font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-notice"
+                      if rp.aheadMore > 0
+                        row width="100%" justify-content="flex-end"
+                          button press=radioToggleAll testId="radio-next-all" appearance="none" aria-label=(radioAll ? "Show fewer" : "Show all of it")
+                            row min-height=44 align-items="center"
+                              text (radioAll ? "Fewer" : `All · ${rp.ahead.length}`) font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
+                      if rp.ahead.length == 0
+                        text rp.emptyNote font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="radio-next-empty"
+                      else
+                        column width="100%" box-sizing="border-box"
+                          list id="radio-next" testId="radio-next-list" appearance="none" virtualized=true reorderdrop=radioDrop width="100%" height=(shownRows.length * 64) overflow-x="hidden"
+                            for r in shownRows key=r.id
+                              row testId=`radio-next-${r.n}` -exact-layout-transition=tLayout(th.reducedMotion) -exact-exit-animation=tOut(th.reducedMotion, 0) height=64 align-items="center" gap=8 width="100%"
+                                text `${r.n + 1}` font-family=th.fontLabel font-size="-exact-footnote" font-variant-numeric="tabular-nums" color=(r.n == 0 ? th.accent : th.muted) width="1.25rem" text-align="center"
+                                button press=radioDo("play", r.id) testId=`radio-next-play-${r.n}` appearance="none" flex=1 min-width=0 aria-label=`Play ${r.title} now`
+                                  column gap=2 align-items="flex-start" width="100%"
+                                    row gap=6 align-items="baseline"
+                                      text r.kind font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=(r.n == 0 ? th.accent : th.muted)
+                                      text (r.note != "" ? `${r.byWord} · ${r.note}` : r.byWord) font-family=th.fontLabel font-size="-exact-caption2" color=th.muted line-clamp=1
+                                    row align-items="center" gap=6 width="100%"
+                                      text r.title font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg text-align="left" line-clamp=1 flex=1 min-width=0
+                                      image "symbol:forward-chevron" color=th.muted pointer-events="none"
+                                text r.length font-family=th.fontLabel font-size="-exact-footnote" font-variant-numeric="tabular-nums" color=th.muted
+                                button press=radioDo("remove", r.id) testId=`radio-next-remove-${r.n}` appearance="none" aria-label=`Remove ${r.title} from up next` width=44 height=44
+                                  row width=44 height=44 align-items="center" justify-content="center" pointer-events="none"
+                                    image "symbol:close" color=th.muted
+                                box reorderFor="radio-next" touch-action="none" testId=`radio-next-grip-${r.n}` aria-label=`Drag ${r.title} to reorder` width=44 height=44
+                                  row width=44 height=44 align-items="center" justify-content="center"
+                                    image "symbol:reorder" color=th.muted
+                      if rp.writing
+                        text "The desk is writing ahead…" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-next-writing"
+                    column gap=0 width="100%" flex-shrink=0 padding="4px 14px 4px 14px" box-sizing="border-box" testId="radio-heard"
+                      if rp.heard.length == 0
+                        text "Nothing heard yet." font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="radio-heard-empty"
+                      else
+                        column gap=0 width="100%" box-sizing="border-box"
+                          for h in rp.heard key=h.id
+                            column gap=0 align-items="flex-start" width="100%"
+                              button press=radioDo("replay", h.id) testId=`radio-heard-${h.n}` appearance="none" width="100%" animation=tIn(th.reducedMotion, 0) -exact-layout-transition=tLayout(th.reducedMotion) -exact-exit-animation=tOut(th.reducedMotion, 0) aria-label=`Play ${h.title} again`
+                                row align-items="center" gap=8 width="100%" min-height=52 padding="4px 0"
+                                  column flex=1 min-width=0 gap=2 align-items="flex-start"
+                                    text h.kind font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.muted
+                                    text h.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left" line-clamp=1
+                                  text h.outcome font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+                                  image "symbol:forward-chevron" color=th.muted pointer-events="none"
+                              if h.publisher != ""
+                                button press=takesDo("mute", h.publisher) testId=`radio-heard-mute-${h.n}` appearance="none" align-self="flex-start" aria-label=`Never play takes by ${h.publisher}`
+                                  Btn(label=`Mute ${h.publisher}`, primary=false, wide=false)
+                              if h.builtOn.length > 0
+                                button press=toggleHeardBuilt(h.id) testId=`radio-heard-built-${h.n}` appearance="none" -exact-layout-transition=tLayout(th.reducedMotion) align-self="flex-start" aria-label=(heardOpen == h.id ? "Hide the stories it was built on" : "Show the stories it was built on")
+                                  row min-height=44 align-items="center"
+                                    text (heardOpen == h.id ? "Hide built on" : "Built on") font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
+                                if heardOpen == h.id
+                                  for b in h.builtOn key=b.address
+                                    button press=openPage(b.address, b.title) testId=`radio-heard-builton-${h.n}-${b.n}` appearance="none" width="100%" animation=tRiseInOf(th.reducedMotion) -exact-exit-animation=tRiseOutOf(th.reducedMotion) -exact-layout-transition=tLayout(th.reducedMotion) aria-label=`Open ${b.title}`
+                                      row align-items="center" gap=8 width="100%" min-height=44 padding-left=10 box-sizing="border-box"
+                                        text b.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left" line-clamp=2 flex=1 min-width=0
                                         image "symbol:forward-chevron" color=th.muted pointer-events="none"
-                                  text r.length font-family=th.fontLabel font-size="-exact-footnote" font-variant-numeric="tabular-nums" color=th.muted
-                                  button press=radioDo("remove", r.id) testId=`radio-next-remove-${r.n}` appearance="none" aria-label=`Remove ${r.title} from up next` width=44 height=44
-                                    row width=44 height=44 align-items="center" justify-content="center" pointer-events="none"
-                                      image "symbol:close" color=th.muted
-                                  box reorderFor="radio-next" touch-action="none" testId=`radio-next-grip-${r.n}` aria-label=`Drag ${r.title} to reorder` width=44 height=44
-                                    row width=44 height=44 align-items="center" justify-content="center"
-                                      image "symbol:reorder" color=th.muted
-                        if rp.writing
-                          text "The desk is writing ahead…" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-next-writing"
-                    else
-                      column gap=4 width="100%" testId="radio-heard"
-                        if rp.heard.length == 0
-                          text "Nothing heard yet." font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="radio-heard-empty"
-                        else
-                          column gap=0 width="100%" padding="4px 0" box-sizing="border-box"
-                            for h in rp.heard key=h.id
-                              column gap=0 align-items="flex-start" width="100%"
-                                button press=radioDo("replay", h.id) testId=`radio-heard-${h.n}` appearance="none" width="100%" animation=tIn(th.reducedMotion, 0) -exact-layout-transition=tLayout(th.reducedMotion) -exact-exit-animation=tOut(th.reducedMotion, 0) aria-label=`Play ${h.title} again`
-                                  row align-items="center" gap=8 width="100%" min-height=52 padding="4px 0"
-                                    column flex=1 min-width=0 gap=2 align-items="flex-start"
-                                      text h.kind font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.muted
-                                      text h.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left" line-clamp=1
-                                    text h.outcome font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
-                                    image "symbol:forward-chevron" color=th.muted pointer-events="none"
-                                if h.publisher != ""
-                                  button press=takesDo("mute", h.publisher) testId=`radio-heard-mute-${h.n}` appearance="none" align-self="flex-start" aria-label=`Never play takes by ${h.publisher}`
-                                    Btn(label=`Mute ${h.publisher}`, primary=false, wide=false)
-                                if h.builtOn.length > 0
-                                  button press=toggleHeardBuilt(h.id) testId=`radio-heard-built-${h.n}` appearance="none" -exact-layout-transition=tLayout(th.reducedMotion) align-self="flex-start" aria-label=(heardOpen == h.id ? "Hide the stories it was built on" : "Show the stories it was built on")
-                                    row min-height=44 align-items="center"
-                                      text (heardOpen == h.id ? "Hide built on" : "Built on") font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
-                                  if heardOpen == h.id
-                                    for b in h.builtOn key=b.address
-                                      button press=openPage(b.address, b.title) testId=`radio-heard-builton-${h.n}-${b.n}` appearance="none" width="100%" animation=tRiseInOf(th.reducedMotion) -exact-exit-animation=tRiseOutOf(th.reducedMotion) -exact-layout-transition=tLayout(th.reducedMotion) aria-label=`Open ${b.title}`
-                                        row align-items="center" gap=8 width="100%" min-height=44 padding-left=10 box-sizing="border-box"
-                                          text b.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left" line-clamp=2 flex=1 min-width=0
-                                          image "symbol:forward-chevron" color=th.muted pointer-events="none"
             // related stories & segments from the Autopaper object graph: below the queue, one tonal card, open or add to Up next
             if rp.related.length > 0
               CeramicOrnament()

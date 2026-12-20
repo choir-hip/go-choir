@@ -306,3 +306,34 @@ describe('B2 the review of the pages and the bar', () => {
     expect(read('bar.contract')).toContain('if bi.answerState == "working" or bi.answerState == "first" or bi.answering');
   });
 });
+
+describe('K18 G1: the mark opens the menu layer and Simplex only follows live state', () => {
+  const read = (f: string): string => require('node:fs').readFileSync(new URL(f, import.meta.url), 'utf8');
+  const bar = read('bar.contract');
+  const spine = read('spine.contract');
+  const launcher = read('launcher.contract');
+  const mark = read('members-mark.contract');
+  const app = read('app.contract');
+  test('simplexMode has no menu branch and simplexImpulse is always zero', () => {
+    expect(bar).toContain('derive simplexMode = st == "heard" or st == "holding" or st == "revised" ? "thinking"');
+    expect(bar).toContain('derive simplexImpulse = 0');
+    expect(bar).not.toContain('simplexMode = layer');
+    expect(bar).not.toMatch(/simplexMode[^\n]*"menu"/);
+    expect(bar).not.toContain('simplexImpulse = layer');
+  });
+  test('the mark toggles layer "menu", the sheet is the menu Layer, and the mark motion follows it', () => {
+    expect(spine).toContain('layer = wasMenu ? "" : "menu"');
+    expect(bar).toContain('if layer == "menu"');
+    expect(bar).toContain('aria-label=(layer == "menu" ? "Close the menu" : "Open the menu")');
+    expect(launcher).toContain('Layer(testId="launcher-layer")');
+    expect(launcher).toContain('SectionHeader(label="Open pages, recent first")');
+    expect(mark).toContain('layer == "menu" ? "trayOpen"');
+    expect(mark).toContain('derive mkHot = (launchLoading == false or layer == "menu")');
+    expect(app).toContain('aria-label="Close the menu"');
+  });
+  test('the simplex-view props carry no menu mode literal', () => {
+    const line = bar.split('\n').find((l) => l.includes('simplex-view ')) ?? '';
+    expect(line).toContain('mode=simplexMode impulse=simplexImpulse');
+    expect(line).not.toContain('menu');
+  });
+});

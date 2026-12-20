@@ -148,6 +148,21 @@ describe('remote audio and the story on air', () => {
     expect(p).toMatchObject({ takePublisher: 'Ana', takeTranscript: 'what she said', takeRecord: 'her record' });
     expect(radioPage(facts([air], { takeTranscript: 'what she said' }), bar(), none, 0).takeTranscript).toBe('');
   });
+  test('R12 axis pane heights are plain numbers from the rows (next shown rows * 64 + 8; heard rows 52 + action 44 + built-on 44 + expanded 44 each + 8)', () => {
+    const mixed = [entry('a'), entry('b'), entry('c'), entry('d')];
+    expect(radioPage(facts(mixed), bar(), none, 0).nextHeight).toBe(3 * 64 + 8);
+    expect(radioPage(facts(mixed.slice(0, 2)), bar(), none, 0).nextHeight).toBe(2 * 64 + 8);
+    expect(radioPage(facts([]), bar(), none, 0).nextHeight).toBe(64);
+    const heardTake = entry('t', { kind: 'take', state: 'heard', outcome: 'finished', source: { ref: 'take:abc', label: 'Ana' }, cites: [{ ref: 'pub:x', role: 'subject', label: 'One' }, { ref: 'pub:y', role: 'quoted', label: 'Two' }] } as Partial<Entry>);
+    const heardPlain = entry('h', { state: 'heard', outcome: 'finished', cites: [] } as Partial<Entry>);
+    const p = radioPage(facts([heardPlain, heardTake]), bar(), none, 0);
+    expect(p.heard.map((r) => r.publisher)).toEqual(['Ana', '']);            // newest first
+    const base = 8 + (52 + 44 + 44) + 52;
+    expect(p.heardHeight).toBe(base);
+    const open = radioPage(facts([heardPlain, heardTake]), bar(), none, 0, undefined, undefined, undefined, 't');
+    expect(open.heardHeight).toBe(base + 2 * 44);
+    expect(radioPage(facts([]), bar(), none, 0).heardHeight).toBe(52);
+  });
   test('R9 stale rows and the desk\'s words pass to the page', () => {
     const p = radioPage(facts([air, entry('b'), entry('c')], { stale: ['c'] }), bar(), none, 0);
     expect(p.ahead.map((r) => r.note)).toEqual(['', 'Written for other neighbours']);
@@ -232,7 +247,7 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     expect(loadingBeforeReady).toBe(true);
     // And the bar mark's frame clock pauses during launchLoading (unless the launcher is open) so Hermes startup gets 100% of Owner.shared.
     const mark = readFileSync(new URL('./members-mark.contract', import.meta.url), 'utf8');
-    expect(mark).toContain('derive mkHot = (launchLoading == false or layer == "launcher") and (th.reducedMotion == false or mkT - mkSince < 400)');
+    expect(mark).toContain('derive mkHot = (launchLoading == false or layer == "menu") and (th.reducedMotion == false or mkT - mkSince < 400)');
   });
   test('18b: polymorphic header action, locked title/caption geometry, non-overflowing transport, stage footer, collapsible speed drawer and single-source Built on', () => {
     expect(contract).toContain('text rp.stageBadge');
@@ -253,16 +268,22 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     expect(contract).not.toContain('QueueAudio()');
     expect(queue).not.toContain('component QueueAudio');
   });
-  test('18c: Up next | Heard share one porcelain card with underline ChoiceWord tabs and no pills', () => {
+  test('18c: Up next | Heard share one porcelain card through a Gzhel horizontal axis, both panes and their test ids kept, no tabs or pills', () => {
     expect(contract).toContain('testId="radio-queue-card"');
-    expect(contract).toContain('testId="radio-tab-next"');
-    expect(contract).toContain('testId="radio-tab-heard"');
-    expect(contract).toContain('press=setQueueTab("next")');
-    expect(contract).toContain('press=setQueueTab("heard")');
-    expect(contract).toContain('ChoiceWord(label=(rp.ahead.length > 0 ? `Up next · ${rp.ahead.length}` : "Up next")');
-    expect(contract).toContain('ChoiceWord(label=(rp.heard.length > 0 ? `Heard · ${rp.heard.length}` : "Heard")');
+    expect(contract).toContain('testId="radio-axis"');
+    expect(contract).toContain('AxisView(testId="radio-axis-view"');
+    expect(contract).toContain('axisCountLabel("Up next", rp.ahead.length)');
+    expect(contract).toContain('axisCountLabel("Heard", rp.heard.length)');
+    expect(contract).toContain('prevPress=radioAxisJump(0)');
+    expect(contract).toContain('nextPress=radioAxisJump(1)');
+    expect(contract).toContain('testId="radio-up-next"');
+    expect(contract).toContain('testId="radio-heard"');
     expect(contract).toContain('testId="radio-next-all"');
     expect(contract).toContain('derive shownRows = radioAll ? rp.ahead : rp.ahead.slice(0, 3)');
+    expect(contract).not.toContain('radio-tab-next');
+    expect(contract).not.toContain('radio-tab-heard');
+    expect(contract).not.toContain('setQueueTab');
+    expect(contract).not.toContain('ChoiceWord');
     expect(contract).not.toContain('SegmentFace');
     expect(contract).not.toContain('radiusPill');
   });

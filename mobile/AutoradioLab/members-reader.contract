@@ -5,6 +5,7 @@ use readerOpenExternal from "@choir/autoradio"
 use ReaderDoc, ReaderAck from "@choir/autoradio"
 use ReaderAimInfo, ReaderFollowInfo from "./reader-types.contract"
 use TextureList from "./textures-types.contract"
+use axisClipTitle, axisLocks, axisPanDx, axisStep from "./axis.contract"
 
 members Autoradio
   // The story or document in front, read by shared code on both platforms (reader.ts, reader-parse.ts; any other address answers "loading"). It is asked again when the account state changes (a sign-in from
@@ -101,3 +102,63 @@ members Autoradio
   action shareDoc
     share(title=rdoc.title, text=rdoc.plain, url=(rdoc.permalink == "" ? "" : `https://choir.news/${rdoc.permalink}`))
     sheet = ""
+
+  // The Reader's own article axis within the current paper view's route list (design 2026-12-20, 3.4). A non-paper page
+  // (a Texture document) has readerInPaper false and renders no axis.
+  mutation rpf as shape ReaderAck
+  state readerAxis = 0
+  state readerAxisDx = 0
+  state readerAxisDragging = false
+  state readerAxisLocked = false
+  state readerAxisRawX = 0
+  state readerAxisRawY = 0
+  derive readerRoute = topAddr.startsWith("pub:") ? topAddr.slice(4) : ""
+  derive readerInPaper = readerRoute != "" and pfront.routes.indexOf(readerRoute) >= 0
+  derive readerIdx = readerInPaper ? pfront.routes.indexOf(readerRoute) : 0
+  derive readerCount = readerInPaper ? pfront.routes.length : 0
+  derive readerPrevAddr = readerInPaper and readerIdx > 0 ? `pub:${pfront.routes.slice(readerIdx - 1, readerIdx).join("")}` : ""
+  derive readerNextAddr = readerInPaper and readerIdx < readerCount - 1 ? `pub:${pfront.routes.slice(readerIdx + 1, readerIdx + 2).join("")}` : ""
+  derive readerPrevLabel = readerPrevAddr != "" ? axisClipTitle(pfront.titles.slice(readerIdx - 1, readerIdx).join(""), "Previous story") : ""
+  derive readerNextLabel = readerNextAddr != "" ? axisClipTitle(pfront.titles.slice(readerIdx + 1, readerIdx + 2).join(""), "Next story") : ""
+  task readerAxisSync when readerInPaper and readerAxis != readerIdx key=`${topAddr}|${readerAxis}`
+    after(1, readerAxisSyncNow)
+  action readerAxisSyncNow
+    readerAxis = readerIdx
+  action readerAxisJump(index: number)
+    let n = min(max(index, 0), max(readerCount - 1, 0))
+    let go = readerInPaper and readerCount > 1 and n != readerIdx ? pfront.routes.slice(n, n + 1).join("") : ""
+    let goTitle = go != "" ? pfront.titles.slice(n, n + 1).join("") : ""
+    readerAxis = n
+    readerAxisDx = 0
+    readerAxisDragging = false
+    readerAxisLocked = false
+    readerAxisRawX = 0
+    readerAxisRawY = 0
+    if go != ""
+      openPage(`pub:${go}`, goTitle)
+  action readerAxisPan(dx: number, dy: number)
+    if readerInPaper and readerCount > 1
+      let rx = readerAxisRawX + dx
+      let ry = readerAxisRawY + dy
+      if readerAxisLocked
+        let next = axisPanDx(readerIdx, readerCount, rx, max(vp.width, 1))
+        readerAxisRawX = rx
+        readerAxisRawY = ry
+        readerAxisDx = next
+      else
+        readerAxisRawX = rx
+        readerAxisRawY = ry
+        if axisLocks(false, rx, ry)
+          let locked = axisPanDx(readerIdx, readerCount, rx, max(vp.width, 1))
+          readerAxisLocked = true
+          readerAxisDragging = true
+          readerAxisDx = locked
+  action readerAxisRelease(vx: number, vy: number)
+    let next = axisStep(readerIdx, max(readerCount, 1), readerAxisDx, vx, max(vp.width, 1))
+    readerAxisJump(next)
+  // Prefetch the adjacent stories as the reader lands on one (readerPrefetchShared holds them for the swipe).
+  task warmReader when readerInPaper key=`${topAddr}|${pfront.count}`
+    after(1, warmReaderNow)
+  action warmReaderNow
+    if readerInPaper
+      send rpf = readerPrefetchShared(readerPrevAddr, readerNextAddr)

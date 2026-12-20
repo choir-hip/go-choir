@@ -3,6 +3,7 @@
 use SettingsAck from "@choir/autoradio"
 use pipState, PiPState from "@choir/autoradio"
 use RadioPageInfo, RadioPageFacts, RadioTick from "./radio-types.contract"
+use axisLocks, axisPanDx, axisStep from "./axis.contract"
 
 members Autoradio
   // The page is shared code (radio-page.ts): the native facts (the run sheet as the store holds it, the player, the desk's flags), the bar's facts (a turn open is the bar's state) and the
@@ -10,7 +11,7 @@ members Autoradio
   // The on-air entry as shared code holds it (its id, its page's address, and the id and text last handed to the deck) and the deck's place in that text (`ds.place`) make the page's sentence and progress (radio-follow.ts `nowOf`). `rair` is asked again when the deck's item changes as well as on the pulse and the beat, and a page gesture refreshes it with the facts that read it; whatever disagrees (a skip that has reached the sheet and not the deck state, or the other way) lights nothing, because every id is checked on every ask.
   // `rair` is declared in spine.contract (the bar reads it too).
   resource rpfacts = radioPageFacts(rpulse.tick, posKey, ds, rair) as shape RadioPageFacts else empty()
-  resource rp = radioPage(rpfacts, bf, cvraw, ri.speedValue, pfront, hearClips) as shape RadioPageInfo else empty()
+  resource rp = radioPage(rpfacts, bf, cvraw, ri.speedValue, pfront, hearClips, heardOpen) as shape RadioPageInfo else empty()
   // Universal Radio Picture-in-Picture (Release 3): the native source reports host support and whether the disposable
   // visual track is active; while active, shared code pushes the current plan (item, artwork, caption, palette, playback).
   resource pips = pipState(tick=rpulse.tick) as shape PiPState else empty(supported=false, active=false, pending=false, entry="", generation=0, revision=0, privacy="", degraded=false, playing=false, seconds=0, duration=0, error="")
@@ -63,10 +64,45 @@ members Autoradio
   state radioAll = false
   action radioToggleAll
     radioAll = radioAll == false
-  // The Broadcast Timeline's one card: "next" (Up next) or "heard" (Heard), sharing the surface.
-  state queueTab = "next"
-  action setQueueTab(tab: string)
-    queueTab = tab
+  // The Broadcast Timeline's Gzhel horizontal axis: 0 = Up next, 1 = Heard.
+  state radioAxis = 0
+  state radioAxisDx = 0
+  state radioAxisDragging = false
+  state radioAxisLocked = false
+  state radioAxisRawX = 0
+  state radioAxisRawY = 0
+  action radioAxisJump(index: number)
+    let n = min(max(index, 0), 1)
+    radioAxis = n
+    radioAxisDx = 0
+    radioAxisDragging = false
+    radioAxisLocked = false
+    radioAxisRawX = 0
+    radioAxisRawY = 0
+  action radioAxisPan(dx: number, dy: number)
+    let rx = radioAxisRawX + dx
+    let ry = radioAxisRawY + dy
+    if radioAxisLocked
+      let next = axisPanDx(radioAxis, 2, rx, max(vp.width, 1))
+      radioAxisRawX = rx
+      radioAxisRawY = ry
+      radioAxisDx = next
+    else
+      radioAxisRawX = rx
+      radioAxisRawY = ry
+      if axisLocks(false, rx, ry)
+        let locked = axisPanDx(radioAxis, 2, rx, max(vp.width, 1))
+        radioAxisLocked = true
+        radioAxisDragging = true
+        radioAxisDx = locked
+  action radioAxisRelease(vx: number, vy: number)
+    let next = axisStep(radioAxis, 2, radioAxisDx, vx, max(vp.width, 1))
+    radioAxis = next
+    radioAxisDx = 0
+    radioAxisDragging = false
+    radioAxisLocked = false
+    radioAxisRawX = 0
+    radioAxisRawY = 0
   // The stage's speed drawer: a compact speed action in the transport row until opened.
   state speedOpen = false
   action radioToggleSpeed

@@ -1,11 +1,11 @@
 // The bar (the lens): a floating Liquid Glass dock at the bottom of the screen, always visible and usable on every page, in
-// onboarding and with the launcher open. Pages scroll full bleed underneath and around its margins, showing through the native
+// onboarding and with the menu sheet open. Pages scroll full bleed underneath and around its margins, showing through the native
 // glass (th.lensStyle: A glass, B none with the theme's wash, C glass-clear). Uniform four-corner radius keeps Exact's iOS
 // cornerConfiguration active on UIGlassEffect (zero corner triangles). With the keyboard up it rides on top of the keyboard
 // (`interactive-widget` on the root).
 //
 // Explicit controls, no hidden gestures (no hold, no drag):
-//   the mark       tap opens and closes the launcher (the web's button). One job.
+//   the mark       tap opens and closes the menu layer (the web's button). One job; Simplex is not driven by it.
 //   the field      "Ask about this page...", aimed at the page in front (its address goes with the turn).
 //   the microphone tap to start talking, tap again to send (the lens says "Listening" plainly while it is open).
 //   play / pause   the radio; when nothing is loaded it starts the edition.
@@ -13,8 +13,7 @@
 // and the page above it takes the whole screen (owner, 2026-11-16).
 // A line above the controls says what is going on: what is loaded when something plays or is paused (tap: the Autoradio page), the
 // words as heard, the holding line, a revision, an error, the setup state, or the aim while typing. A quiet count
-// ("Story · 7 in the deck") sits just above the lens. The launcher rises from the lens, as a sheet
-// above it, so the bar stays visible and usable under them.
+// ("Story · 7 in the deck") sits just above the lens. The menu sheet rises from the lens, above it, so the bar stays visible and usable under it.
 // testIds: bar-stack, bar, bar-mark, bar-field, bar-mic, bar-send, bar-play, bar-text, bar-aim, bar-setup, bar-yield, bar-progress,
 // page-indicator, content-row (content.contract), bar-answer, bar-asked, bar-answer-text, bar-answer-working, bar-answer-note, bar-answer-retry, bar-answer-cancel, bar-answer-close.
 use Theme, PageList, RadioInfo, Onboarding from "@choir/autoradio"
@@ -132,8 +131,10 @@ component BarShell
   // off-main-thread Metal surface draws the mark and tracks this slot's exact screen rectangle. Every other
   // host (web, macOS, hostless) keeps the pure-Contract TetraMark fallback.
   derive simplexPhase = launchLoading ? "loading" : "docked"
-  derive simplexMode = layer == "launcher" ? "menu" : (st == "heard" or st == "holding" or st == "revised" ? "thinking" : (micOn or heardNow or st == "listening" or st == "talking" ? "listening" : (st == "playing" ? "playing" : "paused")))
-  derive simplexImpulse = layer == "launcher" ? 1 : 0
+  // Simplex tracks only the live app/audio/voice state. Opening or closing the menu sheet never changes its physics mode
+  // and sends no synthetic tap impulse (design 2026-12-20, 4.1: the menu is a layer, not a Simplex mode).
+  derive simplexMode = st == "heard" or st == "holding" or st == "revised" ? "thinking" : (micOn or heardNow or st == "listening" or st == "talking" ? "listening" : (st == "playing" ? "playing" : "paused"))
+  derive simplexImpulse = 0
   // Full-screen sign-in (`authOpen`) or gate sheet (`gate != ""`) covers the bar; hide the native overlay.
   derive simplexHidden = authOpen or gate != ""
   // One truth for the button and the strip: whether the deck is playing the entry on air (bar.ts, from the run sheet and the deck; the voice states above it do not stop the radio underneath).
@@ -150,8 +151,8 @@ component BarShell
       padding-left=10 padding-right=10 padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" gap=8 pointer-events="none"
       if bannerOn
         SignedOutBanner()
-      // the launcher rises from the lens; the lens stays under it, visible and usable
-      if layer == "launcher"
+      // the menu sheet rises from the lens; the lens stays under it, visible and usable
+      if layer == "menu"
         column testId="launcher" width="100%" height=panelH animation=enter -exact-exit-animation=leave pointer-events="auto"
           Launcher()
       // the lens: floating Liquid Glass dock over the full-bleed scrolling page.
@@ -269,7 +270,7 @@ component BarShell
             text bi.text testId="bar-text" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg line-clamp=3 flex=1
         // ---- the controls
         row align-items="center" gap=6
-          button testId="bar-mark" press=toggleLauncher appearance="none" width=48 height=48 aria-label=(layer == "launcher" ? "Close the launcher" : "Open the launcher")
+          button testId="bar-mark" press=toggleLauncher appearance="none" width=48 height=48 aria-label=(layer == "menu" ? "Close the menu" : "Open the menu")
             column width=48 height=48 align-items="center" justify-content="center"
               if simplexOn
                 box testId="mark" width=44 height=44 position="relative" pointer-events="none"

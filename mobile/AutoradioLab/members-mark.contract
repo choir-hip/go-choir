@@ -21,15 +21,15 @@ members Autoradio
   state mkFrom = tRest()
   state mkPressAt = -100000
   state mkCloseAt = -100000
-  // The motion the app's state asks for: launcher open/close fires immediately in sync with the menu (never delayed behind mkPressed);
+  // The motion the app's state asks for: menu open/close fires immediately in sync with the layer (never delayed behind mkPressed);
   // otherwise a press, listening, working, playing, or the continuous idle breath.
   derive mkPressed = mkT - mkPressAt < 320
-  derive mkBase = bi.state == "listening" or bi.state == "talking" ? "listening" : (bi.state == "holding" or bi.state == "heard" ? "working" : (layer == "launcher" ? "trayOpen" : (mkT - mkCloseAt < 380 ? "trayClose" : (bi.state == "playing" ? "playing" : "idle"))))
-  derive mkMotion = (layer == "launcher" or mkT - mkCloseAt < 380) ? mkBase : (mkPressed ? "pressed" : mkBase)
-  // Frames: per frame whenever Reduce Motion is off, paused during launchLoading (unless the launcher is open) so 100% of Exact's
+  derive mkBase = bi.state == "listening" or bi.state == "talking" ? "listening" : (bi.state == "holding" or bi.state == "heard" ? "working" : (layer == "menu" ? "trayOpen" : (mkT - mkCloseAt < 380 ? "trayClose" : (bi.state == "playing" ? "playing" : "idle"))))
+  derive mkMotion = (layer == "menu" or mkT - mkCloseAt < 380) ? mkBase : (mkPressed ? "pressed" : mkBase)
+  // Frames: per frame whenever Reduce Motion is off, paused during launchLoading (unless the menu is open) so 100% of Exact's
   // Owner.shared thread goes to Hermes startup hydration while Core Animation's render server drives TetraMarkLaunchHero. Under
   // Reduce Motion only for the 400 ms cross-fade after a change.
-  derive mkHot = (launchLoading == false or layer == "launcher") and (th.reducedMotion == false or mkT - mkSince < 400)
+  derive mkHot = (launchLoading == false or layer == "menu") and (th.reducedMotion == false or mkT - mkSince < 400)
   action mkStep
     mkT = performanceNow()
     mkFrames = mkFrames + 1

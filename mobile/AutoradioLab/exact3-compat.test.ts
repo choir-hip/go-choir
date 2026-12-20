@@ -56,7 +56,7 @@ describe('Contract spellings that compile on Exact 2 and Exact 3', () => {
     const body = (f: string, name: string): string => { const all = read(f).split('\n'); const out: string[] = []; for (const l of all.slice(all.findIndex((x) => x.startsWith(`  action ${name}`)) + 1)) { if (/^    /.test(l) || l.trim() === '') out.push(l); else break; } return out.join('\n'); };
     expect(body('members-stack.contract', 'openPage')).toContain('let waitFor =');
     expect(body('members-stack.contract', 'openPage')).not.toMatch(/\n    if awaiting != ""/);       // the file open asks fileResolve by the value just chosen
-    expect(body('members-stack.contract', 'cycleDeck')).toContain('let goTitle =');
+    expect(body('members-reader.contract', 'readerAxisJump')).toContain('let goTitle =');
     expect(body('members-imported.contract', 'ldGo')).toContain('importedPlace(pg.top, secNext, -1)');
     expect(body('members-content.contract', 'ctlGo')).toContain('importedPlace(pg.top, secNext, -1)');
     expect(body('members-content.contract', 'ctlStep')).toContain('importedPlace(pg.top, secNext, -1)');
