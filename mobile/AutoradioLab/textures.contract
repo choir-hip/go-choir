@@ -4,6 +4,8 @@
 // testIds: page-title, textures-search, textures-edition, textures-make-edition, textures-new, textures-doc-<address>.
 use Theme, Onboarding from "@choir/autoradio"
 use TextureList, TextureRow from "./textures-types.contract"
+// The v2 block shapes (K19 T3) are read by this build so the contract compiler checks them; the reader that draws them is T4.
+use TextureBlocks from "./texture-blocks.contract"
 use PageScroll, Card, Btn from "./ui.contract"
 use SkeletonRows from "./transitions.contract"
 use FirstRunCard, EditEditionLink from "./onboarding.contract"

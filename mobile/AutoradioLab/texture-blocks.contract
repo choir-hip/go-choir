@@ -1,0 +1,165 @@
+// The typed editorial blocks of choir.texture_doc.v2 (K19 T3; docs/design/textures-are-exact-and-yaegi-rlm-audit-2026-12-20.md 2.3, 2.4; the server's validator and lock are
+// internal/texturedoc/v2*.go and internal/texturedoc/lock/). Shapes only: no component, no style, no look. A block is data; Exact's themes own colour, type, spacing and ornament,
+// and the renderer (T4) reads these shapes under them. Nothing here is a field a model could use to ask for a look: there is no colour, size, font, class, style, markup or URL.
+//
+// Field names are the wire's (the JSON keys of the document), so the lock and this file are compared by name (texture-blocks.test.ts). A field the wire may omit is an `option<T>` here
+// (none when absent). Three notes:
+//   - shapes are finite and nonrecursive, so the expression AST that the wire holds as a tree is held here as a flat arena: `expr` is the nodes in postfix order (every node after its args),
+//     `args` indexes earlier nodes, the root is the last. texture-scenario.ts `flattenExpr` makes it; `evalFlat` evaluates it to the same doubles as the tree (fixture scenario-eval.json);
+//   - a numeric value is a `number`; a date is a string, YYYY-MM-DD (`as_of`, `from`, `to`, `resolves_by`); `at` is a date, a UTC instant or an interval of two joined by "/";
+//   - the v1 prose subset (paragraph, heading, lists, quote, code, rule, embed) stays the v1 node tree (texture-body.ts keeps it byte for byte), so a block of those kinds is a
+//     `TextureBlock` with its `type` and `id` and no typed member; a kind this phone does not know is shown as its text projection, never dropped (reader.contract, T4).
+
+shape TextureRef
+  source_entity_id: string
+  selector: option<number>
+
+shape TextureSpan
+  kind: string
+  text: option<string>
+  ref: option<TextureRef>
+  value: option<number>
+  unit: option<string>
+  as_of: option<string>
+  entity_id: option<string>
+
+shape TexturePara
+  type: string
+  id: string
+  spans: TextureSpan[]
+  derived_from: TextureRef[]
+
+shape TextureClaimRow
+  id: string
+  claim: string
+  refs: TextureRef[]
+  verdict: string
+  as_of: string
+
+shape TextureClaims
+  type: string
+  id: string
+  rows: TextureClaimRow[]
+  derived_from: TextureRef[]
+
+shape TextureMatrixColumn
+  label: string
+  numeric: bool
+
+shape TextureMatrixCell
+  value: string
+  unit: option<string>
+  ref: option<TextureRef>
+  as_of: option<string>
+
+shape TextureMatrixRow
+  cells: TextureMatrixCell[]
+
+shape TextureMatrix
+  type: string
+  id: string
+  caption: option<string>
+  columns: TextureMatrixColumn[]
+  rows: TextureMatrixRow[]
+  derived_from: TextureRef[]
+
+shape TextureTimelineEvent
+  id: string
+  at: string
+  text: string
+  refs: TextureRef[]
+  status: string
+  resolves_by: option<string>
+
+shape TextureTimeline
+  type: string
+  id: string
+  events: TextureTimelineEvent[]
+  derived_from: TextureRef[]
+
+shape TextureExprNode
+  op: string
+  value: option<number>
+  name: option<string>
+  args: number[]
+  exp: option<number>
+  cmp: option<string>
+  ref: option<TextureRef>
+  assumption: option<bool>
+
+shape TextureScenarioParam
+  name: string
+  unit: string
+  min: number
+  max: number
+  default: number
+  ref: option<TextureRef>
+  assumption: option<bool>
+
+shape TextureScenarioOutput
+  name: string
+  unit: string
+  expr: TextureExprNode[]
+
+shape TextureScenario
+  type: string
+  id: string
+  caption: string
+  as_of: string
+  params: TextureScenarioParam[]
+  outputs: TextureScenarioOutput[]
+  derived_from: TextureRef[]
+
+shape TextureClip
+  type: string
+  id: string
+  source: TextureRef
+  start_ms: number
+  end_ms: number
+  fingerprint: string
+  caption: string
+  derived_from: TextureRef[]
+
+shape TextureFigure
+  type: string
+  id: string
+  image: string
+  caption: string
+  alt: string
+  ref: TextureRef
+  derived_from: TextureRef[]
+
+shape TextureChanged
+  type: string
+  id: string
+  since: string
+  added: string[]
+  retired: string[]
+  reworded: string[]
+
+shape TextureFrame
+  type: string
+  id: string
+  text: string
+  from: string
+  to: string
+  derived_from: TextureRef[]
+
+// One top-level block of a v2 revision: its `type` and `id`, and the typed member of its kind (none for a prose block or a kind this phone does not know).
+shape TextureBlock
+  type: string
+  id: string
+  para: option<TexturePara>
+  claims: option<TextureClaims>
+  matrix: option<TextureMatrix>
+  timeline: option<TextureTimeline>
+  scenario: option<TextureScenario>
+  clip: option<TextureClip>
+  figure: option<TextureFigure>
+  changed: option<TextureChanged>
+  frame: option<TextureFrame>
+
+shape TextureBlocks
+  schema: string
+  id: string
+  blocks: TextureBlock[]

@@ -552,7 +552,10 @@ if git rev-parse --verify -q "$base^{commit}" >/dev/null 2>&1; then
   # package export commit carries the release tree verbatim
   run scripts/check-store-schema-floor.sh --base "$base" --head HEAD
   run scripts/check-package-export "$base..HEAD"
+  # the texture-doc vocabulary lock: the surface equals its lock, and a lock that existed at the base is only ever added to (one run, with the base)
+  run go run ./cmd/texturedoc-lock --base "$base"
 else
+  run go run ./cmd/texturedoc-lock
   run scripts/check-jev-entry
   run python3 -I scripts/check-doc-standing
   run python3 -I scripts/check-entries

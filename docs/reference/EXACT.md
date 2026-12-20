@@ -627,6 +627,7 @@ is the pattern for a *device* stream. A stream from our server is `fetch` with
 
 ## Sharp edges (file:line at `76cd50f9e`; unchecked at `de212e671`)
 
+- **A shapes-only `.contract` is compiled only if a built contract `use`s it (2026-12-20, `0aaf1c792`, seen).** `contract build texture-blocks.contract` on its own says "a file needs a component"; `contract fmt --check` checks only syntax. A shape file is checked by `bun exact.mjs contract build app.contract` once some contract imports a name from it (`textures.contract` imports `TextureBlocks`; a typo in the shape file then fails the build with "unknown type"). Shapes are finite and nonrecursive and a field may be `option<T>`; an expression tree is therefore held as a flat arena (`mobile/AutoradioLab/texture-blocks.contract`, `texture-scenario.ts flattenExpr`).
 - `AudioSession.swift:238-262`: first claim configures; later claims join
   with no reconfiguration [src].
 - `AudioSession.swift:201-231`: speech claims apply only while no other I/O

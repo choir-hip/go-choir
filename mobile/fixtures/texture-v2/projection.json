@@ -1,0 +1,1954 @@
+{
+  "comment": "Shared by internal/texturedoc/v2_projection_test.go (the server) and mobile/AutoradioLab/texture-blocks.test.ts (the phone). `content` (the owner's text) and `public_content` (the public reader's text: claims rows that are not `supported` hidden, owner decision D1) are WRITTEN by the Go test from the server's ProjectV2 (UPDATE_TEXTURE_V2=1), never by hand and never by the phone; the inputs are authored. Do not edit `content` by hand.",
+  "cases": [
+    {
+      "name": "the v1 prose subset projects as in v1",
+      "covers": [],
+      "entities": [
+        {
+          "source_entity_id": "src_a",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.com/budget"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Budget statement"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "heading",
+              "attrs": {
+                "id": "h1",
+                "level": 2
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "What happened"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "pp1"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "The council approved the budget"
+                },
+                {
+                  "type": "source_ref",
+                  "attrs": {
+                    "id": "sr1",
+                    "source_entity_id": "src_a",
+                    "display_mode": "numbered_ref"
+                  }
+                },
+                {
+                  "type": "text",
+                  "text": "."
+                }
+              ]
+            },
+            {
+              "type": "bullet_list",
+              "attrs": {
+                "id": "bl"
+              },
+              "content": [
+                {
+                  "type": "list_item",
+                  "attrs": {
+                    "id": "bli1"
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "attrs": {
+                        "id": "blp1"
+                      },
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "one"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "ordered_list",
+              "attrs": {
+                "id": "ol",
+                "start": 3
+              },
+              "content": [
+                {
+                  "type": "list_item",
+                  "attrs": {
+                    "id": "oli1"
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "attrs": {
+                        "id": "olp1"
+                      },
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "three"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "blockquote",
+              "attrs": {
+                "id": "bq"
+              },
+              "content": [
+                {
+                  "type": "paragraph",
+                  "attrs": {
+                    "id": "bqp"
+                  },
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "quoted"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "code_block",
+              "attrs": {
+                "id": "cb",
+                "language": "go"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "a := 1"
+                }
+              ]
+            },
+            {
+              "type": "horizontal_rule",
+              "attrs": {
+                "id": "hr"
+              }
+            },
+            {
+              "type": "embed",
+              "attrs": {
+                "id": "e-file",
+                "kind": "file",
+                "target": {
+                  "path": "Reports/summary.pdf",
+                  "mime": "application/pdf"
+                },
+                "title": "Quarterly summary"
+              }
+            }
+          ]
+        }
+      },
+      "content": "## What happened\n\nThe council approved the budget[1].\n\n- one\n\n3. three\n\n\u003e quoted\n\n```go\na := 1\n```\n\n---\n\n[file: Quarterly summary]",
+      "public_content": "## What happened\n\nThe council approved the budget[1].\n\n- one\n\n3. three\n\n\u003e quoted\n\n```go\na := 1\n```\n\n---\n\n[file: Quarterly summary]"
+    },
+    {
+      "name": "a frame",
+      "covers": [],
+      "entities": [],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "frame",
+              "id": "fr1",
+              "text": "The council's vote on the 2027 budget and what followed.",
+              "from": "2026-11-01",
+              "to": "2026-12-15"
+            },
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "pp"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Body."
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "The council's vote on the 2027 budget and what followed.\n\nBody.",
+      "public_content": "The council's vote on the 2027 budget and what followed.\n\nBody."
+    },
+    {
+      "name": "a para with every span kind",
+      "covers": [],
+      "entities": [
+        {
+          "source_entity_id": "src_a",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.com/budget"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Budget statement"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        },
+        {
+          "source_entity_id": "src_b",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.org/vote"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Vote report"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "para",
+              "id": "p1",
+              "spans": [
+                {
+                  "kind": "text",
+                  "text": "The council approved the budget"
+                },
+                {
+                  "kind": "ref",
+                  "ref": {
+                    "source_entity_id": "src_a"
+                  }
+                },
+                {
+                  "kind": "text",
+                  "text": " with "
+                },
+                {
+                  "kind": "qty",
+                  "value": 7,
+                  "unit": "votes",
+                  "as_of": "2026-12-01",
+                  "ref": {
+                    "source_entity_id": "src_a"
+                  }
+                },
+                {
+                  "kind": "text",
+                  "text": " in favour, "
+                },
+                {
+                  "kind": "quote",
+                  "text": "a narrow margin",
+                  "ref": {
+                    "source_entity_id": "src_b"
+                  }
+                },
+                {
+                  "kind": "text",
+                  "text": " by "
+                },
+                {
+                  "kind": "entity",
+                  "entity_id": "ent-council",
+                  "text": "the council"
+                },
+                {
+                  "kind": "text",
+                  "text": ". It was "
+                },
+                {
+                  "kind": "strong",
+                  "text": "not"
+                },
+                {
+                  "kind": "text",
+                  "text": " "
+                },
+                {
+                  "kind": "emph",
+                  "text": "unanimous"
+                },
+                {
+                  "kind": "text",
+                  "text": ". A repeat citation: "
+                },
+                {
+                  "kind": "ref",
+                  "ref": {
+                    "source_entity_id": "src_b"
+                  }
+                },
+                {
+                  "kind": "ref",
+                  "ref": {
+                    "source_entity_id": "src_b",
+                    "selector": 1
+                  }
+                },
+                {
+                  "kind": "text",
+                  "text": "."
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                },
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "The council approved the budget[1] with 7 votes[1] in favour, \"a narrow margin\"[2] by the council. It was not unanimous. A repeat citation: [2].",
+      "public_content": "The council approved the budget[1] with 7 votes[1] in favour, \"a narrow margin\"[2] by the council. It was not unanimous. A repeat citation: [2]."
+    },
+    {
+      "name": "a claims ledger with every verdict (the public view keeps only supported rows)",
+      "covers": [],
+      "entities": [
+        {
+          "source_entity_id": "src_a",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.com/budget"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Budget statement"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        },
+        {
+          "source_entity_id": "src_b",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.org/vote"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Vote report"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "claims",
+              "id": "c1",
+              "rows": [
+                {
+                  "id": "c1r1",
+                  "claim": "The council approved the 2027 budget on 2026-12-01.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_a"
+                    },
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "verdict": "supported",
+                  "as_of": "2026-12-01"
+                },
+                {
+                  "id": "c1r2",
+                  "claim": "The vote was seven to four.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b",
+                      "selector": 1
+                    }
+                  ],
+                  "verdict": "partial",
+                  "as_of": "2026-12-01"
+                },
+                {
+                  "id": "c1r3",
+                  "claim": "The mayor will veto the budget.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "verdict": "contested",
+                  "as_of": "2026-12-02"
+                },
+                {
+                  "id": "c1r4",
+                  "claim": "The budget cuts library hours.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_a"
+                    }
+                  ],
+                  "verdict": "unsupported",
+                  "as_of": "2026-12-02"
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                },
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "1. The council approved the 2027 budget on 2026-12-01. [1][2] (supported, as of 2026-12-01)\n2. The vote was seven to four. [2] (partial, as of 2026-12-01)\n3. The mayor will veto the budget. [2] (contested, as of 2026-12-02)\n4. The budget cuts library hours. [1] (unsupported, as of 2026-12-02)",
+      "public_content": "1. The council approved the 2027 budget on 2026-12-01. [1][2] (supported, as of 2026-12-01)"
+    },
+    {
+      "name": "a ledger with no supported row vanishes from the public view",
+      "covers": [],
+      "entities": [
+        {
+          "source_entity_id": "src_a",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.com/budget"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Budget statement"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        },
+        {
+          "source_entity_id": "src_b",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.org/vote"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Vote report"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "pp"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Before."
+                },
+                {
+                  "type": "source_ref",
+                  "attrs": {
+                    "id": "sr",
+                    "source_entity_id": "src_a",
+                    "display_mode": "numbered_ref"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "claims",
+              "id": "c1",
+              "rows": [
+                {
+                  "id": "c1r2",
+                  "claim": "The vote was seven to four.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b",
+                      "selector": 1
+                    }
+                  ],
+                  "verdict": "partial",
+                  "as_of": "2026-12-01"
+                },
+                {
+                  "id": "c1r3",
+                  "claim": "The mayor will veto the budget.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "verdict": "contested",
+                  "as_of": "2026-12-02"
+                },
+                {
+                  "id": "c1r4",
+                  "claim": "The budget cuts library hours.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_a"
+                    }
+                  ],
+                  "verdict": "unsupported",
+                  "as_of": "2026-12-02"
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                },
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "pq"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "After."
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "Before.[1]\n\n1. The vote was seven to four. [2] (partial, as of 2026-12-01)\n2. The mayor will veto the budget. [2] (contested, as of 2026-12-02)\n3. The budget cuts library hours. [1] (unsupported, as of 2026-12-02)\n\nAfter.",
+      "public_content": "Before.[1]\n\nAfter."
+    },
+    {
+      "name": "a matrix with numeric columns",
+      "covers": [],
+      "entities": [
+        {
+          "source_entity_id": "src_a",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.com/budget"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Budget statement"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "matrix",
+              "id": "m1",
+              "caption": "Budget lines",
+              "columns": [
+                {
+                  "label": "Line",
+                  "numeric": false
+                },
+                {
+                  "label": "2026",
+                  "numeric": true
+                },
+                {
+                  "label": "2027",
+                  "numeric": true
+                }
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    {
+                      "value": "Roads"
+                    },
+                    {
+                      "value": "12.5",
+                      "unit": "M",
+                      "ref": {
+                        "source_entity_id": "src_a"
+                      }
+                    },
+                    {
+                      "value": "14",
+                      "unit": "M",
+                      "ref": {
+                        "source_entity_id": "src_a"
+                      },
+                      "as_of": "2026-12-01"
+                    }
+                  ]
+                },
+                {
+                  "cells": [
+                    {
+                      "value": "Parks"
+                    },
+                    {
+                      "value": "3"
+                    },
+                    {
+                      "value": "2.5",
+                      "unit": "M",
+                      "ref": {
+                        "source_entity_id": "src_a"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "cells": [
+                    {
+                      "value": "Debt"
+                    },
+                    {
+                      "value": "-1.25",
+                      "unit": "%"
+                    },
+                    {
+                      "value": "0"
+                    }
+                  ]
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "Budget lines\n| Line | 2026 | 2027 |\n| --- | ---: | ---: |\n| Roads | 12.5 M [1] | 14 M [1] (as of 2026-12-01) |\n| Parks | 3 | 2.5 M [1] |\n| Debt | -1.25% | 0 |",
+      "public_content": "Budget lines\n| Line | 2026 | 2027 |\n| --- | ---: | ---: |\n| Roads | 12.5 M [1] | 14 M [1] (as of 2026-12-01) |\n| Parks | 3 | 2.5 M [1] |\n| Debt | -1.25% | 0 |"
+    },
+    {
+      "name": "a timeline with a date, an instant, an interval and a forecast",
+      "covers": [],
+      "entities": [
+        {
+          "source_entity_id": "src_a",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.com/budget"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Budget statement"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        },
+        {
+          "source_entity_id": "src_b",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.org/vote"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Vote report"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "timeline",
+              "id": "t1",
+              "events": [
+                {
+                  "id": "t1e1",
+                  "at": "2026-11-20",
+                  "text": "The budget committee met.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "status": "confirmed"
+                },
+                {
+                  "id": "t1e2",
+                  "at": "2026-12-01T09:30Z",
+                  "text": "The council voted.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_a"
+                    }
+                  ],
+                  "status": "reported"
+                },
+                {
+                  "id": "t1e3",
+                  "at": "2026-12-03/2026-12-05",
+                  "text": "The clerk certifies the count.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_a"
+                    },
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "status": "reported"
+                },
+                {
+                  "id": "t1e4",
+                  "at": "2026-12-10",
+                  "text": "The mayor decides on a veto.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "status": "forecast",
+                  "resolves_by": "2026-12-12"
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                },
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "- 2026-11-20 (confirmed): The budget committee met. [1]\n- 2026-12-01T09:30Z: The council voted. [2]\n- 2026-12-03/2026-12-05: The clerk certifies the count. [2][1]\n- 2026-12-10 (forecast, resolves by 2026-12-12): The mayor decides on a veto. [1]",
+      "public_content": "- 2026-11-20 (confirmed): The budget committee met. [1]\n- 2026-12-01T09:30Z: The council voted. [2]\n- 2026-12-03/2026-12-05: The clerk certifies the count. [2][1]\n- 2026-12-10 (forecast, resolves by 2026-12-12): The mayor decides on a veto. [1]"
+    },
+    {
+      "name": "a scenario computed by the server",
+      "covers": [],
+      "entities": [
+        {
+          "source_entity_id": "src_a",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.com/budget"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Budget statement"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "scenario",
+              "id": "s1",
+              "caption": "Cost per lane as the rate moves",
+              "as_of": "2026-12-01",
+              "params": [
+                {
+                  "name": "rate",
+                  "unit": "%",
+                  "min": 1,
+                  "max": 10,
+                  "default": 5,
+                  "ref": {
+                    "source_entity_id": "src_a"
+                  }
+                },
+                {
+                  "name": "lanes",
+                  "unit": "lanes",
+                  "min": 1,
+                  "max": 8,
+                  "default": 4,
+                  "assumption": true
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "load",
+                  "unit": "units",
+                  "expr": {
+                    "op": "div",
+                    "args": [
+                      {
+                        "op": "mul",
+                        "args": [
+                          {
+                            "op": "param",
+                            "name": "rate"
+                          },
+                          {
+                            "op": "param",
+                            "name": "lanes"
+                          }
+                        ]
+                      },
+                      {
+                        "op": "num",
+                        "value": 100,
+                        "assumption": true
+                      }
+                    ]
+                  }
+                },
+                {
+                  "name": "per_lane",
+                  "unit": "units",
+                  "expr": {
+                    "op": "div",
+                    "args": [
+                      {
+                        "op": "num",
+                        "value": 1,
+                        "assumption": true
+                      },
+                      {
+                        "op": "max",
+                        "args": [
+                          {
+                            "op": "param",
+                            "name": "rate"
+                          },
+                          {
+                            "op": "num",
+                            "value": 0.5,
+                            "ref": {
+                              "source_entity_id": "src_a"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "Scenario: Cost per lane as the rate moves (as of 2026-12-01)\n- load (units): 0.2 at the defaults; 0.04 at rate=1; 0.4 at rate=10; 0.05 at lanes=1; 0.4 at lanes=8\n- per_lane (units): 0.2 at the defaults; 1 at rate=1; 0.1 at rate=10; 0.2 at lanes=1; 0.2 at lanes=8\n- rate (%) runs 1 to 10, default 5 [1]; lanes (lanes) runs 1 to 8, default 4 (an assumption)",
+      "public_content": "Scenario: Cost per lane as the rate moves (as of 2026-12-01)\n- load (units): 0.2 at the defaults; 0.04 at rate=1; 0.4 at rate=10; 0.05 at lanes=1; 0.4 at lanes=8\n- per_lane (units): 0.2 at the defaults; 1 at rate=1; 0.1 at rate=10; 0.2 at lanes=1; 0.2 at lanes=8\n- rate (%) runs 1 to 10, default 5 [1]; lanes (lanes) runs 1 to 8, default 4 (an assumption)"
+    },
+    {
+      "name": "a clip",
+      "covers": [],
+      "entities": [
+        {
+          "source_entity_id": "src_c",
+          "target": {
+            "kind": "audio",
+            "uri": "https://example.net/ep1.mp3"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Council podcast"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "clip",
+              "id": "k1",
+              "source": {
+                "source_entity_id": "src_c"
+              },
+              "start_ms": 723000,
+              "end_ms": 761000,
+              "fingerprint": "AQEBAQEBAQEBAQEBAQEBAQ==",
+              "caption": "The mayor discusses the veto.",
+              "derived_from": [
+                {
+                  "source_entity_id": "src_c"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "The mayor discusses the veto. [1] (clip 12:03-12:41)",
+      "public_content": "The mayor discusses the veto. [1] (clip 12:03-12:41)"
+    },
+    {
+      "name": "a clip an hour in",
+      "covers": [],
+      "entities": [
+        {
+          "source_entity_id": "src_c",
+          "target": {
+            "kind": "audio",
+            "uri": "https://example.net/ep1.mp3"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Council podcast"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "clip",
+              "id": "k2",
+              "source": {
+                "source_entity_id": "src_c"
+              },
+              "start_ms": 3723000,
+              "end_ms": 3781000,
+              "fingerprint": "AQEBAQEBAQEBAQEBAQEBAQ==",
+              "caption": "A later answer, an hour in.",
+              "derived_from": [
+                {
+                  "source_entity_id": "src_c"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "A later answer, an hour in. [1] (clip 1:02:03-1:03:01)",
+      "public_content": "A later answer, an hour in. [1] (clip 1:02:03-1:03:01)"
+    },
+    {
+      "name": "a figure",
+      "covers": [],
+      "entities": [
+        {
+          "source_entity_id": "src_d",
+          "target": {
+            "kind": "image",
+            "uri": "https://example.net/chart.png"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Chart"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "figure",
+              "id": "f1",
+              "image": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+              "caption": "Budget by line.",
+              "alt": "A bar chart of budget lines.",
+              "ref": {
+                "source_entity_id": "src_d"
+              },
+              "derived_from": [
+                {
+                  "source_entity_id": "src_d"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "Figure: Budget by line. (image: A bar chart of budget lines.) [1]",
+      "public_content": "Figure: Budget by line. (image: A bar chart of budget lines.) [1]"
+    },
+    {
+      "name": "a changed block",
+      "covers": [],
+      "entities": [],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "changed",
+              "id": "ch1",
+              "since": "rev-6",
+              "added": [
+                "c1r2"
+              ],
+              "retired": [
+                "c0r9"
+              ],
+              "reworded": [
+                "p1"
+              ]
+            },
+            {
+              "type": "paragraph",
+              "attrs": {
+                "id": "pp"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Body."
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "Changed since rev-6: added 1 (c1r2); retired 1 (c0r9); reworded 1 (p1).\n\nBody.",
+      "public_content": "Changed since rev-6: nothing.\n\nBody."
+    },
+    {
+      "name": "a changed block with nothing changed",
+      "covers": [],
+      "entities": [],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "changed",
+              "id": "ch2",
+              "since": "rev-7",
+              "added": [],
+              "retired": [],
+              "reworded": []
+            }
+          ]
+        }
+      },
+      "content": "Changed since rev-7: nothing.",
+      "public_content": "Changed since rev-7: nothing."
+    },
+    {
+      "name": "every block kind in one document",
+      "covers": [],
+      "entities": [
+        {
+          "source_entity_id": "src_a",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.com/budget"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Budget statement"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        },
+        {
+          "source_entity_id": "src_b",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.org/vote"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Vote report"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        },
+        {
+          "source_entity_id": "src_c",
+          "target": {
+            "kind": "audio",
+            "uri": "https://example.net/ep1.mp3"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Council podcast"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        },
+        {
+          "source_entity_id": "src_d",
+          "target": {
+            "kind": "image",
+            "uri": "https://example.net/chart.png"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            },
+            {
+              "kind": "text_quote",
+              "data": {
+                "exact": "x"
+              }
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Chart"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "frame",
+              "id": "fr1",
+              "text": "The council's vote on the 2027 budget and what followed.",
+              "from": "2026-11-01",
+              "to": "2026-12-15"
+            },
+            {
+              "type": "heading",
+              "attrs": {
+                "id": "h1",
+                "level": 2
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "What happened"
+                }
+              ]
+            },
+            {
+              "type": "para",
+              "id": "p1",
+              "spans": [
+                {
+                  "kind": "text",
+                  "text": "The council approved the budget"
+                },
+                {
+                  "kind": "ref",
+                  "ref": {
+                    "source_entity_id": "src_a"
+                  }
+                },
+                {
+                  "kind": "text",
+                  "text": " with "
+                },
+                {
+                  "kind": "qty",
+                  "value": 7,
+                  "unit": "votes",
+                  "as_of": "2026-12-01",
+                  "ref": {
+                    "source_entity_id": "src_a"
+                  }
+                },
+                {
+                  "kind": "text",
+                  "text": " in favour, "
+                },
+                {
+                  "kind": "quote",
+                  "text": "a narrow margin",
+                  "ref": {
+                    "source_entity_id": "src_b"
+                  }
+                },
+                {
+                  "kind": "text",
+                  "text": " by "
+                },
+                {
+                  "kind": "entity",
+                  "entity_id": "ent-council",
+                  "text": "the council"
+                },
+                {
+                  "kind": "text",
+                  "text": ". It was "
+                },
+                {
+                  "kind": "strong",
+                  "text": "not"
+                },
+                {
+                  "kind": "text",
+                  "text": " "
+                },
+                {
+                  "kind": "emph",
+                  "text": "unanimous"
+                },
+                {
+                  "kind": "text",
+                  "text": ". A repeat citation: "
+                },
+                {
+                  "kind": "ref",
+                  "ref": {
+                    "source_entity_id": "src_b"
+                  }
+                },
+                {
+                  "kind": "ref",
+                  "ref": {
+                    "source_entity_id": "src_b",
+                    "selector": 1
+                  }
+                },
+                {
+                  "kind": "text",
+                  "text": "."
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                },
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            },
+            {
+              "type": "claims",
+              "id": "c1",
+              "rows": [
+                {
+                  "id": "c1r1",
+                  "claim": "The council approved the 2027 budget on 2026-12-01.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_a"
+                    },
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "verdict": "supported",
+                  "as_of": "2026-12-01"
+                },
+                {
+                  "id": "c1r2",
+                  "claim": "The vote was seven to four.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b",
+                      "selector": 1
+                    }
+                  ],
+                  "verdict": "partial",
+                  "as_of": "2026-12-01"
+                },
+                {
+                  "id": "c1r3",
+                  "claim": "The mayor will veto the budget.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "verdict": "contested",
+                  "as_of": "2026-12-02"
+                },
+                {
+                  "id": "c1r4",
+                  "claim": "The budget cuts library hours.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_a"
+                    }
+                  ],
+                  "verdict": "unsupported",
+                  "as_of": "2026-12-02"
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                },
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            },
+            {
+              "type": "matrix",
+              "id": "m1",
+              "caption": "Budget lines",
+              "columns": [
+                {
+                  "label": "Line",
+                  "numeric": false
+                },
+                {
+                  "label": "2026",
+                  "numeric": true
+                },
+                {
+                  "label": "2027",
+                  "numeric": true
+                }
+              ],
+              "rows": [
+                {
+                  "cells": [
+                    {
+                      "value": "Roads"
+                    },
+                    {
+                      "value": "12.5",
+                      "unit": "M",
+                      "ref": {
+                        "source_entity_id": "src_a"
+                      }
+                    },
+                    {
+                      "value": "14",
+                      "unit": "M",
+                      "ref": {
+                        "source_entity_id": "src_a"
+                      },
+                      "as_of": "2026-12-01"
+                    }
+                  ]
+                },
+                {
+                  "cells": [
+                    {
+                      "value": "Parks"
+                    },
+                    {
+                      "value": "3"
+                    },
+                    {
+                      "value": "2.5",
+                      "unit": "M",
+                      "ref": {
+                        "source_entity_id": "src_a"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "cells": [
+                    {
+                      "value": "Debt"
+                    },
+                    {
+                      "value": "-1.25",
+                      "unit": "%"
+                    },
+                    {
+                      "value": "0"
+                    }
+                  ]
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                }
+              ]
+            },
+            {
+              "type": "timeline",
+              "id": "t1",
+              "events": [
+                {
+                  "id": "t1e1",
+                  "at": "2026-11-20",
+                  "text": "The budget committee met.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "status": "confirmed"
+                },
+                {
+                  "id": "t1e2",
+                  "at": "2026-12-01T09:30Z",
+                  "text": "The council voted.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_a"
+                    }
+                  ],
+                  "status": "reported"
+                },
+                {
+                  "id": "t1e3",
+                  "at": "2026-12-03/2026-12-05",
+                  "text": "The clerk certifies the count.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_a"
+                    },
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "status": "reported"
+                },
+                {
+                  "id": "t1e4",
+                  "at": "2026-12-10",
+                  "text": "The mayor decides on a veto.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "status": "forecast",
+                  "resolves_by": "2026-12-12"
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                },
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            },
+            {
+              "type": "scenario",
+              "id": "s1",
+              "caption": "Cost per lane as the rate moves",
+              "as_of": "2026-12-01",
+              "params": [
+                {
+                  "name": "rate",
+                  "unit": "%",
+                  "min": 1,
+                  "max": 10,
+                  "default": 5,
+                  "ref": {
+                    "source_entity_id": "src_a"
+                  }
+                },
+                {
+                  "name": "lanes",
+                  "unit": "lanes",
+                  "min": 1,
+                  "max": 8,
+                  "default": 4,
+                  "assumption": true
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "load",
+                  "unit": "units",
+                  "expr": {
+                    "op": "div",
+                    "args": [
+                      {
+                        "op": "mul",
+                        "args": [
+                          {
+                            "op": "param",
+                            "name": "rate"
+                          },
+                          {
+                            "op": "param",
+                            "name": "lanes"
+                          }
+                        ]
+                      },
+                      {
+                        "op": "num",
+                        "value": 100,
+                        "assumption": true
+                      }
+                    ]
+                  }
+                },
+                {
+                  "name": "per_lane",
+                  "unit": "units",
+                  "expr": {
+                    "op": "div",
+                    "args": [
+                      {
+                        "op": "num",
+                        "value": 1,
+                        "assumption": true
+                      },
+                      {
+                        "op": "max",
+                        "args": [
+                          {
+                            "op": "param",
+                            "name": "rate"
+                          },
+                          {
+                            "op": "num",
+                            "value": 0.5,
+                            "ref": {
+                              "source_entity_id": "src_a"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                }
+              ]
+            },
+            {
+              "type": "clip",
+              "id": "k1",
+              "source": {
+                "source_entity_id": "src_c"
+              },
+              "start_ms": 723000,
+              "end_ms": 761000,
+              "fingerprint": "AQEBAQEBAQEBAQEBAQEBAQ==",
+              "caption": "The mayor discusses the veto.",
+              "derived_from": [
+                {
+                  "source_entity_id": "src_c"
+                }
+              ]
+            },
+            {
+              "type": "figure",
+              "id": "f1",
+              "image": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+              "caption": "Budget by line.",
+              "alt": "A bar chart of budget lines.",
+              "ref": {
+                "source_entity_id": "src_d"
+              },
+              "derived_from": [
+                {
+                  "source_entity_id": "src_d"
+                }
+              ]
+            },
+            {
+              "type": "changed",
+              "id": "ch1",
+              "since": "rev-6",
+              "added": [
+                "c1r2"
+              ],
+              "retired": [
+                "c0r9"
+              ],
+              "reworded": [
+                "p1"
+              ]
+            }
+          ]
+        }
+      },
+      "content": "The council's vote on the 2027 budget and what followed.\n\n## What happened\n\nThe council approved the budget[1] with 7 votes[1] in favour, \"a narrow margin\"[2] by the council. It was not unanimous. A repeat citation: [2].\n\n1. The council approved the 2027 budget on 2026-12-01. [1][2] (supported, as of 2026-12-01)\n2. The vote was seven to four. [2] (partial, as of 2026-12-01)\n3. The mayor will veto the budget. [2] (contested, as of 2026-12-02)\n4. The budget cuts library hours. [1] (unsupported, as of 2026-12-02)\n\nBudget lines\n| Line | 2026 | 2027 |\n| --- | ---: | ---: |\n| Roads | 12.5 M [1] | 14 M [1] (as of 2026-12-01) |\n| Parks | 3 | 2.5 M [1] |\n| Debt | -1.25% | 0 |\n\n- 2026-11-20 (confirmed): The budget committee met. [2]\n- 2026-12-01T09:30Z: The council voted. [1]\n- 2026-12-03/2026-12-05: The clerk certifies the count. [1][2]\n- 2026-12-10 (forecast, resolves by 2026-12-12): The mayor decides on a veto. [2]\n\nScenario: Cost per lane as the rate moves (as of 2026-12-01)\n- load (units): 0.2 at the defaults; 0.04 at rate=1; 0.4 at rate=10; 0.05 at lanes=1; 0.4 at lanes=8\n- per_lane (units): 0.2 at the defaults; 1 at rate=1; 0.1 at rate=10; 0.2 at lanes=1; 0.2 at lanes=8\n- rate (%) runs 1 to 10, default 5 [1]; lanes (lanes) runs 1 to 8, default 4 (an assumption)\n\nThe mayor discusses the veto. [3] (clip 12:03-12:41)\n\nFigure: Budget by line. (image: A bar chart of budget lines.) [4]\n\nChanged since rev-6: added 1 (c1r2); retired 1 (c0r9); reworded 1 (p1).",
+      "public_content": "The council's vote on the 2027 budget and what followed.\n\n## What happened\n\nThe council approved the budget[1] with 7 votes[1] in favour, \"a narrow margin\"[2] by the council. It was not unanimous. A repeat citation: [2].\n\n1. The council approved the 2027 budget on 2026-12-01. [1][2] (supported, as of 2026-12-01)\n\nBudget lines\n| Line | 2026 | 2027 |\n| --- | ---: | ---: |\n| Roads | 12.5 M [1] | 14 M [1] (as of 2026-12-01) |\n| Parks | 3 | 2.5 M [1] |\n| Debt | -1.25% | 0 |\n\n- 2026-11-20 (confirmed): The budget committee met. [2]\n- 2026-12-01T09:30Z: The council voted. [1]\n- 2026-12-03/2026-12-05: The clerk certifies the count. [1][2]\n- 2026-12-10 (forecast, resolves by 2026-12-12): The mayor decides on a veto. [2]\n\nScenario: Cost per lane as the rate moves (as of 2026-12-01)\n- load (units): 0.2 at the defaults; 0.04 at rate=1; 0.4 at rate=10; 0.05 at lanes=1; 0.4 at lanes=8\n- per_lane (units): 0.2 at the defaults; 1 at rate=1; 0.1 at rate=10; 0.2 at lanes=1; 0.2 at lanes=8\n- rate (%) runs 1 to 10, default 5 [1]; lanes (lanes) runs 1 to 8, default 4 (an assumption)\n\nThe mayor discusses the veto. [3] (clip 12:03-12:41)\n\nFigure: Budget by line. (image: A bar chart of budget lines.) [4]\n\nChanged since rev-6: reworded 1 (p1)."
+    }
+  ]
+}

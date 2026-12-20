@@ -1,0 +1,2607 @@
+{
+  "comment": "Shared by internal/texturedoc/v2_expr_test.go (Go's evaluator) and mobile/AutoradioLab/texture-scenario.test.ts (the phone's). `outputs` of `evaluate` are WRITTEN by the Go test (UPDATE_TEXTURE_V2=1) from the server's evaluator, never by hand and never by the phone; the TypeScript evaluator must give the same doubles, to the last bit. `refused_at_eval` cases validate and must refuse to evaluate in both. `refused_at_validation` cases must be refused by Go's validator (substring `go`) and, where `ts` is set, by the phone's structural check (substring `ts`).",
+  "evaluate": [
+    {
+      "name": "float exactness (0.1 + 0.2 is 0.30000000000000004)",
+      "scenario": {
+        "type": "scenario",
+        "id": "e1",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "a",
+            "unit": "u",
+            "min": 0,
+            "max": 1,
+            "default": 0.1,
+            "assumption": true
+          },
+          {
+            "name": "b",
+            "unit": "u",
+            "min": 0,
+            "max": 1,
+            "default": 0.2,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "sum",
+            "unit": "u",
+            "expr": {
+              "op": "add",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "a"
+                },
+                {
+                  "op": "param",
+                  "name": "b"
+                }
+              ]
+            }
+          },
+          {
+            "name": "diff",
+            "unit": "u",
+            "expr": {
+              "op": "sub",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "a"
+                },
+                {
+                  "op": "param",
+                  "name": "b"
+                }
+              ]
+            }
+          },
+          {
+            "name": "prod",
+            "unit": "u",
+            "expr": {
+              "op": "mul",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "a"
+                },
+                {
+                  "op": "param",
+                  "name": "b"
+                }
+              ]
+            }
+          },
+          {
+            "name": "quot",
+            "unit": "u",
+            "expr": {
+              "op": "div",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "a"
+                },
+                {
+                  "op": "max",
+                  "args": [
+                    {
+                      "op": "param",
+                      "name": "b"
+                    },
+                    {
+                      "op": "num",
+                      "value": 0.05,
+                      "assumption": true
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "cases": [
+        {
+          "values": {
+            "a": 0.1,
+            "b": 0.2
+          },
+          "outputs": [
+            0.30000000000000004,
+            -0.1,
+            0.020000000000000004,
+            0.5
+          ]
+        },
+        {
+          "values": {
+            "a": 0.7,
+            "b": 0.1
+          },
+          "outputs": [
+            0.7999999999999999,
+            0.6,
+            0.06999999999999999,
+            6.999999999999999
+          ]
+        },
+        {
+          "values": {
+            "a": 1,
+            "b": 1
+          },
+          "outputs": [
+            2,
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "values": {
+            "a": 0,
+            "b": 0.3
+          },
+          "outputs": [
+            0.3,
+            -0.3,
+            0,
+            0
+          ]
+        },
+        {
+          "values": {
+            "a": 0.3,
+            "b": 0.01
+          },
+          "outputs": [
+            0.31,
+            0.29,
+            0.003,
+            5.999999999999999
+          ]
+        }
+      ]
+    },
+    {
+      "name": "min, max, clamp and abs",
+      "scenario": {
+        "type": "scenario",
+        "id": "e2",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": -10,
+            "max": 10,
+            "default": 0,
+            "assumption": true
+          },
+          {
+            "name": "y",
+            "unit": "u",
+            "min": 0,
+            "max": 5,
+            "default": 2.5,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "lo",
+            "unit": "u",
+            "expr": {
+              "op": "min",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "param",
+                  "name": "y"
+                }
+              ]
+            }
+          },
+          {
+            "name": "hi",
+            "unit": "u",
+            "expr": {
+              "op": "max",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "param",
+                  "name": "y"
+                }
+              ]
+            }
+          },
+          {
+            "name": "c",
+            "unit": "u",
+            "expr": {
+              "op": "clamp",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "num",
+                  "value": -3,
+                  "assumption": true
+                },
+                {
+                  "op": "param",
+                  "name": "y"
+                }
+              ]
+            }
+          },
+          {
+            "name": "ab",
+            "unit": "u",
+            "expr": {
+              "op": "abs",
+              "args": [
+                {
+                  "op": "sub",
+                  "args": [
+                    {
+                      "op": "param",
+                      "name": "x"
+                    },
+                    {
+                      "op": "param",
+                      "name": "y"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "cases": [
+        {
+          "values": {
+            "x": 0,
+            "y": 2.5
+          },
+          "outputs": [
+            0,
+            2.5,
+            0,
+            2.5
+          ]
+        },
+        {
+          "values": {
+            "x": -10,
+            "y": 0
+          },
+          "outputs": [
+            -10,
+            0,
+            -3,
+            10
+          ]
+        },
+        {
+          "values": {
+            "x": -3.5,
+            "y": 1.25
+          },
+          "outputs": [
+            -3.5,
+            1.25,
+            -3,
+            4.75
+          ]
+        },
+        {
+          "values": {
+            "x": 3.5,
+            "y": 5
+          },
+          "outputs": [
+            3.5,
+            5,
+            3.5,
+            1.5
+          ]
+        },
+        {
+          "values": {
+            "x": 10,
+            "y": 5
+          },
+          "outputs": [
+            5,
+            10,
+            5,
+            5
+          ]
+        },
+        {
+          "values": {
+            "x": 2.5,
+            "y": 2.5
+          },
+          "outputs": [
+            2.5,
+            2.5,
+            2.5,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pow by repeated multiplication, exponents 0 to 4",
+      "scenario": {
+        "type": "scenario",
+        "id": "e3",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": -3,
+            "max": 3,
+            "default": 1.5,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "p0",
+            "unit": "u",
+            "expr": {
+              "op": "pow",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                }
+              ],
+              "exp": 0
+            }
+          },
+          {
+            "name": "p2",
+            "unit": "u",
+            "expr": {
+              "op": "pow",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                }
+              ],
+              "exp": 2
+            }
+          },
+          {
+            "name": "p3",
+            "unit": "u",
+            "expr": {
+              "op": "pow",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                }
+              ],
+              "exp": 3
+            }
+          },
+          {
+            "name": "p4",
+            "unit": "u",
+            "expr": {
+              "op": "pow",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                }
+              ],
+              "exp": 4
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "cases": [
+        {
+          "values": {
+            "x": 1.5
+          },
+          "outputs": [
+            1,
+            2.25,
+            3.375,
+            5.0625
+          ]
+        },
+        {
+          "values": {
+            "x": -3
+          },
+          "outputs": [
+            1,
+            9,
+            -27,
+            81
+          ]
+        },
+        {
+          "values": {
+            "x": -1.5
+          },
+          "outputs": [
+            1,
+            2.25,
+            -3.375,
+            5.0625
+          ]
+        },
+        {
+          "values": {
+            "x": 0
+          },
+          "outputs": [
+            1,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "values": {
+            "x": 3
+          },
+          "outputs": [
+            1,
+            9,
+            27,
+            81
+          ]
+        },
+        {
+          "values": {
+            "x": 0.1
+          },
+          "outputs": [
+            1,
+            0.010000000000000002,
+            0.0010000000000000002,
+            0.00010000000000000003
+          ]
+        },
+        {
+          "values": {
+            "x": 2.9999999
+          },
+          "outputs": [
+            1,
+            8.99999940000001,
+            26.999997300000093,
+            80.99998920000056
+          ]
+        }
+      ]
+    },
+    {
+      "name": "if with \u003c \u003c= \u003e \u003e=",
+      "scenario": {
+        "type": "scenario",
+        "id": "e4",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "y",
+            "unit": "u",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "lt",
+            "unit": "u",
+            "expr": {
+              "op": "if",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "param",
+                  "name": "y"
+                },
+                {
+                  "op": "num",
+                  "value": 1,
+                  "assumption": true
+                },
+                {
+                  "op": "num",
+                  "value": 0,
+                  "assumption": true
+                }
+              ],
+              "cmp": "\u003c"
+            }
+          },
+          {
+            "name": "le",
+            "unit": "u",
+            "expr": {
+              "op": "if",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "param",
+                  "name": "y"
+                },
+                {
+                  "op": "num",
+                  "value": 1,
+                  "assumption": true
+                },
+                {
+                  "op": "num",
+                  "value": 0,
+                  "assumption": true
+                }
+              ],
+              "cmp": "\u003c="
+            }
+          },
+          {
+            "name": "gt",
+            "unit": "u",
+            "expr": {
+              "op": "if",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "param",
+                  "name": "y"
+                },
+                {
+                  "op": "num",
+                  "value": 1,
+                  "assumption": true
+                },
+                {
+                  "op": "num",
+                  "value": 0,
+                  "assumption": true
+                }
+              ],
+              "cmp": "\u003e"
+            }
+          },
+          {
+            "name": "ge",
+            "unit": "u",
+            "expr": {
+              "op": "if",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "param",
+                  "name": "y"
+                },
+                {
+                  "op": "num",
+                  "value": 1,
+                  "assumption": true
+                },
+                {
+                  "op": "num",
+                  "value": 0,
+                  "assumption": true
+                }
+              ],
+              "cmp": "\u003e="
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "cases": [
+        {
+          "values": {
+            "x": 5,
+            "y": 5
+          },
+          "outputs": [
+            0,
+            1,
+            0,
+            1
+          ]
+        },
+        {
+          "values": {
+            "x": 4,
+            "y": 5
+          },
+          "outputs": [
+            1,
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "values": {
+            "x": 6,
+            "y": 5
+          },
+          "outputs": [
+            0,
+            0,
+            1,
+            1
+          ]
+        },
+        {
+          "values": {
+            "x": 0,
+            "y": 10
+          },
+          "outputs": [
+            1,
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "values": {
+            "x": 5.0000001,
+            "y": 5
+          },
+          "outputs": [
+            0,
+            0,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "if with == and a nested if",
+      "scenario": {
+        "type": "scenario",
+        "id": "e5",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "y",
+            "unit": "u",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "eq",
+            "unit": "u",
+            "expr": {
+              "op": "if",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "param",
+                  "name": "y"
+                },
+                {
+                  "op": "num",
+                  "value": 1,
+                  "assumption": true
+                },
+                {
+                  "op": "num",
+                  "value": 0,
+                  "assumption": true
+                }
+              ],
+              "cmp": "=="
+            }
+          },
+          {
+            "name": "nested",
+            "unit": "u",
+            "expr": {
+              "op": "if",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "num",
+                  "value": 3,
+                  "assumption": true
+                },
+                {
+                  "op": "num",
+                  "value": 10,
+                  "assumption": true
+                },
+                {
+                  "op": "if",
+                  "args": [
+                    {
+                      "op": "param",
+                      "name": "x"
+                    },
+                    {
+                      "op": "num",
+                      "value": 7,
+                      "assumption": true
+                    },
+                    {
+                      "op": "num",
+                      "value": 30,
+                      "assumption": true
+                    },
+                    {
+                      "op": "num",
+                      "value": 20,
+                      "assumption": true
+                    }
+                  ],
+                  "cmp": "\u003e"
+                }
+              ],
+              "cmp": "\u003c"
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "cases": [
+        {
+          "values": {
+            "x": 5,
+            "y": 5
+          },
+          "outputs": [
+            1,
+            20
+          ]
+        },
+        {
+          "values": {
+            "x": 5,
+            "y": 5.1
+          },
+          "outputs": [
+            0,
+            20
+          ]
+        },
+        {
+          "values": {
+            "x": 2,
+            "y": 2
+          },
+          "outputs": [
+            1,
+            10
+          ]
+        },
+        {
+          "values": {
+            "x": 8,
+            "y": 1
+          },
+          "outputs": [
+            0,
+            30
+          ]
+        },
+        {
+          "values": {
+            "x": 7,
+            "y": 7
+          },
+          "outputs": [
+            1,
+            20
+          ]
+        }
+      ]
+    },
+    {
+      "name": "division guarded by max, abs and clamp",
+      "scenario": {
+        "type": "scenario",
+        "id": "e6",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "p",
+            "unit": "u",
+            "min": -5,
+            "max": 5,
+            "default": 1,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "d",
+            "unit": "u",
+            "expr": {
+              "op": "div",
+              "args": [
+                {
+                  "op": "num",
+                  "value": 1,
+                  "assumption": true
+                },
+                {
+                  "op": "max",
+                  "args": [
+                    {
+                      "op": "param",
+                      "name": "p"
+                    },
+                    {
+                      "op": "num",
+                      "value": 0.25,
+                      "assumption": true
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "e",
+            "unit": "u",
+            "expr": {
+              "op": "div",
+              "args": [
+                {
+                  "op": "num",
+                  "value": 10,
+                  "assumption": true
+                },
+                {
+                  "op": "add",
+                  "args": [
+                    {
+                      "op": "abs",
+                      "args": [
+                        {
+                          "op": "param",
+                          "name": "p"
+                        }
+                      ]
+                    },
+                    {
+                      "op": "num",
+                      "value": 1,
+                      "assumption": true
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "f",
+            "unit": "u",
+            "expr": {
+              "op": "div",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "p"
+                },
+                {
+                  "op": "clamp",
+                  "args": [
+                    {
+                      "op": "param",
+                      "name": "p"
+                    },
+                    {
+                      "op": "num",
+                      "value": 2,
+                      "assumption": true
+                    },
+                    {
+                      "op": "num",
+                      "value": 4,
+                      "assumption": true
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "cases": [
+        {
+          "values": {
+            "p": 1
+          },
+          "outputs": [
+            1,
+            5,
+            0.5
+          ]
+        },
+        {
+          "values": {
+            "p": -5
+          },
+          "outputs": [
+            4,
+            1.6666666666666667,
+            -2.5
+          ]
+        },
+        {
+          "values": {
+            "p": -0.1
+          },
+          "outputs": [
+            4,
+            9.09090909090909,
+            -0.05
+          ]
+        },
+        {
+          "values": {
+            "p": 0
+          },
+          "outputs": [
+            4,
+            10,
+            0
+          ]
+        },
+        {
+          "values": {
+            "p": 0.25
+          },
+          "outputs": [
+            4,
+            8,
+            0.125
+          ]
+        },
+        {
+          "values": {
+            "p": 3
+          },
+          "outputs": [
+            0.3333333333333333,
+            2.5,
+            1
+          ]
+        },
+        {
+          "values": {
+            "p": 5
+          },
+          "outputs": [
+            0.2,
+            1.6666666666666667,
+            1.25
+          ]
+        }
+      ]
+    },
+    {
+      "name": "magnitudes up to 10^12 are exact",
+      "scenario": {
+        "type": "scenario",
+        "id": "e7",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "m",
+            "unit": "u",
+            "min": 0,
+            "max": 1000000,
+            "default": 1000000,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "sq",
+            "unit": "u",
+            "expr": {
+              "op": "mul",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "m"
+                },
+                {
+                  "op": "param",
+                  "name": "m"
+                }
+              ]
+            }
+          },
+          {
+            "name": "pw",
+            "unit": "u",
+            "expr": {
+              "op": "pow",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "m"
+                }
+              ],
+              "exp": 2
+            }
+          },
+          {
+            "name": "lessone",
+            "unit": "u",
+            "expr": {
+              "op": "sub",
+              "args": [
+                {
+                  "op": "mul",
+                  "args": [
+                    {
+                      "op": "param",
+                      "name": "m"
+                    },
+                    {
+                      "op": "num",
+                      "value": 1000000,
+                      "assumption": true
+                    }
+                  ]
+                },
+                {
+                  "op": "num",
+                  "value": 1,
+                  "assumption": true
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "cases": [
+        {
+          "values": {
+            "m": 1000000
+          },
+          "outputs": [
+            1000000000000,
+            1000000000000,
+            999999999999
+          ]
+        },
+        {
+          "values": {
+            "m": 0
+          },
+          "outputs": [
+            0,
+            0,
+            -1
+          ]
+        },
+        {
+          "values": {
+            "m": 999999.5
+          },
+          "outputs": [
+            999999000000.25,
+            999999000000.25,
+            999999499999
+          ]
+        },
+        {
+          "values": {
+            "m": 123456.789
+          },
+          "outputs": [
+            15241578750.190521,
+            15241578750.190521,
+            123456788999
+          ]
+        }
+      ]
+    },
+    {
+      "name": "negative zero is zero",
+      "scenario": {
+        "type": "scenario",
+        "id": "e8",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -1,
+            "max": 1,
+            "default": 0,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "a",
+            "unit": "u",
+            "expr": {
+              "op": "mul",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "z"
+                },
+                {
+                  "op": "num",
+                  "value": 0,
+                  "assumption": true
+                }
+              ]
+            }
+          },
+          {
+            "name": "b",
+            "unit": "u",
+            "expr": {
+              "op": "mul",
+              "args": [
+                {
+                  "op": "num",
+                  "value": -1,
+                  "assumption": true
+                },
+                {
+                  "op": "param",
+                  "name": "z"
+                }
+              ]
+            }
+          },
+          {
+            "name": "c",
+            "unit": "u",
+            "expr": {
+              "op": "sub",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "z"
+                },
+                {
+                  "op": "param",
+                  "name": "z"
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "cases": [
+        {
+          "values": {
+            "z": 0
+          },
+          "outputs": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "values": {
+            "z": -1
+          },
+          "outputs": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "values": {
+            "z": 1
+          },
+          "outputs": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "values": {
+            "z": -0.5
+          },
+          "outputs": [
+            0,
+            0.5,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sourced and assumed constants evaluate alike",
+      "scenario": {
+        "type": "scenario",
+        "id": "e9",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "p",
+            "unit": "u",
+            "min": 1,
+            "max": 9,
+            "default": 3,
+            "ref": {
+              "source_entity_id": "src_a"
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "name": "third",
+            "unit": "u",
+            "expr": {
+              "op": "div",
+              "args": [
+                {
+                  "op": "num",
+                  "value": 1,
+                  "ref": {
+                    "source_entity_id": "src_a"
+                  }
+                },
+                {
+                  "op": "param",
+                  "name": "p"
+                }
+              ]
+            }
+          },
+          {
+            "name": "seventh",
+            "unit": "u",
+            "expr": {
+              "op": "div",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "p"
+                },
+                {
+                  "op": "num",
+                  "value": 7,
+                  "assumption": true
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "cases": [
+        {
+          "values": {
+            "p": 3
+          },
+          "outputs": [
+            0.3333333333333333,
+            0.42857142857142855
+          ]
+        },
+        {
+          "values": {
+            "p": 1
+          },
+          "outputs": [
+            1,
+            0.14285714285714285
+          ]
+        },
+        {
+          "values": {
+            "p": 9
+          },
+          "outputs": [
+            0.1111111111111111,
+            1.2857142857142858
+          ]
+        },
+        {
+          "values": {
+            "p": 7
+          },
+          "outputs": [
+            0.14285714285714285,
+            1
+          ]
+        }
+      ]
+    }
+  ],
+  "format": [
+    {
+      "value": 0,
+      "text": "0"
+    },
+    {
+      "value": -0,
+      "text": "0"
+    },
+    {
+      "value": 1,
+      "text": "1"
+    },
+    {
+      "value": -1,
+      "text": "-1"
+    },
+    {
+      "value": 12.5,
+      "text": "12.5"
+    },
+    {
+      "value": 0.30000000000000004,
+      "text": "0.3"
+    },
+    {
+      "value": 0.3333333333333333,
+      "text": "0.3333"
+    },
+    {
+      "value": 0.6666666666666666,
+      "text": "0.6667"
+    },
+    {
+      "value": -0.3333333333333333,
+      "text": "-0.3333"
+    },
+    {
+      "value": 0.00004,
+      "text": "0"
+    },
+    {
+      "value": 0.00005,
+      "text": "0.0001"
+    },
+    {
+      "value": -0.00005,
+      "text": "-0.0001"
+    },
+    {
+      "value": 0.00015,
+      "text": "0.0001"
+    },
+    {
+      "value": 1000000000000,
+      "text": "1000000000000"
+    },
+    {
+      "value": -1000000000000,
+      "text": "-1000000000000"
+    },
+    {
+      "value": 123456.789,
+      "text": "123456.789"
+    },
+    {
+      "value": 999999.99995,
+      "text": "1000000"
+    },
+    {
+      "value": 0.2,
+      "text": "0.2"
+    },
+    {
+      "value": 7,
+      "text": "7"
+    },
+    {
+      "value": 1e-9,
+      "text": "0"
+    },
+    {
+      "value": -0.04,
+      "text": "-0.04"
+    },
+    {
+      "value": 2.5,
+      "text": "2.5"
+    },
+    {
+      "value": 0.075,
+      "text": "0.075"
+    }
+  ],
+  "refused_at_eval": [
+    {
+      "name": "a value outside the param's range",
+      "scenario": {
+        "type": "scenario",
+        "id": "r1",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "param",
+              "name": "x"
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "values": {
+        "x": 11
+      },
+      "error": "outside its range"
+    },
+    {
+      "name": "a param with no value",
+      "scenario": {
+        "type": "scenario",
+        "id": "r2",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "y",
+            "unit": "u",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "add",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "param",
+                  "name": "y"
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "values": {
+        "x": 1
+      },
+      "error": "has no value"
+    },
+    {
+      "name": "a name that is not a param",
+      "scenario": {
+        "type": "scenario",
+        "id": "r3",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 0,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "param",
+              "name": "x"
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "values": {
+        "constructor": 2,
+        "x": 1
+      },
+      "error": "is not a param"
+    }
+  ],
+  "refused_at_validation": [
+    {
+      "name": "depth 9",
+      "scenario": {
+        "type": "scenario",
+        "id": "v1",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "abs",
+              "args": [
+                {
+                  "op": "abs",
+                  "args": [
+                    {
+                      "op": "abs",
+                      "args": [
+                        {
+                          "op": "abs",
+                          "args": [
+                            {
+                              "op": "abs",
+                              "args": [
+                                {
+                                  "op": "abs",
+                                  "args": [
+                                    {
+                                      "op": "abs",
+                                      "args": [
+                                        {
+                                          "op": "abs",
+                                          "args": [
+                                            {
+                                              "op": "num",
+                                              "value": 1,
+                                              "assumption": true
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "depth",
+      "ts": "depth"
+    },
+    {
+      "name": "41 nodes",
+      "scenario": {
+        "type": "scenario",
+        "id": "v2",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "add",
+              "args": [
+                {
+                  "op": "add",
+                  "args": [
+                    {
+                      "op": "add",
+                      "args": [
+                        {
+                          "op": "add",
+                          "args": [
+                            {
+                              "op": "num",
+                              "value": 1,
+                              "assumption": true
+                            },
+                            {
+                              "op": "num",
+                              "value": 1,
+                              "assumption": true
+                            }
+                          ]
+                        },
+                        {
+                          "op": "add",
+                          "args": [
+                            {
+                              "op": "num",
+                              "value": 1,
+                              "assumption": true
+                            },
+                            {
+                              "op": "add",
+                              "args": [
+                                {
+                                  "op": "num",
+                                  "value": 1,
+                                  "assumption": true
+                                },
+                                {
+                                  "op": "num",
+                                  "value": 1,
+                                  "assumption": true
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "add",
+                      "args": [
+                        {
+                          "op": "add",
+                          "args": [
+                            {
+                              "op": "num",
+                              "value": 1,
+                              "assumption": true
+                            },
+                            {
+                              "op": "num",
+                              "value": 1,
+                              "assumption": true
+                            }
+                          ]
+                        },
+                        {
+                          "op": "add",
+                          "args": [
+                            {
+                              "op": "num",
+                              "value": 1,
+                              "assumption": true
+                            },
+                            {
+                              "op": "add",
+                              "args": [
+                                {
+                                  "op": "num",
+                                  "value": 1,
+                                  "assumption": true
+                                },
+                                {
+                                  "op": "num",
+                                  "value": 1,
+                                  "assumption": true
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "add",
+                  "args": [
+                    {
+                      "op": "add",
+                      "args": [
+                        {
+                          "op": "add",
+                          "args": [
+                            {
+                              "op": "num",
+                              "value": 1,
+                              "assumption": true
+                            },
+                            {
+                              "op": "num",
+                              "value": 1,
+                              "assumption": true
+                            }
+                          ]
+                        },
+                        {
+                          "op": "add",
+                          "args": [
+                            {
+                              "op": "num",
+                              "value": 1,
+                              "assumption": true
+                            },
+                            {
+                              "op": "add",
+                              "args": [
+                                {
+                                  "op": "num",
+                                  "value": 1,
+                                  "assumption": true
+                                },
+                                {
+                                  "op": "num",
+                                  "value": 1,
+                                  "assumption": true
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "op": "add",
+                      "args": [
+                        {
+                          "op": "add",
+                          "args": [
+                            {
+                              "op": "num",
+                              "value": 1,
+                              "assumption": true
+                            },
+                            {
+                              "op": "add",
+                              "args": [
+                                {
+                                  "op": "num",
+                                  "value": 1,
+                                  "assumption": true
+                                },
+                                {
+                                  "op": "num",
+                                  "value": 1,
+                                  "assumption": true
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "op": "add",
+                          "args": [
+                            {
+                              "op": "num",
+                              "value": 1,
+                              "assumption": true
+                            },
+                            {
+                              "op": "add",
+                              "args": [
+                                {
+                                  "op": "num",
+                                  "value": 1,
+                                  "assumption": true
+                                },
+                                {
+                                  "op": "num",
+                                  "value": 1,
+                                  "assumption": true
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "nodes",
+      "ts": "nodes"
+    },
+    {
+      "name": "an unknown op",
+      "scenario": {
+        "type": "scenario",
+        "id": "v3",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "sqrt",
+              "args": [
+                {
+                  "op": "num",
+                  "value": 4,
+                  "assumption": true
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "sqrt",
+      "ts": "grammar"
+    },
+    {
+      "name": "a name outside the params",
+      "scenario": {
+        "type": "scenario",
+        "id": "v4",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "param",
+              "name": "constructor"
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "constructor",
+      "ts": "not a param"
+    },
+    {
+      "name": "a constant with neither ref nor assumption",
+      "scenario": {
+        "type": "scenario",
+        "id": "v5",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "add",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "num",
+                  "value": 3
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "assumption",
+      "ts": "assumption"
+    },
+    {
+      "name": "a constant with both",
+      "scenario": {
+        "type": "scenario",
+        "id": "v6",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "add",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "num",
+                  "value": 3,
+                  "assumption": true,
+                  "ref": {
+                    "source_entity_id": "src_a"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "both",
+      "ts": "both"
+    },
+    {
+      "name": "division by a param whose range includes zero",
+      "scenario": {
+        "type": "scenario",
+        "id": "v7",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "div",
+              "args": [
+                {
+                  "op": "num",
+                  "value": 1,
+                  "assumption": true
+                },
+                {
+                  "op": "param",
+                  "name": "z"
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "zero"
+    },
+    {
+      "name": "overflow through multiplication",
+      "scenario": {
+        "type": "scenario",
+        "id": "v8",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "mul",
+              "args": [
+                {
+                  "op": "num",
+                  "value": 1000000000000.0,
+                  "assumption": true
+                },
+                {
+                  "op": "num",
+                  "value": 10,
+                  "assumption": true
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "overflow"
+    },
+    {
+      "name": "pow with exp 5",
+      "scenario": {
+        "type": "scenario",
+        "id": "v9",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "pow",
+              "exp": 5,
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "exp",
+      "ts": "exp"
+    },
+    {
+      "name": "a bad comparator",
+      "scenario": {
+        "type": "scenario",
+        "id": "v10",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "if",
+              "cmp": "!=",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                },
+                {
+                  "op": "num",
+                  "value": 1,
+                  "assumption": true
+                },
+                {
+                  "op": "num",
+                  "value": 1,
+                  "assumption": true
+                },
+                {
+                  "op": "num",
+                  "value": 2,
+                  "assumption": true
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "cmp",
+      "ts": "cmp"
+    },
+    {
+      "name": "the wrong number of args",
+      "scenario": {
+        "type": "scenario",
+        "id": "v11",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "add",
+              "args": [
+                {
+                  "op": "param",
+                  "name": "x"
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "args",
+      "ts": "args"
+    },
+    {
+      "name": "a default outside the range",
+      "scenario": {
+        "type": "scenario",
+        "id": "v12",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 11,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "param",
+              "name": "x"
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "default",
+      "ts": "default"
+    },
+    {
+      "name": "a field the grammar does not have",
+      "scenario": {
+        "type": "scenario",
+        "id": "v13",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "param",
+              "name": "x",
+              "code": "1+1"
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "unknown field",
+      "ts": "unknown field"
+    },
+    {
+      "name": "a call",
+      "scenario": {
+        "type": "scenario",
+        "id": "v14",
+        "caption": "Fixture scenario",
+        "as_of": "2026-12-01",
+        "params": [
+          {
+            "name": "x",
+            "unit": "u",
+            "min": 1,
+            "max": 10,
+            "default": 5,
+            "assumption": true
+          },
+          {
+            "name": "z",
+            "unit": "u",
+            "min": -2,
+            "max": 8,
+            "default": 4,
+            "assumption": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "o",
+            "unit": "u",
+            "expr": {
+              "op": "call",
+              "name": "alert",
+              "args": [
+                {
+                  "op": "num",
+                  "value": 1,
+                  "assumption": true
+                }
+              ]
+            }
+          }
+        ],
+        "derived_from": [
+          {
+            "source_entity_id": "src_a"
+          }
+        ]
+      },
+      "go": "call",
+      "ts": "grammar"
+    }
+  ]
+}
