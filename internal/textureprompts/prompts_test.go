@@ -273,6 +273,29 @@ func TestPromptCoreCastsTheOwnersWordsByRevision(t *testing.T) {
 	}
 }
 
+// In-cell validation (K19 T2): Texture learned of quote, story-size and
+// no-op refusals one turn late, from the reducer (20% dropped citations,
+// 47% publish holds). The prompt names choir.CheckWrite(edits) and what its
+// result tells the writer to fix before choir.Write.
+func TestPromptCoreTeachesCheckWriteBeforeWrite(t *testing.T) {
+	prompt := DefaultSystemPrompt()
+	for _, want := range []string{
+		"choir.CheckWrite(edits)",
+		"Refusals",
+		"Dropped",
+		"PublishHold",
+		"WordDelta",
+		"stages nothing",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt core lacks %q", want)
+		}
+	}
+	if n := len(prompt); n > 12000 {
+		t.Errorf("prompt core is %d characters; the sanity bound is 12k", n)
+	}
+}
+
 // PD3 S1: the root's instructions are a section chosen from the texture_root
 // marker, never part of the prompt core every Texture reads
 // (docs/archive/definitions/choir-pd3-texture-root-desk-2026-10-11.md). Ways it can

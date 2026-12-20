@@ -449,6 +449,7 @@ func (s *ChoirScope) ChoirExports() interp.Exports {
 		"Disagreement":     func() reflect.Value { return reflect.ValueOf(s.Disagreement) },
 		"ReadDoc":          func() reflect.Value { return reflect.ValueOf(s.ReadDoc) },
 		"Write":            func() reflect.Value { return reflect.ValueOf(s.Write) },
+		"CheckWrite":       func() reflect.Value { return reflect.ValueOf(s.CheckWrite) },
 		"Done":             func() reflect.Value { return reflect.ValueOf(s.Done) },
 		"Wait":             func() reflect.Value { return reflect.ValueOf(s.Wait) },
 		"Reject":           func() reflect.Value { return reflect.ValueOf(s.Reject) },

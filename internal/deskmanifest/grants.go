@@ -142,7 +142,7 @@ var catalogue = map[string]grantSpec{
 	"perform.assignment": {Privileged: true},
 
 	// Texture's document verbs.
-	"doc.read":                {Verbs: []string{"ReadDoc"}},
+	"doc.read":                {Verbs: []string{"ReadDoc", "CheckWrite"}},
 	"commit.texture_revision": {Verbs: []string{"Write"}, Privileged: true},
 	"texture.turn":            {Verbs: []string{"Wait", "Reject"}, Privileged: true},
 

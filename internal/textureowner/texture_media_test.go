@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/yusefmosiah/go-choir/internal/imageblob"
+	"github.com/yusefmosiah/go-choir/internal/texturemedia"
 )
 
 func TestTextureMediaImportsAFilesImageAndRefusesTheRest(t *testing.T) {
@@ -48,7 +49,7 @@ func TestTextureMediaImportsAFilesImageAndRefusesTheRest(t *testing.T) {
 	must(os.WriteFile(filepath.Join(root, "mail", "cur", "1.png"), buf.Bytes(), 0o600))
 	must(os.Symlink(filepath.Join(root, "mail"), filepath.Join(root, "Reports", "inbox")))
 
-	m := &textureMedia{images: imageblob.New(filepath.Join(t.TempDir(), "blobs")), filesRoot: root}
+	m := &texturemedia.Files{Images: imageblob.New(filepath.Join(t.TempDir(), "blobs")), FilesRoot: root}
 	ctx := context.Background()
 
 	digest, w, h, err := m.ImportImage(ctx, "Reports/chart.png")

@@ -218,6 +218,7 @@ internal/storetables
 internal/styleguide
 internal/tapestore
 internal/texturedoc
+internal/texturemedia
 internal/textureowner
 internal/textureprompts
 internal/texturewrite

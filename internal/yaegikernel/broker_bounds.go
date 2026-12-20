@@ -75,6 +75,7 @@ var payloadBounds = map[BrokerAction]map[string]payloadFieldBound{
 	ActionCorpusNear:        {"of": strMax(8192), "k": numRange(0, 500), "since": strMax(64), "until": strMax(64)},
 	ActionCorpusEdges:       {"ref": strMax(256)},
 	ActionTextureSearch:     {"query": strMax(8192), "limit": numRange(0, 1000)},
+	ActionTextureCheck:      {"edits": strMax(maxPayloadString)},
 	ActionReadCapture:       {"capture_id": strMax(256), "from_block": numRange(0, 1_000_000), "max_chars": numRange(0, 1_000_000)},
 	ActionPollSource:        {"source_id": strMax(256), "max_items": numRange(0, 1000)},
 	ActionSourceAPI:         {"provider": strMax(128), "endpoint": strMax(256)},
@@ -114,7 +115,7 @@ var payloadListBounds = map[BrokerAction]map[string]struct{ n, elemLen int }{
 		"entity_ids": {64, 256},
 		"topic_tags": {64, 128},
 	},
-	ActionExec:     {"args": {1024, 8192}},
+	ActionExec: {"args": {1024, 8192}},
 }
 
 // ValidateBounds checks the shape of a request's own fields. It does not

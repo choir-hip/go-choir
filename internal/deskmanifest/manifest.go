@@ -317,6 +317,7 @@ var verbDispatch = map[string]dispatch{
 	"InstallPacket":    {"install_packet", false},
 	"Research":         {"research", false},
 	"SearchTexture":    {"texture_search", false},
+	"CheckWrite":       {"texture_check", false},
 	"System1":          {"system1", false},
 	"RelateStories":    {"relate_stories", false},
 	"Relate":           {"relate", false},

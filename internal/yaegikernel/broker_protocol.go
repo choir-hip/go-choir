@@ -39,6 +39,10 @@ const (
 	// served only under a texture.search lease: the research desk's Texture
 	// child's choir.SearchTexture (plan MA4.6, section 8.6).
 	ActionTextureSearch BrokerAction = "texture_search"
+	// ActionTextureCheck is Texture's read-only in-cell Write validator
+	// (K19 T2, design slice 1b): choir.CheckWrite runs the commit's exact
+	// validator against the document head without staging anything.
+	ActionTextureCheck BrokerAction = "texture_check"
 	// ActionResearch runs child research activations on the host and
 	// returns their findings to the calling cell (RLM actor recursion).
 	ActionResearch          BrokerAction = "research"
@@ -524,7 +528,7 @@ func (r *BrokerRequest) Validate() error {
 		ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionTextureSearch,
 		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry,
 		ActionProductAPI, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView,
-		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges:
+		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionTextureCheck:
 		return nil
 	default:
 		return fmt.Errorf("broker protocol: unsupported action %q", r.Action)

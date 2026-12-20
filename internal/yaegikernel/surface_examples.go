@@ -61,6 +61,7 @@ var choirExamples = map[string]string{
 	"Stop":             `err := choir.Stop(id)`,
 	"Verify":           `err := choir.Verify(assignmentID, "pass", []string{verifierRef}, bundleDigest, "the build and tests reproduce")`,
 	"VerifyFindings":   `err := choir.VerifyFindings([]map[string]any{{"Pair": "home", "BeforeSHA256": before, "AfterSHA256": after, "Answers": map[string]any{"q1": "yes"}, "Note": "matches"}})`,
+	"CheckWrite":       `rep, err := choir.CheckWrite("@replace b2\nNew sentence.")` + "\n" + `fmt.Println(rep.Refused, rep.Refusals, rep.Dropped, rep.PublishHold, rep.WordDelta)`,
 	"Wait":             `choir.Wait("waiting on the research desk's search for the filing")`,
 	"WriteFile":        `n, err := choir.WriteFile("/workspace/platform/notes.txt", "text")`,
 }

@@ -30,7 +30,7 @@ func newTestBroker(t *testing.T) (*Broker, *HandleIssuer) {
 // the batch must not widen, and it is the narrowing it applies.
 var pinnedHandleScopes = map[string][]BrokerAction{
 	"management":               {ActionReadFile, ActionListDir, ActionProductAPI, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket},
-	"texture":                  {ActionReadFile, ActionListDir, ActionReadCapture},
+	"texture":                  {ActionReadFile, ActionListDir, ActionReadCapture, ActionTextureCheck},
 	"research":                 append([]BrokerAction{ActionReadFile, ActionListDir}, pinnedFrameActions["research"]...),
 	SessionRoleResearchWeb:     append([]BrokerAction{ActionReadFile, ActionListDir}, pinnedFrameActions[SessionRoleResearchWeb]...),
 	SessionRoleResearchTexture: append([]BrokerAction{ActionReadFile, ActionListDir}, pinnedFrameActions[SessionRoleResearchTexture]...),
@@ -84,6 +84,7 @@ var verbDispatch = map[string]BrokerAction{
 	"RelateStories":  ActionRelateStories,
 	"Relate":         ActionRelate,
 	"SearchTexture":  ActionTextureSearch,
+	"CheckWrite":     ActionTextureCheck,
 	"CorpusCaptures": ActionCorpusCaptures, "CorpusTexts": ActionCorpusTexts, "CorpusNear": ActionCorpusNear, "CorpusEdges": ActionCorpusEdges,
 }
 

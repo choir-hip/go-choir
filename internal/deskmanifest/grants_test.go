@@ -37,7 +37,7 @@ func TestGrantUnionReproducesTodaysAuthority(t *testing.T) {
 			capsule: []string{"go_eval", "list_dir", "read_file", "stat"}},
 		"research_web":     {verbs: []string{"Captures", "Cut", "ListEvidence", "Outlet", "Read", "ReadAll", "ReadCapture", "ReadEvidence", "Reads", "Search", "SearchAll", "SearchStart", "SearchWait", "SearchWireCorpus", "Searches"}},
 		"research_texture": {verbs: []string{"SearchTexture"}},
-		"texture":          {verbs: []string{"Ask", "Cast", "Done", "ReadCapture", "ReadDoc", "Reject", "Wait", "Write"}, modules: []string{"updates.read"}},
+		"texture":          {verbs: []string{"Ask", "Cast", "CheckWrite", "Done", "ReadCapture", "ReadDoc", "Reject", "Wait", "Write"}, modules: []string{"updates.read"}},
 	}
 	for name, w := range pinned {
 		d, ok := Lookup(name)

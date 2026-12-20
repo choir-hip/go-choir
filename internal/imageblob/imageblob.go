@@ -42,22 +42,32 @@ func DirForStorePath(storePath string) string {
 	return trimmed + ".image-blobs"
 }
 
-// Put stores an image and returns its artifact ref and media type. Bytes
-// that are not a PNG, JPEG, GIF or WebP image, or are over the gateway's
-// pre-resize limit, are refused.
-func (s *Store) Put(data []byte) (string, string, error) {
+// Probe validates image bytes and returns their sha256 digest and media
+// type without writing the asset store. It is the read-only half of Put,
+// used by the in-cell Texture CheckWrite preview (K19 T2).
+func (s *Store) Probe(data []byte) (digest, mimeType string, err error) {
 	if s == nil || s.dir == "" {
 		return "", "", fmt.Errorf("image store is not configured")
 	}
 	if len(data) > provider.MaxImageInputBytes {
 		return "", "", fmt.Errorf("image is %d bytes; the limit is %d", len(data), provider.MaxImageInputBytes)
 	}
-	mimeType := provider.SniffImageType(data)
+	mimeType = provider.SniffImageType(data)
 	if mimeType == "" {
 		return "", "", fmt.Errorf("bytes are not a PNG, JPEG, GIF or WebP image")
 	}
 	sum := sha256.Sum256(data)
-	digest := hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), mimeType, nil
+}
+
+// Put stores an image and returns its artifact ref and media type. Bytes
+// that are not a PNG, JPEG, GIF or WebP image, or are over the gateway's
+// pre-resize limit, are refused.
+func (s *Store) Put(data []byte) (string, string, error) {
+	digest, mimeType, err := s.Probe(data)
+	if err != nil {
+		return "", "", err
+	}
 	ref, err := computerevent.ArtifactRefFromDigest(digest)
 	if err != nil {
 		return "", "", err

@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -615,6 +616,9 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			callArgsBytes := len(raw)
 			deskEpoch := rt.pinDeskEpoch(execCtx.RunID, deskRole)
 			sessionKey, persistent := deskSessionKey(execCtx, deskEpoch)
+			// The evaluation's reduction records ride to the host's read-only
+			// ActionTextureCheck handler once the reduction exists below.
+			var cellReduction atomic.Pointer[rlmCallReduction]
 			workerCfg := yaegikernel.DeskSessionWorkerConfig{
 				Bin:       deskWorkerBinary(),
 				WorkerArg: deskWorkerArg,
@@ -718,6 +722,11 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 							rt.noteEgressRead(egrCtx, cellExec, action, payload, out)
 						}
 					} else {
+						if action == yaegikernel.ActionTextureCheck {
+							if red := cellReduction.Load(); red != nil {
+								egrCtx = withTextureCheckRecords(egrCtx, red.records.view)
+							}
+						}
 						out, err = rt.deskEgress(egrCtx, deskRole, cellExec, action, payload)
 					}
 					ev := map[string]any{
@@ -754,6 +763,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			defer func() { workers.taintSession(lease, rt.runLabelSet(execCtx.RunID)) }()
 			w := lease.worker
 			reduction := rlmReductionForDeskCall(ctx, rt)
+			cellReduction.Store(reduction)
 			// A Texture cell works against its frame (Cut 2 2a): the
 			// revision the frame showed, its blocks by alias for Write, and
 			// the frame's record sources for {{cite}} handles.
@@ -1592,6 +1602,9 @@ func (rt *Runtime) deskEgressRead(egrCtx context.Context, deskRole string, cellE
 	}
 	if action == yaegikernel.ActionResearch {
 		return rt.runResearchChildren(egrCtx, cellExec, payload)
+	}
+	if action == yaegikernel.ActionTextureCheck {
+		return rt.textureCheckEgress(egrCtx, deskRole, cellExec, payload)
 	}
 	if action == yaegikernel.ActionTextureSearch {
 		return rt.textureSearchEgress(egrCtx, cellExec, payload)

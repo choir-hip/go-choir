@@ -34,9 +34,11 @@ import (
 // taskPromptBound rose 12,100 to 12,300 on 2026-12-19 for one sentence that
 // says a story whose beat moved on gets a successor and a corroborating
 // outlet is fed for its cite (docs/problems/autopaper-stories-accrete-
-// without-bound-2026-12-19.md); the texture bound was kept.
+// without-bound-2026-12-19.md).
+// texturePromptBound rose 15,200 to 15,400 on 2026-12-20 for the K19 T2
+// in-cell choir.CheckWrite sentence and its cold surface verb.
 const (
-	texturePromptBound    = 15200
+	texturePromptBound    = 15400
 	managementPromptBound = 36000
 	taskPromptBound       = 12300
 )

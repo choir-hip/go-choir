@@ -1,18 +1,17 @@
 package textureowner
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/yusefmosiah/go-choir/internal/agentcore"
 	"github.com/yusefmosiah/go-choir/internal/events"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/store"
@@ -299,40 +298,7 @@ func sentRecords(result types.LifecycleResult) []types.InboxRecordReceipt {
 // churn-2026-11-10.md, Q3). This is the desk's own content revision only: a
 // merge request revision or an owner act commits through other paths.
 func writeChangesNothing(base texturedoc.StructuredTextureDoc, baseEntities []texturedoc.SourceEntity, next texturedoc.StructuredTextureDoc, nextEntities []texturedoc.SourceEntity, docID string) bool {
-	before, err := texturedoc.Project(base, baseEntities)
-	if err != nil {
-		return false
-	}
-	after, err := texturedoc.Project(next, nextEntities)
-	if err != nil {
-		return false
-	}
-	if strings.Join(strings.Fields(before.Text), " ") != strings.Join(strings.Fields(after.Text), " ") {
-		return false
-	}
-	citeSet := func(doc texturedoc.StructuredTextureDoc) string {
-		checks, pairs := texturewrite.Checks(doc, docID, "")
-		keys := make([]string, 0, len(pairs)+len(checks))
-		for _, p := range pairs {
-			keys = append(keys, p.Key)
-		}
-		for _, c := range checks {
-			// The outcome of every anchor, in order: a cite moved from one
-			// sentence to another or a cite dropped is a change.
-			keys = append(keys, string(c.Outcome)+"|"+c.Pair)
-		}
-		sort.Strings(keys)
-		return strings.Join(keys, "\n")
-	}
-	if citeSet(base) != citeSet(next) {
-		return false
-	}
-	assets := func(doc texturedoc.StructuredTextureDoc) string {
-		d := texturedoc.EmbeddedDigests(doc)
-		sort.Strings(d)
-		return strings.Join(d, ",")
-	}
-	return assets(base) == assets(next)
+	return texturewrite.ChangesNothing(base, baseEntities, next, nextEntities, docID)
 }
 
 // commitTextureWrite materializes a Write against the head and commits it.
@@ -353,38 +319,17 @@ func (h *Handler) commitTextureWrite(ctx context.Context, rec *types.RunRecord, 
 	if err != nil {
 		return "", fmt.Errorf("read base revision: %w", err)
 	}
-	result, err := texturewrite.Apply(ctx, texturewrite.Input{
+	storyAuto := agentcore.StoryWriteGuard(ctx, h.Store, rec.OwnerID, computerID, doc.TrajectoryID, durableLifecycle)
+	v := texturewrite.ValidateWrite(ctx, texturewrite.ValidateInput{
 		OwnerID: rec.OwnerID, DocID: doc.DocID, Seed: baseRev.RevisionID,
-		Base: baseDoc, Entities: baseEntities, Script: turn.Write.Edits,
-		Handles: turn.Handles, Resolver: h.textureCaptures(), Media: h.textureMedia(),
+		BaseDoc: baseDoc, BaseEntities: baseEntities, BaseRevision: baseRev,
+		Script: turn.Write.Edits, Handles: turn.Handles,
+		Resolver: h.textureCaptures(), Media: h.textureMedia(), StoryAuto: storyAuto,
 	})
-	if err != nil {
-		return "", fmt.Errorf("choir.Write refused, nothing committed: %w", err)
-	}
-	projection, err := texturedoc.Project(result.Doc, result.Entities)
-	if err != nil {
-		return "", fmt.Errorf("choir.Write refused, nothing committed: the result is not a valid document: %w", err)
-	}
-	bodyDoc, err := json.Marshal(result.Doc)
-	if err != nil {
-		return "", fmt.Errorf("encode Texture body: %w", err)
-	}
-	entities, err := json.Marshal(result.Entities)
-	if err != nil {
-		return "", fmt.Errorf("encode Texture source entities: %w", err)
-	}
-	if prior, _ := json.Marshal(baseDoc); bytes.Equal(prior, bodyDoc) || writeChangesNothing(baseDoc, baseEntities, result.Doc, result.Entities, doc.DocID) {
-		return "", fmt.Errorf("choir.Write refused, nothing committed: the Write changes nothing (its text and citations equal the head's); use choir.Wait or choir.Done to close a turn without a revision")
-	}
-	content := strings.TrimSpace(projection.Text)
-	if content == "" {
-		return "", fmt.Errorf("choir.Write refused, nothing committed: the document would have no text")
-	}
-	// A story revision that prints a raw citation, runs on, or only piles
-	// on restated reports (texture_story_accretion.go).
-	if refusal := h.storyWriteRefusal(ctx, rec, doc, baseRev, bodyDoc, durableLifecycle); refusal != "" {
+	if refusal := v.Refusal(); refusal != "" {
 		return "", fmt.Errorf("choir.Write refused, nothing committed: %s", refusal)
 	}
+	result, projection, bodyDoc, entities, content := v.Result, v.Projection, v.BodyDoc, v.SourceEntities, v.Content
 	// After the Write's own checks, so a script error is named first: a
 	// Write that leaves the owner's request open names its next actor, or
 	// nothing commits (texture_next_actor.go).

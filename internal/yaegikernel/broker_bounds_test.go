@@ -203,7 +203,7 @@ var actionPayloads = map[BrokerAction]any{
 	ActionExec: ExecPayload{}, ActionReadFile: ReadFilePayload{}, ActionWriteFile: WriteFilePayload{}, ActionListDir: ListDirPayload{},
 	ActionSearchStart: SearchStartPayload{}, ActionRead: ReadPayload{}, ActionPollSource: PollSourcePayload{},
 	ActionSourceAPI: SourceAPIPayload{}, ActionReadCapture: ReadCapturePayload{}, ActionSearchWireCorpus: SearchWireCorpusPayload{},
-	ActionTextureSearch: TextureSearchPayload{}, ActionResearch: ResearchPayload{},
+	ActionTextureSearch: TextureSearchPayload{}, ActionTextureCheck: TextureCheckPayload{}, ActionResearch: ResearchPayload{},
 	ActionReadEvidence: ReadEvidencePayload{}, ActionListEvidence: ListEvidencePayload{},
 	ActionGetRunMemoryEntry: GetRunMemoryEntryPayload{}, ActionProductAPI: ProductAPIPayload{}, ActionStories: StoriesPayload{}, ActionShotStart: ShotStartPayload{}, ActionShotWait: ShotWaitPayload{}, ActionScreens: ScreensPayload{}, ActionInstallPacket: InstallPacketPayload{},
 	ActionSystem1: System1Payload{}, ActionRelateStories: RelateStoriesPayload{}, ActionRelate: RelatePayload{},
@@ -216,8 +216,8 @@ var actionPayloads = map[BrokerAction]any{
 // payloadBounds or payloadListBounds. A field in neither fails
 // TestEveryPayloadFieldIsBounded: "bound every field" (MA6.3).
 var boundElsewhere = map[BrokerAction]map[string]string{
-	ActionExec:          {"env": "structural only: no desk row serves exec on the host (FrameAllowed refuses it)"},
-	ActionWriteFile:     {"content": "structural only: no desk row serves write_file on the host"},
+	ActionExec:             {"env": "structural only: no desk row serves exec on the host (FrameAllowed refuses it)"},
+	ActionWriteFile:        {"content": "structural only: no desk row serves write_file on the host"},
 	ActionResearch:         {"children": "admission: researchChildBounds per child; handler: ResearchChildrenBounds, then per child researchChildRoleOf and openChildCast"},
 	ActionRead:             {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
 	ActionReadCapture:      {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
@@ -228,13 +228,13 @@ var boundElsewhere = map[BrokerAction]map[string]string{
 	ActionCorpusTexts:      {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
 	ActionCorpusNear:       {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
 	ActionCorpusEdges:      {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
-	ActionProductAPI:    {"body": "handler: productAPIMaxBodyBytes"},
-	ActionSourceAPI:     {"params": "structural; the gateway checks each provider's endpoint params"},
-	ActionRequestLease:  {"req": "handler: the lease service validates the request fields (types.RequestFields)"},
-	ActionSystem1:       {"questions": "handler: ValidateSystem1Questions (count, id, text, choices, refs, passages)"},
-	ActionRelate:        {"story": "handler: ValidateRelate", "entities": "handler: ValidateRelate (count, name, role, type)"},
-	ActionRelateStories: {"pairs": "handler: ValidateRelateStoriesPairs (count, refs, relation, reason)"},
-	ActionWorldView:     {"include_trust": "boolean; all counts, lists, and response bytes bounded by handler"},
+	ActionProductAPI:       {"body": "handler: productAPIMaxBodyBytes"},
+	ActionSourceAPI:        {"params": "structural; the gateway checks each provider's endpoint params"},
+	ActionRequestLease:     {"req": "handler: the lease service validates the request fields (types.RequestFields)"},
+	ActionSystem1:          {"questions": "handler: ValidateSystem1Questions (count, id, text, choices, refs, passages)"},
+	ActionRelate:           {"story": "handler: ValidateRelate", "entities": "handler: ValidateRelate (count, name, role, type)"},
+	ActionRelateStories:    {"pairs": "handler: ValidateRelateStoriesPairs (count, refs, relation, reason)"},
+	ActionWorldView:        {"include_trust": "boolean; all counts, lists, and response bytes bounded by handler"},
 }
 
 func TestEveryPayloadFieldIsBounded(t *testing.T) {

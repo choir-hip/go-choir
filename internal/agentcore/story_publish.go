@@ -217,18 +217,12 @@ func (rt *Runtime) AutoPublishRevision(ctx context.Context, rec types.RunRecord,
 		log.Printf("story publish: %s revision %s not published: it is the story's seed", doc.DocID, rev.RevisionID)
 		return ""
 	}
+	eval := rt.evaluateStoryPublish(ctx, ownerID, doc, rev)
+	if eval.Held != "" {
+		log.Printf("story publish: %s revision %s not published: %s", doc.DocID, rev.RevisionID, eval.Held)
+		return eval.Held
+	}
 	v := StoryVersion{OwnerID: ownerID, ComputerID: doc.ComputerID, DocID: doc.DocID, RevisionID: rev.RevisionID, Revision: types.RevisionNumber(rev.VersionNumber)}
-	if held = rt.publishPreconditionHold(ctx, ownerID, v, rev); held != "" {
-		log.Printf("story publish: %s revision %s not published: %s", v.DocID, v.RevisionID, held)
-		return held
-	}
-	// Lane Q: a stub, a revision with process text, or one not in English is
-	// held with its reason like the conditions above. The length hold applies
-	// once per story: it is a guard, not a wall.
-	if held = qualityHold(texturedoc.TextBlocks(rev.BodyDoc), v.Revision, rt.lengthHeldBefore(ctx, ownerID, doc.ComputerID, v, rev)); held != "" {
-		log.Printf("story publish: %s revision %s not published: %s", v.DocID, v.RevisionID, held)
-		return held
-	}
 	publisher := rt.storyPublisher()
 	if publisher == nil {
 		log.Printf("story publish: %s v%d (revision %s) is a gap: no platform to publish to", v.DocID, v.Revision, v.RevisionID)
@@ -249,25 +243,60 @@ func (rt *Runtime) AutoPublishRevision(ctx context.Context, rec types.RunRecord,
 	return ""
 }
 
+// storyPublishEvaluation is the deterministic publish-gate verdict for one
+// story revision: why it would be held (empty when it publishes) and the
+// cited outlets the gate counted. AutoPublishRevision and the in-cell
+// CheckWrite preview both read this one evaluation.
+type storyPublishEvaluation struct {
+	Held     string
+	Outlets  []string
+	LinkOnly []string
+}
+
+// evaluateStoryPublish runs the publish precondition and the lane-Q quality
+// holds with the story's real revision number and parent chain. v.Revision
+// must already be the revision's number (RevisionNumber(VersionNumber)).
+func (rt *Runtime) evaluateStoryPublish(ctx context.Context, ownerID string, doc types.Document, rev types.Revision) storyPublishEvaluation {
+	v := StoryVersion{OwnerID: ownerID, ComputerID: doc.ComputerID, DocID: doc.DocID, RevisionID: rev.RevisionID, Revision: types.RevisionNumber(rev.VersionNumber)}
+	eval := rt.evaluatePublishPrecondition(ctx, ownerID, v, rev)
+	if eval.Held != "" {
+		return eval
+	}
+	// Lane Q: a stub, a revision with process text, or one not in English is
+	// held with its reason like the conditions above. The length hold applies
+	// once per story: it is a guard, not a wall.
+	if held := qualityHold(texturedoc.TextBlocks(rev.BodyDoc), v.Revision, rt.lengthHeldBefore(ctx, ownerID, doc.ComputerID, v, rev)); held != "" {
+		eval.Held = held
+	}
+	return eval
+}
+
 // publishPreconditionHold returns the reason one of the conditions that
 // come before the quality holds (private embeds, citation, outlets,
 // headline) holds rev, or "". It writes nothing and logs nothing: the
 // caller logs, and the length hold reads it for the parent revision.
 func (rt *Runtime) publishPreconditionHold(ctx context.Context, ownerID string, v StoryVersion, rev types.Revision) string {
+	return rt.evaluatePublishPrecondition(ctx, ownerID, v, rev).Held
+}
+
+func (rt *Runtime) evaluatePublishPrecondition(ctx context.Context, ownerID string, v StoryVersion, rev types.Revision) storyPublishEvaluation {
+	var eval storyPublishEvaluation
 	// Station TE (E6): evidence is never published; the platform refuses it,
 	// so it is held here with the reason instead of failing there.
 	if private := texturedoc.PrivateEmbedsInBody(rev.BodyDoc); len(private) > 0 {
-		held := fmt.Sprintf("it holds %d private embed(s) (capsule evidence is never published), so v%d stays a gap", len(private), v.Revision)
-		return held
+		eval.Held = fmt.Sprintf("it holds %d private embed(s) (capsule evidence is never published), so v%d stays a gap", len(private), v.Revision)
+		return eval
 	}
 	if cites, err := texturewrite.CitesSource(rev); err != nil || !cites {
-		held := "it cites no captured source, so v" + strconv.Itoa(v.Revision) + " stays a gap; the next revision that cites one publishes"
+		eval.Held = "it cites no captured source, so v" + strconv.Itoa(v.Revision) + " stays a gap; the next revision that cites one publishes"
 		if err != nil {
-			held = "its citations could not be read (" + err.Error() + "), so v" + strconv.Itoa(v.Revision) + " stays a gap"
+			eval.Held = "its citations could not be read (" + err.Error() + "), so v" + strconv.Itoa(v.Revision) + " stays a gap"
 		}
-		return held
+		return eval
 	}
-	if outlets, linkOnly, err := rt.citedOutletsInScope(ctx, ownerID, firstNonEmpty(v.ComputerID, rt.TextureComputerID()), firstNonEmpty(v.DocID, rev.DocID), rev); err != nil || len(outlets) < MinPublishOutlets {
+	outlets, linkOnly, err := rt.citedOutletsInScope(ctx, ownerID, firstNonEmpty(v.ComputerID, rt.TextureComputerID()), firstNonEmpty(v.DocID, rev.DocID), rev)
+	eval.Outlets, eval.LinkOnly = outlets, linkOnly
+	if err != nil || len(outlets) < MinPublishOutlets {
 		held := fmt.Sprintf("it cites %d outlet%s (%s); a story publishes only when its citations span at least %d distinct outlets, so v%d stays a gap; the next revision that cites another outlet's capture publishes",
 			len(outlets), plural(len(outlets)), strings.Join(outlets, ", "), MinPublishOutlets, v.Revision)
 		if len(linkOnly) > 0 {
@@ -276,13 +305,14 @@ func (rt *Runtime) publishPreconditionHold(ctx context.Context, ownerID string, 
 		if err != nil {
 			held = "its cited captures could not be read (" + err.Error() + "), so v" + strconv.Itoa(v.Revision) + " stays a gap"
 		}
-		return held
+		eval.Held = held
+		return eval
 	}
 	if texturedoc.Headline(rev.BodyDoc) == "" {
-		held := "it does not lead with a headline (a heading as its first block, which titles the story), so v" + strconv.Itoa(v.Revision) + " stays a gap; the next revision that leads with one publishes"
-		return held
+		eval.Held = "it does not lead with a headline (a heading as its first block, which titles the story), so v" + strconv.Itoa(v.Revision) + " stays a gap; the next revision that leads with one publishes"
+		return eval
 	}
-	return ""
+	return eval
 }
 
 // MinPublishOutlets is how many distinct independent external outlets a story's

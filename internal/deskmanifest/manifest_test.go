@@ -71,7 +71,7 @@ func TestOnlyEngineeringHoldsExecAndWriteFile(t *testing.T) {
 // yaegikernel's frame_role_test.go, which is pinned against the module sets.
 var pinnedFrame = map[string][]string{
 	Management:      {"product_api", "read_capture", "stories", "shot_start", "shot_wait", "screens", "install_packet"},
-	Texture:         {"read_capture"},
+	Texture:         {"read_capture", "texture_check"},
 	Research:        {"search_start", "read", "search_wire_corpus", "read_evidence", "list_evidence", "get_run_memory_entry", "research", "poll_source", "read_capture", "system1", "relate_stories", "relate", "source_api", "texture_search", "corpus_captures", "corpus_texts", "corpus_near", "corpus_edges"},
 	ResearchWeb:     {"search_start", "read", "read_capture", "search_wire_corpus", "read_evidence", "list_evidence"},
 	ResearchTexture: {"texture_search"},
