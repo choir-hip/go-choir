@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Reference STT/TTS measurement for K20 Autocapital, station C1 (shadow stage).
+
+What it measures, on the machine it runs on (design section 10.1, measurements
+1 and 2; docs/design/autocapital-compute-credits-and-source-matching-2026-12-20.md):
+
+  * the cost of one reference engine job per audio-second, in CPU seconds on one
+    thread (the unit of account is one reference-core-second, section 3.3), and
+    the real-time factor in wall seconds;
+  * a fingerprint of the host (CPU model, the instruction-set flags that choose
+    a kernel, core count, OS) so Node A, Node B and one other CPU family are told
+    apart;
+  * a hash of each engine's output, so a second host can say whether the engine
+    is bit-identical across CPU families (the design assumes it is not), and for
+    transcripts the text itself, so `compare` can measure the honest divergence
+    (word error rate) that sets the theta thresholds.
+
+It measures; it sets no rate and fixes no threshold. It writes one JSON object to
+stdout (or --out) and nothing else: no credit, no balance, no money.
+
+Run one engine job at a time, one thread each (tstt on one thread is the
+owner's ruling R16, docs/reference/tstt.md):
+
+  scripts/measure-autocapital-ref run --host-label node-a \\
+      --stt-bin /path/tstt --stt-model accurate.q8.tstt --stt-wav ref-16k-mono.wav \\
+      --stt-label 'tstt accurate.q8 db11cbe' \\
+      --tts-cmd '/path/tts --text-file {text_file} --out {out_wav}' \\
+      --tts-text-file ref-text.txt --tts-label 'kokoro-82m <build>' \\
+      --repeat 3 --out node-a.json
+
+  scripts/measure-autocapital-ref compare node-a.json node-b.json mac.json
+
+The reference WAV must be the SAME FILE on every host (its sha256 is recorded and
+`compare` refuses to compare different inputs). The TTS engine is whatever
+command the owner names for the reference; the repository pins no server-side TTS
+engine yet (K17 station S2), so the engine and its build are recorded as labels,
+never assumed. An engine that is not given is reported as skipped, with the
+reason; nothing is invented.
+"""
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import resource
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+
+SCHEMA = "autocapital-ref-measure/1"
+KERNEL_FLAGS = ("avx", "avx2", "fma", "avx512f", "avx512_vnni", "avx_vnni", "f16c", "bmi2", "sse4_2", "neon", "asimd", "sve")
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def sha256_text(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def wav_seconds(path):
+    with wave.open(path, "rb") as w:
+        return w.getnframes() / float(w.getframerate())
+
+
+def read_cpu_model():
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.lower().startswith(("model name", "hardware", "cpu model")):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, timeout=5)
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return platform.processor() or "unknown"
+
+
+def read_cpu_flags():
+    flags = set()
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.lower().startswith(("flags", "features")):
+                    flags.update(line.split(":", 1)[1].split())
+                    break
+    except OSError:
+        pass
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.run(["sysctl", "-n", "machdep.cpu.features", "machdep.cpu.leaf7_features"], capture_output=True, text=True, timeout=5)
+            flags.update(f.lower() for f in out.stdout.split())
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if platform.machine() == "arm64":
+            flags.add("neon")
+    return sorted(f for f in flags if f in KERNEL_FLAGS)
+
+
+def host_fingerprint(label):
+    return {
+        "label": label,
+        "machine": platform.machine(),
+        "system": platform.system(),
+        "release": platform.release(),
+        "cpu_model": read_cpu_model(),
+        "cpu_flags": read_cpu_flags(),
+        "logical_cpus": os.cpu_count(),
+    }
+
+
+def max_rss_bytes(ru):
+    # ru_maxrss is bytes on macOS and kilobytes on Linux.
+    return ru.ru_maxrss if sys.platform == "darwin" else ru.ru_maxrss * 1024
+
+
+def run_once(argv, timeout):
+    """Runs argv once and returns (stdout, wall_seconds, cpu_seconds, max_rss_bytes)."""
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    t0 = time.monotonic()
+    proc = subprocess.run(argv, capture_output=True, timeout=timeout)
+    wall = time.monotonic() - t0
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    if proc.returncode != 0:
+        raise RuntimeError("%s exited %d: %s" % (argv[0], proc.returncode, proc.stderr.decode("utf-8", "replace")[-400:]))
+    cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
+    return proc.stdout, wall, cpu, max_rss_bytes(after)
+
+
+def summarize(runs, audio_seconds):
+    walls = sorted(r["wall_seconds"] for r in runs)
+    cpus = sorted(r["cpu_seconds"] for r in runs)
+    median = lambda xs: xs[len(xs) // 2]
+    return {
+        "runs": runs,
+        "audio_seconds": audio_seconds,
+        "wall_seconds_median": median(walls),
+        "cpu_seconds_median": median(cpus),
+        # Reference-core-seconds per audio-second: the candidate rate for the
+        # unit of account (one thread, full load). Wall RTF is audio / wall.
+        "cpu_seconds_per_audio_second": median(cpus) / audio_seconds if audio_seconds else None,
+        "real_time_factor": audio_seconds / median(walls) if median(walls) else None,
+    }
+
+
+def measure_stt(args):
+    if not args.stt_bin or not args.stt_model or not args.stt_wav:
+        return {"skipped": "give --stt-bin, --stt-model and --stt-wav to measure the reference STT engine"}
+    audio = wav_seconds(args.stt_wav)
+    # One thread: the owner's ruling for tstt (docs/reference/tstt.md, R16).
+    argv = [args.stt_bin, "-m", args.stt_model, "--chunk", "--json", "-t", "1", args.stt_wav]
+    runs, text, texts = [], None, set()
+    for _ in range(args.repeat):
+        out, wall, cpu, rss = run_once(argv, args.timeout)
+        try:
+            text = json.loads(out.decode("utf-8")).get("text", "")
+        except ValueError as e:
+            raise RuntimeError("the STT engine did not print JSON with a text field: %s" % e)
+        texts.add(sha256_text(text))
+        runs.append({"wall_seconds": wall, "cpu_seconds": cpu, "max_rss_bytes": rss})
+    res = summarize(runs, audio)
+    res.update({
+        "engine_label": args.stt_label,
+        "model_sha256": sha256_file(args.stt_model),
+        "input_sha256": sha256_file(args.stt_wav),
+        "threads": 1,
+        "output_text": text,
+        "output_sha256": sha256_text(text),
+        # Does the engine repeat itself on one host?
+        "repeat_identical": len(texts) == 1,
+    })
+    return res
+
+
+def measure_tts(args):
+    if not args.tts_cmd or not args.tts_text_file:
+        return {"skipped": "give --tts-cmd (with {text_file} and {out_wav}) and --tts-text-file to measure the reference TTS engine"}
+    if "{out_wav}" not in args.tts_cmd or "{text_file}" not in args.tts_cmd:
+        raise RuntimeError("--tts-cmd must contain {text_file} and {out_wav}")
+    runs, audio, hashes, last = [], 0.0, set(), None
+    with tempfile.TemporaryDirectory() as tmp:
+        for i in range(args.repeat):
+            out_wav = os.path.join(tmp, "out-%d.wav" % i)
+            cmd = args.tts_cmd.replace("{text_file}", shlex.quote(args.tts_text_file)).replace("{out_wav}", shlex.quote(out_wav))
+            _, wall, cpu, rss = run_once(shlex.split(cmd), args.timeout)
+            audio = wav_seconds(out_wav)
+            hashes.add(sha256_file(out_wav))
+            last = sha256_file(out_wav)
+            runs.append({"wall_seconds": wall, "cpu_seconds": cpu, "max_rss_bytes": rss})
+    res = summarize(runs, audio)
+    res.update({
+        "engine_label": args.tts_label,
+        "input_sha256": sha256_file(args.tts_text_file),
+        "threads": args.tts_threads,
+        "output_sha256": last,
+        "repeat_identical": len(hashes) == 1,
+    })
+    return res
+
+
+def cmd_run(args):
+    if args.repeat < 1:
+        raise SystemExit("--repeat must be at least 1")
+    doc = {
+        "schema": SCHEMA,
+        "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "host": host_fingerprint(args.host_label),
+        "stt": measure_stt(args),
+        "tts": measure_tts(args),
+    }
+    text = json.dumps(doc, indent=2, sort_keys=True) + "\n"
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(text)
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def words(text):
+    return re.findall(r"[a-z0-9']+", text.lower())
+
+
+def wer(ref, hyp):
+    """Word error rate of hyp against ref (edit distance over words)."""
+    r, h = words(ref), words(hyp)
+    if not r:
+        return 0.0 if not h else 1.0
+    prev = list(range(len(h) + 1))
+    for i, rw in enumerate(r, 1):
+        cur = [i]
+        for j, hw in enumerate(h, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (rw != hw)))
+        prev = cur
+    return prev[-1] / len(r)
+
+
+def compare(docs):
+    """Pairwise honest divergence of the same engine across hosts."""
+    out = {"schema": SCHEMA + "-compare", "hosts": [d["host"]["label"] for d in docs], "stt": {}, "tts": {}, "problems": []}
+    for kind in ("stt", "tts"):
+        measured = [d for d in docs if "skipped" not in d.get(kind, {"skipped": "absent"})]
+        if len(measured) < 2:
+            out[kind] = {"note": "fewer than two hosts measured %s" % kind}
+            continue
+        inputs = {d[kind]["input_sha256"] for d in measured}
+        if len(inputs) != 1:
+            out["problems"].append("%s: the hosts ran different input files; their results cannot be compared" % kind)
+            continue
+        labels = {d[kind].get("engine_label", "") for d in measured}
+        if len(labels) != 1:
+            out["problems"].append("%s: the hosts report different engine labels %s" % (kind, sorted(labels)))
+        base = measured[0]
+        rows = []
+        for d in measured:
+            row = {
+                "host": d["host"]["label"],
+                "cpu_model": d["host"]["cpu_model"],
+                "cpu_flags": d["host"]["cpu_flags"],
+                "cpu_seconds_per_audio_second": d[kind]["cpu_seconds_per_audio_second"],
+                "real_time_factor": d[kind]["real_time_factor"],
+                "output_identical_to_" + base["host"]["label"]: d[kind]["output_sha256"] == base[kind]["output_sha256"],
+                "repeat_identical_on_host": d[kind]["repeat_identical"],
+            }
+            if kind == "stt":
+                row["wer_vs_" + base["host"]["label"]] = wer(base[kind]["output_text"], d[kind]["output_text"])
+            else:
+                row["audio_seconds_delta_vs_" + base["host"]["label"]] = d[kind]["audio_seconds"] - base[kind]["audio_seconds"]
+            rows.append(row)
+        out[kind] = {
+            "bit_identical_across_hosts": len({d[kind]["output_sha256"] for d in measured}) == 1,
+            "rows": rows,
+            # The honest spread is the largest divergence seen: the observation a
+            # theta threshold may be set from. Zero is a measurement, not a licence.
+            "max_wer": max((r.get("wer_vs_" + base["host"]["label"], 0.0) for r in rows), default=0.0) if kind == "stt" else None,
+        }
+    return out
+
+
+def cmd_compare(args):
+    docs = []
+    for p in args.files:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+        if d.get("schema") != SCHEMA:
+            raise SystemExit("%s is not an %s file" % (p, SCHEMA))
+        docs.append(d)
+    if len(docs) < 2:
+        raise SystemExit("compare needs at least two measurement files (one per host)")
+    sys.stdout.write(json.dumps(compare(docs), indent=2, sort_keys=True) + "\n")
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="measure the reference engines on this host")
+    r.add_argument("--host-label", required=True, help="a name for this host in the report, e.g. node-a, node-b, mac")
+    r.add_argument("--stt-bin")
+    r.add_argument("--stt-model")
+    r.add_argument("--stt-wav", help="the reference 16 kHz mono WAV, the same file on every host")
+    r.add_argument("--stt-label", default="", help="engine and build, recorded as given")
+    r.add_argument("--tts-cmd", help="command with {text_file} and {out_wav}")
+    r.add_argument("--tts-text-file")
+    r.add_argument("--tts-label", default="", help="engine and build, recorded as given")
+    r.add_argument("--tts-threads", type=int, default=1, help="threads the TTS command uses (recorded; the command sets them)")
+    r.add_argument("--repeat", type=int, default=3)
+    r.add_argument("--timeout", type=float, default=3600.0)
+    r.add_argument("--out")
+    r.set_defaults(fn=cmd_run)
+    c = sub.add_parser("compare", help="compare measurement files from several hosts")
+    c.add_argument("files", nargs="+")
+    c.set_defaults(fn=cmd_compare)
+    args = ap.parse_args(argv)
+    try:
+        return args.fn(args)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+        sys.stderr.write("measure-autocapital-ref: %s\n" % e)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

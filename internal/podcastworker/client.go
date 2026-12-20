@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/podcastfp"
+	"github.com/yusefmosiah/go-choir/internal/shadowmeter"
 )
 
 // Client talks to the platform's operator podcast routes with an operator's
@@ -27,6 +28,12 @@ type Client struct {
 	// multi-worker episode lease table so concurrent workers (e.g. node-a and
 	// node-b) divide transcription without duplicating downloads or work.
 	WorkerID string
+
+	// Meter receives the K20 shadow-meter event of each transcript stored
+	// (shadow_meter.go). Nil means the journal: one autocapital-shadow line per
+	// transcript, because a worker has no control database. Observation only:
+	// it never refuses, delays or fails a store.
+	Meter shadowmeter.Sink
 
 	requests atomic.Int64
 }
@@ -210,10 +217,14 @@ func (c *Client) RenewEpisodeClaims(ctx context.Context, episodeIDs []string) er
 
 // PutTranscript stores one episode's transcript.
 func (c *Client) PutTranscript(ctx context.Context, episodeID, engine string, r Result) error {
-	return c.do(ctx, http.MethodPut, opBase+"transcripts", map[string]any{
+	err := c.do(ctx, http.MethodPut, opBase+"transcripts", map[string]any{
 		"episode_id": episodeID, "engine": engine, "audio_seconds": r.Seconds, "file_seconds": r.FileSeconds,
 		"stable_file": r.StableFile, "segments": r.Segments,
 	}, nil)
+	if err == nil {
+		c.meterTranscript(episodeID, engine, r)
+	}
+	return err
 }
 
 // OperatorFeed is one entry of the platform's operator feed roster: an

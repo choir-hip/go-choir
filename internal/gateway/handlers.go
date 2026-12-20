@@ -19,6 +19,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/provider"
 	"github.com/yusefmosiah/go-choir/internal/purgeguard"
+	"github.com/yusefmosiah/go-choir/internal/shadowmeter"
 )
 
 const inferenceTimeout = 10 * time.Minute
@@ -197,6 +198,7 @@ type Handler struct {
 	providers    *provider.MultiProvider  // multi-provider mode (may be nil)
 	rateLimiter  *PerAutoputerRateLimiter // the Anthropic relay's per-computer counter only (may be nil); no model or search route draws on it
 	calls        callTally                // calls per computer per hour, logged (call_tally.go); never a limit
+	shadowMeter  shadowmeter.Sink         // K20 C1 shadow meter (shadow_meter.go); observation only, may be nil
 	searchClient *SearchClient            // web search client with rotation (may be nil)
 	breakers     *BreakerRegistry         // per-provider circuit breakers (may be nil)
 	jevTransport *JevTransport            // OpenRouter Decisions transport (may be nil)
@@ -559,6 +561,7 @@ func (h *Handler) HandleInference(w http.ResponseWriter, r *http.Request) {
 	// Step 6: Return the successful response.
 	log.Print("gateway: " + inferenceSuccessLine("inference succeeded", computerID, resp))
 	h.calls.Served(computerID, p.Name(), resp.ProviderName, resp.Usage.InputTokens)
+	h.meterServed(computerID, p.Name(), resp)
 
 	writeGatewayJSON(w, http.StatusOK, ProviderResponse{
 		ID:               resp.ID,
@@ -644,6 +647,7 @@ func (h *Handler) handleStreamingInference(w http.ResponseWriter, r *http.Reques
 
 	log.Print("gateway: " + inferenceSuccessLine("streaming inference succeeded", computerID, resp))
 	h.calls.Served(computerID, p.Name(), resp.ProviderName, resp.Usage.InputTokens)
+	h.meterServed(computerID, p.Name(), resp)
 }
 
 // resolveProvider selects the appropriate provider for the given request.

@@ -1,0 +1,79 @@
+{
+  "window": {
+    "start": "2026-12-14T00:00:00Z",
+    "end": "2026-12-21T00:00:00Z"
+  },
+  "params": {
+    "kappa": 0.5,
+    "lambda": 0.3,
+    "attention_scale_seconds": 3600,
+    "rep_min": 0.5,
+    "rep_max": 1.5,
+    "near_duplicate_cosine": 0.95,
+    "min_title_tokens": 5,
+    "min_listeners": 5,
+    "pinned_weight": 1,
+    "cited_weight": 0.5
+  },
+  "shares": [
+    {
+      "provider": "reuters.com",
+      "share": 0.46491424574,
+      "mass": 0.967263161081,
+      "stories": 2
+    },
+    {
+      "provider": "apnews.com",
+      "share": 0.233283501822,
+      "mass": 0.485350878078,
+      "stories": 3
+    },
+    {
+      "provider": "group:chain",
+      "share": 0.130706288479,
+      "mass": 0.271936983919,
+      "stories": 1
+    },
+    {
+      "provider": "nytimes.com",
+      "share": 0.06535314424,
+      "mass": 0.13596849196,
+      "stories": 1
+    },
+    {
+      "provider": "localgazette.com",
+      "share": 0.057677901665,
+      "mass": 0.12,
+      "stories": 1
+    },
+    {
+      "provider": "bbc.com",
+      "share": 0.048064918054,
+      "mass": 0.1,
+      "stories": 1
+    }
+  ],
+  "concentration": {
+    "providers": 6,
+    "gini": 0.446069430523,
+    "top1": 0.46491424574,
+    "top5": 0.951935081946,
+    "top20": 1
+  },
+  "diagnostics": {
+    "stories_considered": 6,
+    "stories_attributed": 5,
+    "stories_without_origin": 1,
+    "stories_single_group": 2,
+    "refs_without_origin": 1,
+    "citation_sets_with_near_duplicates": 3,
+    "citation_sets_with_mirrors": 3,
+    "mirror_publishers_collapsed": 3,
+    "earliest_capture_resolutions": 3,
+    "ownership_groups_collapsed": 1,
+    "stories_clearing_k": 2,
+    "sub_floor_stories": 1,
+    "providers_sub_floor_only": 2
+  },
+  "digest": "sha256:496f2051c3341bf16ca407d1683b1d3b0e872ecc648c137745d6ee42683a9d85"
+}

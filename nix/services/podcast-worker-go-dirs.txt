@@ -4,3 +4,4 @@ internal/podcastexec
 internal/podcastfp
 internal/podcastmatch
 internal/podcastworker
+internal/shadowmeter

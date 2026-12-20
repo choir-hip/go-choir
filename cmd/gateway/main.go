@@ -14,6 +14,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/placement"
 	"github.com/yusefmosiah/go-choir/internal/provider"
 	"github.com/yusefmosiah/go-choir/internal/server"
+	"github.com/yusefmosiah/go-choir/internal/shadowmeter"
 )
 
 func main() {
@@ -85,6 +86,22 @@ func main() {
 	handler.SetBreakers(breakers)
 	defer handler.StartCallTally()()
 
+	// K20 station C1: the shadow meter. Observation only: a served call emits
+	// one event of counts and identifiers into a non-blocking spool, written to
+	// a table in the control database that no decision reads. The spool holds
+	// events until the database opens; no request path waits on it, and a
+	// failing database drops events and counts them, never a call.
+	shadow := shadowmeter.NewSpool(shadowmeter.SpoolOptions{})
+	handler.SetShadowMeter(shadow)
+	shadowCtx, stopShadow := context.WithCancel(context.Background())
+	defer func() {
+		stopShadow()
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		shadow.Close(closeCtx)
+	}()
+	go shadow.RunSummary(shadowCtx, time.Hour)
+
 	// Every provider call is counted in dollars; Bedrock and River stop at
 	// the owner's daily budgets (internal/gateway/paid_budget.go).
 	paidSpend := gateway.NewPaidSpendFromEnv()
@@ -124,6 +141,7 @@ func main() {
 			openPlacementSource(fenceCtx, handler, dsn)
 			handler.RunPlacementFence(fenceCtx)
 		}()
+		go openShadowStore(shadowCtx, shadow, dsn)
 		log.Printf("gateway: placement fence active: computer routes answer 503 until the placements are loaded")
 	} else {
 		log.Printf("gateway: placement fence NOT active (CHOIR_PG_CONTROL_DSN is not set): bearers are not checked against placements (development only; deployed hosts always have the control database)")
@@ -298,6 +316,51 @@ func openPlacementStore(dsn string) (*placement.Store, error) {
 		return nil, err
 	}
 	store := placement.NewControlStore(db)
+	ensureCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := store.EnsureSchema(ensureCtx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+// openShadowStore opens the control database in the background for the shadow
+// meter, retrying with backoff, and gives it to the spool. Nothing waits on it:
+// until it is open the spool holds events (to its bound), and if it never opens
+// the meter records nothing and says so in the journal. The table is created
+// idempotently.
+func openShadowStore(ctx context.Context, sp *shadowmeter.Spool, dsn string) {
+	delay := time.Second
+	for ctx.Err() == nil {
+		store, err := newShadowStore(dsn)
+		if err == nil {
+			sp.SetStore(store)
+			log.Printf("gateway: shadow meter store open (table %s)", shadowmeter.TableName)
+			return
+		}
+		log.Printf("gateway: shadow meter: control database not open yet: %v", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		if delay < 30*time.Second {
+			delay *= 2
+		}
+	}
+}
+
+func newShadowStore(dsn string) (*shadowmeter.PGStore, error) {
+	dsn, err := dbcred.ApplyPGDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	db, err := dbx.OpenPostgres(dsn, dbx.PGOptions{MaxOpenConns: 2, MaxIdleConns: 1})
+	if err != nil {
+		return nil, err
+	}
+	store := shadowmeter.NewPGStore(db)
 	ensureCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := store.EnsureSchema(ensureCtx); err != nil {
