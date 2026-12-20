@@ -608,6 +608,11 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			if activationID == "" {
 				return "", fmt.Errorf("desk_go_eval: no activation identity for desk worker")
 			}
+			telemetryRole := strings.TrimSpace(execCtx.Role)
+			if telemetryRole == "" {
+				telemetryRole = deskRole
+			}
+			callArgsBytes := len(raw)
 			deskEpoch := rt.pinDeskEpoch(execCtx.RunID, deskRole)
 			sessionKey, persistent := deskSessionKey(execCtx, deskEpoch)
 			workerCfg := yaegikernel.DeskSessionWorkerConfig{
@@ -737,7 +742,12 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			}
 			lease, err := workers.acquire(ctx, sessionKey, persistent, activationID, workerCfg)
 			if err != nil {
-				return "", fmt.Errorf("desk_go_eval: spawn worker: %w", err)
+				spawnErr := fmt.Errorf("desk_go_eval: spawn worker: %w", err)
+				rt.logDeskCell(deskCellTelemetryEvent{
+					runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
+					class: deskCellClassPoisoned, ms: 0, outBytes: len(spawnErr.Error()), callArgsBytes: callArgsBytes,
+				})
+				return "", spawnErr
 			}
 			defer workers.done(lease)
 			// Runs before done: what the run read joins the session's union.
@@ -884,6 +894,21 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			} else {
 				result = res
 			}
+			cellOutcome := deskCellOutcome{
+				resultError:   result.Error,
+				diagKind:      res.DiagKind,
+				reuse:         res.Reuse,
+				evalErr:       evalErr,
+				ownBoundFired: ownBoundFired,
+				workerDead:    w.Dead(),
+			}
+			if cellOutcome.diagKind == "" {
+				cellOutcome.diagKind = result.DiagKind
+			}
+			if cellOutcome.reuse == "" {
+				cellOutcome.reuse = result.Reuse
+			}
+			cellClass := classifyDeskCell(cellOutcome)
 			rt.recordDeskEvent(ctx, execCtx, types.EventDeskCell, cellEvent)
 			if reduction.active && result.Error != "" {
 				fate := cellFateFailure
@@ -891,6 +916,10 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 					fate = cellFateTimeout
 				}
 				if fateErr := reduction.abort(context.Background(), fate, result.Error); fateErr != nil {
+					rt.logDeskCell(deskCellTelemetryEvent{
+						runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
+						class: cellClass, ms: time.Since(evalStart).Milliseconds(), outBytes: len(fateErr.Error()), callArgsBytes: callArgsBytes,
+					})
 					return "", fateErr
 				}
 			}
@@ -902,6 +931,10 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 				// are stamped (run_labels.go).
 				rt.taintRun(execCtx.RunID, reduction.records.labelsThrough())
 				if rerr := reduction.commit(ctx, result.Intents); rerr != nil {
+					rt.logDeskCell(deskCellTelemetryEvent{
+						runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
+						class: deskCellClassReduceRefused, ms: time.Since(evalStart).Milliseconds(), outBytes: len(rerr.Error()), callArgsBytes: callArgsBytes,
+					})
 					return "", rerr
 				}
 				for _, in := range reduction.receipt.Intents {
@@ -964,6 +997,10 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 				cell["session"] = lease.notice
 			}
 			out, _ := json.Marshal(cell)
+			rt.logDeskCell(deskCellTelemetryEvent{
+				runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
+				class: cellClass, ms: time.Since(evalStart).Milliseconds(), outBytes: len(out), callArgsBytes: callArgsBytes,
+			})
 			return string(out), nil
 		},
 	}

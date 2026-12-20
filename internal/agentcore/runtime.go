@@ -148,6 +148,9 @@ type Runtime struct {
 	// runSearch holds each running run's search counts until its summary
 	// line is logged (search_run_summary.go).
 	runSearch sync.Map
+	// runCells holds each running run's desk_go_eval cell totals until its
+	// summary line is logged at close (desk_cell_telemetry.go).
+	runCells sync.Map
 	// calibrationRunReads holds each running run's calibration read state
 	// (run id -> *calibrationRunReads, calibration_reads.go).
 	calibrationRunReads sync.Map
@@ -794,6 +797,7 @@ func New(cfg provideriface.Config, s *store.Store, bus *events.EventBus, provide
 		s.SetRunTerminalObserver(func(runID string) {
 			rt.endRunLeases(context.Background(), runID, lease.ReasonRunEnded)
 			rt.logRunSearchSummary(runID)
+			rt.logRunCellSummary(runID)
 			rt.forgetStoriesShown(runID)
 		})
 		// A closed round with a scorable desk-to-desk Cast is judged
@@ -4060,6 +4064,14 @@ func (rt *Runtime) executeActivation(ctx context.Context, rec *types.RunRecord) 
 // live readers subscribe to the bus and nothing reads it from the tape.
 func (rt *Runtime) runEventEmitter(ctx context.Context, rec *types.RunRecord) provideriface.EventEmitFunc {
 	return func(kind types.EventKind, phase string, payload json.RawMessage) {
+		if kind == types.EventRunProgress && phase == "tool_loop" {
+			var progress struct {
+				ResponseTextChars int `json:"response_text_chars"`
+			}
+			if json.Unmarshal(payload, &progress) == nil {
+				rt.noteRunProseChars(rec.RunID, progress.ResponseTextChars)
+			}
+		}
 		cause := events.CauseProviderProgress
 		if kind == types.EventToolInvoked || kind == types.EventToolResult {
 			cause = events.CauseToolExecution
