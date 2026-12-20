@@ -186,6 +186,14 @@ describe('R the clip record handed to the deck', () => {
     expect(calls.length).toBe(1);
     expect(calls[0]).toContain('/api/platform/podcast-clips?'); expect(calls[0]).toContain('limit=200');
   });
+  test('a transient fetch failure does not poison missedIDs and a later retry succeeds', async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => { calls.push(String(input)); throw new Error('offline'); }) as typeof fetch;
+    expect(await C.ensureClipRecord('clip-000000000001')).toBe('');
+    expect(calls.length).toBe(1);
+    globalThis.fetch = (async (input: RequestInfo | URL) => { calls.push(String(input)); return new Response(JSON.stringify(body), { status: 200 }); }) as typeof fetch;
+    expect(JSON.parse(await C.ensureClipRecord('clip-000000000001')).clip_id).toBe('clip-000000000001');
+    expect(calls.length).toBe(2, 'the retry fetches again after the transient failure');
+  });
   test('a clip missing from the whole set is fetched at most once per account generation', async () => {
     expect(await C.ensureClipRecord('clip-ffffffffffff')).toBe('');
     expect(calls.length).toBe(1);

@@ -423,8 +423,8 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     private var activeClip: (itemId: String, clip: PodcastClip, located: LocatedClip, kept: Bool)? = nil
     /// Where the relocated clip begins in the served episode after "Keep listening" hands off to the full stream (for remotePrevious).
     private var continuedClipStart: (itemId: String, episodeStart: Double)? = nil
-    /// True while an item is being started (session hold or slow clip locate): a late end of the previous engine is not this item's.
-    private var starting = false
+    /// The generation of the item being started (session hold or slow clip locate): a late end of the previous engine is not this item's.
+    private var startingGeneration: Int? = nil
     /// The one state of why the deck is silent. `playing` when an item is on and nothing holds it; `empty` with nothing.
     public private(set) var why: DeckWhy = .empty
     /// The current item was started by `play` or by playing on (shared code commands the deck), not by the Swift player.
@@ -563,6 +563,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
             if var active = activeClip, active.itemId == current?.id {
                 active.kept = true
                 activeClip = active
+                current?.clipRecord = ""      // a heldSession retry calls begin(c): it must not re-locate and restart the clip from 0
             } else {
                 engine?.clearRemoteEnd()          // a plain stream: the clip's end is lifted in place
             }
@@ -630,7 +631,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     }
     /// Remote audio reached its end.
     public func remoteEnded() {
-        guard let c = current, commanded, c.kind == "audio", !starting else { return }
+        guard let c = current, commanded, c.kind == "audio", startingGeneration != generation else { return }
         if let active = activeClip, active.itemId == c.id, active.kept {
             // "Keep listening" on a located clip: the local cut file ran out; continue the full episode at the measured clip end.
             let clip = active.clip, loc = active.located
@@ -700,8 +701,8 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
 
     private func begin(_ item: DeckItem) async -> Bool {
         let my = generation
-        starting = true
-        defer { starting = false }
+        startingGeneration = my
+        defer { if startingGeneration == my { startingGeneration = nil } }
         if let notReady = await sessionReady?(item.kind) {
             guard my == generation, current?.id == item.id else { return false }
             hold(item, why: notReady)
@@ -750,6 +751,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
                 let baseStart = clip.fingerprint?.start ?? clip.start
                 // Resume position is episode-time: map it back into the cut file's own seconds without seeking past its end.
                 let clipStart = item.seconds > baseStart ? min(max(0, loc.seconds - 0.5), item.seconds - baseStart) : 0
+                if startingGeneration == my { startingGeneration = nil }      // ultra-short audio may end before playRemote returns
                 ok = await engine.playRemote(url: loc.file, title: item.title, show: item.show, start: clipStart, end: nil, artwork: item.artwork)
                 guard my == generation, current?.id == item.id else { if ok, current == nil { stopEngine() }; return ok }
                 if ok {
@@ -767,6 +769,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
             }
         }
         if item.kind == "audio", let url = URL(string: item.url) {
+            if startingGeneration == my { startingGeneration = nil }      // ultra-short audio may end before playRemote returns
             ok = await engine.playRemote(url: url, title: item.title, show: item.show, start: item.seconds > 0 ? item.seconds : (item.start > 0 ? item.start : nil), end: item.end > 0 ? item.end : nil, artwork: item.artwork)
         } else if item.kind == "speech" {
             ok = await engine.speak(documentID: item.documentID, entryID: item.id, title: item.title, kind: item.segment, paragraphs: item.paragraphList, source: item.paragraphs, artwork: item.artwork)

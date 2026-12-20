@@ -6,6 +6,7 @@ import XCTest
 final class FakeEngine: PlaybackEngine {
     var log: [String] = []
     var failSpeak: Set<String> = []
+    var holdRemote: (() async -> Void)?
     var duration: Double?
     var elapsed = 0.0
     var position: (block: Int, seconds: Double) = (0, 0)
@@ -29,6 +30,7 @@ final class FakeEngine: PlaybackEngine {
     func stopSpoken() { log.append("stopSpoken") }
     func endSpokenAfterCurrentBlock() { log.append("endAfterBlock") }
     func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String) async -> Bool {
+        await holdRemote?()
         artworks.append(artwork)
         log.append("remote:\(url.lastPathComponent):\(start ?? -1):\(end ?? -1)"); return !failRemoteLastPath.contains(url.lastPathComponent)
     }
@@ -53,6 +55,7 @@ final class DeckFakeClipLocator: ClipLocating, @unchecked Sendable {
     private var _located: [String] = [], _discarded: [String] = [], _cancelled: [String] = [], _wiped = 0
     private let result: ClipLocation
     var hold: (() async -> Void)?
+    var holds: [String: () async -> Void] = [:]
     var respectCancellation = false
     init(_ result: ClipLocation) { self.result = result }
     var located: [String] { lock.lock(); defer { lock.unlock() }; return _located }
@@ -60,7 +63,7 @@ final class DeckFakeClipLocator: ClipLocating, @unchecked Sendable {
     var cancelled: [String] { lock.lock(); defer { lock.unlock() }; return _cancelled }
     var wiped: Int { lock.lock(); defer { lock.unlock() }; return _wiped }
     func locate(_ clip: PodcastClip) async -> ClipLocation {
-        lock.lock(); _located.append(clip.clipID); let h = hold; let r = result; lock.unlock()
+        lock.lock(); _located.append(clip.clipID); let h = holds[clip.clipID] ?? hold; let r = result; lock.unlock()
         await h?()
         if respectCancellation && Task.isCancelled { lock.lock(); _cancelled.append(clip.clipID); lock.unlock(); return .refused("cancelled") }
         return r
@@ -315,6 +318,69 @@ final class DeckTests: XCTestCase {
         await settle()
         XCTAssertEqual(loc.cancelled, ["clip-0000000000c1"], "the prefetch task is cancelled before writing")
         XCTAssertFalse(e.log.contains { $0.hasPrefix("remote:") }, "nothing plays for the old account: \(e.log)")
+        XCTAssertNil(d.current)
+    }
+
+    func test36_ClearEndClearsCurrentClipRecordSoARetryNeverRelocatesTheClip() async {
+        let (d, e) = makeDeck()
+        let loc = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c1.mp3"), seconds: 30, offsetSeconds: 0, bytes: 100, clipEndInEpisode: 130)))
+        d.locator = loc
+        _ = await d.play(clipItem("c1", recordID: "clip-0000000000c1"))
+        XCTAssertFalse(d.current?.clipRecord.isEmpty ?? true)
+        await d.act("clearEnd")
+        XCTAssertEqual(d.current?.clipRecord, "", "keep listening clears the record so a heldSession retry calls begin as a plain continuation")
+        e.elapsed = 10
+        d.remotePrevious()
+        XCTAssertTrue(e.log.contains("seekTo:0.0"), "the active located clip still rewinds to its own start: \(e.log)")
+        d.remoteEnded(); await settle(); await settle()
+        XCTAssertTrue(e.log.contains("remote:ep.mp3:130.0:-1.0"), "keep listening still hands off to the episode: \(e.log)")
+    }
+
+    func test37_AStaleBeginExitingDoesNotClearTheActiveStartingGeneration() async {
+        let (d, e) = makeDeck()
+        var release1: CheckedContinuation<Void, Never>?
+        var release2: CheckedContinuation<Void, Never>?
+        let loc = DeckFakeClipLocator(.located(LocatedClip(file: URL(fileURLWithPath: "/tmp/clip-clip-0000000000c1.mp3"), seconds: 30, offsetSeconds: 0, bytes: 100, clipEndInEpisode: 130)))
+        loc.holds = [
+            "clip-0000000000c1": { await withCheckedContinuation { release1 = $0 } },
+            "clip-0000000000c2": { await withCheckedContinuation { release2 = $0 } },
+        ]
+        d.locator = loc
+        let first = Task { @MainActor in await d.play(self.clipItem("c1", recordID: "clip-0000000000c1")) }
+        await settle()
+        XCTAssertEqual(loc.located, ["clip-0000000000c1"])
+        let second = Task { @MainActor in await d.play(self.clipItem("c2", recordID: "clip-0000000000c2")) }
+        await settle()
+        XCTAssertEqual(loc.located, ["clip-0000000000c1", "clip-0000000000c2"])
+        XCTAssertNotNil(release1); XCTAssertNotNil(release2)
+        XCTAssertEqual(d.current?.id, "c2")
+        release1?.resume(); release1 = nil          // the superseded c1 locate returns and its begin exits
+        _ = await first.value
+        await settle()
+        XCTAssertEqual(d.current?.id, "c2")
+        XCTAssertFalse(e.log.contains { $0.hasPrefix("remote:") }, "the superseded c1 never starts: \(e.log)")
+        d.remoteEnded()               // ignored while c2 is still locating: startingGeneration must still be c2's
+        XCTAssertFalse(d.journal.lines.contains { $0.type == "ended" && $0.item == "c2" }, "the stale begin never cleared c2's starting generation")
+        release2?.resume(); release2 = nil
+        _ = await second.value
+        await settle()
+        XCTAssertEqual(d.current?.id, "c2")
+        XCTAssertEqual(e.log.filter { $0.hasPrefix("remote:") }, ["remote:clip-clip-0000000000c1.mp3:0.0:-1.0"], "c2 plays the located file once located: \(e.log)")
+    }
+
+    func test38_RemoteEndWhilePlayRemoteIsStartingIsNotDropped() async {
+        let (d, e) = makeDeck()
+        var release: CheckedContinuation<Void, Never>?
+        e.holdRemote = { await withCheckedContinuation { release = $0 } }
+        var plain = DeckItem(id: "p", kind: "audio"); plain.url = "https://cdn.example/ep.mp3"
+        let playing = Task { @MainActor in await d.play(plain) }
+        await settle()
+        d.remoteEnded()               // ultra-short audio ends before playRemote returns
+        await settle()
+        XCTAssertEqual(ends(d).last, "p:finished:true", "an end during playRemote is this item's own")
+        release?.resume(); release = nil
+        _ = await playing.value
+        await settle()
         XCTAssertNil(d.current)
     }
 

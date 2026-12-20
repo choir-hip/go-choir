@@ -89,7 +89,7 @@ const missedIDs = new Set<string>();
 const askedFeeds = new Set<string>();
 const feedFlights = new Map<string, Promise<void>>();
 let asked = false, asking: Promise<void> | null = null;
-let clipMiss: { gen: number; p: Promise<void> } | null = null;
+let clipMiss: { gen: number; p: Promise<boolean> } | null = null;
 let lastTick = 0;
 let seq = 0;
 /** The story page last asked for ('' when the last page asked was not a story): a story reached from another page asks the whole set again. */
@@ -123,22 +123,26 @@ export async function ensureClipRecord(clipID: string): Promise<string> {
   if (missedIDs.has(clipID)) return '';
   const gen = accountGeneration();
   if (!clipMiss || clipMiss.gen !== gen) {
-    let mine!: Promise<void>;
-    const flight = { gen, p: undefined as unknown as Promise<void> };
+    let mine!: Promise<boolean>;
+    const flight = { gen, p: undefined as unknown as Promise<boolean> };
     mine = (async () => {
+      let fetched = false;
       try {
         const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body;
+        fetched = true;
         if (gen === accountGeneration()) merge(parseClips(body), true);
       } catch { /* the route is missing or down: nothing, silently */ }
       finally { if (clipMiss === flight) clipMiss = null; }
+      return fetched;
     })();
     flight.p = mine;
     clipMiss = flight;
   }
-  await clipMiss.p;
+  const fetched = await clipMiss.p;
   const rec = clipRecordFor(clipID);
   // A fetch that carried no such clip (a server-attached programme clip the phone has never seen): remember the miss for this account generation.
-  if (gen === accountGeneration() && !byID.has(clipID)) missedIDs.add(clipID);
+  // A transient fetch failure proves nothing about the clip: leave it unremembered so a later retry can succeed.
+  if (fetched && gen === accountGeneration() && !byID.has(clipID)) missedIDs.add(clipID);
   return rec;
 }
 
