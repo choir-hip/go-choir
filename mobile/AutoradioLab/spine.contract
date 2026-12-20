@@ -136,6 +136,9 @@ members Autoradio
       setScheme(mode)
   action editAsk(v: string)
     ask = v
+  action editAskInput(v: string, e: InputEvent)
+    editAsk(v)
+    askCaret = e.selectionStart
   // A typed ask is aimed at the page in front: its address goes with the turn (`aim`). The engine side reads `args["aim"]` of
   // choirAsk and puts the page's address, title and text in the Autoradio desk request.
   // An ask goes out only for a signed-in person (asking needs an account, and the account's creation carried the agreement to outside AI companies). Otherwise a sheet opens and the text stays in the field: the sign-in sheet for a clean signed-out phone, the
@@ -155,9 +158,12 @@ members Autoradio
     if au.signedIn and askLink != ""
       send qm = queueAct("openWeb", askLink)
       ask = ""
-    if au.signedIn and askLink == "" and canAsk
-      send acct = choirAsk(text=askText, aim=pg.top)
-      ask = ""
+    if au.signedIn and askLink == ""
+      if layer == "chat"
+        chatSend()
+      else if canAsk
+        send acct = choirAsk(text=askText, aim=pg.top)
+        ask = ""
   // The microphone button is the hands-free switch (owner, 2026-11-15): ON, the microphone is open and turns open and close by
   // themselves; OFF, nothing is heard. One state, OFF at every launch and on until the listener has been quiet for three minutes or taps it off (bi.handsFree, owner 2026-11-16); no tap to talk, no push to talk.
   derive micOn = bi.handsFree
@@ -167,6 +173,8 @@ members Autoradio
   // Turning voice OFF is always allowed; turning it ON is an ask (the microphone, then requests): signed out it opens the sign-in sheet, and the microphone is never requested.
   // The microphone is asked where it is first needed, after one plain line with Not now (micask.ts): unasked shows it, refused shows the declined line; the system prompt follows Continue.
   action micTap
+    if layer == "chat" and micOn == false
+      chatDictateCancel()
     if micOn or (askGate == "" and dl.hearingReady and micperm.gate == "")
       send up = choirHandsFreeToggle()
     if micOn == false and askGate != ""

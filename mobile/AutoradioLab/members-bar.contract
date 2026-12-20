@@ -14,8 +14,12 @@ members Autoradio
   state barFocused = false
   action barFocus
     barFocused = true
+    if au.signedIn and layer == ""
+      chatOpen("manual")
   action barBlur
     barFocused = false
+    if layer == "chat"
+      chatSaveDraft()
   // Typing is the field focused with words in it (the aim line then shows above, because the placeholder is gone).
   derive typing = barFocused and ask != ""
 

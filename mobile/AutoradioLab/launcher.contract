@@ -133,6 +133,10 @@ component Launcher
     stackAddrs: string[]
     editLq: action
     openPage: action
+    menuManual: action
+    menuLiveVoice: action
+    menuRadio: action
+    menuRooms: action
   view
     Layer(testId="launcher-layer")
       scroll testId="launcher-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%"
@@ -177,6 +181,33 @@ component Launcher
                 KeyGlyph(slug="podcasts", name="Shows", address="shows:", cols=3)           // the old Podcasts square: same slot, glyph and test id (place-podcasts); `podcasts:` still resolves to shows:
                 KeyGlyph(slug="settings", name="Settings", address="settings:root", cols=3)
             CeramicOrnament()
+            SectionHeader(label="Mode")
+            GlassWell(testId="launcher-mode-card", minHeight=0)
+              column width="100%" padding="4px 14px" box-sizing="border-box" gap=0
+                button press=menuManual testId="menu-mode-manual" appearance="none" width="100%" aria-label="Open manual chat"
+                  row padding="10px 0" align-items="center" width="100%" gap=8 min-height=44
+                    column flex=1 gap=2 align-items="flex-start"
+                      text "Manual chat" font-family=th.fontAction font-size="-exact-body" font-weight=600 color=th.fg text-align="left"
+                      text "Type to the radio or a desk" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="left"
+                    image "symbol:forward-chevron" color=th.muted
+                button press=menuLiveVoice testId="menu-mode-voice" appearance="none" width="100%" aria-label="Open live voice"
+                  row padding="10px 0" align-items="center" width="100%" gap=8 min-height=44
+                    column flex=1 gap=2 align-items="flex-start"
+                      text "Live voice" font-family=th.fontAction font-size="-exact-body" font-weight=600 color=th.fg text-align="left"
+                      text "Hands-free conversation" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="left"
+                    image "symbol:forward-chevron" color=th.muted
+                button press=menuRadio testId="menu-mode-radio" appearance="none" width="100%" aria-label="Open the Autoradio page"
+                  row padding="10px 0" align-items="center" width="100%" gap=8 min-height=44
+                    column flex=1 gap=2 align-items="flex-start"
+                      text "Radio" font-family=th.fontAction font-size="-exact-body" font-weight=600 color=th.fg text-align="left"
+                      text "The on-air page" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="left"
+                    image "symbol:forward-chevron" color=th.muted
+                button press=menuRooms testId="menu-mode-rooms" appearance="none" width="100%" aria-label="Open Rooms"
+                  row padding="10px 0" align-items="center" width="100%" gap=8 min-height=44
+                    column flex=1 gap=2 align-items="flex-start"
+                      text "Rooms" font-family=th.fontAction font-size="-exact-body" font-weight=600 color=th.fg text-align="left"
+                      text "Human rooms are on the Scripta web client today" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="left"
+                    image "symbol:forward-chevron" color=th.muted
             SectionHeader(label="Open pages, recent first")
             GlassWell(testId="launcher-deck-card", minHeight=0)
               column width="100%" padding="4px 14px" box-sizing="border-box" gap=0

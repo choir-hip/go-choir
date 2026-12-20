@@ -1,0 +1,97 @@
+// The full-screen chat surface's shapes (design 2026-12-20, 4.2/4.3). Declared here in Contract;
+// app.ts answers them from chat.ts, composer.ts and skill-macros.ts.
+
+shape ChatSkill
+  slug: string
+  name: string
+  description: string
+  source: string
+  group: string
+  target: string
+  args: string
+
+shape ChatTurn
+  id: string
+  role: string
+  text: string
+  status: string
+  note: string
+  canRetry: bool
+
+shape ChatAttachment
+  kind: string
+  path: string
+  docId: string
+  title: string
+  status: string
+  note: string
+
+// The surface's whole view: header labels/status, the thread turns, attachments, macro chip, picker, dictation line and notes.
+shape ChatInfo
+  mode: string
+  modeLabel: string
+  target: string
+  targetLabel: string
+  status: string
+  statusLine: string
+  turns: ChatTurn[]
+  empty: bool
+  branchLabel: string
+  attachments: ChatAttachment[]
+  attachmentNote: string
+  macroSlug: string
+  macroLabel: string
+  macroTarget: string
+  pickerOpen: bool
+  pickerQuery: string
+  skills: ChatSkill[]
+  dictStatus: string
+  dictLine: string
+  dictActive: bool
+  dictError: string
+  targetMenuOpen: bool
+  sendNote: string
+
+shape ChatDraft
+  key: string
+  text: string
+
+shape ChatAttachmentsView
+  items: ChatAttachment[]
+  note: string
+
+shape SkillsView
+  skills: ChatSkill[]
+  revision: string
+  loaded: bool
+  offline: bool
+  note: string
+
+shape DictationView
+  status: string
+  active: bool
+  confirmed: string
+  volatile: string
+  line: string
+  elapsed: number
+  error: string
+
+shape DictationResult
+  status: string
+  inserted: bool
+  text: string
+  caret: number
+  line: string
+  error: string
+
+shape ChatSendPlan
+  kind: string
+  words: string
+  macroSlug: string
+  macroArgs: string
+  target: string
+  note: string
+
+shape MacroInsert
+  text: string
+  caret: number

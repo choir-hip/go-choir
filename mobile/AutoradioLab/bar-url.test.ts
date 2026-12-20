@@ -26,7 +26,9 @@ describe('the bar sends an address or an ask', () => {
     expect(sendAsk).toContain('let askText = ask');
     expect(sendAsk).toContain('if au.signedIn and askLink != ""');
     expect(sendAsk).toContain('send qm = queueAct("openWeb", askLink)');
-    expect(sendAsk).toContain('if au.signedIn and askLink == "" and canAsk');
+    expect(sendAsk).toContain('if au.signedIn and askLink == ""');
+    expect(sendAsk).toContain('if layer == "chat"');
+    expect(sendAsk).toContain('else if canAsk');
     expect(sendAsk).toContain('send acct = choirAsk(text=askText, aim=pg.top)');
   });
   test('S3 the field is cleared after the chosen send, in each branch', () => {

@@ -1,0 +1,58 @@
+// The full-screen chat surface on the web host (design 2026-12-20, 4.2-4.4).
+// Failure list, written first:
+//  C1 the menu's Mode band lists Manual chat, Live voice, Radio and Rooms; Manual chat opens layer == "chat", focuses the bar and mounts
+//     the full-screen surface (header, target, thread, composer controls, picker input) over the page; chat-close collapses to layer == "".
+//  C2 /skill-macros opens the macro picker; tapping a built-in inserts "/slug " into the composer; typing shows bar-send;
+//     tapping chat-dictate never sends the draft and shows the dictation line.
+test "C1 the Mode band opens the full-screen chat surface and chat-close collapses it"
+  clock data
+  expect state layer == ""
+  tap "bar-mark"
+  clock settle
+  expect state layer == "menu"
+  expect tree has "menu-mode-manual"
+  expect tree has "menu-mode-voice"
+  expect tree has "menu-mode-radio"
+  expect tree has "menu-mode-rooms"
+  tap "menu-mode-manual"
+  clock data
+  clock settle
+  expect state layer == "chat"
+  expect state barFocused == true
+  expect tree has "chat-surface"
+  expect tree has "chat-close"
+  expect tree has "chat-target"
+  expect tree has "chat-thread"
+  expect tree has "chat-dictate"
+  expect tree has "bar-field"
+  expect tree has "chat-pick-input"
+  tap "chat-close"
+  clock settle
+  expect state layer == ""
+  expect tree missing "chat-surface"
+  expect no failures
+
+test "C2 /skill-macros opens the picker, a built-in inserts at the start, and dictation never sends"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "menu-mode-manual"
+  clock data
+  clock settle
+  type "bar-field" "/skill-macros"
+  clock settle
+  expect state chatPickerOn == true
+  expect tree has "skill-macros-menu"
+  expect tree has "skill-macro-nr"
+  tap "skill-macro-nr"
+  clock settle
+  expect state ask == "/nr "
+  expect state chatPickerOn == false
+  type "bar-field" "draft words"
+  clock settle
+  expect tree has "bar-send"
+  tap "chat-dictate"
+  clock settle
+  expect state ask == "draft words"
+  expect tree has "chat-dictation"
+  expect no failures

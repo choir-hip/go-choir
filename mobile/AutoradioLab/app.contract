@@ -9,6 +9,7 @@ use SignedOutBanner from "./signedout.contract"
 use BarWebLayer from "./queue.contract"
 use GateSheet from "./consent.contract"
 use TetraMarkLaunchHero, launchFadeOut from "./tetramark.contract"
+use ChatSurface from "./chat.contract"
 
 component Autoradio
   members "./spine.contract"
@@ -40,6 +41,7 @@ component Autoradio
   members "./members-shows.contract"          // Shows (Slice 1a): the five tabs and the official YouTube player page
   // ---- lane autoradio-joins ----
   members "./members-joins.contract"
+  members "./members-chat.contract"
   // ---- end of members ----
 
   // What child components may `inject`. Bare names of this component's states, derives, resources and actions.
@@ -96,6 +98,7 @@ component Autoradio
     setTheme
     setMode
     editAsk
+    editAskInput
     sendAsk
     // ---- integrator (Choir sign-in, player) ----
     au
@@ -591,6 +594,23 @@ component Autoradio
     ytMoreSubs
     ytMoreLists
     ytMoreItems
+    // ---- K18 G2a: full-screen chat surface, composer tools, skill macros ----
+    chat
+    chatSendNote
+    chatClose
+    chatTargetToggle
+    chatPickTarget
+    chatPickMacro
+    chatClosePicker
+    editChatPickerQuery
+    chatPicked
+    chatDictateToggle
+    chatRemoveAttachment
+    chatPick
+    menuManual
+    menuLiveVoice
+    menuRadio
+    menuRooms
 
   view
     main testId="app" width="100%" height="100%" position="relative" overflow="hidden" box-sizing="border-box"
@@ -598,7 +618,7 @@ component Autoradio
       background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none") color=th.fg font-family=th.fontText
       // elevation 0: the page stage (one page at a time, each surface owning its Gzhel horizontal axes), full bleed; it steps back when a sheet is up
       column position="absolute" inset=0
-        scale=(layer != "" ? th.behindScale3 : 1)
+        scale=(layer == "menu" ? th.behindScale3 : 1)
         transition=`scale -exact-spring(${th.springStiffness}, ${th.springDamping}, ${th.springMass})`
         PageStage()
         // Launch hero (owner, 2026-12-19): mounted from frame 0 (pg.top == "") through pg.top == "radio:" hydration with zero restart,
@@ -621,8 +641,11 @@ component Autoradio
       if ctlUp and layer == ""
         box testId="content-scrim" position="absolute" inset=0 z-index=9 background-color=th.fg opacity=0.02 press=ctlHide role="button" aria-label="Close the controls"
       // the menu sheet is up: an invisible tap catcher puts it away without casting a grey veil over the page (owner, 2026-12-18)
-      if layer != ""
+      if layer == "menu"
         box testId="layer-scrim" position="absolute" inset=0 background-color="transparent" press=hideLayer role="button" aria-label="Close the menu"
+      // the full-screen chat surface: above the page (kept mounted underneath) and under the persistent bar lens
+      if layer == "chat"
+        ChatSurface()
       // elevation 2: the glass bar, always on top, with the launcher and the player rising from it
       BarShell()
       // The sheet in front of a signed-out ask (consent.contract).

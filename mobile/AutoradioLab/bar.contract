@@ -19,6 +19,7 @@
 use Theme, PageList, RadioInfo, Onboarding from "@choir/autoradio"
 use ReaderAimInfo from "./reader-types.contract"
 use BarInfo from "./bar-types.contract"
+use ChatInfo from "./chat-types.contract"
 use MailMessageView from "./mail-types.contract"
 use BarMark from "./tetramark.contract"
 use Launcher from "./launcher.contract"
@@ -72,6 +73,7 @@ component BarShell
     gate: string
     pg: PageList
     bi: BarInfo
+    chat: ChatInfo
     ri: RadioInfo
     raim: ReaderAimInfo
     bannerOn: bool
@@ -97,9 +99,13 @@ component BarShell
     frontName: string
     frontKind: string
     editAsk: action
+    editAskInput: action
     sendAsk: action
     micTap: action
     micCancel: action
+    chatDictateToggle: action
+    chatRemoveAttachment: action
+    chatPick: action
     openPage: action
     answerRetry: action
     answerDismiss: action
@@ -268,6 +274,25 @@ component BarShell
           row gap=6 align-items="center" animation=enter -exact-exit-animation=leave padding-left=4
             image "symbol:alert" color=th.danger
             text bi.text testId="bar-text" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg line-clamp=3 flex=1
+        // ---- the expanded chat composer (layer "chat"): attachments, macro chip and dictation line above the field
+        if layer == "chat" and chat.attachments.length > 0
+          row flex-wrap="wrap" gap=8 align-items="center" width="100%" padding="0px 4px" box-sizing="border-box"
+            for att, i in chat.attachments key=att.title
+              row testId=`chat-attachment-${i}` align-items="center" gap=4 min-height=32
+                text att.title font-family=th.fontLabel font-size="-exact-caption2" color=(att.status == "error" ? th.danger : th.fg) line-clamp=1
+                if att.status == "error" and att.note != ""
+                  text att.note font-family=th.fontLabel font-size="-exact-caption2" color=th.danger line-clamp=1
+                button press=chatRemoveAttachment(i) testId=`chat-attachment-remove-${i}` appearance="none" aria-label=`Remove ${att.title}`
+                  text "Remove" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
+        if layer == "chat" and chat.attachmentNote != ""
+          text chat.attachmentNote testId="chat-attachment-note" font-family=th.fontLabel font-size="-exact-caption2" color=th.muted padding-left=4 line-clamp=2
+        if layer == "chat" and chat.macroSlug != ""
+          row testId="chat-macro" align-items="center" gap=6 padding="0px 4px"
+            text chat.macroLabel font-family=th.fontLabel font-size="-exact-caption2" color=th.accent
+            if chat.macroTarget != ""
+              text chat.macroTarget font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
+        if layer == "chat" and (chat.dictStatus != "idle" or chat.dictLine != "")
+          text chat.dictLine testId="chat-dictation" font-family=th.fontLabel font-size="-exact-caption2" color=(chat.dictError != "" ? th.danger : th.muted) padding-left=4 line-clamp=2
         // ---- the controls
         row align-items="center" gap=6
           button testId="bar-mark" press=toggleLauncher appearance="none" width=48 height=48 aria-label=(layer == "menu" ? "Close the menu" : "Open the menu")
@@ -277,7 +302,7 @@ component BarShell
                   simplex-view phase=simplexPhase mode=simplexMode impulse=simplexImpulse reduceMotion=still hidden=simplexHidden width=36 height=36 pointer-events="none" testId="mark-glyph"
               else
                 BarMark()
-          input appearance="none" value=ask input=editAsk submit=sendAsk focus=barFocus blur=barBlur placeholder=(vp.width < 360 ? (canAsk ? "Ask…" : (opsKnown ? "Web address…" : "")) : aim) aria-label=aim testId="bar-field" enterkeyhint="send" flex=1 min-width=0 min-height=44
+          input appearance="none" value=ask input=editAskInput submit=sendAsk focus=barFocus blur=barBlur placeholder=(vp.width < 360 ? (canAsk ? "Ask…" : (opsKnown ? "Web address…" : "")) : aim) aria-label=aim testId="bar-field" enterkeyhint="send" flex=1 min-width=0 min-height=44
             font-family=(ask == "" ? th.fontLabel : th.fontText) font-size=(vp.width < 360 ? 16 : 17) color=th.fg padding="8px 6px" border-width=0 background-color="transparent"
             ::placeholder
               color=th.muted
@@ -291,5 +316,18 @@ component BarShell
                   box position="absolute" top=0 left=14 right=14 height=2 background-color=th.accent pointer-events="none"
                     animation=(heardNow and still == false ? "barPulse 1.4s ease-in-out infinite" : "none")
                 BarGlyph(glyph="mic", caption=(micOn ? "Voice on" : "Voice off"), on=micOn)
+          if typing and layer == "chat" and canHandsFree
+            button testId="bar-mic" press=micTap appearance="none" width="3.25rem" height=48 aria-label=(micOn ? "Hands-free on. Turn it off" : "Hands-free off. Turn it on")
+              box position="relative" width="3.25rem" height=48
+                if micOn or heardNow
+                  box position="absolute" top=0 left=14 right=14 height=2 background-color=th.accent pointer-events="none"
+                    animation=(heardNow and still == false ? "barPulse 1.4s ease-in-out infinite" : "none")
+                BarGlyph(glyph="mic", caption=(micOn ? "Voice on" : "Voice off"), on=micOn)
+          if layer == "chat" and chat.mode != "rooms"
+            button testId="chat-dictate" press=chatDictateToggle appearance="none" width="3.25rem" height=48 aria-label=(chat.dictActive ? "Stop dictating" : "Dictate")
+              BarGlyph(glyph="mic", caption=(chat.dictActive ? "Stop" : "Dictate"), on=chat.dictActive)
+          if layer == "chat" and chat.mode != "rooms"
+            button testId="chat-attach" press=chatPick appearance="none" width="3.25rem" height=48 aria-label="Attach a file"
+              text "Attach" font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=th.accent
           button testId="bar-play" press=radioPlay appearance="none" width="3.25rem" height=48 aria-label=playLabel
             BarGlyph(glyph=(isPlaying ? "pause" : "play"), caption=playWord, on=isPlaying)

@@ -51,6 +51,9 @@ import { podcastNow } from './podcast-now.ts';
 import {
   youtubeCancel, youtubeConfirm, youtubeConnect, youtubeDisconnect, youtubeHandle, youtubeLatest, youtubePlaylistItems, youtubePlaylists, youtubeRecents, youtubeRecommended, youtubeSearch, youtubeStatus, youtubeSubmit, youtubeSubscriptions, youtubeVideo,
 } from './shows-youtube.ts';
+import * as chat from './chat.ts';
+import * as composer from './composer.ts';
+import * as skillMacros from './skill-macros.ts';
 
 // The app's data module: one line per source it answers, each in a module of its own (paper.ts, api.ts).
 // A source this file does not name is the Swift package's (the voice, and the pages not yet moved); a name is
@@ -138,6 +141,10 @@ fs.read app:/data/consent.json
 fs.write app:/data/consent.json
 fs.read app:/data/telemetry.json
 fs.write app:/data/telemetry.json
+fs.read app:/data/chat-drafts.json
+fs.write app:/data/chat-drafts.json
+fs.read app:/data/skills-cache.json
+fs.write app:/data/skills-cache.json
 sqlite.open app:/data/content.db`;
 
 // The sign-in's environment: the platform's passkey screen, the secret store of this answer, and a revoke for a key that is minted and not kept. The key passes through this data layer only.
@@ -374,6 +381,20 @@ const sources: Sources = {
   retrievalServe: ([id, words, pageTitle, pageAddress, now, facts], _s, storage) => retrievalServe({ id, words, pageTitle, pageAddress, now, facts }, storage),
   paperSearch: ([q, local]) => paperSearch(q, local),
   mailAsk: ([address, question]) => mail.mailAsk(address, question),
+  // The full-screen chat surface (chat.ts), its dictation composer (composer.ts) and skill macros (skill-macros.ts).
+  chatView: ([layer, ask, target, mode, pickerQuery, pickerOn, targetMenuOn, skills, atts, dict, cv, _signedOut]) => chat.chatView({ layer, ask, target, mode, pickerQuery, pickerOn, targetMenuOn, skills, atts, dict, cv }),
+  chatDraftLoad: ([target, mode, _signedOut], _s, storage) => chat.chatDraftLoad(target, mode, storage as never),
+  chatDraftSave: ([target, mode, text, _signedOut], _s, storage) => chat.chatDraftSave(target, mode, text, storage as never),
+  chatAttachmentsView: ([_signedOut]) => chat.chatAttachmentView(),
+  chatPickFiles: ([ps, turnId, _signedOut], _s, storage) => chat.chatPickFiles(ps, turnId, storage as never),
+  chatAttachmentRemove: ([index]) => chat.chatAttachmentRemove(index),
+  chatAttachmentClear: ([_signedOut]) => chat.chatAttachmentClear(),
+  chatSendPlan: ([text, target, mode, skills, atts]) => chat.chatSendPlan({ text, target, mode, skills, attachments: atts, offline: (skills as { offline?: unknown } | null)?.offline === true }),
+  skillsView: ([query, _signedOut], _s, storage) => skillMacros.skillsView(query, storage),
+  skillsRefresh: ([query, _signedOut], _s, storage) => skillMacros.skillsRefresh(query, storage),
+  skillMacroInsert: ([text, slug, caret]) => skillMacros.insertMacroText(text, slug, caret),
+  dictationView: async () => composer.dictationSnapshot(),
+  dictationAct: ([op, text, caret, _signedOut]) => composer.dictationAct(String(op ?? ''), String(text ?? ''), Number(caret) || 0),
 };
 // `bindStore` hands the signed-in seam (api.ts) the secret store of this answer, where the key is kept; it reads nothing here.
 let platformSeen = '';

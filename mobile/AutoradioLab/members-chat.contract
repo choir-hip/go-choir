@@ -1,0 +1,159 @@
+// Lane members file (chat): the full-screen manual/voice chat surface, its drafts, attachments through the
+// computer's Files, skill macros and dictation (design 2026-12-20, slice 2a). Shared Exact owns every state
+// and rule; chat.ts/composer.ts/skill-macros.ts answer the sources. The layer value "chat" is in spine.contract.
+use ChatInfo, ChatDraft, ChatAttachmentsView, SkillsView, DictationView, DictationResult, ChatSendPlan, MacroInsert from "./chat-types.contract"
+use choirAsk from "@choir/autoradio"
+
+members Autoradio
+  // The active chat target and mode. Manual chat is the default; live voice shares the composer draft; rooms are
+  // text-only and truthful (the phone has no Matrix crypto host until Slice 4, so the surface names the web client).
+  state chatTarget = "desk:autoradio"
+  state chatMode = "manual"
+  state chatPickerOn = false
+  state chatPickerQuery = ""
+  state chatTargetMenuOn = false
+  state dictTick = 0
+  state chatTurnSeq = 0
+  state askCaret = 0
+  derive chatTurnId = `chat-${chatTurnSeq}`
+
+  // The picker's cached skills (app:/data/skills-cache.json, wiped on sign-out) and the per-target draft file.
+  resource chatSkills = skillsView(chatPickerQuery, signedOutTick) as shape SkillsView else empty()
+  mutation chatSkillsM as shape SkillsView refreshes chatSkills, chat
+  action chatRefreshSkills
+    send chatSkillsM = skillsRefresh(chatPickerQuery, signedOutTick)
+
+  resource chatAtts = chatAttachmentsView(signedOutTick) as shape ChatAttachmentsView else empty()
+  mutation chatAttM as shape ChatAttachmentsView refreshes chatAtts, chat
+
+  resource chatDict = dictationView(dictTick, signedOutTick) as shape DictationView else empty()
+  mutation chatDictM as shape DictationResult refreshes chatDict, chat then chatDictApplied
+
+  mutation chatDraftM as shape ChatDraft then chatDraftApplied
+
+  mutation chatMacroM as shape MacroInsert then chatMacroApplied
+
+  resource chatSendPlanRes = chatSendPlan(ask, chatTarget, chatMode, chatSkills, chatAtts) as shape ChatSendPlan else empty()
+  derive chatSendNote = chatSendPlanRes.note
+
+  resource chat = chatView(layer, ask, chatTarget, chatMode, chatPickerQuery, chatPickerOn, chatTargetMenuOn, chatSkills, chatAtts, chatDict, cv, signedOutTick) as shape ChatInfo else empty()
+
+  // Opening and closing the surface. barFocus opens it when signed in; chat-close (or the menu) collapses it.
+  action chatOpen(mode: string)
+    layer = "chat"
+    barFocused = true
+    chatPickerOn = false
+    chatTargetMenuOn = false
+    chatMode = mode
+    send chatDraftM = chatDraftLoad(chatTarget, mode, signedOutTick)
+  action chatDraftApplied
+    let loadedText = match chatDraftM { case some(d) => d.text, case none => "" }
+    if loadedText != "" and ask == ""
+      ask = loadedText
+      askCaret = loadedText.length
+  action chatSaveDraft
+    send chatDraftM = chatDraftSave(chatTarget, chatMode, ask, signedOutTick)
+  action chatClose
+    chatSaveDraft()
+    chatDictateCancel()
+    layer = ""
+    barFocused = false
+    chatPickerOn = false
+    chatTargetMenuOn = false
+
+  // The Mode band in the launcher (menu-mode-* rows).
+  action menuManual
+    chatOpen("manual")
+  action menuLiveVoice
+    chatMode = "voice"
+    micTap()
+    if dl.hearingReady
+      layer = "chat"
+  action menuRadio
+    layer = ""
+    openPage("radio:", "Autoradio")
+  action menuRooms
+    chatTargetMenuOn = false
+    chatOpen("rooms")
+
+  // Target menu (desks from /api/chat/targets arrive with Slice 3; Autoradio is the default desk today).
+  action chatTargetToggle
+    chatTargetMenuOn = not chatTargetMenuOn
+  action chatPickTarget(target: string)
+    chatTarget = target
+    chatTargetMenuOn = false
+    send chatDraftM = chatDraftLoad(target, chatMode, signedOutTick)
+
+  // /skill-macros opens the picker; a skill row inserts /slug into the composer at the start.
+  task chatPickerWhen when layer == "chat" and chatSendPlanRes.kind == "picker" and chatPickerOn == false key=`${layer}|${chatSendPlanRes.kind}|${chatPickerOn}`
+    after(1, chatOpenPicker)
+  action chatOpenPicker
+    chatPickerOn = true
+  action chatClosePicker
+    chatPickerOn = false
+    chatPickerQuery = ""
+  action editChatPickerQuery(v: string)
+    chatPickerQuery = v
+  action chatPickMacro(slug: string)
+    send chatMacroM = skillMacroInsert(ask, slug, askCaret)
+    chatPickerOn = false
+    chatPickerQuery = ""
+  action chatMacroApplied
+    let macroText = match chatMacroM { case some(r) => r.text, case none => ask }
+    let macroCaret = match chatMacroM { case some(r) => r.caret, case none => askCaret }
+    ask = macroText
+    askCaret = macroCaret
+
+  // Attachments go through the computer's Files (fileUpload under /uploads/chat/<turn_id>); failed uploads stay visible and never send.
+  action chatPick
+    if chatMode != "rooms"
+      showPicker("chat-pick")
+  action chatPicked(ps: Picked[])
+    if ps.length > 0
+      send chatAttM = chatPickFiles(ps, chatTurnId, signedOutTick)
+  action chatRemoveAttachment(index: number)
+    send chatAttM = chatAttachmentRemove(index)
+  action chatClearAttachments
+    send chatAttM = chatAttachmentClear(signedOutTick)
+
+  // Dictation into the composer (never sends): single-flight start/stop, cancel discards the capture; the tick only redraws elapsed/partial.
+  task chatDictTimer when chatDict.active and layer == "chat" key=dictTick
+    after(1000, chatDictBump)
+  action chatDictBump
+    dictTick = dictTick + 1
+  action chatDictateToggle
+    if chatDict.status == "idle" or chatDict.status == "error"
+      send chatDictM = dictationAct("start", ask, askCaret, signedOutTick)
+    else
+      send chatDictM = dictationAct("stop", ask, askCaret, signedOutTick)
+  action chatDictateCancel
+    send chatDictM = dictationAct("cancel", ask, askCaret, signedOutTick)
+  action chatDictApplied
+    let didInsert = match chatDictM { case some(r) => r.inserted, case none => false }
+    let dictText = match chatDictM { case some(r) => r.text, case none => ask }
+    let dictCaret = match chatDictM { case some(r) => r.caret, case none => askCaret }
+    if didInsert
+      ask = dictText
+      askCaret = dictCaret
+
+  // Send: local built-ins clear without sending; /skill-macros opens the picker; accepted sends go through choirAsk
+  // (the existing fast turn path until Slice 3's /api/chat/turns) and clear the draft and attachments.
+  action chatSend
+    let planKind = chatSendPlanRes.kind
+    let planWords = chatSendPlanRes.words
+    if planKind == "local"
+      ask = ""
+      askCaret = 0
+      chatPickerOn = false
+    if planKind == "picker"
+      chatPickerOn = true
+    if planKind == "send" and au.signedIn and canAsk
+      send acct = choirAsk(text=planWords, aim=pg.top)
+      ask = ""
+      askCaret = 0
+      chatTurnSeq = chatTurnSeq + 1
+      chatClearAttachments()
+
+  // Fetch the cached list once when the surface opens signed in; on failure the cache stays and offline is shown.
+  task chatSkillsLoad when layer == "chat" and au.signedIn and chatSkills.loaded == false key=`${layer}|${au.signedIn}|${chatSkills.loaded}`
+    after(1, chatRefreshSkills)

@@ -1,0 +1,90 @@
+// The full-screen chat surface (design 2026-12-20, 4.2): a thread over the page and under the persistent lens,
+// with a 44 pt header (chat-close, chat-target, mode label, status line), the thread list (chat-thread, chat-turn-<n>,
+// chat-retry), the macro picker (skill-macros-menu, skill-macro-<slug>, skill-macros-search) and the hidden file
+// picker (chat-pick-input). The composer itself is the bar's lens (bar.contract), so there is one draft state machine.
+// No pills, no outlines: words, type and tonal surfaces.
+keyframes chatSurfaceIn
+  from opacity=0
+
+use Theme from "@choir/autoradio"
+use ChatInfo from "./chat-types.contract"
+
+component ChatSurface
+  inject
+    th: Theme
+    chat: ChatInfo
+    chatSendNote: string
+    chatClose: action
+    chatTargetToggle: action
+    chatPickTarget: action
+    chatPickMacro: action
+    chatClosePicker: action
+    editChatPickerQuery: action
+    chatPicked: action
+    answerRetry: action
+  view
+    column testId="chat-surface" position="absolute" left=0 right=0 top=0 bottom="calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)" z-index=10
+      background-color=th.paper box-shadow=th.shadow2 border-bottom-left-radius=th.radiusCard border-bottom-right-radius=th.radiusCard overflow="hidden"
+      padding-top="env(safe-area-inset-top)" box-sizing="border-box"
+      animation=(th.reducedMotion ? "none" : `chatSurfaceIn ${th.motionEnterMs}ms ease-out both`)
+      row align-items="center" gap=8 width="100%" padding="8px 16px" box-sizing="border-box" min-height=48
+        button press=chatClose testId="chat-close" appearance="none" min-height=44 aria-label="Close chat"
+          text "Close" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent
+        button press=chatTargetToggle testId="chat-target" appearance="none" flex=1 min-width=0 min-height=44 aria-label=`Change target, ${chat.targetLabel}`
+          row align-items="center" gap=6 min-height=44
+            text chat.targetLabel font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1
+            image "symbol:forward-chevron" color=th.muted
+        text chat.modeLabel testId="chat-mode" font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
+      text chat.statusLine testId="chat-status" font-family=th.fontLabel font-size="-exact-caption2" color=th.muted padding="0px 16px"
+      if chat.targetMenuOpen
+        column testId="chat-target-menu" padding="0px 16px 8px 16px" gap=4
+          button press=chatPickTarget("desk:autoradio") testId="chat-target-autoradio" appearance="none" width="100%" min-height=44 aria-label="Use the Autoradio desk"
+            row min-height=44 align-items="center" gap=8
+              text "Autoradio" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=(chat.target == "desk:autoradio" ? th.accent : th.fg)
+              if chat.target == "desk:autoradio"
+                image "symbol:checkmark" color=th.accent
+      if chat.branchLabel != ""
+        row align-items="center" gap=8 padding="0px 16px" height=32
+          button testId="chat-branch-prev" appearance="none" disabled=true width="2rem" height="2rem" aria-label="Previous branch"
+            text "‹" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.muted
+          text chat.branchLabel font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
+          button testId="chat-branch-next" appearance="none" disabled=true width="2rem" height="2rem" aria-label="Next branch"
+            text "›" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.muted
+      scroll testId="chat-thread" overflow-x="hidden" flex=1 min-height=0 width="100%"
+        column width="100%" padding="8px 16px 16px 16px" gap=10 box-sizing="border-box" font-family=th.fontText color=th.fg
+          if chat.empty
+            text "Nothing asked yet." testId="chat-empty" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted
+          for t, i in chat.turns key=t.id
+            column testId=`chat-turn-${i}` width="100%" gap=4
+              text (t.role == "listener" ? "You" : chat.targetLabel) font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.muted
+              text t.text font-family=th.fontText font-size="-exact-subheadline" line-height=1.4 color=th.fg
+              if t.note != "" and t.note != t.text
+                text t.note font-family=th.fontLabel font-size="-exact-footnote" color=(t.status == "error" ? th.danger : th.muted)
+              if t.canRetry
+                button press=answerRetry(t.id) testId="chat-retry" appearance="none" min-height=44 aria-label="Ask again"
+                  row padding="6px 4px" align-items="center"
+                    text "Try again" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
+      if chatSendNote != ""
+        text chatSendNote testId="chat-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted padding="0px 16px"
+      if chat.pickerOpen
+        column testId="skill-macros-menu" padding="8px 16px" gap=8 box-sizing="border-box" width="100%" border-radius=th.radiusCard background-color=th.paper2
+          row align-items="center" gap=8
+            text "Skill macros" font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.muted flex=1
+            button press=chatClosePicker testId="skill-macros-close" appearance="none" min-height=44 aria-label="Close the macro picker"
+              text "Close" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
+          input type="search" value=chat.pickerQuery input=editChatPickerQuery placeholder="Search macros" aria-label="Search macros" testId="skill-macros-search" min-height=44
+            font-family=th.fontLabel font-size=17 color=th.fg padding="8px 12px" border-width=0 border-radius=th.radiusControl background-color=th.paper
+            ::placeholder
+              color=th.muted
+          for sk, i in chat.skills key=sk.slug
+            if i == 0 or (match chat.skills.at(i - 1) { case some(prev) => prev.group != sk.group, case none => true })
+              text sk.group font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.muted
+            button press=chatPickMacro(sk.slug) testId=`skill-macro-${sk.slug}` appearance="none" width="100%" aria-label=`Insert /${sk.slug}`
+              row width="100%" min-height=44 align-items="center" gap=8
+                column flex=1 min-width=0 gap=2 align-items="flex-start"
+                  text `/${sk.slug}` font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent
+                  if sk.description != ""
+                    text sk.description font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="left" line-clamp=2
+          if chat.skills.length == 0
+            text "No macros match." testId="skill-macros-empty" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+      input type="file" id="chat-pick" testId="chat-pick-input" change=chatPicked aria-label="Choose a file to attach" width=1 height=1 opacity=0

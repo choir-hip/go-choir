@@ -201,6 +201,7 @@ internal/shot
 internal/shotsandbox
 internal/siteforward
 internal/siterelay
+internal/skillmacro
 internal/snapshot
 internal/sourceapi
 internal/sourcecontract

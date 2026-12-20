@@ -492,15 +492,20 @@ Not true, though a reader would assume it:
 - On-device models: download state on the owner's phone is unknown [6].
 - Tests passing on a fake host do not predict the real host (the round-11
   failure was a Keychain error no unit test could show) [6].
-- **Owner direction 2026-12-20 (G1 built in this change; later slices not built):**
+- **Owner direction 2026-12-20 (G1 and G2a built in this change; later slices not built):**
   retire the uniform card-stack metaphor for multi-dimensional content; G1 now
   gives Radio (`Up next ↔ Heard`), Paper views, Shows' five views and Reader
   article neighbours their own `GzhelAxis` + `AxisView` horizontal axes and
   retires the `PageDeck` global swipe, and the Simplex button opens the menu
-  layer (`layer == "menu"`) with no Simplex mode or impulse. The prompt bar
-  still unfolds to the manual-mode chatbot only in the later slices (local <2B
-  plus cloud desk, then multi-agent and human Matrix chat via the built, not
-  deployed `nix/services/matrix-*.nix` service VMs). See
+  layer (`layer == "menu"`) with no Simplex mode or impulse. G2a now unfolds
+  the prompt bar into the full-screen manual/voice chat surface
+  (`layer == "chat"`) with attachments uploaded through computer Files,
+  `/skill-macros` (`GET/POST /api/skills`, `POST /api/skills/import` over
+  `internal/skillmacro`), dictation into the composer that never auto-sends,
+  and the live-voice toggle; the learned reprompt (G2b), the local <2B plus
+  cloud desk loop (`/api/chat/*`, G3) and multi-agent and human Matrix chat
+  (G4, via the built, not deployed `nix/services/matrix-*.nix` service VMs)
+  are not built yet. See
   [current-architecture.md](current-architecture.md) for the Matrix row and
   [big-picture.md](big-picture.md#architectural-principles-owner-2026-12-20).
 

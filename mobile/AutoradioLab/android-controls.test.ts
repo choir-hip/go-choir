@@ -117,7 +117,7 @@ describe('a control is offered only when its op is answered', () => {
     const send = spine.slice(i, j);
     expect(send).toContain('if askGate != "" and (canAsk or askLink != "")\n      gate = askGate');
     expect(send).toContain('if au.signedIn and askLink != ""\n      send qm = queueAct("openWeb", askLink)\n      ask = ""');
-    expect(send).toContain('if au.signedIn and askLink == "" and canAsk\n      send acct = choirAsk(text=askText, aim=pg.top)\n      ask = ""');
+    expect(send).toContain('if au.signedIn and askLink == ""\n      if layer == "chat"\n        chatSend()\n      else if canAsk\n        send acct = choirAsk(text=askText, aim=pg.top)\n        ask = ""');
     expect(send.match(/ask = ""/g)?.length).toBe(2);
     expect(spine).toContain('derive sendOffered = canAsk or askUrl != ""');
   });
@@ -146,7 +146,8 @@ describe('a control is offered only when its op is answered', () => {
     const i = spine.indexOf('  action sendAsk'); const j = spine.indexOf('\n  //', i);
     const send = spine.slice(i, j);
     expect(send).not.toContain('choirAsk(text=askText, aim=pg.top)\n      ask = ""\n    if');   // the only clearing send is behind canAsk (K5)
-    expect(send).toContain('if au.signedIn and askLink == "" and canAsk');
+    expect(send).toContain('if au.signedIn and askLink == ""');
+    expect(send).toContain('else if canAsk');
     expect(spine).toContain('derive sendOffered = canAsk or askUrl != ""');       // canAsk is false while unknown
   });
   test('parser self-check: a multi-line branch, a comment, a digit in a name', () => {

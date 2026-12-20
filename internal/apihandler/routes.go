@@ -29,6 +29,8 @@ func RegisterRoutes(s *server.Server, h *agentcore.APIHandler, texture *textureo
 	s.HandleFunc("/api/precommit/", h.HandlePrecommit)
 	s.HandleFunc("/api/system1/judgments", h.HandleSystem1Judgments)
 	s.HandleFunc("/api/autoradio/turns", h.HandleAutoradioTurns)
+	s.HandleFunc("/api/skills", h.HandleSkills)
+	s.HandleFunc("/api/skills/import", h.HandleSkillsImport)
 	s.HandleFunc("/api/autoradio/programme", h.HandleAutoradioProgramme)
 	s.HandleFunc("/api/autoradio/sheet", h.HandleAutoradioSheet)
 	s.HandleFunc("/api/autoradio/sheet/ops", h.HandleAutoradioSheetOps)

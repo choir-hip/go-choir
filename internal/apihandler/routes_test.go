@@ -63,6 +63,8 @@ func TestRegisterRoutesPreservesCanonicalTable(t *testing.T) {
 		"/api/subcalls",
 		"/api/system1/judgments",
 		"/api/autoradio/turns",
+		"/api/skills",
+		"/api/skills/import",
 		"/api/autoradio/programme",
 		"/api/autoradio/sheet",
 		"/api/autoradio/sheet/ops",
