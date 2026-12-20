@@ -1,6 +1,6 @@
 # Privacy Policy for Autoradio 1 and choir.news
 
-Effective date: 2026-11-25
+Effective date: 2026-12-20
 
 Published by: Choir Harmonic Intelligence Platform, Inc. ("we", "us")
 
@@ -8,7 +8,7 @@ Contact: 000@choir.news
 
 ## 1. What this covers
 
-This policy covers the Autoradio 1 app for iPhone and the website at choir.news, including the sign-in pages and the paper. It does not cover the websites of the sources that stories cite, the podcast publishers you listen to, or Apple's services. Those have their own policies.
+This policy covers the Autoradio 1 app for iPhone and the website at choir.news, including the sign-in pages and the paper. It does not cover the websites of the sources that stories cite, the podcast publishers you listen to, Apple's services, or YouTube and Google's services. Those have their own policies.
 
 Autoradio 1 is a radio that reads a news paper aloud. The paper is called Autopaper. Its stories are written by AI agents from cited web sources. You can listen without an account. With an account you get a personal edition, you can talk to it, and you get mail, files, a reader, podcasts, takes and a notebook on a computer that is yours.
 
@@ -42,6 +42,16 @@ If you turn on Voice and speak, the app turns your speech into text on your phon
 
 Podcast search and the charts go from your phone to Apple's podcast services, not through us. Podcast feeds and episodes are fetched from each publisher's own server, which can see your phone's IP address. We store the feeds you subscribe to and the episode you are playing so your computer can keep your library in step.
 
+### YouTube
+
+Connecting YouTube in Shows is optional. Nothing in the app needs it. If you connect, you sign in to Google on Google's own page and give Choir one permission: read-only access to your YouTube account (`https://www.googleapis.com/auth/youtube.readonly`).
+
+Choir uses YouTube API Services to read, when you ask for them: your YouTube channel title and id, your playlists (including Liked videos), your subscriptions, recent uploads from the channels you subscribe to, and the results of a video search you type, along with ordinary YouTube metadata returned with those lists (such as descriptions, thumbnails, counts, durations, and embeddable or live-broadcast status). We show them in Shows next to your podcasts. We do not read your email, contacts, Drive, or other Google account data.
+
+Choir never changes, posts to or deletes anything on your YouTube account, and never downloads video or audio streams from YouTube. Videos play in YouTube's own embedded player or in the YouTube app (or, while your phone is locked, through a matched public podcast episode when one exists). If you put a YouTube video on your Autoradio queue, the queue entry (its title, channel name, video id, watch link and start time) is kept like any other queue entry and goes where your queue goes (sections 2 and 5).
+
+By using this feature you also agree to be bound by the YouTube Terms of Service (https://www.youtube.com/t/terms). Google's Privacy Policy is at https://policies.google.com/privacy. You can revoke Choir's access at any time, in Shows with Disconnect, or in your Google account at https://myaccount.google.com/permissions. Section 8 says what is kept and for how long.
+
 ### Takes
 
 A take is a short recording of your voice, up to 60 seconds. It is uploaded only when you press Publish. After that it is offered to other Autoradio listeners. You can delete it at any time. A take that contains music or another person's recording will be removed. The microphone is asked for when you set up voice, turn on Voice, or record a take (section 7).
@@ -74,7 +84,8 @@ When you are signed in, the app sends the following to your computer on our serv
 - your taps of "more of this", "less of this" and mute;
 - your podcast subscriptions and the episode you are playing;
 - documents and books you import, files and notes you make, and mail you read or write;
-- a published take, if you publish one.
+- a published take, if you publish one;
+- if you connect YouTube: your request to connect and to disconnect, and the requests for your playlists, subscriptions, recent uploads and searches. Our server makes these requests to YouTube for you, with your sign-in permission, and keeps a copy of the answers for a short time (section 8). The YouTube sign-in token stays on our server. It is not sent to your phone, to your computer or to any AI model.
 
 We do not send your microphone audio to our servers, except in a take you publish.
 
@@ -90,7 +101,7 @@ Deleting your account does not delete what these companies already hold, and we 
 
 We use outside services to run the product. They process data on our behalf. The list changes as we change providers. We update this list before a new provider receives data.
 
-These are the categories, and the providers in our code on 2026-11-24. The AI model providers are as of 2026-12-10.
+These are the categories, and the providers in our code on 2026-11-24. The AI model providers are as of 2026-12-10, and YouTube as of 2026-12-20.
 
 - AI models that write answers and stretches of radio. They get your spoken request text and the context above, your edition topics, time zone, local time and a list of stories you recently heard. For work on your computer, such as documents, your edition and research, they get the instructions and content of that work. Providers today: River (DeepSeek models); Amazon Web Services Bedrock (Anthropic Claude models); OpenRouter; OpenAI (ChatGPT models); OpenCode; Synthetic.
 - AI model for quick decisions. It gets the text of your request and a line saying what is playing. Provider today: OpenRouter.
@@ -98,11 +109,14 @@ These are the categories, and the providers in our code on 2026-11-24. The AI mo
 - Email delivery. It gets your email address and the body of messages we send for recovery, web sign-in and the Mail feature. Provider today: Resend.
 - Model file hosting. It gets your phone's IP address and which model file you asked for. Provider today: Hugging Face.
 - Podcast search and charts. They get the search text you type. Provider today: Apple.
+- YouTube. Only if you connect it. Our server sends Google the sign-in token you granted and your requests (for your playlists, subscriptions, recent uploads, or the text of a video search you type). Provider today: Google (YouTube API Services), as of 2026-12-20. See the YouTube part of section 2.
 - Hosting. It holds everything stored on our server. Provider today: OVH (bare-metal server, in the United States).
 
 You agree to this when you create an account: the create-account screen says it above the button, with a link to this policy. Listening to the paper needs no account and sends none of your content to a model. If you no longer agree, delete your account (section 9).
 
-We do not sell your data. We do not share it for advertising. Apart from YouTube, described next, and the public search engines that SearXNG passes queries to, we share it only with the providers above, to run the product, and where the law requires it. Some pages on choir.news that show a source show a video player from YouTube; when you open such a page, YouTube receives your IP address and may set its own cookies.
+We do not sell your data. We do not share it for advertising. We do not use the information we get from YouTube API Services to train AI models, and our server does not send it to the AI model providers above. The one way some of it can reach them is a YouTube video you put on your own queue, as the YouTube part of section 2 says. Apart from the public search engines that SearXNG passes queries to, we share your data only with the providers above, to run the product, and where the law requires it.
+
+YouTube also reaches you directly. A YouTube video you play, in Shows, on the radio stage, or on a page of choir.news that shows a source, is shown in YouTube's own player. When it loads, YouTube receives your IP address and may set its own cookies, under Google's Privacy Policy (https://policies.google.com/privacy). You can revoke Choir's access to your YouTube account at https://myaccount.google.com/permissions.
 
 ## 6. AI-written content and its sources
 
@@ -133,6 +147,7 @@ The app downloads voice and language model files to your phone. They are data fi
 - The event log of your computer, including the text of your requests and answers: for the life of the computer. It is sealed under a key that belongs to the computer. We do not edit it. It is removed when your computer is destroyed, as in section 9.
 - Server logs (our host's request, service and sign-in logs): deleted after 21 days by a daily job. If the disk is nearly full they can be deleted sooner; if the job fails or the server is off for some days, later. A person's own computer and the logs on it follow the computer (above).
 - The record of your recent voice turns on your phone: the newest 20 turns, none older than 30 days, and all of it removed when you sign out or delete the app.
+- YouTube sign-in token, connected channel identity, and cached YouTube data: kept only while YouTube is connected. The sign-in token (stored encrypted on our server) and your connected YouTube channel title and id are kept while the connection stays active. The cached copy of what YouTube returned (your playlists, subscriptions, recent uploads and search results) is removed 30 days after we fetched it: an hourly job deletes expired copies, and an expired copy is never shown. The connection itself ends, and the token and connected channel identity are cleared and revoked, after 30 days without a fresh read from YouTube for you. When you press Disconnect in Shows, we ask Google to revoke the token, delete the token, channel identity and everything cached from YouTube at once, and stop reading from YouTube. If Google does not answer our revoke request, we still delete our copy, and you can revoke access yourself at https://myaccount.google.com/permissions. A YouTube video you queued stays in your queue until you remove it or sign out. We also keep a small record that a disconnect or expiry happened (a random id, your account's opaque id, the time and whether Google confirmed the revoke), with no name, email or YouTube data, until 30 days after the cleanup is confirmed.
 - Data held by outside providers: set by each provider. We cannot promise they delete it.
 
 ## 9. Deleting your account
@@ -146,7 +161,7 @@ When you confirm:
 - For 72 hours nothing is removed. After that the removal begins as soon as our systems can start it; if your computer is in the middle of maintenance or of work on its own software, it waits until that has ended.
 - Until the removal begins, you can keep your account: sign in with your passkey and choose Cancel deletion. Once the removal has begun it cannot be undone.
 
-The removal deletes from our servers: your account, your email address and your passkeys; your computer with its disk, its stored history (including the log of your requests and answers) and the key that seals it, and everything on it (documents, files, mail, notes and play history), with no archive kept; your mail and its address; your synced documents and the record of the web pages your computer saved; and your takes, their words and their audio.
+The removal deletes from our servers: your YouTube connection (we ask Google to revoke the token; whether or not Google answers, we delete the token, every copy of YouTube data we cached and our record of the connection); your account, your email address and your passkeys; your computer with its disk, its stored history (including the log of your requests and answers) and the key that seals it, and everything on it (documents, files, mail, notes and play history), with no archive kept; your mail and its address; your synced documents and the record of the web pages your computer saved; and your takes, their words and their audio.
 
 What stays:
 

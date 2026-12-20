@@ -1,0 +1,10 @@
+---
+date: 2026-12-20
+title: Privacy policy gains the YouTube API Services disclosure for Google OAuth verification
+class: orange
+---
+What: `frontend/public/legal/privacy-policy.md` (`https://choir.news/privacy`), `frontend/public/legal/terms-of-service.md` (`https://choir.news/terms`), and `frontend/src/lib/LegalDocument.svelte` (via new `frontend/src/lib/legal-markdown.js`) now carry the YouTube API Services disclosure and render real clickable `<a href>` links for http(s) URLs. Effective date 2026-12-20 on both documents. Both `/terms` (section 1.3) and `/privacy` (section 2) bind YouTube-connected users to the YouTube Terms of Service (`https://www.youtube.com/t/terms`) and render clickable links to `https://www.youtube.com/t/terms`, `https://policies.google.com/privacy`, and `https://myaccount.google.com/permissions`. `/privacy` accurately separates active-grant storage (encrypted token plus connected channel title and id while connected) from the 30-day `youtube_cache` expiry, names the YouTube metadata returned on those lists, notes the locked-screen matched podcast episode fallback, explains queued video titles, and states the 72-hour account-deletion wait alongside immediate Disconnect cleanup. `docs/ship/data-inventory.md` and `docs/runbooks/youtube-oauth-verification.md` are aligned to the exact same facts.
+Why: Google's verification of `youtube.readonly` requires clickable links to YouTube's Terms of Service, Google's Privacy Policy, and Google's permissions page, plus a YouTube ToS binding statement in our own Terms of Service (YouTube API Services Developer Policies III.A.1 & III.A.2); `LegalDocument.svelte` previously stripped markdown links and emitted bare URLs as plain text.
+Proof: `node --test frontend/tests/legal-markdown.test.mjs` and `npm run build` in `frontend/`; deployed `https://choir.news/privacy` and `https://choir.news/terms` must be verified after deploy before submitting to Google.
+Replaced: Plain-text rendering in `LegalDocument.svelte` and the 2026-11-25 privacy / 2026-10-30 terms text.
+Undo: Revert this commit; the previous legal text and renderer return on the next deploy.

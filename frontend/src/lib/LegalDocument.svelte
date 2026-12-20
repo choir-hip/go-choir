@@ -1,11 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { parseLegalMarkdown } from './legal-markdown.js';
 
   export let kind: 'privacy' | 'terms' | 'support' = 'privacy';
+
+  type LegalSegment =
+    | { kind: 'text'; text: string }
+    | { kind: 'link'; label: string; href: string };
 
   type MarkdownBlock = {
     type: 'h1' | 'h2' | 'h3' | 'p' | 'li';
     text: string;
+    segments: LegalSegment[];
   };
 
   let status: 'loading' | 'ready' | 'error' = 'loading';
@@ -20,68 +26,12 @@
   $: documentTitle = documents[kind].title;
   $: assetPath = documents[kind].path;
 
-  function stripMarkdown(value: string) {
-    return value.replace(/\*\*/g, '').replace(/\[(.*?)\]\((.*?)\)/g, '$1');
-  }
-
-  function parseMarkdown(markdown: string): MarkdownBlock[] {
-    const parsed: MarkdownBlock[] = [];
-    let paragraph: string[] = [];
-
-    function flushParagraph() {
-      if (paragraph.length === 0) return;
-      parsed.push({ type: 'p', text: stripMarkdown(paragraph.join(' ')) });
-      paragraph = [];
-    }
-
-    for (const rawLine of markdown.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line) {
-        flushParagraph();
-        continue;
-      }
-      if (line.startsWith('**')) {
-        flushParagraph();
-        parsed.push({ type: 'p', text: stripMarkdown(line) });
-        continue;
-      }
-      if (line.startsWith('# ')) {
-        flushParagraph();
-        parsed.push({ type: 'h1', text: stripMarkdown(line.slice(2).trim()) });
-        continue;
-      }
-      if (line.startsWith('## ')) {
-        flushParagraph();
-        parsed.push({ type: 'h2', text: stripMarkdown(line.slice(3).trim()) });
-        continue;
-      }
-      if (line.startsWith('### ')) {
-        flushParagraph();
-        parsed.push({ type: 'h3', text: stripMarkdown(line.slice(4).trim()) });
-        continue;
-      }
-      if (line.startsWith('- ')) {
-        flushParagraph();
-        parsed.push({ type: 'li', text: stripMarkdown(line.slice(2).trim()) });
-        continue;
-      }
-      const lastBlock = parsed[parsed.length - 1];
-      if (lastBlock?.type === 'li' && paragraph.length === 0) {
-        lastBlock.text = `${lastBlock.text} ${stripMarkdown(line)}`;
-        continue;
-      }
-      paragraph.push(line);
-    }
-    flushParagraph();
-    return parsed;
-  }
-
   onMount(async () => {
     status = 'loading';
     try {
       const res = await fetch(assetPath, { cache: 'no-store' });
       if (!res.ok) throw new Error(`legal document returned ${res.status}`);
-      blocks = parseMarkdown(await res.text());
+      blocks = parseLegalMarkdown(await res.text());
       status = 'ready';
     } catch (_err) {
       status = 'error';
@@ -112,15 +62,15 @@
     {:else}
       {#each blocks as block}
         {#if block.type === 'h1'}
-          <h1>{block.text}</h1>
+          <h1>{#each block.segments as seg}{#if seg.kind === 'link'}<a href={seg.href} rel="noopener noreferrer">{seg.label}</a>{:else}{seg.text}{/if}{/each}</h1>
         {:else if block.type === 'h2'}
-          <h2>{block.text}</h2>
+          <h2>{#each block.segments as seg}{#if seg.kind === 'link'}<a href={seg.href} rel="noopener noreferrer">{seg.label}</a>{:else}{seg.text}{/if}{/each}</h2>
         {:else if block.type === 'h3'}
-          <h3>{block.text}</h3>
+          <h3>{#each block.segments as seg}{#if seg.kind === 'link'}<a href={seg.href} rel="noopener noreferrer">{seg.label}</a>{:else}{seg.text}{/if}{/each}</h3>
         {:else if block.type === 'li'}
-          <p class="legal-list-item">{block.text}</p>
+          <p class="legal-list-item">{#each block.segments as seg}{#if seg.kind === 'link'}<a href={seg.href} rel="noopener noreferrer">{seg.label}</a>{:else}{seg.text}{/if}{/each}</p>
         {:else}
-          <p>{block.text}</p>
+          <p>{#each block.segments as seg}{#if seg.kind === 'link'}<a href={seg.href} rel="noopener noreferrer">{seg.label}</a>{:else}{seg.text}{/if}{/each}</p>
         {/if}
       {/each}
     {/if}
@@ -230,6 +180,12 @@
     font-size: 1rem;
     line-height: 1.58;
     overflow-wrap: anywhere;
+  }
+
+  .legal-panel a {
+    color: var(--choir-accent, var(--choir-text-primary));
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   .legal-list-item {

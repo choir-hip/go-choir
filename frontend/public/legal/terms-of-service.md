@@ -1,6 +1,6 @@
 # Choir Terms of Service
 
-**Effective date:** 2026-10-30
+**Effective date:** 2026-12-20
 **Service:** Choir (https://choir.news)
 **Operator:** Choir
 
@@ -39,6 +39,19 @@ availability guarantees is planned but not yet in operation.
 The service is currently offered free of charge. We may introduce paid tiers
 in the future. Any paid tier will be governed by separate terms agreed at the
 time of purchase.
+
+### 1.3 YouTube API Services
+
+Connecting a YouTube account in Choir or Autoradio Shows is optional. If you
+connect YouTube, Choir uses YouTube API Services to display your playlists
+(including Liked videos), subscriptions, recent uploads from subscribed
+channels, and video search results, and plays videos through YouTube's own
+embedded player or the YouTube app. By using this feature, you agree to be
+bound by the YouTube Terms of Service (https://www.youtube.com/t/terms).
+Google's Privacy Policy is available at https://policies.google.com/privacy,
+and you may revoke Choir's access to your YouTube account at any time in Shows
+with Disconnect or through your Google security settings at
+https://myaccount.google.com/permissions.
 
 ## 2. Acceptable Use Policy
 
