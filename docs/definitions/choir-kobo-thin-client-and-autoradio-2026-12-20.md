@@ -145,8 +145,8 @@ stations:
     class: orange
     review: one seat
     depends_on: [S0]
-    carrier: none yet
-    status: pending
+    carrier: 'landed on origin/main 7ee91f68d (Seat 1 DeepSeek CLEAR, Security-Effect: none, lane CI 50617996896 43/43 green; live on staging at 051ba0b5b, /api/autoradio/thin/programme -> 401 unauth)'
+    status: landed
   - id: S3
     name: Wire the Kobo Choir thin client to the server audio/queue API
     scope: 'Add policy credential allowlist routes, fetch/play server speech and programme state on the Autopaper-first Kobo app, remove local synthesis/playback assumptions, and prove playback on the N365 with the stock reader preserved.'
@@ -239,9 +239,9 @@ owner_rulings:
     read_as: 'Ads are tolerated by design. Do not build ad-skipping or spend device/server compute detecting/removing ads; prefer more and better content with an ad or two over less/worse content or excess resource use.'
 now:
   status: working
-  slice: 'Overnight mission set: make N365 as useful as possible, Autopaper-first. On 2026-12-20 the discarded KOReader a0.koplugin and 2-a0-autostart.lua were removed from the device over USB; Cobalt start.sh and the NickelMenu label now launch the real Choir/Autopaper app kobo-choir directly (Autopaper + Choir computer files over HTTPS), replacing the discarded kobo-a0 presentation shell. P0 is working from the proven spike; S0 freshness fix landed on origin/main at 67ce8fae5 (reviewed, CI green, Main CI deploying to staging); K17 goal file landed at 946a9bc30; peer is folding this branch''s K17 rulings into origin/main and renaming campaign to choir-campaign.md. No server thin-client Autoradio programme/speech API or device audio playback yet.'
-  source_ref: 'origin/main 67ce8fae5 (S0 landed) + 946a9bc30 (K17 goal file); local branch fix/autoradio-freshness-2026-12-20 docs commits c9b250b83/4ed888f31/dd36d42db/79962ff34 awaiting reset after origin/main fold; Cobalt a0-autoradio0 (HANDOFF.md; kobo-choir app on choir-handoff-2026-12-20 7b4bba79b from 21f886352)'
-  deploy_identity: 'go-choir origin/main 67ce8fae5 with Main CI 50603278341 deploying S0 to staging; Kobo N365 USB-mounted at /Volumes/KOBOeReader: kobod 6b09da7a0f53b975b290fc28ba49df77bc96bf419e1ab09efd62146e6d7871b8 (device-write), kobo-choir 278de1ed7b70f95a546d953df87ff9600cdb7f3c1c108bb1eb4db0762e6c0223, device start.sh and menu label Choir present kobo-choir; KOReader v2026.07.1 installed without a0 plugin/autostart patch; kobo-a0 95a676bb... remains as discarded fallback only; stock reader unchanged.'
+  slice: 'P0 confirmed on N365 by owner Wi-Fi photos (adjacent `[1] [1]` citation bug fixed in `yusefmosiah/oboe` `1444d9152` and deployed to N365); S0 landed at `67ce8fae5` and shipped in TestFlight Build 22 `1.1 (509046)`; S2 thin-client Autoradio programme/queue/speech cache API landed on `origin/main` at `7ee91f68d` (Seat 1 DeepSeek CLEAR, lane CI `50617996896` 43/43 green) and is LIVE on staging at `051ba0b5b` (`/api/autoradio/thin/programme` -> 401 unauth; peer Kobo thread notified). Next: S3 Kobo client wiring to `/api/autoradio/thin/*`.'
+  source_ref: 'origin/main 051ba0b5b (S0 67ce8fae5, S2 7ee91f68d); Cobalt/oboe `1444d9152` deployed on N365'
+  deploy_identity: 'staging serving 051ba0b5bb3a867a607ad0087eb99a476bbe2025 (`/api/autoradio/thin/programme` -> 401 unauth, Main CI 50622286234); TestFlight Build 22 `1.1 (509046)` uploaded; N365 running `kobo-choir` `9c23bbe59c34672664777d3312a270ed06a2b231c241178c8de2a05fa253edd3`.'
   candidate:
     id: K17-C1
     state: rehearsing

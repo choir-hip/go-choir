@@ -84,16 +84,16 @@ stations:
     class: green
     review: none
     depends_on: []
-    carrier: lane t3/author-k18-k20-overnight-goals
-    status: working
+    carrier: landed on origin/main
+    status: landed
   - id: C1
     name: Shadow metering and shadow attribution (design slice 1)
     scope: 'Meter events from the gateway (beside `h.calls.Served`), `PutTranscript` and, as it lands, K17 S2, into a spool and a shadow table that no decision reads; `Attribute` pure with golden files over a trailing epoch; reference STT/TTS measurement on Node A, Node B and one other CPU family; reconciliation against the gateway inference log. No account, entry, allowance, contributor, claim or UI. Failure list first.'
     class: orange (gateway hook is a protected surface; no new canonical kind)
     review: one seat (non-author)
     depends_on: [C0]
-    carrier: none yet
-    status: pending
+    carrier: 'landed on origin/main 18bfa7b36 (Seat 1 DeepSeek CLEAR, Security-Effect: none, lane CI 50615242321 30/30 green, Main CI 50617911219 29/29 green; PROVED LIVE on Node B: 87/87 exact-match rows in autocapital_shadow_meter vs go-choir-gateway, 2,978,337 in / 116,849 out / 320,512 cached tokens, zero errors)'
+    status: landed
   - id: C2
     name: Contributor thin-client voice pool and internal ledger (design slice 2)
     scope: 'Autocapital package desk and kernel with L-1 to L-7 and a nightly reconciler; work broker with leases and the four verification checks for `tts_pub` and `stt_pod`; `choir-worker` node; free allowance on the shared-speech cache; earn/hold/vest/slash; match accrual into unclaimed escrow visible only in the public epoch statement; `scripts/check-autocapital-wall` written as a failing check first; balance view in Exact.'
@@ -143,9 +143,9 @@ owner_rulings:
     read_as: 'K20 builds Autocapital in the design''s order and authorises C1 tonight; C2 and C3 stay pending behind C1''s measured numbers, K17 S2 and counsel, and no payout is authorised. The design records that no owner quote of the telemetry-for-allowance trade is in the repo yet; D5 of the design keeps its default and is not asserted here.'
 now:
   status: working
-  slice: 'C0 registration; C1 (shadow metering and attribution) is the only behaviour station an overnight run authorises. C2 and C3 stay pending.'
-  source_ref: origin/main 7188a7f84
-  deploy_identity: 'staging serving 21d76acb1 per the lead; not re-observed here'
+  slice: 'C0 and C1 (`18bfa7b36`) landed on origin/main and PROVED LIVE on Node B (`autocapital_shadow_meter` 87/87 exact-match vs `go-choir-gateway`, 2,978,337 in / 116,849 out / 320,512 cached tokens, zero errors, zero balances/payouts). Next: run `autocapital-shadow-report` on a full trailing epoch for owner top-20 reading and cross-host `measure-autocapital-ref`. C2 and C3 stay pending behind C1 numbers + counsel.'
+  source_ref: origin/main 051ba0b5b
+  deploy_identity: 'staging serving 051ba0b5bb3a867a607ad0087eb99a476bbe2025; `go-choir-gateway` live with `autocapital_shadow_meter` (87/87 exact reconciliation against gateway journal).'
   candidate:
     id: none
     state: none
@@ -170,11 +170,11 @@ now:
     evidence_ref: docs/design/autocapital-compute-credits-and-source-matching-2026-12-20.md
     owner_ratification_ref: 'owner principles of 2026-12-20 ratify the direction (docs/big-picture.md); the ledger, rate card, rho and any payout are not yet ruled'
   belief:
-    believed_state: 'Nothing in K20 is built. The metering signals exist in pieces (gateway tokens, audio seconds, the citation graph and L9) but no shared unit or attribution function does. C1 is the cheapest step that turns the design''s guesses into measurements.'
-    main_uncertainty: 'Whether attribution concentrates on original reporters (the design forecasts 0.45); the engines'' real-time factor and bit-identity across CPU families; the share of listening the server can observe.'
-    next_observation: 'The Gini, top-1/5/20 shares and top-20 list of one real trailing epoch, plus the gateway-versus-shadow reconciliation.'
-  blocker_or_risk: 'C2 depends on K17 S2 (speech endpoint and cache), which is pending on the Kobo track''s own branch; C2 and C3 need counsel for anything money-adjacent; the gateway hook is a protected surface and must be proved to add no latency or error mode.'
-  next_action: 'Start C1 in a lane from origin/main: write the failure list (hook failure returns no error; reconciliation within tolerance; golden attribution), then the shadow table and `Attribute`.'
+    believed_state: 'C1 shadow metering (`internal/shadowmeter`), pure source attribution (`internal/worldmachine/attribution.go`), `cmd/autocapital-shadow-report` and `scripts/measure-autocapital-ref` are landed and live on Node B (`18bfa7b36`). Live reconciliation is 87/87 (100.0% match against gateway inference succeeded, zero errors, zero latency/call impact). K17 S2 is now landed (`7ee91f68d`) and live on staging, clearing C2''s thin-client speech prerequisite once C1''s trailing-epoch attribution report and counsel are reviewed.'
+    main_uncertainty: 'Whether live trailing-epoch attribution concentrates >= 80% on original reporters (owner top-20 reading still pending); cross-host reference STT/TTS divergence; counsel on D6.'
+    next_observation: 'Export a trailing-epoch `/api/worldmachine/replay` snapshot and run `autocapital-shadow-report` for the owner''s top-20 reading, plus `scripts/measure-autocapital-ref` across Node A, Node B and Mac.'
+  blocker_or_risk: 'C2 and C3 are RED and wait for C1''s owner top-20 attribution reading plus counsel for anything money-adjacent.'
+  next_action: 'Generate the first trailing-epoch `autocapital-shadow-report` for owner review and run `scripts/measure-autocapital-ref` across hosts; hold C2 until the owner reads the top-20 list.'
 receipts: []
 ---
 

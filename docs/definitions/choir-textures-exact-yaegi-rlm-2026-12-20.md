@@ -89,32 +89,32 @@ stations:
     class: orange (red edge where closing tasks mutates run acceptance state; one reversible, recorded closure class only)
     review: one seat (non-author); two seats if a run-acceptance path changes
     depends_on: []
-    carrier: none yet
-    status: pending
+    carrier: 'landed on origin/main 71da8a1c2 (Seat 1 DeepSeek CLEAR, Security-Effect: none, lane CI 50615242321 30/30 green, Main CI 50617911219 29/29 green; PROVED LIVE on Node B paper VM: running=8 slots=8, slots=8/16, queued_captures=10008, holders= on noroom)'
+    status: landed
   - id: T1
     name: Cell telemetry (design slice 1a)
     scope: 'One `runtime: cell ... class=ok|compile|runtime|timeout|poisoned|reduce_refused ms= out_bytes=` line per `desk_go_eval` call and a per-run summary; answers audit F6 and the unmeasured compile/runtime error rates.'
     class: yellow
     review: none
     depends_on: []
-    carrier: none yet
-    status: pending
+    carrier: 'landed on origin/main 96996d703 (Seat 2 Sonnet CLEAR, Security-Effect: none, lane CI 50610576540 30/30 green, Main CI 50613658183 16/16 green; PROVED LIVE on Node B paper VM: runtime: cell and runtime: cell summary emitted across texture/research/management)'
+    status: landed
   - id: T2
     name: In-cell TextureBegin / Check (design slice 1b)
     scope: 'Expose the reducer''s existing Texture guards (quote resolution, accretion, changes-nothing, story size) in the cell as a read-only verb or `TextureBegin`/`Check` builder returning refusals before staging; one validator shared with the commit, no schema change. Failure list first, from the 8 observed `Write` refusals.'
     class: orange
     review: one seat (non-author)
     depends_on: [T1]
-    carrier: none yet
-    status: pending
+    carrier: 'landed on origin/main 50c9da6a1 (Seat 2 Sonnet CLEAR, Security-Effect: none, deskprotocol v23.0.0, lane CI 50617996896 43/43 green; deploying to staging in Main CI 50622286234)'
+    status: landed
   - id: T3
     name: choir.texture_doc.v2 blocks, validator, lock and Exact shapes (design slice 1c)
     scope: 'Block vocabulary `para`, `claims`, `matrix`, `timeline`, `scenario`, `clip`, `figure`, `changed`, `frame` plus the v1 prose subset; Go validator, text projection, scenario evaluator, lock directory and extractor checks in the deskprotocol style; `texture-blocks.contract` shapes and shared golden fixtures. No production producer writes v2 in this station.'
     class: red
     review: two seats (seat 1 DeepSeek v4.1 Flash via OpenCode; seat 2 Claude Sonnet 5.5 via Claude; neither the author)
     depends_on: [T2]
-    carrier: none yet
-    status: pending
+    carrier: 'landed on origin/main 051ba0b5b (Seat 1 DeepSeek CLEAR + non-author Seat 2 substitute Astra 6.3 CLEAR since Sonnet authored; 4 review rounds, 136 Bun + full Go race + lock tests, lane CI 50620002522 43/43 green; Main CI 50622286234)'
+    status: landed
   - id: T4
     name: Native Exact renderer for the block kinds (design slice 2)
     scope: 'Exact components per block in the Autoradio reader and the web reader under existing themes; static T1 rendering for clients that ask; unknown kind shown as its projection, never dropped; reading only, nothing writes v2 outside fixtures.'
@@ -154,9 +154,9 @@ owner_rulings:
     read_as: 'K19 is the Autopaper/Texture step of the overnight run. Textures ARE Exact is read as: typed versioned block documents drawn by Exact components, with the text projection retained; the owner''s words do not choose the vocabulary, so D1 and D2 keep their defaults.'
 now:
   status: working
-  slice: 'T0 (backlog diagnosis from traces) and T1 (cell telemetry) start in parallel; T2 follows T1; T3-T5 wait for their dependencies.'
-  source_ref: origin/main 7188a7f84
-  deploy_identity: 'staging serving 21d76acb1 per the lead; not re-observed here'
+  slice: 'T0 (`71da8a1c2`), T1 (`96996d703`), T2 (`50c9da6a1`) and T3 (`051ba0b5b`, RED) all landed on origin/main. T0 and T1 are PROVED LIVE on Node B paper VM (`running=8 slots=8`, `slots=8/16`, `queued_captures=10008`, live `runtime: cell` and `runtime: cell summary` lines including a caught compile retry); T2 and T3 are live/refreshing on staging (`051ba0b5b`, Main CI 50622286234). Next: 24h/48h audit check of T1/T2 drop rates, T4 native Exact block renderer, then T5 recursive `beat.spawn` RLM.'
+  source_ref: origin/main 051ba0b5b
+  deploy_identity: 'staging serving 051ba0b5bb3a867a607ad0087eb99a476bbe2025 (Main CI 50622286234, Guest aarch64 Image 50622286253 green); paper VM `vm-1669020adcece51c2f5ff9b6df399ef5` live-proved on `18bfa7b36` and refreshing to `051ba0b5b`.'
   candidate:
     id: none
     state: none
@@ -181,11 +181,11 @@ now:
     evidence_ref: docs/design/textures-are-exact-and-yaegi-rlm-audit-2026-12-20.md
     owner_ratification_ref: 'owner principles of 2026-12-20 ratify the direction (docs/big-picture.md); the vocabulary and mechanics are not yet ruled'
   belief:
-    believed_state: 'The queue is throughput-bound, not stuck (tasks close, `running` reaches the slot count; confidence medium); the Yaegi loop is already the one loop, so more RLM use is the wrong lever; Texture''s cost is retyped prose and one-turn-late refusals; beats are not RLMs and 0 are live.'
-    main_uncertainty: 'The backlog''s cause (slot count, provider parking, store stalls, duplicate intake) is unread; cell compile/runtime rates are unmeasured; whether a model will use `Check` at all rather than ignoring it.'
-    next_observation: 'The run ledger for the oldest queued tasks and the `slots` configuration, read with an owner-scoped key (no data.img mount); then T1''s first 24 h of per-cell class lines.'
-  blocker_or_risk: 'Reading the run ledger needs an owner key of scope `read:runtime` (minting one is a write: the owner or lead mints it, never an agent on its own); the Texture reducer is red and two seats must be free for T3 and T5; a third bug in the Texture subsystem this week triggers a clustering assessment before the next fix.'
-  next_action: 'T0: read the traces (console queue line history, `slots` source, a sample of the oldest tasks and their captures) and update docs/problems/management-task-queue-backlog-2026-12-20.md; T1: write the failure list and the reducer-outcome test for the cell class line.'
+    believed_state: 'T0 diagnosis confirmed the paper VM was capped at DefaultManagementTaskSlots=4 (22/hr vs 27.4 arrivals/hr) with wake-sweep refill lag (3.07/4 running) and 8-wide lane noroom; with T0 live on Node B, utilization jumped to 8/8 (`running=8 slots=8`, `slots=8/16`, 7 tasks started in 12m), though organic drain of 2,856 tasks still takes days without D3 superseding covered tasks. T1 cell telemetry is live and already caught a real Texture compile retry (`compile=1 retries=1`). T2 (`choir.CheckWrite`) and T3 (`choir.texture_doc.v2` schema, validator, projection, evaluator, lock) are landed on origin/main.'
+    main_uncertainty: '24h/48h post-T2 citation-drop and reduce_refused rate change once the paper VM refreshes onto `051ba0b5b`; owner ruling on D3 (superseding provably covered backlog tasks vs letting 8 slots drain organically).'
+    next_observation: 'Re-run the design section 5 audit over the paper VM console 24h after `051ba0b5b` refreshes to measure T1/T2 effect on citation-drop and `reduce_refused` rates; begin T4 native Exact renderer.'
+  blocker_or_risk: 'T5 is RED and requires two non-author review seats; superseding covered backlog tasks waits on owner ruling D3.'
+  next_action: 'Start T4 (native Exact block renderer in Autoradio and web readers) while T1/T2 accumulate 24h live paper telemetry on `051ba0b5b`.'
 receipts: []
 ---
 

@@ -95,24 +95,24 @@ stations:
     class: green
     review: none
     depends_on: []
-    carrier: lane t3/author-k18-k20-overnight-goals
-    status: working
+    carrier: landed on origin/main
+    status: landed
   - id: G1
     name: Gzhel axes, per-surface layouts, Simplex decoupled from the menu
     scope: 'Design slice 1: `axis.contract` (`GzhelAxis`, `AxisPager`), Radio `Up next <-> Heard`, Paper views, Shows views, Reader article axis; `bar-mark` opens `layer == "menu"` with no Simplex impulse; retire PageDeck swiping; test ids added and removed per design 3.4; `SimplexTests.swift` updated.'
     class: orange
     review: one seat (non-author)
     depends_on: [G0]
-    carrier: none yet
-    status: pending
+    carrier: 'landed on origin/main 12891f7c2 (Seat 2 Sonnet CLEAR, 2,590 Bun + 45 Swift tests, lane CI 50614127870 9/9 green; uploaded in TestFlight Build 22 1.1 (509046))'
+    status: landed
   - id: G2a
     name: Full-screen chat surface, upload, skill macros, dictation and live voice
     scope: 'Design slice 2a: `chat.contract`, `composer.ts`, `skill-macros.ts`, `/api/skills` and `internal/skillmacro`; prompt-bar focus unfolds the surface; upload through computer Files; dictation writes the composer and never sends; live voice is a toggle.'
     class: orange
     review: one seat (non-author)
     depends_on: [G1]
-    carrier: none yet
-    status: pending
+    carrier: 'landed on origin/main 2269af8a8 (Seat 2 Sonnet CLEAR, Security-Effect: none, 2,609 Bun tests, lane CI 50620002522 43/43 green; `/api/skills` live on staging 401; uploaded in TestFlight Build 22 1.1 (509046))'
+    status: landed
   - id: G2b
     name: Learned reprompt policy on the tape
     scope: 'Design slice 2b: `reprompt.ts` resolver, `/api/autoradio/reprompt*`, notebook `## How I ask`, precommitment forecast before exposure, outcome settle, lesson pass; delete the hard-coded placeholder everywhere with a test.'
@@ -165,9 +165,9 @@ owner_rulings:
     read_as: 'K18 is the Autoradio UX and chat track of the overnight run beside K19 (Textures are Exact) and K20 (Autocapital). The design doc proposes the mechanics; D1-D4 keep their defaults until the owner rules.'
 now:
   status: working
-  slice: 'G0 registration; G1 (Gzhel axes, menu decoupling) is the first behaviour station, G2a follows it.'
-  source_ref: origin/main 7188a7f84
-  deploy_identity: 'staging serving 21d76acb1 per the lead (Build 21 `1.1 (508739)` uploaded); not re-observed here'
+  slice: 'G0, G1 (`12891f7c2`) and G2a (`2269af8a8`) landed on origin/main, live on staging (`051ba0b5b`, `/api/skills` -> 401 unauth), and uploaded in TestFlight Build 22 `1.1 (509046)` (`fe30717c-3854-4f71-951b-36af37bdf1bc`) with zero new native code (30 files / 2,760 lines / 12 names). Next: G2b (red, learned reprompt on tape) and G3 (red, cloud desk loop + shared voice pipeline).'
+  source_ref: origin/main 051ba0b5b
+  deploy_identity: 'staging serving 051ba0b5bb3a867a607ad0087eb99a476bbe2025 (`/api/skills` -> 401 unauth, Main CI 50622286234); TestFlight Build 22 `1.1 (509046)` uploaded (`fe30717c-3854-4f71-951b-36af37bdf1bc`).'
   candidate:
     id: none
     state: none
@@ -192,11 +192,11 @@ now:
     evidence_ref: docs/design/autoradio-gzhel-swipe-chat-and-scripta-unification-2026-12-20.md
     owner_ratification_ref: 'owner principles of 2026-12-20 ratify the direction (docs/big-picture.md); the mechanics are not yet ruled'
   belief:
-    believed_state: 'Nothing in K18 is built. origin/main 7188a7f84 carries the design; staging serves 21d76acb1 and Build 21 is the phone baseline. G1 is a contract-and-test change in shared Exact with no Go or network change.'
-    main_uncertainty: 'Whether swipe feel (snap, velocity, edge resistance, tap fallback) can be judged without a device; whether G1 collides with K13 edits to `bar`, `spine`, `app` and `launcher` contracts.'
-    next_observation: 'Read the current `bar.contract`, `pages.contract` and `launcher.contract` on origin/main and K13''s open lanes before the first G1 edit; run the Exact contract build on Exact 2 and 3 as the baseline.'
-  blocker_or_risk: 'Shared-contract merge conflicts with K13 (rebase, do not force); simulator tour and device builds are the lead''s under the one Mac build lock; Matrix VMs are not deployed (blocks only G4); Scripta is another repository.'
-  next_action: 'Start G1 in a lane from origin/main: write the failure list and axis tests first (`axis.test.contract`), then `axis.contract`, then the Radio axis.'
+    believed_state: 'G1 and G2a are landed on origin/main (`12891f7c2`, `2269af8a8`), live on staging (`051ba0b5b`) and uploaded in TestFlight Build 22 `1.1 (509046)`. Native boundary holds unchanged (30 files / 2,760 lines / 12 names). G2b, G3 and G4 remain pending.'
+    main_uncertainty: 'Owner swipe feel check on TestFlight Build 22 (Radio `Up next <-> Heard`, Paper/Shows/Reader axes, menu mark, full-screen chat); K13 Exact 3 cutover coordination.'
+    next_observation: 'Owner hands-on feel check on TestFlight Build 22 `1.1 (509046)`, then G2b (red, learned reprompt) and G3 (red, cloud desk loop).'
+  blocker_or_risk: 'G2b and G3 are RED and require two non-author review seats; Matrix VMs are not deployed (blocks only G4); Scripta is another repository.'
+  next_action: 'Await owner Build 22 feel check while preparing G2b (learned reprompt on tape) and G3 (cloud desk loop + shared voice pipeline), and author the Level 3 onboarding Texture goal file.'
 receipts: []
 ---
 
