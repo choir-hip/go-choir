@@ -58,6 +58,24 @@ metamission:
     status: working
     depends_on: []
     note: 'ACTIVE PARALLEL TRACK 4 (owner, 2026-12-19): rights-clean Image Corpus + on-demand generation serving Texture, Autoradio, Build 12 Dynamic Island, and Social, and a unified Takes + Comms multi-platform distribution desk (X, Bluesky, LinkedIn, audiograms, newsletters) behind supervised approval with engagement metrics feeding back into K9. Powers marketing launch and is offered as a flagship paid product ("let Choir automate your own media team!"). Provides Seam 2 and Seam 3 contracts.'
+  - id: K18
+    path: docs/definitions/choir-autoradio-gzhel-chat-scripta-2026-12-20.md
+    readiness: executable
+    status: working
+    depends_on: []
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autoradio UX primitives and Scripta unification. Retire the uniform card stack for Gzhel-signaled per-surface horizontal axes (Radio Up Next <-> Heard), decouple the Simplex from the menu, unfold the prompt bar into a full-screen manual and voice chat (upload, /skill-macros, dictation, live voice, learned reprompt), loop the Autoradio cloud desk behind the <2B local model, and lay the multi-agent and hybrid Matrix chat addressing seam (design slices 1-4). Registered 2026-12-20; no behaviour station landed.'
+  - id: K19
+    path: docs/definitions/choir-textures-exact-yaegi-rlm-2026-12-20.md
+    readiness: executable
+    status: working
+    depends_on: []
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Textures ARE Exact and the Go RLM / Yaegi doubled down. Diagnose and fix the live ~2,760-task management backlog, ship per-cell telemetry and in-cell TextureBegin/Check, lock choir.texture_doc.v2 and its Exact shapes, a native Exact renderer, and recursive beat.spawn RLM unification (design slices 1-3; red review on Texture custodian writes). Registered 2026-12-20; no behaviour station landed.'
+  - id: K20
+    path: docs/definitions/choir-autocapital-compute-source-credits-2026-12-20.md
+    readiness: executable
+    status: working
+    depends_on: []
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autocapital. Slice 1 shadow metering of compute cost and source-citation attribution on staging with zero payouts, then slice 2 contributor thin-client voice pool and a double-entry custodian ledger outside per-user computers behind a hard voice-is-biometric wall, then slice 3 source-provider claim portal; payouts gated behind an owner ruling and counsel. Registered 2026-12-20; only the shadow stage is authorised tonight.'
 start:
   captured_at: 2026-11-27T08:56Z
   source:
@@ -122,6 +140,10 @@ decisions_for_the_owner:
   options: as drafted; move the vault and backups later; other
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
+- on: 2026-12-20
+  decision: product sequence Autoputer -> Autopaper -> Autoradio -> Autocapital; Textures are Exact; K18-K20 overnight tracks
+  said: 'Product sequence Autoputer -> Autopaper -> Autoradio -> Autocapital; onboarding waits until after the core systems and the pricing/credit logics; getting Autoradio solid is the proof positive; Autocapital is the next major unlock; Textures ARE Exact; desks, beats and sub-beats are all RLMs; the shared thin-client voice pipeline is a permanent architectural invariant (as recorded in docs/big-picture.md, "Architectural principles (owner, 2026-12-20)").'
+  read_as: 'Three parallel overnight stations are added beside K9, K13-K16 and K17: K18 (Autoradio Gzhel surfaces, full-screen chat, Scripta unification), K19 (Textures are Exact, Yaegi RLM checks, management backlog) and K20 (Autocapital, shadow stage first). Onboarding is deferred behind the core systems and pricing/credit logics.'
 - on: 2026-12-19
   decision: roadmap to marketing, Android on hold, and K13-K16 parallel tracks
   said: '"Android is on hold until marketing readiness"; refined product sequence to marketing: (1) Design touches — Exact 3 cutover + continuous persistent GPU Simplex (simplex.bin cross-launch state) -> (2) onboarding & on-device model configuration streamlining -> (3) signed-out / no-Choir-computer local voice turns & retrieval -> (4) Autoradio desk in Choir computer + K9 listener learning (clip length, listen vs. skip) -> (5) recording, publishing & distributing takes unified into the Automated Media Team / Metaplatform -> (6) Autopaper K9 revisit + sparse, dynamically grown hierarchical beats (`AI -> Multi-Agent Systems / Multiplayer AI -> Choir` seeded; autonomous GitHub + sandbox code reporting on Choir and OSS tech) -> (7) rights-clean Image Corpus + on-demand generation serving Texture, Autoradio, Dynamic Island, and Social -> (8) better email & external data sources -> (9) marketing launch powered by the Choir automated media team, also offered as a flagship paid product: "let Choir automate your own media team!"; listening to news alone does not inspire people to record takes — automating multi-platform content publishing (X, Bluesky, LinkedIn, audiograms, newsletters) makes Choir a metaplatform and key distribution channel.'
@@ -170,7 +192,7 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'K9 (WM0/WM1/WM4 proved; WM2/WM3/WM5-WM8 landed; GITHUB_ACTIONS_TOKEN loaded on Node B and 7-day lane-CI Brier clock armed on d@e 2026-12-17T04:02:10Z with 4 polls/errors 0/completed_saved 35; live d@e drills proved WM4 and exercised WM5-WM8/WorldView with recorded gaps/defects) + K13/K14/K15/K16 (active parallel tracks registered 2026-12-19 from owner roadmap ruling: Exact 3+Simplex+onboarding+local voice, Autoradio desk+K9 listener learning, sparse beats+Choir/OSS sandbox reporting+data sources, image corpus+Automated Media Team metaplatform; docs registration done, implementation pending) + K10 (complete at 5e8e68439 + f2f8a36e4) + K11 (complete at c17026300) + K12 (complete at e787bd4d7; Build 12 `1.1 (507362)` at origin/main `b9c5da329` is the TestFlight baseline).'
+  slice: 'K9 (WM0/WM1/WM4 proved; WM2/WM3/WM5-WM8 landed; GITHUB_ACTIONS_TOKEN loaded on Node B and 7-day lane-CI Brier clock armed on d@e 2026-12-17T04:02:10Z with 4 polls/errors 0/completed_saved 35; live d@e drills proved WM4 and exercised WM5-WM8/WorldView with recorded gaps/defects) + K13/K14/K15/K16 (active parallel tracks registered 2026-12-19 from owner roadmap ruling: Exact 3+Simplex+onboarding+local voice, Autoradio desk+K9 listener learning, sparse beats+Choir/OSS sandbox reporting+data sources, image corpus+Automated Media Team metaplatform; docs registration done, implementation pending) + K10 (complete at 5e8e68439 + f2f8a36e4) + K11 (complete at c17026300) + K12 (complete at e787bd4d7; Build 12 `1.1 (507362)` at origin/main `b9c5da329` is the TestFlight baseline) + K18/K19/K20 (overnight tracks registered 2026-12-20: Autoradio Gzhel surfaces and chat, Textures are Exact and the management backlog, Autocapital shadow stage; implementation pending).'
   source_ref: origin/main b9c5da329
   deploy_identity: 'unknown in this docs-only lane; last recorded staging node-b and node-a on e787bd4d713a4207583320cfe1a599e65e774806 (CI 49994907729, activated 2026-12-17T06:56:06Z; autoputer/active_computers on 382c20c27); d@e guest refreshed to c1702630 at 2026-12-17T04:01:42Z then layered build 2ceefab3d41080f248c00b771c14159e22d45990 at 04:11:50Z (problem doc records site selfdev defects)'
   candidate:
@@ -255,6 +277,34 @@ Three decoupling seam contracts keep these tracks parallel:
 3. **Take & Distribution Draft API:** a draft plus supervised-approval API for
    a take and its channel targets, decoupling recording/publishing in K13/K14
    from K16's channel adapters behind an audit trail.
+
+## Active tracks after 2026-12-20
+
+The owner's 2026-12-20 principles ([big-picture.md](../big-picture.md),
+"Architectural principles (owner, 2026-12-20)") set the product sequence
+**Autoputer → Autopaper → Autoradio → Autocapital**. Onboarding is deferred
+behind the core systems and the pricing/credit logics; getting Autoradio solid
+is the proof positive. Three parallel overnight tracks run beside K9 and the
+K13-K16 tracks above (the 2026-12-19 section is kept as written):
+
+- **K18 — Autoradio:** [Gzhel surfaces, full-screen chat and Scripta unification](choir-autoradio-gzhel-chat-scripta-2026-12-20.md).
+  Per-surface horizontal axes in place of the card stack, the Simplex
+  decoupled from the menu, a full-screen manual and voice chat with a learned
+  reprompt, the cloud desk behind the <2B model, and the multi-agent and
+  hybrid Matrix addressing seam.
+- **K19 — Autopaper / Texture:** [Textures are Exact and the Yaegi RLM](choir-textures-exact-yaegi-rlm-2026-12-20.md).
+  The live management backlog first, then in-cell `TextureBegin`/`Check`,
+  `choir.texture_doc.v2`, the native Exact renderer and the recursive
+  `beat.spawn` RLM node. Texture custodian writes are red.
+- **K20 — Autocapital:** [compute credits matched to the sources Autopaper cites](choir-autocapital-compute-source-credits-2026-12-20.md).
+  Shadow metering and attribution first (nothing spendable), then the
+  contributor voice pool and ledger behind the voice-is-biometric wall, then
+  the provider portal; payouts wait for an owner ruling and counsel.
+
+- **K17 — Kobo / Autoradio 0 (`a0`):** [Kobo thin-client and two-way Autoradio](choir-kobo-thin-client-and-autoradio-2026-12-20.md)
+  (landed at `946a9bc30`; Cobalt `a0` shell on `a0-autoradio0`, server speech
+  endpoint `S2` feeds K18 G3 and K20 C2, unified Texture identity `T0` aligns
+  with K19).
 
 ## What is not yet a mission
 
