@@ -45,6 +45,7 @@ skills
 !nix/snapshot-vault.nix
 !nix/deploy-mail-creds.sh
 !nix/deploy-provider-creds.sh
+!nix/deploy-youtube-oauth-creds.sh
 !nix/guest-release-policy.md
 !nix/guest-security-surfaces.txt
 !nix/services

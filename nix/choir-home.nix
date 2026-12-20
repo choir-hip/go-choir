@@ -1189,6 +1189,12 @@ in
         # docs/design/platform-operator-account-2026-11-06.md). Absent: no
         # account holds the role; the break-glass token path is unchanged.
         (unitEnvFile "corpusd-operators.env")
+        # Shows "Connect YouTube" confidential OAuth client credentials and
+        # token-sealing key (CHOIR_GOOGLE_YOUTUBE_*, CHOIR_YOUTUBE_TOKEN_KEY),
+        # deployed out-of-band by nix/deploy-youtube-oauth-creds.sh and
+        # isolated to corpusd (never shared with go-choir-gateway or guests).
+        # Absent: /api/platform/youtube/* answers not_configured.
+        (unitEnvFile "corpusd-youtube.env")
       ];
       Environment = [
         "CHOIR_KEY_ESCROW_KEY_PATH=${escrowKeyPath}"
