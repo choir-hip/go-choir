@@ -134,7 +134,11 @@ type programmeCandidate struct {
 	Version json.RawMessage `json:"version"`
 	Title   string          `json:"title"`
 	Dek     string          `json:"dek"`
-	Text    string          `json:"text,omitempty"`
+	// UpdatedAt is when the story's latest version was published (RFC 3339).
+	// It lets the desk tell today's news from an older story that would
+	// otherwise read as new; it never changes a ref.
+	UpdatedAt string `json:"updated_at,omitempty"`
+	Text      string `json:"text,omitempty"`
 	// Section is the section of the paper the story stands in (a front row's
 	// section id, such as world_news). The server writes it on the segment
 	// record at programme time, and the listening summary's by_topic_band reads
@@ -349,8 +353,8 @@ func (k *programmeClip) check(i, j int) error {
 // list. A take has no route, version, dek, text or clips.
 func (c *programmeCandidate) checkTake(i int) error {
 	at := fmt.Sprintf("candidates[%d]", i)
-	if c.Route != "" || len(c.Version) > 0 || c.Dek != "" || c.Text != "" || len(c.Clips) > 0 {
-		return fmt.Errorf("%s is a take, which has no route, version, dek, text or clips", at)
+	if c.Route != "" || len(c.Version) > 0 || c.Dek != "" || c.UpdatedAt != "" || c.Text != "" || len(c.Clips) > 0 {
+		return fmt.Errorf("%s is a take, which has no route, version, dek, updated_at, text or clips", at)
 	}
 	if !types.TakeIDRe.MatchString(c.TakeID) {
 		return fmt.Errorf("%s.take_id is not a take id", at)
@@ -419,6 +423,11 @@ func (c *programmeCandidate) check(i int) error {
 	}
 	if c.Dek = strings.TrimSpace(c.Dek); c.Dek == "" || len(c.Dek) > 1000 {
 		return fmt.Errorf("candidates[%d].dek must be 1 to 1000 bytes (design 12.7: each candidate has title, dek, route and version)", i)
+	}
+	if c.UpdatedAt = strings.TrimSpace(c.UpdatedAt); c.UpdatedAt != "" {
+		if _, err := time.Parse(time.RFC3339, c.UpdatedAt); err != nil {
+			return fmt.Errorf("candidates[%d].updated_at must be RFC 3339", i)
+		}
 	}
 	if len(c.Clips) > programmeMaxClipsPerCand {
 		return fmt.Errorf("candidates[%d] carries %d clips, at most %d", i, len(c.Clips), programmeMaxClipsPerCand)

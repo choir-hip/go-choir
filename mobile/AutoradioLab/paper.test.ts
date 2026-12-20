@@ -126,8 +126,8 @@ describe('F6 parsing', () => {
     expect(parseDate('2026-11-18T12:19:13.769525189Z')).toBe(Date.parse('2026-11-18T12:19:13.769Z'));
     expect(parseDate('2026-11-18T12:19:13+01:00')).toBe(Date.parse('2026-11-18T11:19:13Z'));
     expect(parseDate('yesterday')).toBeNull();
-    const s = parseStory({ title: 'T', route: { bare: 'r' }, entities: [{ id: 'a', label: 'A' }, { id: '', label: '' }], sections: ['world', '', 3], source_count: 27, version_count: 22 })!;
-    expect(s.entities).toEqual([{ id: 'a', label: 'A' }]); expect(s.sections).toEqual(['world']); expect(s.sources).toBe(27);
+    const s = parseStory({ title: 'T', route: { bare: 'r' }, entities: [{ id: 'a', label: 'A' }, { id: '', label: '' }], sections: ['world', '', 3], source_count: 27, version_count: 22, prominence: 0.7, promo: true })!;
+    expect(s.entities).toEqual([{ id: 'a', label: 'A' }]); expect(s.sections).toEqual(['world']); expect(s.sources).toBe(27); expect(s.prominence).toBe(0.7); expect(s.promo).toBe(true);
     expect(parseStory({ title: 'T', route: { bare: 'r' } })!.versions).toBe(1);
     expect(parseStory({ title: 'a', dek: 'Abu Dhabi . The Kremlin earlier: .', route: 'r' })!.dek).toBe('Abu Dhabi. The Kremlin earlier:');
   });
@@ -207,9 +207,14 @@ describe('F9 ordering', () => {
     const dup = comp([st('a', 'A story'), st('a', 'A story again')]);
     expect(dup.flatMap((b) => b.items.map((i) => i.route))).toEqual(['a']);
   });
-  test('higher importance and depth lead; equal weights fall to newer then route', () => {
-    const b = comp([st('x', 'Low', { importance: 2 }), st('y', 'High', { importance: 10, source_count: 12 })]);
+  test('prominence leads when half the list is scored; otherwise fresh news beats old importance and source count', () => {
+    const b = comp([st('x', 'Low', { prominence: 0.2, updated_at: '2026-11-18T12:00:00Z' }), st('y', 'High', { prominence: 0.8, source_count: 12, updated_at: '2026-11-18T12:00:00Z' })]);
     expect(b[0].items[0].route).toBe('y');
+    const fresh = comp([
+      st('old-rich', 'Old rich', { importance: 10, source_count: 126, updated_at: '2026-11-16T12:00:00Z' }),
+      st('new', 'New today', { importance: 1, source_count: 1, updated_at: '2026-11-18T12:00:00Z' }),
+    ]);
+    expect(fresh[0].items[0].route).toBe('new');
     const t = comp([st('b', 'Same', { updated_at: '2026-11-18T10:00:00Z' }), st('a', 'Same', { updated_at: '2026-11-18T10:00:00Z' }), st('c', 'Same', { updated_at: '2026-11-18T12:00:00Z' })]);
     expect(t.flatMap((x) => x.items.map((i) => i.route))[0]).toBe('c');
   });
@@ -233,11 +238,11 @@ describe('F11 compositions', () => {
   test('the three sample days compose differently from one document', () => {
     const c = (d: unknown) => composeFront(parseList(d), { view: 'front', picks: [], category: null, live: parseLiveSections(d), width: 393, now: null, status: 'ready', message: '' });
     const big = c(dayBig);
-    expect(big.composition.startsWith('lead+cluster+pair(stack)+briefs+river')).toBe(true);
+    expect(big.composition.startsWith('colead+cluster+pair(stack)+briefs+river')).toBe(true);
     expect(big.composition.endsWith('opinion')).toBe(true);
-    expect(big.bands[0].items[0].route).toBe('sample-harbor-barrier'); expect(big.bands[0].items[0].size).toBe(34);
+    expect(big.bands[0].items[0].route).toBe('sample-harbor-barrier'); expect(big.bands[0].items[0].size).toBe(27);
     const cluster = big.bands.find((b) => b.module === 'cluster')!;
-    expect(cluster.label).toBe('Developing'); expect(cluster.items.length).toBe(4); expect(cluster.items.every((i) => i.indent)).toBe(true);
+    expect(cluster.label).toBe('Developing'); expect(cluster.items.length).toBe(3); expect(cluster.items.every((i) => i.indent)).toBe(true);
     expect(c(dayEven).composition).toBe('colead+pair+briefs+river+opinion');
     expect(c(dayThin).composition).toBe('pair+river');
   });

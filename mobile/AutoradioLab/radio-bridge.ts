@@ -34,7 +34,7 @@ import { perform } from './radio-model.ts';
 import { voiceFacts, respondsOf, airAddressOf } from './voice-facts.ts';
 import { nowOf, runOf } from './radio-follow.ts';
 import { htmlToText } from './mail-model.ts';
-import { parseList, weight, FRONT_LIMIT, type Story } from './paper-model.ts';
+import { parseList, rankStoriesForRadio, FRONT_LIMIT, type Story } from './paper-model.ts';
 import { listing, heldFront, fetchFrontReply, clearFrontCache } from './paper.ts';
 import { parseEpisodeKey, episodeAddress } from './podcast-model.ts';
 import { cachedCandidates, episodeArtwork } from './podcast.ts';
@@ -275,7 +275,7 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
 /** The radio's copy of a front list: the opening's headlines, the fill (what plays when nothing is ahead: the paper's weight first, the list's order between equals), and the voice's candidates. */
 function useStories(state: Radio, stories: Story[]): void {
   const now = clock.ms;
-  const byWeight = stories.map((s, i) => ({ s, i, w: weight(s, now) })).sort((a, b) => (a.w !== b.w ? b.w - a.w : a.i - b.i)).map((x) => ({ route: x.s.route, title: x.s.title }));
+  const byWeight = rankStoriesForRadio(stories, now).map((s) => ({ route: s.route, title: s.title }));
   state.front = { at: now / 1000, published: {}, versions: {}, lines: stories.slice(0, 10).map((s) => ({ title: s.title, dek: s.dek })), images: new Map(), stories: byWeight };
   for (const story of stories) {
     if (story.updated !== null) state.front.published[story.route] = story.updated / 1000;

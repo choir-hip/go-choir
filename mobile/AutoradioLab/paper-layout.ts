@@ -13,7 +13,7 @@
 // which TypeScript cannot. Line counts may differ by a line from the old phone layout on a headline near a step boundary.
 
 import layoutJson from './layouts/default.json';
-import { type Story, isOpinion, relative, slug, weight } from './paper-model.ts';
+import { type Story, isOpinion, rankStories, relative, slug, weight } from './paper-model.ts';
 
 export type Step = { size: number; weight: number; lineHeight: number };
 type Slot = { span: number; headline: string[]; maxLines: number; dek?: boolean; dekLines?: number; meta?: string };
@@ -67,19 +67,9 @@ export const approxMeasurer: Measurer = (text, size, wt, width) => {
 const FALLBACK_STEP: Step = { size: 17, weight: 600, lineHeight: 1.25 };
 const DISTANT_PAST = Number.NEGATIVE_INFINITY;
 
-/** Stories in rank order: priority (a higher count first), weight, newer, then route; a route twice is kept once. */
+/** Stories in rank order: priority (a higher count first), prominence/newest, then route; a route twice is kept once. */
 export function rank(stories: Story[], now: number, priority: Record<string, number> = {}): Story[] {
-  const seen = new Set<string>();
-  const unique = stories.filter((s) => (seen.has(s.route) ? false : (seen.add(s.route), true)));
-  return unique.sort((a, b) => {
-    const pa = priority[a.route] ?? 0, pb = priority[b.route] ?? 0;
-    if (pa !== pb) return pb - pa;
-    const wa = weight(a, now), wb = weight(b, now);
-    if (wa !== wb) return wb - wa;
-    const ua = a.updated ?? DISTANT_PAST, ub = b.updated ?? DISTANT_PAST;
-    if (ua !== ub) return ub - ua;
-    return a.route < b.route ? -1 : a.route > b.route ? 1 : 0;
-  });
+  return rankStories(stories, now, priority);
 }
 
 export function compose(stories: Story[], width: number, now: number, priority: Record<string, number> = {},

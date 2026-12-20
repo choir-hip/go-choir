@@ -76,6 +76,9 @@ func TestF2_RequestParserRefusals(t *testing.T) {
 		"unknown candidate key": {progBody(func(m map[string]any) {
 			m["candidates"] = []any{map[string]any{"route": "a", "version": 1, "title": "t", "dek": "d", "html": "x"}}
 		}), http.StatusBadRequest},
+		"bad candidate updated_at": {progBody(func(m map[string]any) {
+			m["candidates"] = []any{map[string]any{"route": "a", "version": 1, "title": "t", "dek": "d", "updated_at": "yesterday"}}
+		}), http.StatusBadRequest},
 	} {
 		rec, _ := progPost(rt, c.body)
 		if rec.Code != c.want {
@@ -128,6 +131,26 @@ func TestF3_CandidateBounds(t *testing.T) {
 		if rec.Code != c.want {
 			t.Errorf("%s: status %d, want %d: %.200s", name, rec.Code, c.want, rec.Body.String())
 		}
+	}
+}
+
+func TestF2_CandidateUpdateAgeReachesThePrompt(t *testing.T) {
+	rt, fake := radioRuntime(t, twoStoryScript())
+	rec, _ := progRun(t, rt, progBody(func(m map[string]any) {
+		c := progCandidates()
+		c[0]["updated_at"] = "2026-11-13T06:40:00Z"
+		c[1]["updated_at"] = "2026-11-15T05:40:00Z"
+		m["candidates"] = c
+	}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a dated candidate refused the programme: %d", rec.Code)
+	}
+	u := fake.calls[0].req.StableUser
+	if !strings.Contains(u, "updated: 2026-11-13 06:40 UTC (2 days ago)") {
+		t.Errorf("the prompt does not show the old candidate's age:\n%s", u)
+	}
+	if !strings.Contains(u, "updated: 2026-11-15 05:40 UTC (1 hour ago)") {
+		t.Errorf("the prompt does not show the fresh candidate's age:\n%s", u)
 	}
 }
 

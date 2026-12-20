@@ -40,7 +40,7 @@ beforeEach(() => {
 });
 
 describe('the candidates', () => {
-  test('W1 weight first, bounded, valid routes, told routes skipped, text on the first ten', () => {
+  test('W1 freshness first, bounded, valid routes, told routes skipped, text on the first ten', () => {
     const rows = [row('/pub/low', { importance: 1 }), row('/pub/high', { importance: 10 }), row('/pub/has space'), row('/pub/at@v1'), row('/pub/nodek', { dek: '' }), row('/pub/high')];
     const c = fromFront(front(rows), NOW.getTime());
     expect(c.map((x) => x.route)).toEqual(['/pub/high', '/pub/low']);
@@ -51,6 +51,19 @@ describe('the candidates', () => {
     expect(many.length).toBe(40);
     const body = candidateBody(many, Object.fromEntries(many.map((m) => [m.route, ['Words.']])), []);
     expect(body.slice(0, 10).every((b) => b.text === 'Words.')).toBe(true); expect(body[10].text).toBeUndefined();
+    expect((body[0] as { updated_at?: string }).updated_at).toBe('2023-11-14T20:00:00.000Z');
+  });
+  test('W1 old stories, however many sources, do not crowd out fresh news; the age travels with each candidate', () => {
+    const rows = [
+      row('/pub/old-rich', { source_count: 126, importance: 10, updated_at: '2023-11-12T20:00:00Z' }),
+      row('/pub/new', { source_count: 1, importance: 1, updated_at: '2023-11-14T21:00:00Z' }),
+      row('/pub/marked', { source_count: 5, promo: true, updated_at: '2023-11-14T21:30:00Z' }),
+    ];
+    const c = fromFront(front(rows), NOW.getTime());
+    expect(c.map((x) => x.route)).toEqual(['/pub/marked', '/pub/new', '/pub/old-rich']);
+    const body = candidateBody(c, {}, []);
+    expect((body[0] as { updated_at?: string }).updated_at).toBe('2023-11-14T21:30:00.000Z');
+    expect((body[1] as { updated_at?: string }).updated_at).toBe('2023-11-14T21:00:00.000Z');
   });
   test('W1 text is cut at a paragraph that fits in 8 KB', () => {
     const p = 'x'.repeat(3000);

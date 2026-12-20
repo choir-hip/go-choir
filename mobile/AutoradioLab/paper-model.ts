@@ -16,6 +16,7 @@ export type Entity = { id: string; label: string };
 export type Story = {
   route: string; title: string; dek: string; section: string; words: number; importance: number; sources: number;
   versions: number; updated: number | null; kind: string; author: string; entities: Entity[]; sections: string[];
+  prominence: number | null; promo: boolean;
   image?: StoryImage;
 };
 
@@ -61,11 +62,13 @@ export function parseStory(o: unknown): Story | null {
     for (const e of o.entities) if (isObj(e) && typeof e.id === 'string' && str(e.label) !== '') entities.push({ id: e.id, label: str(e.label) });
   }
   const image = storyImage(o.image_url, o.image_alt);
+  const prom = typeof o.prominence === 'number' && Number.isFinite(o.prominence) && o.prominence >= 0 && o.prominence <= 1 ? o.prominence : null;
   return {
     route, title, dek: tidy(str(o.dek)), section: str(o.section), words: int(o.words) ?? 0, importance: int(o.importance) ?? 5,
     sources: int(o.source_count) ?? 0, versions: Math.max(1, int(o.version_count) ?? 1), updated: parseDate(o.updated_at),
     kind: str(o.kind), author: str(o.author), entities,
     sections: Array.isArray(o.sections) ? o.sections.filter((x): x is string => typeof x === 'string' && x !== '') : [],
+    prominence: prom, promo: o.promo === true,
     ...(image ? { image } : {}),
   };
 }
@@ -80,14 +83,87 @@ export function parseList(body: unknown): Story[] {
 
 export function isOpinion(s: Story): boolean { return s.kind.toLowerCase() === 'opinion' || s.section.toLowerCase() === 'opinion'; }
 
-/** Importance, lifted by depth (sources) and decayed by age, in the manner of the web's ranking. */
+// Ranking, matching the web/server rule (frontend/src/lib/autopaper.ts,
+// internal/frontrank): when at least half the rows carry a normalized
+// multi-horizon prominence score, score by prominence x depth x 24-hour decay;
+// otherwise rank by recency (with a small version lift for fresh updates).
+// Subjective 1-10 importance is retired and is never used. The paper used to
+// weight old, heavily sourced stories above new ones and the radio let them
+// crowd out the day's news.
+export const FRONT_PROMINENCE_HALF_LIFE_MS = 24 * 60 * 60 * 1000;
+export const FRONT_DEFAULT_PROMINENCE = 0.4;
+export const FRONT_THIN_WORDS = 150;
+const FRONT_FRESH_WINDOW_MS = 6 * 60 * 60 * 1000;
+const FRONT_VERSION_LIFT_MS = 45 * 60 * 1000;
+const FRONT_MAX_LIFTED_VERSIONS = 4;
+const FRESH_NEWS_MS = 24 * 60 * 60 * 1000;
+
+export function storyProminence(s: Story): number | null {
+  return typeof s.prominence === 'number' && Number.isFinite(s.prominence) && s.prominence >= 0 && s.prominence <= 1 ? s.prominence : null;
+}
+
+export function usesProminenceRank(stories: Story[]): boolean {
+  if (stories.length === 0) return false;
+  return stories.filter((s) => storyProminence(s) !== null).length * 2 >= stories.length;
+}
+
+export function depthFactor(s: Story): number {
+  let factor = 1;
+  if (s.sources === 1) factor *= 0.5;
+  else if (s.sources === 2) factor *= 0.75;
+  if (s.words > 0 && s.words < FRONT_THIN_WORDS) factor *= 0.8;
+  return factor;
+}
+
+export function isDemotedStory(s: Story): boolean {
+  return s.promo === true || /^\s*open a story/i.test(s.title);
+}
+
+/** The rank magnitude used by layout conditions: prominence when scored, otherwise freshness. */
 export function weight(s: Story, now: number): number {
-  const imp = Math.min(Math.max(s.importance, 1), 10) / 10;
-  const depth = s.sources <= 2 ? 0.75 : 1 + 0.1 * Math.min(Math.log2(s.sources / 3), 3);
-  let recency = 1;
-  if (s.updated !== null) recency = Math.pow(0.5, Math.max(0, now - s.updated) / 1000 / (24 * 3600));
-  const w = imp * depth * (0.6 + 0.4 * recency);
+  if (s.updated === null) return 0;
+  const age = Math.max(0, now - s.updated);
+  if (storyProminence(s) !== null) {
+    const w = (storyProminence(s) as number) * depthFactor(s) * Math.pow(0.5, age / FRONT_PROMINENCE_HALF_LIFE_MS);
+    return Number.isFinite(w) ? w : 0;
+  }
+  const extra = Math.max(0, Math.floor(s.versions) - 1);
+  const lift = age <= FRONT_FRESH_WINDOW_MS ? Math.min(extra, FRONT_MAX_LIFTED_VERSIONS) * FRONT_VERSION_LIFT_MS : 0;
+  const w = Math.pow(0.5, Math.max(0, now - (s.updated + lift)) / FRONT_PROMINENCE_HALF_LIFE_MS);
   return Number.isFinite(w) ? w : 0;
+}
+
+/** The stories in front-page order, most prominent or newest first (ties: newer, then route). */
+export function rankStories(stories: Story[], now: number, priority: Record<string, number> = {}): Story[] {
+  const seen = new Set<string>();
+  const unique = stories.filter((s) => (seen.has(s.route) ? false : (seen.add(s.route), true)));
+  const byProminence = usesProminenceRank(unique);
+  const score = (s: Story): number => {
+    if (s.updated === null) return Number.NEGATIVE_INFINITY;
+    if (!byProminence) return weight(s, now);
+    const age = Math.max(0, now - s.updated);
+    return (storyProminence(s) ?? FRONT_DEFAULT_PROMINENCE) * depthFactor(s) * Math.pow(0.5, age / FRONT_PROMINENCE_HALF_LIFE_MS);
+  };
+  return unique.map((s, i) => ({ s, i, score: score(s), demoted: byProminence && isDemotedStory(s) ? 1 : 0 }))
+    .sort((a, b) => {
+      const pa = priority[a.s.route] ?? 0, pb = priority[b.s.route] ?? 0;
+      if (pa !== pb) return pb - pa;
+      if (a.demoted !== b.demoted) return a.demoted - b.demoted;
+      if (a.score !== b.score) return a.score > b.score ? -1 : 1;
+      const ua = a.s.updated ?? Number.NEGATIVE_INFINITY, ub = b.s.updated ?? Number.NEGATIVE_INFINITY;
+      if (ua !== ub) return ub - ua;
+      return a.s.route < b.s.route ? -1 : a.s.route > b.s.route ? 1 : 0;
+    })
+    .map((x) => x.s);
+}
+
+/** Radio order: today's stories first, older ones only after them, each group in rank order. */
+export function rankStoriesForRadio(stories: Story[], now: number): Story[] {
+  const ranked = rankStories(stories, now);
+  if (!(now > 0)) return ranked;
+  const fresh: Story[] = [], older: Story[] = [];
+  for (const s of ranked) (s.updated !== null && now - s.updated <= FRESH_NEWS_MS ? fresh : older).push(s);
+  return [...fresh, ...older];
 }
 
 // ---- text helpers

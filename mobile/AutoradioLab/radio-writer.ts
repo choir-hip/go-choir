@@ -5,7 +5,7 @@
 import { lapYield, lap } from './lap.ts';
 import { cutBytes, oneLine, paperStory } from './runsheet-entries.ts';
 import { AHEAD_FLOOR_SECONDS, StretchDecoder, askOutcome, entryFrom, placeOp, plainWords, shouldAskMore, toldRoutes, type Incoming } from './programme-model.ts';
-import { parseStory, weight } from './paper-model.ts';
+import { parseStory, rankStoriesForRadio, type Story } from './paper-model.ts';
 import { candidateJSON, candidates as takeCandidates, merged, title as takeTitle, type Kept, type Take } from './takes.ts';
 import { usable, type Clip } from './clips.ts';
 import type { ClipInfo } from './programme-model.ts';
@@ -15,32 +15,37 @@ import type { Entry } from './runsheet-model.ts';
 export const MAX_ITEMS = 40, MAX_TEXT_ITEMS = 10, MAX_TITLE_BYTES = 300, MAX_DEK_BYTES = 1000, MAX_TEXT_BYTES = 8 * 1024, MAX_ROUTE_BYTES = 256;
 export const PROGRAMME_PATH = '/api/autoradio/programme';
 
-export type Candidate = { route: string; version: number; title: string; dek: string; text?: string };
+export type Candidate = { route: string; version: number; title: string; dek: string; text?: string; updatedAt?: number | null };
 const obj = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 export const validRoute = (r: string): boolean => r !== '' && new TextEncoder().encode(r).length <= MAX_ROUTE_BYTES && !/[@#\s\u0000-\u001f\u007f-\u009f]/.test(r);
 
-/** The candidates from the front list (the paper's weight first). `skipping`: routes already told in this listening. `onlyRoutes`: a list handed over, in its order. */
+/** The candidates from the front list (the paper's prominence/newest order, today's news before older stories). `skipping`: routes already told in this listening. `onlyRoutes`: a list handed over, in its order. */
 export function fromFront(front: unknown, now: number, skipping: Set<string> = new Set(), onlyRoutes?: string[]): Candidate[] {
   const rows = Array.isArray(obj(front).stories) ? (obj(front).stories as unknown[]) : [];
-  const scored: { w: number; c: Candidate }[] = [];
+  const parsed: { s: Story; row: Record<string, unknown> }[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
     const s = parseStory(row);
     if (!s || !validRoute(s.route) || skipping.has(s.route) || seen.has(s.route)) continue;
     seen.add(s.route);
+    parsed.push({ s, row: obj(row) });
+  }
+  const n = (r: Record<string, unknown>, k: string): number | undefined => (typeof r[k] === 'number' && Number.isFinite(r[k]) ? Math.trunc(r[k] as number) : undefined);
+  const candidates: Candidate[] = [];
+  for (const s of rankStoriesForRadio(parsed.map((x) => x.s), now)) {
     const title = cutBytes(oneLine(s.title), MAX_TITLE_BYTES), dek = cutBytes(oneLine(s.dek), MAX_DEK_BYTES);
     if (title === '' || dek === '') continue;
-    const r = obj(row), n = (k: string): number | undefined => (typeof r[k] === 'number' && Number.isFinite(r[k]) ? Math.trunc(r[k] as number) : undefined);
-    scored.push({ w: weight(s, now), c: { route: s.route, version: Math.max(1, n('latest_revision') ?? n('version_count') ?? 1), title, dek } });
+    const row = parsed.find((x) => x.s.route === s.route)?.row ?? {};
+    candidates.push({ route: s.route, version: Math.max(1, n(row, 'latest_revision') ?? n(row, 'version_count') ?? 1), title, dek, updatedAt: s.updated });
   }
   if (onlyRoutes) {
-    const by = new Map(scored.map((x) => [x.c.route, x.c]));
+    const by = new Map(candidates.map((c) => [c.route, c]));
     const told = new Set<string>(), out: Candidate[] = [];
     for (const r of onlyRoutes) { const c = by.get(r); if (c && !told.has(r)) { told.add(r); out.push(c); } }
     return out.slice(0, MAX_ITEMS);
   }
-  return scored.map((x, i) => ({ ...x, i })).sort((a, b) => (a.w !== b.w ? b.w - a.w : a.i - b.i)).map((x) => x.c).slice(0, MAX_ITEMS);
+  return candidates.slice(0, MAX_ITEMS);
 }
 
 /** The radio never waits: what plays when nothing is ahead. The paper's front stories (in the order given: the paper's weight first) that the sheet does not already hold, as entries the phone places
@@ -121,6 +126,10 @@ export function candidateBody(items: Candidate[], texts: Record<string, string[]
   const stories = items.slice(0, MAX_ITEMS).map((c, i) => {
     const t = i < MAX_TEXT_ITEMS ? shapeText(texts[c.route] ?? []) : undefined;
     const o: Record<string, unknown> = { route: c.route, version: c.version, title: c.title, dek: c.dek };
+    if (typeof c.updatedAt === 'number' && Number.isFinite(c.updatedAt)) {
+      const at = new Date(c.updatedAt);
+      if (!Number.isNaN(at.getTime())) o.updated_at = at.toISOString();
+    }
     if (t) o.text = t;
     const k = (clips.get(c.route) ?? []).map(clipBody).filter((x): x is Record<string, unknown> => x !== null);
     if (k.length) o.clips = k;

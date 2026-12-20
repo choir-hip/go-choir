@@ -297,6 +297,9 @@ func (c *programmeCall) frame(in *programmeInput, local string) (stable, volatil
 				continue
 			}
 			line("ref: %s", cand.ref)
+			if u := c.candidateUpdatedLabel(cand.UpdatedAt); u != "" {
+				line("updated: %s", u)
+			}
 			_, cv, _ := strings.Cut(strings.TrimPrefix(cand.ref, "pub:"+cand.Route), "@v")
 			if !in.heardUnavailable {
 				line("%s", in.heardMarks[cand.ref].line(cv, in.heardLoc, time.Now()))
@@ -477,6 +480,51 @@ func boundText(s string, max int) string {
 		cut--
 	}
 	return s[:cut] + " [truncated]"
+}
+
+// candidateUpdatedLabel renders a candidate's update time next to its age
+// relative to the request's local time (or the server clock when the request
+// carried none), so the desk can tell fresh news from an older story.
+func (c *programmeCall) candidateUpdatedLabel(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	at, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return "unknown"
+	}
+	ref := time.Now()
+	if c.req.LocalTime != "" {
+		if t, err := time.Parse(time.RFC3339, c.req.LocalTime); err == nil {
+			ref = t
+		}
+	}
+	age := ref.Sub(at)
+	var rel string
+	switch {
+	case age < 0:
+		rel = "in the future"
+	case age < time.Minute:
+		rel = "just now"
+	case age < time.Hour:
+		rel = fmt.Sprintf("%d min ago", int(age/time.Minute))
+	case age < 24*time.Hour:
+		n := int(age / time.Hour)
+		if n == 1 {
+			rel = "1 hour ago"
+		} else {
+			rel = fmt.Sprintf("%d hours ago", n)
+		}
+	default:
+		n := int(age / (24 * time.Hour))
+		if n == 1 {
+			rel = "1 day ago"
+		} else {
+			rel = fmt.Sprintf("%d days ago", n)
+		}
+	}
+	return at.UTC().Format("2006-01-02 15:04") + " UTC (" + rel + ")"
 }
 
 // localTime renders the request's local time in the listener's zone.
