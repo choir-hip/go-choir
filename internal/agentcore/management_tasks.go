@@ -41,7 +41,7 @@ const managementTaskDeadline = 10 * time.Minute
 
 // managementTaskSlots is K (O7, S2b): how many tasks run at once on this
 // computer; the rest queue, never refused. It is the runtime config's
-// ManagementTaskSlots (default 4, at most 8), a bound on guest memory, not on
+// ManagementTaskSlots (default 8, at most 8), a bound on guest memory, not on
 // model calls. Concurrent tasks
 // are kept coherent by the store, not by K: the lease and the disposition
 // index (one capture, one disposition) and the story-library head (an open
@@ -328,7 +328,7 @@ func (rt *Runtime) startQueuedManagementTasks(ctx context.Context, ownerID, comp
 		if len(queued) > 0 {
 			oldest = now.Sub(queued[0].CreatedAt).Seconds()
 		}
-		log.Printf("runtime: management task queue: queued=%d oldest_age_s=%.0f running=%d slots=%d computer=%s", len(queued), oldest, busy, slots, computerID)
+		log.Printf("runtime: management task queue: queued=%d oldest_age_s=%.0f running=%d slots=%d queued_captures=%d computer=%s", len(queued), oldest, busy, slots, queuedCaptureCount(queued), computerID)
 		rt.managementTaskLastQueueLog = now
 	}
 	var first *types.RunRecord
@@ -352,6 +352,18 @@ func (rt *Runtime) startQueuedManagementTasks(ctx context.Context, ownerID, comp
 	return first, nil
 }
 
+// queuedCaptureCount is how many captures the queued tasks lease, so the queue
+// line says whether the queue is single-capture tasks or full ones
+// (docs/problems/management-task-queue-backlog-2026-12-20.md: 43% of the
+// paper's started tasks held one capture and cost nearly as much as twelve).
+func queuedCaptureCount(queued []types.ManagementTask) int {
+	n := 0
+	for _, task := range queued {
+		n += len(task.LeasedCaptures)
+	}
+	return n
+}
+
 // managementTaskQueueLogEvery spaces the queue line.
 const managementTaskQueueLogEvery = time.Minute
 
@@ -360,6 +372,48 @@ func (rt *Runtime) managementTaskClock() time.Time {
 		return rt.managementTaskNow()
 	}
 	return time.Now()
+}
+
+// requestManagementTaskStart starts queued tasks into the slot a task run's
+// end just freed, without waiting for the durable start wake the closure
+// minted. That wake crosses the shared wake sweep, which dispatches one wake
+// at a time (about 2 s each on the paper) behind every desk's wakes: 286 task
+// wakes waited 1 to 4 minutes each in 7.2 hours, and the paper's tasks held
+// 3.07 of 4 slots on average with 2,700 queued
+// (docs/problems/management-task-queue-backlog-2026-12-20.md). The wake stays
+// as the backstop (a crash or a stopped runtime leaves the work to it, and a
+// crash boot starts nothing): this is live work after a live run's end, never
+// a boot's. The starter is idempotent, so the wake that arrives later finds
+// the slots full and does nothing.
+//
+// It never runs inline: the caller is a run's end, and the starter itself
+// closes dead rows (managementTaskHoldsSlot) under its own lock.
+func (rt *Runtime) requestManagementTaskStart(ownerID, computerID string) {
+	if rt == nil || rt.store == nil || rt.managementTaskRefillOff {
+		return
+	}
+	rt.deliveryHooksMu.RLock()
+	canStart := rt.dispatchActor != nil
+	rt.deliveryHooksMu.RUnlock()
+	if !canStart {
+		return
+	}
+	stop := rt.backgroundStop()
+	select {
+	case <-stop:
+		return
+	default:
+	}
+	go func() {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		if _, err := rt.startQueuedManagementTasks(context.Background(), ownerID, computerID); err != nil {
+			log.Printf("runtime: management tasks: start after a run's end: %v", err)
+		}
+	}()
 }
 
 // managementTaskClaimGrace bounds a claim with no bound run: claim, run
@@ -413,6 +467,7 @@ type managementTaskObservability struct {
 	ConfiguredSlots  int     `json:"configured_slots"`
 	Running          int     `json:"running"`
 	Queued           int     `json:"queued"`
+	QueuedCaptures   int     `json:"queued_captures"`
 	OldestQueuedAgeS float64 `json:"oldest_queued_age_s,omitempty"`
 	Error            string  `json:"error,omitempty"`
 }
@@ -433,7 +488,7 @@ func (rt *Runtime) managementTaskObservability(ctx context.Context, ownerID, com
 		out.Error = err.Error()
 		return out
 	}
-	out.Running, out.Queued = len(running), len(queued)
+	out.Running, out.Queued, out.QueuedCaptures = len(running), len(queued), queuedCaptureCount(queued)
 	if len(queued) > 0 {
 		out.OldestQueuedAgeS = time.Since(queued[0].CreatedAt).Round(100 * time.Millisecond).Seconds()
 	}

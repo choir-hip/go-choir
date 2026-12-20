@@ -1512,6 +1512,7 @@ func (rt *Runtime) closeRoundsOfEndedRun(ctx context.Context, rec *types.RunReco
 		// dispositions (R2-8), not a bare closure; the store decides from
 		// that Report whether the parent wakes (R2-3).
 		rt.closeManagementTaskOfEndedRun(ctx, rec)
+		rt.requestManagementTaskStart(rec.OwnerID, rec.ComputerID)
 		return
 	}
 	profile := agentProfileForRun(rec)

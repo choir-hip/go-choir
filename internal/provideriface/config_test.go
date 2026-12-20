@@ -52,13 +52,19 @@ func TestNormalizeConfigDerivesDefaults(t *testing.T) {
 }
 
 // K, the management task slots (management delegation S2b, FM30): unset or
-// below 1 is the default 4, a large value is capped, and the env sets it.
+// below 1 is the default 8, a large value is capped, and the env sets it.
+// The default was 4 until 2026-12-20: the paper's arrivals (27 tasks an hour)
+// at its cost (648 slot-seconds a task) need 4.9 slots, so 4 could not keep
+// up even fully busy (docs/problems/management-task-queue-backlog-2026-12-20.md).
 func TestManagementTaskSlotsDefaultEnvAndBounds(t *testing.T) {
-	if DefaultManagementTaskSlots != 4 {
-		t.Fatalf("DefaultManagementTaskSlots = %d, want 4 (O7)", DefaultManagementTaskSlots)
+	if DefaultManagementTaskSlots != 8 {
+		t.Fatalf("DefaultManagementTaskSlots = %d, want 8", DefaultManagementTaskSlots)
+	}
+	if DefaultManagementTaskSlots < 5 {
+		t.Fatalf("DefaultManagementTaskSlots = %d, below the 4.9 slots the paper's arrivals need", DefaultManagementTaskSlots)
 	}
 	if got := NormalizeConfig(Config{}).ManagementTaskSlots; got != DefaultManagementTaskSlots {
-		t.Fatalf("default slots = %d, want 4", got)
+		t.Fatalf("default slots = %d, want 8", got)
 	}
 	if got := NormalizeConfig(Config{ManagementTaskSlots: -2}).ManagementTaskSlots; got != DefaultManagementTaskSlots {
 		t.Fatalf("negative slots = %d, want the default", got)

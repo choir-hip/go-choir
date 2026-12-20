@@ -18,7 +18,11 @@ import (
 // Failure list (docs/problems/captures-dropped-and-stalled-2026-11-24.md):
 // T1 a management task's run waits for a shared dispatcher slot while other
 // desks hold them all, so the task holds a task slot with no running run;
-// T2 the task lane is narrower than the most task slots a computer may have.
+// T2 the task lane is narrower than the most task slots a computer may have;
+// T3 (2026-12-20) the lane is exactly as wide as the most task slots, so the
+// activations that are not live runs (a start wake, a closed task's late
+// deadline updates) fill it: the paper's claimed tasks waited 2 to 14 minutes
+// for a lane slot with 7.9 of 8 slots held while about 3.8 tasks were open.
 
 // TestTaskRunsStartWhileOtherDesksHoldEverySharedSlot (T1): with the
 // dispatcher the adapter really runs, every shared slot held by another
@@ -96,8 +100,8 @@ func TestTaskRunsStartWhileOtherDesksHoldEverySharedSlot(t *testing.T) {
 func TestKernelDispatcherHasTheTaskLane(t *testing.T) {
 	for _, lane := range kernelDispatcherOptions("sink").Lanes {
 		if lane.Prefix == types.TaskInboxDesk+":" {
-			if lane.MaxConcurrent < provideriface.MaxManagementTaskSlots {
-				t.Fatalf("task lane MaxConcurrent = %d, below the most task slots %d: a claimed task could wait", lane.MaxConcurrent, provideriface.MaxManagementTaskSlots)
+			if lane.MaxConcurrent < 2*provideriface.MaxManagementTaskSlots {
+				t.Fatalf("task lane MaxConcurrent = %d, below twice the most task slots %d: wakes and late updates share the lane with the runs, and a claimed task could wait", lane.MaxConcurrent, 2*provideriface.MaxManagementTaskSlots)
 			}
 			return
 		}

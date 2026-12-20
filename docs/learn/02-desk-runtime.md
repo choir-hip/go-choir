@@ -77,7 +77,7 @@ the trade-off field guide in
    (`problem` (`management-serial-turn-blocks-paper-2026-10-14.md`, in git history prior to 2026-12-16)).
    S2a and S2b (on `origin/main`) let management delegate capture intake
    to *management tasks*: bounded sub-agents with their own run, session
-   and inbox, K = 4 at once, coordinated by store preconditions rather
+   and inbox, K = 8 at once (4 until 2026-12-20), coordinated by store preconditions rather
    than locks held across model calls.
 6. **A crash restart ends work; a planned restart may resume it once.**
    The host writes a durable marker before a planned restart; the next
@@ -966,7 +966,8 @@ captures undisposed after 34 minutes, queue wait p50 425 s
 (`problem` (`management-intake-backlog-at-28-sources-2026-10-14.md`, in git history prior to 2026-12-16)).
 S2b (commit 433ce4d6e on `origin/main`) runs K tasks at once:
 
-- **K = 4 by default, at most 8**
+- **K = 8 by default, at most 8** (4 until 2026-12-20, when the paper's
+  arrivals needed 4.9 slots: [the backlog record](../problems/management-task-queue-backlog-2026-12-20.md))
   (`provideriface.NormalizeManagementTaskSlots`,
   `RUNTIME_MANAGEMENT_TASK_SLOTS`).
 - **A durable slot starter.** `startQueuedManagementTasks` holds a mutex,

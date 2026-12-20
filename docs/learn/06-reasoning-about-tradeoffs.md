@@ -1029,7 +1029,7 @@ yield, which the record does not state).
 
 S2b (433ce4d6e, code) raises μ with bounded concurrency:
 `managementTaskSlots` in `internal/agentcore/management_tasks.go` returns
-K (default 4, at most 8), "the rest queue, never refused". Read its
+K (default 8 since 2026-12-20, 4 before; at most 8), "the rest queue, never refused". Read its
 comment for the three things that make concurrency safe here: "Concurrent
 tasks are kept coherent by the store, not by K: the lease and the
 disposition index (one capture, one disposition) and the story-library

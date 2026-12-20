@@ -208,6 +208,10 @@ type Runtime struct {
 	// managementTaskNow replaces the queue log's clock in tests; nil is
 	// time.Now.
 	managementTaskNow func() time.Time
+	// managementTaskRefillOff is set by tests that start tasks by hand, so a
+	// run's end does not also start the next one (requestManagementTaskStart).
+	// Nothing in the product sets it.
+	managementTaskRefillOff bool
 	// managementTaskLastQueueLog is when the queue line was last logged;
 	// guarded by managementTaskStartMu.
 	managementTaskLastQueueLog time.Time
@@ -2337,6 +2341,9 @@ func (rt *Runtime) terminalizeRun(ctx context.Context, runID, ownerID, reason st
 	// activation's own error path finds the stored state terminal and
 	// skips the post-turn hook (management delegation R2-8, R2-20).
 	rt.closeManagementTaskOfEndedRun(context.Background(), &rec)
+	if isManagementTaskRun(&rec) {
+		rt.requestManagementTaskStart(rec.OwnerID, rec.ComputerID)
+	}
 	return nil
 }
 

@@ -100,3 +100,42 @@ func TestWaitLineIsQuietForAShortWaitAndCapsKinds(t *testing.T) {
 		t.Errorf("queuedKinds = %q, want the first four and a count of the rest", got)
 	}
 }
+
+// docs/problems/management-task-queue-backlog-2026-12-20.md: the paper's task
+// lane showed slots=8/8 with cause=noroom for 2 to 14 minutes while only about
+// 3.8 task rows were open, and the line could not say who held the other four.
+// A no-room line now names the activations holding the lane (or the shared
+// slots), oldest first, with how long each has run. Observation only: the
+// holders are read under the lock the line already takes, and no scheduling
+// decision reads them.
+func TestNoRoomWaitLineNamesWhoHoldsTheLane(t *testing.T) {
+	d, handled := waitCauseDispatcher(t, DispatcherOptions{MaxConcurrent: 8, Lanes: []Lane{{Prefix: "agent:", MaxConcurrent: 2}}})
+	d.running["agent:old"] = time.Now().Add(-9 * time.Minute)
+	d.running["agent:new"] = time.Now().Add(-30 * time.Second)
+	d.running["other:shared"] = time.Now().Add(-time.Hour) // another lane: not named
+	d.dispatchPending(context.Background())
+	if handled.Load() != 0 {
+		t.Fatal("an agent with no free lane slot was activated")
+	}
+	line, ok := d.activationWaitLine("agent:a", []Update{{UpdateID: "u1", Kind: "k", CreatedAt: time.Now().Add(-2 * time.Minute)}}, time.Now())
+	if !ok {
+		t.Fatal("no wait line for a 2 minute wait")
+	}
+	for _, want := range []string{"cause=noroom", "slots=2/2", "holders=agent:old(9m0s),agent:new(30s)"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("no-room wait line %q lacks %q", line, want)
+		}
+	}
+	if strings.Contains(line, "other:shared") {
+		t.Errorf("wait line %q names a holder of another lane", line)
+	}
+	// A wait for another reason names no holders.
+	delete(d.running, "agent:old")
+	delete(d.running, "agent:new")
+	d.heldUntil["agent:a"] = time.Now().Add(time.Minute)
+	d.dispatchPending(context.Background())
+	held, _ := d.activationWaitLine("agent:a", []Update{{UpdateID: "u1", Kind: "k", CreatedAt: time.Now().Add(-2 * time.Minute)}}, time.Now())
+	if strings.Contains(held, "holders=") {
+		t.Errorf("a held agent's wait line names holders: %q", held)
+	}
+}

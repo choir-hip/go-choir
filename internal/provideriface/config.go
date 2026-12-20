@@ -61,10 +61,15 @@ const (
 	// /internal/platform/edges to corpusd.
 	DefaultCorpusdURL = "http://127.0.0.1:8082"
 
-	// DefaultManagementTaskSlots is K (management delegation O7, S2b): four
-	// tasks at once, as research children and intake labels. Each task is
-	// a desk worker (about 17 MiB).
-	DefaultManagementTaskSlots = 4
+	// DefaultManagementTaskSlots is K (management delegation O7, S2b): how
+	// many tasks run at once. It was 4 until 2026-12-20, when the paper's
+	// arrivals (27 tasks an hour) at its measured cost (648 slot-seconds a
+	// task) needed 4.9 slots: 4 could not keep up even fully busy, and the
+	// queue stood at 2,780 tasks, 2.7 days old
+	// (docs/problems/management-task-queue-backlog-2026-12-20.md). It is
+	// the cap, which the change log had already described as the width of a
+	// task's dispatcher lane. Each task is a desk worker (about 17 MiB).
+	DefaultManagementTaskSlots = 8
 	// MaxManagementTaskSlots caps K for guest memory.
 	MaxManagementTaskSlots = 8
 )

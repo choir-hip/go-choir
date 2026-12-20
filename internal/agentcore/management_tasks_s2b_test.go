@@ -155,7 +155,7 @@ choir.Done("declined")`, true
 func TestConcurrentTasksOpenOneStoryForOneEvent(t *testing.T) {
 	f := newDelegationFixture(t, "owner-task-race")
 	ctx := context.Background()
-	f.rt.cfg.ManagementTaskSlots = 0 // unset: the default K = 4
+	f.rt.cfg.ManagementTaskSlots = 0 // unset: the default K = 8
 	if got := f.rt.managementTaskSlots(); got != provideriface.DefaultManagementTaskSlots {
 		t.Fatalf("default slots = %d", got)
 	}

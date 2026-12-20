@@ -758,6 +758,10 @@ func (d *Dispatcher) activationWaitLine(agentID string, pending []Update, now ti
 		limit = max(d.opts.Lanes[lane].MaxConcurrent, 1)
 	}
 	slots, due := d.runningInLocked(lane), d.dueAgents
+	var holders string
+	if skipped && note.cause == skipCauseNoRoom {
+		holders = d.laneHoldersLocked(lane, now)
+	}
 	d.mu.Unlock()
 	cause := "none"
 	if skipped {
@@ -765,10 +769,50 @@ func (d *Dispatcher) activationWaitLine(agentID string, pending []Update, now ti
 		if !note.holderStarted.IsZero() {
 			cause += fmt.Sprintf(" holder_for=%s", now.Sub(note.holderStarted).Round(time.Second))
 		}
+		if holders != "" {
+			cause += " holders=" + holders
+		}
 	}
 	return fmt.Sprintf("dispatcher: activation wait agent=%s waited=%s updates=%d slots=%d/%d due_agents=%d cause=%s kinds=%s",
 		actorLogName(agentID), now.Sub(oldest).Round(time.Second), len(pending), slots, limit, due, cause, queuedKinds(pending)), true
 }
+
+// laneHoldersLocked names the in-flight activations of a lane (-1: the shared
+// slots), longest running first, at most laneHoldersShown of them, as
+// "name(age),name(age),+N". A no-room wait line carries it so a full lane
+// says who fills it (docs/problems/management-task-queue-backlog-2026-12-20.md:
+// the task lane held 7.9 of 8 slots while about 3.8 tasks were open).
+// Observation only. Callers hold d.mu.
+func (d *Dispatcher) laneHoldersLocked(lane int, now time.Time) string {
+	type holder struct {
+		name    string
+		started time.Time
+	}
+	var held []holder
+	for id, started := range d.running {
+		if d.laneOf(id) == lane {
+			held = append(held, holder{actorLogName(id), started})
+		}
+	}
+	sort.Slice(held, func(i, j int) bool {
+		if !held[i].started.Equal(held[j].started) {
+			return held[i].started.Before(held[j].started)
+		}
+		return held[i].name < held[j].name
+	})
+	var parts []string
+	for i, h := range held {
+		if i == laneHoldersShown {
+			parts = append(parts, fmt.Sprintf("+%d", len(held)-laneHoldersShown))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s(%s)", h.name, now.Sub(h.started).Round(time.Second)))
+	}
+	return strings.Join(parts, ",")
+}
+
+// laneHoldersShown bounds the holders a wait line names.
+const laneHoldersShown = 8
 
 // queuedKinds counts the pending updates by kind, most first, at most four
 // kinds: "inbox_record:3,coagent_result:1".
