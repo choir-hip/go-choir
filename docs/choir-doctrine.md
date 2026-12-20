@@ -697,7 +697,7 @@ universal approval gate. Restore remains acceptance-fenced and scoped (VM-local
 + release IN; platform/cycle OUT). Computer-surface frontend is IN by
 `C15`/`I25`; the host-global SPA is current non-conformance.
 
-The self-development gate is sequenced by [the campaign](definitions/choir-campaign-2026-11-27.md) (replacing retired `docs/archive/ACTIVE.md`), not here. Until it
+The self-development gate is sequenced by [the campaign](definitions/choir-campaign.md) (replacing retired `docs/archive/ACTIVE.md`), not here. Until it
 passes with deployed proof, do not teach "effects remain OFF forever" as the
 destination; teach it as the gate before policy-governed effects.
 Self-development is only real when built on precommitment scoring (owner,

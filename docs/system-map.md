@@ -537,7 +537,7 @@ ledger of the lead's own claims (C20 to C198) [8].
 
 Key paths: `scripts/land`, `scripts/land-queue`, `scripts/gates`, `docs/calibration/claude-ledger.md`,
 `docs/current-architecture.md`, `docs/big-picture.md` (the plan), `docs/changes.md`,
-`docs/definitions/choir-campaign-2026-11-27.md` (the live missions).
+`docs/definitions/choir-campaign.md` (the live missions).
 
 Not true, though a reader would assume it:
 - Until 2026-12-01 no single list of live work existed: ACTIVE.md, the mission

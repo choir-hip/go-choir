@@ -6,7 +6,7 @@ review:
   reviewer: owner (2026-12-16 explicit approval of all 3 steps including deletion of mike-node-a from ChoirArchive)
   frozen_ref: 2a6bea4c974bd171fb139069227a5c529f22c04f
   verdict: accept
-  evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
+  evidence_ref: docs/definitions/choir-campaign.md
 start:
   captured_at: 2026-12-16T22:44Z
   source:
@@ -90,7 +90,7 @@ boundaries:
 stations:
   - id: D0
     name: Author and land K11 goal file, campaign update, and calibration claim
-    scope: Create this goal file, add K11 (working) to docs/definitions/choir-campaign-2026-11-27.md with the 2026-12-16 owner ruling, precommit calibration claim 20261216T2245Z-k11-disk-reclamation-s3-tiering-and-restore-drill-pass, pass doc/goal/entry gates, and land on origin/main.
+    scope: Create this goal file, add K11 (working) to docs/definitions/choir-campaign.md with the 2026-12-16 owner ruling, precommit calibration claim 20261216T2245Z-k11-disk-reclamation-s3-tiering-and-restore-drill-pass, pass doc/goal/entry gates, and land on origin/main.
     class: green
     review: none
     depends_on: []

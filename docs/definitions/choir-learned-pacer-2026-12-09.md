@@ -51,7 +51,7 @@ calls"). Two review rounds blocked a whole design because the unknowns that
 decide it (a vendor's headers, Muse's scope, OpenCode's 429 scope, iceman's
 reset) are not in any log. So this file specifies only the step that makes
 them visible. Candidate station; adding it to
-[the campaign](choir-campaign-2026-11-27.md) is the lead's act. Evidence:
+[the campaign](choir-campaign.md) is the lead's act. Evidence:
 [the record](../problems/gateway-does-not-learn-provider-limits-2026-12-09.md).
 Code at c28cbad4c.
 

@@ -44,7 +44,7 @@ wins unless this file carries a newer, explicitly promoted update.
   [docs/problems/autoradio-app-logic-is-swift-not-exact-2026-11-18.md](docs/problems/autoradio-app-logic-is-swift-not-exact-2026-11-18.md).
 - The plan is [docs/big-picture.md](docs/big-picture.md) (owner, 2026-12-01);
   the live missions are
-  [the campaign](docs/definitions/choir-campaign-2026-11-27.md), which is
+  [the campaign](docs/definitions/choir-campaign.md), which is
   the file `/goal` runs. The roadmap of 2026-10-31 (`docs/archive/roadmap-2026-10-31.md`), `docs/archive/ACTIVE.md` and the
   mission graph (in git history) are retired.
 - **Read [docs/system-map.md](docs/system-map.md) first** (owner, 2026-11-22:
@@ -291,7 +291,7 @@ record lands alone first. See
   named residual and continue. Ask only before something irreversible with no
   safe default, or a credential or authority question.
 - After a mission lands, closes or is superseded: update its station in
-  [the campaign](docs/definitions/choir-campaign-2026-11-27.md), author the
+  [the campaign](docs/definitions/choir-campaign.md), author the
   next goal file, delete superseded drafts.
 - The data system cutover runs under its own tempo rules, kept in the
   rationale file under "Operating Tempo".

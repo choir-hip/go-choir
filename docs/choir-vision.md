@@ -6,7 +6,7 @@ Standing: governing | kind: decided | settled-by: named the product vision in CL
 downstream from. Not an implementation plan, not doctrine. Where this document
 and `docs/choir-doctrine.md` conflict, the doctrine is apex; where this
 document and a Definition conflict, the Definition governs. Current sequencing
-lives in `docs/big-picture.md` and `docs/definitions/choir-campaign-2026-11-27.md` (replacing retired `docs/archive/ACTIVE.md`), not here.
+lives in `docs/big-picture.md` and `docs/definitions/choir-campaign.md` (replacing retired `docs/archive/ACTIVE.md`), not here.
 
 ## The One Idea
 
@@ -182,7 +182,7 @@ vision is the architecture supervision lives in.
   argument.
 - `choir-state-and-vision-2026-10-14.md` (in git history prior to 2026-12-16) — what is built, designed
   and vision today, and the business model.
-- `docs/big-picture.md` and `docs/definitions/choir-campaign-2026-11-27.md` — current sequencing (replacing retired `docs/archive/ACTIVE.md`; `world-wire-mission-stack-2026-09-22.md`
+- `docs/big-picture.md` and `docs/definitions/choir-campaign.md` — current sequencing (replacing retired `docs/archive/ACTIVE.md`; `world-wire-mission-stack-2026-09-22.md`
   is a superseded roadmap in git history prior to 2026-12-16).
 - `choir-coherent-computer-convergence-2026-07-21.md` (in git history prior to 2026-12-16) — the
   ratified durable-work kernel this vision runs on.

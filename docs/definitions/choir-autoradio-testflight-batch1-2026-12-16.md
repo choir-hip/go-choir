@@ -6,7 +6,7 @@ review:
   reviewer: owner (2026-12-16 explicit direction to spin up dedicated Autoradio TestFlight Batch 1 mission)
   frozen_ref: 259a7d975
   verdict: accept
-  evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
+  evidence_ref: docs/definitions/choir-campaign.md
 start:
   captured_at: 2026-12-17T04:26Z
   source:
@@ -91,7 +91,7 @@ boundaries:
 stations:
   - id: A0
     name: Author and land K12 goal file, campaign entry, and calibration claim
-    scope: Create docs/definitions/choir-autoradio-testflight-batch1-2026-12-16.md, register K12 (working) in docs/definitions/choir-campaign-2026-11-27.md preserving K9/K10/K11, precommit K12 calibration claim, pass doc/entry/goal gates, and land on origin/main.
+    scope: Create docs/definitions/choir-autoradio-testflight-batch1-2026-12-16.md, register K12 (working) in docs/definitions/choir-campaign.md preserving K9/K10/K11, precommit K12 calibration claim, pass doc/entry/goal gates, and land on origin/main.
     class: green
     review: none
     depends_on: []

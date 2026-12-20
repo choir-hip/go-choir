@@ -7,7 +7,7 @@ legacy archive files live in git history prior to that commit).
 Choir documentation has five lanes:
 
 1. **Semantics** — durable terms, invariants, and authority boundaries.
-2. **The plan and the campaign** — `big-picture.md` is the plan and `definitions/choir-campaign-2026-11-27.md` lists the live missions (`ACTIVE.md` and `NOW.md` are retired in `archive/`).
+2. **The plan and the campaign** — `big-picture.md` is the plan and `definitions/choir-campaign.md` lists the live missions (`ACTIVE.md` and `NOW.md` are retired in `archive/`).
 3. **Semantic changelog** — [`changes.md`](changes.md) and [`changes/`](changes/README.md) (`scripts/changes`) record what was built, why, proof, rollback, and durable descriptive insights distilled from archived historical docs.
 4. **Records** — dated problems, evidence receipts, reports, goal files: what
    happened and why, written first and cited by the work that follows.
@@ -42,7 +42,7 @@ They are the whole default packet; everything else is on demand.
 2. [`AGENTS.md`](../AGENTS.md) — operating contract and mutation/evidence
    ceremony.
 3. [`choir-doctrine.md`](choir-doctrine.md) — apex doctrine.
-4. [`big-picture.md`](big-picture.md) — the plan; and [the campaign](definitions/choir-campaign-2026-11-27.md) — the live missions.
+4. [`big-picture.md`](big-picture.md) — the plan; and [the campaign](definitions/choir-campaign.md) — the live missions.
 5. [`computer-ontology.md`](computer-ontology.md) — persistent computer,
    candidate, promotion, and rollback contract.
 6. [`runtime-invariants.md`](runtime-invariants.md) — runtime authority and
@@ -60,7 +60,7 @@ Read the relevant contract before touching its protected surface.
 - **Writing or running a mission (`/goal`)**: `skills/throughline/SKILL.md`
   (the only authoring discipline), [`standing-questions.md`](standing-questions.md)
   (the pre-flight set), [`memo-problem-documentation-first.md`](memo-problem-documentation-first.md),
-  and [`definitions/choir-campaign-2026-11-27.md`](definitions/choir-campaign-2026-11-27.md).
+  and [`definitions/choir-campaign.md`](definitions/choir-campaign.md).
   (Retired lineage skills and older definitions live in git history prior to 2026-12-16.)
 - **Changing agent/desk behavior**: [`agent-product-doctrine.md`](agent-product-doctrine.md),
   [`choir-prompting-invariants.md`](choir-prompting-invariants.md),

@@ -6,7 +6,7 @@ review:
   reviewer: none (owner roadmap ruling 2026-12-19 is the authority; station authored as docs-only registration)
   frozen_ref: none
   verdict: none
-  evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
+  evidence_ref: docs/definitions/choir-campaign.md
 start:
   captured_at: 2026-12-19T00:00:00Z
   source:
@@ -78,7 +78,7 @@ boundaries:
 stations:
   - id: B0
     name: Author and land K15 goal file, campaign entry, and big-picture amendment
-    scope: Register K15 in docs/definitions/choir-campaign-2026-11-27.md and record the 2026-12-19 roadmap ruling and sparse-beats contract in docs/big-picture.md; pass doc/goal/entry gates.
+    scope: Register K15 in docs/definitions/choir-campaign.md and record the 2026-12-19 roadmap ruling and sparse-beats contract in docs/big-picture.md; pass doc/goal/entry gates.
     class: green
     review: none
     depends_on: []
@@ -140,7 +140,7 @@ now:
     what: 'Execute K15 Track 3 after the 2026-12-19 owner roadmap ruling.'
     kind: architecture
     status: settled
-    evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
+    evidence_ref: docs/definitions/choir-campaign.md
     owner_ratification_ref: owner roadmap ruling 2026-12-19
   belief:
     believed_state: 'K9 WM5 landed a hierarchical tree (front -> beats/offbeats -> stories) but live staging had 0 beats; sparse adaptive beat graph, Choir/OSS sandbox reporting, and upgraded email/external ingestion are not built. Build 12 (`1.1 (507362)`, `b9c5da329`) is the TestFlight baseline.'

@@ -144,7 +144,7 @@ receipts:
 
 # The standing metamission
 
-Standing: superseded | kind: wanted | settled-by: owner 2026-12-01 (folded into docs/definitions/choir-campaign-2026-11-27.md) | replaced-by: docs/definitions/choir-campaign-2026-11-27.md
+Standing: superseded | kind: wanted | settled-by: owner 2026-12-01 (folded into docs/definitions/choir-campaign-2026-11-27.md) | replaced-by: docs/definitions/choir-campaign.md
 
 One file to run with `/goal`. It lists the live missions and what they share:
 the landing order and the machines. Each mission's state is in its own file.

@@ -70,7 +70,7 @@ boundaries:
     - 'docs/big-picture.md, "Architectural principles (owner, 2026-12-20)", principles 4 and 5'
     - 'CLAUDE.md: the phone app is Exact, only voice is native; no switches; no limits on our own model calls; red changes get two seats'
     - 'docs/design/autoradio-gzhel-swipe-chat-and-scripta-unification-2026-12-20.md (proposal; mechanics not yet ruled)'
-    - 'docs/definitions/choir-campaign-2026-11-27.md owner rulings of 2026-12-19 (Android parked; K13-K16)'
+    - 'docs/definitions/choir-campaign.md owner rulings of 2026-12-19 (Android parked; K13-K16)'
   must_preserve:
     - 'Everything shared code can carry stays in Exact; no new `.swift`/`.kt` outside the voice list; `scripts/check-autoradio-native-boundary` ceiling equal or lower; `Simplex` host, `simplex.bin` and the math-hop physics unchanged (K13 owns their persistence)'
     - 'Every kept surface test id stays except the explicit removed list in design section 3.4; no `pan` on the page host'

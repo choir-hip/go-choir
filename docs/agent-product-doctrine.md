@@ -10,7 +10,7 @@ authored with [skills/throughline/SKILL.md](../skills/throughline/SKILL.md), and
 existing goal files in the older format remain valid. The
 durable-computer convergence Definition (`choir-coherent-computer-convergence-2026-07-21.md`, in git history prior to 2026-12-16)
 completed on 2026-07-24 and is historical product-evidence authority. The
-current executable missions are named by [the campaign](definitions/choir-campaign-2026-11-27.md) (replacing retired [ACTIVE.md](archive/ACTIVE.md)); this file
+current executable missions are named by [the campaign](definitions/choir-campaign.md) (replacing retired [ACTIVE.md](archive/ACTIVE.md)); this file
 does not create a second schedule.
 
 It inherits [Choir Doctrine](choir-doctrine.md) and must not become a competing
@@ -399,7 +399,7 @@ Do not claim deployed self-development from the superseded CTS Definition,
 rejected Round 72 candidate, AppChangePackage/AppAdoption, RunAcceptance,
 worker/candidate VM, local tests, a verifier statement, checkpoint publication,
 or route transition. The self-development gate is sequenced by
-[the campaign](definitions/choir-campaign-2026-11-27.md) (replacing retired [ACTIVE.md](archive/ACTIVE.md)); the superseded effects Definition
+[the campaign](definitions/choir-campaign.md) (replacing retired [ACTIVE.md](archive/ACTIVE.md)); the superseded effects Definition
 (`choir-supervised-self-development-effects-2026-08-11.md`, in git history prior to 2026-12-16) is
 historical evidence for the effect-policy shape, not the live path. Effects turn
 on only through effect-specific multiagent consensus policies and audited

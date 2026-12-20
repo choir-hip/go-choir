@@ -6,7 +6,7 @@ review:
   reviewer: none (owner roadmap ruling 2026-12-19 is the authority; station authored as docs-only registration)
   frozen_ref: none
   verdict: none
-  evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
+  evidence_ref: docs/definitions/choir-campaign.md
 start:
   captured_at: 2026-12-19T00:00:00Z
   source:
@@ -77,7 +77,7 @@ boundaries:
 stations:
   - id: R0
     name: Author and land K14 goal file, campaign entry, and big-picture amendment
-    scope: Register K14 in docs/definitions/choir-campaign-2026-11-27.md and record the 2026-12-19 roadmap ruling in docs/big-picture.md; pass doc/goal/entry gates.
+    scope: Register K14 in docs/definitions/choir-campaign.md and record the 2026-12-19 roadmap ruling in docs/big-picture.md; pass doc/goal/entry gates.
     class: green
     review: none
     depends_on: []
@@ -139,7 +139,7 @@ now:
     what: 'Execute K14 Track 2 after the 2026-12-19 owner roadmap ruling.'
     kind: architecture
     status: settled
-    evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
+    evidence_ref: docs/definitions/choir-campaign.md
     owner_ratification_ref: owner roadmap ruling 2026-12-19
   belief:
     believed_state: '`autoradio` is a 2-route manifest; K9 provides the hypergraph/four-stroke engine but Autoradio listener learning and signed-out state carry are not built. Build 12 (`1.1 (507362)`, `b9c5da329`) is the TestFlight baseline.'

@@ -13,7 +13,7 @@ here differs from a later owner statement in [operating-contract-rationale.md](o
 statement wins and this file is corrected. What exists is still
 [current-architecture.md](current-architecture.md). The live missions, and
 the file `/goal` runs, are in
-[the campaign](definitions/choir-campaign-2026-11-27.md).
+[the campaign](definitions/choir-campaign.md).
 
 Each fact below says how it is known: **measured** (a command was run),
 **read** (from a file, not run) or **not checked**.
@@ -377,12 +377,13 @@ distribution channel.
 The live campaign tracks this sequence as K13-K16, working in parallel beside
 K9, with three decoupling seams: Listener Feedback Event, Story/Segment Image
 Attachment, and Take & Distribution Draft API. See
-[the campaign](definitions/choir-campaign-2026-11-27.md).
+[the campaign](definitions/choir-campaign.md).
 
 **Updated by the owner on 2026-12-20:** the product sequence is **Autoputer →
-Autopaper → Autoradio → Autocapital**. Onboarding waits until after the core
-systems and the pricing/credit logics; getting Autoradio solid is the proof
-positive. Autocapital is the next major unlock. The full principles are in
+Autopaper → Autoradio → Autocapital**. Getting Autoradio solid is the proof
+positive. (Refined later the same day: model configuration and onboarding come
+right after the thin client works, not after the pricing/credit logics; see
+section 3 below.) Autocapital is the next major unlock. The full principles are in
 [Architectural principles (owner, 2026-12-20)](#architectural-principles-owner-2026-12-20)
 below.
 
@@ -409,11 +410,22 @@ Double down on the Go RLM + Yaegi system (`internal/yaegikernel`,
 (custodian RLMs) and beats/sub-beats (scoped editorial RLMs) share one
 recursive RLM substrate.
 
-### 3. Product sequence and the deferral of onboarding
+### 3. Product sequence and where onboarding sits
 
 The sequence is **Autoputer → Autopaper → Autoradio → Autocapital**.
 
-- Onboarding waits until after the core systems and the pricing/credit logics.
+- ~~Onboarding waits until after the core systems and the pricing/credit
+  logics.~~ **Refined by the owner on 2026-12-20:** model configuration and
+  onboarding come **right after the thin client works**; they are not delayed
+  indefinitely. Onboarding is the ultimate fallback and the live integration
+  test of the Autoradio four-stroke desk and the Chatbox (text and both voice
+  modes), plus **programmatic Texture onboarding**: an interactive Exact Texture
+  visual survey where people select interests and slide them left or right for
+  tactile intensity, the same Gzhel horizontal-swipe primitive as section 5.
+  The campaign calls this Level 3 of its abstraction levels
+  ([the campaign](definitions/choir-campaign.md)). (This refinement was relayed
+  to the orchestrating agent, not recorded verbatim; the owner confirms the
+  wording.)
 - Getting Autoradio solid is the proof positive.
 - **Autocapital** is the next major unlock: compute credits for users who
   self-serve or contribute their own models or devices for service computing,

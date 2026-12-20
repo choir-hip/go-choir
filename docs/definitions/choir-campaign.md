@@ -9,43 +9,25 @@ review:
   evidence_ref: none
 metamission:
   stations:
-  # Earlier stations (K1, M4, K3, K4, K5, K6, K7, K8) were streamlined out of the active list on 2026-12-16 and bridged into docs/changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md (following the 2026-12-01 precedent). Parked phone/host items remain in the table below.
+  # Earlier stations (K1, M4, K3, K4, K5, K6, K7, K8) were streamlined out of the active list on 2026-12-16 and bridged into docs/changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md (following the 2026-12-01 precedent). K10, K11 and K12 (complete) and the 2026-12-19/20 landings were graduated on 2026-12-20 into docs/changes/2026-12-20-campaign-advancement-and-rename.md; their goal files stay. Parked phone/host items remain in the table below. Station notes below say what is LIVE and what is only landed in code; the abstraction levels are defined in the body.
   - id: K9
     path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine (WM0-WM8) across one shared hypergraph primitive, bundled REPL strokes, Choir lane-CI + Methods live feedback, capture local-region compression, hierarchical Autopaper newsroom with multi-horizon prominence and Choir self-citation, and personal privacy / anonymous aggregate seam. Supersedes K7/K8 and the 4 parked Dec 9 SPINE.v3 lanes. Autoradio fixes stay parked until K9 runs autonomously. As of 2026-12-17: WM0/WM1/WM4 proved; 7-day lane-CI clock armed and running on d@e (polls 4, errors 0); WM2/WM3/WM5-WM8 landed with d@e live drills and defects recorded in the K9 ledger.'
-  - id: K10
-    path: docs/definitions/choir-docs-archive-cleanup-2026-12-16.md
-    readiness: reviewed
-    status: complete
-    depends_on: []
-    note: 'COMPLETE (2026-12-16, origin/main 5e8e68439 + 123227c4c + Pass 2): Gemini 4 Hydrogen pruned all 624 legacy docs/archive/ files, distilled & archived 34 superseded/historical docs (16 Pass 1 + 18 Pass 2 into semantic changelog docs/changes/), retired docs/inbox.md, left 17 live top-level docs/*.md with zero dangling links, and settled claim 20261216T0817Z true.'
-  - id: K11
-    path: docs/definitions/choir-tiered-storage-and-s3-cold-archive-2026-12-16.md
-    readiness: reviewed
-    status: complete
-    depends_on: []
-    note: 'COMPLETE (2026-12-17, origin/main 0ce75c45d + aadefbffa + 689496f28 + c17026300): D0-D3c all landed, deployed, and proved live on staging with +510.7 GiB total reclaimed (Node B 49.18->169.18 GiB free / 64%, Node A 185.23->428.79 GiB free / 55%, /Volumes/ChoirArchive 8.9->156 GiB free / 66%); Matrix federation proved; live S3 restic backups + 45s timed d@e restore drill + verify proved and Node B legacy push to Node A retired; fail-closed superseded-image reaper deployed; 5,066 sealed tape-seg (136.43 GB), 38,845 capture-bodies (2.56 GB, ongoing daily), and 16,347,311 append receipts (30 GB->4,059 MB after VACUUM FULL) cold-tiered to S3 with verified corpusd read-through. Claim 20261216T2245Z settled false (brier 0.64) strictly on Node B quantitative free-space thresholds.'
-  - id: K12
-    path: docs/definitions/choir-autoradio-testflight-batch1-2026-12-16.md
-    readiness: reviewed
-    status: complete
-    depends_on: []
-    note: 'COMPLETE (2026-12-17, origin/main 679945cb8 + c74ee4139 + 6ff506514 + 382c20c27 + e787bd4d7): A0-A5 all landed, reviewed, CI-verified, and deployed to staging (Node B + Node A at e787bd4d7, CI 49994907729). Podcast clips end-to-end (phone + server playback details + live node-b corpusd HTTP 200 / node-a siterelay 8086 verified), radio citation-mark stripping, measured Exact content loading & turn-budget speedups (36x-84x runsheet apply, 12x paper away, O(n log n) budget, request coalescing + S13 sign-out isolation), persisted ~500-event Exact playback/loop telemetry + Reports/ upload + minimal native MetricKit/AVAudioSession collector (native boundary 30/2760/12 unchanged; native-stores passes), and verified signed iOS Release archive Autoradio-1-1.0-504423.ipa (44 MB, Exact pin 0aaf1c792, FluidAudio rebuilt for iPhoneOS 27.3 SDK, check-store-ipa.py archive-store + upload-store clean; ASC credentials + altool 27.30.2 ready for owner internal TestFlight upload). Claim 20261217T0426Z settled true (brier 0.09). Build 12 (`1.1 (507362)`, origin/main `b9c5da329`) is the TestFlight baseline as of 2026-12-19.'
+    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine (WM0-WM8) across one shared hypergraph primitive, bundled REPL strokes, Choir lane-CI + Methods live feedback, capture local-region compression, hierarchical Autopaper newsroom with multi-horizon prominence and Choir self-citation, and personal privacy / anonymous aggregate seam. Supersedes K7/K8 and the 4 parked Dec 9 SPINE.v3 lanes. Autoradio fixes stay parked until K9 runs autonomously. As of 2026-12-17: WM0/WM1/WM4 proved; 7-day lane-CI clock armed and running on d@e (polls 4, errors 0); WM2/WM3/WM5-WM8 landed with d@e live drills and defects recorded in the K9 ledger. INCOMPLETE LIVE (2026-12-20): 0 live beats in d@e, 0 prominence events written to the front-importance scores.json, 0 settled carry chains, and a 2,760-task management queue backlog (docs/problems/management-task-queue-backlog-2026-12-20.md). Level 0/4 of the abstraction levels.'
   - id: K13
     path: docs/definitions/choir-exact3-simplex-local-autoradio-2026-12-19.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL TRACK 1 (owner, 2026-12-19): Exact 3 iOS+Web cutover (Android parked until marketing readiness), continuous persistent GPU Simplex (`simplex.bin` cross-launch state), streamlined onboarding & on-device model configuration, and signed-out / no-Choir-computer local voice turns and retrieval. Consumes Seam 2 image attachments and emits Seam 1 listener feedback and Seam 3 take drafts.'
+    note: 'ACTIVE PARALLEL TRACK 1 (owner, 2026-12-19): Exact 3 iOS+Web cutover (Android parked until marketing readiness), continuous persistent GPU Simplex (`simplex.bin` cross-launch state), streamlined onboarding & on-device model configuration, and signed-out / no-Choir-computer local voice turns and retrieval. Consumes Seam 2 image attachments and emits Seam 1 listener feedback and Seam 3 take drafts. Landed so far: Build 21 `1.1 (508739)` is the phone baseline; the Exact 3 cutover and the onboarding/model-configuration streamlining are not done (onboarding now sequenced right after the thin client works, see Level 3).'
   - id: K14
     path: docs/definitions/choir-autoradio-desk-learning-2026-12-19.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL TRACK 2 (owner, 2026-12-19): promote `autoradio` from a 2-route manifest to a four-stroke desk in the Choir computer; learn content-driven clip length and listen-vs-skip taste through K9; carry signed-out listener state into a Choir computer as readable editable text. Uses Seam 1 Listener Feedback Event and Seam 3 Take & Distribution Draft API.'
+    note: 'ACTIVE PARALLEL TRACK 2 (owner, 2026-12-19): promote `autoradio` from a 2-route manifest to a four-stroke desk in the Choir computer; learn content-driven clip length and listen-vs-skip taste through K9; carry signed-out listener state into a Choir computer as readable editable text. Uses Seam 1 Listener Feedback Event and Seam 3 Take & Distribution Draft API. Level 1: the Autoradio four-stroke desk answers user messages from the Chatbox and from the Kobo/thin-client speech path.'
   - id: K15
     path: docs/definitions/choir-sparse-beats-sandbox-reporting-2026-12-19.md
     readiness: executable
@@ -57,35 +39,42 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL TRACK 4 (owner, 2026-12-19): rights-clean Image Corpus + on-demand generation serving Texture, Autoradio, Build 12 Dynamic Island, and Social, and a unified Takes + Comms multi-platform distribution desk (X, Bluesky, LinkedIn, audiograms, newsletters) behind supervised approval with engagement metrics feeding back into K9. Powers marketing launch and is offered as a flagship paid product ("let Choir automate your own media team!"). Provides Seam 2 and Seam 3 contracts.'
+    note: 'ACTIVE PARALLEL TRACK 4 (owner, 2026-12-19): rights-clean Image Corpus + on-demand generation serving Texture, Autoradio, Build 12 Dynamic Island, and Social, and a unified Takes + Comms multi-platform distribution desk (X, Bluesky, LinkedIn, audiograms, newsletters) behind supervised approval with engagement metrics feeding back into K9. Powers marketing launch and is offered as a flagship paid product ("let Choir automate your own media team!"). Provides Seam 2 and Seam 3 contracts. INCOMPLETE LIVE (2026-12-20, measured read-only on Node B): code landed (`e026a36ac`, `2f82f7bbe`, `bc315984b`) but 0 `ready` images (443 `image_attachments` failed with `image generation unavailable`) because `GATEWAY_IMAGE_MODEL` is unset in go-choir-gateway (docs/problems/image-corpus-unconfigured-gateway-image-model-2026-12-20.md), and 199 `distribution_drafts` sit in `pending_approval` with 0 published and 0 takes (needs an owner approval act and `DISTRIBUTION_*` credentials).'
   - id: K18
     path: docs/definitions/choir-autoradio-gzhel-chat-scripta-2026-12-20.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autoradio UX primitives and Scripta unification. Retire the uniform card stack for Gzhel-signaled per-surface horizontal axes (Radio Up Next <-> Heard), decouple the Simplex from the menu, unfold the prompt bar into a full-screen manual and voice chat (upload, /skill-macros, dictation, live voice, learned reprompt), loop the Autoradio cloud desk behind the <2B local model, and lay the multi-agent and hybrid Matrix chat addressing seam (design slices 1-4). Registered 2026-12-20; no behaviour station landed.'
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autoradio UX primitives and Scripta unification. Retire the uniform card stack for Gzhel-signaled per-surface horizontal axes (Radio Up Next <-> Heard), decouple the Simplex from the menu, unfold the prompt bar into a full-screen manual and voice chat (upload, /skill-macros, dictation, live voice, learned reprompt), loop the Autoradio cloud desk behind the <2B local model, and lay the multi-agent and hybrid Matrix chat addressing seam (design slices 1-4). Registered 2026-12-20; no behaviour station landed. Level 2 (Gzhel swipe, Simplex menu, full-screen Chatbox), with the Level 3 onboarding survey reusing the same horizontal-swipe primitive.'
   - id: K19
     path: docs/definitions/choir-textures-exact-yaegi-rlm-2026-12-20.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Textures ARE Exact and the Go RLM / Yaegi doubled down. Diagnose and fix the live ~2,760-task management backlog, ship per-cell telemetry and in-cell TextureBegin/Check, lock choir.texture_doc.v2 and its Exact shapes, a native Exact renderer, and recursive beat.spawn RLM unification (design slices 1-3; red review on Texture custodian writes). Registered 2026-12-20; no behaviour station landed.'
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Textures ARE Exact and the Go RLM / Yaegi doubled down. Diagnose and fix the live ~2,760-task management backlog, ship per-cell telemetry and in-cell TextureBegin/Check, lock choir.texture_doc.v2 and its Exact shapes, a native Exact renderer, and recursive beat.spawn RLM unification (design slices 1-3; red review on Texture custodian writes). Registered 2026-12-20; no behaviour station landed. Level 1 (T0 management backlog fix, `choir.texture_doc.v2`, in-cell `TextureBegin`/`Check`); the Level 3 onboarding survey is a Texture.'
   - id: K20
     path: docs/definitions/choir-autocapital-compute-source-credits-2026-12-20.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autocapital. Slice 1 shadow metering of compute cost and source-citation attribution on staging with zero payouts, then slice 2 contributor thin-client voice pool and a double-entry custodian ledger outside per-user computers behind a hard voice-is-biometric wall, then slice 3 source-provider claim portal; payouts gated behind an owner ruling and counsel. Registered 2026-12-20; only the shadow stage is authorised tonight.'
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autocapital. Slice 1 shadow metering of compute cost and source-citation attribution on staging with zero payouts, then slice 2 contributor thin-client voice pool and a double-entry custodian ledger outside per-user computers behind a hard voice-is-biometric wall, then slice 3 source-provider claim portal; payouts gated behind an owner ruling and counsel. Registered 2026-12-20; only the shadow stage is authorised tonight. Level 4.'
+  - id: K17
+    path: docs/definitions/choir-kobo-thin-client-and-autoradio-2026-12-20.md
+    readiness: executable
+    status: working
+    depends_on: []
+    note: 'ACTIVE OVERNIGHT MISSION (owner, 2026-12-20): make the Kobo N365 as useful as possible with Choir, Autopaper-first as a physical newspaper (P0: real content over HTTPS from the working `kobo-choir` app, launched directly from the device menu), as a thin client with server-side AI/TTS/Autoradio. The discarded `a0`/KOReader presentation shell (A0) is superseded. No ad skipping (owner: "rather get more content with some ads than less/worse content -- or excess resource utilization -- to skip ads"). S0 (fresh-first ranking and dated candidates) LANDED at `67ce8fae5` (lane CI 31/31, run `50602079246`; Main CI run `50603278341`; staging deploy not re-observed). Podcast clip time-matching (S4/V0) uses Choir''s deterministic 8-band spectral fingerprint (`internal/podcastfp`, `mobile/fixtures/podcast-clip-fingerprint-v1.json`, under 10 MB streaming RAM, zero ML weights), not a neural voice model. Next: S2 server programme/queue/speech API, which feeds K18 G3 and K20 C2; T0 Texture identity aligns with K19. Level 1/2.'
 start:
-  captured_at: 2026-11-27T08:56Z
+  captured_at: 2026-12-20T09:30Z
   source:
-    canonical_ref: origin/main 0a213add2
-    deploy_identity: staging on 323df6f3b
+    canonical_ref: origin/main 67ce8fae5
+    deploy_identity: 'staging deploy of 67ce8fae5 not re-observed in this docs lane; last recorded by the lead: staging serving 21d76acb1 (podcast clips relocated by fingerprint) with Autoradio Build 21 `1.1 (508739)` uploaded'
   what_is_true_now:
-  - Autoradio 1 is on the App Store (approved 2026-11-25) and has no users yet.
+  - Autoradio 1 is on the App Store (approved 2026-11-25) and has no users yet; Build 21 `1.1 (508739)` is the TestFlight baseline as of 2026-12-20.
   - 'Correction, 2026-12-01: docs/big-picture.md is the plan on the owner''s word, replacing the roadmap, ACTIVE.md and the mission graph; the owner will revise it. Its version table is an order of emphasis and a map of what needs what, not a calendar.'
-  - Nine missions are live under the standing metamission of 2026-11-22. About sixty lanes are open in the primary checkout; none belongs to this file.
-  - 'Measured on 2026-11-27: a landing takes 12.9 minutes at the median from push to staging serving it, the wait between queued lanes is a convention the deploy does not need, and the time before the push is recorded nowhere.'
+  - 'Live missions on 2026-12-20: K9 (the world-machine learning engine), K13-K16 (the 2026-12-19 parallel tracks), K17 (Kobo overnight) and K18-K20 (the 2026-12-20 overnight tracks). K10-K12 are complete and graduated into docs/changes/2026-12-20-campaign-advancement-and-rename.md. About sixty lanes are open in the primary checkout; none belongs to this file.'
+  - 'Landed in code is not live: the Image Corpus has produced 0 images and the distribution desk 0 published takes on staging (docs/problems/image-corpus-unconfigured-gateway-image-model-2026-12-20.md), and the paper computer has a 2,760-task management backlog (docs/problems/management-task-queue-backlog-2026-12-20.md).'
+  - 'Measured on 2026-11-27 (not re-measured): a landing takes 12.9 minutes at the median from push to staging serving it, the wait between queued lanes is a convention the deploy does not need, and the time before the push is recorded nowhere.'
   worktrees:
   - path: .lane/trees/big-picture
     status: clean
@@ -141,9 +130,17 @@ decisions_for_the_owner:
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
 - on: 2026-12-20
+  decision: onboarding and model configuration come right after the thin client works
+  said: 'Relayed by the orchestrating agent in the session of 2026-12-20, not a verbatim owner quote: model configuration and onboarding come right after the thin client works, not delayed indefinitely. Onboarding is the ultimate fallback, and the live integration test of the Autoradio four-stroke desk and the Chatbox (text and both voice modes). Onboarding is a Texture: an interactive Exact visual survey where a person selects interests and slides them left or right for tactile intensity, using the same Gzhel horizontal-swipe primitive as K18.'
+  read_as: 'Refines the ruling below that deferred onboarding behind the core systems and pricing/credit logics: it is Level 3, sequenced straight after Level 1/2 (thin-client contracts, the Autoradio desk and the Chatbox) work, ahead of Autocapital. docs/big-picture.md is updated in the same change. The wording is the orchestrator''s; the owner is asked to confirm or correct it.'
+- on: 2026-12-20
+  decision: launch K17 Kobo physical-newspaper/Autoradio thin-client overnight mission
+  said: '"connected. i do want to make this kobo as useful as can be given the choir platform. thats our overnight mission, which will be executed by the choir orchestrator''s subagents. the spike proved that we can easily get autopaper running. thats already worth something. its the physical newspaper. its me waking up and not using surveillance media first thing. of course we will scale hardware of the eink, but this is what we have today, and we cherish it. indeed, the more thinly we can run choir, the better. it seems we do need some on-device voice model to do podcast time matching." and "we dont need to, we really should consider not to, skipping ads. an ad or two isnt the worst thing here or there. rather get more content with some ads than less/worse content -- or excess resource utilization -- to skip ads"'
+  read_as: 'K17 (docs/definitions/choir-kobo-thin-client-and-autoradio-2026-12-20.md) is an active working mission: P0 makes the real Autopaper surface (`kobo-choir`, real content over HTTPS) the Kobo physical newspaper; the presentation-only `a0`/KOReader shells are discarded (A0 superseded); ads are tolerated, never skipped; the client stays as thin as possible; only a narrowly scoped on-device voice model is allowed, and podcast clip time-matching so far needs none because it uses the deterministic spectral fingerprint (internal/podcastfp).'
+- on: 2026-12-20
   decision: product sequence Autoputer -> Autopaper -> Autoradio -> Autocapital; Textures are Exact; K18-K20 overnight tracks
   said: 'Product sequence Autoputer -> Autopaper -> Autoradio -> Autocapital; onboarding waits until after the core systems and the pricing/credit logics; getting Autoradio solid is the proof positive; Autocapital is the next major unlock; Textures ARE Exact; desks, beats and sub-beats are all RLMs; the shared thin-client voice pipeline is a permanent architectural invariant (as recorded in docs/big-picture.md, "Architectural principles (owner, 2026-12-20)").'
-  read_as: 'Three parallel overnight stations are added beside K9, K13-K16 and K17: K18 (Autoradio Gzhel surfaces, full-screen chat, Scripta unification), K19 (Textures are Exact, Yaegi RLM checks, management backlog) and K20 (Autocapital, shadow stage first). Onboarding is deferred behind the core systems and pricing/credit logics.'
+  read_as: 'Three parallel overnight stations are added beside K9, K13-K16 and K17: K18 (Autoradio Gzhel surfaces, full-screen chat, Scripta unification), K19 (Textures are Exact, Yaegi RLM checks, management backlog) and K20 (Autocapital, shadow stage first). Onboarding is deferred behind the core systems and pricing/credit logics. Refined the same day by the ruling above: onboarding is sequenced right after the thin client works.'
 - on: 2026-12-19
   decision: roadmap to marketing, Android on hold, and K13-K16 parallel tracks
   said: '"Android is on hold until marketing readiness"; refined product sequence to marketing: (1) Design touches — Exact 3 cutover + continuous persistent GPU Simplex (simplex.bin cross-launch state) -> (2) onboarding & on-device model configuration streamlining -> (3) signed-out / no-Choir-computer local voice turns & retrieval -> (4) Autoradio desk in Choir computer + K9 listener learning (clip length, listen vs. skip) -> (5) recording, publishing & distributing takes unified into the Automated Media Team / Metaplatform -> (6) Autopaper K9 revisit + sparse, dynamically grown hierarchical beats (`AI -> Multi-Agent Systems / Multiplayer AI -> Choir` seeded; autonomous GitHub + sandbox code reporting on Choir and OSS tech) -> (7) rights-clean Image Corpus + on-demand generation serving Texture, Autoradio, Dynamic Island, and Social -> (8) better email & external data sources -> (9) marketing launch powered by the Choir automated media team, also offered as a flagship paid product: "let Choir automate your own media team!"; listening to news alone does not inspire people to record takes — automating multi-platform content publishing (X, Bluesky, LinkedIn, audiograms, newsletters) makes Choir a metaplatform and key distribution channel.'
@@ -192,9 +189,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'K9 (WM0/WM1/WM4 proved; WM2/WM3/WM5-WM8 landed; GITHUB_ACTIONS_TOKEN loaded on Node B and 7-day lane-CI Brier clock armed on d@e 2026-12-17T04:02:10Z with 4 polls/errors 0/completed_saved 35; live d@e drills proved WM4 and exercised WM5-WM8/WorldView with recorded gaps/defects) + K13/K14/K15/K16 (active parallel tracks registered 2026-12-19 from owner roadmap ruling: Exact 3+Simplex+onboarding+local voice, Autoradio desk+K9 listener learning, sparse beats+Choir/OSS sandbox reporting+data sources, image corpus+Automated Media Team metaplatform; docs registration done, implementation pending) + K10 (complete at 5e8e68439 + f2f8a36e4) + K11 (complete at c17026300) + K12 (complete at e787bd4d7; Build 12 `1.1 (507362)` at origin/main `b9c5da329` is the TestFlight baseline) + K18/K19/K20 (overnight tracks registered 2026-12-20: Autoradio Gzhel surfaces and chat, Textures are Exact and the management backlog, Autocapital shadow stage; implementation pending).'
-  source_ref: origin/main b9c5da329
-  deploy_identity: 'unknown in this docs-only lane; last recorded staging node-b and node-a on e787bd4d713a4207583320cfe1a599e65e774806 (CI 49994907729, activated 2026-12-17T06:56:06Z; autoputer/active_computers on 382c20c27); d@e guest refreshed to c1702630 at 2026-12-17T04:01:42Z then layered build 2ceefab3d41080f248c00b771c14159e22d45990 at 04:11:50Z (problem doc records site selfdev defects)'
+  slice: 'Campaign advanced 2026-12-20: K10/K11/K12 and the 2026-12-19/20 landings graduated to docs/changes/2026-12-20-campaign-advancement-and-rename.md; the file is renamed to choir-campaign.md; abstraction levels 0-4 defined; K17 registered as a station (S0 landed at 67ce8fae5). Active, landed in code but INCOMPLETE LIVE: K9 (WM2/WM3/WM5-WM8: 0 live beats in d@e, 0 prominence events, 0 settled carry chains, 2,760-task management backlog) and K16 (0 ready images because GATEWAY_IMAGE_MODEL is unset; 199 drafts pending_approval, 0 published). Active overnight: K17 (P0 Autopaper-first Kobo, S2 next), K18, K19, K20. K13-K15 working with their implementation stations pending.'
+  source_ref: origin/main 67ce8fae5
+  deploy_identity: 'unknown in this docs-only lane; last recorded by the lead: staging serving 21d76acb1 and Autoradio Build 21 `1.1 (508739)` uploaded; 67ce8fae5 (K17 S0) deploy not re-observed here; K9 d@e guest refreshed to c1702630 at 2026-12-17T04:01:42Z then layered build 2ceefab3d41080f248c00b771c14159e22d45990 at 04:11:50Z (problem doc records site selfdev defects)'
   candidate:
     id: none
     state: none
@@ -205,25 +202,25 @@ now:
   conjecture:
     id: K-C1
     calibration_claim: 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci
-    claim: see K9 (WM-1, claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci), K10 (DC-1, claim 20261216T0817Z-k10-docs-cleanup-clears-old-archive-zero-dangling-refs), and the K13-K16 station conjectures; this campaign file makes no separate claim of its own
-    test: K9/K10 and K13-K16 station proofs
+    claim: see K9 (WM-1, claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci) and the K13-K20 station conjectures; this campaign file makes no separate claim of its own
+    test: the K9 and K13-K20 station proofs
     edge: independence
-    delta_o: one verified phase at a time with real receipts before locking the next
+    delta_o: one verified phase at a time with real receipts before locking the next; a station is not called live until its live counts are non-zero
     scope_if_supported: none of its own
     status: active
     evidence_refs: []
   decision:
-    what: 'Campaign active list is K9 plus four parallel 2026-12-19 tracks K13-K16 (Exact 3/Simplex/local voice; Autoradio desk + K9 listener learning; sparse beats + GitHub/sandbox reporting + data sources; image corpus + Automated Media Team metaplatform); K10-K12 complete; Android parked until marketing readiness'
+    what: 'Campaign active list is K9 plus the parallel tracks K13-K16 (2026-12-19), K17 and K18-K20 (2026-12-20), arranged in abstraction levels 0-4; K10-K12 are complete and graduated; Android parked until marketing readiness; onboarding sequenced right after the thin client works (Level 3)'
     kind: architecture
     status: settled
     evidence_ref: docs/big-picture.md
-    owner_ratification_ref: owner roadmap ruling 2026-12-19
+    owner_ratification_ref: owner roadmap ruling 2026-12-19 and owner principles 2026-12-20; the onboarding sequencing is the orchestrator's relay of the owner's refinement, to be confirmed
   belief:
-    believed_state: 'K10 is complete (624 legacy archive files pruned, 34 superseded/historical docs distilled and archived, docs/inbox.md retired). K11 is complete at c17026300. K12 (Autoradio TestFlight Batch 1, stations A0-A5) is complete at e787bd4d7; Build 12 (`1.1 (507362)`, origin/main `b9c5da329`) is the TestFlight baseline. K13-K16 are registered as active working parallel tracks from the 2026-12-19 owner roadmap ruling with implementation stations pending. For K9, all 9 world-machine stations (WM0-WM8) are landed/deployed on staging at c1702630; WM0, WM1 and WM4 are proved (WM4 by live d@e drill 2026-12-17: 30 captures, 25 collisions across all four relations, 47 texture_vs_capture raw-text scores, raw audit ratio 0.5667 with floor 0.05). GITHUB_ACTIONS_TOKEN is loaded on Node B (5000/day; 03:48:44Z) and the 7-day lane-CI Brier clock is armed and running on d@e: POST /api/worldmachine/ci-schedule 2026-12-17T04:02:10.772287Z returned active=true, schedule_id=lane-ci, generation 1, interval 300s; 4 live polls all errors=0 with completed_saved=35 and gateway github_actions.lane_runs upstream=200 (04:02:12, 04:10:35, 04:18:08, 04:23:39); next tick 04:28:39Z; 0 forecasts issued yet. WM5-WM8 remain landed: live tree shows front -> offbeats -> 15 stories with 0 beats, 0 prominence, 0 self-citation, carry weight fallback 0.5 learned=false, consent default/toggle/restore verified, but My notebook revision edit failed 409 lifecycle has no open Texture target work item and L6 chaos --execute aborted pre-flight paper_health 000.'
-    main_uncertainty: 'Whether the armed 7-day lane-CI window yields n >= 30 settled forecasts and >= 0.02 Brier improvement without second-half degradation; whether site selfdev, compute-status, notebook-edit and L6 chaos-host defects are fixed; and whether K13-K16 parallel tracks deliver their staging/device proofs without overloading review attention.'
-    next_observation: 'Evaluate lane-ci replay after 2026-12-24T04:02:10Z; repair recorded defects and rerun WM5-WM8/L6 drills on d@e; begin K13 Exact 3 cutover/Simplex, K14 desk promotion, K15 sparse beat graph, and K16 image corpus/Takes+Comms design.'
-  blocker_or_risk: 'GITHUB_ACTIONS_TOKEN no longer blocks K9. Residual: 7-day window running (not complete); d@e on Node A reports stale compute/status hibernated + recovery 502 and is unmappable by Node B-only scripts/chaos; stuck clean-rebase site route projection 403 ops pinned refresh/actor work until owner abandon (docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md); My notebook edit 409 blocks editable personalization round-trip; L6 chaos --execute pre-flight paper_health 000; WM6/WM7 live gaps (0 prominence/self-citation, 0 settled carry chains). K13-K16 require red two-seat review where they touch GPU/voice, desk custody, sandbox execution, images, and external publishing; Android is intentionally parked.'
-  next_action: 'Start K13 Exact 3 cutover + `simplex.bin` trace proof, K14 `autoradio` four-stroke desk promotion, K15 sparse adaptive beat graph spec, and K16 rights-clean image/Takes+Comms design; keep the 7-day K9 lane-CI clock running and evaluate after 2026-12-24T04:02:10Z; fix documented site selfdev/compute-status/notebook-edit/chaos-host defects and rerun WM5-WM8/L6 drills.'
+    believed_state: 'K10, K11 and K12 are complete (see the change entry). K9: all 9 world-machine stations are landed and deployed on staging at c1702630; WM0, WM1 and WM4 are proved (WM4 by the live d@e drill 2026-12-17); the 7-day lane-CI Brier clock armed 2026-12-17T04:02:10Z is running, with 0 forecasts issued when last read; WM5-WM8 are landed but not live (0 beats, 0 prominence events, 0 settled carry chains in d@e; My notebook edit 409; L6 chaos pre-flight paper_health 000). K16 is landed in code and not live: 0 images ready, 0 corpus items, 199 drafts pending approval. K17 S0 landed at 67ce8fae5; the Kobo shows real Autopaper via kobo-choir (journal: 227/102/77 content screens in Dec 20 sessions) with no server programme/speech API yet. K13-K15 and K18-K20 have implementation stations pending.'
+    main_uncertainty: 'Whether the armed 7-day lane-CI window yields n >= 30 settled forecasts and >= 0.02 Brier improvement; whether the management backlog (K19 T0) is the cause of the empty beats and prominence in K9; which image model and DISTRIBUTION_* credentials the owner will approve for K16; and whether the parallel tracks deliver their staging/device proofs without overloading review attention.'
+    next_observation: 'Evaluate lane-ci replay after 2026-12-24T04:02:10Z; read the K19 T0 diagnosis of the management backlog; re-read the Node B image_attachments and distribution_drafts counts after the owner sets GATEWAY_IMAGE_MODEL; observe K17 S0 on staging and the Kobo morning flow on the N365.'
+  blocker_or_risk: 'K16 live: GATEWAY_IMAGE_MODEL is unset on Node B (owner chooses the model and spend); 199 drafts need an owner approval act and DISTRIBUTION_* credentials. K9 live: stale compute/status on d@e, stuck clean-rebase site route projection 403 ops (docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md), My notebook edit 409, L6 chaos pre-flight paper_health 000, 0 live beats, 0 prominence events written to the scores file, 0 settled carry chains, and the 2,760-task management backlog. K13-K16, K18 and K19 need red two-seat review where they touch GPU/voice, desk custody, sandbox execution, images, external publishing and Texture custodian writes; K20 payouts wait for an owner ruling and counsel; Android is intentionally parked.'
+  next_action: 'Ordered by abstraction level: (L1) K19 T0 management backlog diagnosis and fix, K17 S2 server programme/queue/speech API, K14 R1 desk promotion; (L2) K18 G1 Gzhel horizontal swipe and Simplex menu, then G2a full-screen Chatbox; (L3) the onboarding Texture survey and model configuration as soon as L1/L2 work; (L4) K20 C1 shadow metering. Ask the owner for the K16 image model and DISTRIBUTION_* approval; keep the K9 lane-CI clock running.'
 receipts: []
 ---
 
@@ -233,38 +230,127 @@ The campaign is the standing list of missions. It does not end. An
 orchestrating agent may change; this file and the station files carry the
 state across.
 
-Run it with `/goal docs/definitions/choir-campaign-2026-11-27.md`.
+Run it with `/goal docs/definitions/choir-campaign.md`.
 
-## Active tracks after 2026-12-19
+## Abstraction levels
 
-The owner's 2026-12-19 roadmap ruling ([big-picture.md](../big-picture.md))
-parks Android until marketing readiness and starts four parallel working
-tracks beside K9:
+The overnight tracks are not independent. They stack in five levels, and each
+level's live proof rests on the one below it. A track names its level; work at
+a higher level does not start by working around a broken lower one.
 
-- **K13 — Track 1:** Exact 3 iOS+Web cutover, continuous persistent GPU
-  Simplex (`simplex.bin` cross-launch state), streamlined onboarding and
-  on-device model configuration, and signed-out / no-Choir-computer local
-  voice turns and retrieval.
-- **K14 — Track 2:** promote `autoradio` from a 2-route manifest to a
-  four-stroke desk in the Choir computer, learn content-driven clip length and
-  listen-vs-skip taste through K9, and carry signed-out listener state into a
-  Choir computer.
-- **K15 — Track 3:** sparse adaptive hierarchical beats on K9's hypergraph
-  (no dense pre-allocated taxonomy of empty beats; stories enter at the
-  coarsest live ancestor; subbeats crystallize only on organic density + K9
-  forecast value + host capacity budget or an explicit owner/org seed such as
-  `ai -> ai/multi-agent-systems -> ai/multi-agent-systems/choir`; dormant
-  subbeats fold back up to parent without losing tagged stories), autonomous
-  GitHub + disposable-sandbox Choir/OSS code reporting, and upgraded email /
-  external data sources.
-- **K16 — Track 4:** rights-clean Image Corpus plus on-demand generation
-  serving Texture, Autoradio, Build 12 Dynamic Island, and Social; unified
-  Takes + Comms multi-platform distribution desk (X, Bluesky, LinkedIn,
-  audiograms, newsletters) behind supervised approval with engagement metrics
-  feeding back into K9; both the marketing launch engine and a flagship paid
-  offer ("let Choir automate your own media team!").
+- **Level 0, substrate and identity.** The Autoputer computer, the Go/Yaegi RLM
+  kernel (desks, beats and sub-beats are all RLMs), the Store B object graph
+  behind corpusd, and the Texture revision hash as **one identity for code and
+  data**. Stations: K9 (the world-machine engine), K15 (sparse beats on K9's
+  hypergraph). Nothing above is live while K9's WM5-WM8 gaps stand.
+- **Level 1, thin-client contracts and the four-stroke Autoradio desk.** K17 `S2`
+  (the server programme, queue and speech API that thin clients, the Kobo first,
+  consume); K14 (the Autoradio four-stroke desk that answers user messages);
+  K19 (`choir.texture_doc.v2` and its Exact shapes, in-cell `TextureBegin` and
+  `Check`) and K19 `T0`, the management backlog fix that unblocks the paper.
+- **Level 2, interactive surfaces: mobile Exact, Kobo `kobo-choir`, web.** K18:
+  the Gzhel-signalled horizontal swipe (`Up Next` and `Heard`, a layout per
+  section) in place of the card stack, the Simplex opening a menu, and a
+  full-screen Chatbox with text plus both voice modes (dictation and live
+  voice) over the `<2B` local model, the Autoradio cloud desk, multi-agent and
+  hybrid-encrypted Matrix addressing, and Scripta as a thin client of Choir.
+  K17's Kobo surfaces and K13's Exact 3 cutover sit here too.
+- **Level 3, onboarding and model configuration.** Sequenced **right after the
+  thin client works**, not deferred indefinitely (owner's refinement, 2026-12-20;
+  see the ruling in this file and [big-picture.md](../big-picture.md)).
+  Onboarding is the ultimate fallback and the **live integration test** of the
+  Level 1/2 pieces: the Autoradio four-stroke desk, the Chatbox in text and both
+  voice modes, and **programmatic Texture onboarding**, an interactive Exact
+  Texture survey where a person selects interests and slides each left or right
+  for a tactile intensity, using the same Gzhel horizontal-swipe primitive as
+  K18. Model configuration (K13) goes with it. Not yet a station: it gets one when
+  its goal file is written.
+- **Level 4, Autocapital.** K20: shadow metering of compute cost and source
+  attribution (K9 and Law L9 supply the attribution), then the contributor
+  thin-client voice pool and a double-entry ledger behind the voice-is-biometric
+  wall, then the source-provider portal. Payouts wait for an owner ruling and
+  counsel.
 
-Three decoupling seam contracts keep these tracks parallel:
+K16 (Image Corpus and the Distribution Desk) serves Levels 2 and 4 through the
+Seam 2 and Seam 3 contracts below; it is the media-team engine for the marketing
+launch.
+
+## Active
+
+Work that is being done and has a real next step.
+
+- **K17 (Level 1/2), Kobo overnight:** [Kobo thin-client and two-way Autoradio](choir-kobo-thin-client-and-autoradio-2026-12-20.md).
+  P0 Autopaper-first physical newspaper through `kobo-choir` is working on the
+  N365; the discarded `a0` shell (A0) is superseded; ads are not skipped; S0
+  (fresh-first ranking) landed at `67ce8fae5`. Next S2, the server programme,
+  queue and speech API. Clip time-matching uses the deterministic spectral
+  fingerprint (`internal/podcastfp`), not a voice model.
+- **K19 (Level 1), Autopaper and Texture:** [Textures are Exact and the Yaegi RLM](choir-textures-exact-yaegi-rlm-2026-12-20.md).
+  `T0`, the live management backlog, first; then `TextureBegin`/`Check`,
+  `choir.texture_doc.v2`, the native Exact renderer and the recursive
+  `beat.spawn` node. Texture custodian writes are red. No behaviour landed.
+- **K18 (Level 2), Autoradio:** [Gzhel surfaces, full-screen chat and Scripta unification](choir-autoradio-gzhel-chat-scripta-2026-12-20.md).
+  Design slices 1-4; no behaviour landed.
+- **K20 (Level 4), Autocapital:** [compute credits matched to the sources Autopaper cites](choir-autocapital-compute-source-credits-2026-12-20.md).
+  Only the shadow stage (`C1`) is authorised; no behaviour landed.
+- **K14 (Level 1):** [Autoradio four-stroke desk and listener learning](choir-autoradio-desk-learning-2026-12-19.md).
+  Mirror of `desk:autoradio` events into the listener's K9 hypergraph landed
+  (`0f9616f8e`); the desk promotion and listener learning stations are pending.
+- **K13 (Level 2/3):** [Exact 3, the Simplex and local voice](choir-exact3-simplex-local-autoradio-2026-12-19.md).
+  The continuous Metal Simplex (`simplex.bin`) landed; the Exact 3 cutover is
+  blocked on the runtime boundary; model configuration and onboarding come
+  after the thin client works (Level 3).
+- **K15 (Level 0):** [sparse adaptive beats and Choir/OSS reporting](choir-sparse-beats-sandbox-reporting-2026-12-19.md).
+  The sparse beat lifecycle, the `github_repo` provider and the `oss-reporter`
+  desk landed; live beats in d@e are still 0 (see K9).
+
+## Incomplete or unproved live
+
+Landed in code is not live. These need an explicit unblock before they are
+called working, and no one should build on them as if they ran.
+
+- **K16, Image Corpus and the Distribution Desk.** [The goal file](choir-imagery-automated-media-team-2026-12-19.md);
+  code landed in `e026a36ac`, `2f82f7bbe` and `bc315984b`. Measured on Node B on
+  2026-12-20: **0 `ready` images** (443 `image_attachments` failed with
+  `image generation unavailable`), `image_corpus_items` 0, `vec_image_corpus`
+  0, and **199 `distribution_drafts` stuck in `pending_approval`** with 0
+  published and 0 takes. Cause: `GATEWAY_IMAGE_MODEL` is unset in
+  `go-choir-gateway` (`cmd/gateway/main.go:92`), so every generation call
+  returns non-200 and maps to `errImageGatewayUnavailable`
+  ([the problem](../problems/image-corpus-unconfigured-gateway-image-model-2026-12-20.md)).
+  Unblock: the owner chooses an image model (a spend), and approves the drafts
+  and the `DISTRIBUTION_*` credentials (an owner act on the tape).
+- **K9, WM2/WM3/WM5-WM8 live gaps.** [The goal file](choir-world-machine-learning-engine-2026-12-16.md);
+  landed and drilled on d@e with defects recorded in its ledger. Still: 0 live
+  beats in d@e, 0 prominence events written to `scores.json`, 0 settled carry
+  chains, and a 2,760-task management queue backlog
+  ([the problem](../problems/management-task-queue-backlog-2026-12-20.md); K19
+  `T0`). The lane-CI Brier clock runs to 2026-12-24T04:02:10Z.
+
+## Next
+
+- Read the K19 `T0` diagnosis, then fix the management backlog at its cause.
+- K17 `S2`: the server programme, queue and speech API; it is the Level 1
+  contract that K18 `G3` and K20 `C2` also consume.
+- K18 `G1` then `G2a`: the Gzhel swipe and the full-screen Chatbox.
+- Author the Level 3 goal file (onboarding as a Texture survey, with model
+  configuration) once `S2` and `G2a` have something to test.
+- Ask the owner: the K16 image model and `DISTRIBUTION_*` approval.
+
+## Graduated
+
+Complete stations and what shipped on 2026-12-19 and 2026-12-20 are in
+[the change entry of 2026-12-20](../changes/2026-12-20-campaign-advancement-and-rename.md)
+(K10, K11, K12; Shows slices 1d and 2 and the YouTube grant; clickable `/privacy`
+and `/terms`; ClipLocator wired with three edge cases hardened and Build 21;
+K17 `S0`; the Simplex applied-art report). Earlier stations are in
+[the entry of 2026-12-16](../changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md).
+
+## Seam contracts
+
+Three decoupling seam contracts keep the parallel tracks apart (owner roadmap
+ruling of 2026-12-19, [big-picture.md](../big-picture.md)). Android is parked
+until marketing readiness.
 
 1. **Listener Feedback Event:** canonical append-only heard/skipped,
    clip-length, and reaction events emitted from the listener path; K14 learns
@@ -278,33 +364,10 @@ Three decoupling seam contracts keep these tracks parallel:
    a take and its channel targets, decoupling recording/publishing in K13/K14
    from K16's channel adapters behind an audit trail.
 
-## Active tracks after 2026-12-20
-
 The owner's 2026-12-20 principles ([big-picture.md](../big-picture.md),
 "Architectural principles (owner, 2026-12-20)") set the product sequence
-**Autoputer → Autopaper → Autoradio → Autocapital**. Onboarding is deferred
-behind the core systems and the pricing/credit logics; getting Autoradio solid
-is the proof positive. Three parallel overnight tracks run beside K9 and the
-K13-K16 tracks above (the 2026-12-19 section is kept as written):
-
-- **K18 — Autoradio:** [Gzhel surfaces, full-screen chat and Scripta unification](choir-autoradio-gzhel-chat-scripta-2026-12-20.md).
-  Per-surface horizontal axes in place of the card stack, the Simplex
-  decoupled from the menu, a full-screen manual and voice chat with a learned
-  reprompt, the cloud desk behind the <2B model, and the multi-agent and
-  hybrid Matrix addressing seam.
-- **K19 — Autopaper / Texture:** [Textures are Exact and the Yaegi RLM](choir-textures-exact-yaegi-rlm-2026-12-20.md).
-  The live management backlog first, then in-cell `TextureBegin`/`Check`,
-  `choir.texture_doc.v2`, the native Exact renderer and the recursive
-  `beat.spawn` RLM node. Texture custodian writes are red.
-- **K20 — Autocapital:** [compute credits matched to the sources Autopaper cites](choir-autocapital-compute-source-credits-2026-12-20.md).
-  Shadow metering and attribution first (nothing spendable), then the
-  contributor voice pool and ledger behind the voice-is-biometric wall, then
-  the provider portal; payouts wait for an owner ruling and counsel.
-
-- **K17 — Kobo / Autoradio 0 (`a0`):** [Kobo thin-client and two-way Autoradio](choir-kobo-thin-client-and-autoradio-2026-12-20.md)
-  (landed at `946a9bc30`; Cobalt `a0` shell on `a0-autoradio0`, server speech
-  endpoint `S2` feeds K18 G3 and K20 C2, unified Texture identity `T0` aligns
-  with K19).
+**Autoputer → Autopaper → Autoradio → Autocapital**; getting Autoradio solid is
+the proof positive.
 
 ## What is not yet a mission
 

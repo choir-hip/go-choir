@@ -5,7 +5,7 @@ review:
   reviewer: owner (2026-12-16 direct instruction to make docs archive cleanup a concurrent campaign mission run by a Hydrogen subagent)
   frozen_ref: b15709c382b0d8571fbf4385d5dadaa61c0cb8a3
   verdict: accept
-  evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
+  evidence_ref: docs/definitions/choir-campaign.md
 start:
   captured_at: 2026-12-16T08:17Z
   source:
@@ -47,7 +47,7 @@ boundaries:
   must_preserve:
     - All live governing docs (`docs/choir-doctrine.md`, `docs/choir-vision.md`, `docs/computer-ontology.md`, `docs/agent-product-doctrine.md`, `docs/learning-engine.md`, `docs/big-picture.md`, `docs/system-map.md`, `docs/current-architecture.md`, `docs/standing-questions.md`, `docs/operating-contract-rationale.md`, `docs/changes.md`, `docs/changes/*`, `docs/reference/*`, `docs/calibration/*`)
     - All K9 world-machine governing & evidence files (`docs/design/world-machine-spec-2026-12-10.md`, `docs/design/owner-rulings-2026-12-09.md`, `docs/design/world-machine-checkpoint-2026-12-10.md`, `docs/evidence/four-stroke-tla-verification-2026-12-10.md`, `docs/evidence/four-stroke-tla-2026-12-10/FourStroke.tla`, `docs/evidence/choir-self-citation-baseline-2026-12-09.md`, `docs/definitions/choir-world-machine-learning-engine-2026-12-16*`)
-    - Active campaign and K10 files (`docs/definitions/choir-campaign-2026-11-27.md`, `docs/definitions/choir-docs-archive-cleanup-2026-12-16*`)
+    - Active campaign and K10 files (`docs/definitions/choir-campaign.md`, `docs/definitions/choir-docs-archive-cleanup-2026-12-16*`)
     - Zero broken `check-doc-standing`, `check-entries`, `check-goal-files`, or script/CI path references
     - Strictly `docs_only=true` (do not touch Go, Nix, or CI-watched runtime scripts)
   excluded:
@@ -128,7 +128,7 @@ now:
     what: Land Pass 1 (623/624 legacy deletions + 16 archived superseded docs) and Pass 2 (18 historical top-level docs distilled & archived + semantic changelog framed + inbox retired) as docs_only=true / deploy_needed=false; delete the final non-ASCII em-dash file alongside K9 WM1 so no docs push triggers a host/VM deploy.
     kind: operational
     status: settled
-    evidence_ref: docs/definitions/choir-campaign-2026-11-27.md
+    evidence_ref: docs/definitions/choir-campaign.md
     owner_ratification_ref: owner instruction 2026-12-16
   belief:
     believed_state: 623 of 624 legacy docs/archive/ files deleted; Pass 1 archived 16 superseded/retired docs and Pass 2 distilled & archived 18 historical top-level docs plus retired docs/inbox.md (17 live governing/reference top-level docs/*.md remain); all citers updated; all local gates pass with docs_only=true and deploy_needed=false.

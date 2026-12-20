@@ -1,6 +1,6 @@
 # Mission Residue Log
 
-Standing: superseded | kind: happened | settled-by: historical September 2026 mission-0/1/2 residue log archived 2026-12-16 | replaced-by: docs/definitions/choir-campaign-2026-11-27.md
+Standing: superseded | kind: happened | settled-by: historical September 2026 mission-0/1/2 residue log archived 2026-12-16 | replaced-by: docs/definitions/choir-campaign.md
 
 Residues are work deliberately left behind by a mission: blocked drills,
 follow-ons, and deferred decisions that a later mission must circle back to.

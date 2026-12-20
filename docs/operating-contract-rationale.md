@@ -158,7 +158,7 @@ kept for reference only in git history prior to 2026-12-16 (mirrored in the
 `choir-hip/skills` repo under `archived/`) — do not author new `/goal` files
 with them; existing goal files remain valid. The
 roadmap to launch was [docs/archive/roadmap-2026-10-31.md](archive/roadmap-2026-10-31.md)
-(owner, 2026-10-31), and the live station was in [docs/archive/ACTIVE.md](archive/ACTIVE.md) (both retired 2026-12-01 in favor of [docs/big-picture.md](big-picture.md) and [the campaign](definitions/choir-campaign-2026-11-27.md));
+(owner, 2026-10-31), and the live station was in [docs/archive/ACTIVE.md](archive/ACTIVE.md) (both retired 2026-12-01 in favor of [docs/big-picture.md](big-picture.md) and [the campaign](definitions/choir-campaign.md));
 the product mechanism is the four-stroke learning engine
 (`docs/learning-engine.md`; precommitment records are its forecast stroke). For multi-agent review
 panels used at definition or phase gates (code review is risk-tiered; see
@@ -631,10 +631,10 @@ If a behavior-changing commit is pushed:
 The `/goal` string goes stale the moment a station closes. After every
 mission terminal receipt — land, close, or supersedure — **drop the landed
 goal and set the next mission's goal** before stopping: update
-`docs/definitions/choir-campaign-2026-11-27.md` (historically `docs/archive/ACTIVE.md` / `mission-graph.yaml`), and author the next
+`docs/definitions/choir-campaign.md` (historically `docs/archive/ACTIVE.md` / `mission-graph.yaml`), and author the next
 station's throughline `/goal` file. Delete superseded draft `/goal` files
 outright (a stale draft is not a receipt — keep landed receipts and
-in-flight candidates only). Never leave `docs/definitions/choir-campaign-2026-11-27.md` /
+in-flight candidates only). Never leave `docs/definitions/choir-campaign.md` /
 `docs/definitions/` (historically `docs/archive/ACTIVE.md` / `mission-graph.yaml`) pointing at a `blocked`
 draft whose `start.source` anchors a pre-landing ref.
 
@@ -690,7 +690,7 @@ limit forces one.
 
 ## Late-November & Early-December 2026 Rulings (distilled from retired `docs/inbox.md`)
 
-Between 2026-11-26 and 2026-12-02, durable owner direction was captured in a planning-session scratchpad (`docs/inbox.md`, retired 2026-12-16). Its strategic plan was absorbed into [docs/big-picture.md](big-picture.md) and [the campaign](definitions/choir-campaign-2026-11-27.md); the durable operating quotes below remain here:
+Between 2026-11-26 and 2026-12-02, durable owner direction was captured in a planning-session scratchpad (`docs/inbox.md`, retired 2026-12-16). Its strategic plan was absorbed into [docs/big-picture.md](big-picture.md) and [the campaign](definitions/choir-campaign.md); the durable operating quotes below remain here:
 
 - **Docs consolidation & SDLC streamlining (2026-11-26):** *"The problem record is somewhat useful if verbose, and probably could be improved upon rather than scrapped. While the key issue is I think that we have too many, and conflicting, theory, architecture, and planning docs, and should consolidate those. And also streamline the sdlc significantly."*
 - **Accumulation, filtering, trust vs. lessons, and realistic harnesses (2026-11-27):** *"thinking functionally, it should be fine that we accumulate docs, if we have the right way to filter them"*; *"the separation of lesson and trust was the whole idea i was ruminating on. its very deep. but trust gets miscalibrated and it stops learning. as trust governs your ways of perception"*; *"'always read set' is implying more control over the agent and the harness than we can safely. need to recalibrate to actually existing agents, external agents like claude code, and the yaegi rlm repl design of choir desks"*; *"the campaign is our world model... the missions get predicted as goal docs, and execution scores the prediction. analysis of this yields a lesson"*; *"we need to do better at completing missions. its easy for me to request something, much harder to land. so we make landing easier, and we make follow through and expectations setting easier and more accurate."*
