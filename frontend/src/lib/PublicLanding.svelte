@@ -21,6 +21,7 @@
   import { createEventDispatcher, onMount } from 'svelte';
   import AutopaperStory from '../packages/autopaper/AutopaperStory.svelte';
   import TetraMark from './TetraMark.svelte';
+  import { fieldContentKey, rothkoField } from './surface/field-surface.js';
   import {
     editionTime,
     fetchFrontPage,
@@ -122,6 +123,19 @@
     prompt = chip.prompt;
     submit(chip.prompt);
   }
+
+  // ---- Rothko fields: every card, control and frame is addressed by its content ----
+
+  /** The deterministic content a field is derived from (story id + revision, edition, control id). */
+  const fk = (kind: string, id = '', revision: string | number = '', promptText = '') =>
+    ({ content: fieldContentKey({ kind, id, revision, prompt: promptText }) });
+  /** A story card: its publication id and latest revision address the field. */
+  const storyField = (story: FrontStory) => fk('story', story.publication_id, story.latest_revision);
+  /** A story's artwork is masked by its own field so the plate shows through its edges. */
+  const figureField = (story: FrontStory) =>
+    ({ ...fk('figure', story.publication_id, story.latest_revision), mode: 'mask', target: '.ap-figure-link', featherPx: 4 });
+  /** The edition (front page or the words asked) addresses the prompt bar and the briefs shelf. */
+  $: editionKey = shownMode === 'custom' ? customQuery : 'front';
 
   // ---- what is shown ----
 
@@ -242,15 +256,15 @@
           from primary sources, reads it to you, and builds more of itself under your supervision.
         </p>
         <ul class="pl-departments">
-          <li>
+          <li use:rothkoField={fk('dept', 'autoputer')}>
             <p class="pl-dept-name">Autoputer</p>
             <p class="pl-dept-body">Your persistent automatic computer. It keeps your files, mail and work, and improves itself in disposable capsules you can inspect and roll back.</p>
           </li>
-          <li>
+          <li use:rothkoField={fk('dept', 'autopaper')}>
             <p class="pl-dept-name">Autopaper</p>
             <p class="pl-dept-body">Cited journalism composed from primary sources. Every story is a living page with its versions and its sources one click away.</p>
           </li>
-          <li>
+          <li use:rothkoField={fk('dept', 'autoradio')}>
             <p class="pl-dept-name">Autoradio</p>
             <p class="pl-dept-body">A live personal radio made from your paper and your shows: a programme you can talk to, with the story behind every segment.</p>
           </li>
@@ -263,14 +277,14 @@
             rel="noopener noreferrer"
             data-landing-appstore
           >Get Autoradio 1 on the App Store</a>
-          <button type="button" class="pl-button" data-landing-signin on:click={() => dispatch('signin')}>Sign in</button>
-          <button type="button" class="pl-button" data-landing-explore on:click={exploreDesktop}>Explore Desktop ↓</button>
+          <button type="button" class="pl-button" data-landing-signin use:rothkoField={fk('cta', 'signin')} on:click={() => dispatch('signin')}>Sign in</button>
+          <button type="button" class="pl-button" data-landing-explore use:rothkoField={fk('cta', 'explore')} on:click={exploreDesktop}>Explore Desktop ↓</button>
         </p>
       </section>
 
       <section class="pl-ask" aria-label="Compose an edition" data-landing-ask>
         <p class="pl-label">Your edition</p>
-        <form class="pl-form" on:submit|preventDefault={() => submit(prompt)}>
+        <form class="pl-form" use:rothkoField={fk('prompt-bar', editionKey)} on:submit|preventDefault={() => submit(prompt)}>
           <label class="pl-sr" for="pl-prompt">Ask the paper</label>
           <input
             id="pl-prompt"
@@ -298,6 +312,7 @@
                 class:current={chip.id === activeChipId}
                 aria-pressed={chip.id === activeChipId}
                 data-landing-chip={chip.id}
+                use:rothkoField={fk('chip', chip.id)}
                 on:click={() => pickChip(chip)}
               >{chip.label}</button>
             </li>
@@ -337,17 +352,17 @@
         {:else}
           <div class="pl-grid" class:pl-dim={askState === 'loading'} data-landing-grid>
             {#if layout.lead}
-              <div class="pl-cell pl-cell-lead" data-landing-lead>
+              <div class="pl-cell pl-cell-lead" data-landing-lead use:rothkoField={storyField(layout.lead)} use:rothkoField={figureField(layout.lead)}>
                 <AutopaperStory story={layout.lead} tier="lead" rank={0} />
               </div>
             {/if}
             {#each layout.top as story, i (story.publication_id)}
-              <div class="pl-cell pl-cell-top">
+              <div class="pl-cell pl-cell-top" use:rothkoField={storyField(story)} use:rothkoField={figureField(story)}>
                 <AutopaperStory {story} tier="top" rank={i + 1} />
               </div>
             {/each}
             {#if layout.briefs.length}
-              <section class="pl-cell pl-cell-briefs" aria-label="In brief">
+              <section class="pl-cell pl-cell-briefs" aria-label="In brief" use:rothkoField={fk('briefs', layout.briefs.map((b) => b.publication_id).join(','), layout.briefs.map((b) => b.latest_revision).join(','))}>
                 <p class="pl-label" aria-hidden="true">In brief</p>
                 <ul class="pl-list">
                   {#each layout.briefs as story, i (story.publication_id)}
@@ -358,7 +373,7 @@
             {/if}
           </div>
           {#if layout.more.length}
-            <section class="pl-more" aria-label="More stories" class:pl-dim={askState === 'loading'}>
+            <section class="pl-more" aria-label="More stories" class:pl-dim={askState === 'loading'} use:rothkoField={fk('more', editionKey, layout.more.length)}>
               <p class="pl-label" aria-hidden="true">More stories</p>
               <ol class="pl-list pl-list-more">
                 {#each layout.more as story, i (story.publication_id)}
@@ -385,17 +400,19 @@
           <p class="pl-desktop-note">The same desktop your computer opens to: Autopaper, Texture, Mail and the rest, live below. Sign in to keep your work.</p>
         </div>
         <p class="pl-desktop-actions">
-          <button type="button" class="pl-button" data-landing-back on:click={backToFront}>Back to front page ↑</button>
+          <button type="button" class="pl-button" data-landing-back use:rothkoField={fk('cta', 'back')} on:click={backToFront}>Back to front page ↑</button>
           <button type="button" class="pl-button pl-button-primary" data-landing-signin on:click={() => dispatch('signin')}>Sign in</button>
         </p>
       </div>
       <div class="pl-sheet">
+        <div class="pl-mat" use:rothkoField={{ ...fk('frame', 'desktop'), featherPx: 10 }}>
         <div class="pl-frame" data-landing-frame>
           {#if desktopMounted}
             <slot name="desktop" />
           {:else}
             <p class="pl-frame-wait" role="status">Opening the desktop…</p>
           {/if}
+        </div>
         </div>
       </div>
     </section>
@@ -431,6 +448,43 @@
       var(--choir-bg);
     color: var(--choir-fg);
     font-family: var(--pl-sans);
+  }
+
+  /* Rothko Triad and Rothko Daylight are square: no rounded corner on any
+     card, control or frame of the public page. The field's feathered edge,
+     not a radius, is the card's outline (docs/design/rothko-field-visual-
+     surface-2026-12-21.md). */
+  :global(:root[data-theme-id='rothko']) .pl,
+  :global(:root[data-theme-id='rothko-daylight']) .pl {
+    --pl-card-radius: 0px;
+    --pl-control-radius: 0px;
+  }
+
+  /* A painted host hands its fill, outline and glass to its field plate. The
+     plate sits under the content (z-index -1 in the host's own stacking
+     context) and ignores the pointer. */
+  /* [data-rothko-field] lifts this above the cards' own double-scoped rules. */
+  .pl :global(.rf-host[data-rothko-field]) {
+    position: relative;
+    isolation: isolate;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+
+  .pl :global(.rf-host[data-rothko-field].pl-form:focus-within) {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--choir-accent) 55%, transparent);
+  }
+
+  /* An active chip and the primary controls keep their solid accent: their
+     plate is hidden, only the square corner changes. */
+  .pl :global(.pl-chip.current > .rf-plate) {
+    display: none;
+  }
+
+  .pl :global(.pl-chip.current.rf-host[data-rothko-field]) {
+    background: var(--choir-accent);
   }
 
   :global(:root[data-theme-id='rothko']) .pl {
@@ -998,6 +1052,19 @@
      block of the desktop's fixed layers (prompt bar, menus, windows), so they
      stay inside it, and the desktop's own full-viewport height is replaced by
      the frame's. The wheel and the touch fall through to the page. */
+  /* The mat is the Rothko field's frame around the desktop viewport. Off the
+     Rothko themes it is plain padding-free chrome and the frame carries the
+     border and radius itself. */
+  .pl-mat {
+    position: relative;
+    isolation: isolate;
+  }
+
+  :global(:root[data-theme-id='rothko']) .pl-mat,
+  :global(:root[data-theme-id='rothko-daylight']) .pl-mat {
+    padding: clamp(0.6rem, 1.6vw, 1.1rem);
+  }
+
   .pl-frame {
     position: relative;
     height: 82vh;

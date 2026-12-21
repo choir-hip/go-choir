@@ -823,6 +823,36 @@ body {
   box-shadow: none;
 }
 
+/* Rothko field plates (frontend/src/lib/surface/field-surface.js). A host that
+   paints a field gets `.rf-host` and a first-child `.rf-plate` that fills it,
+   sits under its content, and never takes the pointer. Corners are square:
+   the plate's feathered edge is the outline. Nothing here animates. */
+.rf-host {
+  position: relative;
+  isolation: isolate;
+}
+
+.rf-plate {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  display: block;
+  pointer-events: none;
+}
+
+.rf-plate > .rf-canvas,
+.rf-plate > .rf-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.rf-plate > .rf-svg {
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
 /* Idle (set by lib/idle.ts after 2 idle minutes): no animation may keep the
    compositor drawing. Cleared on input; the look while active is unchanged. */
 :root[data-idle],

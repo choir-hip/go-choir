@@ -63,3 +63,22 @@ export {
   MEDIUM_IDS,
   createRothkoWebGLRenderer,
 } from './webgl.js';
+
+export {
+  ROTHKO_FIELD_THEMES,
+  FIELD_INK_TOKENS,
+  FIELD_MIN_CONTRAST,
+  FIELD_MAX_PIXELS,
+  FIELD_SLICE_MS,
+  isRothkoFieldTheme,
+  parseCssColor,
+  fieldContentKey,
+  fieldBucket,
+  fieldDpr,
+  worstCoatContrast,
+  fitGamutToInks,
+  createFieldPlanner,
+  createFieldSurfaceManager,
+  getFieldSurfaceManager,
+  rothkoField,
+} from './field-surface.js';

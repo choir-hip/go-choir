@@ -1,6 +1,6 @@
 # Rothko Field Visual Surface (`rothko_field`) — Canonical Design & Compute Bounds (2026-12-21)
 
-Standing: undecided | kind: wanted | settled-by: owner review of the prototype lab, measured compute-bounds benchmark, and adoption decision before any production wiring | note: canonical design for the pure `rothko_field` surface library, interactive lab, benchmark and tests built in an isolated worktree; no production routes changed.
+Standing: governing | kind: decided | settled-by: owner review of v2 dry-brush prototype and 2026-12-21 direction wiring `rothko_field` onto `choir.news` landing surfaces | note: canonical design for the pure `rothko_field` surface library, interactive lab, compute-bounds benchmark, and `choir.news` landing integration (§8).
 
 **Owner naming ruling (2026-12-21):** this visual surface is called the **Rothko field** and its identifier is `rothko_field`, not `rothko_rect`. Earlier design references were renamed in the same change.
 
@@ -182,3 +182,7 @@ The lab demonstrates:
 
 - **Replaced:** no production behavior. Renames `rothko_rect` → `rothko_field` in the three 2026-12-21 design/definition documents and adds the library, lab, benchmark, tests and this doc.
 - **Undo:** revert the commit; the new `frontend/src/lib/surface/` directory, lab, benchmark, tests, doc and changelog entry disappear and the three docs return to the old `rothko_rect` wording.
+
+## 8. First production wiring (2026-12-21, orange)
+
+`frontend/src/lib/surface/field-surface.js` is the first production consumer: the `rothkoField` Svelte action paints a content-addressed plate (or masks an image) from the one shared WebGL2 context, with no animation frame, deferral while hidden or idle, a time-sliced queue, a 1 Mpx backing-store cap, a static SVG tier for reduced motion or no WebGL2, and a lightness fit that keeps every coat at WCAG AA against the theme's text, muted and accent inks. It is wired onto `PublicLanding.svelte` in the two Rothko themes only. Still **not proved**: a real-GPU frame time, the Autopaper desktop window (package modules cannot import it until the SDK exports it), and the WebGL media-texture mask path (the landing uses the CSS/SVG mask tier). See [the change](../changes/2026-12-21-rothko-fields-on-choir-news-and-exact-wimp-spike.md) and [the Exact WIMP spike](choir-news-exact-wimp-lens-2026-12-21.md).
