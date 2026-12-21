@@ -6,11 +6,11 @@
 // bar, and its controls are the content row in the bar's lens (content.contract: doc-read, doc-queue, doc-toc, doc-find, doc-hit-<n>, doc-mode-*,
 // doc-prev, doc-next, doc-position, doc-close).
 // testIds here: reader-import, reader-url-input, reader-url-add, reader-paste-toggle, reader-paste-title, reader-paste-body, reader-paste-add,
-// reader-list, reader-row-<id>, reader-empty, reader-error, reader-note, doc-block-<n>, doc-frame, doc-pages, doc-prev-end, doc-next-end;
+// reader-list, reader-row-<id>, reader-empty, reader-error, reader-note, reader-skeleton, doc-block-<n>, doc-frame, doc-pages, doc-prev-end, doc-next-end;
 // page-title on the places and on a document that is opening or missing.
 use Theme, PageList from "@choir/autoradio"
 use ImportedList, ImportedDocInfo, ImportedSection, ImportedBlock from "./imported-types.contract"
-use SkeletonBody from "./transitions.contract"
+use SkeletonBody, SkeletonRows from "./transitions.contract"
 use PageScroll, BarClear, Emerge, PageHeader, SectionHeader, PlainList, LineRow, ChipFace, Btn, EmptyState, dyn from "./ui.contract"
 
 component ImportedDocsPage
@@ -31,12 +31,15 @@ component ImportedDocsPage
     lbEditPasteBody: action
     lbImportText: action
     openPage: action
+  derive lbSub = (lbList.status == "" or lbList.status == "loading") ? "" : (lbList.count == 1 ? "1 document" : `${lbList.count.toFixed(0)} documents`)
   view
     PageScroll(id="imported")
       Emerge(delay=0)
-        PageHeader(title="Imported documents", subtitle=(lbList.count == 1 ? "1 document" : `${lbList.count.toFixed(0)} documents`), subId="reader-sub")
+        PageHeader(title="Imported documents", subtitle=lbSub, subId="reader-sub")
       if lbNote != ""
         text lbNote testId="reader-note" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted
+      if lbList.status == "" or lbList.status == "loading"
+        SkeletonRows(rows=6, testId="reader-skeleton")
       if lbList.status == "error"
         Emerge(delay=th.staggerMs)
           EmptyState(message=lbList.message, detail="", testId="reader-error")

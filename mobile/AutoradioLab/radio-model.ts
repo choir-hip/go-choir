@@ -21,8 +21,10 @@
 import { audioSpec, bookOf, byWords, displayTitle, filesAddress, mintId, paperRoute, videoOf, webURL } from './runsheet-entries.ts';
 import { ahead as aheadOf, onAirEntry, type Entry, type Op, type Sheet } from './runsheet-model.ts';
 import { canonicalPub, relatedFor, type RadioRelatedRow } from './radio-related.ts';
+import { safeArtworkURL } from './pip-plan.ts';
 
 export type BuiltOn = { n: number; title: string; address: string; role: string; note: string };
+export type RadioSlide = { url: string; alt: string; credit: string; title: string; route: string };
 export type PageRow = { n: number; id: string; kind: string; title: string; length: string; by: string; byWord: string; note: string; builtOn: BuiltOn[] };
 export type HeardRow = { n: number; id: string; kind: string; title: string; outcome: string; builtOn: BuiltOn[]; publisher: string };
 export type PageInfo = {
@@ -33,7 +35,36 @@ export type PageInfo = {
   notice: string; heard: HeardRow[]; builtOn: BuiltOn[]; related: RadioRelatedRow[]; nextHeight: number; heardHeight: number; canPlay: boolean; takePublisher: string; takeTranscript: string; takeRecord: string;
   /** A YouTube video on air: YouTube's official embed address, its page on YouTube, and its channel ("" for every other entry). The stage mounts the player; nothing of YouTube's media is the radio's. */
   videoEmbedUrl: string; videoWatchUrl: string; videoChannel: string;
+  /** The story artwork held in the front for the entry on air and the stories it was built on, paced by the segment's progress; no request is made to find it. */
+  slides: RadioSlide[]; slideIndex: number; slideUrl: string; slideAlt: string; slideCredit: string; slideCount: number;
 };
+
+/** The story artwork of the held front, keyed by canonical pub address (normalized bare route). No network. */
+function frontSlideArt(front: unknown): Map<string, RadioSlide> {
+  const out = new Map<string, RadioSlide>();
+  if (typeof front !== 'object' || front === null || Array.isArray(front)) return out;
+  const bands = (front as { bands?: unknown }).bands;
+  if (!Array.isArray(bands)) return out;
+  for (const b of bands) {
+    if (typeof b !== 'object' || b === null) continue;
+    const items = (b as { items?: unknown }).items;
+    if (!Array.isArray(items)) continue;
+    for (const it of items) {
+      if (typeof it !== 'object' || it === null) continue;
+      const o = it as Record<string, unknown>;
+      const route = typeof o.route === 'string' ? o.route.trim() : '';
+      const url = safeArtworkURL(o.imageUrl);
+      if (route === '' || url === '') continue;
+      const key = canonicalPub('pub:' + route);
+      if (key.length <= 4 || out.has(key)) continue;
+      const title = typeof o.title === 'string' ? o.title.trim() : '';
+      const altRaw = typeof o.imageAlt === 'string' ? o.imageAlt.trim() : '';
+      const credit = typeof o.imageCredit === 'string' ? o.imageCredit.trim() : '';
+      out.set(key, { url, alt: altRaw !== '' ? altRaw : title, credit, title, route });
+    }
+  }
+  return out;
+}
 
 export type PageInput = {
   sheet: Sheet;
@@ -290,6 +321,7 @@ export function make(i: PageInput): PageInfo {
     why: '', forecast: '', canWhy: false, cannotSpeak: '', action: '', heardWords: '', greeting: '', ahead: [], aheadMore: 0, writing, emptyNote: '', notice,
     heard: [], builtOn: [], related: [], nextHeight: 64, heardHeight: 52, canPlay: true, takePublisher: '', takeTranscript: '', takeRecord: '',
     videoEmbedUrl: '', videoWatchUrl: '', videoChannel: '',
+    slides: [], slideIndex: 0, slideUrl: '', slideAlt: '', slideCredit: '', slideCount: 0,
   };
 
   // the on-air card
@@ -324,6 +356,33 @@ export function make(i: PageInput): PageInfo {
     o.related = relatedFor({ title: o.title, address: o.openAddress, source: o.source, builtOn: o.builtOn, excludeAddresses: queuedAddrs, sentence: o.sentence, front: i.front, clips: i.clips });
     const p = i.progress ?? 0;
     o.fraction = Math.min(1, Math.max(0, Number.isFinite(p) ? p : 0));
+    if (!video) {
+      const keys: string[] = [];
+      const addRoute = (ref: string): void => {
+        const raw = ref.trim();
+        if (raw === '') return;
+        const c = canonicalPub(raw.startsWith('pub:') ? raw : 'pub:' + raw);
+        if (c.startsWith('pub:') && c.length > 4) keys.push(c);
+      };
+      addRoute(o.openAddress);
+      if (air.source?.ref.startsWith('pub:')) addRoute(air.source.ref);
+      for (const b of o.builtOn) addRoute(b.address);
+      const art = frontSlideArt(i.front);
+      const slides: RadioSlide[] = [];
+      const seenRoute = new Set<string>(), seenUrl = new Set<string>();
+      for (const key of keys) {
+        if (seenRoute.has(key)) continue; seenRoute.add(key);
+        const s = art.get(key);
+        if (!s || seenUrl.has(s.url)) continue;
+        seenUrl.add(s.url); slides.push(s);
+      }
+      o.slides = slides; o.slideCount = slides.length;
+      if (slides.length > 0) {
+        const idx = slides.length <= 1 ? 0 : Math.min(slides.length - 1, Math.max(0, Math.floor(Math.max(0, Math.min(0.999999, o.fraction)) * slides.length)));
+        const active = slides[idx];
+        o.slideIndex = idx; o.slideUrl = active.url; o.slideAlt = active.alt; o.slideCredit = active.credit;
+      }
+    }
     if (i.remoteAudio) { o.elapsed = i.elapsedLabel ?? ''; o.remaining = i.remainingLabel ?? ''; }
     else {
       const rate = i.speed !== undefined && Number.isFinite(i.speed) && i.speed > 0 ? Math.min(3, Math.max(0.5, i.speed)) : 1;

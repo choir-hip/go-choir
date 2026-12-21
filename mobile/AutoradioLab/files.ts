@@ -80,10 +80,17 @@ async function reading<T>(ask: () => Promise<T>): Promise<T> {
   }
 }
 
+/** The last successful listing of each folder in this account generation: returning to Files shows it while the refresh is still in flight, never a blank skeleton or an empty page. Cleared by forget, a sign-out and any folder change. */
+type FolderCache = { entries: Entry[]; now: number | null };
+const listCache = new Map<string, FolderCache>();
+let listCacheGen = -1;
+let listCacheEpoch = 0;
+const listCacheSync = (): void => { const g = accountGeneration(); if (listCacheGen !== g) { listCache.clear(); listCacheEpoch++; listCacheGen = g; } };
+
 /** Something on the computer's files may have changed (a write through this client succeeded, or a page that lists a folder was opened): a cache of a listing (the search's imported documents source) asks again at its next read. */
 const folderListeners = new Set<() => void>();
 export function onFolderChange(fn: () => void): () => void { folderListeners.add(fn); return () => { folderListeners.delete(fn); }; }
-export function folderChanged(): void { for (const f of [...folderListeners]) { try { f(); } catch { /* a listener never breaks a write */ } } }
+export function folderChanged(): void { listCache.clear(); listCacheEpoch++; for (const f of [...folderListeners]) { try { f(); } catch { /* a listener never breaks a write */ } } }
 const wrote = async (p: Promise<unknown>): Promise<void> => { await p; folderChanged(); };
 
 /** A folder read in flight, shared by every caller asking the same path under the same account generation (fsList and fvInfo both ask). Removed when it settles: never a cached stale listing. */
@@ -128,7 +135,7 @@ let recentsLoading: Promise<Recent[]> | null = null;
 let lastNow = 0;
 const resolved = new Map<string, Promise<FileResolved>>();
 
-export function forget(): void { recents = null; recentsLoading = null; lastNow = 0; resolved.clear(); listFlights = new WeakMap(); }
+export function forget(): void { recents = null; recentsLoading = null; lastNow = 0; resolved.clear(); listFlights = new WeakMap(); listCache.clear(); listCacheEpoch++; listCacheGen = accountGeneration(); }
 
 /** Sign-out (account.ts): the recent list, every cached file and the pickers' copies, and what this session holds. Never throws. */
 export async function wipeFiles(storage: Storage | undefined): Promise<void> {
@@ -211,7 +218,29 @@ export async function fileList(a: ListArgs, storage?: Storage, net: Net = realNe
       for (const e of entries) places[e.path] = M.parent(e.path) === '/' ? 'Files' : M.nameOf(M.parent(e.path));
       return build('/', 'recent', sort, a.desc, '', entries, now, places);
     }
-    const r = await backend.list(path);
+    listCacheSync();
+    const gen = accountGeneration();
+    const epoch = listCacheEpoch;
+    const key = `${gen}|${path}`;
+    const cached = listCache.get(key);
+    const network = backend.list(path);
+    if (cached) {
+      // Stale-while-revalidate: a fresh answer (a bare test stub, a fast local computer) wins within its turn; while a refresh is still in flight the held listing is shown. A late response from before a write/forget never re-inserts stale entries; a transient background error keeps the last good listing instead of reverting to a blank skeleton.
+      const settled: Promise<{ ok: true; r: FolderCache } | { ok: false; e: unknown }> = network.then(
+        (r) => { if (gen === accountGeneration() && epoch === listCacheEpoch) listCache.set(key, r); return { ok: true as const, r }; },
+        (e) => ({ ok: false as const, e }),
+      );
+      const race = await Promise.race([settled, new Promise<null>((resolve) => { setTimeout(() => resolve(null), 0); })]);
+      if (race === null) {
+        const now = noteNow(cached.now);
+        return build(path, 'browse', sort, a.desc, '', M.sortEntries(cached.entries, sort, a.desc), now);
+      }
+      if (!race.ok) throw race.e;
+      const now = noteNow(race.r.now);
+      return build(path, 'browse', sort, a.desc, '', M.sortEntries(race.r.entries, sort, a.desc), now);
+    }
+    const r = await network;
+    if (gen === accountGeneration() && epoch === listCacheEpoch) listCache.set(key, r);
     const now = noteNow(r.now);
     return build(path, 'browse', sort, a.desc, '', M.sortEntries(r.entries, sort, a.desc), now);
   } catch (e) {

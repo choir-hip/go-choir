@@ -102,6 +102,13 @@ shape RadioHeardRow
   builtOn: RadioBuiltOn[]
   publisher: string
 
+shape RadioSlide
+  url: string
+  alt: string
+  credit: string
+  title: string
+  route: string
+
 shape RadioPageInfo
   state: string
   statusLine: string
@@ -149,3 +156,10 @@ shape RadioPageInfo
   videoEmbedUrl: string
   videoWatchUrl: string
   videoChannel: string
+  // The slides of story artwork held in the front for the on-air segment and its built-on stories, paced by the segment's progress; no fetch.
+  slides: RadioSlide[]
+  slideIndex: number
+  slideUrl: string
+  slideAlt: string
+  slideCredit: string
+  slideCount: number

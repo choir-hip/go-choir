@@ -25,7 +25,7 @@ import { RadioRuntime } from './radio-runtime.ts';
 import { book as bookEntry } from './runsheet-entries.ts';
 import type { DeckItem, DeckPort, DeckState } from './deck.ts';
 import type { Entry } from './runsheet-model.ts';
-import { SignedOutError, type Reply } from './api.ts';
+import { SignedOutError, nextGeneration, type Reply } from './api.ts';
 import { readFileSync } from 'node:fs';
 import { WIPES, wipedPaths } from './account.ts';
 
@@ -547,6 +547,53 @@ describe('I22 only the imported documents place lists the folder', () => {
   });
 });
 
+describe('P the imported documents loading flash and last-known listing cache', () => {
+  test('P1 the contract shows the skeleton and never "0 documents" while the list is unloaded or loading', () => {
+    const c = readFileSync(new URL('./imported-docs.contract', import.meta.url), 'utf8');
+    expect(c).toContain('use SkeletonBody, SkeletonRows from "./transitions.contract"');
+    expect(c).toMatch(/if lbList\.status == "" or lbList\.status == "loading"\n\s+SkeletonRows\(rows=6, testId="reader-skeleton"\)/);
+    expect(c).toMatch(/derive lbSub = \(lbList\.status == "" or lbList\.status == "loading"\) \? ""/);
+    expect(c).toContain('PageHeader(title="Imported documents", subtitle=lbSub, subId="reader-sub")');
+    expect(c).not.toContain('subtitle=(lbList.count == 1');
+  });
+  test('P2 another page gets loading until the place has listed once, then the held listing with no request and no announcement', async () => {
+    expect((await I.importedList('paper:', storage, net)).status).toBe('loading');
+    expect(calls.length).toBe(0);
+    put('A.pdf');
+    const first = await list(); expect(first.count).toBe(1);
+    const callsBefore = calls.length;
+    let told = 0; const off = F.onFolderChange(() => { told++; });
+    const again = await I.importedList('paper:', storage, net);
+    expect(again).toMatchObject({ status: 'ready', count: 1 });
+    expect(again.rows.map((r) => r.title)).toEqual(['A']);
+    expect(calls.length).toBe(callsBefore); expect(told).toBe(0);
+    off?.();
+  });
+  test('P3 forget, a sign-out wipe and an account generation change clear the held listing', async () => {
+    put('A.pdf'); await list();
+    I.forget();
+    expect((await I.importedList('paper:', storage, net)).status).toBe('loading');
+    await list();
+    await I.wipeImported(storage);
+    expect((await I.importedList('paper:', storage, net)).status).toBe('loading');
+    await list();
+    nextGeneration();
+    expect((await I.importedList('paper:', storage, net)).status).toBe('loading');
+  });
+  test('P4 an import write replaces the held listing and an error on the place still answers the error', async () => {
+    put('A.pdf'); await list();
+    const added = await I.importedAddText('Second', 'Body of the second note.', storage, net);
+    expect(added.count).toBe(2);
+    const callsBefore = calls.length;
+    expect((await I.importedList('paper:', storage, net)).count).toBe(2);
+    expect(calls.length).toBe(callsBefore);
+    fail = () => Object.assign(new Error('x'), { status: 500 });
+    const err = await list();
+    expect(err.status).toBe('error'); expect(err.rows).toEqual([]); expect(err.message).toBe('Could not read your files.');
+    fail = null;
+  });
+});
+
 // Regression for Build 15 real-device trace autoradio-diag-20261219T181730Z.json (seq 4193/4198/4205):
 // hitting Read aloud on an imported URL document cut the current segment, failed with book_load_failed,
 // and skipped straight to the next queued segment because plan() ignored `provided` for kind:'document'
@@ -607,5 +654,20 @@ describe('I26 Read aloud on an imported URL document plays it instead of skippin
     // Missing document returns undefined cleanly
     expect(await I.importedWords('no-such-doc', 0, storage, net)).toBeUndefined();
     expect(await I.importedWords('', 0, storage, net)).toBeUndefined();
+  });
+  test('I27 an in-flight importedList started before folderChanged does not re-populate stale lastList', async () => {
+    put('old.pdf');
+    const realJson = net.json;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    (net as { json: F.Net['json'] }).json = async (path, o) => { await gate; return realJson(path, o); };
+    const inFlight = list();
+    await new Promise((r) => setTimeout(r, 5));
+    F.folderChanged();
+    release();
+    await inFlight;
+    (net as { json: F.Net['json'] }).json = realJson;
+    // Off-page ask after invalidation sees loading (not stale pre-write rows).
+    expect((await I.importedList('radio:', storage, net)).status).toBe('loading');
   });
 });

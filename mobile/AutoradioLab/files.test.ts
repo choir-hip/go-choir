@@ -286,6 +286,58 @@ describe('F11 a file that is another page\'s document', () => {
 });
 
 describe('F12 to F14 changes, uploads and recents', () => {
+  test('F15 a folder listing is held while a slow refresh runs; forget clears it; writes refresh it', async () => {
+    const first = await list();
+    expect(first.status).toBe('ready'); expect(first.count).toBe(9);
+    const realJson = net.json;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    let gated = 0;
+    (net as { json: F.Net['json'] }).json = async (path, o) => { gated++; await gate; return realJson(path, o); };
+    const held = await list();
+    expect(held.status).toBe('ready'); expect(held.count).toBe(first.count);
+    expect(held.rows.map((r) => r.name)).toEqual(first.rows.map((r) => r.name));
+    expect(gated).toBe(1);
+    release();
+    (net as { json: F.Net['json'] }).json = realJson;
+    tree['/'] = [{ name: 'fresh.txt', type: 'file', size: 1, modified: '2026-11-18T08:00:00Z' }];
+    expect((await list()).rows.map((r) => r.name)).toEqual(['fresh.txt']);
+  });
+  test('F15 forget drops the held folder listing (the next browse must reach the network)', async () => {
+    await list();
+    F.forget();
+    const realJson = net.json;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    let called = 0;
+    (net as { json: F.Net['json'] }).json = async (path, o) => { called++; await gate; return realJson(path, o); };
+    let settled = false;
+    const pending = list().then((l) => { settled = true; return l; });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(called).toBe(1); expect(settled).toBe(false);
+    release();
+    expect((await pending).count).toBe(9);
+    (net as { json: F.Net['json'] }).json = realJson;
+  });
+  test('F15 an in-flight list started before a write does not re-insert stale entries into the cache', async () => {
+    const realJson = net.json;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    (net as { json: F.Net['json'] }).json = async (path, o) => {
+      if (path.startsWith('/api/files') && (!o || !o.method || o.method === 'GET')) { await gate; }
+      return realJson(path, o);
+    };
+    const staleInFlight = list();
+    await new Promise((r) => setTimeout(r, 5));
+    // Simulate a write completing while the older list is still in flight.
+    tree['/'] = [{ name: 'after-write.txt', type: 'file', size: 1, modified: '2026-11-18T08:00:00Z' }];
+    F.folderChanged();
+    release();
+    await staleInFlight;
+    (net as { json: F.Net['json'] }).json = realJson;
+    // The stale response must NOT have been cached; next browse sees fresh post-write data.
+    expect((await list()).rows.map((r) => r.name)).toEqual(['after-write.txt']);
+  });
   test('F12 each change uses its verb, percent-encodes the path and answers the refreshed folder', async () => {
     let l = await F.fileMkdir({ dir: '/Documents', name: 'New one' }, storage, net);
     expect(calls.find((c) => c.method === 'POST')).toMatchObject({ path: '/api/files/Documents/New%20one' }); expect(l.message).toBe('Made the folder “New one”.'); expect(l.path).toBe('/Documents');

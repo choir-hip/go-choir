@@ -72,11 +72,15 @@ let places: Record<string, M.Place> | null = null;
 let folderKnown = false;                              // the folder was listed, so it exists
 const known = new Map<string, FM.Entry>();           // id -> the entry the last list or open saw
 let open: Loaded[] = [];                              // the last few documents held in memory, newest last
+let lastList: ImportedList | null = null;            // the last successful listing for this account generation: shown while another page is on top (never on an error or after a write)
+let lastListEpoch = 0;
+const clearLastList = (): void => { lastList = null; lastListEpoch++; };
 
 let cacheGen = -1;
-export function forget(): void { folderKnown = false; places = null; known.clear(); open = []; cacheGen = accountGeneration(); }
+export function forget(): void { folderKnown = false; places = null; known.clear(); open = []; clearLastList(); cacheGen = accountGeneration(); }
 /** The caches belong to the account generation they were made in: the first touch after it moved empties them. A late answer is checked against its own captured generation before it inserts. */
 const sync = (): void => { if (cacheGen !== accountGeneration()) forget(); };
+F.onFolderChange(clearLastList);
 
 /** Sign-out (account.ts): the places and what this session holds. The cache is under app:/cache/files, which the Files wipe removes. Never throws. */
 export async function wipeImported(storage: Storage | undefined): Promise<void> {
@@ -243,16 +247,21 @@ export const PLACE = 'imported:';
 
 /**
  * The place's list. The contract asks it with the address of whatever page is on top (members-imported.contract), so it is asked on every page change: only the place itself reads the folder
- * (an import answers as the place). Any other page gets an empty "loading" record, with no request and nothing announced (as importedDoc answers an address
- * that is not a document). On 2026-11-28 each page change was a request: 113 in a proof run, 404 every time.
+ * (an import answers as the place). Any other page gets the last successful listing of this account generation when one is held (no "0 documents" flash after the first load), else an empty
+ * "loading" record, with no request and nothing announced (as importedDoc answers an address that is not a document). On 2026-11-28 each page change was a request: 113 in a proof run, 404 every time.
  */
 export async function importedList(at: string, storage?: Storage, net: F.Net = F.realNet, message = ''): Promise<ImportedList> {
-  if (at !== PLACE) return listing([], '', 'loading');
-  F.folderChanged();                    // the page is read: the search's copy of the folder is read again at its next read (imported-source.ts)
+  sync();
+  if (at !== PLACE) return lastList ?? listing([], '', 'loading');
+  const gen = accountGeneration();
+  F.folderChanged();                    // the page is read: the search's copy of the folder is read again at its next read (imported-source.ts); any cached list is stale
+  const epoch = lastListEpoch;
   try {
     const docs = await entries(net);
     const p = await loadPlaces(storage);
-    return listing(docs.map((e) => rowOf(e, p)), message);
+    const out = listing(docs.map((e) => rowOf(e, p)), message);
+    if (gen === accountGeneration() && epoch === lastListEpoch) lastList = out;
+    return out;
   } catch (e) { return listing([], say(e), 'error'); }
 }
 
@@ -355,6 +364,7 @@ export async function importedWords(id: string, at: number, storage?: Storage, n
 /** Put a picked file on the person's computer, in the Imported documents folder, through the Files client. `from` is the system picker's copy under app:/tmp/picked. Answers the list. */
 export async function importedAdd(a: { from: string; name: string }, storage?: Storage, net: F.Net = F.realNet): Promise<ImportedList> {
   const again = (message: string): Promise<ImportedList> => importedList(PLACE, storage, net, message);
+  clearLastList();
   if (a.from === '' || !storage) return again('Nothing was chosen to add.');
   const kind = M.kindOfName(a.name);
   if (!kind) return again('Only documents, slides, web pages, Markdown and text files can be imported.');
@@ -393,6 +403,7 @@ const urlError = (e: unknown): string => {
 /** Write generated Markdown as a `.md` file in the person's Imported documents folder through the Files client (staged under the cache, never a second copy kept). */
 async function saveImportedMarkdown(fileName: string, content: string, storage: Storage, net: F.Net, succeeded: (title: string) => string): Promise<ImportedList> {
   const again = (message: string): Promise<ImportedList> => importedList(PLACE, storage, net, message);
+  clearLastList();
   const payload = new TextEncoder().encode(content);
   if (payload.length > UPLOAD_MAX) return again(`This is ${FM.sizeLabel(payload.length)}, too large to import from this phone (the limit is ${FM.sizeLabel(UPLOAD_MAX)}).`);
   let existing: FM.Entry[];

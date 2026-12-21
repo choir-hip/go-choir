@@ -7,6 +7,7 @@
 // notebook link: radio-notebook. radio-take-start (the Take control beside Next), radio-take-flow (the flow's panel under the on-air section).
 // testIds: radio-page, radio-scroll, radio-loading, radio-loading-mark, radio-loading-label, radio-title, radio-date, radio-status, radio-onair, radio-onair-kind, radio-onair-title, radio-onair-open,
 // radio-onair-cta, radio-onair-byline, radio-onair-sentence, radio-greeting, radio-heard-words, radio-cannot, radio-retry, radio-then-back,
+// radio-visual-stage, radio-visual-meta, radio-visual-credit, radio-visual-count,
 // radio-progress, radio-elapsed, radio-remaining, radio-play, radio-next, radio-why, radio-why-text, radio-forecast, radio-back15, radio-fwd15,
 // radio-speed, radio-speed-toggle, radio-speed-slider, radio-speed-down, radio-speed-up, radio-speed-reset, radio-pip-toggle, radio-next-list, radio-next-<n>, radio-next-play-<n>,
 // radio-next-grip-<n>, radio-next-all, radio-next-writing, radio-next-empty, radio-notice, radio-builton-<n>, radio-heard-<n>, radio-heard-built-<n>, radio-heard-builton-<n>-<m>,
@@ -317,6 +318,17 @@ component RadioPage
                             StageTitleText(title=rp.title)
                           if byline != ""
                             text byline font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-onair-byline"
+                          // the segment's story artwork from the held front: a square-cornered 16:9 plate whose slide walks with the segment's progress; nothing at all when the story has no image
+                          if rp.onAir and rp.videoEmbedUrl == "" and rp.slideUrl != ""
+                            column gap=4 width="100%"
+                              for visualKey in [rp.slideUrl] key=visualKey
+                                image rp.slideUrl width="100%" aspect-ratio=16/9 object-fit="cover" aria-label=rp.slideAlt border-radius=0 animation=tIn(th.reducedMotion, 0) -exact-exit-animation=tOut(th.reducedMotion, 0) testId="radio-visual-stage"
+                              row align-items="center" justify-content="space-between" gap=8 width="100%" testId="radio-visual-meta"
+                                if rp.slideCredit != ""
+                                  text rp.slideCredit font-family=th.fontLabel font-size="-exact-caption1" line-height=1.3 color=th.muted line-clamp=1 flex=1 min-width=0 testId="radio-visual-credit"
+                                else
+                                  box flex=1
+                                text `${rp.slideIndex + 1} / ${rp.slideCount}` font-family=th.fontLabel font-size="-exact-caption1" font-variant-numeric="tabular-nums" color=th.muted flex-shrink=0 testId="radio-visual-count"
                           // 3. progress above the transport, so thumbs never chase a moving button. A YouTube video on air is YouTube's own player, whole and unobstructed (the page's iframe is hatched `youtube` for the web view's
                           // inline and picture-in-picture flags): mounted only while this page is in front, so leaving it stops the video; nothing is laid over it, and the radio's picture in picture yields to YouTube's.
                           if rp.onAir and rp.videoEmbedUrl != "" and pg.top == "radio:"
