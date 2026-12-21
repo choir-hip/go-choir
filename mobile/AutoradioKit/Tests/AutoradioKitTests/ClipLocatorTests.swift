@@ -10,6 +10,11 @@ import XCTest
 //  6  an old record with no fingerprint is not a clip: no entry from the feed, the row offers the episode, the player never plays it as a clip
 //  7  the next clip is located while the entry before it plays, once, and the clip plays from the located file; skip ends it and the file goes
 //  8  the new clip fields decode (additive, optional), a bad object is dropped, and the console line has the fields it promises
+//  9  a DAI-shifted live file whose grown total exceeds rec.fileBytes and the margin is located by shifting the window by the observed Content-Range total delta
+// 10  growth within the margin no longer fails at the stale rec.fileBytes clamp and succeeds on one pass
+// 11  a shrunken live file retries once (including 416 with Content-Range: bytes */<total>) and locates the earlier clip
+// 12  unchanged, absent or sub-64 KiB total drift issues no shifted retry; Content-Range totals are captured from 206 and 416
+// 13  the Content-Range parser accepts only concrete positive totals in valid range forms
 
 // MARK: Synthetic audio (no third-party sound): deterministic noise with a speech-like, band-varying envelope.
 
@@ -75,6 +80,25 @@ fileprivate final class ServedFile: ClipRangeFetching, @unchecked Sendable {
         let lo = min(range.lowerBound, bytes.count), hi = min(range.upperBound + 1, bytes.count)
         return bytes.subdata(in: lo..<hi)
     }
+}
+
+/// A served file that reports its live total size like a `Content-Range` response and answers 416 when a range starts at or past EOF.
+fileprivate final class DriftFile: ClipRangeFetching, ClipURLReporting, @unchecked Sendable {
+    let bytes: Data
+    let reportsTotal: Bool
+    private let lock = NSLock()
+    private var recorded: [ClosedRange<Int>] = []
+    init(_ pcm: [Int16], reportsTotal: Bool = true) { bytes = wav(pcm); self.reportsTotal = reportsTotal }
+    var calls: Int { lock.lock(); defer { lock.unlock() }; return recorded.count }
+    var ranges: [ClosedRange<Int>] { lock.lock(); defer { lock.unlock() }; return recorded }
+    func fetch(url: URL, range: ClosedRange<Int>, deadline: TimeInterval) async throws -> Data {
+        lock.lock(); recorded.append(range); lock.unlock()
+        guard range.lowerBound < bytes.count else { throw ClipFetchError.status(416) }
+        let lo = range.lowerBound, hi = min(range.upperBound + 1, bytes.count)
+        return bytes.subdata(in: lo..<hi)
+    }
+    func resolvedURL(for url: URL) -> URL? { nil }
+    func totalBytes(for url: URL) -> Int64? { reportsTotal ? Int64(bytes.count) : nil }
 }
 
 /// The clip [100, 130] s of `source`, as the worker would record it: fingerprints cut at the 0.1 s grid, 256 kbps = 32000 bytes a second.
@@ -333,6 +357,202 @@ final class ClipLocatorTests: XCTestCase {
         var bad = row; bad["fingerprint"] = ["version": 1, "head": "!!", "tail": "x"] as [String: Any]
         XCTAssertNotNil(PodcastClip.parse(bad)); XCTAssertNil(PodcastClip.parse(bad)?.fingerprint)
     }
+
+    // 9: a live file grown by +300 s of DAI (+9.6 MB at the test's 256 kbps) past rec.fileBytes and beyond the 40 s margin.
+    func test21_DaiFileGrowthPastFileBytesShiftsTheWindowAndLocates() async throws {
+        let source = synth(seconds: 120, seed: 31)
+        let rec = fpRecord(of: source, start: 90, end: 115)
+        let ad = synth(seconds: 300, seed: 32)
+        let served = ad + source
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let f = DriftFile(served)
+        let l = locator(f, dir: dir); l.margin = 40
+        let servedBytes = Int64(served.count) * 2 + 44
+        XCTAssertEqual(servedBytes - rec.fileBytes, 9_600_000)
+        XCTAssertGreaterThan(servedBytes - rec.fileBytes, Int64(l.margin) * 32_000, "beyond the window margin")
+        let r = await l.locate(clip(rec))
+        guard case .located(let got) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(f.calls, 2, "pass 1 misses and one shifted pass 2 locates the clip")
+        XCTAssertEqual(got.offsetSeconds, 300, accuracy: 0.5)
+        XCTAssertEqual(got.seconds, 25, accuracy: 0.3)
+        XCTAssertEqual(got.clipEndInEpisode, rec.start + 300 + 25, accuracy: 0.5)
+        XCTAssertEqual(f.ranges.count, 2)
+        XCTAssertEqual(f.ranges[0].lowerBound, rec.byte(at: rec.start - l.margin))
+        XCTAssertEqual(f.ranges[0].upperBound, rec.byte(at: rec.end + l.margin))
+        XCTAssertEqual(f.ranges[1].lowerBound, rec.byte(at: rec.start - l.margin) + Int(servedBytes - rec.fileBytes))
+        XCTAssertEqual(f.ranges[1].upperBound, Int(servedBytes) - 1, "pass 2 is bounded by the live file total")
+        let line = try XCTUnwrap(lineBox.v.last)
+        XCTAssertTrue(line.contains("shifted_delta_bytes=9600000"), line)
+        XCTAssertTrue(line.contains("ok=true"), line)
+        let kept = try AVClipDecoder().pcm16k(file: got.file)
+        XCTAssertEqual(Double(kept.count) / 16_000, 25, accuracy: 0.3)
+        let m = try XCTUnwrap(ClipFingerprint.locate(template: try XCTUnwrap(ClipFingerprint.unpack(rec.head)), in: ClipFingerprint.track(kept)))
+        XCTAssertLessThanOrEqual(m.pos, 3); XCTAssertGreaterThan(m.peak, 0.9)
+    }
+
+    // 10: growth within the margin only failed before because hi was clamped to the stale rec.fileBytes - 1.
+    func test22_DaiFileGrowthWithinMarginSucceedsOnPassOneWithoutStaleClamp() async throws {
+        let source = synth(seconds: 120, seed: 41)
+        let rec = fpRecord(of: source, start: 90, end: 115)
+        let served = synth(seconds: 5, seed: 42) + source             // +5 s = +160,000 bytes past rec.fileBytes
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let f = DriftFile(served)
+        let l = locator(f, dir: dir); l.margin = 40
+        XCTAssertEqual(Int64(served.count) * 2 + 44 - rec.fileBytes, 160_000)
+        let r = await l.locate(clip(rec))
+        guard case .located(let got) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(f.calls, 1, "pass 1 holds the clip once the stale file_bytes clamp is gone")
+        XCTAssertGreaterThan(f.ranges[0].upperBound, Int(rec.fileBytes) - 1)
+        XCTAssertEqual(got.offsetSeconds, 5, accuracy: 0.5)
+        XCTAssertEqual(got.seconds, 25, accuracy: 0.3)
+        XCTAssertEqual(got.clipEndInEpisode, rec.end + 5, accuracy: 0.5)
+        XCTAssertFalse((lineBox.v.last ?? "").contains("shifted_delta_bytes"), "no shifted retry was used")
+    }
+
+    // 11: ads expired and the live file shrank: pass 1 asks past EOF (416 with Content-Range: bytes */<live>), pass 2 shifts backward.
+    func test23_DaiFileShrink416ShiftsBackwardAndLocates() async throws {
+        let source = synth(seconds: 120, seed: 51)
+        let record = synth(seconds: 100, seed: 52) + source
+        let rec = fpRecord(of: record, start: 190, end: 215)
+        let served = synth(seconds: 20, seed: 53) + source            // 140 s live vs 220 s record: -80 s / -2,560,000 bytes
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let f = DriftFile(served)
+        let l = locator(f, dir: dir); l.margin = 40
+        let servedBytes = Int64(served.count) * 2 + 44
+        let delta = servedBytes - rec.fileBytes
+        XCTAssertEqual(delta, -2_560_000)
+        XCTAssertGreaterThanOrEqual(Int64(rec.byte(at: rec.start - l.margin)), servedBytes)
+        let r = await l.locate(clip(rec))
+        guard case .located(let got) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(f.calls, 2)
+        XCTAssertEqual(got.offsetSeconds, -80, accuracy: 0.5)
+        XCTAssertEqual(got.seconds, 25, accuracy: 0.3)
+        XCTAssertEqual(got.clipEndInEpisode, rec.start - 80 + 25, accuracy: 0.5)
+        XCTAssertEqual(f.ranges[1].lowerBound, rec.byte(at: rec.start - l.margin) + Int(delta))
+        XCTAssertEqual(f.ranges[1].upperBound, Int(servedBytes) - 1)
+        let line = try XCTUnwrap(lineBox.v.last)
+        XCTAssertTrue(line.contains("shifted_delta_bytes=-2560000"), line)
+        XCTAssertTrue(line.contains("ok=true"), line)
+    }
+
+    // 11b: a 206 response on the shrunken file still misses because the clip moved before the pass 1 window; pass 2 shifts backward.
+    func test24_DaiFileShrink206ShiftsBackwardAndLocates() async throws {
+        let source = synth(seconds: 120, seed: 61)
+        let record = synth(seconds: 100, seed: 62) + source
+        let rec = fpRecord(of: record, start: 140, end: 165)
+        let served = synth(seconds: 20, seed: 63) + source            // 140 s live vs 220 s record: -80 s / -2,560,000 bytes
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let f = DriftFile(served)
+        let l = locator(f, dir: dir); l.margin = 40
+        let servedBytes = Int64(served.count) * 2 + 44
+        XCTAssertLessThan(rec.byte(at: rec.start - l.margin), Int(servedBytes))
+        let r = await l.locate(clip(rec))
+        guard case .located(let got) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(f.calls, 2)
+        XCTAssertEqual(got.offsetSeconds, -80, accuracy: 0.5)
+        XCTAssertEqual(got.seconds, 25, accuracy: 0.3)
+        XCTAssertEqual(got.clipEndInEpisode, rec.start - 80 + 25, accuracy: 0.5)
+        XCTAssertTrue((lineBox.v.last ?? "").contains("shifted_delta_bytes=-2560000"))
+    }
+
+    // 12: no shifted retry without a drift of at least 64 KiB, without a total, or when the total matches rec.fileBytes.
+    func test25_UnchangedUnknownOrSmallDriftDoesNotIssueAShiftedRetry() async throws {
+        let source = synth(seconds: 120, seed: 71)
+        let rec = fpRecord(of: source, start: 90, end: 115)
+        let other = synth(seconds: 120, seed: 31337)                  // same size, different recording
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let same = DriftFile(other)
+        XCTAssertEqual(same.bytes.count, Int(rec.fileBytes))
+        let r1 = await locator(same, dir: dir).locate(clip(rec))
+        guard case .refused(let why1) = r1 else { return XCTFail("a different recording was found") }
+        XCTAssertTrue(why1.contains("not in the window"), why1)
+        XCTAssertEqual(same.calls, 1, "unchanged total: no pass 2")
+
+        let unknown = DriftFile(other, reportsTotal: false)
+        let r2 = await locator(unknown, dir: dir).locate(clip(rec))
+        guard case .refused = r2 else { return XCTFail("a different recording was found") }
+        XCTAssertEqual(unknown.calls, 1, "no total: no pass 2")
+
+        let small = DriftFile(synth(seconds: 121, seed: 31338))       // +32,000 bytes, under 64 KiB
+        let r3 = await locator(small, dir: dir).locate(clip(rec))
+        guard case .refused = r3 else { return XCTFail("a different recording was found") }
+        XCTAssertEqual(small.calls, 1, "drift under 64 KiB: no pass 2")
+    }
+
+    // 13
+    func test26_ContentRangeTotalParser() {
+        XCTAssertEqual(ClipChunkCollector.contentRangeTotal("bytes 0-99/12345"), 12345)
+        XCTAssertEqual(ClipChunkCollector.contentRangeTotal("bytes */9876"), 9876)
+        XCTAssertEqual(ClipChunkCollector.contentRangeTotal(" bytes 0-99/12345 "), 12345)
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal("bytes 0-99/*"))
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal("bytes */*"))
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal("bytes 0-99/0"))
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal("bytes 99-0/12345"))
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal("bytes 0-99"))
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal("bytes /12345"))
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal("bytes 0-99/12345 extra"))
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal("items 0-99/12345"))
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal(""))
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal(nil))
+    }
+
+    // 12b: the real fetcher captures Content-Range totals from both 206 and 416 responses (and leaves * unset).
+    func test27_ContentRangeTotalsAreCapturedFrom206And416() async throws {
+        let url = URL(string: "https://example.test/ep.mp3")!
+        let b = Data((0..<100).map { UInt8($0) })
+        let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [StubClipProtocol.self]
+        func fetcher() -> URLSessionClipFetcher {
+            var f = URLSessionClipFetcher(session: URLSession(configuration: cfg)); f.retryBackoff = 0.01
+            return f
+        }
+        StubClipProtocol.script([.init(status: 206, body: b, headers: ["Content-Range": "bytes 0-99/12345"])])
+        let f = fetcher()
+        let got = try await f.fetch(url: url, range: 0...99, deadline: 10)
+        XCTAssertEqual(got, b)
+        XCTAssertEqual(f.totalBytes(for: url), 12345)
+
+        StubClipProtocol.script([.init(status: 416, headers: ["Content-Range": "bytes */9876"])])
+        let f2 = fetcher()
+        do { _ = try await f2.fetch(url: url, range: 5000...5999, deadline: 10); XCTFail("a 416 was accepted") }
+        catch { XCTAssertEqual(error as? ClipFetchError, .status(416)) }
+        XCTAssertEqual(f2.totalBytes(for: url), 9876)
+        XCTAssertEqual(StubClipProtocol.requestCount, 1, "a 416 is never retried")
+
+        StubClipProtocol.script([.init(status: 206, body: b, headers: ["Content-Range": "bytes 0-99/*"])])
+        let f3 = fetcher()
+        _ = try await f3.fetch(url: url, range: 0...99, deadline: 10)
+        XCTAssertNil(f3.totalBytes(for: url))
+    }
+
+    // 12c: a hostile or garbage Content-Range total (e.g. Int64.max) never overflows or crashes on a pass 1 miss.
+    func test28_HostileHugeContentRangeTotalDoesNotCrashOnPass1Miss() async {
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal("bytes 0-99/9223372036854775807"))
+        XCTAssertNil(ClipChunkCollector.contentRangeTotal("bytes */\(ClipChunkCollector.maxPlausibleTotalBytes + 1)"))
+        XCTAssertEqual(ClipChunkCollector.contentRangeTotal("bytes 0-99/\(ClipChunkCollector.maxPlausibleTotalBytes)"), ClipChunkCollector.maxPlausibleTotalBytes)
+
+        final class HostileTotalFile: ClipRangeFetching, ClipURLReporting, @unchecked Sendable {
+            let bytes: Data; let reportedTotal: Int64
+            private let lock = NSLock(); private(set) var calls = 0
+            init(_ pcm: [Int16], total: Int64) { self.bytes = wav(pcm); self.reportedTotal = total }
+            func fetch(url: URL, range: ClosedRange<Int>, deadline: TimeInterval) async throws -> Data {
+                lock.lock(); calls += 1; lock.unlock()
+                let lo = max(0, range.lowerBound), hi = min(bytes.count - 1, range.upperBound)
+                guard hi >= lo else { throw ClipFetchError.status(416) }
+                return bytes.subdata(in: lo..<(hi + 1))
+            }
+            func resolvedURL(for url: URL) -> URL? { nil }
+            func totalBytes(for url: URL) -> Int64? { reportedTotal }
+        }
+
+        let source = synth(seconds: 120, seed: 81)
+        let rec = fpRecord(of: source, start: 90, end: 115)
+        let other = synth(seconds: 120, seed: 82)                     // different recording -> pass 1 misses
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let hostile = HostileTotalFile(other, total: Int64.max)
+        let r = await locator(hostile, dir: dir).locate(clip(rec))
+        guard case .refused = r else { return XCTFail("expected refused, got \(r)") }
+        XCTAssertEqual(hostile.calls, 1, "implausible Int64.max total must not issue pass 2 or trap")
+    }
 }
 
 // MARK: The player
@@ -389,7 +609,7 @@ final class ClipLiveTests: XCTestCase {
 
 /// A URLProtocol that serves what the test scripts: status, body (sent in chunks) or a transport error, one reply per request.
 fileprivate final class StubClipProtocol: URLProtocol, @unchecked Sendable {
-    struct Reply { var status: Int; var body: Data = Data(); var chunk = 1_000; var error: URLError? = nil }
+    struct Reply { var status: Int; var body: Data = Data(); var chunk = 1_000; var error: URLError? = nil; var headers: [String: String]? = nil }
     private static let lock = NSLock()
     private static var replies: [Reply] = []
     private(set) static var requests: [URLRequest] = []
@@ -408,7 +628,7 @@ fileprivate final class StubClipProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         guard let reply = Self.next(request) else { client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse)); return }
         if let e = reply.error { client?.urlProtocol(self, didFailWithError: e); return }
-        let resp = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: nil)!
+        let resp = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers)!
         client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
         var i = 0
         while i < reply.body.count && !isStopped {

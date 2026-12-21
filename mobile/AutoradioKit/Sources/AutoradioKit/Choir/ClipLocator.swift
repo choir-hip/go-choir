@@ -81,6 +81,11 @@ public struct ClipFingerprintRecord: Sendable, Equatable {
     }
     /// The byte of a file, by its constant bitrate: first audio frame offset plus seconds at bitrate (spec section 3).
     public func byte(at seconds: Double) -> Int { firstFrameOffset + Int(min(9e15, (max(0, seconds) * Double(bitrateKbps) * 125).rounded())) }
+    /// Seconds in the fingerprinted file for a byte (the inverse of `byte(at:)`).
+    public func seconds(atByte byte: Int) -> Double {
+        let rate = Double(bitrateKbps) * 125
+        return rate > 0 ? Double(byte - firstFrameOffset) / rate : 0
+    }
 
     static func parse(_ o: [String: Any]) -> ClipFingerprintRecord? {
         func num(_ k: String) -> Double? { (o[k] as? NSNumber).map(\.doubleValue).flatMap { $0.isFinite ? $0 : nil } }
@@ -155,9 +160,23 @@ public final class ClipURLBox: @unchecked Sendable {
     func set(_ from: URL, _ to: URL) { lock.lock(); urls[from.absoluteString] = to; lock.unlock() }
     func get(_ from: URL) -> URL? { lock.lock(); defer { lock.unlock() }; return urls[from.absoluteString] }
 }
-/// A fetcher that can report the final URL a request landed on (redirects followed). Fetchers that cannot (test doubles) need only ClipRangeFetching.
+/// A fetcher that can report the final URL a request landed on (redirects followed) and the live total file size in its
+/// `Content-Range` (206 `bytes lo-hi/total` or 416 `bytes */total`). Fetchers that cannot (test doubles) need only ClipRangeFetching.
 public protocol ClipURLReporting: Sendable {
     func resolvedURL(for url: URL) -> URL?
+    func totalBytes(for url: URL) -> Int64?
+}
+public extension ClipURLReporting {
+    func totalBytes(for url: URL) -> Int64? { nil }
+}
+
+/// The live total length each requested URL reported in `Content-Range`.
+final class ClipTotalBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var totals: [String: Int64] = [:]
+    func clear(_ from: URL) { lock.lock(); totals.removeValue(forKey: from.absoluteString); lock.unlock() }
+    func set(_ from: URL, _ total: Int64) { lock.lock(); totals[from.absoluteString] = total; lock.unlock() }
+    func get(_ from: URL) -> Int64? { lock.lock(); defer { lock.unlock() }; return totals[from.absoluteString] }
 }
 
 /// One ranged GET, collected in whole chunks (a per-byte `AsyncBytes` loop took 29.8 s for 7.68 MB: 7.7M async iterations). The response callback
@@ -167,12 +186,39 @@ final class ClipChunkCollector: NSObject, URLSessionDataDelegate, @unchecked Sen
     private let lock = NSLock()
     private let limit: Int
     private let onLanded: @Sendable (URL) -> Void
+    private let onTotal: @Sendable (Int64) -> Void
     private var data = Data()
     private var finished = false
     private var continuation: CheckedContinuation<Outcome, Never>?
     private var early: Outcome?
     private weak var task: URLSessionTask?
-    init(limit: Int, onLanded: @escaping @Sendable (URL) -> Void) { self.limit = limit; self.onLanded = onLanded; data.reserveCapacity(min(limit, 32 << 20)) }
+    init(limit: Int, onLanded: @escaping @Sendable (URL) -> Void, onTotal: @escaping @Sendable (Int64) -> Void) {
+        self.limit = limit; self.onLanded = onLanded; self.onTotal = onTotal; data.reserveCapacity(min(limit, 32 << 20))
+    }
+
+    /// Upper bound on an accepted `Content-Range` total (1 TiB): bounds hostile headers and prevents shift-window overflow.
+    static let maxPlausibleTotalBytes: Int64 = 1 << 40
+
+    /// The concrete total in a `Content-Range` header (`bytes 0-99/12345` or `bytes */9876`); nil for `*`, implausible (> 1 TiB), or malformed values.
+    static func contentRangeTotal(_ value: String?) -> Int64? {
+        guard let header = value?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        let fields = header.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+        guard fields.count == 2, fields[0].lowercased() == "bytes" else { return nil }
+        let rangeAndTotal = String(fields[1]).trimmingCharacters(in: .whitespaces)
+        let slash = rangeAndTotal.split(separator: "/", omittingEmptySubsequences: false)
+        guard slash.count == 2 else { return nil }
+        let range = String(slash[0]).trimmingCharacters(in: .whitespaces)
+        let totalText = String(slash[1]).trimmingCharacters(in: .whitespaces)
+        guard let total = decimal(totalText), total > 0, total <= maxPlausibleTotalBytes else { return nil }
+        if range == "*" { return total }
+        let bounds = range.split(separator: "-", omittingEmptySubsequences: false)
+        guard bounds.count == 2, let lo = decimal(String(bounds[0])), let hi = decimal(String(bounds[1])), hi >= lo else { return nil }
+        return total
+    }
+    private static func decimal(_ s: String) -> Int64? {
+        guard !s.isEmpty, s.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return nil }
+        return Int64(s)
+    }
 
     func wait(_ task: URLSessionTask) async -> Outcome {
         await withCheckedContinuation { (c: CheckedContinuation<Outcome, Never>) in
@@ -194,7 +240,11 @@ final class ClipChunkCollector: NSObject, URLSessionDataDelegate, @unchecked Sen
     func cancel() { finish(.failed(.deadline, transient: false)) }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let http = response as? HTTPURLResponse
+        let code = http?.statusCode ?? 0
+        if code == 206 || code == 416, let total = Self.contentRangeTotal(http?.value(forHTTPHeaderField: "Content-Range")) {
+            onTotal(total)
+        }
         guard code == 206 else {                                              // 200: the host ignored the range; the whole file is not fetched
             completionHandler(.cancel)
             finish(.failed(.status(code), transient: [502, 503, 504].contains(code)))
@@ -226,15 +276,18 @@ public struct URLSessionClipFetcher: ClipRangeFetching, ClipURLReporting {
     /// Wait before the one retry of a transient failure.
     public var retryBackoff: TimeInterval = 0.5
     private let urls = ClipURLBox()
+    private let totals = ClipTotalBox()
     public init(session: URLSession = .shared) { self.session = session }
     public func resolvedURL(for url: URL) -> URL? { urls.get(url) }
+    public func totalBytes(for url: URL) -> Int64? { totals.get(url) }
 
     private func attempt(url: URL, range: ClosedRange<Int>, timeout: TimeInterval) async -> ClipChunkCollector.Outcome {
+        totals.clear(url)
         var req = URLRequest(url: url)
         req.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range")
         req.timeoutInterval = timeout
-        let box = urls
-        let collector = ClipChunkCollector(limit: range.count) { box.set(url, $0) }
+        let box = urls, totalBox = totals
+        let collector = ClipChunkCollector(limit: range.count, onLanded: { box.set(url, $0) }, onTotal: { totalBox.set(url, $0) })
         // A delegate session over the injected session's configuration (a stub protocol in tests rides along); it lives for this one request.
         let own = URLSession(configuration: session.configuration, delegate: collector, delegateQueue: nil)
         defer { own.finishTasksAndInvalidate() }
@@ -395,26 +448,105 @@ public final class ClipLocator: ClipLocating, @unchecked Sendable {
     }
     public func discard(_ clip: PodcastClip) { try? FileManager.default.removeItem(at: path(clip.clipID, container.fileExtension)) }
 
+    private struct PassResult {
+        enum Outcome {
+            case located(LocatedClip)
+            /// A non-cancellation miss a file-size shift may repair: head/tail absent, clip past the window, or a 416 on a shrunk file.
+            case miss(String)
+            case refused(String)
+        }
+        var outcome: Outcome
+        var bytes = 0
+        var fetchMs = 0
+        var decodeMs = 0
+        var fpMs = 0
+        var h: ClipFingerprint.Match?
+        var t: ClipFingerprint.Match?
+        var offset = 0.0
+        var resolved: URL?
+        var liveTotalBytes: Int64?
+        var isRetryableMiss: Bool { if case .miss = outcome { return true }; return false }
+    }
+
     public func locate(_ clip: PodcastClip) async -> ClipLocation {
         guard let rec = clip.fingerprint, clip.isRelocatable,
               let head = ClipFingerprint.unpack(rec.head), let tail = ClipFingerprint.unpack(rec.tail) else { return refuse(clip, "the clip has no usable fingerprint") }
         let t0 = Date()
-        func ms(_ since: Date) -> Int { Int(Date().timeIntervalSince(since) * 1000) }
         // The RECORD's bounds, never the clip's top-level times: margin before its start to margin after its END (a clip longer than the margin
         // has its tail beyond start + margin). One window; capped at maxWindowBytes (the longest live clip, 898.6 s, is far below it).
-        let from = max(0, rec.start - margin), to = rec.end + margin
-        var hi = rec.byte(at: to)
-        if rec.fileBytes > 0 { hi = min(hi, Int(rec.fileBytes) - 1) }
-        let lo = rec.byte(at: from)
+        // The live served file can be larger than the fingerprinted file (DAI ad insertion): never clamp the request to rec.fileBytes here.
+        let baseFrom = max(0, rec.start - margin), baseTo = rec.end + margin
+        let lo = rec.byte(at: baseFrom)
+        var hi = rec.byte(at: baseTo)
         hi = min(hi, lo + Self.maxWindowBytes - 1)
         guard hi > lo else { return refuse(clip, "the window is empty") }
 
+        var result = await runWindow(clip: clip, rec: rec, head: head, tail: tail, lo: lo, hi: hi, from: baseFrom, deadline: fetchDeadline)
+        var shiftedDelta: Int64? = nil
+        // A DAI-inserted or expired ad changes the live total file size (from Content-Range). If pass 1 missed and the observed total
+        // drifted by at least 64 KiB (within a plausible file size), one shifted window recovers the clip at its live episode timestamp.
+        if result.isRetryableMiss, !Task.isCancelled, let liveTotal = result.liveTotalBytes,
+           liveTotal > 0, liveTotal <= ClipChunkCollector.maxPlausibleTotalBytes, rec.fileBytes > 0 {
+            let delta = liveTotal - rec.fileBytes
+            if abs(delta) >= 65_536 {
+                let (rawLo2, loOv) = Int64(rec.byte(at: baseFrom)).addingReportingOverflow(delta)
+                let (rawHi2, hiOv) = Int64(rec.byte(at: baseTo)).addingReportingOverflow(delta)
+                let lo2_64 = loOv ? 0 : max(Int64(0), rawLo2)
+                let (maxHi2, maxOv) = lo2_64.addingReportingOverflow(Int64(Self.maxWindowBytes - 1))
+                let lastLiveByte = liveTotal - 1
+                let hi2_64 = min(lastLiveByte, min(hiOv ? lastLiveByte : rawHi2, maxOv ? lastLiveByte : maxHi2))
+                if !loOv, hi2_64 > lo2_64, let lo2 = Int(exactly: lo2_64), let hi2 = Int(exactly: hi2_64) {
+                    let from2 = max(0, rec.seconds(atByte: lo2))
+                    let remaining = fetchDeadline - Date().timeIntervalSince(t0)
+                    if (lo2 != lo || hi2 != hi), remaining > 0 {
+                        shiftedDelta = delta
+                        result = await runWindow(clip: clip, rec: rec, head: head, tail: tail, lo: lo2, hi: hi2, from: from2, deadline: remaining)
+                    }
+                }
+            }
+        }
+        let shiftField = shiftedDelta.map { " shifted_delta_bytes=\($0)" } ?? ""
+        switch result.outcome {
+        case .located(let located):
+            log("AUTORADIO clip locate id=\(clip.clipID) bytes=\(result.bytes) fetch_ms=\(result.fetchMs) decode_ms=\(result.decodeMs) fp_ms=\(result.fpMs) head_peak=\(f(result.h?.peak ?? 0)) head_margin=\(f(result.h?.margin ?? 0)) tail_peak=\(f(result.t?.peak ?? 0)) offset_s=\(f(result.offset))\(shiftField) ok=true why=")
+            return .located(located)
+        case .miss(let why), .refused(let why):
+            return refuse(clip, why, bytes: result.bytes, fetchMs: result.fetchMs, decodeMs: result.decodeMs, fpMs: result.fpMs,
+                          h: result.h, t: result.t, offset: result.offset, shiftedDeltaBytes: shiftedDelta)
+        }
+    }
+
+    /// One ranged window: fetch, align, decode and match the clip's head and tail, cutting the kept file on success.
+    private func runWindow(clip: PodcastClip, rec: ClipFingerprintRecord, head: [UInt8], tail: [UInt8],
+                           lo: Int, hi: Int, from: Double, deadline: TimeInterval) async -> PassResult {
+        let t0 = Date()
+        func ms(_ since: Date) -> Int { Int(Date().timeIntervalSince(since) * 1000) }
+        let reporting = fetcher as? ClipURLReporting
+        func result(_ outcome: PassResult.Outcome, bytes: Int = 0, fetchMs: Int, decodeMs: Int = 0, fpMs: Int = 0,
+                    h: ClipFingerprint.Match? = nil, t: ClipFingerprint.Match? = nil, offset: Double = 0,
+                    resolved: URL? = nil, liveTotal: Int64? = nil) -> PassResult {
+            PassResult(outcome: outcome, bytes: bytes, fetchMs: fetchMs, decodeMs: decodeMs, fpMs: fpMs,
+                       h: h, t: t, offset: offset, resolved: resolved, liveTotalBytes: liveTotal)
+        }
+
         var raw: Data
-        do { raw = try await fetcher.fetch(url: clip.audioURL, range: lo...hi, deadline: fetchDeadline) }
-        catch { return refuse(clip, "fetch failed (\(error))", fetchMs: ms(t0)) }
+        do { raw = try await fetcher.fetch(url: clip.audioURL, range: lo...hi, deadline: deadline) }
+        catch {
+            let liveTotal = reporting?.totalBytes(for: clip.audioURL)
+            let resolved = reporting?.resolvedURL(for: clip.audioURL)
+            let why = "fetch failed (\(error))"
+            var outcome = PassResult.Outcome.refused(why)
+            if let fe = error as? ClipFetchError, case .status(416) = fe, let liveTotal, rec.fileBytes > 0, liveTotal < rec.fileBytes {
+                outcome = .miss(why)                                          // the file shrank; a backward-shifted window can fit
+            }
+            return result(outcome, fetchMs: ms(t0), resolved: resolved, liveTotal: liveTotal)
+        }
         let fetchMs = ms(t0)
-        let resolved = (fetcher as? ClipURLReporting)?.resolvedURL(for: clip.audioURL)
-        guard let aligned = container.align(raw) else { return refuse(clip, "no audio frame in the fetched bytes", bytes: raw.count, fetchMs: fetchMs) }
+        let resolved = reporting?.resolvedURL(for: clip.audioURL)
+        let liveTotal = reporting?.totalBytes(for: clip.audioURL)
+        guard let aligned = container.align(raw) else {
+            return result(.miss("no audio frame in the fetched bytes"), bytes: raw.count, fetchMs: fetchMs, resolved: resolved, liveTotal: liveTotal)
+        }
         raw = Data()
 
         let t1 = Date()
@@ -424,7 +556,9 @@ public final class ClipLocator: ClipLocating, @unchecked Sendable {
             try aligned.write(to: tmp)
             defer { try? FileManager.default.removeItem(at: tmp) }
             pcm = try decoder.pcm16k(file: tmp)
-        } catch { return refuse(clip, "decode failed (\((error as NSError).localizedDescription))", bytes: aligned.count, fetchMs: fetchMs, decodeMs: ms(t1)) }
+        } catch {
+            return result(.refused("decode failed (\((error as NSError).localizedDescription))"), bytes: aligned.count, fetchMs: fetchMs, decodeMs: ms(t1), resolved: resolved, liveTotal: liveTotal)
+        }
         let decodeMs = ms(t1)
 
         let t2 = Date()
@@ -460,23 +594,33 @@ public final class ClipLocator: ClipLocating, @unchecked Sendable {
         }
         let fpMs = ms(t2)
         guard let h = bestH, let t = bestT else {
-            return refuse(clip, "the window is shorter than the fingerprint", bytes: aligned.count, fetchMs: fetchMs, decodeMs: decodeMs, fpMs: fpMs)
+            return result(.miss("the window is shorter than the fingerprint"), bytes: aligned.count, fetchMs: fetchMs, decodeMs: decodeMs, fpMs: fpMs, resolved: resolved, liveTotal: liveTotal)
         }
         let phaseSec = Double(bestPhase) / Double(ClipFingerprint.sampleRate)
         // Spec section 2: off = window_t0 + pos/10 + phase - head_at (tail_at); played from head_at + off_head to tail_at + 12 + off_tail.
         let offHead = h.seconds + phaseSec - rec.headAt
         let est = from + offHead
-        func fail(_ why: String) -> ClipLocation { refuse(clip, why, bytes: aligned.count, fetchMs: fetchMs, decodeMs: decodeMs, fpMs: fpMs, h: h, t: t, offset: est) }
-        if let why = bestRefusal { return fail(why) }
+        func fail(_ why: String, retryable: Bool) -> PassResult {
+            result(retryable ? .miss(why) : .refused(why), bytes: aligned.count, fetchMs: fetchMs, decodeMs: decodeMs, fpMs: fpMs,
+                   h: h, t: t, offset: est, resolved: resolved, liveTotal: liveTotal)
+        }
+        if let why = bestRefusal {
+            let retryable = why == "the head of the clip is not in the window" || why == "the tail of the clip is not in the window"
+            return fail(why, retryable: retryable)
+        }
         let s0 = h.seconds + phaseSec, s1 = t.seconds + phaseSec + Double(tail.count / ClipFingerprint.bands) / ClipFingerprint.fps, length = s1 - s0
-        guard length > 0, s1 <= Double(pcm.count) / 16_000 + 0.2 else { return fail("the clip runs past the window") }
-        guard let bytes = container.cut(aligned, from: s0, to: s1) else { return fail("no whole frames for the clip") }
-        if Task.isCancelled { return refuse(clip, "cancelled") }             // a wipe mid-locate leaves no orphan cut file for the next account
+        guard length > 0, s1 <= Double(pcm.count) / 16_000 + 0.2 else { return fail("the clip runs past the window", retryable: true) }
+        guard let bytes = container.cut(aligned, from: s0, to: s1) else { return fail("no whole frames for the clip", retryable: false) }
+        if Task.isCancelled {
+            return result(.refused("cancelled"), bytes: aligned.count, fetchMs: fetchMs, decodeMs: decodeMs, fpMs: fpMs,
+                          h: h, t: t, offset: est, resolved: resolved, liveTotal: liveTotal)             // a wipe mid-locate leaves no orphan cut file
+        }
         let file = path(clip.clipID, container.fileExtension)
-        do { try bytes.write(to: file) } catch { return fail("could not keep the clip (\((error as NSError).localizedDescription))") }
-        log("AUTORADIO clip locate id=\(clip.clipID) bytes=\(aligned.count) fetch_ms=\(fetchMs) decode_ms=\(decodeMs) fp_ms=\(fpMs) head_peak=\(f(h.peak)) head_margin=\(f(h.margin)) tail_peak=\(f(t.peak)) offset_s=\(f(est)) ok=true why=")
+        do { try bytes.write(to: file) } catch { return fail("could not keep the clip (\((error as NSError).localizedDescription))", retryable: false) }
         let clipEnd = max(0, rec.start + est + length)
-        return .located(LocatedClip(file: file, seconds: length, offsetSeconds: est, bytes: bytes.count, resolvedURL: resolved, clipEndInEpisode: clipEnd))
+        let located = LocatedClip(file: file, seconds: length, offsetSeconds: est, bytes: bytes.count, resolvedURL: resolved, clipEndInEpisode: clipEnd)
+        return result(.located(located), bytes: aligned.count, fetchMs: fetchMs, decodeMs: decodeMs, fpMs: fpMs,
+                      h: h, t: t, offset: est, resolved: resolved, liveTotal: liveTotal)
     }
 
     /// The weaker end of a joint match when the other end is `found`: still a clear peak with room over its runner-up.
@@ -511,8 +655,10 @@ public final class ClipLocator: ClipLocating, @unchecked Sendable {
     private func f(_ v: Double) -> String { String(format: "%.2f", v) }
 
     private func refuse(_ clip: PodcastClip, _ why: String, bytes: Int = 0, fetchMs: Int = 0, decodeMs: Int = 0, fpMs: Int = 0,
-                        h: ClipFingerprint.Match? = nil, t: ClipFingerprint.Match? = nil, offset: Double = 0) -> ClipLocation {
-        log("AUTORADIO clip locate id=\(clip.clipID) bytes=\(bytes) fetch_ms=\(fetchMs) decode_ms=\(decodeMs) fp_ms=\(fpMs) head_peak=\(f(h?.peak ?? 0)) head_margin=\(f(h?.margin ?? 0)) tail_peak=\(f(t?.peak ?? 0)) offset_s=\(f(offset)) ok=false why=\(why)")
+                        h: ClipFingerprint.Match? = nil, t: ClipFingerprint.Match? = nil, offset: Double = 0,
+                        shiftedDeltaBytes: Int64? = nil) -> ClipLocation {
+        let shiftField = shiftedDeltaBytes.map { " shifted_delta_bytes=\($0)" } ?? ""
+        log("AUTORADIO clip locate id=\(clip.clipID) bytes=\(bytes) fetch_ms=\(fetchMs) decode_ms=\(decodeMs) fp_ms=\(fpMs) head_peak=\(f(h?.peak ?? 0)) head_margin=\(f(h?.margin ?? 0)) tail_peak=\(f(t?.peak ?? 0)) offset_s=\(f(offset))\(shiftField) ok=false why=\(why)")
         return .refused(why)
     }
 }
