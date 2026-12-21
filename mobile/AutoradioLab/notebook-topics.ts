@@ -3,6 +3,7 @@
 //  - The notebook is found by `GET /api/texture/edition` (found / not found / cannot say). Cannot say is never "there is none": nothing is created on a guess.
 //  - It is made (`POST /api/texture/documents`, title "My notebook") only when the server says there is none, and written through the Texture editor (texture-edit.ts), which posts the revision
 //    against the head it read and never over a head that moved.
+//  - The topics are the picks as the survey shapes them (`shapedPicks`: Skip left out, Deep first), for first run and for the notebook page alike.
 //  - The marker (`app:/data/notebook-topics-written`) holds the topics' keys last written; the same topics again ask the server nothing. It is written only after the notebook holds them.
 //  - One write at a time: a second ask while one runs is that one (two would both find no notebook and make two). Every step checks the account generation; a write for an account that was
 //    wiped meanwhile writes nothing and no marker (account.ts wipes the marker).
@@ -11,15 +12,21 @@ import { accountGeneration, authedJSON, writeCurrent } from './api.ts';
 import { lookupEdition, merging, topicKey, TITLE } from './notebook.ts';
 import { textureSource } from './content.ts';
 import { picksText } from './edition-picks.ts';
+import { shapeTopics } from './onboarding-survey.ts';
 import { textureWriteAutomatic, type Net } from './texture-edit.ts';
 
 export const MARKER = 'app:/data/notebook-topics-written';
 export type Deps = { net: Net; writeAutomatic: (address: string, text: string, from: string | null) => Promise<'saved' | 'busy' | 'failed'>; topics: () => Promise<string[]> };
-const real = (storage: Storage | undefined, topics?: string[]): Deps => ({
+/** The listener's picks as the survey leaves them (onboarding-survey.ts SV7): Skip is out, Deep goes first. Every writer of "What you asked for" uses this list, so a topic the listener skipped is never put back by a later write
+ *  (the notebook page asks on every read, and its text is the raw picks otherwise). With no survey kept the picks are as they were. */
+export const shapedPicks = async (storage: Storage | undefined): Promise<string[]> =>
+  shapeTopics(storage, (await picksText(storage, { device: null, live: async () => [] })).picks.split('\n').filter((t) => t !== ''));
+export const realDeps = (storage: Storage | undefined, topics?: string[]): Deps => ({
   net: { json: (path, opts) => authedJSON(path, opts) },
   writeAutomatic: (address, text, from) => textureWriteAutomatic(address, text, from, storage),
-  topics: topics ? async () => topics : async () => (await picksText(storage, { device: null, live: async () => [] })).picks.split('\n').filter((t) => t !== ''),
+  topics: topics ? async () => topics : () => shapedPicks(storage),
 });
+const real = realDeps;
 /** The topics first run has just written to the picks (named, so the write does not depend on the picks file's timing). */
 export const writeTopicsOf = (storage: Storage | undefined, topics: string[]): Promise<boolean> => writeTopics(storage, real(storage, topics));
 

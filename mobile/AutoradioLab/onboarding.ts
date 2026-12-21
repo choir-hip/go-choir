@@ -39,6 +39,8 @@ import { complete, generalEdition, localWriter, FAILED_LINE, TIMED_OUT_LINE, typ
 import { lookupEdition, seamGet, type Get } from './notebook.ts';
 import { accountGeneration, nativeLater, writeCurrent } from './api.ts';
 import { writeTopicsOf } from './notebook-topics.ts';
+import { shapeTopics } from './onboarding-survey.ts';
+import { settleInterests } from './state-carry.ts';
 import * as pages from './pages.ts';
 import { consentAgree, consentPicks } from './consent.ts';
 import { deviceMemoryLabel, failedStages, picksFor, setupBytes, storageHeadroom, totalWords, forFirstRun, needsForDevice, STAGE_JOBS, type OfferJob } from './offers.ts';
@@ -131,11 +133,14 @@ const blank = (): Mem => ({ gen: launchGen === undefined ? (launchGen = accountG
 /** For tests: a new process. */
 export function forgetOnboarding(): void { mem = null; }
 
-export type Env = { storage: Storage | undefined; device: Device | null; get: Get; agree?: (mobile: boolean, ids?: string[]) => Promise<boolean | void>; deadlineSeconds?: number; writer?: Writer; closePage?: (address: string) => Promise<void>; openPage?: (address: string, title: string) => Promise<void>; notebook?: (topics: string[]) => Promise<boolean>; kickSearch?: (storage: Storage | undefined) => Promise<void> | void };
+export type Env = { storage: Storage | undefined; device: Device | null; get: Get; agree?: (mobile: boolean, ids?: string[]) => Promise<boolean | void>; deadlineSeconds?: number; writer?: Writer; closePage?: (address: string) => Promise<void>; openPage?: (address: string, title: string) => Promise<void>; notebook?: (topics: string[]) => Promise<boolean>; kickSearch?: (storage: Storage | undefined) => Promise<void> | void;
+  /** The interest and intensity survey (onboarding-survey.ts): `shape` is the edition's topics as the survey leaves them (Skip out, Deep first); `settle` keeps the picks and hands them to the notebook (signed in) or the sign-in's copy (signed out). */
+  survey?: { shape: (topics: string[]) => Promise<string[]>; settle: (topics: string[]) => Promise<void> } };
 export const liveEnv = (storage: Storage | undefined): Env => ({ storage, device: nativeDevice(), get: seamGet,
   agree: async (mobile, ids = []) => { for (const id of ids) if (!(await consentAgree(id, mobile, storage))) return false; return true; },   // one agreement per model shown: the key Voice and models uses
   closePage: async (a) => { await pages.pagesClose(storage, a); }, openPage: async (a, t) => { await pages.pagesOpen(storage, a, t); },
-  kickSearch: (s) => kickSearch(s) });
+  kickSearch: (s) => kickSearch(s),
+  survey: { shape: (t) => shapeTopics(storage, t), settle: (t) => settleInterests(storage, t) } });
 
 /** The progress, read once per account generation. THE CAUSE of the flip (found by reading, 2026-11-22): `loaded` used to be set BEFORE the file was read and a failed read counted as "no file", so a second
  *  caller met a memory that said loaded with the default progress (step `welcome`: not over) while the first was still reading, and a read that failed (an answer let go while it waited, `the proof's plain
@@ -239,11 +244,13 @@ async function writeEdition(env: Env, m: Mem, topics: string[], edit: boolean): 
   if (m.status === 'writing') return;                                                                                       // O9
   if (!edit) m.step = 'writing';
   m.status = 'writing'; m.writingLine = 'Writing your edition…'; m.error = ''; m.message = '';
-  const out = await complete(topics, env.writer ?? localWriter, (line) => { if (m.gen === accountGeneration()) m.writingLine = line; }, env.deadlineSeconds);
+  const used = env.survey ? await env.survey.shape(topics).catch(() => topics) : topics;                                    // the survey's say: Skip leaves a topic out, Deep goes first (onboarding-survey.ts SV7)
+  const out = await complete(used, env.writer ?? localWriter, (line) => { if (m.gen === accountGeneration()) m.writingLine = line; }, env.deadlineSeconds);
   if (m.gen !== accountGeneration()) return;                                                                                // another account now: nothing of this edition is theirs
   if (out.kind === 'written') {
     await ready(env, m, out.edition, edit);
-    await (env.notebook ?? ((t: string[]) => writeTopicsOf(env.storage, t)))(topics).catch(() => false);      // the first lines of the notebook (notebook-topics.ts: a quiet failure; the notebook page asks again)
+    await (env.notebook ?? ((t: string[]) => writeTopicsOf(env.storage, t)))(used).catch(() => false);              // the first lines of the notebook (notebook-topics.ts: a quiet failure; the notebook page asks again)
+    if (m.gen === accountGeneration()) await env.survey?.settle(topics).catch(() => undefined);                      // the picks at their levels: the notebook's readable section (signed in) or the sign-in's copy (signed out; state-carry.ts)
   } else { m.status = 'failed'; m.error = out.kind === 'timedOut' ? TIMED_OUT_LINE : FAILED_LINE; }
 }
 

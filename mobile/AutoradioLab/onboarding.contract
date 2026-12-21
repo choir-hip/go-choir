@@ -11,7 +11,7 @@
 // testIds: signin, signin-intro, signin-waiting, signin-or, signin-cancel, signin-close, signin-message, signup-email, signup-consent, signup-privacy, signup-terms, signup-create;
 //   ob-steps, ob-mark-slot, ob-begin, ob-begin-mobile, ob-skip, ob-row-<stage>, ob-retry-<stage>, ob-retry-failed, ob-fallback-<stage>,
 //   ob-summary, ob-mic-ask, ob-mic-level, ob-heard, ob-mic-next, ob-route, ob-hearing-yes, ob-hearing-no, ob-topics-start,
-//   ob-topics, ob-explainer, edit-edition, edit-edition-done, edit-edition-link, edit-edition-retry, edit-edition-leave, ob-topic-<label>, ob-topic-open-<label>, ob-trow-<row key>, ob-topic-input, ob-topic-add, ob-selection, ob-talk, ob-topics-done, ob-wait-slot, ob-writing-line,
+//   ob-topics, ob-explainer, edit-edition, edit-edition-done, edit-edition-link, edit-edition-retry, edit-edition-leave, ob-topic-<label>, ob-topic-open-<label>, ob-trow-<row key>, ob-topic-input, ob-topic-add, ob-selection, ob-survey, ob-sv-<label> (onboarding-survey.contract), ob-talk, ob-topics-done, ob-wait-slot, ob-writing-line,
 //   ob-edition-retry, ob-continue-anyway, ob-edition, ob-edition-open, ob-start-radio, firstrun-card, firstrun-open, ob-setup-device-tier, ob-setup-storage-warning, ob-mobile-storage-warning.
 use Theme, ChoirAuth, Onboarding from "@choir/autoradio"
 use Card, PaperCard, PageScroll, Btn, ListGroup, SelectMark, PageHeader, dyn from "./ui.contract"
@@ -20,6 +20,7 @@ use VoiceStep from "./voice.contract"
 use AccountView from "./account-state-types.contract"
 use SignInView from "./account-types.contract"
 use EditionPage from "./edition-types.contract"
+use SurveyPage, SurveyPicker from "./onboarding-survey.contract"
 use ModelsFirstLines, ModelsVoiceOffer from "./models.contract"
 use LearnCard from "./learn.contract"
 use ModelsView from "./models-types.contract"
@@ -261,6 +262,8 @@ component TopicPicker
         button press=obAddTopic testId="ob-topic-add" appearance="none" aria-label="Add this topic"
           Btn(label="Add", primary=false, wide=false)
       text ep.selectionLine testId="ob-selection" font-family=th.fontLabel font-size="-exact-subheadline" line-height=1.4 color=th.muted
+      // How much of each picked topic (K21 O4): the Gzhel seam under every pick; with no account it works the same.
+      SurveyPicker()
       button press=obTalk testId="ob-talk" appearance="none" aria-label=talkLabel
         Btn(label=talkLabel, primary=false, wide=true)
       text addLabel font-family=th.fontLabel font-size="-exact-footnote" color=th.muted

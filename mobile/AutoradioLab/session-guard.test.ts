@@ -19,6 +19,7 @@ const ALLOWED: Record<string, string> = {
   'mail-model.ts': 'the SignedOutError branch reads the reason: locked and unknown get WORDS.locked and WORDS.unknown',
   'mail.ts': 'only THROWS a SignedOutError (a sign-out while reading); it catches none',
   'notebook.ts': '`signedout` is the notebook page\'s own state string (not the account state); it carries e.reason and the page words map locked and unknown to WORDS.locked and WORDS.unknown',
+  'state-carry.ts': 'captures only when the key is absent and delivers only when it is present: a locked or unreadable key is "unknown" and does neither (the pending copy waits), never "signed out"',
   'onboarding.ts': 'acts only when the key state is absent (a read that failed is not absent), and a throw leaves the first run to decide',
   'podcast.ts': 'a SignedOutError only clears the sync note (no words, no state); the next sync asks again',
   'radio-bridge.ts': 'programmeFailKind: an unreadable key is transport ("try again"), only none and refused are signedOut',

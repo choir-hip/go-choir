@@ -5,13 +5,14 @@ use voiceSetupFacts from "@choir/autoradio"
 use VoiceSetupFacts from "@choir/autoradio"
 use Onboarding from "@choir/autoradio"
 use EditionPage from "./edition-types.contract"
+use SurveyPage, CarryView from "./onboarding-survey.contract"
 
 members Autoradio
   // The native facts (their change asks `ob` again) and the page. The edit page (`onboarding:edit`) being on top is what makes the page "editing".
   resource ovoice = voiceSetupFacts() as shape VoiceSetupFacts else empty()
   resource ob = onboardingPage(ovoice, 0, pg.top) as shape Onboarding else empty()
   // `pgs` (the deck's open pages) and `rpulse` (the radio wakes immediately when onboarding finishes or is skipped, with no polling wait).
-  mutation obm as shape Onboarding refreshes ob, pgs, rpulse
+  mutation obm as shape Onboarding refreshes ob, pgs, rpulse, carry
   // The edition picks and the topic tree are shared code (edition-picks.ts), the one reader and writer of the saved topics. Every pick send repaints the tree and the paper's picks.
   // While the voice listens at this screen (and the page is on top) the page asks again twice a second: that ask takes the words the voice heard, applies them and answers the voice (edition-picks.ts drainHeard).
   state epTick = 0
@@ -99,3 +100,25 @@ members Autoradio
     send obm = onboardingAct("finishAsked", "", ep.picks, pg.top)
   task obFinishTask when ovoice.finishAsked > 0 and pg.top.startsWith("onboarding:") key=ovoice.finishAsked
     after(1, obFinishAsked)
+
+  // The interest and intensity survey under the topic tree (onboarding-survey.ts): a row for each picked topic, a level in four plain words, stepped by the Gzhel seam. It asks again
+  // whenever the picks change, needs no account, and every step is kept at once (signed out as the signed-out listener's picks).
+  state svTick = 0
+  resource sv = onboardingSurvey(ep.picks, svTick, signedOutTick) as shape SurveyPage else empty()
+  mutation svm as shape SurveyPage refreshes sv
+  action svStep(label: string, dir: string)
+    send svm = surveyAct("step", label, dir, ep.picks)
+
+  // What a signed-out listener built here goes with a sign-in (state-carry.ts): once signed in and a copy waits, the phone adds it to the notebook as readable text (three seconds after the sign-in, then every
+  // thirty while the computer is slow or cannot be reached). When the computer says it has none (a free-tier account: `parked`) the copy stays on the phone and nothing asks again by itself: a launch, a sign-in or an explicit try does. Signed out, the copy only waits on the phone.
+  state carryTick = 0
+  resource carry = stateCarryView(carryTick, acs.state) as shape CarryView else empty()
+  mutation scm as shape CarryView refreshes carry
+  action obCarry
+    let n = carryTick + 1
+    carryTick = n
+    send scm = stateCarryAct(n)
+  task obCarryFirst when acs.state == "signedIn" and carry.pending and carryTick == 0 key=carryTick
+    after(3000, obCarry)
+  task obCarrySlow when acs.state == "signedIn" and carry.pending and not carry.parked and carryTick > 0 key=carryTick
+    after(30000, obCarry)

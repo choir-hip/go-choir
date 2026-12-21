@@ -4,7 +4,9 @@
 //  T5 no topics: nothing.                                                      T6 the account moved on while it ran: no marker, nothing of it is kept.
 //  T7 a refused save: false, no marker (the page asks again).                  T8 two asks at once make one document.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { writeTopics, forgetTopicsWrite, MARKER } from './notebook-topics.ts';
+import { writeTopics, realDeps, shapedPicks, forgetTopicsWrite, MARKER } from './notebook-topics.ts';
+import { PICKS_FILE, forgetPicks } from './edition-picks.ts';
+import { surveyAct } from './onboarding-survey.ts';
 import { Editor, type Net } from './texture-edit.ts';
 import { HTTPError, resetSeam, nextGeneration } from './api.ts';
 
@@ -111,5 +113,35 @@ describe('the topics write across a sign-out', () => {
     release(); await old.catch(() => undefined);
     expect(writeTopics(storage, live(['Chess']))).toBe(fresh);                                   // the new account's write is still the one in flight
     release2(); await fresh;
+  });
+});
+
+describe('the survey shapes every write of the notebook\'s asked-for topics (B2)', () => {
+  const seed = async (): Promise<void> => {
+    forgetPicks(); files.set(PICKS_FILE, new TextEncoder().encode(JSON.stringify({ v: 1, topics: ['Space', 'Chess', 'Jazz', 'Food'] })));
+    const out = { signedOut: async () => true };
+    await surveyAct('set', 'Chess', '0', 'Space\nChess\nJazz\nFood', storage, out); await surveyAct('set', 'Jazz', '3', 'Space\nChess\nJazz\nFood', storage, out); await surveyAct('set', 'Food', '1', 'Space\nChess\nJazz\nFood', storage, out);
+  };
+  test('B2 the picks the notebook page asks for leave Skip out and put Deep first; with no survey they are as they were', async () => {
+    forgetPicks(); files.set(PICKS_FILE, new TextEncoder().encode(JSON.stringify({ v: 1, topics: ['Space', 'Chess'] })));
+    expect(await shapedPicks(storage)).toEqual(['Space', 'Chess']);
+    await seed();
+    expect(await shapedPicks(storage)).toEqual(['Jazz', 'Space', 'Food']);
+    expect(await realDeps(storage).topics()).toEqual(['Jazz', 'Space', 'Food']);
+  });
+  test('B2 first run writes the shaped list, and the notebook page\'s next write (writeTopics(storage) reading the picks) does not put a skipped topic back', async () => {
+    await seed();
+    expect(await writeTopics(storage, live(await shapedPicks(storage)))).toBe(true);                    // first run: the shaped list (writeTopicsOf names the same list)
+    expect(posts()[0].body!.content).toBe('# My notebook\n\n## What you asked for\n- Jazz\n- Space\n- Food');
+    const doc = created; const text = String(posts()[0].body!.content); docs.set('nb-1', { rev: 'r9', content: text }); revs.set('r9', text); edition = { found: true, doc_id: 'nb-1' };
+    files.delete(MARKER); calls = [];
+    const net2 = realDeps(storage); net2.net = net; net2.writeAutomatic = live([]).writeAutomatic;      // the page's ask: the same default topics, a notebook that exists
+    expect(await writeTopics(storage, net2)).toBe(true);
+    expect(posts().length).toBe(0);                                                                      // nothing added: Chess (skipped) is not in the picks it reads
+    expect(created).toBe(doc);
+    // a change of level Skip -> Steady brings it in, once
+    await surveyAct('set', 'Chess', '2', 'Space\nChess\nJazz\nFood', storage, { signedOut: async () => true });
+    expect(await writeTopics(storage, net2)).toBe(true);
+    expect(posts()[0].body!.content).toBe('# My notebook\n\n## What you asked for\n- Jazz\n- Space\n- Food\n- Chess');
   });
 });

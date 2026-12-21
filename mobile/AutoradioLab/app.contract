@@ -477,6 +477,9 @@ component Autoradio
     obSkip
     obOpenEdition
     obFinish
+    // ---- the interest and intensity survey under the topic tree (K21 O4) ----
+    sv
+    svStep
     // ---- the voice cards ----
     vc
     vcPick

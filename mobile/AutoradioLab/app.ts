@@ -55,6 +55,8 @@ import * as chat from './chat.ts';
 import * as composer from './composer.ts';
 import * as skillMacros from './skill-macros.ts';
 import * as reprompt from './reprompt.ts';
+import * as survey from './onboarding-survey.ts';
+import * as carry from './state-carry.ts';
 
 // The app's data module: one line per source it answers, each in a module of its own (paper.ts, api.ts).
 // A source this file does not name is the Swift package's (the voice, and the pages not yet moved); a name is
@@ -138,6 +140,10 @@ fs.read app:/data/edition-topics.json
 fs.write app:/data/edition-topics.json
 fs.read app:/data/onboarding.json
 fs.write app:/data/onboarding.json
+fs.read app:/data/onboarding-survey.json
+fs.write app:/data/onboarding-survey.json
+fs.read app:/data/state-carry.json
+fs.write app:/data/state-carry.json
 fs.read app:/data/consent.json
 fs.write app:/data/consent.json
 fs.read app:/data/telemetry.json
@@ -204,6 +210,11 @@ const sources: Sources = {
   // First run (onboarding.ts): the step machine over the voice side's facts (`voiceSetupFacts`); one send per button.
   onboardingPage: ([voice, tick, top], _s, storage) => onboardingPage(voice, tick, top, onboardingEnv(storage)),
   onboardingAct: ([op, arg, topics, top], _s, storage) => onboardingAct(op, arg, topics, top, onboardingEnv(storage)),
+  // The interest and intensity survey under the topic tree (onboarding-survey.ts) and the signed-out copy that goes with a sign-in (state-carry.ts). Neither needs an account; the carry is tried when signed in.
+  onboardingSurvey: ([picks, _tick, _signedOut], _s, storage) => survey.surveyPage(String(picks ?? ''), storage as never, carry.surveyEnv(storage as never)),
+  surveyAct: ([op, label, arg, picks], _s, storage) => survey.surveyAct(String(op ?? ''), String(label ?? ''), String(arg ?? ''), String(picks ?? ''), storage as never, carry.surveyEnv(storage as never)),
+  stateCarryView: ([_tick, _account], _s, storage) => carry.carryView(storage as never),
+  stateCarryAct: ([_tick], _s, storage) => carry.carryAct(storage as never),
   // Sign-out: shared code leads (account.ts). Apple uses the app module's `{op: 'signOut'}` for its native voice stores; an explicitly unavailable module uses the shared-only path.
   // The former native choirAuth source: Exact secrets, shared by iOS and Android.
   choirAuth: ([_tick, platform]) => { const p = String(platform ?? ''); if (p !== '') platformSeen = p; return choirAuthState(); },
@@ -308,8 +319,9 @@ const sources: Sources = {
   learnPage: ([facts]) => learnPage(facts as never),
   learnAct: ([op, facts]) => learnAct(op, facts as never, nativeLater() as never),
   // Sign-in and account creation (app-signin.ts): one attempt, one state machine with an id, owned there. The passkey screen is the platform's; the key is kept as Exact secrets. No native code is involved.
-  signInRun: ([mode, email, code], store) => signInRun(signInEnv(store), (mode === 'create' ? 'create' : 'signin') as 'create' | 'signin', String(email ?? ''), String(code ?? '')),
-  reviewerRun: ([username, password], store) => reviewerRun(signInEnv(store), String(username ?? ''), String(password ?? '')),
+  // A sign-in attempt first keeps the signed-out listener's picks, queue and heard text as the pending copy (state-carry.ts): once a key is kept the phone is no longer "signed out" and nothing is captured.
+  signInRun: async ([mode, email, code], store, storage) => { await carry.captureSignedOutState(storage as never).catch(() => false); return signInRun(signInEnv(store), (mode === 'create' ? 'create' : 'signin') as 'create' | 'signin', String(email ?? ''), String(code ?? '')); },
+  reviewerRun: async ([username, password], store, storage) => { await carry.captureSignedOutState(storage as never).catch(() => false); return reviewerRun(signInEnv(store), String(username ?? ''), String(password ?? '')); },
   signInCancel: (_a, store) => signInCancel(signInEnv(store)),
   signInCancelDeletion: (_a, store) => signInCancelDeletion(signInEnv(store)),
   signInOpen: (_a, store) => signInReset(signInEnv(store)),

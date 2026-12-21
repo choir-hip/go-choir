@@ -1,0 +1,73 @@
+// The interest and intensity survey of the first run (K21 O4): under the topic tree, one row for each topic the listener picked, and on it HOW MUCH, in four plain words
+// (Skip, Light, Steady, Deep). The control is the Gzhel horizontal seam (axis.contract GzhelAxis, K18 G1): the word of the level one step down on the left, the one step up on the right,
+// the rosette between them, a 44 pt tap on each side. It is buttons, never a swipe attribute (exact3-compat X1), and it keeps nothing itself: onboarding-survey.ts keeps the level.
+// It works with no account: nothing here opens the sign-in sheet. Colours, faces and radii are the theme's.
+//
+// testIds: ob-survey, ob-sv-heading, ob-sv-explainer, ob-sv-carry, ob-sv-<label>, ob-sv-level-<label>, ob-sv-axis-<label> (with -prev and -next).
+use Theme from "@choir/autoradio"
+use ListGroup, dyn from "./ui.contract"
+use GzhelAxis from "./axis.contract"
+
+shape SurveyRow
+  key: string
+  label: string
+  level: number
+  levelName: string
+  detail: string
+  prevName: string
+  nextName: string
+  hasPrev: bool
+  hasNext: bool
+
+shape SurveyPage
+  loaded: bool
+  signedOut: bool
+  rows: SurveyRow[]
+  explainer: string
+  carryLine: string
+  message: string
+
+// What waits to go to the Choir computer at a sign-in (state-carry.ts): whether a copy is pending, whether the computer said it cannot take it (parked: the account has no Choir computer yet, so nothing asks again by
+// itself), and what the last try said ("carried", "already", "later", "nothing", "no_computer").
+shape CarryView
+  pending: bool
+  parked: bool
+  status: string
+
+// One topic: its name, the level in words with one plain sentence, and the Gzhel seam that steps it. The level number is never shown.
+component IntensityRowItem
+  inject
+    th: Theme
+    svStep: action
+  props
+    label: string
+    level: number
+    levelName: string
+    detail: string
+    prevName: string
+    nextName: string
+    hasPrev: bool
+    hasNext: bool
+  view
+    column width="100%" box-sizing="border-box" padding="12px 16px 4px 16px" gap=2 testId=`ob-sv-${label}`
+      row align-items="baseline" gap=8 width="100%"
+        text label font-family=th.fontHead font-size=dyn(17) font-weight=600 color=th.fg flex=1 min-width=0 text-align="left"
+        text levelName testId=`ob-sv-level-${label}` font-family=th.fontLabel font-size="-exact-subheadline" color=th.accent
+      text detail font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="left"
+      GzhelAxis(testId=`ob-sv-axis-${label}`, index=level, count=4, dx=0, dragging=false, mode="respond", leftLabel=prevName, rightLabel=nextName, hasPrev=hasPrev, hasNext=hasNext, prevPress=svStep(label, "-1"), nextPress=svStep(label, "1"))
+
+// The survey under the topic tree: nothing when no topic is picked yet.
+component SurveyPicker
+  inject
+    th: Theme
+    sv: SurveyPage
+  view
+    column width="100%" gap=8
+      if sv.rows.length > 0
+        text "How much of each" testId="ob-sv-heading" font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted
+        text sv.explainer testId="ob-sv-explainer" font-family=th.fontLabel font-size="-exact-subheadline" line-height=1.4 color=th.muted
+        ListGroup(testId="ob-survey")
+          for r in sv.rows key=r.key
+            IntensityRowItem(label=r.label, level=r.level, levelName=r.levelName, detail=r.detail, prevName=r.prevName, nextName=r.nextName, hasPrev=r.hasPrev, hasNext=r.hasNext)
+        if sv.carryLine != ""
+          text sv.carryLine testId="ob-sv-carry" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.muted

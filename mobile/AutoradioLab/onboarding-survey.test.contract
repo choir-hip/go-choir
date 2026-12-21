@@ -1,0 +1,75 @@
+// The interest and intensity survey on the real Exact web runtime, signed out (K21 O4): the edit-my-edition page shows a row under each picked topic, the Gzhel seam steps its level in plain
+// words, the step is kept, and nothing on the way opens the sign-in sheet.
+// Failure list, written first:
+//  V1 with no topic picked there is no survey; a topic typed and added gets a row at Steady, with the neighbouring words on the two Gzhel sides and the signed-out sentence under it.
+//  V2 the right side steps Steady to Deep; the left side steps back down through Steady and Light to Skip; the level word follows each tap (the ends' limits are pinned in onboarding-survey.test.ts SV1).
+//  V3 no tap opens the sign-in sheet (the layer stays out of the gate).
+size 390x2000
+
+test "V1 a picked topic gets a row at Steady and the signed-out sentence"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-edit-edition"
+  clock data
+  clock settle
+  expect state pg.top == "onboarding:edit"
+  expect tree missing "ob-survey"
+  type "ob-topic-input" "Jazz"
+  tap "ob-topic-add"
+  clock data
+  clock settle
+  expect tree has "ob-survey"
+  expect tree has "ob-sv-Jazz"
+  expect tree has "ob-sv-axis-Jazz-prev"
+  expect tree has "ob-sv-axis-Jazz-next"
+  expect text "ob-sv-level-Jazz" == "Steady"
+  expect text "ob-sv-heading" == "How much of each"
+  expect tree has "ob-sv-carry"
+  expect no failures
+
+test "V2 the Gzhel seam steps the level in words, up to Deep and down to Skip"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-edit-edition"
+  clock data
+  clock settle
+  type "ob-topic-input" "Jazz"
+  tap "ob-topic-add"
+  clock data
+  clock settle
+  tap "ob-sv-axis-Jazz-next"
+  clock data
+  clock settle
+  expect text "ob-sv-level-Jazz" == "Deep"
+  tap "ob-sv-axis-Jazz-prev"
+  clock data
+  clock settle
+  tap "ob-sv-axis-Jazz-prev"
+  clock data
+  clock settle
+  expect text "ob-sv-level-Jazz" == "Light"
+  tap "ob-sv-axis-Jazz-prev"
+  clock data
+  clock settle
+  expect text "ob-sv-level-Jazz" == "Skip"
+  expect no failures
+
+test "V3 no step opens the sign-in sheet"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-edit-edition"
+  clock data
+  clock settle
+  type "ob-topic-input" "Chess"
+  tap "ob-topic-add"
+  clock data
+  clock settle
+  tap "ob-sv-axis-Chess-next"
+  clock data
+  clock settle
+  expect state gate == ""
+  expect tree missing "signin"
+  expect no failures

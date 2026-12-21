@@ -56,6 +56,8 @@ import { wipeChatDrafts, DRAFTS_FILE } from './chat.ts';
 import { wipeSkillsCache, SKILLS_CACHE_FILE } from './skill-macros.ts';
 import { wipeDictation } from './composer.ts';
 import { wipeReprompt, REPROMPT_CACHE_FILE } from './reprompt.ts';
+import { wipeSurvey, SURVEY_FILE } from './onboarding-survey.ts';
+import { wipeCarry, CARRY_FILE } from './state-carry.ts';
 
 /** Written (a one-word file) BEFORE the native sign-out and removed only after every wipe succeeded. A kill in between leaves it, and the next
  * launch (`settleAccount`) finishes the wipe before any source answers. (Review 2026-11-19, finding 2.) */
@@ -87,6 +89,8 @@ export const WIPES: Wipe[] = [
   { name: 'notebook-page', run: async () => forgetNotebook() },                                                       // the page's memo and the pushed text, in memory only
   { name: 'edition-picks', run: (s) => wipePicks(s) },                                                            // the listener's topics (edition-picks.ts): memory, the file, and the native copy
   { name: 'onboarding', run: (s) => wipeOnboarding(s) },                                                           // the first run's progress (onboarding.ts): memory, the file, and the voice side
+  { name: 'onboarding-survey', run: (s) => wipeSurvey(s) },                                                        // the interest and intensity picks (onboarding-survey.ts): the file, and a write in flight
+  { name: 'state-carry', run: (s) => wipeCarry(s) },                                                              // the signed-out copy waiting for a sign-in (state-carry.ts): the file, and a delivery in flight
   { name: 'learn-voice', run: () => wipeLearn() },                                                                  // the learn-your-voice page's state, and native's takes in memory (voicelearn.ts)
   { name: 'model-tests', run: async () => { forgetModelTests(); } },                                                   // the test lines on Voice and models (models.ts)
   { name: 'consent', run: (s) => wipeConsent(s) },                                                                 // what the person agreed to (consent.ts): memory, the file, and native's copy
@@ -112,7 +116,7 @@ export const WIPES: Wipe[] = [
  * The paths the wipes above cover (account.test.ts S4 compares them with every `app:/` literal in the shared modules). `app:/tmp/picked` is files'. */
 export const wipedPaths = (): string[] => [
   podcast.LIBRARY_FILE, podcast.FEED_DIR, showsYouTube.RECENTS_FILE, 'app:/data/mail', 'app:/data/recent-files.json', 'app:/cache/files', 'app:/tmp/picked', IMPORTED_PLACES, PAPER_FRONT, KEPT_FILE, NOTEBOOK_CACHE, PICKS_FILE, SHEET_FILE, SHEET_BAD_FILE, PLACE_FILE, ONBOARDING_FILE, CONSENT_FILE,
-  VECTORS_DIR, CONTENT_DB, PAGES_FILE, TOLD_FILE, RECENT_FILE, STEER_FILE, DEMO_MARKER, PENDING_FILE, STAMP_FILE, PENDING_REVOKE_FILE, TEXTURE_PENDING, TOPICS_MARKER, TELEMETRY_FILE,
+  VECTORS_DIR, CONTENT_DB, PAGES_FILE, TOLD_FILE, RECENT_FILE, STEER_FILE, DEMO_MARKER, PENDING_FILE, STAMP_FILE, PENDING_REVOKE_FILE, TEXTURE_PENDING, TOPICS_MARKER, TELEMETRY_FILE, SURVEY_FILE, CARRY_FILE,
   DRAFTS_FILE, SKILLS_CACHE_FILE, REPROMPT_CACHE_FILE,
 ];
 
