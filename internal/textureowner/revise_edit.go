@@ -136,6 +136,8 @@ func (h *Handler) commitOwnerBodyEdit(ctx context.Context, doc types.Document, o
 		CreatedAt:        now,
 	}
 
+	ownerLiteralEdit := hasParentRev && store.IsOwnerLiteralRevision(parentRev) && len(strings.TrimSpace(string(req.BodyDoc))) == 0
+
 	if lifecycleBound {
 		rev.ComputerID, rev.TrajectoryID = doc.ComputerID, doc.TrajectoryID
 		snapshot, snapshotErr := h.Store.GetLifecycleSnapshot(ctx, ownerID, doc.ComputerID, doc.TrajectoryID)
@@ -180,6 +182,8 @@ func (h *Handler) commitOwnerBodyEdit(ctx context.Context, doc types.Document, o
 		commitCtx := asOwner(ctx)
 		if len(graph.SourceEntities) > 0 || len(graph.SourceRefs) > 0 {
 			commitCtx = asTextureCustodian(ctx)
+		} else if ownerLiteralEdit {
+			commitCtx = store.WithOwnerLiteralHead(commitCtx)
 		}
 		result, commitErr := h.Store.CommitLifecycleArtifactHeadWithSourceGraph(commitCtx, command, graph)
 		if commitErr != nil {
@@ -202,7 +206,11 @@ func (h *Handler) commitOwnerBodyEdit(ctx context.Context, doc types.Document, o
 		return ReviseReceipt{DocID: doc.DocID, TrajectoryID: doc.TrajectoryID, RevisionID: result.Revision.RevisionID, RequestID: requestID, Replay: result.Replay, Revision: result.Revision}, nil
 	}
 
-	if err := h.Store.CreateRevision(asOwner(ctx), rev); err != nil {
+	revCtx := asOwner(ctx)
+	if ownerLiteralEdit {
+		revCtx = store.WithOwnerLiteralHead(revCtx)
+	}
+	if err := h.Store.CreateRevision(revCtx, rev); err != nil {
 		log.Printf("texture api: create revision: %v", err)
 		if errors.Is(err, store.ErrStaleDocumentHead) {
 			if req.AllowRebase && parentID != "" && len(strings.TrimSpace(string(req.BodyDoc))) == 0 {

@@ -507,7 +507,7 @@ func (s *Store) createRevision(ctx context.Context, rev types.Revision, graph Te
 	if strings.TrimSpace(rev.TrajectoryID) != "" {
 		return ErrLifecycleAuthorityRequired
 	}
-	preparedRev, _, _, err := prepareTextureRevisionV2(rev)
+	preparedRev, _, _, err := prepareTextureRevisionForContext(ctx, rev)
 	if err != nil {
 		return err
 	}

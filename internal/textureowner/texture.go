@@ -662,6 +662,36 @@ func (h *Handler) HandleTextureOpenFile(w http.ResponseWriter, r *http.Request) 
 
 	now := time.Now().UTC()
 	projection := buildTextureFileImportProjection(sourcePath, req.InitialContent)
+	doc := types.Document{
+		DocID:     uuid.New().String(),
+		OwnerID:   ownerID,
+		Title:     canonicalTitle,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	revCtx := ownerTextContext(asOwner(r.Context()), r)
+	if strings.TrimSpace(r.RemoteAddr) != "" {
+		revCtx = store.WithOwnerLiteralHead(revCtx)
+	}
+	rev := types.Revision{
+		RevisionID:  uuid.New().String(),
+		DocID:       doc.DocID,
+		OwnerID:     ownerID,
+		AuthorKind:  types.AuthorUser,
+		AuthorLabel: ownerID,
+		Content:     projection.ProjectionContent,
+		Metadata:    buildFileOpenTextureMetadata(projection, nil),
+		CreatedAt:   now,
+	}
+	if err := store.ValidateCreateRevision(revCtx, rev); err != nil {
+		if errors.Is(err, store.ErrInvalidTextureRevision) {
+			writeAPIJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
+			return
+		}
+		log.Printf("texture api: validate aliased initial revision: %v", err)
+		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to validate aliased initial revision"})
+		return
+	}
 	var original *types.ContentItem
 	if !contentowner.IsTextureShortcutPath(sourcePath) {
 		item, err := h.ensureTextureOriginalContentItem(r.Context(), ownerID, title, projection, now)
@@ -671,30 +701,18 @@ func (h *Handler) HandleTextureOpenFile(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		original = &item
-	}
-	doc := types.Document{
-		DocID:     uuid.New().String(),
-		OwnerID:   ownerID,
-		Title:     canonicalTitle,
-		CreatedAt: now,
-		UpdatedAt: now,
+		rev.Metadata = buildFileOpenTextureMetadata(projection, original)
 	}
 	if err := h.Store.CreateDocument(asOwner(r.Context()), doc); err != nil {
 		log.Printf("texture api: create aliased document: %v", err)
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to create aliased document"})
 		return
 	}
-	rev := types.Revision{
-		RevisionID:  uuid.New().String(),
-		DocID:       doc.DocID,
-		OwnerID:     ownerID,
-		AuthorKind:  types.AuthorUser,
-		AuthorLabel: ownerID,
-		Content:     projection.ProjectionContent,
-		Metadata:    buildFileOpenTextureMetadata(projection, original),
-		CreatedAt:   now,
-	}
-	if err := h.Store.CreateRevision(asOwner(r.Context()), rev); err != nil {
+	if err := h.Store.CreateRevision(revCtx, rev); err != nil {
+		if errors.Is(err, store.ErrInvalidTextureRevision) {
+			writeAPIJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
+			return
+		}
 		log.Printf("texture api: create aliased initial revision: %v", err)
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to create aliased initial revision"})
 		return
@@ -1116,7 +1134,7 @@ func (h *Handler) handleTextureCreateRevision(w http.ResponseWriter, r *http.Req
 	}
 
 	// The editor's body save is the edit case of the one revise call.
-	receipt, err := h.reviseDocument(r.Context(), ReviseRequest{
+	receipt, err := h.reviseDocument(ownerTextContext(r.Context(), r), ReviseRequest{
 		OwnerID: ownerID, DocID: docID, ClientRequestID: strings.TrimSpace(req.IdempotencyKey),
 		BaseRevisionID: req.ParentRevisionID,
 		Body: &ReviseBody{
@@ -1170,7 +1188,11 @@ func (h *Handler) createRebasedUserRevision(ctx context.Context, docID, ownerID 
 		ParentRevisionID: headRev.RevisionID,
 		CreatedAt:        now,
 	}
-	if err := h.Store.CreateRevision(asOwner(ctx), rev); err != nil {
+	revCtx := asOwner(ctx)
+	if store.IsOwnerLiteralRevision(headRev) {
+		revCtx = store.WithOwnerLiteralHead(revCtx)
+	}
+	if err := h.Store.CreateRevision(revCtx, rev); err != nil {
 		return types.Revision{}, fmt.Errorf("create rebased user revision: %w", err)
 	}
 	storedRev, err := h.getTextureRevision(ctx, ownerID, rev.RevisionID)

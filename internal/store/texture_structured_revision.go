@@ -31,13 +31,14 @@ func WithStrictInitialText(ctx context.Context) context.Context {
 
 type ownerLiteralHeadKey struct{}
 
-// WithOwnerLiteralHead marks a context so that a lifecycle head commit whose
-// revision carries no body_doc is prepared as the owner's literal text, as the
-// document's first revision was. A revision that carries an owner's literal
-// forward (a comment on a document the owner typed or forked) has the same
-// words the first revision had; a "[1]" the owner typed or a taken article
-// carries is not a citation an agent forgot to write as a source_ref, and the
-// strict rule would refuse every later revision of such a document.
+// WithOwnerLiteralHead marks a context so that a plain-text, user-authored
+// revision with no body_doc (a lifecycle head commit carrying an owner's
+// literal forward, or a non-lifecycle CreateRevision from an owner file open
+// or edit of an owner-literal head) is prepared as the owner's literal text,
+// as the document's first revision was. A "[1]" or "Source:" line in an
+// owner's uploaded PDF, note or taken article is not a citation an agent
+// forgot to write as a source_ref, and the strict rule would refuse opening
+// or editing such a document. WithStrictInitialText always takes precedence.
 func WithOwnerLiteralHead(ctx context.Context) context.Context {
 	return context.WithValue(ctx, ownerLiteralHeadKey{}, true)
 }
@@ -45,6 +46,26 @@ func WithOwnerLiteralHead(ctx context.Context) context.Context {
 func ownerLiteralHead(ctx context.Context) bool {
 	literal, _ := ctx.Value(ownerLiteralHeadKey{}).(bool)
 	return literal
+}
+
+func prepareTextureRevisionForContext(ctx context.Context, rev types.Revision) (types.Revision, string, string, error) {
+	if ownerLiteralHead(ctx) && !strictInitialText(ctx) {
+		return prepareOwnerInputTextureRevisionV2(rev)
+	}
+	return prepareTextureRevisionV2(rev)
+}
+
+// ValidateCreateRevision validates a non-lifecycle Texture revision against
+// the same preparation rules CreateRevision enforces, without writing any
+// store records. Callers that create a document and its initial revision in
+// two steps use this before CreateDocument so a refused revision never leaves
+// an orphan document behind.
+func ValidateCreateRevision(ctx context.Context, rev types.Revision) error {
+	if strings.TrimSpace(rev.TrajectoryID) != "" {
+		return ErrLifecycleAuthorityRequired
+	}
+	_, _, _, err := prepareTextureRevisionForContext(ctx, rev)
+	return err
 }
 
 // IsOwnerLiteralRevision reports whether rev's body is exactly the one the

@@ -1,0 +1,10 @@
+---
+date: 2026-12-21
+title: Owner-literal text preparation for Texture file open and non-lifecycle revisions
+class: red
+---
+What: Wired `store.WithOwnerLiteralHead` (with `WithStrictInitialText` taking strict precedence) through `prepareTextureRevisionForContext` in `internal/store/texture_structured_revision.go`, `createRevision` in `internal/store/texture.go`, and lifecycle head commits in `internal/store/lifecycle.go`; exported `store.ValidateCreateRevision`. Updated `HandleTextureOpenFile` in `internal/textureowner/texture.go` to pass `WithOwnerLiteralHead` for external owner requests (`RemoteAddr != ""`), validate before creating the original content item or Texture document (eliminating orphan documents on refusal), and return HTTP 400 on `ErrInvalidTextureRevision`. Propagated `ownerTextContext` and `WithOwnerLiteralHead` for plain-text edits and rebases onto existing owner-literal heads (`revise_edit.go`, `texture.go`), leaving structured documents and in-process callers strictly validated.
+Why: Opening user PDFs containing ordinary `[1]` brackets or `Source:` text (such as `Overnight Campaign Briefing 2026-12-20 2.pdf`, which failed 16 times in `autoradio-diag-20261221T060255Z.json`) failed `POST /api/texture/files/open` with HTTP 500 because `createRevision` applied agent citation-authoring rules to plain-text owner file imports and leaked an orphan empty Texture document on every retry.
+Proof: Failure-first tests in `internal/store/texture_owner_literal_test.go` and `internal/textureowner/texture_file_open_owner_text_test.go` failed before the fix with the exact production error and pass with `-race` after; Lane CI and deployed staging proof on `Overnight Campaign Briefing 2026-12-20 2.pdf` pending (claim `20261221T0615Z-pdf-file-open-owner-literal`).
+Replaced: Unconditional `prepareTextureRevisionV2` in `store.createRevision` and post-`CreateDocument` validation in `HandleTextureOpenFile` that mapped `ErrInvalidTextureRevision` to HTTP 500.
+Undo: `git revert` the landing commit.
