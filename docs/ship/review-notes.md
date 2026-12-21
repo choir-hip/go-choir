@@ -14,7 +14,7 @@ Paste the block under "Notes" into App Review Information, Notes (limit 4,000 by
 
 ```
 WHAT THE APP IS
-Autoradio 1 is a radio that reads a news paper aloud. The paper, Autopaper (choir.news), is written by AI agents from cited web sources. Every story is labelled "Written by AI" and lists its sources as links. Without an account the app is listening only. With an account the listener gets a personal edition and can talk to the radio by voice. Mail, files, a reader, podcasts, takes and a notebook sit on a computer that belongs to the account. Minimum age is 16.
+Autoradio 1 is a radio that reads a news paper aloud. The paper, Autopaper (choir.news), is written by AI agents from cited web sources. Every story is labelled "Written by AI" and lists its sources as links. Without an account the app is listening only. With an account the listener gets a personal edition and can talk to the radio by voice. Minimum age is 16.
 
 SIGN IN WITH THE REVIEW ACCOUNT
 On the sign-in screen tap "Reviewer sign-in" at the bottom. Enter the user name and password in the sign-in fields of this form. This account works even when public sign-up is closed (sign-up has a capacity limit). It cannot send mail or delete itself.
@@ -35,19 +35,22 @@ MICROPHONE AND SPEECH
 Used only for Voice and for recording a take. The prompts appear when the listener first turns Voice or a take on, never at launch. Speech is turned into text on the phone; audio is not sent to our servers, except a take the listener presses Publish on. Voice is off at launch and turns itself off after three minutes without speech. The microphone closes when the screen locks.
 
 AI AND DATA
-The text of a request, the page open, recent conversation, topics and any mail or files asked about go from the account's computer to outside AI model companies. During the beta every account is free tier and some providers may keep this and train on it. The create-account screen says so; asking needs an account.
+The text of a request, the page open, recent conversation, topics and any mail or files asked about go from the account's computer to outside AI model companies. During the beta every account is free tier and some providers may keep this and train on it. Asking needs an account.
 
 BACKGROUND AUDIO
-UIBackgroundModes audio keeps spoken news playing with the screen locked, with lock-screen controls. Nothing else runs in the background.
+UIBackgroundModes audio keeps spoken news playing with the screen locked. Nothing else runs in the background.
+
+NETWORK SECURITY
+Choir's servers and sign-in use HTTPS only. Podcast episodes are public audio from publishers' feeds; some (BBC via Triton Digital) are served only over plain http:// and refuse https, so ATS allows arbitrary loads.
 
 MODEL FILES
-After install the app can download speech and language model data files from huggingface.co. Voice setup recommends the models that fit the phone, shows their total size, and downloads only after the listener agrees. Settings, Voice and models, lets the listener try, switch or remove models. They are data read by code already in the app; no executable code and no feature arrives with them. The app plays with the system voice without them.
+After install the app can download speech and language model data files from huggingface.co. Voice setup shows the total size and downloads only after the listener agrees. They are data read by code already in the app; no executable code and no feature arrives with them. The app plays with the system voice without them.
 
 OTHER
-Built with a native cross-platform framework; the interface is native, not a web page. No purchases, no advertising, no tracking. Podcast search uses Apple's podcast search; episodes stream from publishers. A take is a voice clip of 3 to 60 seconds that is published only when the listener presses Publish and can be deleted by the listener. Publisher: Choir Harmonic Intelligence Platform, Inc. Contact 000@choir.news.
+Built with a native cross-platform framework; the interface is native. No purchases, no advertising, no tracking. Podcast search uses Apple's podcast search; episodes stream from publishers. A take is a voice clip of 3 to 60 seconds that is published only when the listener presses Publish and can be deleted by the listener. Publisher: Choir Harmonic Intelligence Platform, Inc. Contact 000@choir.news.
 ```
 
-(The block is 3923 bytes, under the 4,000 limit; recount after any edit.)
+(The block is 3928 bytes, under the 4,000 limit; recount after any edit.)
 
 ## Facts behind the notes (each checked against the code, 2026-11-24)
 

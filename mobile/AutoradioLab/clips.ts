@@ -86,6 +86,10 @@ export const STORY_MAX = 3, SHOW_MAX = 10;
 const byID = new Map<string, Clip>();
 /** Clip ids a fetch of the whole set did not carry, per account generation: no re-fetch on every pump. */
 const missedIDs = new Set<string>();
+/** `clipID + '\0' + route` pairs a story-route fetch answered without the clip, per account generation. */
+const missedRouteIDs = new Set<string>();
+/** In-flight story-route fetches, one per (account generation, route). */
+const routeFlights = new Map<string, { gen: number; p: Promise<boolean> }>();
 const askedFeeds = new Set<string>();
 const feedFlights = new Map<string, Promise<void>>();
 let asked = false, asking: Promise<void> | null = null;
@@ -98,16 +102,33 @@ let lastStory = '';
 /** For the sign-out test: how many clips are held in memory. */
 export const remembered = (): number => byID.size;
 
-export function forget(): void { byID.clear(); missedIDs.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; clipMiss = null; lastTick = 0; lastStory = ''; }
+export function forget(): void { byID.clear(); missedIDs.clear(); missedRouteIDs.clear(); routeFlights.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; clipMiss = null; lastTick = 0; lastStory = ''; }
 
 /** `whole`: the whole set's answer, whose order is the server's best-first; a part (a show's fetch) keeps the rank a clip already has, and a clip new to us ranks after the whole set. */
-function merge(clips: Clip[], whole = false): void { for (const c of clips) { byID.set(c.clipID, { ...c, rank: whole ? ++seq : (byID.get(c.clipID)?.rank ?? ++seq) }); missedIDs.delete(c.clipID); } }
+function merge(clips: Clip[], whole = false): void { for (const c of clips) { byID.set(c.clipID, { ...c, rank: whole ? ++seq : (byID.get(c.clipID)?.rank ?? ++seq) }); clearMiss(c.clipID); } }
+
+/** A clip we now hold is no longer a miss, for the whole set or for any story route. */
+function clearMiss(clipID: string): void {
+  missedIDs.delete(clipID);
+  const prefix = clipID + '\0';
+  for (const k of missedRouteIDs) if (k.startsWith(prefix)) missedRouteIDs.delete(k);
+}
+
+/** A cite ref (`pub:/pub/texture/slug@v226`) as the bare story route (`/pub/texture/slug`) the clips route is asked by; '' when it is not a story route. */
+export function normalizeClipRoute(ref: string): string {
+  let r = ref.trim();
+  if (r.startsWith('pub:')) r = r.slice(4).trim();
+  r = r.replace(/(@v\d+|\/v\d+)$/, '');
+  if (r === '' || /^[a-z][a-z0-9+.-]*:/i.test(r)) return '';
+  if (!r.startsWith('/')) r = '/' + r;
+  return r.startsWith('/pub/') && r.length > 5 ? r : '';
+}
 
 /** Keep one clip in the in-memory set (a fresh record replaces the held one for the same id; its rank is kept when it had one). */
 export function rememberClip(c: Clip): void {
   const cur = byID.get(c.clipID);
   byID.set(c.clipID, { ...c, rank: c.rank !== 0 ? c.rank : (cur?.rank ?? ++seq) });
-  missedIDs.delete(c.clipID);
+  clearMiss(c.clipID);
 }
 
 /** The clip's server row as JSON (fingerprint included) when the phone holds a usable fingerprint for it, else "". */
@@ -116,12 +137,38 @@ export function clipRecordFor(clipID: string): string {
   return c && usable(c.fingerprint) ? JSON.stringify(c.raw) : '';
 }
 
-/** The clip's row for the deck, fetching the whole set once (deduped, generation-checked) when the clip is not held yet (a server-attached programme clip). */
-export async function ensureClipRecord(clipID: string): Promise<string> {
+/** The clip's row for the deck. A clip whose story left the front page is absent from the whole set, so when the story's route is known it is asked first
+ * (`?route=<story>&limit=20`, deduped per route, generation-checked); the whole set (`?limit=200`, once, deduped) is the fall back. */
+export async function ensureClipRecord(clipID: string, route?: string): Promise<string> {
   const have = clipRecordFor(clipID);
   if (have !== '' || byID.has(clipID)) return have;
-  if (missedIDs.has(clipID)) return '';
   const gen = accountGeneration();
+  const r = route ? normalizeClipRoute(route) : '';
+  if (r !== '' && !missedRouteIDs.has(clipID + '\0' + r)) {
+    let flight = routeFlights.get(r);
+    if (!flight || flight.gen !== gen) {
+      const f = { gen, p: undefined as unknown as Promise<boolean> };
+      f.p = (async () => {
+        let fetched = false;
+        try {
+          const body = (await getJSON(CLIPS_PATH, { route: r, limit: 20 })).body;
+          fetched = true;
+          if (gen === accountGeneration()) merge(parseClips(body), false);
+        } catch { /* the route is missing or down: nothing, silently */ }
+        finally { if (routeFlights.get(r) === f) routeFlights.delete(r); }
+        return fetched;
+      })();
+      routeFlights.set(r, f);
+      flight = f;
+    }
+    const fetched = await flight.p;
+    const rec = clipRecordFor(clipID);
+    if (rec !== '' || byID.has(clipID)) return rec;
+    // The story's own clips did not carry it: a confirmed miss for this (clip, route); a failed fetch proves nothing and stays retryable.
+    if (fetched && gen === accountGeneration()) missedRouteIDs.add(clipID + '\0' + r);
+  }
+  if (gen !== accountGeneration()) return '';
+  if (missedIDs.has(clipID)) return '';
   if (!clipMiss || clipMiss.gen !== gen) {
     let mine!: Promise<boolean>;
     const flight = { gen, p: undefined as unknown as Promise<boolean> };

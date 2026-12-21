@@ -192,7 +192,7 @@ function resolvers(state: Radio): Partial<Resolvers> {
     },
     artwork: (episodeId, show) => episodeArtwork(episodeId, show),
     clipRecordSync: (clipId) => clipRecordFor(clipId),
-    clipRecord: (clipId) => ensureClipRecord(clipId),
+    clipRecord: (clipId, route) => ensureClipRecord(clipId, route),
     // The same show's podcast episode for a queued YouTube video, from the episodes already in memory (shows-normalize.ts); the lock-screen audio for it, never a request.
     twin: (v) => findAudioTwin({ title: v.title, channel: v.channel, publishedAt: v.publishedAt ?? videoPublishedOf(v.entryId, v.videoId) }, cachedCandidates()) ?? undefined,
     webPage: async (url, title) => {

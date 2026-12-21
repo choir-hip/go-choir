@@ -32,6 +32,7 @@ import { audio, paperStory, readAloud, book, webPage, filesAudio } from './runsh
 import { buildWelcomeBackLine } from './radio-runtime.ts';
 import { AUTOPLAY_AFTER_PAUSE_MS, decodePlace, encodePlace, type ListenPlace } from './listen-place.ts';
 import { clipRecordFor, ensureClipRecord, forget as forgetClips } from './clips.ts';
+import { resetTelemetryForTest, telemetryEvents } from './telemetry.ts';
 
 const story = (id: string, o: Partial<Entry> = {}): Entry => ({ id, kind: 'story', placed_by: 'desk', state: 'ahead', title: `T ${id}`, text: `Words of ${id}.`, est_seconds: 10, revision: 0, ...o });
 const transition = (id: string, after: string, before: string): Entry => ({ id, kind: 'transition', placed_by: 'desk', state: 'ahead', title: '', text: 'And now.', est_seconds: 3, revision: 0, between: { after, before } });
@@ -547,8 +548,65 @@ describe('clip relocation records (T20)', () => {
   });
 });
 
+// Build 23 failure list (docs/problems/podcast-clips-off-front-lookup-and-ios-ats-2026-12-20.md):
+//  T21 a desk clip entry names its story in `cites`; that route (bare: no `pub:`, no `@v…`) goes with the clip id to `resolvers.clipRecord`, both when
+//      the clip is warmed ahead and when it starts; a warm fetch that finds the clip makes the next pulse hold it (`deckDirty`).
+//  T22 a clip that cannot start says why in a code a report can tell apart: no record, unusable fingerprint, fetch, disagreement, locate.
+describe('clip route lookup and failure codes (T21, T22)', () => {
+  const ID = 'clip-0000000000d1';
+  const ROUTE = '/pub/texture/three-oil-tankers-pub57c2605df';
+  const withCite = (e: Entry): Entry => ({ ...e, cites: [{ ref: 'pub:' + ROUTE + '@v226', role: 'subject', label: 'Three oil tankers' }] });
+  const rec = JSON.stringify({ clip_id: ID, audio_url: 'https://x/d1.mp3' });
+  test('T21 the story route reaches clipRecord when warming ahead and when starting; a warm hit is held on the next pulse', async () => {
+    const asked: Array<[string, string | undefined]> = [];
+    let have = '';
+    resolvers.clipRecordSync = () => have;
+    resolvers.clipRecord = async (id, route) => { asked.push([id, route]); have = rec; return rec; };
+    rt.play(story('a', { placed_by: 'listener' })); await idle(); await rt.pump(); await idle();
+    const clip = withCite(audio({ url: 'https://x/d1.mp3', title: 'Clip D1', show: 'Show', start: 5, end: 35 }, ID, 'desk'));
+    rt.director.applyFromDesk(placeOp(clip), 'extend'); await idle(); await rt.pump(); await idle(); await rt.pump(); await idle();
+    expect(asked[0]).toEqual([ID, ROUTE]);                                                            // the warm: bare route, no pub: and no @v
+    expect(deck.held.find((h) => h.id === clip.id)?.clipRecord).toBe(rec);                             // the warm hit marked the deck dirty: held without waiting for the start
+    const n = asked.length;
+    have = ''; deck.end('finished', { block: 1, seconds: 8 }); await rt.pump(); await idle(); await rt.pump(); await idle();
+    expect(asked.length).toBeGreaterThanOrEqual(n);
+    expect(asked.every(([id, r]) => id === ID && r === ROUTE)).toBe(true);
+  });
+  test('T21b a clip with no cite asks with no route', async () => {
+    const asked: Array<[string, string | undefined]> = [];
+    resolvers.clipRecordSync = () => '';
+    resolvers.clipRecord = async (id, route) => { asked.push([id, route]); return rec; };
+    const clip = audio({ url: 'https://x/d1.mp3', title: 'Clip D1', show: 'Show', start: 5, end: 35 }, ID);
+    rt.play(clip); await idle();
+    expect(asked[0]).toEqual([ID, '']);
+  });
+  test('T22 a missing record is noted as clip_record_missing', async () => {
+    resetTelemetryForTest();
+    resolvers.clipRecordSync = () => '';
+    resolvers.clipRecord = async () => '';
+    rt.play(withCite(audio({ url: 'https://x/d1.mp3', title: 'Clip D1', show: 'Show', start: 5, end: 35 }, ID))); await idle();
+    expect(telemetryEvents().some((e) => e.type === 'playback' && e.action === 'error' && e.reason === 'clip_record_missing')).toBe(true);
+  });
+  test('T22b the deck\'s clip failures are told apart', async () => {
+    const cases: Array<[string, string]> = [
+      ['clip fingerprint unusable', 'clip_fingerprint_unusable'],
+      ['clip locate failed: not in the window', 'clip_locate_failed'],
+      ['clip fetch failed: offline', 'clip_fetch_failed'],
+      ['clip locate failed: head and tail disagree', 'clip_disagree'],
+    ];
+    for (const [reason, code] of cases) {
+      resetTelemetryForTest();
+      resolvers.clipRecordSync = () => rec; resolvers.clipRecord = async () => rec;
+      const r = make();
+      r.play(audio({ url: 'https://x/d1.mp3', title: 'Clip D1', show: 'Show', start: 5, end: 35 }, ID)); await idle();
+      deck.end('failed', { reason }); await r.pump(); await idle();
+      expect(telemetryEvents().some((e) => e.type === 'playback' && e.action === 'error' && e.reason === code)).toBe(true);
+    }
+  });
+});
+
 describe('the deck\'s time', () => {
-  test('T19 an end is posted with the time the deck wrote it, not the pump\'s', async () => {
+  test('T19an end is posted with the time the deck wrote it, not the pump\'s', async () => {
     const posted: Op[] = [];
     const prt = new RadioRuntime({ deck, storage: storage(), poster: { post: async (ops) => { posted.push(...ops); return { kind: 'answered', results: [] }; }, fetchSheet: async () => undefined }, now: () => new Date('2023-11-14T07:00:00Z'), resolvers });
     prt.play(story('a', { placed_by: 'listener' })); await idle();

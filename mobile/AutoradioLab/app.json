@@ -20,6 +20,7 @@
       "minimumOS": "18.0",
       "deviceFamily": ["iphone"],
       "backgroundModes": ["audio"],
+      "appTransportSecurity": { "allowsArbitraryLoads": true },
       "link": ["-lc++"],
       "resources": [{ "from": "tiny-voca-resources/TinyVoca", "to": "Resources/TinyVoca" }]
     },

@@ -222,6 +222,104 @@ describe('R the clip record handed to the deck', () => {
   });
 });
 
+// Build 23 failure list (docs/problems/podcast-clips-off-front-lookup-and-ios-ats-2026-12-20.md):
+//  O1 a clip whose story rotated off the front page is absent from the unfiltered `?limit=200` set; the story's own route finds it.
+//  O2 concurrent asks for one route are one request; a set landing after the account changed is dropped; a transient failure stays retryable.
+//  O3 a confirmed route miss is cached per (clip, route): another route is still asked, and a later fetch that carries the clip wins.
+//  O4 `forget()` wipes route misses and flights; `normalizeClipRoute` turns a cite ref into a bare story route.
+describe('O off-front clips are found by their story route', () => {
+  const ID = 'clip-0000000000a1';
+  const ROUTE = '/pub/texture/three-oil-tankers-pub57c2605df';
+  const offFront = (): Clip => C.parseClip({ ...body.clips[0], clip_id: ID })!;
+  type Clip = NonNullable<ReturnType<typeof C.parseClip>>;
+  const routed = (h?: (r: string) => Response | undefined): void => {
+    handler = (u) => {
+      const r = u.searchParams.get('route');
+      if (r === null) return new Response(JSON.stringify(body), { status: 200 });              // the front page: never carries the off-front clip
+      return h?.(r) ?? new Response(JSON.stringify({ clips: r === ROUTE ? [{ ...body.clips[0], clip_id: ID }] : [] }), { status: 200 });
+    };
+  };
+  test('normalizeClipRoute strips pub:, the version and whitespace, and refuses what is not a story route', () => {
+    expect(C.normalizeClipRoute('pub:/pub/texture/slug@v226')).toBe('/pub/texture/slug');
+    expect(C.normalizeClipRoute('  pub:/pub/texture/slug/v12 ')).toBe('/pub/texture/slug');
+    expect(C.normalizeClipRoute('/pub/texture/slug')).toBe('/pub/texture/slug');
+    expect(C.normalizeClipRoute('pub:pub/texture/slug@v3')).toBe('/pub/texture/slug');
+    for (const bad of ['', '   ', 'https://x.example/a', 'rs:abc', 'clip:clip-1', 'pub:', 'file:/x']) expect(C.normalizeClipRoute(bad)).toBe('');
+  });
+  test('O1 a route fetch finds a clip the whole set does not carry, without the whole-set request', async () => {
+    routed();
+    const rec = JSON.parse(await C.ensureClipRecord(ID, 'pub:' + ROUTE + '@v226'));
+    expect(rec.clip_id).toBe(ID);
+    expect(calls.length).toBe(1);
+    expect(calls[0]).toContain('route=' + encodeURIComponent(ROUTE)); expect(calls[0]).toContain('limit=20');
+    expect(C.clipRecordFor(ID)).not.toBe('');
+  });
+  test('without a route the unfiltered set is all there is (the clip stays missing)', async () => {
+    routed();
+    expect(await C.ensureClipRecord(ID)).toBe('');
+    expect(calls.length).toBe(1); expect(calls[0]).toContain('limit=200'); expect(calls[0]).not.toContain('route=');
+  });
+  test('O2 concurrent asks for one route are one request', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    globalThis.fetch = (async (input: RequestInfo | URL) => { calls.push(String(input)); await gate; return new Response(JSON.stringify({ clips: [{ ...body.clips[0], clip_id: ID }] }), { status: 200 }); }) as typeof fetch;
+    const a = C.ensureClipRecord(ID, ROUTE), b = C.ensureClipRecord(ID, 'pub:' + ROUTE + '@v9');
+    await Promise.resolve(); release();
+    expect(JSON.parse(await a).clip_id).toBe(ID); expect(JSON.parse(await b).clip_id).toBe(ID);
+    expect(calls.length).toBe(1);
+  });
+  test('O2 a route answer that lands after the account changed is dropped', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    globalThis.fetch = (async (input: RequestInfo | URL) => { calls.push(String(input)); await gate; return new Response(JSON.stringify({ clips: [{ ...body.clips[0], clip_id: ID }] }), { status: 200 }); }) as typeof fetch;
+    const pending = C.ensureClipRecord(ID, ROUTE);
+    nextGeneration(); C.forget();
+    release();
+    expect(await pending).toBe('');
+    expect(C.clipRecordFor(ID)).toBe('');
+  });
+  test('O2 a transient route failure proves nothing: the next ask goes to the route again', async () => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => { calls.push(String(input)); throw new Error('offline'); }) as typeof fetch;
+    expect(await C.ensureClipRecord(ID, ROUTE)).toBe('');
+    const first = calls.length;
+    routed();
+    globalThis.fetch = (async (input: RequestInfo | URL) => { calls.push(String(input)); return handler(new URL(String(input))); }) as typeof fetch;
+    expect(JSON.parse(await C.ensureClipRecord(ID, ROUTE)).clip_id).toBe(ID);
+    expect(calls.slice(first).some((u) => u.includes('route='))).toBe(true);
+  });
+  test('O3 a confirmed route miss is cached per (clip, route), and another route is still asked', async () => {
+    routed();
+    expect(await C.ensureClipRecord(ID, '/pub/texture/elsewhere')).toBe('');
+    const n = calls.length;                                                                     // the route, then the whole set
+    expect(n).toBe(2);
+    expect(await C.ensureClipRecord(ID, '/pub/texture/elsewhere')).toBe('');
+    expect(calls.length).toBe(n, 'neither the confirmed route miss nor the whole-set miss is asked again');
+    expect(JSON.parse(await C.ensureClipRecord(ID, ROUTE)).clip_id).toBe(ID);
+    expect(calls.length).toBe(n + 1, 'the true route is asked (the whole-set miss is not repeated)');
+  });
+  test('O3 a clip that a later fetch carries clears its route miss', async () => {
+    routed();
+    expect(await C.ensureClipRecord(ID, '/pub/texture/elsewhere')).toBe('');
+    C.rememberClip(offFront());
+    expect(JSON.parse(await C.ensureClipRecord(ID, '/pub/texture/elsewhere')).clip_id).toBe(ID);
+    expect(calls.length).toBe(2);
+  });
+  test('O3 a route that answers without the clip falls back to the whole set, which may carry it', async () => {
+    routed((r) => (r === ROUTE ? new Response(JSON.stringify({ clips: [] }), { status: 200 }) : undefined));
+    handler = ((prev) => (u: URL) => (u.searchParams.get('route') === null ? new Response(JSON.stringify({ clips: [{ ...body.clips[0], clip_id: ID }] }), { status: 200 }) : prev(u)))(handler);
+    expect(JSON.parse(await C.ensureClipRecord(ID, ROUTE)).clip_id).toBe(ID);
+    expect(calls.length).toBe(2);
+  });
+  test('O4 forget wipes route misses and flights', async () => {
+    routed();
+    expect(await C.ensureClipRecord(ID, '/pub/texture/elsewhere')).toBe('');
+    expect(calls.length).toBe(2);
+    C.forget();
+    expect(await C.ensureClipRecord(ID, '/pub/texture/elsewhere')).toBe('');
+    expect(calls.length).toBe(4, 'a new generation asks the route and the set again');
+  });
+});
+
 describe('H5 the writer\'s held set', () => {
   test('heldClips asks the whole set once and returns the server\'s best-first order', async () => {
     const r = await C.heldClips();

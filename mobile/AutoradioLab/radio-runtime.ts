@@ -30,6 +30,12 @@ import { recordPlayback, type PlaybackAction } from './telemetry.ts';
 /** A reason code only: never a raw message, URL or body. Known internal messages map to short codes; anything else is 'failed'. */
 function reasonCodeOf(s: string): string {
   const t = s.toLowerCase();
+  // A clip failure first: the deck's own words ("clip locate failed: ...", "clip fingerprint unusable") and ours ("the clip could not be relocated") say which step failed.
+  if (/clip.*(relocat|record|missing)/.test(t)) return 'clip_record_missing';
+  if (/clip.*unusable|fingerprint/.test(t)) return 'clip_fingerprint_unusable';
+  if (/clip.*fetch/.test(t)) return 'clip_fetch_failed';
+  if (/clip.*disagree/.test(t)) return 'clip_disagree';
+  if (/clip.*locate|clip.*window|\bclip\b/.test(t)) return 'clip_locate_failed';
   if (/engine/.test(t)) return 'engine_failed';
   if (/story|words/.test(t)) return 'story_load_failed';
   if (/page/.test(t)) return 'page_load_failed';
@@ -75,7 +81,7 @@ export type Resolvers = {
   /** A podcast clip's server row as JSON (fingerprint included) when this phone holds a usable fingerprint for it, else "" (clips.ts `clipRecordFor`). Synchronous, never a request. */
   clipRecordSync?(clipId: string): string;
   /** A podcast clip's server row as JSON, fetching the clip set on a cache miss (clips.ts `ensureClipRecord`). */
-  clipRecord?(clipId: string): Promise<string>;
+  clipRecord?(clipId: string, route?: string): Promise<string>;
   /** The podcast episode that is this YouTube video (shows-normalize.ts, from the episodes the phone already holds): synchronous, never a request. Undefined when there is none. */
   twin(v: { entryId: string; videoId: string; title: string; channel: string; publishedAt?: string }): AudioTwin | undefined;
 };
@@ -635,7 +641,7 @@ export class RadioRuntime {
           if (spec?.is_clip && clipId !== '') {
             clipRecord = this.resolvers.clipRecordSync?.(clipId) ?? '';
             if (clipRecord === '' && this.resolvers.clipRecord) {
-              try { clipRecord = await this.resolvers.clipRecord(clipId); } catch { clipRecord = ''; }
+              try { clipRecord = await this.resolvers.clipRecord(clipId, this.clipRouteOf(e)); } catch { clipRecord = ''; }
               // cut, skipped or signed out while the clip's row was being fetched: never played late
               if (epoch !== this.epoch || this.director.generation !== gen || this.director.playingId !== e.id) { this.welcomePending.delete(e.id); return; }
             }
@@ -717,10 +723,23 @@ export class RadioRuntime {
   }
 
   /** Kick off the clip row's fetch so the next start finds it warm (`ensureClipRecord` is deduped); `startEntryInner` awaits it before playing. */
-  private warmClipRecord(clipId: string): void {
+  private warmClipRecord(clipId: string, route = ''): void {
     if (clipId === '' || !this.resolvers.clipRecord) return;
-    const p = this.resolvers.clipRecord(clipId);
-    p.catch(() => undefined);
+    const gen = this.director.generation;
+    // A warm fetch that found the clip makes the next pulse hold it ahead (the deck prefetches and locates it in the background).
+    this.resolvers.clipRecord(clipId, route).then((rec) => { if (rec !== '' && this.director.generation === gen) this.deckDirty = true; }, () => undefined);
+  }
+
+  /** The story route a desk clip entry cites (`cites[].ref` = `pub:/pub/texture/slug@v12`), bare: `/pub/texture/slug`. '' when it cites none. */
+  private clipRouteOf(e: Entry): string {
+    for (const c of e.cites ?? []) {
+      if (!c.ref.startsWith('pub:')) continue;
+      let r = c.ref.slice(4).trim().replace(/(@v\d+|\/v\d+)$/, '');
+      if (r === '') continue;
+      if (!r.startsWith('/')) r = '/' + r;
+      return r;
+    }
+    return '';
   }
 
   /** The clip id an entry names (`source.clip_id`, or a `clip:<clip-…>` ref whose bare id is a real clip id). Bounded audio's `clip:<episode_id>` / `clip:x` names none. */
@@ -760,7 +779,7 @@ export class RadioRuntime {
               clipRecord = this.resolvers.clipRecordSync(clipId);
               if (clipRecord === '') {
                 // No usable clip row held yet: do not hold it ahead; startEntryInner fetches it before playing. Warm the cache meanwhile.
-                this.warmClipRecord(clipId);
+                this.warmClipRecord(clipId, this.clipRouteOf(e));
                 break;
               }
             }
@@ -787,7 +806,7 @@ export class RadioRuntime {
         if (clipId !== '') {
           const rec = this.resolvers.clipRecordSync(clipId);
           if (rec === '') {
-            this.warmClipRecord(clipId);
+            this.warmClipRecord(clipId, this.clipRouteOf(e));
             break;
           }
         }
