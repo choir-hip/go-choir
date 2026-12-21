@@ -1,0 +1,35 @@
+WHAT THE APP IS
+Autoradio 1 is a radio that reads a news paper aloud. The paper, Autopaper (choir.news), is written by AI agents from cited web sources. Every story is labelled "Written by AI" and lists its sources as links. Without an account the app is listening only. With an account the listener gets a personal edition, chat and voice. Minimum age is 16.
+
+SIGN IN WITH THE REVIEW ACCOUNT
+On the sign-in screen, type the review user name from the Sign-in fields of this form into the "Your email address" field (it has no "@"). A password field and a Sign in button appear; type the password from the same form. No passkey, email address or code is involved. It works even when sign-up is closed, and cannot send mail or delete itself.
+
+SEE IT WORK, NO ACCOUNT
+Open the app: the front page loads with no permission prompt. Tap Play: the first story is read with the system voice over the visual stage and Simplex mark; locking the screen shows the title and controls. Open a story: Sources expands its links, and the full-screen button reads it full screen. Asking the radio a question while signed out asks to sign in.
+
+WHERE EVERYTHING IS (signed in)
+Radio and Paper: the first page. Chat and Voice: the bar on the radio; its full-screen button opens Chat and Voice, and the microphone turns live voice on. Launcher: the Simplex mark button opens a grid: Shows, Reader, Imported (files, web addresses, pasted text), Mail, Files, Notebook, Takes, Settings. Shows has tabs Latest, Podcasts, YouTube, Playlists, Subscriptions. Settings: Account (sign out, Delete account), Appearance (themes), Voice and models, Computer, About.
+
+PICTURE IN PICTURE
+While the radio plays, the Picture-in-Picture button shows the visual stage in a small window. Private items (mail, notes, imported documents, answers) show no artwork or text there.
+
+SHOWS AND YOUTUBE
+Podcast search is Apple's; episodes stream from publishers. A pasted YouTube link plays in YouTube's own embedded player. Connecting a YouTube account (Google sign-in, read-only) is optional, for Playlists and Subscriptions only; Disconnect ends it.
+
+CREATE AN ACCOUNT AND DELETE IT
+Tap Make an account. Enter any email address; we mail an 8-digit code, type it, then the phone's passkey screen makes the passkey. The line above the button states age 16+, the Privacy Policy and Terms, and the AI-provider notice. To delete: Settings, Account, Delete account, confirm with the passkey. Access ends at once and everything is removed after 72 hours; signing in within 72 hours and choosing Cancel deletion stops it. The review account cannot be deleted; make a new account to see deletion.
+
+MICROPHONE AND SPEECH
+Used only for dictation, live voice and recording a take, asked when first turned on, never at launch. Speech becomes text on the phone; audio is not sent to our servers except a take the listener publishes. Live voice is off at launch and after three minutes without speech; the microphone closes when the screen locks.
+
+AI AND DATA
+The text of a request and the pages it needs go from the account's computer to outside AI model companies. During the beta every account is free tier and some providers may keep this and train on it. Asking needs an account.
+
+BACKGROUND AUDIO AND NETWORK
+UIBackgroundModes audio keeps spoken news and podcasts playing with the screen locked; nothing else runs in the background. Choir's servers use HTTPS only. Some podcast episodes (BBC via Triton Digital) are served only over plain http:// and refuse https, so ATS allows arbitrary loads.
+
+MODEL FILES
+Speech and language model data files download from huggingface.co only after the listener agrees in voice setup, which shows the total size. They are data, not code; the app works with the system voice without them.
+
+OTHER
+No purchases, advertising or tracking. A take is a 3 to 60 second voice clip published only when the listener presses Publish, and deletable. Publisher: Choir Harmonic Intelligence Platform, Inc. Contact 000@choir.news.

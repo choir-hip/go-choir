@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Autoradio 1.1 film</title>
+<link rel="stylesheet" href="base.css"><link rel="stylesheet" href="panels.css"><link rel="stylesheet" href="fonts.css">
+<style>
+  html, body { background: #380e0e; }
+  /* ---- film: the screenshot stage, in motion (1080 x 1920). The stage takes the look of each section: Rothko Triad, Rothko Daylight, Gzhel. ---- */
+  .film .top { top: calc(var(--u) * 96); }
+  .film .head { top: calc(var(--u) * 196); height: auto; display: block; }
+  .film .headline { font-size: calc(var(--u) * 150); will-change: transform; transform-origin: 0 0; }
+  .film .headline .ln { display: block; overflow: hidden; padding-bottom: .12em; margin-bottom: -.12em; }
+  .film .headline .ln > span { display: block; will-change: transform; }
+  .film .phone { left: calc(var(--u) * 179); top: calc(var(--u) * 690); --sw: 900; will-change: transform; }
+  .phone .screen img.fr { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  #bands { position: absolute; inset: 0; }
+  #bands img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  #end { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; z-index: 20; }
+  #end svg.simplex { width: calc(var(--u) * 360); height: calc(var(--u) * 360); color: var(--signal); filter: drop-shadow(0 calc(var(--u) * 24) calc(var(--u) * 60) rgba(87,184,173,.45)); }
+  #end .name { font-family: var(--display); font-weight: 560; font-variation-settings: "opsz" 72; letter-spacing: -.022em; font-size: calc(var(--u) * 150); margin-top: calc(var(--u) * 50); line-height: 1; }
+  #end .tag { font-family: var(--display); font-style: italic; font-weight: 480; font-size: calc(var(--u) * 72); color: var(--gold); margin-top: calc(var(--u) * 26); letter-spacing: -.01em; }
+  #end .store { margin-top: calc(var(--u) * 90); opacity: .62; }
+  /* ---- preview: the app's own footage, full frame, with a caption band (886 x 1920) ---- */
+  .preview .panel { background: #000; }
+  .preview #full { position: absolute; inset: 0; }
+  .preview #full img { position: absolute; left: 0; top: 0; width: 100%; height: auto; }
+  .preview #band { position: absolute; left: 0; right: 0; top: 0; height: calc(var(--u) * 400); background: linear-gradient(180deg, rgba(56,14,14,.98) 0%, rgba(56,14,14,.96) 62%, rgba(56,14,14,0) 100%); z-index: 6; will-change: opacity; }
+  .preview #pcap { position: absolute; left: calc(var(--u) * 80); right: calc(var(--u) * 60); top: calc(var(--u) * 78); z-index: 7; color: var(--bone); font-family: var(--display); font-weight: 560; font-variation-settings: "opsz" 72; letter-spacing: -.02em; line-height: .98; font-size: calc(var(--u) * 104); }
+  .preview #pcap em { font-style: italic; font-weight: 480; color: var(--chardonnay); }
+  .preview #pcap .ln { display: block; overflow: hidden; padding-bottom: .14em; margin-bottom: -.14em; }
+  .preview #pcap .ln > span { display: block; }
+  .preview #pend { position: absolute; inset: 0; z-index: 9; background: rgba(56,14,14,.92); display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--bone); text-align: center; }
+  .preview #pend svg.simplex { width: calc(var(--u) * 320); height: calc(var(--u) * 320); color: var(--verdigris); }
+  .preview #pend .name { font-family: var(--display); font-weight: 560; font-size: calc(var(--u) * 150); letter-spacing: -.022em; margin-top: calc(var(--u) * 50); line-height: 1; }
+  .preview #pend .tag { font-family: var(--display); font-style: italic; font-weight: 480; font-size: calc(var(--u) * 72); color: var(--chardonnay); margin-top: calc(var(--u) * 24); }
+</style></head>
+<body>
+<div class="panel rothko-triad" id="stage"></div>
+<script>
+// render-film.mjs injects window.__MANIFEST = { capUrl: 'file:///.../cap', clips: { live: <frame count>, ... }, simplex: '<svg ...>' } before this page loads.
+const MF = window.__MANIFEST || { capUrl: '../cap', clips: {}, simplex: '' };
+const MODE = new URLSearchParams(location.search).get('mode') || 'film';
+document.body.className = MODE;
+const FPS = 30;
+const THEME_STILLS = ['theme-rothko-triad', 'theme-rothko-daylight', 'theme-gzhel'];
+const THEME_CLASS = { triad: 'rothko-triad', daylight: 'rothko-daylight', gzhel: 'gzhel' };
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const outCubic = (x) => 1 - Math.pow(1 - x, 3);
+const inCubic = (x) => x * x * x;
+const inOut = (x) => (x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const outBack = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const frameSrc = (clip, ct) => `${MF.capUrl}/clips/${clip}/f${String(clamp(Math.floor(ct * FPS) + 1, 1, MF.clips[clip] || 1)).padStart(5, '0')}.jpg`;
+
+// ---- timelines: each shot shows one clip; ct(t) is the clip time for film time t. Clip names are the ones capture-sim.sh records. ----
+const FILM = {
+  w: 1080, h: 1920, dur: 40.0,
+  shots: [
+    { a: 3.5, b: 10.0, clip: 'live', ct: (t) => t + 0.3 },
+    { a: 10.0, b: 14.5, clip: 'reader', ct: (t) => 1.0 + (t - 10.0) },
+    { a: 14.5, b: 19.5, clip: 'shows', ct: (t) => 0.8 + (t - 14.5) },
+    { a: 19.5, b: 23.5, themes: true },
+    { a: 23.5, b: 30.0, clip: 'chat', ct: (t) => 0.5 + (t - 23.5) },
+    { a: 30.0, b: 34.0, clip: 'imports', ct: (t) => 0.6 + (t - 30.0) },
+    { a: 34.0, b: 37.2, clip: 'launcher', ct: (t) => 0.5 + (t - 34.0) },
+  ],
+  caps: [
+    { a: 0.5, b: 10.0, lines: ['The news,', '<em>read to you.</em>'], label: 'On air', n: 1, theme: 'triad' },
+    { a: 10.0, b: 14.5, lines: ['Read full screen,', '<em>listen anywhere.</em>'], label: 'Reading', n: 2, theme: 'gzhel' },
+    { a: 14.5, b: 19.5, lines: ['Podcasts and YouTube,', '<em>in one place.</em>'], label: 'Shows', n: 3, theme: 'triad' },
+    { a: 19.5, b: 23.5, lines: ['Three looks,', '<em>one radio.</em>'], label: 'Looks', n: 4, theme: 'triad' },
+    { a: 23.5, b: 30.0, lines: ['Ask.', '<em>Or just talk.</em>'], label: 'Chat and Voice', n: 5, theme: 'daylight' },
+    { a: 30.0, b: 34.0, lines: ['Import anything,', '<em>hear it read.</em>'], label: 'Imported', n: 6, theme: 'triad' },
+    { a: 34.0, b: 37.2, lines: ['A computer', '<em>of your own.</em>'], label: 'Your computer', n: 7, theme: 'daylight' },
+  ],
+  phoneIn: [3.3, 4.3], phoneOut: [37.0, 37.8], end: 37.3,
+};
+const PREVIEW = {
+  w: 886, h: 1920, dur: 29.5,
+  shots: [
+    { a: 0, b: 8.5, clip: 'live', ct: (t) => t + 0.4 },
+    { a: 8.5, b: 12.5, clip: 'reader', ct: (t) => 1.0 + (t - 8.5) },
+    { a: 12.5, b: 16.5, clip: 'shows', ct: (t) => 0.8 + (t - 12.5) },
+    { a: 16.5, b: 21.5, clip: 'chat', ct: (t) => 0.5 + (t - 16.5) },
+    { a: 21.5, b: 24.5, clip: 'imports', ct: (t) => 0.6 + (t - 21.5) },
+    { a: 24.5, b: 29.5, clip: 'launcher', ct: (t) => 0.5 + (t - 24.5) },
+  ],
+  caps: [
+    { a: 0.5, b: 4.4, lines: ['The news,', '<em>read to you.</em>'] },
+    { a: 4.9, b: 8.3, lines: ['Press play.', '<em>No account needed.</em>'] },
+    { a: 8.8, b: 12.3, lines: ['Every story', '<em>shows its sources.</em>'] },
+    { a: 12.8, b: 16.3, lines: ['Podcasts and YouTube,', '<em>in one place.</em>'] },
+    { a: 16.8, b: 21.3, lines: ['Ask.', '<em>Or just talk.</em>'] },
+    { a: 21.8, b: 24.3, lines: ['Import anything,', '<em>hear it read.</em>'] },
+  ],
+  end: 26.4,
+};
+const TL = MODE === 'film' ? FILM : PREVIEW;
+window.FILM = { fps: FPS, frames: Math.round(TL.dur * FPS), width: TL.w, height: TL.h };
+
+// ---- build ----
+const stage = document.getElementById('stage');
+let capShown = -1, themeShown = '';
+function lines(ls) { return ls.map((l) => `<span class="ln"><span>${l}</span></span>`).join(''); }
+if (MODE === 'film') {
+  stage.innerHTML = `
+    <div class="field"><i class="a" style="left:calc(var(--u) * -80); top:calc(var(--u) * -60); width:calc(var(--u) * 1300); height:calc(var(--u) * 1100);"></i><i class="b" style="left:calc(var(--u) * -80); top:calc(var(--u) * 1420); width:calc(var(--u) * 1300); height:calc(var(--u) * 130);"></i><i class="c" style="left:calc(var(--u) * -120); top:calc(var(--u) * 1600); width:calc(var(--u) * 800); height:calc(var(--u) * 700);"></i></div>
+    <div class="top" id="top"><div class="brand kicker">${MF.simplex}Autoradio 1</div><div class="kicker idx" id="idx"></div></div>
+    <div class="head"><h1 class="headline" id="hl"></h1></div>
+    <div class="phone" id="phone"><div class="rim"><div class="bezel"><div class="screen" style="background:#380e0e">
+      <img class="fr" id="A"><img class="fr" id="B"><div id="bands">${THEME_STILLS.map((n, i) => `<img id="th${i}" src="${MF.capUrl}/${n}.png">`).join('')}</div>
+      <div class="island"></div><div class="sheen"></div></div></div></div></div>
+    <div id="end"><div id="esimplex">${MF.simplex}</div><div class="name" id="ename">Autoradio 1</div><div class="tag" id="etag">News read aloud, with sources.</div><div class="kicker store" id="estore">On the App Store</div></div>
+    <div class="grain"></div>`;
+} else {
+  stage.innerHTML = `
+    <div id="full"><img id="A"><img id="B"></div>
+    <div id="band"></div><div id="pcap"></div>
+    <div id="pend"><div id="esimplex">${MF.simplex}</div><div class="name" id="ename">Autoradio 1</div><div class="tag" id="etag">News read aloud, with sources.</div></div>`;
+}
+const $ = (id) => document.getElementById(id);
+const XF = 0.2; // seconds of dissolve between shots
+
+function setShots(t) {
+  const A = $('A'), B = $('B'), bands = $('bands');
+  if (bands) bands.style.display = 'none';
+  A.style.opacity = 0; B.style.opacity = 0;
+  const cur = TL.shots.find((s) => t >= s.a && t < s.b);
+  if (!cur) return [];
+  const idx = TL.shots.indexOf(cur), prev = idx > 0 ? TL.shots[idx - 1] : null;
+  const used = [];
+  const show = (el, s, tt, op) => { if (s.themes) return; el.src = frameSrc(s.clip, s.ct(tt)); el.style.opacity = op; used.push(el); };
+  if (cur.themes) { bands.style.display = 'block'; drawThemes(t, cur); if (prev && t - cur.a < XF) { show(A, prev, prev.b - 1 / FPS, 1); bands.style.opacity = prog(t, cur.a, cur.a + XF); } else bands.style.opacity = 1; return used; }
+  show(A, cur, t, 1);
+  if (prev && t - cur.a < XF && prev.b === cur.a) {
+    if (prev.themes) { bands.style.display = 'block'; drawThemes(prev.b - 1 / FPS, prev); bands.style.opacity = 1 - prog(t, cur.a, cur.a + XF); }
+    else show(B, prev, prev.b - 1 / FPS, 1 - prog(t, cur.a, cur.a + XF));
+  }
+  return used;
+}
+// three looks as slanted bands that sweep across the one screen
+function drawThemes(t, s) {
+  const p = prog(t, s.a, s.b), n = THEME_STILLS.length, sl = 17;
+  const shift = (1 - outCubic(prog(p, 0, 0.42))) * 140;
+  const drift = p * 10;
+  for (let i = 0; i < n; i++) {
+    const a = (i === 0 ? -80 : (i / n) * 100) + shift * (0.6 + i * 0.16) - drift, b = (i === n - 1 ? 260 : ((i + 1) / n) * 100) + shift * (0.6 + (i + 1) * 0.16) - drift;
+    $('th' + i).style.clipPath = `polygon(${a + sl}% 0, ${b + sl}% 0, ${b - sl}% 100%, ${a - sl}% 100%)`;
+  }
+}
+function drawCaps(t, el) {
+  const i = TL.caps.findIndex((c) => t >= c.a && t < c.b);
+  if (i !== capShown) { el.innerHTML = i >= 0 ? lines(TL.caps[i].lines) : ''; capShown = i; }
+  if (i < 0) return null;
+  const c = TL.caps[i], tout = prog(t, c.b - 0.28, c.b);
+  [...el.querySelectorAll('.ln > span')].forEach((sp, k) => {
+    const pin = outCubic(prog(t, c.a + k * 0.09, c.a + 0.55 + k * 0.09));
+    sp.style.transform = `translateY(${(1 - pin) * 105 + inCubic(tout) * -105}%)`;
+    sp.style.opacity = Math.min(pin * 1.6, 1) * (1 - tout);
+  });
+  return c;
+}
+
+window.seek = async (f) => {
+  const t = f / FPS;
+  const used = setShots(t);
+  if (MODE === 'film') {
+    const c = drawCaps(t, $('hl'));
+    if (c && c.theme !== themeShown) { stage.className = 'panel ' + THEME_CLASS[c.theme]; themeShown = c.theme; }
+    // the title is large and low at first, then rises to its header place as the phone comes in
+    const rise = inOut(prog(t, TL.phoneIn[0] - 0.1, TL.phoneIn[1]));
+    $('hl').style.transform = `translateY(calc(var(--u) * ${(1 - rise) * 560})) scale(${1 + (1 - rise) * 0.36})`;
+    const endP = prog(t, TL.end - 0.3, TL.end + 0.2);
+    $('hl').style.opacity = 1 - endP;
+    $('top').style.opacity = outCubic(prog(t, 0.2, 0.9)) * (1 - endP);
+    $('idx').innerHTML = c && c.label ? `${c.label} <span>${String(c.n).padStart(2, '0')}</span>` : '';
+    // the phone rises in, pushes in slowly, and leaves for the end card
+    const pin = outCubic(prog(t, TL.phoneIn[0], TL.phoneIn[1])), pout = inCubic(prog(t, TL.phoneOut[0], TL.phoneOut[1]));
+    const push = 1 + prog(t, TL.phoneIn[0], TL.phoneOut[0]) * 0.035;
+    $('phone').style.transform = `translateY(calc(var(--u) * ${(1 - pin) * 1900 + pout * 1900})) scale(${push})`;
+    $('phone').style.transformOrigin = '50% 30%';
+    // end card: the Simplex, the name, the line
+    const e1 = outCubic(prog(t, TL.end + 0.35, TL.end + 1.15)), e2 = outCubic(prog(t, TL.end + 0.7, TL.end + 1.5)), e3 = outCubic(prog(t, TL.end + 1.0, TL.end + 1.8)), e4 = outCubic(prog(t, TL.end + 1.5, TL.end + 2.3));
+    $('end').style.opacity = 1 - prog(t, TL.dur - 0.5, TL.dur);
+    $('esimplex').style.opacity = e1; $('esimplex').style.transform = `scale(${0.82 + 0.18 * outBack(prog(t, TL.end + 0.35, TL.end + 1.25))})`;
+    $('ename').style.opacity = e2; $('ename').style.transform = `translateY(calc(var(--u) * ${(1 - e2) * 40}))`;
+    $('etag').style.opacity = e3; $('etag').style.transform = `translateY(calc(var(--u) * ${(1 - e3) * 30}))`;
+    $('estore').style.opacity = e4 * 0.62;
+    stage.style.opacity = outCubic(prog(t, 0, 0.5));
+  } else {
+    drawCaps(t, $('pcap'));
+    const anyCap = TL.caps.reduce((m, c) => Math.max(m, Math.min(prog(t, c.a - 0.15, c.a + 0.3), 1 - prog(t, c.b - 0.1, c.b + 0.3))), 0);
+    $('band').style.opacity = anyCap;
+    $('pend').style.opacity = outCubic(prog(t, TL.end, TL.end + 0.6));
+    $('esimplex').style.transform = `scale(${0.85 + 0.15 * outBack(prog(t, TL.end + 0.1, TL.end + 0.9))})`;
+    $('ename').style.transform = `translateY(calc(var(--u) * ${(1 - outCubic(prog(t, TL.end + 0.25, TL.end + 0.95))) * 36}))`;
+    $('ename').style.opacity = outCubic(prog(t, TL.end + 0.25, TL.end + 0.95));
+    $('etag').style.opacity = outCubic(prog(t, TL.end + 0.5, TL.end + 1.2));
+    stage.style.opacity = outCubic(prog(t, 0, 0.4)) * (1 - prog(t, TL.dur - 0.35, TL.dur));
+  }
+  const imgs = [...used, ...(MODE === 'film' ? THEME_STILLS.map((_, i) => $('th' + i)) : [])].filter((im) => im && im.src);
+  await Promise.all(imgs.map((im) => im.decode().catch(() => {})));
+  await new Promise((r) => requestAnimationFrame(() => r()));
+};
+</script>
+</body></html>

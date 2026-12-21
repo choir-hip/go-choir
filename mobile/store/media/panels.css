@@ -1,0 +1,27 @@
+/* Autoradio 1.1 store panels: furniture shared by every panel. Colours come from the .rothko-triad, .rothko-daylight and .gzhel classes in base.css. */
+.top { position: absolute; left: calc(var(--u) * 96); right: calc(var(--u) * 96); top: calc(var(--u) * 150); display: flex; justify-content: space-between; align-items: center; z-index: 5; }
+.top .brand { display: flex; align-items: center; gap: calc(var(--u) * 22); }
+.top svg.simplex { width: calc(var(--u) * 64); height: calc(var(--u) * 64); color: var(--signal); }
+.top .idx { opacity: .66; }
+.top .idx span { margin-left: calc(var(--u) * 18); opacity: .7; }
+.head { position: absolute; left: calc(var(--u) * 90); right: calc(var(--u) * 60); top: calc(var(--u) * 262); height: calc(var(--u) * 540); z-index: 5; display: flex; flex-direction: column; justify-content: space-between; }
+.sub { margin-left: calc(var(--u) * 6); max-width: calc(var(--u) * 1040); font-size: calc(var(--u) * 48); }
+.body { position: absolute; inset: 0; z-index: 2; }
+
+/* a large faint Simplex behind the phone: the mark is the stage's signature */
+.watermark { position: absolute; z-index: 1; width: calc(var(--u) * 1500); height: calc(var(--u) * 1500); color: var(--signal); opacity: .2; pointer-events: none; }
+
+/* picture-in-picture window, lifted over the phone (panel 6) */
+.pip { position: absolute; z-index: 6; overflow: hidden; border-radius: calc(var(--u) * 40); box-shadow: 0 calc(var(--u) * 40) calc(var(--u) * 90) rgba(12,42,115,.45), 0 0 0 calc(var(--u) * 3) rgba(255,255,255,.7); background: #000; }
+.pip img { position: absolute; display: block; }
+.pip .tag { position: absolute; left: calc(var(--u) * 20); bottom: calc(var(--u) * 16); font-family: var(--mono); font-size: calc(var(--u) * 24); letter-spacing: .18em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.7); }
+
+/* shorter canvases (the 4.7 inch phone): the same panel with a tighter head, and the phone moved up */
+@media (min-aspect-ratio: 1/2) {
+  .top { top: calc(var(--u) * 84); }
+  .head { top: calc(var(--u) * 172); height: calc(var(--u) * 440); justify-content: flex-start; gap: calc(var(--u) * 28); }
+  .headline { --hk: .88; }
+  .sub { font-size: calc(var(--u) * 44); }
+  .body { transform: translateY(calc(var(--u) * -236)); }
+  .field { transform: translateY(calc(var(--u) * -120)); }
+}

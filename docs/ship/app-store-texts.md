@@ -1,5 +1,7 @@
 # App Store texts for Autoradio 1 (final, 2026-11-24)
 
+> Version 1.1 and later: the text is kept as files in `mobile/store/en-US/` and sent by `mobile/scripts/asc-release.py` (see [release-workflow.md](release-workflow.md)). This document is the record of 1.0.
+
 Limits (research doc, read 2026-11-23): name 30 characters, subtitle 30, promotional text 170, description 4,000, keywords 100 bytes. No other platforms' names (2.3.10), no prices (2.3.7), no unverifiable claims, no placeholder text. Every sentence below is true of origin/main plus the lanes landing on 2026-11-24 (exact-rest-a, exact-editor, voice-models, demo-account, account-delete, dev-profile); where a sentence depends on a lane, the line "Depends on" under each block says which. The publisher is Choir Harmonic Intelligence Platform, Inc.
 
 Cut from the earlier draft because it is not built or not true (2026-11-24): the line that the app asks agreement "before the first request" (the agreement is the create-account screen, there is no separate screen: owner, 2026-11-24); "There are no passwords and no codes" (a new account types an 8-digit code mailed to its address: `app-signin.ts`, `onboarding.contract`); "Voice can stay on for up to three minutes with the screen locked" (the microphone closes when the screen locks: `b53276cba`; only the idle-off of three minutes remains, and it is not worth a sentence); "report a problem with a story" (no report action exists); screen 2 stays only if the lead sees it on a device.

@@ -1,0 +1,37 @@
+Autoradio 1 is a radio that reads a news paper aloud.
+
+The paper is called Autopaper. Its stories are written by AI agents from cited web sources, and every story is labelled "Written by AI". Each story shows its sources as links, so you can open the original and check it. Stories can contain mistakes.
+
+Press Play and listen. You do not need an account. The radio reads the front page with the voice built into your iPhone until you add a better one, keeps playing with the screen locked, and shows the lock screen controls. While a story plays, the visual stage shows its artwork behind the Simplex mark, which moves as the radio listens and speaks. Picture-in-Picture keeps the stage on screen while you use other apps.
+
+With an account you get more:
+
+A personal edition. Choose the topics you care about, by tapping or by speaking. Tap more of this or less of this on any story and the radio adjusts.
+
+Chat and Voice, full screen. Ask about the story you are hearing, dictate a question, or turn on live voice and talk. Tell the radio to skip, pause or play something next. Your speech is turned into text on your phone. The text of a request is sent to your account's computer on our server and to outside AI models that write the answer. During the beta every account is on the free tier, and some of those companies may keep what is sent and use it to train their models. You agree to this when you create your account, and the screen says so above the button.
+
+Shows. Podcasts and YouTube in one place. Search for podcasts, subscribe and listen; episodes stream from the publisher. Paste a YouTube link, or connect your YouTube account, which is optional, to see your playlists and subscriptions. Save a short clip from a podcast and play it in the radio; a clip finds its place in the episode even when the publisher inserts different ads.
+
+A reader. Read a story or a document in full screen, with headings that stay in view as you scroll, an expandable list of Sources, and native tables, charts and timelines. Hear it read aloud.
+
+Imported documents. Bring in files, web addresses or pasted text, then read them, search them and hear them read aloud.
+
+Mail, Files, Notebook and Takes. Read and write mail and keep files on your computer. Keep notes that your computer remembers. Record a take of up to 60 seconds; it is shared with other listeners only if you press Publish, and you can delete it.
+
+Looks. Rothko Triad, Rothko Daylight and Gzhel are built in, with more to choose from in Settings.
+
+Your Choir computer. Each account has its own computer on our server, opened from the Simplex launcher. It holds what you make and what you ask the radio to remember.
+
+Sign in with a passkey. There are no passwords. A new account first checks your email address with a code we send, and you make the passkey on your phone. You can delete the account in the app, in Settings. Your access ends at once, and your account, your computer and your data are permanently removed after 72 hours. You must be 16 or older.
+
+What to know before you use it:
+
+Stories are written by AI, not by reporters. The sources are cited and linked. Please check them for anything that matters.
+
+Voice and takes use the microphone only when you turn them on. The iPhone shows its microphone indicator while it is on.
+
+When you set up voice, the app recommends the speech and language models that fit your phone, shows their total size, and downloads them from Hugging Face only after you agree. In Settings, Voice and models, you can try, switch or remove models.
+
+The news can include war, crime and other serious subjects.
+
+Privacy policy: https://choir.news/privacy
