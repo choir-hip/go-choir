@@ -529,7 +529,7 @@ class UploadMediaTests(unittest.TestCase):
         fake.routes.insert(0, ("GET", re.compile(r"^/v1/appStoreVersions\?|^/v1/apps/6838500877/appStoreVersions"), 200, {"data": [
             item("appStoreVersions", "v11", versionString="1.1", appStoreState="PREPARE_FOR_SUBMISSION")]}))
         fake.on("GET", r"appScreenshotSets", {"data": [
-            {"type": "appScreenshotSets", "id": "set69", "attributes": {"screenshotDisplayType": "APP_IPHONE_69"},
+            {"type": "appScreenshotSets", "id": "set69", "attributes": {"screenshotDisplayType": "APP_IPHONE_67"},
              "relationships": {"appScreenshots": {"data": [{"id": "old%d" % i} for i in range(existing)]}}}] if existing else []})
         fake.on("GET", r"appPreviewSets", {"data": []})
         counter = {"n": 0}

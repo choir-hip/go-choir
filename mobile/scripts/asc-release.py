@@ -68,12 +68,16 @@ BANNED = (
 )
 
 # Screenshot size directories -> App Store Connect display types, and the pixel sizes Apple takes for each.
+# Confirmed live on App Store Connect v1 for Autoradio 1 (2026-12-21):
+#   APP_IPHONE_67 holds 6.9in (1320x2868) and 6.7in, APP_IPHONE_65 holds 6.5in (1242x2688),
+#   APP_IPHONE_61 holds 6.3in (1206x2622), APP_IPHONE_58 holds 6.1in (1170x2532) and 5.8in,
+#   APP_IPHONE_47 holds 4.7in (750x1334).
 DISPLAY_TYPES = {
-    "6.9in": "APP_IPHONE_69",
+    "6.9in": "APP_IPHONE_67",
     "6.7in": "APP_IPHONE_67",
     "6.5in": "APP_IPHONE_65",
     "6.3in": "APP_IPHONE_61",
-    "6.1in": "APP_IPHONE_61",
+    "6.1in": "APP_IPHONE_58",
     "5.8in": "APP_IPHONE_58",
     "4.7in": "APP_IPHONE_47",
 }
@@ -804,7 +808,12 @@ def cmd_upload_media(args, api=None, **_):
     if not shots and not args.preview:
         raise Fail("no screenshots under %s and no --preview" % args.screenshots)
     errs = []
+    seen_dtypes = {}
     for size_key, files in shots.items():
+        dtype = DISPLAY_TYPES[size_key]
+        if dtype in seen_dtypes:
+            errs.append("%s and %s both map to %s; keep one folder per display type" % (seen_dtypes[dtype], size_key, dtype))
+        seen_dtypes[dtype] = size_key
         if len(files) > 10:
             errs.append("%s: %d screenshots, 10 at most" % (size_key, len(files)))
         for f in files:
