@@ -15,7 +15,7 @@ export type Entity = { id: string; label: string };
 
 export type Story = {
   route: string; title: string; dek: string; section: string; words: number; importance: number; sources: number;
-  versions: number; updated: number | null; kind: string; author: string; entities: Entity[]; sections: string[];
+  versions: number; updated: number | null; kind: string; author: string; respondsTo: string; entities: Entity[]; sections: string[];
   prominence: number | null; promo: boolean;
   image?: StoryImage;
 };
@@ -51,6 +51,21 @@ export function tidy(s: string): string {
   return s.replace(/\s+([.,;:!?])/g, '$1').replace(/([:;,])\./g, '$1').trim();
 }
 
+/** The title (or route) of the story an opinion piece answers, from optional `responds_to` / `parents` metadata; "" when none. */
+function parseRespondsTo(o: Record<string, unknown>): string {
+  const pick = (v: unknown): string => {
+    if (typeof v === 'string') return v.trim();
+    if (isObj(v)) return str(v.title).trim() || str(v.route).trim() || str(v.label).trim() || str(v.name).trim();
+    return '';
+  };
+  const direct = pick(o.responds_to);
+  if (direct !== '') return direct;
+  if (Array.isArray(o.parents)) {
+    for (const p of o.parents) { const t = pick(p); if (t !== '') return t; }
+  }
+  return '';
+}
+
 /** One story object of the front list. Unknown or missing keys are tolerated; no title or no route drops the story. */
 export function parseStory(o: unknown): Story | null {
   if (!isObj(o)) return null;
@@ -66,7 +81,7 @@ export function parseStory(o: unknown): Story | null {
   return {
     route, title, dek: tidy(str(o.dek)), section: str(o.section), words: int(o.words) ?? 0, importance: int(o.importance) ?? 5,
     sources: int(o.source_count) ?? 0, versions: Math.max(1, int(o.version_count) ?? 1), updated: parseDate(o.updated_at),
-    kind: str(o.kind), author: str(o.author), entities,
+    kind: str(o.kind), author: str(o.author), respondsTo: parseRespondsTo(o), entities,
     sections: Array.isArray(o.sections) ? o.sections.filter((x): x is string => typeof x === 'string' && x !== '') : [],
     prominence: prom, promo: o.promo === true,
     ...(image ? { image } : {}),
@@ -283,6 +298,13 @@ export function display(raw: string): string {
 
 export const FRONT = 'front';
 export const MINE = 'mine';
+/** The Magazine view ("opinion" on the wire): human-written essays, never part of the news front (publication_opinion.go). */
+export const MAGAZINE = 'opinion';
+export const MAGAZINE_LABEL = 'Magazine';
+export const MAGAZINE_EMPTY = 'No essays published yet — publish a Texture from your computer to appear here.';
+export const isMagazineView = (view: string): boolean => view === MAGAZINE || key(view) === 'magazine';
+/** A Magazine essay: an opinion piece from the Opinion section list (kind "opinion"); never a news story. */
+export const isMagazinePiece = (s: Story): boolean => s.kind.trim().toLowerCase() === 'opinion';
 /** The Front page view shows the newest this many stories; My edition reads the whole list it was given. */
 export const FRONT_LIMIT = 60;
 /** What a front or category request asks for (the route's own cap). */
@@ -329,7 +351,13 @@ export function sections(live: LiveSection[], stories: Story[]): Section[] {
   return out;
 }
 
-/** The category a view id names: by id, else by letters and digits of id or label. Null for "front", "mine" and a name the list lacks. */
+/** The switcher's sections with Magazine always appended (its empty state is a real page, not a hidden tab). */
+export function withMagazine(secs: Section[], count = 0): Section[] {
+  if (secs.some((s) => key(s.id) === 'opinion' || key(s.id) === 'magazine' || key(s.label) === 'magazine')) return secs;
+  return [...secs, { id: MAGAZINE, label: MAGAZINE_LABEL, count, current: false }];
+}
+
+/** The category a view id names: by id, else by letters and digits of id or label. Null for "front", "mine", Magazine and a name the list lacks. */
 export function resolveView(view: string, secs: Section[]): Section | null {
   const e = secs.find((x) => x.id === view);
   if (e) return e;
@@ -337,7 +365,7 @@ export function resolveView(view: string, secs: Section[]): Section | null {
   return k === '' ? null : (secs.find((x) => key(x.id) === k || key(x.label) === k) ?? null);
 }
 
-export const isCategory = (view: string): boolean => view !== '' && view !== FRONT && view !== MINE;
+export const isCategory = (view: string): boolean => view !== '' && view !== FRONT && view !== MINE && !isMagazineView(view);
 
 // ---- My edition
 

@@ -13,7 +13,7 @@
 // which TypeScript cannot. Line counts may differ by a line from the old phone layout on a headline near a step boundary.
 
 import layoutJson from './layouts/default.json';
-import { type Story, isOpinion, rankStories, relative, slug, weight } from './paper-model.ts';
+import { type Story, isMagazinePiece, isOpinion, rankStories, relative, slug, weight } from './paper-model.ts';
 
 export type Step = { size: number; weight: number; lineHeight: number };
 type Slot = { span: number; headline: string[]; maxLines: number; dek?: boolean; dekLines?: number; meta?: string };
@@ -44,6 +44,8 @@ export type Item = {
   size: number; weight: number; lineHeight: number; lines: number; showDek: boolean; dekSize: number; dekLines: number; indent: boolean; rank: number;
   /** The story's artwork address, its alt text and the credit line under it; "" when the story has none. */
   imageUrl: string; imageAlt: string; imageCredit: string;
+  /** A Magazine essay's "In response to ..." cue (the answered story's title); "" when none. */
+  respondsTo: string;
 };
 export type Band = { id: string; module: string; label: string; side: boolean; rule: boolean; items: Item[] };
 
@@ -144,7 +146,7 @@ export function compose(stories: Story[], width: number, now: number, priority: 
       route: s.route, title: s.title, dek: show ? s.dek : '', section: s.section === '' ? 'News' : s.section, meta: parts.join(' · '), byline: s.author,
       entityLabels: withEntities || slot.meta === 'full' ? ents.map((e) => e.label).join(' · ') : '', entityIds: s.entities.map((e) => e.id).join(','),
       size: f.step.size, weight: f.step.weight, lineHeight: f.step.lineHeight, lines: f.lines, showDek: show, dekSize: dekStep.size, dekLines: dl, indent: false, rank: rk,
-      imageUrl: s.image?.url ?? '', imageAlt: s.image?.alt || s.title, imageCredit: s.image?.credit ?? '',
+      imageUrl: s.image?.url ?? '', imageAlt: s.image?.alt || s.title, imageCredit: s.image?.credit ?? '', respondsTo: s.respondsTo,
     };
     return { item, fitted: f.fitted };
   };
@@ -235,6 +237,33 @@ export function compose(stories: Story[], width: number, now: number, priority: 
     }
   }
   return bands;
+}
+
+/** The Magazine view's bands: every published essay, in the order the list gave (newest first), each route once. */
+export function magazineBands(stories: Story[], width: number, now: number, doc: Doc = DEFAULT_DOC, measure: Measurer = approxMeasurer): Band[] {
+  const seen = new Set<string>();
+  const pieces: Story[] = [];
+  for (const s of stories) {
+    if (!isMagazinePiece(s) || seen.has(s.route)) continue;
+    seen.add(s.route);
+    pieces.push(s);
+  }
+  if (pieces.length === 0) return [];
+  const head = doc.steps['m'] ?? FALLBACK_STEP;
+  const dekStep = doc.steps['dek'] ?? { size: 16, weight: 400, lineHeight: 1.4 };
+  const content = Math.max(Math.max(width - 2 * doc.grid.margin, 120) - 32, 60);
+  const items: Item[] = pieces.map((s, i) => {
+    const lines = Math.min(Math.max(measure(s.title, head.size, head.weight, content), 1), 5);
+    const dekLines = s.dek === '' ? 0 : Math.min(Math.max(measure(s.dek, dekStep.size, dekStep.weight, content), 1), 4);
+    return {
+      route: s.route, title: s.title, dek: s.dek, section: 'Magazine', meta: relative(s.updated, now), byline: s.author,
+      entityLabels: '', entityIds: s.entities.map((e) => e.id).join(','),
+      size: head.size, weight: head.weight, lineHeight: head.lineHeight, lines,
+      showDek: s.dek !== '', dekSize: dekStep.size, dekLines, indent: false, rank: i + 1,
+      imageUrl: s.image?.url ?? '', imageAlt: s.image?.alt || s.title, imageCredit: s.image?.credit ?? '', respondsTo: s.respondsTo,
+    };
+  });
+  return [{ id: 'magazine', module: 'magazine', label: 'Magazine', side: false, rule: false, items }];
 }
 
 /** The modules in order, a stacked pair marked: "lead+cluster+pair(stack)+briefs+river". */

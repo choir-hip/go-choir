@@ -10,9 +10,12 @@
 //  F10 My edition: no picks, picks matching nothing, category pick, subtopic whole words, plural/synonym, more picks first (V1 to V3, V5, V8, V9).
 //  F11 a pair that does not fit degrades to a stack narrow and sits side by side wide.  F12 the saved list is written only for the front list.
 //  F13 the paper not on top (`focus` away: the radio's page at launch) asks nothing: the held list answers at once (an empty page with none), and the paper coming on top asks the server.
+//  F15 Magazine (the Opinion section, `?section=opinion`): its own view appended to the strip as `Magazine` (`paper-section-opinion`), never mixed
+//     into the news front; human author byline (never the AI news label), optional "In response to ..." cue, verified image URL + attribution,
+//     unfoldOpen in place, honest empty state, and a failing/empty opinion list never breaks the news front. One ask per list.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { paperFront, forget, composeFront, CACHE_FILE, type PaperArgs, type PaperFront } from './paper.ts';
-import { parseDate, parseList, parseStory, buildMine, sections, parseLiveSections, HOUSE } from './paper-model.ts';
+import { parseDate, parseList, parseStory, buildMine, sections, parseLiveSections, HOUSE, MAGAZINE_EMPTY } from './paper-model.ts';
 import { ORIGIN } from './api.ts';
 import { compose, approxMeasurer } from './paper-layout.ts';
 import real from '../fixtures/paper/front-live-2026-11-18.json';
@@ -62,7 +65,8 @@ describe('F1 the real front answer', () => {
     expect(f.routes.length).toBe(new Set(f.routes).size);
     expect(f.routes).toEqual(routesOf(f));
     expect(f.routes.length).toBe(f.titles.length);
-    expect(f.sections.map((s) => s.id)).toEqual(['world', 'us', 'politics', 'business', 'tech_ai', 'science', 'health', 'climate', 'culture', 'sports']);
+    expect(f.sections.map((s) => s.id)).toEqual(['world', 'us', 'politics', 'business', 'tech_ai', 'science', 'health', 'climate', 'culture', 'sports', 'opinion']);
+    expect(f.sections[f.sections.length - 1]).toMatchObject({ id: 'opinion', label: 'Magazine' });
     const all = parseList(real);
     expect(f.sections.find((s) => s.id === 'world')!.count).toBe(all.filter((s) => s.section === 'world' || s.sections.includes('world')).length);
     expect(f.dateLine).toMatch(/^(Tue 17|Wed 18|Thu 19) Nov$/);       // the reader's local date: a day either side of the fixture's UTC day
@@ -76,7 +80,8 @@ describe('F2 to F5 the page when the list is empty or the server fails', () => {
     handler = () => json(body([]));
     const f = await paperFront(args(), storage);
     expect(f.status).toBe('empty'); expect(f.message).toBe('Nothing on the front page yet.');
-    expect(f.sections.length).toBe(10); expect(f.bands).toEqual([]);
+    expect(f.sections.length).toBe(11); expect(f.bands).toEqual([]);
+    expect(f.sections[10]).toMatchObject({ id: 'opinion', label: 'Magazine' });
     expect(files.size).toBe(0);
   });
   test('F3 a server error is an error with a plain line', async () => {
@@ -422,6 +427,130 @@ describe('F14 a story with artwork carries the image and its credit onto the pag
     expect(c).toContain('Story(s=s, kicker=true, listen=true, art=200)');          // the lead
     expect(c).not.toMatch(/image s\.imageUrl[^\n]*border-radius/);
     const types = require('node:fs').readFileSync(new URL('./paper-types.contract', import.meta.url), 'utf8') as string;
-    for (const f of ['imageUrl: string', 'imageAlt: string', 'imageCredit: string']) expect(types).toContain(f);
+    for (const f of ['imageUrl: string', 'imageAlt: string', 'imageCredit: string', 'respondsTo: string']) expect(types).toContain(f);
+  });
+});
+
+describe('F15 Magazine (the Opinion section)', () => {
+  const readFile = (f: string): string => require('node:fs').readFileSync(new URL(f, import.meta.url), 'utf8') as string;
+  const essay = (route: string, title: string, o: Record<string, unknown> = {}) => ({ title, route: { bare: route }, kind: 'opinion', author: 'Jane Doe', ...o });
+  const itemsOf = (f: PaperFront) => f.bands.flatMap((b) => b.items);
+
+  test('selecting Magazine asks ?section=opinion and maps kind opinion + the human author byline', async () => {
+    handler = (u) => u.searchParams.get('section') === 'opinion'
+      ? json({ stories: [
+        essay('/pub/e1', 'Harbor fees are a choice', { dek: 'A reader writes about the harbor.', author: 'Ada Lovelace', updated_at: '2026-11-18T12:00:00Z' }),
+        { title: 'A news story in the opinion answer', route: { bare: '/pub/n1' }, kind: 'story', author: '' },
+      ] })
+      : json(body([st('/pub/w1', 'A world story today')]));
+    const f = await paperFront(args({ view: 'opinion' }), storage);
+    expect(calls.map((c) => new URL(c.url).search).sort()).toEqual(['?limit=100', '?limit=100&section=opinion']);
+    expect(new URL(calls.find((c) => c.url.includes('section=opinion'))!.url).pathname).toBe('/api/platform/publications/front');
+    expect(f.viewId).toBe('opinion'); expect(f.viewLabel).toBe('Magazine');
+    expect(f.status).toBe('ready'); expect(f.count).toBe(1);
+    expect(f.routes).toEqual(['/pub/e1']);
+    expect(f.sections[f.sections.length - 1]).toMatchObject({ id: 'opinion', label: 'Magazine', count: 1 });
+    const band = f.bands.find((b) => b.module === 'magazine')!;
+    expect(band.items.length).toBe(1);
+    expect(band.items[0].title).toBe('Harbor fees are a choice');
+    expect(band.items[0].byline).toBe('Ada Lovelace');
+    expect(JSON.stringify(band.items[0])).not.toContain('Written by AI');
+    // the strip still carries Front page, My edition and the live sections; Magazine is appended by the paper data
+    const front = await paperFront(args(), storage);
+    expect(front.sections.slice(0, 10).map((s) => s.id)).toEqual(['world', 'us', 'politics', 'business', 'tech_ai', 'science', 'health', 'climate', 'culture', 'sports']);
+    expect(front.sections[10]).toMatchObject({ id: 'opinion', label: 'Magazine' });
+  });
+
+  test('never mixes opinion pieces into the default news front page', async () => {
+    handler = (u) => u.searchParams.get('section') === 'opinion'
+      ? json({ stories: [essay('/pub/e1', 'An opinion essay')] })
+      : json(body([st('/pub/n1', 'A straight news story'), { title: 'An opinion leaked into the news front', route: { bare: '/pub/o-leak' }, kind: 'opinion', author: 'Jane Doe', section: 'world' }]));
+    const front = await paperFront(args(), storage);
+    expect(calls.length).toBe(1);                       // the news front never asks the opinion list
+    expect(front.routes).toEqual(['/pub/n1']);
+    expect(front.bands.every((b) => b.module !== 'magazine')).toBe(true);
+    expect(front.routes).not.toContain('/pub/o-leak');
+    const mag = await paperFront(args({ view: 'opinion' }), storage);
+    expect(mag.routes).toEqual(['/pub/e1']);
+    expect(calls.length).toBe(2);
+  });
+
+  test('honest empty state when Magazine has no pieces; the news front still works', async () => {
+    handler = (u) => u.searchParams.get('section') === 'opinion' ? json({ stories: [] }) : json(body([st('/pub/n1', 'A world story')]));
+    const mag = await paperFront(args({ view: 'opinion' }), storage);
+    expect(mag.status).toBe('empty');
+    expect(mag.message).toBe(MAGAZINE_EMPTY);
+    expect(mag.message).toContain('No essays published yet');
+    expect(mag.bands).toEqual([]); expect(mag.count).toBe(0);
+    const front = await paperFront(args(), storage);
+    expect(front.status).toBe('ready'); expect(front.routes).toEqual(['/pub/n1']);
+  });
+
+  test('a failing or malformed opinion list is an error on Magazine and leaves the news front standing', async () => {
+    for (const bad of [json({ error: 'down' }, 500), json('not json')]) {
+      forget(); calls = [];
+      handler = (u) => u.searchParams.get('section') === 'opinion' ? bad : json(body([st('/pub/n1', 'A world story')]));
+      const mag = await paperFront(args({ view: 'opinion' }), storage);
+      expect(mag.status).toBe('error'); expect(mag.message).toBe('Could not reach choir.news. Pull to try again.');
+      expect(mag.bands).toEqual([]); expect(mag.count).toBe(0);
+      const front = await paperFront(args(), storage);
+      expect(front.status).toBe('ready'); expect(front.routes).toEqual(['/pub/n1']);
+      expect(calls.length).toBe(2);
+    }
+  });
+
+  test('one ask per list: switching to Magazine and back asks each list once until a pull to refresh', async () => {
+    handler = (u) => u.searchParams.get('section') === 'opinion' ? json({ stories: [essay('/pub/e1', 'Essay one')] }) : json(body([st('/pub/n1', 'World')]));
+    await paperFront(args(), storage);
+    await paperFront(args({ view: 'opinion' }), storage);
+    await paperFront(args({ view: 'front' }), storage);
+    await paperFront(args({ view: 'opinion' }), storage);
+    expect(calls.length).toBe(2);
+    await paperFront(args({ view: 'opinion', tick: 1 }), storage);
+    expect(calls.length).toBe(4);
+  });
+
+  test('Magazine pieces carry verified hero images + attribution and the optional responds_to / parents cue', async () => {
+    handler = (u) => u.searchParams.get('section') === 'opinion' ? json({ stories: [
+      essay('/pub/e1', 'The harbor', { image_url: 'http://upload.wikimedia.org/harbor.jpg', image_alt: 'Harbor at dusk', image_provenance: { rights: 'cc-by', creator: 'Jane Photo', license: 'CC BY 4.0' }, responds_to: { route: '/pub/parent', title: 'Harbor fees vote' } }),
+      essay('/pub/e2', 'No photo', { image_url: 'file:///etc/passwd' }),
+      essay('/pub/e3', 'Spaced photo', { image_url: 'https://x.example/a b.jpg' }),
+      essay('/pub/e4', 'Parent cue', { parents: [{ route: '/pub/p', title: 'Parent story' }] }),
+      essay('/pub/e5', 'No cue'),
+    ] }) : json(body([st('/pub/n1', 'World')]));
+    const items = itemsOf(await paperFront(args({ view: 'opinion' }), storage));
+    const by = (r: string) => items.find((i) => i.route === r)!;
+    expect(by('/pub/e1').imageUrl).toBe('https://upload.wikimedia.org/harbor.jpg');
+    expect(by('/pub/e1').imageAlt).toBe('Harbor at dusk');
+    expect(by('/pub/e1').imageCredit).toBe('Photo: Jane Photo · CC BY 4.0');
+    expect(by('/pub/e1').respondsTo).toBe('Harbor fees vote');
+    expect(by('/pub/e2').imageUrl).toBe(''); expect(by('/pub/e2').respondsTo).toBe('');
+    expect(by('/pub/e3').imageUrl).toBe('');
+    expect(by('/pub/e4').respondsTo).toBe('Parent story');
+    expect(by('/pub/e5').respondsTo).toBe('');
+    expect(parseStory(essay('/pub/x', 'X', { responds_to: 'Just a title' }))!.respondsTo).toBe('Just a title');
+  });
+
+  test('the contract unfolds Magazine essays in place, shows the human byline and response cue with theme tokens, never the AI news disclosure', () => {
+    const c = readFile('./paper.contract');
+    const block = c.slice(c.indexOf('component MagazineEssay'), c.indexOf('component FollowRow'));
+    expect(block).toContain('unfoldOpen: action');
+    expect(block).toContain('press=unfoldOpen(`pub:${s.route}`, s.title)');
+    expect(block).toContain('testId=`paper-story-${s.route}`');
+    expect(block).not.toContain('openPage: action');
+    expect(block).toContain('text `By ${s.byline}`');
+    expect(block).toContain('testId=`paper-magazine-byline-${s.route}`');
+    expect(block).toContain('text `In response to ${s.respondsTo}`');
+    expect(block).toContain('testId=`paper-magazine-response-${s.route}`');
+    expect(block).toContain('StoryArt(s=s, tall=180)');
+    expect(block).toContain('color=th.muted');
+    expect(block).not.toMatch(/#[0-9a-fA-F]{3,6}\b|rgb\(/);
+    expect(block).not.toContain('Written by AI');
+    expect(block).not.toContain('Autopaper’s agent desks');
+    expect(c).toContain('if b.module == "magazine"');
+    expect(c).toContain('testId="paper-magazine"');
+    expect(c).toContain('testId=`paper-axis-item-${v}`');
+    expect(c).toContain('testId=`paper-section-${v}`');
+    expect(readFile('./members-paper.contract')).toContain('derive paperViewIds = ["front", "mine"].concat(pfront.sections.map(s => s.id))');
   });
 });

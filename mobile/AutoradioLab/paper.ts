@@ -14,9 +14,10 @@
 // Time: the server's `Date` header is "now" (ranking, "Updated 2 h ago"); with none, the newest story's time.
 
 import type { Storage } from './app.contract.d.ts';
-import { composition, compose, stack, type Band } from './paper-layout.ts';
+import { composition, compose, magazineBands, stack, type Band } from './paper-layout.ts';
 import {
-  FRONT, FRONT_LIMIT, LIST_LIMIT, MINE, buildMine, belongs, dateLine, display, isCategory, parseList, parseLiveSections, relative, resolveView, sections,
+  FRONT, FRONT_LIMIT, LIST_LIMIT, MAGAZINE, MAGAZINE_EMPTY, MAGAZINE_LABEL, MINE, buildMine, belongs, dateLine, display, isCategory, isMagazinePiece,
+  isMagazineView, isOpinion, parseList, parseLiveSections, relative, resolveView, sections, withMagazine,
   type LiveSection, type Section, type Story,
 } from './paper-model.ts';
 import { getJSON, writeCurrent, accountGeneration, type Reply } from './api.ts';
@@ -72,9 +73,10 @@ type Listing = { stories: Story[]; status: string; message: string; sections: Li
 
 const OFFLINE = 'Offline. Showing the last front page.';
 const UNREACHABLE = 'Could not reach choir.news. Pull to try again.';
+type MagazineInfo = { status: string; message: string };
 
 // The newest answer of each list is kept until the next pull to refresh (`tick` changes), so switching views and coming back from a
-// story ask nothing: one ask per list, never one per view change.
+// story ask nothing: one ask per list, never one per view change. The news front (""), each category and Magazine ("opinion") are kept separately.
 const kept = new Map<string, Promise<Listing>>();
 let lastTick = 0;
 let memoGen = -1;
@@ -82,7 +84,7 @@ let heldMemoEpoch = 0;
 /** The parsed held list reused while the paper is away within one pull-to-refresh tick (no repeated disk read + parse per ask). */
 let heldMemo: Listing | null = null;
 /** The last composed front reused while its listing and arguments are the same object/value (focus and account ticks recompose nothing). */
-let composeMemo: { listing: Listing; category: Story[] | null; view: string; picks: string; width: number; result: PaperFront } | null = null;
+let composeMemo: { listing: Listing; category: Story[] | null; view: string; picks: string; width: number; magazine: MagazineInfo | null; result: PaperFront } | null = null;
 function syncAccountGen(): void {
   const g = accountGeneration();
   if (g === memoGen) return;
@@ -94,12 +96,13 @@ function syncAccountGen(): void {
   frontInflight = null;
   frontCache = null;
 }
-function composeCached(listing: Listing, category: Story[] | null, view: string, picks: string[], width: number): PaperFront {
+function composeCached(listing: Listing, category: Story[] | null, view: string, picks: string[], width: number, magazine: MagazineInfo | null = null): PaperFront {
   const picksKey = picks.join('\n');
+  const magKey = magazine === null ? '' : `${magazine.status}|${magazine.message}`;
   const m = composeMemo;
-  if (m && m.listing === listing && m.category === category && m.view === view && m.picks === picksKey && m.width === width) return m.result;
-  const result = composeFront(listing.stories, { view, picks, category, live: listing.sections, width, now: listing.serverTime, status: listing.status, message: listing.message });
-  composeMemo = { listing, category, view, picks: picksKey, width, result };
+  if (m && m.listing === listing && m.category === category && m.view === view && m.picks === picksKey && m.width === width && (m.magazine === null ? '' : `${m.magazine.status}|${m.magazine.message}`) === magKey) return m.result;
+  const result = composeFront(listing.stories, { view, picks, category, live: listing.sections, width, now: listing.serverTime, status: listing.status, message: listing.message, magazine });
+  composeMemo = { listing, category, view, picks: picksKey, width, magazine, result };
   return result;
 }
 
@@ -114,19 +117,19 @@ async function writeCache(storage: Storage | undefined, raw: string, gen: number
   await writeCurrent(gen, storage, CACHE_FILE, new TextEncoder().encode(raw));       // a full disk or no storage loses only the offline copy; a sign-out in flight writes nothing
 }
 
-/** The front list the phone holds (the last good one), with no request: [] when there is none or it cannot be read. The radio starts from it (radio-bridge.ts). */
+/** The news front list the phone holds (the last good one), with no request: [] when there is none or it cannot be read. The radio starts from it (radio-bridge.ts). */
 export async function heldFront(storage: Storage | undefined): Promise<Story[]> {
   const body = await readCache(storage);
   if (body === null) return [];
-  try { return parseList(body); } catch { return []; }
+  try { return parseList(body).filter((s) => !isOpinion(s)); } catch { return []; }
 }
 async function heldListing(storage: Storage | undefined): Promise<Listing> {
   const body = await readCache(storage);
-  if (body !== null) { try { return { stories: parseList(body), status: 'ready', message: '', sections: parseLiveSections(body), serverTime: null }; } catch { /* a corrupt file is no list */ } }
+  if (body !== null) { try { return { stories: parseList(body).filter((s) => !isOpinion(s)), status: 'ready', message: '', sections: parseLiveSections(body), serverTime: null }; } catch { /* a corrupt file is no list */ } }
   return { stories: [], status: 'ready', message: '', sections: [], serverTime: null };
 }
 
-/** The front list (`section` empty) or one category's list. Only the front list is written to the phone. */
+/** The news front (`section` empty), one category's news list, or Magazine (`section` "opinion"). Only the news front is written to the phone. */
 export function listing(section: string, storage: Storage | undefined): Promise<Listing> {
   syncAccountGen();
   const hit = kept.get(section);
@@ -139,20 +142,24 @@ export function listing(section: string, storage: Storage | undefined): Promise<
 
 async function load(section: string, storage: Storage | undefined): Promise<Listing> {
   const gen = accountGeneration();
+  const mag = section === MAGAZINE;
+  const name = section === '' ? 'front' : mag ? 'magazine' : 'section ' + section;
   try {
     const r = section === '' ? await fetchFrontReply(LIST_LIMIT) : await getJSON(FRONT_PATH, { limit: LIST_LIMIT, section });
-    const stories = parseList(r.body);
+    const parsed = parseList(r.body);
+    // publication_opinion.go: an opinion piece is never an Autopaper story. Magazine keeps only kind "opinion"; the news lists keep only news.
+    const stories = mag ? parsed.filter(isMagazinePiece) : parsed.filter((s) => !isOpinion(s));
     if (section === '' && stories.length > 0) await writeCache(storage, r.raw, gen);
     const res: Listing = { stories, status: 'ready', message: '', sections: parseLiveSections(r.body), serverTime: r.serverTime };
-    console.log(`paper: list ${section === '' ? 'front' : 'section ' + section} stories=${stories.length}`);
+    console.log(`paper: list ${name} stories=${stories.length}`);
     return res;
   } catch (e) {
-    console.log(`paper: list ${section === '' ? 'front' : 'section ' + section} failed`);
+    console.log(`paper: list ${name} failed`);
     if (section === '') {
       const body = await readCache(storage);
       if (body !== null) {
         try {
-          const stories = parseList(body);
+          const stories = parseList(body).filter((s) => !isOpinion(s));
           if (stories.length > 0) return { stories, status: 'offline', message: OFFLINE, sections: parseLiveSections(body), serverTime: null };
         } catch { /* a corrupt file is ignored */ }
       }
@@ -163,35 +170,55 @@ async function load(section: string, storage: Storage | undefined): Promise<List
 
 export function pickList(joined: string): string[] { return joined.split('\n').map((s) => s.trim()).filter((s) => s !== ''); }
 
-/** The paper's front for one view. `stories` is the front list (newest first, as the server sends it). */
+/** The paper's front for one view. `stories` is the news front list (newest first, as the server sends it); `category` is the view's own list (a category's stories or Magazine's essays). */
 export function composeFront(stories: Story[], o: {
   view: string; picks: string[]; category: Story[] | null; live: LiveSection[]; width: number; now: number | null; status: string; message: string;
+  magazine?: MagazineInfo | null;
 }): PaperFront {
   const newest = (xs: Story[]): number | null => xs.reduce<number | null>((m, s) => (s.updated !== null && (m === null || s.updated > m) ? s.updated : m), null);
-  const at = o.now ?? newest(stories) ?? 0;
-  const secs = sections(o.live, stories);
+  const at = o.now ?? newest(stories) ?? newest(o.category ?? []) ?? 0;
+  const magView = isMagazineView(o.view);
+  const listed = sections(o.live, stories);
+  const secs = withMagazine(listed, magView ? (o.category ?? []).filter(isMagazinePiece).length : 0);
   let viewId = FRONT, viewLabel = 'Front page', sectionId = '', sectionLabel = '';
   let shown: Story[] = stories.slice(0, FRONT_LIMIT);
   let priority: Record<string, number> = {};
   let mineState = '', mineFrom = '', note = '', empty = 'Nothing on the front page yet.';
-  if (o.view === MINE) {
+  if (magView) {
+    viewId = MAGAZINE; viewLabel = MAGAZINE_LABEL; sectionId = MAGAZINE; sectionLabel = MAGAZINE_LABEL;
+    shown = (o.category ?? []).filter(isMagazinePiece);
+    empty = MAGAZINE_EMPTY;
+  } else if (o.view === MINE) {
     viewId = MINE; viewLabel = 'My edition';
-    const m = buildMine(stories, o.picks, secs);
+    const m = buildMine(stories, o.picks, listed);
     mineState = m.state; mineFrom = m.from;
     if (m.state === 'ready') { shown = m.stories; priority = m.priority; }
     else if (m.state === 'nopicks') note = 'Choose the topics you care about and this page arranges the paper around them. Until then, here is the front page.';
     else note = "Nothing in today's paper matches your topics yet. Here is the front page.";
   } else if (isCategory(o.view)) {
-    const sec = resolveView(o.view, secs) ?? { id: o.view, label: display(o.view), count: 0, current: false };
+    const sec = resolveView(o.view, listed) ?? { id: o.view, label: display(o.view), count: 0, current: false };
     viewId = sec.id; viewLabel = sec.label; sectionId = sec.id; sectionLabel = sec.label;
     shown = o.category ?? stories.filter((s) => belongs(s, sec));
     empty = `Nothing in ${sec.label} yet.`;
   }
-  const bands = compose(shown, o.width, at, priority);
+  let status = o.status;
+  let message = o.message;
+  if (magView) {
+    const info = o.magazine ?? { status: shown.length > 0 ? 'ready' : 'empty', message: '' };
+    status = info.status;
+    message = info.message;
+    if (status === 'ready' && shown.length === 0) { status = 'empty'; message = empty; }
+    else if (status === 'empty' && message === '') message = empty;
+    else if (status === 'error' && message === '') message = UNREACHABLE;
+  } else {
+    if (shown.length === 0 && status === 'ready') status = 'empty';
+    if (shown.length === 0 && message === '') message = empty;
+  }
+  const bands = magView ? magazineBands(shown, o.width, at) : compose(shown, o.width, at, priority);
   const st = stack(bands);
   const latest = newest(shown);
   return {
-    status: shown.length === 0 && o.status === 'ready' ? 'empty' : o.status, message: shown.length === 0 && o.message === '' ? empty : o.message,
+    status, message,
     layout: 'Autopaper default', composition: composition(bands), dateLine: dateLine(at), updated: latest === null ? '' : `Updated ${relative(latest, at)}`,
     sectionId, sectionLabel, viewId, viewLabel, mineState, mineFrom, note, count: shown.length, sections: secs, bands, routes: st.routes, titles: st.titles,
   };
@@ -199,6 +226,7 @@ export function composeFront(stories: Story[], o: {
 
 export async function paperFront(a: PaperArgs, storage?: Storage): Promise<PaperFront> {
   const view = a.view === '' ? FRONT : a.view;
+  const magView = isMagazineView(view);
   const width = a.width >= 200 ? a.width : 393;
   syncAccountGen();
   if (a.tick !== lastTick) { kept.clear(); heldMemo = null; heldMemoEpoch += 1; composeMemo = null; clearFrontCache(); lastTick = a.tick; }
@@ -212,20 +240,33 @@ export async function paperFront(a: PaperArgs, storage?: Storage): Promise<Paper
       if (g === accountGeneration() && ep === heldMemoEpoch) heldMemo = h;
     }
     syncAccountGen();
-    if (kept.has('')) return composeCached(await listing('', storage), null, view, picks, width);    // another source (edition picks/cards) started the front list meanwhile: use its answer
-    return composeCached(h, null, view, picks, width);
+    if (kept.has('')) {    // another source (edition picks/cards) started the front list meanwhile: use its answer
+      const r = await listing('', storage);
+      if (magView && kept.has(MAGAZINE)) {
+        const c = await listing(MAGAZINE, storage);
+        return composeCached(r, c.status === 'ready' ? c.stories : null, view, picks, width, { status: c.status, message: c.message });
+      }
+      return composeCached(r, null, view, picks, width, magView ? { status: 'ready', message: '' } : null);
+    }
+    return composeCached(h, null, view, picks, width, magView ? { status: 'ready', message: '' } : null);
   }
   const frontP = listing('', storage);
+  const magP = magView ? listing(MAGAZINE, storage) : null;
   const secP = isCategory(view) ? listing(view, storage) : null;
   const r = await frontP;
   let category: Story[] | null = null;
-  if (isCategory(view)) {
+  let magazine: MagazineInfo | null = null;
+  if (magView) {
+    const c = await (magP ?? listing(MAGAZINE, storage));
+    magazine = { status: c.status, message: c.message };
+    if (c.status === 'ready') category = c.stories;
+  } else if (isCategory(view)) {
     const secs = sections(r.sections, r.stories);
     const id = resolveView(view, secs)?.id ?? view;
     const c = id === view && secP ? await secP : await listing(id, storage);
     if (c.status === 'ready') category = c.stories;
   }
-  return composeCached(r, category, view, picks, width);
+  return composeCached(r, category, view, picks, width, magazine);
 }
 
 /** Drop only the shared /publications/front in-flight & short-TTL cache (sign-out / radio reset / pull-to-refresh). */

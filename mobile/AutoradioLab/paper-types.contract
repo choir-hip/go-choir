@@ -23,6 +23,7 @@ shape PaperItem
   imageUrl: string
   imageAlt: string
   imageCredit: string
+  respondsTo: string
 
 shape PaperBand
   id: string
