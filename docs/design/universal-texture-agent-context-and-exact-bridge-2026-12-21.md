@@ -124,10 +124,15 @@ Every reader surface (Autopaper web, Autoradio Paper & Reader, Kobo e-ink, 24/7 
 
 Both upcoming product work streams plug directly into this exact substrate without inventing parallel engines:
 
-- **Autoradio 24/7 Master Broadcast Stream (video):**
+- **Autoradio 24/7 Master Broadcast Stream (interactive video):**
   - A Broadcast RLM authors and updates live Exact scene Textures (Bloomberg-TV composition: karaoke-highlighted spoken text synced to server TTS word/sentence timings, spliced real photography + Exact charts/transitions, multi-headline side rail / lower third, Rothko visual palette).
   - Headless Exact web renderer produces 1080p frames; **FFmpeg** muxes frames + server TTS audio into **HLS** (logged-out super-thin live stream on `choir.news`) and **RTMP** (YouTube Live, Twitch, Kick; then X once proven on free sites).
-  - *Status: architecture sketched only; dedicated research & compute-sizing pass (headless compositor FPS/CPU/RAM on Node B vs. dedicated encoder host, TTS word-timestamp contract, RTMP reconnect/backpressure) has not started yet.*
+  - **Interactive two-way chat & safe crowd steering:**
+    - Platform adapters (`YouTube LiveChatMessages`, `Twitch EventSub/IRC`, `Kick`, and `choir.news` live chat) ingest viewer messages, questions, and shared links into a **bounded, untrusted stranger-input intake layer** (zero LLM calls per raw message; per-user/per-channel rate bounds; deterministic spam/raid/slur/prompt-injection filtering).
+    - **Scale-invariant aggregation:** whether 1 viewer/min or 10,000 viewers/min are chatting, intake collapses the sliding window into a fixed-size **sanitized chat digest** — selected safe viewer highlights, clustered crowd questions, aggregate sentiment/temperature signals, and candidate viewer-submitted URLs.
+    - **Safe link/tip handling:** viewer-shared URLs are never rendered raw or fetched live on air; candidate tips route into a read-only research/quarantine pass so only verified claims with source provenance ever reach the broadcast.
+    - **Broadcast RLM steering & two-way reply:** between segments (or on a bounded cadence), the Broadcast RLM reads the untrusted digest under taint/injection guards, projects curated viewer highlights or at-scale crowd sentiment into the Exact scene's viewer rail, lets legitimate crowd interest steer upcoming story/topic selections (within its Charter Texture, resistant to brigading), and posts verified `choir.news/pub/...` source links back into stream chat.
+  - *Status: architecture sketched only; dedicated research & compute-sizing pass (headless compositor FPS/CPU/RAM on Node B vs. dedicated encoder host, TTS word-timestamp contract, RTMP reconnect/backpressure, and YouTube/Twitch chat API quotas/moderation bounds) has not started yet.*
 - **Markets & Financial Data Feeds (foundations first, separate future stream):**
   - Custodian feeds for equities, macro/assets, crypto, and prediction markets emit typed structured series consumed by both a Markets Exact Texture app and the Broadcast Texture's ticker and chart panels.
 
