@@ -520,7 +520,7 @@ component ReaderBody
             ReaderHead(address=address)
           column width="100%" box-sizing="border-box" padding-left=20 padding-right=20
             GzhelAxis(testId="reader-axis", index=readerIdx, count=readerCount, dx=readerAxisDx, dragging=readerAxisDragging, mode="reveal", leftLabel=readerPrevLabel, rightLabel=readerNextLabel, hasPrev=readerIdx > 0, hasNext=readerIdx < readerCount - 1, prevPress=readerAxisJump(readerIdx - 1), nextPress=readerAxisJump(readerIdx + 1))
-        AxisView(testId="reader-axis-view", index=readerIdx, count=readerCount, dx=readerAxisDx, height=0, fill=true, touchable=(readerCount > 1), axisLocked=readerAxisLocked, axisPan=readerAxisPan, axisRelease=readerAxisRelease)
+        AxisView(testId="reader-axis-view", index=readerIdx, count=readerCount, dx=readerAxisDx, height=0, fill=true, touchable=(readerCount > 1), axisLocked=readerAxisLocked, axisPan=readerAxisPan, axisRelease=readerAxisRelease, inset=0)
           for r, ri in pfront.routes key=r
             column width="100%" flex-shrink=0 height="100%" min-height=0
               if ri == readerIdx

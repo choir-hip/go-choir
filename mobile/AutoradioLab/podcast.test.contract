@@ -20,3 +20,32 @@ test "nothing is playing: the playhead reads revision 0"
   clock data
   expect state podNow.episodeId == ""
   expect state podHead.rev == 0
+
+// The Shows home's section strip: all five views visible and tappable, with the swipe track still changing panes.
+// Failure list: the strip drops a tab, tapping a tab does not jump, or a swipe on the axis no longer moves.
+answer fetch "https://choir.news" with 200 {}
+test "the Shows section strip lists every view and works by tap and swipe"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-podcasts"
+  clock data
+  clock settle
+  expect state pg.top == "shows:"
+  expect tree has "shows-axis"
+  expect tree has "shows-axis-item-latest"
+  expect tree has "shows-axis-item-podcasts"
+  expect tree has "shows-axis-item-youtube"
+  expect tree has "shows-axis-item-playlists"
+  expect tree has "shows-axis-item-subscriptions"
+  expect tree has "shows-axis-view"
+  expect state showsAxis == 0
+  tap "shows-axis-item-podcasts"
+  clock settle
+  expect state showsAxis == 1
+  expect state showsTab == "podcasts"
+  tap "shows-axis-view" drag -200 0 hold 100
+  expect state showsAxis == 2
+  expect state showsTab == "youtube"
+  expect state showsAxisDx == 0
+  expect no failures

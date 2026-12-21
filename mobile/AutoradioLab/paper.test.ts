@@ -338,11 +338,14 @@ describe('K18 G1 the Paper horizontal view axis', () => {
     expect(m).toContain('paperView = id == "" ? "front" : id');
     expect(m).toMatch(/action pickView\(v: string\)\n\s+let i = paperViewIds\.indexOf\(v\)\n\s+paperAxisJump\(/);
   });
-  test('paper.contract renders one GzhelAxis + AxisView over the view list, active pane scroll keeps refresh and bars, retired chip/segmented controls are gone', () => {
+  test('paper.contract renders a horizontal section strip over every view + AxisView over the view list, active pane scroll keeps refresh and bars, retired chip/segmented controls are gone', () => {
     const c = read('./paper.contract');
-    expect(c).toContain('GzhelAxis(testId="paper-axis"');
-    expect(c).toContain('AxisView(testId="paper-axis-view"');
+    expect(c).not.toContain('GzhelAxis');
+    expect(c).toContain('scroll testId="paper-axis" overflow-x="auto" overflow-y="hidden"');
     expect(c).toContain('for v, vi in paperViewIds key=v');
+    expect(c).toContain('press=paperAxisJump(vi) testId=`paper-axis-item-${v}`');
+    expect(c).toContain('AxisView(testId="paper-axis-view"');
+    expect(c).toContain('inset=0');
     expect(c).toContain('testId="paper-scroll"');
     expect(c).toContain('refresh=paperReload refreshing=paperLoading');
     expect(c).toContain('testId=`paper-section-${v}`');

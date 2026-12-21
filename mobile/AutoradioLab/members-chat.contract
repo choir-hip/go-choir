@@ -1,14 +1,12 @@
-// Lane members file (chat): the full-screen manual/voice chat surface, its drafts, attachments through the
+// Lane members file (chat): the full-screen chat surface, its drafts, attachments through the
 // computer's Files, skill macros and dictation (design 2026-12-20, slice 2a). Shared Exact owns every state
 // and rule; chat.ts/composer.ts/skill-macros.ts answer the sources. The layer value "chat" is in spine.contract.
 use ChatInfo, ChatDraft, ChatAttachmentsView, SkillsView, DictationView, DictationResult, ChatSendPlan, MacroInsert from "./chat-types.contract"
 use choirAsk from "@choir/autoradio"
 
 members Autoradio
-  // The active chat target and mode. Manual chat is the default; live voice shares the composer draft; rooms are
-  // text-only and truthful (the phone has no Matrix crypto host until Slice 4, so the surface names the web client).
+  // The active addressee for the chat (the Autoradio desk today; more desks and people join it when their chat path is wired).
   state chatTarget = "desk:autoradio"
-  state chatMode = "manual"
   state chatPickerOn = false
   state chatPickerQuery = ""
   state chatTargetMenuOn = false
@@ -33,26 +31,25 @@ members Autoradio
 
   mutation chatMacroM as shape MacroInsert then chatMacroApplied
 
-  resource chatSendPlanRes = chatSendPlan(ask, chatTarget, chatMode, chatSkills, chatAtts) as shape ChatSendPlan else empty()
+  resource chatSendPlanRes = chatSendPlan(ask, chatTarget, chatSkills, chatAtts) as shape ChatSendPlan else empty()
   derive chatSendNote = chatSendPlanRes.note
 
-  resource chat = chatView(layer, ask, chatTarget, chatMode, chatPickerQuery, chatPickerOn, chatTargetMenuOn, chatSkills, chatAtts, chatDict, cv, signedOutTick) as shape ChatInfo else empty()
+  resource chat = chatView(layer, ask, chatTarget, chatPickerQuery, chatPickerOn, chatTargetMenuOn, chatSkills, chatAtts, chatDict, cv, signedOutTick) as shape ChatInfo else empty()
 
-  // Opening and closing the surface. barFocus opens it when signed in; chat-close (or the menu) collapses it.
-  action chatOpen(mode: string)
+  // Opening and closing the surface. barFocus opens it whenever signed in (closing the menu if it was open); chat-close collapses it.
+  action chatOpen
     layer = "chat"
     barFocused = true
     chatPickerOn = false
     chatTargetMenuOn = false
-    chatMode = mode
-    send chatDraftM = chatDraftLoad(chatTarget, mode, signedOutTick)
+    send chatDraftM = chatDraftLoad(chatTarget, signedOutTick)
   action chatDraftApplied
     let loadedText = match chatDraftM { case some(d) => d.text, case none => "" }
     if loadedText != "" and ask == ""
       ask = loadedText
       askCaret = loadedText.length
   action chatSaveDraft
-    send chatDraftM = chatDraftSave(chatTarget, chatMode, ask, signedOutTick)
+    send chatDraftM = chatDraftSave(chatTarget, ask, signedOutTick)
   action chatClose
     chatSaveDraft()
     chatDictateCancel()
@@ -61,28 +58,13 @@ members Autoradio
     chatPickerOn = false
     chatTargetMenuOn = false
 
-  // The Mode band in the launcher (menu-mode-* rows).
-  action menuManual
-    chatOpen("manual")
-  action menuLiveVoice
-    chatMode = "voice"
-    micTap()
-    if dl.hearingReady
-      layer = "chat"
-  action menuRadio
-    layer = ""
-    openPage("radio:", "Autoradio")
-  action menuRooms
-    chatTargetMenuOn = false
-    chatOpen("rooms")
-
-  // Target menu (desks from /api/chat/targets arrive with Slice 3; Autoradio is the default desk today).
+  // Addressee menu (desks and people arrive when their chat path is wired; Autoradio is the real desk today).
   action chatTargetToggle
     chatTargetMenuOn = not chatTargetMenuOn
   action chatPickTarget(target: string)
     chatTarget = target
     chatTargetMenuOn = false
-    send chatDraftM = chatDraftLoad(target, chatMode, signedOutTick)
+    send chatDraftM = chatDraftLoad(target, signedOutTick)
 
   // /skill-macros opens the picker; a skill row inserts /slug into the composer at the start.
   task chatPickerWhen when layer == "chat" and chatSendPlanRes.kind == "picker" and chatPickerOn == false key=`${layer}|${chatSendPlanRes.kind}|${chatPickerOn}`
@@ -106,8 +88,7 @@ members Autoradio
 
   // Attachments go through the computer's Files (fileUpload under /uploads/chat/<turn_id>); failed uploads stay visible and never send.
   action chatPick
-    if chatMode != "rooms"
-      showPicker("chat-pick")
+    showPicker("chat-pick")
   action chatPicked(ps: Picked[])
     if ps.length > 0
       send chatAttM = chatPickFiles(ps, chatTurnId, signedOutTick)

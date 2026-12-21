@@ -64,7 +64,9 @@ members Autoradio
   state radioAll = false
   action radioToggleAll
     radioAll = radioAll == false
-  // The Broadcast Timeline's Gzhel horizontal axis: 0 = Up next, 1 = Heard.
+  // The Broadcast Timeline's Gzhel horizontal axis: 0 = Up next, 1 = Heard. The card sits inside the page's 20 pt side
+  // gutters, so its panes are vp.width - 40 wide (the same inset radio.contract passes to AxisView).
+  derive radioPaneW = max(vp.width - 40, 1)
   state radioAxis = 0
   state radioAxisDx = 0
   state radioAxisDragging = false
@@ -83,7 +85,7 @@ members Autoradio
     let rx = radioAxisRawX + dx
     let ry = radioAxisRawY + dy
     if radioAxisLocked
-      let next = axisPanDx(radioAxis, 2, rx, max(vp.width, 1))
+      let next = axisPanDx(radioAxis, 2, rx, radioPaneW)
       radioAxisRawX = rx
       radioAxisRawY = ry
       radioAxisDx = next
@@ -91,12 +93,12 @@ members Autoradio
       radioAxisRawX = rx
       radioAxisRawY = ry
       if axisLocks(false, rx, ry)
-        let locked = axisPanDx(radioAxis, 2, rx, max(vp.width, 1))
+        let locked = axisPanDx(radioAxis, 2, rx, radioPaneW)
         radioAxisLocked = true
         radioAxisDragging = true
         radioAxisDx = locked
   action radioAxisRelease(vx: number, vy: number)
-    let next = axisStep(radioAxis, 2, radioAxisDx, vx, max(vp.width, 1))
+    let next = axisStep(radioAxis, 2, radioAxisDx, vx, radioPaneW)
     radioAxis = next
     radioAxisDx = 0
     radioAxisDragging = false

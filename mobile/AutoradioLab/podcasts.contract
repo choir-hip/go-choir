@@ -4,7 +4,7 @@
 // testIds: podcasts-search, podcasts-results, podcasts-shows, podcasts-suggestions, podcasts-empty, podcast-row-<feed>, podcast-subscribe,
 //   podcast-unsubscribe, podcast-episode-<key>, podcast-play-<key>, podcast-resume, podcast-play, podcast-queue, podcast-keep, podcast-note,
 //   podcast-playing-from, podcast-retry, podcast-notes.
-//   Shows: shows-axis, shows-axis-prev, shows-axis-next, shows-pane-<latest|podcasts|youtube|playlists|subscriptions>, shows-continue, shows-recent-episodes, shows-recent-youtube, youtube-link, youtube-link-open, youtube-link-note,
+//   Shows: shows-axis, shows-axis-item-<latest|podcasts|youtube|playlists|subscriptions>, shows-pane-<latest|podcasts|youtube|playlists|subscriptions>, shows-continue, shows-recent-episodes, shows-recent-youtube, youtube-link, youtube-link-open, youtube-link-note,
 //   youtube-recents, youtube-recent-<id>, youtube-player, youtube-open, youtube-back, youtube-invalid, youtube-away, shows-playlists-disconnected, shows-subscriptions-podcasts, shows-subscriptions-youtube.
 //   Live YouTube account (Slice 1c): shows-yt-skeleton, shows-yt-connected, shows-yt-disconnect, shows-yt-refresh, shows-yt-connect, shows-yt-state, shows-yt-problem, shows-yt-not-configured, shows-yt-note, shows-yt-handle, shows-yt-handle-open,
 //   shows-yt-pending, shows-yt-confirm, shows-yt-cancel, shows-yt-playlists, shows-yt-playlist-<id>, shows-yt-items-list, shows-yt-video-<key>, shows-yt-more-playlists, shows-yt-more-subs, shows-yt-more-items, shows-yt-stale, shows-yt-list-problem.
@@ -17,7 +17,7 @@ use ShowsLatestView, ShowsRecentsView, ShowsVideoView, ShowsYtStatus, ShowsYtLis
 use PageScroll, PageHeader, SectionHeader, PlainList, LineRow, EmptyState, Emerge, ChoiceWord, BarClear from "./ui.contract"
 use SkeletonRows, SkeletonBody from "./transitions.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
-use GzhelAxis, AxisView from "./axis.contract"
+use AxisView from "./axis.contract"
 
 // A text action: no capsule, no outline. Accent text (strong ones heavier) with an optional symbol; the caller wraps it in a button.
 component PodAction
@@ -502,7 +502,7 @@ component ShowsSubscriptionsTab
           button press=ytMoreSubs testId="shows-yt-more-subs" appearance="none" width="100%" aria-label="Show more channels"
             PodAction(label="More channels", icon="", strong=false)
 
-// The Shows home: one masthead, one Gzhel horizontal axis over five full-height panes (Latest, Podcasts, YouTube, Playlists,
+// The Shows home: one masthead, one horizontal section strip over five full-height panes (Latest, Podcasts, YouTube, Playlists,
 // Subscriptions) and each pane's own vertical scroll (the scroll id carries its tab, so per-tab scroll is preserved).
 component ShowsHome
   inject
@@ -516,16 +516,19 @@ component ShowsHome
     showsAxisRelease: action
   derive viewIds = ["latest", "podcasts", "youtube", "playlists", "subscriptions"]
   derive viewLabels = ["Latest", "Podcasts", "YouTube", "Playlists", "Subscriptions"]
-  derive leftLabel = showsAxis > 0 ? viewLabels.slice(showsAxis - 1, showsAxis).join("") : ""
-  derive rightLabel = showsAxis < 4 ? viewLabels.slice(showsAxis + 1, showsAxis + 2).join("") : ""
   view
     column flex=1 min-height=0 width="100%"
       column width="100%" box-sizing="border-box" min-width=0 padding-top="calc(var(--exact-safe-area-inset-top, 0px) + 6px)" padding-left=20 padding-right=20 gap=8
         Emerge(delay=0)
           PageHeader(title="Shows", subtitle="Podcasts and YouTube, in one place", subId="shows-sub")
-      column width="100%" box-sizing="border-box" padding-left=20 padding-right=20
-        GzhelAxis(testId="shows-axis", index=showsAxis, count=5, dx=showsAxisDx, dragging=showsAxisDragging, mode="reveal", leftLabel=leftLabel, rightLabel=rightLabel, hasPrev=showsAxis > 0, hasNext=showsAxis < 4, prevPress=showsAxisJump(showsAxis - 1), nextPress=showsAxisJump(showsAxis + 1))
-      AxisView(testId="shows-axis-view", index=showsAxis, count=5, dx=showsAxisDx, height=0, fill=true, touchable=true, axisLocked=showsAxisLocked, axisPan=showsAxisPan, axisRelease=showsAxisRelease)
+      scroll testId="shows-axis" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0 width="100%"
+        row gap=20 align-items="center" padding="0px 20px" box-sizing="border-box" flex-shrink=0
+          for v, vi in viewIds key=v
+            button press=showsAxisJump(vi) testId=`shows-axis-item-${v}` appearance="none" flex-shrink=0 min-height=44 aria-label=`Show ${viewLabels.slice(vi, vi + 1).join("")}`
+              column align-items="center" justify-content="center" gap=4 min-height=44
+                text viewLabels.slice(vi, vi + 1).join("") font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=(vi == showsAxis ? th.accent : th.muted) white-space="nowrap"
+                box width=24 height=2 background-color=(vi == showsAxis ? th.accent : "transparent")
+      AxisView(testId="shows-axis-view", index=showsAxis, count=5, dx=showsAxisDx, height=0, fill=true, touchable=true, axisLocked=showsAxisLocked, axisPan=showsAxisPan, axisRelease=showsAxisRelease, inset=0)
         column testId="shows-pane-latest" width="100%" flex-shrink=0 height="100%" min-height=0
           scroll id="shows-latest" overflow-x="hidden" flex=1 min-height=0 width="100%"
             column width="100%" box-sizing="border-box" min-width=0 padding-top=8 padding-left=20 padding-right=20 gap=12 font-family=th.fontText color=th.fg

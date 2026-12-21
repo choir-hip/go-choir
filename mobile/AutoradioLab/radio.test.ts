@@ -100,16 +100,16 @@ describe('rows', () => {
       entry('t', 'transition', { title: '' }), entry('a'), entry('b')]));
     expect(p.ahead.map((r) => r.id)).toEqual(['a', 'b']); expect(p.heard.map((r) => r.id)).toEqual(['hh']);
   });
-  test('7d: the entry on air is not listed in up next; all of it appears when more than three are ahead', () => {
+  test('7d: the entry on air is not listed in up next; all of it appears when more than seven are ahead', () => {
     const p = make(input([entry('h', 'story', { state: 'heard', outcome: 'finished' }), entry('on', 'opening', { placed_by: 'phone', state: 'on_air', title: 'Opening' }), entry('a'), entry('b')]));
     expect(p.ahead.map((r) => r.id)).toEqual(['a', 'b']); expect(p.title).toBe('Opening'); expect(p.aheadMore).toBe(0);
     const nine = make(input([entry('on', 'story', { state: 'on_air' }), ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => entry(`e${n}`))]));
-    expect(nine.ahead.length).toBe(8); expect(nine.aheadMore).toBe(5);
+    expect(nine.ahead.length).toBe(8); expect(nine.aheadMore).toBe(1);
   });
   test('7: up next has every entry in order with who placed each', () => {
     const es = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => entry(`e${n}`, 'story', { placed_by: n === 2 ? 'listener' : 'desk', est_seconds: n === 3 ? 0 : 200 }));
     const p = make(input(es));
-    expect(p.ahead.map((r) => r.id)).toEqual(es.map((e) => e.id)); expect(p.ahead.map((r) => r.n)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]); expect(p.aheadMore).toBe(5);
+    expect(p.ahead.map((r) => r.id)).toEqual(es.map((e) => e.id)); expect(p.ahead.map((r) => r.n)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]); expect(p.aheadMore).toBe(1);
     expect(p.ahead[1].byWord).toBe('You'); expect(p.ahead[0].byWord).toBe('Desk');
     expect(p.ahead[0].length).toBe('3 min'); expect(p.ahead[2].length).toBe(''); expect(p.ahead[0].kind).toBe('Story');
   });

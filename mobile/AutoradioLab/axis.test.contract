@@ -1,15 +1,16 @@
 // Gzhel horizontal axis on the real Exact web runtime (design 2026-12-20, Slice 1).
 // Failure list, written first:
-//  A1 the Paper page draws a GzhelAxis seam (paper-axis, paper-axis-prev, paper-axis-next) and opens on Front page.
-//  A2 a tap on paper-axis-next/prev jumps one view and is idempotent at either boundary.
+//  A1 the Paper page draws a horizontal section strip (paper-axis) with every view visible and tappable, and opens on Front page.
+//  A2 tapping a section jumps directly to that view, is idempotent at the boundary, and swiping the axis still moves between views.
 //  A3 a horizontal pan locks only past 8 points: small moves stay unlocked, horizontal moves past it lock, vertical drags never lock and never move the axial offset.
 //  A4 rubber-band resistance (0.35) applies toward a side with no neighbour and never lets |dx| exceed the viewport width.
 //  A5 a release past the 0.30 width threshold or a fast flick (>650 pt/s) commits to the neighbour; a short slow drag springs back.
-//  A6 reduced motion still changes views in one commit with the seam and tap buttons.
+//  A6 reduced motion still changes views in one commit with the section strip and axis.
 //  A7 the page host has no pan handler and the retired uniform deck ids are gone.
+//  A8 Radio's Up next and Heard panes sit flush at x=0 inside radio-queue-card at both indices (the card has the page's 20 pt gutters).
 answer fetch "https://choir.news" with 200 {"stories":[{"publication_id":"p1","title":"First story of the day","dek":"What happened today.","updated_at":"2026-12-20T10:00:00Z","route":{"bare":"/pub/texture/first-story"},"section":"world","sections":["world"],"importance":8,"source_count":2,"words":120,"entities":[]},{"publication_id":"p2","title":"Second story of the day","dek":"More of what happened.","updated_at":"2026-12-20T09:00:00Z","route":{"bare":"/pub/texture/second-story"},"section":"world","sections":["world"],"importance":5,"source_count":2,"words":140,"entities":[]}],"sections":[{"id":"world","label":"World"},{"id":"sports","label":"Sports"}]}
 
-test "A1 the Paper axis seam renders and starts on Front page"
+test "A1 the Paper section strip renders every view and starts on Front page"
   clock data
   tap "bar-mark"
   clock settle
@@ -18,49 +19,52 @@ test "A1 the Paper axis seam renders and starts on Front page"
   clock settle
   expect state pg.top == "paper:front"
   expect tree has "paper-axis"
-  expect tree has "paper-axis-prev"
-  expect tree has "paper-axis-next"
+  expect tree has "paper-axis-item-front"
+  expect tree has "paper-axis-item-mine"
+  expect tree has "paper-axis-item-world"
+  expect tree has "paper-axis-item-sports"
+  expect tree missing "paper-axis-prev"
+  expect tree missing "paper-axis-next"
   expect tree has "paper-axis-view"
   expect state paperAxis == 0
   expect state paperView == "front"
   expect state paperAxisDx == 0
   expect no failures
 
-test "A2 tap jumps one view and is idempotent at the boundary"
+test "A2 tapping a section jumps directly and swiping the axis still moves between views"
   clock data
   tap "bar-mark"
   clock settle
   tap "place-paper"
   clock data
   clock settle
-  expect disabled "paper-axis-prev"
-  expect enabled "paper-axis-next"
-  tap "paper-axis-next"
+  tap "paper-axis-item-mine"
   clock settle
   expect state paperAxis == 1
   expect state paperView == "mine"
-  expect enabled "paper-axis-prev"
-  tap "paper-axis-prev"
+  tap "paper-axis-item-front"
   clock settle
   expect state paperAxis == 0
   expect state paperView == "front"
-  tap "paper-axis-next"
-  clock settle
-  tap "paper-axis-next"
+  tap "paper-axis-item-world"
   clock settle
   expect state paperAxis == 2
   expect state paperView == "world"
-  tap "paper-axis-next"
+  tap "paper-axis-item-sports"
   clock settle
   expect state paperAxis == 3
-  expect disabled "paper-axis-next"
+  expect state paperView == "sports"
+  tap "paper-axis-item-sports"
+  clock settle
+  expect state paperAxis == 3
+  expect state paperView == "sports"
   tap "paper-axis-view" drag -200 0 hold 100
   expect state paperAxis == 3
   expect state paperView == "sports"
-  tap "paper-axis-prev"
-  clock settle
+  tap "paper-axis-view" drag 200 0 hold 100
   expect state paperAxis == 2
   expect state paperView == "world"
+  expect state paperAxisDx == 0
   expect no failures
 
 test "A3 lock threshold: small moves stay unlocked, horizontal locks, vertical is ignored"
@@ -126,7 +130,25 @@ test "A7 the retired page-deck ids are gone from the live tree"
   expect tree has "bar-mark"
   expect no failures
 
-test "A6 reduced motion still moves in one commit and keeps the seam and tap buttons"
+test "A8 Radio's Up next and Heard panes land flush inside radio-queue-card at both indices"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-radio"
+  clock data
+  clock settle
+  expect state pg.top == "radio:"
+  expect state radioAxis == 0
+  expect layout "radio-up-next" left == layout "radio-queue-card" left within 1
+  expect layout "radio-up-next" width == layout "radio-queue-card" width within 1
+  tap "radio-axis-next"
+  clock settle
+  expect state radioAxis == 1
+  expect layout "radio-heard" left == layout "radio-queue-card" left within 1
+  expect layout "radio-heard" width == layout "radio-queue-card" width within 1
+  expect no failures
+
+test "A6 reduced motion still moves in one commit and keeps the section strip and axis"
   clock data
   prefer prefers-reduced-motion reduce
   clock data
@@ -137,11 +159,11 @@ test "A6 reduced motion still moves in one commit and keeps the seam and tap but
   clock data
   clock settle
   expect tree has "paper-axis"
-  expect tree has "paper-axis-next"
-  tap "paper-axis-next"
+  expect tree has "paper-axis-item-mine"
+  tap "paper-axis-item-mine"
   expect state paperAxis == 1
   expect state paperView == "mine"
-  tap "paper-axis-prev"
+  tap "paper-axis-item-front"
   expect state paperAxis == 0
   expect state paperView == "front"
   expect no failures

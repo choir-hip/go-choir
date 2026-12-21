@@ -4,13 +4,13 @@
 // river (by section) and opinion. This file only draws a band by its module; sizes and weights of headlines come with the
 // items, faces, colours and depth come from the theme. The page has views (owner QA round 1, 2026-11-15): Front page, My edition, then one per category; `paperView` (state, kept for the session) says which, and
 // the article stack reads the answer's routes, so a story swipes through the list of the view it was opened from.
-// testIds: page-title, paper-axis, paper-axis-prev, paper-axis-next, paper-axis-view, paper-section-front, paper-section-mine, paper-section-<id>, paper-scroll, paper-mine-from, paper-edit-edition, paper-choose-topics, paper-mine-note, paper-band-<id>, paper-story-<route>, paper-play-<route>, paper-status.
+// testIds: page-title, paper-axis, paper-axis-item-<view>, paper-axis-view, paper-section-front, paper-section-mine, paper-section-<id>, paper-scroll, paper-mine-from, paper-edit-edition, paper-choose-topics, paper-mine-note, paper-band-<id>, paper-story-<route>, paper-play-<route>, paper-status.
 use Theme, ChoirAuth from "@choir/autoradio"
 use PaperFront, PaperBand, PaperItem from "./paper-types.contract"
 use Card, CardFill, Btn, BarClear, sectionName, Emerge, Breath, dyn from "./ui.contract"
 use MastheadOrnament, CeramicOrnament from "./ornament.contract"
 use FirstRunCard from "./onboarding.contract"
-use GzhelAxis, AxisView from "./axis.contract"
+use AxisView from "./axis.contract"
 use SkeletonBody from "./transitions.contract"
 
 // The two actions of a story, one form everywhere (a card, a brief, a follow-up): an icon and one short word each on one line, Play in the accent and
@@ -184,8 +184,6 @@ component PaperPage
     address: string
     title: string
   derive axisCount = paperViewIds.length
-  derive prevLabel = paperAxis > 0 ? paperViewLabels.slice(paperAxis - 1, paperAxis).join("") : ""
-  derive nextLabel = paperAxis < axisCount - 1 ? paperViewLabels.slice(paperAxis + 1, paperAxis + 2).join("") : ""
   view
     column flex=1 min-height=0 width="100%" resize=paperFit
       background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
@@ -198,10 +196,16 @@ component PaperPage
           text ((pfront.viewId == "front" or pfront.viewId == "mine" or pfront.viewLabel == "") ? "" : pfront.viewLabel) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted testId="paper-section-title"
           text pfront.updated font-family=th.fontLabel font-size="-exact-caption1" color=th.muted testId="paper-updated"
         MastheadOrnament()
-      // one Gzhel horizontal axis over the paper's views (Front page, My edition, live sections); bands stay vertical in each pane
-      column width="100%" box-sizing="border-box" padding-left=20 padding-right=20 gap=0
-        GzhelAxis(testId="paper-axis", index=paperAxis, count=axisCount, dx=paperAxisDx, dragging=paperAxisDragging, mode="reveal", leftLabel=prevLabel, rightLabel=nextLabel, hasPrev=paperAxis > 0, hasNext=paperAxis < axisCount - 1, prevPress=paperAxisJump(paperAxis - 1), nextPress=paperAxisJump(paperAxis + 1))
-      AxisView(testId="paper-axis-view", index=paperAxis, count=axisCount, dx=paperAxisDx, height=0, fill=true, touchable=true, axisLocked=paperAxisLocked, axisPan=paperAxisPan, axisRelease=paperAxisRelease)
+      // the section strip: every view (Front page, My edition, then the live sections) in one horizontal scroller, so
+      // several sections are visible at once and each is one tap away; the active one is the accent with an accent bar under it
+      scroll testId="paper-axis" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0 width="100%"
+        row gap=20 align-items="center" padding="0px 20px" box-sizing="border-box" flex-shrink=0
+          for v, vi in paperViewIds key=v
+            button press=paperAxisJump(vi) testId=`paper-axis-item-${v}` appearance="none" flex-shrink=0 min-height=44 aria-label=`Show ${paperViewLabels.slice(vi, vi + 1).join("")}`
+              column align-items="center" justify-content="center" gap=4 min-height=44
+                text paperViewLabels.slice(vi, vi + 1).join("") font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=(vi == paperAxis ? th.accent : th.muted) white-space="nowrap"
+                box width=24 height=2 background-color=(vi == paperAxis ? th.accent : "transparent")
+      AxisView(testId="paper-axis-view", index=paperAxis, count=axisCount, dx=paperAxisDx, height=0, fill=true, touchable=true, axisLocked=paperAxisLocked, axisPan=paperAxisPan, axisRelease=paperAxisRelease, inset=0)
         for v, vi in paperViewIds key=v
           column width="100%" flex-shrink=0 height="100%" min-height=0
             if vi == paperAxis

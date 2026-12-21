@@ -148,10 +148,11 @@ describe('remote audio and the story on air', () => {
     expect(p).toMatchObject({ takePublisher: 'Ana', takeTranscript: 'what she said', takeRecord: 'her record' });
     expect(radioPage(facts([air], { takeTranscript: 'what she said' }), bar(), none, 0).takeTranscript).toBe('');
   });
-  test('R12 axis pane heights are plain numbers from the rows (next shown rows * 64 + 8; heard rows 52 + action 44 + built-on 44 + expanded 44 each + 8)', () => {
+  test('R12 axis pane heights are plain numbers from the rows (next shown rows * 64 + 8, capped at 7; heard rows 52 + action 44 + built-on 44 + expanded 44 each + 8)', () => {
     const mixed = [entry('a'), entry('b'), entry('c'), entry('d')];
-    expect(radioPage(facts(mixed), bar(), none, 0).nextHeight).toBe(3 * 64 + 8);
+    expect(radioPage(facts(mixed), bar(), none, 0).nextHeight).toBe(4 * 64 + 8);
     expect(radioPage(facts(mixed.slice(0, 2)), bar(), none, 0).nextHeight).toBe(2 * 64 + 8);
+    expect(radioPage(facts(Array.from({ length: 9 }, (_, i) => entry(`r${i}`))), bar(), none, 0).nextHeight).toBe(7 * 64 + 8);
     expect(radioPage(facts([]), bar(), none, 0).nextHeight).toBe(64);
     const heardTake = entry('t', { kind: 'take', state: 'heard', outcome: 'finished', source: { ref: 'take:abc', label: 'Ana' }, cites: [{ ref: 'pub:x', role: 'subject', label: 'One' }, { ref: 'pub:y', role: 'quoted', label: 'Two' }] } as Partial<Entry>);
     const heardPlain = entry('h', { state: 'heard', outcome: 'finished', cites: [] } as Partial<Entry>);
@@ -279,7 +280,9 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     expect(contract).toContain('testId="radio-up-next"');
     expect(contract).toContain('testId="radio-heard"');
     expect(contract).toContain('testId="radio-next-all"');
-    expect(contract).toContain('derive shownRows = radioAll ? rp.ahead : rp.ahead.slice(0, 3)');
+    expect(contract).toContain('derive shownRows = radioAll ? rp.ahead : rp.ahead.slice(0, 7)');
+    expect(contract).toContain('AxisView(testId="radio-axis-view", index=radioAxis, count=2, dx=radioAxisDx, height=axisHeight, fill=false, touchable=true, axisLocked=radioAxisLocked, axisPan=radioAxisPan, axisRelease=radioAxisRelease, inset=40)');
+    expect(readFileSync(new URL('./members-radio.contract', import.meta.url), 'utf8')).toContain('derive radioPaneW = max(vp.width - 40, 1)');
     expect(contract).not.toContain('radio-tab-next');
     expect(contract).not.toContain('radio-tab-heard');
     expect(contract).not.toContain('setQueueTab');

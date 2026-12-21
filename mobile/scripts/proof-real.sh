@@ -161,7 +161,7 @@ step "tap settings-theme-default"; wait_ 500
 place textures 900; view real-08-textures-list 3500
 place files 900; view real-09-files-root 3500
 place mail 900; view real-10-mail-inbox 3500
-place podcasts 900; step "tap shows-axis-next"; view real-10b-podcasts 3500      # the Shows square (slug podcasts); its Podcasts tab lists the shows
+place podcasts 900; step "tap shows-axis-item-podcasts"; view real-10b-podcasts 3500      # the Shows square (slug podcasts); its Podcasts tab lists the shows
 place notebook 900; view real-10c-notebook 4000
 step logs
 run_drive survey light "" --touch platform
@@ -338,7 +338,7 @@ fi
 step "clock data"; wait_ 5000
 place files 900; wait_ 2500
 [ -n "$FILE1" ] && { step "tap \"$FILE1\""; view real-30-files-file 4000; }
-place podcasts 900; step "tap shows-axis-next"; view real-31-podcasts 3500
+place podcasts 900; step "tap shows-axis-item-podcasts"; view real-31-podcasts 3500
 [ -n "$POD1" ] && { step "tap \"$POD1\""; view real-32-podcast-show 3500; }
 place notebook 900; view real-33-notebook 4000
 place settings 900; step "tap settings-nav-account"; view real-34-settings-account 3500
@@ -358,7 +358,7 @@ run_drive tour light "" --touch platform
 SEED_PICKS=1; export SEED_PICKS
 step "clock data"; wait_ 6000
 place paper 2500
-step "tap paper-axis-next"; view real-70-edition-mine 1500
+step "tap paper-axis-item-mine"; view real-70-edition-mine 1500
 step "tap paper-choose-topics"; view real-71-topics-empty 1500
 # A tap needs its target in the viewport (the driver cannot tap what the bar or the fold covers): Science sits near the top; after Culture opens the list is dragged up before Film, the field and Done are tapped,
 # and dragged back up before Science is tapped again. Each target is also asserted to appear in the drive's dumped trees below (presence in the log, not proof of the viewport at the tap: a tap that missed shows up as a pick that is not stored).
@@ -394,7 +394,7 @@ place settings 900          # Activity is a page of its own (activity.contract h
 step "tap settings-nav-about"; view real-82-about 1500
 step "tap settings-back"; wait_ 500
 place paper 2500
-step "tap paper-axis-next"; wait_ 1500
+step "tap paper-axis-item-mine"; wait_ 1500
 step "tap paper-choose-topics"; view real-83-edit-page 1500
 step "tap ob-topic-Science"; wait_ 700
 step "tap edit-edition-done"; wait_ 2500

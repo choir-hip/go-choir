@@ -1,6 +1,6 @@
 // The mark opens the menu layer without driving the Simplex (design 2026-12-20, 4.1).
 // Failure list, written first:
-//  M1 bar-mark opens layer == "menu" (the launcher sheet, launcher-layer); closing it returns to "";
+//  M1 bar-mark opens layer == "menu" (the launcher sheet, launcher-layer) with no Mode band or menu-mode-* stubs; closing it returns to "";
 //     no menu mode string or synthetic impulse reaches the Simplex (also pinned at source in bar.test.ts).
 test "M1 the mark opens the menu layer and closes it"
   clock data
@@ -10,6 +10,11 @@ test "M1 the mark opens the menu layer and closes it"
   expect state layer == "menu"
   expect tree has "launcher-layer"
   expect tree has "place-radio"
+  expect tree missing "launcher-mode-card"
+  expect tree missing "menu-mode-manual"
+  expect tree missing "menu-mode-voice"
+  expect tree missing "menu-mode-radio"
+  expect tree missing "menu-mode-rooms"
   tap "bar-mark"
   clock settle
   expect state layer == ""

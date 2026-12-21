@@ -1,7 +1,8 @@
 // The full-screen chat surface (design 2026-12-20, 4.2): a thread over the page and under the persistent lens,
-// with a 44 pt header (chat-close, chat-target, mode label, status line), the thread list (chat-thread, chat-turn-<n>,
+// with a 44 pt header (chat-close, chat-target "To: <addressee>", status line), the thread list (chat-thread, chat-turn-<n>,
 // chat-retry), the macro picker (skill-macros-menu, skill-macro-<slug>, skill-macros-search) and the hidden file
-// picker (chat-pick-input). The composer itself is the bar's lens (bar.contract), so there is one draft state machine.
+// picker (chat-pick-input). The composer and its Dictate, Live voice and Attach controls are the bar's lens
+// (bar.contract), so there is one draft state machine.
 // No pills, no outlines: words, type and tonal surfaces.
 keyframes chatSurfaceIn
   from opacity=0
@@ -30,12 +31,13 @@ component ChatSurface
       row align-items="center" gap=8 width="100%" padding="8px 16px" box-sizing="border-box" min-height=48
         button press=chatClose testId="chat-close" appearance="none" min-height=44 aria-label="Close chat"
           text "Close" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent
-        button press=chatTargetToggle testId="chat-target" appearance="none" flex=1 min-width=0 min-height=44 aria-label=`Change target, ${chat.targetLabel}`
+        button press=chatTargetToggle testId="chat-target" appearance="none" flex=1 min-width=0 min-height=44 aria-label=`Change addressee, ${chat.targetLabel}`
           row align-items="center" gap=6 min-height=44
+            text "To:" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
             text chat.targetLabel font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1
             image "symbol:forward-chevron" color=th.muted
-        text chat.modeLabel testId="chat-mode" font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
       text chat.statusLine testId="chat-status" font-family=th.fontLabel font-size="-exact-caption2" color=th.muted padding="0px 16px"
+      // Real addressees only: the Autoradio desk today; more desks and people appear here when their chat path is wired.
       if chat.targetMenuOpen
         column testId="chat-target-menu" padding="0px 16px 8px 16px" gap=4
           button press=chatPickTarget("desk:autoradio") testId="chat-target-autoradio" appearance="none" width="100%" min-height=44 aria-label="Use the Autoradio desk"

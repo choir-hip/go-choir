@@ -69,7 +69,7 @@ export type PageInput = {
   heardOpen?: string;
 };
 
-export const NEXT_SHOWN = 3;
+export const NEXT_SHOWN = 7;
 export const HEARD_SHOWN = 5;
 /** Nothing played yet: nothing heard, or what was heard last ended more than half an hour ago (an earlier listening). */
 export const COLD_AFTER_SECONDS = 30 * 60;

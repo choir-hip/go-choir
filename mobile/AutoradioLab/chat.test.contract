@@ -1,58 +1,45 @@
-// The full-screen chat surface on the web host (design 2026-12-20, 4.2-4.4).
+// The full-screen chat surface on the web host (design 2026-12-20, 4.2-4.4; Build 22 UX: no Mode block, focus-expanded chat).
+// The web build has no account, so signed-in focus cannot unfold the surface here; what runs is the launcher without its
+// Mode band and the signed-out focus guard. The surface's own controls and copy are pinned in chat.test.ts and composer.test.ts.
 // Failure list, written first:
-//  C1 the menu's Mode band lists Manual chat, Live voice, Radio and Rooms; Manual chat opens layer == "chat", focuses the bar and mounts
-//     the full-screen surface (header, target, thread, composer controls, picker input) over the page; chat-close collapses to layer == "".
-//  C2 /skill-macros opens the macro picker; tapping a built-in inserts "/slug " into the composer; typing shows bar-send;
-//     tapping chat-dictate never sends the draft and shows the dictation line.
-test "C1 the Mode band opens the full-screen chat surface and chat-close collapses it"
+//  C1 the launcher has no Mode band or menu-mode-* rows (no Manual chat, Live voice, Radio or Rooms stub); focusing the field
+//     signed out leaves layer == "" and mounts no chat surface.
+//  C2 typing in the bar signed out keeps the draft in the field, offers Send, and mounts no chat-only controls until signed in.
+test "C1 the launcher has no Mode band and signed-out focus does not open chat"
   clock data
   expect state layer == ""
   tap "bar-mark"
   clock settle
   expect state layer == "menu"
-  expect tree has "menu-mode-manual"
-  expect tree has "menu-mode-voice"
-  expect tree has "menu-mode-radio"
-  expect tree has "menu-mode-rooms"
-  tap "menu-mode-manual"
-  clock data
-  clock settle
-  expect state layer == "chat"
-  expect state barFocused == true
-  expect tree has "chat-surface"
-  expect tree has "chat-close"
-  expect tree has "chat-target"
-  expect tree has "chat-thread"
-  expect tree has "chat-dictate"
-  expect tree has "bar-field"
-  expect tree has "chat-pick-input"
-  tap "chat-close"
-  clock settle
-  expect state layer == ""
-  expect tree missing "chat-surface"
-  expect no failures
-
-test "C2 /skill-macros opens the picker, a built-in inserts at the start, and dictation never sends"
-  clock data
+  expect tree has "launcher-layer"
+  expect tree has "launcher-key-card"
+  expect tree has "place-radio"
+  expect tree has "place-paper"
+  expect tree missing "launcher-mode-card"
+  expect tree missing "menu-mode-manual"
+  expect tree missing "menu-mode-voice"
+  expect tree missing "menu-mode-radio"
+  expect tree missing "menu-mode-rooms"
   tap "bar-mark"
   clock settle
-  tap "menu-mode-manual"
+  expect state layer == ""
+  type "bar-field" "hello"
+  clock settle
+  expect state barFocused == true
+  expect state layer == ""
+  expect tree missing "chat-surface"
+  expect tree missing "chat-target"
+  expect tree has "bar-field"
+  expect no failures
+
+test "C2 typing in the bar keeps the draft and mounts no chat-only controls signed out"
   clock data
-  clock settle
-  type "bar-field" "/skill-macros"
-  clock settle
-  expect state chatPickerOn == true
-  expect tree has "skill-macros-menu"
-  expect tree has "skill-macro-nr"
-  tap "skill-macro-nr"
-  clock settle
-  expect state ask == "/nr "
-  expect state chatPickerOn == false
   type "bar-field" "draft words"
   clock settle
-  expect tree has "bar-send"
-  tap "chat-dictate"
-  clock settle
   expect state ask == "draft words"
-  expect tree has "chat-dictation"
+  expect state layer == ""
+  expect tree has "bar-send"
+  expect tree missing "chat-dictate"
+  expect tree missing "chat-attach"
+  expect tree missing "chat-target-menu"
   expect no failures

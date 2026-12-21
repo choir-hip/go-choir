@@ -1,0 +1,21 @@
+// The launcher (the simplex menu) on the web host: key pages, open pages and More, with no Mode band and no unbuilt stubs.
+// Failure list, written first:
+//  L1 the launcher opens from the mark with the key page glyphs and Open pages, and has no Mode heading/card or menu-mode-* rows
+//     (no Manual chat, Live voice, Radio or Rooms stub).
+test "L1 the launcher shows the key pages and no Mode band or stubs"
+  clock data
+  tap "bar-mark"
+  clock settle
+  expect state layer == "menu"
+  expect tree has "launcher-layer"
+  expect tree has "launcher-key-card"
+  expect tree has "place-radio"
+  expect tree has "place-paper"
+  expect tree has "place-podcasts"
+  expect tree has "launcher-deck-card"
+  expect tree missing "launcher-mode-card"
+  expect tree missing "menu-mode-manual"
+  expect tree missing "menu-mode-voice"
+  expect tree missing "menu-mode-radio"
+  expect tree missing "menu-mode-rooms"
+  expect no failures

@@ -217,7 +217,7 @@ component RadioPage
   props
     address: string
     title: string
-  derive shownRows = radioAll ? rp.ahead : rp.ahead.slice(0, 3)
+  derive shownRows = radioAll ? rp.ahead : rp.ahead.slice(0, 7)
   derive publicPaper = (acs.state == "signedOut" or acs.state == "locked" or acs.state == "rejected" or acs.state == "noSignIn") and pfront.routes.length > 0
   derive hydrated = rpfacts.ready
   derive loading = hydrated == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error" and publicPaper == false
@@ -228,7 +228,7 @@ component RadioPage
   derive showWhy = rp.canWhy and whyFor == rp.title
   derive isError = rp.state == "error"
   derive liveCaption = rp.sentence != "" ? rp.sentence : rp.liveQuote
-  derive axisHeight = radioAxis == 0 ? ((radioAll and rp.ahead.length > 3 ? rp.ahead.length * 64 + 8 : rp.nextHeight) + (rp.aheadMore > 0 ? 44 : 0)) : rp.heardHeight
+  derive axisHeight = radioAxis == 0 ? ((radioAll and rp.ahead.length > 7 ? rp.ahead.length * 64 + 8 : rp.nextHeight) + (rp.aheadMore > 0 ? 44 : 0)) : rp.heardHeight
   view
     column flex=1 min-height=0 width="100%" position="relative" testId="radio-page"
       background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
@@ -432,7 +432,7 @@ component RadioPage
                 column width="100%" box-sizing="border-box" overflow="hidden" border-radius=th.radiusCard
                   column padding="0px 14px" box-sizing="border-box" gap=0 width="100%"
                     GzhelAxis(testId="radio-axis", index=radioAxis, count=2, dx=radioAxisDx, dragging=radioAxisDragging, mode="reveal", leftLabel=axisCountLabel("Up next", rp.ahead.length), rightLabel=axisCountLabel("Heard", rp.heard.length), hasPrev=radioAxis > 0, hasNext=radioAxis < 1, prevPress=radioAxisJump(0), nextPress=radioAxisJump(1))
-                  AxisView(testId="radio-axis-view", index=radioAxis, count=2, dx=radioAxisDx, height=axisHeight, fill=false, touchable=true, axisLocked=radioAxisLocked, axisPan=radioAxisPan, axisRelease=radioAxisRelease)
+                  AxisView(testId="radio-axis-view", index=radioAxis, count=2, dx=radioAxisDx, height=axisHeight, fill=false, touchable=true, axisLocked=radioAxisLocked, axisPan=radioAxisPan, axisRelease=radioAxisRelease, inset=40)
                     column gap=0 width="100%" flex-shrink=0 padding="4px 14px 4px 14px" box-sizing="border-box" testId="radio-up-next"
                       if rp.notice != ""
                         text rp.notice font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-notice"

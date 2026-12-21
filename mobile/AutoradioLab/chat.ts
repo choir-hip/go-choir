@@ -1,9 +1,9 @@
 // The full-screen chat surface's shared state (design 2026-12-20, 4.2/4.3):
-// per-target drafts in app:/data/chat-drafts.json (bounded 20, never rooms),
+// per-target drafts in app:/data/chat-drafts.json (bounded 20),
 // attachments uploaded through the existing computer Files client
 // (files.ts: fileUpload/fileResolve under /uploads/chat/<turn_id>, at most 8 per
 // turn), the thread view from the conversation entries, and the send planner
-// for local built-ins, the macro picker, known/unknown macros and rooms.
+// for local built-ins, the macro picker and known/unknown macros.
 import type { Storage } from './app.contract.d.ts';
 import { accountGeneration, writeCurrent } from './api.ts';
 import { fileUpload, fileResolve, realNet, say, type Net } from './files.ts';
@@ -14,7 +14,6 @@ import type { LiveTranscript } from './composer.ts';
 export const DRAFTS_FILE = 'app:/data/chat-drafts.json';
 export const DRAFT_LIMIT = 20;
 export const MAX_ATTACHMENTS = 8;
-export const ROOMS_WEB_LINE = 'Human rooms are on the Scripta web client today.';
 export const ATTACHMENT_CAP_NOTE = 'You can attach up to 8 files to a turn.';
 export const ATTACHMENT_BLOCK_NOTE = 'Wait for attachments to finish, or remove the ones that failed.';
 export const MACRO_OFFLINE_NOTE = 'This macro needs your computer to resolve it.';
@@ -33,11 +32,9 @@ const curDr = (): DraftMem => {
   return dr;
 };
 
-/** Rooms are text-only and never persisted; desk drafts are keyed by target (manual/voice share it so switching mode keeps the draft). */
-export function draftKeyFor(target: unknown, mode: unknown): string {
-  const m = str(mode), t = str(target);
-  if (m === 'rooms' || t === 'room' || t.startsWith('room:')) return '';
-  return t || 'desk:autoradio';
+/** Drafts are keyed by their addressee target (the Autoradio desk by default); one draft per target, whatever tool is open. */
+export function draftKeyFor(target: unknown): string {
+  return str(target) || 'desk:autoradio';
 }
 
 async function ensureDrafts(storage: Storage | undefined): Promise<void> {
@@ -65,18 +62,16 @@ async function ensureDrafts(storage: Storage | undefined): Promise<void> {
   return m.loading;
 }
 
-export async function chatDraftLoad(target: unknown, mode: unknown, storage?: Storage): Promise<Draft> {
-  const key = draftKeyFor(target, mode);
-  if (key === '') return { key: '', text: '' };
+export async function chatDraftLoad(target: unknown, storage?: Storage): Promise<Draft> {
+  const key = draftKeyFor(target);
   await ensureDrafts(storage);
   const hit = curDr().list.find((e) => e.key === key);
   return { key, text: hit ? hit.text : '' };
 }
 
-export async function chatDraftSave(target: unknown, mode: unknown, text: unknown, storage?: Storage): Promise<Draft> {
-  const key = draftKeyFor(target, mode);
+export async function chatDraftSave(target: unknown, text: unknown, storage?: Storage): Promise<Draft> {
+  const key = draftKeyFor(target);
   const value = str(text);
-  if (key === '') return { key: '', text: value };
   await ensureDrafts(storage);
   const m = curDr();
   const gen = m.gen;
@@ -192,15 +187,12 @@ const attsList = (v: unknown): ChatAttachment[] => (Array.isArray(v) ? (v as Cha
  * What Send does in the chat surface: local built-ins (/nr, /autocompact) are
  * not sent; /skill-macros opens the picker; a known macro sends with its
  * target and macro metadata; an unknown slash stays ordinary text; an offline
- * macro is blocked; non-ready attachments block the send; rooms are refused
- * with the truthful web-client line.
+ * macro is blocked; non-ready attachments block the send.
  */
-export function chatSendPlan(input: { text?: unknown; target?: unknown; mode?: unknown; skills?: unknown; attachments?: unknown; offline?: unknown }): ChatSendPlan {
+export function chatSendPlan(input: { text?: unknown; target?: unknown; skills?: unknown; attachments?: unknown; offline?: unknown }): ChatSendPlan {
   const text = str(input.text);
   const target = str(input.target) || 'desk:autoradio';
-  const mode = str(input.mode) || 'manual';
   const empty: ChatSendPlan = { kind: 'empty', words: '', macroSlug: '', macroArgs: '', target, note: '' };
-  if (mode === 'rooms') return { ...empty, kind: 'rooms', note: ROOMS_WEB_LINE };
   if (text.trim() === '') return empty;
   const macro = parseMacro(text);
   if (macro?.local) return { ...empty, kind: 'local', macroSlug: macro.local };
@@ -218,7 +210,7 @@ export function chatSendPlan(input: { text?: unknown; target?: unknown; mode?: u
 
 export type ChatTurn = { id: string; role: string; text: string; status: string; note: string; canRetry: boolean };
 export type ChatInfo = {
-  mode: string; modeLabel: string; target: string; targetLabel: string; status: string; statusLine: string;
+  target: string; targetLabel: string; status: string; statusLine: string;
   turns: ChatTurn[]; empty: boolean; branchLabel: string;
   attachments: ChatAttachment[]; attachmentNote: string;
   macroSlug: string; macroLabel: string; macroTarget: string;
@@ -232,18 +224,16 @@ const labelOf = (target: string): string => {
     const slug = target.slice(5);
     return slug === '' ? 'Autoradio' : slug[0].toUpperCase() + slug.slice(1);
   }
-  if (target.startsWith('room:')) return 'Room';
   return target === '' ? 'Autoradio' : target;
 };
 
 export function chatView(input: {
-  layer?: unknown; ask?: unknown; target?: unknown; mode?: unknown; pickerQuery?: unknown; pickerOn?: unknown;
+  layer?: unknown; ask?: unknown; target?: unknown; pickerQuery?: unknown; pickerOn?: unknown;
   targetMenuOn?: unknown; skills?: unknown; atts?: unknown; dict?: unknown; cv?: unknown;
 }): ChatInfo {
   const layer = str(input.layer);
   const ask = str(input.ask);
   const target = str(input.target) || 'desk:autoradio';
-  const mode = str(input.mode) || 'manual';
   const skillsShape = obj(input.skills);
   const skills = skillsList(skillsShape);
   const atts = attsList(input.atts);
@@ -270,11 +260,10 @@ export function chatView(input: {
   const pickerOpen = input.pickerOn === true || (layer === 'chat' && macro?.picker === true);
   const streaming = turns.some((t) => t.status === 'streaming');
   const offline = skillsShape.offline === true;
-  const modeLabel = mode === 'voice' ? 'Live voice' : (mode === 'rooms' ? 'Rooms' : 'Manual');
-  const status = mode === 'rooms' ? 'rooms' : (streaming ? 'working' : (offline ? 'offline' : 'online'));
-  const statusLine = mode === 'rooms' ? ROOMS_WEB_LINE : (streaming ? 'Working' : (offline ? 'Offline' : 'Online'));
+  const status = streaming ? 'working' : (offline ? 'offline' : 'online');
+  const statusLine = streaming ? 'Working' : (offline ? 'Offline' : 'Online');
   return {
-    mode, modeLabel, target, targetLabel: labelOf(target), status, statusLine,
+    target, targetLabel: labelOf(target), status, statusLine,
     turns, empty: turns.length === 0, branchLabel: turns.length === 0 ? '' : '1/1',
     attachments: atts, attachmentNote: attNote,
     macroSlug: active ? active.slug : '', macroLabel: active ? `/${active.slug}` : '',

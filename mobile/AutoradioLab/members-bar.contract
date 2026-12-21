@@ -14,8 +14,8 @@ members Autoradio
   state barFocused = false
   action barFocus
     barFocused = true
-    if au.signedIn and layer == ""
-      chatOpen("manual")
+    if au.signedIn and layer != "chat"
+      chatOpen()
   action barBlur
     barFocused = false
     if layer == "chat"

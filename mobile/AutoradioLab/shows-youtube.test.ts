@@ -196,7 +196,7 @@ describe('Y6 the launcher', () => {
   });
   test('the real-device proof still looks for the place it drives', () => {
     const p = readFileSync(new URL('../scripts/proof-real.sh', import.meta.url), 'utf8');
-    expect(p).toMatch(/shows-\[a-z-\]\+/); expect(p).toContain('place podcasts 900; step "tap shows-axis-next"');
+    expect(p).toMatch(/shows-\[a-z-\]\+/); expect(p).toContain('place podcasts 900; step "tap shows-axis-item-podcasts"');
   });
 });
 
@@ -449,18 +449,20 @@ describe('Y10 the YouTube page', () => {
 describe('Y11 the five tabs', () => {
   const home = sliceOf('ShowsHome');
   const all = podcasts;
-  test('five panes in order under one Gzhel axis with prev/next tap zones, no sideways scroller or tab roles', () => {
+  test('five panes in order under one horizontal section strip showing every section, no tab roles', () => {
     expect(Y.SHOWS_TABS.map((t) => t.label)).toEqual(['Latest', 'Podcasts', 'YouTube', 'Playlists', 'Subscriptions']);
     expect(Y.SHOWS_TABS.map((t) => t.key)).toEqual(['latest', 'podcasts', 'youtube', 'playlists', 'subscriptions']);
     expect(home).toContain('derive viewLabels = ["Latest", "Podcasts", "YouTube", "Playlists", "Subscriptions"]');
-    expect(home).toContain('GzhelAxis(testId="shows-axis"');
+    expect(home).not.toContain('GzhelAxis');
+    expect(home).toContain('scroll testId="shows-axis" overflow-x="auto" overflow-y="hidden"');
+    expect(home).toContain('for v, vi in viewIds key=v');
+    expect(home).toContain('press=showsAxisJump(vi) testId=`shows-axis-item-${v}`');
     expect(home).toContain('AxisView(testId="shows-axis-view"');
-    expect(home).toContain('prevPress=showsAxisJump(showsAxis - 1)');
-    expect(home).toContain('nextPress=showsAxisJump(showsAxis + 1)');
+    expect(home).toContain('inset=0');
     expect(home).toContain('PageHeader(title="Shows"');
     for (const t of Y.SHOWS_TABS) expect(home).toContain(`testId="shows-pane-${t.key}"`);
     expect(home).not.toContain('shows-tabs'); expect(home).not.toContain('shows-tab-');
-    expect(home).not.toContain('overflow-x="auto"'); expect(home).not.toContain('role="tab"');
+    expect(home).not.toContain('role="tab"');
   });
   test('each pane keeps its own scroll id', () => { for (const t of Y.SHOWS_TABS) expect(home).toContain(`scroll id="shows-${t.key}" overflow-x="hidden"`); });
   test('Latest: filter words, continue listening, the YouTube subscriptions stream, recent episodes and recently opened: separate, labeled shelves', () => {

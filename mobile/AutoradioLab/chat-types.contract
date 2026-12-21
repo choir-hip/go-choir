@@ -26,10 +26,8 @@ shape ChatAttachment
   status: string
   note: string
 
-// The surface's whole view: header labels/status, the thread turns, attachments, macro chip, picker, dictation line and notes.
+// The surface's whole view: the addressee, status, the thread turns, attachments, macro chip, picker, dictation line and notes.
 shape ChatInfo
-  mode: string
-  modeLabel: string
   target: string
   targetLabel: string
   status: string

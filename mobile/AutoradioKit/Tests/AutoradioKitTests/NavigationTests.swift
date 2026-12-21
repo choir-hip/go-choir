@@ -41,20 +41,27 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(paper.contains("paper:section/"), "a category is a view of the paper page, not a page of the deck")
     }
 
-    // 2.2: no contract draws a sideways scroller.
+    // 2.2: no contract draws a sideways scroller, except the two top section strips (`paper-axis`, `shows-axis`).
     func testNoContractScrollsSideways() throws {
+        let allowed = ["paper.contract": "testId=\"paper-axis\"", "podcasts.contract": "testId=\"shows-axis\""]
         for f in try contracts() {
-            XCTAssertFalse(f.text.contains("overflow-x=\"scroll\""), "\(f.name) has a sideways scroller")
-            XCTAssertFalse(f.text.contains("overflow-x=\"auto\""), "\(f.name) has a sideways scroller")
+            for (n, line) in f.text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                let t = line.trimmingCharacters(in: .whitespaces)
+                let sideways = t.contains("overflow-x=\"scroll\"") || t.contains("overflow-x=\"auto\"")
+                if sideways, let id = allowed[f.name], t.contains(id) { continue }
+                XCTAssertFalse(sideways, "\(f.name):\(n + 1) has a sideways scroller")
+            }
         }
     }
     // 2.3: every vertical page scroll closes the sideways axis (a `scroll` line that has no overflow-x).
     func testEveryScrollClosesTheSidewaysAxis() throws {
+        let allowed = ["paper.contract": "testId=\"paper-axis\"", "podcasts.contract": "testId=\"shows-axis\""]
         var seen = 0
         for f in try contracts() {
             for (n, line) in f.text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                 let t = line.trimmingCharacters(in: .whitespaces)
                 guard t.hasPrefix("scroll ") else { continue }
+                if let id = allowed[f.name], t.contains(id), t.contains("overflow-x=\"auto\"") { continue }
                 seen += 1
                 XCTAssertTrue(t.contains("overflow-x=\"hidden\""), "\(f.name):\(n + 1) scroll has no overflow-x=\"hidden\"")
             }
