@@ -840,6 +840,12 @@ private final class RenderEngine: NSObject {
         encoder.endEncoding()
         if !firstFrameSignaled {
             firstFrameSignaled = true
+            #if targetEnvironment(simulator)
+            // MTLDrawable.addPresentedHandler is unavailable on the iOS Simulator SDK.
+            commandBuffer.addCompletedHandler { [weak host] _ in
+                host?.dismissLaunchCurtain()
+            }
+            #else
             drawable.addPresentedHandler { [weak host] _ in
                 host?.dismissLaunchCurtain()
             }
@@ -848,6 +854,7 @@ private final class RenderEngine: NSObject {
             commandBuffer.addCompletedHandler { [weak host] buffer in
                 if buffer.status == .error { host?.dismissLaunchCurtain() }
             }
+            #endif
         }
         commandBuffer.present(drawable)
         commandBuffer.commit()
