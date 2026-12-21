@@ -54,11 +54,11 @@ S_OPEN_STORY="radio-onair-open"       # radio.contract: the story on air, opens 
 S_LISTEN="reader-listen"              # reader.contract: hear this story
 S_READER_BODY="reader-content"        # reader.contract: a tap on the content toggles full-screen reading (line ~540)
 S_READER_SCROLL="reader-scroll"
-S_BAR_FIELD="bar-field"               # members-chat.contract: barFocus opens the full-screen chat when signed in
+S_BAR_FIELD="bar-field"               # members-bar.contract: barFocus expands the compact bar upward with tools strip
 S_BAR_SEND="bar-send"
 S_PIP="radio-pip-toggle"              # radio.contract: Show/Close Picture in Picture
 S_SHOWS="podcasts"                    # launcher.contract: place-podcasts is Shows (same slot, glyph and id)
-S_IMPORTED="books"                    # launcher.contract: place-books is the imported documents
+S_IMPORTED="imported"                 # launcher.contract: place-imported is Imported documents
 S_IMPORT_URL_INPUT="reader-url-input" # imported-docs.contract
 S_IMPORT_URL_ADD="reader-url-add"
 S_PASTE_TOGGLE="reader-paste-toggle"
@@ -86,7 +86,7 @@ view() { wait_ "${2:-800}"; step tree; shot "$1"; }
 drive() { run_drive "$1" light "" --touch platform --scale 3; }
 real() { step "clock +$1 real"; step "clock data"; }
 keep() { [ -s "$SHOTS/$1.png" ] && cp "$SHOTS/$1.png" "$CAP/$2.png" && echo "captured $2" || echo "MISSING: $2 (the drive did not produce $1)"; }
-open_front() { step "clock data"; wait_ 6000; real 2000; step "tap $S_OPEN_STORY"; wait_ 3500; }
+open_front() { step "clock data"; wait_ 6000; real 2000; step "tap radio-next"; wait_ 1500; step "tap $S_OPEN_STORY"; wait_ 3500; }
 set_look() { SEED_THEME="\"$1\""; SEED_MODE="$2"; }
 
 # rec <clip>: record the simulator's screen for the length of the drive, then cut it into 30 fps frames under <cap>/clips/<clip>/
@@ -116,9 +116,9 @@ if want stills; then
   set_look rothko dark
   step "clock data"; wait_ 6000; place "$S_SHOWS" 3000; view s-shows 800; drive s-shows; keep s-shows shows
   set_look rothko-daylight light
-  step "clock data"; wait_ 6000; step "tap $S_BAR_FIELD"; wait_ 1500; step "type $S_BAR_FIELD \"Why is the Fed raising rates again?\""; real 1200; view s-chat 500; drive s-chat; keep s-chat chat-voice
+  step "clock data"; wait_ 6000; step "tap $S_BAR_FIELD"; wait_ 1500; step "type $S_BAR_FIELD \"Why is the Fed raising rates?\""; real 1200; step "tap $S_BAR_SEND"; real 18000; view s-chat 500; drive s-chat; keep s-chat chat-voice
   set_look rothko dark
-  step "clock data"; wait_ 6000; place "$S_IMPORTED" 1500
+  step "clock data"; wait_ 6000; place "$S_IMPORTED" 3000; real 3000
   step "tap $S_PASTE_TOGGLE"; wait_ 800; view s-imports 800; drive s-imports; keep s-imports imports
   set_look rothko-daylight light
   step "clock data"; wait_ 6000; step "clock settle"; step "tap bar-mark"; wait_ 1500; view s-launcher 800; drive s-launcher; keep s-launcher launcher
@@ -139,9 +139,9 @@ if want clips; then
   set_look rothko dark
   step "clock data"; wait_ 6000; place radio 2500; real 2500; rec live
   open_front; real 2500; for i in 1 2 3; do step "tap $S_READER_SCROLL drag 0 -480"; real 1500; done; rec reader
-  step "clock data"; wait_ 6000; place "$S_SHOWS" 900; real 3000; step "tap \"podcast-row-https://feeds.npr.org/510289/podcast.xml\""; real 4500; rec shows
+  step "clock data"; wait_ 6000; place "$S_SHOWS" 1200; real 2500; step "tap shows-axis-item-podcasts"; real 3500; rec shows
   step "clock data"; wait_ 6000; step "tap $S_BAR_FIELD"; real 1500; step "type $S_BAR_FIELD \"Why is the Fed raising rates again?\""; real 1800; step "tap $S_BAR_SEND"; real 30000; rec chat
-  step "clock data"; wait_ 6000; place "$S_IMPORTED" 1500; step "tap $S_PASTE_TOGGLE"; real 1500; step "type reader-paste-body \"Autoradio reads this aloud.\""; real 1500; rec imports
+  step "clock data"; wait_ 6000; place "$S_IMPORTED" 2000; real 3000; step "tap $S_PASTE_TOGGLE"; real 1500; step "type reader-paste-body \"Autoradio reads this aloud.\""; real 2000; rec imports
   step "clock data"; wait_ 6000; step "tap bar-mark"; real 3000; rec launcher
 fi
 

@@ -75,13 +75,13 @@ const watermark = (theme, left, top) => `<div class="watermark" style="left:${u(
 export const PANELS = [
   {
     name: 'play', theme: 'triad', label: 'On air', headline: ['The news,', '<em>read to you.</em>'], hsize: 204,
-    sub: 'Artwork on air, a living Simplex below. No account needed.', captures: ['radio-stage.png'],
-    body: (c) => watermark('triad', -760, 1180) + phone(c, { img: 'radio-stage.png' }) + frag(c, { img: 'radio-stage.png', sx: 30, sy: 2250, sw: 1260, sh: 560, dy: 40 }),
+    sub: 'Press play on the public front page. No account needed.', captures: ['radio-stage.png'],
+    body: (c) => watermark('triad', -760, 1180) + phone(c, { img: 'radio-stage.png' }) + frag(c, { img: 'radio-stage.png', sx: 48, sy: 610, sw: 1224, sh: 960, dy: 0 }),
   },
   {
     name: 'paper-sources', theme: 'daylight', label: 'Sources', headline: ['Every story', '<em>shows its sources.</em>'], hsize: 150,
     sub: 'Written by AI from cited reporting. Expand Sources and check any of them.', captures: ['story-sources.png'],
-    body: (c) => phone(c, { img: 'story-sources.png' }) + frag(c, { img: 'story-sources.png', sx: 30, sy: 1500, sw: 1260, sh: 700 }),
+    body: (c) => phone(c, { img: 'story-sources.png' }) + frag(c, { img: 'story-sources.png', sx: 36, sy: 760, sw: 1248, sh: 920, dy: 20 }),
   },
   {
     name: 'themes', theme: 'triad', label: 'Looks', headline: ['Three looks,', '<em>one radio.</em>'], hsize: 176,
@@ -92,23 +92,23 @@ export const PANELS = [
   {
     name: 'shows', theme: 'triad', label: 'Shows', headline: ['Podcasts and YouTube,', '<em>in one place.</em>'], hsize: 132,
     sub: 'Follow shows, play playlists, and save podcast clips to the radio deck.', captures: ['shows.png'],
-    body: (c) => phone(c, { img: 'shows.png' }) + frag(c, { img: 'shows.png', sx: 30, sy: 330, sw: 1260, sh: 420, dy: -10 }),
+    body: (c) => phone(c, { img: 'shows.png' }) + frag(c, { img: 'shows.png', sx: 30, sy: 400, sw: 1260, sh: 440, dy: 60 }),
   },
   {
     name: 'chat-voice', theme: 'daylight', label: 'Chat and Voice', headline: ['Ask.', '<em>Or just talk.</em>'], hsize: 220,
-    sub: 'Full-screen chat, dictation, and live voice with the radio.', captures: ['chat-voice.png'],
-    body: (c) => phone(c, { img: 'chat-voice.png' }) + frag(c, { img: 'chat-voice.png', sx: 20, sy: 2250, sw: 1280, sh: 520, dy: 40 }),
+    sub: 'Expand upward in place for dictation, live voice, and full-screen chat.', captures: ['chat-voice.png'],
+    body: (c) => phone(c, { img: 'chat-voice.png' }) + frag(c, { img: 'chat-voice.png', sx: 48, sy: 890, sw: 1224, sh: 900, dy: 10 }),
   },
   {
     name: 'pip-reading', theme: 'gzhel', label: 'Reading', headline: ['Read full screen,', '<em>listen anywhere.</em>'], hsize: 140,
-    sub: 'Tables, charts and timelines drawn natively. Picture-in-Picture keeps the stage up.', captures: ['reader-blocks.png', 'pip.png'],
+    sub: 'Distraction-free full-screen reading with inline podcast clips and Picture-in-Picture.', captures: ['reader-blocks.png', 'pip.png'],
     body: (c) => gzhelFlower(760, 640, -90, 12) + phone(c, { img: 'reader-blocks.png', x: 90 }) +
       `<div class="pip" style="left:${u(760)}; top:${u(1980)}; width:${u(470)}; height:${u(300)};"><img src="${esc(capUrl(c.capDir, 'pip.png'))}" style="left:0; top:0; width:100%; height:100%; object-fit:cover;"><span class="tag">Picture in Picture</span></div>`,
   },
   {
     name: 'imports', theme: 'triad', label: 'Imported', headline: ['Import anything,', '<em>hear it read.</em>'], hsize: 150,
     sub: 'Files, web addresses and pasted text, kept on your computer.', captures: ['imports.png'],
-    body: (c) => phone(c, { img: 'imports.png' }) + frag(c, { img: 'imports.png', sx: 30, sy: 400, sw: 1260, sh: 560, dy: -10 }),
+    body: (c) => phone(c, { img: 'imports.png' }) + frag(c, { img: 'imports.png', sx: 36, sy: 840, sw: 1248, sh: 560, dy: 40 }),
   },
   {
     name: 'simplex-computer', theme: 'daylight', label: 'Your computer', headline: ['A computer', '<em>of your own.</em>'], hsize: 196,
