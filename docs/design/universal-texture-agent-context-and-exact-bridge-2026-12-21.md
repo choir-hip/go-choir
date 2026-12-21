@@ -141,8 +141,11 @@ Every reader surface (Autopaper web, Autoradio Paper & Reader, Kobo e-ink, 24/7 
 
 Both upcoming product work streams plug directly into this exact substrate without inventing parallel engines:
 
-- **Autoradio 24/7 Master Broadcast Stream (interactive video):**
-  - A Broadcast RLM authors and updates live Exact scene Textures (Bloomberg-TV composition: karaoke-highlighted spoken text synced to server TTS word/sentence timings, spliced real photography + Exact charts/transitions, multi-headline side rail / lower third, Rothko visual palette).
+- **Autoradio Computational Cinematography & 24/7 Interactive Broadcast Stream (part of Autoradio — no separate product surface):**
+  - Product surfaces stay disciplined: news (Autopaper), then radio (Autoradio) — and Autoradio natively includes computational cinematography rather than introducing a separate product surface.
+  - **Progression:**
+    1. *Simplest form (Autoradio 1.1):* turning the real/editorial images from the stories backing each Autoradio segment into a clean slideshow paced by the segment's progress directly inside Autoradio's on-air stage.
+    2. *Intelligent Producer RLM (connected visual/broadcast desk with a REPL):* authors and updates live Exact scene Textures (Bloomberg-TV composition: karaoke-highlighted spoken text synced to server TTS word/sentence timings, spliced real photography + animated Exact charts/scenarios/transitions, multi-headline side rail / lower third, Rothko visual palette). Generative images and generative video serve as *constitutive elements* inside the produced stream rather than replacing the produced stream itself.
   - Headless Exact web renderer produces 1080p frames; **FFmpeg** muxes frames + server TTS audio into **HLS** (logged-out super-thin live stream on `choir.news`) and **RTMP** (YouTube Live, Twitch, Kick; then X once proven on free sites).
   - **Interactive two-way chat & safe crowd steering:**
     - Platform adapters (`YouTube LiveChatMessages`, `Twitch EventSub/IRC`, `Kick`, and `choir.news` live chat) ingest viewer messages, questions, and shared links into a **bounded, untrusted stranger-input intake layer** (zero LLM calls per raw message; per-user/per-channel rate bounds; deterministic spam/raid/slur/prompt-injection filtering).

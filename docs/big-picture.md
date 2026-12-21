@@ -478,13 +478,19 @@ primitive and a three-month execution arc:
 - **January 2027 — Dogfood Comms, Marketing & Autonomous Distribution (Choir/Owner First):**
   - Get Choir's and the owner's own comms and marketing automated end-to-end as
     live proof before packaging for others.
-  - **24/7 Interactive Live Video Broadcast (A1 content marketing):** once
+  - **Computational Cinematography inside Autoradio (no separate product
+    surface; A1 content marketing):** product surfaces stay disciplined
+    (Autopaper → Autoradio, with visual streams built natively into Autoradio).
+    Starting from the simplest form — segment-paced slideshows of the backing
+    stories' images on the Autoradio stage — a connected producer RLM with a
+    REPL composes continuous 24/7 interactive video streams over Exact Textures
+    (karaoke-synced timed TTS, spliced real photography, animated Exact charts,
+    headline rail, safe multi-platform chat steering, and generative
+    video/images as constitutive elements rather than the stream itself) once
     dedicated encoder hardware arrives (~1–2 weeks; see
     [design/autoradio-broadcast-stream-research-2026-12-21.md](design/autoradio-broadcast-stream-research-2026-12-21.md)),
-    run an Exact-authored Bloomberg-style 24/7 master stream (karaoke-synced
-    timed TTS, spliced real photography + animated Exact charts, headline rail,
-    and safe multi-platform chat steering) to HLS (`choir.news` logged-out thin
-    client) and RTMP (YouTube Live, Twitch, Kick, TikTok Live, then X).
+    pushed to HLS (`choir.news` logged-out thin client) and RTMP (YouTube Live,
+    Twitch, Kick, TikTok Live, then X).
   - **Social Media Beats, Clipping & Participation (Apify + APIs):** start
     under owner/Choir accounts — X "Characters" AI Discourse Beat (tracking what
     key accounts say and omit relative to primary-source world events) and
