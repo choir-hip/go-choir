@@ -513,7 +513,10 @@ Not true, though a reader would assume it:
 
 A Svelte single-page desktop of 24 base packages, served by each owner's
 computer from its own release; signed-out visitors get a small host shell
-(`frontend-current`) and public pages (`/pub/texture/<slug>`, `/read`).
+(`frontend-current`) and public pages (`/pub/texture/<slug>`, `/read`); at `/`
+they see a landing page (a front page with a live prompt bar that asks the
+published stories through `GET /api/platform/publications/ask`, no model call,
+then the desktop below it).
 The proxy answers platform routes and forwards other `/api/*` to the
 owner's computer with identity headers it alone sets. The `choir` CLI
 (about 55 commands, also a stdio MCP server) drives the same API [7].

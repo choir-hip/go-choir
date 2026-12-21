@@ -29,6 +29,8 @@
   import DeviceApproveRoute from './lib/DeviceApproveRoute.svelte';
   import DeleteAccountRoute from './lib/DeleteAccountRoute.svelte';
   import DeletionCancelOffer from './lib/DeletionCancelOffer.svelte';
+  import PublicLanding from './lib/PublicLanding.svelte';
+  import { isLandingAddress } from './lib/landing-edition.js';
   import { legacyAutopaperRedirect } from './lib/autopaper';
   import { registerPasskey, loginPasskey, passkeyErrorMessage, prewarmAuthenticatedComputer, getSession, TransientAuthError, DeletionPendingError, DeletionPurgingError } from './lib/auth.js';
   import { markReturning, onAccountSwitched, scopedKey, setLastUserId, switchAccount } from './lib/accounts.js';
@@ -69,6 +71,16 @@
   let sessionCheckSeq = 0;
   let lastPrewarmStartedAt = 0;
   let publicRoutePath = '';
+  /**
+   * choir.news at `/` for a visitor who loaded the page signed out: the public
+   * landing (a front page, then the desktop below it) instead of the bare
+   * desktop. Set once the route and the launch intent are known, before the
+   * session is read; never for a deep link, a publication, a legal or auth
+   * route, an app launch, a signed-in session, or the computer-down page.
+   */
+  let landingCandidate = false;
+  /** A session was seen signed in on this page: the landing never replaces its desktop. */
+  let sawSignedIn = false;
   let legalDocumentKind: 'privacy' | 'terms' | 'support' = 'privacy';
   let isLegalDocumentRoute = false;
   /** /recover: landing page for an account-recovery email link. */
@@ -84,6 +96,7 @@
   const THEME_BOOT_CACHE_KEY = 'choir.theme.boot.v2';
 
   $: isAuthenticated = authState === 'signed_in';
+  $: showLanding = landingCandidate && !sawSignedIn && authState === 'signed_out' && !computerDownPublicBoot;
   $: authIntentMessage = getAuthIntentMessage(pendingAuthIntent);
 
   function summarizeIntentText(value, maxLength = 120) {
@@ -128,6 +141,7 @@
       if (!isCurrentCheck()) return { authenticated: false, stale: true };
       if (data.authenticated && data.user) {
         authState = 'signed_in';
+        sawSignedIn = true;
         currentUser = data.user;
         // The per-user pointer comes first: the theme cache and the other per-user keys follow it.
         setLastUserId(data.user.id);
@@ -548,7 +562,10 @@
     if (!isRecoverRoute && !isEmailSignInRoute && !isDeviceApproveRoute && !isDeleteAccountRoute) contributionsSettled().then(() => {
       // A package's public route (/pub/<package>/...) opens its app on the desktop.
       publicRoutePath = links.resolveRoute(window.location.pathname) ? window.location.pathname : '';
-      return initialAppIntentFromURL();
+      const intent = initialAppIntentFromURL();
+      // An old /autopaper link was rewritten to `/` above; it is not the landing's address.
+      landingCandidate = legacy === null && isLandingAddress(window.location.pathname, window.location.search) && !publicRoutePath && !intent;
+      return intent;
     }).then((initialIntent) => checkSession().then(async (session) => {
       if (session?.authenticated) {
         await prewarmAuthenticatedComputer().catch(() => {});
@@ -642,17 +659,34 @@
       <p>{authState === 'reconnecting' ? 'Reconnecting…' : 'Loading…'}</p>
     </div>
   {:else}
-    <Desktop
-      {currentUser}
-      authenticated={isAuthenticated}
-      {promptReplay}
-      {appReplay}
-      {publicRoutePath}
-      theme={currentTheme}
-      on:logout={handleLogout}
-      on:authexpired={handleAuthExpired}
-      on:authrequired={handleAuthRequired}
-    />
+    {#if showLanding}
+      <PublicLanding on:signin={() => handleAuthRequired({ detail: { kind: 'sign_in' } })}>
+        <Desktop
+          slot="desktop"
+          {currentUser}
+          authenticated={isAuthenticated}
+          {promptReplay}
+          {appReplay}
+          {publicRoutePath}
+          theme={currentTheme}
+          on:logout={handleLogout}
+          on:authexpired={handleAuthExpired}
+          on:authrequired={handleAuthRequired}
+        />
+      </PublicLanding>
+    {:else}
+      <Desktop
+        {currentUser}
+        authenticated={isAuthenticated}
+        {promptReplay}
+        {appReplay}
+        {publicRoutePath}
+        theme={currentTheme}
+        on:logout={handleLogout}
+        on:authexpired={handleAuthExpired}
+        on:authrequired={handleAuthRequired}
+      />
+    {/if}
     {#if authOverlayOpen && (!isAuthenticated || pendingAuthIntent?.kind === 'add_account')}
       <div class="auth-overlay" data-auth-overlay data-auth-intent-kind={pendingAuthIntent?.kind || ''}>
         <div class="auth-overlay-panel" role="dialog" aria-modal="true" aria-label="Sign in to Choir">

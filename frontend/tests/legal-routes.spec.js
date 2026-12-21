@@ -33,7 +33,8 @@ test('auth entry exposes privacy and terms links before registration', async ({ 
     });
   });
 
-  await page.goto('/');
+  // Signed out, `/` is the public landing page; the desktop is below it (/#desktop opens there).
+  await page.goto('/#desktop');
   await page.locator('[data-desk-menu-button]').click();
   await page.locator('[data-prompt-surface-login]').click();
 

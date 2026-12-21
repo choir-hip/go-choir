@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -180,6 +181,88 @@ func (h *Handler) HandlePlatformFrontStories(w http.ResponseWriter, r *http.Requ
 	}
 	writeJSON(w, status, out)
 	h.lifecycle.record("platform_front.list", lifecycleHTTPStatus(status), time.Since(started))
+}
+
+const (
+	// publicAskQueryMaxBytes is the most words one public ask may carry. It is
+	// corpusd's own bound (platform.askQueryMaxBytes); the proxy refuses an
+	// over-long ask itself so a stranger's oversize query never reaches it.
+	publicAskQueryMaxBytes = 300
+	// publicAskDefaultLimit and publicAskMaxLimit are how many stories a
+	// public ask is for: the landing page's edition holds 18; at most 24.
+	publicAskDefaultLimit = 18
+	publicAskMaxLimit     = 24
+	// publicAskCacheControl lets a browser absorb a repeated chip click; a
+	// published story set moves slowly and the ask costs no model call.
+	publicAskCacheControl = "public, max-age=60"
+)
+
+// HandlePlatformPublishedAsk serves GET /api/platform/publications/ask?q=&limit=
+// to anyone, signed in or not: the visitor's words asked of the paper's
+// published stories (keyword and vector in one answer, corpusd's AskPublished)
+// with no model call. It is the public landing page's prompt bar. Like the
+// front list it reads Store B alone through corpusd: no computer is resolved or
+// called, and none of the visitor's headers or cookies are forwarded. A stranger
+// is bounded here: the words 1 to 300 bytes, the count 1 to 24 (default 18).
+func (h *Handler) HandlePlatformPublishedAsk(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
+		return
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if query == "" || len(query) > publicAskQueryMaxBytes {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "the query must be 1 to 300 bytes"})
+		h.lifecycle.record("platform_published_ask", lifecycleHTTPStatus(http.StatusBadRequest), time.Since(started))
+		return
+	}
+	limit := publicAskDefaultLimit
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "limit must be an integer"})
+			h.lifecycle.record("platform_published_ask", lifecycleHTTPStatus(http.StatusBadRequest), time.Since(started))
+			return
+		}
+		limit = min(max(n, 1), publicAskMaxLimit)
+	}
+	target, err := joinBasePath(h.cfg.CorpusdURL, "/internal/platform/published/ask")
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to build platform request"})
+		return
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to build platform request"})
+		return
+	}
+	q := u.Query()
+	q.Set("q", query)
+	q.Set("limit", strconv.Itoa(limit))
+	u.RawQuery = q.Encode()
+	var out platform.PublishedAsk
+	status, err := h.getPlatformJSON(r, u.String(), &out)
+	if err != nil {
+		if platformErr, ok := err.(*platformStatusError); ok && platformErr.status == http.StatusBadRequest {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "invalid ask request"})
+			h.lifecycle.record("platform_published_ask", lifecycleHTTPStatus(http.StatusBadRequest), time.Since(started))
+			return
+		}
+		log.Printf("proxy: platform published ask: %v", err)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to ask the paper"})
+		h.lifecycle.record("platform_published_ask", "platform_error", time.Since(started))
+		return
+	}
+	// A capped or partial answer (the index still building, rows unread) is
+	// not cacheable: a thin answer must not outlive the moment that made it.
+	if out.Capped || out.Partial != "" || out.Vector != "answered" {
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Cache-Control", publicAskCacheControl)
+	}
+	writeJSON(w, status, out)
+	h.lifecycle.record("platform_published_ask", lifecycleHTTPStatus(status), time.Since(started))
 }
 
 func (h *Handler) HandlePlatformPublicationExport(w http.ResponseWriter, r *http.Request) {
