@@ -536,8 +536,16 @@ func (s *Service) frontPublicationBatch(ctx context.Context, after *frontCursor,
 // cursor, newest updated first, in one keyset query. The publish_mode filter
 // is pushed into PostgreSQL so a rare or empty Opinion section does not walk
 // every publication; pg_input_is_valid guards malformed metadata rows.
+//
+// The MATERIALIZED CTE is the planner fence: without it PostgreSQL answers
+// ORDER BY updated_at DESC LIMIT ? with an index scan backward on
+// idx_og_objects_updated across every object kind (millions of captures and
+// attributions when no opinion piece exists). Materializing the opinion rows
+// first restricts the scan to object_kind = 'choir.publication' and sorts only
+// those rows. Do not remove MATERIALIZED (TestOpinionFrontSectionPlanAvoidsUpdatedAtFullTableWalk).
 func frontOpinionPublicationSQL(after *frontCursor, want int) (string, []any) {
-	query := `SELECT canonical_id, metadata, updated_at FROM og_objects
+	query := `WITH opinion_pubs AS MATERIALIZED (
+		SELECT canonical_id, metadata, updated_at FROM og_objects
 		WHERE object_kind = 'choir.publication' AND tombstone = FALSE
 			AND CASE WHEN pg_input_is_valid(metadata, 'jsonb') THEN metadata::jsonb->>'publish_mode' = 'opinion' ELSE FALSE END`
 	var args []any
@@ -546,7 +554,9 @@ func frontOpinionPublicationSQL(after *frontCursor, want int) (string, []any) {
 		query += ` AND (updated_at < ? OR (updated_at = ? AND canonical_id < ?))`
 		args = append(args, at, at, after.CanonicalID)
 	}
-	query += ` ORDER BY updated_at DESC, canonical_id DESC LIMIT ?`
+	query += `)
+		SELECT canonical_id, metadata, updated_at FROM opinion_pubs
+		ORDER BY updated_at DESC, canonical_id DESC LIMIT ?`
 	return query, append(args, want)
 }
 

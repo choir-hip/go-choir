@@ -364,6 +364,68 @@ func TestOpinionFrontSectionPagesOnlyOpinionAndCarriesRespondsTo(t *testing.T) {
 	}
 }
 
+// TestOpinionFrontSectionPlanAvoidsUpdatedAtFullTableWalk guards the planner
+// trap found on live staging on 2026-12-21: with millions of non-publication
+// rows in og_objects and no opinion pieces, frontOpinionPublicationSQL's
+// ORDER BY updated_at DESC LIMIT walked idx_og_objects_updated across every
+// object kind and timed out at the proxy's 30 s deadline (HTTP 502). The query
+// must read choir.publication rows by object_kind and never mention
+// idx_og_objects_updated.
+func TestOpinionFrontSectionPlanAvoidsUpdatedAtFullTableWalk(t *testing.T) {
+	svc, store := newOpinionService(t)
+	ctx := context.Background()
+	db := store.corpus()
+	base := time.Now().UTC().Truncate(time.Second)
+	// 12,000 captures and 300 non-opinion publications, no opinion pieces:
+	// enough rows for the planner to prefer a backward walk of updated_at over
+	// sorting the publications, as it does over live staging's millions.
+	if _, err := db.ExecContext(ctx, `INSERT INTO og_objects (canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
+		SELECT 'obj:choir.web_capture:owner-a:' || lpad(g::text, 6, '0'), 'choir.web_capture', 'owner-a', 'computer-a', '', 'h' || g, NULL, '', 0, '{}',
+			?::timestamptz - (g || ' seconds')::interval, ?::timestamptz - (g || ' seconds')::interval, FALSE, ''
+		FROM generate_series(1, 12000) g`, base, base); err != nil {
+		t.Fatalf("seed captures: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO og_objects (canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
+		SELECT 'obj:choir.publication:paper-owner:story-' || lpad(g::text, 3, '0'), 'choir.publication', 'paper-owner', '', '', 'h' || g, NULL, '', 0,
+			json_build_object('publication_id', 'pub-story-' || lpad(g::text, 3, '0'), 'title', 'Story ' || g, 'state', 'published',
+				'route_path', '/pub/texture/story-' || lpad(g::text, 3, '0'), 'publish_mode', 'auto', 'owner_id', 'paper-owner')::text,
+			?::timestamptz - (g || ' seconds')::interval, ?::timestamptz - (g || ' seconds')::interval, FALSE, ''
+		FROM generate_series(1, 300) g`, base, base); err != nil {
+		t.Fatalf("seed non-opinion publications: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `ANALYZE og_objects`); err != nil {
+		t.Fatalf("analyze: %v", err)
+	}
+	q, args := frontOpinionPublicationSQL(nil, 25)
+	plan := explainPlan(t, db, q, args...)
+	if strings.Contains(plan, "idx_og_objects_updated") {
+		t.Fatalf("opinion query walks idx_og_objects_updated:\n%s", plan)
+	}
+	assertPlanIndex(t, "opinion query", plan, "idx_og_objects_kind_owner", idxObjectsKindOwnerComputerUpdated)
+	// A cursor at the newest publication keeps the same plan.
+	newest := &frontCursor{UpdatedAt: base.Unix(), CanonicalID: "obj:choir.publication:paper-owner:story-000"}
+	q, args = frontOpinionPublicationSQL(newest, 25)
+	plan = explainPlan(t, db, q, args...)
+	if strings.Contains(plan, "idx_og_objects_updated") {
+		t.Fatalf("opinion query after a cursor walks idx_og_objects_updated:\n%s", plan)
+	}
+	assertPlanIndex(t, "opinion query after a cursor", plan, "idx_og_objects_kind_owner", idxObjectsKindOwnerComputerUpdated)
+	// The empty section answers cleanly and quickly.
+	start := time.Now()
+	page, err := svc.ListFrontStoriesInSection(ctx, 3, "", FrontSectionOpinion)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("opinion section: %v", err)
+	}
+	if page.Stories == nil || len(page.Stories) != 0 || page.NextCursor != "" {
+		t.Fatalf("empty opinion section = %+v, want [] with no cursor", page)
+	}
+	t.Logf("empty opinion section over 12,000 captures and 300 publications took %v", elapsed)
+	if elapsed > 2*time.Second {
+		t.Fatalf("empty opinion section took %v, want a fast query", elapsed)
+	}
+}
+
 // Malformed metadata rows must not fail the SQL publish_mode filter.
 func TestOpinionFrontSectionSkipsMalformedMetadata(t *testing.T) {
 	svc, store := newOpinionService(t)
