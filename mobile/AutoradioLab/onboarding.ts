@@ -29,6 +29,11 @@
 //  O17 The learn step ends with `learnDone` (stored, or Not now) into the voice step and tells native to stop listening; `micSkip` (Not now at the microphone) goes to the voice step without opening the microphone.
 //  O18 The press that starts the setup hands native the chosen option of every job (the person's pick, else the one recommended for this phone) and the voice-print model when it is not on the phone.
 //  O16 The press that starts the voice setup records the person's agreement to the download (Wi-Fi, or mobile data when the phone is not on Wi-Fi).
+//  O22 Known free storage short of the setup's needed bytes (25% margin plus 256 MB) refuses "begin" with the plain-language warning and records no agreement.
+//  O23 Without memory or storage facts the page and the press are exactly as before: no device label, no warning, setup allowed.
+//  O24 "begin" agrees to and fetches the device-aware fitting option when memory is known, not a recommendation that needs more memory.
+//  O25 "retryFailed" retries only failed or stalled stages via obSetupBegin with the device-aware picks, preserving ready models.
+//  O26 Sign-out wipes the run and no device facts are written to the progress file; the next listener starts fresh.
 import type { Storage } from './app.contract.d.ts';
 import { complete, generalEdition, localWriter, FAILED_LINE, TIMED_OUT_LINE, type Edition, type Writer, editionLines } from './edition-writer.ts';
 import { lookupEdition, seamGet, type Get } from './notebook.ts';
@@ -36,7 +41,7 @@ import { accountGeneration, nativeLater, writeCurrent } from './api.ts';
 import { writeTopicsOf } from './notebook-topics.ts';
 import * as pages from './pages.ts';
 import { consentAgree, consentPicks } from './consent.ts';
-import { picksFor, setupBytes, totalWords, forFirstRun, needs, STAGE_JOBS, type OfferJob } from './offers.ts';
+import { deviceMemoryLabel, failedStages, picksFor, setupBytes, storageHeadroom, totalWords, forFirstRun, needsForDevice, STAGE_JOBS, type OfferJob } from './offers.ts';
 import { noEnrol, type Enrol } from './voicelearn.ts';
 import { kickSearch } from './search-kick.ts';
 import { keyState } from './api.ts';
@@ -52,6 +57,8 @@ export type VoiceFacts = {
   rows: Row[]; summary: string[]; totalLabel: string; device: string; onWiFi: boolean; setupStarted: boolean; setupFinished: boolean;
   mic: string; level: number; heard: string; route: string; talking: boolean; voicePicked: number; finishAsked: number;
   offers: OfferJob[]; runStages: string[]; voiceReady: boolean; hearingReady: boolean; enrol: Enrol;
+  /** Optional native device-capacity facts (bytes). Omitted or <= 0: the native recommendation and no storage block, exactly as before. */
+  memoryBytes?: number; freeStorageBytes?: number;
   /** Per model id: the state of the download the person pressed on its row (native: the setup row of its stage). */
   modelRuns?: ModelRun[];
   /** Per `<job>:<id>`: the test the person pressed on a row (native runs it: the model itself is needed). */
@@ -62,7 +69,7 @@ export type ModelTest = { key: string; state: string; line: string; ms: number }
 export const noVoice = (): VoiceFacts => ({ rows: [], summary: [], totalLabel: '', device: '', onWiFi: true, setupStarted: false, setupFinished: false, mic: 'unasked', level: 0, heard: '', route: '', talking: false, voicePicked: 0, finishAsked: 0, offers: [], runStages: [], voiceReady: false, hearingReady: false, enrol: noEnrol() });
 
 export type Onboarding = {
-  step: string; title: string; message: string; totalLabel: string; device: string; mic: string; heard: string; route: string; editionStatus: string; writingLine: string; editionError: string;
+  step: string; title: string; message: string; totalLabel: string; device: string; deviceTierLabel: string; storageWarning: string; canStartSetup: boolean; mic: string; heard: string; route: string; editionStatus: string; writingLine: string; editionError: string;
   editionTitle: string; editionIntro: string; editionAddress: string; card: string; cardBody: string; aim: string; askMobile: boolean; setupFinished: boolean; setupStarted: boolean;
   hearingOK: boolean; skipped: boolean; editionDone: boolean; level: number; rows: Row[]; summary: string[]; editionLines: string[]; talking: boolean; editing: boolean;
 };
@@ -207,8 +214,9 @@ function view(m: Mem, v: VoiceFacts, top: string, picks: Record<string, string>)
   if (m.step === 'mic') { if (v.mic === 'refused') message = MIC_REFUSED_LINE; else if (v.mic === 'silent') message = MIC_SILENT_LINE; }
   const heard = v.mic === 'heard' ? (v.heard === '' ? 'Your microphone is working.' : v.heard) : '';
   const { card, cardBody } = cardFor(m, v);
+  const headroom = storageHeadroom(v.offers, picks, v.freeStorageBytes, v.memoryBytes);
   return {
-    step: m.step, title: TITLES[m.step] ?? 'Make it yours', message, totalLabel: v.offers.length > 0 ? totalWords(setupBytes(v.offers, picks), v.onWiFi) : v.totalLabel, device: v.device, mic: v.mic, heard, route: v.route, editionStatus: m.status, writingLine: m.writingLine, editionError: m.error,
+    step: m.step, title: TITLES[m.step] ?? 'Make it yours', message, totalLabel: v.offers.length > 0 ? totalWords(setupBytes(v.offers, picks, v.memoryBytes), v.onWiFi) : v.totalLabel, device: v.device, deviceTierLabel: deviceMemoryLabel(v.memoryBytes), storageWarning: headroom.warning, canStartSetup: headroom.fits, mic: v.mic, heard, route: v.route, editionStatus: m.status, writingLine: m.writingLine, editionError: m.error,
     editionTitle: m.edition?.title ?? 'My edition', editionIntro: m.edition?.intro ?? '', editionAddress: EDIT, card, cardBody, aim: m.p.editionDone ? '' : 'Make it yours',
     askMobile: m.askMobile, setupFinished: v.setupFinished, setupStarted: v.setupStarted, hearingOK: m.hearingOK, skipped: m.p.skipped, editionDone: m.p.editionDone, level: v.level, rows: v.rows, summary: v.summary,
     editionLines: m.edition ? editionLines(m.edition) : [], talking: v.talking, editing: top === EDIT,
@@ -247,7 +255,7 @@ async function ready(env: Env, m: Mem, e: Edition, edit: boolean): Promise<void>
 }
 async function closeEdit(env: Env): Promise<void> { await env.closePage?.(EDIT); }
 
-export type Op = 'begin' | 'retry' | 'fallback' | 'mic' | 'micNext' | 'hearing' | 'topics' | 'talk' | 'topicsDone' | 'editionRetry' | 'editDone' | 'editLeave' | 'continueAnyway' | 'skip' | 'offer' | 'finishAsked' | 'learnDone' | 'micSkip';
+export type Op = 'begin' | 'retry' | 'retryFailed' | 'fallback' | 'mic' | 'micNext' | 'hearing' | 'topics' | 'talk' | 'topicsDone' | 'editionRetry' | 'editDone' | 'editLeave' | 'continueAnyway' | 'skip' | 'offer' | 'finishAsked' | 'learnDone' | 'micSkip';
 
 /** Mutation: one button. `arg` is the option of the op (mobile, stage, ok) and `topics` the page's list (one per line) on the done sends. The answer is the page after it. */
 export async function onboardingAct(op: string, arg: string, topics: string, top: string, env: Env): Promise<Onboarding> {
@@ -263,20 +271,45 @@ export async function onboardingAct(op: string, arg: string, topics: string, top
       if (m.step === 'setup' && f.setupStarted && !f.setupFinished) break;                                                    // O2: running
       const shown = forFirstRun(f.offers);                                                                                    // a withheld option is not the first run's
       if (shown.length === 0) { m.message = NO_OFFERS_LINE; break; }                                                       // O19: nothing was shown, so nothing is fetched
+      const kept = await consentPicks(env.storage);
+      const headroom = storageHeadroom(shown, kept, f.freeStorageBytes, f.memoryBytes);
+      if (!headroom.fits) { m.message = headroom.warning; break; }                                                           // never start a doomed download
       if (!f.onWiFi && arg !== 'true') { m.step = 'setup'; m.askMobile = true; m.message = ''; break; }                      // O2
       // What was shown is what is fetched (O18, O19): the chosen option of every job of the two voice groups (the person's pick, else the one recommended for this phone), each as the one stage it runs in, and the voice-print model beside them. Never the configurator, never a stage that was not shown.
-      const kept = await consentPicks(env.storage);
       let agreed = true;
-      try { agreed = (await env.agree?.(!f.onWiFi, shown.map((j) => needs(j, kept)?.id).filter((x): x is string => !!x))) !== false; } catch { agreed = false; }
+      try { agreed = (await env.agree?.(!f.onWiFi, shown.map((j) => needsForDevice(j, kept, f.memoryBytes)?.id).filter((x): x is string => !!x))) !== false; } catch { agreed = false; }
       if (!agreed) { m.message = NOT_RECORDED_LINE; break; }                                                                   // the agreement is on disk before anything is fetched
       m.askMobile = false; m.step = 'setup'; m.message = ''; m.p.skipped = false;
       await save(env, m);
-      const picks = picksFor(shown, ['voice', 'voice-rest', 'search'], await consentPicks(env.storage));
+      const picks = picksFor(shown, ['voice', 'voice-rest', 'search'], kept, f.memoryBytes);
       const stages = STAGE_JOBS.filter((j) => j in picks);
       const speaker = shown.some((j) => j.job === 'speaker' && j.options.some((o) => !o.ready));
       await dev(env, 'obSetupBegin', { only: true, stages, picks, speaker });
       // The search embedding model is not a voice-setup stage: its own pass fetches it, after the agreement above.
       if (shown.some((j) => j.group === 'search')) await env.kickSearch?.(env.storage);
+      break;
+    }
+    case 'retryFailed': {
+      if (m.step !== 'setup') break;
+      const f = await facts(env);
+      const failed = failedStages(f.rows);
+      if (failed.length === 0) break;
+      const shown = forFirstRun(f.offers);
+      const kept = await consentPicks(env.storage);
+      const headroom = storageHeadroom(shown, kept, f.freeStorageBytes, f.memoryBytes);
+      if (!headroom.fits) { m.message = headroom.warning; break; }                                                           // never restart a doomed download when space is short
+      const devicePicks = picksFor(shown, ['voice', 'voice-rest', 'search'], kept, f.memoryBytes);
+      const stages = STAGE_JOBS.filter((j) => failed.includes(j) && j in devicePicks);
+      if (stages.length === 0) break;
+      m.message = '';
+      if (f.setupStarted && !f.setupFinished) {
+        // Native VoiceSetup ignores obSetupBegin while a run is live; deliver per-stage obSetupRetry to each failed/stalled stage instead.
+        for (const st of stages) await dev(env, 'obSetupRetry', { stage: st });
+      } else {
+        const picks: Record<string, string> = {};
+        for (const st of stages) picks[st] = devicePicks[st];
+        await dev(env, 'obSetupBegin', { only: true, stages, picks, speaker: false });
+      }
       break;
     }
     case 'retry': if (m.step === 'setup') await dev(env, 'obSetupRetry', { stage: arg }); break;

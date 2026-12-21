@@ -15,17 +15,17 @@ import { accountGeneration, nativeLater } from './api.ts';
 import { kickSearch, testSearch } from './search-kick.ts';
 import { clock } from './clock.ts';   // the time a data source may know: the device's own, handed in as a fact
 import { noVoice, type ModelTest, type VoiceFacts } from './onboarding.ts';
-import { forFirstRun, needs, setupBytes, sizeLabel, STAGE_JOBS, type OfferJob, type Option } from './offers.ts';
+import { deviceMemoryLabel, forFirstRun, needsForDevice, requiredStorageBytes, selectForDevice, setupBytes, sizeLabel, storageHeadroom, STAGE_JOBS, type OfferJob, type Option } from './offers.ts';
 
 export { sizeLabel };
 export type ModelRow = {
   id: string; job: string; section: string; name: string; size: string; tag: string; source: string; credit: string; note: string; state: string; line: string; progress: number;
-  canDownload: boolean; canUse: boolean; canRemove: boolean; canTest: boolean; downloadLabel: string; mobileLine: string; testing: boolean; testLine: string;
+  canDownload: boolean; canUse: boolean; canRemove: boolean; canTest: boolean; downloadLabel: string; mobileLine: string; storageLine: string; testing: boolean; testLine: string;
 };
 export type ModelSection = { section: string; tab: string; job: string; title: string; why: string; options: ModelRow[] };
 export type ModelTab = { id: string; title: string };
 export type FirstLine = { id: string; text: string; credit: string };
-export type ModelsView = { tabs: ModelTab[]; jobs: ModelSection[]; rev: number; voiceReady: boolean; hearingReady: boolean; setupTotal: string; voiceNote: string; lines: FirstLine[]; voiceOffer: ModelRow[] };
+export type ModelsView = { tabs: ModelTab[]; jobs: ModelSection[]; rev: number; voiceReady: boolean; hearingReady: boolean; setupTotal: string; voiceNote: string; deviceTierLabel: string; deviceNote: string; storageWarning: string; canStartSetup: boolean; lines: FirstLine[]; voiceOffer: ModelRow[] };
 
 /** One tab per kind of model, in plain words; each job's sections sit on its tab. */
 const TABS: [string, string, string[]][] = [
@@ -65,6 +65,10 @@ function row(f: VoiceFacts, j: OfferJob, o: Option, section: string, blocked: bo
   const failed = !o.ready && !running && run?.state === 'failed';
   const state = running ? 'downloading' : o.ready ? (o.inUse ? 'inuse' : 'ready') : failed ? 'failed' : 'none';
   const waits = !o.ready && !running && stage && blocked;
+  const freeKnown = typeof f.freeStorageBytes === 'number' && Number.isFinite(f.freeStorageBytes) && f.freeStorageBytes > 0;
+  const optionHeadroom = requiredStorageBytes(o.bytes);
+  const noSpace = freeKnown && !o.ready && !running && optionHeadroom > f.freeStorageBytes!;
+  const storageLine = noSpace ? `This download needs about ${sizeLabel(optionHeadroom)} of free space, and this phone has about ${sizeLabel(f.freeStorageBytes!)} free. Free up about ${sizeLabel(optionHeadroom - f.freeStorageBytes!)} first.` : '';
   const line = state === 'downloading' ? (run!.state === 'downloading' && run!.progress > 0 ? `Downloading, ${Math.round(run!.progress * 100)}%` : 'Getting ready')
     : state === 'inuse' ? 'In use' : state === 'ready' ? 'On this phone' : state === 'failed' ? (run!.line || 'The download did not finish.') : waits ? 'Waiting for the download in progress' : 'Not downloaded';
   const testing = !!test && (test.state === 'recording' || test.state === 'working' || test.state === 'testing');
@@ -72,9 +76,9 @@ function row(f: VoiceFacts, j: OfferJob, o: Option, section: string, blocked: bo
   const tag = [o.recommended ? 'Recommended for this phone' : '', o.withheld ? 'Optional' : ''].filter(Boolean).join('. ');
   return {
     id: o.id, job: j.job, section, name: o.model, size: o.sizeLabel, tag, source: j.host, credit: o.credit ?? '', note: o.note ?? '', state, line, progress: state === 'downloading' ? (run?.progress ?? 0) : 0,
-    canDownload: !o.ready && !running && !waits, canUse: o.ready && !o.inUse && section !== 'speaker' && section !== 'search', canRemove: o.removable === true && o.ready,
+    canDownload: !o.ready && !running && !waits && !noSpace, canUse: o.ready && !o.inUse && section !== 'speaker' && section !== 'search', canRemove: o.removable === true && o.ready,
     canTest: o.ready && !testing, downloadLabel: f.onWiFi ? 'Download' : 'Download on mobile data',
-    mobileLine: f.onWiFi ? '' : `You are on mobile data. This will use about ${sizeLabel(o.bytes)} of your plan.`, testing, testLine,
+    mobileLine: f.onWiFi ? '' : `You are on mobile data. This will use about ${sizeLabel(o.bytes)} of your plan.`, storageLine, testing, testLine,
   };
 }
 
@@ -92,10 +96,17 @@ export function modelsView(f: VoiceFacts, searchPresent: boolean | null, rev: nu
     jobs.push({ section, tab: tabOf(section), job: j.job, title, why, options: mine.map((o) => row(f, j, o, section, blocked)) });
   }
   const first = firstRunLines(f, picks);
+  const headroom = storageHeadroom(offers, picks, f.freeStorageBytes, f.memoryBytes);
+  const deviceTierLabel = deviceMemoryLabel(f.memoryBytes);
+  const freeKnown = typeof f.freeStorageBytes === 'number' && Number.isFinite(f.freeStorageBytes) && f.freeStorageBytes > 0;
+  const deviceParts = [deviceTierLabel, freeKnown ? `About ${sizeLabel(f.freeStorageBytes!)} of storage is free` : ''].filter((x) => x !== '');
+  const deviceNote = deviceParts.length > 0 ? `${deviceParts.join(' · ')}.` : '';
   const voiceJob = offers.find((j) => j.job === 'voice');
-  const rec = voiceJob ? forFirstRun([voiceJob])[0]?.options.find((o) => o.recommended) : undefined;
+  const voiceFirst = voiceJob ? forFirstRun([voiceJob])[0] : undefined;
+  const rec = voiceFirst ? selectForDevice(voiceFirst, picks, f.memoryBytes) : undefined;
   return {
     tabs: TABS.filter((t) => jobs.some((s) => s.tab === t[0])).map((t) => ({ id: t[0], title: t[1] })), jobs, rev, voiceReady: f.voiceReady, hearingReady: f.hearingReady, setupTotal: first.total, lines: first.lines,
+    deviceTierLabel, deviceNote, storageWarning: headroom.warning, canStartSetup: headroom.fits,
     voiceNote: offers.some((j) => j.job === 'voice') && !forFirstRun(offers).some((j) => j.job === 'voice') ? VOICE_NOTE : '',
     voiceOffer: voiceJob && rec ? [row(f, voiceJob, rec, 'voice', blocked)] : [],
   };
@@ -106,10 +117,10 @@ export function firstRunLines(f: VoiceFacts, picks: Record<string, string>): { l
   const shown = forFirstRun(f.offers).filter((j) => j.group !== 'search');
   const seen = new Set<string>(); const lines: FirstLine[] = [];
   for (const j of shown) {
-    const o = needs(j, picks);
+    const o = needsForDevice(j, picks, f.memoryBytes);
     if (o && !seen.has(o.id)) { seen.add(o.id); lines.push({ id: o.id, text: `${o.model}, ${o.sizeLabel}`, credit: o.credit ?? '' }); }
   }
-  const bytes = setupBytes(f.offers, picks);
+  const bytes = setupBytes(f.offers, picks, f.memoryBytes);
   return { lines, total: bytes === 0 ? '' : sizeLabel(bytes) };
 }
 

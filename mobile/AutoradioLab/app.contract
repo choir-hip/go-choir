@@ -455,6 +455,7 @@ component Autoradio
     obBegin
     obBeginMobile
     obRetry
+    obRetryFailed
     obFallback
     obMic
     obMicNext

@@ -1,10 +1,10 @@
 // First run under bun test: the steps, their order and what is kept (O1 to O14), against a fake voice side and a fake storage.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { onboardingAct, onboardingPage, forgetOnboarding, wipeOnboarding, parseProgress, startStep, noVoice, PROGRESS_FILE, EDIT, SETUP,
-  MIC_REFUSED_LINE, MIC_SILENT_LINE, TALK_REFUSED_LINE, HEARING_AGAIN_LINE, type Env, type VoiceFacts, type Device } from './onboarding.ts';
+  MIC_REFUSED_LINE, MIC_SILENT_LINE, TALK_REFUSED_LINE, HEARING_AGAIN_LINE, type Env, type VoiceFacts, type Device, type Row } from './onboarding.ts';
 import { resetSeam, nextGeneration, bindNative } from './api.ts';
 import { firstRunOver, liveEnv, NOT_RECORDED_LINE } from './onboarding.ts';
-import type { OfferJob } from './offers.ts';
+import { requiredStorageBytes, type OfferJob } from './offers.ts';
 import { consentPick, forgetConsent } from './consent.ts';
 import { FAILED_LINE, type Writer } from './edition-writer.ts';
 
@@ -303,6 +303,99 @@ describe('the voice learning step and the choices', () => {
     await consentPick('voice', 'kokoro-x', storage);
     await act('begin');
     expect(calls.find((c) => c.op === 'obSetupBegin')?.args).toEqual({ only: true, stages: ['bounds'], picks: { bounds: 'gate' }, speaker: false });
+  });
+});
+
+const GIB = 1024 * 1024 * 1024;
+const rowOf = (stage: string, state: string): Row => ({ stage, name: stage, model: stage, sizeLabel: '1 MB', state, statusLine: '', numbers: '', progress: 0, isFallback: false, canRetry: false, canFallback: false });
+describe('device-aware setup and resumable retry', () => {
+  test('O22 begin refuses a doomed download when known free storage is short, saying the plain-language warning, and records no agreement', async () => {
+    const big = (job: string, group: string, id: string, bytes: number, extra: Partial<OfferJob['options'][number]> = {}): OfferJob => ({ job, group, host: 'H', options: [{ id, model: id, bytes, sizeLabel: '1 GB', recommended: true, ready: false, ...extra }] });
+    const offers = [big('voice', 'voice', 'v', 1_000_000_000)];
+    const required = requiredStorageBytes(1_000_000_000);
+    const agreed: string[][] = [];
+    const e = env({ agree: async (_m, ids) => { agreed.push(ids ?? []); } });
+    v = { ...v, offers };
+    expect((await onboardingPage(v, 0, SETUP, env())).canStartSetup).toBe(true);            // no storage facts yet: not blocked
+    forgetOnboarding(); files.clear(); calls = []; agreed.length = 0;
+    v = { ...v, offers, freeStorageBytes: required - 1 };
+    const refused = await act('begin', '', '', SETUP, e);
+    expect(refused.step).toBe('welcome'); expect(refused.canStartSetup).toBe(false);
+    expect(refused.storageWarning).toContain('free space'); expect(refused.message).toBe(refused.storageWarning);
+    expect(calls.filter((c) => c.op === 'obSetupBegin').length).toBe(0); expect(agreed).toEqual([]); expect(files.size).toBe(0);
+    v = { ...v, offers, freeStorageBytes: required };
+    const exact = await act('begin', '', '', SETUP, e);
+    expect(exact.canStartSetup).toBe(true); expect(exact.storageWarning).toBe('');
+    expect(calls.filter((c) => c.op === 'obSetupBegin').length).toBe(1); expect(agreed.length).toBe(1);
+  });
+  test('O23 without memory or storage facts the page is exactly as before: empty device label, no warning, setup starts', async () => {
+    const page = await onboardingPage(v, 0, SETUP, env());
+    expect(page).toMatchObject({ deviceTierLabel: '', storageWarning: '', canStartSetup: true });
+    const started = await act('begin');
+    expect(started.step).toBe('setup'); expect(ops()).toContain('obSetupBegin');
+  });
+  test('O24 begin chooses and agrees to the device-aware fitting model, not the recommendation that is too heavy', async () => {
+    const asked: string[][] = [];
+    const voice: OfferJob = { job: 'voice', group: 'voice', host: 'H', options: [
+      { id: 'big', model: 'Big', bytes: 900_000_000, sizeLabel: '900 MB', recommended: true, ready: false, minMemoryBytes: 8 * GIB },
+      { id: 'small', model: 'Small', bytes: 200_000_000, sizeLabel: '200 MB', recommended: false, ready: false, minMemoryBytes: 2 * GIB },
+    ] };
+    v = { ...v, offers: [voice], memoryBytes: 4 * GIB };
+    const page = await onboardingPage(v, 0, SETUP, env());
+    expect(page.deviceTierLabel).toBe('This phone · 4 GB memory');
+    await act('begin', '', '', SETUP, env({ agree: async (_m, ids) => { asked.push(ids ?? []); } }));
+    expect(calls.find((c) => c.op === 'obSetupBegin')?.args).toEqual({ only: true, stages: ['voice'], picks: { voice: 'small' }, speaker: false });
+    expect(asked).toEqual([['small']]);
+  });
+  test('O25 retryFailed enforces storage headroom, uses obSetupRetry during an active run, and uses obSetupBegin with device-aware picks when idle', async () => {
+    const make = (job: string, group: string, id: string, bytes: number, extra: Partial<OfferJob['options'][number]> = {}): OfferJob => ({ job, group, host: 'H', options: [{ id, model: id, bytes, sizeLabel: '1 MB', recommended: true, ready: false, ...extra }] });
+    const voice: OfferJob = { job: 'voice', group: 'voice', host: 'H', options: [
+      { id: 'big', model: 'big', bytes: 900_000_000, sizeLabel: '900 MB', recommended: true, ready: false, minMemoryBytes: 8 * GIB },
+      { id: 'small', model: 'small', bytes: 200_000_000, sizeLabel: '200 MB', recommended: false, ready: false, minMemoryBytes: 2 * GIB },
+    ] };
+    v = { ...v, offers: [voice, make('transcriber', 'voice-rest', 'ear', 500_000_000), make('bounds', 'voice-rest', 'gate', 2_000_000), make('responder', 'voice-rest', 'lm', 600_000_000)], memoryBytes: 4 * GIB };
+    await act('begin'); calls = [];
+    // short on free storage: refuses and fires neither obSetupRetry nor obSetupBegin
+    v = { ...v, setupStarted: true, setupFinished: false, freeStorageBytes: 100_000_000, rows: [rowOf('voice', 'failed'), rowOf('transcriber', 'ready'), rowOf('bounds', 'stalled'), rowOf('responder', 'downloading')] };
+    const blocked = await act('retryFailed');
+    expect(blocked.step).toBe('setup');
+    expect(blocked.canStartSetup).toBe(false);
+    expect(blocked.message).toContain('free space');
+    expect(calls.filter((c) => c.op === 'obSetupRetry' || c.op === 'obSetupBegin').length).toBe(0);
+    // active native run (setupStarted && !setupFinished) with enough space: uses per-stage obSetupRetry for failed/stalled stages only (native ignores obSetupBegin while running)
+    v = { ...v, freeStorageBytes: 5 * GIB };
+    const live = await act('retryFailed');
+    expect(live.step).toBe('setup');
+    expect(live.message).toBe('');
+    expect(calls.filter((c) => c.op === 'obSetupBegin').length).toBe(0);
+    expect(calls.filter((c) => c.op === 'obSetupRetry')).toEqual([{ op: 'obSetupRetry', args: { stage: 'voice' } }, { op: 'obSetupRetry', args: { stage: 'bounds' } }]);
+    // idle run (!setupStarted) with failed/stalled rows and enough space: starts fresh obSetupBegin for only failed/stalled stages with device-aware picks
+    calls = [];
+    v = { ...v, setupStarted: false, setupFinished: false, rows: [rowOf('voice', 'failed'), rowOf('transcriber', 'ready'), rowOf('bounds', 'stalled'), rowOf('responder', 'ready')] };
+    const idle = await act('retryFailed');
+    expect(idle.step).toBe('setup');
+    expect(idle.message).toBe('');
+    expect(calls.filter((c) => c.op === 'obSetupRetry').length).toBe(0);
+    expect(calls.filter((c) => c.op === 'obSetupBegin')).toEqual([{ op: 'obSetupBegin', args: { only: true, stages: ['voice', 'bounds'], picks: { voice: 'small', bounds: 'gate' }, speaker: false } }]);
+    // nothing failed: retryFailed starts nothing
+    calls = []; v = { ...v, rows: [rowOf('voice', 'ready'), rowOf('bounds', 'ready')] };
+    await act('retryFailed');
+    expect(calls.filter((c) => c.op === 'obSetupBegin' || c.op === 'obSetupRetry').length).toBe(0);
+    // not on the setup step: does nothing
+    await act('skip'); calls = []; v = { ...v, rows: [rowOf('voice', 'failed')] };
+    await act('retryFailed');
+    expect(calls.filter((c) => c.op === 'obSetupBegin' || c.op === 'obSetupRetry').length).toBe(0);
+  });
+  test('O26 sign-out wipes the run and device facts are not kept: the next listener starts fresh with no stale label or warning', async () => {
+    v = { ...v, memoryBytes: 8 * GIB, freeStorageBytes: 1 };
+    await act('topics');
+    const stored = new TextDecoder().decode(files.get(PROGRESS_FILE)!);
+    expect(stored).not.toContain('memoryBytes'); expect(stored).not.toContain('freeStorageBytes');
+    await wipeOnboarding(storage);
+    expect(files.has(PROGRESS_FILE)).toBe(false);
+    v = { ...noVoice(), offers: v.offers };
+    const page = await onboardingPage(v, 0, SETUP, env());
+    expect(page).toMatchObject({ step: 'welcome', deviceTierLabel: '', storageWarning: '', canStartSetup: true });
   });
 });
 

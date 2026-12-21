@@ -30,6 +30,8 @@ members Autoradio
     send obm = onboardingAct("begin", "true", "", pg.top)
   action obRetry(stage: string)
     send obm = onboardingAct("retry", stage, "", pg.top)
+  action obRetryFailed
+    send obm = onboardingAct("retryFailed", "", "", pg.top)
   action obFallback(stage: string)
     send obm = onboardingAct("fallback", stage, "", pg.top)
   action obMic

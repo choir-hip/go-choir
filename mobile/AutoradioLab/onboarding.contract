@@ -9,10 +9,10 @@
 // The mark: the TetraMark and the alive wait are lane 9's. `ob-mark-slot` and `ob-wait-slot` hold the spine's Mark glyph.
 //
 // testIds: signin, signin-intro, signin-waiting, signin-or, signin-cancel, signin-close, signin-message, signup-email, signup-consent, signup-privacy, signup-terms, signup-create;
-//   ob-steps, ob-mark-slot, ob-begin, ob-begin-mobile, ob-skip, ob-row-<stage>, ob-retry-<stage>, ob-fallback-<stage>,
+//   ob-steps, ob-mark-slot, ob-begin, ob-begin-mobile, ob-skip, ob-row-<stage>, ob-retry-<stage>, ob-retry-failed, ob-fallback-<stage>,
 //   ob-summary, ob-mic-ask, ob-mic-level, ob-heard, ob-mic-next, ob-route, ob-hearing-yes, ob-hearing-no, ob-topics-start,
 //   ob-topics, ob-explainer, edit-edition, edit-edition-done, edit-edition-link, edit-edition-retry, edit-edition-leave, ob-topic-<label>, ob-topic-open-<label>, ob-trow-<row key>, ob-topic-input, ob-topic-add, ob-selection, ob-talk, ob-topics-done, ob-wait-slot, ob-writing-line,
-//   ob-edition-retry, ob-continue-anyway, ob-edition, ob-edition-open, ob-start-radio, firstrun-card, firstrun-open.
+//   ob-edition-retry, ob-continue-anyway, ob-edition, ob-edition-open, ob-start-radio, firstrun-card, firstrun-open, ob-setup-device-tier, ob-setup-storage-warning, ob-mobile-storage-warning.
 use Theme, ChoirAuth, Onboarding from "@choir/autoradio"
 use Card, PaperCard, PageScroll, Btn, ListGroup, SelectMark, PageHeader, dyn from "./ui.contract"
 use Mark from "./mark.contract"
@@ -327,6 +327,7 @@ component OnboardingPage
     openPage: action
     obBegin: action
     obBeginMobile: action
+    obRetryFailed: action
     obMic: action
     obMicNext: action
     obMicSkip: action
@@ -346,6 +347,7 @@ component OnboardingPage
   derive markState = ob.step == "writing" ? "holding" : (ob.step == "topics" and ob.talking) ? "listening" : "idle"
   derive beginLabel = ob.setupStarted ? "Continue voice setup" : "Set up the voice"
   derive deviceLine = ob.device == "" ? "Choosing the models that fit this phone." : `Chosen for this phone: ${ob.device}.`
+  derive failedRows = ob.rows.filter(r => r.state == "failed" or r.state == "stalled").length
   derive micLabel = ob.mic == "unasked" ? "Continue" : "Try again"
   derive eyebrow = ob.step == "done" ? "ALL SET" : ob.step == "skipped" ? "WHEN YOU ARE READY" : `STEP ${n} OF 4`
   view
@@ -399,13 +401,22 @@ component OnboardingPage
             column padding=18 gap=10
               text "You are on mobile data." font-weight=600 font-size="-exact-body" font-family=th.fontHead
               text ob.totalLabel font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted
+              if ob.storageWarning != ""
+                text ob.storageWarning testId="ob-mobile-storage-warning" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
               button press=obBeginMobile testId="ob-begin-mobile" appearance="none"
                 Btn(label="Download anyway", primary=true, wide=true)
         if ob.askMobile == false
           text ob.totalLabel font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="ob-total"
           text deviceLine font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+          if ob.deviceTierLabel != ""
+            text ob.deviceTierLabel testId="ob-setup-device-tier" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+          if ob.storageWarning != ""
+            text ob.storageWarning testId="ob-setup-storage-warning" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
           for r in ob.rows key=r.stage
             SetupRowItem(stage=r.stage, name=r.name, model=r.model, sizeLabel=r.sizeLabel, state=r.state, progress=r.progress, statusLine=r.statusLine, numbers=r.numbers, isFallback=r.isFallback, canRetry=r.canRetry, canFallback=r.canFallback, compact=false)
+          if failedRows > 0
+            button press=obRetryFailed testId="ob-retry-failed" appearance="none"
+              Btn(label="Try the failed models again", primary=false, wide=true)
           text "You can leave this page. The paper keeps playing, and setup carries on." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
           button press=obSkip testId="ob-skip" appearance="none" padding=10
             text "Skip for now" font-family=th.fontAction font-size="-exact-subheadline" color=th.muted font-weight=600

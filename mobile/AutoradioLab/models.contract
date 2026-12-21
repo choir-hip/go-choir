@@ -1,8 +1,8 @@
 // Settings > Voice and models: every model of every job on one page (models.ts). A section per job; a row per option of the model list: its name and size, who it comes from and its licence line, whether it is recommended
 // for this phone, its true state (not downloaded, downloading with its progress, on the phone, in use, failed), and the buttons that fit the state: Download (the press IS the agreement to that model's files), Use, Test, Remove.
 // A test result shows under its row. Nothing downloads without a press on a row.
-// testIds: md-<section>, md-<section>-<id>, md-name-<section>-<id>, md-line-<section>-<id>, md-credit-<section>-<id>, md-note-<section>-<id>, md-mobile-<section>-<id>, md-download-<section>-<id>,
-//   md-use-<section>-<id>, md-test-<section>-<id>, md-remove-<section>-<id>, md-test-result-<section>-<id>; the first run: md-first-lines, md-first-line-<id>, md-first-total, md-voice-offer-<id>.
+// testIds: md-<section>, md-<section>-<id>, md-name-<section>-<id>, md-line-<section>-<id>, md-credit-<section>-<id>, md-note-<section>-<id>, md-mobile-<section>-<id>, md-space-<section>-<id>, md-download-<section>-<id>,
+//   md-use-<section>-<id>, md-test-<section>-<id>, md-remove-<section>-<id>, md-test-result-<section>-<id>, md-device-note, md-storage-warning, md-offer-storage-warning, md-offer-space-<id>; the first run: md-first-lines, md-first-line-<id>, md-first-total, md-voice-offer-<id>.
 use Theme from "@choir/autoradio"
 use ModelsView from "./models-types.contract"
 use VoiceCards, VoiceCard from "@choir/autoradio"
@@ -43,6 +43,8 @@ component ModelRowFace
                 text o.credit testId=`md-credit-${s.section}-${o.id}` font-family=th.fontLabel font-size="-exact-caption1" line-height=1.35 color=th.muted
               if o.canDownload and o.mobileLine != ""
                 text o.mobileLine testId=`md-mobile-${s.section}-${o.id}` font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
+              if o.storageLine != ""
+                text o.storageLine testId=`md-space-${s.section}-${o.id}` font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
               row gap=16 align-items="center"
                 if o.canDownload
                   if o.mobileLine == ""
@@ -90,6 +92,10 @@ component ModelsFirstLines
         for l in dl.lines key=l.id
           text l.text testId=`md-first-line-${l.id}` font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
         text `Everything above: ${dl.setupTotal}` testId="md-first-total" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+    if dl.deviceNote != ""
+      text dl.deviceNote testId="md-device-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+    if dl.storageWarning != ""
+      text dl.storageWarning testId="md-storage-warning" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
 
 // The signed-out first run: the one voice download, with its size and one press (the press is the agreement to that voice's files).
 component ModelsVoiceOffer
@@ -99,6 +105,8 @@ component ModelsVoiceOffer
     mdDownload: action
     mdDownloadMobile: action
   view
+    if dl.storageWarning != ""
+      text dl.storageWarning testId="md-offer-storage-warning" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
     for o in dl.voiceOffer key=o.id
       column testId=`md-voice-offer-${o.id}` width="100%" gap=6
         text `${o.name}, ${o.size} from ${o.source}. These are data files, not apps.` font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.muted
@@ -106,6 +114,8 @@ component ModelsVoiceOffer
           text o.credit font-family=th.fontLabel font-size="-exact-caption1" line-height=1.35 color=th.muted
         if o.state == "downloading" or o.state == "failed"
           text o.line font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
+        if o.storageLine != ""
+          text o.storageLine testId=`md-offer-space-${o.id}` font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
         if o.canDownload and o.mobileLine == ""
           button press=mdDownload("voice", o.id) testId=`md-offer-download-${o.id}` appearance="none"
             Btn(label=o.downloadLabel, primary=false, wide=true)

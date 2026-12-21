@@ -16,12 +16,16 @@
 //  M12 Nothing starts when the agreement could not be recorded.
 //  M13 No word on the page sends the person to another page for a download or for its size.
 //  M14 The first run's lines are the recommended option of each job, the total counts each file once; a withheld option is not the first run's.
+//  M17 Device facts: the device tier label is plain and empty when unknown; deviceNote says what the phone has; canStartSetup is true without storage facts.
+//  M18 Storage headroom is surfaced as a warning and blocks setup only when free storage is explicitly too small; the exact boundary passes; omitted storage is unchanged.
+//  M19 A row whose option's own headroom does not fit known free space cannot download, says how much space is needed, and pressing it records no agreement and starts nothing.
+//  M20 First-run lines and the signed-out voice offer follow the device-aware selection when memory is known, and stay exactly as before when it is not.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { modelsAct, modelsView, firstRunLines, forgetModelTests } from './models.ts';
 import { onKickSearch, onTestSearch } from './search-kick.ts';
 import { consentPicks, forgetConsent, modelsAgreement, CONSENT_FILE } from './consent.ts';
 import { noVoice, type VoiceFacts } from './onboarding.ts';
-import { sizeLabel, type OfferJob, type Option } from './offers.ts';
+import { requiredStorageBytes, sizeLabel, type OfferJob, type Option } from './offers.ts';
 import { bindNative, nextGeneration, resetSeam } from './api.ts';
 
 const files = new Map<string, Uint8Array>();
@@ -239,5 +243,69 @@ describe('the first run', () => {
   });
   test('M14 a pick the person made in Voice and models is the first run\'s line', () => {
     expect(firstRunLines(f, { transcriber: 'ear-one' }).lines[0].text).toBe('Ear one, 481 MB');
+  });
+});
+
+const GIB = 1024 * 1024 * 1024;
+describe('device-aware models', () => {
+  test('M17 the device tier label is plain and empty without memory facts; deviceNote names the phone; setup can start without storage facts', () => {
+    const unknown = view({ ...f });
+    expect(unknown.deviceTierLabel).toBe(''); expect(unknown.deviceNote).toBe(''); expect(unknown.storageWarning).toBe(''); expect(unknown.canStartSetup).toBe(true);
+    const pro: VoiceFacts = { ...f, memoryBytes: 8 * GIB, freeStorageBytes: 20_000_000_000 };
+    const v = view(pro);
+    expect(v.deviceTierLabel).toBe('This phone · 8 GB memory');
+    expect(v.deviceNote).toContain('This phone · 8 GB memory');
+    expect(v.deviceNote).toContain('20.0 GB');
+    expect(v.storageWarning).toBe(''); expect(v.canStartSetup).toBe(true);
+  });
+  test('M18 tight free storage is a plain warning with the needed and free amounts; exact headroom passes; omitted storage never blocks', () => {
+    const needed = requiredStorageBytes(600_000_000 + 2_000_000 + 351_000_000 + 640_000_000 + 8_000_000);
+    const exact: VoiceFacts = { ...f, freeStorageBytes: needed };
+    expect(view(exact)).toMatchObject({ storageWarning: '', canStartSetup: true });
+    const tight: VoiceFacts = { ...f, freeStorageBytes: needed - 1 };
+    const v = view(tight);
+    expect(v.canStartSetup).toBe(false);
+    expect(v.storageWarning).toContain('free space');
+    expect(v.storageWarning).toContain(sizeLabel(needed));
+    expect(v.storageWarning).toContain(sizeLabel(needed - 1));
+    expect(view({ ...f, freeStorageBytes: 0 })).toMatchObject({ storageWarning: '', canStartSetup: true });
+  });
+  test('M19 a row that does not fit known free storage cannot download, says how much space is needed, and pressing it records nothing and starts nothing', async () => {
+    const bigNeeded = requiredStorageBytes(600_000_000);
+    const tight: VoiceFacts = { ...f, freeStorageBytes: bigNeeded - 1 };
+    const v = view(tight);
+    const big = row(v, 'transcriber', 'ear-two');
+    expect(big.canDownload).toBe(false);
+    expect(big.storageLine).toContain(sizeLabel(bigNeeded));
+    expect(big.storageLine).toContain('free space');
+    expect(row(v, 'bounds', 'gate').canDownload).toBe(true);     // its small headroom still fits
+    await modelsAct('download', 'transcriber', 'ear-two', tight, storage);
+    expect(begins().length).toBe(0); expect(files.size).toBe(0);
+    expect((await modelsAgreement(storage, 'ear-two')).ok).toBe(false);
+    const exact: VoiceFacts = { ...f, freeStorageBytes: bigNeeded };
+    expect(row(view(exact), 'transcriber', 'ear-two').canDownload).toBe(true);
+  });
+  test('M20 first-run lines and the signed-out voice offer choose the fitting model when memory is known, and chosen() when it is not', () => {
+    const withMemory = (): OfferJob[] => [
+      { job: 'voice', group: 'voice', host: 'Example Hub', options: [opt('voice-big', 'Big voice', 800_000_000, { recommended: true, minMemoryBytes: 8 * GIB }), opt('voice-small', 'Small voice', 200_000_000, { minMemoryBytes: 2 * GIB })] },
+      { job: 'transcriber', group: 'voice-rest', host: 'Example Hub', options: [opt('ear', 'Ear', 500_000_000, { recommended: true })] },
+    ];
+    const compact: VoiceFacts = { ...f, offers: withMemory(), memoryBytes: 4 * GIB };
+    const l = firstRunLines(compact, {});
+    expect(l.lines.map((x) => x.text)).toEqual(['Small voice, 200 MB', 'Ear, 500 MB']);
+    expect(l.total).toBe('700 MB');
+    const v = view(compact);
+    expect(v.voiceOffer.map((o) => o.id)).toEqual(['voice-small']);
+    const unknown = firstRunLines({ ...f, offers: withMemory() }, {});
+    expect(unknown.lines.map((x) => x.text)).toEqual(['Big voice, 800 MB', 'Ear, 500 MB']);
+    expect(view({ ...f, offers: withMemory() }).voiceOffer.map((o) => o.id)).toEqual(['voice-big']);
+  });
+  test('M21 a blocked download records no agreement; after sign-out and with fresh facts without device telemetry the page behaves as before', async () => {
+    const tight: VoiceFacts = { ...f, freeStorageBytes: requiredStorageBytes(351_000_000) - 1 };
+    await modelsAct('download', 'voice', 'zeta', tight, storage);
+    expect(files.has(CONSENT_FILE)).toBe(false); expect(begins().length).toBe(0);
+    forgetModelTests();
+    const fresh = view({ ...f });
+    expect(fresh.canStartSetup).toBe(true); expect(fresh.storageWarning).toBe(''); expect(fresh.deviceTierLabel).toBe('');
   });
 });
