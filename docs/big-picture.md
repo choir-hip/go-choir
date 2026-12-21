@@ -527,6 +527,26 @@ primitive and a three-month execution arc:
   - [design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md](design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md)
   - [design/texture-as-layout-and-visual-surface-2026-12-21.md](design/texture-as-layout-and-visual-surface-2026-12-21.md)
   - [design/autoradio-broadcast-stream-research-2026-12-21.md](design/autoradio-broadcast-stream-research-2026-12-21.md)
+  - [design/capture-desk-entity-visuals-and-exact-textures-2026-12-21.md](design/capture-desk-entity-visuals-and-exact-textures-2026-12-21.md)
+
+## 10-Day Finish-Strong Plan, App Versions 1.2–1.5, Free Tier & Onboarding, and App Store Exact Rules (owner, 2026-12-21)
+
+Updated 2026-12-21 immediately after **Autoradio 1 v1.1 (Build `510786`)** entered App Review (`WAITING_FOR_REVIEW`, with automated ASC release CLI and 40 Rothko/Gzhel screenshots + 29.5s App Preview). Goal: finish the final 10 days of 2026 strong at a **~2 App Store releases per week** cadence while server/web tracks deploy continuously:
+
+| Version / Target | Autoradio 1 Client Focus (Pure Exact) | Parallel Server / Web Platform Track |
+| --- | --- | --- |
+| **1.1** *(Dec 21 — Submitted)* | Rothko Triad/Daylight & Gzhel looks, K19 T4 v2 blocks, scrollable headings + full-screen reading, compact upward chat bar, segment-paced visual stage, Shows/Imports polish. | Live on staging (`9a96d046a`). |
+| **1.2** *(Target Dec 23–24)*<br>**Paper, Radio & Living Textures** | Unfolding transclusion (Paper ↔ Texture unified in place); complete Chat modes (text + dictation + hands-free 2-way voice looped to Autoradio cloud desk; learned reprompt placeholder); `BlockFigure` real entity/research photography with provenance; Shows, Email & Connections polish. | Capture Desk cutover (retiring the 2,986 legacy `management_task` queue & 832 ms SQLite `write_pool` stall); wire unwired K9/K15 (`CastNewsroomSurprises`, `DetectAndPromoteEmergentBeats`, Store B `mentions_entity`, prominence writes to `scores.json`); programmatic Wikidata/Wikimedia entity visuals + Research REPL tools; K19 T5 live `choir.texture_doc.v2` producer. |
+| **1.3** *(Target Dec 26–27)*<br>**Takes, Magazine & Encrypted Chat (Launch Ready)** | Studio voice takes (record, edit, publish) + **Apple Guideline 1.2 Report/Block/screening**; Magazine (owner essays, interactive case studies, show reviews & transclusions); hybrid-encrypted Matrix chat in unified Chatbox (re-unifying Scripta); content-shaped Rothko Fields (`rothko_field`, 0 px corners, 120 Hz). | Deploy Matrix E2EE service VMs (`nix/services/matrix-*.nix`); score K9 Dec 24 7-day lane-CI Brier clock & K20 top-20 shadow report; `choir.news` Exact WIMP desktop prototype (preserving SSR `/pub/...` permalinks). |
+| **1.4** *(Target Dec 29)*<br>**Free Tier & Onboarding (`K21`)** | Dedicated mission ([K21](definitions/choir-free-tier-and-onboarding-2026-12-21.md)): free-tier no-cloud-VM mode; device-aware on-device model selection & download (RAM/storage → Silero, Fluid Speech Pro/Mini, Tiny Voca, `<2B` local LLM); signed-out local voice turns & retrieval; programmatic Exact Texture onboarding survey (Gzhel horizontal intensity swipes) + clean state carry on sign-in. | Auth/vmctl free-tier no-VM admission split (free = local phone; cloud VM = invite/paid; verify Account Deletion purge & S3 restore); `choir.news` Exact WIMP desktop cutover; Universal Agent Self-Texture pilot (`TextureRead/Check/Commit`). |
+| **1.5** *(Target Dec 31)*<br>**Visual Radio & Choir-in-Choir** | Visual Radio: Autoradio desk writes Exact visual scenes (native declarative blocks + zero-bridge sandboxed visual-stage WebView for custom desk-authored Exact visuals). | Same Exact Visual Radio scenes feed the 24/7 FFmpeg HLS/RTMP broadcast encoder (for January encoder hardware); **Choir-in-Choir** capstone (engineering RLM running self-development capsules over its Self-Texture with calibrated lane-CI predictions). |
+
+### App Store & Google Play Exact Code Boundary (Verified 2026-12-21)
+
+Against Apple App Store Review Guidelines **2.5.2** and **4.7**, Apple DPLA **§3.3.1(B)**, and Google Play's **Device and Network Abuse** policy:
+
+- **Allowed OTA in `Autoradio 1` (iOS & Android):** (1) Pure declarative Exact Textures (`choir.texture_doc.v2` + declarative charts/scenes/Rothko fields) rendered by compiled native Exact views, and (2) desk-authored **Visual Radio** Exact visuals compiled to Exact's web/SVG/Canvas output and rendered inside a **locked-down, zero-native-bridge `WKWebView`/`WebView` visual stage** (no arbitrary network fetches, no native API expansion, strictly within the app's advertised news/radio/editorial visualization purpose).
+- **Never OTA without App Review:** **Novel AppAgents** introducing new app capabilities, native API hooks, or unreviewed mini-app storefronts. Novel AppAgents run freely on **`choir.news` Web** and ship to iOS/Android only through a reviewed App Store release.
 
 ## Designs that already cover parts of this
 
