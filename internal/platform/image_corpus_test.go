@@ -36,7 +36,7 @@ func TestImageCorpusLifecycle(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(provider.ImageGenResult{Data: data, MediaType: "image/png", Provider: "openrouter", Model: "test"})
 	}))
 	t.Cleanup(gateway.Close)
-	if err := f.svc.StartImageCorpus(ctx, gateway.URL); err != nil {
+	if err := f.svc.StartImageCorpus(t.Context(), gateway.URL); err != nil {
 		t.Fatal(err)
 	}
 	request := ImageSubject{Kind: publicationImageSubject, ID: "first", Title: "Harbor solar array"}
@@ -107,7 +107,7 @@ func TestImageCorpusLifecycle(t *testing.T) {
 	if _, err := f.store.corpus().ExecContext(ctx, `INSERT INTO image_attachments(subject_kind,subject_id,status) VALUES (?,?,'pending')`, request.Kind, "crashed"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.svc.StartImageCorpus(ctx, gateway.URL); err != nil {
+	if err := f.svc.StartImageCorpus(t.Context(), gateway.URL); err != nil {
 		t.Fatal(err)
 	}
 	var status, reason string

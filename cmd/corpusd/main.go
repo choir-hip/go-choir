@@ -78,6 +78,23 @@ func main() {
 	// CORPUSD_AUTOPAPER_OWNERS is set; every owner's when unset.
 	svc.SetAutopaperOwners(platform.ParseAutopaperOwners(cfg.AutopaperOwnersRaw))
 	svc.SetPublicBaseURL(cfg.PublicBaseURL)
+	// The vector index (docs/reference/EMBEDDINGGEMMA.md, "The server"): the
+	// embed worker derives the stories and captures without a vector and
+	// embeds them through the host's EmbeddingGemma 2 unit. Down is backed
+	// off and logged once. Set before StartImageCorpus so the image backfill's
+	// first corpus lookup sees the embedder.
+	store.SetEmbedder(embedder.NewClient(os.Getenv("CORPUSD_EMBEDDER_URL")))
+	// Search queries go to the host's second unit (nix/embedder.nix, port
+	// 8091) so a query never waits in the bulk unit's slots behind the
+	// worker's passages. Unset: the one embedder serves both.
+	if u := strings.TrimSpace(os.Getenv("CORPUSD_EMBEDDER_QUERY_URL")); u != "" {
+		store.SetQueryEmbedder(embedder.NewClient(u))
+		log.Printf("corpusd embedder: a query embedder is set; search queries embed on it, not on the bulk embedder")
+	} else {
+		// A host that lost the variable is visible in the journal: its
+		// queries wait behind the embed worker again.
+		log.Printf("corpusd embedder: no query embedder (CORPUSD_EMBEDDER_QUERY_URL empty); search queries embed on the one embedder, behind the worker")
+	}
 	imageGatewayURL := strings.TrimSpace(os.Getenv("CORPUSD_GATEWAY_URL"))
 	if imageGatewayURL == "" {
 		imageGatewayURL = "http://127.0.0.1:8084"
@@ -92,22 +109,6 @@ func main() {
 	// The published-piece search index is derived from Store B; build it
 	// beside the listener (a search before it is whole says capped).
 	go svc.WarmPublishedPieceIndex(context.Background())
-	// The vector index (docs/reference/EMBEDDINGGEMMA.md, "The server"): the
-	// embed worker derives the stories and captures without a vector and
-	// embeds them through the host's EmbeddingGemma 2 unit. Down is backed
-	// off and logged once.
-	store.SetEmbedder(embedder.NewClient(os.Getenv("CORPUSD_EMBEDDER_URL")))
-	// Search queries go to the host's second unit (nix/embedder.nix, port
-	// 8091) so a query never waits in the bulk unit's slots behind the
-	// worker's passages. Unset: the one embedder serves both.
-	if u := strings.TrimSpace(os.Getenv("CORPUSD_EMBEDDER_QUERY_URL")); u != "" {
-		store.SetQueryEmbedder(embedder.NewClient(u))
-		log.Printf("corpusd embedder: a query embedder is set; search queries embed on it, not on the bulk embedder")
-	} else {
-		// A host that lost the variable is visible in the journal: its
-		// queries wait behind the embed worker again.
-		log.Printf("corpusd embedder: no query embedder (CORPUSD_EMBEDDER_QUERY_URL empty); search queries embed on the one embedder, behind the worker")
-	}
 	svc.StartVectorWorker(context.Background())
 	// Front rows carry importance scores when the host scorer's file is
 	// present; absent or unreadable, the front list is unchanged.

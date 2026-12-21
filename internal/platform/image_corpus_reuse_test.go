@@ -34,7 +34,7 @@ func TestImageCorpusStoryCarryoverAndPublishDraftRace(t *testing.T) {
 		})
 	}))
 	t.Cleanup(gateway.Close)
-	if err := f.svc.StartImageCorpus(ctx, gateway.URL); err != nil {
+	if err := f.svc.StartImageCorpus(t.Context(), gateway.URL); err != nil {
 		t.Fatal(err)
 	}
 

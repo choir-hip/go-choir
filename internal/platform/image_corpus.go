@@ -14,6 +14,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/imageblob"
 	"github.com/yusefmosiah/go-choir/internal/imagecorpus"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
 const (
@@ -257,7 +258,7 @@ func (s *Service) lookupCorpusImage(ctx context.Context, query string) (corpusIm
 	var item corpusImage
 	v, err := corpusVector(ctx, s.store.searchEmbedder(), embedder.QueryInput(query))
 	if err != nil {
-		return item, 0, err
+		return item, 0, fmt.Errorf("%w: %v", errEmbedderDown, err)
 	}
 	var score float64
 	literal := vecLiteral(v)
@@ -299,6 +300,9 @@ func (s *Service) StartImageCorpus(ctx context.Context, gatewayURL string) error
 		return err
 	}
 	s.imageGateway = newImageGateway(gatewayURL)
+	if s.imageGateway != nil {
+		s.startImageBackfill(ctx)
+	}
 	return nil
 }
 
@@ -549,6 +553,356 @@ func (s *Service) imageCorpusLiveSet(ctx context.Context, live map[string]struct
 		}
 	}
 	return rows.Err()
+}
+
+const (
+	// imageBackfillFrontWindow is how many of the newest published Autopaper
+	// stories one sweep checks for missing artwork.
+	imageBackfillFrontWindow = 60
+	// imageBackfillSweepInterval is how long a clean sweep rests before
+	// checking the front window again.
+	imageBackfillSweepInterval = 5 * time.Minute
+	// imageBackfillInitialBackoff and imageBackfillMaxBackoff pace retries
+	// after a provider/gateway refusal; backoff resets on success.
+	imageBackfillInitialBackoff = 30 * time.Second
+	imageBackfillMaxBackoff     = 15 * time.Minute
+)
+
+type publicationImageBackfillCandidate struct {
+	publicationCanonicalID string
+	versionID              string
+	supersedesVersionID    string
+	subject                ImageSubject
+}
+
+// BackfillMissingPublicationImages runs one sequential sweep over the newest
+// published Autopaper stories, attaching artwork to current versions that
+// lack a ready image.
+func (s *Service) BackfillMissingPublicationImages(ctx context.Context, limit int) error {
+	_, err := s.backfillMissingPublicationImagesSweep(ctx, limit)
+	return err
+}
+
+func (s *Service) backfillMissingPublicationImagesOnce(ctx context.Context, limit int) error {
+	_, err := s.backfillMissingPublicationImagesSweep(ctx, limit)
+	return err
+}
+
+func (s *Service) startImageBackfill(ctx context.Context) {
+	s.imageBackfillMu.Lock()
+	if s.imageBackfillStarted {
+		s.imageBackfillMu.Unlock()
+		return
+	}
+	s.imageBackfillStarted = true
+	s.imageBackfillMu.Unlock()
+	go s.runImageBackfillLoop(ctx)
+}
+
+// runImageBackfillLoop is the single sequential background worker. It rests
+// between clean sweeps and backs off only after a provider refusal.
+func (s *Service) runImageBackfillLoop(ctx context.Context) {
+	backoff := imageBackfillInitialBackoff
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		attached, err := s.backfillMissingPublicationImagesSweep(ctx, imageBackfillFrontWindow)
+		if attached > 0 || err == nil {
+			backoff = imageBackfillInitialBackoff
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if errors.Is(err, errImageGatewayUnavailable) || errors.Is(err, errEmbedderDown) {
+				log.Printf("corpusd: image backfill backing off %s after provider refusal: %v", backoff, err)
+				if !s.waitImageBackfill(ctx, backoff) {
+					return
+				}
+				backoff = min(backoff*2, imageBackfillMaxBackoff)
+				continue
+			}
+			log.Printf("corpusd: image backfill sweep: %v", err)
+			if !s.waitImageBackfill(ctx, imageBackfillSweepInterval) {
+				return
+			}
+			continue
+		}
+		if !s.waitImageBackfill(ctx, imageBackfillSweepInterval) {
+			return
+		}
+	}
+}
+
+func (s *Service) waitImageBackfill(ctx context.Context, d time.Duration) bool {
+	if s.imageBackfillSleep != nil {
+		return s.imageBackfillSleep(ctx, d)
+	}
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (s *Service) backfillMissingPublicationImagesSweep(ctx context.Context, limit int) (int, error) {
+	if s == nil || s.store == nil || s.store.db == nil {
+		return 0, fmt.Errorf("platform service unavailable")
+	}
+	if limit <= 0 {
+		limit = imageBackfillFrontWindow
+	}
+	og := s.ogStore()
+	if og == nil {
+		return 0, fmt.Errorf("platform service: object graph store unavailable")
+	}
+	candidates, err := s.missingPublicationImageCandidates(ctx, og, limit)
+	if err != nil {
+		return 0, err
+	}
+	attached := 0
+	for _, cand := range candidates {
+		if err := ctx.Err(); err != nil {
+			return attached, err
+		}
+		done, ok := s.beginPublicationImage(cand.versionID)
+		if !ok {
+			s.waitPublicationImage(ctx, cand.versionID)
+			if ctx.Err() != nil {
+				return attached, ctx.Err()
+			}
+			continue
+		}
+		resolved, procErr := s.backfillPublicationImage(ctx, og, cand)
+		s.endPublicationImage(cand.versionID, done)
+		if procErr != nil {
+			if errors.Is(procErr, errImageGatewayUnavailable) || errors.Is(procErr, errEmbedderDown) {
+				return attached, procErr
+			}
+			if ctx.Err() != nil {
+				return attached, ctx.Err()
+			}
+			log.Printf("corpusd: image backfill skipped publication version %s: %v", cand.versionID, procErr)
+			s.blockImageBackfill(cand.versionID)
+			continue
+		}
+		if resolved {
+			attached++
+			s.clearImageBackfillBlock(cand.versionID)
+		}
+	}
+	return attached, nil
+}
+
+func (s *Service) missingPublicationImageCandidates(ctx context.Context, og *ObjectGraphStore, limit int) ([]publicationImageBackfillCandidate, error) {
+	var out []publicationImageBackfillCandidate
+	var after *frontCursor
+	stories := 0
+	for stories < limit {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		batchSize := publishedPieceBatch
+		if batchSize < 1 {
+			batchSize = 1
+		}
+		if left := limit - stories; batchSize > left {
+			batchSize = left
+		}
+		batch, err := s.frontPublicationBatch(ctx, after, batchSize)
+		if err != nil {
+			return nil, fmt.Errorf("image backfill: list publications: %w", err)
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, pub := range batch {
+			after = frontCursorAt(pub)
+			cand, isStory, err := s.backfillCandidateForPublication(ctx, og, pub)
+			if err != nil {
+				return nil, err
+			}
+			if !isStory {
+				continue
+			}
+			stories++
+			if cand != nil {
+				out = append(out, *cand)
+			}
+			if stories >= limit {
+				break
+			}
+		}
+		if len(batch) < batchSize {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) backfillCandidateForPublication(ctx context.Context, og *ObjectGraphStore, pub frontPublicationRow) (*publicationImageBackfillCandidate, bool, error) {
+	var meta frontPublicationMeta
+	if err := json.Unmarshal(pub.Metadata, &meta); err != nil {
+		return nil, false, nil
+	}
+	if meta.State != "published" || strings.TrimSpace(meta.RoutePath) == "" || !s.isAutopaperStory(meta) {
+		return nil, false, nil
+	}
+	versions, err := publishedVersions(ctx, og, pub.CanonicalID)
+	if err != nil {
+		return nil, false, fmt.Errorf("image backfill: versions of %s: %w", pub.CanonicalID, err)
+	}
+	if len(versions) == 0 {
+		return nil, false, nil
+	}
+	latest := versions[len(versions)-1]
+	versionObj, err := og.GetObject(ctx, latest.CanonicalID)
+	if err != nil {
+		if errors.Is(err, objectgraph.ErrNotFound) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("image backfill: get version of %s: %w", pub.CanonicalID, err)
+	}
+	versionMeta, err := decodeVersionMetadata(versionObj)
+	if err != nil {
+		log.Printf("corpusd: image backfill: skip %s v%d: %v", pub.CanonicalID, latest.Revision, err)
+		return nil, false, nil
+	}
+	versionID := strings.TrimSpace(versionMeta.PublicationVersionID)
+	if versionID == "" {
+		return nil, false, nil
+	}
+	manifest, err := s.frontManifest(ctx, og, versionObj.CanonicalID)
+	if err != nil {
+		log.Printf("corpusd: image backfill: skip %s v%d: %v", pub.CanonicalID, latest.Revision, err)
+		return nil, false, nil
+	}
+	if !publicationAccessPolicyAllowsPublicRoute(manifest.AccessPolicy) {
+		return nil, false, nil
+	}
+	status, exists, err := s.publicationImageAttachmentStatus(ctx, versionID)
+	if err != nil {
+		return nil, true, fmt.Errorf("image backfill: attachment %s: %w", versionID, err)
+	}
+	if exists && status != "failed" {
+		return nil, true, nil
+	}
+	if s.imageBackfillBlocked(versionID) {
+		return nil, true, nil
+	}
+	title := strings.TrimSpace(meta.Title)
+	if title == "" {
+		title = strings.TrimSpace(manifest.Title)
+	}
+	dek := dekFromBodyDoc(manifest.BodyDoc)
+	if dek == "" && manifest.StorageRef != "" {
+		if content, err := s.readBlob(manifest.StorageRef); err == nil {
+			dek = dekFromText(string(content))
+		}
+	}
+	return &publicationImageBackfillCandidate{
+		publicationCanonicalID: pub.CanonicalID,
+		versionID:              versionID,
+		supersedesVersionID:    versionMeta.SupersedesVersionID,
+		subject: ImageSubject{
+			Kind: publicationImageSubject, ID: versionID, Title: title, Description: dek,
+		},
+	}, true, nil
+}
+
+func (s *Service) backfillPublicationImage(ctx context.Context, og *ObjectGraphStore, cand publicationImageBackfillCandidate) (bool, error) {
+	status, exists, err := s.publicationImageAttachmentStatus(ctx, cand.versionID)
+	if err != nil {
+		return false, err
+	}
+	if exists && status == "ready" {
+		return true, nil
+	}
+	if exists && status == "pending" {
+		return false, nil
+	}
+	if exists && status == "failed" {
+		if s.imageBackfillBlocked(cand.versionID) {
+			return false, nil
+		}
+		if _, err := s.store.corpus().ExecContext(ctx, `DELETE FROM image_attachments
+			WHERE subject_kind=? AND subject_id=? AND status='failed'`,
+			publicationImageSubject, cand.versionID); err != nil {
+			return false, err
+		}
+	}
+	subject := cand.subject
+	if prev := strings.TrimSpace(cand.supersedesVersionID); prev != "" {
+		s.waitPublicationImage(ctx, prev)
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if carried, err := s.carryOverPublicationImage(ctx, prev, subject); err != nil {
+			log.Printf("corpusd: artwork carryover from %s to %s failed: %v", prev, subject.ID, err)
+		} else if carried {
+			return true, nil
+		}
+	}
+	for _, entity := range storyCentralEntities(ctx, og, cand.publicationCanonicalID) {
+		subject.Entities = append(subject.Entities, entity.Label)
+	}
+	fields, err := s.ensureImage(ctx, subject, true)
+	if err != nil {
+		return false, err
+	}
+	return fields.ImageURL != "", nil
+}
+
+func (s *Service) publicationImageAttachmentStatus(ctx context.Context, versionID string) (string, bool, error) {
+	var status string
+	err := s.store.corpus().QueryRowContext(ctx, `SELECT status FROM image_attachments
+		WHERE subject_kind=? AND subject_id=?`, publicationImageSubject, versionID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return status, true, nil
+}
+
+func (s *Service) imageBackfillBlocked(versionID string) bool {
+	s.imageBackfillMu.Lock()
+	defer s.imageBackfillMu.Unlock()
+	if s.imageBackfillRetryAfter == nil {
+		return false
+	}
+	at, ok := s.imageBackfillRetryAfter[versionID]
+	if !ok {
+		return false
+	}
+	if time.Now().Before(at) {
+		return true
+	}
+	delete(s.imageBackfillRetryAfter, versionID)
+	return false
+}
+
+func (s *Service) blockImageBackfill(versionID string) {
+	s.imageBackfillMu.Lock()
+	defer s.imageBackfillMu.Unlock()
+	if s.imageBackfillRetryAfter == nil {
+		s.imageBackfillRetryAfter = make(map[string]time.Time)
+	}
+	s.imageBackfillRetryAfter[versionID] = time.Now().Add(imageBackfillMaxBackoff)
+}
+
+func (s *Service) clearImageBackfillBlock(versionID string) {
+	s.imageBackfillMu.Lock()
+	defer s.imageBackfillMu.Unlock()
+	delete(s.imageBackfillRetryAfter, versionID)
 }
 
 var errImageGatewayUnavailable = errors.New("image generation is not available")

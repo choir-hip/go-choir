@@ -43,6 +43,12 @@ type Service struct {
 	imageGateway    *imageGateway
 	imageInFlightMu sync.Mutex
 	imageInFlight   map[string]chan struct{}
+	// Image backfill state: one sequential worker per process, failed-version
+	// cooldown for non-provider errors, and a test seam for sleeping.
+	imageBackfillMu         sync.Mutex
+	imageBackfillStarted    bool
+	imageBackfillRetryAfter map[string]time.Time
+	imageBackfillSleep      func(context.Context, time.Duration) bool
 	// askVectorHook replaces the story-vector half of AskPublished (tests).
 	askVectorHook func(ctx context.Context, query string, n int) ([]askVectorHit, string)
 	// askRowFault fails a row read of AskPublished (tests).
