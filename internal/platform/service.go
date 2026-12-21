@@ -39,8 +39,12 @@ type Service struct {
 	store *Store
 	// youtube lets an account purge revoke the YouTube grant upstream before its
 	// rows go (youtube.go); nil still purges the rows.
-	youtube         *YouTubeService
-	imageGateway    *imageGateway
+	youtube      *YouTubeService
+	imageGateway *imageGateway
+	// wikimedia is the rights-permitted real-image source tried before AI
+	// generation. StartImageCorpus installs the production client when nil;
+	// tests inject an httptest-backed or offline client.
+	wikimedia       *wikimediaClient
 	imageInFlightMu sync.Mutex
 	imageInFlight   map[string]chan struct{}
 	// Image backfill state: one sequential worker per process, failed-version

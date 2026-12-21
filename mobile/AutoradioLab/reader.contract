@@ -412,6 +412,13 @@ component ReaderHead
         for v in rdoc.versions.filter(v => v.number == rdoc.latest) key=v.number
           button press=openPage(v.address, rdoc.title) testId="reader-newer" appearance="none"
             Btn(label="A newer version exists. Open it", primary=false, wide=false)
+      // the story's artwork, as the server attached it, with its credit ("Photo: <creator> · <license>" or "AI illustration"); nothing is drawn when the story has no image
+      if rdoc.imageUrl != ""
+        column gap=4 width="100%" align-items="flex-start" margin-top=remv(0.6) testId="reader-image"
+          box width="100%" height=220 overflow="hidden" background-color=th.paper2
+            image rdoc.imageUrl width="100%" height=220 object-fit="cover" aria-label=rdoc.imageAlt
+          if rdoc.imageCredit != ""
+            text rdoc.imageCredit testId="reader-image-credit" font-family=th.fontLabel font-size="-exact-caption1" line-height=1.3 color=th.muted
 
 // The story/texture body inside a vertical scroll pane (the reader axis wraps only this pane; vertical reading stays inside it).
 component ReaderArticle

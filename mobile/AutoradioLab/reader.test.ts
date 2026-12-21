@@ -305,6 +305,41 @@ describe('the voice holds the page in front', () => {
   });
 });
 
+describe('a story with artwork', () => {
+  const withImage = (o: Record<string, unknown>) => ({ ...bundle('Harbor barrier'), ...o });
+  test('image_url, image_alt and the credit from image_provenance reach the document', async () => {
+    const f = fake({ pub: (p) => (p.endsWith('/related') ? {} : withImage({ image_url: 'http://upload.wikimedia.org/harbor.jpg', image_alt: 'The harbor barrier',
+      image_provenance: { rights: 'source-licensed', creator: 'Jane Photo', license: 'CC BY-SA 4.0', source_url: 'https://commons.wikimedia.org/wiki/File:Harbor.jpg', ai_generated: false } })) });
+    const d = await R.loadReader('pub:pub/x', f.net);
+    expect(d.imageUrl).toBe('https://upload.wikimedia.org/harbor.jpg');
+    expect(d.imageAlt).toBe('The harbor barrier');
+    expect(d.imageCredit).toBe('Photo: Jane Photo · CC BY-SA 4.0');
+  });
+  test('an AI illustration says so; a missing alt falls back to the title', async () => {
+    const f = fake({ pub: (p) => (p.endsWith('/related') ? {} : withImage({ image_url: 'https://choir.news/api/platform/images/img-1/web', image_provenance: { rights: 'generated', ai_generated: true } })) });
+    const d = await R.loadReader('pub:pub/x', f.net);
+    expect(d.imageCredit).toBe('AI illustration'); expect(d.imageAlt).toBe('Harbor barrier');
+  });
+  test('a story with no image, or a nested image_url, has none', async () => {
+    const plain = await R.loadReader('pub:pub/x', fake().net);
+    expect(plain.imageUrl).toBe(''); expect(plain.imageAlt).toBe(''); expect(plain.imageCredit).toBe('');
+    R.resetReaderForTest();
+    const nested = fake({ pub: (p) => (p.endsWith('/related') ? {} : { ...bundle('Harbor barrier'), publication: { title: 'Harbor barrier', kind: 'story', image_url: 'https://x.example/nested.jpg' } }) });
+    expect((await R.loadReader('pub:pub/x', nested.net)).imageUrl).toBe('');
+  });
+  test('a hostile address (non-web, spaced) is dropped', async () => {
+    const f = fake({ pub: (p) => (p.endsWith('/related') ? {} : withImage({ image_url: 'javascript:alert(1)' })) });
+    expect((await R.loadReader('pub:pub/x', f.net)).imageUrl).toBe('');
+  });
+  test('reader.contract draws the image under the head only when there is one, with the credit under it', () => {
+    const c = require('node:fs').readFileSync(new URL('./reader.contract', import.meta.url), 'utf8') as string;
+    expect(c).toContain('if rdoc.imageUrl != ""');
+    expect(c).toContain('image rdoc.imageUrl width="100%" height=220 object-fit="cover" aria-label=rdoc.imageAlt');
+    expect(c).toContain('if rdoc.imageCredit != ""');
+    expect(c).toContain('testId="reader-image-credit"');
+  });
+});
+
 describe('K18 G1 the Reader article axis within the current view', () => {
   const read = (f: string): string => require('node:fs').readFileSync(new URL(f, import.meta.url), 'utf8');
   test('members-reader owns readerAxis state/actions over pfront.routes and prefetches the neighbours', () => {

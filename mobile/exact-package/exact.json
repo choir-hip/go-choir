@@ -392,7 +392,10 @@
       "markdown": "string",
       "editable": "bool",
       "source": "string",
-      "docId": "string"
+      "docId": "string",
+      "imageUrl": "string",
+      "imageAlt": "string",
+      "imageCredit": "string"
     },
     "ReaderAck": {
       "ok": "bool"

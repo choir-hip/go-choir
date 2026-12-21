@@ -61,7 +61,7 @@ export function parseStory(o: unknown): Story | null {
   if (Array.isArray(o.entities)) {
     for (const e of o.entities) if (isObj(e) && typeof e.id === 'string' && str(e.label) !== '') entities.push({ id: e.id, label: str(e.label) });
   }
-  const image = storyImage(o.image_url, o.image_alt);
+  const image = storyImage(o.image_url, o.image_alt, o.image_provenance);
   const prom = typeof o.prominence === 'number' && Number.isFinite(o.prominence) && o.prominence >= 0 && o.prominence <= 1 ? o.prominence : null;
   return {
     route, title, dek: tidy(str(o.dek)), section: str(o.section), words: int(o.words) ?? 0, importance: int(o.importance) ?? 5,

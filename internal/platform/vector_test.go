@@ -56,6 +56,9 @@ func newVecFixture(t *testing.T) *vecFixture {
 	t.Helper()
 	store, root := openTestPlatformStore(t)
 	svc := NewService(store, filepath.Join(root, "artifacts"), filepath.Join(root, "signing.key"))
+	// Fixtures never reach the live Wikimedia Commons API; tests that exercise
+	// real-image sourcing inject an httptest-backed client.
+	svc.wikimedia = offlineWikimediaClient()
 	emb := &embedder.Fake{}
 	store.SetEmbedder(emb)
 	return &vecFixture{svc: svc, store: store, og: NewObjectGraphStore(store), emb: emb, root: root}

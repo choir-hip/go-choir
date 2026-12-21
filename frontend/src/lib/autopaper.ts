@@ -18,6 +18,18 @@ import { scopedKey } from './user-scope.js';
 const PUBLIC_TEXTURE_PREFIX = '/pub/texture/';
 const LEGACY_BASE = '/autopaper';
 
+/** Rights record of a story's artwork (the server's image_provenance). */
+export type ImageProvenance = {
+  rights?: string;
+  attribution?: string;
+  license?: string;
+  license_url?: string;
+  source_url?: string;
+  creator?: string;
+  ai_generated?: boolean;
+  disclosure?: string;
+};
+
 export type FrontStory = {
   publication_id: string;
   title: string;
@@ -46,6 +58,10 @@ export type FrontStory = {
   kind?: string;
   /** An opinion piece's byline (a handle, never an email); absent for a story. */
   author?: string;
+  /** The story's artwork (a rights-permitted photo or a disclosed AI illustration); absent until attached. */
+  image_url?: string;
+  image_alt?: string;
+  image_provenance?: ImageProvenance;
 };
 
 export type FrontPage = {

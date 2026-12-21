@@ -11,7 +11,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { RadioRuntime, type Resolvers } from './radio-runtime.ts';
 import { DECK_HELD_MAX, EMPTY_ITEM, item, type DeckEvent, type DeckItem, type DeckOp, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
 import { nativeDeck } from './deck-native.ts';
-import { artworkAddress, firstArtwork, firstImageOf } from './artwork.ts';
+import { artworkAddress, firstArtwork, firstImageOf, imageCredit, storyImage } from './artwork.ts';
 import { storyWords } from './story-text.ts';
 import { parseStory } from './paper-model.ts';
 import { adoptedNative, bindNative } from './api.ts';
@@ -286,5 +286,20 @@ describe('R7 both native players show it', () => {
     expect(kit('RemoteAudioPlayer.swift')).toMatch(/wantPlaying = false; artworkURL = ""/);
     expect(kit('LiveAudio.swift')).toContain('if self?.artworkURL == address');
     expect(kit('Choir/ChoirPlayback.swift')).toContain('setArtwork("", forDocument: "")');
+  });
+});
+
+describe('the credit under a story image', () => {
+  test('a photo names its creator and license; an AI image says so; no provenance says nothing', () => {
+    expect(imageCredit({ creator: 'Jane Photo', license: 'CC BY 4.0' })).toBe('Photo: Jane Photo · CC BY 4.0');
+    expect(imageCredit({ ai_generated: true, creator: 'Jane Photo' })).toBe('AI illustration');
+    expect(imageCredit({ license: 'Public domain', source_url: 'https://commons.wikimedia.org/wiki/File:A.jpg' })).toBe('Photo: Wikimedia Commons · Public domain');
+    expect(imageCredit({ attribution: 'Courtesy of the harbor board' })).toBe('Courtesy of the harbor board');
+    for (const none of [undefined, null, 'x', [], {}]) expect(imageCredit(none)).toBe('');
+  });
+  test('the credit rides on the image only when stated; a bad address drops the whole image', () => {
+    expect(storyImage('https://x.example/a.jpg', 'A')).toEqual({ url: 'https://x.example/a.jpg', alt: 'A' });
+    expect(storyImage('https://x.example/a.jpg', 'A', { ai_generated: true })).toEqual({ url: 'https://x.example/a.jpg', alt: 'A', credit: 'AI illustration' });
+    expect(storyImage('ftp://x.example/a.jpg', 'A', { ai_generated: true })).toBeUndefined();
   });
 });

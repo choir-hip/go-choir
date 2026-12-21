@@ -20,6 +20,9 @@ shape PaperItem
   dekLines: number
   indent: bool
   rank: number
+  imageUrl: string
+  imageAlt: string
+  imageCredit: string
 
 shape PaperBand
   id: string

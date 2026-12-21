@@ -46,6 +46,7 @@
     textureEntityPinnedRevisionID,
   } from '../../lib/app-sdk';
   import { buildPublishedCitationContext, renderPublishedSourcesHTML } from './texture-published-citations';
+  import { publishedImageHTML, withPublishedImage } from './texture-published-image';
   import { renderMarkdownBlocks } from '../../lib/app-sdk';
   import {
     projectStructuredTextureDocText,
@@ -2038,7 +2039,9 @@
   // Model provenance reads in the Sources panel, never in the article body.
   $: publishedModelsHTML = isPublishedMode && publishedBundle ? renderModelProvenanceHTML(publishedModelProvenance(publishedBundle)) : '';
   $: opinionHeadHTML = isPublishedReadOnly && publishedBundle ? opinionLabelHTML(publishedBundle.publication) : '';
-  $: syncEditorSurface(opinionHeadHTML + renderedMarkdown + disclosureHTML + relatedHTML);
+  // A story's artwork (photo credit or AI-illustration label) sits under its headline.
+  $: publishedImage = isPublishedReadOnly && publishedBundle ? publishedImageHTML(publishedBundle) : '';
+  $: syncEditorSurface(opinionHeadHTML + withPublishedImage(renderedMarkdown, publishedImage) + disclosureHTML + relatedHTML);
 
   onMount(() => {
     if (!initializedKey) {
@@ -2407,6 +2410,35 @@
 
   .editable-doc.published-readonly {
     cursor: default;
+  }
+
+  /* A story's artwork: a flat, square-cornered plate with a quiet credit. */
+  .rendered-doc :global(.texture-published-figure) {
+    margin: 0 0 1.4rem;
+  }
+
+  .rendered-doc :global(.texture-published-figure img) {
+    display: block;
+    width: 100%;
+    max-height: 28rem;
+    object-fit: cover;
+    border-radius: 0;
+  }
+
+  .rendered-doc :global(.texture-published-credit) {
+    margin-top: 0.35rem;
+    font-size: 0.72em;
+    letter-spacing: 0.02em;
+    opacity: 0.7;
+  }
+
+  .rendered-doc :global(.texture-published-credit a) {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .rendered-doc :global(.texture-published-credit a:hover) {
+    text-decoration: underline;
   }
 
   .rendered-doc :global(h1),

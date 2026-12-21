@@ -5,7 +5,7 @@
 // items, faces, colours and depth come from the theme. The page has views (owner QA round 1, 2026-11-15): Front page, My edition, then one per category; `paperView` (state, kept for the session) says which, and
 // the article stack reads the answer's routes, so a story swipes through the list of the view it was opened from.
 // The masthead and the section strip are the first things inside the active pane's scroller, so they scroll away with the page (owner, 2026-12-21); a tap on non-control content toggles full-screen reading (members-reading.contract).
-// testIds: page-title, paper-content, paper-axis, paper-axis-item-<view>, paper-axis-view, paper-section-front, paper-section-mine, paper-section-<id>, paper-scroll, paper-mine-from, paper-edit-edition, paper-choose-topics, paper-mine-note, paper-band-<id>, paper-story-<route>, paper-play-<route>, paper-status.
+// testIds: page-title, paper-content, paper-axis, paper-axis-item-<view>, paper-axis-view, paper-section-front, paper-section-mine, paper-section-<id>, paper-scroll, paper-mine-from, paper-edit-edition, paper-choose-topics, paper-mine-note, paper-band-<id>, paper-story-<route>, paper-art-<route>, paper-art-credit-<route>, paper-play-<route>, paper-status.
 use Theme, ChoirAuth from "@choir/autoradio"
 use PaperFront, PaperBand, PaperItem from "./paper-types.contract"
 use Card, CardFill, Btn, BarClear, sectionName, Emerge, Breath, dyn from "./ui.contract"
@@ -35,7 +35,24 @@ component StoryActions
           image "symbol:sf/text.badge.plus" width=16 height=16 color=th.muted
           text "Queue" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.muted line-clamp=1
 
-// A headline with its dek and meta, as one story. `kicker` shows the section above, `listen` the play-from-here button.
+// A story's artwork: a flat, square-cornered plate (no radius, no frame) cropped to `tall` points, with the server's credit line under it
+// ("Photo: <creator> · <license>", or "AI illustration" for generated artwork). Drawn only when the story has an image address; a tap opens the story like its headline.
+component StoryArt
+  inject
+    th: Theme
+    openPage: action
+  props
+    s: PaperItem
+    tall: number
+  view
+    column gap=4 width="100%" align-items="flex-start" testId=`paper-art-${s.route}`
+      button press=openPage(`pub:${s.route}`, s.title) appearance="none" width="100%" aria-label=`Open ${s.title}`
+        box width="100%" height=tall overflow="hidden" background-color=th.paper2
+          image s.imageUrl width="100%" height=tall object-fit="cover" aria-label=s.imageAlt
+      if s.imageCredit != ""
+        text s.imageCredit font-family=th.fontLabel font-size="-exact-caption1" line-height=1.3 color=th.muted text-align="left" testId=`paper-art-credit-${s.route}`
+
+// A headline with its dek and meta, as one story. `kicker` shows the section above, `listen` the play-from-here button, `art` the artwork's height (0: none; the briefs and river rows have no artwork).
 component Story
   inject
     th: Theme
@@ -46,8 +63,11 @@ component Story
     s: PaperItem
     kicker: bool
     listen: bool
+    art: number
   view
     column gap=6 align-items="flex-start" width="100%" flex=1
+      if art > 0 and s.imageUrl != ""
+        StoryArt(s=s, tall=art)
       if kicker
         text sectionName(s.section) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted
       button press=openPage(`pub:${s.route}`, s.title) appearance="none" testId=`paper-story-${s.route}` width="100%"
@@ -120,12 +140,12 @@ component Band
           column width="100%" box-sizing="border-box" border-radius=th.radiusCard overflow="hidden"
             column padding=16 gap=10 width="100%" box-sizing="border-box"
               for s in b.items key=s.route
-                Story(s=s, kicker=true, listen=true)
+                Story(s=s, kicker=true, listen=true, art=200)
       if b.module == "colead"
         for s, i in b.items key=s.route
           Card(level=1, testId=`paper-band-${b.id}-${i}`, minHeight=0)
             column padding=16 gap=10 width="100%" box-sizing="border-box"
-              Story(s=s, kicker=true, listen=true)
+              Story(s=s, kicker=true, listen=true, art=180)
       if b.module == "pair" and b.side
         row gap=12 width="100%" align-items="stretch" testId=`paper-band-${b.id}`
           for s in b.items key=s.route
@@ -133,13 +153,13 @@ component Band
               // cards in a row are as tall as the tallest, and each card's actions sit at its bottom, so they are in the same place
               CardFill(level=1, testId=`paper-pair-${s.route}`, minHeight=0)
                 column padding=14 gap=8 width="100%" box-sizing="border-box" flex=1
-                  Story(s=s, kicker=true, listen=true)
+                  Story(s=s, kicker=true, listen=true, art=120)
       if b.module == "pair" and b.side == false
         column gap=12 width="100%" testId=`paper-band-${b.id}`
           for s in b.items key=s.route
             Card(level=1, testId=`paper-pair-${s.route}`, minHeight=0)
               column padding=16 gap=8 width="100%" box-sizing="border-box"
-                Story(s=s, kicker=true, listen=true)
+                Story(s=s, kicker=true, listen=true, art=180)
       if b.module == "cluster"
         Card(level=1, testId=`paper-band-${b.id}`, minHeight=0)
           column padding=16 gap=2 width="100%" box-sizing="border-box"

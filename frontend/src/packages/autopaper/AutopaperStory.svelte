@@ -17,6 +17,7 @@
     storyPathForRoute,
     type FrontStory,
   } from '../../lib/app-sdk';
+  import { imageCredit, safeImageURL } from './image-credit';
 
   export let story: FrontStory;
   export let tier: 'lead' | 'top' | 'brief' | 'more' = 'top';
@@ -34,6 +35,10 @@
   $: versionLabel = versions > 1 ? `${versions} versions` : `v${latest || 1}`;
   $: showDek = Boolean(story?.dek) && (tier === 'lead' || tier === 'top');
   $: isOpinion = story?.kind === 'opinion';
+  // Only the lead and top tiers carry artwork; briefs and more stories stay headline rows.
+  $: imageSrc = safeImageURL(story?.image_url);
+  $: showImage = Boolean(imageSrc) && (tier === 'lead' || tier === 'top');
+  $: credit = imageCredit(story?.image_provenance);
 </script>
 
 <article
@@ -46,6 +51,22 @@
   data-publication-route={bareRoute}
   data-autopaper-kind={isOpinion ? 'opinion' : undefined}
 >
+  {#if showImage}
+    <figure class="ap-figure" data-autopaper-image>
+      <a
+        class="ap-figure-link"
+        href={slug ? storyPath(slug) : '#'}
+        tabindex="-1"
+        aria-hidden="true"
+        on:click={(event) => onOpen(event, story, bareRoute)}
+      >
+        <img src={imageSrc} alt={story.image_alt || story.title} loading="lazy" decoding="async" />
+      </a>
+      {#if credit}
+        <figcaption class="ap-credit" data-autopaper-image-credit>{credit}</figcaption>
+      {/if}
+    </figure>
+  {/if}
   <svelte:element this={tier === 'lead' ? 'h2' : 'h3'} class="ap-headline" data-autopaper-headline dir="auto">
     <a href={slug ? storyPath(slug) : '#'} on:click={(event) => onOpen(event, story, bareRoute)}>{story.title}</a>
   </svelte:element>
@@ -83,6 +104,34 @@
   .ap-story {
     min-width: 0;
     color: var(--ap-ink);
+  }
+
+  /* Artwork is a flat, square-cornered editorial plate at a fixed 16:9, so
+     cards align whatever the source image's shape. */
+  .ap-figure {
+    margin: 0 0 0.6rem;
+  }
+
+  .ap-figure-link {
+    display: block;
+    background: var(--ap-rule);
+  }
+
+  .ap-figure img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 0;
+  }
+
+  .ap-credit {
+    margin: 0.25rem 0 0;
+    color: var(--ap-ink-muted);
+    font-family: var(--choir-font-ui, inherit);
+    font-size: 0.66rem;
+    letter-spacing: 0.02em;
+    line-height: 1.35;
   }
 
   .ap-headline {

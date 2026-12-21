@@ -135,10 +135,10 @@ func (s *Service) registerCorpusImage(ctx context.Context, req ImageRegistration
 		return corpusImage{}, err
 	}
 	source := "upload"
-	switch p.Kind {
-	case "cc-by", "source-licensed":
+	switch {
+	case p.Kind == "cc-by" || p.Kind == "source-licensed" || (p.Kind == "cc0" && p.SourceURL != ""):
 		source = "source-licensed"
-	case "generated":
+	case p.Kind == "generated":
 		source = "generated"
 	}
 	text := imagecorpus.IndexText(req.Title, req.Description, req.Alt)
@@ -300,6 +300,9 @@ func (s *Service) StartImageCorpus(ctx context.Context, gatewayURL string) error
 		return err
 	}
 	s.imageGateway = newImageGateway(gatewayURL)
+	if s.wikimedia == nil {
+		s.wikimedia = newWikimediaClient()
+	}
 	if s.imageGateway != nil {
 		s.startImageBackfill(ctx)
 	}
@@ -357,6 +360,17 @@ func (s *Service) ensureImage(ctx context.Context, subject ImageSubject, allowPa
 	case err == nil:
 		source, match = "corpus-reuse", &score
 	case errors.Is(err, sql.ErrNoRows):
+		// A rights-permitted real image (Wikimedia Commons) is preferred to
+		// generated artwork and costs no model call, so it runs first even
+		// when paid generation is not allowed.
+		failure = "wikimedia image could not be stored"
+		real, wmErr := s.fetchWikimediaImage(ctx, subject)
+		if wmErr == nil {
+			item, source = real, "wikimedia-commons"
+			break
+		}
+		logWikimediaFailure(wmErr)
+		failure = ""
 		if !allowPaid {
 			// A reuse-only miss has attempted no generation. The host may
 			// still attach artwork to the subject explicitly.

@@ -3,12 +3,31 @@
 // An address is accepted only as https (http is upgraded, as podcast-model's `https` does), else "" and the app icon shows.
 import { https, webURL } from './podcast-model.ts';
 
-export type StoryImage = { url: string; alt: string };
+export type StoryImage = { url: string; alt: string; credit?: string };
 
-/** The optional image attachment supplied by the publication and front-list APIs. */
-export function storyImage(url: unknown, alt: unknown): StoryImage | undefined {
+/** The optional image attachment supplied by the publication and front-list APIs. `provenance` is the server's `image_provenance`; its credit rides along when it states one. */
+export function storyImage(url: unknown, alt: unknown, provenance?: unknown): StoryImage | undefined {
   const address = typeof url === 'string' ? artworkAddress(url) : '';
-  return address === '' ? undefined : { url: address, alt: typeof alt === 'string' ? alt : '' };
+  if (address === '') return undefined;
+  const credit = imageCredit(provenance);
+  return { url: address, alt: typeof alt === 'string' ? alt : '', ...(credit === '' ? {} : { credit }) };
+}
+
+const text = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+
+/**
+ * The quiet line under a story's image, from the server's `image_provenance`: "AI illustration" for generated artwork, else
+ * "Photo: <creator> · <license>" (a public-domain image with no named creator from a source page reads "Photo: Wikimedia Commons · Public domain").
+ * "" when the server states nothing, so no caption is drawn for an image of unknown rights.
+ */
+export function imageCredit(provenance: unknown): string {
+  if (provenance === null || typeof provenance !== 'object' || Array.isArray(provenance)) return '';
+  const p = provenance as Record<string, unknown>;
+  if (p.ai_generated === true) return 'AI illustration';
+  const who = text(p.creator) !== '' ? text(p.creator) : text(p.source_url) !== '' ? 'Wikimedia Commons' : '';
+  const parts = [who, text(p.license)].filter((x) => x !== '');
+  const line = parts.length > 0 ? `Photo: ${parts.join(' · ')}` : text(p.attribution);
+  return line.length > 120 ? `${line.slice(0, 119)}…` : line;
 }
 
 /** The artwork address as https, or "" when it is empty, not a web address, or carries a space. */

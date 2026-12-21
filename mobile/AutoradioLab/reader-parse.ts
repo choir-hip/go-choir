@@ -13,6 +13,7 @@
 import type { Result } from './app.contract.d.ts';
 import { shortDate } from './textures.ts';
 import { orderRefs, refsFromReferences, refsFromSources } from './reader-refs.ts';
+import { storyImage } from './artwork.ts';
 
 export type ReaderDoc = Result<'readerDocShared'>;
 export type Block = ReaderDoc['blocks'][number];
@@ -44,6 +45,7 @@ export function blankDoc(address: string, status = 'loading', message = ''): Rea
   return {
     address, status, message, title: '', kicker: '', dek: '', byline: '', meta: '', kind: 'document', disclosure: '', blocks: [], cites: [], sources: [], versions: [], related: [], refs: [],
     revision: 0, latest: 0, newer: false, historical: false, revising: false, revisingNote: '', trajectory: '', permalink: '', plain: '', textBlocks: 0, markdown: '', editable: false, source: '', docId: '',
+    imageUrl: '', imageAlt: '', imageCredit: '',
   };
 }
 export const run = (id: string, text: string, o: Partial<Run> = {}): Run => ({ id, text, kind: 't', weight: 400, slant: 'normal', anchor: '', label: '', sent: 0, href: '', ...o });
@@ -665,6 +667,9 @@ function* parseBundleSteps(o: Obj, address: string): Generator<string, ReaderDoc
   else if (doc.kind === 'opinion') { doc.kicker = 'Opinion'; doc.byline = author === '' ? '' : `by ${author}`; doc.disclosure = author === '' ? NOTICE_OPINION : `${NOTICE_OPINION} Author: ${author}.`; }
   else doc.kicker = 'Texture';
   doc.dek = trim(str(pub.dek));
+  // The story's artwork (the bundle's top-level image_url, image_alt and image_provenance): only an https address the reader may fetch, with the credit the server states.
+  const art = storyImage(o.image_url, o.image_alt, o.image_provenance);
+  if (art) { doc.imageUrl = art.url; doc.imageAlt = art.alt !== '' ? art.alt : title; doc.imageCredit = art.credit ?? ''; }
   // Slice A's unified references (citations and related stories); an older bundle has none and keeps the rows built from its citations.
   if (Array.isArray(o.references) && o.references.length > 0) doc.refs = orderRefs(refsFromReferences(o.references, doc.sources));
   const version = obj(o.version) ? o.version : {};

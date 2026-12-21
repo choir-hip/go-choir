@@ -42,6 +42,8 @@ export function loadDoc(json: string): Doc {
 export type Item = {
   route: string; title: string; dek: string; section: string; meta: string; byline: string; entityLabels: string; entityIds: string;
   size: number; weight: number; lineHeight: number; lines: number; showDek: boolean; dekSize: number; dekLines: number; indent: boolean; rank: number;
+  /** The story's artwork address, its alt text and the credit line under it; "" when the story has none. */
+  imageUrl: string; imageAlt: string; imageCredit: string;
 };
 export type Band = { id: string; module: string; label: string; side: boolean; rule: boolean; items: Item[] };
 
@@ -142,6 +144,7 @@ export function compose(stories: Story[], width: number, now: number, priority: 
       route: s.route, title: s.title, dek: show ? s.dek : '', section: s.section === '' ? 'News' : s.section, meta: parts.join(' · '), byline: s.author,
       entityLabels: withEntities || slot.meta === 'full' ? ents.map((e) => e.label).join(' · ') : '', entityIds: s.entities.map((e) => e.id).join(','),
       size: f.step.size, weight: f.step.weight, lineHeight: f.step.lineHeight, lines: f.lines, showDek: show, dekSize: dekStep.size, dekLines: dl, indent: false, rank: rk,
+      imageUrl: s.image?.url ?? '', imageAlt: s.image?.alt || s.title, imageCredit: s.image?.credit ?? '',
     };
     return { item, fitted: f.fitted };
   };
