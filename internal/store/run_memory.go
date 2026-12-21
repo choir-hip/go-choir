@@ -114,6 +114,7 @@ func (s *Store) AppendRunMemoryEntry(ctx context.Context, entry types.RunMemoryE
 	if err = tx.Commit(); err != nil {
 		return types.RunMemoryEntry{}, fmt.Errorf("commit run memory append: %w", err)
 	}
+	s.observeRunMemoryCursorAppend(entry.OwnerID, entry.AgentID, string(entry.Kind), detailsJSON)
 	return entry, nil
 }
 
@@ -544,12 +545,16 @@ func (s *Store) ListRunMemoryEntries(ctx context.Context, ownerID, runID string)
 }
 
 func (s *Store) listRunMemoryEntriesTable(ctx context.Context, ownerID, runID string) ([]types.RunMemoryEntry, error) {
+	db := s.readDB
+	if db == nil {
+		db = s.db
+	}
 	var (
 		rows *sql.Rows
 		err  error
 	)
 	if ownerID == "" {
-		rows, err = s.db.QueryContext(ctx,
+		rows, err = db.QueryContext(ctx,
 			`SELECT entry_id, loop_id, owner_id, agent_id, parent_entry_id, seq,
 			        kind, role, message_json, summary, first_kept_entry_id,
 			        tokens_before, reason, model, details_json, created_at
@@ -559,7 +564,7 @@ func (s *Store) listRunMemoryEntriesTable(ctx context.Context, ownerID, runID st
 			runID,
 		)
 	} else {
-		rows, err = s.db.QueryContext(ctx,
+		rows, err = db.QueryContext(ctx,
 			`SELECT entry_id, loop_id, owner_id, agent_id, parent_entry_id, seq,
 			        kind, role, message_json, summary, first_kept_entry_id,
 			        tokens_before, reason, model, details_json, created_at
@@ -634,9 +639,15 @@ func (s *Store) ListRunMemoryEntriesForAgent(ctx context.Context, ownerID, agent
 		obs.callsSoFar = s.runMemoryAgentList.calls.Load()
 		s.runMemoryAgentList.observe(time.Now(), obs)
 	}()
-	// One pooled connection (configureEmbeddedDoltDB): taking it explicitly
-	// separates the wait for it from the hold, for the slow-read line.
-	conn, err := s.db.Conn(ctx)
+	// The read pool (WAL readers), never the single write connection: a desk
+	// cell's cursor read must not hold the one SQLite writer. Taking the
+	// connection explicitly separates the wait for a reader from the hold,
+	// for the slow-read line.
+	db := s.readDB
+	if db == nil {
+		db = s.db
+	}
+	conn, err := db.Conn(ctx)
 	obs.connWait = time.Since(start)
 	if err != nil {
 		return nil, fmt.Errorf("query run memory entries for agent: %w", err)
@@ -692,7 +703,11 @@ type RunMemoryEntryFingerprint struct {
 // for every run-memory row. It is used only by owner-authorized replay
 // diagnostics to distinguish omitted rows from projection normalization.
 func (s *Store) ListRunMemoryEntryFingerprints(ctx context.Context) ([]RunMemoryEntryFingerprint, error) {
-	return listRunMemoryEntryFingerprints(ctx, s.db)
+	db := s.readDB
+	if db == nil {
+		db = s.db
+	}
+	return listRunMemoryEntryFingerprints(ctx, db)
 }
 
 // ListRunMemoryEntryFingerprintsTx is ListRunMemoryEntryFingerprints inside a
@@ -784,7 +799,11 @@ func (s *Store) LatestRunMemoryEntry(ctx context.Context, runID string) (types.R
 }
 
 func (s *Store) latestRunMemoryEntryTable(ctx context.Context, runID string) (types.RunMemoryEntry, error) {
-	row := s.db.QueryRowContext(ctx,
+	db := s.readDB
+	if db == nil {
+		db = s.db
+	}
+	row := db.QueryRowContext(ctx,
 		`SELECT entry_id, loop_id, owner_id, agent_id, parent_entry_id, seq,
 		        kind, role, message_json, summary, first_kept_entry_id,
 		        tokens_before, reason, model, details_json, created_at
@@ -803,8 +822,12 @@ func (s *Store) GetRunMemoryEntry(ctx context.Context, ownerID, entryID string) 
 	if entryID == "" {
 		return types.RunMemoryEntry{}, fmt.Errorf("get run memory: entry_id is required")
 	}
+	db := s.readDB
+	if db == nil {
+		db = s.db
+	}
 	if ownerID == "" {
-		row := s.db.QueryRowContext(ctx,
+		row := db.QueryRowContext(ctx,
 			`SELECT entry_id, loop_id, owner_id, agent_id, parent_entry_id, seq,
 			        kind, role, message_json, summary, first_kept_entry_id,
 			        tokens_before, reason, model, details_json, created_at
@@ -814,7 +837,7 @@ func (s *Store) GetRunMemoryEntry(ctx context.Context, ownerID, entryID string) 
 		)
 		return scanRunMemoryEntry(row)
 	}
-	row := s.db.QueryRowContext(ctx,
+	row := db.QueryRowContext(ctx,
 		`SELECT entry_id, loop_id, owner_id, agent_id, parent_entry_id, seq,
 		        kind, role, message_json, summary, first_kept_entry_id,
 		        tokens_before, reason, model, details_json, created_at

@@ -57,7 +57,7 @@ type runMemoryAgentListRead struct {
 	agentID    string
 	kinds      int
 	rows       int
-	connWait   time.Duration // waiting for the write pool's one connection
+	connWait   time.Duration // waiting for a read-pool connection (fallback: the write pool)
 	firstRow   time.Duration // from the connection to the first row (plan, fetch, sort)
 	iterate    time.Duration // first row to the end (scan and decode)
 	elapsed    time.Duration // whole call

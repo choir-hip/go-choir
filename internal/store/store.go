@@ -167,10 +167,13 @@ type Store struct {
 	// runMemoryAgentList counts and observes ListRunMemoryEntriesForAgent
 	// (run_memory_observe.go).
 	runMemoryAgentList runMemoryAgentListObserver
-	textureMutationMu  sync.Mutex
-	channelMsgMu       sync.Mutex
-	eventMu            sync.Mutex
-	presenceMu         sync.Mutex
+	// inboxCursors is the write-through per-(owner, agent) channel watermark
+	// cache for rlm_inbox_cursor entries (run_memory_inbox_cursor.go).
+	inboxCursors      inboxCursorCache
+	textureMutationMu sync.Mutex
+	channelMsgMu      sync.Mutex
+	eventMu           sync.Mutex
+	presenceMu        sync.Mutex
 	// replayRelaxed is set while a replay runs the write connection at
 	// synchronous=NORMAL (replay_durability.go).
 	replayRelaxed atomic.Bool

@@ -432,6 +432,10 @@ func (s *Store) Reopen(path string) error {
 	s.mediaStateMu.Lock()
 	s.mediaStateSeededTape = nil
 	s.mediaStateMu.Unlock()
+	// The adopted store is a different database (a restore, a base install,
+	// a compact copy): cursor watermarks cached from the old one must not
+	// answer for it.
+	s.inboxCursors.reset()
 	s.db = live.db
 	s.readDB = live.readDB
 	s.sqlite = live.sqlite

@@ -58,6 +58,13 @@ type rlmCursorStore interface {
 	ListRunMemoryEntriesForAgent(ctx context.Context, ownerID, agentID string, kinds []string) ([]types.RunMemoryEntry, error)
 }
 
+// inboxCursorMaxStore is the optional O(1) read of the durable inbox cursor
+// on *store.Store (run_memory_inbox_cursor.go). A narrow optional interface
+// keeps narrow test doubles on the ListRunMemoryEntriesForAgent fallback.
+type inboxCursorMaxStore interface {
+	MaxInboxCursorForAgent(ctx context.Context, ownerID, agentID, channelID string) (uint64, error)
+}
+
 // ReductionScope binds one reduction to its validated sender and mailbox.
 type ReductionScope struct {
 	FromAgentID string // validated sender desk identity
@@ -605,9 +612,14 @@ func LoadInboxCursor(ctx context.Context, st rlmCursorStore, ownerID, runID, cha
 // replaying from zero. New-style entries carry desk_agent_id in details;
 // legacy runID-keyed entries (no agent stamp) still count via the same
 // channel match — dual-read/backfill so a pre-cutover cursor is honored.
+// On a store with the write-through cursor cache (*store.Store) this is O(1)
+// after the first lookup instead of scanning every cursor row per cell.
 func LoadInboxCursorForDesk(ctx context.Context, st rlmCursorStore, ownerID, agentID, channelID string) (uint64, error) {
 	if strings.TrimSpace(agentID) == "" {
 		return 0, nil
+	}
+	if cached, ok := st.(inboxCursorMaxStore); ok {
+		return cached.MaxInboxCursorForAgent(ctx, ownerID, agentID, channelID)
 	}
 	entries, err := st.ListRunMemoryEntriesForAgent(ctx, ownerID, agentID, []string{string(rlmInboxCursorKind)})
 	if err != nil {

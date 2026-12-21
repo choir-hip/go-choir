@@ -605,6 +605,16 @@ func TestDeskCellReadsTheAgentCursorOnceInTheCommonCase(t *testing.T) {
 	if cursor, err := LoadInboxCursorForDesk(ctx, rt.store, reduction.scope.OwnerID, reduction.scope.DeskAgentID, reduction.scope.ChannelID); err != nil || cursor != 1 {
 		t.Fatalf("durable cursor after the cell = %d, %v; want 1", cursor, err)
 	}
+	// The next desk cell starts on the write-through cursor cache: no
+	// repeated ListRunMemoryEntriesForAgent scan on subsequent turns.
+	beforeSecond := rt.store.RunMemoryAgentListCalls()
+	second := rlmReductionForDeskCall(ctx, rt)
+	if got := rt.store.RunMemoryAgentListCalls() - beforeSecond; got != 0 {
+		t.Fatalf("next cell read ListRunMemoryEntriesForAgent %d times, want 0 (cursor cache)", got)
+	}
+	if !second.active || second.scope.Cursor != 1 {
+		t.Fatalf("next cell reduction = active %t cursor %d; want active at durable cursor 1", second.active, second.scope.Cursor)
+	}
 }
 
 func TestCommitWithNoPriorCommitmentRecordDoesNotReadTheAgentCursor(t *testing.T) {
@@ -650,13 +660,14 @@ func TestPartialCommitRecoveryStillReadsTheAgentCursor(t *testing.T) {
 		t.Fatalf("recovery receipt = %+v", reduction.receipt)
 	}
 	// Now the cursor is durable at 1: a replay finds nothing behind it and
-	// must read it again, and must still not duplicate mail.
+	// must still not duplicate mail. The commit's write-through cursor cache
+	// serves the durable cursor at 1 without another SQLite scan.
 	before = rt.store.RunMemoryAgentListCalls()
 	if err := reduction.commit(ctx, []yaegikernel.StagedIntent{first, second}); err != nil {
 		t.Fatalf("replay recovered tray: %v", err)
 	}
-	if got := rt.store.RunMemoryAgentListCalls() - before; got != 1 {
-		t.Fatalf("replay read the agent cursor %d times, want 1", got)
+	if got := rt.store.RunMemoryAgentListCalls() - before; got != 0 {
+		t.Fatalf("replay read the agent cursor %d times, want 0 (write-through cursor cache)", got)
 	}
 	to, content, mailed, err := stagedIntentEnvelope(scope, first)
 	if err != nil || !mailed {
