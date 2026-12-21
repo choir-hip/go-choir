@@ -21,6 +21,15 @@ package platform
 //      a listener's identity reaches anyone but as an opaque key;
 //  12. the publisher cannot read every row about their takes, or a stranger can;
 //  13. the audio route serves anything but audio/mp4.
+//  14. a report does not hide the take from the reporter's list and audio
+//      route, hides it from another listener, or stores a second row on repeat;
+//  15. a block keyed by a raw publisher key from a client, a self block, or a
+//      block list that answers a raw publisher key or another listener's blocks;
+//  16. blocking a publisher hides only some of their takes, hides any take
+//      from another listener, or leaves their audio served;
+//  17. a self report/block, an invalid reason, an over-500-byte note, an
+//      unknown/deleted/yanked take, or another caller's unblock is accepted;
+//  18. unblocking fails to restore the publisher's takes.
 
 import (
 	"bytes"
@@ -566,5 +575,337 @@ func TestOutcomeNeedsARealSigningKeyAndTheDrillTiers(t *testing.T) {
 	takeFail(w, "outcome", ErrTakeUnavailable)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("ErrTakeUnavailable answers %d, want 503", w.Code)
+	}
+}
+
+func takeIDs(list *TakesResponse) map[string]bool {
+	out := map[string]bool{}
+	for _, tk := range list.Takes {
+		out[tk.TakeID] = true
+	}
+	return out
+}
+
+func TestTakeReportHidesForReporterOnlyAndReplays(t *testing.T) {
+	svc := newTakesService(t)
+	ctx := context.Background()
+	t1 := mustPublish(t, svc, "pub", 0)
+	t2 := mustPublish(t, svc, "pub", 1)
+	t3 := mustPublish(t, svc, "other", 2)
+	reporter := types.TakePublisherKey("l1")
+	other := types.TakePublisherKey("l2")
+	in := TakeReportIn{TakeID: t1.TakeID, ReporterKey: reporter, Reason: "harassment", Note: "  rude  "}
+	stored, err := svc.ReportTake(ctx, in)
+	if err != nil || !stored {
+		t.Fatalf("report: stored=%v err=%v", stored, err)
+	}
+	if stored, err = svc.ReportTake(ctx, in); err != nil || stored {
+		t.Fatalf("repeat report: stored=%v err=%v, want replay (stored=false)", stored, err)
+	}
+	// One choir.take_report row keyed by take_id and the hashed reporter key.
+	og, _ := svc.takeStore()
+	hk := takeActionListenerKey(reporter)
+	objs, err := og.ListObjectsByMetadata(ctx, string(ogKindTakeReport), "$.hashed_reporter_key", hk, 10)
+	if err != nil || len(objs) != 1 {
+		t.Fatalf("report rows = %d, %v; want 1", len(objs), err)
+	}
+	var row takeReportRow
+	if err := json.Unmarshal(objs[0].Body, &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.TakeID != t1.TakeID || row.PublisherKey != types.TakePublisherKey("pub") || row.Reason != "harassment" || row.Note != "rude" || row.ReporterKey != hk {
+		t.Fatalf("report row = %+v", row)
+	}
+	// The reported take is hidden for the reporter, and only that take.
+	list, err := svc.ListTakesFor(ctx, 0, false, reporter)
+	if err != nil || len(list.Takes) != 2 || takeIDs(list)[t1.TakeID] || !takeIDs(list)[t2.TakeID] || !takeIDs(list)[t3.TakeID] {
+		t.Fatalf("reporter list = %+v, %v", list, err)
+	}
+	// Another listener and the unfiltered list still see it.
+	for name, key := range map[string]string{"another listener": other, "unfiltered": ""} {
+		got, err := svc.ListTakesFor(ctx, 0, false, key)
+		if err != nil || len(got.Takes) != 3 || !takeIDs(got)[t1.TakeID] {
+			t.Fatalf("%s list = %+v, %v", name, got, err)
+		}
+	}
+	// Audio of the reported take is 404 (nil) for the reporter, live for others.
+	if a, err := svc.TakeAudioFor(ctx, t1.TakeID, reporter); err != nil || a != nil {
+		t.Fatalf("reporter audio of reported take = %d bytes, %v; want 404", len(a), err)
+	}
+	if a, err := svc.TakeAudioFor(ctx, t1.TakeID, other); err != nil || len(a) == 0 {
+		t.Fatalf("another listener audio = %d bytes, %v", len(a), err)
+	}
+	// Reporting a take does not hide the same publisher's other takes.
+	if a, err := svc.TakeAudioFor(ctx, t2.TakeID, reporter); err != nil || len(a) == 0 {
+		t.Fatalf("reporter audio of unreported take = %d bytes, %v", len(a), err)
+	}
+	if got, _ := svc.ListTakesFor(ctx, 0, false, reporter); strings.Contains(string(takesJSON(t, got)), types.TakePublisherKey("pub")) {
+		t.Fatal("the filtered list carries the publisher key")
+	}
+}
+
+func TestTakeBlockHidesAllPublisherTakesAndUnblockRestores(t *testing.T) {
+	svc := newTakesService(t)
+	ctx := context.Background()
+	a1 := mustPublish(t, svc, "pub", 0)
+	a2 := mustPublish(t, svc, "pub", 1)
+	b1 := mustPublish(t, svc, "other", 2)
+	blocker := types.TakePublisherKey("l1")
+	other := types.TakePublisherKey("l2")
+	block, err := svc.BlockTakePublisher(ctx, TakeBlockIn{TakeID: a1.TakeID, CallerKey: blocker})
+	if err != nil {
+		t.Fatalf("block: %v", err)
+	}
+	if !TakeBlockIDRe.MatchString(block.BlockID) || block.Handle != types.TakePublisherHandle("pub") || block.CreatedAt == "" {
+		t.Fatalf("block = %+v", block)
+	}
+	if b := string(takesJSON(t, block)); strings.Contains(b, types.TakePublisherKey("pub")) || strings.Contains(b, blocker) || strings.Contains(b, takeActionListenerKey(blocker)) {
+		t.Fatalf("block answer leaks a key: %s", b)
+	}
+	// Blocking a second take of the same publisher is the same block.
+	again, err := svc.BlockTakePublisher(ctx, TakeBlockIn{TakeID: a2.TakeID, CallerKey: blocker})
+	if err != nil || again.BlockID != block.BlockID || again.CreatedAt != block.CreatedAt {
+		t.Fatalf("repeat block = %+v, %v; want %s", again, err, block.BlockID)
+	}
+	og, _ := svc.takeStore()
+	objs, err := og.ListObjectsByMetadata(ctx, string(ogKindTakeBlock), "$.hashed_listener_key", takeActionListenerKey(blocker), 10)
+	if err != nil || len(objs) != 1 {
+		t.Fatalf("block rows = %d, %v; want 1", len(objs), err)
+	}
+	// Every take of the blocked publisher is hidden for the blocker only;
+	// another publisher's take stays.
+	list, err := svc.ListTakesFor(ctx, 0, false, blocker)
+	if err != nil || len(list.Takes) != 1 || !takeIDs(list)[b1.TakeID] {
+		t.Fatalf("blocker list = %+v, %v", list, err)
+	}
+	otherList, err := svc.ListTakesFor(ctx, 0, false, other)
+	if err != nil || len(otherList.Takes) != 3 || !takeIDs(otherList)[a1.TakeID] || !takeIDs(otherList)[a2.TakeID] {
+		t.Fatalf("other listener list = %+v, %v", otherList, err)
+	}
+	// Audio of every blocked publisher's take is 404 for the blocker and live
+	// for another listener.
+	for _, id := range []string{a1.TakeID, a2.TakeID} {
+		if a, err := svc.TakeAudioFor(ctx, id, blocker); err != nil || a != nil {
+			t.Fatalf("blocker audio of %s = %d bytes, %v; want 404", id, len(a), err)
+		}
+		if a, err := svc.TakeAudioFor(ctx, id, other); err != nil || len(a) == 0 {
+			t.Fatalf("other listener audio of %s = %d bytes, %v", id, len(a), err)
+		}
+	}
+	if a, err := svc.TakeAudioFor(ctx, b1.TakeID, blocker); err != nil || len(a) == 0 {
+		t.Fatalf("blocker audio of unblocked publisher = %d bytes, %v", len(a), err)
+	}
+	// The block list is the caller's own and never carries a raw key.
+	blocks, err := svc.ListTakeBlocks(ctx, blocker)
+	if err != nil || len(blocks.Blocks) != 1 || blocks.Blocks[0] != *block {
+		t.Fatalf("blocks = %+v, %v", blocks, err)
+	}
+	raw := string(takesJSON(t, blocks))
+	if strings.Contains(raw, types.TakePublisherKey("pub")) || strings.Contains(raw, blocker) || strings.Contains(raw, takeActionListenerKey(blocker)) {
+		t.Fatalf("block list leaks a key: %s", raw)
+	}
+	if otherBlocks, err := svc.ListTakeBlocks(ctx, other); err != nil || len(otherBlocks.Blocks) != 0 {
+		t.Fatalf("another listener's blocks = %+v, %v", otherBlocks, err)
+	}
+	// Another listener cannot remove the block; the blocker can, and both
+	// takes and audio return.
+	if err := svc.UnblockTakePublisher(ctx, TakeUnblockIn{BlockID: block.BlockID, CallerKey: other}); !errors.Is(err, ErrTakeBlockNotFound) {
+		t.Fatalf("another listener's unblock = %v, want ErrTakeBlockNotFound", err)
+	}
+	if err := svc.UnblockTakePublisher(ctx, TakeUnblockIn{BlockID: block.BlockID, CallerKey: blocker}); err != nil {
+		t.Fatalf("unblock: %v", err)
+	}
+	list, err = svc.ListTakesFor(ctx, 0, false, blocker)
+	if err != nil || len(list.Takes) != 3 || !takeIDs(list)[a1.TakeID] || !takeIDs(list)[a2.TakeID] {
+		t.Fatalf("list after unblock = %+v, %v", list, err)
+	}
+	if a, err := svc.TakeAudioFor(ctx, a1.TakeID, blocker); err != nil || len(a) == 0 {
+		t.Fatalf("blocker audio after unblock = %d bytes, %v", len(a), err)
+	}
+	if blocks, _ := svc.ListTakeBlocks(ctx, blocker); len(blocks.Blocks) != 0 {
+		t.Fatalf("blocks after unblock = %+v", blocks.Blocks)
+	}
+	if err := svc.UnblockTakePublisher(ctx, TakeUnblockIn{BlockID: block.BlockID, CallerKey: blocker}); !errors.Is(err, ErrTakeBlockNotFound) {
+		t.Fatalf("repeat unblock = %v, want ErrTakeBlockNotFound", err)
+	}
+}
+
+func TestTakeReportAndBlockRefusals(t *testing.T) {
+	svc := newTakesService(t)
+	ctx := context.Background()
+	take := mustPublish(t, svc, "pub", 0)
+	pubKey := types.TakePublisherKey("pub")
+	l1 := types.TakePublisherKey("l1")
+	// Self report and self block are 403.
+	if _, err := svc.ReportTake(ctx, TakeReportIn{TakeID: take.TakeID, ReporterKey: pubKey, Reason: "spam"}); !errors.Is(err, ErrTakeSelf) {
+		t.Fatalf("self report = %v, want ErrTakeSelf", err)
+	}
+	if _, err := svc.BlockTakePublisher(ctx, TakeBlockIn{TakeID: take.TakeID, CallerKey: pubKey}); !errors.Is(err, ErrTakeSelf) {
+		t.Fatalf("self block = %v, want ErrTakeSelf", err)
+	}
+	// Invalid reasons and over-long notes are 400.
+	for name, in := range map[string]TakeReportIn{
+		"empty reason":   {TakeID: take.TakeID, ReporterKey: l1, Reason: ""},
+		"unknown reason": {TakeID: take.TakeID, ReporterKey: l1, Reason: "rude"},
+		"oversized note": {TakeID: take.TakeID, ReporterKey: l1, Reason: "other", Note: strings.Repeat("a", TakeReportNoteMax+1)},
+		"bad take id":    {TakeID: "not-a-take", ReporterKey: l1, Reason: "spam"},
+		"bad reporter":   {TakeID: take.TakeID, ReporterKey: "l1", Reason: "spam"},
+	} {
+		if _, err := svc.ReportTake(ctx, in); !errors.Is(err, ErrTakeInvalid) {
+			t.Errorf("%s: err = %v, want ErrTakeInvalid", name, err)
+		}
+	}
+	// A note at the bound is accepted.
+	if stored, err := svc.ReportTake(ctx, TakeReportIn{TakeID: take.TakeID, ReporterKey: l1, Reason: "other", Note: strings.Repeat("a", TakeReportNoteMax)}); err != nil || !stored {
+		t.Fatalf("note at %d bytes: stored=%v err=%v", TakeReportNoteMax, stored, err)
+	}
+	// Unknown takes are 404; deleted and yanked takes are 409.
+	unknown := "take-0000000000000000"
+	if _, err := svc.ReportTake(ctx, TakeReportIn{TakeID: unknown, ReporterKey: l1, Reason: "spam"}); !errors.Is(err, ErrTakeNotFound) {
+		t.Fatalf("report unknown take = %v", err)
+	}
+	if _, err := svc.BlockTakePublisher(ctx, TakeBlockIn{TakeID: unknown, CallerKey: l1}); !errors.Is(err, ErrTakeNotFound) {
+		t.Fatalf("block unknown take = %v", err)
+	}
+	if _, err := svc.BlockTakePublisher(ctx, TakeBlockIn{TakeID: take.TakeID, CallerKey: "bad"}); !errors.Is(err, ErrTakeInvalid) {
+		t.Fatalf("block bad caller = %v", err)
+	}
+	gone := mustPublish(t, svc, "gone", 1)
+	if err := svc.YankTake(ctx, gone.TakeID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReportTake(ctx, TakeReportIn{TakeID: gone.TakeID, ReporterKey: l1, Reason: "spam"}); !errors.Is(err, ErrTakeGone) {
+		t.Fatalf("report yanked take = %v", err)
+	}
+	if _, err := svc.BlockTakePublisher(ctx, TakeBlockIn{TakeID: gone.TakeID, CallerKey: l1}); !errors.Is(err, ErrTakeGone) {
+		t.Fatalf("block yanked take = %v", err)
+	}
+	deleted := mustPublish(t, svc, "deleted", 2)
+	if err := svc.DeleteTake(ctx, deleted.TakeID, types.TakePublisherKey("deleted")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReportTake(ctx, TakeReportIn{TakeID: deleted.TakeID, ReporterKey: l1, Reason: "spam"}); !errors.Is(err, ErrTakeGone) {
+		t.Fatalf("report deleted take = %v", err)
+	}
+	if _, err := svc.BlockTakePublisher(ctx, TakeBlockIn{TakeID: deleted.TakeID, CallerKey: l1}); !errors.Is(err, ErrTakeGone) {
+		t.Fatalf("block deleted take = %v", err)
+	}
+	if _, err := svc.ListTakeBlocks(ctx, "bad"); !errors.Is(err, ErrTakeInvalid) {
+		t.Fatalf("list blocks bad caller = %v", err)
+	}
+	if err := svc.UnblockTakePublisher(ctx, TakeUnblockIn{BlockID: "not-a-block", CallerKey: l1}); !errors.Is(err, ErrTakeInvalid) {
+		t.Fatalf("unblock bad block id = %v", err)
+	}
+	if err := svc.UnblockTakePublisher(ctx, TakeUnblockIn{BlockID: "block-0000000000000000", CallerKey: l1}); !errors.Is(err, ErrTakeBlockNotFound) {
+		t.Fatalf("unblock unknown block = %v", err)
+	}
+}
+
+func TestTakeReportAndBlockRoutesRoundTrip(t *testing.T) {
+	svc := newTakesService(t)
+	h := NewHandler(svc)
+	t1 := mustPublish(t, svc, "pub", 0)
+	t2 := mustPublish(t, svc, "other", 1)
+	l1 := types.TakePublisherKey("l1")
+	l2 := types.TakePublisherKey("l2")
+	reporter := types.TakePublisherKey("reporting-listener")
+	pubKey := types.TakePublisherKey("pub")
+	// Report through the host-only route; a repeat replays.
+	reportPath := TakesPath + "?action=report"
+	body := TakeReportIn{TakeID: t1.TakeID, ReporterKey: reporter, Reason: "spam"}
+	for i, want := range []string{`"reported":true`, `"recorded":false`} {
+		w := httptest.NewRecorder()
+		h.HandleTakes(w, hostReq(http.MethodPost, reportPath, body))
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) || strings.Contains(w.Body.String(), pubKey) {
+			t.Fatalf("report %d = %d %s", i, w.Code, w.Body)
+		}
+	}
+	for name, tc := range map[string]struct {
+		body TakeReportIn
+		code int
+	}{
+		"self":    {TakeReportIn{TakeID: t1.TakeID, ReporterKey: pubKey, Reason: "spam"}, http.StatusForbidden},
+		"reason":  {TakeReportIn{TakeID: t1.TakeID, ReporterKey: reporter, Reason: "rude"}, http.StatusBadRequest},
+		"note":    {TakeReportIn{TakeID: t1.TakeID, ReporterKey: reporter, Reason: "other", Note: strings.Repeat("a", TakeReportNoteMax+1)}, http.StatusBadRequest},
+		"unknown": {TakeReportIn{TakeID: "take-0000000000000000", ReporterKey: reporter, Reason: "spam"}, http.StatusNotFound},
+	} {
+		w := httptest.NewRecorder()
+		h.HandleTakes(w, hostReq(http.MethodPost, reportPath, tc.body))
+		if w.Code != tc.code {
+			t.Errorf("report %s = %d %s, want %d", name, w.Code, w.Body, tc.code)
+		}
+	}
+	// Block through the route; the publisher key is resolved from the take.
+	blockPath := TakesPath + "?action=block"
+	w := httptest.NewRecorder()
+	h.HandleTakes(w, hostReq(http.MethodPost, blockPath, TakeBlockIn{TakeID: t1.TakeID, CallerKey: l1}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("block = %d %s", w.Code, w.Body)
+	}
+	var block TakeBlock
+	if err := json.Unmarshal(w.Body.Bytes(), &block); err != nil || !TakeBlockIDRe.MatchString(block.BlockID) {
+		t.Fatalf("block answer = %s (%v)", w.Body, err)
+	}
+	if strings.Contains(w.Body.String(), pubKey) {
+		t.Fatal("the block answer carries the publisher key")
+	}
+	for name, tc := range map[string]struct {
+		body TakeBlockIn
+		code int
+	}{
+		"self":    {TakeBlockIn{TakeID: t1.TakeID, CallerKey: pubKey}, http.StatusForbidden},
+		"unknown": {TakeBlockIn{TakeID: "take-0000000000000000", CallerKey: l1}, http.StatusNotFound},
+		"bad id":  {TakeBlockIn{TakeID: "not-a-take", CallerKey: l1}, http.StatusBadRequest},
+	} {
+		w := httptest.NewRecorder()
+		h.HandleTakes(w, hostReq(http.MethodPost, blockPath, tc.body))
+		if w.Code != tc.code {
+			t.Errorf("block %s = %d %s, want %d", name, w.Code, w.Body, tc.code)
+		}
+	}
+	// The block list is the caller's only and has no raw publisher key.
+	w = httptest.NewRecorder()
+	h.HandleTakes(w, hostReq(http.MethodGet, TakesPath+"?action=blocks&listener_key="+l1, nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), block.BlockID) || strings.Contains(w.Body.String(), pubKey) {
+		t.Fatalf("blocks = %d %s", w.Code, w.Body)
+	}
+	// The list and audio route filter for the caller, not for another listener.
+	w = httptest.NewRecorder()
+	h.HandleTakes(w, hostReq(http.MethodGet, TakesPath+"?listener_key="+l1, nil))
+	var list TakesResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != http.StatusOK || len(list.Takes) != 1 || list.Takes[0].TakeID != t2.TakeID {
+		t.Fatalf("blocker list = %d %s (%v)", w.Code, w.Body, err)
+	}
+	w = httptest.NewRecorder()
+	h.HandleTakeAudio(w, hostReq(http.MethodGet, TakesAudioPath+"?take_id="+t1.TakeID+"&listener_key="+l1, nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("blocker audio = %d, want 404", w.Code)
+	}
+	w = httptest.NewRecorder()
+	h.HandleTakeAudio(w, hostReq(http.MethodGet, TakesAudioPath+"?take_id="+t1.TakeID+"&listener_key="+l2, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("another listener audio = %d, want 200", w.Code)
+	}
+	// Another listener cannot unblock it; the blocker can, and visibility returns.
+	w = httptest.NewRecorder()
+	h.HandleTakes(w, hostReq(http.MethodPost, TakesPath+"?action=unblock", TakeUnblockIn{BlockID: block.BlockID, CallerKey: l2}))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("another listener's unblock = %d, want 404", w.Code)
+	}
+	w = httptest.NewRecorder()
+	h.HandleTakes(w, hostReq(http.MethodPost, TakesPath+"?action=unblock", TakeUnblockIn{BlockID: block.BlockID, CallerKey: l1}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("unblock = %d %s", w.Code, w.Body)
+	}
+	w = httptest.NewRecorder()
+	h.HandleTakeAudio(w, hostReq(http.MethodGet, TakesAudioPath+"?take_id="+t1.TakeID+"&listener_key="+l1, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("audio after unblock = %d, want 200", w.Code)
+	}
+	// Unknown actions are 400.
+	w = httptest.NewRecorder()
+	h.HandleTakes(w, hostReq(http.MethodGet, TakesPath+"?action=nope", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("unknown action = %d, want 400", w.Code)
 	}
 }

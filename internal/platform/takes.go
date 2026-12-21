@@ -3,11 +3,13 @@ package platform
 // Takes in the Autopaper object graph (docs/design/autoradio-learned-document-
 // 2026-11-17.md section 11, as built: docs/reference/AUTORADIO-TAKES.md).
 //
-// A take is a listener's recorded voice. Three kinds, written by corpusd and
+// A take is a listener's recorded voice. Five kinds, written by corpusd and
 // nobody else: choir.take (the metadata, the transcript and the state),
-// choir.take_audio (the bytes, kept apart so a list never reads them) and
+// choir.take_audio (the bytes, kept apart so a list never reads them),
 // choir.take_outcome (one row per listener per take: heard or skipped, the
-// trust stroke across listeners).
+// trust stroke across listeners), choir.take_report (one abuse report per
+// listener per take) and choir.take_block (a listener's block of a publisher,
+// keyed by the hashed listener key and the publisher key).
 //
 // Rule 1 of the learning engine: only another listener's act settles. An
 // outcome is refused when it comes from the publisher's own account, only the
@@ -42,6 +44,8 @@ const (
 	ogKindTake        = objectgraph.ObjectKind("choir.take")
 	ogKindTakeAudio   = objectgraph.ObjectKind("choir.take_audio")
 	ogKindTakeOutcome = objectgraph.ObjectKind("choir.take_outcome")
+	ogKindTakeReport  = objectgraph.ObjectKind("choir.take_report")
+	ogKindTakeBlock   = objectgraph.ObjectKind("choir.take_block")
 
 	TakeMinSeconds = 3.0
 	TakeMaxSeconds = 60.0
@@ -50,6 +54,7 @@ const (
 	// A bound on what strangers can cause, not on our own model calls.
 	TakeDailyLimit       = 10
 	TakeTranscriptMax    = 2000
+	TakeReportNoteMax    = 500
 	takeListWindow       = 7 * 24 * time.Hour
 	takeListDefaultLimit = 50
 	takeListMaxLimit     = 100
@@ -77,12 +82,14 @@ const (
 )
 
 var (
-	ErrTakeInvalid    = errors.New("invalid take")
-	ErrTakeDailyLimit = errors.New("daily take limit reached")
-	ErrTakeNotFound   = errors.New("take not found")
-	ErrTakeGone       = errors.New("take is deleted or yanked")
-	ErrTakeOwn        = errors.New("a publisher's own plays never count")
-	ErrTakeRemoved    = errors.New("this take was removed and is not published again")
+	ErrTakeInvalid       = errors.New("invalid take")
+	ErrTakeDailyLimit    = errors.New("daily take limit reached")
+	ErrTakeNotFound      = errors.New("take not found")
+	ErrTakeGone          = errors.New("take is deleted or yanked")
+	ErrTakeOwn           = errors.New("a publisher's own plays never count")
+	ErrTakeSelf          = errors.New("a publisher cannot report or block their own take")
+	ErrTakeBlockNotFound = errors.New("block not found")
+	ErrTakeRemoved       = errors.New("this take was removed and is not published again")
 	// ErrTakeUnavailable is a correctness refusal: the service cannot tell
 	// who a listener is, or whether a computer is a drill computer, so it
 	// counts nothing rather than guess.
@@ -90,6 +97,10 @@ var (
 )
 
 var takeClaimIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{7,199}$`)
+
+// TakeBlockIDRe is the grammar of an opaque block id: "block-" and 16 hex
+// digits.
+var TakeBlockIDRe = regexp.MustCompile(`^block-[0-9a-f]{16}$`)
 
 func takeInvalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrTakeInvalid, fmt.Sprintf(format, args...))
@@ -238,6 +249,99 @@ type TakeOutcomeIn struct {
 	ListenerComputer string `json:"listener_computer_id"`
 	Outcome          string `json:"outcome"`
 	ClaimID          string `json:"claim_id"`
+}
+
+// TakeReportIn is a listener's abuse report of one take. ReporterKey is the
+// hashed account key the proxy derives from the credential; corpusd hashes it
+// again before storage and never answers it.
+type TakeReportIn struct {
+	TakeID      string `json:"take_id"`
+	ReporterKey string `json:"reporter_key"`
+	Reason      string `json:"reason"`
+	Note        string `json:"note,omitempty"`
+}
+
+// takeReportRow is a stored choir.take_report. It is keyed by take_id and the
+// hashed reporter key: one report per listener per take.
+type takeReportRow struct {
+	TakeID       string `json:"take_id"`
+	Publisher    string `json:"publisher"`
+	PublisherKey string `json:"publisher_key"`
+	ReporterKey  string `json:"hashed_reporter_key"`
+	Reason       string `json:"reason"`
+	Note         string `json:"note,omitempty"`
+	At           string `json:"at"`
+}
+
+// TakeBlock is the public shape of a listener's block of a publisher: opaque
+// ids and the display handle only, never the publisher key or the listener's
+// key.
+type TakeBlock struct {
+	BlockID   string `json:"block_id"`
+	Handle    string `json:"handle"`
+	CreatedAt string `json:"created_at"`
+}
+
+// TakeBlocksResponse is the block list route's answer: only the caller's own
+// blocks.
+type TakeBlocksResponse struct {
+	Blocks []TakeBlock `json:"blocks"`
+}
+
+// takeBlockRow is a stored choir.take_block, keyed by the hashed listener key
+// and the publisher key: one block per listener per publisher.
+type takeBlockRow struct {
+	BlockID      string `json:"block_id"`
+	ListenerKey  string `json:"hashed_listener_key"`
+	PublisherKey string `json:"publisher_key"`
+	Handle       string `json:"handle"`
+	CreatedAt    string `json:"created_at"`
+}
+
+func (r takeBlockRow) public() TakeBlock {
+	return TakeBlock{BlockID: r.BlockID, Handle: r.Handle, CreatedAt: r.CreatedAt}
+}
+
+// TakeBlockIn asks to block the publisher of one take. The publisher key is
+// resolved from the take server-side, never accepted from the caller.
+type TakeBlockIn struct {
+	TakeID    string `json:"take_id"`
+	CallerKey string `json:"caller_key"`
+}
+
+// TakeUnblockIn removes one of the caller's own blocks.
+type TakeUnblockIn struct {
+	BlockID   string `json:"block_id"`
+	CallerKey string `json:"caller_key"`
+}
+
+// NormalizeTakeReport validates a report's reason and note. The proxy and
+// corpusd call the same function so they agree on what is refused (400).
+func NormalizeTakeReport(reason, note string) (string, string, error) {
+	reason = strings.ToLower(strings.TrimSpace(reason))
+	switch reason {
+	case "spam", "harassment", "illegal", "other":
+	default:
+		return "", "", takeInvalid("reason must be spam, harassment, illegal or other")
+	}
+	if len(note) > TakeReportNoteMax || !utf8.ValidString(note) || strings.ContainsRune(note, 0) {
+		return "", "", takeInvalid("note must be at most %d bytes of text", TakeReportNoteMax)
+	}
+	return reason, strings.TrimSpace(note), nil
+}
+
+// takeActionListenerKey hashes the caller's account key for report and block
+// rows, so a stored row never carries the key the proxy names the caller by.
+func takeActionListenerKey(callerKey string) string {
+	sum := sha256.Sum256([]byte("choir-take-listener-action:" + callerKey))
+	return hex.EncodeToString(sum[:])
+}
+
+// takeBlockID is the opaque id of a listener's block of a publisher, derived
+// from the pair so the same block is one row and one id.
+func takeBlockID(listenerKey, publisherKey string) string {
+	sum := sha256.Sum256([]byte("choir-take-block:" + listenerKey + ":" + publisherKey))
+	return "block-" + hex.EncodeToString(sum[:])[:16]
 }
 
 func takeID(publisherKey, sha string) string {
@@ -548,6 +652,16 @@ func (s *Service) liveTakes(ctx context.Context, og *ObjectGraphStore, limit int
 // each with its publisher's record summary. A drill take is listed only to a
 // drill computer, so a real listener is never offered one.
 func (s *Service) ListTakes(ctx context.Context, limit int, includeDrill bool) (*TakesResponse, error) {
+	return s.ListTakesFor(ctx, limit, includeDrill, "")
+}
+
+// ListTakesFor is ListTakes for one signed-in listener: takes the listener
+// reported and every take of a publisher the listener blocked are left out.
+// An empty callerKey is the unfiltered public list.
+func (s *Service) ListTakesFor(ctx context.Context, limit int, includeDrill bool, callerKey string) (*TakesResponse, error) {
+	if callerKey != "" && (len(callerKey) != 64 || !validFileCASDigest(callerKey)) {
+		return nil, takeInvalid("the listener is not named")
+	}
 	if limit <= 0 {
 		limit = takeListDefaultLimit
 	}
@@ -557,6 +671,13 @@ func (s *Service) ListTakes(ctx context.Context, limit int, includeDrill bool) (
 	og, err := s.takeStore()
 	if err != nil {
 		return nil, err
+	}
+	var hiddenTakes, hiddenPublishers map[string]bool
+	if callerKey != "" {
+		hiddenTakes, hiddenPublishers, err = s.takeActionHiddenSets(ctx, og, callerKey)
+		if err != nil {
+			return nil, err
+		}
 	}
 	cutoff := time.Now().UTC().Add(-takeListWindow)
 	rows, err := s.liveTakes(ctx, og, limit, includeDrill, cutoff)
@@ -568,6 +689,9 @@ func (s *Service) ListTakes(ctx context.Context, limit int, includeDrill bool) (
 	for _, r := range rows {
 		if len(resp.Takes) >= limit {
 			break
+		}
+		if hiddenTakes[r.TakeID] || hiddenPublishers[r.PublisherKey] {
+			continue
 		}
 		t := r.public()
 		rec, ok := records[r.PublisherKey]
@@ -583,6 +707,48 @@ func (s *Service) ListTakes(ctx context.Context, limit int, includeDrill bool) (
 		resp.Takes = append(resp.Takes, t)
 	}
 	return resp, nil
+}
+
+// takeActionHiddenSets reads what one listener has reported and which
+// publishers they blocked. The list and the audio route use it so the same
+// take is hidden everywhere for that listener and nowhere else.
+func (s *Service) takeActionHiddenSets(ctx context.Context, og *ObjectGraphStore, callerKey string) (map[string]bool, map[string]bool, error) {
+	listenerKey := takeActionListenerKey(callerKey)
+	hiddenTakes := map[string]bool{}
+	hiddenPublishers := map[string]bool{}
+	reports, err := og.ListObjectsByMetadata(ctx, string(ogKindTakeReport), "$.hashed_reporter_key", listenerKey, takeScan)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(reports) >= takeScan {
+		takeBoundLog("corpusd: takes: a listener's report scan reached the bound %d; some reported takes are listed", takeScan)
+	}
+	for _, o := range reports {
+		if o.Tombstone {
+			continue
+		}
+		var r takeReportRow
+		if json.Unmarshal(o.Body, &r) == nil && r.ReporterKey == listenerKey && r.TakeID != "" {
+			hiddenTakes[r.TakeID] = true
+		}
+	}
+	blocks, err := og.ListObjectsByMetadata(ctx, string(ogKindTakeBlock), "$.hashed_listener_key", listenerKey, takeScan)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(blocks) >= takeScan {
+		takeBoundLog("corpusd: takes: a listener's block scan reached the bound %d; some blocked publishers are listed", takeScan)
+	}
+	for _, o := range blocks {
+		if o.Tombstone {
+			continue
+		}
+		var r takeBlockRow
+		if json.Unmarshal(o.Body, &r) == nil && r.ListenerKey == listenerKey && r.PublisherKey != "" {
+			hiddenPublishers[r.PublisherKey] = true
+		}
+	}
+	return hiddenTakes, hiddenPublishers, nil
 }
 
 // ListMyTakes is the publisher's own list: their live takes, newest first,
@@ -646,8 +812,18 @@ func (s *Service) ListMyTakes(ctx context.Context, publisherKey string) (*TakesR
 
 // TakeAudio returns a live take's bytes; (nil, nil) when it is not live.
 func (s *Service) TakeAudio(ctx context.Context, id string) ([]byte, error) {
+	return s.TakeAudioFor(ctx, id, "")
+}
+
+// TakeAudioFor returns a live take's bytes for one listener; (nil, nil) when
+// the take is not live, the listener reported it, or the listener blocked its
+// publisher (the proxy answers both 404, the same as a take that is gone).
+func (s *Service) TakeAudioFor(ctx context.Context, id, callerKey string) ([]byte, error) {
 	if !types.TakeIDRe.MatchString(id) {
 		return nil, nil
+	}
+	if callerKey != "" && (len(callerKey) != 64 || !validFileCASDigest(callerKey)) {
+		return nil, takeInvalid("the listener is not named")
 	}
 	og, err := s.takeStore()
 	if err != nil {
@@ -656,6 +832,15 @@ func (s *Service) TakeAudio(ctx context.Context, id string) ([]byte, error) {
 	row, err := s.getTakeRow(ctx, og, id)
 	if err != nil || row == nil || row.State != TakeStateLive {
 		return nil, err
+	}
+	if callerKey != "" {
+		hidden, err := s.takeRowHiddenFor(ctx, og, takeActionListenerKey(callerKey), row)
+		if err != nil {
+			return nil, err
+		}
+		if hidden {
+			return nil, nil
+		}
 	}
 	canonical, err := podcastCanonical(ogKindTakeAudio, id)
 	if err != nil {
@@ -673,6 +858,35 @@ func (s *Service) TakeAudio(ctx context.Context, id string) ([]byte, error) {
 		return nil, err
 	}
 	return base64.StdEncoding.DecodeString(a.AudioBase64)
+}
+
+// takeRowHiddenFor checks whether one listener reported this take or blocked
+// its publisher. Both records are addressed by their deterministic id, so the
+// audio route needs no scan.
+func (s *Service) takeRowHiddenFor(ctx context.Context, og *ObjectGraphStore, listenerKey string, row *takeRow) (bool, error) {
+	for _, key := range []struct {
+		kind objectgraph.ObjectKind
+		id   string
+	}{
+		{ogKindTakeReport, row.TakeID + "|" + listenerKey},
+		{ogKindTakeBlock, listenerKey + "|" + row.PublisherKey},
+	} {
+		canonical, err := podcastCanonical(key.kind, key.id)
+		if err != nil {
+			return false, err
+		}
+		obj, err := og.GetObject(ctx, canonical)
+		if err != nil {
+			if isNotFound(err) {
+				continue
+			}
+			return false, err
+		}
+		if !obj.Tombstone {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *Service) removeTake(ctx context.Context, og *ObjectGraphStore, row *takeRow, state string) error {
@@ -819,6 +1033,183 @@ func (s *Service) RecordTakeOutcome(ctx context.Context, in TakeOutcomeIn) (stor
 		return false, err
 	}
 	return og.InsertObjectIfAbsent(corpusdWriter(ctx), obj)
+}
+
+// ReportTake stores a listener's abuse report of one take. It is keyed by
+// (take_id, hashed reporter key): a repeat report by the same listener is a
+// replay (stored=false), never a second row. A publisher cannot report their
+// own take.
+func (s *Service) ReportTake(ctx context.Context, in TakeReportIn) (stored bool, err error) {
+	if !types.TakeIDRe.MatchString(in.TakeID) {
+		return false, takeInvalid("take_id is not a take id")
+	}
+	if len(in.ReporterKey) != 64 || !validFileCASDigest(in.ReporterKey) {
+		return false, takeInvalid("the reporter is not named")
+	}
+	reason, note, err := NormalizeTakeReport(in.Reason, in.Note)
+	if err != nil {
+		return false, err
+	}
+	og, err := s.takeStore()
+	if err != nil {
+		return false, err
+	}
+	row, err := s.getTakeRow(ctx, og, in.TakeID)
+	if err != nil {
+		return false, err
+	}
+	if row == nil {
+		return false, ErrTakeNotFound
+	}
+	if row.State != TakeStateLive {
+		return false, ErrTakeGone
+	}
+	if row.PublisherKey == in.ReporterKey {
+		return false, ErrTakeSelf
+	}
+	reporterKey := takeActionListenerKey(in.ReporterKey)
+	now := time.Now().UTC()
+	rec := takeReportRow{TakeID: row.TakeID, Publisher: row.Publisher, PublisherKey: row.PublisherKey,
+		ReporterKey: reporterKey, Reason: reason, Note: note, At: now.Format(time.RFC3339)}
+	obj, err := podcastObject(ogKindTakeReport, row.TakeID+"|"+reporterKey, rec, map[string]any{
+		"take_id": row.TakeID, "hashed_reporter_key": reporterKey, "publisher_key": row.PublisherKey,
+	}, now)
+	if err != nil {
+		return false, err
+	}
+	return og.InsertObjectIfAbsent(corpusdWriter(ctx), obj)
+}
+
+// BlockTakePublisher blocks the publisher of the named take for one listener.
+// The publisher key is resolved from the take row, never taken from the
+// caller; the block is keyed by (hashed listener key, publisher key) so
+// repeating it is one row and one opaque block id. A publisher cannot block
+// themselves.
+func (s *Service) BlockTakePublisher(ctx context.Context, in TakeBlockIn) (*TakeBlock, error) {
+	if !types.TakeIDRe.MatchString(in.TakeID) {
+		return nil, takeInvalid("take_id is not a take id")
+	}
+	if len(in.CallerKey) != 64 || !validFileCASDigest(in.CallerKey) {
+		return nil, takeInvalid("the caller is not named")
+	}
+	og, err := s.takeStore()
+	if err != nil {
+		return nil, err
+	}
+	row, err := s.getTakeRow(ctx, og, in.TakeID)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, ErrTakeNotFound
+	}
+	if row.State != TakeStateLive {
+		return nil, ErrTakeGone
+	}
+	if row.PublisherKey == in.CallerKey {
+		return nil, ErrTakeSelf
+	}
+	listenerKey := takeActionListenerKey(in.CallerKey)
+	key := listenerKey + "|" + row.PublisherKey
+	blockID := takeBlockID(listenerKey, row.PublisherKey)
+	now := time.Now().UTC()
+	rec := takeBlockRow{BlockID: blockID, ListenerKey: listenerKey, PublisherKey: row.PublisherKey,
+		Handle: row.Publisher, CreatedAt: now.Format(time.RFC3339)}
+	obj, err := podcastObject(ogKindTakeBlock, key, rec, map[string]any{
+		"block_id": blockID, "hashed_listener_key": listenerKey, "publisher_key": row.PublisherKey,
+	}, now)
+	if err != nil {
+		return nil, err
+	}
+	inserted, err := og.InsertObjectIfAbsent(corpusdWriter(ctx), obj)
+	if err != nil {
+		return nil, err
+	}
+	if !inserted {
+		canonical, cerr := podcastCanonical(ogKindTakeBlock, key)
+		if cerr != nil {
+			return nil, cerr
+		}
+		existing, gerr := og.GetObject(ctx, canonical)
+		if gerr == nil && !existing.Tombstone {
+			var prior takeBlockRow
+			if json.Unmarshal(existing.Body, &prior) == nil && prior.BlockID != "" {
+				rec.CreatedAt = prior.CreatedAt
+			}
+		}
+	}
+	b := rec.public()
+	return &b, nil
+}
+
+// ListTakeBlocks returns only the caller's own blocks, as opaque block ids,
+// handles and times. A raw publisher key is never answered.
+func (s *Service) ListTakeBlocks(ctx context.Context, callerKey string) (*TakeBlocksResponse, error) {
+	if len(callerKey) != 64 || !validFileCASDigest(callerKey) {
+		return nil, takeInvalid("the listener is not named")
+	}
+	og, err := s.takeStore()
+	if err != nil {
+		return nil, err
+	}
+	listenerKey := takeActionListenerKey(callerKey)
+	objs, err := og.ListObjectsByMetadata(ctx, string(ogKindTakeBlock), "$.hashed_listener_key", listenerKey, takeScan)
+	if err != nil {
+		return nil, err
+	}
+	if len(objs) >= takeScan {
+		takeBoundLog("corpusd: takes: a listener's block list reached the bound %d; older blocks are not listed", takeScan)
+	}
+	var rows []takeBlockRow
+	for _, o := range objs {
+		if o.Tombstone {
+			continue
+		}
+		var r takeBlockRow
+		if json.Unmarshal(o.Body, &r) == nil && r.ListenerKey == listenerKey && r.BlockID != "" {
+			rows = append(rows, r)
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].CreatedAt > rows[j].CreatedAt })
+	resp := &TakeBlocksResponse{Blocks: []TakeBlock{}}
+	for _, r := range rows {
+		resp.Blocks = append(resp.Blocks, r.public())
+	}
+	return resp, nil
+}
+
+// UnblockTakePublisher removes one of the caller's own blocks. Another
+// listener's block id is not found, never removed.
+func (s *Service) UnblockTakePublisher(ctx context.Context, in TakeUnblockIn) error {
+	if !TakeBlockIDRe.MatchString(in.BlockID) {
+		return takeInvalid("block_id is not a block id")
+	}
+	if len(in.CallerKey) != 64 || !validFileCASDigest(in.CallerKey) {
+		return takeInvalid("the caller is not named")
+	}
+	og, err := s.takeStore()
+	if err != nil {
+		return err
+	}
+	listenerKey := takeActionListenerKey(in.CallerKey)
+	objs, err := og.ListObjectsByMetadata(ctx, string(ogKindTakeBlock), "$.hashed_listener_key", listenerKey, takeScan)
+	if err != nil {
+		return err
+	}
+	if len(objs) >= takeScan {
+		takeBoundLog("corpusd: takes: a listener's block scan reached the bound %d; an older block is not removed", takeScan)
+	}
+	for _, o := range objs {
+		if o.Tombstone {
+			continue
+		}
+		var r takeBlockRow
+		if json.Unmarshal(o.Body, &r) != nil || r.ListenerKey != listenerKey || r.BlockID != in.BlockID {
+			continue
+		}
+		return og.DeleteObject(ctx, o.CanonicalID)
+	}
+	return ErrTakeBlockNotFound
 }
 
 // TakeRecord is a publisher's record by handle. withRows is set only for the

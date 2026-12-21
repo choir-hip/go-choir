@@ -37,11 +37,15 @@ each row is a registered route that accepts its own example.
 | Route | Who | Answer |
 | --- | --- | --- |
 | `POST /api/platform/takes` | signed in; an owner-wide key names its computer | multipart: `audio`, `transcript`, `duration_seconds`, optional `sha256` and `responds_to` (`{route,title}` JSON). Publisher is named from the credential only; any other field is refused |
-| `GET /api/platform/takes?limit=` | signed in; an owner-wide key names its computer | newest live takes of the last 7 days (default 50, max 100), every `choir.take` field except the publisher key, plus `audio_url` and `record` |
+| `GET /api/platform/takes?limit=` | signed in; an owner-wide key names its computer | newest live takes of the last 7 days (default 50, max 100), every `choir.take` field except the publisher key, plus `audio_url` and `record`; leaves out takes the caller reported and every take of a publisher the caller blocked |
 | `GET /api/platform/takes?mine=1` | signed in; an owner-wide key names its computer | the caller's live takes with `outcomes` (counted and drill apart) |
-| `GET /api/platform/takes/{id}/audio` | signed in; an owner-wide key names its computer | `audio/mp4`, `Cache-Control: private, no-store`; 404 once deleted or yanked |
+| `GET /api/platform/takes/{id}/audio` | signed in; an owner-wide key names its computer | `audio/mp4`, `Cache-Control: private, no-store`; 404 once deleted or yanked, reported by the caller, or its publisher is blocked by the caller |
 | `DELETE /api/platform/takes/{id}` | the publisher; an owner-wide key names its computer | state `deleted`, audio object deleted, outcome rows stay |
 | `POST /api/platform/takes/{id}/outcome` | an API key naming the listener's computer (`X-Choir-Computer` for an owner-wide key) | `{outcome: heard\|skipped, claim_id}` |
+| `POST /api/platform/takes/{id}/report` | signed in; an owner-wide key names its computer | `{reason: spam\|harassment\|illegal\|other, note?}` (note at most 500 bytes); 200 `{take_id, reported: true, recorded}` (`recorded=false` on replay); 403 for the publisher's own take, 404 unknown, 409 deleted or yanked, 400 bad reason/note; hides that take from the caller's list and audio route only |
+| `POST /api/platform/takes/blocks` | signed in; an owner-wide key names its computer | `{take_id}` only; the publisher key is resolved from the take server-side; 200 `{block_id, handle, created_at}`; 403 for the caller's own take, 404 unknown, 409 deleted or yanked; repeat is the same block and id; a body naming a publisher key is 400 |
+| `GET /api/platform/takes/blocks` | signed in; an owner-wide key names its computer | only the caller's own blocks: `{blocks: [{block_id, handle, created_at}]}`, never a raw publisher key |
+| `DELETE /api/platform/takes/blocks/{block_id}` | signed in; an owner-wide key names its computer | 200 `{block_id, removed: true}`; another listener's or unknown block is 404; unblocking restores their takes |
 | `GET /api/platform/takes/record?publisher=voice-xxxxxx` | signed in; an owner-wide key names its computer | the publisher's record; `rows` only when the caller is that publisher |
 | `POST /api/platform/operator/takes/yank` | platform operator | `{take_id}`, state `yanked` |
 
@@ -51,8 +55,50 @@ each row is a registered route that accepts its own example.
 the same audio by the same publisher is one take), `choir.take_audio` (the
 base64 bytes in their own object, so lists never read them and the artifact GC
 tracks them as it does any externalized body), `choir.take_outcome` (id from
-take id and hashed listener key: one row per listener per take; `drill` flag).
-Owner corpusd.
+take id and hashed listener key: one row per listener per take; `drill` flag),
+`choir.take_report` (id from take id and hashed reporter key: one report per
+listener per take; reason, optional note, resolved publisher key) and
+`choir.take_block` (id from hashed listener key and publisher key: one block
+per listener per publisher, opaque `block-xxxxxxxxxxxxxxxx` id, display
+handle). Owner corpusd.
+
+## Report and block (Apple Guideline 1.2)
+
+The backend of the UGC controls for Autoradio 1.3. Report and block are acts
+of a signed-in listener (browser session, or an API key naming a computer on
+every route as everywhere in takes). The proxy derives the caller's hashed
+account key from the credential; corpusd hashes it again
+(`sha256("choir-take-listener-action:" + callerKey)`) for storage and resolves
+`take_id -> publisher_key` from the take row itself. No listener request
+names a publisher, reporter or listener key, and no listener response carries
+a raw `publisher_key` (the block list answers only `block_id`, `handle` and
+`created_at`). The internal corpusd operations ride the existing host-only
+`TakesPath` with an explicit `action=report|block|unblock|blocks` query (and
+`listener_key` on the list and audio reads), so no new guest-reach route was
+added to `internal/platform/guest_reach.go`.
+
+Report: reasons are `spam`, `harassment`, `illegal`, `other`; the optional
+note is at most 500 bytes of UTF-8 without NUL. A publisher cannot report
+their own take (403). Reporting an unknown take is 404; a deleted or yanked
+take is 409. The report is keyed by `(take_id, hashed_reporter_key)` and is
+idempotent: a repeat reports `recorded: false` and writes no second row. The
+reported take is left out of that reporter's list and its audio answers 404
+to them; the take stays visible and playable to every other listener, and the
+same publisher's other takes stay visible to the reporter.
+
+Block: a listener names a `take_id`; corpusd resolves the publisher key and
+stores a block keyed by `(hashed_listener_key, publisher_key)` with an opaque
+`block-` id and the publisher's display handle. Blocking one take blocks the
+whole publisher: every take of theirs is left out of the blocker's list and
+their audio answers 404 to the blocker, while other listeners are unaffected.
+A repeat block (from any take of theirs) returns the same `block_id` and
+`created_at`. A publisher cannot block themselves (403); unknown takes 404,
+deleted/yanked 409. `GET /api/platform/takes/blocks` lists only the caller's
+blocks; `DELETE /api/platform/takes/blocks/{block_id}` removes one of the
+caller's blocks only (another caller's or an unknown block is 404) and the
+publisher's takes become visible again.
+
+The operator report listing/queue is not built.
 
 ## Bounds
 
@@ -288,6 +334,6 @@ hand data to another account through the upgrade, because nothing reads the old 
 
 ## Not built
 
-The phone, the Swift twin of sheet kind `take`, the computer-side copy of the
-audio, the posting of outcomes from the listener's computer, ordering the list
-by record, the abuse report and operator queue.
+The phone's report/block UI, the computer-side copy of the audio, the posting
+of outcomes from the listener's computer, ordering the list by record, and the
+operator report queue.

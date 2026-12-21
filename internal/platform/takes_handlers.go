@@ -31,12 +31,14 @@ func takeFail(w http.ResponseWriter, what string, err error) {
 		writeJSON(w, http.StatusTooManyRequests, apiError{Error: err.Error()})
 	case errors.Is(err, ErrTakeNotFound):
 		writeJSON(w, http.StatusNotFound, apiError{Error: "take not found"})
+	case errors.Is(err, ErrTakeBlockNotFound):
+		writeJSON(w, http.StatusNotFound, apiError{Error: "block not found"})
 	case errors.Is(err, ErrTakeGone), errors.Is(err, ErrTakeRemoved):
 		writeJSON(w, http.StatusConflict, apiError{Error: err.Error()})
 	case errors.Is(err, ErrTakeUnavailable):
 		log.Printf("corpusd: takes %s: %v", what, err)
 		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "takes cannot count this right now"})
-	case errors.Is(err, ErrTakeOwn):
+	case errors.Is(err, ErrTakeOwn), errors.Is(err, ErrTakeSelf):
 		writeJSON(w, http.StatusForbidden, apiError{Error: err.Error()})
 	default:
 		log.Printf("corpusd: takes %s: %v", what, err)
@@ -55,7 +57,14 @@ func decodeTakeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 // HandleTakes serves POST (publish) and GET (list; with
-// publisher_key, that publisher's own list) of TakesPath.
+// publisher_key, that publisher's own list) of TakesPath. Report and block
+// operations ride the same host-only path with an explicit action query, so
+// no new guest-reach route is registered:
+//
+//	POST TakesPath?action=report    a listener reports a take
+//	POST TakesPath?action=block     a listener blocks a take's publisher
+//	POST TakesPath?action=unblock   a listener removes one of their blocks
+//	GET  TakesPath?action=blocks    the caller's own blocks
 func (h *Handler) HandleTakes(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
@@ -64,6 +73,72 @@ func (h *Handler) HandleTakes(w http.ResponseWriter, r *http.Request) {
 	if !trustedInternalCaller(r) {
 		writeJSON(w, http.StatusForbidden, apiError{Error: "internal caller required"})
 		return
+	}
+	if action := strings.TrimSpace(r.URL.Query().Get("action")); action != "" {
+		switch action {
+		case "report":
+			if r.Method != http.MethodPost {
+				writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
+				return
+			}
+			var in TakeReportIn
+			if !decodeTakeBody(w, r, &in) {
+				return
+			}
+			stored, err := h.service.ReportTake(r.Context(), in)
+			if err != nil {
+				takeFail(w, "report", err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"take_id": in.TakeID, "reported": true, "recorded": stored})
+			return
+		case "block":
+			if r.Method != http.MethodPost {
+				writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
+				return
+			}
+			var in TakeBlockIn
+			if !decodeTakeBody(w, r, &in) {
+				return
+			}
+			block, err := h.service.BlockTakePublisher(r.Context(), in)
+			if err != nil {
+				takeFail(w, "block", err)
+				return
+			}
+			writeJSON(w, http.StatusOK, block)
+			return
+		case "unblock":
+			if r.Method != http.MethodPost {
+				writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
+				return
+			}
+			var in TakeUnblockIn
+			if !decodeTakeBody(w, r, &in) {
+				return
+			}
+			if err := h.service.UnblockTakePublisher(r.Context(), in); err != nil {
+				takeFail(w, "unblock", err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"block_id": in.BlockID, "removed": true})
+			return
+		case "blocks":
+			if r.Method != http.MethodGet {
+				writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
+				return
+			}
+			blocks, err := h.service.ListTakeBlocks(r.Context(), strings.TrimSpace(r.URL.Query().Get("listener_key")))
+			if err != nil {
+				takeFail(w, "blocks", err)
+				return
+			}
+			writeJSON(w, http.StatusOK, blocks)
+			return
+		default:
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "unknown takes action"})
+			return
+		}
 	}
 	if r.Method == http.MethodPost {
 		var in TakeIn
@@ -96,7 +171,7 @@ func (h *Handler) HandleTakes(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	resp, err := h.service.ListTakes(r.Context(), limit, r.URL.Query().Get("include_drill") == "1")
+	resp, err := h.service.ListTakesFor(r.Context(), limit, r.URL.Query().Get("include_drill") == "1", strings.TrimSpace(r.URL.Query().Get("listener_key")))
 	if err != nil {
 		takeFail(w, "list", err)
 		return
@@ -104,12 +179,14 @@ func (h *Handler) HandleTakes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// HandleTakeAudio serves GET TakesAudioPath?take_id=: the bytes of a live take.
+// HandleTakeAudio serves GET TakesAudioPath?take_id=&listener_key=: the bytes
+// of a live take, or 404 when the listener reported it or blocked its
+// publisher.
 func (h *Handler) HandleTakeAudio(w http.ResponseWriter, r *http.Request) {
 	if h.podcastRefuse(w, r, http.MethodGet) {
 		return
 	}
-	audio, err := h.service.TakeAudio(r.Context(), r.URL.Query().Get("take_id"))
+	audio, err := h.service.TakeAudioFor(r.Context(), r.URL.Query().Get("take_id"), strings.TrimSpace(r.URL.Query().Get("listener_key")))
 	if err != nil {
 		takeFail(w, "audio", err)
 		return

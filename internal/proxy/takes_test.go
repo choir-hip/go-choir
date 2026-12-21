@@ -12,7 +12,13 @@ package proxy
 //   5. the multipart carries a field the route does not know, or audio over
 //      the bound, and still reaches corpusd;
 //   6. the audio route answers a body that is not audio/mp4;
-//   7. an operator route answers a caller that is not the operator.
+//   7. an operator route answers a caller that is not the operator;
+//   8. a report or block route accepts a publisher_key or caller key from the
+//      body, or fails to name the caller from the credential;
+//   9. a report or block reaches corpusd with a bad reason, an over-500-byte
+//      note, or a malformed block id, or the block list forwards a
+//      caller-supplied listener_key;
+//  10. corpusd's 403 refusal of a self report or self block is not relayed.
 
 import (
 	"bytes"
@@ -66,8 +72,10 @@ func takesHarness(t *testing.T, audioReply func(w http.ResponseWriter)) (func(st
 }
 
 // takesHarnessKeys is takesHarness with the API-key store of the caller's
-// choice (a computer-bound key, or an owner-wide one).
-func takesHarnessKeys(t *testing.T, audioReply func(w http.ResponseWriter), keys takesKeys) (func(string) func(*http.Request), func(*http.Request, ...func(*http.Request)) *httptest.ResponseRecorder, func() []takesCall) {
+// choice (a computer-bound key, or an owner-wide one). An optional responder
+// answers a corpusd call itself (true means handled) so a test can pin how a
+// corpusd refusal is relayed.
+func takesHarnessKeys(t *testing.T, audioReply func(w http.ResponseWriter), keys takesKeys, responders ...func(http.ResponseWriter, *http.Request, []byte) bool) (func(string) func(*http.Request), func(*http.Request, ...func(*http.Request)) *httptest.ResponseRecorder, func() []takesCall) {
 	t.Helper()
 	var mu sync.Mutex
 	var calls []takesCall
@@ -84,12 +92,17 @@ func takesHarnessKeys(t *testing.T, audioReply func(w http.ResponseWriter), keys
 		mu.Lock()
 		calls = append(calls, takesCall{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Content-Type"), raw})
 		mu.Unlock()
+		for _, respond := range responders {
+			if respond(w, r, raw) {
+				return
+			}
+		}
 		if r.URL.Path == platform.TakesAudioPath && audioReply != nil {
 			audioReply(w)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == platform.TakesPath && r.Method == http.MethodPost {
+		if r.URL.Path == platform.TakesPath && r.Method == http.MethodPost && r.URL.Query().Get("action") == "" {
 			w.WriteHeader(http.StatusCreated) // as corpusd's publish answers
 		}
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -153,6 +166,9 @@ func TestTakesRoutesNeedSignIn(t *testing.T) {
 		{http.MethodGet, "/api/platform/takes/record?publisher=voice-abcdef"},
 		{http.MethodGet, "/api/platform/takes/take-0123456789abcdef/audio"}, {http.MethodDelete, "/api/platform/takes/take-0123456789abcdef"},
 		{http.MethodPost, "/api/platform/takes/take-0123456789abcdef/outcome"}, {http.MethodPost, "/api/platform/operator/takes/yank"},
+		{http.MethodPost, "/api/platform/takes/take-0123456789abcdef/report"},
+		{http.MethodPost, "/api/platform/takes/blocks"}, {http.MethodGet, "/api/platform/takes/blocks"},
+		{http.MethodDelete, "/api/platform/takes/blocks/block-0000000000000000"},
 	} {
 		w := send(httptest.NewRequest(c.method, "https://choir.news"+c.path, strings.NewReader("{}")))
 		if w.Code != http.StatusUnauthorized {
@@ -233,14 +249,14 @@ func TestTakeListMineRecordDeleteUseTheCallerNotTheQuery(t *testing.T) {
 	if len(got) != 5 {
 		t.Fatalf("%d corpusd calls, want 5: %+v", len(got), got)
 	}
-	if got[0].query != "limit=7" {
+	if q, _ := url.ParseQuery(got[0].query); q.Get("limit") != "7" || q.Get("listener_key") != types.TakePublisherKey("user-1") || q.Get("publisher_key") != "" || q.Get("include_drill") != "" {
 		t.Errorf("list query = %q: a caller's include_drill or publisher_key was forwarded", got[0].query)
 	}
 	q, _ := url.ParseQuery(got[1].query)
 	if q.Get("publisher_key") != types.TakePublisherKey("user-1") || len(q) != 1 {
 		t.Errorf("mine query = %q", got[1].query)
 	}
-	if q, _ = url.ParseQuery(got[2].query); q.Get("include_drill") != "1" || q.Get("limit") != "5" {
+	if q, _ = url.ParseQuery(got[2].query); q.Get("include_drill") != "1" || q.Get("limit") != "5" || q.Get("listener_key") != types.TakePublisherKey("user-key") {
 		t.Errorf("a drill computer's list query = %q", got[2].query)
 	}
 	if q, _ = url.ParseQuery(got[3].query); q.Get("as") != types.TakePublisherKey("user-1") || q.Get("publisher") != "voice-abcdef" {
@@ -351,6 +367,18 @@ func TestTakesRoutesNeedANamedComputerForAnOwnerWideKey(t *testing.T) {
 		{"outcome", func() *http.Request {
 			return httptest.NewRequest(http.MethodPost, "https://choir.news/api/platform/takes/take-0123456789abcdef/outcome", strings.NewReader(`{"outcome":"heard","claim_id":"claim-aaaaaaaaaaaa"}`))
 		}},
+		{"report", func() *http.Request {
+			return httptest.NewRequest(http.MethodPost, "https://choir.news/api/platform/takes/take-0123456789abcdef/report", strings.NewReader(`{"reason":"spam"}`))
+		}},
+		{"block create", func() *http.Request {
+			return httptest.NewRequest(http.MethodPost, "https://choir.news/api/platform/takes/blocks", strings.NewReader(`{"take_id":"take-0123456789abcdef"}`))
+		}},
+		{"block list", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, "https://choir.news/api/platform/takes/blocks", nil)
+		}},
+		{"block delete", func() *http.Request {
+			return httptest.NewRequest(http.MethodDelete, "https://choir.news/api/platform/takes/blocks/block-0000000000000000", nil)
+		}},
 	}
 	for _, rt := range routes {
 		if w := send(rt.req(), takesKey); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "named computer") {
@@ -399,6 +427,144 @@ func TestTakeAudioOverTheRelayLimitIsAnErrorNotATruncation(t *testing.T) {
 	w := send(httptest.NewRequest(http.MethodGet, "https://choir.news/api/platform/takes/take-0123456789abcdef/audio", nil), cookie("user-1"))
 	if w.Code != http.StatusBadGateway {
 		t.Fatalf("an over-limit body = %d (%d bytes), want 502", w.Code, w.Body.Len())
+	}
+}
+
+// Report and block routes name the caller from the credential only: a body
+// naming a publisher, reporter or listener key is refused whole, invalid
+// reasons/notes are 400, and the block list ignores a caller-supplied key.
+func TestTakeReportAndBlockNameCallerFromCredential(t *testing.T) {
+	cookie, send, calls := takesHarness(t, nil)
+	post := func(path, body string, m ...func(*http.Request)) *httptest.ResponseRecorder {
+		return send(httptest.NewRequest(http.MethodPost, "https://choir.news"+path, strings.NewReader(body)), m...)
+	}
+	reportPath := "/api/platform/takes/take-0123456789abcdef/report"
+	for name, body := range map[string]string{
+		"unknown field":  `{"reason":"spam","publisher_key":"x"}`,
+		"reporter field": `{"reason":"spam","reporter_key":"x"}`,
+		"bad reason":     `{"reason":"rude"}`,
+		"empty reason":   `{"reason":""}`,
+		"oversized note": `{"reason":"other","note":"` + strings.Repeat("a", platform.TakeReportNoteMax+1) + `"}`,
+		"bad body":       `{`,
+	} {
+		if w := post(reportPath, body, cookie("user-1")); w.Code != http.StatusBadRequest {
+			t.Errorf("report %s = %d %s, want 400", name, w.Code, w.Body)
+		}
+	}
+	if got := calls(); len(got) != 0 {
+		t.Fatalf("a refused report reached corpusd: %+v", got)
+	}
+	w := post(reportPath, `{"reason":"spam","note":"rude"}`, cookie("user-1"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("report = %d %s", w.Code, w.Body)
+	}
+	got := calls()
+	if len(got) != 1 || got[0].path != platform.TakesPath || got[0].method != http.MethodPost || got[0].query != "action=report" {
+		t.Fatalf("report corpusd call = %+v", got)
+	}
+	var rin platform.TakeReportIn
+	if err := json.Unmarshal(got[0].body, &rin); err != nil {
+		t.Fatal(err)
+	}
+	if rin.TakeID != "take-0123456789abcdef" || rin.ReporterKey != types.TakePublisherKey("user-1") || rin.Reason != "spam" || rin.Note != "rude" {
+		t.Fatalf("corpusd saw report %+v", rin)
+	}
+	if strings.Contains(string(got[0].body), "user-1") || strings.Contains(string(got[0].body), "reader@example.com") {
+		t.Fatal("the user id or the email reached corpusd's report body")
+	}
+	// Block creation takes only a take_id; a publisher key is refused whole.
+	for name, body := range map[string]string{
+		"publisher field": `{"take_id":"take-0123456789abcdef","publisher_key":"x"}`,
+		"caller field":    `{"take_id":"take-0123456789abcdef","caller_key":"x"}`,
+		"missing take":    `{}`,
+		"bad take id":     `{"take_id":"not-a-take"}`,
+		"bad body":        `{`,
+	} {
+		if w := post("/api/platform/takes/blocks", body, cookie("user-1")); w.Code != http.StatusBadRequest {
+			t.Errorf("block %s = %d %s, want 400", name, w.Code, w.Body)
+		}
+	}
+	if got := calls(); len(got) != 1 {
+		t.Fatalf("a refused block reached corpusd: %+v", got[1:])
+	}
+	w = post("/api/platform/takes/blocks", `{"take_id":"take-0123456789abcdef"}`, cookie("user-1"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("block = %d %s", w.Code, w.Body)
+	}
+	got = calls()
+	if len(got) != 2 || got[1].path != platform.TakesPath || got[1].method != http.MethodPost || got[1].query != "action=block" {
+		t.Fatalf("block corpusd call = %+v", got[1:])
+	}
+	var bin platform.TakeBlockIn
+	if err := json.Unmarshal(got[1].body, &bin); err != nil {
+		t.Fatal(err)
+	}
+	if bin.TakeID != "take-0123456789abcdef" || bin.CallerKey != types.TakePublisherKey("user-1") || strings.Contains(string(got[1].body), "user-1") {
+		t.Fatalf("corpusd saw block %+v (%s)", bin, got[1].body)
+	}
+	// The block list is the caller's own, ignoring a caller-supplied key.
+	w = send(httptest.NewRequest(http.MethodGet, "https://choir.news/api/platform/takes/blocks?listener_key=evil&publisher_key=evil", nil), cookie("user-1"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("blocks = %d %s", w.Code, w.Body)
+	}
+	got = calls()
+	if len(got) != 3 || got[2].path != platform.TakesPath || got[2].method != http.MethodGet {
+		t.Fatalf("blocks corpusd call = %+v", got[2:])
+	}
+	q, _ := url.ParseQuery(got[2].query)
+	if q.Get("action") != "blocks" || q.Get("listener_key") != types.TakePublisherKey("user-1") || q.Get("publisher_key") != "" || len(q) != 2 {
+		t.Fatalf("blocks query = %q", got[2].query)
+	}
+	if strings.Contains(string(got[2].body), "user-1") || strings.Contains(string(got[2].body), "evil") {
+		t.Fatal("a caller-supplied key reached corpusd's blocks body")
+	}
+	// Unblock names the caller from the credential and checks the block id.
+	if w := send(httptest.NewRequest(http.MethodDelete, "https://choir.news/api/platform/takes/blocks/not-a-block", nil), cookie("user-1")); w.Code != http.StatusNotFound {
+		t.Fatalf("malformed block id = %d %s, want 404", w.Code, w.Body)
+	}
+	if got := calls(); len(got) != 3 {
+		t.Fatalf("a malformed block id reached corpusd: %+v", got[3:])
+	}
+	w = send(httptest.NewRequest(http.MethodDelete, "https://choir.news/api/platform/takes/blocks/block-0123456789abcdef", nil), cookie("user-1"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("unblock = %d %s", w.Code, w.Body)
+	}
+	got = calls()
+	if len(got) != 4 || got[3].path != platform.TakesPath || got[3].method != http.MethodPost || got[3].query != "action=unblock" {
+		t.Fatalf("unblock corpusd call = %+v", got[3:])
+	}
+	var uin platform.TakeUnblockIn
+	if err := json.Unmarshal(got[3].body, &uin); err != nil {
+		t.Fatal(err)
+	}
+	if uin.BlockID != "block-0123456789abcdef" || uin.CallerKey != types.TakePublisherKey("user-1") || strings.Contains(string(got[3].body), "user-1") {
+		t.Fatalf("corpusd saw unblock %+v (%s)", uin, got[3].body)
+	}
+}
+
+// corpusd's 403 refusal of a self report or self block is relayed unchanged.
+func TestTakeReportAndBlockRelayCorpusdRefusals(t *testing.T) {
+	cookie, send, calls := takesHarnessKeys(t, nil, takesKeys{}, func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
+		if r.URL.Path != platform.TakesPath || r.Method != http.MethodPost {
+			return false
+		}
+		action := r.URL.Query().Get("action")
+		if action == "report" || action == "block" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"a publisher cannot report or block their own take"}`))
+			return true
+		}
+		return false
+	})
+	if w := send(httptest.NewRequest(http.MethodPost, "https://choir.news/api/platform/takes/take-0123456789abcdef/report", strings.NewReader(`{"reason":"spam"}`)), cookie("user-1")); w.Code != http.StatusForbidden {
+		t.Fatalf("self report = %d %s, want 403", w.Code, w.Body)
+	}
+	if w := send(httptest.NewRequest(http.MethodPost, "https://choir.news/api/platform/takes/blocks", strings.NewReader(`{"take_id":"take-0123456789abcdef"}`)), cookie("user-1")); w.Code != http.StatusForbidden {
+		t.Fatalf("self block = %d %s, want 403", w.Code, w.Body)
+	}
+	if got := calls(); len(got) != 2 || got[0].query != "action=report" || got[1].query != "action=block" {
+		t.Fatalf("corpusd calls = %+v", got)
 	}
 }
 

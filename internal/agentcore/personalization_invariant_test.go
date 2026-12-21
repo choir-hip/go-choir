@@ -440,6 +440,8 @@ func TestPersonalizationRegistryNoHiddenDossiers(t *testing.T) {
 		"choir.take":                        true,
 		"choir.take_audio":                  true,
 		"choir.take_outcome":                true,
+		"choir.take_report":                 true,
+		"choir.take_block":                  true,
 		"choir.event_projection":            true,
 		"choir.event_claim":                 true,
 		"choir.software_release":            true,

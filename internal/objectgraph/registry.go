@@ -277,6 +277,10 @@ func DefaultRegistry() *Registry {
 		{Kind: "choir.take", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeRow"},
 		{Kind: "choir.take_audio", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeAudioRow"},
 		{Kind: "choir.take_outcome", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeOutcomeRow"},
+		// The abuse controls (Apple Guideline 1.2): one report per listener per
+		// take and one block of a publisher per listener, keyed by hashed keys.
+		{Kind: "choir.take_report", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeReportRow"},
+		{Kind: "choir.take_block", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeBlockRow"},
 		// K16 Track 4b Automated Media Team distribution records (Seam 3):
 		// draft, owner-act approval, external metric snapshot and lesson.
 		// corpusd is the sole writer; the first-party distribution package

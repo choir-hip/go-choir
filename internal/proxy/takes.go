@@ -27,7 +27,15 @@ import (
 //	GET    /api/platform/takes/{id}/audio       the .m4a bytes
 //	DELETE /api/platform/takes/{id}             the publisher deletes their own take
 //	POST   /api/platform/takes/{id}/outcome     a listener's computer reports heard or skipped
+//	POST   /api/platform/takes/{id}/report      a listener reports an abusive take
+//	POST   /api/platform/takes/blocks           a listener blocks a take's publisher
+//	GET    /api/platform/takes/blocks           the caller's own blocks
+//	DELETE /api/platform/takes/blocks/{block_id} unblock that publisher again
 //	POST   /api/platform/operator/takes/yank    the operator removes a take
+//
+// Report and block records live in corpusd and are keyed by hashed keys; the
+// publisher key is resolved server-side from the take and is never accepted
+// from the client or answered to a listener.
 //
 // The proxy names the caller from the credential; the publisher and listener
 // keys are derived here and never taken from a request body. corpusd takes
@@ -96,6 +104,24 @@ func (h *Handler) HandlePlatformTakes(w http.ResponseWriter, r *http.Request) {
 		h.takeList(w, r)
 	case path == takesPublicPath+"/record" && r.Method == http.MethodGet:
 		h.takeRecord(w, r)
+	case path == takesPublicPath+"/blocks":
+		switch r.Method {
+		case http.MethodPost:
+			h.takeBlockCreate(w, r)
+		case http.MethodGet:
+			h.takeBlockList(w, r)
+		default:
+			writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
+		}
+	case strings.HasPrefix(path, takesPublicPath+"/blocks/"):
+		blockID := strings.TrimPrefix(path, takesPublicPath+"/blocks/")
+		if blockID == "" || strings.Contains(blockID, "/") {
+			writeJSON(w, http.StatusNotFound, errorResponse{Error: "not found"})
+		} else if r.Method != http.MethodDelete {
+			writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
+		} else {
+			h.takeBlockDelete(w, r, blockID)
+		}
 	case strings.HasPrefix(path, takesPathPrefix) && strings.Count(strings.TrimPrefix(path, takesPathPrefix), "/") <= 1:
 		rest := strings.TrimPrefix(path, takesPathPrefix)
 		id, sub, _ := strings.Cut(rest, "/")
@@ -108,6 +134,8 @@ func (h *Handler) HandlePlatformTakes(w http.ResponseWriter, r *http.Request) {
 			h.takeDelete(w, r, id)
 		case sub == "outcome" && r.Method == http.MethodPost:
 			h.takeOutcome(w, r, id)
+		case sub == "report" && r.Method == http.MethodPost:
+			h.takeReport(w, r, id)
 		default:
 			writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
 		}
@@ -225,6 +253,7 @@ func (h *Handler) takeList(w http.ResponseWriter, r *http.Request) {
 		if drill {
 			q.Set("include_drill", "1")
 		}
+		q.Set("listener_key", types.TakePublisherKey(authResult.UserID))
 	}
 	h.takeCorpusd(w, r, http.MethodGet, platform.TakesPath+"?"+q.Encode(), nil)
 }
@@ -244,10 +273,12 @@ func (h *Handler) takeRecord(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) takeAudio(w http.ResponseWriter, r *http.Request, id string) {
-	if _, _, ok := h.takesCaller(w, r); !ok {
+	authResult, _, ok := h.takesCaller(w, r)
+	if !ok {
 		return
 	}
-	status, ctype, raw, err := h.corpusdFetch(r.Context(), platform.TakesAudioPath+"?take_id="+url.QueryEscape(id), takesAudioMaxOut)
+	q := url.Values{"take_id": {id}, "listener_key": {types.TakePublisherKey(authResult.UserID)}}
+	status, ctype, raw, err := h.corpusdFetch(r.Context(), platform.TakesAudioPath+"?"+q.Encode(), takesAudioMaxOut)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "takes service unavailable"})
 		return
@@ -305,6 +336,80 @@ func (h *Handler) takeOutcome(w http.ResponseWriter, r *http.Request, id string)
 	h.takeCorpusd(w, r, http.MethodPost, platform.TakesOutcomePath, platform.TakeOutcomeIn{
 		TakeID: id, ListenerUserKey: types.TakePublisherKey(authResult.UserID), ListenerComputer: computerID,
 		Outcome: body.Outcome, ClaimID: body.ClaimID,
+	})
+}
+
+// takeReport is a signed-in listener's abuse report of one take. The reporter
+// key is derived from the credential; the publisher key is resolved by
+// corpusd from the take and never travels through the request.
+func (h *Handler) takeReport(w http.ResponseWriter, r *http.Request, id string) {
+	authResult, _, ok := h.takesCaller(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+		Note   string `json:"note"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<12))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "the body is {reason, note}"})
+		return
+	}
+	reason, note, err := platform.NormalizeTakeReport(body.Reason, body.Note)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: strings.TrimPrefix(err.Error(), "invalid take: ")})
+		return
+	}
+	h.takeCorpusd(w, r, http.MethodPost, platform.TakesPath+"?action=report", platform.TakeReportIn{
+		TakeID: id, ReporterKey: types.TakePublisherKey(authResult.UserID), Reason: reason, Note: note,
+	})
+}
+
+// takeBlockCreate blocks the publisher of the named take. The client names
+// only a take; a body carrying a publisher key is refused whole.
+func (h *Handler) takeBlockCreate(w http.ResponseWriter, r *http.Request) {
+	authResult, _, ok := h.takesCaller(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		TakeID string `json:"take_id"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<12))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil || !types.TakeIDRe.MatchString(body.TakeID) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "the body is {take_id}"})
+		return
+	}
+	h.takeCorpusd(w, r, http.MethodPost, platform.TakesPath+"?action=block", platform.TakeBlockIn{
+		TakeID: body.TakeID, CallerKey: types.TakePublisherKey(authResult.UserID),
+	})
+}
+
+// takeBlockList returns only the caller's own blocks.
+func (h *Handler) takeBlockList(w http.ResponseWriter, r *http.Request) {
+	authResult, _, ok := h.takesCaller(w, r)
+	if !ok {
+		return
+	}
+	q := url.Values{"action": {"blocks"}, "listener_key": {types.TakePublisherKey(authResult.UserID)}}
+	h.takeCorpusd(w, r, http.MethodGet, platform.TakesPath+"?"+q.Encode(), nil)
+}
+
+// takeBlockDelete removes one of the caller's own blocks.
+func (h *Handler) takeBlockDelete(w http.ResponseWriter, r *http.Request, blockID string) {
+	authResult, _, ok := h.takesCaller(w, r)
+	if !ok {
+		return
+	}
+	if !platform.TakeBlockIDRe.MatchString(blockID) {
+		writeJSON(w, http.StatusNotFound, errorResponse{Error: "not found"})
+		return
+	}
+	h.takeCorpusd(w, r, http.MethodPost, platform.TakesPath+"?action=unblock", platform.TakeUnblockIn{
+		BlockID: blockID, CallerKey: types.TakePublisherKey(authResult.UserID),
 	})
 }
 
