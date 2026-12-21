@@ -1,6 +1,6 @@
 # Image Corpus has generated no images live: the gateway has no image model (2026-12-20)
 
-Status: fixed-pending-staging-proof (2026-12-21: owner selected `chatgpt/gpt-6-luna` at medium quality/reasoning behind a pool-ready `ImageGenPool` wired across all supported providers, redeployed fresh ChatGPT OAuth to Node B, and fixed the `corpusd` publish↔draft 3× generation race and story-version carryover; staging deploy & live proof pending). Mutation class of this record: green (docs). Found while
+Status: fixed-and-proved (2026-12-21: RED fix landed at `7a8b55388`, Main CI `50747615662`, proved live on Node B 2026-12-21T07:17Z with `chatgpt/gpt-6-luna` generating `img-90730fbb296f8d326e3a9bd81ec676ec3d37fbafd6763ed60b431f051fe7a03f` `1536x1024` `status=ready` and 0 duplicate `distribution_draft` attachments; claim `20261221T0630Z-image-corpus-gpt6-luna-live` settled true). Mutation class of this record: green (docs). Found while
 advancing the campaign; read-only measurement, nothing was changed. The code
 for K16 landed (`e026a36ac`, `2f82f7bbe`, `bc315984b`); the live pipeline has
 produced nothing.
