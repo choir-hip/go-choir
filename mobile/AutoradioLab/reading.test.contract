@@ -1,0 +1,127 @@
+// Scrollable headings and full-screen reading on the real Exact web runtime (owner, 2026-12-21).
+// Failure list, written first (each was red before reading.contract existed):
+//  R1 the Paper masthead (AUTOPAPER, date) lives INSIDE paper-scroll: dragging the page up carries page-title out of view; it is not pinned.
+//  R2 a tap on non-interactive page content (the page's margin) enters full-screen reading: readingFull and readingFullOn are true, the reveal is false.
+//  R3 a tap on an interactive target (a section tab, a story's Play and Queue buttons, a headline) does NOT toggle readingFull.
+//  R4 tapping again leaves full-screen; scrolled past the heading it reveals it (chromeHeadingReveal, the reading-heading bar), and the first scroll drag hides it.
+//  R5 going to another view resets readingFull and chromeHeadingReveal to false. (The menu and chat cases are source-pinned in reading.test.ts: with the bar gone the bar-mark is inert, so a test cannot tap it.)
+//  R6 the bar and Simplex are hidden together in full-screen (readingFullOn drives bar-stack and simplexHidden) and are back on leaving it.
+size 390x420
+answer fetch "https://choir.news" with 200 {"stories":[{"publication_id":"p1","title":"First story of the day","dek":"What happened today.","updated_at":"2026-12-20T10:00:00Z","route":{"bare":"/pub/texture/first-story"},"section":"world","sections":["world"],"importance":8,"source_count":2,"words":120,"entities":[]},{"publication_id":"p2","title":"Second story of the day","dek":"More of what happened.","updated_at":"2026-12-20T09:00:00Z","route":{"bare":"/pub/texture/second-story"},"section":"world","sections":["world"],"importance":5,"source_count":2,"words":140,"entities":[]}],"sections":[{"id":"world","label":"World"},{"id":"sports","label":"Sports"}]}
+
+test "R1 the Paper masthead scrolls away with the page"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state pg.top == "paper:front"
+  expect layout "page-title" y >= 0
+  tap "paper-scroll" drag 0 -300 hold 100
+  clock settle
+  expect layout "page-title" bottom <= 0
+  expect no failures
+
+test "R2 a tap on non-interactive content enters full-screen reading"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state readingFull == false
+  tap "paper-section-front" at 4 150
+  clock settle
+  expect state readingFull == true
+  expect state readingFullOn == true
+  expect state chromeHeadingReveal == false
+  expect tree missing "reading-heading"
+  expect no failures
+
+test "R3 a tap on a button does not toggle full-screen reading"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-axis-item-mine"
+  clock settle
+  expect state paperView == "mine"
+  expect state readingFull == false
+  tap "paper-axis-item-front"
+  clock settle
+  expect state paperView == "front"
+  expect state readingFull == false
+  tap "paper-scroll" drag 0 -150 hold 100
+  clock settle
+  tap "paper-play-/pub/texture/first-story"
+  clock settle
+  expect state readingFull == false
+  tap "paper-queue-/pub/texture/first-story"
+  clock settle
+  expect state readingFull == false
+  tap "paper-story-/pub/texture/first-story"
+  clock settle
+  expect state readingFull == false
+  expect no failures
+
+test "R4 leaving full-screen scrolled down reveals the heading and a scroll hides it"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-scroll" drag 0 -300 hold 100
+  clock settle
+  tap "paper-section-front" at 4 150
+  clock settle
+  expect state readingFull == true
+  tap "paper-section-front" at 4 150
+  clock settle
+  expect state readingFull == false
+  expect state chromeHeadingReveal == true
+  expect tree has "reading-heading"
+  tap "paper-scroll" drag 0 80 hold 100
+  clock settle
+  expect state chromeHeadingReveal == false
+  expect tree missing "reading-heading"
+  expect no failures
+
+test "R5 going to another view resets full-screen reading and the reveal"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-section-front" at 4 150
+  clock settle
+  expect state readingFull == true
+  expect state readingFullOn == true
+  tap "paper-axis-view" drag -160 0 hold 100
+  clock settle
+  expect state paperView == "mine"
+  expect state readingFullOn == false
+  expect state readingFull == false
+  expect state chromeHeadingReveal == false
+  expect no failures
+
+test "R6 the bar hides in full-screen and returns on the next tap"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state readingFullOn == false
+  tap "paper-section-front" at 4 150
+  clock settle
+  expect state readingFullOn == true
+  tap "paper-section-front" at 4 150
+  clock settle
+  expect state readingFullOn == false
+  expect tree has "bar-mark"
+  expect no failures

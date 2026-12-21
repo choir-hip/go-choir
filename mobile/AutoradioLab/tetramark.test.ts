@@ -373,7 +373,7 @@ describe('T1-T4 Simplex contract hook and native seams', () => {
     expect(bar).not.toContain('simplexMode = layer');
     expect(bar).not.toContain('"menu" :');
     expect(bar).toContain('if layer == "menu"');
-    expect(bar).toContain('derive simplexHidden = authOpen or gate != ""');
+    expect(bar).toContain('derive simplexHidden = authOpen or gate != "" or readingFullOn');
     expect(bar).toContain('simplex-view phase=simplexPhase mode=simplexMode impulse=simplexImpulse reduceMotion=still hidden=simplexHidden width=36 height=36 pointer-events="none" testId="mark-glyph"');
     const mark = bar.slice(bar.indexOf('button testId="bar-mark"'), bar.indexOf('input appearance="none"'));
     expect(mark).toContain('if simplexOn');

@@ -81,6 +81,7 @@ component BarShell
     mmsg: MailMessageView
     vp: StackVp
     layer: string
+    readingFullOn: bool
     typing: bool
     opsKnown: bool
     canAsk: bool
@@ -142,7 +143,8 @@ component BarShell
   derive simplexMode = st == "heard" or st == "holding" or st == "revised" ? "thinking" : (micOn or heardNow or st == "listening" or st == "talking" ? "listening" : (st == "playing" ? "playing" : "paused"))
   derive simplexImpulse = 0
   // Full-screen sign-in (`authOpen`) or gate sheet (`gate != ""`) covers the bar; hide the native overlay.
-  derive simplexHidden = authOpen or gate != ""
+  // Full-screen reading (members-reading.contract) hides the bar with it, in the same commit: no Simplex floats where the bar was.
+  derive simplexHidden = authOpen or gate != "" or readingFullOn
   // One truth for the button and the strip: whether the deck is playing the entry on air (bar.ts, from the run sheet and the deck; the voice states above it do not stop the radio underneath).
   derive isPlaying = bi.playing
   derive playWord = isPlaying ? "Pause" : "Play"
@@ -155,6 +157,9 @@ component BarShell
   view
     column testId="bar-stack" position="absolute" left=0 right=0 bottom=0 z-index=20
       padding-left=10 padding-right=10 padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" gap=8 pointer-events="none"
+      // full-screen reading: the stack slides down and fades (a plain change under Reduce Motion), takes no taps and is out of the accessibility tree; it stays mounted so the Simplex anchor keeps its slot
+      opacity=(readingFullOn ? 0 : 1) translate=(readingFullOn ? "0px 96px" : "0px 0px") inert=readingFullOn aria-hidden=readingFullOn
+      transition=(still ? "none" : `opacity ${th.motionEnterMs}ms ease, translate ${th.motionEnterMs}ms cubic-bezier(0.16, 1, 0.3, 1)`)
       if bannerOn
         SignedOutBanner()
       // the menu sheet rises from the lens; the lens stays under it, visible and usable

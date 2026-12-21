@@ -1,0 +1,22 @@
+// The compact heading shown when full-screen reading is left with the page scrolled past its own heading (members-reading.contract). It floats at
+// the top over the page, takes no taps (a tap goes through to the page and toggles full-screen reading again) and goes away at the first drag.
+// Reduce Motion cross-fades. testId: reading-heading, reading-heading-title.
+use Theme from "@choir/autoradio"
+use tRiseInOf, tRiseOutOf from "./transitions.contract"
+
+component ReadingChrome
+  inject
+    th: Theme
+    readingRevealOn: bool
+    readingTitle: string
+  derive still = th.reducedMotion
+  derive enter = tRiseInOf(still)
+  derive leave = tRiseOutOf(still)
+  view
+    if readingRevealOn
+      row testId="reading-heading" position="absolute" left=0 right=0 top=0 z-index=8 pointer-events="none" align-items="center"
+        padding="calc(env(safe-area-inset-top) + 8px) 20px 10px 20px" box-sizing="border-box"
+        backgroundMaterial=(th.material2 == "glass" ? "glass" : "none")
+        background-color=(th.material2 == "glass" ? "transparent" : th.paper)
+        box-shadow=th.shadow2 animation=enter -exact-exit-animation=leave
+        text readingTitle testId="reading-heading-title" font-family=th.fontHead font-size="-exact-headline" font-weight=700 color=th.fg line-clamp=1 flex=1 min-width=0

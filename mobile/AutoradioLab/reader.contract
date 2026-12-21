@@ -502,6 +502,8 @@ component ReaderBody
     listen: action
     clipNote: string
     hearClips: ClipRows
+    readingToggle: action
+    readingScrolled: action
   props
     address: string
   resource vp = exactViewport() as shape ReaderViewport
@@ -514,31 +516,31 @@ component ReaderBody
   view
     column position="absolute" inset=0 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
       if readerInPaper
-        // header and the Gzhel article axis sit above the vertical reading panes
-        column width="100%" align-items="center" padding-top="calc(var(--exact-safe-area-inset-top, 0px) + 6px)" color=th.fg font-family=th.fontText
-          column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box"
-            ReaderHead(address=address)
-          column width="100%" box-sizing="border-box" padding-left=20 padding-right=20
-            GzhelAxis(testId="reader-axis", index=readerIdx, count=readerCount, dx=readerAxisDx, dragging=readerAxisDragging, mode="reveal", leftLabel=readerPrevLabel, rightLabel=readerNextLabel, hasPrev=readerIdx > 0, hasNext=readerIdx < readerCount - 1, prevPress=readerAxisJump(readerIdx - 1), nextPress=readerAxisJump(readerIdx + 1))
         AxisView(testId="reader-axis-view", index=readerIdx, count=readerCount, dx=readerAxisDx, height=0, fill=true, touchable=(readerCount > 1), axisLocked=readerAxisLocked, axisPan=readerAxisPan, axisRelease=readerAxisRelease, inset=0)
           for r, ri in pfront.routes key=r
             column width="100%" flex-shrink=0 height="100%" min-height=0
               if ri == readerIdx
-                scroll id="reader-scroll" testId="reader-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%"
+                scroll id="reader-scroll" testId="reader-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%" scrolldragstart=readingScrolled
                   // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset); while revising, leave room for the overlay below
-                  column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)`
+                  // The headline, byline, Listen button and the Gzhel article axis are the first thing in the scroller: they scroll away as you read (owner, 2026-12-21).
+                  // A tap on content that is not itself a control toggles full-screen reading (the controls and the citation pills have their own press).
+                  column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)` testId="reader-content" press=readingToggle
                     animation=(th.reducedMotion ? "none" : `readerEmerge ${th.motionEnterMs * 1.6}ms ease-out both`)
+                    column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
+                      ReaderHead(address=address)
+                    column width="100%" box-sizing="border-box" padding-left=20 padding-right=20 color=th.fg font-family=th.fontText
+                      GzhelAxis(testId="reader-axis", index=readerIdx, count=readerCount, dx=readerAxisDx, dragging=readerAxisDragging, mode="reveal", leftLabel=readerPrevLabel, rightLabel=readerNextLabel, hasPrev=readerIdx > 0, hasNext=readerIdx < readerCount - 1, prevPress=readerAxisJump(readerIdx - 1), nextPress=readerAxisJump(readerIdx + 1))
                     column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
                       ReaderArticle(address=address, size=size, lh=lh, k=k, sideOn=sideOn)
                     BarClear()
               else
                 // a neighbouring story revealed while dragging shows its title only, never the current story's words
-                column width="100%" height="100%" align-items="center" padding="24px 20px" gap=8 box-sizing="border-box"
+                column width="100%" height="100%" align-items="center" padding-top="calc(var(--exact-safe-area-inset-top, 0px) + 24px)" padding-left=20 padding-right=20 padding-bottom=24 gap=8 box-sizing="border-box"
                   text pfront.titles.slice(ri, ri + 1).join("") font-family=th.fontHead font-size="-exact-title2" font-weight=700 color=th.muted text-align="center" line-clamp=2
       else
-        scroll id="reader-scroll" testId="reader-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%"
+        scroll id="reader-scroll" testId="reader-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%" scrolldragstart=readingScrolled
           // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset); while revising, leave room for the overlay below
-          column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)`
+          column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)` testId="reader-content" press=readingToggle
             animation=(th.reducedMotion ? "none" : `readerEmerge ${th.motionEnterMs * 1.6}ms ease-out both`)
             column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
               ReaderHead(address=address)

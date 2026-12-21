@@ -10,6 +10,7 @@ use BarWebLayer from "./queue.contract"
 use GateSheet from "./consent.contract"
 use TetraMarkLaunchHero, launchFadeOut from "./tetramark.contract"
 use ChatSurface from "./chat.contract"
+use ReadingChrome from "./reading.contract"
 
 component Autoradio
   members "./spine.contract"
@@ -42,6 +43,7 @@ component Autoradio
   // ---- lane autoradio-joins ----
   members "./members-joins.contract"
   members "./members-chat.contract"
+  members "./members-reading.contract"        // full-screen reading: a tap on content hides the bar (owner, 2026-12-21)
   // ---- end of members ----
 
   // What child components may `inject`. Bare names of this component's states, derives, resources and actions.
@@ -607,6 +609,14 @@ component Autoradio
     chatDictateToggle
     chatRemoveAttachment
     chatPick
+    // ---- full-screen reading (members-reading.contract) ----
+    readingFull
+    readingFullOn
+    readingRevealOn
+    chromeHeadingReveal
+    readingTitle
+    readingToggle
+    readingScrolled
 
   view
     main testId="app" width="100%" height="100%" position="relative" overflow="hidden" box-sizing="border-box"
@@ -642,6 +652,8 @@ component Autoradio
       // the full-screen chat surface: above the page (kept mounted underneath) and under the persistent bar lens
       if layer == "chat"
         ChatSurface()
+      // the page's heading, shown again when full-screen reading is left scrolled down (reading.contract); it takes no taps
+      ReadingChrome()
       // elevation 2: the glass bar, always on top, with the launcher and the player rising from it
       BarShell()
       // The sheet in front of a signed-out ask (consent.contract).

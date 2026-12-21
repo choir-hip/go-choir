@@ -192,6 +192,8 @@ are what happened to us, not Exact guarantees.
   at `bottom: calc(env(safe-area-inset-bottom) + 8px)`
   (`rendering-and-motion.md` 8b).
 
+**Tap to toggle, and where a press goes (2026-12-21, **[run]** on the web host in `mobile/AutoradioLab/reading.test.contract`; not run on iOS).** A `press` on a content column inside a `scroll` fires for a tap on the column's own empty space (a margin, a gap) and does not fire for a tap on a `button` with its own `press` (a story's Play or Queue, a section tab, a headline); `contract-grammar.md` says the same of a link and of a text field. `scrollMetrics(id)` is readable inside an action with a dynamic id (`match scrollMetrics(sid) { case some(m) => m.scrollTop, case none => 0 }`), so an action can ask where a scroller stands at the tap, with no `scroll=` handler running every frame; `scrolldragstart=` fires only when a drag moves the scroller (a drag at the end of the content does not). `expect layout` reports the box without its `translate`, so a node slid off by a transform is still "there" to it. `inert=<bool>` and `aria-hidden=<bool>` take a bound value.
+
 ## Embedded files and `iframe` (our app build)
 
 **[seen]** (2026-11-11), lane 5 (Files).
