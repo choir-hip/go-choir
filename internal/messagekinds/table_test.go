@@ -285,7 +285,7 @@ var rows = []row{
 		Note: "the verdict's distribution is F20"},
 	{ID: "N12", Name: "changelog event", Covers: []string{"body:Changelog"}, Carrier: []string{"internal/types.CommitmentChangelog"}},
 	{ID: "N0", Name: "operational intents that are not messages",
-		Covers:  []string{"intent:complete", "intent:freeze", "intent:verify", "intent:shot_verdict", "intent:cancel_assignment", "intent:texture_turn"},
+		Covers:  []string{"intent:complete", "intent:freeze", "intent:verify", "intent:shot_verdict", "intent:cancel_assignment", "intent:texture_turn", "intent:beat_spawn"},
 		Carrier: []string{"internal/yaegikernel.IntentComplete"},
 		Note:    "they change a lifecycle or an object and address no one; staged by the same tray"},
 }

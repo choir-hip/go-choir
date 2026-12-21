@@ -120,7 +120,7 @@ func CheckBeatIndexWrite(role, beatSubject, docID string) error {
 	if !deskmanifest.WritesBeatIndex(strings.TrimSpace(role)) {
 		return beatIndexErr("desk %q does not hold beat.index; a story Texture custodian kind is never a beat's", role)
 	}
-	if strings.HasPrefix(strings.TrimSpace(docID), "texture:") || strings.HasPrefix(strings.TrimSpace(docID), "doc-") && !strings.HasPrefix(strings.TrimSpace(docID), BeatIndexDocPrefix) {
+	if strings.HasPrefix(strings.TrimSpace(docID), deskmanifest.DocumentCustodianName()+":") || strings.HasPrefix(strings.TrimSpace(docID), "doc-") && !strings.HasPrefix(strings.TrimSpace(docID), BeatIndexDocPrefix) {
 		return beatIndexErr("beat may not write story document %q: one custodian per kind", docID)
 	}
 	want, err := BeatIndexDocID(beatSubject)
@@ -145,7 +145,7 @@ func BeatTaintAndGrantError(d deskmanifest.Desk) error {
 			return beatIndexErr("beat %q holds forbidden grant %s", d.Name, g)
 		}
 	}
-	texture, ok := deskmanifest.Lookup(deskmanifest.Texture)
+	texture, ok := deskmanifest.Lookup(deskmanifest.DocumentCustodianName())
 	if ok {
 		for _, k := range d.OwnedKinds {
 			for _, owned := range texture.OwnedKinds {

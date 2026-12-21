@@ -1,7 +1,7 @@
 {
   "schema": "choir.desk-protocol-surface/v1",
   "version": "25.0.0",
-  "sha256": "9d1b62a97db462162d6cb30d123b5c6385493e88d4353b89406d2588779f6fef",
+  "sha256": "de60f7bd3ff0c7616061c2cf77aa1b135efe240e687587db7911c015dfe74423",
   "names": {
     "release.Precommitment": {
       "kind": "struct",
@@ -1488,6 +1488,11 @@
         "Items": {
           "type": "[]types.CaptureArrival",
           "json": "items",
+          "optional": true
+        },
+        "RoutedTo": {
+          "type": "string",
+          "json": "routed_to",
           "optional": true
         },
         "SourceID": {
