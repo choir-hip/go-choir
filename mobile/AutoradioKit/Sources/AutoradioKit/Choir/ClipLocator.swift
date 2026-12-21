@@ -160,28 +160,108 @@ public protocol ClipURLReporting: Sendable {
     func resolvedURL(for url: URL) -> URL?
 }
 
+/// One ranged GET, collected in whole chunks (a per-byte `AsyncBytes` loop took 29.8 s for 7.68 MB: 7.7M async iterations). The response callback
+/// refuses anything but 206 before any body arrives (a host that ignores the range would send the whole file); data stops at the range length.
+final class ClipChunkCollector: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    enum Outcome { case done(Data), failed(ClipFetchError, transient: Bool) }
+    private let lock = NSLock()
+    private let limit: Int
+    private let onLanded: @Sendable (URL) -> Void
+    private var data = Data()
+    private var finished = false
+    private var continuation: CheckedContinuation<Outcome, Never>?
+    private var early: Outcome?
+    private weak var task: URLSessionTask?
+    init(limit: Int, onLanded: @escaping @Sendable (URL) -> Void) { self.limit = limit; self.onLanded = onLanded; data.reserveCapacity(min(limit, 32 << 20)) }
+
+    func wait(_ task: URLSessionTask) async -> Outcome {
+        await withCheckedContinuation { (c: CheckedContinuation<Outcome, Never>) in
+            lock.lock(); self.task = task
+            if let o = early { lock.unlock(); task.cancel(); c.resume(returning: o) } else { continuation = c; lock.unlock() }
+        }
+    }
+    /// The first outcome wins; the task is cancelled so no more bytes are read.
+    func finish(_ o: Outcome) {
+        lock.lock()
+        if finished { lock.unlock(); return }
+        finished = true
+        let c = continuation; continuation = nil; if c == nil { early = o }
+        let t = task
+        lock.unlock()
+        t?.cancel()
+        c?.resume(returning: o)
+    }
+    func cancel() { finish(.failed(.deadline, transient: false)) }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 206 else {                                              // 200: the host ignored the range; the whole file is not fetched
+            completionHandler(.cancel)
+            finish(.failed(.status(code), transient: [502, 503, 504].contains(code)))
+            return
+        }
+        if let landed = response.url { onLanded(landed) }
+        completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+        lock.lock()
+        if finished { lock.unlock(); return }
+        data.append(chunk)
+        let full = data.count >= limit
+        let out = full ? data.prefix(limit) : Data()
+        lock.unlock()
+        if full { finish(.done(Data(out))) }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock(); let d = data; lock.unlock()
+        guard let error else { finish(.done(d)); return }
+        let code = (error as? URLError)?.code
+        let transient = [URLError.networkConnectionLost, .timedOut, .cannotConnectToHost, .dnsLookupFailed].contains { $0 == code }
+        finish(.failed(code == .cancelled ? .deadline : .transport((error as NSError).localizedDescription), transient: transient && code != .cancelled))
+    }
+}
+
 public struct URLSessionClipFetcher: ClipRangeFetching, ClipURLReporting {
     public var session: URLSession
+    /// Wait before the one retry of a transient failure.
+    public var retryBackoff: TimeInterval = 0.5
     private let urls = ClipURLBox()
     public init(session: URLSession = .shared) { self.session = session }
     public func resolvedURL(for url: URL) -> URL? { urls.get(url) }
-    public func fetch(url: URL, range: ClosedRange<Int>, deadline: TimeInterval) async throws -> Data {
+
+    private func attempt(url: URL, range: ClosedRange<Int>, timeout: TimeInterval) async -> ClipChunkCollector.Outcome {
         var req = URLRequest(url: url)
         req.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range")
-        req.timeoutInterval = max(5, min(deadline, 30))
-        let session = self.session
+        req.timeoutInterval = timeout
         let box = urls
+        let collector = ClipChunkCollector(limit: range.count) { box.set(url, $0) }
+        // A delegate session over the injected session's configuration (a stub protocol in tests rides along); it lives for this one request.
+        let own = URLSession(configuration: session.configuration, delegate: collector, delegateQueue: nil)
+        defer { own.finishTasksAndInvalidate() }
+        let task = own.dataTask(with: req)
+        return await withTaskCancellationHandler {
+            task.resume()
+            return await collector.wait(task)
+        } onCancel: { collector.cancel() }
+    }
+
+    public func fetch(url: URL, range: ClosedRange<Int>, deadline: TimeInterval) async throws -> Data {
+        let began = Date(), backoff = retryBackoff
+        let timeout = max(10, min(deadline, 60))
         return try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
-                do {
-                    let (bytes, resp) = try await session.bytes(for: req)
-                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                    guard code == 206 else { throw ClipFetchError.status(code) }       // 200: the host ignored the range; the whole file is not fetched
-                    if let landed = resp.url { box.set(url, landed) }
-                    var out = Data(); out.reserveCapacity(range.count)
-                    for try await b in bytes { out.append(b); if out.count >= range.count { break } }
-                    return out
-                } catch let e as ClipFetchError { throw e } catch is CancellationError { throw ClipFetchError.deadline } catch { throw ClipFetchError.transport((error as NSError).localizedDescription) }
+                var retried = false
+                while true {
+                    if Task.isCancelled { throw ClipFetchError.deadline }
+                    switch await self.attempt(url: url, range: range, timeout: timeout) {
+                    case .done(let d): return d
+                    case .failed(let e, let transient):
+                        // One retry of a 502/503/504 or a transient transport error, if the deadline has room; never a 200, a 4xx or a cancellation.
+                        guard transient, !retried, deadline - Date().timeIntervalSince(began) > backoff else { throw e }
+                        retried = true
+                        do { try await Task.sleep(nanoseconds: UInt64(backoff * 1_000_000_000)) } catch { throw ClipFetchError.deadline }
+                    }
+                }
             }
             group.addTask { try await Task.sleep(nanoseconds: UInt64(max(0, deadline) * 1_000_000_000)); throw ClipFetchError.deadline }
             defer { group.cancelAll() }
@@ -293,9 +373,11 @@ public final class ClipLocator: ClipLocating, @unchecked Sendable {
     public let decoder: ClipDecoding
     public let container: ClipContainer
     public let directory: URL
-    /// Seconds either side of the stored clip that the window covers (the measured offsets were all within 240 s).
-    public var margin = 240.0
+    /// Seconds either side of the stored clip that the window covers (live DAI pre-roll shifts up to +246 s observed; 300 s covers 5 min each side).
+    public var margin = 300.0
     public var fetchDeadline: TimeInterval = 90
+    /// One window never exceeds this (32 MiB, covering 15-minute clips plus margins even at 256 kbps).
+    public static let maxWindowBytes = 32 << 20
     public var log: @Sendable (String) -> Void = { print($0) }
 
     public init(fetcher: ClipRangeFetching = URLSessionClipFetcher(), decoder: ClipDecoding = AVClipDecoder(), container: ClipContainer = Mp3Container(), directory: URL? = nil) {
@@ -318,10 +400,13 @@ public final class ClipLocator: ClipLocating, @unchecked Sendable {
               let head = ClipFingerprint.unpack(rec.head), let tail = ClipFingerprint.unpack(rec.tail) else { return refuse(clip, "the clip has no usable fingerprint") }
         let t0 = Date()
         func ms(_ since: Date) -> Int { Int(Date().timeIntervalSince(since) * 1000) }
-        let from = max(0, rec.start - margin), to = rec.start + margin          // centred on the RECORD's start, never the clip's top-level times
+        // The RECORD's bounds, never the clip's top-level times: margin before its start to margin after its END (a clip longer than the margin
+        // has its tail beyond start + margin). One window; capped at maxWindowBytes (the longest live clip, 898.6 s, is far below it).
+        let from = max(0, rec.start - margin), to = rec.end + margin
         var hi = rec.byte(at: to)
         if rec.fileBytes > 0 { hi = min(hi, Int(rec.fileBytes) - 1) }
         let lo = rec.byte(at: from)
+        hi = min(hi, lo + Self.maxWindowBytes - 1)
         guard hi > lo else { return refuse(clip, "the window is empty") }
 
         var raw: Data
@@ -343,19 +428,47 @@ public final class ClipLocator: ClipLocating, @unchecked Sendable {
         let decodeMs = ms(t1)
 
         let t2 = Date()
-        let track = ClipFingerprint.track(pcm)
-        guard let h = ClipFingerprint.locate(template: head, in: track), let t = ClipFingerprint.locate(template: tail, in: track) else {
-            return refuse(clip, "the window is shorter than the fingerprint", bytes: aligned.count, fetchMs: fetchMs, decodeMs: decodeMs, fpMs: ms(t2))
+        // Frame hop is 1600 samples (100 ms) while frameLen is 1024 samples (64 ms), leaving a 36 ms gap between frames:
+        // an arbitrary DAI ad length can shift the served audio by ~50 ms (half a hop), dropping correlation from ~0.97 to ~0.68.
+        // Try phase 0 first (zero extra cost when both ends are `found` and agree); otherwise probe 25 ms quarter-hop phases (800, 400, 1200)
+        // and prefer the highest-scoring aligned phase (always preferring a strong both-found match over a weaker joint match).
+        var bestH: ClipFingerprint.Match?
+        var bestT: ClipFingerprint.Match?
+        var bestPhase = 0
+        var bestRefusal: String? = "the window is shorter than the fingerprint"
+        var bestScore = -1.0
+        for phase in [0, ClipFingerprint.hop / 2, ClipFingerprint.hop / 4, (ClipFingerprint.hop * 3) / 4] {
+            guard pcm.count > phase + ClipFingerprint.frameLen else { continue }
+            let slice = phase == 0 ? pcm : Array(pcm[phase...])
+            let track = ClipFingerprint.track(slice)
+            guard let ch = ClipFingerprint.locate(template: head, in: track),
+                  let ct = ClipFingerprint.locate(template: tail, in: track) else { continue }
+            let phaseSec = Double(phase) / Double(ClipFingerprint.sampleRate)
+            let offH = ch.seconds + phaseSec - rec.headAt
+            let offT = ct.seconds + phaseSec - rec.tailAt
+            let ref = Self.jointRefusal(head: ch, tail: ct, offHead: offH, offTail: offT)
+            let score = min(ch.peak, ct.peak)
+            if ref == nil && ch.found && ct.found {
+                bestH = ch; bestT = ct; bestPhase = phase; bestRefusal = nil
+                break
+            }
+            if ref == nil && (bestRefusal != nil || score > bestScore) {
+                bestScore = score; bestH = ch; bestT = ct; bestPhase = phase; bestRefusal = nil
+            } else if bestRefusal != nil && score > bestScore {
+                bestScore = score; bestH = ch; bestT = ct; bestPhase = phase; bestRefusal = ref
+            }
         }
         let fpMs = ms(t2)
-        // Spec section 2: off = window_t0 + pos/10 - head_at (tail_at); played from head_at + off_head to tail_at + 12 + off_tail.
-        let offHead = h.seconds - rec.headAt, offTail = t.seconds - rec.tailAt
+        guard let h = bestH, let t = bestT else {
+            return refuse(clip, "the window is shorter than the fingerprint", bytes: aligned.count, fetchMs: fetchMs, decodeMs: decodeMs, fpMs: fpMs)
+        }
+        let phaseSec = Double(bestPhase) / Double(ClipFingerprint.sampleRate)
+        // Spec section 2: off = window_t0 + pos/10 + phase - head_at (tail_at); played from head_at + off_head to tail_at + 12 + off_tail.
+        let offHead = h.seconds + phaseSec - rec.headAt
         let est = from + offHead
         func fail(_ why: String) -> ClipLocation { refuse(clip, why, bytes: aligned.count, fetchMs: fetchMs, decodeMs: decodeMs, fpMs: fpMs, h: h, t: t, offset: est) }
-        guard h.found else { return fail("the head of the clip is not in the window") }
-        guard t.found else { return fail("the tail of the clip is not in the window") }
-        guard abs(offHead - offTail) <= ClipFingerprint.agreeSeconds else { return fail("head and tail disagree by \(String(format: "%.1f", abs(offHead - offTail))) s (something is inside the clip)") }
-        let s0 = h.seconds, s1 = t.seconds + Double(tail.count / ClipFingerprint.bands) / ClipFingerprint.fps, length = s1 - s0
+        if let why = bestRefusal { return fail(why) }
+        let s0 = h.seconds + phaseSec, s1 = t.seconds + phaseSec + Double(tail.count / ClipFingerprint.bands) / ClipFingerprint.fps, length = s1 - s0
         guard length > 0, s1 <= Double(pcm.count) / 16_000 + 0.2 else { return fail("the clip runs past the window") }
         guard let bytes = container.cut(aligned, from: s0, to: s1) else { return fail("no whole frames for the clip") }
         if Task.isCancelled { return refuse(clip, "cancelled") }             // a wipe mid-locate leaves no orphan cut file for the next account
@@ -364,6 +477,35 @@ public final class ClipLocator: ClipLocating, @unchecked Sendable {
         log("AUTORADIO clip locate id=\(clip.clipID) bytes=\(aligned.count) fetch_ms=\(fetchMs) decode_ms=\(decodeMs) fp_ms=\(fpMs) head_peak=\(f(h.peak)) head_margin=\(f(h.margin)) tail_peak=\(f(t.peak)) offset_s=\(f(est)) ok=true why=")
         let clipEnd = max(0, rec.start + est + length)
         return .located(LocatedClip(file: file, seconds: length, offsetSeconds: est, bytes: bytes.count, resolvedURL: resolved, clipEndInEpisode: clipEnd))
+    }
+
+    /// The weaker end of a joint match when the other end is `found`: still a clear peak with room over its runner-up.
+    public static let weakPeak = 0.68, weakMargin = 0.15
+    /// Symmetric joint match when neither end alone clears 0.80 (e.g. re-encoded CDN feed) but both independently clear 0.72/0.18 and agree within `agreeSeconds`.
+    public static let symmetricPeak = 0.72, symmetricMargin = 0.18
+
+    /// nil when head and tail together locate the clip, else why not. Accepts:
+    ///   1) both ends `found` and offsets agree within `agreeSeconds`,
+    ///   2) one end `found`, the other at least `(weakPeak, weakMargin)`, and offsets agree within `agreeSeconds`, or
+    ///   3) both ends at least `(symmetricPeak, symmetricMargin)` and offsets agree within `agreeSeconds`.
+    /// Ends that disagree by more than `agreeSeconds` are always refused (an ad inside the clip), whatever their peaks.
+    static func jointRefusal(head h: ClipFingerprint.Match, tail t: ClipFingerprint.Match, offHead: Double, offTail: Double) -> String? {
+        let gap = abs(offHead - offTail)
+        let agree = gap <= ClipFingerprint.agreeSeconds
+        if h.found && t.found {
+            return agree ? nil : "head and tail disagree by \(String(format: "%.1f", gap)) s (something is inside the clip)"
+        }
+        if h.found || t.found {
+            let weak = h.found ? t : h
+            let end = h.found ? "tail" : "head"
+            guard weak.peak >= weakPeak, weak.margin >= weakMargin else { return "the \(end) of the clip is not in the window" }
+            guard agree else { return "head and tail disagree by \(String(format: "%.1f", gap)) s (something is inside the clip)" }
+            return nil
+        }
+        if h.peak >= symmetricPeak && h.margin >= symmetricMargin && t.peak >= symmetricPeak && t.margin >= symmetricMargin {
+            return agree ? nil : "head and tail disagree by \(String(format: "%.1f", gap)) s (something is inside the clip)"
+        }
+        return h.peak <= t.peak ? "the head of the clip is not in the window" : "the tail of the clip is not in the window"
     }
 
     private func f(_ v: Double) -> String { String(format: "%.2f", v) }

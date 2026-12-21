@@ -284,6 +284,39 @@ final class ClipLocatorTests: XCTestCase {
         XCTAssertTrue(kept.isEmpty, "a cancelled locate leaves no cut file: \(kept)")
     }
 
+    // 10: a clip longer than the margin (live: Bloomberg Businessweek, 103.2 to 342.8 s, tail refused because the window ended at start + margin)
+    func test10_AClipLongerThanTheMarginIsLocatedAndTheWindowCoversItsEnd() async throws {
+        let source = synth(seconds: 260, seed: 21)
+        let rec = fpRecord(of: source, start: 60, end: 160)                            // 100 s, margin 40 below: the clip is longer than the margin
+        let served = synth(seconds: 2.8, seed: 77) + source
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let f = ServedFile(served)
+        let l = locator(f, dir: dir)
+        XCTAssertLessThan(l.margin, rec.end - rec.start)
+        let r = await l.locate(clip(rec))
+        guard case .located(let got) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(got.offsetSeconds, 2.8, accuracy: 0.5)
+        XCTAssertEqual(got.seconds, 100, accuracy: 0.3)
+        XCTAssertEqual(f.calls, 1, "one ranged request holds the whole clip")
+        // the window runs from start - margin to END + margin (not start + margin)
+        XCTAssertEqual(f.lastRange?.lowerBound, rec.byte(at: rec.start - l.margin))
+        XCTAssertEqual(f.lastRange?.upperBound, rec.byte(at: rec.end + l.margin))
+    }
+
+    // 10b: a half-hop (50 ms) phase shift from a DAI splice lands inside the 36 ms inter-frame gap; quarter-hop phase search recovers it
+    func test10b_HalfHopPhaseShiftIsLocatedByQuarterHopSearch() async throws {
+        let source = synth(seconds: 90, seed: 42)
+        let rec = fpRecord(of: source, start: 20, end: 50)
+        // Prepend 2.05 s = 20.5 hops (50 ms half-hop offset)
+        let served = synth(seconds: 2.05, seed: 88) + source
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let l = locator(ServedFile(served), dir: dir)
+        let r = await l.locate(clip(rec))
+        guard case .located(let got) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(got.offsetSeconds, 2.05, accuracy: 0.2)
+        XCTAssertEqual(got.seconds, 30, accuracy: 0.3)
+    }
+
     // 8
     func test8_TheNewFieldsDecodeAdditivelyAndABadObjectIsDropped() throws {
         let rec = fpRecord(of: synth(seconds: 60, seed: 3), start: 5, end: 35)
@@ -348,5 +381,140 @@ final class ClipLiveTests: XCTestCase {
         case .located(let l): print("AUTORADIO clip live file=\(l.file.path) seconds=\(l.seconds) bytes=\(l.bytes)")
         case .refused(let why): XCTFail("refused: \(why)")
         }
+    }
+}
+
+
+// MARK: The chunked fetcher and the joint rule (live probe of 2026-12-20: 5 of 12 clips refused)
+
+/// A URLProtocol that serves what the test scripts: status, body (sent in chunks) or a transport error, one reply per request.
+fileprivate final class StubClipProtocol: URLProtocol, @unchecked Sendable {
+    struct Reply { var status: Int; var body: Data = Data(); var chunk = 1_000; var error: URLError? = nil }
+    private static let lock = NSLock()
+    private static var replies: [Reply] = []
+    private(set) static var requests: [URLRequest] = []
+    private(set) static var chunksSent = 0
+    static func script(_ r: [Reply]) { lock.lock(); replies = r; requests = []; chunksSent = 0; lock.unlock() }
+    private static func next(_ req: URLRequest) -> Reply? { lock.lock(); defer { lock.unlock() }; requests.append(req); return replies.isEmpty ? nil : replies.removeFirst() }
+    private static func sent() { lock.lock(); chunksSent += 1; lock.unlock() }
+    static var requestCount: Int { lock.lock(); defer { lock.unlock() }; return requests.count }
+    static var sentChunks: Int { lock.lock(); defer { lock.unlock() }; return chunksSent }
+    private let flag = NSLock(); private var stopped = false
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() { flag.lock(); stopped = true; flag.unlock() }
+    private var isStopped: Bool { flag.lock(); defer { flag.unlock() }; return stopped }
+    override func startLoading() {
+        guard let reply = Self.next(request) else { client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse)); return }
+        if let e = reply.error { client?.urlProtocol(self, didFailWithError: e); return }
+        let resp = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+        var i = 0
+        while i < reply.body.count && !isStopped {
+            let j = min(reply.body.count, i + reply.chunk)
+            client?.urlProtocol(self, didLoad: reply.body.subdata(in: i..<j)); Self.sent()
+            i = j
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+        if !isStopped { client?.urlProtocolDidFinishLoading(self) }
+    }
+}
+
+final class ClipFetcherTests: XCTestCase {
+    fileprivate func fetcher() -> URLSessionClipFetcher {
+        let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [StubClipProtocol.self]
+        var f = URLSessionClipFetcher(session: URLSession(configuration: cfg)); f.retryBackoff = 0.01
+        return f
+    }
+    let url = URL(string: "https://example.test/ep.mp3")!
+    func body(_ n: Int) -> Data { Data((0..<n).map { UInt8($0 % 251) }) }
+
+    func test11_206IsTruncatedAtTheRangeLengthAndTheLandingURLIsKept() async throws {
+        let b = body(4_000)
+        StubClipProtocol.script([.init(status: 206, body: b, chunk: 500)])
+        let f = fetcher()
+        let got = try await f.fetch(url: url, range: 0...999, deadline: 10)
+        XCTAssertEqual(got, b.prefix(1_000))
+        XCTAssertEqual(StubClipProtocol.requests.first?.value(forHTTPHeaderField: "Range"), "bytes=0-999")
+        XCTAssertEqual(f.resolvedURL(for: url), url)
+        XCTAssertEqual(StubClipProtocol.requestCount, 1)
+    }
+
+    func test12_A200IsRefusedWithoutDownloadingTheBody() async throws {
+        StubClipProtocol.script([.init(status: 200, body: body(2_000_000), chunk: 1_000)])      // 2,000 chunks; a 1 ms gap each
+        do { _ = try await fetcher().fetch(url: url, range: 0...999, deadline: 10); XCTFail("a 200 was accepted") }
+        catch { XCTAssertEqual(error as? ClipFetchError, .status(200)) }
+        XCTAssertEqual(StubClipProtocol.requestCount, 1, "a 200 is never retried")
+        XCTAssertLessThan(StubClipProtocol.sentChunks, 1_000, "the whole file was not downloaded")
+    }
+
+    func test13_ATransient502IsRetriedOnceThenSucceeds() async throws {
+        let b = body(1_000)
+        StubClipProtocol.script([.init(status: 502), .init(status: 206, body: b)])
+        let got = try await fetcher().fetch(url: url, range: 0...999, deadline: 10)
+        XCTAssertEqual(got, b)
+        XCTAssertEqual(StubClipProtocol.requestCount, 2)
+    }
+
+    func test14_ARetryHappensOnceAndNeverFor4xx() async throws {
+        StubClipProtocol.script([.init(status: 503), .init(status: 504), .init(status: 206, body: body(10))])
+        do { _ = try await fetcher().fetch(url: url, range: 0...9, deadline: 10); XCTFail("two 5xx in a row succeeded") }
+        catch { XCTAssertEqual(error as? ClipFetchError, .status(504)) }
+        XCTAssertEqual(StubClipProtocol.requestCount, 2, "one retry, not two")
+        StubClipProtocol.script([.init(status: 404), .init(status: 206, body: body(10))])
+        do { _ = try await fetcher().fetch(url: url, range: 0...9, deadline: 10); XCTFail("a 404 succeeded") }
+        catch { XCTAssertEqual(error as? ClipFetchError, .status(404)) }
+        XCTAssertEqual(StubClipProtocol.requestCount, 1, "a 4xx is never retried")
+    }
+
+    func test15_ATransientTransportErrorIsRetriedOnce() async throws {
+        let b = body(500)
+        StubClipProtocol.script([.init(status: 0, error: URLError(.networkConnectionLost)), .init(status: 206, body: b)])
+        let got = try await fetcher().fetch(url: url, range: 0...499, deadline: 10)
+        XCTAssertEqual(got, b)
+        XCTAssertEqual(StubClipProtocol.requestCount, 2)
+    }
+}
+
+final class ClipJointRuleTests: XCTestCase {
+    /// A match with this peak and margin (second = peak - margin).
+    func m(_ peak: Double, _ margin: Double) -> ClipFingerprint.Match { ClipFingerprint.Match(pos: 0, peak: peak, second: peak - margin) }
+    func refusal(_ h: ClipFingerprint.Match, _ t: ClipFingerprint.Match, _ offHead: Double, _ offTail: Double) -> String? {
+        ClipLocator.jointRefusal(head: h, tail: t, offHead: offHead, offTail: offTail)
+    }
+
+    func test16_AgreeingEndsWithOneWeakerEndAreAccepted() {
+        // Up First: head 0.81/0.44, tail 0.75/0.25, offsets 16.14 s
+        XCTAssertNil(refusal(m(0.81, 0.44), m(0.75, 0.25), 16.14, 16.30))
+        // BBC Global News Podcast: head 0.78/0.29, tail 0.81/0.30, offset 33.81 s
+        XCTAssertNil(refusal(m(0.78, 0.29), m(0.81, 0.30), 33.81, 33.60))
+        XCTAssertNil(refusal(m(0.85, 0.40), m(0.85, 0.40), 5, 5.1), "both found, as before")
+    }
+
+    func test17_EndsThatDisagreeAreRefusedWhateverTheirPeaks() {
+        XCTAssertTrue(refusal(m(0.81, 0.44), m(0.75, 0.25), 16.0, 16.5)?.contains("disagree") ?? false, "a weak end 0.5 s from a strong one")
+        XCTAssertTrue(refusal(m(0.95, 0.60), m(0.95, 0.60), 5, 12)?.contains("disagree") ?? false, "a mid-clip ad: both found")
+    }
+
+    func test18_SymmetricAgreeingEndsAboveFloorAcceptedAndWeakPairsRefused() {
+        // Fresh Air live repro: both ends 0.75/0.23 agreeing on identical offset -0.70 s
+        XCTAssertNil(refusal(m(0.75, 0.23), m(0.75, 0.23), -0.70, -0.70))
+        XCTAssertTrue(refusal(m(0.75, 0.23), m(0.75, 0.23), 10, 11)?.contains("disagree") ?? false, "symmetric pair that disagrees is refused")
+        XCTAssertTrue(refusal(m(0.69, 0.30), m(0.70, 0.30), 10, 10)?.contains("not in the window") ?? false, "both below symmetric peak floor")
+        XCTAssertTrue(refusal(m(0.75, 0.14), m(0.75, 0.25), 10, 10)?.contains("not in the window") ?? false, "margin below symmetric floor")
+    }
+
+    func test19_ATooWeakEndIsRefusedEvenIfTheyAgree() {
+        XCTAssertTrue(refusal(m(0.90, 0.50), m(0.60, 0.30), 10, 10)?.contains("tail") ?? false, "peak under 0.68")
+        XCTAssertTrue(refusal(m(0.90, 0.50), m(0.75, 0.10), 10, 10)?.contains("tail") ?? false, "margin under 0.15")
+        XCTAssertTrue(refusal(m(0.60, 0.30), m(0.90, 0.50), 10, 10)?.contains("head") ?? false)
+        XCTAssertTrue(refusal(m(0.75, 0.10), m(0.90, 0.50), 10, 10)?.contains("head") ?? false)
+    }
+
+    func test20_TheFoundThresholdItselfIsUnchanged() {
+        XCTAssertTrue(m(0.80, 0.19 + 0.001).found)
+        XCTAssertFalse(m(0.79, 0.50).found)
+        XCTAssertFalse(m(0.90, 0.18).found)
     }
 }
