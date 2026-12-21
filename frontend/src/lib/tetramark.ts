@@ -1,3 +1,4 @@
+import { simplexFaviconSvg } from './simplex';
 import { systemDefaultTheme } from './theme';
 
 export const TETRA_MARK_VIEWBOX = '0 0 512 512';
@@ -8,13 +9,8 @@ export const TETRA_MARK_PATHS = [
   'M 476.43 455.41 L 367.21 359.64 L 324.90 339.34 L 326.33 360.21 L 389.23 420.82 L 388.66 435.69 L 199.68 442.83 L 177.38 455.98 L 175.38 466.56 L 185.10 477.14 L 304.89 473.14 L 457.56 477.14 L 473.28 469.42 Z',
 ];
 
-function escapeSvg(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
 export function tetraMarkFaviconSvg(background = systemDefaultTheme().colors.bg, fill = systemDefaultTheme().colors.tetramarkColor): string {
-  const paths = TETRA_MARK_PATHS.map((path) => `<path d="${escapeSvg(path)}" fill="${fill}"/>`).join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${TETRA_MARK_VIEWBOX}"><rect width="512" height="512" rx="112" fill="${background}"/><g>${paths}</g></svg>`;
+  return simplexFaviconSvg(background, fill);
 }
 
 export function tetraMarkFaviconHref(background = systemDefaultTheme().colors.bg, fill = systemDefaultTheme().colors.tetramarkColor): string {

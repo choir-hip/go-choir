@@ -1,5 +1,5 @@
 // The default theme follows the system colour scheme for an owner who has not
-// chosen one: light is Chrome Pastel, dark is Liquid Metal. Pure theme logic,
+// chosen one: light is Rothko Daylight, dark is Rothko Triad. Pure theme logic,
 // loaded through vite like theme-packs.spec.js; no browser.
 //
 // Failure list, written before the code:
@@ -31,12 +31,13 @@ test.afterAll(async () => { await vite?.close(); });
 const scheme = (dark) => ({ matchMedia: (q) => ({ matches: dark && q === '(prefers-color-scheme: dark)' }) });
 const published = JSON.parse(fs.readFileSync(path.join(root, 'tests/fixtures/chrome-pastel.theme.json'), 'utf8'));
 
-test('D1: light shows Chrome Pastel, dark shows Liquid Metal', () => {
-  expect(T.systemDefaultTheme(scheme(false)).id).toBe('chrome-pastel.hybrid');
-  expect(T.systemDefaultTheme(scheme(false)).name).toBe('Chrome Pastel');
-  expect(T.systemDefaultTheme(scheme(true)).id).toBe('liquid-metal');
-  expect(T.defaultThemeForScheme('dark')).toBe(T.LIQUID_METAL);
-  expect(T.defaultThemeForScheme('light')).toBe(T.CHROME_PASTEL);
+test('D1: light shows Rothko Daylight, dark shows Rothko Triad', () => {
+  expect(T.systemDefaultTheme(scheme(false)).id).toBe('rothko-daylight');
+  expect(T.systemDefaultTheme(scheme(false)).name).toBe('Rothko Daylight');
+  expect(T.systemDefaultTheme(scheme(true)).id).toBe('rothko');
+  expect(T.systemDefaultTheme(scheme(true)).name).toBe('Rothko Triad');
+  expect(T.defaultThemeForScheme('dark')).toBe(T.ROTHKO_TRIAD);
+  expect(T.defaultThemeForScheme('light')).toBe(T.ROTHKO_DAYLIGHT);
 });
 
 test('D2: Chrome Pastel carries the published release values verbatim', () => {
@@ -47,9 +48,9 @@ test('D2: Chrome Pastel carries the published release values verbatim', () => {
 });
 
 test('D3: where the scheme cannot be read the default is light, deterministically', () => {
-  expect(T.systemDefaultTheme({})).toBe(T.CHROME_PASTEL);
-  expect(T.systemDefaultTheme({ matchMedia: () => { throw new Error('no'); } })).toBe(T.CHROME_PASTEL);
-  expect(T.DEFAULT_THEME).toBe(T.CHROME_PASTEL);
+  expect(T.systemDefaultTheme({})).toBe(T.ROTHKO_DAYLIGHT);
+  expect(T.systemDefaultTheme({ matchMedia: () => { throw new Error('no'); } })).toBe(T.ROTHKO_DAYLIGHT);
+  expect(T.DEFAULT_THEME).toBe(T.ROTHKO_DAYLIGHT);
 });
 
 test('D4: a saved choice wins in either scheme', () => {
@@ -69,10 +70,10 @@ test('D5: an unusable theme falls to the scheme default', () => {
   const was = globalThis.matchMedia;
   try {
     globalThis.matchMedia = scheme(true).matchMedia;
-    expect(T.normalizeThemeConfig({ schema_version: 2, id: 'no-such-theme' }).id).toBe('liquid-metal');
-    expect(T.normalizeThemeConfig(null).id).toBe('liquid-metal');
+    expect(T.normalizeThemeConfig({ schema_version: 2, id: 'no-such-theme' }).id).toBe('rothko');
+    expect(T.normalizeThemeConfig(null).id).toBe('rothko');
     globalThis.matchMedia = scheme(false).matchMedia;
-    expect(T.normalizeThemeConfig({ schema_version: 2, id: 'no-such-theme' }).id).toBe('chrome-pastel.hybrid');
+    expect(T.normalizeThemeConfig({ schema_version: 2, id: 'no-such-theme' }).id).toBe('rothko-daylight');
   } finally { globalThis.matchMedia = was; }
 });
 
@@ -81,17 +82,19 @@ test('D6: the favicon takes the scheme default colours', () => {
   try {
     globalThis.matchMedia = scheme(true).matchMedia;
     const dark = M.tetraMarkFaviconSvg();
-    expect(dark).toContain(`fill="${T.LIQUID_METAL.colors.bg}"`);
-    expect(dark).toContain(`fill="${T.LIQUID_METAL.colors.tetramarkColor}"`);
+    expect(dark).toContain(`fill="${T.ROTHKO_TRIAD.colors.bg}"`);
+    expect(dark).toContain(`fill="${T.ROTHKO_TRIAD.colors.tetramarkColor}"`);
+    expect(dark).toContain(`stroke="${T.ROTHKO_TRIAD.colors.tetramarkColor}"`);
     globalThis.matchMedia = scheme(false).matchMedia;
     const light = M.tetraMarkFaviconSvg();
-    expect(light).toContain(`fill="${T.CHROME_PASTEL.colors.bg}"`);
-    expect(light).toContain(`fill="${T.CHROME_PASTEL.colors.tetramarkColor}"`);
+    expect(light).toContain(`fill="${T.ROTHKO_DAYLIGHT.colors.bg}"`);
+    expect(light).toContain(`fill="${T.ROTHKO_DAYLIGHT.colors.tetramarkColor}"`);
+    expect(light).toContain(`stroke="${T.ROTHKO_DAYLIGHT.colors.tetramarkColor}"`);
   } finally { globalThis.matchMedia = was; }
 });
 
 test('D7: both defaults pass the contrast gate and the contributed-theme gate', () => {
-  for (const theme of [T.CHROME_PASTEL, T.LIQUID_METAL]) {
+  for (const theme of [T.ROTHKO_DAYLIGHT, T.ROTHKO_TRIAD]) {
     expect(T.contrastErrors(theme.colors), theme.id).toEqual([]);
     expect(T.contributedThemeErrors(theme), theme.id).toEqual([]);
     expect(T.validateThemeConfig(theme).ok, theme.id).toBe(true);
@@ -100,7 +103,8 @@ test('D7: both defaults pass the contrast gate and the contributed-theme gate', 
 
 test('D8: Aero Chrome Heart and the other presets stay selectable', () => {
   const ids = T.listThemes().map((t) => t.id);
-  for (const id of ['aero-chrome-heart', 'liquid-metal', 'chrome-pastel.hybrid', 'frutiger-aero', 'vector-heart']) expect(ids).toContain(id);
+  for (const id of ['rothko', 'rothko-daylight', 'aero-chrome-heart', 'liquid-metal', 'chrome-pastel.hybrid', 'frutiger-aero', 'vector-heart']) expect(ids).toContain(id);
+  expect(T.THEME_PRESETS.slice(0, 2).map((t) => t.id)).toEqual(['rothko', 'rothko-daylight']);
   expect(new Set(ids).size).toBe(ids.length);
 });
 
@@ -116,6 +120,6 @@ test('D10: before the shell mounts, the theme service reports the scheme default
     globalThis.matchMedia = scheme(true).matchMedia;
     vite.moduleGraph.invalidateAll();
     const S = await vite.ssrLoadModule('/src/lib/services/theme.ts');
-    expect(S.getTheme().id).toBe('liquid-metal');
+    expect(S.getTheme().id).toBe('rothko');
   } finally { globalThis.matchMedia = was; }
 });

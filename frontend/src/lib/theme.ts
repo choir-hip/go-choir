@@ -65,6 +65,92 @@ const base: Omit<ChoirTheme, 'id' | 'name' | 'colors' | 'effects'> = {
   },
 };
 
+export const ROTHKO_TRIAD: ChoirTheme = {
+  ...base,
+  id: 'rothko',
+  name: 'Rothko Triad',
+  colors: {
+    bg: '#3A070B', bg2: '#4B0B10', panel: '#560D13', panelStrong: '#460A0F', panelSoft: 'rgba(107, 19, 26, 0.78)',
+    fg: '#F4ECE2', muted: '#D6BEA6', subtle: '#B7977C',
+    accent: '#27B2AA', accent2: '#E8C67D', success: '#35BCB4', warning: '#DFAC54', danger: '#FF8577', onDanger: '#2B0709',
+    border: 'rgba(223, 172, 84, 0.18)', borderStrong: 'rgba(232, 198, 125, 0.36)',
+    inputBg: 'rgba(58, 7, 11, 0.72)', selected: 'rgba(39, 178, 170, 0.22)', onAccent: '#072221',
+    promptSurfaceBg: 'linear-gradient(180deg, rgba(70, 10, 15, 0.92), rgba(58, 7, 11, 0.96))',
+    sheetBg: 'linear-gradient(180deg, rgba(75, 11, 16, 0.96), rgba(58, 7, 11, 0.98))',
+    controlBg: 'rgba(86, 13, 19, 0.9)', tetramarkColor: '#27B2AA',
+    fieldEdge: 'rgba(223, 172, 84, 0.18)',
+    fieldNodeFar: 'rgba(214, 190, 166, 0.5)',
+    fieldNodeMid: 'rgba(39, 178, 170, 0.68)',
+    fieldNodeNear: 'rgba(232, 198, 125, 0.9)',
+    fieldHalo: 'rgba(223, 172, 84, 0.06)',
+    deskTexture: '#27B2AA', deskManagement: '#E8C67D', deskEngineering: '#35BCB4', deskResearch: '#DFAC54',
+    chart1: '#27B2AA', chart2: '#E8C67D', chart3: '#35BCB4', chart4: '#DFAC54', chart5: '#FF8577',
+  },
+  radii: {
+    controlSm: '8px',
+    control: '10px',
+    panel: '14px',
+    sheet: '20px',
+    pill: '10px',
+  },
+  fonts: {
+    ui: "Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    display: "'Iowan Old Style', Charter, Georgia, ui-serif, serif",
+    mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  },
+  effects: {
+    blur: '18px',
+    texture: 'rothko-triad',
+    shadowSoft: '0 2px 6px rgba(43, 7, 9, 0.28), 0 12px 30px rgba(223, 172, 84, 0.08)',
+    shadowFloating: '0 14px 36px rgba(43, 7, 9, 0.34), 0 4px 12px rgba(223, 172, 84, 0.06)',
+    shadowGlow: '0 0 34px rgba(223, 172, 84, 0.16)',
+    controlShadow: '0 8px 20px rgba(43, 7, 9, 0.28), inset 0 1px 0 rgba(244, 236, 226, 0.08)',
+  },
+};
+
+export const ROTHKO_DAYLIGHT: ChoirTheme = {
+  ...base,
+  id: 'rothko-daylight',
+  name: 'Rothko Daylight',
+  colors: {
+    bg: '#ECD5A4', bg2: '#F5E4BE', panel: '#FBF1DC', panelStrong: '#F3DFB4', panelSoft: 'rgba(255, 247, 232, 0.92)',
+    fg: '#2B0709', muted: '#63221B', subtle: '#7D3B2E',
+    accent: '#076362', accent2: '#9C1D15', success: '#076362', warning: '#8C3B0F', danger: '#A81E17', onDanger: '#FBF1DC',
+    border: 'rgba(156, 29, 21, 0.14)', borderStrong: 'rgba(156, 29, 21, 0.30)',
+    inputBg: 'rgba(255, 247, 232, 0.82)', selected: 'rgba(7, 99, 98, 0.16)', onAccent: '#FBF1DC',
+    promptSurfaceBg: 'linear-gradient(180deg, rgba(251, 241, 220, 0.94), rgba(236, 213, 164, 0.94))',
+    sheetBg: 'linear-gradient(180deg, rgba(255, 247, 232, 0.97), rgba(245, 228, 190, 0.97))',
+    controlBg: 'rgba(251, 241, 220, 0.9)', tetramarkColor: '#076362',
+    fieldEdge: 'rgba(156, 29, 21, 0.14)',
+    fieldNodeFar: 'rgba(125, 59, 46, 0.5)',
+    fieldNodeMid: 'rgba(7, 99, 98, 0.62)',
+    fieldNodeNear: 'rgba(156, 29, 21, 0.86)',
+    fieldHalo: 'rgba(201, 75, 43, 0.06)',
+    deskTexture: '#076362', deskManagement: '#9C1D15', deskEngineering: '#076362', deskResearch: '#8C3B0F',
+    chart1: '#076362', chart2: '#9C1D15', chart3: '#076362', chart4: '#8C3B0F', chart5: '#A81E17',
+  },
+  radii: {
+    controlSm: '8px',
+    control: '10px',
+    panel: '14px',
+    sheet: '20px',
+    pill: '10px',
+  },
+  fonts: {
+    ui: "Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    display: "'Iowan Old Style', Charter, Georgia, ui-serif, serif",
+    mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  },
+  effects: {
+    blur: '16px',
+    texture: 'rothko-daylight',
+    shadowSoft: '0 2px 6px rgba(99, 34, 27, 0.10), 0 12px 30px rgba(201, 75, 43, 0.12)',
+    shadowFloating: '0 14px 36px rgba(99, 34, 27, 0.14)',
+    shadowGlow: '0 0 30px rgba(201, 75, 43, 0.12)',
+    controlShadow: '0 8px 20px rgba(99, 34, 27, 0.12), inset 0 1px 0 rgba(255, 247, 232, 0.85)',
+  },
+};
+
 export const FUTURISTIC_NOIR: ChoirTheme = {
   ...base,
   id: 'futuristic-noir',
@@ -428,13 +514,13 @@ export const CHROME_PASTEL: ChoirTheme = {
 };
 
 // The defaults follow the system colour scheme for an owner who has not chosen
-// a theme: light shows Chrome Pastel, dark shows Liquid Metal. An owner's saved
-// choice always wins and is never rewritten by this rule.
-export const DEFAULT_LIGHT_THEME = CHROME_PASTEL;
-export const DEFAULT_DARK_THEME = LIQUID_METAL;
+// a theme: light shows Rothko Daylight, dark shows Rothko Triad. An owner's
+// saved choice always wins and is never rewritten by this rule.
+export const DEFAULT_LIGHT_THEME = ROTHKO_DAYLIGHT;
+export const DEFAULT_DARK_THEME = ROTHKO_TRIAD;
 /** The static fallback: the light default. Where the scheme is known, use systemDefaultTheme(). */
 export const DEFAULT_THEME = DEFAULT_LIGHT_THEME;
-export const THEME_PRESETS = [FUTURISTIC_NOIR, CARBON_FIBER_KINTSUGI, LONDON_SALMON, FRUTIGER_AERO, VECTOR_HEART, LIQUID_METAL, AERO_CHROME_HEART, CHROME_PASTEL];
+export const THEME_PRESETS = [ROTHKO_TRIAD, ROTHKO_DAYLIGHT, FUTURISTIC_NOIR, CARBON_FIBER_KINTSUGI, LONDON_SALMON, FRUTIGER_AERO, VECTOR_HEART, LIQUID_METAL, AERO_CHROME_HEART, CHROME_PASTEL];
 
 export type ColorScheme = 'light' | 'dark';
 
@@ -803,6 +889,23 @@ function colorMix(color: string, percent: number): string {
 }
 
 function themeBodyBackground(theme: ChoirTheme): string {
+  if (theme.id === 'rothko') {
+    return [
+      `radial-gradient(ellipse 72% 58% at 18% 12%, ${colorMix('#DFAC54', 18)}, transparent 62%)`,
+      `radial-gradient(ellipse 66% 52% at 84% 20%, ${colorMix('#B9782C', 16)}, transparent 64%)`,
+      `radial-gradient(ellipse 78% 64% at 52% 92%, ${colorMix('#8F1D18', 34)}, transparent 70%)`,
+      `radial-gradient(ellipse 58% 42% at 76% 82%, ${colorMix('#DFAC54', 10)}, transparent 68%)`,
+      theme.colors.bg,
+    ].join(', ');
+  }
+  if (theme.id === 'rothko-daylight') {
+    return [
+      `radial-gradient(ellipse 74% 56% at 18% 8%, ${colorMix('#C94B2B', 18)}, transparent 64%)`,
+      `radial-gradient(ellipse 68% 50% at 84% 16%, ${colorMix('#A62C1E', 13)}, transparent 66%)`,
+      `radial-gradient(ellipse 80% 58% at 50% 98%, ${colorMix('#C94B2B', 12)}, transparent 72%)`,
+      theme.colors.bg,
+    ].join(', ');
+  }
   if (theme.id === 'carbon-fiber-kintsugi') {
     return [
       `linear-gradient(115deg, ${colorMix(theme.colors.accent2, 9)}, transparent 16%, transparent 78%, ${colorMix(theme.colors.accent2, 7)})`,

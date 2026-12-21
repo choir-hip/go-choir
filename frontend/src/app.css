@@ -20,7 +20,7 @@
   maximized windows under the prompt bar whenever an inset was nonzero.
 */
 
-:root:is([data-theme-id='futuristic-noir'], [data-theme-id='carbon-fiber-kintsugi']) {
+:root:is([data-theme-id='futuristic-noir'], [data-theme-id='carbon-fiber-kintsugi'], [data-theme-id='rothko']) {
   color-scheme: dark;
 }
 
@@ -732,6 +732,95 @@ body {
 :root:is([data-theme-id='frutiger-aero'], [data-theme-id='vector-heart'], [data-theme-id='liquid-metal'], [data-theme-id='aero-chrome-heart']) [data-desktop-icon]:hover .icon-emoji,
 :root:is([data-theme-id='frutiger-aero'], [data-theme-id='vector-heart'], [data-theme-id='liquid-metal'], [data-theme-id='aero-chrome-heart']) [data-desktop-icon].icon-selected .icon-emoji {
   background-image: var(--choir-chrome-icon-tile-hover);
+}
+
+/* ── Rothko Triad and Rothko Daylight: Color Field washes and tonal fields ── */
+:root[data-theme-id='rothko'] :is(.app-root, .desktop) {
+  background-color: var(--choir-bg);
+  background-image:
+    radial-gradient(ellipse 72% 58% at 18% 12%, color-mix(in srgb, var(--choir-accent-2) 18%, transparent), transparent 62%),
+    radial-gradient(ellipse 66% 52% at 84% 20%, color-mix(in srgb, var(--choir-accent-2) 13%, transparent), transparent 64%),
+    radial-gradient(ellipse 78% 64% at 52% 92%, color-mix(in srgb, var(--choir-danger) 16%, transparent), transparent 70%),
+    radial-gradient(ellipse 58% 42% at 76% 82%, color-mix(in srgb, var(--choir-accent-2) 9%, transparent), transparent 68%),
+    var(--choir-bg);
+  background-repeat: no-repeat;
+  background-size: auto;
+}
+
+:root[data-theme-id='rothko-daylight'] :is(.app-root, .desktop) {
+  background-color: var(--choir-bg);
+  background-image:
+    radial-gradient(ellipse 74% 56% at 18% 8%, color-mix(in srgb, var(--choir-accent-2) 18%, transparent), transparent 64%),
+    radial-gradient(ellipse 68% 50% at 84% 16%, color-mix(in srgb, var(--choir-danger) 12%, transparent), transparent 66%),
+    radial-gradient(ellipse 80% 58% at 50% 98%, color-mix(in srgb, var(--choir-accent-2) 13%, transparent), transparent 72%),
+    linear-gradient(180deg, var(--choir-bg-2), var(--choir-bg) 62%);
+  background-repeat: no-repeat;
+  background-size: auto;
+}
+
+:root:is([data-theme-id='rothko'], [data-theme-id='rothko-daylight']) :is(.window, .floating-window, [data-window], [data-floating-window]) {
+  border: 1px solid var(--choir-border) !important;
+  border-color: var(--choir-border) !important;
+  border-radius: var(--choir-radius-panel) !important;
+  box-shadow: var(--choir-shadow-soft) !important;
+  backdrop-filter: none;
+}
+
+:root:is([data-theme-id='rothko'], [data-theme-id='rothko-daylight']) :is(.window, .floating-window, [data-window], [data-floating-window])[data-window-mode='maximized'] {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+:root:is([data-theme-id='rothko'], [data-theme-id='rothko-daylight']) :is(.window, .floating-window) :is(.titlebar, [data-window-titlebar]) {
+  background: color-mix(in srgb, var(--choir-panel-strong) 88%, transparent) !important;
+  color: var(--choir-text-primary) !important;
+  border-bottom: 1px solid var(--choir-border);
+  box-shadow: none;
+  backdrop-filter: blur(var(--choir-blur));
+}
+
+:root:is([data-theme-id='rothko'], [data-theme-id='rothko-daylight']) .app-content {
+  background: var(--choir-surface-app) !important;
+  backdrop-filter: none;
+}
+
+:root:is([data-theme-id='rothko'], [data-theme-id='rothko-daylight']) [data-prompt-surface] {
+  border: 1px solid var(--choir-border);
+  border-radius: var(--choir-radius-panel);
+  box-shadow: var(--choir-shadow-floating);
+  backdrop-filter: blur(var(--choir-blur));
+}
+
+:root:is([data-theme-id='rothko'], [data-theme-id='rothko-daylight']) [data-prompt-surface] :is([data-window-tray-item], [data-window-overflow], [data-window-switcher-button], .voice-button, [data-desk-menu-button]) {
+  background: var(--choir-control-bg);
+  border: 1px solid var(--choir-border);
+  box-shadow: var(--choir-control-shadow);
+}
+
+:root:is([data-theme-id='rothko'], [data-theme-id='rothko-daylight']) [data-prompt-surface] [data-window-tray-item].active {
+  background: var(--choir-selected);
+  border-color: var(--choir-border-strong);
+}
+
+:root:is([data-theme-id='rothko'], [data-theme-id='rothko-daylight']) [data-desk-sheet-backdrop] {
+  background: color-mix(in srgb, var(--choir-bg) 54%, transparent);
+  backdrop-filter: blur(calc(var(--choir-blur) / 2));
+}
+
+:root:is([data-theme-id='rothko'], [data-theme-id='rothko-daylight']) [data-desk-sheet] {
+  border: 1px solid var(--choir-border);
+  border-radius: var(--choir-radius-sheet);
+  background: var(--choir-sheet-bg);
+  box-shadow: var(--choir-shadow-floating);
+  backdrop-filter: blur(var(--choir-blur));
+}
+
+:root:is([data-theme-id='rothko'], [data-theme-id='rothko-daylight']) [data-desk-sheet] :is([data-desk-sheet-app], [data-desk-overview], [data-desk-account]) {
+  background: var(--choir-panel-soft);
+  border: 1px solid var(--choir-border);
+  border-radius: var(--choir-radius-panel);
+  box-shadow: none;
 }
 
 /* Idle (set by lib/idle.ts after 2 idle minutes): no animation may keep the

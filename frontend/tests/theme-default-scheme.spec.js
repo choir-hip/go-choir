@@ -43,15 +43,15 @@ const bootCache = async (page) => (await bootEntries(page)).map(([, v]) => v);
 const legacyDefault = { ...aeroTheme, colors: { bg: '#C4ECF9' } };
 const packTheme = { schema_version: 2, id: 'paper-night.dark', name: 'Paper Night', chosen: true };
 
-test('S1, S2: dark paints Liquid Metal, light paints Chrome Pastel, and neither is stored as a choice', async ({ page }) => {
+test('S1, S2: dark paints Rothko Triad, light paints Rothko Daylight, and neither is stored as a choice', async ({ page }) => {
   await signedOut(page);
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(BASE_URL);
-  await expect(root(page)).toHaveAttribute('data-theme-id', 'liquid-metal');
+  await expect(root(page)).toHaveAttribute('data-theme-id', 'rothko');
   expect(await bootCache(page)).toEqual([]);
   await page.emulateMedia({ colorScheme: 'light' });
   await page.reload();
-  await expect(root(page)).toHaveAttribute('data-theme-id', 'chrome-pastel.hybrid');
+  await expect(root(page)).toHaveAttribute('data-theme-id', 'rothko-daylight');
   expect(await bootCache(page)).toEqual([]);
 });
 
@@ -59,10 +59,10 @@ test('S3: the default follows a scheme change while running', async ({ page }) =
   await signedOut(page);
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto(BASE_URL);
-  await expect(page.locator('html')).toHaveAttribute('data-theme-id', 'chrome-pastel.hybrid');
+  await expect(page.locator('html')).toHaveAttribute('data-theme-id', 'rothko-daylight');
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(page.locator('html')).toHaveAttribute('data-theme-id', 'liquid-metal');
-  await expect(root(page)).toHaveAttribute('data-theme-id', 'liquid-metal');
+  await expect(page.locator('html')).toHaveAttribute('data-theme-id', 'rothko');
+  await expect(root(page)).toHaveAttribute('data-theme-id', 'rothko');
 });
 
 test('S4: a stale cached default with no server preference gives way to the scheme default', async ({ page }) => {
@@ -74,9 +74,9 @@ test('S4: a stale cached default with no server preference gives way to the sche
   }, legacyDefault);
   await page.goto(BASE_URL);
   await expect(root(page)).toHaveAttribute('data-auth-state', 'signed_in');
-  await expect(root(page)).toHaveAttribute('data-theme-id', 'liquid-metal');
+  await expect(root(page)).toHaveAttribute('data-theme-id', 'rothko');
   // The shown default is not stored as a choice, under the signed-in user's key or any other.
-  expect((await bootCache(page)).filter((c) => /liquid-metal|chrome-pastel/.test(c))).toEqual([]);
+  expect((await bootCache(page)).filter((c) => /rothko|liquid-metal|chrome-pastel/.test(c))).toEqual([]);
   expect((await bootEntries(page)).filter(([k]) => k.startsWith(`${CACHE_KEY}:`))).toEqual([]);
 });
 
@@ -87,22 +87,22 @@ test('S7: a saved choice whose pack has not registered yet is kept, not wiped, w
     window.localStorage.setItem('choir.theme.boot.v2', JSON.stringify(theme));
   }, packTheme);
   await page.goto(BASE_URL);
-  await expect(root(page)).toHaveAttribute('data-theme-id', 'liquid-metal');
+  await expect(root(page)).toHaveAttribute('data-theme-id', 'rothko');
   await expect(root(page)).toHaveAttribute('data-auth-state', 'signed_out');
   const kept = await bootCache(page);
   expect(kept.length).toBe(1);
   expect(JSON.parse(kept[0]).id).toBe('paper-night.dark');
   // A scheme change while the choice is pending moves the default and keeps the choice.
   await page.emulateMedia({ colorScheme: 'light' });
-  await expect(root(page)).toHaveAttribute('data-theme-id', 'chrome-pastel.hybrid');
+  await expect(root(page)).toHaveAttribute('data-theme-id', 'rothko-daylight');
   await page.emulateMedia({ colorScheme: 'dark' });
-  await expect(root(page)).toHaveAttribute('data-theme-id', 'liquid-metal');
+  await expect(root(page)).toHaveAttribute('data-theme-id', 'rothko');
   const after = await bootCache(page);
   expect(after.length).toBe(1);
   expect(JSON.parse(after[0]).id).toBe('paper-night.dark');
 });
 
-test('S8: the old auto-written default is not a choice: signed out, dark shows Liquid Metal and follows the scheme', async ({ page }) => {
+test('S8: the old auto-written default is not a choice: signed out, dark shows Rothko Triad and follows the scheme', async ({ page }) => {
   await signedOut(page);
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.addInitScript((theme) => {
@@ -110,9 +110,9 @@ test('S8: the old auto-written default is not a choice: signed out, dark shows L
   }, legacyDefault);
   await page.goto(BASE_URL);
   await expect(root(page)).toHaveAttribute('data-auth-state', 'signed_out');
-  await expect(root(page)).toHaveAttribute('data-theme-id', 'liquid-metal');
+  await expect(root(page)).toHaveAttribute('data-theme-id', 'rothko');
   await page.emulateMedia({ colorScheme: 'light' });
-  await expect(root(page)).toHaveAttribute('data-theme-id', 'chrome-pastel.hybrid');
+  await expect(root(page)).toHaveAttribute('data-theme-id', 'rothko-daylight');
 });
 
 test('S9: a theme seeded the way choir-shot does (id only) and a marked choice are honoured in dark mode', async ({ page }) => {

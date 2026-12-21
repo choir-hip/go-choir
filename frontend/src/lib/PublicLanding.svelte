@@ -223,6 +223,9 @@
       </nav>
 
       <header class="pl-masthead" data-landing-masthead>
+        <div class="pl-masthead-mark">
+          <TetraMark label="" size="3.5rem" mode={busy ? 'thinking' : 'idle'} />
+        </div>
         <h1 class="pl-nameplate">Choir</h1>
         <p class="pl-edition">
           <time class="pl-edition-date" datetime={todayISO}>{todayLabel}</time>
@@ -400,27 +403,51 @@
 </div>
 
 <style>
-  /* Paper and ink are the theme's document surface and text, as in the
-     Autopaper app, so this page is ink on paper in a light theme and inverts
-     with a dark one. The variables below are the ones AutopaperStory reads;
-     the container name is the one its size queries ask for. */
+  /* The Color Field canvas and tonal fields are token-driven: Rothko Triad
+     and Rothko Daylight carry their underpainting glazes, and every other
+     theme gets a graceful accent-tinted fallback. The variables below are
+     the ones AutopaperStory reads; the container name is the one its size
+     queries ask for. */
   .pl {
-    --ap-paper: var(--choir-surface-document, var(--choir-bg));
-    --ap-ink: var(--choir-text-primary, var(--choir-fg));
+    --ap-paper: var(--choir-panel);
+    --ap-ink: var(--choir-fg);
     --ap-ink-soft: color-mix(in srgb, var(--ap-ink) 84%, var(--ap-paper));
-    --ap-ink-muted: var(--choir-text-muted, var(--ap-ink));
-    --ap-rule: color-mix(in srgb, var(--ap-ink) 22%, transparent);
-    --ap-serif: 'Iowan Old Style', 'Charter', 'Bitstream Charter', 'Sitka Text', Cambria, Georgia, 'Times New Roman', serif;
+    --ap-ink-muted: var(--choir-muted);
+    --ap-rule: color-mix(in srgb, var(--ap-ink) 16%, transparent);
+    --ap-serif: var(--choir-font-display, 'Iowan Old Style', Charter, Georgia, ui-serif, serif);
     --pl-sans: var(--choir-font-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+    --pl-card-radius: 12px;
+    --pl-control-radius: 8px;
+    --pl-card-bg: var(--choir-panel-soft);
+    --pl-card-border: var(--choir-border);
     width: 100%;
     height: 100%;
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior-y: auto;
     -webkit-overflow-scrolling: touch;
-    background: var(--ap-paper);
-    color: var(--ap-ink);
+    background:
+      radial-gradient(ellipse 88% 52% at 50% -12%, color-mix(in srgb, var(--choir-accent-2) 12%, transparent), transparent 70%),
+      var(--choir-bg);
+    color: var(--choir-fg);
     font-family: var(--pl-sans);
+  }
+
+  :global(:root[data-theme-id='rothko']) .pl {
+    background:
+      radial-gradient(ellipse 78% 52% at 16% 6%, color-mix(in srgb, var(--choir-accent-2) 20%, transparent), transparent 64%),
+      radial-gradient(ellipse 64% 44% at 86% 12%, color-mix(in srgb, var(--choir-accent-2) 13%, transparent), transparent 66%),
+      radial-gradient(ellipse 82% 62% at 50% 102%, color-mix(in srgb, var(--choir-danger) 18%, transparent), transparent 72%),
+      radial-gradient(ellipse 56% 38% at 78% 78%, color-mix(in srgb, var(--choir-accent) 10%, transparent), transparent 70%),
+      var(--choir-bg);
+  }
+
+  :global(:root[data-theme-id='rothko-daylight']) .pl {
+    background:
+      radial-gradient(ellipse 76% 50% at 18% 4%, color-mix(in srgb, var(--choir-accent-2) 18%, transparent), transparent 64%),
+      radial-gradient(ellipse 68% 46% at 86% 18%, color-mix(in srgb, var(--choir-danger) 12%, transparent), transparent 68%),
+      radial-gradient(ellipse 80% 56% at 50% 104%, color-mix(in srgb, var(--choir-accent-2) 14%, transparent), transparent 72%),
+      linear-gradient(180deg, var(--choir-bg-2), var(--choir-bg) 62%);
   }
 
   .pl:focus {
@@ -439,12 +466,12 @@
   }
 
   .pl-sheet {
-    --ap-gap-x: 1.75rem;
-    --ap-gap-y: 1.5rem;
+    --ap-gap-x: 1.9rem;
+    --ap-gap-y: 1.75rem;
     width: 100%;
     max-width: 1240px;
     margin: 0 auto;
-    padding: 0 16px;
+    padding: 0 clamp(1rem, 3.5vw, 2rem);
   }
 
   .pl-sr {
@@ -463,20 +490,21 @@
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.7rem 0 0.2rem;
+    padding: 1rem 0 0.45rem;
+    border-bottom: 1px solid var(--choir-border);
   }
 
   .pl-brand {
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.55rem;
     min-height: 2.5rem;
-    color: inherit;
+    color: var(--choir-fg);
     text-decoration: none;
-    font-family: var(--ap-serif);
-    font-size: 1rem;
+    font-family: var(--choir-font-display, var(--ap-serif));
+    font-size: 1.05rem;
     font-weight: 700;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.01em;
   }
 
   .pl-bar-links {
@@ -490,13 +518,13 @@
     padding: 0;
     border: 0;
     background: transparent;
-    color: var(--ap-ink-soft);
+    color: var(--choir-muted);
     font: inherit;
     font-size: 0.78rem;
     font-weight: 600;
     letter-spacing: 0.06em;
     text-decoration: underline;
-    text-decoration-color: var(--ap-rule);
+    text-decoration-color: var(--choir-border-strong);
     text-underline-offset: 0.25em;
     text-transform: uppercase;
     cursor: pointer;
@@ -508,12 +536,12 @@
   }
 
   .pl-link:hover {
-    color: var(--ap-ink);
+    color: var(--choir-fg);
     text-decoration-color: currentColor;
   }
 
   .pl-link-strong {
-    color: var(--ap-ink);
+    color: var(--choir-accent);
     font-weight: 700;
   }
 
@@ -530,19 +558,28 @@
   /* ---- masthead ---- */
 
   .pl-masthead {
+    padding: 1.2rem 0 0.45rem;
     text-align: center;
+  }
+
+  .pl-masthead-mark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto 0.7rem;
   }
 
   .pl-nameplate {
     margin: 0;
-    padding: 0.2rem 0 0.7rem;
-    border-bottom: 3px double var(--ap-ink);
-    color: var(--ap-ink);
-    font-family: var(--ap-serif);
+    padding: 0 0 0.65rem;
+    border-bottom: 1px solid var(--choir-border);
+    color: var(--choir-fg);
+    font-family: var(--choir-font-display, var(--ap-serif));
     font-size: clamp(3rem, 15vw, 6.6rem);
     font-weight: 700;
     line-height: 1;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
+    text-shadow: 0 2px 28px color-mix(in srgb, var(--choir-accent-2) 20%, transparent);
   }
 
   .pl-edition {
@@ -552,22 +589,22 @@
     align-items: baseline;
     gap: 0.15rem 1rem;
     margin: 0;
-    padding: 0.5rem 0;
-    border-bottom: 1px solid var(--ap-rule);
-    color: var(--ap-ink-muted);
+    padding: 0.55rem 0;
+    border-bottom: 1px solid var(--choir-border);
+    color: var(--choir-muted);
     font-size: 0.74rem;
     letter-spacing: 0.04em;
     line-height: 1.4;
   }
 
   .pl-edition-date {
-    color: var(--ap-ink);
+    color: var(--choir-fg);
     font-weight: 600;
   }
 
   .pl-tagline {
-    font-family: var(--ap-serif);
-    font-size: 0.86rem;
+    font-family: var(--choir-font-display, var(--ap-serif));
+    font-size: 0.9rem;
     font-style: italic;
     letter-spacing: 0;
   }
@@ -575,16 +612,16 @@
   /* ---- hero ---- */
 
   .pl-hero {
-    padding: 1.6rem 0 1.4rem;
-    border-bottom: 1px solid var(--ap-rule);
+    padding: 1.9rem 0 1.7rem;
+    border-bottom: 1px solid var(--choir-border);
   }
 
   .pl-lede {
     max-width: 38em;
-    margin: 0 auto 1.4rem;
-    color: var(--ap-ink);
-    font-family: var(--ap-serif);
-    font-size: clamp(1.25rem, 4.6vw, 1.85rem);
+    margin: 0 auto 1.5rem;
+    color: var(--choir-fg);
+    font-family: var(--choir-font-display, var(--ap-serif));
+    font-size: clamp(1.25rem, 4.6vw, 1.9rem);
     line-height: 1.32;
     text-align: center;
     text-wrap: balance;
@@ -594,31 +631,36 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 1rem var(--ap-gap-x);
-    margin: 0 0 1.5rem;
+    margin: 0 0 1.6rem;
     padding: 0;
     list-style: none;
   }
 
   .pl-departments li {
     min-width: 0;
-    padding-top: 0.6rem;
-    border-top: 2px solid var(--ap-ink);
+    padding: 1rem 1.15rem 1.15rem;
+    border: 1px solid var(--pl-card-border);
+    border-radius: var(--pl-card-radius);
+    background: var(--pl-card-bg);
+    box-shadow: var(--choir-shadow-soft);
+    backdrop-filter: blur(var(--choir-blur, 12px));
   }
 
   .pl-dept-name {
-    margin: 0 0 0.35rem;
+    margin: 0 0 0.4rem;
+    color: var(--choir-accent);
     font-size: 0.7rem;
     font-weight: 700;
-    letter-spacing: 0.14em;
+    letter-spacing: 0.16em;
     text-transform: uppercase;
   }
 
   .pl-dept-body {
     margin: 0;
-    color: var(--ap-ink-soft);
-    font-family: var(--ap-serif);
+    color: var(--choir-muted);
+    font-family: var(--choir-font-display, var(--ap-serif));
     font-size: 1rem;
-    line-height: 1.45;
+    line-height: 1.5;
   }
 
   .pl-actions,
@@ -626,7 +668,7 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 0.6rem;
+    gap: 0.65rem;
     margin: 0;
   }
 
@@ -635,102 +677,116 @@
     align-items: center;
     justify-content: center;
     min-height: 2.75rem;
-    padding: 0.5rem 1.2rem;
-    border: 1px solid var(--ap-ink);
-    border-radius: 0;
-    background: transparent;
-    color: var(--ap-ink);
+    padding: 0.55rem 1.25rem;
+    border: 1px solid var(--choir-border-strong);
+    border-radius: var(--pl-control-radius);
+    background: color-mix(in srgb, var(--choir-panel) 72%, transparent);
+    color: var(--choir-fg);
+    box-shadow: var(--choir-shadow-soft);
     font: inherit;
     font-size: 0.78rem;
     font-weight: 700;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.08em;
     text-decoration: none;
     text-transform: uppercase;
     cursor: pointer;
+    transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
   }
 
   .pl-button:hover {
-    background: var(--ap-ink);
-    color: var(--ap-paper);
+    background: var(--choir-panel-strong);
+    color: var(--choir-fg);
+    box-shadow: var(--choir-shadow-floating);
   }
 
   .pl-button-primary {
-    background: var(--ap-ink);
-    color: var(--ap-paper);
+    border-color: color-mix(in srgb, var(--choir-accent) 70%, transparent);
+    background: var(--choir-accent);
+    color: var(--choir-on-accent);
+    box-shadow: 0 12px 28px color-mix(in srgb, var(--choir-accent) 26%, transparent);
   }
 
   .pl-button-primary:hover {
-    background: transparent;
-    color: var(--ap-ink);
+    background: color-mix(in srgb, var(--choir-accent) 86%, var(--choir-fg));
+    color: var(--choir-on-accent);
   }
 
   /* ---- the prompt bar ---- */
 
   .pl-ask {
-    padding: 1.4rem 0 0.9rem;
+    padding: 1.7rem 0 1.1rem;
   }
 
   .pl-label {
-    margin: 0 0 0.6rem;
-    padding-top: 0.35rem;
-    border-top: 2px solid var(--ap-ink);
-    color: var(--ap-ink);
-    font-size: 0.7rem;
+    margin: 0 0 0.65rem;
+    padding: 0;
+    color: var(--choir-muted);
+    font-size: 0.72rem;
     font-weight: 700;
-    letter-spacing: 0.14em;
+    letter-spacing: 0.16em;
     text-transform: uppercase;
   }
 
   .pl-label-flush {
-    margin-bottom: 0.3rem;
+    margin-bottom: 0.35rem;
   }
 
   .pl-form {
     display: flex;
-    gap: 0;
-    border: 1px solid var(--ap-ink);
-    background: color-mix(in srgb, var(--ap-paper) 94%, var(--ap-ink));
+    gap: 0.35rem;
+    padding: 0.35rem;
+    border: 1px solid var(--choir-border-strong);
+    border-radius: var(--pl-card-radius);
+    background: var(--pl-card-bg);
+    box-shadow: var(--choir-shadow-soft);
+    backdrop-filter: blur(var(--choir-blur, 12px));
   }
 
   .pl-form:focus-within {
-    outline: 2px solid var(--choir-accent);
-    outline-offset: 2px;
+    outline: none;
+    box-shadow:
+      var(--choir-shadow-soft),
+      0 0 0 2px color-mix(in srgb, var(--choir-accent) 55%, transparent);
   }
 
   .pl-input {
     flex: 1;
     min-width: 0;
     min-height: 3rem;
-    padding: 0.55rem 0.9rem;
+    padding: 0.55rem 0.85rem;
     border: 0;
-    border-radius: 0;
+    border-radius: var(--pl-control-radius);
     background: transparent;
-    color: var(--ap-ink);
-    font-family: var(--ap-serif);
+    color: var(--choir-fg);
+    font-family: var(--choir-font-display, var(--ap-serif));
     font-size: max(16px, 1.05rem);
     outline: none;
     text-overflow: ellipsis;
   }
 
   .pl-input::placeholder {
-    color: var(--ap-ink-muted);
+    color: var(--choir-subtle);
   }
 
   .pl-submit {
     flex: none;
     min-width: 6.5rem;
-    padding: 0 1.2rem;
+    padding: 0 1.25rem;
     border: 0;
-    border-left: 1px solid var(--ap-ink);
-    border-radius: 0;
-    background: var(--ap-ink);
-    color: var(--ap-paper);
+    border-radius: var(--pl-control-radius);
+    background: var(--choir-accent);
+    color: var(--choir-on-accent);
+    box-shadow: 0 10px 24px color-mix(in srgb, var(--choir-accent) 26%, transparent);
     font: inherit;
     font-size: 0.78rem;
     font-weight: 700;
-    letter-spacing: 0.1em;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
     cursor: pointer;
+  }
+
+  .pl-submit:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--choir-accent) 86%, var(--choir-fg));
   }
 
   .pl-submit:disabled {
@@ -741,33 +797,35 @@
   .pl-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.45rem;
-    margin: 0.8rem 0 0;
+    gap: 0.5rem;
+    margin: 0.85rem 0 0;
     padding: 0;
     list-style: none;
   }
 
   .pl-chip {
     min-height: 2.25rem;
-    padding: 0.3rem 0.85rem;
-    border: 1px solid var(--ap-rule);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--ap-ink-soft);
+    padding: 0.3rem 0.9rem;
+    border: 1px solid var(--choir-border);
+    border-radius: var(--pl-control-radius);
+    background: color-mix(in srgb, var(--choir-panel) 55%, transparent);
+    color: var(--choir-muted);
     font: inherit;
     font-size: 0.8rem;
     cursor: pointer;
   }
 
   .pl-chip:hover {
-    border-color: var(--ap-ink);
-    color: var(--ap-ink);
+    border-color: var(--choir-border-strong);
+    background: var(--pl-card-bg);
+    color: var(--choir-fg);
   }
 
   .pl-chip.current {
-    border-color: var(--ap-ink);
-    background: var(--ap-ink);
-    color: var(--ap-paper);
+    border-color: var(--choir-accent);
+    background: var(--choir-accent);
+    color: var(--choir-on-accent);
+    box-shadow: 0 6px 16px color-mix(in srgb, var(--choir-accent) 24%, transparent);
   }
 
   .pl-status {
@@ -776,43 +834,43 @@
     align-items: baseline;
     gap: 0 1.1rem;
     min-height: 2.5rem;
-    margin-top: 0.4rem;
-    padding: 0.2rem 0;
-    border-bottom: 1px solid var(--ap-rule);
+    margin-top: 0.45rem;
+    padding: 0.25rem 0;
+    border-bottom: 1px solid var(--choir-border);
     font-size: 0.8rem;
     line-height: 2.4;
   }
 
   .pl-status-text {
-    color: var(--ap-ink-muted);
-    font-family: var(--ap-serif);
+    color: var(--choir-muted);
+    font-family: var(--choir-font-display, var(--ap-serif));
     font-style: italic;
-    font-size: 0.9rem;
+    font-size: 0.92rem;
     overflow-wrap: anywhere;
   }
 
   .pl-status-error {
-    color: var(--choir-status-danger, var(--ap-ink));
+    color: var(--choir-status-danger, var(--choir-danger));
   }
 
   /* ---- the edition ---- */
 
   .pl-edition-body {
-    padding: 1.25rem 0 1rem;
+    padding: 1.5rem 0 1.2rem;
   }
 
   .pl-empty {
     margin: 0;
     padding: 2.5rem 0;
-    color: var(--ap-ink-muted);
-    font-family: var(--ap-serif);
+    color: var(--choir-muted);
+    font-family: var(--choir-font-display, var(--ap-serif));
     font-size: 1.1rem;
     font-style: italic;
     text-align: center;
   }
 
   .pl-empty-error {
-    color: var(--choir-status-danger, var(--ap-ink));
+    color: var(--choir-status-danger, var(--choir-danger));
   }
 
   .pl-dim {
@@ -825,39 +883,20 @@
     grid-template-columns: minmax(0, 1fr);
     grid-auto-flow: row dense;
     gap: var(--ap-gap-y) var(--ap-gap-x);
-    margin: -4px 0;
-    padding: 4px 0;
+    margin: 0;
+    padding: 0;
     overflow: hidden;
   }
 
   .pl-cell {
     position: relative;
     min-width: 0;
-  }
-
-  .pl-cell::before,
-  .pl-cell::after {
-    content: '';
-    position: absolute;
-    pointer-events: none;
-  }
-
-  .pl-cell::before {
-    top: 0;
-    bottom: 0;
-    left: calc(var(--ap-gap-x) / -2);
-    border-left: 1px solid var(--ap-rule);
-  }
-
-  .pl-cell::after {
-    top: calc(var(--ap-gap-y) / -2);
-    left: calc(var(--ap-gap-x) / -2);
-    right: calc(var(--ap-gap-x) / -2);
-    border-top: 1px solid var(--ap-rule);
-  }
-
-  .pl-cell-lead {
-    padding-bottom: 0.25rem;
+    padding: 1.15rem 1.25rem 1.25rem;
+    border: 1px solid var(--pl-card-border);
+    border-radius: var(--pl-card-radius);
+    background: var(--pl-card-bg);
+    box-shadow: var(--choir-shadow-soft);
+    backdrop-filter: blur(var(--choir-blur, 12px));
   }
 
   .pl-list {
@@ -868,29 +907,39 @@
 
   .pl-list li {
     break-inside: avoid;
-    padding: 0.6rem 0;
-    border-bottom: 1px solid var(--ap-rule);
+    padding: 0.65rem 0;
+    border-bottom: 1px solid var(--choir-border);
   }
 
   .pl-list li:first-child {
     padding-top: 0.1rem;
   }
 
+  .pl-list li:last-child {
+    border-bottom: 0;
+  }
+
   .pl-more {
-    margin-top: 2.25rem;
+    margin-top: 1.75rem;
+    padding: 1rem 1.25rem 1.1rem;
+    border: 1px solid var(--pl-card-border);
+    border-radius: var(--pl-card-radius);
+    background: var(--pl-card-bg);
+    box-shadow: var(--choir-shadow-soft);
+    backdrop-filter: blur(var(--choir-blur, 12px));
   }
 
   .pl-list-more {
     column-gap: var(--ap-gap-x);
-    column-rule: 1px solid var(--ap-rule);
+    column-rule: 1px solid var(--choir-border);
   }
 
   /* ---- footer ---- */
 
   .pl-footer {
-    padding: 1rem 0 2rem;
-    border-top: 3px double var(--ap-ink);
-    color: var(--ap-ink-muted);
+    padding: 1.4rem 0 2.5rem;
+    border-top: 1px solid var(--choir-border);
+    color: var(--choir-muted);
     font-size: 0.78rem;
     text-align: center;
   }
@@ -902,23 +951,23 @@
   .pl-footer a {
     min-height: 2.5rem;
     padding: 0.4rem 0.25rem;
-    color: var(--ap-ink-soft);
-    text-decoration-color: var(--ap-rule);
+    color: var(--choir-accent);
+    text-decoration-color: var(--choir-border-strong);
     text-underline-offset: 0.2em;
   }
 
   .pl-footer-note {
     margin-top: 0.35rem !important;
-    font-family: var(--ap-serif);
+    font-family: var(--choir-font-display, var(--ap-serif));
     font-style: italic;
   }
 
   /* ---- the desktop below ---- */
 
   .pl-desktop {
-    padding: 2rem 0 3rem;
-    border-top: 1px solid var(--ap-rule);
-    background: color-mix(in srgb, var(--ap-paper) 96%, var(--ap-ink));
+    padding: 2.2rem 0 3.2rem;
+    border-top: 1px solid var(--choir-border);
+    background: color-mix(in srgb, var(--choir-bg) 78%, var(--choir-panel));
     /* Reaching the desktop by link or button puts its heading at the top. */
     scroll-margin-top: 0;
   }
@@ -929,14 +978,14 @@
     align-items: flex-end;
     justify-content: space-between;
     gap: 0.8rem 1.5rem;
-    padding-bottom: 0.9rem;
+    padding-bottom: 1.2rem;
   }
 
   .pl-desktop-note {
     max-width: 38em;
     margin: 0;
-    color: var(--ap-ink-soft);
-    font-family: var(--ap-serif);
+    color: var(--choir-muted);
+    font-family: var(--choir-font-display, var(--ap-serif));
     font-size: 1rem;
     line-height: 1.4;
   }
@@ -955,9 +1004,10 @@
     height: 82dvh;
     min-height: 34rem;
     overflow: hidden;
-    border: 1px solid var(--ap-ink);
+    border: 1px solid var(--choir-border);
+    border-radius: var(--pl-card-radius);
     background: var(--choir-bg);
-    box-shadow: 0 18px 40px -24px color-mix(in srgb, var(--ap-ink) 55%, transparent);
+    box-shadow: var(--choir-shadow-floating);
     transform: translateZ(0);
     contain: layout paint;
   }
@@ -977,8 +1027,8 @@
     place-items: center;
     height: 100%;
     margin: 0;
-    color: var(--ap-ink-muted);
-    font-family: var(--ap-serif);
+    color: var(--choir-muted);
+    font-family: var(--choir-font-display, var(--ap-serif));
     font-style: italic;
   }
 
@@ -1009,7 +1059,7 @@
     .pl-cell-briefs .pl-list {
       columns: 2;
       column-gap: var(--ap-gap-x);
-      column-rule: 1px solid var(--ap-rule);
+      column-rule: 1px solid var(--choir-border);
     }
 
     .pl-list-more {
@@ -1047,6 +1097,13 @@
 
     .pl-frame {
       min-height: 30rem;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pl-button,
+    .pl-dim {
+      transition: none;
     }
   }
 </style>

@@ -28,9 +28,8 @@
 -->
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+  import SimplexGlyph from './SimplexGlyph.svelte';
   import {
-    TETRA_MARK_PATHS,
-    TETRA_MARK_VIEWBOX,
     addLiveEventListener,
     contextMenu,
     focus as focusWindow,
@@ -564,9 +563,7 @@
     title={isMac ? 'Desk (⌘K)' : 'Desk (Ctrl+K)'}
     on:click={handleDeskButtonClick}
   >
-    <svg class="tetra-mark" viewBox={TETRA_MARK_VIEWBOX} aria-hidden="true" focusable="false">
-      {#each TETRA_MARK_PATHS as path}<path d={path} />{/each}
-    </svg>
+    <SimplexGlyph mode={promptRouting ? 'thinking' : 'idle'} />
   </button>
 
   {#if openWindows.length > 0 && !isPhone}
@@ -1160,16 +1157,6 @@
     margin-left: 6px;
     font-size: 12px;
     opacity: 0.7;
-  }
-
-  .tetra-mark {
-    display: block;
-    flex-shrink: 0;
-    overflow: visible;
-  }
-
-  .tetra-mark path {
-    fill: currentColor;
   }
 
   .prompt-status {
