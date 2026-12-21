@@ -287,14 +287,14 @@ public final class LabRuntime: @unchecked Sendable {
         guard snapshot().running else { return refused("The radio could not start, so it could not hear that. Try again.") }
         let front = pageAddress.isEmpty ? nil : frontPageResolver?(pageAddress)
         let started = await engine.typedTurn(text, front: front)
-        if !started, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return refused(TurnGate.shared.allowed ? "The radio was busy with another question. Try again." : "Sign in first, then ask.") }
+        if !started, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return refused(TurnGate.shared.canAcceptTurn ? "The radio was busy with another question. Try again." : "Sign in first, then ask.") }
         return started
     }
 
     /// Hands-free on or off (one state, off at every launch): on, the microphone is open and the turn policy opens and closes turns; off,
     /// the engine hears nothing and an open turn is dropped now. `persist: false` is for one screen only (onboarding's "Talk to it").
     public func setHandsFree(_ on: Bool, persist: Bool = true) {
-        if on, !TurnGate.shared.allowed { return }          // no key (signed out), or a screen holds turns back: the radio only listens, the microphone does not open
+        if on, !TurnGate.shared.canAcceptTurn { return }          // no key and no ready local model (signed out), or a screen holds turns back: the radio only listens, the microphone does not open
         if persist { overrideBox.write { $0 = nil }; HandsFreeSwitch.shared.set(on) } else { overrideBox.write { $0 = on } }
         // The session follows the switch first (mic and voice processing only while on); then the engine is told whether the radio's own voice is
         // cancelled from the microphone, which is what lets the listener's speech pause the programme at once.

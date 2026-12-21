@@ -40,7 +40,7 @@ public final class HandsFreeSwitch: @unchecked Sendable {
     /// The Voice control: the listener's explicit choice, the only thing that turns it on. Turning it on starts the quiet time.
     public func set(_ value: Bool) {
         lock.lock()
-        if value, !TurnGate.shared.accountOpen { lock.unlock(); return }      // the one place every path to "on" passes (a take's give-back too), asked under the switch's own lock, which sign-out's `set(false)` also takes: whichever runs second wins correctly
+        if value, !TurnGate.shared.handsFreeOpen { lock.unlock(); return }      // signed in, or signed out with the phone's own model ready (K21 O3), and never during a sign-out; the one place every path to "on" passes (a take's give-back too), asked under the switch's own lock, which sign-out's `set(false)` also takes: whichever runs second wins correctly
         on = value; if value { lastTurn = now() }; lock.unlock()
         onChange?(); onVoiceChange?()
     }

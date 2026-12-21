@@ -122,7 +122,7 @@ extension TurnEngine {
         let words = max(0, hf.lastWords.count - hf.wordBase)
         // The reader's learned voice: after about a second of speech the turn is judged (off this actor), and the verdict is only written to the log.
         let gate = env.speakerGate
-        if hf.session != nil, hf.speakerCall == .unknown, !hf.speakerPending, hf.speechMs >= 1200, hf.samples.count >= 16_000, gate.learned, gate.canListen {
+        if hf.session != nil, hf.speakerCall == .unknown, !hf.speakerPending, hf.speechMs >= 1200, hf.samples.count >= 16_000, gate.learned, gate.canListen, TurnGate.shared.hasAccountKey {      // never for a signed-out listener (K21 O3)
             hf.speakerPending = true
             let (gen, samples) = (hf.generation, hf.samples)
             Task { [weak self] in let c = await gate.judge(samples); await self?.hfSpeakerCall(c, generation: gen) }
@@ -135,7 +135,8 @@ extension TurnEngine {
     }
 
     func hfKeepAudio(_ f: AudioFrame) {
-        guard env.speakerGate.canListen, f.sampleRate == busSampleRate, hf.samples.count < SpeakerGate.maxSamples else { return }
+        // Audio is kept only to judge and adapt the learned voice, which a signed-out listener has no part in (K21 O3): nothing of it is retained before the commit decides.
+        guard env.speakerGate.canListen, f.sampleRate == busSampleRate, hf.samples.count < SpeakerGate.maxSamples, TurnGate.shared.hasAccountKey else { return }
         hf.samples.append(contentsOf: f.samples.prefix(SpeakerGate.maxSamples - hf.samples.count))
     }
 
@@ -303,8 +304,10 @@ extension TurnEngine {
         let committedGeneration = AccountWipe.generation          // captured when the commit begins, before any await (the adaptation of the voice carries it)
         let epoch = TurnGate.shared.epoch                         // the same moment: a sign-out that begins while this waits for the transcript drops the turn
         guard let session = hf.session else { await hfFeed(.turnDiscarded); return }
-        // No key, no turn: signed out the radio only listens. A switch left on at sign-out, or turned on by some other path, still sends nothing (TurnGate).
-        if !TurnGate.shared.allowed { hfEndSession(cancel: true); hf.cut = nil; await setLevelTo(.play, reason: .resume); await hfFeed(.turnDiscarded); return }
+        // No key and no ready local model, no turn: the radio only listens. A switch left on at sign-out, or turned on by some other path, still sends nothing (TurnGate).
+        // Signed out with the phone's own model ready (K21 O3) the turn is a LOCAL one: it is decided here, before any await, and never leaves the phone (`runPipelineBody`).
+        if !TurnGate.shared.canAcceptTurn { hfEndSession(cancel: true); hf.cut = nil; await setLevelTo(.play, reason: .resume); await hfFeed(.turnDiscarded); return }
+        let localOnly = !TurnGate.shared.hasAccountKey
         let (samples, heardCall) = (hf.samples, hf.speakerCall)
         let transcriber = hf.transcriber
         hfEndSession(cancel: false)
@@ -322,13 +325,16 @@ extension TurnEngine {
         // Whose voice: with a learned voice, a turn that does not sound like the reader (a TV) is dropped here and never sent.
         var call = heardCall
         let gate = env.speakerGate
-        if call == .unknown, gate.learned, gate.canListen { call = await gate.judge(samples) }
-        // The verdict is logged for every turn and rejects nothing in this build (owner, 2026-11-24: "the check must only log"); a later build may act on it.
-        if gate.learned { env.log.emit(.note("speaker: \(call.rawValue) (\(text.count) chars)")) }
-        else { env.log.emit(.note("speaker: no learned voice")) }
+        if call == .unknown, !localOnly, gate.learned, gate.canListen { call = await gate.judge(samples) }      // a signed-out turn's voice is not even looked at
+        // The verdict is logged for every cloud turn and rejects nothing in this build (owner, 2026-11-24: "the check must only log"); a later build may act on it. A signed-out turn logs none.
+        if !localOnly {
+            if gate.learned { env.log.emit(.note("speaker: \(call.rawValue) (\(text.count) chars)")) }
+            else { env.log.emit(.note("speaker: no learned voice")) }
+        }
         let id = "turn-" + UUID().uuidString.prefix(8).lowercased()
         let t = Turn(id: id, config: config, transcriber: transcriber, yield: yield, session: session, firstEventIndex: env.log.count)
-        t.speakerSamples = samples
+        t.localOnly = localOnly
+        t.speakerSamples = localOnly ? [] : samples      // nothing of a signed-out listener's voice is kept or learned from
         t.generation = committedGeneration; t.epoch = epoch
         t.cut = hf.cut
         hf.cut = nil

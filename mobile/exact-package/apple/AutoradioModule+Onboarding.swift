@@ -67,6 +67,7 @@ final class OnboardingController: @unchecked Sendable {
         self.module = module; self.support = support
         capture.onChange = { [weak self] in self?.changed() }
         TurnGate.shared.keyPresent = { ChoirEnvironment.shared.keys.get(KeyAccount.apiKey) != nil }      // a turn needs an account's key: signed out the radio only listens
+        TurnGate.shared.localTurnReady = { LocalLanguage.model?.isLoaded ?? false }      // K21 O3: signed out, a turn runs only on the phone's own loaded model and sends nothing
         WiFiMonitor.shared.onChange = { [weak self] in self?.changed() }      // the path moved: shared code asks the facts again
         EditionTalk.shared.onFinish = { [weak self] in self?.set { self?.finishAsked += 1 } }
     }

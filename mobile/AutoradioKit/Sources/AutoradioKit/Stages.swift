@@ -115,10 +115,12 @@ public struct HolderInput: Sendable {
     public var pageText: (@Sendable () async -> String)?
     /// What the phone retrieved for this turn (Retrieval.swift), built once by the engine so the local model and the server desk see the same passages.
     public var retrieved: RetrievalContext?
+    /// Signed out (K21 O3): no desk is coming, so the line IS the answer, from the open page and the retrieved passages, and says so when they hold none.
+    public var localOnly: Bool
     public init(listenerWords: String, answers: [System1Answer], pageTitle: String = "", pageKind: String = "", pageAddress: String = "",
-                pageText: (@Sendable () async -> String)? = nil, retrieved: RetrievalContext? = nil) {
+                pageText: (@Sendable () async -> String)? = nil, retrieved: RetrievalContext? = nil, localOnly: Bool = false) {
         self.listenerWords = listenerWords; self.answers = answers; self.pageTitle = pageTitle; self.pageKind = pageKind; self.pageAddress = pageAddress; self.pageText = pageText
-        self.retrieved = retrieved
+        self.retrieved = retrieved; self.localOnly = localOnly
     }
 }
 

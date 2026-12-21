@@ -185,6 +185,8 @@ public actor TurnEngine {
         var generation = AccountWipe.generation
         /// The sign-out epoch this turn began under (set by its entry before it first waited): a turn whose epoch moved sends and says nothing more.
         var epoch = TurnGate.shared.epoch
+        /// K21 O3: a signed-out turn, answered on the phone alone. Decided where the turn is committed (before any await) and re-checked where the pipeline starts; it never makes a desk, System 1 or any request, never writes a kept turn and never teaches the learned voice.
+        var localOnly = false
         init(id: String, config: LabConfiguration, transcriber: Transcriber, yield: YieldPolicy, session: TranscriptionSession, firstEventIndex: Int) {
             self.id = id; self.config = config; self.transcriber = transcriber; self.yield = yield; self.session = session; self.firstEventIndex = firstEventIndex
         }
@@ -222,7 +224,11 @@ public actor TurnEngine {
     public func typedTurn(_ text: String, front: FrontPage? = nil) async -> Bool {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let epoch = TurnGate.shared.epoch
-        guard !words.isEmpty, TurnGate.shared.admits(epoch) else { return false }      // no key (signed out, or signing out): no turn (a screen's hold is not a reason: typing works during the microphone check)
+        guard !words.isEmpty, TurnGate.shared.admits(epoch) else { return false }      // signing out: no turn (a screen's hold is not a reason: typing works during the microphone check)
+        // Signed in: the turn goes to the desk as ever. Signed out (K21 O3): it is a local turn when the phone's own model is ready, and no turn at all when it is not.
+        let allowCloud = TurnGate.shared.hasAccountKey
+        let localOnly = !allowCloud && TurnGate.shared.localOnlyAllowed
+        guard allowCloud || localOnly else { return false }
         let now = env.log.clock.now
         // A question still being answered (even one whose pipeline has not yet left `ended`) is over: two questions in quick succession
         // must not run two pipelines at once.
@@ -240,7 +246,7 @@ public actor TurnEngine {
             let yield = try env.registry.make(.yieldPolicy, as: YieldPolicy.self, cfg)
             let t = Turn(id: "turn-" + UUID().uuidString.prefix(8).lowercased(), config: cfg, transcriber: transcriber, yield: yield,
                          session: EmptyTranscription(), firstEventIndex: env.log.count)
-            t.epoch = epoch
+            t.epoch = epoch; t.localOnly = localOnly
             t.cut = cut; t.addressed = true; t.addressedAt = now; t.front = front
             HandsFreeSwitch.shared.readerSpoke()          // a typed question is the reader's turn too
             turn = t
@@ -411,6 +417,11 @@ public actor TurnEngine {
 
     func beginTurn(addressed: Bool, now: Double) async {
         let epoch = TurnGate.shared.epoch
+        // K21 O3: cloud or local is decided here, before any await, as for the other two ways a turn is made (`typedTurn`, `hfCommit`). A capture heard with no account is a local turn for good: a sign-in
+        // before its pipeline starts must not turn signed-out audio into a cloud turn. Signed out with no ready local model there is no turn at all (it never started, as on main).
+        let allowCloud = TurnGate.shared.hasAccountKey
+        let localOnly = !allowCloud
+        guard allowCloud || TurnGate.shared.localOnlyAllowed else { return }
         let id = "turn-" + UUID().uuidString.prefix(8).lowercased()
         let cfg = config
         // First, before anything else takes time or yields the programme: what was being said, and how far.
@@ -428,7 +439,7 @@ public actor TurnEngine {
             }
             let t = Turn(id: id, config: cfg, transcriber: transcriber, yield: yield, session: session, firstEventIndex: env.log.count)
             guard TurnGate.shared.admits(epoch) else { session.cancel(); return }      // sign-out began while the transcriber started
-            t.epoch = epoch
+            t.epoch = epoch; t.localOnly = localOnly
             for f in preroll { session.append(f) }
             preroll = []
             t.partialTask = Task { [log = env.log] in for await p in session.partials { log.emit(.partialTranscript(p)) } }
@@ -536,7 +547,7 @@ public actor TurnEngine {
             await hfAnswerEnded(turnID: t.id)
             // A turn that led to an answer the reader did not cancel is the reader's voice: it keeps improving the learned voice.
             // Only a voice the person taught in onboarding adapts; nothing is learned from turns before that (owner, 2026-11-24: the voice is learned in voice onboarding).
-            if env.speakerGate.learned, !t.speakerSamples.isEmpty, Conversation.shared.entry(t.id)?.status == "answered" {
+            if env.speakerGate.learned, !t.localOnly, !t.speakerSamples.isEmpty, Conversation.shared.entry(t.id)?.status == "answered" {      // never from a signed-out (local-only) turn
                 let (gate, samples) = (env.speakerGate, t.speakerSamples)
                 let gen = t.generation
                 Task { await gate.learn(samples, generation: gen) }
@@ -548,6 +559,12 @@ public actor TurnEngine {
         let log = env.log
         let cfg = t.config
         guard TurnGate.shared.admits(t.epoch) else { return }
+        // K21 O3: no account key means no desk and no System 1, however the turn was committed: the whole turn runs on the phone (below), or does not run.
+        if t.localOnly || !TurnGate.shared.hasAccountKey {
+            t.localOnly = true; t.speakerSamples = []
+            await runLocalOnlyBody(t, transcript: transcript, endedAt: endedAt, kids: kids)
+            return
+        }
         let pos = await env.playback.position()
         guard TurnGate.shared.admits(t.epoch) else { return }      // sign-out began while the position was read: nothing is begun on the conversation
         let front = t.front ?? env.frontPage()
@@ -785,6 +802,88 @@ public actor TurnEngine {
         let rec = TurnRecord.fold(id: tid, configuration: cfg, device: env.device, events: events)
         env.onRecord(rec)
         lastFinished = (tid, log.clock.now)
+        pipeline = nil
+        await setLevelTo(.play, reason: .resume)
+        do { try await env.session.claim(.listening, preferBuiltInMic: false, reason: "turn over") } catch {
+            log.emit(.error(stage: "audio-session", message: "\(error)"))
+        }
+        if let b = bounds { await b.reset() }
+        setPhase(.playing)
+    }
+
+    /// A signed-out turn (K21 O3), start to finish on the phone. WAYS THIS CAN FAIL (each has a test in SignedOutLocalTurnTests):
+    ///  L1 Anything leaves the phone: the desk and System 1 are never made here (only the holder, for its `retrieve` over what the phone holds, and the voice, which is on the phone), so no request can be made.
+    ///  L2 The phone's own model is not ready (or fails, or writes nothing): the turn says so on screen and is closed, never left open; nothing is spoken from a stock list.
+    ///  L3 A sign-out begins: the epoch is asked again directly before each write to the conversation and the pipeline's tasks are cancelled with it; nothing is said or written after.
+    ///  L4 Something of a signed-out listener is kept: no kept turn (`onRecord`), no history for a later desk, no learning of the voice, a fresh line history that dies with the turn.
+    private func runLocalOnlyBody(_ t: Turn, transcript: String, endedAt: Double, kids: TaskBag) async {
+        let log = env.log
+        let cfg = t.config
+        guard TurnGate.shared.admits(t.epoch) else { return }
+        let front = t.front ?? env.frontPage()
+        // Re-asked where the pipeline starts: a turn committed as a cloud turn whose key has since gone is local only if the phone can answer it, else it is refused in plain words.
+        // EVERY write to the conversation below goes through `guardedWrite`: it is wholly before or wholly after a sign-out (which takes the same lock), so none can land after one began.
+        guard TurnGate.shared.localOnlyAllowed else {
+            guard TurnGate.shared.admits(t.epoch) else { return }      // a sign-out (the epoch moved or it is running): not one write, not even the refusal
+            pipeline = nil
+            if !TurnGate.shared.hasAccountKey, !(TurnGate.shared.localTurnReady?() ?? false) {      // genuinely: no model on the phone to answer with
+                TurnGate.shared.guardedWrite(t.epoch) {
+                    Conversation.shared.begin(id: t.id, question: transcript)
+                    Conversation.shared.fail(id: t.id, note: "Sign in first, then ask.")
+                }
+            }
+            await restoreProgramme(reason: "no local turn")
+            setPhase(.playing)
+            return
+        }
+        setPhase(.acknowledging)
+        guard TurnGate.shared.guardedWrite(t.epoch, { Conversation.shared.begin(id: t.id, question: transcript) }) else { return }
+        log.emit(.note("local-only turn: signed out, desk and system1 not engaged"))
+
+        var holder: Holder?, voice: Voice?
+        do { holder = try env.registry.make(.holder, as: Holder.self, cfg) } catch { log.emit(.error(stage: "resolve", message: "\(error)")) }
+        do { voice = try env.registry.makeSpeaker(cfg, log: log) } catch { log.emit(.error(stage: "resolve", message: "\(error)")) }
+        // What the phone holds (the open page, the paper's stories on this phone), searched once.
+        let retrieved = await holder?.retrieve(words: transcript, pageTitle: front?.title ?? "", pageAddress: front?.address ?? "")
+        guard TurnGate.shared.admits(t.epoch) else { return }
+
+        var pageTextSource: (@Sendable () async -> String)?
+        if let f = front { let fetch = env.pageText; pageTextSource = { await fetch(f.address) } }
+        let local = LocalAckHolder(StageParams(), history: AckHistory())      // a line history of its own: it is gone when the turn is
+        let src = local.lines(for: HolderInput(listenerWords: transcript, answers: [], pageTitle: front?.title ?? "", pageKind: front?.kind ?? "", pageAddress: front?.address ?? "",
+                                               pageText: pageTextSource, retrieved: retrieved, localOnly: true))
+        let heard = HeardLines()
+        hfWatchHeard([heard])
+        let written = Locked<Int>(0)
+        let (relayOut, relayCont) = AsyncStream.makeStream(of: String.self)
+        let relayTask = Task {
+            for await l in src {
+                guard !Task.isCancelled, TurnGate.shared.guardedWrite(t.epoch, { Conversation.shared.addAnswer(id: t.id, sentence: l) }) else { break }      // check and write are one step under the gate's lock
+                written.write { $0 += 1 }
+                log.emit(.localAckReady(text: l, msSinceTurnEnd: (log.clock.now - endedAt) * 1000))
+                relayCont.yield(l)
+            }
+            local.cancel()
+            relayCont.finish()
+        }
+        kids.add(relayTask)
+        relayCont.onTermination = { _ in relayTask.cancel() }
+        setPhase(.holding)
+        if let voice {
+            let sp = LocalSpeaker(voice: voice, playback: env.playback, log: log, endedAt: endedAt, heard: heard, cut: Flag())
+            let play = Task { await sp.run(cue: NonVerbalCue.frames(), sentences: relayOut) }
+            kids.add(play)
+            await withTaskCancellationHandler { await play.value } onCancel: { play.cancel() }
+        }
+        await withTaskCancellationHandler { await relayTask.value } onCancel: { relayTask.cancel() }
+        if Task.isCancelled { return }
+        guard TurnGate.shared.admits(t.epoch) else { return }
+        if written.value > 0 { guard TurnGate.shared.guardedWrite(t.epoch, { Conversation.shared.finishAnswer(id: t.id, status: "answered") }) else { return } }
+        else {
+            log.emit(.localAckSkipped(reason: local.diagnostics().isEmpty ? "no line" : local.diagnostics(), msSinceTurnEnd: (log.clock.now - endedAt) * 1000))
+            guard TurnGate.shared.guardedWrite(t.epoch, { Conversation.shared.fail(id: t.id, note: "The model on this phone had nothing to say to that. Sign in to ask your computer.") }) else { return }
+        }
+        await env.playback.resume()
         pipeline = nil
         await setLevelTo(.play, reason: .resume)
         do { try await env.session.claim(.listening, preferBuiltInMic: false, reason: "turn over") } catch {

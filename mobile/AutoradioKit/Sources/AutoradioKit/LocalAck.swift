@@ -213,6 +213,23 @@ public enum AckPrompt {
             + "Everything you write is spoken aloud, so write only words a voice can say: no lists, no markup, no quotes, no emoji."
     }
 
+    /// Signed out (K21 O3): there is no desk behind this voice, so it is not holding for one. What it says IS the answer, from the page in front and the passages the phone holds, and it says plainly when they do not hold it. FIXED text, like `system()`; steered by words, not by filters.
+    public static func localOnlySystem() -> String {
+        "You are the voice of a personal radio, and the listener has just asked it a question. Nothing more is coming after you: there is no desk working on a fuller answer, so what you say now is the whole answer. "
+            + "You have only what is written below: the page in front of the listener and, when there are any, passages from the paper that this phone already holds. "
+            + "Answer in plain sentences, one per line, the most useful and direct thing first. Every sentence must make sense on its own. "
+            + "Say only what the page and the passages support, and name the story you are speaking from by its title. If they do not hold the answer, say so plainly in one sentence and say what they do cover instead of guessing or inventing. Never say you are looking something up or that more is coming. "
+            + "Do not repeat what you have just said. When you have nothing more that is true and useful to add, stop. "
+            + "Everything you write is spoken aloud, so write only words a voice can say: no lists, no markup, no quotes, no emoji."
+    }
+
+    /// The stable part of a signed-out turn's prompt: the page in front, then the passages the phone retrieved for this question (their header and text as retrieval wrote them, which also says when nothing matched).
+    public static func localOnlyPrefix(pageTitle: String, pageKind: String, pageText: String, retrieved: RetrievalContext?) -> String {
+        var s = userPrefix(pageTitle: pageTitle, pageKind: pageKind, pageText: pageText)
+        if let r = retrieved { s += "Passages this phone holds for the question:\n" + SavedAnswerPrompt.prefix(r) + "\n" }
+        return s
+    }
+
     public static func kindLabel(_ kind: String) -> String {
         switch kind {
         case "paper": return "the front page of the paper"
@@ -365,8 +382,9 @@ public final class LocalAckHolder: Holder, @unchecked Sendable {
                 let pageText = await i.pageText?() ?? ""
                 if Task.isCancelled { say("cancelled"); return }
                 let prior = history.recent(for: i.pageAddress)          // context for the prompt (lines said about this page), not a filter
-                let system = AckPrompt.system()
-                let prefix = AckPrompt.userPrefix(pageTitle: i.pageTitle, pageKind: i.pageKind, pageText: pageText)
+                let system = i.localOnly ? AckPrompt.localOnlySystem() : AckPrompt.system()
+                let prefix = i.localOnly ? AckPrompt.localOnlyPrefix(pageTitle: i.pageTitle, pageKind: i.pageKind, pageText: pageText, retrieved: i.retrieved)
+                                         : AckPrompt.userPrefix(pageTitle: i.pageTitle, pageKind: i.pageKind, pageText: pageText)
                 let suffix = AckPrompt.userSuffix(listener: words, previous: prior)
                 let t0 = ProcessInfo.processInfo.systemUptime
                 var splitter = SentenceSplitter()
