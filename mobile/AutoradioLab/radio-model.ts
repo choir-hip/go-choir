@@ -32,7 +32,7 @@ export type PageInfo = {
   onAir: boolean; kindLabel: string; stageBadge: string; title: string; source: string; published: string; sentence: string; liveQuote: string;
   elapsed: string; remaining: string; fraction: number; thenBack: string; openAddress: string; openLabel: string; why: string; forecast: string; canWhy: boolean;
   cannotSpeak: string; action: string; heardWords: string; greeting: string; ahead: PageRow[]; aheadMore: number; writing: boolean; emptyNote: string;
-  notice: string; heard: HeardRow[]; builtOn: BuiltOn[]; related: RadioRelatedRow[]; nextHeight: number; heardHeight: number; canPlay: boolean; takePublisher: string; takeTranscript: string; takeRecord: string;
+  notice: string; heard: HeardRow[]; builtOn: BuiltOn[]; related: RadioRelatedRow[]; nextHeight: number; heardHeight: number; canPlay: boolean; takePublisher: string; takeID: string; takeTranscript: string; takeRecord: string;
   /** A YouTube video on air: YouTube's official embed address, its page on YouTube, and its channel ("" for every other entry). The stage mounts the player; nothing of YouTube's media is the radio's. */
   videoEmbedUrl: string; videoWatchUrl: string; videoChannel: string;
   /** The story artwork held in the front for the entry on air and the stories it was built on, paced by the segment's progress; no request is made to find it. */
@@ -319,7 +319,7 @@ export function make(i: PageInput): PageInfo {
     state: 'ready', statusLine: '', dim: false, playing: air !== undefined && playing, dateLine: i.now > 0 ? dateLine(i.now, off) : '', onAir: false, kindLabel: '', stageBadge: '', title: '',
     source: '', published: '', sentence: '', liveQuote: '', elapsed: '', remaining: '', fraction: 0, thenBack: '', openAddress: '', openLabel: '',
     why: '', forecast: '', canWhy: false, cannotSpeak: '', action: '', heardWords: '', greeting: '', ahead: [], aheadMore: 0, writing, emptyNote: '', notice,
-    heard: [], builtOn: [], related: [], nextHeight: 64, heardHeight: 52, canPlay: true, takePublisher: '', takeTranscript: '', takeRecord: '',
+    heard: [], builtOn: [], related: [], nextHeight: 64, heardHeight: 52, canPlay: true, takePublisher: '', takeID: '', takeTranscript: '', takeRecord: '',
     videoEmbedUrl: '', videoWatchUrl: '', videoChannel: '',
     slides: [], slideIndex: 0, slideUrl: '', slideAlt: '', slideCredit: '', slideCount: 0,
   };
@@ -344,6 +344,7 @@ export function make(i: PageInput): PageInfo {
     if (air.kind === 'take') {
       o.takePublisher = air.source?.label ?? '';
       const id = takeId(air), t = id ? i.takeLookup?.(id) : undefined;
+      o.takeID = id ?? '';                                       // what Report and Block name (the server finds the publisher from it)
       if (t) { o.takeTranscript = t.transcript; o.takeRecord = t.record_words; }
     }
     if (!i.remoteAudio) o.sentence = i.sentence ?? '';   // no "N of M": the sentence is the one in the unit on air, so a total would change under the listener

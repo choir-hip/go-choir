@@ -1,0 +1,62 @@
+// Report and Block a take (Apple Guideline 1.2), on another listener's take on air (drawn by radio.contract). Report opens the four M6 reasons, an optional short note and Send report;
+// Block asks once, then every take by that publisher is gone. Both name the TAKE: the server finds the publisher, and the phone never holds a publisher key.
+// What happened is `tp.moderation`, shown in the take flow's card (radio.contract TakeFlow, takes-moderation) and in Settings. State and actions: members-takes.contract.
+// testIds: take-moderate, take-report-open, take-report-sheet, take-report-reason-<spam|harassment|illegal|other>, take-report-note, take-report-submit, take-report-cancel,
+// take-block-open, take-block-sheet, take-block-confirm, take-block-cancel.
+use Theme from "@choir/autoradio"
+use RadioPageInfo from "./radio-types.contract"
+use Btn, ChoiceWord from "./ui.contract"
+
+component TakeModerate
+  inject
+    th: Theme
+    rp: RadioPageInfo
+    reportFor: string
+    reportReason: string
+    reportNote: string
+    blockFor: string
+    takeReportOpen: action
+    takeReportClose: action
+    takeReportPick: action
+    editReportNote: action
+    takeReportSubmit: action
+    takeBlockOpen: action
+    takeBlockCancel: action
+    takeBlockConfirm: action
+  view
+    column gap=6 width="100%" align-items="flex-start" testId="take-moderate"
+      row gap=16 align-items="center" width="100%"
+        button press=takeReportOpen(rp.takeID) testId="take-report-open" appearance="none" aria-label="Report this take"
+          Btn(label="Report", primary=false, wide=false)
+        button press=takeBlockOpen(rp.takeID) testId="take-block-open" appearance="none" aria-label=`Block ${rp.takePublisher}`
+          Btn(label=`Block ${rp.takePublisher}`, primary=false, wide=false)
+      if reportFor == rp.takeID
+        column gap=6 width="100%" align-items="flex-start" testId="take-report-sheet"
+          text "Why are you reporting this take?" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+          row gap=4 width="100%" align-items="flex-start" flex-wrap="wrap"
+            button press=takeReportPick("spam") testId="take-report-reason-spam" appearance="none" aria-label="Reason: spam"
+              ChoiceWord(label="Spam", selected=reportReason == "spam")
+            button press=takeReportPick("harassment") testId="take-report-reason-harassment" appearance="none" aria-label="Reason: harassment"
+              ChoiceWord(label="Harassment", selected=reportReason == "harassment")
+            button press=takeReportPick("illegal") testId="take-report-reason-illegal" appearance="none" aria-label="Reason: illegal content"
+              ChoiceWord(label="Illegal content", selected=reportReason == "illegal")
+            button press=takeReportPick("other") testId="take-report-reason-other" appearance="none" aria-label="Reason: something else"
+              ChoiceWord(label="Something else", selected=reportReason == "other")
+          input type="text" value=reportNote input=editReportNote submit=takeReportSubmit placeholder="Add a short note (optional)" aria-label="Add a short note (optional)" testId="take-report-note" enterkeyhint="send" min-height=44 width="100%" box-sizing="border-box"
+            font-family=th.fontText font-size=17 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+            ::placeholder
+              color=th.muted
+          row gap=16 align-items="center"
+            if reportReason != ""
+              button press=takeReportSubmit testId="take-report-submit" appearance="none" aria-label="Send report"
+                Btn(label="Send report", primary=false, wide=false)
+            button press=takeReportClose testId="take-report-cancel" appearance="none" aria-label="Cancel the report"
+              Btn(label="Cancel", primary=false, wide=false)
+      if blockFor == rp.takeID
+        column gap=6 width="100%" align-items="flex-start" testId="take-block-sheet"
+          text `Block ${rp.takePublisher}? You will not hear any of their takes. You can unblock them in Settings.` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+          row gap=16 align-items="center"
+            button press=takeBlockConfirm testId="take-block-confirm" appearance="none" aria-label=`Block ${rp.takePublisher}`
+              Btn(label="Block", primary=false, wide=false)
+            button press=takeBlockCancel testId="take-block-cancel" appearance="none" aria-label="Cancel blocking"
+              Btn(label="Cancel", primary=false, wide=false)

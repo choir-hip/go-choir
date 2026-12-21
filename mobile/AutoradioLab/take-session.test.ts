@@ -14,11 +14,14 @@
 //   S6  delete drops the row and the own id; refresh reads the listener's takes and record; a server without takes says "not available yet"
 //   S7  a mute is kept and sent to the learning engine ONCE; the same handle twice is one mute; unmute undoes it
 //   S8  Record sends the bounds to the recorder; Discard drops the take and clears the words; a phone with no recorder says so and nothing else changes
+//   M1  (Apple Guideline 1.2) a report hides the take at once (the radio's `hide`), says so, and is one POST; a take already gone (404, 409) is hidden all the same; the listener's own take is refused before the network and on a 403
+//   M2  a block sends only the take's id, hides every take of the handle, lists the publisher; unblock removes it; a refusal says so in plain words and changes nothing; blocks are loaded by refresh
+//   M3  a sign-out drops the blocks and the line with the rest of the overlay; a signed-out press says to sign in
 //   U1  nothing is carried from the pre-release build: its old files are never read, adopted from or deleted here (the owner's ruling); the kept data is only what the server's `mine` says
 //   U2  the programme's copy is pushed before the server is asked, and never from an account that has been left
 //   U3  a take in review is the recorder's: a new session (the shared code restarted) still shows it and can publish it; a failed publish never discards it; a double tap never posts twice
 import { describe, expect, test } from 'bun:test';
-import { act, pageFor, newOverlay, parseNative, IDLE, limits, type Device, type Env, type Native, type Overlay } from './take-session.ts';
+import { act, report, pageFor, newOverlay, forgetTakesOverlay, parseNative, IDLE, limits, type Device, type Env, type Native, type Overlay } from './take-session.ts';
 import { client, emptyKept, KEPT_FILE, loadKept, wipeKept, BOUNDS, type Net } from './takes.ts';
 import { SignedOutError, nextGeneration } from './api.ts';
 import publishFx from '../fixtures/takes/publish.json';
@@ -636,5 +639,142 @@ describe('review 5: a delete answered for a left account says nothing', () => {
     h.o.mine = [{ takeID: 'take-B', duration: 5, transcript: 'b', published: true, publisher: 'voice-b', at: 1, outcomes: null }];       // the next account's list
     release(); await del;
     expect(h.o.notice).toBe(''); expect(h.o.mine.map((t) => t.takeID)).toEqual(['take-B']);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- Apple Guideline 1.2 (M1 to M3)
+
+const blockFx = { block_id: 'block-00000000000000c1', handle: 'voice-3fa2c1', created_at: '2026-12-21T10:00:00Z' };
+function moderated(handler: (s: Seen) => { status: number; json?: unknown } | Promise<{ status: number; json?: unknown }>) {
+  const h = setup(handler); const hidden: { ids: string[]; handles: string[] }[] = [];
+  h.env.hide = async (x) => { hidden.push(x); };
+  return { ...h, hidden };
+}
+const modOk = (s: Seen) => (s.p.endsWith('/report') ? { status: 200, json: { take_id: 'x', reported: true } } : s.m === 'POST' && s.p.endsWith('/blocks') ? { status: 200, json: blockFx }
+  : s.m === 'GET' && s.p.endsWith('/blocks') ? { status: 200, json: { blocks: [blockFx] } } : s.m === 'DELETE' ? { status: 200, json: { block_id: 'block-00000000000000c1', unblocked: true } } : { status: 200, json: { takes: [] } });
+
+describe('M1 report a take', () => {
+  test('one POST; the take is hidden at once and the page says so', async () => {
+    const h = moderated(modOk);
+    const p = await report(h.env, h.o, 'take-00000000000000a1', 'spam', 'ads');
+    expect(h.seen.map((s) => `${s.m} ${s.p}`)).toEqual(['POST /api/platform/takes/take-00000000000000a1/report']);
+    expect(h.hidden).toEqual([{ ids: ['take-00000000000000a1'], handles: [] }]);
+    expect(p.moderation).toBe('Thank you. That take is reported and hidden.');
+  });
+  test('a missing or removed take (404, 409) is hidden all the same, with the server\'s plain words', async () => {
+    for (const [status, words] of [[404, 'That take is no longer available.'], [409, 'That take has already been removed.']] as const) {
+      const h = moderated(() => ({ status }));
+      expect((await report(h.env, h.o, 'take-1', 'illegal', '')).moderation).toBe(words);
+      expect(h.hidden).toHaveLength(1);
+    }
+  });
+  test('a 403 means the take is the listener\'s own: nothing is hidden', async () => {
+    const h = moderated(() => ({ status: 403 }));
+    expect((await report(h.env, h.o, 'take-1', 'illegal', '')).moderation).toContain('your own take'); expect(h.hidden).toEqual([]);
+  });
+  test('the listener\'s own take is refused before the network', async () => {
+    const h = moderated((s) => (s.q?.mine ? { status: 200, json: mineFx } : s.p.endsWith('/record') ? { status: 200, json: recordFx } : modOk(s))); await act(h.env, h.o, 'refresh', ''); h.seen.length = 0;
+    const p = await report(h.env, h.o, 'take-00000000000000a5', 'spam', '');
+    expect(p.moderation).toContain('your own take'); expect(h.seen).toEqual([]); expect(h.hidden).toEqual([]);
+  });
+  test('no reason, or one the server does not know, sends nothing', async () => {
+    const h = moderated(modOk);
+    expect((await report(h.env, h.o, 'take-1', '', '')).moderation).toBe('Choose a reason for the report.');
+    await report(h.env, h.o, 'take-1', 'rude', ''); expect(h.seen).toEqual([]);
+  });
+  test('signed out: asks to sign in and hides nothing; a lost connection says to try again and hides nothing', async () => {
+    const h = moderated(() => { throw new SignedOutError('not signed in'); });
+    expect((await report(h.env, h.o, 'take-1', 'spam', '')).moderation).toBe('Sign in to report a take.'); expect(h.hidden).toEqual([]);
+    const g = moderated(() => { throw new Error('connection reset'); });
+    expect((await report(g.env, g.o, 'take-1', 'spam', '')).moderation).toBe('Could not report a take: the connection failed. Try again.'); expect(g.hidden).toEqual([]);
+  });
+  test('a second press while one is in flight posts nothing', async () => {
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+    const h = moderated(async () => { await gate; return { status: 200, json: {} }; });
+    const first = report(h.env, h.o, 'take-1', 'spam', ''); await new Promise((r) => setTimeout(r, 5));
+    await report(h.env, h.o, 'take-1', 'spam', ''); release(); await first;
+    expect(posts(h.seen)).toBe(1); expect(h.hidden).toHaveLength(1);
+  });
+  test('the line goes when the listener records, and a radio whose hide throws does not undo the report', async () => {
+    const h = moderated(modOk); h.env.hide = async () => { throw new Error('radio gone'); };
+    expect((await report(h.env, h.o, 'take-1', 'spam', '')).moderation).toContain('reported');
+    expect((await act(h.env, h.o, 'record', '')).moderation).toBe('');
+  });
+});
+
+describe('M2 block a publisher', () => {
+  test('only the take id goes; every take of the handle is hidden; the publisher is listed', async () => {
+    const h = moderated(modOk);
+    const p = await act(h.env, h.o, 'block', 'take-00000000000000a1');
+    const post = h.seen.find((s) => s.m === 'POST')!;
+    expect(post.p).toBe('/api/platform/takes/blocks'); expect(JSON.parse(text(post.body))).toEqual({ take_id: 'take-00000000000000a1' });
+    expect(h.hidden).toEqual([{ ids: ['take-00000000000000a1'], handles: ['voice-3fa2c1'] }]);
+    expect(p.blocks).toEqual([{ id: 'block-00000000000000c1', handle: 'voice-3fa2c1', line: 'Blocked 21 Dec 2026' }]);
+    expect(p.moderation).toContain('Blocked voice-3fa2c1.'); expect(JSON.stringify(p)).not.toMatch(/publisher_key|key/);
+  });
+  test('blocking the same voice twice is one row', async () => {
+    const h = moderated(modOk); await act(h.env, h.o, 'block', 'take-1'); const p = await act(h.env, h.o, 'block', 'take-2');
+    expect(p.blocks).toHaveLength(1);
+  });
+  test('a refused block says why and lists nothing; a gone take (409) is still hidden', async () => {
+    const h = moderated(() => ({ status: 403 }));
+    const p = await act(h.env, h.o, 'block', 'take-1'); expect(p.blocks).toEqual([]); expect(p.moderation).toContain('your own take'); expect(h.hidden).toEqual([]);
+    const g = moderated(() => ({ status: 409 }));
+    expect((await act(g.env, g.o, 'block', 'take-1')).moderation).toBe('That take has already been removed.'); expect(g.hidden).toEqual([{ ids: ['take-1'], handles: [] }]);
+  });
+  test('refresh loads the server\'s blocks, even when the listener\'s own takes could not be read', async () => {
+    const h = moderated(modOk);
+    expect((await act(h.env, h.o, 'refresh', '')).blocks.map((b) => b.handle)).toEqual(['voice-3fa2c1']);
+    const g = moderated((s) => (s.q?.mine ? { status: 500 } : modOk(s)));
+    expect((await act(g.env, g.o, 'refresh', '')).blocks).toHaveLength(1);
+  });
+  test('unblock removes the row by its block id and says so; a refusal keeps it; one already gone is dropped', async () => {
+    const h = moderated(modOk); await act(h.env, h.o, 'refresh', '');
+    const p = await act(h.env, h.o, 'unblock', 'block-00000000000000c1');
+    expect(h.seen.at(-1)).toMatchObject({ m: 'DELETE', p: '/api/platform/takes/blocks/block-00000000000000c1' });
+    expect(p.blocks).toEqual([]); expect(p.moderation).toBe('Unblocked voice-3fa2c1. Their takes can be offered again.');
+    const g = moderated((s) => (s.m === 'DELETE' ? { status: 500 } : modOk(s))); await act(g.env, g.o, 'refresh', '');
+    const q = await act(g.env, g.o, 'unblock', 'block-00000000000000c1'); expect(q.blocks).toHaveLength(1); expect(q.moderation).toContain('HTTP 500');
+    const n = moderated((s) => (s.m === 'DELETE' ? { status: 404 } : modOk(s))); await act(n.env, n.o, 'refresh', '');
+    const r = await act(n.env, n.o, 'unblock', 'block-00000000000000c1'); expect(r.blocks).toEqual([]); expect(r.moderation).toBe('That publisher is no longer blocked.');
+  });
+});
+
+describe('M3 the blocks belong to the account', () => {
+  test('a sign-out drops the blocks and the line', async () => {
+    const h = moderated(modOk); await act(h.env, h.o, 'block', 'take-1');
+    expect((await pageFor(h.env, h.o, IDLE)).blocks).toHaveLength(1);
+    nextGeneration();
+    const p = await pageFor(h.env, h.o, IDLE); expect(p.blocks).toEqual([]); expect(p.moderation).toBe('');
+  });
+  test('an answer that lands after the account changed is not shown to the next account', async () => {
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+    const h = moderated(async (s) => { if (s.m === 'POST') { await gate; return { status: 200, json: blockFx }; } return modOk(s); });
+    const first = act(h.env, h.o, 'block', 'take-1'); await new Promise((r) => setTimeout(r, 5));
+    nextGeneration(); release(); await first;
+    const p = await pageFor(h.env, h.o, IDLE); expect(p.blocks).toEqual([]); expect(h.hidden).toEqual([]);
+  });
+  test('generation change during keptOf skips the network POST, and during hide never writes into the next account overlay', async () => {
+    let releaseKept!: () => void; const keptGate = new Promise<void>((r) => { releaseKept = r; });
+    const h = moderated(modOk);
+    const origRead = h.env.storage!.fs.readFile.bind(h.env.storage!.fs);
+    h.env.storage!.fs.readFile = async (p: string) => { await keptGate; return origRead(p); };
+    const first = report(h.env, h.o, 'take-1', 'spam', ''); await new Promise((r) => setTimeout(r, 5));
+    const dup = report(h.env, h.o, 'take-1', 'spam', '');
+    nextGeneration(); releaseKept(); await first; await dup;
+    expect(h.seen).toEqual([]);
+
+    let releaseHide!: () => void; const hideGate = new Promise<void>((r) => { releaseHide = r; });
+    const g = moderated(modOk);
+    g.env.hide = async () => { await hideGate; };
+    const req = report(g.env, g.o, 'take-1', 'spam', ''); await new Promise((r) => setTimeout(r, 5));
+    nextGeneration(); forgetTakesOverlay(); releaseHide(); await req;
+    expect(g.o.moderation).toBe(''); expect(g.o.blocks).toEqual([]);
+  });
+  test('forgetTakesOverlay eagerly wipes cached blocks and moderation notice', async () => {
+    const h = moderated(modOk); await act(h.env, h.o, 'block', 'take-1');
+    expect(h.o.blocks).toHaveLength(1); expect(h.o.moderation).not.toBe('');
+    nextGeneration(); forgetTakesOverlay();
+    expect(h.o.blocks).toEqual([]); expect(h.o.moderation).toBe('');
   });
 });

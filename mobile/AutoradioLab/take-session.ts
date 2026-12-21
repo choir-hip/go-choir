@@ -16,8 +16,8 @@ import { accountGeneration, nativeLater, SignedOutError, unreadableWords, isSign
 export const signInNotice = (e: SignedOutError, what: 'publish a take' | 'delete a take'): string => unreadableWords(e) ?? `Sign in to ${what}.`;
 import { enqueue as steerEnqueue, flush as steerFlush, mute as steerTap } from './steer.ts';
 import {
-  BOUNDS, addOwn, client, cut, loadKept, mp4Seconds, mute as muteIn, page, removeOwn, saveKept, seamNet, sha256Hex, unmute as unmuteIn, validHandle,
-  TakesRefused, TakesUnavailable, type Kept, type MyTake, type Net, type Record_, type Recorder, type TakesPageInfo,
+  BOUNDS, addOwn, client, cut, isReason, loadKept, mp4Seconds, mute as muteIn, owns, page, removeOwn, saveKept, seamNet, sha256Hex, unmute as unmuteIn,
+  TakesModeration, TakesRefused, TakesUnavailable, type Block, type Kept, type MyTake, type Net, type Record_, type Recorder, type TakesPageInfo,
 } from './takes.ts';
 
 export type Ended = '' | 'mic' | 'gate' | 'open' | 'short' | 'empty' | 'large' | 'ceiling';
@@ -99,13 +99,28 @@ export type Overlay = {
   notice: string;
   published: string; mine: MyTake[]; myRecord: Record_ | null; publishing: boolean;
   kept: Kept | null;
+  /** The publishers this listener blocked (the server's list; Settings shows it), and the plain line the last report, block or unblock left. Memory only: they are the account's, and `sync` drops them with the rest. */
+  blocks: Block[]; moderation: string; moderating: boolean;
   /** Every change of the kept data is queued here (mutate): two at the same time are applied one after the other, each to the data the one before left. */
   queue: Promise<unknown>;
   /** The account generation this overlay belongs to (api.ts accountGeneration); null until first used. */
   gen: number | null;
 };
-export const newOverlay = (): Overlay => ({ notice: '', published: '', mine: [], myRecord: null, publishing: false, kept: null, queue: Promise.resolve(), gen: null });
-export type Env = { device: Device | null; storage: Storage | undefined; net: Net };
+const liveOverlays = new Set<Overlay>();
+const blankOverlay = (): Overlay => ({ notice: '', published: '', mine: [], myRecord: null, publishing: false, kept: null, blocks: [], moderation: '', moderating: false, queue: Promise.resolve(), gen: null });
+export const newOverlay = (): Overlay => {
+  const o = blankOverlay();
+  liveOverlays.add(o);
+  return o;
+};
+/** Eagerly wipe every live in-memory overlay on sign-out / account change (called by account.ts WIPES alongside wipeKept). */
+export function forgetTakesOverlay(): void {
+  const g = accountGeneration();
+  for (const o of liveOverlays) Object.assign(o, blankOverlay(), { gen: g });
+}
+/** `hide` is the radio's side of a report or a block: the take (or every take of the handle) leaves the held list and the run sheet, and what is on air is skipped (app.ts wires it to radio-bridge `hideTakes`). */
+export type Hide = { ids: string[]; handles: string[] };
+export type Env = { device: Device | null; storage: Storage | undefined; net: Net; hide?: (h: Hide) => Promise<void> };
 export const liveEnv = (storage: Storage | undefined): Env => ({ device: nativeDevice(storage), storage, net: seamNet });
 
 /** Everything this module holds in memory belongs to ONE account. When the generation moved (a sign-out, an account change: account.ts bumps it before the wipes) the overlay is dropped whole,
@@ -114,7 +129,7 @@ async function sync(env: Env, o: Overlay): Promise<boolean> {
   const g = accountGeneration();
   if (o.gen === g) return false;
   const had = o.gen !== null;
-  Object.assign(o, newOverlay(), { gen: g });
+  Object.assign(o, blankOverlay(), { gen: g });
   if (had) {
     try { await env.device?.discard(); } catch { /* the sign-out path discards it natively before the sign-out; this is the second path */ }
   }
@@ -177,7 +192,7 @@ export async function pageFor(env: Env, o: Overlay, rec: unknown): Promise<Takes
   const kept = await keptOf(env, o);
   // the snapshot the page was asked with may predate the discard of the old account's take: read it again
   const snap = reset && env.device ? await env.device.state() : rec;
-  return page(recorderOf(parseNative(snap), o), { mine: o.mine, kept, myRecord: o.myRecord, justPublished: o.published });
+  return page(recorderOf(parseNative(snap), o), { mine: o.mine, kept, myRecord: o.myRecord, justPublished: o.published, blocks: o.blocks, moderation: o.moderation });
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the acts
@@ -195,6 +210,7 @@ async function refresh(env: Env, o: Overlay): Promise<void> {
   try { m = await c.mine(); }
   catch (e) {
     if (live() && (e instanceof TakesUnavailable || e instanceof TakesRefused)) o.notice = e.message;
+    await refreshBlocks(c, o, live);
     return;                                            // signed out, no server, an error: nothing is decided
   }
   if (!live()) return;
@@ -206,6 +222,12 @@ async function refresh(env: Env, o: Overlay): Promise<void> {
   }, undefined);
   const h = (await keptOf(env, o)).handle;
   if (h !== '' && live()) { try { o.myRecord = await c.record(h); } catch { /* the last record stays */ } }
+  await refreshBlocks(c, o, live);
+}
+/** The blocked publishers, from the server (Settings lists them). A failure leaves the list as it was. */
+async function refreshBlocks(c: ReturnType<typeof client>, o: Overlay, live: () => boolean): Promise<void> {
+  if (!live()) return;
+  try { const b = await c.blocks(); if (live()) o.blocks = b; } catch { /* signed out, no server, an error: the list stays as it was */ }
 }
 
 async function publish(env: Env, o: Overlay): Promise<void> {
@@ -269,6 +291,98 @@ async function del(env: Env, o: Overlay, id: string): Promise<void> {
   } catch (e) { if (same()) o.notice = isSignedOut(e) ? signInNotice(e, 'delete a take') : `Could not delete: ${why(e)}.`; }
 }
 
+// ---------------------------------------------------------------------------------------------------------------- report and block (Apple Guideline 1.2)
+
+const ownTake = 'That is your own take, so it cannot be reported or blocked.';
+/** What a failed report, block or unblock says: the server's plain refusal, the sign-in line, or the connection. */
+function moderationWords(e: unknown, did: string): string {
+  if (isSignedOut(e)) return unreadableWords(e) ?? `Sign in to ${did}.`;
+  if (e instanceof TakesModeration || e instanceof TakesRefused) return e.message;
+  return `Could not ${did}: the connection failed. Try again.`;
+}
+/** The radio's side, never fatal: the take is hidden on the server already. */
+async function hide(env: Env, h: Hide): Promise<void> { try { await env.hide?.(h); } catch { /* the next list the server answers leaves it out */ } }
+
+/** Report a take: the server hides it from this listener at once, and so does the phone (it leaves the held list and the run sheet; if it is on air, the radio goes on). A take that is already gone
+ * (404, 409) is hidden all the same; the listener's own take (403) is not touched. */
+async function reportTake(env: Env, o: Overlay, id: string, reason: string, note: string): Promise<void> {
+  if (o.moderating) return;
+  const gen = accountGeneration();
+  const same = (): boolean => accountGeneration() === gen && o.gen === gen;
+  if (!isReason(reason)) { o.moderation = 'Choose a reason for the report.'; return; }
+  o.moderating = true;
+  try {
+    const k = await keptOf(env, o);
+    if (!same()) return;
+    if (owns(k, { takeID: id, publisher: '' })) { o.moderation = ownTake; return; }
+    await client(env.net).report(id, reason, note);
+    if (!same()) return;
+    await hide(env, { ids: [id], handles: [] });
+    if (!same()) return;
+    o.moderation = 'Thank you. That take is reported and hidden.';
+    console.log(`takes: reported id=${id}`);
+  } catch (e) {
+    if (!same()) return;
+    if (e instanceof TakesModeration && (e.status === 404 || e.status === 409)) await hide(env, { ids: [id], handles: [] });
+    if (!same()) return;
+    o.moderation = moderationWords(e, 'report a take');
+    console.log(`takes: report failed (${e instanceof TakesModeration ? e.status : e instanceof Error ? e.name : 'error'})`);
+  } finally { if (same()) o.moderating = false; }
+}
+
+/** Block the publisher of a take. Only the TAKE's id goes to the server, which finds the publisher: the phone never holds or sends a publisher key. Every take by that handle leaves at once. */
+/** The Report sheet's submit: the page after it. */
+export async function report(env: Env, o: Overlay, id: string, reason: string, note: string): Promise<TakesPageInfo> {
+  await sync(env, o);
+  await reportTake(env, o, id, reason, note);
+  return pageFor(env, o, env.device ? await env.device.state() : IDLE);
+}
+
+async function blockPublisher(env: Env, o: Overlay, id: string): Promise<void> {
+  if (o.moderating) return;
+  const gen = accountGeneration();
+  const same = (): boolean => accountGeneration() === gen && o.gen === gen;
+  o.moderating = true;
+  try {
+    const k = await keptOf(env, o);
+    if (!same()) return;
+    if (owns(k, { takeID: id, publisher: '' })) { o.moderation = ownTake; return; }
+    const c = client(env.net);
+    const b = await c.block(id);
+    if (!same()) return;
+    o.blocks = [b, ...o.blocks.filter((x) => x.blockID !== b.blockID && x.handle !== b.handle)];
+    await hide(env, { ids: [id], handles: [b.handle] });
+    if (!same()) return;
+    o.moderation = `Blocked ${b.handle}. Their takes are hidden. You can unblock them in Settings.`;
+    console.log('takes: blocked a publisher');
+    try { const all = await c.blocks(); if (same() && all.some((x) => x.blockID === b.blockID)) o.blocks = all; } catch { /* the block just made stays listed */ }
+  } catch (e) {
+    if (!same()) return;
+    if (e instanceof TakesModeration && (e.status === 404 || e.status === 409)) await hide(env, { ids: [id], handles: [] });
+    if (!same()) return;
+    o.moderation = moderationWords(e, 'block a publisher');
+    console.log(`takes: block failed (${e instanceof TakesModeration ? e.status : e instanceof Error ? e.name : 'error'})`);
+  } finally { if (same()) o.moderating = false; }
+}
+
+async function unblockPublisher(env: Env, o: Overlay, blockID: string): Promise<void> {
+  if (o.moderating) return;
+  const gen = accountGeneration();
+  const same = (): boolean => accountGeneration() === gen && o.gen === gen;
+  const was = o.blocks.find((b) => b.blockID === blockID);
+  o.moderating = true;
+  try {
+    await client(env.net).unblock(blockID);
+    if (!same()) return;
+    o.blocks = o.blocks.filter((b) => b.blockID !== blockID);
+    o.moderation = was ? `Unblocked ${was.handle}. Their takes can be offered again.` : 'Unblocked.';
+  } catch (e) {
+    if (!same()) return;
+    if (e instanceof TakesModeration && e.status === 404) o.blocks = o.blocks.filter((b) => b.blockID !== blockID);       // already gone on the server
+    o.moderation = moderationWords(e, 'unblock a publisher');
+  } finally { if (same()) o.moderating = false; }
+}
+
 const RECORDER_OPS = new Set(['record', 'rerecord', 'stop', 'preview', 'discard']);
 /** One press on the Takes section (or the on-air Take control, the radio's mute). Every answer is the page, read after the act. */
 export async function act(env: Env, o: Overlay, op: string, arg: string): Promise<TakesPageInfo> {
@@ -278,7 +392,7 @@ export async function act(env: Env, o: Overlay, op: string, arg: string): Promis
   if (o.publishing && RECORDER_OPS.has(op)) return pageFor(env, o, dev ? await dev.state() : IDLE);
   switch (op) {
     case 'record': case 'rerecord':
-      o.notice = ''; o.published = '';
+      o.notice = ''; o.published = ''; o.moderation = '';
       if (!dev) { o.notice = 'Recording is not available on this phone yet.'; break; }
       await dev.start(limits());
       break;
@@ -297,6 +411,9 @@ export async function act(env: Env, o: Overlay, op: string, arg: string): Promis
       await mutate(env, o, (k) => { const x = unmuteIn(k, arg); return { kept: x.had ? x.kept : null, out: x.had }; }, false);
       break;
     }
+    case 'block': await blockPublisher(env, o, arg); break;
+    case 'unblock': await unblockPublisher(env, o, arg); break;
+    case 'moderation-clear': o.moderation = ''; break;
     case 'refresh': await refresh(env, o); break;
     default: break;
   }

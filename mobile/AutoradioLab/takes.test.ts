@@ -2,11 +2,13 @@
 // Failure list (the Swift TakesTests and TakesPage rules; the numbers are takes.ts's): T1 bounds; T2 a row that is not a live take; T3 candidates;
 // T5 the upload agrees with itself; T6 mutes and own ids survive a relaunch; T7 an unknown handle is "new"; T8 only a path on the Choir host is followed;
 // T9 the page's words; T10 drill outcomes are marked and never counted; T11 a refusal is shown in the server's words; no server is "not available yet".
+// Apple Guideline 1.2 (Report and Block): R1 a report names a take and one of six reasons, the note is one clean line of at most 500 bytes; R2 a block sends only the take's id and the answer holds no publisher key;
+// R3 each refusal (401, 403, 404, 409) has plain words; R4 a block row is an id, a handle and a date; R5 the list drops a reported take and every take of a blocked handle; R6 unblock and list use the block's id.
 import { describe, expect, test } from 'bun:test';
 import {
   BOUNDS, parseTake, parseMine, takesOf, mineOf, title, candidates, candidateJSON, merged, multipart, sha256Hex, client, mp4Seconds, recordWords, parseRecord, pathOf,
   loadKept, saveKept, emptyKept, owns, addOwn, mute, unmute, muteLine, isMuted, page, clock, lengthWords, counted, parseOutcomes, stripUnsafe, cut, audioPath,
-  TakesUnavailable, TakesRefused, type Net, type Recorder, type Take, KEPT_FILE, wipeKept,
+  TakesUnavailable, TakesRefused, TakesModeration, REPORT_REASONS, reportNote, parseBlock, blocksOf, blockedWords, without, moderationRefusal, type Net, type Recorder, type Take, KEPT_FILE, wipeKept,
 } from './takes.ts';
 import list from '../fixtures/takes/list.json';
 import mineFx from '../fixtures/takes/mine.json';
@@ -189,5 +191,118 @@ describe('T9 and T10 the page and the marks', () => {
     expect(counted(o)).toEqual({ heard: 3, skipped: 1 });
     expect(parseMine({ take_id: 'take-1', outcomes: { heard: 3, skipped: 1, drill_heard: 40, drill_skipped: 9 } })?.outcomes?.drillHeard).toBe(40);
     expect(recordWords(parseRecord({ heard: 3, skipped: 1, takes: 1, new: false, drill: { heard: 40 } }))).toBe('heard through by 3 of 4 listeners over 1 take');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- Apple Guideline 1.2
+
+const bodyOf = (o?: { body?: Uint8Array }): Record<string, unknown> => JSON.parse(new TextDecoder().decode(o?.body ?? new Uint8Array()));
+type Call = { m: string; p: string; body?: Uint8Array; contentType?: string };
+function recording(handler: (c: Call) => { status: number; json?: unknown }): { net: Net; calls: Call[] } {
+  const calls: Call[] = [];
+  return { calls, net: async (m, p, o) => { const c = { m, p, body: o?.body, contentType: o?.contentType }; calls.push(c); const r = handler(c); return { status: r.status, json: r.json ?? null, bytes: new Uint8Array() }; } };
+}
+
+describe('R1 a report names a take and a reason', () => {
+  test('one POST to the take\'s report route with the reason and the note, as JSON', async () => {
+    const r = recording(() => ({ status: 200, json: { take_id: 'take-00000000000000a1', reported: true } }));
+    expect(await client(r.net).report('take-00000000000000a1', 'harassment', 'rude to a neighbour')).toBe('take-00000000000000a1');
+    expect(r.calls).toHaveLength(1);
+    expect(r.calls[0]).toMatchObject({ m: 'POST', p: '/api/platform/takes/take-00000000000000a1/report', contentType: 'application/json' });
+    expect(bodyOf(r.calls[0])).toEqual({ reason: 'harassment', note: 'rude to a neighbour' });
+  });
+  test('all four M6 reasons are accepted and nothing else is sent to the network', async () => {
+    expect([...REPORT_REASONS]).toEqual(['spam', 'harassment', 'illegal', 'other']);
+    const r = recording(() => ({ status: 200, json: {} }));
+    const c = client(r.net);
+    for (const why of REPORT_REASONS) await c.report('take-1', why, '');
+    expect(r.calls).toHaveLength(4);
+    for (const bad of ['', 'rude', 'abuse', 'hate', 'misinformation', 'SPAM', 'spam ']) await expect(c.report('take-1', bad, '')).rejects.toBeInstanceOf(TakesRefused);
+    await expect(c.report('bad id', 'spam', '')).rejects.toBeInstanceOf(TakesRefused);
+    expect(r.calls).toHaveLength(4);
+  });
+  test('no note sends no note field; a long note is cut to 500 UTF-8 bytes at a character boundary and made one line', async () => {
+    const r = recording(() => ({ status: 200, json: {} }));
+    await client(r.net).report('take-1', 'spam', '   ');
+    expect(bodyOf(r.calls[0])).toEqual({ reason: 'spam' });
+    await client(r.net).report('take-1', 'spam', 'é'.repeat(400) + '\n‮hello');
+    const sent = bodyOf(r.calls[1]).note as string;
+    expect(utf(sent)).toBeLessThanOrEqual(500); expect(sent).not.toContain('\n'); expect(sent).not.toContain('‮');
+    expect(reportNote('x'.repeat(900)).length).toBe(500);
+  });
+});
+
+describe('R2 a block names the take and holds no publisher key', () => {
+  const answer = { block_id: 'block-00000000000000c1', handle: 'voice-3fa2c1', created_at: '2026-12-21T10:00:00Z' };
+  test('POST /takes/blocks carries only take_id; the answer is a block id, a handle and a date', async () => {
+    const r = recording(() => ({ status: 200, json: { ...answer, publisher_key: 'SECRET-KEY' } }));
+    const b = await client(r.net).block('take-00000000000000a1');
+    expect(r.calls[0]).toMatchObject({ m: 'POST', p: '/api/platform/takes/blocks', contentType: 'application/json' });
+    expect(bodyOf(r.calls[0])).toEqual({ take_id: 'take-00000000000000a1' });
+    expect(b).toEqual({ blockID: 'block-00000000000000c1', handle: 'voice-3fa2c1', createdAt: Date.UTC(2026, 11, 21, 10) });
+    expect(JSON.stringify(b)).not.toContain('SECRET-KEY');
+  });
+  test('an answer that is not a block is refused', async () => {
+    await expect(client(recording(() => ({ status: 200, json: { ok: true } })).net).block('take-1')).rejects.toBeInstanceOf(TakesRefused);
+  });
+});
+
+describe('R3 each refusal has plain words', () => {
+  test.each([[401, 'Sign in to report a take.'], [403, 'That is your own take, so it cannot be reported or blocked.'], [404, 'That take is no longer available.'], [409, 'That take has already been removed.']])('report %i', async (status, words) => {
+    const e = await client(recording(() => ({ status, json: { error: 'internal detail' } })).net).report('take-1', 'spam', '').catch((x) => x);
+    expect(e).toBeInstanceOf(TakesModeration); expect(e.status).toBe(status); expect(e.message).toBe(words); expect(e.message).not.toContain('internal detail');
+  });
+  test('block and unblock and list have theirs', async () => {
+    const f = (status: number) => client(recording(() => ({ status })).net);
+    expect(await f(401).block('take-1').catch((x) => x.message)).toBe('Sign in to block a publisher.');
+    expect(await f(409).block('take-1').catch((x) => x.message)).toBe('That take has already been removed.');
+    expect(await f(404).unblock('block-1').catch((x) => x.message)).toBe('That publisher is no longer blocked.');
+    expect(await f(401).unblock('block-1').catch((x) => x.message)).toBe('Sign in to unblock a publisher.');
+    expect(await f(401).blocks().catch((x) => x.message)).toBe('Sign in to see blocked publishers.');
+    expect(await f(500).report('take-1', 'spam', '').catch((x) => x.message)).toBe('The server could not report that take (HTTP 500).');
+    expect(moderationRefusal(500, 'list')).toBe('The server could not list blocked publishers (HTTP 500).');
+  });
+});
+
+describe('R4 and R6 the block list and unblock', () => {
+  const rows = { blocks: [
+    { block_id: 'block-00000000000000c1', handle: 'voice-3fa2c1', created_at: '2026-12-21T10:00:00Z' },
+    { block_id: 'block-00000000000000c1', handle: 'voice-3fa2c1', created_at: '2026-12-21T10:00:00Z' },
+    { block_id: 'bad id', handle: 'voice-1' }, { block_id: 'block-2', handle: 'two words' }, { block_id: 'block-00000000000000c3', handle: 'voice-9b0e44', publisher_key: 'SECRET-KEY' },
+  ] };
+  test('only rows with an id and a handle are blocks, once each; nothing else of a row is kept', () => {
+    const b = blocksOf(rows);
+    expect(b.map((x) => x.blockID)).toEqual(['block-00000000000000c1', 'block-00000000000000c3']);
+    expect(Object.keys(b[1]).sort()).toEqual(['blockID', 'createdAt', 'handle']); expect(JSON.stringify(b)).not.toContain('SECRET-KEY');
+    expect(blocksOf(null)).toEqual([]); expect(parseBlock({ block_id: 'block-1', handle: 'voice-1' })?.createdAt).toBeNull();
+  });
+  test('GET lists them; a server with no blocks route lists none', async () => {
+    const r = recording(() => ({ status: 200, json: rows }));
+    expect((await client(r.net).blocks()).length).toBe(2); expect(r.calls[0]).toMatchObject({ m: 'GET', p: '/api/platform/takes/blocks' });
+    expect(await client(recording(() => ({ status: 404 })).net).blocks()).toEqual([]);
+  });
+  test('DELETE names the block by its id, encoded', async () => {
+    const r = recording(() => ({ status: 200, json: { block_id: 'block-00000000000000c1', unblocked: true } }));
+    await client(r.net).unblock('block-00000000000000c1');
+    expect(r.calls[0]).toMatchObject({ m: 'DELETE', p: '/api/platform/takes/blocks/block-00000000000000c1' });
+    await expect(client(r.net).unblock('a/b')).rejects.toBeInstanceOf(TakesRefused); expect(r.calls).toHaveLength(1);
+  });
+  test('the date is the UTC day; the page carries rows of id, handle and words', () => {
+    expect(blockedWords({ blockID: 'b', handle: 'h', createdAt: Date.UTC(2026, 11, 21, 23, 59) })).toBe('Blocked 21 Dec 2026');
+    expect(blockedWords({ blockID: 'b', handle: 'h', createdAt: null })).toBe('Blocked');
+    const p = page({ state: 'idle', elapsed: 0, transcript: '', previewing: false, notice: '', respondsTitle: '', canPublish: false }, { mine: [], kept: emptyKept(), myRecord: null, justPublished: '', blocks: blocksOf(rows), moderation: 'Unblocked.' });
+    expect(p.blocks[0]).toEqual({ id: 'block-00000000000000c1', handle: 'voice-3fa2c1', line: 'Blocked 21 Dec 2026' }); expect(p.moderation).toBe('Unblocked.');
+    expect(page({ state: 'idle', elapsed: 0, transcript: '', previewing: false, notice: '', respondsTitle: '', canPublish: false }, { mine: [], kept: emptyKept(), myRecord: null, justPublished: '' })).toMatchObject({ blocks: [], moderation: '' });
+  });
+});
+
+describe('R5 the held list without a reported take or a blocked publisher', () => {
+  test('a reported id and every take of a blocked handle are gone; the rest stay', () => {
+    const [a, b, c] = all;
+    expect(without(all, [a.takeID], []).map((t) => t.takeID)).not.toContain(a.takeID);
+    expect(without(all, [], [b.publisher]).some((t) => t.publisher === b.publisher)).toBe(false);
+    expect(without(all, [], []).length).toBe(all.length);
+    expect(without(all, [a.takeID], [b.publisher]).length).toBeLessThanOrEqual(all.length - 1);
+    expect(c).toBeDefined();
   });
 });

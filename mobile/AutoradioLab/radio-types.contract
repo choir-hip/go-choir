@@ -150,6 +150,7 @@ shape RadioPageInfo
   heardHeight: number
   canPlay: bool
   takePublisher: string
+  takeID: string
   takeTranscript: string
   takeRecord: string
   // A YouTube video on air (kind video): YouTube's official embed address, its page on YouTube, and its channel; "" for every other entry. The stage mounts the player (radio.contract).

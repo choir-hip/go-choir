@@ -38,7 +38,7 @@ import { parseList, rankStoriesForRadio, FRONT_LIMIT, type Story } from './paper
 import { listing, heldFront, fetchFrontReply, clearFrontCache } from './paper.ts';
 import { parseEpisodeKey, episodeAddress } from './podcast-model.ts';
 import { cachedCandidates, episodeArtwork } from './podcast.ts';
-import { loadKept, takesOf, type Kept, type Take } from './takes.ts';
+import { loadKept, takesOf, without, type Kept, type Take } from './takes.ts';
 import { seamNet } from './takes.ts';
 import { clock, now as clockNow } from './clock.ts';
 import { ensureClipRecord, clipRecordFor, heldClips, type Clip } from './clips.ts';
@@ -822,6 +822,20 @@ export async function radioPageAct(storage: Store | undefined, native: NativeRea
     else if (a.kind === 'placeNow') r.rt.play(a.entry);
   }
   await r.rt.pump({ freshFacts: true }); return ACK;
+}
+
+/** A reported take, or every take of a blocked publisher (Apple Guideline 1.2), leaves the radio at once: the held list the page and the desk read, the entries waiting in Up next, and, if one is on air, the radio goes
+ *  on to the next (a skip, the listener's own gesture). The server already hides them from this listener; this is the phone not waiting for its next list. Heard history stays as it was. */
+export async function hideTakes(storage: Store | undefined, native: NativeReader | undefined, h: { ids: string[]; handles: string[] }): Promise<void> {
+  const r = await workRadio(storage, native); r.writer.listenerActed();
+  const ids = new Set(h.ids), handles = new Set(h.handles);
+  for (const t of r.takeList) if (handles.has(t.publisher)) ids.add(t.takeID);
+  r.takeList = without(r.takeList, [...ids], [...handles]);
+  const theirs = (e: Entry): boolean => e.kind === 'take' && ((e.source?.ref.startsWith('take:') === true && ids.has(e.source.ref.slice(5))) || handles.has(e.source?.label ?? ''));
+  for (const e of r.rt.store.ahead()) if (theirs(e)) r.rt.store.remove(e.id);
+  const air = r.rt.store.onAir();
+  if (air && theirs(air)) r.rt.skip();
+  await r.rt.pump({ freshFacts: true });
 }
 
 /** What the bar shows of what plays, for both phones: a pure function of the deck's state and the on-air entry (radio-follow.ts `runOf`), both arguments (the contract's `ds` and `rair`). It reads no runtime state. */

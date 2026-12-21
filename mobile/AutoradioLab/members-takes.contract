@@ -9,9 +9,10 @@ members Autoradio
   resource trec = takesRecorder() as shape TakesRecorder else empty()
   resource tp = takesPage(trec, signedOutTick) as shape TakesPageInfo else empty()
   // The act's answer is the page after it; it also asks `tp` again (what a press changed may not be in the recorder: a notice, the listener's takes, the muted voices).
-  mutation tpm as shape TakesPageInfo refreshes tp
+  // A report or a block also moves the radio (the take leaves Up next, a take on air is skipped), so the radio's page is asked again as well.
+  mutation tpm as shape TakesPageInfo refreshes tp, rpfacts, rair, rp, rpulse
 
-  // record | stop | preview | rerecord | discard | publish | delete | mute | unmute | refresh; arg is a take id or a publisher handle
+  // record | stop | preview | rerecord | discard | publish | delete | mute | unmute | block | unblock | refresh; arg is a take id, a publisher handle, or (unblock) a block id
   action takesDo(op: string, arg: string)
     // A take needs the microphone, and the microphone is asked only of a signed-in person (owner, 2026-11-23): signed out, recording opens the sign-in sheet and starts nothing.
     if (op == "record" or op == "rerecord") and askGate != ""
@@ -30,3 +31,53 @@ members Autoradio
   // Defer takes refresh past cold-launch startup so /api/compute/status and /api/platform/takes never compete with first content/audio.
   task takesLoadTask when au.signedIn key=au.signedIn
     after(3500, takesLoad)
+
+  // Report and Block a take (Apple Guideline 1.2). Only a signed-in listener, only another person's take on air (radio.contract TakeModerate). The sheet is open for one take id at a time;
+  // the server is told the TAKE's id (it finds the publisher: the phone never holds a publisher key), and the page after it says what happened (`tp.moderation`).
+  state reportFor = ""
+  state reportReason = ""
+  state reportNote = ""
+  state blockFor = ""
+  state reportModTick = ""
+  action takeReportOpen(id: string)
+    reportFor = id
+    reportReason = ""
+    reportNote = ""
+    blockFor = ""
+    reportModTick = signedOutTick
+  action takeReportClose
+    reportFor = ""
+    reportReason = ""
+    reportNote = ""
+  action takeReportPick(reason: string)
+    reportReason = reason
+  action editReportNote(v: string)
+    reportNote = v
+  action takeReportSubmit
+    if reportFor != "" and reportReason != ""
+      send tpm = takesReport(reportFor, reportReason, reportNote)
+      reportFor = ""
+      reportReason = ""
+      reportNote = ""
+  action takeBlockOpen(id: string)
+    blockFor = id
+    reportFor = ""
+    reportModTick = signedOutTick
+  action takeBlockCancel
+    blockFor = ""
+  action takeBlockConfirm
+    if blockFor != ""
+      send tpm = takesAct("block", blockFor)
+      blockFor = ""
+  // Settings, Blocked publishers: the block's id, not a handle.
+  action takeUnblock(blockID: string)
+    send tpm = takesAct("unblock", blockID)
+  // Wipe open moderation sheet state eagerly on sign-out or account change so no draft/sheet leaks across accounts.
+  action takeModerateReset
+    reportFor = ""
+    reportReason = ""
+    reportNote = ""
+    blockFor = ""
+    reportModTick = signedOutTick
+  task takeModerateResetOnSignOut when (reportModTick != signedOutTick or au.signedIn == false) and (reportFor != "" or reportReason != "" or reportNote != "" or blockFor != "") key=`${signedOutTick}|${au.signedIn}`
+    after(1, takeModerateReset)

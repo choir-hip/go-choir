@@ -3,6 +3,7 @@
 // line comes here. The model is shared code (radio-model.ts / radio-page.ts); this file only draws it and sends the gestures.
 // Type is the Autopaper's: the masthead and its Gzhel rosette ornament, no rule (ornament.contract), the headline face for titles, the label face for what describes,
 // the action face for what is pressed (mobile/docs/typography.md). No second scale. No pills: tabs and actions are words with accent rules.
+// report and block (Apple Guideline 1.2): TakeModerate is takes-moderate.contract; takes-moderation is the line it leaves (TakeFlow).
 // takes testIds: radio-takes, takes-record, takes-stop, takes-elapsed, takes-review, takes-transcript, takes-preview, takes-rerecord, takes-discard, takes-publish, takes-notice, takes-mine-<n>, takes-delete-<n>, takes-muted-<n>, takes-unmute-<n>, radio-take, radio-take-mute, radio-heard-mute-<n>.
 // notebook link: radio-notebook. radio-take-start (the Take control beside Next), radio-take-flow (the flow's panel under the on-air section).
 // testIds: radio-page, radio-scroll, radio-loading, radio-loading-mark, radio-loading-label, radio-title, radio-date, radio-status, radio-onair, radio-onair-kind, radio-onair-title, radio-onair-open,
@@ -13,12 +14,13 @@
 // radio-next-grip-<n>, radio-next-all, radio-next-writing, radio-next-empty, radio-notice, radio-builton-<n>, radio-heard-<n>, radio-heard-built-<n>, radio-heard-builton-<n>-<m>,
 // radio-axis, radio-axis-prev, radio-axis-next, radio-axis-view, radio-up-next, radio-heard, radio-queue, radio-related, radio-related-open-<id>, radio-related-queue-<id>, player-keep, queue-open-episode, queue-scrub.
 // A YouTube video on air (kind video): radio-youtube-player (YouTube's own embed, whole and unobstructed, only while radio: is in front), radio-youtube-open (Open in Safari / YouTube), radio-youtube-away; Next is radio-next.
-use Theme, PiPState, PageList from "@choir/autoradio"
+use Theme, PiPState, PageList, ChoirAuth from "@choir/autoradio"
 use QueueInfo from "./queue-types.contract"
 use RadioPageInfo, RadioPageFacts from "./radio-types.contract"
 use TakesPageInfo from "./takes-types.contract"
 use Card, Btn, SectionHeader, BarClear, Breath from "./ui.contract"
 use OnAirPulse, MastheadOrnament, CeramicOrnament from "./ornament.contract"
+use TakeModerate from "./takes-moderate.contract"
 use GzhelAxis, AxisView, axisCountLabel from "./axis.contract"
 use AccountView from "./account-state-types.contract"
 use PaperFront from "./paper-types.contract"
@@ -71,6 +73,8 @@ component TakeFlow
       text tp.notice font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="takes-notice"
     if tp.justPublished != ""
       text tp.justPublished font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="takes-published"
+    if tp.moderation != ""
+      text tp.moderation font-family=th.fontLabel font-size="-exact-footnote" color=th.fg testId="takes-moderation"
 
 // The trailing action in the stage header or footer: an accent action word and chevron, never a pill or outline.
 component StageAction
@@ -179,6 +183,7 @@ component RadioPage
     rpfacts: RadioPageFacts
     tp: TakesPageInfo
     takesDo: action
+    au: ChoirAuth
     qv: QueueInfo
     radioAll: bool
     radioAxis: number
@@ -408,7 +413,7 @@ component RadioPage
                       if rp.forecast != ""
                         text rp.forecast font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-forecast"
               // a take under way (or just done) shows here, under the on-air section, so the listener sees the timer, Stop and the review without scrolling
-              if tp.state != "idle" or tp.notice != "" or tp.justPublished != ""
+              if tp.state != "idle" or tp.notice != "" or tp.justPublished != "" or tp.moderation != ""
                 Card(level=1, testId="radio-take-flow", minHeight=0)
                   column gap=8 padding=14 width="100%" box-sizing="border-box"
                     TakeFlow()
@@ -423,6 +428,9 @@ component RadioPage
                         text `${rp.takePublisher} · ${rp.takeRecord}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-take-record"
                       button press=takesDo("mute", rp.takePublisher) testId="radio-take-mute" appearance="none" aria-label=`Never play takes by ${rp.takePublisher}`
                         Btn(label=`Mute ${rp.takePublisher}`, primary=false, wide=false)
+                      // Report and Block: another person's take, and a signed-in listener (a signed-out one has no account to report from)
+                      if au.signedIn and rp.takeID != "" and rp.takePublisher != tp.handle
+                        TakeModerate()
               // multiple pieces it was built on: a single underlying piece is already the title's page, so only several warrant the list.
               if rp.builtOn.length > 1
                 column gap=6 width="100%" testId="radio-builton"

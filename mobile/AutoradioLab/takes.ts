@@ -10,6 +10,9 @@
 //   GET    /api/platform/takes/{id}/audio     audio/mp4; 404 once deleted or yanked.      DELETE /api/platform/takes/{id}
 //   GET    /api/platform/takes/record?publisher=<handle>   flat: new, offered, heard, skipped, listeners, takes, summary (+ drill, rows).
 //   POST   /api/platform/takes/{id}/outcome   NOT the phone's: the listener's computer posts it after settlement.
+//   POST   /api/platform/takes/{id}/report    Apple Guideline 1.2: `{reason, note?}` -> `{take_id, reported}`; 403 own take, 404 missing, 409 yanked. The server hides the take from this listener at once.
+//   POST   /api/platform/takes/blocks         `{take_id}` (NEVER a publisher key: the server resolves it) -> `{block_id, handle, created_at}`; hides every take of that publisher from this listener.
+//   GET    /api/platform/takes/blocks         `{blocks:[{block_id, handle, created_at}]}`.      DELETE /api/platform/takes/blocks/{block_id} -> `{block_id, unblocked}`
 // A 404 on the takes routes means the server is not deployed yet: "not available yet".
 //
 // Owner rulings kept: takes "arise implicitly from voice mode" and the Take button stays; "build no anti-fraud; drill data is marked and never counted":
@@ -196,6 +199,37 @@ export const takesOf = (json: unknown): Take[] => {
 };
 export const mineOf = (json: unknown): MyTake[] => (isObj(json) && Array.isArray(json.takes) ? json.takes : Array.isArray(json) ? json : []).map(parseMine).filter((t): t is MyTake => t !== null);
 
+// ---------------------------------------------------------------------------------------------------------------- report and block (Apple Guideline 1.2)
+
+/** The reasons the server accepts (M6 NormalizeTakeReport: spam, harassment, illegal, other), in the order the listener is offered them. */
+export const REPORT_REASONS = ['spam', 'harassment', 'illegal', 'other'] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+export const REPORT_WORDS: Record<ReportReason, string> = { spam: 'Spam', harassment: 'Harassment', illegal: 'Illegal content', other: 'Something else' };
+export const REPORT_NOTE_BYTES = 500;
+export const isReason = (s: string): s is ReportReason => (REPORT_REASONS as readonly string[]).includes(s);
+/** The optional note: one clean line of at most 500 UTF-8 bytes (cut at a character boundary). */
+export const reportNote = (s: string): string => oneLine(s, REPORT_NOTE_BYTES);
+
+/** A blocked publisher as the server lists it. There is NO publisher key here, ever: only the block's id, the handle to show, and when. */
+export type Block = { blockID: string; handle: string; createdAt: number | null };
+export function parseBlock(o: unknown): Block | null {
+  if (!isObj(o) || typeof o.block_id !== 'string' || !validID(o.block_id) || typeof o.handle !== 'string' || !validHandle(o.handle)) return null;
+  return { blockID: o.block_id, handle: o.handle, createdAt: isoMs(o.created_at) };
+}
+export const blocksOf = (json: unknown): Block[] => {
+  const rows = isObj(json) && Array.isArray(json.blocks) ? json.blocks : [];
+  const seen = new Set<string>();
+  return rows.map(parseBlock).filter((b): b is Block => b !== null && !seen.has(b.blockID) && (seen.add(b.blockID), true));
+};
+/** The takes that stay after a report or a block: not the reported take, and nothing by a blocked handle. */
+export const without = (takes: Take[], ids: string[], handles: string[]): Take[] => takes.filter((t) => !ids.includes(t.takeID) && !handles.includes(t.publisher));
+/** The date a block row shows ("Blocked 21 Dec 2026"), in UTC so the words do not depend on the zone; empty when the server gave none. */
+export function blockedWords(b: Block): string {
+  if (b.createdAt === null) return 'Blocked';
+  const d = new Date(b.createdAt);
+  return `Blocked ${d.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
 // ---------------------------------------------------------------------------------------------------------------- what the phone keeps
 
 export type Kept = { ids: string[]; handle: string; muted: string[] };
@@ -303,6 +337,8 @@ export const seamNet: Net = async (method, path, o = {}) => {
 
 export class TakesUnavailable extends Error { constructor() { super('Takes are not available yet.'); } }
 export class TakesRefused extends Error {}
+/** A refusal of report, block or unblock: the plain words, and the status the server answered (the session decides what the page then shows: a take already gone is hidden all the same). */
+export class TakesModeration extends TakesRefused { constructor(message: string, readonly status: number) { super(message); } }
 
 export type Client = {
   publish(u: Upload, boundary: string): Promise<Take>;
@@ -311,7 +347,24 @@ export type Client = {
   remove(id: string): Promise<void>;
   record(publisher: string): Promise<Record_>;
   audio(path: string): Promise<Uint8Array>;
+  /** Report a take (Apple Guideline 1.2). Resolves with the take's id when the server took the report; throws TakesRefused with a plain-language line otherwise. */
+  report(id: string, reason: string, note: string): Promise<string>;
+  /** Block the publisher of a take, by the TAKE's id: the server finds the publisher. */
+  block(takeID: string): Promise<Block>;
+  blocks(): Promise<Block[]>;
+  unblock(blockID: string): Promise<void>;
 };
+/** What a refusal of a moderation call says, in plain words (the server's own `error` text is for logs). */
+export function moderationRefusal(status: number, what: 'report' | 'block' | 'unblock' | 'list'): string {
+  switch (status) {
+    case 401: return `Sign in to ${what === 'list' ? 'see blocked publishers' : what === 'report' ? 'report a take' : what === 'block' ? 'block a publisher' : 'unblock a publisher'}.`;
+    case 403: return 'That is your own take, so it cannot be reported or blocked.';
+    case 404: return what === 'unblock' ? 'That publisher is no longer blocked.' : 'That take is no longer available.';
+    case 409: return 'That take has already been removed.';
+    default: return `The server could not ${what === 'list' ? 'list blocked publishers' : what === 'unblock' ? 'unblock that publisher' : `${what} that take`} (HTTP ${status}).`;
+  }
+}
+const jsonBody = (o: Record<string, unknown>): { body: Uint8Array; contentType: string } => ({ body: new TextEncoder().encode(JSON.stringify(o)), contentType: 'application/json' });
 const NEW: Record_ = { offered: 0, heard: 0, skipped: 0, listeners: 0, takes: 0, isNew: true, summary: '' };
 const ok = (s: number): boolean => s >= 200 && s < 300;
 export function client(net: Net): Client {
@@ -346,6 +399,32 @@ export function client(net: Net): Client {
       const o = isObj(r.json) ? r.json : {};
       return parseRecord(isObj(o.record) ? o.record : o) ?? { ...NEW };
     },
+    async report(id, reason, note) {
+      if (!validID(id)) throw new TakesRefused('That take cannot be reported.');
+      if (!isReason(reason)) throw new TakesRefused('Choose a reason for the report.');
+      const r = await net('POST', `/api/platform/takes/${encodeURIComponent(id)}/report`, jsonBody({ reason, ...(reportNote(note) === '' ? {} : { note: reportNote(note) }) }));
+      if (!ok(r.status)) throw new TakesModeration(moderationRefusal(r.status, 'report'), r.status);
+      return id;
+    },
+    async block(takeID) {
+      if (!validID(takeID)) throw new TakesRefused('That publisher cannot be blocked.');
+      const r = await net('POST', '/api/platform/takes/blocks', jsonBody({ take_id: takeID }));
+      if (!ok(r.status)) throw new TakesModeration(moderationRefusal(r.status, 'block'), r.status);
+      const b = parseBlock(r.json);
+      if (!b) throw new TakesRefused('The server answered with something that is not a block.');
+      return b;
+    },
+    async blocks() {
+      const r = await net('GET', '/api/platform/takes/blocks');
+      if (r.status === 404) return [];                      // no server yet: nobody is blocked
+      if (!ok(r.status)) throw new TakesModeration(moderationRefusal(r.status, 'list'), r.status);
+      return blocksOf(r.json);
+    },
+    async unblock(blockID) {
+      if (!validID(blockID)) throw new TakesRefused('That block cannot be removed.');
+      const r = await net('DELETE', `/api/platform/takes/blocks/${encodeURIComponent(blockID)}`);
+      if (!ok(r.status)) throw new TakesModeration(moderationRefusal(r.status, 'unblock'), r.status);
+    },
     async audio(path) {
       const p = pathOf(path);
       if (p === null) throw new Error('not a path on the Choir host');
@@ -365,9 +444,12 @@ export type Recorder = {
 };
 export type MineRow = { id: string; title: string; length: string; state: string };
 export type MutedRow = { handle: string; line: string };
+export type BlockRow = { id: string; handle: string; line: string };
 export type TakesPageInfo = {
   state: string; elapsed: string; limit: string; fraction: number; canRecord: boolean; canStop: boolean; canPublish: boolean; canDiscard: boolean; previewing: boolean;
   transcript: string; respondsTo: string; publishLine: string; rightsLine: string; notice: string; justPublished: string; mine: MineRow[]; muted: MutedRow[]; record: string; handle: string;
+  /** The listener's blocked publishers (Settings), and the plain line the last report, block or unblock left. */
+  blocks: BlockRow[]; moderation: string;
 };
 export const clock = (s: number): string => { const k = Math.max(0, Math.trunc(s)); return `${Math.floor(k / 60)}:${String(k % 60).padStart(2, '0')}`; };
 export function lengthWords(seconds: number): string {
@@ -375,7 +457,7 @@ export function lengthWords(seconds: number): string {
   return seconds < 90 ? `${Math.round(seconds)} sec` : `${Math.round(seconds / 60)} min`;
 }
 
-export function page(rec: Recorder, o: { mine: MyTake[]; kept: Kept; myRecord: Record_ | null; justPublished: string }): TakesPageInfo {
+export function page(rec: Recorder, o: { mine: MyTake[]; kept: Kept; myRecord: Record_ | null; justPublished: string; blocks?: Block[]; moderation?: string }): TakesPageInfo {
   const review = rec.state === 'review' || rec.state === 'publishing';
   return {
     state: rec.state, elapsed: clock(rec.elapsed), limit: clock(BOUNDS.maxSeconds),
@@ -385,6 +467,7 @@ export function page(rec: Recorder, o: { mine: MyTake[]; kept: Kept; myRecord: R
     respondsTo: (rec.state === 'recording' || review) && rec.respondsTitle !== '' ? `Answering: ${rec.respondsTitle}` : '',
     justPublished: o.justPublished === '' ? '' : `Published as ${o.justPublished}.`,
     mine: [...o.mine].sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity)).map((t) => ({ id: t.takeID, title: title(t.transcript) === '' ? 'A take' : title(t.transcript), length: lengthWords(t.duration), state: t.published ? 'Published' : 'On this phone' })),
-    muted: o.kept.muted.map((h) => ({ handle: h, line: muteLine(h) })), handle: o.kept.handle, record: o.myRecord && o.kept.handle !== '' ? recordWords(o.myRecord) : '',
+    muted: o.kept.muted.map((h) => ({ handle: h, line: muteLine(h) })), handle: o.kept.handle,
+    blocks: (o.blocks ?? []).map((b) => ({ id: b.blockID, handle: b.handle, line: blockedWords(b) })), moderation: o.moderation ?? '', record: o.myRecord && o.kept.handle !== '' ? recordWords(o.myRecord) : '',
   };
 }

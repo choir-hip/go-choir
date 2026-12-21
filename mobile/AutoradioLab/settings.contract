@@ -11,11 +11,13 @@
 //   settings-nav-<screen>, settings-back, settings-theme-doc, settings-theme-load,
 //   settings-theme-status, settings-theme-remove-<id>, settings-signout, settings-account-*, settings-delete-*,
 //   settings-choice-<setting>-<option>, settings-wake, settings-update, settings-computer-*, settings-learned-reset, settings-learned-row,
-//   settings-about-*, settings-voice-components.
+//   settings-about-*, settings-voice-components,
+//   settings-take-blocks, settings-take-blocks-empty, settings-take-block-<block_id>, take-unblock-<block_id>, settings-take-moderation (Blocked publishers, on the account screen: Apple Guideline 1.2).
 // Every colour, face, radius and shadow is a theme token (th.*, tx.*); a theme's own preview card paints from the card's data.
 use Theme, ThemeList, ThemeCard, ThemeExtras, LearnedInfo, ThemeCards, ChoirAuth, VoiceProfile from "@choir/autoradio"
 use SettingsAccount, AboutBuild, SettingsComputer, AboutInfo, DiagnosticStatus from "./settings-types.contract"
 use AccountView from "./account-state-types.contract"
+use TakesPageInfo from "./takes-types.contract"
 use DeleteView from "./account-types.contract"
 use ToolScroll, Card, Btn, SegmentedTrack, SegmentFace, SelectMark, PlainList, Breath, dyn from "./ui.contract"
 use SpecimenMedallion from "./ornament.contract"
@@ -356,9 +358,37 @@ component AccountScreen
         if au.signedIn
           button press=signOut testId="settings-signout" appearance="none"
             ActionButton(label=(acs.state == "rejected" ? "Clear this phone" : "Sign out"), testId="settings-signout-box", primary=false, danger=true)
+      // Takes you blocked (Apple Guideline 1.2): only a signed-in listener has any
+      if au.signedIn
+        TakeBlocks()
       // Delete account is its own page (Apple 5.1.1(v): deletion starts inside the app). A phone with no key has nothing to prove the account with, so the row is for a signed-in phone.
       if au.signedIn
         NavRow(address="settings:delete", title="Delete account", subtitle="Removes your account, your computer and your data", testId="settings-nav-delete")
+
+// Blocked publishers (Apple Guideline 1.2): the voices whose takes this listener chose not to hear, each with an Unblock. The rows are the server's list (take-session.ts): a block's id, the handle and the date, never a key.
+component TakeBlocks
+  inject
+    th: Theme
+    tx: ThemeExtras
+    tp: TakesPageInfo
+    takeUnblock: action
+  view
+    column width="100%" testId="settings-take-blocks"
+      SectionLabel(label="Blocked publishers")
+      text "You will not hear takes from a publisher you block. Unblock them here to hear them again." font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted
+      PlainList(testId="settings-card-take-blocks")
+        column width="100%" box-sizing="border-box" padding="6px 0"
+          if tp.blocks.length == 0
+            text "No blocked publishers" testId="settings-take-blocks-empty" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.muted padding="10px 0px"
+          for b in tp.blocks key=b.id
+            row align-items="center" gap=12 width="100%" box-sizing="border-box" padding="6px 0px" min-height=52 testId=`settings-take-block-${b.id}`
+              column flex=1 min-width=0 gap=2 align-items="flex-start"
+                text b.handle font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
+                text b.line font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted
+              button press=takeUnblock(b.id) testId=`take-unblock-${b.id}` appearance="none" aria-label=`Unblock ${b.handle}`
+                Btn(label="Unblock", primary=false, wide=false)
+      if tp.moderation != ""
+        text tp.moderation testId="settings-take-moderation" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.fg
 
 // ---------------------------------------------------------------- delete account
 

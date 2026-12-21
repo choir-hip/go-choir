@@ -516,6 +516,19 @@ component Autoradio
     // ---- takes ----
     tp
     takesDo
+    reportFor
+    reportReason
+    reportNote
+    blockFor
+    takeReportOpen
+    takeReportClose
+    takeReportPick
+    editReportNote
+    takeReportSubmit
+    takeBlockOpen
+    takeBlockCancel
+    takeBlockConfirm
+    takeUnblock
     // ---- my notebook ----
     nb
     notebookDo

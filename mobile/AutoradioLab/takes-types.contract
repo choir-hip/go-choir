@@ -11,6 +11,11 @@ shape TakeMutedRow
   handle: string
   line: string
 
+shape TakeBlockRow
+  id: string
+  handle: string
+  line: string
+
 shape TakesPageInfo
   state: string
   elapsed: string
@@ -31,3 +36,5 @@ shape TakesPageInfo
   muted: TakeMutedRow[]
   record: string
   handle: string
+  blocks: TakeBlockRow[]
+  moderation: string

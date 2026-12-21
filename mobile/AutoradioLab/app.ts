@@ -36,7 +36,7 @@ import * as pipBridge from './pip-bridge.ts';
 import { followOf } from './radio-follow.ts';
 import { retrievalServe, paperSearch } from './retrieval-live.ts';
 import * as imported from './imported.ts';
-import { act as takesAct, pageFor as takesPageFor, newOverlay as newTakes, liveEnv as takesEnv } from './take-session.ts';
+import { act as takesAct, report as takesReport, pageFor as takesPageFor, newOverlay as newTakes, liveEnv as takesEnv } from './take-session.ts';
 import * as picks from './edition-picks.ts';
 import { consentView } from './consent.ts';
 import { micPermission } from './micask.ts';
@@ -185,6 +185,8 @@ function youtubeLatestFor(address: unknown, tab: unknown, connected: boolean, au
   latestSeen = l;
   return youtubeLatest({ address: String(address ?? ''), tab: String(tab ?? ''), connected, tick: a + l, refresh });
 }
+/** The Takes env, with the radio's side of a report or a block (radio-bridge `hideTakes`) wired in. */
+const hidingEnv = (storage: unknown, native: unknown): ReturnType<typeof takesEnv> => ({ ...takesEnv(storage as never), hide: (h) => radioBridge.hideTakes(storage as never, native as never, h) });
 const takes = (): ReturnType<typeof newTakes> => (takesOverlay ??= newTakes());      // lazily: app.ts and take-session.ts import each other through api.ts, and a module-level call would run before take-session.ts is evaluated
 const sources: Sources = {
   settingsAccount: ([signedIn, tick]) => settingsAccount({ signedIn, tick }),
@@ -259,8 +261,10 @@ const sources: Sources = {
   // Recording a take releases the disposable visual track first (one audio owner at a time); audio pauses through the existing take flow.
   takesAct: ([op, arg], _s, storage, native) => {
     if (op === 'record') pipBridge.radioPiPStop(storage as never, native as never, '').catch(() => undefined);
-    return takesAct(takesEnv(storage), takes(), op, arg);
+    return takesAct(hidingEnv(storage, native), takes(), op, arg);
   },
+  // Report a take (Apple Guideline 1.2): the id, one of the six reasons, an optional note. The take leaves the held list and the run sheet at once, and the radio goes on if it was on air.
+  takesReport: ([id, reason, note], _s, storage, native) => takesReport(hidingEnv(storage, native), takes(), typeof id === 'string' ? id : '', typeof reason === 'string' ? reason : '', typeof note === 'string' ? note : ''),
   // The reader (reader.ts): the story or document in front, and what its page does to it.
   readerDocShared: ([address, acc, saved, _tick]) => readerDocShared(address, acc, saved),
   // The typed blocks of a v2 revision and its scenarios' outputs for the chosen values (texture-v2.ts: shared code, both platforms).

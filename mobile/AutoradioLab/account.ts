@@ -26,6 +26,7 @@ import { wipeFiles } from './files.ts';
 import { wipeImported, PLACES_FILE as IMPORTED_PLACES } from './imported.ts';
 import { wipePaper, CACHE_FILE as PAPER_FRONT } from './paper.ts';
 import { wipeKept, KEPT_FILE } from './takes.ts';
+import { forgetTakesOverlay } from './take-session.ts';
 import { wipeTextureEdit, PENDING_DIR as TEXTURE_PENDING } from './texture-edit.ts';
 import { MARKER as TOPICS_MARKER, forgetTopicsWrite } from './notebook-topics.ts';
 import { wipeNotebook, CACHE_FILE as NOTEBOOK_CACHE } from './notebook.ts';
@@ -79,7 +80,7 @@ export const WIPES: Wipe[] = [
   { name: 'files', run: (s) => wipeFiles(s) },
   { name: 'imported-documents', run: (s) => wipeImported(s) },
   { name: 'paper-front', run: (s) => wipePaper(s) },
-  { name: 'takes', run: (s) => wipeKept(s) },
+  { name: 'takes', run: async (s) => { forgetTakesOverlay(); await wipeKept(s); } },
   { name: 'notebook', run: (s) => wipeNotebook(s) },
   { name: 'notebook-topics', run: async (s) => { forgetTopicsWrite(); await rmAll(s, [TOPICS_MARKER]); } },                // the marker that says the topics are in the notebook
   { name: 'texture-edit', run: (s) => wipeTextureEdit(s) },                                                        // the unsent text of the Texture editor (texture-edit.ts): memory and the kept file

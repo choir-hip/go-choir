@@ -30,10 +30,11 @@ const SIGNED_IN_LINES: Record<string, string[]> = {
   'members-notebook.contract': ['out of scope: passed to the notebook source as a boolean'],
   'members-onboarding.contract': ['obOfferTask: asks the onboarding module to offer the first run (no sheet)'],
   'members-settings.contract': ['out of scope: passed to the sources as a boolean (nine uses)', '', '', '', '', '', '', '', '', 'diagnosticSend gets signedIn as a boolean (signed out shows a message, no request, no sheet)'],
-  'members-takes.contract': ['Record opens the microphone line only when signed in', 'takesDo sends only when signed in', 'takesLoadTask runs when signed in'],
+  'members-takes.contract': ['Record opens the microphone line only when signed in', 'takesDo sends only when signed in', 'takesLoadTask runs when signed in', 'takeModerateResetOnSignOut wipes open report/block sheet state when signed out (no sheet)'],
   'onboarding.contract': ['the welcome card for a signed-out listener (its sentence is keyLine for a key that could not be read)', 'the welcome card for a signed-in listener'],
   'paper.contract': ['the first-run line for a signed-in listener'],
-  'settings.contract': ['the Signed in row (already reads acs.state)', 'the Sign out button', 'the account block'],
+  'radio.contract': ['Report and Block are shown on another listener\'s take only when signed in (a display condition for two buttons, no sheet; a press is takesReport / takesAct, which say "Sign in to ..." when refused)'],
+  'settings.contract': ['the Signed in row (already reads acs.state)', 'the Sign out button', 'the account block', 'the Blocked publishers section is shown only when signed in (no sheet)'],
   'spine.contract': ['askGate: the rule\'s first input', 'sendAsk sends the URL only when signed in', 'sendAsk sends the ask only when signed in'],
 };
 
