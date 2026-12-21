@@ -462,6 +462,66 @@ third-party cloud voice models refused on 2026-11-27.
   Choir**. (The Matrix service VMs are built, not deployed; see
   [current-architecture.md](current-architecture.md).)
 
+## Coordinated Dec–Feb Horizon & "Texture All the Things" (owner, 2026-12-21)
+
+Owner direction (2026-12-21) elevating the standing campaign around one unified
+primitive and a three-month execution arc:
+
+- **Rest of December 2026 — Platform & Apps Awesome:**
+  - Close real-world polish and foundational quality across Autopaper, Autoradio
+    1.1, `choir.news`, and Kobo: rights-permitted real image sourcing (Wikimedia
+    Commons / public domain ahead of AI generation) + visible article image &
+    provenance rendering; native Exact chart pattern Textures (`BlockChart` /
+    `BlockScenario`, edge-baked only for non-Exact surfaces); the Yaegi Go ↔
+    Exact `TextureRead / TextureCheck / TextureCommit` bridge; and the
+    universal Texture-as-agent-context substrate.
+- **January 2027 — Dogfood Comms, Marketing & Autonomous Distribution (Choir/Owner First):**
+  - Get Choir's and the owner's own comms and marketing automated end-to-end as
+    live proof before packaging for others.
+  - **24/7 Interactive Live Video Broadcast (A1 content marketing):** once
+    dedicated encoder hardware arrives (~1–2 weeks; see
+    [design/autoradio-broadcast-stream-research-2026-12-21.md](design/autoradio-broadcast-stream-research-2026-12-21.md)),
+    run an Exact-authored Bloomberg-style 24/7 master stream (karaoke-synced
+    timed TTS, spliced real photography + animated Exact charts, headline rail,
+    and safe multi-platform chat steering) to HLS (`choir.news` logged-out thin
+    client) and RTMP (YouTube Live, Twitch, Kick, TikTok Live, then X).
+  - **Social Media Beats, Clipping & Participation (Apify + APIs):** start
+    under owner/Choir accounts — X "Characters" AI Discourse Beat (tracking what
+    key accounts say and omit relative to primary-source world events) and
+    TikTok reading/attributed clipping — relieving the human from being forced
+    to use social platforms directly to participate.
+- **By February 2027 — Turn-Key Org Automated Comms Package & "Texture All the Things":**
+  - **Package the January dogfood stack as a turn-key offer for organizations:**
+    an org can ingest what it needs, receive continuous text, audio, and visual
+    briefs, communicate back into the system, and automate its own comms.
+  - **Compounding pattern library:** the tools and Exact Texture patterns
+    developed for both **media synthesis (understanding)** and **synthesis
+    (creation)** become shared assets whose value scales with usage across
+    individuals and organizations.
+  - **Future high-value extension (same Exact+voice stream primitive, faster
+    loop):** scoping audience to 1-to-few and tightening latency yields a
+    **non-human-mimetic live call automaton** (interactive Exact visual/scenario
+    canvas + fast voice over WebRTC/Zoom) for sales & solutions engineering —
+    explicitly recognized as a hard four-stroke learning problem (delayed/noisy
+    outcomes, anti-Goodharting against over-promising, strict capability
+    leases).
+  - **Full unified product:** automatic newspaper and radio, **fully
+    multiway/social Autoradio**, **private hybrid-encrypted human user chat**,
+    and **"Texture all the things" (Exact Texture)**:
+    - Contrast with "Artifacts" created by chat threads: **a Texture is the
+      abstraction of the chat thread.** The prompt bar is the input, and the
+      agent's response is a verified UI change to the Exact Texture — plain text
+      on screen when that is right, and arbitrarily complex interactive
+      execution otherwise.
+    - Every persistent RLM (collapsing `desk`, `beat`, `subbeat`) carries
+      Texture tools for its own versioned self-Texture (charter/prompt, agenda,
+      objectives, predictions, results/verification, measurement, impact
+      estimations, and transclusions) under custodian write leases.
+- **Canonical 2026-12-21 design & research records:**
+  - [design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md](design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md)
+  - [design/texture-as-layout-and-visual-surface-2026-12-21.md](design/texture-as-layout-and-visual-surface-2026-12-21.md)
+  - [design/autoradio-broadcast-stream-research-2026-12-21.md](design/autoradio-broadcast-stream-research-2026-12-21.md)
+
 ## Designs that already cover parts of this
 
 Read these before writing anything new. Finding the first one late is what

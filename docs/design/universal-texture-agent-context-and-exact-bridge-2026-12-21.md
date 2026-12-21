@@ -19,6 +19,16 @@ This design compresses those layers into **one universal, addressable, versioned
 1. **Yaegi Go (the RLM runtime):** imperative reasoning, source querying, data computation, media collation, and tool staging.
 2. **Exact (the presentation & visual runtime):** declarative, statically verified, cross-platform UI, typography, interactive layout, and video scene rendering across iOS, Android, `choir.news` Web, Kobo/thin clients, and headless FFmpeg broadcast streams.
 
+### 1.1 Texture as the Abstraction of the Chat Thread (Not "Artifacts")
+
+> "Compare with 'artifacts', which are created by chat threads. A texture is the abstraction of the chat thread. Then, the prompt bar is the input, and the agent response is arbitrary UI change. Obviously that could just mean showing text on screen — and sometimes that is what happens. Other times, arbitrarily complex execution." — owner, 2026-12-21
+
+Conventional AI apps bolt "Artifacts" onto a linear chat transcript as side-pane attachments. Choir inverts that relationship:
+
+- **The Exact Texture *is* the workspace / thread.** A chat transcript is just one simple projection of a Texture, not the outer container.
+- **The prompt bar is the universal input** (text, dictation, live voice, uploads, `/skill-macros`).
+- **The agent response is a verified Exact Texture revision:** sometimes a plain-text reply on screen, and other times an arbitrarily complex UI change, interactive chart, live scenario model, transcluded edition, media clip deck, or broadcast scene — all governed by the same `Read → Check → Commit` contract.
+
 ---
 
 ## 2. Ontology Compression: Every Persistent Agent Is an RLM Bound to a Texture
@@ -91,7 +101,14 @@ Because Exact contracts are themselves Textures, reusable visual and interactive
 - Broadcast TV templates (Bloomberg-style split stage, karaoke captions, breaking-news lower thirds, headline rails)
 - Interactive mini-apps (per-user forkable tools and AppAgents)
 
-Agents import proven patterns by content address or versioned tag, fork them to propose improvements, and share verified patterns back through publication and adoption.
+Agents import proven patterns by content address or versioned tag, fork them to propose improvements, and share verified patterns back through publication and adoption. Both **media synthesis (understanding)** patterns (intake, discourse-vs-world-event diffs, briefing structures) and **synthesis (creation)** patterns (charts, interactive Exact apps, broadcast scenes, outbound comms formats) compound as shared assets whose value scales with usage — dogfooded on Choir's own comms in January and packaged turn-key for organizations in February.
+
+### 3.6 Native Exact Pattern Textures for Charts (Edge-Baked Artifacts Only When Required)
+Charts (`BlockChart`, `BlockScenario`, sparklines, comparison matrices) are authored as **native Exact pattern Textures** over Exact `<svg>` primitives driven by small, auditable typed datasets (`series`, `units`, `annotations`, `source_refs`) — **not** pre-rendered PNGs stored as primary artifacts:
+
+- **Theme & viewport native:** one ~2 KB typed dataset adapts automatically to iPhone Rothko Triad/Daylight, Dynamic Type, `choir.news` desktop broadsheets, and 1920×1080 broadcast frames.
+- **Frame-accurate video animation:** on the 24/7 stream, Exact chart patterns read `ProgramClock` (`frame = floor(sample / 1600)`) to animate reveals and highlight values in lockstep with spoken words.
+- **Edge-only rasterization:** static SVG/PNG artifacts are rendered deterministically *from* the Exact chart Texture only for surfaces that cannot run Exact (Kobo e-ink HTML, `og:image`, social-post cards, PDF).
 
 ---
 
@@ -132,7 +149,15 @@ Both upcoming product work streams plug directly into this exact substrate witho
     - **Scale-invariant aggregation:** whether 1 viewer/min or 10,000 viewers/min are chatting, intake collapses the sliding window into a fixed-size **sanitized chat digest** — selected safe viewer highlights, clustered crowd questions, aggregate sentiment/temperature signals, and candidate viewer-submitted URLs.
     - **Safe link/tip handling:** viewer-shared URLs are never rendered raw or fetched live on air; candidate tips route into a read-only research/quarantine pass so only verified claims with source provenance ever reach the broadcast.
     - **Broadcast RLM steering & two-way reply:** between segments (or on a bounded cadence), the Broadcast RLM reads the untrusted digest under taint/injection guards, projects curated viewer highlights or at-scale crowd sentiment into the Exact scene's viewer rail, lets legitimate crowd interest steer upcoming story/topic selections (within its Charter Texture, resistant to brigading), and posts verified `choir.news/pub/...` source links back into stream chat.
-  - *Status: architecture sketched only; dedicated research & compute-sizing pass (headless compositor FPS/CPU/RAM on Node B vs. dedicated encoder host, TTS word-timestamp contract, RTMP reconnect/backpressure, and YouTube/Twitch chat API quotas/moderation bounds) has not started yet.*
+  - *Status: research & sizing completed in [autoradio-broadcast-stream-research-2026-12-21.md](autoradio-broadcast-stream-research-2026-12-21.md); dedicated encoder hardware (8 vCPU / 8–16 GiB RAM, not Node B) arrives in 1–2 weeks, so software foundations (native Exact charts, Yaegi–Exact `TextureCheck`, timed 48 kHz TTS) come first.*
+- **Live Interactive Call Automaton (1-to-Few Sales / Solutions Briefing — Same Primitive, Faster Loop):**
+  - Narrowing audience (1-to-few instead of public broadcast), shortening duration (15–30 min), and tightening the feedback loop (fast voice + WebRTC/Zoom/Meet live Exact canvas) turns the exact same Exact+voice video substrate into a **non-human-mimetic live sales & solutions automaton**: no uncanny deepfake avatar, instead a live interactive Exact Texture canvas + voice that renders tailored briefs, live `BlockScenario` pricing/ROI calculators, architecture diagrams, and real demos in real time as the prospect speaks.
+  - **Hard problem in the four-stroke learning engine (explicitly noted as a future research/design challenge):** unlike CI proofs, sales outcomes are delayed, sparse, and noisy, and optimizing for short-term call warmth Goodharts into over-promising or premature discounting. Sound operation requires strict truth/capability leases (never fabricating unbuilt features or unauthorized terms), multi-horizon precommitments (verified technical accuracy, follow-up brief engagement, stage progression, closed revenue), and independent outcome settlement (CRM/calendar/payment/human audit — never self-marked).
+- **Social Media Beats, Clipping & Automated Participation (Apify + Platform APIs):**
+  - **Purpose:** relieve people from being forced to use social platforms directly to participate in social engagement — Choir reads, filters, verifies, clips, and (under explicit user leases) participates on their behalf, while users can still open social apps purely for convenience or entertainment.
+  - **X / Twitter "Characters" AI Discourse Beat:** curated watchlist of key discourse accounts ingested via Apify / platform APIs (metered on the tape, backoff on provider refusals; no algorithmic feed scraping). The Discourse RLM compares what those characters say *and do not say* against the primary-source world events Autopaper already tracks.
+  - **TikTok Reading, Attributed Clipping & Streaming:** ingest relevant creator videos + `tstt` transcripts as `world_untrusted` captures with strict creator/URL provenance; report on and clip notable videos as short attributed `BlockClip` segments with commentary and canonical links; add vertical 9:16 Exact scene layout + RTMP sink for TikTok Live alongside YouTube/Twitch/Kick.
+  - **Two-phase participation rollout:** Phase 1 runs under owner/Choir accounts (read-only intake + Autopaper/broadcast reporting + owner-approved posts/replies as January A1 content marketing); Phase 2 generalizes to per-user delegated social participation under explicit user custodian leases.
 - **Markets & Financial Data Feeds (foundations first, separate future stream):**
   - Custodian feeds for equities, macro/assets, crypto, and prediction markets emit typed structured series consumed by both a Markets Exact Texture app and the Broadcast Texture's ticker and chart panels.
 

@@ -112,7 +112,7 @@ boundaries:
   mutation_class: green for this file; each mission states its own
   authority_sources:
   - the owner's words distilled into docs/operating-contract-rationale.md (from retired docs/inbox.md)
-  - CLAUDE.md
+  - AGENTS.md
   - each station file's authority
   must_preserve:
   - every must_preserve of each station file
@@ -129,6 +129,10 @@ decisions_for_the_owner:
   options: as drafted; move the vault and backups later; other
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
+- on: 2026-12-21
+  decision: Dec–Feb coordinated horizon — platform/apps awesome in Dec, dogfood autonomous comms/marketing in Jan, turn-key org comms package + multiway social + hybrid-encrypted chat + "Texture all the things" by Feb
+  said: '"my plan is for the rest of december to get the platform and apps awesome, then focus january on comms and marketing, building autonomous systems (the live stream is a1 content marketing)... january, i get my comms and marketing together. february, we provide that package for others. so, by february, it is turn-key for an org to automate their comms with choir. they can ingest what they need, get text and audio and visual briefs continuously, communicate back into the system... the tools and patterns we develop and discover for media synthesis (understanding) and synthesis (creation) are valuable to others. and the value scales with usage... by february we will not just have choir as an automatic newspaper and radio, not only will autoradio be fully multiway/social, we will also have private hybrid encrypted human user chat, and we will have, now our key new-ish idea, texture all the things. exact texture... compare with artifacts, which are created by chat threads. a texture is the abstraction of the chat thread. then, the prompt bar is the input, and the agent response is arbitrary ui change... all rlms should have texture tools; let texture be the versioned state for all persistent agents."'
+  read_as: 'Coordinated across docs/big-picture.md and docs/design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md: (1) Rest of Dec: real rights-permitted images + visible article rendering (Slice A), Autoradio 1.1, native Exact chart pattern Textures, Yaegi-Exact TextureCheck bridge, and Texture-as-agent-context substrate; (2) Jan (dogfood on owner/Choir first): 24/7 interactive Exact+FFmpeg broadcast streaming (dedicated encoder hardware arriving in 1–2 weeks; research in docs/design/autoradio-broadcast-stream-research-2026-12-21.md) as A1 content marketing, plus Apify/social beats (X "Characters" AI Discourse Beat, TikTok reading/clipping/streaming); (3) Feb: package the January stack turn-key for organizations (custom ingest -> continuous text/audio/visual briefs -> two-way prompt/Texture control -> automated outbound comms, compounding shared understanding & creation patterns with usage), alongside multiway social Autoradio, private hybrid-encrypted human user chat, and Exact Texture as the abstraction of the chat thread. Visual Texture library (rothko_rect) stays gated behind mobile compute-bounds research; Markets data feeds stay foundations-first.'
 - on: 2026-12-20
   decision: onboarding and model configuration come right after the thin client works
   said: 'Relayed by the orchestrating agent in the session of 2026-12-20, not a verbatim owner quote: model configuration and onboarding come right after the thin client works, not delayed indefinitely. Onboarding is the ultimate fallback, and the live integration test of the Autoradio four-stroke desk and the Chatbox (text and both voice modes). Onboarding is a Texture: an interactive Exact visual survey where a person selects interests and slides them left or right for tactile intensity, using the same Gzhel horizontal-swipe primitive as K18.'
