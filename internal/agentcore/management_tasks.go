@@ -560,6 +560,9 @@ func (rt *Runtime) closeManagementTask(ctx context.Context, task types.Managemen
 	if current.State == types.ManagementTaskClosed {
 		return
 	}
+	if reason == types.TaskClosureSuperseded && current.State != types.ManagementTaskQueued {
+		return
+	}
 	if runID == "" {
 		runID = current.RunID
 	}
@@ -593,8 +596,8 @@ func (rt *Runtime) closeManagementTask(ctx context.Context, task types.Managemen
 		return
 	}
 	log.Printf("runtime: closed management task %s: %s", task.TaskID, reason)
-	if reason == types.TaskClosureExpired {
-		return // a host-minted expiry Report did no work to score
+	if reason == types.TaskClosureExpired || reason == types.TaskClosureSuperseded {
+		return // a host-minted expiry or supersede Report did no work to score
 	}
 	rt.scoreClosedTask(ctx, current, closing.RecordID)
 }

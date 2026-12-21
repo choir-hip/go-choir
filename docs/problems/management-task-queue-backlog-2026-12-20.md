@@ -1,7 +1,9 @@
 # Management task queue holds about 2,780 tasks, oldest 2.7 days (2026-12-20)
 
 Status: partly fixed in code, not deployed, not proved (K19 T0). The record's
-mutation class is green; the fix is orange (rollback: revert). Found while
+mutation class is green; the fix is orange (rollback: revert). Root cause fixed
+in code 2026-12-21 (Slice 3, red; lane, not deployed, not proved on d@e): see
+"Fix, Slice 3" below. Found while
 auditing the Yaegi RLMs
 ([textures-are-exact-and-yaegi-rlm-audit-2026-12-20](../design/textures-are-exact-and-yaegi-rlm-audit-2026-12-20.md)).
 
@@ -156,6 +158,31 @@ Even with these the backlog does not clear quickly. At the measured cost a full
 eight slots drain 44 an hour against 27 arriving: a net 17 an hour, 6.8 days for
 2,780. The per-task cost (items 4 and 5) is what has to fall, and what the
 holders line and a read of the run ledger will say.
+
+## Fix, Slice 3: Capture Desk cutover and supersede (red; rollback: revert)
+
+The 2026-12-21 live observation below shows that more slots only add contention
+to a queue that is the wrong shape: one per-poll task per arrival. Slice 3
+([design](../design/capture-desk-entity-visuals-and-exact-textures-2026-12-21.md);
+[change](../changes/2026-12-21-capture-desk-cutover-and-legacy-task-supersede.md)):
+
+1. A capture arrival mints no management task. It is stamped `routed_to:
+   capture_desk`, wakes no one, and its captures go through the Capture Desk's
+   local-region router (attach, backs, forecast surprise casts, beat sweep).
+   New arrivals add nothing to this queue.
+2. `SupersedeLegacyIntakeTasks` closes the queued host-minted intake tasks with
+   closure reason `superseded` (owner 2026-12-21: "Yes, mark old tasks
+   superseded"; K19 D3 allows it as reversible): rows kept, captures unfated and
+   delegable again, leases released, no wake, no next-task start, bounded by a
+   limit, idempotent. Running tasks and tasks management delegated are left
+   alone. Nothing calls it yet: it runs as a host call once the cutover is
+   proved on d@e, so the backlog clears in one pass instead of draining for
+   days.
+
+Still open: whether the Capture Desk's wakes carry captures to stories at the
+rate the task queue did (the live proof), who triggers the sweep on the paper,
+and the store contention under `objectgraph` reads the 2026-12-21 observation
+names, which this change does not touch.
 
 ## Remaining error
 

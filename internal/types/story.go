@@ -70,7 +70,19 @@ type CommitmentCaptures struct {
 	// commit as this record (enforce flip 13.5, host start on arrival). A
 	// record that started a task wakes no one: its captures are leased.
 	StartedTasks []string `json:"started_tasks,omitempty"`
+	// RoutedTo names the desk the arrival was routed to instead of a
+	// management task: CaptureRoutedCaptureDesk, set by the host in the
+	// arrival's own commit. Like a record that started a task, a routed
+	// record wakes no one: its captures belong to the Capture Desk's
+	// local-region router, which wakes the story and beat Textures its
+	// collisions and forecasts name.
+	RoutedTo string `json:"routed_to,omitempty"`
 }
+
+// CaptureRoutedCaptureDesk is CommitmentCaptures.RoutedTo for a capture
+// arrival the Capture Desk routes (Slice 3 cutover, 2026-12-21): the host no
+// longer mints a per-poll management task for it.
+const CaptureRoutedCaptureDesk = "capture_desk"
 
 // Why an event's captures record woke management.
 const (

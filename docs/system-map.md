@@ -113,11 +113,20 @@ not released [6][CH].
    or capture reports the same event and which story shares its topic. A
    minute later the event layer joins captures to world events with one
    more call [4].
-4. One arrival record per poll mints a management task: up to 12 captures,
-   4 at once (max 8), 10 minute deadline; queued tasks start oldest first,
-   never expire (a crash boot closes what is queued; a planned restart resumes it), and run in their own dispatcher lane. The task sees stories updated in
-   8 h and up to 12 candidate stories per capture, and must Feed a story,
-   Decline, or open a new one with a main point (20 to 240 chars) [4][3].
+4. One arrival record per poll names its captures and is stamped
+   `routed_to: capture_desk`: the host mints no management task and the record wakes
+   no one (Capture Desk cutover, 2026-12-21; built on a lane, not deployed).
+   The captures reach the world machine's local-region router (attach, backs,
+   forecast surprise casts to beats, the beat sweep), which wakes story and beat
+   Textures. The legacy per-poll task rows that are still queued stay
+   queued until `SupersedeLegacyIntakeTasks` closes them with reason `superseded`
+   (a host call, run once the cutover is proved on d@e); management's `choir.Delegate`
+   still opens tasks for residuals: up to 12 captures, 4 at once (max 8),
+   10 minute deadline, oldest first, never expiring (a crash boot closes what is
+   queued; a planned restart resumes it), in their own dispatcher lane. A task sees
+   stories updated in 8 h and up to 12 candidate stories per capture, and must
+   Feed a story, Decline, or open a new one with a main point (20 to 240
+   chars) [4][3].
 5. Texture, the sole writer of a story, writes a revision and ends the turn
    with Done, Wait, or a Cast to research [4][3].
 6. Research starts from the paper's graph (a host-built digest of up to 40

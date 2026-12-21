@@ -94,6 +94,51 @@ func (rt *Runtime) appendCaptureArrival(ctx context.Context, ownerID, computerID
 	return rt.commitCapturesRecord(ctx, req)
 }
 
+// captureDeskRoutes reports whether a captures record is one the Capture Desk
+// routes: the records the host used to start an intake task for (plain poll
+// arrivals and corroborated, unresolved, grown and released event records).
+// A record held for its event waits on the event layer, and an
+// official_single_outlet record needs a second source that only management
+// can ask research for, so both keep their old path: management is woken for
+// the latter.
+func captureDeskRoutes(rec types.CommitmentRecord) bool {
+	c := rec.Captures
+	if c == nil || len(c.Items) == 0 || c.RoutedTo != "" || len(c.StartedTasks) > 0 {
+		return false
+	}
+	if c.Held && !(c.Event != nil && c.Event.Reason == types.CaptureEventGrew) {
+		return false
+	}
+	return c.Event == nil || c.Event.Reason != types.CaptureEventOfficial
+}
+
+// stampCaptureDeskRouted marks every captures record of req as routed to the
+// Capture Desk, and recomputes the command digest when it changed one. It
+// never adds a task to req.
+func stampCaptureDeskRouted(req types.CommitInboxRecordsRequest) (types.CommitInboxRecordsRequest, error) {
+	records := append([]types.CommitmentRecord(nil), req.Records...)
+	changed := false
+	for i, rec := range records {
+		if !captureDeskRoutes(rec) {
+			continue
+		}
+		c := *rec.Captures
+		c.RoutedTo = types.CaptureRoutedCaptureDesk
+		records[i].Captures = &c
+		changed = true
+	}
+	if !changed {
+		return req, nil
+	}
+	req.Records = records
+	digest, err := store.ComputeCommitInboxRecordsDigest(req)
+	if err != nil {
+		return types.CommitInboxRecordsRequest{}, fmt.Errorf("capture arrival %s: digest routed record: %w", req.CommandID, err)
+	}
+	req.CommandDigest = digest
+	return req, nil
+}
+
 // commitCapturesRecord commits a captures record command.
 func (rt *Runtime) commitCapturesRecord(ctx context.Context, req types.CommitInboxRecordsRequest) error {
 	commit := rt.commitCaptureArrival
@@ -103,14 +148,17 @@ func (rt *Runtime) commitCapturesRecord(ctx context.Context, req types.CommitInb
 			return err
 		}
 	}
-	// Host start on arrival (enforce flip 13.5): the intake task and its
-	// opening Cast commit in the arrival's own batch. A failure to plan the
-	// task commits the plain arrival, which wakes management as before.
-	if minted, started, err := rt.withIntakeTask(ctx, req); err != nil {
-		log.Printf("capture arrival %s: no intake task minted, management is woken instead: %v", req.CommandID, err)
-	} else if started {
-		req = minted
-		ctx = withKindCustodian(ctx, "choir.management_task")
+	// Capture Desk cutover (Slice 3, 2026-12-21): an arrival mints no
+	// management task. Its captures are ingested into the world machine's
+	// local-region router off this path (ingestCapturesWorldMachine, queued by
+	// the poll and by OnCaptured), whose collisions, forecast surprises and
+	// beat lifecycle wake the story and beat Textures. The record is stamped
+	// as routed so it wakes no one; it stays on the tape as the arrival fact,
+	// and a replay of the same command stays idempotent.
+	var err error
+	req, err = stampCaptureDeskRouted(req)
+	if err != nil {
+		return err
 	}
 	if err := commit(ctx, req); err != nil {
 		return fmt.Errorf("capture arrival %s: %w", req.CommandID, err)

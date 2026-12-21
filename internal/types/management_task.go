@@ -173,6 +173,13 @@ const (
 	// oldest 70 hours old). Its captures are closed with it, never
 	// delegated again; the closing Report lists them as residuals.
 	TaskClosureExpired = "expired_in_queue"
+	// TaskClosureSuperseded closes a queued legacy intake task that the
+	// Capture Desk's local-region routing replaced (K19 D3, owner 2026-12-21:
+	// "Yes, mark old tasks superseded"). Unlike an expiry it is reversible:
+	// the row is kept, no capture is fated, so the captures are delegable again
+	// and the lease is released with the round. It wakes no one and starts no
+	// next task.
+	TaskClosureSuperseded = "superseded"
 )
 
 // ManagementTaskSystemAgentID is the provenance of the task's final Report.

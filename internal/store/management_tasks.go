@@ -67,9 +67,10 @@ const (
 //   - a support failure;
 //   - an oped_wake record (the paper's gate accepted an op-ed on a story, or
 //     rejects passed the backoff; minted by the live gate, never at a boot);
-//   - a capture arrival that is not held for its events (event layer §15)
-//     and started no task (the host starts the intake task in the arrival's
-//     own commit, enforce flip 13.5);
+//   - a capture arrival that is not held for its events (event layer §15),
+//     started no task and is not routed to the Capture Desk (the Capture
+//     Desk's local-region router owns routed arrivals since the Slice 3
+//     cutover, 2026-12-21);
 //   - a management task's final Report that is not clean and was not
 //     written by a crash boot.
 //
@@ -137,14 +138,14 @@ func RecordWakesReader(rec types.CommitmentRecord) bool {
 		// A stored Held arrival with no Event (the retired wait path wrote
 		// them) is a plain arrival; only a held event page waits.
 		held := rec.Captures.Held && rec.Captures.Event != nil
-		return !held && len(rec.Captures.StartedTasks) == 0
+		return !held && len(rec.Captures.StartedTasks) == 0 && rec.Captures.RoutedTo == ""
 	}
 	if _, fromTask := types.ManagementTaskIDOfInbox(rec.SenderInbox); fromTask && rec.Final && rec.TaskOutcome != nil {
 		stop := ""
 		if rec.Report != nil {
 			stop = rec.Report.StopReason
 		}
-		return !rec.TaskOutcome.Clean && stop != types.ClosureReasonInterruptedByRestart && stop != types.TaskClosureExpired
+		return !rec.TaskOutcome.Clean && stop != types.ClosureReasonInterruptedByRestart && stop != types.TaskClosureExpired && stop != types.TaskClosureSuperseded
 	}
 	return false
 }
@@ -496,6 +497,9 @@ func (p *taskPlan) closeTask(taskID string, rec types.CommitmentRecord) (types.C
 		return rec, inboxRefused("record %s: task %s is already closed", rec.RecordID, taskID)
 	}
 	stop := rec.Report.StopReason
+	if stop == types.TaskClosureSuperseded && row.State != types.ManagementTaskQueued {
+		return rec, inboxRefused("record %s: cannot supersede task %s in state %s", rec.RecordID, taskID, row.State)
+	}
 	outcome := types.CommitmentTaskOutcome{}
 	if rec.TaskOutcome != nil {
 		outcome = *rec.TaskOutcome
@@ -558,7 +562,7 @@ func (p *taskPlan) closeTask(taskID string, rec types.CommitmentRecord) (types.C
 	p.markRow(taskID)
 	// A crash boot's closures and an expiry sweep start nothing: the
 	// starter that follows an expiry claims the fresh work.
-	if stop != types.ClosureReasonInterruptedByRestart && stop != types.TaskClosureExpired {
+	if stop != types.ClosureReasonInterruptedByRestart && stop != types.TaskClosureExpired && stop != types.TaskClosureSuperseded {
 		if err := p.startNextQueued(taskID, rec.RecordID); err != nil {
 			return rec, err
 		}

@@ -67,7 +67,7 @@ func (s *arrivalSink) ListCaptures(context.Context, string, string, int) ([]obje
 	return nil, fmt.Errorf("not used")
 }
 
-func TestPollWithNewCapturesAppendsOneArrivalRecordAndWakesManagement(t *testing.T) {
+func TestPollWithNewCapturesAppendsOneRoutedArrivalRecordAndWakesNoOne(t *testing.T) {
 	ctx := context.Background()
 	prev := sourcefetch.SetAllowPrivateNetworkForTests(true)
 	t.Cleanup(func() { sourcefetch.SetAllowPrivateNetworkForTests(prev) })
@@ -123,10 +123,10 @@ func TestPollWithNewCapturesAppendsOneArrivalRecordAndWakesManagement(t *testing
 			woke++
 		}
 	}
-	// Enforce flip 13.5: the host starts the arrival's intake task, so the
-	// wake is the task's and management's main run is not woken.
-	if woke != 0 || len(arrival.Captures.StartedTasks) != 1 {
-		t.Fatalf("management wakes = %d, started tasks %v (%+v); want the task's wake only", woke, arrival.Captures.StartedTasks, pending)
+	// Capture Desk cutover (Slice 3): the arrival is routed to the Capture
+	// Desk's local-region router; it mints no management task and wakes no one.
+	if woke != 0 || len(arrival.Captures.StartedTasks) != 0 || arrival.Captures.RoutedTo != types.CaptureRoutedCaptureDesk {
+		t.Fatalf("management wakes = %d, started tasks %v, routed %q (%+v); want a routed arrival with no task and no wake", woke, arrival.Captures.StartedTasks, arrival.Captures.RoutedTo, pending)
 	}
 
 	// The next poll writes nothing new: no record, no wake.
