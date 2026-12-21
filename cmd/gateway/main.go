@@ -106,11 +106,22 @@ func main() {
 	// the owner's daily budgets (internal/gateway/paid_budget.go).
 	paidSpend := gateway.NewPaidSpendFromEnv()
 	handler.SetPaidSpend(paidSpend)
-	if model := strings.TrimSpace(os.Getenv("GATEWAY_IMAGE_MODEL")); model != "" {
-		if images, err := provider.NewOpenRouterImageProviderFromEnv(model); err == nil {
-			handler.SetImageProvider(images, model)
+	if spec := strings.TrimSpace(os.Getenv("GATEWAY_IMAGE_MODEL")); spec != "" {
+		quality := strings.TrimSpace(os.Getenv("GATEWAY_IMAGE_QUALITY"))
+		effort := strings.TrimSpace(os.Getenv("GATEWAY_IMAGE_REASONING_EFFORT"))
+		pool, warnings, err := provider.NewImageGenPoolFromEnv(spec, quality, effort)
+		for _, w := range warnings {
+			log.Printf("gateway: image generation warning: %s", w)
+		}
+		if err == nil {
+			handler.SetImagePool(pool)
+			var names []string
+			for _, e := range pool.Entries() {
+				names = append(names, e.Provider.Name()+"/"+e.Model)
+			}
+			log.Printf("gateway: image generation pool active: [%s]", strings.Join(names, ", "))
 		} else {
-			log.Print("gateway: image generation requires an OpenRouter key")
+			log.Printf("gateway: image generation unavailable: %v", err)
 		}
 	}
 	go paidSpend.RunSummary(context.Background())

@@ -232,6 +232,7 @@ type Handler struct {
 	paidSpend     *PaidSpend
 	imageProvider provider.ImageGenProvider
 	imageModel    string
+	imagePool     *provider.ImageGenPool
 }
 
 // StartCallTally starts the one timer that logs each closed hour of the

@@ -432,13 +432,26 @@ func (s *Service) readImageAttachment(ctx context.Context, kind, subjectID strin
 	return s.imageFields(id, variant, alt, &p)
 }
 
-func (s *Service) queuePublicationImage(publicationCanonicalID string, subject ImageSubject, allowPaid bool) {
+func (s *Service) queuePublicationImage(publicationCanonicalID, supersedesVersionID string, subject ImageSubject, allowPaid bool) {
 	if s.imageGateway == nil {
 		return
 	}
+	done, ok := s.beginPublicationImage(subject.ID)
+	if !ok {
+		return
+	}
 	go func() {
+		defer s.endPublicationImage(subject.ID, done)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
+		if prev := strings.TrimSpace(supersedesVersionID); prev != "" {
+			s.waitPublicationImage(ctx, prev)
+			if carried, err := s.carryOverPublicationImage(ctx, prev, subject); err != nil {
+				log.Printf("corpusd: artwork carryover from %s to %s failed: %v", prev, subject.ID, err)
+			} else if carried {
+				return
+			}
+		}
 		for _, entity := range storyCentralEntities(ctx, s.ogStore(), publicationCanonicalID) {
 			subject.Entities = append(subject.Entities, entity.Label)
 		}
@@ -447,6 +460,72 @@ func (s *Service) queuePublicationImage(publicationCanonicalID string, subject I
 			log.Printf("corpusd: artwork unavailable for publication version %s: %v", subject.ID, err)
 		}
 	}()
+}
+
+func (s *Service) beginPublicationImage(versionID string) (chan struct{}, bool) {
+	s.imageInFlightMu.Lock()
+	defer s.imageInFlightMu.Unlock()
+	if s.imageInFlight == nil {
+		s.imageInFlight = make(map[string]chan struct{})
+	}
+	if _, exists := s.imageInFlight[versionID]; exists {
+		return nil, false
+	}
+	done := make(chan struct{})
+	s.imageInFlight[versionID] = done
+	return done, true
+}
+
+func (s *Service) endPublicationImage(versionID string, done chan struct{}) {
+	s.imageInFlightMu.Lock()
+	if cur, ok := s.imageInFlight[versionID]; ok && cur == done {
+		delete(s.imageInFlight, versionID)
+	}
+	s.imageInFlightMu.Unlock()
+	close(done)
+}
+
+func (s *Service) waitPublicationImage(ctx context.Context, versionID string) {
+	s.imageInFlightMu.Lock()
+	done := s.imageInFlight[versionID]
+	s.imageInFlightMu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// carryOverPublicationImage copies a ready, non-tombstoned artwork attachment
+// from a superseded story version onto the new version without making a model
+// or embedder call.
+func (s *Service) carryOverPublicationImage(ctx context.Context, fromVersionID string, to ImageSubject) (bool, error) {
+	var imageID, variant, alt, provRaw string
+	err := s.store.corpus().QueryRowContext(ctx, `SELECT a.image_id,a.variant,a.alt_text,a.provenance_json
+		FROM image_attachments a JOIN image_corpus_items i USING(image_id)
+		WHERE a.subject_kind=? AND a.subject_id=? AND a.status='ready' AND NOT i.tombstone`,
+		publicationImageSubject, fromVersionID).Scan(&imageID, &variant, &alt, &provRaw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var p ImageProvenance
+	if err := json.Unmarshal([]byte(provRaw), &p); err != nil {
+		return false, nil
+	}
+	p.SourceKind = "corpus-reuse"
+	_, err = s.store.corpus().ExecContext(ctx, `INSERT INTO image_attachments
+		(subject_kind,subject_id,image_id,variant,alt_text,provenance_json,status)
+		VALUES (?,?,?,?,?,?,'ready') ON CONFLICT (subject_kind, subject_id) DO NOTHING`,
+		to.Kind, to.ID, imageID, variant, alt, mustJSON(&p))
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Service) imageCorpusLiveSet(ctx context.Context, live map[string]struct{}) error {

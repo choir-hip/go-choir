@@ -412,14 +412,18 @@ func distributionDraftImageRepairable(state string) bool {
 func (s *Service) createDistributionDraftFromResolvedSource(ctx context.Context, ownerID string, src distribution.DistributionSource, sourceKey, publicationVersionID string, req distributionCreateDraftRequest) (distribution.DistributionDraft, bool, error) {
 	draftID := distribution.NewDraftID()
 	if src.Kind == distribution.SourceTextureStory && strings.TrimSpace(publicationVersionID) != "" && distributionImageMissing(src.Image) {
-		// A texture story's publication image may finish (or be attached)
-		// after the source snapshot was resolved, e.g. the async publish
-		// path racing the publication image. Prefer the ready attachment.
+		// Wait for any in-flight publication image generation before reading
+		// the attachment so concurrent publish + distribution draft never
+		// races into a second paid image generation for the same story.
+		s.waitPublicationImage(ctx, publicationVersionID)
 		if fields := s.readImageAttachment(ctx, publicationImageSubject, publicationVersionID); fields.ImageURL != "" {
 			src.Image = toDistributionImageFields(fields)
 		}
 	}
-	if src.Image == nil && strings.TrimSpace(src.Title) != "" {
+	// Only standalone drafts without a backing publication version generate
+	// their own artwork; texture stories own image generation (and its
+	// allowPaid policy) on publication_version.
+	if src.Image == nil && strings.TrimSpace(src.Title) != "" && !(src.Kind == distribution.SourceTextureStory && strings.TrimSpace(publicationVersionID) != "") {
 		fields, err := s.ensureImage(ctx, ImageSubject{
 			Kind: "distribution_draft", ID: draftID, Title: src.Title, Description: src.Excerpt,
 		}, true)

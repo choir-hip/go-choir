@@ -39,8 +39,10 @@ type Service struct {
 	store *Store
 	// youtube lets an account purge revoke the YouTube grant upstream before its
 	// rows go (youtube.go); nil still purges the rows.
-	youtube      *YouTubeService
-	imageGateway *imageGateway
+	youtube         *YouTubeService
+	imageGateway    *imageGateway
+	imageInFlightMu sync.Mutex
+	imageInFlight   map[string]chan struct{}
 	// askVectorHook replaces the story-vector half of AskPublished (tests).
 	askVectorHook func(ctx context.Context, query string, n int) ([]askVectorHit, string)
 	// askRowFault fails a row read of AskPublished (tests).
@@ -770,7 +772,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 		allowPaid := req.PublishMode == PublishModeAuto && s.isAutopaperStory(frontPublicationMeta{
 			PublishMode: publishMode, OwnerID: publicationOwner,
 		})
-		s.queuePublicationImage(ident.CanonicalID, ImageSubject{
+		s.queuePublicationImage(ident.CanonicalID, supersedesVersionID, ImageSubject{
 			Kind: publicationImageSubject, ID: versionID, Title: req.Title,
 			Description: dekFromText(req.Content),
 		}, allowPaid)

@@ -2303,6 +2303,13 @@ in
         "CHOIR_SEARCH_HEALTH_PATH=${state.gatewayDir}/search-health.db"
         "GATEWAY_CHATGPT_MODELS=gpt-6-luna"
         "GATEWAY_CHATGPT_REASONING_EFFORT=low"
+        # Image Corpus generation pool (owner, 2026-12-21): start on
+        # chatgpt/gpt-6-luna at medium quality/reasoning (unused except as
+        # text fallback, with credits), ready to expand into a comma-separated
+        # multi-provider image pool.
+        "GATEWAY_IMAGE_MODEL=chatgpt/gpt-6-luna"
+        "GATEWAY_IMAGE_QUALITY=medium"
+        "GATEWAY_IMAGE_REASONING_EFFORT=medium"
         # Which OpenCode keys serve is policy, not a credential edit (owner,
         # 2026-10-22). Names key variables in gateway-provider.env; unlisted
         # keys never serve. Owner, 2026-11-10: a new key is in

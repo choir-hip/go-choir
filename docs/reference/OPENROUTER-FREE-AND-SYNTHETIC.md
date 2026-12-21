@@ -104,18 +104,33 @@ account has extra usage on is not recorded here.
 
 ## Editorial image generation
 
-The host gateway uses `POST /api/v1/images` with
-`OPENROUTER_API_KEY` and the operator's `GATEWAY_IMAGE_MODEL`. Corpusd reaches the
-gateway on loopback port 8084 by default. `CORPUSD_GATEWAY_URL` can supply the
-local gateway address. The gateway sends `n: 1` and
-`response_format: "b64_json"`, reads `data[0].b64_json`, checks the image signature, and records the provider's
-positive `usage.cost` in the OpenRouter daily ledger. Missing or unusable cost
-is estimated at $0.10 per attempt and counted as unpriced.
-`GATEWAY_PAID_BUDGET_OPENROUTER_USD` overrides the $5 per UTC day budget. The
-host route returns HTTP 429 once recorded spend reaches the budget. There is no default
-model. Check the vendor's image model and endpoint parameters before selecting
-one. Local tests use a fixture response. The unauthenticated endpoint probe
-returned 401 on 2026-12-19. A paid model call awaits staging proof.
+The host gateway serves `POST /provider/v1/host/images/generations` from an
+ordered image model pool parsed from `GATEWAY_IMAGE_MODEL` (comma-separated
+`provider/model` entries; bare model names default to `openrouter`), with
+`GATEWAY_IMAGE_QUALITY` and `GATEWAY_IMAGE_REASONING_EFFORT` defaulting to
+`medium`. Supported image providers:
+
+- `chatgpt/<model>` (`ChatGPTImageProvider`, `internal/provider/imagegen_chatgpt.go`):
+  uses the shared Codex OAuth token (`CHATGPT_AUTH_PATH`) on
+  `https://chatgpt.com/backend-api/codex/responses` with the hosted
+  `image_generation` tool (`quality`, `size`) and `reasoning.effort`. Verified
+  live on Node B 2026-12-21 with `gpt-6-luna` (`medium`, `1024x1024`, ~3.2 MB
+  base64 PNG returned in `response.output_item.done`).
+- `openrouter/<model>` (`OpenRouterImageProvider`, `internal/provider/imagegen.go`):
+  uses `POST /api/v1/images` with `OPENROUTER_API_KEY`, `n: 1`, and
+  `response_format: "b64_json"`.
+- `synthetic/<model>`, `river/<model>`, `opencode-go/<model>`,
+  `opencode-zen/<model>` (`OpenAICompatImageProvider`): uses each provider's
+  existing API key and OpenAI-compatible `POST <baseURL>/images/generations`.
+
+Corpusd reaches the gateway on loopback port 8084 by default
+(`CORPUSD_GATEWAY_URL`). Staging (`nix/choir-home.nix`) sets
+`GATEWAY_IMAGE_MODEL=chatgpt/gpt-6-luna`, `GATEWAY_IMAGE_QUALITY=medium`, and
+`GATEWAY_IMAGE_REASONING_EFFORT=medium`. The gateway checks per-provider
+daily budgets before calling each pool member (skipping over-budget members and
+returning HTTP 429 if all members are over budget), records spend in
+`paid-spend.json` (positive `usage.cost` when reported, else $0.10 unpriced
+estimate), and emits a K20 shadow-meter event.
 
 [OpenRouter quickstart](https://openrouter.ai/docs/quickstart)
 and [Images API guide](https://openrouter.ai/docs/guides/overview/multimodal/image-generation).
