@@ -21,7 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"time"
 
@@ -32,8 +34,8 @@ const (
 	// askQueryMaxBytes bounds the words one call may carry. A spoken ask is
 	// a sentence; the caller cuts its words to this.
 	askQueryMaxBytes = 300
-	// askDefaultLimit and askMaxLimit are how many each half is asked for; the
-	// answer holds at most twice the limit (the halves' union).
+	// askDefaultLimit and askMaxLimit are how many stories each half is asked
+	// for and how many the answer returns.
 	askDefaultLimit = 15
 	askMaxLimit     = 20
 	// askMaxPassages is the most story passages one ask's vector query reads.
@@ -49,6 +51,13 @@ const (
 	// can match too, and is dropped when its row is read, so a half asks for
 	// more than the limit and keeps the first limit stories among them.
 	askOverfetch = 3
+	// askRecencyHalfLife and askRecencyFloor bound the recency multiplier of
+	// the combined score: relevance is RRF over the two halves, multiplied by
+	// a 3-day half-life decay floored at 0.05 so a weeks-old story still
+	// appears when no fresher match exists but does not crowd out recent news.
+	askRecencyHalfLife = 72 * time.Hour
+	askRecencyFloor    = 0.05
+	askRRFK            = 60.0
 )
 
 // askDeadline bounds the whole read, the vector half and the row reads
@@ -147,8 +156,36 @@ func (s *Service) askVectors(ctx context.Context, query string, n int) ([]askVec
 	return out, note
 }
 
+// askScore combines reciprocal rank fusion over the keyword and vector halves
+// with an exponential recency multiplier on the story's update time.
+func askScore(keywordRank, vectorRank int, updatedAt, now time.Time) float64 {
+	relevance := 0.0
+	if keywordRank > 0 {
+		relevance += 1 / (askRRFK + float64(keywordRank))
+	}
+	if vectorRank > 0 {
+		relevance += 1 / (askRRFK + float64(vectorRank))
+	}
+	if relevance == 0 {
+		return 0
+	}
+	age := askRecencyHalfLife
+	if !updatedAt.IsZero() {
+		if !updatedAt.After(now) {
+			age = now.Sub(updatedAt)
+		} else {
+			age = 0
+		}
+	}
+	recency := math.Pow(0.5, float64(age)/float64(askRecencyHalfLife))
+	if recency < askRecencyFloor {
+		recency = askRecencyFloor
+	}
+	return relevance * recency
+}
+
 // AskPublished answers one ask. limit is how many stories each half is asked
-// for (default 15, at most 20).
+// for (default 15, at most 20) and how many the answer returns.
 func (s *Service) AskPublished(ctx context.Context, query string, limit int) (*PublishedAsk, error) {
 	if s == nil || s.store == nil {
 		return nil, fmt.Errorf("platform service unavailable")
@@ -287,12 +324,11 @@ func (s *Service) AskPublished(ctx context.Context, query string, limit int) (*P
 		rows[id] = &story
 		return &story
 	}
+	maxCandidates := limit * askOverfetch
 	storiesOf := func(order []string) []string {
 		var kept []string
-		for _, id := range order {
-			if len(kept) == limit {
-				break
-			}
+		n := min(len(order), maxCandidates)
+		for _, id := range order[:n] {
 			if read(id) != nil {
 				kept = append(kept, id)
 			}
@@ -307,7 +343,8 @@ func (s *Service) AskPublished(ctx context.Context, query string, limit int) (*P
 	for i, id := range vecStories {
 		vecRank[id] = i + 1
 	}
-	// The union, the two halves interleaved best first.
+	// The union of every candidate story, scored by relevance x recency and
+	// returned best first, at most limit stories.
 	seen := map[string]bool{}
 	var order []string
 	for i := 0; i < len(kwStories) || i < len(vecStories); i++ {
@@ -317,6 +354,22 @@ func (s *Service) AskPublished(ctx context.Context, query string, limit int) (*P
 				order = append(order, list[i])
 			}
 		}
+	}
+	now := time.Now()
+	if s.askNow != nil {
+		now = s.askNow()
+	}
+	now = now.UTC()
+	scores := make(map[string]float64, len(order))
+	for _, id := range order {
+		r := rows[id]
+		scores[id] = askScore(keyword[id], vecRank[id], r.UpdatedAt, now)
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		return scores[order[i]] > scores[order[j]]
+	})
+	if len(order) > limit {
+		order = order[:limit]
 	}
 	stories := make([]FrontStory, len(order))
 	for i, id := range order {

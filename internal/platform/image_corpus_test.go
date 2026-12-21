@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"image"
+	"image/color"
 	"image/jpeg"
 	"image/png"
 	"net/http"
@@ -14,7 +15,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
@@ -44,12 +44,17 @@ func TestImageCorpusLifecycle(t *testing.T) {
 	if err != nil || first.ImageProvenance == nil || !first.ImageProvenance.AI || first.ImageProvenance.SourceKind != "generated" {
 		t.Fatalf("generated: %+v, %v", first, err)
 	}
-	for _, id := range []string{"first", "second"} {
+	for _, id := range []string{"second", "third"} {
 		request.ID = id
 		got, err := f.svc.EnsureImage(ctx, request)
-		if err != nil || got.ImageURL != first.ImageURL || (id == "second" && got.ImageProvenance.SourceKind != "corpus-reuse") {
+		if err != nil || got.ImageURL != first.ImageURL || got.ImageProvenance.SourceKind != "corpus-reuse" {
 			t.Fatalf("reuse %s: %+v, %v", id, got, err)
 		}
+	}
+	// Re-reading the original AI attachment subject on publication_version is
+	// suppressed (owner ruling, 2026-12-21).
+	if got, err := f.svc.EnsureImage(ctx, ImageSubject{Kind: publicationImageSubject, ID: "first", Title: request.Title}); err != nil || got.ImageURL != "" {
+		t.Fatalf("AI attachment subject surfaced: %+v, %v", got, err)
 	}
 	for i := 0; i < 2; i++ {
 		duplicate, err := f.svc.registerCorpusImage(ctx, ImageRegistration{
@@ -65,32 +70,72 @@ func TestImageCorpusLifecycle(t *testing.T) {
 	if err := f.store.corpus().QueryRowContext(ctx, `SELECT count(*) FROM image_corpus_items`).Scan(&corpusRows); err != nil || corpusRows != 1 {
 		t.Fatalf("dedup row count: %d, %v", corpusRows, err)
 	}
-	publication := publishStoryRevision(t, f.svc, "harbor-image-corpus", 1, request.Title, "Harbor solar array.", nil)
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		bundle, err := f.svc.GetPublicationBundleByRoute(ctx, publication.RoutePath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bundle.ImageURL != "" {
-			if bundle.ImageURL != first.ImageURL || bundle.ImageAlt == "" || bundle.ImageProvenance == nil ||
-				bytes.Contains(bundle.Payload.Manifest, []byte(`"image_url"`)) {
-				t.Fatalf("bundle overlay: %+v", bundle.ImageFields)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("publication never received image artwork")
-		}
-		time.Sleep(10 * time.Millisecond)
+	pub1 := publishStoryRevision(t, f.svc, "harbor-image-corpus", 1, request.Title, "Harbor solar array.", nil)
+	// Publishing a story must not generate AI artwork or auto-attach any.
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("publishing triggered AI image generation: gateway calls = %d, want 1", got)
+	}
+	if status, exists, err := f.svc.publicationImageAttachmentStatus(ctx, pub1.PublicationVersionID); err != nil || exists {
+		t.Fatalf("publishing auto-attached artwork: status=%q exists=%v err=%v", status, exists, err)
+	}
+	// An existing AI attachment on a publication_version stays stored but is
+	// hidden from public reads (bundle, front page, HTML export).
+	firstItem, err := f.svc.readCorpusImage(ctx, first.ImageProvenance.ImageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aiProv := firstItem.provenance("generated", nil)
+	if _, err := f.store.corpus().ExecContext(ctx, `INSERT INTO image_attachments
+		(subject_kind,subject_id,image_id,variant,alt_text,provenance_json,status) VALUES (?,?,?,?,?,?,'ready')`,
+		publicationImageSubject, pub1.PublicationVersionID, first.ImageProvenance.ImageID, "web", "AI illustration", mustJSON(aiProv)); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := f.svc.GetPublicationBundleByRoute(ctx, pub1.RoutePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.ImageURL != "" || bundle.ImageProvenance != nil {
+		t.Fatalf("AI image leaked into bundle: %+v", bundle.ImageFields)
 	}
 	page, err := f.svc.ListFrontStories(ctx, 0, "")
-	if err != nil || len(page.Stories) != 1 || page.Stories[0].ImageURL != first.ImageURL {
-		t.Fatalf("front overlay: %+v, %v", page, err)
+	if err != nil || len(page.Stories) != 1 || page.Stories[0].ImageURL != "" {
+		t.Fatalf("front leaked AI image: %+v, %v", page, err)
 	}
-	export, err := f.svc.ExportPublicationByRoute(ctx, publication.RoutePath, "html")
-	if err != nil || !strings.Contains(export.Content, first.ImageURL) {
-		t.Fatalf("published HTML export is missing artwork: %v", err)
+	export, err := f.svc.ExportPublicationByRoute(ctx, pub1.RoutePath, "html")
+	if err != nil || strings.Contains(export.Content, first.ImageURL) {
+		t.Fatalf("published HTML export leaked AI artwork: %v", err)
+	}
+	// Researched rights-permitted images remain visible once attached, and are
+	// overlaid on the bundle, front page and HTML export.
+	real, err := f.svc.registerCorpusImage(ctx, ImageRegistration{
+		Rights: imagecorpus.Rights{Kind: "cc0", Attribution: "Test photo"},
+		Data:   corpusTestPNGSeed(t, 47), Title: request.Title,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	realProv := real.provenance("source-licensed", nil)
+	if _, err := f.store.corpus().ExecContext(ctx, `UPDATE image_attachments SET image_id=?,variant='web',alt_text=?,provenance_json=?,status='ready'
+		WHERE subject_kind=? AND subject_id=?`, real.Asset.ID(), "Harbor photo", mustJSON(realProv),
+		publicationImageSubject, pub1.PublicationVersionID); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err = f.svc.GetPublicationBundleByRoute(ctx, pub1.RoutePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.ImageURL == "" || bundle.ImageProvenance == nil || bundle.ImageProvenance.AI ||
+		bundle.ImageProvenance.Rights != "cc0" || bundle.ImageURL == first.ImageURL ||
+		bytes.Contains(bundle.Payload.Manifest, []byte(`"image_url"`)) {
+		t.Fatalf("real image bundle overlay: %+v", bundle.ImageFields)
+	}
+	page, err = f.svc.ListFrontStories(ctx, 0, "")
+	if err != nil || len(page.Stories) != 1 || page.Stories[0].ImageURL != bundle.ImageURL {
+		t.Fatalf("real image front overlay: %+v, %v", page, err)
+	}
+	export, err = f.svc.ExportPublicationByRoute(ctx, pub1.RoutePath, "html")
+	if err != nil || !strings.Contains(export.Content, bundle.ImageURL) {
+		t.Fatalf("published HTML export is missing real artwork: %v", err)
 	}
 	for _, ns := range DefaultArtifactGCActiveNamespaces {
 		if ns == imageCorpusNamespace {
@@ -98,7 +143,7 @@ func TestImageCorpusLifecycle(t *testing.T) {
 		}
 	}
 	live := map[string]struct{}{}
-	if err := f.svc.imageCorpusLiveSet(ctx, live); err != nil || len(live) != 4 {
+	if err := f.svc.imageCorpusLiveSet(ctx, live); err != nil || len(live) != 8 {
 		t.Fatalf("corpus GC live set has %d digests: %v", len(live), err)
 	}
 	if count := calls.Load(); count != 1 {
@@ -216,11 +261,72 @@ func TestImageCorpusVectorRepair(t *testing.T) {
 
 func corpusTestPNG(t *testing.T) []byte {
 	t.Helper()
+	return corpusTestPNGSeed(t, 40)
+}
+
+func corpusTestPNGSeed(t *testing.T, width int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, 20))
+	c := color.RGBA{R: uint8(width * 5), G: uint8(width), B: 120, A: 255}
+	for x := 0; x < width; x++ {
+		for y := 0; y < 20; y++ {
+			img.SetRGBA(x, y, c)
+		}
+	}
 	var data bytes.Buffer
-	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 40, 20))); err != nil {
+	if err := png.Encode(&data, img); err != nil {
 		t.Fatal(err)
 	}
 	return data.Bytes()
+}
+
+// A publication_version read returns researched rights-permitted images and
+// suppresses AI-generated corpus items (owner ruling, 2026-12-21).
+func TestPublicationImageAttachmentReturnsOnlyNonAI(t *testing.T) {
+	ctx := context.Background()
+	f := newVecFixture(t)
+	if err := f.svc.StartImageCorpus(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name   string
+		rights imagecorpus.Rights
+		want   bool
+	}{
+		{"cc0", imagecorpus.Rights{Kind: "cc0", Attribution: "Public domain photo"}, true},
+		{"cc-by", imagecorpus.Rights{Kind: "cc-by", Attribution: "Jane / CC BY 4.0", Creator: "Jane",
+			License: "CC BY 4.0", LicenseURL: "https://creativecommons.org/licenses/by/4.0/", SourceURL: "https://commons.wikimedia.org/wiki/File:Jane.jpg"}, true},
+		{"owner-uploaded", imagecorpus.Rights{Kind: "owner-uploaded", Attribution: "Owner upload"}, true},
+		{"source-licensed", imagecorpus.Rights{Kind: "source-licensed", Attribution: "Joe / CC BY-SA 4.0", Creator: "Joe",
+			License: "CC BY-SA 4.0", LicenseURL: "https://creativecommons.org/licenses/by-sa/4.0/", SourceURL: "https://commons.wikimedia.org/wiki/File:Joe.jpg"}, true},
+		{"generated", imagecorpus.Rights{Kind: "generated", Attribution: "AI illustration generated by Choir",
+			AI: true, Disclosure: imagecorpus.Disclosure, Provider: "chatgpt", Model: "gpt-6-luna", PromptSHA: strings.Repeat("a", 64)}, false},
+	}
+	for i, tc := range cases {
+		item, err := f.svc.registerCorpusImage(ctx, ImageRegistration{
+			Rights: tc.rights, Data: corpusTestPNGSeed(t, 41+i), Title: "Harbor solar array " + tc.name,
+		})
+		if err != nil {
+			t.Fatalf("%s register: %v", tc.name, err)
+		}
+		subjectID := "rights-" + tc.name
+		p := item.provenance("source-licensed", nil)
+		if _, err := f.store.corpus().ExecContext(ctx, `INSERT INTO image_attachments
+			(subject_kind,subject_id,image_id,variant,alt_text,provenance_json,status) VALUES (?,?,?,?,?,?,'ready')`,
+			publicationImageSubject, subjectID, item.Asset.ID(), "web", "alt-"+tc.name, mustJSON(p)); err != nil {
+			t.Fatal(err)
+		}
+		fields := f.svc.readImageAttachment(ctx, publicationImageSubject, subjectID)
+		if tc.want {
+			if fields.ImageURL == "" || fields.ImageAlt != "alt-"+tc.name || fields.ImageProvenance == nil ||
+				fields.ImageProvenance.AI || fields.ImageProvenance.ImageID != item.Asset.ID() ||
+				fields.ImageProvenance.Rights != tc.rights.Kind {
+				t.Fatalf("%s attachment read = %+v", tc.name, fields)
+			}
+		} else if fields.ImageURL != "" || fields.ImageProvenance != nil {
+			t.Fatalf("AI attachment leaked for %s: %+v", tc.name, fields)
+		}
+	}
 }
 
 func TestImageCorpusHTTP(t *testing.T) {

@@ -114,6 +114,8 @@ Charts (`BlockChart`, `BlockScenario`, sparklines, comparison matrices) are auth
 
 ## 4. Code-First Media & Rights-Permitted Visual Pipeline
 
+**Owner ruling (2026-12-21):** Autopaper stories never get automatic AI-generated illustrations. Real rights-permitted images (Wikipedia/Wikimedia Commons and other verified sources) are researched by the research desk; the Texture agent includes them alongside the other visuals it creates (charts, graphs, motion, interactivity) in the Texture's Exact code. `corpusd` no longer starts an automatic AI image backfill, publishing carries over only an existing non-AI attachment, and `publication_version` reads suppress `ai_generated` corpus items; existing stored rows are kept, not deleted.
+
 ### 4.1 Honest Baseline (`origin/main` at `f22702d62`)
 Two concrete gaps exist today and must be closed before expanding visual ambition:
 
@@ -124,13 +126,13 @@ Two concrete gaps exist today and must be closed before expanding visual ambitio
 Visual assets for articles, interactive apps, and broadcast video follow a strict preference order:
 
 1. **Rights-permitted real media & approved institutional graphics (primary for journalism):**
-   - Automated collectors feeding `POST /api/platform/images/register` / `image_corpus` from verified public-domain and open-license sources (Wikimedia Commons, NASA/NOAA/US federal public domain, Library of Congress, Openverse CC0/CC-BY, rights-cleared institutional feeds, owner uploads).
+   - Automated collectors feeding `POST /api/platform/images/register` / `image_corpus` from verified public-domain and open-license sources (Wikimedia Commons/Wikipedia, NASA/NOAA/US federal public domain, Library of Congress, Openverse CC0/CC-BY, rights-cleared institutional feeds, owner uploads), researched by the research desk and attached by the Texture agent.
    - Every item stores mandatory `rights`, `creator`, `license_name`, `license_url`, `source_url`, and `attribution_text`, semantically indexed for reuse across stories.
 2. **Code-generated visuals authored in Exact (+ FFmpeg for motion/video):**
    - Data charts, maps, diagrams, comparison matrices, pull-quote/headline cards, Rothko color-field compositions, and animated transitions written as verifiable Exact pattern Textures.
    - Cheaper, sharper, infinitely resolvable, and directly bound to structured story/market data.
-3. **AI image/video generation (selective fallback / creative technique):**
-   - Used when real rights-permitted media does not exist and an illustrative plate adds value, always carrying `ai_generated: true` and explicit disclosure.
+3. **AI image/video generation (not automatic on Autopaper; selective fallback / creative technique elsewhere):**
+   - Never auto-attached to Autopaper stories. Only where explicitly requested or on non-Autopaper surfaces, and always carrying `ai_generated: true` and explicit disclosure.
 
 ### 4.3 Visible Rendering & Attribution Contract
 Every reader surface (Autopaper web, Autoradio Paper & Reader, Kobo e-ink, 24/7 Broadcast video) renders attached story media with crisp, non-intrusive provenance/attribution (creator + license for CC/public-domain photography; clear disclosure for AI-generated art).
@@ -171,8 +173,7 @@ Both upcoming product work streams plug directly into this exact substrate witho
 Build one verifiable slice at a time; do not open parallel rewrites:
 
 1. **Slice A — Real Images & Visible Rendering (immediate visible payoff):**
-   - Wire rights-permitted real-image sourcing (starting with Wikimedia Commons / public-domain sources) ahead of AI generation in `image_corpus`.
-   - Render `image_url` + provenance attribution in `choir.news` Autopaper/Landing and Autoradio Paper/Reader.
+   - Wire rights-permitted real-image sourcing (Wikipedia/Wikimedia Commons and other public-domain sources) through the research desk and Texture agent, with no automatic AI illustrations on Autopaper stories, and render `image_url` + provenance attribution in `choir.news` Autopaper/Landing and Autoradio Paper/Reader.
 2. **Slice B — Yaegi ↔ Exact `TextureCheck` Prototype:**
    - Expose `choir.TextureRead / TextureCheck / TextureCommit` for `choir.texture_doc.v2` data + a narrow verified subset of Exact contract authoring, with compiler diagnostics returned directly to the Yaegi cell.
    - Seed the first 3 reusable Exact pattern Textures (`autopaper-article`, `chart-panel`, `broadcast-stage`).

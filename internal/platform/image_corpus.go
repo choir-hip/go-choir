@@ -286,6 +286,9 @@ func (s *Service) lookupCorpusImage(ctx context.Context, query string) (corpusIm
 
 // StartImageCorpus closes unfinished work and readies the image vector table
 // before the listener can accept requests. Boot never resumes a prior claim.
+// It starts no background AI image generation: owner ruling, 2026-12-21
+// (Autopaper stories never get automatic AI illustrations; researched real
+// images are registered and attached explicitly).
 func (s *Service) StartImageCorpus(ctx context.Context, gatewayURL string) error {
 	if _, err := s.store.corpus().ExecContext(ctx, `UPDATE image_attachments
 		SET status='failed',error='interrupted by a restart',updated_at=NOW() WHERE status='pending'`); err != nil {
@@ -302,9 +305,6 @@ func (s *Service) StartImageCorpus(ctx context.Context, gatewayURL string) error
 	s.imageGateway = newImageGateway(gatewayURL)
 	if s.wikimedia == nil {
 		s.wikimedia = newWikimediaClient()
-	}
-	if s.imageGateway != nil {
-		s.startImageBackfill(ctx)
 	}
 	return nil
 }
@@ -433,10 +433,17 @@ func (s *Service) imageFields(id, variant, alt string, p *ImageProvenance) Image
 
 func (s *Service) readImageAttachment(ctx context.Context, kind, subjectID string) ImageFields {
 	var id, variant, alt, raw string
-	err := s.store.corpus().QueryRowContext(ctx, `SELECT a.image_id,a.variant,a.alt_text,a.provenance_json
+	query := `SELECT a.image_id,a.variant,a.alt_text,a.provenance_json
 		FROM image_attachments a JOIN image_corpus_items i USING(image_id)
-		WHERE a.subject_kind=? AND a.subject_id=? AND a.status='ready' AND NOT i.tombstone`,
-		kind, subjectID).Scan(&id, &variant, &alt, &raw)
+		WHERE a.subject_kind=? AND a.subject_id=? AND a.status='ready' AND NOT i.tombstone`
+	if kind == publicationImageSubject {
+		// Owner ruling, 2026-12-21: Autopaper stories never show automatic
+		// AI-generated illustrations. Existing generated rows stay stored;
+		// they are filtered from reads while researched real images remain
+		// visible.
+		query += ` AND NOT i.ai_generated AND i.rights <> 'generated'`
+	}
+	err := s.store.corpus().QueryRowContext(ctx, query, kind, subjectID).Scan(&id, &variant, &alt, &raw)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			log.Printf("corpusd: image attachment read: %v", err)
@@ -447,37 +454,28 @@ func (s *Service) readImageAttachment(ctx context.Context, kind, subjectID strin
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
 		return ImageFields{}
 	}
+	if kind == publicationImageSubject && (p.AI || p.Rights == "generated") {
+		return ImageFields{}
+	}
 	return s.imageFields(id, variant, alt, &p)
 }
 
-func (s *Service) queuePublicationImage(publicationCanonicalID, supersedesVersionID string, subject ImageSubject, allowPaid bool) {
-	if s.imageGateway == nil {
+// queuePublicationImage carries an existing non-AI artwork attachment from a
+// superseded story version onto the new version. Owner ruling, 2026-12-21:
+// publishing never generates AI illustrations or attaches artwork on its own;
+// researched real images are registered and attached explicitly.
+func (s *Service) queuePublicationImage(supersedesVersionID string, subject ImageSubject) {
+	prev := strings.TrimSpace(supersedesVersionID)
+	if prev == "" {
 		return
 	}
-	done, ok := s.beginPublicationImage(subject.ID)
-	if !ok {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if carried, err := s.carryOverPublicationImage(ctx, prev, subject); err != nil {
+		log.Printf("corpusd: artwork carryover from %s to %s failed: %v", prev, subject.ID, err)
+	} else if !carried {
 		return
 	}
-	go func() {
-		defer s.endPublicationImage(subject.ID, done)
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if prev := strings.TrimSpace(supersedesVersionID); prev != "" {
-			s.waitPublicationImage(ctx, prev)
-			if carried, err := s.carryOverPublicationImage(ctx, prev, subject); err != nil {
-				log.Printf("corpusd: artwork carryover from %s to %s failed: %v", prev, subject.ID, err)
-			} else if carried {
-				return
-			}
-		}
-		for _, entity := range storyCentralEntities(ctx, s.ogStore(), publicationCanonicalID) {
-			subject.Entities = append(subject.Entities, entity.Label)
-		}
-		if _, err := s.ensureImage(ctx, subject, allowPaid); err != nil {
-			// Subject text, provider body and bytes stay out of logs.
-			log.Printf("corpusd: artwork unavailable for publication version %s: %v", subject.ID, err)
-		}
-	}()
 }
 
 func (s *Service) beginPublicationImage(versionID string) (chan struct{}, bool) {
@@ -516,14 +514,15 @@ func (s *Service) waitPublicationImage(ctx context.Context, versionID string) {
 	}
 }
 
-// carryOverPublicationImage copies a ready, non-tombstoned artwork attachment
-// from a superseded story version onto the new version without making a model
-// or embedder call.
+// carryOverPublicationImage copies a ready, non-tombstoned, non-AI artwork
+// attachment from a superseded story version onto the new version without
+// making a model or embedder call.
 func (s *Service) carryOverPublicationImage(ctx context.Context, fromVersionID string, to ImageSubject) (bool, error) {
 	var imageID, variant, alt, provRaw string
 	err := s.store.corpus().QueryRowContext(ctx, `SELECT a.image_id,a.variant,a.alt_text,a.provenance_json
 		FROM image_attachments a JOIN image_corpus_items i USING(image_id)
-		WHERE a.subject_kind=? AND a.subject_id=? AND a.status='ready' AND NOT i.tombstone`,
+		WHERE a.subject_kind=? AND a.subject_id=? AND a.status='ready' AND NOT i.tombstone
+		AND NOT i.ai_generated AND i.rights <> 'generated'`,
 		publicationImageSubject, fromVersionID).Scan(&imageID, &variant, &alt, &provRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -533,6 +532,9 @@ func (s *Service) carryOverPublicationImage(ctx context.Context, fromVersionID s
 	}
 	var p ImageProvenance
 	if err := json.Unmarshal([]byte(provRaw), &p); err != nil {
+		return false, nil
+	}
+	if p.AI || p.Rights == "generated" {
 		return false, nil
 	}
 	p.SourceKind = "corpus-reuse"

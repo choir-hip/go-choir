@@ -75,6 +75,32 @@ func canonicalOfDoc(t *testing.T, doc string) string {
 	return ident.CanonicalID
 }
 
+// setAskStoryPublishedAt makes a published version's story row carry a chosen
+// UpdatedAt (frontRow reads version published_at first; this keeps fixtures
+// deterministic without sleep).
+func setAskStoryPublishedAt(t *testing.T, store *Store, versionID string, at time.Time) {
+	t.Helper()
+	res, err := store.corpus().Exec(`UPDATE og_objects
+		SET metadata = jsonb_set(metadata::jsonb, '{published_at}', to_jsonb(?::text))::text
+		WHERE object_kind='choir.publication_version' AND metadata::jsonb->>'publication_version_id' = ?`,
+		at.UTC().Format(time.RFC3339Nano), versionID)
+	if err != nil {
+		t.Fatalf("set published_at: %v", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("set published_at rows = %d, err = %v", n, err)
+	}
+}
+
+func publishAskStoryAt(t *testing.T, f *vecFixture, doc, title, body string, at time.Time) *PublishTextureResponse {
+	t.Helper()
+	pub := publishStoryRevision(t, f.svc, doc, 1, title, body, nil)
+	if !at.IsZero() {
+		setAskStoryPublishedAt(t, f.store, pub.PublicationVersionID, at)
+	}
+	return pub
+}
+
 func TestAskPublishedKeywordHalfFindsTheStoriesWithRanks(t *testing.T) {
 	f := newFrontFixture(t)
 	publishStoryRevision(t, f.svc, "doc-taiwan", 1, "Taiwan weighs a chip export rule", "Taipei weighs a rule on chip exports. Taiwan officials spoke on Monday.", nil)
@@ -530,6 +556,79 @@ func TestAskPublishedAFailingVectorHalfKeepsTheKeywordRows(t *testing.T) {
 	got, err := f.svc.AskPublished(context.Background(), "harbor", 5)
 	if err != nil || askByTitle(got, "Harbor reopens") == nil || !strings.Contains(got.Vector, "connection refused") {
 		t.Fatalf("(P14) err %v rows %v vector %q", err, askTitles(got), got.Vector)
+	}
+}
+
+// (P16) Recency weighting: fresh stories outrank multi-week-old stories of
+// similar relevance, a fresh story outside the raw BM25 top-limit still makes
+// the returned limit ahead of stale stories, and old-only niche matches are
+// still returned.
+func TestAskPublishedRecencyRanksFreshAheadOfStale(t *testing.T) {
+	f := newVecFixture(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	f.svc.askNow = func() time.Time { return now }
+	f.svc.askVectorHook = func(context.Context, string, int) ([]askVectorHit, string) { return nil, "off" }
+	body := "Harbor harbor harbor storm report."
+	publishAskStoryAt(t, f, "doc-stale-60", "Harbor report sixty", body, now.Add(-60*24*time.Hour))
+	publishAskStoryAt(t, f, "doc-stale-30", "Harbor report thirty", body, now.Add(-30*24*time.Hour))
+	publishAskStoryAt(t, f, "doc-fresh-2d", "Harbor report twoday", body, now.Add(-48*time.Hour))
+	publishAskStoryAt(t, f, "doc-fresh-6h", "Harbor report sixhour", body, now.Add(-6*time.Hour))
+	got, err := f.svc.AskPublished(context.Background(), "harbor", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles := askTitles(got)
+	if len(titles) != 4 || titles[0] != "Harbor report sixhour" || titles[1] != "Harbor report twoday" {
+		t.Fatalf("(P16) fresh stories did not lead: %v", titles)
+	}
+	if askByTitle(got, "Harbor report thirty") == nil || askByTitle(got, "Harbor report sixty") == nil {
+		t.Fatalf("(P16) stale stories vanished: %v", titles)
+	}
+}
+
+func TestAskPublishedFreshStoryOutsideRawTopLimitSurfaces(t *testing.T) {
+	f := newVecFixture(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	f.svc.askNow = func() time.Time { return now }
+	f.svc.askVectorHook = func(context.Context, string, int) ([]askVectorHit, string) { return nil, "off" }
+	oldAt := now.Add(-45 * 24 * time.Hour)
+	for i := 0; i < 21; i++ {
+		publishAskStoryAt(t, f, fmt.Sprintf("doc-old-%02d", i),
+			fmt.Sprintf("Harbor old %d", i), "harbor harbor", oldAt)
+	}
+	publishAskStoryAt(t, f, "doc-fresh-rank", "Fresh harbor report",
+		"A fresh report mentions harbor once today.", now.Add(-6*time.Hour))
+	got, err := f.svc.AskPublished(context.Background(), "harbor", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Stories) != 10 {
+		t.Fatalf("(P16) returned %d stories, want limit 10: %v", len(got.Stories), askTitles(got))
+	}
+	fresh := askByTitle(got, "Fresh harbor report")
+	if fresh == nil || fresh.KeywordRank != 22 {
+		t.Fatalf("(P16) fresh rank-22 story missing or wrong rank: %+v (%v)", fresh, askTitles(got))
+	}
+	if got.Stories[0].Title != "Fresh harbor report" {
+		t.Fatalf("(P16) fresh story did not rank first over 45-day-old stories: %v", askTitles(got))
+	}
+}
+
+func TestAskPublishedOldOnlyNicheStillReturnsMatches(t *testing.T) {
+	f := newVecFixture(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	f.svc.askNow = func() time.Time { return now }
+	f.svc.askVectorHook = func(context.Context, string, int) ([]askVectorHit, string) { return nil, "off" }
+	publishAskStoryAt(t, f, "doc-niche-a", "Harbor lighthouse storm", "harbor harbor", now.Add(-45*24*time.Hour))
+	publishAskStoryAt(t, f, "doc-niche-b", "Harbor ferry closure", "harbor harbor", now.Add(-60*24*time.Hour))
+	publishAskStoryAt(t, f, "doc-other", "Canal dredged", "canal canal", now.Add(-6*time.Hour))
+	got, err := f.svc.AskPublished(context.Background(), "harbor", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Stories) != 2 || askByTitle(got, "Harbor lighthouse storm") == nil ||
+		askByTitle(got, "Harbor ferry closure") == nil || askByTitle(got, "Canal dredged") != nil {
+		t.Fatalf("(P16) old-only niche matches: %v", askTitles(got))
 	}
 }
 

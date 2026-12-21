@@ -5,8 +5,9 @@ package platform
 //  W1 CC0 / public-domain images are not accepted, or are stored as AI.
 //  W2 CC BY / CC BY-SA images keep HTML in the creator or lose attribution.
 //  W3 Non-free, NC, ND, GFDL-only, missing-license, SVG or tiny images are used.
-//  W4 EnsureImage generates paid artwork before trying corpus reuse or Wikimedia,
-//     or does not fall back to generation when Wikimedia has no match or fails.
+//  W4 EnsureImage (explicit API; automatic publication never calls it now)
+//     generates paid artwork before trying corpus reuse or Wikimedia, or does
+//     not fall back to generation when Wikimedia has no match or fails.
 //  W5 Fixtures or unit tests reach the live Wikimedia network.
 
 import (
@@ -240,18 +241,18 @@ func TestWikimediaRejectsUnsuitableCandidates(t *testing.T) { // W3
 		"license url nc": mutate(func(f *wmFile) {
 			f.LicenseURL = "https://creativecommons.org/licenses/by-nc/4.0"
 		}),
-		"cc by 1.0":      mutate(func(f *wmFile) { f.License, f.LicenseURL = "CC BY 1.0", "https://creativecommons.org/licenses/by/1.0" }),
-		"svg":            mutate(func(f *wmFile) { f.MIME = "image/svg+xml" }),
-		"tiff":           mutate(func(f *wmFile) { f.MIME = "image/tiff" }),
-		"pdf":            mutate(func(f *wmFile) { f.MIME = "application/pdf" }),
-		"video":          mutate(func(f *wmFile) { f.MIME = "video/webm" }),
-		"tiny":           mutate(func(f *wmFile) { f.Width, f.Height = 300, 200 }),
-		"short":          mutate(func(f *wmFile) { f.Width, f.Height = 2000, 300 }),
-		"banner":         mutate(func(f *wmFile) { f.Width, f.Height = 3000, 1000 }),
-		"tall portrait":  mutate(func(f *wmFile) { f.Width, f.Height = 800, 2400 }),
-		"no creator":     mutate(func(f *wmFile) { f.Artist = "" }),
-		"unknown author": mutate(func(f *wmFile) { f.Artist = "<i>Unknown</i>" }),
-		"restricted":     mutate(func(f *wmFile) { f.Extra = map[string]string{"Restrictions": "personality"} }),
+		"cc by 1.0":          mutate(func(f *wmFile) { f.License, f.LicenseURL = "CC BY 1.0", "https://creativecommons.org/licenses/by/1.0" }),
+		"svg":                mutate(func(f *wmFile) { f.MIME = "image/svg+xml" }),
+		"tiff":               mutate(func(f *wmFile) { f.MIME = "image/tiff" }),
+		"pdf":                mutate(func(f *wmFile) { f.MIME = "application/pdf" }),
+		"video":              mutate(func(f *wmFile) { f.MIME = "video/webm" }),
+		"tiny":               mutate(func(f *wmFile) { f.Width, f.Height = 300, 200 }),
+		"short":              mutate(func(f *wmFile) { f.Width, f.Height = 2000, 300 }),
+		"banner":             mutate(func(f *wmFile) { f.Width, f.Height = 3000, 1000 }),
+		"tall portrait":      mutate(func(f *wmFile) { f.Width, f.Height = 800, 2400 }),
+		"no creator":         mutate(func(f *wmFile) { f.Artist = "" }),
+		"unknown author":     mutate(func(f *wmFile) { f.Artist = "<i>Unknown</i>" }),
+		"restricted":         mutate(func(f *wmFile) { f.Extra = map[string]string{"Restrictions": "personality"} }),
 		"non-free":           mutate(func(f *wmFile) { f.Extra = map[string]string{"NonFree": "true"} }),
 		"non-free 1":         mutate(func(f *wmFile) { f.Extra = map[string]string{"NonFree": "1"} }),
 		"non-free yes":       mutate(func(f *wmFile) { f.Extra = map[string]string{"NonFree": "yes"} }),
@@ -264,12 +265,12 @@ func TestWikimediaRejectsUnsuitableCandidates(t *testing.T) { // W3
 		"cc0 non-commercial": mutate(func(f *wmFile) { f.License, f.LicenseURL = "CC0 non-commercial", "" }),
 		"pd non-commercial":  mutate(func(f *wmFile) { f.License, f.LicenseURL = "Public domain non-commercial", "" }),
 		"pd-nc":              mutate(func(f *wmFile) { f.License, f.LicenseURL = "PD-NC", "" }),
-		"cc0 fair use":         mutate(func(f *wmFile) { f.License, f.LicenseURL = "CC0 fair use", "" }),
-		"cc0 nc dot":           mutate(func(f *wmFile) { f.License, f.LicenseURL = "CC0 NC.", "" }),
-		"pd-nd dot":            mutate(func(f *wmFile) { f.License, f.LicenseURL = "PD-ND.", "" }),
-		"cc0 fair use dot":     mutate(func(f *wmFile) { f.License, f.LicenseURL = "CC0 fair use.", "" }),
-		"pd all rights dot":    mutate(func(f *wmFile) { f.License, f.LicenseURL = "Public domain all rights reserved.", "" }),
-		"pd by license url":    mutate(func(f *wmFile) { f.License, f.LicenseURL = "Public domain", ccBYURL }),
+		"cc0 fair use":       mutate(func(f *wmFile) { f.License, f.LicenseURL = "CC0 fair use", "" }),
+		"cc0 nc dot":         mutate(func(f *wmFile) { f.License, f.LicenseURL = "CC0 NC.", "" }),
+		"pd-nd dot":          mutate(func(f *wmFile) { f.License, f.LicenseURL = "PD-ND.", "" }),
+		"cc0 fair use dot":   mutate(func(f *wmFile) { f.License, f.LicenseURL = "CC0 fair use.", "" }),
+		"pd all rights dot":  mutate(func(f *wmFile) { f.License, f.LicenseURL = "Public domain all rights reserved.", "" }),
+		"pd by license url":  mutate(func(f *wmFile) { f.License, f.LicenseURL = "Public domain", ccBYURL }),
 		"pd foreign url":     mutate(func(f *wmFile) { f.License, f.LicenseURL = "Public domain", "https://example.com/all-rights-reserved" }),
 		"cc by foreign url":  mutate(func(f *wmFile) { f.License, f.LicenseURL = "CC BY 4.0", "https://example.com/custom" }),
 		"cc by bad scheme":   mutate(func(f *wmFile) { f.License, f.LicenseURL = "CC BY 4.0", "javascript:alert(1)" }),
@@ -414,6 +415,42 @@ func TestEnsureImageOrderCorpusThenWikimediaThenGeneration(t *testing.T) { // W4
 			t.Fatalf("reuse-only miss generated: %+v, %v, %d", empty, err, gen.Load())
 		}
 	})
+}
+
+// W6: a researched Wikimedia image attached to a publication_version is
+// visible to publication reads, while an explicit AI-generated attachment on a
+// publication_version is suppressed (owner ruling, 2026-12-21).
+func TestWikimediaRealImageVisibleOnPublicationVersionWhileAIHidden(t *testing.T) {
+	ctx := context.Background()
+	f := newVecFixture(t)
+	ws := newWMServer(t, 200, func(string) []wmFile {
+		return []wmFile{goodWMFile("Harbor solar array", "CC BY 4.0", ccBYURL, "Jane")}
+	}, wmJPEG(t))
+	f.svc.wikimedia = ws.client()
+	var gen atomic.Int32
+	if err := f.svc.StartImageCorpus(t.Context(), wmGateway(t, &gen).URL); err != nil {
+		t.Fatal(err)
+	}
+	real, err := f.svc.EnsureImage(ctx, ImageSubject{Kind: publicationImageSubject, ID: "real-1", Title: "Harbor solar array"})
+	if err != nil || real.ImageURL == "" || real.ImageProvenance == nil || real.ImageProvenance.AI {
+		t.Fatalf("real EnsureImage: %+v, %v", real, err)
+	}
+	got := f.svc.readImageAttachment(ctx, publicationImageSubject, "real-1")
+	if got.ImageURL != real.ImageURL || got.ImageProvenance == nil || got.ImageProvenance.AI || got.ImageProvenance.Rights != "cc-by" {
+		t.Fatalf("real publication read: %+v", got)
+	}
+	wsDown := newWMServer(t, 502, func(string) []wmFile { return nil }, nil)
+	f.svc.wikimedia = wsDown.client()
+	ai, err := f.svc.EnsureImage(ctx, ImageSubject{Kind: publicationImageSubject, ID: "ai-1", Title: "Unrelated tidal chart"})
+	if err != nil || ai.ImageURL == "" || ai.ImageProvenance == nil || !ai.ImageProvenance.AI {
+		t.Fatalf("explicit AI EnsureImage: %+v, %v", ai, err)
+	}
+	if hidden := f.svc.readImageAttachment(ctx, publicationImageSubject, "ai-1"); hidden.ImageURL != "" || hidden.ImageProvenance != nil {
+		t.Fatalf("AI publication read leaked: %+v", hidden)
+	}
+	if gen.Load() != 1 {
+		t.Fatalf("explicit generation calls = %d, want 1", gen.Load())
+	}
 }
 
 func TestWikimediaOfflineFixtureNeverReachesNetwork(t *testing.T) { // W5

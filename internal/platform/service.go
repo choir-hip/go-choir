@@ -59,6 +59,8 @@ type Service struct {
 	askRowFault func(id string) error
 	// askRefreshHook runs where the keyword half starts (tests).
 	askRefreshHook func()
+	// askNow is the clock used for AskPublished recency scoring (tests).
+	askNow func() time.Time
 
 	// snapshotCurrency* cache the snapshot currency answer for a short age
 	// (snapshot_currency.go); the clock is a test seam.
@@ -777,15 +779,12 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	}
 
 	if publicationAccessPolicyAllowsPublicRoute(sourceMetadata.AccessPolicy) {
-		// Only the existing Autopaper publication authority may trigger spend
-		// automatically. Other public pieces may reuse a corpus match.
-		allowPaid := req.PublishMode == PublishModeAuto && s.isAutopaperStory(frontPublicationMeta{
-			PublishMode: publishMode, OwnerID: publicationOwner,
-		})
-		s.queuePublicationImage(ident.CanonicalID, supersedesVersionID, ImageSubject{
+		// Owner ruling, 2026-12-21: publishing never generates AI artwork.
+		// Only an existing non-AI attachment on the superseded version carries over.
+		s.queuePublicationImage(supersedesVersionID, ImageSubject{
 			Kind: publicationImageSubject, ID: versionID, Title: req.Title,
 			Description: dekFromText(req.Content),
-		}, allowPaid)
+		})
 	}
 	// K16 Track 4b: enqueue an Automatic Media Team draft off the publish
 	// response path. Idempotent on (publication_id, version_id).
