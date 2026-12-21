@@ -4,7 +4,7 @@ Standing: undecided | kind: wanted | settled-by: owner review of this design, mo
 
 Class: green (design doc). Rollback: revert. Written 2026-12-21 from `origin/main` at `fdf94998c`.
 
-Read alongside [Textures ARE Exact and Yaegi RLM audit](textures-are-exact-and-yaegi-rlm-audit-2026-12-20.md), [Autoradio Gzhel, Simplex, and Scripta unification](autoradio-gzhel-swipe-chat-and-scripta-unification-2026-12-20.md), and [the operating contract](../../CLAUDE.md).
+Read alongside [Textures ARE Exact and Yaegi RLM audit](textures-are-exact-and-yaegi-rlm-audit-2026-12-20.md), [Autoradio Gzhel, Simplex, and Scripta unification](autoradio-gzhel-swipe-chat-and-scripta-unification-2026-12-20.md), and [the operating contract](../../AGENTS.md).
 
 ---
 

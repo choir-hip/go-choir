@@ -243,7 +243,7 @@ The lesson stroke is the one the system lacks outside Autoradio's notebook
   their own forecasts, and at usage scale proven symbolic lessons can distill
   into model weights (R8).
 
-When the owner promotes a lesson by hand into [CLAUDE.md](../CLAUDE.md), that
+When the owner promotes a lesson by hand into [AGENTS.md](../AGENTS.md), that
 is this stroke at full verification. A desk promoting a lesson into a shared
 stub is the same act under a lease.
 

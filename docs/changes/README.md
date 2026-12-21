@@ -19,7 +19,7 @@ Undo: how to undo it.
 
 Each of the five parts is a paragraph starting with its label (it may run over
 several lines). The rule that every behavior-changing landing has an entry is in
-[CLAUDE.md](../../CLAUDE.md) (owner, 2026-11-22: "its hard to catch up on what
+[AGENTS.md](../../AGENTS.md) (owner, 2026-11-22: "its hard to catch up on what
 claude has done since i last looked").
 
 Front matter is single-line `key: value` scalars only. Name the slug for the thing

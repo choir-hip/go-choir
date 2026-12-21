@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Fast-forward a clean primary checkout on branch main to origin/main.
+# Safe by construction: refuses (non-fatally) when the checkout is missing,
+# dirty, off-main, or diverged from origin/main; never resets or commits.
+set -euo pipefail
+
+PRIMARY="${1:-${LAND_PRIMARY:-/Users/wiz/Dev/go-choir}}"
+FETCH=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-fetch) FETCH=0 ;;
+    -*) echo "usage: scripts/sync-primary-main [primary-dir] [--no-fetch]" >&2; exit 2 ;;
+    *) PRIMARY="$arg" ;;
+  esac
+done
+
+[ -d "$PRIMARY" ] || exit 0
+git -C "$PRIMARY" rev-parse --git-dir >/dev/null 2>&1 || exit 0
+
+if [ "$FETCH" = 1 ]; then
+  git -C "$PRIMARY" fetch -q origin main || {
+    echo "sync-primary-main: fetch origin main failed in $PRIMARY (skipped)" >&2
+    exit 0
+  }
+fi
+
+BRANCH=$(git -C "$PRIMARY" branch --show-current 2>/dev/null || true)
+if [ "$BRANCH" != "main" ]; then
+  echo "sync-primary-main: skipped ($PRIMARY is on '${BRANCH:-detached}', not main)"
+  exit 0
+fi
+
+if [ -n "$(git -C "$PRIMARY" status --porcelain 2>/dev/null)" ]; then
+  echo "sync-primary-main: skipped ($PRIMARY has uncommitted changes)"
+  exit 0
+fi
+
+HEAD_SHA=$(git -C "$PRIMARY" rev-parse HEAD 2>/dev/null || true)
+ORIGIN_SHA=$(git -C "$PRIMARY" rev-parse origin/main 2>/dev/null || true)
+if [ -z "$HEAD_SHA" ] || [ -z "$ORIGIN_SHA" ] || [ "$HEAD_SHA" = "$ORIGIN_SHA" ]; then
+  exit 0
+fi
+
+if git -C "$PRIMARY" merge --ff-only -q origin/main >/dev/null 2>&1; then
+  echo "sync-primary-main: fast-forwarded $PRIMARY $(git -C "$PRIMARY" rev-parse --short "$HEAD_SHA") -> $(git -C "$PRIMARY" rev-parse --short "$ORIGIN_SHA")"
+else
+  echo "sync-primary-main: skipped ($PRIMARY main diverged from origin/main; inspect manually)"
+fi
+exit 0

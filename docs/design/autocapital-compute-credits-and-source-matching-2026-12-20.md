@@ -428,7 +428,7 @@ Each slice is a vertical cut to a deployed proof on staging (`https://choir.news
 
 **Forecast (to be entered as a claim before landing).** *Statement:* at least 80% of the epoch's attributed mass concentrates on providers the owner would recognise as original reporters, not on aggregators or wire mirrors, under the origin and independence rules. *Probability:* 0.45 **[B]**. *Settle by:* the owner's reading of the top-20 list and the Gini, a verdict nobody but the owner can write. If false, slice 1's `lambda`, `kappa` and independence rules are redesigned before slice 2 begins; that is the reason slice 1 exists.
 
-**Class and ceremony.** Orange (a gateway hook; runtime behavior); one non-author seat from [CLAUDE.md](../../CLAUDE.md)'s seat table. Rollback: revert; the shadow table is unread. Protected surfaces: the gateway call path (the hook must not add latency or an error mode; asserted by a test that the hook failing returns no error to the caller). Change-log entry required at landing.
+**Class and ceremony.** Orange (a gateway hook; runtime behavior); one non-author seat from [AGENTS.md](../../AGENTS.md)'s seat table. Rollback: revert; the shadow table is unread. Protected surfaces: the gateway call path (the hook must not add latency or an error mode; asserted by a test that the hook failing returns no error to the caller). Change-log entry required at landing.
 
 **Out of slice 1.** No account, no entry, no allowance, no contributor, no claim, no UI, nothing a person can see.
 

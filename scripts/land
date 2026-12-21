@@ -759,6 +759,20 @@ for l in $SKIPPED_LANES; do [ -z "$RESULT_FILE" ] || printf 'skipped lane=%s\n' 
 git push origin HEAD:main || { result "main-moved"; die "push to main was rejected (main moved at the last instant?). Nothing landed; run scripts/land again."; }
 short=$(git rev-parse --short=10 HEAD)
 git push -q origin ":refs/heads/lane/land-$short" 2>/dev/null || true
+# Keep a clean primary checkout on main fast-forwarded to origin/main so reads,
+# AGENTS.md, and subsequent `lane new` clones stay current (never touches dirty or off-main trees).
+if [ -d "${PRIMARY:-}" ] && git -C "$PRIMARY" rev-parse --git-dir >/dev/null 2>&1; then
+  if [ "$(git -C "$PRIMARY" branch --show-current 2>/dev/null || true)" = "main" ] && [ -z "$(git -C "$PRIMARY" status --porcelain 2>/dev/null)" ]; then
+    git -C "$PRIMARY" fetch -q origin main 2>/dev/null || true
+    if git -C "$PRIMARY" merge --ff-only -q origin/main >/dev/null 2>&1; then
+      echo "land: fast-forwarded primary checkout $PRIMARY to $(git -C "$PRIMARY" rev-parse --short HEAD)"
+    else
+      echo "land: primary checkout $PRIMARY did not fast-forward (diverged from origin/main); skipped"
+    fi
+  else
+    echo "land: primary checkout $PRIMARY is dirty or off main; skipped fast-forward"
+  fi
+fi
 lt_step report
 echo "=== pushed to origin/main ==="
 result "landed sha=$(git rev-parse HEAD)"

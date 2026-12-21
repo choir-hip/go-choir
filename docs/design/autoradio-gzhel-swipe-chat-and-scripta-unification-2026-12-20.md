@@ -7,7 +7,7 @@ Status: design, not built. Mutation class of this document: green
 rollback. Read-only inspection of `/Users/wiz/Dev/scripta` was used for
 grounding; nothing there was modified.
 
-Read with [the phone-app Exact rule](../../CLAUDE.md) ("the phone app is
+Read with [the phone-app Exact rule](../../AGENTS.md) ("the phone app is
 Exact; only voice is native"), [the room protocol
 sketch](room-protocol-sketch-2026-12-09.md), [the chat-protocol
 report](../research/chat-protocol-2026-12-09/README.md), [the hybrid

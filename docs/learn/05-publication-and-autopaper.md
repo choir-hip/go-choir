@@ -698,7 +698,7 @@ morning, management routed by keyword-filtering headlines. The window
 measured management without labels, not the L2a mechanism. The record says
 so explicitly, and names prompt changes for the topic/event errors as
 "tuning without the mechanism under test". That restraint is the
-[convergence rule](../../CLAUDE.md) at work: understand before tuning.
+[convergence rule](../../AGENTS.md) at work: understand before tuning.
 
 ### 5.4 Options and trade-offs
 
