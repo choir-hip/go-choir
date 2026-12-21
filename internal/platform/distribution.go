@@ -460,7 +460,11 @@ func (s *Service) createDistributionDraftFromResolvedSource(ctx context.Context,
 			})
 			if rerr == nil {
 				stored = repaired
-			} else if !errors.Is(rerr, distribution.ErrConflict) {
+			} else if errors.Is(rerr, distribution.ErrConflict) {
+				if latest, gerr := rt.svc.GetDraft(ctx, ownerID, stored.DraftID); gerr == nil && latest != nil {
+					stored = *latest
+				}
+			} else {
 				log.Printf("corpusd: distribution draft %s image refresh: %v", stored.DraftID, rerr)
 			}
 		}

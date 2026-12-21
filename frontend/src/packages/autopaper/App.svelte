@@ -359,10 +359,38 @@
         </ol>
       </section>
     {/if}
+
+    <footer class="ap-footer" aria-label="Legal" data-autopaper-footer>
+      <a href="/privacy">Privacy</a>
+      <span aria-hidden="true">·</span>
+      <a href="/terms">Terms</a>
+    </footer>
   </div>
 </div>
 
 <style>
+  .ap-footer {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 2.25rem;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--ap-rule, currentColor);
+    color: var(--ap-ink-muted);
+    font-size: 0.78rem;
+  }
+
+  .ap-footer a {
+    color: var(--ap-ink-muted) !important;
+    text-decoration: none;
+  }
+
+  .ap-footer a:hover {
+    color: var(--ap-ink) !important;
+    text-decoration: underline;
+  }
+
   .ap-opinion-section {
     margin-top: 1.5rem;
     padding-top: 1rem;

@@ -4,13 +4,72 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	neturl "net/url"
 	"strconv"
 	"strings"
 )
 
+type publicationSourceRefMeta struct {
+	Kind  string
+	Route string
+}
+
+func publicationSourceMetaIndex(sources []publicationSourceManifestItem) map[string]publicationSourceRefMeta {
+	out := make(map[string]publicationSourceRefMeta, len(sources))
+	for _, s := range sources {
+		out[s.SourceEntityID] = publicationSourceLinkMeta(s)
+	}
+	return out
+}
+
+func publicationSourceLinkMeta(source publicationSourceManifestItem) publicationSourceRefMeta {
+	var raw map[string]any
+	if len(source.Entity) > 0 {
+		_ = json.Unmarshal(source.Entity, &raw)
+	}
+	target := nestedObject(raw, "target")
+	targetKind := strings.ToLower(strings.TrimSpace(stringField(target, "kind")))
+	route := publicationStoryRouteFromRef(
+		stringField(raw, "route_path"),
+		stringField(raw, "route"),
+		stringField(target, "route_path"),
+		stringField(target, "route"),
+		stringField(target, "uri"),
+		source.URL,
+	)
+	if route != "" || targetKind == "publication_version" || targetKind == "publication_span" || targetKind == "texture_span" {
+		return publicationSourceRefMeta{Kind: "story", Route: route}
+	}
+	return publicationSourceRefMeta{Kind: "source"}
+}
+
+func publicationStoryRouteFromRef(candidates ...string) string {
+	for _, raw := range candidates {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		if strings.HasPrefix(s, "/pub/") {
+			return s
+		}
+		parsed, err := neturl.Parse(s)
+		if err != nil || parsed.Path == "" {
+			continue
+		}
+		if strings.HasPrefix(parsed.Path, "/pub/") {
+			host := strings.ToLower(parsed.Hostname())
+			if host == "" || host == "choir.news" || strings.HasSuffix(host, ".choir.news") || host == "localhost" || host == "127.0.0.1" {
+				return parsed.Path
+			}
+		}
+	}
+	return ""
+}
+
 func renderPublicationHTML(doc PublicationDocument, profile publicationExportProfile) string {
 	manifestJSON := publicationSourceManifestJSON(doc.Manifest)
 	ordinals := publicationSourceOrdinals(doc)
+	sourceMeta := publicationSourceMetaIndex(doc.Manifest.Sources)
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>")
 	b.WriteString(html.EscapeString(doc.Title))
@@ -43,17 +102,17 @@ func renderPublicationHTML(doc PublicationDocument, profile publicationExportPro
 			b.WriteString("<h")
 			b.WriteString(strconv.Itoa(level))
 			b.WriteString(">")
-			b.WriteString(renderHTMLInlines(block.Inlines, ordinals))
+			b.WriteString(renderHTMLInlines(block.Inlines, ordinals, sourceMeta))
 			b.WriteString("</h")
 			b.WriteString(strconv.Itoa(level))
 			b.WriteString(">\n")
 		case "paragraph":
 			b.WriteString("<p>")
-			b.WriteString(renderHTMLInlines(block.Inlines, ordinals))
+			b.WriteString(renderHTMLInlines(block.Inlines, ordinals, sourceMeta))
 			b.WriteString("</p>\n")
 		case "list_item":
 			b.WriteString("<ul><li>")
-			b.WriteString(renderHTMLInlines(block.Inlines, ordinals))
+			b.WriteString(renderHTMLInlines(block.Inlines, ordinals, sourceMeta))
 			b.WriteString("</li></ul>\n")
 		case "table":
 			b.WriteString(`<table class="texture-table"><tbody>`)
@@ -67,7 +126,7 @@ func renderPublicationHTML(doc PublicationDocument, profile publicationExportPro
 					b.WriteString("<")
 					b.WriteString(tag)
 					b.WriteString(">")
-					b.WriteString(renderHTMLInlines(cell.Inlines, ordinals))
+					b.WriteString(renderHTMLInlines(cell.Inlines, ordinals, sourceMeta))
 					b.WriteString("</")
 					b.WriteString(tag)
 					b.WriteString(">")
@@ -82,9 +141,18 @@ func renderPublicationHTML(doc PublicationDocument, profile publicationExportPro
 	if len(doc.Manifest.Sources) > 0 {
 		b.WriteString(`<section class="texture-sources" aria-labelledby="texture-sources-heading"><h2 id="texture-sources-heading">Sources</h2><ol>`)
 		for _, source := range doc.Manifest.Sources {
+			meta := sourceMeta[source.SourceEntityID]
 			b.WriteString(`<li id="source-`)
 			b.WriteString(html.EscapeString(source.SourceEntityID))
-			b.WriteString(`"><span class="source-title">`)
+			b.WriteString(`" data-kind="`)
+			b.WriteString(html.EscapeString(firstNonEmpty(meta.Kind, "source")))
+			b.WriteString(`"`)
+			if meta.Route != "" {
+				b.WriteString(` data-route="`)
+				b.WriteString(html.EscapeString(meta.Route))
+				b.WriteString(`"`)
+			}
+			b.WriteString(`><span class="source-title">`)
 			b.WriteString(html.EscapeString(firstNonEmpty(source.Title, source.SourceEntityID)))
 			b.WriteString(`</span>`)
 			if source.URL != "" {
@@ -107,7 +175,7 @@ func renderPublicationHTML(doc PublicationDocument, profile publicationExportPro
 	return b.String()
 }
 
-func renderHTMLInlines(inlines []publicationInline, ordinals map[string]int) string {
+func renderHTMLInlines(inlines []publicationInline, ordinals map[string]int, sourceMeta map[string]publicationSourceRefMeta) string {
 	var b strings.Builder
 	for _, inline := range inlines {
 		switch inline.Kind {
@@ -126,11 +194,20 @@ func renderHTMLInlines(inlines []publicationInline, ordinals map[string]int) str
 			b.WriteString(html.EscapeString(inline.Text))
 			b.WriteString(`</a>`)
 		case "source_ref":
+			meta := sourceMeta[inline.SourceID]
 			b.WriteString(`<a class="texture-source-ref" href="#source-`)
 			b.WriteString(html.EscapeString(inline.SourceID))
 			b.WriteString(`" data-source-id="`)
 			b.WriteString(html.EscapeString(inline.SourceID))
-			b.WriteString(`">`)
+			b.WriteString(`" data-kind="`)
+			b.WriteString(html.EscapeString(firstNonEmpty(meta.Kind, "source")))
+			b.WriteString(`"`)
+			if meta.Route != "" {
+				b.WriteString(` data-route="`)
+				b.WriteString(html.EscapeString(meta.Route))
+				b.WriteString(`"`)
+			}
+			b.WriteString(`>`)
 			b.WriteString(html.EscapeString(inline.Text))
 			b.WriteString(`<sup>[`)
 			b.WriteString(html.EscapeString(publicationSourceMarker(ordinals, inline.SourceID)))

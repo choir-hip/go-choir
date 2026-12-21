@@ -755,6 +755,44 @@ Read-only measurement, then the checks in the commit: `scripts/check-entries`,
 ships with the next deploy and runs no CI. Nothing here was built, run on a
 phone, or deployed.
 
+## 4.5 Addendum (2026-12-21): Unified Texture Reference and Transclusion Types (`texture_ref` / `story_ref` and `BlockTransclusion`)
+
+Owner direction (2026-12-21, triggered while scoping hypertext newspaper
+reading on Kobo and auditing why citing, linking, and transcluding existing
+Textures remained incomplete): `choir.texture_doc.v2` (`2.0.0`) defines nine
+typed editorial blocks (including `BlockClip` for audio/video spans) and seven
+inline span kinds (including `SpanRef` for superscript `[n]` citations), but
+has **no inline `texture_ref` / `story_ref` link span** and **no typed
+`transclusion` block for another Texture or block**. `SourceTarget.Kind`
+already admits `"publication_version"`, `"publication_span"`, and
+`"texture_span"`, yet `v1` `validateMarks` forbids `link` marks in Autopaper
+stories and every golden fixture carries `"transclusions": []`.
+
+The next `choir.texture_doc.v2` lock bump (`internal/texturedoc/v2lock`, major
+version bump because closed enums gain values) unifies citing, inline linking,
+and transcluding existing Textures over **one pinned reference type**
+(`TextureTarget`: `{publication_version_id | doc_id, revision_id,
+manifest_hash?, route?, block_id?}` — never a raw arbitrary URL):
+
+1. **Cite (`SpanRef` / `source_ref`, existing):** superscript `[n]` grounding a
+   claim in a prior Texture/story. HTML export emits additive
+   `data-kind="story|source"` and `data-route="..."` so thin clients (Kobo
+   Newspaper Mode), Autoradio, and web immediately offer direct story opens.
+2. **Inline Link (`SpanTextureRef`, `kind: "texture_ref"` in `V2SpanKinds`,
+   specializing as `story_ref` for published Autopaper stories):** clickable
+   prose span inside a `para` (`{kind: "texture_ref", text, target:
+   TextureTarget}`) validated against existing publications/Textures so models
+   cannot invent arbitrary `href`s or markup. Renders natively in Exact
+   (iPhone + Web), Kobo `text_linking`, and HTML export
+   (`<a class="texture-story-ref" data-kind="story" data-route="...">`).
+3. **Transclude (`BlockTransclusion`, `kind: "transclusion"` in `V2BlockKinds`,
+   sibling to `BlockClip`):** embeds a pinned revision or specific `block_id`
+   (prose, `claims`, `matrix`, `timeline`, or interactive `scenario`) of
+   another Texture (`display_mode: "excerpt" | "card" | "inline_embed"`).
+   Transclusion pins an immutable revision and renders a subtle `"newer
+   revision available"` indicator whenever the target Texture advances; moving
+   the pin forward is itself a Texture revision.
+
 ## 5. Appendix: how the numbers were taken
 
 Commands run on Node B were read-only: `journalctl -u go-choir-gateway

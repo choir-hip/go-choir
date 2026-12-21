@@ -1,7 +1,10 @@
 # `POST /api/texture/files/open` answers HTTP 500 on PDFs containing `[1]` or `Source:` and leaks orphan documents (2026-12-21)
 
-Status: fixed-pending-staging-proof (RED substrate fix written 2026-12-21;
-staging proof pending). Mutation class of this record: green (docs). Recorded
+Status: fixed-and-proved (RED fix landed at `dd75ac0e3`, Main CI `50744024136`,
+proved live on staging 2026-12-21T07:00Z: `POST /api/texture/files/open` for
+`Imported documents/Overnight Campaign Briefing 2026-12-20 2.pdf` returned HTTP
+201 `created=true` and HTTP 200 `created=false` on reopen; claim
+`20261221T0615Z-pdf-file-open-owner-literal` settled true). Mutation class of this record: green (docs). Recorded
 with the fix ([docs/memo-problem-documentation-first.md](../memo-problem-documentation-first.md)).
 
 ## Problem
