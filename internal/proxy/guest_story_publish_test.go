@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/computertiers"
 	"github.com/yusefmosiah/go-choir/internal/platform"
@@ -94,8 +95,9 @@ func TestGuestPublishesItsStoryThroughTheOwnerPath(t *testing.T) {
 		case "/api/texture/documents/doc-story":
 			_ = json.NewEncoder(w).Encode(autoputerTextureDocument{DocID: "doc-story", OwnerID: "paper-owner", Title: "Harbor reopens", CurrentRevisionID: "rev-3"})
 		case "/api/texture/revisions/rev-2":
+			prom := 0.75
 			_ = json.NewEncoder(w).Encode(autoputerTextureRevision{RevisionID: "rev-2", DocID: "doc-story", OwnerID: "paper-owner", VersionNumber: 1,
-				RevisionHash: "h2", Content: "The harbor reopens Monday.", Metadata: json.RawMessage(`{"texture_citation_checks":[]}`)})
+				RevisionHash: "h2", Content: "The harbor reopens Monday.", Metadata: json.RawMessage(`{"texture_citation_checks":[]}`), Prominence: &prom})
 		default:
 			http.NotFound(w, r)
 		}
@@ -150,7 +152,8 @@ func TestGuestPublishesItsStoryThroughTheOwnerPath(t *testing.T) {
 	mu.Lock()
 	if len(published) != 1 || published[0].OwnerID != "paper-owner" || published[0].SourceDocID != "doc-story" ||
 		published[0].SourceRevisionID != "rev-2" || published[0].RevisionNumber != 2 || published[0].Title != "Harbor reopens" ||
-		!strings.Contains(string(published[0].Metadata), "texture_citation_checks") || published[0].PublishMode != platform.PublishModeAuto {
+		!strings.Contains(string(published[0].Metadata), "texture_citation_checks") || published[0].PublishMode != platform.PublishModeAuto ||
+		published[0].Prominence == nil || *published[0].Prominence != 0.75 {
 		t.Fatalf("corpusd publish = %+v", published)
 	}
 	mu.Unlock()
@@ -229,5 +232,60 @@ func TestGuestPublishesItsStoryThroughTheOwnerPath(t *testing.T) {
 	}
 	if len(entities) != 1 || entities[0].OwnerID != "paper-owner" || len(entities[0].Entities) != 1 {
 		t.Fatalf("corpusd entities = %+v", entities)
+	}
+}
+
+func TestOwnerPublishDropsGuestProminence(t *testing.T) {
+	var mu sync.Mutex
+	var published []platform.PublishTextureRequest
+	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/internal/platform/publications/texture" {
+			http.NotFound(w, r)
+			return
+		}
+		var req platform.PublishTextureRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		published = append(published, req)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(platform.PublishTextureResponse{PublicationID: "pub-tenant", Revision: 1})
+	}))
+	defer corpusd.Close()
+
+	autoputer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/texture/documents/doc-tenant":
+			_ = json.NewEncoder(w).Encode(autoputerTextureDocument{DocID: "doc-tenant", OwnerID: "tenant-1", Title: "Tenant piece", CurrentRevisionID: "rev-1"})
+		case "/api/texture/revisions/rev-1":
+			prom := 1.0
+			_ = json.NewEncoder(w).Encode(autoputerTextureRevision{RevisionID: "rev-1", DocID: "doc-tenant", OwnerID: "tenant-1", VersionNumber: 1,
+				RevisionHash: "h1", Content: "Body.", Metadata: json.RawMessage(`{}`), Prominence: &prom})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer autoputer.Close()
+
+	handler, _, _ := testProxyEnv(t)
+	handler.cfg.CorpusdURL = corpusd.URL
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/platform/texture/publications", nil)
+	handler.publishTextureRevision(rec, req, "tenant-1", autoputer.URL, publishTextureRequest{DocID: "doc-tenant", RevisionID: "rev-1"}, platform.PublishModeOwner, time.Now())
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("owner publish = %d %s", rec.Code, rec.Body)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(published) != 1 {
+		t.Fatalf("published = %+v", published)
+	}
+	if published[0].Prominence != nil {
+		t.Fatalf("tenant owner publish forwarded prominence=%v, want nil", *published[0].Prominence)
 	}
 }

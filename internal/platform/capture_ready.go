@@ -405,53 +405,27 @@ func (s *Service) assembleReady(ctx context.Context, owner, computer string, row
 	if err != nil {
 		return nil, err
 	}
-	// The links of every neighbour, one read.
-	var nids []string
-	nseen := map[string]bool{}
-	for _, r := range rows {
-		for _, n := range neighbours[r.id] {
-			if !nseen[n.CaptureID] {
-				nseen[n.CaptureID] = true
-				nids = append(nids, n.CaptureID)
-			}
-		}
-	}
-	edges, err := s.store.captureLinkEdges(ctx, nids)
-	if err != nil {
-		return nil, err
-	}
 	// The lexicon, when this computer may read it.
 	var lex *entityLexicon
+	var og *ObjectGraphStore
 	tier := s.relationTier
 	if tier == nil {
 		tier = platformComputer
 	}
 	if platform, terr := tier(computer); terr != nil || !platform {
 		list.CandidatesUnavailable = "entity candidates are answered for a platform computer only"
-	} else if og := s.ogStore(); og == nil {
+	} else if og = s.ogStore(); og == nil {
 		list.CandidatesUnavailable = "store unavailable"
 	} else if x, lerr := s.entityLexicon(ctx, og, owner); lerr != nil {
 		list.CandidatesUnavailable = "the entity lexicon could not be read"
 	} else {
 		lex = x
 	}
-	var byCanonical map[string]lexiconEntity
-	if lex != nil {
-		byCanonical = lex.byCanonical()
-	}
-	linksOf := map[string][]readyEdge{}
-	for _, e := range edges {
-		linksOf[e.from] = append(linksOf[e.from], e)
-	}
 
-	type pending struct {
-		item  *ReadyCapture
-		raws  []rawMention
-		known map[string]bool // entity ids linked to this capture's neighbours
-	}
-	var pend []pending
-	countIDs := map[string]bool{}
-	for _, r := range rows {
+	// Build the ready captures from their stored metadata and lead passages.
+	items := make([]ReadyCapture, len(rows))
+	texts := make([][2]string, len(rows)) // title, lead
+	for i, r := range rows {
 		item := ReadyCapture{CaptureID: r.id, Title: strings.TrimSpace(r.title), Language: r.language, Vector: r.vector, Mentions: []ReadyMention{}}
 		if r.fetched.Valid {
 			item.FetchedAt = r.fetched.Time.UTC().Format(time.RFC3339)
@@ -474,6 +448,77 @@ func (s *Service) assembleReady(ctx context.Context, owner, computer string, row
 				}
 			}
 		}
+		texts[i] = [2]string{item.Title, item.Lead}
+		items[i] = item
+	}
+
+	// Bridge capture-level entities into Store B: captures that arrived before
+	// the write hook (or were written outside HandleCaptures) get their
+	// idempotent mentions_entity edges when they first reach the ready list, so
+	// neighbours can read live capture-entity links. Best effort; a failed link
+	// never blocks the ready list.
+	if lex != nil && og != nil {
+		rowEdges, eerr := s.store.captureLinkEdges(ctx, ids)
+		if eerr == nil {
+			hasMention := map[string]bool{}
+			for _, e := range rowEdges {
+				if objectgraph.EdgeKind(e.kind) == edgeMentionsEntity {
+					hasMention[e.from] = true
+				}
+			}
+			for i, r := range rows {
+				if hasMention[r.id] {
+					continue
+				}
+				if obj, ok := objs[r.id]; ok && captureMetadataIsOwnerPrivate(obj.Metadata) {
+					continue
+				}
+				title, text := texts[i][0], texts[i][1]
+				if strings.TrimSpace(title) == "" && strings.TrimSpace(text) == "" {
+					continue
+				}
+				if _, lerr := s.recordCaptureEntityLinksWithLexicon(ctx, og, lex, r.id, title, text, time.Now().UTC()); lerr != nil {
+					logCaptureEntityLinkError(r.id, lerr)
+				}
+			}
+		}
+	}
+
+	// The links of every neighbour, one read.
+	var nids []string
+	nseen := map[string]bool{}
+	for _, r := range rows {
+		for _, n := range neighbours[r.id] {
+			if !nseen[n.CaptureID] {
+				nseen[n.CaptureID] = true
+				nids = append(nids, n.CaptureID)
+			}
+		}
+	}
+	edges, err := s.store.captureLinkEdges(ctx, nids)
+	if err != nil {
+		return nil, err
+	}
+	var byCanonical map[string]lexiconEntity
+	if lex != nil {
+		byCanonical = lex.byCanonical()
+	}
+	linksOf := map[string][]readyEdge{}
+	for _, e := range edges {
+		linksOf[e.from] = append(linksOf[e.from], e)
+	}
+
+	list.Captures = append(list.Captures, items...)
+
+	type pending struct {
+		item  *ReadyCapture
+		raws  []rawMention
+		known map[string]bool // entity ids linked to this capture's neighbours
+	}
+	var pend []pending
+	countIDs := map[string]bool{}
+	for i, r := range rows {
+		item := &list.Captures[i]
 		known := map[string]bool{}
 		for _, n := range neighbours[r.id] {
 			rn := ReadyNeighbour{CaptureID: n.CaptureID, Score: n.Score}
@@ -493,8 +538,7 @@ func (s *Service) assembleReady(ctx context.Context, owner, computer string, row
 			sort.Slice(rn.Entities, func(i, j int) bool { return rn.Entities[i].EntityID < rn.Entities[j].EntityID })
 			item.Neighbours = append(item.Neighbours, rn)
 		}
-		p := pending{item: nil, known: known}
-		list.Captures = append(list.Captures, item)
+		p := pending{item: item, known: known}
 		if lex != nil {
 			p.raws = lex.mentionsFor(item.Title, item.Lead, known)
 			for _, m := range p.raws {
@@ -506,9 +550,6 @@ func (s *Service) assembleReady(ctx context.Context, owner, computer string, row
 			}
 		}
 		pend = append(pend, p)
-	}
-	for i := range pend {
-		pend[i].item = &list.Captures[i]
 	}
 	if lex == nil {
 		return list, nil
@@ -809,9 +850,11 @@ func (s *Service) entityMentionCounts(ctx context.Context, canonicals map[string
 		}
 		q := `SELECT i.id,
 			(SELECT COUNT(*) FROM (SELECT 1 FROM og_edges e WHERE e.to_id = i.id AND e.kind = 'mentions_entity' AND NOT e.tombstone
-				AND starts_with(e.from_id, 'obj:choir.publication:') LIMIT ` + fmt.Sprint(entityCountCap) + `) a),
+				AND (starts_with(e.from_id, 'obj:choir.publication:') OR starts_with(e.from_id, 'obj:choir.web_capture:'))
+				AND position('"role":"tentative"' in e.metadata) = 0 LIMIT ` + fmt.Sprint(entityCountCap) + `) a),
 			(SELECT COUNT(*) FROM (SELECT 1 FROM og_edges e WHERE e.to_id = i.id AND e.kind = 'mentions_entity' AND NOT e.tombstone
-				AND starts_with(e.from_id, 'obj:choir.publication:') AND position('"role":"central"' in e.metadata) > 0 LIMIT ` + fmt.Sprint(entityCountCap) + `) b)
+				AND (starts_with(e.from_id, 'obj:choir.publication:') OR starts_with(e.from_id, 'obj:choir.web_capture:'))
+				AND position('"role":"central"' in e.metadata) > 0 LIMIT ` + fmt.Sprint(entityCountCap) + `) b)
 			FROM (VALUES ` + strings.Join(vals, ",") + `) AS i(id)`
 		rows, err := s.store.corpus().QueryContext(ctx, q, args...)
 		if err != nil {

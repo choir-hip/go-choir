@@ -465,6 +465,16 @@ func (h *Handler) commitTextureWrite(ctx context.Context, rec *types.RunRecord, 
 	h.emitTextureDocumentRevisionEventForRun(ctx, rec, stored)
 	completed, _ := json.Marshal(map[string]string{"doc_id": doc.DocID, "revision_id": stored.RevisionID, "loop_id": rec.RunID})
 	h.emitTextureAgentEvent(ctx, rec, types.EventTextureAgentRevisionCompleted, events.CauseToolExecution, completed)
+	// A live Texture write records its multi-horizon prominence forecasts in
+	// the world machine before auto-publish reads the revision, so the
+	// published manifest and the revision response carry the normalized
+	// prominence score the front page ranks by. The later turn bundle writes
+	// the same deterministic event IDs idempotently.
+	if h.Core != nil && durableLifecycle && turn.Write != nil {
+		if perr := h.Core.RecordTextureWriteProminence(ctx, rec, stored.DocID, stored.RevisionID, turn.Write); perr != nil {
+			log.Printf("texture commit: prominence for %s revision %s: %v", stored.DocID, stored.RevisionID, perr)
+		}
+	}
 	// A story opened with publish auto publishes this revision as its next
 	// version, after the commit and off its path (Cut 2 2b). A failed
 	// publish is a gap; nothing here waits for it. A revision that cites

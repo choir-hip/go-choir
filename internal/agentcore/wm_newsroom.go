@@ -423,19 +423,26 @@ func (rt *Runtime) DetectAndPromoteEmergentBeats(ctx context.Context, ownerID, c
 	if err != nil {
 		return nil, nil, err
 	}
+	if _, ok := snap.Entities[worldmachine.NewsroomFrontEntityID]; !ok {
+		return nil, nil, nil
+	}
 	proposals := worldmachine.DetectEmergentBeats(snap, minClusterEvents, minDistinctOutlets)
 	if !promote || len(proposals) == 0 {
 		return proposals, nil, nil
 	}
 	promoted := make([]worldmachine.Entity, 0, len(proposals))
+	var firstErr error
 	for _, prop := range proposals {
 		ent, _, err := worldmachine.PromoteEmergentBeat(wmCtx, wm, prop, at)
 		if err != nil {
-			return proposals, promoted, err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		promoted = append(promoted, ent)
 	}
-	return proposals, promoted, nil
+	return proposals, promoted, firstErr
 }
 
 // RecordNewsroomBeatSeed appends the seed lifecycle event and the initial
@@ -529,7 +536,7 @@ func (rt *Runtime) WorldMachineNewsroomTree(ctx context.Context, ownerID, comput
 // wmCaptureWorker after a capture batch commits, evaluating non-private world
 // captures against active parent ground forecasts and persisting deterministic
 // downward surprise casts. Owner-private captures are strictly excluded.
-func (rt *Runtime) evaluateNewsroomSurprisesAfterIngest(ctx context.Context, wm *worldmachine.Store, results []worldmachine.CaptureIngestResult, now time.Time) {
+func (rt *Runtime) evaluateNewsroomSurprisesAfterIngest(ctx context.Context, ownerID, computerID string, wm *worldmachine.Store, results []worldmachine.CaptureIngestResult, now time.Time) {
 	if wm == nil || len(results) == 0 {
 		return
 	}
@@ -549,11 +556,13 @@ func (rt *Runtime) evaluateNewsroomSurprisesAfterIngest(ctx context.Context, wm 
 	if err != nil || snap == nil {
 		return
 	}
-	// Fast path: skip if no newsroom tree or ground forecasts exist in this scope.
+	// Fast path: skip if no newsroom tree exists in this scope.
 	if _, hasFront := snap.Entities[worldmachine.NewsroomFrontEntityID]; !hasFront {
 		return
 	}
-	if _, err := worldmachine.CastSurprisesForSources(ctx, wm, snap, sourceIDs, worldmachine.SurpriseCastOptions{}, now); err != nil && !errors.Is(err, context.Canceled) {
+	// Route through the runtime's CastNewsroomSurprises surface so the live
+	// arrival path and direct callers share one implementation.
+	if _, err := rt.CastNewsroomSurprises(ctx, ownerID, computerID, sourceIDs, worldmachine.SurpriseCastOptions{}, now); err != nil && !errors.Is(err, context.Canceled) {
 		log.Printf("worldmachine: newsroom surprise routing count=%d: %v", len(sourceIDs), err)
 	}
 }

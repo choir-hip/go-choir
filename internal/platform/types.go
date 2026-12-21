@@ -45,6 +45,11 @@ type PublishTextureRequest struct {
 	// manifest as its public projection (types.PublicModelProvenance), never
 	// verbatim. Optional: a computer that cannot answer publishes without it.
 	ModelProvenance json.RawMessage `json:"model_provenance,omitempty"`
+	// Prominence is the story's optional normalized multi-horizon prominence
+	// score in [0,1] (K9 Station WM6). The proxy reads it from the computer's
+	// revision response, and it is pinned in the version manifest so the
+	// host front-importance scorer can write it to scores.json.
+	Prominence *float64 `json:"prominence,omitempty"`
 	// Parents are the published versions this revision was made from, read
 	// by the proxy from the revision's own provenance (never from a body)
 	// and verified by corpusd against the graph before anything is written.

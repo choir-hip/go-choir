@@ -60,6 +60,10 @@ type autoputerTextureRevision struct {
 	RevisionHash     string          `json:"revision_hash,omitempty"`
 	ParentRevisionID string          `json:"parent_revision_id,omitempty"`
 	CreatedAt        string          `json:"created_at,omitempty"`
+	// Prominence is the story's normalized multi-horizon prominence score in
+	// [0,1] from the computer's world-machine forecasts, carried into the
+	// published version manifest so front scoring can rank by it.
+	Prominence *float64 `json:"prominence,omitempty"`
 }
 
 type autoputerContentItem struct {
@@ -351,6 +355,14 @@ func (h *Handler) publishTextureRevisionVia(w http.ResponseWriter, r, fetchR *ht
 		modelProvenance = nil
 	}
 
+	// Only platform-tier Autopaper auto-publishes (publishMode == PublishModeAuto,
+	// set exclusively by HandleGuestTexturePublication for computertiers platform
+	// computers) may carry a self-computed prominence score onto the shared front.
+	// Tenant/owner/opinion publishes drop guest-reported prominence.
+	var prominence *float64
+	if publishMode == platform.PublishModeAuto {
+		prominence = rev.Prominence
+	}
 	platformReq := platform.PublishTextureRequest{
 		OwnerID:          authResult.UserID,
 		SourceDocID:      doc.DocID,
@@ -372,6 +384,7 @@ func (h *Handler) publishTextureRevisionVia(w http.ResponseWriter, r, fetchR *ht
 		PublishMode:     publishMode,
 		AuthorLabel:     req.AuthorLabel,
 		ModelProvenance: modelProvenance,
+		Prominence:      prominence,
 	}
 	// The revision's own links, never a body's; corpusd verifies them.
 	links, err := h.publishLinksFor(fetchR, autoputerURL, authResult.UserID, rev, publishMode)

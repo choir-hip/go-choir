@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -58,6 +59,10 @@ type scoresFile struct {
 
 type scoreRow struct {
 	Revision int `json:"revision"`
+	// Prominence is the normalized multi-horizon prominence score in [0,1]
+	// exported from the computer's world-machine prominence forecasts (K9
+	// Station WM6). Ranked by frontrank; nil falls back to recency.
+	Prominence *float64 `json:"prominence,omitempty"`
 	// Importance (subjective 1..10) is retired (K9 Station WM6, R56-R58).
 	// Always omitted (0); front ranking uses multi-horizon prominence instead.
 	Importance int  `json:"importance,omitempty"`
@@ -112,6 +117,37 @@ type frontStory struct {
 	// SourceCount is the latest version's distinct cited sources; nil when
 	// corpusd does not report it.
 	SourceCount *int `json:"source_count"`
+	// Prominence is the story's normalized multi-horizon prominence score in
+	// [0,1] from corpusd's front row (the live Texture wake's exported
+	// prominence forecast); nil when absent.
+	Prominence *float64 `json:"prominence,omitempty"`
+}
+
+// validProminence returns the score when p is a finite normalized [0,1] score.
+func validProminence(p *float64) (float64, bool) {
+	if p == nil {
+		return 0, false
+	}
+	n := *p
+	if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > 1 {
+		return 0, false
+	}
+	return n, true
+}
+
+// applyStoryProminence copies the front row's valid prominence onto a score
+// row, preserving an existing valid score when the front row carried none and
+// dropping an invalid one.
+func applyStoryProminence(row scoreRow, story frontStory) scoreRow {
+	if p, ok := validProminence(story.Prominence); ok {
+		cp := p
+		row.Prominence = &cp
+		return row
+	}
+	if _, ok := validProminence(row.Prominence); !ok {
+		row.Prominence = nil
+	}
+	return row
 }
 
 // decider is the Jev transport (gateway.JevTransport in production).
@@ -315,7 +351,7 @@ func run(ctx context.Context, cfg config, client *http.Client, jev decider, now 
 		old, had := previous.Scores[id]
 		ask := plan(story, old, had, list)
 		if ask.questions() == 0 {
-			next.Scores[id] = old
+			next.Scores[id] = applyStoryProminence(old, story)
 			stats.Kept++
 			continue
 		}
@@ -344,7 +380,7 @@ func run(ctx context.Context, cfg config, client *http.Client, jev decider, now 
 				if old, had := previous.Scores[id]; had {
 					// Out of budget: a newer revision keeps its old score
 					// until a later run rescores it.
-					next.Scores[id] = old
+					next.Scores[id] = applyStoryProminence(old, asked[i].story)
 				}
 				stats.Deferred++
 			}
@@ -381,10 +417,11 @@ func run(ctx context.Context, cfg config, client *http.Client, jev decider, now 
 			if row.Revision == ask.story.LatestRevision && row.Criteria == scoringCriteria {
 				// Part of the story's questions were answered before the
 				// failure: keep that progress, it is cached.
+				row = applyStoryProminence(row, ask.story)
 				row.ScoredAt = now().UTC().Format(time.RFC3339)
 				next.Scores[id] = row
 			} else if had {
-				next.Scores[id] = old
+				next.Scores[id] = applyStoryProminence(old, ask.story)
 			}
 			if errors.Is(err, errScoreDeferred) {
 				stats.Deferred++
@@ -394,6 +431,7 @@ func run(ctx context.Context, cfg config, client *http.Client, jev decider, now 
 			stats.Failed++
 			continue
 		}
+		row = applyStoryProminence(row, ask.story)
 		row.ScoredAt = now().UTC().Format(time.RFC3339)
 		next.Scores[id] = row
 		stats.Scored++

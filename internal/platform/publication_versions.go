@@ -250,6 +250,10 @@ type publicationManifest struct {
 	// (types.PublicModelProvenance: no run, document or policy ids), so a reader
 	// of the paper sees which models wrote it. Absent on older versions.
 	ModelProvenance json.RawMessage `json:"model_provenance,omitempty"`
+	// Prominence is the story's normalized multi-horizon prominence score in
+	// [0,1] at publish (K9 Station WM6), exported from the computer's
+	// world-machine prominence forecasts. Absent on older versions.
+	Prominence *float64 `json:"prominence,omitempty"`
 }
 
 // resolvedBlocksDoc is the stored body of a version's resolved blocks.

@@ -34,6 +34,11 @@ type CaptureWriteConfig struct {
 	// after a write rewrites nothing.
 	Registry       *sources.Registry
 	KeyFuncVersion string
+	// AfterWrite optionally observes every written or repeated capture with
+	// its canonical id, title and lead/body text. It is best effort and never
+	// fails the capture write; the platform uses it to bridge capture-level
+	// entity mentions into Store B after the capture row exists.
+	AfterWrite func(ctx context.Context, captureID, title, text string)
 }
 
 // CaptureItem is one item for the capture writer: a polled feed item, or a
@@ -212,6 +217,16 @@ func WriteCaptures(ctx context.Context, graph *objectgraph.Service, bodies BodyS
 		if !item.Published.IsZero() {
 			captured.PublishedAt = item.Published.UTC().Format(time.RFC3339)
 		}
+		notifyWritten := func() {
+			if cfg.AfterWrite == nil {
+				return
+			}
+			text := projection
+			if strings.TrimSpace(text) == "" {
+				text = item.Summary
+			}
+			cfg.AfterWrite(ctx, id, req.Title, text)
+		}
 		if _, err := graph.GetObject(ctx, id); err == nil {
 			result.Repeated++
 			result.Repeats = append(result.Repeats, captured)
@@ -271,11 +286,13 @@ func WriteCaptures(ctx context.Context, graph *objectgraph.Service, bodies BodyS
 			// its capture stands (problems/w1-panel-capture-boundary-and-lost-items-2026-10-11.md).
 			result.Repeated++
 			result.Repeats = append(result.Repeats, captured)
+			notifyWritten()
 			continue
 		}
 		result.New++
 		result.CaptureIDs = append(result.CaptureIDs, obj.CanonicalID)
 		result.Captured = append(result.Captured, captured)
+		notifyWritten()
 	}
 	return result, nil
 }

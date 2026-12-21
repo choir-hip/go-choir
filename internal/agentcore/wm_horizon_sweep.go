@@ -512,7 +512,39 @@ func (rt *Runtime) runWMHorizonSweepPass(ctx context.Context, now time.Time) (in
 	if lerr := rt.sweepAllNewsroomBeatLifecycle(ctx, now); lerr != nil && err == nil && !errors.Is(lerr, context.Canceled) {
 		err = lerr
 	}
+	if eerr := rt.sweepAllEmergentBeats(ctx, now); eerr != nil && err == nil && !errors.Is(eerr, context.Canceled) {
+		err = eerr
+	}
 	return settled, err
+}
+
+// sweepAllEmergentBeats runs DetectAndPromoteEmergentBeats for every known
+// world-machine owner on this computer so recurring, Law-L9-grounded offbeats
+// clusters promote into persistent beats from the live horizon sweep. Owners
+// without a newsroom tree are skipped by the detector; every promotion has a
+// deterministic ID, so rescans and crash restarts are idempotent (Law L6).
+func (rt *Runtime) sweepAllEmergentBeats(ctx context.Context, now time.Time) error {
+	if rt == nil || rt.store == nil {
+		return nil
+	}
+	computerID := strings.TrimSpace(rt.TextureComputerID())
+	if computerID == "" {
+		return nil
+	}
+	var firstErr error
+	for _, ownerID := range rt.knownWorldMachineOwners(ctx) {
+		proposals, promoted, err := rt.DetectAndPromoteEmergentBeats(ctx, ownerID, computerID, worldmachine.DefaultEmergentMinEvents, worldmachine.DefaultEmergentMinOutlets, true, now)
+		if err != nil {
+			if firstErr == nil && !errors.Is(err, context.Canceled) {
+				firstErr = err
+			}
+			continue
+		}
+		if len(promoted) > 0 || len(proposals) > 0 {
+			log.Printf("worldmachine: emergent beat sweep owner=%s proposals=%d promoted=%d", ownerID, len(proposals), len(promoted))
+		}
+	}
+	return firstErr
 }
 
 // sweepAllNewsroomBeatLifecycle runs RunNewsroomBeatLifecycleSweep for every

@@ -244,6 +244,10 @@ type textureRevisionResponse struct {
 	RevisionHash      string          `json:"revision_hash,omitempty"`
 	ParentRevisionID  string          `json:"parent_revision_id,omitempty"`
 	CreatedAt         string          `json:"created_at"`
+	// Prominence is the story's normalized multi-horizon prominence score in
+	// [0,1] derived from the world-machine prominence forecasts written on the
+	// live Texture wake; nil when the document has none.
+	Prominence *float64 `json:"prominence,omitempty"`
 }
 
 const textureSourceGraphUnreadable = "unreadable"
@@ -1012,7 +1016,32 @@ func (h *Handler) autoputerTextureRevisionResponseFromRecord(ctx context.Context
 	if len(enriched.SourceRefs) > 0 {
 		resp["source_refs"] = enriched.SourceRefs
 	}
+	if p := h.storyProminence(ctx, rev); p != nil {
+		resp["prominence"] = *p
+	}
 	return resp
+}
+
+// storyProminence returns the story's current normalized multi-horizon
+// prominence score, or nil when the runtime/store has none. It reads only the
+// computer's world-machine snapshot and never writes.
+func (h *Handler) storyProminence(ctx context.Context, rev types.Revision) *float64 {
+	if h == nil || h.Core == nil || strings.TrimSpace(rev.OwnerID) == "" || strings.TrimSpace(rev.DocID) == "" {
+		return nil
+	}
+	computerID := strings.TrimSpace(rev.ComputerID)
+	if computerID == "" {
+		computerID = strings.TrimSpace(h.Core.TextureComputerID())
+	}
+	sum, err := h.Core.StoryProminenceScore(ctx, rev.OwnerID, computerID, rev.DocID, time.Now().UTC())
+	if err != nil || !sum.HasProminence {
+		return nil
+	}
+	score := sum.Score
+	if !(score >= 0 && score <= 1) {
+		return nil
+	}
+	return &score
 }
 
 func (h *Handler) HandleTextureDocument(w http.ResponseWriter, r *http.Request) {
@@ -1501,7 +1530,9 @@ func (h *Handler) HandleTextureRevision(w http.ResponseWriter, r *http.Request) 
 		writeAPIJSON(w, http.StatusNotFound, apiError{Error: "revision not found"})
 		return
 	}
-	writeAPIJSON(w, http.StatusOK, h.revisionResponseFromRecord(r.Context(), rev))
+	resp := h.revisionResponseFromRecord(r.Context(), rev)
+	resp.Prominence = h.storyProminence(r.Context(), rev)
+	writeAPIJSON(w, http.StatusOK, resp)
 }
 
 // HandleTextureHistory handles GET /api/texture/documents/{id}/history.

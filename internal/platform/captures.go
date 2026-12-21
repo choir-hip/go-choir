@@ -263,9 +263,26 @@ func (h *ObjectGraphHandler) HandleCaptures(w http.ResponseWriter, r *http.Reque
 		}
 		req.Items[i].RawJSON = ""
 	}
+	ownerID := strings.TrimSpace(req.OwnerID)
+	computerID := strings.TrimSpace(req.ComputerID)
+	entitySvc := h.readyService
+	if entitySvc == nil {
+		if og, ok := h.store.(*ObjectGraphStore); ok && og != nil && og.store != nil {
+			entitySvc = &Service{store: og.store}
+		}
+	}
+	var afterWrite func(ctx context.Context, captureID, title, text string)
+	if entitySvc != nil {
+		afterWrite = func(ctx context.Context, captureID, title, text string) {
+			if _, lerr := entitySvc.RecordCaptureEntityLinks(ctx, ownerID, computerID, captureID, title, text); lerr != nil {
+				logCaptureEntityLinkError(captureID, lerr)
+			}
+		}
+	}
 	result, err := sourcegraph.WriteCaptures(r.Context(), h.service, h.captureBodies, req.Items, sourcegraph.CaptureWriteConfig{
-		OwnerID: strings.TrimSpace(req.OwnerID), ComputerID: strings.TrimSpace(req.ComputerID), Now: time.Now().UTC(),
-		PaperKey: h.paperKey(),
+		OwnerID: ownerID, ComputerID: computerID, Now: time.Now().UTC(),
+		PaperKey:   h.paperKey(),
+		AfterWrite: afterWrite,
 	})
 	if err != nil {
 		log.Printf("corpusd: write captures for %s: %v", req.ComputerID, err)

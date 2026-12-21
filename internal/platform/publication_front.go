@@ -556,6 +556,7 @@ func (s *Service) frontRow(ctx context.Context, og *ObjectGraphStore, pub frontP
 		VersionCount:   len(versions),
 		LatestRevision: latest.Revision,
 		Route:          FrontRoute{Bare: bare, Permalink: versionPermalink(bare, latest.Revision)},
+		Prominence:     manifest.Prominence,
 		SourceCount:    sourceCount,
 		Words:          words,
 		canonical:      pub.CanonicalID,
@@ -569,6 +570,7 @@ type frontManifestFields struct {
 	BodyDoc      json.RawMessage     `json:"body_doc"`
 	AccessPolicy json.RawMessage     `json:"access_policy"`
 	Anchors      []PublicationAnchor `json:"anchors"`
+	Prominence   *float64            `json:"prominence,omitempty"`
 }
 
 func (s *Service) frontManifest(ctx context.Context, og *ObjectGraphStore, versionCanonicalID string) (frontManifestFields, error) {

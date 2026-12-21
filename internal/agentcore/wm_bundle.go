@@ -770,43 +770,16 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 		// 3. CitePrediction -> explicit cited Choir forecast events
 		rt.emitTextureRevisionCitations(ctx, wm, ownerID, computerID, docID, revEventID, authorID, committedRev, turn.Handles, cleanCitedStories, cleanCitedPreds, now)
 
-		// Emit optional multi-horizon prominence commitments over topical entities
+		// Emit multi-horizon prominence commitments over topical entities
 		// (never doc: entities; R56-R58), preserving the author run's IFC labels.
-		if len(cleanProm) > 0 && docID != "" {
-			topical := worldmachine.FilterTopicalEntities(cleanEntities)
-			if len(topical) > 0 {
-				items := make([]worldmachine.ProminenceForecastItem, 0, len(cleanProm))
-				for _, ps := range cleanProm {
-					pt := worldmachine.TenseForecast
-					switch ps.Tense {
-					case string(worldmachine.TensePast):
-						pt = worldmachine.TensePast
-					case string(worldmachine.TenseNowcast):
-						pt = worldmachine.TenseNowcast
-					case "", string(worldmachine.TenseForecast):
-						pt = worldmachine.TenseForecast
-					}
-					items = append(items, worldmachine.ProminenceForecastItem{
-						HorizonHours: ps.HorizonHours,
-						Probability:  ps.Probability,
-						RangeMin:     ps.RangeMin,
-						RangeMax:     ps.RangeMax,
-						Tense:        pt,
-						Summary:      firstNonEmpty(ps.Summary, wmClipSummary(turn.Write.Why, 512)),
-					})
-				}
-				if _, perr := worldmachine.RecordStoryProminenceForecasts(ctx, wm, worldmachine.StoryProminenceInput{
-					StoryDocID:        docID,
-					RevisionKey:       turnKey,
-					AuthorEntityID:    authorID,
-					TopicalEntities:   topical,
-					ProvenanceLabels:  provLabels,
-					CreatedAt:         now,
-					Items:             items,
-					SupersedePrevious: true,
-				}); perr != nil {
-					log.Printf("worldmachine: prominence forecasts %s: %v", revEventID, perr)
-				}
+		// Live Texture wakes that declare no explicit horizons get the canonical
+		// multi-horizon ladder automatically over the story's topical entities
+		// (from write.Entities, else from its cited captures' world-machine
+		// mentions) so prominence is populated for front ranking instead of
+		// falling back solely to recency.
+		if docID != "" {
+			if perr := rt.wmRecordTextureProminence(ctx, wm, authorID, docID, turnKey, cleanEntities, committedRev, provLabels, turn.Write.Why, cleanProm, now); perr != nil {
+				log.Printf("worldmachine: prominence forecasts %s: %v", revEventID, perr)
 			}
 		}
 	}
@@ -839,6 +812,150 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 		}
 	}
 	return nil
+}
+
+// wmBuildProminenceItems turns explicit TextureWrite.ProminenceHorizons into
+// world-machine forecast items, or -- when the live write declared none -- the
+// canonical multi-horizon ladder with a neutral 0.5 baseline precommitment.
+func wmBuildProminenceItems(specs []types.ProminenceForecastSpec, why string) []worldmachine.ProminenceForecastItem {
+	if len(specs) == 0 {
+		items := make([]worldmachine.ProminenceForecastItem, 0, len(worldmachine.ProminenceHorizonsHours))
+		for _, h := range worldmachine.ProminenceHorizonsHours {
+			items = append(items, worldmachine.ProminenceForecastItem{
+				HorizonHours: h,
+				Probability:  0.5,
+				Tense:        worldmachine.TenseForecast,
+				Summary:      firstNonEmpty(wmClipSummary(why, 512), "automatic baseline prominence forecast"),
+			})
+		}
+		return items
+	}
+	items := make([]worldmachine.ProminenceForecastItem, 0, len(specs))
+	for _, ps := range specs {
+		pt := worldmachine.TenseForecast
+		switch ps.Tense {
+		case string(worldmachine.TensePast):
+			pt = worldmachine.TensePast
+		case string(worldmachine.TenseNowcast):
+			pt = worldmachine.TenseNowcast
+		case "", string(worldmachine.TenseForecast):
+			pt = worldmachine.TenseForecast
+		}
+		items = append(items, worldmachine.ProminenceForecastItem{
+			HorizonHours: ps.HorizonHours,
+			Probability:  ps.Probability,
+			RangeMin:     ps.RangeMin,
+			RangeMax:     ps.RangeMax,
+			Tense:        pt,
+			Summary:      firstNonEmpty(ps.Summary, wmClipSummary(why, 512)),
+		})
+	}
+	return items
+}
+
+// wmProminenceTopicalEntities resolves the story's topical entities for its
+// multi-horizon prominence forecasts: explicit write entities first, else the
+// world-machine mentions of the captures the committed revision cites.
+func wmProminenceTopicalEntities(snap *worldmachine.Snapshot, entities []string, committedRev *types.Revision) []string {
+	topical := worldmachine.FilterTopicalEntities(entities)
+	if len(topical) > 0 {
+		return topical
+	}
+	if snap == nil || committedRev == nil {
+		return nil
+	}
+	docs, err := texturewrite.CitedCaptures(*committedRev)
+	if err != nil {
+		return nil
+	}
+	var fromCaps []string
+	for _, capID := range docs {
+		capID = strings.TrimSpace(capID)
+		if capID == "" {
+			continue
+		}
+		src, ok := snap.Sources[worldmachine.CaptureSourceID(capID)]
+		if !ok {
+			continue
+		}
+		fromCaps = append(fromCaps, src.Mentions...)
+	}
+	return worldmachine.FilterTopicalEntities(fromCaps)
+}
+
+func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachine.Store, authorID, docID, revisionKey string, entities []string, committedRev *types.Revision, provLabels []string, why string, specs []types.ProminenceForecastSpec, now time.Time) error {
+	if rt == nil || wm == nil || strings.TrimSpace(docID) == "" || strings.TrimSpace(authorID) == "" {
+		return nil
+	}
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	topical := wmProminenceTopicalEntities(snap, entities, committedRev)
+	if len(topical) == 0 {
+		return nil
+	}
+	items := wmBuildProminenceItems(specs, why)
+	_, err = worldmachine.RecordStoryProminenceForecasts(ctx, wm, worldmachine.StoryProminenceInput{
+		StoryDocID:        docID,
+		RevisionKey:       revisionKey,
+		AuthorEntityID:    authorID,
+		TopicalEntities:   topical,
+		ProvenanceLabels:  provLabels,
+		CreatedAt:         now,
+		Items:             items,
+		SupersedePrevious: true,
+	})
+	return err
+}
+
+// RecordTextureWriteProminence records a live Texture write's multi-horizon
+// prominence forecasts before the revision is auto-published, so the revision
+// response and the published manifest can carry the normalized prominence score
+// the front page ranks by. It is idempotent with the later turn bundle (same
+// deterministic event IDs) and preserves the run's IFC labels.
+func (rt *Runtime) RecordTextureWriteProminence(ctx context.Context, rec *types.RunRecord, docID, revisionID string, write *yaegikernel.TextureWrite) error {
+	if rt == nil || rt.store == nil || rec == nil || write == nil {
+		return nil
+	}
+	ownerID := strings.TrimSpace(rec.OwnerID)
+	computerID := strings.TrimSpace(rec.ComputerID)
+	if computerID == "" {
+		computerID = strings.TrimSpace(rt.TextureComputerID())
+	}
+	docID = strings.TrimSpace(docID)
+	revisionID = strings.TrimSpace(revisionID)
+	if ownerID == "" || computerID == "" || docID == "" || revisionID == "" {
+		return nil
+	}
+	cleanEntities, err := types.ValidateTextureWriteBounds(write.HorizonHours, write.Entities)
+	if err != nil {
+		return err
+	}
+	cleanProm, err := types.ValidateProminenceForecastSpecs(write.ProminenceHorizons)
+	if err != nil {
+		return err
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	now := time.Now().UTC()
+	authorID := wmAuthorEntityID(rec, rec.AgentProfile, rec.AgentID)
+	if err := wmEnsureEntity(wmCtx, wm, worldmachine.Entity{
+		ID:        authorID,
+		Kind:      worldmachine.EntityDesk,
+		CreatedAt: now,
+	}); err != nil {
+		return err
+	}
+	var committedRev *types.Revision
+	readCtx := withKindReader(ctx, "choir.texture_revision")
+	if rev, rerr := rt.store.GetLifecycleRevision(readCtx, ownerID, computerID, revisionID); rerr == nil {
+		committedRev = &rev
+	} else if rev, rerr := rt.store.GetRevision(readCtx, revisionID, ownerID); rerr == nil {
+		committedRev = &rev
+	}
+	provLabels := rt.runLabelsOf(ctx, ownerID, computerID, rec.RunID).Strings()
+	return rt.wmRecordTextureProminence(wmCtx, wm, authorID, docID, revisionID, cleanEntities, committedRev, provLabels, write.Why, cleanProm, now)
 }
 
 func wmCiteIdempotent(ctx context.Context, wm *worldmachine.Store, c worldmachine.Citation) {
