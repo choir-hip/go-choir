@@ -1,6 +1,6 @@
 # Capture Desk, Entity-Bound Visuals, and Exact Texture Composition — Audit & Redesign (2026-12-21)
 
-Standing: undecided | kind: wanted | settled-by: owner review and ratification of the unwired-substrate inventory and capture-desk cutover order | note: reconciles the 2026-11-23 first design, the 2026-12-10/16 world-machine spec, and the 2026-12-21 Exact Texture and image rulings against what actually runs on `origin/main` (`bc71fd849`).
+Standing: governing | kind: decided | settled-by: owner rulings 2026-12-21 ratifying programmatic entity visual lookups ahead of research + research REPL exposure (with arbitrary Wikipedia/Wikimedia queries), superseding legacy management_task backlog once Capture Desk cutover proves out on d@e, and hero-only front-page thumbnail promotion (tentative lean) | note: reconciles the 2026-11-23 first design, the 2026-12-10/16 world-machine spec, and the 2026-12-21 Exact Texture and image rulings against what actually runs on `origin/main` (`bc71fd849`).
 
 Class: green (design doc). Rollback: revert. Written 2026-12-21 from `origin/main` (`bc71fd849`) after a direct code audit of `internal/agentcore/`, `internal/worldmachine/`, and `internal/platform/`.
 
@@ -126,8 +126,15 @@ Ordered strictly by **wiring what already exists first** and **killing the legac
 
 ---
 
-## 5. Open Decisions for the Owner
+## 5. Ratified Decisions (Owner, 2026-12-21)
 
-1. **Wikidata / Wikimedia entity enrichment scope:** Should newly captured canonical entities automatically trigger one-time verified Wikimedia/Wikidata P18 lookup (zero LLM/paid cost, rate-respecting HTTP GET), or should entity image lookup run *only* when the Research Desk explicitly requests it during a story research pass? *(Recommended default: Research Desk explicit tool + automatic one-time lookup ONLY for entities with `WikidataID` that appear in `>= 2` independent outlets, keeping HTTP volume tiny and high-precision.)*
-2. **Legacy `management_task` backlog (`2,986` queued rows):** Once Slice 3's Capture Desk cutover is proved live on `d@e`, should we supersede the old queued `management_task` backlog as `superseded` on the tape (reversible, per K19 D3) so the paper VM's `write_pool` clears immediately, or drain it organically?
-3. **Lead image derivation on the Front Page:** When a story Texture includes a `BlockFigure` with a verified `image_id`, should the Front Page card automatically promote the story's primary `BlockFigure` as its card thumbnail (or require an explicit `hero: true` flag on the figure)? *(Recommended default: promote the story's first `BlockFigure` only if marked `hero` or explicitly designated by the Texture, so small inline diagrams/charts don't accidentally become awkward lead hero crops.)*
+1. **Programmatic entity visual lookup before Research Desk + Research REPL exposure (settled):**
+   - *"Yes we should do programmatic lookups before research desk. Those all should be available in research desk repl in addition to full arbitrary Wikipedia queries."*
+   - Canonical entities get programmatic Wikidata (`P18`/`P154`/`P242`) / Wikimedia Commons rights-filtered visual lookup ahead of the Research Desk (zero LLM/paid cost, attaching to `image_attachments(subject_kind='entity', subject_id=entity.CanonicalID)`).
+   - Those same programmatic lookup helpers are **also** exposed directly inside the Research Desk Yaegi REPL alongside arbitrary Wikipedia/Wikimedia query tools, so Research can inspect, refine, or search event-specific photography directly during a story research turn.
+2. **Legacy `management_task` backlog (`2,986` queued rows) (settled):**
+   - *"Yes, mark old tasks superseded."*
+   - Once Slice 3's Capture Desk cutover is proved live on `d@e`, mark the old queued `management_task` rows `superseded` on the tape (reversible, per K19 D3) so the paper VM's `write_pool` clears cleanly instead of draining for days.
+3. **Lead image promotion on the Front Page (tentative lean — `hero` only):**
+   - *"Promote hero only I think (not sure)"*
+   - Default to promoting a Texture's `BlockFigure` to the Front Page card thumbnail only when explicitly marked `hero: true` by the Texture agent (preventing small inline diagrams/charts from becoming awkward hero crops; easy to revisit after seeing real Texture-authored editions).
