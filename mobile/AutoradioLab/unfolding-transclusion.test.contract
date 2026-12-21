@@ -1,0 +1,150 @@
+// Unfolding transclusion on the real Exact web runtime (design 2026-12-21 §2): a Paper story unfolds in place above the kept
+// Paper root with the unfoldStack breadcrumb, an inline story reference unfolds another story, and fold-back returns to the
+// paper's view axis and scroll offset. Also checks the dynamic/empty learned reprompt placeholder aria-label.
+// Failure list, written first:
+//  U1 tapping a Paper headline unfolds the story (unfoldRoot paper:front, unfoldStack length 1, breadcrumb visible) while the
+//     Paper root stays mounted underneath; fold-back pops the stack and returns to the same view axis.
+//  U2 an inline story reference inside a story unfolds a second story (stack length 2); fold-back returns to the first story
+//     and the second fold-back returns to the paper.
+//  U3 the prompt bar's accessible name is the stable desk message even with the learned reprompt empty (signed out).
+size 390x600
+answer fetch "https://choir.news/api/platform/publications/front" with 200 {"stories":[{"publication_id":"p1","title":"First story of the day","dek":"What happened today.","updated_at":"2026-12-20T10:00:00Z","route":{"bare":"/pub/texture/first-story"},"section":"world","sections":["world"],"importance":8,"source_count":2,"words":120,"entities":[]},{"publication_id":"p2","title":"Second story of the day","dek":"More of what happened.","updated_at":"2026-12-20T09:00:00Z","route":{"bare":"/pub/texture/second-story"},"section":"world","sections":["world"],"importance":5,"source_count":2,"words":140,"entities":[]},{"publication_id":"p3","title":"Third story of the day","dek":"Another report.","updated_at":"2026-12-20T08:00:00Z","route":{"bare":"/pub/texture/third-story"},"section":"world","sections":["world"],"importance":4,"source_count":2,"words":130,"entities":[]},{"publication_id":"p4","title":"Fourth story of the day","dek":"A closing report.","updated_at":"2026-12-20T07:00:00Z","route":{"bare":"/pub/texture/fourth-story"},"section":"world","sections":["world"],"importance":3,"source_count":2,"words":110,"entities":[]}],"sections":[{"id":"world","label":"World"},{"id":"sports","label":"Sports"}]}
+answer fetch "https://choir.news/api/platform/publications/resolve" with 200 {"publication":{"title":"First story of the day","kind":"story","section":"world","dek":"What happened today."},"route":{"bare":"/pub/texture/first-story","permalink":"/pub/texture/first-story/v1"},"artifact":{"content":"# First story of the day\n\nBody sentence one. A second sentence follows.\n\nBody sentence two.","body_doc":"{\"schema\":\"choir.texture_doc.v1\",\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"See also \"},{\"type\":\"source_ref\",\"attrs\":{\"id\":\"t1\",\"source_entity_id\":\"tx\"}}]}]}}"},"source_entities":[{"source_entity_id":"tx","entity":{"target":{"kind":"texture_span","uri":"texture:doc-9@rev-2"},"display":{"title":"Battery explainer"}}}],"nav":{"revision":1,"latest":1},"references":[{"id":"ref-related","kind":"cited","target_kind":"story","title":"Second story of the day","excerpt":"More of what happened.","route":"/pub/texture/second-story","citation_numbers":[1]}]}
+answer fetch "https://choir.news/api/platform/publications/related" with 200 {"links":[]}
+answer fetch "https://choir.news/api/platform/podcast-clips" with 200 {"clips":[]}
+answer fetch "https://choir.news" with 200 {}
+
+test "U1 a Paper headline unfolds in place and folds back to the paper's axis"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state pg.top == "paper:front"
+  tap "paper-axis-item-mine"
+  clock settle
+  expect state paperView == "mine"
+  expect state paperAxis == 1
+  tap "paper-scroll" drag 0 -160 hold 100
+  clock settle
+  expect layout "page-title" bottom <= 0
+  tap "paper-story-/pub/texture/first-story"
+  clock settle
+  clock data
+  expect state pg.top == "pub:/pub/texture/first-story"
+  expect state unfoldRoot == "paper:front"
+  expect state unfoldRootTitle == "Autopaper"
+  expect state unfoldStack.length == 1
+  expect state unfoldStack.0.address == "pub:/pub/texture/first-story"
+  expect state unfoldStack.0.from == "paper:front"
+  expect state unfoldStack.0.axis == 1
+  expect tree has "unfold-bar"
+  expect tree has "unfold-back"
+  expect tree has "unfold-crumb-root"
+  expect tree has "unfold-current"
+  expect tree has "paper-scroll"
+  expect tree missing "chat-target-menu"
+  tap "unfold-back"
+  clock settle
+  clock data
+  expect state pg.top == "paper:front"
+  expect state unfoldStack.length == 0
+  expect state paperView == "mine"
+  expect state paperAxis == 1
+  expect tree missing "unfold-bar"
+  expect layout "page-title" bottom <= 0
+  expect no failures
+
+test "U2 an inline story reference unfolds a second story and the breadcrumb folds back twice"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/first-story"
+  clock settle
+  clock data
+  expect state unfoldRoot == "paper:front"
+  expect state unfoldStack.length == 1
+  expect tree has "reader-reference-ref-related"
+  tap "reader-scroll" drag 0 -200 hold 100
+  clock settle
+  tap "reader-reference-ref-related"
+  clock settle
+  clock data
+  expect state unfoldStack.length == 2
+  expect state unfoldStack.1.from == "pub:/pub/texture/first-story"
+  expect tree has "unfold-crumb-0"
+  expect tree has "unfold-current"
+  tap "unfold-back"
+  clock settle
+  clock data
+  expect state unfoldStack.length == 1
+  expect state pg.top == "pub:/pub/texture/first-story"
+  expect tree has "unfold-bar"
+  tap "unfold-back"
+  clock settle
+  clock data
+  expect state unfoldStack.length == 0
+  expect state pg.top == "paper:front"
+  expect tree missing "unfold-bar"
+  expect no failures
+
+test "U3 the prompt bar uses the stable desk message accessible name with an empty reprompt"
+  clock data
+  expect state barPlaceholder == ""
+  expect name "bar-field" == "Autoradio desk message"
+  expect no failures
+
+test "U4 an inline Texture transclusion ref unfolds the linked Texture in the stack"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/first-story"
+  clock settle
+  clock data
+  expect state unfoldStack.length == 1
+  expect tree has "reader-ref-t1"
+  tap "reader-ref-t1"
+  clock settle
+  clock data
+  expect state unfoldStack.length == 2
+  expect state unfoldStack.1.address == "texture:doc-9@rev-2"
+  expect state unfoldStack.1.title == "Battery explainer"
+  expect tree has "unfold-bar"
+  tap "unfold-back"
+  clock settle
+  clock data
+  expect state unfoldStack.length == 1
+  expect state pg.top == "pub:/pub/texture/first-story"
+  expect no failures
+
+test "U5 returning to paper via the launcher clears the unfold stack so the next unfold starts fresh"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/first-story"
+  clock settle
+  clock data
+  expect state unfoldStack.length == 1
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state pg.top == "paper:front"
+  expect state unfoldStack.length == 0
+  tap "paper-story-/pub/texture/second-story"
+  clock settle
+  clock data
+  expect state unfoldStack.length == 1
+  expect state unfoldStack.0.address == "pub:/pub/texture/second-story"
+  expect no failures

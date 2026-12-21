@@ -26,12 +26,21 @@ shape ChatAttachment
   status: string
   note: string
 
+// One addressable desk in the target menu (`To: Autoradio` / `@research` / `@texture` / `@management`).
+shape ChatDesk
+  slug: string
+  label: string
+  target: string
+
 // The surface's whole view: the addressee, status, the thread turns, attachments, macro chip, picker, dictation line and notes.
 shape ChatInfo
   target: string
   targetLabel: string
+  desks: ChatDesk[]
   status: string
   statusLine: string
+  modeLabel: string
+  liveVoice: bool
   turns: ChatTurn[]
   empty: bool
   branchLabel: string

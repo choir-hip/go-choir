@@ -180,6 +180,23 @@ export async function chatPickFiles(ps: unknown, turnId: unknown, storage?: Stor
 
 export type ChatSendPlan = { kind: string; words: string; macroSlug: string; macroArgs: string; target: string; note: string };
 
+export type ChatDesk = { slug: string; label: string; target: string };
+
+/** Real addressees only: the Autoradio desk is wired today; Research, Texture and Management join when K18 G3 /api/chat/turns lands. */
+export const CHAT_DESKS: ChatDesk[] = [
+  { slug: 'autoradio', label: 'Autoradio', target: 'desk:autoradio' },
+];
+
+/** A leading `@slug` naming a wired desk (`@autoradio summarize this`): the target switches and the rest is the words; unwired/unknown slugs stay plain text. */
+export function parseDeskAddress(text: unknown, desks: ChatDesk[] = CHAT_DESKS): { target: string; words: string; slug: string } | null {
+  if (typeof text !== 'string') return null;
+  const m = /^\s*@([a-z][a-z0-9_-]{0,39})(?:\s+([\s\S]*))?$/.exec(text);
+  if (!m) return null;
+  const hit = desks.find((d) => d.slug === m[1]);
+  if (!hit) return null;
+  return { target: hit.target, words: (m[2] ?? '').trim(), slug: hit.slug };
+}
+
 const skillsList = (v: unknown): ChatSkill[] => (Array.isArray(v) ? (v as ChatSkill[]) : (Array.isArray(obj(v).skills) ? (obj(v).skills as ChatSkill[]) : []));
 const attsList = (v: unknown): ChatAttachment[] => (Array.isArray(v) ? (v as ChatAttachment[]) : (Array.isArray(obj(v).items) ? (obj(v).items as ChatAttachment[]) : []));
 
@@ -191,26 +208,29 @@ const attsList = (v: unknown): ChatAttachment[] => (Array.isArray(v) ? (v as Cha
  */
 export function chatSendPlan(input: { text?: unknown; target?: unknown; skills?: unknown; attachments?: unknown; offline?: unknown }): ChatSendPlan {
   const text = str(input.text);
-  const target = str(input.target) || 'desk:autoradio';
+  const address = parseDeskAddress(text);
+  const target = address ? address.target : (str(input.target) || 'desk:autoradio');
+  const words = address ? address.words : text;
   const empty: ChatSendPlan = { kind: 'empty', words: '', macroSlug: '', macroArgs: '', target, note: '' };
-  if (text.trim() === '') return empty;
-  const macro = parseMacro(text);
+  if (words.trim() === '') return empty;
+  const macro = parseMacro(words);
   if (macro?.local) return { ...empty, kind: 'local', macroSlug: macro.local };
   if (macro?.picker) return { ...empty, kind: 'picker' };
   const known = macro ? skillsList(input.skills).find((s) => s.slug === macro.slug && s.source !== 'builtin') : undefined;
   if (attsList(input.attachments).some((a) => a.status !== 'ready')) return { ...empty, kind: 'blocked', note: ATTACHMENT_BLOCK_NOTE };
   if (known && input.offline === true) return { ...empty, kind: 'blocked', macroSlug: known.slug, note: MACRO_OFFLINE_NOTE };
   if (known && macro) {
-    return { kind: 'send', words: text, macroSlug: known.slug, macroArgs: macro.args, target: known.target || target, note: '' };
+    return { kind: 'send', words, macroSlug: known.slug, macroArgs: macro.args, target: known.target || target, note: '' };
   }
-  return { kind: 'send', words: text, macroSlug: '', macroArgs: '', target, note: '' };
+  return { kind: 'send', words, macroSlug: '', macroArgs: '', target, note: '' };
 }
 
 // ---------------------------------------------------------------- the view
 
 export type ChatTurn = { id: string; role: string; text: string; status: string; note: string; canRetry: boolean };
 export type ChatInfo = {
-  target: string; targetLabel: string; status: string; statusLine: string;
+  target: string; targetLabel: string; desks: ChatDesk[]; status: string; statusLine: string;
+  modeLabel: string; liveVoice: boolean;
   turns: ChatTurn[]; empty: boolean; branchLabel: string;
   attachments: ChatAttachment[]; attachmentNote: string;
   macroSlug: string; macroLabel: string; macroTarget: string;
@@ -229,7 +249,7 @@ const labelOf = (target: string): string => {
 
 export function chatView(input: {
   layer?: unknown; ask?: unknown; target?: unknown; pickerQuery?: unknown; pickerOn?: unknown;
-  targetMenuOn?: unknown; skills?: unknown; atts?: unknown; dict?: unknown; cv?: unknown;
+  targetMenuOn?: unknown; skills?: unknown; atts?: unknown; dict?: unknown; cv?: unknown; liveVoice?: unknown;
 }): ChatInfo {
   const layer = str(input.layer);
   const ask = str(input.ask);
@@ -262,14 +282,18 @@ export function chatView(input: {
   const offline = skillsShape.offline === true;
   const status = streaming ? 'working' : (offline ? 'offline' : 'online');
   const statusLine = streaming ? 'Working' : (offline ? 'Offline' : 'Online');
+  const liveVoice = input.liveVoice === true;
+  const dictActive = dict.active === true;
+  const modeLabel = liveVoice ? 'Live voice' : (dictActive ? 'Dictation' : 'Manual');
   return {
-    target, targetLabel: labelOf(target), status, statusLine,
+    target, targetLabel: labelOf(target), desks: CHAT_DESKS.map((d) => ({ ...d })), status, statusLine,
+    modeLabel, liveVoice,
     turns, empty: turns.length === 0, branchLabel: turns.length === 0 ? '' : '1/1',
     attachments: atts, attachmentNote: attNote,
     macroSlug: active ? active.slug : '', macroLabel: active ? `/${active.slug}` : '',
     macroTarget: active && active.target !== '' && active.target !== target ? active.target : '',
     pickerOpen, pickerQuery, skills: groupSkills(skills, pickerQuery),
-    dictStatus: str(dict.status) || 'idle', dictLine: str(dict.line), dictActive: dict.active === true, dictError: str(dict.error),
+    dictStatus: str(dict.status) || 'idle', dictLine: str(dict.line), dictActive, dictError: str(dict.error),
     targetMenuOpen: input.targetMenuOn === true, sendNote: '',
   };
 }

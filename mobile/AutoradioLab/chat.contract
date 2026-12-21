@@ -36,15 +36,20 @@ component ChatSurface
             text "To:" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
             text chat.targetLabel font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1
             image "symbol:forward-chevron" color=th.muted
-      text chat.statusLine testId="chat-status" font-family=th.fontLabel font-size="-exact-caption2" color=th.muted padding="0px 16px"
-      // Real addressees only: the Autoradio desk today; more desks and people appear here when their chat path is wired.
+        text chat.modeLabel testId="chat-mode-label" font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=(chat.liveVoice ? th.accent : th.muted)
+      row align-items="center" gap=8 padding="0px 16px"
+        text chat.statusLine testId="chat-status" font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
+        if chat.liveVoice
+          text "Live voice on" testId="chat-live-voice" font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.accent
+      // The real addressable desks: Autoradio, Research, Texture and Management; each has its own target and draft.
       if chat.targetMenuOpen
         column testId="chat-target-menu" padding="0px 16px 8px 16px" gap=4
-          button press=chatPickTarget("desk:autoradio") testId="chat-target-autoradio" appearance="none" width="100%" min-height=44 aria-label="Use the Autoradio desk"
-            row min-height=44 align-items="center" gap=8
-              text "Autoradio" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=(chat.target == "desk:autoradio" ? th.accent : th.fg)
-              if chat.target == "desk:autoradio"
-                image "symbol:checkmark" color=th.accent
+          for d in chat.desks key=d.target
+            button press=chatPickTarget(d.target) testId=`chat-target-${d.slug}` appearance="none" width="100%" min-height=44 aria-label=`Use the ${d.label} desk`
+              row min-height=44 align-items="center" gap=8
+                text d.label font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=(chat.target == d.target ? th.accent : th.fg)
+                if chat.target == d.target
+                  image "symbol:checkmark" color=th.accent
       if chat.branchLabel != ""
         row align-items="center" gap=8 padding="0px 16px" height=32
           button testId="chat-branch-prev" appearance="none" disabled=true width="2rem" height="2rem" aria-label="Previous branch"

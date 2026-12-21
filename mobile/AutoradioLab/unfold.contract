@@ -1,0 +1,26 @@
+// The unfold breadcrumb: the root surface and every unfolded frame in the reading stack (design 2026-12-21 §2.2).
+// Words on the page, no pills, outlines or rules. testIds: unfold-bar, unfold-back, unfold-crumb-root, unfold-crumb-<i>, unfold-current.
+use Theme from "@choir/autoradio"
+use UnfoldFrame from "./unfold-types.contract"
+
+component UnfoldBar
+  inject
+    th: Theme
+    topAddr: string
+    unfoldRootTitle: string
+    unfoldStack: UnfoldFrame[]
+    unfoldBack: action
+    unfoldToIndex: action
+  view
+    row testId="unfold-bar" align-items="center" gap=6 width="100%" min-height=44 padding="0px 20px" box-sizing="border-box" flex-shrink=0
+      button press=unfoldBack testId="unfold-back" appearance="none" min-height=44 aria-label="Fold back"
+        text "Back" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
+      button press=unfoldToIndex(-1) testId="unfold-crumb-root" appearance="none" min-height=32 aria-label=`Fold back to ${unfoldRootTitle}`
+        text unfoldRootTitle font-family=th.fontLabel font-size="-exact-caption1" color=th.muted line-clamp=1
+      for f, i in unfoldStack key=f.address
+        text "›" aria-hidden=true font-family=th.fontLabel font-size="-exact-caption1" color=th.muted
+        if f.address == topAddr or (topAddr == "" and i == unfoldStack.length - 1)
+          text f.title testId="unfold-current" font-family=th.fontHead font-size="-exact-caption1" font-weight=600 color=th.fg line-clamp=1 flex=1 min-width=0
+        else
+          button press=unfoldToIndex(i) testId=`unfold-crumb-${i}` appearance="none" min-height=32
+            text f.title font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent line-clamp=1

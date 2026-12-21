@@ -54,6 +54,7 @@ import {
 import * as chat from './chat.ts';
 import * as composer from './composer.ts';
 import * as skillMacros from './skill-macros.ts';
+import * as reprompt from './reprompt.ts';
 
 // The app's data module: one line per source it answers, each in a module of its own (paper.ts, api.ts).
 // A source this file does not name is the Swift package's (the voice, and the pages not yet moved); a name is
@@ -145,6 +146,8 @@ fs.read app:/data/chat-drafts.json
 fs.write app:/data/chat-drafts.json
 fs.read app:/data/skills-cache.json
 fs.write app:/data/skills-cache.json
+fs.read app:/data/reprompt-cache.json
+fs.write app:/data/reprompt-cache.json
 sqlite.open app:/data/content.db`;
 
 // The sign-in's environment: the platform's passkey screen, the secret store of this answer, and a revoke for a key that is minted and not kept. The key passes through this data layer only.
@@ -385,7 +388,7 @@ const sources: Sources = {
   paperSearch: ([q, local]) => paperSearch(q, local),
   mailAsk: ([address, question]) => mail.mailAsk(address, question),
   // The full-screen chat surface (chat.ts), its dictation composer (composer.ts) and skill macros (skill-macros.ts).
-  chatView: ([layer, ask, target, pickerQuery, pickerOn, targetMenuOn, skills, atts, dict, cv, _signedOut]) => chat.chatView({ layer, ask, target, pickerQuery, pickerOn, targetMenuOn, skills, atts, dict, cv }),
+  chatView: ([layer, ask, target, pickerQuery, pickerOn, targetMenuOn, skills, atts, dict, cv, liveVoice, _signedOut]) => chat.chatView({ layer, ask, target, pickerQuery, pickerOn, targetMenuOn, skills, atts, dict, cv, liveVoice }),
   chatDraftLoad: ([target, _signedOut], _s, storage) => chat.chatDraftLoad(target, storage as never),
   chatDraftSave: ([target, text, _signedOut], _s, storage) => chat.chatDraftSave(target, text, storage as never),
   chatAttachmentsView: ([_signedOut]) => chat.chatAttachmentView(),
@@ -398,6 +401,8 @@ const sources: Sources = {
   skillMacroInsert: ([text, slug, caret]) => skillMacros.insertMacroText(text, slug, caret),
   dictationView: async () => composer.dictationSnapshot(),
   dictationAct: ([op, text, caret, _signedOut]) => composer.dictationAct(String(op ?? ''), String(text ?? ''), Number(caret) || 0),
+  // The learned reprompt (reprompt.ts): the context in, the cached/accepted placeholder out (text may be "").
+  repromptView: ([signedIn, mode, target, pageKind, daypart, title, _signedOut], _s, storage) => reprompt.repromptView({ signedIn, mode, target, pageKind, daypart, title }, storage as never),
 };
 // `bindStore` hands the signed-in seam (api.ts) the secret store of this answer, where the key is kept; it reads nothing here.
 let platformSeen = '';

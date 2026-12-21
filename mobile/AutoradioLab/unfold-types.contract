@@ -1,0 +1,10 @@
+// Shapes for unfolding transclusion (design 2026-12-21, texture-as-layout-and-visual-surface §2): an edition (Paper) or a
+// story unfolds a linked story or Texture in place. One frame is one unfolded surface above the root: the address and title
+// shown in the breadcrumb, the parent it unfolded from, and the scroll/axis offset the surface had when it unfolded.
+shape UnfoldFrame
+  address: string
+  title: string
+  from: string
+  scroll: number
+  axis: number
+  kind: string

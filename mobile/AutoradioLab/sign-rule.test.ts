@@ -25,7 +25,7 @@ const RULE = 'signrule/sign-rule.contract';
 const SIGNED_IN_LINES: Record<string, string[]> = {
   'account.contract': ['the key that asks `acs` again (an input of the account state, no sheet)'],
   'members-consent.contract': ['the key that asks the consent words again', 'the key that asks the microphone permission again'],
-  'members-chat.contract': ['composerTools: the compact bar offers Expand, Dictate and Attach only when signed in (a boolean for the bar, no sheet)', 'chatDraftRestore puts the saved draft back only when signed in', 'chatSaveDraft saves the draft only when signed in', 'chatClearDraft clears the saved draft after a send only when signed in', 'chatSend sends choirAsk only when signed in', 'chatSkillsLoad refreshes the cached skill list only when signed in'],
+  'members-chat.contract': ['composerTools: the compact bar offers Expand, Dictate and Attach only when signed in (a boolean for the bar, no sheet)', 'the learned reprompt resource asks the computer only when signed in', 'chatDraftRestore puts the saved draft back only when signed in', 'chatSaveDraft saves the draft only when signed in', 'chatClearDraft clears the saved draft after a send only when signed in', 'chatSend sends choirAsk only when signed in', 'chatSkillsLoad refreshes the cached skill list only when signed in'],
   'members-mail.contract': ['askMail sends choirAsk only when signed in'],
   'members-notebook.contract': ['out of scope: passed to the notebook source as a boolean'],
   'members-onboarding.contract': ['obOfferTask: asks the onboarding module to offer the first run (no sheet)'],

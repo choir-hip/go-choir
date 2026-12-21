@@ -14,6 +14,7 @@ use ReaderAimInfo, ReaderFollowInfo from "./reader-types.contract"
 use PaperFront from "./paper-types.contract"
 use PageScroll, Card, Layer, Btn, BarClear, Breath from "./ui.contract"
 use GzhelAxis, AxisView from "./axis.contract"
+use UnfoldBar from "./unfold.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
 use ClipRows from "./podcast-types.contract"
 use V2Block from "./texture-block-views.contract"   // K19 T4: the typed blocks of a v2 revision
@@ -42,6 +43,7 @@ component Runs
   inject
     th: Theme
     toggleCite: action
+    openRef: action
   props
     runs: ReaderRun[]
     address: string
@@ -56,7 +58,7 @@ component Runs
         text r.text testId=`reader-cite-${r.anchor}` press=toggleCite(ckey(address, r.anchor)) role="button" aria-label=`Source ${r.label}`
           font-family=th.fontAction font-size=remv(size * 0.8) font-weight=600 line-height=lh color=th.accent
       else if r.kind == "ref"
-        text r.text testId=`reader-ref-${r.anchor}` press=toggleCite(ckey(address, r.anchor)) role="button" aria-label=`Document ${r.label}`
+        text r.text testId=`reader-ref-${r.anchor}` press=openRef(address, r.anchor) role="button" aria-label=`Document ${r.label}`
           font-family=th.fontAction font-size=remv(size * 0.82) font-weight=600 line-height=lh color=th.accent2
       else if r.kind == "num"
         text r.text font-family=th.fontText font-size=remv(size) font-weight=(r.weight > weight ? r.weight : weight) line-height=lh color=th.fg font-variant-numeric="tabular-nums"
@@ -82,7 +84,7 @@ component CiteCard
     th: Theme
     toggleCite: action
     openLink: action
-    openPage: action
+    unfoldOpen: action
   props
     c: ReaderCite
     address: string
@@ -109,8 +111,8 @@ component CiteCard
                   color=(c.check == "exact" or c.check == "tolerant" ? th.success : (c.check == "failed" ? th.danger : th.muted))
             row gap=8
               if c.kind == "texture"
-                button press=openPage(c.target, c.title) testId=`reader-card-open-${c.anchor}` appearance="none"
-                  Btn(label="Open as page", primary=false, wide=false)
+                button press=unfoldOpen(c.target, c.title) testId=`reader-card-open-${c.anchor}` appearance="none"
+                  Btn(label="Unfold", primary=false, wide=false)
               else if c.url != ""
                 button press=openLink(c.url, c.host) testId=`reader-card-source-${c.anchor}` appearance="none"
                   Btn(label="Open source", primary=false, wide=false)
@@ -352,13 +354,13 @@ component RefRow
   inject
     th: Theme
     openLink: action
-    openPage: action
+    unfoldOpen: action
   props
     r: ReaderRef
     k: number
   view
     if r.address != ""
-      button press=openPage(r.address, r.title) testId=`reader-reference-${r.key}` appearance="none" width="100%"
+      button press=unfoldOpen(r.address, r.title) testId=`reader-reference-${r.key}` appearance="none" width="100%"
         RefText(r=r, k=k)
     else if r.url != ""
       button press=openLink(r.url, r.host) testId=`reader-reference-${r.key}` appearance="none" width="100%"
@@ -518,6 +520,8 @@ component ReaderBody
     hearClips: ClipRows
     readingToggle: action
     readingScrolled: action
+    topAddr: string
+    unfoldRoot: string
   props
     address: string
   resource vp = exactViewport() as shape ReaderViewport
@@ -540,6 +544,8 @@ component ReaderBody
                   // A tap on content that is not itself a control toggles full-screen reading (the controls and the citation pills have their own press).
                   column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)` testId="reader-content" press=readingToggle
                     animation=(th.reducedMotion ? "none" : `readerEmerge ${th.motionEnterMs * 1.6}ms ease-out both`)
+                    if unfoldRoot != "" and topAddr == address
+                      UnfoldBar()
                     column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
                       ReaderHead(address=address)
                     column width="100%" box-sizing="border-box" padding-left=20 padding-right=20 color=th.fg font-family=th.fontText
@@ -556,6 +562,8 @@ component ReaderBody
           // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset); while revising, leave room for the overlay below
           column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)` testId="reader-content" press=readingToggle
             animation=(th.reducedMotion ? "none" : `readerEmerge ${th.motionEnterMs * 1.6}ms ease-out both`)
+            if unfoldRoot != "" and topAddr == address
+              UnfoldBar()
             column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
               ReaderHead(address=address)
               ReaderArticle(address=address, size=size, lh=lh, k=k, sideOn=sideOn)
@@ -596,7 +604,10 @@ component ReaderMessage
   inject
     th: Theme
     openPage: action
+    unfoldRoot: string
+    topAddr: string
   props
+    address: string
     title: string
     message: string
     busy: bool
@@ -604,6 +615,8 @@ component ReaderMessage
   derive bars = [0.92, 0.98, 0.86, 0.95, 0.6]
   view
     PageScroll(id="reader-message")
+      if unfoldRoot != "" and topAddr == address
+        UnfoldBar()
       text title role="heading" aria-level=1 font-size="-exact-title1" font-weight=700 testId="page-title"
         animation=(still ? "none" : `readerEmerge ${th.motionEnterMs}ms ease-out both`) font-family=th.fontHead
       // The title is already the real one: the body is drawn as quiet lines that rise in one after another, not a spinner.
@@ -646,11 +659,11 @@ component ReaderPage
     title: string
   view
     if rdoc.address != address or rdoc.status == "loading"
-      ReaderMessage(title=title, message="", busy=true)
+      ReaderMessage(address=address, title=title, message="", busy=true)
     else if rdoc.status == "ready"
       if rdoc.editable and edOn and edFor == address
         TextureEditArea()
       else
         ReaderBody(address=address)
     else
-      ReaderMessage(title=title, message=rdoc.message, busy=false)
+      ReaderMessage(address=address, title=title, message=rdoc.message, busy=false)

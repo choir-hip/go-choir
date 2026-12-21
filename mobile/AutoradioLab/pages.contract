@@ -98,6 +98,15 @@ component PageStage
   inject
     pg: PageList
     onbd: bool
+    unfoldRoot: string
+  // A Paper root stays mounted underneath an unfolded story/Texture so folding back returns to the exact scroll offset and
+  // view axis (the root frame keeps its key and is only hidden/inert while a reader frame is on top; a non-Paper root has
+  // no second scrolling surface with the same scroll id and is a normal page swap).
+  derive kept = unfoldRoot.startsWith("paper:") ? unfoldRoot : ""
+  derive frames = kept == "" ? [pg.top] : (pg.top == kept or pg.top == "" ? [kept] : [kept, pg.top])
   view
-    PageFrame(address=pg.top, onbd=onbd)
+    column position="absolute" inset=0
+      for g in frames key=g
+        column position="absolute" inset=0 opacity=(g == pg.top ? 1 : 0) inert=(g != pg.top) aria-hidden=(g != pg.top) pointer-events=(g == pg.top ? "auto" : "none")
+          PageFrame(address=g, onbd=onbd)
 

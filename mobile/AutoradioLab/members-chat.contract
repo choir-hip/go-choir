@@ -2,6 +2,7 @@
 // computer's Files, skill macros and dictation (design 2026-12-20, slice 2a). Shared Exact owns every state
 // and rule; chat.ts/composer.ts/skill-macros.ts answer the sources. The layer value "chat" is in spine.contract.
 use ChatInfo, ChatDraft, ChatAttachmentsView, SkillsView, DictationView, DictationResult, ChatSendPlan, MacroInsert from "./chat-types.contract"
+use RepromptInfo, repromptPageKind from "./reprompt-types.contract"
 use choirAsk from "@choir/autoradio"
 
 members Autoradio
@@ -34,7 +35,15 @@ members Autoradio
   resource chatSendPlanRes = chatSendPlan(ask, chatTarget, chatSkills, chatAtts) as shape ChatSendPlan else empty()
   derive chatSendNote = chatSendPlanRes.note
 
-  resource chat = chatView(layer, ask, chatTarget, chatPickerQuery, chatPickerOn, chatTargetMenuOn, chatSkills, chatAtts, chatDict, cv, signedOutTick) as shape ChatInfo else empty()
+  resource chat = chatView(layer, ask, chatTarget, chatPickerQuery, chatPickerOn, chatTargetMenuOn, chatSkills, chatAtts, chatDict, cv, micOn, signedOutTick) as shape ChatInfo else empty()
+
+  // The learned reprompt (G2b client prep): the computer resolves a per-user placeholder from the listener's notebook; the
+  // phone caches the last accepted line per context and shows "" when none applies (never a hard-coded sentence). The mode,
+  // target desk, page kind and title are the context; the cached answer is the offline fallback.
+  derive repromptMode = micOn ? "voice" : "manual"
+  derive pageKind = repromptPageKind(topAddr)
+  resource reprompt = repromptView(au.signedIn, repromptMode, chatTarget, pageKind, "any", readingTitle, signedOutTick) as shape RepromptInfo else empty(text="", lineId="", revision="", source="", contextKey="")
+  derive barPlaceholder = reprompt.text
 
   // Signed in: the compact bar's tools strip offers Expand, Dictate and Attach (a plain boolean for the bar; no sheet hangs on it).
   derive composerTools = au.signedIn
@@ -137,10 +146,12 @@ members Autoradio
       askCaret = dictCaret
 
   // Send: local built-ins clear without sending; /skill-macros opens the picker; accepted sends go through choirAsk
-  // (the existing fast turn path until Slice 3's /api/chat/turns) and clear the draft and attachments.
+  // (the existing fast turn path until Slice 3's /api/chat/turns) and clear the draft and attachments. A leading `@desk`
+  // address selects that desk (the target menu and the per-target draft follow it), and the words without the address go out.
   action chatSend
     let planKind = chatSendPlanRes.kind
     let planWords = chatSendPlanRes.words
+    let planTarget = chatSendPlanRes.target
     if planKind == "local"
       ask = ""
       askCaret = 0
@@ -155,6 +166,8 @@ members Autoradio
       chatTurnSeq = chatTurnSeq + 1
       chatClearDraft()
       chatClearAttachments()
+      if planTarget != ""
+        chatTarget = planTarget
 
   // Fetch the cached list once when the surface opens or the bar is focused signed in; on failure the cache stays and offline is shown.
   task chatSkillsLoad when (layer == "chat" or barFocused) and au.signedIn and chatSkills.loaded == false key=`${layer}|${barFocused}|${au.signedIn}|${chatSkills.loaded}`

@@ -43,6 +43,7 @@ component Autoradio
   // ---- lane autoradio-joins ----
   members "./members-joins.contract"
   members "./members-chat.contract"
+  members "./members-unfold.contract"         // unfolding transclusion: paper/story -> story/Texture in place (2026-12-21)
   members "./members-reading.contract"        // full-screen reading: a tap on content hides the bar (owner, 2026-12-21)
   // ---- end of members ----
 
@@ -617,6 +618,17 @@ component Autoradio
     chatDictateToggle
     chatRemoveAttachment
     chatPick
+    // ---- unfolding transclusion (members-unfold.contract) ----
+    unfoldRoot
+    unfoldRootTitle
+    unfoldStack
+    unfoldPending
+    unfoldTrail
+    unfoldOpen
+    unfoldBack
+    unfoldToIndex
+    openRef
+    barPlaceholder
     // ---- full-screen reading (members-reading.contract) ----
     readingFull
     readingFullOn

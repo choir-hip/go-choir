@@ -22,8 +22,8 @@ import { readFileSync } from 'node:fs';
 import { resetSeam, HTTPError } from './api.ts';
 import { WIPES, wipeAll } from './account.ts';
 import {
-  DRAFTS_FILE, DRAFT_LIMIT, MAX_ATTACHMENTS, chatAttachmentClear, chatAttachmentRemove,
-  chatAttachmentView, chatDraftLoad, chatDraftSave, chatPickFiles, chatSendPlan, chatView, wipeChatDrafts,
+  CHAT_DESKS, DRAFTS_FILE, DRAFT_LIMIT, MAX_ATTACHMENTS, chatAttachmentClear, chatAttachmentRemove,
+  chatAttachmentView, chatDraftLoad, chatDraftSave, chatPickFiles, chatSendPlan, chatView, parseDeskAddress, wipeChatDrafts,
 } from './chat.ts';
 import { SKILLS_CACHE_FILE, skillsRefresh, wipeSkillsCache, type ChatSkill } from './skill-macros.ts';
 
@@ -166,6 +166,22 @@ describe('send planning', () => {
     expect(chatSendPlan({ ...base, text: '/weekly-brief topic: weather', offline: true })).toMatchObject({ kind: 'blocked' });
     expect(chatSendPlan({ ...base, text: 'plain question', offline: true })).toMatchObject({ kind: 'send', words: 'plain question' });
   });
+  test('H3b @desk addressing switches to the named desk; unknown @words stay plain text', () => {
+    const base = { target: 'desk:autoradio', skills: skillsView, attachments: emptyAtts, offline: false };
+    expect(chatSendPlan({ ...base, text: '@autoradio examine this' })).toMatchObject({ kind: 'send', words: 'examine this', target: 'desk:autoradio', macroSlug: '' });
+    expect(parseDeskAddress('@autoradio examine this')).toEqual({ target: 'desk:autoradio', words: 'examine this', slug: 'autoradio' });
+    // Unwired desks are never silently stripped and answered by Autoradio until K18 G3 /api/chat/turns lands.
+    for (const unwired of ['research', 'texture', 'management', 'unknown']) {
+      expect(parseDeskAddress(`@${unwired} examine this`)).toBeNull();
+      expect(chatSendPlan({ ...base, text: `@${unwired} examine this` })).toMatchObject({ kind: 'send', words: `@${unwired} examine this`, target: 'desk:autoradio' });
+    }
+    expect(chatSendPlan({ ...base, text: '@autoradio' })).toMatchObject({ kind: 'empty', target: 'desk:autoradio' });
+    expect(chatSendPlan({ ...base, text: '@autoradio /lease rent', target: 'desk:autoradio' })).toMatchObject({ kind: 'send', target: 'desk:research', macroSlug: 'lease' });
+    // The target menu lists only wired desks today (Autoradio).
+    expect(chatView({ layer: 'chat', ask: '', target: 'desk:autoradio', pickerQuery: '', pickerOn: false, targetMenuOn: true, skills: skillsView, atts: emptyAtts, dict: idleDict, cv: { rows: [], empty: true } }).desks)
+      .toEqual(CHAT_DESKS);
+    expect(CHAT_DESKS.map((d) => d.slug)).toEqual(['autoradio']);
+  });
 });
 
 describe('chat view', () => {
@@ -181,6 +197,9 @@ describe('chat view', () => {
     expect(v.macroLabel).toBe('/weekly-brief');
     expect(v.branchLabel).toBe('1/1');
     expect(v.pickerOpen).toBe(false);
+    expect(v.desks.map((d) => `${d.slug}:${d.label}`)).toEqual(['autoradio:Autoradio']);
+    expect(v.modeLabel).toBe('Manual');
+    expect(v.liveVoice).toBe(false);
     const picker = chatView({ layer: 'chat', ask: '/skill-macros', target: 'desk:autoradio', pickerQuery: 'lease', pickerOn: true, targetMenuOn: false, skills: skillsView, atts: emptyAtts, dict: idleDict, cv: { rows: [], empty: true } });
     expect(picker.empty).toBe(true);
     expect(picker.pickerOpen).toBe(true);
@@ -190,6 +209,11 @@ describe('chat view', () => {
     expect(voice.dictActive).toBe(true);
     const offline = chatView({ layer: 'chat', ask: '', target: 'desk:autoradio', pickerQuery: '', pickerOn: false, targetMenuOn: false, skills: { ...skillsView, offline: true }, atts: emptyAtts, dict: idleDict, cv: { rows: [], empty: true } });
     expect(offline.statusLine).toBe('Offline');
+    // The three input modes share the one chat view: Manual, Dictation (into the composer) and Live voice (hands-free).
+    expect(v.modeLabel).toBe('Manual');
+    expect(chatView({ layer: 'chat', ask: 'hi', target: 'desk:autoradio', pickerQuery: '', pickerOn: false, targetMenuOn: false, skills: skillsView, atts: emptyAtts, dict: { ...idleDict, status: 'dictating', active: true, line: 'hi' }, cv: { rows: [], empty: true } }).modeLabel).toBe('Dictation');
+    const live = chatView({ layer: 'chat', ask: '', target: 'desk:autoradio', pickerQuery: '', pickerOn: false, targetMenuOn: false, skills: skillsView, atts: emptyAtts, dict: idleDict, cv: { rows: [], empty: true }, liveVoice: true });
+    expect(live).toMatchObject({ modeLabel: 'Live voice', liveVoice: true });
   });
 });
 
@@ -234,8 +258,10 @@ describe('contract wiring and sign-out wipe', () => {
     expect(chatC).toContain('ChatSurface');
     expect(chatC).toContain('"To:"');
     expect(chatC).toContain('testId="chat-target-menu"');
-    expect(chatC).toContain('testId="chat-target-autoradio"');
-    expect(chatC).not.toContain('chat-mode');
+    expect(chatC).toContain('testId=`chat-target-${d.slug}`');
+    expect(chatC).toContain('for d in chat.desks key=d.target');
+    expect(chatC).toContain('testId="chat-mode-label"');
+    expect(chatC).toContain('testId="chat-live-voice"');
     expect(chatC).not.toContain('rooms');
     expect(bar).not.toContain('rooms');
     expect(bar).not.toContain('chat.mode');
@@ -281,6 +307,45 @@ describe('contract wiring and sign-out wipe', () => {
     expect(chatSend).toContain('chatClearAttachments()');
     // the compact bar loads the cached skills so a /macro works without the full-screen chat
     expect(membersChat).toContain('task chatSkillsLoad when (layer == "chat" or barFocused) and au.signedIn');
+  });
+  test('H8 the three input modes coordinate across the compact strip and full-screen chat; Expand preserves draft and target desk', () => {
+    const bar = read('bar.contract');
+    const chatC = read('chat.contract');
+    const spine = read('spine.contract');
+    const membersChat = read('members-chat.contract');
+    const membersBar = read('members-bar.contract');
+    // Text chat: Expand opens the thread in place; Compact folds back, keeping ask and chatTarget (nothing resets them).
+    const open = membersChat.slice(membersChat.indexOf('action chatOpen'), membersChat.indexOf('action chatDraftApplied'));
+    const collapse = membersChat.slice(membersChat.indexOf('action chatCollapse'), membersChat.indexOf('action chatClose'));
+    expect(open).not.toContain('ask =');
+    expect(open).not.toContain('chatTarget =');
+    expect(collapse).not.toContain('ask =');
+    expect(collapse).not.toContain('chatTarget =');
+    expect(membersChat).toContain('action chatPickTarget(target: string)\n    chatTarget = target');
+    expect(chatC).toContain('text chat.targetLabel');
+    expect(chatC).toContain('text chat.modeLabel testId="chat-mode-label"');
+    // Dictation: toggles into the composer, inserts at the caret on stop, never sends and never raises the layer.
+    const toggle = membersChat.slice(membersChat.indexOf('action chatDictateToggle'), membersChat.indexOf('action chatDictateCancel'));
+    const applied = membersChat.slice(membersChat.indexOf('action chatDictApplied'), membersChat.indexOf('// Send:'));
+    expect(toggle).toContain('dictationAct("start", ask, askCaret, signedOutTick)');
+    expect(toggle).toContain('dictationAct("stop", ask, askCaret, signedOutTick)');
+    for (const block of [toggle, applied]) { expect(block).not.toContain('choirAsk'); expect(block).not.toContain('layer ='); expect(block).not.toContain('ask = ""'); }
+    expect(applied).toContain('if didInsert\n      ask = dictText\n      askCaret = dictCaret');
+    expect(bar).toContain('testId="chat-dictate"');
+    expect(bar).toContain('aria-label=(chat.dictActive ? "Stop dictating" : "Dictate")');
+    // Live voice: the same micTap toggle in the strip and the full-screen chat, with visible state in both.
+    expect(bar).toContain('button testId="bar-mic" press=micTap retainFocus=true');
+    expect(bar).toContain('aria-label=(micOn ? "Live voice on. Turn it off" : "Live voice off. Turn it on")');
+    expect(bar).toContain('if toolsOn and micOn\n          row testId="bar-voice-state"');
+    expect(chatC).toContain('if chat.liveVoice\n          text "Live voice on" testId="chat-live-voice"');
+    expect(spine).toContain('send up = choirHandsFreeToggle()');
+    // Targets include the four real desks and the menu picks any of them; drafts stay per target.
+    expect(chatC).toContain('for d in chat.desks key=d.target');
+    expect(chatC).toContain('press=chatPickTarget(d.target) testId=`chat-target-${d.slug}`');
+    expect(membersChat).toContain('send chatDraftM = chatDraftLoad(target, signedOutTick)');
+    // Focusing the field still never opens the chat modal (compact upward bar kept).
+    const focusBody = membersBar.slice(membersBar.indexOf('action barFocus'), membersBar.indexOf('action barBlur'));
+    expect(focusBody).not.toContain('chatOpen');
   });
   test('H6 wipeAll removes drafts and skills cache and clears their memory', async () => {
     await chatDraftSave('desk:autoradio', 'old account draft', storage);

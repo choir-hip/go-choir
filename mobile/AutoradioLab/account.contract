@@ -185,6 +185,11 @@ members Autoradio
     chatPickerQuery = ""
     chatTargetMenuOn = false
     chatTarget = "desk:autoradio"
+    // The unfolding transclusion trail is the leaving account's reading state.
+    unfoldRoot = ""
+    unfoldRootTitle = ""
+    unfoldStack = []
+    unfoldPending = ""
     // Live YouTube account UI state (pasted handle, open playlist, pagination, and ack message/URL) belongs to the leaving account.
     ytHandle = ""
     ytLink = ""

@@ -1,0 +1,119 @@
+// Lane members file (unfold): unfolding transclusion (design 2026-12-21, texture-as-layout-and-visual-surface §2).
+// Tapping a story headline on Paper or an inline citation/transclusion inside a story unfolds the linked story/Texture inside
+// the reading surface above the kept root page, with an explicit `unfoldStack` breadcrumb (unfold.contract); folding back pops
+// one frame and returns to the root page's kept scroll and axis (pages.contract keeps a Paper root mounted underneath).
+use UnfoldFrame from "./unfold-types.contract"
+use kindOf from "./ui.contract"
+
+members Autoradio
+  // "" when nothing is unfolded. A Paper root is kept mounted underneath (pages.contract PageStage) so folding back returns to
+  // the exact scroll offset and view axis; a reader root unfolds in place too (the breadcrumb and stack still govern it).
+  state unfoldRoot = ""
+  state unfoldRootTitle = ""
+  state unfoldStack: UnfoldFrame[] = []
+  // The address a fold-back is navigating to (openPage lands asynchronously): no pop or reset runs until it arrives.
+  state unfoldPending = ""
+  derive unfoldTrail = unfoldRoot == "" ? [] : [unfoldRoot].concat(unfoldStack.map(f => f.address))
+
+  // Unfold a story or Texture from the page in front (paper headline, inline reference, citation card or a related row).
+  // A target already in the trail folds back to that frame; a fresh target pushes one frame with the current scroll and axis
+  // recorded, and opens the target page through the normal openPage path (so the bar, voice and gestures follow the reader).
+  action unfoldOpen(address: string, title: string)
+    let target = address
+    let atRoot = unfoldRoot != "" and target == unfoldRoot
+    let hit = unfoldStack.map(f => f.address).indexOf(target)
+    if target != "" and target != pg.top
+      if atRoot
+        unfoldPending = target
+        openPage(target, unfoldRootTitle)
+      else if hit >= 0
+        let hitTitle = unfoldStack.slice(hit, hit + 1).map(f => f.title).join("")
+        unfoldPending = target
+        openPage(target, hitTitle)
+      else
+        let sid = pg.top == "paper:front" ? `paper-${paperView}` : "reader-scroll"
+        let y = match scrollMetrics(sid) { case some(m) => m.scrollTop, case none => 0 }
+        let ax = pg.top == "paper:front" ? paperAxis : readerAxis
+        let from = pg.top
+        let frameTitle = title == "" ? "Story" : title
+        if unfoldRoot == ""
+          unfoldRoot = from
+          unfoldRootTitle = readingTitle
+        let baseStack = unfoldStack.length >= 16 ? unfoldStack.slice(unfoldStack.length - 15) : unfoldStack
+        unfoldStack = baseStack.concat([UnfoldFrame(address=target, title=frameTitle, from=from, scroll=y, axis=ax, kind=kindOf(target))])
+        openPage(target, frameTitle)
+
+  // Fold back one level: from the top frame to the previous unfolded frame, else to the kept root surface.
+  action unfoldBack
+    if unfoldStack.length > 1
+      let prev = unfoldStack.slice(unfoldStack.length - 2, unfoldStack.length - 1)
+      let prevAddr = prev.map(f => f.address).join("")
+      let prevTitle = prev.map(f => f.title).join("")
+      unfoldPending = prevAddr
+      openPage(prevAddr, prevTitle)
+    else if unfoldStack.length == 1 and unfoldRoot != ""
+      unfoldPending = unfoldRoot
+      openPage(unfoldRoot, unfoldRootTitle)
+
+  // Tap a breadcrumb: index -1 is the root surface, 0..n-2 are the earlier frames in unfoldStack.
+  action unfoldToIndex(index: number)
+    if index < 0 and unfoldRoot != ""
+      unfoldPending = unfoldRoot
+      openPage(unfoldRoot, unfoldRootTitle)
+    else if index >= 0 and index < unfoldStack.length - 1
+      let frame = unfoldStack.slice(index, index + 1)
+      let addr = frame.map(f => f.address).join("")
+      let title = frame.map(f => f.title).join("")
+      unfoldPending = addr
+      openPage(addr, title)
+
+  // Once the fold-back page lands, pop the trail to that frame (the root stays the root so a Paper frame stays mounted).
+  task unfoldReconcile when unfoldPending != "" and pg.top == unfoldPending key=`${unfoldPending}|${pg.top}|${unfoldStack.length}`
+    after(1, unfoldReconciled)
+  action unfoldReconciled
+    if unfoldPending != "" and pg.top == unfoldPending
+      let target = unfoldPending
+      if target == unfoldRoot
+        unfoldStack = []
+      else
+        let keep = unfoldStack.map(f => f.address).indexOf(target) + 1
+        if keep > 0
+          unfoldStack = unfoldStack.slice(0, keep)
+      unfoldPending = ""
+
+  // If a pending open never lands (e.g. a failed file: resolve), clear the pending flag so unfoldSync can reconcile.
+  task unfoldPendingTimeout when unfoldPending != "" key=unfoldPending
+    after(3000, unfoldPendingClear)
+  action unfoldPendingClear
+    if unfoldPending != "" and pg.top != unfoldPending
+      unfoldPending = ""
+
+  // Reconcile ANY navigation (launcher, focusPage, search, back) that moves pg.top away from the stack's tip:
+  //   - returning to unfoldRoot clears unfoldStack (keeping unfoldRoot so a Paper root stays mounted)
+  //   - jumping to an earlier frame in unfoldStack truncates the stack to that frame
+  //   - navigating outside unfoldTrail ends the unfold session cleanly
+  derive unfoldTip = unfoldStack.length == 0 ? unfoldRoot : unfoldStack.slice(unfoldStack.length - 1).map(f => f.address).join("")
+  task unfoldSync when unfoldRoot != "" and unfoldPending == "" and pg.top != "" and pg.top != unfoldTip key=`${unfoldRoot}|${pg.top}|${unfoldStack.length}|${unfoldPending}`
+    after(1, unfoldSyncNow)
+  action unfoldSyncNow
+    if unfoldRoot != "" and unfoldPending == "" and pg.top != "" and pg.top != unfoldTip
+      if pg.top == unfoldRoot
+        unfoldStack = []
+      else
+        let hit = unfoldStack.map(f => f.address).indexOf(pg.top)
+        if hit >= 0
+          unfoldStack = unfoldStack.slice(0, hit + 1)
+        else
+          unfoldRoot = ""
+          unfoldRootTitle = ""
+          unfoldStack = []
+
+  // Inline transclusion/citation: a run that points to a Texture unfolds it directly; any other citation toggles its source card.
+  action openRef(address: string, anchor: string)
+    let matches = rdoc.cites.filter(c => c.anchor == anchor and c.kind == "texture" and c.target != "")
+    let target = matches.map(c => c.target).slice(0, 1).join("")
+    let title = matches.map(c => c.title).slice(0, 1).join("")
+    if target != ""
+      unfoldOpen(target, title == "" ? "Texture" : title)
+    else
+      toggleCite(`${address}|${anchor}`)

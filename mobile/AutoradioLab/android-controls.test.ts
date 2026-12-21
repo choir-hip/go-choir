@@ -141,7 +141,9 @@ describe('a control is offered only when its op is answered', () => {
     expect(spine).toContain('else empty(known=false, all=false, ops=[])');
     expect(spine).toContain('derive opsKnown = nans.known');
     expect(bar).toContain('if lineMode == "aim" and opsKnown and canAsk == false');
-    expect(bar).toContain('derive aim = canAsk ? "Ask about this page…" : (opsKnown ? "Open a web address…" : "")');
+    expect(bar).toContain('placeholder=barPlaceholder');
+    expect(bar).not.toContain('Ask about ' + 'this page');
+    expect(bar).not.toContain('Open a web address');
   });
   test('K8 while the platform is unknown a question is kept and nothing is sent; an address still opens', () => {
     const i = spine.indexOf('  action sendAsk'); const j = spine.indexOf('\n  //', i);

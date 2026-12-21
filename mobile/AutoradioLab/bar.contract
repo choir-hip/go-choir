@@ -6,9 +6,10 @@
 //
 // Explicit controls, no hidden gestures (no hold, no drag):
 //   the mark       tap opens and closes the menu layer (the web's button). One job; Simplex is not driven by it.
-//   the field      "Ask about this page...", aimed at the page in front (its address goes with the turn). Focusing it opens nothing: the lens
-//                  grows upward in place and shows a tools strip above the field (Expand, Live voice, Dictate, Attach), and the short answer
-//                  stays on the page above the lens. Only Expand opens the full-screen chat (owner, 2026-12-21).
+//   the field      the learned reprompt placeholder (barPlaceholder, may be empty), aimed at the page in front (its address goes with the
+//                  turn). Focusing it opens nothing: the lens grows upward in place and shows a tools strip above the field (Expand, Live
+//                  voice, Dictate, Attach), and the short answer stays on the page above the lens. Only Expand opens the full-screen chat
+//                  (owner, 2026-12-21).
 //   the microphone tap to start talking, tap again to send (the lens says "Listening" plainly while it is open; focused, it is in the strip).
 //   play / pause   the radio; when nothing is loaded it starts the edition.
 // For a document in the Reader or an embedded web page the lens carries one more line at its top, the content row (content.contract),
@@ -86,6 +87,7 @@ component BarShell
     readingFullOn: bool
     typing: bool
     barFocused: bool
+    barPlaceholder: string
     opsKnown: bool
     canAsk: bool
     canHandsFree: bool
@@ -125,12 +127,10 @@ component BarShell
     barFocus: action
     barBlur: action
   derive st = bi.state
-  // One neutral placeholder on every page. What the field does: the words go to the Autoradio desk with the page in front (its title,
-  // text and what was just heard), and the radio answers aloud in a few sentences. Today's route (docs/reference/AUTORADIO-TURNS.md) answers
-  // and has no tools, so the wording says "ask" and promises no action.
-  // The aim is shown apart, as a short label on the glass: "On: <the page's title>" (never an address). The address itself goes with
-  // the turn (`aim=`), unchanged.
-  derive aim = canAsk ? "Ask about this page…" : (opsKnown ? "Open a web address…" : "")
+  // The placeholder is the listener's learned reprompt for this context (barPlaceholder, from the server or the cached last
+  // accepted line); it may be empty on purpose, and no sentence is hard-coded here. The accessible name is stable and separate:
+  // the addressee + "desk message", never the learned text.
+  derive fieldLabel = chat.targetLabel == "" ? "Message" : `${chat.targetLabel} desk message`
   derive aimTitle = topAddr == "paper:front" ? "Front page" : ((raim.address == pg.top and raim.blockId != "") ? raim.label : frontName)
   // The tools strip: shown above the field while the field has the keyboard or the full-screen chat is open (the same strip in both).
   derive toolsOn = barFocused or layer == "chat"
@@ -310,6 +310,10 @@ component BarShell
           text chatSendNote testId="chat-note-compact" font-family=th.fontLabel font-size="-exact-caption2" color=th.muted padding-left=4 line-clamp=2
         if composerTools and (chat.dictStatus != "idle" or (toolsOn and chat.dictLine != ""))
           text chat.dictLine testId="chat-dictation" font-family=th.fontLabel font-size="-exact-caption2" color=(chat.dictError != "" ? th.danger : th.muted) padding-left=4 line-clamp=2
+        if toolsOn and micOn
+          row testId="bar-voice-state" align-items="center" gap=6 padding="0px 4px"
+            box width=3 height=10 background-color=th.accent pointer-events="none"
+            text "Live voice on" font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.accent
         // ---- the tools strip: one row above the field, inside the lens (the lens grows upward; nothing opens). Every button keeps the field's
         // focus (`retainFocus`), so a press lands before the strip could fold away.
         if toolsShown
@@ -344,7 +348,7 @@ component BarShell
                   simplex-view phase=simplexPhase mode=simplexMode impulse=simplexImpulse reduceMotion=still hidden=simplexHidden width=36 height=36 pointer-events="none" testId="mark-glyph"
               else
                 BarMark()
-          input appearance="none" value=ask input=editAskInput submit=sendAsk focus=barFocus blur=barBlur placeholder=(vp.width < 360 ? (canAsk ? "Ask…" : (opsKnown ? "Web address…" : "")) : aim) aria-label=aim testId="bar-field" enterkeyhint="send" flex=1 min-width=0 min-height=44
+          input appearance="none" value=ask input=editAskInput submit=sendAsk focus=barFocus blur=barBlur placeholder=barPlaceholder aria-label=fieldLabel testId="bar-field" enterkeyhint="send" flex=1 min-width=0 min-height=44
             font-family=(ask == "" ? th.fontLabel : th.fontText) font-size=(vp.width < 360 ? 16 : 17) color=th.fg padding="8px 6px" border-width=0 background-color="transparent"
             ::placeholder
               color=th.muted

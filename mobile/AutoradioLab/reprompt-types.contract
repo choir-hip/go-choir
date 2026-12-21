@@ -1,0 +1,13 @@
+// The learned reprompt (design 2026-12-20 §4.5, G2b client prep): the prompt bar's placeholder is a per-user learned line
+// resolved by the computer from the listener's notebook (`## How I ask`) and cached on the phone. It may deliberately be
+// empty (`text == ""`): the client never invents a fallback sentence or a hard-coded prompt.
+shape RepromptInfo
+  text: string
+  lineId: string
+  revision: string
+  source: string
+  contextKey: string
+
+// The context's page kind for the reprompt selector: a Paper edition, a published story, a Texture document, or the other
+// page kinds; no kind is "any".
+fn repromptPageKind(a: string): string = (a.startsWith("paper:") ? "paper" : (a.startsWith("pub:") ? "story" : (a.startsWith("texture:") ? "texture" : (a.startsWith("radio:") ? "radio" : (a.startsWith("podcast:") or a.startsWith("podcasts:") or a.startsWith("shows:") or a.startsWith("youtube:") ? "podcast" : (a.startsWith("mail:") or a.startsWith("mailbox:") ? "mail" : (a.startsWith("file:") ? "file" : (a.startsWith("conversation:") ? "conversation" : (a.startsWith("notebook:") ? "notebook" : "any")))))))))
