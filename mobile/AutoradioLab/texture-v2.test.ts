@@ -8,12 +8,14 @@
 //  V7 v1 stays itself: a v1 document with a v2-looking node is what it was; the prose blocks of a v2 document are the v1 builder's.
 //  V8 the page's two resources (reader.ts): the typed blocks of the held document and the scenario view for chosen values; a v1 document and an address not held answer none.
 //  V9 nothing a model wrote becomes markup, a colour, a class or a link: the view contract names no field of a block as such, and every typed string reaches the page as a text node (no href, no html in any shape).
+//  V10 a figure whose `image` is a corpus image id is drawn from the fixed address of that id with its credit, over the plate that stays when it does not load; any other `image`, a hostile one included, is the plate alone;
+//      the id check in the view contract is the helper's, character for character.
 import { describe, expect, test, beforeEach } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { parseBundle, parseRevision, typedBlocksOf } from './reader-parse.ts';
 import * as R from './reader.ts';
 import { resetSeam, type Reply } from './api.ts';
-import { genericText, parseValues, publicView, scenarioView, shapeBlock, stepOf, toTyped, typedText, type Obj, type TypedBlock } from './texture-v2.ts';
+import { corpusImageId, corpusImageURL, figureHero, genericText, parseValues, publicView, scenarioView, shapeBlock, stepOf, toTyped, typedText, type Obj, type TypedBlock } from './texture-v2.ts';
 import { evalFlat, flattenExpr, formatNumber, type Scenario } from './texture-scenario.ts';
 
 const HERE = import.meta.dir;
@@ -376,5 +378,63 @@ describe('V9 nothing a model wrote becomes a look', () => {
     }, 'pub:pub/x');
     const ch = typedBlocksOf(pub).find((b) => b.type === 'changed')!.changed!;
     expect(ch.added).toEqual(['f1']);
+  });
+});
+
+
+describe('V10 a figure draws its corpus picture, or its plate', () => {
+  const views = readFileSync(`${HERE}/texture-block-views.contract`, 'utf8');
+  const id = `img-${'0123456789abcdef'.repeat(4)}`;
+  test('only img- and 64 lowercase hex digits is a picture; the address is the fixed origin, the api path and the id', () => {
+    expect(corpusImageId(id)).toBe(id);
+    expect(corpusImageURL(id)).toBe(`https://choir.news/api/platform/images/${id}/web`);
+    for (const bad of ['', 'img-', id.slice(0, -1), `${id}0`, id.toUpperCase(), `IMG-${id.slice(4)}`, `${id}/../../x`, `${id}?x=1`, `${id}#`, `${id} `, ` ${id}`, `${id}\n`, 'sha256:' + '0'.repeat(64), `img-${'g'.repeat(64)}`,
+      'https://evil.example/x.png', '//evil.example/x', 'javascript:alert(1)', 'Reports/chart.png', `x/${id}`, `img-${'0123456789abcdef'.repeat(4)}%2e`, `img-${'٠'.repeat(64)}`]) {
+      expect(corpusImageId(bad), JSON.stringify(bad)).toBe('');
+      expect(corpusImageURL(bad), JSON.stringify(bad)).toBe('');
+    }
+  });
+  test('the contract\'s own id check agrees with the helper on every string it is asked', () => {
+    // the contract is not run by bun: its two functions are read and evaluated here with the same operations (length, startsWith, slice, replaceAll) so they cannot drift from the helper
+    const onlyHex = /^fn onlyHex\(s: string\): bool = (.+)$/m.exec(views)![1];
+    const idFn = /^fn corpusImageId\(s: string\): string = (.+)$/m.exec(views)![1];
+    const urlFn = /^fn corpusImageURL\(id: string\): string = (.+)$/m.exec(views)![1];
+    const sandbox = (src: string): string => src.replace(/ and /g, ' && ').replace(/ or /g, ' || ');
+    const evalHex = new Function('s', `return ${sandbox(onlyHex)};`) as (s: string) => boolean;
+    const evalId = new Function('s', 'onlyHex', `return ${sandbox(idFn)};`) as (s: string, h: (s: string) => boolean) => string;
+    const evalUrl = new Function('id', `return ${urlFn.replace(/\$\{id\}/g, '${id}')};`) as (id: string) => string;
+    const samples = [id, '', 'img-', id.slice(0, -1), `${id}0`, id.toUpperCase(), `img-${'g'.repeat(64)}`, `${id}/..`, `img-${'0'.repeat(64)}`, `img-${'f'.repeat(64)}`, `img-${'F'.repeat(64)}`, 'https://evil.example/x.png', `img-${'٠'.repeat(64)}`];
+    for (const s of samples) expect(evalId(s, evalHex), JSON.stringify(s)).toBe(corpusImageId(s));
+    expect(evalUrl(id)).toBe(corpusImageURL(id));
+    expect(evalUrl('')).toBe('');
+  });
+  test('the view builds the address only from the checked id, draws the picture over the plate, and needs the caption\'s credit', () => {
+    const figure = views.slice(views.indexOf('component FigureView'), views.indexOf('component ChangedLine'));
+    expect(figure).toContain('corpusImageURL(imageId)');
+    expect(figure).toContain('corpusImageId(f.image)');
+    expect(figure).toMatch(/derive shown = imageId != "" and caption\.trim\(\) != ""/);
+    // the plate (its svg) comes before the picture, so a picture that does not load leaves the plate
+    expect(figure.indexOf('svg viewBox')).toBeGreaterThan(-1);
+    expect(figure.indexOf('svg viewBox')).toBeLessThan(figure.indexOf('image corpusImageURL'));
+    // no other address is built or read in the view
+    expect(views.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n').match(/https?:\/\//g)!.length).toBe(1);
+    expect(views).not.toMatch(/image \(?f\.|image t\.|image b\./);
+  });
+  test('the figure reaches the page as the lock\'s shape, with the id in `image`; a hero mark is read from the wire and is not in the shape', () => {
+    const doc = { type: 'figure', id: 'f1', image: id, caption: 'Douglas Adams, 1980. Jane Photographer / Wikimedia Commons / CC BY-SA 3.0', alt: 'A portrait', ref: { source_entity_id: 'src1' }, derived_from: [], hero: true };
+    const t = toTyped(doc, 'f1')!;
+    expect(t.figure!.image).toBe(id);
+    expect(Object.keys(shapeBlock(t).figure as object).sort()).toEqual(['alt', 'caption', 'derived_from', 'id', 'image', 'ref', 'type']);
+    expect(figureHero(doc)).toBe(true);
+    for (const v of [false, 'true', 1, null, undefined, {}]) expect(figureHero({ ...doc, hero: v })).toBe(false);
+    expect(figureHero(null)).toBe(false);
+    expect(figureHero('hero')).toBe(false);
+  });
+  test('a figure with any other image still reads as a figure (its plate), and its text is the server\'s', () => {
+    for (const image of ['Reports/chart.png', `sha256:${'a'.repeat(64)}`]) {
+      const t = toTyped({ type: 'figure', id: 'f', image, caption: 'c', alt: 'a', ref: { source_entity_id: 's' }, derived_from: [] }, 'f')!;
+      expect(typedText(t)).toBe('Figure: c (image: a)');
+      expect(corpusImageId(t.figure!.image)).toBe('');
+    }
   });
 });

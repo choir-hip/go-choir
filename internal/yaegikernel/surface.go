@@ -456,7 +456,7 @@ const packetLiteralHint = "This looks like JSON written as a Go map literal, whi
 	"The packet verbs also take a JSON string, so write the packet as JSON in a backquoted raw string: p := `{\"kind\":\"evidence_update\",\"claims\":[],\"sources\":[]}`; then choir.ReportPacket(\"texture\", p, \"\")."
 
 var (
-	jsonVerbCallRE  = regexp.MustCompile(`\bchoir\.(?:Read|ReadCapture|PollSource|SourceAPI)\(`)
+	jsonVerbCallRE  = regexp.MustCompile(`\bchoir\.(?:Read|ReadCapture|PollSource|SourceAPI|WikiQuery)\(`)
 	stringIndexRE   = regexp.MustCompile(`cannot convert "\w+" to int`)
 	captureFieldsRE = regexp.MustCompile(`undefined (?:method|field|selector):? (?:CaptureID|Blocks|BlockCount|NextBlock|Headings|Captures|Title|URL)\b`)
 )
@@ -470,7 +470,7 @@ func jsonResultMisuse(src, msg string) bool {
 	return jsonVerbCallRE.MatchString(src) && (stringIndexRE.MatchString(msg) || captureFieldsRE.MatchString(msg))
 }
 
-const jsonResultHint = "choir.Read, choir.ReadCapture, choir.PollSource and choir.SourceAPI return JSON bytes, not a map or a struct: fmt.Println(r) shows them, " +
+const jsonResultHint = "choir.Read, choir.ReadCapture, choir.PollSource, choir.SourceAPI and choir.WikiQuery return JSON bytes, not a map or a struct: fmt.Println(r) shows them, " +
 	"or decode them: var c struct { CaptureID string `json:\"capture_id\"`; URL, Title string; Blocks []struct{ ID, Kind, Text string; Page int }; NextBlock int `json:\"next_block\"` }; err = json.Unmarshal(r, &c)."
 
 var undefinedFieldRE = regexp.MustCompile(`undefined (?:method|field): (\w+)`)

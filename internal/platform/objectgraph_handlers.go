@@ -31,6 +31,7 @@ func RegisterObjectGraphRoutes(s *server.Server, h *ObjectGraphHandler) {
 	s.HandleFunc("/internal/platform/captures/near", h.HandleCorpusNear)
 	s.HandleFunc("/internal/platform/captures/edges", h.HandleCorpusEdges)
 	s.HandleFunc("/internal/platform/captures/texts", h.HandleCorpusTexts)
+	s.HandleFunc(EntityVisualPath, h.HandleEntityVisual)
 	s.HandleFunc("/internal/platform/captures/", h.HandleCaptureRead)
 	s.HandleFunc(types.GraphEventsPath, h.HandleGraphEvents)
 	s.HandleFunc(types.GraphEventsReadPath, h.HandleGraphEventsRead)

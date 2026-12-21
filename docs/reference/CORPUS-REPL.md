@@ -30,3 +30,16 @@ Not exposed: Texture documents and their `succeeds` refs (the Texture custodian'
 ## A capture desk
 
 Add `G("corpus.read")` to its manifest row. Nothing else changes. The grant is privileged (first-party desks only); decide there whether that desk may reach the open web: if it can, the same exfiltration argument applies to it.
+
+## Real pictures and Wikipedia (`wiki.read`, owner, 2026-12-21)
+
+Owner, 2026-12-21: "Yes we should do programmatic lookups before research desk. Those all should be available in research desk repl in addition to full arbitrary Wikipedia queries." Design: [capture-desk-entity-visuals-and-exact-textures-2026-12-21](../design/capture-desk-entity-visuals-and-exact-textures-2026-12-21.md) section 5. Code: `internal/yaegikernel/wiki_repl.go` (verbs), `internal/researchtools/wiki_repl.go` (host tools), `internal/platform/image_source_entity.go` and `objectgraph_entity_visual.go` (the lookup and its corpusd route `POST /internal/platform/entities/visual`). Grant `wiki.read`, held by the research desk only (its web child does not hold it, for the reason above).
+
+| Verb | Returns | Bound |
+| --- | --- | --- |
+| `EntityVisual(entity)` | `EntityVisual{Status, Property, ImageID, ImageURL, ImageAlt, Provenance}`; `entity` is a canonical id, `wd:Q42`, `ent:<hex>` or a name | one entity per call; answer under 64 KiB |
+| `WikiQuery(site, params)` | the MediaWiki or Wikibase Action API's JSON; `site` is `wikipedia`, `commons`, `wikidata` or `<language>.wikipedia.org` | read-only actions only (`query`, `parse`, `opensearch`, `wbsearchentities`, `wbgetentities`, `wbgetclaims`); 40 params, 4 KiB each; answer 2 MiB at most, refused (never read short) above it |
+
+`EntityVisual` reads the entity's Wikidata item (P18 image, then P154 logo, then P242 map), takes the first Commons file that passes the one license filter `image_source_wikimedia.go` applies to its keyword search (CC0 / public domain, CC BY, CC BY-SA 2.0 to 4.0; NonFree, Restrictions, NC, ND, GFDL, fair use, an unknown license, no creator or a license URL off creativecommons.org refuse), registers it in `image_corpus_items` with creator, license name and URL, source URL and attribution, `ai_generated=false`, and attaches it with `image_attachments(subject_kind='entity', subject_id=<canonical id>)`. One attachment per entity, idempotent; a "none" answer is remembered for a day. A name with no Wikidata id matches a Wikidata item only on one exact label, else the entity gets nothing. Nothing is generated, and nothing runs on a story's publication. A story Texture places the returned `ImageID` in a `figure` block's `image` field (an `img-<64 hex>` id passes the lock's Files-path check) with the credit in its caption; both readers draw `/api/platform/images/<id>/web` over the flat plate and only when the caption is present.
+
+Pace: Wikimedia's own refusals (HTTP 429, 503) set a wait from `Retry-After` (else 30 s doubling to 15 min); until it passes, no request is made and the verb says so. There is no call quota. Both verbs are disclosure sinks (the entity name and the query leave the computer) and their answers are the world's, untrusted text.

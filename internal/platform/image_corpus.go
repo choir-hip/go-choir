@@ -436,7 +436,7 @@ func (s *Service) readImageAttachment(ctx context.Context, kind, subjectID strin
 	query := `SELECT a.image_id,a.variant,a.alt_text,a.provenance_json
 		FROM image_attachments a JOIN image_corpus_items i USING(image_id)
 		WHERE a.subject_kind=? AND a.subject_id=? AND a.status='ready' AND NOT i.tombstone`
-	if kind == publicationImageSubject {
+	if kind == publicationImageSubject || kind == entityImageSubject {
 		// Owner ruling, 2026-12-21: Autopaper stories never show automatic
 		// AI-generated illustrations. Existing generated rows stay stored;
 		// they are filtered from reads while researched real images remain
@@ -454,7 +454,7 @@ func (s *Service) readImageAttachment(ctx context.Context, kind, subjectID strin
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
 		return ImageFields{}
 	}
-	if kind == publicationImageSubject && (p.AI || p.Rights == "generated") {
+	if (kind == publicationImageSubject || kind == entityImageSubject) && (p.AI || p.Rights == "generated") {
 		return ImageFields{}
 	}
 	return s.imageFields(id, variant, alt, &p)

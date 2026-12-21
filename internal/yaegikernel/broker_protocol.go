@@ -35,6 +35,11 @@ const (
 	ActionCorpusTexts    BrokerAction = "corpus_texts"
 	ActionCorpusNear     BrokerAction = "corpus_near"
 	ActionCorpusEdges    BrokerAction = "corpus_edges"
+	// Real pictures and Wikipedia for the research desk's cell (wiki_repl.go):
+	// an entity's rights-filtered Wikidata/Commons picture, and one read-only
+	// Wikimedia Action API query.
+	ActionEntityVisual BrokerAction = "entity_visual"
+	ActionWikiQuery    BrokerAction = "wiki_query"
 	// ActionTextureSearch is the Texture custodian's guarded corpus search,
 	// served only under a texture.search lease: the research desk's Texture
 	// child's choir.SearchTexture (plan MA4.6, section 8.6).
@@ -528,7 +533,8 @@ func (r *BrokerRequest) Validate() error {
 		ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionTextureSearch,
 		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry,
 		ActionProductAPI, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView,
-		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionTextureCheck:
+		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionTextureCheck,
+		ActionEntityVisual, ActionWikiQuery:
 		return nil
 	default:
 		return fmt.Errorf("broker protocol: unsupported action %q", r.Action)

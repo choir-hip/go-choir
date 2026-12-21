@@ -308,6 +308,38 @@
   background: var(--choir-state-hover);
 }
 
+/* A figure's picture lies over its plate inside one square, flat frame (Rothko). The frame takes the picture's width and a fixed ratio, and the picture is cropped to it, never stretched;
+   a picture that does not load is hidden (texture-v2.js hydrateTextureV2) and the plate shows. A hero figure (the Texture's own mark) is the wider frame. */
+.rendered-doc .v2-photo-frame {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+
+.rendered-doc .v2-photo-frame .v2-plate {
+  height: auto;
+  aspect-ratio: 3 / 2;
+  max-height: 22rem;
+}
+
+.rendered-doc .v2-figure-hero .v2-photo-frame .v2-plate {
+  aspect-ratio: 16 / 9;
+  max-height: 30rem;
+}
+
+.rendered-doc .v2-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 0;
+}
+
+.rendered-doc .v2-credit {
+  margin-top: 0.2rem;
+}
+
 .rendered-doc .v2-plate-corner,
 .rendered-doc .v2-plate-base {
   stroke: var(--choir-text-muted, var(--choir-text-primary));

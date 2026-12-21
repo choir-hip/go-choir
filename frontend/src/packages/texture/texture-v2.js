@@ -356,9 +356,32 @@ function renderClip(b, ctx) {
     + `<div class="v2-clip-source">${title ? `<span class="v2-detail">${esc(title)}</span>` : ''}${url ? `<a class="v2-open" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc('Open source')}</a>` : ''}${markers(ctx, [source])}</div></figure>`;
 }
 
+// A figure's picture is a corpus image: the id the research desk's choir.EntityVisual returns for a rights-checked Wikimedia picture, `img-` and the 64 lowercase hex digits of the original's SHA-256. The lock validates
+// `image` as a digest or a Files path, and an `img-<hex>` id is one of the latter, so the id rides in `image` with no schema change. Anything else (a Files path, a `sha256:` digest, a URL, any other string) is not a picture
+// this reader fetches: the figure is its plate. The address is built here from the checked id (the page's own origin, the platform's image route); no block names a host, a path or a query.
+const CORPUS_IMAGE_ID = /^img-[0-9a-f]{64}$/;
+export const corpusImageId = (v) => (typeof v === 'string' && CORPUS_IMAGE_ID.test(v) ? v : '');
+export const corpusImageURL = (id) => (corpusImageId(id) !== '' ? `/api/platform/images/${id}/web` : '');
+
+function figureCredit(b, ctx) {
+  const ref = refOf(b.ref);
+  if (!ref) return '';
+  let host = '';
+  try { host = new URL(entityURL(ctx, ref.source_entity_id)).hostname; } catch { host = ''; }
+  const line = [entityTitle(ctx, ref.source_entity_id), host].filter((x) => x !== '').join(' · ');
+  return line === '' ? '' : `<p class="v2-alt v2-credit">${esc(`Source: ${line}`)}</p>`;
+}
+
 function renderFigure(b, ctx) {
   const plate = '<svg class="v2-plate" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="v2-plate-corner" d="M4 8 L4 4 L8 4 M92 4 L96 4 L96 8 M96 32 L96 36 L92 36 M8 36 L4 36 L4 32" fill="none"></path><path class="v2-plate-base" d="M14 30 L86 30" fill="none"></path><rect class="v2-plate-a" x="20" y="18" width="8" height="12"></rect><rect class="v2-plate-b" x="34" y="12" width="8" height="18"></rect><rect class="v2-plate-c" x="48" y="22" width="8" height="8"></rect><rect class="v2-plate-a" x="62" y="8" width="8" height="22"></rect></svg>';
-  return `<figure class="v2-block v2-figure" data-v2-kind="figure">${label('Figure')}${plate}<figcaption class="v2-caption">${esc(b.caption)}</figcaption><p class="v2-alt">${esc(b.alt)}</p>${markers(ctx, [refOf(b.ref)])}</figure>`;
+  // A picture is drawn only with its credit: the caption states it, and the source it came from is the figure's own ref. The plate is always drawn and the picture lies over it, so a picture that does not
+  // load (an id the corpus does not hold, a withdrawn picture, no network) is the plate: hydrateTextureV2 hides a picture whose load fails.
+  const id = corpusImageId(b.image);
+  const shown = id !== '' && trim(str(b.caption)) !== '';
+  const hero = shown && b.hero === true;
+  const frame = shown ? `<div class="v2-photo-frame">${plate}<img class="v2-photo" src="${esc(corpusImageURL(id))}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></div>` : plate;
+  const credit = shown ? figureCredit(b, ctx) : '';
+  return `<figure class="v2-block v2-figure${hero ? ' v2-figure-hero' : ''}" data-v2-kind="figure"${hero ? ' data-v2-hero="true"' : ''}>${label('Figure')}${frame}<figcaption class="v2-caption">${esc(b.caption)}</figcaption><p class="v2-alt">${esc(b.alt)}</p>${credit}${markers(ctx, [refOf(b.ref)])}</figure>`;
 }
 
 function renderChanged(b) {
@@ -504,4 +527,10 @@ export function hydrateTextureV2(root) {
   hydrated.add(root);
   root.addEventListener('input', handle);
   root.addEventListener('click', handle);
+  // A figure's picture that fails to load is hidden, leaving the plate under it. An `error` event does not bubble, so it is heard on the way down.
+  root.addEventListener('error', hideFailedPhoto, true);
+}
+function hideFailedPhoto(event) {
+  const img = event?.target;
+  if (img && typeof img.matches === 'function' && img.matches('img.v2-photo')) img.hidden = true;
 }

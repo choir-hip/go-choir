@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TEXTURE_DOC_SCHEMA_V2, checkBlock, esc, genericText, hydrateTextureV2, publicView, registeredScenarioCount, renderTextureV2HTML, scenarioOutputs, stepOf } from '../src/packages/texture/texture-v2.js';
+import { TEXTURE_DOC_SCHEMA_V2, checkBlock, corpusImageId, corpusImageURL, esc, genericText, hydrateTextureV2, publicView, registeredScenarioCount, renderTextureV2HTML, scenarioOutputs, stepOf } from '../src/packages/texture/texture-v2.js';
 import { checkScenario, formatNumber } from '../src/packages/texture/texture-v2-scenario.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -169,7 +169,7 @@ test('W5 the page\'s delegated handler recomputes the outputs from the inputs, w
   const page = fakeScenarioPage(html);
   hydrateTextureV2(page.rootEl);
   hydrateTextureV2(page.rootEl);                                                                  // idempotent
-  assert.deepEqual(Object.keys(page.listeners).sort(), ['click', 'input']);
+  assert.deepEqual(Object.keys(page.listeners).sort(), ['click', 'error', 'input']);
   const rate = page.inputs[0];
   rate.value = '10';
   page.listeners.input({ type: 'input', target: rate });
@@ -182,9 +182,9 @@ test('W5 the page\'s delegated handler recomputes the outputs from the inputs, w
   assert.ok(registeredScenarioCount() >= 1);
 });
 
-const TAGS = new Set(['p', 'section', 'ol', 'ul', 'li', 'span', 'div', 'strong', 'em', 'q', 'table', 'caption', 'thead', 'tbody', 'tr', 'th', 'td', 'figure', 'figcaption', 'aside', 'a', 'svg', 'rect', 'path', 'label', 'input', 'output', 'button', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+const TAGS = new Set(['p', 'section', 'ol', 'ul', 'li', 'span', 'div', 'strong', 'em', 'q', 'table', 'caption', 'thead', 'tbody', 'tr', 'th', 'td', 'figure', 'figcaption', 'aside', 'a', 'svg', 'rect', 'path', 'img', 'label', 'input', 'output', 'button', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const ATTRS = new Set(['class', 'data-v2-kind', 'data-verdict', 'data-status', 'data-assumption', 'data-v2-scenario', 'data-v2-param', 'data-v2-param-row', 'data-v2-step', 'data-v2-index', 'data-v2-value', 'data-v2-output', 'data-v2-output-row', 'data-v2-bar', 'data-v2-was', 'data-v2-reset',
-  'title', 'aria-label', 'aria-hidden', 'focusable', 'scope', 'type', 'min', 'max', 'step', 'value', 'hidden', 'viewBox', 'preserveAspectRatio', 'x', 'y', 'width', 'height', 'd', 'fill', 'href', 'target', 'rel']);
+  'title', 'aria-label', 'aria-hidden', 'focusable', 'src', 'alt', 'loading', 'decoding', 'referrerpolicy', 'data-v2-hero', 'scope', 'type', 'min', 'max', 'step', 'value', 'hidden', 'viewBox', 'preserveAspectRatio', 'x', 'y', 'width', 'height', 'd', 'fill', 'href', 'target', 'rel']);
 function audit(html) {
   const problems = [];
   for (const m of html.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s=>]+(?:="[^"<>]*")?)*)\s*\/?>/g)) {
@@ -193,6 +193,7 @@ function audit(html) {
       if (!ATTRS.has(a[1]) && !/^data-texture-/.test(a[1])) problems.push(`attribute ${a[1]}`);
       if (/^on/i.test(a[1]) || a[1] === 'style') problems.push(`attribute ${a[1]}`);
       if (a[1] === 'href' && !/^https?:\/\//.test(a[2] || '')) problems.push(`href ${a[2]}`);
+      if (a[1] === 'src' && !(m[2].toLowerCase() === 'img' && /^\/api\/platform\/images\/img-[0-9a-f]{64}\/web$/.test(a[2] || ''))) problems.push(`src ${a[2]}`);
       if (a[1] === 'class' && !/^[a-z0-9 _-]+$/.test(a[2] || '')) problems.push(`class ${a[2]}`);
     }
   }
@@ -308,4 +309,64 @@ test('W10 rev2 hardening: clip URLs reject credentials/whitespace/control chars,
   assert.match(appSrc, /function shouldAutosave\(\)\s*\{[\s\S]*?isTypedDocument[\s\S]*?return false;/);
   assert.match(appSrc, /async function ensureCurrentRevisionSaved[\s\S]*?if\s*\(isTypedDocument[\s\S]*?return currentRevision;/);
   assert.match(appSrc, /async function saveUserVersion\(\)\s*\{\s*if\s*\(isTypedDocument[\s\S]*?return currentRevision;/);
+});
+
+// ---------------------------------------------------------------------------------------------------------------- a figure's corpus picture (Capture Desk slice 2)
+const PHOTO_ID = `img-${'0123456789abcdef'.repeat(4)}`;
+const photoDoc = (figure) => v2([{ type: 'figure', id: 'f1', image: PHOTO_ID, caption: 'Douglas Adams, 1980. Jane Photographer / Wikimedia Commons / CC BY-SA 3.0', alt: 'A portrait', ref: { source_entity_id: 'src1' }, derived_from: [], ...figure }]);
+const photoEntities = [{ source_entity_id: 'src1', target: { kind: 'web_url', uri: 'https://commons.wikimedia.org/wiki/File:Adams.jpg' }, display: { title: 'File:Adams.jpg' } }];
+const drawPhoto = (figure, entities = photoEntities) => renderTextureV2HTML(photoDoc(figure), entities, { audience: 'public', sourceEntityID: entityID });
+
+test('W9 a figure with a corpus image id draws the platform\'s image route over its plate, with its caption and the credit of its source', () => {
+  const html = drawPhoto({});
+  assert.match(html, new RegExp(`<img class="v2-photo" src="/api/platform/images/${PHOTO_ID}/web" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`));
+  assert.ok(html.indexOf('class="v2-plate"') < html.indexOf('class="v2-photo"'), 'the plate is under the picture');
+  assert.ok(words(html).includes('Douglas Adams, 1980. Jane Photographer / Wikimedia Commons / CC BY-SA 3.0'));
+  assert.ok(words(html).includes('A portrait'));
+  assert.ok(words(html).includes('Source: File:Adams.jpg · commons.wikimedia.org'));
+  assert.deepEqual(audit(html), []);
+  assert.ok(!html.includes('v2-figure-hero') && !html.includes('data-v2-hero'));
+});
+test('W9 hero: true is the wider frame, and only a literal true', () => {
+  assert.match(drawPhoto({ hero: true }), /<figure class="v2-block v2-figure v2-figure-hero" data-v2-kind="figure" data-v2-hero="true">/);
+  for (const hero of [false, 'true', 1, 'yes', null, {}]) assert.ok(!drawPhoto({ hero }).includes('v2-figure-hero'), JSON.stringify(hero));
+  assert.deepEqual(audit(drawPhoto({ hero: true })), []);
+  // a hero mark on a figure with no picture draws nothing more than the plate
+  assert.ok(!drawPhoto({ hero: true, image: 'Reports/chart.png' }).includes('v2-figure-hero'));
+});
+test('W9 any other image, or no caption, is the plate alone: never a fetch of a model\'s address', () => {
+  const hostile = ['https://evil.example/x.png', '//evil.example/x', 'javascript:alert(1)', 'data:image/png;base64,AAAA', 'Reports/chart.png', `sha256:${'a'.repeat(64)}`, PHOTO_ID.slice(0, -1), `${PHOTO_ID}0`, PHOTO_ID.toUpperCase(),
+    `${PHOTO_ID}/../../x`, `${PHOTO_ID}?x=1`, `${PHOTO_ID}"><img src=x onerror=alert(1)>`, `${PHOTO_ID}\n`, ` ${PHOTO_ID}`, '', null, 7, { id: PHOTO_ID }];
+  for (const image of hostile) {
+    const html = drawPhoto({ image });
+    assert.ok(!/<img/i.test(html), JSON.stringify(image));
+    assert.ok(html.includes('class="v2-plate"'), JSON.stringify(image));
+    assert.deepEqual(audit(html), [], JSON.stringify(image));
+  }
+  for (const caption of ['', '   ', '  ']) assert.ok(!/<img/i.test(drawPhoto({ caption })), JSON.stringify(caption));
+  assert.equal(corpusImageId(PHOTO_ID), PHOTO_ID);
+  assert.equal(corpusImageURL(PHOTO_ID), `/api/platform/images/${PHOTO_ID}/web`);
+  assert.equal(corpusImageURL(`${PHOTO_ID}/x`), '');
+  assert.equal(corpusImageURL(undefined), '');
+});
+test('W9 the credit comes from the figure\'s own source, never from a field, and a source with no address names only its title', () => {
+  assert.ok(words(drawPhoto({}, [{ source_entity_id: 'src1', display: { title: 'A title' } }])).includes('Source: A title'));
+  const none = drawPhoto({}, []);
+  assert.ok(!none.includes('v2-credit'));
+  assert.ok(/<img /.test(none));
+  // a javascript: source address is no host
+  assert.ok(!drawPhoto({}, [{ source_entity_id: 'src1', target: { kind: 'web_url', uri: 'javascript:alert(1)' }, display: { title: 'T' } }]).includes('javascript'));
+});
+test('W9 a picture that fails to load is hidden and the plate shows; nothing else is touched', () => {
+  const page = fakeScenarioPage(draw(everything, 'owner'));
+  hydrateTextureV2(page.rootEl);
+  assert.equal(typeof page.listeners.error, 'function');
+  const photo = { hidden: false, matches: (sel) => sel === 'img.v2-photo' };
+  page.listeners.error({ type: 'error', target: photo });
+  assert.equal(photo.hidden, true);
+  const other = { hidden: false, matches: () => false };
+  page.listeners.error({ type: 'error', target: other });
+  page.listeners.error({ type: 'error', target: null });
+  page.listeners.error({ type: 'error', target: { hidden: false } });
+  assert.equal(other.hidden, false);
 });

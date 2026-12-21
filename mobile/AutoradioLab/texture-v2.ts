@@ -184,6 +184,21 @@ const unitSeparator = (unit: string): string => (/^[\p{L}\p{N}]/u.test(unit) ? '
 const qty = (v: number, unit: string): string => formatNumber(v) + (unit === '' ? '' : unitSeparator(unit) + unit);
 const pad2 = (n: number): string => String(n).padStart(2, '0');
 /** m:ss, or h:mm:ss from an hour on (the server's formatClock). */
+/**
+ * A figure's picture is a corpus image: the id the research desk's choir.EntityVisual returns for a rights-checked Wikimedia picture, `img-` and the 64 lowercase hex digits of the original's SHA-256. The lock
+ * validates `image` as a digest or a Files path, and an `img-<hex>` id is one of the latter, so the id rides in `image` with no schema change. Anything else (a Files path, a `sha256:` digest, a URL, any other string) is
+ * not a picture this reader fetches: the figure is its plate. The address is built here from a fixed origin and the checked id; no block names a host, a path or a query.
+ */
+export const CORPUS_IMAGE_ORIGIN = 'https://choir.news';
+const CORPUS_IMAGE_ID = /^img-[0-9a-f]{64}$/;
+export function corpusImageId(image: string): string { return CORPUS_IMAGE_ID.test(image) ? image : ''; }
+export function corpusImageURL(id: string): string { return CORPUS_IMAGE_ID.test(id) ? `${CORPUS_IMAGE_ORIGIN}/api/platform/images/${id}/web` : ''; }
+/**
+ * Whether a figure carries `hero: true`: the Texture's own mark that this picture may stand as the story's lead on the front page (owner, 2026-12-21: "Promote hero only"). The lock's figure has no such field yet, so it is read
+ * from the wire block and is not part of the shape the view draws; a missing or non-true value is not a hero.
+ */
+export function figureHero(raw: unknown): boolean { return isObj(raw) && raw.hero === true; }
+
 export function clock(ms: number): string {
   const total = Math.trunc(ms / 1000), h = Math.trunc(total / 3600), m = Math.trunc(total / 60) % 60, s = total % 60;
   return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${Math.trunc(total / 60)}:${pad2(s)}`;

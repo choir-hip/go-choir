@@ -156,7 +156,13 @@ var catalogue = map[string]grantSpec{
 	// A desk row holds it by listing G("corpus.read");
 	// nothing else changes (the host serves each verb for the run's own owner
 	// and computer whatever the desk).
-	"corpus.read":    {Verbs: []string{"CorpusCaptures", "CorpusTexts", "CorpusNear", "CorpusEdges"}, Privileged: true},
+	"corpus.read": {Verbs: []string{"CorpusCaptures", "CorpusTexts", "CorpusNear", "CorpusEdges"}, Privileged: true},
+	// Real pictures and Wikipedia (owner, 2026-12-21): an entity's rights-filtered
+	// Wikidata/Commons picture, attached once to the entity in the image corpus,
+	// and read-only Wikimedia Action API queries. No model call, no AI image. Held by
+	// research only, like corpus.read: its web child reads pages that can steer it,
+	// and an entity attachment is a write to the image corpus.
+	"wiki.read":      {Verbs: []string{"EntityVisual", "WikiQuery"}, Privileged: true},
 	"source.poll":    {Verbs: []string{"PollSource"}, Privileged: true},
 	"evidence.read":  {Verbs: []string{"ReadEvidence", "ListEvidence"}},
 	"run.memory":     {Verbs: []string{"RunMemoryEntry"}},

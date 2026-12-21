@@ -79,6 +79,8 @@ var payloadBounds = map[BrokerAction]map[string]payloadFieldBound{
 	ActionReadCapture:       {"capture_id": strMax(256), "from_block": numRange(0, 1_000_000), "max_chars": numRange(0, 1_000_000)},
 	ActionPollSource:        {"source_id": strMax(256), "max_items": numRange(0, 1000)},
 	ActionSourceAPI:         {"provider": strMax(128), "endpoint": strMax(256)},
+	ActionEntityVisual:      {"entity": strMax(512)},
+	ActionWikiQuery:         {"site": strMax(64)},
 	ActionReadEvidence:      {"evidence_id": strMax(256)},
 	ActionListEvidence:      {"agent_id": strMax(256), "limit": numRange(0, 1000)},
 	ActionGetRunMemoryEntry: {"entry_id": strMax(256)},

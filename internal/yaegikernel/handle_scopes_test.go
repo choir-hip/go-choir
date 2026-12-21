@@ -86,6 +86,7 @@ var verbDispatch = map[string]BrokerAction{
 	"SearchTexture":  ActionTextureSearch,
 	"CheckWrite":     ActionTextureCheck,
 	"CorpusCaptures": ActionCorpusCaptures, "CorpusTexts": ActionCorpusTexts, "CorpusNear": ActionCorpusNear, "CorpusEdges": ActionCorpusEdges,
+	"EntityVisual": ActionEntityVisual, "WikiQuery": ActionWikiQuery,
 }
 
 // The table forgot nothing a desk's verbs dispatch (failure mode F8: a real

@@ -25,7 +25,7 @@ var pinnedFrameActions = map[string][]BrokerAction{
 	"research": {ActionSearchStart, ActionRead, ActionSearchWireCorpus,
 		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry, ActionResearch,
 		ActionPollSource, ActionReadCapture, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionTextureSearch,
-		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges},
+		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionEntityVisual, ActionWikiQuery},
 	SessionRoleResearchWeb: {ActionSearchStart, ActionRead, ActionReadCapture, ActionSearchWireCorpus,
 		ActionReadEvidence, ActionListEvidence},
 	SessionRoleResearchTexture: {ActionTextureSearch},
@@ -39,6 +39,7 @@ var allBrokerActions = []BrokerAction{
 	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionResearch, ActionPollSource,
 	ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView,
 	ActionTextureSearch, ActionTextureCheck, ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges,
+	ActionEntityVisual, ActionWikiQuery,
 }
 
 const testSlotToken = "slot-token-0123456789abcdef0123456789abcdef"

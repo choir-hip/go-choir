@@ -33,7 +33,7 @@ var FrameBoundaryActions = []BrokerAction{
 	ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionReadEvidence,
 	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionResearch, ActionPollSource,
 	ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges,
-	ActionTextureSearch, ActionTextureCheck,
+	ActionTextureSearch, ActionTextureCheck, ActionEntityVisual, ActionWikiQuery,
 }
 
 // FrameBoundaryRole is one desk role's observations.

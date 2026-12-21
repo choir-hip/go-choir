@@ -209,6 +209,7 @@ var actionPayloads = map[BrokerAction]any{
 	ActionSystem1: System1Payload{}, ActionRelateStories: RelateStoriesPayload{}, ActionRelate: RelatePayload{},
 	ActionRequestLease: RequestLeasePayload{}, ActionObjectGet: ObjectGetPayload{}, ActionObjectList: ObjectListPayload{}, ActionReadMail: ReadMailPayload{}, ActionWorldView: WorldViewPayload{},
 	ActionCorpusCaptures: CorpusCapturesPayload{}, ActionCorpusTexts: CorpusTextsPayload{}, ActionCorpusNear: CorpusNearPayload{}, ActionCorpusEdges: CorpusEdgesPayload{},
+	ActionEntityVisual: EntityVisualPayload{}, ActionWikiQuery: WikiQueryPayload{},
 }
 
 // boundElsewhere names the payload fields whose bound is not in the
@@ -234,6 +235,7 @@ var boundElsewhere = map[BrokerAction]map[string]string{
 	ActionSystem1:          {"questions": "handler: ValidateSystem1Questions (count, id, text, choices, refs, passages)"},
 	ActionRelate:           {"story": "handler: ValidateRelate", "entities": "handler: ValidateRelate (count, name, role, type)"},
 	ActionRelateStories:    {"pairs": "handler: ValidateRelateStoriesPairs (count, refs, relation, reason)"},
+	ActionWikiQuery:        {"params": "structural; the host admits read-only Action API actions on allowed Wikimedia sites only (researchtools wikiQuery)"},
 	ActionWorldView:        {"include_trust": "boolean; all counts, lists, and response bytes bounded by handler"},
 }
 

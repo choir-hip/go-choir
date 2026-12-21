@@ -201,6 +201,19 @@ func egressDisclosure(action yaegikernel.BrokerAction, payload json.RawMessage) 
 			return "", "", false
 		}
 		return "search providers", "search query " + p.Query, true
+	case yaegikernel.ActionWikiQuery:
+		var p yaegikernel.WikiQueryPayload
+		if json.Unmarshal(payload, &p) != nil {
+			return "", "", false
+		}
+		params, _ := json.Marshal(p.Params)
+		return "wikimedia " + p.Site, fmt.Sprintf("wiki query %s %s", p.Site, params), true
+	case yaegikernel.ActionEntityVisual:
+		var p yaegikernel.EntityVisualPayload
+		if json.Unmarshal(payload, &p) != nil {
+			return "", "", false
+		}
+		return "wikidata and wikimedia commons", "entity visual lookup " + p.Entity, true
 	}
 	return "", "", false
 }

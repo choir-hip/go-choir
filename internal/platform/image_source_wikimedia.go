@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/imagecorpus"
@@ -45,6 +46,67 @@ var errWikimediaNoMatch = errors.New("no rights-permitted Wikimedia Commons imag
 type wikimediaClient struct {
 	baseURL string
 	http    *http.Client
+
+	// Learned pacing: after a provider refusal (HTTP 429/503) the client makes
+	// no request until the provider's Retry-After (or, when it names none, a
+	// backoff that doubles per consecutive refusal) has passed. The observation
+	// is the provider's own refusal; there is no call quota
+	// (docs/definitions/choir-learned-pacer-2026-12-09.md).
+	pace struct {
+		sync.Mutex
+		until   time.Time
+		backoff time.Duration
+	}
+}
+
+const (
+	wikimediaInitialBackoff = 30 * time.Second
+	wikimediaMaxBackoff     = 15 * time.Minute
+)
+
+// errWikimediaBackoff marks a request refused locally, or by the provider,
+// because the provider asked clients to wait. Callers release their claim and
+// retry later; they never record it as "no image".
+var errWikimediaBackoff = errors.New("wikimedia asked clients to back off")
+
+// backoffLeft is how long the client must still wait, zero when it may call.
+func (c *wikimediaClient) backoffLeft() time.Duration {
+	c.pace.Lock()
+	defer c.pace.Unlock()
+	if left := time.Until(c.pace.until); left > 0 {
+		return left
+	}
+	return 0
+}
+
+// noteRefusal records a provider refusal and the wait it asks for.
+func (c *wikimediaClient) noteRefusal(retryAfter string) {
+	c.pace.Lock()
+	defer c.pace.Unlock()
+	wait := time.Duration(0)
+	if secs, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && secs > 0 {
+		wait = time.Duration(secs) * time.Second
+	} else if at, err := http.ParseTime(retryAfter); err == nil {
+		wait = time.Until(at)
+	}
+	if c.pace.backoff == 0 {
+		c.pace.backoff = wikimediaInitialBackoff
+	} else {
+		c.pace.backoff = min(c.pace.backoff*2, wikimediaMaxBackoff)
+	}
+	if wait <= 0 {
+		wait = c.pace.backoff
+	}
+	wait = min(wait, wikimediaMaxBackoff)
+	if until := time.Now().Add(wait); until.After(c.pace.until) {
+		c.pace.until = until
+	}
+}
+
+func (c *wikimediaClient) noteSuccess() {
+	c.pace.Lock()
+	c.pace.backoff = 0
+	c.pace.Unlock()
 }
 
 // newWikimediaClient is the production client. Tests inject a client whose
@@ -104,6 +166,9 @@ type wikimediaPage struct {
 type wikimediaInfo struct {
 	URL            string `json:"url"`
 	ThumbURL       string `json:"thumburl"`
+	ThumbMIME      string `json:"thumbmime"`
+	ThumbWidth     int    `json:"thumbwidth"`
+	ThumbHeight    int    `json:"thumbheight"`
 	Width          int    `json:"width"`
 	Height         int    `json:"height"`
 	Size           int    `json:"size"`
@@ -206,6 +271,9 @@ func (c *wikimediaClient) download(ctx context.Context, address string) ([]byte,
 }
 
 func (c *wikimediaClient) get(ctx context.Context, address string) ([]byte, error) {
+	if left := c.backoffLeft(); left > 0 {
+		return nil, fmt.Errorf("%w: wait %s", errWikimediaBackoff, left.Round(time.Second))
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
@@ -222,6 +290,10 @@ func (c *wikimediaClient) get(ctx context.Context, address string) ([]byte, erro
 		return nil, errors.New("wikimedia request failed")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+		c.noteRefusal(resp.Header.Get("Retry-After"))
+		return nil, fmt.Errorf("%w: HTTP %d", errWikimediaBackoff, resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("wikimedia returned HTTP %d", resp.StatusCode)
 	}
@@ -232,6 +304,7 @@ func (c *wikimediaClient) get(ctx context.Context, address string) ([]byte, erro
 	if len(data) > wikimediaMaxBodyBytes {
 		return nil, errors.New("wikimedia response exceeds the byte limit")
 	}
+	c.noteSuccess()
 	return data, nil
 }
 
@@ -246,17 +319,33 @@ type wikimediaCandidate struct {
 // acceptWikimediaCandidate applies every filter: raster type, size, aspect,
 // open license, relevance and complete attribution.
 func acceptWikimediaCandidate(pageTitle string, info wikimediaInfo, terms []string) (wikimediaCandidate, bool) {
+	return acceptWikimediaCandidateOpts(pageTitle, info, terms, false)
+}
+
+// acceptWikimediaCandidateOpts is acceptWikimediaCandidate with one relaxation
+// for a file a Wikidata statement names for the subject (P18 image, P154 logo,
+// P242 map; image_source_entity.go): the statement, not keyword overlap, ties
+// the file to the subject, so relevance is not required, and a vector original
+// (SVG) is taken through the PNG rendition Commons serves. The license,
+// attribution, NonFree and Restrictions checks are identical and never relaxed.
+func acceptWikimediaCandidateOpts(pageTitle string, info wikimediaInfo, terms []string, linked bool) (wikimediaCandidate, bool) {
 	var cand wikimediaCandidate
+	width, height := info.Width, info.Height
 	switch info.MIME {
 	// WebP is not decodable by the corpus store's image decoders.
 	case "image/jpeg", "image/png":
+	case "image/svg+xml":
+		if !linked || info.ThumbMIME != "image/png" || info.ThumbURL == "" {
+			return cand, false
+		}
+		width, height = info.ThumbWidth, info.ThumbHeight
 	default:
 		return cand, false
 	}
-	if info.Width < wikimediaMinWidth || info.Height < wikimediaMinHeight {
+	if width < wikimediaMinWidth || height < wikimediaMinHeight {
 		return cand, false
 	}
-	aspect := float64(info.Width) / float64(info.Height)
+	aspect := float64(width) / float64(height)
 	if aspect < wikimediaMinAspect || aspect > wikimediaMaxAspect {
 		return cand, false
 	}
@@ -280,7 +369,7 @@ func acceptWikimediaCandidate(pageTitle string, info wikimediaInfo, terms []stri
 	}
 	description := wikimediaPlain(info.meta("ImageDescription"))
 	fileTitle := strings.TrimSpace(strings.TrimPrefix(pageTitle, "File:"))
-	if !wikimediaRelevant(terms, fileTitle+" "+description+" "+wikimediaPlain(info.meta("Categories"))) {
+	if !linked && !wikimediaRelevant(terms, fileTitle+" "+description+" "+wikimediaPlain(info.meta("Categories"))) {
 		return cand, false
 	}
 	// Prefer the 1280px rendition; the original only when it is small enough.

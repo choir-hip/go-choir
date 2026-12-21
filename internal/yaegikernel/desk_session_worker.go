@@ -687,7 +687,8 @@ var serialFrameActions = map[BrokerAction]bool{ActionResearch: true}
 // finished, so the run's labels it is gated on include their taint (review
 // r1, D1). Sinks do not wait for each other: a sink's payload cannot carry a
 // result still in flight.
-var DisclosureSinkActions = map[BrokerAction]bool{ActionRead: true, ActionSourceAPI: true, ActionSearchStart: true}
+var DisclosureSinkActions = map[BrokerAction]bool{ActionRead: true, ActionSourceAPI: true, ActionSearchStart: true,
+	ActionEntityVisual: true, ActionWikiQuery: true}
 
 // maxTracedRefusalsPerCell bounds the refusal events one cell leaves: the
 // first ones are traced, then one more saying the rest are not (review r1, S3).

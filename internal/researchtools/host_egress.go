@@ -74,6 +74,8 @@ func (d *Dependencies) egressToolTable() map[string]toolregistry.ToolFunc {
 		newCorpusTextsTool(*d),
 		newCorpusNearTool(*d),
 		newCorpusEdgesTool(*d),
+		newEntityVisualTool(*d),
+		newWikiQueryTool(*d),
 	} {
 		if tool.Func == nil {
 			continue

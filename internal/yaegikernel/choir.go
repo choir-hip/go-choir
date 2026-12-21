@@ -467,6 +467,8 @@ func (s *ChoirScope) ChoirExports() interp.Exports {
 		"Captures":         func() reflect.Value { return reflect.ValueOf(s.Captures) },
 		"PollSource":       func() reflect.Value { return reflect.ValueOf(s.PollSource) },
 		"SourceAPI":        func() reflect.Value { return reflect.ValueOf(s.SourceAPI) },
+		"EntityVisual":     func() reflect.Value { return reflect.ValueOf(s.EntityVisual) },
+		"WikiQuery":        func() reflect.Value { return reflect.ValueOf(s.WikiQuery) },
 		"ReadCapture":      func() reflect.Value { return reflect.ValueOf(s.ReadCapture) },
 		"SearchWireCorpus": func() reflect.Value { return reflect.ValueOf(s.SearchWireCorpus) },
 		"CorpusCaptures":   func() reflect.Value { return reflect.ValueOf(s.CorpusCaptures) },

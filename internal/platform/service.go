@@ -44,7 +44,10 @@ type Service struct {
 	// wikimedia is the rights-permitted real-image source tried before AI
 	// generation. StartImageCorpus installs the production client when nil;
 	// tests inject an httptest-backed or offline client.
-	wikimedia       *wikimediaClient
+	wikimedia *wikimediaClient
+	// wikidataBase is the Wikidata API endpoint entity visuals read; empty
+	// means production (image_source_entity.go). Tests point it at httptest.
+	wikidataBase    string
 	imageInFlightMu sync.Mutex
 	imageInFlight   map[string]chan struct{}
 	// Image backfill state: one sequential worker per process, failed-version

@@ -57,6 +57,7 @@ var allActions = []BrokerAction{
 	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories,
 	ActionRelate, ActionRequestLease, ActionTextureSearch, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView,
 	ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionTextureCheck,
+	ActionEntityVisual, ActionWikiQuery,
 }
 
 func seedRequests(f *testing.F) {
@@ -110,7 +111,7 @@ func decodePayloads(raw json.RawMessage) {
 		&ReadCapturePayload{}, &SearchWireCorpusPayload{}, &ReadEvidencePayload{}, &ListEvidencePayload{},
 		&GetRunMemoryEntryPayload{}, &SearchStartPayload{}, &System1Payload{}, &RelatePayload{}, &RelateStoriesPayload{},
 		&ObjectGetPayload{}, &ObjectListPayload{}, &TextureSearchPayload{},
-		&CorpusCapturesPayload{}, &CorpusTextsPayload{}, &CorpusNearPayload{}, &CorpusEdgesPayload{}} {
+		&CorpusCapturesPayload{}, &CorpusTextsPayload{}, &CorpusNearPayload{}, &CorpusEdgesPayload{}, &EntityVisualPayload{}, &WikiQueryPayload{}} {
 		_ = json.Unmarshal(raw, dst)
 	}
 }
