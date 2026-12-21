@@ -95,11 +95,40 @@ Open design and research questions to explore alongside the visual surface proto
 
 ---
 
-## 5. Phased Execution Sequence
+## 5. `choir.news` as the Autoradio 1 Exact Web App, Per-User Branching, and Desktop WIMP Unification
+
+The same Exact + Texture unification applies directly to `choir.news` on the web — not as a from-scratch rewrite, but by shipping the **Autoradio 1 Exact Web App** on `choir.news` and folding desktop WIMP concepts into it.
+
+### 5.1 One Codebase Across Phone, Tablet, and Desktop Web
+- `mobile/AutoradioLab` already carries Autopaper, Reader, Radio, Podcasts, Shows, Chat, Files, Mail, Settings, Rothko themes, and Gzhel axes in Exact; Exact's web runtime is ~20 KB (`docs/reference/exact/internals.md`) and supports `bun exact.mjs web-build`.
+- **Read-only audit of the `@choir/autoradio` bridge (`mobile/exact-package/exact.json`):**
+  - 35 named native bridge sources/actions (`choirPlayer`, `deckPlay`/`deckEnqueue`/`deckAct`/`deckState`, `voice*`, `takesRecorder`, `pip*`, `diagnostics`, etc.), each already declaring safe default substitutes in `exact.json`, plus 2 native views (`web-page`, `simplex-view`).
+  - Only the platform-only audio/voice/Simplex/auth seams need thin web adapters (HTML5/Web Audio + server speech cache `/api/autoradio/thin/speech/<id>`, existing `choir.news` session cookies/passkeys, web Simplex SVG/canvas, iframe/reader for `web-page`).
+- Extending *"everything that shared code can carry is Exact"* to `choir.news` ends the two-codebase drift between `frontend/` (Svelte) and `mobile/AutoradioLab/` (Exact).
+
+### 5.2 Unifying Newspaper, Social Chat Feed, and Desktop WIMP Windows
+On phone viewports, the Exact app stays focused and single-pane (with Gzhel horizontal axes and tap-to-toggle full-screen reading). On wide desktop viewports, **`choir.news` unifies three paradigms over the exact same Exact Texture substrate**:
+
+1. **The Newspaper (Autopaper):** multi-column broadsheet editions and in-place unfolding Story Textures.
+2. **The Social Media / Chat Feed:** live conversations, desk streams, rooms, and prompt-composed editions flowing directly beside or inside the paper.
+3. **Desktop WIMP Windows:** draggable, resizable, arrangeable windows on the desktop canvas — where each window is simply a frame hosting an Exact Texture (a story, an edition, a chat room, a file, a mail thread, a research workspace).
+
+### 5.3 Per-User Branching When Every App / Page / AppAgent Is an Exact Texture
+Treating every "app", "page", and "AppAgent" as an **Exact Texture** solves per-user branching and supervised self-development cleanly:
+
+- **Forking an app is branching a Texture:** every user's computer already gives Textures revisions, branches, diffs, rollback, and Object Graph publication/adoption.
+- **AppAgents collapse into Desks projecting into Exact Textures:** instead of bespoke Svelte bundles and custom RPCs, a custodian desk projects live state into a Texture and receives typed precommitments/actions back.
+- **Two composable levels of live form-rewriting (both sandboxed, zero arbitrary JS):**
+  1. **Token-speed Texture-as-Layout (`choir.texture_doc.v2`):** layout, fold/unfold transclusions, bands, interactive scenarios, charts, controls, and desk actions mutate live as validated typed blocks with zero build step.
+  2. **Exact-compiled Texture Plans:** when a user or desk rewrites a page's deeper interactive form, the computer compiles the Texture's Exact `.contract` into a verified, capability-bounded Exact plan (using the same zero-native-rebuild plan boundary Exact already supports) stored directly on that Texture revision — statically checked before commit and instantly roll-backable.
+
+---
+
+## 6. Phased Execution Sequence
 
 Immediate product priorities stay ahead of speculative visual engineering:
 
-- **Phase 0 (Now — Autopaper relief):** complete front-page article image backfill (`corpusd`), make Autopaper front-page and article headings scroll naturally, ship tap-to-toggle full-screen reading mode in Autoradio, and land web Rothko defaults + Simplex on `choir.news`.
-- **Phase 1 (Unified Texture surface — K19 T4):** implement `BlockTransclusion` with fold/unfold states (`brief | card | lead | open`) in `choir.texture_doc.v2` and Exact so Autopaper editions render directly as Textures with in-place article unfolding.
-- **Phase 2 (Visual Texture & Typography prototype):** build an isolated benchmarkable prototype of the 4-layer visual surface library (`rothko_rect`, image/video masking, world-space medium, OKLCH gamut) + typography studies; prove mobile and web compute bounds before adopting across Choir.
-- **Phase 3 (Token-speed layout):** expose structured layout, fold, surface-gamut, and typographic controls to Choir's desks and the owner inside Texture + Exact so layout evolves continuously at the speed of tokens.
+- **Phase 0 (Now — Autopaper relief & Autoradio 1.1):** complete front-page article image backfill (`corpusd`), make Autopaper front-page and article headings scroll naturally, ship tap-to-toggle full-screen reading mode in Autoradio, fix DAI podcast clip relocation skips, land web Rothko defaults + Simplex on `choir.news`, and prepare Autoradio 1.1 for App Store submission.
+- **Phase 1 (Autoradio 1 Web Spike + Unified Texture surface — K19 T4):** mount the `bun exact.mjs web-build` output of `mobile/AutoradioLab` at a live preview route on `choir.news` alongside the existing site, and implement `BlockTransclusion` with fold/unfold states (`brief | card | lead | open`) in `choir.texture_doc.v2` and Exact so Autopaper editions render directly as Textures with in-place article unfolding.
+- **Phase 2 (Desktop WIMP + Visual Texture & Typography prototype):** layer desktop WIMP draggable Texture windows + unified newspaper/chat feed onto the Exact web host; in parallel, build an isolated benchmarkable prototype of the 4-layer visual surface library (`rothko_rect`, image/video masking, world-space medium, OKLCH gamut) + typography studies and prove mobile/web compute bounds before broad adoption.
+- **Phase 3 (Token-speed layout & branchable Exact Texture plans):** graduate the Exact web app to `choir.news` `/` (retiring the duplicate Svelte shell) and expose structured layout, fold, surface-gamut, typography, and compiled Exact Texture plans so every page/app can be branched and reshaped per user at the speed of tokens.
