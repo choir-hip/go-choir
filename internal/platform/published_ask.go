@@ -25,6 +25,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
@@ -71,8 +72,17 @@ var askDeadline = 1000 * time.Millisecond
 // askRowBudget is the fresh time the row reads get after the index walk and
 // the vector half have used (or run out of) askDeadline, so keyword rows that
 // are already indexed are still read when the walk took the whole deadline.
-// askDeadline plus askRowBudget stays under the desk's 1.5 s wait.
-var askRowBudget = 250 * time.Millisecond
+// askDeadline plus askRowBudget fits inside the desk's 1.5 s wait.
+var askRowBudget = 500 * time.Millisecond
+
+// askRowConcurrency bounds how many candidate rows one ask reads at once.
+// Candidate IDs are deduplicated across the keyword and vector halves before
+// any row is read; up to this many reads overlap under askRowBudget so a deep
+// candidate list (limit*askOverfetch per half, up to 120 candidates before
+// deduplication) finishes well inside the budget instead of running out under
+// sequential latency (staging 2026-12-21: 40 row reads failed at ms=638 and 7
+// failed at ms=708 with sequential reads).
+const askRowConcurrency = 8
 
 // ErrAskQuery is a query that cannot be answered: empty, or over the bound.
 var ErrAskQuery = errors.New("the query must be 1 to 300 bytes")
@@ -280,56 +290,105 @@ func (s *Service) AskPublished(ctx context.Context, query string, limit int) (*P
 
 	// Each half's list is cut to the stories among its candidates (a candidate
 	// that is not a published Autopaper story is dropped when its row is read),
-	// and a story's rank is its place among stories. Rows are read once.
-	// The rows are read under their own short budget, counted from here: the
-	// walk and the vector half may have used all of askDeadline, and the
-	// keyword rows already indexed are still worth reading.
+	// and a story's rank is its place among stories. Candidate IDs are
+	// deduplicated across both halves before any row is read, so an overlapping
+	// story is read once and scored from both ranks. Rows are read under their
+	// own short budget, counted from here: the walk and the vector half may
+	// have used all of askDeadline, and the keyword rows already indexed are
+	// still worth reading. Reads run in a bounded worker pool so a candidate
+	// list does not run the budget out under sequential latency.
 	rctx, rcancel := context.WithTimeout(parent, askRowBudget)
 	defer rcancel()
-	rows := map[string]*FrontStory{}
-	failed := 0
-	read := func(id string) *FrontStory {
-		if r, done := rows[id]; done {
-			return r
+	maxCandidates := limit * askOverfetch
+	kwCandidates := kwOrder[:min(len(kwOrder), maxCandidates)]
+	vecCandidates := vecOrder[:min(len(vecOrder), maxCandidates)]
+	var candidates []string
+	seenCandidate := make(map[string]bool, len(kwCandidates)+len(vecCandidates))
+	for _, list := range [][]string{kwCandidates, vecCandidates} {
+		for _, id := range list {
+			if seenCandidate[id] {
+				continue
+			}
+			seenCandidate[id] = true
+			candidates = append(candidates, id)
 		}
-		rows[id] = nil
+	}
+	type rowOutcome struct {
+		story     *FrontStory
+		failed    bool
+		attempted bool
+	}
+	outcomes := make([]rowOutcome, len(candidates))
+	readRow := func(id string) rowOutcome {
 		if rctx.Err() != nil {
-			failed++
-			return nil
+			return rowOutcome{failed: true, attempted: true}
 		}
 		if s.askRowFault != nil {
 			if err := s.askRowFault(id); err != nil {
-				failed++
-				return nil
+				return rowOutcome{failed: true, attempted: true}
 			}
 		}
 		obj, err := og.GetObject(rctx, id)
 		if err != nil {
 			if !errors.Is(err, objectgraph.ErrNotFound) {
-				failed++
+				return rowOutcome{failed: true, attempted: true}
 			}
-			return nil
+			return rowOutcome{attempted: true}
 		}
 		if obj.Tombstone {
-			return nil
+			return rowOutcome{attempted: true}
 		}
 		story, ok, err := s.frontStory(rctx, og, frontPublicationRow{CanonicalID: id, Metadata: obj.Metadata, UpdatedAt: obj.UpdatedAt})
 		if err != nil {
-			failed++
-			return nil
+			return rowOutcome{failed: true, attempted: true}
 		}
 		if !ok {
-			return nil
+			return rowOutcome{attempted: true}
 		}
-		rows[id] = &story
-		return &story
+		return rowOutcome{story: &story, attempted: true}
 	}
-	maxCandidates := limit * askOverfetch
+	if workers := min(askRowConcurrency, len(candidates)); workers > 0 {
+		jobs := make(chan int, len(candidates))
+		for i := range candidates {
+			jobs <- i
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for {
+					select {
+					case <-rctx.Done():
+						return
+					case i, ok := <-jobs:
+						if !ok {
+							return
+						}
+						outcomes[i] = readRow(candidates[i])
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	rows := make(map[string]*FrontStory, len(candidates))
+	failed := 0
+	for i, id := range candidates {
+		o := outcomes[i]
+		if !o.attempted || o.failed {
+			failed++
+			continue
+		}
+		if o.story != nil {
+			rows[id] = o.story
+		}
+	}
 	storiesOf := func(order []string) []string {
 		var kept []string
-		n := min(len(order), maxCandidates)
-		for _, id := range order[:n] {
-			if read(id) != nil {
+		for _, id := range order[:min(len(order), maxCandidates)] {
+			if rows[id] != nil {
 				kept = append(kept, id)
 			}
 		}

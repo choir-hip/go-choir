@@ -42,7 +42,11 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
+	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -652,5 +656,217 @@ func TestAskPublishedLogsTheVectorQueryAndAShortfall(t *testing.T) {
 		if !strings.Contains(line, want) {
 			t.Fatalf("(P15) the log line lacks %q: %q", want, line)
 		}
+	}
+}
+
+// (P17) Candidate publication IDs shared by the keyword and vector halves are
+// deduplicated before rows are read: each row is read once, and the story
+// still carries both ranks in its fused RRF x recency score.
+func TestAskPublishedDeduplicatesCandidatesAcrossHalvesAndFusesBothRanks(t *testing.T) {
+	f := newVecFixture(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	f.svc.askNow = func() time.Time { return now }
+	f.svc.askVectorHook = func(context.Context, string, int) ([]askVectorHit, string) { return nil, "off" }
+	const n = 4
+	updated := now.Add(-time.Hour)
+	for i := 0; i < n; i++ {
+		publishAskStoryAt(t, f, fmt.Sprintf("doc-dedup-%d", i),
+			fmt.Sprintf("Harbor dedup %d", i), "harbor harbor harbor report", updated)
+	}
+	first, err := f.svc.AskPublished(context.Background(), "harbor", n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Stories) != n {
+		t.Fatalf("(P17) keyword-only warm answer has %d stories, want %d: %v", len(first.Stories), n, askTitles(first))
+	}
+	kwIDs := make([]string, n)
+	for i := range first.Stories {
+		kwIDs[i] = first.Stories[i].canonical
+	}
+	// Every candidate is shared with the vector half. Its vector order is a
+	// rotation of the keyword order so the fused scores are distinct and
+	// neither half alone gives the fused order.
+	vecHits := make([]askVectorHit, 0, n)
+	vecRank := map[string]int{}
+	for i := 0; i < n; i++ {
+		id := kwIDs[(i+1)%n]
+		vecRank[id] = i + 1
+		vecHits = append(vecHits, askVectorHit{PublicationID: id, Score: 0.9 - 0.1*float64(i)})
+	}
+	var mu sync.Mutex
+	reads := map[string]int{}
+	f.svc.askRowFault = func(id string) error {
+		mu.Lock()
+		reads[id]++
+		mu.Unlock()
+		return nil
+	}
+	f.svc.askVectorHook = func(context.Context, string, int) ([]askVectorHit, string) {
+		return vecHits, ""
+	}
+	got, err := f.svc.AskPublished(context.Background(), "harbor", n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Partial != "" || len(got.Stories) != n {
+		t.Fatalf("(P17) shared-candidate answer: partial %q stories %v", got.Partial, askTitles(got))
+	}
+	mu.Lock()
+	if len(reads) != n {
+		mu.Unlock()
+		t.Fatalf("(P17) candidate rows read = %d unique, want %d: %v", len(reads), n, reads)
+	}
+	for id, count := range reads {
+		if count != 1 {
+			mu.Unlock()
+			t.Fatalf("(P17) candidate %s read %d times, want once", id, count)
+		}
+	}
+	mu.Unlock()
+	kwRank := map[string]int{}
+	for i, id := range kwIDs {
+		kwRank[id] = i + 1
+	}
+	scores := map[string]float64{}
+	for _, id := range kwIDs {
+		scores[id] = askScore(kwRank[id], vecRank[id], updated, now)
+	}
+	expected := append([]string(nil), kwIDs...)
+	sort.SliceStable(expected, func(i, j int) bool { return scores[expected[i]] > scores[expected[j]] })
+	if fmt.Sprint(expected) == fmt.Sprint(kwIDs) {
+		t.Fatalf("(P17) fused order equals keyword order; fixture cannot prove the vector rank contributes")
+	}
+	gotOrder := make([]string, len(got.Stories))
+	for i := range got.Stories {
+		id := got.Stories[i].canonical
+		gotOrder[i] = id
+		if got.Stories[i].KeywordRank != kwRank[id] || got.Stories[i].VectorRank != vecRank[id] {
+			t.Fatalf("(P17) story %s ranks = keyword %d vector %d, want %d and %d",
+				id, got.Stories[i].KeywordRank, got.Stories[i].VectorRank, kwRank[id], vecRank[id])
+		}
+	}
+	if fmt.Sprint(gotOrder) != fmt.Sprint(expected) {
+		t.Fatalf("(P17) fused order = %v, want %v", gotOrder, expected)
+	}
+}
+
+// (P18) Candidate rows are read concurrently in a bounded worker pool: slow
+// row reads overlap, the answer is deterministic across runs, and the pool
+// never exceeds askRowConcurrency.
+func TestAskPublishedReadsCandidateRowsConcurrentlyAndDeterministically(t *testing.T) {
+	f := newVecFixture(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	f.svc.askNow = func() time.Time { return now }
+	f.svc.askVectorHook = func(context.Context, string, int) ([]askVectorHit, string) { return nil, "off" }
+	const n = 10
+	for i := 0; i < n; i++ {
+		publishAskStoryAt(t, f, fmt.Sprintf("doc-par-%02d", i),
+			fmt.Sprintf("Harbor parallel %02d", i), "harbor harbor report", now.Add(-time.Duration(i+1)*time.Hour))
+	}
+	if _, err := f.svc.AskPublished(context.Background(), "harbor", n); err != nil {
+		t.Fatal(err)
+	}
+	const perRow = 80 * time.Millisecond
+	var inFlight, maxInFlight, calls atomic.Int32
+	f.svc.askRowFault = func(string) error {
+		calls.Add(1)
+		cur := inFlight.Add(1)
+		for {
+			old := maxInFlight.Load()
+			if cur <= old || maxInFlight.CompareAndSwap(old, cur) {
+				break
+			}
+		}
+		time.Sleep(perRow)
+		inFlight.Add(-1)
+		return nil
+	}
+	start := time.Now()
+	got, err := f.svc.AskPublished(context.Background(), "harbor", n)
+	took := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Partial != "" || len(got.Stories) != n {
+		t.Fatalf("(P18) concurrent answer: partial %q stories %v", got.Partial, askTitles(got))
+	}
+	if got := calls.Load(); got != n {
+		t.Fatalf("(P18) row reads = %d, want %d unique candidates", got, n)
+	}
+	if peak := maxInFlight.Load(); peak < 2 || peak > askRowConcurrency {
+		t.Fatalf("(P18) max concurrent row reads = %d, want 2..%d", peak, askRowConcurrency)
+	}
+	if limit := time.Duration(n) * perRow * 3 / 4; took >= limit {
+		t.Fatalf("(P18) row reads took %v, want under %v (sequential would be %v)", took, limit, time.Duration(n)*perRow)
+	}
+	f.svc.askRowFault = nil
+	again, err := f.svc.AskPublished(context.Background(), "harbor", n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantJSON, _ := json.Marshal(got)
+	gotJSON, _ := json.Marshal(again)
+	if string(wantJSON) != string(gotJSON) {
+		t.Fatalf("(P18) repeated ask answered differently:\nfirst:  %s\nsecond: %s", wantJSON, gotJSON)
+	}
+}
+
+// (P19) A row budget that expires mid-read and a cancelled parent context
+// both mark unread rows partial and let every worker exit: no goroutine leak,
+// no race, and no definite empty answer.
+func TestAskPublishedRowBudgetExpiryAndCancellationExitWorkersCleanly(t *testing.T) {
+	f := newVecFixture(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	f.svc.askNow = func() time.Time { return now }
+	f.svc.askVectorHook = func(context.Context, string, int) ([]askVectorHit, string) { return nil, "off" }
+	const n = 12
+	for i := 0; i < n; i++ {
+		publishAskStoryAt(t, f, fmt.Sprintf("doc-budget-%02d", i),
+			fmt.Sprintf("Harbor budget %02d", i), "harbor harbor report", now.Add(-time.Duration(i+1)*time.Hour))
+	}
+	// Warm the index and the concurrent read path before taking the goroutine
+	// baseline, so pool setup is not counted as a worker leak.
+	f.svc.askRowFault = func(string) error { time.Sleep(10 * time.Millisecond); return nil }
+	if _, err := f.svc.AskPublished(context.Background(), "harbor", n); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.askRowFault = nil
+	baseline := runtime.NumGoroutine()
+	oldBudget := askRowBudget
+	t.Cleanup(func() { askRowBudget = oldBudget })
+	askRowBudget = 30 * time.Millisecond
+	var calls atomic.Int32
+	f.svc.askRowFault = func(string) error {
+		calls.Add(1)
+		time.Sleep(80 * time.Millisecond) // longer than the 30 ms budget
+		return nil
+	}
+	got, err := f.svc.AskPublished(context.Background(), "harbor", n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Stories) != 0 || got.Partial != fmt.Sprintf("%d row reads failed", n) {
+		t.Fatalf("(P19) expired budget: stories %v partial %q", askTitles(got), got.Partial)
+	}
+	if got := calls.Load(); got > n {
+		t.Fatalf("(P19) row reads attempted with expired budget = %d, want at most %d", got, n)
+	}
+	f.svc.askRowFault = nil
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	gotCanceled, err := f.svc.AskPublished(ctx, "harbor", n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotCanceled.Stories) != 0 || gotCanceled.Partial != fmt.Sprintf("%d row reads failed", n) {
+		t.Fatalf("(P19) cancelled parent: stories %v partial %q", askTitles(gotCanceled), gotCanceled.Partial)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > baseline {
+		if time.Now().After(deadline) {
+			t.Fatalf("(P19) worker goroutines leaked: baseline %d after %d", baseline, runtime.NumGoroutine())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

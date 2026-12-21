@@ -55,7 +55,8 @@ type Service struct {
 	imageBackfillSleep      func(context.Context, time.Duration) bool
 	// askVectorHook replaces the story-vector half of AskPublished (tests).
 	askVectorHook func(ctx context.Context, query string, n int) ([]askVectorHit, string)
-	// askRowFault fails a row read of AskPublished (tests).
+	// askRowFault fails a row read of AskPublished (tests). Row reads run
+	// concurrently, so a hook must be safe for concurrent calls.
 	askRowFault func(id string) error
 	// askRefreshHook runs where the keyword half starts (tests).
 	askRefreshHook func()
