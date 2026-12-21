@@ -98,6 +98,11 @@ const (
 	// host then mints the task's final Report from its durable
 	// dispositions.
 	IntentTaskDone = "task_done"
+	// IntentBeatSpawn is a beat's recursive spawn of a sub-beat (K19 T5):
+	// Body is a BeatSpawnRequest. The reducer checks the beat.spawn grant,
+	// the depth bound and strict grant attenuation, then registers the child
+	// on the newsroom hypergraph.
+	IntentBeatSpawn = "beat_spawn"
 )
 
 // DelegateSpec is the body of a Delegate intent: the task kind, the
@@ -148,10 +153,19 @@ type TextureTurn struct {
 	Lesson *types.WorldModelLesson `json:"lesson,omitempty"`
 }
 
-// TextureWrite is one Write: the edit script and why.
+// TextureWrite is one Write: the edit script and why. A choir.texture_doc.v2
+// beat index write (K19 T5, choir.WriteV2) sets BodyDoc and SourceEntities
+// instead of Edits; the reducer validates them with texturedoc.ValidateV2 and
+// ProjectV2 and commits only the beat's own index subject.
 type TextureWrite struct {
-	Edits string `json:"edits"`
+	Edits string `json:"edits,omitempty"`
 	Why   string `json:"why"`
+	// BodyDoc is a choir.texture_doc.v2 document JSON (WriteV2); empty for a
+	// v1 script Write.
+	BodyDoc string `json:"body_doc,omitempty"`
+	// SourceEntities is the SourceEntity array JSON the v2 body's refs resolve
+	// against.
+	SourceEntities string `json:"source_entities,omitempty"`
 	// PSupported is the Write's self-score: Texture's probability that the
 	// judge finds each new citation's passage supports its sentence
 	// (docs/archive/reports/icrl-calibration-experiment-2026-10-14.md). Nil when
@@ -908,6 +922,17 @@ func (t *Tray) TextureTurn(baseRevisionID string, update func(*TextureTurn) erro
 	t.bytes += grown
 	t.intents[at].Body = string(raw)
 	return t.intents[at].LocalID, nil
+}
+
+// BeatSpawn stages a recursive sub-beat spawn intent (K19 T5). The reducer
+// enforces beat.spawn, the depth bound and strict grant attenuation.
+func (t *Tray) BeatSpawn(specJSON string) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if strings.TrimSpace(specJSON) == "" {
+		return "", fmt.Errorf("tray: beat_spawn requires a spec")
+	}
+	return t.stage(StagedIntent{Kind: IntentBeatSpawn, Body: specJSON})
 }
 
 func (t *Tray) stage(in StagedIntent) (string, error) {

@@ -75,7 +75,7 @@ var payloadBounds = map[BrokerAction]map[string]payloadFieldBound{
 	ActionCorpusNear:        {"of": strMax(8192), "k": numRange(0, 500), "since": strMax(64), "until": strMax(64)},
 	ActionCorpusEdges:       {"ref": strMax(256)},
 	ActionTextureSearch:     {"query": strMax(8192), "limit": numRange(0, 1000)},
-	ActionTextureCheck:      {"edits": strMax(maxPayloadString)},
+	ActionTextureCheck:      {"edits": strMax(maxPayloadString), "body_doc": strMax(maxPayloadString), "source_entities": strMax(maxPayloadString)},
 	ActionReadCapture:       {"capture_id": strMax(256), "from_block": numRange(0, 1_000_000), "max_chars": numRange(0, 1_000_000)},
 	ActionPollSource:        {"source_id": strMax(256), "max_items": numRange(0, 1000)},
 	ActionSourceAPI:         {"provider": strMax(128), "endpoint": strMax(256)},

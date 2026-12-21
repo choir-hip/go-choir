@@ -38,6 +38,14 @@ func TestHolderPredicatesAreExact(t *testing.T) {
 			t.Errorf("SpawnsResearch(%q) = %v", name, got)
 		}
 	}
+	for name, want := range map[string]bool{"front": true, "beat": true, "management": false, "research": false, "research_web": false, "texture": false, "": false} {
+		if got := SpawnsBeats(name); got != want {
+			t.Errorf("SpawnsBeats(%q) = %v, want %v", name, got, want)
+		}
+		if got := WritesBeatIndex(name); got != want {
+			t.Errorf("WritesBeatIndex(%q) = %v, want %v", name, got, want)
+		}
+	}
 	if !IsAdmitterInbox("management:o1") || IsAdmitterInbox("engineering:o1") || IsAdmitterInbox("management") {
 		t.Error("IsAdmitterInbox must match only <admitter>:<x>")
 	}

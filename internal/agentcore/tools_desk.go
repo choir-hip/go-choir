@@ -1604,6 +1604,10 @@ func (rt *Runtime) deskEgressRead(egrCtx context.Context, deskRole string, cellE
 		return rt.runResearchChildren(egrCtx, cellExec, payload)
 	}
 	if action == yaegikernel.ActionTextureCheck {
+		var probe yaegikernel.TextureCheckPayload
+		if json.Unmarshal(payload, &probe) == nil && strings.TrimSpace(probe.BodyDoc) != "" {
+			return rt.checkTextureV2Egress(egrCtx, deskRole, cellExec, payload)
+		}
 		return rt.textureCheckEgress(egrCtx, deskRole, cellExec, payload)
 	}
 	if action == yaegikernel.ActionTextureSearch {

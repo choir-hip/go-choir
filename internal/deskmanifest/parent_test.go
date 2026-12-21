@@ -19,6 +19,9 @@ func TestParentOfResolvesByGrantHolder(t *testing.T) {
 			t.Errorf("%s parent = %s, want holder of %s (%s)", role, p.Name, grant, h.Name)
 		}
 	}
+	if p, ok := ParentOf(Beat); !ok || p.Name != Front || p.Kind != KindSystem {
+		t.Errorf("beat parent = %+v, %v; want front", p, ok)
+	}
 	for _, name := range []string{Management, Texture, Research, Engineering, Conductor, Mail, "nonexistent"} {
 		if _, ok := ParentOf(name); ok {
 			t.Errorf("%s is no role and must have no parent", name)
@@ -35,6 +38,18 @@ func TestParentIsRefusedOnNonRolesAndNonSoleGrants(t *testing.T) {
 		Carrier: CarrierDeskWorker, Sandbox: Sandbox{Profile: "desk_cell", UID: 61009}, Memory: Memory{WorkerMaxBytes: 1 << 20}}
 	if err := validateStructure(r); err == nil {
 		t.Error("a role named a non-sole-holder grant as its parent")
+	}
+	// beat.spawn is the recursive parent grant: its role may carry a subject
+	// instance (one beat node per subject).
+	beat := Desk{Name: "probe_beat", Kind: KindRole, Parent: GrantBeatSpawn, Instance: InstanceSubject,
+		Identity: IdentitySubject, Restart: RestartContract, Taint: TaintPrivileged,
+		Carrier: CarrierDeskWorker, Sandbox: Sandbox{Profile: "desk_cell", UID: 61009}, Memory: Memory{WorkerMaxBytes: 1 << 20}}
+	if err := validateStructure(beat); err != nil {
+		t.Errorf("a beat role with InstanceSubject was refused: %v", err)
+	}
+	beat.Instance = InstancePerOwner
+	if err := validateStructure(beat); err == nil {
+		t.Error("a beat role with a per-owner inbox was accepted")
 	}
 }
 

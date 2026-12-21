@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 )
 
 // The management task role (management delegation S2a, design round 2
@@ -144,7 +145,9 @@ func TestUnknownDeskRoleFailsClosed(t *testing.T) {
 	// Every desk the kernel knows is a role agentprofile knows, so a run
 	// identity can carry it.
 	for desk := range deskModuleSets() {
-		if desk == SessionRoleResearchWeb || desk == SessionRoleResearchTexture {
+		if desk == SessionRoleResearchWeb || desk == SessionRoleResearchTexture || desk == deskmanifest.Front {
+			// Research children borrow their parent's policy; front is the
+			// newsroom parent desk (K19 T5) without an agent profile yet.
 			continue
 		}
 		if _, err := agentprofile.Canonical(desk); err != nil {

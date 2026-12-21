@@ -57,6 +57,14 @@ const (
 	// research_child role.
 	ResearchWeb     = "research_web"
 	ResearchTexture = "research_texture"
+	// Front is the newsroom front-page RLM parent and Beat is the recursive
+	// beat role (K19 T5, docs/design/textures-are-exact-and-yaegi-rlm-audit-
+	// 2026-12-20.md section 1.6): one node type with a strict subset of the
+	// parent's grants, 384 MiB for a beat, never research's grants or taint.
+	Front = "front"
+	Beat  = "beat"
+	// BeatRole aliases Beat for callers that read the role position.
+	BeatRole = Beat
 )
 
 // Kind separates the desks a person addresses from the roles a desk spawns.
@@ -320,6 +328,7 @@ var verbDispatch = map[string]dispatch{
 	"Research":         {"research", false},
 	"SearchTexture":    {"texture_search", false},
 	"CheckWrite":       {"texture_check", false},
+	"CheckWriteV2":     {"texture_check", false},
 	"System1":          {"system1", false},
 	"RelateStories":    {"relate_stories", false},
 	"Relate":           {"relate", false},
@@ -478,6 +487,36 @@ var system = []Desk{
 		Taint:     TaintUntrustedInput,
 		Memory:    Memory{WorkerMaxBytes: 384 * mib},
 		ModelRole: ResearchTexture, Restart: RestartContract,
+	},
+	{
+		Name: Front, Kind: KindSystem, Carrier: CarrierDeskWorker,
+		Instance: InstanceSubject, Identity: IdentitySubject,
+		// Front is the newsroom's parent RLM (K19 T5): it holds beat.spawn
+		// and the narrow beat grant set so a beat role can narrow it. It
+		// reads its region and checks/writes only its own beat index Texture
+		// (beat.index), never a story Texture custodian kind, and holds
+		// neither research's world grants nor its taint.
+		Grants: []Grant{G("beat.spawn"), G("beat.index"), G("doc.read"), G("texture.turn"),
+			G("act.cast"), G("act.ask"), G("act.report"), G("captures.read")},
+		Sandbox:   Sandbox{Profile: "desk_cell", UID: 61004},
+		Taint:     TaintPrivileged,
+		Memory:    Memory{WorkerMaxBytes: 768 * mib},
+		ModelRole: Front, Restart: RestartContract,
+	},
+	{
+		Name: Beat, Kind: KindRole, Carrier: CarrierDeskWorker, Parent: GrantBeatSpawn,
+		Instance: InstanceSubject, Identity: IdentitySubject,
+		// A beat is the recursive node (K19 T5): a strict subset of front's
+		// grants (the same narrow set, with beat.spawn so a beat can spawn
+		// sub-beats bounded by depth), 384 MiB, privileged taint, and no
+		// ownership of another desk's custodian kinds.
+		Grants: []Grant{G("beat.spawn"), G("beat.index"), G("doc.read"), G("texture.turn"),
+			G("act.cast"), G("act.report"), G("captures.read")},
+		Sandbox:   Sandbox{Profile: "desk_cell", UID: 61004},
+		Taint:     TaintPrivileged,
+		Memory:    Memory{WorkerMaxBytes: 384 * mib},
+		ModelRole: Beat, Restart: RestartContract,
+		Profile: true,
 	},
 	{
 		Name: Conductor, Kind: KindSystem, Carrier: CarrierNone,
@@ -738,13 +777,20 @@ func validateStructure(d Desk) error {
 		return fmt.Errorf("desk %s: a per_owner desk's identity is its instance (<desk>:<owner>), not %q", d.Name, d.Identity)
 	}
 	if d.Kind == KindRole && d.Instance != InstanceNone {
-		return fmt.Errorf("desk %s: a role has no inbox of its own", d.Name)
+		// A beat role is instanced per beat subject (K19 T5), so one beat
+		// node exists per subject; every other role has no inbox of its own.
+		if !(d.Parent == GrantBeatSpawn && d.Instance == InstanceSubject) {
+			return fmt.Errorf("desk %s: a role has no inbox of its own", d.Name)
+		}
 	}
 	if d.Parent != "" {
 		if d.Kind != KindRole {
 			return fmt.Errorf("desk %s: only a role names a parent grant", d.Name)
 		}
-		if !soleHolderGrants[d.Parent] {
+		// beat.spawn is recursive: front and every beat hold it, so it is not
+		// a sole-holder grant; a beat's parent is the system desk sharing its
+		// worker uid (ParentOf). Every other role names a sole-holder grant.
+		if !soleHolderGrants[d.Parent] && d.Parent != GrantBeatSpawn {
 			return fmt.Errorf("desk %s: parent grant %q is not a sole-holder grant, so it names no one desk", d.Name, d.Parent)
 		}
 	}
@@ -783,7 +829,7 @@ func validateStructure(d Desk) error {
 var reservedAppSlugs = map[string]bool{
 	"audio": true, "autopaper": true, "autoradio": true, "browser": true, "calendar": true, "compute-monitor": true,
 	"conductor": true, "content": true, "desk": true, "desktop": true, "distribution": true, "email": true, "engineering": true,
-	"epub": true, "lane-ci": true, "mail": true, "mail-reader-drill": true,
+	"epub": true, "lane-ci": true, "beat": true, "front": true, "mail": true, "mail-reader-drill": true,
 	"management": true, "management-task": true, "management_task": true, "methods": true,
 	"oss-reporter": true, "owner": true, "pdf": true,
 	"podcast": true, "prompt": true, "pulse": true, "research": true,

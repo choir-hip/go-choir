@@ -37,7 +37,9 @@ func TestGrantUnionReproducesTodaysAuthority(t *testing.T) {
 			capsule: []string{"go_eval", "list_dir", "read_file", "stat"}},
 		"research_web":     {verbs: []string{"Captures", "Cut", "ListEvidence", "Outlet", "Read", "ReadAll", "ReadCapture", "ReadEvidence", "Reads", "Search", "SearchAll", "SearchStart", "SearchWait", "SearchWireCorpus", "Searches"}},
 		"research_texture": {verbs: []string{"SearchTexture"}},
-		"texture":          {verbs: []string{"Ask", "Cast", "CheckWrite", "Done", "ReadCapture", "ReadDoc", "Reject", "Wait", "Write"}, modules: []string{"updates.read"}},
+		"texture":          {verbs: []string{"Ask", "Cast", "CheckWrite", "CheckWriteV2", "Done", "ReadCapture", "ReadDoc", "Reject", "Wait", "Write"}, modules: []string{"updates.read"}},
+		"front":            {verbs: []string{"Ask", "BeatSpawn", "Cast", "CheckWrite", "CheckWriteV2", "ReadCapture", "ReadDoc", "Report", "Reject", "Wait", "WriteV2"}},
+		"beat":             {verbs: []string{"BeatSpawn", "Cast", "CheckWrite", "CheckWriteV2", "ReadCapture", "ReadDoc", "Report", "Reject", "Wait", "WriteV2"}},
 	}
 	for name, w := range pinned {
 		d, ok := Lookup(name)
@@ -99,7 +101,7 @@ func TestEveryGrantedVerbIsInOneGrantAndPrivilegeIsMarked(t *testing.T) {
 			}
 		}
 	}
-	for _, g := range []string{"capsule.mutate", "cancel.assignment", "intake.dispose", "precommit.rule", "world.read", "delegate.task", "product.api"} {
+	for _, g := range []string{"capsule.mutate", "cancel.assignment", "intake.dispose", "precommit.rule", "world.read", "delegate.task", "product.api", "beat.spawn", "beat.index"} {
 		if !GrantPrivileged(g) {
 			t.Errorf("%s must be first-party only", g)
 		}
@@ -210,5 +212,80 @@ func TestPrecommitRuleGrantIsTheClosedKinds(t *testing.T) {
 	}
 	if m, _ := Lookup("management"); m.MayRule("tests_pass") || m.RulePrecommit() {
 		t.Error("management must not stage rule precommits")
+	}
+}
+
+// K19 T5: the beat role is a recursive node narrower than front. Ways it can
+// fail, written first:
+//   - the beat row is not a KindRole / CarrierDeskWorker role whose parent is
+//     beat.spawn, or its worker memory is not 384 MiB;
+//   - a beat holds research's grants or taint (wiki.read, world.read,
+//     untrusted_input), or owns Texture's story custodian kinds;
+//   - its grants are not a subset of its parent front's;
+//   - a beat role may widen its parent or take a grant its parent lacks.
+func TestBeatRoleIsNarrowerThanFrontAndNeverResearchTainted(t *testing.T) {
+	front, ok := Lookup(Front)
+	if !ok {
+		t.Fatalf("front desk missing")
+	}
+	beat, ok := Lookup(Beat)
+	if !ok {
+		t.Fatalf("beat role missing")
+	}
+	if beat.Kind != KindRole || beat.Carrier != CarrierDeskWorker || beat.Parent != GrantBeatSpawn {
+		t.Fatalf("beat row = kind %s carrier %s parent %s, want role/desk_worker/beat.spawn", beat.Kind, beat.Carrier, beat.Parent)
+	}
+	if beat.Memory.WorkerMaxBytes != 384*mib {
+		t.Errorf("beat memory.max = %d, want 384 MiB (%d)", beat.Memory.WorkerMaxBytes, 384*mib)
+	}
+	if beat.Taint != TaintPrivileged {
+		t.Errorf("beat taint = %s, want privileged (never research's untrusted_input)", beat.Taint)
+	}
+	if !front.HasGrant(GrantBeatSpawn) || !beat.HasGrant(GrantBeatSpawn) {
+		t.Error("front and each beat must hold beat.spawn for recursive spawning")
+	}
+	if !beat.HasGrant(GrantBeatIndex) {
+		t.Error("beat must hold beat.index for its own index Texture")
+	}
+	// Strict attenuation: every beat grant (budgets aside) is a parent grant,
+	// and the beat's set is a proper subset of front's.
+	for _, g := range beat.Grants {
+		if g.Name == "cell.deadline" || g.Name == "run.deadline" {
+			continue
+		}
+		if !front.HasGrant(g.Name) {
+			t.Errorf("beat grant %s widens its parent front", g.Name)
+		}
+	}
+	if len(beat.Grants) >= len(front.Grants) {
+		t.Errorf("beat grants (%d) are not a strict subset of front's (%d)", len(beat.Grants), len(front.Grants))
+	}
+	for _, forbidden := range []string{"wiki.read", "world.read", "corpus.read", "texture.search", "commit.texture_revision", "product.api", "capsule.mutate"} {
+		if beat.HasGrant(forbidden) {
+			t.Errorf("beat holds forbidden research/story-custodian grant %s", forbidden)
+		}
+	}
+	texture, _ := Lookup(Texture)
+	for _, kind := range beat.OwnedKinds {
+		for _, owned := range texture.OwnedKinds {
+			if kind == owned {
+				t.Errorf("beat owns the story Texture custodian kind %s", kind)
+			}
+		}
+	}
+	if beat.HasGrant("commit.texture_revision") || beat.HasGrant("wiki.read") {
+		t.Error("beat holds a story or research grant")
+	}
+	// A role that widens front is refused at register.
+	widened := Desk{Name: "probe_beat_wide", Kind: KindRole, Carrier: CarrierDeskWorker, Parent: GrantBeatSpawn,
+		Instance: InstanceSubject, Identity: IdentitySubject,
+		Sandbox: Sandbox{Profile: "desk_cell", UID: front.Sandbox.UID}, Taint: TaintPrivileged,
+		Memory: Memory{WorkerMaxBytes: 384 * mib}, Restart: RestartContract,
+		Grants: []Grant{G("wiki.read")}}
+	if err := widened.resolve(); err != nil {
+		t.Fatal(err)
+	}
+	if err := register(widened); err == nil {
+		t.Error("register accepted a beat role holding wiki.read, which front lacks")
 	}
 }

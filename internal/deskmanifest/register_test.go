@@ -64,13 +64,13 @@ func TestRegistryFlagsEqualTheClosedLists(t *testing.T) {
 	// agentprofile.Canonical and modelpolicy.NormalizeRole: the V2 live
 	// vocabulary plus the management task role; the research child is a role
 	// that borrows its parent's policy and is not a profile.
-	want(ProfileNames(), "conductor", "engineering", "management", "management_task", "research", "texture")
+	want(ProfileNames(), "beat", "conductor", "engineering", "management", "management_task", "research", "texture")
 	// promptstore.promptRoles.
 	want(PromptNames(), "conductor", "engineering", "management", "research", "texture")
 	// deskCarrierLive plus the management task's registry.
-	want(CellCarrierNames(), "management", "management_task", "research", "texture")
+	want(CellCarrierNames(), "beat", "management", "management_task", "research", "texture")
 
-	ident := map[string]Identity{Management: IdentityOwner, Conductor: IdentityOwner, Texture: IdentitySubject}
+	ident := map[string]Identity{Management: IdentityOwner, Conductor: IdentityOwner, Texture: IdentitySubject, Front: IdentitySubject, Beat: IdentitySubject}
 	for _, name := range Names() {
 		d, _ := Lookup(name)
 		wantIdentity := ident[name]

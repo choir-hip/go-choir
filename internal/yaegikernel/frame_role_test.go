@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 )
 
 // SEC-02 / ARCH-07 (docs/problems/desk-boundary-residuals-2026-10-21.md):
@@ -30,6 +32,8 @@ var pinnedFrameActions = map[string][]BrokerAction{
 		ActionReadEvidence, ActionListEvidence},
 	SessionRoleResearchTexture: {ActionTextureSearch},
 	SessionRoleManagementTask:  {ActionReadCapture, ActionStories},
+	deskmanifest.Front:         {ActionReadCapture, ActionTextureCheck},
+	deskmanifest.Beat:          {ActionReadCapture, ActionTextureCheck},
 	"engineering":              {},
 }
 

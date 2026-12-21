@@ -35,6 +35,8 @@ var pinnedHandleScopes = map[string][]BrokerAction{
 	SessionRoleResearchWeb:     append([]BrokerAction{ActionReadFile, ActionListDir}, pinnedFrameActions[SessionRoleResearchWeb]...),
 	SessionRoleResearchTexture: append([]BrokerAction{ActionReadFile, ActionListDir}, pinnedFrameActions[SessionRoleResearchTexture]...),
 	SessionRoleManagementTask:  {ActionReadFile, ActionListDir, ActionReadCapture, ActionStories},
+	"front":                    {ActionReadFile, ActionListDir, ActionReadCapture, ActionTextureCheck},
+	"beat":                     {ActionReadFile, ActionListDir, ActionReadCapture, ActionTextureCheck},
 	"engineering":              {ActionExec, ActionReadFile, ActionWriteFile, ActionListDir},
 	"":                         {ActionReadFile, ActionListDir},
 	"not-a-desk":               {ActionReadFile, ActionListDir},
@@ -85,6 +87,7 @@ var verbDispatch = map[string]BrokerAction{
 	"Relate":         ActionRelate,
 	"SearchTexture":  ActionTextureSearch,
 	"CheckWrite":     ActionTextureCheck,
+	"CheckWriteV2":   ActionTextureCheck,
 	"CorpusCaptures": ActionCorpusCaptures, "CorpusTexts": ActionCorpusTexts, "CorpusNear": ActionCorpusNear, "CorpusEdges": ActionCorpusEdges,
 	"EntityVisual": ActionEntityVisual, "WikiQuery": ActionWikiQuery,
 }

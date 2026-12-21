@@ -142,9 +142,15 @@ var catalogue = map[string]grantSpec{
 	"perform.assignment": {Privileged: true},
 
 	// Texture's document verbs.
-	"doc.read":                {Verbs: []string{"ReadDoc", "CheckWrite"}},
+	"doc.read":                {Verbs: []string{"ReadDoc", "CheckWrite", "CheckWriteV2"}},
 	"commit.texture_revision": {Verbs: []string{"Write"}, Privileged: true},
 	"texture.turn":            {Verbs: []string{"Wait", "Reject"}, Privileged: true},
+	// K19 T5 recursive beats: a beat's own (narrow) authority to spawn
+	// sub-beats and author its own v2 index Texture. Neither grant is the
+	// story Texture custodian's commit.texture_revision; a beat never writes
+	// a story, and the reducer enforces its own beat index subject.
+	"beat.spawn": {Verbs: []string{"BeatSpawn"}, Privileged: true},
+	"beat.index": {Verbs: []string{"WriteV2"}, Privileged: true},
 
 	// Research's world authority.
 	"world.read": {Verbs: []string{"SearchStart", "Search", "SearchAll", "Searches", "SearchWait", "Read", "ReadAll", "Reads", "Captures", "Cut", "Outlet", "SearchWireCorpus"}, Privileged: true},
@@ -250,6 +256,14 @@ const (
 	// GrantInstallReview is the judge of widened-ceiling installs: one
 	// holder, so "who reviews an install" has one answer.
 	GrantInstallReview = "assignment.install_review"
+	// GrantBeatSpawn is the beat parent's recursive spawn authority (K19
+	// T5): held by front and by every beat, so it is not a sole-holder grant;
+	// a role naming it resolves its parent by the system desk that shares its
+	// worker uid. A beat's child grants must stay a subset of its own.
+	GrantBeatSpawn = "beat.spawn"
+	// GrantBeatIndex lets a beat author its own choir.texture_doc.v2 index
+	// Texture subject (WriteV2), never a story Texture's custodian kind.
+	GrantBeatIndex = "beat.index"
 )
 
 var soleHolderGrants = map[string]bool{GrantAdmitAssignment: true, GrantPlatformUpdate: true, GrantPerformAssignment: true, GrantResearchSpawn: true, GrantInstallReview: true, GrantCommitRevision: true}
@@ -563,6 +577,14 @@ func AdmitsAssignments(name string) bool { return Holds(name, GrantAdmitAssignme
 // (research.spawn): the research parent, never a child role.
 func SpawnsResearch(name string) bool { return Holds(name, GrantResearchSpawn) }
 
+// SpawnsBeats reports whether the named desk may spawn beats or sub-beats
+// (beat.spawn): front and every beat role, recursively bounded by depth.
+func SpawnsBeats(name string) bool { return Holds(name, GrantBeatSpawn) }
+
+// WritesBeatIndex reports whether the named desk may author its own beat
+// index Texture (beat.index): front and every beat role, never research.
+func WritesBeatIndex(name string) bool { return Holds(name, GrantBeatIndex) }
+
 // unregistered is what a holder lookup yields with no holder: a name that is
 // no desk and matches no stored address, so a comparison fails closed.
 const unregistered = "unregistered-holder"
@@ -615,12 +637,24 @@ func PerformerName() string { return holderName(GrantPerformAssignment) }
 func PerformerInbox(assignmentID string) string { return PerformerName() + ":" + assignmentID }
 
 // ParentOf is the desk a role belongs to: the sole holder of the grant the
-// role's Parent field names (enforce flip, section 7.3). It reports false for
-// a desk that is no role, a role with no parent and a parent grant nobody
-// holds: unknown is deny. It never reads a name prefix.
+// role's Parent field names (enforce flip, section 7.3). A beat role's parent
+// grant is beat.spawn, which every beat holds recursively; its parent is the
+// system desk that shares its worker uid and holds beat.spawn. It reports
+// false for a desk that is no role, a role with no parent and a parent grant
+// nobody holds: unknown is deny. It never reads a name prefix.
 func ParentOf(role string) (Desk, bool) {
 	d, ok := Lookup(role)
 	if !ok || d.Kind != KindRole || d.Parent == "" {
+		return Desk{}, false
+	}
+	if d.Parent == GrantBeatSpawn {
+		mu.RLock()
+		defer mu.RUnlock()
+		for _, p := range registry {
+			if p.Kind == KindSystem && p.HasGrant(GrantBeatSpawn) && d.Sandbox.UID != 0 && p.Sandbox.UID == d.Sandbox.UID {
+				return p.clone(), true
+			}
+		}
 		return Desk{}, false
 	}
 	p, ok := GrantHolder(d.Parent)

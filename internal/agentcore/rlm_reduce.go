@@ -195,13 +195,25 @@ func validateCellIntents(scope ReductionScope, intents []yaegikernel.StagedInten
 		case yaegikernel.IntentTextureTurn:
 			// A Texture cell's turn (Cut 2 2a): the commit arm runs
 			// ApplyTextureTurn via the bound owner. Doc bodies bind by the
-			// tray's aggregate quota.
+			// tray's aggregate quota. A beat RLM's choir.texture_doc.v2 turn
+			// (K19 T5) is checked here by the same texturedoc.ValidateV2 +
+			// ProjectV2 the cell's CheckWriteV2 ran, then committed to the
+			// beat's own index subject only.
 			if strings.TrimSpace(in.Body) == "" {
 				return fmt.Errorf("reduce: texture_turn %s missing its body", in.LocalID)
 			}
 			var turn yaegikernel.TextureTurn
 			if err := json.Unmarshal([]byte(in.Body), &turn); err == nil {
 				if turn.Write != nil {
+					if strings.TrimSpace(turn.Write.BodyDoc) != "" {
+						subject := beatSubjectFromAgentID(scope.DeskAgentID)
+						if subject == "" {
+							subject = beatSubjectFromAgentID(scope.FromRole)
+						}
+						if err := validateTextureTurnV2Intent(fromDesk, subject, turn); err != nil {
+							return fmt.Errorf("reduce: texture_turn %s v2: %w", in.LocalID, err)
+						}
+					}
 					if _, err := types.ValidateTextureWriteBounds(turn.Write.HorizonHours, turn.Write.Entities); err != nil {
 						return fmt.Errorf("reduce: texture_turn %s write: %w", in.LocalID, err)
 					}
@@ -211,6 +223,12 @@ func validateCellIntents(scope ReductionScope, intents []yaegikernel.StagedInten
 						return fmt.Errorf("reduce: texture_turn %s lesson: %w", in.LocalID, err)
 					}
 				}
+			}
+		case yaegikernel.IntentBeatSpawn:
+			// K19 T5 recursive beat.spawn: grant, depth and strict grant
+			// attenuation are checked at the reducer boundary.
+			if _, err := validateBeatSpawnIntent(scope, in); err != nil {
+				return fmt.Errorf("reduce: beat_spawn %s: %w", in.LocalID, err)
 			}
 		case yaegikernel.IntentRestate:
 			if !deskmanifest.AdmitsAssignments(fromDesk) && !deskmanifest.IsAssignmentPerformer(fromDesk) {
@@ -1289,8 +1307,14 @@ func (r *rlmCallReduction) commitTray(ctx context.Context, intents []yaegikernel
 			}
 		case yaegikernel.IntentTextureTurn:
 			// A Texture turn: no mailbox envelope — commit it through
-			// ApplyTextureTurn via the bound owner.
+			// ApplyTextureTurn via the bound owner (or, for a v2 beat index
+			// WriteV2, the same ValidateV2 + ProjectV2 arm scoped to the
+			// beat's own index subject).
 			seq, err = r.commitTextureAuthorIntent(ctx, in)
+		case yaegikernel.IntentBeatSpawn:
+			// K19 T5 recursive sub-beat spawn: registers the child on the
+			// newsroom tree; no mailbox envelope.
+			seq, err = r.commitBeatSpawnIntent(ctx, in)
 		default:
 			// Semantic acts (mission R2): ledger-bound kinds append the
 			// commitment record; every act may also mail its envelope.
@@ -1463,6 +1487,18 @@ func (r *rlmCallReduction) commitTextureAuthorIntent(ctx context.Context, in yae
 	rt := r.rt()
 	if rt == nil {
 		return 0, fmt.Errorf("reduce: texture_turn intent without a runtime")
+	}
+	// K19 T5: a beat RLM's choir.texture_doc.v2 turn (choir.WriteV2) runs the
+	// same texturedoc.ValidateV2 + ProjectV2 the cell's CheckWriteV2 ran and
+	// stores the revision under the beat's own beat-index subject only.
+	var turn yaegikernel.TextureTurn
+	if err := json.Unmarshal([]byte(in.Body), &turn); err == nil && turn.Write != nil && strings.TrimSpace(turn.Write.BodyDoc) != "" {
+		if _, handled, err := r.commitTextureTurnV2Reducer(ctx, in, turn); handled {
+			if err != nil {
+				return 0, fmt.Errorf("reduce: %w", err)
+			}
+			return 0, nil
+		}
 	}
 	revisionIdentity := intentIdempotencyKey(r.scope, in.LocalID, deskmanifest.DocumentCustodianName(), in.Body)
 	receipt, err := rt.commitDeskTurn(ctx, r.scope.FromRole, TextureRevisionKind, r.rec, in.Body, revisionIdentity)

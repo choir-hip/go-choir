@@ -76,6 +76,8 @@ var pinnedFrame = map[string][]string{
 	ResearchWeb:     {"search_start", "read", "read_capture", "search_wire_corpus", "read_evidence", "list_evidence"},
 	ResearchTexture: {"texture_search"},
 	ManagementTask:  {"read_capture", "stories"},
+	Front:           {"read_capture", "texture_check"},
+	Beat:            {"read_capture", "texture_check"},
 	Engineering:     {},
 	Conductor:       {},
 }
@@ -100,6 +102,7 @@ func TestInstancesAndCapsuleVerbsKeepTheirOldAuthority(t *testing.T) {
 		Management: InstancePerOwner, Texture: InstanceSubject, Research: InstanceSubject,
 		Engineering: InstanceAssignment, Conductor: InstanceNone,
 		ManagementTask: InstanceNone, ResearchWeb: InstanceNone, ResearchTexture: InstanceNone,
+		Front: InstanceSubject, Beat: InstanceSubject,
 	}
 	for name, want := range instances {
 		d, ok := Lookup(name)
@@ -156,7 +159,7 @@ func TestCellUIDsAreDistinctPerWorkerClass(t *testing.T) {
 		sort.Strings(names)
 		joined := strings.Join(names, ",")
 		switch joined {
-		case Management + "," + ManagementTask, Research + "," + ResearchTexture + "," + ResearchWeb, Texture:
+		case Management + "," + ManagementTask, Research + "," + ResearchTexture + "," + ResearchWeb, Texture, Beat + "," + Front:
 		default:
 			t.Errorf("uid %d is shared by %s", uid, joined)
 		}
@@ -178,6 +181,7 @@ func TestTaintClasses(t *testing.T) {
 		Research: TaintUntrustedInput, ResearchWeb: TaintUntrustedInput, ResearchTexture: TaintUntrustedInput,
 		Management: TaintPrivileged, Texture: TaintPrivileged, Engineering: TaintPrivileged,
 		ManagementTask: TaintPrivileged, Conductor: TaintPrivileged,
+		Front: TaintPrivileged, Beat: TaintPrivileged,
 	}
 	for name, taint := range want {
 		d, _ := Lookup(name)
