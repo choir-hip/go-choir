@@ -182,4 +182,4 @@ Build one verifiable slice at a time; do not open parallel rewrites:
 4. **Slice D — 24/7 Broadcast Streaming Research & Milestone 1 Proof:**
    - Complete compute/encoder sizing research, then build a 1080p30 headless Exact + server-TTS → FFmpeg local/HLS proof before wiring YouTube/Twitch RTMP.
 5. **Slice E — Markets Data Feeds & Visual Surface Compute Prototype:**
-   - Foundations-first financial/crypto/prediction-market custodian feeds, and the gated mobile compute-bounds prototype for `rothko_rect` visual surfaces ([texture-as-layout-and-visual-surface-2026-12-21.md](texture-as-layout-and-visual-surface-2026-12-21.md) §3.2).
+   - Foundations-first financial/crypto/prediction-market custodian feeds, and the gated mobile compute-bounds prototype for `rothko_field` visual surfaces ([texture-as-layout-and-visual-surface-2026-12-21.md](texture-as-layout-and-visual-surface-2026-12-21.md) §3.2).

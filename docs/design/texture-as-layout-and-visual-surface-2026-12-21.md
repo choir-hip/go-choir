@@ -35,7 +35,7 @@ An Autopaper edition — the Front Page, My Edition, a section, or a prompt-comp
 ### 2.2 Unfolding in Place
 Tapping or clicking a headline does not switch apps or push a separate reader view:
 
-- **The transcluded Story Texture unfolds in place** — visually, a nested visual field (a new `rothko_rect` / Color Field) emerging smoothly from within its parent edition field, or expanding to full reading focus.
+- **The transcluded Story Texture unfolds in place** — visually, a nested visual field (a new `rothko_field` / Color Field) emerging smoothly from within its parent edition field, or expanding to full reading focus.
 - **Recursive uniformity:**
   - An edition Texture unfolds a Story Texture.
   - A Story Texture unfolds a cited or referenced earlier Story Texture (`texture_ref` / `BlockTransclusion`) by the exact same mechanism.
@@ -50,7 +50,7 @@ Layout-as-content requires getting static app chrome out of the reader's way:
 
 ---
 
-## 3. Visual Texture Library (`rothko_rect` and Beyond)
+## 3. Visual Texture Library (`rothko_field` and Beyond)
 
 "Texture" names both Choir's document primitive and its visual surface primitive: fabric, pigment, brushwork, print, and image/video masking unified under one deterministic, general-purpose library.
 
@@ -63,7 +63,7 @@ Instead of hardcoded CSS `border-radius` rectangles and static hex fills, every 
 2. **Dimension- & Aspect-Aware Geometry / SDF (`bounds: { w, h }`, `shape`):**
    - Shape generation is explicitly ratio- and size-dependent: a wide prompt bar (`18:1`, single lateral brush pass with lifted ends) has different brush cadence and band geometry than a portrait story card (`3:4`, stacked 2–3 band Rothko field) or a square seal (`1:1`).
    - Generalized beyond rectangles to a perturbed Signed Distance Field / alpha mask `α(x, y) ∈ [0, 1]` supporting `rect`, `band`, `seal`, `frame`, and `path`.
-   - **Image and video masking:** because the output is an alpha/contour field, the exact same `rothko_rect` geometry that paints a tonal field also masks `<img>` and `<video>` elements — dissolving photographs and video into the substrate with painterly edges instead of hard rectangular crops or rounded corners.
+   - **Image and video masking:** because the output is an alpha/contour field, the exact same `rothko_field` geometry that paints a tonal field also masks `<img>` and `<video>` elements — dissolving photographs and video into the substrate with painterly edges instead of hard rectangular crops or rounded corners.
 3. **UI- & Content-Supplied Perceptual Color Gamut (OKLCH):**
    - The library never hardcodes a single palette. The UI, theme, or content supplies an accepted perceptual color gamut in OKLCH (`base`, `underpainting`, optional polychrome `accents[]`, contrast-bounded `deltaL` / `deltaC` / `deltaH`, and mode: `tonal | duotone | polychrome | wash | print`).
    - Contrast bounds mathematically guarantee WCAG AA/AAA text legibility for text-bearing surfaces while allowing richer multi-hue fields, prints, and story-image-derived palettes where appropriate.
@@ -130,5 +130,5 @@ Immediate product priorities stay ahead of speculative visual engineering:
 
 - **Phase 0 (Now — Autopaper relief & Autoradio 1.1):** complete front-page article image backfill (`corpusd`), make Autopaper front-page and article headings scroll naturally, ship tap-to-toggle full-screen reading mode in Autoradio, fix DAI podcast clip relocation skips, land web Rothko defaults + Simplex on `choir.news`, and prepare Autoradio 1.1 for App Store submission.
 - **Phase 1 (Autoradio 1 Web Spike + Unified Texture surface — K19 T4):** mount the `bun exact.mjs web-build` output of `mobile/AutoradioLab` at a live preview route on `choir.news` alongside the existing site, and implement `BlockTransclusion` with fold/unfold states (`brief | card | lead | open`) in `choir.texture_doc.v2` and Exact so Autopaper editions render directly as Textures with in-place article unfolding.
-- **Phase 2 (Desktop WIMP + Visual Texture & Typography prototype):** layer desktop WIMP draggable Texture windows + unified newspaper/chat feed onto the Exact web host; in parallel, build an isolated benchmarkable prototype of the 4-layer visual surface library (`rothko_rect`, image/video masking, world-space medium, OKLCH gamut) + typography studies and prove mobile/web compute bounds before broad adoption.
+- **Phase 2 (Desktop WIMP + Visual Texture & Typography prototype):** layer desktop WIMP draggable Texture windows + unified newspaper/chat feed onto the Exact web host; in parallel, build an isolated benchmarkable prototype of the 4-layer visual surface library (`rothko_field`, image/video masking, world-space medium, OKLCH gamut) + typography studies and prove mobile/web compute bounds before broad adoption.
 - **Phase 3 (Token-speed layout & branchable Exact Texture plans):** graduate the Exact web app to `choir.news` `/` (retiring the duplicate Svelte shell) and expose structured layout, fold, surface-gamut, typography, and compiled Exact Texture plans so every page/app can be branched and reshaped per user at the speed of tokens.
