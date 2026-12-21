@@ -121,8 +121,8 @@ stations:
     class: orange (red edge where the phone writes `body_doc`)
     review: one seat (non-author)
     depends_on: [T3]
-    carrier: 'built on lane branch k19-t4-exact-and-web-v2-blocks (docs/changes/2026-12-21-k19-t4-exact-and-web-v2-block-renderer.md): Exact `texture-block-views.contract` + `texture-v2.ts` in the phone reader, `texture-v2.js` in the web reader, shared fixtures'
-    status: working
+    carrier: 'landed on origin/main ddb5f04ed (Seat 1 DeepSeek rev2 CLEAR + backed Security-Effect-Reviewed-By, Lane CI 50798742088 36/36 green, Main CI 50801518831 + Deploy to Staging Node B 156780963702 green; live HTTPS Texture package bundle 9582a8b0...js HTTP 200 324,522 B verified serving choir.texture_doc.v2/data-v2-scenario/v2-claims; qa-mac contract build [], 2,827 Bun tests + 16 Exact web tests + 46 SwiftPM tests pass; docs/changes/2026-12-21-k19-t4-exact-and-web-v2-block-renderer.md)'
+    status: landed
   - id: T5
     name: Recursive beat.spawn RLM and one live v2 beat (design slice 3)
     scope: 'A `beat.spawn` grant held by `front` and each beat, a beat role row (`KindRole`, `InstanceSubject`, parent''s narrower grants, 384 MiB), a Yaegi program that reads its region, forecasts and authors a v2 index Texture; first beat the K9 lane-CI / GitHub activity beat or the K15 seeded `ai/multi-agent-systems/choir` path; d@e first, then staging.'
@@ -154,9 +154,9 @@ owner_rulings:
     read_as: 'K19 is the Autopaper/Texture step of the overnight run. Textures ARE Exact is read as: typed versioned block documents drawn by Exact components, with the text projection retained; the owner''s words do not choose the vocabulary, so D1 and D2 keep their defaults.'
 now:
   status: working
-  slice: 'T0 (`71da8a1c2`), T1 (`96996d703`), T2 (`50c9da6a1`) and T3 (`051ba0b5b`, RED) all landed on origin/main. T0 and T1 are PROVED LIVE on Node B paper VM (`running=8 slots=8`, `slots=8/16`, `queued_captures=10008`, live `runtime: cell` and `runtime: cell summary` lines including a caught compile retry); T2 and T3 are live/refreshing on staging (`051ba0b5b`, Main CI 50622286234). Next: 24h/48h audit check of T1/T2 drop rates, T4 native Exact block renderer, then T5 recursive `beat.spawn` RLM.'
-  source_ref: origin/main 051ba0b5b
-  deploy_identity: 'staging serving 051ba0b5bb3a867a607ad0087eb99a476bbe2025 (Main CI 50622286234, Guest aarch64 Image 50622286253 green); paper VM `vm-1669020adcece51c2f5ff9b6df399ef5` live-proved on `18bfa7b36` and refreshing to `051ba0b5b`.'
+  slice: 'T0 (`71da8a1c2`), T1 (`96996d703`), T2 (`50c9da6a1`), T3 (`051ba0b5b`, RED), and T4 (`ddb5f04ed`, native Exact & web v2 block renderer) are all LANDED on origin/main and deployed to staging (`ddb5f04ed`, Main CI `50801518831`, Deploy to Staging Node B `156780963702`). Live HTTPS proof verified on `choir.news` (`9582a8b0...js` HTTP 200 324,522 B serving v2 renderer/scenario/D1 markers) and `qa-mac` (`contract build []`, 2,827 Bun + 16 Exact web + 46 SwiftPM tests green). Next: T5 recursive `beat.spawn` RLM + Yaegi-Exact `TextureCheck`, and paper-VM SQLite `write_pool` contention fix.'
+  source_ref: origin/main ddb5f04ed
+  deploy_identity: 'staging serving ddb5f04ede193748dd95bce4337d6aa16c59e9c1 (activated 2026-12-21T12:45:47Z, Main CI 50801518831, Deploy to Staging Node B 156780963702 green); live HTTPS Texture bundle `assets/packages/9582a8b010e3e14c86245543e0167e679e397ee1855177a60dfd0e9ee8abd538.js` HTTP 200 (324,522 B).'
   candidate:
     id: none
     state: none
@@ -181,11 +181,11 @@ now:
     evidence_ref: docs/design/textures-are-exact-and-yaegi-rlm-audit-2026-12-20.md
     owner_ratification_ref: 'owner principles of 2026-12-20 ratify the direction (docs/big-picture.md); the vocabulary and mechanics are not yet ruled'
   belief:
-    believed_state: 'T0-T3 are landed on origin/main (`051ba0b5b`). 2026-12-21 live 71-minute paper VM audit (`10:32-11:44 UTC`): (1) T1/T2 cell telemetry shows 189 cells = `162 ok` (85.7%), `16 compile` (8.5%), `9 reduce_refused` (4.8%, down from 47% baseline), `2 runtime` (1.1%), `0 timeout`, `0 poisoned`; across 25 authored Texture turns, `publish_held` fell to 28.0% (7/25), while `dropped_citations` remained high at 60.0% (15/25) under v1 prose — reinforcing that structured `choir.texture_doc.v2` blocks (T3-T5) where citations ride as data are the substrate fix; (2) T0 kept `running=8 slots=8`, but `queued` still grew 2,945 -> 2,986 (`oldest_age_s=270616s`) while SQLite `write_pool` mean wait rose 13x (62ms -> 832ms; `read_pool` 150ms, 175 `noroom` waits with `texture`/`research` holders at 11-35m), recorded in `docs/problems/management-task-queue-backlog-2026-12-20.md`. T4 native Exact & Web block renderer is in flight.'
-    main_uncertainty: 'Whether T4 passes non-author review, Lane CI, and `qa-mac` iOS build verification cleanly; whether fixing the paper-VM SQLite read/write hotspot (`objectgraph` scans & `write_pool` serialization) unlocks net queue drain before any D3 task superseding.'
-    next_observation: 'Land and verify T4 (native Exact & Web renderer for `choir.texture_doc.v2` blocks); investigate the SQLite `write_pool` serialization hotspot on the paper VM.'
+    believed_state: 'T0-T4 are landed on origin/main (`ddb5f04ed`) and deployed live on staging (`50801518831` / `156780963702`). T4 native Exact & web v2 block renderer is proved on staging HTTPS (`9582a8b0...js` HTTP 200) and in `qa-mac` (`contract build []`, 2,827 Bun + 16 web + 46 SwiftPM tests pass; visual device/browser inspection remains once T5 produces live v2 documents or fixtures are opened on a device). 2026-12-21 live 71-minute paper VM audit (`10:32-11:44 UTC`): T1/T2 cell telemetry shows 189 cells = `162 ok` (85.7%), `16 compile` (8.5%), `9 reduce_refused` (4.8%, down from 47% baseline), `2 runtime` (1.1%), `0 timeout`, `0 poisoned`; `publish_held` fell to 28.0% (7/25), while v1 prose `dropped_citations` remained 60.0% (15/25); T0 kept `running=8 slots=8`, but `queued` still grew 2,945 -> 2,986 while SQLite `write_pool` mean wait rose 13x (62ms -> 832ms; `read_pool` 150ms), recorded in `docs/problems/management-task-queue-backlog-2026-12-20.md`.'
+    main_uncertainty: 'Whether fixing the paper-VM SQLite read/write hotspot (`objectgraph` scans & `write_pool` serialization) unlocks net queue drain before any D3 task superseding; visual feel of T4 v2 blocks on a real iPhone/browser once T5 authors the first live v2 beat.'
+    next_observation: 'Start T5 (recursive `beat.spawn` RLM authoring the first live `choir.texture_doc.v2` beat on d@e then staging) and investigate the paper-VM SQLite `write_pool` serialization hotspot.'
   blocker_or_risk: 'T5 is RED and requires two non-author review seats; superseding covered backlog tasks waits on owner ruling D3.'
-  next_action: 'Start T4 (native Exact block renderer in Autoradio and web readers) while T1/T2 accumulate 24h live paper telemetry on `051ba0b5b`.'
+  next_action: 'Start T5 (recursive `beat.spawn` RLM) and Yaegi-Exact `TextureCheck` prototype while addressing the paper-VM SQLite `write_pool` hotspot.'
 receipts: []
 ---
 

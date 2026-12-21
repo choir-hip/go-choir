@@ -45,13 +45,13 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autoradio UX primitives and Scripta unification. G1 (`12891f7c2`), G2a (`2269af8a8`), scrollable Paper/story headings + tap-to-toggle full-screen reading (`f22702d62`, Seat 1 DeepSeek CLEAR, Main CI `50775103375` green), `ClipLocator` DAI file-growth shift (`f047f9460`, Seat 2 Sonnet CLEAR, 30/30 Swift tests, Main CI `50773006984` green), and Slice A Pure Exact story images (`3ed077fd7`) are all LANDED on `origin/main` with zero new native code (30 files / 2,760 lines / 12 names). In flight (2026-12-21): `Imported documents` loading flash + `Files` cache + segment-paced Radio visual stage (simplest computational cinematography). Next: Autoradio 1.1 release build, G2b (learned reprompt on tape), G3 (cloud desk loop + shared voice pipeline), then Level 3 onboarding Texture survey.'
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autoradio UX primitives and Scripta unification. G1 (`12891f7c2`), G2a (`2269af8a8`), scrollable Paper/story headings + tap-to-toggle full-screen reading (`f22702d62`), `ClipLocator` DAI file-growth shift (`f047f9460`), Slice A Pure Exact story images (`3ed077fd7`), and Autoradio 1.1 Polish + segment-paced Radio Visual Stage (`db46fdf43`, Seat 2 Sonnet CLEAR, Lane CI `50795447788`, Main CI `50798076645` + Deploy `156767536839` green) are all LANDED on `origin/main` with zero new native code (30 files / 2,760 lines / 12 names). `qa-mac` at `ddb5f04ed` verified ready (`contract build []`, 2,827 Bun + 16 Exact web + 46 SwiftPM tests pass, 19 model files + 3 xcframeworks synced). Next: TestFlight Build 23 archive when owner wants it, G2b (learned reprompt on tape), G3 (cloud desk loop + shared voice pipeline), then Level 3 onboarding Texture survey.'
   - id: K19
     path: docs/definitions/choir-textures-exact-yaegi-rlm-2026-12-20.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Textures ARE Exact and the Go RLM / Yaegi doubled down. T0 (management backlog root-cause fix: 4->8 slots, 8->16 task lane, immediate refill on run end, `queued_captures`, `holders=` on `noroom`) LANDED at `71da8a1c2` and PROVED LIVE on Node B paper VM (`running=8 slots=8`, `slots=8/16`, `queued_captures=10008`, 7 tasks started in 12m); T1 (per-cell `desk_go_eval` telemetry) LANDED at `96996d703` and PROVED LIVE on Node B (`runtime: cell` + `runtime: cell summary` live across texture/research/management); T2 (in-cell `choir.CheckWrite` sharing commit validator, deskprotocol v23.0.0) LANDED at `50c9da6a1`; T3 (RED, `choir.texture_doc.v2` typed blocks, strict validator, projection, Go+TS scenario evaluator, lock `2.0.0.json`, Exact shapes) LANDED at `051ba0b5b` (Seat 1 DeepSeek CLEAR + non-author Seat 2 Astra 6.3 CLEAR, lane CI `50620002522` 43/43 green). Next: T4 (native Exact block renderer) and T5 (recursive `beat.spawn` RLM).'
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Textures ARE Exact and the Go RLM / Yaegi doubled down. T0 (`71da8a1c2`, proved live; 2026-12-21 live audit found SQLite `write_pool` contention rising 13x to 832ms at 8 slots), T1 (`96996d703`, live cell telemetry: 85.7% ok, 4.8% reduce_refused down from 47%), T2 (`50c9da6a1`, in-cell `choir.CheckWrite`), T3 (`051ba0b5b`, RED, `choir.texture_doc.v2` typed blocks & lock), and T4 (`ddb5f04ed`, native Exact & web v2 block renderer, Seat 1 DeepSeek rev2 CLEAR + backed gate trailer, Lane CI `50798742088` 36/36 green, Main CI `50801518831` + Deploy `156780963702` green, live HTTPS bundle verified) are all LANDED on `origin/main`. Next: T5 (recursive `beat.spawn` RLM), Yaegi-Exact `TextureCheck` bridge, and paper-VM SQLite `write_pool` hotspot fix.'
   - id: K20
     path: docs/definitions/choir-autocapital-compute-source-credits-2026-12-20.md
     readiness: executable
@@ -65,10 +65,10 @@ metamission:
     depends_on: []
     note: 'ACTIVE OVERNIGHT MISSION (owner, 2026-12-20): make the Kobo N365 as useful as possible with Choir, Autopaper-first as a physical newspaper. S0 (fresh-first ranking `67ce8fae5`), S2 (thin-client `/api/autoradio/thin/*` + `internal/speechcache` `7ee91f68d`), and HTML story attrs (`cf7c9835d`) are LIVE on staging. Kobo N365 (`yusefmosiah/oboe` `2485bd374`, deployed & running on N365 with custom `kobod` and auto-update disabled): Newspaper Mode V1 with inline links, 5-slot persistent bottom bar (`Prev|Stories|Related|Radio|Next`), horizontal swipe paging & back gesture, and `/thin/programme` Autoradio view. Still open on S3: on-device server speech playback, `/thin/queue` paging + ETag/304, and V0 clip relocation. Level 1/2.'
 start:
-  captured_at: 2026-12-21T11:42Z
+  captured_at: 2026-12-21T12:48Z
   source:
-    canonical_ref: origin/main 946572e9f
-    deploy_identity: 'staging serving 3ed077fd70902222249b99945820eca677bd55bb (Main CI 50789266287, Deploy to Staging Node B 156739179636 green); 60/60 front stories illustrated live on choir.news'
+    canonical_ref: origin/main ddb5f04ed
+    deploy_identity: 'staging serving ddb5f04ede193748dd95bce4337d6aa16c59e9c1 (activated 2026-12-21T12:45:47Z, Main CI 50801518831, Deploy to Staging Node B 156780963702 green); live Texture v2 bundle HTTP 200 (324,522 B); 59/60 front stories illustrated (78 ready corpus items, 0 failures)'
   what_is_true_now:
   - Autoradio 1 is on the App Store (approved 2026-11-25) and has no users yet; Build 22 `1.1 (509046)` is the latest TestFlight baseline, with scrollable headings (`f22702d62`), ClipLocator DAI shift (`f047f9460`), and Pure Exact story images (`3ed077fd7`) landed on `origin/main` for the next 1.1 build.
   - 'Correction, 2026-12-01: docs/big-picture.md is the plan on the owner''s word, replacing the roadmap, ACTIVE.md and the mission graph; the owner will revise it. Its version table is an order of emphasis and a map of what needs what, not a calendar.'
@@ -197,9 +197,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'Dec 21 coordinated wave live on staging (`3ed077fd7` / `origin/main` `946572e9f`): K16 image pool (`gpt-6-luna`), `corpusd` front-page backfill (`2928cdf12`), and Slice A (`3ed077fd7`, Wikimedia Commons CC0/CC-BY/BY-SA sourcing ahead of AI generation + visible web & Autoradio article rendering/provenance) are LIVE (`60/60` front stories with `image_url`, `73` ready attachments, `0` failures); Rothko themes (default) + Simplex mark + public prompt-edition landing page are live on `choir.news`; K18 scrollable headings/full-screen reading (`f22702d62`) and ClipLocator DAI file-growth shift (`f047f9460`) are landed on `origin/main`; K17 Kobo N365 runs Newspaper Mode V1 with inline links, 5-slot bar (`Prev|Stories|Related|Radio|Next`), and horizontal swipe gestures (`yusefmosiah/oboe` `2485bd374`). Two parallel workers are in flight now: (1) Autoradio 1.1 Polish (`Imported documents` loading state + `Files` cache) + segment-paced Radio Visual Stage (simplest computational cinematography), and (2) K19 T4 native Exact & Web renderer for `choir.texture_doc.v2` blocks. Active incomplete live: K9 WM5-WM8 d@e gaps + 7-day lane-CI clock (to 2026-12-24), and K16 distribution drafts/credentials (January dogfood track).'
-  source_ref: origin/main 946572e9f
-  deploy_identity: 'staging serving 3ed077fd70902222249b99945820eca677bd55bb (Main CI 50789266287, Build Frontend 156735808151, Deploy to Staging Node B 156739179636 green): `choir.news` serves Rothko default themes, Simplex mark, public prompt-edition landing, and visible article imagery/provenance (`60/60` front stories with `image_url`, `73` ready attachments, `0` failures, `HTTP 200` JPEG verified); `go-choir-corpusd` active since `2026-12-21T11:32:15Z`; Node B paper VM running K19 T0/T1 (`running=8 slots=8`, `slots=8/16`, live `runtime: cell` summaries); `control` DB `autocapital_shadow_meter` `87/87` exact-match vs gateway; Kobo N365 running `kobo-choir` Newspaper Mode V1 + swipes (`2485bd374`). Latest TestFlight baseline: Build 22 `1.1 (509046)`, with `f22702d62`, `f047f9460`, `3ed077fd7` landed for the next 1.1 build.'
+  slice: 'Dec 21 coordinated wave complete on origin/main (`ddb5f04ed`) and LIVE on staging (`https://choir.news/`): K16 image pool (`gpt-6-luna`), `corpusd` front-page backfill (`2928cdf12`), and Slice A (`3ed077fd7`, Wikimedia Commons CC0/CC-BY/BY-SA sourcing ahead of AI generation + visible web & Autoradio article rendering/provenance) are live (`59/60` front stories with `image_url`, `78` ready corpus items, `0` failures); Rothko default themes + Simplex mark + public prompt-edition landing are live; K18 scrollable headings/full-screen reading (`f22702d62`), `ClipLocator` DAI shift (`f047f9460`), and Autoradio 1.1 Polish (`Imported documents` loading skeleton + `Files` per-generation cache) + segment-paced Radio Visual Stage (`db46fdf43`, Seat 2 Sonnet CLEAR, Main CI `50798076645`) are landed & deployed; K19 T4 native Exact & web renderer for all 9 `choir.texture_doc.v2` blocks (`ddb5f04ed`, Seat 1 DeepSeek CLEAR + backed gate trailer, Lane CI `50798742088` 36/36 green, Main CI `50801518831` + Deploy `156780963702` green) is live on `choir.news`; `qa-mac` at `ddb5f04ed` passed full Autoradio 1.1 readiness (`contract build []`, 2,827 Bun + 16 Exact web + 46 SwiftPM tests, 19 models + 3 xcframeworks synced). K17 Kobo N365 runs Newspaper Mode V1 + 5-slot bar + swipes (`2485bd374`). Active incomplete live: K9 WM5-WM8 d@e gaps + 7-day lane-CI clock (to 2026-12-24), paper-VM SQLite `write_pool` contention (832ms mean wait), and K16 distribution drafts/credentials (January dogfood track).'
+  source_ref: origin/main ddb5f04ed
+  deploy_identity: 'staging serving ddb5f04ede193748dd95bce4337d6aa16c59e9c1 (activated 2026-12-21T12:45:47Z, Main CI 50801518831, Build Frontend 156777861991, Deploy to Staging Node B 156780963702 green): `choir.news` serves `app-w3YgLTwL.js` + Texture package `9582a8b0...js` (`HTTP 200`, `324,522 B`, `choir.texture_doc.v2`/`data-v2-scenario`/`v2-claims` verified), Rothko defaults, Simplex mark, prompt-edition landing, and visible article imagery/provenance (`59/60` front stories with `image_url`, `78` ready corpus items, `0` failures); `control` DB `autocapital_shadow_meter` 16,079 rows across 24h; Kobo N365 running `kobo-choir` Newspaper Mode V1 + swipes (`2485bd374`); `qa-mac` verified ready at `ddb5f04ed` (no iOS simulator runtime currently mounted on Mac; full Exact/Bun/web/SwiftPM/model sync green).'
   candidate:
     id: none
     state: none
@@ -224,11 +224,11 @@ now:
     evidence_ref: docs/big-picture.md
     owner_ratification_ref: owner rulings 2026-12-19, 2026-12-20, and 2026-12-21 (Dec-Feb horizon + computational cinematography inside Autoradio)
   belief:
-    believed_state: 'K10, K11 and K12 are complete. K16 Image Corpus is now LIVE on staging (`60/60` front stories with `image_url`, `73` ready attachments, `0` failures, Wikimedia Commons CC0/CC-BY/BY-SA sourcing + `gpt-6-luna` pool + visible web/Autoradio rendering at `3ed077fd7`); K16 distribution drafts (199 pending_approval) remain intentionally gated behind owner approval & `DISTRIBUTION_*` credentials for the January dogfood track. K19 T0-T3 are landed and proved (`running=8 slots=8`, live `runtime: cell` summaries, `choir.texture_doc.v2` lock); T4 native Exact/Web block renderer is in flight. K18 G1/G2a + scrollable headings/full-screen reading (`f22702d62`) + ClipLocator DAI shift (`f047f9460`) + Slice A Pure Exact story images (`3ed077fd7`) are landed with zero new native code; `Imported documents`/`Files` fixes + segment-paced Radio Visual Stage are in flight. K17 S0/S2 + Kobo Newspaper Mode V1/swipes (`2485bd374`) are live on N365; S3 server speech playback on device remains open. K20 C1 shadow metering is live (`87/87` exact-match). K9 WM0/WM1/WM4 are proved and the 7-day lane-CI Brier clock runs to 2026-12-24T04:02:10Z; WM5-WM8 d@e live counts (beats, prominence events, settled carry chains) remain unproved.'
-    main_uncertainty: 'Whether the armed 7-day lane-CI window (to 2026-12-24) yields n >= 30 settled forecasts and >= 0.02 Brier improvement; whether K19 T0 unblocked K9 live beats/prominence on d@e or a second d@e defect remains; and whether the two in-flight Exact tracks (Autoradio 1.1 Polish + Visual Stage and K19 T4 native Exact blocks) pass non-author review, Lane CI, and `qa-mac` iOS build verification cleanly on first pass.'
-    next_observation: 'Land and verify Autoradio 1.1 Polish + Visual Stage (DeepSeek -> Seat 2 Sonnet review -> Lane CI) and K19 T4 native Exact/Web blocks (Sonnet -> Seat 1 DeepSeek review -> Lane CI + staging proof); verify Autoradio 1.1 iOS build readiness in `qa-mac` under the Mac build lock; observe Wikimedia Commons real-image hit rate on fresh stories over the next 24h; evaluate K9 lane-ci replay after 2026-12-24T04:02:10Z.'
-  blocker_or_risk: 'K9 live: stale compute/status on d@e, stuck clean-rebase site route projection 403 ops (docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md), My notebook edit 409, L6 chaos pre-flight paper_health 000, and unproved live beats/prominence/carry-chain counts on d@e. K16 distribution: 199 drafts await owner approval act and `DISTRIBUTION_*` credentials (January dogfood track). Broadcast streaming: Node B cannot host 24/7 1080p30 encoding (docs/design/autoradio-broadcast-stream-research-2026-12-21.md); dedicated encoder hardware arrives in 1-2 weeks. Visual Texture (`rothko_rect`) is gated behind mobile compute-bounds research. K13-K16, K18, and K19 need red two-seat review where they touch GPU/voice, desk custody, sandbox execution, external publishing, or Texture custodian writes; K20 payouts wait for owner ruling and counsel; Android is intentionally parked.'
-  next_action: 'Immediate Dec wave: (1) Land & verify Autoradio 1.1 Polish (`Imported documents` loading state + `Files` cache) + segment-paced Radio Visual Stage; (2) Land & verify K19 T4 native Exact & Web renderer for `choir.texture_doc.v2` blocks (including vector/SVG charts); (3) Verify Autoradio 1.1 iOS build readiness in `qa-mac` under the Mac build lock; (4) Next Dec/Level 1-3 slices: Yaegi-Exact `TextureCheck` & Texture-as-agent-context substrate (`docs/design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md`), K17 S3 on-device server speech playback, K14 R1 Autoradio four-stroke desk, K18 G2b/G3 (red), Level 3 onboarding Texture survey, and K20 C1 trailing-epoch top-20 report. Keep K9 7-day lane-CI clock running to 2026-12-24; prep Jan dogfood stream + Apify/social beats once dedicated encoder hardware lands.'
+    believed_state: 'K10, K11 and K12 are complete. K16 Image Corpus is LIVE on staging (`59/60` front stories with `image_url`, `78` ready corpus items, `0` failures, Wikimedia Commons CC0/CC-BY/BY-SA sourcing + `gpt-6-luna` pool + visible web/Autoradio rendering at `3ed077fd7`); K16 distribution drafts remain intentionally gated behind owner approval & `DISTRIBUTION_*` credentials for the January dogfood track. K19 T0-T4 are landed and deployed on staging (`ddb5f04ed`, live HTTPS Texture v2 bundle `9582a8b0...js` HTTP 200); live paper VM audit confirmed `reduce_refused` down to 4.8% while exposing 13x higher SQLite `write_pool` contention (832ms mean wait) at 8 slots. K18 G1/G2a + scrollable headings/full-screen reading (`f22702d62`) + `ClipLocator` DAI shift (`f047f9460`) + Slice A Pure Exact story images (`3ed077fd7`) + Autoradio 1.1 Polish (`Imported documents` loading skeleton, `Files` cache) & segment-paced Radio Visual Stage (`db46fdf43`) are all landed with zero new native code and verified in `qa-mac` (`2,827` Bun + `16` Exact web + `46` SwiftPM tests pass). K17 S0/S2 + Kobo Newspaper Mode V1/swipes (`2485bd374`) are live on N365; S3 server speech playback on device remains open. K20 C1 shadow metering has 16,079 rows across 24h. K9 WM0/WM1/WM4 are proved and the 7-day lane-CI Brier clock runs to 2026-12-24T04:02:10Z.'
+    main_uncertainty: 'Whether the armed 7-day lane-CI window (to 2026-12-24) yields n >= 30 settled forecasts and >= 0.02 Brier improvement; whether fixing the paper-VM SQLite `write_pool` contention unlocks net management-queue drain and K9 live beats/prominence on d@e; real-device visual feel of Autoradio 1.1 (visual stage + K19 T4 v2 blocks) once archived to TestFlight Build 23.'
+    next_observation: 'Archive/test Autoradio 1.1 Build 23 on device when owner approves; start K19 T5 (`beat.spawn` RLM) & Yaegi-Exact `TextureCheck`; investigate paper-VM SQLite `write_pool` serialization hotspot; evaluate K9 lane-ci replay after 2026-12-24T04:02:10Z.'
+  blocker_or_risk: 'Paper VM SQLite contention: `write_pool` mean wait rose 13x to 832ms at 8 slots (`docs/problems/management-task-queue-backlog-2026-12-20.md`), keeping `queued` around 2,986. K9 live: stale compute/status on d@e, stuck clean-rebase site route projection 403 ops, My notebook edit 409, L6 chaos pre-flight paper_health 000, and unproved live beats/prominence/carry-chain counts on d@e. K16 distribution: 199 drafts await owner approval act and `DISTRIBUTION_*` credentials (January dogfood track). Broadcast streaming: Node B cannot host 24/7 1080p30 encoding (`docs/design/autoradio-broadcast-stream-research-2026-12-21.md`); dedicated encoder hardware arrives in 1-2 weeks. Visual Texture (`rothko_rect`) is gated behind mobile compute-bounds research. K13-K16, K18, and K19 need red two-seat review where they touch GPU/voice, desk custody, sandbox execution, external publishing, or Texture custodian writes; K20 payouts wait for owner ruling and counsel; Android is intentionally parked.'
+  next_action: 'Next Dec slices: (1) Paper-VM SQLite `write_pool` contention fix (`objectgraph` scans & write serialization) to unlock net queue drain; (2) K19 T5 (RED, recursive `beat.spawn` RLM authoring first live v2 beat) + Yaegi-Exact `TextureCheck` & Texture-as-agent-context substrate (`docs/design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md`); (3) TestFlight Build 23 archive (`archive-store.sh`) for on-device QA of Autoradio 1.1 (`db46fdf43` + `ddb5f04ed`); (4) K17 S3 on-device server speech playback, K14 R1 Autoradio four-stroke desk, K18 G2b/G3 (red), Level 3 onboarding Texture survey, and K20 C1 trailing-epoch top-20 report. Keep K9 7-day lane-CI clock running to 2026-12-24; prep Jan dogfood stream + Apify/social beats once dedicated encoder hardware lands.'
 receipts: []
 ---
 
@@ -300,21 +300,22 @@ and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/univer
 - **K18 (Level 2), Autoradio:** [Gzhel surfaces, full-screen chat and Scripta unification](choir-autoradio-gzhel-chat-scripta-2026-12-20.md).
   **G1** (`12891f7c2`), **G2a** (`2269af8a8`), scrollable Paper/story headings
   and tap-to-toggle full-screen reading (`f22702d62`), `ClipLocator` DAI
-  file-growth shift (`f047f9460`), and Slice A Pure Exact story images
-  (`3ed077fd7`) are landed on `origin/main` with zero new native code; TestFlight
-  Build 22 `1.1 (509046)` is the current phone baseline. **In flight:**
-  `Imported documents` loading state + `Files` cache + segment-paced Radio
-  Visual Stage (simplest computational cinematography inside Autoradio). Next:
-  Autoradio 1.1 release build verification, G2b and G3 (both red).
+  file-growth shift (`f047f9460`), Slice A Pure Exact story images
+  (`3ed077fd7`), and Autoradio 1.1 Polish (`Imported documents` loading
+  skeleton + `Files` cache) & segment-paced Radio Visual Stage (`db46fdf43`,
+  Seat 2 Sonnet CLEAR, Main CI `50798076645`) are all landed on `origin/main`
+  with zero new native code; `qa-mac` verified ready at `ddb5f04ed` (`contract
+  build []`, 2,827 Bun + 16 Exact web + 46 SwiftPM tests pass). Next:
+  TestFlight Build 23 archive, G2b and G3 (both red).
 - **K19 (Level 1), Autopaper and Texture:** [Textures are Exact and the Yaegi RLM](choir-textures-exact-yaegi-rlm-2026-12-20.md).
-  **T0** (management backlog fix, `71da8a1c2`), **T1** (per-cell telemetry,
-  `96996d703`), **T2** (in-cell `choir.CheckWrite`, `50c9da6a1`) and **T3**
-  (RED, `choir.texture_doc.v2` typed blocks, lock and Exact shapes,
-  `051ba0b5b`) are landed and proved on staging (`running=8 slots=8`, live
-  `runtime: cell` summaries). **In flight:** **T4** native Exact & Web renderer
-  for all 9 `choir.texture_doc.v2` blocks (including vector/SVG `figure`
-  charts). Next: Yaegi–Exact `TextureCheck` bridge & Texture-as-agent-context
-  substrate, plus T5 recursive `beat.spawn` RLM.
+  **T0** (`71da8a1c2`), **T1** (`96996d703`), **T2** (`50c9da6a1`), **T3**
+  (RED, `051ba0b5b`), and **T4** (native Exact & web renderer for all 9
+  `choir.texture_doc.v2` blocks, `ddb5f04ed`, Seat 1 DeepSeek CLEAR, Lane CI
+  `50798742088` 36/36 green, Main CI `50801518831` + Deploy `156780963702`,
+  live HTTPS Texture bundle verified) are all landed on `origin/main`. Next:
+  paper-VM SQLite `write_pool` contention fix, Yaegi–Exact `TextureCheck`
+  bridge & Texture-as-agent-context substrate, and T5 recursive `beat.spawn`
+  RLM.
 - **K17 (Level 1/2), Kobo thin client:** [Kobo thin-client and two-way Autoradio](choir-kobo-thin-client-and-autoradio-2026-12-20.md).
   S0 (`67ce8fae5`), S2 (`/api/autoradio/thin/*` + `internal/speechcache`,
   `7ee91f68d`), and HTML story attrs (`cf7c9835d`) are live on staging. Kobo
@@ -361,17 +362,16 @@ called working, and no one should build on them as if they ran.
 
 ## Next
 
-- **In flight now (Dec wave):** land and verify (1) Autoradio 1.1 Polish
-  (`Imported documents` loading state + `Files` cache) + segment-paced Radio
-  Visual Stage, and (2) K19 `T4` native Exact & Web renderer for
-  `choir.texture_doc.v2` blocks (including vector/SVG charts); then verify
-  Autoradio 1.1 iOS build readiness in `qa-mac`.
-- **Rest of December:** Yaegi–Exact `TextureCheck` & Texture-as-agent-context
-  substrate ([design](../design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md)),
-  K17 `S3` Kobo on-device server speech playback, K14 `R1` Autoradio four-stroke
-  desk, K18 `G2b`/`G3` (red), Level 3 onboarding Texture survey + model config,
-  K20 `C1` trailing-epoch top-20 report, and K9 7-day lane-CI Brier evaluation
-  after 2026-12-24T04:02:10Z.
+- **Rest of December:** paper-VM SQLite `write_pool` contention fix
+  ([problem record](../problems/management-task-queue-backlog-2026-12-20.md)),
+  K19 `T5` (RED, recursive `beat.spawn` RLM authoring the first live v2 beat),
+  Yaegi–Exact `TextureCheck` & Texture-as-agent-context substrate
+  ([design](../design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md)),
+  TestFlight Build 23 archive (`archive-store.sh`) for Autoradio 1.1, K17 `S3`
+  Kobo on-device server speech playback, K14 `R1` Autoradio four-stroke desk,
+  K18 `G2b`/`G3` (red), Level 3 onboarding Texture survey + model config, K20
+  `C1` trailing-epoch top-20 report (`16,079` live shadow-meter rows ready),
+  and K9 7-day lane-CI Brier evaluation after 2026-12-24T04:02:10Z.
 - **January (dogfood on owner/Choir first):** 24/7 interactive Exact+FFmpeg
   broadcast streaming on dedicated encoder hardware (arriving in 1–2 weeks;
   [sizing research](../design/autoradio-broadcast-stream-research-2026-12-21.md)),
