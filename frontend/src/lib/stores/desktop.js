@@ -29,6 +29,7 @@ import {
   normalizeAppId,
   registryRevision,
 } from '../apps/registry';
+import { freeAreaFor, measureDesktopBox, promptOffsetsForContainer } from '../window-area.js';
 
 // ---- App registry ----
 
@@ -96,7 +97,15 @@ function readSafeAreaInset(side = 'top') {
   );
 }
 
-function getPromptSurfaceOffsets(viewportHeight) {
+// The element the windows are positioned in. On the full-page desktop it is
+// the viewport; on the public landing it is the framed block. Measuring it
+// (not window.inner*) keeps every window inside the pixels it lives in.
+function getDesktopContainer() {
+  if (typeof document === 'undefined') return null;
+  return document.querySelector('[data-desktop-windows]');
+}
+
+function getPromptSurfaceOffsets(container, boxHeight) {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return { top: 0, bottom: PROMPT_SURFACE_SIZE };
   }
@@ -108,20 +117,25 @@ function getPromptSurfaceOffsets(viewportHeight) {
   if (!promptSurface) return { top: themeTop, bottom: themeBottom };
 
   const placement = promptSurface.getAttribute('data-placement') || document.documentElement.dataset.promptSurfacePlacement;
-  const rect = promptSurface.getBoundingClientRect();
-  if (placement === 'top') {
-    return { top: Math.max(themeTop, rect.bottom), bottom: 0 };
-  }
-  if (placement === 'bottom') {
-    return { top: 0, bottom: Math.max(themeBottom, viewportHeight - rect.top) };
-  }
-  return { top: themeTop, bottom: themeBottom };
+  return promptOffsetsForContainer({
+    placement,
+    themeTop,
+    themeBottom,
+    promptRect: promptSurface.getBoundingClientRect(),
+    containerRect: container?.getBoundingClientRect?.() || null,
+    containerHeight: boxHeight,
+  });
 }
 
-function getViewportMetrics() {
-  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : DEFAULT_VIEWPORT_WIDTH;
-  const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : DEFAULT_VIEWPORT_HEIGHT;
-  const promptSurfaceOffsets = getPromptSurfaceOffsets(viewportHeight);
+export function getViewportMetrics() {
+  const container = getDesktopContainer();
+  const box = measureDesktopBox(container, {
+    width: typeof window !== 'undefined' ? window.innerWidth : DEFAULT_VIEWPORT_WIDTH,
+    height: typeof window !== 'undefined' ? window.innerHeight : DEFAULT_VIEWPORT_HEIGHT,
+  });
+  const viewportWidth = box.width;
+  const viewportHeight = box.height;
+  const promptSurfaceOffsets = getPromptSurfaceOffsets(container, viewportHeight);
   const compact = viewportWidth < COMPACT_BREAKPOINT;
 
   // The windows live inside the desktop area, which the shell insets once by
@@ -134,15 +148,12 @@ function getViewportMetrics() {
   // to the top of the prompt bar, edge to edge. No margin. A maximized window
   // is exactly this rectangle, and dragging/resizing may reach every edge of
   // it (the title bar stays reachable, see constrainWindowGeometry).
-  const freeArea = {
-    x: insetLeft,
-    y: insetTop + promptSurfaceOffsets.top,
-    width: Math.max(MIN_WINDOW_WIDTH, viewportWidth - insetLeft - insetRight),
-    height: Math.max(
-      MIN_WINDOW_HEIGHT,
-      viewportHeight - insetTop - promptSurfaceOffsets.top - promptSurfaceOffsets.bottom
-    ),
-  };
+  const freeArea = freeAreaFor({
+    width: viewportWidth,
+    height: viewportHeight,
+    insets: { top: insetTop, left: insetLeft, right: insetRight },
+    promptOffsets: promptSurfaceOffsets,
+  });
 
   return {
     compact,
@@ -540,18 +551,17 @@ export const visibleWindows = derived(windows, ($windows) =>
  * Most apps are single-instance per appId. Texture is multi-instance so
  * prompt/file opens create fresh windows.
  */
-// A phone shows one window at a time; every launch and every switch from the
-// prompt bar's app switcher lands on the maximized window.
+// A phone (or compact framed desktop) shows one window at a time; every launch
+// and every switch from the prompt bar's app switcher lands on the maximized
+// window. Measured against the desktop's own box (getViewportMetrics).
 function isCompactViewport() {
-  return typeof window !== 'undefined' && window.innerWidth < COMPACT_BREAKPOINT;
+  return getViewportMetrics().compact;
 }
 
-// Whether the screen being laid out is a phone. Same rule as
-// isCompactViewport(), but safe while the desktop is loaded from a saved
-// state during server-side rendering (no window): the saved widths stand in.
+// Whether the screen being laid out is compact. Same rule as
+// isCompactViewport(), safe during SSR (getViewportMetrics falls back cleanly).
 function windowWidthIsCompact() {
-  if (typeof window !== 'undefined') return isCompactViewport();
-  return getViewportMetrics().viewportWidth < COMPACT_BREAKPOINT;
+  return getViewportMetrics().compact;
 }
 
 export function openApp(appId, appName, icon, appContext = {}) {

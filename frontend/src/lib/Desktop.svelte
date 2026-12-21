@@ -102,10 +102,12 @@
     getDefaultIconPositions,
     getAppDefinition,
     getAppIcon,
+    getViewportMetrics,
     isHeavyAppId,
     normalizeAppId,
   } from './stores/desktop.js';
   import { PACKAGE_MEDIA_ROUTES } from './apps/registry';
+  import { fitRectInside, measureDesktopBox, publicWindowGeometry } from './window-area.js';
   import { clearInstalledPackages, refreshInstalledPackages } from './apps/packages';
   import { clearProviderSelections, loadProviderSelections } from './services/provider-selection';
   import { canOpenWith, TEXT_OPENER_APP_ID } from './open-with';
@@ -184,6 +186,11 @@
   let overviewViewportWidth = 1280;
   let overviewViewportHeight = 800;
   let overviewPromptSurfaceSize = 64;
+  // The desktop's own box (.desktop-area): on the public landing it is the
+  // framed block, not the viewport. Windows are measured against it.
+  let desktopAreaEl = null;
+  let desktopAreaObserver = null;
+  let seededPublicGeometry = null;
 
   const RESTORE_RECOVERY_COMPACT_BREAKPOINT = 768;
   const RESTORE_RECOVERY_WINDOW_LIMIT = 12;
@@ -292,24 +299,64 @@
     setIconPositions(getDefaultIconPositions());
   }
 
+  function readDesktopBox() {
+    return measureDesktopBox(desktopAreaEl, {
+      width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+      height: typeof window !== 'undefined' ? window.innerHeight : 800,
+    });
+  }
+
+  // The seeded public window: sized to the desktop's own measured box, real
+  // prompt dock rect (including bottom gap / safe-area inset) and safe-area
+  // insets, never wider or taller than the free area it lives in.
   function largePublicWindowGeometry() {
-    const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const compact = viewportWidth < 768;
-    if (compact) {
-      return {
-        x: 8,
-        y: 8,
-        width: Math.max(320, viewportWidth - 16),
-        height: Math.max(520, viewportHeight - 88),
-      };
-    }
-    return {
-      x: Math.max(32, Math.round(viewportWidth * 0.06)),
-      y: 34,
-      width: Math.max(820, Math.round(viewportWidth * 0.84)),
-      height: Math.max(620, Math.round(viewportHeight * 0.86)),
+    const metrics = getViewportMetrics();
+    const { viewportWidth, viewportHeight, promptSurfaceOffsets, freeArea } = metrics;
+    const insets = {
+      top: Math.max(0, freeArea.y - (promptSurfaceOffsets.top || 0)),
+      left: Math.max(0, freeArea.x),
+      right: Math.max(0, viewportWidth - freeArea.x - freeArea.width),
     };
+    return publicWindowGeometry({
+      width: viewportWidth,
+      height: viewportHeight,
+      promptTop: promptSurfaceOffsets.top,
+      promptBottom: promptSurfaceOffsets.bottom,
+      insets,
+    });
+  }
+
+  // The container may mount, resize or gain its prompt dock after the seed
+  // (the landing frame, a rotated phone). An untouched public window is refit
+  // to the new seeded geometry; a manually moved/resized window keeps its
+  // user position unless it overlaps the prompt dock, exceeds the free area,
+  // or loses its reachable titlebar, in which case it is clamped inside the
+  // free area without discarding the user's placement.
+  function refitPublicPreviewWindow() {
+    if (authenticated || !mounted) return;
+    const win = $windows.find((w) => w.windowId.startsWith('public-preview-') && w.mode === 'normal');
+    if (!win) return;
+    const prev = seededPublicGeometry;
+    const untouched =
+      prev && win.x === prev.x && win.y === prev.y && win.width === prev.width && win.height === prev.height;
+    if (untouched) {
+      const next = largePublicWindowGeometry();
+      seededPublicGeometry = next;
+      if (win.x === next.x && win.y === next.y && win.width === next.width && win.height === next.height) return;
+      resizeWindow(win.windowId, next.x, next.y, next.width, next.height);
+      return;
+    }
+    const { freeArea } = getViewportMetrics();
+    const titleReachable = 40;
+    const overlapsDock = win.y + win.height > freeArea.y + freeArea.height || win.y < freeArea.y;
+    const tooLarge = win.width > freeArea.width || win.height > freeArea.height;
+    const unreachable =
+      win.x + titleReachable > freeArea.x + freeArea.width ||
+      win.x + win.width < freeArea.x + titleReachable;
+    if (!overlapsDock && !tooLarge && !unreachable) return;
+    const clamped = fitRectInside(win, freeArea);
+    if (win.x === clamped.x && win.y === clamped.y && win.width === clamped.width && win.height === clamped.height) return;
+    resizeWindow(win.windowId, clamped.x, clamped.y, clamped.width, clamped.height);
   }
 
   // The logged-out home opens Autopaper: the front list of living stories.
@@ -320,6 +367,7 @@
     const home = links.homeIntent();
     if (!home) return;
     const geometry = largePublicWindowGeometry();
+    seededPublicGeometry = geometry;
     const windowId = `public-preview-${home.appId}`;
     setWindows(
       [
@@ -872,8 +920,9 @@
 
   function refreshOverviewViewport() {
     if (typeof window === 'undefined') return;
-    overviewViewportWidth = window.innerWidth || 1280;
-    overviewViewportHeight = window.innerHeight || 800;
+    const box = readDesktopBox();
+    overviewViewportWidth = box.width;
+    overviewViewportHeight = box.height;
     overviewPromptSurfaceSize = readOverviewPromptSurfaceSize();
   }
 
@@ -1938,6 +1987,15 @@
     installDriverInputListeners();
     refreshOverviewViewport();
     window.addEventListener('resize', refreshOverviewViewport);
+    if (desktopAreaEl && typeof ResizeObserver !== 'undefined') {
+      desktopAreaObserver = new ResizeObserver(() => {
+        refreshOverviewViewport();
+        refitPublicPreviewWindow();
+      });
+      desktopAreaObserver.observe(desktopAreaEl);
+      const promptEl = desktopAreaEl.closest('[data-desktop]')?.querySelector('[data-prompt-surface]') || document.querySelector('[data-prompt-surface]');
+      if (promptEl) desktopAreaObserver.observe(promptEl);
+    }
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('pageshow', handlePageShow);
     crashTicker = setInterval(crashTick, 1000);
@@ -1955,6 +2013,9 @@
       void loadProviderSelections();
     } else {
       enterPublicDesktop();
+      // The prompt dock publishes its height after mount; fit the seeded
+      // window to the settled box.
+      void tick().then(() => requestAnimationFrame(refitPublicPreviewWindow));
     }
 
     // Subscribe to store changes for auto-save
@@ -1974,6 +2035,7 @@
     stopChangelogWatch();
     void flushDesktopState({ keepalive: true });
     window.removeEventListener('resize', refreshOverviewViewport);
+    desktopAreaObserver?.disconnect();
     window.removeEventListener('pagehide', handlePageHide);
     window.removeEventListener('pageshow', handlePageShow);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -2003,6 +2065,7 @@
   <!-- svelte-ignore a11y-no-static-element-interactions -->
   <div
     class="desktop-area {desktopReady ? 'state-loaded' : 'state-loading'}"
+    bind:this={desktopAreaEl}
     data-desktop-windows
     on:contextmenu|capture={noteDesktopMenuTarget}
     on:pointerdown|capture={noteDesktopMenuTarget}

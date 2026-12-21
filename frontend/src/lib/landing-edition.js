@@ -120,17 +120,49 @@ function updatedMs(story) {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+/** A story older than this (in days) is left out of an edition that has fresher ones. */
+export const EDITION_MAX_AGE_DAYS = 14;
+/** The days over which a story's weight halves: today's beats last week's. */
+export const EDITION_RECENCY_HALF_LIFE_DAYS = 3;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A story's age in days at `now`. A missing, malformed or future-dated
+ * updated_at is treated conservatively: unknown is old (Infinity), and a
+ * future stamp (clock skew) is today (0). Never NaN.
+ */
+export function storyAgeDays(updatedAt, now) {
+  const ms = Date.parse(typeof updatedAt === 'string' ? updatedAt : '');
+  if (!Number.isFinite(ms) || !Number.isFinite(now)) return Infinity;
+  return Math.max(0, (now - ms) / DAY_MS);
+}
+
+/** Exponential freshness decay in (0, 1]; 0 for an unknown (infinite) age. */
+export function recencyWeight(ageDays, halfLifeDays = EDITION_RECENCY_HALF_LIFE_DAYS) {
+  if (!Number.isFinite(ageDays)) return 0;
+  return Math.pow(0.5, Math.max(0, ageDays) / halfLifeDays);
+}
+
 /**
  * The ask's answer as Autopaper story rows, best first: the stories the two
  * halves found, deduplicated by publication and by route, each with a real
- * /pub/texture/<slug> route (a row without one is dropped), in the order the
- * halves' ranks fuse to (ties to the newer story). Anything else, including
- * a null or malformed answer, is an empty list.
+ * /pub/texture/<slug> route (a row without one is dropped). Order is the
+ * halves' fused relevance weighted by recency (an exponential decay with a
+ * three-day half-life of updated_at), so a fresh story outranks an old one
+ * the halves ranked higher; ties go to the newer story. Stories older than
+ * maxAgeDays (or with no usable updated_at) are left out whenever any story
+ * is fresher; a niche prompt that only has older stories still gets them,
+ * freshest first, instead of an empty edition. Anything else, including a
+ * null or malformed answer, is an empty list.
  * @param {unknown} payload the JSON of GET /api/platform/publications/ask
  * @param {number} [limit] the most rows to return
+ * @param {{now?: number, maxAgeDays?: number}} [options] now (ms) and the freshness window, for a deterministic edition
  * @returns {Array<{publication_id:string,title:string,dek:string,updated_at:string,version_count:number,latest_revision:number,route:{bare:string,permalink:string},kind?:string,author?:string,section?:string,sections?:string[],source_count?:number}>}
  */
-export function mapAskStories(payload, limit = EDITION_STORY_LIMIT) {
+export function mapAskStories(payload, limit = EDITION_STORY_LIMIT, options = {}) {
+  const now = Number.isFinite(options?.now) ? options.now : Date.now();
+  const maxAgeDays = Number.isFinite(options?.maxAgeDays) && options.maxAgeDays > 0 ? options.maxAgeDays : EDITION_MAX_AGE_DAYS;
   const raw = payload && typeof payload === 'object' && Array.isArray(payload.stories) ? payload.stories : [];
   const seenIds = new Set();
   const seenRoutes = new Set();
@@ -164,11 +196,23 @@ export function mapAskStories(payload, limit = EDITION_STORY_LIMIT) {
     }
     if (typeof story.section === 'string' && story.section) row.section = story.section;
     if (Number.isFinite(Number(story.source_count)) && Number(story.source_count) > 0) row.source_count = Number(story.source_count);
-    rows.push({ row, score: fusedScore(story), index });
+    const age = storyAgeDays(row.updated_at, now);
+    const relevance = fusedScore(story);
+    rows.push({ row, age, score: relevance * recencyWeight(age), relevance, index });
   });
-  rows.sort((a, b) => b.score - a.score || updatedMs(b.row) - updatedMs(a.row) || a.index - b.index);
+  // Fresh stories only, once there are any; otherwise the older ones, so a
+  // niche prompt is never shown as if nothing were published on it.
+  const fresh = rows.filter((r) => r.age <= maxAgeDays);
+  const pool = fresh.length > 0 ? fresh : rows;
+  // With nothing fresh the decay is flat zero for unknown ages and tiny for
+  // old ones; order by age first so the freshest of the old come first.
+  pool.sort((a, b) =>
+    fresh.length > 0
+      ? b.score - a.score || updatedMs(b.row) - updatedMs(a.row) || a.index - b.index
+      : a.age - b.age || b.relevance - a.relevance || a.index - b.index,
+  );
   const n = Math.max(0, Math.floor(Number(limit)) || EDITION_STORY_LIMIT);
-  return rows.slice(0, n).map((r) => r.row);
+  return pool.slice(0, n).map((r) => r.row);
 }
 
 /**
@@ -176,7 +220,7 @@ export function mapAskStories(payload, limit = EDITION_STORY_LIMIT) {
  * failed ask, so the page can say so instead of showing an empty edition as
  * if nothing were published on the subject.
  * @param {string} text the visitor's words
- * @param {{fetchImpl?: typeof fetch, signal?: AbortSignal, limit?: number}} [options]
+ * @param {{fetchImpl?: typeof fetch, signal?: AbortSignal, limit?: number, now?: number}} [options]
  */
 export async function askPaper(text, options = {}) {
   const path = askPath(text, options.limit);
@@ -184,7 +228,7 @@ export async function askPaper(text, options = {}) {
   const doFetch = options.fetchImpl || fetch;
   const res = await doFetch(path, { credentials: 'omit', signal: options.signal });
   if (!res.ok) throw new Error(`ask returned ${res.status}`);
-  return mapAskStories(await res.json(), options.limit);
+  return mapAskStories(await res.json(), options.limit, { now: options.now });
 }
 
 /** The status line's words for a custom edition. */

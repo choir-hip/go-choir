@@ -430,9 +430,11 @@
     --ap-gap-x: 1.75rem;
     --ap-gap-y: 1.5rem;
     width: 100%;
+    min-width: 0;
     max-width: 1240px;
     margin: 0 auto;
     padding: 0 16px 3rem;
+    overflow-wrap: anywhere;
   }
 
   /* ---- masthead ---- */
@@ -468,6 +470,10 @@
     font-size: 0.74rem;
     letter-spacing: 0.04em;
     line-height: 1.4;
+  }
+
+  .ap-edition > * {
+    min-width: 0;
   }
 
   .ap-edition-date {

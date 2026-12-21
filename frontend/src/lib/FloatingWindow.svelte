@@ -3,6 +3,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { onThemeChange } from './services/theme';
   import { contextMenu } from './context-menu';
+  import { measureDesktopBox, promptOffsetsForContainer } from './window-area.js';
 
   export let windowId = '';
   export let appId = '';
@@ -105,7 +106,15 @@
     return parsePixelValue(window.getComputedStyle(document.documentElement).getPropertyValue(name), fallback);
   }
 
-  function readPromptSurfaceOffsets() {
+  // The desktop box this window is positioned in: the nearest desktop area,
+  // not the page. On the public landing it is the framed block, narrower and
+  // shorter than the viewport.
+  function desktopContainer() {
+    if (typeof document === 'undefined') return null;
+    return windowElement?.closest?.('[data-desktop-windows]') || document.querySelector('[data-desktop-windows]');
+  }
+
+  function readPromptSurfaceOffsets(container) {
     if (typeof document === 'undefined') {
       return { top: 0, bottom: DEFAULT_PROMPT_SURFACE_SIZE };
     }
@@ -117,27 +126,31 @@
     if (!promptSurface) return { top: themeTop, bottom: themeBottom };
 
     const placement = promptSurface.getAttribute('data-placement') || document.documentElement.dataset.promptSurfacePlacement;
-    const rect = promptSurface.getBoundingClientRect();
-    if (placement === 'top') {
-      return { top: Math.max(themeTop, rect.bottom), bottom: 0 };
-    }
-    if (placement === 'bottom') {
-      return { top: 0, bottom: Math.max(themeBottom, viewportHeight - rect.top) };
-    }
-    return { top: themeTop, bottom: themeBottom };
+    return promptOffsetsForContainer({
+      placement,
+      themeTop,
+      themeBottom,
+      promptRect: promptSurface.getBoundingClientRect(),
+      containerRect: container?.getBoundingClientRect?.() || null,
+      containerHeight: viewportHeight,
+    });
   }
 
   function refreshViewportBounds() {
     if (typeof window === 'undefined') return;
 
-    viewportWidth = window.innerWidth || DEFAULT_VIEWPORT_WIDTH;
-    viewportHeight = window.innerHeight || DEFAULT_VIEWPORT_HEIGHT;
-    const promptOffsets = readPromptSurfaceOffsets();
+    const desktopArea = desktopContainer();
+    const box = measureDesktopBox(desktopArea, {
+      width: window.innerWidth || DEFAULT_VIEWPORT_WIDTH,
+      height: window.innerHeight || DEFAULT_VIEWPORT_HEIGHT,
+    });
+    viewportWidth = box.width;
+    viewportHeight = box.height;
+    const promptOffsets = readPromptSurfaceOffsets(desktopArea);
     promptSurfaceTopOffset = promptOffsets.top;
     promptSurfaceBottomOffset = promptOffsets.bottom;
     // The desktop area applies env(safe-area-inset-*) once (see app.css);
     // read those values so this window matches the pixels it lives in.
-    const desktopArea = document.querySelector('[data-desktop-windows]');
     if (desktopArea) {
       const computed = window.getComputedStyle(desktopArea);
       safeAreaTop = parsePixelValue(computed.getPropertyValue('--choir-safe-area-inset-top'), 0);
@@ -428,7 +441,7 @@
       }
       // The desktop area is where the safe-area insets land, so watching it
       // keeps the free area right when a notch appears or the screen rotates.
-      const desktopArea = document.querySelector('[data-desktop-windows]');
+      const desktopArea = desktopContainer();
       if (desktopArea) {
         desktopAreaObserver = new ResizeObserver(refreshViewportBounds);
         desktopAreaObserver.observe(desktopArea);
