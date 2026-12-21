@@ -555,6 +555,14 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	if previous != nil {
 		previousManifestHash, previousRevision, supersedesVersionID = previous.ManifestHash, previous.Revision, previous.PublicationVersionID
 	}
+	var manifestRespondsTo *types.OpedRespondsTo
+	if respondsTo != nil {
+		manifestRespondsTo = &types.OpedRespondsTo{
+			PublicationVersionID: respondsTo.PublicationVersionID,
+			RoutePath:            respondsTo.RoutePath,
+			PublicationID:        respondsTo.PublicationID,
+		}
+	}
 	manifestJSON, err := json.Marshal(publicationManifest{
 		Schema:                   publicationManifestSchema,
 		SubjectKind:              "publication_version",
@@ -584,6 +592,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 		ExportPolicy:             sourceMetadata.ExportPolicy,
 		ModelProvenance:          req.ModelProvenance,
 		Prominence:               req.Prominence,
+		RespondsTo:               manifestRespondsTo,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("platform publish: marshal artifact manifest: %w", err)

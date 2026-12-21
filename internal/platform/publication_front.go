@@ -21,6 +21,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/texturedoc"
+	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
 const (
@@ -68,6 +69,9 @@ type FrontStory struct {
 	// an email); empty for a story.
 	Kind   string `json:"kind,omitempty"`
 	Author string `json:"author,omitempty"`
+	// RespondsTo is the story version an opinion piece answers; absent for
+	// stories and standalone essays.
+	RespondsTo *types.OpedRespondsTo `json:"responds_to,omitempty"`
 	// Entities are the entities the story is centrally about (id and
 	// label), from the research desk's mentions_entity edges; absent when
 	// the story has none.
@@ -246,7 +250,8 @@ var (
 // ListFrontStoriesInSection is ListFrontStories restricted to stories whose
 // attached section (the host scores file) is section; an empty section is
 // the unfiltered front list. A section that is not one of frontSections is
-// ErrInvalidFrontSection.
+// ErrInvalidFrontSection. The Opinion section is filtered in SQL by its
+// publish mode, so an empty or rare Opinion section does not walk the paper.
 //
 // A filtered page is filled by reading further publication batches, at most
 // frontSectionScanMax publications per call. NextCursor is set whenever
@@ -275,8 +280,10 @@ func (s *Service) ListFrontStoriesInSection(ctx context.Context, limit int, curs
 	if err != nil {
 		return nil, ErrInvalidFrontCursor
 	}
-	opinion := section == FrontSectionOpinion
-	if section != "" && !opinion {
+	if section == FrontSectionOpinion {
+		return s.listFrontOpinion(ctx, og, limit, after)
+	}
+	if section != "" {
 		return s.listFrontSection(ctx, og, limit, after, section)
 	}
 
@@ -295,7 +302,7 @@ func (s *Service) ListFrontStoriesInSection(ctx context.Context, limit int, curs
 		}
 		for _, pub := range batch {
 			after = frontCursorAt(pub)
-			row, ok, err := s.frontRow(ctx, og, pub, opinion)
+			row, ok, err := s.frontRow(ctx, og, pub, false)
 			if err != nil {
 				return nil, err
 			}
@@ -325,11 +332,63 @@ func (s *Service) ListFrontStoriesInSection(ctx context.Context, limit int, curs
 	sort.SliceStable(page.Stories, func(i, j int) bool {
 		return page.Stories[i].UpdatedAt.After(page.Stories[j].UpdatedAt)
 	})
-	if !opinion {
-		s.attachFrontEntities(ctx, og, page.Stories)
-		s.attachFrontImportance(page.Stories)
-		page.Sections = s.frontSectionInfos()
+	s.attachFrontEntities(ctx, og, page.Stories)
+	s.attachFrontImportance(page.Stories)
+	page.Sections = s.frontSectionInfos()
+	return page, nil
+}
+
+// frontOpinionBatchMin is the smallest batch an Opinion page reads: a small
+// limit still asks for a useful number of rows in one query.
+const frontOpinionBatchMin = 25
+
+// listFrontOpinion fills a page with opinion pieces. frontOpinionPublicationSQL
+// filters publish_mode in PostgreSQL, so the loop reads only opinion rows and
+// an empty Opinion section is one fast query rather than a walk over the
+// whole paper.
+func (s *Service) listFrontOpinion(ctx context.Context, og *ObjectGraphStore, limit int, after *frontCursor) (*FrontPage, error) {
+	page := &FrontPage{Stories: []FrontStory{}}
+	batchSize := limit + 1
+	if batchSize < frontOpinionBatchMin {
+		batchSize = frontOpinionBatchMin
 	}
+	for len(page.Stories) < limit {
+		batch, err := s.frontOpinionPublicationBatch(ctx, after, batchSize)
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, pub := range batch {
+			after = frontCursorAt(pub)
+			row, ok, err := s.frontRow(ctx, og, pub, true)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				page.Stories = append(page.Stories, row)
+				if len(page.Stories) == limit {
+					break
+				}
+			}
+		}
+		if len(page.Stories) == limit || len(batch) < batchSize {
+			break
+		}
+	}
+	if len(page.Stories) == limit && after != nil {
+		rest, err := s.frontOpinionPublicationBatch(ctx, after, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(rest) > 0 {
+			page.NextCursor = encodeFrontCursor(*after)
+		}
+	}
+	sort.SliceStable(page.Stories, func(i, j int) bool {
+		return page.Stories[i].UpdatedAt.After(page.Stories[j].UpdatedAt)
+	})
 	return page, nil
 }
 
@@ -473,6 +532,55 @@ func (s *Service) frontPublicationBatch(ctx context.Context, after *frontCursor,
 	return out, nil
 }
 
+// frontOpinionPublicationSQL reads up to want opinion publications after the
+// cursor, newest updated first, in one keyset query. The publish_mode filter
+// is pushed into PostgreSQL so a rare or empty Opinion section does not walk
+// every publication; pg_input_is_valid guards malformed metadata rows.
+func frontOpinionPublicationSQL(after *frontCursor, want int) (string, []any) {
+	query := `SELECT canonical_id, metadata, updated_at FROM og_objects
+		WHERE object_kind = 'choir.publication' AND tombstone = FALSE
+			AND CASE WHEN pg_input_is_valid(metadata, 'jsonb') THEN metadata::jsonb->>'publish_mode' = 'opinion' ELSE FALSE END`
+	var args []any
+	if after != nil {
+		at := time.Unix(after.UpdatedAt, int64(after.Nanos)).UTC()
+		query += ` AND (updated_at < ? OR (updated_at = ? AND canonical_id < ?))`
+		args = append(args, at, at, after.CanonicalID)
+	}
+	query += ` ORDER BY updated_at DESC, canonical_id DESC LIMIT ?`
+	return query, append(args, want)
+}
+
+// frontOpinionPublicationBatch reads up to n opinion publications after the
+// cursor, newest updated first, in one query.
+func (s *Service) frontOpinionPublicationBatch(ctx context.Context, after *frontCursor, n int) (out []frontPublicationRow, err error) {
+	done := s.store.retrievalTimer(retrievalFrontPublication)
+	shape := "opinion"
+	defer func() { done(shape, len(out), err) }()
+	if n < 1 {
+		n = 1
+	}
+	query, args := frontOpinionPublicationSQL(after, n)
+	rows, err := s.store.corpus().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("platform front: list opinion publications: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var row frontPublicationRow
+		var metadata string
+		if err := rows.Scan(&row.CanonicalID, &metadata, &row.UpdatedAt); err != nil {
+			return out, fmt.Errorf("platform front: scan publication: %w", err)
+		}
+		row.Metadata = json.RawMessage(metadata)
+		row.UpdatedAt = row.UpdatedAt.UTC()
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return out, fmt.Errorf("platform front: iterate publications: %w", err)
+	}
+	return out, nil
+}
+
 // frontStory builds a publication's row from its latest version. ok is
 // false for a publication the front list does not show: not a story, not
 // published, no version, or a latest version whose access policy keeps it
@@ -542,13 +650,16 @@ func (s *Service) frontRow(ctx context.Context, og *ObjectGraphStore, pub frontP
 	bare := normalizePublicationRoutePath(meta.RoutePath)
 	sourceCount, words := frontDepth(manifest.BodyDoc, manifest.Anchors)
 	kind, author := "", ""
+	var respondsTo *types.OpedRespondsTo
 	if opinion {
 		kind, author = "opinion", meta.AuthorLabel
+		respondsTo = opinionRespondsTo(manifest.RespondsTo, versionMeta.RespondsTo)
 	}
 	return FrontStory{
 		ImageFields:    s.readImageAttachment(ctx, publicationImageSubject, versionMeta.PublicationVersionID),
 		Kind:           kind,
 		Author:         author,
+		RespondsTo:     respondsTo,
 		PublicationID:  firstNonEmpty(meta.PublicationID, versionMeta.PublicationID),
 		Title:          title,
 		Dek:            dek,
@@ -563,14 +674,33 @@ func (s *Service) frontRow(ctx context.Context, og *ObjectGraphStore, pub frontP
 	}, true, nil
 }
 
+// opinionRespondsTo is the story an opinion piece answers. The verified link
+// is stored in the version metadata at publish; a manifest that carries one
+// (older or future writers) is read first.
+func opinionRespondsTo(manifest *types.OpedRespondsTo, meta *versionLink) *types.OpedRespondsTo {
+	if manifest != nil && strings.TrimSpace(manifest.PublicationVersionID) != "" {
+		out := *manifest
+		return &out
+	}
+	if meta == nil || strings.TrimSpace(meta.PublicationVersionID) == "" {
+		return nil
+	}
+	return &types.OpedRespondsTo{
+		PublicationVersionID: meta.PublicationVersionID,
+		RoutePath:            meta.RoutePath,
+		PublicationID:        meta.PublicationID,
+	}
+}
+
 // frontManifestFields is the part of a version manifest a front row reads.
 type frontManifestFields struct {
-	Title        string              `json:"title"`
-	StorageRef   string              `json:"storage_ref"`
-	BodyDoc      json.RawMessage     `json:"body_doc"`
-	AccessPolicy json.RawMessage     `json:"access_policy"`
-	Anchors      []PublicationAnchor `json:"anchors"`
-	Prominence   *float64            `json:"prominence,omitempty"`
+	Title        string                `json:"title"`
+	StorageRef   string                `json:"storage_ref"`
+	BodyDoc      json.RawMessage       `json:"body_doc"`
+	AccessPolicy json.RawMessage       `json:"access_policy"`
+	Anchors      []PublicationAnchor   `json:"anchors"`
+	Prominence   *float64              `json:"prominence,omitempty"`
+	RespondsTo   *types.OpedRespondsTo `json:"responds_to,omitempty"`
 }
 
 func (s *Service) frontManifest(ctx context.Context, og *ObjectGraphStore, versionCanonicalID string) (frontManifestFields, error) {

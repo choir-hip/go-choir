@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -228,6 +229,162 @@ func TestResolvedPublicationNamesOpinionKindAndAuthor(t *testing.T) {
 	hand, err := f.svc.GetPublicationBundleByRoute(context.Background(), plain.RoutePath)
 	if err != nil || hand.Publication.Kind != "" || hand.Publication.AuthorLabel != "" {
 		t.Fatalf("hand-published bundle publication = %+v, %v (a person's own Texture is not AI-written)", hand.Publication, err)
+	}
+}
+
+// An empty Opinion section must not walk the rest of the paper: with many
+// non-opinion publications and no opinion pieces it runs one SQL query and
+// returns an empty page with no cursor.
+func TestOpinionFrontSectionEmptyWithManyStoriesIsOneQuery(t *testing.T) {
+	svc, store := newOpinionService(t)
+	og := NewObjectGraphStore(store)
+	base := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	for i := 0; i < 60; i++ {
+		putTestObject(t, og, "choir.publication", "paper-owner", "", fmt.Sprintf("story-%02d", i), base.Add(time.Duration(i)*time.Second), map[string]any{
+			"publication_id": fmt.Sprintf("pub-story-%02d", i),
+			"title":          fmt.Sprintf("Story %d", i),
+			"state":          "published",
+			"route_path":     fmt.Sprintf("/pub/texture/story-%02d", i),
+			"publish_mode":   PublishModeAuto,
+			"owner_id":       "paper-owner",
+		})
+	}
+	before := store.RetrievalSnapshot().Ops[retrievalFrontPublication].Calls
+	start := time.Now()
+	page, err := svc.ListFrontStoriesInSection(context.Background(), 3, "", FrontSectionOpinion)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("opinion section: %v", err)
+	}
+	if page.Stories == nil || len(page.Stories) != 0 || page.NextCursor != "" {
+		t.Fatalf("empty opinion section = %+v, want [] with no cursor", page)
+	}
+	if got := store.RetrievalSnapshot().Ops[retrievalFrontPublication].Calls - before; got != 1 {
+		t.Fatalf("empty opinion section ran %d publication queries, want 1", got)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("empty opinion section took %v, want a fast single query", elapsed)
+	}
+}
+
+// Opinion pieces are listed only from the opinion bucket, in newest-first
+// order with accurate cursors, among many normal publications; responds_to
+// is attached to a piece that answers a story and omitted otherwise.
+func TestOpinionFrontSectionPagesOnlyOpinionAndCarriesRespondsTo(t *testing.T) {
+	f := newFrontFixture(t)
+	store := f.store
+	og := NewObjectGraphStore(store)
+	story := publishStoryRevision(t, f.svc, "doc-target", 1, "Target story", "The story.", nil)
+	respondRef := PublishParentRef{PublicationVersionID: story.PublicationVersionID, ManifestHash: story.ManifestHash}
+	publishOp := func(owner, label, doc, title string, responds *PublishParentRef) {
+		t.Helper()
+		if _, err := f.svc.PublishTexture(context.Background(), PublishTextureRequest{
+			OwnerID: owner, SourceDocID: doc, SourceRevisionID: doc + "-rev-1", RevisionNumber: 1,
+			Title: title, Content: title + " words.", RequestedBy: owner,
+			PublishMode: PublishModeOpinion, AuthorLabel: label,
+			AccessPolicy: []byte(`{"visibility":"public","route":"public"}`),
+			RespondsTo:   responds,
+		}); err != nil {
+			t.Fatalf("publish opinion %s: %v", doc, err)
+		}
+	}
+	publishOp("writer-1", "writer-aa11bb", "doc-op-1", "Oldest view", nil)
+	publishOp("writer-2", "writer-cc22dd", "doc-op-2", "Middle view", &respondRef)
+	publishOp("writer-3", "writer-ee33ff", "doc-op-3", "Newest view", nil)
+
+	base := time.Now().UTC().Truncate(time.Second).Add(-20 * time.Minute)
+	for i := 0; i < 50; i++ {
+		putTestObject(t, og, "choir.publication", "paper-owner", "", fmt.Sprintf("normal-%02d", i), base.Add(time.Duration(i)*4*time.Second), map[string]any{
+			"publication_id": fmt.Sprintf("pub-normal-%02d", i),
+			"title":          fmt.Sprintf("Normal %d", i),
+			"state":          "published",
+			"route_path":     fmt.Sprintf("/pub/texture/normal-%02d", i),
+			"publish_mode":   PublishModeAuto,
+			"owner_id":       "paper-owner",
+		})
+	}
+	setPublicationUpdatedAt(t, store, "writer-1", "doc-op-1", base.Add(10*time.Second))
+	setPublicationUpdatedAt(t, store, "writer-2", "doc-op-2", base.Add(90*time.Second))
+	setPublicationUpdatedAt(t, store, "writer-3", "doc-op-3", base.Add(170*time.Second))
+
+	var got []FrontStory
+	cursor := ""
+	for pages := 0; ; pages++ {
+		if pages > 10 {
+			t.Fatalf("opinion pagination did not end")
+		}
+		page, err := f.svc.ListFrontStoriesInSection(context.Background(), 1, cursor, FrontSectionOpinion)
+		if err != nil {
+			t.Fatalf("opinion page %d: %v", pages, err)
+		}
+		if len(page.Stories) > 1 {
+			t.Fatalf("limit 1 page %d returned %d stories", pages, len(page.Stories))
+		}
+		got = append(got, page.Stories...)
+		if cursor = page.NextCursor; cursor == "" {
+			break
+		}
+	}
+	if len(got) != 3 {
+		t.Fatalf("opinion pagination = %d rows, want 3: %+v", len(got), got)
+	}
+	wantTitles := []string{"Newest view", "Middle view", "Oldest view"}
+	for i, row := range got {
+		if row.Title != wantTitles[i] || row.Kind != "opinion" {
+			t.Fatalf("opinion row %d = %+v, want %q kind opinion", i, row, wantTitles[i])
+		}
+	}
+	if got[1].Author != "writer-cc22dd" {
+		t.Fatalf("middle view author = %q", got[1].Author)
+	}
+	if got[0].RespondsTo != nil || got[2].RespondsTo != nil {
+		t.Fatalf("standalone opinion pieces carry responds_to: %+v %+v", got[0].RespondsTo, got[2].RespondsTo)
+	}
+	rt := got[1].RespondsTo
+	if rt == nil || rt.PublicationVersionID != story.PublicationVersionID || rt.PublicationID != story.PublicationID || rt.RoutePath != story.PermalinkPath {
+		t.Fatalf("middle view responds_to = %+v, want %s (%s)", rt, story.PublicationVersionID, story.PermalinkPath)
+	}
+	raw, _ := json.Marshal(got[0])
+	if strings.Contains(string(raw), `"responds_to"`) {
+		t.Fatalf("standalone opinion row serialized responds_to: %s", raw)
+	}
+	raw, _ = json.Marshal(got[1])
+	if !strings.Contains(string(raw), `"responds_to"`) {
+		t.Fatalf("responding opinion row omitted responds_to: %s", raw)
+	}
+	// Normal stories never carry responds_to.
+	news, err := f.svc.ListFrontStories(context.Background(), 100, "")
+	if err != nil {
+		t.Fatalf("news front: %v", err)
+	}
+	for _, row := range news.Stories {
+		if row.RespondsTo != nil {
+			t.Fatalf("news story %q carries responds_to: %+v", row.Title, row.RespondsTo)
+		}
+	}
+}
+
+// Malformed metadata rows must not fail the SQL publish_mode filter.
+func TestOpinionFrontSectionSkipsMalformedMetadata(t *testing.T) {
+	svc, store := newOpinionService(t)
+	if _, err := publishOpinion(svc, "writer-1", "writer-aa11bb", "doc-op", 1, "A view", "Words."); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second).Add(time.Minute)
+	for i, bad := range []string{"{broken-json", ""} {
+		if _, err := store.corpus().Exec(
+			`INSERT INTO og_objects (canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
+			 VALUES (?, 'choir.publication', 'writer-1', '', '', 'sha256:0', NULL, '', 0, ?, ?, ?, FALSE, '')`,
+			fmt.Sprintf("obj:choir.publication:writer-1:malformed-%d", i), bad, now, now); err != nil {
+			t.Fatalf("insert malformed row %d: %v", i, err)
+		}
+	}
+	page, err := svc.ListFrontStoriesInSection(context.Background(), 3, "", FrontSectionOpinion)
+	if err != nil {
+		t.Fatalf("opinion section with malformed metadata: %v", err)
+	}
+	if len(page.Stories) != 1 || page.Stories[0].Title != "A view" || page.NextCursor != "" {
+		t.Fatalf("opinion section = %+v, want only the valid piece", page)
 	}
 }
 

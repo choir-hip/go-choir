@@ -254,6 +254,9 @@ type publicationManifest struct {
 	// [0,1] at publish (K9 Station WM6), exported from the computer's
 	// world-machine prominence forecasts. Absent on older versions.
 	Prominence *float64 `json:"prominence,omitempty"`
+	// RespondsTo is the story version an opinion piece answers. Absent for
+	// stories and standalone essays.
+	RespondsTo *types.OpedRespondsTo `json:"responds_to,omitempty"`
 }
 
 // resolvedBlocksDoc is the stored body of a version's resolved blocks.
