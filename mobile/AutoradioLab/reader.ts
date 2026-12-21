@@ -5,9 +5,11 @@
 // Held in memory for the session (never on disk: nothing here is stored, so nothing here needs a wipe beyond forgetting); keyed on the account generation, so another account never sees a held
 // document and an answer that began under an older generation is never held. A story and a revision never change, so they are held; a document's head changes (an edit, the desk's revision),
 // so it is asked for again each time and the held copy only stands in when the ask fails. Logs carry counts only, never a title.
+import type { Result } from './app.contract.d.ts';
 import { accountGeneration, authedJSON, getJSON, HTTPError, nativeLater, segment, type Authed, type Query, type Reply, isSignedOut } from './api.ts';
 import { lapYield } from './lap.ts';
-import { blankDoc, parseAddress, parseBundleAsync, parseRelated, parseRevisionAsync, splitRoute, type ReaderDoc } from './reader-parse.ts';
+import { blankDoc, parseAddress, parseBundleAsync, parseRelated, parseRevisionAsync, splitRoute, typedBlocksOf, type ReaderDoc } from './reader-parse.ts';
+import { V2_SCHEMA, parseValues, scenarioView, shapeBlock, type ScenarioViewOut } from './texture-v2.ts';
 import { mergeRelated, orderRefs } from './reader-refs.ts';
 import { WORDS } from './words.ts';
 
@@ -204,4 +206,20 @@ export async function readerPrefetch(prev: string, next: string, net: Net = real
     await lapYield('prefetch: between two stories');
   }
   return ack(true);
+}
+
+// The typed blocks of the v2 document in front (K19 T4; texture-v2.ts, texture-block-views.contract). The page asks again when the document, its revision or its block ids change; the answer is read from the held document, which the
+// parse built from the same wire. A document with none (v1, or not held yet) answers no blocks, and the page draws a block of kind `v2` as its text.
+export type TypedBlocksOut = Result<'readerTypedShared'>;
+export async function readerTypedShared(address: string, _revision: number, _ids: string): Promise<TypedBlocksOut> {
+  current();
+  const d = held.get(address);
+  const blocks = (d ? typedBlocksOf(d) : []).map(shapeBlock) as unknown as TypedBlocksOut['blocks'];
+  return { schema: blocks.length > 0 ? V2_SCHEMA : '', id: address, blocks };
+}
+/** The controls and outputs of the document's scenarios for the values the listener chose (`<block>/<param>=<value>` joined by `;`). Computed here, on the phone, by the shared evaluator; nothing is asked of the server. */
+export async function scenarioViewShared(address: string, _ids: string, chosen: string): Promise<ScenarioViewOut> {
+  current();
+  const d = held.get(address);
+  return scenarioView(d ? typedBlocksOf(d) : [], parseValues(chosen));
 }

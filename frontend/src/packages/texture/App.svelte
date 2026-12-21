@@ -42,6 +42,7 @@
   import { promptAimFor } from './texture-prompt-aim';
   import {
     parseTextureRelatedRef,
+    renderInlineSourceRef,
     sourceEntityID,
     textureEntityPinnedRevisionID,
   } from '../../lib/app-sdk';
@@ -89,6 +90,8 @@
   import './texture-published-citations.css';
   import './texture-related-stories.css';
   import './texture-embeds.css';
+  import './texture-v2.css';
+  import { TEXTURE_DOC_SCHEMA_V2, hydrateTextureV2, renderTextureV2HTML } from './texture-v2';
   import { fileCardTarget, handleRevertClick, hydrateApplyEntries, hydrateEmbedIdentity, markEmbedUnresolvable } from './texture-embeds';
   import { opinionLabelHTML, pieceDisclosureHTML } from './texture-ai-disclosure';
   import { publishedModelProvenance, renderModelProvenanceHTML } from './texture-model-provenance';
@@ -235,9 +238,20 @@
     return revisionRelatedTextures().find((entity) => relatedTextureDocID(entity) === normalized) || null;
   }
 
-  function renderDocumentHTML(value = editorValue, bodyDoc = editorBodyDoc, citations = publishedCitations) {
+  function renderDocumentHTML(value = editorValue, bodyDoc = editorBodyDoc, citations = publishedCitations, audience = isPublishedReadOnly ? 'public' : 'owner') {
     const entities = revisionSourceEntities();
     if (bodyDoc) {
+      // A typed (choir.texture_doc.v2) revision: the prose subset is v1's own renderer, each typed block is texture-v2.js's escaped markup, a public reader gets the D1 view, and a
+      // source's marker is the same numbered pill and popover as everywhere else. Reading only: the surface is not editable while this is drawn (isTypedDocument).
+      if (bodyDoc.schema === TEXTURE_DOC_SCHEMA_V2) {
+        const typedHTML = renderTextureV2HTML(bodyDoc, entities, {
+          audience,
+          sourceEntityID,
+          renderProse: (v1Doc) => renderStructuredTextureDocHTML(v1Doc, entities, { citations }),
+          renderRef: (entityID, ordered) => renderInlineSourceRef(entityID, entityID, ordered, 'numbered_ref', {}),
+        });
+        if (typedHTML) return typedHTML;
+      }
       const structuredHTML = renderStructuredTextureDocHTML(bodyDoc, entities, { citations });
       // The numbered sources open above the text from the toolbar's
       // Sources button; the text itself carries only the citation markers.
@@ -253,6 +267,8 @@
     if (!editorSurface || (surfaceFocused && !force)) return;
     if (editorSurface.innerHTML !== html) {
       editorSurface.innerHTML = html;
+      // The typed blocks' scenarios recompute on the page (one delegated handler, idempotent).
+      hydrateTextureV2(editorSurface);
       // Evidence embeds read their candidate's identity live (station TE).
       hydrateEmbedIdentity(editorSurface, fetchWithRenewal);
       // Every apply of this document's candidate has a Revert action.
@@ -745,6 +761,7 @@
 
   async function ensureCurrentRevisionSaved(statusPrefix = 'Saving user version…') {
     if (!currentDoc) return null;
+    if (isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2') return currentRevision;
     if (!authenticated) {
       requireAuth({ kind: 'save_texture', appId: 'texture', appName: 'Texture', title: currentDoc.title });
       return null;
@@ -761,6 +778,7 @@
   }
 
   async function saveUserVersion() {
+    if (isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2') return currentRevision;
     const bodyDoc = editorBodyDoc || serializeEditorStructuredDoc(editorSurface, { existingDoc: editorBodyDoc });
     const structuredContent = projectStructuredTextureDocText(bodyDoc);
     const structuredSourceEntities = sourceEntitiesForStructuredDoc(bodyDoc, topLevelRevisionSourceEntities());
@@ -785,7 +803,7 @@
   }
 
   function shouldAutosave() {
-    if (!authenticated || !currentDoc || loading || submitting || agentPending || isViewingHistorical || isPublishedReadOnly) return false;
+    if (!authenticated || !currentDoc || loading || submitting || agentPending || isViewingHistorical || isPublishedReadOnly || isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2') return false;
     const savedContent = currentRevision?.content || '';
     if (editorValue === savedContent || editorValue === lastAutosavedContent) return false;
     if (!currentRevision && editorValue.trim() === '') return false;
@@ -1701,6 +1719,7 @@
   }
 
   function handleEditorInput() {
+    if (isEditorReadOnly || isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2') return;
     editorBodyDoc = serializeEditorStructuredDoc(editorSurface, { existingDoc: editorBodyDoc });
     editorValue = projectStructuredTextureDocText(editorBodyDoc);
     scheduleAutosave();
@@ -1708,6 +1727,7 @@
 
   function handleEditorBlur() {
     surfaceFocused = false;
+    if (isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2') return;
     syncEditorSurface(renderDocumentHTML(editorValue));
   }
 
@@ -1997,7 +2017,9 @@
   $: expandRoute = isPublishedReadOnly
     ? bareOfPublishedRoute(publishedBundle?.route?.bare || publishedRoutePath || appContext?.publishedRoutePath || '')
     : '';
-  $: isEditorReadOnly = isViewingHistorical || loading || isPublishedReadOnly;
+  // A typed (v2) document is read, not edited, here: nothing writes v2 from this surface, and a DOM that holds typed blocks must never be serialized back as v1 prose.
+  $: isTypedDocument = editorBodyDoc?.schema === TEXTURE_DOC_SCHEMA_V2;
+  $: isEditorReadOnly = isViewingHistorical || loading || isPublishedReadOnly || isTypedDocument;
   $: editorSurfaceAriaLabel = isPublishedReadOnly ? 'Published Texture document' : 'Texture document';
   $: editorSurfaceAriaMultiline = isPublishedReadOnly ? undefined : 'true';
   $: revisionLineLabel = isPublishedReadOnly
@@ -2030,7 +2052,7 @@
   $: sourceStructures = sourceStructureEvidence(sourceDiagnosis);
   $: sourceDecisions = sourceDecisionEvidence(sourceDiagnosis);
   $: editEvidence = sourceEditEvidence(currentRevision, sourceDiagnosis);
-  $: renderedMarkdown = renderDocumentHTML(editorValue, editorBodyDoc, publishedCitations);
+  $: renderedMarkdown = renderDocumentHTML(editorValue, editorBodyDoc, publishedCitations, isPublishedReadOnly ? 'public' : 'owner');
   $: relatedHTML = isPublishedReadOnly && publishedBundle ? renderReferencesHTML(orderReferences(unifyReferences(publishedBundle, publishedCitations, publishedRelated)), referencesExpanded) : '';
   // The closing line is the AI-written label of an Autopaper story or the
   // human-author notice of an opinion piece, chosen by the server's record

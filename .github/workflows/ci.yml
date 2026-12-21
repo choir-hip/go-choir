@@ -1257,6 +1257,10 @@ jobs:
       - name: Device approval return unit tests
         run: cd frontend && node --test tests/device-return.test.mjs
 
+      # The web reader's typed v2 blocks (K19 T4: src/packages/texture/texture-v2.js): pure, node only, held to the server's shared fixtures under mobile/fixtures/texture-v2.
+      - name: Texture v2 block renderer unit tests
+        run: cd frontend && node --test tests/texture-v2.test.mjs
+
   # The package modularity gate (docs/design/modularity-check-build-2026-11-04.md):
   # the SDK surface against its lock (a change needs the bump its kind needs),
   # and every first-party package's smoke contract in a shell built from this

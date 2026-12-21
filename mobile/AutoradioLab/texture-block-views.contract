@@ -1,0 +1,416 @@
+// The views of the typed blocks of choir.texture_doc.v2 (K19 T4; the shapes are texture-blocks.contract, the parse is reader-parse.ts and texture-v2.ts). Reading only: a model wrote data, the theme draws it.
+// A block of kind `v2` in the reader (`para` is a paragraph of runs and is drawn by the reader's own BlockView) is looked up in `rtyped` by its id and drawn by its kind. Nothing here takes a colour, size, font, class
+// or link from a block: type is the theme's, colour is `th.fg`, `th.accent`, `th.accent2`, `th.muted`, `th.success` and `th.danger`, and every corner is square (Rothko: ruled and flat, no radius, no shadow).
+// A block this page cannot find its typed form for (the typed read has not landed, or the kind failed its own check) is drawn as its text: never dropped.
+// D1: a claims row that is not `supported` is not in a public story (reader-parse.ts removes it before any block is built); the owner's own document shows it with its status named and says that only they see it.
+// A scenario's controls are steppers bounded by the param's range; the outputs are the shared evaluator's (texture-scenario.ts `evalFlat`, the server's doubles to the last bit), computed again for each chosen value.
+// testIds: reader-block-<id> (the block), v2-claim-<row id>, v2-matrix-<id>, v2-timeline-<event id>, v2-scenario-<id>, v2-param-<key>-down/-up, v2-scenario-reset-<id>, v2-output-<key>, v2-clip-<id>, v2-clip-open-<id>, v2-figure-<id>,
+//          v2-changed-<id>, v2-frame-<id>, v2-ref-<anchor>.
+use Theme, ReaderBlock from "@choir/autoradio"
+use TextureBlocks, TextureBlock, TextureClaimRow, TextureTimelineEvent, TextureMatrixCell from "./texture-blocks.contract"
+use Card from "./ui.contract"
+
+// What the evaluator answers for the chosen values (texture-v2.ts `scenarioView`): the controls and the outputs of every scenario block of the document.
+shape ScnParam
+  block: string
+  key: string
+  name: string
+  unit: string
+  value: number
+  text: string
+  min: number
+  max: number
+  minText: string
+  maxText: string
+  down: number
+  up: number
+  assumption: bool
+  sourced: bool
+  atMin: bool
+  atMax: bool
+  moved: bool
+  entity: string
+
+shape ScnOut
+  block: string
+  key: string
+  name: string
+  unit: string
+  text: string
+  ok: bool
+  error: string
+  nowPct: number
+  wasPct: number
+  wasText: string
+
+shape ScnView
+  params: ScnParam[]
+  outs: ScnOut[]
+
+fn pillKey(address: string, anchor: string): string = `${address}|${anchor}`
+fn remv(n: number): string = `${n}rem`
+fn words(name: string): string = name.replaceAll("_", " ")
+fn verdictLabel(v: string): string = v == "supported" ? "Supported" : (v == "partial" ? "Partial" : (v == "contested" ? "Contested" : "Unsupported"))
+fn unitSep(u: string): string = u == "" ? "" : ((u.slice(0, 1).toLowerCase() != u.slice(0, 1).toUpperCase() or "0123456789".includes(u.slice(0, 1))) ? " " : "")
+fn statusLabel(s: string, by: string): string = s == "confirmed" ? "Confirmed" : (s == "forecast" ? (by == "" ? "Forecast" : `Forecast · resolves by ${by}`) : "Reported")
+fn clockOf(ms: number): string = ms >= 3600000 ? `${floor(ms / 3600000).toFixed(0)}:${(floor(ms / 60000) % 60 < 10 ? "0" : "")}${(floor(ms / 60000) % 60).toFixed(0)}:${(floor(ms / 1000) % 60 < 10 ? "0" : "")}${(floor(ms / 1000) % 60).toFixed(0)}` : `${floor(ms / 60000).toFixed(0)}:${(floor(ms / 1000) % 60 < 10 ? "0" : "")}${(floor(ms / 1000) % 60).toFixed(0)}`
+
+// A small label above a block: what kind of thing it is, in the theme's label face.
+component KindLabel
+  inject
+    th: Theme
+  props
+    label: string
+    detail: string
+  view
+    row gap=8 align-items="baseline" width="100%" margin-bottom=6
+      text label font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing="0.08em" text-transform="uppercase" color=th.muted
+      if detail != ""
+        text detail font-family=th.fontLabel font-size="-exact-caption2" color=th.muted font-variant-numeric="tabular-nums" flex=1 min-width=0 line-clamp=1
+
+// The numbered source pills of a set of refs, one per source, each opening the reader's own citation card under the block.
+component RefPills
+  inject
+    th: Theme
+    toggleCite: action
+  props
+    b: ReaderBlock
+    address: string
+    ids: string[]
+  view
+    row gap=4 align-items="center" flex-wrap="wrap"
+      for c in b.citeRows.filter(c => ids.includes(c.entityId)) key=c.anchor
+        button press=toggleCite(pillKey(address, c.anchor)) testId=`v2-ref-${c.anchor}` appearance="none" aria-label=`Source ${c.number}`
+          row min-width="1.75rem" min-height="1.75rem" align-items="center" justify-content="center"
+            text `${c.number}` font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent font-variant-numeric="tabular-nums"
+
+component ClaimRowView
+  inject
+    th: Theme
+  props
+    r: TextureClaimRow
+    b: ReaderBlock
+    address: string
+    owner: bool
+    odd: bool
+  derive shown = r.verdict == "supported"
+  derive tone = r.verdict == "supported" ? th.success : (r.verdict == "partial" ? th.muted : th.danger)
+  view
+    column width="100%" box-sizing="border-box" padding="10px 12px" gap=6 testId=`v2-claim-${r.id}` background-color=(odd ? th.paper2 : "transparent")
+      text r.claim font-family=th.fontText font-size="-exact-callout" line-height=1.45 color=th.fg
+      row gap=10 align-items="center" flex-wrap="wrap"
+        if owner or shown == false
+          text verdictLabel(r.verdict) font-family=th.fontLabel font-size="-exact-caption1" color=tone
+        else
+          text "Supported" font-family=th.fontLabel font-size="-exact-caption1" color=th.muted
+        text `as of ${r.as_of}` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted font-variant-numeric="tabular-nums"
+        RefPills(b=b, address=address, ids=r.refs.map(x => x.source_entity_id))
+
+component ClaimsView
+  inject
+    th: Theme
+  props
+    t: TextureBlock
+    b: ReaderBlock
+    address: string
+    owner: bool
+  derive rows = match t.claims { case some(c) => c.rows, case none => [] }
+  derive hidden = owner and rows.filter(r => r.verdict != "supported").length > 0
+  view
+    column width="100%" gap=0
+      KindLabel(label="Claims", detail=`${rows.length.toFixed(0)}`)
+      column width="100%" box-sizing="border-box" background-color=th.paper
+        for r, i in rows key=r.id
+          ClaimRowView(r=r, b=b, address=address, owner=owner, odd=(i % 2 == 1))
+      if hidden
+        text "Only you see the rows that are not supported, until they are resolved. Readers of the published story do not." font-family=th.fontLabel font-size="-exact-caption1" line-height=1.4 color=th.muted margin-top=6
+
+component MatrixCell
+  inject
+    th: Theme
+  props
+    c: TextureMatrixCell
+    numeric: bool
+    head: bool
+    b: ReaderBlock
+    address: string
+  derive unit = match c.unit { case some(u) => u, case none => "" }
+  derive asOf = match c.as_of { case some(d) => d, case none => "" }
+  derive ids = match c.ref { case some(r) => [r.source_entity_id], case none => [] }
+  view
+    column flex=1 min-width=0 gap=2 padding="8px 10px" box-sizing="border-box" align-items=(numeric ? "flex-end" : "flex-start")
+      text `${c.value}${unitSep(unit)}${unit}` font-family=th.fontText font-size="-exact-subheadline" line-height=1.35 color=th.fg font-variant-numeric="tabular-nums" text-align=(numeric ? "right" : "left")
+      if asOf != ""
+        text `as of ${asOf}` font-family=th.fontLabel font-size="-exact-caption2" color=th.muted font-variant-numeric="tabular-nums"
+      if ids.length > 0
+        RefPills(b=b, address=address, ids=ids)
+
+component MatrixView
+  inject
+    th: Theme
+  props
+    t: TextureBlock
+    b: ReaderBlock
+    address: string
+  derive caption = match t.matrix { case some(m) => (match m.caption { case some(c) => c, case none => "" }), case none => "" }
+  derive cols = match t.matrix { case some(m) => m.columns, case none => [] }
+  derive rows = match t.matrix { case some(m) => m.rows, case none => [] }
+  view
+    column width="100%" gap=0 testId=`v2-matrix-${t.id}`
+      KindLabel(label="Comparison", detail="")
+      if caption != ""
+        text caption font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg margin-bottom=6
+      column width="100%" box-sizing="border-box"
+        row width="100%" background-color=th.paper2
+          for col, ci in cols key=`${col.label}-${ci}`
+            column flex=1 min-width=0 padding="8px 10px" box-sizing="border-box" align-items=(col.numeric ? "flex-end" : "flex-start")
+              text col.label font-family=th.fontLabel font-size="-exact-caption1" color=th.muted text-align=(col.numeric ? "right" : "left")
+        for r, ri in rows key=`row-${ri}`
+          row width="100%" align-items="flex-start" background-color=(ri % 2 == 1 ? th.paper2 : "transparent")
+            for c, ci in r.cells key=`cell-${ri}-${ci}`
+              MatrixCell(c=c, numeric=(cols.slice(ci, ci + 1).filter(k => k.numeric).length > 0), head=false, b=b, address=address)
+
+component EventRow
+  inject
+    th: Theme
+  props
+    e: TextureTimelineEvent
+    last: bool
+    b: ReaderBlock
+    address: string
+  derive by = match e.resolves_by { case some(d) => d, case none => "" }
+  view
+    row width="100%" gap=12 align-items="stretch" testId=`v2-timeline-${e.id}`
+      column width="0.625rem" align-items="center"
+        box width="0.5rem" height="0.5rem" margin-top=6 flex-shrink=0 background-color=(e.status == "forecast" ? th.accent2 : th.accent)
+        if last == false
+          box width="0.0625rem" flex=1 min-height=12 background-color=th.muted opacity=0.4
+      column flex=1 min-width=0 gap=3 padding-bottom=(last ? 0 : 14)
+        text e.at font-family=th.fontLabel font-size="-exact-caption1" color=th.muted font-variant-numeric="tabular-nums"
+        text e.text font-family=th.fontText font-size="-exact-callout" line-height=1.45 color=th.fg
+        row gap=10 align-items="center" flex-wrap="wrap"
+          text statusLabel(e.status, by) font-family=th.fontLabel font-size="-exact-caption1" color=(e.status == "confirmed" ? th.success : (e.status == "forecast" ? th.accent2 : th.muted))
+          RefPills(b=b, address=address, ids=e.refs.map(x => x.source_entity_id))
+
+component TimelineView
+  inject
+    th: Theme
+  props
+    t: TextureBlock
+    b: ReaderBlock
+    address: string
+  derive events = match t.timeline { case some(x) => x.events, case none => [] }
+  view
+    column width="100%" gap=0
+      KindLabel(label="Timeline", detail="")
+      for e, i in events key=e.id
+        EventRow(e=e, last=(i == events.length - 1), b=b, address=address)
+
+component ScnParamRow
+  inject
+    th: Theme
+    scnSet: action
+  props
+    p: ScnParam
+  view
+    column width="100%" gap=2 testId=`v2-param-${p.key}`
+      row width="100%" align-items="center" gap=8
+        column flex=1 min-width=0 gap=1
+          text words(p.name) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
+          text (p.assumption ? "Assumption" : (p.sourced ? "Sourced input" : "Input")) font-family=th.fontLabel font-size="-exact-caption2" color=(p.assumption ? th.accent2 : th.muted)
+        button press=scnSet(p.key, p.down) disabled=p.atMin testId=`v2-param-${p.key}-down` appearance="none" aria-label=`Decrease ${words(p.name)}`
+          row width="2.75rem" height="2.75rem" align-items="center" justify-content="center" background-color=th.paper2 opacity=(p.atMin ? 0.35 : 1)
+            text "−" font-family=th.fontAction font-weight=600 font-size="-exact-title3" color=th.fg
+        text `${p.text}${unitSep(p.unit)}${p.unit}` testId=`v2-param-${p.key}-value` font-family=th.fontText font-size="-exact-callout" font-weight=600 color=th.fg font-variant-numeric="tabular-nums" min-width=64 text-align="center"
+        button press=scnSet(p.key, p.up) disabled=p.atMax testId=`v2-param-${p.key}-up` appearance="none" aria-label=`Increase ${words(p.name)}`
+          row width="2.75rem" height="2.75rem" align-items="center" justify-content="center" background-color=th.paper2 opacity=(p.atMax ? 0.35 : 1)
+            text "+" font-family=th.fontAction font-weight=600 font-size="-exact-title3" color=th.fg
+      text `from ${p.minText} to ${p.maxText}` font-family=th.fontLabel font-size="-exact-caption2" color=th.muted font-variant-numeric="tabular-nums"
+
+component ScnOutRow
+  inject
+    th: Theme
+  props
+    o: ScnOut
+  view
+    column width="100%" gap=4 padding="8px 0" testId=`v2-output-${o.key}`
+      row width="100%" align-items="baseline" gap=8
+        text words(o.name) font-family=th.fontLabel font-size="-exact-footnote" color=th.muted flex=1 min-width=0
+        if o.ok
+          text `${o.text}${unitSep(o.unit)}${o.unit}` font-family=th.fontHead font-size="-exact-title3" font-weight=600 color=th.fg font-variant-numeric="tabular-nums"
+        else
+          text "Cannot be computed here" font-family=th.fontLabel font-size="-exact-footnote" color=th.danger
+      if o.ok
+        // the output now and at the defaults, as two flat bars on one scale
+        svg viewBox="0 0 100 9" width="100%" height=9 preserveAspectRatio="none" aria-hidden=true
+          rect x=0 y=0 width=o.nowPct height=4 fill=th.accent
+          rect x=0 y=5 width=o.wasPct height=4 fill=th.muted fill-opacity=0.5
+        row gap=12 align-items="center"
+          text `Now ${o.text}` font-family=th.fontLabel font-size="-exact-caption2" color=th.muted font-variant-numeric="tabular-nums"
+          text `Default ${o.wasText}` font-family=th.fontLabel font-size="-exact-caption2" color=th.muted font-variant-numeric="tabular-nums"
+
+component ScenarioView
+  inject
+    th: Theme
+    rscn: ScnView
+    scnReset: action
+  props
+    t: TextureBlock
+    b: ReaderBlock
+    address: string
+  derive caption = match t.scenario { case some(s) => s.caption, case none => "" }
+  derive asOf = match t.scenario { case some(s) => s.as_of, case none => "" }
+  derive params = rscn.params.filter(p => p.block == t.id)
+  derive outs = rscn.outs.filter(o => o.block == t.id)
+  derive ids = params.filter(p => p.entity != "").map(p => p.entity)
+  derive moved = params.filter(p => p.moved).length > 0
+  view
+    column width="100%" gap=8 testId=`v2-scenario-${t.id}` box-sizing="border-box" padding=14 background-color=th.paper2
+      KindLabel(label="Scenario", detail=`as of ${asOf}`)
+      text caption font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg
+      for p in params key=p.key
+        ScnParamRow(p=p)
+      column width="100%" gap=0
+        for o in outs key=o.key
+          ScnOutRow(o=o)
+      row width="100%" align-items="center" gap=8 flex-wrap="wrap"
+        RefPills(b=b, address=address, ids=ids)
+        box flex=1
+        if moved
+          button press=scnReset(t.id) testId=`v2-scenario-reset-${t.id}` appearance="none"
+            row min-height=44 align-items="center"
+              text "Reset to defaults" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent
+
+component ClipView
+  inject
+    th: Theme
+    openLink: action
+  props
+    t: TextureBlock
+    b: ReaderBlock
+    address: string
+  derive caption = match t.clip { case some(c) => c.caption, case none => "" }
+  derive span = match t.clip { case some(c) => `${clockOf(c.start_ms)}–${clockOf(c.end_ms)}`, case none => "" }
+  derive sourceId = match t.clip { case some(c) => c.source.source_entity_id, case none => "" }
+  derive cites = b.citeRows.filter(c => c.entityId == sourceId)
+  view
+    row width="100%" gap=12 align-items="stretch" testId=`v2-clip-${t.id}`
+      box width=3 align-self="stretch" background-color=th.accent
+      column flex=1 min-width=0 gap=4
+        KindLabel(label="Clip", detail=span)
+        text caption font-family=th.fontText font-size="-exact-callout" line-height=1.45 color=th.fg
+        for c in cites.slice(0, 1) key=c.anchor
+          row gap=10 align-items="center" flex-wrap="wrap"
+            text c.title font-family=th.fontLabel font-size="-exact-footnote" color=th.muted line-clamp=1 flex=1 min-width=0
+            if c.url != ""
+              button press=openLink(c.url, c.host) testId=`v2-clip-open-${t.id}` appearance="none"
+                row min-height=44 align-items="center"
+                  text "Open source" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent
+            RefPills(b=b, address=address, ids=[sourceId])
+
+component FigureView
+  inject
+    th: Theme
+  props
+    t: TextureBlock
+    b: ReaderBlock
+    address: string
+  derive caption = match t.figure { case some(f) => f.caption, case none => "" }
+  derive alt = match t.figure { case some(f) => f.alt, case none => "" }
+  derive ids = match t.figure { case some(f) => [f.ref.source_entity_id], case none => [] }
+  view
+    column width="100%" gap=8 testId=`v2-figure-${t.id}`
+      KindLabel(label="Figure", detail="")
+      // the plate: a square panel with corner ticks and a baseline; the picture itself is read from its source, and the words below say what it shows
+      box width="100%" height=120 background-color=th.paper2 position="relative"
+        svg viewBox="0 0 100 40" width="100%" height="100%" preserveAspectRatio="none" fill="none" aria-hidden=true
+          path d="M4 8 L4 4 L8 4 M92 4 L96 4 L96 8 M96 32 L96 36 L92 36 M8 36 L4 36 L4 32" stroke=th.muted stroke-width=0.6 stroke-opacity=0.7
+          path d="M14 30 L86 30" stroke=th.muted stroke-width=0.4 stroke-opacity=0.6
+          rect x=20 y=18 width=8 height=12 fill=th.accent fill-opacity=0.8
+          rect x=34 y=12 width=8 height=18 fill=th.accent fill-opacity=0.6
+          rect x=48 y=22 width=8 height=8 fill=th.accent2 fill-opacity=0.7
+          rect x=62 y=8 width=8 height=22 fill=th.accent fill-opacity=0.45
+      text caption font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg
+      text alt font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.muted
+      RefPills(b=b, address=address, ids=ids)
+
+component ChangedLine
+  inject
+    th: Theme
+  props
+    label: string
+    ids: string[]
+  view
+    if ids.length > 0
+      row gap=8 align-items="baseline" width="100%"
+        text `${label} ${ids.length.toFixed(0)}` font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
+        text ids.join(", ") font-family=th.fontLabel font-size="-exact-caption1" color=th.muted flex=1 min-width=0 line-clamp=2
+
+component ChangedView
+  inject
+    th: Theme
+  props
+    t: TextureBlock
+  derive since = match t.changed { case some(c) => c.since, case none => "" }
+  derive added = match t.changed { case some(c) => c.added, case none => [] }
+  derive retired = match t.changed { case some(c) => c.retired, case none => [] }
+  derive reworded = match t.changed { case some(c) => c.reworded, case none => [] }
+  derive unchanged = added.length + retired.length + reworded.length == 0
+  view
+    row width="100%" gap=12 align-items="stretch" testId=`v2-changed-${t.id}`
+      box width=3 align-self="stretch" background-color=th.accent2
+      column flex=1 min-width=0 gap=4
+        KindLabel(label="What changed", detail=`since ${since}`)
+        if unchanged
+          text "Nothing changed." font-family=th.fontText font-size="-exact-callout" color=th.muted
+        ChangedLine(label="Added", ids=added)
+        ChangedLine(label="Reworded", ids=reworded)
+        ChangedLine(label="Retired", ids=retired)
+
+component FrameView
+  inject
+    th: Theme
+  props
+    t: TextureBlock
+    size: number
+    lh: number
+  derive body = match t.frame { case some(f) => f.text, case none => "" }
+  derive during = match t.frame { case some(f) => (f.from == "" and f.to == "" ? "" : `${f.from} – ${f.to}`), case none => "" }
+  view
+    column width="100%" gap=4 testId=`v2-frame-${t.id}`
+      KindLabel(label="Framing", detail=during)
+      text body font-family=th.fontText font-size=remv(size * 1.05) line-height=lh color=th.fg
+
+// One typed block of the reader, by its kind. `size` and `lh` are the reader's reading size and line height.
+component V2Block
+  inject
+    th: Theme
+    rtyped: TextureBlocks
+  props
+    b: ReaderBlock
+    address: string
+    size: number
+    lh: number
+  derive owner = address.startsWith("texture:")
+  derive found = rtyped.blocks.filter(t => t.id == b.id)
+  view
+    column width="100%" margin-bottom=remv(1.1) box-sizing="border-box" testId=`reader-block-${b.id}`
+      if found.length == 0
+        text b.text font-family=th.fontText font-size=remv(size) line-height=lh color=th.fg white-space="pre-wrap" overflow-wrap="anywhere" min-width=0
+      for t in found.slice(0, 1) key=t.id
+        if t.type == "claims"
+          ClaimsView(t=t, b=b, address=address, owner=owner)
+        if t.type == "matrix"
+          MatrixView(t=t, b=b, address=address)
+        if t.type == "timeline"
+          TimelineView(t=t, b=b, address=address)
+        if t.type == "scenario"
+          ScenarioView(t=t, b=b, address=address)
+        if t.type == "clip"
+          ClipView(t=t, b=b, address=address)
+        if t.type == "figure"
+          FigureView(t=t, b=b, address=address)
+        if t.type == "changed"
+          ChangedView(t=t)
+        if t.type == "frame"
+          FrameView(t=t, size=size, lh=lh)

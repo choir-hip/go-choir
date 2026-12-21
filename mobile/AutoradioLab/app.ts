@@ -20,7 +20,7 @@ import { hostMode } from './host.ts';
 import { nativeOps } from './native-answers.ts';
 import { accountState, choirAuthState } from './account-state.ts';
 import { APP_ID } from './app-id.ts';
-import { readerDocShared, readerPrefetch, readerReload, readerRestore, readerStop } from './reader.ts';
+import { readerDocShared, readerPrefetch, readerReload, readerRestore, readerStop, readerTypedShared, scenarioViewShared } from './reader.ts';
 import { info as conversationInfo } from './conversation.ts';
 import { texturesListShared, createTexture } from './textures.ts';
 import * as themes from './themes.ts';
@@ -260,6 +260,9 @@ const sources: Sources = {
   },
   // The reader (reader.ts): the story or document in front, and what its page does to it.
   readerDocShared: ([address, acc, saved, _tick]) => readerDocShared(address, acc, saved),
+  // The typed blocks of a v2 revision and its scenarios' outputs for the chosen values (texture-v2.ts: shared code, both platforms).
+  readerTypedShared: ([address, revision, ids]) => readerTypedShared(String(address), Number(revision), String(ids)),
+  scenarioViewShared: ([address, ids, chosen]) => scenarioViewShared(String(address), String(ids), String(chosen)),
   // What the bar's prompt is aimed at (reader-aim.ts): shared code, so Android has it. The open pages and the document in front are arguments, so an aim at a page that closed or a block that went is dropped.
   readerFollowShared: ([deck, air, address, ids, texts]) => followOf(deck, air, String(address), String(ids), String(texts)),
   readerAimShared: ([_tick, open, docAddress, docStatus, blocks]) => aimView(open, docAddress, docStatus, blocks),

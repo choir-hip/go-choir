@@ -1,0 +1,354 @@
+/* The typed blocks of a choir.texture_doc.v2 revision, drawn by texture-v2.js (K19 T4). Rothko-flat: square corners, no shadow, ruled by one hairline; every colour is a theme token, and no block field
+   chooses a colour, a size, a class or a link (the markup is fixed; the model's strings are text). */
+
+.rendered-doc .v2-block {
+  display: block;
+  margin: 1.1rem 0;
+  color: var(--choir-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rendered-doc .v2-label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0 0 0.35rem;
+}
+
+.rendered-doc .v2-kind {
+  color: var(--choir-text-muted, var(--choir-text-primary));
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.rendered-doc .v2-detail {
+  color: var(--choir-text-muted, var(--choir-text-primary));
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.rendered-doc .v2-note,
+.rendered-doc .v2-alt {
+  margin: 0.4rem 0 0;
+  color: var(--choir-text-muted, var(--choir-text-primary));
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.rendered-doc .v2-caption,
+.rendered-doc .v2-clip-caption {
+  margin: 0.2rem 0;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.rendered-doc .v2-num,
+.rendered-doc .v2-cell,
+.rendered-doc .v2-at {
+  font-variant-numeric: tabular-nums;
+}
+
+.rendered-doc .v2-entity {
+  font-weight: 600;
+}
+
+.rendered-doc .v2-refs {
+  display: inline-flex;
+  gap: 0.15rem;
+  margin-left: 0.2rem;
+  vertical-align: baseline;
+}
+
+/* claims */
+.rendered-doc .v2-claim-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rendered-doc .v2-claim {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.55rem 0.7rem;
+}
+
+.rendered-doc .v2-claim:nth-child(even) {
+  background: var(--choir-state-hover);
+}
+
+.rendered-doc .v2-claim-meta,
+.rendered-doc .v2-event-meta,
+.rendered-doc .v2-clip-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.rendered-doc .v2-verdict,
+.rendered-doc .v2-status {
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.rendered-doc .v2-verdict[data-verdict='supported'],
+.rendered-doc .v2-status[data-status='confirmed'] {
+  color: var(--choir-status-success);
+}
+
+.rendered-doc .v2-verdict[data-verdict='partial'],
+.rendered-doc .v2-status[data-status='reported'] {
+  color: var(--choir-text-muted, var(--choir-text-primary));
+}
+
+.rendered-doc .v2-verdict[data-verdict='contested'],
+.rendered-doc .v2-verdict[data-verdict='unsupported'] {
+  color: var(--choir-status-danger);
+}
+
+.rendered-doc .v2-status[data-status='forecast'] {
+  color: var(--choir-accent-2, var(--choir-accent));
+}
+
+/* matrix */
+.rendered-doc .v2-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.rendered-doc .v2-table caption {
+  margin-bottom: 0.35rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.rendered-doc .v2-table th,
+.rendered-doc .v2-table td {
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.rendered-doc .v2-table thead th {
+  background: var(--choir-state-hover);
+  color: var(--choir-text-muted, var(--choir-text-primary));
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.rendered-doc .v2-table tbody tr:nth-child(even) {
+  background: var(--choir-state-hover);
+}
+
+.rendered-doc .v2-table .v2-numeric {
+  text-align: right;
+}
+
+/* timeline */
+.rendered-doc .v2-event-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rendered-doc .v2-event {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0 0 0.9rem 0.9rem;
+  border-left: 1px solid var(--choir-border-strong);
+  position: relative;
+}
+
+.rendered-doc .v2-event::before {
+  content: '';
+  position: absolute;
+  left: -0.25rem;
+  top: 0.35rem;
+  width: 0.45rem;
+  height: 0.45rem;
+  background: var(--choir-accent);
+}
+
+.rendered-doc .v2-event[data-status='forecast']::before {
+  background: var(--choir-accent-2, var(--choir-accent));
+}
+
+.rendered-doc .v2-at {
+  color: var(--choir-text-muted, var(--choir-text-primary));
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+/* scenario */
+.rendered-doc .v2-scenario {
+  padding: 0.8rem 0.9rem;
+  background: var(--choir-state-hover);
+}
+
+.rendered-doc .v2-param {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 0.2rem 0.6rem;
+  margin: 0.55rem 0;
+}
+
+.rendered-doc .v2-param-label {
+  display: grid;
+  grid-column: 1 / -1;
+}
+
+.rendered-doc .v2-param-name {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.rendered-doc .v2-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  grid-column: 1 / 2;
+}
+
+.rendered-doc .v2-range {
+  flex: 1;
+  min-width: 6rem;
+  accent-color: var(--choir-accent);
+}
+
+.rendered-doc .v2-step,
+.rendered-doc .v2-reset {
+  min-width: 2rem;
+  min-height: 2rem;
+  border: 0;
+  border-radius: 0;
+  background: var(--choir-surface-control);
+  color: var(--choir-text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rendered-doc .v2-reset {
+  margin-top: 0.4rem;
+  padding: 0 0.7rem;
+  color: var(--choir-text-accent, var(--choir-accent));
+  font-weight: 600;
+}
+
+.rendered-doc .v2-value {
+  min-width: 4.5rem;
+  font-weight: 600;
+  text-align: right;
+}
+
+.rendered-doc .v2-outputs {
+  margin-top: 0.6rem;
+}
+
+.rendered-doc .v2-output {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.15rem 0.6rem;
+  padding: 0.35rem 0;
+}
+
+.rendered-doc .v2-output-name {
+  color: var(--choir-text-muted, var(--choir-text-primary));
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.rendered-doc .v2-output-value {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.rendered-doc .v2-bars {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 0.55rem;
+}
+
+.rendered-doc .v2-bar-now {
+  fill: var(--choir-accent);
+}
+
+.rendered-doc .v2-bar-was {
+  fill: var(--choir-text-muted, var(--choir-text-primary));
+  fill-opacity: 0.5;
+}
+
+/* clip, figure, changed, framing */
+.rendered-doc .v2-clip,
+.rendered-doc .v2-changed {
+  padding-left: 0.8rem;
+  border-left: 3px solid var(--choir-accent);
+}
+
+.rendered-doc .v2-changed {
+  border-left-color: var(--choir-accent-2, var(--choir-accent));
+}
+
+.rendered-doc .v2-open {
+  color: var(--choir-text-accent, var(--choir-accent));
+  font-weight: 600;
+}
+
+.rendered-doc .v2-figure {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.rendered-doc .v2-plate {
+  display: block;
+  width: 100%;
+  height: 7.5rem;
+  background: var(--choir-state-hover);
+}
+
+.rendered-doc .v2-plate-corner,
+.rendered-doc .v2-plate-base {
+  stroke: var(--choir-text-muted, var(--choir-text-primary));
+  stroke-width: 0.5;
+  stroke-opacity: 0.7;
+}
+
+.rendered-doc .v2-plate-a {
+  fill: var(--choir-accent);
+  fill-opacity: 0.65;
+}
+
+.rendered-doc .v2-plate-b {
+  fill: var(--choir-accent);
+  fill-opacity: 0.45;
+}
+
+.rendered-doc .v2-plate-c {
+  fill: var(--choir-accent-2, var(--choir-accent));
+  fill-opacity: 0.7;
+}
+
+.rendered-doc .v2-changed-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.rendered-doc .v2-changed-name {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.rendered-doc .v2-frame-text {
+  margin: 0;
+  font-size: 1.05em;
+  line-height: 1.55;
+}
+
+.rendered-doc .v2-words {
+  margin: 0.5rem 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

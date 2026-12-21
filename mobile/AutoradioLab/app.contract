@@ -176,6 +176,10 @@ component Autoradio
     tlist
     rfollow
     raim
+    rtyped
+    rscn
+    scnSet
+    scnReset
     bannerOn
     openCites
     sheet

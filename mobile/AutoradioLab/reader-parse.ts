@@ -14,6 +14,7 @@ import type { Result } from './app.contract.d.ts';
 import { shortDate } from './textures.ts';
 import { orderRefs, refsFromReferences, refsFromSources } from './reader-refs.ts';
 import { storyImage } from './artwork.ts';
+import { BLOCK_KINDS, V2_SCHEMA, genericText, refsOfBlock, spanText, toTyped, typedText, viewContent, type Audience, type Para, type TypedBlock } from './texture-v2.ts';
 
 export type ReaderDoc = Result<'readerDocShared'>;
 export type Block = ReaderDoc['blocks'][number];
@@ -380,12 +381,15 @@ export function mdInline(s: string, idPrefix: string): Run[] {
 
 class Builder {
   blocks: Block[] = []; cites: Cite[] = []; counter = 0; currentBlock = '';
-  private entityNumber = new Map<string, number>(); private used = new Set<string>(); private nextSuffix = new Map<string, number>();
+  /** A choir.texture_doc.v2 revision (K19 T4): its typed blocks are drawn from `typed`, in the order their reader blocks (kind `v2`, id `v2-<wire id>`) stand in `blocks`. */
+  v2 = false; typed: TypedBlock[] = []; private v2Ids = new Set<string>();
+  entityNumber = new Map<string, number>(); private used = new Set<string>(); private nextSuffix = new Map<string, number>();
   constructor(readonly ctx: Ctx) {}
   nextId(p: string): string { this.counter += 1; return `${p}${this.counter}`; }
 
   block(n: Obj, listDepth: number, quoteDepth: number, marker = ''): void {
     const type = str(n.type), content = arr(n.content), attrs = obj(n.attrs) ? n.attrs : {};
+    if (this.v2 && (BLOCK_KINDS as readonly string[]).includes(type)) { this.typedBlock(n, type); return; }
     switch (type) {
       case 'paragraph': case 'heading': {
         const level = type === 'heading' ? Math.max(1, Math.min(6, intOf(attrs.level) ?? 2)) : 0;
@@ -444,6 +448,7 @@ class Builder {
       }
       default:
         // An unknown block type (a newer schema): keep its text, never drop it.
+        if (this.v2 && content.length === 0) { this.textOnly(n); return; }       // a v2 kind this phone does not know: the words it carries
         if (content.length > 0) {
           if (content.some((c) => str(c.type) === 'text' || str(c.type) === 'source_ref')) this.emit('p', 0, 0, '', content);
           else for (const c of content) this.block(c, listDepth, quoteDepth);
@@ -451,6 +456,65 @@ class Builder {
           this.blocks.push(block(this.nextId('b'), 'p', { runs: [run(`u${this.counter}`, n.text)], text: trim(n.text) }));
         }
     }
+  }
+
+  /** The words of a block this phone cannot draw, one paragraph a line: a kind it does not know, or a known kind whose fields are malformed. Never nothing for a block that has words. */
+  private textOnly(n: Obj): void {
+    for (const line of genericText(n).split('\n')) {
+      if (line === '') continue;
+      this.blocks.push(block(this.nextId('b'), 'p', { runs: [run(`u${this.counter}`, line)], text: line }));
+    }
+  }
+
+  /** A typed block of choir.texture_doc.v2. A `para` is a paragraph of runs (the citation pills and cards are the reader's own); every other kind is a block of kind `v2` that carries its text and the cites of its refs, and
+   *  the page draws it from `typed` (reader.ts `typedBlocksOf`). A kind that fails its own check is shown as its words. */
+  private typedBlock(n: Obj, type: string): void {
+    if (type === 'para') {
+      const t = toTyped(n, 'para');
+      if (t?.para) { this.para(t.para); return; }
+      this.textOnly(n); return;
+    }
+    const wire = str(n.id);
+    const id = wire !== '' && !this.v2Ids.has(wire) ? `v2-${wire}` : this.nextId('b');
+    if (wire !== '') this.v2Ids.add(wire);
+    const t = toTyped(n, id);
+    if (!t) { this.textOnly(n); return; }
+    const text = typedText(t);
+    if (text === '') return;
+    this.currentBlock = id;
+    const seen = new Set<string>(); const anchors: string[] = [];
+    for (const r of refsOfBlock(t)) {
+      if (seen.has(r.source_entity_id)) continue;
+      seen.add(r.source_entity_id);
+      anchors.push(this.addCite(`${id}-r${anchors.length + 1}`, r.source_entity_id, id, null).anchor);
+    }
+    this.typed.push(t);
+    this.blocks.push(block(id, 'v2', { marker: type, text, cites: anchors }));
+  }
+
+  /** A `para`: text, strong, emph, entity, quote, qty and ref spans as runs. A quantity is a `num` run (tabular figures, its date as the label), an entity an `entity` run, a ref a numbered pill like a v1 citation. */
+  private para(p: Para): void {
+    const id = this.nextId('b'); this.currentBlock = id;
+    const runs: Run[] = []; let plain = ''; let previous = 0; let cites = 0;
+    const cite = (r: { source_entity_id: string }): void => {
+      if (r.source_entity_id !== '' && this.entityNumber.get(r.source_entity_id) === previous) return;      // adjacent citations of one source read as one marker, as the server projects them
+      const c = this.addCite(`${id}-c${++cites}`, r.source_entity_id, id, null);
+      previous = c.number;
+      const isRef = c.kind === 'texture';
+      runs.push(run(`x${runs.length}`, isRef ? ` ${c.title} ` : ` ${c.number} `, { kind: isRef ? 'ref' : 'cite', weight: 700, anchor: c.anchor, label: `${c.number}` }));
+    };
+    for (const s of p.spans) {
+      const text = spanText(s);
+      if (text !== '') {
+        runs.push(run(`x${runs.length}`, text, { kind: s.kind === 'qty' ? 'num' : s.kind === 'entity' ? 'entity' : 't', weight: s.kind === 'strong' ? 700 : s.kind === 'entity' ? 600 : 400, slant: s.kind === 'emph' ? 'italic' : 'normal', label: s.kind === 'qty' ? (s.as_of ?? '') : '' }));
+        plain += text;
+        if (trim(text) !== '') previous = 0;
+      }
+      if (s.ref && s.kind !== 'text' && s.kind !== 'strong' && s.kind !== 'emph' && s.kind !== 'entity') cite(s.ref);
+    }
+    if (runs.length === 0 || (trim(plain) === '' && !runs.some((r) => r.kind === 'cite' || r.kind === 'ref'))) return;
+    const sentences = assignSentences(runs, plain);
+    this.blocks.push(block(id, 'p', { runs, text: trim(plain), cites: runs.filter((r) => r.kind === 'cite' || r.kind === 'ref').map((r) => r.anchor), sentences }));
   }
 
   emit(kind: string, level: number, depth: number, marker: string, inl: Obj[]): void {
@@ -556,6 +620,18 @@ function decodeBodyDoc(v: unknown): Obj | null {
   return o.type === 'doc' ? o : null;
 }
 
+/** The top-level nodes of a choir.texture_doc.v2 body_doc, or null when the document is not v2 (v1 and unknown schemas keep the reader's own path, byte for byte). */
+function v2Nodes(v: unknown): Obj[] | null {
+  let o: unknown = v;
+  if (typeof v === 'string') { try { o = JSON.parse(v); } catch { return null; } }
+  if (!obj(o) || o.schema !== V2_SCHEMA || !obj(o.doc)) return null;
+  return arr(o.doc.content);
+}
+
+/** The typed blocks of the document last built (by identity): reader.ts hands them to the page, which draws a block of kind `v2` from them. */
+const typedStore = new WeakMap<object, TypedBlock[]>();
+export const typedBlocksOf = (doc: ReaderDoc): TypedBlock[] => typedStore.get(doc) ?? [];
+
 /** The blocks as Markdown, a citation as a `cite:` link, for the reader that draws citations as atom pills. */
 export function markdownSource(blocks: Block[]): string { const g = markdownSourceSteps(blocks); let r = g.next(); while (!r.done) r = g.next(); return r.value; }
 /** The same as steps: a `yield` every 64 blocks (a 9000-block story took 16 ms here and Hermes runs this about eight times slower: over a turn's 100 ms). */
@@ -585,6 +661,7 @@ function* markdownSourceSteps(blocks: Block[]): Generator<string, string, void> 
       case 'quote': out.push(`${'> '.repeat(Math.max(1, b.depth))}${md(b.runs)}`); break;
       case 'code': out.push(`\`\`\`\n${b.text}\n\`\`\``); break;
       case 'rule': out.push('---'); break;
+      case 'v2': out.push(b.text); break;
       case 'table': {
         const lines: string[] = [];
         b.rows.forEach((r, i) => { lines.push(`| ${r.cells.map((c) => md(c.runs)).join(' | ')} |`); if (i === 0) lines.push(`|${'---|'.repeat(r.cells.length)}`); });
@@ -599,11 +676,13 @@ function* markdownSourceSteps(blocks: Block[]): Generator<string, string, void> 
 /** Characters of block text built between two yields at most (about 1 ms in Bun, 8 ms on Hermes). */
 const WORK_PER_TURN = 6000;
 /** The work of `build` as steps: each `yield` is a place where a caller that must stay inside Exact's 100 ms of CPU per turn may end the turn (`parseBundleAsync`); the plain callers run it straight through. */
-function* buildSteps(address: string, title: string, bodyDoc: unknown, markdown: string, ctx: Ctx): Generator<string, ReaderDoc, void> {
+function* buildSteps(address: string, title: string, bodyDoc: unknown, markdown: string, ctx: Ctx, audience: Audience): Generator<string, ReaderDoc, void> {
   let b = new Builder(ctx); let parsed = false;
   const root = decodeBodyDoc(bodyDoc);
+  const v2 = v2Nodes(bodyDoc);
+  if (v2 !== null) b.v2 = true;
   yield 'decoded body_doc';
-  const content = root ? arr(root.content) : [];
+  const content = v2 !== null ? viewContent(v2, audience) : root ? arr(root.content) : [];
   // A yield every 8 nodes, or sooner when the work since the last one is large (WORK_PER_TURN characters): a handful of huge nodes must not run in one turn.
   if (content.length > 0) {
     let i = 0, work = 0, seen = 0;
@@ -625,6 +704,7 @@ function* buildSteps(address: string, title: string, bodyDoc: unknown, markdown:
   for (const x of blocks) if (x.kind !== 'rule' && x.kind !== 'table' && x.kind !== 'embed' && x.text !== '') { x.ordinal = ord; ord += 1; }
   if (blocks.length === 0) blocks = [block('empty', 'p', { runs: [run('empty-0', 'This document has no text yet.', { slant: 'italic' })], text: 'This document has no text yet.' })];
   const doc = blankDoc(address, 'ready'); doc.title = title; doc.blocks = blocks;
+  if (b.typed.length > 0) typedStore.set(doc, b.typed);
   doc.cites = b.finishCites(new Set(blocks.map((x) => x.id)));
   yield `cites ${doc.cites.length}`;
   joinCites(blocks, doc.cites);
@@ -660,7 +740,7 @@ function* parseBundleSteps(o: Obj, address: string): Generator<string, ReaderDoc
 
   yield 'before build';
   const text = str(artifact.content) !== '' ? str(artifact.content) : str(payload.text);
-  const doc = yield* buildSteps(address, title, artifact.body_doc, text, ctx);
+  const doc = yield* buildSteps(address, title, artifact.body_doc, text, ctx, 'public');
   doc.kind = kindRaw === 'opinion' ? 'opinion' : kindRaw === 'story' ? 'story' : 'document';
   const author = trim(str(pub.author_label));
   if (doc.kind === 'story') { doc.kicker = str(pub.section) !== '' ? str(pub.section) : 'Autopaper'; doc.disclosure = DISCLOSURE_STORY; }
@@ -698,7 +778,7 @@ function* revisionSteps(rev: Obj, document: Obj, address: string, revisions: Obj
   const ctx = newCtx();
   for (const e of arr(rev.source_entities)) if (typeof e.source_entity_id === 'string') ctx.entities.set(e.source_entity_id, e);
   for (const c of arr(rev.citations)) { const a = typeof c.anchor_id === 'string' ? c.anchor_id : typeof c.id === 'string' ? c.id : null; if (a !== null) ctx.checks.set(a, c); }
-  const doc = yield* buildSteps(address, title, rev.body_doc, str(rev.content), ctx);
+  const doc = yield* buildSteps(address, title, rev.body_doc, str(rev.content), ctx, 'owner');
   doc.kind = 'document'; doc.kicker = 'Texture';
   const ta = parseAddress(address);
   const rows: { rid: string; n: number; author: string; when: string }[] = [];

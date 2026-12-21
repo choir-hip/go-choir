@@ -121,8 +121,8 @@ stations:
     class: orange (red edge where the phone writes `body_doc`)
     review: one seat (non-author)
     depends_on: [T3]
-    carrier: none yet
-    status: pending
+    carrier: 'built on lane branch k19-t4-exact-and-web-v2-blocks (docs/changes/2026-12-21-k19-t4-exact-and-web-v2-block-renderer.md): Exact `texture-block-views.contract` + `texture-v2.ts` in the phone reader, `texture-v2.js` in the web reader, shared fixtures'
+    status: working
   - id: T5
     name: Recursive beat.spawn RLM and one live v2 beat (design slice 3)
     scope: 'A `beat.spawn` grant held by `front` and each beat, a beat role row (`KindRole`, `InstanceSubject`, parent''s narrower grants, 384 MiB), a Yaegi program that reads its region, forecasts and authors a v2 index Texture; first beat the K9 lane-CI / GitHub activity beat or the K15 seeded `ai/multi-agent-systems/choir` path; d@e first, then staging.'
