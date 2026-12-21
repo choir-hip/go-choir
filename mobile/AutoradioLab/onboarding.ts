@@ -32,7 +32,7 @@
 //  O22 Known free storage short of the setup's needed bytes (25% margin plus 256 MB) refuses "begin" with the plain-language warning and records no agreement.
 //  O23 Without memory or storage facts the page and the press are exactly as before: no device label, no warning, setup allowed.
 //  O24 "begin" agrees to and fetches the device-aware fitting option when memory is known, not a recommendation that needs more memory.
-//  O25 "retryFailed" retries only failed or stalled stages via obSetupBegin with the device-aware picks, preserving ready models.
+//  O25 "retryFailed" enforces storage headroom, uses per-stage obSetupRetry while a native run is live, and uses obSetupBegin with device-aware picks when idle, preserving ready models.
 //  O26 Sign-out wipes the run and no device facts are written to the progress file; the next listener starts fresh.
 import type { Storage } from './app.contract.d.ts';
 import { complete, generalEdition, localWriter, FAILED_LINE, TIMED_OUT_LINE, type Edition, type Writer, editionLines } from './edition-writer.ts';
