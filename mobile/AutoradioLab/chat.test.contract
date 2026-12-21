@@ -4,6 +4,9 @@
 // Failure list, written first:
 //  C1 the launcher has no Mode band or menu-mode-* rows (no Manual chat, Live voice, Radio or Rooms stub); focusing the field
 //     signed out leaves layer == "" and mounts no chat surface.
+//  C3 focusing the field (signed out here) opens no modal: the lens grows upward with the tools strip, the full-screen chat's own controls
+//     (Expand needs an account) stay away, and the field row keeps Send. With an account (not on the web host) the strip also holds Expand,
+//     Dictate and Attach, and only Expand opens the full-screen chat: pinned in chat.test.ts H5/H7.
 //  C2 typing in the bar signed out keeps the draft in the field, offers Send, and mounts no chat-only controls until signed in.
 test "C1 the launcher has no Mode band and signed-out focus does not open chat"
   clock data
@@ -42,4 +45,22 @@ test "C2 typing in the bar keeps the draft and mounts no chat-only controls sign
   expect tree missing "chat-dictate"
   expect tree missing "chat-attach"
   expect tree missing "chat-target-menu"
+  expect tree missing "bar-expand-chat"
+  expect no failures
+
+test "C3 focusing the field opens no chat surface and grows the lens upward with the tools strip"
+  clock data
+  expect tree missing "bar-tools"
+  type "bar-field" "hello"
+  clock settle
+  expect state barFocused == true
+  expect state layer == ""
+  expect tree missing "chat-surface"
+  expect tree has "bar-tools"
+  expect tree has "bar-mic"
+  expect tree has "bar-field"
+  expect tree has "bar-send"
+  expect tree has "bar-play"
+  expect tree missing "bar-expand-chat"
+  expect tree missing "bar-collapse-chat"
   expect no failures

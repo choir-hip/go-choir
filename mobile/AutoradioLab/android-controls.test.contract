@@ -9,4 +9,6 @@ test "A1 a host with no row answers every op: the bar is as it was"
   type "bar-field" "what is this"
   expect state sendOffered == true
   expect tree has "bar-send"
-  expect tree missing "bar-mic"
+  // focused, the voice button moves up into the tools strip; the field keeps the row
+  expect tree has "bar-tools"
+  expect tree has "bar-mic"

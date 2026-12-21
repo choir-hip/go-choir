@@ -25,8 +25,7 @@ const RULE = 'signrule/sign-rule.contract';
 const SIGNED_IN_LINES: Record<string, string[]> = {
   'account.contract': ['the key that asks `acs` again (an input of the account state, no sheet)'],
   'members-consent.contract': ['the key that asks the consent words again', 'the key that asks the microphone permission again'],
-  'members-bar.contract': ['barFocus opens the chat surface only when signed in'],
-  'members-chat.contract': ['chatSend sends choirAsk only when signed in', 'chatSkillsLoad refreshes the cached skill list only when signed in'],
+  'members-chat.contract': ['composerTools: the compact bar offers Expand, Dictate and Attach only when signed in (a boolean for the bar, no sheet)', 'chatDraftRestore puts the saved draft back only when signed in', 'chatSaveDraft saves the draft only when signed in', 'chatClearDraft clears the saved draft after a send only when signed in', 'chatSend sends choirAsk only when signed in', 'chatSkillsLoad refreshes the cached skill list only when signed in'],
   'members-mail.contract': ['askMail sends choirAsk only when signed in'],
   'members-notebook.contract': ['out of scope: passed to the notebook source as a boolean'],
   'members-onboarding.contract': ['obOfferTask: asks the onboarding module to offer the first run (no sheet)'],
@@ -86,7 +85,7 @@ describe('the sign-in sheet rule', () => {
     const spine = readFileSync(join(here, 'spine.contract'), 'utf8');
     // the three sites that send an ask or open a URL in the bar: signed in only
     expect(spine).toMatch(/if au\.signedIn and askLink != ""\n\s+send qm = queueAct\("openWeb", askLink\)/);
-    expect(spine).toMatch(/if au\.signedIn and askLink == ""\n\s+if layer == "chat"\n\s+chatSend\(\)\n\s+else if canAsk\n\s+send acct = choirAsk\(text=askText, aim=pg\.top\)/);
+    expect(spine).toMatch(/if au\.signedIn and askLink == ""\n\s+if layer == "chat"\n\s+chatSend\(\)\n[\s\S]*?else if canAsk\n\s+send acct = choirAsk\(text=askText, aim=pg\.top\)/);
     expect(readFileSync(join(here, 'members-mail.contract'), 'utf8')).toMatch(/if au\.signedIn\n\s+send acct = choirAsk\(text=q, aim=pg\.top\)/);
   });
 
@@ -111,12 +110,18 @@ describe('the sign-in sheet rule', () => {
       'if au.signedIn and askLink != ""',
       'send qm = queueAct("openWeb", askLink)',
       'ask = ""',
-      'if au.signedIn and askLink == ""',
+      'chatClearDraft()',
+      'else if au.signedIn and askLink == ""',
       'if layer == "chat"',
+      'chatSend()',
+      'else if chatSendPlanRes.kind == "picker"',
+      'chatOpen()',
+      'else if chatSendPlanRes.kind == "local" or chatSendPlanRes.kind == "blocked" or chatSendPlanRes.macroSlug != "" or chat.attachments.length > 0',
       'chatSend()',
       'else if canAsk',
       'send acct = choirAsk(text=askText, aim=pg.top)',
       'ask = ""',
+      'chatClearDraft()',
     ]);
   });
 

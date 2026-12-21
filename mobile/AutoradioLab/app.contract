@@ -144,6 +144,7 @@ component Autoradio
     simplexOn
     ri
     typing
+    barFocused
     barFocus
     barBlur
     setSpeed
@@ -603,7 +604,10 @@ component Autoradio
     // ---- K18 G2a: full-screen chat surface, composer tools, skill macros ----
     chat
     chatSendNote
+    chatOpen
+    chatCollapse
     chatClose
+    composerTools
     chatTargetToggle
     chatPickTarget
     chatPickMacro

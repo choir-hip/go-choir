@@ -646,7 +646,7 @@ the continuous math-hop visual simply because a sheet opened.
 **States and layout:**
 
 - Extend `spine.contract` layer values: `""` (page), `"launcher"` (menu
-  sheet), `"chat"` (full-screen chat surface). `barFocus` on `bar-field`
+  sheet), `"chat"` (full-screen chat surface). (Superseded 2026-12-21: `barFocus` no longer opens the chat; it grows the lens upward with a tools strip and only Expand opens it, see `docs/changes/2026-12-21-autoradio-compact-chat-bar.md`.) `barFocus` on `bar-field`
   sets `layer = "chat"` when signed-in/asked (signed-out focus still opens
   the existing sign-in gate sheet, preserving `keyGate` behavior); focusing
   does not send anything. `hideLayer`/`chatClose` collapses to the page;

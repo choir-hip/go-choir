@@ -6,8 +6,10 @@
 //
 // Explicit controls, no hidden gestures (no hold, no drag):
 //   the mark       tap opens and closes the menu layer (the web's button). One job; Simplex is not driven by it.
-//   the field      "Ask about this page...", aimed at the page in front (its address goes with the turn).
-//   the microphone tap to start talking, tap again to send (the lens says "Listening" plainly while it is open).
+//   the field      "Ask about this page...", aimed at the page in front (its address goes with the turn). Focusing it opens nothing: the lens
+//                  grows upward in place and shows a tools strip above the field (Expand, Live voice, Dictate, Attach), and the short answer
+//                  stays on the page above the lens. Only Expand opens the full-screen chat (owner, 2026-12-21).
+//   the microphone tap to start talking, tap again to send (the lens says "Listening" plainly while it is open; focused, it is in the strip).
 //   play / pause   the radio; when nothing is loaded it starts the edition.
 // For a document in the Reader or an embedded web page the lens carries one more line at its top, the content row (content.contract),
 // and the page above it takes the whole screen (owner, 2026-11-16).
@@ -15,7 +17,7 @@
 // words as heard, the holding line, a revision, an error, the setup state, or the aim while typing. A quiet count
 // ("Story · 7 in the deck") sits just above the lens. The menu sheet rises from the lens, above it, so the bar stays visible and usable under it.
 // testIds: bar-stack, bar, bar-mark, bar-field, bar-mic, bar-send, bar-play, bar-text, bar-aim, bar-setup, bar-yield, bar-progress,
-// page-indicator, content-row (content.contract), bar-answer, bar-asked, bar-answer-text, bar-answer-working, bar-answer-note, bar-answer-retry, bar-answer-cancel, bar-answer-close.
+// page-indicator, content-row (content.contract), bar-tools, bar-expand-chat, bar-collapse-chat, chat-dictate, chat-attach, bar-answer, bar-asked, bar-answer-text, bar-answer-working, bar-answer-note, bar-answer-retry, bar-answer-cancel, bar-answer-close.
 use Theme, PageList, RadioInfo, Onboarding from "@choir/autoradio"
 use ReaderAimInfo from "./reader-types.contract"
 use BarInfo from "./bar-types.contract"
@@ -83,9 +85,12 @@ component BarShell
     layer: string
     readingFullOn: bool
     typing: bool
+    barFocused: bool
     opsKnown: bool
     canAsk: bool
     canHandsFree: bool
+    composerTools: bool
+    chatSendNote: string
     canTalkCancel: bool
     sendOffered: bool
     ask: string
@@ -107,6 +112,8 @@ component BarShell
     chatDictateToggle: action
     chatRemoveAttachment: action
     chatPick: action
+    chatOpen: action
+    chatCollapse: action
     openPage: action
     answerRetry: action
     answerDismiss: action
@@ -125,6 +132,9 @@ component BarShell
   // the turn (`aim=`), unchanged.
   derive aim = canAsk ? "Ask about this page…" : (opsKnown ? "Open a web address…" : "")
   derive aimTitle = topAddr == "paper:front" ? "Front page" : ((raim.address == pg.top and raim.blockId != "") ? raim.label : frontName)
+  // The tools strip: shown above the field while the field has the keyboard or the full-screen chat is open (the same strip in both).
+  derive toolsOn = barFocused or layer == "chat"
+  derive toolsShown = toolsOn and (composerTools or canHandsFree)
   derive onSetup = pg.top == "onboarding:setup"
   derive setupLine = ob.step == "topics" ? "Choose your topics" : (ob.step == "setup" ? "Setting up the voice…" : (ob.step == "mic" ? "Check the microphone" : (ob.step == "hearing" ? "Check that you can hear me" : (ob.step == "ready" ? "Voice is set up" : (ob.step == "writing" ? "Writing your edition…" : (ob.step == "done" ? "Your edition is ready" : "Voice setup"))))))
   // What the line above the controls shows. On the Autoradio page the now-playing line is redundant (the page is what it opens), so it is not drawn there.
@@ -279,8 +289,8 @@ component BarShell
           row gap=6 align-items="center" animation=enter -exact-exit-animation=leave padding-left=4
             image "symbol:alert" color=th.danger
             text bi.text testId="bar-text" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg line-clamp=3 flex=1
-        // ---- the expanded chat composer (layer "chat"): attachments, macro chip and dictation line above the field
-        if layer == "chat" and chat.attachments.length > 0
+        // ---- the composer's state, in the compact bar as in the full-screen chat: attachments, macro chip, send note and dictation line above the field
+        if composerTools and chat.attachments.length > 0
           row flex-wrap="wrap" gap=8 align-items="center" width="100%" padding="0px 4px" box-sizing="border-box"
             for att, i in chat.attachments key=att.title
               row testId=`chat-attachment-${i}` align-items="center" gap=4 min-height=32
@@ -289,15 +299,42 @@ component BarShell
                   text att.note font-family=th.fontLabel font-size="-exact-caption2" color=th.danger line-clamp=1
                 button press=chatRemoveAttachment(i) testId=`chat-attachment-remove-${i}` appearance="none" aria-label=`Remove ${att.title}`
                   text "Remove" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
-        if layer == "chat" and chat.attachmentNote != ""
+        if composerTools and chat.attachmentNote != ""
           text chat.attachmentNote testId="chat-attachment-note" font-family=th.fontLabel font-size="-exact-caption2" color=th.muted padding-left=4 line-clamp=2
-        if layer == "chat" and chat.macroSlug != ""
+        if composerTools and toolsOn and chat.macroSlug != ""
           row testId="chat-macro" align-items="center" gap=6 padding="0px 4px"
             text chat.macroLabel font-family=th.fontLabel font-size="-exact-caption2" color=th.accent
             if chat.macroTarget != ""
               text chat.macroTarget font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
-        if layer == "chat" and (chat.dictStatus != "idle" or chat.dictLine != "")
+        if composerTools and layer == "" and toolsOn and chatSendNote != ""
+          text chatSendNote testId="chat-note-compact" font-family=th.fontLabel font-size="-exact-caption2" color=th.muted padding-left=4 line-clamp=2
+        if composerTools and (chat.dictStatus != "idle" or (toolsOn and chat.dictLine != ""))
           text chat.dictLine testId="chat-dictation" font-family=th.fontLabel font-size="-exact-caption2" color=(chat.dictError != "" ? th.danger : th.muted) padding-left=4 line-clamp=2
+        // ---- the tools strip: one row above the field, inside the lens (the lens grows upward; nothing opens). Every button keeps the field's
+        // focus (`retainFocus`), so a press lands before the strip could fold away.
+        if toolsShown
+          row testId="bar-tools" align-items="center" justify-content="space-between" gap=4 width="100%" padding="0px 4px" box-sizing="border-box"
+            if composerTools and layer != "chat"
+              button testId="bar-expand-chat" press=chatOpen retainFocus=true appearance="none" min-width="3.25rem" height=48 aria-label="Expand the chat to full screen"
+                column height=48 align-items="center" justify-content="center"
+                  text "Expand" font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=th.accent
+            if composerTools and layer == "chat"
+              button testId="bar-collapse-chat" press=chatCollapse retainFocus=true appearance="none" min-width="3.25rem" height=48 aria-label="Fold the chat back into the bar"
+                column height=48 align-items="center" justify-content="center"
+                  text "Compact" font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=th.accent
+            if canHandsFree
+              button testId="bar-mic" press=micTap retainFocus=true appearance="none" width="3.25rem" height=48 aria-label=(micOn ? "Live voice on. Turn it off" : "Live voice off. Turn it on")
+                box position="relative" width="3.25rem" height=48
+                  if micOn or heardNow
+                    box position="absolute" top=0 left=14 right=14 height=2 background-color=th.accent pointer-events="none"
+                      animation=(heardNow and still == false ? "barPulse 1.4s ease-in-out infinite" : "none")
+                  BarGlyph(glyph="mic", caption="Live voice", on=micOn)
+            if composerTools
+              button testId="chat-dictate" press=chatDictateToggle retainFocus=true appearance="none" width="3.25rem" height=48 aria-label=(chat.dictActive ? "Stop dictating" : "Dictate")
+                BarGlyph(glyph="mic", caption=(chat.dictActive ? "Stop" : "Dictate"), on=chat.dictActive)
+              button testId="chat-attach" press=chatPick retainFocus=true appearance="none" width="3.25rem" height=48 aria-label="Attach a file"
+                column height=48 align-items="center" justify-content="center"
+                  text "Attach" font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=th.accent
         // ---- the controls
         row align-items="center" gap=6
           button testId="bar-mark" press=toggleLauncher appearance="none" width=48 height=48 aria-label=(layer == "menu" ? "Close the menu" : "Open the menu")
@@ -314,25 +351,12 @@ component BarShell
           if typing and sendOffered
             button testId="bar-send" press=sendAsk retainFocus=true appearance="none" width="3.25rem" height=48 aria-label="Send"
               BarGlyph(glyph="send", caption="Send", on=true)
-          if typing == false and canHandsFree
-            button testId="bar-mic" press=micTap appearance="none" width="3.25rem" height=48 aria-label=(layer == "chat" ? (micOn ? "Live voice on. Turn it off" : "Live voice off. Turn it on") : (micOn ? "Hands-free on. Turn it off" : "Hands-free off. Turn it on"))
+          if toolsOn == false and canHandsFree
+            button testId="bar-mic" press=micTap appearance="none" width="3.25rem" height=48 aria-label=(micOn ? "Hands-free on. Turn it off" : "Hands-free off. Turn it on")
               box position="relative" width="3.25rem" height=48
                 if micOn or heardNow
                   box position="absolute" top=0 left=14 right=14 height=2 background-color=th.accent pointer-events="none"
                     animation=(heardNow and still == false ? "barPulse 1.4s ease-in-out infinite" : "none")
-                BarGlyph(glyph="mic", caption=(layer == "chat" ? "Live voice" : (micOn ? "Voice on" : "Voice off")), on=micOn)
-          if typing and layer == "chat" and canHandsFree
-            button testId="bar-mic" press=micTap appearance="none" width="3.25rem" height=48 aria-label=(micOn ? "Live voice on. Turn it off" : "Live voice off. Turn it on")
-              box position="relative" width="3.25rem" height=48
-                if micOn or heardNow
-                  box position="absolute" top=0 left=14 right=14 height=2 background-color=th.accent pointer-events="none"
-                    animation=(heardNow and still == false ? "barPulse 1.4s ease-in-out infinite" : "none")
-                BarGlyph(glyph="mic", caption="Live voice", on=micOn)
-          if layer == "chat"
-            button testId="chat-dictate" press=chatDictateToggle appearance="none" width="3.25rem" height=48 aria-label=(chat.dictActive ? "Stop dictating" : "Dictate")
-              BarGlyph(glyph="mic", caption=(chat.dictActive ? "Stop" : "Dictate"), on=chat.dictActive)
-          if layer == "chat"
-            button testId="chat-attach" press=chatPick appearance="none" width="3.25rem" height=48 aria-label="Attach a file"
-              text "Attach" font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=th.accent
+                BarGlyph(glyph="mic", caption=(micOn ? "Voice on" : "Voice off"), on=micOn)
           button testId="bar-play" press=radioPlay appearance="none" width="3.25rem" height=48 aria-label=playLabel
             BarGlyph(glyph=(isPlaying ? "pause" : "play"), caption=playWord, on=isPlaying)

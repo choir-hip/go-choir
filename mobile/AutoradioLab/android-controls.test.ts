@@ -103,7 +103,8 @@ describe('a control is offered only when its op is answered', () => {
   test('K4 each control is drawn only when its op is answered', () => {
     expect(radio).toContain('if rp.onAir and canSpeed');
     expect(bar).toContain('if typing and sendOffered');
-    expect(bar).toContain('if typing == false and canHandsFree');
+    expect(bar).toContain('if toolsOn == false and canHandsFree');
+    expect(bar).toContain('if canHandsFree\n              button testId="bar-mic" press=micTap retainFocus=true');
     expect(bar).toContain('if canTalkCancel\n                button press=micCancel');
     
     expect(bar).toContain('if lineMode == "aim" and canAsk');
@@ -117,7 +118,7 @@ describe('a control is offered only when its op is answered', () => {
     const send = spine.slice(i, j);
     expect(send).toContain('if askGate != "" and (canAsk or askLink != "")\n      gate = askGate');
     expect(send).toContain('if au.signedIn and askLink != ""\n      send qm = queueAct("openWeb", askLink)\n      ask = ""');
-    expect(send).toContain('if au.signedIn and askLink == ""\n      if layer == "chat"\n        chatSend()\n      else if canAsk\n        send acct = choirAsk(text=askText, aim=pg.top)\n        ask = ""');
+    expect(send).toContain('if au.signedIn and askLink == ""\n      if layer == "chat"\n        chatSend()\n      else if chatSendPlanRes.kind == "picker"\n        chatOpen()\n      else if chatSendPlanRes.kind == "local" or chatSendPlanRes.kind == "blocked" or chatSendPlanRes.macroSlug != "" or chat.attachments.length > 0\n        chatSend()\n      else if canAsk\n        send acct = choirAsk(text=askText, aim=pg.top)\n        ask = ""');
     expect(send.match(/ask = ""/g)?.length).toBe(2);
     expect(spine).toContain('derive sendOffered = canAsk or askUrl != ""');
   });

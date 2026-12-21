@@ -9,9 +9,13 @@
 //     any non-ready attachment blocks the send.
 //  H4 chatView maps conversation entries to thread turns, labels the addressee/status, shows the active macro chip only for a known cached skill,
 //     groups skills for the picker, and exposes dictation/attachment notes.
-//  H5 the contract wiring: layer == "chat" unfolds on signed-in focus (closing the menu) and closes explicitly; the launcher has no Mode rows;
+//  H5 the contract wiring: focusing the bar never opens the full-screen chat (owner, 2026-12-21): the lens grows upward in place and shows a
+//     tools strip (Expand, Live voice, Dictate, Attach, all `retainFocus`) above the field; layer == "chat" opens only from Expand and folds back
+//     to the compact bar from Compact or closes from chat-close; the launcher has no Mode rows;
 //     the chat surface shows To: <addressee> and only real addressees; bar has the attachment chips, macro chip, dictation row/button, bar-send and bar-mic;
 //     account.ts wipes drafts and the skills cache on sign-out.
+//  H7 the compact bar's send: from layer "" a signed-in ask goes through choirAsk (or chatSend when a macro, a local command or an attachment is
+//     present, and the full chat opens for the /skill-macros picker), clears the field and stays compact, so the short answer shows in `bar-answer`.
 //  H6 a real wipeAll (WIPES) removes both app:/data/chat-drafts.json and app:/data/skills-cache.json and clears their memory.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -204,7 +208,23 @@ describe('contract wiring and sign-out wipe', () => {
     expect(membersChat).toContain('layer = "chat"');
     expect(membersChat).toContain('action chatClose');
     expect(membersChat).not.toContain('chatMode');
-    expect(membersBar).toMatch(/action barFocus\n\s+barFocused = true\n\s+if au\.signedIn and layer != "chat"\n\s+chatOpen\(\)/);
+    // focus opens nothing: it only marks the field focused, puts the menu away and restores the saved draft; blur saves the draft
+    expect(membersBar).toMatch(/action barFocus\n    barFocused = true\n    if layer == "menu"\n      layer = ""\n    chatDraftRestore\(\)\n  action barBlur\n    barFocused = false\n    chatSaveDraft\(\)\n/);
+    const focusBody = membersBar.slice(membersBar.indexOf('action barFocus'), membersBar.indexOf('action barBlur'));
+    expect(focusBody).not.toContain('chatOpen');
+    expect(focusBody).not.toContain('layer = "chat"');
+    expect(membersChat).toContain('action chatCollapse\n    layer = ""');
+    expect(membersChat).toContain('action chatDraftRestore\n    if au.signedIn and ask == ""');
+    // stale drafts must never resurrect after a compact send when Expand is tapped
+    expect(membersChat).toContain('action chatClearDraft\n    if au.signedIn\n      send chatDraftM = chatDraftSave(chatTarget, "", signedOutTick)');
+    const openBody = membersChat.slice(membersChat.indexOf('action chatOpen'), membersChat.indexOf('action chatDraftApplied'));
+    expect(openBody).toContain('if wasFocused == false');
+    expect(openBody).not.toContain('send chatDraftM = chatDraftLoad');
+    const sendBody = membersChat.slice(membersChat.indexOf('action chatSend'));
+    expect((sendBody.match(/chatClearDraft\(\)/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    const askSendBody = spine.slice(spine.indexOf('action sendAsk'), spine.indexOf('derive micOn'));
+    expect((askSendBody.match(/chatClearDraft\(\)/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect(chatC).toContain('+ 200px)');
     expect(spine).toContain('chatSend');
     expect(app).toContain('members "./members-chat.contract"');
     expect(app).toContain('ChatSurface()');
@@ -220,12 +240,47 @@ describe('contract wiring and sign-out wipe', () => {
     expect(bar).not.toContain('rooms');
     expect(bar).not.toContain('chat.mode');
     for (const id of ['chat-dictate', 'chat-attachment-', 'chat-macro', 'chat-dictation', 'chat-pick-input', 'bar-send', 'bar-mic']) expect(bar + chatC).toContain(id);
-    expect(bar).toContain('caption=(layer == "chat" ? "Live voice"');
-    expect(bar).toContain('if layer == "chat"');
+    // the tools strip: one row above the field, inside the lens; every button keeps the field's focus so a press lands
+    const strip = bar.slice(bar.indexOf('testId="bar-tools"'), bar.indexOf('        // ---- the controls'));
+    expect(bar).toContain('derive toolsOn = barFocused or layer == "chat"');
+    for (const id of ['bar-expand-chat', 'bar-collapse-chat', 'bar-mic', 'chat-dictate', 'chat-attach']) {
+      expect(strip).toMatch(new RegExp(`button testId="${id}" press=\\w+ retainFocus=true`));
+    }
+    expect(strip).toContain('press=chatOpen');
+    expect(strip).toContain('press=chatCollapse');
+    expect(strip).toContain('caption="Live voice"');
+    // the field row is Mark, field, Send (while typing), voice only while the strip is away, and Play: nothing crowds the field
+    const row = bar.slice(bar.indexOf('        // ---- the controls'));
+    expect(row).not.toContain('chat-dictate');
+    expect(row).not.toContain('chat-attach');
+    expect(row).toContain('if toolsOn == false and canHandsFree');
+    expect(row).toContain('if typing and sendOffered');
+    // attachments, macro chip and the dictation line are the compact bar's too, not only the full-screen chat's
+    expect(bar).toContain('if composerTools and chat.attachments.length > 0');
+    expect(bar).not.toMatch(/if layer == "chat" and (chat\.attachments|chat\.macroSlug|\(chat\.dictStatus)/);
+    // the compact answer card stays up while the field is focused
+    expect(bar).toContain('if bi.answerState != "" and layer == "" and onbd == false');
+    expect(membersChat).toContain('task chatDictTimer when chatDict.active key=dictTick');
     expect(account).toContain('wipeChatDrafts');
     expect(account).toContain('wipeSkillsCache');
     expect(account).toContain('DRAFTS_FILE');
     expect(account).toContain('SKILLS_CACHE_FILE');
+  });
+  test('H7 the compact bar sends through choirAsk and stays compact; attachments, macros and the picker route through the chat plan', () => {
+    const spine = read('spine.contract');
+    const membersChat = read('members-chat.contract');
+    const send = spine.slice(spine.indexOf('  action sendAsk'), spine.indexOf('\n  //', spine.indexOf('  action sendAsk')));
+    expect(send).toContain('else if chatSendPlanRes.kind == "picker"\n        chatOpen()');
+    expect(send).toContain('chat.attachments.length > 0\n        chatSend()');
+    expect(send).toContain('else if canAsk\n        send acct = choirAsk(text=askText, aim=pg.top)\n        ask = ""');
+    // no branch of the compact send raises the full-screen chat except the picker, and none sets the layer
+    expect(send).not.toContain('layer = "chat"');
+    // chatSend clears the draft and attachments and leaves the layer alone
+    const chatSend = membersChat.slice(membersChat.indexOf('  action chatSend'), membersChat.indexOf('  // Fetch the cached list'));
+    expect(chatSend).not.toContain('layer =');
+    expect(chatSend).toContain('chatClearAttachments()');
+    // the compact bar loads the cached skills so a /macro works without the full-screen chat
+    expect(membersChat).toContain('task chatSkillsLoad when (layer == "chat" or barFocused) and au.signedIn');
   });
   test('H6 wipeAll removes drafts and skills cache and clears their memory', async () => {
     await chatDraftSave('desk:autoradio', 'old account draft', storage);

@@ -24,7 +24,7 @@ component ChatSurface
     chatPicked: action
     answerRetry: action
   view
-    column testId="chat-surface" position="absolute" left=0 right=0 top=0 bottom="calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)" z-index=10
+    column testId="chat-surface" position="absolute" left=0 right=0 top=0 bottom="calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 200px)" z-index=10
       background-color=th.paper box-shadow=th.shadow2 border-bottom-left-radius=th.radiusCard border-bottom-right-radius=th.radiusCard overflow="hidden"
       padding-top="env(safe-area-inset-top)" box-sizing="border-box"
       animation=(th.reducedMotion ? "none" : `chatSurfaceIn ${th.motionEnterMs}ms ease-out both`)

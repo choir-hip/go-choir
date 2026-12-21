@@ -36,20 +36,39 @@ members Autoradio
 
   resource chat = chatView(layer, ask, chatTarget, chatPickerQuery, chatPickerOn, chatTargetMenuOn, chatSkills, chatAtts, chatDict, cv, signedOutTick) as shape ChatInfo else empty()
 
-  // Opening and closing the surface. barFocus opens it whenever signed in (closing the menu if it was open); chat-close collapses it.
+  // Signed in: the compact bar's tools strip offers Expand, Dictate and Attach (a plain boolean for the bar; no sheet hangs on it).
+  derive composerTools = au.signedIn
+
+  // Opening and closing the surface. Only the Expand button opens it (focus never does); Compact folds it back into the bar, chat-close puts it away.
   action chatOpen
+    let wasFocused = barFocused
     layer = "chat"
     barFocused = true
     chatPickerOn = false
     chatTargetMenuOn = false
-    send chatDraftM = chatDraftLoad(chatTarget, signedOutTick)
+    if wasFocused == false
+      chatDraftRestore()
   action chatDraftApplied
     let loadedText = match chatDraftM { case some(d) => d.text, case none => "" }
     if loadedText != "" and ask == ""
       ask = loadedText
       askCaret = loadedText.length
+  // The draft is the signed-in person's: put back into an empty field when the bar is focused, saved when it loses focus or closes.
+  action chatDraftRestore
+    if au.signedIn and ask == ""
+      send chatDraftM = chatDraftLoad(chatTarget, signedOutTick)
   action chatSaveDraft
-    send chatDraftM = chatDraftSave(chatTarget, ask, signedOutTick)
+    if au.signedIn
+      send chatDraftM = chatDraftSave(chatTarget, ask, signedOutTick)
+  // Explicitly persists an empty draft on send (actions read state from their start, so a send that clears `ask` passes "" directly).
+  action chatClearDraft
+    if au.signedIn
+      send chatDraftM = chatDraftSave(chatTarget, "", signedOutTick)
+  // Back to the compact bar, in place: the words, the attachments and the keyboard stay where they are.
+  action chatCollapse
+    layer = ""
+    chatPickerOn = false
+    chatTargetMenuOn = false
   action chatClose
     chatSaveDraft()
     chatDictateCancel()
@@ -98,7 +117,7 @@ members Autoradio
     send chatAttM = chatAttachmentClear(signedOutTick)
 
   // Dictation into the composer (never sends): single-flight start/stop, cancel discards the capture; the tick only redraws elapsed/partial.
-  task chatDictTimer when chatDict.active and layer == "chat" key=dictTick
+  task chatDictTimer when chatDict.active key=dictTick
     after(1000, chatDictBump)
   action chatDictBump
     dictTick = dictTick + 1
@@ -126,15 +145,17 @@ members Autoradio
       ask = ""
       askCaret = 0
       chatPickerOn = false
-    if planKind == "picker"
+      chatClearDraft()
+    else if planKind == "picker"
       chatPickerOn = true
-    if planKind == "send" and au.signedIn and canAsk
+    else if planKind == "send" and au.signedIn and canAsk
       send acct = choirAsk(text=planWords, aim=pg.top)
       ask = ""
       askCaret = 0
       chatTurnSeq = chatTurnSeq + 1
+      chatClearDraft()
       chatClearAttachments()
 
-  // Fetch the cached list once when the surface opens signed in; on failure the cache stays and offline is shown.
-  task chatSkillsLoad when layer == "chat" and au.signedIn and chatSkills.loaded == false key=`${layer}|${au.signedIn}|${chatSkills.loaded}`
+  // Fetch the cached list once when the surface opens or the bar is focused signed in; on failure the cache stays and offline is shown.
+  task chatSkillsLoad when (layer == "chat" or barFocused) and au.signedIn and chatSkills.loaded == false key=`${layer}|${barFocused}|${au.signedIn}|${chatSkills.loaded}`
     after(1, chatRefreshSkills)

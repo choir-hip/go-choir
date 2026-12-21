@@ -158,12 +158,18 @@ members Autoradio
     if au.signedIn and askLink != ""
       send qm = queueAct("openWeb", askLink)
       ask = ""
-    if au.signedIn and askLink == ""
+      chatClearDraft()
+    else if au.signedIn and askLink == ""
       if layer == "chat"
+        chatSend()
+      else if chatSendPlanRes.kind == "picker"
+        chatOpen()
+      else if chatSendPlanRes.kind == "local" or chatSendPlanRes.kind == "blocked" or chatSendPlanRes.macroSlug != "" or chat.attachments.length > 0
         chatSend()
       else if canAsk
         send acct = choirAsk(text=askText, aim=pg.top)
         ask = ""
+        chatClearDraft()
   // The microphone button is the hands-free switch (owner, 2026-11-15): ON, the microphone is open and turns open and close by
   // themselves; OFF, nothing is heard. One state, OFF at every launch and on until the listener has been quiet for three minutes or taps it off (bi.handsFree, owner 2026-11-16); no tap to talk, no push to talk.
   derive micOn = bi.handsFree
@@ -173,7 +179,7 @@ members Autoradio
   // Turning voice OFF is always allowed; turning it ON is an ask (the microphone, then requests): signed out it opens the sign-in sheet, and the microphone is never requested.
   // The microphone is asked where it is first needed, after one plain line with Not now (micask.ts): unasked shows it, refused shows the declined line; the system prompt follows Continue.
   action micTap
-    if layer == "chat" and micOn == false
+    if micOn == false and chat.dictActive
       chatDictateCancel()
     if micOn or (askGate == "" and dl.hearingReady and micperm.gate == "")
       send up = choirHandsFreeToggle()

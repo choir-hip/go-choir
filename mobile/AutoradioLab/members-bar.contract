@@ -10,16 +10,18 @@ members Autoradio
   mutation rm as shape RadioInfo
   mutation rm2 as shape SettingsAck refreshes rpulse
 
-  // The bar's field has the keyboard: the bar grows, the pages button gives way and Send replaces the voice button.
+  // The bar's field has the keyboard: the bar grows upward in place (its tools strip: Expand, Live voice, Dictate, Attach) and Send replaces
+  // the voice button. Focus never opens anything: the full-screen chat opens only when Expand is tapped (owner, 2026-12-21: "Nothing should
+  // open when you focus the chat"). The menu sheet is put away so it does not sit behind the keyboard; the saved draft is put back in an empty field.
   state barFocused = false
   action barFocus
     barFocused = true
-    if au.signedIn and layer != "chat"
-      chatOpen()
+    if layer == "menu"
+      layer = ""
+    chatDraftRestore()
   action barBlur
     barFocused = false
-    if layer == "chat"
-      chatSaveDraft()
+    chatSaveDraft()
   // Typing is the field focused with words in it (the aim line then shows above, because the placeholder is gone).
   derive typing = barFocused and ask != ""
 
