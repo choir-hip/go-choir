@@ -67,7 +67,10 @@ lives only on the phone.
 
 **Today differs from this (owner, 2026-11-27):** every free account gets
 its own VM, because there are no users yet. The rule above takes effect
-when sign-ups approach what the hosts can hold.
+when sign-ups approach what the hosts can hold. K21 station O1 (2026-12-21)
+builds the rule: a public sign-up is written free (`computer_entitled = 0`)
+and the proxy refuses to create its computer; existing accounts keep theirs and
+an operator or invite entitles a cloud computer. Built on a lane, not deployed.
 
 ## What we arbitrage
 

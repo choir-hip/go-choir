@@ -292,6 +292,16 @@ type User struct {
 	// EmailVerifiedAt is when the address was proven (nil: not yet). Email
 	// sign-in mails only verified addresses.
 	EmailVerifiedAt *time.Time
+	// ComputerEntitled is whether the account may be given a cloud computer
+	// (a Firecracker VM on the host). A public free sign-up is false: it keeps
+	// everything that runs on the phone and never starts a VM. Every account
+	// that existed before the column did, every account the server makes
+	// itself, and every account an operator entitles is true
+	// (computer_entitlement.go).
+	ComputerEntitled bool
+	// ComputerEntitlementSource says why: grandfathered, free, operator or
+	// invited.
+	ComputerEntitlementSource string
 }
 
 // Credential represents a WebAuthn passkey row in the credentials table.
@@ -426,6 +436,13 @@ func (s *Store) bootstrap() error {
 	// so the existing set is known people. Later accounts start unverified.
 	if err := s.migrateEmailVerifiedAt(); err != nil {
 		return fmt.Errorf("migrate email_verified_at: %w", err)
+	}
+
+	// users.computer_entitled: every row that exists when the column is added
+	// reads as entitled (grandfathered), so no existing account loses its
+	// computer. Only a public sign-up writes 0 (computer_entitlement.go).
+	if err := s.migrateComputerEntitlement(); err != nil {
+		return fmt.Errorf("migrate computer_entitled: %w", err)
 	}
 
 	// The waitlist keeps a keyed hash of the source that asked, to bound what
@@ -632,23 +649,25 @@ func (s *Store) CreateUser(id, email string) (*User, error) {
 // GetUserByID returns the user with the given ID, or sql.ErrNoRows.
 func (s *Store) GetUserByID(id string) (*User, error) {
 	return scanUser(s.db.QueryRow(
-		"SELECT id, email, created_at, email_verified_at FROM users WHERE id = ?", id,
+		"SELECT "+userColumns+" FROM users WHERE id = ?", id,
 	))
 }
 
 // GetUserByEmail returns the user with the given email, or sql.ErrNoRows.
 func (s *Store) GetUserByEmail(email string) (*User, error) {
 	return scanUser(s.db.QueryRow(
-		"SELECT id, email, created_at, email_verified_at FROM users WHERE lower(email) = lower(?) ORDER BY created_at LIMIT 1", email,
+		"SELECT "+userColumns+" FROM users WHERE lower(email) = lower(?) ORDER BY created_at LIMIT 1", email,
 	))
 }
 
 func scanUser(row *sql.Row) (*User, error) {
 	u := &User{}
 	var verified sql.NullTime
-	if err := row.Scan(&u.ID, &u.Email, &u.CreatedAt, &verified); err != nil {
+	var entitled int
+	if err := row.Scan(&u.ID, &u.Email, &u.CreatedAt, &verified, &entitled, &u.ComputerEntitlementSource); err != nil {
 		return nil, err
 	}
+	u.ComputerEntitled = entitled != 0
 	if verified.Valid {
 		t := verified.Time
 		u.EmailVerifiedAt = &t
@@ -787,10 +806,10 @@ func (s *Store) CleanExpiredPendingRegistrations() (int64, error) {
 // CreateAccountWithCredential makes the account and its first passkey, with
 // the address marked proved, in one transaction: nothing exists for the address
 // before it commits, and the address's unique index decides a race (the loser
-// gets ErrAddressTaken and leaves nothing). admit, when set, is the host's room
-// decision (host_room.go); it reads the disk and the owners file, not this
-// transaction, so racing finishes are bounded only by the free reading.
-func (s *Store) CreateAccountWithCredential(p *PendingRegistration, c *Credential, admit func() error) error {
+// gets ErrAddressTaken and leaves nothing). The account is the free tier:
+// computer_entitled = 0, so signing up never starts a computer and never waits
+// on the host's room (computer_entitlement.go).
+func (s *Store) CreateAccountWithCredential(p *PendingRegistration, c *Credential) error {
 	now := time.Now().UTC()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -807,16 +826,9 @@ func (s *Store) CreateAccountWithCredential(p *PendingRegistration, c *Credentia
 	if taken > 0 {
 		return ErrAddressTaken
 	}
-	// The host's room (a reading of disk and the owners file, not of this
-	// transaction).
-	if admit != nil {
-		if err := admit(); err != nil {
-			return err
-		}
-	}
 	if _, err := tx.Exec(
-		"INSERT INTO users (id, email, created_at, email_verified_at) VALUES (?, ?, ?, ?)",
-		p.UserID, p.Email, now, now,
+		"INSERT INTO users (id, email, created_at, email_verified_at, computer_entitled, computer_entitlement_source) VALUES (?, ?, ?, ?, 0, ?)",
+		p.UserID, p.Email, now, now, EntitlementSourceFree,
 	); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return ErrAddressTaken

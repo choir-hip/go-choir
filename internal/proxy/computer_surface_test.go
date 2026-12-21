@@ -82,7 +82,14 @@ func TestComputerSurfaceSelectsGuestBytesAfterResolve(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handler, privateKey, _, _ := testProxyEnvWithAuthStore(t)
+	handler, privateKey, _, authStore := testProxyEnvWithAuthStore(t)
+	// The owners are accounts: the free-tier gate reads their entitlement
+	// (CreateUser is entitled), so the fake vmctl sees only the resolve.
+	for _, id := range []string{"owner-a", "owner-b"} {
+		if _, err := authStore.CreateUser(id, id+"@example.com"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	handler.cfg.PlatformShellRoot = shellDir
 	handler.vmctlClient = vmctl.NewClient(ownership.URL)
 

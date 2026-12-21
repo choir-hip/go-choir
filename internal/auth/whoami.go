@@ -50,6 +50,9 @@ type whoamiResponse struct {
 	// Reviewer is true for the reviewer account (demo_account.go): the
 	// app's delete page says the account cannot be deleted from the app.
 	Reviewer bool `json:"reviewer"`
+	// ComputerEntitled is whether the account may have a cloud computer;
+	// false is the free tier (no VM, everything on the phone).
+	ComputerEntitled bool `json:"computer_entitled"`
 }
 
 // HandleWhoami handles GET /auth/whoami for a Bearer API key.
@@ -60,12 +63,14 @@ func (h *Handler) HandleWhoami(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var key *APIKey
+	entitled := false
 	if hasAPIKeyBearer(r) {
 		if token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")); token != "" {
 			ak, err := h.store.GetAPIKeyByHash(r.Context(), hashAPIKeySecret(token))
 			if err == nil && ak != nil && ak.RevokedAt == nil && (ak.ExpiresAt == nil || ak.ExpiresAt.After(time.Now())) {
-				if _, err := h.store.GetUserByID(ak.UserID); err == nil && !h.store.AccountAccessRevoked(ak.UserID) && !h.demoOff(ak.UserID) {
+				if u, err := h.store.GetUserByID(ak.UserID); err == nil && !h.store.AccountAccessRevoked(ak.UserID) && !h.demoOff(ak.UserID) {
 					key = ak
+					entitled = u.ComputerEntitled
 				}
 			}
 		}
@@ -86,5 +91,7 @@ func (h *Handler) HandleWhoami(w http.ResponseWriter, r *http.Request) {
 		Scopes:     scopes,
 		ComputerID: key.ComputerID,
 		Reviewer:   h.IsDemoAccount(key.UserID),
+
+		ComputerEntitled: entitled,
 	})
 }

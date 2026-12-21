@@ -125,16 +125,6 @@ func (h *Handler) HandleRegisterMail(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal error"})
 		return
 	}
-	// The cap refuses a known address too (it is told the same thing; only a new
-	// address is put on the waitlist), before any mail goes out.
-	waitlisted := email
-	if known {
-		waitlisted = ""
-	}
-	if h.refuseIfRegistrationClosed(w, r, "register_mail", emailHash, waitlisted) {
-		return
-	}
-
 	attemptID, err := randomHex(16)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Error: "internal error"})
@@ -297,16 +287,6 @@ func (h *Handler) HandleRegisterBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.allowVerify(hashIP(clientIP(r))) {
 		writeJSON(w, http.StatusTooManyRequests, errorResponse{Error: "too many attempts; try again later"})
-		return
-	}
-	// The room, before the code is spent: a person refused here keeps their
-	// code and tries again when there is room. (An address that has an account
-	// is told the same and is not waitlisted.)
-	waitlisted := email
-	if existing, lerr := h.store.GetUserByEmail(email); lerr == nil && existing != nil {
-		waitlisted = ""
-	}
-	if h.refuseIfRegistrationClosed(w, r, "register_begin", emailHash, waitlisted) {
 		return
 	}
 	want := h.emailCodeHash(req.AttemptID, EmailAttemptPurposeRegister, req.Code)

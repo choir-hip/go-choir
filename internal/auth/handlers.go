@@ -202,12 +202,16 @@ type userInfo struct {
 	Email     string `json:"email"`
 	CreatedAt string `json:"created_at"`
 	Reviewer  bool   `json:"reviewer"`
+	// ComputerEntitled is whether the account may have a cloud computer;
+	// false is the free tier (no VM, everything on the phone).
+	ComputerEntitled bool `json:"computer_entitled"`
 }
 
 func (h *Handler) browserUserInfo(user *User) *userInfo {
 	return &userInfo{
 		ID: user.ID, Email: user.Email, CreatedAt: user.CreatedAt.Format(time.RFC3339),
-		Reviewer: h.IsDemoAccount(user.ID),
+		Reviewer:         h.IsDemoAccount(user.ID),
+		ComputerEntitled: user.ComputerEntitled,
 	}
 }
 
@@ -927,19 +931,10 @@ func (h *Handler) verifyRegistration(w http.ResponseWriter, r *http.Request, bod
 		CreatedAt:       now,
 	}
 	if pending != nil {
-		// The account, its passkey and the proof of its address, in one transaction.
-		// The room is decided in this transaction: ceremonies begun with room
-		// must not all finish without it.
-		if err := h.store.CreateAccountWithCredential(pending, dbCred, h.room.admit); err != nil {
-			if errors.Is(err, ErrRegistrationClosed) || errors.Is(err, ErrRoomUnreadable) {
-				// The ceremony is not spent: keep the pending challenge so the
-				// same passkey answer is accepted when there is room.
-				if rerr := h.store.SavePendingRegistration(pending); rerr != nil {
-					log.Printf("[auth] operation=register_finish user_id=%s result=warning step=restore_pending error=%q", user.ID, rerr)
-				}
-				h.refuseRoomError(w, r, "register_finish", hashEmail(user.Email), user.Email, err)
-				return nil, nil, false
-			}
+		// The account, its passkey and the proof of its address, in one
+		// transaction. A sign-up is the free tier and holds no computer, so it
+		// does not wait on the host's room (computer_entitlement.go).
+		if err := h.store.CreateAccountWithCredential(pending, dbCred); err != nil {
 			if errors.Is(err, ErrAddressTaken) {
 				log.Printf("[auth] operation=register_finish user_id=%s result=refused reason=address_taken", user.ID)
 				writeJSON(w, http.StatusConflict, errorResponse{Error: "email already registered"})

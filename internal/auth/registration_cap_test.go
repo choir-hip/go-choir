@@ -11,32 +11,23 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/hostroom"
 )
 
-// Sign-up is bounded by what the host can hold: free disk, less the reserve,
-// less the room already promised to accounts that have no computer yet, must
-// fit one more computer (internal/hostroom). The decision is made inside the
-// transaction that makes the account. Failure modes guarded, written before
-// the code:
-//  1. (retired 2026-11-24) two finishes both taking the last place: an
-//     account with no computer holds nothing (owner: "dont count any account
-//     without a computer"), so finishes racing before their computers exist
-//     are bounded only by the free reading, a named residual;
-//  2. a missing, stale or unreadable reading admitting anyone (closed, never
-//     open), at the mail, the begin and the finish alike;
-//  3. an account that already has a passkey being closed out of signing in;
-//  4. a refused sign-up leaving a user, a key or a passkey behind;
-//  5. an account with no computer holding room, or a computer that exists
+// The host's room (internal/hostroom) no longer bounds sign-up: a public
+// sign-up is the free tier and holds no computer (computer_entitlement.go).
+// The room bounds entitling an account to a cloud computer instead, because a
+// computer is what takes disk. The room arithmetic keeps its guards, written
+// before the code:
+//  1. a missing, stale or unreadable reading admitting a computer (closed,
+//     never open);
+//  2. an account with no computer holding room, or a computer that exists
 //     not holding the gap to a footprint;
-//  6. the waitlist keyed by a spelling (two spellings, two rows), unbounded
-//     for a stranger (a whole IPv6 /64 is one source), kept past its TTL when
-//     nobody is refused any more, or a refused person told they are listed
-//     when the row was not kept;
-//  7. a backlog of records with no computer (898 on staging, unproved or
-//     not) holding a footprint each, so that they close sign-up for everyone;
-//  8. the promise released when a computer appears, while its disk is a
+//  3. the promise released when a computer appears, while its disk is a
 //     fraction of the footprint it grows to (the room then grows as computers
 //     open);
-//  9. no room plan configured, or a partial one, leaving sign-up unbounded
-//     (every environment closes; dev and tests give a plan).
+//  4. no room plan configured, or a partial one, admitting anyone;
+//  5. the waitlist keyed by a spelling (two spellings, two rows), unbounded
+//     for a stranger (a whole IPv6 /64 is one source), or kept past its TTL;
+// and, new with K21 O1:
+//  6. a free sign-up waiting on the room, or left without a recorded tier.
 
 const gib = uint64(1) << 30
 
@@ -114,93 +105,78 @@ func addPasskey(t *testing.T, h *Handler, userID, email string) {
 	}
 }
 
-// Failure 9: a handler with no plan, or a plan that did not load whole,
-// refuses sign-up in every environment; sign-in is unaffected.
-func TestNoRoomPlanClosesSignUpEverywhere(t *testing.T) {
-	for name, room := range map[string]*hostRoom{
-		"no plan":      newHostRoom(nil, "/x/auth.db"),
-		"partial plan": newHostRoom(&RoomConfig{Err: "AUTH_ROOM_OWNERS_PATH is missing"}, "/x/auth.db"),
-		"nil room":     nil,
+// Failure 6: a free sign-up does not read the room at all. With no plan, a
+// partial plan, no owners file, a stale one, an unreadable disk or no place
+// left, the mail, the begin and the finish all succeed and the account is
+// written free (computer_entitled = 0).
+func TestFreeSignUpDoesNotWaitOnTheHostsRoom(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, h *Handler){
+		"no plan": func(t *testing.T, h *Handler) { h.room = newHostRoom(nil, "/x/auth.db") },
+		"partial plan": func(t *testing.T, h *Handler) {
+			h.room = newHostRoom(&RoomConfig{Err: "AUTH_ROOM_OWNERS_PATH is missing"}, "/x/auth.db")
+		},
+		"nil room": func(t *testing.T, h *Handler) { h.room = nil },
+		"no owners file": func(t *testing.T, h *Handler) {
+			withRoom(t, h, 300)
+			h.room.ownersPath = filepath.Join(t.TempDir(), "absent.json")
+		},
+		"stale owners file": func(t *testing.T, h *Handler) {
+			f := withRoom(t, h, 300)
+			f.owners(t, time.Now().Add(-10*time.Minute))
+		},
+		"disk unreadable": func(t *testing.T, h *Handler) { withRoom(t, h, 300).broken = true },
+		"no place left":   func(t *testing.T, h *Handler) { withRoom(t, h, 100) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := appEnv(t)
-			h.room = room
-			rec := registerBeginFor(t, h, "closed@example.com")
-			if rec.Code != http.StatusServiceUnavailable {
-				t.Fatalf("sign-up with %s = %d %s, want 503", name, rec.Code, rec.Body.String())
+			setup(t, h)
+			email := "free-" + hashEmail(name)[:8] + "@example.com"
+			if rec := createAccount(t, h, email, newSoftPasskey(t), testOrigin); rec.Code != http.StatusOK {
+				t.Fatalf("free sign-up with %s = %d %s, want 200", name, rec.Code, rec.Body.String())
 			}
-			var users int
-			_ = h.store.db.QueryRow("SELECT COUNT(*) FROM users").Scan(&users)
-			if users != 0 {
-				t.Fatalf("a refused sign-up left %d users", users)
+			u, err := h.store.GetUserByEmail(email)
+			if err != nil {
+				t.Fatal(err)
 			}
-		})
-	}
-}
-
-// Failures 2 and 4: no reading, a stale reading and an unreadable disk close
-// every step, and nothing is left behind.
-func TestAMissingOrStaleReadingClosesSignUp(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		spoil func(t *testing.T, h *Handler, f *roomFixture)
-	}{
-		{"no owners file", func(t *testing.T, h *Handler, f *roomFixture) {
-			h.room.ownersPath = filepath.Join(t.TempDir(), "absent.json")
-		}},
-		{"stale owners file", func(t *testing.T, h *Handler, f *roomFixture) { f.owners(t, time.Now().Add(-10*time.Minute)) }},
-		{"disk unreadable", func(t *testing.T, h *Handler, f *roomFixture) { f.broken = true }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := appEnv(t)
-			f := withRoom(t, h, 300)
-			tc.spoil(t, h, f)
-			rec := registerBeginFor(t, h, "closed@example.com")
-			if rec.Code != http.StatusServiceUnavailable {
-				t.Fatalf("begin with no reading = %d %s, want 503", rec.Code, rec.Body.String())
-			}
-			var users, keys int
-			_ = h.store.db.QueryRow("SELECT COUNT(*) FROM users").Scan(&users)
-			_ = h.store.db.QueryRow("SELECT COUNT(*) FROM api_keys").Scan(&keys)
-			if users != 0 || keys != 0 {
-				t.Fatalf("a refused sign-up left %d users and %d keys", users, keys)
+			if u.ComputerEntitled || u.ComputerEntitlementSource != EntitlementSourceFree {
+				t.Fatalf("a public sign-up is entitled=%t source=%q, want free", u.ComputerEntitled, u.ComputerEntitlementSource)
 			}
 		})
 	}
 }
 
-// Failures 3, 4 and the finish: begun while there is room, finished after it
-// is gone; the person who has an account still signs in.
-func TestFinishRefusesWhenTheRoomWentAndSignInStillWorks(t *testing.T) {
+// Failures 1 and 4: a grant asks the room, and an unreadable room refuses it.
+func TestGrantRoomRefusesWithoutAReading(t *testing.T) {
+	t.Setenv("AUTH_ROOM_RESERVE_GIB", "")
+	t.Setenv("AUTH_ROOM_FOOTPRINT_GIB", "")
+	t.Setenv("AUTH_ROOM_OWNERS_PATH", "")
+	if err := RoomAdmitFromEnv(filepath.Join(t.TempDir(), "auth.db")); err == nil {
+		t.Fatal("a grant was admitted with no room plan")
+	}
+	t.Setenv("AUTH_ROOM_RESERVE_GIB", "100")
+	t.Setenv("AUTH_ROOM_FOOTPRINT_GIB", "15")
+	t.Setenv("AUTH_ROOM_OWNERS_PATH", filepath.Join(t.TempDir(), "absent.json"))
+	if err := RoomAdmitFromEnv(filepath.Join(t.TempDir(), "auth.db")); err == nil {
+		t.Fatal("a grant was admitted with no owners file")
+	}
+}
+
+// An account that has an account still signs in with the host full.
+func TestSignInStillWorksWithTheRoomGone(t *testing.T) {
 	h := appEnv(t)
 	f := withRoom(t, h, 160)
 	first := newSoftPasskey(t)
 	if rec := createAccount(t, h, "first@example.com", first, testOrigin); rec.Code != 200 {
 		t.Fatalf("first = %d: %s", rec.Code, rec.Body.String())
 	}
-	// The first account has no computer yet: it holds nothing.
-	second := newSoftPasskey(t)
-	begin := decodeMap(t, registerBeginFor(t, h, "second@example.com"))
-	f.setFree(100) // no room left
-	fin := postJSON(h.HandleAppRegisterFinish, appFinishBody(testApp, second.create(t, begin, testOrigin)))
-	if fin.Code != 403 || decodeMap(t, fin)["code"] != "registration_waitlist" {
-		t.Fatalf("finish with no room = %d: %s", fin.Code, fin.Body.String())
-	}
-	if _, err := h.store.GetUserByEmail("second@example.com"); err == nil {
-		t.Fatal("a refused finish left an account")
-	}
-	var keys int
-	_ = h.store.db.QueryRow("SELECT COUNT(*) FROM api_keys").Scan(&keys)
-	if keys != 1 {
-		t.Fatalf("%d keys, want only the first account's", keys)
-	}
+	f.setFree(100)
 	opts := decodeMap(t, postJSON(h.HandleAppLoginBegin, map[string]string{}))
 	if rec := postJSON(h.HandleAppLoginFinish, appFinishBody(testApp, first.assert(t, opts, testOrigin))); rec.Code != 200 {
-		t.Fatalf("sign-in with sign-up closed = %d", rec.Code)
+		t.Fatalf("sign-in with the room gone = %d", rec.Code)
 	}
 }
 
-// Failure 5 and 8: an account with no computer holds nothing; once its
+// Failure 2 and 3: an account with no computer holds nothing; once its
 // computer exists it holds the gap to a footprint, so opening one does not
 // make room.
 func TestAComputerHoldsItsGrowthGapAndAnAccountWithoutOneHoldsNothing(t *testing.T) {
@@ -209,27 +185,27 @@ func TestAComputerHoldsItsGrowthGapAndAnAccountWithoutOneHoldsNothing(t *testing
 	if rec := createAccount(t, h, "one@example.com", newSoftPasskey(t), testOrigin); rec.Code != 200 {
 		t.Fatalf("the one place: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := registerBeginFor(t, h, "two@example.com"); rec.Code != 200 {
-		t.Fatalf("an account with no computer held the place: %d %s", rec.Code, rec.Body.String())
+	if err := h.room.admit(); err != nil {
+		t.Fatalf("an account with no computer held the place: %v", err)
 	}
 	// Its computer opens: 0.6 GiB of disk, and the free reading falls by that.
 	one, _ := h.store.GetUserByEmail("one@example.com")
 	const fresh = 644245094
 	f.free -= fresh
 	f.ownersWith(t, time.Now(), hostroom.Owner{UserID: one.ID, DiskBytes: fresh})
-	if rec := registerBeginFor(t, h, "two@example.com"); rec.Code != 403 {
-		t.Fatalf("opening a computer made room: %d %s", rec.Code, rec.Body.String())
+	if err := h.room.admit(); err != ErrRegistrationClosed {
+		t.Fatalf("opening a computer made room: %v", err)
 	}
 	// It grows to a footprint: the free reading falls by the rest, still none.
 	f.free -= 9*gib - fresh
 	f.ownersWith(t, time.Now(), hostroom.Owner{UserID: one.ID, DiskBytes: 9 * gib})
-	if rec := registerBeginFor(t, h, "two@example.com"); rec.Code != 403 {
-		t.Fatalf("a grown computer made room: %d %s", rec.Code, rec.Body.String())
+	if err := h.room.admit(); err != ErrRegistrationClosed {
+		t.Fatalf("a grown computer made room: %v", err)
 	}
 	// Somebody frees disk: now there is a place.
 	f.setFree(109)
-	if rec := registerBeginFor(t, h, "two@example.com"); rec.Code != 200 {
-		t.Fatalf("room after disk was freed: %d %s", rec.Code, rec.Body.String())
+	if err := h.room.admit(); err != nil {
+		t.Fatalf("room after disk was freed: %v", err)
 	}
 }
 
@@ -248,8 +224,8 @@ func TestTenNewComputersOpenAndTheRoomDoesNotGrow(t *testing.T) {
 		ids = append(ids, u.ID)
 	}
 	// None has a computer yet, so none holds room: the free reading is the bound.
-	if rec := registerBeginFor(t, h, "eleventh@example.com"); rec.Code != 200 {
-		t.Fatalf("accounts with no computer closed the room: %d %s", rec.Code, rec.Body.String())
+	if err := h.room.admit(); err != nil {
+		t.Fatalf("accounts with no computer closed the room: %v", err)
 	}
 	const fresh = 644245094
 	var os []hostroom.Owner
@@ -396,8 +372,7 @@ func TestWaitlistKeyIsTheNormalisedAddressAndItIsBounded(t *testing.T) {
 }
 
 // A whole IPv6 /64 is one source: rotating the interface id does not make a
-// fresh allowance, and a refused person is told the truth when the list could
-// not keep them.
+// fresh allowance.
 func TestWaitlistSourceIsAnIPv6SlashSixtyFour(t *testing.T) {
 	if waitlistSource("2001:db8:1:2::1") != waitlistSource("2001:db8:1:2:ffff::9") {
 		t.Fatal("two addresses of one /64 are two sources")
@@ -408,27 +383,9 @@ func TestWaitlistSourceIsAnIPv6SlashSixtyFour(t *testing.T) {
 	if waitlistSource("203.0.113.5") == waitlistSource("203.0.113.6") {
 		t.Fatal("two IPv4 addresses are one source")
 	}
-	h := appEnv(t)
-	withRoom(t, h, 100) // no place: every sign-up is refused
-	var messages []string
-	for i := 0; i < waitlistPerSourceMax+4; i++ {
-		rec := postJSONFrom(h.HandleRegisterMail, fmt.Sprintf("2001:db8:7:7::%x", i+1), map[string]string{"email": fmt.Sprintf("rot%d@example.com", i), "binding": newBinding(t)})
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("request %d = %d %s", i, rec.Code, rec.Body.String())
-		}
-		messages = append(messages, decodeMap(t, rec)["error"].(string))
-	}
-	var rows int
-	_ = h.store.db.QueryRow("SELECT COUNT(*) FROM registration_waitlist").Scan(&rows)
-	if rows != waitlistPerSourceMax {
-		t.Fatalf("rotating one /64 put %d rows on the list, want %d", rows, waitlistPerSourceMax)
-	}
-	if messages[0] != registrationWaitlistMessage || messages[len(messages)-1] != registrationWaitlistFullMessage {
-		t.Fatalf("a person the list could not keep was told %q", messages[len(messages)-1])
-	}
 }
 
-// A plan that did not load whole closes sign-up; the service keeps running
+// A plan that did not load whole admits no computer; the service keeps running
 // (sign-in, recovery and sessions do not depend on it).
 func TestRoomFromEnv(t *testing.T) {
 	for _, k := range []string{"AUTH_ROOM_RESERVE_GIB", "AUTH_ROOM_FOOTPRINT_GIB", "AUTH_ROOM_OWNERS_PATH"} {
@@ -470,45 +427,5 @@ func TestRoomFromEnv(t *testing.T) {
 		if newHostRoom(cfg.Room, "/x/auth.db").admit() == nil {
 			t.Fatalf("%s admitted", name)
 		}
-	}
-}
-
-// A person refused at begin keeps the mailed code: when there is room the same
-// code is accepted (the code is not spent by a refusal).
-func TestARefusedBeginKeepsTheMailedCode(t *testing.T) {
-	h := appEnv(t)
-	f := withRoom(t, h, 300)
-	fields, rec := proofFields(t, h, "retry@example.com")
-	if fields == nil {
-		t.Fatalf("mail refused with room: %d %s", rec.Code, rec.Body.String())
-	}
-	f.setFree(100) // the room closes between the mail and the begin
-	if rec := postJSONFrom(h.HandleRegisterBegin, nextTestIP(), fields); rec.Code != http.StatusForbidden {
-		t.Fatalf("begin with no room = %d %s, want 403", rec.Code, rec.Body.String())
-	}
-	f.setFree(300)
-	if rec := postJSONFrom(h.HandleRegisterBegin, nextTestIP(), fields); rec.Code != http.StatusOK {
-		t.Fatalf("the same code once there is room = %d %s", rec.Code, rec.Body.String())
-	}
-}
-
-// A person refused at finish keeps the ceremony: the same passkey answer is
-// accepted when there is room.
-func TestARefusedFinishKeepsThePendingChallenge(t *testing.T) {
-	h := appEnv(t)
-	f := withRoom(t, h, 300)
-	pk := newSoftPasskey(t)
-	begin := decodeMap(t, registerBeginFor(t, h, "again@example.com"))
-	body := appFinishBody(testApp, pk.create(t, begin, testOrigin))
-	f.setFree(100)
-	if rec := postJSON(h.HandleAppRegisterFinish, body); rec.Code != http.StatusForbidden {
-		t.Fatalf("finish with no room = %d %s, want 403", rec.Code, rec.Body.String())
-	}
-	if _, err := h.store.GetUserByEmail("again@example.com"); err == nil {
-		t.Fatal("a refused finish left an account")
-	}
-	f.setFree(300)
-	if rec := postJSON(h.HandleAppRegisterFinish, body); rec.Code != http.StatusOK {
-		t.Fatalf("the same answer once there is room = %d %s", rec.Code, rec.Body.String())
 	}
 }

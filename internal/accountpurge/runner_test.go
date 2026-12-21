@@ -1060,3 +1060,28 @@ func TestALedgerFailureOnAPurgeAlreadyBegunStaysPurging(t *testing.T) {
 		t.Fatal("a purge already begun was offered a cancel")
 	}
 }
+
+// K21 O1: a free-tier account (computer_entitled = 0, no computer ever made)
+// is purged cleanly: no step needs a computer, and the user row goes.
+func TestAFreeTierAccountWithNoComputerIsPurgedCleanly(t *testing.T) {
+	e := newEnv(t)
+	e.f.computers = nil
+	if err := e.s.SetComputerEntitlement(e.user.ID, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := e.s.GetUserByID(e.user.ID); err != nil || u.ComputerEntitled {
+		t.Fatalf("the fixture account is not on the free tier: %+v %v", u, err)
+	}
+	e.request(t)
+	e.clock = e.clock.Add(73 * time.Hour)
+	e.pass()
+	if e.f.count("gateway") != 0 {
+		t.Fatalf("a free account with no computer touched a computer step: %v", e.f.calls)
+	}
+	if e.f.count("mail") != 1 || e.f.count("data") != 1 {
+		t.Fatalf("a free account took the wrong steps: %v", e.f.calls)
+	}
+	if _, err := e.s.GetUserByID(e.user.ID); err == nil {
+		t.Fatal("the free account was not deleted")
+	}
+}

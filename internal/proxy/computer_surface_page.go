@@ -18,6 +18,15 @@ func (h *Handler) writeComputerSurfaceResolveError(w http.ResponseWriter, r *htt
 		writeResolveError(w, err)
 		return
 	}
+	if ne := computerNotEntitledFromError(err); ne != nil && !ne.Unreadable {
+		// The free tier has no cloud computer: say so once, with no reload loop.
+		h.serveComputerNotice(w, r, computerNotice{
+			Title:     "This account has no cloud computer yet.",
+			Detail:    "Autoradio keeps working on your phone.",
+			Permanent: true,
+		})
+		return
+	}
 	retry := 5
 	message := "Your computer is starting up."
 	detail := "This page will reload by itself."

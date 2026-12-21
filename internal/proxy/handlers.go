@@ -125,6 +125,9 @@ type errorResponse struct {
 	// Omitted for ordinary errors.
 	Kind              string `json:"kind,omitempty"`
 	RetryAfterSeconds int    `json:"retry_after_seconds,omitempty"`
+	// Code is a stable machine-readable name for a refusal a client acts on
+	// (cloud_computer_not_entitled). Omitted for ordinary errors.
+	Code string `json:"code,omitempty"`
 }
 
 // proxyHealthResponse is the JSON structure returned by the proxy /health
@@ -1731,6 +1734,11 @@ func (h *Handler) resolveComputerURLOnce(ctx context.Context, userID, desktopID 
 	if err := h.ensureComputerVersionRoute(ctx, userID, desktopID); err != nil {
 		return "", err
 	}
+	// The free tier gets no computer: refuse before vmctl can create one
+	// (computer_entitlement.go).
+	if err := h.admitComputerCreation(ctx, userID, desktopID); err != nil {
+		return "", err
+	}
 	resp, err := h.vmctlClient.ResolveDesktopContext(ctx, userID, desktopID)
 	if err != nil {
 		return "", err
@@ -1748,6 +1756,9 @@ func isTransientVMCTLResolveError(err error) bool {
 	// inside the transient window is a request storm against blocked state.
 	var refusal *vmctl.RecoveryRefusalError
 	if errors.As(err, &refusal) {
+		return false
+	}
+	if computerNotEntitledFromError(err) != nil {
 		return false
 	}
 	var elsewhere *vmctl.PlacedElsewhereError
@@ -1853,6 +1864,10 @@ func writeResolveError(w http.ResponseWriter, err error) {
 	if writeComputerWakeFailure(w, err) {
 		return
 	}
+	if ne := computerNotEntitledFromError(err); ne != nil {
+		writeComputerNotEntitled(w, ne)
+		return
+	}
 	if ref := routeRefusalFromError(err); ref != nil {
 		writeRouteRefusal(w, ref)
 		return
@@ -1873,6 +1888,10 @@ func writeResolveError(w http.ResponseWriter, err error) {
 // 503 with Retry-After; everything else keeps the caller's status and text.
 func writeAutoputerResolveFailure(w http.ResponseWriter, status int, message string, err error) {
 	if writeComputerWakeFailure(w, err) {
+		return
+	}
+	if ne := computerNotEntitledFromError(err); ne != nil {
+		writeComputerNotEntitled(w, ne)
 		return
 	}
 	if ref := routeRefusalFromError(err); ref != nil {

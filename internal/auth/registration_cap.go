@@ -2,38 +2,25 @@ package auth
 
 import (
 	"errors"
-	"log"
-	"net/http"
-	"strings"
 	"time"
 )
 
-// Sign-up closes when the host cannot hold one more computer (host_room.go).
-// Every person who makes an account gets a computer, so the limit is the
-// host's disk, never a count of accounts. An account that has a passkey is
-// never closed out of signing in; recovery adds a passkey to an account and
-// is not a sign-up. The decision at the mail and at the begin saves the
-// person a ceremony; the decision at the finish (Store.CreateAccountWithCredential)
-// is the same reading taken again. Nothing serializes it, so finishes racing
-// for the last place are bounded only by the free reading (an account with no
-// computer holds nothing, owner 2026-11-24).
+// Sign-up no longer closes when the host is full. A public sign-up is the free
+// tier and holds no computer (computer_entitlement.go), so it takes no disk;
+// the host's room (host_room.go) now bounds entitling an account to a cloud
+// computer, which is what takes disk. An account that has a passkey is never
+// closed out of signing in.
 //
-// A refused sign-up leaves its address on a waitlist for the owner: the
-// normalised address, the first and last time seen, how many times, and a
-// SHA-256 hash of the network source address that asked (unkeyed, so an IPv4
-// address could be recovered by guessing; kept only to bound what one source
-// can add). Nothing else; it is deleted after waitlistTTL.
+// The waitlist below is the owner's list of addresses the host once refused. Nothing
+// adds to it now (K21 O1 retired the sign-up refusal that did); the table, its
+// bounds and its sweep stay until the owner decides whether a cloud-computer
+// waitlist replaces it. It keeps the normalised address, the first and last
+// time seen, how many times, and a SHA-256 hash of the network source address
+// that asked (unkeyed, so an IPv4 address could be recovered by guessing; kept
+// only to bound what one source can add), and is deleted after waitlistTTL.
 
 // ErrRegistrationClosed is the host having no room for another computer.
 var ErrRegistrationClosed = errors.New("registration is closed")
-
-const registrationWaitlistCode = "registration_waitlist"
-
-const registrationWaitlistMessage = "Choir is full for now. You're on the waitlist, and we'll email you when there's room."
-
-// registrationWaitlistFullMessage is said when the list could not keep the
-// person (the source or the list is at its bound): they are not on it.
-const registrationWaitlistFullMessage = "Choir is full for now, and the waitlist is full too. Please try again later."
 
 const (
 	// waitlistPerSourceMax is how many addresses one source may keep on the
@@ -134,41 +121,4 @@ func (s *Store) ListRegistrationWaitlist() ([]WaitlistEntry, error) {
 		out = append(out, e)
 	}
 	return out, rows.Err()
-}
-
-// refuseIfRegistrationClosed answers the request and returns true when the
-// host has no room for another computer, or the reading that says so is
-// missing. It is the early check; the finish decides again, on a newer reading.
-func (h *Handler) refuseIfRegistrationClosed(w http.ResponseWriter, r *http.Request, operation, emailHash, email string) bool {
-	return h.refuseRoomError(w, r, operation, emailHash, email, h.room.admit())
-}
-
-// refuseRoomError answers a room decision: no error is no refusal.
-func (h *Handler) refuseRoomError(w http.ResponseWriter, r *http.Request, operation, emailHash, email string, err error) bool {
-	switch {
-	case err == nil:
-		return false
-	case errors.Is(err, ErrRegistrationClosed):
-		message := registrationWaitlistMessage
-		if email != "" {
-			recorded, werr := h.store.AddRegistrationWaitlist(email, waitlistSource(clientIP(r)), time.Now().UTC())
-			if werr != nil {
-				log.Printf("[auth] operation=%s email_hash=%s result=error step=waitlist error=%q", operation, emailHash, werr)
-			}
-			if !recorded {
-				message = registrationWaitlistFullMessage
-			}
-		}
-		log.Printf("[auth] operation=%s email_hash=%s result=waitlisted", operation, emailHash)
-		writeJSON(w, http.StatusForbidden, waitlistResponse{Error: message, Code: registrationWaitlistCode})
-	default:
-		log.Printf("[auth] operation=%s email_hash=%s result=error step=room error=%q", operation, emailHash, strings.TrimSpace(err.Error()))
-		writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: "registration is unavailable right now; please try again later"})
-	}
-	return true
-}
-
-type waitlistResponse struct {
-	Error string `json:"error"`
-	Code  string `json:"code"`
 }

@@ -355,7 +355,7 @@ func (h *Handler) HandleAccountSwitch(w http.ResponseWriter, r *http.Request) {
 		h.setAccountsCookie(w, mustCookieValue(r, AccountsCookieName))
 		writeJSON(w, http.StatusOK, sessionResponse{
 			Authenticated: true, ActiveUserID: user.ID,
-			User: &userInfo{ID: user.ID, Email: user.Email, CreatedAt: user.CreatedAt.Format(time.RFC3339)},
+			User: &userInfo{ID: user.ID, Email: user.Email, CreatedAt: user.CreatedAt.Format(time.RFC3339), ComputerEntitled: user.ComputerEntitled},
 		})
 	}
 	method := normalizeAuthMethod(rs.AuthMethod)

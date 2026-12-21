@@ -219,8 +219,20 @@ func (h *Handler) HandleComputeStatus(w http.ResponseWriter, r *http.Request) {
 			// An owner-wide key on an account with no computer (it signed in
 			// through `choir login` and never opened the desktop): create the
 			// primary computer the way the desktop bootstrap does.
-			h.startFirstComputerForOwnerKey(r.Context(), authResult.UserID)
-			resp.Warnings = append(resp.Warnings, "the account's computer is being created; poll again")
+			// The free tier gets none: say so, and start nothing.
+			if ne := computerNotEntitledFromError(h.admitComputerCreation(r.Context(), authResult.UserID, desktopID)); ne != nil {
+				if ne.Unreadable {
+					resp.Status = "degraded"
+					resp.Warnings = append(resp.Warnings, computerEntitlementUnavailableCode)
+				} else {
+					resp.CurrentComputer.State = "not_entitled"
+					resp.CurrentComputer.LookupStatus = cloudComputerNotEntitledCode
+					resp.Warnings = append(resp.Warnings, cloudComputerNotEntitledCode)
+				}
+			} else {
+				h.startFirstComputerForOwnerKey(r.Context(), authResult.UserID)
+				resp.Warnings = append(resp.Warnings, "the account's computer is being created; poll again")
+			}
 		}
 		listed, listWarnings := h.visibleComputersForStatus(r.Context(), authResult, resp.CurrentComputer, nil)
 		resp.Computers, resp.Warnings = appendComputerList(resp.Computers, resp.Warnings, listed, listWarnings)
@@ -879,6 +891,10 @@ func (h *Handler) runComputeRecovery(ctx context.Context, userID, desktopID, exp
 	var runtimeStatus *computeRuntimeStatus
 	var current computeComputer
 	if own == nil {
+		if admitErr := h.admitComputerCreation(ctx, userID, desktopID); admitErr != nil {
+			log.Printf("proxy compute recovery: create current computer desktop=%s refused: %v", desktopID, admitErr)
+			return computeComputer{}, nil, admitErr
+		}
 		resolved, resolveErr := h.vmctlClient.ResolveDesktopContext(ctx, userID, desktopID)
 		if resolveErr != nil {
 			log.Printf("proxy compute recovery: wake current computer desktop=%s: %v", desktopID, resolveErr)

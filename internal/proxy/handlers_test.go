@@ -3014,6 +3014,10 @@ func TestCookieAuthPreferredOverBearerToken(t *testing.T) {
 
 	// Create an API key for a different user.
 	_, secret := createTestAPIKey(t, handler, store, "other-key", []string{"read:base"}, nil)
+	// The cookie's user is an account (the free-tier gate reads its row).
+	if _, err := store.CreateUser("cookie-priority-user", "cookie-priority@example.com"); err != nil {
+		t.Fatal(err)
+	}
 
 	// Make a request with BOTH a valid cookie and a valid Bearer token.
 	// Cookie auth should win (it's tried first).

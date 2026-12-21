@@ -28,6 +28,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "deletion-ops" {
 		os.Exit(runDeletionOps(os.Args[2:], os.Stdout))
 	}
+	// `auth computer-entitlement`: give an account a cloud computer, or take
+	// the entitlement away (computer_entitlement.go). It does not start the service.
+	if len(os.Args) > 1 && os.Args[1] == "computer-entitlement" {
+		os.Exit(runComputerEntitlement(os.Args[2:], os.Stdout, auth.RoomAdmitFromEnv))
+	}
 	cfg, err := auth.LoadConfig()
 	if err != nil {
 		log.Fatalf("auth config: %v", err)

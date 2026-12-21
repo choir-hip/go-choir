@@ -184,18 +184,23 @@ the snapshot only if floor digest, security epoch (128) and ABI match and
 the release is inside a 168 h window; else a cold boot. Start is refused
 under a 32 GiB disk floor or when memory admission fails; "make room"
 hibernates up to 3 idle computers. A computer made for a new account is
-4 GiB (recorded as `mem_size_mib`; older computers keep theirs). Sign-up is
-open only while the host can hold one more computer: free disk over a 100 GiB
-reserve, less the gap to 2 GiB for each computer that holds less (image and
-memory snapshot, as exact bytes on disk, btrfs compression seen; anything not
-exactly measured counts 0), is at least 2 GiB. An account with no computer holds
-nothing (owner, 2026-11-24), so sign-ups that finish before their computers
-exist are bounded only by the free reading. The auth service decides it from
-its own `statfs` and the file vmctl writes every 30 s, and closes when either
-is missing or stale, or when no plan is configured (`internal/hostroom`). The
-public Pulse says only open, closed or no reading; the figures are on the
-platform operator's `/api/platform/operator/capacity`. The 2 GiB is what a real
-user's computer takes (owner: 0.5 to 2 GB; the owner's own are 12 to 87 GB). No account is exempt.
+4 GiB (recorded as `mem_size_mib`; older computers keep theirs). A public sign-up is the free tier and
+gets no computer (K21 O1, built on a lane, not deployed: `users.computer_entitled
+= 0`; the proxy refuses `403 cloud_computer_not_entitled` before vmctl can create
+one; an account that has a computer is never refused; every account that existed
+before the column reads entitled). An operator entitles an account with
+`auth computer-entitlement grant`, which asks the host's room first: the host can
+hold one more computer when free disk over a 100 GiB reserve, less the gap to 2 GiB
+for each computer that holds less (image and memory snapshot, as exact bytes on
+disk, btrfs compression seen; anything not exactly measured counts 0), is at least
+2 GiB. An account with no computer holds nothing (owner, 2026-11-24). The auth
+service decides it from its own `statfs` and the file vmctl writes every 30 s, and
+refuses a grant when either is missing or stale, or when no plan is configured
+(`internal/hostroom`). Before K21 O1 this closed sign-up itself. The public Pulse
+says only open, closed or no reading; the figures are on the platform operator's
+`/api/platform/operator/capacity`. The 2 GiB is what a real user's computer takes
+(owner: 0.5 to 2 GB; the owner's own are 12 to 87 GB). No account is exempt from
+the room.
 
 Key paths: `internal/vmctl/`, `internal/vmmanager/`, `internal/proxy/`,
 `internal/auth/`, `nix/choir-home.nix` (home's services; `nix/node-b.nix` is the
