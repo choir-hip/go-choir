@@ -78,40 +78,40 @@ stations:
     class: green
     review: none
     depends_on: []
-    carrier: plan-dec21-10day-free-tier-onboarding
-    status: working
+    carrier: landed on origin/main
+    status: landed
   - id: O1
     name: Free-tier no-cloud-VM host admission split
     scope: Separate free accounts (no Firecracker VM provisioned on Node B) from paid/invited Choir computer entitlements in auth/vmctl/proxy; verify account deletion handles no-VM accounts cleanly.
     class: red
     review: two-seat
     depends_on: [O0]
-    carrier: pending
-    status: pending
+    carrier: 'landed on origin/main c0d4f149a (Seat 1 DeepSeek CLEAR + Seat 2 Sonnet CLEAR, Lane CI 50878047111 green, Main CI 50884347065 + Deploy 157068360641 green; live unauth 401 verified on /auth/whoami and /api/compute/status; staging free-signup drill still owed)'
+    status: landed
   - id: O2
     name: Device-aware on-device model selection and download flow
     scope: Read device RAM/storage tier, select optimal voice & `<2B` local LLM profile (Silero, Fluid Speech Pro/Mini, Tiny Voca, local LLM), and manage resumable download/readiness cleanly in Exact.
     class: orange
     review: one-seat
     depends_on: [O0]
-    carrier: pending
-    status: pending
+    carrier: 'landed on origin/main 889b502c5 (Seat 2 Sonnet rev2 CLEAR, Lane CI 50889694832 green, Main CI 50894715413 + Deploy 157106452727 green; pure shared Exact, zero .swift/.kt)'
+    status: landed
   - id: O3
     name: Signed-out local voice turns and paper retrieval
     scope: Complete voice turns and public-paper retrieval locally on the phone with zero account key and zero cloud VM, falling back gracefully on lower-RAM devices.
     class: red
     review: two-seat
     depends_on: [O2]
-    carrier: pending
-    status: pending
+    carrier: 'landed on origin/main 17860f959 (Seat 1 DeepSeek rev2 CLEAR + CONFIRMED none + Coordinator RED audit, Lane CI 50924832460 green, check-app-compiles ok iPhone 137s, 162 SwiftPM tests + 2,982 Bun tests pass, native boundary unchanged at 30/2,760/12)'
+    status: landed
   - id: O4
     name: Programmatic Exact Texture onboarding survey and state carry
     scope: Interactive Exact Texture interest & intensity survey (Gzhel horizontal swipe) paired with model setup; carry signed-out listener preferences, queue, and heard history into a Choir computer on sign-in as readable text.
     class: orange
     review: one-seat
     depends_on: [O1, O2, O3]
-    carrier: pending
-    status: pending
+    carrier: 'landed on origin/main f9cc43e6c (Seat 1 DeepSeek rev2 CLEAR, Lane CI 50910100408 green, Main CI 50916089307 + Deploy 157176124694 green; 2,982 Bun tests + 3/3 Exact web tests pass, pure shared Exact)'
+    status: landed
 decisions_for_the_owner:
   - id: D1
     question: For 1.3/1.4 launch readiness, should StoreKit 2 IAP be added inside 1.4 or held for January while cloud computers remain invite-gated during December?
@@ -125,9 +125,9 @@ owner_rulings:
     read_as: 'Create dedicated station K21 ("Free Tier & Onboarding") targeting Autoradio 1.4, unifying no-cloud-VM free-tier admission, device-aware on-device model selection, signed-out local voice turns, and programmatic Exact Texture onboarding + state carry.'
 now:
   status: working
-  slice: 'O0 authored on origin/main 9a96d046a; O1-O4 sequenced for Autoradio 1.4 (target Dec 29) right after 1.2 (Paper, Radio & Living Textures) and 1.3 (Takes, Magazine & Encrypted Chat).'
-  source_ref: origin/main 9a96d046a
-  deploy_identity: 'Autoradio 1 v1.1 Build 510786 submitted to App Review (WAITING_FOR_REVIEW); staging at 9a96d046a.'
+  slice: 'All four implementation stations O1-O4 are LANDED on origin/main (`c0d4f149a` O1, `889b502c5` O2, `17860f959` O3, `f9cc43e6c` O4), host slices deployed to Node B + Node A, and real iPhone app compilation verified at `17860f959` (137s, 2,982 Bun tests, 30/2,760/12 native ceiling unchanged). Remaining acceptance proofs before closing K21: staging free-tier registration drill (0 VMs), slim-simulator cold onboarding tour across RAM profiles, and staging signed-out -> signed-in state-carry drill.'
+  source_ref: origin/main 17860f959
+  deploy_identity: 'staging serving e06f19758 (includes O1 `c0d4f149a`, O2 `889b502c5`, O4 `f9cc43e6c`); mobile-only O3 at `17860f959` (iPhone compiled ok 137s, CI 50924832460 green).'
   candidate:
     id: none
     state: none
@@ -152,11 +152,11 @@ now:
     evidence_ref: docs/big-picture.md
     owner_ratification_ref: 'owner rulings of 2026-12-21 combining Free Tier & Onboarding into a dedicated mission'
   belief:
-    believed_state: 'Autoradio 1.1 is in App Review; K21 is defined and cleanly decoupled from 1.2 (Paper/Radio/Textures) and 1.3 (Takes/Magazine/Encrypted Chat).'
-    main_uncertainty: 'Real-device memory headroom when running Silero + Fluid Speech + Tiny Voca + `<2B` local LLM simultaneously during first-run onboarding on 6 GB iPhones.'
-    next_observation: 'Complete 1.2 core slices first, then execute O1 (RED) and O2 in parallel lanes ahead of Autoradio 1.4.'
-  blocker_or_risk: 'O1 (auth/vmctl admission) and O3 (voice turn gate) are RED and require two non-author review seats; O2 needs clean device-RAM/disk fact exposure without bloating native Swift.'
-  next_action: 'Start O1 (free-tier no-VM admission) and O2 (device-aware model selection) as soon as the 1.2 wave lands.'
+    believed_state: 'All four K21 stations (O1-O4) are implemented, cross-provider reviewed, landed on `origin/main` (`17860f959`), and compiled for iPhone (137s). O1 host admission split is live on Node B + Node A.'
+    main_uncertainty: 'Real-device memory headroom when running Silero + Fluid Speech + Tiny Voca + `<2B` local LLM simultaneously during first-run onboarding on 6 GB iPhones, and end-to-end signed-out retrieval + state-carry against a live staging drill computer.'
+    next_observation: 'Run the staging free-tier zero-VM drill, slim-simulator cold onboarding tour across RAM profiles, and d@e state-carry acceptance check to settle claim 20261221T1738Z-k21-free-tier-onboarding-no-cloud-vm.'
+  blocker_or_risk: 'Device/simulator acceptance proofs and staging drill proofs are still owed before closing K21.'
+  next_action: 'Run the three K21 acceptance proofs (staging free-tier zero-VM registration, slim-simulator cold onboarding + signed-out local voice turn, and d@e state-carry verification) under the Mac build lock.'
 receipts: []
 ---
 

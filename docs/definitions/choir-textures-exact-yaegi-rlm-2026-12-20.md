@@ -129,8 +129,8 @@ stations:
     class: red
     review: two seats (as T3)
     depends_on: [T3, T4]
-    carrier: none yet
-    status: pending
+    carrier: 'landed on origin/main 79da54363 + 4904d0323 (Seat 2 Sonnet rev2 CLEAR + CONFIRMED none + Coordinator RED audit, deskprotocol 25.0.0, Lane CI 50899357201 green, Main CI 50910008918 + Deploy 157157404661 green; companion Capture Desk cutover `cb4a68cc4` and SQLite `readDB` + O(1) `rlm_inbox_cursor` cache `da886f7dd` also deployed on Node B + Node A; live d@e/staging v2 beat run proof still owed)'
+    status: landed
 decisions_for_the_owner:
   - id: D1
     question: Is a public `contested` or `unsupported` claims-ledger row acceptable in a published story, or do those stay owner-private until resolved?
@@ -154,9 +154,9 @@ owner_rulings:
     read_as: 'K19 is the Autopaper/Texture step of the overnight run. Textures ARE Exact is read as: typed versioned block documents drawn by Exact components, with the text projection retained; the owner''s words do not choose the vocabulary, so D1 and D2 keep their defaults.'
 now:
   status: working
-  slice: 'T0 (`71da8a1c2`), T1 (`96996d703`), T2 (`50c9da6a1`), T3 (`051ba0b5b`, RED), and T4 (`ddb5f04ed`, native Exact & web v2 block renderer) are all LANDED on origin/main and deployed to staging (`ddb5f04ed`, Main CI `50801518831`, Deploy to Staging Node B `156780963702`). Live HTTPS proof verified on `choir.news` (`9582a8b0...js` HTTP 200 324,522 B serving v2 renderer/scenario/D1 markers) and `qa-mac` (`contract build []`, 2,827 Bun + 16 Exact web + 46 SwiftPM tests green). Next: T5 recursive `beat.spawn` RLM + Yaegi-Exact `TextureCheck`, and paper-VM SQLite `write_pool` contention fix.'
-  source_ref: origin/main ddb5f04ed
-  deploy_identity: 'staging serving ddb5f04ede193748dd95bce4337d6aa16c59e9c1 (activated 2026-12-21T12:45:47Z, Main CI 50801518831, Deploy to Staging Node B 156780963702 green); live HTTPS Texture bundle `assets/packages/9582a8b010e3e14c86245543e0167e679e397ee1855177a60dfd0e9ee8abd538.js` HTTP 200 (324,522 B).'
+  slice: 'T0 (`71da8a1c2`), T1 (`96996d703`), T2 (`50c9da6a1`), T3 (`051ba0b5b`, RED), T4 (`ddb5f04ed`), Capture Desk cutover & atomic legacy task supersede (`cb4a68cc4`, RED), T5 recursive `beat.spawn` RLM & live `choir.texture_doc.v2` beat index (`79da54363` + `4904d0323`, RED, `deskprotocol` `25.0.0`), and SQLite `readDB` + O(1) `rlm_inbox_cursor` cache (`da886f7dd`, eliminating the 20,646-row / 3.5s write-pool stall) are ALL LANDED on origin/main and deployed to staging (Node B + Node A). Remaining proofs: observe paper-VM `write_pool` wait & Capture Desk queue behavior after `da886f7dd`, and inspect the first live d@e/staging v2 beat Texture revision.'
+  source_ref: origin/main 17860f959
+  deploy_identity: 'staging (Node B + Node A) serving e06f19758 (includes T0-T5, Capture Desk cutover `cb4a68cc4`, and SQLite `readDB`/cursor cache `da886f7dd`, Main CI 50924793658 + Deploy 157205864930 green).'
   candidate:
     id: none
     state: none
@@ -181,11 +181,11 @@ now:
     evidence_ref: docs/design/textures-are-exact-and-yaegi-rlm-audit-2026-12-20.md
     owner_ratification_ref: 'owner principles of 2026-12-20 ratify the direction (docs/big-picture.md); the vocabulary and mechanics are not yet ruled'
   belief:
-    believed_state: 'T0-T4 are landed on origin/main (`ddb5f04ed`) and deployed live on staging (`50801518831` / `156780963702`). T4 native Exact & web v2 block renderer is proved on staging HTTPS (`9582a8b0...js` HTTP 200) and in `qa-mac` (`contract build []`, 2,827 Bun + 16 web + 46 SwiftPM tests pass; visual device/browser inspection remains once T5 produces live v2 documents or fixtures are opened on a device). 2026-12-21 live 71-minute paper VM audit (`10:32-11:44 UTC`): T1/T2 cell telemetry shows 189 cells = `162 ok` (85.7%), `16 compile` (8.5%), `9 reduce_refused` (4.8%, down from 47% baseline), `2 runtime` (1.1%), `0 timeout`, `0 poisoned`; `publish_held` fell to 28.0% (7/25), while v1 prose `dropped_citations` remained 60.0% (15/25); T0 kept `running=8 slots=8`, but `queued` still grew 2,945 -> 2,986 while SQLite `write_pool` mean wait rose 13x (62ms -> 832ms; `read_pool` 150ms), recorded in `docs/problems/management-task-queue-backlog-2026-12-20.md`.'
-    main_uncertainty: 'Whether fixing the paper-VM SQLite read/write hotspot (`objectgraph` scans & `write_pool` serialization) unlocks net queue drain before any D3 task superseding; visual feel of T4 v2 blocks on a real iPhone/browser once T5 authors the first live v2 beat.'
-    next_observation: 'Start T5 (recursive `beat.spawn` RLM authoring the first live `choir.texture_doc.v2` beat on d@e then staging) and investigate the paper-VM SQLite `write_pool` serialization hotspot.'
-  blocker_or_risk: 'T5 is RED and requires two non-author review seats; superseding covered backlog tasks waits on owner ruling D3.'
-  next_action: 'Start T5 (recursive `beat.spawn` RLM) and Yaegi-Exact `TextureCheck` prototype while addressing the paper-VM SQLite `write_pool` hotspot.'
+    believed_state: 'All K19 stations T0-T5, Capture Desk cutover (`cb4a68cc4`), and the SQLite `readDB` + O(1) `rlm_inbox_cursor` cache (`da886f7dd`) are landed and deployed on Node B + Node A (`e06f19758`). T1/T2 live telemetry proved `reduce_refused` fell from 47% to 4.8%; T5 live beat v2 revision output and post-`da886f7dd` paper-VM `write_pool` telemetry await live observation.'
+    main_uncertainty: 'How far paper-VM `write_pool` mean wait drops now that `ListRunMemoryEntriesForAgent` runs on `readDB` and `LoadInboxCursorForDesk` is O(1) cached; visual quality and density of the first live T5 v2 beat revision on d@e and staging.'
+    next_observation: 'Read paper-VM console telemetry for `write_pool` wait / Capture Desk routing and inspect the first live T5 v2 beat revision on d@e then staging.'
+  blocker_or_risk: 'Live d@e/staging beat v2 revision inspection and paper-VM `write_pool` post-deploy measurement are still owed before closing K19; bulk legacy task supersede invocation on the paper VM awaits live queue check.'
+  next_action: 'Observe live paper-VM `write_pool` / Capture Desk telemetry after `da886f7dd`, run/inspect the first live T5 v2 beat on d@e then staging, and score claim 20261220T0811Z-k19-textures-exact-and-yaegi-check.'
 receipts: []
 ---
 
