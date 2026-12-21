@@ -242,6 +242,20 @@ func PersonalizationSurfaces() []PersonalizationSurface {
 			EditableVia:     "Owner edits or strikes the notebook lines the desk writes from it; POST /api/autoradio/steer for taps",
 			LocalOnly:       true,
 		},
+		{
+			Kind:            "autoradio.reprompt_forecast",
+			Scope:           "commitment_record_kind",
+			ReadableSurface: "GET /api/autoradio/learning (reprompt.recent, scorecard and rows) and GET /api/autoradio/reprompt",
+			EditableVia:     "Owner edits My notebook (## How I ask); POST /api/autoradio/reprompt/exposure after a shown candidate",
+			LocalOnly:       true,
+		},
+		{
+			Kind:            "autoradio.reprompt_outcome",
+			Scope:           "commitment_record_kind",
+			ReadableSurface: "GET /api/autoradio/learning (reprompt.lines, reprompt.recent, reprompt.accepted/brier)",
+			EditableVia:     "Owner's observed act settled by POST /api/autoradio/reprompt/outcome; owner edits My notebook (## How I ask)",
+			LocalOnly:       true,
+		},
 	}
 }
 

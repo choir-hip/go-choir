@@ -21,7 +21,7 @@ func TestAutoradioRecordKindsTable(t *testing.T) {
 		"autoradio.stretch_start", "autoradio.segment", "autoradio.stretch", "autoradio.air",
 		"autoradio.conflict", "autoradio.lesson", "autoradio.strike", "autoradio.clear", "autoradio.note",
 		"autoradio.sheet_op", "autoradio.sheet_snapshot", "autoradio.no_verdict", "autoradio.notebook_patch",
-		"autoradio.listener_feedback",
+		"autoradio.listener_feedback", "autoradio.reprompt_forecast", "autoradio.reprompt_outcome",
 	}
 	if len(AutoradioRecordKinds) != len(want) {
 		t.Fatalf("table has %d kinds, design 12.2 has %d", len(AutoradioRecordKinds), len(want))

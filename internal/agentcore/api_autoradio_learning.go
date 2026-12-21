@@ -210,6 +210,7 @@ func (h *APIHandler) HandleAutoradioLearning(w http.ResponseWriter, r *http.Requ
 		"truncated":      card.Truncated || len(nvs) >= learningMaxNoVerdicts,
 		"notebook":       h.learningNotebook(ctx, ownerID, led, allClaims, card.Truncated, summary.rows()),
 		"listen_summary": summary,
+		"reprompt":       h.learningRepromptSummary(ctx, ownerID),
 	}
 	if end < len(card.Claims) && end > start {
 		ans["next"] = card.Claims[end-1].ID

@@ -52,6 +52,17 @@ var AutoradioRecordKinds = []AutoradioRecordKind{
 	// stays with the run sheet's end-op rule). It only enriches how a settled
 	// forecast is read (docs/changes/2026-12-19-autoradio-listener-feedback-seam1.md).
 	{"autoradio.listener_feedback", "autoradio_listener_feedback"},
+	// reprompt_forecast: the precommitment that the listener will accept the
+	// learned reprompt candidate shown for one context, written by
+	// POST /api/autoradio/reprompt/exposure, id rpf:<exposure_id>. It carries
+	// the calibration forecast (p_success = p_accept, caused_by =
+	// reprompt:<line_id>, settle_by = shown_at + 60s).
+	{"autoradio.reprompt_forecast", "autoradio_reprompt_forecast"},
+	// reprompt_outcome: the listener's observed first act within the reprompt
+	// window, written by POST /api/autoradio/reprompt/outcome, id
+	// rpo:<exposure_id>, linked to rpf:<exposure_id>. It settles the
+	// forecast through internal/calibration once.
+	{"autoradio.reprompt_outcome", "autoradio_reprompt_outcome"},
 }
 
 // AutoradioKindPrefix begins every Autoradio record_kind.
