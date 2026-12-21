@@ -174,3 +174,38 @@ On staging, the paper's `runtime: management task queue:` line: `slots=8`, the
 mean `running` over an hour against 3.07, `queued` falling or flat, and the
 `actor wake latency` waits for task-start wakes no longer the slot gap. The
 next `cause=noroom` task-lane line shows its `holders=`.
+
+## Post-deploy live observation (2026-12-21, `10:32`–`11:44 UTC`)
+
+Read-only inspection of the live paper VM console on Node B
+(`/var/lib/go-choir/vm-state/vm-1669020adcece51c2f5ff9b6df399ef5/console.log`,
+`71 min` window, `10:32:41`–`11:43:59 UTC`) directly answers the remaining-error
+question about whether raising `slots` from 4 to 8 worsens store stalls:
+
+- **Queue depth still growing:** `queued` rose from `2,945` (`oldest_age_s=268047`,
+  `queued_captures=10696`) at `10:45:44Z` to `2,986` (`oldest_age_s=270616` =
+  3.13 days, `queued_captures=10834`) at `11:41:22Z` (+41 tasks / +138 captures
+  in 56 min), despite `running=8 slots=8` on every sample. Only `9`
+  `management_task` cell summaries completed in the 71-minute window (~7.6/hr).
+- **Store contention jumped 13× on the write pool:** at `11:43:59Z`,
+  `write_pool{max_open=1 open=1 in_use=1 wait_count=41757 wait_ms=34725278}`
+  (**832 ms** mean wait, vs. 62 ms pre-T0) and
+  `read_pool{max_open=4 open=4 in_use=4 wait_count=41226 wait_ms=6168678}`
+  (**150 ms** mean wait). Between `11:32:13Z` and `11:43:59Z` (11.7 wall-clock
+  minutes), `write_pool` accrued `+1,928` waits (`+1,252,548 ms` = 20.9 min of
+  serialized wait) and `read_pool` accrued `+2,380` waits (`+991,046 ms` = 16.5
+  min), with holder stacks in SQLite `_seekAndRead < _unixRead` inside
+  `objectgraph.(*SQLStore).GetObject`, `ListObjectsByMetadata`,
+  `ReadObjectSnapshotFiltered`, `GetObjectByMetadata`, and
+  `actor.(*SQLiteLog).PendingAgents`.
+- **Lane holders identified:** `dispatcher: activation wait ... cause=noroom`
+  occurred `175` times (`67` for `management-task`), with `slots=12/12`
+  (`due_agents=457`) held for 11–35 minutes per run by active `texture:*` and
+  `research:*` agents (`texture:10ccb9e6` 34m52s, `texture:d66e92d3` 24m16s,
+  `research:efed4a29` 17m27s).
+- **Implication:** raising `slots` to 8 confirmed the residual hypothesis:
+  without reducing per-run SQLite read/write pressure (or superseding covered
+  tasks under D3), higher concurrency amplifies `write_pool` serialization
+  enough to cut net task completion rate. Next structural target is the
+  paper-VM SQLite read/write hotspot (`objectgraph` scans & `write_pool`
+  serialization) rather than raising slots further.
