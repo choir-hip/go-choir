@@ -47,11 +47,13 @@ NEEDED = [
     "mobile/themes/",
     "mobile/docs/typography.md",
     "internal/autoradioqueue/queue.go",
+    "internal/proxy/youtube.go",
     "internal/texturedoc/golden/",
+    "internal/texturedoc/lock/",
     "scripts/android-deck-tests/",  # android-package.test.ts checks that the Kotlin deck test exists
 ]
 # unpacked into the scratch copy: all of mobile/, and the Go-side files the tests read by relative path
-ARCHIVE = ["mobile", "internal/autoradioqueue/queue.go", "internal/texturedoc/golden", "scripts/android-deck-tests"]
+ARCHIVE = ["mobile", "internal/autoradioqueue/queue.go", "internal/proxy/youtube.go", "internal/texturedoc/golden", "internal/texturedoc/lock", "scripts/android-deck-tests"]
 STUB = '{"name":"@exact/passkeys","version":"1.0.0","private":true}\n'
 FAILING = re.compile(r"^\s*\(fail\)\s+(.*?)(?:\s+\[[\d.]+ ?m?s\])?\s*$")
 
@@ -190,7 +192,7 @@ def selftest():
         # the path list
         check("app code needs it", needed(["mobile/AutoradioLab/api.ts"]))
         check("interface and scripts need it", all(needed([f]) for f in ["mobile/exact-package/interface/a.json", "mobile/exact-package/apple/A.swift", "mobile/scripts/gen-build-info.sh"]))
-        check("fixtures, golden docs, queue struct need it", all(needed([f]) for f in ["mobile/fixtures/a.json", "internal/texturedoc/golden/a.json", "internal/autoradioqueue/queue.go", "mobile/docs/typography.md", "scripts/android-deck-tests/kotlin/a.kt"]))
+        check("fixtures, golden docs, queue struct need it", all(needed([f]) for f in ["mobile/fixtures/a.json", "internal/texturedoc/golden/a.json", "internal/texturedoc/lock/a.json", "internal/autoradioqueue/queue.go", "internal/proxy/youtube.go", "mobile/docs/typography.md", "scripts/android-deck-tests/kotlin/a.kt"]))
         check("other paths do not", not needed(["docs/a.md", "internal/x.go", "internal/autoradioqueue/other.go", "mobile/docs/other.md", "mobile/AutoradioKit/Sources/k.swift"]))
         ci = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "ci.yml")
         if os.path.exists(ci):
@@ -200,9 +202,11 @@ def selftest():
         repo = os.path.join(T, "repo")
         os.makedirs(os.path.join(repo, "mobile/AutoradioLab"))
         os.makedirs(os.path.join(repo, "internal/autoradioqueue"))
+        os.makedirs(os.path.join(repo, "internal/proxy"))
         os.makedirs(os.path.join(repo, "internal/texturedoc/golden"))
+        os.makedirs(os.path.join(repo, "internal/texturedoc/lock"))
         os.makedirs(os.path.join(repo, "scripts/android-deck-tests"))
-        for f, c in [("mobile/AutoradioLab/a.test.ts", "x"), ("mobile/AutoradioLab/package.json", "{}"), ("internal/autoradioqueue/queue.go", "package q"), ("internal/texturedoc/golden/g.json", "{}"), ("scripts/android-deck-tests/k.kt", "k"), ("docs.md", "d")]:
+        for f, c in [("mobile/AutoradioLab/a.test.ts", "x"), ("mobile/AutoradioLab/package.json", "{}"), ("internal/autoradioqueue/queue.go", "package q"), ("internal/proxy/youtube.go", "package proxy"), ("internal/texturedoc/golden/g.json", "{}"), ("internal/texturedoc/lock/l.json", "{}"), ("scripts/android-deck-tests/k.kt", "k"), ("docs.md", "d")]:
             with open(os.path.join(repo, f), "w") as h:
                 h.write(c)
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
@@ -243,7 +247,9 @@ def selftest():
                     "test": os.path.isfile(os.path.join(scratch, "mobile/AutoradioLab/a.test.ts")),
                     "stub": os.path.isfile(os.path.join(scratch, "mobile/.exact-src/packages/passkeys/package.json")),
                     "queue": os.path.isfile(os.path.join(scratch, "internal/autoradioqueue/queue.go")),
+                    "youtube": os.path.isfile(os.path.join(scratch, "internal/proxy/youtube.go")),
                     "golden": os.path.isfile(os.path.join(scratch, "internal/texturedoc/golden/g.json")),
+                    "lock": os.path.isfile(os.path.join(scratch, "internal/texturedoc/lock/l.json")),
                     "deck": os.path.isfile(os.path.join(scratch, "scripts/android-deck-tests/k.kt")),
                     "bun": bun == fakebun,
                 }
