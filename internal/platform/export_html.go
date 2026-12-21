@@ -66,22 +66,86 @@ func publicationStoryRouteFromRef(candidates ...string) string {
 	return ""
 }
 
+// publicationCanonicalURL is the one canonical page URL shared by the
+// canonical link, og:url and JSON-LD. It uses the document's canonical URL
+// when set, otherwise the publication route on the paper's default public
+// host. An empty or non-public route yields no canonical URL rather than an
+// invented host.
+func publicationCanonicalURL(doc PublicationDocument) string {
+	if raw := strings.TrimSpace(doc.CanonicalURL); raw != "" {
+		parsed, err := neturl.Parse(raw)
+		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" || parsed.User != nil || strings.ContainsAny(raw, "\r\n\t") {
+			return ""
+		}
+		return raw
+	}
+	return publicationCanonicalURLFromRoute(doc.Manifest.RoutePath, DefaultPublicBaseURL)
+}
+
+func publicationCanonicalURLFromRoute(routePath, publicBase string) string {
+	route := strings.TrimSpace(routePath)
+	if !strings.HasPrefix(route, "/pub/") ||
+		strings.ContainsAny(route, "?#\r\n\t ") ||
+		strings.Contains(route, "/../") || strings.HasSuffix(route, "/..") ||
+		strings.Contains(route, "/./") || strings.Contains(route, "//") {
+		return ""
+	}
+	base := strings.TrimRight(strings.TrimSpace(publicBase), "/")
+	if base == "" {
+		base = DefaultPublicBaseURL
+	}
+	parsed, err := neturl.Parse(base)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return ""
+	}
+	return base + route
+}
+
 func renderPublicationHTML(doc PublicationDocument, profile publicationExportProfile) string {
 	manifestJSON := publicationSourceManifestJSON(doc.Manifest)
 	ordinals := publicationSourceOrdinals(doc)
 	sourceMeta := publicationSourceMetaIndex(doc.Manifest.Sources)
+	canonicalURL := publicationCanonicalURL(doc)
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>")
 	b.WriteString(html.EscapeString(doc.Title))
-	b.WriteString(`</title><meta name="generator" content="Choir">`)
+	b.WriteString(`</title>`)
+	if canonicalURL != "" {
+		fmt.Fprintf(&b, `<link rel="canonical" href="%s">`, html.EscapeString(canonicalURL))
+	}
+	b.WriteString(`<meta name="generator" content="Choir">`)
+	metaTags := []struct{ attr, key, content string }{
+		{"property", "og:type", "article"},
+		{"property", "og:title", doc.Title},
+	}
+	if doc.Description != "" {
+		metaTags = append(metaTags, struct{ attr, key, content string }{"property", "og:description", doc.Description})
+	}
+	if canonicalURL != "" {
+		metaTags = append(metaTags, struct{ attr, key, content string }{"property", "og:url", canonicalURL})
+	}
 	if doc.ImageURL != "" {
-		for _, meta := range []struct{ name, content string }{
-			{"og:image", doc.ImageURL}, {"og:image:alt", doc.ImageAlt},
-			{"og:title", doc.Title}, {"og:description", doc.Description},
-		} {
-			fmt.Fprintf(&b, `<meta property="%s" content="%s">`, meta.name, html.EscapeString(meta.content))
-		}
-		b.WriteString(`<meta name="twitter:card" content="summary_large_image">`)
+		metaTags = append(metaTags,
+			struct{ attr, key, content string }{"property", "og:image", doc.ImageURL},
+			struct{ attr, key, content string }{"property", "og:image:alt", doc.ImageAlt},
+		)
+	}
+	twitterCard := "summary"
+	if doc.ImageURL != "" {
+		twitterCard = "summary_large_image"
+	}
+	metaTags = append(metaTags,
+		struct{ attr, key, content string }{"name", "twitter:card", twitterCard},
+		struct{ attr, key, content string }{"name", "twitter:title", doc.Title},
+	)
+	if doc.Description != "" {
+		metaTags = append(metaTags, struct{ attr, key, content string }{"name", "twitter:description", doc.Description})
+	}
+	if doc.ImageURL != "" {
+		metaTags = append(metaTags, struct{ attr, key, content string }{"name", "twitter:image", doc.ImageURL})
+	}
+	for _, meta := range metaTags {
+		fmt.Fprintf(&b, `<meta %s="%s" content="%s">`, meta.attr, meta.key, html.EscapeString(meta.content))
 	}
 	b.WriteString(`<meta name="choir-export-profile" content="`)
 	b.WriteString(html.EscapeString(profile.ID))
@@ -276,6 +340,9 @@ func publicationJSONLD(doc PublicationDocument) string {
 			"publication_version_id": doc.Manifest.PublicationVersionID,
 		},
 		"citation": citations,
+	}
+	if canonicalURL := publicationCanonicalURL(doc); canonicalURL != "" {
+		fields["url"] = canonicalURL
 	}
 	if doc.ImageURL != "" {
 		img := map[string]string{"@type": "ImageObject", "contentUrl": doc.ImageURL, "description": doc.ImageAlt}

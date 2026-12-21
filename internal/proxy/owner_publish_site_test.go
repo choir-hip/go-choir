@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -149,17 +150,17 @@ func TestTheOwnedComputerRouteReachesAComputerOnASite(t *testing.T) {
 	e := ownerPublishEnv(t)
 	// home's vmctl keeps a row for the computer (hibernated, no address), as it
 	// does for a computer placed on a site.
-	lookups := 0
-	front := e.front.Config.Handler
-	e.front.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var lookups atomic.Int64
+	front := e.frontHandler()
+	e.setFrontHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/internal/vmctl/lookup" {
-			lookups++
+			lookups.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"computer_id": pubComputer, "user_id": pubOwner, "desktop_id": "primary",
 				"vm_id": "vm-paper", "state": "hibernated", "found": true})
 			return
 		}
 		front.ServeHTTP(w, r)
-	})
+	}))
 	r := e.req(pubOwner, "/api/computers/"+pubComputer+"/packages/releases")
 	auth, err := e.h.authenticate(r)
 	if err != nil {
@@ -171,7 +172,7 @@ func TestTheOwnedComputerRouteReachesAComputerOnASite(t *testing.T) {
 		t.Fatalf("the owned computer on a site was refused: %d %s", w.Code, w.Body)
 	}
 	defer release()
-	if lookups == 0 {
+	if lookups.Load() == 0 {
 		t.Fatal("ownership was not checked against vmctl")
 	}
 	status, raw, err := e.h.guestJSON(fetchR.Context(), base, http.MethodGet, "/api/texture/documents/doc-story?x="+url.QueryEscape("y"), auth, pubComputer, nil)
@@ -204,13 +205,13 @@ func TestTheOwnedComputerRouteReachesAComputerOnASite(t *testing.T) {
 	}
 
 	// Another owner's computer is refused before anything is read.
-	e.front.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	e.setFrontHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/internal/vmctl/lookup" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		front.ServeHTTP(w, r)
-	})
+	}))
 	w = httptest.NewRecorder()
 	if _, _, _, ok := e.h.ownedComputerRoute(w, r, auth, "computer-of-someone-else"); ok || w.Code != http.StatusForbidden {
 		t.Fatalf("another owner's computer = %v %d", ok, w.Code)

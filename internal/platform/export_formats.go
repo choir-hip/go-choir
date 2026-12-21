@@ -13,13 +13,13 @@ type publicationExportBytes struct {
 	metadata json.RawMessage
 }
 
-func buildPublicationExportBytes(bundle *PublicationBundle, format string) (publicationExportBytes, error) {
+func buildPublicationExportBytes(bundle *PublicationBundle, format, publicBase string) (publicationExportBytes, error) {
 	if bundle == nil {
 		return publicationExportBytes{}, fmt.Errorf("publication bundle is required")
 	}
 	profile := defaultPublicationExportProfile()
 	metadata := publicationExportMetadata(bundle, format, profile)
-	doc := buildPublicationDocument(bundle)
+	doc := buildPublicationDocumentWithBase(bundle, publicBase)
 	switch format {
 	case "docx":
 		content, err := buildPublicationDOCX(bundle, doc, metadata, profile)

@@ -613,7 +613,7 @@ func (s *Service) ExportPublicationByRoute(ctx context.Context, routePath, forma
 	if !publicationExportAllowed(bundle.Policy.Export, format) {
 		return nil, fmt.Errorf("export format %s is not allowed by publication policy", format)
 	}
-	exported, err := buildPublicationExportBytes(bundle, format)
+	exported, err := buildPublicationExportBytes(bundle, format, s.publicBase())
 	if err != nil {
 		return nil, err
 	}

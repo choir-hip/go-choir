@@ -15,10 +15,14 @@ import (
 
 type PublicationDocument struct {
 	ImageFields
-	Description string
-	Title       string
-	Blocks      []publicationDocumentBlock
-	Manifest    publicationSourceManifest
+	// CanonicalURL is the public page URL for the publication route on the
+	// paper's configured public base, when the route is a public story path.
+	// Empty means no canonical URL can be derived.
+	CanonicalURL string
+	Description  string
+	Title        string
+	Blocks       []publicationDocumentBlock
+	Manifest     publicationSourceManifest
 }
 
 type publicationDocumentBlock struct {
@@ -70,15 +74,21 @@ type publicationSourceManifestItem struct {
 }
 
 func buildPublicationDocument(bundle *PublicationBundle) PublicationDocument {
+	return buildPublicationDocumentWithBase(bundle, DefaultPublicBaseURL)
+}
+
+func buildPublicationDocumentWithBase(bundle *PublicationBundle, publicBase string) PublicationDocument {
 	if bundle == nil {
 		return PublicationDocument{}
 	}
+	manifest := buildPublicationSourceManifest(bundle)
 	doc := PublicationDocument{
-		ImageFields: bundle.ImageFields,
-		Description: dekFromText(bundle.Artifact.Content),
-		Title:       firstNonEmpty(bundle.Publication.Title, defaultPublishedTextureTitle),
-		Blocks:      publicationDocumentBlocks(bundle.Artifact.Content),
-		Manifest:    buildPublicationSourceManifest(bundle),
+		ImageFields:  bundle.ImageFields,
+		CanonicalURL: publicationCanonicalURLFromRoute(bundle.Route.Path, publicBase),
+		Description:  dekFromText(bundle.Artifact.Content),
+		Title:        firstNonEmpty(bundle.Publication.Title, defaultPublishedTextureTitle),
+		Blocks:       publicationDocumentBlocks(bundle.Artifact.Content),
+		Manifest:     manifest,
 	}
 	if blocks, ok := publicationDocumentBlocksFromStructured(bundle.Artifact.BodyDoc, bundle.Artifact.SourceEntities); ok {
 		doc.Blocks = blocks

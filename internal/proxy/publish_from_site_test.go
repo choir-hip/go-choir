@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -248,7 +249,7 @@ type pubEnv struct {
 	mu     sync.Mutex
 	posts  []platform.PublishTextureRequest
 	lookup map[string]vmctl.GuestOwnership
-	looks  int
+	looks  atomic.Int64
 }
 
 const (
@@ -285,7 +286,8 @@ func newPubEnv(t *testing.T) *pubEnv {
 
 	vm, _ := url.Parse(e.vm.URL)
 	back := httputil.NewSingleHostReverseProxy(vm)
-	e.front = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	front := &swapHandler{}
+	front.set(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/internal/vmctl/lookup-guest" {
 			back.ServeHTTP(w, r) // the placements the view reads
 			return
@@ -297,7 +299,7 @@ func newPubEnv(t *testing.T) *pubEnv {
 			key = body["site"] + "/" + key
 		}
 		e.mu.Lock()
-		e.looks++
+		e.looks.Add(1)
 		own, ok := e.lookup[key]
 		e.mu.Unlock()
 		if !ok {
@@ -307,6 +309,7 @@ func newPubEnv(t *testing.T) *pubEnv {
 		own.Found = true
 		_ = json.NewEncoder(w).Encode(own)
 	}))
+	e.front = httptest.NewServer(front)
 	t.Cleanup(e.front.Close)
 	// A guest hook (onDoc, onModels, onPathFn) refreshes the view through front. The
 	// reader can cut the publish first, so the test returns while the hook is
@@ -328,6 +331,18 @@ func (e *pubEnv) posted() []platform.PublishTextureRequest {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]platform.PublishTextureRequest(nil), e.posts...)
+}
+
+// frontHandler returns the handler e.front serves now.
+func (e *pubEnv) frontHandler() http.Handler {
+	return *e.front.Config.Handler.(*swapHandler).h.Load()
+}
+
+// setFrontHandler replaces what e.front serves while the server is running.
+// Never assign e.front.Config.Handler after Start: that is a data race with
+// the server's goroutines.
+func (e *pubEnv) setFrontHandler(h http.Handler) {
+	e.front.Config.Handler.(*swapHandler).set(h)
 }
 
 func publishReq(site, addr string) *http.Request {
@@ -522,7 +537,7 @@ func TestAGuestForgingTheRelayedPairPublishesNothing(t *testing.T) {
 	// A guest on home (not the ingress) sets the relay headers.
 	r := publishReq("site-a", pubAddr)
 	r.RemoteAddr = "10.200.1.2:40000"
-	looksBefore := e.looks
+	looksBefore := e.looks.Load()
 	if w := e.publish(r); w.Code != http.StatusForbidden {
 		t.Fatalf("forged pair from a guest = %d %s", w.Code, w.Body)
 	}
@@ -538,7 +553,7 @@ func TestAGuestForgingTheRelayedPairPublishesNothing(t *testing.T) {
 	if w := e.publish(r); w.Code != http.StatusForbidden {
 		t.Fatalf("a pair that disagrees with itself = %d %s", w.Code, w.Body)
 	}
-	if e.looks != looksBefore {
+	if e.looks.Load() != looksBefore {
 		t.Fatal("vmctl was asked about a forged pair")
 	}
 	e.nothingHappened(t, "forged pairs")
