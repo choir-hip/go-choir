@@ -46,6 +46,20 @@ CREATE TABLE IF NOT EXISTS image_attachments (
     PRIMARY KEY (subject_kind, subject_id),
     CHECK (status <> 'ready' OR image_id IS NOT NULL)
 );
+
+-- A story version's collection of real pictures (story_media.go). Rights,
+-- credit and withdrawal are read from image_corpus_items, never copied.
+CREATE TABLE IF NOT EXISTS story_media_candidates (
+    publication_version_id TEXT NOT NULL,
+    image_id TEXT NOT NULL REFERENCES image_corpus_items(image_id),
+    rank INT NOT NULL,
+    source_kind TEXT NOT NULL,
+    wikidata_id TEXT NOT NULL DEFAULT '',
+    caption TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (publication_version_id, image_id)
+);
 `
 
 // Corpusd creates the table before serving images. The vector worker builds

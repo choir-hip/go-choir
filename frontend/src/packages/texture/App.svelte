@@ -85,7 +85,7 @@
     titleForPublishedBundle,
   } from './texture-publication-context';
   import { fetchRelatedStories, relatedLinkTarget } from './texture-related-stories';
-  import { orderReferences, referencesToggleTarget, renderReferencesHTML, unifyReferences } from './texture-references';
+  import { mediaOf, orderReferences, referencesToggleTarget, renderReferencesHTML, unifyReferences } from './texture-references';
   import './texture-source-flow.css';
   import './texture-published-citations.css';
   import './texture-related-stories.css';
@@ -2053,7 +2053,7 @@
   $: sourceDecisions = sourceDecisionEvidence(sourceDiagnosis);
   $: editEvidence = sourceEditEvidence(currentRevision, sourceDiagnosis);
   $: renderedMarkdown = renderDocumentHTML(editorValue, editorBodyDoc, publishedCitations, isPublishedReadOnly ? 'public' : 'owner');
-  $: relatedHTML = isPublishedReadOnly && publishedBundle ? renderReferencesHTML(orderReferences(unifyReferences(publishedBundle, publishedCitations, publishedRelated)), referencesExpanded) : '';
+  $: relatedHTML = isPublishedReadOnly && publishedBundle ? renderReferencesHTML(orderReferences(unifyReferences(publishedBundle, publishedCitations, publishedRelated)), referencesExpanded, mediaOf(publishedBundle)) : '';
   // The closing line is the AI-written label of an Autopaper story or the
   // human-author notice of an opinion piece, chosen by the server's record
   // (owner notes §28). An opinion piece also opens with its Opinion label.

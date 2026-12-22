@@ -256,13 +256,16 @@ type PublicationProvenanceSummary struct {
 
 type PublicationBundle struct {
 	ImageFields
-	Route          PublicationRoute          `json:"route"`
-	Publication    PublicationSummary        `json:"publication"`
-	Version        PublicationVersionSummary `json:"version"`
-	Artifact       PublicationArtifact       `json:"artifact"`
-	Retrieval      RetrievalBundle           `json:"retrieval"`
-	Citations      []CitationEdge            `json:"citations"`
-	SourceEntities []PublicationSourceEntity `json:"source_entities"`
+	// MediaCandidates are the real pictures associated with this version,
+	// best first (live, not part of the immutable payload).
+	MediaCandidates []MediaCandidate          `json:"media_candidates,omitempty"`
+	Route           PublicationRoute          `json:"route"`
+	Publication     PublicationSummary        `json:"publication"`
+	Version         PublicationVersionSummary `json:"version"`
+	Artifact        PublicationArtifact       `json:"artifact"`
+	Retrieval       RetrievalBundle           `json:"retrieval"`
+	Citations       []CitationEdge            `json:"citations"`
+	SourceEntities  []PublicationSourceEntity `json:"source_entities"`
 	// Entities are the story's central subjects (live, not part of the
 	// immutable payload); absent when it has none.
 	Entities      []StoryEntityRef          `json:"entities,omitempty"`

@@ -155,6 +155,13 @@ func (c *wikimediaClient) wikidataPictureFiles(ctx context.Context, wikidataBase
 	}
 	out := map[string][]string{}
 	entity := resp.Entities[qid]
+	// An item with "subclass of" is a kind of thing ("woman", "right"), not
+	// one person, organization or place: its picture illustrates no story.
+	for _, st := range entity.Claims["P279"] {
+		if st.Rank != "deprecated" {
+			return out, nil
+		}
+	}
 	for _, prop := range entityVisualProperties {
 		type ranked struct {
 			name string

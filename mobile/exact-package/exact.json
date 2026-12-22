@@ -360,6 +360,15 @@
       "author": "string",
       "current": "bool"
     },
+    "ReaderPicture": {
+      "key": "string",
+      "url": "string",
+      "alt": "string",
+      "caption": "string",
+      "credit": "string",
+      "sourceUrl": "string",
+      "host": "string"
+    },
     "ReaderRelated": {
       "address": "string",
       "title": "string",
@@ -398,7 +407,8 @@
       "docId": "string",
       "imageUrl": "string",
       "imageAlt": "string",
-      "imageCredit": "string"
+      "imageCredit": "string",
+      "pictures": "ReaderPicture[]"
     },
     "ReaderAck": {
       "ok": "bool"

@@ -221,12 +221,40 @@ export function referenceLabel(r: Reference): string {
   return `${nums}${label}${r.meta ? ` · ${r.meta}` : ''}`;
 }
 
+/** One picture of the story's collection (the bundle's `media_candidates`). */
+export type MediaPicture = { src: string; alt: string; caption: string; credit: string; sourceUrl: string };
+
+/** The bundle's pictures that have a corpus image address and can say what they are. Never throws. */
+export function mediaOf(bundle: any): MediaPicture[] {
+  const list = Array.isArray(bundle?.media_candidates) ? bundle.media_candidates : [];
+  const out: MediaPicture[] = [];
+  for (const m of list) {
+    if (!m || typeof m !== 'object') continue;
+    const raw = clean(m.image_url);
+    const src = raw.startsWith('/api/') || raw.startsWith('https://') ? raw : '';
+    const who = [clean(m.creator) || 'Wikimedia Commons', clean(m.license)].filter(Boolean).join(' · ');
+    if (!src) continue;
+    out.push({ src, alt: clean(m.image_alt) || clean(m.caption), caption: clean(m.caption), credit: `${clean(m.label) || 'File photo'}: ${who}`, sourceUrl: safeUrl(m.source_url) });
+  }
+  return out;
+}
+
+function renderMediaHTML(media: MediaPicture[]): string {
+  if (media.length === 0) return '';
+  const items = media.map((m) => {
+    const credit = m.sourceUrl ? `<a href="${escapeHTML(m.sourceUrl)}" rel="noopener noreferrer" target="_blank">${escapeHTML(m.credit)}</a>` : escapeHTML(m.credit);
+    return `<li class="reference-picture"><figure><img src="${escapeHTML(m.src)}" alt="${escapeHTML(m.alt)}" loading="lazy" decoding="async">`
+      + `<figcaption>${m.caption ? `<span class="reference-title">${escapeHTML(m.caption)}</span>` : ''}<span class="reference-label">${credit}</span></figcaption></figure></li>`;
+  }).join('');
+  return `<ul class="reference-pictures" data-reference-pictures>${items}</ul>`;
+}
+
 /**
  * The section, as HTML for the article. Everything the server sent is escaped. Empty when there are no rows. A story row is a real anchor to its Autopaper page
  * (a plain click is taken over by the reader: relatedLinkTarget); an external source is an anchor with rel="noopener noreferrer" and target="_blank".
  */
-export function renderReferencesHTML(refs: Reference[], expanded: boolean): string {
-  if (refs.length === 0) return '';
+export function renderReferencesHTML(refs: Reference[], expanded: boolean, media: MediaPicture[] = []): string {
+  if (refs.length === 0 && media.length === 0) return '';
   const shown = expanded ? refs : refs.slice(0, REFERENCES_COLLAPSED);
   const items = shown.map((r) => {
     const label = `<span class="reference-label">${escapeHTML(referenceLabel(r))}</span>`;
@@ -246,7 +274,7 @@ export function renderReferencesHTML(refs: Reference[], expanded: boolean): stri
     ? `<button type="button" class="references-toggle" data-references-toggle aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? 'Show fewer' : `Show all ${refs.length} sources &amp; related stories`}</button>`
     : '';
   return `<section class="references" data-texture-references data-texture-related contenteditable="false" aria-label="Sources and related stories">`
-    + `<h2 class="references-heading">Sources &amp; related stories</h2><ul class="references-list">${items}</ul>${toggle}</section>`;
+    + `<h2 class="references-heading">Sources &amp; related stories</h2><ul class="references-list">${items}</ul>${toggle}${renderMediaHTML(media)}</section>`;
 }
 
 /** True when the click is on the section's expand/collapse button. */

@@ -137,6 +137,8 @@ func (s *Service) RecordStoryEntities(ctx context.Context, req types.StoryEntiti
 	}
 	if len(checked) > 0 {
 		s.related.reset()
+		// The story's entities may bring pictures.
+		s.queueStoryMedia(pub)
 	}
 	if req.Review != nil {
 		if err := s.learnFromReview(ctx, og, strings.TrimSpace(req.OwnerID), strings.TrimSpace(req.ComputerID), pub, *req.Review); err != nil {

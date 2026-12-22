@@ -8,6 +8,7 @@ export type StoryImageProvenance = {
   source_url?: string;
   creator?: string;
   ai_generated?: boolean;
+  label?: string;
 } | null | undefined;
 
 /**
@@ -30,13 +31,15 @@ export function safeImageURL(value: unknown): string {
 /**
  * "AI illustration" for generated artwork, otherwise "Photo: <creator> ·
  * <license>" (a public-domain image with no named creator reads
- * "Photo: Wikimedia Commons · Public domain"). Empty when nothing is known.
+ * "Photo: Wikimedia Commons · Public domain"). The server's label ("File
+ * photo") replaces "Photo". Empty when nothing is known.
  */
 export function imageCredit(p: StoryImageProvenance): string {
   if (!p) return '';
   if (p.ai_generated) return 'AI illustration';
   const who = String(p.creator || '').trim() || (p.source_url ? 'Wikimedia Commons' : '');
   const parts = [who, String(p.license || '').trim()].filter(Boolean);
-  if (parts.length) return `Photo: ${parts.join(' · ')}`;
-  return String(p.attribution || '').trim();
+  const label = String(p.label || '').trim();
+  if (parts.length) return `${label || 'Photo'}: ${parts.join(' · ')}`;
+  return [label, String(p.attribution || '').trim()].filter(Boolean).join(': ');
 }

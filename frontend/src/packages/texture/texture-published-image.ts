@@ -10,6 +10,7 @@ type Provenance = {
   source_url?: unknown;
   creator?: unknown;
   ai_generated?: unknown;
+  label?: unknown;
 } | null | undefined;
 
 type BundleLike = {
@@ -51,13 +52,14 @@ function safeHttpsURL(value: unknown): string {
   }
 }
 
-/** "AI illustration", or "Photo: <creator> · <license>"; empty when nothing is known. */
+/** "AI illustration", or "Photo: <creator> · <license>" ("File photo: …" when labelled); empty when nothing is known. */
 export function publishedImageCredit(p: Provenance): string {
   if (!p) return '';
   if (p.ai_generated === true) return 'AI illustration';
   const who = text(p.creator) || (text(p.source_url) ? 'Wikimedia Commons' : '');
   const parts = [who, text(p.license)].filter(Boolean);
-  return parts.length ? `Photo: ${parts.join(' · ')}` : text(p.attribution);
+  const label = text(p.label);
+  return parts.length ? `${label || 'Photo'}: ${parts.join(' · ')}` : [label, text(p.attribution)].filter(Boolean).join(': ');
 }
 
 export function publishedImageHTML(bundle: BundleLike): string {

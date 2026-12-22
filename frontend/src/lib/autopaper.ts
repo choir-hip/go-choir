@@ -28,6 +28,8 @@ export type ImageProvenance = {
   creator?: string;
   ai_generated?: boolean;
   disclosure?: string;
+  /** "File photo" (or Logo, Map) when the picture was not chosen for this story. */
+  label?: string;
 };
 
 export type FrontStory = {
