@@ -14,6 +14,7 @@
 #   F8  GATES_JOBS=2 never runs more than two checks at once; GATES_JOBS=1 never more than one
 #   F9  checks tagged serial do not overlap each other
 #   N1  every check whose script calls the nix command is tagged serial
+#   N2  every check whose script calls the nix command is tagged nix and not local
 #   F11 the timing log gets one "gates" line, and a log that cannot be written changes nothing
 #   F12 a check's arguments reach it intact (spaces, quotes), on the serial path with several jobs too
 #   F13 a serial check starts only after EVERY non-serial check has finished (a slow one runs
@@ -235,23 +236,25 @@ expect "F11 a sourced run without LAND_TIMING_LOG writes nothing under HOME" "" 
 echo "nix"
 # N1: a check whose script text calls nix (an evaluation, a build, a flake command, the nix-* tools,
 # a probe for nix) must carry gate_tag serial. Heuristic: the entry script of each run line only.
+# N2: the same set must be tagged `nix`, so that the lane's "Nix Evaluation Gates" job runs it and --covered-by-lane-run can
+# skip it only on that job's proof. A check that calls nix and is left untagged would run under --ci on a runner with no
+# nix (a failure there); one tagged `local` would run on no runner at all, which is the defect this tag removes.
+# The scan catches shell (`nix eval ...`, `nix-build`, `command -v nix`) and Python list calls (`["nix", "eval", ...]`).
+nixcall='(^|[;&|(!]|then|do|\$\()[[:space:]]*nix (eval|build|flake|develop|run|path-info|copy|hash|--[a-z-]+)([^A-Za-z0-9_-]|$)|nix-(instantiate|build|store|shell)([^A-Za-z0-9_-]|$)|command -v nix([^A-Za-z0-9_-]|$)|['"'"'"]nix['"'"'"][[:space:]]*,[[:space:]]*['"'"'"](eval|build|flake|develop|run|path-info|copy|hash|--[a-z-]+)['"'"'"]'
 nixbad=$(cd "$here/.." && awk '/^[[:space:]]*gate_tag/{t=t" "$0} /^[[:space:]]*run /{print t "\t" $0; t=""}' scripts/gates | while IFS="$(printf '\t')" read -r tags line; do
   sc=$(printf '%s\n' "$line" | grep -oE '(scripts|\.github/scripts|frontend/scripts)/[A-Za-z0-9_][A-Za-z0-9._/-]*' | head -1)
   [ -f "$sc" ] || continue
   [ "$sc" = scripts/selftest-gates-runner ] && continue
-  if grep -vE '^[[:space:]]*(#|//)' "$sc" | grep -qE '(^|[;&|(!]|then|do|\$\()[[:space:]]*nix (eval|build|flake|develop|run|path-info|copy|hash|--[a-z-]+)([^A-Za-z0-9_-]|$)|nix-(instantiate|build|store|shell)([^A-Za-z0-9_-]|$)|command -v nix([^A-Za-z0-9_-]|$)'; then
+  if grep -vE '^[[:space:]]*(#|//)' "$sc" | grep -qE "$nixcall"; then
     printf '%s' "$tags" | grep -q serial || echo "$sc"
   fi
 done)
 expect "N1 every check that calls nix is tagged serial" "" "$nixbad"
-# N2: the same set must be tagged `nix`, so that the lane's "Nix Evaluation Gates" job runs it and --covered-by-lane-run can
-# skip it only on that job's proof. A check that calls nix and is left untagged would run under --ci on a runner with no
-# nix (a failure there); one tagged `local` would run on no runner at all, which is the defect this tag removes.
 nixuntagged=$(cd "$here/.." && awk '/^[[:space:]]*gate_tag/{t=t" "$0} /^[[:space:]]*run /{print t "\t" $0; t=""}' scripts/gates | while IFS="$(printf '\t')" read -r tags line; do
   sc=$(printf '%s\n' "$line" | grep -oE '(scripts|\.github/scripts|frontend/scripts)/[A-Za-z0-9_][A-Za-z0-9._/-]*' | head -1)
   [ -f "$sc" ] || continue
   [ "$sc" = scripts/selftest-gates-runner ] && continue
-  if grep -vE '^[[:space:]]*(#|//)' "$sc" | grep -qE '(^|[;&|(!]|then|do|\$\()[[:space:]]*nix (eval|build|flake|develop|run|path-info|copy|hash|--[a-z-]+)([^A-Za-z0-9_-]|$)|nix-(instantiate|build|store|shell)([^A-Za-z0-9_-]|$)|command -v nix([^A-Za-z0-9_-]|$)'; then
+  if grep -vE '^[[:space:]]*(#|//)' "$sc" | grep -qE "$nixcall"; then
     printf '%s' "$tags" | grep -qE 'gate_tag[^#]* nix( |$)|gate_tag nix( |$)' || echo "$sc"
   fi
 done)
