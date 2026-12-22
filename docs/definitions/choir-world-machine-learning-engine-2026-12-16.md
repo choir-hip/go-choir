@@ -25,8 +25,8 @@ start:
       touch: read_only
       recovery: document as superseded in WM0; do not delete remote branches without owner word
 finish:
-  deliver: The unified four-stroke world-machine learning engine is formally verified, built on one shared hypergraph primitive, and running autonomously on staging across the Choir software (lane-CI) beat, the Methods desk, the capture desk, and the Autopaper newsroom tree — improving real forecast skill over time with honest receipts and zero silent drift.
-  artifact: Updated FourStroke.tla + passing TLC proof; unified hypergraph & four-stroke runtime (`entity`, `source`, `mentions`, `event`, `joins`, `backs`, `claim`, `cites`, `horizon_settlement`), bundled REPL verbs, live Choir software + Methods beats, capture local-region compression + Texture compression scoring, hierarchical Autopaper newsroom (`front` -> `beats`/`offbeats` -> `story` Texture sub-RLMs) with multi-horizon prominence and Choir self-citation, plus calibrated trust dialing and the personal anonymous-aggregate seam.
+  deliver: The unified four-stroke world-machine learning engine is formally verified, built on one shared hypergraph primitive, and running autonomously on staging across the Choir software (lane-CI) beat, the Methods desk, and ONE consolidated Autopaper pipeline — achieving 10-16x distinct, independently supported, materially useful publication throughput at unchanged free-tier-primary token spend by making every intelligence-spending decision (corroboration search, story open/feed, Research cast, Texture revision depth, source polling, free-pool routing) a calibrated four-stroke forecast with honest receipts and zero silent drift.
+  artifact: Updated FourStroke.tla + passing TLC proof; unified hypergraph & four-stroke runtime (`entity`, `source`, `mentions`, `event`, `joins`, `backs`, `claim`, `cites`, `horizon_settlement`), bundled REPL verbs, live Choir software + Methods beats, capture local-region compression + Texture compression scoring, hierarchical Autopaper newsroom (`front` -> `beats`/`offbeats` -> `story` Texture sub-RLMs) with multi-horizon prominence and Choir self-citation, ONE consolidated Four-Stroke Capture Router + 1-source host corroboration search + corpus-first Texture / explicit-gap Research + append-only `LearningRecord` + pure-Go `webxtract` (`html2+`) + closed-loop polling/routing adaptation feeding the two-tier Choir Desk Exact Texture.
   acceptance:
     - action: run TLC on updated docs/evidence/four-stroke-tla-2026-12-10/FourStroke.tla covering strict per-source L4, grace-buffered L3 settlement, and exhaustive supersession
       proves: zero unseeded invariant violations across the checked state space and all seeded defects still fail
@@ -34,41 +34,48 @@ finish:
     - action: deploy Phase 1 (WM1-WM3) and evaluate 7 live days (n >= 30) of Choir software beat forecasts on lane/* first CI runs via read-only replay script
       proves: unified hypergraph primitive + REPL bundling + world-model lessons beat the running base rate by >= 0.02 Brier on a real un-flatterable stream (claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci)
       evidence_class: deployed proof on staging + reproducible replay count
-    - action: run drill-account (d@e) proof of capture local-region collision, Texture compression scoring (raw reads > 0), and hierarchical front -> beat/offbeat -> story Texture sub-RLMs with multi-horizon prominence and Choir self-citation under L9 underlying-outlet corroboration
-      proves: Autopaper runs end-to-end on the exact same hypergraph primitive with rising Choir self-citation, working self-vs-external difference feedback, and intact 2-outlet corroboration
+    - action: measure live Autopaper throughput, inference efficiency, quality, and Brier calibration over comparable full news cycles after WM9-WM12 deploy (with scripts/check-live-paper-health exiting 0 and unchanged authorized paid spend)
+      proves: 10-16x gain in distinct, independently supported (Law L9), materially useful publications/hour (~20/hr from ~2/hr baseline) driven by production quality efficiency (~22 calls/pub vs ~363/pub observed, rising qualified corroborated opportunities/hr, falling post-draft holds & wasted Research loops, settled non-actions, and positive Brier skill over base rate)
+      evidence_class: deployed proof on staging (live Node B paper telemetry + replayable LearningRecord scorecard)
+    - action: run drill-account (d@e) proof of capture local-region collision, Texture compression scoring (raw reads > 0), single Capture Router + crash-safe 1-source host search (duplicate arrivals, wire syndication, Choir transclusion, recursive search prevention), and hierarchical front -> beat/offbeat -> story Texture sub-RLMs with multi-horizon prominence and Choir self-citation under L9 underlying-outlet corroboration
+      proves: Autopaper runs end-to-end on one unified hypergraph and one routing authority with 0 legacy management_task intake runs, rising Choir self-citation, working self-vs-external difference feedback, and intact 2-outlet corroboration
       evidence_class: deployed proof on staging (d@e drill + read-only paper inspection)
-    - action: run drill-account (d@e) crash-boot and planned-restart drills across active forecasts, grace-buffered horizon settlements, and bootstrap steps
-      proves: L6 restart safety holds in production (crash boots resume nothing; planned marker boots run each unstored step once)
+    - action: run drill-account (d@e) crash-boot and planned-restart drills across active forecasts, pre-dispatch 1-source search entitlements, grace-buffered horizon settlements, and bootstrap steps
+      proves: L6 restart safety holds in production (crash boots resume nothing and never blindly re-dispatch external searches; planned marker boots run each unstored step once)
       evidence_class: deployed proof on staging (d@e only)
-    - action: verify capture-trust raw-read dialing (never hitting zero), corpus reputation aggregation, learned carry/exercise scoring, and personal-computer explicit-publish + opt-in anonymous aggregate statistics boundary on drill account
-      proves: Phase 3 calibration and human-privacy boundaries enforce end-to-end
+    - action: verify capture-trust raw-read dialing (never hitting zero), corpus reputation aggregation, learned carry/exercise scoring, personal-computer explicit-publish + opt-in anonymous aggregate statistics boundary, and the two-tier Choir Desk disclosure fence (zero PII or exact live ops in public tier)
+      proves: Phase 3-4 calibration and human/operational privacy boundaries enforce end-to-end
       evidence_class: deployed proof on staging (d@e only)
-  rollback: Each station lands independently behind review and CI and reverts cleanly by commit revert. Append-only hypergraph events, sources, citations, and horizon settlements are exempt from destructive delete on revert; a revert stops writing new records and leaves existing stores readable.
+  rollback: Each station lands independently behind review and CI and reverts cleanly by commit revert. Append-only hypergraph events, sources, citations, horizon settlements, and LearningRecords are exempt from destructive delete on revert; a revert stops writing new records and leaves existing stores readable.
   landing:
     required: true
     environment: staging
     required_receipts: [pushed_commit, ci, deploy, environment_identity, deployed_acceptance]
 value:
-  better_means: Real forecast Brier skill improves over running base rates across live software CI runs and multi-horizon Autopaper prominence/nowcasting, self-versus-external score differences produce world-model lessons that measurably reduce repeat misses, Choir self-citation rises from near zero, and calibrated capture trust increases total sources synthesized per story while keeping raw reads strictly positive.
-  goodharting_would_be: Declaring a station done from local tests or code existing without deployed receipts; building mock islands or separate tables that do not unify onto the hypergraph; letting unverified self-scores act as sole trust authority; dropping Texture raw reads to zero; counting a cited Choir story as a fresh independent outlet to bypass L9; shipping subjective 1-10 importance alongside prominence; or writing design docs outside the repository.
+  better_means: Distinct, independently supported (Law L9), materially useful publications per hour rise 10-16x at unchanged authorized paid spend because every intelligence-spending action (1-source search, story open/feed, Research cast, Texture revision, source poll, free-pool route) is governed by a calibrated four-stroke expected-value forecast; calls, uncached tokens, and slot-minutes per published story fall sharply; real forecast Brier skill beats base rates across lane-CI, operational allocation, and multi-horizon Autopaper prominence; self-vs-external score differences produce world-model lessons that cut repeat misses; Choir self-citation rises; and raw source reads stay strictly positive.
+  goodharting_would_be: Inflating publication count by splitting stories, republishing minor edits, or relaxing Law L9 2-outlet corroboration; validating a spontaneous-corroboration forecast with a search-discovered capture; dropping non-action (quiet/parked) settlements so missed stories vanish; expanding paid token spend instead of fixing architectural waste; declaring a station done from local tests without deployed receipts or scripts/check-live-paper-health exit 0; building overlapping routers or separate analytics DBs outside the hypergraph/commitment tape; dropping Texture raw reads to zero; leaking PII or exact live host/VM ops into the public Choir Desk tier; or keeping arbitrary invented call/rate limits instead of expected-value forecasts and the learned pacer.
 homotopy:
-  realism_axis: One shared hypergraph primitive progressing continuously from formal TLA+ verification (Phase 0) -> fast un-flatterable lane-CI & Methods beat (Phase 1) -> capture local-region compression + full Autopaper newsroom tree (Phase 2) -> calibrated trust dialing, corpus reputation, learned carry/exercise, and personal aggregate seam (Phase 3).
+  realism_axis: One shared hypergraph primitive progressing continuously from formal TLA+ verification (Phase 0) -> fast un-flatterable lane-CI & Methods beat (Phase 1) -> capture local-region compression + Autopaper newsroom tree (Phase 2) -> calibrated trust dialing & personal aggregate seam (Phase 3) -> One-System 10-16x Four-Stroke production-efficiency consolidation, deletion of overlapping routers, pre-Jev webxtract extraction, and two-tier Choir Desk projection (Phase 4).
 boundaries:
   mutation_class: red
   authority_sources:
     - 'Owner ratification 2026-12-16 (origin/main 691933046): docs/learning-engine.md and docs/design/world-machine-spec-2026-12-10.md'
     - 'Verbatim owner notes 2026-12-09/10: docs/design/owner-rulings-2026-12-09.md'
     - 'Owner instruction 2026-12-16: "this should be a throughline mission, and the active mission in the campaign" and "stick to the learning engine for now. its the real core, the part that needs to be derisked"'
+    - 'Owner rulings 2026-12-22: One Optimal System deleting overlapping capture routers; stay free-tier primary with paid as backup; 10-16x throughput via production quality efficiency governed by the four-stroke learning engine; two-tier public vs private Choir Desk disclosure boundary'
   must_preserve:
     - 'Laws L1-L9 in docs/design/world-machine-spec-2026-12-10.md (strict per-source L4, grace-buffered L3, L6 crash-never-resumes / planned-marker-once, L9 >= 2 independent original outlets with cited Choir stories counted strictly as their underlying outlets)'
     - 'No hidden dossiers on humans (all user personalization lives on the user''s computer as readable, editable text)'
+    - 'Two-tier Choir Desk privacy & security fence: zero PII and zero exact live host/VM operational details in the public Choir Desk corpus; deeper anonymized traffic/ops analysis stays owner-private'
     - 'Texture desks never stop reading raw sources (raw share > 0)'
+    - 'Free-tier primary with paid providers as backup only (do not expand paid spend to mask architectural waste; no arbitrary invented call limits — learned pacer only)'
+    - 'P0 Live Paper Health Gate (scripts/check-live-paper-health) after every deploy and past minute 7/10'
     - 'Adversarial drills run on d@e only, never on the paper or owner''s computer'
     - 'Every doc and spec lives in the repository (zero out-of-repo design drift)'
     - 'Honest reporting: never claim done without running and observing the check pass'
   excluded:
-    - Autoradio mobile/Exact fixes and upgrades (parked until the learning engine is running autonomously)
-    - Any separate idea-supervision UI track (Texture already is the idea-supervision UI)
+    - Expanding paid model token spend to buy throughput before four-stroke architectural efficiency is proved
+    - Building a second competing capture router or a separate analytics database outside the existing commitment/hypergraph tape
     - Full counterfactual reflexive scoring math and timelock encryption crypto (keep clean intervention_mode and separable envelope/payload seams only)
     - Deleting remote branches of superseded Dec 9 SPINE.v3 lanes without explicit owner approval
   protected_surfaces:
@@ -149,8 +156,44 @@ stations:
     depends_on: [WM1, WM7]
     carrier: origin/main 099620c8b (CI 49850444841, deploy 49853224807)
     status: landed
+  - id: WM9
+    name: Paper VM SQLite stability, write-through SnapshotCache, and Event Layer recall (Slices 1a, 1b, 2)
+    scope: Eliminate SQLite scan storms (indexed trajectory run lookups, write-gen story-index cache, WAL read pool max_open=12, detached 90s write-through SnapshotCache, skip idle surprise routing); upgrade event_layer.go with strict Law L9 PublisherKey, unmapped nearest-neighbor peer lead recall in the same Jev call (2,000-char fail-closed read), read-only shadow router, and single-batch wm_bundle RecordEgressRead (6x fewer WM commits).
+    class: orange
+    review: one seat
+    depends_on: [WM5, WM6]
+    carrier: origin/main b427430de (Slice 1a) + a509c9f9f / a8a9dd8f1 (train-slice1b-slice2, Main CI 50987121215, live on Node B)
+    status: landed
+  - id: WM10
+    name: Four-Stroke Capture Router, 1-Source Host Search, Corpus-First Texture & LearningRecord (Slice 3)
+    scope: 'Make every intelligence-spending decision a calibrated forecast before expenditure. Unify Law L9 provenance across admission and story_publish.go; wire Store B capture_ready.go; turn capture_router.go into the sole deterministic router with pooled Beta posteriors (p0, ps, pm, pd, pp) and uplift-ranked crash-safe loop-proof 1-source host corroboration search (0 LLM); draft Texture corpus-first from EvidencePacket and gate Research casts on explicit unresolved-gap forecasts; isolate texture: in its own dispatcher lane; restore RecordNewsroomGroundForecast; emit append-only LearningRecord over existing commitment records; cut capture_arrival.go over off legacy management_task intake and drain queued tasks via SupersedeLegacyIntakeTasks.'
+    class: red
+    review: two seats
+    depends_on: [WM9]
+    carrier: in progress (DeepSeek isolated worktree, pending 2-seat RED review + d@e replay proof)
+    status: working
+  - id: WM11
+    name: Delete competing legacy capture and intake routers (Slice 4)
+    scope: After WM10 soaks live and proves 0 legacy management_task intake runs, delete intake_labels.go, intake_job.go, intake_shadow.go, intake_overrides.go, arrival_task.go, management_opening_page.go, management_candidates.go, and intake-specific management_tasks branches while preserving cold-replay decoders.
+    class: orange
+    review: one seat
+    depends_on: [WM10]
+    carrier: planned
+    status: pending
+  - id: WM12
+    name: Pre-Jev webxtract extraction, closed-loop polling/routing adaptation & two-tier Choir Desk (Slices 5 / 5b)
+    scope: Port MIT taehnkim/webxtract (tiny.bin, pure no-cgo Go html2+, -48% boilerplate) upstream of Store B vectors, BM25, entitytext, and event_layer; associate programmatic Store B real-image candidate collections (visible in Sources, fallback hero, Research/Texture editorial authority); wire deterministic ProduceBeatIndexAt + v2 story Textures; close the loop on source_schedule.go hazard-weighted cadence T_s* = sqrt(2c/(w*mu)) and free-provider cache-locality routing from settled LearningRecords; expose the two-tier Choir Desk projection (public k-anonymized vs owner-private ops/traffic analysis).
+    class: orange
+    review: one seat
+    depends_on: [WM10, WM11]
+    carrier: planned
+    status: pending
 decisions_for_the_owner: []
 owner_rulings:
+  - on: 2026-12-22
+    decision: Refocus K9 World Machine mission on 10-16x throughput via production quality efficiency, One Optimal System, free-tier primary token discipline, and two-tier Choir Desk visibility
+    said: '"we should revise the wm learning engine mission doc now that we realize our objective is 10-16x throughput by improving production quality efficiency"; "we need to optimize our throughput alongside content quality. yes, we need to document and report on all the choir data in the choir desk, and then that will self-optimize. but until we get there, how do we do this right now? we can 10x our throughput while improving our learning potentials. the answer is in refocusing on four stroke learning engine in this architecting process."; "The overlapping half built systems need to GO! One optimal system replaces it."; "I don''t want to expand spend rn. Let''s stay with paid as backup for now."; "i want to be as open as possible but not create vulnerabilities and expose people''s safety. so no pii. cant give exact information on live system operations."'
+    read_as: 'Elevate K9''s operational north star to 10-16x distinct, independently supported (Law L9), materially useful publications/hour (~20/hr from ~2/hr baseline) at unchanged free-tier-primary spend (~22 calls/pub vs ~363 observed on 2026-12-22 05:30-06:00Z, where 78.3% of inference burned on Research and management_task triage while event flushes yielded 0 new corroborations). Execute Phase 4 (WM9-WM12) on the unified hypergraph + commitment tape with zero overlapping routers, emitting append-only LearningRecords so the two-tier Choir Desk (public k-anonymized vs owner-private anonymized traffic/ops analysis) inherits causal non-Goodhartable data from Day 1.'
   - on: 2026-12-16
     decision: visibility (no hidden dossiers vs desk feedback)
     said: '"no hidden dosiers" is about not tracking humans. all user personalization is done on their own computer, in files and represented as readable, intelligible, editable text. now, the question of the kind of feedback that desks get is important. the answer is, what feedback helps them improve going forward?'
@@ -173,9 +216,9 @@ owner_rulings:
     said: 'idea supervision ui is texture... no need to worry about that as a separate thing. and i want to go aggressive with a hybrid of option a and option b. we should build everything, but do so in a way that lets us gain feedback and course correct as we build. ... so we should stick to the learning engine for now. its the real core, the part that needs to be derisked. ... this should be a throughline mission, and the active mission in the campaign.'
 now:
   status: working
-  slice: 'WM0, WM1 and WM4 proved; WM2, WM3, WM5-WM8 landed. GITHUB_ACTIONS_TOKEN loaded on Node B (5000/day) and K9 7-day lane-CI Brier clock armed on d@e 2026-12-17T04:02:10.772287Z (schedule_id lane-ci, generation 1, interval 300s, active; 4 polls, 0 errors, 35 completed_saved; awaits 7 live days and n >= 30). d@e staging drills ran live: WM4 proved; WM5-WM8/WorldView exercised with recorded gaps/defects; L6 chaos --execute refused pre-flight paper_health 000.'
-  source_ref: origin/main c17026300
-  deploy_identity: 'staging https://choir.news on c170263001470679805a7025e9fa7d962e308edd (deployed 2026-12-17T03:17:35Z; HTTP 200 /health). d@e guest refreshed 2026-12-17T04:01:42Z to c1702630, then clean-rebase applied layered build 2ceefab3d41080f248c00b771c14159e22d45990 (built_at 20261217024410, deployed_commit c1702630) at 04:11:50Z; see problem doc for site selfdev defects.'
+  slice: 'Phase 4 (10-16x Four-Stroke Production-Efficiency Consolidation) active on top of WM0-WM8: WM9 (Slices 1a+1b+2, b427430de + a8a9dd8f1) is LIVE on Node B + Node A (scripts/check-live-paper-health exit 0: LIVE PAPER HEALTH: OK, 0 open alerts, 0 read-pool waits since boot, 0 load worldmachine scope timeouts, 0 OOM kills, RSS 2.17 GiB). WM10 (Slice 3 RED: Four-Stroke capture_router.go + crash-safe 1-source host search + corpus-first EvidencePacket + explicit-gap Research forecast + dedicated texture: lane + restored RecordNewsroomGroundForecast + append-only LearningRecord + capture_arrival cutover) is building in an isolated worktree. 7-day lane-CI Brier clock on d@e scores after 2026-12-24T04:02:10Z.'
+  source_ref: origin/main 289dc6d21
+  deploy_identity: 'staging (Node B + Node A) serving a8a9dd8f1 (Main CI 50987121215 green); live Paper VM on a8a9dd8f11d8, HTTP 200 status=ready, 0 open paper alerts, 0 OOM kills, RSS 2.17 GiB, 0 read-pool waits since 06:20:42Z boot; minute-10+ soak & shadow-router proof armed for 06:33Z.'
   candidate:
     id: none
     state: none
@@ -184,28 +227,28 @@ now:
     digest: none
     scope: []
   conjecture:
-    id: WM-1
-    calibration_claim: 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci
-    claim: Building the unified hypergraph and bundled four-stroke REPL primitive and running it live on the Choir lane-CI beat + Methods desk beats the running base rate by >= 0.02 Brier over 7 days (n >= 30) without second-half degradation, validating the primitive before Phase 2 cuts over Autopaper.
-    test: Read-only replay script over the append-once hypergraph store after 7 live days of WM3 on staging.
+    id: WM-2
+    calibration_claim: 20261222T0608Z-train-slice1b-slice2-clears-snapshot-timeouts-and-raises-recall
+    claim: Deploying WM9 (a8a9dd8f1) eliminates repeated 15s SnapshotCache load timeouts and raises live corroborated event recall, setting up WM10-WM12 to achieve 10-16x distinct, independently supported (Law L9) publications/hour at unchanged free-tier-primary spend (~22 calls/pub vs ~363/pub observed 2026-12-22 05:30-06:00Z). WM-1 (20261216T0746Z, lane-CI Brier >= 0.02 over 7 days) also remains active until 2026-12-24T04:02:10Z.
+    test: Live scripts/check-live-paper-health + console shadow-router counts past minute 10 on a8a9dd8f1, followed by WM10 d@e replay drill and live full-cycle throughput/quality/Brier scorecard; plus scripts/prove-wm3-lane-ci on Dec 24.
     edge: independence
-    delta_o: Exclude mechanical pre-review missing-trailer refusals and score strictly chronological first CI runs so persistence or static lookups cannot flatter the Brier score.
-    scope_if_supported: Operational software CI forecasting on the unified hypergraph primitive; Phase 2 still independently tests Autopaper capture compression and multi-horizon prominence.
+    delta_o: Count distinct material Law L9 publications (never story splits or minor republishes), settle quiet/parked non-actions, separate natural vs search-discovered corroboration, and score strictly chronological first CI runs.
+    scope_if_supported: Autopaper production efficiency & world-machine operational allocation under free-tier-primary token budgets, plus operational software CI forecasting.
     status: active
     evidence_refs:
       - docs/evidence/four-stroke-tla-verification-2026-12-10.md
   decision:
-    what: Execute the unified four-stroke world-machine learning engine in four ordered, verified phases (WM0 -> WM1-WM3 -> WM4-WM6 -> WM7-WM8) as the active mission (K9) in the campaign, keeping Autoradio parked until the learning engine runs autonomously.
+    what: Execute the unified four-stroke world-machine learning engine across Phases 0-4 (WM0-WM8 landed/proved -> WM9 live -> WM10-WM12 One-System 10-16x Four-Stroke consolidation) so every intelligence-spending action is a precommitted forecast over one hypergraph + commitment tape with zero overlapping routers and unchanged paid spend.
     kind: architecture
     status: settled
     evidence_ref: docs/design/world-machine-spec-2026-12-10.md
-    owner_ratification_ref: origin/main 691933046 (owner ratification 2026-12-16)
+    owner_ratification_ref: owner ratifications 2026-12-16 (691933046) and 2026-12-22 (10-16x throughput via production quality efficiency, One Optimal System, free-tier primary, two-tier Choir Desk)
   belief:
-    believed_state: 'All 9 stations of K9 (WM0 through WM8) cleared review, landed on origin/main and deployed to staging (https://choir.news at c1702630). WM0, WM1 and WM4 are proved with deployed receipts; WM2, WM3, WM5-WM8 remain honestly landed. GITHUB_ACTIONS_TOKEN is loaded on Node B (03:48:44Z, 5000/day) and the 7-day lane-CI Brier clock is armed and running on d@e: POST /api/worldmachine/ci-schedule 2026-12-17T04:02:10.772287Z returned active=true schedule_id=lane-ci generation=1 interval=300s, next_due updated to 04:28:39Z; 4 live polls all errors=0, completed_saved=35 (gateway lane_runs upstream=200 at 04:02:12, 04:10:35, 04:18:08, 04:23:39), 0 forecasts issued yet because first poll saw only completed historical runs. d@e live drills exercised all four registered worldmachine routes, live capture collisions (30 captures, 25 collisions: adds 18, confirms 3, repeats 1, contradicts 3), texture_vs_capture raw-text scoring (47 events; desk:texture raw_audited 17/30 ratio 0.5667, floor 0.05, recommended share 0.3926), tree (front -> offbeats -> 15 story sub-RLMs, 0 beats), WM8 consent toggle/restore, and derived views. WM5-WM8 are not proved: no beats/ground-surprise casts/emergent promotions, no prominence forecasts/self-citation/public L9 corroboration, carry weight not learned (0 settled chains), and My notebook revision edit failed 409 lifecycle has no open Texture target work item; L6 chaos execute aborted pre-flight paper_health 000 and d@e on Node A reports stale compute/status hibernated + recovery 502.'
-    main_uncertainty: 'Whether live 7-day lane/* first CI runs supply n >= 30 settled forecasts and beat the running base rate by >= 0.02 Brier without second-half degradation; whether compute-status/site refresh, clean-rebase route projection, notebook edit, and L6 harness defects are fixed without weakening staging safety.'
-    next_observation: 'Evaluate the armed 7-day clock after 2026-12-24T04:02:10Z with scripts/prove-wm3-lane-ci over live GET /api/worldmachine/replay; rerun WM5-WM8 and L6 drills after defects are repaired.'
-  blocker_or_risk: 'GITHUB_ACTIONS_TOKEN is no longer a blocker. Residual risks/findings: (1) d@e is placed on Node A and home compute/status reports state hibernated with POST /api/compute/recovery 502 despite a live guest; Node B ownerships do not map its running firecracker (scripts/chaos assumes Node B). (2) Stuck clean-rebase operations on site d@e pin deploy refresh/actor work (guest apply attempts spent; site route projection 403 this route is not relayed to home); two stale ops were closed by owner abandon on 2026-12-17, recorded in docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md. (3) POST /api/texture/documents/2d3abb59.../revisions for My notebook returns 409 lifecycle has no open Texture target work item, blocking the promised editable-text round-trip; readable_text remains unchanged (sha256 3d305520...). (4) L6 chaos --execute aborted at pre-flight paper_health expected 200 actual 000 (artifacts recorded; dry-runs had passed at 04:06). (5) WM6 has 0 prominence events and 0 self-citation (owner_private Texture revisions excluded from L9; 0 underlying outlets); WM7 LearnCarryWeight fallback 0.5 learned=false (0 settled chains).'
-  next_action: 'Keep the 7-day lane-CI clock running and evaluate after 2026-12-24T04:02:10Z; repair the recorded site selfdev, compute-status, notebook-edit and chaos-host defects; then rerun WM5-WM8 and L6 staging acceptance drills on d@e.'
+    believed_state: 'WM0, WM1, WM4 proved; WM2, WM3, WM5-WM8 landed; WM9 (b427430de + a8a9dd8f1) is LIVE on Node B with LIVE PAPER HEALTH: OK, 0 open alerts, 0 read-pool waits since boot, and 0 load worldmachine scope timeouts. Live Node B measurement (05:30-06:00Z) confirmed free-tier inference already supplies ~16.5x headroom (363 successful calls / 12.62M input tokens in 30 min), while 78.3% of calls burned on Research (56.1%, 3 runs = 46%) and management_task triage (22.2%) with 0 newly corroborated events from flushes. WM10 (Slice 3 RED) is implementing the Four-Stroke Capture Router, crash-safe uplift-ranked 1-source host search, corpus-first Texture EvidencePacket, explicit-gap Research forecast, dedicated texture: lane, restored RecordNewsroomGroundForecast, and append-only LearningRecord.'
+    main_uncertainty: 'Whether improved peer recall + targeted 1-source host search + natural arrivals can sustain ~25 distinct, material, Law L9-qualified opportunities/hour (the evidence-side constraint for 10-16x throughput); whether live a8a9dd8f1 shadow-router logs show zero false merges past minute 10; whether the 7-day lane-CI clock hits n >= 30 and >= 0.02 Brier improvement on Dec 24.'
+    next_observation: 'Minute-10+ live check of a8a9dd8f1 at 06:33Z (settle claim 20261222T0608Z and hand-check live shadow-router corroborated events), then 2-seat RED review + d@e replay drill of WM10 (Slice 3), then WM11 deletion and WM12 webxtract + closed-loop adaptation, plus Dec 24 WM3 lane-CI evaluation.'
+  blocker_or_risk: 'WM10 is RED (must pass Seat 1 DeepSeek + Seat 2 Sonnet 5.6 + d@e replay before flipping live intake); actor SQLiteLog RedriveFamilyStatus still appeared in transient store_stalled traces and should be inspected; earlier d@e defects (site selfdev ops, My notebook 409) remain tracked in docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md.'
+  next_action: '1) Run minute-10+ live check on a8a9dd8f1 (06:33Z) and settle 20261222T0608Z; 2) 2-seat RED review + d@e proof + deploy WM10 (Slice 3) and drain legacy management_task backlog; 3) execute WM11 deletion (Slice 4) and WM12 webxtract + Store B image collection + closed-loop polling/routing adaptation (Slice 5/5b); 4) score WM3 7-day lane-CI Brier clock after 2026-12-24T04:02:10Z.'
 receipts:
   - id: ratify-2026-12-16
     boundary: define
@@ -311,11 +354,21 @@ receipts:
       - internal/agentcore/wm_ci_schedule.go
     rollback_ref: revert this docs commit; receipt only, no runtime behavior changed
     disposition: 'd@e staging drills executed 2026-12-17: WM4 proved; WM5-WM8/WorldView exercised with recorded gaps; lane-ci schedule armed 04:02:10Z and 4 live polls errors 0; L6 chaos --execute aborted pre-flight paper_health 000 (dry-run passed 04:06); see ledger.'
+  - id: WM9
+    boundary: deploy
+    identity: 'origin/main b427430de (Slice 1a) + a509c9f9f / a8a9dd8f1 (train-slice1b-slice2)'
+    proof_refs:
+      - docs/changes/2026-12-21-paper-trajectory-run-lookup-and-story-index-cache.md
+      - docs/changes/2026-12-21-wm-snapshot-detached-load-and-writethrough.md
+      - docs/changes/2026-12-21-event-layer-recall-l9-shadow-router-and-wm-bundle-batch.md
+      - docs/calibration/claims/20261222T0608Z-train-slice1b-slice2-clears-snapshot-timeouts-and-raises-recall.md
+    rollback_ref: revert a8a9dd8f1, a509c9f9f and b427430de
+    disposition: 'landed & deployed — Seat 2 CLEAR on b427430de (Main CI 50978750578), Seat 1 rev2 CLEAR on a509c9f9f, Seat 2 rev2 CLEAR on a8a9dd8f1, Lane CI 50983925134 + Main CI 50987121215 green (Node B + Node A); post-deploy scripts/check-live-paper-health exit 0 (LIVE PAPER HEALTH: OK, 0 open alerts, 0 read-pool waits since boot, 0 load worldmachine scope timeouts, 0 OOM kills, RSS 2.17 GiB); minute-10+ soak proof pending at 06:33Z.'
 ---
 
 # The world machine: unified four-stroke learning engine (K9)
 
-Standing: governing | kind: decided | settled-by: owner ratification 2026-12-16 (origin/main 691933046) and instruction to make this the active throughline mission in the campaign
+Standing: governing | kind: decided | settled-by: owner ratification 2026-12-16 (origin/main 691933046) and 2026-12-22 10-16x production-quality-efficiency refocus
 
 Active mission **K9** of [the campaign](choir-campaign.md), superseding
 [K8 (learning and trust)](../archive/definitions/choir-learning-trust-2026-12-08.md) while keeping
@@ -326,9 +379,36 @@ Run with `/goal docs/definitions/choir-world-machine-learning-engine-2026-12-16.
 History of state transitions goes in
 [choir-world-machine-learning-engine-2026-12-16.ledger.md](choir-world-machine-learning-engine-2026-12-16.ledger.md).
 
+## Core Objective (Updated 2026-12-22): 10–16× Throughput via Production Quality Efficiency
+
+**Make the decision to spend intelligence a forecast.** Live measurement on
+Node B (`2026-12-22 05:30–06:00 UTC`) established that existing free-tier model
+pools already provide **~16.5× inference headroom** (`363` successful calls /
+`12.62M` input tokens / `62.7%` cache reads per 30 min), yet **78.3% of calls**
+burned outside Texture (`56.1%` in runaway Research sessions, `22.2%` in
+generative `management_task` capture triage) while event flushes yielded `0`
+newly corroborated events and `1` published revision.
+
+By centering the **Four-Stroke Learning Engine** (`Forecast → Outcome → Lesson →
+Trust`) at every allocation boundary — estimating expected incremental editorial
+quality + information gain minus resource cost before the first generative
+model call:
+
+$$V(a,x) = \mathbb{E}[\Delta Q \mid a,x] + \beta\, I(Y;\theta \mid a,x) - \sum_r \lambda_r\,\mathbb{E}[C_r \mid a,x]$$
+
+Autopaper targets **~20 distinct, independently supported (Law L9), materially
+useful publications/hour** (`10–16×` over the `~2/hr` baseline at `~22` calls
+per publication instead of `~363`) with **zero expansion of paid model spend**
+and continuously improving Brier calibration.
+
 ## Execution cadence
 
-1. **Phase 0 (`WM0`):** Close the two TLC findings formally (`L4` strict per-source matching, `L3` grace-buffered settlement) plus exhaustive supersession in `FourStroke.tla`, and formally document the 4 parked Dec 9 `SPINE.v3` lanes as superseded.
-2. **Phase 1 (`WM1`–`WM3`):** Build the single unified hypergraph & four-stroke primitive, bundle the four strokes into REPL actions, and prove real Brier skill live on the Choir lane-CI beat + Methods desk before cutting over Autopaper.
-3. **Phase 2 (`WM4`–`WM6`):** Wire capture local-region compression, Texture compression scoring (raw reads > 0), the hierarchical Autopaper newsroom tree (`front` -> `beats`/`offbeats` -> `story` Texture sub-RLMs), multi-horizon prominence, overlapping stories with Choir `cites`/transclusion + underlying-outlet `L9` gate, and lazy late-citation stacking onto the exact same primitive.
-4. **Phase 3 (`WM7`–`WM8`):** Wire capture-trust raw-read dialing, corpus reputation aggregation, learnable carry-vs-exercise curve, and the personal computer explicit-publish + opt-in anonymous aggregate statistics boundary.
+1. **Phase 0 (`WM0`, proved):** Formal TLC2 proof (`L4` strict per-source, `L3` grace-buffered settlement, exhaustive supersession) and SPINE.v3 retirement.
+2. **Phase 1 (`WM1`–`WM3`, proved/landed):** Unified hypergraph & four-stroke storage primitive, REPL four-stroke bundling, and live Choir lane-CI beat + Methods desk (7-day Brier clock armed on `d@e`, scores after `2026-12-24T04:02:10Z`).
+3. **Phase 2 (`WM4`–`WM6`, proved/landed):** Capture local-region compression + Texture raw-text scoring (`WM4` proved on `d@e`), hierarchical Autopaper newsroom tree (`front → beats/offbeats → story`), multi-horizon prominence, Choir self-citation/transclusion, and Law L9 underlying-outlet gate.
+4. **Phase 3 (`WM7`–`WM8`, landed):** Calibrated capture-trust raw-read dialing (strictly `> 0` floor), corpus reputation, learned carry/exercise, and personal-computer explicit-publish + opt-in anonymous aggregate statistics boundary.
+5. **Phase 4 (`WM9`–`WM12`, active — 10–16× One-System Production-Efficiency Consolidation):**
+   - **`WM9` (Live on `a8a9dd8f1`):** SQLite scan-storm elimination (`b427430de`, `a509c9f9f`) + `event_layer.go` strict L9, unmapped peer lead recall, shadow router, and 1-batch `wm_bundle` (`a8a9dd8f1`).
+   - **`WM10` (Building — Slice 3, RED):** Single Four-Stroke `capture_router.go` (`CaptureDecision` + `EvidencePacket` forecast-before-spend), uplift-ranked crash-safe loop-proof 1-source host corroboration search (`0` LLM), corpus-first Texture + explicit-gap Research forecast, dedicated `texture:` dispatcher lane, restored `RecordNewsroomGroundForecast`, append-only `LearningRecord` over existing commitment records, and `capture_arrival.go` cutover + `SupersedeLegacyIntakeTasks` drain.
+   - **`WM11` (Slice 4):** Delete competing legacy capture/intake routers (`intake_labels`, `intake_job`, `arrival_task`, intake `management_tasks`) while preserving replay decoders.
+   - **`WM12` (Slices 5 / 5b):** Pure-Go `webxtract` (`html2+`) upstream of Store B vectors/BM25/`entitytext`/`event_layer`; Store B programmatic multi-image candidate collection (Sources + fallback hero); deterministic `ProduceBeatIndexAt` + v2 story Textures; closed-loop source-polling ($T_s^*$) & free-pool cache-locality adaptation; and the two-tier Choir Desk Exact Texture projection (public k-anonymized vs owner-private anonymized traffic/ops analysis).
