@@ -52,20 +52,21 @@ const (
 // the kebab-case name unless flag says otherwise. A positional parameter
 // has no flag unless flag names one.
 type param struct {
-	name     string
-	kind     kind
-	desc     string
-	required bool
-	enum     []string
-	def      any    // default: string, int64, float64, bool, time.Duration or []string
-	env      string // non-secret environment default (strings only)
-	flag     string
-	pos      posMode
-	split    bool // kStrings: CLI values are comma-separated too
-	min, max *float64
-	missing  string // CLI message when this parameter is missing or invalid
-	cliOnly  string // reason this parameter exists only on the CLI
-	mcpOnly  string // reason this parameter exists only on MCP
+	name           string
+	kind           kind
+	desc           string
+	required       bool
+	enum           []string
+	def            any    // default: string, int64, float64, bool, time.Duration or []string
+	env            string // non-secret environment default (strings only)
+	flag           string
+	pos            posMode
+	split          bool // kStrings: CLI values are comma-separated too
+	min, max       *float64
+	missing        string // CLI message when this parameter is missing or invalid
+	cliOnly        string // reason this parameter exists only on the CLI
+	mcpOnly        string // reason this parameter exists only on MCP
+	computerTarget bool   // the shared computer target: resolved to a stable computer ID in vals
 }
 
 func pStr(name, desc string) param      { return param{name: name, kind: kString, desc: desc} }
@@ -90,6 +91,11 @@ func (p param) between(a, b float64) param  { p.min, p.max = &a, &b; return p }
 func (p param) orSay(msg string) param      { p.missing = msg; return p }
 func (p param) onlyCLI(reason string) param { p.cliOnly = reason; return p }
 func (p param) onlyMCP(reason string) param { p.mcpOnly = reason; return p }
+
+// targetsComputer marks the parameter as the computer-targeting operand
+// (computerParam): after client resolution the stable computer ID fills
+// vals["computer"] so path, body and X-Choir-Computer always agree.
+func (p param) targetsComputer() param { p.computerTarget = true; return p }
 
 func (p param) cliFlag() string {
 	if p.flag != "" {
@@ -144,6 +150,18 @@ func (cmd *command) description() string {
 func (cmd *command) hasParam(name string) bool {
 	for _, p := range cmd.params {
 		if p.name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// hasComputerTarget reports whether the command's computer parameter is the
+// shared computer target rather than an unrelated optional field such as
+// api-key create's attenuation argument.
+func (cmd *command) hasComputerTarget() bool {
+	for _, p := range cmd.params {
+		if p.name == "computer" && p.computerTarget {
 			return true
 		}
 	}
@@ -348,16 +366,33 @@ func (l *listFlag) Set(v string) error {
 
 // clientFlags defines the shared client flags on fs and returns the
 // function that builds the client once fs is parsed. A command that owns a
-// computer flag defines it first; the client shares it.
+// computer flag defines it first; the client shares it. Target precedence:
+// an explicit --computer flag, then $CHOIR_COMPUTER, then
+// $CHOIR_REPORTS_COMPUTER, then the saved credentials default_computer. A
+// value that is not a literal computer-... ID resolves through the owner's
+// computers list before any request is sent.
 func clientFlags(fs *flag.FlagSet) func() (*client, error) {
+	return clientFlagsFor(fs, false)
+}
+
+// clientFlagsForCommand is clientFlags for one registry command. `choir
+// paper` targets the platform roster, so it accepts only an explicit
+// --computer or $CHOIR_COMPUTER and never inherits the saved personal
+// default or $CHOIR_REPORTS_COMPUTER (which would name a personal computer
+// and break roster resolution/restart).
+func clientFlagsForCommand(cmd *command, fs *flag.FlagSet) func() (*client, error) {
+	return clientFlagsFor(fs, cmd != nil && len(cmd.path) > 0 && cmd.path[0] == "paper")
+}
+
+func clientFlagsFor(fs *flag.FlagSet, paper bool) func() (*client, error) {
 	apiKeyFile := fs.String("api-key-file", "", "Read API key from a mode-0600 file; '-' reads stdin; defaults to $"+apiKeyEnvVar+", $"+apiKeyFileEnvVar+", then the choir login credentials file")
 	host := fs.String("host", "", "Choir host. Defaults to $"+hostEnvVar+", the choir login host, then "+defaultHost)
 	if fs.Lookup("computer") == nil {
-		fs.String("computer", envOr("CHOIR_COMPUTER", ""), "Stable ComputerID targeting for owner-wide API keys (sent as X-Choir-Computer)")
+		fs.String("computer", "", "Computer ID, primary/personal, or friendly name targeting for owner-wide API keys (sent as X-Choir-Computer); defaults to $CHOIR_COMPUTER, $CHOIR_REPORTS_COMPUTER, then the saved default (choir use)")
 	}
 	timeout := fs.String("timeout", "", "Request timeout (for example 75s or 2m)")
 	return func() (*client, error) {
-		key, h, err := resolveCredentials(*apiKeyFile, *host)
+		key, h, savedComputer, err := resolveCredentials(*apiKeyFile, *host)
 		if err != nil {
 			return nil, err
 		}
@@ -368,12 +403,38 @@ func clientFlags(fs *flag.FlagSet) func() (*client, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &client{
-			host:       h,
-			apiKey:     key,
-			computerID: strings.TrimSpace(fs.Lookup("computer").Value.String()),
-			http:       newHTTPClient(requestTimeout),
-		}, nil
+		target := ""
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "computer" {
+				target = strings.TrimSpace(f.Value.String())
+			}
+		})
+		if target == "" {
+			target = strings.TrimSpace(os.Getenv("CHOIR_COMPUTER"))
+		}
+		c := &client{
+			host:   h,
+			apiKey: key,
+			http:   newHTTPClient(requestTimeout),
+		}
+		if paper {
+			// The operator route names the platform computer in its path;
+			// paperTargetID validates this literal or reads the roster.
+			c.computerID = target
+			return c, nil
+		}
+		if target == "" {
+			target = strings.TrimSpace(os.Getenv("CHOIR_REPORTS_COMPUTER"))
+		}
+		if target == "" {
+			target = strings.TrimSpace(savedComputer)
+		}
+		target, err = resolveComputerTarget(c, target)
+		if err != nil {
+			return nil, err
+		}
+		c.computerID = target
+		return c, nil
 	}
 }
 
@@ -466,7 +527,7 @@ func (cmd *command) cliFlagSet(stderr io.Writer) (*flag.FlagSet, map[string]func
 		getters[p.name] = defineFlag(fs, p)
 	}
 	fs.Usage = func() { cmd.cliHelp(fs.Output(), fs) }
-	return fs, getters, clientFlags(fs)
+	return fs, getters, clientFlagsForCommand(cmd, fs)
 }
 
 // runCLI is the generated CLI for one command.
@@ -536,6 +597,13 @@ func (cmd *command) runCLI(args []string, stdout, stderr io.Writer) int {
 			positional = nil
 			vals[p.name], given[p.name] = l, len(l) > 0
 		}
+	}
+	// Computer-targeted commands carry the shared target in vals: use the
+	// resolved stable ComputerID so the URL path/body and the X-Choir-Computer
+	// header agree, including when --computer named an alias/friendly name
+	// or the saved default supplied the target.
+	if cmd.hasComputerTarget() {
+		vals["computer"] = c.computerID
 	}
 	// Positional failures first (as the legacy commands checked them), then
 	// flags.
@@ -820,7 +888,11 @@ Auth:
                        then the choir login credentials file.
   --host string        Choir host. Defaults to $CHOIR_HOST, the choir login
                        host, then https://choir.news.
-  --computer id        Target computer for owner-wide keys. Defaults to $CHOIR_COMPUTER.
+  choir use <name>     Set the default computer (ID, primary, personal, or name).
+  choir computers      List your computers and mark the default.
+  --computer id        Target computer for owner-wide keys. Defaults to
+                       $CHOIR_COMPUTER, $CHOIR_REPORTS_COMPUTER, then the
+                       saved default; a name or primary resolves via the list.
   --timeout duration   Request timeout. Defaults to $CHOIR_TIMEOUT or 75s.
 
 Run choir <command> --help for a command's flags, scopes and MCP tool.
@@ -959,6 +1031,12 @@ func mcpCommand(tool string) *command {
 // parameters: unknown names, wrong types, missing required values, enums
 // and ranges are refused before any request is made.
 func (cmd *command) mcpArgs(raw json.RawMessage) (map[string]any, map[string]bool, error) {
+	return cmd.mcpArgsWithDefaultComputer(raw, "")
+}
+
+// mcpArgsWithDefaultComputer is mcpArgs with the configured default
+// ComputerID used when the tool omits its computer target argument.
+func (cmd *command) mcpArgsWithDefaultComputer(raw json.RawMessage, defaultComputer string) (map[string]any, map[string]bool, error) {
 	in := map[string]json.RawMessage{}
 	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && string(trimmed) != "null" {
 		dec := json.NewDecoder(bytes.NewReader(trimmed))
@@ -992,6 +1070,9 @@ func (cmd *command) mcpArgs(raw json.RawMessage) (map[string]any, map[string]boo
 				return nil, nil, fmt.Errorf("invalid arguments: %s: %w", p.name, err)
 			}
 			vals[p.name], given[p.name] = v, true
+		}
+		if p.computerTarget && strings.TrimSpace(defaultComputer) != "" && strings.TrimSpace(fmt.Sprint(vals[p.name])) == "" {
+			vals[p.name] = strings.TrimSpace(defaultComputer)
 		}
 		if reason := p.validate(vals[p.name], given[p.name]); reason != "" {
 			msg := p.name + " " + reasonIs(reason)

@@ -48,11 +48,11 @@ func sourcePatchReply(operationID, computerID string, patch []byte, claimedSHA s
 }
 
 func TestSelfDevPatchVerifiesTheSHA256OnBothSurfaces(t *testing.T) {
-	cliArgs := []string{"self-dev", "patch", "--computer", "c1", "--operation", "op-1"}
-	mcpArgs := `{"computer":"c1","operation":"op-1"}`
+	cliArgs := []string{"self-dev", "patch", "--computer", "computer-c1", "--operation", "op-1"}
+	mcpArgs := `{"computer":"computer-c1","operation":"op-1"}`
 
 	// A mismatch is refused on the CLI (exit 1, no file) and on MCP (isError).
-	parityServer(t, sourcePatchReply("op-1", "c1", []byte(testSourcePatch), strings.Repeat("0", 64)))
+	parityServer(t, sourcePatchReply("op-1", "computer-c1", []byte(testSourcePatch), strings.Repeat("0", 64)))
 	out := filepath.Join(t.TempDir(), "op-1.patch")
 	var stdout, stderr bytes.Buffer
 	if code := run(append(cliArgs, "--out", out), &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "sha256") {
@@ -66,14 +66,14 @@ func TestSelfDevPatchVerifiesTheSHA256OnBothSurfaces(t *testing.T) {
 	}
 
 	// The route answering another operation is refused.
-	parityServer(t, sourcePatchReply("op-2", "c1", []byte(testSourcePatch), ""))
+	parityServer(t, sourcePatchReply("op-2", "computer-c1", []byte(testSourcePatch), ""))
 	if code := run(cliArgs, &stdout, &stderr); code != 1 {
 		t.Fatalf("wrong operation: cli exit %d", code)
 	}
 
 	// A verified patch: --out writes exactly the bytes and the JSON names the
 	// file instead of inlining the patch.
-	parityServer(t, sourcePatchReply("op-1", "c1", []byte(testSourcePatch), ""))
+	parityServer(t, sourcePatchReply("op-1", "computer-c1", []byte(testSourcePatch), ""))
 	stdout.Reset()
 	stderr.Reset()
 	if code := run(append(cliArgs, "--out", out), &stdout, &stderr); code != 0 {
@@ -91,7 +91,7 @@ func TestSelfDevPatchVerifiesTheSHA256OnBothSurfaces(t *testing.T) {
 
 	// Inline (MCP, or the CLI without --out) refuses a patch over the cap.
 	big := []byte(strings.Repeat("+x\n", selfDevPatchInlineMax/3+1))
-	parityServer(t, sourcePatchReply("op-1", "c1", big, ""))
+	parityServer(t, sourcePatchReply("op-1", "computer-c1", big, ""))
 	if code := run(cliArgs, &stdout, &stderr); code != 1 {
 		t.Fatalf("oversize inline: cli exit %d", code)
 	}

@@ -51,7 +51,7 @@ var wantCLIOnly = []string{
 	"computer repin-verifier",
 	"computer restore",
 	// Owner act (slice 3 of the checkpoint design): reopen a closed cadence.
-	"computer resume-checkpoints", "help", "login", "logout", "mcp", "mcp install",
+	"computer resume-checkpoints", "computers", "help", "login", "logout", "mcp", "mcp install",
 	// Owner acts (Library S2, S3): publishing a package release, and
 	// sharing, withdrawing or reinstating it.
 	// Writes a commit into a local git worktree (Library 10.2).
@@ -72,7 +72,7 @@ var wantCLIOnly = []string{
 	// Owner act: abandoning an open operation.
 	"self-dev abandon",
 	// Owner act: rolling an applied operation back.
-	"self-dev mode set", "self-dev rollback", "self-dev wait", "texture watch", "trace export", "trace run", "trace runs", "trace tail", "version",
+	"self-dev mode set", "self-dev rollback", "self-dev wait", "texture watch", "trace export", "trace run", "trace runs", "trace tail", "use", "version",
 }
 
 func TestRegistryParityCLIAndMCP(t *testing.T) {
@@ -516,28 +516,28 @@ func TestEveryToolMatchesItsCLICommand(t *testing.T) {
 			reply: `{"pools":[{"name":"default","source":"release","failover":true,"members":[{"model":"devin/swe-2-flash","weight":1}]}]}`},
 		"policy_verify":                    {cli: []string{"policy", "verify", "--role", "research"}, mcp: `{"role":"research"}`},
 		"files_get":                        {cli: []string{"files", "get", "a/b.txt"}, mcp: `{"path":"a/b.txt"}`, reply: "plain bytes"},
-		"computer_status":                  {cli: []string{"computer", "status", "--computer", "c1"}, mcp: `{"computer":"c1"}`},
-		"computer_replay_completeness":     {cli: []string{"computer", "replay-completeness", "--computer", "c1"}, mcp: `{"computer":"c1"}`},
-		"computer_verifier_key":            {cli: []string{"computer", "verifier-key", "--computer", "c1"}, mcp: `{"computer":"c1"}`},
-		"computer_replace_workspace":       {cli: []string{"computer", "replace-workspace", "--computer", "c1"}, mcp: `{"computer":"c1"}`},
-		"computer_checkpoints":             {cli: []string{"computer", "checkpoints", "--computer", "c1", "--digest", "abc"}, mcp: `{"computer":"c1","digest":"abc"}`},
-		"computer_import_residue_snapshot": {cli: []string{"computer", "import-residue-snapshot", "--computer", "c1"}, mcp: `{"computer":"c1"}`},
-		"computer_producer_reports":        {cli: []string{"computer", "producer-reports", "--computer", "c1", "--agent-id", "a", "--stale-delivered"}, mcp: `{"computer":"c1","agent_id":"a","stale_delivered":true}`},
-		"computer_settle_producer_reports": {cli: []string{"computer", "settle-producer-reports", "--computer", "c1", "--command-id", "cmd", "--report-ids", "r1,r2", "r3"}, mcp: `{"computer":"c1","command_id":"cmd","report_ids":["r1","r2","r3"]}`},
-		"computer_stop":                    {cli: []string{"computer", "stop", "--computer", "c1", "--idempotency-key", "k"}, mcp: `{"computer":"c1","idempotency_key":"k"}`},
-		"computer_start":                   {cli: []string{"computer", "start", "--computer", "c1", "--idempotency-key", "k"}, mcp: `{"computer":"c1","idempotency_key":"k"}`},
-		"computer_restart":                 {cli: []string{"computer", "restart", "--computer", "c1", "--idempotency-key", "k"}, mcp: `{"computer":"c1","idempotency_key":"k"}`},
-		"computer_refresh":                 {cli: []string{"computer", "refresh", "--computer", "c1", "--idempotency-key", "k"}, mcp: `{"computer":"c1","idempotency_key":"k"}`},
-		"computer_recover":                 {cli: []string{"computer", "recover", "--computer", "c1", "--idempotency-key", "k"}, mcp: `{"computer":"c1","idempotency_key":"k"}`},
+		"computer_status":                  {cli: []string{"computer", "status", "--computer", "computer-c1"}, mcp: `{"computer":"computer-c1"}`},
+		"computer_replay_completeness":     {cli: []string{"computer", "replay-completeness", "--computer", "computer-c1"}, mcp: `{"computer":"computer-c1"}`},
+		"computer_verifier_key":            {cli: []string{"computer", "verifier-key", "--computer", "computer-c1"}, mcp: `{"computer":"computer-c1"}`},
+		"computer_replace_workspace":       {cli: []string{"computer", "replace-workspace", "--computer", "computer-c1"}, mcp: `{"computer":"computer-c1"}`},
+		"computer_checkpoints":             {cli: []string{"computer", "checkpoints", "--computer", "computer-c1", "--digest", "abc"}, mcp: `{"computer":"computer-c1","digest":"abc"}`},
+		"computer_import_residue_snapshot": {cli: []string{"computer", "import-residue-snapshot", "--computer", "computer-c1"}, mcp: `{"computer":"computer-c1"}`},
+		"computer_producer_reports":        {cli: []string{"computer", "producer-reports", "--computer", "computer-c1", "--agent-id", "a", "--stale-delivered"}, mcp: `{"computer":"computer-c1","agent_id":"a","stale_delivered":true}`},
+		"computer_settle_producer_reports": {cli: []string{"computer", "settle-producer-reports", "--computer", "computer-c1", "--command-id", "cmd", "--report-ids", "r1,r2", "r3"}, mcp: `{"computer":"computer-c1","command_id":"cmd","report_ids":["r1","r2","r3"]}`},
+		"computer_stop":                    {cli: []string{"computer", "stop", "--computer", "computer-c1", "--idempotency-key", "k"}, mcp: `{"computer":"computer-c1","idempotency_key":"k"}`},
+		"computer_start":                   {cli: []string{"computer", "start", "--computer", "computer-c1", "--idempotency-key", "k"}, mcp: `{"computer":"computer-c1","idempotency_key":"k"}`},
+		"computer_restart":                 {cli: []string{"computer", "restart", "--computer", "computer-c1", "--idempotency-key", "k"}, mcp: `{"computer":"computer-c1","idempotency_key":"k"}`},
+		"computer_refresh":                 {cli: []string{"computer", "refresh", "--computer", "computer-c1", "--idempotency-key", "k"}, mcp: `{"computer":"computer-c1","idempotency_key":"k"}`},
+		"computer_recover":                 {cli: []string{"computer", "recover", "--computer", "computer-c1", "--idempotency-key", "k"}, mcp: `{"computer":"computer-c1","idempotency_key":"k"}`},
 		"api_key_list":                     {cli: []string{"api-key", "list"}, mcp: `{}`},
 		"api_key_revoke":                   {cli: []string{"api-key", "revoke", "key-1"}, mcp: `{"key_id":"key-1"}`},
-		"self_dev_list":                    {cli: []string{"self-dev", "list", "--computer", "c1", "--state", "applied,failed"}, mcp: `{"computer":"c1","state":["applied","failed"]}`},
-		"self_dev_show":                    {cli: []string{"self-dev", "show", "--computer", "c1", "--operation", "op-1"}, mcp: `{"computer":"c1","operation":"op-1"}`},
-		"self_dev_head":                    {cli: []string{"self-dev", "head", "--computer", "c1"}, mcp: `{"computer":"c1"}`},
-		"self_dev_patch":                   {cli: []string{"self-dev", "patch", "--computer", "c1", "--operation", "op-1"}, mcp: `{"computer":"c1","operation":"op-1"}`, reply: sourcePatchReply("op-1", "c1", []byte(testSourcePatch), "")},
-		"self_dev_reject":                  {cli: []string{"self-dev", "reject", "--computer", "c1", "--operation", "op-1", "--reason", "no"}, mcp: `{"computer":"c1","operation":"op-1","reason":"no"}`, reply: approval},
-		"self_dev_mode_get":                {cli: []string{"self-dev", "mode", "get", "--computer", "c1"}, mcp: `{"computer":"c1"}`},
-		"package_installs":                 {cli: []string{"package", "installs", "--computer", "c1", "--install", "install-1"}, mcp: `{"computer":"c1","install":"install-1"}`},
+		"self_dev_list":                    {cli: []string{"self-dev", "list", "--computer", "computer-c1", "--state", "applied,failed"}, mcp: `{"computer":"computer-c1","state":["applied","failed"]}`},
+		"self_dev_show":                    {cli: []string{"self-dev", "show", "--computer", "computer-c1", "--operation", "op-1"}, mcp: `{"computer":"computer-c1","operation":"op-1"}`},
+		"self_dev_head":                    {cli: []string{"self-dev", "head", "--computer", "computer-c1"}, mcp: `{"computer":"computer-c1"}`},
+		"self_dev_patch":                   {cli: []string{"self-dev", "patch", "--computer", "computer-c1", "--operation", "op-1"}, mcp: `{"computer":"computer-c1","operation":"op-1"}`, reply: sourcePatchReply("op-1", "computer-c1", []byte(testSourcePatch), "")},
+		"self_dev_reject":                  {cli: []string{"self-dev", "reject", "--computer", "computer-c1", "--operation", "op-1", "--reason", "no"}, mcp: `{"computer":"computer-c1","operation":"op-1","reason":"no"}`, reply: approval},
+		"self_dev_mode_get":                {cli: []string{"self-dev", "mode", "get", "--computer", "computer-c1"}, mcp: `{"computer":"computer-c1"}`},
+		"package_installs":                 {cli: []string{"package", "installs", "--computer", "computer-c1", "--install", "install-1"}, mcp: `{"computer":"computer-c1","install":"install-1"}`},
 		"package_reviews":                  {cli: []string{"package", "reviews", "--release", testPackageID(t)}, mcp: `{"release":"` + testPackageID(t) + `"}`},
 		"package_search":                   {cli: []string{"package", "search", "--query", "read"}, mcp: `{"query":"read"}`},
 		"package_history":                  {cli: []string{"package", "history", "--package", "reader"}, mcp: `{"package":"reader"}`},
@@ -703,7 +703,7 @@ func TestCLIGroupsAndHelpComeFromTheRegistry(t *testing.T) {
 	stderr.Reset()
 	// Flags after a positional id are honoured (interleaved parsing).
 	got := parityServer(t, `{}`)
-	if code := run([]string{"run", "status", "run-1", "--computer", "c9"}, io.Discard, &stderr); code != 0 || len(*got) != 1 || (*got)[0].Computer != "c9" {
+	if code := run([]string{"run", "status", "run-1", "--computer", "computer-c9"}, io.Discard, &stderr); code != 0 || len(*got) != 1 || (*got)[0].Computer != "computer-c9" {
 		t.Fatalf("interleaved flags: %d %q %+v", code, stderr.String(), *got)
 	}
 }

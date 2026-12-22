@@ -39,6 +39,10 @@ type storedCredentials struct {
 	KeyID     string `json:"key_id,omitempty"`
 	Label     string `json:"label,omitempty"`
 	CreatedAt string `json:"created_at,omitempty"`
+	// DefaultComputer is the stable ComputerID `choir use` selected (or
+	// `choir login` auto-selected for a single personal computer). Optional so
+	// existing credentials files load unchanged.
+	DefaultComputer string `json:"default_computer,omitempty"`
 }
 
 func credentialsPath() (string, error) {
@@ -128,8 +132,11 @@ func normalizeHost(h string) string { return strings.TrimRight(strings.TrimSpace
 // --api-key-file, $CHOIR_API_KEY, $CHOIR_API_KEY_FILE, the credentials file.
 // The host is --host, then $CHOIR_HOST, then the credentials file's host
 // (only when the key came from it), then the default. A key from the
-// credentials file is never sent to another host.
-func resolveCredentials(apiKeyFile, hostFlag string) (key, host string, err error) {
+// credentials file is never sent to another host. The saved default computer
+// is returned only with the credentials file's own key: an environment or
+// flag-supplied key may belong to another account and must never inherit the
+// saved default computer.
+func resolveCredentials(apiKeyFile, hostFlag string) (key, host, defaultComputer string, err error) {
 	explicitHost := normalizeHost(hostFlag)
 	if explicitHost == "" {
 		explicitHost = normalizeHost(os.Getenv(hostEnvVar))
@@ -144,26 +151,26 @@ func resolveCredentials(apiKeyFile, hostFlag string) (key, host string, err erro
 	default:
 		creds, cerr := loadCredentials()
 		if cerr != nil {
-			return "", "", cerr
+			return "", "", "", cerr
 		}
 		if creds != nil {
 			credHost := normalizeHost(creds.Host)
 			if explicitHost != "" && explicitHost != credHost {
-				return "", "", fmt.Errorf("the saved login is for %s, not %s: run choir login --host %s, or pass a key", credHost, explicitHost, explicitHost)
+				return "", "", "", fmt.Errorf("the saved login is for %s, not %s: run choir login --host %s, or pass a key", credHost, explicitHost, explicitHost)
 			}
-			return creds.APIKey, credHost, nil
+			return creds.APIKey, credHost, strings.TrimSpace(creds.DefaultComputer), nil
 		}
 	}
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if key == "" {
-		return "", "", fmt.Errorf("api key required: run choir login, or set --api-key-file, $%s or $%s", apiKeyEnvVar, apiKeyFileEnvVar)
+		return "", "", "", fmt.Errorf("api key required: run choir login, or set --api-key-file, $%s or $%s", apiKeyEnvVar, apiKeyFileEnvVar)
 	}
 	if explicitHost == "" {
 		explicitHost = defaultHost
 	}
-	return key, explicitHost, nil
+	return key, explicitHost, "", nil
 }
 
 func cliUserAgent() string { return "choir-cli/v0 (" + runtime.GOOS + ")" }
@@ -180,12 +187,13 @@ type deviceBegin struct {
 }
 
 type deviceToken struct {
-	APIKey string   `json:"api_key"`
-	KeyID  string   `json:"key_id"`
-	Label  string   `json:"label"`
-	Scopes []string `json:"scopes"`
-	Error  string   `json:"error"`
-	Desc   string   `json:"error_description"`
+	APIKey     string   `json:"api_key"`
+	KeyID      string   `json:"key_id"`
+	Label      string   `json:"label"`
+	Scopes     []string `json:"scopes"`
+	ComputerID string   `json:"computer_id,omitempty"`
+	Error      string   `json:"error"`
+	Desc       string   `json:"error_description"`
 }
 
 func postJSON(hc *http.Client, url string, body any) (int, []byte, error) {
@@ -309,8 +317,62 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 					fmt.Fprintf(stderr, "choir login: could not revoke the previous key %s (%v); revoke it in Settings\n", old.KeyID, err)
 				}
 			}
+			// A device key is owner-wide (computer_id is empty). Verify any
+			// previous default against this account's complete computers
+			// list before keeping it; if none survives, select the only
+			// personal computer when the choice is unambiguous and never a
+			// protected Paper computer. A degraded/partial list selects
+			// nothing and says why.
+			if strings.TrimSpace(tok.ComputerID) == "" {
+				lc := &client{host: normalizeHost(host), apiKey: tok.APIKey, http: hc}
+				list, listErr := lc.listComputers()
+				switch {
+				case listErr != nil:
+					fmt.Fprintf(stderr, "choir login: could not select a default computer: %v (run choir computers, then choir use <name>)\n", listErr)
+				case list.incompleteReason() != "":
+					fmt.Fprintf(stderr, "choir login: could not select a default computer: %s (run choir computers, then choir use <name>)\n", list.incompleteReason())
+				default:
+					var chosen *computerEntry
+					selectedLabel := ""
+					oldID := ""
+					if old != nil && normalizeHost(old.Host) == normalizeHost(host) {
+						oldID = strings.TrimSpace(old.DefaultComputer)
+					}
+					if oldID != "" {
+						if kept, ok := findComputerByID(list.Computers, oldID); ok {
+							chosen = &kept
+							selectedLabel = "Kept"
+						} else {
+							fmt.Fprintf(stderr, "choir login: previous default computer %s is not in this account's computers; clearing it\n", oldID)
+						}
+					}
+					if chosen == nil {
+						auto, hint := autoSelectDefaultComputer(list.Computers)
+						if hint != "" {
+							fmt.Fprintln(stderr, hint)
+						} else if auto != nil {
+							chosen = auto
+							selectedLabel = "Selected"
+						}
+					}
+					if chosen != nil {
+						creds.DefaultComputer = chosen.ComputerID
+						if saved, saveErr := saveCredentials(creds); saveErr != nil {
+							creds.DefaultComputer = ""
+							fmt.Fprintf(stderr, "choir login: could not save default computer: %v (run choir use <name>)\n", saveErr)
+						} else {
+							path = saved
+							fmt.Fprintf(stderr, "%s default computer %s. Change it with: choir use <name>\n", selectedLabel, chosen.describe())
+						}
+					}
+				}
+			}
 			fmt.Fprintf(stderr, "Signed in. choir and choir mcp now use this key with no flags or env.\nAdd Choir to an agent: choir mcp install claude-code (or cursor, claude-desktop, codex).\n")
-			return writeJSON(stdout, map[string]any{"logged_in": true, "host": host, "key_id": tok.KeyID, "label": tok.Label, "credentials": path})
+			result := map[string]any{"logged_in": true, "host": host, "key_id": tok.KeyID, "label": tok.Label, "credentials": path}
+			if creds.DefaultComputer != "" {
+				result["default_computer"] = creds.DefaultComputer
+			}
+			return writeJSON(stdout, result)
 		}
 		switch tok.Error {
 		case "authorization_pending":

@@ -100,15 +100,15 @@ func TestPackagePublishSendsTheOperationAndPackage(t *testing.T) {
 		_, _ = w.Write([]byte(`{"release_id":"r"}`))
 	})
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"package", "publish", "--computer", "c1", "--operation", "op-1", "--package", "reader"}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"package", "publish", "--computer", "computer-c1", "--operation", "op-1", "--package", "reader"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("publish exit %d: %s", code, stderr.String())
 	}
 	var body map[string]any
-	if path != "POST /api/computers/c1/packages/releases" || json.Unmarshal(posted, &body) != nil || body["operation_id"] != "op-1" || body["package"] != "reader" || len(body) != 2 {
+	if path != "POST /api/computers/computer-c1/packages/releases" || json.Unmarshal(posted, &body) != nil || body["operation_id"] != "op-1" || body["package"] != "reader" || len(body) != 2 {
 		t.Fatalf("publish request = %s %s", path, posted)
 	}
 	// The second step: the owner confirms the paths the preview showed.
-	if code := run([]string{"package", "publish", "--computer", "c1", "--operation", "op-1", "--package", "reader", "--confirm-paths", strings.Repeat("f", 64)}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"package", "publish", "--computer", "computer-c1", "--operation", "op-1", "--package", "reader", "--confirm-paths", strings.Repeat("f", 64)}, &stdout, &stderr); code != 0 {
 		t.Fatalf("publish exit %d: %s", code, stderr.String())
 	}
 	if json.Unmarshal(posted, &body) != nil || body["confirm_paths"] != strings.Repeat("f", 64) {
@@ -154,10 +154,10 @@ func TestPackageListingVerbsSendTheOwnersChange(t *testing.T) {
 		args []string
 		want map[string]any
 	}{
-		{[]string{"package", "withdraw", "--computer", "c1", "--release", id, "--reason", "broken"},
-			map[string]any{"computer_id": "c1", "state": "withdrawn", "reason": "broken"}},
-		{[]string{"package", "reinstate", "--computer", "c1", "--release", id},
-			map[string]any{"computer_id": "c1", "state": "listed"}},
+		{[]string{"package", "withdraw", "--computer", "computer-c1", "--release", id, "--reason", "broken"},
+			map[string]any{"computer_id": "computer-c1", "state": "withdrawn", "reason": "broken"}},
+		{[]string{"package", "reinstate", "--computer", "computer-c1", "--release", id},
+			map[string]any{"computer_id": "computer-c1", "state": "listed"}},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(c.args, &stdout, &stderr); code != 0 {
@@ -175,9 +175,9 @@ func TestPackageListingVerbsSendTheOwnersChange(t *testing.T) {
 	}
 	// Share is a no-op that explains: nothing is sent, whatever it names.
 	for _, args := range [][]string{
-		{"package", "share", "--computer", "c1", "--release", id, "--owners", "owner-b", "--confirm-paths", strings.Repeat("f", 64)},
-		{"package", "share", "--computer", "c1", "--release", id, "--public"},
-		{"package", "share", "--computer", "c1", "--release", id, "--private"},
+		{"package", "share", "--computer", "computer-c1", "--release", id, "--owners", "owner-b", "--confirm-paths", strings.Repeat("f", 64)},
+		{"package", "share", "--computer", "computer-c1", "--release", id, "--public"},
+		{"package", "share", "--computer", "computer-c1", "--release", id, "--private"},
 		{"package", "share"},
 	} {
 		path = ""
@@ -218,12 +218,12 @@ func TestPackagePublishShowsTheWholeConfirmationPreview(t *testing.T) {
 		_, _ = w.Write(preview)
 	})
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"package", "publish", "--computer", "c1", "--operation", "op-1", "--package", "reader"}, &stdout, &stderr)
+	code := run([]string{"package", "publish", "--computer", "computer-c1", "--operation", "op-1", "--package", "reader"}, &stdout, &stderr)
 	if code == 0 {
 		t.Fatalf("an unconfirmed publish exited 0")
 	}
 	out := stderr.String() + stdout.String()
-	for _, want := range append(paths, digest, "public", "choir package publish --computer c1 --operation op-1 --package reader --confirm-paths "+digest, "1234") {
+	for _, want := range append(paths, digest, "public", "choir package publish --computer computer-c1 --operation op-1 --package reader --confirm-paths "+digest, "1234") {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the preview output lacks %q:\n%s", want, out)
 		}
@@ -242,7 +242,7 @@ func TestPackageInstallSendsOnlyTheReleaseAndTheAction(t *testing.T) {
 	for _, verb := range []string{"install", "uninstall"} {
 		got := parityServer(t, `{"install_id":"install-1"}`)
 		var stdout, stderr bytes.Buffer
-		if code := run([]string{"package", verb, "--computer", "c1", "--release", strings.ToUpper(id)}, &stdout, &stderr); code != 0 {
+		if code := run([]string{"package", verb, "--computer", "computer-c1", "--release", strings.ToUpper(id)}, &stdout, &stderr); code != 0 {
 			t.Fatalf("%s: exit %d %s", verb, code, stderr.String())
 		}
 		if len(*got) != 1 {
@@ -251,7 +251,7 @@ func TestPackageInstallSendsOnlyTheReleaseAndTheAction(t *testing.T) {
 		req := (*got)[0]
 		var body map[string]any
 		_ = json.Unmarshal(req.Body, &body)
-		if req.Method != http.MethodPost || req.Path != "/api/computers/c1/packages/installs" || len(body) != 2 || body["release_id"] != id || body["action"] != verb {
+		if req.Method != http.MethodPost || req.Path != "/api/computers/computer-c1/packages/installs" || len(body) != 2 || body["release_id"] != id || body["action"] != verb {
 			t.Fatalf("%s: sent %s %s %s", verb, req.Method, req.Path, req.Body)
 		}
 	}

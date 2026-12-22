@@ -185,13 +185,31 @@ func (s *mcpServer) handle(line []byte) {
 // the computer) are isError results, not protocol errors, so the model can
 // read and correct them.
 func (s *mcpServer) callTool(cmd *command, raw json.RawMessage) mcpToolResult {
-	vals, given, err := cmd.mcpArgs(raw)
+	vals, given, err := cmd.mcpArgsWithDefaultComputer(raw, s.client.computerID)
 	if err != nil {
 		return toolError(err)
 	}
 	c := *s.client
-	if target := strings.TrimSpace(fmt.Sprint(vals["computer"])); vals["computer"] != nil && target != "" {
-		c.computerID = target
+	target := ""
+	if vals["computer"] != nil {
+		target = strings.TrimSpace(fmt.Sprint(vals["computer"]))
+	}
+	if target != "" {
+		resolved, err := resolveComputerTarget(&c, target)
+		if err != nil {
+			return toolError(err)
+		}
+		c.computerID = resolved
+	}
+	// Write the resolved stable ComputerID back into the tool arguments so
+	// path, body and the X-Choir-Computer header agree (including when the
+	// argument was omitted and the configured default supplied it).
+	if vals["computer"] != nil || cmd.hasComputerTarget() {
+		if c.computerID != "" {
+			vals["computer"] = c.computerID
+		} else if cmd.hasComputerTarget() {
+			vals["computer"] = ""
+		}
 	}
 	x := &call{cmd: cmd, c: &c, vals: vals, given: given, surface: "mcp"}
 	result, err := cmd.handler(x)

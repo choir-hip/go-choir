@@ -144,7 +144,7 @@ func TestMCPUsesCredentialsFile(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	writeCreds(t, credPath, storedCredentials{Host: srv.URL, APIKey: "choir_sk_mcpcreds"}, 0o600)
-	cliStdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"self_dev_list","arguments":{"computer":"c1"}}}` + "\n")
+	cliStdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"self_dev_list","arguments":{"computer":"computer-c1"}}}` + "\n")
 	t.Cleanup(func() { cliStdin = os.Stdin })
 	var out, errOut bytes.Buffer
 	if code := run([]string{"mcp"}, &out, &errOut); code != 0 {
@@ -164,6 +164,16 @@ type fakeDeviceServer struct {
 	begun   map[string]any
 	revoked []string
 	keyN    int
+
+	// computers is the answer of GET /api/compute/status when login or use
+	// lists the owner's computers. status/warnings set a degraded or partial
+	// list (status defaults to "ok").
+	computers           []map[string]any
+	computeStatus       string
+	computeWarnings     []string
+	computerStatusCalls int
+	// tokenComputerID, when set, makes the device token answer computer-scoped.
+	tokenComputerID string
 }
 
 func (f *fakeDeviceServer) handler(t *testing.T) http.Handler {
@@ -195,12 +205,36 @@ func (f *fakeDeviceServer) handler(t *testing.T) http.Handler {
 		case "approved":
 			f.keyN++
 			w.WriteHeader(http.StatusOK)
-			_ = json.NewEncoder(w).Encode(map[string]any{"api_key": "choir_sk_new" + string(rune('0'+f.keyN)), "key_id": "ak_new" + string(rune('0'+f.keyN)), "label": "choir login: t", "scopes": []string{"admin", "owner:acts"}})
+			tok := map[string]any{"api_key": "choir_sk_new" + string(rune('0'+f.keyN)), "key_id": "ak_new" + string(rune('0'+f.keyN)), "label": "choir login: t", "scopes": []string{"admin", "owner:acts"}}
+			if f.tokenComputerID != "" {
+				tok["computer_id"] = f.tokenComputerID
+			}
+			_ = json.NewEncoder(w).Encode(tok)
 		default:
 			code := map[string]string{"pending": "authorization_pending", "slow_down": "slow_down", "denied": "access_denied", "expired": "expired_token"}[st]
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
 		}
+	})
+	mux.HandleFunc("GET /api/compute/status", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.computerStatusCalls++
+		if r.Header.Get("X-Choir-Computer") != "" {
+			t.Errorf("computers list queried with X-Choir-Computer %q", r.Header.Get("X-Choir-Computer"))
+		}
+		comps := f.computers
+		if comps == nil {
+			comps = []map[string]any{}
+		}
+		status := f.computeStatus
+		if status == "" {
+			status = "ok"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": status, "warnings": f.computeWarnings,
+			"computers": comps, "current_computer": map[string]any{},
+		})
 	})
 	mux.HandleFunc("DELETE /auth/api-keys/{id}", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()

@@ -119,7 +119,7 @@ func (l *stringList) Set(value string) error {
 func selfDevFlags(name string, args []string, stdout, stderr io.Writer, define func(fs *flag.FlagSet)) (*client, string, bool) {
 	fs := flag.NewFlagSet("choir self-dev "+name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	computerID := fs.String("computer", "", "Stable ComputerID")
+	fs.String("computer", "", "Stable ComputerID")
 	if define != nil {
 		define(fs)
 	}
@@ -128,11 +128,14 @@ func selfDevFlags(name string, args []string, stdout, stderr io.Writer, define f
 		fmt.Fprintf(stderr, "choir self-dev %s: %v\n", name, err)
 		return nil, "", false
 	}
-	if strings.TrimSpace(*computerID) == "" || len(fs.Args()) != 0 {
+	// newClient resolved the target (explicit flag, env or saved default) to
+	// a stable computer ID, which also names the request path.
+	computerID := strings.TrimSpace(c.computerID)
+	if computerID == "" || len(fs.Args()) != 0 {
 		fmt.Fprintf(stderr, "choir self-dev %s: --computer is required and positional arguments are forbidden\n", name)
 		return nil, "", false
 	}
-	return c, strings.TrimSpace(*computerID), true
+	return c, computerID, true
 }
 
 func runSelfDevWait(args []string, stdout, stderr io.Writer) int {

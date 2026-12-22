@@ -83,7 +83,7 @@ func filesPath(p string) (string, error) {
 }
 
 func computerParam() param {
-	return pStr("computer", "Stable ComputerID").req()
+	return pStr("computer", "Stable ComputerID").req().targetsComputer()
 }
 
 func idempotencyParam(desc string) param { return pStr("idempotency_key", desc) }
@@ -801,8 +801,8 @@ func buildRegistry() []*command {
 			path: []string{"calibration", "claims"}, tool: "calibration_claims",
 			summary: "List an engineering round's rule-settled predictions, stated against what happened",
 			desc:    "Every rule-settled precommit on the computer (a round's Cast predictions and engineering's own): kind, stated p and minutes, stated_at, the late mark, the assignment, operation and Cast, and the settlement (answer, actual_s, censored, settled_at). Filter by --assignment or --operation. These are not the agent claims of `choir precommit list`.",
-			params: []param{pStr("assignment", "Only this engineering assignment's claims"), pStr("operation", "Only the claims of this self-development operation's assignment")},
-			scopes: []string{"read:runtime"}, readOnly: true,
+			params:  []param{pStr("assignment", "Only this engineering assignment's claims"), pStr("operation", "Only the claims of this self-development operation's assignment")},
+			scopes:  []string{"read:runtime"}, readOnly: true,
 			handler: func(x *call) (any, error) {
 				q := url.Values{}
 				q.Set("assignment", x.trim("assignment"))
@@ -869,6 +869,19 @@ func buildRegistry() []*command {
 		},
 
 		// meta
+		{
+			path: []string{"computers"}, summary: "List your computers (ID, desktop/name, role, warmness class, state) and mark the current default",
+			scopes: readRuntime, readOnly: true,
+			cliOnly: "prints a local table that marks the local default computer; the MCP server's computer target is its own configuration",
+			handler: computersCommandHandler,
+			render:  renderComputers,
+		},
+		{
+			path: []string{"use"}, summary: "Set the default computer for this machine (a computer ID, primary, personal, or friendly name)",
+			scopes:  readRuntime,
+			cliOnly: "writes the local credentials file's default_computer",
+			legacy:  runUse,
+		},
 		{
 			path: []string{"login"}, summary: "Sign in from this machine: approve in the browser, and a full-access key is saved to ~/.config/choir/credentials (--host, --label)",
 			scopes: []string{"public"}, cliOnly: "writes a new full-access secret to a local 0600 file; a tool result would put a live credential into model context",
