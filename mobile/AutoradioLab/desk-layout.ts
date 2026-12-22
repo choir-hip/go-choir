@@ -1,0 +1,337 @@
+// The choir.news Exact Web WIMP desk's pure foundation: breakpoint, frame geometry, tiling, persistence and URL routes.
+// Shared Exact code (no Swift/Kotlin), dependency-free except the storage seam, runs under Bun tests and Exact Web.
+//
+// Geometry model: `DeskFrame` is `{ address, x, y, w, h, z }`; `frames` is ordered bottom-to-top (later paints above,
+// last is focused) and `z` equals the frame's index, so array order and z never disagree. Every geometry function is
+// pure: inputs are never mutated and a new array is returned.
+//
+// Failure list (desk-layout.test.ts):
+//  L1  deskMode is compact below 840 and desk at 840 and above.
+//  L2  defaultFrame stays inside the viewport margins, respects 320x240 minimums, and cascades with the index.
+//  L3  clampFrame pulls off-screen frames back, enforces size bounds, and never emits non-finite coordinates.
+//  L4  moveFrame and resizeFrame clamp the moved/resized frame only and leave the input array untouched.
+//  L5  raiseFrame promotes the addressed frame to the top (end, highest z), deterministically.
+//  L6  tileFrames: 1 fills the work area, 2 is side by side, 3 is one tall left + two stacked right, 4+ is a grid.
+//  L7  syncFrames keeps geometry of open frames, drops closed ones, adds defaults for new ones, caps at 16 windows.
+//  L8  loadDeskFrames tolerates missing, corrupt, oversized and malformed files; saveDeskFrames stays <= 16 KB.
+//  L9  saveDeskFrames is generation-checked: a write that lands after a sign-out generation move is removed.
+//  L10 wipeDeskFrames removes the file; account.ts wipes it and app.ts grants it.
+//  U1  parseDeskURL: `/` desk, story `/pub/texture/<slug>[/v<n>]`, window `/p/<kind>/<rest>`.
+//  U2  traversal, query, fragment, whitespace, unknown kind and malformed escapes answer `notfound`.
+//  U3  formatDeskURL round-trips every route and rejects unsupported addresses to `/`.
+
+import type { Storage } from './app.contract.d.ts';
+import { accountGeneration, writeCurrent } from './api.ts';
+
+// ---- breakpoint and frame geometry ----
+
+/** Exact's own desktop breakpoint (docs/design/choir-news-exact-wimp-lens-2026-12-21.md, G4). */
+export const DESK_BREAKPOINT = 840;
+export const FRAME_MARGIN = 12;
+export const FRAME_MIN_W = 320;
+export const FRAME_MIN_H = 240;
+export const FRAME_GAP = 8;
+export const MAX_WINDOWS = 16;
+
+export type Viewport = { width: number; height: number };
+export type FrameGeometry = { x: number; y: number; w: number; h: number };
+export type DeskFrame = { address: string; x: number; y: number; w: number; h: number; z: number };
+
+/** The stage mode for a viewport width: desk frames at 840 px and above, the compact phone stage below. */
+export function deskMode(viewportWidth: number): 'desk' | 'compact' {
+  return Number.isFinite(viewportWidth) && viewportWidth >= DESK_BREAKPOINT ? 'desk' : 'compact';
+}
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const clampNum = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+
+type WorkArea = { width: number; height: number; availW: number; availH: number; minW: number; maxW: number; minH: number; maxH: number };
+
+function workArea(viewport: Viewport): WorkArea {
+  const width = finite(viewport?.width) ? Math.max(1, Math.trunc(viewport.width)) : 1;
+  const height = finite(viewport?.height) ? Math.max(1, Math.trunc(viewport.height)) : 1;
+  const availW = Math.max(1, width - 2 * FRAME_MARGIN);
+  const availH = Math.max(1, height - 2 * FRAME_MARGIN);
+  const minW = Math.max(1, Math.min(FRAME_MIN_W, availW));
+  const minH = Math.max(1, Math.min(FRAME_MIN_H, availH));
+  return { width, height, availW, availH, minW, maxW: availW, minH, maxH: availH };
+}
+
+/** Clamp one frame inside the viewport's margins and size bounds (title bar on screen, never NaN). */
+export function clampFrame(frame: DeskFrame, viewport: Viewport): DeskFrame {
+  const a = workArea(viewport);
+  const w = clampNum(Math.round(finite(frame.w) ? frame.w : a.minW), a.minW, a.maxW);
+  const h = clampNum(Math.round(finite(frame.h) ? frame.h : a.minH), a.minH, a.maxH);
+  const maxX = Math.max(FRAME_MARGIN, a.width - FRAME_MARGIN - w);
+  const maxY = Math.max(FRAME_MARGIN, a.height - FRAME_MARGIN - h);
+  const x = clampNum(Math.round(finite(frame.x) ? frame.x : FRAME_MARGIN), FRAME_MARGIN, maxX);
+  const y = clampNum(Math.round(finite(frame.y) ? frame.y : FRAME_MARGIN), FRAME_MARGIN, maxY);
+  const z = finite(frame.z) ? Math.max(0, Math.trunc(frame.z)) : 0;
+  return { ...frame, x, y, w, h, z };
+}
+
+/** A smart cascaded initial geometry for the window at `index`, inside the viewport margins (min 320 x 240). */
+export function defaultFrame(index: number, viewport: Viewport): FrameGeometry {
+  const a = workArea(viewport);
+  const w = clampNum(Math.round(a.availW * 0.64), a.minW, a.maxW);
+  const h = clampNum(Math.round(a.availH * 0.68), a.minH, a.maxH);
+  const spanX = Math.max(0, a.availW - w);
+  const spanY = Math.max(0, a.availH - h);
+  const step = 28;
+  const k = finite(index) ? Math.max(0, Math.floor(index)) : 0;
+  const stepsX = Math.max(1, Math.floor(spanX / step) + 1);
+  const stepsY = Math.max(1, Math.floor(spanY / step) + 1);
+  const x = FRAME_MARGIN + Math.min(spanX, (k % stepsX) * step);
+  const y = FRAME_MARGIN + Math.min(spanY, (k % stepsY) * step);
+  return { x, y, w, h };
+}
+
+/** Drag the addressed frame by (dx, dy), clamped to the viewport; every other frame is unchanged. */
+export function moveFrame(frames: readonly DeskFrame[], address: string, dx: number, dy: number, viewport: Viewport): DeskFrame[] {
+  const ddx = finite(dx) ? dx : 0;
+  const ddy = finite(dy) ? dy : 0;
+  return frames.map((f) => (f.address === address ? clampFrame({ ...f, x: f.x + ddx, y: f.y + ddy }, viewport) : f));
+}
+
+/** Resize the addressed frame by (dw, dh), clamped to the viewport and minimum size; others unchanged. */
+export function resizeFrame(frames: readonly DeskFrame[], address: string, dw: number, dh: number, viewport: Viewport): DeskFrame[] {
+  const ddw = finite(dw) ? dw : 0;
+  const ddh = finite(dh) ? dh : 0;
+  return frames.map((f) => (f.address === address ? clampFrame({ ...f, w: f.w + ddw, h: f.h + ddh }, viewport) : f));
+}
+
+function reindex(frames: DeskFrame[]): DeskFrame[] {
+  return frames.map((f, i) => (f.z === i ? f : { ...f, z: i }));
+}
+
+/** Focus / raise: move the addressed frame to the end (top) of the paint order and reindex z. */
+export function raiseFrame(frames: readonly DeskFrame[], address: string): DeskFrame[] {
+  const i = frames.findIndex((f) => f.address === address);
+  if (i < 0) return frames.slice();
+  const out = frames.slice();
+  const [hit] = out.splice(i, 1);
+  out.push(hit);
+  return reindex(out);
+}
+
+/** Automatic tiling (`Mod+\`): fill for 1, side-by-side for 2, one tall + two stacked for 3, balanced grid for 4+. */
+export function tileFrames(addresses: readonly string[], viewport: Viewport): DeskFrame[] {
+  const unique: string[] = [];
+  for (const a of addresses) {
+    if (typeof a !== 'string' || a === '' || unique.includes(a)) continue;
+    unique.push(a);
+    if (unique.length >= MAX_WINDOWS) break;
+  }
+  const n = unique.length;
+  if (n === 0) return [];
+  const a = workArea(viewport);
+  const x0 = FRAME_MARGIN, y0 = FRAME_MARGIN, W = a.availW, H = a.availH, gap = FRAME_GAP;
+  const rects: FrameGeometry[] = [];
+  if (n === 1) {
+    rects.push({ x: x0, y: y0, w: W, h: H });
+  } else if (n === 2) {
+    const left = Math.round((W - gap) / 2);
+    const right = W - gap - left;
+    rects.push({ x: x0, y: y0, w: left, h: H }, { x: x0 + left + gap, y: y0, w: right, h: H });
+  } else if (n === 3) {
+    const left = Math.round((W - gap) / 2);
+    const right = W - gap - left;
+    const top = Math.round((H - gap) / 2);
+    const bottom = H - gap - top;
+    rects.push(
+      { x: x0, y: y0, w: left, h: H },
+      { x: x0 + left + gap, y: y0, w: right, h: top },
+      { x: x0 + left + gap, y: y0 + top + gap, w: right, h: bottom },
+    );
+  } else {
+    const maxCols = Math.max(1, Math.floor((W + gap) / (FRAME_MIN_W + gap)));
+    const cols = Math.max(1, Math.min(n, Math.min(Math.ceil(Math.sqrt(n)), maxCols)));
+    const rows = Math.ceil(n / cols);
+    const cellW = Math.max(1, Math.floor((W - gap * (cols - 1)) / cols));
+    const cellH = Math.max(1, Math.floor((H - gap * (rows - 1)) / rows));
+    for (let i = 0; i < n; i++) {
+      const col = i % cols, row = Math.floor(i / cols);
+      const x = x0 + col * (cellW + gap);
+      const y = y0 + row * (cellH + gap);
+      const w = col === cols - 1 ? W - col * (cellW + gap) : cellW;
+      const h = row === rows - 1 ? H - row * (cellH + gap) : cellH;
+      rects.push({ x, y, w: Math.max(1, w), h: Math.max(1, h) });
+    }
+  }
+  return rects.map((r, i) => clampFrame({ address: unique[i], ...r, z: i }, viewport));
+}
+
+/** Reconcile frames with the open page set: keep geometry of open frames, drop closed ones, add defaults, cap at 16. */
+export function syncFrames(frames: readonly DeskFrame[], openAddresses: readonly string[], viewport: Viewport): DeskFrame[] {
+  const target: string[] = [];
+  for (const a of openAddresses) {
+    if (typeof a !== 'string' || a === '' || a.length > 2048 || target.includes(a)) continue;
+    target.push(a);
+    if (target.length >= MAX_WINDOWS) break;
+  }
+  const out: DeskFrame[] = [];
+  const seen = new Set<string>();
+  for (const f of frames) {
+    if (!target.includes(f.address) || seen.has(f.address)) continue;
+    seen.add(f.address);
+    out.push(f);
+  }
+  for (const a of target) {
+    if (seen.has(a)) continue;
+    seen.add(a);
+    out.push({ address: a, ...defaultFrame(out.length, viewport), z: out.length });
+  }
+  return reindex(out);
+}
+
+// ---- persistence (bounded 16 KB, corrupt-file tolerant, account-generation checked) ----
+
+export const DESK_FRAMES_FILE = 'app:/data/desk-frames.json';
+export const DESK_FRAMES_MAX_BYTES = 16 * 1024;
+export const DESK_FRAMES_MAX_ADDRESS = 2048;
+
+/** Validate stored frames entry by entry: drop malformed entries and duplicates, clamp to viewport, order by z, cap 16. */
+export function validatedFrames(raw: unknown, viewport: Viewport): DeskFrame[] {
+  const entries = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { frames?: unknown }).frames) ? (raw as { frames: unknown[] }).frames : [];
+  const candidates: { frame: DeskFrame; seq: number }[] = [];
+  entries.forEach((entry, seq) => {
+    if (!entry || typeof entry !== 'object') return;
+    const o = entry as Record<string, unknown>;
+    if (typeof o.address !== 'string' || o.address === '' || o.address.length > DESK_FRAMES_MAX_ADDRESS) return;
+    if (!finite(o.x) || !finite(o.y) || !finite(o.w) || !finite(o.h)) return;
+    const z = finite(o.z) ? Math.max(0, Math.trunc(o.z)) : seq;
+    candidates.push({ frame: clampFrame({ address: o.address, x: o.x, y: o.y, w: o.w, h: o.h, z }, viewport), seq });
+  });
+  candidates.sort((a, b) => a.frame.z - b.frame.z || a.seq - b.seq);
+  const out: DeskFrame[] = [];
+  const seen = new Set<string>();
+  for (const c of candidates) {
+    if (seen.has(c.frame.address)) continue;
+    seen.add(c.frame.address);
+    out.push(c.frame);
+    if (out.length >= MAX_WINDOWS) break;
+  }
+  return reindex(out);
+}
+
+function encodeFrames(list: DeskFrame[]): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify({ frames: list }));
+}
+
+/** Read the saved desk frames; missing, corrupt, oversized or malformed files answer [] (never a throw). */
+export async function loadDeskFrames(storage: Storage | undefined, viewport: Viewport): Promise<DeskFrame[]> {
+  if (!storage) return [];
+  const gen = accountGeneration();
+  let buf: ArrayBuffer;
+  try { buf = await storage.fs.readFile(DESK_FRAMES_FILE); } catch { return []; }
+  if (gen !== accountGeneration()) return [];                                      // a sign-out moved the generation during the read
+  if (!buf || typeof (buf as { byteLength?: unknown }).byteLength !== 'number') return [];
+  const bytes = new Uint8Array(buf);
+  if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return [];
+  let raw: unknown;
+  try { raw = JSON.parse(new TextDecoder().decode(bytes)); } catch { return []; }
+  return validatedFrames(raw, viewport);
+}
+
+/** Write the desk frames (bounded to 16 KB, keeping the top windows when trimming). Returns false when absent, oversized or stale. */
+export async function saveDeskFrames(storage: Storage | undefined, frames: readonly DeskFrame[], viewport: Viewport): Promise<boolean> {
+  if (!storage) return false;
+  const gen = accountGeneration();
+  const list = validatedFrames({ frames }, viewport);
+  let n = list.length;
+  let bytes = encodeFrames(list);
+  while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(list.slice(list.length - n))); }
+  if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return false;
+  return writeCurrent(gen, storage, DESK_FRAMES_FILE, bytes);
+}
+
+/** Sign-out (account.ts `desk-frames`): remove the saved frames; memory is the caller's. */
+export async function wipeDeskFrames(storage: Storage | undefined): Promise<void> {
+  if (!storage) return;
+  try { await storage.fs.rm(DESK_FRAMES_FILE); } catch { /* absent */ }
+}
+
+// ---- URL route codec (G5) ----
+
+export type DeskRoute =
+  | { kind: 'desk'; address: '' }
+  | { kind: 'story'; address: string }
+  | { kind: 'window'; address: string }
+  | { kind: 'notfound'; address: '' };
+
+export const SAFE_PAGE_KINDS = ['radio', 'paper', 'textures', 'file', 'mailbox', 'settings', 'shows', 'notebook', 'takes', 'reader', 'imported'] as const;
+const SAFE_PAGE_KIND_SET = new Set<string>(SAFE_PAGE_KINDS);
+
+const notFound = (): DeskRoute => ({ kind: 'notfound', address: '' });
+
+function decodeSegment(raw: string): string | null {
+  if (raw === '') return '';
+  let s: string;
+  try { s = decodeURIComponent(raw); } catch { return null; }
+  if (s === '.' || s === '..') return null;
+  if (/[\s\u0000-\u001f\u007f\\/?#<>"'`]/.test(s)) return null;
+  return s;
+}
+
+function validStorySlug(slug: string): boolean {
+  if (slug === '' || slug.length > 200) return false;
+  if (slug.includes('..') || slug.includes('/')) return false;
+  return /^[A-Za-z0-9][A-Za-z0-9._~-]*$/.test(slug);
+}
+
+/** Parse a pathname: `/` desk, `/pub/texture/<slug>[/v<n>]` story, `/p/<kind>[/<rest>]` window, else notfound. */
+export function parseDeskURL(pathname: string): DeskRoute {
+  if (typeof pathname !== 'string' || pathname === '' || pathname.length > 4096) return notFound();
+  if (!pathname.startsWith('/') || /[\s\u0000-\u001f\u007f\\?#]/.test(pathname)) return notFound();
+  if (pathname === '/') return { kind: 'desk', address: '' };
+  if (pathname.startsWith('/pub/texture/')) {
+    const segments = pathname.slice('/pub/texture/'.length).split('/');
+    if (segments.length < 1 || segments.length > 2) return notFound();
+    const slug = decodeSegment(segments[0]);
+    if (slug === null || !validStorySlug(slug)) return notFound();
+    let address = `pub:/pub/texture/${slug}`;
+    if (segments.length === 2) {
+      const ver = segments[1];
+      if (!/^v\d{1,6}$/.test(ver)) return notFound();
+      address += `/${ver}`;
+    }
+    return { kind: 'story', address };
+  }
+  if (pathname.startsWith('/p/')) {
+    const rest = pathname.slice(3);
+    const slash = rest.indexOf('/');
+    const kind = slash < 0 ? rest : rest.slice(0, slash);
+    if (!SAFE_PAGE_KIND_SET.has(kind)) return notFound();
+    const rawRest = slash < 0 ? '' : rest.slice(slash + 1);
+    if (rawRest.length > 2048) return notFound();
+    const parts: string[] = [];
+    for (const seg of rawRest.split('/')) {
+      const decoded = decodeSegment(seg);
+      if (decoded === null) return notFound();
+      parts.push(decoded);
+    }
+    return { kind: 'window', address: `${kind}:${parts.join('/')}` };
+  }
+  return notFound();
+}
+
+/** The URL for an address: `/` for the desk, `/pub/texture/...` for a story, `/p/<kind>[/<rest>]` for a page; `/` when unsupported. */
+export function formatDeskURL(address: string): string {
+  if (typeof address !== 'string' || address === '') return '/';
+  if (address.startsWith('pub:')) {
+    const rest = address.slice(4);
+    const parsed = parseDeskURL(rest);
+    return parsed.kind === 'story' && parsed.address === address ? rest : '/';
+  }
+  const i = address.indexOf(':');
+  if (i <= 0) return '/';
+  const kind = address.slice(0, i);
+  if (!SAFE_PAGE_KIND_SET.has(kind)) return '/';
+  const tail = address.slice(i + 1);
+  const encoded = tail === '' ? '' : tail.split('/').map(encodeURIComponent).join('/');
+  const path = `/p/${kind}${tail === '' ? '' : '/' + encoded}`;
+  const parsed = parseDeskURL(path);
+  return parsed.kind === 'window' && parsed.address === address ? path : '/';
+}

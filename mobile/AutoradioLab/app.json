@@ -40,7 +40,7 @@
       "web": "0"
     }
   },
-  "env": ["APP_ID"],
+  "env": ["APP_ID", "API_BASE_URL"],
   "variants": {
     "lab": { "idSuffix": ".lab", "name": "Autoradio", "env": { "APP_ID": "news.choir.autoradio.lab" } },
     "lab-one": { "idSuffix": ".lab.one", "name": "Autoradio 1 Dev", "env": { "APP_ID": "news.choir.autoradio.lab.one" } }

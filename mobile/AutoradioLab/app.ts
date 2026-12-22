@@ -3,7 +3,7 @@ import { paperFront } from './paper.ts';
 import { podcastEpisode, podcastHome, podcastLatest, podcastPlay, podcastPlayhead, podcastQueue, podcastShow, podcastSubscribe, podcastUnsubscribe } from './podcast.ts';
 import { clipAct, showClips, storyClips } from './clips.ts';
 import { fileList, fileOpen, fileResolve, fileMkdir, fileDelete, fileRename, fileUpload } from './files.ts';
-import { accountGeneration, adoptNative, authedJSON, bindStore, HTTPError, keyState, nativeLater, segment, signedOutStatus, isSignedOut } from './api.ts';
+import { accountGeneration, adoptNative, apiOrigin, authedJSON, bindStore, HTTPError, keyState, nativeLater, segment, signedOutStatus, isSignedOut } from './api.ts';
 import { settingsAccount, aboutPage } from './settings.ts';
 import { settingsComputer, computerAct } from './computer.ts';
 import { activityPage } from './activity.ts';
@@ -112,6 +112,8 @@ fs.read app:/data/steer-queue.json
 fs.write app:/data/steer-queue.json
 fs.read app:/data/open-pages-shared.json
 fs.write app:/data/open-pages-shared.json
+fs.read app:/data/desk-frames.json
+fs.write app:/data/desk-frames.json
 fs.read app:/data/demo-leftovers-cleared
 fs.write app:/data/demo-leftovers-cleared
 fs.read app:/data/notebook-cache.md
@@ -162,7 +164,7 @@ const signInEnv = (store: Store): SignInEnv => ({
   appId: APP_ID,
   // A new key may be another account's (the old one was refused): the next answer reconciles again, so another account's stored data is wiped before any source answers (account.ts decide: 'account-change').
   keep: (key, keyId) => adoptKey(store, key, keyId),
-  revoke: async (key, keyId) => { await fetch(`${ORIGIN}/auth/api-keys/${segment(keyId)}`, { method: 'DELETE', headers: { authorization: `Bearer ${key}` }, redirect: 'manual', exactTimeout: 8000 } as RequestInit); },
+  revoke: async (key, keyId) => { await fetch(`${apiOrigin()}/auth/api-keys/${segment(keyId)}`, { method: 'DELETE', headers: { authorization: `Bearer ${key}` }, redirect: 'manual', exactTimeout: 8000 } as RequestInit); },
   newId: () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''),
   log: (l) => console.log(l),
 });

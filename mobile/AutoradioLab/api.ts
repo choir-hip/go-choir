@@ -2,11 +2,14 @@
 // The one place that knows where the paper's server is and how a request to it is made.
 // Staging and production are the same host today (https://choir.news); a second host is a second constant, never a
 // literal elsewhere. The constant lives in app.ts because the build reads the grant `net.fetch ${ORIGIN}` there without running modules.
+// Every request goes to apiOrigin() (origin.ts): API_BASE_URL when baked, else the page's own origin on web (same-origin on
+// choir.news and its previews), else ORIGIN as before (native hosts and unit tests).
 //
 // The routes the shared pages call are public: no sign-in, no token, so nothing here reads the secret store.
 // Logs written from here carry counts and ids only, never a title.
 
 import { ORIGIN } from './app.ts';
+import { configuredOrigin } from './origin.ts';
 import { COMPUTER_ID_NAME, KEY_ID_NAME, KEY_NAME } from './app-signin.ts';
 import type { Storage } from './app.contract.d.ts';
 import { WORDS } from './words.ts';
@@ -14,6 +17,9 @@ import { clock } from './clock.ts';
 import { recordHttp } from './telemetry.ts';
 
 export { ORIGIN };
+
+/** The origin every request uses: the baked API_BASE_URL, else the page's origin on web, else ORIGIN (native/tests). */
+export function apiOrigin(): string { return configuredOrigin(ORIGIN); }
 
 /** One HTTP telemetry mark: route template, method, status and latency from the passed clock fact only (never a URL query, header, key or body). */
 function noteHttp(method: string, path: string, status: number, started: number, outcome: 'ok' | 'http_error' | 'network' | 'timeout' | 'not_json', reqGen: number): void {
@@ -32,9 +38,10 @@ export const TIMEOUT_MS = 15000;
 export type Query = Record<string, string | number>;
 
 export function url(path: string, query: Query = {}): string {
+  const origin = apiOrigin();
   const keys = Object.keys(query);
-  if (keys.length === 0) return ORIGIN + path;
-  return ORIGIN + path + '?' + keys.map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(String(query[k]))}`).join('&');
+  if (keys.length === 0) return origin + path;
+  return origin + path + '?' + keys.map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(String(query[k]))}`).join('&');
 }
 
 /** GET a public route as text, for a body too large to parse whole (a published story's bundle). */
@@ -332,10 +339,11 @@ export function segment(id: string): string {
 
 /** The URL of a signed-in route: the query is sorted by name and escaped as the Swift client did (`/ : @ ,` stay). */
 export function authedURL(path: string, query: Query = {}): string {
+  const origin = apiOrigin();
   const keys = Object.keys(query).sort();
-  if (keys.length === 0) return ORIGIN + path;
+  if (keys.length === 0) return origin + path;
   const enc = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()).replace(/%2F/g, '/').replace(/%3A/g, ':').replace(/%40/g, '@').replace(/%2C/g, ',');
-  return ORIGIN + path + '?' + keys.map((k) => `${enc(k)}=${enc(String(query[k]))}`).join('&');
+  return origin + path + '?' + keys.map((k) => `${enc(k)}=${enc(String(query[k]))}`).join('&');
 }
 
 /** A deadline for a signed-in call, not a rate limit: the Swift client had only a 60 s idle timeout, and a model turn may be slow. */
