@@ -117,7 +117,9 @@ not released [6][CH].
    (2026-12-22) one deterministic Capture Router (`capture_router.go`, fed by
    the event layer) decides for each touched event to attach quietly, feed a
    story, open one (two or more independent origins), search once for a second
-   source, or park, and records a forecast before acting. No intake management
+   source, or park, and records a forecast before acting. The event layer's
+   call also asks which recent story already reports each capture's incident;
+   a matched event is fed or attached there, never opened again. No intake management
    task is minted on a live arrival; Texture is woken with the held passages in
    its own lane. Management's `choir.Delegate` still opens tasks for residuals.
    The legacy routers are still in the tree until WM11. On December 22,

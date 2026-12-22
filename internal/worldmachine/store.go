@@ -310,6 +310,34 @@ func (s *Store) GetEntity(ctx context.Context, id string) (Entity, bool, error) 
 	return e, true, nil
 }
 
+// GetEvent reads one event by id without loading the scope. ok is false when
+// no live record exists.
+func (s *Store) GetEvent(ctx context.Context, id string) (Event, bool, error) {
+	if err := s.checkReady(); err != nil {
+		return Event{}, false, err
+	}
+	id = strings.TrimSpace(id)
+	cid, err := s.canonicalID(KindEvent, id)
+	if err != nil {
+		return Event{}, false, err
+	}
+	obj, err := s.backend.LoadObject(ctx, cid)
+	if errors.Is(err, objectgraph.ErrNotFound) {
+		return Event{}, false, nil
+	}
+	if err != nil {
+		return Event{}, false, fmt.Errorf("load event %s: %w", id, err)
+	}
+	if obj.Tombstone {
+		return Event{}, false, nil
+	}
+	var ev Event
+	if err := json.Unmarshal(obj.Body, &ev); err != nil {
+		return Event{}, false, fmt.Errorf("decode event %s: %w", id, err)
+	}
+	return ev, true, nil
+}
+
 // PutEntity writes an entity(id) record append-once (idempotent if identical).
 // Rejects self-parenting and cyclic parent chains with ErrInvalidInput.
 func (s *Store) PutEntity(ctx context.Context, e Entity) error {

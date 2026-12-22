@@ -289,6 +289,22 @@ func (rt *Runtime) evaluateCaptureRoute(ctx context.Context, ownerID, computerID
 		sort.Strings(stories)
 		story = stories[0]
 	}
+	// No member was disposed to a story: the event layer may have matched this
+	// incident to one it already holds. Feed or attach there, never open anew.
+	var held struct{ origins, publishers map[string]bool }
+	if doc := strings.TrimSpace(view.MatchedStoryDoc); story == "" && doc != "" {
+		ok, err := rt.storyMatchable(ctx, ownerID, computerID, doc)
+		if err != nil {
+			return d, err
+		}
+		if ok {
+			held.origins, held.publishers, err = rt.storyKnownOrigins(ctx, ownerID, computerID, doc, map[string]routerCaptureMeta{})
+			if err != nil {
+				return d, err
+			}
+			story, d.Reason = doc, "story_match"
+		}
+	}
 	if story != "" {
 		storyOrigins := map[string]bool{}
 		candidateOrigins := map[string]bool{}
@@ -296,7 +312,7 @@ func (rt *Runtime) evaluateCaptureRoute(ctx context.Context, ownerID, computerID
 		seenDelta := map[string]bool{}
 		for _, m := range view.Members {
 			id := strings.TrimSpace(m.CaptureID)
-			_, origin := eventMembershipCountedOrigin(m)
+			publisher, origin := eventMembershipCountedOrigin(m)
 			if origin == "" {
 				continue
 			}
@@ -304,6 +320,11 @@ func (rt *Runtime) evaluateCaptureRoute(ctx context.Context, ownerID, computerID
 				storyOrigins[origin] = true
 			}
 			if m.Research && strings.TrimSpace(m.SourceDocID) == story {
+				continue
+			}
+			// A matched story already holds this wire or this outlet: it adds
+			// no independent origin.
+			if held.origins[strings.ToLower(origin)] || held.publishers[strings.ToLower(publisher)] {
 				continue
 			}
 			candidateOrigins[origin] = true

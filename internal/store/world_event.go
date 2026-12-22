@@ -43,6 +43,10 @@ type WorldEvent struct {
 	// evidence for the reader: it never lends outlets or corroboration in
 	// either direction. Optional and additive; older readers ignore it.
 	Follows string `json:"follows,omitempty"`
+	// MatchedStoryDoc is the held story Jev judged to report this event's
+	// incident already, when the event was minted. The router re-verifies it
+	// before acting. Optional and additive.
+	MatchedStoryDoc string `json:"matched_story_doc,omitempty"`
 }
 
 // EventMembership is Jev's judgment that a capture reports an event. A
@@ -74,6 +78,10 @@ type EventMembership struct {
 	// research served when known. Optional and additive.
 	Research    bool   `json:"research,omitempty"`
 	SourceDocID string `json:"source_doc_id,omitempty"`
+	// MatchedStoryDoc is the held story Jev judged this capture's incident to
+	// be already, so an event this capture joins keeps the match. Optional and
+	// additive.
+	MatchedStoryDoc string `json:"matched_story_doc,omitempty"`
 	// SearchLineageID stamps a capture discovered by the Capture Router's
 	// single-source host corroboration search. SearchDiscovered separates it
 	// from natural corroboration in learning outcomes; any membership holding

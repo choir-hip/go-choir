@@ -65,6 +65,12 @@ func (s *Store) resetWorldMachineSnapshotCache() {
 	}
 }
 
+// ResetWorldMachineSnapshotCacheForTests puts the store back in its just-booted
+// state, with no world-machine snapshot loaded. It is a test seam only.
+func (s *Store) ResetWorldMachineSnapshotCacheForTests() {
+	s.resetWorldMachineSnapshotCache()
+}
+
 // observeWorldMachineBatchAfterCommit writes the choir.wm_* objects of a
 // committed projection batch through to the world-machine snapshot cache, in
 // op order. An op it cannot decode or scope drops the cache instead. Called

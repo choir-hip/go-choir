@@ -154,6 +154,9 @@ type eventInput struct {
 	// stated its discovery provenance (natural or search), used by neighbor
 	// recovery to fail closed against p0 contamination. Not persisted.
 	SearchProvenanceKnown bool
+	// matchedStoryDoc is the held story Jev matched this capture to, set only
+	// between the answer and the membership write.
+	matchedStoryDoc string
 }
 
 // eventResolveReport is what one resolution did.
@@ -169,6 +172,8 @@ type eventResolveReport struct {
 	Created map[string][]string
 	// vec is the flush's vector neighbours (nil: none were asked for).
 	vec *eventVectors
+	// stories are the held stories the flush's calls offer.
+	stories []storyCandidate
 	// Queued is the questions the flush asked (each waiting capture once:
 	// not a duplicate, not one that already had a membership); ResearchReads
 	// the ones a research desk read or polled.
@@ -232,6 +237,8 @@ type eventView struct {
 	// corroboratedAt is when the membership that made it corroborated
 	// was resolved.
 	corroboratedAt time.Time
+	// matchedStory is the first counted member's held-story match.
+	matchedStory string
 }
 
 func (v *eventView) corroborated() bool { return lawL9Corroborated(v.outlets, v.origins) }
@@ -274,6 +281,9 @@ func (v *eventView) apply(m store.EventMembership) {
 		return
 	}
 	v.members++
+	if v.matchedStory == "" {
+		v.matchedStory = strings.TrimSpace(m.MatchedStoryDoc)
+	}
 	v.titles = append(v.titles, m.Title)
 	v.captures = append(v.captures, m.CaptureID)
 	if publisher, origin := eventMembershipCountedOrigin(m); origin != "" {
@@ -536,6 +546,9 @@ func (rt *Runtime) resolveEventsWithOptions(ctx context.Context, ownerID, comput
 	phase = time.Now()
 	report.vec = rt.eventNeighbours(ctx, ownerID, computerID, waiting)
 	rt.eventFetchUnmappedPeers(ctx, ownerID, computerID, idx, waiting, report.vec)
+	if len(waiting) > 0 {
+		report.stories = rt.eventStoryCandidates(ctx, ownerID, computerID)
+	}
 	report.VecDur = time.Since(phase)
 	phase = time.Now()
 	idx.mu.Lock()
@@ -972,6 +985,9 @@ type eventShadowView struct {
 	// SearchTries is how often this view's search could not be made; the
 	// untried go first.
 	SearchTries int
+	// MatchedStoryDoc is the held story Jev judged this incident to be
+	// already; the router re-verifies it.
+	MatchedStoryDoc string
 }
 
 func eventViewShadow(id string, v *eventView) eventShadowView {
@@ -994,6 +1010,8 @@ func eventViewShadow(id string, v *eventView) eventShadowView {
 		CountedMembers: v.members,
 		SearchLineages: lineages,
 		LastSeen:       v.last,
+
+		MatchedStoryDoc: firstNonEmpty(strings.TrimSpace(v.ev.MatchedStoryDoc), v.matchedStory),
 	}
 }
 
@@ -1315,7 +1333,11 @@ func eventBuildChunk(idx *eventIndex, vec *eventVectors, chunk []eventInput, now
 // split is true when the request is over the token budget and the chunk must be
 // halved first (the halves are prepared one after the other, each seeing the
 // previous half's events).
-func eventPrepareChunk(idx *eventIndex, vec *eventVectors, chunk []eventInput, now time.Time) (state json.RawMessage, questions map[string]json.RawMessage, alias eventAliases, cands *eventCandidates, split bool) {
+//
+// Held stories ride in the same request only as far as they fit after that:
+// the oldest are left out rather than the chunk split, so offering them never
+// costs a call.
+func eventPrepareChunk(idx *eventIndex, vec *eventVectors, chunk []eventInput, now time.Time, stories []storyCandidate) (state json.RawMessage, questions map[string]json.RawMessage, alias eventAliases, cands *eventCandidates, split bool) {
 	cands = eventShortlistFor(idx, vec, chunk, now)
 	state, questions, alias = eventQuestion(chunk, cands, eventSummaryRunes)
 	// The bound counts the questions too: each repeats every candidate's
@@ -1325,13 +1347,27 @@ func eventPrepareChunk(idx *eventIndex, vec *eventVectors, chunk []eventInput, n
 	if !jevbudget.Fits(state, questions) && len(chunk) > 1 {
 		return nil, nil, alias, cands, true
 	}
-	for summary := eventSummaryRunes; !jevbudget.Fits(state, questions); {
+	summary := eventSummaryRunes
+	for !jevbudget.Fits(state, questions) {
 		if summary > 0 {
 			summary = 0
 		} else if !cands.dropLast() {
 			break
 		}
 		state, questions, alias = eventQuestion(chunk, cands, summary)
+	}
+	if len(stories) > 0 && jevbudget.Fits(state, questions) {
+		// The most stories that fit (a longer list is never smaller).
+		offered := sort.Search(len(stories), func(n int) bool {
+			s, q, _ := eventQuestion(chunk, cands, summary, stories[:n+1]...)
+			return !jevbudget.Fits(s, q)
+		})
+		if offered > 0 {
+			state, questions, alias = eventQuestion(chunk, cands, summary, stories[:offered]...)
+		}
+		if offered < len(stories) {
+			log.Printf("event layer: stories_offered=%d stories_left_out=%d (request budget)", offered, len(stories)-offered)
+		}
 	}
 	return state, questions, alias, cands, false
 }
@@ -1361,7 +1397,7 @@ func (rt *Runtime) resolveEventChunk(ctx context.Context, idx *eventIndex, owner
 // dial failure, which fails at once.
 func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, ownerID, computerID string, chunk []eventInput, report *eventResolveReport, depth, retries int) {
 	now := time.Now().UTC()
-	stateRaw, questions, alias, cands, split := eventPrepareChunk(idx, report.vec, chunk, now)
+	stateRaw, questions, alias, cands, split := eventPrepareChunk(idx, report.vec, chunk, now, report.stories)
 	if split {
 		half := len(chunk) / 2
 		log.Printf("jev split: site=event_layer items=%d calls=2 forced_by=map[%s:1]", len(chunk), jevbudget.Limit(eventBuildChunkState(idx, report.vec, chunk, now)))
@@ -1430,6 +1466,9 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 		// of (an after_ answer); it only matters if the capture mints.
 		follows  *eventView
 		followsP float64
+		// story is the held story the capture reports, when Jev is sure.
+		story  string
+		storyP float64
 	}
 	nChunk := len(chunk)
 	universe := make([]eventInput, 0, nChunk+len(alias.peers))
@@ -1482,6 +1521,13 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 		case alias.captures[choice] > 0 && alias.captures[choice]-1 != j && p >= eventJoinP:
 			union(alias.captures[choice]-1, j)
 		}
+		// Only an offered handle at the join bar names a story.
+		if m, ok := dist.Answers[fmt.Sprintf("k%d_story", j+1)]; ok {
+			c := strings.TrimSpace(m.Choice)
+			if doc := alias.stories[c]; doc != "" && m.Probabilities[c] >= eventJoinP {
+				decisions[j].story, decisions[j].storyP = doc, m.Probabilities[c]
+			}
+		}
 		if peer, ok := alias.peerCaptures[choice]; ok && p >= eventJoinP {
 			if pi, exists := peerIdx[strings.TrimSpace(peer.Item.CaptureID)]; exists && pi != j {
 				union(j, pi)
@@ -1533,7 +1579,11 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 		}
 		if counted == nil && tentative != nil {
 			for _, j := range members {
-				ok, created := rt.writeMembership(ctx, idx, tentative, ownerID, computerID, chunk[j], true, false, decisions[j].p, model, share)
+				// The story answer stands on its own bar: keep it on the
+				// membership although the event join is only tentative.
+				in := chunk[j]
+				in.matchedStoryDoc = decisions[j].story
+				ok, created := rt.writeMembership(ctx, idx, tentative, ownerID, computerID, in, true, false, decisions[j].p, model, share)
 				switch {
 				case !ok:
 					report.Unresolved++
@@ -1569,6 +1619,12 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 					ev.Follows, best = f.ev.EventID, decisions[j].followsP
 				}
 			}
+			bestStory := -1.0
+			for _, j := range members {
+				if d := decisions[j]; d.story != "" && d.storyP > bestStory {
+					ev.MatchedStoryDoc, bestStory = d.story, d.storyP
+				}
+			}
 			stored, created, err := rt.store.PutWorldEvent(withKindCustodian(ctx, "choir.world_event"), ev)
 			if err != nil {
 				report.Unresolved += len(component)
@@ -1591,6 +1647,7 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 		for _, j := range component {
 			wasCorroborated := target.corroborated()
 			in := universe[j]
+			in.matchedStoryDoc = decisions[j].story
 			isOpener := in.Item.CaptureID == openCaptureID
 			ok, created := rt.writeMembership(ctx, idx, target, ownerID, computerID, in, false, isOpener, decisions[j].p, model, share)
 			switch {
@@ -1624,7 +1681,8 @@ func (rt *Runtime) writeMembership(ctx context.Context, idx *eventIndex, target 
 		URL: in.Item.URL, Title: strings.TrimSpace(in.Item.Title), SourceID: in.SourceID, CapturedAt: in.At,
 		ArrivalRecordID: strings.TrimSpace(in.ArrivalRecordID), Research: in.Research, SourceDocID: strings.TrimSpace(in.SourceDocID),
 		SearchLineageID: lineage, SearchDiscovered: discovered,
-		Model: model, CostUSD: cost}
+		MatchedStoryDoc: in.matchedStoryDoc,
+		Model:           model, CostUSD: cost}
 	stored, created, err := rt.store.PutEventMembership(withKindCustodian(ctx, "choir.event_membership"), m)
 	if err != nil {
 		log.Printf("event layer: membership of %s: %v", in.Item.CaptureID, err)
@@ -1655,6 +1713,8 @@ type eventAliases struct {
 	// input; peers lists them in alias order (after the chunk's captures).
 	peerCaptures map[string]eventInput
 	peers        []eventInput
+	// stories maps a held story's s alias to its document.
+	stories map[string]string
 }
 
 // eventShortlist is the recent slot every question offers: the newest events
@@ -1861,8 +1921,10 @@ func eventLinkCandidates(in eventInput, candidates []*eventView, aliasOf map[*ev
 
 // eventQuestion builds one call: the candidate events, the chunk's captures,
 // and one choice question per capture, which offers the recent events and its
-// own vector neighbours' events.
-func eventQuestion(chunk []eventInput, cands *eventCandidates, summaryRunes int) (json.RawMessage, map[string]json.RawMessage, eventAliases) {
+// own vector neighbours' events. With held stories, each capture of the chunk
+// gets a second choice question, k<n>_story: which of them already reports its
+// incident.
+func eventQuestion(chunk []eventInput, cands *eventCandidates, summaryRunes int, stories ...storyCandidate) (json.RawMessage, map[string]json.RawMessage, eventAliases) {
 	candidates := cands.union()
 	alias := eventAliases{events: map[string]*eventView{}, after: map[string]*eventView{}, captures: map[string]int{}, peerCaptures: map[string]eventInput{}}
 	aliasOf := map[*eventView]string{}
@@ -1933,6 +1995,29 @@ func eventQuestion(chunk []eventInput, cands *eventCandidates, summaryRunes int)
 	if len(events) > 0 {
 		state["events"] = events
 	}
+	storyChoices := map[string]any{"none": "No held story reports this incident."}
+	var storyOptions []string
+	if len(stories) > 0 {
+		alias.stories = map[string]string{}
+		held := map[string]any{}
+		for i, s := range stories {
+			a := fmt.Sprintf("s%d", i+1)
+			alias.stories[a] = s.DocID
+			entry := map[string]any{"headline": intakeClip(s.Headline, eventStoryHeadlineRunes), "updated": s.Updated.UTC().Format(time.RFC3339)}
+			if s.MainPoint != "" {
+				entry["main_point"] = intakeClip(s.MainPoint, eventStoryTextRunes)
+			}
+			if s.Lede != "" {
+				entry["lede"] = intakeClip(s.Lede, eventStoryTextRunes)
+			}
+			held[a] = entry
+			storyChoices[a] = nil
+			storyOptions = append(storyOptions, a)
+		}
+		storyOptions = append(storyOptions, "none")
+		state["stories"] = held
+		state["task"] = state["task"].(string) + " state.stories are stories already written and held; each capture's _story question asks which one, if any, already reports its incident."
+	}
 	questions := map[string]json.RawMessage{}
 	for j := range chunk {
 		a := fmt.Sprintf("k%d", j+1)
@@ -1978,6 +2063,15 @@ func eventQuestion(chunk []eventInput, cands *eventCandidates, summaryRunes int)
 			"choices":      choices,
 		})
 		questions[a] = raw
+		if len(stories) > 0 {
+			raw, _ := json.Marshal(map[string]any{
+				"type":         "choice",
+				"instructions": eventDefinition + " Which held story in state.stories reports the same incident as state.captures." + a + "? A later development, another incident, a related topic or an opinion piece is not the same incident: answer none.",
+				"criteria":     storyChoices,
+				"choices":      storyOptions,
+			})
+			questions[a+"_story"] = raw
+		}
 	}
 	stateRaw, _ := json.Marshal(state)
 	return stateRaw, questions, alias

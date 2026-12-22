@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -85,6 +86,103 @@ func (s *Store) ListStoryDocuments(ctx context.Context, ownerID, computerID stri
 		}
 	}
 	return out, nil
+}
+
+// StoryDocument is a live story: its document and its trajectory.
+type StoryDocument struct {
+	Document   types.Document
+	Trajectory types.TrajectoryRecord
+}
+
+// RecentStoryDocuments returns the computer's live stories updated at or after
+// since, newest first, at most limit. It reads the owner's newest documents
+// (the kind, owner and update-time index), then each one's trajectory by
+// primary key. It starts with page documents and doubles the read while newer
+// documents that are no stories leave the answer short and the read has not
+// passed since: its cost grows with what was written since then, not with the
+// library.
+func (s *Store) RecentStoryDocuments(ctx context.Context, ownerID, computerID string, since time.Time, page, limit int) ([]StoryDocument, error) {
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	if ownerID == "" || computerID == "" {
+		return nil, fmt.Errorf("stories: owner_id and computer_id are required")
+	}
+	if page <= 0 || limit <= 0 {
+		return nil, nil
+	}
+	live := false
+	var out []StoryDocument
+	seen := map[string]bool{}
+	for read := page; ; read *= 2 {
+		objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{Kind: ogKindTexDoc, OwnerID: ownerID, ComputerID: computerID, Tombstone: &live, Limit: read})
+		if err != nil {
+			return nil, err
+		}
+		for _, obj := range objs {
+			if obj.UpdatedAt.Before(since) {
+				return out, nil
+			}
+			if seen[obj.CanonicalID] {
+				continue
+			}
+			seen[obj.CanonicalID] = true
+			story, ok, err := s.liveStory(ctx, ownerID, computerID, obj)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+			if out = append(out, story); len(out) >= limit {
+				return out, nil
+			}
+		}
+		if len(objs) < read {
+			return out, nil
+		}
+	}
+}
+
+// LiveStoryDocument is one live story of this owner and computer, read by
+// primary key. ok is false when there is none under that id: another owner's
+// or computer's document, a tombstoned or archived one, or no story.
+func (s *Store) LiveStoryDocument(ctx context.Context, ownerID, computerID, docID string) (StoryDocument, bool, error) {
+	ownerID, computerID, docID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID), strings.TrimSpace(docID)
+	if ownerID == "" || computerID == "" || docID == "" {
+		return StoryDocument{}, false, nil
+	}
+	obj, err := s.lifecycleGetObject(ctx, ogKindTexDoc, ownerID, computerID, docID)
+	if errors.Is(err, ErrNotFound) {
+		return StoryDocument{}, false, nil
+	}
+	if err != nil {
+		return StoryDocument{}, false, err
+	}
+	return s.liveStory(ctx, ownerID, computerID, obj)
+}
+
+// liveStory reads a document object as a live story of the scope.
+func (s *Store) liveStory(ctx context.Context, ownerID, computerID string, obj objectgraph.Object) (StoryDocument, bool, error) {
+	if obj.Tombstone || obj.SupersededBy != "" || obj.OwnerID != ownerID || strings.TrimSpace(obj.ComputerID) != computerID {
+		return StoryDocument{}, false, nil
+	}
+	var doc types.Document
+	if err := ogDecode(obj, &doc); err != nil {
+		return StoryDocument{}, false, err
+	}
+	if doc.OwnerID != ownerID || doc.ComputerID != computerID || doc.ArchivedAt != nil || strings.TrimSpace(doc.TrajectoryID) == "" {
+		return StoryDocument{}, false, nil
+	}
+	trajectory, err := s.GetLifecycleTrajectory(ctx, ownerID, computerID, doc.TrajectoryID)
+	if errors.Is(err, ErrNotFound) {
+		return StoryDocument{}, false, nil
+	}
+	if err != nil {
+		return StoryDocument{}, false, err
+	}
+	if trajectory.Kind != types.TrajectoryKindStory || trajectory.OwnerID != ownerID || trajectory.ComputerID != computerID {
+		return StoryDocument{}, false, nil
+	}
+	return StoryDocument{Document: doc, Trajectory: trajectory}, true, nil
 }
 
 // StorySummaryOf is one story's summary (StorySummariesOf).
