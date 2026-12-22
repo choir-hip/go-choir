@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -131,11 +132,20 @@ func makeEdge(fromID, toID string, kind objectgraph.EdgeKind, meta map[string]an
 }
 
 func (s *Store) commitConditional(ctx context.Context, conditions []objectgraph.ObjectCondition, batch objectgraph.Batch) error {
-	err := s.backend.CommitConditional(ctx, conditions, batch)
-	// Invalidate even on conflict/error: a racing writer or a partial apply
-	// must never leave a cached snapshot serving the old scope.
 	if s.cache != nil {
-		s.cache.Invalidate(s.scope)
+		lock := s.cache.writeLock(s.scope)
+		lock.Lock()
+		defer lock.Unlock()
+	}
+	err := s.backend.CommitConditional(ctx, conditions, batch)
+	if s.cache != nil {
+		if err != nil {
+			// A racing writer or a partial apply must never leave a cached
+			// snapshot serving the old scope.
+			s.cache.Invalidate(s.scope)
+		} else {
+			s.cache.ApplyObjects(s.scope, batch.Objects)
+		}
 	}
 	if errors.Is(err, objectgraph.ErrConflict) {
 		return fmt.Errorf("%w: %v", ErrConflict, err)
@@ -182,51 +192,72 @@ func (s *Store) loadSnapshot(ctx context.Context) (*Snapshot, error) {
 		if obj.Tombstone {
 			continue
 		}
-		switch obj.ObjectKind {
-		case KindEntity:
-			var e Entity
-			if err := json.Unmarshal(obj.Body, &e); err != nil {
-				return nil, fmt.Errorf("decode entity %s: %w", obj.CanonicalID, err)
-			}
-			snap.Entities[e.ID] = e
-		case KindSource:
-			var src Source
-			if err := json.Unmarshal(obj.Body, &src); err != nil {
-				return nil, fmt.Errorf("decode source %s: %w", obj.CanonicalID, err)
-			}
-			snap.Sources[src.ID] = src
-		case KindEvent:
-			var ev Event
-			if err := json.Unmarshal(obj.Body, &ev); err != nil {
-				return nil, fmt.Errorf("decode event %s: %w", obj.CanonicalID, err)
-			}
-			snap.Events[ev.Envelope.ID] = ev
-		case KindBacking:
-			var b Backing
-			if err := json.Unmarshal(obj.Body, &b); err != nil {
-				return nil, fmt.Errorf("decode backing %s: %w", obj.CanonicalID, err)
-			}
+		apply, err := decodeSnapshotObject(obj)
+		if err != nil {
+			return nil, err
+		}
+		apply(snap)
+	}
+	return snap, nil
+}
+
+func isSnapshotKind(kind objectgraph.ObjectKind) bool {
+	return slices.Contains(allWorldMachineKinds, kind)
+}
+
+// decodeSnapshotObject decodes one live world-machine object into the change
+// it makes to a Snapshot. loadSnapshot and SnapshotCache.ApplyObjects share
+// it, so a written-through snapshot matches a fresh load.
+func decodeSnapshotObject(obj objectgraph.Object) (func(*Snapshot), error) {
+	switch obj.ObjectKind {
+	case KindEntity:
+		var e Entity
+		if err := json.Unmarshal(obj.Body, &e); err != nil {
+			return nil, fmt.Errorf("decode entity %s: %w", obj.CanonicalID, err)
+		}
+		return func(snap *Snapshot) { snap.Entities[e.ID] = e }, nil
+	case KindSource:
+		var src Source
+		if err := json.Unmarshal(obj.Body, &src); err != nil {
+			return nil, fmt.Errorf("decode source %s: %w", obj.CanonicalID, err)
+		}
+		return func(snap *Snapshot) { snap.Sources[src.ID] = src }, nil
+	case KindEvent:
+		var ev Event
+		if err := json.Unmarshal(obj.Body, &ev); err != nil {
+			return nil, fmt.Errorf("decode event %s: %w", obj.CanonicalID, err)
+		}
+		return func(snap *Snapshot) { snap.Events[ev.Envelope.ID] = ev }, nil
+	case KindBacking:
+		var b Backing
+		if err := json.Unmarshal(obj.Body, &b); err != nil {
+			return nil, fmt.Errorf("decode backing %s: %w", obj.CanonicalID, err)
+		}
+		hash := obj.ContentHash
+		return func(snap *Snapshot) {
 			snap.Backings[b.SourceID] = b
-			snap.backingHashes[b.SourceID] = obj.ContentHash
-		case KindCitation:
-			var c Citation
-			if err := json.Unmarshal(obj.Body, &c); err != nil {
-				return nil, fmt.Errorf("decode citation %s: %w", obj.CanonicalID, err)
-			}
+			snap.backingHashes[b.SourceID] = hash
+		}, nil
+	case KindCitation:
+		var c Citation
+		if err := json.Unmarshal(obj.Body, &c); err != nil {
+			return nil, fmt.Errorf("decode citation %s: %w", obj.CanonicalID, err)
+		}
+		return func(snap *Snapshot) {
 			if c.Kind == CiteSupersedes {
 				snap.Supersessions[c.ToEventID] = c.FromEventID
 			} else {
 				snap.Citations[citationKey(c.FromEventID, c.ToEventID)] = c
 			}
-		case KindSettlement:
-			var st HorizonSettlement
-			if err := json.Unmarshal(obj.Body, &st); err != nil {
-				return nil, fmt.Errorf("decode settlement %s: %w", obj.CanonicalID, err)
-			}
-			snap.Settlements[st.ForecastEventID] = st
+		}, nil
+	case KindSettlement:
+		var st HorizonSettlement
+		if err := json.Unmarshal(obj.Body, &st); err != nil {
+			return nil, fmt.Errorf("decode settlement %s: %w", obj.CanonicalID, err)
 		}
+		return func(snap *Snapshot) { snap.Settlements[st.ForecastEventID] = st }, nil
 	}
-	return snap, nil
+	return nil, fmt.Errorf("decode %s: unknown world-machine kind %q", obj.CanonicalID, obj.ObjectKind)
 }
 
 // GetEntity reads one entity by id without loading the scope. ok is false when

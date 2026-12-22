@@ -65,39 +65,46 @@ func (s *Store) resetWorldMachineSnapshotCache() {
 	}
 }
 
-// observeWorldMachineBatchAfterCommit invalidates affected world-machine
-// snapshot cache scopes when a projection batch commits any choir.wm_* object.
-// Called after tx.Commit succeeds, like observeRunMemoryBatchAfterCommit.
+// observeWorldMachineBatchAfterCommit writes the choir.wm_* objects of a
+// committed projection batch through to the world-machine snapshot cache, in
+// op order. An op it cannot decode or scope drops the cache instead. Called
+// after tx.Commit succeeds, like observeRunMemoryBatchAfterCommit.
 func (s *Store) observeWorldMachineBatchAfterCommit(batch *computerevent.ProjectionBatch) {
 	if s == nil || batch == nil {
 		return
 	}
+	s.wmCacheMu.Lock()
+	cache := s.wmSnapCache
+	s.wmCacheMu.Unlock()
+	if cache == nil {
+		return
+	}
+	byScope := map[worldmachine.Scope][]objectgraph.Object{}
 	for _, op := range batch.Ops {
 		if strings.TrimSpace(op.Kind) != computerevent.ProjectionOpObject {
 			continue
 		}
-		var obj struct {
+		// Most ops are not world-machine objects; read the header alone first.
+		var head struct {
 			ObjectKind string `json:"object_kind"`
-			OwnerID    string `json:"owner_id"`
-			ComputerID string `json:"computer_id"`
 		}
-		if err := json.Unmarshal(op.Body, &obj); err != nil {
-			s.resetWorldMachineSnapshotCache()
+		if err := json.Unmarshal(op.Body, &head); err != nil {
+			cache.Reset()
 			return
 		}
-		if !strings.HasPrefix(obj.ObjectKind, "choir.wm_") {
+		if !strings.HasPrefix(head.ObjectKind, "choir.wm_") {
 			continue
 		}
-		s.wmCacheMu.Lock()
-		cache := s.wmSnapCache
-		s.wmCacheMu.Unlock()
-		if cache == nil {
-			continue
-		}
-		if strings.TrimSpace(obj.OwnerID) == "" || strings.TrimSpace(obj.ComputerID) == "" {
+		var obj objectgraph.Object
+		if err := json.Unmarshal(op.Body, &obj); err != nil ||
+			strings.TrimSpace(obj.OwnerID) == "" || strings.TrimSpace(obj.ComputerID) == "" {
 			cache.Reset()
-			continue
+			return
 		}
-		cache.Invalidate(worldmachine.Scope{OwnerID: obj.OwnerID, ComputerID: obj.ComputerID})
+		scope := worldmachine.Scope{OwnerID: obj.OwnerID, ComputerID: obj.ComputerID}
+		byScope[scope] = append(byScope[scope], obj)
+	}
+	for scope, objs := range byScope {
+		cache.ApplyObjects(scope, objs)
 	}
 }

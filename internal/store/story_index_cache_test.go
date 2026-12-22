@@ -6,9 +6,11 @@ import (
 	"errors"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
@@ -448,5 +450,140 @@ func TestListStoryIndexCacheHitEnforcesReaderGate(t *testing.T) {
 	}
 	if rows, err := s.ListStoryIndex(mgmt, storyOwner, storyComputer, time.Time{}, "", 0); err != nil || len(rows) != 1 || rows[0].DocID != docID {
 		t.Fatalf("management list after refusals = %+v, %v", rows, err)
+	}
+}
+
+// doneSignalCtx reports when a caller starts waiting on it, so a test knows a
+// second caller has joined an in-flight publish.
+type doneSignalCtx struct {
+	context.Context
+	once    sync.Once
+	waiting chan struct{}
+}
+
+func (c *doneSignalCtx) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+// holdFirstReconcile holds the first reconcile open and then runs then; later
+// reconciles pass straight through. The returned channels report the leader's
+// entry and release it.
+func holdFirstReconcile(t *testing.T, then func()) (entered chan struct{}, release func()) {
+	t.Helper()
+	entered = make(chan struct{})
+	held := make(chan struct{})
+	var first atomic.Bool
+	var releaseOnce sync.Once
+	release = func() { releaseOnce.Do(func() { close(held) }) }
+	storyIndexReconcileHook = func() {
+		if !first.CompareAndSwap(false, true) {
+			return
+		}
+		close(entered)
+		<-held
+		then()
+	}
+	t.Cleanup(func() {
+		release()
+		storyIndexReconcileHook = nil
+	})
+	return entered, release
+}
+
+// joinPublish starts a PublishStoryIndex caller and returns once it waits on
+// the flight already held open.
+func joinPublish(s *Store) chan error {
+	ctx := &doneSignalCtx{Context: context.Background(), waiting: make(chan struct{})}
+	out := make(chan error, 1)
+	go func() { out <- s.PublishStoryIndex(ctx, storyOwner, storyComputer) }()
+	<-ctx.waiting
+	return out
+}
+
+func receivePublish(t *testing.T, who string, ch chan error) error {
+	t.Helper()
+	select {
+	case err := <-ch:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s never returned", who)
+		return nil
+	}
+}
+
+// F6: a panicking reconcile releases its flight; waiters do not wedge and the
+// next publish runs.
+func TestPublishStoryIndexPanicReleasesFlight(t *testing.T) {
+	s := openTestStore(t)
+	storyResearchFixture(t, s, "cache-panic")
+	entered, release := holdFirstReconcile(t, func() { panic("boom") })
+	leader := make(chan any, 1)
+	go func() {
+		defer func() { leader <- recover() }()
+		_ = s.PublishStoryIndex(context.Background(), storyOwner, storyComputer)
+	}()
+	<-entered
+	waiter := joinPublish(s)
+	release()
+	if r := <-leader; r == nil {
+		t.Fatal("leader did not panic")
+	}
+	if err := receivePublish(t, "waiter", waiter); err == nil {
+		t.Fatal("waiter on a panicked reconcile reported success")
+	}
+	after := make(chan error, 1)
+	go func() { after <- s.PublishStoryIndex(context.Background(), storyOwner, storyComputer) }()
+	if err := receivePublish(t, "publish after panic", after); err != nil {
+		t.Fatalf("publish after panic: %v", err)
+	}
+}
+
+// F7: a write landing during a flight makes a joined waiter reconcile again
+// instead of taking the flight's result.
+func TestPublishStoryIndexWaiterRechecksGenerations(t *testing.T) {
+	s := openTestStore(t)
+	storyResearchFixture(t, s, "cache-recheck")
+	entered, release := holdFirstReconcile(t, func() { s.ogStore.NoteStoryKind("choir.texture_revision") })
+	runsBefore := s.storyIndexCache.reconcileRuns.Load()
+	leader := make(chan error, 1)
+	go func() { leader <- s.PublishStoryIndex(context.Background(), storyOwner, storyComputer) }()
+	<-entered
+	waiter := joinPublish(s)
+	release()
+	if err := receivePublish(t, "leader", leader); err != nil {
+		t.Fatalf("leader: %v", err)
+	}
+	if err := receivePublish(t, "waiter", waiter); err != nil {
+		t.Fatalf("waiter: %v", err)
+	}
+	if delta := s.storyIndexCache.reconcileRuns.Load() - runsBefore; delta != 2 {
+		t.Fatalf("reconciles = %d, want 2: the waiter must re-check after the write", delta)
+	}
+}
+
+// F8: a committed projection batch, which bypasses PutObject and PutBatch,
+// advances the story generations.
+func TestStoryIndexProjectionBatchBumpsGenerations(t *testing.T) {
+	s := openTestStore(t)
+	object := func(kind string) computerevent.ProjectionOp {
+		return computerevent.ProjectionOp{Kind: computerevent.ProjectionOpObject, Body: json.RawMessage(`{"object_kind":"` + kind + `"}`)}
+	}
+	for _, tc := range []struct {
+		name          string
+		op            computerevent.ProjectionOp
+		source, index uint64
+	}{
+		{"texture revision", object("choir.texture_revision"), 1, 0},
+		{"story index row", object("choir.story_index"), 0, 1},
+		{"unrelated object", object("choir.event"), 0, 0},
+		{"retire", computerevent.ProjectionOp{Kind: computerevent.ProjectionOpObjectRetire}, 1, 1},
+	} {
+		sourceBefore, indexBefore := s.ogStore.StoryIndexGenerations()
+		s.observeStoryBatchAfterCommit(&computerevent.ProjectionBatch{Ops: []computerevent.ProjectionOp{tc.op}})
+		sourceAfter, indexAfter := s.ogStore.StoryIndexGenerations()
+		if sourceAfter-sourceBefore != tc.source || indexAfter-indexBefore != tc.index {
+			t.Errorf("%s: generations moved by (%d,%d), want (%d,%d)", tc.name, sourceAfter-sourceBefore, indexAfter-indexBefore, tc.source, tc.index)
+		}
 	}
 }

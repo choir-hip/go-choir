@@ -1449,6 +1449,26 @@ func hasActiveParentGroundForecast(snap *Snapshot) bool {
 	return false
 }
 
+// HasActiveParentGroundForecast reports whether any surprise can be routed.
+// On a cached scope it reads memory only, without cloning the snapshot.
+func (s *Store) HasActiveParentGroundForecast(ctx context.Context) (bool, error) {
+	if err := s.checkReady(); err != nil {
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	var active bool
+	if s.cache.view(s.scope, func(snap *Snapshot) { active = hasActiveParentGroundForecast(snap) }) {
+		return active, nil
+	}
+	snap, err := s.Snapshot(ctx)
+	if err != nil {
+		return false, err
+	}
+	return hasActiveParentGroundForecast(snap), nil
+}
+
 // EvaluateSurpriseRouting evaluates active parent ground forecasts (from front
 // or beats) against arriving non-private post-call captures and collisions in
 // strictly linear O(|Entities| + |Events| + |Backings| + |Sources|) time.

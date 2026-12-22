@@ -168,7 +168,8 @@ func TestStoreWorldMachineInvokesConditionalBatchAndInterceptor(t *testing.T) {
 //     the world-machine store, so wm.Snapshot blocks behind any writer.
 //  2. Concurrent world-machine Snapshot calls reload the scope and ignore a
 //     shared cache.
-//  3. A projection batch writing choir.wm_* leaves a stale cached snapshot.
+//  3. A projection batch writing choir.wm_* leaves a stale cached snapshot,
+//     or drops it and forces a full reload.
 //  4. Reopen (restore / base install) keeps a cached snapshot from the old
 //     workspace.
 func TestStoreWorldMachineSnapshotReadsReadPoolWhileWriteHeld(t *testing.T) {
@@ -215,7 +216,7 @@ func wmBatchObject(t *testing.T, owner, computer, id string, at time.Time) objec
 	}
 }
 
-func TestStoreWorldMachineSnapshotCacheInvalidatesOnProjectionBatch(t *testing.T) {
+func TestStoreWorldMachineSnapshotCacheWritesThroughProjectionBatch(t *testing.T) {
 	ctx := context.Background()
 	h := newTapeHarness(t)
 	owner, computer := "owner-wm-batch", "comp-wm-batch"
@@ -227,6 +228,13 @@ func TestStoreWorldMachineSnapshotCacheInvalidatesOnProjectionBatch(t *testing.T
 	}
 	if _, ok := snap.Entities["ent-batch"]; ok {
 		t.Fatal("fixture: ent-batch already present")
+	}
+	// A direct graph write the cache never hears of: it stays absent from the
+	// snapshot unless the scope is loaded again.
+	unseen := wmBatchObject(t, owner, computer, "ent-unseen", now)
+	// (h.store.ogStore would route it through the tape, so use a bare handle.)
+	if err := objectgraph.NewSQLStore(h.store.db).PutObject(objectgraph.WithWriter(ctx, objectgraph.WriterKernel), unseen); err != nil {
+		t.Fatalf("direct PutObject: %v", err)
 	}
 	obj := wmBatchObject(t, owner, computer, "ent-batch", now)
 	body, err := json.Marshal(obj)
@@ -243,7 +251,10 @@ func TestStoreWorldMachineSnapshotCacheInvalidatesOnProjectionBatch(t *testing.T
 		t.Fatal(err)
 	}
 	if _, ok := snapAfter.Entities["ent-batch"]; !ok {
-		t.Fatalf("snapshot cache survived a choir.wm_entity projection batch: %+v", snapAfter.Entities)
+		t.Fatalf("snapshot missed a choir.wm_entity projection batch: %+v", snapAfter.Entities)
+	}
+	if _, ok := snapAfter.Entities["ent-unseen"]; ok {
+		t.Fatal("the projection batch reloaded the scope instead of writing through")
 	}
 }
 
