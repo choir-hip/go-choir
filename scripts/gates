@@ -434,6 +434,10 @@ run bash scripts/test-node-b-deploy-disk-preflight.sh
 run bash scripts/test-node-b-disk-forecast.sh
 # the host alert sweeper that mails the owner (fake systemctl, journalctl and curl; about 3 s)
 run bash scripts/test-node-b-host-alerts.sh
+# the paper health probe and live health gate (offline fake journalctl, local HTTP, rotated console logs)
+run python3 -I scripts/test_paper_liveness_probe.py
+run python3 -I scripts/test_check_live_paper_health.py
+run python3 -I scripts/check-live-paper-health --selftest
 # the stuck-move alert unit: a stuck cold move fails a oneshot so the sweep above mails it
 run bash scripts/test-node-b-cold-move-stuck.sh
 # the site-computer alert unit: a computer on a site neither up nor proven down fails a oneshot the same way
