@@ -184,9 +184,10 @@ func (rt *Runtime) classifyCheckpointPublishError(err error) error {
 }
 
 // selfDevelopmentHeldWithoutRetry reports an operation error the reconciler
-// holds without a retry wake: a retry can only repeat it until an owner act.
+// holds without a retry wake: a retry can only repeat it until an owner act
+// (or, for the placement refusal, until the relay's answer changes).
 func selfDevelopmentHeldWithoutRetry(err error) bool {
-	return errors.Is(err, ErrGuestApplyAttemptsSpent) || errors.Is(err, ErrVerifierKeyNotPinned)
+	return errors.Is(err, ErrGuestApplyAttemptsSpent) || errors.Is(err, ErrVerifierKeyNotPinned) || errors.Is(err, errRouteProjectionPlacementRefused)
 }
 
 // VerifierKeyHealth is /health's verifier_key: what the last check saw.

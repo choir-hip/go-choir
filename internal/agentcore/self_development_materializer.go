@@ -540,6 +540,8 @@ func (rt *Runtime) reconcileSelfDevelopmentMaterialization(ctx context.Context) 
 		// recordMaterializationApplied — discriminates the two.
 		rollback := operation.State == selfdev.StateRollbackPending ||
 			(operation.State == selfdev.StateDegraded && strings.TrimSpace(operation.RouteReceipt) != "")
+		// Crash settlement is settled from the journal first: a crash-held
+		// operation must not be mistaken for a placement-held one and skipped.
 		if rt.selfdevCrashInterruptedOp(operation.OperationID) {
 			// Decided before a crash boot: settle from the journal, never
 			// apply, and arm no retry (a retry would only settle again).
@@ -553,6 +555,18 @@ func (rt *Runtime) reconcileSelfDevelopmentMaterialization(ctx context.Context) 
 				}
 			}
 			continue
+		}
+		// A degraded operation whose route-promotion tail was refused by the
+		// site relay waits for the relay's answer; re-driving the tail would
+		// only spend guest apply starts and pin the operation busy. The probe
+		// lifts the record when the relay serves route projection. Only an
+		// operation degraded by that refusal is held: an unrelated degraded
+		// operation keeps its normal settlement path.
+		if selfdevDegradedByRouteProjectionRefusal(operation) {
+			if msg, refused := rt.routeProjectionPlacementRefusal(ctx); refused {
+				log.Printf("selfdev materializer: operation %s in %s held: %s", operation.OperationID, operation.State, msg)
+				continue
+			}
 		}
 		var operationErr error
 		if rollback {
@@ -1098,6 +1112,14 @@ func (rt *Runtime) rollbackSelfDevelopmentOperation(ctx context.Context, operati
 		// The tail's inputs must resolve before anything is installed.
 		version := computerversion.ComputerVersion{CodeRef: computerversion.CodeRef(operation.CodeRef), ArtifactProgramRef: computerversion.ArtifactProgramRef(operation.ArtifactProgramRef)}
 		if _, err := rt.selfdevRoute.ResolveComputerVersionInputs(ctx, version); err != nil {
+			if errors.Is(err, computerevent.ErrServiceRestricted) {
+				// Nothing has been installed yet: record the site relay's
+				// refusal and settle failed. Never claim a rolled-back
+				// operation when no rollback ran.
+				rt.recordRouteProjectionPlacementRefusal()
+				refusal := fmt.Errorf("%s: rollback immutable inputs unavailable: %w", routeProjectionRefusalSentence, err)
+				return rt.settleSelfDevelopmentRefusal(ctx, operation, refusal)
+			}
 			return fmt.Errorf("materializer: rollback immutable inputs unavailable: %w", err)
 		}
 		if rollbackDropsBaseClaim(manifest) {
@@ -1143,6 +1165,12 @@ func (rt *Runtime) rollbackSelfDevelopmentOperation(ctx context.Context, operati
 		version := computerversion.ComputerVersion{CodeRef: computerversion.CodeRef(operation.CodeRef), ArtifactProgramRef: computerversion.ArtifactProgramRef(operation.ArtifactProgramRef)}
 		inputs, err := rt.selfdevRoute.ResolveComputerVersionInputs(ctx, version)
 		if err != nil {
+			if errors.Is(err, computerevent.ErrServiceRestricted) {
+				// The rollback applied and its journal is terminal: record the
+				// applied event and settle forward rolled_back without the
+				// route promotion that this site relay cannot carry.
+				return rt.settleRouteProjectionPlacementRefusal(ctx, operation, err)
+			}
 			return fmt.Errorf("materializer: rollback immutable inputs unavailable: %w", err)
 		}
 		return rt.recordMaterializationApplied(ctx, operation, result, inputs.CodeClosure, inputs.ArtifactProgram, computerevent.EventRollbackApplied, operation.State, selfdev.StateRolledBack, routeledger.TransitionRollback, "computer:self_development:rollback", terminalNote)
@@ -1434,6 +1462,9 @@ func (rt *Runtime) recordMaterializationApplied(ctx context.Context, operation s
 		route, err = rt.selfdevRoute.ApplySelfDevelopmentRouteProjection(ctx, selfdevprotocol.ApplyRouteProjectionRequest{Projection: projectionRequest, Authorization: authorization})
 	}
 	if err != nil || route.TransitionReceipt == nil {
+		if errors.Is(err, computerevent.ErrServiceRestricted) {
+			return rt.settleRouteProjectionPlacementRefusal(ctx, operation, err)
+		}
 		return fmt.Errorf("materializer: route projection failed: %w", err)
 	}
 	routeCertificateDigest := authorization.Receipt.ArtifactDigest
@@ -1478,6 +1509,68 @@ func (rt *Runtime) recordMaterializationApplied(ctx context.Context, operation s
 		rt.reconcileSourceProjectionLogged(ctx, string(eventKind))
 	}
 	return err
+}
+
+// selfdevDegradedByRouteProjectionRefusal reports whether the degraded
+// operation carries the route-projection placement refusal cause recorded when
+// its tail could not settle forward. Other degraded operations keep their
+// normal settlement path.
+func selfdevDegradedByRouteProjectionRefusal(operation selfdev.Operation) bool {
+	return operation.State == selfdev.StateDegraded && strings.Contains(operation.TerminalError, routeProjectionRefusalSentence)
+}
+
+// settleRouteProjectionPlacementRefusal records the site relay's permanent
+// refusal of ComputerVersion route projection and settles an operation whose
+// release (or rollback) already installed forward (applied/rolled_back) with
+// a note and no retry wake: the installed release stays effective, the route
+// promotion is skipped, and the operation does not pin the computer busy or
+// wait for an owner act. Later work starts are gated by the recorded placement
+// refusal, so no new clean rebase, notice or candidate opens until the relay
+// serves the route. A successful forward settle returns nil so the normal
+// applied follow-ups (Texture apply wake, source projection) still run; only a
+// settlement that could not close forward returns the held refusal error.
+func (rt *Runtime) settleRouteProjectionPlacementRefusal(ctx context.Context, operation selfdev.Operation, err error) error {
+	rt.recordRouteProjectionPlacementRefusal()
+	rollback := selfdevOperationIsRollback(operation)
+	installed := "the release is installed"
+	if rollback {
+		installed = "the rollback is installed"
+	}
+	cause := routeProjectionRefusalSentence + ": " + err.Error() + "; " + installed + "; route promotion is not applied on this placement, and the operation is closed forward without it"
+	hold, holdErr := rt.holdSelfDevelopmentApply(operation)
+	if holdErr != nil {
+		log.Printf("selfdev materializer: operation %s in %s: route projection refused and holding the apply key failed: %v", operation.OperationID, operation.State, holdErr)
+	} else {
+		defer hold.Release()
+		switch hold.Verdict {
+		case updater.VerdictApplied, updater.VerdictInstalled:
+			settled, settleErr := rt.settleSelfDevelopmentOperationForward(ctx, operation, hold, cause)
+			if settleErr == nil {
+				reason := string(computerevent.EventMaterializationApplied)
+				if rollback {
+					reason = string(computerevent.EventRollbackApplied)
+				}
+				log.Printf("selfdev materializer: operation %s in %s settled %s without route promotion: %s", operation.OperationID, operation.State, settled.State, cause)
+				rt.reconcileSourceProjectionLogged(ctx, reason)
+				return nil
+			}
+			log.Printf("selfdev materializer: operation %s in %s: route projection refused and settling forward failed: %v", operation.OperationID, operation.State, settleErr)
+		default:
+			log.Printf("selfdev materializer: operation %s in %s: route projection refused and the apply key verdict %s does not settle forward: %s", operation.OperationID, operation.State, hold.Verdict, hold.Cause)
+		}
+	}
+	switch operation.State {
+	case selfdev.StateMaterializing, selfdev.StateRollbackPending:
+		if _, transErr := rt.selfdevOperations.Transition(ctx, operation.ComputerID, operation.OperationID, operation.State, selfdev.StateDegraded, func(next *selfdev.Operation) error {
+			next.TerminalError = cause
+			return nil
+		}); transErr != nil && !errors.Is(transErr, selfdev.ErrConflict) {
+			log.Printf("selfdev materializer: operation %s in %s: route projection refused and the operation could not settle degraded: %v", operation.OperationID, operation.State, transErr)
+			return fmt.Errorf("materializer: route projection refused and the operation could not settle degraded: %w", transErr)
+		}
+		log.Printf("selfdev materializer: operation %s in %s settled degraded: %s", operation.OperationID, operation.State, cause)
+	}
+	return fmt.Errorf("%w: %s", errRouteProjectionPlacementRefused, cause)
 }
 
 type selfdevVerificationEvidence struct {

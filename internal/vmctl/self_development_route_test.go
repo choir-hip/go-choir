@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -493,6 +494,185 @@ func TestHandleResolveRefusesRoutedComputerWithoutRealizedOwnership(t *testing.T
 
 func repeatedHex(value byte) string {
 	return strings.Repeat(string(value), 64)
+}
+
+func TestPostComputerVersionControlTypesServiceRestricted(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":"this route is not relayed to home","code":"service_restricted"}`))
+	}))
+	defer server.Close()
+	var resolution RouteResolution
+	err := NewClient(server.URL).postComputerVersionControl(
+		t.Context(), server.URL, map[string]string{"request": "test"}, &resolution,
+	)
+	if !errors.Is(err, computerevent.ErrServiceRestricted) {
+		t.Fatalf("a relayed service_restricted refusal did not wrap ErrServiceRestricted: %v", err)
+	}
+}
+
+func TestProbeRouteProjectionRelayDistinguishesRelayRefusalFromHandlerAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		status         int
+		body           string
+		wantReached    bool
+		wantRestricted bool
+	}{
+		{"relay service_restricted", http.StatusForbidden, `{"error":"this route is not relayed to home","code":"service_restricted"}`, false, true},
+		{"relay site not active", http.StatusForbidden, `{"error":"site node-a is not active","code":"site_not_active"}`, false, false},
+		{"relay unavailable", http.StatusServiceUnavailable, `{"error":"registry_unavailable","code":"registry_unavailable"}`, false, false},
+		{"vmctl handler rejects empty body", http.StatusBadRequest, `{"error":"invalid self-development route projection"}`, true, false},
+		{"untyped 403 keeps the refusal", http.StatusForbidden, `{"error":"caller not bound to projection computer"}`, false, false},
+		{"non-json 403 keeps the refusal", http.StatusForbidden, `forbidden`, false, false},
+		{"non-json 400 keeps the refusal", http.StatusBadRequest, `bad request`, false, false},
+		{"relay missing route keeps the refusal", http.StatusNotFound, `{"error":"not found"}`, false, false},
+		{"2xx proves the route is served", http.StatusOK, `{}`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			_, err := NewClient(server.URL).ProbeRouteProjectionRelay(t.Context(), "computer-bound", false)
+			if got := err == nil; got != tc.wantReached {
+				t.Fatalf("reached=%v err=%v, want reached=%v", got, err, tc.wantReached)
+			}
+			if got := errors.Is(err, computerevent.ErrServiceRestricted); got != tc.wantRestricted {
+				t.Fatalf("errors.Is(ErrServiceRestricted)=%v err=%v, want %v", got, err, tc.wantRestricted)
+			}
+		})
+	}
+}
+
+// TestProbeRouteProjectionRelayRealHandlerGuestBinding drives the probe
+// against the real vmctl Handler from a guest source address for both
+// ComputerVersion route-projection endpoints. A bound guest passes
+// bindRequestToGuestComputer and reaches validation (a JSON 400, which lifts
+// the site placement refusal) with zero route or ownership mutations. An
+// unbound guest, a guest bound to a different computer, and the site relay's
+// 403 service_restricted keep the refusal.
+func TestProbeRouteProjectionRelayRealHandlerGuestBinding(t *testing.T) {
+	ctx := context.Background()
+	const guestAddr = "10.200.0.2"
+	registry := NewOwnershipRegistry("http://127.0.0.1")
+	seedOwnership(registry, "user-a", "computer-a", "http://"+guestAddr+":8085", VMStateActive)
+	seedOwnership(registry, "user-b", "computer-b", "http://10.200.0.9:8085", VMStateActive)
+	ledger := routeledger.NewMemoryLedger()
+	catalog := &projectionInputCatalog{
+		codes:    map[computerversion.CodeRef]computerversion.CodeClosure{},
+		programs: map[computerversion.ArtifactProgramRef]computerversion.ArtifactProgram{},
+	}
+	authority, err := newMemoryRouteAuthority(ledger, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(registry)
+	handler.SetRouteAuthority(authority)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/internal/vmctl/computer-version-routes/apply-self-development", handler.HandleApplySelfDevelopmentRouteProjection)
+	mux.HandleFunc("/internal/vmctl/computer-version-routes/apply-platform-follow", handler.HandleApplyPlatformFollowRouteProjection)
+	// Real handler behind a transport peer address: the client dials loopback
+	// httptest, and the wrapper gives the request the guest's source address
+	// the handler's guest binding reads.
+	serverFrom := func(remoteAddr string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.RemoteAddr = remoteAddr
+			mux.ServeHTTP(w, r)
+		}))
+	}
+	ownershipState := func() string {
+		var out string
+		for _, user := range []string{"user-a", "user-b"} {
+			raw, err := json.Marshal(registry.GetOwnershipForDesktop(user, PrimaryDesktopID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out += string(raw)
+		}
+		return out
+	}
+	stateBefore := ownershipState()
+	slotA, _ := routeledger.RouteSlotID("user-a", PrimaryDesktopID)
+	slotB, _ := routeledger.RouteSlotID("user-b", PrimaryDesktopID)
+	assertNoMutations := func(t *testing.T) {
+		t.Helper()
+		if stateAfter := ownershipState(); stateAfter != stateBefore {
+			t.Fatalf("probe mutated ownership state:\nbefore %s\nafter  %s", stateBefore, stateAfter)
+		}
+		for _, slotID := range []string{slotA, slotB} {
+			if _, _, err := ledger.Resolve(ctx, slotID); !errors.Is(err, routeledger.ErrSlotNotFound) {
+				t.Fatalf("probe mutated route slot %s: %v", slotID, err)
+			}
+		}
+	}
+
+	endpoints := []struct {
+		name           string
+		platformFollow bool
+	}{
+		{"apply-self-development", false},
+		{"apply-platform-follow", true},
+	}
+	for _, endpoint := range endpoints {
+		t.Run(endpoint.name, func(t *testing.T) {
+			guestServer := serverFrom(guestAddr + ":40000")
+			defer guestServer.Close()
+			status, err := NewClient(guestServer.URL).ProbeRouteProjectionRelay(ctx, "computer-a", endpoint.platformFollow)
+			if err != nil || status != http.StatusBadRequest {
+				t.Fatalf("bound guest probe = status %d err %v, want the handler's JSON 400 validation rejection", status, err)
+			}
+			assertNoMutations(t)
+
+			// The same guest naming a different computer is bound to
+			// computer-a, not computer-b: untyped 403 keeps the refusal.
+			status, err = NewClient(guestServer.URL).ProbeRouteProjectionRelay(ctx, "computer-b", endpoint.platformFollow)
+			if err == nil || status != http.StatusForbidden || !strings.Contains(err.Error(), "untyped 403") {
+				t.Fatalf("different-computer guest probe = status %d err %v, want an untyped 403 refusal", status, err)
+			}
+			if errors.Is(err, computerevent.ErrServiceRestricted) {
+				t.Fatalf("different-computer guest 403 was mistaken for the relay's service_restricted: %v", err)
+			}
+			assertNoMutations(t)
+
+			// A guest address with no live computer never binds.
+			unboundServer := serverFrom("10.200.0.99:40000")
+			defer unboundServer.Close()
+			status, err = NewClient(unboundServer.URL).ProbeRouteProjectionRelay(ctx, "computer-a", endpoint.platformFollow)
+			if err == nil || status != http.StatusForbidden || !strings.Contains(err.Error(), "untyped 403") {
+				t.Fatalf("unbound guest probe = status %d err %v, want an untyped 403 refusal", status, err)
+			}
+			assertNoMutations(t)
+
+			// An empty computer id is refused before any request is sent;
+			// the handler would answer an untyped 403, not a validation
+			// rejection, so it must never lift the refusal.
+			status, err = NewClient(guestServer.URL).ProbeRouteProjectionRelay(ctx, "  ", endpoint.platformFollow)
+			if err == nil || status != 0 {
+				t.Fatalf("empty computer id probe = status %d err %v, want a local refusal", status, err)
+			}
+			assertNoMutations(t)
+
+			// The site relay's typed door refusal keeps the refusal.
+			var probed map[string]map[string]string
+			relayServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&probed); err != nil {
+					t.Errorf("decode probe payload: %v", err)
+				}
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":"this route is not relayed to home","code":"service_restricted"}`))
+			}))
+			defer relayServer.Close()
+			status, err = NewClient(relayServer.URL).ProbeRouteProjectionRelay(ctx, "computer-a", endpoint.platformFollow)
+			if err == nil || status != http.StatusForbidden || !errors.Is(err, computerevent.ErrServiceRestricted) {
+				t.Fatalf("relay service_restricted probe = status %d err %v, want the typed refusal", status, err)
+			}
+			if probed["projection"]["computer_id"] != "computer-a" {
+				t.Fatalf("probe payload = %v, want projection.computer_id computer-a", probed)
+			}
+		})
+	}
 }
 
 func TestPostComputerVersionControlRejectsUnknownAndTrailingContent(t *testing.T) {

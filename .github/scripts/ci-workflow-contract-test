@@ -172,11 +172,16 @@ check_segment="$(sed -n '/^  check:/,/^  sbom-candidate:/p' "$ci")"
 
 for pattern in \
   'needs: plan' \
+  'Snapshot the accepted baseline this candidate is built against' \
+  'carried-baseline.json' \
+  'Upload the accepted baseline used by this candidate' \
   'Reuse semantic inventories or build changed packages' \
+  '.github/scripts/build-sboms-differential sboms "$RUNNER_TEMP/sbom-baseline-used" "$GITHUB_SHA"' \
   'Bind candidate to this workflow run' \
   'uses: actions/setup-go@' \
   'Upload unaccepted SBOM candidate' \
   'name: sbom-candidate-${{ github.run_id }}-${{ github.sha }}' \
+  'name: sbom-baseline-${{ github.run_id }}-${{ github.sha }}' \
   'overwrite: true' \
   'retention-days: 1'; do
   grep -Fq -- "$pattern" <<<"$candidate_segment" || {
@@ -184,6 +189,25 @@ for pattern in \
     exit 1
   }
 done
+
+# The baseline artifact is uploaded directly after snapshotting and before the
+# differential build runs, so the build step cannot alter or forge the carried
+# baseline.
+snapshot_line="$(grep -nF 'Snapshot the accepted baseline this candidate is built against' <<<"$candidate_segment" | cut -d: -f1)"
+baseline_upload_line="$(grep -nF 'Upload the accepted baseline used by this candidate' <<<"$candidate_segment" | cut -d: -f1)"
+build_line="$(grep -nF 'Reuse semantic inventories or build changed packages' <<<"$candidate_segment" | cut -d: -f1)"
+if [[ -z "$snapshot_line" || -z "$baseline_upload_line" || -z "$build_line" || \
+      "$snapshot_line" -ge "$baseline_upload_line" || "$baseline_upload_line" -ge "$build_line" ]]; then
+  echo "SBOM candidate steps must be ordered snapshot -> upload baseline -> build-sboms-differential" >&2
+  exit 1
+fi
+between_snapshot_upload="$(sed -n "$((snapshot_line + 1)),$((baseline_upload_line - 1))p" <<<"$candidate_segment")"
+between_upload_build="$(sed -n "$((baseline_upload_line + 1)),$((build_line - 1))p" <<<"$candidate_segment")"
+if grep -Eq '^      - (name|uses|run):' <<<"$between_snapshot_upload" || \
+   grep -Eq '^      - (name|uses|run):' <<<"$between_upload_build"; then
+  echo "SBOM baseline upload must directly follow the snapshot and directly precede build-sboms-differential" >&2
+  exit 1
+fi
 if grep -Fq -- 'actions/cache/save' <<<"$candidate_segment" || grep -Fq -- 'Upload accepted SBOM artifact' <<<"$candidate_segment"; then
   echo "SBOM candidate must not publish accepted state" >&2
   exit 1
@@ -198,9 +222,10 @@ for pattern in \
   "needs.check.result == 'success'" \
   "needs.sbom-candidate.result == 'success'" \
   'uses: actions/download-artifact@' \
+  'Download the baseline this candidate was built against' \
   'Download SBOM candidate from this workflow run' \
+  'name: sbom-baseline-${{ github.run_id }}-${{ github.sha }}' \
   'name: sbom-candidate-${{ github.run_id }}-${{ github.sha }}' \
-  'Restore accepted baseline for differential verification' \
   'uses: actions/setup-go@' \
   'uses: DeterminateSystems/nix-installer-action@' \
   'verify-sbom-candidate sboms "$GITHUB_SHA" "$GITHUB_RUN_ID" "$RUNNER_TEMP/sbom-baseline"' \
@@ -212,11 +237,22 @@ for pattern in \
   }
 done
 
+# The accept job must not restore the baseline from the Actions cache: a
+# cache eviction between the build and accept jobs made the verifier compare a
+# candidate built against one baseline with no baseline at all
+# (docs/problems/sbom-accept-job-failed-on-801f76b3e-2026-11-14.md). The exact
+# baseline the candidate was built against is carried as a run artifact.
+if grep -Fq -- 'actions/cache/restore' <<<"$finalizer_segment" || grep -Fq -- 'Restore accepted baseline' <<<"$finalizer_segment"; then
+  echo "SBOM finalizer must use the baseline artifact carried from the candidate build, not the cache" >&2
+  exit 1
+fi
+
 verify_line="$(grep -nF 'verify-sbom-candidate sboms' <<<"$finalizer_segment" | cut -d: -f1)"
+baseline_line="$(grep -nF 'Download the baseline this candidate was built against' <<<"$finalizer_segment" | cut -d: -f1)"
 cache_line="$(grep -nF 'uses: actions/cache/save@' <<<"$finalizer_segment" | cut -d: -f1)"
 upload_line="$(grep -nF 'Upload accepted SBOM artifact' <<<"$finalizer_segment" | cut -d: -f1)"
-if [[ -z "$verify_line" || -z "$cache_line" || -z "$upload_line" || "$cache_line" -le "$verify_line" || "$upload_line" -le "$verify_line" ]]; then
-  echo "SBOM accepted cache and artifact must follow candidate verification" >&2
+if [[ -z "$verify_line" || -z "$baseline_line" || -z "$cache_line" || -z "$upload_line" || "$baseline_line" -ge "$verify_line" || "$cache_line" -le "$verify_line" || "$upload_line" -le "$verify_line" ]]; then
+  echo "SBOM accepted cache and artifact must follow verification, and the carried baseline must be downloaded before it" >&2
   exit 1
 fi
 

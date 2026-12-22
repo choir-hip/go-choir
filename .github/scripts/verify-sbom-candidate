@@ -21,9 +21,31 @@ for file in "$manifest" "$diff" "$candidate"; do
 done
 
 expected_packages='["auth","autoputer","corpusd","frontend","gateway","maild","maildctl","proxy","vmctl"]'
+carried_previous_commit=""
+if [[ -n "$baseline" ]]; then
+  if [[ ! -s "$baseline/carried-baseline.json" ]]; then
+    echo "SBOM carried baseline metadata is missing: $baseline/carried-baseline.json" >&2
+    exit 1
+  fi
+  if ! jq -e \
+    --arg source_commit "$source_commit" '
+      .schema_version == 1 and
+      .source_commit == $source_commit and
+      (.previous_commit | type == "string") and
+      (.previous_commit == "" or (.previous_commit | test("^[0-9a-f]{40}$")))
+    ' "$baseline/carried-baseline.json" >/dev/null; then
+    echo "SBOM carried baseline metadata is invalid or names another source commit" >&2
+    exit 1
+  fi
+  carried_previous_commit="$(jq -r '.previous_commit' "$baseline/carried-baseline.json")"
+fi
 previous_commit=""
 if [[ -n "$baseline" && -s "$baseline/manifest.jsonl" ]]; then
   previous_commit="$(jq -r 'select(.source_commit != null) | .source_commit' "$baseline/manifest.jsonl" | head -n 1)"
+fi
+if [[ -n "$baseline" && "$carried_previous_commit" != "$previous_commit" ]]; then
+  echo "SBOM carried baseline metadata previous_commit ($carried_previous_commit) does not match the carried baseline manifest ($previous_commit)" >&2
+  exit 1
 fi
 
 jq -e -s \

@@ -48,8 +48,24 @@ const (
 	// placementRefusalSentence is what the computer says in its own record.
 	placementRefusalSentence = "self-development cannot build on this placement: the site relay does not carry the host build (owner question 6)"
 	placementRefusalFile     = "host-build-placement-refusal.json"
-	placementProbeTimeout    = 10 * time.Second
+	// routeProjectionRefusalSentence is the refusal of the ComputerVersion
+	// route-projection control routes (apply-self-development,
+	// apply-platform-follow, computer-version-inputs/resolve). They are not
+	// relayed to home on purpose: vmctl keeps route authority at home
+	// (internal/siterelay/routes.go, internal/siterelay/routes_parity_test.go).
+	// A site computer therefore cannot finish a self-development materialization
+	// whose release already installed: its tail (checkpoint/route promotion)
+	// is never promoted on the route ledger. It records the placement fact and
+	// starts no new self-development work until the relay's answer changes.
+	routeProjectionRefusalSentence = "self-development cannot finish on this placement: the site relay does not carry ComputerVersion route projection (owner question 6)"
+	routeProjectionRefusalFile     = "route-projection-placement-refusal.json"
+	placementProbeTimeout          = 10 * time.Second
 )
+
+// errRouteProjectionPlacementRefused holds an operation whose route-promotion
+// tail was refused by the site relay. It is a permanent placement refusal:
+// retrying only spends guest apply starts and pins the computer busy.
+var errRouteProjectionPlacementRefused = errors.New("self-development held: the site relay does not carry ComputerVersion route projection")
 
 // placementProbeJobID is a well-formed job id no host has: the probe reads it.
 var placementProbeJobID = func() string {
@@ -65,22 +81,40 @@ type placementRefusalRecord struct {
 }
 
 func (rt *Runtime) placementRefusalPath() string {
+	return rt.placementRefusalPathFor(placementRefusalFile)
+}
+
+func (rt *Runtime) routeProjectionRefusalPath() string {
+	return rt.placementRefusalPathFor(routeProjectionRefusalFile)
+}
+
+func (rt *Runtime) placementRefusalPathFor(name string) string {
 	if rt == nil || strings.TrimSpace(rt.selfdevUpdaterRoot) == "" {
 		return ""
 	}
-	return filepath.Join(rt.selfdevUpdaterRoot, placementRefusalFile)
+	return filepath.Join(rt.selfdevUpdaterRoot, name)
 }
 
 // recordPlacementRefusal notes that this placement cannot host-build.
 func (rt *Runtime) recordPlacementRefusal() {
-	path := rt.placementRefusalPath()
+	rt.writePlacementRefusal(rt.placementRefusalPath(), placementRefusalSentence)
+}
+
+// recordRouteProjectionPlacementRefusal notes that this placement's relay does
+// not carry ComputerVersion route projection, so no self-development operation
+// can finish its route-promotion tail here.
+func (rt *Runtime) recordRouteProjectionPlacementRefusal() {
+	rt.writePlacementRefusal(rt.routeProjectionRefusalPath(), routeProjectionRefusalSentence)
+}
+
+func (rt *Runtime) writePlacementRefusal(path, sentence string) {
 	if path == "" {
 		return
 	}
 	if _, err := os.Stat(path); err == nil {
 		return
 	}
-	raw, err := json.Marshal(placementRefusalRecord{Statement: placementRefusalSentence, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano)})
+	raw, err := json.Marshal(placementRefusalRecord{Statement: sentence, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano)})
 	if err == nil {
 		// Whole or not at all: a temp file in the same directory, then a rename.
 		var tmp *os.File
@@ -104,7 +138,7 @@ func (rt *Runtime) recordPlacementRefusal() {
 		log.Printf("selfdev: record the placement refusal: %v", err)
 		return
 	}
-	log.Printf("selfdev: %s; no new self-development work starts until the relay's answer changes", placementRefusalSentence)
+	log.Printf("selfdev: %s; no new self-development work starts until the relay's answer changes", sentence)
 }
 
 // hostBuildJobNotFound is the body corpusd answers for a job it does not hold.
@@ -135,7 +169,10 @@ func hostServesBuildRoute(status int, err error) bool {
 // placementRefusalRecorded is the read-only check: a record exists. It asks
 // nothing and deletes nothing, so the prompt builder can use it.
 func (rt *Runtime) placementRefusalRecorded() bool {
-	path := rt.placementRefusalPath()
+	return rt.placementRefusalRecordExists(rt.placementRefusalPath()) || rt.placementRefusalRecordExists(rt.routeProjectionRefusalPath())
+}
+
+func (rt *Runtime) placementRefusalRecordExists(path string) bool {
 	if path == "" {
 		return false
 	}
@@ -147,11 +184,16 @@ func (rt *Runtime) placementRefusalRecorded() bool {
 // With no record it is false and asks nothing. With one it asks the relay and
 // deletes the record when the answer is no longer the refusal.
 func (rt *Runtime) placementRefusal(ctx context.Context) (string, bool) {
-	path := rt.placementRefusalPath()
-	if path == "" {
-		return "", false
+	if msg, refused := rt.hostBuildPlacementRefusal(ctx); refused {
+		return msg, refused
 	}
-	if _, err := os.Stat(path); err != nil {
+	return rt.routeProjectionPlacementRefusal(ctx)
+}
+
+// hostBuildPlacementRefusal is the host build route's recorded refusal.
+func (rt *Runtime) hostBuildPlacementRefusal(ctx context.Context) (string, bool) {
+	path := rt.placementRefusalPath()
+	if !rt.placementRefusalRecordExists(path) {
 		return "", false
 	}
 	builder := rt.hostBuilder()
@@ -169,5 +211,37 @@ func (rt *Runtime) placementRefusal(ctx context.Context) (string, bool) {
 		return placementRefusalSentence, true
 	}
 	log.Printf("selfdev: the host build route answered (status %d); the placement refusal is lifted", status)
+	return "", false
+}
+
+// routeProjectionPlacementRefusal is the ComputerVersion route-projection
+// control routes' recorded refusal. Both apply endpoints are probed with an
+// invalid request; only a recognizable vmctl handler validation rejection (a
+// JSON 400 or a 2xx) lifts the record. A 404, a non-JSON 403 or any other
+// refusal keeps it.
+func (rt *Runtime) routeProjectionPlacementRefusal(ctx context.Context) (string, bool) {
+	path := rt.routeProjectionRefusalPath()
+	if !rt.placementRefusalRecordExists(path) {
+		return "", false
+	}
+	if rt.selfdevRoute == nil {
+		return routeProjectionRefusalSentence, true
+	}
+	computerID := firstNonEmpty(strings.TrimSpace(rt.selfdevComputerID), strings.TrimSpace(rt.cfg.ComputerID))
+	if computerID == "" {
+		return routeProjectionRefusalSentence, true
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, placementProbeTimeout)
+	defer cancel()
+	for _, platformFollow := range []bool{false, true} {
+		if _, err := rt.selfdevRoute.ProbeRouteProjectionRelay(probeCtx, computerID, platformFollow); err != nil {
+			return routeProjectionRefusalSentence, true
+		}
+	}
+	if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
+		log.Printf("selfdev: clear the route projection placement refusal: %v", removeErr)
+		return routeProjectionRefusalSentence, true
+	}
+	log.Printf("selfdev: the ComputerVersion route projection routes answered; the placement refusal is lifted")
 	return "", false
 }

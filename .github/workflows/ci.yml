@@ -1130,9 +1130,34 @@ jobs:
           restore-keys: |
             sbom-bundle-v2-
 
+      - name: Snapshot the accepted baseline this candidate is built against
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/sbom-baseline-used"
+          mkdir -p "$RUNNER_TEMP/sbom-baseline-used"
+          previous_commit=""
+          if [[ -s "$RUNNER_TEMP/sbom-baseline/manifest.jsonl" ]]; then
+            cp -a "$RUNNER_TEMP/sbom-baseline/." "$RUNNER_TEMP/sbom-baseline-used/"
+            previous_commit="$(jq -r 'select(.source_commit != null) | .source_commit' "$RUNNER_TEMP/sbom-baseline-used/manifest.jsonl" | head -n 1)"
+          fi
+          jq -n \
+            --arg source_commit "$GITHUB_SHA" \
+            --arg previous_commit "$previous_commit" \
+            '{schema_version: 1, source_commit: $source_commit, previous_commit: $previous_commit}' \
+            > "$RUNNER_TEMP/sbom-baseline-used/carried-baseline.json"
+
+      - name: Upload the accepted baseline used by this candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-baseline-${{ github.run_id }}-${{ github.sha }}
+          path: ${{ runner.temp }}/sbom-baseline-used
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
       - name: Reuse semantic inventories or build changed packages
         shell: bash
-        run: .github/scripts/build-sboms-differential sboms "$RUNNER_TEMP/sbom-baseline" "$GITHUB_SHA"
+        run: .github/scripts/build-sboms-differential sboms "$RUNNER_TEMP/sbom-baseline-used" "$GITHUB_SHA"
 
       - name: Bind candidate to this workflow run
         shell: bash
@@ -1172,13 +1197,11 @@ jobs:
         with:
           determinate: false
 
-      - name: Restore accepted baseline for differential verification
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Download the baseline this candidate was built against
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: sbom-baseline-${{ github.run_id }}-${{ github.sha }}
           path: ${{ runner.temp }}/sbom-baseline
-          key: sbom-bundle-v2-${{ github.sha }}
-          restore-keys: |
-            sbom-bundle-v2-
 
       - name: Download SBOM candidate from this workflow run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

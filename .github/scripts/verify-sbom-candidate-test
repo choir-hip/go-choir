@@ -111,6 +111,16 @@ make_bundle() {
     > "$bundle/candidate.json"
 }
 
+write_carried_baseline() {
+  local baseline="$1"
+  local previous_commit="$2"
+  jq -n \
+    --arg source_commit "$source_commit" \
+    --arg previous_commit "$previous_commit" \
+    '{schema_version: 1, source_commit: $source_commit, previous_commit: $previous_commit}' \
+    > "$baseline/carried-baseline.json"
+}
+
 make_rebound_bundle() {
   local baseline="$1"
   local candidate="$2"
@@ -151,6 +161,7 @@ make_rebound_bundle() {
       ' <<<"$record" >> "$baseline/manifest.next"
   done < "$baseline/manifest.jsonl"
   mv "$baseline/manifest.next" "$baseline/manifest.jsonl"
+  write_carried_baseline "$baseline" "$baseline_commit"
 
   make_bundle "$candidate"
   jq -c \
@@ -199,12 +210,21 @@ baseline_commit=0000000000000000000000000000000000000000
 make_bundle "$baseline"
 jq -c --arg commit "$baseline_commit" '.source_commit = $commit' "$baseline/manifest.jsonl" > "$baseline/manifest.tmp"
 mv "$baseline/manifest.tmp" "$baseline/manifest.jsonl"
+write_carried_baseline "$baseline" "$baseline_commit"
 make_bundle "$bundle"
 jq -c --arg commit "$baseline_commit" '.previous_commit = $commit' "$bundle/manifest.jsonl" > "$bundle/manifest.tmp"
 mv "$bundle/manifest.tmp" "$bundle/manifest.jsonl"
 jq --arg commit "$baseline_commit" '.previous_commit = $commit' "$bundle/diff.json" > "$bundle/diff.tmp"
 mv "$bundle/diff.tmp" "$bundle/diff.json"
 "$verifier" "$bundle" "$source_commit" "$run_id" "$baseline" >/dev/null
+
+# First run: no previous baseline manifest, only the carried metadata saying
+# previous_commit is empty. The candidate has no previous baseline either.
+first_run_baseline="$tmpdir/first-run-baseline"
+mkdir -p "$first_run_baseline"
+write_carried_baseline "$first_run_baseline" ""
+make_bundle "$bundle"
+"$verifier" "$bundle" "$source_commit" "$run_id" "$first_run_baseline" >/dev/null
 
 rebound_baseline="$tmpdir/rebound-baseline"
 rebound_bundle="$tmpdir/rebound-valid"
@@ -218,6 +238,32 @@ jq --arg stale "/nix/store/stale-auth.drv" \
 mv "$rebound_bundle/auth/sbom.next" "$rebound_bundle/auth/sbom.json"
 refresh_sha "$rebound_bundle" auth
 expect_failure rebound-root "$rebound_bundle" "$rebound_baseline"
+
+# The accept job downloads the exact baseline the candidate build used as an
+# artifact (ci.yml): the carried metadata must be present and bind this
+# candidate's source commit and the carried baseline manifest's previous
+# commit.
+make_rebound_bundle "$rebound_baseline" "$rebound_bundle" "$baseline_commit"
+rm "$rebound_baseline/carried-baseline.json"
+expect_failure missing-carried-baseline "$rebound_bundle" "$rebound_baseline"
+
+make_rebound_bundle "$rebound_baseline" "$rebound_bundle" "$baseline_commit"
+jq '.source_commit = "2222222222222222222222222222222222222222"' \
+  "$rebound_baseline/carried-baseline.json" > "$rebound_baseline/carried-baseline.next"
+mv "$rebound_baseline/carried-baseline.next" "$rebound_baseline/carried-baseline.json"
+expect_failure carried-baseline-source "$rebound_bundle" "$rebound_baseline"
+
+make_rebound_bundle "$rebound_baseline" "$rebound_bundle" "$baseline_commit"
+jq '.previous_commit = "1111111111111111111111111111111111111111"' \
+  "$rebound_baseline/carried-baseline.json" > "$rebound_baseline/carried-baseline.next"
+mv "$rebound_baseline/carried-baseline.next" "$rebound_baseline/carried-baseline.json"
+expect_failure carried-baseline-previous "$rebound_bundle" "$rebound_baseline"
+
+make_rebound_bundle "$rebound_baseline" "$rebound_bundle" "$baseline_commit"
+jq '.schema_version = 2' \
+  "$rebound_baseline/carried-baseline.json" > "$rebound_baseline/carried-baseline.next"
+mv "$rebound_baseline/carried-baseline.next" "$rebound_baseline/carried-baseline.json"
+expect_failure carried-baseline-schema "$rebound_bundle" "$rebound_baseline"
 
 make_rebound_bundle "$rebound_baseline" "$rebound_bundle" "$baseline_commit"
 jq '.components += [{name: "forged", purl: "pkg:generic/forged@1"}]' \

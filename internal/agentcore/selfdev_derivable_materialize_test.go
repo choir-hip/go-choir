@@ -266,6 +266,17 @@ type derivableSelfDevFixture struct {
 	observersMu     sync.Mutex
 	observersClosed bool
 	observers       sync.WaitGroup
+	// routeProjectionRestricted simulates the site relay's door refusing the
+	// intentionally unrelayed ComputerVersion route-projection control routes
+	// (403 service_restricted). It is set by a test and read by the vmctl stub.
+	routeProjectionRestricted atomic.Bool
+	// routeProjectionInputsResolveCalls counts calls to the vmctl stub's
+	// computer-version-inputs/resolve route, and
+	// routeProjectionInputsRestrictedAfter makes calls after that count answer
+	// 403 service_restricted (a rollback test can let its pre-install resolve
+	// pass and refuse the post-install one).
+	routeProjectionInputsResolveCalls    atomic.Int32
+	routeProjectionInputsRestrictedAfter atomic.Int32
 }
 
 // configure applies late runtime wiring (fields set after genesis) with no
@@ -543,9 +554,27 @@ func newDerivableSelfDevFixtureBooted(t *testing.T, computerID, buildCommit stri
 			CodeClosure: fx.closures[string(slot.Current.CodeRef)], ArtifactProgram: fx.programs[string(slot.Current.ArtifactProgramRef)],
 		})
 	})
+	writeRestrictedRouteProjection := func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "this route is not relayed to home", "code": computerevent.ServiceRestrictedCode})
+	}
+	refuseRestrictedRouteProjection := func(w http.ResponseWriter) bool {
+		if !fx.routeProjectionRestricted.Load() {
+			return false
+		}
+		writeRestrictedRouteProjection(w)
+		return true
+	}
 	// The immutable inputs of a version the route ledger has promoted: a
 	// rollback resolves its target's closure and program from here.
 	vmctlMux.HandleFunc("/internal/vmctl/computer-version-inputs/resolve", func(w http.ResponseWriter, r *http.Request) {
+		if refuseRestrictedRouteProjection(w) {
+			return
+		}
+		if after := fx.routeProjectionInputsRestrictedAfter.Load(); after > 0 && fx.routeProjectionInputsResolveCalls.Add(1) > after {
+			writeRestrictedRouteProjection(w)
+			return
+		}
 		var version computerversion.ComputerVersion
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&version) != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -560,6 +589,9 @@ func newDerivableSelfDevFixtureBooted(t *testing.T, computerID, buildCommit stri
 		_ = json.NewEncoder(w).Encode(vmctl.ComputerVersionInputs{CodeClosure: closure, ArtifactProgram: program})
 	})
 	vmctlMux.HandleFunc("/internal/vmctl/computer-version-routes/apply-self-development", func(w http.ResponseWriter, r *http.Request) {
+		if refuseRestrictedRouteProjection(w) {
+			return
+		}
 		raw, ok := readBody(r.Body)
 		var request selfdevprotocol.ApplyRouteProjectionRequest
 		if !ok || json.Unmarshal(raw, &request) != nil {
@@ -582,6 +614,9 @@ func newDerivableSelfDevFixtureBooted(t *testing.T, computerID, buildCommit stri
 		})
 	})
 	vmctlMux.HandleFunc("/internal/vmctl/computer-version-routes/apply-platform-follow", func(w http.ResponseWriter, r *http.Request) {
+		if refuseRestrictedRouteProjection(w) {
+			return
+		}
 		raw, ok := readBody(r.Body)
 		var request selfdevprotocol.ApplyRouteProjectionRequest
 		if !ok || json.Unmarshal(raw, &request) != nil {
