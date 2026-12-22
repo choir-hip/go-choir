@@ -110,6 +110,18 @@ const (
 // Wraps ErrInvalidInput so callers checking either sentinel match.
 var ErrFrontReaderAttentionRefused = fmt.Errorf("%w: front desk is taught only by beats and the world, never directly by reader attention", ErrInvalidInput)
 
+// ErrEmergentBeatProposalRejected is returned when an emergent-beat proposal
+// fails Law L9 or structural qualification (invalid slug/parent, unknown or
+// owner-private direct/transitive provenance, owner-private entity, or fewer
+// than CorroborationMinOutlets verified external outlets). It wraps
+// ErrInvalidInput so callers checking either sentinel match; sweeps skip ONLY
+// this sentinel, never generic ErrInvalidInput store/scope failures.
+var ErrEmergentBeatProposalRejected = fmt.Errorf("%w: emergent beat proposal rejected", ErrInvalidInput)
+
+func emergentBeatProposalRejected(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrEmergentBeatProposalRejected, fmt.Sprintf(format, args...))
+}
+
 // NormalizeBeatSlug validates and canonicalizes a beat or sub-beat slug
 // (e.g. "Energy" -> "energy", "Energy / Grid Storage" -> "energy/grid-storage").
 func NormalizeBeatSlug(raw string) (string, error) {
@@ -975,7 +987,8 @@ type newsroomIndex struct {
 	ownedByAnyBeat       map[string]bool                // entity handle owned by >= 1 non-offbeats beat
 	beatClusterKeys      map[string]bool                // cluster keys already promoted to a beat
 	citesByFrom          map[string][]string            // author-verified corroborating cites for Law L9
-	outletsCache         map[string][]string            // memoized Law L9 underlying outlets per event
+	l9                   *lawL9Index                    // shared prebuilt Law L9 traversal index
+	outletsCache         map[string]OutletCorroboration // memoized Law L9 underlying-outlet audit per event
 	settlementsByAuthor  map[string][]string            // authorEntityID -> settled forecast event IDs
 	lessonCheckCache     map[string]ForecastCheck       // memoized ForecastCheck per lesson ID
 	subtreeTopics        map[string]beatTopicSet        // beatID -> union of own + descendant entities/tags
@@ -989,9 +1002,10 @@ type newsroomIndex struct {
 }
 
 func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
+	l9 := newLawL9Index(snap)
 	idx := &newsroomIndex{
 		snap:                 snap,
-		backingsByEvent:      buildBackingsByEvent(snap),
+		backingsByEvent:      l9.backingsByEvent,
 		sourcesByEntity:      buildSourcesByEntity(snap),
 		scoresByForecast:     make(map[string][]Event),
 		scoresBySubject:      make(map[string][]Event),
@@ -1005,8 +1019,9 @@ func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
 		storyEntities:        make(map[string]map[string]struct{}),
 		ownedByAnyBeat:       make(map[string]bool),
 		beatClusterKeys:      make(map[string]bool),
-		citesByFrom:          make(map[string][]string),
-		outletsCache:         make(map[string][]string),
+		citesByFrom:          l9.citesByFrom,
+		l9:                   l9,
+		outletsCache:         make(map[string]OutletCorroboration),
 		settlementsByAuthor:  make(map[string][]string),
 		lessonCheckCache:     make(map[string]ForecastCheck),
 	}
@@ -1075,23 +1090,7 @@ func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
 		sort.Strings(idx.storiesByParent[p])
 	}
 
-	// 2. Index corroborating citations once for O(V+E) Law L9 outlet walks.
-	for _, c := range snap.Citations {
-		if !isCorroboratingCitation(c.Kind) {
-			continue
-		}
-		fromEv, ok := snap.Events[c.FromEventID]
-		if !ok {
-			continue
-		}
-		if strings.TrimSpace(c.AuthorEntityID) == "" || strings.TrimSpace(c.AuthorEntityID) != fromEv.Envelope.AuthorEntityID {
-			continue
-		}
-		idx.citesByFrom[c.FromEventID] = append(idx.citesByFrom[c.FromEventID], c.ToEventID)
-	}
-	for fromID := range idx.citesByFrom {
-		sort.Strings(idx.citesByFrom[fromID])
-	}
+	// 2. Corroborating citations are indexed once in the shared Law L9 index.
 
 	// 3. Index validated scores once.
 	idx.validatedScores = latestValidatedScores(snap)
@@ -1270,60 +1269,18 @@ func (idx *newsroomIndex) ownAndInheritedLessons(deskID string) ([]NewsroomLesso
 	return own, inheritedCount
 }
 
-func (idx *newsroomIndex) underlyingOutlets(eventID string) []string {
+func (idx *newsroomIndex) underlyingOutlets(eventID string) OutletCorroboration {
+	if idx == nil {
+		return OutletCorroboration{EventID: eventID}
+	}
 	if cached, ok := idx.outletsCache[eventID]; ok {
 		return cached
 	}
-	if idx.snap == nil || eventID == "" {
-		return nil
+	res := idx.l9.underlyingOutlets(idx.snap, eventID)
+	if idx.outletsCache != nil {
+		idx.outletsCache[eventID] = res
 	}
-	if _, ok := idx.snap.Events[eventID]; !ok {
-		return nil
-	}
-	visited := make(map[string]bool)
-	outlets := make(map[string]struct{})
-	queue := []string{eventID}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		if visited[cur] {
-			continue
-		}
-		visited[cur] = true
-		for _, srcID := range idx.backingsByEvent[cur] {
-			src, ok := idx.snap.Sources[srcID]
-			if !ok {
-				continue
-			}
-			if IsOwnerPrivateSource(src) {
-				continue
-			}
-			if strings.TrimSpace(src.SourceDeskID) != "" {
-				continue
-			}
-			pub := sanitizeExternalPublisher(src.OriginPublisher)
-			if pub != "" {
-				outlets[pub] = struct{}{}
-			}
-		}
-		for _, nxt := range idx.citesByFrom[cur] {
-			if !visited[nxt] {
-				if _, exists := idx.snap.Events[nxt]; exists {
-					queue = append(queue, nxt)
-				}
-			}
-		}
-	}
-	var out []string
-	if len(outlets) > 0 {
-		out = make([]string, 0, len(outlets))
-		for o := range outlets {
-			out = append(out, o)
-		}
-		sort.Strings(out)
-	}
-	idx.outletsCache[eventID] = out
-	return out
+	return res
 }
 
 func (idx *newsroomIndex) matchChildBeat(parentID string, entities, tags []string) string {
@@ -2011,21 +1968,28 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 	}
 
 	type offbeatItem struct {
-		eventID          string
-		fromSurpriseCast bool
-		parentBeatID     string // optional parent beat when cast from a beat into offbeats
-		entities         []string
-		sourceIDs        []string
-		outlets          []string
+		eventID             string
+		fromSurpriseCast    bool
+		parentBeatID        string // optional parent beat when cast from a beat into offbeats
+		entities            []string
+		sourceIDs           []string
+		outlets             []string
+		ownerPrivateTouched bool
 	}
 	var items []offbeatItem
 	seenItemEvents := make(map[string]bool)
+	mergeOutlets := func(dst map[string]struct{}, oc OutletCorroboration) bool {
+		for _, pub := range oc.Outlets {
+			dst[pub] = struct{}{}
+		}
+		return oc.OwnerPrivateTouched
+	}
 
-	addItem := func(evID string, fromCast bool, parentBeat string, ents, srcIDs, outlets []string, outletsNormalized bool) {
+	addItem := func(evID string, fromCast bool, parentBeat string, ents, srcIDs, outlets []string, outletsNormalized, ownerPrivateTouched bool) {
 		if evID == "" || seenItemEvents[evID] {
 			return
 		}
-		if len(ents) == 0 || len(outlets) == 0 {
+		if len(ents) == 0 || (len(outlets) == 0 && !ownerPrivateTouched) {
 			return
 		}
 		// Keep only unowned topic entities.
@@ -2044,12 +2008,13 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		}
 		seenItemEvents[evID] = true
 		items = append(items, offbeatItem{
-			eventID:          evID,
-			fromSurpriseCast: fromCast,
-			parentBeatID:     parentBeat,
-			entities:         unowned,
-			sourceIDs:        normalizeIDs(srcIDs),
-			outlets:          normOutlets,
+			eventID:             evID,
+			fromSurpriseCast:    fromCast,
+			parentBeatID:        parentBeat,
+			entities:            unowned,
+			sourceIDs:           normalizeIDs(srcIDs),
+			outlets:             normOutlets,
+			ownerPrivateTouched: ownerPrivateTouched,
 		})
 	}
 
@@ -2089,12 +2054,19 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			if pub := sanitizeExternalPublisher(src.OriginPublisher); pub != "" {
 				outlets[pub] = struct{}{}
 			}
+			ownerPrivateTouched := false
 			if b, ok := snap.Backings[srcID]; ok {
-				for _, pub := range idx.underlyingOutlets(b.EventID) {
-					outlets[pub] = struct{}{}
+				if mergeOutlets(outlets, idx.underlyingOutlets(b.EventID)) {
+					ownerPrivateTouched = true
 				}
 			}
-			if len(outlets) == 0 {
+			// Traverse the candidate event's own citations/backings too, so
+			// detector and promoter agree 100% on transitive owner-private
+			// provenance under Law L9.
+			if mergeOutlets(outlets, idx.underlyingOutlets(id)) {
+				ownerPrivateTouched = true
+			}
+			if len(outlets) == 0 && !ownerPrivateTouched {
 				continue
 			}
 			var outletList []string
@@ -2107,7 +2079,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			}
 			ents := append([]string{}, ev.Envelope.JoinedEntities...)
 			ents = append(ents, src.Mentions...)
-			addItem(id, true, parentBeat, ents, []string{srcID}, outletList, false)
+			addItem(id, true, parentBeat, ents, []string{srcID}, outletList, false, ownerPrivateTouched)
 			continue
 		}
 
@@ -2135,12 +2107,19 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			if pub := sanitizeExternalPublisher(src.OriginPublisher); pub != "" {
 				outlets[pub] = struct{}{}
 			}
+			ownerPrivateTouched := false
 			if b, ok := snap.Backings[src.ID]; ok {
-				for _, pub := range idx.underlyingOutlets(b.EventID) {
-					outlets[pub] = struct{}{}
+				if mergeOutlets(outlets, idx.underlyingOutlets(b.EventID)) {
+					ownerPrivateTouched = true
 				}
 			}
-			if len(outlets) == 0 {
+			// Traverse the collision event's own citations/backings too, so
+			// detector and promoter agree 100% on transitive owner-private
+			// provenance under Law L9.
+			if mergeOutlets(outlets, idx.underlyingOutlets(id)) {
+				ownerPrivateTouched = true
+			}
+			if len(outlets) == 0 && !ownerPrivateTouched {
 				continue
 			}
 			var outletList []string
@@ -2149,7 +2128,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			}
 			ents := append([]string{}, src.Mentions...)
 			ents = append(ents, ev.Envelope.JoinedEntities...)
-			addItem(id, false, "", ents, []string{src.ID}, outletList, false)
+			addItem(id, false, "", ents, []string{src.ID}, outletList, false, ownerPrivateTouched)
 			continue
 		}
 
@@ -2165,8 +2144,10 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 					continue
 				}
 			}
-			outlets := idx.underlyingOutlets(id)
-			if len(outlets) == 0 {
+			oc := idx.underlyingOutlets(id)
+			outlets := oc.Outlets
+			ownerPrivateTouched := oc.OwnerPrivateTouched
+			if len(outlets) == 0 && !ownerPrivateTouched {
 				continue
 			}
 			ov := outcomeEventViewIndexed(snap, id, idx.backingsByEvent)
@@ -2199,7 +2180,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			// idx.underlyingOutlets already returns a deduplicated, sorted,
 			// sanitized slice cached in idx.outletsCache; share it without
 			// re-copying per item.
-			addItem(id, false, "", ents, cleanSrcIDs, outlets, true)
+			addItem(id, false, "", ents, cleanSrcIDs, outlets, true, ownerPrivateTouched)
 		}
 	}
 
@@ -2263,8 +2244,13 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		clear(outletSet)
 		clear(parentBeats)
 		surpriseCastCount := 0
+		rejectedPrivate := false
 		for _, idxPos := range itemIdxs {
 			it := items[idxPos]
+			if it.ownerPrivateTouched {
+				rejectedPrivate = true
+				break
+			}
 			for _, sid := range it.sourceIDs {
 				sourceSet[sid] = struct{}{}
 			}
@@ -2277,6 +2263,9 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 					parentBeats[it.parentBeatID]++
 				}
 			}
+		}
+		if rejectedPrivate {
+			continue
 		}
 
 		// Prevent a single capture from inflating cluster counts via multiple
@@ -2426,11 +2415,53 @@ func PromoteEmergentBeat(ctx context.Context, wm *Store, proposal EmergentBeatPr
 
 // PromoteEmergentBeatWithSnapshot is PromoteEmergentBeat against a snapshot of
 // wm's scope the caller already holds and owns, so that promoting N beats reads
-// the scope once. Law L9 is checked against snap.Sources, which promotion never
-// changes; snap.Entities is updated with the entities written.
+// the scope once. It builds one Law L9 index for this proposal; callers
+// promoting several proposals from one snapshot use
+// PromoteEmergentBeatsWithSnapshot to share a single index across the sweep.
+// Law L9 is checked against snap.Sources, which promotion never changes;
+// snap.Entities is updated with the entities written.
 func PromoteEmergentBeatWithSnapshot(ctx context.Context, wm *Store, snap *Snapshot, proposal EmergentBeatProposal, at time.Time) (Entity, Event, error) {
 	if wm == nil || snap == nil {
 		return Entity{}, Event{}, fmt.Errorf("%w: nil worldmachine store or snapshot", ErrInvalidInput)
+	}
+	return promoteEmergentBeatWithIndex(ctx, wm, snap, newLawL9Index(snap), proposal, at)
+}
+
+// EmergentBeatPromotion is the outcome of promoting one proposal from
+// PromoteEmergentBeatsWithSnapshot.
+type EmergentBeatPromotion struct {
+	Entity Entity
+	Event  Event
+	Err    error
+}
+
+// PromoteEmergentBeatsWithSnapshot promotes proposals against one caller-owned
+// snapshot, building newLawL9Index ONCE for the whole sweep instead of once per
+// proposal. The returned slice is aligned with proposals. A nil store or
+// snapshot yields ErrInvalidInput for every proposal.
+func PromoteEmergentBeatsWithSnapshot(ctx context.Context, wm *Store, snap *Snapshot, proposals []EmergentBeatProposal, at time.Time) []EmergentBeatPromotion {
+	results := make([]EmergentBeatPromotion, len(proposals))
+	if wm == nil || snap == nil {
+		err := fmt.Errorf("%w: nil worldmachine store or snapshot", ErrInvalidInput)
+		for i := range results {
+			results[i].Err = err
+		}
+		return results
+	}
+	l9 := newLawL9Index(snap)
+	for i, proposal := range proposals {
+		ent, ev, err := promoteEmergentBeatWithIndex(ctx, wm, snap, l9, proposal, at)
+		results[i] = EmergentBeatPromotion{Entity: ent, Event: ev, Err: err}
+	}
+	return results
+}
+
+func promoteEmergentBeatWithIndex(ctx context.Context, wm *Store, snap *Snapshot, l9 *lawL9Index, proposal EmergentBeatProposal, at time.Time) (Entity, Event, error) {
+	if wm == nil || snap == nil {
+		return Entity{}, Event{}, fmt.Errorf("%w: nil worldmachine store or snapshot", ErrInvalidInput)
+	}
+	if l9 == nil {
+		l9 = newLawL9Index(snap)
 	}
 	if at.IsZero() {
 		at = time.Now().UTC()
@@ -2439,46 +2470,69 @@ func PromoteEmergentBeatWithSnapshot(ctx context.Context, wm *Store, snap *Snaps
 	}
 	normSlug, err := NormalizeBeatSlug(proposal.ProposedSlug)
 	if err != nil {
-		return Entity{}, Event{}, err
+		return Entity{}, Event{}, emergentBeatProposalRejected("invalid emergent beat slug: %v", err)
 	}
 	parentID := canonicalNewsroomDeskID(proposal.ParentDeskID)
 	if parentID == "" {
 		parentID = NewsroomBeatParentEntityID(NewsroomBeatPrefix + normSlug)
 	}
 	if !IsNewsroomParentDesk(parentID) {
-		return Entity{}, Event{}, fmt.Errorf("%w: invalid emergent beat parent_desk_id %q", ErrInvalidInput, parentID)
+		return Entity{}, Event{}, emergentBeatProposalRejected("invalid emergent beat parent_desk_id %q", parentID)
 	}
 
-	// Re-verify proposal.SourceIDs directly against snap.Sources (non-private,
-	// Law L9 >= 2 independent external publishers) rather than trusting caller-
-	// supplied proposal.DistinctOutlets.
+	// Re-verify proposal provenance with the same prebuilt Law L9 index and
+	// traversal semantics as DetectEmergentBeats. Any direct or transitive
+	// owner-private source/event rejects the proposal outright, even when two
+	// other public publishers would otherwise qualify it. Outlets are recounted
+	// from the proposal's sources and events; caller-supplied DistinctOutlets is
+	// never trusted.
 	srcIDs := normalizeIDs(proposal.SourceIDs)
 	validOutlets := make(map[string]struct{})
 	for _, srcID := range srcIDs {
 		src, ok := snap.Sources[srcID]
 		if !ok {
-			return Entity{}, Event{}, fmt.Errorf("%w: emergent beat %q cites unknown source %q", ErrInvalidInput, normSlug, srcID)
+			return Entity{}, Event{}, emergentBeatProposalRejected("emergent beat %q cites unknown source %q", normSlug, srcID)
 		}
 		if IsOwnerPrivateSource(src) {
-			return Entity{}, Event{}, fmt.Errorf("%w: owner-private source %q cannot seed emergent beat %q", ErrInvalidInput, srcID, normSlug)
+			return Entity{}, Event{}, emergentBeatProposalRejected("owner-private source %q cannot seed emergent beat %q", srcID, normSlug)
 		}
-		if strings.TrimSpace(src.SourceDeskID) != "" {
-			continue
+		internal := strings.TrimSpace(src.SourceDeskID) != ""
+		if !internal {
+			if pub := sanitizeExternalPublisher(src.OriginPublisher); pub != "" {
+				validOutlets[pub] = struct{}{}
+			}
 		}
-		if pub := sanitizeExternalPublisher(src.OriginPublisher); pub != "" {
+		if b, ok := snap.Backings[srcID]; ok {
+			oc := l9.underlyingOutlets(snap, b.EventID)
+			if oc.OwnerPrivateTouched {
+				return Entity{}, Event{}, emergentBeatProposalRejected("emergent beat %q source %q reaches owner-private provenance under Law L9", normSlug, srcID)
+			}
+			if !internal {
+				for _, pub := range oc.Outlets {
+					validOutlets[pub] = struct{}{}
+				}
+			}
+		}
+	}
+	for _, evID := range normalizeIDs(proposal.EventIDs) {
+		oc := l9.underlyingOutlets(snap, evID)
+		if oc.OwnerPrivateTouched {
+			return Entity{}, Event{}, emergentBeatProposalRejected("emergent beat %q event %q reaches owner-private provenance under Law L9", normSlug, evID)
+		}
+		for _, pub := range oc.Outlets {
 			validOutlets[pub] = struct{}{}
 		}
 	}
 	if len(validOutlets) < CorroborationMinOutlets {
-		return Entity{}, Event{}, fmt.Errorf("%w: emergent beat %q requires >= %d verified independent external outlets from stored sources under Law L9 (got %d)",
-			ErrInvalidInput, normSlug, CorroborationMinOutlets, len(validOutlets))
+		return Entity{}, Event{}, emergentBeatProposalRejected("emergent beat %q requires >= %d verified independent external outlets from stored sources under Law L9 (got %d)",
+			normSlug, CorroborationMinOutlets, len(validOutlets))
 	}
 
 	// Reject any owner-private entities.
 	var topicEnts []string
 	for _, e := range normalizeIDs(proposal.TopicEntities) {
 		if IsOwnerPrivateLabel(e) {
-			return Entity{}, Event{}, fmt.Errorf("%w: owner-private entity cannot seed an emergent beat", ErrInvalidInput)
+			return Entity{}, Event{}, emergentBeatProposalRejected("owner-private entity cannot seed an emergent beat")
 		}
 		if isNewsroomTopicEntity(e) {
 			topicEnts = append(topicEnts, e)

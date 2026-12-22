@@ -738,6 +738,11 @@ type OutletCorroboration struct {
 	EventID       string   `json:"event_id"`
 	Outlets       []string `json:"outlets,omitempty"`
 	VisitedEvents []string `json:"visited_events,omitempty"`
+	// OwnerPrivateTouched reports that the direct or transitive traversal
+	// reached an owner-private source or owner-private event. Such provenance
+	// never counts toward Law L9 corroboration, and emergent-beat proposals
+	// touching it are rejected.
+	OwnerPrivateTouched bool `json:"owner_private_touched,omitempty"`
 }
 
 // Corroborated reports whether the event rests on at least minOutlets distinct
@@ -749,30 +754,33 @@ func (o OutletCorroboration) Corroborated(minOutlets int) bool {
 	return len(o.Outlets) >= minOutlets
 }
 
-// UnderlyingOutlets walks backs and cites recursively (with cycle protection)
-// from eventID to collect every distinct independent external OriginPublisher.
-// Sources with non-empty SourceDeskID are internal Choir artifacts and do NOT
-// self-count as external outlets; cited Choir stories count strictly as their
-// underlying external outlets (Law L9, ratified 2026-12-16).
-func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
-	res := OutletCorroboration{EventID: eventID}
-	if snap == nil || eventID == "" {
-		return res
-	}
-	rootEv, ok := snap.Events[eventID]
-	if !ok || IsOwnerPrivateEvent(rootEv) {
-		return res
-	}
+// lawL9Index prebuilds the backing and corroborating-citation indexes Law L9
+// walks, so callers that audit many events against one snapshot (the emergent
+// beat detector and promoter) share one exact traversal without rebuilding the
+// citation index per call.
+type lawL9Index struct {
+	backingsByEvent map[string][]string
+	citesByFrom     map[string][]string
+}
 
-	// Pre-index backings and outgoing citations for O(V+E) traversal.
-	backingsByEvent := make(map[string][]string)
-	for srcID, b := range snap.Backings {
-		backingsByEvent[b.EventID] = append(backingsByEvent[b.EventID], srcID)
+func newLawL9Index(snap *Snapshot) *lawL9Index {
+	idx := &lawL9Index{
+		backingsByEvent: make(map[string][]string),
+		citesByFrom:     make(map[string][]string),
 	}
-	citesByFrom := make(map[string][]string)
+	if snap == nil {
+		return idx
+	}
+	for srcID, b := range snap.Backings {
+		idx.backingsByEvent[b.EventID] = append(idx.backingsByEvent[b.EventID], srcID)
+	}
+	for evID := range idx.backingsByEvent {
+		sort.Strings(idx.backingsByEvent[evID])
+	}
 	for _, c := range snap.Citations {
 		// Law L9: only content/transclusion citations authored by the citing
-		// event's own author propagate external outlet corroboration.
+		// event's own author propagate external outlet corroboration, and an
+		// owner-private citing event never contributes shared provenance.
 		if !isCorroboratingCitation(c.Kind) {
 			continue
 		}
@@ -783,7 +791,30 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 		if strings.TrimSpace(c.AuthorEntityID) == "" || strings.TrimSpace(c.AuthorEntityID) != fromEv.Envelope.AuthorEntityID {
 			continue
 		}
-		citesByFrom[c.FromEventID] = append(citesByFrom[c.FromEventID], c.ToEventID)
+		idx.citesByFrom[c.FromEventID] = append(idx.citesByFrom[c.FromEventID], c.ToEventID)
+	}
+	for fromID := range idx.citesByFrom {
+		sort.Strings(idx.citesByFrom[fromID])
+	}
+	return idx
+}
+
+// underlyingOutlets walks backs and cites recursively (cycle-safe) using the
+// prebuilt index. It collects every distinct independent external
+// OriginPublisher and records whether any direct or transitive source/event in
+// the traversal was owner-private.
+func (idx *lawL9Index) underlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
+	res := OutletCorroboration{EventID: eventID}
+	if snap == nil || idx == nil || eventID == "" {
+		return res
+	}
+	rootEv, ok := snap.Events[eventID]
+	if !ok {
+		return res
+	}
+	if IsOwnerPrivateEvent(rootEv) {
+		res.OwnerPrivateTouched = true
+		return res
 	}
 
 	visited := make(map[string]bool)
@@ -798,14 +829,16 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 		}
 		visited[cur] = true
 
-		for _, srcID := range backingsByEvent[cur] {
+		for _, srcID := range idx.backingsByEvent[cur] {
 			src, ok := snap.Sources[srcID]
 			if !ok {
 				continue
 			}
-			// Owner-private sources never count toward L9 corroboration or leak
-			// into publication hold messages.
+			// Owner-private sources never count toward L9 corroboration or
+			// leak into publication hold messages; record that the
+			// provenance was touched so callers can reject it.
 			if IsOwnerPrivateSource(src) {
+				res.OwnerPrivateTouched = true
 				continue
 			}
 			// Internal Choir desk source or Choir-owned host never counts as an
@@ -822,14 +855,19 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 			}
 		}
 
-		nexts := citesByFrom[cur]
-		sort.Strings(nexts)
-		for _, nxt := range nexts {
-			if !visited[nxt] {
-				if nxtEv, exists := snap.Events[nxt]; exists && !IsOwnerPrivateEvent(nxtEv) {
-					queue = append(queue, nxt)
-				}
+		for _, nxt := range idx.citesByFrom[cur] {
+			if visited[nxt] {
+				continue
 			}
+			nxtEv, exists := snap.Events[nxt]
+			if !exists {
+				continue
+			}
+			if IsOwnerPrivateEvent(nxtEv) {
+				res.OwnerPrivateTouched = true
+				continue
+			}
+			queue = append(queue, nxt)
 		}
 	}
 
@@ -847,6 +885,15 @@ func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
 		sort.Strings(res.Outlets)
 	}
 	return res
+}
+
+// UnderlyingOutlets walks backs and cites recursively (with cycle protection)
+// from eventID to collect every distinct independent external OriginPublisher.
+// Sources with non-empty SourceDeskID are internal Choir artifacts and do NOT
+// self-count as external outlets; cited Choir stories count strictly as their
+// underlying external outlets (Law L9, ratified 2026-12-16).
+func UnderlyingOutlets(snap *Snapshot, eventID string) OutletCorroboration {
+	return newLawL9Index(snap).underlyingOutlets(snap, eventID)
 }
 
 // CitedBy is the pure inverse citation index over snap.Citations returning

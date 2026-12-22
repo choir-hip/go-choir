@@ -535,6 +535,10 @@ func (rt *Runtime) sweepAllEmergentBeats(ctx context.Context, now time.Time) err
 	for _, ownerID := range rt.knownWorldMachineOwners(ctx) {
 		proposals, promoted, err := rt.DetectAndPromoteEmergentBeats(ctx, ownerID, computerID, worldmachine.DefaultEmergentMinEvents, worldmachine.DefaultEmergentMinOutlets, true, now)
 		if err != nil {
+			if errors.Is(err, worldmachine.ErrEmergentBeatProposalRejected) {
+				log.Printf("worldmachine: emergent beat sweep owner=%s skipped rejected proposal: %v", ownerID, err)
+				continue
+			}
 			if firstErr == nil && !errors.Is(err, context.Canceled) {
 				firstErr = err
 			}

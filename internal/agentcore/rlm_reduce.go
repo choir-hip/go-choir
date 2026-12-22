@@ -950,6 +950,12 @@ func (r *rlmCallReduction) commit(ctx context.Context, intents []yaegikernel.Sta
 	// The run's labels at commit: everything its cells read, this one
 	// included, stamped on every record the tray writes (MA3.5).
 	if rt := r.rt(); rt != nil {
+		// Fold any scope or consumed-record labels into the accumulator before
+		// persisting, so the run record (and any early Texture prominence write
+		// read from it) carries the exact same authoritative union the turn
+		// bundle computes. This is label folding at commit, not an outside
+		// read, so it must not move the untrusted-read count.
+		rt.seedRunLabels(r.scope.RunID, r.scope.Labels, r.records.labelsThrough())
 		// The set is persisted on the run record first, so a stamped act
 		// never carries more than the record holds (MA3.5).
 		labels, err := rt.flushRunLabels(ctx, r.scope.OwnerID, r.scope.ComputerID, r.scope.RunID)

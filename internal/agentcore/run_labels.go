@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -133,6 +134,38 @@ func (rt *Runtime) runLabelsOf(ctx context.Context, ownerID, computerID, runID s
 	return rt.runLabelSet(runID).Union(rt.storedRunLabels(ctx, ownerID, computerID, runID))
 }
 
+// runLabelsStrictRead is the persisted-label read used by runLabelsStrict; a
+// test may replace it to inject a store failure.
+var runLabelsStrictRead = func(ctx context.Context, s *store.Store, ownerID, computerID, runID string) (types.LabelSet, error) {
+	return s.RunLabels(ctx, ownerID, computerID, runID)
+}
+
+// runLabelsStrict is the authoritative label loader for safety-sensitive
+// writes: the union of the run's in-memory accumulator and its persisted
+// record, with every persisted-label read error propagated instead of silently
+// collapsing to an empty set. An absent run record (ErrNotFound) has no stored
+// labels and is not an error.
+func (rt *Runtime) runLabelsStrict(ctx context.Context, ownerID, computerID, runID string) (types.LabelSet, error) {
+	if rt == nil {
+		return nil, nil
+	}
+	mem := rt.runLabelSet(runID)
+	ownerID = strings.TrimSpace(ownerID)
+	runID = strings.TrimSpace(runID)
+	if rt.store == nil || ownerID == "" || runID == "" {
+		return mem, nil
+	}
+	computerID = firstNonEmpty(strings.TrimSpace(computerID), rt.cfg.ComputerID)
+	stored, err := runLabelsStrictRead(ctx, rt.store, ownerID, computerID, runID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return mem, nil
+		}
+		return nil, fmt.Errorf("read persisted labels for run %s: %w", runID, err)
+	}
+	return mem.Union(stored), nil
+}
+
 // flushRunLabels persists the cache's labels on the run record and returns
 // the set the record now holds, the cache's and the record's union. A
 // reducer commit calls it before it stamps, so an act never carries a label
@@ -150,7 +183,9 @@ func (rt *Runtime) flushRunLabels(ctx context.Context, ownerID, computerID, runI
 		}
 		return nil, err
 	}
-	rt.taintRun(runID, merged)
+	// Persisting the union is not an outside read; fold it without moving the
+	// untrusted-read count.
+	rt.seedRunLabels(runID, merged)
 	return merged.Union(mem), nil
 }
 

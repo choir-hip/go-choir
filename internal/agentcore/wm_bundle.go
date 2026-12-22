@@ -709,7 +709,11 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 		if committedRev != nil {
 			topicTags = append(topicTags, fmt.Sprintf("version:v%d", types.RevisionNumber(committedRev.VersionNumber)))
 		}
-		provLabels := r.runProvenanceLabels(ctx, ownerID, computerID).Strings()
+		provLabelSet, lerr := r.runProvenanceLabelsStrict(ctx, ownerID, computerID)
+		if lerr != nil {
+			return fmt.Errorf("worldmachine: texture turn provenance labels: %w", lerr)
+		}
+		provLabels := provLabelSet.Strings()
 		for _, lbl := range provLabels {
 			if worldmachine.IsOwnerPrivateLabel(lbl) {
 				topicTags = append(topicTags, lbl)
@@ -778,7 +782,8 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 		// mentions) so prominence is populated for front ranking instead of
 		// falling back solely to recency.
 		if docID != "" {
-			if perr := rt.wmRecordTextureProminence(ctx, wm, authorID, docID, turnKey, cleanEntities, committedRev, provLabels, turn.Write.Why, cleanProm, now); perr != nil {
+			promLabels, declassified := rt.wmProminenceProvenanceLabels(ctx, ownerID, computerID, docID, provLabels)
+			if perr := rt.wmRecordTextureProminence(ctx, wm, authorID, docID, turnKey, cleanEntities, committedRev, promLabels, declassified, turn.Write.Why, cleanProm, now); perr != nil {
 				log.Printf("worldmachine: prominence forecasts %s: %v", revEventID, perr)
 			}
 		}
@@ -817,15 +822,19 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 // wmBuildProminenceItems turns explicit TextureWrite.ProminenceHorizons into
 // world-machine forecast items, or -- when the live write declared none -- the
 // canonical multi-horizon ladder with a neutral 0.5 baseline precommitment.
-func wmBuildProminenceItems(specs []types.ProminenceForecastSpec, why string) []worldmachine.ProminenceForecastItem {
+func wmBuildProminenceItems(specs []types.ProminenceForecastSpec, why string, blankSummary bool) []worldmachine.ProminenceForecastItem {
 	if len(specs) == 0 {
 		items := make([]worldmachine.ProminenceForecastItem, 0, len(worldmachine.ProminenceHorizonsHours))
 		for _, h := range worldmachine.ProminenceHorizonsHours {
+			summary := firstNonEmpty(wmClipSummary(why, 512), "automatic baseline prominence forecast")
+			if blankSummary {
+				summary = ""
+			}
 			items = append(items, worldmachine.ProminenceForecastItem{
 				HorizonHours: h,
 				Probability:  0.5,
 				Tense:        worldmachine.TenseForecast,
-				Summary:      firstNonEmpty(wmClipSummary(why, 512), "automatic baseline prominence forecast"),
+				Summary:      summary,
 			})
 		}
 		return items
@@ -841,13 +850,17 @@ func wmBuildProminenceItems(specs []types.ProminenceForecastSpec, why string) []
 		case "", string(worldmachine.TenseForecast):
 			pt = worldmachine.TenseForecast
 		}
+		summary := firstNonEmpty(ps.Summary, wmClipSummary(why, 512))
+		if blankSummary {
+			summary = ""
+		}
 		items = append(items, worldmachine.ProminenceForecastItem{
 			HorizonHours: ps.HorizonHours,
 			Probability:  ps.Probability,
 			RangeMin:     ps.RangeMin,
 			RangeMax:     ps.RangeMax,
 			Tense:        pt,
-			Summary:      firstNonEmpty(ps.Summary, wmClipSummary(why, 512)),
+			Summary:      summary,
 		})
 	}
 	return items
@@ -883,7 +896,78 @@ func wmProminenceTopicalEntities(snap *worldmachine.Snapshot, entities []string,
 	return worldmachine.FilterTopicalEntities(fromCaps)
 }
 
-func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachine.Store, authorID, docID, revisionKey string, entities []string, committedRev *types.Revision, provLabels []string, why string, specs []types.ProminenceForecastSpec, now time.Time) error {
+// wmProminenceProvenanceLabels sanitizes the provenance labels carried by a
+// story's multi-horizon prominence forecasts. Declassification happens only
+// when BOTH publishAutoProvenance holds AND the full authoritative label union
+// contains no owner_private label outside the four publishAutoLabels
+// (capture, document, evidence, story). In that case those four labels are
+// stripped and the returned declassified flag is true so the caller blanks
+// forecast summaries (raw Write.Why never leaks into other stories' frames).
+// If any other owner_private label is present, or publishAutoProvenance does
+// not hold, every label stays attached so StoryProminenceScore and
+// supersession never expose private material.
+func (rt *Runtime) wmProminenceProvenanceLabels(ctx context.Context, ownerID, computerID, docID string, rawLabels []string) (labels []string, declassified bool) {
+	norm := types.NewLabelSet(rawLabels...)
+	publishAutoOK := false
+	if rt != nil && rt.store != nil && strings.TrimSpace(docID) != "" {
+		if ok, _ := rt.publishAutoProvenance(ctx, strings.TrimSpace(ownerID), strings.TrimSpace(computerID), strings.TrimSpace(docID)); ok {
+			publishAutoOK = true
+		}
+	}
+	hasOtherPrivate := false
+	for _, lbl := range norm {
+		if strings.HasPrefix(lbl, types.LabelOwnerPrivatePrefix) && !publishAutoLabels[lbl] {
+			hasOtherPrivate = true
+			break
+		}
+	}
+	stripPublishAuto := publishAutoOK && !hasOtherPrivate
+	out := make([]string, 0, len(norm))
+	for _, lbl := range norm {
+		if stripPublishAuto && publishAutoLabels[lbl] {
+			continue
+		}
+		out = append(out, lbl)
+	}
+	if len(out) == 0 {
+		out = nil
+	}
+	// A forecast whose final label set carries no owner_private label is
+	// public; blank its summary so private reasoning never reaches readers.
+	declassified = stripPublishAuto && !types.NewLabelSet(out...).OwnerPrivate()
+	return out, declassified
+}
+
+// wmAuthoritativeProvenanceLabels is the one shared authoritative label union
+// for BOTH prominence write sites (the early RecordTextureWriteProminence write
+// and the later turn bundle): it strictly loads persisted+cached run labels
+// (failing closed on read error), then unions the run record's own labels and
+// every caller-side label set (call scope labels and consumed-record labels).
+func (rt *Runtime) wmAuthoritativeProvenanceLabels(ctx context.Context, ownerID, computerID, runID string, recLabels types.LabelSet, extra ...types.LabelSet) (types.LabelSet, error) {
+	var runLabels types.LabelSet
+	if rt != nil {
+		var err error
+		runLabels, err = rt.runLabelsStrict(ctx, ownerID, computerID, runID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return types.LabelSet(nil).Union(runLabels, recLabels).Union(extra...), nil
+}
+
+// wmProminenceLabelsForRun is the early-write prominence label helper: it
+// computes the shared authoritative label union (strict run labels, run record
+// labels, and any caller extras) and applies wmProminenceProvenanceLabels.
+func (rt *Runtime) wmProminenceLabelsForRun(ctx context.Context, ownerID, computerID, runID, docID string, recLabels types.LabelSet, extra ...types.LabelSet) ([]string, bool, error) {
+	raw, err := rt.wmAuthoritativeProvenanceLabels(ctx, ownerID, computerID, runID, recLabels, extra...)
+	if err != nil {
+		return nil, false, err
+	}
+	labels, declassified := rt.wmProminenceProvenanceLabels(ctx, ownerID, computerID, docID, raw.Strings())
+	return labels, declassified, nil
+}
+
+func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachine.Store, authorID, docID, revisionKey string, entities []string, committedRev *types.Revision, provLabels []string, declassified bool, why string, specs []types.ProminenceForecastSpec, now time.Time) error {
 	if rt == nil || wm == nil || strings.TrimSpace(docID) == "" || strings.TrimSpace(authorID) == "" {
 		return nil
 	}
@@ -895,7 +979,7 @@ func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachi
 	if len(topical) == 0 {
 		return nil
 	}
-	items := wmBuildProminenceItems(specs, why)
+	items := wmBuildProminenceItems(specs, why, declassified)
 	_, err = worldmachine.RecordStoryProminenceForecasts(ctx, wm, worldmachine.StoryProminenceInput{
 		StoryDocID:        docID,
 		RevisionKey:       revisionKey,
@@ -954,8 +1038,11 @@ func (rt *Runtime) RecordTextureWriteProminence(ctx context.Context, rec *types.
 	} else if rev, rerr := rt.store.GetRevision(readCtx, revisionID, ownerID); rerr == nil {
 		committedRev = &rev
 	}
-	provLabels := rt.runLabelsOf(ctx, ownerID, computerID, rec.RunID).Strings()
-	return rt.wmRecordTextureProminence(wmCtx, wm, authorID, docID, revisionID, cleanEntities, committedRev, provLabels, write.Why, cleanProm, now)
+	provLabels, declassified, lerr := rt.wmProminenceLabelsForRun(ctx, ownerID, computerID, rec.RunID, docID, types.NewLabelSet(rec.Labels...))
+	if lerr != nil {
+		return lerr
+	}
+	return rt.wmRecordTextureProminence(wmCtx, wm, authorID, docID, revisionID, cleanEntities, committedRev, provLabels, declassified, write.Why, cleanProm, now)
 }
 
 func wmCiteIdempotent(ctx context.Context, wm *worldmachine.Store, c worldmachine.Citation) {
@@ -1131,6 +1218,24 @@ func (r *rlmCallReduction) runProvenanceLabels(ctx context.Context, ownerID, com
 		runLabels = rt.runLabelsOf(ctx, ownerID, computerID, runID)
 	}
 	return r.scope.Labels.Union(runLabels, r.records.labelsThrough())
+}
+
+// runProvenanceLabelsStrict is the authoritative provenance union for the turn
+// bundle site of safety-sensitive texture writes. It computes the exact same
+// shared wmAuthoritativeProvenanceLabels union as RecordTextureWriteProminence:
+// strict persisted+cached run labels, the run record's own labels, and this
+// call's scope and consumed inbox-record labels.
+func (r *rlmCallReduction) runProvenanceLabelsStrict(ctx context.Context, ownerID, computerID string) (types.LabelSet, error) {
+	rt := r.rt()
+	runID := strings.TrimSpace(r.scope.RunID)
+	if runID == "" && r.rec != nil {
+		runID = strings.TrimSpace(r.rec.RunID)
+	}
+	var recLabels types.LabelSet
+	if r.rec != nil {
+		recLabels = types.NewLabelSet(r.rec.Labels...)
+	}
+	return rt.wmAuthoritativeProvenanceLabels(ctx, ownerID, computerID, runID, recLabels, r.scope.Labels, r.records.labelsThrough())
 }
 
 // commitWorldModelLesson writes an R55 world-model lesson carrying its own

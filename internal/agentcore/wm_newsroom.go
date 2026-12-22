@@ -430,20 +430,34 @@ func (rt *Runtime) DetectAndPromoteEmergentBeats(ctx context.Context, ownerID, c
 	if !promote || len(proposals) == 0 {
 		return proposals, nil, nil
 	}
+	promoted, firstErr := rt.promoteEmergentBeatProposals(wmCtx, wm, snap, proposals, at)
+	return proposals, promoted, firstErr
+}
+
+// promoteEmergentBeatProposals promotes each qualifying proposal from a
+// caller-owned snapshot (so N beats read the scope once and the whole sweep
+// builds ONE Law L9 index via PromoteEmergentBeatsWithSnapshot). Only the
+// dedicated ErrEmergentBeatProposalRejected sentinel marks an unqualified
+// proposal to skip; generic ErrInvalidInput (for example a store or scope
+// readiness failure) and storage errors propagate to the caller.
+func (rt *Runtime) promoteEmergentBeatProposals(ctx context.Context, wm *worldmachine.Store, snap *worldmachine.Snapshot, proposals []worldmachine.EmergentBeatProposal, at time.Time) ([]worldmachine.Entity, error) {
 	promoted := make([]worldmachine.Entity, 0, len(proposals))
 	var firstErr error
-	for _, prop := range proposals {
-		// snap is reused so promoting N beats does not re-read the scope.
-		ent, _, err := worldmachine.PromoteEmergentBeatWithSnapshot(wmCtx, wm, snap, prop, at)
-		if err != nil {
+	results := worldmachine.PromoteEmergentBeatsWithSnapshot(ctx, wm, snap, proposals, at)
+	for i, res := range results {
+		if res.Err != nil {
+			if errors.Is(res.Err, worldmachine.ErrEmergentBeatProposalRejected) {
+				log.Printf("worldmachine: skipping unqualified emergent beat proposal %q: %v", proposals[i].ProposedSlug, res.Err)
+				continue
+			}
 			if firstErr == nil {
-				firstErr = err
+				firstErr = res.Err
 			}
 			continue
 		}
-		promoted = append(promoted, ent)
+		promoted = append(promoted, res.Entity)
 	}
-	return proposals, promoted, firstErr
+	return promoted, firstErr
 }
 
 // RecordNewsroomBeatSeed appends the seed lifecycle event and the initial

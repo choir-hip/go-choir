@@ -388,9 +388,11 @@ func (rt *Runtime) textureCaptureTrustBudget(ctx context.Context, rec *types.Run
 	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(wmKernelContext(ctx))
 	if err != nil || snap == nil {
 		fallback := &texturewrite.FrameCaptureTrustBudget{
-			RawReadShare:        worldmachine.ClampRawReadShare(worldmachine.DefaultCaptureRawReadShare),
-			RawReadFloor:        worldmachine.CaptureRawReadFloor,
-			CaptureTrustScore:   1.0,
+			RawReadShare: worldmachine.ClampRawReadShare(worldmachine.DefaultCaptureRawReadShare),
+			RawReadFloor: worldmachine.CaptureRawReadFloor,
+			// Unknown/neutral trust on snapshot failure: never report the false
+			// full-trust 1.0 when no snapshot was read.
+			CaptureTrustScore:   0,
 			CompressionAccuracy: 0.5,
 			NTooSmall:           true,
 		}
