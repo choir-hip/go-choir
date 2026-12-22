@@ -330,6 +330,27 @@ func (s *Store) retireClearedKey(g telemetryRetireGroup) string {
 	return fmt.Sprintf("%p/%s", s, g.name)
 }
 
+// SetActorContentPruner sets the step each retirement wake runs to blank old
+// processed actor update content. The actor log belongs to the actor runtime,
+// not the store, so the composition root hands the step in. Call it before
+// StartTelemetryRetirement.
+func (s *Store) SetActorContentPruner(prune func(context.Context) (int64, error)) {
+	s.actorContentPruner = prune
+}
+
+func (s *Store) pruneActorContent(ctx context.Context) {
+	if s.actorContentPruner == nil {
+		return
+	}
+	start := time.Now()
+	rows, err := s.actorContentPruner(ctx)
+	if err != nil {
+		log.Printf("store: actor log content prune: after %d rows: %v", rows, err)
+		return
+	}
+	log.Printf("store: actor log content prune: %d rows blanked in %s", rows, time.Since(start).Round(time.Millisecond))
+}
+
 // retireRunMemoryBacklogFn is the run-memory step of a wake (a seam for the test
 // that an error in it does not skip the rest).
 var retireRunMemoryBacklogFn func(s *Store, ctx context.Context, ready func() bool) (int, int, error)
@@ -372,6 +393,9 @@ func (s *Store) StartTelemetryRetirement(ctx context.Context, ready, forceCompac
 				continue
 			}
 			wait = telemetryRetireInterval
+			// The actor log is its own file, so it goes first: a failure below
+			// does not starve it.
+			s.pruneActorContent(ctx)
 			start := time.Now()
 			ops, err := s.RetireTelemetry(ctx, time.Now().UTC())
 			if err != nil {

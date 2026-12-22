@@ -17,7 +17,8 @@ package store
 //     (docs/design/bounding-the-guest-store-2026-11-14.md, amended by K7 R1,
 //     2026-12-08): the newest runMemoryKeepPerAgent completed or passivated
 //     runs of every document custodian's agent keep their entries while they
-//     finished less than runMemoryCarryMaxAge before the pass (30 days; a run
+//     finished less than runMemoryCarryMaxAge before the pass (7 days since
+//     2026-12-22, 30 before; a run
 //     whose record has no finished, updated or created time at all is not
 //     judged old). An older slot is released by the ordinary rules, but only
 //     if every older run of the agent that holds carry entries is released
@@ -105,17 +106,22 @@ var (
 	// runMemoryCarryMaxAge is how long after it finished a carry slot keeps its
 	// entries: the newest runMemoryKeepPerAgent completed runs of a document
 	// custodian's agent were kept whatever their age (2.1 million of the
-	// paper's 4.39 million entries on 2026-12-07 were held by that rule alone).
+	// paper's 4.39 million entries on 2026-12-07 were held by that rule alone),
+	// then for 30 days, which still held 1,239,991 of 2,153,036 entries (58%)
+	// for runs 7 to 30 days old on 2026-12-22
+	// (docs/problems/paper-disk-growth-and-broken-wm-feedback-loops-2026-12-22.md).
 	// A slot whose run finished this long before the pass or longer takes no
-	// slot and is retired by the ordinary rules. The age is of the run's
-	// finish (runCarryFinishedAt), the carry order's own key, never of its
-	// newest entry, so a retired slot is never above a kept one in the carry
-	// order and the carry reader cannot fall through to an older run than the
-	// one the cap retired: a dormant agent that wakes finds no source and
-	// starts fresh. Thirty days is the no-record hold. The judgment is made by
-	// the live pass; the op it appends names the runs, so replay never judges
-	// age again.
-	runMemoryCarryMaxAge = 30 * 24 * time.Hour
+	// slot and is retired by the ordinary rules. At 7 days it equals
+	// runMemoryRetireWindow, so no finished run is held for its age alone past
+	// the window; what still holds an older run is keepCarrySourceSafe (an
+	// older run of the same agent that stays, such as a passivated one). The
+	// age is of the run's finish (runCarryFinishedAt), the carry order's own
+	// key, never of its newest entry, so a retired slot is never above a kept
+	// one in the carry order and the carry reader cannot fall through to an
+	// older run than the one the cap retired: a dormant agent that wakes finds
+	// no source and starts fresh. The judgment is made by the live pass; the
+	// op it appends names the runs, so replay never judges age again.
+	runMemoryCarryMaxAge = 7 * 24 * time.Hour
 	// runMemoryRetireKeepKinds are the kinds that outlive their run.
 	runMemoryRetireKeepKinds = []string{"rlm_inbox_cursor"}
 )

@@ -835,6 +835,7 @@ func Run() {
 			// The side table's online check starts after the runtime: never on
 			// the boot path (docs/archive/problems/store-hot-reads-need-a-rollback-safe-side-table-2026-10-21.md).
 			db.StartDerivedKeyValidation(ctx)
+			db.SetActorContentPruner(rt.PruneProcessedActorContent)
 			db.StartTelemetryRetirement(ctx, func() bool {
 				return (fileSyncService == nil || fileSyncService.HydrationSettled()) && db.TelemetryRetireOn(ctx, os.Getenv("CHOIR_OWNER_ID"))
 			}, func() bool { return db.CompactForceOn(ctx, os.Getenv("CHOIR_OWNER_ID")) })
@@ -864,6 +865,7 @@ func Run() {
 		}
 		runtimeServing.Store(true)
 		db.StartDerivedKeyValidation(ctx)
+		db.SetActorContentPruner(rt.PruneProcessedActorContent)
 		db.StartTelemetryRetirement(ctx, func() bool {
 			return (fileSyncService == nil || fileSyncService.HydrationSettled()) && db.TelemetryRetireOn(ctx, os.Getenv("CHOIR_OWNER_ID"))
 		}, func() bool { return db.CompactForceOn(ctx, os.Getenv("CHOIR_OWNER_ID")) })

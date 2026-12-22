@@ -13,7 +13,7 @@ import (
 )
 
 // K7 R1: a store that has run the daily retirement passes (telemetry retire
-// ops, run-memory retire ops with the 30-day carry-slot cap) is rebuilt from
+// ops, run-memory retire ops with the 7-day carry-slot cap) is rebuilt from
 // its tape the way the product rebuilds one (the replay probe), and the real
 // witness (LiveStoreWitness, the extractor the checkpoint, the replay probe and
 // the snapshot all use) of the rebuilt store equals the live one's, with
@@ -78,8 +78,8 @@ func TestRetentionPassesLeaveARebuildFromTheTapeWitnessEqual(t *testing.T) {
 	live := deskmanifest.DocumentInbox("document-live")
 	seedRun("dm-1", dormant, 100*day, 100*day)
 	seedRun("dm-2", dormant, 95*day, 95*day)
-	seedRun("lv-1", live, 20*day, 60*day) // finished inside the cap, entries old
-	seedRun("lv-2", live, 15*day, 15*day)
+	seedRun("lv-1", live, 6*day, 60*day) // finished inside the 7-day cap, entries old
+	seedRun("lv-2", live, 5*day, 5*day)
 	seedRun("wk-1", "worker-1", 40*day, 40*day)
 	// A completed run past the cap above an older passivated run: the cap must
 	// not hand the carry to the older one.

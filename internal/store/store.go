@@ -92,6 +92,9 @@ func sanitizeStoreText(value string) string {
 type Store struct {
 	db     *sql.DB
 	readDB *sql.DB
+	// actorContentPruner is the retirement wake's actor log step
+	// (SetActorContentPruner).
+	actorContentPruner func(context.Context) (int64, error)
 	// corpusdSource reads the guest's corpusd request counts, and
 	// tapeSummary logs the hourly tape write summary (tape_write_counters.go).
 	corpusdSource atomic.Pointer[func() map[string]int64]

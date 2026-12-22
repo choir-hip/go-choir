@@ -695,6 +695,21 @@ func (a *Adapter) Stop() {
 	}
 }
 
+// processedActorContentAge is how long a processed update keeps its content;
+// processedActorContentBatch and processedActorContentPause pace the writes.
+const (
+	processedActorContentAge   = 7 * 24 * time.Hour
+	processedActorContentBatch = 500
+	processedActorContentPause = 250 * time.Millisecond
+)
+
+// PruneProcessedActorContent blanks the content of actor updates processed
+// more than 7 days ago, in small batches, keeping every row
+// (actor.SQLiteLog.PruneProcessedContent). The store's retirement wake runs it.
+func (a *Adapter) PruneProcessedActorContent(ctx context.Context) (int64, error) {
+	return a.log.DrainProcessedContent(ctx, time.Now().UTC().Add(-processedActorContentAge), processedActorContentBatch, processedActorContentPause)
+}
+
 // actorLogPath derives the actor log SQLite file path from the store path.
 func actorLogPath(storePath string) string {
 	dir := filepath.Dir(storePath)

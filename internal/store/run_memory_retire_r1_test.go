@@ -678,6 +678,7 @@ func TestCensusCountsWhatWasApplied(t *testing.T) {
 // RR2-S4: a run with nothing the carry can use (message, compaction) is no
 // source and takes no slot, whatever else it holds.
 func TestRunWithOnlyReceiptsIsNoCarrySource(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	ctx := context.Background()
 	h := newTapeHarness(t)
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
@@ -997,6 +998,7 @@ func putRunState(t *testing.T, h *tapeHarness, runID, agentID string, state type
 // before the third is reached in pass 1; between the passes the first
 // slot-holder stops being a carry source; the third must then be protected.
 func TestWakeSlotsFollowTheStateOfEveryPass(t *testing.T) {
+	carryCapPastTheFixtures(t)
 	for _, tc := range []struct {
 		name     string
 		first    types.RunState

@@ -342,8 +342,8 @@ func TestRunMemoryCarryCapRetiresDormantSlotsOnly(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
 	cap := runMemoryCarryMaxAge
-	if cap <= runMemoryRetireWindow || cap > 90*day {
-		t.Fatalf("the cap is %s: it must outlast the retire window and stay a bounded age", cap)
+	if cap < runMemoryRetireWindow || cap > 90*day {
+		t.Fatalf("the cap is %s: it must not undercut the retire window and must stay a bounded age", cap)
 	}
 	// dormant: both slots past the cap.
 	memSeedLifecycle(t, h, "owner-1", "dm-1", docAgent("dm"), types.RunCompleted, cap+20*day, cap+20*day, now)
@@ -550,8 +550,9 @@ func TestRetireTelemetryBoundsRowsPerOp(t *testing.T) {
 }
 
 // E: the cap is keyed on the run's finish, not on its entries, in both
-// directions; a slot exactly at the cap is retired (">=": at 30 days it is no
-// longer less than 30 days old) and one a second inside it stays.
+// directions. At 7 days the cap equals the retire window, which keeps a run
+// finished exactly that long ago; a second past it the run is retired and a
+// second inside it stays.
 func TestRunMemoryCarryCapIsKeyedOnTheRunsFinish(t *testing.T) {
 	ctx := context.Background()
 	withRetireKnobs(t)
@@ -559,21 +560,22 @@ func TestRunMemoryCarryCapIsKeyedOnTheRunsFinish(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
 	cap := runMemoryCarryMaxAge
-	// finished 20 days ago (inside the cap), entries 60 days old: kept. An
+	// finished 5 days ago (inside the cap), entries 60 days old: kept. An
 	// implementation keyed on entry age retires it.
-	memSeedLifecycle(t, h, "owner-1", "fa-1", docAgent("fa"), types.RunCompleted, 20*day, 60*day, now)
-	// finished past the cap, entries 20 days old (outside the 7-day window):
+	memSeedLifecycle(t, h, "owner-1", "fa-1", docAgent("fa"), types.RunCompleted, cap-2*day, 60*day, now)
+	// finished past the cap, entries 20 days old (outside the window):
 	// retired. An implementation keyed on entry age keeps it.
 	memSeedLifecycle(t, h, "owner-1", "fb-1", docAgent("fb"), types.RunCompleted, cap+30*day, 20*day, now)
 	memSeedLifecycle(t, h, "owner-1", "fb-2", docAgent("fb"), types.RunCompleted, cap+25*day, 19*day, now)
 	// the boundary, with entries as old as the finish.
-	memSeedLifecycle(t, h, "owner-1", "ed-at", docAgent("edat"), types.RunCompleted, cap, cap, now)
+	memSeedLifecycle(t, h, "owner-1", "ed-at", docAgent("edat"), types.RunCompleted, cap, cap+time.Hour, now)
+	memSeedLifecycle(t, h, "owner-1", "ed-past", docAgent("edpast"), types.RunCompleted, cap+time.Second, cap+time.Hour, now)
 	memSeedLifecycle(t, h, "owner-1", "ed-in", docAgent("edin"), types.RunCompleted, cap-time.Second, cap-time.Second, now)
 	got, c, err := h.store.selectRunMemory(ctx, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"ed-at", "fb-1", "fb-2"}
+	want := []string{"ed-past", "fb-1", "fb-2"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("selected %v, want %v (census %+v)", got, want, c.Dispositions)
 	}

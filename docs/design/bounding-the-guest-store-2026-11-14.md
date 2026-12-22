@@ -84,8 +84,9 @@ rule after R-1, docs/problems/run-memory-retirement-keeps-nearly-everything-
    and that hold a `message` or `compaction` entry, ordered by `FinishedAt`, else
    `UpdatedAt`, else `CreatedAt`, then run id, by the same helpers
    `LatestActorRunMemoryEntries` uses (`run_memory_carry.go`), keep their
-   entries while they finished less than 30 days before the pass
-   (`runMemoryCarryMaxAge`, K7 R1, 2026-12-08: it was "whatever their age"; a
+   entries while they finished less than 7 days before the pass
+   (`runMemoryCarryMaxAge`: "whatever their age" until K7 R1, 2026-12-08, then
+   30 days until 2026-12-22; a
    passivated run is still kept by the passivated rule). A failed, cancelled or
    record-less run takes no
    slot; a record that does not decode is protected. No other agent's run is
@@ -178,7 +179,7 @@ places rows can sit past the window:
    (`agentcore/runtime.go:3095-3115`), so every deploy adds to them, and the
    Texture reader itself takes the newest `completed` or `passivated` run
    (`store/run_memory.go:329`), so passivated is a normal end state.
-2. The newest 2 runs of every agent, forever, however old (rule 3; since 2026-12-08 completed ones only while they finished under 30 days ago, see rule 3). Texture
+2. The newest 2 runs of every agent, forever, however old (rule 3; since 2026-12-08 completed ones only while they finished under 7 days ago, see rule 3). Texture
    documents each have their own agent, and each wake copies the whole
    conversation tail into a new run, so a dormant document keeps two full
    conversations. The reader that needs this is the document custodian only

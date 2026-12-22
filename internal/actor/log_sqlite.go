@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -15,6 +16,9 @@ import (
 type SQLiteLog struct {
 	db     *sql.DB
 	readDB *sql.DB
+	// pruneAfterRowID is where the next PruneProcessedContent call looks from.
+	// Zero starts over.
+	pruneAfterRowID atomic.Int64
 }
 
 // SetReadDB routes read-only queries to db, a WAL read pool over the same
@@ -590,6 +594,90 @@ func (l *SQLiteLog) PruneMailboxes(ctx context.Context, mailboxIDs []string) (bo
 		return false, fmt.Errorf("actor log prune commit: %w", err)
 	}
 	return changed, nil
+}
+
+// PruneProcessedContent blanks the content of at most batchLimit updates
+// processed before olderThan and returns how many it blanked. No row is ever
+// deleted: update_id is the replay-dedup key and RedriveFamilyStatus counts a
+// family's rows. Nothing reads a processed update's content (Unprocessed is
+// the one reader of content, and it takes processed_at IS NULL rows only).
+//
+// This log is a local file and is not on the tape, so blanked content cannot
+// be recovered from it; the tape still holds the original records.
+//
+// The search runs on the read pool, so it does not hold the one writer; the
+// write names rows by rowid. Successive calls walk up the table and start
+// over after a call that finds fewer than batchLimit rows, so a drain reads
+// the table once, not once a batch. SQLite keeps the freed pages for reuse;
+// the file does not shrink (the log has no auto_vacuum).
+func (l *SQLiteLog) PruneProcessedContent(ctx context.Context, olderThan time.Time, batchLimit int) (int64, error) {
+	if batchLimit <= 0 {
+		return 0, fmt.Errorf("actor log prune content: batch limit %d must be positive", batchLimit)
+	}
+	cutoff := olderThan.UTC()
+	rows, err := l.reader().QueryContext(ctx, `
+SELECT rowid FROM actor_updates
+WHERE rowid > ? AND processed_at IS NOT NULL AND processed_at < ? AND content != ''
+ORDER BY rowid LIMIT ?`, l.pruneAfterRowID.Load(), cutoff, batchLimit)
+	if err != nil {
+		return 0, fmt.Errorf("actor log prune content: select: %w", err)
+	}
+	defer rows.Close()
+	args := []any{cutoff}
+	var last int64
+	for rows.Next() {
+		if err := rows.Scan(&last); err != nil {
+			return 0, fmt.Errorf("actor log prune content: scan: %w", err)
+		}
+		args = append(args, last)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("actor log prune content: select: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, fmt.Errorf("actor log prune content: select: %w", err)
+	}
+	found := len(args) - 1
+	var blanked int64
+	if found > 0 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", found), ",")
+		res, err := l.db.ExecContext(ctx, `
+UPDATE actor_updates SET content = ''
+WHERE processed_at IS NOT NULL AND processed_at < ? AND content != '' AND rowid IN (`+marks+`)`, args...)
+		if err != nil {
+			return 0, fmt.Errorf("actor log prune content: update: %w", err)
+		}
+		if blanked, err = res.RowsAffected(); err != nil {
+			return 0, fmt.Errorf("actor log prune content: count: %w", err)
+		}
+	}
+	if found < batchLimit {
+		last = 0
+	}
+	l.pruneAfterRowID.Store(last)
+	return blanked, nil
+}
+
+// DrainProcessedContent runs PruneProcessedContent until a batch comes back
+// short, resting pause between batches so the dispatcher's writes get the
+// writer. It returns the rows blanked.
+func (l *SQLiteLog) DrainProcessedContent(ctx context.Context, olderThan time.Time, batchLimit int, pause time.Duration) (int64, error) {
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		n, err := l.PruneProcessedContent(ctx, olderThan, batchLimit)
+		total += n
+		if err != nil || n < int64(batchLimit) {
+			return total, err
+		}
+		select {
+		case <-ctx.Done():
+			return total, ctx.Err()
+		case <-time.After(pause):
+		}
+	}
 }
 
 // UnprocessedSample is one unprocessed actor update, for the "what is owed"
