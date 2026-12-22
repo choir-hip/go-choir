@@ -8,6 +8,8 @@
 // source again, and a declared event on a Contract node: docs/reference/exact/native-modules.md, "Out (Swift to the UI)"). Sign-out is
 // started by a Contract action, so shared code can lead and call native once; no hook is needed, and no shared store can be missed by a
 // native list. The drift guard in account.test.ts (S4) fails when a shared module keeps a path no wipe here covers.
+// A browser's cookie session (Exact Web, api.ts `webCookieMode`) has no native half: its sign-out is POST /auth/logout and the same shared wipes, and the
+// session answers the same three states, so `reconcile` wipes on another account or an ended session and never on a transient answer.
 // Signing in is shared code (app-signin.ts); the key is an Exact secret that this module reads only at sign-out (to revoke the key it lets go of, never logged or moved).
 //
 // ONE FUNCTION decides what a launch and the end of every sign-out do about the account's data (`reconcile`, below): three facts in, one action out.
@@ -43,7 +45,7 @@ import { wipeSteer, STEER_FILE } from './steer.ts';
 import { wipeRadio, SHEET_FILE, SHEET_BAD_FILE, PLACE_FILE } from './radio-bridge.ts';
 import { DEMO_MARKER } from './demo-leftovers.ts';
 import { lap } from './lap.ts';
-import { credentialsAbsent, accountGeneration, announceGeneration, authedJSON, authedURL, forgetCredentials, nextGeneration, resetSession, beginSignOut, abortSignOut, keyState, nativeLater, HTTPError, type KeyState } from './api.ts';
+import { credentialsAbsent, accountGeneration, announceGeneration, authedJSON, authedURL, forgetCredentials, nextGeneration, resetSession, beginSignOut, abortSignOut, keyState, webCookieMode, logoutWebSession, webAccountChanges, nativeLater, HTTPError, type KeyState } from './api.ts';
 import { forgetOldCopy } from './mail-store.ts';
 import { keepKey, KEY_ID_NAME, KEY_NAME } from './app-signin.ts';
 import { wipePicks, PICKS_FILE } from './edition-picks.ts';
@@ -256,6 +258,8 @@ async function sharedWipeThen(storage: Storage | undefined, store: Store | undef
 /** The one function: read the three facts, decide, act. Run at launch (`settleAccount`) and at the end of every sign-out attempt. */
 export async function reconcile(storage: Storage | undefined, store: Store | undefined, native: Native, seen?: { keyError: boolean }): Promise<Reconciled> {
   if (!storage) return { action: 'nothing', failed: [] };
+  // A browser has no native account stores: the shared stores are the whole account.
+  if (await webCookieMode()) native = { signOut: async () => true, wipe: async () => true };
   for (let round = 0; round < 2; round++) {
     const k = await keyState();
     if (k.error && seen) seen.keyError = true;          // the native read threw (a let-go answer's call is refused so): the caller does not take "nothing" as this launch's answer
@@ -411,6 +415,7 @@ async function signOutInner(
   storage: Storage | undefined, store: Store | undefined, native: SignOutNative | null | undefined,
   opts: { wipes?: Wipe[]; deadlineMs?: number; crash?: (step: string) => void; revoke?: RevokeHeld; held?: HeldKey | null; platform?: string } = {},
 ): Promise<Omit<SignOutResult, 'epoch'>> {
+  if (await webCookieMode()) return webSignOut(storage, store, opts.wipes);
   if (!native || native.available === false) return { done: false, failed: '', message: 'Sign-out needs the app’s own module, which is not here. Nothing was changed.' };
   const sharedOnly = opts.platform === 'android' || !(await accountStores(native));
   const step = opts.crash ?? ((): void => undefined);
@@ -474,12 +479,25 @@ async function signOutInner(
   return { done: true, failed: failed.join(','), message: `Signed out, but these could not be cleared yet: ${failed.join(', ')}. They will be cleared the next time the app starts.${note ? ' ' + note : ''}` };
 }
 
+/** Sign-out of a browser's cookie session: the marker, the server's logout, then the shared wipes. A logout that did not answer keeps the marker and
+ * wipes nothing; the next launch decides by the session (still there: the marker goes; gone: the wipe is finished). */
+async function webSignOut(storage: Storage | undefined, store: Store | undefined, wipes_?: Wipe[]): Promise<Omit<SignOutResult, 'epoch'>> {
+  if (!(await mark(storage, PENDING_FILE, signoutToken()))) return { done: false, failed: '', message: 'Sign-out did not start. Try again.' };
+  await beginSignOut();
+  if (!(await logoutWebSession())) { abortSignOut(true); return { done: false, failed: '', message: 'Sign-out did not finish. Try again.' }; }
+  const failed = [...(await wipeAll(storage, store, wipes_ ?? DATA_WIPES)), ...(wipes_ ? [] : await leftovers(storage))];
+  abortSignOut(true);        // the cookies are gone: nothing is left to hold sealing off for
+  if (failed.length === 0) { await removeFile(storage, STAMP_FILE); await removeFile(storage, PENDING_FILE); return { done: true, failed: '', message: '' }; }
+  return { done: true, failed: failed.join(','), message: `Signed out, but these could not be cleared yet: ${failed.join(', ')}. They will be cleared the next time the app starts.` };
+}
+
 // The launch's settle is shared as a VALUE, never as a kept promise (docs/problems/shared-settle-promise-fails-every-request-2026-11-25.md). Exact resumes every step of an async function under the answer that
 // called it, and refuses a timer, a fetch or a native call once that answer is let go (asked again with new arguments): a run another answer started can end refused, and a kept promise would carry
 // that refusal to every later answer for the life of the process. So: a run that rejects is not kept, a run whose key read threw is not taken by another answer as the launch's answer, and the run
 // arms no timer of its own (the pending-revoke retry is bounded by its requests' `exactTimeout`). While a run is in flight a later answer waits on it (one reconcile at a time: the wipes run once).
 type SettleRun = { result: Reconciled; sure: boolean; counted?: boolean };
 let settledValue: Reconciled | null = null;
+let settledChanges = 0;                             // the browser-session account the held value was made under (api.ts `webAccountChanges`)
 let settlingKnown: boolean | null = null;   // whether the in-flight settle run knew the platform
 let settling: Promise<SettleRun> | null = null;
 let settleEpoch = 0;
@@ -500,7 +518,7 @@ async function settleRun(storage: Storage | undefined, store: Store | undefined,
 /** The first answer after a launch waits for this: it is `reconcile` with the app module's native ops, once per launch (and again after `adoptKey`). */
 export async function settleAccount(storage: Storage | undefined, store: Store | undefined, native: Native = nativeOf(nativeLater()), opts: { platformKnown?: boolean } = {}): Promise<Reconciled> {
   for (;;) {
-    if (settledValue) return settledValue;
+    if (accountSettled()) return settledValue!;
     const epoch = settleEpoch;
     // A caller that knows the platform does not join a run that started without it; otherwise the run's
     // own knowledge decides whether a native failure may be cached.
@@ -521,13 +539,13 @@ export async function settleAccount(storage: Storage | undefined, store: Store |
       // A native half that failed before the platform was known may be Android's absent app module: do not
       // cache it; the next answer, after an account source names the platform, reconciles again.
       if (!known && out.result.failed.includes('native')) { if (mine) return out.result; continue; }
-      settledValue = out.result; unsureRuns = 0; return out.result;
+      settledValue = out.result; settledChanges = webAccountChanges(); unsureRuns = 0; return out.result;
     }
     if (mine) return out.result;                                                 // its own run, as before; not kept for the others
   }
 }
 /** Whether the launch's reconcile is held (settledValue set): app.ts then skips the per-answer native capability probe. */
-export const accountSettled = (): boolean => settledValue !== null;
+export const accountSettled = (): boolean => settledValue !== null && settledChanges === webAccountChanges();
 /** For tests. */
 export function resetSettled(): void { settledValue = null; settling = null; settlingKnown = null; unsureRuns = 0; settleEpoch += 1; }
 

@@ -9,7 +9,7 @@
 // Logs written from here carry counts and ids only, never a title.
 
 import { ORIGIN } from './app.ts';
-import { configuredOrigin } from './origin.ts';
+import { configuredOrigin, webCookieEligible } from './origin.ts';
 import { COMPUTER_ID_NAME, KEY_ID_NAME, KEY_NAME } from './app-signin.ts';
 import type { Storage } from './app.contract.d.ts';
 import { WORDS } from './words.ts';
@@ -97,6 +97,10 @@ export async function getJSON(path: string, query: Query = {}, timeoutMs?: numbe
 // binds the same interface with `bindNative`.
 // Where the key goes: only to ORIGIN (a path that is not a plain absolute path on it is refused before the key is read).
 // There is no refresh: the key is long-lived and the server answers 401 when it is revoked (the Swift client did the same).
+//
+// Exact Web in a browser has no key: a page on the API's own origin (origin.ts `webCookieEligible`) with no kept key is signed in by the web
+// client's HttpOnly cookies, which no code here can read. Such a request carries `credentials: 'include'` and no Authorization. The access cookie
+// lasts five minutes, so a 401 asks GET /auth/session once (it rotates the cookies) and repeats the request, as frontend/src/lib/auth.js does.
 
 /** The listener has no usable session: nothing was kept, or the server refused the key (401). Pages answer their sign-in state. */
 /** Why there is no session: `none` (no key), `locked` (the key exists but cannot be read yet: before the first unlock), `refused` (the server refused the key, a 401). Pages say a different thing for each. */
@@ -250,6 +254,64 @@ async function noSessionReason(): Promise<SignedOutReason> {
   try { const r = (await source.later({ op: 'keystate' })) as { state?: unknown; noStore?: unknown } | null | undefined; return r && r.state === 'unreadable' ? (r.noStore === true ? 'unknown' : 'locked') : r && r.state === 'absent' ? 'none' : 'unknown'; } catch { return 'unknown'; }       // a bridge that throws or says nothing: say so, never "sign in"
 }
 
+// ---- the browser's cookie session (Exact Web)
+
+/** The discovery key and the refused mark of the cookie session: never a SHA-256, so it can never equal a key's digest. */
+const WEB_SESSION = 'web-cookie';
+const WEB_TIMEOUT_MS = 8000;
+export type WebSession =
+  | { authenticated: true; userId: string; email: string }
+  | { authenticated: false; reason: 'none' }
+  | { authenticated: false; transient: true };
+
+/** The last account the cookie answered for (a digest, memory only), and how often it has become another one. */
+let webAccount = '';
+let webChanges = 0;
+/** Moves when the browser's session becomes another account's: account.ts then reconciles again. */
+export const webAccountChanges = (): number => webChanges;
+const webDigest = async (userId: string): Promise<string> => `${WEB_SESSION}:${await digestOf(`user:${userId}`)}`;
+
+/** True when requests are signed by the browser's cookie: a same-origin web page with no kept key. A store that cannot be read is not "no key". */
+export async function webCookieMode(): Promise<boolean> {
+  if (!webCookieEligible(apiOrigin())) return false;
+  try { return (await keptSession()) === null; } catch { return false; }
+}
+
+/** GET /auth/session. Only an explicit answer signs out: anything else (a deploy's 5xx, 429, no network, a body that is no answer) is `transient`. */
+export async function probeWebSession(): Promise<WebSession> {
+  const none: WebSession = { authenticated: false, reason: 'none' };
+  const transient: WebSession = { authenticated: false, transient: true };
+  const origin = apiOrigin();
+  if (!webCookieEligible(origin)) return none;
+  let status = 0;
+  let body: { authenticated?: unknown; user?: { id?: unknown; email?: unknown } | null } | null = null;
+  try {
+    const r = await fetch(`${origin}/auth/session`, { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'include', redirect: 'manual', exactTimeout: WEB_TIMEOUT_MS } as RequestInit);
+    status = r.status;
+    if (status === 200) body = JSON.parse(await r.text());
+  } catch { return transient; }
+  if (status === 401 || status === 403 || (status === 200 && body?.authenticated === false)) {
+    if (discovered?.digest === WEB_SESSION) discovered = null;
+    return none;
+  }
+  const userId = body?.authenticated === true && typeof body.user?.id === 'string' ? body.user.id : '';
+  if (userId === '') return transient;
+  const account = await webDigest(userId);
+  if (webAccount !== '' && webAccount !== account) { webChanges += 1; nextGeneration(); resetSession(); }
+  webAccount = account;
+  return { authenticated: true, userId, email: typeof body?.user?.email === 'string' ? body.user.email : '' };
+}
+
+/** POST /auth/logout: the server ends this browser's session and clears the cookies. False when it did not answer that it did. */
+export async function logoutWebSession(): Promise<boolean> {
+  const origin = apiOrigin();
+  if (!webCookieEligible(origin)) return false;
+  try {
+    const r = await fetch(`${origin}/auth/logout`, { method: 'POST', headers: { Accept: 'application/json' }, credentials: 'include', redirect: 'manual', exactTimeout: WEB_TIMEOUT_MS } as RequestInit);
+    return r.ok;
+  } catch { return false; }
+}
+
 /** The key and the computer id in ONE native read: a sign-out or a new sign-in between two reads cannot pair an old key with a new computer.
  * `null` means the source answered and there is no key. A read that is refused (the source says `unreadable`, or throws: a store read outside an answer, a Keychain locked before the first unlock) THROWS a
  * SignedOutError of reason `locked` or `unknown`, never `none`: a failed read is not "signed out". Callers that must not act on an unknown catch it and do nothing. */
@@ -315,8 +377,9 @@ export async function refreshSealBlock(): Promise<void> {
 export async function accountId(): Promise<string | null> {
   try {
     const s = await keptSession();
-    if (!s) return null;
-    const id = s.computerId !== '' ? s.computerId : (discovered && discovered.digest === (await digestOf(s.key)) ? discovered.id : '');
+    if (!s && !webCookieEligible(apiOrigin())) return null;
+    const digest = s ? await digestOf(s.key) : WEB_SESSION;
+    const id = s && s.computerId !== '' ? s.computerId : (discovered?.digest === digest ? discovered.id : '');
     return id === '' ? null : (await digestOf(`computer:${id}`)).slice(0, 24);
   } catch { return null; }
 }
@@ -365,13 +428,16 @@ async function digestOf(key: string): Promise<string> {
 
 function scrub(text: string, key: string): string { return key ? text.split(key).join('[key]') : text; }
 
+/** `key` is the Bearer key, or '' for the browser's cookie session (a kept key is never empty). */
 async function send(path: string, opts: Authed, accept: string, extra: Record<string, unknown> = {}): Promise<{ r: Response; key: string }> {
   if (!plainPath(path)) throw new Error('refused: a signed-in path is a plain absolute path on the server');
   const sess = await keptSession();
-  if (!sess) throw new SignedOutError('not signed in', await noSessionReason());
-  const key = sess.key;
-  if (blockedDigest !== null && (await digestOf(key)) !== blockedDigest) blockedDigest = null;      // another account signed in: a new session
-  const headers: Record<string, string> = { ...(opts.headers ?? {}), Accept: accept, Authorization: `Bearer ${key}` };
+  if (!sess && !webCookieEligible(apiOrigin())) throw new SignedOutError('not signed in', await noSessionReason());
+  const key = sess?.key ?? '';
+  if (sess && blockedDigest !== null && (await digestOf(key)) !== blockedDigest) blockedDigest = null;      // another account signed in: a new session
+  const headers: Record<string, string> = { ...(opts.headers ?? {}), Accept: accept };
+  if (sess) headers.Authorization = `Bearer ${key}`;
+  else { delete headers.Authorization; delete headers.authorization; }
   const method = opts.method ?? 'GET';
   let body: string | undefined;
   if (opts.body instanceof Uint8Array) {
@@ -379,24 +445,40 @@ async function send(path: string, opts: Authed, accept: string, extra: Record<st
     body = opts.body as unknown as string; headers['Content-Type'] = headers['content-type'] ?? headers['Content-Type'] ?? 'application/octet-stream'; delete headers['content-type'];
   } else if (opts.body !== undefined) { body = JSON.stringify(opts.body); headers['Content-Type'] = 'application/json'; }
   if (!path.startsWith('/auth/') && path !== STATUS_PATH) {
-    try { headers['X-Choir-Computer'] = await computerId(key, sess.computerId); } catch (e) { console.log(`api: computer id failed: ${e instanceof Error ? e.name : 'error'}`); throw e; }
+    try { headers['X-Choir-Computer'] = await computerId(key, sess?.computerId ?? ''); } catch (e) { console.log(`api: computer id failed: ${e instanceof Error ? e.name : 'error'}`); throw e; }
   }
-  const started = clock.ms > 0 ? clock.ms : 0;
   const reqGen = generation;
-  try {
-    const r = await fetch(authedURL(path, opts.query), { method, headers, body, exactTimeout: opts.timeoutMs ?? AUTHED_TIMEOUT_MS, redirect: 'manual', ...extra } as RequestInit);
-    noteHttp(method, path, r.status, started, r.ok ? 'ok' : 'http_error', reqGen);
-    return { r, key };
-  } catch (e) {
-    const timed = (e as { kind?: string } | null)?.kind === 'Timeout' || (e as { name?: string } | null)?.name === 'TimeoutError';
-    noteHttp(method, path, 0, started, timed ? 'timeout' : 'network', reqGen);
-    throw new Error(scrub(`${timed ? 'timeout' : 'network'}: ${e instanceof Error ? e.message : 'request failed'}`, key));
+  const ask = async (): Promise<Response> => {
+    const started = clock.ms > 0 ? clock.ms : 0;
+    try {
+      const r = await fetch(authedURL(path, opts.query), { method, headers, body, exactTimeout: opts.timeoutMs ?? AUTHED_TIMEOUT_MS, redirect: 'manual', ...(sess ? {} : { credentials: 'include' }), ...extra } as RequestInit);
+      noteHttp(method, path, r.status, started, r.ok ? 'ok' : 'http_error', reqGen);
+      return r;
+    } catch (e) {
+      const timed = timedOut(e);
+      noteHttp(method, path, 0, started, timed ? 'timeout' : 'network', reqGen);
+      throw new Error(scrub(`${timed ? 'timeout' : 'network'}: ${e instanceof Error ? e.message : 'request failed'}`, key));
+    }
+  };
+  let r = await ask();
+  if (!sess && r.status === 401 && (await youtubeCode(path, r.clone())) === '') {
+    const s = await probeWebSession();
+    if (!s.authenticated && 'transient' in s) throw new SignedOutError('the session could not be checked', 'unknown');
+    if (reqGen !== generation) throw new SignedOutError('signed out while the request was in flight');
+    if (s.authenticated) r = await ask();       // once: the cookies were rotated
   }
+  return { r, key };
+}
+
+/** A 401 that carries a `youtube_*` code (revoked, expired, not connected) is the Google grant's answer on /api/platform/youtube/*, not a refusal of the Choir session. */
+async function youtubeCode(path: string, r: Response): Promise<string> {
+  if (!path.startsWith('/api/platform/youtube/')) return '';
+  try { const o = JSON.parse(await r.text()); return o && typeof o.error === 'string' && /^youtube_[a-z_]{1,40}$/.test(o.error) ? o.error : ''; } catch { return ''; }
 }
 
 async function computerId(key: string, kept: string): Promise<string> {
   if (kept) return kept;
-  const digest = await digestOf(key);
+  const digest = key === '' ? WEB_SESSION : await digestOf(key);
   if (discovered && discovered.digest === digest) return discovered.id;
   if (discovering && discovering.digest !== digest) discovering = null;
   if (!discovering) {
@@ -435,13 +517,15 @@ export const hasNativeHandle = (): boolean => !!reader && reader.available !== f
 export const hasCredentialSource = (): boolean => { const c = credentials(); return !!c && c.available !== false; };
 async function check(r: Response, path: string, key: string): Promise<void> {
   if (r.ok) { if (rejected !== '') { rejected = ''; rejectedSeq += 1; } return; }                                // the server took the key again: it is no longer refused
-  // A 401 that carries a `youtube_*` code (revoked, expired, not connected) is the Google grant's answer on /api/platform/youtube/*, not a refusal of the Choir key: it never marks the key refused.
+  // The Google grant's 401 never marks the key or the session refused.
   if (r.status === 401 && path.startsWith('/api/platform/youtube/')) {
-    let code = '';
-    try { const o = JSON.parse(await r.text()); if (o && typeof o.error === 'string') code = o.error; } catch { /* no body */ }
-    if (/^youtube_[a-z_]{1,40}$/.test(code)) throw new HTTPError(401, `HTTP 401: ${code}`);
+    const code = await youtubeCode(path, r);
+    if (code !== '') throw new HTTPError(401, `HTTP 401: ${code}`);
   }
-  if (r.status === 401) { try { const d = await digestOf(key); if (d !== rejected) { rejected = d; rejectedSeq += 1; } } catch { /* the digest is a convenience */ } throw new SignedOutError('the key was refused; sign in again', 'refused'); }
+  if (r.status === 401) {
+    try { const d = key === '' ? WEB_SESSION : await digestOf(key); if (d !== rejected) { rejected = d; rejectedSeq += 1; } } catch { /* the digest is a convenience */ }
+    throw new SignedOutError(key === '' ? 'not signed in' : 'the key was refused; sign in again', 'refused');
+  }
   let msg = '';
   try { const o = JSON.parse(await r.text()); if (o && typeof o.error === 'string') msg = scrub(o.error, key).slice(0, 200); } catch { /* the server's string only; never the body */ }
   const retry = Number(r.headers.get('retry-after'));
@@ -502,8 +586,19 @@ export async function authedToFile(path: string, dest: string, storage: Storage 
 
 export type KeyState = 'present' | 'absent' | 'unreadable';
 /** The stored sign-in key as THREE answers (review 2026-11-19, auth round 2): `present` (with the SHA-256 of the key), `absent` (the Keychain answered item-not-found) or
- * `unreadable` (locked before the first unlock, any other status, no native module, a bridge error). Read only. `unreadable` is never "signed out". */
+ * `unreadable` (locked before the first unlock, any other status, no native module, a bridge error). Read only. `unreadable` is never "signed out".
+ * On a same-origin web page with no kept key the same three answers come from the cookie session: authenticated, not, or could not be asked. */
 export async function keyState(): Promise<{ state: KeyState; digest: string; error?: boolean; noStore?: boolean }> {
+  const kept = await storedKeyState();
+  if (kept.state === 'present' || !webCookieEligible(apiOrigin())) return kept;
+  const source = credentials();
+  if (kept.state === 'unreadable' && source && source.available !== false) return kept;
+  const s = await probeWebSession();
+  if (s.authenticated) return { state: 'present', digest: await webDigest(s.userId) };
+  return 'transient' in s ? { state: 'unreadable', digest: '', error: true } : { state: 'absent', digest: '' };
+}
+
+async function storedKeyState(): Promise<{ state: KeyState; digest: string; error?: boolean; noStore?: boolean }> {
   const none = { state: 'unreadable' as KeyState, digest: '' };
   const source = credentials();
   if (!source || source.available === false) return none;
@@ -520,7 +615,7 @@ export async function keyState(): Promise<{ state: KeyState; digest: string; err
 /** For tests: forget what was discovered. */
 export function resetSession(): void { discovered = null; discovering = null; }
 /** For tests: the generation and the rest as a fresh process has them. */
-export function resetSeam(): void { resetSession(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; }
+export function resetSeam(): void { resetSession(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; webAccount = ''; webChanges = 0; }
 
 /** The computer id today's sign-in kept in the Keychain, or null when there is none (the Account screen names it when the key answers none). REJECTS with a SignedOutError `unknown` when the read was refused or malformed: its one caller (settings.ts settingsAccount) catches that and shows no id. */
 export async function keptComputerId(): Promise<string | null> { return keptItem('computer-id'); }

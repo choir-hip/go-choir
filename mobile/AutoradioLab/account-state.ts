@@ -1,7 +1,7 @@
 // What the app says about the account, from the facts: the stored key as three answers (api.ts keyState), whether the server refused it (a 401), and whether there is anywhere to read a key from (the secret store of an answer). One list of words (words.ts). "Unreadable" is NOT signed out: a key that cannot be read yet (locked before the first unlock) says "Unlock your phone to continue", offers no
 // sign-in and wipes nothing (account.ts reconcile never wipes on unreadable); the contract re-asks it when the app comes back to the front and every few seconds while locked, so it cannot stick.
 // A bridge error, or no answer from a native package yet, is "unknown": nothing is shown. A host with no secret store at all cannot sign in: "noSignIn", no button.
-import { keyState, hasCredentialSource, rejectedDigest, ORIGIN } from './api.ts';
+import { keyState, hasCredentialSource, rejectedDigest, webCookieMode, ORIGIN } from './api.ts';
 import { WORDS } from './words.ts';
 import { APP_ID } from './app-id.ts';
 import { passkeySupport } from './app-signin.ts';
@@ -21,9 +21,12 @@ export async function choirAuthState(): Promise<ChoirAuthState> {
  * the contract already holds (`hc.mode`, decided in host.ts after its bounded wait): "none" (no native package: no sign-in here), "native", or "" (not decided yet). This source never waits itself
  * (a wait in a data source the bake cannot see through fails the build: "the answer is pending on nothing"): with no handle and no decision it answers unknown, which renders nothing. */
 export async function accountState(_tick: string, top = '', host = '', platform = '', appId = APP_ID): Promise<AccountView> {
-  if (!hasCredentialSource()) return host === 'none' ? view('noSignIn', WORDS.noSignIn, '') : view('unknown', '', '');
+  // A browser's cookie session (api.ts `webCookieMode`) needs no key store and no native host.
+  const web = await webCookieMode();
+  if (!web && !hasCredentialSource()) return host === 'none' ? view('noSignIn', WORDS.noSignIn, '') : view('unknown', '', '');
   const k = await keyState();
   if (k.error || (k.state === 'unreadable' && k.noStore)) return view('unknown', '', '');      // a refusal for want of a store is not a locked phone
+  if (web) return k.state === 'present' ? view('signedIn', '', '') : view('noSignIn', '', '');      // signed out here has no line and no action: signing in is on the web site
   // A build that cannot make a passkey says so, plainly, instead of offering a sign-in that fails: `platform` is exactPage().platform, `appId` this build's id (app-id.ts).
   const support = passkeySupport(appId, platform);
   const noPasskey = (): AccountView => view('noPasskey', support === 'android' ? WORDS.noPasskeyAndroid : WORDS.noPasskeyApp, '');

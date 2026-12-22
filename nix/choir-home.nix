@@ -633,7 +633,7 @@ in
           # replaces it must do too.
           compression = {
             encodings = [ "zstd" "gzip" ];
-            contentTypes = [ "application/json*" "text/html*" "text/css*" "text/javascript*" "application/javascript*" "image/svg+xml*" ];
+            contentTypes = [ "application/json*" "text/html*" "text/css*" "text/javascript*" "application/javascript*" "image/svg+xml*" "application/wasm*" "application/vnd.exact.plan*" "text/wgsl*" ];
             neverWhenRequestAccepts = "text/event-stream";
           };
           streaming = "Server-sent events (Accept: text/event-stream) and WebSocket upgrades pass unbuffered and uncompressed; the edge must not hold response headers or buffer the body of a stream.";
@@ -782,6 +782,10 @@ in
               header Content-Type text/javascript*
               header Content-Type application/javascript*
               header Content-Type image/svg+xml*
+              # Exact Web (/exact/) payloads, as internal/proxy/exact_web.go types them.
+              header Content-Type application/wasm*
+              header Content-Type application/vnd.exact.plan*
+              header Content-Type text/wgsl*
             }
           }
           handle /auth/* {

@@ -57,6 +57,12 @@ function pageOrigin(): unknown {
   } catch { return undefined; }
 }
 
+/** True only for a web page whose own origin is the API's: the one place the browser's HttpOnly session cookie may be sent (api.ts). A native host has
+ * no page, so it is never true there; a preview or a local page, whose requests go to another origin, is not either. */
+export function webCookieEligible(api: string): boolean {
+  return validOrigin(pageOrigin()) === api;
+}
+
 /** True for a web page served from this machine with no API_BASE_URL baked: a developer's local run, which choir.news (no CORS header) does not answer. */
 export function localPageWithoutAPI(envBase: unknown = ENV_BASE, locationOrigin: unknown = pageOrigin()): boolean {
   const page = validOrigin(locationOrigin);
