@@ -9,6 +9,11 @@ making the ui will be v0 of the ui inside choir.news and autoradio 1 apps".
 
 ## What Choir Desk produces (owner, December 22)
 
+Choir Desk is the staging ground for [K24](../definitions/choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md).
+Prove notes, interactive briefings and efficient edits here before moving
+all desks to Exact and retiring Markdown Texture authoring. Previewing a
+repository file leaves its source unchanged.
+
 Choir Desk is to be a **Texture-producing desk**. A reader opens a document
 and gets an automatic Markdown preview in that window. The desk also prepares
 campaign briefings, reports from live telemetry and declarative `graph`

@@ -429,6 +429,14 @@ editorial account readers follow as the facts develop.
 
 ## What the four desks should learn together
 
+When [K24](choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md)
+reaches the live Autopaper Texture desk, design the cutover and desk learning
+together. Compare full news cycles against the same 10–16× target and spend.
+Trace tokens per story, compile and reducer failure rates, and revisions per
+story to distinct useful publications per hour. Check what readers see and
+Autoradio speaks. Feed failed attempts back into the next forecast and keep
+`scripts/check-live-paper-health` green throughout.
+
 The owner kept desk learning active on December 22. Judge it alongside the
 10–16× throughput goal. Compare distinct, independently supported stories
 per hour, duplicate openings, material updates, dropped work and forecast

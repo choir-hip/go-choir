@@ -82,6 +82,12 @@ metamission:
     status: working
     depends_on: []
     note: 'Delivery and Paper substrate (K23). Restore Capture Router progress first. Disk usage is 88.72%. Measure a sealed copy before moving cold data. Two of three unaided drill refreshes observed.'
+  - id: K24
+    path: docs/definitions/choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md
+    readiness: executable
+    status: pending
+    depends_on: [K19]
+    note: Prove Exact authoring in Choir Desk first. Coordinate the live Paper cutover with K9 at S4.
 start:
   captured_at: 2026-12-22T17:09Z
   source:
@@ -148,6 +154,10 @@ decisions_for_the_owner:
   options: as drafted; move the vault and backups later; other
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
+- on: 2026-12-22
+  decision: Add K24 to extend Exact Textures to every desk and retire Markdown authoring
+  said: >-
+      One more mission to the end of this: deprecating markdown based textures so they're all exact; from pure text notes to the most complex interactive ensembles of content. Rlms will of course need updated/optimized prompts and repls to make this smooth and token efficient. Choir desk is our staging ground before we cutover all texture desks, and give exact texture tools to the rest of the rlms — the cutover when it hits the paper becomes part of the throughput and learning codesign
 - on: 2026-12-22
   decision: Resolve D3 by parking Kobo and compute credits while keeping desk learning active
   said: 'Relayed owner decision. Kobo works well enough. Design desk learning and Paper throughput together and bring Exact Web, Choir Desk and live telemetry forward.'
@@ -385,6 +395,10 @@ and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/univer
   story-index cache (`b427430de`, deploying) are all landed. Next: finish
   Slices 1b–5, wire deterministic `ProduceBeatIndexAt` + v2 story Textures, and
   Yaegi–Exact `TextureCheck`.
+- **K24 (Level 1), [Exact Textures everywhere](choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md).**
+  Build on K19 in [Choir Desk](../design/choir-desk-rlm-api-v0-2026-12-22.md).
+  Measure edits from notes to presentations before equipping every desk.
+  Cut over Autopaper with K9 and preserve historical reads and replay.
 - **K21 (Level 3), Free Tier & Onboarding:** [Free Tier and Onboarding](choir-free-tier-and-onboarding-2026-12-21.md).
   All four stations (O1 no-VM free-tier host split `c0d4f149a`, O2 device-aware
   model selection `889b502c5`, O3 signed-out local voice turns `17860f959`, O4
