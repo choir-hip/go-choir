@@ -120,7 +120,10 @@ not released [6][CH].
    source, or park, and records a forecast before acting. No intake management
    task is minted on a live arrival; Texture is woken with the held passages in
    its own lane. Management's `choir.Delegate` still opens tasks for residuals.
-   The legacy routers are still in the tree until WM11.
+   The legacy routers are still in the tree until WM11. On December 22,
+   large event reads and serial searches for single-source events blocked
+   corroborated news for over an hour. Check completed flushes as well as
+   guest health ([delivery mission](definitions/choir-delivery-and-paper-substrate-2026-12-22.md)).
 5. Texture, the sole writer of a story, writes a revision and ends the turn
    with Done, Wait, or a Cast to research [4][3].
 6. Research starts from the paper's graph (a host-built digest of up to 40
@@ -244,6 +247,10 @@ Not true, though a reader would assume it:
   decides what a deploy may touch [1].
 
 ## 3. The store, tape and snapshots [2]
+
+On 2026-12-22 the Paper guest's `state.db` measured 99.46 GiB (94.7% of
+guest files). Its volume was 88.72% used, 1.61 GiB below the 90% gate.
+`actor_wake_outbox` held 768,990 rows. Their share of bytes is unknown.
 
 Each computer has one `state.db`. Writes go through the appender
 (`internal/computerevent/appender.go`): pin the payload on the host,
@@ -702,6 +709,8 @@ One line each; source in brackets.
 - Changing self-development: `docs/design/selfdev-apply-and-revert-
   2026-11-06.md`; `internal/agentcore/freeze_candidate.go`;
   `self_development_standing_consensus.go` [5].
+- The [campaign](definitions/choir-campaign.md) parks Kobo and compute
+  credits as of December 22. Desk learning continues alongside Paper throughput.
 - Catching up on what changed: `docs/changes/`, then the campaign's now
   card and `docs/big-picture.md` [8][CH].
 - Checking a claim about "what exists": `docs/current-architecture.md`, but

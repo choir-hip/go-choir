@@ -15,7 +15,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine across one shared hypergraph primitive. As of 2026-12-22 14:15Z: WM0/WM1/WM4/WM9 proved; the 7-day lane-CI clock on d@e scores after 2026-12-24T04:02:10Z. LIVE on origin/main: prominence front loop (`0253e6a3d`; 12/30 front stories with `prominence: 0.5` at 12:46Z, 0 `friedrich-merz` sweep errors, claim 20261222T0745Z true), Paper disk relief (`ae6e46e72`, disk effect unscored), Choir Desk v0 (`b5328d527`), and `cmd/choir` default-computer selection (`e1d4d29e8`). UPDATE 17:09Z: WM10 + TE1 landed solo (`bcca62ac9`, red) and a boot-time stall it introduced was fixed (`d0ae2c171`, `wm_newsroom_bootstrap` 10ms); both deployed, `LIVE PAPER HEALTH: OK`, 0 legacy `management_task` intake runs, 22/30 front stories with prominence. Next: WM11 deletion after soak, then the rest of WM12.'
+    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine across one shared hypergraph primitive. As of 2026-12-22 14:15Z: WM0/WM1/WM4/WM9 proved; the 7-day lane-CI clock on d@e scores after 2026-12-24T04:02:10Z. LIVE on origin/main: prominence front loop (`0253e6a3d`; 12/30 front stories with `prominence: 0.5` at 12:46Z, 0 `friedrich-merz` sweep errors, claim 20261222T0745Z true), Paper disk relief (`ae6e46e72`, disk effect unscored), Choir Desk v0 (`b5328d527`), and `cmd/choir` default-computer selection (`e1d4d29e8`). UPDATE 17:09Z: WM10 + TE1 landed solo (`bcca62ac9`, red) and a boot-time stall it introduced was fixed (`d0ae2c171`, `wm_newsroom_bootstrap` 10ms); both deployed, `LIVE PAPER HEALTH: OK`, 0 legacy `management_task` intake runs, 22/30 front stories with prominence. Restore flushes first, then fix duplicate stories and measure learning across desks.'
   - id: K13
     path: docs/definitions/choir-exact3-simplex-local-autoradio-2026-12-19.md
     readiness: executable
@@ -55,9 +55,9 @@ metamission:
   - id: K20
     path: docs/definitions/choir-autocapital-compute-source-credits-2026-12-20.md
     readiness: executable
-    status: working
+    status: parked
     depends_on: []
-    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autocapital. C1 (shadow metering `autocapital_shadow_meter` in `control` DB, podcastworker journal hook, pure `internal/worldmachine/attribution.go`, `cmd/autocapital-shadow-report`, `scripts/measure-autocapital-ref`) LANDED at `18bfa7b36` (Seat 1 DeepSeek CLEAR, lane CI `50615242321` 30/30 green, Main CI `50617911219` 29/29 green) and PROVED LIVE on Node B: `87/87` exact-match rows against `go-choir-gateway` `inference succeeded` (`2,978,337` in / `116,849` out / `320,512` cached tokens, zero errors, zero balances/payouts). Next: run `autocapital-shadow-report` on a full trailing epoch for owner top-20 review and cross-host `measure-autocapital-ref`; C2/C3 stay pending behind C1 numbers + counsel. Level 4.'
+    note: 'Parked by the owner on 2026-12-22. Compute credits are on hold. Existing shadow metering remains in place.'
   - id: K21
     path: docs/definitions/choir-free-tier-and-onboarding-2026-12-21.md
     readiness: executable
@@ -67,9 +67,9 @@ metamission:
   - id: K17
     path: docs/definitions/choir-kobo-thin-client-and-autoradio-2026-12-20.md
     readiness: executable
-    status: working
+    status: parked
     depends_on: []
-    note: 'ACTIVE OVERNIGHT MISSION (owner, 2026-12-20): make the Kobo N365 as useful as possible with Choir, Autopaper-first as a physical newspaper. S0 (fresh-first ranking `67ce8fae5`), S2 (thin-client `/api/autoradio/thin/*` + `internal/speechcache` `7ee91f68d`), and HTML story attrs (`cf7c9835d`) are LIVE on staging. Kobo N365 (`yusefmosiah/oboe` `2485bd374`, deployed & running on N365 with custom `kobod` and auto-update disabled): Newspaper Mode V1 with inline links, 5-slot persistent bottom bar (`Prev|Stories|Related|Radio|Next`), horizontal swipe paging & back gesture, and `/thin/programme` Autoradio view. Still open on S3: on-device server speech playback, `/thin/queue` paging + ETag/304, and V0 clip relocation. Level 1/2.'
+    note: 'Parked by the owner on 2026-12-22. Kobo works well enough. Further reader polish and speech work can wait.'
   - id: K22
     path: docs/definitions/choir-test-efficacy-and-speed-2026-12-22.md
     readiness: executable
@@ -81,7 +81,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'Delivery and Paper substrate (orchestrator-authored 2026-12-22, owner ratification pending): deployment pipeline, rollback baseline, d@e self-development, CI SBOM acceptance, Paper SQLite and disk. LIVE on origin/main as of 17:09Z: ring walk (`54937272d`), split lock (`e5b97601c`), disk relief (`ae6e46e72`), Slice A (`63ff976ce`), Slice B (`526415f21`); baseline `d0ae2c171aad`; d@e refreshed unaided 2 of 3. Remaining: disk (87.9%), `actor_wake_outbox` (768,306 rows) and a third d@e deploy.'
+    note: 'Delivery and Paper substrate (K23). Restore Capture Router progress first. Disk usage is 88.72%. Measure a sealed copy before moving cold data. Two of three unaided drill refreshes observed.'
 start:
   captured_at: 2026-12-22T17:09Z
   source:
@@ -93,7 +93,7 @@ start:
   - '4 to 5 of 30 live front stories serve a real File photo (4 at 17:10Z) and 22 of 30 carry prominence.'
   - 'Autoradio 1 v1.1 is on the App Store (2026-12-21).'
   - 'P0 Live Paper Health Gate is live (`d5516f593`): `scripts/check-live-paper-health` gates every deploy and feature wave.'
-  - 'Live missions: K9, K13-K16 (Dec 19 tracks), K17, K18-K20, K21, K22 and K23, coordinated under docs/big-picture.md.'
+  - 'Live missions: K9, K13–K16, K18, K19 and K21–K23. Kobo and compute credits are parked.'
   worktrees:
   - path: .lane/trees/docs-campaign-and-html-surfaces
     status: clean
@@ -142,17 +142,16 @@ boundaries:
   - a calendar. The versions are an order of emphasis (owner, 2026-11-27).
   protected_surfaces: []
 decisions_for_the_owner:
-- id: D3
-  question: 'PROPOSAL awaiting ratification (Opus 5.6, 2026-12-22): focus the active sprint slots on six missions (K23, K9, K22, K19, K13, K16) and consider parking K14, K17 and K20 until those stabilize?'
-  why: Too many overlapping tracks slow every landing; it decides where builder time goes.
-  options: adopt; adopt with changes; keep every station active
-  default: keep every station as it is; nothing is parked or closed until the owner says so
 - id: D2
   question: Is the version table's reading of what each version needs correct, in particular that a price and a way to pay, the platform's secrets vault and backups in a third place are needed before 1.2?
   why: It decides which platform missions are authored next and how early.
   options: as drafted; move the vault and backups later; other
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
+- on: 2026-12-22
+  decision: Resolve D3 by parking Kobo and compute credits while keeping desk learning active
+  said: 'Relayed owner decision. Kobo works well enough. Design desk learning and Paper throughput together and bring Exact Web, Choir Desk and live telemetry forward.'
+  read_as: 'K17 and K20 are parked. K14 remains Autoradio desk learning. K9 measures what the four Paper desks learn against useful publication throughput.'
 - on: 2026-12-22
   decision: Make the 3-slice 10-100x test efficacy and speed redesign its own campaign mission (K22)
   said: '"ahhh, we should look into all of our tests. they take so much time. are they protecting us from bad code? not well enough. we can 10-100x our test efficacy, impact per line of code" and "tests 3 slice redesign need be its own mission; keep docs updated"'
@@ -245,7 +244,7 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'Delivery, Paper substrate and World Machine cutover landed. origin/main d0ae2c171 (2026-12-22 17:09Z) carries 63ff976ce, 03bb7ec31, 4d98d0f51, e67d355b4, 526415f21, bcca62ac9 and d0ae2c171.'
+  slice: 'Recover Paper delivery and reclaim disk space. Design desk learning alongside the 10–16× throughput target. Bring Exact Web and Choir Desk forward.'
   source_ref: origin/main d0ae2c171
   deploy_identity: 'staging and Paper VM d0ae2c171aad; rollback baseline d0ae2c171aad; Autoradio 1 v1.1 on the App Store.'
   candidate:
@@ -266,17 +265,17 @@ now:
     status: active
     evidence_refs: []
   decision:
-    what: 'Campaign active list is K9, K13-K23 (K12 and earlier graduated) in abstraction levels 0-4, governed by the P0 Live Paper Health Gate. Focusing on six missions is a proposal only (decision D3).'
+    what: 'Campaign active list follows the December 22 ruling on D3. Kobo and compute credits are parked. Desk learning remains active.'
     kind: architecture
     status: settled
     evidence_ref: docs/big-picture.md
     owner_ratification_ref: owner rulings 2026-12-19, 2026-12-20, 2026-12-21, and 2026-12-22
   belief:
-    believed_state: 'The Paper is healthy on d0ae2c171 with WM10 routing captures, prominence and a few real photos on the front, and a current rollback baseline; the disk is still above its warning line.'
-    main_uncertainty: 'Whether the Paper disk (87.9%) falls once run memory retires; whether WM10 holds over a longer soak; whether the lane-CI Brier clock clears on Dec 24.'
-    next_observation: 'Disk reading at 2026-12-22T20:00Z (claim 20261222T0756Z); live CaptureRoute and LearningRecord counts.'
-  blocker_or_risk: 'Paper disk 87.9% against a 90% failure line; most front stories show no image; `actor_wake_outbox` holds 768,306 rows; Matrix VMs built not deployed; Android parked; owner device QA of 1.1 fixes, 1.2 chat, 1.3 Takes and K21 onboarding still waits.'
-  next_action: '1) Score claim 20261222T0756Z at 20:00Z and bound `actor_wake_outbox`; 2) soak WM10, then WM11 deletion; 3) rest of WM12 and picture quality.'
+    believed_state: 'The earlier healthy check missed a later Capture Router stall. The rollback baseline advanced, but disk pressure increased.'
+    main_uncertainty: 'How quickly routing recovers and which tables occupy the most space.'
+    next_observation: 'Check flushes under load and disk usage, including the 20:00Z reading for claim 20261222T0756Z.'
+  blocker_or_risk: 'Corroborated news waited over an hour. Disk usage reached 88.72%, with 768,990 wake rows.'
+  next_action: 'Prove live recovery before feature work, then follow the delivery and learning plans below.'
 receipts: []
 ---
 
@@ -319,7 +318,7 @@ a higher level does not start by working around a broken lower one.
   full-screen Chatbox with text plus both voice modes (dictation and live
   voice) over the `<2B` local model, the Autoradio cloud desk, multi-agent and
   hybrid-encrypted Matrix addressing, and Scripta as a thin client of Choir.
-  K17's Kobo surfaces and K13's Exact 3 cutover sit here too.
+  Kobo surfaces (parked) and the Exact 3 cutover sit here too.
 - **Level 3, onboarding and model configuration.** Sequenced **right after the
   thin client works**, not deferred indefinitely (owner's refinement, 2026-12-20;
   see the ruling in this file and [big-picture.md](../big-picture.md)).
@@ -330,7 +329,7 @@ a higher level does not start by working around a broken lower one.
   for a tactile intensity, using the same Gzhel horizontal-swipe primitive as
   K18. Model configuration (K13) goes with it. Not yet a station: it gets one when
   its goal file is written.
-- **Level 4, Autocapital.** K20: shadow metering of compute cost and source
+- **Level 4, Autocapital (parked).** K20: shadow metering of compute cost and source
   attribution (K9 and Law L9 supply the attribution), then the contributor
   thin-client voice pool and a double-entry ledger behind the voice-is-biometric
   wall, then the source-provider portal. Payouts wait for an owner ruling and
@@ -348,14 +347,15 @@ and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/univer
 
 - **K23 (Level 0), Delivery and Paper substrate:**
   [goal file](choir-delivery-and-paper-substrate-2026-12-22.md). Slices A and B
-  are live; the rollback baseline follows completed walks. Open: the Paper disk,
-  `actor_wake_outbox`, and a third unaided `d@e` deploy. Its mission boundary
-  awaits the owner.
+  are live; the rollback baseline follows completed walks. The urgent work is to restore
+  routing and reduce the hot database from 99.46 GiB toward 20 GiB, with
+  10 GiB as a stretch goal. A third unaided drill refresh remains to prove.
 - **K9 (Level 0), World-Machine Learning Engine & One-System Consolidation:**
   [World-machine learning engine](choir-world-machine-learning-engine-2026-12-16.md).
   WM0/WM1/WM4/WM9 proved; 7-day lane-CI clock on d@e scores Dec 24. WM10's
-  single Capture Router is live (`bcca62ac9`, boot fix `d0ae2c171`). Next: WM11
-  deletion after soak, then the rest of WM12.
+  single Capture Router is live (`bcca62ac9`, boot fix `d0ae2c171`). Capture, Research,
+  Texture and Management must learn together to deliver 10–16× more useful
+  stories per hour. Count independent stories and material updates only.
 - **K16 (Level 2/4), Imagery and Automated Media Team:** [Image Corpus and Automated Media Team](choir-imagery-automated-media-team-2026-12-19.md).
   **Partly live (2026-12-22):** 4 to 5 of 30 front stories serve a real File
   photo from Wikimedia Commons (`78d8d7bd1`, `03bb7ec31`), none AI-generated.
@@ -391,19 +391,6 @@ and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/univer
   Exact Texture onboarding survey + state carry `f9cc43e6c`) are landed on
   `origin/main`. Next: staging zero-VM drill + slim-simulator cold onboarding
   QA tour.
-- **K17 (Level 1/2), Kobo thin client:** [Kobo thin-client and two-way Autoradio](choir-kobo-thin-client-and-autoradio-2026-12-20.md).
-  S0 (`67ce8fae5`), S2 (`/api/autoradio/thin/*` + `internal/speechcache`,
-  `7ee91f68d`), and HTML story attrs (`cf7c9835d`) are live on staging. Kobo
-  N365 runs `kobo-choir` Newspaper Mode V1 with inline links, persistent 5-slot
-  bottom bar (`Prev|Stories|Related|Radio|Next`), horizontal swipe paging/back
-  gestures, custom `kobod`, and auto-update off (`yusefmosiah/oboe` `2485bd374`).
-  Still open on S3: on-device server speech playback, `/thin/queue` paging +
-  ETag/304, and V0 clip relocation.
-- **K20 (Level 4), Autocapital:** [compute credits matched to the sources Autopaper cites](choir-autocapital-compute-source-credits-2026-12-20.md).
-  **C1** (shadow metering + pure source attribution + report CLI) landed at
-  `18bfa7b36` and is live on Node B (`87/87` exact-match rows against
-  `go-choir-gateway`, zero errors, zero payouts). Next: trailing-epoch report
-  for owner top-20 reading; C2/C3 wait behind C1 numbers + counsel.
 - **K14 (Level 1):** [Autoradio four-stroke desk and listener learning](choir-autoradio-desk-learning-2026-12-19.md).
   Mirror of `desk:autoradio` events into the listener's K9 hypergraph landed
   (`0f9616f8e`); the desk promotion and listener learning stations are pending.
@@ -433,20 +420,41 @@ called working, and no one should build on them as if they ran.
   `scores.json`, and settled carry chains, plus stale self-dev ops and My
   notebook edit 409. The 7-day lane-CI Brier clock runs to 2026-12-24T04:02:10Z.
 
+## Parked by the owner on 2026-12-22
+
+The Kobo works well enough for now. Further polish and compute-credit work
+can wait. The existing mission numbers below identify the work on hold.
+
+- **K17 (Level 1/2), Kobo thin client:** [Kobo thin-client and two-way Autoradio](choir-kobo-thin-client-and-autoradio-2026-12-20.md).
+  S0 (`67ce8fae5`), S2 (`/api/autoradio/thin/*` + `internal/speechcache`,
+  `7ee91f68d`), and HTML story attrs (`cf7c9835d`) are live on staging. Kobo
+  N365 runs `kobo-choir` Newspaper Mode V1 with inline links, persistent 5-slot
+  bottom bar (`Prev|Stories|Related|Radio|Next`), horizontal swipe paging/back
+  gestures, custom `kobod`, and auto-update off (`yusefmosiah/oboe` `2485bd374`).
+  Deferred work includes on-device server speech playback, `/thin/queue` paging +
+  ETag/304, and V0 clip relocation.
+- **K20 (Level 4), Autocapital:** [compute credits matched to the sources Autopaper cites](choir-autocapital-compute-source-credits-2026-12-20.md).
+  **C1** (shadow metering + pure source attribution + report CLI) landed at
+  `18bfa7b36` and is live on Node B (`87/87` exact-match rows against
+  `go-choir-gateway`, zero errors, zero payouts). Deferred work includes a trailing-epoch report
+  for owner top-20 reading; C2/C3 wait behind C1 numbers + counsel.
+
 ## Next
 
 - **Immediate (2026-12-22):**
-  1. Score claim `20261222T0756Z` at 20:00Z; bound the disk and
-     `actor_wake_outbox` if it is not under 85%.
-  2. Soak WM10, then WM11 deletion of the legacy routers.
-  3. The rest of WM12 (`webxtract` `html2+`, `ProduceBeatIndexAt`, v2 story
-     Textures) and story picture quality.
+  1. Restore Capture Router flushes and prove recovery with
+     `scripts/check-live-paper-health`. Reclaim disk space continuously.
+  2. Measure the restored database, fix duplicate stories and teach desks
+     from failed work. Compare useful stories per hour over full news cycles.
+  3. Bring forward [Exact Web](../design/choir-news-exact-wimp-lens-2026-12-21.md)
+     and [Choir Desk](../design/choir-desk-rlm-api-v0-2026-12-22.md). The desk
+     produces Textures for Autoradio playback and cited use in Autopaper.
+     Its Live tab also brings Choir-in-Choir telemetry to Autoradio 1.
 - **Rest of December (morning QA + App Store 1.2–1.5):**
   Owner QA pass on 1.1 PiP/YouTube fixes, 1.2 unfolding transclusion/chat,
   1.3 Takes/Magazine, and K21 O2–O4 cold onboarding; TestFlight 1.2 archive;
   K18 G3 mobile chat client + G4 hybrid-encrypted Matrix VMs; Yaegi–Exact
-  `TextureCheck` & Texture-as-agent-context substrate; K17 S3 Kobo server
-  speech playback; K20 C1 trailing-epoch top-20 report; and K9 7-day lane-CI
+  `TextureCheck` & Texture-as-agent-context substrate; and K9 7-day lane-CI
   Brier scoring after `2026-12-24T04:02:10Z`.
 - **Interactive HTML surfaces (prototype for future Choir-desk Exact Textures):**
   [Campaign, Big Picture & One-System Architecture](../design/choir-campaign-big-picture-and-architecture.html).

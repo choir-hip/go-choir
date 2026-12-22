@@ -247,8 +247,8 @@ now:
     believed_state: 'WM0, WM1, WM4, WM9 proved; WM2, WM3, WM5-WM8 landed with recorded live gaps. WM10 is landed and deployed and is the live intake path; its LearningRecord and route counts have not been read. WM12 Slices A and A2 serve a few real photos.'
     main_uncertainty: 'Whether improved peer recall, targeted 1-source host search and natural arrivals sustain ~25 distinct, material, Law L9-qualified opportunities/hour; whether WM10 holds over a longer soak; whether the 7-day lane-CI clock hits n >= 30 and >= 0.02 Brier improvement on Dec 24.'
     next_observation: 'Live CaptureRoute and LearningRecord counts after a soak; the Dec 24 WM3 lane-CI evaluation.'
-  blocker_or_risk: 'WM10 is RED, changed live intake and has soaked only hours; Paper disk 87.9% against a 90% line (K23); earlier d@e defect (My notebook 409) remains in docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md.'
-  next_action: '1) Soak WM10 and read its live route and learning-record counts; 2) WM11 deletion; 3) rest of WM12 and picture quality; 4) score WM3 after 2026-12-24T04:02:10Z.'
+  blocker_or_risk: 'Capture Router stalled for over an hour. Disk usage reached 88.72%. Duplicate openings and minor revisions distort output counts. The earlier drill failure remains in docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md.'
+  next_action: 'Restore live flushes first. Check story membership, queue drops and durable lessons before retiring legacy intake. Score the lane experiment after 2026-12-24T04:02:10Z.'
 receipts:
   - id: ratify-2026-12-16
     boundary: define
@@ -400,6 +400,55 @@ Autopaper targets **~20 distinct, independently supported (Law L9), materially
 useful publications/hour** (`10–16×` over the `~2/hr` baseline at `~22` calls
 per publication instead of `~363`) with **zero expansion of paid model spend**
 and continuously improving Brier calibration.
+
+## One event can have many sources (December 22)
+
+The Hokkaido earthquake appeared as `pub-4439a4d7d` and `pub-e689cfab3`.
+The copies on `ny1.com` and `abcnews.go.com` reprinted the same Associated
+Press wire story. Two domains supplied one origin. The investigation also
+found 106 versions of the Eisenkot story and 84 of the Serbia story. Audit
+what changed between versions before treating those counts as output.
+
+Use three units, **capture → event → story**. A capture records what one
+source said. An event groups evidence about an occurrence. A story is the
+editorial account readers follow as the facts develop.
+
+1. Texture owns one membership index. Update it when opening a story,
+   feeding it new evidence or adding a Research citation. Include candidate
+   stories in the existing judge call so it can choose an existing account.
+2. In `planStoryOpenings`, claim admission atomically so concurrent plans
+   cannot open the same story twice. After the live routing proof, remove
+   the legacy Management intake path and its stale instructions in
+   `rlm_management_runtime.yaml` and `inbox_records.go`. Preserve replay.
+3. Apply a reversible merge to the Hokkaido pair first. Keep both public
+   identifiers resolvable, preserve revisions and source attribution, and
+   verify that undo restores the two histories. This is the acceptance case
+   for the proposed merge. No live merge receipt is recorded here.
+4. Attach minor sources quietly. Only a material change to what readers
+   know should move the story back up the front page.
+
+## What the four desks should learn together
+
+The owner kept desk learning active on December 22. Judge it alongside the
+10–16× throughput goal. Compare distinct, independently supported stories
+per hour, duplicate openings, material updates, dropped work and forecast
+accuracy over comparable news cycles. Keep the same corroboration standard.
+
+- **Capture and Management.** In 20 minutes the 64-slot World Machine
+  capture queue dropped 191 scoring jobs and 95 ingest jobs. Keep corpus
+  reads from non-Texture `management_task` work out of that queue. Measure
+  drops and completed flushes again under comparable load.
+- **All four desks.** Record `reduce_refused` and the class of each desk
+  cell failure durably on the tape. Today only Engineering receives the
+  calibration digest and no Paper desk has `world.view`. Give each desk
+  a narrow read-only view of relevant forecasts, outcomes and failure
+  lessons through its custodian. Check that a later turn can use a lesson
+  after restart without gaining wider access.
+- **Research and Texture.** Replace the fixed `0.5` gap forecast with a
+  calibrated estimate of the chance that research will resolve the missing
+  fact. Weigh the likely editorial gain against cost and delay before
+  searching. Compare the prediction with the evidence Texture actually
+  used, including cases where waiting was the better choice.
 
 ## Execution cadence
 

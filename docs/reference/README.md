@@ -21,6 +21,7 @@ stays marked as relayed, never promoted by repetition.
 
 Pages:
 
+- [MESM-TTS.md](MESM-TTS.md) covers candidate Autoradio speech engines, publisher benchmarks and device tests still needed.
 - [SYSTEM1.md](SYSTEM1.md): System 1 decision models (Jev today, via OpenRouter): rules, wire shape, surprises, patterns, our measurements; eight evidence subpages in [system1/](system1/).
 - [ON-DEVICE-MODELS.md](ON-DEVICE-MODELS.md): models and runtimes for the
   Autoradio phone app, including the 2026-11-25 Android portability matrix and

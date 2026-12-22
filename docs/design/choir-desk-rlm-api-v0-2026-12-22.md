@@ -7,6 +7,42 @@ get all of our docs and live data visualized in it. just making it work now as a
 spike will help us design the api for fitting it as a rlm inside choir. and
 making the ui will be v0 of the ui inside choir.news and autoradio 1 apps".
 
+## What Choir Desk produces (owner, December 22)
+
+Choir Desk is to be a **Texture-producing desk**. A reader opens a document
+and gets an automatic Markdown preview in that window. The desk also prepares
+campaign briefings, reports from live telemetry and declarative `graph`
+diagrams in Exact Textures. The canonical version goes through Texture
+custody. A snapshot is a way to read the result.
+
+Autoradio plays those Textures aloud. For immediate speech in a browser,
+test [mesm-tts](../reference/MESM-TTS.md). When Choir itself is news, cover
+a Choir release as one would a Claude, Gemini, GPT or DeepSeek release.
+Autopaper can embed the relevant public passage or diagram by reference
+(transclusion). Pin the source Texture, revision, block, producer, underlying
+evidence and measurement time so readers can trace the claim after updates.
+Keep private operational records out of public Textures and speech.
+
+## Live Choir-in-Choir telemetry (proposed `choir.telemetry.v0`)
+
+1. A compact read route in the Paper guest reports the measurement time,
+   pending work, last completed flush, publication progress and disk usage.
+   Read current counters without loading the full event history.
+2. The host checks owner authority and combines that reading with placement,
+   deploy and health data. Return a timestamp and availability for each
+   source. A missing guest leaves a dated last reading or an unknown state.
+   Never route this aggregate through the public snapshot or ship it in a build.
+3. One shared Exact **Live** tab in Choir Desk serves web and Autoradio 1,
+   with no new Swift or Kotlin. Activity absorbs Changelog, Computers absorbs
+   Compute Monitor and Health absorbs Pulse. Keep the public health summary
+   separate from operator diagnostics. Check that signed-out readers cannot
+   retrieve owner data and that stale readings cannot appear healthy.
+
+The [web cutover](choir-news-exact-wimp-lens-2026-12-21.md) keeps the
+landing page and adds desktop windows only on wide web. The same Texture
+opens on the mobile stack. Test one briefing through preview, playback and
+a pinned public excerpt, then update the briefing and verify the excerpt.
+
 ## What is built, and what is not
 
 Built: the shapes, the shared Exact page, and a developer script that writes a
@@ -71,8 +107,8 @@ text, parsed from repository docs and shipped in app builds, is all public-tier.
    ([agent product doctrine](../agent-product-doctrine.md)); it should read
    campaign, health and calibration through records, not by parsing Markdown and
    an HTML page as the script does.
-3. **Texture or route.** The same shape could be emitted as a
-   `choir.texture_doc.v2` self-Texture, which would version it on the tape.
+3. **Versioning.** Which changes warrant a new `choir.texture_doc.v2`
+   briefing on the tape, and which only refresh the Live tab?
 4. **Authored content.** Station text is parsed from the control-room HTML.
    Pipeline, slices, deletions, bottlenecks, law names, stroke invariants and the
    product sequence are written in the script. An RLM must own these as records.

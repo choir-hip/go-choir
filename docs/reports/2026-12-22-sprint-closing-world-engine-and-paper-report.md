@@ -57,6 +57,6 @@ The thing worth remembering is that the tests and the reviews passed, and the li
 - Front page read at 17:10Z: `https://choir.news/api/platform/publications/front?limit=30`, 4 with images (CC BY-SA 3.0, CC BY-SA 4.0 and public domain), 22 with prominence.
 - Lead readings not re-run for this letter: capture timeout counts, legacy intake count, boot phase timing, landing times (1,568 s before, 56 s and 48 s after), outbox and retirement rates (768,306 rows, 3 rows a second, 118 batches an hour).
 - Claims: `20261222T0810Z` true (Brier 0.0225), `20261222T0745Z` true (0.04). Open: `20261222T0756Z` (disk, due 20:00Z), `20261222T0732Z` (test efficacy, due December 29).
-- Choir Desk: from a checkout of current main, `./scripts/exact-web-local`, then `http://127.0.0.1:8765/p/choir-desk`. It needs an Exact checkout; set `EXACT2` if the default is gone.
+- Choir Desk: from the repository root (`/Users/wiz/Dev/go-choir`), run `./scripts/exact-web-local`, then open `http://127.0.0.1:8765/p/choir-desk`. It needs an Exact checkout; set `EXACT2` if the default is gone.
 - CLI: `choir computers`, then `choir use <id|primary|personal|name>`. Rebuild with `go build -o ~/.local/bin/choir ./cmd/choir`.
 - Records: `docs/definitions/choir-delivery-and-paper-substrate-2026-12-22.md`, `docs/definitions/choir-campaign.md` (decision D3), `docs/problems/paper-actor-wake-outbox-backlog-and-slow-projection-scan-2026-12-22.md`.

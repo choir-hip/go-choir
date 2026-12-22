@@ -37,7 +37,10 @@ finish:
     - action: read the SBOM baseline artifact upload and the accept job on the first main run after Slice B
       proves: CI acceptance compares against the run's own baseline, not an evictable cache
       evidence_class: CI
-    - action: run scripts/check-live-paper-health and read the store composition of the Paper VM
+    - action: check completed flushes and waiting news after deploy and the minute-seven sweep with scripts/check-live-paper-health
+      proves: corroborated events progress while single-source searches are pending
+      evidence_class: deployed proof
+    - action: run scripts/check-live-paper-health and inspect dbstat on an isolated restore of a sealed Paper snapshot
       proves: persistent disk is below 85% or the dominant table or blob store has a bound with evidence
       evidence_class: deployed proof
   rollback: Each station lands independently and reverts by commit revert. Slice A keeps security_epoch 129 on revert; run memory already retired and actor content already blanked are not restored.
@@ -117,15 +120,10 @@ stations:
     depends_on: [PD, SB]
     carrier: 'd@e refreshed unaided on 2 of 3 deploys (bcca62ac9, d0ae2c171); store composition not yet measured by table'
     status: working
-decisions_for_the_owner:
-  - id: D1
-    question: Should the sprint's active slots be limited to K23, K9, K22, K19, K13 and K16, with K14, K17 and K20 parked until those stabilize?
-    why: Opus 5.6's 2026-12-22 recommendation; it decides where builder time goes.
-    options: adopt; adopt with changes; keep all stations active
-    default: keep the campaign's stations as they are; nothing is parked until the owner says so
+decisions_for_the_owner: []
 now:
   status: working
-  slice: 'Slices A and B are on origin/main (as of 2026-12-22T17:09Z, origin/main d0ae2c171) and deployed. Slice D is in progress: d@e has refreshed unaided across 2 of 3 deploys and the Paper disk is still about 87.9%.'
+  slice: 'Restore progress for corroborated news and reclaim disk space. Two of three unaided drill refreshes observed.'
   source_ref: origin/main d0ae2c171
   deploy_identity: 'staging and Paper VM d0ae2c171aad; LIVE PAPER HEALTH: OK with persistent_disk 87.9% warning (17:10Z); rollback baseline d0ae2c171aad (walk closed 17:12Z)'
   candidate:
@@ -148,17 +146,17 @@ now:
       - docs/problems/ring-walk-r0-skips-site-placed-dae-freezing-rollback-baseline-2026-12-22.md
       - docs/problems/paper-actor-wake-outbox-backlog-and-slow-projection-scan-2026-12-22.md
   decision:
-    what: Repair the delivery path and Paper substrate before widening feature waves (K9 WM10 and WM12 first in line).
+    what: 'Restore Paper health before expanding feature work. Follow the campaign ruling on Kobo, credits and desk learning.'
     kind: operational
     status: proposal
     evidence_ref: docs/reports/2026-12-22-sprint-closing-world-engine-and-paper-report.md
     owner_ratification_ref: none
   belief:
     believed_state: 'The rollback baseline now follows completed walks, the capture-batch timeouts are gone, d@e has refreshed unaided twice, and the disk is still above the warning line. The refusal self-heal path itself has not been seen to fire live.'
-    main_uncertainty: Whether run-memory retirement lowers the disk before the 90% failure line, and how much of it is the actor_wake_outbox (768,306 rows).
-    next_observation: Disk reading at 2026-12-22T20:00Z (settles claim 20261222T0756Z); d@e on the next deploy.
-  blocker_or_risk: 'Paper persistent disk 87.9% against a 90% failure line; actor_wake_outbox projection scans 3 rows/s; a site computer still cannot be returned to an earlier release on rollback.'
-  next_action: Read the disk at 20:00Z and score claim 20261222T0756Z; measure store composition and bound actor_wake_outbox; count d@e on a third deploy.
+    main_uncertainty: 'How much space each table and index occupies and how much vacuum can return to the filesystem.'
+    next_observation: 'Measure completed flushes, oldest waiting event and filesystem usage. Check claim 20261222T0756Z at 20:00Z and count the next drill refresh.'
+  blocker_or_risk: 'Capture Router stalled. Disk is 88.72% used. Site rollback to an earlier release remains unavailable.'
+  next_action: 'Restore flushes and verify the live health gate, then measure continuous vacuum and inspect a restored snapshot.'
 receipts:
   - id: SA-SB-landed
     boundary: implement
@@ -198,7 +196,7 @@ Standing: governing | kind: decided | settled-by: AGENTS.md P0 Live Paper Health
 Mission **K23** of [the campaign](choir-campaign.md). Keep the deployment
 pipeline, the rollback safety net (`ring-walk.json`), self-development on the
 site-placed drill computer (`node-a`, `d@e`), CI SBOM acceptance, and the Paper
-VM's SQLite and persistent disk solid, so feature waves, K9 `WM10` first, ship
+VM's SQLite and persistent disk solid, so feature waves ship
 with fast and accurate rollback targets.
 
 Run with `/goal docs/definitions/choir-delivery-and-paper-substrate-2026-12-22.md`.
@@ -226,10 +224,41 @@ Run with `/goal docs/definitions/choir-delivery-and-paper-substrate-2026-12-22.m
   `run_memory_retire_recorded` batches an hour; disk still 87.8 to 87.9% (claim
   `20261222T0756Z`, open to 20:00Z).
 
-## Remaining
+## Restore Paper delivery first (December 22)
 
-Read the disk at 20:00Z. Measure the Paper store composition and bound
-`actor_wake_outbox`: 768,306 rows, with its projected-key derivation scanning
-at about 3 rows/s, near 71 hours a boot
-([problem](../problems/paper-actor-wake-outbox-backlog-and-slow-projection-scan-2026-12-22.md)).
-Count `d@e` on a third unaided deploy.
+The earlier batch timeout fix and healthy reading did not establish continued
+progress. The event layer loaded 10,000 and 20,000 records without bounding
+work to the events at hand. Serial web searches for single-source events took
+up to 100 seconds each. Already corroborated news waited over an hour without
+a completed flush. Treat that as a critical outage even if the guest responds.
+
+Bound the event read and let ready news through independently of searches.
+The December 22 investigation reports a hardened health check for zero
+flushes with pending work. Confirm it on the deployed revision. Require
+`scripts/check-live-paper-health` to pass after deployment and after the
+minute-seven sweep, with completed flushes and declining age of waiting news.
+Count the third unaided `d@e` refresh separately.
+
+## Reduce the hot database fivefold, with tenfold as a stretch goal
+
+The later December 22 reading put `state.db` at **99.46 GiB**, 94.7% of guest
+files. The volume was **88.72% used**, only **1.61 GiB** below the 90% gate.
+Tape and raw captures already live outside the guest in Corpus and S3.
+Moving those again would leave the database untouched.
+
+1. **Continuous reclamation (in progress).** SQLite already has
+   `auto_vacuum=INCREMENTAL`. Retirement freed 503 MiB inside the database,
+   but vacuum waited behind backlog passes lasting 4.2 hours. Run bounded
+   incremental steps throughout each pass. Measure actual file shrinkage
+   and free disk space separately from reusable database pages.
+2. **Measure in isolation.** Restore a sealed snapshot away from live Paper.
+   Use SQLite `dbstat` to rank tables and indexes by bytes before choosing
+   what to move. Row counts alone cannot establish savings.
+3. **Retire completed wakes.** The [wake backlog](../problems/paper-actor-wake-outbox-backlog-and-slow-projection-scan-2026-12-22.md)
+   reached 768,990 rows in `actor_wake_outbox`. Fix the derived-key query
+   that scanned about three rows per second. Preserve outstanding wakes and
+   compare restored projections before and after retirement.
+4. **Move cold records through the host.** Use encrypted storage through
+   Corpus and S3. Keep S3 credentials off the guest. Prove reads and recovery
+   from the sealed copy before reclaiming local records. Aim for about
+   **20 GiB** hot, then **10 GiB** if replay and read latency permit.

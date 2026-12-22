@@ -10,6 +10,28 @@ Class: green (design record; rollback: revert). Written 2026-12-21 from `origin/
 
 ---
 
+## December 22 owner decision
+
+Bring the Exact Web replacement forward. Keep the current `choir.news`
+landing page over the embedded guest desktop. On web at **840 px and wider**,
+add windows, icons, menus and pointer controls. On narrow web and in the
+mobile app, show a single stack with one page in front. Mobile keeps that
+stack even on a wide screen.
+
+Size prose against **each window**. Aim for 65–75 characters per line
+(`65–75ch`) where space permits and wrap to fit smaller windows. Test two
+documents side by side. Resizing one should reflow only its own text and
+leave the other document, scroll position and Markdown preview intact.
+
+### What moves out of Svelte
+
+| Decision | Scope and acceptance |
+| --- | --- |
+| Preserve in shared Exact | Require approval before sending mail. Keep the full set of Texture editorial actions, faithful PDF and EPUB viewing, and package management in Library. Exercise each before retiring its Svelte page. |
+| Keep on the web | Preserve browser cookie-backed sessions and the current landing experience. Serve direct HTML for latest and pinned `/pub/texture/...` links even with JavaScript disabled. |
+| Consolidate in [Choir Desk](choir-desk-rlm-api-v0-2026-12-22.md) | Changelog becomes Activity, Compute Monitor becomes Computers, Pulse becomes Health with separate public and operator access, and live Choir-in-Choir telemetry becomes Live. |
+| Drop | Leave out Web Lens, Calendar and Slides. Exact Textures can eventually present slides. Calendar can be written afresh in Exact if needed. |
+
 ## 1. What works in Exact Web today
 
 ### 1.1 Autoradio 1 builds and boots for web **[run]**
@@ -95,7 +117,10 @@ Measured in the repo (`grep` over the 91 top-level / 95 total non-test contracts
 
 ---
 
-## 4. Phased cutover, December 26–30
+## 4. Cutover sequence (original December 26–30 estimates)
+
+The December 22 decision brings this work forward. The dates below record
+the original estimates. Keep the proof order and restore Paper health first.
 
 Each slice names its proof and its rollback. Nothing ships behind a switch (operating contract): the old Svelte desktop is replaced by a route-level cutover only after its slice's proof, and the rollback is reverting the deploy commit, not a flag.
 
@@ -111,8 +136,8 @@ Each slice names its proof and its rollback. Nothing ships behind a switch (oper
 
 - The Exact 3 cutover trial (2026-12-19) found that module state is not carried between named-source calls and that the web port needs app-owned `local/autoradio` and `local/passkeys` providers. This plan stays on the **Exact 2 pin**; moving the pin during Dec 26–30 would invalidate §1.
 - W3 touches every page's data keys. If it cannot finish for all kinds by Dec 29, the desk ships with **one live data window plus fixed-content windows** (window chrome for all, per-window data for the kinds that landed) and says so on the page, rather than showing two windows with the same data.
-- Voice does not exist on web; the bar's voice controls draw their absence. That is a product decision for the owner, not an engineering default.
+- Web playback is still unproved. Test [mesm-tts](../reference/MESM-TTS.md) with a Choir Desk Texture before offering Play.
 - The probe's frame numbers come from a 60 Hz headless browser and say nothing about a 120 Hz display or a real GPU.
-- The Svelte desktop has 24 base packages; this plan replaces the **page set of Autoradio 1** (15 page kinds), not those packages. Which packages survive as Exact pages is a W4 decision.
+- The 15 Autoradio page kinds do not cover all 24 Svelte packages. Verify the preserved workflows above before cutover.
 
 **Not proved by this document:** a staging deploy of any Exact build to `choir.news`; the compressed first-paint transfer; real-device frame time; the Go edge's handling of `/pub/...` for crawlers (§3, "Not traced").
