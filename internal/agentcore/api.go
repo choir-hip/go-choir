@@ -202,6 +202,10 @@ type APIHandler struct {
 	// notebook is Texture's notebook service (the grants notebook.read and
 	// notebook.patch); set at route registration, nil in tests that have none.
 	notebook notebook.Service
+	// promptBar is the document custodian's prompt-bar submit service, bound
+	// at route registration; a chat turn addressed to that desk calls it
+	// (api_chat.go). Nil in tests that have none.
+	promptBar PromptBarSubmitter
 	// thinState is the thin-client speech cache (api_autoradio_thin.go).
 	thinState
 }

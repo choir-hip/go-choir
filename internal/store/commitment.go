@@ -35,6 +35,10 @@ func (s *Store) AppendCommitmentRecord(ctx context.Context, ownerID, computerID 
 	if err := types.CheckAutoradioLabel(rec); err != nil {
 		return "", err
 	}
+	// The same rule for the chat record kinds (K18 G3).
+	if err := types.CheckChatLabel(rec); err != nil {
+		return "", err
+	}
 	now := time.Now().UTC()
 	metadata := map[string]any{
 		"record_id":   rec.RecordID,

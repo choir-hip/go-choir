@@ -124,41 +124,83 @@ func (h *Handler) HandlePromptBar(w http.ResponseWriter, r *http.Request) {
 		commandID = uuid.NewString()
 	}
 
-	commitCtx, commitCancel := context.WithTimeout(context.WithoutCancel(r.Context()), promptBarCommitTimeout)
-	defer commitCancel()
 	if req.Focus != nil {
+		commitCtx, commitCancel := context.WithTimeout(context.WithoutCancel(r.Context()), promptBarCommitTimeout)
+		defer commitCancel()
 		h.submitFocusedPrompt(commitCtx, w, r, ownerID, *req.Focus, text, commandID, strings.TrimSpace(req.BaseRevisionID))
 		return
 	}
-	commitCtx = ownerTextContext(commitCtx, r)
 	// The owner's own submit is routed; an in-process desk caller (management
 	// creating a Texture through choir.ProductAPI) asked for a Texture.
-	rec, handoff, err := h.submitPromptBar(commitCtx, ownerID, authenticatedUserEmail(r), text, commandID, true, strings.TrimSpace(r.RemoteAddr) != "")
+	receipt, err := h.SubmitPromptBar(r.Context(), agentcore.PromptBarSubmission{
+		OwnerID: ownerID, OwnerEmail: authenticatedUserEmail(r), Text: text, CommandID: commandID,
+		InProcess: strings.TrimSpace(r.RemoteAddr) == "",
+	})
 	if err != nil {
-		status, message := promptBarSubmitFailure(err)
+		status, message := http.StatusInternalServerError, "failed to submit prompt"
+		var pe *agentcore.PromptBarError
+		if errors.As(err, &pe) {
+			status, message = pe.Status, pe.Message
+		}
 		if status != http.StatusConflict && status != http.StatusServiceUnavailable {
 			log.Printf("texture prompt bar: submit: %v", err)
 		}
 		writeAPIJSON(w, status, apiError{Error: message})
 		return
 	}
+	writeAPIJSON(w, http.StatusAccepted, promptBarSubmitResponse{
+		Schema:       types.DurableWorkSchemaV1,
+		SubmissionID: receipt.SubmissionID,
+		State:        receipt.State,
+		CreatedAt:    receipt.CreatedAt.Format("2006-01-02T15:04:05.000Z"),
+		StatusURL:    receipt.StatusURL,
+		CommandID:    receipt.CommandID, TrajectoryID: receipt.TrajectoryID,
+		StartRequestDigest: receipt.StartRequestDigest,
+		DocID:              receipt.DocID, RevisionID: receipt.RevisionID,
+		SubjectID: receipt.SubjectID, ObligationIDs: receipt.ObligationIDs,
+		ReducerSeq: receipt.ReducerSeq, SnapshotCursor: receipt.SnapshotCursor,
+	})
+}
+
+// SubmitPromptBar is the prompt bar's submit as a service: the owner's text
+// becomes a conductor decision run and, for the document desk, its Texture
+// hand-off. POST /api/prompt-bar and a chat turn addressed to the document
+// desk (POST /api/chat/turns) both call it, so there is one submit. The
+// command id makes a retry idempotent; a failure is a *agentcore.PromptBarError
+// carrying the status and message the HTTP handler shows (a conflict 409, a
+// computer without genesis 503, a refused text 400, anything else 500).
+func (h *Handler) SubmitPromptBar(ctx context.Context, in agentcore.PromptBarSubmission) (agentcore.PromptBarReceipt, error) {
+	commandID := strings.TrimSpace(in.CommandID)
+	if commandID == "" {
+		commandID = uuid.NewString()
+	}
+	commitCtx, commitCancel := context.WithTimeout(context.WithoutCancel(ctx), promptBarCommitTimeout)
+	defer commitCancel()
+	if in.InProcess {
+		commitCtx = store.WithStrictInitialText(commitCtx)
+	}
+	// An owner who names the document desk is not routed: Direct skips the
+	// content-URL rule and the prompt router. Only the owner's own submit is
+	// otherwise classified and routed; an in-process caller never is.
+	rec, handoff, err := h.submitPromptBar(commitCtx, in.OwnerID, in.OwnerEmail, strings.TrimSpace(in.Text), commandID, !in.Direct, !in.InProcess)
+	if err != nil {
+		status, message := promptBarSubmitFailure(err)
+		return agentcore.PromptBarReceipt{}, &agentcore.PromptBarError{Status: status, Message: message, Err: err}
+	}
 	// A routed submit to a package desk has no Texture hand-off; its command
 	// id is still the submit's (review r1 item 10).
 	if handoff.Conductor.CommandID == "" {
 		handoff.Conductor.CommandID = commandID
 	}
-	writeAPIJSON(w, http.StatusAccepted, promptBarSubmitResponse{
-		Schema:       types.DurableWorkSchemaV1,
-		SubmissionID: rec.RunID,
-		State:        rec.State,
-		CreatedAt:    rec.CreatedAt.Format("2006-01-02T15:04:05.000Z"),
-		StatusURL:    "/api/prompt-bar/submissions/" + rec.RunID,
-		CommandID:    handoff.Conductor.CommandID, TrajectoryID: handoff.Conductor.TrajectoryID,
+	return agentcore.PromptBarReceipt{
+		SubmissionID: rec.RunID, State: rec.State, CreatedAt: rec.CreatedAt,
+		StatusURL: "/api/prompt-bar/submissions/" + rec.RunID,
+		CommandID: handoff.Conductor.CommandID, TrajectoryID: handoff.Conductor.TrajectoryID,
 		StartRequestDigest: handoff.Conductor.StartRequestDigest,
 		DocID:              handoff.Conductor.DocID, RevisionID: handoff.Conductor.UserRevisionID,
 		SubjectID: handoff.Conductor.SubjectID, ObligationIDs: handoff.Conductor.ObligationIDs,
 		ReducerSeq: handoff.Conductor.ReducerSeq, SnapshotCursor: handoff.Conductor.SnapshotCursor,
-	})
+	}, nil
 }
 
 type promptBarClassifyRequest struct {

@@ -195,6 +195,9 @@ func validateInboxRecordShape(rec types.CommitmentRecord) error {
 	if err := types.ValidateOpedRecord(rec); err != nil {
 		return inboxRefused("%v", err)
 	}
+	if err := types.CheckChatLabel(rec); err != nil {
+		return inboxRefused("%v", err)
+	}
 	if rec.Inbox == types.StoryOpenInbox() {
 		return inboxRefused("record %s is addressed to %s; only a management Cast committed through CommitInboxRecords opens a story", rec.RecordID, types.StoryOpenInbox())
 	}

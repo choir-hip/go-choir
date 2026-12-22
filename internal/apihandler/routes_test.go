@@ -187,6 +187,41 @@ func TestThinAutoradioRoutesRequireSignIn(t *testing.T) {
 	}
 }
 
+// K18 G3: the four chat routes are the owner's own acts. A stranger's request
+// is a 401 on each, and a room is never carried: the turn route answers it 400
+// with the homeserver's name and nothing else.
+func TestChatRoutesAreRegisteredAndRequireSignIn(t *testing.T) {
+	t.Parallel()
+	srv := server.NewServer("apihandler-chat-routes-test", "0")
+	registerRoutesForTest(t, srv, false)
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, "/api/chat/targets"},
+		{http.MethodPost, "/api/chat/turns"},
+		{http.MethodGet, "/api/chat/threads"},
+		{http.MethodGet, "/api/chat/threads/thread-1"},
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(c.method, c.path, strings.NewReader(`{}`)))
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s unauthenticated = %d, want 401 (%s)", c.method, c.path, rec.Code, rec.Body.String())
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/chat/turns", strings.NewReader(`{"turn_id":"t1","thread_id":"th1","target":{"kind":"room","room_id":"!r:matrix-a"},"words":"hi"}`))
+	req.Header.Set("X-Authenticated-User", "owner-1")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "rooms are sent to the Matrix homeserver, not the computer") {
+		t.Errorf("a room target = %d %s, want 400 naming the homeserver", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/chat/targets", nil)
+	req.Header.Set("X-Authenticated-User", "owner-1")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"desks"`) {
+		t.Errorf("signed-in targets = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func registerRoutesForTest(t *testing.T, srv *server.Server, enableTestAPIs bool) {
 	t.Helper()
 	s, err := store.Open(filepath.Join(t.TempDir(), "routes.db"))

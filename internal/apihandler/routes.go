@@ -16,7 +16,8 @@ import (
 // The health handler overrides the default server health handler to report
 // runtime readiness.
 func RegisterRoutes(s *server.Server, h *agentcore.APIHandler, texture *textureowner.Handler, api *Handler, desktop *desktopstate.Handler, contentOwner *content.Service, mediaOwner *mediastate.Handler, enableTestAPIs bool) {
-	h.SetNotebook(texture) // Texture's two notebook grants, in process
+	h.SetNotebook(texture)  // Texture's two notebook grants, in process
+	h.SetPromptBar(texture) // the document desk's prompt-bar submit, for a chat turn addressed to it
 	s.SetHealthHandler(h.HandleHealth)
 	s.HandleFunc("/api/prompt-bar", texture.HandlePromptBar)
 	s.HandleFunc("/api/prompt-bar/classify", texture.HandlePromptBarClassify)
@@ -29,6 +30,13 @@ func RegisterRoutes(s *server.Server, h *agentcore.APIHandler, texture *textureo
 	s.HandleFunc("/api/precommit/", h.HandlePrecommit)
 	s.HandleFunc("/api/system1/judgments", h.HandleSystem1Judgments)
 	s.HandleFunc("/api/autoradio/turns", h.HandleAutoradioTurns)
+	// K18 G3: one chat surface over the registered desks. All four are the
+	// owner's own acts (host-sourced identity, no in-process caller); a room is
+	// never carried here.
+	s.HandleFunc("/api/chat/targets", h.HandleChatTargets)
+	s.HandleFunc("/api/chat/turns", h.HandleChatTurns)
+	s.HandleFunc("/api/chat/threads", h.HandleChatThreads)
+	s.HandleFunc("/api/chat/threads/", h.HandleChatThreadRouter)
 	s.HandleFunc("/api/skills", h.HandleSkills)
 	s.HandleFunc("/api/skills/import", h.HandleSkillsImport)
 	s.HandleFunc("/api/autoradio/programme", h.HandleAutoradioProgramme)

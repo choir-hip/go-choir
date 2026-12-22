@@ -519,7 +519,8 @@ Not true, though a reader would assume it:
   `/skill-macros` (`GET/POST /api/skills`, `POST /api/skills/import` over
   `internal/skillmacro`), dictation into the composer that never auto-sends,
   and the live-voice toggle; the learned reprompt (G2b), the local <2B plus
-  cloud desk loop (`/api/chat/*`, G3) and multi-agent and human Matrix chat
+  cloud desk loop (G3: the server routes `/api/chat/targets|turns|threads` are
+  built in a lane, with no client yet) and multi-agent and human Matrix chat
   (G4, via the built, not deployed `nix/services/matrix-*.nix` service VMs)
   are not built yet. See
   [current-architecture.md](current-architecture.md) for the Matrix row and

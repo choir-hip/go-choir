@@ -198,6 +198,18 @@ func (h *APIHandler) HandleAutoradioTurns(w http.ResponseWriter, r *http.Request
 		writeAPIJSON(w, status, apiError{Error: err.Error()})
 		return
 	}
+	h.serveAutoradioTurn(w, r, ownerID, streamer, req, nil, received)
+}
+
+// serveAutoradioTurn is the one implementation of an Autoradio turn after the
+// request is parsed and bounded: the in-flight guard, the turn_id binding, the
+// replay and the streamed answer. POST /api/autoradio/turns calls it with no
+// chat metadata and its response is unchanged; POST /api/chat/turns for the
+// Autoradio target calls it with the thread metadata, which only adds subject
+// refs to the turn's two records and thread fields to `done` (K18 G3, design
+// 5.3: no second implementation).
+func (h *APIHandler) serveAutoradioTurn(w http.ResponseWriter, r *http.Request, ownerID string, streamer provideriface.TextStreamProvider, req autoradioRequest, chat *chatTurnMeta, received time.Time) {
+	rt := h.rt
 	key := ownerID + "/" + rt.cfg.ComputerID + "/" + req.TurnID
 	if _, busy := autoradioInflight.LoadOrStore(key, struct{}{}); busy {
 		writeAPIJSON(w, http.StatusConflict, apiError{Error: "this turn is already being answered"})
@@ -205,14 +217,25 @@ func (h *APIHandler) HandleAutoradioTurns(w http.ResponseWriter, r *http.Request
 	}
 	defer autoradioInflight.Delete(key)
 
-	turn := &autoradioTurn{rt: rt, w: w, ownerID: ownerID, req: req, received: received, wordsSHA: sha256Hex(req.Words)}
+	turn := &autoradioTurn{rt: rt, w: w, ownerID: ownerID, req: req, received: received, wordsSHA: sha256Hex(req.Words), chat: chat}
 	// A turn_id names one set of words. A different set under the same id is
 	// refused, never answered with the old answer or recorded over the old
 	// request.
-	if prior, err := rt.store.GetCommitmentRecord(r.Context(), ownerID, rt.cfg.ComputerID, turn.requestRecordID()); err == nil && prior != nil &&
-		prior.SubjectRefs["words_sha256"] != turn.wordsSHA {
-		writeAPIJSON(w, http.StatusConflict, apiError{Error: "this turn_id was used for different words; use a new turn_id"})
-		return
+	if prior, err := rt.store.GetCommitmentRecord(r.Context(), ownerID, rt.cfg.ComputerID, turn.requestRecordID()); err == nil && prior != nil {
+		if prior.SubjectRefs["words_sha256"] != turn.wordsSHA {
+			writeAPIJSON(w, http.StatusConflict, apiError{Error: "this turn_id was used for different words; use a new turn_id"})
+			return
+		}
+		// A chat turn belongs to one thread: the same id and words in another
+		// thread (or outside chat) is never answered from this thread's turn.
+		wantThread := ""
+		if chat != nil {
+			wantThread = chat.ThreadID
+		}
+		if prior.SubjectRefs["chat_thread"] != wantThread {
+			writeAPIJSON(w, http.StatusConflict, apiError{Error: "this turn_id belongs to another thread; use a new turn_id"})
+			return
+		}
 	}
 	rep, _ := rt.store.GetCommitmentRecord(r.Context(), ownerID, rt.cfg.ComputerID, turn.reportRecordID())
 	// The Report is bound to the words as well, so a request record that was
@@ -247,44 +270,53 @@ func parseAutoradioRequest(body []byte) (autoradioRequest, int, error) {
 	if req.Words == "" || len(req.Words) > autoradioMaxWords {
 		return req, http.StatusBadRequest, fmt.Errorf("words must be 1 to %d bytes", autoradioMaxWords)
 	}
+	status, err := validateAutoradioFields(&req)
+	return req, status, err
+}
+
+// validateAutoradioFields bounds everything in an Autoradio request but its
+// turn_id and words: the page, what was heard, the history, the candidates and
+// the queue. POST /api/autoradio/turns and POST /api/chat/turns (for the
+// Autoradio target) share it, so the two accept exactly the same context.
+func validateAutoradioFields(req *autoradioRequest) (int, error) {
 	if len(req.Page.Text) > autoradioMaxPage {
-		return req, http.StatusRequestEntityTooLarge, fmt.Errorf("page.text exceeds %d bytes", autoradioMaxPage)
+		return http.StatusRequestEntityTooLarge, fmt.Errorf("page.text exceeds %d bytes", autoradioMaxPage)
 	}
 	if len(req.Page.Address) > 512 || len(req.Page.Title) > 300 || len(req.Programme) > 128 {
-		return req, http.StatusBadRequest, errors.New("page.address, page.title or programme is too long")
+		return http.StatusBadRequest, errors.New("page.address, page.title or programme is too long")
 	}
 	if req.Page.TextSHA256 != "" {
 		if !autoradioSHA.MatchString(req.Page.TextSHA256) {
-			return req, http.StatusBadRequest, errors.New("page.text_sha256 must be 64 lowercase hex digits")
+			return http.StatusBadRequest, errors.New("page.text_sha256 must be 64 lowercase hex digits")
 		}
 		// The tape records the hash of the text the model saw, never a value
 		// the client asserted.
 		if req.Page.TextSHA256 != sha256Hex(req.Page.Text) {
-			return req, http.StatusBadRequest, errors.New("page.text_sha256 does not match page.text")
+			return http.StatusBadRequest, errors.New("page.text_sha256 does not match page.text")
 		}
 	}
 	if req.Heard != nil {
 		if req.Heard.BlockIndex < 0 {
-			return req, http.StatusBadRequest, errors.New("heard.block_index must not be negative")
+			return http.StatusBadRequest, errors.New("heard.block_index must not be negative")
 		}
 		if len([]rune(req.Heard.Text)) > autoradioMaxHeardRunes {
-			return req, http.StatusBadRequest, fmt.Errorf("heard.text exceeds %d characters", autoradioMaxHeardRunes)
+			return http.StatusBadRequest, fmt.Errorf("heard.text exceeds %d characters", autoradioMaxHeardRunes)
 		}
 	}
 	if len(req.History) > autoradioMaxHistory {
-		return req, http.StatusBadRequest, fmt.Errorf("history holds at most %d lines", autoradioMaxHistory)
+		return http.StatusBadRequest, fmt.Errorf("history holds at most %d lines", autoradioMaxHistory)
 	}
 	for _, line := range req.History {
 		if (line.Role != "listener" && line.Role != "radio") || strings.TrimSpace(line.Text) == "" || len(line.Text) > autoradioMaxHistoryText {
-			return req, http.StatusBadRequest, fmt.Errorf("history lines are {role: listener|radio, text: 1 to %d bytes}", autoradioMaxHistoryText)
+			return http.StatusBadRequest, fmt.Errorf("history lines are {role: listener|radio, text: 1 to %d bytes}", autoradioMaxHistoryText)
 		}
 	}
 	if c := bytes.TrimSpace(req.Candidates); len(c) > 0 && !bytes.Equal(c, []byte("null")) {
 		if err := json.Unmarshal(c, &req.cands); err != nil {
-			return req, http.StatusBadRequest, fmt.Errorf("candidates: %v", err)
+			return http.StatusBadRequest, fmt.Errorf("candidates: %v", err)
 		}
 		if err := autoradioqueue.ValidateCandidates(req.cands); err != nil {
-			return req, http.StatusBadRequest, err
+			return http.StatusBadRequest, err
 		}
 	}
 	if q := bytes.TrimSpace(req.Queue); len(q) > 0 && !bytes.Equal(q, []byte("null")) {
@@ -295,12 +327,12 @@ func parseAutoradioRequest(body []byte) (autoradioRequest, int, error) {
 			// the turn is answered without the queue and says so.
 			req.queueNote = err.Error()
 		case err != nil:
-			return req, http.StatusBadRequest, err
+			return http.StatusBadRequest, err
 		default:
 			req.queue = &snap
 		}
 	}
-	return req, http.StatusOK, nil
+	return http.StatusOK, nil
 }
 
 // autoradioTurn is one turn in flight.
@@ -311,6 +343,10 @@ type autoradioTurn struct {
 	req      autoradioRequest
 	received time.Time
 	wordsSHA string
+	// chat is the thread metadata of a turn sent through POST /api/chat/turns;
+	// nil for POST /api/autoradio/turns, whose records and events are exactly
+	// as they were.
+	chat *chatTurnMeta
 
 	recordWritten, upstreamRequest, firstToken, firstSentence time.Time
 
@@ -466,6 +502,9 @@ func (t *autoradioTurn) writeRequestRecord(ctx context.Context) error {
 		refs["queue_sha256"] = sha256Hex(string(t.req.Queue))
 		refs["queue_entries"] = strconv.Itoa(len(t.req.queue.Upcoming))
 	}
+	if t.chat != nil {
+		t.chat.addRefs(refs, types.ChatRolePrompt)
+	}
 	rec := types.CommitmentRecord{
 		SchemaID: types.CommitmentRecordSchemaV1, RecordID: t.requestRecordID(), Kind: types.CommitmentKindDirective,
 		Discrepancy: types.DiscrepancyUnresolved,
@@ -514,6 +553,9 @@ func (t *autoradioTurn) writeReport(ctx context.Context, status string, timings 
 			"provider": t.provider, "model": t.model, "timings_ms": string(timingJSON), "members_tried": string(hops),
 			"input_tokens": strconv.Itoa(t.usage.InputTokens), "output_tokens": strconv.Itoa(t.usage.OutputTokens),
 		},
+	}
+	if t.chat != nil {
+		t.chat.addRefs(rec.SubjectRefs, types.ChatRoleReply)
 	}
 	if len(t.queueOps) > 0 {
 		ops, _ := json.Marshal(t.queueOps)
@@ -646,6 +688,13 @@ func (t *autoradioTurn) done(status string, replayed bool, recordErr, reportErr 
 	}
 	if t.req.queue != nil {
 		data["queue_ops"] = len(t.queueOps)
+	}
+	if t.chat != nil {
+		data["thread_id"] = t.chat.ThreadID
+		data["reply_turn_id"] = chatReplyTurnID(t.req.TurnID)
+		if t.chat.ParentTurnID != "" {
+			data["parent_turn_id"] = t.chat.ParentTurnID
+		}
 	}
 	if sum := t.paperSummary(); sum != nil {
 		data["paper"] = sum
