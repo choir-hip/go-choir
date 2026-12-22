@@ -1073,6 +1073,9 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/compute/status":
 		h.HandleComputeStatus(w, r)
 		return
+	case path == choirTelemetryPath:
+		h.HandleChoirTelemetry(w, r)
+		return
 	case path == "/api/compute/recovery":
 		h.HandleComputeRecovery(w, r)
 		return

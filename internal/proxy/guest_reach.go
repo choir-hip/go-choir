@@ -99,6 +99,10 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc(assetlinksPath, h.HandleAndroidAssetLinks)
 	s.HandleFunc("/api/shell/bootstrap", h.HandleBootstrap)
 	s.HandleFunc("/api/ws", h.HandleWS)
+	// The Choir Desk Live tab's owner-only telemetry aggregate. Registered
+	// here beside the route table; the handler applies its own client-header
+	// strip, owner gate and no-store cache header.
+	s.HandleFunc(choirTelemetryPath, h.HandleChoirTelemetry)
 	s.HandleFunc("/api/", h.HandleAPI)
 	// VAL-GATEWAY-002: Deny all browser access to /provider/* routes.
 	// The gateway is the only component authorized to call upstream

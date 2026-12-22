@@ -95,6 +95,7 @@ func RegisterRoutes(s *server.Server, h *agentcore.APIHandler, texture *textureo
 	s.HandleFunc("/api/trajectories/", routekinds.Gate("/api/trajectories/", h.HandleTrajectoryDetail))
 	s.HandleFunc("/api/acceptance/execution-identity", h.HandleExecutionIdentity)
 	s.HandleFunc("/api/runtime/observability", h.HandleGuestObservability)
+	s.HandleFunc("/api/runtime/telemetry", h.HandleGuestTelemetry)
 	s.HandleFunc("/api/leases", h.HandleLeases)
 	s.HandleFunc("/api/leases/", h.HandleLeaseRouter)
 	s.HandleFunc("/api/disclosures", h.HandleDisclosures)

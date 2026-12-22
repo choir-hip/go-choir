@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
@@ -345,6 +346,35 @@ type eventLayer struct {
 	stopped bool
 	ctx     context.Context
 	cancel  context.CancelFunc
+	// lastFlushAt is when the last completed event-layer flush finished
+	// (UnixNano, 0 before the first flush this boot). Read by the compact
+	// telemetry route; in memory only, a restart resets it.
+	lastFlushAt atomic.Int64
+}
+
+// recordEventFlushCompleted stamps a completed event-layer flush for the
+// compact telemetry route.
+func (rt *Runtime) recordEventFlushCompleted(at time.Time) {
+	if rt == nil {
+		return
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	rt.events.lastFlushAt.Store(at.UTC().UnixNano())
+}
+
+// lastEventFlushCompleted is the last completed event-layer flush this boot,
+// or the zero time before the first flush.
+func (rt *Runtime) lastEventFlushCompleted() time.Time {
+	if rt == nil {
+		return time.Time{}
+	}
+	ns := rt.events.lastFlushAt.Load()
+	if ns <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns).UTC()
 }
 
 func eventKey(ownerID, computerID string) string { return ownerID + "\x00" + computerID }
@@ -2170,6 +2200,12 @@ func (rt *Runtime) drainEventQueue(layerCtx context.Context, ownerID, computerID
 		}
 		deferred = report.Deferred > 0
 		log.Print(eventFlushLine(report))
+		// A flush is "completed" only when it actually processed captures and
+		// no chunk is still waiting on a retryable outage; a routing-only pass
+		// or one with retryable chunks must not advance last_flush_at.
+		if len(items) > 0 && len(report.Retryable) == 0 {
+			rt.recordEventFlushCompleted(time.Now().UTC())
+		}
 		if len(report.Retryable) > 0 {
 			rt.requeueEventRetries(ownerID, computerID, q, report.Retryable)
 		}
