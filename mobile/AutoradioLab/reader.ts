@@ -11,6 +11,7 @@ import { lapYield } from './lap.ts';
 import { blankDoc, parseAddress, parseBundleAsync, parseRelated, parseRevisionAsync, splitRoute, typedBlocksOf, type ReaderDoc } from './reader-parse.ts';
 import { V2_SCHEMA, parseValues, scenarioView, shapeBlock, type ScenarioViewOut } from './texture-v2.ts';
 import { mergeRelated, orderRefs } from './reader-refs.ts';
+import { WindowResourceMap } from './desk-stage.ts';
 import { WORDS } from './words.ts';
 
 export type { ReaderDoc };
@@ -36,11 +37,14 @@ const yieldTurn = (label = 'reader'): Promise<void> => lapYield(label);
 let held = new Map<string, ReaderDoc>();
 let inflight = new Map<string, Promise<ReaderDoc>>();
 let heldGen = -1;
-export function resetReaderForTest(): void { held = new Map(); inflight = new Map(); unseen = new Set(); lastHanded = null; heldGen = -1; }
+/** Address-scoped window cache (desk stage): each open Reader window keeps its own document under the account generation. */
+type WindowDoc = { doc: ReaderDoc; state: string };
+const windowDocs = new WindowResourceMap<WindowDoc>();
+export function resetReaderForTest(): void { held = new Map(); inflight = new Map(); unseen = new Set(); lastHanded = null; heldGen = -1; windowDocs.clear(); }
 export const heldCount = (): number => held.size;
 function current(): number {
   const g = accountGeneration();
-  if (g !== heldGen) { held = new Map(); inflight = new Map(); unseen = new Set(); lastHanded = null; heldGen = g; }
+  if (g !== heldGen) { held = new Map(); inflight = new Map(); unseen = new Set(); lastHanded = null; heldGen = g; windowDocs.clear(); }
   return g;
 }
 function put(d: ReaderDoc): void {
@@ -158,10 +162,29 @@ function hand(d: ReaderDoc, gen: number): void {
 }
 
 /** The source behind the reader page. `accState` and `saved` are only there to ask again: a sign-in from the banner, and the editor's save. */
-export async function readerDocShared(address: string, _accState: string, _saved: boolean, net: Net = real): Promise<ReaderDoc> {
+export async function readerDocShared(address: string, accState: string, _saved: boolean, net: Net = real): Promise<ReaderDoc> {
   const gen = accountGeneration();
   const d = await ask(address, net);
+  if (gen !== accountGeneration()) return blankDoc(address, 'loading');
   hand(d, gen);
+  windowDocs.set(address, { doc: d, state: accState }, gen);
+  return d;
+}
+
+/**
+ * A background Reader window's document (desk stage, wide web only). Address-scoped and generation-fenced:
+ * the cache is keyed by `(accountGeneration, address)` through WindowResourceMap, the focused document is stored there too
+ * so a window that loses focus keeps its content with no skeleton, and a completion that began before sign-out is dropped.
+ * It never hands the page to the voice: only the page in front (`readerDocShared`) does.
+ */
+export async function readerWindowDoc(address: string, accState: string, net: Net = real): Promise<ReaderDoc> {
+  const gen = accountGeneration();
+  const cached = windowDocs.get(address);
+  if (cached && cached.state === accState) return cached.doc;
+  if (parseAddress(address).kind === 'none') return blankDoc(address, 'loading');
+  const d = await ask(address, net);
+  if (gen !== accountGeneration()) return blankDoc(address, 'loading');
+  windowDocs.set(address, { doc: d, state: accState }, gen);
   return d;
 }
 
@@ -170,7 +193,7 @@ const ack = (ok: boolean): Ack => ({ ok });
 /** Forget a document: the next ask reads it again (the page menu's Reload). */
 export async function readerReload(address: string): Promise<Ack> { current(); forgetOne(address); return ack(true); }
 /** Held copy and any ask in flight: the next ask reads again, and an older ask that lands later holds nothing. */
-function forgetOne(address: string): void { held.delete(address); unseen.delete(address); inflight.delete(address); }
+function forgetOne(address: string): void { held.delete(address); unseen.delete(address); inflight.delete(address); windowDocs.delete(address); }
 
 /** A version as the latest (the web's "Restore"): POST /api/texture/documents/{id}/restore. The head is already the latest. */
 export async function readerRestore(address: string, version: string, net: Net = real): Promise<Ack> {

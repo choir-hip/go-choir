@@ -26,7 +26,13 @@
 //      sign-out is discarded after accountGeneration advances.
 //  S8  readingMeasureWidth stays inside the frame bounds and caps at a comfortable 65-75ch reading measure on wide windows.
 //  S9  desk-stage.contract is the component foundation positioned from explicit DeskFrame fields (f.x, f.y, f.w, f.h,
-//      f.z) with fixed windows hiding Close, and pages.contract keeps the single-stage stack until per-page resources wire in.
+//      f.z) with fixed windows hiding Close; pages.contract mounts it only when deskOn (web host at 840 px and wider) and
+//      keeps the exact single-stage stack otherwise; members-deskstage.contract mirrors this coordinator over pg.rows/vp.
+//  S10 Reader, File and Mail windows are address-scoped by address prop (PageHost passes each window its own doc/info/msg from
+//      the focused resource or the desk-only background lists rdocs/fvInfos/mmsgs; those lists are empty below the breakpoint).
+//  S11 A sign-out generation move clears every per-window cache (WindowResourceMap) and drops stale in-flight completions;
+//      the focused window's answer is cached for the background list so losing focus never shows a skeleton.
+//  S12 Focusing raises only z and leaves every frame's geometry and stable order unchanged; fixed pages refuse close.
 
 import { accountGeneration } from './api.ts';
 import {
@@ -189,10 +195,10 @@ export function reconcileOpenWindows(state: DeskStageState, openAddresses: reado
  */
 export class WindowResourceMap<T> {
   private slots = new Map<string, T>();
-  private generation: number;
+  private generation = -1;
 
-  constructor(initialGeneration = accountGeneration()) {
-    this.generation = initialGeneration;
+  constructor(initialGeneration?: number) {
+    if (initialGeneration !== undefined) this.generation = initialGeneration;
   }
 
   /** Clear every slot when the account generation moved; returns the current generation. */

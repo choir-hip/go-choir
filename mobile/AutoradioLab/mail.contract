@@ -13,6 +13,10 @@ use MailBoxView, MailMessageView, MailComposeView, MailSyncView from "./mail-typ
 use PageScroll, Card, Btn, ChoiceWord, dyn from "./ui.contract"
 use Swap, SkeletonRows, SkeletonBody, tLayout, tOut from "./transitions.contract"
 
+// The zero message view (matching mail.ts `emptyMessage`) and the lookup that gives each Mail message window its own view by address.
+fn emptyMailMessageView(): MailMessageView = MailMessageView(status="", message="", id="", address="", subject="", sender="", fromAddress="", toLine="", ccLine="", date="", trust="", trustNote="", unread=false, htmlOnly=false, hasOriginal=false, hasQuoted=false, canReply=false, cut=false, originalPath="", blocks=[], attachments=[], thread=[], replyLabel="", spoken="")
+fn mailMessageAt(list: MailMessageView[], address: string): MailMessageView = match list.filter(m => m.address == address).at(0) { case some(m) => m, case none => emptyMailMessageView() }
+
 // A message in a list: unread dot, sender, time, subject, a preview, a thread count.
 component MailRowItem
   inject
@@ -131,10 +135,10 @@ component MailHeaderLine
 component MailMessage
   inject
     th: Theme
-    mmsg: MailMessageView
-    mailQuoted: bool
-    mailOriginal: bool
-    mailNote: string
+    mailQuotedFor: string
+    mailOriginalFor: string
+    mailNoteFor: string
+    mailNoteRaw: string
     openPage: action
     toggleMailQuoted: action
     toggleMailOriginal: action
@@ -145,35 +149,39 @@ component MailMessage
   props
     address: string
     title: string
+    msg: MailMessageView
+  derive mailQuoted = mailQuotedFor == address
+  derive mailOriginal = mailOriginalFor == address
+  derive mailNote = mailNoteFor == address ? mailNoteRaw : ""
   view
     PageScroll(id="mail")
-      if mmsg.status == "error" or mmsg.status == "offline"
+      if msg.status == "error" or msg.status == "offline"
         text title role="heading" aria-level=1 font-family=th.fontHead font-size="-exact-title1" font-weight=700 testId="page-title"
-        MailNotice(testId=(mmsg.status == "offline" ? "mail-offline" : "mail-error"), title=(mmsg.status == "offline" ? "You are offline" : "This message could not be opened"), body=mmsg.message, retry=true)
-      if mmsg.status == "ready"
-        text mmsg.subject role="heading" aria-level=1 font-family=th.fontHead font-size="-exact-title1" font-weight=700 line-height=1.2 testId="page-title"
+        MailNotice(testId=(msg.status == "offline" ? "mail-offline" : "mail-error"), title=(msg.status == "offline" ? "You are offline" : "This message could not be opened"), body=msg.message, retry=true)
+      if msg.status == "ready"
+        text msg.subject role="heading" aria-level=1 font-family=th.fontHead font-size="-exact-title1" font-weight=700 line-height=1.2 testId="page-title"
         column gap=4
-          MailHeaderLine(testId="mail-from", label="From", value=mmsg.sender)
-          MailHeaderLine(testId="mail-to", label="To", value=mmsg.toLine)
-          if mmsg.ccLine != ""
-            MailHeaderLine(testId="mail-cc", label="Cc", value=mmsg.ccLine)
-          MailHeaderLine(testId="mail-date", label="Date", value=mmsg.date)
-        if mmsg.trustNote != ""
+          MailHeaderLine(testId="mail-from", label="From", value=msg.sender)
+          MailHeaderLine(testId="mail-to", label="To", value=msg.toLine)
+          if msg.ccLine != ""
+            MailHeaderLine(testId="mail-cc", label="Cc", value=msg.ccLine)
+          MailHeaderLine(testId="mail-date", label="Date", value=msg.date)
+        if msg.trustNote != ""
           Card(level=1, testId="mail-trust", minHeight=0)
             column padding=12
-              text mmsg.trustNote font-family=th.fontLabel font-size="-exact-footnote" color=th.danger
+              text msg.trustNote font-family=th.fontLabel font-size="-exact-footnote" color=th.danger
         // What a person does with a message: reply, ask about it, hear it. The prompt in the bar is aimed at it too.
         row gap=8 flex-wrap="wrap"
-          if mmsg.canReply
-            button press=openPage(`mail:reply/${mmsg.id}`, `Reply: ${mmsg.subject}`) testId="mail-reply" appearance="none"
-              Btn(label=mmsg.replyLabel, primary=false, wide=false)
+          if msg.canReply
+            button press=openPage(`mail:reply/${msg.id}`, `Reply: ${msg.subject}`) testId="mail-reply" appearance="none"
+              Btn(label=msg.replyLabel, primary=false, wide=false)
           if canAsk
             button press=askMail("Summarise this thread") testId="mail-summarise" appearance="none"
               Btn(label="Summarise this thread", primary=false, wide=false)
           button press=readMail testId="mail-read" appearance="none"
             Btn(label="Read it to me", primary=false, wide=false)
         row gap=8 flex-wrap="wrap"
-          if mmsg.hasOriginal
+          if msg.hasOriginal
             button press=toggleMailOriginal testId="mail-original-toggle" appearance="none"
               Btn(label=(mailOriginal ? "Show text" : "Show original"), primary=false, wide=false)
           button press=unreadMail testId="mail-unread" appearance="none"
@@ -181,14 +189,14 @@ component MailMessage
         if mailNote != ""
           text mailNote testId="mail-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
         // The body, in the reader's type. Quoted earlier messages are folded away until asked for.
-        if mailOriginal and mmsg.hasOriginal
+        if mailOriginal and msg.hasOriginal
           text "The sender's own layout. Scripts and pictures are turned off, and a link goes nowhere: its address is written after it." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
-          iframe src=mmsg.originalPath sandbox="" testId="mail-original-frame" width="100%" height=520 border-radius=th.radiusControl background-color=th.paper2
-        if mailOriginal == false or mmsg.hasOriginal == false
+          iframe src=msg.originalPath sandbox="" testId="mail-original-frame" width="100%" height=520 border-radius=th.radiusControl background-color=th.paper2
+        if mailOriginal == false or msg.hasOriginal == false
           column testId="mail-body" gap=14 margin-top=6
-            if mmsg.htmlOnly
+            if msg.htmlOnly
               text "This message has only a formatted version; this is its text." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
-            for b, i in mmsg.blocks key=i
+            for b, i in msg.blocks key=i
               if b.kind == "p"
                 text b.text font-family=th.fontText font-size="-exact-body" line-height=1.5 color=th.fg white-space="pre-wrap"
               if b.kind == "quote" and mailQuoted
@@ -196,14 +204,14 @@ component MailMessage
                   text b.text font-family=th.fontText font-size="-exact-callout" line-height=1.45 color=th.muted flex=1 min-width=0 white-space="pre-wrap"
               if b.kind == "sig"
                 text b.text font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.muted white-space="pre-wrap"
-            if mmsg.cut
+            if msg.cut
               text "This message is very long; the rest is not shown." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
-            if mmsg.hasQuoted
+            if msg.hasQuoted
               button press=toggleMailQuoted testId="mail-quoted-toggle" appearance="none"
                 text (mailQuoted ? "Hide quoted text" : "Show quoted text") font-family=th.fontLabel font-size="-exact-footnote" color=th.accent
-        if mmsg.attachments.length > 0
+        if msg.attachments.length > 0
           text "Attachments" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted margin-top=8
-          for a in mmsg.attachments key=a.id
+          for a in msg.attachments key=a.id
             if a.available
               button press=openPage(a.address, a.filename) testId=`mail-attachment-${a.id}` appearance="none" width="100%"
                 Card(level=1, testId=`mail-attachment-card-${a.id}`, minHeight=0)
@@ -217,15 +225,15 @@ component MailMessage
                 column gap=2 padding=12 width="100%" box-sizing="border-box"
                   text a.filename font-family=th.fontHead font-size="-exact-callout" font-weight=600 color=th.fg line-clamp=1
                   text `${a.kind} · ${a.size}. ${a.note}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
-        if mmsg.thread.length > 1
+        if msg.thread.length > 1
           text "In this thread" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted margin-top=8
-          for t in mmsg.thread key=t.id
-            button press=openPage(t.address, mmsg.subject) testId=`mail-thread-${t.id}` appearance="none" width="100%"
+          for t in msg.thread key=t.id
+            button press=openPage(t.address, msg.subject) testId=`mail-thread-${t.id}` appearance="none" width="100%"
               row gap=10 padding="8px 0" width="100%" align-items="baseline"
                 text t.sender font-family=th.fontHead font-size="-exact-subheadline" font-weight=(t.current ? 700 : 400) color=th.fg flex=1 min-width=0 line-clamp=1 text-align="left"
                 text (t.current ? "this one" : t.stamp) font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
                 image "symbol:forward-chevron" color=th.muted
-        text mmsg.replyLabel font-family=th.fontLabel font-size="-exact-footnote" color=th.muted margin-top=8
+        text msg.replyLabel font-family=th.fontLabel font-size="-exact-footnote" color=th.muted margin-top=8
         text "You can also say or type this in the bar below." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
 
 // A reply, a new message, or an existing draft. A draft is a document on the computer; sending it is the listener's own act.
@@ -297,19 +305,19 @@ component MailCompose
 component MailPage
   inject
     th: Theme
-    mmsg: MailMessageView
     mcmp: MailComposeView
   props
     address: string
     title: string
+    msg: MailMessageView
   derive isCompose = mcmp.forAddress == address and mcmp.status != "idle" and mcmp.status != ""
-  derive isMessage = mmsg.address == address and mmsg.status != "idle" and mmsg.status != ""
+  derive isMessage = msg.address == address and msg.status != "idle" and msg.status != ""
   view
     column position="absolute" inset=0
       if isCompose
         MailCompose(address=address, title=title)
       if isMessage
-        MailMessage(address=address, title=title)
+        MailMessage(address=address, title=title, msg=msg)
       if isCompose == false and isMessage == false
         PageScroll(id="mail-loading-page")
           text title role="heading" aria-level=1 font-family=th.fontHead font-size="-exact-title1" font-weight=700 testId="page-title"

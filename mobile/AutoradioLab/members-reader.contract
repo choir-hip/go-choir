@@ -13,6 +13,10 @@ members Autoradio
   // The story or document in front, read by shared code on both platforms (reader.ts, reader-parse.ts; any other address answers "loading"). It is asked again when the account state changes (a sign-in from
   // the banner), when the editor saves (the Texture editor says "saved"), after a stop, a restore or a reload (`rack` refreshes it) and every few seconds while the desk is revising it (`rtick`).
   resource rdoc = readerDocShared(pg.top, acs.state, edInfo.status == "saved", rtick) as shape ReaderDoc else empty()
+  // Wide-web desk stage only: every other open Reader window (up to 15) resolves its own document by address, cached per account generation in reader.ts (WindowResourceMap). On phones and narrow web the list is
+  // empty, so the single-stage host keeps exactly one document ask and no extra fetch.
+  derive readerBgAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and (a.startsWith("pub:") or a.startsWith("texture:"))).slice(0, 15) : []
+  resource rdocs = readerWindowDoc(a, acs.state) for a in readerBgAddrs as shape ReaderDoc
   state rtick = 0
   action rbump
     rtick = rtick + 1
@@ -34,7 +38,7 @@ members Autoradio
     scnVals = scnVals.split(";").filter(x => x != "" and x.startsWith(`${key}=`) == false).concat([`${key}=${v}`]).join(";")
   action scnReset(block: string)
     scnVals = scnVals.split(";").filter(x => x != "" and x.startsWith(`${block}/`) == false).join(";")
-  mutation rack as shape ReaderAck refreshes tlist, rdoc
+  mutation rack as shape ReaderAck refreshes tlist, rdoc, rdocs
   // Opening a link outside the app changes no document: it does not refresh the Textures list.
   mutation rext as shape ReaderAck
   mutation raimm as shape ReaderAimInfo refreshes raim

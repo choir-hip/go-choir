@@ -4,16 +4,18 @@
 // from the lane's own file (paper.contract, reader.contract, ...), with the same two props (address, title). The lane
 // replaces the body of its component; it takes whatever else it needs with `inject` (the root `provide`s it; a lane
 // adds its names to its own band in app.contract) and reads whatever else it needs from its own shared-code source.
-use Theme from "@choir/autoradio"
+use Theme, ReaderDoc from "@choir/autoradio"
 use NotYetPage, StackVp, kindOf, kindWord, stackName, frontTitle, isFixed from "./ui.contract"
 use PageList from "@choir/autoradio"
 use PaperFront from "./paper-types.contract"
 use PaperPage from "./paper.contract"
-use ReaderPage from "./reader.contract"
+use ReaderPage, readerDocAt from "./reader.contract"
 use TexturesPage from "./textures.contract"
-use FilePage from "./files.contract"
+use FileInfo from "./files-types.contract"
+use FilePage, fileInfoAt from "./files.contract"
 use ImportedDocsPage, DocPage from "./imported-docs.contract"
-use MailPage, MailboxPage from "./mail.contract"
+use MailMessageView from "./mail-types.contract"
+use MailPage, MailboxPage, mailMessageAt from "./mail.contract"
 use ActivityPage from "./activity.contract"
 use SettingsPage from "./settings.contract"
 use OnboardingPage, EditEditionPage from "./onboarding.contract"
@@ -22,9 +24,17 @@ use PodcastPage from "./podcasts.contract"
 use RadioPage from "./radio.contract"
 use NotebookPage from "./notebook.contract"
 use ChoirDeskPage from "./choir-desk.contract"
+use DeskStage, DeskWindowChrome, DeskFrame, deskFrameAt from "./desk-stage.contract"
 
 // A kind not listed in `known` shows the not-yet page, not a blank screen.
 component PageHost
+  inject
+    rdoc: ReaderDoc
+    rdocs: ReaderDoc[]
+    fvInfo: FileInfo
+    fvInfos: FileInfo[]
+    mmsg: MailMessageView
+    mmsgs: MailMessageView[]
   props
     address: string
     kind: string
@@ -40,17 +50,17 @@ component PageHost
       if kind == "paper"
         PaperPage(address=address, title=title)
       if kind == "reader"
-        ReaderPage(address=address, title=title)
+        ReaderPage(address=address, title=title, doc=readerDocAt([rdoc].concat(rdocs), address))
       if kind == "textures"
         TexturesPage(address=address, title=title)
       if kind == "file"
-        FilePage(address=address, title=title)
+        FilePage(address=address, title=title, info=fileInfoAt([fvInfo].concat(fvInfos), address))
       if kind == "imported"
         ImportedDocsPage()
       if kind == "doc"
         DocPage(address=address, title=title)
       if kind == "mail"
-        MailPage(address=address, title=title)
+        MailPage(address=address, title=title, msg=mailMessageAt([mmsg].concat(mmsgs), address))
       if kind == "mailbox"
         MailboxPage(address=address, title=title)
       if kind == "podcast"
@@ -100,16 +110,30 @@ component PageFrame
 component PageStage
   inject
     pg: PageList
+    pfront: PaperFront
     onbd: bool
     unfoldRoot: string
+    deskOn: bool
+    deskFrames: DeskFrame[]
+    deskTiled: bool
   // A Paper root stays mounted underneath an unfolded story/Texture so folding back returns to the exact scroll offset and
   // view axis (the root frame keeps its key and is only hidden/inert while a reader frame is on top; a non-Paper root has
   // no second scrolling surface with the same scroll id and is a normal page swap).
   derive kept = unfoldRoot.startsWith("paper:") ? unfoldRoot : ""
   derive frames = kept == "" ? [pg.top] : (pg.top == kept or pg.top == "" ? [kept] : [kept, pg.top])
+  derive deskAddrs = deskFrames.map(f => f.address)
   view
     column position="absolute" inset=0
-      for g in frames key=g
-        column position="absolute" inset=0 opacity=(g == pg.top ? 1 : 0) inert=(g != pg.top) aria-hidden=(g != pg.top) pointer-events=(g == pg.top ? "auto" : "none")
-          PageFrame(address=g, onbd=onbd)
+      // Wide web only (deskStageOn(inBrowser, vp.width)): every open page is a positioned window on the desk stage.
+      if deskOn
+        DeskStage()
+          column position="absolute" inset=0
+            for g in deskAddrs key=g
+              DeskWindowChrome(f=deskFrameAt(deskFrames, g), title=(frontTitle(pfront.routes, pfront.titles, g) != "" ? frontTitle(pfront.routes, pfront.titles, g) : stackName(pg.rows, g)), kind=kindOf(g), focused=(g == pg.top), tiled=deskTiled)
+                PageFrame(address=g, onbd=onbd)
+      else
+        // Phones, native hosts and narrow web: the exact single-stage stack, one page in front.
+        for g in frames key=g
+          column position="absolute" inset=0 opacity=(g == pg.top ? 1 : 0) inert=(g != pg.top) aria-hidden=(g != pg.top) pointer-events=(g == pg.top ? "auto" : "none")
+            PageFrame(address=g, onbd=onbd)
 

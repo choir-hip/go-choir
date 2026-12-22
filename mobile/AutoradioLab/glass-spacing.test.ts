@@ -32,7 +32,7 @@ describe('G1 no double top safe area inside full-bleed scrollers', () => {
   });
   test('the Reader scroll uses the local safe-area inset and still clears the revising overlay', () => {
     const reader = read('reader.contract');
-    expect(reader).toContain('padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)`');
+    expect(reader).toContain('padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${doc.revising ? 66 : 6}px)`');
     expect(reader).not.toContain('padding-top=`calc(env(safe-area-inset-top) + ${rdoc.revising ? 72 : 12}px)`');
     // the revising overlay is outside the scroller and keeps the document inset
     expect(reader).toContain('top="calc(env(safe-area-inset-top) + 8px)"');
@@ -47,7 +47,7 @@ describe('G1 no double top safe area inside full-bleed scrollers', () => {
     expect(shows).toContain('BarClear()'); expect(shows).toContain(localTop);
     expect(reader).toContain('BarClear()');
     // the Reader's header and axis moved inside its scroller (2026-12-21), so the one inset is the scroller's own (the revising-aware template), once per pane scroller
-    expect(reader).toContain('padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)`');
+    expect(reader).toContain('padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${doc.revising ? 66 : 6}px)`');
     expect(reader).not.toContain(localTop);
     expect((shows.match(/BarClear\(\)/g) ?? []).length).toBeGreaterThanOrEqual(5);   // five panes each clear the bar
   });

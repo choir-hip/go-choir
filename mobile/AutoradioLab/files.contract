@@ -11,34 +11,37 @@ use PageScroll, Card, PlainList from "./ui.contract"
 use Swap, SkeletonRows, SkeletonBody from "./transitions.contract"
 use Chip, ChoiceChip, NoPreview, FileWaiting, ImageViewer, VideoViewer, AudioViewer, CsvViewer from "./viewers.contract"
 
+// The empty FileInfo (matching files-model.ts `emptyInfo`) and the lookup that gives each File window its own file by address.
+fn emptyFileInfo(): FileInfo = FileInfo(address="", path="", folder="/", name="", kind="other", kindLabel="File", size=0, sizeLabel="", modifiedLabel="", mime="", status="empty", message="", src="", local="", truncated=false, rows=[], width=0, height=0, target="")
+fn fileInfoAt(list: FileInfo[], address: string): FileInfo = match list.filter(f => f.address == address).at(0) { case some(f) => f, case none => emptyFileInfo() }
+
 component FilePage
-  inject
-    fvInfo: FileInfo
   props
     address: string
     title: string
+    info: FileInfo
   derive isFolder = address == "file:" or address.endsWith("/")
   view
     if isFolder
       FilesPlace()
-    else if fvInfo.address != address or fvInfo.status == ""
+    else if info.address != address or info.status == ""
       FileWaiting(address=address, title=title)
-    else if fvInfo.status == "notfound" or fvInfo.status == "error" or fvInfo.status == "toolarge"
-      NoPreview(address=address, title=title, message=fvInfo.message)
-    else if fvInfo.kind == "image"
-      ImageViewer()
-    else if fvInfo.kind == "video"
-      VideoViewer()
-    else if fvInfo.kind == "audio"
-      AudioViewer()
-    else if fvInfo.kind == "pdf" or fvInfo.kind == "epub"
+    else if info.status == "notfound" or info.status == "error" or info.status == "toolarge"
+      NoPreview(address=address, title=title, message=info.message, info=info)
+    else if info.kind == "image"
+      ImageViewer(info=info)
+    else if info.kind == "video"
+      VideoViewer(info=info)
+    else if info.kind == "audio"
+      AudioViewer(info=info)
+    else if info.kind == "pdf" or info.kind == "epub"
       FileWaiting(address=address, title=title)
-    else if fvInfo.kind == "csv"
-      CsvViewer()
-    else if fvInfo.kind == "markdown" or fvInfo.kind == "text" or fvInfo.kind == "code"
+    else if info.kind == "csv"
+      CsvViewer(info=info)
+    else if info.kind == "markdown" or info.kind == "text" or info.kind == "code"
       FileWaiting(address=address, title=title)
     else
-      NoPreview(address=address, title=title, message="There is no viewer for this kind of file yet, so it cannot be previewed here.")
+      NoPreview(address=address, title=title, message="There is no viewer for this kind of file yet, so it cannot be previewed here.", info=info)
 
 // One line of a folder: icon, name and what it is, a button for its actions; the actions open under it.
 component RowBody

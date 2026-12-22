@@ -10,6 +10,7 @@
 import type { Storage } from './app.contract.d.ts';
 import { WORDS } from './words.ts';
 import { authedJSON, authedBytes, authedToFile, writeCurrent, accountGeneration, isSignedOut } from './api.ts';
+import { WindowResourceMap } from './desk-stage.ts';
 import * as M from './files-model.ts';
 import type { Entry, FileInfo, FileListing, FileResolved } from './files-model.ts';
 
@@ -90,7 +91,7 @@ const listCacheSync = (): void => { const g = accountGeneration(); if (listCache
 /** Something on the computer's files may have changed (a write through this client succeeded, or a page that lists a folder was opened): a cache of a listing (the search's imported documents source) asks again at its next read. */
 const folderListeners = new Set<() => void>();
 export function onFolderChange(fn: () => void): () => void { folderListeners.add(fn); return () => { folderListeners.delete(fn); }; }
-export function folderChanged(): void { listCache.clear(); listCacheEpoch++; for (const f of [...folderListeners]) { try { f(); } catch { /* a listener never breaks a write */ } } }
+export function folderChanged(): void { listCache.clear(); listCacheEpoch++; windowInfos.clear(); for (const f of [...folderListeners]) { try { f(); } catch { /* a listener never breaks a write */ } } }
 const wrote = async (p: Promise<unknown>): Promise<void> => { await p; folderChanged(); };
 
 /** A folder read in flight, shared by every caller asking the same path under the same account generation (fsList and fvInfo both ask). Removed when it settles: never a cached stale listing. */
@@ -134,8 +135,11 @@ let recents: Recent[] | null = null;
 let recentsLoading: Promise<Recent[]> | null = null;
 let lastNow = 0;
 const resolved = new Map<string, Promise<FileResolved>>();
+/** Address-scoped open-file cache (desk stage): each open File window keeps its own FileInfo under the account generation. */
+type WindowInfo = { info: FileInfo; state: string };
+const windowInfos = new WindowResourceMap<WindowInfo>();
 
-export function forget(): void { recents = null; recentsLoading = null; lastNow = 0; resolved.clear(); listFlights = new WeakMap(); listCache.clear(); listCacheEpoch++; listCacheGen = accountGeneration(); }
+export function forget(): void { recents = null; recentsLoading = null; lastNow = 0; resolved.clear(); windowInfos.clear(); listFlights = new WeakMap(); listCache.clear(); listCacheEpoch++; listCacheGen = accountGeneration(); }
 
 /** Sign-out (account.ts): the recent list, every cached file and the pickers' copies, and what this session holds. Never throws. */
 export async function wipeFiles(storage: Storage | undefined): Promise<void> {
@@ -286,11 +290,29 @@ function infoOf(e: Entry, status: string, message = ''): FileInfo {
   };
 }
 
-export type OpenArgs = { address: string };
+export type OpenArgs = { address: string; accState?: string };
 
 /** Open the file a `file:` address names: find it in its folder, bring what its viewer needs, and for a file another page reads, ask the computer to open it. */
 export async function fileOpen(a: OpenArgs, storage?: Storage, net: Net = realNet): Promise<FileInfo> {
   const gen = accountGeneration();
+  const info = await openFileInfo(a, storage, net, gen);
+  if (gen !== accountGeneration()) return { ...M.emptyInfo(), address: '' };
+  windowInfos.set(a.address, { info, state: a.accState ?? '' }, gen);
+  return info;
+}
+
+/**
+ * A background File window's FileInfo (desk stage, wide web only). Address-scoped and generation-fenced through
+ * WindowResourceMap keyed by `(accountGeneration, address)`; the focused file's answer is cached too, so moving focus
+ * never shows a skeleton or another file's bytes, and a completion from before sign-out is dropped.
+ */
+export async function fileWindowInfo(a: OpenArgs, storage?: Storage, net: Net = realNet): Promise<FileInfo> {
+  const cached = windowInfos.get(a.address);
+  if (cached && cached.state === (a.accState ?? '')) return cached.info;
+  return fileOpen(a, storage, net);
+}
+
+async function openFileInfo(a: OpenArgs, storage: Storage | undefined, net: Net, gen: number): Promise<FileInfo> {
   const parsed = M.fromAddress(a.address);
   if (!a.address.startsWith('file:') || a.address.endsWith('/') || !parsed) return { ...M.emptyInfo(), address: a.address };
   const { path } = parsed;

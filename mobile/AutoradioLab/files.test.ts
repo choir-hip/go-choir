@@ -13,11 +13,14 @@
 //  F20 a failed download leaves no file that a later open takes for whole; a file of the wrong size is fetched again.
 //  F21 the signed-in download (api.ts authedToFile): the body goes to the named app file, a refusal or a sign-out leaves none, a host that wrote nothing is an error.
 //  F22 audio from Files reaches the run sheet: the Play and Add to queue chips send queueAdd (kind file) with the app file the page brought, which the interface declares.
+//  W1  two File windows keep distinct FileInfo by address; a background ask reuses the focused file's cached record with no request.
+//  W2  sign-out / account generation clears the per-window FileInfo cache and drops a stale in-flight completion (address "", status "empty").
+//  W3  forget clears the window cache.
 //  F16 no word "Loading" in what the source answers.   F17 the grants cover the paths the module touches.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import * as F from './files.ts';
 import * as M from './files-model.ts';
-import { SignedOutError, type Reply } from './api.ts';
+import { SignedOutError, nextGeneration, type Reply } from './api.ts';
 import rootListing from '../fixtures/files/root-listing.json';
 import textureOpen from '../fixtures/files/texture-open.json';
 import { readFileSync } from 'node:fs';
@@ -233,11 +236,62 @@ describe('F18 to F20 large files go to disk and stay out of JavaScript', () => {
 describe('F22 audio from Files reaches the run sheet', () => {
   test('the chips send queueAdd (kind file) with the page\'s app file, and the interface declares it', () => {
     const v = readFileSync(new URL('./viewers.contract', import.meta.url), 'utf8');
-    expect(v).toContain('queueFilePlay("now", fvInfo.address, fvInfo.local, fvInfo.name)');
-    expect(v).toContain('queueFilePlay("add", fvInfo.address, fvInfo.local, fvInfo.name)');
+    expect(v).toContain('queueFilePlay("now", info.address, info.local, info.name)');
+    expect(v).toContain('queueFilePlay("add", info.address, info.local, info.name)');
     const m = readFileSync(new URL('./members-queue.contract', import.meta.url), 'utf8');
     expect(m).toContain('queueAdd(mode, "file", address, title, local)');
     expect(readFileSync(new URL('./app.ts', import.meta.url), 'utf8')).toContain('queueAdd: ([mode, kind, ref, title, local]');
+  });
+});
+
+describe('W multi-window address-scoped FileInfo (desk stage)', () => {
+  const twoFiles = () => {
+    tree['/'] = [
+      { name: 'a.dat', type: 'file', size: 4, modified: '2026-11-18T08:00:00Z' },
+      { name: 'b.dat', type: 'file', size: 5, modified: '2026-11-18T08:00:00Z' },
+    ];
+  };
+  test('W1 two addresses keep distinct FileInfo; a cached background ask makes no request', async () => {
+    twoFiles();
+    const a = await F.fileOpen({ address: 'file:/a.dat', accState: 'signedIn' }, storage, net);
+    const b = await F.fileWindowInfo({ address: 'file:/b.dat', accState: 'signedIn' }, storage, net);
+    expect(a).toMatchObject({ address: 'file:/a.dat', name: 'a.dat', status: 'ready' });
+    expect(b).toMatchObject({ address: 'file:/b.dat', name: 'b.dat', status: 'ready' });
+    expect(a).not.toEqual(b);
+    const before = calls.length;
+    expect(await F.fileWindowInfo({ address: 'file:/a.dat', accState: 'signedIn' }, storage, net)).toEqual(a);
+    expect(await F.fileWindowInfo({ address: 'file:/b.dat', accState: 'signedIn' }, storage, net)).toEqual(b);
+    expect(calls.length).toBe(before);
+  });
+  test('W2 sign-out generation clears the window cache and drops a stale in-flight completion', async () => {
+    twoFiles();
+    await F.fileWindowInfo({ address: 'file:/a.dat', accState: 'signedIn' }, storage, net);
+    nextGeneration();
+    const before = calls.length;
+    expect((await F.fileWindowInfo({ address: 'file:/a.dat', accState: 'signedIn' }, storage, net)).status).toBe('ready');
+    expect(calls.length).toBeGreaterThan(before);
+    const realJson = net.json;
+    let release: () => void = () => undefined; const gate = new Promise<void>((r) => { release = r; });
+    (net as { json: F.Net['json'] }).json = async (path, o) => { await gate; return realJson(path, o); };
+    const pending = F.fileWindowInfo({ address: 'file:/b.dat', accState: 'signedIn' }, storage, net);
+    await new Promise((r) => setTimeout(r, 0));
+    nextGeneration();
+    release();
+    const stale = await pending;
+    expect(stale.address).toBe(''); expect(stale.status).toBe('empty');
+    (net as { json: F.Net['json'] }).json = realJson;
+    const fresh = await F.fileWindowInfo({ address: 'file:/b.dat', accState: 'signedIn' }, storage, net);
+    expect(fresh.address).toBe('file:/b.dat'); expect(fresh.status).toBe('ready');
+  });
+  test('W3 forget clears the window cache', async () => {
+    twoFiles();
+    await F.fileWindowInfo({ address: 'file:/a.dat', accState: 'signedIn' }, storage, net);
+    const before = calls.length;
+    expect((await F.fileWindowInfo({ address: 'file:/a.dat', accState: 'signedIn' }, storage, net)).status).toBe('ready');
+    expect(calls.length).toBe(before);
+    F.forget();
+    await F.fileWindowInfo({ address: 'file:/a.dat', accState: 'signedIn' }, storage, net);
+    expect(calls.length).toBeGreaterThan(before);
   });
 });
 

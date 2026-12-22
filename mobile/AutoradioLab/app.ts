@@ -2,7 +2,7 @@ import type { Answer, Sources, Storage, Store } from './app.contract.d.ts';
 import { paperFront } from './paper.ts';
 import { podcastEpisode, podcastHome, podcastLatest, podcastPlay, podcastPlayhead, podcastQueue, podcastShow, podcastSubscribe, podcastUnsubscribe } from './podcast.ts';
 import { clipAct, showClips, storyClips } from './clips.ts';
-import { fileList, fileOpen, fileResolve, fileMkdir, fileDelete, fileRename, fileUpload } from './files.ts';
+import { fileList, fileOpen, fileWindowInfo, fileResolve, fileMkdir, fileDelete, fileRename, fileUpload } from './files.ts';
 import { accountGeneration, adoptNative, apiOrigin, authedJSON, bindStore, HTTPError, keyState, nativeLater, segment, signedOutStatus, isSignedOut } from './api.ts';
 import { settingsAccount, aboutPage } from './settings.ts';
 import { settingsComputer, computerAct } from './computer.ts';
@@ -20,7 +20,7 @@ import { hostMode } from './host.ts';
 import { nativeOps } from './native-answers.ts';
 import { accountState, choirAuthState } from './account-state.ts';
 import { APP_ID } from './app-id.ts';
-import { readerDocShared, readerPrefetch, readerReload, readerRestore, readerStop, readerTypedShared, scenarioViewShared } from './reader.ts';
+import { readerDocShared, readerWindowDoc, readerPrefetch, readerReload, readerRestore, readerStop, readerTypedShared, scenarioViewShared } from './reader.ts';
 import { info as conversationInfo } from './conversation.ts';
 import { texturesListShared, createTexture } from './textures.ts';
 import * as themes from './themes.ts';
@@ -289,6 +289,7 @@ const sources: Sources = {
   takesReport: ([id, reason, note], _s, storage, native) => takesReport(hidingEnv(storage, native), takes(), typeof id === 'string' ? id : '', typeof reason === 'string' ? reason : '', typeof note === 'string' ? note : ''),
   // The reader (reader.ts): the story or document in front, and what its page does to it.
   readerDocShared: ([address, acc, saved, _tick]) => readerDocShared(address, acc, saved),
+  readerWindowDoc: ([address, acc]) => readerWindowDoc(String(address ?? ''), String(acc ?? '')),
   // The typed blocks of a v2 revision and its scenarios' outputs for the chosen values (texture-v2.ts: shared code, both platforms).
   readerTypedShared: ([address, revision, ids]) => readerTypedShared(String(address), Number(revision), String(ids)),
   scenarioViewShared: ([address, ids, chosen]) => scenarioViewShared(String(address), String(ids), String(chosen)),
@@ -374,7 +375,8 @@ const sources: Sources = {
   podcastNow: ([_tick, _pos], _s, storage, native) => podcastNow(storage, native as never),
   // Files (files.ts): the listener's computer's files. Positional arguments.
   fileList: ([path, mode, sort, desc, query, _acct], _s, storage) => fileList({ path, mode, sort, desc, query }, storage),
-  fileOpen: ([address, _acct], _s, storage) => fileOpen({ address }, storage),
+  fileOpen: ([address, _acct], _s, storage) => fileOpen({ address, accState: String(_acct ?? '') }, storage),
+  fileWindowInfo: ([address, _acct], _s, storage) => fileWindowInfo({ address: String(address ?? ''), accState: String(_acct ?? '') }, storage),
   fileResolve: ([address, title], _s, storage) => fileResolve({ address, title }, storage),
   fileMkdir: ([dir, name], _s, storage) => fileMkdir({ dir, name }, storage),
   fileDelete: ([path], _s, storage) => fileDelete({ path }, storage),
@@ -402,7 +404,8 @@ const sources: Sources = {
   mailBox: ([address, _acct], _store, storage) => mail.mailBox(address, { storage }),
   mailFrame: ([address], _store, storage) => mail.mailFrame(address, { storage }),
   mailSync: ([address], _store, storage) => mail.mailSync(address, { storage }),
-  mailMessage: ([address, original, _acct], _store, storage) => mail.mailMessage(address, original, { storage }),
+  mailMessage: ([address, original, _acct], _store, storage) => mail.mailMessage(address, original, { storage }, String(_acct ?? '')),
+  mailWindowMessage: ([address, _acct], _store, storage) => mail.mailWindowMessage(String(address ?? ''), String(_acct ?? ''), { storage }),
   mailCompose: ([address], _store, storage) => mail.mailCompose(address, { storage }),
   mailSaveDraft: ([address, to, subject, body]) => mail.mailSaveDraft(address, to, subject, body),
   mailApprovalEmail: ([address, draft]) => mail.mailApprovalEmail(address, draft),

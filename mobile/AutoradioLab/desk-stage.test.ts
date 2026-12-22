@@ -12,7 +12,16 @@
 //      sign-out is discarded after accountGeneration advances.
 //  S8  readingMeasureWidth stays inside the frame bounds and caps at a comfortable 65-75ch reading measure on wide windows.
 //  S9  desk-stage.contract is the component foundation positioned from explicit DeskFrame fields (f.x, f.y, f.w, f.h,
-//      f.z) with fixed windows hiding Close, and pages.contract keeps the single-stage stack until per-page resources wire in.
+//      f.z) with fixed windows hiding Close; pages.contract activates it only when deskOn (web host at 840 px and wider)
+//      and keeps the exact single-stage stack otherwise; members-deskstage.contract mirrors the coordinator over pg.rows/vp.
+//  S10 Reader/File/Mail windows are address-scoped: PageHost passes each window its own doc/info/msg from the focused resource
+//      or the desk-only background list (rdocs/fvInfos/mmsgs), and those lists are empty below the desk breakpoint (no extra fetch).
+//  S11 A sign-out generation move clears all per-window caches in reader.ts/files.ts/mail.ts (WindowResourceMap) and drops stale
+//      in-flight completions; the focused window's answer is cached for the background list so losing focus never skeletons.
+//  S12 Focusing a window raises only z and leaves every frame's geometry and stable order unchanged; fixed pages refuse close.
+//  S13 Background windows are inert under a focus-catcher cover; Reader v2 blocks/hear-clips and Mail toggles/note are gated to
+//      the focused address (no bleed into a background window); Reader/Files duplicate DOM ids are scoped to the focused window;
+//      unfocused video windows are paused; background mail loads preserve the focused message's mail-*.html original.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { accountGeneration, nextGeneration, resetSeam } from './api.ts';
@@ -380,20 +389,151 @@ describe('S9 contract foundation and single-stage host', () => {
     expect(c).toMatch(/if isFixed\(f\.address\) == false\n\s+button press=deskClose\(f\.address\)/);
     expect(c).toMatch(/column|row|text|button/);
     for (const bad of ['<div', '<span', '<svg', '<script', '<iframe', 'web-page', 'innerHTML']) expect(c, bad).not.toContain(bad);
-    // The live pages.contract mount stays single-stage until per-page resources are address-scoped.
+    // The live pages.contract mount: wide-web desk stage when deskOn, the exact single-stage stack otherwise.
     const pages = read('./pages.contract');
-    expect(pages).not.toContain('desk-stage');
-    expect(pages).not.toContain('DeskStage');
+    expect(pages).toContain('use DeskStage, DeskWindowChrome, DeskFrame, deskFrameAt from "./desk-stage.contract"');
+    expect(pages).toContain('if deskOn');
+    expect(pages).toContain('DeskStage()');
+    expect(pages).toContain('derive deskAddrs = deskFrames.map(f => f.address)');
+    expect(pages).toContain('for g in deskAddrs key=g');
+    expect(pages).toContain('DeskWindowChrome(f=deskFrameAt(deskFrames, g)');
+    expect(pages).toContain('PageFrame(address=g, onbd=onbd)');
     const stage = pages.slice(pages.indexOf('component PageStage'));
     expect(stage).toContain('derive kept = unfoldRoot.startsWith("paper:") ? unfoldRoot : ""');
     expect(stage).toContain('derive frames = kept == "" ? [pg.top] : (pg.top == kept or pg.top == "" ? [kept] : [kept, pg.top])');
     expect(stage).toContain('for g in frames key=g');
     expect(stage).toContain('opacity=(g == pg.top ? 1 : 0) inert=(g != pg.top) aria-hidden=(g != pg.top)');
     expect(stage).toContain('PageFrame(address=g, onbd=onbd)');
+    // The desk coordinator lives in members-deskstage.contract, wired to pg.rows and the viewport; only wide web opens it.
+    const desk = read('./members-deskstage.contract');
+    expect(desk).toContain('derive deskOn = deskStageOn(inBrowser, vp.width)');
+    expect(desk).toContain('derive deskOpenAddrs = pg.rows.map(r => r.address)');
+    expect(desk).toContain('task deskSync when deskOn key=`${pg.top}|${deskOpenAddrs.join("\\n")}|${vp.width}|${vp.height}`');
+    expect(desk).toContain('change(deskReconcileNow)');
+    expect(desk).toContain('action deskFocus(address: string)');
+    expect(desk).toContain('action deskTile');
+    expect(desk).toContain('action deskClose(address: string)');
+    expect(desk).toContain('if isFixed(address) == false and deskFrames');
+    expect(desk).toContain('focusPage(address)');
+    expect(desk).toContain('send pcs = pagesClose(address)');
+    expect(desk).toContain('deskRaiseFrames');
+    expect(desk).toContain('deskTileOpen');
+    expect(desk).toContain('deskReconcileFrames');
+    const app = read('./app.contract');
+    expect(app).toContain('members "./members-deskstage.contract"');
+    for (const name of ['deskOn', 'deskFrames', 'deskTiled', 'deskFocus', 'deskTile', 'deskClose', 'rdocs', 'fvInfos', 'mmsgs']) expect(app).toContain(name);
   });
 
   test('the coordinator is pure: no clock, randomness, DOM or storage writes', () => {
     const src = read('./desk-stage.ts');
     for (const bad of ['Date.now', 'new Date(', 'Math.random', 'performance.now', 'document.', 'window.', 'localStorage']) expect(src).not.toContain(bad);
+  });
+});
+
+describe('S10-S12 address-scoped window resources and desk-only background lists', () => {
+  test('S10 PageHost resolves each Reader/File/Mail window by its own address from the focused or background resource', () => {
+    const pages = read('./pages.contract');
+    expect(pages).toContain('rdoc: ReaderDoc');
+    expect(pages).toContain('rdocs: ReaderDoc[]');
+    expect(pages).toContain('fvInfo: FileInfo');
+    expect(pages).toContain('fvInfos: FileInfo[]');
+    expect(pages).toContain('mmsg: MailMessageView');
+    expect(pages).toContain('mmsgs: MailMessageView[]');
+    expect(pages).toContain('ReaderPage(address=address, title=title, doc=readerDocAt([rdoc].concat(rdocs), address))');
+    expect(pages).toContain('FilePage(address=address, title=title, info=fileInfoAt([fvInfo].concat(fvInfos), address))');
+    expect(pages).toContain('MailPage(address=address, title=title, msg=mailMessageAt([mmsg].concat(mmsgs), address))');
+    // The page components and viewers use their own address-scoped value, never the focused global only.
+    expect(read('./reader.contract')).toContain('component ReaderPage');
+    expect(read('./reader.contract')).toContain('doc: ReaderDoc');
+    expect(read('./reader.contract')).toContain('ReaderBody(address=address, doc=doc)');
+    expect(read('./files.contract')).toContain('info: FileInfo');
+    expect(read('./files.contract')).toContain('ImageViewer(info=info)');
+    expect(read('./viewers.contract')).toContain('queueFilePlay("now", info.address, info.local, info.name)');
+    expect(read('./mail.contract')).toContain('msg: MailMessageView');
+    expect(read('./mail.contract')).toContain('MailMessage(address=address, title=title, msg=msg)');
+    // Background lists exist only on the wide-web desk stage (empty on phones/narrow web = no extra fetch).
+    const reader = read('./members-reader.contract');
+    expect(reader).toContain('derive readerBgAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and (a.startsWith("pub:") or a.startsWith("texture:"))).slice(0, 15) : []');
+    expect(reader).toContain('resource rdocs = readerWindowDoc(a, acs.state) for a in readerBgAddrs as shape ReaderDoc');
+    expect(reader).toContain('mutation rack as shape ReaderAck refreshes tlist, rdoc, rdocs');
+    const files = read('./members-files.contract');
+    expect(files).toContain('derive fileBgAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and a.startsWith("file:") and a.endsWith("/") == false).slice(0, 15) : []');
+    expect(files).toContain('resource fvInfos = fileWindowInfo(a, acs.state) for a in fileBgAddrs as shape FileInfo');
+    expect(files).toContain('mutation fsM as shape FileListing refreshes fsList, fvInfo, fvInfos');
+    const mail = read('./members-mail.contract');
+    expect(mail).toContain('derive mailBgAddrs = deskOn ? deskOpenAddrs.filter(');
+    expect(mail).toContain('resource mmsgs = mailWindowMessage(a, acs.state) for a in mailBgAddrs as shape MailMessageView');
+    expect(mail).toContain('mutation mun as shape MailAck refreshes mbx, mfr, mmsg, mmsgs');
+    // app.ts answers the three background window sources.
+    const app = read('./app.ts');
+    expect(app).toContain('readerWindowDoc: ([address, acc]) => readerWindowDoc(');
+    expect(app).toContain('fileWindowInfo: ([address, _acct], _s, storage) => fileWindowInfo(');
+    expect(app).toContain('mailWindowMessage: ([address, _acct], _store, storage) => mail.mailWindowMessage(');
+  });
+
+  test('S11 the shared window caches are generation-fenced and cleared by every wipe/forget path', () => {
+    for (const [file, fn] of [['reader.ts', 'readerWindowDoc'], ['files.ts', 'fileWindowInfo'], ['mail.ts', 'mailWindowMessage']] as const) {
+      const src = read(`./${file}`);
+      expect(src).toContain('WindowResourceMap');
+      expect(src).toContain('export async function ' + fn);
+    }
+    const reader = read('./reader.ts');
+    expect(reader).toContain('windowDocs.set(address, { doc: d, state: accState }, gen)');
+    expect(reader).toContain('windowDocs.clear()');
+    expect(reader).toContain('windowDocs.delete(address)');
+    const files = read('./files.ts');
+    expect(files).toContain('windowInfos.set(a.address, { info, state: a.accState ?? \'\' }, gen)');
+    expect(files).toContain('windowInfos.clear()');
+    const mail = read('./mail.ts');
+    expect(mail).toContain('windowMessages.set(address, { view, state: accState, original: wantOriginal }, gen)');
+    expect(mail).toContain('windowMessages.clear()');
+  });
+
+  test('S12 contract test exercises the live wide-web desk stage, compact stack, fixed close hiding and two stories', () => {
+    const t = read('./desk-stage.test.contract');
+    expect(t).toContain('size 393x852');
+    expect(t).toContain('expect state deskOn == false');
+    expect(t).toContain('expect tree missing "desk-stage"');
+    expect(t).toContain('size 1440x900');
+    expect(t).toContain('expect tree missing "desk-window-close-radio:"');
+    expect(t).toContain('expect tree missing "desk-window-close-paper:front"');
+    expect(t).toContain('expect state deskFrames.0.z == 1');
+    expect(t).toContain('expect state deskFrames.1.z == 0');
+    expect(t).toContain('expect state deskTiled == true');
+    expect(t).toContain('expect state rdocs.0.title == "First story of the day"');
+    expect(t).toContain('expect tree missing "reader-loading"');
+    expect(t).toContain('expect tree has "desk-window-cover-radio:"');
+    expect(t).toContain('expect tree missing "desk-window-cover-paper:front"');
+    expect(t).toContain('tap "desk-window-cover-radio:" at 8 160');
+  });
+
+  test('S13 background windows are inert under a focus cover; Reader v2/hear-clips and Mail toggles are address-gated', () => {
+    const c = read('./desk-stage.contract');
+    expect(c).toContain('inert=(focused == false)');
+    expect(c).toContain('pointer-events=(focused ? "auto" : "none")');
+    expect(c).toContain('testId=`desk-window-cover-${f.address}`');
+    expect(c).toContain('press=deskFocus(f.address) testId=`desk-window-cover-${f.address}` position="absolute" inset=0');
+    expect(c).toContain('aria-label=`Focus ${title}`');
+    expect(c).toMatch(/if focused == false\n\s+button press=deskFocus\(f\.address\) testId=`desk-window-cover-\$\{f\.address\}`/);
+    const reader = read('./reader.contract');
+    expect(reader).toContain('use Theme, ReaderDoc, ReaderBlock, ReaderRun, ReaderCite, ReaderRef, ReaderPicture, PageList from "@choir/autoradio"');
+    expect(reader).toContain('V2Block(b=b, address=address, size=size, lh=lh, live=(address == pg.top))');
+    expect(reader).toContain('if address == pg.top and hearClips.rows.length > 0');
+    expect(reader).toContain('column id=(address == pg.top ? "reader-sources" : `reader-sources-${address}`)');
+    expect((reader.match(/scroll id=\(address == pg\.top \? "reader-scroll" : `reader-scroll-\$\{address\}`\)/g) ?? []).length).toBe(2);
+    const blockViews = read('./texture-block-views.contract');
+    expect(blockViews).toContain('derive found = live and rtyped.id == address ? rtyped.blocks.filter(t => t.id == b.id) : []');
+    expect(blockViews).toContain('derive params = live ? rscn.params.filter(p => p.block == t.id) : []');
+    expect(blockViews).toContain('derive outs = live ? rscn.outs.filter(o => o.block == t.id) : []');
+    const mail = read('./mail.contract');
+    expect(mail).toContain('derive mailQuoted = mailQuotedFor == address');
+    expect(mail).toContain('derive mailOriginal = mailOriginalFor == address');
+    expect(mail).toContain('derive mailNote = mailNoteFor == address ? mailNoteRaw : ""');
+    const viewers = read('./viewers.contract');
+    expect(viewers).toContain('derive transformId = info.address == pg.top ? "viewer-transform" : `viewer-transform-${info.address}`');
+    expect(viewers).toContain('id=transformId');
+    expect(viewers).toContain('transformDragFor=transformId');
+    expect(viewers).toContain('video info.src id=(info.address == pg.top ? "viewer-video" : `viewer-video-${info.address}`)');
+    expect(viewers).toContain('paused=(info.address != pg.top or fvHold)');
   });
 });

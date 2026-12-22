@@ -1,0 +1,167 @@
+// Wide-web WIMP desk stage on the real Exact web runtime (Wave 4C): the desk stage activates only on a web host at 840 px
+// and wider; phones and narrow web keep the exact single-stage stack. Wide windows are positioned by address, fixed pages
+// hide Close and refuse closing, focusing raises only paint order (z) without moving geometry, tiling toggles and restores
+// the floating geometry, and two Reader windows each show their own address-scoped document (no skeleton, no focused story).
+answer fetch "https://choir.news/api/platform/publications/front" with 200 {"stories":[{"publication_id":"p1","title":"First story of the day","dek":"What happened first.","updated_at":"2026-12-20T10:00:00Z","route":{"bare":"/pub/texture/first-story"},"section":"world","sections":["world"],"importance":8,"source_count":2,"words":120,"entities":[]},{"publication_id":"p2","title":"Second story of the day","dek":"What happened second.","updated_at":"2026-12-20T09:00:00Z","route":{"bare":"/pub/texture/second-story"},"section":"world","sections":["world"],"importance":5,"source_count":2,"words":140,"entities":[]}],"sections":[{"id":"world","label":"World"},{"id":"sports","label":"Sports"}]}
+answer fetch "https://choir.news/api/platform/publications/resolve?route=%2Fpub%2Ftexture%2Ffirst-story" with 200 {"publication":{"title":"First story of the day","kind":"story","section":"world","dek":"What happened first."},"route":{"bare":"/pub/texture/first-story","permalink":"/pub/texture/first-story/v1"},"artifact":{"content":"# First story of the day\n\nFirst story body."},"nav":{"revision":1,"latest":1}}
+answer fetch "https://choir.news/api/platform/publications/resolve?route=%2Fpub%2Ftexture%2Fsecond-story" with 200 {"publication":{"title":"Second story of the day","kind":"story","section":"world","dek":"What happened second."},"route":{"bare":"/pub/texture/second-story","permalink":"/pub/texture/second-story/v1"},"artifact":{"content":"# Second story of the day\n\nSecond story body."},"nav":{"revision":1,"latest":1}}
+answer fetch "https://choir.news/api/platform/publications/related" with 200 {"links":[]}
+answer fetch "https://choir.news/api/platform/podcast-clips" with 200 {"clips":[{"clip_id":"clip-000000000001","audio_url":"https://cdn.example.com/show/a.mp3","start":0,"end":60,"quote":"A quote from the first story.","story":{"route":"/pub/texture/first-story","title":"First story of the day"},"show":"Show One","episode_title":"Episode One","episode_guid":"ep-1","feed_url":"https://feeds.example.com/show.xml"}]}
+
+test "phones and narrow web keep the exact single-stage stack"
+  size 393x852
+  clock data
+  clock settle
+  expect state deskOn == false
+  expect tree has "app"
+  expect tree missing "desk-stage"
+  expect tree missing "desk-window-radio:"
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state pg.top == "paper:front"
+  expect tree has "page-title"
+  expect tree missing "desk-stage"
+  expect no failures
+
+test "wide web opens the desk stage; fixed pages hide Close, focus raises only z, and Tile/Float restores geometry"
+  size 1440x900
+  clock data
+  clock settle
+  expect state deskOn == true
+  expect tree has "desk-stage"
+  expect tree has "desk-window-radio:"
+  expect tree missing "desk-window-close-radio:"
+  expect state deskFrames.length == 1
+  expect state deskFrames.0.address == "radio:"
+  expect state deskFrames.0.x == 12
+  expect state deskFrames.0.y == 12
+  expect state deskFrames.0.w == 906
+  expect state deskFrames.0.h == 596
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state pg.top == "paper:front"
+  expect tree has "desk-window-paper:front"
+  expect tree missing "desk-window-close-paper:front"
+  expect state deskFrames.length == 2
+  expect state deskFrames.0.address == "radio:"
+  expect state deskFrames.1.address == "paper:front"
+  expect state deskFrames.1.x == 40
+  expect state deskFrames.1.y == 40
+  expect state deskFrames.0.z == 0
+  expect state deskFrames.1.z == 1
+  tap "desk-window-focus-radio:"
+  clock data
+  clock settle
+  expect state pg.top == "radio:"
+  expect state deskFrames.0.address == "radio:"
+  expect state deskFrames.0.x == 12
+  expect state deskFrames.0.y == 12
+  expect state deskFrames.0.w == 906
+  expect state deskFrames.0.h == 596
+  expect state deskFrames.0.z == 1
+  expect state deskFrames.1.address == "paper:front"
+  expect state deskFrames.1.x == 40
+  expect state deskFrames.1.y == 40
+  expect state deskFrames.1.z == 0
+  tap "desk-window-tile-radio:"
+  clock settle
+  expect state deskTiled == true
+  expect state deskFrames.0.x == 12
+  expect state deskFrames.0.w == 704
+  expect state deskFrames.1.x == 724
+  expect state deskFrames.1.w == 704
+  tap "desk-window-tile-radio:"
+  clock settle
+  expect state deskTiled == false
+  expect state deskFrames.0.x == 12
+  expect state deskFrames.0.w == 906
+  expect state deskFrames.1.x == 40
+  expect state deskFrames.1.w == 906
+  // Focusing an existing page from the launcher raises only its z (paper:front) without moving either frame.
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state pg.top == "paper:front"
+  expect state deskFrames.0.address == "radio:"
+  expect state deskFrames.0.x == 12
+  expect state deskFrames.0.z == 0
+  expect state deskFrames.1.address == "paper:front"
+  expect state deskFrames.1.x == 40
+  expect state deskFrames.1.z == 1
+  tap "paper-story-/pub/texture/first-story"
+  clock data
+  clock settle
+  expect tree has "desk-window-pub:/pub/texture/first-story"
+  expect tree has "desk-window-close-pub:/pub/texture/first-story"
+  tap "desk-window-close-pub:/pub/texture/first-story"
+  clock data
+  clock settle
+  expect tree missing "desk-window-pub:/pub/texture/first-story"
+  expect state pg.rows.length == 2
+  expect no failures
+
+test "two open Reader windows display their own distinct stories and never a skeleton"
+  size 1440x900
+  clock data
+  clock settle
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/first-story"
+  clock data
+  clock settle
+  expect state pg.top == "pub:/pub/texture/first-story"
+  tap "desk-window-focus-paper:front"
+  clock data
+  clock settle
+  expect state pg.top == "paper:front"
+  tap "paper-story-/pub/texture/second-story"
+  clock data
+  clock settle
+  expect state pg.top == "pub:/pub/texture/second-story"
+  expect state rdoc.address == "pub:/pub/texture/second-story"
+  expect state rdoc.title == "Second story of the day"
+  expect state rdoc.blocks.length != 0
+  expect state rdocs.length == 1
+  expect state rdocs.0.address == "pub:/pub/texture/first-story"
+  expect state rdocs.0.title == "First story of the day"
+  expect state rdocs.0.blocks.length != 0
+  expect tree has "desk-window-pub:/pub/texture/first-story"
+  expect tree has "desk-window-pub:/pub/texture/second-story"
+  expect tree missing "reader-loading"
+  expect tree missing "reader-hear-it"
+  expect text "desk-window-title-pub:/pub/texture/first-story" == "First story of the day"
+  expect text "desk-window-title-pub:/pub/texture/second-story" == "Second story of the day"
+  expect no failures
+
+test "unfocused windows show a focus cover that raises them and hides the focused cover"
+  size 1440x900
+  clock data
+  clock settle
+  expect state pg.top == "radio:"
+  expect tree missing "desk-window-cover-radio:"
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state pg.top == "paper:front"
+  expect tree has "desk-window-cover-radio:"
+  expect tree missing "desk-window-cover-paper:front"
+  tap "desk-window-cover-radio:" at 8 160
+  clock data
+  clock settle
+  expect state pg.top == "radio:"
+  expect tree missing "desk-window-cover-radio:"
+  expect tree has "desk-window-cover-paper:front"
+  expect no failures

@@ -46,6 +46,7 @@ component Autoradio
   members "./members-unfold.contract"         // unfolding transclusion: paper/story -> story/Texture in place (2026-12-21)
   members "./members-reading.contract"        // full-screen reading: a tap on content hides the bar (owner, 2026-12-21)
   members "./members-choirdesk.contract"      // Choir Desk (choir-desk.contract)
+  members "./members-deskstage.contract"      // WIMP desk stage: wide-web windows, focus, tile and close (desk-stage.ts / desk-stage.contract)
   // ---- end of members ----
 
   // What child components may `inject`. Bare names of this component's states, derives, resources and actions.
@@ -397,6 +398,10 @@ component Autoradio
     mailDraftNote
     mailDraftUrl
     mailDraftFrom
+    mailQuotedFor
+    mailOriginalFor
+    mailNoteFor
+    mailNoteRaw
     mailQuoted
     mailOriginal
     mailNote
@@ -677,6 +682,17 @@ component Autoradio
     chdDocSummary
     chdDocSelect
     chdDocClose
+    // ---- WIMP desk stage (members-deskstage.contract) ----
+    deskOn
+    deskFrames
+    deskTiled
+    deskFocus
+    deskTile
+    deskClose
+    // ---- address-scoped background window resources ----
+    rdocs
+    fvInfos
+    mmsgs
 
   view
     main testId="app" width="100%" height="100%" position="relative" overflow="hidden" box-sizing="border-box"

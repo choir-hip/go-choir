@@ -1,11 +1,14 @@
 // The choir.news Exact Web WIMP desktop window chrome (docs/design/choir-news-exact-wimp-lens-2026-12-21.md, W1/W3).
-// Web-only at 840 px and wider: the single-stage host swaps pages in only after per-page resources are address-scoped.
+// Web-only at 840 px and wider: mounted by pages.contract when deskStageOn(inBrowser, vp.width) holds, with address-scoped
+// Reader, Files and Mail resources for every open window; phones, native hosts and narrow web keep the single-stage stack.
 // Every window is positioned from an explicit DeskFrame (f.x, f.y, f.w, f.h, f.z), never from a recency index: raising a window
 // changes only its paint order (z) and never reshuffles or moves another window. A title bar holds raise, tile and close; fixed
 // key pages (ui.contract isFixed) never show Close. Story and document windows hold a comfortable 65-75ch reading measure
 // (deskMeasureWidth, max 680px). Only shared Exact primitives are used: no raw HTML/DOM, no SVG, no native code.
+// Unfocused windows are inert over their body content (pointer-events off) and carry a transparent full-body focus-catcher button,
+// so a press anywhere in a background window raises and focuses it first and never fires a control in the wrong window.
 // testIds: desk-stage, desk-window-<address>, desk-window-bar-<address>, desk-window-focus-<address>, desk-window-tile-<address>,
-//          desk-window-close-<address>, desk-window-body-<address>.
+//          desk-window-close-<address>, desk-window-body-<address>, desk-window-cover-<address>.
 use Theme from "@choir/autoradio"
 use isFixed from "./ui.contract"
 
@@ -24,6 +27,10 @@ fn deskMeasureWidth(frameWidth: number): number = min(max(frameWidth - 32, 0), 6
 
 // Story and document windows cap their content at the comfortable reading measure; other pages use the window width.
 fn deskBodyMeasure(kind: string, frameWidth: number): number = (kind == "reader" or kind == "doc") ? deskMeasureWidth(frameWidth) : max(frameWidth, 1)
+
+// The frame for one address in a stable frame list (the stage's keyed loop runs over addresses, never over shapes).
+fn deskFrameAt(frames: DeskFrame[], address: string): DeskFrame =
+  match frames.filter(f => f.address == address).at(0) { case some(f) => f, case none => DeskFrame(address=address, x=0, y=0, w=0, h=0, z=0) }
 
 // The desktop canvas: the pages of the open set float or tile over it on web viewports 840 px wide and above.
 component DeskStage
@@ -63,5 +70,8 @@ component DeskWindowChrome
           button press=deskClose(f.address) testId=`desk-window-close-${f.address}` appearance="none" height=40 aria-label=`Close ${title}`
             text "Close" font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
       column testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="center" background-color=th.paper
-        column width="100%" max-width=deskBodyMeasure(kind, f.w) height="100%" position="relative" min-height=0
-          children
+        column width="100%" flex=1 min-height=0 align-items="center" position="relative" inert=(focused == false)
+          column width="100%" max-width=deskBodyMeasure(kind, f.w) height="100%" position="relative" min-height=0 pointer-events=(focused ? "auto" : "none")
+            children
+        if focused == false
+          button press=deskFocus(f.address) testId=`desk-window-cover-${f.address}` position="absolute" inset=0 z-index=50 width="100%" height="100%" appearance="none" padding=0 border-width=0 background-color="transparent" aria-label=`Focus ${title}`

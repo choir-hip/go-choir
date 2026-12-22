@@ -1,6 +1,7 @@
 // Viewers (image, video, audio, PDF, e-book, text, table, and an honest "cannot preview") that FilePage in files.contract picks
-// between. Lane 5 owns this file. Every viewer is a component that injects what it needs from the root (members-files.contract:
-// fvInfo and the fv* states and actions). Themes are data: every colour, face, radius and shadow is a `th` token.
+// between. Lane 5 owns this file. Every viewer takes its address-scoped `info: FileInfo` prop (the open window's own file); it
+// injects the shared zoom/media controls and actions from members-files.contract. Themes are data: every colour, face, radius
+// and shadow is a `th` token.
 //
 // What Exact gives at our pin, measured by building it (see mobile/README.md, "Files and viewers"):
 //   image  `image` + `transformDragFor`: pinch and drag, zoom 1x to 4x, clamped to the frame (Exact's own photo viewer pattern)
@@ -8,7 +9,7 @@
 //   audio  `audio` with native controls and `metadata=` for Now Playing and the lock screen
 //   PDF    `iframe` on a local .pdf shows PDFKit's PDFView: its own scrolling and pinch, page set by `#page=N` in src
 //   e-book chapters become Markdown for `text markup="markdown"` (no EPUB element in Exact; Kit/Epub.swift parses the book)
-use Theme from "@choir/autoradio"
+use Theme, PageList from "@choir/autoradio"
 use FileInfo from "./files-types.contract"
 use PageScroll, Card, PlainList from "./ui.contract"
 use SkeletonBody from "./transitions.contract"
@@ -72,7 +73,7 @@ component FactRow
 component ImageViewer
   inject
     th: Theme
-    fvInfo: FileInfo
+    pg: PageList
     fvZoom: number
     fvPanX: number
     fvPanY: number
@@ -81,31 +82,34 @@ component ImageViewer
     fvGeometry: action
     fvRelease: action
     fvShare: action
+  props
+    info: FileInfo
+  derive transformId = info.address == pg.top ? "viewer-transform" : `viewer-transform-${info.address}`
   view
     column flex=1 min-height=0 width="100%" testId="viewer-image"
-      ViewerHeader(title=fvInfo.name, sub=`${fvInfo.kindLabel} · ${fvInfo.width.toFixed(0)} × ${fvInfo.height.toFixed(0)} · ${fvInfo.sizeLabel}`)
+      ViewerHeader(title=info.name, sub=`${info.kindLabel} · ${info.width.toFixed(0)} × ${info.height.toFixed(0)} · ${info.sizeLabel}`)
       row gap=8 padding-left=20 padding-right=20 padding-bottom=10 align-items="center" flex-shrink=0
         ChoiceChip(label="Fit", active=(fvZoom == 1), testId="image-fit", press=fvZoomTo(1))
         ChoiceChip(label="2×", active=(fvZoom == 2), testId="image-2x", press=fvZoomTo(2))
         ChoiceChip(label="4×", active=(fvZoom == 4), testId="image-4x", press=fvZoomTo(4))
         Chip(label="Center", active=false, testId="image-center", press=fvCenter)
-        Chip(label="Share", active=false, testId="image-share", press=fvShare(fvInfo.name, fvInfo.src))
+        Chip(label="Share", active=false, testId="image-share", press=fvShare(info.name, info.src))
       // The frame: it clips the picture (a rounded wrapper), and ends above the bar.
       column flex=1 min-height=0 margin-left=12 margin-right=12 margin-bottom="calc(56px + 16px + max(10px, calc(env(safe-area-inset-bottom) - 20px)))"
         overflow="hidden" border-radius=th.radiusCard background-color=th.paper2 box-shadow=th.shadow1
         // Exact's transform handle needs: the target box 100% x 100%, border-box, no padding, border or margin; its parent
         // overflow hidden with no padding or border (docs/agent-pitfalls.md, "A transformDragFor handle does nothing").
         box testId="image-clip" width="100%" height="100%" position="relative" overflow="hidden" padding=0 border-width=0 box-sizing="border-box"
-          box id="viewer-transform" testId="image-transform" width="100%" height="100%" position="relative" padding=0 border-width=0 margin=0 box-sizing="border-box"
+          box id=transformId testId="image-transform" width="100%" height="100%" position="relative" padding=0 border-width=0 margin=0 box-sizing="border-box"
             translate=`${fvPanX}px ${fvPanY}px` scale=fvZoom transition=`translate -exact-spring(${th.springStiffness}, ${th.springDamping}, ${th.springMass}), scale -exact-spring(${th.springStiffness}, ${th.springDamping}, ${th.springMass})`
-            image fvInfo.src aria-label=fvInfo.name position="absolute" left=0 top=0 width="100%" height="100%" object-fit="contain" testId="image-view"
-            box transformDragFor="viewer-transform" transformgeometry=fvGeometry transformrelease=fvRelease touch-action="none" position="absolute" left=0 top=0 width="100%" height="100%" testId="image-handle" aria-label=`Pan and zoom ${fvInfo.name}`
+            image info.src aria-label=info.name position="absolute" left=0 top=0 width="100%" height="100%" object-fit="contain" testId="image-view"
+            box transformDragFor=transformId transformgeometry=fvGeometry transformrelease=fvRelease touch-action="none" position="absolute" left=0 top=0 width="100%" height="100%" testId="image-handle" aria-label=`Pan and zoom ${info.name}`
 
 // ---------------------------------------------------------------- video
 component VideoViewer
   inject
     th: Theme
-    fvInfo: FileInfo
+    pg: PageList
     fvHold: bool
     fvPlayed: action
     fvPausedEv: action
@@ -113,13 +117,15 @@ component VideoViewer
     fvTick: action
     fvMeasured: action
     fvShare: action
+  props
+    info: FileInfo
   view
     column flex=1 min-height=0 width="100%" testId="viewer-video"
-      ViewerHeader(title=fvInfo.name, sub=`${fvInfo.kindLabel} · ${fvInfo.sizeLabel} · ${fvInfo.modifiedLabel}`)
+      ViewerHeader(title=info.name, sub=`${info.kindLabel} · ${info.sizeLabel} · ${info.modifiedLabel}`)
       row gap=8 padding-left=20 padding-right=20 padding-bottom=10 align-items="center" flex-shrink=0
-        Chip(label="Share", active=false, testId="video-share", press=fvShare(fvInfo.name, fvInfo.src))
+        Chip(label="Share", active=false, testId="video-share", press=fvShare(info.name, info.src))
       column flex=1 min-height=0 margin-left=12 margin-right=12 margin-bottom="calc(56px + 16px + max(10px, calc(env(safe-area-inset-bottom) - 20px)))"
-        video fvInfo.src id="viewer-video" testId="video-view" aria-label=fvInfo.name controls=true playsinline=true preload="metadata" paused=fvHold
+        video info.src id=(info.address == pg.top ? "viewer-video" : `viewer-video-${info.address}`) testId="video-view" aria-label=info.name controls=true playsinline=true preload="metadata" paused=(info.address != pg.top or fvHold)
           play=fvPlayed pause=fvPausedEv ended=fvEnded timeupdate=fvTick durationchange=fvMeasured
           width="100%" flex=1 min-height=0 object-fit="contain" overflow="hidden" background-color=th.paper2 border-radius=th.radiusCard box-shadow=th.shadow1
 
@@ -130,34 +136,36 @@ component VideoViewer
 component AudioViewer
   inject
     th: Theme
-    fvInfo: FileInfo
     fvShare: action
     queueFilePlay: action
+  props
+    info: FileInfo
   view
     column flex=1 min-height=0 width="100%" testId="viewer-audio"
-      ViewerHeader(title=fvInfo.name, sub=`${fvInfo.kindLabel} · ${fvInfo.sizeLabel} · ${fvInfo.modifiedLabel}`)
+      ViewerHeader(title=info.name, sub=`${info.kindLabel} · ${info.sizeLabel} · ${info.modifiedLabel}`)
       column padding-left=20 padding-right=20 padding-top=8
         Card(level=2, testId="audio-card", minHeight=0)
           column padding=20 gap=16 align-items="center"
             image "symbol:waveform" width=64 height=64 color=th.accent
             row gap=8 align-items="center" flex-wrap="wrap"
-              Chip(label="Play", active=false, testId="audio-play", press=queueFilePlay("now", fvInfo.address, fvInfo.local, fvInfo.name))
-              Chip(label="Add to queue", active=false, testId="audio-queue", press=queueFilePlay("add", fvInfo.address, fvInfo.local, fvInfo.name))
-              Chip(label="Share", active=false, testId="audio-share", press=fvShare(fvInfo.name, fvInfo.src))
+              Chip(label="Play", active=false, testId="audio-play", press=queueFilePlay("now", info.address, info.local, info.name))
+              Chip(label="Add to queue", active=false, testId="audio-queue", press=queueFilePlay("add", info.address, info.local, info.name))
+              Chip(label="Share", active=false, testId="audio-share", press=fvShare(info.name, info.src))
 
 // ---------------------------------------------------------------- table (CSV, TSV)
 component CsvViewer
   inject
     th: Theme
-    fvInfo: FileInfo
+  props
+    info: FileInfo
   view
     PageScroll(id="csv")
-      text fvInfo.name role="heading" aria-level=1 testId="page-title" font-size="-exact-title1" font-weight=700 font-family=th.fontHead
-      text `Table · ${fvInfo.rows.length.toFixed(0)} rows · ${fvInfo.sizeLabel}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+      text info.name role="heading" aria-level=1 testId="page-title" font-size="-exact-title1" font-weight=700 font-family=th.fontHead
+      text `Table · ${info.rows.length.toFixed(0)} rows · ${info.sizeLabel}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
       Card(level=1, testId="csv-card", minHeight=0)
         column width="100%" box-sizing="border-box" testId="csv-scroll"
           column width="100%" padding="4px 0"
-            for r, i in fvInfo.rows key=i
+            for r, i in info.rows key=i
               row width="100%" background-color=(i == 0 ? th.paper : "transparent") border-top-left-radius=(i == 0 ? th.radiusCard : 0) border-top-right-radius=(i == 0 ? th.radiusCard : 0)
                 for c, j in r.cells key=j
                   text c font-family=th.fontLabel font-size="-exact-footnote" color=th.fg flex=1 min-width=0 padding="8px 10px" line-clamp=2 font-variant-numeric="tabular-nums"
@@ -179,22 +187,22 @@ component FileWaiting
 component NoPreview
   inject
     th: Theme
-    fvInfo: FileInfo
   props
     address: string
     title: string
     message: string
+    info: FileInfo
   view
     PageScroll(id="nopreview")
-      text (fvInfo.address == address and fvInfo.name.length > 0 ? fvInfo.name : title) role="heading" aria-level=1 testId="page-title" font-size="-exact-title1" font-weight=700 font-family=th.fontHead
+      text (info.address == address and info.name.length > 0 ? info.name : title) role="heading" aria-level=1 testId="page-title" font-size="-exact-title1" font-weight=700 font-family=th.fontHead
       Card(level=1, testId="nopreview-card", minHeight=0)
         column padding=18 gap=14
           row gap=14 align-items="center"
-            image (fvInfo.address == address ? "symbol:document" : "symbol:sf/hourglass") width=40 height=40 color=th.muted
+            image (info.address == address ? "symbol:document" : "symbol:sf/hourglass") width=40 height=40 color=th.muted
             text message testId="nopreview-message" font-family=th.fontLabel font-size="-exact-callout" color=th.fg flex=1 min-width=0
-          if fvInfo.address == address and fvInfo.name.length > 0
-            FactRow(label="Type", value=fvInfo.kindLabel)
-            FactRow(label="Size", value=fvInfo.sizeLabel)
-            FactRow(label="Modified", value=fvInfo.modifiedLabel)
-            FactRow(label="Location", value=fvInfo.folder)
-            FactRow(label="Format", value=fvInfo.mime)
+          if info.address == address and info.name.length > 0
+            FactRow(label="Type", value=info.kindLabel)
+            FactRow(label="Size", value=info.sizeLabel)
+            FactRow(label="Modified", value=info.modifiedLabel)
+            FactRow(label="Location", value=info.folder)
+            FactRow(label="Format", value=info.mime)

@@ -16,6 +16,10 @@ process.env.TZ = 'UTC';   // dates are the listener's wall clock; the tests fix 
 //  P2  the catch-up: fetches missing bodies, skips held ones, resumes from its cursor, stops at the budget, counts only.   P3  search over the copy.
 //  W1  the old copy: leftover `app:/cache/mail-*.html` are removed at first use; `wipeMail` removes every file and the key; the old Swift store's folder is removed by the native sign-out wipe (AutoradioModule.swift "app-files").
 //  L1  logs carry counts and ids only (14).   A1  the grants match the paths the modules use.
+//  M8  two Mail message windows keep distinct MessageView by address; a background ask reuses the focused view with no request.
+//  M9  sign-out / account generation clears the per-window message cache and drops a stale in-flight completion (empty view, no address).
+//  M10 forget clears the window cache.
+//  M11 a background window load never calls forgetOldCopy or removes the focused message's open "Show original" mail-*.html file.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import * as M from './mail-model.ts';
@@ -32,7 +36,7 @@ import msgOut from '../fixtures/mail/message-outbound.json';
 const NOW = Date.parse('2026-11-18T18:00:00Z');
 
 // ---- the canned computer: the real signed-in seam (api.ts) over a stubbed `fetch` and a stubbed native key reader
-import { SignedOutError, HTTPError, bindNative, resetSession, resetSeam, beginSignOut } from './api.ts';
+import { SignedOutError, HTTPError, bindNative, resetSession, resetSeam, beginSignOut, nextGeneration } from './api.ts';
 type Req = { path: string; opts: { method?: string; query?: Record<string, string | number>; body?: unknown } };
 let calls: Req[] = [];
 let route: (r: Req) => { status: number; body: unknown } | 'network' = () => ({ status: 404, body: { error: 'not found' } });
@@ -407,6 +411,74 @@ describe('G1 G2 a message', () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- compose
+
+describe('M8 to M10 multi-window address-scoped messages (desk stage)', () => {
+  test('M8 two messages keep distinct views; a cached background ask makes no request', async () => {
+    computer();
+    const a = await mail.mailMessage('mail:em_01hz0a', false, env(), 'signedIn');
+    const b = await mail.mailWindowMessage('mail:em_01hz09', 'signedIn', env());
+    expect(a.address).toBe('mail:em_01hz0a'); expect(a.subject).toBe('Re: Thursday dinner'); expect(a.status).toBe('ready');
+    expect(b.address).toBe('mail:em_01hz09'); expect(b.subject).toBe('Thursday dinner'); expect(b.status).toBe('ready');
+    const before = calls.length;
+    expect(await mail.mailWindowMessage('mail:em_01hz0a', 'signedIn', env())).toEqual(a);
+    expect(await mail.mailWindowMessage('mail:em_01hz09', 'signedIn', env())).toEqual(b);
+    expect(calls.length).toBe(before);
+  });
+  test('M9 sign-out generation clears cached messages and drops a stale in-flight completion', async () => {
+    computer();
+    await mail.mailWindowMessage('mail:em_01hz0a', 'signedIn', env());
+    nextGeneration();
+    calls = [];
+    const again = await mail.mailWindowMessage('mail:em_01hz0a', 'signedIn', env());
+    expect(again.status).toBe('ready');
+    expect(calls.some((c) => c.path === '/api/email/messages/em_01hz0a')).toBe(true);
+    computer();
+    const realFetch = globalThis.fetch;
+    let release: () => void = () => undefined; const gate = new Promise<void>((r) => { release = r; });
+    globalThis.fetch = (async (u: string, init: RequestInit) => {
+      if (String(u).includes('/api/email/messages/em_01hz09')) await gate;
+      return realFetch(u, init);
+    }) as never;
+    const pending = mail.mailWindowMessage('mail:em_01hz09', 'signedIn', env());
+    await new Promise((r) => setTimeout(r, 10));
+    nextGeneration();
+    release();
+    const stale = await pending;
+    expect(stale.address).toBe(''); expect(stale.status).toBe('');
+    globalThis.fetch = realFetch;
+    const fresh = await mail.mailWindowMessage('mail:em_01hz09', 'signedIn', env());
+    expect(fresh.address).toBe('mail:em_01hz09'); expect(fresh.status).toBe('ready'); expect(fresh.subject).toBe('Thursday dinner');
+  });
+  test('M10 forget clears the window cache', async () => {
+    computer();
+    await mail.mailWindowMessage('mail:em_01hz0a', 'signedIn', env());
+    const before = calls.length;
+    expect((await mail.mailWindowMessage('mail:em_01hz0a', 'signedIn', env())).status).toBe('ready');
+    expect(calls.length).toBe(before);
+    mail.forget();
+    await mail.mailWindowMessage('mail:em_01hz0a', 'signedIn', env());
+    expect(calls.length).toBeGreaterThan(before);
+  });
+  test('M11 B3 a background window load never deletes the focused message\'s open "Show original" article', async () => {
+    computer();
+    const focused = await mail.mailMessage('mail:em_01hz08', true, env(), 'signedIn');
+    expect(focused.hasOriginal).toBe(true);
+    expect(focused.originalPath).toMatch(/^app:\/cache\/mail-[0-9a-f]{32}\.html$/);
+    const before = new TextDecoder().decode(files.get(focused.originalPath)!);
+    expect(before).toContain('Your order');
+    const bg = await mail.mailWindowMessage('mail:em_01hz09', 'signedIn', env());
+    expect(bg.status).toBe('ready'); expect(bg.address).toBe('mail:em_01hz09');
+    expect(files.has(focused.originalPath)).toBe(true);
+    expect(new TextDecoder().decode(files.get(focused.originalPath)!)).toBe(before);
+  });
+  test('M11 B3 a background window load as the first mail load does not delete the cache\'s old documents either', async () => {
+    computer();
+    files.set('app:/cache/mail-old1.html', new TextEncoder().encode('<p>an old message</p>'));
+    const bg = await mail.mailWindowMessage('mail:em_01hz0a', 'signedIn', env());
+    expect(bg.status).toBe('ready');
+    expect(files.has('app:/cache/mail-old1.html')).toBe(true);
+  });
+});
 
 describe('C1 compose', () => {
   test('C1 reply addressing, from Reply-To and from our own sent mail', async () => {

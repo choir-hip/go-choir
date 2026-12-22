@@ -9,7 +9,7 @@
 // testIds: page-title, reader-menu, reader-versions, reader-block-<id>, reader-cite-<anchor>, reader-card-<anchor>,
 //          reader-card-source-<anchor>, reader-card-open-<anchor>, reader-sources, reader-reference-<key>, reader-refs-toggle,
 //          reader-sheet(-layer, -scrim), reader-web(-view; the host, close, read, add and safari are in content.contract), reader-revising, reader-stop, reader-aim, reader-aim-clear, reader-md, reader-newer.
-use Theme, ReaderDoc, ReaderBlock, ReaderRun, ReaderCite, ReaderRef, ReaderPicture from "@choir/autoradio"
+use Theme, ReaderDoc, ReaderBlock, ReaderRun, ReaderCite, ReaderRef, ReaderPicture, PageList from "@choir/autoradio"
 use ReaderAimInfo, ReaderFollowInfo from "./reader-types.contract"
 use PaperFront from "./paper-types.contract"
 use PageScroll, Card, Layer, Btn, BarClear, Breath from "./ui.contract"
@@ -35,6 +35,10 @@ fn remv(n: number): string = `${n}rem`
 fn tint(c: string, a: string): string = c.length == 7 ? `${c}${a}` : c
 fn ckey(address: string, anchor: string): string = `${address}|${anchor}`
 fn clip(s: string, n: number): string = s.length > n ? `${s.slice(0, n)}…` : s
+
+// The zero document, and the lookup that gives each Reader window its own document by address.
+fn blankReaderDoc(): ReaderDoc = ReaderDoc(address="", status="", message="", title="", kicker="", dek="", byline="", meta="", kind="", disclosure="", blocks=[], cites=[], sources=[], versions=[], related=[], refs=[], revision=0, latest=0, newer=false, historical=false, revising=false, revisingNote="", trajectory="", permalink="", plain="", textBlocks=0, markdown="", editable=false, source="", docId="", imageUrl="", imageAlt="", imageCredit="", pictures=[])
+fn readerDocAt(list: ReaderDoc[], address: string): ReaderDoc = match list.filter(d => d.address == address).at(0) { case some(d) => d, case none => blankReaderDoc() }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The styled runs of one paragraph, as inline `text` children the kernel measures as one paragraph. Each run carries its
@@ -139,6 +143,7 @@ component SideNote
 component BlockView
   inject
     th: Theme
+    pg: PageList
     rfollow: ReaderFollowInfo
     raim: ReaderAimInfo
     openCites: string[]
@@ -204,7 +209,7 @@ component BlockView
                     text
                       Runs(runs=cell.runs, address=address, size=(size * 0.88), weight=(cell.header ? 700 : 400), lh=1.4, hi=(0 - 1), italic=false)
       if b.kind == "v2"
-        V2Block(b=b, address=address, size=size, lh=lh)
+        V2Block(b=b, address=address, size=size, lh=lh, live=(address == pg.top))
       if b.kind == "embed"
         Card(level=1, testId=`reader-block-${b.id}`, minHeight=0)
           row padding=14 gap=8 align-items="center"
@@ -405,51 +410,51 @@ component PictureRow
 component ReaderHead
   inject
     th: Theme
-    rdoc: ReaderDoc
     listen: action
     showSheet: action
     openPage: action
   props
     address: string
+    doc: ReaderDoc
   derive k = kscale(th.scale)
-  derive titleSize = (rdoc.kind == "document" ? 1.75 : 1.875) * k
+  derive titleSize = (doc.kind == "document" ? 1.75 : 1.875) * k
   view
     column gap=0 width="100%"
       row align-items="center" gap=8 margin-bottom=remv(0.5)
-        text rdoc.kicker testId="reader-kicker" font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing="0.08em" text-transform="uppercase"
+        text doc.kicker testId="reader-kicker" font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing="0.08em" text-transform="uppercase"
           color=th.muted flex=1
-        button press=listen(address, rdoc.title, rdoc.plain) testId="reader-listen" appearance="none" aria-label=`Listen to ${rdoc.title}`
+        button press=listen(address, doc.title, doc.plain) testId="reader-listen" appearance="none" aria-label=`Listen to ${doc.title}`
           Btn(label="Listen", primary=false, wide=false)
         button press=showSheet("menu") testId="reader-menu" appearance="none" aria-label="Page menu" width=44 height=44
           image "symbol:ellipsis" color=th.muted
-      text rdoc.title role="heading" aria-level=1 testId="page-title" text-wrap="balance"
+      text doc.title role="heading" aria-level=1 testId="page-title" text-wrap="balance"
         font-family=th.fontHead font-size=remv(titleSize) font-weight=600 line-height=1.12 color=th.fg margin-bottom=remv(0.6)
-      if rdoc.dek != ""
-        text rdoc.dek testId="reader-dek" font-family=th.fontText font-size=remv(1.1875 * k) line-height=1.42 color=th.muted margin-bottom=remv(0.8)
-      if rdoc.byline != ""
-        text rdoc.byline font-family=th.fontLabel font-size="-exact-footnote" color=th.muted margin-bottom=4
-      if rdoc.meta != ""
+      if doc.dek != ""
+        text doc.dek testId="reader-dek" font-family=th.fontText font-size=remv(1.1875 * k) line-height=1.42 color=th.muted margin-bottom=remv(0.8)
+      if doc.byline != ""
+        text doc.byline font-family=th.fontLabel font-size="-exact-footnote" color=th.muted margin-bottom=4
+      if doc.meta != ""
         button press=showSheet("versions") testId="reader-versions" appearance="none" aria-label="Versions"
           row align-items="center" gap=4 padding="4px 0"
-            text rdoc.meta font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+            text doc.meta font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
             image "symbol:forward-chevron" color=th.muted
-      if rdoc.newer
-        for v in rdoc.versions.filter(v => v.number == rdoc.latest) key=v.number
-          button press=openPage(v.address, rdoc.title) testId="reader-newer" appearance="none"
+      if doc.newer
+        for v in doc.versions.filter(v => v.number == doc.latest) key=v.number
+          button press=openPage(v.address, doc.title) testId="reader-newer" appearance="none"
             Btn(label="A newer version exists. Open it", primary=false, wide=false)
       // the story's artwork, as the server attached it, with its credit ("Photo: <creator> · <license>" or "AI illustration"); nothing is drawn when the story has no image
-      if rdoc.imageUrl != ""
+      if doc.imageUrl != ""
         column gap=4 width="100%" align-items="flex-start" margin-top=remv(0.6) testId="reader-image"
           box width="100%" height=220 overflow="hidden" background-color=th.paper2
-            image rdoc.imageUrl width="100%" height=220 object-fit="cover" aria-label=rdoc.imageAlt
-          if rdoc.imageCredit != ""
-            text rdoc.imageCredit testId="reader-image-credit" font-family=th.fontLabel font-size="-exact-caption1" line-height=1.3 color=th.muted
+            image doc.imageUrl width="100%" height=220 object-fit="cover" aria-label=doc.imageAlt
+          if doc.imageCredit != ""
+            text doc.imageCredit testId="reader-image-credit" font-family=th.fontLabel font-size="-exact-caption1" line-height=1.3 color=th.muted
 
 // The story/texture body inside a vertical scroll pane (the reader axis wraps only this pane; vertical reading stays inside it).
 component ReaderArticle
   inject
     th: Theme
-    rdoc: ReaderDoc
+    pg: PageList
     openCites: string[]
     mdMode: bool
     refsOpen: bool
@@ -460,6 +465,7 @@ component ReaderArticle
     hearClips: ClipRows
   props
     address: string
+    doc: ReaderDoc
     size: number
     lh: number
     k: number
@@ -469,15 +475,15 @@ component ReaderArticle
       Breath(size=22)
       // the body
       if mdMode
-        text rdoc.markdown markup="markdown" atoms="citation" atompress=mdPress testId="reader-md"
+        text doc.markdown markup="markdown" atoms="citation" atompress=mdPress testId="reader-md"
           font-family=th.fontText font-size=remv(size) line-height=lh color=th.fg
-        for c in rdoc.cites.filter(c => openCites.includes(ckey(address, c.anchor))) key=c.anchor
+        for c in doc.cites.filter(c => openCites.includes(ckey(address, c.anchor))) key=c.anchor
           CiteCard(c=c, address=address)
       else
-        for b in rdoc.blocks key=b.id
+        for b in doc.blocks key=b.id
           BlockView(b=b, address=address, size=size, lh=lh, sideOn=sideOn)
-      // lane autoradio-joins: podcast clips cut from this story; nothing is drawn when there are none
-      if hearClips.rows.length > 0
+      // lane autoradio-joins: podcast clips cut from this story; nothing is drawn when there are none (focused window only)
+      if address == pg.top and hearClips.rows.length > 0
         column testId="reader-hear-it" width="100%" margin-top=remv(1.4) gap=0
           text "Hear it" role="heading" aria-level=2 font-family=th.fontHead font-size=remv(1.1875 * k) font-weight=600 color=th.fg margin-bottom=2
           for r in hearClips.rows key=r.clipID
@@ -485,24 +491,24 @@ component ReaderArticle
           if clipNote != ""
             text clipNote testId="reader-hear-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
       // the end: disclosure, sources, related
-      if rdoc.disclosure != ""
-        text rdoc.disclosure testId="reader-disclosure" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.45 color=th.muted margin-top=remv(1.2)
+      if doc.disclosure != ""
+        text doc.disclosure testId="reader-disclosure" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.45 color=th.muted margin-top=remv(1.2)
       // one list of what the story cites and the stories related to it: the first six rows hold both kinds, the rest open on a tap
-      if rdoc.refs.length > 0 or rdoc.pictures.length > 0
-        column id="reader-sources" testId="reader-sources" width="100%" margin-top=remv(1.6) gap=2
+      if doc.refs.length > 0 or doc.pictures.length > 0
+        column id=(address == pg.top ? "reader-sources" : `reader-sources-${address}`) testId=(address == pg.top ? "reader-sources" : `reader-sources-${address}`) width="100%" margin-top=remv(1.6) gap=2
           text "Sources & related stories" role="heading" aria-level=2 font-family=th.fontHead font-size=remv(1.1875 * k) font-weight=600 color=th.fg margin-bottom=6
-          for r in rdoc.refs.slice(0, (refsOpen and refsFor == address) ? rdoc.refs.length : 6) key=r.key
+          for r in doc.refs.slice(0, (refsOpen and refsFor == address) ? doc.refs.length : 6) key=r.key
             RefRow(r=r, k=k)
-          if rdoc.refs.length > 6
+          if doc.refs.length > 6
             button press=toggleRefs(address) testId="reader-refs-toggle" appearance="none" width="100%"
-              text ((refsOpen and refsFor == address) ? "Show fewer" : `Show all ${rdoc.refs.length} sources & related stories`) font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent text-align="left" padding="10px 0"
-          for p in rdoc.pictures key=p.key
+              text ((refsOpen and refsFor == address) ? "Show fewer" : `Show all ${doc.refs.length} sources & related stories`) font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent text-align="left" padding="10px 0"
+          for p in doc.pictures key=p.key
             PictureRow(p=p)
 
 component ReaderBody
   inject
     th: Theme
-    rdoc: ReaderDoc
+    pg: PageList
     raim: ReaderAimInfo
     pfront: PaperFront
     readerInPaper: bool
@@ -542,6 +548,7 @@ component ReaderBody
     unfoldRoot: string
   props
     address: string
+    doc: ReaderDoc
   resource vp = exactViewport() as shape ReaderViewport
   derive k = kscale(th.scale)
   derive size = 1.125 * k
@@ -556,38 +563,38 @@ component ReaderBody
           for r, ri in pfront.routes key=r
             column width="100%" flex-shrink=0 height="100%" min-height=0
               if ri == readerIdx
-                scroll id="reader-scroll" testId="reader-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%" scrolldragstart=readingScrolled
+                scroll id=(address == pg.top ? "reader-scroll" : `reader-scroll-${address}`) testId=(address == pg.top ? "reader-scroll" : `reader-scroll-${address}`) overflow-x="hidden" flex=1 min-height=0 width="100%" scrolldragstart=readingScrolled
                   // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset); while revising, leave room for the overlay below
                   // The headline, byline, Listen button and the Gzhel article axis are the first thing in the scroller: they scroll away as you read (owner, 2026-12-21).
                   // A tap on content that is not itself a control toggles full-screen reading (the controls and the citation pills have their own press).
-                  column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)` testId="reader-content" press=readingToggle
+                  column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${doc.revising ? 66 : 6}px)` testId="reader-content" press=readingToggle
                     animation=(th.reducedMotion ? "none" : `readerEmerge ${th.motionEnterMs * 1.6}ms ease-out both`)
                     if unfoldRoot != "" and topAddr == address
                       UnfoldBar()
                     column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
-                      ReaderHead(address=address)
+                      ReaderHead(address=address, doc=doc)
                     column width="100%" box-sizing="border-box" padding-left=20 padding-right=20 color=th.fg font-family=th.fontText
                       GzhelAxis(testId="reader-axis", index=readerIdx, count=readerCount, dx=readerAxisDx, dragging=readerAxisDragging, mode="reveal", leftLabel=readerPrevLabel, rightLabel=readerNextLabel, hasPrev=readerIdx > 0, hasNext=readerIdx < readerCount - 1, prevPress=readerAxisJump(readerIdx - 1), nextPress=readerAxisJump(readerIdx + 1))
                     column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
-                      ReaderArticle(address=address, size=size, lh=lh, k=k, sideOn=sideOn)
+                      ReaderArticle(address=address, doc=doc, size=size, lh=lh, k=k, sideOn=sideOn)
                     BarClear()
               else
                 // a neighbouring story revealed while dragging shows its title only, never the current story's words
                 column width="100%" height="100%" align-items="center" padding-top="calc(var(--exact-safe-area-inset-top, 0px) + 24px)" padding-left=20 padding-right=20 padding-bottom=24 gap=8 box-sizing="border-box"
                   text pfront.titles.slice(ri, ri + 1).join("") font-family=th.fontHead font-size="-exact-title2" font-weight=700 color=th.muted text-align="center" line-clamp=2
       else
-        scroll id="reader-scroll" testId="reader-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%" scrolldragstart=readingScrolled
+        scroll id=(address == pg.top ? "reader-scroll" : `reader-scroll-${address}`) testId=(address == pg.top ? "reader-scroll" : `reader-scroll-${address}`) overflow-x="hidden" flex=1 min-height=0 width="100%" scrolldragstart=readingScrolled
           // the native scroller already clears the top band, so use its local inset (0 there; the web still gets its inset); while revising, leave room for the overlay below
-          column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)` testId="reader-content" press=readingToggle
+          column width="100%" align-items="center" padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${doc.revising ? 66 : 6}px)` testId="reader-content" press=readingToggle
             animation=(th.reducedMotion ? "none" : `readerEmerge ${th.motionEnterMs * 1.6}ms ease-out both`)
             if unfoldRoot != "" and topAddr == address
               UnfoldBar()
             column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
-              ReaderHead(address=address)
-              ReaderArticle(address=address, size=size, lh=lh, k=k, sideOn=sideOn)
+              ReaderHead(address=address, doc=doc)
+              ReaderArticle(address=address, doc=doc, size=size, lh=lh, k=k, sideOn=sideOn)
             BarClear()
       // the desk is writing a new version: this overlay sits above the scroller (outside its native content inset), so it uses the document's inset
-      if rdoc.revising
+      if doc.revising
         row testId="reader-revising" position="absolute" left=16 right=16 top="calc(env(safe-area-inset-top) + 8px)" z-index=5
           align-items="center" gap=10 padding="10px 14px" box-sizing="border-box" border-radius=th.radiusCard
           backgroundMaterial=(th.material2 == "glass" ? "glass" : "none")
@@ -596,7 +603,7 @@ component ReaderBody
           progress aria-label="Revising" width=20 height=20 color=th.accent
           column flex=1 min-width=0
             text "Revising" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
-            text rdoc.revisingNote font-family=th.fontLabel font-size="-exact-caption1" color=th.muted line-clamp=1
+            text doc.revisingNote font-family=th.fontLabel font-size="-exact-caption1" color=th.muted line-clamp=1
           button press=stopRevision(address) testId="reader-stop" appearance="none"
             Btn(label="Stop", primary=false, wide=false)
       // the prompt is aimed at this document or one block of it
@@ -669,19 +676,19 @@ component TextureEditArea
 component ReaderPage
   inject
     th: Theme
-    rdoc: ReaderDoc
     edOn: bool
     edFor: string
   props
     address: string
     title: string
+    doc: ReaderDoc
   view
-    if rdoc.address != address or rdoc.status == "loading"
+    if doc.address != address or doc.status == "loading"
       ReaderMessage(address=address, title=title, message="", busy=true)
-    else if rdoc.status == "ready"
-      if rdoc.editable and edOn and edFor == address
+    else if doc.status == "ready"
+      if doc.editable and edOn and edFor == address
         TextureEditArea()
       else
-        ReaderBody(address=address)
+        ReaderBody(address=address, doc=doc)
     else
-      ReaderMessage(address=address, title=title, message=rdoc.message, busy=false)
+      ReaderMessage(address=address, title=title, message=doc.message, busy=false)

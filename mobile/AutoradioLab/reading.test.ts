@@ -34,10 +34,11 @@ describe('S2 the story heading scrolls', () => {
   const reader = read('reader.contract');
   const body = reader.slice(reader.indexOf('component ReaderBody'), reader.indexOf('component ReaderMessage'));
   test('ReaderHead and GzhelAxis come after a reader-scroll in the paper branch', () => {
-    const paperBranch = body.slice(body.indexOf('if readerInPaper'), body.indexOf('      else\n        scroll id="reader-scroll"'));
-    const scrollAt = paperBranch.indexOf('scroll id="reader-scroll"');
+    const plainScroll = '      else\n        scroll id=(address == pg.top ? "reader-scroll" : `reader-scroll-${address}`)';
+    const paperBranch = body.slice(body.indexOf('if readerInPaper'), body.indexOf(plainScroll));
+    const scrollAt = paperBranch.indexOf('scroll id=(address == pg.top ? "reader-scroll"');
     expect(scrollAt).toBeGreaterThan(0);
-    expect(paperBranch.indexOf('ReaderHead(address=address)')).toBeGreaterThan(scrollAt);
+    expect(paperBranch.indexOf('ReaderHead(address=address, doc=doc)')).toBeGreaterThan(scrollAt);
     expect(paperBranch.indexOf('GzhelAxis(testId="reader-axis"')).toBeGreaterThan(scrollAt);
   });
   test('and neither is above the AxisView', () => {

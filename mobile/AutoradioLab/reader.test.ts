@@ -12,6 +12,9 @@
 //  R13 the page in front is handed to the native voice (it holds the page text the turn reads): its blocks with sentences, once per ask, only a ready document, nothing when there is no native module, never from another account.
 //  R14 the log says "handed" only when native answered that it held the page; a refusal is logged.
 //  R11 "Hear it": the story's clips come with it; a failing clip route gives none and does not fail the story.   R12 a document the desk is revising says so.
+//  W1  two Reader windows keep distinct documents by address; a background ask reuses the focused window's cached document with no extra fetch.
+//  W2  sign-out / account generation clears every per-window document cache and drops a stale in-flight completion (never held or shown).
+//  W3  reset/forget clears the window cache (the sign-out wipe's in-memory reader wipe).
 import { beforeEach, describe, expect, test } from 'bun:test';
 import * as R from './reader.ts';
 import { HTTPError, SignedOutError, accountGeneration, nextGeneration, resetSeam, type Reply } from './api.ts';
@@ -323,7 +326,7 @@ describe('a story with artwork', () => {
     expect(d.imageCredit).toBe('File photo: Jane Photo · CC BY 4.0');
     expect(d.pictures).toEqual([{ key: 'img-1', url: picture.image_url, alt: 'Ada Lovelace', caption: 'Ada Lovelace', credit: 'File photo: Jane Photo · CC BY 4.0', sourceUrl: picture.source_url, host: 'commons.wikimedia.org' }]);
     const c = require('node:fs').readFileSync(new URL('./reader.contract', import.meta.url), 'utf8') as string;
-    expect(c).toContain('for p in rdoc.pictures key=p.key');
+    expect(c).toContain('for p in doc.pictures key=p.key');
   });
   test('an AI illustration says so; a missing alt falls back to the title', async () => {
     const f = fake({ pub: (p) => (p.endsWith('/related') ? {} : withImage({ image_url: 'https://choir.news/api/platform/images/img-1/web', image_provenance: { rights: 'generated', ai_generated: true } })) });
@@ -343,10 +346,64 @@ describe('a story with artwork', () => {
   });
   test('reader.contract draws the image under the head only when there is one, with the credit under it', () => {
     const c = require('node:fs').readFileSync(new URL('./reader.contract', import.meta.url), 'utf8') as string;
-    expect(c).toContain('if rdoc.imageUrl != ""');
-    expect(c).toContain('image rdoc.imageUrl width="100%" height=220 object-fit="cover" aria-label=rdoc.imageAlt');
-    expect(c).toContain('if rdoc.imageCredit != ""');
+    expect(c).toContain('if doc.imageUrl != ""');
+    expect(c).toContain('image doc.imageUrl width="100%" height=220 object-fit="cover" aria-label=doc.imageAlt');
+    expect(c).toContain('if doc.imageCredit != ""');
     expect(c).toContain('testId="reader-image-credit"');
+  });
+});
+
+describe('W multi-window address-scoped documents (desk stage)', () => {
+  const twoStories = (label: string) => fake({
+    pub: (p, q) => {
+      if (p.endsWith('/related')) return { links: [] };
+      return bundle(String(q.route).includes('story-b') ? `${label} B` : `${label} A`);
+    },
+  });
+  test('W1 two addresses keep distinct documents; the focused answer is cached for a background window with no extra fetch', async () => {
+    const f = twoStories('Story');
+    const a = await R.readerDocShared('pub:pub/story-a', 'signedIn', false, f.net);
+    const b = await R.readerWindowDoc('pub:pub/story-b', 'signedIn', f.net);
+    expect(a.address).toBe('pub:pub/story-a'); expect(a.title).toBe('Story A');
+    expect(b.address).toBe('pub:pub/story-b'); expect(b.title).toBe('Story B');
+    expect(a.blocks.length).toBeGreaterThan(0); expect(b.blocks.length).toBeGreaterThan(0);
+    const before = f.count('/publications/resolve');
+    const cachedA = await R.readerWindowDoc('pub:pub/story-a', 'signedIn', f.net);
+    const cachedB = await R.readerWindowDoc('pub:pub/story-b', 'signedIn', f.net);
+    expect(cachedA.title).toBe('Story A'); expect(cachedB.title).toBe('Story B');
+    expect(f.count('/publications/resolve')).toBe(before);
+  });
+  test('W2 sign-out generation clears every background window and drops a stale in-flight completion', async () => {
+    const f = twoStories('Account');
+    await R.readerDocShared('pub:pub/story-a', 'signedIn', false, f.net);
+    expect((await R.readerWindowDoc('pub:pub/story-b', 'signedIn', f.net)).title).toBe('Account B');
+    nextGeneration();
+    const before = f.count('/publications/resolve');
+    const again = await R.readerWindowDoc('pub:pub/story-b', 'signedIn', f.net);
+    expect(again.title).toBe('Account B');
+    expect(f.count('/publications/resolve')).toBe(before + 1);
+    const gate: (() => void)[] = [];
+    const slow: R.Net = {
+      ...fake().net,
+      pub: async (p) => { if (p.endsWith('/resolve')) await new Promise<void>((r) => gate.push(r)); return p.endsWith('/related') ? reply({}) : reply(bundle('Old account story')); },
+    };
+    const pending = R.readerWindowDoc('pub:pub/story-c', 'signedIn', slow);
+    await new Promise((r) => setTimeout(r, 0));
+    nextGeneration();
+    gate.forEach((g) => g());
+    const stale = await pending;
+    expect(stale.status).toBe('loading'); expect(stale.title).toBe(''); expect(JSON.stringify(stale)).not.toContain('Old account story');
+    const fresh = twoStories('Fresh account');
+    expect((await R.readerWindowDoc('pub:pub/story-c', 'signedIn', fresh.net)).title).toBe('Fresh account A');
+    expect(fresh.count('/publications/resolve')).toBe(1);
+  });
+  test('W3 reset clears the window cache (the sign-out wipe)', async () => {
+    const f = twoStories('Story');
+    await R.readerWindowDoc('pub:pub/story-a', 'signedIn', f.net);
+    const before = f.count('/publications/resolve');
+    R.resetReaderForTest();
+    await R.readerWindowDoc('pub:pub/story-a', 'signedIn', f.net);
+    expect(f.count('/publications/resolve')).toBe(before + 1);
   });
 });
 
@@ -371,8 +428,8 @@ describe('K18 G1 the Reader article axis within the current view', () => {
     expect(c).toContain('if readerInPaper');
     expect(c).toContain('leftLabel=readerPrevLabel, rightLabel=readerNextLabel');
     expect(c).toContain('for r, ri in pfront.routes key=r');
-    expect(c).toContain('scroll id="reader-scroll" testId="reader-scroll" overflow-x="hidden"');
+    expect(c.match(/scroll id=\(address == pg\.top \? "reader-scroll" : `reader-scroll-\$\{address\}`\) testId=\(address == pg\.top \? "reader-scroll" : `reader-scroll-\$\{address\}`\) overflow-x="hidden"/g) ?? []).toHaveLength(2);
     expect(c).toContain('web-page page=webUrl message=webMsg testId="reader-web-view"');
-    expect(c).toContain('padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${rdoc.revising ? 66 : 6}px)`');
+    expect(c).toContain('padding-top=`calc(var(--exact-safe-area-inset-top, 0px) + ${doc.revising ? 66 : 6}px)`');
   });
 });

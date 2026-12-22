@@ -1,0 +1,138 @@
+// Lane members file (desk stage): the wide-web WIMP desktop coordinator, as if written in the root.
+// Mirrors desk-stage.ts's pure coordinator (same constants and geometry): frames stay in stable creation order, every frame's
+// geometry is keyed by address, focusing changes only paint order z (never geometry or array order), and the fixed key pages
+// cannot be closed. The stage is live only when deskStageOn(inBrowser, vp.width) holds (web host at 840 px and wider); below
+// that the single-stage PageStage stack is rendered unchanged. pg.rows and the viewport drive a change task so opening a page
+// from Paper, Menu, Launcher or URL appends a cascaded window in creation order and focus follows pg.top.
+use DeskFrame, deskStageOn from "./desk-stage.contract"
+use isFixed from "./ui.contract"
+
+// ---- pure frame geometry (mirrors desk-layout.ts and desk-stage.ts) ----
+fn deskClamp(v: number, lo: number, hi: number): number = v < lo ? lo : (v > hi ? hi : v)
+fn deskVw(vw: number): number = max(1, floor(vw))
+fn deskVh(vh: number): number = max(1, floor(vh))
+fn deskAvailW(vw: number): number = max(1, deskVw(vw) - 24)
+fn deskAvailH(vh: number): number = max(1, deskVh(vh) - 24)
+fn deskMinW(vw: number): number = max(1, min(320, deskAvailW(vw)))
+fn deskMinH(vh: number): number = max(1, min(240, deskAvailH(vh)))
+fn deskWOf(f: DeskFrame, vw: number): number = deskClamp(round(f.w), deskMinW(vw), deskAvailW(vw))
+fn deskHOf(f: DeskFrame, vh: number): number = deskClamp(round(f.h), deskMinH(vh), deskAvailH(vh))
+fn deskClampFrame(f: DeskFrame, vw: number, vh: number): DeskFrame =
+  DeskFrame(f,
+    x=deskClamp(round(f.x), 12, max(12, deskVw(vw) - 12 - deskWOf(f, vw))),
+    y=deskClamp(round(f.y), 12, max(12, deskVh(vh) - 12 - deskHOf(f, vh))),
+    w=deskWOf(f, vw),
+    h=deskHOf(f, vh))
+fn deskDefW(vw: number): number = deskClamp(round(deskAvailW(vw) * 0.64), deskMinW(vw), deskAvailW(vw))
+fn deskDefH(vh: number): number = deskClamp(round(deskAvailH(vh) * 0.68), deskMinH(vh), deskAvailH(vh))
+fn deskSpanX(vw: number): number = max(0, deskAvailW(vw) - deskDefW(vw))
+fn deskSpanY(vh: number): number = max(0, deskAvailH(vh) - deskDefH(vh))
+fn deskStepsX(vw: number): number = max(1, floor(deskSpanX(vw) / 28) + 1)
+fn deskStepsY(vh: number): number = max(1, floor(deskSpanY(vh) / 28) + 1)
+fn deskDefX(index: number, vw: number): number = 12 + min(deskSpanX(vw), (max(0, floor(index)) % deskStepsX(vw)) * 28)
+fn deskDefY(index: number, vh: number): number = 12 + min(deskSpanY(vh), (max(0, floor(index)) % deskStepsY(vh)) * 28)
+fn deskDefaultFrame(address: string, index: number, vw: number, vh: number): DeskFrame =
+  DeskFrame(address=address, x=deskDefX(index, vw), y=deskDefY(index, vh), w=deskDefW(vw), h=deskDefH(vh), z=index)
+
+fn deskRanked(frames: DeskFrame[]): DeskFrame[] =
+  frames.map((f, i) => DeskFrame(f, z=frames.filter((o, j) => o.z < f.z or (o.z == f.z and j < i)).length))
+fn deskRaiseFrames(frames: DeskFrame[], address: string): DeskFrame[] =
+  deskRanked(frames.map(f => DeskFrame(f, z=(f.address == address ? frames.length : f.z))))
+fn deskCloseFrames(frames: DeskFrame[], address: string): DeskFrame[] =
+  deskRanked(frames.filter(f => f.address != address))
+fn deskTopAddress(frames: DeskFrame[]): string =
+  match sortBy(frames, f => f.z, "desc").at(0) { case some(f) => f.address, case none => "" }
+fn deskWanted(open: string[]): string[] = open.filter(a => a != "" and a.length <= 2048).slice(0, 16)
+fn deskKept(frames: DeskFrame[], wanted: string[]): DeskFrame[] = frames.filter(f => wanted.includes(f.address))
+fn deskAdditions(frames: DeskFrame[], wanted: string[]): string[] = wanted.filter(a => frames.filter(f => f.address == a).length == 0)
+fn deskAppendFrames(kept: DeskFrame[], additions: string[], baseCount: number, vw: number, vh: number): DeskFrame[] =
+  additions.map((a, i) => DeskFrame(deskDefaultFrame(a, kept.length + i, vw, vh), z=baseCount + i))
+fn deskReconcileFrames(frames: DeskFrame[], open: string[], vw: number, vh: number): DeskFrame[] =
+  deskRanked(deskKept(frames, deskWanted(open)).concat(deskAppendFrames(deskKept(frames, deskWanted(open)), deskAdditions(frames, deskWanted(open)), frames.length, vw, vh)))
+
+fn deskTileLeft(vw: number): number = round((deskAvailW(vw) - 8) / 2)
+fn deskTileRight(vw: number): number = deskAvailW(vw) - 8 - deskTileLeft(vw)
+fn deskTileTop(vh: number): number = round((deskAvailH(vh) - 8) / 2)
+fn deskTileBottom(vh: number): number = deskAvailH(vh) - 8 - deskTileTop(vh)
+fn deskTileCols(n: number, vw: number): number = max(1, min(n, min(ceil(sqrt(n)), max(1, floor((deskAvailW(vw) + 8) / 328)))))
+fn deskTileRows(n: number, vw: number): number = ceil(n / deskTileCols(n, vw))
+fn deskTileCellW(n: number, vw: number): number = max(1, floor((deskAvailW(vw) - 8 * (deskTileCols(n, vw) - 1)) / deskTileCols(n, vw)))
+fn deskTileCellH(n: number, vw: number, vh: number): number = max(1, floor((deskAvailH(vh) - 8 * (deskTileRows(n, vw) - 1)) / deskTileRows(n, vw)))
+fn deskTileX(i: number, n: number, vw: number): number =
+  n == 1 ? 12 : (n == 2 ? (i == 0 ? 12 : 12 + deskTileLeft(vw) + 8) : (n == 3 ? (i == 0 ? 12 : 12 + deskTileLeft(vw) + 8) : 12 + (i % deskTileCols(n, vw)) * (deskTileCellW(n, vw) + 8)))
+fn deskTileY(i: number, n: number, vw: number, vh: number): number =
+  n == 1 or n == 2 ? 12 : (n == 3 ? (i == 2 ? 12 + deskTileTop(vh) + 8 : 12) : 12 + floor(i / deskTileCols(n, vw)) * (deskTileCellH(n, vw, vh) + 8))
+fn deskTileW(i: number, n: number, vw: number): number =
+  n == 1 ? deskAvailW(vw) : (n == 2 ? (i == 0 ? deskTileLeft(vw) : deskTileRight(vw)) : (n == 3 ? (i == 0 ? deskTileLeft(vw) : deskTileRight(vw)) : (i % deskTileCols(n, vw) == deskTileCols(n, vw) - 1 ? deskAvailW(vw) - (i % deskTileCols(n, vw)) * (deskTileCellW(n, vw) + 8) : deskTileCellW(n, vw))))
+fn deskTileH(i: number, n: number, vw: number, vh: number): number =
+  n == 1 or n == 2 ? deskAvailH(vh) : (n == 3 ? (i == 0 ? deskAvailH(vh) : (i == 1 ? deskTileTop(vh) : deskTileBottom(vh))) : (floor(i / deskTileCols(n, vw)) == deskTileRows(n, vw) - 1 ? deskAvailH(vh) - floor(i / deskTileCols(n, vw)) * (deskTileCellH(n, vw, vh) + 8) : deskTileCellH(n, vw, vh)))
+fn deskTileFrame(address: string, i: number, n: number, vw: number, vh: number): DeskFrame =
+  deskClampFrame(DeskFrame(address=address, x=deskTileX(i, n, vw), y=deskTileY(i, n, vw, vh), w=deskTileW(i, n, vw), h=deskTileH(i, n, vw, vh), z=i), vw, vh)
+fn deskTileFrames(addresses: string[], vw: number, vh: number): DeskFrame[] =
+  addresses.map((a, i) => deskTileFrame(a, i, addresses.length, vw, vh))
+fn deskZOf(frames: DeskFrame[], address: string): number =
+  match frames.filter(f => f.address == address).at(0) { case some(f) => f.z, case none => 0 }
+fn deskTileOpen(frames: DeskFrame[], vw: number, vh: number): DeskFrame[] =
+  deskRanked(deskTileFrames(frames.map(f => f.address), vw, vh).map(t => DeskFrame(t, z=deskZOf(frames, t.address))))
+
+members Autoradio
+  derive deskOn = deskStageOn(inBrowser, vp.width)
+  derive deskOpenAddrs = pg.rows.map(r => r.address).filter(a => a != "" and a.length <= 2048).slice(0, 16)
+  state deskFrames: DeskFrame[] = []
+  state deskFloatFrames: DeskFrame[] = []
+  state deskFocusAddr = ""
+  state deskTiled = false
+
+  // Reconcile the open frames with the shared open set and viewport whenever either changes (or the stage opens on resize).
+  task deskSync when deskOn key=`${pg.top}|${deskOpenAddrs.join("\n")}|${vp.width}|${vp.height}`
+    change(deskReconcileNow)
+  action deskReconcileNow
+    if deskOn
+      let source = deskTiled ? deskFloatFrames : deskFrames
+      let base = deskReconcileFrames(source, deskOpenAddrs, vp.width, vp.height)
+      let want = deskOpenAddrs.includes(pg.top) ? pg.top : deskTopAddress(base)
+      let raised = want != "" and deskFocusAddr != want ? deskRaiseFrames(base, want) : base
+      deskFloatFrames = raised
+      deskFrames = deskTiled ? deskTileOpen(raised, vp.width, vp.height) : raised
+      deskFocusAddr = want
+    else
+      deskFrames = []
+      deskFloatFrames = []
+      deskFocusAddr = ""
+      deskTiled = false
+
+  // Raise only paint order z and bring the page to the front (pg.top), never moving or reordering any frame's geometry.
+  action deskFocus(address: string)
+    if deskFrames.filter(f => f.address == address).length > 0
+      let raised = deskRaiseFrames(deskFrames, address)
+      deskFrames = raised
+      if deskTiled
+        deskFloatFrames = deskRaiseFrames(deskFloatFrames, address)
+      else
+        deskFloatFrames = raised
+      deskFocusAddr = address
+      if pg.top != address
+        focusPage(address)
+
+  // Toggle tiled and floated layouts; floating restores the frames' saved floating geometry (reconciled with the open set).
+  action deskTile
+    if deskOn and deskFrames.length > 0
+      if deskTiled
+        deskTiled = false
+        deskFrames = deskFloatFrames
+      else
+        deskTiled = true
+        deskFloatFrames = deskFrames
+        deskFrames = deskTileOpen(deskFrames, vp.width, vp.height)
+
+  // Close a non-fixed window: remove it from the stage and the shared open set. Fixed key pages refuse cleanly.
+  action deskClose(address: string)
+    if isFixed(address) == false and deskFrames.filter(f => f.address == address).length > 0
+      let nextFloat = deskCloseFrames(deskFloatFrames, address)
+      let nextFrames = deskCloseFrames(deskFrames, address)
+      deskFloatFrames = nextFloat
+      deskFrames = deskTiled ? deskTileOpen(nextFrames, vp.width, vp.height) : nextFrames
+      if deskFocusAddr == address
+        deskFocusAddr = deskTopAddress(nextFrames)
+      order = order.filter(a => a != address)
+      send pcs = pagesClose(address)

@@ -13,6 +13,7 @@
 
 import type { Storage } from './app.contract.d.ts';
 import { authedJSON, accountGeneration, SignedOutError, ORIGIN } from './api.ts';
+import { WindowResourceMap } from './desk-stage.ts';
 import * as M from './mail-model.ts';
 import { sanitized } from './mail-sanitize.ts';
 import * as C from './mail-store.ts';
@@ -55,8 +56,12 @@ let alias: string | null = null;
 let clock = 0;
 let started = false;
 
+/** Address-scoped message cache (desk stage): each open Mail message window keeps its own view under the account generation. */
+type WindowMessage = { view: MessageView; state: string; original: boolean };
+const windowMessages = new WindowResourceMap<WindowMessage>();
+
 /** Forget what this session holds. */
-export function forget(): void { kept.clear(); autoRead.clear(); drafts = []; savedDrafts.clear(); alias = null; clock = 0; started = false; }
+export function forget(): void { kept.clear(); autoRead.clear(); drafts = []; savedDrafts.clear(); alias = null; clock = 0; started = false; windowMessages.clear(); }
 
 /** A source starts under one account generation (api.ts); a sign-out moves it. Everything a source does with a reply after the await (memory, the sealed
  * files) checks it first, so a reply that arrived just before the sign-out cannot write the old account's mail into the wiped stores (review 2026-11-19). */
@@ -207,14 +212,14 @@ function emptyMessage(): MessageView {
 
 type Loaded = { view: MessageView; detail: M.Detail | null };
 
-async function loadMessage(address: string, wantOriginal: boolean, env: C.Env): Promise<Loaded> {
+async function loadMessage(address: string, wantOriginal: boolean, env: C.Env, preserveOriginal = false): Promise<Loaded> {
   const v = emptyMessage();
   if (!address.startsWith('mail:')) { v.status = 'idle'; return { view: v, detail: null }; }
   const id = M.rest(address);
   if (id === '' || id === 'new' || id.startsWith('reply/') || id.startsWith('draft/')) { v.status = 'idle'; return { view: v, detail: null }; }
   v.id = id; v.address = address;
   env = stamped(env);
-  if (!started) { started = true; await C.forgetOldCopy(env.storage); }      // documents a past session left in the cache
+  if (!preserveOriginal && !started) { started = true; await C.forgetOldCopy(env.storage); }      // documents a past session left in the cache
   try {
     let d: M.Detail;
     try {
@@ -254,7 +259,7 @@ async function loadMessage(address: string, wantOriginal: boolean, env: C.Env): 
           if (stale()) { try { await env.storage.fs.rm(v.originalPath); } catch { /* the wipe will */ } v.hasOriginal = false; v.originalPath = ''; }
         } catch { v.hasOriginal = false; v.originalPath = ''; }
       }
-    } else { await C.forgetOldCopy(env.storage); }
+    } else if (!preserveOriginal) { await C.forgetOldCopy(env.storage); }
     v.attachments = d.attachments.map((a) => {
       const filename = M.safeFilename(a.filename);
       // Failure 9: the web does not offer an inbound download either, so the row is honest about it.
@@ -282,8 +287,24 @@ async function loadMessage(address: string, wantOriginal: boolean, env: C.Env): 
   }
 }
 
-export async function mailMessage(address: string, wantOriginal: boolean, env: C.Env): Promise<MessageView> {
-  return (await loadMessage(address, wantOriginal, env)).view;
+export async function mailMessage(address: string, wantOriginal: boolean, env: C.Env, accState = '', preserveOriginal = false): Promise<MessageView> {
+  const gen = accountGeneration();
+  const { view } = await loadMessage(address, wantOriginal, env, preserveOriginal);
+  if (gen !== accountGeneration()) return emptyMessage();
+  windowMessages.set(address, { view, state: accState, original: wantOriginal }, gen);
+  return view;
+}
+
+/**
+ * A background Mail message window's view (desk stage, wide web only). Address-scoped and generation-fenced through
+ * WindowResourceMap keyed by `(accountGeneration, address)`; the focused message's view is cached too, so losing focus
+ * keeps the message on screen, and a completion from before sign-out is dropped. A background window never writes the
+ * sender's HTML original and never removes `mail-*.html` documents belonging to the focused window.
+ */
+export async function mailWindowMessage(address: string, accState: string, env: C.Env): Promise<MessageView> {
+  const cached = windowMessages.get(address);
+  if (cached && cached.state === accState) return cached.view;
+  return mailMessage(address, false, env, accState, true);
 }
 
 // ---- compose (a reply, a new message, an existing draft)
@@ -373,6 +394,7 @@ export function mailAsk(address: string, question: string): Ack {
 
 export async function mailMarkUnread(address: string): Promise<Ack> {
   const ok = await setRead(M.rest(address), false);
+  windowMessages.delete(address);
   return { status: ok ? 'ok' : 'error', message: ok ? '' : 'Could not mark it unread.' };
 }
 

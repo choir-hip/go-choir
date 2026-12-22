@@ -32,7 +32,7 @@ members Autoradio
 
   // `fileList` and the changes are not package names: app.ts answers them (files.ts). Arguments are positional: path, mode, sort, desc, query. Gated to Files so cold launch does not hit /api/files on Radio.
   resource fsList = fileList(fsPath, fsMode, fsSort, fsDesc, fsQuery, acs.state) when pg.top.startsWith("file:") as shape FileListing else empty()
-  mutation fsM as shape FileListing refreshes fsList, fvInfo
+  mutation fsM as shape FileListing refreshes fsList, fvInfo, fvInfos
   derive fsNote = match fsM { case some(l) => l.message, case none => "" }
 
   action fsBrowse(path: string)
@@ -102,6 +102,9 @@ members Autoradio
   // ------------------------------------------------------------------ the open file (file:/path/name.ext)
   // Asked for every page; the module answers an empty "loading" record for any address that is not a file.
   resource fvInfo = fileOpen(pg.top, acs.state) as shape FileInfo else empty()
+  // Wide-web desk stage only: every other open File window (up to 15) resolves its own FileInfo by address, cached per account generation in files.ts (WindowResourceMap). On phones and narrow web the list is empty.
+  derive fileBgAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and a.startsWith("file:") and a.endsWith("/") == false).slice(0, 15) : []
+  resource fvInfos = fileWindowInfo(a, acs.state) for a in fileBgAddrs as shape FileInfo
   // A PDF, e-book, text, Markdown or code file is another page's document: the listener's computer opens it (decision D4) and the deck follows (members-stack openPage).
   mutation fvRes as shape FileResolved then fileResolved
 

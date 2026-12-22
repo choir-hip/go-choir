@@ -266,10 +266,11 @@ component ScenarioView
     t: TextureBlock
     b: ReaderBlock
     address: string
+    live: bool
   derive caption = match t.scenario { case some(s) => s.caption, case none => "" }
   derive asOf = match t.scenario { case some(s) => s.as_of, case none => "" }
-  derive params = rscn.params.filter(p => p.block == t.id)
-  derive outs = rscn.outs.filter(o => o.block == t.id)
+  derive params = live ? rscn.params.filter(p => p.block == t.id) : []
+  derive outs = live ? rscn.outs.filter(o => o.block == t.id) : []
   derive ids = params.filter(p => p.entity != "").map(p => p.entity)
   derive moved = params.filter(p => p.moved).length > 0
   view
@@ -408,8 +409,9 @@ component V2Block
     address: string
     size: number
     lh: number
+    live: bool
   derive owner = address.startsWith("texture:")
-  derive found = rtyped.blocks.filter(t => t.id == b.id)
+  derive found = live and rtyped.id == address ? rtyped.blocks.filter(t => t.id == b.id) : []
   view
     column width="100%" margin-bottom=remv(1.1) box-sizing="border-box" testId=`reader-block-${b.id}`
       if found.length == 0
@@ -422,7 +424,7 @@ component V2Block
         if t.type == "timeline"
           TimelineView(t=t, b=b, address=address)
         if t.type == "scenario"
-          ScenarioView(t=t, b=b, address=address)
+          ScenarioView(t=t, b=b, address=address, live=live)
         if t.type == "clip"
           ClipView(t=t, b=b, address=address)
         if t.type == "figure"

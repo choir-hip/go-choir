@@ -24,13 +24,16 @@ members Autoradio
   // The catch-up that keeps the phone's copy: asked again when the list arrives, answers counts only.
   resource msy = mailSync(mboxAddr, mbx.rows.length) as shape MailSyncView else empty()
   resource mmsg = mailMessage(pg.top, mailOriginal, acs.state) as shape MailMessageView else empty()
+  // Wide-web desk stage only: every other open Mail message window (up to 15) resolves its own view by address, cached per account generation in mail.ts (WindowResourceMap). On phones and narrow web the list is empty.
+  derive mailBgAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and a.startsWith("mail:") and a.startsWith("mail:new") == false and a.startsWith("mail:reply/") == false and a.startsWith("mail:draft/") == false).slice(0, 15) : []
+  resource mmsgs = mailWindowMessage(a, acs.state) for a in mailBgAddrs as shape MailMessageView
   resource mcmp = mailCompose(pg.top) as shape MailComposeView else empty()
   mutation mdr as shape MailComposeView refreshes mbx
   mutation mak as shape MailAck
   mutation mro as shape MailAck refreshes qv, rpulse
   mutation mrd as shape SettingsAck refreshes rpulse
   // Marking unread asks the computer, then the mailbox and the message are read again (the message is not marked read a second time: mail.ts).
-  mutation mun as shape MailAck refreshes mbx, mfr, mmsg
+  mutation mun as shape MailAck refreshes mbx, mfr, mmsg, mmsgs
 
   // The compose fields, and the page they belong to.
   state mailFor = ""
@@ -128,4 +131,5 @@ members Autoradio
   action retryMail
     refresh mbx
     refresh mmsg
+    refresh mmsgs
     refresh mcmp
