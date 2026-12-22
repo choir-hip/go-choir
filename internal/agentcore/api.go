@@ -747,8 +747,8 @@ func (h *APIHandler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		resp.Status = "layering_bootguard"
 		resp.LayeringBootguard = guard
 	}
-	if usage, err := persistentdisk.Statfs(filepath.Dir(h.rt.cfg.StorePath)); err == nil {
-		status := persistentdisk.StatusFromGuestUsage(usage)
+	if usage := reads.disk; usage != nil {
+		status := persistentdisk.StatusFromGuestUsage(*usage)
 		resp.PersistentDisk = &status
 	}
 	resp.EffectiveRelease = &reads.identity
@@ -795,10 +795,13 @@ type healthStoreReads struct {
 	// /health omits the field and vmctl applies the legacy idle rule.
 	liveCapsules *int
 	identity     EffectiveRelease
-	unanswered   []string
+	// disk is nil when statfs failed or did not answer in budget; it is never
+	// unanswered, so a slow statfs does not turn /health into a 503.
+	disk       *persistentdisk.Usage
+	unanswered []string
 }
 
-// readHealthStore runs /health's three store reads concurrently and gives up
+// readHealthStore runs /health's store reads concurrently and gives up
 // on any that has not answered within budget. A read's value counts only if
 // it finished before its context ended: the read helpers turn a cancelled
 // query into 0, which must never pass as an answer. Cancelling the context on
@@ -835,6 +838,14 @@ func (rt *Runtime) readHealthStore(parent context.Context, budget time.Duration)
 		value := rt.EffectiveRelease(ctx)
 		release <- answer[EffectiveRelease]{value, ctx.Err() == nil}
 	}()
+	disk := make(chan *persistentdisk.Usage, 1)
+	go func() {
+		if usage, ok := rt.persistentDiskForHealth(ctx, filepath.Dir(rt.cfg.StorePath)); ok {
+			disk <- &usage
+			return
+		}
+		disk <- nil
+	}()
 
 	var out healthStoreReads
 	awaitInt := func(name string, done chan answer[int]) int {
@@ -864,6 +875,8 @@ func (rt *Runtime) readHealthStore(parent context.Context, budget time.Duration)
 	case <-ctx.Done():
 		out.unanswered = append(out.unanswered, "effective_release")
 	}
+	// Returns by the deadline: the read waits on ctx itself.
+	out.disk = <-disk
 	return out
 }
 

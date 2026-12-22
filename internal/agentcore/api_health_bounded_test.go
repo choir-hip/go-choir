@@ -11,9 +11,11 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/persistentdisk"
 	"github.com/yusefmosiah/go-choir/internal/provideriface"
 	choirstore "github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -335,5 +337,299 @@ func TestHandleHealthStalledStoreLeaksNoGoroutines(t *testing.T) {
 	}
 	if rec, _ := serveHealth(t, handler); rec.Code != http.StatusOK {
 		t.Fatalf("/health after release status=%d want 200 body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// P0 (docs/problems/paper-health-blocked-on-running-mu-during-tape-commit-2026-12-22.md):
+// a lifecycle transition holds its lock across SQLite and the tape commit.
+// /health counts the running map and must never wait for that.
+
+// A held transition lock must not delay a healthy /health.
+func TestHandleHealthAnswers200WhileRunTransitionHoldsLifecycleLock(t *testing.T) {
+	handler, _ := newBoundedHealthFixture(t)
+	handler.rt.running = map[string]context.CancelFunc{"run-resident": func() {}}
+	handler.rt.runTransitionMu.Lock()
+	defer handler.rt.runTransitionMu.Unlock()
+
+	rec, took := serveHealth(t, handler)
+	if took > healthStoreBudget {
+		t.Fatalf("/health took %s while a transition held its lock", took)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/health status=%d want 200 body=%s", rec.Code, rec.Body.String())
+	}
+	var body runtimeHealthResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.RunningRuns != 1 {
+		t.Fatalf("running_runs=%d want 1", body.RunningRuns)
+	}
+}
+
+// The 503 path counts running runs too.
+func TestHandleHealthAnswers503StoreStalledWhileRunTransitionIsHeld(t *testing.T) {
+	handler, productStore := newBoundedHealthFixture(t)
+	holdStore(t, productStore)
+	handler.rt.runTransitionMu.Lock()
+	defer handler.rt.runTransitionMu.Unlock()
+
+	rec, took := serveHealth(t, handler)
+	if took > 2*time.Second {
+		t.Fatalf("/health took %s on a stalled store with a held transition", took)
+	}
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"store_stalled"`) {
+		t.Fatalf("/health status=%d want 503 store_stalled body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// A statfs stuck in the guest's block layer costs /health its persistent_disk
+// field, never its answer, and concurrent probes share one stuck call.
+func TestHandleHealthSlowStatfsDoesNotHangHealth(t *testing.T) {
+	handler, _ := newBoundedHealthFixture(t)
+	var calls atomic.Int32
+	unblock := make(chan struct{})
+	returned := make(chan struct{})
+	handler.rt.persistentDisk.statfsFn = func(string) (persistentdisk.Usage, error) {
+		calls.Add(1)
+		defer close(returned)
+		select {
+		case <-unblock:
+		case <-time.After(2 * time.Second):
+		}
+		return persistentdisk.Usage{TotalBytes: 100, UsedBytes: 10, AvailBytes: 90}, nil
+	}
+
+	const probes = 4
+	type result struct {
+		rec  *httptest.ResponseRecorder
+		took time.Duration
+	}
+	results := make(chan result, probes)
+	for range probes {
+		go func() {
+			rec := httptest.NewRecorder()
+			start := time.Now()
+			handler.HandleHealth(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+			results <- result{rec, time.Since(start)}
+		}()
+	}
+	for range probes {
+		select {
+		case got := <-results:
+			if got.took > healthStoreBudget+time.Second {
+				t.Fatalf("/health took %s behind a slow statfs", got.took)
+			}
+			if got.rec.Code != http.StatusOK {
+				t.Fatalf("/health status=%d want 200 body=%s", got.rec.Code, got.rec.Body.String())
+			}
+			var body runtimeHealthResponse
+			if err := json.Unmarshal(got.rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.PersistentDisk != nil {
+				t.Fatalf("persistent_disk=%+v from a statfs that had not returned", body.PersistentDisk)
+			}
+		case <-time.After(healthAnswerWait):
+			t.Fatal("/health did not answer behind a slow statfs")
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("statfs calls=%d want 1 flight for %d probes", n, probes)
+	}
+
+	close(unblock)
+	<-returned
+	waitFor(t, "the finished flight's answer in /health", func() bool {
+		rec, _ := serveHealth(t, handler)
+		return strings.Contains(rec.Body.String(), `"persistent_disk"`)
+	})
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("statfs calls=%d want the cached answer reused", n)
+	}
+}
+
+// startsAndWaits runs act in a goroutine and fails unless it is still waiting
+// after a short while; the returned channel closes when it ends.
+func startsAndWaits(t *testing.T, what string, act func()) <-chan struct{} {
+	t.Helper()
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		act()
+	}()
+	select {
+	case <-ended:
+		t.Fatalf("%s did not wait for the held transition lock", what)
+	case <-time.After(200 * time.Millisecond):
+	}
+	return ended
+}
+
+func awaitEnd(t *testing.T, what string, ended <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s did not finish after the transition lock was released", what)
+	}
+}
+
+// Activation writes and cancellation stay mutually exclusive: each waits for
+// the transition lock, and a cancelled run stays cancelled.
+func TestPersistActivationStateSerializesWithTerminalizeRun(t *testing.T) {
+	rt, s := testRuntime(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	run := types.RunRecord{
+		RunID: "run-serialize", AgentID: "agent-serialize", OwnerID: "user-serialize",
+		ComputerID: "autoputer-test", State: types.RunRunning, Prompt: "serialize",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+
+	rt.runTransitionMu.Lock()
+	write := run
+	write.State = types.RunCompleted
+	persisted := startsAndWaits(t, "persistActivationState", func() {
+		if _, err := rt.persistActivationState(ctx, &write); err != nil {
+			t.Errorf("persist: %v", err)
+		}
+	})
+	rt.runTransitionMu.Unlock()
+	awaitEnd(t, "persistActivationState", persisted)
+
+	run.RunID = "run-serialize-cancel"
+	if err := s.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	rt.runTransitionMu.Lock()
+	cancelled := startsAndWaits(t, "CancelRun", func() {
+		if err := rt.CancelRun(ctx, run.RunID, run.OwnerID); err != nil {
+			t.Errorf("cancel: %v", err)
+		}
+	})
+	rt.runTransitionMu.Unlock()
+	awaitEnd(t, "CancelRun", cancelled)
+
+	late := run
+	late.State = types.RunCompleted
+	wrote, err := rt.persistActivationState(ctx, &late)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrote || late.State != types.RunCancelled {
+		t.Fatalf("late write persisted=%v state=%q over a cancelled run", wrote, late.State)
+	}
+}
+
+// An activation between its terminal check and its registration holds only the
+// transition lock. A sweep of the running map that ends runs must wait for it,
+// or the run registers after the sweep and is never cancelled.
+func TestRunningSweepsWaitForActivationAdmissionInFlight(t *testing.T) {
+	rt, s := testRuntime(t)
+	ctx := context.Background()
+	const runID = "run-admitting"
+	stale := types.RunRecord{RunID: runID, State: types.RunRunning, UpdatedAt: time.Now().Add(-2 * deadRunGrace)}
+	now := time.Now().UTC()
+	terminal := types.RunRecord{
+		RunID: runID, AgentID: "agent-admitting", OwnerID: "user-admitting",
+		ComputerID: "autoputer-test", State: types.RunCancelled, Prompt: "admit",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.CreateRun(ctx, terminal); err != nil {
+		t.Fatal(err)
+	}
+
+	var cancelled atomic.Bool
+	admit := func() {
+		rt.runningMu.Lock()
+		rt.running[runID] = func() { cancelled.Store(true) }
+		rt.runningMu.Unlock()
+		rt.runTransitionMu.Unlock()
+	}
+
+	rt.runTransitionMu.Lock()
+	var drained []string
+	drain := startsAndWaits(t, "drainCancelledTrajectoryActivations", func() {
+		var err error
+		drained, err = rt.drainCancelledTrajectoryActivations(ctx, terminal.OwnerID, "", "trajectory-admitting")
+		if err != nil {
+			t.Errorf("drain: %v", err)
+		}
+	})
+	admit()
+	awaitEnd(t, "drainCancelledTrajectoryActivations", drain)
+	if len(drained) != 0 {
+		t.Fatalf("drain cancelled unrelated runs: %v", drained)
+	}
+
+	rt.runTransitionMu.Lock()
+	var noLoop bool
+	read := startsAndWaits(t, "runHasNoLiveLoop", func() { noLoop = rt.runHasNoLiveLoop(stale, time.Now()) })
+	admit()
+	awaitEnd(t, "runHasNoLiveLoop", read)
+	if noLoop {
+		t.Fatal("a run being admitted was reported as having no live loop")
+	}
+
+	rt.runTransitionMu.Lock()
+	var assignment types.EngineeringAssignment
+	assignment.BoundRunID = runID
+	assignment.Binding.OwnerID, assignment.Binding.ComputerID = terminal.OwnerID, terminal.ComputerID
+	swept := startsAndWaits(t, "stopCancelledAssignmentRun", func() { rt.stopCancelledAssignmentRun(ctx, assignment, "test") })
+	admit()
+	awaitEnd(t, "stopCancelledAssignmentRun", swept)
+	if !cancelled.Load() {
+		t.Fatal("assignment sweep missed the run being admitted")
+	}
+}
+
+// Stop must not wait for the transition lock: a transition blocked in a
+// detached projection is released only by Stop's own interrupt. It cancels live
+// runs at once, and an activation admitted afterwards never registers.
+func TestStopCancelsActiveRunsAndRejectsLateAdmissionsWhileLifecycleLocked(t *testing.T) {
+	rt, _ := testRuntime(t)
+	ctx := context.Background()
+
+	liveCtx, liveCancel := context.WithCancel(ctx)
+	defer liveCancel()
+	rt.runningMu.Lock()
+	rt.running["run-live"] = liveCancel
+	rt.runningMu.Unlock()
+
+	rt.runTransitionMu.Lock()
+	held := true
+	defer func() {
+		if held {
+			rt.runTransitionMu.Unlock()
+		}
+	}()
+	late := types.RunRecord{
+		RunID: "run-late", AgentID: "agent-late", OwnerID: "user-late",
+		ComputerID: "autoputer-test", State: types.RunPending, Prompt: "late",
+	}
+	admitted := startsAndWaits(t, "ExecuteActivationSync", func() { rt.ExecuteActivationSync(ctx, &late) })
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		rt.Stop()
+	}()
+	awaitEnd(t, "Stop with the transition lock held", stopped)
+	if liveCtx.Err() == nil {
+		t.Fatal("Stop did not cancel the live run")
+	}
+
+	held = false
+	rt.runTransitionMu.Unlock()
+	awaitEnd(t, "ExecuteActivationSync", admitted)
+	if n := rt.RunningCount(); n != 0 {
+		t.Fatalf("running=%d: a late activation registered after Stop", n)
+	}
+	if late.State != types.RunPending {
+		t.Fatalf("late activation ran after Stop: state=%q", late.State)
 	}
 }

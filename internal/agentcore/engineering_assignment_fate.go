@@ -305,10 +305,13 @@ func (rt *Runtime) stopCancelledAssignmentRun(ctx context.Context, assignment ty
 		}
 		return
 	}
+	// The transition lock waits out an activation admission in flight.
+	rt.runTransitionMu.Lock()
 	rt.runningMu.Lock()
 	cancel := rt.running[runID]
 	delete(rt.running, runID)
 	rt.runningMu.Unlock()
+	rt.runTransitionMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}

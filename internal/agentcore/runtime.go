@@ -241,10 +241,23 @@ type Runtime struct {
 	// snapshots is the periodic snapshot producer (snapshot_producer.go).
 	snapshots snapshotProducer
 
+	// Lock order: runTransitionMu (outer) then runningMu (leaf).
+	//
+	// runTransitionMu serializes run lifecycle transitions (activation-state
+	// writes, terminalization, activation admission) across their SQLite
+	// reads and writes and the projection tape's CompareAndSwap, so it can be
+	// held for seconds. /health must never take it.
+	runTransitionMu sync.Mutex
+	// runningMu is a strict leaf lock over running, stopping (and the wg.Add
+	// that registers an activation). Never hold it across a SQLite query, a tape
+	// commit, a network call or another mutex: /health takes it
+	// (docs/problems/paper-health-blocked-on-running-mu-during-tape-commit-2026-12-22.md).
 	runningMu sync.Mutex
 	running   map[string]context.CancelFunc // loop_id → cancel function
-	healthMu  sync.Mutex
-	health    types.RuntimeHealthState
+	// stopping is set by Stop: no activation registers after it.
+	stopping bool
+	healthMu sync.Mutex
+	health   types.RuntimeHealthState
 	// bootInProgress is set only while Runtime.Start is executing. Health
 	// probes that run while HTTP is already up must not JSON_EXTRACT/list
 	// og_objects until boot sweeps finish; they contend with Management rewarm
@@ -514,7 +527,9 @@ type Runtime struct {
 	// (api_health_stall_holder.go).
 	storeStall storeStallCapture
 	// liveCapsules is /health's cached, single-flight capsule count (density D3a).
-	liveCapsules          liveCapsuleCache
+	liveCapsules liveCapsuleCache
+	// persistentDisk is /health's cached, single-flight statfs.
+	persistentDisk        persistentDiskCache
 	capsuleBuilder        *transaction.TransactionBuilder
 	eventAppender         *computerevent.ComputerEventAppender
 	selfdevOperations     *selfdev.Store
@@ -916,20 +931,27 @@ func (rt *Runtime) ExecuteActivationSync(ctx context.Context, rec *types.RunReco
 	rt.liveActivations.put(rec.RunID, deadlineCtx)
 	defer rt.liveActivations.drop(rec.RunID, deadlineCtx)
 
-	rt.runningMu.Lock()
+	rt.runTransitionMu.Lock()
 	stored, err := rt.getRunForComputer(context.Background(), rec.OwnerID, rec.RunID)
 	if err == nil && stored.State.Terminal() {
-		rt.runningMu.Unlock()
+		rt.runTransitionMu.Unlock()
 		cancel()
 		*rec = stored
 		return
 	}
+	rt.runningMu.Lock()
+	if rt.stopping {
+		rt.runningMu.Unlock()
+		rt.runTransitionMu.Unlock()
+		cancel()
+		return
+	}
 	rt.running[rec.RunID] = cancel
-	// Register the activation before releasing runningMu. Stop acquires the
-	// same lock before waiting, so it cannot observe an activation after
-	// WaitGroup.Wait has already begun.
+	// Stop sets stopping and sweeps the map under this same lock, so an
+	// activation is either swept and waited for or never registers.
 	rt.wg.Add(1)
 	rt.runningMu.Unlock()
+	rt.runTransitionMu.Unlock()
 	if deadline, ok := runCtx.Deadline(); ok {
 		rt.scheduleContinuation(ctx, rec.OwnerID, rec.ComputerID, rec.AgentID,
 			activationBudgetDeadlineUpdateKind, rec.RunID, metadataStringValue(rec.Metadata, runMetadataTrajectoryID), "", deadline)
@@ -1480,7 +1502,10 @@ func (rt *Runtime) Stop() {
 	rt.stopSubCallJudge()
 	rt.stopAllAssignmentDeskMCP()
 	rt.jevRecorder().Close()
+	// Never take runTransitionMu here: a transition blocked in a detached
+	// projection is only released by InterruptDetachedWork below.
 	rt.runningMu.Lock()
+	rt.stopping = true
 	for runID, cancel := range rt.running {
 		cancel()
 		delete(rt.running, runID)
@@ -2266,10 +2291,10 @@ func (rt *Runtime) CancelRun(ctx context.Context, runID, ownerID string) error {
 // the resident activation. The shared lifecycle lock orders this transition
 // against activation state writes, so a late provider return cannot replace it.
 func (rt *Runtime) terminalizeRun(ctx context.Context, runID, ownerID, reason string) error {
-	rt.runningMu.Lock()
+	rt.runTransitionMu.Lock()
 	rec, err := rt.getRunForComputer(ctx, ownerID, runID)
 	if err != nil {
-		rt.runningMu.Unlock()
+		rt.runTransitionMu.Unlock()
 		if err == store.ErrNotFound {
 			return fmt.Errorf("run not found: %s", runID)
 		}
@@ -2283,7 +2308,7 @@ func (rt *Runtime) terminalizeRun(ctx context.Context, runID, ownerID, reason st
 		// Do not terminalize the generic run projection first: durable exact
 		// assignment revoke intent must precede capability revoke/destroy/inspect,
 		// structured executor ack, and assignment/work/run cancellation.
-		rt.runningMu.Unlock()
+		rt.runTransitionMu.Unlock()
 		// Every end of the engineer's run (its budget, a cell or loop
 		// failure, a run cancel, a drain, no live loop) ends the build, not
 		// the candidate: a candidate it froze is retained for its decision
@@ -2294,10 +2319,10 @@ func (rt *Runtime) terminalizeRun(ctx context.Context, runID, ownerID, reason st
 		if err != nil {
 			return fmt.Errorf("cancel bound Engineering run fate: %w", err)
 		}
-		rt.runningMu.Lock()
+		rt.runTransitionMu.Lock()
 		rec, err = rt.getRunForComputer(context.Background(), ownerID, runID)
 		if err != nil {
-			rt.runningMu.Unlock()
+			rt.runTransitionMu.Unlock()
 			return fmt.Errorf("reload assignment-cancelled run: %w", err)
 		}
 	}
@@ -2305,7 +2330,7 @@ func (rt *Runtime) terminalizeRun(ctx context.Context, runID, ownerID, reason st
 		trajectoryID := strings.TrimSpace(trajectoryIDForRun(&rec))
 		trajectory, trajectoryErr := rt.store.GetLifecycleTrajectory(ctx, ownerID, rec.ComputerID, trajectoryID)
 		if trajectoryErr != nil || trajectory.Status != types.TrajectoryCancelled {
-			rt.runningMu.Unlock()
+			rt.runTransitionMu.Unlock()
 			return fmt.Errorf("cannot cancel run in %s state", rec.State)
 		}
 	}
@@ -2321,13 +2346,15 @@ func (rt *Runtime) terminalizeRun(ctx context.Context, runID, ownerID, reason st
 		// in one batch. Non-lifecycle runs keep the bare UpdateRun path
 		// (which fails closed in kernel mode until they are bound).
 		if err := rt.terminalizeRunCanonical(ctx, &rec, reason); err != nil {
-			rt.runningMu.Unlock()
+			rt.runTransitionMu.Unlock()
 			return fmt.Errorf("update cancelled run: %w", err)
 		}
 	}
+	rt.runningMu.Lock()
 	cancel := rt.running[runID]
 	delete(rt.running, runID)
 	rt.runningMu.Unlock()
+	rt.runTransitionMu.Unlock()
 
 	if cancel != nil {
 		cancel()
@@ -2428,8 +2455,8 @@ func (rt *Runtime) persistActivationState(ctx context.Context, rec *types.RunRec
 // choir.event commit together. The caller still publishes the live bus
 // event after this returns.
 func (rt *Runtime) persistActivationStateWithEvent(ctx context.Context, rec *types.RunRecord, event *types.EventRecord) (bool, error) {
-	rt.runningMu.Lock()
-	defer rt.runningMu.Unlock()
+	rt.runTransitionMu.Lock()
+	defer rt.runTransitionMu.Unlock()
 
 	stored, err := rt.getRunForComputer(context.Background(), rec.OwnerID, rec.RunID)
 	if err != nil {
@@ -2684,11 +2711,15 @@ func (rt *Runtime) drainCancelledTrajectoryActivations(ctx context.Context, owne
 	cancelled := []string{}
 	computerID = strings.TrimSpace(computerID)
 	resident := map[string]bool{}
+	// Holding the transition lock across the read includes any activation
+	// between its terminal check and its registration.
+	rt.runTransitionMu.Lock()
 	rt.runningMu.Lock()
 	for runID := range rt.running {
 		resident[runID] = true
 	}
 	rt.runningMu.Unlock()
+	rt.runTransitionMu.Unlock()
 	var active []types.RunRecord
 	var err error
 	if computerID != "" {
@@ -2949,7 +2980,8 @@ func (rt *Runtime) Store() *store.Store {
 	return rt.store
 }
 
-// RunningCount returns the number of currently executing runs.
+// RunningCount returns the number of currently executing runs. It takes only
+// the leaf runningMu: /health calls it.
 func (rt *Runtime) RunningCount() int {
 	rt.runningMu.Lock()
 	defer rt.runningMu.Unlock()
@@ -5558,9 +5590,12 @@ func (rt *Runtime) runHasNoLiveLoop(rec types.RunRecord, now time.Time) bool {
 	if rt == nil || rec.State != types.RunRunning || rec.UpdatedAt.IsZero() || now.Sub(rec.UpdatedAt) < deadRunGrace {
 		return false
 	}
+	// The transition lock waits out an activation admission in flight.
+	rt.runTransitionMu.Lock()
 	rt.runningMu.Lock()
 	_, live := rt.running[rec.RunID]
 	rt.runningMu.Unlock()
+	rt.runTransitionMu.Unlock()
 	return !live
 }
 
