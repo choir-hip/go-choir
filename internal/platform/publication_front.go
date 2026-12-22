@@ -178,6 +178,18 @@ type frontPublicationMeta struct {
 	OwnerID       string `json:"owner_id"`
 	// AuthorLabel is an opinion piece's byline, fixed by its first version.
 	AuthorLabel string `json:"author_label"`
+	// FrontUpdatedAt is the publication's front-page time, held across minor
+	// updates so front-page ordering and cursor paging stay consistent with
+	// og_objects.updated_at. Absent on older publications.
+	FrontUpdatedAt string `json:"front_updated_at,omitempty"`
+	// Merge audit fields: a merged duplicate leaves the front (state !=
+	// published), keeps all versions, and names the surviving publication.
+	MergedInto      string `json:"merged_into,omitempty"`
+	MergedIntoRoute string `json:"merged_into_route,omitempty"`
+	MergedReason    string `json:"merged_reason,omitempty"`
+	MergedAt        string `json:"merged_at,omitempty"`
+	MergedBy        string `json:"merged_by,omitempty"`
+	PriorState      string `json:"prior_state,omitempty"`
 }
 
 // ParseAutopaperOwners splits CORPUSD_AUTOPAPER_OWNERS: comma-separated
@@ -643,9 +655,12 @@ func (s *Service) frontRow(ctx context.Context, og *ObjectGraphStore, pub frontP
 	if !publicationAccessPolicyAllowsPublicRoute(manifest.AccessPolicy) {
 		return FrontStory{}, false, nil
 	}
-	updatedAt, err := time.Parse(time.RFC3339Nano, versionMeta.PublishedAt)
+	updatedAt, err := time.Parse(time.RFC3339Nano, meta.FrontUpdatedAt)
 	if err != nil {
-		updatedAt = pub.UpdatedAt
+		updatedAt, err = time.Parse(time.RFC3339Nano, versionMeta.PublishedAt)
+		if err != nil {
+			updatedAt = pub.UpdatedAt
+		}
 	}
 	title := strings.TrimSpace(meta.Title)
 	if title == "" {

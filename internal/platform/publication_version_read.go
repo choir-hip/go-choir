@@ -37,6 +37,12 @@ type PublicationVersionRead struct {
 	Content              string          `json:"content"`
 	BodyDoc              json.RawMessage `json:"body_doc,omitempty"`
 	SourceEntities       json.RawMessage `json:"source_entities,omitempty"`
+	// MergedInto and its route name the surviving publication when this
+	// version's publication was merged as a duplicate; CanonicalRoute is the
+	// same surviving route.
+	MergedInto      string `json:"merged_into,omitempty"`
+	MergedIntoRoute string `json:"merged_into_route,omitempty"`
+	CanonicalRoute  string `json:"canonical_route,omitempty"`
 }
 
 // ReadPublicationVersion serves one published version by its version id.
@@ -79,11 +85,13 @@ func (s *Service) ReadPublicationVersion(ctx context.Context, canonicalID string
 		return nil, err
 	}
 	var pub struct {
-		Title       string `json:"title"`
-		State       string `json:"state"`
-		AuthorLabel string `json:"author_label"`
+		Title           string `json:"title"`
+		State           string `json:"state"`
+		AuthorLabel     string `json:"author_label"`
+		MergedInto      string `json:"merged_into"`
+		MergedIntoRoute string `json:"merged_into_route"`
 	}
-	if pubObj.Tombstone || json.Unmarshal(pubObj.Metadata, &pub) != nil || pub.State != "published" {
+	if pubObj.Tombstone || json.Unmarshal(pubObj.Metadata, &pub) != nil || (pub.State != "published" && pub.State != "merged") {
 		return nil, errVersionNotReadable
 	}
 	versions, err := publishedVersions(ctx, og, pubObj.CanonicalID)
@@ -126,11 +134,16 @@ func (s *Service) ReadPublicationVersion(ctx context.Context, canonicalID string
 		return nil, err
 	}
 	bodyDoc, entities := structuredArtifactFieldsFromManifest(string(manifestObj.Body))
+	mergedInto, mergedIntoRoute := "", ""
+	if pub.State == "merged" {
+		mergedInto, mergedIntoRoute = pub.MergedInto, pub.MergedIntoRoute
+	}
 	return &PublicationVersionRead{
 		PublicationVersionID: meta.PublicationVersionID, PublicationID: meta.PublicationID,
 		OwnerID: versionObj.OwnerID, AuthorLabel: pub.AuthorLabel, Title: pub.Title,
 		RoutePath: firstNonEmptyString(meta.PermalinkPath, meta.RoutePath), Revision: meta.Revision,
 		ManifestHash: meta.ManifestHash, Content: string(content), BodyDoc: bodyDoc, SourceEntities: entities,
+		MergedInto: mergedInto, MergedIntoRoute: mergedIntoRoute, CanonicalRoute: mergedIntoRoute,
 	}, nil
 }
 

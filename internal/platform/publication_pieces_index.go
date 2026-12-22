@@ -16,6 +16,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"math"
 	"sort"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/captureterms"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
 const (
@@ -92,6 +94,28 @@ type pieceIndex struct {
 	// gave up on, so the walk's overlap re-read of the same unchanged row does
 	// not make it dirty again; a changed row is tried afresh.
 	gaveUp map[string]time.Time
+	// pending names publication rows whose metadata/content changed without
+	// og_objects.updated_at (merge/unmerge and minor version updates), so the
+	// updated_at watermark walk would not revisit them. invalidationSeq
+	// versions each request so a newer write racing a refresh is not lost.
+	invalidationSeq uint64
+	pending         map[string]uint64
+}
+
+// invalidatePublishedPiece queues a publication row for a forced re-read on
+// the next piece-index refresh, even when its updated_at did not change.
+func (s *Service) invalidatePublishedPiece(canonicalID string) {
+	if s == nil || strings.TrimSpace(canonicalID) == "" {
+		return
+	}
+	ix := &s.pieces
+	ix.mu.Lock()
+	ix.invalidationSeq++
+	if ix.pending == nil {
+		ix.pending = map[string]uint64{}
+	}
+	ix.pending[canonicalID] = ix.invalidationSeq
+	ix.mu.Unlock()
 }
 
 // pieceTokens is a text's index terms, repeats kept, with light plural
@@ -283,6 +307,60 @@ func (s *Service) refreshPieceIndex(ctx context.Context, budget time.Duration, w
 			continue
 		}
 		s.indexPieceRow(ctx, og, row)
+	}
+
+	// Re-read rows invalidated without an updated_at change (minor updates,
+	// merge/unmerge). A newer invalidation that lands while this refresh is
+	// reading stays queued for the next one.
+	ix.mu.Lock()
+	type pendingPiece struct {
+		id  string
+		seq uint64
+	}
+	pendingNow := make([]pendingPiece, 0, len(ix.pending))
+	for id, seq := range ix.pending {
+		pendingNow = append(pendingNow, pendingPiece{id: id, seq: seq})
+	}
+	ix.mu.Unlock()
+	for _, p := range pendingNow {
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			break
+		}
+		obj, err := og.GetObject(ctx, p.id)
+		if err != nil {
+			if errors.Is(err, objectgraph.ErrNotFound) {
+				ix.mu.Lock()
+				ix.removeLocked(p.id)
+				delete(ix.dirty, p.id)
+				delete(ix.gaveUp, p.id)
+				if ix.pending[p.id] == p.seq {
+					delete(ix.pending, p.id)
+				}
+				ix.mu.Unlock()
+			}
+			continue
+		}
+		if obj.Tombstone {
+			ix.mu.Lock()
+			ix.removeLocked(p.id)
+			delete(ix.dirty, p.id)
+			delete(ix.gaveUp, p.id)
+			if ix.pending[p.id] == p.seq {
+				delete(ix.pending, p.id)
+			}
+			ix.mu.Unlock()
+			continue
+		}
+		s.indexPieceRow(ctx, og, frontPublicationRow{
+			CanonicalID: p.id,
+			Metadata:    obj.Metadata,
+			UpdatedAt:   obj.UpdatedAt.UTC(),
+		})
+		ix.mu.Lock()
+		if ix.pending[p.id] == p.seq {
+			delete(ix.pending, p.id)
+		}
+		ix.mu.Unlock()
 	}
 
 	// walk reads windows after the cursor and indexes each row, until the

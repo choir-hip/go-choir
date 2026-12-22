@@ -100,6 +100,25 @@ func (p *PublicationGraphStore) PublishTextureToGraph(ctx context.Context, param
 	if publicationID == "" || params.VersionCanonicalID == "" || params.Revision <= 0 {
 		return fmt.Errorf("publication graph: publication, version and revision are required")
 	}
+	publicationUpdatedAt := params.PublicationUpdatedAt
+	if publicationUpdatedAt.IsZero() {
+		publicationUpdatedAt = now
+	}
+	publicationMeta := map[string]any{
+		"handle":         "",
+		"publication_id": params.PublicationID,
+		"source_doc_id":  params.SourceDocID,
+		"slug":           params.Slug,
+		"title":          params.Title,
+		"state":          "published",
+		"route_path":     params.RoutePath,
+		"publish_mode":   params.PublishMode,
+		"owner_id":       params.PublicationOwnerID,
+		"author_label":   params.AuthorLabel,
+	}
+	if params.FrontUpdatedAt != "" {
+		publicationMeta["front_updated_at"] = params.FrontUpdatedAt
+	}
 	batch.Objects = append(batch.Objects, objectgraph.Object{
 		CanonicalID: publicationID,
 		ObjectKind:  "choir.publication",
@@ -109,20 +128,9 @@ func (p *PublicationGraphStore) PublishTextureToGraph(ctx context.Context, param
 			"title": params.Title,
 			"state": "published",
 		})),
-		Metadata: mustJSONRaw(map[string]any{
-			"handle":         "",
-			"publication_id": params.PublicationID,
-			"source_doc_id":  params.SourceDocID,
-			"slug":           params.Slug,
-			"title":          params.Title,
-			"state":          "published",
-			"route_path":     params.RoutePath,
-			"publish_mode":   params.PublishMode,
-			"owner_id":       params.PublicationOwnerID,
-			"author_label":   params.AuthorLabel,
-		}),
+		Metadata:  mustJSONRaw(publicationMeta),
 		CreatedAt: now,
-		UpdatedAt: now,
+		UpdatedAt: publicationUpdatedAt,
 	})
 
 	// --- Publication version: written once, never rewritten. ---
@@ -647,6 +655,12 @@ type PublishGraphParams struct {
 	VersionCanonicalID         string
 	PreviousVersionCanonicalID string
 	NewPublication             bool
+	// FrontUpdatedAt is the publication's front-page time (RFC3339Nano),
+	// held across a minor update so the story does not re-top the front.
+	// PublicationUpdatedAt is the publication row's og_objects.updated_at,
+	// held the same way so SQL cursor paging stays consistent.
+	FrontUpdatedAt       string
+	PublicationUpdatedAt time.Time
 	// PublishMode and PublicationOwnerID go on the publication's metadata:
 	// fixed by its first version, carried through every later one.
 	PublishMode        string

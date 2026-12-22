@@ -80,19 +80,35 @@ func canonicalOfDoc(t *testing.T, doc string) string {
 }
 
 // setAskStoryPublishedAt makes a published version's story row carry a chosen
-// UpdatedAt (frontRow reads version published_at first; this keeps fixtures
-// deterministic without sleep).
+// UpdatedAt. frontRow reads the publication's front_updated_at first (falling
+// back to version published_at), so the fixture sets both plus the publication
+// row's updated_at to keep them deterministic without sleep.
 func setAskStoryPublishedAt(t *testing.T, store *Store, versionID string, at time.Time) {
 	t.Helper()
+	stamp := at.UTC().Format(time.RFC3339Nano)
 	res, err := store.corpus().Exec(`UPDATE og_objects
 		SET metadata = jsonb_set(metadata::jsonb, '{published_at}', to_jsonb(?::text))::text
 		WHERE object_kind='choir.publication_version' AND metadata::jsonb->>'publication_version_id' = ?`,
-		at.UTC().Format(time.RFC3339Nano), versionID)
+		stamp, versionID)
 	if err != nil {
 		t.Fatalf("set published_at: %v", err)
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		t.Fatalf("set published_at rows = %d, err = %v", n, err)
+	}
+	var publicationID string
+	if err := store.corpus().QueryRow(`SELECT metadata::jsonb->>'publication_id' FROM og_objects
+		WHERE object_kind='choir.publication_version' AND metadata::jsonb->>'publication_version_id' = ?`, versionID).Scan(&publicationID); err != nil {
+		t.Fatalf("read publication id: %v", err)
+	}
+	res, err = store.corpus().Exec(`UPDATE og_objects
+		SET metadata = jsonb_set(metadata::jsonb, '{front_updated_at}', to_jsonb(?::text))::text, updated_at = ?
+		WHERE object_kind='choir.publication' AND metadata::jsonb->>'publication_id' = ?`, stamp, at.UTC(), publicationID)
+	if err != nil {
+		t.Fatalf("set publication front_updated_at: %v", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("set publication front_updated_at rows = %d, err = %v", n, err)
 	}
 }
 

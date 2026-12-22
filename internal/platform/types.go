@@ -121,6 +121,12 @@ type PublicationSummary struct {
 	// hand-published Texture).
 	Kind        string `json:"kind,omitempty"`
 	AuthorLabel string `json:"author_label,omitempty"`
+	// MergedInto and its route name the surviving publication when this one
+	// was merged as a duplicate (state "merged"); CanonicalRoute is the same
+	// surviving route for readers. Absent on ordinary publications.
+	MergedInto      string `json:"merged_into,omitempty"`
+	MergedIntoRoute string `json:"merged_into_route,omitempty"`
+	CanonicalRoute  string `json:"canonical_route,omitempty"`
 }
 
 type PublicationVersionSummary struct {
@@ -282,6 +288,12 @@ type PublicationBundle struct {
 	Payload PublicationVersionPayload `json:"payload"`
 	Nav     PublicationNav            `json:"nav"`
 	Checks  PublicationCheckOverlay   `json:"checks"`
+	// MergedInto and its route name the surviving publication when this route
+	// names a merged duplicate; CanonicalRoute is the same surviving route.
+	// The immutable version history is still served so old links never break.
+	MergedInto      string `json:"merged_into,omitempty"`
+	MergedIntoRoute string `json:"merged_into_route,omitempty"`
+	CanonicalRoute  string `json:"canonical_route,omitempty"`
 }
 
 type PublicationExport struct {

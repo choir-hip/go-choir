@@ -31,13 +31,19 @@ type publicationHead struct {
 		TargetID string `json:"target_id"`
 	}
 	pubMeta struct {
-		PublicationID string `json:"publication_id"`
-		Slug          string `json:"slug"`
-		Title         string `json:"title"`
-		State         string `json:"state"`
-		PublishMode   string `json:"publish_mode"`
-		AuthorLabel   string `json:"author_label"`
-		OwnerID       string `json:"owner_id"`
+		PublicationID   string `json:"publication_id"`
+		Slug            string `json:"slug"`
+		Title           string `json:"title"`
+		State           string `json:"state"`
+		PublishMode     string `json:"publish_mode"`
+		AuthorLabel     string `json:"author_label"`
+		OwnerID         string `json:"owner_id"`
+		MergedInto      string `json:"merged_into"`
+		MergedIntoRoute string `json:"merged_into_route"`
+		MergedReason    string `json:"merged_reason"`
+		MergedAt        string `json:"merged_at"`
+		MergedBy        string `json:"merged_by"`
+		PriorState      string `json:"prior_state"`
 	}
 	// story is the server's record that this is an Autopaper story
 	// (isAutopaperStory), set where the head is resolved.
@@ -89,7 +95,7 @@ func (s *Service) resolvePublicationHead(ctx context.Context, routePath string, 
 	if err := json.Unmarshal(pubObj.Metadata, &h.pubMeta); err != nil {
 		return nil, fmt.Errorf("platform bundle: parse publication metadata: %w", err)
 	}
-	if h.pubMeta.State != "published" {
+	if h.pubMeta.State != "published" && h.pubMeta.State != "merged" {
 		return nil, sql.ErrNoRows
 	}
 	h.story = s.isAutopaperStory(frontPublicationMeta{PublishMode: h.pubMeta.PublishMode, OwnerID: h.pubMeta.OwnerID})
@@ -124,7 +130,21 @@ func (h *publicationHead) publication() PublicationSummary {
 	} else if h.story {
 		out.Kind = "story"
 	}
+	if h.pubMeta.State == "merged" {
+		out.MergedInto = h.pubMeta.MergedInto
+		out.MergedIntoRoute = h.pubMeta.MergedIntoRoute
+		out.CanonicalRoute = h.pubMeta.MergedIntoRoute
+	}
 	return out
+}
+
+// mergedFields is a merged duplicate's surviving publication and route; empty
+// for an ordinary publication.
+func (h *publicationHead) mergedFields() (mergedInto, mergedIntoRoute string) {
+	if h.pubMeta.State != "merged" {
+		return "", ""
+	}
+	return h.pubMeta.MergedInto, h.pubMeta.MergedIntoRoute
 }
 
 // GetPublicationNavByRoute answers a link with its route, publication and
@@ -141,7 +161,11 @@ func (s *Service) GetPublicationNavByRoute(ctx context.Context, routePath string
 	if policy := s.graphPublicationPolicy(ctx, h.og, h.ref.CanonicalID); !publicationAccessPolicyAllowsPublicRoute(policy.Access) {
 		return nil, sql.ErrNoRows
 	}
-	return &PublicationBundle{Route: h.route(), Publication: h.publication(), Nav: navFor(h.versions, h.revision)}, nil
+	mergedInto, mergedIntoRoute := h.mergedFields()
+	return &PublicationBundle{
+		Route: h.route(), Publication: h.publication(), Nav: navFor(h.versions, h.revision),
+		MergedInto: mergedInto, MergedIntoRoute: mergedIntoRoute, CanonicalRoute: mergedIntoRoute,
+	}, nil
 }
 
 func (s *Service) GetPublicationBundleByRoute(ctx context.Context, routePath string) (*PublicationBundle, error) {
@@ -243,9 +267,13 @@ func (s *Service) GetPublicationBundleByRoute(ctx context.Context, routePath str
 	}, manifestAnchors(manifestObj.Body))
 	steps.mark("overlay")
 
+	mergedInto, mergedIntoRoute := h.mergedFields()
 	return &PublicationBundle{
 		ImageFields:     s.publicationHero(ctx, versionMeta.PublicationVersionID, versionMeta.SupersedesVersionID),
 		Route:           h.route(),
+		MergedInto:      mergedInto,
+		MergedIntoRoute: mergedIntoRoute,
+		CanonicalRoute:  mergedIntoRoute,
 		MediaCandidates: s.storyMediaCandidates(ctx, versionMeta.PublicationVersionID),
 		Publication:     h.publication(),
 		Version: PublicationVersionSummary{

@@ -468,15 +468,22 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	routePath := publicTexturePrefix + slugify(firstNonEmpty(req.Slug, req.Title)) + "-" + shortID(ident.PublicationID)
 	publishMode, publicationOwner, authorLabel := req.PublishMode, req.OwnerID, ""
 	existingMode := ""
+	existingFrontUpdatedAt := ""
 	if !newPublication {
 		var pubMeta struct {
-			RoutePath   string `json:"route_path"`
-			PublishMode string `json:"publish_mode"`
-			OwnerID     string `json:"owner_id"`
-			AuthorLabel string `json:"author_label"`
+			RoutePath      string `json:"route_path"`
+			PublishMode    string `json:"publish_mode"`
+			OwnerID        string `json:"owner_id"`
+			AuthorLabel    string `json:"author_label"`
+			State          string `json:"state"`
+			FrontUpdatedAt string `json:"front_updated_at"`
+			MergedInto     string `json:"merged_into"`
 		}
 		if err := json.Unmarshal(pubObj.Metadata, &pubMeta); err != nil || strings.TrimSpace(pubMeta.RoutePath) == "" {
 			return nil, fmt.Errorf("platform publish: publication %s has no route", ident.PublicationID)
+		}
+		if strings.TrimSpace(pubMeta.State) == "merged" {
+			return nil, fmt.Errorf("platform publish: publication %s was merged into %s and cannot publish a new version until unmerged", ident.PublicationID, strings.TrimSpace(pubMeta.MergedInto))
 		}
 		routePath = pubMeta.RoutePath
 		// A publication written before modes were recorded takes this
@@ -485,6 +492,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 		publishMode = firstNonEmpty(existingMode, publishMode)
 		publicationOwner = firstNonEmpty(strings.TrimSpace(pubMeta.OwnerID), publicationOwner)
 		authorLabel = strings.TrimSpace(pubMeta.AuthorLabel)
+		existingFrontUpdatedAt = strings.TrimSpace(pubMeta.FrontUpdatedAt)
 	}
 	// An opinion piece is a public, labelled listing: the switch, the byline,
 	// the mode and the user's daily limit are checked before anything is
@@ -536,7 +544,28 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 		}
 	}
 
+	// A minor update to an already-published automatic story keeps the
+	// publication's front-page time and og_objects.updated_at, so copy-editing
+	// does not re-top the front page. A first version, an owner/opinion piece,
+	// or a material update bumps both. The classification reads the last
+	// version actually published to corpusd, not an unpublished local parent.
+	minorUpdate := false
+	if !newPublication && previous != nil && publishMode == PublishModeAuto {
+		if prevManifest, err := s.frontManifest(ctx, og, previousCanonicalID); err == nil {
+			minorUpdate = publicationIsMinorUpdate(publishMode, req.Title, req.BodyDoc, anchors, prevManifest)
+		}
+	}
 	now := time.Now().UTC()
+	publicationUpdatedAt := now
+	frontUpdatedAt := now.Format(time.RFC3339Nano)
+	if minorUpdate && previous != nil {
+		publicationUpdatedAt = pubObj.UpdatedAt
+		if existingFrontUpdatedAt != "" {
+			frontUpdatedAt = existingFrontUpdatedAt
+		} else if strings.TrimSpace(previous.PublishedAt) != "" {
+			frontUpdatedAt = previous.PublishedAt
+		}
+	}
 	proposalID := id("pubprop")
 	manifestID := "artman-" + versionID
 	sourceID := id("source")
@@ -597,6 +626,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 		ModelProvenance:          req.ModelProvenance,
 		Prominence:               req.Prominence,
 		RespondsTo:               manifestRespondsTo,
+		MinorUpdate:              minorUpdate,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("platform publish: marshal artifact manifest: %w", err)
@@ -653,6 +683,8 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 		PublicationOwnerID:         publicationOwner,
 		AuthorLabel:                authorLabel,
 		Revision:                   revision,
+		FrontUpdatedAt:             frontUpdatedAt,
+		PublicationUpdatedAt:       publicationUpdatedAt,
 		VersionMetadata: versionMetadata{
 			EditionLabel:         "v" + strconv.Itoa(revision),
 			Revision:             revision,
@@ -673,6 +705,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 			Signatures:           signatures,
 			RespondsTo:           respondsTo,
 			Parents:              parents,
+			MinorUpdate:          minorUpdate,
 		},
 		ResolvedBlocksJSON:   resolvedBlocksJSON,
 		ResolvedBlocksHash:   resolvedBlocksHash,
@@ -792,6 +825,11 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 
 	if err := s.graphStore.PublishTextureToGraph(ctx, graphParams); err != nil {
 		return nil, fmt.Errorf("platform publish: graph write: %w", err)
+	}
+	// A minor update keeps og_objects.updated_at, so the derived piece index's
+	// updated_at watermark will not revisit this row; invalidate it explicitly.
+	if minorUpdate {
+		s.invalidatePublishedPiece(ident.CanonicalID)
 	}
 	// The graph stores the span under its canonical object id; publish and
 	// retrieval search must name the same span id so citations resolve.

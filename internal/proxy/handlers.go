@@ -1162,6 +1162,12 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/platform/publications/resolve":
 		h.HandlePlatformPublicationResolve(w, r)
 		return
+	case path == platformPublicationMergePath:
+		h.HandlePlatformPublicationMerge(w, r)
+		return
+	case path == platformPublicationUnmergePath:
+		h.HandlePlatformPublicationUnmerge(w, r)
+		return
 	case path == "/api/platform/publications/export":
 		h.HandlePlatformPublicationExport(w, r)
 		return

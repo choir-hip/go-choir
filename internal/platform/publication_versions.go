@@ -257,6 +257,10 @@ type publicationManifest struct {
 	// RespondsTo is the story version an opinion piece answers. Absent for
 	// stories and standalone essays.
 	RespondsTo *types.OpedRespondsTo `json:"responds_to,omitempty"`
+	// MinorUpdate marks a publish the platform classified against the previous
+	// published version as copy-editing only (same headline, no new cited
+	// capture, tiny prose delta). Absent on material updates and older manifests.
+	MinorUpdate bool `json:"minor_update,omitempty"`
 }
 
 // resolvedBlocksDoc is the stored body of a version's resolved blocks.
@@ -411,6 +415,10 @@ type versionMetadata struct {
 	// versions this one was made from. Both are verified by corpusd.
 	RespondsTo *versionLink  `json:"responds_to,omitempty"`
 	Parents    []versionLink `json:"parents,omitempty"`
+	// MinorUpdate is true for a copy-editing update that must not re-top the
+	// front page, as classified at publish against the previous published
+	// version. Absent on material updates and older versions.
+	MinorUpdate bool `json:"minor_update,omitempty"`
 }
 
 func decodeVersionMetadata(obj objectgraph.Object) (versionMetadata, error) {
