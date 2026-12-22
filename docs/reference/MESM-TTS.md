@@ -4,7 +4,8 @@ Standing: undecided | kind: wanted | settled-by: device measurements and a playb
 
 As of 2026-12-22, this is a candidate for immediate browser playback of
 [Choir Desk Textures](../design/choir-desk-rlm-api-v0-2026-12-22.md).
-Choir has no call site, device benchmark or integration yet. Paper delivery,
+The shared code has a voice choice and a browser adapter (below), with no call
+site, no deployed assets and no device benchmark. Paper delivery,
 disk space, story clustering and Exact Web take priority over voice quality
 and multi-voice scripting.
 
@@ -23,12 +24,20 @@ Miles and Trevor are American. Bryony, Maeve, Edwin and Hugh are British.
 All emit 24 kHz mono float32 audio and share the Misaki phoneme vocabulary
 with 178 token positions (the web tokenizer maps 115 symbols up to ID 177).
 
+The nine Phonon voices run on a second engine, `web/pv/`, with 5.75 MB of
+weights each (`web/voices/*.pdn`, Edwin 6.9 MB). The publisher's page and CLI
+feed them from the older v2 front end, which falls back to eSpeak NG (GPL-3.0)
+for words outside its lexicon. The v2 and v3 ONNX files differ in coverage:
+`onnx/` holds Heart **v2** (with `_noint8` variants) and one file per Phonon
+voice. Heart v3 and v4 ship only as `.pdn`.
+
 The compact US front end in `web/v3/frontend/` needs no GPL eSpeak NG.
 It combines a lossless lexicon (`us.plx2`, about 250 KB compressed with
 Brotli) with `plx2_nn.wasm` (3.2 KB compressed) for unfamiliar words.
-The 56.5 KB compressed `engine/pdn.wasm` has zero host imports. Inspection
-of the published binary with `WebAssembly.Module.imports` returned an empty
-list, so the imports object is `{}`. The browser package needs neither
+The engine ships in two builds, `pdn.wasm` (SIMD128, 55.4 KB compressed) and
+`pdn_r.wasm` (relaxed SIMD, 56.5 KB). `WebAssembly.Module.imports` returned an
+empty list for both builds of both engines and for `plx2_nn.wasm` (checked
+December 22 at revision `40a3b2aa`), so the imports object is `{}`. The browser package needs neither
 cross-origin isolation headers (COOP/COEP) nor `SharedArrayBuffer`.
 
 ## Publisher measurements
@@ -55,24 +64,145 @@ Choir's [Kobo measurement](../definitions/choir-kobo-thin-client-and-autoradio-2
 was for **TinyVoca**, at 0.40× real time and about 143 MB resident.
 A browser heap and a device's resident memory measure different things.
 
-## Portability options to test
+## What Choir's shared code does
 
-| Target | Candidate implementation |
+- `mobile/AutoradioLab/voice-choice.ts`: the ten voices with their `gain_db` and
+  join settings, and the listener's choice in `app:/data/voice-choice.json`
+  (removed at sign-out; anything unreadable is Heart).
+- `mobile/AutoradioLab/mesm-tts.ts`: sentence splitting, the publisher's joins and
+  level rule, a player whose Stop discards stale audio, and a loader that fetches
+  from `/mesm-tts/` only and checks every file against a pinned size and SHA-256.
+
+The deploy to make is the publisher's `web/` folder at `/mesm-tts/` (`v3/`, `pv/`,
+`voices/`), with `LICENSE` and `NOTICE` beside them. The file list is
+`MESM_ASSETS`. Do not serve `web/espeak.mjs` or `kokoro-phonemize.mjs`.
+`voices.json` gives SHA-256 sums for `v3.pdn` and `v4.pdn` that differ from
+`web/v3/MANIFEST.json`; the file downloaded December 22 matched the manifest.
+
+All ten voices use the **v3** front end, so no voice needs eSpeak NG. For the
+Phonon voices this departs from the publisher's own path. A run on December 22
+(Bun on an Apple Silicon Mac, SIMD128) loaded the pinned files for all ten,
+synthesized two sentences each, including invented words, and produced joins of
+the same length as `web/pv/flow.mjs`. Nobody has listened to that audio: judge
+Phonon pronunciation by ear before shipping.
+
+## Building for each target
+
+**Upstream fact** means read in the publisher's files or a toolchain's own
+documentation or source on December 22. **To benchmark** means a hypothesis that
+nobody here has built or measured.
+
+| Fact that shapes every native port | Source |
 | --- | --- |
-| Browser | Serve static `web/v3/` files, load with `paradee.mjs` and stream through an AudioWorklet. Measure time from Play to audible speech. |
-| iOS | Convert `*_noint8.onnx` to a Core ML `.mlpackage`, or use ONNX Runtime. Compare with ahead-of-time compilation of `pdn.wasm` using WebAssembly Micro Runtime (WAMR) or translation to C with `wasm2c`. |
-| 64-bit Android | Compare ONNX Runtime with XNNPACK using quantized 8-bit integers and 32-bit floats against WAMR ahead-of-time compilation. |
-| 32-bit Android and Kobo ARMv7 | Try WAMR or `wasm2c` with `v3.pdn` or `v4.pdn`. Verify vector support first. ARMv7 lacks the `sdot` instruction. Avoiding an estimated 30 MB ONNX Runtime binary could help, but that size is unverified here. |
-| Linux host | Benchmark ONNX Runtime as a fallback for clients that need server speech. |
+| Both engines are import-free modules; weights are separate `.pdn` files loaded into linear memory. The text front end is JavaScript (`plx2.mjs`, `misaki_lite.mjs`, the tokenizer), so a port needs a JavaScript engine for it or a rewrite. | binaries and sources |
+| `wasm2c` supports SIMD128 (emitting SIMDe calls) and has no relaxed-SIMD support. | wabt `wasm2c.cc` |
+| `wamrc` compiles SIMD for x86-64 and aarch64 only. The fast interpreter runs SIMD through SIMDe. | WAMR `wamr-compiler/main.c`, `build_wamr.md` |
+| `coremltools` converts PyTorch and TensorFlow models, not ONNX. The repository publishes no PyTorch checkpoint. | coremltools, repository listing |
+| ONNX Runtime's XNNPACK provider covers a subset of operators (2D Conv, QLinearConv, 2D MatMul/Gemm, pooling); the rest fall back to the CPU provider. | ONNX Runtime XNNPACK page |
 
-Zero imports simplify embedding. Each port still needs the text front end,
-audio output and compatible vector instructions. Measure cold start, sustained
-speed, peak resident memory, battery use and pronunciation on real hardware
-before changing thin-client policy. Kobo work remains parked.
+### Browser (Exact Web)
 
-Let listeners choose a voice first. Later an Autoradio desk script could
-assign voices to speakers. Apply each voice's `gain_db` and sentence joins
-from `voices.json`, retaining the specified leading silence and scaling the
-trailing gap. The default phonemizer uses US English even for British voices.
-Check the UK Misaki lexicon's Apache-2.0 terms, coverage and pronunciation
-before promising UK-specific readings.
+Recipe: serve the folder above; compress `.wasm`, `.mjs`, `.json` and `.plx2`
+with Brotli ahead of time (`brotli -q 11`), with `Content-Type:
+application/wasm` for wasm; put the publisher revision in the path (the adapter
+takes the base as an argument) and cache it `immutable`. A Content Security
+Policy must allow `wasm-unsafe-eval`. No COOP/COEP.
+
+- **Relaxed or plain SIMD** (upstream fact): the publisher reports 990x against
+  596x for Heart v3. The adapter probes with `WebAssembly.validate` and takes
+  `pdn.wasm` otherwise. There is no scalar build: without SIMD128 the voice is
+  unavailable. Bun 1.3.14 refuses `pdn_r.wasm`; which shipping Safari versions
+  accept it is **to check**.
+- **AudioWorklet**: the publisher ships `player-worklet.js`. The adapter instead
+  schedules one `AudioBuffer` per sentence, on the main thread. **To benchmark**:
+  time from tap to audible speech and main-thread stalls; move synthesis to a
+  Worker with worklet streaming if either shows. The adapter is unavailable
+  where the data module has no `AudioContext` (Exact's worker placement).
+- **To check**: that Exact's web bake keeps the runtime `import()` of the served
+  `.mjs` files.
+
+### iOS and Apple Silicon (iPhone and Mac)
+
+Candidates, in the order to try:
+
+1. **ONNX Runtime, CPU provider** (`onnxruntime-c`): load the voice's `.onnx`;
+   inputs `input_ids` int64 and `speed` float32, output 24 kHz float32 (upstream
+   fact, `voices.json`). Try the Core ML execution provider second and log how
+   much of the graph it takes.
+2. **`wasm2c`**: `wasm2c pdn.wasm -n pdn -o pdn.c`, then `clang -O3
+   -mcpu=apple-a15` with SIMDe and the wabt runtime. Ahead of time, so it needs
+   no JIT entitlement.
+3. **WAMR AoT**: `wamrc --target=aarch64 -o pdn.aot pdn.wasm`. Executable AoT
+   files on iOS need code signing handled; check before investing.
+4. **Core ML `.mlpackage`**: only after rebuilding a graph in PyTorch (for
+   example from ONNX with a third-party converter). Then
+   `coremltools.convert(..., convert_to="mlprogram",
+   compute_precision=coremltools.precision.FLOAT16)`, and for size
+   `coremltools.optimize.coreml.linear_quantize_weights` (int8 weight-only) or
+   `palettize_weights`.
+
+**To benchmark**: NEON `sdot` and `i8mm` help only if compiled int8 code uses
+them. Code translated from 128-bit Wasm will not use `i8mm`, and may not use
+`sdot`; inspect the disassembly. Whether the Neural Engine runs any of this well
+with variable-length audio output is unknown. Measure fp16, int8 and palettized
+against the fp32 reference by ear as well as by size.
+
+### 64-bit Android (ARM64)
+
+- **ONNX Runtime with XNNPACK** (`onnxruntime-android`): register the provider,
+  set the ORT intra-op pool to 1 and give XNNPACK the thread count, as ONNX
+  Runtime's page advises. Compare Heart `v2g_noint8.onnx` (fp32 compute) with
+  `v2g.onnx` (int8). Phonon voices have one ONNX file each; its size suggests
+  int8 weights (**to check**), and making an fp32 reference would mean
+  converting the `.pdn` weights.
+- **WAMR AoT**: `wamrc --target=aarch64 -o pdn.aot pdn.wasm` (NEON SIMD,
+  upstream fact), embed `iwasm` as a library.
+- **`wasm2c`**: build with the NDK, `-O3 -march=armv8.2-a+dotprod` where the
+  device list allows it.
+
+**To benchmark**: int8 can lose to fp32 where operators fall back or convert at
+each boundary. Count APK size for each, the ONNX Runtime library included.
+
+### 32-bit Android and ARMv7 (Kobo: parked, for reference)
+
+WAMR AoT is out for this engine: `wamrc` does not compile SIMD for 32-bit ARM
+(upstream fact). That leaves:
+
+- **`wasm2c` + SIMDe**, cross-compiled with `-O3 -mcpu=<core> -mfpu=neon
+  -mfloat-abi=hard` (the Android ABI uses `softfp`). Memory checks are explicit
+  bounds checks on 32-bit.
+- **WAMR fast interpreter** (SIMDe), likely the slowest. Speed unknown.
+- **ONNX Runtime**: has int8 kernels, but the size budget may refuse it. An
+  estimate of 30 MB for the library is unverified here.
+
+ARMv7 has no `sdot`, so int8 products are widened and then accumulated; int8 may
+be no faster than fp32 while still saving memory. Phonon weights are int8-sized
+files; TinyVoca's 0.40x on Kobo says nothing about these models either way.
+
+### Linux host (x86-64 and ARM64, server fallback)
+
+- **ONNX Runtime CPU** (AVX2, AVX-512 or NEON chosen at run time) is the simplest
+  path, and needs a server-side copy of the text front end.
+- **`node web/say.mjs`** (upstream) runs the browser engine in Node 20+ with no
+  packages for Heart v3.
+- **`wasm2c` shared library**: `wasm2c pdn.wasm -n pdn -o pdn.c`, then `cc -O3
+  -fPIC -shared -march=x86-64-v3` (or `armv8.2-a+dotprod`). One build per CPU
+  level. **To benchmark** against ONNX Runtime.
+
+A server copy spends host CPU on every listener. Use it only for a client that
+cannot synthesize.
+
+### Voice choice now, several voices later
+
+A listener picks one voice; `loadVoiceChoice` keeps it. A later Autoradio desk
+script names speakers, and `resolveSpeakerVoice(speaker, choice, overrides)`
+gives each a catalog voice, falling back to the listener's own. Joins and level
+already belong to the voice, not the player. Still to build when scripts arrive:
+synthesis per speaker turn and holding more than one voice loaded (each Phonon
+voice adds its weights to memory).
+
+The default phonemizer uses US English even for British voices. Check the UK
+Misaki lexicon's Apache-2.0 terms, coverage and pronunciation before promising
+UK-specific readings. Measure cold start, sustained speed, peak resident memory,
+battery use and pronunciation on real hardware before changing thin-client
+policy. Kobo work remains parked.

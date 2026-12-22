@@ -1,0 +1,72 @@
+// The speaking voice the listener chose: the catalog of the ten Apache-2.0 mesm-tts voices (docs/reference/MESM-TTS.md), the choice kept on the phone,
+// and the seam a later multi-voice script uses. The level and join settings are the publisher's `voices.json` (revision in mesm-tts.ts MESM_REVISION).
+// An unknown, corrupt or unreadable choice is Heart; nothing here throws on bad data. A sign-out removes the file (account.ts).
+// Failure list: voice-choice.test.ts.
+import type { Storage } from './app.contract.d.ts';
+import { accountGeneration, writeCurrent } from './api.ts';
+
+export const VOICE_CHOICE_FILE = 'app:/data/voice-choice.json';
+
+export type VoiceAccent = 'us' | 'uk';
+export type VoiceEngine = 'heart-v3' | 'phonon';
+export type Voice = Readonly<{
+  id: string; label: string; accent: VoiceAccent; engine: VoiceEngine; sampleRateHz: 24000;
+  gainDb: number;
+  /** Silence kept before every sentence after the first. Not used when `trailingGapScale` is 1. */
+  leadingSilenceMs: number;
+  /** The share of a sentence's trailing silence kept before the next one; 1 is plain concatenation. */
+  trailingGapScale: number;
+  /** May be named by a multi-voice script (resolveSpeakerVoice). */
+  multiVoiceReady: true;
+}>;
+
+const voice = (id: string, label: string, accent: VoiceAccent, engine: VoiceEngine, gainDb: number, trailingGapScale: number): Voice =>
+  Object.freeze({ id, label, accent, engine, sampleRateHz: 24000 as const, gainDb, leadingSilenceMs: 20, trailingGapScale, multiVoiceReady: true as const });
+
+const HEART = voice('heart', 'Heart', 'us', 'heart-v3', 2.4, 1);
+export const VOICES: readonly Voice[] = Object.freeze([
+  HEART,
+  voice('wren', 'Wren', 'us', 'phonon', 1.4, 0.787),
+  voice('everly', 'Everly', 'us', 'phonon', 1.7, 0.741),
+  voice('hadley', 'Hadley', 'us', 'phonon', 2.2, 0.496),
+  voice('miles', 'Miles', 'us', 'phonon', 2.8, 0.597),
+  voice('trevor', 'Trevor', 'us', 'phonon', 1.2, 0.905),
+  voice('bryony', 'Bryony', 'uk', 'phonon', 0.1, 0.75),
+  voice('maeve', 'Maeve', 'uk', 'phonon', 1.4, 0.756),
+  voice('edwin', 'Edwin', 'uk', 'phonon', -1.8, 0.92),
+  voice('hugh', 'Hugh', 'uk', 'phonon', -1.8, 0.898),
+]);
+export const DEFAULT_VOICE_ID = HEART.id;
+
+const known = (id: unknown): Voice | undefined => VOICES.find((v) => v.id === id);
+export const resolveVoice = (id: unknown): Voice => known(id) ?? HEART;
+
+/** The voice for one speaker of a script: the script's override when it names a voice in the catalog, else the listener's own. */
+export function resolveSpeakerVoice(speaker: string, userDefault: unknown, scriptOverrides?: Readonly<Record<string, unknown>>): Voice {
+  const named = scriptOverrides && Object.hasOwn(scriptOverrides, speaker) ? known(scriptOverrides[speaker]) : undefined;
+  return named ?? resolveVoice(userDefault);
+}
+
+export async function loadVoiceChoice(storage: Storage | undefined): Promise<string> {
+  if (!storage) return DEFAULT_VOICE_ID;
+  const gen = accountGeneration();
+  try {
+    const kept = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(VOICE_CHOICE_FILE))) as { v?: unknown; voice?: unknown } | null;
+    if (gen !== accountGeneration() || kept?.v !== 1) return DEFAULT_VOICE_ID;
+    return resolveVoice(kept.voice).id;
+  } catch { return DEFAULT_VOICE_ID; }
+}
+
+let saving: Promise<unknown> = Promise.resolve();
+/** False when the id is not a voice, the write failed, or a sign-out came since `gen`. Writes run in the order they were asked. */
+export function saveVoiceChoice(storage: Storage | undefined, id: string, gen: number = accountGeneration()): Promise<boolean> {
+  if (!known(id)) return Promise.resolve(false);
+  const run = saving.then(() => writeCurrent(gen, storage, VOICE_CHOICE_FILE, new TextEncoder().encode(JSON.stringify({ v: 1, voice: id }))));
+  saving = run.catch(() => undefined);
+  return run;
+}
+
+export async function wipeVoiceChoice(storage: Storage | undefined): Promise<void> {
+  if (!storage) return;
+  try { await storage.fs.rm(VOICE_CHOICE_FILE); } catch (e) { try { await storage.fs.stat(VOICE_CHOICE_FILE); } catch { return; } throw e; }
+}

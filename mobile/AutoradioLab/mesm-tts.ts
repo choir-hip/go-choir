@@ -1,0 +1,358 @@
+// Speech in the browser with self-hosted mesm-tts (docs/reference/MESM-TTS.md): sentences, the publisher's joins and levels, a player whose Stop is final,
+// the pinned asset list, and the two browser seams (loader, audio). Everything outside the seams is pure. No call site yet, and the assets are not deployed.
+//
+// The assets are the publisher's `web/` folder served under one same-origin path (MESM_ASSET_BASE), with LICENSE and NOTICE beside it. Heart runs on the
+// v3 engine; the nine Phonon voices run on the `pv` engine. Both take their phoneme ids from the v3 front end, which needs no eSpeak NG. The publisher's own
+// page feeds the pv engine from the v2 front end instead; how the Phonon voices sound on v3 ids has not been judged by ear.
+// Failure list: mesm-tts.test.ts.
+import { resolveVoice, type Voice } from './voice-choice.ts';
+
+export const SAMPLE_RATE = 24000;
+
+// ---- Text ------------------------------------------------------------------------------------------------------------
+
+const ABBREV = /(?:^|[\s"“(])(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|Prof|Rev|Gen|Gov|Sen|Rep|Capt|Lt|Col|Sgt|Adm|Mt|Ft|No|Nos|vs|etc|Inc|Ltd|Co|Corp|Bros|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|[A-Z]|(?:[A-Za-z]\.)+[A-Za-z])\.$/;
+/** The publisher's rule (web/v3/paradee.mjs), the unit the voices were trained on. */
+export function splitSentences(text: string): string[] {
+  const out: string[] = [];
+  for (const p of text.replace(/\s+/g, ' ').trim().split(/(?<=[.!?…]["”’')\]]*)\s+(?=[A-Z"“(\d])/)) {
+    if (out.length && ABBREV.test(out[out.length - 1])) out[out.length - 1] += ' ' + p; else out.push(p);
+  }
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+// ---- Joins and level (web/pv/flow.mjs and tts.py `level`) -------------------------------------------------------------
+
+const FRAME = 240;                                             // 10 ms
+const fadeIn = (i: number): number => i / (FRAME - 1);
+
+/** [first sample of speech, end of the last speech frame]: frames within 35 dB of the loudest. Undefined when shorter than one frame. */
+function edges(y: Float32Array): [number, number] | undefined {
+  const db: number[] = [];
+  for (let o = 0; o + FRAME <= y.length; o += FRAME) {
+    let sum = 0;
+    for (let i = o; i < o + FRAME; i++) sum += y[i] * y[i];
+    db.push(10 * Math.log10(sum / FRAME + 1e-12));
+  }
+  if (!db.length) return undefined;
+  const floor = db.reduce((a, b) => Math.max(a, b), -Infinity) - 35;
+  return [db.findIndex((d) => d > floor) * FRAME, (db.findLastIndex((d) => d > floor) + 1) * FRAME];
+}
+
+/** One sentence of a joined text, level applied: a later sentence keeps `leadingSilenceMs` of its lead, an earlier one `trailingGapScale` of its tail.
+ *  Bad samples become silence; the output is within [-1, 1]. */
+function joinSentence(raw: Float32Array, index: number, last: boolean, v: Voice): Float32Array {
+  let y = raw.map((s) => (Number.isFinite(s) ? s : 0));
+  const e = v.trailingGapScale === 1 ? undefined : edges(y);
+  if (e) {
+    const lead = Math.round((v.leadingSilenceMs / 1000) * SAMPLE_RATE);
+    if (index > 0 && e[0] > lead) {
+      y = y.slice(e[0] - lead);
+      for (let k = 0; k < FRAME && k < y.length; k++) y[k] *= fadeIn(k);
+    }
+    const end = edges(y)?.[1] ?? y.length;
+    const keep = Math.trunc((y.length - end) * v.trailingGapScale);
+    if (!last && keep < y.length - end) {
+      y = y.slice(0, end + keep);
+      for (let k = 0; k < FRAME && k < y.length; k++) y[y.length - 1 - k] *= fadeIn(k);
+    }
+  }
+  const gain = 10 ** (v.gainDb / 20);
+  for (let i = 0; i < y.length; i++) {
+    const s = y[i] * gain, a = Math.abs(s);
+    y[i] = a <= 0.9 ? s : Math.max(-1, Math.min(1, Math.sign(s) * (0.9 + 0.1 * Math.tanh((a - 0.9) / 0.1))));
+  }
+  return y;
+}
+
+export function applyVoiceGainAndJoins(sentences: readonly Float32Array[], v: Voice): Float32Array {
+  const parts = sentences.map((y, i) => joinSentence(y, i, i === sentences.length - 1, v));
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+// ---- The assets -------------------------------------------------------------------------------------------------------
+
+/** huggingface.co/mesmertech/mesm-tts, Apache-2.0. The sizes and SHA-256 sums below are of the files at this revision. */
+export const MESM_REVISION = '40a3b2aa25ac9f1eea64b7ecb1da39891590820e';
+export const MESM_ASSET_BASE = '/mesm-tts/';
+
+export type MesmAsset = Readonly<{ path: string; bytes: number; sha256: string }>;
+const asset = (path: string, bytes: number, sha256: string): MesmAsset => Object.freeze({ path, bytes, sha256 });
+
+const SHARED: readonly MesmAsset[] = [
+  asset('LICENSE', 11358, 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'),
+  asset('NOTICE', 1886, '1df35dd3f7517ba2932c6c56e837ed55c8bc59a4173966b341e95bc5d39c545d'),
+  asset('v3/paradee.mjs', 5605, '6b964570039a01d72b3fa2fc1a3ca4d17e9ee0b0907cafb5343647797d982216'),
+  asset('v3/engine/pdn.mjs', 6140, '0d48f1ccecc514cdd37fd8b2893b780838a2e19156b34555cca451ab1cc1d3fe'),
+  asset('v3/engine/pdn.wasm', 208710, '365dd49e1199b20abb84dfafbc1239d1685d005fd6cac9c3ed8b2d3b8d25f609'),
+  asset('v3/engine/pdn_r.wasm', 217039, 'cc76ad216722eb2f55b50e3407a2ff1263b4e6c94f7f1f2beb6a00bea5acbe12'),
+  asset('v3/frontend/plx2.mjs', 19308, '396892e5b8fc1756d41603dc9387ea3106fd6046a7cd87fd02cb99207f91d8f2'),
+  asset('v3/frontend/plx2_nn.wasm', 10897, '9c4e8ce5d0f93888e975ed70cf116e28c64f90a0896e5d49fa3d024000c88081'),
+  asset('v3/frontend/us.plx2', 487707, 'a3e44ebb3d2c72cd6ac8cbd5b41382bfab169346486e1a44fc782718adee25ab'),
+  asset('v3/frontend/misaki_lite.mjs', 24562, '0972110a5a89eda1f73f25ae0c0e8f070443cdf5be6f1daa3e2f68e2caa3f300'),
+  asset('v3/frontend/misaki.js', 1568, '84072f9db03f1139448044ca2549271de1e29d9e7b43da09607cd2cc413a5e39'),
+  asset('v3/frontend/espeak_chain.mjs', 1240, '5d2c1c339329c3fa9276e0e00b620ccfed1c6c36fcce001b0513b872a5798593'),  // Apache adapter the runtime imports; no eSpeak NG is served
+  asset('v3/frontend/tokenizer.mjs', 864, 'f01427283e594601308c188902ac6bc132c964ab049e78dcfa9c4c57b34a0192'),
+  asset('v3/frontend/tokenizer.json', 3497, '77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34'),
+  asset('v3/models/v3.pdn', 929992, 'b851978ac240b355025d6d5279e84a2c96d3e1c052eec6d5bac17241ec8e91a0'),
+];
+const PHONON: readonly MesmAsset[] = [
+  asset('pv/engine/pdn.mjs', 7372, '67e3fa9e6f112128d578a6ce808e2455d0968b3d7605db15b2f58e6502c15d8a'),
+  asset('pv/engine/pdn.wasm', 149288, '0f30244af41ad3d707e4279e65c5b81506aea2e9abf6bd5b1a7ce2b78439590f'),
+  asset('pv/engine/pdn_r.wasm', 149486, 'd3754f7ba5c249ca2fadb4aa4a96e1290cb0593f9f953a83ada1da8d8984dc9d'),
+];
+const weights = (id: string, sha256: string, bytes = 5753308): [string, MesmAsset] => [id, asset(`voices/${id}.pdn`, bytes, sha256)];
+const WEIGHTS = new Map<string, MesmAsset>([
+  weights('wren', '9a48ecf23b295d7d1c6f5f59d87bcf88fa0b8d43b88d2f04bc77530e4b6b6340'),
+  weights('everly', 'a3a06359a091039a0e4a18822a93b9da7819b87e8ec8ef7be30cae32ad7b05ec'),
+  weights('hadley', '585aea65fef7f6b7482b738da9810c60424c41d2ded416e558a21911ab01b4d4'),
+  weights('miles', '6a7d64b949e11cc03d6997f723c6cc4c431a9d8e337efc41e0e7c796d89db54e'),
+  weights('trevor', '44423ad1ebf9bbcd50fd10abc5b7718d26edecf2a7875eed0b32dfbbd4129055'),
+  weights('bryony', '78e91f5027a260912d360632f7e72f5e1121b69f3a371a3b520a48c893e25c32'),
+  weights('maeve', 'ae22f81f29eef92d9908fff3b57ee1a293fd3a32de558bedc8768905005b4b90'),
+  weights('edwin', '504402db4acb29f69e73247a8782b13d9ef22a881de94f53c2f6802c51f5d38c', 6914412),
+  weights('hugh', '4d6e7ec992c973ef097fbc08b838367160708f6f1a1ce0ddc31eef086f94e328'),
+]);
+export const MESM_ASSETS: readonly MesmAsset[] = [...SHARED, ...PHONON, ...WEIGHTS.values()];
+
+export function mesmAssetsFor(voiceId: string): MesmAsset[] {
+  const own = WEIGHTS.get(resolveVoice(voiceId).id);
+  return own ? [...SHARED, ...PHONON, own] : [...SHARED];
+}
+
+/** An absolute folder path on this origin, spelled plainly: no scheme, host, query, escape or `..`. */
+export function verifyMesmAssetBase(base: unknown): base is string {
+  return typeof base === 'string' && /^\/(?:[A-Za-z0-9._~-]+\/)+$/.test(base) && !base.split('/').some((s) => s === '.' || s === '..');
+}
+
+export async function verifyMesmAsset(a: MesmAsset, bytes: Uint8Array): Promise<boolean> {
+  if (bytes.byteLength !== a.bytes) return false;
+  const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>));
+  return [...sum].map((b) => b.toString(16).padStart(2, '0')).join('') === a.sha256;
+}
+
+// ---- The player -------------------------------------------------------------------------------------------------------
+
+/** One loaded voice: raw 24 kHz mono audio for one sentence, before joins and level. */
+export type MesmEngine = { synth(sentence: string): Promise<Float32Array> };
+export type MesmLoader = (voice: Voice) => Promise<MesmEngine>;
+export type MesmAudioOutput = {
+  /** Queue after what is already queued. A promise holds the writer back while the queue is long. */
+  write(samples: Float32Array): void | Promise<void>;
+  /** Settles when everything queued has played, or on stop. */
+  drain(): Promise<void>;
+  pause(): void; resume(): void;
+  /** Drops what is queued and releases the device. */
+  stop(): void;
+};
+
+export type MesmAvailability = 'ready' | 'unavailable' | 'error';
+export type MesmPlayback = 'idle' | 'loading' | 'playing' | 'paused';
+export type MesmOutcome = 'ended' | 'cancelled' | 'unavailable' | 'error';
+/** `unavailable` with an empty message: nothing has been tried yet. */
+export type MesmReport = { availability: MesmAvailability; playback: MesmPlayback; message: string };
+
+/** The speech cannot run here (not deployed, no WebAssembly, no audio), as against broke while running. */
+export class MesmUnavailable extends Error { constructor(message: string) { super(message); this.name = 'MesmUnavailable'; } }
+
+const CANCELLED = Symbol('cancelled');
+type Turn = { token: number; out: MesmAudioOutput; cancel: () => void; cancelled: Promise<typeof CANCELLED>; phase: 'loading' | 'playing'; paused: boolean };
+
+export class MesmTtsPlayer {
+  private token = 0;
+  private turn: Turn | null = null;
+  private held: { id: string; engine: Promise<MesmEngine> } | null = null;
+  private availability: MesmAvailability = 'unavailable';
+  private message = '';
+
+  constructor(private readonly seams: { load: MesmLoader; open: () => MesmAudioOutput | null; deadlineMs?: number }) {}
+
+  report(): MesmReport {
+    return { availability: this.availability, playback: !this.turn ? 'idle' : this.turn.paused ? 'paused' : this.turn.phase, message: this.message };
+  }
+
+  pause(): void { if (this.turn) { this.turn.paused = true; try { this.turn.out.pause(); } catch { /* the device is gone */ } } }
+  resume(): void { if (this.turn) { this.turn.paused = false; try { this.turn.out.resume(); } catch { /* the device is gone */ } } }
+  stop(): void {
+    const t = this.turn;
+    this.token += 1; this.turn = null;
+    if (!t) return;
+    t.cancel();
+    try { t.out.stop(); } catch { /* already closed */ }
+  }
+
+  /** Speaks `text`, ending whatever was speaking. Never rejects. Call it from the person's tap: the audio device opens before any wait. */
+  async play(text: string, voiceId: string): Promise<MesmOutcome> {
+    this.stop();
+    const sentences = splitSentences(text);
+    if (!sentences.length) return 'ended';
+    const v = resolveVoice(voiceId);
+    let out: MesmAudioOutput | null = null;
+    try { out = this.seams.open(); } catch { /* blocked */ }
+    if (!out) return this.failed(new MesmUnavailable('This browser cannot play the audio.'));
+    let cancel!: () => void;
+    const cancelled = new Promise<typeof CANCELLED>((r) => { cancel = () => r(CANCELLED); });
+    const t: Turn = { token: this.token, out, cancel, cancelled, phase: 'loading', paused: false };
+    this.turn = t;
+    /** The value, or CANCELLED once this turn is over. With `ms`, a wait that runs out is a failure. */
+    const wait = async <T>(p: T | Promise<T>, ms?: number): Promise<T | typeof CANCELLED> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = ms === undefined ? [] : [new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('The voice did not answer in time.')), ms); })];
+      try {
+        const value = await Promise.race([p, t.cancelled, ...late]);
+        return t.token === this.token ? value : CANCELLED;
+      } finally { clearTimeout(timer); }
+    };
+    const deadline = this.seams.deadlineMs ?? 60_000;
+    try {
+      const engine = await wait(this.engine(v), deadline);
+      if (engine === CANCELLED) return 'cancelled';
+      this.availability = 'ready'; this.message = '';
+      for (let i = 0; i < sentences.length; i++) {
+        const raw = await wait(engine.synth(sentences[i]), deadline);
+        if (raw === CANCELLED) return 'cancelled';
+        // no deadline: a paused queue holds the writer for as long as the listener likes
+        if ((await wait(out.write(joinSentence(raw, i, i === sentences.length - 1, v)))) === CANCELLED) return 'cancelled';
+        t.phase = 'playing';
+        if ((await wait(new Promise<void>((r) => setTimeout(r, 0)))) === CANCELLED) return 'cancelled';   // lets a tap on Stop in
+      }
+      return (await wait(out.drain())) === CANCELLED ? 'cancelled' : 'ended';
+    } catch (e) {
+      if (t.token !== this.token) return 'cancelled';
+      this.held = null;                                        // load afresh next time
+      return this.failed(e);
+    } finally {
+      if (this.turn === t) { this.turn = null; try { out.stop(); } catch { /* already closed */ } }
+    }
+  }
+
+  private failed(e: unknown): MesmOutcome {
+    this.availability = e instanceof MesmUnavailable ? 'unavailable' : 'error';
+    this.message = e instanceof Error ? e.message : 'The voice failed.';
+    return this.availability === 'unavailable' ? 'unavailable' : 'error';
+  }
+
+  /** One voice is held at a time (a Phonon voice is about 6 MB of weights). */
+  private engine(v: Voice): Promise<MesmEngine> {
+    if (this.held?.id === v.id) return this.held.engine;
+    const engine = Promise.resolve().then(() => this.seams.load(v));
+    const held = { id: v.id, engine };
+    this.held = held;
+    engine.catch(() => { if (this.held === held) this.held = null; });
+    return engine;
+  }
+}
+
+// ---- The browser seams -------------------------------------------------------------------------------------------------
+
+export type MesmWebEnv = {
+  wasm: boolean;
+  /** The engine's relaxed-SIMD build may be used. */
+  relaxed?: boolean;
+  fetch: (url: string) => Promise<{ ok: boolean; arrayBuffer(): Promise<ArrayBuffer> }>;
+  importModule: (url: string) => Promise<unknown>;
+  verify?: (a: MesmAsset, bytes: Uint8Array) => Promise<boolean>;
+};
+
+/** The publisher's probe (web/v3/engine/pdn.mjs): a module whose one function uses a relaxed vector instruction. */
+const RELAXED_PROBE = [0,97,115,109,1,0,0,0,1,6,1,96,1,125,1,125,3,2,1,0,4,5,1,112,1,1,1,5,3,1,0,1,7,14,2,6,109,101,109,111,114,121,2,0,1,102,0,0,10,22,1,20,1,1,123,32,0,253,19,34,1,32,1,32,1,253,133,2,253,31,0,11];
+
+export function browserMesmEnv(): MesmWebEnv {
+  const wasm = typeof WebAssembly === 'object';
+  return {
+    wasm, relaxed: wasm && WebAssembly.validate(new Uint8Array(RELAXED_PROBE)),
+    fetch: (url) => globalThis.fetch(url),
+    importModule: (url) => import(url),
+  };
+}
+
+type Pdn = { synth(ids: number[], speed: number): Float32Array };
+type Paradee = {
+  loadParadee(o: { model: Uint8Array; wasm: Uint8Array; int8: number; relaxed: boolean }): Promise<{ plan(text: string): Promise<{ ids: number[] }[]>; engine: Pdn }>;
+};
+type Phonon = { createEngine(model: Uint8Array, o: { wasm: Uint8Array; int8: boolean; relaxed: boolean; warmup: boolean }): Promise<Pdn> };
+
+/** Fetches a voice's files from `base`, checks each against the pinned sum, then loads the publisher's runtime. The weights and engine it runs are the very bytes checked. */
+export function createWebMesmLoader(env: MesmWebEnv = browserMesmEnv(), base: string = MESM_ASSET_BASE): MesmLoader {
+  return async (v) => {
+    if (!verifyMesmAssetBase(base)) throw new MesmUnavailable('The voice files must be served by this site.');
+    if (!env.wasm) throw new MesmUnavailable('This browser has no WebAssembly.');
+    const relaxed = env.relaxed === true;
+    const unused = relaxed ? '/pdn.wasm' : '/pdn_r.wasm';
+    const files = new Map<string, Uint8Array>();
+    await Promise.all(mesmAssetsFor(v.id).filter((a) => !a.path.endsWith(unused)).map(async (a) => {
+      let bytes: Uint8Array;
+      try {
+        const r = await env.fetch(base + a.path);
+        if (!r.ok) throw new Error('not found');
+        bytes = new Uint8Array(await r.arrayBuffer());
+      } catch { throw new MesmUnavailable(`The voice files are not here (${a.path}).`); }
+      if (!(await (env.verify ?? verifyMesmAsset)(a, bytes))) throw new Error(`A voice file is not the expected one (${a.path}).`);
+      files.set(a.path, bytes);
+    }));
+    const wasm = (dir: string): Uint8Array => files.get(`${dir}/engine/${relaxed ? 'pdn_r' : 'pdn'}.wasm`)!;
+    const paradee = (await env.importModule(base + 'v3/paradee.mjs')) as Paradee;
+    const heart = await paradee.loadParadee({ model: files.get('v3/models/v3.pdn')!, wasm: wasm('v3'), int8: 2, relaxed });
+    let pdn = heart.engine;
+    if (v.engine === 'phonon') {
+      const pv = (await env.importModule(base + 'pv/engine/pdn.mjs')) as Phonon;
+      pdn = await pv.createEngine(files.get(`voices/${v.id}.pdn`)!, { wasm: wasm('pv'), int8: false, relaxed, warmup: true });
+    }
+    return {
+      synth: async (sentence) => {
+        const parts = (await heart.plan(sentence)).filter((p) => p.ids.length > 2).map((p) => pdn.synth(p.ids, 1));
+        const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+        let o = 0;
+        for (const p of parts) { out.set(p, o); o += p.length; }
+        return out;
+      },
+    };
+  };
+}
+
+type WebBuffer = { duration: number; copyToChannel(samples: Float32Array, channel: number): void };
+type WebSource = { buffer: WebBuffer | null; onended: (() => void) | null; connect(to: unknown): void; start(at: number): void };
+type WebContext = {
+  currentTime: number; destination: unknown;
+  createBuffer(channels: number, length: number, rate: number): WebBuffer;
+  createBufferSource(): WebSource;
+  suspend(): Promise<void>; resume(): Promise<void>; close(): Promise<void>;
+};
+
+const AHEAD_S = 30;                                            // audio queued past this holds the writer, so a long text is not all in memory
+
+/** WebAudio: buffers scheduled end to end. Null where there is no AudioContext (a worker, an old browser). */
+export function createWebAudioOutput(Context: (new () => WebContext) | undefined = (globalThis as { AudioContext?: new () => WebContext }).AudioContext): MesmAudioOutput | null {
+  if (!Context) return null;
+  const ctx = new Context();
+  const quiet = (p: Promise<void>): void => { p.catch(() => undefined); };
+  quiet(ctx.resume());
+  let end = 0, queued = 0, stopped = false;
+  let room: (() => void)[] = [], empty: (() => void)[] = [];
+  const release = (): void => {
+    if (stopped || queued === 0 || end - ctx.currentTime <= AHEAD_S) room.splice(0).forEach((r) => r());
+    if (stopped || queued === 0) empty.splice(0).forEach((r) => r());
+  };
+  return {
+    write(samples) {
+      if (stopped || !samples.length) return;
+      const buffer = ctx.createBuffer(1, samples.length, SAMPLE_RATE);
+      buffer.copyToChannel(samples, 0);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      const at = Math.max(ctx.currentTime, end);
+      end = at + buffer.duration; queued += 1;
+      source.onended = () => { queued -= 1; release(); };
+      source.start(at);
+      if (end - ctx.currentTime > AHEAD_S) return new Promise<void>((r) => { room.push(r); });
+    },
+    drain: () => (stopped || queued === 0 ? Promise.resolve() : new Promise<void>((r) => { empty.push(r); })),
+    pause: () => { if (!stopped) quiet(ctx.suspend()); },
+    resume: () => { if (!stopped) quiet(ctx.resume()); },
+    stop: () => { if (stopped) return; stopped = true; release(); quiet(ctx.close()); },
+  };
+}

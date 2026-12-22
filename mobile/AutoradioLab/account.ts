@@ -59,6 +59,7 @@ import { wipeDictation } from './composer.ts';
 import { wipeReprompt, REPROMPT_CACHE_FILE } from './reprompt.ts';
 import { wipeSurvey, SURVEY_FILE } from './onboarding-survey.ts';
 import { wipeCarry, CARRY_FILE } from './state-carry.ts';
+import { wipeVoiceChoice, VOICE_CHOICE_FILE } from './voice-choice.ts';
 
 /** Written (a one-word file) BEFORE the native sign-out and removed only after every wipe succeeded. A kill in between leaves it, and the next
  * launch (`settleAccount`) finishes the wipe before any source answers. (Review 2026-11-19, finding 2.) */
@@ -110,6 +111,7 @@ export const WIPES: Wipe[] = [
   { name: 'skills-cache', run: async (s) => { await wipeSkillsCache(s); await rmAll(s, [SKILLS_CACHE_FILE]); } },   // the cached skill list (skill-macros.ts)
   { name: 'reprompt-cache', run: async (s) => { await wipeReprompt(s); await rmAll(s, [REPROMPT_CACHE_FILE]); } },       // the cached learned reprompt placeholder (reprompt.ts)
   { name: 'dictation', run: async () => { await wipeDictation(); } },                                               // the composer's dictation state and native cancel
+  { name: 'voice-choice', run: (s) => wipeVoiceChoice(s) },                                                     // the speaking voice the listener chose (voice-choice.ts)
   { name: 'account-stamp', run: (s) => rmAll(s, [STAMP_FILE]) },
   { name: 'telemetry', run: (s) => wipeDiagnostics(s as never) },                                                   // playback/loading ring buffer, status and pending native crash/audio events
 ];
@@ -119,7 +121,7 @@ export const WIPES: Wipe[] = [
 export const wipedPaths = (): string[] => [
   podcast.LIBRARY_FILE, podcast.FEED_DIR, showsYouTube.RECENTS_FILE, 'app:/data/mail', 'app:/data/recent-files.json', 'app:/cache/files', 'app:/tmp/picked', IMPORTED_PLACES, PAPER_FRONT, KEPT_FILE, NOTEBOOK_CACHE, PICKS_FILE, SHEET_FILE, SHEET_BAD_FILE, PLACE_FILE, ONBOARDING_FILE, CONSENT_FILE,
   VECTORS_DIR, CONTENT_DB, PAGES_FILE, DESK_FRAMES_FILE, TOLD_FILE, RECENT_FILE, STEER_FILE, DEMO_MARKER, PENDING_FILE, STAMP_FILE, PENDING_REVOKE_FILE, TEXTURE_PENDING, TOPICS_MARKER, TELEMETRY_FILE, SURVEY_FILE, CARRY_FILE,
-  DRAFTS_FILE, SKILLS_CACHE_FILE, REPROMPT_CACHE_FILE,
+  DRAFTS_FILE, SKILLS_CACHE_FILE, REPROMPT_CACHE_FILE, VOICE_CHOICE_FILE,
 ];
 
 /** Run each wipe; the names of the ones that threw. Logs ids, never content. The signed-in seam is reset first: a new account generation (a reply
