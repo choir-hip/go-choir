@@ -70,6 +70,12 @@ metamission:
     status: working
     depends_on: []
     note: 'ACTIVE OVERNIGHT MISSION (owner, 2026-12-20): make the Kobo N365 as useful as possible with Choir, Autopaper-first as a physical newspaper. S0 (fresh-first ranking `67ce8fae5`), S2 (thin-client `/api/autoradio/thin/*` + `internal/speechcache` `7ee91f68d`), and HTML story attrs (`cf7c9835d`) are LIVE on staging. Kobo N365 (`yusefmosiah/oboe` `2485bd374`, deployed & running on N365 with custom `kobod` and auto-update disabled): Newspaper Mode V1 with inline links, 5-slot persistent bottom bar (`Prev|Stories|Related|Radio|Next`), horizontal swipe paging & back gesture, and `/thin/programme` Autoradio view. Still open on S3: on-device server speech playback, `/thin/queue` paging + ETag/304, and V0 clip relocation. Level 1/2.'
+  - id: K22
+    path: docs/definitions/choir-test-efficacy-and-speed-2026-12-22.md
+    readiness: executable
+    status: working
+    depends_on: []
+    note: 'DEDICATED MISSION (owner, 2026-12-22): 10-100x test efficacy and speed redesign (`TE0`-`TE3`, `docs/design/test-efficacy-and-speed-redesign-2026-12-22.md`). Baseline at `3430aa4a7`: 759,316 test LOC (668,612 Go test LOC vs 686,359 Go prod LOC; only 0.81% `t.Parallel()`; 535 `time.Sleep` waits; 18m26s Go CI wall clock / 143m28s runner time) while 6 live production escapes slipped past isolated unit tests. Three slices: TE1 six executable production invariants + historical escape counterexample harness (+1.5-3k LOC), TE2 template-DB cloning + virtual clocks + global-state removal + `t.Parallel()` (-10-25k LOC, >=30% faster CI), TE3 kill-preserving consolidation & brittle source-text deletion (-60-120k LOC). Queued behind active P0 Paper SQLite `/health` recovery.'
 start:
   captured_at: 2026-12-22T05:15Z
   source:
@@ -135,6 +141,10 @@ decisions_for_the_owner:
   options: as drafted; move the vault and backups later; other
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
+- on: 2026-12-22
+  decision: Make the 3-slice 10-100x test efficacy and speed redesign its own campaign mission (K22)
+  said: '"ahhh, we should look into all of our tests. they take so much time. are they protecting us from bad code? not well enough. we can 10-100x our test efficacy, impact per line of code" and "tests 3 slice redesign need be its own mission; keep docs updated"'
+  read_as: 'Add K22 (`docs/definitions/choir-test-efficacy-and-speed-2026-12-22.md`, `TE0`-`TE3`) backed by GPT-6.3 Astra Low''s baseline audit (`docs/design/test-efficacy-and-speed-redesign-2026-12-22.md`): build six executable cross-component production invariants + historical escape counterexample harness first (`TE1`), then accelerate fixtures via template-DB cloning / fake clocks / `t.Parallel()` (`TE2`), then consolidate/delete 70-140k redundant or brittle test lines strictly under the kill-preservation rule (`TE3`).'
 - on: 2026-12-22
   decision: Programmatic Store B image collections in Sources (fallback hero, Research/Texture editorial authority), cinema-verite multi-image sequences, RLM process-trace disclosure, and Choir Desk Exact web+mobile v0 spike
   said: '"story images can be cheaply associated through the object graph. we should leave story images to research and texture desks. but at the same time, the initial selection of images to include can be set programmatically, from the hybrid vector database and object graph -- so, that collection should be visible in sources, and make for a fallback hero image if no image exists."; "(one thing to think about is that we should have some way, in a texture, without too much effort, but also without distracting users with too much information, be able to open up the chat logs of the rlm agents, and see their repl functions, prompts, contexts, and multiagent communications. sources is a glimpse at this.)"; "a texture with multiple images implies presenting the images in sequence. really we can do so arbitrarily programmatically. this is computational cinematography, live streamed, and cinema verite (centering real world source content in the video)"; "we should make a choir desk web app with exact. we can get all of our docs and live data visualized in it. just making it work now as a spike will help us design the api for fitting it as a rlm inside choir. and making the ui will be v0 of the ui inside choir.news and autoradio 1 apps"'
