@@ -125,7 +125,8 @@ func (h *Handler) PrimeRingWalk() {
 }
 
 // ringObservations reads every interactive computer; with sample, the open
-// ring's members running the target have their /health read.
+// ring's members running the target have their /health read, and the sites of
+// the computers placed elsewhere are asked (ring_walk_site.go).
 func (h *Handler) ringObservations(ctx context.Context, sample bool) []ringMemberObs {
 	sampleRing, to, walking := h.ringWalkRunner().sampleTargets()
 	byVM := map[string]GuestReleaseVMStatus{}
@@ -134,6 +135,7 @@ func (h *Handler) ringObservations(ctx context.Context, sample bool) []ringMembe
 	}
 	var obs []ringMemberObs
 	var probes []int
+	var away []ringSitePlaced
 	owners := map[int]VMOwnership{}
 	for _, own := range h.registry.ListOwnerships() {
 		if own.Kind != "" && own.Kind != VMKindInteractive {
@@ -144,11 +146,19 @@ func (h *Handler) ringObservations(ctx context.Context, sample bool) []ringMembe
 		// down local computer: the walk cannot refresh it, and a wake of it
 		// is refused by the placement gate every backoff gap (station A4). A
 		// computer this host may not start (another site, moving, recovering)
-		// is not observed. Only a row that is not active asks a wake, so only
-		// it is read; a placement that is missing or unreadable leaves the
-		// observation as it was, and the gate still refuses what it must.
-		if own.State != VMStateActive && h.placedElsewhereFor(ctx, own) != nil {
-			continue
+		// is observed from its site, never from this row. Only a row that is
+		// not active asks a wake, so only it is read; a placement that is
+		// missing or unreadable leaves the forward walk as it was, and the gate
+		// still refuses what it must. An unreadable one does not confirm the
+		// computer is local, so a rollback counts it unobserved.
+		unreadable := false
+		if own.State != VMStateActive {
+			at, failed := h.lookupPlacedElsewhere(ctx, own)
+			if at != nil {
+				away = append(away, ringSitePlaced{own: *own, at: *at})
+				continue
+			}
+			unreadable = failed
 		}
 		id := stableComputerID(own.UserID, own.DesktopID, own.ComputerID)
 		o := ringMemberObs{
@@ -159,6 +169,8 @@ func (h *Handler) ringObservations(ctx context.Context, sample bool) []ringMembe
 			Divergent: own.DivergenceStatus == "divergent",
 			Layered:   h.layeredComputer(id),
 			Crashes:   append([]CrashRecord(nil), own.Crashes...),
+
+			Unobserved: unreadable,
 		}
 		if o.Active {
 			o.Release = byVM[own.VMID].GuestRelease
@@ -172,12 +184,18 @@ func (h *Handler) ringObservations(ctx context.Context, sample bool) []ringMembe
 		}
 		obs = append(obs, o)
 	}
-	h.probeRingHealthAll(ctx, obs, probes, owners)
-	return obs
+	// Local and site probes run together under one per-tick deadline, so
+	// hung local guests do not spend the sites' time and the tick waits once.
+	probeCtx, cancel := context.WithTimeout(ctx, ringProbeDeadline)
+	defer cancel()
+	remote := make(chan []ringMemberObs, 1)
+	go func() { remote <- h.ringSiteObservations(probeCtx, away, sample) }()
+	h.probeRingHealthAll(probeCtx, obs, probes, owners)
+	return append(obs, <-remote...)
 }
 
-// Health probes run in parallel, at most ringProbeParallel at once, under
-// one per-tick deadline, so a few hung guests cannot stall the tick and the
+// Health probes run in parallel, at most ringProbeParallel at once (local and
+// site probes each), under one per-tick deadline that ctx carries, so a few hung guests cannot stall the tick and the
 // retry sweep after it. A probe cut off by the deadline answers "no answer",
 // which is unprobed: neither healthy nor a readiness strike. A probe that ran
 // and got no answer counts one strike (three in a row breach).
@@ -190,8 +208,6 @@ func (h *Handler) probeRingHealthAll(ctx context.Context, obs []ringMemberObs, p
 	if len(probes) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, ringProbeDeadline)
-	defer cancel()
 	sem := make(chan struct{}, ringProbeParallel)
 	results := make([]ringHealth, len(probes))
 	var wg sync.WaitGroup
@@ -228,6 +244,9 @@ func (h *Handler) probeRingHealth(ctx context.Context, own VMOwnership) ringHeal
 	return httpRingHealth(ctx, own)
 }
 
+// maxRingHealthBody is the largest /health body the walk accepts.
+const maxRingHealthBody = 256 << 10
+
 // httpRingHealth reads the guest's /health over the host-peer path (the same
 // call CI and httpGuestServedCommit make; MarkInternal never sends the
 // internal token to a guest port).
@@ -248,7 +267,14 @@ func httpRingHealth(ctx context.Context, own VMOwnership) ringHealth {
 		return ringHealth{Detail: err.Error()}
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	// One byte over the cap tells a whole body from a truncated one.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRingHealthBody+1))
+	if err != nil {
+		return ringHealth{Status: resp.StatusCode, Detail: "/health body cut off: " + err.Error()}
+	}
+	if len(body) > maxRingHealthBody {
+		return ringHealth{Status: resp.StatusCode, Detail: "health response exceeds 256 KiB"}
+	}
 	return parseRingHealth(resp.StatusCode, body)
 }
 

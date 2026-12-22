@@ -257,7 +257,7 @@ func (e *MoveFailure) Unwrap() error { return e.Err }
 type Mover struct {
 	Store     *placement.Store
 	Fence     *FenceClient
-	Endpoints func(siteID string) (MoveEndpoint, error)
+	Endpoints func(ctx context.Context, siteID string) (MoveEndpoint, error)
 	Tape      MoveTape
 	Minter    CredentialMinter
 	Receipts  ReceiptSink
@@ -913,7 +913,7 @@ func (m *Mover) PrepareResume(ctx context.Context, computerID string, expectedEp
 	kind, step := placement.SplitStuck(p.Stuck)
 	switch {
 	case p.State == placement.StateMoving:
-		if err := run.openMoving(p); err != nil {
+		if err := run.openMoving(ctx, p); err != nil {
 			return fail(err)
 		}
 		if err := run.movingCanCarryTheWork(ctx); err != nil {
@@ -930,10 +930,10 @@ func (m *Mover) PrepareResume(ctx context.Context, computerID string, expectedEp
 		// placed on the target (a completion that committed and then failed to say so
 		// is the same row).
 		run.rc = MoveReceipt{MoveID: moveIDOf(p.Reason), ComputerID: c.ComputerID, Source: reasonField(p.Reason, "source"), Target: p.SiteID, EpochMoving: p.Epoch, EpochFinal: p.Epoch, StartedAt: m.now()}
-		if run.src, err = m.Endpoints(run.rc.Source); err != nil {
+		if run.src, err = m.Endpoints(ctx, run.rc.Source); err != nil {
 			return fail(err)
 		}
-		if run.dst, err = m.Endpoints(run.rc.Target); err != nil {
+		if run.dst, err = m.Endpoints(ctx, run.rc.Target); err != nil {
 			return fail(err)
 		}
 		return &PreparedAct{run: run.finishBookkeeping, done: done, mr: run}, nil
@@ -1015,7 +1015,7 @@ func (m *Mover) PrepareAbandon(ctx context.Context, computerID string, expectedE
 	kind, step := placement.SplitStuck(p.Stuck)
 	switch {
 	case p.State == placement.StateMoving:
-		if err := run.openMoving(p); err != nil {
+		if err := run.openMoving(ctx, p); err != nil {
 			return fail(err)
 		}
 		return &PreparedAct{run: run.abandonMoving, done: done, mr: run}, nil
@@ -1062,7 +1062,7 @@ func (m *Mover) RestartInPlace(ctx context.Context, computerID string, expectedE
 	if p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID == home {
 		return MoveReceipt{}, fmt.Errorf("%w (%s on %s, %q): a restart in place is for a computer placed on a site with no move's mark", ErrNothingToDo, p.State, p.SiteID, p.Stuck)
 	}
-	ep, err := m.Endpoints(p.SiteID)
+	ep, err := m.Endpoints(ctx, p.SiteID)
 	if err != nil {
 		return MoveReceipt{}, err
 	}
@@ -1147,7 +1147,7 @@ func (m *Mover) BindInPlace(ctx context.Context, computerID string, expectedEpoc
 	if p.State != placement.StatePlaced || p.Stuck != "" || p.SiteID == home {
 		return MoveReceipt{}, fmt.Errorf("%w (%s on %s, %q): a bind in place is for a computer placed on a site with no move's mark", ErrNothingToDo, p.State, p.SiteID, p.Stuck)
 	}
-	ep, err := m.Endpoints(p.SiteID)
+	ep, err := m.Endpoints(ctx, p.SiteID)
 	if err != nil {
 		return MoveReceipt{}, err
 	}
@@ -1216,7 +1216,7 @@ func (m *Mover) RefreshInPlace(ctx context.Context, computerID string, expectedE
 	if target == "" {
 		return MoveReceipt{}, ErrHomeReleaseUnknown
 	}
-	ep, err := m.Endpoints(p.SiteID)
+	ep, err := m.Endpoints(ctx, p.SiteID)
 	if err != nil {
 		return MoveReceipt{}, err
 	}
@@ -1336,12 +1336,12 @@ func (m *Mover) StuckMoves(ctx context.Context) []placement.Placement {
 
 // ---- the forward procedure ---------------------------------------------------------
 
-func (r *moveRun) endpoints(source, target string) error {
+func (r *moveRun) endpoints(ctx context.Context, source, target string) error {
 	var err error
-	if r.src, err = r.m.Endpoints(source); err != nil {
+	if r.src, err = r.m.Endpoints(ctx, source); err != nil {
 		return fmt.Errorf("source site %s: %w", source, err)
 	}
-	if r.dst, err = r.m.Endpoints(target); err != nil {
+	if r.dst, err = r.m.Endpoints(ctx, target); err != nil {
 		return fmt.Errorf("target site %s: %w", target, err)
 	}
 	return nil
@@ -1349,7 +1349,7 @@ func (r *moveRun) endpoints(source, target string) error {
 
 // openMoving sets up an act on a moving row from the ROW alone: its source, target,
 // epoch, tape head and image checksum. A receipt file decides nothing.
-func (r *moveRun) openMoving(p placement.Placement) error {
+func (r *moveRun) openMoving(ctx context.Context, p placement.Placement) error {
 	if p.TargetSiteID == "" {
 		return errors.New("the placement reads moving with no target: it is resolved by hand")
 	}
@@ -1359,7 +1359,7 @@ func (r *moveRun) openMoving(p placement.Placement) error {
 		EpochBefore: p.Epoch - 1, EpochMoving: p.Epoch, HeadBefore: head, ImageSHA256Source: reasonField(p.Reason, "sha"), StartedAt: r.m.now()}
 	r.req.TargetSite = p.TargetSiteID
 	r.req.ComputerID = r.c.ComputerID
-	return r.endpoints(p.SiteID, p.TargetSiteID)
+	return r.endpoints(ctx, p.SiteID, p.TargetSiteID)
 }
 
 // step runs fn as a timed, recorded step and then the crash hook. A failure is
@@ -1706,7 +1706,7 @@ func (r *moveRun) readBusy(ctx context.Context, p placement.Placement) {
 func (r *moveRun) prepare(ctx context.Context) error {
 	m := r.m
 	p := r.row
-	if err := r.endpoints(p.SiteID, r.req.TargetSite); err != nil {
+	if err := r.endpoints(ctx, p.SiteID, r.req.TargetSite); err != nil {
 		return err
 	}
 	r.rc = MoveReceipt{MoveID: newMoveID(), ComputerID: r.c.ComputerID, Source: p.SiteID, Target: r.req.TargetSite,
@@ -2442,7 +2442,7 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 	m := r.m
 	if r.src == nil {
 		var err error
-		if r.src, err = m.Endpoints(row.SiteID); err != nil {
+		if r.src, err = m.Endpoints(ctx, row.SiteID); err != nil {
 			return MoveReceipt{}, err
 		}
 	}
@@ -2472,7 +2472,7 @@ func (r *moveRun) finishAbandon(ctx context.Context, row placement.Placement) (M
 	held := heldEpochOf(row.Reason)
 	if row.State == placement.StateRecovering {
 		if target := r.rc.Target; target != "" {
-			dst, err := m.Endpoints(target)
+			dst, err := m.Endpoints(ctx, target)
 			if err != nil {
 				return fail("stop", err)
 			}
@@ -2735,15 +2735,15 @@ func (r *moveRun) bindGuestAt(ctx context.Context, site string, epoch int64) err
 // names, read at the time of the move (never cached), signed with home's
 // instruction key. With no key or no endpoint the site is refused with that
 // reason; the home's own host needs neither.
-func NewSiteEndpoints(store *placement.Store, homeID string, local MoveEndpoint, signer *InstructionSigner) func(siteID string) (MoveEndpoint, error) {
-	return func(id string) (MoveEndpoint, error) {
+func NewSiteEndpoints(store *placement.Store, homeID string, local MoveEndpoint, signer *InstructionSigner) func(ctx context.Context, siteID string) (MoveEndpoint, error) {
+	return func(ctx context.Context, id string) (MoveEndpoint, error) {
 		if id == homeID {
 			return local, nil
 		}
 		if signer == nil {
 			return nil, fmt.Errorf("home holds no instruction key (the choir-instruction-key credential, or VMCTL_INSTRUCTION_KEY_FILE)")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		site, err := store.Site(ctx, id)
 		if err != nil {

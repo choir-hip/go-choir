@@ -119,16 +119,16 @@ func TestRingWalkDoesNotWakeAComputerPlacedElsewhere(t *testing.T) {
 	}
 }
 
-// A computer placed elsewhere is not an observation; one placed here is.
-func TestRingObservationsLeaveOutAComputerThisHostDoesNotServe(t *testing.T) {
+// A computer placed elsewhere is never observed as a local one (the proof
+// computer is observed as a site computer); one placed here is local.
+func TestRingObservationsNeverReadAComputerPlacedElsewhereAsLocal(t *testing.T) {
 	f, _ := ringElsewhereFixture(t, placementFor("node-a", placement.StatePlaced, ""))
 	for _, o := range f.h.ringObservations(context.Background(), false) {
-		if o.UserID == "ring-de" {
+		if o.UserID == "ring-de" && (!o.Remote || o.Active || o.Release != "") {
 			t.Fatalf("a computer placed on node-a was observed as a local one: %+v", o)
 		}
 	}
-	// Another computer is unaffected by d@e's placement only when it is placed
-	// here; the same read answers for every computer, so all leave.
+	// The same read answers for every computer.
 	f2, _ := ringElsewhereFixture(t, placementFor(ringPlacementHome, placement.StatePlaced, ""))
 	seen := map[string]bool{}
 	for _, o := range f2.h.ringObservations(context.Background(), false) {

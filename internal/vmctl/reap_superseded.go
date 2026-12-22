@@ -885,7 +885,7 @@ type SupersededReaper struct {
 	Ownerships     SupersededOwnershipReader
 	Receipts       SupersededReceiptReader
 	Mover          *Mover
-	Endpoints      func(siteID string) (MoveEndpoint, error)
+	Endpoints      func(ctx context.Context, siteID string) (MoveEndpoint, error)
 	MinAge         time.Duration
 	Interval       time.Duration
 }
@@ -1001,7 +1001,7 @@ func (r *SupersededReaper) ReapAll(ctx context.Context, dryRun bool) SupersededR
 			rep.Errors = append(rep.Errors, fmt.Sprintf("site %s: no endpoint factory", s.ID))
 			continue
 		}
-		ep, err := r.Endpoints(s.ID)
+		ep, err := r.Endpoints(ctx, s.ID)
 		if err != nil {
 			rep.Errors = append(rep.Errors, fmt.Sprintf("site %s endpoint: %v", s.ID, err))
 			continue
@@ -1236,7 +1236,7 @@ func (r *SupersededReaper) verifyTargetPlacement(
 	if r.Endpoints == nil {
 		return targetCheckResult{reason: "target_endpoint_factory_missing"}
 	}
-	ep, err := r.Endpoints(p.SiteID)
+	ep, err := r.Endpoints(ctx, p.SiteID)
 	if err != nil {
 		return targetCheckResult{reason: "target_endpoint_unavailable"}
 	}

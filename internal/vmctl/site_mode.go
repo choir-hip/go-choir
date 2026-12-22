@@ -1,6 +1,7 @@
 package vmctl
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	sc "github.com/yusefmosiah/go-choir/internal/servicecontract"
 	"github.com/yusefmosiah/go-choir/internal/siteforward"
@@ -324,7 +326,28 @@ func (s *SiteController) status(w http.ResponseWriter, r *http.Request, in SiteI
 	if s.cfg.CurrentRelease != nil {
 		st.GuestRelease = s.cfg.CurrentRelease()
 	}
+	if r.URL.Query().Get("guest_health") == "1" && st.Running && !st.Unknown {
+		st.GuestHealth = s.guestHealth(r.Context(), in.ComputerID, in.PlacementEpoch)
+	}
 	writeVMCTLJSON(w, http.StatusOK, st)
+}
+
+// siteGuestHealthTimeout bounds the site's read of its guest's /health, inside
+// home's tick deadline (ringProbeDeadline).
+const siteGuestHealthTimeout = 8 * time.Second
+
+// guestHealth reads /health of the guest this site's own record names at the
+// instructed placement epoch (GuestFor), never an address from the request.
+func (s *SiteController) guestHealth(ctx context.Context, computerID string, epoch int64) *ringHealth {
+	guest, err := s.hc.GuestFor(computerID, epoch)
+	if err != nil {
+		return &ringHealth{Unprobed: true, Detail: ringPrintable(err.Error(), 300)}
+	}
+	ctx, cancel := context.WithTimeout(ctx, siteGuestHealthTimeout)
+	defer cancel()
+	h := httpRingHealth(ctx, VMOwnership{ComputerURL: guest})
+	h.Detail = ringPrintable(h.Detail, 300)
+	return &h
 }
 
 func (s *SiteController) preflight(w http.ResponseWriter, r *http.Request, in SiteInstruction, body []byte) {

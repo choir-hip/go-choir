@@ -671,13 +671,22 @@ func (h *Handler) placedElsewhere(ctx context.Context, userID, desktopID string)
 // (the ring walk reads every ownership once and asks per row). Same answer, the
 // same bounded read and pause after a failing store.
 func (h *Handler) placedElsewhereFor(ctx context.Context, own *VMOwnership) *placedElsewhereResponse {
+	at, _ := h.lookupPlacedElsewhere(ctx, own)
+	return at
+}
+
+// lookupPlacedElsewhere is placedElsewhereFor that also says when the
+// placement could not be read (a failed read, or reads paused): then a nil
+// answer does not confirm the computer is local. No placements, no row and a
+// row placed here are confirmed answers.
+func (h *Handler) lookupPlacedElsewhere(ctx context.Context, own *VMOwnership) (at *placedElsewhereResponse, unreadable bool) {
 	if h == nil || h.placements == nil || h.placementSiteID == "" || own == nil {
-		return nil
+		return nil, false
 	}
 	id := ownershipComputerID(own)
 	now := time.Now()
 	if now.UnixNano() < h.placementSkipUntil.Load() {
-		return nil
+		return nil, true
 	}
 	get := h.placementGet
 	if get == nil {
@@ -696,10 +705,10 @@ func (h *Handler) placedElsewhereFor(ctx context.Context, own *VMOwnership) *pla
 				log.Printf("vmctl: resolve: placement of %s not read, resolving as before (reads paused %s; this line at most every 30s): %v", id, placementResolveCooldown, err)
 			}
 		}
-		return nil
+		return nil, !errors.Is(err, placement.ErrNotFound)
 	}
 	if !p.ClaimsSite() || (p.SiteID == h.placementSiteID && p.State == placement.StatePlaced) {
-		return nil
+		return nil, false
 	}
 	return &placedElsewhereResponse{
 		Error:         "computer " + id + " is not served by this host now",
@@ -710,5 +719,5 @@ func (h *Handler) placedElsewhereFor(ctx context.Context, own *VMOwnership) *pla
 		State:         p.State,
 		TargetSiteID:  p.TargetSiteID,
 		AnsweringSite: h.placementSiteID,
-	}
+	}, false
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -209,19 +210,24 @@ const ringInactiveHold = 10 * time.Minute
 
 // parseRingHealth reads a guest /health answer: readiness is status 200; the
 // appender wedge is projection_repair_required in the body
-// (internal/autoputer/health_wedge.go).
+// (internal/autoputer/health_wedge.go). A 200 whose body is not a JSON object
+// could hide the wedge: it is no answer.
 func parseRingHealth(status int, body []byte) ringHealth {
 	h := ringHealth{Answered: true, Status: status}
 	var parsed map[string]json.RawMessage
-	if json.Unmarshal(body, &parsed) == nil {
-		if raw, ok := parsed["projection_repair_required"]; ok && string(raw) != "null" {
-			h.Wedged = true
-			var w struct {
-				FirstError string `json:"first_error"`
-			}
-			_ = json.Unmarshal(raw, &w)
-			h.Detail = "projection_repair_required: " + w.FirstError
+	if json.Unmarshal(body, &parsed) != nil || parsed == nil {
+		if status == http.StatusOK {
+			h.Answered, h.Detail = false, "/health answered 200 with a body that is not a JSON object"
 		}
+		return h
+	}
+	if raw, ok := parsed["projection_repair_required"]; ok && string(raw) != "null" {
+		h.Wedged = true
+		var w struct {
+			FirstError string `json:"first_error"`
+		}
+		_ = json.Unmarshal(raw, &w)
+		h.Detail = "projection_repair_required: " + w.FirstError
 	}
 	return h
 }
@@ -253,6 +259,11 @@ type ringMemberObs struct {
 	Deferred bool
 	// Epoch is the computer's realization: a new one is a new boot.
 	Epoch int64
+	// Remote: placed on another site (ring_walk_site.go); the walk looks and
+	// never acts. Unobserved: its site could not be asked or could not say,
+	// or (not Remote) an inactive row's placement could not be read.
+	Remote     bool
+	Unobserved bool
 }
 
 type ringMember struct {
@@ -610,6 +621,10 @@ func (s *ringWalkState) step(now time.Time, obs []ringMemberObs) ([]ringEvent, [
 			events = append(events, w.rollback(now, p, breach, obs, &actions)...)
 			return events, actions
 		}
+		if waiting := ringSiteNotHealthy(p, members, w.To); len(waiting) > 0 {
+			p.Waiting = "site-placed computer not seen healthy on the release now: " + strings.Join(waiting, ",")
+			return events, actions
+		}
 		if len(members) == 0 {
 			if p.Ring == ringR0 {
 				// The proof ring never passes unseen, even when d@e is not
@@ -798,7 +813,10 @@ func (w *ringWalk) observeRing(now time.Time, p *ringProgress, members []ringMem
 			m.OffTargetEpoch = max(m.OffTargetEpoch, o.Epoch)
 		}
 		reenroll := m.Enrolled && !o.Pending && o.FailedTarget != target && now.Sub(m.EnrolledAt) >= ringReenrollGap
-		if o.Active && !o.Held && !o.Divergent && (!m.Enrolled || reenroll) && !o.Pending && o.FailedTarget != target && !graced && !onTarget {
+		if o.Remote && o.Health != nil && o.Health.Unprobed {
+			m.LastDetail = o.Health.Detail
+		}
+		if !o.Remote && o.Active && !o.Held && !o.Divergent && (!m.Enrolled || reenroll) && !o.Pending && o.FailedTarget != target && !graced && !onTarget {
 			m.Enrolled, m.EnrolledAt = true, now
 			reason := "ring walk " + w.ID + " opened " + string(p.Ring)
 			if w.Expedited {
@@ -810,7 +828,7 @@ func (w *ringWalk) observeRing(now time.Time, p *ringProgress, members []ringMem
 		// hibernated between uses, so the walk wakes it (a wake is what any
 		// request does: a snapshot resume or a cold boot onto the open
 		// ring's release, never a restart of running work), with backoff.
-		if p.Ring == ringR0 && !graced && !o.Active && !o.Held && m.ExposedAt.IsZero() && ringWakeDue(m, now) {
+		if p.Ring == ringR0 && !o.Remote && !graced && !o.Active && !o.Held && m.ExposedAt.IsZero() && ringWakeDue(m, now) {
 			m.WakeRequested = true
 			m.WakeAttempts++
 			m.LastWakeAt = now
@@ -885,6 +903,11 @@ func (s *ringWalkState) stepExpedited(now time.Time, obs []ringMemberObs) ([]rin
 				continue
 			}
 			events = append(events, w.closeRing(now, p, ringOutcomeSkippedEmpty, "no computer in this ring (expedited)"))
+			continue
+		}
+		if waiting := ringSiteNotHealthy(p, members, w.To); len(waiting) > 0 {
+			p.Waiting = "expedited: site-placed computer not seen healthy on the release now: " + strings.Join(waiting, ",")
+			open++
 			continue
 		}
 		required, exposed, _, missing := ringExposure(p, members, !watched, now)
@@ -993,12 +1016,13 @@ func (m *ringMember) evaluate(now time.Time, o ringMemberObs, onTarget bool, ope
 			return &ringBreach{ComputerID: o.ComputerID, Guard: ringGuardCrash, Detail: c.Kind + ": " + c.Cause, At: now}
 		}
 	}
-	if !onTarget || o.Health == nil {
-		m.ReadyStrikes, m.WedgeStrikes = 0, 0
+	if o.Health != nil && o.Health.Unprobed {
+		// The probe never ran, or the site could not be seen: neither healthy
+		// nor a strike, and earlier strikes stand.
 		return nil
 	}
-	if o.Health.Unprobed {
-		// The probe never ran: neither healthy nor a strike.
+	if !onTarget || o.Health == nil {
+		m.ReadyStrikes, m.WedgeStrikes = 0, 0
 		return nil
 	}
 	// The readiness delay is armed at every boot seen on the release (a new
@@ -1107,8 +1131,15 @@ func (w *ringWalk) rollback(now time.Time, p *ringProgress, breach *ringBreach, 
 	w.Status, w.EndedAt = ringWalkRolledBack, now
 	ev := w.event(now, ringEventRolledBack)
 	ev.Ring, ev.Breach = p.Ring, breach
+	stranded := 0
 	for _, o := range obs {
 		if !w.ringOpened(o.Ring) {
+			continue
+		}
+		if o.Remote && o.Active && o.Release == w.To.releaseFor(o.Layered) && o.Release != w.From.releaseFor(o.Layered) {
+			// Home has no act that returns a site computer to an earlier
+			// release; it is said, not enrolled.
+			stranded++
 			continue
 		}
 		if o.Active && o.Release != "" && o.Release == w.To.releaseFor(o.Layered) && o.Release != w.From.releaseFor(o.Layered) {
@@ -1126,6 +1157,10 @@ func (w *ringWalk) rollback(now time.Time, p *ringProgress, breach *ringBreach, 
 		*actions = append(*actions, a)
 	}
 	ev.Detail = fmt.Sprintf("every computer pinned to %s; %d return refresh(es) enrolled", w.From.Single, len(w.Returning))
+	if stranded > 0 {
+		ev.Detail += fmt.Sprintf("; %d site-placed computer(s) still run the release and are not returned by the walk", stranded)
+		log.Printf("vmctl: ring walk %s: rolled back, but %d site-placed computer(s) still run %s: the walk cannot return them", w.ID, stranded, w.To.Single)
+	}
 	return append(events, ev)
 }
 
@@ -1138,10 +1173,19 @@ func (w *ringWalk) stepReturn(now time.Time, obs []ringMemberObs) ([]ringEvent, 
 	var actions []ringAction
 	onBad := 0
 	for _, o := range obs {
+		// A computer that cannot be seen, or confirmed local, may run the
+		// rolled-back release on a site: the rollback is not complete.
+		if o.Unobserved && w.ringOpened(o.Ring) {
+			onBad++
+			continue
+		}
 		if !o.Active || o.Release == "" || o.Release != w.To.releaseFor(o.Layered) || o.Release == w.From.releaseFor(o.Layered) {
 			continue
 		}
 		onBad++
+		if o.Remote {
+			continue
+		}
 		target := w.From.commitFor(o.Layered)
 		last, seen := w.ReturnEnrolledAt[o.ComputerID]
 		if o.Held || o.Divergent || o.Pending || o.FailedTarget == target || (seen && now.Sub(last) < ringReenrollGap) {

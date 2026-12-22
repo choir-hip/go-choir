@@ -179,6 +179,9 @@ story published [4] (different denominators). One window (20:30 to 00:00Z):
    platform, R5 the paper last. Computers outside the open ring stay pinned
    to the last release that finished a walk. Four guards (readiness,
    appender wedge, boot success, crash restart) pin back on a breach [1].
+   A computer placed on a site is read from its site (guest `/health`
+   included), never woken or refreshed by the walk, and a rollback cannot
+   return it.
 5. A `Ring-Expedite:` trailer or a touched protected path skips the soak
    floors; the guards stay [1][CL].
 6. Boot: a fresh marker (under 15 min) with the same work-state epoch

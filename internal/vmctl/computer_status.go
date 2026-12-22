@@ -440,7 +440,7 @@ func (h *Handler) readRemoteSiteStatus(ctx context.Context, p placement.Placemen
 		markSilent(msg)
 		return nil, msg
 	}
-	ep, err := h.mover.Endpoints(site)
+	ep, err := h.mover.Endpoints(baseCtx, site)
 	if err != nil || ep == nil {
 		return nil, "site status observation unavailable"
 	}

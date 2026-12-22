@@ -309,7 +309,7 @@ func (w *moveWorld) newMover() *Mover {
 	return &Mover{
 		Store: w.store, Fence: w.fence, Tape: w.tape, Minter: w.minter,
 		Receipts: FileReceipts{Dir: filepath.Join(w.dir, "receipts")},
-		Endpoints: func(id string) (MoveEndpoint, error) {
+		Endpoints: func(_ context.Context, id string) (MoveEndpoint, error) {
 			if e, ok := w.wrapped[id]; ok {
 				return e, nil
 			}

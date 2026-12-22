@@ -186,6 +186,15 @@ func (c *SiteClient) Status(ctx context.Context, mc MoveComputer, epoch int64) (
 	return st, err
 }
 
+// StatusWithGuestHealth is Status with the site's read of the guest's /health
+// (EndpointStatus.GuestHealth). A site that does not know the question answers
+// without it.
+func (c *SiteClient) StatusWithGuestHealth(ctx context.Context, mc MoveComputer, epoch int64) (EndpointStatus, error) {
+	var st EndpointStatus
+	err := c.json(ctx, "status", http.MethodGet, "/internal/site/status", url.Values{"vm_id": {mc.VMID}, "guest_health": {"1"}}, mc, epoch, nil, &st)
+	return st, err
+}
+
 // QuiesceAndHold stops the computer on the site and holds its image aside under
 // the move epoch, as one instructed operation.
 func (c *SiteClient) QuiesceAndHold(ctx context.Context, mc MoveComputer, epoch, moveEpoch int64, allowBusy bool) (ImageInfo, error) {

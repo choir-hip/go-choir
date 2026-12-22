@@ -690,7 +690,7 @@ func TestSupersededReaperCoordinatorChecksAndRefuses(t *testing.T) {
 			Placements:     store,
 			Receipts:       receipts,
 			Ownerships:     owns,
-			Endpoints: func(siteID string) (MoveEndpoint, error) {
+			Endpoints: func(_ context.Context, siteID string) (MoveEndpoint, error) {
 				if siteID == "node-a" {
 					return epA, nil
 				}
@@ -875,7 +875,7 @@ func TestHomeToSiteSignedReapSupersededEndToEnd(t *testing.T) {
 		HomeID:         "node-b",
 		Placements:     store,
 		Ownerships:     owns,
-		Endpoints: func(siteID string) (MoveEndpoint, error) {
+		Endpoints: func(_ context.Context, siteID string) (MoveEndpoint, error) {
 			switch siteID {
 			case "node-a":
 				return clientA, nil
@@ -1112,7 +1112,7 @@ func TestReapSupersededReviewRegressions(t *testing.T) {
 			HomeID:         "node-b",
 			Placements:     store,
 			Ownerships:     owns,
-			Endpoints:      func(string) (MoveEndpoint, error) { return epA, nil },
+			Endpoints:      func(context.Context, string) (MoveEndpoint, error) { return epA, nil },
 		}
 		rep := reaper.ReapAll(context.Background(), false)
 		if rep.ReapedFiles != 1 || rep.JailsRemoved != 1 {

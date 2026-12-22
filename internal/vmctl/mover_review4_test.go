@@ -59,7 +59,7 @@ func TestAAnAbandonRestartsTheSourceThroughTheRealGateOnHome(t *testing.T) {
 	local := NewLocalEndpoint(placement.DefaultHomeSiteID, f.reg, hc)
 	m := &Mover{Store: f.store, Fence: fence, Tape: &fakeTape{head: "h"}, Minter: &recordingMinter{},
 		Computer: func(context.Context, string) (MoveComputer, error) { return c, nil },
-		Endpoints: func(id string) (MoveEndpoint, error) {
+		Endpoints: func(_ context.Context, id string) (MoveEndpoint, error) {
 			if id == placement.DefaultHomeSiteID {
 				return local, nil
 			}

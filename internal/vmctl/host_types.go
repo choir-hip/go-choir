@@ -69,6 +69,10 @@ type EndpointStatus struct {
 	// the release the site boots now; the two differ after the site took a
 	// new release and until the computer is restarted.
 	RunningRelease string `json:"running_release,omitempty"`
+	// GuestHealth is the guest's /health as the site read it now, answered only
+	// to a status that asks for it (home's ring walk). Healthy above is the
+	// status code alone; this also carries the appender wedge in the body.
+	GuestHealth *ringHealth `json:"guest_health,omitempty"`
 	// LaunchRelease is the release a boot of THIS computer on this site would
 	// use now ("" when the site cannot say). It is not always GuestRelease: a
 	// computer in the layered ring boots the layered release, and one the

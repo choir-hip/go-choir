@@ -87,7 +87,7 @@ func newCSFixture(t *testing.T) *csFixture {
 	cf := &csFixture{t: t, f: f, h: h, endpoints: map[string]*csStatusEndpoint{}, epErr: map[string]error{}}
 	mover := &Mover{
 		Store: f.store,
-		Endpoints: func(site string) (MoveEndpoint, error) {
+		Endpoints: func(_ context.Context, site string) (MoveEndpoint, error) {
 			if ep, ok := cf.endpoints[site]; ok {
 				return ep, nil
 			}

@@ -261,7 +261,7 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			m.logf("site watch: %s cannot be read from the registry: %v", p.ComputerID, err)
 			continue
 		}
-		ep, err := m.Endpoints(p.SiteID)
+		ep, err := m.Endpoints(ctx, p.SiteID)
 		if err != nil {
 			cancel()
 			silent[p.SiteID] = true

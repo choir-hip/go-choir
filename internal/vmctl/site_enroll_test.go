@@ -123,28 +123,34 @@ func TestSiteEndpointsAreReadFromTheSitesTableAtTheTimeOfAMove(t *testing.T) {
 	local := w.home
 	resolve := NewSiteEndpoints(w.store, placement.DefaultHomeSiteID, local, NewInstructionSigner(priv))
 
-	if ep, err := resolve(placement.DefaultHomeSiteID); err != nil || ep != MoveEndpoint(local) {
+	if ep, err := resolve(ctx, placement.DefaultHomeSiteID); err != nil || ep != MoveEndpoint(local) {
 		t.Fatalf("home = %v %v", ep, err)
 	}
-	if _, err := resolve("node-a"); err == nil || !strings.Contains(err.Error(), "no endpoint") {
+	if _, err := resolve(ctx, "node-a"); err == nil || !strings.Contains(err.Error(), "no endpoint") {
 		t.Fatalf("a site row with no endpoint = %v, want a typed refusal naming the endpoint", err)
 	}
-	if _, err := resolve("node-zz"); err == nil {
+	if _, err := resolve(ctx, "node-zz"); err == nil {
 		t.Fatal("an unknown site resolved")
 	}
 	if _, _, err := w.store.EnrollSite(ctx, placement.SiteEnrollment{ID: "node-c", HostKeyID: "k", Endpoint: "http://10.66.0.2:8093"}); err != nil {
 		t.Fatal(err)
 	}
-	ep, err := resolve("node-c")
+	ep, err := resolve(ctx, "node-c")
 	c, ok := ep.(*SiteClient)
 	if err != nil || !ok || c.BaseURL != "http://10.66.0.2:8093" || c.Site != "node-c" {
 		t.Fatalf("enrolled site = %#v %v", ep, err)
+	}
+	// The lookup gives up with its caller.
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := resolve(gone, "node-c"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled caller = %v", err)
 	}
 	// A later enrolment of a changed endpoint is seen by the next move, no restart.
 	if _, _, err := w.store.EnrollSite(ctx, placement.SiteEnrollment{ID: "node-c", HostKeyID: "k", Endpoint: "http://10.66.0.2:8099"}); err != nil {
 		t.Fatal(err)
 	}
-	ep, _ = resolve("node-c")
+	ep, _ = resolve(ctx, "node-c")
 	if ep.(*SiteClient).BaseURL != "http://10.66.0.2:8099" {
 		t.Fatalf("the resolver cached the endpoint: %#v", ep)
 	}
@@ -153,7 +159,7 @@ func TestSiteEndpointsAreReadFromTheSitesTableAtTheTimeOfAMove(t *testing.T) {
 		if _, err := w.db.ExecContext(ctx, `UPDATE sites SET endpoint = ? WHERE site_id = 'node-c'`, bad); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := resolve("node-c"); err == nil || !strings.Contains(err.Error(), "endpoint") {
+		if _, err := resolve(ctx, "node-c"); err == nil || !strings.Contains(err.Error(), "endpoint") {
 			t.Fatalf("hand-written endpoint %q resolved: %v", bad, err)
 		}
 	}
@@ -162,16 +168,16 @@ func TestSiteEndpointsAreReadFromTheSitesTableAtTheTimeOfAMove(t *testing.T) {
 	if _, err := w.db.ExecContext(ctx, `UPDATE sites SET endpoint = 'http://10.66.0.2:8093' WHERE site_id = 'node-c'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := resolve("node-c"); err == nil {
+	if _, err := resolve(ctx, "node-c"); err == nil {
 		t.Fatal("a site resolved with no tunnel configured")
 	}
 	w.store.SetTunnel(tunnel())
 	// No instruction key: a site is refused with that reason, the home is not.
 	noKey := NewSiteEndpoints(w.store, placement.DefaultHomeSiteID, local, nil)
-	if _, err := noKey("node-c"); err == nil || !strings.Contains(err.Error(), "instruction key") {
+	if _, err := noKey(ctx, "node-c"); err == nil || !strings.Contains(err.Error(), "instruction key") {
 		t.Fatalf("no key = %v", err)
 	}
-	if _, err := noKey(placement.DefaultHomeSiteID); err != nil {
+	if _, err := noKey(ctx, placement.DefaultHomeSiteID); err != nil {
 		t.Fatalf("home with no key = %v", err)
 	}
 }

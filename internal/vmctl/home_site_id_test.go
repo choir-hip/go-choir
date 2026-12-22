@@ -105,7 +105,7 @@ func homeAMover(t *testing.T) (*moveWorld, *Mover) {
 	w := newMoveWorld(t)
 	m := w.newMover()
 	m.Store = makeHome(t, w.db, "node-a")
-	m.Endpoints = func(id string) (MoveEndpoint, error) {
+	m.Endpoints = func(_ context.Context, id string) (MoveEndpoint, error) {
 		return nil, fmt.Errorf("%w: %s", errNoEndpoint, id)
 	}
 	return w, m
@@ -178,7 +178,7 @@ func TestTheWatcherWatchesNodeBAndLeavesTheDatabasesHomeAlone(t *testing.T) {
 	asked := map[string]int{}
 	m := w.newMover()
 	m.Store = makeHome(t, w.db, "node-a")
-	m.Endpoints = func(id string) (MoveEndpoint, error) {
+	m.Endpoints = func(_ context.Context, id string) (MoveEndpoint, error) {
 		asked[id]++
 		return nil, errors.New("no endpoint in this test")
 	}
