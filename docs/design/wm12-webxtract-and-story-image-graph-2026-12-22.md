@@ -64,8 +64,9 @@ entities, with one pass over the current front stories at startup.
 `internal/platform/story_media.go` is the code.
 
 - **Sources of candidates:** the previous version's hero; pictures of central
-  person, organization or place entities that carry a Wikidata id (never
-  searched by name); corpus images within the editorial reuse threshold (0.80)
+  person, organization or place entities that carry a Wikidata id (Slice A2:
+  then those without one that the headline or first paragraph names by a
+  proper name, looked up on Wikidata and checked for kind); corpus images within the editorial reuse threshold (0.80)
   of the headline and first paragraph. No model generation.
 - **Eligibility, checked again on every read:** not tombstoned, not AI, CC0 /
   CC BY / CC BY-SA, sourced from `commons.wikimedia.org`.

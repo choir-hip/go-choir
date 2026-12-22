@@ -28,10 +28,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/yusefmosiah/go-choir/internal/imagecorpus"
 	"github.com/yusefmosiah/go-choir/internal/provider"
@@ -79,6 +81,9 @@ type EntityVisualSubject struct {
 	// WikidataID is wd:Q<n> or Q<n>; empty when the entity has none, in which
 	// case the name is looked up on Wikidata (exact label match only).
 	WikidataID string
+	// EntityType, when set, is the choir.entity type a name lookup's item must
+	// agree with ("instance of"). It is not consulted when WikidataID is set.
+	EntityType string
 }
 
 // EntityVisual is what EnsureEntityVisual answers.
@@ -88,6 +93,8 @@ type EntityVisual struct {
 	// Property is the Wikidata property the picture came from (P18, P154, P242).
 	Property string `json:"property,omitempty"`
 	ImageID  string `json:"image_id,omitempty"`
+	// WikidataID is the item the picture came from, also when the name found it.
+	WikidataID string `json:"wikidata_id,omitempty"`
 	ImageFields
 	// Retry names how long a backoff status asks the caller to wait.
 	RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
@@ -100,6 +107,71 @@ type entityVisualFound struct {
 }
 
 var errEntityVisualNone = errors.New(entityVisualNone)
+
+// entityAttachmentProvenance is an entity attachment's provenance_json: the
+// served provenance and the Wikidata item, kept so a cached answer names it.
+type entityAttachmentProvenance struct {
+	*ImageProvenance
+	WikidataID string `json:"wikidata_id,omitempty"`
+}
+
+const wikidataHuman = "Q5"
+
+// wikidataNeverNamedKinds are "instance of" values that veto an organization or
+// place even beside an allowed one: a name that finds one found something else.
+var wikidataNeverNamedKinds = map[string]bool{
+	wikidataHuman: true,
+	"Q4167410":    true, // disambiguation page
+	"Q22808320":   true, // human name disambiguation page
+	"Q101352":     true, // family name
+	"Q202444":     true, // given name
+	"Q4167836":    true, // Wikimedia category
+	"Q11266439":   true, // Wikimedia template
+	"Q13406463":   true, // Wikimedia list article
+	"Q11424":      true, // film
+	"Q5398426":    true, // television series
+	"Q482994":     true, // album
+	"Q134556":     true, // single
+	"Q7366":       true, // song
+	"Q571":        true, // book
+}
+
+// wikidataKindAllowed reports whether an item of these "instance of" values can
+// be the entity type a name was looked up for. A person must be a human; an
+// organization or place must name a kind on its list, so no P31 is refused.
+func wikidataKindAllowed(entityType string, instanceOf []string) bool {
+	switch entityType {
+	case "":
+		return true
+	case types.EntityTypePerson:
+		return slices.Contains(instanceOf, wikidataHuman)
+	case types.EntityTypeOrganization:
+		return wikidataListedKind(instanceOf, wikidataOrganizationKinds)
+	case types.EntityTypePlace:
+		return wikidataListedKind(instanceOf, wikidataPlaceKinds)
+	}
+	return false
+}
+
+func wikidataListedKind(instanceOf []string, allowed map[string]bool) bool {
+	return slices.ContainsFunc(instanceOf, func(id string) bool { return allowed[id] }) &&
+		!slices.ContainsFunc(instanceOf, func(id string) bool { return wikidataNeverNamedKinds[id] })
+}
+
+// acronymName reports that name, less a leading "the", is one word with letters
+// and no lower-case one ("WHO", "F.B.I."): an acronym, whose case tells it apart
+// from a common word.
+func acronymName(name string) (string, bool) {
+	words := strings.Fields(name)
+	if len(words) > 1 && strings.EqualFold(words[0], "the") {
+		words = words[1:]
+	}
+	if len(words) != 1 || strings.IndexFunc(words[0], unicode.IsLower) >= 0 ||
+		strings.IndexFunc(words[0], unicode.IsUpper) < 0 {
+		return "", false
+	}
+	return words[0], true
+}
 
 // NormalizeWikidataID returns Q<n> for wd:Q<n>, Q<n> or q<n>.
 func NormalizeWikidataID(raw string) (string, bool) {
@@ -121,8 +193,9 @@ func (c *wikimediaClient) wikidataGet(ctx context.Context, wikidataBase string, 
 
 // wikidataPictureFiles reads the item's P18, P154 and P242 statements: for each
 // property the Commons file names in preference order (preferred rank before
-// normal, deprecated dropped, a statement with no value dropped).
-func (c *wikimediaClient) wikidataPictureFiles(ctx context.Context, wikidataBase, qid string) (map[string][]string, error) {
+// normal, deprecated dropped, a statement with no value dropped). A non-empty
+// entityType also requires the item's "instance of" values to agree with it.
+func (c *wikimediaClient) wikidataPictureFiles(ctx context.Context, wikidataBase, qid, entityType string) (map[string][]string, error) {
 	q := url.Values{}
 	q.Set("action", "wbgetentities")
 	q.Set("ids", qid)
@@ -161,6 +234,19 @@ func (c *wikimediaClient) wikidataPictureFiles(ctx context.Context, wikidataBase
 		if st.Rank != "deprecated" {
 			return out, nil
 		}
+	}
+	var instanceOf []string
+	for _, st := range entity.Claims["P31"] {
+		var item struct {
+			ID string `json:"id"`
+		}
+		if st.Rank != "deprecated" && st.Mainsnak.Snaktype == "value" &&
+			json.Unmarshal(st.Mainsnak.Datavalue.Value, &item) == nil {
+			instanceOf = append(instanceOf, item.ID)
+		}
+	}
+	if !wikidataKindAllowed(entityType, instanceOf) {
+		return out, nil
 	}
 	for _, prop := range entityVisualProperties {
 		type ranked struct {
@@ -231,8 +317,9 @@ func (c *wikimediaClient) commonsFile(ctx context.Context, name string) (wikimed
 }
 
 // searchWikidataItem finds the one Wikidata item whose label is exactly name
-// (case and punctuation folded). Two exact labels, or none, answer no item: a
-// picture of the wrong entity is worse than none.
+// (case and punctuation folded). A short acronym instead needs a label or alias
+// in its own case: "ICE" is not "ice". Two such items, or none, answer no item:
+// a picture of the wrong entity is worse than none.
 func (c *wikimediaClient) searchWikidataItem(ctx context.Context, wikidataBase, name string) (string, bool, error) {
 	norm := types.NormalizeEntityName(name)
 	if norm == "" {
@@ -253,14 +340,24 @@ func (c *wikimediaClient) searchWikidataItem(ctx context.Context, wikidataBase, 
 		Search []struct {
 			ID    string `json:"id"`
 			Label string `json:"label"`
+			Match struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"match"`
 		} `json:"search"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return "", false, fmt.Errorf("wikidata search response: %w", err)
 	}
+	acronym, isAcronym := acronymName(name)
+	isAcronym = isAcronym && len(acronym) <= 5 && strings.Trim(acronym, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == ""
 	found := ""
 	for _, hit := range resp.Search {
-		if types.NormalizeEntityName(hit.Label) != norm {
+		if isAcronym {
+			if hit.Label != acronym && (hit.Match.Type != "alias" || hit.Match.Text != acronym) {
+				continue
+			}
+		} else if types.NormalizeEntityName(hit.Label) != norm {
 			continue
 		}
 		qid, ok := NormalizeWikidataID(hit.ID)
@@ -283,6 +380,7 @@ func (c *wikimediaClient) findEntityVisual(ctx context.Context, wikidataBase str
 		return nil, errEntityVisualNone
 	}
 	qid, ok := NormalizeWikidataID(subject.WikidataID)
+	kind := "" // an item the caller identified needs no kind check
 	if !ok {
 		if strings.TrimSpace(subject.WikidataID) != "" {
 			return nil, errEntityVisualNone
@@ -293,8 +391,9 @@ func (c *wikimediaClient) findEntityVisual(ctx context.Context, wikidataBase str
 		} else if !ok {
 			return nil, errEntityVisualNone
 		}
+		kind = subject.EntityType
 	}
-	files, err := c.wikidataPictureFiles(ctx, wikidataBase, qid)
+	files, err := c.wikidataPictureFiles(ctx, wikidataBase, qid, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +463,12 @@ func (s *Service) EnsureEntityVisual(ctx context.Context, subject EntityVisualSu
 	if s.wikimedia == nil {
 		return res, errors.New("entity visual: wikimedia client unavailable")
 	}
-	claimed, err := s.claimEntityVisual(ctx, id)
+	// A "none" answer records the Wikidata id it was asked about, if any.
+	asked := "{}"
+	if qid, ok := NormalizeWikidataID(subject.WikidataID); ok {
+		asked = string(mustJSON(entityAttachmentProvenance{WikidataID: qid}))
+	}
+	claimed, err := s.claimEntityVisual(ctx, id, asked)
 	if err != nil {
 		return res, err
 	}
@@ -377,8 +481,8 @@ func (s *Service) EnsureEntityVisual(ctx context.Context, subject EntityVisualSu
 		defer cancel()
 		switch {
 		case failure != "":
-			if _, saveErr := s.store.corpus().ExecContext(save, `UPDATE image_attachments SET status='failed',error=?,updated_at=NOW()
-				WHERE subject_kind=? AND subject_id=? AND status='pending'`, failure, entityImageSubject, id); saveErr != nil {
+			if _, saveErr := s.store.corpus().ExecContext(save, `UPDATE image_attachments SET status='failed',error=?,provenance_json=?,updated_at=NOW()
+				WHERE subject_kind=? AND subject_id=? AND status='pending'`, failure, asked, entityImageSubject, id); saveErr != nil {
 				err = errors.Join(err, saveErr)
 			}
 		case err != nil || release:
@@ -428,21 +532,23 @@ func (s *Service) EnsureEntityVisual(ctx context.Context, subject EntityVisualSu
 	p := item.provenance(source, nil)
 	result, err := s.store.corpus().ExecContext(ctx, `UPDATE image_attachments SET status='ready',image_id=?,alt_text=?,
 		provenance_json=?,error='',updated_at=NOW() WHERE subject_kind=? AND subject_id=? AND status='pending'`,
-		item.Asset.ID(), item.Alt, mustJSON(p), entityImageSubject, id)
+		item.Asset.ID(), item.Alt, mustJSON(entityAttachmentProvenance{p, found.QID}), entityImageSubject, id)
 	if err != nil {
 		return res, err
 	}
 	if n, rerr := result.RowsAffected(); rerr != nil || n != 1 {
 		return res, errors.New("entity visual: the claim was lost")
 	}
-	res.Status, res.Property, res.ImageID = EntityVisualReady, found.Property, item.Asset.ID()
+	res.Status, res.Property, res.ImageID, res.WikidataID = EntityVisualReady, found.Property, item.Asset.ID(), found.QID
 	res.ImageFields = s.imageFields(item.Asset.ID(), "web", item.Alt, p)
 	return res, nil
 }
 
 // claimEntityVisual makes the entity's attachment pending. It reports false
 // when another caller holds it, it is ready, or a recent "none" answer stands.
-func (s *Service) claimEntityVisual(ctx context.Context, id string) (bool, error) {
+// A "none" does not stand against a Wikidata id (asked, "{}" when the caller has
+// none) that it was not asked about.
+func (s *Service) claimEntityVisual(ctx context.Context, id, asked string) (bool, error) {
 	result, err := s.store.corpus().ExecContext(ctx, `INSERT INTO image_attachments (subject_kind,subject_id,status)
 		VALUES (?,?,'pending') ON CONFLICT (subject_kind, subject_id) DO NOTHING`, entityImageSubject, id)
 	if err != nil {
@@ -454,8 +560,8 @@ func (s *Service) claimEntityVisual(ctx context.Context, id string) (bool, error
 	// A failed attachment is retried unless it is a recent "none".
 	result, err = s.store.corpus().ExecContext(ctx, `UPDATE image_attachments SET status='pending',error='',updated_at=NOW()
 		WHERE subject_kind=? AND subject_id=? AND status='failed'
-		AND (error<>? OR updated_at < NOW() - make_interval(secs => ?))`,
-		entityImageSubject, id, entityVisualNone, entityVisualNoneTTL.Seconds())
+		AND (error<>? OR updated_at < NOW() - make_interval(secs => ?) OR (?::text<>'{}' AND provenance_json<>?::text))`,
+		entityImageSubject, id, entityVisualNone, entityVisualNoneTTL.Seconds(), asked, asked)
 	if err != nil {
 		return false, err
 	}
@@ -466,9 +572,9 @@ func (s *Service) claimEntityVisual(ctx context.Context, id string) (bool, error
 // entityVisualState reads an existing attachment as an answer.
 func (s *Service) entityVisualState(ctx context.Context, id string) EntityVisual {
 	res := EntityVisual{Entity: id, Status: EntityVisualPending}
-	var status, imageID, errText string
-	err := s.store.corpus().QueryRowContext(ctx, `SELECT status,COALESCE(image_id,''),error FROM image_attachments
-		WHERE subject_kind=? AND subject_id=?`, entityImageSubject, id).Scan(&status, &imageID, &errText)
+	var status, imageID, errText, provenance string
+	err := s.store.corpus().QueryRowContext(ctx, `SELECT status,COALESCE(image_id,''),error,provenance_json FROM image_attachments
+		WHERE subject_kind=? AND subject_id=?`, entityImageSubject, id).Scan(&status, &imageID, &errText, &provenance)
 	if errors.Is(err, sql.ErrNoRows) || err != nil {
 		return res
 	}
@@ -480,6 +586,10 @@ func (s *Service) entityVisualState(ctx context.Context, id string) EntityVisual
 			return res
 		}
 		res.Status, res.ImageID, res.ImageFields = EntityVisualReady, imageID, fields
+		var kept entityAttachmentProvenance
+		if json.Unmarshal([]byte(provenance), &kept) == nil {
+			res.WikidataID = kept.WikidataID
+		}
 		res.Property = strings.ToUpper(strings.TrimPrefix(fields.ImageProvenance.SourceKind, "wikidata-"))
 	case "failed":
 		res.Status = EntityVisualNone

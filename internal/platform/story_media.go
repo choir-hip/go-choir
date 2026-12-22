@@ -9,7 +9,9 @@ package platform
 //
 // Candidates come from two places and cost no model call:
 //   - the pictures of the story's central entities that are a person,
-//     organization or place with a Wikidata id (image_source_entity.go);
+//     organization or place (image_source_entity.go): those with a Wikidata
+//     id, then those the headline or first paragraph names by a proper name,
+//     looked up by that exact name and checked for kind;
 //   - image corpus items near the story's text (the local embedder).
 //
 // Only Commons-sourced, non-AI corpus items under CC0, CC BY or CC BY-SA are
@@ -25,10 +27,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/imagecorpus"
@@ -52,6 +57,11 @@ const (
 	rankCorpus  = 200
 	rankLogo    = 300
 	rankMap     = 400
+	// rankByName puts a picture found by name after every one of its class
+	// whose entity carries a Wikidata id, whichever pass linked it first. An
+	// entity's place within its class is capped below it, so that no number of
+	// entities moves a picture into another group.
+	rankByName = 50
 
 	// publicationImageRefused is the image_attachments error of an explicit
 	// editorial "no image" refusal for a version: no fallback hero is served.
@@ -461,8 +471,9 @@ func (s *Service) addCorpusStoryMedia(ctx context.Context, story storyMediaStory
 }
 
 // addEntityStoryMedia links the pictures of the story's central persons,
-// organizations and places that carry a Wikidata id. An entity without one is
-// never looked up by name: "Support" or "Woman" would match something.
+// organizations and places. One without a Wikidata id is looked up by name
+// only when verifiedStoryEntities allows the name: "Support" or "Woman" would
+// match something.
 func (s *Service) addEntityStoryMedia(ctx context.Context, og *ObjectGraphStore, publicationCanonical string, story storyMediaStory) (time.Duration, error) {
 	if s.wikimedia == nil {
 		return 0, nil
@@ -498,27 +509,31 @@ func (s *Service) addEntityStoryMedia(ctx context.Context, og *ObjectGraphStore,
 		if res.Status != EntityVisualReady {
 			continue
 		}
-		row := storyMediaCandidateRow{imageID: res.ImageID, rank: rankPhoto + i, sourceKind: "wikidata-p18",
-			wikidataID: subject.WikidataID, caption: subject.Name, label: storyMediaFilePhoto}
+		place := min(i, rankByName-1)
+		row := storyMediaCandidateRow{imageID: res.ImageID, rank: rankPhoto + place, sourceKind: "wikidata-p18",
+			wikidataID: firstNonEmpty(subject.WikidataID, res.WikidataID), caption: subject.Name, label: storyMediaFilePhoto}
 		switch res.Property {
 		case "P154":
-			row.rank, row.sourceKind, row.label = rankLogo+i, "wikidata-p154", storyMediaLogo
+			row.rank, row.sourceKind, row.label = rankLogo+place, "wikidata-p154", storyMediaLogo
 		case "P242":
-			row.rank, row.sourceKind, row.label = rankMap+i, "wikidata-p242", storyMediaMap
+			row.rank, row.sourceKind, row.label = rankMap+place, "wikidata-p242", storyMediaMap
+		}
+		if subject.WikidataID == "" {
+			row.rank += rankByName
 		}
 		errs = append(errs, s.addStoryMedia(ctx, story.versionID, row))
 	}
 	return 0, errors.Join(errs...)
 }
 
-// verifiedStoryEntities keeps persons, organizations and places with a
-// Wikidata id, those the headline names first, then those the first
-// paragraph names.
+// verifiedStoryEntities keeps persons, organizations and places: first those
+// with a Wikidata id (headline, then first paragraph, then body), then those
+// without one that the headline or first paragraph names by a lookupable name.
 func verifiedStoryEntities(ids []string, objects map[string]objectgraph.Object, story storyMediaStory) []EntityVisualSubject {
 	sort.Strings(ids)
 	title, dek := strings.ToLower(story.title), strings.ToLower(story.dek)
-	var out []EntityVisualSubject
-	var places []int
+	const inTitle, inDek, inBody, byName = 0, 1, 2, 3
+	var out [2 * byName][]EntityVisualSubject
 	for _, id := range ids {
 		obj, ok := objects[id]
 		if !ok || obj.Tombstone {
@@ -533,33 +548,102 @@ func verifiedStoryEntities(ids []string, objects map[string]objectgraph.Object, 
 		default:
 			continue
 		}
-		qid, ok := NormalizeWikidataID(row.WikidataID)
-		if !ok {
-			qid, ok = NormalizeWikidataID(row.EntityID)
+		qid, identified := NormalizeWikidataID(row.WikidataID)
+		if !identified {
+			qid, identified = NormalizeWikidataID(row.EntityID)
 		}
-		if !ok {
-			continue
+		// An acronym is matched in its own case: "who" does not name "WHO".
+		name, inTitleText, inDekText := strings.ToLower(strings.TrimSpace(row.Name)), title, dek
+		if acronym, ok := acronymName(row.Name); ok {
+			name, inTitleText, inDekText = acronym, story.title, story.dek
 		}
-		name := strings.ToLower(strings.TrimSpace(row.Name))
-		place := 2
-		if name != "" && strings.Contains(title, name) {
-			place = 0
-		} else if name != "" && strings.Contains(dek, name) {
-			place = 1
+		where := inBody
+		if containsName(inTitleText, name) {
+			where = inTitle
+		} else if containsName(inDekText, name) {
+			where = inDek
 		}
-		out = append(out, EntityVisualSubject{CanonicalID: id, Name: row.Name, WikidataID: qid})
-		places = append(places, place)
+		if !identified {
+			if where == inBody || !lookupableEntityName(row.Name, row.Type) {
+				continue
+			}
+			where += byName
+		}
+		out[where] = append(out[where], EntityVisualSubject{CanonicalID: id, Name: row.Name, WikidataID: qid, EntityType: row.Type})
 	}
-	order := make([]int, len(out))
-	for i := range order {
-		order[i] = i
+	return slices.Concat(out[:]...)
+}
+
+// containsName reports that text holds name as whole words: "Iran" is not
+// named by "Iranian".
+func containsName(text, name string) bool {
+	if name == "" {
+		return false
 	}
-	sort.SliceStable(order, func(a, b int) bool { return places[order[a]] < places[order[b]] })
-	sorted := make([]EntityVisualSubject, len(out))
-	for i, j := range order {
-		sorted[i] = out[j]
+	inWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	for from := 0; ; {
+		i := strings.Index(text[from:], name)
+		if i < 0 {
+			return false
+		}
+		start := from + i
+		before, _ := utf8.DecodeLastRuneInString(text[:start])
+		after, _ := utf8.DecodeRuneInString(text[start+len(name):])
+		if !inWord(before) && !inWord(after) {
+			return true
+		}
+		_, size := utf8.DecodeRuneInString(text[start:])
+		from = start + size
 	}
-	return sorted
+}
+
+// personNameParticles are the lower-case words a person's name may hold.
+var personNameParticles = map[string]bool{
+	"al": true, "bin": true, "bint": true, "da": true, "das": true, "de": true, "del": true, "della": true,
+	"den": true, "der": true, "di": true, "dos": true, "du": true, "el": true, "ibn": true, "la": true,
+	"le": true, "ten": true, "ter": true, "van": true, "von": true, "y": true,
+}
+
+// genericEntityNames are nouns that alone name no one organization or place.
+var genericEntityNames = map[string]bool{
+	"agency": true, "bank": true, "city": true, "committee": true, "company": true, "council": true,
+	"country": true, "court": true, "department": true, "government": true, "group": true, "man": true,
+	"ministry": true, "office": true, "party": true, "police": true, "region": true, "service": true,
+	"state": true, "support": true, "union": true, "woman": true,
+}
+
+// lookupableEntityName reports that a name is specific enough to look up. A
+// person needs at least two words, each capitalised or a particle; an
+// organization or place a capitalised name of three letters or more (dots not
+// counted, so not "U.N.") that is not a generic noun.
+func lookupableEntityName(name, entityType string) bool {
+	words := strings.Fields(name)
+	capitalised := func(w string) bool {
+		r, _ := utf8.DecodeRuneInString(w)
+		return unicode.IsUpper(r)
+	}
+	if entityType == types.EntityTypePerson {
+		if len(words) < 2 {
+			return false
+		}
+		for i, w := range words {
+			// "al-Sisi" is a particle joined to a capitalised name.
+			if head, tail, ok := strings.Cut(w, "-"); ok && personNameParticles[head] {
+				w = tail
+			}
+			// The last word is the name itself, never a particle.
+			if !capitalised(w) && (i == len(words)-1 || !personNameParticles[w]) {
+				return false
+			}
+		}
+		return true
+	}
+	if len(words) > 0 && strings.EqualFold(words[0], "the") {
+		words = words[1:]
+	}
+	bare := strings.Join(words, " ")
+	return utf8.RuneCountInString(strings.ReplaceAll(bare, ".", "")) >= 3 && strings.ToLower(bare) != bare &&
+		!genericEntityNames[strings.ToLower(bare)] && types.NormalizeEntityName(bare) != ""
 }
 
 // publicationImageRefusalCarried copies Texture's "no image" from a

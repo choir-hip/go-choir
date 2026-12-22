@@ -29,6 +29,8 @@ type entityServer struct {
 	claims    map[string]map[string][]string // qid -> property -> file names
 	ranks     map[string]string              // file name -> rank
 	labels    map[string][]string            // search text -> item ids with that exact label
+	hitLabels map[string]string              // item id -> label a search hit carries instead
+	hitAlias  map[string]string              // item id -> the alias the search matched
 	files     map[string]entityFile          // file name -> license facts
 	status    int                            // non-zero: every API answer is this status
 	retry     string
@@ -43,7 +45,8 @@ type entityServer struct {
 func newEntityServer(t *testing.T) *entityServer {
 	t.Helper()
 	es := &entityServer{claims: map[string]map[string][]string{}, ranks: map[string]string{},
-		labels: map[string][]string{}, files: map[string]entityFile{}, data: wmJPEG(t)}
+		labels: map[string][]string{}, files: map[string]entityFile{}, data: wmJPEG(t),
+		hitLabels: map[string]string{}, hitAlias: map[string]string{}}
 	es.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/img/"):
@@ -71,8 +74,13 @@ func newEntityServer(t *testing.T) *entityServer {
 						if rank == "" {
 							rank = "normal"
 						}
+						datavalue := map[string]any{"value": name, "type": "string"}
+						if prop == "P31" || prop == "P279" { // item-valued statements
+							datavalue = map[string]any{"type": "wikibase-entityid",
+								"value": map[string]any{"entity-type": "item", "id": name}}
+						}
 						statements = append(statements, map[string]any{"rank": rank, "mainsnak": map[string]any{
-							"snaktype": "value", "datavalue": map[string]any{"value": name, "type": "string"}}})
+							"snaktype": "value", "datavalue": datavalue}})
 					}
 					claims[prop] = statements
 				}
@@ -81,7 +89,14 @@ func newEntityServer(t *testing.T) *entityServer {
 				es.search.Add(1)
 				var hits []any
 				for _, id := range es.labels[q.Get("search")] {
-					hits = append(hits, map[string]any{"id": id, "label": q.Get("search")})
+					hit := map[string]any{"id": id, "label": q.Get("search")}
+					if label := es.hitLabels[id]; label != "" {
+						hit["label"] = label
+					}
+					if alias := es.hitAlias[id]; alias != "" {
+						hit["match"] = map[string]any{"type": "alias", "text": alias}
+					}
+					hits = append(hits, hit)
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"search": hits})
 			default:
@@ -279,6 +294,39 @@ func TestEntityVisualNoneAnswerExpiresAndRetries(t *testing.T) {
 	}
 	if got, err := f.svc.EnsureEntityVisual(context.Background(), subject); err != nil || got.Status != EntityVisualReady {
 		t.Fatalf("after the TTL: %+v, %v", got, err)
+	}
+}
+
+func TestEntityVisualExplicitIDIsNotBlockedByANameOnlyNone(t *testing.T) { // 16
+	f := newVecFixture(t)
+	es := newEntityServer(t)
+	es.use(f)
+	ctx := context.Background()
+	named := EntityVisualSubject{CanonicalID: testEntityID, Name: "Unfound"}
+	if got, err := f.svc.EnsureEntityVisual(ctx, named); err != nil || got.Status != EntityVisualNone {
+		t.Fatalf("name only: %+v, %v", got, err)
+	}
+	identified := named
+	identified.WikidataID = "Q7"
+	if got, err := f.svc.EnsureEntityVisual(ctx, identified); err != nil || got.Status != EntityVisualNone || es.wikidata.Load() < 2 {
+		t.Fatalf("the id was not looked up: %+v, %v", got, err)
+	}
+	// The id's own "none" is remembered, also against a later name-only call.
+	calls := es.wikidata.Load()
+	for _, subject := range []EntityVisualSubject{identified, named} {
+		if got, err := f.svc.EnsureEntityVisual(ctx, subject); err != nil || got.Status != EntityVisualNone {
+			t.Fatalf("cached: %+v, %v", got, err)
+		}
+	}
+	if es.wikidata.Load() != calls {
+		t.Fatalf("a cached none answer repeated the lookup")
+	}
+	// Another id is another question.
+	es.claims["Q8"] = map[string][]string{"P18": {"Eight.jpg"}}
+	es.files["Eight.jpg"] = ccBYSAFile()
+	identified.WikidataID = "Q8"
+	if got, err := f.svc.EnsureEntityVisual(ctx, identified); err != nil || got.Status != EntityVisualReady {
+		t.Fatalf("a new id: %+v, %v", got, err)
 	}
 }
 

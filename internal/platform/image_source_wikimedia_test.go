@@ -9,6 +9,8 @@ package platform
 //     generates paid artwork before trying corpus reuse or Wikimedia, or does
 //     not fall back to generation when Wikimedia has no match or fails.
 //  W5 Fixtures or unit tests reach the live Wikimedia network.
+//  W6 The "instance of" guard on a name lookup changes what a caller gets who
+//     states no entity type, or who states the item's Wikidata id.
 
 import (
 	"bytes"
@@ -478,5 +480,30 @@ func TestWikimediaOfflineFixtureNeverReachesNetwork(t *testing.T) { // W5
 	}
 	if fmt.Sprint(newWikimediaClient().baseURL) != wikimediaAPIBase {
 		t.Fatal("production client must target Wikimedia Commons")
+	}
+}
+
+func TestEntityVisualKindGuardAppliesOnlyToTypedNameLookups(t *testing.T) { // W6
+	es := newEntityServer(t)
+	namedOnWikidata(es, "Some Film", "Q700", "Q11424")
+	run := func(subject EntityVisualSubject) EntityVisual {
+		f := newVecFixture(t)
+		es.use(f)
+		subject.CanonicalID, subject.Name = testEntityID, "Some Film"
+		got, err := f.svc.EnsureEntityVisual(context.Background(), subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for label, subject := range map[string]EntityVisualSubject{
+		"no type": {}, "explicit id": {WikidataID: "Q700", EntityType: "person"},
+	} {
+		if got := run(subject); got.Status != EntityVisualReady || got.WikidataID != "Q700" {
+			t.Fatalf("%s: %+v", label, got)
+		}
+	}
+	if got := run(EntityVisualSubject{EntityType: "person"}); got.Status != EntityVisualNone {
+		t.Fatalf("typed name lookup: %+v", got)
 	}
 }

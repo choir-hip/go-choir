@@ -15,9 +15,27 @@ package platform
 //  7. A withdrawn corpus image keeps appearing on the front or in Sources.
 //  8. Stories published before the service started are never associated, or
 //     the pass generates AI artwork or writes publication attachments.
+//
+// Slice A2, central entities without a Wikidata id looked up by name:
+//
+//  9. A headline-named person with no Wikidata id gets no picture, or the
+//     picture loses its Wikidata id (also on a later story served from cache).
+// 10. A generic or single-word label ("Woman", "Support", "Government") or a
+//     body-only mention reaches Wikidata.
+// 11. A name resolves to the wrong kind of item (film, disambiguation, a human
+//     for an organization, a class) or to one of two same-named items.
+// 12. A name-resolved entity outranks one that carries a Wikidata id, also
+//     when the latter is attached after the former.
+// 13. An organization or place name resolves to an item with no "instance of",
+//     or of a kind that is neither (novel, taxon), or a real one is refused.
+// 14. The acronym "WHO" or "ICE" is matched by the common word, in the story's
+//     text or among Wikidata labels.
+// 15. A two-letter acronym reaches Wikidata.
+// 16. A name-only "none" blocks the lookup of a Wikidata id given later.
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -384,5 +402,223 @@ func TestStoryMediaStartupPassCoversCurrentStories(t *testing.T) { // 8
 	if err := f.store.corpus().QueryRow(`SELECT COUNT(*) FROM image_attachments
 		WHERE subject_kind=?`, publicationImageSubject).Scan(&attachments); err != nil || attachments != 0 {
 		t.Fatalf("the pass wrote %d publication attachments (%v)", attachments, err)
+	}
+}
+
+// namedOnWikidata is an item found only by its exact label, of the given
+// "instance of" kinds, with a free picture.
+func namedOnWikidata(es *entityServer, name, qid string, instanceOf ...string) {
+	es.labels[name] = []string{qid}
+	personWithPicture(es, qid, strings.ReplaceAll(name, " ", "_")+".jpg")
+	es.claims[qid]["P31"] = instanceOf
+}
+
+func publishNamedStory(t *testing.T, f *vecFixture, doc, title, body string) *PublishTextureResponse {
+	t.Helper()
+	pub := publishStoryRevision(t, f.svc, doc, 1, title, body, nil)
+	drainStoryMedia(t, f)
+	return pub
+}
+
+func TestStoryMediaNameResolvedPersonSuppliesAFilePhoto(t *testing.T) { // 9
+	f, es := newStoryMediaFixture(t)
+	namedOnWikidata(es, "Gadi Eisenkot", "Q2915318", "Q5")
+	pub := publishNamedStory(t, f, "doc-named", "Gadi Eisenkot quits the cabinet", "He left today.")
+	attachStoryEntities(t, f, pub, newEntity("Gadi Eisenkot", types.EntityTypePerson, types.EntityRoleCentral))
+	row, bundle := storyReads(t, f, pub.RoutePath)
+	if row.ImageURL == "" || row.ImageProvenance == nil || row.ImageProvenance.Label != "File photo" || len(bundle.MediaCandidates) != 1 {
+		t.Fatalf("no file photo: %q %+v", row.ImageURL, bundle.MediaCandidates)
+	}
+	if c := bundle.MediaCandidates[0]; c.WikidataID != "Q2915318" || c.SourceKind != "wikidata-p18" || c.Caption != "Gadi Eisenkot" {
+		t.Fatalf("candidate: %+v", c)
+	}
+	// A second story of the same entity is served from the attachment cache
+	// and keeps the provenance, with no second lookup.
+	calls := es.wikidata.Load()
+	other := publishNamedStory(t, f, "doc-named-2", "Gadi Eisenkot returns", "He is back.")
+	attachStoryEntities(t, f, other, newEntity("Gadi Eisenkot", types.EntityTypePerson, types.EntityRoleCentral))
+	_, bundle = storyReads(t, f, other.RoutePath)
+	if len(bundle.MediaCandidates) != 1 || bundle.MediaCandidates[0].WikidataID != "Q2915318" || es.wikidata.Load() != calls {
+		t.Fatalf("cached answer: %+v, calls %d -> %d", bundle.MediaCandidates, calls, es.wikidata.Load())
+	}
+}
+
+func TestStoryMediaGenericAndBodyOnlyNamesNeverReachWikidata(t *testing.T) { // 10
+	f, es := newStoryMediaFixture(t)
+	for i, name := range []string{"Woman", "Support", "Government", "The Court", "Benjamin Netanyahu"} {
+		namedOnWikidata(es, name, fmt.Sprintf("Q90%d", i), "Q5")
+	}
+	pub := publishNamedStory(t, f, "doc-common", "Woman says Support for the Government and The Court is up",
+		"Nothing else.\n\nBenjamin Netanyahu is named far down.")
+	attachStoryEntities(t, f, pub,
+		newEntity("Woman", types.EntityTypePerson, types.EntityRoleCentral),
+		newEntity("Support", types.EntityTypeOrganization, types.EntityRoleCentral),
+		newEntity("Government", types.EntityTypeOrganization, types.EntityRoleCentral),
+		newEntity("The Court", types.EntityTypePlace, types.EntityRoleCentral),
+		newEntity("Benjamin Netanyahu", types.EntityTypePerson, types.EntityRoleCentral))
+	_, bundle := storyReads(t, f, pub.RoutePath)
+	if len(bundle.MediaCandidates) != 0 || es.wikidata.Load() != 0 {
+		t.Fatalf("a refused name was looked up: %d calls, %+v", es.wikidata.Load(), bundle.MediaCandidates)
+	}
+}
+
+func TestStoryMediaNameShape(t *testing.T) { // 10
+	for _, c := range []struct {
+		name, typ string
+		want      bool
+	}{
+		{"Gadi Eisenkot", "person", true}, {"Ursula von der Leyen", "person", true},
+		{"Abdel Fattah al-Sisi", "person", true}, {"Charles de Gaulle", "person", true},
+		{"Netanyahu", "person", false}, {"the woman", "person", false}, {"A woman", "person", false},
+		{"Serbia", "place", true}, {"Hamas", "organization", true}, {"European Union", "organization", true},
+		{"police", "organization", false}, {"Police", "organization", false}, {"The Ministry", "organization", false},
+		{"State", "place", false}, {"EU", "organization", false}, {"supreme court", "organization", false},
+	} {
+		if got := lookupableEntityName(c.name, c.typ); got != c.want {
+			t.Errorf("%s %q: %v, want %v", c.typ, c.name, got, c.want)
+		}
+	}
+}
+
+func TestStoryMediaNameResolvedKindAndAmbiguityAreRefused(t *testing.T) { // 11
+	cases := []struct {
+		label, name, typ string
+		instanceOf       []string
+		subclass, twin   bool
+	}{
+		{"film", "Ada Stone", types.EntityTypePerson, []string{"Q11424"}, false, false},
+		{"disambiguation", "Ada Brook", types.EntityTypePerson, []string{"Q4167410"}, false, false},
+		{"person without instance of", "Ada Field", types.EntityTypePerson, nil, false, false},
+		{"human as organization", "Acme Holdings", types.EntityTypeOrganization, []string{"Q5"}, false, false},
+		{"class", "Harbor Union", types.EntityTypeOrganization, []string{"Q43229"}, true, false},
+		{"album as place", "Amber Valley", types.EntityTypePlace, []string{"Q482994"}, false, false},
+		{"two items of one name", "Ada Twin", types.EntityTypePerson, []string{"Q5"}, false, true},
+	}
+	for i, c := range cases {
+		t.Run(c.label, func(t *testing.T) {
+			f, es := newStoryMediaFixture(t)
+			qid := fmt.Sprintf("Q80%d", i)
+			namedOnWikidata(es, c.name, qid, c.instanceOf...)
+			if c.subclass {
+				es.claims[qid]["P279"] = []string{"Q1"}
+			}
+			if c.twin {
+				es.labels[c.name] = append(es.labels[c.name], "Q999")
+			}
+			pub := publishNamedStory(t, f, "doc-kind", c.name+" in the news", "Today.")
+			attachStoryEntities(t, f, pub, newEntity(c.name, c.typ, types.EntityRoleCentral))
+			_, bundle := storyReads(t, f, pub.RoutePath)
+			if es.search.Load() == 0 {
+				t.Fatal("fixture: the name was never searched")
+			}
+			if len(bundle.MediaCandidates) != 0 || es.downloads.Load() != 0 {
+				t.Fatalf("wrong item supplied a picture: %+v", bundle.MediaCandidates)
+			}
+		})
+	}
+}
+
+func TestStoryMediaEntityWithWikidataIDRanksFirst(t *testing.T) { // 12
+	f, es := newStoryMediaFixture(t)
+	namedOnWikidata(es, "Gadi Eisenkot", "Q2915318", "Q5")
+	personWithPicture(es, "Q42", "Adams.jpg")
+	// The named entity is in the headline, the identified one only in the body.
+	pub := publishNamedStory(t, f, "doc-order", "Gadi Eisenkot speaks", "A speech.")
+	attachStoryEntities(t, f, pub, newEntity("Gadi Eisenkot", types.EntityTypePerson, types.EntityRoleCentral))
+	es.data = corpusTestPNGSeed(t, 7) // the corpus keys a picture by its bytes
+	attachStoryEntities(t, f, pub, wikidataEntity("Douglas Adams", types.EntityTypePerson, "Q42"))
+	_, bundle := storyReads(t, f, pub.RoutePath)
+	if len(bundle.MediaCandidates) != 2 || bundle.MediaCandidates[0].WikidataID != "Q42" ||
+		bundle.MediaCandidates[1].WikidataID != "Q2915318" {
+		t.Fatalf("order: %+v", bundle.MediaCandidates)
+	}
+}
+
+func TestStoryMediaNameResolvedOrganizationAndPlaceKinds(t *testing.T) { // 13
+	org, place := types.EntityTypeOrganization, types.EntityTypePlace
+	cases := []struct {
+		label, name, typ string
+		instanceOf       []string
+		want             bool
+	}{
+		{"organization with no instance of", "Acme Board", org, nil, false},
+		{"place with no instance of", "Amber Vale", place, nil, false},
+		{"novel as organization", "Bleak Works", org, []string{"Q8261"}, false},
+		{"novel as place", "Bleak Hollow", place, []string{"Q8261"}, false},
+		{"taxon as organization", "Acme Genus", org, []string{"Q16521"}, false},
+		{"taxon as place", "Amber Genus", place, []string{"Q16521"}, false},
+		{"place as organization", "Amber Strait", org, []string{"Q37901"}, false},
+		{"government agency", "Harbor Agency", org, []string{"Q327333"}, true},
+		{"company", "Acme Motors", org, []string{"Q4830453", "Q891723"}, true},
+		{"international organization", "World Harbor Body", org, []string{"Q484652"}, true},
+		{"city", "Amber City", place, []string{"Q515"}, true},
+		{"country", "Amberland", place, []string{"Q6256"}, true},
+		{"strait", "Strait of Amber", place, []string{"Q37901"}, true},
+	}
+	for i, c := range cases {
+		t.Run(c.label, func(t *testing.T) {
+			f, es := newStoryMediaFixture(t)
+			namedOnWikidata(es, c.name, fmt.Sprintf("Q70%d", i), c.instanceOf...)
+			pub := publishNamedStory(t, f, "doc-org", c.name+" in the news", "Today.")
+			attachStoryEntities(t, f, pub, newEntity(c.name, c.typ, types.EntityRoleCentral))
+			_, bundle := storyReads(t, f, pub.RoutePath)
+			if es.search.Load() == 0 {
+				t.Fatal("fixture: the name was never searched")
+			}
+			if got := len(bundle.MediaCandidates) == 1; got != c.want {
+				t.Fatalf("picture %v, want %v: %+v", got, c.want, bundle.MediaCandidates)
+			}
+		})
+	}
+}
+
+func TestStoryMediaAcronymIsNotTheCommonWord(t *testing.T) { // 14, 15
+	f, es := newStoryMediaFixture(t)
+	for i, name := range []string{"WHO", "ICE", "UN", "U.N."} {
+		namedOnWikidata(es, name, fmt.Sprintf("Q60%d", i), "Q327333")
+	}
+	pub := publishNamedStory(t, f, "doc-words", "Those who skate on ice", "An un-named u.n. rink, who knows.")
+	attachStoryEntities(t, f, pub,
+		newEntity("WHO", types.EntityTypeOrganization, types.EntityRoleCentral),
+		newEntity("ICE", types.EntityTypeOrganization, types.EntityRoleCentral))
+	for i, name := range []string{"UN", "U.N."} {
+		short := publishNamedStory(t, f, fmt.Sprintf("doc-two-letters-%d", i), name+" meets", "Today.")
+		attachStoryEntities(t, f, short, newEntity(name, types.EntityTypeOrganization, types.EntityRoleCentral))
+	}
+	if es.search.Load() != 0 {
+		t.Fatalf("a common word or a two-letter acronym was searched %d times", es.search.Load())
+	}
+	named := publishNamedStory(t, f, "doc-acronym", "ICE raids a warehouse", "Today.")
+	attachStoryEntities(t, f, named, newEntity("ICE", types.EntityTypeOrganization, types.EntityRoleCentral))
+	_, bundle := storyReads(t, f, named.RoutePath)
+	if es.search.Load() == 0 || len(bundle.MediaCandidates) != 1 {
+		t.Fatalf("the acronym itself got no picture: %+v", bundle.MediaCandidates)
+	}
+}
+
+func TestEntityVisualAcronymNeedsItsOwnCase(t *testing.T) { // 14
+	cases := []struct {
+		label, hitLabel, alias string
+		want                   string
+	}{
+		{"lowercase label", "ice", "", EntityVisualNone},
+		{"capitalised label", "Ice", "", EntityVisualNone},
+		{"lowercase alias", "frozen water", "ice", EntityVisualNone},
+		{"exact label", "ICE", "", EntityVisualReady},
+		{"exact alias", "Immigration and Customs Enforcement", "ICE", EntityVisualReady},
+	}
+	for _, c := range cases {
+		t.Run(c.label, func(t *testing.T) {
+			f := newVecFixture(t)
+			es := newEntityServer(t)
+			es.use(f)
+			namedOnWikidata(es, "ICE", "Q500", "Q327333")
+			es.hitLabels["Q500"], es.hitAlias["Q500"] = c.hitLabel, c.alias
+			got, err := f.svc.EnsureEntityVisual(context.Background(), EntityVisualSubject{
+				CanonicalID: testEntityID, Name: "ICE", EntityType: types.EntityTypeOrganization})
+			if err != nil || got.Status != c.want {
+				t.Fatalf("%+v, %v, want %s", got, err, c.want)
+			}
+		})
 	}
 }
