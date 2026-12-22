@@ -869,6 +869,32 @@ func scanSideRows(rows *sql.Rows) (map[string]derivedSideRow, []string, error) {
 
 const sideRowColumns = `canonical_id, owner_id, updated_at, content_hash, derive_ok`
 
+// derivedKeySidePageSQL is the key rows of one family over a validation page's
+// id range (after, before). When the og_objects page is full, pageLast is the
+// page's last canonical_id and is the range's upper bound (pageLast <= before
+// always holds because every head row is < before); otherwise the query runs
+// to before so key rows past the last head are found as orphans.
+//
+// Exactly ONE upper bound is emitted on purpose. With two (canonical_id <
+// before AND canonical_id <= pageLast) SQLite's IdxGE loop-end check uses only
+// the first upper bound and evaluates the second as a row-by-row filter, so
+// every full page still walks to the end of the kind (O(N^2) over a pass).
+//
+// The unary plus on key_name keeps the equality exact but stops SQLite from
+// choosing a secondary key_name index and sorting the whole family for every
+// page: the planner walks the (canonical_id, key_name) primary key over the
+// id range instead. The plan-shape test EXPLAINs exactly this text.
+func derivedKeySidePageSQL(keyName, after, before, pageLast string) (string, []any) {
+	if pageLast != "" && pageLast < before {
+		return `SELECT ` + sideRowColumns + ` FROM ` + DerivedKeysTable + `
+			WHERE +key_name = ? AND canonical_id > ? AND canonical_id <= ?
+			ORDER BY canonical_id ASC`, []any{keyName, after, pageLast}
+	}
+	return `SELECT ` + sideRowColumns + ` FROM ` + DerivedKeysTable + `
+		WHERE +key_name = ? AND canonical_id > ? AND canonical_id < ?
+		ORDER BY canonical_id ASC`, []any{keyName, after, before}
+}
+
 // validatePage compares one page of the kind's primary-key range (cursor,
 // before). last is the page's last canonical_id; done is true when it was the
 // range's last page (it then also dropped every key row past the cursor
@@ -950,14 +976,11 @@ func readValidationPage(ctx context.Context, tx *sql.Tx, fam *derivedFamily, cur
 		}
 	}
 	// The key rows over the same id range; past the last head, to the end.
-	sideQuery := `SELECT ` + sideRowColumns + ` FROM ` + DerivedKeysTable + `
-		WHERE key_name = ? AND canonical_id > ? AND canonical_id < ?`
-	sideArgs := []any{fam.Name, cursor, before}
+	pageLast := ""
 	if len(raw) == pageSize {
-		sideQuery += ` AND canonical_id <= ?`
-		sideArgs = append(sideArgs, raw[len(raw)-1].id)
+		pageLast = raw[len(raw)-1].id
 	}
-	sideQuery += ` ORDER BY canonical_id ASC`
+	sideQuery, sideArgs := derivedKeySidePageSQL(fam.Name, cursor, before, pageLast)
 	srows, err := tx.QueryContext(ctx, sideQuery, sideArgs...)
 	if err != nil {
 		return nil, nil, nil, nil, err

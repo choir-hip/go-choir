@@ -812,6 +812,214 @@ func TestDerivedKeyPlansUseTheirIndexes(t *testing.T) {
 	}
 }
 
+// explainOpcode is one row of SQLite's EXPLAIN bytecode.
+type explainOpcode struct {
+	opcode     string
+	p1, p2, p3 int
+	p4         string
+}
+
+// explainBytecode returns SQLite's EXPLAIN bytecode for query: the opcodes,
+// not just EXPLAIN QUERY PLAN's one-line summary. The distinction matters for
+// range bounds: SQLite's IdxGE/IdxGT loop-end check uses the index range's
+// single upper bound, while an extra comparison on the same column degrades to
+// a row-by-row filter in the loop body.
+func explainBytecode(t *testing.T, db *sql.DB, query string, args ...any) []explainOpcode {
+	t.Helper()
+	rows, err := db.Query("EXPLAIN "+query, args...)
+	if err != nil {
+		t.Fatalf("explain bytecode: %v\n%s", err, query)
+	}
+	defer rows.Close()
+	var out []explainOpcode
+	for rows.Next() {
+		var addr, p1, p2, p3, p5 int
+		var opcode string
+		var p4, comment sql.NullString
+		if err := rows.Scan(&addr, &opcode, &p1, &p2, &p3, &p4, &p5, &comment); err != nil {
+			t.Fatalf("scan bytecode: %v", err)
+		}
+		out = append(out, explainOpcode{opcode: opcode, p1: p1, p2: p2, p3: p3, p4: p4.String})
+	}
+	return out
+}
+
+// The validation pass reads one family's key rows over each page's primary-key
+// range. With a plain key_name equality SQLite picks a secondary index on
+// key_name and walks the whole family (plus a temp B-tree sort) for every
+// page; on a 769k-row family that is an O(N^2) pass. The unary plus keeps the
+// equality exact while making the planner walk the (canonical_id, key_name)
+// primary key over the range.
+//
+// A full page must carry exactly ONE upper bound. Two bounds (canonical_id <
+// before AND canonical_id <= pageLast) make SQLite's IdxGE loop-end check use
+// only the first and evaluate the second row by row, so the page still walks
+// to the end of the kind. The test checks both the SQL/args and the EXPLAIN
+// bytecode: one index upper-bound opcode (IdxGT for <= pageLast, IdxGE for
+// < before) and no row-by-row comparison on canonical_id.
+func TestDerivedKeyValidationPagePlansUsePrimaryKey(t *testing.T) {
+	db, _ := openDerivedStore(t)
+	lo, hi := derivedKeyRange(ActorWakeOutboxKind)
+	for _, tc := range []struct {
+		name, pageLast string
+		wantSQL        []string
+		wantArgs       []any
+		wantUpperOp    string
+	}{
+		{
+			name:        "last page, open upper bound",
+			pageLast:    "",
+			wantSQL:     []string{"canonical_id > ?", "canonical_id < ?"},
+			wantArgs:    []any{KeyActorWakeOutboxProjected, lo, hi},
+			wantUpperOp: "IdxGE",
+		},
+		{
+			name:        "full page, bounded upper end",
+			pageLast:    "obj:choir.actor_wake_outbox:o1:key-00010",
+			wantSQL:     []string{"canonical_id > ?", "canonical_id <= ?"},
+			wantArgs:    []any{KeyActorWakeOutboxProjected, lo, "obj:choir.actor_wake_outbox:o1:key-00010"},
+			wantUpperOp: "IdxGT",
+		},
+	} {
+		query, args := derivedKeySidePageSQL(KeyActorWakeOutboxProjected, lo, hi, tc.pageLast)
+		if len(args) != len(tc.wantArgs) {
+			t.Fatalf("%s: args = %v, want %v (exactly one upper bound)", tc.name, args, tc.wantArgs)
+		}
+		for i := range args {
+			if args[i] != tc.wantArgs[i] {
+				t.Fatalf("%s: args = %v, want %v", tc.name, args, tc.wantArgs)
+			}
+		}
+		for _, want := range tc.wantSQL {
+			if !strings.Contains(query, want) {
+				t.Fatalf("%s: query missing %q:\n%s", tc.name, want, query)
+			}
+		}
+		if tc.pageLast != "" && strings.Contains(query, "canonical_id < ?") {
+			t.Fatalf("%s: full page emits a second upper bound (canonical_id < ?):\n%s", tc.name, query)
+		}
+		if tc.pageLast == "" && strings.Contains(query, "canonical_id <= ?") {
+			t.Fatalf("%s: last page emits a pageLast bound:\n%s", tc.name, query)
+		}
+		plan := explainPlan(t, db, query, args...)
+		if !strings.Contains(plan, "USING PRIMARY KEY") {
+			t.Fatalf("%s: validation side page does not range-scan the primary key:\n%s", tc.name, plan)
+		}
+		if strings.Contains(plan, "idx_og_key_index_") {
+			t.Fatalf("%s: validation side page uses a key_name secondary index:\n%s", tc.name, plan)
+		}
+		if strings.Contains(plan, "TEMP B-TREE") {
+			t.Fatalf("%s: validation side page sorts instead of walking the primary key:\n%s", tc.name, plan)
+		}
+		// Bytecode proof: exactly one index upper-bound opcode, of the expected
+		// shape, and no comparison opcode reads a canonical_id column register
+		// in the loop body (which would be a row-by-row filter scanning past
+		// the bound instead of terminating the range walk).
+		ops := explainBytecode(t, db, query, args...)
+		upperOps := map[string]int{}
+		canonicalRegs := map[int]bool{}
+		for _, op := range ops {
+			switch op.opcode {
+			case "Column":
+				// Column p1 p2 p3: r[p3] = column p2 of cursor p1. Column 0 is
+				// canonical_id.
+				if op.p2 == 0 {
+					canonicalRegs[op.p3] = true
+				}
+			case "IdxGE", "IdxGT", "IdxLE", "IdxLT":
+				upperOps[op.opcode]++
+			}
+		}
+		if len(upperOps) != 1 || upperOps[tc.wantUpperOp] != 1 {
+			t.Fatalf("%s: index upper-bound opcodes = %v, want exactly one %s (no row-by-row bound):\n%+v", tc.name, upperOps, tc.wantUpperOp, ops)
+		}
+		for _, op := range ops {
+			switch op.opcode {
+			case "Eq", "Ne", "Lt", "Le", "Gt", "Ge":
+				// Comparison operands are r[p1] and r[p3].
+				if canonicalRegs[op.p1] || canonicalRegs[op.p3] {
+					t.Fatalf("%s: comparison opcode %s filters canonical_id row by row (registers %d, %d):\n%+v", tc.name, op.opcode, op.p1, op.p3, ops)
+				}
+			}
+		}
+	}
+}
+
+// readValidationPage reads one family's key rows over the og_objects page's id
+// range. Another family's key row can share a canonical_id inside that range;
+// the unary-plus equality must still return only the family's own row, and
+// the open-upper-bound branch must still find an orphan past the last head.
+func TestValidationPageIsolatesFamiliesSharingIDRange(t *testing.T) {
+	ctx := context.Background()
+	db, store := openDerivedStore(t)
+	at := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
+	ids := []string{"obj:choir.run:o1:key-00", "obj:choir.run:o1:key-01", "obj:choir.run:o1:key-02"}
+	for i, id := range ids {
+		if err := store.PutObject(ctx, keyedObj{id: id, kind: testRunKind, meta: map[string]any{"agent_id": "a"}, body: `{}`, at: at.Add(time.Duration(i) * time.Second)}.object(t)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Another family's key row over the same canonical_id; validation of the
+	// run family must not return it as one of its own rows.
+	if _, err := db.Exec(`INSERT INTO `+DerivedKeysTable+` (canonical_id, key_name, key_value, owner_id, updated_at, content_hash, derive_ok) VALUES (?, ?, 'false', 'foreign-owner', ?, 'foreign-hash', 1)`, ids[1], KeyActorWakeOutboxProjected, at); err != nil {
+		t.Fatal(err)
+	}
+	// A run-family key row with no head inside the range, past the last page's
+	// last head: the open-upper-bound query must report it (an orphan).
+	orphan := "obj:choir.run:o1:orphan"
+	if _, err := db.Exec(`INSERT INTO `+DerivedKeysTable+` (canonical_id, key_name, key_value, owner_id, updated_at, content_hash, derive_ok) VALUES (?, ?, 'a', 'o1', ?, 'h', 1)`, orphan, KeyRunAgentID, at); err != nil {
+		t.Fatal(err)
+	}
+	fam := derivedFamilyByName(KeyRunAgentID)
+	lo, hi := derivedKeyRange(testRunKind)
+	read := func(cursor string, pageSize int) (raw, heads []derivedSideRow, side map[string]derivedSideRow, order []string) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		raw, heads, side, order, err = readValidationPage(ctx, tx, fam, cursor, hi, pageSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	// First page: full, so the side query carries the <= page-last bound.
+	raw, heads, side, order := read(lo, 2)
+	if len(raw) != 2 || len(heads) != 2 {
+		t.Fatalf("first page raw=%d heads=%d, want 2 and 2", len(raw), len(heads))
+	}
+	if side[ids[1]].owner != "o1" || side[ids[1]].hash == "foreign-hash" {
+		t.Fatalf("first page read the foreign family's row: %+v", side[ids[1]])
+	}
+	if len(side) != 2 || len(order) != 2 {
+		t.Fatalf("first page side rows = %v (%d), want only the run family's two rows", order, len(side))
+	}
+	// Second page: not full, so no upper bound and the orphan past the last
+	// head is returned.
+	raw, heads, side, order = read(raw[len(raw)-1].id, 2)
+	if len(raw) != 1 || len(heads) != 1 {
+		t.Fatalf("second page raw=%d heads=%d, want 1 and 1", len(raw), len(heads))
+	}
+	if _, ok := side[orphan]; !ok {
+		t.Fatalf("second page side rows = %v, want the orphan %s", order, orphan)
+	}
+	if len(side) != 2 || len(order) != 2 {
+		t.Fatalf("second page side rows = %v (%d), want the run row and the orphan only", order, len(side))
+	}
+	// A stale key row: the full pass re-derives it, drops the orphan, and
+	// leaves the clean rows; the foreign family's row is dropped by its own
+	// family's stray check, never as a run row.
+	if _, err := db.Exec(`UPDATE `+DerivedKeysTable+` SET content_hash = 'stale' WHERE canonical_id = ? AND key_name = ?`, ids[0], KeyRunAgentID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ValidateDerivedKeys(ctx, DerivedKeyValidation{PageSize: 2}); err != nil {
+		t.Fatal(err)
+	}
+	assertSideMatchesTruth(t, db)
+}
+
 func TestValidatorPagesAKindsPrimaryKeyRangeAndFindsStrays(t *testing.T) {
 	ctx := context.Background()
 	db, store := openDerivedStore(t)
