@@ -136,6 +136,10 @@ decisions_for_the_owner:
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
 - on: 2026-12-22
+  decision: Programmatic Store B image collections in Sources (fallback hero, Research/Texture editorial authority), cinema-verite multi-image sequences, RLM process-trace disclosure, and Choir Desk Exact web+mobile v0 spike
+  said: '"story images can be cheaply associated through the object graph. we should leave story images to research and texture desks. but at the same time, the initial selection of images to include can be set programmatically, from the hybrid vector database and object graph -- so, that collection should be visible in sources, and make for a fallback hero image if no image exists."; "(one thing to think about is that we should have some way, in a texture, without too much effort, but also without distracting users with too much information, be able to open up the chat logs of the rlm agents, and see their repl functions, prompts, contexts, and multiagent communications. sources is a glimpse at this.)"; "a texture with multiple images implies presenting the images in sequence. really we can do so arbitrarily programmatically. this is computational cinematography, live streamed, and cinema verite (centering real world source content in the video)"; "we should make a choir desk web app with exact. we can get all of our docs and live data visualized in it. just making it work now as a spike will help us design the api for fitting it as a rlm inside choir. and making the ui will be v0 of the ui inside choir.news and autoradio 1 apps"'
+  read_as: '(1) Story images stay real, non-AI, and under Research/Texture editorial authority, while Store B programmatically associates a candidate image collection via the object graph + hybrid vector DB (surfaced in Sources and serving as fallback hero when unpicked). (2) A Texture with multiple real images sequences them programmatically as cinema verite computational cinematography (Autoradio visual stage + 24/7 broadcast stream). (3) Add a quiet progressive-disclosure RLM trace inspector beside Sources (REPL cells, prompts, contexts, multi-agent records; disclosure-filtered on public Autopaper). (4) Build Choir Desk v0 in Pure Shared Exact (`mobile/AutoradioLab/`) visualizing docs + live Choir data over a typed RLM-ready `choir.desk.snapshot.v0` contract, serving directly as v0 UI for `choir.news` Exact web and Autoradio 1.'
+- on: 2026-12-22
   decision: Integrate Free Tier & Onboarding (K21) into Autoradio 1 v1.2; table Scripta; honest K16 live image accounting (0/60 visible)
   said: '"so, free tier and, onboarding maybe should be iintegrated in app v1.2.. scripta is tabled. getting chat working well inside autoradio 1 and choir.news exact apps covers that. it says images live, but they arent live (visible) on choir.news or autoradio 1 app"'
   read_as: '(1) Pull K21 Free Tier & Onboarding (O1-O4, already landed on origin/main) into Autoradio 1 v1.2 alongside Paper/Radio/Living Textures and 1.1 PiP/YouTube fixes. (2) Table Scripta — unified chat inside Autoradio 1 and choir.news Exact apps covers the chat surface completely. (3) Correct K16 status honestly: 0/60 live front stories currently have visible images because `16266fe7d` disabled automatic AI story images and filters all 95 existing `ai_generated=true` rows out of reads, while 0 non-AI real photos are attached yet; real-photo sourcing (non-AI Wikidata/Wikimedia attachment and/or Research `EntityVisual` + `BlockFigure`) must be wired and verified live on `choir.news` and Autoradio 1 before calling images live.'
@@ -220,8 +224,8 @@ owner_rulings:
 now:
   status: working
   slice: 'One-System Platform Consolidation & P0 Paper Stability Sprint (`origin/main` at `b427430de`). Landed & deployed since 17860f959: Paper OOM/telemetry/intake rescue (`b98274107`, RED), WAL read-pool actor log (`868fc6020`), Claude 5.6 defaults (`bf24bfc61`), Autoradio 1.1 PiP/YouTube UX fixes (`b1caa7786` + `f11221a59`), Wave 6B `choir.news` Exact Web WIMP W0 (`7c522c545`), P0 Live Paper Health Gate + Node B host alerts (`d5516f593`, proved live), zero-rescan emergent beats + `readConns=12` (`015cc0a6c`), Wave 6A K18 G3 multi-agent chat routes `/api/chat/*` + `SubmitPromptBar` (`be2379aae`, RED), and Slice 1a indexed trajectory run lookups + write-gen story-index cache (`b427430de`, deploying now via Main CI `50978750578`). Autoradio 1 v1.1 LANDED on App Store; Mac reclaimed to 291 GiB free; Opus 5.6 + GPT-6.3 Astra architecture reviews and 55-capture `webxtract` offline benchmark complete. Slices 1b (Sonnet 5.6) and 2 (DeepSeek) building in parallel.'
-  source_ref: origin/main b427430de
-  deploy_identity: 'staging (Node B + Node A) serving 230bc37c4 (Main CI 50970913800 green; P0 paper-liveness-probe live on Node B); Slice 1a b427430de (Main CI 50978750578) deploying to staging now; Autoradio 1 v1.1 LIVE on App Store.'
+  source_ref: origin/main a8a9dd8f1
+  deploy_identity: 'staging (Node B + Node A) serving b427430de (Slice 1a proved 96x read-pool wait drop and fresh 5-source publish at 05:49Z); train-slice1b-slice2 a8a9dd8f1 (Lane CI 50983925134 100% green) landed on origin/main and deploying to staging now; Autoradio 1 v1.1 LIVE on App Store.'
   candidate:
     id: none
     state: none
@@ -231,9 +235,9 @@ now:
     scope: []
   conjecture:
     id: K-C1
-    calibration_claim: 20261222T0448Z-paper-trajectory-run-and-story-index-cache-clears-stall
-    claim: see K9 (WM-1, claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci), Slice 1a live Paper health proof (claim 20261222T0448Z), and the K13-K21 station conjectures; this campaign file makes no separate claim of its own
-    test: scripts/check-live-paper-health past minute 10 on b427430de plus the K9 and K13-K21 station proofs
+    calibration_claim: 20261222T0608Z-train-slice1b-slice2-clears-snapshot-timeouts-and-raises-recall
+    claim: see K9 (WM-1, claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci), train-slice1b-slice2 live Paper proof (claim 20261222T0608Z), and the K13-K21 station conjectures; this campaign file makes no separate claim of its own
+    test: scripts/check-live-paper-health and live console trace past minute 10 on a8a9dd8f1 plus the K9 and K13-K21 station proofs
     edge: independence
     delta_o: one verified phase at a time with real receipts before locking the next; a station is not called live until its live counts are non-zero and scripts/check-live-paper-health exits 0
     scope_if_supported: none of its own
