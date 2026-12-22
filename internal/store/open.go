@@ -466,6 +466,7 @@ func (s *Store) Reopen(path string) error {
 	s.og = live.og
 	s.ogStore = live.ogStore
 	s.ogReadStore = live.ogReadStore
+	s.storyIndexCache.reset()
 	s.resetWorldMachineSnapshotCache()
 	// The adopted store's partitions; this store's were closed by Close.
 	s.partitions = live.partitions

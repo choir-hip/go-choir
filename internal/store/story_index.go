@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
@@ -32,6 +34,64 @@ import (
 const ogKindStoryIndex = objectgraph.ObjectKind("choir.story_index")
 
 func storyIndexRowKey(docID string) string { return "story:" + docID }
+
+type storyIndexScopeKey struct{ ownerID, computerID string }
+
+// storyIndexEntry is the per-scope story-index cache: whether the published
+// index matches the source and index generations observed, whether the listed
+// summaries match the index generation, and the in-flight publish flight.
+type storyIndexEntry struct {
+	publishedSourceGen uint64
+	publishedIndexGen  uint64
+	publishedValid     bool
+
+	listIndexGen uint64
+	listValid    bool
+	summaries    []StorySummary
+
+	flight *storyIndexFlight
+}
+
+type storyIndexFlight struct {
+	done chan struct{}
+	err  error
+}
+
+// storyIndexCache coalesces concurrent PublishStoryIndex calls and caches the
+// story index per (owner, computer) against the SQLStore's monotonic write
+// generations. Any committed write to a document, revision, library head or
+// index row bumps a generation and invalidates the affected view.
+type storyIndexCache struct {
+	mu     sync.Mutex
+	scopes map[storyIndexScopeKey]*storyIndexEntry
+	// reconcileRuns and listLoads count singleflight reconciles and cache-miss
+	// index reads; tests use them to prove cache hits do no SQLite reads.
+	reconcileRuns atomic.Uint64
+	listLoads     atomic.Uint64
+}
+
+func (c *storyIndexCache) entryLocked(key storyIndexScopeKey) *storyIndexEntry {
+	if c.scopes == nil {
+		c.scopes = map[storyIndexScopeKey]*storyIndexEntry{}
+	}
+	entry := c.scopes[key]
+	if entry == nil {
+		entry = &storyIndexEntry{}
+		c.scopes[key] = entry
+	}
+	return entry
+}
+
+func (c *storyIndexCache) reset() {
+	c.mu.Lock()
+	c.scopes = nil
+	c.mu.Unlock()
+}
+
+// storyIndexReconcileHook, when set by a test, runs in the singleflight leader
+// after it takes the flight and before reconciling. It holds one reconcile
+// open while concurrent callers arrive.
+var storyIndexReconcileHook func()
 
 // textureCustodianCtx declares the custodian of Texture's documents as the
 // writer and the reader of ctx: the host-side Texture handler acting as the
@@ -105,11 +165,74 @@ func (s *Store) PublishStoryIndex(ctx context.Context, ownerID, computerID strin
 	if ownerID == "" || computerID == "" {
 		return fmt.Errorf("story index: owner_id and computer_id are required")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	ctx = textureCustodianCtx(ctx)
 	// No lock: the reads are a snapshot and every write is conditioned on the
 	// row (or the head) that was read, so a concurrent open or revision makes
 	// the write conflict and the pass reads again. Holding trajectoryMu for
 	// the O(stories) pass would stall every inbox writer.
+	key := storyIndexScopeKey{ownerID: ownerID, computerID: computerID}
+	for {
+		s.storyIndexCache.mu.Lock()
+		entry := s.storyIndexCache.entryLocked(key)
+		sourceGen, indexGen := s.ogStore.StoryIndexGenerations()
+		if entry.publishedValid && entry.publishedSourceGen == sourceGen && entry.publishedIndexGen == indexGen {
+			s.storyIndexCache.mu.Unlock()
+			return nil
+		}
+		if flight := entry.flight; flight != nil {
+			s.storyIndexCache.mu.Unlock()
+			select {
+			case <-flight.done:
+				if flight.err == nil {
+					return nil
+				}
+				if ctx.Err() == nil && (errors.Is(flight.err, context.Canceled) || errors.Is(flight.err, context.DeadlineExceeded)) {
+					// The leader's own context ended; retry under this caller's.
+					continue
+				}
+				return flight.err
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		flight := &storyIndexFlight{done: make(chan struct{})}
+		entry.flight = flight
+		entry.publishedValid = false
+		s.storyIndexCache.reconcileRuns.Add(1)
+		hook := storyIndexReconcileHook
+		s.storyIndexCache.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+		err := s.reconcileStoryIndexPublished(ctx, ownerID, computerID)
+		var sourceAfter, indexAfter uint64
+		if err == nil {
+			sourceAfter, indexAfter = s.ogStore.StoryIndexGenerations()
+		}
+		flight.err = err
+		s.storyIndexCache.mu.Lock()
+		if err == nil && sourceAfter == sourceGen {
+			entry.publishedValid = true
+			entry.publishedSourceGen = sourceAfter
+			entry.publishedIndexGen = indexAfter
+		} else {
+			entry.publishedValid = false
+		}
+		if entry.flight == flight {
+			entry.flight = nil
+		}
+		close(flight.done)
+		s.storyIndexCache.mu.Unlock()
+		return err
+	}
+}
+
+// reconcileStoryIndexPublished runs the conditional reconcile pass with
+// bounded conflict retries.
+func (s *Store) reconcileStoryIndexPublished(ctx context.Context, ownerID, computerID string) error {
 	var err error
 	for attempt := 0; attempt < 4; attempt++ {
 		if err = s.reconcileStoryIndex(ctx, ownerID, computerID, true); !errors.Is(err, objectgraph.ErrConflict) {
@@ -220,13 +343,31 @@ func (s *Store) ListStoryIndex(ctx context.Context, ownerID, computerID string, 
 	if ownerID == "" || computerID == "" {
 		return nil, fmt.Errorf("stories: owner_id and computer_id are required")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := objectgraph.CheckReadAs(ctx, ogKindStoryIndex); err != nil {
+		return nil, err
+	}
+	key := storyIndexScopeKey{ownerID: ownerID, computerID: computerID}
+	_, indexGen := s.ogStore.StoryIndexGenerations()
+	s.storyIndexCache.mu.Lock()
+	entry := s.storyIndexCache.entryLocked(key)
+	if entry.listValid && entry.listIndexGen == indexGen {
+		out := storyIndexPage(entry.summaries, before, beforeDoc, limit)
+		s.storyIndexCache.mu.Unlock()
+		return out, nil
+	}
+	s.storyIndexCache.mu.Unlock()
+
+	s.storyIndexCache.listLoads.Add(1)
 	rows, _, err := s.storyIndexRows(ctx, ownerID, computerID)
 	if err != nil {
 		return nil, err
 	}
 	var all []StorySummary
-	for key, obj := range rows {
-		if key == types.StoryIndexLibraryKey {
+	for rowKey, obj := range rows {
+		if rowKey == types.StoryIndexLibraryKey {
 			continue
 		}
 		var e types.StoryIndexEntry
@@ -245,6 +386,18 @@ func (s *Store) ListStoryIndex(ctx context.Context, ownerID, computerID string, 
 		}
 		return all[i].DocID < all[j].DocID
 	})
+	if _, indexAfter := s.ogStore.StoryIndexGenerations(); indexAfter == indexGen {
+		s.storyIndexCache.mu.Lock()
+		entry = s.storyIndexCache.entryLocked(key)
+		entry.summaries = all
+		entry.listIndexGen = indexGen
+		entry.listValid = true
+		s.storyIndexCache.mu.Unlock()
+	}
+	return storyIndexPage(all, before, beforeDoc, limit), nil
+}
+
+func storyIndexPage(all []StorySummary, before time.Time, beforeDoc string, limit int) []StorySummary {
 	out := make([]StorySummary, 0, len(all))
 	for _, sum := range all {
 		if !before.IsZero() && (sum.UpdatedAt.After(before) || (sum.UpdatedAt.Equal(before) && sum.DocID <= beforeDoc)) {
@@ -255,7 +408,7 @@ func (s *Store) ListStoryIndex(ctx context.Context, ownerID, computerID string, 
 			break
 		}
 	}
-	return out, nil
+	return out
 }
 
 // storyLibraryMirror reads the library row of the projection (the head and

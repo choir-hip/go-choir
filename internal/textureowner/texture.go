@@ -1102,14 +1102,19 @@ func (h *Handler) textureTurnInterruptedByRestart(ctx context.Context, doc types
 	if h == nil || h.Store == nil || computerID == "" || trajectoryID == "" {
 		return ""
 	}
-	runs, err := h.Store.ListLifecycleRunsByChannel(ctx, doc.OwnerID, computerID, doc.DocID, 0)
+	runs, err := h.Store.ListLifecycleRunsByTrajectory(ctx, doc.OwnerID, computerID, trajectoryID, 0)
 	if err != nil {
 		log.Printf("texture api: list document runs for interruption: %v", err)
 		return ""
 	}
 	agentID := currentTextureAgentID(doc.DocID)
-	for _, run := range runs {
-		if run.AgentID != agentID || run.TrajectoryID != trajectoryID || !isTextureAgentRevisionTaskType(metadataStringValue(run.Metadata, "type")) {
+	// ListLifecycleRunsByTrajectory sorts oldest first; inspect newest first so
+	// the latest Texture revision run decides, as the channel list did.
+	for i := len(runs) - 1; i >= 0; i-- {
+		run := runs[i]
+		if run.AgentID != agentID || run.TrajectoryID != trajectoryID ||
+			strings.TrimSpace(run.ChannelID) != strings.TrimSpace(doc.DocID) ||
+			!isTextureAgentRevisionTaskType(metadataStringValue(run.Metadata, "type")) {
 			continue
 		}
 		if run.State == types.RunPassivated && metadataStringValue(run.Metadata, "passivated_reason") == "runtime_restarted" {

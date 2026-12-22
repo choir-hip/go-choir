@@ -265,6 +265,10 @@ type Store struct {
 	searchIdx searchIndex
 	// storyKinds caches trajectory kinds for the story library (stories.go).
 	storyKinds storyKindCache
+	// storyIndexCache caches the published story-index projection and its
+	// listed summaries per scope, keyed by the SQLStore's write generations
+	// (story_index.go).
+	storyIndexCache storyIndexCache
 
 	// dryRunPositionHook, set only by tests, sees the tape position that
 	// DryRunProjectionBatch (computer_events.go) passes to projectBatch

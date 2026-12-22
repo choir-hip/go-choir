@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -328,6 +329,78 @@ type SQLStore struct {
 	// One at a time still leaves the rest of the read pool for /health and
 	// point reads.
 	snapshotSem chan struct{}
+	// storySourceGen and storyIndexGen count committed mutations of the
+	// story-index inputs (document, revision, library head) and its rows
+	// (choir.story_index). The store's story-index cache compares them to
+	// invalidate on any committed write, including direct PutBatch writes and
+	// the projection-tape intercept path.
+	storySourceGen atomic.Uint64
+	storyIndexGen  atomic.Uint64
+}
+
+// storySourceKinds is the set of object kinds whose writes change the story
+// index's inputs, and storyIndexKind is the index kind itself.
+var storySourceKinds = map[ObjectKind]bool{
+	"choir.texture_document":   true,
+	"choir.texture_revision":   true,
+	"choir.story_library_head": true,
+}
+
+const storyIndexKind = ObjectKind("choir.story_index")
+
+// noteStoryWrite bumps the story generations after a committed write of
+// objs. It is conservative: any write to a source kind invalidates the
+// published cache, and any write to the index kind invalidates the listed
+// cache.
+func (s *SQLStore) noteStoryWrite(objs []Object) {
+	if s == nil {
+		return
+	}
+	var source, index bool
+	for _, obj := range objs {
+		if storySourceKinds[obj.ObjectKind] {
+			source = true
+		}
+		if obj.ObjectKind == storyIndexKind {
+			index = true
+		}
+	}
+	if source {
+		s.storySourceGen.Add(1)
+	}
+	if index {
+		s.storyIndexGen.Add(1)
+	}
+}
+
+// noteStoryDelete bumps both story generations after a committed delete: the
+// id alone does not say which kind was removed, so both caches invalidate.
+func (s *SQLStore) noteStoryDelete() {
+	if s == nil {
+		return
+	}
+	s.storySourceGen.Add(1)
+	s.storyIndexGen.Add(1)
+}
+
+// StoryIndexGenerations returns the committed story source and index write
+// generations. The store's story-index cache uses them to avoid full-kind
+// reads when neither generation has moved since it cached a view.
+func (s *SQLStore) StoryIndexGenerations() (sourceGen, indexGen uint64) {
+	if s == nil {
+		return 0, 0
+	}
+	return s.storySourceGen.Load(), s.storyIndexGen.Load()
+}
+
+// readObjectSnapshotFilteredCalls counts calls to ReadObjectSnapshotFiltered
+// so tests can prove a read path stays off the full-scope snapshot slot.
+var readObjectSnapshotFilteredCalls atomic.Uint64
+
+// ReadObjectSnapshotFilteredCalls reports how many ReadObjectSnapshotFiltered
+// calls this process has entered.
+func ReadObjectSnapshotFilteredCalls() uint64 {
+	return readObjectSnapshotFilteredCalls.Load()
 }
 
 type conditionalBatchKey struct{}
@@ -510,7 +583,11 @@ func (s *SQLStore) PutObject(ctx context.Context, obj Object) error {
 		}
 	}
 	if s.intercept != nil {
-		return s.intercept(ctx, []Object{obj}, nil)
+		if err := s.intercept(ctx, []Object{obj}, nil); err != nil {
+			return err
+		}
+		s.noteStoryWrite([]Object{obj})
+		return nil
 	}
 	// The header and the body are two statements, so every write is a
 	// transaction; a kind with derived keys is written with them in it.
@@ -526,6 +603,7 @@ func (s *SQLStore) PutObject(ctx context.Context, obj Object) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("objectgraph sql: put object: commit: %w", err)
 	}
+	s.noteStoryWrite([]Object{obj})
 	return nil
 }
 
@@ -750,6 +828,7 @@ func snapshotHeadersSQL(nKinds int) string {
 // Returned objects are sorted by canonical_id, matching ReadObjectSnapshot.
 
 func (s *SQLStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, computerID string, kinds []ObjectKind, keep func(kind ObjectKind, metadata json.RawMessage) bool) ([]Object, error) {
+	readObjectSnapshotFilteredCalls.Add(1)
 	if s == nil || s.db == nil {
 		return nil, fmt.Errorf("objectgraph sql: nil store")
 	}
@@ -1106,7 +1185,11 @@ func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondi
 		if len(conditions) > 0 {
 			ctx = withConditionalBatch(ctx)
 		}
-		return s.intercept(ctx, batch.Objects, batch.Edges)
+		if err := s.intercept(ctx, batch.Objects, batch.Edges); err != nil {
+			return err
+		}
+		s.noteStoryWrite(batch.Objects)
+		return nil
 	}
 	// The write transaction takes the database's write lock at BEGIN, so the
 	// condition check and the writes below are one atomic step.
@@ -1126,6 +1209,7 @@ func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondi
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("objectgraph sql: batch commit: %w", err)
 	}
+	s.noteStoryWrite(batch.Objects)
 	return nil
 }
 
@@ -2020,7 +2104,11 @@ func (s *SQLStore) DeleteObject(ctx context.Context, id string) error {
 			return err
 		}
 		obj.Tombstone = true
-		return s.intercept(ctx, []Object{obj}, nil)
+		if err := s.intercept(ctx, []Object{obj}, nil); err != nil {
+			return err
+		}
+		s.noteStoryDelete()
+		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -2034,6 +2122,7 @@ func (s *SQLStore) DeleteObject(ctx context.Context, id string) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("objectgraph sql: delete object: commit: %w", err)
 	}
+	s.noteStoryDelete()
 	return nil
 }
 

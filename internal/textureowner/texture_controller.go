@@ -251,14 +251,21 @@ func comparePassivatedTextureAuthority(a, b *passivatedTextureAuthority) int {
 // that generic reconciliation cannot stale/reactivate a foreign or ambiguous
 // candidate before the exact occurrence/run join is known.
 func (rt *Handler) validateOccurrenceReconciliationCandidates(ctx context.Context, doc types.Document, agentID, resolvedWorkID string, occurrence agentcore.TextureActorOccurrence) error {
-	runs, err := rt.Store.ListLifecycleRunsByChannel(ctx, doc.OwnerID, doc.ComputerID, doc.DocID, 0)
-	if err != nil {
-		return err
+	// Read the trajectory's runs through the trajectory index, never the
+	// full-kind channel scan that holds the snapshot slot on a Texture wake.
+	var runs []types.RunRecord
+	if trajectoryID := strings.TrimSpace(doc.TrajectoryID); trajectoryID != "" {
+		var err error
+		runs, err = rt.Store.ListLifecycleRunsByTrajectory(ctx, doc.OwnerID, doc.ComputerID, trajectoryID, 0)
+		if err != nil {
+			return err
+		}
 	}
 	var passivated []passivatedTextureAuthority
 	for i := range runs {
 		candidate := &runs[i]
 		if candidate.State != types.RunPassivated || candidate.AgentID != agentID || candidate.TrajectoryID != doc.TrajectoryID ||
+			strings.TrimSpace(candidate.ChannelID) != strings.TrimSpace(doc.DocID) ||
 			!isTextureAgentRevisionTaskType(metadataStringValue(candidate.Metadata, "type")) || metadataStringValue(candidate.Metadata, "doc_id") != doc.DocID {
 			continue
 		}
@@ -640,7 +647,13 @@ func (rt *Handler) reconcileAgentWakeLockedFor(ctx context.Context, doc types.Do
 			}
 		}
 		if initialWorkWake {
-			runs, runsErr := rt.Store.ListLifecycleRunsByChannel(ctx, ownerID, doc.ComputerID, docID, 0)
+			var runs []types.RunRecord
+			var runsErr error
+			if trajectoryID := strings.TrimSpace(doc.TrajectoryID); trajectoryID != "" {
+				runs, runsErr = rt.Store.ListLifecycleRunsByTrajectory(ctx, ownerID, doc.ComputerID, trajectoryID, 0)
+			} else {
+				runs, runsErr = rt.Store.ListLifecycleRunsByChannel(ctx, ownerID, doc.ComputerID, docID, 0)
+			}
 			if runsErr != nil {
 				return nil, fmt.Errorf("list initial lifecycle Texture runs: %w", runsErr)
 			}
@@ -651,6 +664,7 @@ func (rt *Handler) reconcileAgentWakeLockedFor(ctx context.Context, doc types.Do
 				// not stand down the open-work wake. This is the runtime_restarted
 				// restart gap: the interrupted run suppressed its own recovery.
 				if strings.TrimSpace(runs[i].AgentID) == textureAgentID &&
+					strings.TrimSpace(runs[i].ChannelID) == docID &&
 					runs[i].State.Active() &&
 					isTextureAgentRevisionTaskType(metadataStringValue(runs[i].Metadata, "type")) {
 					initialWorkWake = false
@@ -974,15 +988,20 @@ func (rt *Handler) reactivatePassivatedTextureRun(ctx context.Context, doc types
 	if ownerID == "" || docID == "" || textureAgentID == "" {
 		return nil, false, nil
 	}
-	runs, err := rt.Store.ListLifecycleRunsByChannel(ctx, ownerID, doc.ComputerID, docID, 0)
-	if err != nil {
-		return nil, false, fmt.Errorf("list passivated Texture runs: %w", err)
+	var runs []types.RunRecord
+	if trajectoryID := strings.TrimSpace(doc.TrajectoryID); trajectoryID != "" {
+		var err error
+		runs, err = rt.Store.ListLifecycleRunsByTrajectory(ctx, ownerID, doc.ComputerID, trajectoryID, 0)
+		if err != nil {
+			return nil, false, fmt.Errorf("list passivated Texture runs: %w", err)
+		}
 	}
 	var passivated []passivatedTextureAuthority
 	for i := range runs {
 		candidate := &runs[i]
 		if candidate.State != types.RunPassivated ||
 			strings.TrimSpace(candidate.TrajectoryID) != strings.TrimSpace(doc.TrajectoryID) ||
+			strings.TrimSpace(candidate.ChannelID) != docID ||
 			strings.TrimSpace(candidate.AgentID) != textureAgentID ||
 			!isTextureAgentRevisionTaskType(metadataStringValue(candidate.Metadata, "type")) ||
 			strings.TrimSpace(metadataStringValue(candidate.Metadata, "doc_id")) != docID {
