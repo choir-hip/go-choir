@@ -113,6 +113,8 @@ Measured in the repo (`grep` over the 91 top-level / 95 total non-test contracts
 2. **The Exact desktop owns `/`, `/p/...` and `#`-free app paths.** `routes`: `desk "/"`, `window "/p/:kind/*addr"`, and `story "/pub/texture/:slug"` with `render=request` so Exact's own `serve`/edge renders the same story document for the route; where the edge is the Go service, the Go renderer stays the single source and the Exact route is `client` (it adopts the server HTML as its first window). Either way **one renderer per URL**: no second article template.
 3. **Adoption, not replacement.** When the desktop loads on a `/pub/...` URL it opens that story as a window in the `desk` and keeps the URL; closing the window leaves `/` in history. A visitor without JS keeps the document.
 4. **Cards and the `choir` CLI** continue to read `export?format=html|txt|md`; nothing in the WIMP lens changes that API.
+**Built 2026-12-22, not deployed** (rule 1, for the Svelte desktop that still owns `/`): the proxy answers a signed-out `GET /pub/texture/<slug>` with the host shell plus the story's head tags and a `<noscript>` article taken from `renderPublicationHTML` ([change](../changes/2026-12-22-exact-web-proxy-route-and-pub-html.md)). `og:type`, `og:url` and the canonical link were already in that renderer's output (`ca9850bc0`). `/exact/` serves the Exact build beside it.
+
 5. **Checks that keep this honest** (slice W2): for three stories, `curl -s https://choir.news/pub/texture/<slug>` must contain the title, `og:title`, `og:url`, the canonical link and the article text with JavaScript disabled; a Playwright run with JavaScript enabled must find the same story as the focused window with the same `location.pathname`.
 
 ---

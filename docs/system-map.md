@@ -539,6 +539,11 @@ computer from its own release; signed-out visitors get a small host shell
 they see a landing page (a front page with a live prompt bar that asks the
 published stories through `GET /api/platform/publications/ask`, no model call,
 then the desktop below it).
+A signed-out `GET /pub/texture/<slug>` is that shell with the story's canonical
+link, OpenGraph tags and a `<noscript>` copy of the article written into it
+(`internal/proxy/public_texture_page.go`). The Exact Web build has a static
+route at `/exact/` beside the desktop (`internal/proxy/exact_web.go`); nothing
+installs a build there yet.
 The proxy answers platform routes and forwards other `/api/*` to the
 owner's computer with identity headers it alone sets. The `choir` CLI
 (about 55 commands, also a stdio MCP server) drives the same API [7]. Since

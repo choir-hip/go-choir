@@ -6,7 +6,7 @@ import type { Storage } from './app.contract.d.ts';
 import { accountGeneration, nativeLater, writeCurrent } from './api.ts';
 import { note as noteRecent } from './recent-pages.ts';
 import { canonicalShows } from './shows-youtube-model.ts';
-import { launchRoute, onWeb, ROUTE_TOPIC, showRoute, takePoppedRoute } from './web-route.ts';
+import { forgetShownRoute, launchRoute, onWeb, ROUTE_TOPIC, showRoute, takePoppedRoute } from './web-route.ts';
 
 export const PAGES_FILE = 'app:/data/open-pages-shared.json';
 export const RADIO = 'radio:';
@@ -254,5 +254,5 @@ export async function pagesPin(storage: Storage | undefined, rawAddress: string)
 }
 
 /** Sign-out and tests: only the radio stays; the file is removed by the account wipe. */
-export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; }
+export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
 export async function wipePages(storage: Storage | undefined): Promise<void> { forget(); await flushPages(); if (!storage) return; try { await storage.fs.rm(PAGES_FILE); } catch { /* absent */ } }

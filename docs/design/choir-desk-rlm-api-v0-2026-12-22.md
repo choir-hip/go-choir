@@ -128,12 +128,20 @@ EXACT2=<checkout> bun exact.mjs web-build --out dist
 EXACT2=<checkout> bun exact.mjs serve dist     # then http://127.0.0.1:8765/p/choir-desk
 ```
 
+On choir.news the proxy serves the `scripts/build-exact-web` output under
+`/exact/` from `PROXY_EXACT_WEB_ROOT` (default
+`/var/www/go-choir/exact-current`), with any page address answered by
+`shell.html`. No deploy step installs a build there yet, so it answers 404.
+
 The desk is also one tap from the menu: the mark, then Choir Desk.
 
 **Addresses** (`web-route.ts`, over `desk-layout.ts`'s codec; web only). The
-launch address is read from `#/p/...`, `?page=...` or the path, and the page in
-front is written back with `history.replaceState`; `popstate` brings the named
-page forward. Exact hides `location` and `history` from app code, so app.json's
+launch address is read from `#/p/...`, `?page=...` or the path below the
+deployment base (the document's `<base href>`), and the page in front is written
+back under that base: a change of page adds a history entry
+(`history.pushState`), the launch write and the write after Back or Forward
+replace; `popstate` brings the named page forward. A page with no readable
+address is written as the base itself. Exact hides `location` and `history` from app code, so app.json's
 `host.web.head` hands them over as `window.choirWeb`; native hosts never read
 it ([problem record](../problems/exact-web-hides-location-from-app-code-2026-12-22.md)).
 On a launch that names a page, the first-run offer waits for the next launch.
@@ -156,6 +164,8 @@ shell) and relays public `GET /api/...` reads to choir.news. Other methods get
 
 **The `/exact/` build:** `scripts/build-exact-web --out DIR` builds a copy of the
 app with base `/exact/` and without the two Google sign-in grants. It has not
-been deployed or tried in a browser under `/exact/`.
+been deployed. On 2026-12-22 it was tried locally under `/exact/`, served by the
+proxy's handler to a headless Chromium with no API behind it: deep link, page
+changes, Back, Forward and reload stayed under `/exact/`.
 
 On web the radio's Play control is still drawn and plays nothing.

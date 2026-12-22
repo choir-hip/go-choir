@@ -4,7 +4,7 @@
 #   scripts/build-exact-web [--out DIR]                  the /exact/ site
 #   scripts/build-exact-web [--out DIR] --local ORIGIN   a site at / whose API is ORIGIN (scripts/exact-web-local)
 #
-# The build runs on a temporary copy of mobile/, so no tracked file is changed. The /exact/ build sets
+# The build runs on a temporary copy of mobile/ and writes nothing into the checkout. The /exact/ build sets
 # host.web.base and drops the two Google sign-in grant lines (app.ts) from that copy only; it fails if
 # either line is not exactly as expected. EXACT2 names the Exact checkout.
 set -eu
@@ -27,7 +27,6 @@ mkdir -p "$(dirname "$OUT")"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/build-exact-web.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 trap 'exit 130' INT TERM
-"$ROOT/mobile/scripts/gen-build-info.sh"
 mkdir -p "$WORK/mobile/AutoradioLab"
 rsync -a --exclude node_modules --exclude target --exclude 'dist*' --exclude .exact --exclude '*.xcframework' \
   "$ROOT/mobile/AutoradioLab/" "$WORK/mobile/AutoradioLab/"
@@ -59,6 +58,7 @@ PY
 fi
 ln -s "$EXACT2" "$WORK/mobile/.exact-src"
 APP="$WORK/mobile/AutoradioLab"
+BUILD_INFO_OUT="$APP/build-info.gen.ts" "$ROOT/mobile/scripts/gen-build-info.sh"   # the commit of $ROOT, written into the copy
 
 if [ -z "$LOCAL" ]; then
   /usr/bin/python3 -I - "$APP" <<'PY'

@@ -80,6 +80,11 @@ type Config struct {
 	// requests. Authenticated computer surface comes from the guest.
 	PlatformShellRoot string
 
+	// ExactWebRoot is the installed Exact Web build served under /exact/
+	// (scripts/build-exact-web). With no build there, /exact/ is 404 and the
+	// rest of the site is unaffected.
+	ExactWebRoot string
+
 	// AllowDirectAutoputerForTests permits package tests to exercise proxying
 	// without constructing a vmctl service. Production configuration never sets
 	// this field; served routes otherwise fail closed without D-ROUTE authority.
@@ -172,6 +177,7 @@ func LoadConfig() (*Config, error) {
 		MaildURL:                  envOr("PROXY_MAILD_URL", DefaultMaildURL),
 		AuthDBPath:                os.Getenv("PROXY_AUTH_DB_PATH"),
 		PlatformShellRoot:         envOr("PROXY_PLATFORM_SHELL_ROOT", "/var/www/go-choir/frontend-current"),
+		ExactWebRoot:              envOr("PROXY_EXACT_WEB_ROOT", "/var/www/go-choir/exact-current"),
 		ExpandPublic:              strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_EXPAND_PUBLIC")), "on"),
 		ObjectGraphInternalAuth:   objectGraphInternalAuthFromEnv(),
 	}

@@ -211,6 +211,10 @@ type Handler struct {
 	shellMu    sync.Mutex
 	shellCache map[string]shellEntry
 
+	// publicPageTimeout is how long a public story page waits for the story;
+	// zero is publicTexturePageDeadline.
+	publicPageTimeout time.Duration
+
 	cfg          *Config
 	pubKey       ed25519.PublicKey
 	reverseProxy *httputil.ReverseProxy

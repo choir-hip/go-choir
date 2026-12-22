@@ -32,7 +32,7 @@
     },
     "web": {
       "head": [
-        { "script": { "text": "window.choirWeb={href:()=>location.href,replace:(u)=>history.replaceState(history.state,'',u),onPop:(f)=>addEventListener('popstate',()=>f())}" } }
+        { "script": { "text": "window.choirWeb={href:()=>location.href,replace:(u)=>history.replaceState(history.state,'',u),push:(u)=>history.pushState(null,'',u),base:()=>document.querySelector('base[href]')?new URL(document.baseURI).pathname:'/',onPop:(f)=>addEventListener('popstate',()=>f())}" } }
       ]
     },
     "android": {}
