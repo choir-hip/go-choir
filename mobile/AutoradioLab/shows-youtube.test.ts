@@ -117,17 +117,17 @@ describe('Y2 the links that never open', () => {
 describe('Y3 the official forms', () => {
   test('the embed URL and the watch link', () => {
     const p = Y.parseYouTubeUrl(`https://youtu.be/${ID}?t=1m30s`)!;
-    expect(p.embedUrl).toBe(`https://www.youtube.com/embed/${ID}?playsinline=1&controls=1&enablejsapi=1&rel=0&start=90`);
+    expect(p.embedUrl).toBe(`https://www.youtube.com/embed/${ID}?playsinline=1&controls=1&enablejsapi=1&rel=0&fs=1&autoplay=1&start=90`);
     expect(p.watchUrl).toBe(`https://www.youtube.com/watch?v=${ID}&t=90s`);
   });
   test('a start of zero: start=0 in the embed, no t= in the watch link', () => {
     const p = Y.parseYouTubeUrl(`https://www.youtube.com/shorts/${ID}`)!;
-    expect(p.embedUrl).toBe(`https://www.youtube.com/embed/${ID}?playsinline=1&controls=1&enablejsapi=1&rel=0&start=0`);
+    expect(p.embedUrl).toBe(`https://www.youtube.com/embed/${ID}?playsinline=1&controls=1&enablejsapi=1&rel=0&fs=1&autoplay=1&start=0`);
     expect(p.watchUrl).toBe(`https://www.youtube.com/watch?v=${ID}`);
   });
   test('the page has no other way to build a player address', () => {
     expect(Y.embedUrl('x')).toBeNull(); expect(Y.watchUrl('x', 5)).toBeNull();
-    expect(Y.embedUrl(ID, 3.9)).toBe(`https://www.youtube.com/embed/${ID}?playsinline=1&controls=1&enablejsapi=1&rel=0&start=3`);
+    expect(Y.embedUrl(ID, 3.9)).toBe(`https://www.youtube.com/embed/${ID}?playsinline=1&controls=1&enablejsapi=1&rel=0&fs=1&autoplay=1&start=3`);
   });
 });
 
@@ -301,7 +301,7 @@ describe('Y8 the video page and the paste field', () => {
   test('a good address answers the player facts and is recorded', async () => {
     const v = await open(ID, 90);
     expect(v.status).toBe('ready'); expect(v.videoId).toBe(ID); expect(v.startSec).toBe(90);
-    expect(v.embedUrl).toBe(`https://www.youtube.com/embed/${ID}?playsinline=1&controls=1&enablejsapi=1&rel=0&start=90`);
+    expect(v.embedUrl).toBe(`https://www.youtube.com/embed/${ID}?playsinline=1&controls=1&enablejsapi=1&rel=0&fs=1&autoplay=1&start=90`);
     expect(v.watchUrl).toBe(`https://www.youtube.com/watch?v=${ID}&t=90s`); expect(v.message).toBe('');
     expect(stored().items[0]).toMatchObject({ id: ID, start: 90 });
   });
@@ -581,7 +581,7 @@ describe('Y12 the podcast home', () => {
 //     handle is read from a return address, an error code is a sentence, a handle with no start is refused, Not this one drops it.
 //  L5 disconnect empties the memory first, posts `{}`, and a failure is told plainly.
 //  L6 sign-out and an account change empty every bit of it, and an answer in flight is dropped; nothing of Google is written to a file or kept by the phone.
-//  L7 the pages: no line or border, the iframe is hatched `youtube`, the native hook is eight lines, platform-only, and sets exactly the two flags.
+//  L7 the pages: no line or border, the iframe is hatched `youtube`, the native hook is eight lines, platform-only, and sets exactly the three flags.
 type Hit = { method: string; path: string; query: Record<string, string>; body: unknown; auth: string };
 const hits: Hit[] = [];
 type Answer = { status: number; body?: unknown };
@@ -966,14 +966,14 @@ describe('L7 the pages, and the native hook', () => {
     expect(JSON.parse(src('app.json')).hatches).toEqual({ youtube: ['ios'] });
     expect(podcasts.split('\n').filter((l) => !l.trim().startsWith('//') && /\bhatch="/.test(l)).length).toBe(1);
   });
-  test('the native hook: iOS WebKit only, the one hatch word, exactly the two flags, and nothing else', () => {
+  test('the native hook: iOS WebKit only, the one hatch word, exactly the three flags, and nothing else', () => {
     const t = swift();
     expect(t).toMatch(/platform-only/); expect(t).toMatch(/#if os\(iOS\) && canImport\(WebKit\)/);
     expect(t).toContain('override func elementConfiguration(_ element: ExactElement, _ configuration: AnyObject)');
     expect(t).toContain('element.hatch?.name == "youtube"'); expect(t).toContain('configuration as? WKWebViewConfiguration');
     expect(t).toContain('cfg.allowsInlineMediaPlayback = true'); expect(t).toContain('cfg.allowsPictureInPictureMediaPlayback = true');
     const flags = [...t.matchAll(/cfg\.(\w+) =/g)].map((m) => m[1]).sort();
-    expect(flags).toEqual(['allowsInlineMediaPlayback', 'allowsPictureInPictureMediaPlayback']);
+    expect(flags).toEqual(['allowsInlineMediaPlayback', 'allowsPictureInPictureMediaPlayback', 'mediaTypesRequiringUserActionForPlayback']);
     expect(t.split('\n').filter((l) => l.trim() !== '' && !l.trim().startsWith('//')).length).toBeLessThanOrEqual(18);
     expect(t).not.toMatch(/URLSession|userContentController|WKUserScript|evaluateJavaScript|AVAudioSession|googlevideo/);
     expect(readFileSync(new URL('./modules/apple/ModelsEntry.swift', import.meta.url), 'utf8')).toMatch(/final class ModelsModule: YouTubeEmbedModule \{/);
@@ -1282,6 +1282,26 @@ describe('F10 the account\'s state is the account\'s', () => {
     for (const action of ['action signOut', 'action finishAuth']) {
       const start = acct.indexOf(action), next = acct.indexOf('\n  action ', start + 10), body = acct.slice(start, next === -1 ? undefined : next);
       for (const reset of ['ytLink = ""', 'ytSearchTerm = ""', 'ytSearchPages = 1', 'ytSubFilter = ""', 'ytLatestTick = 0', 'ytPlayNoteFor = ""']) expect(body, action + reset).toContain(reset);
+    }
+  });
+});
+
+// Single-tap playback, failure list: A1 opening a video (or a video going on air) needs a second tap inside the player: the address asks for autoplay and the web view lets media start by itself.
+// A2 the way to Picture in Picture is not said, or is drawn over the player: one line below the frame, on iOS only.
+describe('A1 A2 single-tap playback', () => {
+  test('A1 the player address autoplays and allows full screen; autoplay can be left off', () => {
+    expect(Y.embedUrl(ID)).toContain('&fs=1&autoplay=1&');
+    expect(Y.embedUrl(ID, 0, false)).toContain('&fs=1&autoplay=0&');
+  });
+  test('A1 the web view starts media without a second tap', () => {
+    expect(src('modules/apple/YouTubeEmbedModule.swift')).toContain('cfg.mediaTypesRequiringUserActionForPlayback = []');
+  });
+  test('A2 one hint under each player, iOS only, never over it', () => {
+    for (const [file, id] of [['radio.contract', 'radio-youtube-pip-hint'], ['podcasts.contract', 'youtube-pip-hint']] as const) {
+      const t = src(file), at = t.indexOf(`testId="${id}"`);
+      expect(at).toBeGreaterThan(t.indexOf('iframe src='));
+      expect(t.slice(t.lastIndexOf('\n', t.lastIndexOf('\n', at) - 1), at)).toContain('if simplexOn');
+      expect(t.slice(t.lastIndexOf('\n', at), at)).not.toMatch(/position=|z-index/);
     }
   });
 });

@@ -210,12 +210,13 @@ final class RadioPiPAVKitSurface: NSObject, RadioPiPSurface, @preconcurrency AVP
         }
         guard let window = Self.activeKeyWindow() else { return false }
         guard let layer else { return false }
-        let view = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        // A real 16:9 presentation frame, behind the app's own content (never seen): AVKit presents from a laid-out, visible layer.
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
         view.backgroundColor = .clear
         view.isUserInteractionEnabled = false
         view.clipsToBounds = true
         view.layer.addSublayer(layer)
-        window.addSubview(view)
+        window.insertSubview(view, at: 0)
         layer.frame = view.bounds
         window.layoutIfNeeded()
         hostView = view
@@ -522,8 +523,9 @@ public final class RadioPiPController {
         return !observationProvider().playing
     }
 
+    /// AVKit asks before it reports PiP possible, so a pending track answers too: `.invalid` means "no content" and the start never happens.
     public func playbackTimeRange() -> CMTimeRange {
-        guard state.active else { return .invalid }
+        guard state.active || state.pending else { return .invalid }
         let host = hostTime()
         let obs = observationProvider()
         let position = max(0, clock.mediaTime(atHost: host))

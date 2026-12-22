@@ -14,11 +14,11 @@ export type RadioFacts = {
   at: number; sheet: string; playing: boolean; sentence: string; progress: number;
   ready: boolean; onAir: boolean; waiting: boolean; remoteAudio: boolean; remoteElapsed: number; spokenElapsed: number; spokenDuration: number; speed: number; remoteDuration: number; wants: boolean; message: string; notice: string; writing: boolean; dry: boolean;
   /** The title and route of the programme on air (the headline being read and the story it is); "" when none. */
-  airTitle: string; airRoute: string; publishedAt: number; versionRoutes: string[]; versionNumbers: number[]; stale: string[]; takeTranscript: string; takeRecord: string;
+  airTitle: string; airRoute: string; publishedAt: number; versionRoutes: string[]; versionNumbers: number[]; stale: string[]; takeTranscript: string; takeRecord: string; pipArt?: boolean;
 };
 export const EMPTY_FACTS: RadioFacts = {
   at: 0, sheet: '', playing: false, sentence: '', progress: 0, ready: false, onAir: false, waiting: false, remoteAudio: false, remoteElapsed: 0, spokenElapsed: 0, spokenDuration: 0, speed: 1, remoteDuration: 0, wants: false, message: '', notice: '', writing: false, dry: false,
-  airTitle: '', airRoute: '', publishedAt: 0, versionRoutes: [], versionNumbers: [], stale: [], takeTranscript: '', takeRecord: '',
+  airTitle: '', airRoute: '', publishedAt: 0, versionRoutes: [], versionNumbers: [], stale: [], takeTranscript: '', takeRecord: '', pipArt: false,
 };
 
 const obj = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -70,7 +70,7 @@ export function radioPage(rawFacts: unknown, rawBar: unknown, rawEntries: unknow
     barState: b.state, heardWords: b.text,
     playing: f.playing === true,
     sentence: str(f.sentence), progress: num(f.progress),
-    remoteAudio: remote, elapsedLabel: remote ? clockLabel(elapsed) : '', remainingLabel: remote && duration > 0 ? '-' + clockLabel(Math.max(0, duration - elapsed)) : '',
+    remoteAudio: remote, pipArt: f.pipArt === true, elapsedLabel: remote ? clockLabel(elapsed) : '', remainingLabel: remote && duration > 0 ? '-' + clockLabel(Math.max(0, duration - elapsed)) : '',
     message: str(f.message), notice: str(f.notice), writing: f.writing === true, dry: f.dry === true, wants: f.wants === true,
     published: at > 0 && published > 0 ? relative(published * 1000, at * 1000) : '',
     spokenElapsed: Math.max(0, num(f.spokenElapsed)), spokenDuration: Math.max(0, num(f.spokenDuration)), speed, stale: strs(f.stale), versions,

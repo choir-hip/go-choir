@@ -91,7 +91,7 @@ export async function radioPiPToggle(storage: never, native: never, theme: PiPTh
   const started = await port.start(plan);
   // AVKit confirms presentation asynchronously (`state.active` turns true from `surfaceDidStart`): acceptance is
   // `supported` with no start error, not an optimistic `active` from the bridge call.
-  if (!started.supported || started.error !== '') { resetPiPLocal(); return { ok: false, message: started.error || 'Picture in Picture could not start.' }; }
+  if (!started.supported || started.error !== '') { resetPiPLocal(); return { ok: false, message: started.error && started.error !== 'failed' ? started.error : 'Picture in Picture could not start.' }; }
   pipLocal.activeDesired = true;
   pipLocal.lastKey = planKey(plan);
   pipLocal.lastSeconds = plan.seconds;

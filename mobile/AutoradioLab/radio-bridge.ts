@@ -43,7 +43,8 @@ import { seamNet } from './takes.ts';
 import { clock, now as clockNow } from './clock.ts';
 import { ensureClipRecord, clipRecordFor, heldClips, type Clip } from './clips.ts';
 import { recordCache, recordPlayback } from './telemetry.ts';
-import { radioPiPStop, stopPiPForWipe } from './pip-bridge.ts';
+import { radioPiPStop, stopPiPForWipe, takePublished } from './pip-bridge.ts';
+import { resolvePiPPlan } from './pip-plan.ts';
 import { decodeEntry, decodeSheet, onAirEntry, type Entry, type Sheet } from './runsheet-model.ts';
 import type { Storage as RunStorage } from './runsheet-store.ts';
 import type { RadioFacts } from './radio-page.ts';
@@ -883,8 +884,14 @@ export async function radioPageFacts(storage: Store | undefined, native: NativeR
   const airObj = obj(air);
   const handedText = str(airObj.handedText) || (airEntry && r.rt.restored ? r.rt.handed(airEntry.id).text : '');
   const spokenDuration = !v.audio && airEntry ? r.rt.spokenDuration1x(airEntry.id, handedText) : 0;
+  // Would the player's Picture in Picture hold a picture (the same plan and privacy rules it draws from)? Episode art is not on the stage.
+  const airRaw = obj(airEntry);
+  const pipArt = !!airEntry && resolvePiPPlan({ entry: {
+    id: airEntry.id, kind: airEntry.kind, sourceRef: airEntry.source?.ref, sourceUrl: airEntry.source?.ref, privacy: airRaw.privacy,
+    published: airEntry.kind === 'take' ? takePublished(airRaw, take) : undefined, image_url: airRaw.image_url, artworkUrl: r.rt.deckItemFor(airEntry.id)?.artwork,
+  } }).artworkUrl !== '';
   return {
-    at: clock.ms / 1000, sheet: sheetText(sheet), playing: v.playing, sentence: v.audio ? '' : now.sentence, progress: v.audio ? v.fraction : now.progress,
+    pipArt, at: clock.ms / 1000, sheet: sheetText(sheet), playing: v.playing, sentence: v.audio ? '' : now.sentence, progress: v.audio ? v.fraction : now.progress,
     ready: r.rt.restored || sheet.entries.length > 0 || storage === undefined, onAir: r.rt.restored ? v.onAir : airEntry !== undefined, waiting: v.waiting, remoteAudio: r.rt.restored ? v.audio : (airEntry ? audioSpec(airEntry) !== undefined : false), remoteElapsed: v.elapsed, spokenElapsed: v.spokenElapsed, spokenDuration, speed: r.rt.speed(), remoteDuration: v.duration, wants: r.rt.director.wants, message: v.message, notice: v.notice, writing: v.writing, dry: v.dry,
     airTitle: prog.title, airRoute: route, publishedAt: published, versionRoutes: versions.map(([k]) => k), versionNumbers: versions.map(([, n]) => n),
     stale: r.rt.restored ? r.rt.store.ahead().filter((e) => r.rt.store.isStale(e)).map((e) => e.id) : [], takeTranscript: take?.transcript ?? '', takeRecord: take?.record?.summary ?? '',

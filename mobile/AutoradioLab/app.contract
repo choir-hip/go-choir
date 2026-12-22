@@ -500,6 +500,7 @@ component Autoradio
     pips
     radioPipToggle
     radioPipStop
+    pipNote
     radioAll
     whyFor
     heardOpen

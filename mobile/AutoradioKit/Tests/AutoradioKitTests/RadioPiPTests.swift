@@ -276,6 +276,21 @@ final class RadioPiPTests: XCTestCase {
         _ = c.stop()
     }
 
+    // AVKit reads the time range before it reports PiP possible: a pending track must answer a real range, not `.invalid` ("no content").
+    func testPendingTrackAnswersAValidTimeRangeToAVKit() {
+        let fake = FakePiPSurface()
+        fake.signalsStart = false
+        var obs = RadioPiPAudioObservation(); obs.item = "e-1"; obs.why = "playing"; obs.playing = true; obs.seconds = 12; obs.duration = 120
+        let c = RadioPiPController(supported: { true }, surfaceFactory: { owner in fake.owner = owner; return fake }, observation: { obs }, automaticTicking: false)
+        c.hostTime = { 100 }
+        XCTAssertFalse(c.playbackTimeRange().isValid, "no track, no content")
+        XCTAssertTrue(c.start(plan: makePlan()).pending)
+        XCTAssertTrue(c.playbackTimeRange().isValid)
+        XCTAssertEqual(c.playbackTimeRange().duration.seconds, 120, accuracy: 0.5)
+        _ = c.stop()
+        XCTAssertFalse(c.playbackTimeRange().isValid)
+    }
+
     // C1 closing PiP via X delivers setPlaying(false) just before willStop: audio must not pause.
     func testClosingPiPDoesNotPauseAudioWhileStandalonePauseAfterDelayDoes() async throws {
         func makeController(_ transport: @escaping @MainActor (Bool) -> Void) -> (RadioPiPController, FakePiPSurface) {

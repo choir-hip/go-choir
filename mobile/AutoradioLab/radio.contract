@@ -132,6 +132,7 @@ component TransportDeck
     radioToggleSpeed: action
     pips: PiPState
     radioPipToggle: action
+    pipNote: string
   derive playLabel = rp.playing ? "Pause the radio" : "Play the radio"
   derive pipOn = pips.active or pips.pending
   view
@@ -169,10 +170,13 @@ component TransportDeck
           column min-height=44 align-items="center" justify-content="center" gap=2
             text `${speedShown}×` font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent font-variant-numeric="tabular-nums"
       // Universal Radio Picture-in-Picture: a borderless typographic action beside transport, shown only where the host reports support.
-      if pips.supported and rp.videoEmbedUrl == ""
+      // Only where there is a picture to show (the stage's slide, or episode art held for the player), or a window already open to close.
+      if pips.supported and rp.videoEmbedUrl == "" and (pipOn or (rp.onAir and (rp.slideUrl != "" or rp.pipArt)))
         button press=radioPipToggle testId="radio-pip-toggle" appearance="none" min-height=44 flex-shrink=0 aria-label=(pipOn ? "Close Picture in Picture" : "Show Picture in Picture")
           row min-height=44 align-items="center" padding="0px 6px"
             text (pipOn ? "Close PiP" : "Picture in Picture") font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=(pipOn ? th.accent : th.fg)
+      if pipNote != ""
+        text pipNote width="100%" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-pip-notice"
 
 component RadioPage
   inject
@@ -338,6 +342,8 @@ component RadioPage
                           // inline and picture-in-picture flags): mounted only while this page is in front, so leaving it stops the video; nothing is laid over it, and the radio's picture in picture yields to YouTube's.
                           if rp.onAir and rp.videoEmbedUrl != "" and pg.top == "radio:"
                             iframe src=rp.videoEmbedUrl title="YouTube video player" width="100%" height=240 testId="radio-youtube-player" hatch="youtube"
+                            if simplexOn
+                              text "Picture in Picture: swipe home while it plays, or go full screen." font-family=th.fontLabel font-size="-exact-caption1" color=th.muted testId="radio-youtube-pip-hint"
                             // Next (the transport below) goes on to the next queued segment; the link is YouTube's own page for a video that will not play here.
                             StageAction(label="Open in Safari / YouTube", press=ytOpenRadioVideo, testId="radio-youtube-open", ariaLabel="Open in Safari / YouTube")
                           else if rp.videoEmbedUrl != ""

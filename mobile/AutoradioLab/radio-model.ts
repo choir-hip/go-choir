@@ -37,6 +37,8 @@ export type PageInfo = {
   videoEmbedUrl: string; videoWatchUrl: string; videoChannel: string;
   /** The story artwork held in the front for the entry on air and the stories it was built on, paced by the segment's progress; no request is made to find it. */
   slides: RadioSlide[]; slideIndex: number; slideUrl: string; slideAlt: string; slideCredit: string; slideCount: number;
+  /** A picture is held for the player on this segment (episode art): Picture in Picture has something to show. */
+  pipArt: boolean;
 };
 
 /** The story artwork of the held front, keyed by canonical pub address (normalized bare route). No network. */
@@ -74,7 +76,7 @@ export type PageInput = {
   /** 0...1 through the entry on air. */
   progress?: number;
   /** Remote audio's own labels ("1:12", "-3:40"); the entry is not spoken. */
-  remoteAudio?: boolean; spokenElapsed?: number;
+  remoteAudio?: boolean; spokenElapsed?: number; pipArt?: boolean;
   /** True 1.0x spoken duration from the handed text + measured block audio (seconds); overrides stale/missing `air.est_seconds`. */
   spokenDuration?: number;
   /** Active playback speed (0.5..3, default 1.0) used to scale spoken elapsed/remaining to honest wall-clock listening time. */
@@ -321,7 +323,7 @@ export function make(i: PageInput): PageInfo {
     why: '', forecast: '', canWhy: false, cannotSpeak: '', action: '', heardWords: '', greeting: '', ahead: [], aheadMore: 0, writing, emptyNote: '', notice,
     heard: [], builtOn: [], related: [], nextHeight: 64, heardHeight: 52, canPlay: true, takePublisher: '', takeID: '', takeTranscript: '', takeRecord: '',
     videoEmbedUrl: '', videoWatchUrl: '', videoChannel: '',
-    slides: [], slideIndex: 0, slideUrl: '', slideAlt: '', slideCredit: '', slideCount: 0,
+    slides: [], slideIndex: 0, slideUrl: '', slideAlt: '', slideCredit: '', slideCount: 0, pipArt: false,
   };
 
   // the on-air card
@@ -340,6 +342,7 @@ export function make(i: PageInput): PageInfo {
     o.openLabel = openLabelFor(o.openAddress);
     o.liveQuote = liveQuoteOf(air, o.title);
     const video = videoOf(air);
+    o.pipArt = !video && i.pipArt === true;
     if (video) { o.videoEmbedUrl = video.embedUrl; o.videoWatchUrl = video.watchUrl; o.videoChannel = video.channel; o.playing = true; o.canPlay = false; }       // the player is YouTube's: it plays while it is on the stage
     if (air.kind === 'take') {
       o.takePublisher = air.source?.label ?? '';

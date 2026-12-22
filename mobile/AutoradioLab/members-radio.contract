@@ -26,7 +26,12 @@ members Autoradio
   task pipSyncDrive when pipSync.ok and pipLive key=pipLive
     every(500, pipSyncTick)
   mutation pipm as shape SettingsAck refreshes pips, rpulse
+  // Why the window did not open (the bridge's answer, or native's later reason), said under the transport for the segment that asked.
+  state pipNoteFor = ""
+  derive pipAckNote = match pipm { case some(a) => a.message, case none => "" }
+  derive pipNote = pipNoteFor == rp.title and pipLive == false ? (pipAckNote != "" ? pipAckNote : (pips.error != "" and pips.error != "failed" ? pips.error : "")) : ""
   action radioPipToggle
+    pipNoteFor = rp.title
     send pipm = radioPiPToggle(ds, rair, th.paper, th.paper2, th.fg, th.accent, th.underpaintingGlow)
   action radioPipStop
     send pipm = radioPiPStop("")

@@ -164,3 +164,5 @@ shape RadioPageInfo
   slideAlt: string
   slideCredit: string
   slideCount: number
+  // A picture is held for the player on this segment (episode art), so Picture in Picture has something to show without a stage slide.
+  pipArt: bool

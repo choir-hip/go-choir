@@ -3,6 +3,8 @@
 //  V1 a single-story on-air segment shows that story's imageUrl/imageAlt/imageCredit from the held front.
 //  V2 a multi-story segment (builtOn with three stories) deduplicates and walks slideIndex 0 -> 1 -> 2 as progress moves 0.1 -> 0.5 -> 0.85.
 //  V3 only valid https artwork is accepted (http, data, malformed rejected); a YouTube video suppresses the visual stage; no image means no slide.
+//  P1 the Picture in Picture button shows on an audio-only segment with no picture, or with nothing on air; it must need a slide, episode art or an already open window.
+//  P2 a failed start says nothing: the native or bridge reason must reach the page, only for the segment that asked, and never while the window is open.
 //  V4 radio-types.contract carries the slide shape and fields; radio.contract draws the square-cornered 16:9 plate and metadata only when a slide exists.
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -139,5 +141,30 @@ describe('V4 contract shapes and stage', () => {
     expect(radio).toContain('text rp.slideCredit');
     expect(radio).toContain('`${rp.slideIndex + 1} / ${rp.slideCount}`');
     expect(radio).toContain('key=visualKey');
+  });
+});
+
+describe('P1 P2 the Picture in Picture button and its note', () => {
+  const radio = src('radio.contract');
+  const members = src('members-radio.contract');
+  test('P1 the button needs a picture on the stage or held for the player, or an open window', () => {
+    expect(radio).toContain('if pips.supported and rp.videoEmbedUrl == "" and (pipOn or (rp.onAir and (rp.slideUrl != "" or rp.pipArt)))');
+  });
+  test('P1 pipArt is the player-held picture: true only when the facts say so, never for a video or an empty air', () => {
+    const air = entry('a', { kind: 'episode', state: 'on_air', title: 'Episode' });
+    expect(make({ sheet: sheetOf([air]), now: NOW }).pipArt).toBe(false);
+    expect(make({ sheet: sheetOf([air]), now: NOW, pipArt: true }).pipArt).toBe(true);
+    expect(make({ sheet: sheetOf([]), now: NOW, pipArt: true }).pipArt).toBe(false);
+    const v = { ...(videoEntry({ videoId: 'dQw4w9WgXcQ', title: 'A video', channel: 'C', startSec: 0, estSeconds: 0 }) as Entry), state: 'on_air' as const };
+    expect(make({ sheet: sheetOf([v]), now: NOW, pipArt: true }).pipArt).toBe(false);
+    expect(radioPage({ ...EMPTY_FACTS, ready: true, onAir: true, sheet: JSON.stringify(sheetOf([air])), pipArt: true, at: NOW }).pipArt).toBe(true);
+    expect(src('radio-types.contract')).toMatch(/\n  pipArt: bool\n/);
+  });
+  test('P2 the reason reaches the page, for the segment that asked, while the window is closed', () => {
+    expect(members).toContain('derive pipAckNote = match pipm { case some(a) => a.message, case none => "" }');
+    expect(members).toContain('derive pipNote = pipNoteFor == rp.title and pipLive == false ? (pipAckNote != "" ? pipAckNote : (pips.error != "" and pips.error != "failed" ? pips.error : "")) : ""');
+    expect(members).toMatch(/action radioPipToggle\n\s+pipNoteFor = rp\.title\n\s+send pipm/);
+    expect(radio).toContain('testId="radio-pip-notice"');
+    expect(src('app.contract')).toMatch(/\n\s+pipNote\n/);
   });
 });

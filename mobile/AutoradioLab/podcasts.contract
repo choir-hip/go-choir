@@ -568,6 +568,7 @@ component YouTubeVideoPage
     ytPlayVideo: action
     ytQueueVideo: action
     ytPlayNote: string
+    simplexOn: bool
   props
     address: string
     title: string
@@ -578,6 +579,8 @@ component YouTubeVideoPage
       if pg.top == address
         if ytVideo.status == "ready"
           iframe src=ytVideo.embedUrl title="YouTube video player" width="100%" height=240 testId="youtube-player" hatch="youtube"
+          if simplexOn
+            text "Picture in Picture: swipe home while it plays, or go full screen." font-family=th.fontLabel font-size="-exact-caption1" color=th.muted testId="youtube-pip-hint"
         if ytVideo.status == "invalid"
           EmptyState(message=ytVideo.message, detail="", testId="youtube-invalid")
         if ytVideo.status == ""

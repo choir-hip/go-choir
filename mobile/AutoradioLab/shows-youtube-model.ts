@@ -36,10 +36,10 @@ export function parseStart(raw: string | undefined): number {
   return clampStart(Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0));
 }
 
-/** The official player's address for a validated id: YouTube's own embed, inline, with its controls. */
-export function embedUrl(videoId: string, startSec = 0): string | null {
+/** The official player's address for a validated id: YouTube's own embed, inline, with its controls and full screen, playing as it loads (the web view allows that: YouTubeEmbedModule.swift). */
+export function embedUrl(videoId: string, startSec = 0, autoplay = true): string | null {
   if (!isVideoId(videoId)) return null;
-  return `https://www.youtube.com/embed/${videoId}?playsinline=1&controls=1&enablejsapi=1&rel=0&start=${clampStart(startSec)}`;
+  return `https://www.youtube.com/embed/${videoId}?playsinline=1&controls=1&enablejsapi=1&rel=0&fs=1&autoplay=${autoplay ? 1 : 0}&start=${clampStart(startSec)}`;
 }
 /** The page on YouTube itself (a restricted embed, a player that cannot picture-in-picture): the canonical link, at the same second. */
 export function watchUrl(videoId: string, startSec = 0): string | null {
