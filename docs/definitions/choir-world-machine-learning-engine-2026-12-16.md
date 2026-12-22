@@ -162,8 +162,8 @@ stations:
     class: orange
     review: one seat
     depends_on: [WM5, WM6]
-    carrier: origin/main b427430de (Slice 1a) + a509c9f9f / a8a9dd8f1 (train-slice1b-slice2, Main CI 50987121215, live on Node B)
-    status: landed
+    carrier: origin/main b427430de (Slice 1a) + a509c9f9f / a8a9dd8f1 (train-slice1b-slice2, Main CI 50987121215, proved live on Node B)
+    status: proved
   - id: WM10
     name: Four-Stroke Capture Router, 1-Source Host Search, Corpus-First Texture & LearningRecord (Slice 3)
     scope: 'Make every intelligence-spending decision a calibrated forecast before expenditure. Unify Law L9 provenance across admission and story_publish.go; wire Store B capture_ready.go; turn capture_router.go into the sole deterministic router with pooled Beta posteriors (p0, ps, pm, pd, pp) and uplift-ranked crash-safe loop-proof 1-source host corroboration search (0 LLM); draft Texture corpus-first from EvidencePacket and gate Research casts on explicit unresolved-gap forecasts; isolate texture: in its own dispatcher lane; restore RecordNewsroomGroundForecast; emit append-only LearningRecord over existing commitment records; cut capture_arrival.go over off legacy management_task intake and drain queued tasks via SupersedeLegacyIntakeTasks.'
@@ -363,7 +363,7 @@ receipts:
       - docs/changes/2026-12-21-event-layer-recall-l9-shadow-router-and-wm-bundle-batch.md
       - docs/calibration/claims/20261222T0608Z-train-slice1b-slice2-clears-snapshot-timeouts-and-raises-recall.md
     rollback_ref: revert a8a9dd8f1, a509c9f9f and b427430de
-    disposition: 'landed & deployed — Seat 2 CLEAR on b427430de (Main CI 50978750578), Seat 1 rev2 CLEAR on a509c9f9f, Seat 2 rev2 CLEAR on a8a9dd8f1, Lane CI 50983925134 + Main CI 50987121215 green (Node B + Node A); post-deploy scripts/check-live-paper-health exit 0 (LIVE PAPER HEALTH: OK, 0 open alerts, 0 read-pool waits since boot, 0 load worldmachine scope timeouts, 0 OOM kills, RSS 2.17 GiB); minute-10+ soak proof pending at 06:33Z.'
+    disposition: 'proved — Seat 2 CLEAR on b427430de (Main CI 50978750578), Seat 1 rev2 CLEAR on a509c9f9f, Seat 2 rev2 CLEAR on a8a9dd8f1, Lane CI 50983925134 + Main CI 50987121215 green (Node B + Node A); minute-13 live proof on Node B settled claim 20261222T0608Z true (brier 0.0900): 0 load worldmachine scope timeouts since boot, 0 read-pool waits, HTTP 200 status=ready, 0 OOM kills, RSS 2.14 GiB, fresh 12-source publish at 06:30:55Z, and live shadow-router corroborated events (ev-a613928c44484e45d811 total_origins=4).'
 ---
 
 # The world machine: unified four-stroke learning engine (K9)
