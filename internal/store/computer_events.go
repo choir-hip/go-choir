@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
 func (s *Store) Head(ctx context.Context, computerID string) (*computerevent.Head, error) {
@@ -223,6 +224,13 @@ func (s *Store) DryRunProjectionBatchAt(ctx context.Context, computerID string, 
 	headSequence := pos - 1 // the position is the head's next sequence
 	if s.dryRunPositionHook != nil {
 		s.dryRunPositionHook(pos)
+	}
+	// A guarded write's conditions are decided here, not where they were
+	// first read: an append's last dry run runs under the appender mutex (and
+	// again if the head moves), so no other write can land between this check
+	// and the event. Finalize and replay never read them.
+	if err := objectgraph.CheckConditions(ctx, tx, objectgraph.BatchConditions(ctx)); err != nil {
+		return headSequence, err
 	}
 	// A retire op's body is validated here and applied only at finalize:
 	// applying it to roll it back would pay the delete twice, under the lock

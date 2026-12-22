@@ -54,6 +54,11 @@ type ObjectCondition struct {
 	Exists              bool
 	ExpectedVersionID   string
 	ExpectedContentHash string
+	// AllowTombstone admits a tombstoned row under Exists=true. A tombstone
+	// keeps the hash and version, so without this refusal a delete that
+	// commits after the caller's read would be silently undone. Set it only
+	// when the caller read a tombstone, or is writing one.
+	AllowTombstone bool
 }
 
 // BatchStore is an optional interface for stores that support atomic

@@ -171,7 +171,7 @@ func (b *ScopedBackend) CommitConditional(ctx context.Context, conditions []Obje
 			}
 			return err
 		}
-		if existing.Tombstone {
+		if existing.Tombstone && !cond.AllowTombstone {
 			return fmt.Errorf("%w: object %s tombstoned", ErrConflict, cond.CanonicalID)
 		}
 		if cond.ExpectedContentHash != "" && existing.ContentHash != cond.ExpectedContentHash {

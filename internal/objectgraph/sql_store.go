@@ -316,7 +316,11 @@ var SchemaDDL = buildSchemaDDL()
 // transaction on the transaction, never on the database handle, because the
 // write handle holds one connection.
 type SQLStore struct {
-	db        *sql.DB
+	db *sql.DB
+	// readDB, when set on a write store, is the WAL read pool of the same
+	// database. The read-only checks that run before the interceptor use it,
+	// so they do not queue behind the single writer.
+	readDB    *sql.DB
 	intercept MutationInterceptor
 	validate  WriteValidator
 	// derived is the state of the og_key_index side table (derived_keys.go),
@@ -423,21 +427,26 @@ func ReadObjectSnapshotFilteredCalls() uint64 {
 	return readObjectSnapshotFilteredCalls.Load()
 }
 
-type conditionalBatchKey struct{}
+type batchConditionsKey struct{}
 
-func withConditionalBatch(ctx context.Context) context.Context {
-	return context.WithValue(ctx, conditionalBatchKey{}, true)
+func withBatchConditions(ctx context.Context, conditions []ObjectCondition) context.Context {
+	return context.WithValue(ctx, batchConditionsKey{}, append([]ObjectCondition(nil), conditions...))
 }
 
-// ConditionalBatch reports whether ctx belongs to a batch whose conditions
-// were evaluated before the interceptor was called (PutBatchConditional,
-// PutBatchSegments with conditions). The interceptor sees only plain object
-// ops, so this is how the projection tape learns that the batch is guarded and
-// must not share a tape event with other writers' ops.
-func ConditionalBatch(ctx context.Context) bool {
-	v, _ := ctx.Value(conditionalBatchKey{}).(bool)
+// BatchConditions returns the conditions of the guarded batch ctx belongs to
+// (PutBatchConditional, PutBatchSegments with conditions, DeleteObject), or
+// nil. The interceptor sees only plain object ops, so the context is how the
+// conditions reach whatever commits them: the projection's dry run checks them
+// again, serialized with every other append, before anything is pinned or sent
+// (CheckConditions). They are an admission guard only, never part of the tape.
+func BatchConditions(ctx context.Context) []ObjectCondition {
+	v, _ := ctx.Value(batchConditionsKey{}).([]ObjectCondition)
 	return v
 }
+
+// ConditionalBatch reports whether ctx belongs to a guarded batch, which must
+// not share a tape event with other writers' ops.
+func ConditionalBatch(ctx context.Context) bool { return len(BatchConditions(ctx)) > 0 }
 
 // MutationInterceptor receives durable object/edge mutations before SQL.
 // When set, PutObject/PutEdge/PutBatch/DeleteObject do not write SQL;
@@ -470,7 +479,7 @@ func (s *SQLStore) SetWriteValidator(fn WriteValidator) {
 //
 // MissingOrNotIn, when set, makes the match "the field is missing, null or
 // not one of these values" (Value is ignored). A missing field is kept:
-// COALESCE turns it to '' before NOT IN, which would otherwise be NULL and
+// COALESCE turns it to ” before NOT IN, which would otherwise be NULL and
 // drop the row.
 type JSONFieldMatch struct {
 	JSONPath            string
@@ -511,6 +520,23 @@ func stringsToAny(in []string) []any {
 // must call EnsureSchema (on the write handle) before using the store.
 func NewSQLStore(db *sql.DB) *SQLStore {
 	return &SQLStore{db: db, derived: newDerivedKeys(), snapshotSem: make(chan struct{}, 1)}
+}
+
+// SetReadDB routes the read-only checks that precede the mutation interceptor
+// (batch conditions, the object DeleteObject tombstones) to db, a WAL read pool
+// on the same database file. Those reads run outside any write transaction and
+// see every committed write. Call it before the store is shared.
+func (s *SQLStore) SetReadDB(db *sql.DB) {
+	if s != nil {
+		s.readDB = db
+	}
+}
+
+func (s *SQLStore) readerDB() *sql.DB {
+	if s.readDB != nil {
+		return s.readDB
+	}
+	return s.db
 }
 
 // acquireSnapshotSlot waits for the store's single full-scope snapshot slot,
@@ -1199,11 +1225,14 @@ func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondi
 		}
 	}
 	if s.intercept != nil {
-		if err := s.evaluateConditions(ctx, conditions); err != nil {
+		// A fast refusal of a stale write. It is not the guarantee: the
+		// interceptor's commit checks the same conditions again.
+		observed, err := s.evaluateConditions(ctx, conditions)
+		if err != nil {
 			return err
 		}
-		if len(conditions) > 0 {
-			ctx = withConditionalBatch(ctx)
+		if len(observed) > 0 {
+			ctx = withBatchConditions(ctx, observed)
 		}
 		if err := s.intercept(ctx, batch.Objects, batch.Edges); err != nil {
 			return err
@@ -1219,7 +1248,7 @@ func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondi
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := checkConditions(ctx, tx, conditions); err != nil {
+	if err := CheckConditions(ctx, tx, conditions); err != nil {
 		return err
 	}
 
@@ -2045,27 +2074,30 @@ func (s *SQLStore) ListEdgesByKind(ctx context.Context, fromID string, kind Edge
 
 // evaluateConditions checks conditions in a read transaction, for a write the
 // projection interceptor will make later.
-func (s *SQLStore) evaluateConditions(ctx context.Context, conditions []ObjectCondition) error {
+func (s *SQLStore) evaluateConditions(ctx context.Context, conditions []ObjectCondition) ([]ObjectCondition, error) {
 	if len(conditions) == 0 {
-		return nil
+		return nil, nil
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.readerDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return fmt.Errorf("objectgraph sql: begin condition tx: %w", err)
+		return nil, fmt.Errorf("objectgraph sql: begin condition tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	return checkConditions(ctx, tx, conditions)
+	if err := CheckConditions(ctx, tx, conditions); err != nil {
+		return nil, err
+	}
+	return append([]ObjectCondition(nil), conditions...), nil
 }
 
-// checkConditions compares each condition with the stored object, in
+// CheckConditions compares each condition with the stored object, in
 // canonical-ID order, and returns ErrConflict on the first that fails.
-func checkConditions(ctx context.Context, tx *sql.Tx, conditions []ObjectCondition) error {
+func CheckConditions(ctx context.Context, tx *sql.Tx, conditions []ObjectCondition) error {
 	orderedConditions := append([]ObjectCondition(nil), conditions...)
 	sort.Slice(orderedConditions, func(i, j int) bool {
 		return strings.TrimSpace(orderedConditions[i].CanonicalID) < strings.TrimSpace(orderedConditions[j].CanonicalID)
 	})
 	seen := make(map[string]struct{}, len(orderedConditions))
-	const condSelectSQL = `SELECT version_id, content_hash FROM og_objects WHERE canonical_id = ?`
+	const condSelectSQL = `SELECT version_id, content_hash, tombstone FROM og_objects WHERE canonical_id = ?`
 	var condStmt *sql.Stmt
 	if len(orderedConditions) > 1 {
 		var prepErr error
@@ -2085,11 +2117,12 @@ func checkConditions(ctx context.Context, tx *sql.Tx, conditions []ObjectConditi
 		}
 		seen[id] = struct{}{}
 		var versionID, contentHash string
+		var tombstone bool
 		var err error
 		if condStmt != nil {
-			err = condStmt.QueryRowContext(ctx, id).Scan(&versionID, &contentHash)
+			err = condStmt.QueryRowContext(ctx, id).Scan(&versionID, &contentHash, &tombstone)
 		} else {
-			err = tx.QueryRowContext(ctx, condSelectSQL, id).Scan(&versionID, &contentHash)
+			err = tx.QueryRowContext(ctx, condSelectSQL, id).Scan(&versionID, &contentHash, &tombstone)
 		}
 		switch {
 		case err == sql.ErrNoRows && !condition.Exists:
@@ -2104,6 +2137,8 @@ func checkConditions(ctx context.Context, tx *sql.Tx, conditions []ObjectConditi
 			return fmt.Errorf("%w: object %s version is %q, expected %q", ErrConflict, id, versionID, condition.ExpectedVersionID)
 		case condition.ExpectedContentHash != "" && contentHash != condition.ExpectedContentHash:
 			return fmt.Errorf("%w: object %s content is %q, expected %q", ErrConflict, id, contentHash, condition.ExpectedContentHash)
+		case tombstone && !condition.AllowTombstone:
+			return fmt.Errorf("%w: object %s was deleted", ErrConflict, id)
 		}
 	}
 	return nil
@@ -2116,13 +2151,20 @@ func (s *SQLStore) DeleteObject(ctx context.Context, id string) error {
 	if s.intercept != nil {
 		// Read the object, then append the tombstone through the interceptor
 		// (a host round-trip) with no connection held.
-		obj, err := scanObject(s.db.QueryRowContext(ctx, objectSelectSQL+` WHERE h.canonical_id = ?`, id))
+		obj, err := scanObject(s.readerDB().QueryRowContext(ctx, objectSelectSQL+` WHERE h.canonical_id = ?`, id))
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
 				return nil
 			}
 			return err
 		}
+		// The tombstone carries the whole object, so it is admitted only
+		// over the version that was read: a concurrent update makes this
+		// ErrConflict instead of being overwritten with older content.
+		ctx = withBatchConditions(ctx, []ObjectCondition{{CanonicalID: obj.CanonicalID, Exists: true,
+			ExpectedVersionID: obj.VersionID, ExpectedContentHash: obj.ContentHash,
+			// A repeated delete rewrites the tombstone and stays idempotent.
+			AllowTombstone: true}})
 		obj.Tombstone = true
 		if err := s.intercept(ctx, []Object{obj}, nil); err != nil {
 			return err

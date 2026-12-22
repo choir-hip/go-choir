@@ -275,6 +275,7 @@ func openStore(dbPath string) (*Store, error) {
 		// Share the write store's validated derived-key families so the read
 		// pool uses the same index paths.
 		s.ogReadStore.ShareDerivedKeys(ogWriteStore)
+		ogWriteStore.SetReadDB(s.readDB)
 	}
 	// The derived-key marks: bound to the projection head, read here before
 	// any writer runs. A family whose mark matches the store's head needs no

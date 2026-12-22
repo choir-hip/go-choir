@@ -122,6 +122,7 @@ func storyIndexObject(ownerID, computerID, key string, entry types.StoryIndexEnt
 	cond := objectgraph.ObjectCondition{CanonicalID: obj.CanonicalID}
 	if prior != nil {
 		cond.Exists, cond.ExpectedContentHash = true, prior.ContentHash
+		cond.AllowTombstone = prior.Tombstone // revives a withdrawn row
 	}
 	return obj, cond, nil
 }

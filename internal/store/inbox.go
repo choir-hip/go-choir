@@ -130,6 +130,7 @@ func (c *inboxCached[T]) write(kind objectgraph.ObjectKind, ownerID, computerID 
 	condition := objectgraph.ObjectCondition{CanonicalID: obj.CanonicalID}
 	if c.exists {
 		condition.Exists, condition.ExpectedContentHash = true, c.prior.ContentHash
+		condition.AllowTombstone = c.prior.Tombstone // revives the row that was read
 	}
 	return obj, condition, nil
 }

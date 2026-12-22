@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
+	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/entitytext"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/outlet"
@@ -43,7 +46,11 @@ const (
 	wmMaxRawAuditChars        = 8000
 	wmCaptureQueueCapacity    = 64
 	wmCaptureMaxScorePerCall  = 32
-	wmCaptureWorkerJobTimeout = 15 * time.Second
+	wmCaptureWorkerJobTimeout = 60 * time.Second
+	// A transient failure retries the same job in place, in memory only
+	// (Law L6: nothing is persisted or resumed at boot).
+	wmCaptureMaxAttempts  = 3
+	wmCaptureRetryBackoff = time.Second
 )
 
 type wmCaptureJobKind uint8
@@ -60,6 +67,8 @@ type wmCaptureJob struct {
 	computerID string
 	sourceID   string
 	captured   []sourcegraph.CapturedItem
+	// arrivedAt is when the captures were handed over; every attempt stamps it.
+	arrivedAt  time.Time
 	runID      string
 	scorerID   string
 	scoreItems []worldmachine.TextureCaptureScoreInput
@@ -77,6 +86,12 @@ type wmCaptureWorker struct {
 	cancel  context.CancelFunc
 	queue   []wmCaptureJob
 	done    chan struct{}
+
+	// Zero values take the defaults above; tests set them before the first
+	// enqueue.
+	jobTimeout   time.Duration
+	retryBackoff time.Duration
+	runJob       func(context.Context, wmCaptureJob) error
 }
 
 func (rt *Runtime) enqueueWMCaptureJob(job wmCaptureJob) bool {
@@ -90,13 +105,12 @@ func (rt *Runtime) enqueueWMCaptureJob(job wmCaptureJob) bool {
 		return false
 	}
 	if job.kind != wmCaptureJobBarrier && len(w.queue) >= wmCaptureQueueCapacity {
-		kindName := "ingest"
-		if job.kind == wmCaptureJobScore {
-			kindName = "score"
-		}
 		log.Printf("worldmachine: capture worker queue full (%d); dropping %s job owner=%s computer=%s",
-			len(w.queue), kindName, job.ownerID, job.computerID)
+			len(w.queue), job.kind, job.ownerID, job.computerID)
 		return false
+	}
+	if job.arrivedAt.IsZero() {
+		job.arrivedAt = time.Now().UTC()
 	}
 	w.queue = append(w.queue, job)
 	if !w.running {
@@ -141,23 +155,100 @@ func (rt *Runtime) runWMCaptureWorker(ctx context.Context, done chan struct{}) {
 		}
 		w.mu.Unlock()
 
-		switch job.kind {
-		case wmCaptureJobBarrier:
+		if job.kind == wmCaptureJobBarrier {
 			if job.done != nil {
 				close(job.done)
 			}
-		case wmCaptureJobIngest:
-			jobCtx, cancel := context.WithTimeout(ctx, wmCaptureWorkerJobTimeout)
-			rt.runWMCaptureIngestBatch(jobCtx, job.ownerID, job.computerID, job.sourceID, job.captured)
-			cancel()
-		case wmCaptureJobScore:
-			jobCtx, cancel := context.WithTimeout(ctx, wmCaptureWorkerJobTimeout)
-			rt.runWMCaptureScoreBatch(jobCtx, job.ownerID, job.computerID, job.runID, job.scorerID, job.scoreItems)
-			cancel()
+			continue
 		}
+		rt.runWMCaptureJobWithRetry(ctx, job)
 	}
 }
 
+// runWMCaptureJobWithRetry runs one job under its own deadline and retries a
+// transient failure with doubling backoff, up to wmCaptureMaxAttempts. Both
+// batch writes are idempotent by capture and audit key, so a retry after a
+// partial commit replays. The sole worker has popped the job and runs it
+// synchronously before the next item or Flush barrier. Cancelling ctx (Stop)
+// ends it.
+func (rt *Runtime) runWMCaptureJobWithRetry(ctx context.Context, job wmCaptureJob) {
+	w := &rt.wmCaptureWork
+	timeout, backoff, run := w.jobTimeout, w.retryBackoff, w.runJob
+	if timeout <= 0 {
+		timeout = wmCaptureWorkerJobTimeout
+	}
+	if backoff <= 0 {
+		backoff = wmCaptureRetryBackoff
+	}
+	if run == nil {
+		run = rt.runWMCaptureJob
+	}
+	for attempt := 1; ; attempt++ {
+		jobCtx, cancel := context.WithTimeout(ctx, timeout)
+		err := run(jobCtx, job)
+		// Read before cancel: the job's own expired deadline marks the failure
+		// transient even when a layer below dropped it from the error chain.
+		transient := err != nil && wmCaptureTransient(jobCtx, err)
+		cancel()
+		if err == nil {
+			return
+		}
+		if !transient || attempt >= wmCaptureMaxAttempts || ctx.Err() != nil {
+			log.Printf("worldmachine: capture %s job failed owner=%s computer=%s items=%d attempt=%d/%d, giving up: %v",
+				job.kind, job.ownerID, job.computerID, len(job.captured)+len(job.scoreItems), attempt, wmCaptureMaxAttempts, err)
+			return
+		}
+		log.Printf("worldmachine: capture %s job owner=%s computer=%s items=%d attempt=%d/%d, retrying in %s: %v",
+			job.kind, job.ownerID, job.computerID, len(job.captured)+len(job.scoreItems), attempt, wmCaptureMaxAttempts, backoff, err)
+		select {
+		case <-ctx.Done():
+			log.Printf("worldmachine: capture %s job abandoned at stop owner=%s computer=%s items=%d",
+				job.kind, job.ownerID, job.computerID, len(job.captured)+len(job.scoreItems))
+			return
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+	}
+}
+
+// wmCaptureTransient reports a failure worth retrying: a deadline, a network
+// timeout or dropped connection, or a busy SQLite database. A refusal that
+// would repeat (bad input, a lost conditional write) is permanent even when the
+// deadline ran out as it returned.
+func wmCaptureTransient(jobCtx context.Context, err error) bool {
+	if errors.Is(err, worldmachine.ErrInvalidInput) || errors.Is(err, worldmachine.ErrConflict) || errors.Is(err, objectgraph.ErrConflict) {
+		return false
+	}
+	if errors.Is(jobCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || dbx.IsRetryable(err)
+}
+
+func (rt *Runtime) runWMCaptureJob(ctx context.Context, job wmCaptureJob) error {
+	switch job.kind {
+	case wmCaptureJobIngest:
+		return rt.runWMCaptureIngestBatch(ctx, job.ownerID, job.computerID, job.sourceID, job.captured, job.arrivedAt)
+	case wmCaptureJobScore:
+		return rt.runWMCaptureScoreBatch(ctx, job.ownerID, job.computerID, job.runID, job.scorerID, job.scoreItems)
+	}
+	return nil
+}
+
+func (k wmCaptureJobKind) String() string {
+	if k == wmCaptureJobScore {
+		return "score"
+	}
+	return "ingest"
+}
+
+// stopWMCaptureWorker cancels the worker and does not wait for it: an append
+// in flight finalizes on a context that ignores the job's cancellation, so
+// Stop joins the worker (rt.wg) only after InterruptDetachedWork.
 func (rt *Runtime) stopWMCaptureWorker() {
 	if rt == nil {
 		return
@@ -166,7 +257,6 @@ func (rt *Runtime) stopWMCaptureWorker() {
 	w.mu.Lock()
 	w.stopped = true
 	cancel := w.cancel
-	done := w.done
 	if !w.running {
 		for _, j := range w.queue {
 			if j.done != nil {
@@ -178,9 +268,6 @@ func (rt *Runtime) stopWMCaptureWorker() {
 	w.mu.Unlock()
 	if cancel != nil {
 		cancel()
-	}
-	if done != nil {
-		<-done
 	}
 }
 
@@ -589,9 +676,9 @@ func (rt *Runtime) ingestCapturesWorldMachine(_ context.Context, ownerID, comput
 	})
 }
 
-func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, computerID, sourceID string, captured []sourcegraph.CapturedItem) {
+func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, computerID, sourceID string, captured []sourcegraph.CapturedItem, arrivedAt time.Time) error {
 	if rt == nil || rt.store == nil || len(captured) == 0 {
-		return
+		return nil
 	}
 	wmCtx := wmKernelContext(ctx)
 	wm := rt.store.WorldMachine(ownerID, computerID)
@@ -617,7 +704,7 @@ func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, compute
 			OriginPublisher:  wmCapturePublisherKey(item.URL, item.Outlet),
 			SourceDeskID:     sourceDeskID,
 			SourceFeedID:     sourceID,
-			ArrivedAt:        now,
+			ArrivedAt:        arrivedAt,
 			PublishedAt:      strings.TrimSpace(item.PublishedAt),
 			DocHash:          strings.TrimSpace(item.DocHash),
 			BodyRef:          bodyRef,
@@ -627,12 +714,9 @@ func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, compute
 		})
 	}
 	if len(inputs) == 0 {
-		return
+		return nil
 	}
-	results, err := worldmachine.IngestCapturesBatch(wmCtx, wm, inputs)
-	if err != nil && !errors.Is(err, context.Canceled) {
-		log.Printf("worldmachine: capture batch ingest owner=%s computer=%s count=%d: %v", ownerID, computerID, len(inputs), err)
-	}
+	results, ingestErr := worldmachine.IngestCapturesBatch(wmCtx, wm, inputs)
 	hasFreshPublic := false
 	for _, res := range results {
 		if !res.Replayed && !res.OwnerPrivate && !worldmachine.IsOwnerPrivateSource(res.Source) {
@@ -653,6 +737,7 @@ func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, compute
 			rt.evaluateNewsroomSurprisesAfterIngest(wmCtx, ownerID, computerID, results, now)
 		}
 	}
+	return ingestErr
 }
 
 // IngestCaptureWorldMachine runs the capture-desk local-region compression loop
@@ -952,18 +1037,20 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 	})
 }
 
-func (rt *Runtime) runWMCaptureScoreBatch(ctx context.Context, ownerID, computerID, runID, scorerID string, scoreItems []worldmachine.TextureCaptureScoreInput) {
+func (rt *Runtime) runWMCaptureScoreBatch(ctx context.Context, ownerID, computerID, runID, scorerID string, scoreItems []worldmachine.TextureCaptureScoreInput) error {
 	if rt == nil || rt.store == nil || len(scoreItems) == 0 {
-		return
+		return nil
 	}
 	wmCtx := wmKernelContext(ctx)
 	wm := rt.store.WorldMachine(ownerID, computerID)
 	events, err := worldmachine.RecordTextureCaptureScoresBatch(wmCtx, wm, scoreItems)
-	if err != nil {
+	if err != nil && !wmCaptureTransient(ctx, err) {
+		// Not retryable: report what is unexpected here and finish the job.
 		logUnexpectedScoreErrors(scorerID, err)
+		err = nil
 	}
 	if len(events) == 0 || runID == "" {
-		return
+		return err
 	}
 	// Use Load (not LoadOrStore) so finishing an async audit after a run's
 	// dropWMCaptureReadState never resurrects an orphaned map entry.
@@ -980,6 +1067,7 @@ func (rt *Runtime) runWMCaptureScoreBatch(ctx context.Context, ownerID, computer
 		}
 		state.mu.Unlock()
 	}
+	return err
 }
 
 func logUnexpectedScoreErrors(scorerID string, err error) {

@@ -163,10 +163,10 @@ func (t *projectionTape) appendOpsAs(ctx context.Context, ops []computerevent.Pr
 	if t != nil && t.appender != nil && len(ops) > 0 {
 		defer t.stats.enterTapeWrite()()
 	}
-	// A guarded batch (PutBatchConditional and its kin) never shares an event:
-	// its conditions were read from committed state before it got here, and
-	// the interceptor sees plain object ops, so only the context says it was
-	// guarded. It takes the direct path, alone in its event.
+	// A guarded batch (PutBatchConditional and its kin, DeleteObject) never
+	// shares an event: its conditions ride on the context and are checked by
+	// the append's own dry run, so it takes the direct path, alone in its
+	// event.
 	if t != nil && t.appender != nil && authority == projectionAuthority && t.group != nil && groupableOps(ops) && !objectgraph.ConditionalBatch(ctx) {
 		return t.appendGrouped(ctx, ops)
 	}
