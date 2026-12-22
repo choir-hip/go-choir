@@ -268,7 +268,7 @@ func deleteDesktopPlacementsNotIn(ctx context.Context, tx *sql.Tx, ownerID, comp
 }
 
 func (s *Store) getSessionAwareDesktopState(ctx context.Context, ownerID, desktopID, sessionID string) (types.DesktopState, bool, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.reader().QueryContext(ctx,
 		`SELECT app_instance_id, app_id, title, app_context_json, lifecycle, shared_stack_rank, updated_at
 		   FROM desktop_app_instances
 		  WHERE owner_id = ? AND desktop_id = ?
@@ -383,7 +383,7 @@ func (s *Store) findDesktopPlacement(ctx context.Context, ownerID, desktopID, se
 }
 
 func (s *Store) queryLatestDesktopPlacement(ctx context.Context, ownerID, desktopID, appInstanceID string) (desktopPlacement, bool, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := s.reader().QueryRowContext(ctx,
 		`SELECT session_id, x, y, width, height, mode, local_z_index, local_focused, restored_geometry_json, updated_at
 		   FROM desktop_window_placements
 		  WHERE owner_id = ? AND desktop_id = ? AND app_instance_id = ?
@@ -448,7 +448,7 @@ func (s *Store) getLegacyDesktopState(ctx context.Context, ownerID, desktopID st
 	var windowsJSON, updatedAt string
 	var activeWindow string
 
-	row := s.db.QueryRowContext(ctx,
+	row := s.reader().QueryRowContext(ctx,
 		`SELECT windows_json, active_window, updated_at
 		   FROM desktop_workspaces
 		  WHERE owner_id = ? AND desktop_id = ?`,

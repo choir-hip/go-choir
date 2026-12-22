@@ -17,7 +17,7 @@ func (s *Store) Head(ctx context.Context, computerID string) (*computerevent.Hea
 	if s == nil || s.db == nil {
 		return nil, fmt.Errorf("computer event projection: nil store")
 	}
-	return scanProjectionHead(s.db.QueryRowContext(ctx, projectionHeadSQL, computerID))
+	return scanProjectionHead(s.reader().QueryRowContext(ctx, projectionHeadSQL, computerID))
 }
 
 // ProjectionHeadOf reads computerID's projection head from db, the handle of a
@@ -44,6 +44,12 @@ func (s *Store) ReadDB() *sql.DB {
 	}
 	return s.db
 }
+
+// reader is the handle for a read-only lookup of committed state: the read
+// pool, so it never queues on the one write connection. A read that a write
+// depends on inside its own critical section stays on s.db. Sibling stores on
+// the same file use ReadDB.
+func (s *Store) reader() *sql.DB { return s.ReadDB() }
 
 // ReadSnapshotTx begins a read-only transaction on the read pool. In WAL mode
 // the snapshot is fixed by the transaction's first read, so a caller that
@@ -415,7 +421,7 @@ func (s *Store) DiscardPrepared(ctx context.Context, computerID, eventDigest str
 }
 
 func (s *Store) Prepared(ctx context.Context, computerID string) ([]computerevent.CASRequest, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT prepared_event_json, event_digest, event_artifact_digest, event_pin_receipt_digest, payload_pin_receipt_digests_json, next_desired_event_head, next_effective_event_head, COALESCE(next_pending_transition_ref, ''), next_desired_state_commitment, next_effective_state_commitment, next_reducer_version, next_credential_revocation_epoch, COALESCE(target_state_commitment, ''), restored_prior_effective FROM computer_event_index WHERE computer_id=? AND status='prepared' ORDER BY sequence`, computerID)
+	rows, err := s.reader().QueryContext(ctx, `SELECT prepared_event_json, event_digest, event_artifact_digest, event_pin_receipt_digest, payload_pin_receipt_digests_json, next_desired_event_head, next_effective_event_head, COALESCE(next_pending_transition_ref, ''), next_desired_state_commitment, next_effective_state_commitment, next_reducer_version, next_credential_revocation_epoch, COALESCE(target_state_commitment, ''), restored_prior_effective FROM computer_event_index WHERE computer_id=? AND status='prepared' ORDER BY sequence`, computerID)
 	if err != nil {
 		return nil, err
 	}
@@ -461,7 +467,7 @@ func (s *Store) EventByIdempotency(ctx context.Context, computerID, idempotencyK
 	}
 	var digest, status string
 	var sequence uint64
-	err := s.db.QueryRowContext(ctx, `SELECT event_digest, sequence, status FROM computer_event_index WHERE computer_id=? AND idempotency_key=?`, computerID, idempotencyKey).Scan(&digest, &sequence, &status)
+	err := s.reader().QueryRowContext(ctx, `SELECT event_digest, sequence, status FROM computer_event_index WHERE computer_id=? AND idempotency_key=?`, computerID, idempotencyKey).Scan(&digest, &sequence, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return computerevent.Event{}, false, nil
 	}
@@ -481,7 +487,7 @@ func (s *Store) EventByIdempotency(ctx context.Context, computerID, idempotencyK
 func (s *Store) EventByDigest(ctx context.Context, computerID, eventDigest string) (computerevent.Event, bool, error) {
 	computerID, eventDigest = strings.TrimSpace(computerID), strings.TrimSpace(eventDigest)
 	var sequence uint64
-	err := s.db.QueryRowContext(ctx, `SELECT sequence FROM computer_event_index WHERE computer_id=? AND event_digest=? AND status='finalized'`, computerID, eventDigest).Scan(&sequence)
+	err := s.reader().QueryRowContext(ctx, `SELECT sequence FROM computer_event_index WHERE computer_id=? AND event_digest=? AND status='finalized'`, computerID, eventDigest).Scan(&sequence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return computerevent.Event{}, false, nil
 	}
@@ -517,7 +523,7 @@ func (s *Store) LatestComputerEventByIdempotencyPrefix(ctx context.Context, comp
 		return computerevent.Event{}, false, nil
 	}
 	query, args := idempotencyFamilySQL(computerID, prefix)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return computerevent.Event{}, false, fmt.Errorf("computer event projection: read idempotency family: %w", err)
 	}
@@ -596,7 +602,7 @@ func (s *Store) EventReceiptByIdempotency(ctx context.Context, computerID, idemp
 	}
 	var digest, status string
 	var sequence uint64
-	err := s.db.QueryRowContext(ctx, `SELECT event_digest, sequence, status FROM computer_event_index WHERE computer_id=? AND idempotency_key=?`, computerID, idempotencyKey).Scan(&digest, &sequence, &status)
+	err := s.reader().QueryRowContext(ctx, `SELECT event_digest, sequence, status FROM computer_event_index WHERE computer_id=? AND idempotency_key=?`, computerID, idempotencyKey).Scan(&digest, &sequence, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return computerevent.Receipt{}, false, nil
 	}
@@ -620,7 +626,7 @@ func (s *Store) EventReceiptByDigest(ctx context.Context, computerID, eventDiges
 	computerID, eventDigest = strings.TrimSpace(computerID), strings.TrimSpace(eventDigest)
 	var status string
 	var sequence uint64
-	err := s.db.QueryRowContext(ctx, `SELECT sequence, status FROM computer_event_index WHERE computer_id=? AND event_digest=?`, computerID, eventDigest).Scan(&sequence, &status)
+	err := s.reader().QueryRowContext(ctx, `SELECT sequence, status FROM computer_event_index WHERE computer_id=? AND event_digest=?`, computerID, eventDigest).Scan(&sequence, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return computerevent.Receipt{}, false, nil
 	}

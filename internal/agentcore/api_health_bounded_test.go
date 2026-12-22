@@ -3,6 +3,7 @@ package agentcore
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -71,12 +72,38 @@ func serveHealth(t *testing.T, handler *APIHandler) (*httptest.ResponseRecorder,
 	}
 }
 
-// holdStore takes the write pool's only connection, then starts a read on
-// the same pool that waits behind it. The
-// returned release frees both and waits, bounded, for the read to end.
+// holdReadPool takes every connection of the read pool, so that no read can
+// answer. The returned release gives them back.
+func holdReadPool(t *testing.T, productStore *choirstore.Store) (release func()) {
+	t.Helper()
+	db := productStore.ReadDB()
+	var conns []*sql.Conn
+	release = func() {
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+		conns = nil
+	}
+	t.Cleanup(release)
+	for range db.Stats().MaxOpenConnections {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		conn, err := db.Conn(ctx)
+		cancel()
+		if err != nil {
+			t.Fatalf("take a read connection: %v", err)
+		}
+		conns = append(conns, conn)
+	}
+	return release
+}
+
+// holdStore stalls the whole store: it takes the read pool and the write
+// pool's only connection, then starts a write-pool read that waits behind it.
+// The returned release frees them and waits, bounded, for that read to end.
 func holdStore(t *testing.T, productStore *choirstore.Store) (release func()) {
 	t.Helper()
 	ctx := context.Background()
+	releaseReads := holdReadPool(t, productStore)
 	conn, err := productStore.DB().Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +123,7 @@ func holdStore(t *testing.T, productStore *choirstore.Store) (release func()) {
 			return
 		}
 		released = true
+		releaseReads()
 		_ = conn.Close()
 		timer := time.NewTimer(10 * time.Second)
 		defer timer.Stop()
@@ -195,6 +223,25 @@ func TestHandleHealthAnswers503NamingHolderWhenStoreStalled(t *testing.T) {
 		if _, ok := keys[unknown]; ok {
 			t.Fatalf("503 body carries %q, which was not read: %s", unknown, rec.Body.String())
 		}
+	}
+}
+
+// A write transaction, however long, is not a stalled store: /health reads
+// committed state from the read pool and never queues behind the writer.
+func TestHandleHealthAnswers200WhileTheWriteConnectionIsHeld(t *testing.T) {
+	handler, productStore := newBoundedHealthFixture(t)
+	conn, err := productStore.DB().Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	rec, _ := serveHealth(t, handler)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/health status=%d want 200 body=%s", rec.Code, rec.Body.String())
+	}
+	if waits := productStore.DB().Stats().WaitCount; waits != 0 {
+		t.Fatalf("/health queued %d times on the write connection", waits)
 	}
 }
 

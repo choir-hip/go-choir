@@ -84,6 +84,10 @@ func TestHealthStoreStallLogsTheEngineHolderOncePerMinute(t *testing.T) {
 	})
 	waitFor(t, "the write connection in use", func() bool { return productStore.DB().Stats().InUse == 1 })
 
+	// The holder alone no longer stalls /health, whose reads use the read
+	// pool: that is taken too, and the capture must still name the writer.
+	holdReadPool(t, productStore)
+
 	rec, took := serveHealth(t, handler)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("held store /health status=%d want 503 body=%s", rec.Code, rec.Body.String())
@@ -118,8 +122,8 @@ func TestHealthStoreStallLogsTheEngineHolderOncePerMinute(t *testing.T) {
 			t.Fatalf("header %q lacks %q", head, want)
 		}
 	}
-	if strings.Contains(strings.SplitN(head, "read_pool{", 2)[0], "wait_count=0 ") {
-		t.Fatalf("write pool wait_count is 0 although three health reads waited: %s", head)
+	if _, readPool, _ := strings.Cut(head, "read_pool{"); strings.Contains(readPool, "wait_count=0 ") {
+		t.Fatalf("read pool wait_count is 0 although three health reads waited: %s", head)
 	}
 
 	// A second stall within the minute answers 503 and logs nothing more.

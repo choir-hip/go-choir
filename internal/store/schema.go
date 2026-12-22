@@ -458,6 +458,8 @@ CREATE INDEX IF NOT EXISTS idx_agent_evidence_owner_created ON agent_evidence(ow
 
 
 CREATE INDEX IF NOT EXISTS idx_texture_mutations_scope ON texture_agent_mutations(owner_id, computer_id, doc_id, state);
+-- The pending rows alone: /health counts them on every probe.
+CREATE INDEX IF NOT EXISTS idx_texture_mutations_pending ON texture_agent_mutations(owner_id, computer_id) WHERE state = 'pending';
 CREATE INDEX IF NOT EXISTS idx_texture_revs_doc_version ON texture_revisions(doc_id, owner_id, version_number);
 CREATE INDEX IF NOT EXISTS idx_texture_aliases_doc ON texture_document_aliases(owner_id, computer_id, doc_id);
 

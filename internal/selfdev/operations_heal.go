@@ -103,7 +103,7 @@ func operationFields(operation Operation) map[string]string {
 
 // ListAll returns every operation of a computer, oldest first.
 func (s *Store) ListAll(ctx context.Context, computerID string) ([]Operation, error) {
-	rows, err := s.db.QueryContext(ctx, operationSelect+` WHERE computer_id=? ORDER BY created_at, operation_id`, strings.TrimSpace(computerID))
+	rows, err := s.reader().QueryContext(ctx, operationSelect+` WHERE computer_id=? ORDER BY created_at, operation_id`, strings.TrimSpace(computerID))
 	if err != nil {
 		return nil, err
 	}

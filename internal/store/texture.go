@@ -62,8 +62,14 @@ func deriveSuffixedWorkspacePath(path, suffix string) string {
 	return trimmed + suffix
 }
 
+// textureHandle is the write connection: Texture writes and transactions.
 func (s *Store) textureHandle() *sql.DB {
 	return s.db
+}
+
+// textureReader serves Texture's read-only SELECTs from the read pool.
+func (s *Store) textureReader() *sql.DB {
+	return s.reader()
 }
 
 // ----- Document CRUD -----
@@ -288,7 +294,7 @@ func (s *Store) GetDocumentAlias(ctx context.Context, ownerID, sourcePath string
 		query = `SELECT doc_id FROM texture_document_aliases WHERE owner_id = ? AND (computer_id = ? OR computer_id = '') AND source_path = ?`
 		args = []any{ownerID, computerID, sourcePath}
 	}
-	row := s.textureHandle().QueryRowContext(ctx, query, args...)
+	row := s.textureReader().QueryRowContext(ctx, query, args...)
 	var docID string
 	if err := row.Scan(&docID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -313,7 +319,7 @@ func (s *Store) GetDocumentAliasSourcePath(ctx context.Context, ownerID, docID s
 		             ELSE 1
 		           END, updated_at DESC
 		  LIMIT 1`
-	row := s.textureHandle().QueryRowContext(ctx, query, ownerID, computerID, docID)
+	row := s.textureReader().QueryRowContext(ctx, query, ownerID, computerID, docID)
 	var sourcePath string
 	if err := row.Scan(&sourcePath); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1316,14 +1322,14 @@ func textureMutationProjection(m AgentMutation) computerevent.TextureAgentMutati
 func (s *Store) currentTextureMutation(ctx context.Context, ownerID, computerID, docID, runID string) (*AgentMutation, error) {
 	var row *sql.Row
 	if strings.TrimSpace(docID) == "" {
-		row = s.textureHandle().QueryRowContext(ctx,
+		row = s.textureReader().QueryRowContext(ctx,
 			`SELECT doc_id, loop_id, owner_id, computer_id, state, scheduled_message_seq, revision_id, created_at, completed_at
 			   FROM texture_agent_mutations
 			  WHERE owner_id=? AND computer_id=? AND loop_id=?
 			  LIMIT 1`,
 			strings.TrimSpace(ownerID), strings.TrimSpace(computerID), strings.TrimSpace(runID))
 	} else {
-		row = s.textureHandle().QueryRowContext(ctx,
+		row = s.textureReader().QueryRowContext(ctx,
 			`SELECT doc_id, loop_id, owner_id, computer_id, state, scheduled_message_seq, revision_id, created_at, completed_at
 			   FROM texture_agent_mutations
 			  WHERE owner_id=? AND computer_id=? AND doc_id=? AND loop_id=?`,
@@ -1425,7 +1431,7 @@ func (s *Store) CreateAgentMutation(ctx context.Context, m AgentMutation) error 
 // when a retry/renewal occurs, preventing duplicate mutation submissions
 // (VAL-CROSS-122).
 func (s *Store) GetPendingAgentMutationByDoc(ctx context.Context, ownerID, computerID, docID string) (*AgentMutation, error) {
-	row := s.textureHandle().QueryRowContext(ctx,
+	row := s.textureReader().QueryRowContext(ctx,
 		`SELECT doc_id, loop_id, owner_id, computer_id, state, scheduled_message_seq, revision_id, created_at, completed_at
 		   FROM texture_agent_mutations
 		  WHERE owner_id = ? AND computer_id = ? AND doc_id = ? AND state = 'pending'
@@ -1436,6 +1442,11 @@ func (s *Store) GetPendingAgentMutationByDoc(ctx context.Context, ownerID, compu
 	return scanAgentMutation(row)
 }
 
+// countPendingAgentMutationsSQL is served by the partial index
+// idx_texture_mutations_pending; the literal state keeps it eligible.
+const countPendingAgentMutationsSQL = `SELECT COUNT(*) FROM texture_agent_mutations
+	WHERE owner_id = ? AND computer_id = ? AND state = 'pending'`
+
 // CountPendingAgentMutations returns the number of pending mutations scoped to
 // one owner+computer. Used by the guest health surface so host-side lifecycle
 // (idle sweep, pressure reclaim) can tell a computer with un-consumed desk work
@@ -1443,9 +1454,7 @@ func (s *Store) GetPendingAgentMutationByDoc(ctx context.Context, ownerID, compu
 // the doc another activation even when no run is currently in flight.
 func (s *Store) CountPendingAgentMutations(ctx context.Context, ownerID, computerID string) (int, error) {
 	var count int
-	err := s.textureHandle().QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM texture_agent_mutations
-		  WHERE owner_id = ? AND computer_id = ? AND state = 'pending'`,
+	err := s.textureReader().QueryRowContext(ctx, countPendingAgentMutationsSQL,
 		strings.TrimSpace(ownerID), strings.TrimSpace(computerID),
 	).Scan(&count)
 	return count, err
@@ -1455,7 +1464,7 @@ func (s *Store) CountPendingAgentMutations(ctx context.Context, ownerID, compute
 // This is used during run completion to check if the revision has already
 // been created (VAL-CROSS-122: no duplicate canonical revision).
 func (s *Store) GetAgentMutationByRun(ctx context.Context, ownerID, computerID, runID string) (*AgentMutation, error) {
-	row := s.textureHandle().QueryRowContext(ctx,
+	row := s.textureReader().QueryRowContext(ctx,
 		`SELECT doc_id, loop_id, owner_id, computer_id, state, scheduled_message_seq, revision_id, created_at, completed_at
 		   FROM texture_agent_mutations
 		  WHERE owner_id = ? AND computer_id = ? AND loop_id = ?
@@ -1472,7 +1481,7 @@ func (s *Store) ListRecentAgentMutationsByDoc(ctx context.Context, ownerID, comp
 	if limit <= 0 {
 		limit = 10
 	}
-	rows, err := s.textureHandle().QueryContext(ctx,
+	rows, err := s.textureReader().QueryContext(ctx,
 		`SELECT doc_id, loop_id, owner_id, computer_id, state, scheduled_message_seq, revision_id, created_at, completed_at
 		   FROM texture_agent_mutations
 		  WHERE owner_id = ? AND computer_id = ? AND doc_id = ?
@@ -1823,7 +1832,7 @@ func (s *Store) createEvidenceTable(ctx context.Context, rec types.EvidenceRecor
 
 // getEvidenceTable reads one evidence record from the legacy table.
 func (s *Store) getEvidenceTable(ctx context.Context, evidenceID, ownerID string) (types.EvidenceRecord, error) {
-	row := s.textureHandle().QueryRowContext(ctx,
+	row := s.textureReader().QueryRowContext(ctx,
 		`SELECT evidence_id, owner_id, agent_id, kind, source_uri, title, content, metadata_json, created_at
 		   FROM agent_evidence
 		  WHERE evidence_id = ? AND owner_id = ?`,
@@ -1843,7 +1852,7 @@ func (s *Store) listEvidenceByAgentTable(ctx context.Context, ownerID, agentID s
 		err  error
 	)
 	if strings.TrimSpace(agentID) == "" {
-		rows, err = s.textureHandle().QueryContext(ctx,
+		rows, err = s.textureReader().QueryContext(ctx,
 			`SELECT evidence_id, owner_id, agent_id, kind, source_uri, title, content, metadata_json, created_at
 			   FROM agent_evidence
 			  WHERE owner_id = ?
@@ -1852,7 +1861,7 @@ func (s *Store) listEvidenceByAgentTable(ctx context.Context, ownerID, agentID s
 			ownerID, limit,
 		)
 	} else {
-		rows, err = s.textureHandle().QueryContext(ctx,
+		rows, err = s.textureReader().QueryContext(ctx,
 			`SELECT evidence_id, owner_id, agent_id, kind, source_uri, title, content, metadata_json, created_at
 			   FROM agent_evidence
 			  WHERE owner_id = ? AND agent_id = ?

@@ -375,6 +375,14 @@ func (l *SQLiteLog) UpdateStatus(ctx context.Context, agentID, updateID string) 
 	return true, processedAt.Valid, nil
 }
 
+// redriveFamilySQL reads the identity and its salted generations by two
+// primary-key seeks. One OR/LIKE predicate cannot use the key, and walked
+// every processed row.
+const redriveFamilySQL = `
+SELECT processed_at IS NULL FROM actor_updates WHERE update_id = ? AND to_agent_id = ?
+UNION ALL
+SELECT processed_at IS NULL FROM actor_updates WHERE update_id >= ? AND update_id < ? AND to_agent_id = ?`
+
 // RedriveFamilyStatus reports the delivery state of a deterministic update
 // identity and every salted redrive generation minted for it. The adapter
 // uses it when re-sending a logical occurrence whose earlier delivery was
@@ -382,9 +390,10 @@ func (l *SQLiteLog) UpdateStatus(ctx context.Context, agentID, updateID string) 
 // processed row is a durable no-op and the obligation stays stranded forever.
 // Returns total family size and whether any member is still unprocessed.
 func (l *SQLiteLog) RedriveFamilyStatus(ctx context.Context, agentID, updateID string) (size int, pending bool, err error) {
-	rows, err := l.reader().QueryContext(ctx, `
-SELECT processed_at IS NULL FROM actor_updates
-WHERE to_agent_id = ? AND (update_id = ? OR update_id LIKE ?)`, agentID, updateID, updateID+"#redrive-%")
+	// Every salted generation sorts in [updateID#redrive-, updateID#redrive.):
+	// '.' is the byte after '-'.
+	rows, err := l.reader().QueryContext(ctx, redriveFamilySQL,
+		updateID, agentID, updateID+"#redrive-", updateID+"#redrive.", agentID)
 	if err != nil {
 		return 0, false, err
 	}

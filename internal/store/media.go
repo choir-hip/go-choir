@@ -62,7 +62,7 @@ func (s *Store) GetMediaProgress(ctx context.Context, ownerID, kind, identity st
 	if ownerID == "" || kind == "" || identity == "" {
 		return types.MediaProgress{}, fmt.Errorf("owner_id, kind, and identity are required")
 	}
-	row := s.db.QueryRowContext(ctx,
+	row := s.reader().QueryRowContext(ctx,
 		`SELECT owner_id, media_kind, media_identity, position_seconds, duration_seconds, playback_rate, updated_by_device, updated_at
 		   FROM media_progress
 		  WHERE owner_id = ? AND media_kind = ? AND media_identity_hash = ?`,
@@ -129,7 +129,7 @@ func (s *Store) ListMediaRecents(ctx context.Context, ownerID, kind string, limi
 	query += ` ORDER BY opened_at DESC LIMIT ?`
 	args = append(args, limit)
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query media recents: %w", err)
 	}
@@ -188,7 +188,7 @@ func (s *Store) GetUserPreference(ctx context.Context, ownerID, key string) (typ
 	if ownerID == "" || key == "" {
 		return types.UserPreference{}, fmt.Errorf("owner_id and preference_key are required")
 	}
-	row := s.db.QueryRowContext(ctx,
+	row := s.reader().QueryRowContext(ctx,
 		`SELECT owner_id, preference_key, value_json, updated_at
 		   FROM user_preferences
 		  WHERE owner_id = ? AND preference_key = ?`,

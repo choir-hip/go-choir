@@ -989,7 +989,7 @@ type EngineeringSlotRecord struct {
 
 func (s *Store) engineeringSlotRunIDTable(ctx context.Context, ownerID, trajectoryID, slot string) (string, error) {
 	var runID string
-	err := s.db.QueryRowContext(ctx,
+	err := s.reader().QueryRowContext(ctx,
 		`SELECT run_id
 		   FROM co_super_slots
 		  WHERE owner_id = ?
@@ -1017,7 +1017,7 @@ func (s *Store) engineeringSlotByAgentTable(ctx context.Context, ownerID, agentI
 		return EngineeringSlotRecord{}, false, nil
 	}
 	var rec EngineeringSlotRecord
-	err := s.db.QueryRowContext(ctx,
+	err := s.reader().QueryRowContext(ctx,
 		`SELECT owner_id, trajectory_id, slot, run_id, agent_id, requested_by_run_id, claimed_at, updated_at
 		   FROM co_super_slots
 		  WHERE owner_id = ?
@@ -1055,7 +1055,7 @@ func (s *Store) engineeringSlotByAgentAndTrajectoryTable(ctx context.Context, ow
 		return EngineeringSlotRecord{}, false, nil
 	}
 	var rec EngineeringSlotRecord
-	err := s.db.QueryRowContext(ctx,
+	err := s.reader().QueryRowContext(ctx,
 		`SELECT owner_id, trajectory_id, slot, run_id, agent_id, requested_by_run_id, claimed_at, updated_at
 		   FROM co_super_slots
 		  WHERE owner_id = ?

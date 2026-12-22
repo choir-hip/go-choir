@@ -516,7 +516,7 @@ func newerSlot(a, b EngineeringSlotRecord, aFromTable bool) bool {
 func (s *Store) engineeringSlotRecord(ctx context.Context, ownerID, trajectoryID, slot string) (EngineeringSlotRecord, bool, error) {
 	var tableRec EngineeringSlotRecord
 	tableFound := false
-	err := s.db.QueryRowContext(ctx,
+	err := s.reader().QueryRowContext(ctx,
 		`SELECT owner_id, trajectory_id, slot, run_id, agent_id, requested_by_run_id, claimed_at, updated_at
 		   FROM co_super_slots WHERE owner_id = ? AND trajectory_id = ? AND slot = ?`,
 		ownerID, trajectoryID, slot,
@@ -677,7 +677,7 @@ func (s *Store) bestSlot(ctx context.Context, table EngineeringSlotRecord, table
 // homes, the newer record per slot.
 func (s *Store) engineeringSlotsOfTrajectory(ctx context.Context, ownerID, trajectoryID string) ([]EngineeringSlotRecord, error) {
 	slots := map[string]bool{}
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.reader().QueryContext(ctx,
 		`SELECT slot FROM co_super_slots WHERE owner_id = ? AND trajectory_id = ?`, ownerID, trajectoryID)
 	if err != nil {
 		return nil, err

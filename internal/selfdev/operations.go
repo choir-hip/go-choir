@@ -172,6 +172,7 @@ type BaselineRequest struct {
 
 type Store struct {
 	db         *sql.DB
+	readDB     *sql.DB
 	heads      HeadReader
 	now        func() time.Time
 	projection ProjectionSink
@@ -182,7 +183,28 @@ func NewStore(db DBProvider, heads HeadReader) (*Store, error) {
 	if db == nil || db.DB() == nil || heads == nil {
 		return nil, fmt.Errorf("self-development operations: embedded store and event projection are required")
 	}
-	return &Store{db: db.DB(), heads: heads, now: func() time.Time { return time.Now().UTC() }}, nil
+	store := &Store{db: db.DB(), heads: heads, now: func() time.Time { return time.Now().UTC() }}
+	// The runtime store offers a read pool on the same file. Taking it here
+	// covers every construction site, including the one after a restore.
+	if pooled, ok := db.(interface{ ReadDB() *sql.DB }); ok {
+		store.SetReadDB(pooled.ReadDB())
+	}
+	return store, nil
+}
+
+// SetReadDB routes read-only queries to db, a WAL read pool on the same file,
+// so they never queue on the one write connection.
+func (s *Store) SetReadDB(db *sql.DB) {
+	if s != nil {
+		s.readDB = db
+	}
+}
+
+func (s *Store) reader() *sql.DB {
+	if s.readDB != nil {
+		return s.readDB
+	}
+	return s.db
 }
 
 // BindProjectionSink routes all production operation/start-intent mutations to
@@ -205,7 +227,7 @@ func (s *Store) BindStartIntent(ctx context.Context, computerID, idempotencyKey,
 	}
 	now := s.now().UTC().Truncate(time.Microsecond)
 	var stored string
-	err := s.db.QueryRowContext(ctx, `SELECT request_commitment FROM self_development_start_intents WHERE computer_id=? AND idempotency_key=?`, computerID, idempotencyKey).Scan(&stored)
+	err := s.reader().QueryRowContext(ctx, `SELECT request_commitment FROM self_development_start_intents WHERE computer_id=? AND idempotency_key=?`, computerID, idempotencyKey).Scan(&stored)
 	if err == nil {
 		if stored != requestCommitment {
 			return fmt.Errorf("%w: start request commitment changed", ErrConflict)
@@ -306,14 +328,14 @@ func (s *Store) GetByIdempotency(ctx context.Context, computerID, idempotencyKey
 }
 
 func (s *Store) Get(ctx context.Context, computerID, operationID string) (Operation, error) {
-	return scanOperation(s.db.QueryRowContext(ctx, operationSelect+` WHERE computer_id=? AND operation_id=?`, strings.TrimSpace(computerID), strings.TrimSpace(operationID)))
+	return scanOperation(s.reader().QueryRowContext(ctx, operationSelect+` WHERE computer_id=? AND operation_id=?`, strings.TrimSpace(computerID), strings.TrimSpace(operationID)))
 }
 
 // ListByTrajectory returns every operation on one trajectory, oldest first.
 // A trajectory can carry several (one per assignment that froze, C1e D2), so
 // a trajectory-wide caller lists them and picks explicitly.
 func (s *Store) ListByTrajectory(ctx context.Context, computerID, trajectoryID string) ([]Operation, error) {
-	rows, err := s.db.QueryContext(ctx, operationSelect+` WHERE computer_id=? AND trajectory_id=? ORDER BY created_at, operation_id`, strings.TrimSpace(computerID), strings.TrimSpace(trajectoryID))
+	rows, err := s.reader().QueryContext(ctx, operationSelect+` WHERE computer_id=? AND trajectory_id=? ORDER BY created_at, operation_id`, strings.TrimSpace(computerID), strings.TrimSpace(trajectoryID))
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +352,7 @@ func (s *Store) ListByTrajectory(ctx context.Context, computerID, trajectoryID s
 }
 
 func (s *Store) GetByEffectiveHead(ctx context.Context, computerID, effectiveHead string) (Operation, error) {
-	return scanOperation(s.db.QueryRowContext(ctx, operationSelect+` WHERE computer_id=? AND effective_head=? AND state IN (?,?) ORDER BY updated_at DESC LIMIT 1`, strings.TrimSpace(computerID), strings.TrimSpace(effectiveHead), StateApplied, StateRolledBack))
+	return scanOperation(s.reader().QueryRowContext(ctx, operationSelect+` WHERE computer_id=? AND effective_head=? AND state IN (?,?) ORDER BY updated_at DESC LIMIT 1`, strings.TrimSpace(computerID), strings.TrimSpace(effectiveHead), StateApplied, StateRolledBack))
 }
 
 func (s *Store) ListByStates(ctx context.Context, computerID string, states ...string) ([]Operation, error) {
@@ -344,7 +366,7 @@ func (s *Store) ListByStates(ctx context.Context, computerID string, states ...s
 		placeholders[index] = "?"
 		args = append(args, strings.TrimSpace(state))
 	}
-	rows, err := s.db.QueryContext(ctx, operationSelect+` WHERE computer_id=? AND state IN (`+strings.Join(placeholders, ",")+`) ORDER BY created_at`, args...)
+	rows, err := s.reader().QueryContext(ctx, operationSelect+` WHERE computer_id=? AND state IN (`+strings.Join(placeholders, ",")+`) ORDER BY created_at`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -727,7 +749,7 @@ func (s *Store) RecordIntentError(ctx context.Context, computerID, operationID, 
 }
 
 func (s *Store) byIdempotency(ctx context.Context, computerID, idempotencyKey string) (Operation, bool, error) {
-	operation, err := scanOperation(s.db.QueryRowContext(ctx, operationSelect+` WHERE computer_id=? AND idempotency_key=?`, computerID, idempotencyKey))
+	operation, err := scanOperation(s.reader().QueryRowContext(ctx, operationSelect+` WHERE computer_id=? AND idempotency_key=?`, computerID, idempotencyKey))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Operation{}, false, nil
 	}

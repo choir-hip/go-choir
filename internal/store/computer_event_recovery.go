@@ -12,7 +12,7 @@ func (s *Store) FinalizedDecisionForOperation(ctx context.Context, computerID, o
 	if s == nil || s.db == nil || strings.TrimSpace(computerID) == "" || strings.TrimSpace(operationID) == "" || strings.TrimSpace(trajectoryID) == "" {
 		return computerevent.DurableEvent{}, false, fmt.Errorf("computer event recovery: complete operation identity is required")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT event_digest, sequence, next_desired_event_head, next_effective_event_head, COALESCE(next_pending_transition_ref, ''), next_desired_state_commitment, next_effective_state_commitment, next_reducer_version, next_credential_revocation_epoch FROM computer_event_index WHERE computer_id=? AND status='finalized' AND event_kind IN (?, ?) ORDER BY sequence DESC`, computerID, computerevent.EventEffectAccepted, computerevent.EventEffectRejected)
+	rows, err := s.reader().QueryContext(ctx, `SELECT event_digest, sequence, next_desired_event_head, next_effective_event_head, COALESCE(next_pending_transition_ref, ''), next_desired_state_commitment, next_effective_state_commitment, next_reducer_version, next_credential_revocation_epoch FROM computer_event_index WHERE computer_id=? AND status='finalized' AND event_kind IN (?, ?) ORDER BY sequence DESC`, computerID, computerevent.EventEffectAccepted, computerevent.EventEffectRejected)
 	if err != nil {
 		return computerevent.DurableEvent{}, false, err
 	}
