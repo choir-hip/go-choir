@@ -33,7 +33,7 @@ const (
 
 // SQLiteOptions tunes OpenSQLite. Zero values take the defaults.
 type SQLiteOptions struct {
-	// ReadConns is the read pool size (default 4).
+	// ReadConns is the read pool size (default 12).
 	ReadConns int
 	// BusyTimeout is how long a connection waits on a lock (default 30s).
 	BusyTimeout time.Duration
@@ -102,7 +102,9 @@ func OpenSQLite(path string, opts SQLiteOptions) (*SQLiteDB, error) {
 	}
 	readConns := opts.ReadConns
 	if readConns <= 0 {
-		readConns = 4
+		// WAL readers run concurrently. With four, background scans held
+		// the whole pool and /health queued behind them.
+		readConns = 12
 	}
 	out := &SQLiteDB{Path: path}
 	if !opts.ReadOnly {

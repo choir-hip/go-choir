@@ -2,6 +2,8 @@ package worldmachine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -425,22 +427,15 @@ func makeBeatEntity(spec NewsroomBeatSpec, at time.Time) (Entity, error) {
 	}, nil
 }
 
-// BootstrapNewsroomTree idempotently ensures desk:newsroom:front,
-// desk:newsroom:offbeats, and any configured beats exist in wm (pure entity
-// registration; never resumes interrupted in-flight work under Law L6).
-func BootstrapNewsroomTree(ctx context.Context, wm *Store, beats []NewsroomBeatSpec, at time.Time) (NewsroomBootstrapResult, error) {
-	if wm == nil {
-		return NewsroomBootstrapResult{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+func forgetEntities(snap *Snapshot, ents []Entity) {
+	for _, ent := range ents {
+		delete(snap.Entities, ent.ID)
 	}
-	if err := wm.checkReady(); err != nil {
-		return NewsroomBootstrapResult{}, err
-	}
-	if at.IsZero() {
-		at = time.Now().UTC()
-	} else {
-		at = at.UTC()
-	}
+}
 
+// desiredNewsroomEntities lists front, offbeats and the given beats with their
+// ancestor chains, parents before children.
+func desiredNewsroomEntities(beats []NewsroomBeatSpec, at time.Time) ([]Entity, error) {
 	desired := []Entity{
 		makeFrontEntity(at),
 		makeOffbeatsEntity(at),
@@ -455,7 +450,7 @@ func BootstrapNewsroomTree(ctx context.Context, wm *Store, beats []NewsroomBeatS
 	for _, spec := range beats {
 		ent, err := makeBeatEntity(spec, at)
 		if err != nil {
-			return NewsroomBootstrapResult{}, err
+			return nil, err
 		}
 		// Ensure intermediate parent beats for multi-segment slugs (e.g. a/b/c).
 		slug := NewsroomBeatSlug(ent.ID)
@@ -466,7 +461,7 @@ func BootstrapNewsroomTree(ctx context.Context, wm *Store, beats []NewsroomBeatS
 			if !seenIDs[ancID] {
 				ancEnt, ancErr := makeBeatEntity(NewsroomBeatSpec{Slug: ancSlug}, at)
 				if ancErr != nil {
-					return NewsroomBootstrapResult{}, ancErr
+					return nil, ancErr
 				}
 				seenIDs[ancID] = true
 				beatEnts = append(beatEnts, ancEnt)
@@ -486,10 +481,43 @@ func BootstrapNewsroomTree(ctx context.Context, wm *Store, beats []NewsroomBeatS
 		return beatEnts[i].ID < beatEnts[j].ID
 	})
 	desired = append(desired, beatEnts...)
+	return desired, nil
+}
+
+// BootstrapNewsroomTree idempotently ensures desk:newsroom:front,
+// desk:newsroom:offbeats, and any configured beats exist in wm (pure entity
+// registration; never resumes interrupted in-flight work under Law L6).
+func BootstrapNewsroomTree(ctx context.Context, wm *Store, beats []NewsroomBeatSpec, at time.Time) (NewsroomBootstrapResult, error) {
+	if wm == nil {
+		return NewsroomBootstrapResult{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	if err := wm.checkReady(); err != nil {
+		return NewsroomBootstrapResult{}, err
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+
+	desired, err := desiredNewsroomEntities(beats, at)
+	if err != nil {
+		return NewsroomBootstrapResult{}, err
+	}
 
 	snap, err := wm.Snapshot(ctx)
 	if err != nil {
 		return NewsroomBootstrapResult{}, err
+	}
+	return createMissingNewsroomEntities(ctx, wm, snap, desired)
+}
+
+// createMissingNewsroomEntities writes the desired entities snap does not hold
+// and leaves snap.Entities matching what is stored for all of desired. snap
+// need only hold the already-stored members of desired.
+func createMissingNewsroomEntities(ctx context.Context, wm *Store, snap *Snapshot, desired []Entity) (NewsroomBootstrapResult, error) {
+	if snap.Entities == nil {
+		snap.Entities = make(map[string]Entity)
 	}
 	batch := newCaptureCommitBatch()
 	var res NewsroomBootstrapResult
@@ -500,6 +528,7 @@ func BootstrapNewsroomTree(ctx context.Context, wm *Store, beats []NewsroomBeatS
 			continue
 		}
 		if err := batch.addEntity(wm, snap, ent); err != nil {
+			forgetEntities(snap, toCreate)
 			return NewsroomBootstrapResult{}, err
 		}
 		toCreate = append(toCreate, ent)
@@ -509,6 +538,8 @@ func BootstrapNewsroomTree(ctx context.Context, wm *Store, beats []NewsroomBeatS
 		return res, nil
 	}
 	if err := batch.commit(ctx, wm); err != nil {
+		// batch.addEntity staged these into snap; none is known to be stored.
+		forgetEntities(snap, toCreate)
 		if !errors.Is(err, ErrConflict) {
 			return NewsroomBootstrapResult{}, err
 		}
@@ -517,8 +548,16 @@ func BootstrapNewsroomTree(ctx context.Context, wm *Store, beats []NewsroomBeatS
 			putErr := wm.PutEntity(ctx, ent)
 			if putErr == nil {
 				res.Created = append(res.Created, ent.ID)
+				snap.Entities[ent.ID] = ent
 			} else if errors.Is(putErr, ErrAlreadyExists) || errors.Is(putErr, ErrConflict) {
 				res.Existing = append(res.Existing, ent.ID)
+				stored, ok, getErr := wm.GetEntity(ctx, ent.ID)
+				if getErr != nil {
+					return NewsroomBootstrapResult{}, getErr
+				}
+				if ok {
+					snap.Entities[ent.ID] = stored
+				}
 			} else {
 				return NewsroomBootstrapResult{}, putErr
 			}
@@ -554,19 +593,43 @@ func RegisterNewsroomBeatWithOptions(ctx context.Context, wm *Store, spec Newsro
 	} else {
 		at = at.UTC()
 	}
+	if wm == nil {
+		return Entity{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	// Point reads of the entities this beat needs, not a scope snapshot.
+	desired, err := desiredNewsroomEntities([]NewsroomBeatSpec{spec}, at)
+	if err != nil {
+		return Entity{}, err
+	}
+	stored := &Snapshot{Entities: make(map[string]Entity, len(desired))}
+	for _, want := range desired {
+		got, ok, err := wm.GetEntity(ctx, want.ID)
+		if err != nil {
+			return Entity{}, err
+		}
+		if ok {
+			stored.Entities[want.ID] = got
+		}
+	}
+	return registerNewsroomBeatWithSnapshot(ctx, wm, stored, spec, at)
+}
+
+// registerNewsroomBeatWithSnapshot writes the beat and any missing ancestors
+// against snap, updating snap.Entities, and returns the stored beat.
+func registerNewsroomBeatWithSnapshot(ctx context.Context, wm *Store, snap *Snapshot, spec NewsroomBeatSpec, at time.Time) (Entity, error) {
 	ent, err := makeBeatEntity(spec, at)
 	if err != nil {
 		return Entity{}, err
 	}
-	if _, err := BootstrapNewsroomTree(ctx, wm, []NewsroomBeatSpec{spec}, at); err != nil {
-		return Entity{}, err
-	}
-	snap, err := wm.Snapshot(ctx)
+	desired, err := desiredNewsroomEntities([]NewsroomBeatSpec{spec}, at)
 	if err != nil {
 		return Entity{}, err
 	}
-	if stored, ok := snap.Entities[ent.ID]; ok {
-		return stored, nil
+	if _, err := createMissingNewsroomEntities(ctx, wm, snap, desired); err != nil {
+		return Entity{}, err
+	}
+	if got, ok := snap.Entities[ent.ID]; ok {
+		return got, nil
 	}
 	return ent, nil
 }
@@ -2140,16 +2203,25 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 	}
 	sort.Strings(anchors)
 
-	// Pass 2: evaluate one anchor at a time using reusable scratch maps, and
-	// compute co-occurring entities only for anchors that actually qualify.
-	type rawProposal struct {
-		prop     EmergentBeatProposal
-		eventSig string
+	// Pass 2: evaluate one anchor at a time using reusable scratch maps. A
+	// candidate holds only its item indices and counts; the ID, outlet and
+	// topic slices are built after deduplication, so clusters sharing one
+	// event set are materialized once.
+	type rawCandidate struct {
+		anchor         string
+		seg            string
+		parentDeskID   string
+		normSlug       string
+		proposedID     string
+		itemIdxs       []int
+		eventSig       [sha256.Size]byte
+		effectiveCount int
+		outletCount    int
 	}
-	var candidates []rawProposal
+	var candidates []rawCandidate
+	var sigBuf []byte
 	sourceSet := make(map[string]struct{})
 	outletSet := make(map[string]struct{})
-	coEntityCnt := make(map[string]int)
 	parentBeats := make(map[string]int)
 
 	for _, anchor := range anchors {
@@ -2226,64 +2298,85 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			continue
 		}
 
-		evIDs := make([]string, len(itemIdxs))
-		clear(coEntityCnt)
-		for pos, idxPos := range itemIdxs {
-			it := items[idxPos]
-			evIDs[pos] = it.eventID
-			for _, co := range it.entities {
-				coEntityCnt[co]++
-			}
+		// itemIdxs is ascending and each item is one event, so equal index
+		// lists mean equal event sets.
+		sigBuf = sigBuf[:0]
+		for _, idxPos := range itemIdxs {
+			sigBuf = binary.AppendUvarint(sigBuf, uint64(idxPos))
 		}
-		srcIDs := mapKeysSorted(sourceSet)
-		outlets := mapKeysSorted(outletSet)
-
-		// Include the anchor plus any co-occurring entities present in >= 2 events of the cluster.
-		topicEnts := []string{anchor}
-		for co, cnt := range coEntityCnt {
-			if co != anchor && cnt >= 2 {
-				topicEnts = append(topicEnts, co)
-			}
-		}
-		topicEnts = normalizeIDs(topicEnts)
-
-		candidates = append(candidates, rawProposal{
-			prop: EmergentBeatProposal{
-				ClusterKey:       normSlug,
-				ProposedSlug:     normSlug,
-				ProposedEntityID: proposedID,
-				ParentDeskID:     parentDeskID,
-				Label:            strings.ReplaceAll(seg, "-", " "),
-				TopicEntities:    topicEnts,
-				EventIDs:         evIDs,
-				SourceIDs:        srcIDs,
-				DistinctOutlets:  outlets,
-				EventCount:       effectiveCount,
-				OutletCount:      len(outlets),
-			},
-			eventSig: strings.Join(evIDs, ","),
+		candidates = append(candidates, rawCandidate{
+			anchor:         anchor,
+			seg:            seg,
+			parentDeskID:   parentDeskID,
+			normSlug:       normSlug,
+			proposedID:     proposedID,
+			itemIdxs:       itemIdxs,
+			eventSig:       sha256.Sum256(sigBuf),
+			effectiveCount: effectiveCount,
+			outletCount:    len(outletSet),
 		})
 	}
 
 	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].prop.OutletCount != candidates[j].prop.OutletCount {
-			return candidates[i].prop.OutletCount > candidates[j].prop.OutletCount
+		if candidates[i].outletCount != candidates[j].outletCount {
+			return candidates[i].outletCount > candidates[j].outletCount
 		}
-		if candidates[i].prop.EventCount != candidates[j].prop.EventCount {
-			return candidates[i].prop.EventCount > candidates[j].prop.EventCount
+		if candidates[i].effectiveCount != candidates[j].effectiveCount {
+			return candidates[i].effectiveCount > candidates[j].effectiveCount
 		}
-		return candidates[i].prop.ProposedSlug < candidates[j].prop.ProposedSlug
+		return candidates[i].normSlug < candidates[j].normSlug
 	})
 
-	// Deduplicate proposals backed by the exact same event set.
-	seenSigs := make(map[string]bool, len(candidates))
+	// Deduplicate proposals backed by the exact same event set, then build the
+	// survivors.
+	seenSigs := make(map[[sha256.Size]byte]bool, len(candidates))
+	coEntityCnt := make(map[string]int)
 	var out []EmergentBeatProposal
 	for _, c := range candidates {
 		if seenSigs[c.eventSig] {
 			continue
 		}
 		seenSigs[c.eventSig] = true
-		out = append(out, c.prop)
+
+		evIDs := make([]string, len(c.itemIdxs))
+		clear(sourceSet)
+		clear(outletSet)
+		clear(coEntityCnt)
+		for pos, idxPos := range c.itemIdxs {
+			it := items[idxPos]
+			evIDs[pos] = it.eventID
+			for _, sid := range it.sourceIDs {
+				sourceSet[sid] = struct{}{}
+			}
+			for _, o := range it.outlets {
+				outletSet[o] = struct{}{}
+			}
+			for _, co := range it.entities {
+				coEntityCnt[co]++
+			}
+		}
+
+		// Include the anchor plus any co-occurring entities present in >= 2 events of the cluster.
+		topicEnts := []string{c.anchor}
+		for co, cnt := range coEntityCnt {
+			if co != c.anchor && cnt >= 2 {
+				topicEnts = append(topicEnts, co)
+			}
+		}
+
+		out = append(out, EmergentBeatProposal{
+			ClusterKey:       c.normSlug,
+			ProposedSlug:     c.normSlug,
+			ProposedEntityID: c.proposedID,
+			ParentDeskID:     c.parentDeskID,
+			Label:            strings.ReplaceAll(c.seg, "-", " "),
+			TopicEntities:    normalizeIDs(topicEnts),
+			EventIDs:         evIDs,
+			SourceIDs:        mapKeysSorted(sourceSet),
+			DistinctOutlets:  mapKeysSorted(outletSet),
+			EventCount:       c.effectiveCount,
+			OutletCount:      c.outletCount,
+		})
 	}
 	return out
 }
@@ -2303,6 +2396,21 @@ func mapKeysSorted(m map[string]struct{}) []string {
 func PromoteEmergentBeat(ctx context.Context, wm *Store, proposal EmergentBeatProposal, at time.Time) (Entity, Event, error) {
 	if wm == nil {
 		return Entity{}, Event{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		return Entity{}, Event{}, err
+	}
+	return PromoteEmergentBeatWithSnapshot(ctx, wm, snap, proposal, at)
+}
+
+// PromoteEmergentBeatWithSnapshot is PromoteEmergentBeat against a snapshot of
+// wm's scope the caller already holds and owns, so that promoting N beats reads
+// the scope once. Law L9 is checked against snap.Sources, which promotion never
+// changes; snap.Entities is updated with the entities written.
+func PromoteEmergentBeatWithSnapshot(ctx context.Context, wm *Store, snap *Snapshot, proposal EmergentBeatProposal, at time.Time) (Entity, Event, error) {
+	if wm == nil || snap == nil {
+		return Entity{}, Event{}, fmt.Errorf("%w: nil worldmachine store or snapshot", ErrInvalidInput)
 	}
 	if at.IsZero() {
 		at = time.Now().UTC()
@@ -2324,10 +2432,6 @@ func PromoteEmergentBeat(ctx context.Context, wm *Store, proposal EmergentBeatPr
 	// Re-verify proposal.SourceIDs directly against snap.Sources (non-private,
 	// Law L9 >= 2 independent external publishers) rather than trusting caller-
 	// supplied proposal.DistinctOutlets.
-	snap, err := wm.Snapshot(ctx)
-	if err != nil {
-		return Entity{}, Event{}, err
-	}
 	srcIDs := normalizeIDs(proposal.SourceIDs)
 	validOutlets := make(map[string]struct{})
 	for _, srcID := range srcIDs {
@@ -2376,7 +2480,7 @@ func PromoteEmergentBeat(ctx context.Context, wm *Store, proposal EmergentBeatPr
 		Emergent:       true,
 		ClusterKey:     clusterKey,
 	}
-	beatEnt, err := RegisterNewsroomBeat(ctx, wm, beatSpec, at)
+	beatEnt, err := registerNewsroomBeatWithSnapshot(ctx, wm, snap, beatSpec, at)
 	if err != nil {
 		return Entity{}, Event{}, err
 	}

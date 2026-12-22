@@ -433,7 +433,8 @@ func (rt *Runtime) DetectAndPromoteEmergentBeats(ctx context.Context, ownerID, c
 	promoted := make([]worldmachine.Entity, 0, len(proposals))
 	var firstErr error
 	for _, prop := range proposals {
-		ent, _, err := worldmachine.PromoteEmergentBeat(wmCtx, wm, prop, at)
+		// snap is reused so promoting N beats does not re-read the scope.
+		ent, _, err := worldmachine.PromoteEmergentBeatWithSnapshot(wmCtx, wm, snap, prop, at)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err

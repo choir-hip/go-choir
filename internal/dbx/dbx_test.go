@@ -3,6 +3,7 @@ package dbx_test
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/yusefmosiah/go-choir/internal/dbx"
@@ -85,4 +86,22 @@ func TestEnginesAgree(t *testing.T) {
 	t.Run("postgres", func(t *testing.T) {
 		run(t, dbx.Postgres, func(q string, a ...any) error { _, err := pg.ExecContext(ctx, q, a...); return err }, pg)
 	})
+}
+
+// Failure list (live paper VM, 2026-12-22): four read connections were all held
+// by background scans and /health queued behind them (wait_count 276,610). The
+// default is 12; an explicit ReadConns still wins.
+func TestSQLiteReadPoolSize(t *testing.T) {
+	for _, tc := range []struct{ opt, want int }{{0, 12}, {2, 2}} {
+		db, err := dbx.OpenSQLite(filepath.Join(t.TempDir(), "pool.sqlite"), dbx.SQLiteOptions{ReadConns: tc.opt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := db.Read.Stats().MaxOpenConnections; got != tc.want {
+			t.Errorf("ReadConns %d: pool size = %d, want %d", tc.opt, got, tc.want)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

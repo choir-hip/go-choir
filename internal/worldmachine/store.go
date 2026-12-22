@@ -229,6 +229,34 @@ func (s *Store) loadSnapshot(ctx context.Context) (*Snapshot, error) {
 	return snap, nil
 }
 
+// GetEntity reads one entity by id without loading the scope. ok is false when
+// no live record exists.
+func (s *Store) GetEntity(ctx context.Context, id string) (Entity, bool, error) {
+	if err := s.checkReady(); err != nil {
+		return Entity{}, false, err
+	}
+	id = strings.TrimSpace(id)
+	cid, err := s.canonicalID(KindEntity, id)
+	if err != nil {
+		return Entity{}, false, err
+	}
+	obj, err := s.backend.LoadObject(ctx, cid)
+	if errors.Is(err, objectgraph.ErrNotFound) {
+		return Entity{}, false, nil
+	}
+	if err != nil {
+		return Entity{}, false, fmt.Errorf("load entity %s: %w", id, err)
+	}
+	if obj.Tombstone {
+		return Entity{}, false, nil
+	}
+	var e Entity
+	if err := json.Unmarshal(obj.Body, &e); err != nil {
+		return Entity{}, false, fmt.Errorf("decode entity %s: %w", id, err)
+	}
+	return e, true, nil
+}
+
 // PutEntity writes an entity(id) record append-once (idempotent if identical).
 // Rejects self-parenting and cyclic parent chains with ErrInvalidInput.
 func (s *Store) PutEntity(ctx context.Context, e Entity) error {

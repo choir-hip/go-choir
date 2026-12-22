@@ -1,0 +1,10 @@
+---
+date: 2026-12-21
+title: Emergent beat promotion reads the world-machine scope once; SQLite read pool 12
+class: orange
+---
+What: `DetectAndPromoteEmergentBeats` passes its already loaded snapshot to the new `worldmachine.PromoteEmergentBeatWithSnapshot`, so promoting N beats issues no further full-scope read. `RegisterNewsroomBeat` reads the entities it needs by id (new `Store.GetEntity`) instead of loading the scope twice. `detectEmergentBeatsIndexed` keeps only item indices, counts and a SHA-256 of the event set per candidate, and builds the event, source, outlet and topic slices only for clusters that survive deduplication. The default SQLite read pool (`dbx.OpenSQLite`) is 12 connections, up from 4.
+Why: On the paper VM (`vm-1669020a`, `f11221a59`, minute 30, 03:16Z) a live heap profile showed 1,211 MB (53.77% of the Go heap) under `detectEmergentBeatsIndexed` sorting source and outlet ids for candidates, most of which deduplication discards. Promotion then re-read the whole scope after every beat commit invalidated the snapshot cache, the four-connection read pool recorded `wait_count=276,610`, `wait_ms=3,211,434`, and `/health` answered 503 `store_stalled`. That the rescans are what exhausted the pool is the belief this change rests on; filtered scope reads already serialize through one slot per store, so which callers held the other connections is not proved.
+Proof: Failure-first tests failed before the change and pass after under `-race`: 10 promotions issued 20 scope reads (now 0), one `RegisterNewsroomBeat` issued 2 (now 0), 600 clusters sharing 100 events allocated 56 MB (now under the 24 MB ceiling), and the default pool was 4 (now 12). Staging deploy and the live paper VM heap, pool-wait and `/health` proof are not done.
+Replaced: `PromoteEmergentBeat` per proposal in the promotion loop, the post-write `Snapshot` read-back in `RegisterNewsroomBeatWithOptions`, per-candidate materialization before deduplication, and a read pool of 4.
+Undo: `git revert` the landing commit.
