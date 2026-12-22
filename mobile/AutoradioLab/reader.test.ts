@@ -315,6 +315,16 @@ describe('a story with artwork', () => {
     expect(d.imageAlt).toBe('The harbor barrier');
     expect(d.imageCredit).toBe('Photo: Jane Photo · CC BY-SA 4.0');
   });
+  test('a file photo says so, and the collection reaches Sources with caption, credit and licence', async () => {
+    const picture = { corpus_image_id: 'img-1', image_url: 'https://choir.news/api/platform/images/img-1/web', caption: 'Ada Lovelace', label: 'File photo', creator: 'Jane Photo', license: 'CC BY 4.0', source_url: 'https://commons.wikimedia.org/wiki/File:Ada.jpg' };
+    const f = fake({ pub: (p) => (p.endsWith('/related') ? {} : withImage({ image_url: picture.image_url, image_provenance: { creator: 'Jane Photo', license: 'CC BY 4.0', label: 'File photo' },
+      media_candidates: [picture, { ...picture, image_url: 'javascript:alert(1)' }, null] })) });
+    const d = await R.loadReader('pub:pub/x', f.net);
+    expect(d.imageCredit).toBe('File photo: Jane Photo · CC BY 4.0');
+    expect(d.pictures).toEqual([{ key: 'img-1', url: picture.image_url, alt: 'Ada Lovelace', caption: 'Ada Lovelace', credit: 'File photo: Jane Photo · CC BY 4.0', sourceUrl: picture.source_url, host: 'commons.wikimedia.org' }]);
+    const c = require('node:fs').readFileSync(new URL('./reader.contract', import.meta.url), 'utf8') as string;
+    expect(c).toContain('for p in rdoc.pictures key=p.key');
+  });
   test('an AI illustration says so; a missing alt falls back to the title', async () => {
     const f = fake({ pub: (p) => (p.endsWith('/related') ? {} : withImage({ image_url: 'https://choir.news/api/platform/images/img-1/web', image_provenance: { rights: 'generated', ai_generated: true } })) });
     const d = await R.loadReader('pub:pub/x', f.net);

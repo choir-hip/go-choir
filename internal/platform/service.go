@@ -50,6 +50,10 @@ type Service struct {
 	wikidataBase    string
 	imageInFlightMu sync.Mutex
 	imageInFlight   map[string]chan struct{}
+	// media is the story media worker's queue (story_media.go); nil until
+	// StartStoryMedia.
+	mediaMu sync.Mutex
+	media   *storyMediaQueue
 	// Image backfill state: one sequential worker per process, failed-version
 	// cooldown for non-provider errors, and a test seam for sleeping.
 	imageBackfillMu         sync.Mutex
@@ -813,6 +817,8 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 			Kind: publicationImageSubject, ID: versionID, Title: req.Title,
 			Description: dekFromText(req.Content),
 		})
+		// Real pictures are associated off the publish response path.
+		s.queueStoryMedia(ident.CanonicalID)
 	}
 	// K16 Track 4b: enqueue an Automatic Media Team draft off the publish
 	// response path. Idempotent on (publication_id, version_id).

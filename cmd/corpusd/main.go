@@ -102,6 +102,9 @@ func main() {
 	if err := svc.StartImageCorpus(context.Background(), imageGatewayURL); err != nil {
 		log.Fatalf("corpusd: start image corpus: %v", err)
 	}
+	// Story pictures: one background worker, first a pass over the current
+	// front stories (story_media.go).
+	svc.StartStoryMedia(context.Background())
 	if err := svc.StartDistribution(context.Background()); err != nil {
 		log.Fatalf("corpusd: start distribution: %v", err)
 	}

@@ -533,7 +533,7 @@ func (s *Service) resolveTextureDistributionSource(ctx context.Context, ownerID,
 		Title:    title,
 		Excerpt:  excerpt,
 		DeepLink: s.publicBase() + permalink,
-		Image:    toDistributionImageFields(bundle.ImageFields),
+		Image:    toDistributionImageFields(s.readImageAttachment(ctx, publicationImageSubject, bundle.Version.ID)),
 	}
 	key := distribution.SourceTextureStory + ":" + bundle.Publication.ID + ":" + bundle.Version.ID
 	return src, key, bundle.Version.ID, nil

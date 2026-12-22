@@ -111,3 +111,17 @@ test.describe('rows', () => {
     expect(choir[0].route).toBe('/pub/texture/rel-1');
   });
 });
+
+test.describe('pictures', () => {
+  const picture = (o = {}) => ({ image_url: '/api/platform/images/img-a/web', caption: 'Ada <Lovelace>', label: 'File photo', creator: 'Jane', license: 'CC BY 4.0', source_url: 'https://commons.wikimedia.org/wiki/File:A.jpg', ...o });
+  test('the bundle\'s pictures show caption, "File photo", creator and license under Sources, escaped', () => {
+    const media = M.mediaOf({ media_candidates: [picture(), picture({ image_url: 'javascript:alert(1)' }), null] });
+    expect(media).toHaveLength(1);
+    expect(media[0].credit).toBe('File photo: Jane · CC BY 4.0');
+    const html = M.renderReferencesHTML([], false, media);
+    expect(html).toContain('data-reference-pictures');
+    expect(html).toContain('Ada &lt;Lovelace&gt;');
+    expect(html).toContain('href="https://commons.wikimedia.org/wiki/File:A.jpg"');
+    expect(M.renderReferencesHTML([], false, M.mediaOf({}))).toBe('');
+  });
+});

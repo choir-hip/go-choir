@@ -666,7 +666,7 @@ func (s *Service) frontRow(ctx context.Context, og *ObjectGraphStore, pub frontP
 		respondsTo = opinionRespondsTo(manifest.RespondsTo, versionMeta.RespondsTo)
 	}
 	return FrontStory{
-		ImageFields:    s.readImageAttachment(ctx, publicationImageSubject, versionMeta.PublicationVersionID),
+		ImageFields:    s.publicationHero(ctx, versionMeta.PublicationVersionID, versionMeta.SupersedesVersionID),
 		Kind:           kind,
 		Author:         author,
 		RespondsTo:     respondsTo,

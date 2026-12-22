@@ -17,7 +17,7 @@ const text = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, 
 
 /**
  * The quiet line under a story's image, from the server's `image_provenance`: "AI illustration" for generated artwork, else
- * "Photo: <creator> · <license>" (a public-domain image with no named creator from a source page reads "Photo: Wikimedia Commons · Public domain").
+ * "Photo: <creator> · <license>" (a public-domain image with no named creator from a source page reads "Photo: Wikimedia Commons · Public domain"). The server's `label` ("File photo") replaces "Photo".
  * "" when the server states nothing, so no caption is drawn for an image of unknown rights.
  */
 export function imageCredit(provenance: unknown): string {
@@ -26,8 +26,27 @@ export function imageCredit(provenance: unknown): string {
   if (p.ai_generated === true) return 'AI illustration';
   const who = text(p.creator) !== '' ? text(p.creator) : text(p.source_url) !== '' ? 'Wikimedia Commons' : '';
   const parts = [who, text(p.license)].filter((x) => x !== '');
-  const line = parts.length > 0 ? `Photo: ${parts.join(' · ')}` : text(p.attribution);
+  const label = text(p.label);
+  const line = parts.length > 0 ? `${label || 'Photo'}: ${parts.join(' · ')}` : [label, text(p.attribution)].filter((x) => x !== '').join(': ');
   return line.length > 120 ? `${line.slice(0, 119)}…` : line;
+}
+
+export type StoryPicture = { key: string; url: string; alt: string; caption: string; credit: string; sourceUrl: string; host: string };
+
+/** The story's collection of real pictures (the bundle's `media_candidates`), for Sources: each with its caption and its "File photo: creator · license" line. An entry with no usable address is dropped. */
+export function storyPictures(list: unknown): StoryPicture[] {
+  if (!Array.isArray(list)) return [];
+  const out: StoryPicture[] = [];
+  for (const raw of list) {
+    if (raw === null || typeof raw !== 'object') continue;
+    const m = raw as Record<string, unknown>;
+    const url = typeof m.image_url === 'string' ? artworkAddress(m.image_url) : '';
+    if (url === '') continue;
+    const sourceUrl = typeof m.source_url === 'string' ? artworkAddress(m.source_url) : '';
+    const credit = imageCredit({ ...m, label: text(m.label) || 'File photo' });
+    out.push({ key: text(m.corpus_image_id) || url, url, alt: text(m.image_alt) || text(m.caption), caption: text(m.caption), credit, sourceUrl, host: sourceUrl === '' ? '' : sourceUrl.replace(/^https:\/\/(?:www\.)?([^/?#]+).*$/i, '$1') });
+  }
+  return out;
 }
 
 /** The artwork address as https, or "" when it is empty, not a web address, or carries a space. */

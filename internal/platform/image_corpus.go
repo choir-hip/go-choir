@@ -45,6 +45,9 @@ type ImageProvenance struct {
 	AI          bool     `json:"ai_generated"`
 	Disclosure  string   `json:"disclosure,omitempty"`
 	MatchScore  *float64 `json:"match_score,omitempty"`
+	// Label says how the picture relates to the story ("File photo") when
+	// it was not chosen for it.
+	Label string `json:"label,omitempty"`
 }
 
 type ImageSubject struct {
@@ -471,6 +474,12 @@ func (s *Service) queuePublicationImage(supersedesVersionID string, subject Imag
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	if refused, err := s.publicationImageRefusalCarried(ctx, prev, subject.ID); err != nil {
+		log.Printf("corpusd: no-image carryover from %s to %s failed: %v", prev, subject.ID, err)
+		return
+	} else if refused {
+		return
+	}
 	if carried, err := s.carryOverPublicationImage(ctx, prev, subject); err != nil {
 		log.Printf("corpusd: artwork carryover from %s to %s failed: %v", prev, subject.ID, err)
 	} else if !carried {
@@ -843,6 +852,9 @@ func (s *Service) backfillPublicationImage(ctx context.Context, og *ObjectGraphS
 	}
 	if exists && status == "pending" {
 		return false, nil
+	}
+	if refused, err := s.publicationImageIsRefused(ctx, cand.versionID); err != nil || refused {
+		return false, err
 	}
 	if exists && status == "failed" {
 		if s.imageBackfillBlocked(cand.versionID) {
