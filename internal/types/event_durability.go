@@ -30,7 +30,8 @@ const (
 // loop.progress); they stay classified here because old tapes hold them and
 // another caller may still append them.
 //
-// Ten kinds batch: the per-step trace lines. Every other kind is a run state
+// Eleven kinds batch: the per-step trace lines and the per-run cell summary
+// (desk.cell.summary, 2026-12-22). Every other kind is a run state
 // transition, an owner act, evidence, or a Texture canonical-revision event,
 // and stays one acknowledged write (design section 3.1).
 var eventDurability = map[EventKind]EventDurability{
@@ -46,6 +47,7 @@ var eventDurability = map[EventKind]EventDurability{
 	EventToolInvoked:                  DurabilityBatched,
 	EventToolResult:                   DurabilityBatched,
 	EventDeskCell:                     DurabilityBatched,
+	EventDeskCellSummary:              DurabilityBatched,
 	EventDeskEgress:                   DurabilityBatched,
 	EventTextureAgentRevisionProgress: DurabilityBatched,
 

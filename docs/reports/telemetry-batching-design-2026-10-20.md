@@ -135,6 +135,7 @@ else is acknowledged exactly as today.
 | `loop.compaction.started`, `loop.compaction.completed` | **batch** | trace notices. The compaction itself is the run-memory entry, which is acknowledged |
 | `tool.invoked`, `tool.result` | **batch, with the cite barrier (3.3)** | per tool step; the bulk of run telemetry. Read as evidence by acceptance and the verifier, so those readers barrier |
 | `desk.cell`, `desk.egress` | **batch** | trace-bundle records (`types/task.go:215-226`) |
+| `desk.cell.summary` (added 2026-12-22) | **batch** | one small per-run line of cell counts by failure class, written at run close; counts only, so a lost window costs a sample, and closing a run adds no barrier. Never retired (`types/event_retention.go`) |
 | `texture.agent_revision.progress` | **batch** | progress ticks for an open document |
 | `loop.submitted`, `loop.started`, `loop.completed`, `loop.failed`, `loop.blocked`, `loop.cancelled`, `activation.passivated` | **never** | run state transitions. Low volume (a few per run). Terminal events are also what a boundary reads |
 | `runtime.health`, `runtime.degraded` | **never** | operational incident signal, ownerless, rare |
@@ -145,7 +146,7 @@ else is acknowledged exactly as today.
 | `desktop.*` (3), `content.item.created`, `media.*` (2), `theme.updated`, `file.changed` | **never** | product state events (owner acts); low volume |
 | any kind not in this table | **never** | default |
 
-Ten kinds batch; thirty-two never do. The ten were chosen by authority first and
+Ten kinds batched at this design (eleven since `desk.cell.summary`, 2026-12-22); thirty-two never did. The ten were chosen by authority first and
 volume second. The per-kind volume is **not measured**: the 58% is all
 `choir.event` kinds together. Phase 0 adds a per-kind counter so the table is
 priced before any batching is enabled. **[H]**: the ten kinds are most of the

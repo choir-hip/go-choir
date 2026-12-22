@@ -145,9 +145,10 @@ func TestSemanticKindsNeverEnterTheQueue(t *testing.T) {
 	// platform computer's model policy, recorded before the write); 45 with
 	// platform.computer.schedule and platform.computer.restart (a platform
 	// operator's schedule start or stop and planned restart, each recorded
-	// before the act, operator O4 and O5).
-	if batched != 10 || acknowledged != 45 {
-		t.Fatalf("exercised %d batched and %d acknowledged kinds, want 10 and 45", batched, acknowledged)
+	// before the act, operator O4 and O5). 11 batched with desk.cell.summary
+	// (2026-12-22).
+	if batched != 11 || acknowledged != 45 {
+		t.Fatalf("exercised %d batched and %d acknowledged kinds, want 11 and 45", batched, acknowledged)
 	}
 	// The unknown kind is acknowledged too.
 	if _, err := newTelemetryRecord(h.event("unknown", "run-kinds", "owner-1", types.EventKind("loop.made_up"), telemetryBase), ""); err == nil {

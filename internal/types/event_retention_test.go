@@ -79,6 +79,7 @@ func TestLearningEvidenceKindsAreNeverRetired(t *testing.T) {
 		EventTextureAgentRevisionFailed, EventTextureDocumentRevisionCreated, EventTextureDecisionRecorded,
 		EventEmailDraftApprovalRecorded, EventEmailDraftBlocked, EventEmailDraftSent,
 		EventPlatformComputerModelPolicy, EventPlatformComputerSchedule, EventPlatformComputerRestart,
+		EventKind("desk.cell.summary"),
 	} {
 		if got := RetentionOf(k).Class; got != RetentionLearning {
 			t.Errorf("%s is %q, want learning", k, got)

@@ -197,8 +197,8 @@ func TestEventTableWriterStampsOnlyTheStorageClass(t *testing.T) {
 			want++
 		}
 	}
-	if want != 10 {
-		t.Fatalf("fixture: the storage class names %d kinds, want the ten batched kinds", want)
+	if want != 11 {
+		t.Fatalf("fixture: the storage class names %d kinds, want the eleven batched kinds", want)
 	}
 	for _, op := range h.tapeOps() {
 		kind, isEvent := opEventKind(t, op)

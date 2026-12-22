@@ -79,6 +79,7 @@ var eventRetention = map[EventKind]EventRetentionDecision{
 
 	// Learning: evidence for a do-say score, or trust state.
 	EventModelServed:                    {RetentionLearning, reasonProvenance},
+	EventDeskCellSummary:                {RetentionLearning, "a run's cell failure-class counts, evidence for desk learning; counts only, one small line per run"},
 	EventSearchServed:                   {RetentionLearning, reasonProvenance},
 	EventSystem1Judgment:                {RetentionLearning, reasonJudgment},
 	EventDisclosure:                     {RetentionLearning, reasonAuthority},

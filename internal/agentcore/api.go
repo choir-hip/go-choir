@@ -913,6 +913,9 @@ type guestObservabilityResponse struct {
 	// RunMemoryCarry counts the carried conversation against new messages
 	// (run_memory_carry_counters.go). Always present.
 	RunMemoryCarry RunMemoryCarryStats `json:"run_memory_carry"`
+	// DeskCells is each desk's cell counts by class since boot
+	// (desk_cell_telemetry.go). Counts and durations only. Always present.
+	DeskCells map[string]DeskCellStats `json:"desk_cells"`
 	// StreamSeqLease is the stream_seq lease: state, the durable block,
 	// whether the lease was trusted and why not, how the process seeded and
 	// how long it took (docs/problems/stream-seq-high-water-mark-design-2026-10-23.md,
@@ -1124,7 +1127,8 @@ func (h *APIHandler) HandleGuestObservability(w http.ResponseWriter, r *http.Req
 		DisclosureGate: &writerGateObservability{
 			Mode: disclosure.CurrentMode().String(), Counts: disclosure.Counts(), Sites: disclosure.Sites(),
 		},
-		ActGate: &writerGateObservability{Mode: "enforce package desks, observe first-party", Counts: actgate.Counts()},
+		ActGate:   &writerGateObservability{Mode: "enforce package desks, observe first-party", Counts: actgate.Counts()},
+		DeskCells: h.rt.DeskCellTelemetryStats(),
 	}
 	resp.QuotaLedger = h.rt.quotaLedger.Holds(time.Now())
 	if r.URL.Query().Get("goroutines") == "1" {

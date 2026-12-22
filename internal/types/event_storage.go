@@ -29,8 +29,8 @@ const (
 // eventStorage is the closed storage classification of every EventKind. The
 // parser test in event_durability_test.go fails if a constant has no entry.
 var eventStorage = map[EventKind]EventStorage{
-	// Trace lines: the ten per-step lines, about 94% of appends, all in the
-	// event table.
+	// Trace lines: the ten per-step lines, about 94% of appends, and the
+	// per-run cell summary, all in the event table.
 	EventRunDelta:                     StorageEventTable,
 	EventRunProgress:                  StorageEventTable,
 	EventRunRetry:                     StorageEventTable,
@@ -39,6 +39,7 @@ var eventStorage = map[EventKind]EventStorage{
 	EventToolInvoked:                  StorageEventTable,
 	EventToolResult:                   StorageEventTable,
 	EventDeskCell:                     StorageEventTable,
+	EventDeskCellSummary:              StorageEventTable,
 	EventDeskEgress:                   StorageEventTable,
 	EventTextureAgentRevisionProgress: StorageEventTable,
 
@@ -111,7 +112,7 @@ func (k EventKind) Storage() EventStorage {
 }
 
 // EventTableEligible reports whether the F-c writer may stamp the kind for
-// choir_events: the kinds of the event-table class. It is the old ten.
+// choir_events: the kinds of the event-table class, the eleven batched kinds.
 func (k EventKind) EventTableEligible() bool {
 	switch k.Storage() {
 	case StorageEventTable:

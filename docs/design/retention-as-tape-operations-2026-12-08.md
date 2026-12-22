@@ -82,6 +82,7 @@ which is what lets the deferred kinds be proposed again with numbers.
 
 | Kind or class | Why left | What would let it move |
 | --- | --- | --- |
+| `desk.cell.summary` (added 2026-12-22) | a run's cell failure-class counts, evidence for desk learning; one small line per run, counts only | a learning fold that holds the counts |
 | `model.served`, `search.served` | read by `DocumentModelProvenance` for as long as the document lives; evidence of which model produced which claim | a decision that provenance moves into the document's own record |
 | `disclosure.decision`, `trust.breaker`, `system1.judgment`, `story.relation`, `story.entities`, `calibration.read`, `texture.search.queried` and the `texture.*` canonical and decision events, `email.draft.*`, `platform.computer.*` | learning, authority or custody records: exempt by kind | none in this station |
 | `loop.delta`, `loop.retry`, `loop.compaction.started`, `loop.compaction.completed` | see the table above | a composition reading by event kind, the acceptance re-synthesis keeping what it holds, and a rule keyed on a run's state recorded on the op |

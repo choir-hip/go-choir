@@ -614,6 +614,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 				telemetryRole = deskRole
 			}
 			callArgsBytes := len(raw)
+			rt.noteRunCellIdentity(execCtx, deskRole, telemetryRole)
 			deskEpoch := rt.pinDeskEpoch(execCtx.RunID, deskRole)
 			sessionKey, persistent := deskSessionKey(execCtx, deskEpoch)
 			// The evaluation's reduction records ride to the host's read-only
@@ -754,7 +755,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 				spawnErr := fmt.Errorf("desk_go_eval: spawn worker: %w", err)
 				rt.logDeskCell(deskCellTelemetryEvent{
 					runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
-					class: deskCellClassPoisoned, ms: 0, outBytes: len(spawnErr.Error()), callArgsBytes: callArgsBytes,
+					class: deskCellClassPoisoned, ms: 0, outBytes: len(spawnErr.Error()), callArgsBytes: callArgsBytes, loop: workers,
 				})
 				return "", spawnErr
 			}
@@ -928,7 +929,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 				if fateErr := reduction.abort(context.Background(), fate, result.Error); fateErr != nil {
 					rt.logDeskCell(deskCellTelemetryEvent{
 						runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
-						class: cellClass, ms: time.Since(evalStart).Milliseconds(), outBytes: len(fateErr.Error()), callArgsBytes: callArgsBytes,
+						class: cellClass, ms: time.Since(evalStart).Milliseconds(), outBytes: len(fateErr.Error()), callArgsBytes: callArgsBytes, loop: workers,
 					})
 					return "", fateErr
 				}
@@ -943,7 +944,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 				if rerr := reduction.commit(ctx, result.Intents); rerr != nil {
 					rt.logDeskCell(deskCellTelemetryEvent{
 						runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
-						class: deskCellClassReduceRefused, ms: time.Since(evalStart).Milliseconds(), outBytes: len(rerr.Error()), callArgsBytes: callArgsBytes,
+						class: deskCellClassReduceRefused, ms: time.Since(evalStart).Milliseconds(), outBytes: len(rerr.Error()), callArgsBytes: callArgsBytes, loop: workers,
 					})
 					return "", rerr
 				}
@@ -1009,7 +1010,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			out, _ := json.Marshal(cell)
 			rt.logDeskCell(deskCellTelemetryEvent{
 				runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
-				class: cellClass, ms: time.Since(evalStart).Milliseconds(), outBytes: len(out), callArgsBytes: callArgsBytes,
+				class: cellClass, ms: time.Since(evalStart).Milliseconds(), outBytes: len(out), callArgsBytes: callArgsBytes, loop: workers,
 			})
 			return string(out), nil
 		},

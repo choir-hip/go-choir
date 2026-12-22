@@ -19,7 +19,7 @@ import (
 )
 
 // The telemetry sealer (docs/reports/telemetry-batching-design-2026-10-20.md,
-// phase 1). Standalone Store.AppendEvent calls of the ten batched kinds are
+// phase 1). Standalone Store.AppendEvent calls of the eleven batched kinds are
 // queued and sealed into one ordinary projection_batch_recorded tape event
 // holding N choir.event ops, instead of one acknowledged write each. Every
 // acknowledged write first seals and waits for the pending window (the append

@@ -178,6 +178,9 @@ type Runtime struct {
 	// runCells holds each running run's desk_go_eval cell totals until its
 	// summary line is logged at close (desk_cell_telemetry.go).
 	runCells sync.Map
+	// deskCells holds each desk's cell counters since boot, guarded by
+	// runCellMu (desk_cell_telemetry.go).
+	deskCells map[string]*DeskCellStats
 	// calibrationRunReads holds each running run's calibration read state
 	// (run id -> *calibrationRunReads, calibration_reads.go).
 	calibrationRunReads sync.Map

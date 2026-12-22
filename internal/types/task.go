@@ -223,6 +223,11 @@ const (
 	// run's cell (Cut 0, docs/reports/reeng-trace-bundle-format-2026-10-12.md).
 	EventDeskCell EventKind = "desk.cell"
 
+	// EventDeskCellSummary records a run's cell counts by failure class when
+	// the run closes: fixed tokens and integers only, so the classes outlive
+	// the console log. One per activation that ran a cell.
+	EventDeskCellSummary EventKind = "desk.cell.summary"
+
 	// EventCalibrationRead is a run's read mark of its calibration record
 	// through choir.Calibration() (C6 of
 	// docs/design/calibration-wiring-permutations-2026-11-04.md): when, the
