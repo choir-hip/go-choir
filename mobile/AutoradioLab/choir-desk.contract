@@ -3,7 +3,7 @@
 // (choir-desk-graph.contract). Six views behind a row of words. Type, space and tonal fields carry the structure.
 // testIds: choir-desk, choir-desk-tabs, choir-desk-tab-<id>, choir-desk-origin, choir-desk-refresh, choir-desk-<view>, choir-desk-kpi-<id>,
 // choir-desk-story-<route>, choir-desk-filter-<id>, choir-desk-station-<id>, choir-desk-station-more-<id>, choir-desk-claim-<id>,
-// choir-desk-live-*, choir-desk-graph*.
+// choir-desk-live-*, choir-desk-graph*, choir-desk-doc-row-<path>, choir-desk-doc-preview(-notice, -title, -standing, -role, -path, -summary, -close).
 use Theme from "@choir/autoradio"
 use ChoirDeskView, ChoirFront, ChoirStation, ChoirTelemetryView from "./choir-desk-types.contract"
 use PageScroll, Card, Btn, ChoiceWord, SectionHeader, PageHeader, StackVp, dyn from "./ui.contract"
@@ -298,6 +298,9 @@ component ChoirArchitectureView
 component ChoirDocsView
   inject
     chd: ChoirDeskView
+    chdDocOpen: bool
+    chdDocPath: string
+    chdDocSelect: action
   view
     column testId="choir-desk-docs" width="100%" gap=12 min-width=0
       SectionHeader(label="The system in four words")
@@ -311,5 +314,33 @@ component ChoirDocsView
       for x in chd.snapshot.bigPicture.levels key=x.level
         ChoirBlock(testId="choir-desk-level", name=`${x.level}: ${x.name}`, tag="", tone="neutral", body=x.detail, note="", half=false)
       SectionHeader(label="Governing docs")
+      if chdDocOpen
+        ChoirDocPreview()
       for x in chd.snapshot.docs.items key=x.path
-        ChoirBlock(testId="choir-desk-doc", name=x.title, tag=x.standing, tone="neutral", body=x.summary, note=x.path, half=false)
+        button press=chdDocSelect(x.path) testId=`choir-desk-doc-row-${x.path}` appearance="none" width="100%" aria-selected=(chdDocPath == x.path) aria-label=`Preview ${x.title}`
+          ChoirBlock(testId="choir-desk-doc", name=x.title, tag=x.standing, tone="neutral", body=x.summary, note=x.path, half=false)
+
+// The Docs tab's automatic read-only preview of one listed repo doc: metadata, notice, summary and Close preview.
+component ChoirDocPreview
+  inject
+    th: Theme
+    chdDocTitle: string
+    chdDocStanding: string
+    chdDocRole: string
+    chdDocSummary: string
+    chdDocPath: string
+    chdDocClose: action
+  view
+    Card(level=1, testId="choir-desk-doc-preview", minHeight=0)
+      column width="100%" box-sizing="border-box" padding="16px 18px" gap=10 min-width=0
+        row width="100%" gap=8 align-items="center" flex-wrap="wrap"
+          text "Read-only preview — source file unchanged" testId="choir-desk-doc-preview-notice" font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.accent2 flex=1 min-width=0
+          button press=chdDocClose testId="choir-desk-doc-preview-close" appearance="none" aria-label="Close preview"
+            Btn(label="Close preview", primary=false, wide=false)
+        text chdDocTitle role="heading" aria-level=2 testId="choir-desk-doc-preview-title" font-family=th.fontHead font-size="-exact-title3" font-weight=600 color=th.fg
+        row width="100%" gap=12 align-items="center" flex-wrap="wrap"
+          text `Standing: ${chdDocStanding}` testId="choir-desk-doc-preview-standing" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+          text `Role: ${chdDocRole}` testId="choir-desk-doc-preview-role" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+        text chdDocPath testId="choir-desk-doc-preview-path" font-family=th.fontMono font-size="-exact-footnote" color=th.muted
+        SectionHeader(label="Summary")
+        text chdDocSummary testId="choir-desk-doc-preview-summary" font-family=th.fontText font-size="-exact-body" line-height=1.5 color=th.fg

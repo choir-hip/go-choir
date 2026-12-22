@@ -1,0 +1,67 @@
+// The choir.news Exact Web WIMP desktop window chrome (docs/design/choir-news-exact-wimp-lens-2026-12-21.md, W1/W3).
+// Web-only at 840 px and wider: the single-stage host swaps pages in only after per-page resources are address-scoped.
+// Every window is positioned from an explicit DeskFrame (f.x, f.y, f.w, f.h, f.z), never from a recency index: raising a window
+// changes only its paint order (z) and never reshuffles or moves another window. A title bar holds raise, tile and close; fixed
+// key pages (ui.contract isFixed) never show Close. Story and document windows hold a comfortable 65-75ch reading measure
+// (deskMeasureWidth, max 680px). Only shared Exact primitives are used: no raw HTML/DOM, no SVG, no native code.
+// testIds: desk-stage, desk-window-<address>, desk-window-bar-<address>, desk-window-focus-<address>, desk-window-tile-<address>,
+//          desk-window-close-<address>, desk-window-body-<address>.
+use Theme from "@choir/autoradio"
+use isFixed from "./ui.contract"
+
+// The frame geometry coordinator (desk-stage.ts, desk-layout.ts `DeskFrame`), keyed by address.
+shape DeskFrame
+  address: string
+  x: number
+  y: number
+  w: number
+  h: number
+  z: number
+
+fn deskStageOn(isWeb: bool, width: number): bool = isWeb and width >= 840
+
+fn deskMeasureWidth(frameWidth: number): number = min(max(frameWidth - 32, 0), 680)
+
+// Story and document windows cap their content at the comfortable reading measure; other pages use the window width.
+fn deskBodyMeasure(kind: string, frameWidth: number): number = (kind == "reader" or kind == "doc") ? deskMeasureWidth(frameWidth) : max(frameWidth, 1)
+
+// The desktop canvas: the pages of the open set float or tile over it on web viewports 840 px wide and above.
+component DeskStage
+  inject
+    th: Theme
+  slot
+  view
+    column testId="desk-stage" position="absolute" inset=0 overflow="hidden" background-color=th.paper
+      background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
+      children
+
+// One window: its frame comes from the DeskFrame's explicit x, y, w, h and z; the title bar raises on press, Tile/Float and,
+// for non-fixed pages only, Close. The reading width inside Story and Texture windows is capped at the comfortable measure.
+component DeskWindowChrome
+  inject
+    th: Theme
+    deskFocus: action
+    deskTile: action
+    deskClose: action
+  props
+    f: DeskFrame
+    title: string
+    kind: string
+    focused: bool
+    tiled: bool
+  slot
+  view
+    column testId=`desk-window-${f.address}` position="absolute" left=f.x top=f.y width=f.w height=f.h z-index=f.z
+      border-radius=th.radiusCard background-color=th.paper box-shadow=(focused ? th.shadow3 : th.shadow2) overflow="hidden" min-width=0
+      row testId=`desk-window-bar-${f.address}` width="100%" height=40 align-items="center" gap=4 padding="0px 6px 0px 0px" box-sizing="border-box" background-color=th.paper2
+        button press=deskFocus(f.address) testId=`desk-window-focus-${f.address}` appearance="none" flex=1 min-width=0 height=40 aria-label=`Raise ${title}`
+          row width="100%" height=40 align-items="center" padding="0px 10px" gap=6 min-width=0
+            text title role="heading" aria-level=2 testId=`desk-window-title-${f.address}` font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1
+        button press=deskTile testId=`desk-window-tile-${f.address}` appearance="none" height=40 aria-label=(tiled ? "Float the windows" : "Tile the windows")
+          text (tiled ? "Float" : "Tile") font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
+        if isFixed(f.address) == false
+          button press=deskClose(f.address) testId=`desk-window-close-${f.address}` appearance="none" height=40 aria-label=`Close ${title}`
+            text "Close" font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
+      column testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="center" background-color=th.paper
+        column width="100%" max-width=deskBodyMeasure(kind, f.w) height="100%" position="relative" min-height=0
+          children

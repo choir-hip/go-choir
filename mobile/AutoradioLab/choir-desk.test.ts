@@ -13,8 +13,8 @@
 //  D11 on a local web page (and only there) the front page says why it is the snapshot's.
 //  D12 the Live tab (health, computers, activity, sources) and the Architecture pipeline graph are wired from shared code.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { claimBrier, choirDesk, choirFront, deskKpis, filterStations, forgetChoirDesk, meanBrier, normalizeSnapshot, parseFront, SCHEMA_VERSION } from './choir-desk.ts';
+import { existsSync, readFileSync } from 'node:fs';
+import { claimBrier, choirDesk, choirFront, closeDocPreview, deskKpis, docPreview, DOC_PREVIEW_NOTICE, filterStations, forgetChoirDesk, meanBrier, normalizeSnapshot, parseFront, SCHEMA_VERSION, selectDocPreview } from './choir-desk.ts';
 import { formatDeskURL, parseDeskURL } from './desk-layout.ts';
 import { defaultTitle, kindOf } from './pages.ts';
 import { localPageWithoutAPI } from './origin.ts';
@@ -232,5 +232,84 @@ describe('D12 the Live tab data and the Architecture graph', () => {
     expect(live.origin).toBe('snapshot');
     expect(live.tier).toBe('public');
     expect(live.health.diskUsedPct).toBe(-1);
+  });
+});
+
+describe('D13 Docs tab read-only document preview', () => {
+  test('selecting a doc previews its metadata and summary without mutating the snapshot or source', () => {
+    const path = 'docs/choir-doctrine.md';
+    const before = JSON.stringify(shipped);
+    const sourceUrl = new URL('../../' + path, import.meta.url);
+    const sourceBefore = existsSync(sourceUrl) ? readFileSync(sourceUrl, 'utf8') : null;
+    const selected = selectDocPreview(shipped.docs.items, '', path);
+    expect(selected.path).toBe(path);
+    const p = selected.preview;
+    expect(p).not.toBeNull();
+    expect(p!.path).toBe(path);
+    expect(p!.title).toBe('Choir Doctrine');
+    expect(p!.standing).toBe('governing');
+    expect(p!.role).toBe('doctrine');
+    expect(p!.summary).toBe('Normative architecture.');
+    expect(p!.notice).toBe(DOC_PREVIEW_NOTICE);
+    expect(p!.notice).toBe('Read-only preview — source file unchanged');
+    expect(p!.sections).toEqual([{ label: 'Summary', body: 'Normative architecture.' }]);
+    expect(JSON.stringify(shipped)).toBe(before);
+    if (sourceBefore !== null) expect(readFileSync(sourceUrl, 'utf8')).toBe(sourceBefore);
+    expect(docPreview(shipped.docs.items, 'docs/not-a-doc.md')).toBeNull();
+    expect(docPreview(shipped.docs.items, '')).toBeNull();
+  });
+
+  test('preview formats headings into sections and fills missing metadata cleanly', () => {
+    const items = [
+      { path: 'notes/brief.md', title: 'Brief', standing: '', role: '', summary: '# Scope\nFirst line.\nStill first.\n## Open questions\nSecond.' },
+      { path: 'notes/empty.md', title: 'Empty', standing: 'building', role: 'note', summary: '' },
+    ];
+    const itemsBefore = JSON.stringify(items);
+    const preview = docPreview(items, 'notes/brief.md')!;
+    expect(preview.standing).toBe('not recorded');
+    expect(preview.role).toBe('document');
+    expect(preview.sections).toEqual([
+      { label: 'Scope', body: 'First line.\nStill first.' },
+      { label: 'Open questions', body: 'Second.' },
+    ]);
+    expect(docPreview(items, 'notes/empty.md')!.sections).toEqual([{ label: 'Summary', body: 'No summary in this snapshot.' }]);
+    expect(JSON.stringify(items)).toBe(itemsBefore);
+  });
+
+  test('closing or toggling a selected doc clears the preview', () => {
+    const path = 'docs/system-map.md';
+    const opened = selectDocPreview(shipped.docs.items, '', path);
+    expect(opened.preview).not.toBeNull();
+    const closed = selectDocPreview(shipped.docs.items, opened.path, path);
+    expect(closed).toEqual({ path: '', preview: null });
+    expect(closeDocPreview()).toEqual({ path: '', preview: null });
+    const missing = selectDocPreview(shipped.docs.items, '', 'docs/missing.md');
+    expect(missing).toEqual({ path: 'docs/missing.md', preview: null });
+  });
+
+  test('the Docs tab and members wire the read-only preview, its notice and Close preview control', () => {
+    const page = read('./choir-desk.contract');
+    for (const id of [
+      'choir-desk-doc-preview', 'choir-desk-doc-preview-notice', 'choir-desk-doc-preview-title',
+      'choir-desk-doc-preview-standing', 'choir-desk-doc-preview-role', 'choir-desk-doc-preview-path',
+      'choir-desk-doc-preview-summary', 'choir-desk-doc-preview-close',
+    ]) expect(page).toContain(id);
+    expect(page).toContain('Read-only preview — source file unchanged');
+    expect(page).toContain('Close preview');
+    expect(page).toContain('component ChoirDocPreview');
+    expect(page).toContain('press=chdDocSelect(x.path)');
+    expect(page).toContain('press=chdDocClose');
+    expect(page).toContain('ChoirBlock(testId="choir-desk-doc"');
+    const members = read('./members-choirdesk.contract');
+    expect(members).toContain('state chdDocPath = ""');
+    expect(members).toContain('derive chdDocPreview = chd.snapshot.docs.items.filter(d => d.path == chdDocPath)');
+    expect(members).toContain('action chdDocSelect(path: string)');
+    expect(members).toContain('action chdDocClose');
+    const types = read('./choir-desk-types.contract');
+    expect(types).toContain('shape ChoirDocSection');
+    expect(types).toContain('shape ChoirDocPreview');
+    expect(types).toContain('notice: string');
+    const app = read('./app.contract');
+    for (const n of ['chdDocPath', 'chdDocPreview', 'chdDocOpen', 'chdDocTitle', 'chdDocStanding', 'chdDocRole', 'chdDocSummary', 'chdDocSelect', 'chdDocClose']) expect(app).toContain(`    ${n}\n`);
   });
 });

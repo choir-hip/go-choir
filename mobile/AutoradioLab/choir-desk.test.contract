@@ -42,3 +42,14 @@ test "the desk opens from the menu, offline, and shows its six views"
   tap "choir-desk-tab-docs"
   clock settle
   expect tree has "choir-desk-docs"
+  expect tree missing "choir-desk-doc-preview"
+  tap "choir-desk-doc-row-docs/choir-doctrine.md"
+  clock settle
+  expect tree has "choir-desk-doc-preview"
+  expect text "choir-desk-doc-preview-notice" == "Read-only preview — source file unchanged"
+  expect text "choir-desk-doc-preview-title" == "Choir Doctrine"
+  expect text "choir-desk-doc-preview-path" == "docs/choir-doctrine.md"
+  expect text "choir-desk-doc-preview-summary" == "Normative architecture."
+  tap "choir-desk-doc-preview-close"
+  clock settle
+  expect tree missing "choir-desk-doc-preview"

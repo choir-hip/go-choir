@@ -8,6 +8,14 @@ members Autoradio
   state chdFilter = "all"
   state chdOpen = ""
   state chdTick = 0
+  // Docs tab: the selected repo doc's read-only preview. Previewing leaves the source file unchanged.
+  state chdDocPath = ""
+  derive chdDocPreview = chd.snapshot.docs.items.filter(d => d.path == chdDocPath)
+  derive chdDocOpen = chdDocPath != "" and chdDocPreview.length > 0
+  derive chdDocTitle = chdDocPreview.map(d => d.title).join("")
+  derive chdDocStanding = chdDocPreview.map(d => d.standing == "" ? "not recorded" : d.standing).join("")
+  derive chdDocRole = chdDocPreview.map(d => d.role == "" ? "document" : d.role).join("")
+  derive chdDocSummary = chdDocPreview.map(d => d.summary == "" ? "No summary in this snapshot." : d.summary).join("")
   derive chdShown = pg.top == "choir-desk:"
   resource chd = choirDesk(chdFilter, chdTick) when chdShown as shape ChoirDeskView else empty()
   resource chf = choirFront(chdTick) when chdShown as shape ChoirFront else empty()
@@ -20,5 +28,9 @@ members Autoradio
     chdOpen = ""
   action chdToggle(id: string)
     chdOpen = chdOpen == id ? "" : id
+  action chdDocSelect(path: string)
+    chdDocPath = chdDocPath == path ? "" : path
+  action chdDocClose
+    chdDocPath = ""
   action chdRefresh
     chdTick = chdTick + 1

@@ -69,6 +69,17 @@ export type ChoirClaim = ChoirDeskSnapshot['learning']['calibration']['recentCla
 export type ChoirStory = ReturnType<typeof story>;
 export type ChoirFront = { source: string; status: string; stories: ChoirStory[] };
 export type ChoirKpi = { id: string; label: string; value: string; tone: string };
+export type ChoirDoc = ChoirDeskSnapshot['docs']['items'][number];
+export type ChoirDocSection = { label: string; body: string };
+export type ChoirDocPreview = {
+  path: string;
+  title: string;
+  standing: string;
+  role: string;
+  summary: string;
+  sections: ChoirDocSection[];
+  notice: string;
+};
 export type ChoirDeskView = { origin: string; note: string; kpis: ChoirKpi[]; recentBrier: number; snapshot: ChoirDeskSnapshot; pipelineGraph: ChoirGraphLayout };
 
 /** The document as a `choir.desk.snapshot.v0`, or null: another version or any wrong field rejects the whole of it. */
@@ -100,6 +111,66 @@ export function meanBrier(claims: readonly ChoirClaim[]): number {
 
 const figure = (v: number, unit = ''): string => (v < 0 ? 'n/a' : `${v}${unit}`);
 const HEALTH_TONE: Record<string, string> = { ok: 'ok', degraded: 'warn', broken: 'bad' };
+
+// ---- the Docs tab's read-only document preview ----
+
+/** The one notice every doc preview carries: previewing never writes the source file. */
+export const DOC_PREVIEW_NOTICE = 'Read-only preview — source file unchanged';
+
+/** Split a document summary into formatted sections: Markdown-like `#` headings start sections, plain lines stay Summary paragraphs. */
+export function docSections(summary: string): ChoirDocSection[] {
+  const text = typeof summary === 'string' ? summary : '';
+  if (text.trim() === '') return [{ label: 'Summary', body: 'No summary in this snapshot.' }];
+  const out: ChoirDocSection[] = [];
+  let label = 'Summary';
+  let lines: string[] = [];
+  const push = (): void => {
+    const body = lines.join('\n').trim();
+    if (body !== '') out.push({ label, body });
+    lines = [];
+  };
+  for (const raw of text.split('\n')) {
+    const heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(raw);
+    if (heading) {
+      push();
+      label = heading[1].trim() || 'Section';
+    } else {
+      lines.push(raw);
+    }
+  }
+  push();
+  return out.length > 0 ? out : [{ label: 'Summary', body: text.trim() }];
+}
+
+/** A read-only preview of one governing doc from the snapshot's docs list, or null when the path is not listed. Never mutates input. */
+export function docPreview(items: readonly ChoirDoc[], path: string): ChoirDocPreview | null {
+  if (typeof path !== 'string' || path === '' || !Array.isArray(items)) return null;
+  const doc = items.find((x) => x && x.path === path);
+  if (!doc) return null;
+  const summary = typeof doc.summary === 'string' ? doc.summary : '';
+  return {
+    path: doc.path,
+    title: doc.title,
+    standing: doc.standing !== '' ? doc.standing : 'not recorded',
+    role: doc.role !== '' ? doc.role : 'document',
+    summary,
+    sections: docSections(summary),
+    notice: DOC_PREVIEW_NOTICE,
+  };
+}
+
+export type DocPreviewSelection = { path: string; preview: ChoirDocPreview | null };
+
+/** Select a doc (or toggle it closed when it is already selected) for the Docs tab's read-only preview. */
+export function selectDocPreview(items: readonly ChoirDoc[], currentPath: string, path: string): DocPreviewSelection {
+  const next = currentPath === path ? '' : path;
+  return { path: next, preview: docPreview(items, next) };
+}
+
+/** Close the Docs tab's read-only preview. */
+export function closeDocPreview(): DocPreviewSelection {
+  return { path: '', preview: null };
+}
 
 export function deskKpis(p: ChoirPaper): ChoirKpi[] {
   const health = p.measured ? p.healthStatus : 'not measured';

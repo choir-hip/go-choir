@@ -114,6 +114,20 @@ shape ChoirDoc
 shape ChoirDocs
   items: ChoirDoc[]
 
+shape ChoirDocSection
+  label: string
+  body: string
+
+// The Docs tab's read-only preview of one listed doc (choir-desk.ts docPreview): metadata, formatted sections and the notice.
+shape ChoirDocPreview
+  path: string
+  title: string
+  standing: string
+  role: string
+  summary: string
+  sections: ChoirDocSection[]
+  notice: string
+
 shape ChoirTerm
   word: string
   today: string
