@@ -160,7 +160,7 @@ func retireOGWhere(p computerevent.ObjectRetireProjection, from, before time.Tim
 func retireTableWhereBase(p computerevent.ObjectRetireProjection, from, before time.Time) (string, []any) {
 	marks, kindArgs := retireKindPlaceholders(p)
 	where := `updated_at >= ? AND updated_at < ? AND event_kind IN (` + marks + `)` + retirePhasePredicate(p)
-	args := append(append([]any{from, before}, kindArgs...))
+	args := append([]any{from, before}, kindArgs...)
 	return where, args
 }
 

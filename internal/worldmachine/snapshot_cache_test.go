@@ -25,7 +25,13 @@ func (s *countingSnapshotStore) ReadObjectSnapshotFiltered(ctx context.Context, 
 		s.entered <- struct{}{}
 	}
 	if s.release != nil {
-		<-s.release
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Second):
+			return nil, context.DeadlineExceeded
+		}
 	}
 	return s.SQLStore.ReadObjectSnapshotFiltered(ctx, ownerID, computerID, kinds, keep)
 }
