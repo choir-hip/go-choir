@@ -892,6 +892,37 @@ func (s *Store) runRecordCopiesForRetirement(ctx context.Context, ownerID, runID
 // thousands of entries.
 var runMemoryRetireRunsPerOp = 10
 
+// runMemoryReclaimEveryOps is how many committed run-memory retire ops
+// between bounded interim incremental_vacuum calls. A single pass can take
+// hours on a large backlog and a deploy can interrupt it, so waiting for the
+// wake's final reclaim would pin freed pages inside state.db indefinitely.
+var runMemoryReclaimEveryOps = 25
+
+// runMemoryInterimVacuumMaxPages bounds the pages one interim reclaim (or a
+// reclaim between backlog passes) returns, about 256 MiB at 4 KiB pages. The
+// per-chunk pause keeps writer latency smooth; the next interim call returns
+// more if the freelist still holds pages.
+var runMemoryInterimVacuumMaxPages = 65536
+
+// reclaimRunMemoryInterim runs one bounded incremental reclaim and logs what
+// it returned. It never starts or waits when ctx is already done, so a
+// cancelled shutdown exits promptly instead of sitting in vacuum pacing.
+func (s *Store) reclaimRunMemoryInterim(ctx context.Context) {
+	if s == nil || ctx.Err() != nil {
+		return
+	}
+	freed, err := s.reclaimFreePagesBounded(ctx, runMemoryInterimVacuumMaxPages)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("store: incremental vacuum (interim): after %d pages: %v", freed, err)
+		}
+		return
+	}
+	if freed > 0 {
+		log.Printf("store: incremental vacuum (interim): %d pages returned", freed)
+	}
+}
+
 const (
 	runMemoryRetireReason         = "run memory retirement: finished runs older than the window"
 	runMemoryRetireNoRecordReason = "run memory retirement: runs with no run record, newest entry older than the no-record hold"
@@ -948,6 +979,11 @@ func (s *Store) RetireRunMemory(ctx context.Context, now time.Time) (int, error)
 			appended++
 			for _, id := range chunk {
 				applied[id] = true
+			}
+			// Return freed pages during the pass, not only after the wake:
+			// a deploy can interrupt a long backlog before it finishes.
+			if ctx.Err() == nil && runMemoryReclaimEveryOps > 0 && appended%runMemoryReclaimEveryOps == 0 {
+				s.reclaimRunMemoryInterim(ctx)
 			}
 			// The same duty-cycle bound as the telemetry ops (telemetry_retire.go).
 			rest := max(telemetryRetireChunkPause, time.Duration(telemetryRetireRest*float64(time.Since(opStart))))
@@ -1012,7 +1048,17 @@ func (s *Store) RetireRunMemoryBacklog(ctx context.Context, now time.Time, gap t
 		passes++
 		ops += n
 		if err != nil {
+			// A partial pass that freed pages still returns them; never enter
+			// vacuum pacing when the context is already cancelled.
+			if ctx.Err() == nil {
+				s.reclaimRunMemoryInterim(ctx)
+			}
 			return ops, passes, err
+		}
+		// Return the pass's freed pages between passes, not only at the end
+		// of a backlog that may run for hours across a deploy.
+		if ctx.Err() == nil && n > 0 {
+			s.reclaimRunMemoryInterim(ctx)
 		}
 		if n == 0 || s.runMemoryOverCap() == 0 || passes >= runMemoryWakeMaxPasses {
 			return ops, passes, nil

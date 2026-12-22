@@ -7,9 +7,13 @@ package store
 // other guest-originated projection batch, so the retirement is a tape event
 // and replay agrees on what was dropped. It never writes SQL around the tape.
 //
-// Space: SQLite here has no auto_vacuum, so a delete frees pages inside the
-// file and does not shrink it. The job does not VACUUM; a reclaim of file
-// size is its own act.
+// Space: a delete frees pages inside the file and does not shrink it. On a
+// compacted file (auto_vacuum=INCREMENTAL) the wake returns them with bounded
+// PRAGMA incremental_vacuum calls: at the start of every wake (so pages a
+// previous interrupted wake freed are reclaimed right away), after a
+// telemetry-retirement error once it committed ops, between run-memory
+// passes and every few run-memory ops, and at the end after partition GC. The
+// job still does not VACUUM; compaction is its own act (compact.go).
 
 import (
 	"context"
@@ -364,6 +368,23 @@ func init() {
 // retirementWakeDone is called at the end of a wake that reached its last step.
 var retirementWakeDone = func() {}
 
+// reclaimFreePagesLogged runs one bounded reclaim and logs what it returned.
+// A cancelled context returns at once and never enters the vacuum pacing.
+func (s *Store) reclaimFreePagesLogged(ctx context.Context, where string) int64 {
+	if s == nil || ctx.Err() != nil {
+		return 0
+	}
+	freed, err := s.reclaimFreePages(ctx)
+	if err != nil {
+		log.Printf("store: incremental vacuum (%s): after %d pages: %v", where, freed, err)
+		return freed
+	}
+	if freed > 0 {
+		log.Printf("store: incremental vacuum: %d pages returned", freed)
+	}
+	return freed
+}
+
 // StartTelemetryRetirement runs RetireTelemetry about ten minutes after
 // start, then every 24 hours, until ctx ends. Call it once the replay is done
 // and the runtime is up. ready, when set, gates each run: a computer whose
@@ -393,6 +414,10 @@ func (s *Store) StartTelemetryRetirement(ctx context.Context, ready, forceCompac
 				continue
 			}
 			wait = telemetryRetireInterval
+			// Pages an interrupted previous wake (a deploy restart, a failed
+			// backlog) already freed go back to the filesystem before this
+			// wake does any long retirement work.
+			s.reclaimFreePagesLogged(ctx, "wake start")
 			// The actor log is its own file, so it goes first: a failure below
 			// does not starve it.
 			s.pruneActorContent(ctx)
@@ -400,6 +425,11 @@ func (s *Store) StartTelemetryRetirement(ctx context.Context, ready, forceCompac
 			ops, err := s.RetireTelemetry(ctx, time.Now().UTC())
 			if err != nil {
 				log.Printf("store: telemetry retirement: after %d ops: %v", ops, err)
+				if ops > 0 {
+					// The committed ops freed pages; reclaim them before the
+					// next wake so an error cannot pin them in the file for a day.
+					s.reclaimFreePagesLogged(ctx, "telemetry retirement error")
+				}
 				continue
 			}
 			log.Printf("store: telemetry retirement: %d ops in %s", ops, time.Since(start).Round(time.Millisecond))
@@ -419,11 +449,7 @@ func (s *Store) StartTelemetryRetirement(ctx context.Context, ready, forceCompac
 			}
 			// Pages the retirements freed go back to the filesystem, bounded
 			// (compact.go; only a compacted file has incremental auto_vacuum).
-			if freed, vacErr := s.reclaimFreePages(ctx); vacErr != nil {
-				log.Printf("store: incremental vacuum: after %d pages: %v", freed, vacErr)
-			} else if freed > 0 {
-				log.Printf("store: incremental vacuum: %d pages returned", freed)
-			}
+			s.reclaimFreePagesLogged(ctx, "post-retirement")
 			// A file the retirements left mostly free gets a compact copy,
 			// swapped in at the next planned restart (compact.go,
 			// docs/design/paper-compaction-2026-10-31.md).

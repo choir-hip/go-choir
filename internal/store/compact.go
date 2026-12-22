@@ -91,10 +91,14 @@ var (
 	compactAvailableMemory          = readAvailableMemory
 	// compactCopyCacheKiB is the copy connection's page cache.
 	compactCopyCacheKiB = 16384
-	// incrementalVacuumChunk and incrementalVacuumPause pace reclaimFreePages.
+	// incrementalVacuumChunk and incrementalVacuumPause pace reclaimFreePages
+	// and reclaimFreePagesBounded: each PRAGMA incremental_vacuum(N) is its
+	// own short write transaction, with a pause so writers are not held.
 	incrementalVacuumChunk = 2000
 	incrementalVacuumPause = 100 * time.Millisecond
-	// incrementalVacuumMaxPages bounds the pages one retirement run returns.
+	// incrementalVacuumMaxPages bounds the pages one retirement run returns;
+	// interim reclaims inside run-memory retirement use a smaller budget
+	// (runMemoryInterimVacuumMaxPages).
 	incrementalVacuumMaxPages = 250000
 )
 
@@ -941,16 +945,37 @@ func fsyncFile(path string) error {
 // a pause between so the one writer connection is never held long. It does
 // nothing on a file whose auto_vacuum is not INCREMENTAL (only a compacted
 // file is). It returns the pages freed.
+//
+// Coordination with long readers (snapshot capture, prepareCompactCopy's
+// VACUUM INTO): none is needed beyond these short chunks. Under WAL every
+// statement runs on the single write connection, writers already serialize
+// there, and a long read transaction on the read pool sees its own snapshot
+// intact while incremental_vacuum moves pages; SQLite defers the physical
+// file truncation until a checkpoint can pass the oldest reader. The snapshot
+// capture's ReadReleased calls CheckpointAfterLongRead (PASSIVE) after its
+// read ends, and the compact copy calls it after VACUUM INTO, which then
+// returns the truncated file; with no long reader the autocheckpoint after a
+// chunk of >1000 moved pages truncates the file immediately. A test pins the
+// concurrent-reader case (TestReclaimFreePagesWithAReaderSnapshotIsSafe).
 func (s *Store) reclaimFreePages(ctx context.Context) (int64, error) {
-	if s == nil || s.db == nil {
+	return s.reclaimFreePagesBounded(ctx, incrementalVacuumMaxPages)
+}
+
+// reclaimFreePagesBounded is reclaimFreePages with at most maxPages pages
+// returned in this call. It records the run and pages returned in the store's
+// incremental_vacuum counters (IncrementalVacuumStats).
+func (s *Store) reclaimFreePagesBounded(ctx context.Context, maxPages int) (int64, error) {
+	if s == nil || s.db == nil || maxPages <= 0 {
 		return 0, nil
 	}
 	var mode int
 	if err := s.db.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&mode); err != nil || mode != 2 {
 		return 0, err
 	}
+	s.incrementalVacuum.recordStart(time.Now().UTC())
 	var freed int64
-	for freed < int64(incrementalVacuumMaxPages) {
+	defer func() { s.incrementalVacuum.recordPages(freed) }()
+	for freed < int64(maxPages) {
 		var before, after int64
 		if err := s.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&before); err != nil {
 			return freed, err
@@ -958,14 +983,26 @@ func (s *Store) reclaimFreePages(ctx context.Context) (int64, error) {
 		if before == 0 {
 			break
 		}
-		if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, incrementalVacuumChunk)); err != nil {
+		chunk := incrementalVacuumChunk
+		if remaining := int64(maxPages) - freed; int64(chunk) > remaining {
+			chunk = int(remaining)
+		}
+		if chunk <= 0 {
+			break
+		}
+		if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, chunk)); err != nil {
 			return freed, err
 		}
 		if err := s.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&after); err != nil {
 			return freed, err
 		}
-		freed += before - after
+		if before > after {
+			freed += before - after
+		}
 		if after >= before {
+			break
+		}
+		if freed >= int64(maxPages) {
 			break
 		}
 		select {

@@ -211,6 +211,55 @@ func (c *telemetryCounters) recordSealLatency(d time.Duration) {
 	}
 }
 
+// incrementalVacuumCounters is the store's incremental_vacuum maintenance
+// record (compact.go). Counters never gate behaviour; every field is atomic
+// and the zero value is ready to use.
+type incrementalVacuumCounters struct {
+	runs          atomic.Int64
+	pagesReturned atomic.Int64
+	lastAtNanos   atomic.Int64
+}
+
+// IncrementalVacuumStats is the store's incremental_vacuum maintenance as
+// /api/runtime/observability reports it (under telemetry_batching).
+type IncrementalVacuumStats struct {
+	Runs          int64      `json:"incremental_vacuum_runs"`
+	PagesReturned int64      `json:"incremental_vacuum_pages_returned"`
+	LastAt        *time.Time `json:"last_incremental_vacuum_at,omitempty"`
+}
+
+// IncrementalVacuumStats returns the counter snapshot. It is safe on a nil
+// store and never touches the database.
+func (s *Store) IncrementalVacuumStats() IncrementalVacuumStats {
+	if s == nil {
+		return IncrementalVacuumStats{}
+	}
+	out := IncrementalVacuumStats{
+		Runs:          s.incrementalVacuum.runs.Load(),
+		PagesReturned: s.incrementalVacuum.pagesReturned.Load(),
+	}
+	if ns := s.incrementalVacuum.lastAtNanos.Load(); ns != 0 {
+		t := time.Unix(0, ns).UTC()
+		out.LastAt = &t
+	}
+	return out
+}
+
+func (c *incrementalVacuumCounters) recordStart(now time.Time) {
+	if c == nil {
+		return
+	}
+	c.runs.Add(1)
+	c.lastAtNanos.Store(now.UnixNano())
+}
+
+func (c *incrementalVacuumCounters) recordPages(n int64) {
+	if c == nil || n <= 0 {
+		return
+	}
+	c.pagesReturned.Add(n)
+}
+
 // BatchingStats is the sealer half of TelemetryStats.
 type BatchingStats struct {
 	// Enabled is the flag as the sealer sees it now; WindowMS is W.
@@ -328,6 +377,10 @@ type TelemetryStats struct {
 
 	// GroupCommit is the coalescing of queued tape writers (tape_group_commit.go).
 	GroupCommit GroupCommitStats `json:"group_commit"`
+	// IncrementalVacuum is the store's incremental_vacuum maintenance
+	// (compact.go, telemetry_retire.go): bounded reclaim runs, SQLite pages
+	// returned to the filesystem, and when it last ran.
+	IncrementalVacuum IncrementalVacuumStats `json:"incremental_vacuum"`
 }
 
 func copyCounts(m map[string]int64) map[string]int64 {
@@ -432,6 +485,7 @@ func (s *Store) TelemetryStats() TelemetryStats {
 	b.CapacityFlushes = c.capacityFlushes.Load()
 	b.BootWatermarks = c.watermarkWrites.Load()
 	out.GroupCommit = s.groupCommitStats()
+	out.IncrementalVacuum = s.IncrementalVacuumStats()
 	if src := s.revalidationSource.Load(); src != nil {
 		out.AppenderRevalidations = (*src)()
 	}

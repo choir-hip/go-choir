@@ -260,6 +260,9 @@ type Store struct {
 	partitions      *telemetryPartitions
 	// walBound is the WAL bound's checkpoint record (wal_bound.go).
 	walBound walBoundState
+	// incrementalVacuum is the incremental_vacuum maintenance counters
+	// (compact.go, telemetry_stats.go).
+	incrementalVacuum incrementalVacuumCounters
 	// copyToken orders a capture's scratch copy and a compaction's staging copy
 	// (store_copy.go).
 	copyToken storeCopyToken
