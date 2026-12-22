@@ -321,6 +321,13 @@ type SQLStore struct {
 	// derived is the state of the og_key_index side table (derived_keys.go),
 	// shared by the write and read stores of one database.
 	derived *DerivedKeys
+	// snapshotSem serializes full-scope filtered snapshots through one slot
+	// per SQLStore: four concurrent ReadObjectSnapshotFiltered calls
+	// materialized four whole scopes at once (~7.7 GiB OOM on the paper VM,
+	// docs/problems/paper-oom-and-premature-capture-desk-cutover-2026-12-21.md).
+	// One at a time still leaves the rest of the read pool for /health and
+	// point reads.
+	snapshotSem chan struct{}
 }
 
 type conditionalBatchKey struct{}
@@ -410,7 +417,21 @@ func stringsToAny(in []string) []any {
 // NewSQLStore returns a SQLStore backed by the given *sql.DB. The caller
 // must call EnsureSchema (on the write handle) before using the store.
 func NewSQLStore(db *sql.DB) *SQLStore {
-	return &SQLStore{db: db, derived: newDerivedKeys()}
+	return &SQLStore{db: db, derived: newDerivedKeys(), snapshotSem: make(chan struct{}, 1)}
+}
+
+// acquireSnapshotSlot waits for the store's single full-scope snapshot slot,
+// respecting ctx while it waits. The returned release is idempotent.
+func (s *SQLStore) acquireSnapshotSlot(ctx context.Context) (func(), error) {
+	if s.snapshotSem == nil {
+		s.snapshotSem = make(chan struct{}, 1)
+	}
+	select {
+	case s.snapshotSem <- struct{}{}:
+		return func() { <-s.snapshotSem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // EnsureSchema creates the og_objects, og_bodies and og_edges tables if they
@@ -739,6 +760,14 @@ func (s *SQLStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, comp
 	if ownerID == "" || computerID == "" {
 		return nil, fmt.Errorf("objectgraph sql: snapshot owner_id and computer_id are required")
 	}
+	// One full-scope snapshot materialized at a time per SQLStore, so
+	// concurrent callers queue instead of each holding a whole decoded scope
+	// in memory and starving the read pool.
+	release, err := s.acquireSnapshotSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("objectgraph sql: begin snapshot tx: %w", err)

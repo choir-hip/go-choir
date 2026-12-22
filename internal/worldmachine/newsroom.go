@@ -1938,7 +1938,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 	var items []offbeatItem
 	seenItemEvents := make(map[string]bool)
 
-	addItem := func(evID string, fromCast bool, parentBeat string, ents, srcIDs, outlets []string) {
+	addItem := func(evID string, fromCast bool, parentBeat string, ents, srcIDs, outlets []string, outletsNormalized bool) {
 		if evID == "" || seenItemEvents[evID] {
 			return
 		}
@@ -1955,6 +1955,10 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		if len(unowned) == 0 {
 			return
 		}
+		normOutlets := outlets
+		if !outletsNormalized {
+			normOutlets = normalizeIDs(outlets)
+		}
 		seenItemEvents[evID] = true
 		items = append(items, offbeatItem{
 			eventID:          evID,
@@ -1962,7 +1966,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			parentBeatID:     parentBeat,
 			entities:         unowned,
 			sourceIDs:        normalizeIDs(srcIDs),
-			outlets:          normalizeIDs(outlets),
+			outlets:          normOutlets,
 		})
 	}
 
@@ -2020,7 +2024,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			}
 			ents := append([]string{}, ev.Envelope.JoinedEntities...)
 			ents = append(ents, src.Mentions...)
-			addItem(id, true, parentBeat, ents, []string{srcID}, outletList)
+			addItem(id, true, parentBeat, ents, []string{srcID}, outletList, false)
 			continue
 		}
 
@@ -2062,7 +2066,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			}
 			ents := append([]string{}, src.Mentions...)
 			ents = append(ents, ev.Envelope.JoinedEntities...)
-			addItem(id, false, "", ents, []string{src.ID}, outletList)
+			addItem(id, false, "", ents, []string{src.ID}, outletList, false)
 			continue
 		}
 
@@ -2109,7 +2113,10 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			if owned {
 				continue
 			}
-			addItem(id, false, "", ents, cleanSrcIDs, outlets)
+			// idx.underlyingOutlets already returns a deduplicated, sorted,
+			// sanitized slice cached in idx.outletsCache; share it without
+			// re-copying per item.
+			addItem(id, false, "", ents, cleanSrcIDs, outlets, true)
 		}
 	}
 
@@ -2117,72 +2124,78 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		return nil
 	}
 
-	// Group offbeat items by unowned topic entity handle.
-	type entityBucket struct {
-		anchorEntity      string
-		itemIdxs          []int
-		eventSet          map[string]struct{}
-		sourceSet         map[string]struct{}
-		outletSet         map[string]struct{}
-		coEntityCnt       map[string]int
-		parentBeats       map[string]int
-		surpriseCastCount int
-	}
-	buckets := make(map[string]*entityBucket)
+	// Pass 1: index offbeat item positions by unowned topic entity handle.
+	// Keeping only item indices here avoids retaining per-entity source,
+	// outlet and co-entity maps across every entity in memory at once
+	// (which reached 6.57 GiB on the live paper VM).
+	entityItems := make(map[string][]int)
 	for i, it := range items {
 		for _, ent := range it.entities {
-			b, ok := buckets[ent]
-			if !ok {
-				b = &entityBucket{
-					anchorEntity: ent,
-					eventSet:     make(map[string]struct{}),
-					sourceSet:    make(map[string]struct{}),
-					outletSet:    make(map[string]struct{}),
-					coEntityCnt:  make(map[string]int),
-					parentBeats:  make(map[string]int),
-				}
-				buckets[ent] = b
-			}
-			b.itemIdxs = append(b.itemIdxs, i)
-			b.eventSet[it.eventID] = struct{}{}
-			for _, sid := range it.sourceIDs {
-				b.sourceSet[sid] = struct{}{}
-			}
-			for _, o := range it.outlets {
-				b.outletSet[o] = struct{}{}
-			}
-			for _, co := range it.entities {
-				b.coEntityCnt[co]++
-			}
-			if it.fromSurpriseCast {
-				b.surpriseCastCount++
-				if it.parentBeatID != "" {
-					b.parentBeats[it.parentBeatID]++
-				}
-			}
+			entityItems[ent] = append(entityItems[ent], i)
 		}
 	}
+	anchors := make([]string, 0, len(entityItems))
+	for anchor := range entityItems {
+		anchors = append(anchors, anchor)
+	}
+	sort.Strings(anchors)
 
-	// Filter qualifying buckets and deduplicate clusters with identical event sets.
+	// Pass 2: evaluate one anchor at a time using reusable scratch maps, and
+	// compute co-occurring entities only for anchors that actually qualify.
 	type rawProposal struct {
 		prop     EmergentBeatProposal
 		eventSig string
 	}
 	var candidates []rawProposal
-	for anchor, b := range buckets {
-		// Prevent a single capture from inflating cluster counts via multiple
-		// derived records (outcome + collision + surprise cast): require both
-		// >= minClusterEvents distinct events/observations AND >= minClusterEvents
-		// distinct underlying sources when all evidence is source-backed.
-		effectiveCount := len(b.eventSet)
-		if len(b.sourceSet) > 0 && len(b.sourceSet) < effectiveCount {
-			effectiveCount = len(b.sourceSet)
-		}
-		if effectiveCount < minClusterEvents || len(b.outletSet) < minDistinctOutlets {
+	sourceSet := make(map[string]struct{})
+	outletSet := make(map[string]struct{})
+	coEntityCnt := make(map[string]int)
+	parentBeats := make(map[string]int)
+
+	for _, anchor := range anchors {
+		itemIdxs := entityItems[anchor]
+		// Every item in items has a unique eventID and deduplicated entities,
+		// so len(itemIdxs) == distinct event count for this anchor.
+		if len(itemIdxs) < minClusterEvents {
 			continue
 		}
 		seg := topicEntityToSlug(anchor)
 		if seg == "" {
+			continue
+		}
+		if idx.beatClusterKeys[strings.ToLower(anchor)] {
+			continue
+		}
+
+		clear(sourceSet)
+		clear(outletSet)
+		clear(parentBeats)
+		surpriseCastCount := 0
+		for _, idxPos := range itemIdxs {
+			it := items[idxPos]
+			for _, sid := range it.sourceIDs {
+				sourceSet[sid] = struct{}{}
+			}
+			for _, o := range it.outlets {
+				outletSet[o] = struct{}{}
+			}
+			if it.fromSurpriseCast {
+				surpriseCastCount++
+				if it.parentBeatID != "" {
+					parentBeats[it.parentBeatID]++
+				}
+			}
+		}
+
+		// Prevent a single capture from inflating cluster counts via multiple
+		// derived records (outcome + collision + surprise cast): require both
+		// >= minClusterEvents distinct events/observations AND >= minClusterEvents
+		// distinct underlying sources when all evidence is source-backed.
+		effectiveCount := len(itemIdxs)
+		if len(sourceSet) > 0 && len(sourceSet) < effectiveCount {
+			effectiveCount = len(sourceSet)
+		}
+		if effectiveCount < minClusterEvents || len(outletSet) < minDistinctOutlets {
 			continue
 		}
 		// Determine parent desk: if ALL surprise casts in this cluster came from
@@ -2190,9 +2203,9 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		// propose a sub-beat <parent>/<seg>; otherwise propose a top-level beat under front.
 		parentDeskID := NewsroomFrontEntityID
 		proposedSlug := seg
-		if b.surpriseCastCount > 0 && len(b.parentBeats) == 1 {
-			for pb, cnt := range b.parentBeats {
-				if cnt == b.surpriseCastCount && IsNewsroomBeat(pb) {
+		if surpriseCastCount > 0 && len(parentBeats) == 1 {
+			for pb, cnt := range parentBeats {
+				if cnt == surpriseCastCount && IsNewsroomBeat(pb) {
 					parentSlug := NewsroomBeatSlug(pb)
 					if composed, err := NormalizeBeatSlug(parentSlug + "/" + seg); err == nil {
 						parentDeskID = pb
@@ -2213,13 +2226,21 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			continue
 		}
 
-		evIDs := mapKeysSorted(b.eventSet)
-		srcIDs := mapKeysSorted(b.sourceSet)
-		outlets := mapKeysSorted(b.outletSet)
+		evIDs := make([]string, len(itemIdxs))
+		clear(coEntityCnt)
+		for pos, idxPos := range itemIdxs {
+			it := items[idxPos]
+			evIDs[pos] = it.eventID
+			for _, co := range it.entities {
+				coEntityCnt[co]++
+			}
+		}
+		srcIDs := mapKeysSorted(sourceSet)
+		outlets := mapKeysSorted(outletSet)
 
 		// Include the anchor plus any co-occurring entities present in >= 2 events of the cluster.
 		topicEnts := []string{anchor}
-		for co, cnt := range b.coEntityCnt {
+		for co, cnt := range coEntityCnt {
 			if co != anchor && cnt >= 2 {
 				topicEnts = append(topicEnts, co)
 			}

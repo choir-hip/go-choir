@@ -3,6 +3,8 @@ package agentcore
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -15,12 +17,9 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
 
-// Enforce flip 13.5 (F6 S2a): intake runs clean by construction. The host start
-// on arrival was retired by the Capture Desk cutover (2026-12-21); these tests
-// build their queued tasks with the test-only legacy start
-// (arrival_task_legacy_test.go) and keep proving the task runtime against the
-// rows a paper computer still holds. The failure modes A1 to A10 are listed in
-// arrival_task.go; the representative-day cases of 13.4 are here too. These are in-process runs through the real commit,
+// Enforce flip 13.5 (F6 S2a): intake runs clean by construction. The failure
+// modes A1 to A10 are listed in arrival_task.go; the representative-day cases
+// of 13.4 are here too. These are in-process runs through the real commit,
 // reduce and task paths; the deployed proof is the S2 re-run on d@e.
 
 var computersLabel = types.OwnerPrivateLabel("computers")
@@ -45,7 +44,7 @@ func (f *delegationFixture) arrive(source string, items ...types.CaptureArrival)
 	// with the arrival under the management_task custodian), so it runs with the
 	// gates enforcing.
 	defer objectgraph.SetModeForTest(objectgraph.WriterGateEnforce)()
-	if err := f.rt.legacyAppendCaptureArrival(context.Background(), f.owner, f.computer, source, items); err != nil {
+	if err := f.rt.appendCaptureArrival(context.Background(), f.owner, f.computer, source, items); err != nil {
 		f.t.Fatalf("arrival %s: %v", source, err)
 	}
 	return types.CaptureArrivalRecordID(source, ids)
@@ -185,6 +184,153 @@ func TestArrivalMintsTheTaskAndItsOpeningCastInOneBatch(t *testing.T) {
 	}
 }
 
+// A2: a replay of the arrival mints no second task. At the runtime the second
+// announce finds the captures leased and conflicts on the digest, which
+// announceCaptures reads as announced; at the store the identical command
+// replays its receipt.
+func TestArrivalReplayMintsNoSecondTask(t *testing.T) {
+	f := newDelegationFixture(t, "owner-arrival-replay")
+	ctx := context.Background()
+	var committed []types.CommitInboxRecordsRequest
+	f.rt.commitCaptureArrival = func(ctx context.Context, req types.CommitInboxRecordsRequest) error {
+		committed = append(committed, req)
+		_, err := f.s.CommitInboxRecords(ctx, req)
+		return err
+	}
+	items := []types.CaptureArrival{{CaptureID: "cap-rp1", Title: "Harbor reopens", URL: "https://rp.example/1"}}
+	f.arrive("rss:rp", items...)
+	err := f.rt.appendCaptureArrival(ctx, f.owner, f.computer, "rss:rp", items)
+	if !errors.Is(err, store.ErrLifecycleCommandConflict) {
+		t.Fatalf("second announce = %v, want a command conflict", err)
+	}
+	if len(committed) != 2 || len(committed[0].Tasks) != 1 || len(committed[1].Tasks) != 0 {
+		t.Fatalf("commands = %d, tasks %d/%d", len(committed), len(committed[0].Tasks), len(committed[1].Tasks))
+	}
+	receipt, err := f.s.CommitInboxRecords(withKindCustodian(ctx, "choir.management_task"), committed[0])
+	if err != nil || !receipt.Replay {
+		t.Fatalf("store replay of the identical command = %+v, %v", receipt, err)
+	}
+	if n := len(f.tasks(types.ManagementTaskQueued)); n != 1 {
+		t.Fatalf("tasks after a replay = %d", n)
+	}
+	// announceCaptures treats the conflict as announced and drops the captures.
+	rest, err := f.rt.announceCaptures(ctx, f.owner, f.computer, "rss:rp", nil, nil, 10)
+	if err != nil || len(rest) != 0 {
+		t.Fatalf("announce of nothing = %v, %v", rest, err)
+	}
+}
+
+// A1: the arrival and its task are one batch. A planned command whose lease
+// the store refuses (the capture was leased in between) leaves no arrival, no
+// Cast and no task behind.
+func TestArrivalAndTaskCommitAtomically(t *testing.T) {
+	f := newDelegationFixture(t, "owner-arrival-atomic")
+	ctx := withKindCustodian(context.Background(), "choir.management_task")
+	plan := func(source string, ids ...string) types.CommitInboxRecordsRequest {
+		var items []types.CaptureArrival
+		for _, id := range ids {
+			items = append(items, types.CaptureArrival{CaptureID: id, Title: id, URL: "https://at.example/" + id})
+		}
+		req, err := captureArrivalRequest(f.owner, f.computer, source, items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		planned, started, err := f.rt.withIntakeTask(ctx, req)
+		if err != nil || !started {
+			t.Fatalf("plan %s: started %v, %v", source, started, err)
+		}
+		return planned
+	}
+	// Both are planned while the capture is free; the first commits.
+	first, second := plan("rss:at1", "cap-at-x"), plan("rss:at2", "cap-at-x", "cap-at-y")
+	if _, err := f.s.CommitInboxRecords(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.s.CommitInboxRecords(ctx, second)
+	if !errors.Is(err, store.ErrInboxRefused) {
+		t.Fatalf("the second command = %v, want the store's refusal of the lease", err)
+	}
+	if rec := f.record(second.Records[0].RecordID); rec != nil {
+		t.Fatalf("the refused command left its arrival behind: %+v", rec)
+	}
+	if rec := f.record(second.Records[1].RecordID); rec != nil {
+		t.Fatalf("the refused command left its Cast behind: %+v", rec)
+	}
+	if tasks := f.tasks(types.ManagementTaskQueued); len(tasks) != 1 || tasks[0].TaskID != first.Tasks[0].TaskID {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+	if d, _, _ := f.s.CaptureDispositionOf(context.Background(), f.owner, f.computer, "cap-at-y"); d.LeaseTask != "" {
+		t.Fatalf("the refused command leased cap-at-y: %+v", d)
+	}
+}
+
+// A3, A4, A9: held arrivals mint nothing; settled captures are left out; a
+// task takes at most MaxTaskCaptures; with intake off the arrival wakes
+// management as before.
+func TestArrivalTaskSkipsHeldSettledAndCapsTheTask(t *testing.T) {
+	f := newDelegationFixture(t, "owner-arrival-bounds")
+	ctx := context.Background()
+
+	// Held: a record, no task, no wake.
+	held := []types.CaptureArrival{{CaptureID: "cap-hd1", Title: "Waiting on its event", URL: "https://hd.example/1"}}
+	heldReq, err := capturesRecordRequest(f.owner, f.computer, "rss:hd", "arrival-held-hd", true, nil, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.rt.commitCapturesRecord(ctx, heldReq); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.tasks(types.ManagementTaskQueued)); n != 0 {
+		t.Fatalf("A3: a held arrival minted %d tasks", n)
+	}
+
+	// Leased and disposed captures are left out; an arrival with nothing free
+	// mints nothing and still wakes management.
+	f.arrive("rss:b1", types.CaptureArrival{CaptureID: "cap-b-1", Title: "one", URL: "https://b.example/1"}, types.CaptureArrival{CaptureID: "cap-b-2", Title: "two", URL: "https://b.example/2"})
+	second := f.arrive("rss:b2", types.CaptureArrival{CaptureID: "cap-b-2", Title: "two", URL: "https://b.example/2"}, types.CaptureArrival{CaptureID: "cap-b-3", Title: "three", URL: "https://b.example/3"})
+	queued := f.tasks(types.ManagementTaskQueued)
+	if len(queued) != 2 || strings.Join(queued[1].LeasedCaptures, ",") != "cap-b-3" {
+		t.Fatalf("A4: tasks = %+v", queued)
+	}
+	if a := f.record(second); a == nil || a.Captures == nil || len(a.Captures.StartedTasks) != 1 {
+		t.Fatalf("second arrival = %+v", a)
+	}
+	third := f.arrive("rss:b3", types.CaptureArrival{CaptureID: "cap-b-1", Title: "one", URL: "https://b.example/1"})
+	if n := len(f.tasks(types.ManagementTaskQueued)); n != 2 {
+		t.Fatalf("A3: an arrival with nothing free minted a task (%d tasks)", n)
+	}
+	if a := f.record(third); a == nil || !store.RecordWakesReader(*a) || f.outboxWakes(f.management(), third) != 1 {
+		t.Fatalf("an arrival with nothing free must wake management as before: %+v", a)
+	}
+
+	// The cap: 30 captures are three tasks of at most MaxTaskCaptures.
+	var items []types.CaptureArrival
+	for i := 0; i < 30; i++ {
+		items = append(items, types.CaptureArrival{CaptureID: fmt.Sprintf("cap-big-%02d", i), Title: fmt.Sprintf("item %d", i), URL: fmt.Sprintf("https://big.example/%d", i)})
+	}
+	f.arrive("rss:big", items...)
+	sizes, total := 0, 0
+	for _, task := range f.tasks(types.ManagementTaskQueued) {
+		if len(task.LeasedCaptures) > 12 {
+			t.Fatalf("A4: task %s leases %d captures", task.TaskID, len(task.LeasedCaptures))
+		}
+		if strings.HasPrefix(task.LeasedCaptures[0], "cap-big-") {
+			sizes++
+			total += len(task.LeasedCaptures)
+		}
+	}
+	if sizes != 3 || total != 30 {
+		t.Fatalf("A4: the 30 captures became %d tasks holding %d", sizes, total)
+	}
+
+	// A9: with intake off nothing is minted and management is woken.
+	storeIntakeLabelsOff(t, f.s, f.owner, f.computer)
+	off := f.arrive("rss:off", types.CaptureArrival{CaptureID: "cap-off", Title: "off", URL: "https://off.example/1"})
+	if a := f.record(off); a == nil || len(a.Captures.StartedTasks) != 0 || !store.RecordWakesReader(*a) || f.outboxWakes(f.management(), off) != 1 {
+		t.Fatalf("A9: intake off, arrival = %+v", a)
+	}
+}
+
 // A5 and the representative-day case "two captures of one event open one
 // story": the records of one event are one task, and the one task opens one
 // story for both.
@@ -198,7 +344,7 @@ func TestTwoCapturesOfOneEventOpenOneStory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.rt.legacyCommitCapturesRecord(ctx, req); err != nil {
+	if err := f.rt.commitCapturesRecord(ctx, req); err != nil {
 		t.Fatal(err)
 	}
 	// A second record of the same event in one command joins the same task.
@@ -207,7 +353,7 @@ func TestTwoCapturesOfOneEventOpenOneStory(t *testing.T) {
 	req3, _ := capturesRecordRequest(f.owner, f.computer, "event:ev-harbor", "event-grew-unheld2:ev-harbor", false, event, []types.CaptureArrival{{CaptureID: "cap-ev4", Title: "Harbor strike: talks", URL: "https://d.example/1", SourceID: "rss:d"}})
 	both := types.CommitInboxRecordsRequest{OwnerID: f.owner, ComputerID: f.computer, CommandID: "event-pair", Records: append(req2.Records, req3.Records...)}
 	both.CommandDigest, _ = store.ComputeCommitInboxRecordsDigest(both)
-	if err := f.rt.legacyCommitCapturesRecord(ctx, both); err != nil {
+	if err := f.rt.commitCapturesRecord(ctx, both); err != nil {
 		t.Fatal(err)
 	}
 	queued := f.tasks(types.ManagementTaskQueued)
@@ -509,7 +655,7 @@ func TestGrowthRecordStartsATaskThatFeedsTheStory(t *testing.T) {
 	event := &types.CaptureEvent{EventID: "ev-growth", Reason: types.CaptureEventCorroborated, Headline: "Harbor strike begins", Origins: []string{"a.example", "b.example"}}
 	items := []types.CaptureArrival{{CaptureID: "cap-gr1", Title: "Harbor strike begins", URL: "https://a.example/1", SourceID: "rss:a"}, {CaptureID: "cap-gr2", Title: "Dockers walk out", URL: "https://b.example/1", SourceID: "rss:b"}}
 	req, _ := capturesRecordRequest(f.owner, f.computer, "event:ev-growth", "event-corroborated:ev-growth", false, event, items)
-	if err := f.rt.legacyCommitCapturesRecord(ctx, req); err != nil {
+	if err := f.rt.commitCapturesRecord(ctx, req); err != nil {
 		t.Fatal(err)
 	}
 	f.runTask(f.tasks(types.ManagementTaskQueued)[0], openStoryTaskCell)
@@ -519,7 +665,7 @@ func TestGrowthRecordStartsATaskThatFeedsTheStory(t *testing.T) {
 	grew.Reason = types.CaptureEventGrew
 	greq, _ := capturesRecordRequest(f.owner, f.computer, "event:ev-growth", "event-grew:ev-growth:p2", true, &grew,
 		[]types.CaptureArrival{{CaptureID: "cap-gr3", Title: "Harbor strike enters day two", URL: "https://c.example/1", SourceID: "rss:c"}})
-	if err := f.rt.legacyCommitCapturesRecord(ctx, greq); err != nil {
+	if err := f.rt.commitCapturesRecord(ctx, greq); err != nil {
 		t.Fatal(err)
 	}
 	rec := f.record("event-grew:ev-growth:p2")
@@ -534,5 +680,28 @@ func TestGrowthRecordStartsATaskThatFeedsTheStory(t *testing.T) {
 choir.Done("fed the strike story")`)
 	if d, _, _ := f.s.CaptureDispositionOf(ctx, f.owner, f.computer, "cap-gr3"); d.Kind != types.DispositionFeed || d.Inbox != story {
 		t.Fatalf("the growth capture = %+v, want fed to %s", d, story)
+	}
+}
+
+// 13.7: two groups in one command mint distinct task ids (the chunk counter
+// runs across groups).
+func TestTwoGroupsInOneCommandMintDistinctTaskIDs(t *testing.T) {
+	f := newDelegationFixture(t, "owner-arrival-ids")
+	ev := func(id string) *types.CaptureEvent {
+		return &types.CaptureEvent{EventID: id, Reason: types.CaptureEventCorroborated, Origins: []string{"a", "b"}}
+	}
+	r1, _ := capturesRecordRequest(f.owner, f.computer, "event:e1", "event-corroborated:e1", false, ev("e1"), []types.CaptureArrival{{CaptureID: "cap-id1", Title: "one", URL: "https://x.example/1"}})
+	r2, _ := capturesRecordRequest(f.owner, f.computer, "event:e2", "event-corroborated:e2", false, ev("e2"), []types.CaptureArrival{{CaptureID: "cap-id2", Title: "two", URL: "https://x.example/2"}})
+	both := types.CommitInboxRecordsRequest{OwnerID: f.owner, ComputerID: f.computer, CommandID: "two-groups", Records: append(r1.Records, r2.Records...)}
+	both.CommandDigest, _ = store.ComputeCommitInboxRecordsDigest(both)
+	planned, started, err := f.rt.withIntakeTask(context.Background(), both)
+	if err != nil || !started || len(planned.Tasks) != 2 || planned.Tasks[0].TaskID == planned.Tasks[1].TaskID {
+		t.Fatalf("planned %+v, started %v, %v", planned.Tasks, started, err)
+	}
+	if err := f.rt.commitCapturesRecord(context.Background(), both); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.tasks(types.ManagementTaskQueued)); n != 2 {
+		t.Fatalf("tasks = %d", n)
 	}
 }

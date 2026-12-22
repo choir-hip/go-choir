@@ -2,11 +2,13 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
@@ -158,5 +160,123 @@ func TestStoreWorldMachineInvokesConditionalBatchAndInterceptor(t *testing.T) {
 	var nilStore *Store
 	if err := nilStore.WorldMachine(owner, computer).PutEntity(ctx, worldmachine.Entity{ID: "x", CreatedAt: t0}); !errors.Is(err, worldmachine.ErrInvalidInput) {
 		t.Fatalf("nilStore.WorldMachine().PutEntity = %v, want ErrInvalidInput", err)
+	}
+}
+
+// Failure list (written before the fix):
+//  1. Store.WorldMachine hands s.ogStore (the single write connection) to
+//     the world-machine store, so wm.Snapshot blocks behind any writer.
+//  2. Concurrent world-machine Snapshot calls reload the scope and ignore a
+//     shared cache.
+//  3. A projection batch writing choir.wm_* leaves a stale cached snapshot.
+//  4. Reopen (restore / base install) keeps a cached snapshot from the old
+//     workspace.
+func TestStoreWorldMachineSnapshotReadsReadPoolWhileWriteHeld(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var one int
+	if err := tx.QueryRowContext(ctx, `SELECT 1`).Scan(&one); err != nil {
+		t.Fatal(err)
+	}
+	wm := s.WorldMachine("owner-readpool", "computer-readpool")
+	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if _, err := wm.Snapshot(callCtx); err != nil {
+		t.Fatalf("WorldMachine Snapshot blocked behind the held write connection: %v", err)
+	}
+}
+
+func wmBatchObject(t *testing.T, owner, computer, id string, at time.Time) objectgraph.Object {
+	t.Helper()
+	body, err := json.Marshal(worldmachine.Entity{
+		ID: id, Kind: worldmachine.EntityOther, Label: id, CreatedAt: at,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cid, err := objectgraph.BuildCanonicalID(worldmachine.KindEntity, owner, objectgraph.StableSuffixFromKey(computer+"\x00"+id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := objectgraph.NormalizeMetadata(map[string]any{"wm_id": id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return objectgraph.Object{
+		CanonicalID: cid, ObjectKind: worldmachine.KindEntity,
+		OwnerID: owner, ComputerID: computer,
+		ContentHash: objectgraph.ContentHash(worldmachine.KindEntity, body, meta),
+		Body:        body, Metadata: meta, CreatedAt: at, UpdatedAt: at,
+	}
+}
+
+func TestStoreWorldMachineSnapshotCacheInvalidatesOnProjectionBatch(t *testing.T) {
+	ctx := context.Background()
+	h := newTapeHarness(t)
+	owner, computer := "owner-wm-batch", "comp-wm-batch"
+	now := time.Date(2026, 12, 21, 20, 30, 0, 0, time.UTC)
+	wm := h.store.WorldMachine(owner, computer)
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snap.Entities["ent-batch"]; ok {
+		t.Fatal("fixture: ent-batch already present")
+	}
+	obj := wmBatchObject(t, owner, computer, "ent-batch", now)
+	body, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{
+		Kind: computerevent.ProjectionOpObject, CanonicalID: obj.CanonicalID, Body: body,
+	}}); err != nil {
+		t.Fatalf("AppendProjectionOps choir.wm_entity: %v", err)
+	}
+	snapAfter, err := wm.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snapAfter.Entities["ent-batch"]; !ok {
+		t.Fatalf("snapshot cache survived a choir.wm_entity projection batch: %+v", snapAfter.Entities)
+	}
+}
+
+func TestStoreWorldMachineSnapshotCacheResetsOnReopen(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+	owner, computer := "owner-wm-reopen", "comp-wm-reopen"
+	wm := s.WorldMachine(owner, computer)
+	if snap, err := wm.Snapshot(ctx); err != nil || len(snap.Entities) != 0 {
+		t.Fatalf("initial Snapshot = %+v, %v; want empty", snap, err)
+	}
+	// Direct object-graph write bypasses the WM commit path and the
+	// projection batch hook, so the cache stays populated with the empty
+	// snapshot until Reopen.
+	now := time.Date(2026, 12, 21, 20, 35, 0, 0, time.UTC)
+	obj := wmBatchObject(t, owner, computer, "ent-reopen", now)
+	if err := s.ogStore.PutObject(objectgraph.WithWriter(ctx, objectgraph.WriterKernel), obj); err != nil {
+		t.Fatalf("direct PutObject: %v", err)
+	}
+	if snap, err := wm.Snapshot(ctx); err != nil || len(snap.Entities) != 0 {
+		t.Fatalf("cache did not serve the pre-write snapshot: %+v, %v", snap, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := s.Reopen(s.path); err != nil {
+		t.Fatalf("Reopen: %v", err)
+	}
+	snap, err := s.WorldMachine(owner, computer).Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("Snapshot after Reopen: %v", err)
+	}
+	if _, ok := snap.Entities["ent-reopen"]; !ok {
+		t.Fatalf("stale snapshot cache survived Reopen: %+v", snap.Entities)
 	}
 }

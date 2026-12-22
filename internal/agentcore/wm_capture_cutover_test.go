@@ -1,19 +1,22 @@
 package agentcore
 
-// Capture Desk cutover (Slice 3, 2026-12-21; red). Capture arrival stops
-// minting a per-poll choir.management_task and routes through the world
-// machine's local-region router instead; the legacy queued backlog is closed
-// "superseded" on the tape. Ways this can fail (failure list first):
+// Capture Desk routing and the legacy task supersede sweep (Slice 3,
+// 2026-12-21; red). The premature cutover (cb4a68cc4) stopped minting the
+// per-arrival choir.management_task before the Capture Desk opened or fed
+// stories, and the paper stopped publishing. Live arrivals mint their intake
+// task again while still reaching the Capture Desk's world-machine local
+// region; the supersede sweep remains for the legacy queued backlog. Ways
+// this can fail (failure list first):
 //
-//  C1 A live poll's arrival still mints a management task (queued, running or
-//     closed), or leases its captures, or wakes management's main run in the
-//     task's place.
+//  C1 A live poll's arrival fails to mint or lease its queued intake task, or
+//     wakes management's main run in the task's place.
 //  C2 The arrival does not reach the Capture Desk: no world-machine source for
 //     its captures, so collisions, attach/backs and forecasts never see them.
 //  C3 A capture that collides with a parent forecast no longer casts its
-//     surprise to the beat (the cutover dropped the wake the task used to be).
-//  C4 A replay of the same arrival commits a second record, mints a task, or
-//     appends world-machine events it already appended (crash safety, L6).
+//     surprise to the beat.
+//  C4 A replay of the same arrival commits a second record, mints a second
+//     task, or appends world-machine events it already appended (crash
+//     safety, L6).
 //  C5 A raw read of a captured item by a Texture stops scoring the Capture
 //     Desk's compression (the audit floor).
 //  C6 The supersede sweep deletes a row, closes a running, closed or
@@ -107,41 +110,52 @@ func cutoverTaskCounts(t *testing.T, s *store.Store, owner, computer string) map
 	return counts
 }
 
-// C1, C2: a live poll's arrival routes through the Capture Desk and mints zero
-// management tasks.
-func TestCaptureCutoverLiveArrivalRoutesThroughCaptureDeskAndMintsNoTask(t *testing.T) {
+// C1, C2: a live poll's arrival mints its queued intake task again and still
+// routes its captures through the Capture Desk's world-machine local region.
+func TestCaptureCutoverLiveArrivalMintsIntakeTaskAndReachesCaptureDesk(t *testing.T) {
 	ctx := context.Background()
 	p := runCutoverPoll(t, "owner-cutover-live", "Harbor reopens after the storm", "Ferries resume across the bay")
 	management := agentprofile.Management + ":" + p.owner
 
 	counts := cutoverTaskCounts(t, p.s, p.owner, p.computer)
-	if counts[types.ManagementTaskQueued]+counts[types.ManagementTaskRunning]+counts[types.ManagementTaskClosed] != 0 {
-		t.Fatalf("C1: the arrival minted management tasks %v; want none", counts)
+	if counts[types.ManagementTaskQueued] != 1 || counts[types.ManagementTaskRunning] != 0 || counts[types.ManagementTaskClosed] != 0 {
+		t.Fatalf("C1: task counts = %v; want one queued intake task", counts)
 	}
 	records, err := p.s.ListInboxRecords(ctx, p.owner, p.computer, management, 0, 0)
 	if err != nil || len(records) != 1 {
 		t.Fatalf("management inbox = %+v, %v; want the one arrival record", records, err)
 	}
 	arrival := records[0]
-	if arrival.Captures == nil || len(arrival.Captures.Items) != 2 || len(arrival.Captures.StartedTasks) != 0 || arrival.Captures.RoutedTo != types.CaptureRoutedCaptureDesk {
-		t.Fatalf("C1: arrival = %+v; want a record routed to the Capture Desk that started no task", arrival.Captures)
+	if arrival.Captures == nil || len(arrival.Captures.Items) != 2 || len(arrival.Captures.StartedTasks) != 1 || arrival.Captures.RoutedTo != "" {
+		t.Fatalf("C1: arrival = %+v; want a record that started its intake task and is not routed away", arrival.Captures)
 	}
 	if store.RecordWakesReader(arrival) {
-		t.Fatal("C1: the routed arrival wakes management's main run")
+		t.Fatal("C1: the arrival that started a task wakes management's main run")
 	}
+	taskID := arrival.Captures.StartedTasks[0]
 	pending, err := p.s.ListUnprojectedActorWakes(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	taskWakes := 0
 	for _, w := range pending {
-		if w.Kind == store.InboxRecordWakeKind && (w.TargetAgentID == management || strings.HasPrefix(w.TargetAgentID, types.TaskInboxDesk+":")) {
-			t.Fatalf("C1: the arrival minted a wake to %s", w.TargetAgentID)
+		if w.Kind != store.InboxRecordWakeKind {
+			continue
 		}
+		if w.TargetAgentID == management {
+			t.Fatalf("C1: the arrival minted a management main-run wake")
+		}
+		if w.TargetAgentID == types.ManagementTaskInbox(taskID) {
+			taskWakes++
+		}
+	}
+	if taskWakes != 1 {
+		t.Fatalf("C1: task wakes = %d; want the opening Cast's one wake", taskWakes)
 	}
 	for _, item := range arrival.Captures.Items {
 		d, _, err := p.s.CaptureDispositionOf(ctx, p.owner, p.computer, item.CaptureID)
-		if err != nil || d.LeaseTask != "" {
-			t.Fatalf("C1: capture %s is leased: %+v, %v", item.CaptureID, d, err)
+		if err != nil || d.LeaseTask != taskID {
+			t.Fatalf("C1: capture %s disposition = %+v, %v; want leased to %s", item.CaptureID, d, err, taskID)
 		}
 	}
 
@@ -160,7 +174,7 @@ func TestCaptureCutoverLiveArrivalRoutesThroughCaptureDeskAndMintsNoTask(t *test
 	}
 
 	// C4: a replay of the same arrival is idempotent: no second record, no
-	// task, no new world-machine events.
+	// second task, no new world-machine events.
 	before := len(snap.Events)
 	err = p.rt.appendCaptureArrival(ctx, p.owner, p.computer, p.sourceID, arrival.Captures.Items)
 	if err != nil && !strings.Contains(err.Error(), store.ErrLifecycleCommandConflict.Error()) {
@@ -173,8 +187,8 @@ func TestCaptureCutoverLiveArrivalRoutesThroughCaptureDeskAndMintsNoTask(t *test
 	if again, _ := p.s.ListInboxRecords(ctx, p.owner, p.computer, management, 0, 0); len(again) != 1 {
 		t.Fatalf("C4: a replayed arrival left %d records", len(again))
 	}
-	if c := cutoverTaskCounts(t, p.s, p.owner, p.computer); c[types.ManagementTaskQueued] != 0 {
-		t.Fatalf("C4: a replayed arrival minted tasks %v", c)
+	if c := cutoverTaskCounts(t, p.s, p.owner, p.computer); c[types.ManagementTaskQueued] != 1 {
+		t.Fatalf("C4: a replayed arrival changed tasks to %v; want the one original", c)
 	}
 	snapAfter, _ := p.rt.store.WorldMachine(p.owner, p.computer).Snapshot(wmKernelContext(ctx))
 	if len(snapAfter.Events) != before {
@@ -183,7 +197,7 @@ func TestCaptureCutoverLiveArrivalRoutesThroughCaptureDeskAndMintsNoTask(t *test
 }
 
 // C3: a capture that collides with a parent forecast still casts its surprise
-// to the beat when it arrives through the cutover path, with no task.
+// to the beat, and the live arrival mints its intake task again.
 func TestCaptureCutoverForecastSurpriseStillCastsBeat(t *testing.T) {
 	ctx := context.Background()
 	prev := sourcefetch.SetAllowPrivateNetworkForTests(true)
@@ -246,8 +260,8 @@ func TestCaptureCutoverForecastSurpriseStillCastsBeat(t *testing.T) {
 	if !saw {
 		t.Fatalf("C3: the cutover arrival cast no surprise to the energy beat: %+v", tree.RecentSurpriseCasts)
 	}
-	if c := cutoverTaskCounts(t, s, owner, computer); c[types.ManagementTaskQueued]+c[types.ManagementTaskRunning]+c[types.ManagementTaskClosed] != 0 {
-		t.Fatalf("C1: a surprising arrival minted tasks %v", c)
+	if c := cutoverTaskCounts(t, s, owner, computer); c[types.ManagementTaskQueued] != 1 || c[types.ManagementTaskRunning] != 0 || c[types.ManagementTaskClosed] != 0 {
+		t.Fatalf("C1: a surprising arrival tasks = %v; want one queued intake task", c)
 	}
 }
 
@@ -315,18 +329,18 @@ func TestCaptureCutoverOfficialSingleOutletStillWakesManagement(t *testing.T) {
 	if n := len(f.tasks(types.ManagementTaskQueued)); n != 0 {
 		t.Fatalf("C7: %d tasks minted", n)
 	}
-	// A corroborated event record is routed like a poll's arrival.
+	// A corroborated event record mints its intake task like a poll's arrival.
 	corr := &types.CaptureEvent{EventID: "ev-corr", Reason: types.CaptureEventCorroborated, Origins: []string{"a.example", "b.example"}}
 	creq, _ := capturesRecordRequest(f.owner, f.computer, "event:ev-corr", "event-corr:ev-corr", false, corr,
 		[]types.CaptureArrival{{CaptureID: "cap-cor1", Title: "Harbor strike", URL: "https://a.example/1", SourceID: "rss:a"}})
 	if err := f.rt.commitCapturesRecord(context.Background(), creq); err != nil {
 		t.Fatal(err)
 	}
-	if c := f.record("event-corr:ev-corr"); c == nil || c.Captures.RoutedTo != types.CaptureRoutedCaptureDesk || store.RecordWakesReader(*c) {
-		t.Fatalf("a corroborated event record = %+v; want it routed and waking no one", c.Captures)
+	if c := f.record("event-corr:ev-corr"); c == nil || c.Captures.RoutedTo != "" || len(c.Captures.StartedTasks) != 1 || store.RecordWakesReader(*c) {
+		t.Fatalf("a corroborated event record = %+v; want an intake task started and no main-run wake", c.Captures)
 	}
-	if n := len(f.tasks(types.ManagementTaskQueued)); n != 0 {
-		t.Fatalf("a corroborated event record minted %d tasks", n)
+	if n := len(f.tasks(types.ManagementTaskQueued)); n != 1 {
+		t.Fatalf("a corroborated event record minted %d tasks, want 1", n)
 	}
 }
 

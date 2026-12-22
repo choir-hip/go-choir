@@ -74,7 +74,7 @@ func (s *Store) ListRunAcceptances(ctx context.Context, ownerID string, limit in
 	// Fetch a large window since ListObjects orders by og_objects.updated_at
 	// which may not match RunAcceptanceRecord.UpdatedAt. We need all
 	// acceptances to sort by record updated_at and then apply the limit.
-	objs, err := s.og.ListObjects(ctx, objectgraph.ListFilter{
+	objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{
 		Kind:    ogKindRunAccept,
 		OwnerID: ownerID,
 		Limit:   100000,

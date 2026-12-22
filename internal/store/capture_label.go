@@ -181,7 +181,7 @@ func (s *Store) RecentCaptureLabels(ctx context.Context, ownerID, computerID str
 		limit = 500
 	}
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
-	objs, err := s.og.ListObjects(ctx, objectgraph.ListFilter{Kind: ogKindCaptureLabel, OwnerID: ownerID, ComputerID: computerID, Limit: limit})
+	objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{Kind: ogKindCaptureLabel, OwnerID: ownerID, ComputerID: computerID, Limit: limit})
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +256,7 @@ func (s *Store) RecentCaptureLabelOverrides(ctx context.Context, ownerID, comput
 	if limit <= 0 {
 		limit = 12
 	}
-	objs, err := s.og.ListObjects(ctx, objectgraph.ListFilter{Kind: ogKindCaptureLabelOverride, OwnerID: strings.TrimSpace(ownerID), ComputerID: strings.TrimSpace(computerID), Limit: limit})
+	objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{Kind: ogKindCaptureLabelOverride, OwnerID: strings.TrimSpace(ownerID), ComputerID: strings.TrimSpace(computerID), Limit: limit})
 	if err != nil {
 		return nil, err
 	}

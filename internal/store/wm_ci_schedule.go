@@ -151,7 +151,7 @@ func (s *Store) ListWMCISchedules(ctx context.Context, ownerID string) ([]WMCISc
 	if s.og == nil {
 		return nil, fmt.Errorf("store: object graph not initialized")
 	}
-	objs, err := s.og.ListObjects(ctx, objectgraph.ListFilter{Kind: ogKindWMCISchedule, OwnerID: strings.TrimSpace(ownerID), Limit: 100})
+	objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{Kind: ogKindWMCISchedule, OwnerID: strings.TrimSpace(ownerID), Limit: 100})
 	if err != nil {
 		return nil, err
 	}

@@ -202,7 +202,7 @@ func (s *Store) listRecentOwned(ctx context.Context, kind objectgraph.ObjectKind
 	if limit <= 0 {
 		limit = 500
 	}
-	objs, err := s.og.ListObjects(ctx, objectgraph.ListFilter{Kind: kind, OwnerID: strings.TrimSpace(ownerID), ComputerID: strings.TrimSpace(computerID), Limit: limit})
+	objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{Kind: kind, OwnerID: strings.TrimSpace(ownerID), ComputerID: strings.TrimSpace(computerID), Limit: limit})
 	if err != nil {
 		return err
 	}

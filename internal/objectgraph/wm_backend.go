@@ -12,13 +12,32 @@ import (
 // over an objectgraph.Store for kernel commons substrates (such as
 // internal/worldmachine) without exposing raw graph read primitives outside
 // the graph's owner packages (MA3.3 / check-store-handles).
+//
+// Reads (LoadObject, LoadScope) may run on a separate read store (the SQLite
+// read pool) while CommitConditional stays on the single write store, so a
+// snapshot scan never holds the one writer connection.
 type ScopedBackend struct {
-	store Store
+	readStore  Store
+	writeStore Store
 }
 
-// NewScopedBackend wraps store in a ScopedBackend.
+// NewScopedBackend wraps store in a ScopedBackend that reads and writes
+// through the same store.
 func NewScopedBackend(store Store) *ScopedBackend {
-	return &ScopedBackend{store: store}
+	return NewScopedBackendReadWrite(store, store)
+}
+
+// NewScopedBackendReadWrite wraps readStore for LoadObject and LoadScope and
+// writeStore for CommitConditional. A nil readStore falls back to writeStore;
+// a nil writeStore falls back to readStore.
+func NewScopedBackendReadWrite(readStore, writeStore Store) *ScopedBackend {
+	if readStore == nil {
+		readStore = writeStore
+	}
+	if writeStore == nil {
+		writeStore = readStore
+	}
+	return &ScopedBackend{readStore: readStore, writeStore: writeStore}
 }
 
 func ensureReader(ctx context.Context) context.Context {
@@ -30,10 +49,10 @@ func ensureReader(ctx context.Context) context.Context {
 
 // LoadObject reads a single object by canonical ID with a declared reader.
 func (b *ScopedBackend) LoadObject(ctx context.Context, canonicalID string) (Object, error) {
-	if b == nil || b.store == nil {
+	if b == nil || b.readStore == nil {
 		return Object{}, fmt.Errorf("objectgraph: nil scoped backend")
 	}
-	return b.store.GetObject(ensureReader(ctx), canonicalID)
+	return b.readStore.GetObject(ensureReader(ctx), canonicalID)
 }
 
 // LoadScope reads all live objects matching (ownerID, computerID) and kinds.
@@ -42,7 +61,7 @@ func (b *ScopedBackend) LoadObject(ctx context.Context, canonicalID string) (Obj
 // ReadObjectSnapshotFiltered, avoiding a full-computer graph scan. Otherwise
 // it falls back to SnapshotStore or per-kind ListObjects.
 func (b *ScopedBackend) LoadScope(ctx context.Context, ownerID, computerID string, kinds []ObjectKind) ([]Object, error) {
-	if b == nil || b.store == nil {
+	if b == nil || b.readStore == nil {
 		return nil, fmt.Errorf("objectgraph: nil scoped backend")
 	}
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
@@ -56,7 +75,7 @@ func (b *ScopedBackend) LoadScope(ctx context.Context, ownerID, computerID strin
 		kindSet[k] = true
 	}
 
-	if fs, ok := b.store.(FilteredSnapshotStore); ok {
+	if fs, ok := b.readStore.(FilteredSnapshotStore); ok {
 		all, err := fs.ReadObjectSnapshotFiltered(ctx, ownerID, computerID, kinds, nil)
 		if err != nil {
 			return nil, err
@@ -73,7 +92,7 @@ func (b *ScopedBackend) LoadScope(ctx context.Context, ownerID, computerID strin
 		return out, nil
 	}
 
-	if ss, ok := b.store.(SnapshotStore); ok {
+	if ss, ok := b.readStore.(SnapshotStore); ok {
 		all, err := ss.ReadObjectSnapshot(ctx, ownerID, computerID)
 		if err != nil {
 			return nil, err
@@ -93,7 +112,7 @@ func (b *ScopedBackend) LoadScope(ctx context.Context, ownerID, computerID strin
 	live := false
 	var out []Object
 	for _, kind := range kinds {
-		rows, err := b.store.ListObjects(ctx, ListFilter{
+		rows, err := b.readStore.ListObjects(ctx, ListFilter{
 			Kind:       kind,
 			OwnerID:    ownerID,
 			ComputerID: computerID,
@@ -113,7 +132,7 @@ func (b *ScopedBackend) LoadScope(ctx context.Context, ownerID, computerID strin
 // runs inside one database transaction. On a non-batch store (such as
 // MemoryStore), CheckWriteAs and every condition are verified before puts.
 func (b *ScopedBackend) CommitConditional(ctx context.Context, conditions []ObjectCondition, batch Batch) error {
-	if b == nil || b.store == nil {
+	if b == nil || b.writeStore == nil {
 		return fmt.Errorf("objectgraph: nil scoped backend")
 	}
 	if len(conditions) > 1 {
@@ -124,15 +143,19 @@ func (b *ScopedBackend) CommitConditional(ctx context.Context, conditions []Obje
 		})
 		conditions = sorted
 	}
-	if cbs, ok := b.store.(ConditionalBatchStore); ok {
+	if cbs, ok := b.writeStore.(ConditionalBatchStore); ok {
 		return cbs.PutBatchConditional(ctx, conditions, batch)
 	}
 	if err := CheckWriteAs(ctx, batch.Objects, batch.Edges); err != nil {
 		return err
 	}
+	readStore := b.readStore
+	if readStore == nil {
+		readStore = b.writeStore
+	}
 	readCtx := ensureReader(ctx)
 	for _, cond := range conditions {
-		existing, err := b.store.GetObject(readCtx, cond.CanonicalID)
+		existing, err := readStore.GetObject(readCtx, cond.CanonicalID)
 		if !cond.Exists {
 			if err == nil && !existing.Tombstone {
 				return fmt.Errorf("%w: object %s already exists", ErrConflict, cond.CanonicalID)
@@ -159,12 +182,12 @@ func (b *ScopedBackend) CommitConditional(ctx context.Context, conditions []Obje
 		}
 	}
 	for _, obj := range batch.Objects {
-		if err := b.store.PutObject(ctx, obj); err != nil {
+		if err := b.writeStore.PutObject(ctx, obj); err != nil {
 			return err
 		}
 	}
 	for _, edge := range batch.Edges {
-		if err := b.store.PutEdge(ctx, edge); err != nil {
+		if err := b.writeStore.PutEdge(ctx, edge); err != nil {
 			return err
 		}
 	}

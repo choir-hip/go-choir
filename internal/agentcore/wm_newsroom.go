@@ -536,8 +536,8 @@ func (rt *Runtime) WorldMachineNewsroomTree(ctx context.Context, ownerID, comput
 // wmCaptureWorker after a capture batch commits, evaluating non-private world
 // captures against active parent ground forecasts and persisting deterministic
 // downward surprise casts. Owner-private captures are strictly excluded.
-func (rt *Runtime) evaluateNewsroomSurprisesAfterIngest(ctx context.Context, ownerID, computerID string, wm *worldmachine.Store, results []worldmachine.CaptureIngestResult, now time.Time) {
-	if wm == nil || len(results) == 0 {
+func (rt *Runtime) evaluateNewsroomSurprisesAfterIngest(ctx context.Context, ownerID, computerID string, results []worldmachine.CaptureIngestResult, now time.Time) {
+	if len(results) == 0 {
 		return
 	}
 	sourceIDs := make([]string, 0, len(results))
@@ -552,16 +552,9 @@ func (rt *Runtime) evaluateNewsroomSurprisesAfterIngest(ctx context.Context, own
 	if len(sourceIDs) == 0 {
 		return
 	}
-	snap, err := wm.Snapshot(ctx)
-	if err != nil || snap == nil {
-		return
-	}
-	// Fast path: skip if no newsroom tree exists in this scope.
-	if _, hasFront := snap.Entities[worldmachine.NewsroomFrontEntityID]; !hasFront {
-		return
-	}
 	// Route through the runtime's CastNewsroomSurprises surface so the live
-	// arrival path and direct callers share one implementation.
+	// arrival path and direct callers share one implementation. It takes the
+	// one snapshot it needs itself; don't load a redundant one first.
 	if _, err := rt.CastNewsroomSurprises(ctx, ownerID, computerID, sourceIDs, worldmachine.SurpriseCastOptions{}, now); err != nil && !errors.Is(err, context.Canceled) {
 		log.Printf("worldmachine: newsroom surprise routing count=%d: %v", len(sourceIDs), err)
 	}

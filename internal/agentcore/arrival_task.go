@@ -1,21 +1,28 @@
 package agentcore
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
 
-// Host start on arrival (enforce flip 13.5, F6 S2a), RETIRED 2026-12-21.
+// Host start on arrival (enforce flip 13.5, F6 S2a).
 //
-// The Capture Desk cutover (Slice 3) stopped the host minting a management
-// task per arrival: capture arrival now routes through the world machine's
-// local-region router (capture_arrival.go, wm_capture.go) and wakes no
-// management task. What is below is the record of how that path worked and the
-// constants Delegate still shares; the minting code lives only in
-// arrival_task_legacy_test.go, where fixtures use it to build the queued
-// legacy tasks that SupersedeLegacyIntakeTasks and the task runtime still
-// have to handle.
+// Restored 2026-12-21: the Capture Desk cutover (Slice 3, cb4a68cc4) stopped
+// minting the per-arrival management task before the Capture Desk opened or
+// fed stories. The paper stopped publishing at 22:22:48Z: live arrivals still
+// wrote choir.wm_* objects, but nothing woke management, a story Texture or a
+// beat, and the VM fell into a 7.7 GiB OOM-kill loop (docs/problems/
+// paper-oom-and-premature-capture-desk-cutover-2026-12-21.md). Live capture
+// arrivals mint their intake task again until the Capture Desk actually opens
+// and feeds stories. SupersedeLegacyIntakeTasks and the routed_to field stay
+// available for that later cutover.
 //
 // Capture intake does not run in management's main session: that session's
 // label set only grows, and a record carries its sending run's whole set, so
@@ -60,4 +67,161 @@ const managementIntakeObjective = "Open, feed or decline every capture these rec
 func intakeTaskCastBody(records, captures, titles []string) string {
 	body, _ := json.Marshal(map[string]any{"kind": yaegikernel.TaskKindIntake, "records": records, "captures": captures, "titles": titles})
 	return string(body)
+}
+
+// hostStartsIntake reports whether a captures record is one the host starts
+// a task for: those a task can fully dispose of (plain poll arrivals and
+// corroborated, unresolved and released event records). Held records wait on
+// their events. An event-aged record (official_single_outlet) needs a second
+// source, which a task cannot ask research for (13.6): it stays management's,
+// which asks research, then re-delegates with the clean stamp or declines.
+func hostStartsIntake(rec types.CommitmentRecord) bool {
+	c := rec.Captures
+	if c == nil || len(c.Items) == 0 {
+		return false
+	}
+	// A growth page is held so it wakes no one, but the corroboration that
+	// would have carried it to management now starts a task and wakes no one
+	// either, so a growth page starts its own task (13.7).
+	if c.Held && !(c.Event != nil && c.Event.Reason == types.CaptureEventGrew) {
+		return false
+	}
+	if c.Event != nil {
+		switch c.Event.Reason {
+		case types.CaptureEventOfficial:
+			return false
+		}
+	}
+	return true
+}
+
+type arrivalItem struct{ id, title string }
+
+// withIntakeTask returns req with the intake tasks of its captures records
+// minted into it, or req unchanged when none is due. An error leaves req
+// unchanged for the caller to commit as the plain arrival.
+func (rt *Runtime) withIntakeTask(ctx context.Context, req types.CommitInboxRecordsRequest) (types.CommitInboxRecordsRequest, bool, error) {
+	if rt == nil || rt.store == nil || len(req.Tasks) > 0 {
+		return req, false, nil
+	}
+	var due []int
+	for i, rec := range req.Records {
+		if hostStartsIntake(rec) {
+			due = append(due, i)
+		}
+	}
+	if len(due) == 0 || !rt.intakeLabelsEnabled(ctx, req.OwnerID, req.ComputerID) {
+		return req, false, nil
+	}
+	parent := persistentManagementAgentID(req.OwnerID)
+	records := append([]types.CommitmentRecord(nil), req.Records...)
+
+	// Records of one world event go to one task (as Delegate's grouping);
+	// every other record is its own group.
+	var groups [][]int
+	byEvent := map[string]int{}
+	for _, i := range due {
+		if ev := records[i].Captures.Event; ev != nil && strings.TrimSpace(ev.EventID) != "" {
+			if g, ok := byEvent[ev.EventID]; ok {
+				groups[g] = append(groups[g], i)
+				continue
+			}
+			byEvent[ev.EventID] = len(groups)
+		}
+		groups = append(groups, []int{i})
+	}
+
+	var tasks []types.ManagementTask
+	var casts []types.CommitmentRecord
+	started := map[int][]string{}
+	taskSeq := 0 // runs across groups, so two groups never mint one id
+	for _, g := range groups {
+		var free []arrivalItem
+		var sources []int
+		seen := map[string]bool{}
+		for _, i := range g {
+			contributed := false
+			for _, it := range records[i].Captures.Items {
+				id := strings.TrimSpace(it.CaptureID)
+				if id == "" || seen[id] {
+					continue
+				}
+				ok, err := rt.captureDelegable(ctx, req.OwnerID, req.ComputerID, id)
+				if err != nil {
+					return req, false, fmt.Errorf("intake task: %w", err)
+				}
+				if !ok {
+					continue
+				}
+				seen[id] = true
+				free = append(free, arrivalItem{id, strings.TrimSpace(it.Title)})
+				contributed = true
+			}
+			if contributed {
+				sources = append(sources, i)
+			}
+		}
+		for ; len(free) > 0; taskSeq++ {
+			chunk := taskSeq
+			n := min(yaegikernel.MaxTaskCaptures, len(free))
+			part := free[:n]
+			free = free[n:]
+			var leased, titles, delegated []string
+			var labels types.LabelSet
+			for _, it := range part {
+				leased = append(leased, it.id)
+				if it.title != "" {
+					titles = append(titles, it.title)
+				}
+			}
+			for _, i := range sources {
+				delegated = append(delegated, records[i].RecordID)
+				labels = labels.Union(labelsOfRecord(records[i]))
+			}
+			first := records[sources[0]].RecordID
+			taskID := managementTaskID("arrival:"+req.CommandID, "intake", chunk)
+			inbox := types.ManagementTaskInbox(taskID)
+			cast := types.CommitmentRecord{
+				SchemaID: types.CommitmentRecordSchemaV1, RecordID: fmt.Sprintf("%s:intake:%d", first, chunk),
+				Kind: types.CommitmentKindDirective, Discrepancy: types.DiscrepancyUnresolved,
+				Directive: &types.CommitmentDirective{Subtype: types.CommitmentDirectiveCast, Objective: managementIntakeObjective,
+					Body: intakeTaskCastBody(delegated, leased, titles)},
+				Cast: &types.CommitmentCast{Captures: leased},
+				// A host act: no run wrote it, so no run's labels or model are
+				// on it. CommittedAt is left to the commit, so a replay hashes
+				// the same.
+				Provenance:  types.CommitmentProvenance{AgentID: parent, Desk: parent, Origin: types.OriginSystem, Labels: labels.Strings()},
+				EmitterKind: types.CommitmentEmitterAgent, ComputerID: req.ComputerID,
+				Inbox: inbox, SenderInbox: parent, Addressee: inbox,
+				RelatedIDs: delegated, ParentID: delegated[0],
+			}
+			casts = append(casts, cast)
+			tasks = append(tasks, types.ManagementTask{
+				TaskID: taskID, OwnerID: req.OwnerID, ComputerID: req.ComputerID, Kind: types.ManagementTaskIntake,
+				Objective: managementIntakeObjective, ParentInbox: parent, TaskInbox: inbox,
+				ConversationID: types.InboxConversationID(parent, inbox), OpeningRecordID: cast.RecordID,
+				DelegatedRecordIDs: delegated, LeasedCaptures: leased, DeadlineSeconds: int(managementTaskDeadline / time.Second),
+				State: types.ManagementTaskQueued,
+			})
+			for _, i := range sources {
+				started[i] = append(started[i], taskID)
+			}
+		}
+	}
+	if len(tasks) == 0 {
+		return req, false, nil
+	}
+	for i, ids := range started {
+		c := *records[i].Captures
+		c.StartedTasks = ids
+		records[i].Captures = &c
+	}
+	req.Records = append(records, casts...)
+	req.Tasks = tasks
+	digest, err := store.ComputeCommitInboxRecordsDigest(req)
+	if err != nil {
+		return req, false, err
+	}
+	req.CommandDigest = digest
+	return req, true, nil
 }

@@ -1,23 +1,103 @@
 package store
 
 import (
+	"encoding/json"
+	"strings"
+
+	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
 
 // WorldMachine returns a worldmachine.Store scoped to (ownerID, computerID)
-// backed directly by this Store's underlying SQL object graph. Exposing it
-// from internal/store (an exempt graph-owner package for check-store-handles)
-// preserves ConditionalBatchStore (PutBatchConditional), FilteredSnapshotStore
-// (ReadObjectSnapshotFiltered), and the event-tape mutation interceptor that
-// store.As(...).Graph() hides.
+// backed by this Store's underlying SQL object graph. Reads route through the
+// SQLite read pool (s.ogReadStore) and conditional commits through the single
+// write store (s.ogStore), so a world-machine snapshot never holds the one
+// writer connection. All handles share this Store's per-scope snapshot cache.
+// Exposing it from internal/store (an exempt graph-owner package for
+// check-store-handles) preserves ConditionalBatchStore (PutBatchConditional),
+// FilteredSnapshotStore (ReadObjectSnapshotFiltered), and the event-tape
+// mutation interceptor that store.As(...).Graph() hides.
 func (s *Store) WorldMachine(ownerID, computerID string) *worldmachine.Store {
-	var og objectgraph.Store
-	if s != nil && s.ogStore != nil {
-		og = s.ogStore
-	}
-	return worldmachine.NewStore(og, worldmachine.Scope{
+	scope := worldmachine.Scope{
 		OwnerID:    ownerID,
 		ComputerID: computerID,
-	})
+	}
+	if s == nil {
+		return worldmachine.NewStore(nil, scope)
+	}
+	var read, write objectgraph.Store
+	if s.ogStore != nil {
+		write = s.ogStore
+	}
+	if s.ogReadStore != nil {
+		read = s.ogReadStore
+	} else {
+		read = write
+	}
+	return worldmachine.NewStoreReadWrite(read, write, scope, s.worldMachineSnapshotCache())
+}
+
+// worldMachineSnapshotCache returns the shared cache, creating it on first
+// use so test stores built as struct literals behave the same as Open stores.
+func (s *Store) worldMachineSnapshotCache() *worldmachine.SnapshotCache {
+	if s == nil {
+		return nil
+	}
+	s.wmCacheMu.Lock()
+	defer s.wmCacheMu.Unlock()
+	if s.wmSnapCache == nil {
+		s.wmSnapCache = worldmachine.NewSnapshotCache()
+	}
+	return s.wmSnapCache
+}
+
+// resetWorldMachineSnapshotCache clears the cache on Reopen: the adopted
+// workspace is a different database (a restore, base install, compact copy).
+func (s *Store) resetWorldMachineSnapshotCache() {
+	if s == nil {
+		return
+	}
+	s.wmCacheMu.Lock()
+	defer s.wmCacheMu.Unlock()
+	if s.wmSnapCache != nil {
+		s.wmSnapCache.Reset()
+	}
+}
+
+// observeWorldMachineBatchAfterCommit invalidates affected world-machine
+// snapshot cache scopes when a projection batch commits any choir.wm_* object.
+// Called after tx.Commit succeeds, like observeRunMemoryBatchAfterCommit.
+func (s *Store) observeWorldMachineBatchAfterCommit(batch *computerevent.ProjectionBatch) {
+	if s == nil || batch == nil {
+		return
+	}
+	for _, op := range batch.Ops {
+		if strings.TrimSpace(op.Kind) != computerevent.ProjectionOpObject {
+			continue
+		}
+		var obj struct {
+			ObjectKind string `json:"object_kind"`
+			OwnerID    string `json:"owner_id"`
+			ComputerID string `json:"computer_id"`
+		}
+		if err := json.Unmarshal(op.Body, &obj); err != nil {
+			s.resetWorldMachineSnapshotCache()
+			return
+		}
+		if !strings.HasPrefix(obj.ObjectKind, "choir.wm_") {
+			continue
+		}
+		s.wmCacheMu.Lock()
+		cache := s.wmSnapCache
+		s.wmCacheMu.Unlock()
+		if cache == nil {
+			continue
+		}
+		if strings.TrimSpace(obj.OwnerID) == "" || strings.TrimSpace(obj.ComputerID) == "" {
+			cache.Reset()
+			continue
+		}
+		cache.Invalidate(worldmachine.Scope{OwnerID: obj.OwnerID, ComputerID: obj.ComputerID})
+	}
 }

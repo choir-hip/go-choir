@@ -375,6 +375,7 @@ func (s *Store) finalizeBatch(ctx context.Context, computerID, eventDigest strin
 	pb.committed()
 	if batch != nil {
 		s.observeRunMemoryBatchAfterCommit(batch)
+		s.observeWorldMachineBatchAfterCommit(batch)
 	}
 	// The guest keeps no event bodies once an event is final (build sheet
 	// decision 8): remember this one for the lookups that follow, and let the

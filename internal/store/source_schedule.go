@@ -192,7 +192,7 @@ func (s *Store) ListSourceSchedules(ctx context.Context, ownerID string) ([]Sour
 	if s.og == nil {
 		return nil, fmt.Errorf("store: object graph not initialized")
 	}
-	objs, err := s.og.ListObjects(ctx, objectgraph.ListFilter{Kind: ogKindSourceSchedule, OwnerID: strings.TrimSpace(ownerID), Limit: 1000})
+	objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{Kind: ogKindSourceSchedule, OwnerID: strings.TrimSpace(ownerID), Limit: 1000})
 	if err != nil {
 		return nil, err
 	}

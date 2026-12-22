@@ -148,17 +148,22 @@ func (rt *Runtime) commitCapturesRecord(ctx context.Context, req types.CommitInb
 			return err
 		}
 	}
-	// Capture Desk cutover (Slice 3, 2026-12-21): an arrival mints no
-	// management task. Its captures are ingested into the world machine's
-	// local-region router off this path (ingestCapturesWorldMachine, queued by
-	// the poll and by OnCaptured), whose collisions, forecast surprises and
-	// beat lifecycle wake the story and beat Textures. The record is stamped
-	// as routed so it wakes no one; it stays on the tape as the arrival fact,
-	// and a replay of the same command stays idempotent.
-	var err error
-	req, err = stampCaptureDeskRouted(req)
-	if err != nil {
-		return err
+	// Host start on arrival (enforce flip 13.5): the intake task and its
+	// opening Cast commit in the arrival's own batch. A failure to plan the
+	// task commits the plain arrival, which wakes management as before.
+	//
+	// The premature Capture Desk cutover (cb4a68cc4) stamped arrivals
+	// routed_to capture_desk and minted no task before the Capture Desk opened
+	// or fed stories; the paper stopped publishing and OOM-looped. Live
+	// arrivals mint their intake task again until the Capture Desk wires that
+	// wake path (docs/problems/paper-oom-and-premature-capture-desk-cutover-
+	// 2026-12-21.md). stampCaptureDeskRouted and CaptureRoutedCaptureDesk stay
+	// available for that later cutover, but are not stamped on live arrivals.
+	if minted, started, err := rt.withIntakeTask(ctx, req); err != nil {
+		log.Printf("capture arrival %s: no intake task minted, management is woken instead: %v", req.CommandID, err)
+	} else if started {
+		req = minted
+		ctx = withKindCustodian(ctx, "choir.management_task")
 	}
 	if err := commit(ctx, req); err != nil {
 		return fmt.Errorf("capture arrival %s: %w", req.CommandID, err)

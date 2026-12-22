@@ -291,6 +291,25 @@ func (s *Store) ogListAllObjectsByKind(ctx context.Context, kind objectgraph.Obj
 	}
 }
 
+// ogListObjectsRead lists objects on the concurrent SQLite read pool when one
+// exists (falling back to the service/write store only where there is none),
+// so read-only object lists never hold the single-connection write pool.
+func (s *Store) ogListObjectsRead(ctx context.Context, filter objectgraph.ListFilter) ([]objectgraph.Object, error) {
+	if s == nil {
+		return nil, fmt.Errorf("store: object graph not initialized")
+	}
+	if s.ogReadStore != nil {
+		return s.ogReadStore.ListObjects(ctx, filter)
+	}
+	if s.og != nil {
+		return s.og.ListObjects(ctx, filter)
+	}
+	if s.ogStore != nil {
+		return s.ogStore.ListObjects(ctx, filter)
+	}
+	return nil, fmt.Errorf("store: object graph not initialized")
+}
+
 // ogListByMetadata lists objects by kind + a metadata field equality
 // check, with an optional owner filter.
 func (s *Store) ogListByMetadata(ctx context.Context, kind objectgraph.ObjectKind, metadataField, value string, limit int) ([]objectgraph.Object, error) {
@@ -2862,7 +2881,7 @@ func (s *Store) ListContentItemsByOwnerOG(ctx context.Context, ownerID string, l
 	if limit <= 0 {
 		limit = 100
 	}
-	objs, err := s.og.ListObjects(ctx, objectgraph.ListFilter{
+	objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{
 		Kind:    ogKindContentItem,
 		OwnerID: ownerID,
 		Limit:   limit,
@@ -2950,7 +2969,7 @@ func (s *Store) ListPodcastSubscriptionsByOwnerOG(ctx context.Context, ownerID s
 	if limit <= 0 {
 		limit = 100
 	}
-	objs, err := s.og.ListObjects(ctx, objectgraph.ListFilter{
+	objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{
 		Kind:    ogKindPodcastSub,
 		OwnerID: ownerID,
 		Limit:   limit,
@@ -3042,7 +3061,7 @@ func (s *Store) ListBrowserSessionsByOwnerOG(ctx context.Context, ownerID string
 	if limit <= 0 {
 		limit = 100
 	}
-	objs, err := s.og.ListObjects(ctx, objectgraph.ListFilter{
+	objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{
 		Kind:    ogKindBrowserSess,
 		OwnerID: ownerID,
 		Limit:   limit,

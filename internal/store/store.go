@@ -34,6 +34,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/types"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
 
 // ErrNotFound is returned when a record is not found.
@@ -190,6 +191,10 @@ type Store struct {
 	og                   *objectgraph.Service
 	ogStore              *objectgraph.SQLStore
 	ogReadStore          *objectgraph.SQLStore
+	// wmSnapCache is the shared per-(owner, computer) world-machine snapshot
+	// cache, lazily created; Reopen resets it.
+	wmCacheMu   sync.Mutex
+	wmSnapCache *worldmachine.SnapshotCache
 	// vocabCutover marks the store post-cutover: the OG write guard refuses
 	// declared role fields outside the V2 vocabulary. Set when the migration
 	// report exists (open) or when the fenced cutover persists it.
@@ -1575,7 +1580,7 @@ func (s *Store) ListEventsByOwner(ctx context.Context, ownerID string, limit int
 	if limit <= 0 {
 		limit = 200
 	}
-	objs, err := s.og.ListObjects(ctx, objectgraph.ListFilter{
+	objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{
 		Kind:    ogKindEvent,
 		OwnerID: ownerID,
 		Limit:   limit,
@@ -1620,7 +1625,7 @@ func (s *Store) ListEventsByOwnerAfter(ctx context.Context, ownerID string, afte
 	// Fetch a large window since ListObjects orders by updated_at DESC,
 	// not by stream_seq. We need all events to filter by stream_seq and
 	// then apply the caller's limit.
-	objs, err := s.og.ListObjects(ctx, objectgraph.ListFilter{
+	objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{
 		Kind:    ogKindEvent,
 		OwnerID: ownerID,
 		Limit:   100000,

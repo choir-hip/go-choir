@@ -184,6 +184,13 @@ rate the task queue did (the live proof), who triggers the sweep on the paper,
 and the store contention under `objectgraph` reads the 2026-12-21 observation
 names, which this change does not touch.
 
+Update, same day: the premature live-arrival part of Slice 3 was rolled back
+after the paper stopped publishing and OOM-killed (`paper-oom-and-premature-
+capture-desk-cutover-2026-12-21.md`). Live capture arrivals mint their intake
+task and opening Cast again while keeping the Capture Desk's world-machine
+writes; `SupersedeLegacyIntakeTasks` remains available as a host call, to run
+once the Capture Desk actually opens and feeds stories.
+
 ## Remaining error
 
 - Who holds the lane (item 3): the next `noroom` line says.

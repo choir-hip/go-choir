@@ -80,10 +80,8 @@ func TestAPollsArrivalIsAnnouncedNotHeld(t *testing.T) {
 	if err != nil || len(records) != 1 || records[0].Captures == nil || records[0].Captures.Held {
 		t.Fatalf("arrival = %+v, %v; want one arrival that is not held", records, err)
 	}
-	// Capture Desk cutover: the arrival is routed to the Capture Desk's
-	// local-region router, mints no management task and wakes no one.
-	if records[0].Captures.RoutedTo != types.CaptureRoutedCaptureDesk || len(records[0].Captures.StartedTasks) != 0 || store.RecordWakesReader(records[0]) {
-		t.Fatalf("the arrival must be routed to the Capture Desk and wake no one, with no task: %+v", records[0])
+	if !store.RecordWakesReader(records[0]) && len(records[0].Captures.StartedTasks) == 0 {
+		t.Fatalf("the arrival neither wakes management nor started its intake task: %+v", records[0])
 	}
 }
 

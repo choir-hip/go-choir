@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -152,6 +153,95 @@ func TestScopedBackendLoadScopeUsesFilteredSnapshotStore(t *testing.T) {
 	}
 	if len(directGot) != 1 || directGot[0].CanonicalID != wmObj.CanonicalID {
 		t.Fatalf("direct SQLStore LoadScope returned %+v, want only live %s", directGot, wmObj.CanonicalID)
+	}
+}
+
+type splitSpyRead struct {
+	*SQLStore
+	gets     atomic.Int32
+	filtered atomic.Int32
+}
+
+func (s *splitSpyRead) GetObject(ctx context.Context, id string) (Object, error) {
+	s.gets.Add(1)
+	return s.SQLStore.GetObject(ctx, id)
+}
+
+func (s *splitSpyRead) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, computerID string, kinds []ObjectKind, keep func(kind ObjectKind, metadata json.RawMessage) bool) ([]Object, error) {
+	s.filtered.Add(1)
+	return s.SQLStore.ReadObjectSnapshotFiltered(ctx, ownerID, computerID, kinds, keep)
+}
+
+type splitSpyWrite struct {
+	*SQLStore
+	conditional atomic.Int32
+}
+
+func (s *splitSpyWrite) PutBatchConditional(ctx context.Context, conditions []ObjectCondition, batch Batch) error {
+	s.conditional.Add(1)
+	return s.SQLStore.PutBatchConditional(ctx, conditions, batch)
+}
+
+// Failure list (written before the fix):
+//  1. A ScopedBackend over separate read and write stores routes reads to
+//     the write store (holding the one writer connection).
+//  2. NewScopedBackend(store) stops behaving as read == write.
+func TestScopedBackendReadWriteSplit(t *testing.T) {
+	writeDB, readDB := openTestDBs(t)
+	writeSQL := NewSQLStore(writeDB)
+	ctx := context.Background()
+	if err := writeSQL.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	readSQL := NewSQLStore(readDB)
+	readSQL.ShareDerivedKeys(writeSQL)
+	now := time.Now().UTC()
+	owner, computer := "owner-split", "computer-split"
+	obj := Object{
+		CanonicalID: "obj:choir.wm_entity:owner-split:split-1",
+		ObjectKind:  "choir.wm_entity",
+		OwnerID:     owner, ComputerID: computer,
+		ContentHash: "sha256:split1", Body: []byte(`{"id":"split-1"}`), Metadata: json.RawMessage(`{"wm_id":"split-1"}`),
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := writeSQL.PutObject(WithWriter(ctx, WriterKernel), obj); err != nil {
+		t.Fatal(err)
+	}
+	readSpy := &splitSpyRead{SQLStore: readSQL}
+	writeSpy := &splitSpyWrite{SQLStore: writeSQL}
+	backend := NewScopedBackendReadWrite(readSpy, writeSpy)
+
+	if _, err := backend.LoadObject(ctx, obj.CanonicalID); err != nil {
+		t.Fatalf("LoadObject: %v", err)
+	}
+	if readSpy.gets.Load() != 1 {
+		t.Fatalf("read GetObject calls = %d, want 1", readSpy.gets.Load())
+	}
+	if _, err := backend.LoadScope(ctx, owner, computer, []ObjectKind{"choir.wm_entity"}); err != nil {
+		t.Fatalf("LoadScope: %v", err)
+	}
+	if readSpy.filtered.Load() != 1 {
+		t.Fatalf("read ReadObjectSnapshotFiltered calls = %d, want 1", readSpy.filtered.Load())
+	}
+	next := obj
+	next.CanonicalID = "obj:choir.wm_entity:owner-split:split-2"
+	next.ContentHash = "sha256:split2"
+	next.Body = []byte(`{"id":"split-2"}`)
+	if err := backend.CommitConditional(ctx, nil, Batch{Objects: []Object{next}}); err != nil {
+		t.Fatalf("CommitConditional: %v", err)
+	}
+	if writeSpy.conditional.Load() != 1 {
+		t.Fatalf("write PutBatchConditional calls = %d, want 1", writeSpy.conditional.Load())
+	}
+
+	// Backward compatibility: NewScopedBackend(store) reads and writes the
+	// same store.
+	compat := NewScopedBackend(readSpy)
+	if _, err := compat.LoadObject(ctx, obj.CanonicalID); err != nil {
+		t.Fatalf("compat LoadObject: %v", err)
+	}
+	if readSpy.gets.Load() != 2 {
+		t.Fatalf("compat GetObject calls on passed store = %d, want 2", readSpy.gets.Load())
 	}
 }
 

@@ -113,14 +113,16 @@ not released [6][CH].
    or capture reports the same event and which story shares its topic. A
    minute later the event layer joins captures to world events with one
    more call [4].
-4. One arrival record per poll names its captures and is stamped
-   `routed_to: capture_desk`: the host mints no management task and the record wakes
-   no one (Capture Desk cutover, 2026-12-21; built on a lane, not deployed).
-   The captures reach the world machine's local-region router (attach, backs,
-   forecast surprise casts to beats, the beat sweep), which wakes story and beat
-   Textures. The legacy per-poll task rows that are still queued stay
-   queued until `SupersedeLegacyIntakeTasks` closes them with reason `superseded`
-   (a host call, run once the cutover is proved on d@e); management's `choir.Delegate`
+4. One arrival record per poll names its captures. The host mints its intake
+   management task and opening Cast in the arrival's own batch again
+   (`withIntakeTask`): the premature Capture Desk cutover (`cb4a68cc4`,
+   2026-12-21) stamped arrivals `routed_to: capture_desk` and minted no task
+   before the Capture Desk opened or fed stories, and the paper stopped
+   publishing; live arrivals use host intake tasks until that wake path exists.
+   The captures also reach the world machine's local-region router (attach,
+   backs, forecast surprise casts to beats, the beat sweep), which wakes story
+   and beat Textures. `SupersedeLegacyIntakeTasks` and the `routed_to` field
+   remain available for the later cutover; management's `choir.Delegate`
    still opens tasks for residuals: up to 12 captures, 4 at once (max 8),
    10 minute deadline, oldest first, never expiring (a crash boot closes what is
    queued; a planned restart resumes it), in their own dispatcher lane. A task sees

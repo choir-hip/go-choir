@@ -37,6 +37,10 @@ var (
 	// telemetryRetireMaxSlices bounds the ops one group appends in one run
 	// (one per hour slice that has a row); the next run continues.
 	telemetryRetireMaxSlices = 2000
+	// telemetryRetireEmptyPause is the rest after a slice probe that found
+	// matching rows but none to retire (all cited). Empty gaps between rows
+	// are jumped in one indexed MIN lookup, never per hour.
+	telemetryRetireEmptyPause = 10 * time.Millisecond
 	// telemetryRetireMaxRows is the rows one op deletes, about: the emitter cuts
 	// a slice at the updated_at of the row this many past its start, so a retry
 	// storm's hour is many ops, not one transaction on the one writer. Rows
@@ -126,6 +130,11 @@ func (g telemetryRetireGroup) projection(from, before time.Time) computerevent.O
 	}
 }
 
+// retireProbeHook, set only by tests, observes each slice probe: unfiltered
+// is the cheap header-only check that runs before the keep_cited exclusion
+// query. Production leaves it nil.
+var retireProbeHook func(p computerevent.ObjectRetireProjection, unfiltered bool)
+
 // retireCleared is, per group, the time below which this process has retired
 // every matching line: a later run starts an hour before it, not at the
 // oldest row, which a kept kind (tool.result) holds back forever. A restart
@@ -187,6 +196,19 @@ func (s *Store) RetireTelemetry(ctx context.Context, now time.Time) (int, error)
 			if err := ctx.Err(); err != nil {
 				return appended, err
 			}
+			// Jump directly to the next row matching this group's kinds and
+			// phase rather than probing every empty hour slice one by one.
+			next, err := s.retireNextSliceStart(ctx, g, t, cutoff)
+			if err != nil {
+				return appended, err
+			}
+			if next.IsZero() {
+				t = cutoff
+				break
+			}
+			if aligned := next.Truncate(telemetryRetireSlice); aligned.After(t) {
+				t = aligned
+			}
 			end := t.Add(telemetryRetireSlice)
 			if end.After(cutoff) {
 				end = cutoff
@@ -223,8 +245,21 @@ func (s *Store) RetireTelemetry(ctx context.Context, now time.Time) (int, error)
 					return appended, ctx.Err()
 				case <-time.After(rest):
 				}
+				t = end
+				continue
 			}
+			// The slice has matching rows (next found one) but none to
+			// retire: every row is kept/cited or changed under us. Advance the
+			// slice and yield modestly so a cited backlog never stalls the
+			// group (or partition-day retirement) across restarts.
 			t = end
+			if telemetryRetireEmptyPause > 0 {
+				select {
+				case <-ctx.Done():
+					return appended, ctx.Err()
+				case <-time.After(telemetryRetireEmptyPause):
+				}
+			}
 		}
 		// Everything before t is retired for this group.
 		retireCleared.Store(s.retireClearedKey(g), t)

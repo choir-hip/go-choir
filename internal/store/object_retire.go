@@ -131,24 +131,47 @@ func retireKindPlaceholders(p computerevent.ObjectRetireProjection) (string, []a
 	return strings.Join(marks, ","), args
 }
 
+// retireOGWhereBase is the og_objects selection of a retire op without the
+// keep_cited predicate (and without any json_each): kinds, slice and phase
+// only.
+func retireOGWhereBase(p computerevent.ObjectRetireProjection, from, before time.Time) (string, []any) {
+	marks, kindArgs := retireKindPlaceholders(p)
+	where := `object_kind = 'choir.event' AND event_kind IN (` + marks + `) AND updated_at >= ? AND updated_at < ?` +
+		retireOGPhasePredicate(p)
+	args := append(append([]any{}, kindArgs...), from, before)
+	return where, args
+}
+
 // retireOGWhere is the og_objects selection of a retire op, with its args.
 // The object kind is the literal 'choir.event', never a parameter, so the
 // planner can use the partial index (Validate admits no other kind).
 func retireOGWhere(p computerevent.ObjectRetireProjection, from, before time.Time, cited *string) (string, []any) {
-	marks, kindArgs := retireKindPlaceholders(p)
+	where, args := retireOGWhereBase(p, from, before)
 	keep, keepArgs := retireKeepCitedPredicate(p, "metadata", cited)
-	where := `object_kind = 'choir.event' AND event_kind IN (` + marks + `) AND updated_at >= ? AND updated_at < ?` +
-		retireOGPhasePredicate(p) + keep
-	args := append(append(kindArgs, from, before), keepArgs...)
+	if keep != "" {
+		where += keep
+		args = append(args, keepArgs...)
+	}
+	return where, args
+}
+
+// retireTableWhereBase is the choir_events selection of a retire op without
+// the keep_cited predicate.
+func retireTableWhereBase(p computerevent.ObjectRetireProjection, from, before time.Time) (string, []any) {
+	marks, kindArgs := retireKindPlaceholders(p)
+	where := `updated_at >= ? AND updated_at < ? AND event_kind IN (` + marks + `)` + retirePhasePredicate(p)
+	args := append(append([]any{from, before}, kindArgs...))
 	return where, args
 }
 
 // retireTableWhere is the choir_events selection of a retire op.
 func retireTableWhere(p computerevent.ObjectRetireProjection, from, before time.Time, cited *string) (string, []any) {
-	marks, kindArgs := retireKindPlaceholders(p)
+	where, args := retireTableWhereBase(p, from, before)
 	keep, keepArgs := retireKeepCitedPredicate(p, "metadata", cited)
-	where := `updated_at >= ? AND updated_at < ? AND event_kind IN (` + marks + `)` + retirePhasePredicate(p) + keep
-	args := append(append([]any{from, before}, kindArgs...), keepArgs...)
+	if keep != "" {
+		where += keep
+		args = append(args, keepArgs...)
+	}
 	return where, args
 }
 
@@ -256,11 +279,22 @@ func retireSelectIDs(ctx context.Context, tx *sql.Tx, query string, args []any) 
 
 // retireMatchExists reports whether any row would be removed by the op: the
 // emitter's read-only probe on the read pool, so a slice with nothing to
-// retire appends nothing.
+// retire appends nothing. With keep_cited set, it first runs the cheap
+// indexed probe without json_each(?) and only runs the cited-exclusion
+// query when the slice holds at least one matching row.
 func (s *Store) retireMatchExists(ctx context.Context, p computerevent.ObjectRetireProjection) (bool, error) {
 	from, before, err := p.Slice()
 	if err != nil {
 		return false, err
+	}
+	if p.KeepCited != "" {
+		exists, err := s.retireUnfilteredMatchExists(ctx, p, from, before)
+		if err != nil || !exists {
+			return false, err
+		}
+	}
+	if retireProbeHook != nil {
+		retireProbeHook(p, false)
 	}
 	cited := s.retireCited.Load()
 	where, args := retireOGWhere(p, from, before, cited)
@@ -281,6 +315,79 @@ func (s *Store) retireMatchExists(ctx context.Context, p computerevent.ObjectRet
 		return false, nil
 	}
 	return false, err
+}
+
+// retireUnfilteredMatchExists is the cheap header-only probe: does any row
+// of the op's kinds, phase and slice exist, ignoring keep_cited? It binds no
+// json_each array.
+func (s *Store) retireUnfilteredMatchExists(ctx context.Context, p computerevent.ObjectRetireProjection, from, before time.Time) (bool, error) {
+	if retireProbeHook != nil {
+		retireProbeHook(p, true)
+	}
+	var one int
+	where, args := retireOGWhereBase(p, from, before)
+	err := s.retireReader().QueryRowContext(ctx, `SELECT 1 FROM `+retireOGTableFor(p)+` WHERE `+where+` LIMIT 1`, args...).Scan(&one)
+	if err == nil {
+		return true, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	twhere, targs := retireTableWhereBase(p, from, before)
+	err = s.retireReader().QueryRowContext(ctx, `SELECT 1 FROM `+choirEventsTable+` WHERE `+twhere+` LIMIT 1`, targs...).Scan(&one)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return false, err
+}
+
+// retireNextSliceStart returns the earliest updated_at >= from and < cutoff
+// among rows matching the group's kinds and phase, without json_each(?), or
+// the zero time when none exists. Two indexed MIN lookups jump across months
+// of empty hours in one statement each: the og_objects query rides the
+// partial idx_og_objects_choir_event_retire index and the choir_events query
+// rides idx_choir_events_kind_updated_phase.
+func (s *Store) retireNextSliceStart(ctx context.Context, g telemetryRetireGroup, from, cutoff time.Time) (time.Time, error) {
+	if !from.Before(cutoff) {
+		return time.Time{}, nil
+	}
+	p := g.projection(from, cutoff)
+	marks, kindArgs := retireKindPlaceholders(p)
+	queries := []struct {
+		sql  string
+		args []any
+	}{
+		{
+			`SELECT MIN(updated_at) FROM og_objects INDEXED BY ` + objectgraph.ChoirEventRetireIndex +
+				` WHERE object_kind = 'choir.event' AND event_kind IN (` + marks + `) AND updated_at >= ? AND updated_at < ?` +
+				retireOGPhasePredicate(p),
+			append(append([]any{}, kindArgs...), from, cutoff),
+		},
+		{
+			`SELECT MIN(updated_at) FROM ` + choirEventsTable + ` INDEXED BY idx_choir_events_kind_updated_phase` +
+				` WHERE event_kind IN (` + marks + `) AND updated_at >= ? AND updated_at < ?` +
+				retirePhasePredicate(p),
+			append(append([]any{}, kindArgs...), from, cutoff),
+		},
+	}
+	var next time.Time
+	for _, q := range queries {
+		var raw any
+		if err := s.retireReader().QueryRowContext(ctx, q.sql, q.args...).Scan(&raw); err != nil {
+			return time.Time{}, err
+		}
+		t, err := retireParseTime(raw)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if !t.IsZero() && (next.IsZero() || t.Before(next)) {
+			next = t
+		}
+	}
+	return next, nil
 }
 
 // retireOldest is the oldest updated_at of any choir.event row before cutoff

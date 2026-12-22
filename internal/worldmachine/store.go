@@ -27,6 +27,7 @@ type Store struct {
 	mu      sync.Mutex
 	backend *objectgraph.ScopedBackend
 	scope   Scope
+	cache   *SnapshotCache
 }
 
 var allWorldMachineKinds = []objectgraph.ObjectKind{
@@ -35,13 +36,21 @@ var allWorldMachineKinds = []objectgraph.ObjectKind{
 
 // NewStore creates a world-machine store backed by og under scope.
 func NewStore(og objectgraph.Store, scope Scope) *Store {
+	return NewStoreReadWrite(og, og, scope, nil)
+}
+
+// NewStoreReadWrite creates a world-machine store whose reads use readStore
+// and whose conditional commits use writeStore, optionally sharing cache
+// across Store handles of the same scope.
+func NewStoreReadWrite(readStore, writeStore objectgraph.Store, scope Scope, cache *SnapshotCache) *Store {
 	var backend *objectgraph.ScopedBackend
-	if og != nil {
-		backend = objectgraph.NewScopedBackend(og)
+	if readStore != nil || writeStore != nil {
+		backend = objectgraph.NewScopedBackendReadWrite(readStore, writeStore)
 	}
 	return &Store{
 		backend: backend,
 		scope:   Scope{OwnerID: strings.TrimSpace(scope.OwnerID), ComputerID: strings.TrimSpace(scope.ComputerID)},
+		cache:   cache,
 	}
 }
 
@@ -123,6 +132,11 @@ func makeEdge(fromID, toID string, kind objectgraph.EdgeKind, meta map[string]an
 
 func (s *Store) commitConditional(ctx context.Context, conditions []objectgraph.ObjectCondition, batch objectgraph.Batch) error {
 	err := s.backend.CommitConditional(ctx, conditions, batch)
+	// Invalidate even on conflict/error: a racing writer or a partial apply
+	// must never leave a cached snapshot serving the old scope.
+	if s.cache != nil {
+		s.cache.Invalidate(s.scope)
+	}
 	if errors.Is(err, objectgraph.ErrConflict) {
 		return fmt.Errorf("%w: %v", ErrConflict, err)
 	}
@@ -131,7 +145,22 @@ func (s *Store) commitConditional(ctx context.Context, conditions []objectgraph.
 
 // Snapshot reads all stored world-machine relations in this scope. On SQLStore
 // this runs inside a single serializable read transaction via ReadObjectSnapshot.
+// With a shared cache, concurrent callers for the same scope share one load
+// and receive isolated clones.
 func (s *Store) Snapshot(ctx context.Context) (*Snapshot, error) {
+	if err := s.checkReady(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.cache != nil {
+		return s.cache.GetOrLoad(ctx, s.scope, s.loadSnapshot)
+	}
+	return s.loadSnapshot(ctx)
+}
+
+func (s *Store) loadSnapshot(ctx context.Context) (*Snapshot, error) {
 	if err := s.checkReady(); err != nil {
 		return nil, err
 	}

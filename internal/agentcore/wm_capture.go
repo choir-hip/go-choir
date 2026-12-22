@@ -639,7 +639,7 @@ func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, compute
 		}
 	}
 	if hasFreshPublic && ctx.Err() == nil {
-		rt.evaluateNewsroomSurprisesAfterIngest(wmCtx, ownerID, computerID, wm, results, now)
+		rt.evaluateNewsroomSurprisesAfterIngest(wmCtx, ownerID, computerID, results, now)
 	}
 }
 
