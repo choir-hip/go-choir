@@ -135,6 +135,11 @@ func (s *SiteController) forward(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Time{})
 	_ = rc.SetWriteDeadline(time.Now().Add(forwardMaxLife))
+	// A guest may answer while the request body is still being passed to it.
+	// By default an HTTP/1 server closes the unread body before the first byte
+	// of an answer, under the transport still reading it: the guest connection
+	// is torn down and home reads a cut answer (unexpected EOF).
+	_ = rc.EnableFullDuplex()
 
 	rp := &httputil.ReverseProxy{
 		FlushInterval: -1,

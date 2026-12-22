@@ -1,6 +1,7 @@
 package vmctl
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"io"
@@ -38,7 +39,10 @@ import (
 //     as stale, and the VM the manager keeps in its table as "stopped" is not
 //     taken for running;
 //  6. a request that is not under /internal/site/forward/ reaches no guest, and
-//     the instruction routes still demand an instruction.
+//     the instruction routes still demand an instruction;
+//  7. a guest that answers before it has been sent the whole request body has
+//     its answer cut: the site's server closes the unread body under the
+//     transport that is still reading it, and home sees "unexpected EOF".
 
 type forwardFixture struct {
 	*siteFixture
@@ -93,6 +97,17 @@ func newForwardFixture(t *testing.T) *forwardFixture {
 			w.(http.Flusher).Flush()
 			time.Sleep(150 * time.Millisecond)
 		}
+	})
+	mux.HandleFunc("/early", func(w http.ResponseWriter, r *http.Request) {
+		f.hits.Add(1)
+		_ = http.NewResponseController(w).EnableFullDuplex()
+		_, _ = io.WriteString(w, "early;")
+		w.(http.Flusher).Flush()
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		f.hits.Add(1)
@@ -257,6 +272,42 @@ func TestAForwardedStreamIsNotCutByTheServersWriteTimeout(t *testing.T) {
 	}
 	if time.Since(started) < 500*time.Millisecond {
 		t.Fatalf("the stream ended after %v: it did not outlast the 400 ms write timeout", time.Since(started))
+	}
+}
+
+// The answer starts while the request body is still being sent, and both arrive
+// whole. The body's second half is written only after the answer's first bytes
+// are read, so a site that will not answer and read at once never passes.
+func TestAForwardedAnswerThatStartsBeforeTheBodyEndsArrivesWhole(t *testing.T) {
+	f := newForwardFixture(t)
+	f.start(3)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	context.AfterFunc(ctx, func() { _ = pr.CloseWithError(context.Cause(ctx)) })
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.srv.URL+siteforward.Prefix+"/early", pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	siteforward.Sign(f.fwdPriv, "", "node-a", "c1", 3, http.MethodPost, "/early", "", req.Header, f.now, "early")
+	go func() { _, _ = io.WriteString(pw, "first,") }()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("no answer while the body was open: %v", err)
+	}
+	defer resp.Body.Close()
+	head := make([]byte, len("early;"))
+	if _, err := io.ReadFull(resp.Body, head); err != nil || string(head) != "early;" {
+		t.Fatalf("answer began %q: %v", head, err)
+	}
+	if _, err := io.WriteString(pw, "second"); err != nil {
+		t.Fatalf("the body could not be finished: %v", err)
+	}
+	_ = pw.Close()
+	rest, err := io.ReadAll(resp.Body)
+	if err != nil || string(rest) != "first,second" {
+		t.Fatalf("answer went on %q: %v", rest, err)
 	}
 }
 
