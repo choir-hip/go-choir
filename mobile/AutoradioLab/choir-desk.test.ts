@@ -1,0 +1,197 @@
+// The Choir Desk's data (choir-desk.ts) and page (choir-desk.contract), written before them.
+// Failure list:
+//  D1 the shipped snapshot is a valid `choir.desk.snapshot.v0` and keeps every declared field.
+//  D2 a wrong schema version, a missing field or a wrong type rejects the whole document; unknown fields are dropped.
+//  D3 the station filter: all, core, surfaces (and media with its own); an unknown filter is "all".
+//  D4 calibration Brier: (p - outcome)^2 for true and false only; the mean skips open and partial claims; none is -1.
+//  D5 figures: an unmeasured paper never reads as healthy; -1 reads "n/a".
+//  D6 the live front is read from the public route and parsed; offline it answers the last live read, else the shipped stories, else empty.
+//  D7 the server snapshot is asked for only on refresh; a bad or failed answer keeps the shipped one.
+//  D8 no clock and no randomness in the module.
+//  D10 the committed snapshot holds no exact live operations (the public desk tier).
+//  D9 the page is wired: page kind, title, Menu entry, URL codec and the five views' test ids.
+//  D11 on a local web page (and only there) the front page says why it is the snapshot's.
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { claimBrier, choirDesk, choirFront, deskKpis, filterStations, forgetChoirDesk, meanBrier, normalizeSnapshot, parseFront, SCHEMA_VERSION } from './choir-desk.ts';
+import { formatDeskURL, parseDeskURL } from './desk-layout.ts';
+import { defaultTitle, kindOf } from './pages.ts';
+import { localPageWithoutAPI } from './origin.ts';
+import shipped from './choir-desk-snapshot.json';
+import { code } from './contract-rules.ts';
+
+const read = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
+const copy = (): any => JSON.parse(JSON.stringify(shipped));
+
+let calls: string[] = [];
+let handler: (url: URL) => Response;
+const offline = (): Response => { throw new TypeError('offline'); };
+const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
+const apiStory = (slug: string, title: string) => ({ title, dek: 'd', section: 'us', updated_at: '2026-12-22T06:00:00Z', source_count: 3, route: { bare: `/pub/texture/${slug}` } });
+
+beforeEach(() => {
+  forgetChoirDesk(); calls = [];
+  handler = offline;
+  globalThis.fetch = (async (input: RequestInfo | URL) => { calls.push(String(input)); return handler(new URL(String(input))); }) as typeof fetch;
+});
+
+describe('D1, D2 the snapshot shape', () => {
+  test('the shipped snapshot is valid and unchanged by validation', () => {
+    expect(SCHEMA_VERSION).toBe('choir.desk.snapshot.v0');
+    expect(normalizeSnapshot(shipped)).toEqual(shipped as never);
+    expect(shipped.campaign.stations.length).toBeGreaterThanOrEqual(8);
+    expect(shipped.learning.strokes.map((s) => s.name)).toEqual(['Forecast', 'Outcome', 'Lesson', 'Trust']);
+    expect(shipped.learning.worldMachineLaws.length).toBe(9);
+    expect(JSON.stringify(shipped)).not.toMatch(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}/);
+  });
+
+  test('a wrong version, a missing field or a wrong type rejects it; unknown fields are dropped', () => {
+    for (const bad of [null, 7, 'x', [], {}]) expect(normalizeSnapshot(bad)).toBeNull();
+    const v = copy(); v.schemaVersion = 'choir.desk.snapshot.v1'; expect(normalizeSnapshot(v)).toBeNull();
+    const m = copy(); delete m.meta.repoHead; expect(normalizeSnapshot(m)).toBeNull();
+    const t = copy(); t.paper.oomKills = '0'; expect(normalizeSnapshot(t)).toBeNull();
+    const a = copy(); a.campaign.stations[0] = null; expect(normalizeSnapshot(a)).toBeNull();
+    const n = copy(); n.learning.calibration.meanBrier = null; expect(normalizeSnapshot(n)).toBeNull();
+    const x = copy(); x.secret = 'x'; x.meta.extra = 1;
+    expect(normalizeSnapshot(x)).toEqual(shipped as never);
+  });
+});
+
+describe('D10 the shipped snapshot is the public tier (owner, 2026-12-22)', () => {
+  test('no exact live operations', () => {
+    const p = shipped.paper;
+    expect([p.httpStatus, p.oomKills, p.rssGiB, p.memAvailGiB, p.readPoolWaitMs]).toEqual([-1, -1, -1, -1, -1]);
+    expect([p.openAlerts, p.reasons]).toEqual([[], []]);
+    expect([shipped.meta.deploySha, shipped.meta.paperSha]).toEqual(['', '']);
+    expect(JSON.stringify(shipped)).not.toMatch(/\bvm-[0-9a-f]{16,}/);
+  });
+});
+
+describe('D3 to D5 filtering, Brier and figures', () => {
+  test('stations by category', () => {
+    const all = shipped.campaign.stations;
+    expect(filterStations(all, 'all')).toEqual(all);
+    expect(filterStations(all, 'nonsense')).toEqual(all);
+    for (const c of ['core', 'surfaces', 'media']) {
+      const some = filterStations(all, c);
+      expect(some.length).toBeGreaterThan(0);
+      expect(some.every((s) => s.category === c)).toBe(true);
+    }
+  });
+
+  test('Brier', () => {
+    expect(claimBrier(0.85, 'false')).toBeCloseTo(0.7225, 10);
+    expect(claimBrier(0.9, 'true')).toBeCloseTo(0.01, 10);
+    expect(claimBrier(0.5, 'partial')).toBe(-1);
+    expect(claimBrier(0.5, '')).toBe(-1);
+    const c = (brier: number, status = 'settled') => ({ id: 'x', p: 0.5, status, outcome: '', brier, summary: '' });
+    expect(meanBrier([c(0.2), c(0.4), c(-1), c(0.9, 'open')])).toBeCloseTo(0.3, 10);
+    expect(meanBrier([])).toBe(-1);
+    expect(meanBrier([c(-1)])).toBe(-1);
+  });
+
+  test('an unmeasured paper is never healthy', () => {
+    const p = copy().paper;
+    Object.assign(p, { measured: false, healthStatus: 'ok', httpStatus: -1, oomKills: -1, rssGiB: -1, memAvailGiB: -1, newestStoryMin: -1 });
+    const k = deskKpis(p);
+    expect(k[0]).toMatchObject({ id: 'health', value: 'not measured', tone: 'neutral' });
+    expect(k.map((x) => x.id)).toEqual(['health']);
+    Object.assign(p, { measured: true, healthStatus: 'broken', oomKills: 0, rssGiB: 1.5 });
+    const b = deskKpis(p);
+    expect(b[0]).toMatchObject({ value: 'broken', tone: 'bad' });
+    expect(b.find((x) => x.id === 'oom')!.value).toBe('0');
+    expect(b.find((x) => x.id === 'rss')!.value).toBe('1.5 GiB');
+  });
+});
+
+describe('D6 the live front', () => {
+  test('parses the public route', async () => {
+    handler = () => json({ stories: [apiStory('a', 'A'), { title: '', route: { bare: '/pub/texture/b' } }, { title: 'C', route: { bare: 'https://evil.example/x' } }] });
+    const f = await choirFront(0);
+    expect(calls[0]).toBe('https://choir.news/api/platform/publications/front?limit=8');
+    expect(f.source).toBe('live');
+    expect(f.stories).toEqual([{ title: 'A', dek: 'd', section: 'us', updatedAt: '2026-12-22T06:00:00Z', sources: 3, route: '/pub/texture/a' }]);
+    expect(parseFront({ nope: 1 })).toEqual([]);
+  });
+
+  test('offline: the last live read, else the shipped stories', async () => {
+    const first = await choirFront(0);
+    expect(first.source).toBe(shipped.liveFront.stories.length > 0 ? 'snapshot' : 'empty');
+    expect(first.stories).toEqual(shipped.liveFront.stories);
+    handler = () => json({ stories: [apiStory('a', 'A')] });
+    await choirFront(1);
+    handler = () => json({ error: 'down' }, 503);
+    const after = await choirFront(2);
+    expect(after.source).toBe('cached');
+    expect(after.stories.map((s) => s.title)).toEqual(['A']);
+  });
+});
+
+describe('D7 the desk view', () => {
+  test('opens on the shipped data without asking the server', async () => {
+    const v = await choirDesk('core', 0);
+    expect(calls).toEqual([]);
+    expect(v.origin).toBe('snapshot');
+    expect(v.snapshot.campaign.stations.every((s) => s.category === 'core')).toBe(true);
+    expect(v.snapshot.meta).toEqual(shipped.meta);
+  });
+
+  test('refresh keeps the shipped one when the answer fails or is another shape', async () => {
+    for (const h of [offline, () => json({ error: 'unauthorized' }, 401), () => json({ schemaVersion: 'other' })]) {
+      forgetChoirDesk(); handler = h;
+      const v = await choirDesk('all', 1);
+      expect(v.origin).toBe('snapshot');
+      expect(v.note).not.toBe('');
+    }
+    expect(calls[0]).toBe('https://choir.news/api/desk/choir/snapshot');
+  });
+
+  test('refresh takes a valid server snapshot and keeps it', async () => {
+    const server = copy(); server.meta.repoHead = 'server1';
+    handler = () => json(server);
+    expect((await choirDesk('all', 1)).snapshot.meta.repoHead).toBe('server1');
+    handler = offline;
+    const again = await choirDesk('media', 0);
+    expect(again.origin).toBe('server');
+    expect(again.snapshot.meta.repoHead).toBe('server1');
+  });
+});
+
+describe('D11 a local web page', () => {
+  test('the status says why the stories are the snapshot\u2019s', async () => {
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: 'http://localhost:8080' } });
+    try {
+      handler = () => json({ error: 'no' }, 404);
+      const front = await choirFront(0);
+      expect(front.source).toBe('snapshot');
+      expect(front.stories.length).toBeGreaterThan(0);
+      expect(front.status).toContain('a page on this machine');
+    } finally { if (before) Object.defineProperty(globalThis, 'location', before); else delete (globalThis as { location?: unknown }).location; }
+    expect((await choirFront(0)).status).toBe('The front page could not be read just now.');
+    expect(localPageWithoutAPI('https://choir.news', 'http://localhost:8080')).toBe(false);
+    expect(localPageWithoutAPI('', 'https://choir.news')).toBe(false);
+  });
+});
+
+describe('D8, D9 purity and wiring', () => {
+  test('no clock or randomness', () => {
+    const src = read('./choir-desk.ts').split('\n').map(code).join('\n');
+    expect(src).not.toMatch(/Date\.now|new Date\(|Math\.random|performance\.now/);
+  });
+
+  test('the page kind, title and URL', () => {
+    expect(kindOf('choir-desk:')).toBe('choir-desk');
+    expect(defaultTitle('choir-desk:')).toBe('Choir Desk');
+    expect(parseDeskURL('/p/choir-desk')).toEqual({ kind: 'window', address: 'choir-desk:' });
+    expect(formatDeskURL('choir-desk:')).toBe('/p/choir-desk');
+  });
+
+  test('the contracts wire the page, the menu entry and the five views', () => {
+    expect(read('./app.contract')).toContain('members "./members-choirdesk.contract"');
+    expect(read('./pages.contract')).toContain('ChoirDeskPage(address=address, title=title)');
+    expect(read('./launcher.contract')).toContain('PlaceRow(slug="choir-desk", name="Choir Desk", address="choir-desk:"');
+    const page = read('./choir-desk.contract');
+    for (const id of ['choir-desk-tabs', 'choir-desk-overview', 'choir-desk-campaign', 'choir-desk-learning', 'choir-desk-architecture', 'choir-desk-docs', 'choir-desk-origin', 'choir-desk-refresh']) expect(page).toContain(id);
+  });
+});

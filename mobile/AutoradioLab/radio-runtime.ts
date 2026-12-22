@@ -826,6 +826,8 @@ export class RadioRuntime {
   /** The deck item last handed to the deck for this entry id (read-only; the visual plan's title, segment and artwork). */
   deckItemFor(id: string): DeckItem | undefined { return this.known.get(id); }
   heldSentCount(): number { return this.heldSent.size; }
+  /** This host has no player (deck-native.ts `absent`). */
+  noPlayer(): boolean { return this.deck.absent?.() === true; }
   deckLine(): { held: number; item: string } { return { held: this.deckState?.held.length ?? 0, item: this.deckState?.item ?? '' }; }
   deckSeq(): number { return this.deckState?.seq ?? 0; }
   hasUnreadJournal(): boolean { return this.deckState?.journal?.some((l) => l.seq > this.lastSeq) === true; }

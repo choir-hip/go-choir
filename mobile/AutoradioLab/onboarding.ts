@@ -41,6 +41,7 @@ import { accountGeneration, nativeLater, writeCurrent } from './api.ts';
 import { writeTopicsOf } from './notebook-topics.ts';
 import { shapeTopics } from './onboarding-survey.ts';
 import { settleInterests } from './state-carry.ts';
+import { launchedOnAPage, onWeb } from './web-route.ts';
 import * as pages from './pages.ts';
 import { consentAgree, consentPicks } from './consent.ts';
 import { deviceMemoryLabel, failedStages, picksFor, setupBytes, storageHeadroom, totalWords, forFirstRun, needsForDevice, STAGE_JOBS, type OfferJob } from './offers.ts';
@@ -362,6 +363,8 @@ export async function onboardingAct(op: string, arg: string, topics: string, top
 /** O11: a fresh install, signed in: ask the computer first, then offer the path once as an open page. */
 async function offer(env: Env, m: Mem): Promise<void> {
   if (m.p.offered || m.p.editionDone || m.p.skipped) return;
+  if (onWeb()) return;                                                // the first run sets up the on-device voice, which a browser has none of
+  if (launchedOnAPage()) return;                                      // a web address asked for a page (web-route.ts): offer at the next launch at /
   const ed = await lookupEdition(env.get);
   if (m.gen !== accountGeneration()) return;
   if (ed?.found) { m.p.editionDone = true; m.step = 'done'; await save(env, m); return; }

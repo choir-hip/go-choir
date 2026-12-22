@@ -1,0 +1,727 @@
+{
+ "schemaVersion": "choir.desk.snapshot.v0",
+ "meta": {
+  "generatedAt": "2026-12-22T09:00:44Z",
+  "repoHead": "4bb3d9ca5",
+  "deploySha": "",
+  "paperSha": "",
+  "appStoreVersion": "1.1",
+  "nativeCeiling": "30 files / 2,760 lines / 12 names"
+ },
+ "paper": {
+  "measured": true,
+  "healthStatus": "broken",
+  "httpStatus": -1,
+  "oomKills": -1,
+  "rssGiB": -1,
+  "memAvailGiB": -1,
+  "newestStoryMin": 0.9,
+  "readPoolWaitMs": -1,
+  "openAlerts": [],
+  "reasons": [],
+  "bottlenecks": [
+   {
+    "title": "Guest SQLite scan storms",
+    "status": "addressed",
+    "slice": "1a",
+    "detail": "Full-table run lookups and story-index rescans held the read pool past 60 s."
+   },
+   {
+    "title": "Snapshot load outlives its deadline",
+    "status": "addressed",
+    "slice": "1b",
+    "detail": "A 15 s context against a 27 s load; the load is now detached and written through."
+   },
+   {
+    "title": "/health queued on the write connection",
+    "status": "addressed",
+    "slice": "",
+    "detail": "Reads moved to the read pool and two full scans indexed (bd1c196da). Its live claim was still open when written."
+   },
+   {
+    "title": "Most corroboration is dropped",
+    "status": "open",
+    "slice": "3",
+    "detail": "Recall landed in slice 2; no router acts on an event until slice 3."
+   }
+  ]
+ },
+ "campaign": {
+  "focus": "One-System Platform Consolidation & P0 Paper Stability Sprint (origin/main at b427430de)",
+  "stations": [
+   {
+    "id": "K9",
+    "level": "Level 0",
+    "category": "core",
+    "status": "WM9 Proved · WM10–WM12 Active",
+    "tone": "warn",
+    "name": "World-Machine Learning Engine & One-System Core",
+    "summary": "4-stroke hypergraph learning; 10–16x one-system production-efficiency consolidation (WM9–WM12).",
+    "done": "WM0–WM9 landed (WM0/1/4 and WM9 proved). WM9 live on a8a9dd8f1: indexed trajectory runs and story-index cache (b427430de), detached SnapshotCache, event_layer strict L9, shadow router, wm_bundle batch.",
+    "inflight": "WM10 (red): one four-stroke capture router with one-source corroboration; two review seats and a d@e proof before the flip.",
+    "next": "WM11 deletes the legacy capture and intake routers; WM12 ports pure-Go webxtract and v2 story Textures."
+   },
+   {
+    "id": "K22",
+    "level": "Level 0",
+    "category": "core",
+    "status": "TE0 Authored",
+    "tone": "info",
+    "name": "Test Suite 10–100x Efficacy & Speed Redesign",
+    "summary": "Three slices (TE0–TE3): production invariants, faster fixtures, and deletion of redundant tests.",
+    "done": "Baseline audit at 3430aa4a7: 759,316 test LOC, 0.81% of Go tests parallel, 18m26s Go CI wall clock, six production escapes. Mission registered.",
+    "inflight": "TE1 queued behind the Paper /health recovery (bd1c196da).",
+    "next": "TE1 six executable production-invariant harnesses; TE2 template-DB fixtures, virtual clocks and t.Parallel(); TE3 kill-preserving deletion of 70–140k lines."
+   },
+   {
+    "id": "K19",
+    "level": "Level 1",
+    "category": "core",
+    "status": "Active",
+    "tone": "warn",
+    "name": "Textures ARE Exact & Yaegi RLM",
+    "summary": "T0–T5, BlockFigure, SQLite readDB + cursor cache, v2 beat index landed.",
+    "done": "T0–T4 native Exact & web v2 blocks; M2 Research REPL 24.0.0 + BlockFigure (9b96ec274); T5 recursive beat.spawn RLM & deskprotocol 25.0.0 (79da54363); readDB + O(1) inbox cursor (da886f7dd); WAL actor-log read pool (868fc6020).",
+    "inflight": "Slice 1a/1b/2 Paper VM stability & router unification.",
+    "next": "Deterministic ProduceBeatIndexAt on material revisions, extend WriteV2 to story Textures, Yaegi–Exact TextureCheck bridge."
+   },
+   {
+    "id": "K18",
+    "level": "Level 2",
+    "category": "surfaces",
+    "status": "v1.1 Live",
+    "tone": "ok",
+    "name": "Autoradio Gzhel & Unified Chat (Scripta Tabled)",
+    "summary": "Autoradio 1 v1.1 LIVE on App Store; chat in Autoradio 1 & choir.news Exact covers Scripta.",
+    "done": "v1.1 live on App Store; 1.1 PiP visual-guard + one-tap YouTube autoplay/PiP (b1caa7786 + f11221a59); M3 unfolding transclusion + 3-mode chat; G2b reprompt; Takes Report/Block; Magazine (?section=opinion live 1.60s); Wave 6A /api/chat/* (be2379aae); Wave 6B W0 Exact WIMP (7c522c545).",
+    "inflight": "Waiting for Paper consolidation + morning QA.",
+    "next": "Owner QA pass, TestFlight 1.2 archive (with K21 Free Tier & Onboarding integrated), G3 mobile/web chat loop, G4 hybrid-encrypted Matrix chat VMs."
+   },
+   {
+    "id": "K21",
+    "level": "Level 3",
+    "category": "surfaces",
+    "status": "In v1.2 · O1–O4 Landed",
+    "tone": "ok",
+    "name": "Free Tier & Onboarding (Integrated in v1.2)",
+    "summary": "Pulled into Autoradio 1 v1.2 — all 4 stations (no-VM split, models, signed-out voice, survey) landed.",
+    "done": "O1 free-tier no-cloud-VM host admission split (c0d4f149a); O2 device-aware model selection & storage headroom (889b502c5); O3 signed-out local voice turns & public-paper retrieval (17860f959, 162 SwiftPM tests); O4 Exact Texture survey & state carry (f9cc43e6c).",
+    "inflight": "Ready for live verification.",
+    "next": "Staging zero-VM sign-up drill + slim-simulator cold onboarding QA tour for v1.2."
+   },
+   {
+    "id": "K15",
+    "level": "Level 0",
+    "category": "core",
+    "status": "Working",
+    "tone": "info",
+    "name": "Sparse Adaptive Beats & Sandbox Code Reporting",
+    "summary": "Sparse beat lifecycle, GitHub provider, oss-reporter & zero-rescan promotion landed.",
+    "done": "Sparse beat lifecycle, github_repo provider, oss-reporter desk, Store B capture-entity bridge (7cc8e2d1f), zero-rescan emergent beat promotion (015cc0a6c).",
+    "inflight": "Waiting on Slices 1–3 for sustained Paper throughput.",
+    "next": "Observe non-zero live beat promotions & deterministic beat v2 revisions on Paper and d@e."
+   },
+   {
+    "id": "K14",
+    "level": "Level 1",
+    "category": "core",
+    "status": "Working",
+    "tone": "info",
+    "name": "Autoradio Four-Stroke Desk & Listener Learning",
+    "summary": "Listener feedback mirror into K9 landed; desk promotion & clip learning next.",
+    "done": "Mirror of desk:autoradio events into listener K9 hypergraph (0f9616f8e); G2b server learned reprompt policy (c3b1db8f7); Wave 6A /api/chat/* routes (be2379aae).",
+    "inflight": "Depends on Level 0/1 stability.",
+    "next": "Promote autoradio from 2-route manifest to full four-stroke desk (R1) + clip-length/skip learning."
+   },
+   {
+    "id": "K17",
+    "level": "Level 1–2",
+    "category": "surfaces",
+    "status": "Live on N365",
+    "tone": "ok",
+    "name": "Kobo N365 Physical Newspaper & Thin Autoradio",
+    "summary": "Newspaper Mode V1 live on Kobo N365; S0/S2 live on staging.",
+    "done": "S0 fresh-first ranking (67ce8fae5), S2 /api/autoradio/thin/* + speechcache (7ee91f68d), HTML story attrs (cf7c9835d), kobo-choir Newspaper Mode V1 with 5-slot bar & swipe paging on N365.",
+    "inflight": "Paused behind platform consolidation.",
+    "next": "S3 on-device server speech playback, /thin/queue paging + ETag/304, V0 clip relocation."
+   },
+   {
+    "id": "K13",
+    "level": "Level 2–3",
+    "category": "surfaces",
+    "status": "Working",
+    "tone": "info",
+    "name": "Exact 3, Persistent Metal Simplex & Local Voice",
+    "summary": "Persistent simplex.bin & O2/O3 local voice landed; Exact 3 runtime cutover open.",
+    "done": "Continuous persistent Metal Simplex (simplex.bin); O2 device-aware model selection; O3 signed-out local voice turns.",
+    "inflight": "Android remains parked until marketing readiness.",
+    "next": "Exact 3 runtime boundary cutover on iOS + Web."
+   },
+   {
+    "id": "K16",
+    "level": "Level 2/4",
+    "category": "media",
+    "status": "0/60 Visible",
+    "tone": "warn",
+    "name": "Image Corpus & Automated Media Team",
+    "summary": "0/60 front stories show images live (AI auto-images disabled in 16266fe7d; 0 real photos attached yet).",
+    "done": "Web/Autoradio image & provenance rendering (3ed077fd7); M2 Wikidata/Commons EntityVisual + WikiQuery + BlockFigure (9b96ec274); 16266fe7d disabled AI auto-images and filtered all 95 ai_generated rows.",
+    "inflight": "Needs live non-AI real photo attachment (corpusd real-photo-only entity lookup and/or Research EntityVisual + BlockFigure). Distribution drafts held for Jan dogfood.",
+    "next": "Wire live non-AI Wikidata/Wikimedia photo attachment & prove visible on choir.news and Autoradio 1; Jan automated comms + 24/7 stream."
+   },
+   {
+    "id": "K20",
+    "level": "Level 4",
+    "category": "media",
+    "status": "C1 Live",
+    "tone": "ok",
+    "name": "Autocapital (Compute & Source Credits)",
+    "summary": "C1 shadow metering live on Node B (87/87 exact match, 0 errors, 0 payouts).",
+    "done": "autocapital_shadow_meter in control DB, podcastworker hook, pure attribution engine, autocapital-shadow-report CLI (18bfa7b36).",
+    "inflight": "Accumulating live shadow rows on Node B.",
+    "next": "Run trailing-epoch top-20 report for owner reading; C2/C3 wait on C1 numbers + counsel."
+   }
+  ],
+  "releases": [
+   {
+    "version": "1.1",
+    "title": "Dec 21",
+    "client": "Rothko/Gzhel, K19 T4 v2 blocks, scrollable headings, visual stage, Shows/Imports.",
+    "platform": "Live on staging; 1.1 QA PiP/YouTube fix ( b1caa7786 ) landed for next build.",
+    "status": "App Store Live"
+   },
+   {
+    "version": "1.2",
+    "title": "Paper, Living Textures & Free Tier",
+    "client": "Unfolding transclusion, 3-mode chat + G2b reprompt, BlockFigure , K21 Free Tier & Onboarding (O2–O4) , 1.1 PiP/YT fix.",
+    "platform": "One-System consolidation (Slices 1a–5) , K21 O1 free-tier no-VM split ( c0d4f149a ), K9/K15 beats & prominence, Wave 6A /api/chat/* , live non-AI real photo attachment.",
+    "status": "Code Landed · Consolidating"
+   },
+   {
+    "version": "1.3",
+    "title": "Launch Ready",
+    "client": "Takes Report/Block (Apple 1.2), Magazine ( section=opinion ), hybrid-encrypted Matrix chat in Autoradio & web (Scripta tabled), Rothko Fields.",
+    "platform": "Takes/Magazine live ( 1.60s ), W0 Exact WIMP ( 7c522c545 ); Matrix VMs built (deploy pending); Dec 24 K9 lane-CI score.",
+    "status": "Takes/Mag Landed · G4 Next"
+   },
+   {
+    "version": "1.4 → 1.5 → Jan–Feb",
+    "title": "",
+    "client": "Visual Radio Exact scenes (OTA native + zero-bridge WebView), multiway social, private E2EE chat, choir.news Exact WIMP cutover.",
+    "platform": "Jan: 24/7 FFmpeg broadcast encoder + Apify/X/TikTok dogfood + K16 distribution. Feb: turn-key org comms + Choir-in-Choir + \"Texture all the things\".",
+    "status": "Planned"
+   }
+  ]
+ },
+ "learning": {
+  "strokes": [
+   {
+    "name": "Forecast",
+    "rule": "Before acting, reading, retrieving, or delegating, say what you expect, with a probability (R34).",
+    "wiring": "precommitment record; Precommit, Cast with p_success",
+    "invariant": "A probability stated before the read, the act or the delegation."
+   },
+   {
+    "name": "Outcome",
+    "rule": "What actually happened, checked by the world, host rules, external desks, and the actor's own self-score — where the difference between self-score and external scores is the key signal (R35–R37).",
+    "wiring": "settlement, resolve, score",
+    "invariant": "Self-score is encouraged, never sole authority; the gap to external scores is the signal."
+   },
+   {
+    "name": "Lesson",
+    "rule": "Write down the abstraction that updates context and prompts to reduce misconceptions, carrying its own forecast recursively (R28, R54–R55, R75, R97).",
+    "wiring": "built for Autoradio's notebook only (section 9)",
+    "invariant": "A lesson updates how the desk models the world, and carries its own forecast."
+   },
+   {
+    "name": "Trust",
+    "rule": "Relational parameters between entities (with reputation as the Choir corpus's trust in an entity) that determine how much compression, forecast weight, or authority is granted ahead of the next outcome (R46, R72, R95).",
+    "wiring": "ceiling, lease, act gate, breaker",
+    "invariant": "Trust is about sources; it is earned before it grants anything."
+   }
+  ],
+  "worldMachineLaws": [
+   {
+    "id": "L1",
+    "name": "Views are pure",
+    "rule": "Every view in 4.4 is a pure function of 4.2 (caches allowed, never truth).",
+    "status": "checked in TLC"
+   },
+   {
+    "id": "L2",
+    "name": "Split and merge keep rows",
+    "rule": "split and merge never lose or duplicate a backs row.",
+    "status": "checked in TLC"
+   },
+   {
+    "id": "L3",
+    "name": "Settle once, after grace",
+    "rule": "Every forecast is settled once after horizon + grace_buffer as met or lapsed (never both, never neither, never flipping a woken lesson); raw append-only sources stay preserved for future retroactive/advanced scoring.",
+    "status": "ratified"
+   },
+   {
+    "id": "L4",
+    "name": "No witness before the call",
+    "rule": "No source arriving at or before a forecast's call may witness or contribute an entity to meeting that forecast.",
+    "status": "checked in TLC"
+   },
+   {
+    "id": "L5",
+    "name": "Scoring changes nothing else",
+    "rule": "Computing a score changes no stored row beyond the single grace-buffered horizon_settlement stamp.",
+    "status": "checked in TLC"
+   },
+   {
+    "id": "L6",
+    "name": "A crash never resumes",
+    "rule": "boot_crash runs no bootstrap or resume instruction; boot_planned consumes its marker once and skips stored step ids.",
+    "status": "checked in TLC"
+   },
+   {
+    "id": "L7",
+    "name": "Every wake has a cause",
+    "rule": "Every wake traces to a new post-call source, a settled horizon (clock > horizon + grace_buffer), or a planned boot; no unbounded self-ratcheting wake chain exists.",
+    "status": "checked in TLC"
+   },
+   {
+    "id": "L8",
+    "name": "No self-delivery",
+    "rule": "No inbox delivery has sender equal to receiver.",
+    "status": "checked in TLC"
+   },
+   {
+    "id": "L9",
+    "name": "Two independent publishers",
+    "rule": "Every published story's claims rest on at least two independent original publishers (R20, R46, R90); a cited Choir story counts strictly as the underlying external outlets beneath it.",
+    "status": "ratified"
+   }
+  ],
+  "calibration": {
+   "settledCount": 134,
+   "openCount": 40,
+   "meanBrier": 0.2328,
+   "recentClaims": [
+    {
+     "id": "20261222T0732Z-k22-test-efficacy-3slice-catches-6-escapes-and-cuts-ci-wall-time",
+     "p": 0.72,
+     "status": "open",
+     "outcome": "",
+     "brier": -1,
+     "summary": "Executing K22 (TE1–TE3: six executable production invariants, template-DB cloning + virtual clocks + t.Parallel(), and kill-preserving test consolidation) will: 1. Reproduce and catch all six December 2026 production es…"
+    },
+    {
+     "id": "20261222T0721Z-p0-sqlite-health-read-pool-and-pk-redrive-clears-store-stalled",
+     "p": 0.78,
+     "status": "open",
+     "outcome": "",
+     "brier": -1,
+     "summary": "After deploying p0-sqlite-health-read-pool-and-pk-redrive (moving /health's three SQLite probes and read-only store queries off s.db onto s.readDB, adding partial index idx_texture_mutations_pending, and rewriting SQLit…"
+    },
+    {
+     "id": "20261222T0608Z-train-slice1b-slice2-clears-snapshot-timeouts-and-raises-recall",
+     "p": 0.7,
+     "status": "settled",
+     "outcome": "true",
+     "brier": 0.09,
+     "summary": "Deploying train-slice1b-slice2 (a8a9dd8f1: detached 90s write-through SnapshotCache + idle surprise-routing skip + event_layer strict Law L9, unmapped peer lead recall, shadow-router logging, and 1-batch wm_bundle egres…"
+    },
+    {
+     "id": "20261222T0448Z-paper-trajectory-run-and-story-index-cache-clears-stall",
+     "p": 0.85,
+     "status": "settled",
+     "outcome": "false",
+     "brier": 0.7225,
+     "summary": "Landing the textureowner trajectory-index run lookup (no ListLifecycleRunsByChannel full choir.run scans in wake paths) and the generation-invalidated story-index cache/singleflight makes scripts/check-live-paper-health…"
+    },
+    {
+     "id": "20261222T0339Z-paper-zero-rescan-clears-store-stalled",
+     "p": 0.85,
+     "status": "settled",
+     "outcome": "false",
+     "brier": 0.7225,
+     "summary": "Deploying train-p0-health-zero-rescan-w6a (PromoteEmergentBeatWithSnapshot, Store.GetEntity, dedup-before-materialize, default SQLite WAL readConns=12, and P0 paper health checks) makes scripts/check-live-paper-health e…"
+    },
+    {
+     "id": "20261222T0135Z-paper-oom-rescue-and-publish-recovery",
+     "p": 0.9,
+     "status": "settled",
+     "outcome": "false",
+     "brier": 0.81,
+     "summary": "Deploying the Paper VM rescue train (streaming worldmachine.detectEmergentBeatsIndexed, read-pool/singleflighted SnapshotCache + serialized ReadObjectSnapshotFiltered, indexed RetireTelemetry jump without skip cap, acto…"
+    },
+    {
+     "id": "20261221T1738Z-k21-free-tier-onboarding-no-cloud-vm",
+     "p": 0.75,
+     "status": "open",
+     "outcome": "",
+     "brier": -1,
+     "summary": "Autoradio 1.4 delivers a unified Free Tier and Onboarding flow (K21) where free accounts provision zero cloud Firecracker VMs on Node B, device-aware model selection configures on-device voice and local <2B models durin…"
+    },
+    {
+     "id": "20261221T0630Z-image-corpus-gpt6-luna-live",
+     "p": 0.9,
+     "status": "settled",
+     "outcome": "true",
+     "brier": 0.01,
+     "summary": "After deploying the multi-provider image pool configured to chatgpt/gpt-6-luna (medium) and the corpusd publish-draft coordination and carryover fix, Node B generates and stores real ready images in image_corpus_items a…"
+    }
+   ]
+  }
+ },
+ "architecture": {
+  "pipelineStages": [
+   {
+    "phase": "after",
+    "name": "webxtract html2+",
+    "detail": "Pure-Go main-text extraction before any model sees a page (planned, Slice 5)."
+   },
+   {
+    "phase": "after",
+    "name": "Store B (PG17)",
+    "detail": "One corpus: vectors, BM25, entity text; capture_ready.go is the sole intake."
+   },
+   {
+    "phase": "after",
+    "name": "event_layer.go + 1-source host search",
+    "detail": "One batched Jev call a minute, strict Law L9; a lone outlet gets one corroborating search with no model session."
+   },
+   {
+    "phase": "after",
+    "name": "capture_router.go",
+    "detail": "Deterministic: two independent outlets open a story; no management turns."
+   },
+   {
+    "phase": "after",
+    "name": "Texture / Beat RLM",
+    "detail": "The widened Texture lane writes v2 Exact Textures and beats."
+   },
+   {
+    "phase": "after",
+    "name": "Cinéma Vérité",
+    "detail": "Visual radio: real footage and real photographs, never invented images."
+   },
+   {
+    "phase": "before",
+    "name": "Raw html1+",
+    "detail": "About half of each page was navigation, cookie and promo text."
+   },
+   {
+    "phase": "before",
+    "name": "intake_labels.go + intake_job.go",
+    "detail": "A second Jev batch and uncached story-index scans."
+   },
+   {
+    "phase": "before",
+    "name": "arrival_task + management_task",
+    "detail": "Deadline timeouts outnumbered completions and held model slots."
+   },
+   {
+    "phase": "before",
+    "name": "event_layer.go without a router",
+    "detail": "Corroboration was counted and then dropped."
+   }
+  ],
+  "slices": [
+   {
+    "id": "1a",
+    "title": "Indexed trajectory runs and write-gen story-index cache",
+    "status": "landed",
+    "detail": "b427430de. Proved in WM9."
+   },
+   {
+    "id": "1b",
+    "title": "Detached write-through SnapshotCache",
+    "status": "landed",
+    "detail": "In WM9 (a8a9dd8f1). No snapshot load timeouts past minute 13 on the live paper."
+   },
+   {
+    "id": "2",
+    "title": "Event-layer recall, strict L9, shadow router",
+    "status": "landed",
+    "detail": "In WM9 (a8a9dd8f1). Single-batch wm_bundle commits; shadow-router lines seen live."
+   },
+   {
+    "id": "3",
+    "title": "One capture router and one-source corroboration (WM10)",
+    "status": "building",
+    "detail": "Red: two review seats, proved on d@e before the flip."
+   },
+   {
+    "id": "4",
+    "title": "Deletion sweep of the legacy routers (WM11)",
+    "status": "queued",
+    "detail": "Keeps cold-replay decoders."
+   },
+   {
+    "id": "5",
+    "title": "Pure-Go webxtract and v2 story Textures (WM12)",
+    "status": "queued",
+    "detail": "Embeds the MIT tiny.bin model."
+   }
+  ],
+  "deletions": [
+   {
+    "path": "internal/agentcore/intake_labels.go",
+    "replacement": "event_layer.go",
+    "status": "still in tree"
+   },
+   {
+    "path": "internal/agentcore/intake_job.go",
+    "replacement": "capture_router.go",
+    "status": "still in tree"
+   },
+   {
+    "path": "internal/agentcore/intake_shadow.go",
+    "replacement": "capture_router.go",
+    "status": "still in tree"
+   },
+   {
+    "path": "internal/agentcore/intake_overrides.go",
+    "replacement": "capture_router.go",
+    "status": "still in tree"
+   },
+   {
+    "path": "internal/agentcore/arrival_task.go",
+    "replacement": "capture_ready.go",
+    "status": "still in tree"
+   },
+   {
+    "path": "internal/agentcore/management_opening_page.go",
+    "replacement": "capture_router.go",
+    "status": "still in tree"
+   },
+   {
+    "path": "internal/agentcore/management_candidates.go",
+    "replacement": "capture_router.go",
+    "status": "still in tree"
+   }
+  ]
+ },
+ "docs": {
+  "items": [
+   {
+    "path": "AGENTS.md",
+    "title": "Choir Agent Operating Contract",
+    "standing": "",
+    "role": "contract",
+    "summary": "Operating contract and the P0 paper gate."
+   },
+   {
+    "path": "docs/definitions/choir-campaign.md",
+    "title": "The campaign",
+    "standing": "",
+    "role": "missions",
+    "summary": "The live missions; /goal runs it."
+   },
+   {
+    "path": "docs/big-picture.md",
+    "title": "The big picture",
+    "standing": "governing",
+    "role": "plan",
+    "summary": "The plan and its principles."
+   },
+   {
+    "path": "docs/system-map.md",
+    "title": "The system map: what runs today",
+    "standing": "governing",
+    "role": "map",
+    "summary": "One page of the parts; read first."
+   },
+   {
+    "path": "docs/current-architecture.md",
+    "title": "Choir: what exists today",
+    "standing": "governing",
+    "role": "what exists",
+    "summary": "What is actually built."
+   },
+   {
+    "path": "docs/choir-doctrine.md",
+    "title": "Choir Doctrine",
+    "standing": "governing",
+    "role": "doctrine",
+    "summary": "Normative architecture."
+   },
+   {
+    "path": "docs/learning-engine.md",
+    "title": "The four-stroke learning engine",
+    "standing": "governing",
+    "role": "learning",
+    "summary": "The four-stroke learning rules."
+   },
+   {
+    "path": "docs/design/world-machine-spec-2026-12-10.md",
+    "title": "The world machine: unified architecture and four-stroke machine spec (2026-12-10, ratified 2026-12-16)",
+    "standing": "governing",
+    "role": "spec",
+    "summary": "The hypergraph and Laws L1 to L9."
+   },
+   {
+    "path": "docs/design/world-machine-and-four-stroke-learning-engine.html",
+    "title": "Choir — World Machine & Four-Stroke Learning Engine",
+    "standing": "",
+    "role": "diagram",
+    "summary": "Interactive map of the World Machine and the four strokes."
+   },
+   {
+    "path": "docs/definitions/choir-test-efficacy-and-speed-2026-12-22.md",
+    "title": "K22: Test suite 10–100× efficacy and speed redesign",
+    "standing": "governing",
+    "role": "mission",
+    "summary": "K22: test efficacy and speed, three slices."
+   },
+   {
+    "path": "docs/design/test-efficacy-and-speed-redesign-2026-12-22.md",
+    "title": "Test suite 10–100× efficacy & speed redesign (2026-12-22)",
+    "standing": "governing",
+    "role": "testing",
+    "summary": "The audit and the six live escapes."
+   },
+   {
+    "path": "docs/design/choir-desk-rlm-api-v0-2026-12-22.md",
+    "title": "Choir Desk: the choir.desk.snapshot.v0 API",
+    "standing": "undecided",
+    "role": "api",
+    "summary": "The shape this desk reads."
+   }
+  ]
+ },
+ "bigPicture": {
+  "ontology": [
+   {
+    "word": "Computer",
+    "today": "user computers, all on Node B",
+    "wanted": "an organisation computer; a computer on a person's desktop"
+   },
+   {
+    "word": "Host",
+    "today": "Node B (production). Node A (a Nix builder, an agents VM, a runner VM and the off-host backup target, all declared in the Mike repository)",
+    "wanted": "Node A as a Choir host; a third machine; a person's desktop"
+   },
+   {
+    "word": "Service",
+    "today": "Autopaper; podcast work; mail; the model gateway",
+    "wanted": "a vault; pictures; transcription on a server; builders and landers as VMs the platform places"
+   },
+   {
+    "word": "Client",
+    "today": "the web desktop at choir.news; Autoradio on iPhone (App Store, 2026-11-25); Autoradio on Android (4 of 28 journeys proved, read; on hold until marketing readiness, owner 2026-12-19); the choir command; choir mcp; the Ma…",
+    "wanted": "Mike, as a chat client; outside agents (Claude Code, Codex) through the command and MCP"
+   }
+  ],
+  "sequence": [
+   {
+    "name": "Autoputer",
+    "detail": "The persistent computer: tape, desks, supervised self-development."
+   },
+   {
+    "name": "Autopaper",
+    "detail": "The object graph of published, cited stories."
+   },
+   {
+    "name": "Autoradio",
+    "detail": "The shared Exact client that speaks and listens; getting it solid is the proof."
+   },
+   {
+    "name": "Autocapital",
+    "detail": "Compute credits matched to the sources cited."
+   }
+  ],
+  "levels": [
+   {
+    "level": "Level 0",
+    "name": "substrate and identity",
+    "detail": "The Autoputer computer, the Go/Yaegi RLM kernel (desks, beats and sub-beats are all RLMs), the Store B object graph behind corpusd, and the Texture revision hash as one identity for code and data. Stations: K9 (the world-machine engine), K15 (sparse beats on K9's hypergraph). Nothing above is live while K9's WM5-WM8 g…"
+   },
+   {
+    "level": "Level 1",
+    "name": "thin-client contracts and the four-stroke Autoradio desk",
+    "detail": "K17 S2 (the server programme, queue and speech API that thin clients, the Kobo first, consume); K14 (the Autoradio four-stroke desk that answers user messages); K19 (choir.texture_doc.v2 and its Exact shapes, in-cell TextureBegin and Check) and K19 T0, the management backlog fix that unblocks the paper."
+   },
+   {
+    "level": "Level 2",
+    "name": "interactive surfaces: mobile Exact, Kobo kobo-choir, web",
+    "detail": "K18: the Gzhel-signalled horizontal swipe (Up Next and Heard, a layout per section) in place of the card stack, the Simplex opening a menu, and a full-screen Chatbox with text plus both voice modes (dictation and live voice) over the <2B local model, the Autoradio cloud desk, multi-agent and hybrid-encrypted Matrix ad…"
+   },
+   {
+    "level": "Level 3",
+    "name": "onboarding and model configuration",
+    "detail": "Sequenced right after the thin client works, not deferred indefinitely (owner's refinement, 2026-12-20; see the ruling in this file and big-picture.md). Onboarding is the ultimate fallback and the live integration test of the Level 1/2 pieces: the Autoradio four-stroke desk, the Chatbox in text and both voice modes, a…"
+   },
+   {
+    "level": "Level 4",
+    "name": "Autocapital",
+    "detail": "K20: shadow metering of compute cost and source attribution (K9 and Law L9 supply the attribution), then the contributor thin-client voice pool and a double-entry ledger behind the voice-is-biometric wall, then the source-provider portal. Payouts wait for an owner ruling and counsel."
+   }
+  ]
+ },
+ "liveFront": {
+  "source": "snapshot",
+  "status": "",
+  "stories": [
+   {
+    "title": "South Korea's National Assembly votes to impeach Supreme Court Chief Justice Cho Hee-dae",
+    "dek": "South Korea's Democratic Party on November 20 formally adopted the impeachment of Supreme Court Chief Justice Cho Hee-dae as official party policy, escalating its confrontation with the judiciary to…",
+    "section": "world",
+    "updatedAt": "2026-12-22T08:59:48.811778146Z",
+    "sources": 76,
+    "route": "/pub/texture/south-koreas-ruling-democrats-adopt-impeachment-of-supreme-court-chief-justice-targeting-vote-be-pub385e487a5"
+   },
+   {
+    "title": "South Korea's fabricated-indictment special prosecutor faces obstacles probing current and former prosecutors",
+    "dek": "South Korea's National Assembly passed a bill on November 6 creating a special prosecutor to investigate allegations that prosecutors under the previous Yoon Suk Yeol administration fabricated cases…",
+    "section": "world",
+    "updatedAt": "2026-12-22T08:58:58.372732641Z",
+    "sources": 25,
+    "route": "/pub/texture/south-koreas-fabricated-indictment-special-prosecutor-faces-obstacles-probing-current-and-former-pubc9d6e80fb"
+   },
+   {
+    "title": "Japan approves overhaul of three security documents after coalition backing",
+    "dek": "Japan on Friday, Dec. 18, approved a sweeping overhaul of its security strategy a year ahead of schedule, citing a “strong sense of crisis” over its ability to safeguard national interests in a rapid…",
+    "section": "world",
+    "updatedAt": "2026-12-22T08:56:55.55982398Z",
+    "sources": 5,
+    "route": "/pub/texture/japans-ruling-coalition-approves-changes-to-three-key-security-documents-cabinet-approval-expect-pub045515a4e"
+   },
+   {
+    "title": "‘We have lived the same stories’: Gisèle Pelicot and Joanne Young meet for the first time",
+    "dek": "Gisèle Pelicot and Joanne Young, who were both drugged by their husbands and sexually abused, met for the first time to discuss their ordeal . They met in Paris in early December, brought together by…",
+    "section": "world",
+    "updatedAt": "2026-12-22T08:54:34.746384082Z",
+    "sources": 4,
+    "route": "/pub/texture/we-have-lived-the-same-stories-gisèle-pelicot-and-joanne-young-meet-for-the-first-time-pub07cd118c7"
+   },
+   {
+    "title": "Four men convicted of raping a woman her husband drugged and sold to strangers",
+    "dek": "The Crown Prosecution Service has announced that four men were convicted of sexual offences against Joanne Young whose ex-husband Philip Young drugged her and arranged for strangers to sexually abuse…",
+    "section": "world",
+    "updatedAt": "2026-12-22T08:45:50.162301419Z",
+    "sources": 20,
+    "route": "/pub/texture/four-men-convicted-of-raping-a-woman-her-husband-drugged-and-sold-to-strangers-pubf7643be09"
+   },
+   {
+    "title": "House passes revised college sports bill, Senate fate uncertain",
+    "dek": "The House passed a revised Protect College Sports Act 218-205 on Dec. 15, sending it back to the Senate after an earlier procedural setback. Earlier, House Republicans had blocked a procedural rule o…",
+    "section": "us",
+    "updatedAt": "2026-12-22T08:43:17.534782335Z",
+    "sources": 2,
+    "route": "/pub/texture/house-blocks-college-sports-nil-bill-likely-ending-yearslong-effort-pubd27c63b61"
+   },
+   {
+    "title": "Protests halt felling for 3,000 MW hydropower storage project in India's Western Ghats",
+    "dek": "Tree felling for a 3,000 megawatt pumped-storage hydropower project in India's Western Ghats was halted in late October after protests, with thousands of trees already cut from forest the authorities…",
+    "section": "world",
+    "updatedAt": "2026-12-22T08:34:58.315575737Z",
+    "sources": 3,
+    "route": "/pub/texture/protests-halt-felling-for-3000-mw-hydropower-storage-project-in-indias-western-ghats-puba903adf89"
+   },
+   {
+    "title": "Trump administration advances nearly $7 billion arms sale to Israel",
+    "dek": "The Trump administration is advancing a proposed arms sale to Israel valued at nearly $7 billion. The package was reported to include nearly $7 billion in offensive weapons and was moving ahead despi…",
+    "section": "politics",
+    "updatedAt": "2026-12-22T08:27:57.33389327Z",
+    "sources": 4,
+    "route": "/pub/texture/trump-administration-advances-nearly-7-billion-arms-sale-to-israel-pubc63f7559b"
+   }
+  ]
+ }
+}

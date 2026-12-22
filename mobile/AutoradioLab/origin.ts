@@ -40,12 +40,27 @@ export function resolveOrigin({ envBase, locationOrigin, fallback }: OriginInput
     ?? DEFAULT_ORIGIN;
 }
 
-/** The web runtime's `location.origin` when there is one; undefined on native hosts and in Bun tests. */
+/** The web runtime's `location.origin` when there is one; undefined on native hosts, in Bun tests, and on a built Exact Web app, which hides
+ * `location` from app code (docs/problems/exact-web-hides-location-from-app-code-2026-12-22.md: requests there go to the fallback). */
 export function currentLocationOrigin(): unknown {
   try {
     const loc = (globalThis as { location?: { origin?: unknown } }).location;
     return loc && typeof loc === 'object' ? loc.origin : undefined;
   } catch { return undefined; }
+}
+
+/** The origin of the page the person is looking at: `currentLocationOrigin`, else the web bridge's address (web-route.ts). */
+function pageOrigin(): unknown {
+  try {
+    const bridge = (globalThis as { choirWeb?: { href?: () => string } }).choirWeb;
+    return currentLocationOrigin() ?? (typeof bridge?.href === 'function' ? new URL(bridge.href()).origin : undefined);
+  } catch { return undefined; }
+}
+
+/** True for a web page served from this machine with no API_BASE_URL baked: a developer's local run, which choir.news (no CORS header) does not answer. */
+export function localPageWithoutAPI(envBase: unknown = ENV_BASE, locationOrigin: unknown = pageOrigin()): boolean {
+  const page = validOrigin(locationOrigin);
+  return validOrigin(envBase) === null && page !== null && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(page).hostname);
 }
 
 /** The configured origin for this runtime, with `fallback` as its last resort (api.ts passes its ORIGIN). */

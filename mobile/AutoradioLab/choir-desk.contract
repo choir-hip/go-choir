@@ -1,0 +1,248 @@
+// The Choir Desk (choir-desk:, Menu, More): the campaign, the live paper, the learning engine, the architecture and the plan, read from one
+// `choir.desk.snapshot.v0` (choir-desk.ts). Five views behind a row of words. Type, space and tonal fields carry the structure.
+// testIds: choir-desk, choir-desk-tabs, choir-desk-tab-<id>, choir-desk-origin, choir-desk-refresh, choir-desk-<view>, choir-desk-kpi-<id>,
+// choir-desk-story-<route>, choir-desk-filter-<id>, choir-desk-station-<id>, choir-desk-station-more-<id>, choir-desk-claim-<id>.
+use Theme from "@choir/autoradio"
+use ChoirDeskView, ChoirFront, ChoirStation from "./choir-desk-types.contract"
+use PageScroll, Card, Btn, ChoiceWord, SectionHeader, PageHeader, StackVp, dyn from "./ui.contract"
+
+fn chdToneWord(status: string): string = (status == "landed" or status == "addressed" or status == "ratified" or status == "deleted") ? "ok" : ((status == "building" or status == "open" or status == "still in tree") ? "warn" : "neutral")
+
+component ChoirDeskPage
+  inject
+    th: Theme
+    chd: ChoirDeskView
+    chdTab: string
+    chdTabTo: action
+    chdRefresh: action
+  props
+    address: string
+    title: string
+  view
+    PageScroll(id="choir-desk")
+      column testId="choir-desk" width="100%" max-width=1040 align-self="center" gap=12 min-width=0
+        PageHeader(title="Choir Desk", subtitle=`Campaign, paper and plan at ${chd.snapshot.meta.repoHead}`, subId="choir-desk-sub")
+        row testId="choir-desk-tabs" flex-wrap="wrap" gap=10 width="100%"
+          ChoirTab(id="overview", label="Overview")
+          ChoirTab(id="campaign", label="Campaign")
+          ChoirTab(id="learning", label="Learning")
+          ChoirTab(id="architecture", label="Architecture")
+          ChoirTab(id="docs", label="Docs")
+        row gap=12 align-items="center" width="100%"
+          text `${chd.origin == "server" ? "From the server" : "Shipped snapshot"}, ${chd.snapshot.meta.generatedAt}${chd.note == "" ? "" : `. ${chd.note}`}` testId="choir-desk-origin" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted flex=1 min-width=0
+          button press=chdRefresh testId="choir-desk-refresh" appearance="none" aria-label="Refresh the desk"
+            Btn(label="Refresh", primary=false, wide=false)
+        if chdTab == "overview"
+          ChoirOverview()
+        if chdTab == "campaign"
+          ChoirCampaignView()
+        if chdTab == "learning"
+          ChoirLearningView()
+        if chdTab == "architecture"
+          ChoirArchitectureView()
+        if chdTab == "docs"
+          ChoirDocsView()
+
+component ChoirTab
+  inject
+    chdTab: string
+    chdTabTo: action
+  props
+    id: string
+    label: string
+  view
+    button press=chdTabTo(id) testId=`choir-desk-tab-${id}` appearance="none" aria-selected=(chdTab == id) aria-label=label
+      ChoiceWord(label=label, selected=(chdTab == id))
+
+// One tonal field with its words: a name, a tone word at the right, body lines.
+component ChoirBlock
+  inject
+    th: Theme
+    vp: StackVp
+  props
+    testId: string
+    name: string
+    tag: string
+    tone: string
+    body: string
+    note: string
+    half: bool
+  view
+    column width=((half and vp.width >= 840) ? "calc(50% - 6px)" : "100%") min-width=0
+      Card(level=1, testId=testId, minHeight=0)
+        column width="100%" box-sizing="border-box" padding="14px 16px" gap=6 min-width=0
+          row width="100%" gap=8 align-items="flex-start"
+            text name font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg flex=1 min-width=0
+            if tag != ""
+              ChoirTag(word=tag, tone=tone)
+          if body != ""
+            text body font-family=th.fontText font-size="-exact-subheadline" line-height=1.4 color=th.fg
+          if note != ""
+            text note font-family=th.fontLabel font-size="-exact-footnote" line-height=1.35 color=th.muted
+
+component ChoirTag
+  inject
+    th: Theme
+  props
+    word: string
+    tone: string
+  view
+    text word font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=(tone == "ok" ? th.success : (tone == "bad" ? th.danger : (tone == "warn" ? th.accent2 : (tone == "info" ? th.accent : th.muted)))) flex-shrink=0
+
+component ChoirOverview
+  inject
+    th: Theme
+    vp: StackVp
+    chd: ChoirDeskView
+    chf: ChoirFront
+    openPage: action
+  view
+    column testId="choir-desk-overview" width="100%" gap=12 min-width=0
+      SectionHeader(label="Paper, at snapshot time")
+      row flex-wrap="wrap" gap=12 width="100%"
+        for k in chd.kpis key=k.id
+          column width=(vp.width >= 840 ? "calc(33% - 8px)" : "calc(50% - 6px)") min-width=0
+            Card(level=1, testId=`choir-desk-kpi-${k.id}`, minHeight=0)
+              column width="100%" box-sizing="border-box" padding="12px 14px" gap=4
+                text k.label font-family=th.fontLabel font-size="-exact-caption1" color=th.muted
+                text k.value font-family=th.fontHead font-size="-exact-title2" font-weight=700 color=(k.tone == "bad" ? th.danger : (k.tone == "warn" ? th.accent2 : (k.tone == "ok" ? th.success : th.fg))) font-variant-numeric="tabular-nums"
+      for f, i in chd.snapshot.paper.reasons key=i
+        text f testId="choir-desk-reason" font-family=th.fontLabel font-size="-exact-footnote" color=(chd.snapshot.paper.healthStatus == "broken" ? th.danger : th.muted)
+      SectionHeader(label=(chf.source == "live" ? "Front page, live" : (chf.source == "cached" ? "Front page, last read" : "Front page, from the snapshot")))
+      if chf.status != ""
+        text chf.status testId="choir-desk-front-status" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+      for s in chf.stories key=s.route
+        button press=openPage(`pub:${s.route}`, s.title) testId=`choir-desk-story-${s.route}` appearance="none" width="100%" aria-label=`Open ${s.title}`
+          row width="100%" gap=12 align-items="center" min-height=44 padding="6px 0px"
+            column flex=1 min-width=0 gap=2 align-items="flex-start"
+              text s.title font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg text-align="left" line-clamp=2
+              text `${s.section == "" ? "" : `${s.section} · `}${s.sources} ${s.sources == 1 ? "source" : "sources"} · ${s.updatedAt.slice(0, 16).replaceAll("T", " ")} UTC` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="left"
+            image "symbol:forward-chevron" color=th.muted
+      SectionHeader(label="Bottlenecks")
+      row flex-wrap="wrap" gap=12 width="100%"
+        for x in chd.snapshot.paper.bottlenecks key=x.title
+          ChoirBlock(testId="choir-desk-bottleneck", name=x.title, tag=x.status, tone=chdToneWord(x.status), body=x.detail, note=(x.slice == "" ? "" : `Slice ${x.slice}`), half=true)
+      SectionHeader(label="Consolidation slices")
+      for x in chd.snapshot.architecture.slices key=x.id
+        ChoirBlock(testId=`choir-desk-slice-${x.id}`, name=`Slice ${x.id}. ${x.title}`, tag=x.status, tone=chdToneWord(x.status), body="", note=x.detail, half=false)
+
+component ChoirFilter
+  inject
+    chdFilter: string
+    chdFilterTo: action
+  props
+    id: string
+    label: string
+  view
+    button press=chdFilterTo(id) testId=`choir-desk-filter-${id}` appearance="none" aria-selected=(chdFilter == id) aria-label=label
+      ChoiceWord(label=label, selected=(chdFilter == id))
+
+component ChoirStationCard
+  inject
+    th: Theme
+    vp: StackVp
+    chdOpen: string
+    chdToggle: action
+  props
+    s: ChoirStation
+  derive open = chdOpen == s.id
+  view
+    column width=(vp.width >= 840 ? "calc(50% - 6px)" : "100%") min-width=0
+      button press=chdToggle(s.id) testId=`choir-desk-station-${s.id}` appearance="none" width="100%" aria-expanded=open aria-label=`${s.id} ${s.name}, ${s.status}`
+        Card(level=1, testId="choir-desk-station-card", minHeight=0)
+          column width="100%" box-sizing="border-box" padding="14px 16px" gap=6 align-items="flex-start"
+            row width="100%" gap=8 align-items="flex-start"
+              text `${s.id} · ${s.level}` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted flex=1 min-width=0 text-align="left"
+              ChoirTag(word=s.status, tone=s.tone)
+            text s.name font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg text-align="left"
+            text s.summary font-family=th.fontText font-size="-exact-subheadline" line-height=1.4 color=th.fg text-align="left"
+            if open
+              column testId=`choir-desk-station-more-${s.id}` width="100%" gap=8 align-items="flex-start"
+                ChoirLine(label="Done", body=s.done)
+                ChoirLine(label="In flight", body=s.inflight)
+                ChoirLine(label="Next", body=s.next)
+            text (open ? "Less" : "More") font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
+
+component ChoirLine
+  inject
+    th: Theme
+  props
+    label: string
+    body: string
+  view
+    column width="100%" gap=2 align-items="flex-start"
+      text label font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.muted
+      text body font-family=th.fontText font-size="-exact-subheadline" line-height=1.4 color=th.fg text-align="left"
+
+component ChoirCampaignView
+  inject
+    th: Theme
+    chd: ChoirDeskView
+  view
+    column testId="choir-desk-campaign" width="100%" gap=12 min-width=0
+      text chd.snapshot.campaign.focus font-family=th.fontText font-size="-exact-body" line-height=1.45 color=th.fg
+      row flex-wrap="wrap" gap=18 width="100%"
+        ChoirFilter(id="all", label="All")
+        ChoirFilter(id="core", label="Core")
+        ChoirFilter(id="surfaces", label="Surfaces")
+        ChoirFilter(id="media", label="Media")
+      row flex-wrap="wrap" gap=12 width="100%" align-items="flex-start"
+        for s in chd.snapshot.campaign.stations key=s.id
+          ChoirStationCard(s=s)
+      SectionHeader(label="Release cadence")
+      for r in chd.snapshot.campaign.releases key=r.version
+        ChoirBlock(testId="choir-desk-release", name=`${r.version} ${r.title}`, tag=r.status, tone="neutral", body=r.client, note=r.platform, half=false)
+
+component ChoirLearningView
+  inject
+    th: Theme
+    chd: ChoirDeskView
+  derive cal = chd.snapshot.learning.calibration
+  view
+    column testId="choir-desk-learning" width="100%" gap=12 min-width=0
+      SectionHeader(label="Forecast, outcome, lesson, trust")
+      row flex-wrap="wrap" gap=12 width="100%"
+        for x in chd.snapshot.learning.strokes key=x.name
+          ChoirBlock(testId=`choir-desk-stroke-${x.name}`, name=x.name, tag="", tone="neutral", body=x.rule, note=`${x.invariant} In code: ${x.wiring}`, half=true)
+      SectionHeader(label="Calibration scorecard")
+      text `${cal.settledCount} settled, ${cal.openCount} open. Mean Brier ${cal.meanBrier < 0 ? "n/a" : `${cal.meanBrier}`} over all scored claims, ${chd.recentBrier < 0 ? "n/a" : `${chd.recentBrier}`} over the newest.` testId="choir-desk-score" font-family=th.fontText font-size="-exact-body" line-height=1.45 color=th.fg font-variant-numeric="tabular-nums"
+      for c in cal.recentClaims key=c.id
+        ChoirBlock(testId=`choir-desk-claim-${c.id}`, name=`p ${c.p}`, tag=(c.status == "settled" ? c.outcome : "open"), tone=(c.outcome == "true" ? "ok" : (c.outcome == "false" ? "bad" : "neutral")), body=c.summary, note=`${c.id}${c.brier < 0 ? "" : ` · Brier ${c.brier}`}`, half=false)
+      SectionHeader(label="World machine laws")
+      row flex-wrap="wrap" gap=12 width="100%"
+        for l in chd.snapshot.learning.worldMachineLaws key=l.id
+          ChoirBlock(testId=`choir-desk-law-${l.id}`, name=`${l.id} ${l.name}`, tag=l.status, tone=chdToneWord(l.status), body=l.rule, note="", half=true)
+
+component ChoirArchitectureView
+  inject
+    chd: ChoirDeskView
+  view
+    column testId="choir-desk-architecture" width="100%" gap=12 min-width=0
+      SectionHeader(label="One pipeline, after consolidation")
+      for x, i in chd.snapshot.architecture.pipelineStages.filter(p => p.phase == "after") key=x.name
+        ChoirBlock(testId="choir-desk-stage-after", name=`${i + 1}. ${x.name}`, tag="", tone="neutral", body=x.detail, note="", half=false)
+      SectionHeader(label="Before")
+      for x in chd.snapshot.architecture.pipelineStages.filter(p => p.phase == "before") key=x.name
+        ChoirBlock(testId="choir-desk-stage-before", name=x.name, tag="", tone="neutral", body=x.detail, note="", half=false)
+      SectionHeader(label="Deletion matrix")
+      for x in chd.snapshot.architecture.deletions key=x.path
+        ChoirBlock(testId="choir-desk-deletion", name=x.path, tag=x.status, tone=chdToneWord(x.status), body="", note=`Replaced by ${x.replacement}`, half=false)
+
+component ChoirDocsView
+  inject
+    chd: ChoirDeskView
+  view
+    column testId="choir-desk-docs" width="100%" gap=12 min-width=0
+      SectionHeader(label="The system in four words")
+      row flex-wrap="wrap" gap=12 width="100%"
+        for x in chd.snapshot.bigPicture.ontology key=x.word
+          ChoirBlock(testId="choir-desk-term", name=x.word, tag="", tone="neutral", body=x.today, note=`Wanted: ${x.wanted}`, half=true)
+      SectionHeader(label="Product sequence")
+      for x, i in chd.snapshot.bigPicture.sequence key=x.name
+        ChoirBlock(testId="choir-desk-step", name=`${i + 1}. ${x.name}`, tag="", tone="neutral", body=x.detail, note="", half=false)
+      SectionHeader(label="Five abstraction levels")
+      for x in chd.snapshot.bigPicture.levels key=x.level
+        ChoirBlock(testId="choir-desk-level", name=`${x.level}: ${x.name}`, tag="", tone="neutral", body=x.detail, note="", half=false)
+      SectionHeader(label="Governing docs")
+      for x in chd.snapshot.docs.items key=x.path
+        ChoirBlock(testId="choir-desk-doc", name=x.title, tag=x.standing, tone="neutral", body=x.summary, note=x.path, half=false)

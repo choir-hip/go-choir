@@ -1,0 +1,22 @@
+// Members file (Choir Desk): the desk page's view, station filter and opened station, and its two sources (choir-desk.ts), as if written in
+// the root. Both are asked only while the page is in front. A refresh raises `chdTick`: the one time the desk route is asked.
+use ChoirDeskView, ChoirFront from "./choir-desk-types.contract"
+
+members Autoradio
+  state chdTab = "overview"
+  state chdFilter = "all"
+  state chdOpen = ""
+  state chdTick = 0
+  derive chdShown = pg.top == "choir-desk:"
+  resource chd = choirDesk(chdFilter, chdTick) when chdShown as shape ChoirDeskView else empty()
+  resource chf = choirFront(chdTick) when chdShown as shape ChoirFront else empty()
+
+  action chdTabTo(next: string)
+    chdTab = next
+  action chdFilterTo(next: string)
+    chdFilter = next
+    chdOpen = ""
+  action chdToggle(id: string)
+    chdOpen = chdOpen == id ? "" : id
+  action chdRefresh
+    chdTick = chdTick + 1
