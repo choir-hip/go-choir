@@ -162,7 +162,7 @@ func TestObservabilityReportsStorePoolStats(t *testing.T) {
 		// One writer connection; the WAL read pool is wider.
 		want := "1"
 		if pool == "read" {
-			want = "4"
+			want = "12"
 		}
 		if got := fmt.Sprint(pools[pool]["max_open"]); got != want {
 			t.Fatalf("store_pools.%s.max_open=%s want %s", pool, got, want)
