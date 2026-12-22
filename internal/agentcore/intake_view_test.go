@@ -195,7 +195,7 @@ func TestManagementSurfaceListsIntakeFunctionsOnlyWhenOn(t *testing.T) {
 			t.Fatalf("management's prompt omits choir.%s with intake.labels on", verb)
 		}
 	}
-	for _, text := range []string{"r.Labels[id]", "Captures arrive already delegated", "state why in the reason"} {
+	for _, text := range []string{"r.Labels[id]", "Fresh captures are routed to the Capture Desk", "handled by the Capture Router", "state why in the reason"} {
 		if !strings.Contains(on, text) {
 			t.Fatalf("management's prompt lacks %q with intake.labels on", text)
 		}

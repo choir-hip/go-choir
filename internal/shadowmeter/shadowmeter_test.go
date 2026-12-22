@@ -85,7 +85,7 @@ func TestSpoolWritesEventsToTheStore(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		sp.Emit(gatewayEvent(i))
 	}
-	waitFor(t, "ten events written", func() bool { return st.count() == 10 })
+	waitFor(t, "ten events written and counted", func() bool { return st.count() == 10 && sp.Stats().Written == 10 })
 	if s := sp.Stats(); s.Emitted != 10 || s.Written != 10 || s.Dropped != 0 || s.Failed != 0 {
 		t.Fatalf("stats = %+v", s)
 	}
@@ -150,7 +150,7 @@ func TestFailedWritesAreCountedAndRetried(t *testing.T) {
 		t.Fatal("a failing store recorded events")
 	}
 	st.fail.Store(false)
-	waitFor(t, "the held events written after recovery", func() bool { return st.count() == 20 })
+	waitFor(t, "the held events written after recovery", func() bool { return st.count() == 20 && sp.Stats().Written == 20 })
 	if s := sp.Stats(); s.Written != 20 {
 		t.Fatalf("stats = %+v", s)
 	}

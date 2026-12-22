@@ -11,11 +11,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/yusefmosiah/go-choir/internal/dbx"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/entitytext"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
@@ -34,18 +36,23 @@ import (
 // idempotently keyed by capture_id on a bounded non-blocking background worker
 // (Law L6: in-memory best-effort queue, never resumes across crashes, drops
 // cleanly when full with a log line so poll/egress paths never stall). When a
-// Texture (or other external) run reads raw capture text via ActionReadCapture
-// (from_block == 0, non-empty body/blocks, full or >= 400-byte lead window) or
-// ActionCorpusTexts, the host scores the capture desk's compression against
-// raw ground-truth text via external ScoreTextureVsCapture while preserving the
-// strictly positive raw-read floor.
+// story Texture or story research desk reads raw capture text via
+// ActionReadCapture (from_block == 0, non-empty body/blocks, full or
+// >= 400-byte lead window) or ActionCorpusTexts, the host scores the capture
+// desk's compression against raw ground-truth text via external
+// ScoreTextureVsCapture while preserving the strictly positive raw-read floor.
+// Management, management_task and non-story corpus reads never enqueue score
+// jobs; repeated reads of one capture by one run dedupe on (run_id,
+// capture_id); and ingest jobs keep their own queue drained ahead of scores so
+// a score burst can never starve or drop capture ingestion.
 
 const (
-	wmMaxCaptureMentions      = 12
-	wmMaxRawAuditChars        = 8000
-	wmCaptureQueueCapacity    = 64
-	wmCaptureMaxScorePerCall  = 32
-	wmCaptureWorkerJobTimeout = 60 * time.Second
+	wmMaxCaptureMentions        = 12
+	wmMaxRawAuditChars          = 8000
+	wmCaptureQueueCapacity      = 64 // ingest queue capacity, drained ahead of score work
+	wmCaptureScoreQueueCapacity = 64 // score queue capacity, separate from ingest
+	wmCaptureMaxScorePerCall    = 32
+	wmCaptureWorkerJobTimeout   = 60 * time.Second
 	// A transient failure retries the same job in place, in memory only
 	// (Law L6: nothing is persisted or resumed at boot).
 	wmCaptureMaxAttempts  = 3
@@ -74,23 +81,72 @@ type wmCaptureJob struct {
 	done       chan struct{}
 }
 
+// wmCaptureQueueCounters are lightweight atomic counters for the capture
+// worker's queue depth and drops, exposed for future live telemetry.
+type wmCaptureQueueCounters struct {
+	ingestQueued   atomic.Int64
+	ingestEnqueued atomic.Int64
+	ingestDropped  atomic.Int64
+	scoreQueued    atomic.Int64
+	scoreEnqueued  atomic.Int64
+	scoreDropped   atomic.Int64
+}
+
+// WMCaptureQueueStats is a snapshot of the capture worker's atomic queue
+// counters. Ingest and score are separate queues: score drops never displace
+// ingest jobs.
+type WMCaptureQueueStats struct {
+	IngestQueued   int64 `json:"ingest_queued"`
+	IngestEnqueued int64 `json:"ingest_enqueued"`
+	IngestDropped  int64 `json:"ingest_dropped"`
+	ScoreQueued    int64 `json:"score_queued"`
+	ScoreEnqueued  int64 `json:"score_enqueued"`
+	ScoreDropped   int64 `json:"score_dropped"`
+}
+
+// WMCaptureQueueStats returns a snapshot of the world-machine capture worker's
+// queue and drop counters.
+func (rt *Runtime) WMCaptureQueueStats() WMCaptureQueueStats {
+	if rt == nil {
+		return WMCaptureQueueStats{}
+	}
+	c := &rt.wmCaptureWork.counters
+	return WMCaptureQueueStats{
+		IngestQueued:   c.ingestQueued.Load(),
+		IngestEnqueued: c.ingestEnqueued.Load(),
+		IngestDropped:  c.ingestDropped.Load(),
+		ScoreQueued:    c.scoreQueued.Load(),
+		ScoreEnqueued:  c.scoreEnqueued.Load(),
+		ScoreDropped:   c.scoreDropped.Load(),
+	}
+}
+
 // wmCaptureWorker is a bounded, in-memory, exit-when-empty background worker
 // for WM4 capture ingestion and egress compression scoring. It never persists
 // queued jobs across crashes (Law L6) and never blocks poll or egress callers.
+// Ingest and score jobs sit in separate bounded queues; the single worker
+// always drains ingest jobs ahead of score jobs, so a score burst can never
+// starve or drop capture ingestion.
 type wmCaptureWorker struct {
-	mu      sync.Mutex
-	stopped bool
-	running bool
-	ctx     context.Context
-	cancel  context.CancelFunc
-	queue   []wmCaptureJob
-	done    chan struct{}
+	mu          sync.Mutex
+	stopped     bool
+	running     bool
+	ctx         context.Context
+	cancel      context.CancelFunc
+	ingestQueue []wmCaptureJob
+	scoreQueue  []wmCaptureJob
+	counters    wmCaptureQueueCounters
+	done        chan struct{}
 
 	// Zero values take the defaults above; tests set them before the first
 	// enqueue.
 	jobTimeout   time.Duration
 	retryBackoff time.Duration
 	runJob       func(context.Context, wmCaptureJob) error
+}
+
+func (w *wmCaptureWorker) queuedLocked() int {
+	return len(w.ingestQueue) + len(w.scoreQueue)
 }
 
 func (rt *Runtime) enqueueWMCaptureJob(job wmCaptureJob) bool {
@@ -101,17 +157,43 @@ func (rt *Runtime) enqueueWMCaptureJob(job wmCaptureJob) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.stopped {
-		return false
-	}
-	if job.kind != wmCaptureJobBarrier && len(w.queue) >= wmCaptureQueueCapacity {
-		log.Printf("worldmachine: capture worker queue full (%d); dropping %s job owner=%s computer=%s",
-			len(w.queue), job.kind, job.ownerID, job.computerID)
+		switch job.kind {
+		case wmCaptureJobScore:
+			w.counters.scoreDropped.Add(1)
+		case wmCaptureJobIngest:
+			w.counters.ingestDropped.Add(1)
+		}
 		return false
 	}
 	if job.arrivedAt.IsZero() {
 		job.arrivedAt = time.Now().UTC()
 	}
-	w.queue = append(w.queue, job)
+	switch job.kind {
+	case wmCaptureJobBarrier:
+		// A Flush barrier waits behind every score job already queued; the
+		// worker drains all queued ingest jobs ahead of it.
+		w.scoreQueue = append(w.scoreQueue, job)
+	case wmCaptureJobScore:
+		if len(w.scoreQueue) >= wmCaptureScoreQueueCapacity {
+			w.counters.scoreDropped.Add(1)
+			log.Printf("worldmachine: capture score queue full (%d); dropping score job owner=%s computer=%s",
+				len(w.scoreQueue), job.ownerID, job.computerID)
+			return false
+		}
+		w.scoreQueue = append(w.scoreQueue, job)
+		w.counters.scoreEnqueued.Add(1)
+		w.counters.scoreQueued.Add(1)
+	default:
+		if len(w.ingestQueue) >= wmCaptureQueueCapacity {
+			w.counters.ingestDropped.Add(1)
+			log.Printf("worldmachine: capture ingest queue full (%d); dropping ingest job owner=%s computer=%s",
+				len(w.ingestQueue), job.ownerID, job.computerID)
+			return false
+		}
+		w.ingestQueue = append(w.ingestQueue, job)
+		w.counters.ingestEnqueued.Add(1)
+		w.counters.ingestQueued.Add(1)
+	}
 	if !w.running {
 		if w.ctx == nil {
 			w.ctx, w.cancel = context.WithCancel(context.Background())
@@ -133,24 +215,45 @@ func (rt *Runtime) runWMCaptureWorker(ctx context.Context, done chan struct{}) {
 	w := &rt.wmCaptureWork
 	for {
 		w.mu.Lock()
-		if w.stopped || len(w.queue) == 0 {
+		if w.stopped || w.queuedLocked() == 0 {
 			if w.stopped {
-				for _, j := range w.queue {
+				for _, j := range w.ingestQueue {
 					if j.done != nil {
 						close(j.done)
 					}
 				}
-				w.queue = nil
+				for _, j := range w.scoreQueue {
+					if j.done != nil {
+						close(j.done)
+					}
+				}
+				w.ingestQueue, w.scoreQueue = nil, nil
+				w.counters.ingestQueued.Store(0)
+				w.counters.scoreQueued.Store(0)
 			}
 			w.running = false
 			w.mu.Unlock()
 			return
 		}
-		job := w.queue[0]
-		w.queue[0] = wmCaptureJob{}
-		w.queue = w.queue[1:]
-		if len(w.queue) == 0 {
-			w.queue = nil
+		var job wmCaptureJob
+		if len(w.ingestQueue) > 0 {
+			job = w.ingestQueue[0]
+			w.ingestQueue[0] = wmCaptureJob{}
+			w.ingestQueue = w.ingestQueue[1:]
+			if len(w.ingestQueue) == 0 {
+				w.ingestQueue = nil
+			}
+			w.counters.ingestQueued.Add(-1)
+		} else {
+			job = w.scoreQueue[0]
+			w.scoreQueue[0] = wmCaptureJob{}
+			w.scoreQueue = w.scoreQueue[1:]
+			if len(w.scoreQueue) == 0 {
+				w.scoreQueue = nil
+			}
+			if job.kind != wmCaptureJobBarrier {
+				w.counters.scoreQueued.Add(-1)
+			}
 		}
 		w.mu.Unlock()
 
@@ -257,12 +360,19 @@ func (rt *Runtime) stopWMCaptureWorker() {
 	w.stopped = true
 	cancel := w.cancel
 	if !w.running {
-		for _, j := range w.queue {
+		for _, j := range w.ingestQueue {
 			if j.done != nil {
 				close(j.done)
 			}
 		}
-		w.queue = nil
+		for _, j := range w.scoreQueue {
+			if j.done != nil {
+				close(j.done)
+			}
+		}
+		w.ingestQueue, w.scoreQueue = nil, nil
+		w.counters.ingestQueued.Store(0)
+		w.counters.scoreQueued.Store(0)
 	}
 	w.mu.Unlock()
 	if cancel != nil {
@@ -291,12 +401,12 @@ func (rt *Runtime) FlushWMCaptureQueue(ctx context.Context) error {
 		}
 		return nil
 	}
-	if !w.running && len(w.queue) == 0 {
+	if !w.running && w.queuedLocked() == 0 {
 		w.mu.Unlock()
 		return nil
 	}
 	barrier := make(chan struct{})
-	w.queue = append(w.queue, wmCaptureJob{kind: wmCaptureJobBarrier, done: barrier})
+	w.scoreQueue = append(w.scoreQueue, wmCaptureJob{kind: wmCaptureJobBarrier, done: barrier})
 	if !w.running {
 		if w.ctx == nil {
 			w.ctx, w.cancel = context.WithCancel(context.Background())
@@ -326,6 +436,7 @@ type wmCaptureReadState struct {
 	compressedSeen  map[string]bool
 	rawRead         map[string]bool
 	scored          map[string]bool
+	scoreQueued     map[string]bool
 	requiredSpotIDs map[string]bool
 	rawReadShare    float64
 	minRawReads     int
@@ -341,6 +452,7 @@ func (rt *Runtime) wmCaptureStateForRun(runID string) *wmCaptureReadState {
 		compressedSeen:  map[string]bool{},
 		rawRead:         map[string]bool{},
 		scored:          map[string]bool{},
+		scoreQueued:     map[string]bool{},
 		requiredSpotIDs: map[string]bool{},
 	})
 	return v.(*wmCaptureReadState)
@@ -828,6 +940,27 @@ func (rt *Runtime) RecordCaptureCompressionAudit(ctx context.Context, ownerID, c
 	return worldmachine.RecordTextureCaptureScore(wmCtx, wm, in)
 }
 
+// wmCaptureScoreDesk reports whether a raw capture read may enqueue
+// ScoreTextureVsCapture compression scoring: only the Texture (document
+// custodian) desk and a story research desk (research:<doc>). Management,
+// legacy management_task and non-story corpus reads never produce score jobs,
+// so a 200-capture management_task corpus read cannot flood the capture
+// worker queue.
+func wmCaptureScoreDesk(deskRole string, cellExec toolregistry.ExecutionContext) bool {
+	role := strings.TrimSpace(deskRole)
+	if deskmanifest.IsDocumentCustodian(role) {
+		return true
+	}
+	if role != deskmanifest.ResearcherName() {
+		return false
+	}
+	agentID := strings.TrimSpace(cellExec.AgentID)
+	if rec := cellExec.RunRecord; rec != nil && strings.TrimSpace(rec.AgentID) != "" {
+		agentID = strings.TrimSpace(rec.AgentID)
+	}
+	return deskmanifest.IsResearchInbox(agentID)
+}
+
 // observeCaptureEgressWorldMachine runs after a successful, gate-admitted
 // capture/corpus egress call. It tracks compressed-metadata views alongside raw
 // text reads synchronously in memory and enqueues eligible raw-text compression
@@ -841,6 +974,9 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 	case yaegikernel.ActionCorpusCaptures, yaegikernel.ActionSearchWireCorpus,
 		yaegikernel.ActionReadCapture, yaegikernel.ActionCorpusTexts:
 	default:
+		return
+	}
+	if !wmCaptureScoreDesk(deskRole, cellExec) {
 		return
 	}
 
@@ -986,24 +1122,37 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 	now := time.Now().UTC()
 	seenScoreCap := make(map[string]struct{}, min(len(items), wmCaptureMaxScorePerCall))
 	scoreInputs := make([]worldmachine.TextureCaptureScoreInput, 0, min(len(items), wmCaptureMaxScorePerCall))
+	queuedIDs := make([]string, 0, min(len(items), wmCaptureMaxScorePerCall))
 
 	for _, item := range items {
 		sawCompressed := false
 		isSpotCheck := false
+		alreadyQueued := false
 		if state != nil {
 			state.mu.Lock()
 			state.rawRead[item.captureID] = true
 			sawCompressed = state.compressedSeen[item.captureID]
 			isSpotCheck = state.requiredSpotIDs[item.captureID]
+			alreadyQueued = state.scoreQueued[item.captureID] || state.scored[item.captureID]
 			state.mu.Unlock()
 		}
-		if !item.eligible || len(scoreInputs) >= wmCaptureMaxScorePerCall {
+		if !item.eligible || alreadyQueued || len(scoreInputs) >= wmCaptureMaxScorePerCall {
 			continue
 		}
 		if _, dup := seenScoreCap[item.captureID]; dup {
 			continue
 		}
+		if state != nil {
+			state.mu.Lock()
+			if state.scoreQueued[item.captureID] || state.scored[item.captureID] {
+				state.mu.Unlock()
+				continue
+			}
+			state.scoreQueued[item.captureID] = true
+			state.mu.Unlock()
+		}
 		seenScoreCap[item.captureID] = struct{}{}
+		queuedIDs = append(queuedIDs, item.captureID)
 		scoreInputs = append(scoreInputs, worldmachine.TextureCaptureScoreInput{
 			ScorerDeskID: scorerID,
 			CaptureID:    item.captureID,
@@ -1018,14 +1167,22 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 	if len(scoreInputs) == 0 {
 		return
 	}
-	rt.enqueueWMCaptureJob(wmCaptureJob{
+	if !rt.enqueueWMCaptureJob(wmCaptureJob{
 		kind:       wmCaptureJobScore,
 		ownerID:    ownerID,
 		computerID: computerID,
 		runID:      runID,
 		scorerID:   scorerID,
 		scoreItems: scoreInputs,
-	})
+	}) && state != nil {
+		// A refused score job did not queue; release the per-run dedupe marks
+		// so a later read can try again instead of going unscored forever.
+		state.mu.Lock()
+		for _, id := range queuedIDs {
+			delete(state.scoreQueued, id)
+		}
+		state.mu.Unlock()
+	}
 }
 
 func (rt *Runtime) runWMCaptureScoreBatch(ctx context.Context, ownerID, computerID, runID, scorerID string, scoreItems []worldmachine.TextureCaptureScoreInput) error {

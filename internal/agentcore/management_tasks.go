@@ -23,8 +23,10 @@ import (
 // Management tasks (management delegation S2a,
 // docs/archive/reports/management-delegation-design-2026-10-14.md, round 2).
 //
-// Management hands capture intake to tasks with choir.Delegate. A task is a
-// run of profile management and role management_task, reading its own inbox
+// Management delegates only unrouted or residual capture intake to tasks with
+// choir.Delegate; fresh arrivals are routed to the Capture Desk and handled by
+// the Capture Router. A task is a run of profile management and role
+// management_task, reading its own inbox
 // (management-task:<id>) in its own desk session, sending outward as
 // management:<owner> with the task named in provenance, and ending with one
 // final Report the host mints. The parent never waits on a task: Delegate

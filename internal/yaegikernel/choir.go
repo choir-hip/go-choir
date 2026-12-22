@@ -1020,8 +1020,9 @@ func (s *ChoirScope) Decline(captureIDs any, reason string, req ...any) (string,
 	return strings.Join(refs, ","), nil
 }
 
-// Delegate hands capture intake to management tasks (management delegation
-// S2a, R2-14) and returns at once: nothing waits on a task. refs are the
+// Delegate hands only unrouted or residual capture intake to management
+// tasks (management delegation S2a, R2-14) and returns at once: nothing waits
+// on a task. refs are the
 // record ids of captures records from choir.Records(); grouping is
 // "per_record" (or "" or nil: one task per record) or a list of groups,
 // each a list of those record ids given to one task, at most

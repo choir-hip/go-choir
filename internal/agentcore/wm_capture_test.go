@@ -1081,7 +1081,7 @@ func TestWMCaptureAsyncQueueBatchPerformanceAndCleanStop(t *testing.T) {
 	}
 	rt.wmCaptureWork.mu.Lock()
 	runningAfterStop := rt.wmCaptureWork.running
-	queuedAfterStop := len(rt.wmCaptureWork.queue)
+	queuedAfterStop := len(rt.wmCaptureWork.ingestQueue) + len(rt.wmCaptureWork.scoreQueue)
 	rt.wmCaptureWork.mu.Unlock()
 	if runningAfterStop || queuedAfterStop != 0 {
 		t.Fatalf("WM capture worker leaked after Stop: running=%v queued=%d", runningAfterStop, queuedAfterStop)
