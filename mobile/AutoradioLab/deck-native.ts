@@ -4,7 +4,7 @@
 import { deckAck, deckAct, deckEnqueue, deckPlay, deckState, deckWipe } from '@choir/autoradio';
 import { NO_PLACE, type DeckEvent, type DeckItem, type DeckOp, type DeckPlace, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
 
-type PackageCall = (name: string, args: Record<string, unknown>) => Promise<unknown>;
+type PackageCall = (name: string, args: Record<string, unknown>, onAbsent?: () => void) => Promise<unknown>;
 
 const WHYS: readonly string[] = ['playing', 'paused_listener', 'paused_system', 'held_session', 'held_engine', 'stopped', 'empty'];
 const obj = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -48,8 +48,10 @@ export function contractDeck(raw: unknown): DeckState | undefined {
 // state source is the truth. The deck's other operations are fast (a player pause, a journal ack, a
 // wipe) and are waited for: their own answer is the state after the act, and a caller such as
 // "Keep listening" must not record the act before the deck has taken it.
-const packageDeck: PackageCall = async (name, args) => {
-  const sent = (call: Promise<unknown>): DeckState => { call.catch((e: unknown) => console.log(`deck: ${name} failed: ${e instanceof Error ? e.message : String(e)}`)); return EMPTY_STATE; };
+const isAbsent = (e: unknown): boolean => [(e as { name?: unknown } | null)?.name, (e as { code?: unknown } | null)?.code].includes('NotSupportedError')
+  || (e instanceof Error && e.message.endsWith('NotSupportedError'));
+const packageDeck: PackageCall = async (name, args, onAbsent) => {
+  const sent = (call: Promise<unknown>): DeckState => { call.catch((e: unknown) => { if (isAbsent(e)) onAbsent?.(); console.log(`deck: ${name} failed: ${e instanceof Error ? e.message : String(e)}`); }); return EMPTY_STATE; };
   switch (name) {
     case 'deckState': return deckState({ tick: num(args.tick) });
     case 'deckPlay': return sent(deckPlay(args as unknown as Parameters<typeof deckPlay>[0]));
@@ -68,16 +70,19 @@ export function deckPort(): DeckPort { return portForTest ? portForTest() : nati
 
 /** The deck port over the generated package functions. The injectable call is for tests; the app uses Exact's binding. */
 export function nativeDeck(call: PackageCall = packageDeck): DeckPort {
+  let unbound = false;          // no deck package on this host (Exact Web): nothing will ever play
   const send = async (name: string, args: Record<string, unknown> = {}): Promise<DeckState> => {
-    try { return readState(await call(name, args)); } catch (e) {
-      const absent = (e as { name?: unknown } | null)?.name === 'NotSupportedError' || (e as { code?: unknown } | null)?.code === 'NotSupportedError';
+    try { return readState(await call(name, args, () => { unbound = true; })); } catch (e) {      // a start is not waited for: its refusal comes back through the callback
+      const absent = isAbsent(e);
       if (name === 'deckState' && !absent) throw e;
+      if (absent) unbound = true;
       if (absent && name === 'deckPlay') console.log('deck: play asked and the deck package is not bound here: nothing plays');
       else if (!absent) console.log(`deck: ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
       return EMPTY_STATE;
     }
   };
   return {
+    absent: () => unbound,
     state: () => send('deckState', { tick: 0 }),
     play: (i) => send('deckPlay', { item: i }),
     enqueue: (i, at) => send('deckEnqueue', { item: i, at: at ?? -1 }),

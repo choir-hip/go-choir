@@ -124,6 +124,7 @@ component TransportDeck
     qv: QueueInfo
     tp: TakesPageInfo
     canSpeed: bool
+    inBrowser: bool
     speedShown: number
     radioPlay: action
     nextStory: action
@@ -159,7 +160,7 @@ component TransportDeck
           row min-height=44 padding="0px 6px" align-items="center" gap=6
             image "symbol:skip-next-fill" color=th.fg pointer-events="none"
             text "Next" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.fg
-      if rp.onAir == false and tp.state == "idle"
+      if rp.onAir == false and tp.state == "idle" and not inBrowser
         button press=takesDo("record", "") testId="radio-take-start" appearance="none" aria-label="Record a take"
           row min-height=44 padding="0px 6px" align-items="center" gap=6
             image "symbol:microphone" color=th.accent pointer-events="none"
@@ -206,6 +207,7 @@ component RadioPage
     pfront: PaperFront
     noNative: bool
     canSpeed: bool
+    inBrowser: bool
     playPublic: action
     playStory: action
     queueLater: action
@@ -364,7 +366,7 @@ component RadioPage
                             text liveCaption font-family=th.fontText font-size="-exact-body" line-height=1.42 color=th.fg line-clamp=3 flex=1 min-width=0 testId="radio-onair-sentence"
                           // 5. consistent stage footer: Take (always same spot on every entry) and Open episode on podcast clips
                           row align-items="center" justify-content="space-between" gap=8 width="100%" min-height=44 testId="radio-stage-footer"
-                            if tp.state == "idle"
+                            if tp.state == "idle" and not inBrowser
                               button press=takesDo("record", "") testId="radio-take-start" appearance="none" aria-label="Record a take"
                                 row min-height=44 align-items="center" gap=6
                                   image "symbol:microphone" color=th.accent pointer-events="none"

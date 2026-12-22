@@ -1,0 +1,75 @@
+#!/bin/sh
+# Build the Exact Web app (mobile/AutoradioLab) into a static site.
+#
+#   scripts/build-exact-web [--out DIR]                  the /exact/ site
+#   scripts/build-exact-web [--out DIR] --local ORIGIN   a site at / whose API is ORIGIN (scripts/exact-web-local)
+#
+# The build runs on a temporary copy of mobile/, so no tracked file is changed. The /exact/ build sets
+# host.web.base and drops the two Google sign-in grant lines (app.ts) from that copy only; it fails if
+# either line is not exactly as expected. EXACT2 names the Exact checkout.
+set -eu
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+EXACT2="${EXACT2:-/Users/wiz/Dev/go-choir/.lane/trees/qa-mac/mobile/.exact-src}"
+OUT="${TMPDIR:-/tmp}/choir-exact-web/dist"
+LOCAL=""
+die() { echo "build-exact-web: $*" >&2; exit 1; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out) [ $# -ge 2 ] || die "--out needs a directory"; OUT="$2"; shift 2 ;;
+    --local) [ $# -ge 2 ] || die "--local needs an origin"; LOCAL="$2"; shift 2 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+[ -f "$EXACT2/scripts/app-cli.mjs" ] || die "EXACT2=$EXACT2 is not an Exact checkout"
+case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
+mkdir -p "$(dirname "$OUT")"
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/build-exact-web.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+trap 'exit 130' INT TERM
+"$ROOT/mobile/scripts/gen-build-info.sh"
+mkdir -p "$WORK/mobile/AutoradioLab"
+rsync -a --exclude node_modules --exclude target --exclude 'dist*' --exclude .exact --exclude '*.xcframework' \
+  "$ROOT/mobile/AutoradioLab/" "$WORK/mobile/AutoradioLab/"
+for d in exact-package fixtures layouts themes; do cp -R "$ROOT/mobile/$d" "$WORK/mobile/$d"; done
+ln -s "$EXACT2" "$WORK/mobile/.exact-src"
+APP="$WORK/mobile/AutoradioLab"
+
+if [ -z "$LOCAL" ]; then
+  /usr/bin/python3 -I - "$APP" <<'PY'
+import json, pathlib, sys
+app = pathlib.Path(sys.argv[1])
+source = app / "app.ts"
+lines = source.read_text().split("\n")
+for grant in ("auth.session https://accounts.google.com", "auth.callback https://choir.news/app/shows"):
+    found = [i for i, line in enumerate(lines) if line == grant]
+    if len(found) != 1:
+        sys.exit(f"build-exact-web: expected exactly one line {grant!r} in app.ts, found {len(found)}; update scripts/build-exact-web")
+    del lines[found[0]]
+source.write_text("\n".join(lines))
+manifest = app / "app.json"
+data = json.loads(manifest.read_text())
+data["host"]["web"]["base"] = "/exact/"
+manifest.write_text(json.dumps(data, indent=2) + "\n")
+PY
+fi
+
+if [ -n "$LOCAL" ]; then
+  # the app's grants name only https: origins, so the local server's own origin needs one
+  /usr/bin/python3 -I - "$APP/app.ts" "$LOCAL" <<'PY'
+import pathlib, sys
+source = pathlib.Path(sys.argv[1])
+lines = source.read_text().split("\n")
+anchor = "net.fetch ${ORIGIN}"
+if lines.count(anchor) != 1:
+    sys.exit(f"build-exact-web: expected exactly one line {anchor!r} in app.ts; update scripts/build-exact-web")
+lines.insert(lines.index(anchor) + 1, "net.fetch " + sys.argv[2])
+source.write_text("\n".join(lines))
+PY
+fi
+
+cd "$APP"
+export EXACT2
+bun install >/dev/null
+API_BASE_URL="$LOCAL" bun exact.mjs web-build --out "$OUT"
+echo "build-exact-web: $OUT"

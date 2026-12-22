@@ -453,7 +453,9 @@ export async function radioPulse(storage: Store | undefined, native: NativeReade
   if (live && (halfSec !== r.beatHalfSec || clock.ms <= 0)) { r.beat += 1; r.beatHalfSec = halfSec; }
   r.pulses += 1;
   const awaitingWords = r.rt.wantsWords();
-  const writeDue = restored && !flagBusy(r, r.writeFlag) && (r.writer.wouldAsk() || posting || awaitingWords || frontDue(r));
+  // A host with no player (Exact Web) never gets the entry on air into a deck, so `needsWork` would stay true and hold after hold be sent: nothing there asks for a pump or a programme.
+  const noPlayer = r.rt.noPlayer();
+  const writeDue = restored && !flagBusy(r, r.writeFlag) && (posting || frontDue(r) || (!noPlayer && (r.writer.wouldAsk() || awaitingWords)));
   if (writeDue) r.writeFlag = { phase: 'due', at: flagNow(r) };            // marked by the pulse that calls for it: a pulse computed before the mutation's body starts cannot call for a second send (the gate closing cancels the first's pending `after`)
   r.lastRadioTick = radioTick;
   const dsSeq = st?.seq ?? r.rt.deckSeq();
@@ -463,7 +465,7 @@ export async function radioPulse(storage: Store | undefined, native: NativeReade
   const holdDoneThisTick = r.lastHoldDone !== undefined && r.lastHoldDone.sig === holdSig && r.lastHoldDone.dsSeq === dsSeq && (flagNow(r) - r.lastHoldDone.at < 500) && r.inbox.length === 0 && !startDue(r) && !r.rt.hasUnreadJournal();
   // Keep `hold: true` while `holdFlag` is still `due` for the SAME `holdKey` (`rpulse.tick|radioTick`): when `ds` or `rnote` resolves milliseconds after boot, flipping `hold` to `false` cancelled `holdKick`'s pending `after(1, holdNow)` and stalled cold launch for HOLD_DUE_STALE_MS (2 s+). Once `radioHold` starts (`phase: 'running'`) or `holdKey` advances, `hold` turns `false` so no duplicate hold is sent.
   const holdSameDue = holdBusy && r.holdFlag?.phase === 'due' && r.holdFlag.key === holdSig;
-  const holdDue = !holdDoneThisTick && (holdSameDue || (!holdBusy && (!restored || r.rt.needsWork() || r.inbox.length > 0 || startDue(r) || r.rt.placeDue())));
+  const holdDue = !holdDoneThisTick && (holdSameDue || (!holdBusy && (!restored || r.inbox.length > 0 || startDue(r) || (!noPlayer && (r.rt.needsWork() || r.rt.placeDue())))));
   if (holdDue && !holdSameDue) r.holdFlag = { phase: 'due', at: flagNow(r), key: holdSig };
   const out = { tick: r.tick, write: writeDue, hold: holdDue, live, beat: r.beat, slow: false, refused: rejectedDigest() !== '', refusalSeq: refusalSequence() };
   // Never arm the 5 s idle clock (`radioClockSlow`) before restore + startup are complete: only once started (or already on air) and genuinely idle/paused/locked.

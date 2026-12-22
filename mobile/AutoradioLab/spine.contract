@@ -43,6 +43,7 @@ members Autoradio
   derive canSpeed = nans.known and opAnswered(nans.all, nans.ops, "radioSpeed")
   derive canAsk = nans.known and opAnswered(nans.all, nans.ops, "choirAsk")
   derive canHandsFree = nans.known and opAnswered(nans.all, nans.ops, "choirHandsFreeToggle")
+  derive inBrowser = hpg.platform == "web"             // no native module: a take cannot be signed for or sent
   derive canTalkCancel = nans.known and opAnswered(nans.all, nans.ops, "choirTalkCancel")
   // Send is offered for a question only if something answers it; an address is opened by shared code whatever the module answers.
   derive sendOffered = canAsk or askUrl != ""

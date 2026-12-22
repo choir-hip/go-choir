@@ -27,6 +27,8 @@ export async function accountState(_tick: string, top = '', host = '', platform 
   // A build that cannot make a passkey says so, plainly, instead of offering a sign-in that fails: `platform` is exactPage().platform, `appId` this build's id (app-id.ts).
   const support = passkeySupport(appId, platform);
   const noPasskey = (): AccountView => view('noPasskey', support === 'android' ? WORDS.noPasskeyAndroid : WORDS.noPasskeyApp, '');
+  // Exact Web has no native module and offers no sign-in: no line and no action (a key already held still reads as signed in).
+  if (platform === 'web' && (k.state === 'absent' || k.state === 'unreadable')) return view('noSignIn', '', '');
   if (k.state === 'absent') return support ? noPasskey() : view('signedOut', top === 'radio:' ? WORDS.radioSignedOut : WORDS.signedOut, 'signIn');
   if (k.state === 'unreadable') return view('locked', WORDS.locked, '');
   if (rejectedDigest() !== '' && rejectedDigest() === k.digest) return support ? noPasskey() : view('rejected', WORDS.rejected, 'signIn');

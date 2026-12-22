@@ -6,6 +6,7 @@ import type { Storage } from './app.contract.d.ts';
 import { accountGeneration, nativeLater, writeCurrent } from './api.ts';
 import { note as noteRecent } from './recent-pages.ts';
 import { canonicalShows } from './shows-youtube-model.ts';
+import { launchRoute, onWeb, ROUTE_TOPIC, showRoute, takePoppedRoute } from './web-route.ts';
 
 export const PAGES_FILE = 'app:/data/open-pages-shared.json';
 export const RADIO = 'radio:';
@@ -27,6 +28,7 @@ export function kindOf(address: string): string {
     case 'radio': return 'radio'; case 'notebook': return 'notebook'; case 'paper': return 'paper'; case 'pub': case 'texture': return 'reader';
     case 'textures': return 'textures'; case 'file': return 'file'; case 'mail': return 'mail'; case 'mailbox': return 'mailbox'; case 'activity': return 'activity';
     case 'settings': return 'settings'; case 'lab': return 'lab'; case 'imported': return 'imported'; case 'doc': return 'doc'; case 'conversation': return 'conversation';
+    case 'choir-desk': return 'choir-desk';
     case 'shows': case 'podcasts': case 'podcast': case 'youtube': return 'podcast';          // one page host for Shows: the home, the podcast pages and a YouTube video
     case 'onboarding': return 'onboarding'; default: return 'unknown';
   }
@@ -35,6 +37,7 @@ export function defaultTitle(address: string): string {
   const rest = address.includes(':') ? address.slice(address.indexOf(':') + 1) : '';
   switch (address) {
     case 'radio:': return 'Autoradio'; case 'notebook:': return 'My notebook'; case 'paper:front': return 'Paper'; case 'textures:': return 'Textures'; case 'activity:': return 'Activity';
+    case 'choir-desk:': return 'Choir Desk';
     case 'settings:': case 'settings:root': return 'Settings'; case 'settings:voiceprint': return 'Your voice'; case 'lab:components': return 'Components'; case 'lab:trace': return 'Trace'; case 'conversation:': return 'Conversation';
     case 'onboarding:setup': return 'Make it yours'; case 'onboarding:edit': return 'My edition'; case 'mailbox:inbox': return 'Mail'; case 'shows:': case 'podcasts:': return 'Shows';
     case 'file:/': case 'file:': return 'Files'; case 'imported:': return 'Imported documents';
@@ -99,6 +102,12 @@ function validated(raw: unknown): { pages: Page[]; recency: string[] } {
   return { pages: out, recency: rec };
 }
 
+/** Open (or bring forward) the page an address names. */
+function openRoute(rawAddress: string): void {
+  const address = canonical(rawAddress);
+  openLocked({ address, kind: kindOf(address), title: defaultTitle(address), opener: recency[0] ?? '', pinned: false });
+}
+
 /** One read at a time (single flight): a second caller during the read waits for it. A wipe during the read drops its result and the caller reads again. */
 async function load(storage: Storage | undefined): Promise<void> {
   for (let tries = 0; !loaded && tries < 3; tries++) {
@@ -111,6 +120,8 @@ async function load(storage: Storage | undefined): Promise<void> {
         const v = validated(stored);
         pages = v.pages; recency = v.recency;
         openLocked(radioPage());                                           // every launch lands on the radio
+        const named = launchRoute();                                       // on the web, unless the address names a page (web-route.ts)
+        if (named !== null) openRoute(named);
         loaded = true;
       })().finally(() => { if (loading === p) loading = null; });
       loading = p;
@@ -154,6 +165,7 @@ export async function flushPages(): Promise<void> {
 function view(): PageList {
   const rows = recency.flatMap((a) => pages.filter((x) => x.address === a));
   const top = rows[0];
+  if (loaded) showRoute(top?.address ?? '');                                 // the web address follows the page in front
   return { rows, top: top?.address ?? '', topKind: top?.kind ?? '', topTitle: top?.title ?? '', count: pages.length };
 }
 
@@ -172,7 +184,14 @@ let mirrored = false;
 /** Read the set. The first read of a launch also hands the voice its facts. */
 export async function pagesView(storage: Storage | undefined): Promise<PageList> {
   const gen = accountGeneration();
+  // On the web the file is read on every ask, so the runtime watches it and a `popstate` can ask again (web-route.ts ROUTE_TOPIC).
+  if (onWeb() && storage) { try { await storage.fs.readFile(ROUTE_TOPIC); } catch { /* none kept yet */ } }
   await load(storage);
+  const named = loaded ? takePoppedRoute() : null;
+  if (named !== null && gen === accountGeneration()) {
+    openRoute(named);
+    await Promise.all([save(storage, gen), mirror(gen)]);
+  }
   if (!mirrored && gen === accountGeneration()) { mirrored = true; await mirror(gen); }
   return view();
 }

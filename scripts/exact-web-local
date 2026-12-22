@@ -1,0 +1,138 @@
+#!/usr/bin/env -S python3 -I
+"""Play the Exact Web app on this machine.
+
+Builds mobile/AutoradioLab for the web with its API at this server, serves it, and relays public GET
+requests under /api/ to https://choir.news. Nothing else is relayed: other methods are refused with 405,
+other paths with 403, and no cookie or authorization header is sent on.
+
+  scripts/exact-web-local [--port 8765] [--site DIR]   (--site serves an existing build)
+"""
+import argparse, http.server, mimetypes, os, pathlib, shutil, subprocess, sys, tempfile, urllib.error, urllib.parse, urllib.request
+
+UPSTREAM = "https://choir.news"
+PUBLIC_PATHS = {
+    "/api/platform/publications/front",
+    "/api/platform/publications/resolve",
+    "/api/platform/publications/related",
+    "/api/platform/podcast-clips",
+    "/api/platform/podcast-feeds",
+    "/api/platform/podcast-popular",
+}
+PUBLIC_PREFIXES = ("/api/platform/images/", "/api/platform/distribution/cards/")
+for suffix, kind in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".wasm", "application/wasm")):
+    mimetypes.add_type(kind, suffix)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
+def public(path):
+    decoded = urllib.parse.unquote(path)
+    if ".." in decoded or "\\" in decoded:
+        return False
+    return path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
+
+
+def is_api(path):
+    decoded = urllib.parse.unquote(path)
+    return decoded == "/api" or decoded.startswith("/api/")
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    site = None
+
+    def reply(self, status, kind, body, extra=()):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in extra:
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def refuse(self, status, why, extra=()):
+        self.reply(status, "text/plain; charset=utf-8", (why + "\n").encode(), extra)
+
+    def not_allowed(self):
+        self.close_connection = True          # a request body is never read
+        self.refuse(405, "only GET is served here", [("Allow", "GET")])
+
+    do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = not_allowed
+
+    def do_HEAD(self):
+        if is_api(urllib.parse.urlsplit(self.path).path):
+            return self.not_allowed()
+        self.do_GET()
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        if is_api(url.path):
+            return self.relay(url)
+        root = self.site
+        target = (root / urllib.parse.unquote(url.path).lstrip("/")).resolve()
+        if target != root and root not in target.parents:
+            return self.refuse(404, "not found")
+        if target == root:
+            target = root / "index.html"
+        if not target.is_file():
+            if pathlib.PurePosixPath(url.path).suffix and not url.path.startswith(("/p/", "/pub/")):
+                return self.refuse(404, "not found")
+            target = root / "shell.html"      # a page address: the app draws it
+        self.reply(200, mimetypes.guess_type(target.name)[0] or "application/octet-stream", target.read_bytes())
+
+    def relay(self, url):
+        if not public(url.path):
+            return self.refuse(403, "not a public read")
+        target = UPSTREAM + url.path + ("?" + url.query if url.query else "")
+        request = urllib.request.Request(target, headers={"Accept": self.headers.get("Accept", "*/*"), "User-Agent": "exact-web-local"})
+        try:
+            with OPENER.open(request, timeout=30) as answer:
+                status, headers, body = answer.status, answer.headers, answer.read()
+        except urllib.error.HTTPError as error:
+            status, headers, body = error.code, error.headers, error.read()
+        except OSError as error:
+            return self.refuse(502, f"choir.news did not answer: {error}")
+        self.reply(status, headers.get("Content-Type", "application/octet-stream"), body)
+
+    def log_request(self, code="-", size="-"):
+        if is_api(urllib.parse.urlsplit(self.path).path) or (isinstance(code, int) and code >= 400):
+            sys.stderr.write(f"exact-web-local: {self.command} {self.path} {int(code)}\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--site", help="serve this build instead of building one")
+    args = parser.parse_args()
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)   # taken first: a busy port fails before the build
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    work = None
+    try:
+        if args.site:
+            Handler.site = pathlib.Path(args.site).resolve()
+        else:
+            work = tempfile.mkdtemp(prefix="exact-web-local.")
+            build = pathlib.Path(__file__).resolve().parent / "build-exact-web"
+            subprocess.run([str(build), "--out", os.path.join(work, "site"), "--local", origin], check=True)
+            Handler.site = pathlib.Path(work, "site").resolve()
+        if not (Handler.site / "shell.html").is_file():
+            sys.exit(f"exact-web-local: {Handler.site} holds no web build")
+        print(f"exact-web-local: {origin}/  and  {origin}/p/choir-desk  (Ctrl-C stops)", flush=True)
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

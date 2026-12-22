@@ -261,7 +261,7 @@ export type DeskRoute =
   | { kind: 'window'; address: string }
   | { kind: 'notfound'; address: '' };
 
-export const SAFE_PAGE_KINDS = ['radio', 'paper', 'textures', 'file', 'mailbox', 'settings', 'shows', 'notebook', 'takes', 'reader', 'imported'] as const;
+export const SAFE_PAGE_KINDS = ['radio', 'paper', 'textures', 'file', 'mailbox', 'settings', 'shows', 'notebook', 'takes', 'reader', 'imported', 'choir-desk'] as const;
 const SAFE_PAGE_KIND_SET = new Set<string>(SAFE_PAGE_KINDS);
 
 const notFound = (): DeskRoute => ({ kind: 'notfound', address: '' });

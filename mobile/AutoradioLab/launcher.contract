@@ -176,6 +176,10 @@ component Launcher
                 KeyGlyph(slug="imported", name="Imported documents", address="imported:", cols=3)
                 KeyGlyph(slug="podcasts", name="Shows", address="shows:", cols=3)           // the old Podcasts square: same slot, glyph and test id (place-podcasts); `podcasts:` still resolves to shows:
                 KeyGlyph(slug="settings", name="Settings", address="settings:root", cols=3)
+            // the desk, one tap from the menu on every width (owner, 2026-12-22)
+            GlassWell(testId="launcher-desk-card", minHeight=0)
+              column width="100%" padding="4px 14px" box-sizing="border-box" gap=0
+                PlaceRow(slug="choir-desk", name="Choir Desk", address="choir-desk:", line="The campaign, the paper and the plan")
             CeramicOrnament()
             SectionHeader(label="Open pages, recent first")
             GlassWell(testId="launcher-deck-card", minHeight=0)

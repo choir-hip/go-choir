@@ -1,0 +1,173 @@
+// The Choir Desk's data contract, `choir.desk.snapshot.v0` (docs/design/choir-desk-rlm-api-v0-2026-12-22.md): the shape a future desk RLM
+// serves and the shape choir-desk.ts answers. Numbers not measured are -1, text not known is "". A field is added here and nowhere else.
+
+shape ChoirMeta
+  generatedAt: string
+  repoHead: string
+  deploySha: string
+  paperSha: string
+  appStoreVersion: string
+  nativeCeiling: string
+
+shape ChoirBottleneck
+  title: string
+  status: string
+  slice: string
+  detail: string
+
+shape ChoirPaper
+  measured: bool
+  healthStatus: string
+  httpStatus: number
+  oomKills: number
+  rssGiB: number
+  memAvailGiB: number
+  newestStoryMin: number
+  readPoolWaitMs: number
+  openAlerts: string[]
+  reasons: string[]
+  bottlenecks: ChoirBottleneck[]
+
+shape ChoirStation
+  id: string
+  level: string
+  category: string
+  status: string
+  tone: string
+  name: string
+  summary: string
+  done: string
+  inflight: string
+  next: string
+
+shape ChoirRelease
+  version: string
+  title: string
+  client: string
+  platform: string
+  status: string
+
+shape ChoirCampaign
+  focus: string
+  stations: ChoirStation[]
+  releases: ChoirRelease[]
+
+shape ChoirStroke
+  name: string
+  rule: string
+  wiring: string
+  invariant: string
+
+shape ChoirLaw
+  id: string
+  name: string
+  rule: string
+  status: string
+
+shape ChoirClaim
+  id: string
+  p: number
+  status: string
+  outcome: string
+  brier: number
+  summary: string
+
+shape ChoirCalibration
+  settledCount: number
+  openCount: number
+  meanBrier: number
+  recentClaims: ChoirClaim[]
+
+shape ChoirLearning
+  strokes: ChoirStroke[]
+  worldMachineLaws: ChoirLaw[]
+  calibration: ChoirCalibration
+
+shape ChoirStage
+  phase: string
+  name: string
+  detail: string
+
+shape ChoirSlice
+  id: string
+  title: string
+  status: string
+  detail: string
+
+shape ChoirDeletion
+  path: string
+  replacement: string
+  status: string
+
+shape ChoirArchitecture
+  pipelineStages: ChoirStage[]
+  slices: ChoirSlice[]
+  deletions: ChoirDeletion[]
+
+shape ChoirDoc
+  path: string
+  title: string
+  standing: string
+  role: string
+  summary: string
+
+shape ChoirDocs
+  items: ChoirDoc[]
+
+shape ChoirTerm
+  word: string
+  today: string
+  wanted: string
+
+shape ChoirProductStep
+  name: string
+  detail: string
+
+shape ChoirLevel
+  level: string
+  name: string
+  detail: string
+
+shape ChoirBigPicture
+  ontology: ChoirTerm[]
+  sequence: ChoirProductStep[]
+  levels: ChoirLevel[]
+
+shape ChoirStory
+  title: string
+  dek: string
+  section: string
+  updatedAt: string
+  sources: number
+  route: string
+
+// source: "live" (read just now), "cached" (the last live read, this one failed), "snapshot" (shipped with the data) or "empty".
+shape ChoirFront
+  source: string
+  status: string
+  stories: ChoirStory[]
+
+shape ChoirDeskSnapshot
+  schemaVersion: string
+  meta: ChoirMeta
+  paper: ChoirPaper
+  campaign: ChoirCampaign
+  learning: ChoirLearning
+  architecture: ChoirArchitecture
+  docs: ChoirDocs
+  bigPicture: ChoirBigPicture
+  liveFront: ChoirFront
+
+shape ChoirKpi
+  id: string
+  label: string
+  value: string
+  tone: string
+
+// What the page reads: the snapshot (its stations filtered), where it came from and the figures derived from it.
+shape ChoirDeskView
+  origin: string
+  note: string
+  kpis: ChoirKpi[]
+  recentBrier: number
+  snapshot: ChoirDeskSnapshot

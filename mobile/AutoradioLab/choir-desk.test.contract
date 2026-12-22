@@ -1,0 +1,35 @@
+// The Choir Desk opens from the menu and switches its five views, with every fetch failing (the shipped snapshot answers).
+test "the desk opens from the menu, offline, and shows its five views"
+  clock data
+  fail fetch "http"
+  tap "bar-mark"
+  clock settle
+  tap "place-choir-desk"
+  clock data
+  clock settle
+  expect tree has "choir-desk"
+  expect tree has "choir-desk-overview"
+  expect tree has "choir-desk-kpi-health"
+  expect tree has "choir-desk-origin"
+  tap "choir-desk-tab-campaign"
+  clock settle
+  expect tree has "choir-desk-station-K9"
+  expect tree missing "choir-desk-station-more-K9"
+  tap "choir-desk-station-K9"
+  clock settle
+  expect tree has "choir-desk-station-more-K9"
+  tap "choir-desk-filter-media"
+  clock data
+  clock settle
+  expect tree has "choir-desk-station-K20"
+  expect tree missing "choir-desk-station-K9"
+  tap "choir-desk-tab-learning"
+  clock settle
+  expect tree has "choir-desk-stroke-Forecast"
+  expect tree has "choir-desk-law-L9"
+  tap "choir-desk-tab-architecture"
+  clock settle
+  expect tree has "choir-desk-architecture"
+  tap "choir-desk-tab-docs"
+  clock settle
+  expect tree has "choir-desk-docs"

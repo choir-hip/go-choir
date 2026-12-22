@@ -81,6 +81,8 @@ export const DECK_HELD_MAX = 100;
 
 /** The port shared code drives the deck through. The real one calls the package's names; a test passes a fake. */
 export type DeckPort = {
+  /** True once a call found no deck package on this host: nothing will ever play. */
+  absent?(): boolean;
   state(): Promise<DeckState>;
   /** Play this item now, cutting what is playing (its end is "replaced"). */
   play(item: DeckItem): Promise<DeckState>;

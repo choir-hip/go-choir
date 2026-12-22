@@ -29,7 +29,7 @@ describe('accountState on a build that cannot make passkeys', () => {
     expect(droid).toMatchObject({ state: 'noPasskey', action: '' }); expect(droid.message).toBe(WORDS.noPasskeyAndroid);
     expect(await accountState('', '', 'native', 'android', 'news.choir.autoradio.lab.one')).toMatchObject({ state: 'signedOut', action: 'signIn' });
     expect(await accountState('', '', 'native', 'ios', 'news.choir.autoradio.lab.one')).toMatchObject({ state: 'signedOut', action: 'signIn' });
-    expect(await accountState('', '', 'native', 'web', 'news.choir.autoradio.lab')).toMatchObject({ state: 'signedOut', action: 'signIn' });
+    expect(await accountState('', '', 'native', 'web', 'news.choir.autoradio.lab')).toMatchObject({ state: 'noSignIn', message: '', action: '' });      // web offers no sign-in
     reply = { state: 'present' };                                                       // a key already here is still a signed-in app
     expect((await accountState('', '', 'native', 'ios', 'news.choir.autoradio.lab')).state).toBe('signedIn');
   });
