@@ -132,6 +132,12 @@ func makeEdge(fromID, toID string, kind objectgraph.EdgeKind, meta map[string]an
 }
 
 func (s *Store) commitConditional(ctx context.Context, conditions []objectgraph.ObjectCondition, batch objectgraph.Batch) error {
+	commitObserverMu.RLock()
+	observer := commitObserver
+	commitObserverMu.RUnlock()
+	if observer != nil {
+		observer(s.scope, len(conditions), len(batch.Objects), len(batch.Edges))
+	}
 	if s.cache != nil {
 		lock := s.cache.writeLock(s.scope)
 		lock.Lock()
@@ -152,6 +158,22 @@ func (s *Store) commitConditional(ctx context.Context, conditions []objectgraph.
 	}
 	return err
 }
+
+// SetCommitObserverForTests installs a best-effort observer called on every
+// conditional world-machine commit attempt (success or conflict), and returns
+// the previous observer so a test can restore it. It is a test seam only.
+func SetCommitObserverForTests(fn func(scope Scope, conditions, objects, edges int)) func(scope Scope, conditions, objects, edges int) {
+	commitObserverMu.Lock()
+	defer commitObserverMu.Unlock()
+	prev := commitObserver
+	commitObserver = fn
+	return prev
+}
+
+var (
+	commitObserverMu sync.RWMutex
+	commitObserver   func(scope Scope, conditions, objects, edges int)
+)
 
 // Snapshot reads all stored world-machine relations in this scope. On SQLStore
 // this runs inside a single serializable read transaction via ReadObjectSnapshot.

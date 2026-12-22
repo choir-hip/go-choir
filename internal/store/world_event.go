@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/outlet"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
 
 // The event layer's V1 (docs/reports/event-layer-at-ingestion-design-
@@ -56,12 +58,21 @@ type EventMembership struct {
 	// Outlet is the publisher's key (internal/outlet); Origin, when set,
 	// is the wire service the capture carries ("wire:reuters"), which
 	// counts once however many outlets carry it.
-	Outlet      string    `json:"outlet,omitempty"`
-	Origin      string    `json:"origin,omitempty"`
-	URL         string    `json:"url,omitempty"`
-	Title       string    `json:"title,omitempty"`
-	SourceID    string    `json:"source_id,omitempty"`
-	CapturedAt  time.Time `json:"captured_at"`
+	Outlet     string    `json:"outlet,omitempty"`
+	Origin     string    `json:"origin,omitempty"`
+	URL        string    `json:"url,omitempty"`
+	Title      string    `json:"title,omitempty"`
+	SourceID   string    `json:"source_id,omitempty"`
+	CapturedAt time.Time `json:"captured_at"`
+	// ArrivalRecordID is the capture arrival record that committed this
+	// capture (a source schedule's poll). Optional and additive: empty for a
+	// research read or an unmapped neighbour capture adopted by a join.
+	ArrivalRecordID string `json:"arrival_record_id,omitempty"`
+	// Research marks a capture a research desk read (choir.Read) or polled,
+	// not one a source schedule captured; SourceDocID names the story that
+	// research served when known. Optional and additive.
+	Research    bool      `json:"research,omitempty"`
+	SourceDocID string    `json:"source_doc_id,omitempty"`
 	Model       string    `json:"model,omitempty"`
 	InputTokens int       `json:"input_tokens,omitempty"`
 	CostUSD     float64   `json:"cost_usd,omitempty"`
@@ -214,18 +225,57 @@ func (s *Store) listRecentOwned(ctx context.Context, kind objectgraph.ObjectKind
 	return nil
 }
 
+// StrictPublisherKey resolves the independent external publisher key for a
+// capture strictly through outlet.PublisherKey, rejecting choir-owned hosts,
+// aggregators, shorteners, proxies and platforms (Law L9). It mirrors
+// agentcore's wmCapturePublisherKey.
+func StrictPublisherKey(rawURL, fallbackOutlet string) string {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL != "" {
+		if worldmachine.IsChoirOwnedHost(rawURL) {
+			return ""
+		}
+		key, _ := outlet.PublisherKey(rawURL)
+		if key == "" || worldmachine.IsChoirOwnedHost(key) {
+			return ""
+		}
+		return key
+	}
+	fallback := strings.TrimSpace(fallbackOutlet)
+	if fallback == "" {
+		return ""
+	}
+	candidate := fallback
+	if !strings.Contains(candidate, "://") {
+		candidate = "https://" + candidate
+	}
+	if worldmachine.IsChoirOwnedHost(candidate) {
+		return ""
+	}
+	key, _ := outlet.PublisherKey(candidate)
+	if key == "" || worldmachine.IsChoirOwnedHost(key) {
+		return ""
+	}
+	return key
+}
+
 // CountedOrigin is what a membership adds to its event's corroboration:
-// its wire origin, else its outlet, and nothing for a tentative member or a
-// capture of no outlet. Corroboration is at least two distinct counted
-// origins. The event index and corpus search both count by it.
+// its wire origin, else its strict publisher key, and nothing for a tentative
+// member or a capture naming no independent publisher (a choir-owned host,
+// aggregator, shortener, proxy or platform). Corroboration is at least two
+// distinct counted origins. The event index and corpus search both count by it.
 func (m EventMembership) CountedOrigin() string {
-	if m.Tentative || strings.TrimSpace(m.Outlet) == "" {
+	if m.Tentative {
+		return ""
+	}
+	publisher := StrictPublisherKey(m.URL, m.Outlet)
+	if publisher == "" {
 		return ""
 	}
 	if o := strings.TrimSpace(m.Origin); o != "" {
 		return o
 	}
-	return strings.TrimSpace(m.Outlet)
+	return publisher
 }
 
 // EventMinOrigins is how many distinct counted origins corroborate an event.

@@ -3,21 +3,26 @@ package agentcore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"net"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/eventid"
 	"github.com/yusefmosiah/go-choir/internal/jevbudget"
 	"github.com/yusefmosiah/go-choir/internal/jevrecord"
-	"github.com/yusefmosiah/go-choir/internal/outlet"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/researchtools"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/toolregistry"
+	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
 // The event layer's V1 (docs/reports/event-layer-at-ingestion-design-
@@ -40,6 +45,34 @@ var (
 	// eventNeighboursTimeout bounds the one neighbours request of a flush; its
 	// answer is a shortlist, never a reason to hold the flush.
 	eventNeighboursTimeout = 40 * time.Second
+	// eventPeerMetaTimeout bounds the metadata read for unmapped neighbours.
+	eventPeerMetaTimeout = 20 * time.Second
+	// eventRetryBackoff is the wait before a transient Jev failure's captures
+	// are asked again in the live process (Law L6: memory only, never a crash
+	// resumer).
+	eventRetryBackoff = 5 * time.Second
+)
+
+const (
+	// eventMaxRetries bounds how many times a capture whose Jev call failed on
+	// a transient dial/transport/5xx/refusal error is re-queued in this live
+	// process. The counter lives only in memory.
+	eventMaxRetries = 3
+	// eventPeerChoices bounds the unmapped nearest-capture neighbours offered
+	// as joinable peer captures to one capture's question.
+	eventPeerChoices = 3
+	// eventPeerMetaBatch is how many capture ids one metadata request names;
+	// eventPeerMetaMax bounds the metadata reads of one flush.
+	eventPeerMetaBatch = 200
+	eventPeerMetaMax   = 200
+	// eventPeerLeadMax bounds the bounded ReadCapture lead reads of one flush.
+	// Every offered peer has its lead in Item.Summary before wireOrigin, and a
+	// peer whose lead cannot be read is never offered or joined (fail closed).
+	eventPeerLeadMax = 24
+	// eventPeerLeadReadChars requests enough leading blocks (2000 chars) so a
+	// short byline or caption block 0 never hides a wire dateline in block 1;
+	// eventPeerInputFromRead still clips the extracted summary to eventSummaryRunes.
+	eventPeerLeadReadChars = 2000
 )
 
 const (
@@ -93,6 +126,12 @@ type eventInput struct {
 	// Research is true for a page a research desk read (choir.Read) or polled,
 	// not one a source schedule captured.
 	Research bool
+	// ArrivalRecordID is the capture arrival record a source poll committed.
+	ArrivalRecordID string
+	// SourceDocID is the story a research read served, when known.
+	SourceDocID string
+	// Retries is the in-memory transient-failure retry count (never persisted).
+	Retries int
 }
 
 // eventResolveReport is what one resolution did.
@@ -118,6 +157,9 @@ type eventResolveReport struct {
 	ShortRecent    int
 	vectorEvents   map[string]bool
 	vectorOnlyEvts map[string]bool
+	// Retryable are the captures whose chunk failed transiently and may be
+	// re-queued once inside the live process by drainEventQueue.
+	Retryable []eventInput
 }
 
 // eventSummary is an event as the index holds it.
@@ -156,6 +198,34 @@ type eventView struct {
 
 func (v *eventView) corroborated() bool { return len(v.origins) >= store.EventMinOrigins }
 
+// eventMembershipPublisher is the strict Law L9 publisher key of a membership:
+// a choir-owned host, aggregator, shortener, proxy/platform or bare wire tag
+// names no independent publisher. It reads the capture URL first and only
+// falls back to a stored outlet string when the URL is empty, so already
+// stored outlet.Of keys (choir.news, ycombinator.com, t.me/...) are recounted
+// strictly too.
+func eventMembershipPublisher(m store.EventMembership) string {
+	if m.Tentative {
+		return ""
+	}
+	return store.StrictPublisherKey(m.URL, m.Outlet)
+}
+
+// eventMembershipCountedOrigin is what one membership contributes to its
+// event's corroboration after strict recounting: its wire origin (one origin
+// however many outlets carry it), else its strict publisher key.
+func eventMembershipCountedOrigin(m store.EventMembership) (publisher, origin string) {
+	publisher = eventMembershipPublisher(m)
+	if publisher == "" {
+		return "", ""
+	}
+	origin = strings.TrimSpace(m.Origin)
+	if origin == "" {
+		origin = publisher
+	}
+	return publisher, origin
+}
+
 func (v *eventView) apply(m store.EventMembership) {
 	if m.CapturedAt.After(v.last) {
 		v.last = m.CapturedAt
@@ -168,9 +238,9 @@ func (v *eventView) apply(m store.EventMembership) {
 	v.members++
 	v.titles = append(v.titles, m.Title)
 	v.captures = append(v.captures, m.CaptureID)
-	if origin := m.CountedOrigin(); origin != "" {
+	if publisher, origin := eventMembershipCountedOrigin(m); origin != "" {
 		was := v.corroborated()
-		v.outlets[m.Outlet] = true
+		v.outlets[publisher] = true
 		v.origins[origin] = true
 		if !was && v.corroborated() {
 			v.corroboratedAt = m.ResolvedAt
@@ -203,6 +273,10 @@ type eventQueue struct {
 	items    []eventInput
 	timer    *time.Timer
 	inFlight bool // one flush at a time drains the queue, in order
+	// retry holds captures whose Jev call failed transiently, waiting for the
+	// bounded in-process retry timer (memory only; never resumed at boot).
+	retry      []eventInput
+	retryTimer *time.Timer
 }
 
 // eventLayer is the runtime's event-layer state.
@@ -262,9 +336,11 @@ func (idx *eventIndex) loadLocked(ctx context.Context, s *store.Store, ownerID, 
 	// outlet stands in for it.
 	for _, v := range idx.events {
 		if v.members == 0 && v.ev.OpenedOutlet != "" {
-			v.members = 1
-			v.outlets[v.ev.OpenedOutlet] = true
-			v.origins[v.ev.OpenedOutlet] = true
+			if pub := wmCapturePublisherKey("", v.ev.OpenedOutlet); pub != "" {
+				v.members = 1
+				v.outlets[pub] = true
+				v.origins[pub] = true
+			}
 		}
 	}
 	idx.loaded = true
@@ -344,8 +420,8 @@ func (rt *Runtime) resolveEvents(ctx context.Context, ownerID, computerID string
 		return report, err
 	}
 	report.vec = rt.eventNeighbours(ctx, ownerID, computerID, waiting)
+	rt.eventFetchUnmappedPeers(ctx, ownerID, computerID, idx, waiting, report.vec)
 	idx.mu.Lock()
-	defer idx.mu.Unlock()
 	pending := eventPendingLocked(idx, inputs)
 	report.Queued = len(pending)
 	for _, in := range pending {
@@ -387,7 +463,8 @@ func (rt *Runtime) resolveEvents(ctx context.Context, ownerID, computerID string
 	// Each call has its own deadline, so a long flush never starves the chunks
 	// behind it. A chunk whose call fails is asked again and halved
 	// (resolveEventChunkAt, jev_failure.go); what still fails leaves its
-	// captures unresolved (counted in report.Unresolved, not retried again).
+	// captures unresolved (counted in report.Unresolved, and transient
+	// failures are also named in report.Retryable for a bounded live retry).
 	// The retries, their backoff and the halves run while resolveEvents holds
 	// idx.mu, so a failing flush holds the index for up to eight calls a
 	// chunk (a dial failure ends a chunk's calls at once, jevTransportDown); only eventSummary readers wait on it, and the work is the flush's
@@ -399,7 +476,395 @@ func (rt *Runtime) resolveEvents(ctx context.Context, ownerID, computerID string
 		rt.resolveEventChunk(chunkCtx, idx, ownerID, computerID, chunk, &report)
 		cancel()
 	}
+	touched := eventTouchedForShadow(idx, report)
+	idx.mu.Unlock()
+	rt.logEventShadowRoutes(ctx, ownerID, computerID, touched)
 	return report, nil
+}
+
+// eventFetchUnmappedPeers reads bounded capture metadata for the nearest
+// neighbour captures that map to no event yet, so their questions can offer
+// them as joinable peer captures in the same single Jev call. The read is
+// best-effort and never fails the flush.
+func (rt *Runtime) eventFetchUnmappedPeers(ctx context.Context, ownerID, computerID string, idx *eventIndex, waiting []eventInput, vec *eventVectors) {
+	if vec == nil || vec.Unavailable != "" || len(waiting) == 0 {
+		return
+	}
+	pending := map[string]bool{}
+	for _, in := range waiting {
+		if id := strings.TrimSpace(in.Item.CaptureID); id != "" {
+			pending[id] = true
+		}
+	}
+	idx.mu.Lock()
+	seen := map[string]bool{}
+	var need []string
+	for _, in := range waiting {
+		id := strings.TrimSpace(in.Item.CaptureID)
+		for _, nid := range vec.nearOf(id) {
+			nid = strings.TrimSpace(nid)
+			if nid == "" || nid == id || pending[nid] || seen[nid] {
+				continue
+			}
+			if idx.byCapture[nid] != "" {
+				continue
+			}
+			seen[nid] = true
+			need = append(need, nid)
+			if len(need) >= eventPeerMetaMax {
+				break
+			}
+		}
+		if len(need) >= eventPeerMetaMax {
+			break
+		}
+	}
+	idx.mu.Unlock()
+	if len(need) == 0 {
+		return
+	}
+	vec.peers = rt.fetchEventPeerMeta(ctx, ownerID, computerID, need)
+}
+
+func parseEventCaptureTime(vals ...string) time.Time {
+	for _, v := range vals {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+			if t, err := time.Parse(layout, v); err == nil {
+				return t.UTC()
+			}
+		}
+	}
+	return time.Time{}
+}
+
+func eventInputFromWebCaptureMetadata(id string, meta objectgraph.WebCaptureMetadata) eventInput {
+	id = strings.TrimSpace(id)
+	url := firstNonEmpty(strings.TrimSpace(meta.URL), strings.TrimSpace(meta.CanonicalURL))
+	sourceID := strings.TrimSpace(meta.SourceID)
+	at := parseEventCaptureTime(meta.PublishedAt, meta.FetchedAt)
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	return eventInput{
+		Item: sourcegraph.CapturedItem{
+			CaptureID: id, Title: strings.TrimSpace(meta.Title), URL: url,
+			Language: strings.TrimSpace(meta.Language), PublishedAt: strings.TrimSpace(meta.PublishedAt),
+		},
+		SourceID: sourceID,
+		At:       at,
+		Research: sourceID == sourcegraph.ReadSourceID,
+	}
+}
+
+// eventPeerInputFromRead parses one bounded ReadCapture payload into a peer
+// eventInput with its lead in Item.Summary (body text, else the joined
+// non-heading blocks, clipped to eventSummaryRunes). ok is false when the
+// payload has no readable lead, so an unread peer is never offered or joined.
+func eventPeerInputFromRead(id string, raw json.RawMessage) (eventInput, bool) {
+	id = strings.TrimSpace(id)
+	var got struct {
+		URL         string `json:"url"`
+		Title       string `json:"title"`
+		SourceID    string `json:"source_id"`
+		PublishedAt string `json:"published_at"`
+		FetchedAt   string `json:"fetched_at"`
+		Body        string `json:"body"`
+		Blocks      []struct {
+			Kind string `json:"kind"`
+			Text string `json:"text"`
+		} `json:"blocks"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return eventInput{}, false
+	}
+	summary := strings.TrimSpace(got.Body)
+	if summary == "" {
+		var parts []string
+		for _, b := range got.Blocks {
+			if strings.EqualFold(strings.TrimSpace(b.Kind), "heading") {
+				continue
+			}
+			t := strings.Join(strings.Fields(b.Text), " ")
+			if t == "" {
+				continue
+			}
+			parts = append(parts, t)
+			if len([]rune(strings.Join(parts, " "))) >= eventSummaryRunes {
+				break
+			}
+		}
+		summary = strings.Join(parts, " ")
+	}
+	summary = intakeClip(summary, eventSummaryRunes)
+	if strings.TrimSpace(summary) == "" {
+		return eventInput{}, false
+	}
+	sourceID := strings.TrimSpace(got.SourceID)
+	return eventInput{
+		Item: sourcegraph.CapturedItem{
+			CaptureID: id, Title: strings.TrimSpace(got.Title),
+			URL: strings.TrimSpace(got.URL), Summary: summary,
+		},
+		SourceID: sourceID,
+		At:       parseEventCaptureTime(got.PublishedAt, got.FetchedAt),
+		Research: sourceID == sourcegraph.ReadSourceID,
+	}, true
+}
+
+// fetchEventPeerMeta reads metadata and a bounded lead for unmapped neighbour
+// captures: one corpusd capture-search request per batch when the sink offers
+// it, else one bounded ReadCapture per capture. Every offered peer's bounded
+// lead (at most eventPeerLeadMax reads a flush) is in Item.Summary before
+// wireOrigin so a wire lead on a peer is never missed, and a peer whose lead
+// cannot be read is not returned (fail closed: it is never offered, joined or
+// counted as an independent origin). Every failure is silent (no peers offered).
+func (rt *Runtime) fetchEventPeerMeta(ctx context.Context, ownerID, computerID string, ids []string) map[string]eventInput {
+	out := map[string]eventInput{}
+	if rt == nil || rt.researchDeps == nil || len(ids) == 0 {
+		return out
+	}
+	captures := rt.researchDeps.Captures
+	if captures == nil {
+		return out
+	}
+	sink, ok := captures.(researchtools.CaptureSink)
+	if !ok {
+		return out
+	}
+	readLead := func(id string, base eventInput) (eventInput, bool) {
+		callCtx, cancel := context.WithTimeout(ctx, eventPeerMetaTimeout)
+		raw, err := sink.ReadCapture(callCtx, id, 0, eventPeerLeadReadChars)
+		cancel()
+		if err != nil || len(raw) == 0 {
+			return eventInput{}, false
+		}
+		in, ok := eventPeerInputFromRead(id, raw)
+		if !ok {
+			return eventInput{}, false
+		}
+		if in.Item.Title == "" {
+			in.Item.Title = base.Item.Title
+		}
+		if in.Item.URL == "" {
+			in.Item.URL = base.Item.URL
+		}
+		if in.SourceID == "" {
+			in.SourceID = base.SourceID
+			in.Research = base.Research
+		}
+		if in.At.IsZero() {
+			in.At = base.At
+		}
+		if in.At.IsZero() {
+			in.At = time.Now().UTC()
+		}
+		return in, true
+	}
+	if searcher, ok := captures.(researchtools.CaptureSearcher); ok {
+		baseByID := map[string]eventInput{}
+		for lo := 0; lo < len(ids); lo += eventPeerMetaBatch {
+			end := min(lo+eventPeerMetaBatch, len(ids))
+			callCtx, cancel := context.WithTimeout(ctx, eventPeerMetaTimeout)
+			ans, err := searcher.SearchCaptures(callCtx, researchtools.CaptureSearchQuery{
+				OwnerID: ownerID, ComputerID: computerID, Need: 1, Candidates: 1, IDs: ids[lo:end],
+			})
+			cancel()
+			if err != nil {
+				log.Printf("event layer: neighbour metadata unavailable: %v", err)
+				continue
+			}
+			for _, obj := range ans.Objects {
+				meta, err := objectgraph.WebCaptureMetadataFromObject(obj)
+				if err != nil {
+					var loose struct {
+						URL          string `json:"url"`
+						CanonicalURL string `json:"canonical_url"`
+						Title        string `json:"title"`
+						SourceID     string `json:"source_id"`
+						PublishedAt  string `json:"published_at"`
+						FetchedAt    string `json:"fetched_at"`
+						Language     string `json:"language"`
+					}
+					if json.Unmarshal(obj.Metadata, &loose) != nil || (strings.TrimSpace(loose.URL) == "" && strings.TrimSpace(loose.CanonicalURL) == "") {
+						continue
+					}
+					meta = objectgraph.WebCaptureMetadata{
+						URL: loose.URL, CanonicalURL: loose.CanonicalURL, Title: loose.Title,
+						SourceID: loose.SourceID, PublishedAt: loose.PublishedAt, FetchedAt: loose.FetchedAt, Language: loose.Language,
+					}
+				}
+				in := eventInputFromWebCaptureMetadata(obj.CanonicalID, meta)
+				if in.Item.CaptureID != "" {
+					baseByID[in.Item.CaptureID] = in
+				}
+			}
+		}
+		attempts := 0
+		for _, rawID := range ids {
+			if attempts >= eventPeerLeadMax {
+				break
+			}
+			id := strings.TrimSpace(rawID)
+			if id == "" {
+				continue
+			}
+			base, ok := baseByID[id]
+			if !ok {
+				continue
+			}
+			attempts++
+			in, ok := readLead(id, base)
+			if !ok {
+				continue
+			}
+			out[id] = in
+		}
+		return out
+	}
+	if len(ids) > eventPeerLeadMax {
+		ids = ids[:eventPeerLeadMax]
+	}
+	for _, rawID := range ids {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			continue
+		}
+		if in, ok := readLead(id, eventInput{}); ok {
+			out[id] = in
+		}
+	}
+	return out
+}
+
+// eventShadowView is the read-only snapshot of one touched event used by the
+// shadow-router log after a flush.
+type eventShadowView struct {
+	EventID        string
+	Origins        map[string]bool
+	Members        []store.EventMembership
+	CountedMembers int
+}
+
+func eventTouchedForShadow(idx *eventIndex, report eventResolveReport) []eventShadowView {
+	if len(report.Created) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(report.Created))
+	for id := range report.Created {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]eventShadowView, 0, len(ids))
+	for _, id := range ids {
+		v := idx.events[id]
+		if v == nil {
+			continue
+		}
+		origins := make(map[string]bool, len(v.origins))
+		for o := range v.origins {
+			origins[o] = true
+		}
+		out = append(out, eventShadowView{
+			EventID: id, Origins: origins,
+			Members:        append([]store.EventMembership(nil), v.memberships...),
+			CountedMembers: v.members,
+		})
+	}
+	return out
+}
+
+// logEventShadowRoutes evaluates, read-only and without waking anyone, what
+// the Capture Router would do for each event a flush touched, and logs the
+// decision for live verification before Slice 3 turns routing on.
+func (rt *Runtime) logEventShadowRoutes(ctx context.Context, ownerID, computerID string, views []eventShadowView) {
+	if rt == nil || rt.store == nil {
+		return
+	}
+	for _, v := range views {
+		if v.EventID == "" {
+			continue
+		}
+		dispo := map[string]string{}
+		storySet := map[string]bool{}
+		for _, m := range v.Members {
+			id := strings.TrimSpace(m.CaptureID)
+			if id == "" {
+				continue
+			}
+			if _, done := dispo[id]; done {
+				continue
+			}
+			d, found, err := rt.store.CaptureDispositionOf(objectgraph.WithCustodianReader(ctx, "choir.capture_disposition"), ownerID, computerID, id)
+			if err != nil || !found {
+				continue
+			}
+			if (d.Kind == types.DispositionOpen || d.Kind == types.DispositionFeed) && deskmanifest.IsDocumentInbox(d.Inbox) {
+				doc := docOfStoryRef(d.Inbox)
+				dispo[id] = doc
+				if doc != "" {
+					storySet[doc] = true
+				}
+			}
+		}
+		total := len(v.Origins)
+		story := ""
+		if len(storySet) > 0 {
+			stories := make([]string, 0, len(storySet))
+			for doc := range storySet {
+				stories = append(stories, doc)
+			}
+			sort.Strings(stories)
+			story = stories[0]
+		}
+		if story != "" {
+			storyOrigins := map[string]bool{}
+			candidateOrigins := map[string]bool{}
+			for _, m := range v.Members {
+				_, origin := eventMembershipCountedOrigin(m)
+				if origin == "" {
+					continue
+				}
+				if dispo[strings.TrimSpace(m.CaptureID)] == story {
+					storyOrigins[origin] = true
+				}
+				if m.Research && strings.TrimSpace(m.SourceDocID) == story {
+					continue
+				}
+				candidateOrigins[origin] = true
+			}
+			newOrigins := 0
+			for o := range candidateOrigins {
+				if !storyOrigins[o] {
+					newOrigins++
+				}
+			}
+			if newOrigins > 0 {
+				log.Printf("event layer shadow route: event=%s action=would_feed story=%s new_origins=%d total_origins=%d", v.EventID, story, newOrigins, total)
+			} else {
+				log.Printf("event layer shadow route: event=%s action=would_attach_quiet story=%s total_origins=%d", v.EventID, story, total)
+			}
+			continue
+		}
+		hasScheduled := false
+		for _, m := range v.Members {
+			if _, origin := eventMembershipCountedOrigin(m); origin == "" {
+				continue
+			}
+			if !m.Research {
+				hasScheduled = true
+				break
+			}
+		}
+		if total >= store.EventMinOrigins && hasScheduled {
+			log.Printf("event layer shadow route: event=%s action=would_open total_origins=%d members=%d", v.EventID, total, v.CountedMembers)
+		} else {
+			log.Printf("event layer shadow route: event=%s action=would_park total_origins=%d members=%d", v.EventID, total, v.CountedMembers)
+		}
+	}
 }
 
 // eventCandidates are the known events a chunk's questions offer: the recent
@@ -407,9 +872,19 @@ func (rt *Runtime) resolveEvents(ctx context.Context, ownerID, computerID string
 type eventCandidates struct {
 	shared []*eventView
 	own    [][]*eventView // by capture of the chunk
+	// peers are the unmapped nearest-capture neighbours each capture's question
+	// may offer as joinable captures (by capture of the chunk).
+	peers [][]eventInput
 	// reached is every event the vector neighbours led to, among them those the
 	// recent slot already offered (which the own lists leave out).
 	reached map[*eventView]bool
+}
+
+func (c *eventCandidates) peersOf(j int) []eventInput {
+	if j < 0 || j >= len(c.peers) {
+		return nil
+	}
+	return c.peers[j]
 }
 
 // of is the events capture j's question offers, shared ones first.
@@ -448,6 +923,12 @@ func (c *eventCandidates) dropLast() bool {
 			return true
 		}
 	}
+	for j := len(c.peers) - 1; j >= 0; j-- {
+		if n := len(c.peers[j]); n > 0 {
+			c.peers[j] = c.peers[j][:n-1]
+			return true
+		}
+	}
 	if n := len(c.shared); n > 0 {
 		c.shared = c.shared[:n-1]
 		return true
@@ -476,21 +957,28 @@ func eventPendingLocked(idx *eventIndex, inputs []eventInput) []eventInput {
 
 // eventShortlistFor is the known events a chunk's questions offer.
 func eventShortlistFor(idx *eventIndex, vec *eventVectors, chunk []eventInput, now time.Time) *eventCandidates {
-	c := &eventCandidates{shared: eventShortlist(idx, now), own: make([][]*eventView, len(chunk)), reached: map[*eventView]bool{}}
+	c := &eventCandidates{shared: eventShortlist(idx, now), own: make([][]*eventView, len(chunk)), peers: make([][]eventInput, len(chunk)), reached: map[*eventView]bool{}}
 	offered := map[*eventView]bool{}
 	for _, v := range c.shared {
 		offered[v] = true
 	}
+	chunkIDs := map[string]bool{}
+	for _, in := range chunk {
+		if id := strings.TrimSpace(in.Item.CaptureID); id != "" {
+			chunkIDs[id] = true
+		}
+	}
 	for j, in := range chunk {
+		id := strings.TrimSpace(in.Item.CaptureID)
 		picked := map[*eventView]bool{}
-		for _, nid := range vec.nearOf(strings.TrimSpace(in.Item.CaptureID)) {
+		for _, nid := range vec.nearOf(id) {
 			if len(c.own[j]) >= eventShortlistVector {
 				break
 			}
 			v := idx.events[idx.byCapture[nid]]
 			// A neighbour with no membership (a capture no flush has resolved,
 			// a sibling of this flush) or whose event is past the index's load
-			// caps offers nothing, and is counted; an event already offered to
+			// caps offers no event, and is counted; an event already offered to
 			// every question, or to this one, is not offered twice.
 			if v == nil {
 				if vec != nil {
@@ -504,6 +992,31 @@ func eventShortlistFor(idx *eventIndex, vec *eventVectors, chunk []eventInput, n
 			}
 			picked[v] = true
 			c.own[j] = append(c.own[j], v)
+		}
+		// Unmapped nearest-capture neighbours are offered as joinable peer
+		// captures: the metadata read bounded them and only a neighbour with no
+		// membership at all joins, so an existing membership is never confused.
+		if vec != nil && len(vec.peers) > 0 {
+			seenPeer := map[string]bool{}
+			for _, nid := range vec.nearOf(id) {
+				if len(c.peers[j]) >= eventPeerChoices {
+					break
+				}
+				nid = strings.TrimSpace(nid)
+				if nid == "" || nid == id || chunkIDs[nid] || seenPeer[nid] || idx.byCapture[nid] != "" {
+					continue
+				}
+				if idx.events[idx.byCapture[nid]] != nil {
+					continue
+				}
+				peer, ok := vec.peers[nid]
+				if !ok || strings.TrimSpace(peer.Item.CaptureID) == "" {
+					continue
+				}
+				seenPeer[nid] = true
+				vec.unmapped[nid] = true
+				c.peers[j] = append(c.peers[j], peer)
+			}
 		}
 	}
 	return c
@@ -602,6 +1115,9 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 	}
 	if err != nil {
 		report.Unresolved += len(chunk)
+		if ctx.Err() == nil && eventTransientFailure(err) {
+			report.Retryable = append(report.Retryable, chunk...)
+		}
 		log.Printf("event layer: %d captures unresolved: %v", len(chunk), err)
 		return
 	}
@@ -624,7 +1140,10 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 
 	// Each answered capture: a counted or tentative match to a known
 	// event, or a sibling union. An unanswered capture stays unresolved;
-	// it is never minted (code review, Gemini).
+	// it is never minted (code review, Gemini). Unmapped neighbour captures
+	// offered as peers are extra units after the chunk; a peer joins a
+	// component only when an answered capture chooses it at p >= eventJoinP,
+	// and only receives a membership through that component.
 	type decision struct {
 		answered  bool
 		event     *eventView
@@ -635,8 +1154,19 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 		follows  *eventView
 		followsP float64
 	}
-	decisions := make([]decision, len(chunk))
-	parent := make([]int, len(chunk))
+	nChunk := len(chunk)
+	universe := make([]eventInput, 0, nChunk+len(alias.peers))
+	universe = append(universe, chunk...)
+	universe = append(universe, alias.peers...)
+	peerIdx := map[string]int{}
+	for i, p := range alias.peers {
+		if cid := strings.TrimSpace(p.Item.CaptureID); cid != "" {
+			peerIdx[cid] = nChunk + i
+		}
+	}
+	decisions := make([]decision, len(universe))
+	parent := make([]int, len(universe))
+	joinedPeer := make([]bool, len(universe))
 	for i := range parent {
 		parent[i] = i
 	}
@@ -645,6 +1175,17 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 			i = parent[i]
 		}
 		return i
+	}
+	union := func(a, b int) {
+		ra, rb := find(a), find(b)
+		if ra == rb {
+			return
+		}
+		if ra < rb {
+			parent[rb] = ra
+		} else {
+			parent[ra] = rb
+		}
 	}
 	for j := range chunk {
 		a, ok := dist.Answers[fmt.Sprintf("k%d", j+1)]
@@ -662,11 +1203,15 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 		case alias.events[choice] != nil && p >= eventTentativeP:
 			decisions[j].event, decisions[j].tentative = alias.events[choice], true
 		case alias.captures[choice] > 0 && alias.captures[choice]-1 != j && p >= eventJoinP:
-			ri, rj := find(alias.captures[choice]-1), find(j)
-			if ri < rj {
-				parent[rj] = ri
-			} else {
-				parent[ri] = rj
+			union(alias.captures[choice]-1, j)
+		}
+		if peer, ok := alias.peerCaptures[choice]; ok && p >= eventJoinP {
+			if pi, exists := peerIdx[strings.TrimSpace(peer.Item.CaptureID)]; exists && pi != j {
+				union(j, pi)
+				joinedPeer[pi] = true
+				if p > decisions[pi].p {
+					decisions[pi].p = p
+				}
 			}
 		}
 	}
@@ -676,13 +1221,14 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 	// never mints a rival event; code review, Devin B1); else one event is
 	// minted, opened by the component's earliest capture.
 	groups := map[int][]int{}
-	for j := range chunk {
+	for j := 0; j < nChunk; j++ {
 		if !decisions[j].answered {
 			report.Unresolved++
 			log.Printf("event layer: %s unresolved: Jev's answer omitted it", chunk[j].Item.CaptureID)
 			continue
 		}
-		groups[find(j)] = append(groups[find(j)], j)
+		root := find(j)
+		groups[root] = append(groups[root], j)
 	}
 	roots := make([]int, 0, len(groups))
 	for r := range groups {
@@ -691,9 +1237,15 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 	sort.Ints(roots)
 	for _, root := range roots {
 		members := groups[root]
+		component := append([]int(nil), members...)
+		for i := nChunk; i < len(universe); i++ {
+			if joinedPeer[i] && find(i) == root {
+				component = append(component, i)
+			}
+		}
 		var counted, tentative *eventView
 		bestCounted, bestTentative := -1.0, -1.0
-		for _, j := range members {
+		for _, j := range component {
 			d := decisions[j]
 			switch {
 			case d.event != nil && !d.tentative && d.p > bestCounted:
@@ -715,11 +1267,23 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 			}
 			continue
 		}
-		target, opened := counted, ""
+		target := counted
+		openIdx := -1
 		if target == nil {
-			first := chunk[members[0]]
+			// A chunk-only component keeps its first capture as opener; a
+			// component that also adopted an unmapped peer opens with its
+			// earliest capture so the minted event is stable across retries.
+			openIdx = component[0]
+			if len(component) > len(members) {
+				for _, i := range component[1:] {
+					if universe[i].At.Before(universe[openIdx].At) {
+						openIdx = i
+					}
+				}
+			}
+			first := universe[openIdx]
 			ev := store.WorldEvent{OwnerID: ownerID, ComputerID: computerID, EventID: eventID(computerID, first.Item.CaptureID),
-				Headline: strings.TrimSpace(first.Item.Title), OpenedBy: first.Item.CaptureID, OpenedOutlet: outlet.Of(first.Item.URL), FirstSeen: first.At}
+				Headline: strings.TrimSpace(first.Item.Title), OpenedBy: first.Item.CaptureID, OpenedOutlet: wmCapturePublisherKey(first.Item.URL, ""), FirstSeen: first.At}
 			// A later development links to the earlier event; the
 			// strongest answer in the component names it.
 			best := -1.0
@@ -730,7 +1294,7 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 			}
 			stored, created, err := rt.store.PutWorldEvent(withKindCustodian(ctx, "choir.world_event"), ev)
 			if err != nil {
-				report.Unresolved += len(members)
+				report.Unresolved += len(component)
 				log.Printf("event layer: mint event for %s: %v", first.Item.CaptureID, err)
 				continue
 			}
@@ -739,22 +1303,27 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 				target = &eventView{ev: stored, outlets: map[string]bool{}, origins: map[string]bool{}, last: stored.FirstSeen}
 				idx.events[stored.EventID] = target
 			}
-			opened = first.Item.CaptureID
 			if created {
 				report.Minted++
 			}
 		}
-		for _, j := range members {
+		openCaptureID := ""
+		if openIdx >= 0 {
+			openCaptureID = universe[openIdx].Item.CaptureID
+		}
+		for _, j := range component {
 			wasCorroborated := target.corroborated()
-			ok, created := rt.writeMembership(ctx, idx, target, ownerID, computerID, chunk[j], false, opened == chunk[j].Item.CaptureID, decisions[j].p, model, share)
+			in := universe[j]
+			isOpener := in.Item.CaptureID == openCaptureID
+			ok, created := rt.writeMembership(ctx, idx, target, ownerID, computerID, in, false, isOpener, decisions[j].p, model, share)
 			switch {
 			case !ok:
 				report.Unresolved++
-			case created && opened != chunk[j].Item.CaptureID:
+			case created && !isOpener:
 				report.Joined++
 			}
 			if ok && created {
-				report.noteCreated(target.ev.EventID, chunk[j].Item.CaptureID)
+				report.noteCreated(target.ev.EventID, in.Item.CaptureID)
 			}
 			if !wasCorroborated && target.corroborated() {
 				report.Corroborated = append(report.Corroborated, target.ev.EventID)
@@ -769,8 +1338,10 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 // retry), which is not a failure.
 func (rt *Runtime) writeMembership(ctx context.Context, idx *eventIndex, target *eventView, ownerID, computerID string, in eventInput, tentative, opened bool, p float64, model string, cost float64) (ok, created bool) {
 	m := store.EventMembership{OwnerID: ownerID, ComputerID: computerID, CaptureID: in.Item.CaptureID, EventID: target.ev.EventID,
-		Opened: opened, Tentative: tentative, P: p, Outlet: outlet.Of(in.Item.URL), Origin: wireOrigin(in.Item.Summary, in.Item.Title),
-		URL: in.Item.URL, Title: strings.TrimSpace(in.Item.Title), SourceID: in.SourceID, CapturedAt: in.At, Model: model, CostUSD: cost}
+		Opened: opened, Tentative: tentative, P: p, Outlet: wmCapturePublisherKey(in.Item.URL, ""), Origin: wireOrigin(in.Item.Summary, in.Item.Title),
+		URL: in.Item.URL, Title: strings.TrimSpace(in.Item.Title), SourceID: in.SourceID, CapturedAt: in.At,
+		ArrivalRecordID: strings.TrimSpace(in.ArrivalRecordID), Research: in.Research, SourceDocID: strings.TrimSpace(in.SourceDocID),
+		Model: model, CostUSD: cost}
 	stored, created, err := rt.store.PutEventMembership(withKindCustodian(ctx, "choir.event_membership"), m)
 	if err != nil {
 		log.Printf("event layer: membership of %s: %v", in.Item.CaptureID, err)
@@ -796,7 +1367,11 @@ func (r *eventResolveReport) noteCreated(eventID, captureID string) {
 type eventAliases struct {
 	events   map[string]*eventView
 	after    map[string]*eventView // "after_eN" -> the event a capture would follow
-	captures map[string]int        // alias -> index+1
+	captures map[string]int        // k alias -> chunk index+1
+	// peerCaptures maps a k alias of an unmapped neighbour capture to its
+	// input; peers lists them in alias order (after the chunk's captures).
+	peerCaptures map[string]eventInput
+	peers        []eventInput
 }
 
 // eventShortlist is the recent slot every question offers: the newest events
@@ -840,6 +1415,9 @@ type eventVectors struct {
 	// index (no membership yet, a sibling of the flush, or a membership or
 	// event past the index's load caps), counted once each.
 	unmapped map[string]bool
+	// peers are the fetched metadata of unmapped neighbour captures, by
+	// capture id, offered to their capture's question as joinable captures.
+	peers map[string]eventInput
 }
 
 func (v *eventVectors) nearOf(captureID string) []string {
@@ -1003,7 +1581,7 @@ func eventLinkCandidates(in eventInput, candidates []*eventView, aliasOf map[*ev
 // own vector neighbours' events.
 func eventQuestion(chunk []eventInput, cands *eventCandidates, summaryRunes int) (json.RawMessage, map[string]json.RawMessage, eventAliases) {
 	candidates := cands.union()
-	alias := eventAliases{events: map[string]*eventView{}, after: map[string]*eventView{}, captures: map[string]int{}}
+	alias := eventAliases{events: map[string]*eventView{}, after: map[string]*eventView{}, captures: map[string]int{}, peerCaptures: map[string]eventInput{}}
 	aliasOf := map[*eventView]string{}
 	events := map[string]any{}
 	for i, v := range candidates {
@@ -1023,24 +1601,47 @@ func eventQuestion(chunk []eventInput, cands *eventCandidates, summaryRunes int)
 		events[a] = entry
 	}
 	captures := map[string]any{}
-	titles := make([]string, len(chunk))
-	for j, in := range chunk {
-		titles[j] = in.Item.Title
-		a := fmt.Sprintf("k%d", j+1)
-		alias.captures[a] = j + 1
+	captureEntry := func(in eventInput) map[string]any {
 		c := map[string]any{"title": intakeClip(in.Item.Title, 200)}
 		if summaryRunes > 0 {
 			if s := intakeClip(in.Item.Summary, summaryRunes); strings.TrimSpace(s) != "" {
 				c["summary"] = s
 			}
 		}
-		if o := outlet.Of(in.Item.URL); o != "" {
+		if o := wmCapturePublisherKey(in.Item.URL, ""); o != "" {
 			c["outlet"] = o
 		}
 		if in.Item.Language != "" {
 			c["language"] = in.Item.Language
 		}
-		captures[a] = c
+		return c
+	}
+	titles := make([]string, len(chunk))
+	for j, in := range chunk {
+		titles[j] = in.Item.Title
+		a := fmt.Sprintf("k%d", j+1)
+		alias.captures[a] = j + 1
+		captures[a] = captureEntry(in)
+	}
+	// Unmapped nearest-capture neighbours are extra captures in state.captures
+	// with their own k aliases; each question offers only the peers its own
+	// vector neighbours led to, in the same single Jev call.
+	peerAliases := map[string]string{}
+	for j := range chunk {
+		for _, p := range cands.peersOf(j) {
+			cid := strings.TrimSpace(p.Item.CaptureID)
+			if cid == "" {
+				continue
+			}
+			if _, ok := peerAliases[cid]; ok {
+				continue
+			}
+			a := fmt.Sprintf("k%d", len(chunk)+len(alias.peers)+1)
+			peerAliases[cid] = a
+			alias.peerCaptures[a] = p
+			alias.peers = append(alias.peers, p)
+			captures[a] = captureEntry(p)
+		}
 	}
 	state := map[string]any{
 		"task":     "Each capture in state.captures is a news item just fetched, in any language. For each, decide whether it reports the same real-world event as a known event in state.events or as another capture in state.captures, or a new event. " + eventDefinition + " A new event that is a later development of a known event can name it with that event's after_ choice, when one is offered.",
@@ -1078,6 +1679,14 @@ func eventQuestion(chunk []eventInput, cands *eventCandidates, summaryRunes int)
 			criteria[other] = nil
 			choices = append(choices, other)
 		}
+		for _, p := range cands.peersOf(j) {
+			if other, ok := peerAliases[strings.TrimSpace(p.Item.CaptureID)]; ok {
+				if _, dup := criteria[other]; !dup {
+					criteria[other] = nil
+					choices = append(choices, other)
+				}
+			}
+		}
 		choices = append(choices, "new")
 		raw, _ := json.Marshal(map[string]any{
 			"type":         "choice",
@@ -1091,6 +1700,30 @@ func eventQuestion(chunk []eventInput, cands *eventCandidates, summaryRunes int)
 	return stateRaw, questions, alias
 }
 
+// eventTransientFailure reports whether err is a transient Jev failure that a
+// later flush inside this live process may resolve: a dial/transport failure,
+// a 5xx, a rate refusal, or a call deadline. Malformed input (deterministic
+// 4xx, an undecodable answer) and runtime cancellation are not retried.
+func eventTransientFailure(err error) bool {
+	if err == nil || jevDeterministic(err) {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if jevTransportDown(err) || jevRateRefused(err) {
+		return true
+	}
+	if st := jevStatus(err); st >= 500 && st <= 599 {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded)
+}
+
 // enqueueEventResolution queues a poll's new captures for the next flush;
 // the event layer has no setting. A flush runs eventFlushInterval after the first
 // capture, so captures from many sources share one call; no count of queued
@@ -1102,6 +1735,45 @@ func (rt *Runtime) enqueueEventResolution(ctx context.Context, ownerID, computer
 	return rt.enqueueEventCaptures(ctx, ownerID, computerID, sourceID, captured, false)
 }
 
+// enqueueEventCapturesAfterArrival is the scheduled poll's post-arrival
+// enqueue: each capture named by the committed arrival record carries its
+// arrival_record_id onto its membership.
+func (rt *Runtime) enqueueEventCapturesAfterArrival(ctx context.Context, ownerID, computerID, sourceID string, captured []sourcegraph.CapturedItem, arrivalRecordID string, announced map[string]bool) bool {
+	if rt == nil || len(captured) == 0 {
+		return false
+	}
+	now := time.Now().UTC()
+	var inputs []eventInput
+	for _, c := range captured {
+		id := strings.TrimSpace(c.CaptureID)
+		if id == "" {
+			continue
+		}
+		in := eventInput{Item: c, SourceID: sourceID, At: now}
+		if arrivalRecordID != "" && (len(announced) == 0 || announced[id]) {
+			in.ArrivalRecordID = strings.TrimSpace(arrivalRecordID)
+		}
+		inputs = append(inputs, in)
+	}
+	return rt.enqueueEventInputs(ownerID, computerID, inputs)
+}
+
+// researchSourceDocID derives the story a research run serves from its tool
+// execution context (research:<doc>), when known.
+func researchSourceDocID(ctx context.Context) string {
+	exec := toolregistry.ExecutionContextFrom(ctx)
+	candidates := []string{exec.AgentID}
+	if exec.RunRecord != nil {
+		candidates = append(candidates, exec.RunRecord.AgentID)
+	}
+	for _, id := range candidates {
+		if doc, ok := strings.CutPrefix(strings.TrimSpace(id), deskmanifest.ResearcherName()+":"); ok && strings.TrimSpace(doc) != "" {
+			return strings.TrimSpace(doc)
+		}
+	}
+	return ""
+}
+
 // enqueueEventCaptures is enqueueEventResolution for captures a source
 // schedule made (research false) or a research desk's read or poll made
 // (research true: the flush's journal line counts them apart).
@@ -1110,6 +1782,26 @@ func (rt *Runtime) enqueueEventCaptures(ctx context.Context, ownerID, computerID
 		return false
 	}
 	now := time.Now().UTC()
+	sourceDocID := ""
+	if research {
+		sourceDocID = researchSourceDocID(ctx)
+	}
+	var inputs []eventInput
+	for _, c := range captured {
+		if strings.TrimSpace(c.CaptureID) == "" {
+			continue
+		}
+		inputs = append(inputs, eventInput{Item: c, SourceID: sourceID, At: now, Research: research, SourceDocID: sourceDocID})
+	}
+	return rt.enqueueEventInputs(ownerID, computerID, inputs)
+}
+
+// enqueueEventInputs queues event inputs into the computer's live queue and
+// starts the flush timer if one is not pending.
+func (rt *Runtime) enqueueEventInputs(ownerID, computerID string, inputs []eventInput) bool {
+	if rt == nil || len(inputs) == 0 {
+		return false
+	}
 	key := eventKey(ownerID, computerID)
 	rt.events.mu.Lock()
 	defer rt.events.mu.Unlock()
@@ -1124,25 +1816,32 @@ func (rt *Runtime) enqueueEventCaptures(ctx context.Context, ownerID, computerID
 		q = &eventQueue{}
 		rt.events.queues[key] = q
 	}
-	for _, c := range captured {
-		if strings.TrimSpace(c.CaptureID) != "" {
-			q.items = append(q.items, eventInput{Item: c, SourceID: sourceID, At: now, Research: research})
+	for _, in := range inputs {
+		if strings.TrimSpace(in.Item.CaptureID) != "" {
+			q.items = append(q.items, in)
 		}
 	}
 	if q.inFlight || len(q.items) == 0 {
 		return true
 	}
-	if q.timer == nil {
-		q.timer = time.AfterFunc(eventFlushInterval, func() {
-			rt.events.mu.Lock()
-			defer rt.events.mu.Unlock()
-			q.timer = nil
-			if !rt.events.stopped && !q.inFlight && len(q.items) > 0 {
-				rt.startEventFlushLocked(ownerID, computerID, q)
-			}
-		})
-	}
+	rt.scheduleEventFlushLocked(ownerID, computerID, q, eventFlushInterval)
 	return true
+}
+
+// scheduleEventFlushLocked arms the queue's single flush timer. The caller
+// holds rt.events.mu.
+func (rt *Runtime) scheduleEventFlushLocked(ownerID, computerID string, q *eventQueue, delay time.Duration) {
+	if q.timer != nil {
+		q.timer.Stop()
+	}
+	q.timer = time.AfterFunc(delay, func() {
+		rt.events.mu.Lock()
+		defer rt.events.mu.Unlock()
+		q.timer = nil
+		if !rt.events.stopped && !q.inFlight && len(q.items) > 0 {
+			rt.startEventFlushLocked(ownerID, computerID, q)
+		}
+	})
 }
 
 // startEventFlushLocked starts the computer's one flush. The caller holds
@@ -1185,7 +1884,59 @@ func (rt *Runtime) drainEventQueue(layerCtx context.Context, ownerID, computerID
 			continue
 		}
 		log.Print(eventFlushLine(report))
+		if len(report.Retryable) > 0 {
+			rt.requeueEventRetries(ownerID, computerID, q, report.Retryable)
+		}
 	}
+}
+
+// requeueEventRetries puts captures whose Jev call failed transiently back on
+// the live queue after a backoff, at most eventMaxRetries times. It is memory
+// only: a crash or stop drops them (Law L6).
+func (rt *Runtime) requeueEventRetries(ownerID, computerID string, q *eventQueue, failed []eventInput) {
+	rt.events.mu.Lock()
+	defer rt.events.mu.Unlock()
+	if rt.events.stopped {
+		return
+	}
+	seen := map[string]bool{}
+	for _, in := range failed {
+		id := strings.TrimSpace(in.Item.CaptureID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if in.Retries >= eventMaxRetries {
+			log.Printf("event layer: %s unresolved after %d transient retries; not retrying again", id, in.Retries)
+			continue
+		}
+		in.Retries++
+		q.retry = append(q.retry, in)
+	}
+	if len(q.retry) == 0 || q.retryTimer != nil {
+		return
+	}
+	round := 1
+	for _, in := range q.retry {
+		if in.Retries > round {
+			round = in.Retries
+		}
+	}
+	q.retryTimer = time.AfterFunc(eventRetryBackoff*time.Duration(round), func() {
+		rt.events.mu.Lock()
+		defer rt.events.mu.Unlock()
+		q.retryTimer = nil
+		if rt.events.stopped {
+			return
+		}
+		if len(q.retry) > 0 {
+			q.items = append(q.items, q.retry...)
+			q.retry = nil
+		}
+		if !q.inFlight && len(q.items) > 0 {
+			rt.startEventFlushLocked(ownerID, computerID, q)
+		}
+	})
 }
 
 // flushEventQueue starts a flush of one computer's queue now, unless one is
@@ -1212,7 +1963,12 @@ func (rt *Runtime) stopEventLayer() {
 			q.timer.Stop()
 			q.timer = nil
 		}
+		if q.retryTimer != nil {
+			q.retryTimer.Stop()
+			q.retryTimer = nil
+		}
 		q.items = nil
+		q.retry = nil
 	}
 	if rt.events.cancel != nil {
 		rt.events.cancel()

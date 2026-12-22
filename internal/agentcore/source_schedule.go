@@ -281,11 +281,11 @@ func (rt *Runtime) HandleSourcePollDue(ctx context.Context, ownerID, computerID,
 			case <-ctx.Done():
 			}
 		}
-		// The new captures queue for the event
-		// layer, which resolves every source's captures together onto
+		// The new captures queue for the event layer AFTER their arrival
+		// record commits, carrying arrival_record_id onto each membership.
+		// The event layer resolves every source's captures together onto
 		// world events off this path (event_layer.go). It never gates the
 		// arrival.
-		rt.enqueueEventResolution(ctx, ownerID, computerID, sched.SourceID, report.Captured)
 		// WM4: populate the computer's world-machine capture local-region
 		// collision graph idempotently; errors are logged and never block arrival.
 		rt.ingestCapturesWorldMachine(ctx, ownerID, computerID, sched.SourceID, report.Captured)
@@ -298,10 +298,13 @@ func (rt *Runtime) HandleSourcePollDue(ctx context.Context, ownerID, computerID,
 			limit = researchtools.EffectivePollMaxItems(sched.MaxItems)
 		}
 		var arrivalErr error
-		pendingAfter, arrivalErr = rt.announceCaptures(ctx, ownerID, computerID, sched.SourceID, sched.PendingArrivals, report.Captured, limit)
+		var arrivalRecordID string
+		var announced map[string]bool
+		pendingAfter, arrivalRecordID, announced, arrivalErr = rt.announceCapturesRecord(ctx, ownerID, computerID, sched.SourceID, sched.PendingArrivals, report.Captured, limit)
 		if arrivalErr != nil {
 			log.Printf("source schedule: %s: %v; %d captures pending for the next poll", sched.SourceID, arrivalErr, len(pendingAfter))
 		}
+		rt.enqueueEventCapturesAfterArrival(ctx, ownerID, computerID, sched.SourceID, report.Captured, arrivalRecordID, announced)
 	}
 
 	sourceScheduleMu.Lock()

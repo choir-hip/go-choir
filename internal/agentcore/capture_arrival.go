@@ -179,6 +179,14 @@ func (rt *Runtime) commitCapturesRecord(ctx context.Context, req types.CommitInb
 // these captures was already committed, so they were announced and leave
 // the list.
 func (rt *Runtime) announceCaptures(ctx context.Context, ownerID, computerID, sourceID string, pending []types.CaptureArrival, captured []sourcegraph.CapturedItem, limit int) ([]types.CaptureArrival, error) {
+	rest, _, _, err := rt.announceCapturesRecord(ctx, ownerID, computerID, sourceID, pending, captured, limit)
+	return rest, err
+}
+
+// announceCapturesRecord is announceCaptures returning the committed arrival
+// record's id and the capture ids it names (empty recordID when the commit
+// failed).
+func (rt *Runtime) announceCapturesRecord(ctx context.Context, ownerID, computerID, sourceID string, pending []types.CaptureArrival, captured []sourcegraph.CapturedItem, limit int) ([]types.CaptureArrival, string, map[string]bool, error) {
 	queue := make([]types.CaptureArrival, 0, len(pending)+len(captured))
 	seen := map[string]bool{}
 	for _, item := range append(append([]types.CaptureArrival(nil), pending...), captureArrivalItems(captured)...) {
@@ -189,21 +197,26 @@ func (rt *Runtime) announceCaptures(ctx context.Context, ownerID, computerID, so
 		queue = append(queue, item)
 	}
 	if len(queue) == 0 {
-		return nil, nil
+		return nil, "", nil, nil
 	}
 	if limit <= 0 {
 		limit = researchtools.EffectivePollMaxItems(0)
 	}
 	announce := queue[:min(limit, len(queue))]
 	rest := queue[len(announce):]
+	recordID := types.CaptureArrivalRecordID(strings.TrimSpace(sourceID), arrivalIDs(announce))
+	announced := make(map[string]bool, len(announce))
+	for _, item := range announce {
+		announced[item.CaptureID] = true
+	}
 	if err := rt.appendCaptureArrival(ctx, ownerID, computerID, sourceID, announce); err != nil {
 		if errors.Is(err, store.ErrLifecycleCommandConflict) {
 			log.Printf("capture arrival: %s: %d captures already announced by a committed record: %v", sourceID, len(announce), err)
-			return rest, nil
+			return rest, recordID, announced, nil
 		}
-		return queue, err
+		return queue, "", nil, err
 	}
-	return rest, nil
+	return rest, recordID, announced, nil
 }
 
 // boundPendingArrivals keeps the newest sourceArrivalPendingLimit pending

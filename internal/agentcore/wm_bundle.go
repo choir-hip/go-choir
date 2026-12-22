@@ -1767,9 +1767,6 @@ func (rt *Runtime) recordEgressReadWorldMachine(ctx context.Context, deskRole st
 	sourceID := "wm:read:src:" + callKey
 	scoreID := "wm:read:score:" + callKey
 
-	_ = wmEnsureEntity(ctx, wm, worldmachine.Entity{ID: authorID, Kind: worldmachine.EntityDesk, CreatedAt: t0})
-	_ = wmEnsureEntity(ctx, wm, worldmachine.Entity{ID: wmHostRuleScorerEntityID, Kind: worldmachine.EntityOther, CreatedAt: t0})
-
 	egressCheckEntity := types.EgressCheckEntityPrefix + callKey
 	joined := make([]string, 0, len(exp.Entities)+2)
 	joined = append(joined, egressCheckEntity)
@@ -1815,11 +1812,6 @@ func (rt *Runtime) recordEgressReadWorldMachine(ctx context.Context, deskRole st
 			},
 		},
 	}
-	if err := wmCallIdempotent(ctx, wm, fcEv); err != nil {
-		log.Printf("worldmachine: egress forecast %s: %v", forecastID, err)
-		return
-	}
-
 	found, count := observeEgressOutcome(action, out, readErr)
 	met := evaluateReadExpect(exp, found, count)
 
@@ -1840,9 +1832,6 @@ func (rt *Runtime) recordEgressReadWorldMachine(ctx context.Context, deskRole st
 			TopicTags:        []string{"egress:" + string(action)},
 		},
 	}
-	if err := wm.OpenOutcomeEvent(ctx, outEv); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
-		log.Printf("worldmachine: egress outcome %s: %v", outcomeID, err)
-	}
 	var mentions []string
 	if met {
 		mentions = []string{egressCheckEntity}
@@ -1853,11 +1842,6 @@ func (rt *Runtime) recordEgressReadWorldMachine(ctx context.Context, deskRole st
 		BodyRef:      "egress:" + string(action) + ":" + callKey,
 		SourceDeskID: wmHostRuleScorerEntityID,
 		Mentions:     mentions,
-	}
-	if err := wm.Arrive(ctx, src); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
-		log.Printf("worldmachine: egress source %s: %v", sourceID, err)
-	} else {
-		_ = wm.Attach(ctx, sourceID, outcomeID, wmHostRuleScorerEntityID, t1)
 	}
 
 	// Mechanical ScoreHostRule score authored by system:host_rule (!= desk author, Law L8).
@@ -1891,7 +1875,20 @@ func (rt *Runtime) recordEgressReadWorldMachine(ctx context.Context, deskRole st
 			},
 		},
 	}
-	if err := wmRecordScoreIdempotent(ctx, wm, scoreEv); err != nil {
-		log.Printf("worldmachine: egress host_rule score %s: %v", scoreID, err)
+	if err := wm.RecordEgressRead(ctx, worldmachine.EgressReadBundle{
+		Entities: []worldmachine.Entity{
+			{ID: authorID, Kind: worldmachine.EntityDesk, CreatedAt: t0},
+			{ID: wmHostRuleScorerEntityID, Kind: worldmachine.EntityOther, CreatedAt: t0},
+		},
+		Forecast:       fcEv,
+		Outcome:        outEv,
+		Source:         src,
+		AttachSourceID: sourceID,
+		AttachEventID:  outcomeID,
+		AttachedBy:     wmHostRuleScorerEntityID,
+		AttachAt:       t1,
+		Score:          scoreEv,
+	}); err != nil {
+		log.Printf("worldmachine: egress read %s: %v", forecastID, err)
 	}
 }
