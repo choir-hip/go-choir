@@ -202,6 +202,9 @@ func kernelDispatcherOptions(sinkMailbox string) actor.DispatcherOptions {
 			{Prefix: "source:", MaxConcurrent: sourcePollLane},
 			{Prefix: agentcore.EngineeringAdmissionMailbox, MaxConcurrent: 1},
 			{Prefix: types.TaskInboxDesk + ":", MaxConcurrent: 2 * provideriface.MaxManagementTaskSlots},
+			// Texture wakes have their own lane so a story's draft/feed never
+			// starves behind slow research: runs in the shared slots.
+			{Prefix: deskmanifest.DocumentCustodianName() + ":", MaxConcurrent: 8},
 		},
 	}
 }

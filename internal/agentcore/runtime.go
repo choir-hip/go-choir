@@ -145,6 +145,33 @@ type Runtime struct {
 	// wmCaptureWork is the bounded in-memory background worker for WM4 capture
 	// ingestion and raw-text compression scoring (wm_capture.go; Law L6).
 	wmCaptureWork wmCaptureWorker
+	// routerLearning folds the Capture Router's append-only learning records
+	// and corroboration attempts per owner/computer in memory so event flushes
+	// do not reload all commitment history (learning_record.go).
+	routerLearning routerLearningCache
+	// routerRetryMu guards routerRetry, the in-memory event views whose
+	// capture routing failed transiently in this process and are retried on
+	// the next live event-layer flush (never resumed at boot).
+	routerRetryMu sync.Mutex
+	routerRetry   map[string]map[string]eventShadowView
+	// routerGuardMu guards routerGuards, the per-owner/computer mutexes that
+	// serialize the live Capture Router (resolve + routing + search) against
+	// the background recovery sweep. The sweep TryLock-skips an owner whose
+	// live routing is in flight instead of reconciling a live search claim.
+	routerGuardMu sync.Mutex
+	routerGuards  map[string]*sync.Mutex
+	// captureRecoveryMu guards captureRecoveryAttempts, the per-capture count
+	// of bounded recovery failures before a poison capture is parked
+	// fail-closed durably (capture_router_recovery.go).
+	captureRecoveryMu       sync.Mutex
+	captureRecoveryAttempts map[string]int
+	// routerLearningListHook, when set by tests, observes the inbox list reads
+	// learning records/attempts perform; nil in production.
+	routerLearningListHook func(kind string)
+	// routerLearningListFail/routerLearningWriteFail, when set by tests,
+	// inject fold-read and forecast/attempt write failures; nil in production.
+	routerLearningListFail  func(kind string) error
+	routerLearningWriteFail func(recordID string) error
 	// runSearch holds each running run's search counts until its summary
 	// line is logged (search_run_summary.go).
 	runSearch sync.Map
@@ -499,6 +526,9 @@ type Runtime struct {
 	support supportJudging
 	// events is the event layer's queue and index (event_layer.go).
 	events eventLayer
+	// captureRouterSweep is the periodic crash-durability drain of pending
+	// capture-route records (capture_router_recovery.go).
+	captureRouterSweep captureRouterSweepState
 	// intakeLabels holds new captures for their computer's label flush.
 	intakeLabels intakeLabelLayer
 
@@ -1414,6 +1444,7 @@ func (rt *Runtime) Start(ctx context.Context) {
 	rt.startSourceScheduleSweep(ctx)
 	rt.startWMCIScheduleSweep(ctx)
 	rt.startWMHorizonSweep(ctx)
+	rt.startCaptureRouterRecoverySweep(ctx)
 	bootPhase("selfdev_materialization_reconcile", func() { rt.triggerSelfDevelopmentReconcile() })
 	// Automatic checkpoints: a standing intent whose ticks are new work. It
 	// binds nothing before its initial delay, and counts from the platform's
@@ -1492,6 +1523,7 @@ func (rt *Runtime) Stop() {
 	rt.stopSourceScheduleSweep()
 	rt.stopWMCIScheduleSweep()
 	rt.stopWMHorizonSweep()
+	rt.stopCaptureRouterRecoverySweep()
 	rt.stopPlatformPolls()
 	rt.stopEventLayer()
 	rt.stopIntakeLabels()

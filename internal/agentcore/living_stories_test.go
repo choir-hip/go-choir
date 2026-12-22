@@ -123,10 +123,11 @@ func TestPollWithNewCapturesAppendsOneArrivalRecordAndWakesManagement(t *testing
 			woke++
 		}
 	}
-	// Enforce flip 13.5: the host starts the arrival's intake task, so the
-	// wake is the task's and management's main run is not woken.
-	if woke != 0 || len(arrival.Captures.StartedTasks) != 1 {
-		t.Fatalf("management wakes = %d, started tasks %v (%+v); want the task's wake only", woke, arrival.Captures.StartedTasks, pending)
+	// Slice 3 cutover: the host stamps the arrival routed_to capture_desk, so
+	// it wakes no one and mints no legacy intake task; the Capture Router is
+	// the live consumer.
+	if woke != 0 || arrival.Captures.RoutedTo != types.CaptureRoutedCaptureDesk || len(arrival.Captures.StartedTasks) != 0 {
+		t.Fatalf("management wakes = %d, routed=%q started tasks %v (%+v); want capture_desk routed and no wake/task", woke, arrival.Captures.RoutedTo, arrival.Captures.StartedTasks, pending)
 	}
 
 	// The next poll writes nothing new: no record, no wake.

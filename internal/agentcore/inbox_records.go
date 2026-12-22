@@ -890,6 +890,16 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 				// A research Report counts once its record is committed: a Report the
 				// commit refused or dropped is never logged.
 				logResearchReport(r.scope.RunID, r.scope.DeskAgentID, in.Packet, records[i].Final)
+				if deskmanifest.IsResearchInbox(r.scope.DeskAgentID) {
+					doc := strings.TrimPrefix(strings.TrimSpace(r.scope.DeskAgentID), deskmanifest.ResearcherName()+":")
+					receipt := committed.Records[i]
+					triggerCastID := ""
+					if r.rec != nil {
+						triggerCastID = metadataStringValue(r.rec.Metadata, runMetadataResearchCastID)
+					}
+					castID := rt.researchCastIDForReport(ctx, r.scope.OwnerID, r.scope.ComputerID, doc, triggerCastID, receipt.ConversationID, receipt.Round)
+					rt.recordResearchOutcome(ctx, r.scope.OwnerID, r.scope.ComputerID, doc, r.scope.RunID, castID, in.Packet, records[i].Final, receipt.RecordID)
+				}
 			}
 			seq = committed.Records[i].InboxSeq
 			if committed.Records[i].OpenedStory {
@@ -1181,6 +1191,9 @@ func (rt *Runtime) WakeRecordsInbox(ctx context.Context, ownerID, computerID, de
 			return nil, fmt.Errorf("records inbox: document %s: %w", agent.ChannelID, err)
 		}
 		metadata[runMetadataTrajectoryID] = doc.TrajectoryID
+		if castID := rt.researchTriggerCastID(ctx, ownerID, computerID, deskAgentID); castID != "" {
+			metadata[runMetadataResearchCastID] = castID
+		}
 	}
 	rec, err := rt.StartRunWithMetadata(ctx, prompt, ownerID, metadata)
 	if err != nil {

@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -72,7 +73,17 @@ type CaptureReadResponse struct {
 	// Labels are the provenance labels the capture record itself carries
 	// (MA3.3): the host's frame handler resolves a capture's labels from here,
 	// never from the cell. A world capture carries none beyond world_untrusted.
-	Labels []string `json:"labels,omitempty"`
+	// The field is always present (possibly []) so a reader can distinguish a
+	// verified public capture from an old or broken answer and fail closed;
+	// null means the record's labels could not be parsed and the capture is
+	// unverified.
+	Labels []string `json:"labels"`
+	// SearchLineageID, SearchDiscovered and SearchProvenanceKnown carry the
+	// Capture Router's discovery provenance so the event layer's neighbor
+	// recovery preserves it (and fails closed when it is unknown).
+	SearchLineageID       string `json:"search_lineage_id,omitempty"`
+	SearchDiscovered      bool   `json:"search_discovered"`
+	SearchProvenanceKnown bool   `json:"search_provenance_known"`
 }
 
 // CaptureWriteRequest is one poll's items, or one page read, from a
@@ -351,6 +362,72 @@ func captureMetadataIsOwnerPrivate(meta []byte) bool {
 		strings.Contains(string(meta), types.LabelOwnerPrivatePrefix)
 }
 
+// captureMetadataLabels reads a capture record's label set strictly. A record
+// whose metadata or labels field is malformed (or carries an invalid atom)
+// returns ok=false: callers fail closed instead of coercing a malformed or
+// private-looking label into the verified-public [].
+func captureMetadataLabels(meta []byte) (types.LabelSet, bool) {
+	if len(meta) == 0 {
+		return nil, false
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(meta, &obj); err != nil || obj == nil {
+		return nil, false
+	}
+	// Match the labels key case-insensitively, as Go's encoding/json does for
+	// types.LabelsFromMetadata. More than one case-variant is ambiguous: fail
+	// closed so the parser and LabelsFromMetadata can never disagree.
+	var raw json.RawMessage
+	present := false
+	for k, v := range obj {
+		if !strings.EqualFold(k, types.LabelsMetadataKey) {
+			continue
+		}
+		if present {
+			return nil, false
+		}
+		raw, present = v, true
+	}
+	if !present {
+		return nil, true
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return nil, false
+	}
+	var labels []string
+	if err := json.Unmarshal(trimmed, &labels); err != nil {
+		return nil, false
+	}
+	for _, l := range labels {
+		if !types.ValidLabel(l) {
+			return nil, false
+		}
+	}
+	return types.NewLabelSet(labels...), true
+}
+
+// captureServedLabels is the wire label list for a capture record. A record
+// that parses strictly serves its labels; a malformed record that still names
+// an owner-private label fails closed as owner_private:capture so every reader
+// treats it as private; any other malformed record stays nil (unverified).
+func captureServedLabels(meta []byte) []string {
+	private := captureMetadataIsOwnerPrivate(meta) || types.LabelsFromMetadata(meta).OwnerPrivate()
+	if lbls, ok := captureMetadataLabels(meta); ok {
+		if private && !lbls.OwnerPrivate() {
+			return []string{types.OwnerPrivateLabel("capture")}
+		}
+		if s := lbls.Strings(); s != nil {
+			return s
+		}
+		return []string{}
+	}
+	if private {
+		return []string{types.OwnerPrivateLabel("capture")}
+	}
+	return nil
+}
+
 // captureBodyReadableBy reports whether a non-host caller is authorized to read
 // capture body blobRef ("sha256:<64-hex>"). Fails closed: returns true only if
 // at least one live choir.web_capture object referencing blobRef is either not
@@ -471,12 +548,15 @@ func (h *ObjectGraphHandler) HandleCaptureRead(w http.ResponseWriter, r *http.Re
 		maxChars = v
 	}
 	text := []rune(string(body))
+	captureLabels := captureServedLabels(obj.Metadata)
 	out := CaptureReadResponse{
 		CaptureID: obj.CanonicalID, OwnerID: obj.OwnerID, ComputerID: obj.ComputerID,
 		SourceID: meta.SourceID, Title: meta.Title, URL: meta.URL, PublishedAt: meta.PublishedAt,
 		FetchedAt: meta.FetchedAt, ContentBlobID: meta.ContentBlobID, BodyChars: len(text),
 		MediaType: meta.MediaType, RawBytes: meta.RawBytes, Extractor: meta.Extractor, DocHash: meta.DocHash, BlockCount: meta.BlockCount,
-		Labels: types.LabelsFromMetadata(obj.Metadata).Strings(),
+		Labels:          captureLabels,
+		SearchLineageID: meta.SearchLineageID, SearchDiscovered: meta.SearchDiscovered,
+		SearchProvenanceKnown: meta.SearchProvenanceKnown,
 	}
 	if meta.BlocksBlobID == "" {
 		if len(text) > maxChars {

@@ -118,44 +118,36 @@ func TestCaptureCutoverLiveArrivalMintsIntakeTaskAndReachesCaptureDesk(t *testin
 	management := agentprofile.Management + ":" + p.owner
 
 	counts := cutoverTaskCounts(t, p.s, p.owner, p.computer)
-	if counts[types.ManagementTaskQueued] != 1 || counts[types.ManagementTaskRunning] != 0 || counts[types.ManagementTaskClosed] != 0 {
-		t.Fatalf("C1: task counts = %v; want one queued intake task", counts)
+	if counts[types.ManagementTaskQueued] != 0 || counts[types.ManagementTaskRunning] != 0 || counts[types.ManagementTaskClosed] != 0 {
+		t.Fatalf("C1: task counts = %v; want zero legacy intake tasks after the Slice 3 cutover", counts)
 	}
 	records, err := p.s.ListInboxRecords(ctx, p.owner, p.computer, management, 0, 0)
 	if err != nil || len(records) != 1 {
 		t.Fatalf("management inbox = %+v, %v; want the one arrival record", records, err)
 	}
 	arrival := records[0]
-	if arrival.Captures == nil || len(arrival.Captures.Items) != 2 || len(arrival.Captures.StartedTasks) != 1 || arrival.Captures.RoutedTo != "" {
-		t.Fatalf("C1: arrival = %+v; want a record that started its intake task and is not routed away", arrival.Captures)
+	if arrival.Captures == nil || len(arrival.Captures.Items) != 2 || len(arrival.Captures.StartedTasks) != 0 || arrival.Captures.RoutedTo != types.CaptureRoutedCaptureDesk {
+		t.Fatalf("C1: arrival = %+v; want a capture_desk-routed record with no intake task", arrival.Captures)
 	}
 	if store.RecordWakesReader(arrival) {
-		t.Fatal("C1: the arrival that started a task wakes management's main run")
+		t.Fatal("C1: the routed arrival wakes management's main run")
 	}
-	taskID := arrival.Captures.StartedTasks[0]
 	pending, err := p.s.ListUnprojectedActorWakes(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskWakes := 0
 	for _, w := range pending {
 		if w.Kind != store.InboxRecordWakeKind {
 			continue
 		}
 		if w.TargetAgentID == management {
-			t.Fatalf("C1: the arrival minted a management main-run wake")
+			t.Fatalf("C1: the routed arrival minted a management main-run wake")
 		}
-		if w.TargetAgentID == types.ManagementTaskInbox(taskID) {
-			taskWakes++
-		}
-	}
-	if taskWakes != 1 {
-		t.Fatalf("C1: task wakes = %d; want the opening Cast's one wake", taskWakes)
 	}
 	for _, item := range arrival.Captures.Items {
 		d, _, err := p.s.CaptureDispositionOf(ctx, p.owner, p.computer, item.CaptureID)
-		if err != nil || d.LeaseTask != taskID {
-			t.Fatalf("C1: capture %s disposition = %+v, %v; want leased to %s", item.CaptureID, d, err, taskID)
+		if err != nil || d.LeaseTask != "" {
+			t.Fatalf("C1: capture %s disposition = %+v, %v; want unleased (no legacy task)", item.CaptureID, d, err)
 		}
 	}
 
@@ -187,8 +179,8 @@ func TestCaptureCutoverLiveArrivalMintsIntakeTaskAndReachesCaptureDesk(t *testin
 	if again, _ := p.s.ListInboxRecords(ctx, p.owner, p.computer, management, 0, 0); len(again) != 1 {
 		t.Fatalf("C4: a replayed arrival left %d records", len(again))
 	}
-	if c := cutoverTaskCounts(t, p.s, p.owner, p.computer); c[types.ManagementTaskQueued] != 1 {
-		t.Fatalf("C4: a replayed arrival changed tasks to %v; want the one original", c)
+	if c := cutoverTaskCounts(t, p.s, p.owner, p.computer); c[types.ManagementTaskQueued] != 0 {
+		t.Fatalf("C4: a replayed arrival changed tasks to %v; want zero legacy tasks", c)
 	}
 	snapAfter, _ := p.rt.store.WorldMachine(p.owner, p.computer).Snapshot(wmKernelContext(ctx))
 	if len(snapAfter.Events) != before {
@@ -260,8 +252,8 @@ func TestCaptureCutoverForecastSurpriseStillCastsBeat(t *testing.T) {
 	if !saw {
 		t.Fatalf("C3: the cutover arrival cast no surprise to the energy beat: %+v", tree.RecentSurpriseCasts)
 	}
-	if c := cutoverTaskCounts(t, s, owner, computer); c[types.ManagementTaskQueued] != 1 || c[types.ManagementTaskRunning] != 0 || c[types.ManagementTaskClosed] != 0 {
-		t.Fatalf("C1: a surprising arrival tasks = %v; want one queued intake task", c)
+	if c := cutoverTaskCounts(t, s, owner, computer); c[types.ManagementTaskQueued] != 0 || c[types.ManagementTaskRunning] != 0 || c[types.ManagementTaskClosed] != 0 {
+		t.Fatalf("C1: a surprising arrival tasks = %v; want zero legacy tasks after the Slice 3 cutover", c)
 	}
 }
 
@@ -323,24 +315,24 @@ func TestCaptureCutoverOfficialSingleOutletStillWakesManagement(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := f.record("event-official:ev-official")
-	if rec == nil || rec.Captures.RoutedTo != "" || !store.RecordWakesReader(*rec) {
-		t.Fatalf("C7: official record = %+v; want it unrouted and waking management", rec.Captures)
+	if rec == nil || rec.Captures.RoutedTo != types.CaptureRoutedCaptureDesk || store.RecordWakesReader(*rec) {
+		t.Fatalf("C7: official record = %+v; want it routed to capture_desk and waking no one", rec.Captures)
 	}
 	if n := len(f.tasks(types.ManagementTaskQueued)); n != 0 {
 		t.Fatalf("C7: %d tasks minted", n)
 	}
-	// A corroborated event record mints its intake task like a poll's arrival.
+	// A corroborated event record also routes to capture_desk and mints no task.
 	corr := &types.CaptureEvent{EventID: "ev-corr", Reason: types.CaptureEventCorroborated, Origins: []string{"a.example", "b.example"}}
 	creq, _ := capturesRecordRequest(f.owner, f.computer, "event:ev-corr", "event-corr:ev-corr", false, corr,
 		[]types.CaptureArrival{{CaptureID: "cap-cor1", Title: "Harbor strike", URL: "https://a.example/1", SourceID: "rss:a"}})
 	if err := f.rt.commitCapturesRecord(context.Background(), creq); err != nil {
 		t.Fatal(err)
 	}
-	if c := f.record("event-corr:ev-corr"); c == nil || c.Captures.RoutedTo != "" || len(c.Captures.StartedTasks) != 1 || store.RecordWakesReader(*c) {
-		t.Fatalf("a corroborated event record = %+v; want an intake task started and no main-run wake", c.Captures)
+	if c := f.record("event-corr:ev-corr"); c == nil || c.Captures.RoutedTo != types.CaptureRoutedCaptureDesk || len(c.Captures.StartedTasks) != 0 || store.RecordWakesReader(*c) {
+		t.Fatalf("a corroborated event record = %+v; want routed to capture_desk with no task or main-run wake", c.Captures)
 	}
-	if n := len(f.tasks(types.ManagementTaskQueued)); n != 1 {
-		t.Fatalf("a corroborated event record minted %d tasks, want 1", n)
+	if n := len(f.tasks(types.ManagementTaskQueued)); n != 0 {
+		t.Fatalf("a corroborated event record minted %d tasks, want 0", n)
 	}
 }
 

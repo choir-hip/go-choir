@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/jevbudget"
+	"github.com/yusefmosiah/go-choir/internal/researchtools"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/store"
 )
@@ -186,6 +187,9 @@ func eventRuntime(t *testing.T, judge *eventJudge) (*Runtime, string, string) {
 	t.Helper()
 	rt, _ := testRuntime(t)
 	rt.SetCandidateJudge(judge)
+	// Default tests provide verified public capture metadata so capture-content
+	// routes (open/feed/search) pass the fail-closed privacy gate.
+	rt.researchDeps = &researchtools.Dependencies{Captures: newRouterCaptureSink()}
 	return rt, "owner-events", rt.cfg.ComputerID
 }
 

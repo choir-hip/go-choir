@@ -165,6 +165,7 @@ func readPage(ctx context.Context, deps Dependencies, ownerID, computerID, targe
 
 	item := sourcegraph.ReadCaptureItem(target, body, mediaType, doc, time.Now().UTC())
 	item.CanonicalURL = finalURL
+	item.Metadata = CaptureMetadataFromContext(ctx)
 	written, err := deps.Captures.WriteCaptures(ctx, ownerID, computerID, []sourcegraph.CaptureItem{item})
 	if err != nil {
 		return ReadResult{}, fmt.Errorf("read %s: capture: %w", target, err)

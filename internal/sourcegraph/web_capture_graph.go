@@ -31,15 +31,19 @@ func webCaptureGraphRequestsFromItem(item sources.Item, ownerID, computerID stri
 	if fetchedAt.IsZero() {
 		fetchedAt = now
 	}
+	searchLineageID := strings.TrimSpace(item.Metadata["search_lineage_id"])
+	searchDiscovered := searchLineageID != "" || strings.EqualFold(strings.TrimSpace(item.Metadata["search_discovered"]), "true")
 	return objectgraph.CreateWebCaptureRequest{
-		OwnerID:       ownerID,
-		ComputerID:    computerID,
-		URL:           itemURL,
-		CanonicalURL:  canonicalURL,
-		Title:         strings.TrimSpace(item.Title),
-		FetchedAt:     fetchedAt,
-		ExtractedText: []byte(body),
-		Now:           now,
+		OwnerID:          ownerID,
+		ComputerID:       computerID,
+		URL:              itemURL,
+		CanonicalURL:     canonicalURL,
+		Title:            strings.TrimSpace(item.Title),
+		FetchedAt:        fetchedAt,
+		ExtractedText:    []byte(body),
+		Now:              now,
+		SearchLineageID:  searchLineageID,
+		SearchDiscovered: searchDiscovered,
 	}, true
 }
 

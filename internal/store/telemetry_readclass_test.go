@@ -30,6 +30,7 @@ var listEventsCallSiteClass = map[string]ReadConsistency{
 	"internal/agentcore/live_ws.go ListEventsByOwnerAfter":                      ReadConsistent, // one-time catch-up after reconnect
 	"internal/agentcore/api.go ListEvents":                                      ReadConsistent, // desk tooling reads run events
 	"internal/agentcore/run_memory.go ListEvents":                               ReadConsistent, // compaction serializes the run ledger
+	"internal/agentcore/learning_record.go ListEvents":                          ReadConsistent, // capture-router learning fold reads run events consistently
 	// F10 (event-table design section 1.2): the channel read covers
 	// acknowledged kinds only; a second caller fails here until it adds a
 	// channel index or a union.

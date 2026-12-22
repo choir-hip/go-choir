@@ -18,7 +18,6 @@ import (
 	"unicode"
 
 	"github.com/yusefmosiah/go-choir/internal/disclosure"
-	"github.com/yusefmosiah/go-choir/internal/outlet"
 	"github.com/yusefmosiah/go-choir/internal/quotematch"
 	"github.com/yusefmosiah/go-choir/internal/texturedoc"
 	"github.com/yusefmosiah/go-choir/internal/texturewrite"
@@ -250,6 +249,7 @@ func (rt *Runtime) AutoPublishRevision(ctx context.Context, rec types.RunRecord,
 type storyPublishEvaluation struct {
 	Held     string
 	Outlets  []string
+	Origins  []string
 	LinkOnly []string
 }
 
@@ -294,11 +294,19 @@ func (rt *Runtime) evaluatePublishPrecondition(ctx context.Context, ownerID stri
 		}
 		return eval
 	}
-	outlets, linkOnly, err := rt.citedOutletsInScope(ctx, ownerID, firstNonEmpty(v.ComputerID, rt.TextureComputerID()), firstNonEmpty(v.DocID, rev.DocID), rev)
-	eval.Outlets, eval.LinkOnly = outlets, linkOnly
-	if err != nil || len(outlets) < MinPublishOutlets {
-		held := fmt.Sprintf("it cites %d outlet%s (%s); a story publishes only when its citations span at least %d distinct outlets, so v%d stays a gap; the next revision that cites another outlet's capture publishes",
-			len(outlets), plural(len(outlets)), strings.Join(outlets, ", "), MinPublishOutlets, v.Revision)
+	outlets, origins, linkOnly, err := rt.citedProvenanceInScope(ctx, ownerID, firstNonEmpty(v.ComputerID, rt.TextureComputerID()), firstNonEmpty(v.DocID, rev.DocID), rev)
+	eval.Outlets, eval.Origins, eval.LinkOnly = outlets, origins, linkOnly
+	publisherSet, originSet := map[string]bool{}, map[string]bool{}
+	for _, p := range outlets {
+		publisherSet[p] = true
+	}
+	for _, o := range origins {
+		originSet[o] = true
+	}
+	if err != nil || !lawL9Corroborated(publisherSet, originSet) || len(outlets) < MinPublishOutlets || len(origins) < MinPublishOutlets {
+		held := fmt.Sprintf("it cites %d outlet%s (%s) and %d independent origin%s (%s); a story publishes only when its citations span at least %d distinct outlets and %d independent origins, so v%d stays a gap; the next revision that cites another outlet's capture publishes",
+			len(outlets), plural(len(outlets)), strings.Join(outlets, ", "),
+			len(origins), plural(len(origins)), strings.Join(origins, ", "), MinPublishOutlets, MinPublishOutlets, v.Revision)
 		if len(linkOnly) > 0 {
 			held += fmt.Sprintf(" (not counted: %s, whose capture holds only links, not the outlet's own words)", strings.Join(linkOnly, ", "))
 		}
@@ -336,19 +344,30 @@ func (rt *Runtime) citedOutlets(ctx context.Context, ownerID string, rev types.R
 }
 
 func (rt *Runtime) citedOutletsInScope(ctx context.Context, ownerID, computerID, excludeDocID string, rev types.Revision) ([]string, []string, error) {
+	publishers, _, linkOnly, err := rt.citedProvenanceInScope(ctx, ownerID, computerID, excludeDocID, rev)
+	return publishers, linkOnly, err
+}
+
+// citedProvenanceInScope counts distinct canonical publishers and distinct
+// canonical counted origins independently, exact parity with event admission
+// (eventView.apply / lawL9Corroborated), and order-independently. A capture is
+// never dropped just because its origin was already seen: Publisher A carrying
+// two wire services plus Publisher B carrying one of them is 2 publishers and
+// 2 origins regardless of citation order. Capture title is passed to wire
+// detection as well as the lead.
+func (rt *Runtime) citedProvenanceInScope(ctx context.Context, ownerID, computerID, excludeDocID string, rev types.Revision) (publishers, origins, linkOnly []string, err error) {
 	excludeDocID = firstNonEmpty(strings.TrimSpace(excludeDocID), strings.TrimSpace(rev.DocID))
 	docs, err := texturewrite.CitedCaptures(rev)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	captures := rt.TextureCaptures()
 	if captures == nil {
-		return nil, nil, fmt.Errorf("the capture store is not configured")
+		return nil, nil, nil, fmt.Errorf("the capture store is not configured")
 	}
 	ctx, cancel := context.WithTimeout(ctx, citedOutletsTimeout)
 	defer cancel()
-	seen, seenLinkOnly := map[string]bool{}, map[string]bool{}
-	var out, linkOnly []string
+	seenPublisher, seenOrigin, seenLinkOnly := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var wmSnap *worldmachine.Snapshot
 	wmLoaded := false
 	loadWMSnap := func() *worldmachine.Snapshot {
@@ -365,15 +384,20 @@ func (rt *Runtime) citedOutletsInScope(ctx context.Context, ownerID, computerID,
 		}
 		return wmSnap
 	}
-	addOutlet := func(key string) {
-		key = strings.ToLower(strings.TrimSpace(key))
-		if key == "" || worldmachine.IsChoirOwnedHost(key) {
+	addOrigin := func(publisher, origin string) {
+		publisher = strings.ToLower(strings.TrimSpace(publisher))
+		origin = strings.ToLower(strings.TrimSpace(origin))
+		if publisher == "" {
 			return
 		}
-		if !seen[key] {
-			seen[key] = true
-			out = append(out, key)
+		if origin == "" {
+			origin = publisher
 		}
+		if worldmachine.IsChoirOwnedHost(publisher) {
+			return
+		}
+		seenPublisher[publisher] = true
+		seenOrigin[origin] = true
 	}
 
 	for _, doc := range docs {
@@ -382,9 +406,9 @@ func (rt *Runtime) citedOutletsInScope(ctx context.Context, ownerID, computerID,
 			log.Printf("story publish: cited capture %s does not count toward outlets: %v", doc, err)
 			continue
 		}
-		key, _ := outlet.PublisherKey(capture.URL)
-		isChoir := worldmachine.IsChoirOwnedHost(capture.URL) || (key != "" && worldmachine.IsChoirOwnedHost(key))
-		if isChoir {
+		lead := captureLeadText(capture.Blocks)
+		prov := captureProvenanceForRecord(capture.URL, "", capture.Title, lead)
+		if prov.ChoirOwned {
 			if captureHoldsOnlyLinks(capture.Blocks) {
 				continue
 			}
@@ -394,12 +418,8 @@ func (rt *Runtime) citedOutletsInScope(ctx context.Context, ownerID, computerID,
 			// underlying external outlets.
 			snap := loadWMSnap()
 			if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, capture.URL, "", excludeDocID); citedRevEvID != "" {
-				for _, u := range worldmachine.UnderlyingOutlets(snap, citedRevEvID).Outlets {
-					if norm, _ := outlet.PublisherKey("https://" + u); norm != "" && !worldmachine.IsChoirOwnedHost(norm) {
-						addOutlet(norm)
-					} else {
-						addOutlet(u)
-					}
+				for _, u := range choirUnderlyingOutlets(snap, citedRevEvID) {
+					addOrigin(u.Publisher, u.Origin)
 				}
 			} else {
 				// An own-host story capture never counts as an independent
@@ -410,21 +430,28 @@ func (rt *Runtime) citedOutletsInScope(ctx context.Context, ownerID, computerID,
 			}
 			continue
 		}
-		if key == "" {
+		if prov.Publisher == "" {
 			continue
 		}
 		if captureHoldsOnlyLinks(capture.Blocks) {
-			if !seenLinkOnly[key] {
-				seenLinkOnly[key] = true
-				linkOnly = append(linkOnly, key)
+			if !seenLinkOnly[prov.Publisher] {
+				seenLinkOnly[prov.Publisher] = true
+				linkOnly = append(linkOnly, prov.Publisher)
 			}
 			continue
 		}
-		addOutlet(key)
+		addOrigin(prov.Publisher, prov.Origin)
 	}
-	sort.Strings(out)
+	for p := range seenPublisher {
+		publishers = append(publishers, p)
+	}
+	for o := range seenOrigin {
+		origins = append(origins, o)
+	}
+	sort.Strings(publishers)
+	sort.Strings(origins)
 	sort.Strings(linkOnly)
-	return out, linkOnly, nil
+	return publishers, origins, linkOnly, nil
 }
 
 // minOutletWords is how many letters of its own a cited capture must hold,

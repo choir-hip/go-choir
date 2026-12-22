@@ -33,18 +33,31 @@ func hasString(list []string, want string) bool {
 	return false
 }
 
-// arrive announces captures the way a source poll does.
+// arrive announces captures through the retired host-start path: Slice 3's
+// product path stamps live arrivals routed_to capture_desk and mints no
+// legacy task, so legacy task-runtime tests build their queued tasks here.
 func (f *delegationFixture) arrive(source string, items ...types.CaptureArrival) string {
 	f.t.Helper()
 	ids := make([]string, len(items))
 	for i, it := range items {
 		ids[i] = it.CaptureID
 	}
-	// F6 S3: the arrival commit is the product's path (the host mints the task
-	// with the arrival under the management_task custodian), so it runs with the
-	// gates enforcing.
+	req, err := captureArrivalRequest(f.owner, f.computer, source, items)
+	if err != nil {
+		f.t.Fatal(err)
+	}
 	defer objectgraph.SetModeForTest(objectgraph.WriterGateEnforce)()
-	if err := f.rt.appendCaptureArrival(context.Background(), f.owner, f.computer, source, items); err != nil {
+	ctx := withKindCustodian(context.Background(), "choir.management_task")
+	planned, started, err := f.rt.withIntakeTask(ctx, req)
+	if err != nil {
+		f.t.Fatalf("legacy intake task %s: %v", source, err)
+	}
+	if started {
+		req = planned
+	} else {
+		ctx = context.Background()
+	}
+	if _, err := f.s.CommitInboxRecords(ctx, req); err != nil {
 		f.t.Fatalf("arrival %s: %v", source, err)
 	}
 	return types.CaptureArrivalRecordID(source, ids)
@@ -198,8 +211,20 @@ func TestArrivalReplayMintsNoSecondTask(t *testing.T) {
 		return err
 	}
 	items := []types.CaptureArrival{{CaptureID: "cap-rp1", Title: "Harbor reopens", URL: "https://rp.example/1"}}
-	f.arrive("rss:rp", items...)
-	err := f.rt.appendCaptureArrival(ctx, f.owner, f.computer, "rss:rp", items)
+	// The first announce uses the retired host-start path (Slice 3's product
+	// path mints no legacy task); the replay goes through the product path.
+	req, err := captureArrivalRequest(f.owner, f.computer, "rss:rp", items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned, started, err := f.rt.withIntakeTask(withKindCustodian(ctx, "choir.management_task"), req)
+	if err != nil || !started {
+		t.Fatalf("plan legacy arrival: started=%v err=%v", started, err)
+	}
+	if err := f.rt.commitCapturesRecord(ctx, planned); err != nil {
+		t.Fatal(err)
+	}
+	err = f.rt.appendCaptureArrival(ctx, f.owner, f.computer, "rss:rp", items)
 	if !errors.Is(err, store.ErrLifecycleCommandConflict) {
 		t.Fatalf("second announce = %v, want a command conflict", err)
 	}
@@ -344,7 +369,12 @@ func TestTwoCapturesOfOneEventOpenOneStory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.rt.commitCapturesRecord(ctx, req); err != nil {
+	legacyCtx := withKindCustodian(ctx, "choir.management_task")
+	planned, started, err := f.rt.withIntakeTask(legacyCtx, req)
+	if err != nil || !started {
+		t.Fatalf("plan event arrival: started=%v err=%v", started, err)
+	}
+	if _, err := f.s.CommitInboxRecords(legacyCtx, planned); err != nil {
 		t.Fatal(err)
 	}
 	// A second record of the same event in one command joins the same task.
@@ -353,7 +383,11 @@ func TestTwoCapturesOfOneEventOpenOneStory(t *testing.T) {
 	req3, _ := capturesRecordRequest(f.owner, f.computer, "event:ev-harbor", "event-grew-unheld2:ev-harbor", false, event, []types.CaptureArrival{{CaptureID: "cap-ev4", Title: "Harbor strike: talks", URL: "https://d.example/1", SourceID: "rss:d"}})
 	both := types.CommitInboxRecordsRequest{OwnerID: f.owner, ComputerID: f.computer, CommandID: "event-pair", Records: append(req2.Records, req3.Records...)}
 	both.CommandDigest, _ = store.ComputeCommitInboxRecordsDigest(both)
-	if err := f.rt.commitCapturesRecord(ctx, both); err != nil {
+	bothPlanned, bothStarted, err := f.rt.withIntakeTask(legacyCtx, both)
+	if err != nil || !bothStarted {
+		t.Fatalf("plan grouped event arrivals: started=%v err=%v", bothStarted, err)
+	}
+	if _, err := f.s.CommitInboxRecords(legacyCtx, bothPlanned); err != nil {
 		t.Fatal(err)
 	}
 	queued := f.tasks(types.ManagementTaskQueued)
@@ -598,9 +632,9 @@ choir.Cast("texture:new", "Harbor strike begins", map[string]any{"captures": ids
 	}
 }
 
-// 13.6 item 1: an event-aged record (official_single_outlet) needs a second
-// source a task cannot ask research for, so it mints no task and wakes
-// management's main run as before.
+// Slice 3 cutover: an event-aged record (official_single_outlet) now routes
+// to capture_desk; the Capture Router's at-most-once host corroboration search
+// asks for the second source, so it mints no legacy task and wakes no one.
 func TestEventAgedArrivalWakesManagementAndMintsNoTask(t *testing.T) {
 	f := newDelegationFixture(t, "owner-arrival-aged")
 	event := &types.CaptureEvent{EventID: "ev-aged", Reason: types.CaptureEventOfficial, Headline: "Ministry statement", Origins: []string{"ministry.example"}}
@@ -616,8 +650,8 @@ func TestEventAgedArrivalWakesManagementAndMintsNoTask(t *testing.T) {
 		t.Fatalf("an event-aged record minted %d tasks", n)
 	}
 	rec := f.record("event-aged:ev-aged")
-	if rec == nil || !store.RecordWakesReader(*rec) || f.outboxWakes(f.management(), "event-aged:ev-aged") != 1 {
-		t.Fatalf("an event-aged record must wake management: %+v", rec)
+	if rec == nil || rec.Captures.RoutedTo != types.CaptureRoutedCaptureDesk || store.RecordWakesReader(*rec) || f.outboxWakes(f.management(), "event-aged:ev-aged") != 0 {
+		t.Fatalf("an event-aged record must route to capture_desk and wake no one: %+v", rec)
 	}
 }
 
@@ -654,10 +688,19 @@ func TestGrowthRecordStartsATaskThatFeedsTheStory(t *testing.T) {
 	ctx := context.Background()
 	event := &types.CaptureEvent{EventID: "ev-growth", Reason: types.CaptureEventCorroborated, Headline: "Harbor strike begins", Origins: []string{"a.example", "b.example"}}
 	items := []types.CaptureArrival{{CaptureID: "cap-gr1", Title: "Harbor strike begins", URL: "https://a.example/1", SourceID: "rss:a"}, {CaptureID: "cap-gr2", Title: "Dockers walk out", URL: "https://b.example/1", SourceID: "rss:b"}}
-	req, _ := capturesRecordRequest(f.owner, f.computer, "event:ev-growth", "event-corroborated:ev-growth", false, event, items)
-	if err := f.rt.commitCapturesRecord(ctx, req); err != nil {
-		t.Fatal(err)
+	legacyCtx := withKindCustodian(ctx, "choir.management_task")
+	commitLegacy := func(req types.CommitInboxRecordsRequest) {
+		t.Helper()
+		planned, started, err := f.rt.withIntakeTask(legacyCtx, req)
+		if err != nil || !started {
+			t.Fatalf("plan legacy arrival: started=%v err=%v", started, err)
+		}
+		if _, err := f.s.CommitInboxRecords(legacyCtx, planned); err != nil {
+			t.Fatal(err)
+		}
 	}
+	req, _ := capturesRecordRequest(f.owner, f.computer, "event:ev-growth", "event-corroborated:ev-growth", false, event, items)
+	commitLegacy(req)
 	f.runTask(f.tasks(types.ManagementTaskQueued)[0], openStoryTaskCell)
 	story, _ := f.storyOpening("cap-gr1")
 
@@ -665,9 +708,7 @@ func TestGrowthRecordStartsATaskThatFeedsTheStory(t *testing.T) {
 	grew.Reason = types.CaptureEventGrew
 	greq, _ := capturesRecordRequest(f.owner, f.computer, "event:ev-growth", "event-grew:ev-growth:p2", true, &grew,
 		[]types.CaptureArrival{{CaptureID: "cap-gr3", Title: "Harbor strike enters day two", URL: "https://c.example/1", SourceID: "rss:c"}})
-	if err := f.rt.commitCapturesRecord(ctx, greq); err != nil {
-		t.Fatal(err)
-	}
+	commitLegacy(greq)
 	rec := f.record("event-grew:ev-growth:p2")
 	queued := f.tasks(types.ManagementTaskQueued)
 	if rec == nil || !rec.Captures.Held || len(rec.Captures.StartedTasks) != 1 || len(queued) != 1 || queued[0].LeasedCaptures[0] != "cap-gr3" {
@@ -698,7 +739,7 @@ func TestTwoGroupsInOneCommandMintDistinctTaskIDs(t *testing.T) {
 	if err != nil || !started || len(planned.Tasks) != 2 || planned.Tasks[0].TaskID == planned.Tasks[1].TaskID {
 		t.Fatalf("planned %+v, started %v, %v", planned.Tasks, started, err)
 	}
-	if err := f.rt.commitCapturesRecord(context.Background(), both); err != nil {
+	if _, err := f.s.CommitInboxRecords(withKindCustodian(context.Background(), "choir.management_task"), planned); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(f.tasks(types.ManagementTaskQueued)); n != 2 {

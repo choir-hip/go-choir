@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -22,7 +21,6 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
-	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
 // The event layer's V1 (docs/reports/event-layer-at-ingestion-design-
@@ -132,6 +130,10 @@ type eventInput struct {
 	SourceDocID string
 	// Retries is the in-memory transient-failure retry count (never persisted).
 	Retries int
+	// SearchProvenanceKnown records whether a reconstructed capture's source
+	// stated its discovery provenance (natural or search), used by neighbor
+	// recovery to fail closed against p0 contamination. Not persisted.
+	SearchProvenanceKnown bool
 }
 
 // eventResolveReport is what one resolution did.
@@ -175,19 +177,29 @@ type eventSummary struct {
 	LastSeen     time.Time `json:"last_seen"`
 	Titles       []string  `json:"titles"`
 	CaptureIDs   []string  `json:"capture_ids"`
+	// SearchLineages are the corroboration-search lineages any counted member
+	// carries; SearchDiscoveredOrigins counts origins contributed by
+	// search-discovered captures (separated from natural corroboration).
+	SearchLineages          []string `json:"search_lineages,omitempty"`
+	SearchDiscoveredOrigins int      `json:"search_discovered_origins,omitempty"`
 	// Follows is the earlier event this one is a later development of.
 	Follows string `json:"follows,omitempty"`
 }
 
 type eventView struct {
-	ev        store.WorldEvent
-	titles    []string
-	captures  []string
-	outlets   map[string]bool
-	origins   map[string]bool
-	members   int
-	tentative int
-	last      time.Time
+	ev       store.WorldEvent
+	titles   []string
+	captures []string
+	outlets  map[string]bool
+	origins  map[string]bool
+	// searchLineages maps each search lineage a counted member carries.
+	searchLineages map[string]bool
+	// searchDiscoveredOrigins maps origins contributed only by search-discovered
+	// captures, so outcomes can separate them from natural corroboration.
+	searchDiscoveredOrigins map[string]bool
+	members                 int
+	tentative               int
+	last                    time.Time
 	// memberships are the event's members, counted and tentative, in
 	// resolution order (the events API lists them).
 	memberships []store.EventMembership
@@ -196,7 +208,7 @@ type eventView struct {
 	corroboratedAt time.Time
 }
 
-func (v *eventView) corroborated() bool { return len(v.origins) >= store.EventMinOrigins }
+func (v *eventView) corroborated() bool { return lawL9Corroborated(v.outlets, v.origins) }
 
 // eventMembershipPublisher is the strict Law L9 publisher key of a membership:
 // a choir-owned host, aggregator, shortener, proxy/platform or bare wire tag
@@ -208,7 +220,7 @@ func eventMembershipPublisher(m store.EventMembership) string {
 	if m.Tentative {
 		return ""
 	}
-	return store.StrictPublisherKey(m.URL, m.Outlet)
+	return strictPublisherKey(m.URL, m.Outlet)
 }
 
 // eventMembershipCountedOrigin is what one membership contributes to its
@@ -242,6 +254,18 @@ func (v *eventView) apply(m store.EventMembership) {
 		was := v.corroborated()
 		v.outlets[publisher] = true
 		v.origins[origin] = true
+		if m.SearchLineageID != "" {
+			if v.searchLineages == nil {
+				v.searchLineages = map[string]bool{}
+			}
+			v.searchLineages[m.SearchLineageID] = true
+		}
+		if m.SearchDiscovered || m.SearchLineageID != "" {
+			if v.searchDiscoveredOrigins == nil {
+				v.searchDiscoveredOrigins = map[string]bool{}
+			}
+			v.searchDiscoveredOrigins[origin] = true
+		}
 		if !was && v.corroborated() {
 			v.corroboratedAt = m.ResolvedAt
 			if v.corroboratedAt.IsZero() {
@@ -258,6 +282,11 @@ func (v *eventView) summary() eventSummary {
 	for o := range v.outlets {
 		s.Outlets = append(s.Outlets, o)
 	}
+	for l := range v.searchLineages {
+		s.SearchLineages = append(s.SearchLineages, l)
+	}
+	sort.Strings(s.SearchLineages)
+	s.SearchDiscoveredOrigins = len(v.searchDiscoveredOrigins)
 	sort.Strings(s.Outlets)
 	return s
 }
@@ -372,32 +401,40 @@ func eventID(computerID, openingCaptureID string) string {
 	return eventid.ID(computerID, openingCaptureID)
 }
 
-var wireTag = regexp.MustCompile(`(?i)\((reuters|ap|afp|bloomberg|dpa|upi|ansa|efe|xinhua|kyodo|yonhap|pti|ians|tass|anadolu)\)|^\s*(reuters|afp|ap)\s+[-—–]`)
-
-// wireOrigin names the wire service a capture's lead carries
-// ("wire:reuters"), or "" for original reporting. Two outlets carrying one
-// wire story are one origin (panel B3).
-func wireOrigin(texts ...string) string {
-	for _, t := range texts {
-		head := []rune(t)
-		if len(head) > 300 {
-			head = head[:300]
-		}
-		if m := wireTag.FindStringSubmatch(string(head)); m != nil {
-			name := strings.ToLower(firstNonEmpty(m[1], m[2]))
-			if name == "ap" {
-				name = "associated-press"
-			}
-			return "wire:" + name
-		}
-	}
-	return ""
+type eventResolveOptions struct {
+	// IncludeReady appends Store B's ready captures; recovery sweeps disable it
+	// so the sweep stays inside its bounded page and capture budget.
+	IncludeReady bool
+	// Route runs the live Capture Router over the events this resolution
+	// touched. Recovery sweeps disable it and route one combined view list
+	// themselves while holding the shared router guard.
+	Route bool
 }
 
-// resolveEvents resolves inputs onto events, in chunks, in order. A capture
+// resolveEvents is the live event-layer entry point. It holds the owner's
+// router guard for the whole resolution and routing pass so the background
+// recovery sweep skips this owner while a live flush (including a 1-source
+// search) is in flight, and never reconciles a claim the live router minted.
+func (rt *Runtime) resolveEvents(ctx context.Context, ownerID, computerID string, inputs []eventInput) (eventResolveReport, error) {
+	if rt == nil || rt.store == nil {
+		return eventResolveReport{}, fmt.Errorf("event layer: no store")
+	}
+	guard := rt.routerGuardFor(ownerID, computerID)
+	guard.Lock()
+	defer guard.Unlock()
+	return rt.resolveEventsWithOptions(ctx, ownerID, computerID, inputs, eventResolveOptions{IncludeReady: true, Route: true})
+}
+
+// resolveEventsForRecoveryLocked is the recovery sweep's resolution path. The
+// caller holds the owner's router guard and routes touched views itself.
+func (rt *Runtime) resolveEventsForRecoveryLocked(ctx context.Context, ownerID, computerID string, inputs []eventInput) (eventResolveReport, error) {
+	return rt.resolveEventsWithOptions(ctx, ownerID, computerID, inputs, eventResolveOptions{})
+}
+
+// resolveEventsWithOptions resolves inputs onto events, in chunks, in order. A capture
 // that already has a membership is skipped, so a retry makes no call. A
 // failed call leaves its chunk's captures unresolved.
-func (rt *Runtime) resolveEvents(ctx context.Context, ownerID, computerID string, inputs []eventInput) (eventResolveReport, error) {
+func (rt *Runtime) resolveEventsWithOptions(ctx context.Context, ownerID, computerID string, inputs []eventInput, opts eventResolveOptions) (eventResolveReport, error) {
 	var report eventResolveReport
 	if rt == nil || rt.store == nil {
 		return report, fmt.Errorf("event layer: no store")
@@ -405,6 +442,14 @@ func (rt *Runtime) resolveEvents(ctx context.Context, ownerID, computerID string
 	judge := rt.candidateJudge
 	if judge == nil {
 		return report, fmt.Errorf("event layer: no Jev judge")
+	}
+	// Store B's ready captures (when the configured sink answers the ready
+	// list) join this flush's inputs; eventPendingLocked dedupes captures
+	// already held or queued and prefers the richer capture metadata.
+	if opts.IncludeReady {
+		if ready := rt.readyCaptureInputs(ctx, ownerID, computerID); len(ready) > 0 {
+			inputs = append(append([]eventInput(nil), inputs...), ready...)
+		}
 	}
 	idx := rt.eventIndexFor(ownerID, computerID)
 	// The vector shortlist is fetched before the index is held: the request
@@ -478,7 +523,12 @@ func (rt *Runtime) resolveEvents(ctx context.Context, ownerID, computerID string
 	}
 	touched := eventTouchedForShadow(idx, report)
 	idx.mu.Unlock()
-	rt.logEventShadowRoutes(ctx, ownerID, computerID, touched)
+	// Route only the events this live flush touched; plus any in-memory
+	// retry queue from failed flushes in this process inside routeTouchedEvents.
+	// Never retroactively route pre-cutover historical events.
+	if opts.Route {
+		rt.routeTouchedEventsLocked(ctx, ownerID, computerID, touched)
+	}
 	return report, nil
 }
 
@@ -541,6 +591,36 @@ func parseEventCaptureTime(vals ...string) time.Time {
 	return time.Time{}
 }
 
+// captureSearchMetadata builds the Item.Metadata carrying a recovered peer's
+// discovery provenance. An explicit search lineage/discovery is preserved; a
+// capture whose provenance was not verified fails closed as non-spontaneous
+// so it can never contaminate the p0 natural-corroboration posterior.
+func captureSearchMetadata(lineage string, discovered, known bool) (map[string]string, bool) {
+	lineage = strings.TrimSpace(lineage)
+	if lineage != "" || discovered {
+		meta := map[string]string{"search_discovered": "true"}
+		if lineage != "" {
+			meta["search_lineage_id"] = lineage
+		}
+		return meta, true
+	}
+	if known {
+		return nil, true
+	}
+	return map[string]string{"search_discovered": "true", "search_provenance_unknown": "true"}, false
+}
+
+func copyEventInputMetadata(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
 func eventInputFromWebCaptureMetadata(id string, meta objectgraph.WebCaptureMetadata) eventInput {
 	id = strings.TrimSpace(id)
 	url := firstNonEmpty(strings.TrimSpace(meta.URL), strings.TrimSpace(meta.CanonicalURL))
@@ -549,14 +629,22 @@ func eventInputFromWebCaptureMetadata(id string, meta objectgraph.WebCaptureMeta
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
+	lineage := strings.TrimSpace(meta.SearchLineageID)
+	discovered := meta.SearchDiscovered || lineage != ""
+	known := discovered || meta.SearchProvenanceKnown
+	metadata, provenanceKnown := captureSearchMetadata(lineage, discovered, known)
 	return eventInput{
 		Item: sourcegraph.CapturedItem{
 			CaptureID: id, Title: strings.TrimSpace(meta.Title), URL: url,
 			Language: strings.TrimSpace(meta.Language), PublishedAt: strings.TrimSpace(meta.PublishedAt),
+			Metadata: metadata,
 		},
 		SourceID: sourceID,
 		At:       at,
 		Research: sourceID == sourcegraph.ReadSourceID,
+		// Neighbor recovery must never count a capture with unverified
+		// discovery provenance as spontaneous natural corroboration.
+		SearchProvenanceKnown: provenanceKnown,
 	}
 }
 
@@ -567,18 +655,33 @@ func eventInputFromWebCaptureMetadata(id string, meta objectgraph.WebCaptureMeta
 func eventPeerInputFromRead(id string, raw json.RawMessage) (eventInput, bool) {
 	id = strings.TrimSpace(id)
 	var got struct {
-		URL         string `json:"url"`
-		Title       string `json:"title"`
-		SourceID    string `json:"source_id"`
-		PublishedAt string `json:"published_at"`
-		FetchedAt   string `json:"fetched_at"`
-		Body        string `json:"body"`
-		Blocks      []struct {
+		URL                   string `json:"url"`
+		Title                 string `json:"title"`
+		SourceID              string `json:"source_id"`
+		PublishedAt           string `json:"published_at"`
+		FetchedAt             string `json:"fetched_at"`
+		SearchLineageID       string `json:"search_lineage_id"`
+		SearchDiscovered      bool   `json:"search_discovered"`
+		SearchProvenanceKnown bool   `json:"search_provenance_known"`
+		Body                  string `json:"body"`
+		Blocks                []struct {
 			Kind string `json:"kind"`
 			Text string `json:"text"`
 		} `json:"blocks"`
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
+		return eventInput{}, false
+	}
+	// Same fail-closed visibility check as live routing and recovery
+	// hydration: a neighbour returned by vector search is never offered to
+	// the judge or added to candidates unless its labels are present, valid,
+	// and not owner-private.
+	rec, ok := parseRouterCaptureRecord(raw)
+	if !ok {
+		return eventInput{}, false
+	}
+	labels, verified := verifiedRouterCaptureLabels(rec)
+	if !verified || labels.OwnerPrivate() {
 		return eventInput{}, false
 	}
 	summary := strings.TrimSpace(got.Body)
@@ -604,14 +707,19 @@ func eventPeerInputFromRead(id string, raw json.RawMessage) (eventInput, bool) {
 		return eventInput{}, false
 	}
 	sourceID := strings.TrimSpace(got.SourceID)
+	lineage := strings.TrimSpace(got.SearchLineageID)
+	discovered := got.SearchDiscovered || lineage != ""
+	known := discovered || got.SearchProvenanceKnown
+	metadata, provenanceKnown := captureSearchMetadata(lineage, discovered, known)
 	return eventInput{
 		Item: sourcegraph.CapturedItem{
 			CaptureID: id, Title: strings.TrimSpace(got.Title),
-			URL: strings.TrimSpace(got.URL), Summary: summary,
+			URL: strings.TrimSpace(got.URL), Summary: summary, Metadata: metadata,
 		},
-		SourceID: sourceID,
-		At:       parseEventCaptureTime(got.PublishedAt, got.FetchedAt),
-		Research: sourceID == sourcegraph.ReadSourceID,
+		SourceID:              sourceID,
+		At:                    parseEventCaptureTime(got.PublishedAt, got.FetchedAt),
+		Research:              sourceID == sourcegraph.ReadSourceID,
+		SearchProvenanceKnown: provenanceKnown,
 	}, true
 }
 
@@ -645,6 +753,32 @@ func (rt *Runtime) fetchEventPeerMeta(ctx context.Context, ownerID, computerID s
 		in, ok := eventPeerInputFromRead(id, raw)
 		if !ok {
 			return eventInput{}, false
+		}
+		// Preserve the base capture's search/discovery provenance when the
+		// bounded read answer does not carry it; an explicit base provenance
+		// (search lineage or verified-natural marker) wins over a missing one.
+		readSearch := in.SearchProvenanceKnown && len(in.Item.Metadata) > 0 &&
+			!strings.EqualFold(strings.TrimSpace(in.Item.Metadata["search_provenance_unknown"]), "true")
+		baseSearch := base.SearchProvenanceKnown && len(base.Item.Metadata) > 0 &&
+			!strings.EqualFold(strings.TrimSpace(base.Item.Metadata["search_provenance_unknown"]), "true")
+		if baseSearch && !readSearch {
+			in.Item.Metadata = copyEventInputMetadata(base.Item.Metadata)
+			in.SearchProvenanceKnown = true
+		} else if !in.SearchProvenanceKnown && base.SearchProvenanceKnown {
+			in.Item.Metadata = copyEventInputMetadata(base.Item.Metadata)
+			in.SearchProvenanceKnown = true
+		}
+		// Merge search_lineage_id independently: a read answer marked
+		// search_discovered with an empty lineage must not drop the base
+		// capture's lineage.
+		if strings.TrimSpace(in.Item.Metadata["search_lineage_id"]) == "" &&
+			strings.TrimSpace(base.Item.Metadata["search_lineage_id"]) != "" {
+			if in.Item.Metadata == nil {
+				in.Item.Metadata = map[string]string{}
+			}
+			in.Item.Metadata["search_lineage_id"] = strings.TrimSpace(base.Item.Metadata["search_lineage_id"])
+			in.Item.Metadata["search_discovered"] = "true"
+			in.SearchProvenanceKnown = true
 		}
 		if in.Item.Title == "" {
 			in.Item.Title = base.Item.Title
@@ -681,13 +815,16 @@ func (rt *Runtime) fetchEventPeerMeta(ctx context.Context, ownerID, computerID s
 				meta, err := objectgraph.WebCaptureMetadataFromObject(obj)
 				if err != nil {
 					var loose struct {
-						URL          string `json:"url"`
-						CanonicalURL string `json:"canonical_url"`
-						Title        string `json:"title"`
-						SourceID     string `json:"source_id"`
-						PublishedAt  string `json:"published_at"`
-						FetchedAt    string `json:"fetched_at"`
-						Language     string `json:"language"`
+						URL                   string `json:"url"`
+						CanonicalURL          string `json:"canonical_url"`
+						Title                 string `json:"title"`
+						SourceID              string `json:"source_id"`
+						PublishedAt           string `json:"published_at"`
+						FetchedAt             string `json:"fetched_at"`
+						Language              string `json:"language"`
+						SearchLineageID       string `json:"search_lineage_id"`
+						SearchDiscovered      bool   `json:"search_discovered"`
+						SearchProvenanceKnown bool   `json:"search_provenance_known"`
 					}
 					if json.Unmarshal(obj.Metadata, &loose) != nil || (strings.TrimSpace(loose.URL) == "" && strings.TrimSpace(loose.CanonicalURL) == "") {
 						continue
@@ -695,6 +832,8 @@ func (rt *Runtime) fetchEventPeerMeta(ctx context.Context, ownerID, computerID s
 					meta = objectgraph.WebCaptureMetadata{
 						URL: loose.URL, CanonicalURL: loose.CanonicalURL, Title: loose.Title,
 						SourceID: loose.SourceID, PublishedAt: loose.PublishedAt, FetchedAt: loose.FetchedAt, Language: loose.Language,
+						SearchLineageID: loose.SearchLineageID, SearchDiscovered: loose.SearchDiscovered,
+						SearchProvenanceKnown: loose.SearchProvenanceKnown,
 					}
 				}
 				in := eventInputFromWebCaptureMetadata(obj.CanonicalID, meta)
@@ -744,9 +883,38 @@ func (rt *Runtime) fetchEventPeerMeta(ctx context.Context, ownerID, computerID s
 // shadow-router log after a flush.
 type eventShadowView struct {
 	EventID        string
+	Headline       string
+	OpenedBy       string
+	Follows        string
 	Origins        map[string]bool
+	Publishers     map[string]bool
 	Members        []store.EventMembership
 	CountedMembers int
+	SearchLineages []string
+	LastSeen       time.Time
+}
+
+func eventViewShadow(id string, v *eventView) eventShadowView {
+	origins := make(map[string]bool, len(v.origins))
+	for o := range v.origins {
+		origins[o] = true
+	}
+	publishers := make(map[string]bool, len(v.outlets))
+	for o := range v.outlets {
+		publishers[o] = true
+	}
+	lineages := make([]string, 0, len(v.searchLineages))
+	for l := range v.searchLineages {
+		lineages = append(lineages, l)
+	}
+	sort.Strings(lineages)
+	return eventShadowView{
+		EventID: id, Headline: v.ev.Headline, OpenedBy: strings.TrimSpace(v.ev.OpenedBy), Follows: v.ev.Follows, Origins: origins, Publishers: publishers,
+		Members:        append([]store.EventMembership(nil), v.memberships...),
+		CountedMembers: v.members,
+		SearchLineages: lineages,
+		LastSeen:       v.last,
+	}
 }
 
 func eventTouchedForShadow(idx *eventIndex, report eventResolveReport) []eventShadowView {
@@ -760,111 +928,18 @@ func eventTouchedForShadow(idx *eventIndex, report eventResolveReport) []eventSh
 	sort.Strings(ids)
 	out := make([]eventShadowView, 0, len(ids))
 	for _, id := range ids {
-		v := idx.events[id]
-		if v == nil {
-			continue
+		if v := idx.events[id]; v != nil {
+			out = append(out, eventViewShadow(id, v))
 		}
-		origins := make(map[string]bool, len(v.origins))
-		for o := range v.origins {
-			origins[o] = true
-		}
-		out = append(out, eventShadowView{
-			EventID: id, Origins: origins,
-			Members:        append([]store.EventMembership(nil), v.memberships...),
-			CountedMembers: v.members,
-		})
 	}
 	return out
 }
 
-// logEventShadowRoutes evaluates, read-only and without waking anyone, what
-// the Capture Router would do for each event a flush touched, and logs the
-// decision for live verification before Slice 3 turns routing on.
+// logEventShadowRoutes is retained as the read-only shadow log helper used by
+// tests that want only the decision text; production routing runs through
+// routeTouchedEvents (capture_router.go).
 func (rt *Runtime) logEventShadowRoutes(ctx context.Context, ownerID, computerID string, views []eventShadowView) {
-	if rt == nil || rt.store == nil {
-		return
-	}
-	for _, v := range views {
-		if v.EventID == "" {
-			continue
-		}
-		dispo := map[string]string{}
-		storySet := map[string]bool{}
-		for _, m := range v.Members {
-			id := strings.TrimSpace(m.CaptureID)
-			if id == "" {
-				continue
-			}
-			if _, done := dispo[id]; done {
-				continue
-			}
-			d, found, err := rt.store.CaptureDispositionOf(objectgraph.WithCustodianReader(ctx, "choir.capture_disposition"), ownerID, computerID, id)
-			if err != nil || !found {
-				continue
-			}
-			if (d.Kind == types.DispositionOpen || d.Kind == types.DispositionFeed) && deskmanifest.IsDocumentInbox(d.Inbox) {
-				doc := docOfStoryRef(d.Inbox)
-				dispo[id] = doc
-				if doc != "" {
-					storySet[doc] = true
-				}
-			}
-		}
-		total := len(v.Origins)
-		story := ""
-		if len(storySet) > 0 {
-			stories := make([]string, 0, len(storySet))
-			for doc := range storySet {
-				stories = append(stories, doc)
-			}
-			sort.Strings(stories)
-			story = stories[0]
-		}
-		if story != "" {
-			storyOrigins := map[string]bool{}
-			candidateOrigins := map[string]bool{}
-			for _, m := range v.Members {
-				_, origin := eventMembershipCountedOrigin(m)
-				if origin == "" {
-					continue
-				}
-				if dispo[strings.TrimSpace(m.CaptureID)] == story {
-					storyOrigins[origin] = true
-				}
-				if m.Research && strings.TrimSpace(m.SourceDocID) == story {
-					continue
-				}
-				candidateOrigins[origin] = true
-			}
-			newOrigins := 0
-			for o := range candidateOrigins {
-				if !storyOrigins[o] {
-					newOrigins++
-				}
-			}
-			if newOrigins > 0 {
-				log.Printf("event layer shadow route: event=%s action=would_feed story=%s new_origins=%d total_origins=%d", v.EventID, story, newOrigins, total)
-			} else {
-				log.Printf("event layer shadow route: event=%s action=would_attach_quiet story=%s total_origins=%d", v.EventID, story, total)
-			}
-			continue
-		}
-		hasScheduled := false
-		for _, m := range v.Members {
-			if _, origin := eventMembershipCountedOrigin(m); origin == "" {
-				continue
-			}
-			if !m.Research {
-				hasScheduled = true
-				break
-			}
-		}
-		if total >= store.EventMinOrigins && hasScheduled {
-			log.Printf("event layer shadow route: event=%s action=would_open total_origins=%d members=%d", v.EventID, total, v.CountedMembers)
-		} else {
-			log.Printf("event layer shadow route: event=%s action=would_park total_origins=%d members=%d", v.EventID, total, v.CountedMembers)
-		}
-	}
+	rt.routeTouchedEvents(ctx, ownerID, computerID, views)
 }
 
 // eventCandidates are the known events a chunk's questions offer: the recent
@@ -937,22 +1012,144 @@ func (c *eventCandidates) dropLast() bool {
 }
 
 // eventPendingLocked is the inputs still waiting for a membership, each capture
-// once. The caller holds idx.mu.
+// once. When the same capture arrives from more than one source (for example a
+// stripped live-flush stub and Store B's richer ready-list record), the richer
+// metadata is preferred and missing fields are filled from the other, so a
+// stripped stub never wins dedup and drops search provenance or a wire lead.
+// The caller holds idx.mu.
 func eventPendingLocked(idx *eventIndex, inputs []eventInput) []eventInput {
 	var pending []eventInput
-	seen := map[string]bool{}
+	pos := map[string]int{}
 	for _, in := range inputs {
 		id := strings.TrimSpace(in.Item.CaptureID)
-		if id == "" || seen[id] || idx.byCapture[id] != "" {
+		if id == "" || idx.byCapture[id] != "" {
 			continue
 		}
-		seen[id] = true
 		if in.At.IsZero() {
 			in.At = time.Now().UTC()
 		}
+		if i, ok := pos[id]; ok {
+			pending[i] = mergeEventInput(pending[i], in)
+			continue
+		}
+		pos[id] = len(pending)
 		pending = append(pending, in)
 	}
 	return pending
+}
+
+// eventInputRichness ranks reconstructed capture metadata by how much
+// authoritative capture content it carries, with search provenance weighted
+// highest because dropping it contaminates natural-corroboration learning.
+func eventInputRichness(in eventInput) int {
+	score := 0
+	if strings.TrimSpace(in.Item.Title) != "" {
+		score += 2
+	}
+	if strings.TrimSpace(in.Item.Summary) != "" {
+		score += 4
+	}
+	if strings.TrimSpace(in.Item.Outlet) != "" {
+		score += 2
+	}
+	if strings.TrimSpace(in.Item.URL) != "" {
+		score++
+	}
+	if len(in.Item.Metadata) > 0 {
+		score += 4
+	}
+	if in.SearchProvenanceKnown {
+		score += 3
+	}
+	if strings.TrimSpace(in.Item.Metadata["search_lineage_id"]) != "" {
+		score += 8
+	}
+	if strings.EqualFold(strings.TrimSpace(in.Item.Metadata["search_discovered"]), "true") &&
+		!strings.EqualFold(strings.TrimSpace(in.Item.Metadata["search_provenance_unknown"]), "true") {
+		score += 4
+	}
+	return score
+}
+
+// mergeEventInput keeps the richer input as the base and fills gaps from the
+// other without letting an unknown-provenance stub overwrite verified
+// discovery provenance.
+func mergeEventInput(a, b eventInput) eventInput {
+	if eventInputRichness(b) > eventInputRichness(a) {
+		a, b = b, a
+	}
+	if strings.TrimSpace(a.Item.Title) == "" {
+		a.Item.Title = b.Item.Title
+	}
+	if strings.TrimSpace(a.Item.Summary) == "" {
+		a.Item.Summary = b.Item.Summary
+	}
+	if strings.TrimSpace(a.Item.Outlet) == "" {
+		a.Item.Outlet = b.Item.Outlet
+	}
+	if strings.TrimSpace(a.Item.URL) == "" {
+		a.Item.URL = b.Item.URL
+	}
+	if strings.TrimSpace(a.Item.Language) == "" {
+		a.Item.Language = b.Item.Language
+	}
+	if strings.TrimSpace(a.Item.PublishedAt) == "" {
+		a.Item.PublishedAt = b.Item.PublishedAt
+	}
+	if strings.TrimSpace(a.SourceID) == "" {
+		a.SourceID = b.SourceID
+		a.Research = b.Research
+	}
+	if strings.TrimSpace(a.ArrivalRecordID) == "" {
+		a.ArrivalRecordID = b.ArrivalRecordID
+	}
+	if strings.TrimSpace(a.SourceDocID) == "" {
+		a.SourceDocID = b.SourceDocID
+	}
+	if a.At.IsZero() {
+		a.At = b.At
+	}
+	a.SearchProvenanceKnown = a.SearchProvenanceKnown || b.SearchProvenanceKnown
+	a.Item.Metadata = mergeEventInputMetadata(a.Item.Metadata, b.Item.Metadata, a.SearchProvenanceKnown, b.SearchProvenanceKnown)
+	return a
+}
+
+func mergeEventInputMetadata(a, b map[string]string, aKnown, bKnown bool) map[string]string {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	out := map[string]string{}
+	for k, v := range a {
+		out[k] = v
+	}
+	for k, v := range b {
+		if _, ok := out[k]; !ok {
+			out[k] = v
+		}
+	}
+	lineage := firstNonEmpty(strings.TrimSpace(a["search_lineage_id"]), strings.TrimSpace(b["search_lineage_id"]))
+	searchDiscovered := func(m map[string]string) bool {
+		return strings.EqualFold(strings.TrimSpace(m["search_discovered"]), "true") &&
+			!strings.EqualFold(strings.TrimSpace(m["search_provenance_unknown"]), "true")
+	}
+	switch {
+	case lineage != "" || searchDiscovered(a) || searchDiscovered(b):
+		out["search_discovered"] = "true"
+		if lineage != "" {
+			out["search_lineage_id"] = lineage
+		}
+		delete(out, "search_provenance_unknown")
+	case aKnown || bKnown:
+		delete(out, "search_provenance_unknown")
+		delete(out, "search_discovered")
+		if lineage != "" {
+			out["search_lineage_id"] = lineage
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // eventShortlistFor is the known events a chunk's questions offer.
@@ -1337,10 +1534,16 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 // write failed; created is false when the capture already had one (a
 // retry), which is not a failure.
 func (rt *Runtime) writeMembership(ctx context.Context, idx *eventIndex, target *eventView, ownerID, computerID string, in eventInput, tentative, opened bool, p float64, model string, cost float64) (ok, created bool) {
+	prov := captureProvenanceForRecord(in.Item.URL, in.Item.Outlet, in.Item.Title, in.Item.Summary)
+	lineage := strings.TrimSpace(in.Item.Metadata["search_lineage_id"])
+	discovered := lineage != "" ||
+		strings.EqualFold(strings.TrimSpace(in.Item.Metadata["search_discovered"]), "true") ||
+		strings.EqualFold(strings.TrimSpace(in.Item.Metadata["search_provenance_unknown"]), "true")
 	m := store.EventMembership{OwnerID: ownerID, ComputerID: computerID, CaptureID: in.Item.CaptureID, EventID: target.ev.EventID,
-		Opened: opened, Tentative: tentative, P: p, Outlet: wmCapturePublisherKey(in.Item.URL, ""), Origin: wireOrigin(in.Item.Summary, in.Item.Title),
+		Opened: opened, Tentative: tentative, P: p, Outlet: prov.Publisher, Origin: prov.WireOrigin,
 		URL: in.Item.URL, Title: strings.TrimSpace(in.Item.Title), SourceID: in.SourceID, CapturedAt: in.At,
 		ArrivalRecordID: strings.TrimSpace(in.ArrivalRecordID), Research: in.Research, SourceDocID: strings.TrimSpace(in.SourceDocID),
+		SearchLineageID: lineage, SearchDiscovered: discovered,
 		Model: model, CostUSD: cost}
 	stored, created, err := rt.store.PutEventMembership(withKindCustodian(ctx, "choir.event_membership"), m)
 	if err != nil {
@@ -1880,7 +2083,8 @@ func (rt *Runtime) drainEventQueue(layerCtx context.Context, ownerID, computerID
 		// No deadline across the flush: each chunk has its own (resolveEvents).
 		report, err := rt.resolveEvents(layerCtx, ownerID, computerID, items)
 		if err != nil {
-			log.Printf("event layer: %d captures unresolved: %v", len(items), err)
+			log.Printf("event layer: %d captures unresolved (whole flush failed, requeued with backoff): %v", len(items), err)
+			rt.requeueEventRetries(ownerID, computerID, q, items)
 			continue
 		}
 		log.Print(eventFlushLine(report))

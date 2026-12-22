@@ -916,3 +916,58 @@ func (h *APIHandler) HandleWorldMachineBeats(w http.ResponseWriter, r *http.Requ
 		},
 	})
 }
+
+// HandleWorldMachineSupersedeIntake serves POST
+// /api/worldmachine/supersede-intake: the owner-authenticated maintenance
+// trigger that drains the legacy queued arrival intake task backlog on this
+// computer through SupersedeLegacyIntakeTasks. It is a host call, never a boot
+// resumer (Law L6), and idempotent (a second pass closes nothing).
+func (h *APIHandler) HandleWorldMachineSupersedeIntake(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	ownerID, err := authenticateUser(r)
+	if err != nil {
+		writeAPIJSON(w, http.StatusUnauthorized, apiError{Error: "authentication required"})
+		return
+	}
+	rt := h.rt
+	if rt == nil || rt.store == nil {
+		writeAPIJSON(w, http.StatusServiceUnavailable, apiError{Error: "store unavailable"})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeAPIJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
+		return
+	}
+	var req struct {
+		Limit int `json:"limit,omitempty"`
+	}
+	if r.Body != nil {
+		body, readErr := io.ReadAll(io.LimitReader(r.Body, 4<<10+1))
+		if readErr != nil {
+			writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "failed to read request body"})
+			return
+		}
+		if len(body) > 4<<10 {
+			writeAPIJSON(w, http.StatusRequestEntityTooLarge, apiError{Error: "request body too large"})
+			return
+		}
+		if len(strings.TrimSpace(string(body))) > 0 {
+			if err := decodeStrict(body, &req); err != nil {
+				writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "invalid JSON body"})
+				return
+			}
+		}
+	}
+	if req.Limit < 0 {
+		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "limit must be zero or positive"})
+		return
+	}
+	computerID := rt.TextureComputerID()
+	res, err := rt.SupersedeLegacyIntakeTasks(r.Context(), ownerID, computerID, req.Limit)
+	if err != nil {
+		log.Printf("runtime api: worldmachine supersede intake: %v", err)
+		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to supersede legacy intake tasks"})
+		return
+	}
+	writeAPIJSON(w, http.StatusOK, map[string]any{"computer_id": computerID, "result": res})
+}

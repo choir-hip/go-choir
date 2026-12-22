@@ -190,6 +190,9 @@ func validateInboxRecordShape(rec types.CommitmentRecord) error {
 	if rec.Captures != nil && (rec.EmitterKind != types.CommitmentEmitterSystem || strings.TrimSpace(rec.Captures.SourceID) == "" || len(rec.Captures.Items) == 0) {
 		return inboxRefused("capture arrival %s must be a system record naming its source and at least one capture", rec.RecordID)
 	}
+	if rec.CaptureRoute != nil && (rec.EmitterKind != types.CommitmentEmitterSystem || len(rec.CaptureRoute.Items) == 0 || !strings.HasPrefix(rec.Inbox, "capture-router:")) {
+		return inboxRefused("capture route %s must be a system record in capture-router:<owner> naming at least one capture", rec.RecordID)
+	}
 	if err := types.ValidateChangelogRecord(rec); err != nil {
 		return inboxRefused("%v", err)
 	}

@@ -278,6 +278,11 @@ type CommitmentRecord struct {
 	Precommit    *CommitmentPrecommit    `json:"precommit,omitempty"`
 	Resolve      *CommitmentResolve      `json:"resolve,omitempty"`
 	Disagreement *CommitmentDisagreement `json:"disagreement,omitempty"`
+	// Learning and Corroboration are additive append-only bodies for the
+	// Capture Router's four-stroke learning records and at-most-once host
+	// corroboration search entitlements. Older readers ignore them.
+	Learning      *LearningRecord       `json:"learning,omitempty"`
+	Corroboration *CorroborationAttempt `json:"corroboration,omitempty"`
 
 	// Kind is the explicit record taxonomy (record-native cutover); it
 	// duplicates what the typed sub-objects imply so routing and projection
@@ -378,6 +383,12 @@ type CommitmentRecord struct {
 	// system record a source poll that wrote new captures sends
 	// management:<owner>, naming them.
 	Captures *CommitmentCaptures `json:"captures,omitempty"`
+	// CaptureRoute is the body of a durable Capture Router pending-route
+	// record (capture_router.go): committed atomically with a live capture
+	// arrival in capture-router:<owner>, naming the captures the periodic
+	// background router must drive to a terminal disposition after a crash
+	// before the event layer flush or routing ran.
+	CaptureRoute *CaptureRoutePending `json:"capture_route,omitempty"`
 	// Disposition is the structured body of management's choir.Feed and
 	// choir.Decline Notes (L2a R2-5): which captures it fed into the story
 	// (feed, to texture:<doc>) or declined (decline, to source:<id>), and
@@ -498,6 +509,9 @@ type CommitmentCast struct {
 	// path copies them into the story trajectory's subject refs, once.
 	MainPoint string `json:"main_point,omitempty"`
 	Succeeds  string `json:"succeeds,omitempty"`
+	// EvidencePacket carries the Capture Router's held corroborated evidence
+	// on an open/feed wake so Texture drafts corpus-first.
+	EvidencePacket *EvidencePacket `json:"evidence_packet,omitempty"`
 }
 
 // CastStory is a story's account of itself carried on a Texture's Cast to research.

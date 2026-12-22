@@ -1,0 +1,1559 @@
+package agentcore
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/researchtools"
+	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
+	"github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/toolregistry"
+	"github.com/yusefmosiah/go-choir/internal/types"
+)
+
+// The single deterministic Capture Router (Slice 3). It consumes the events
+// an event-layer flush touched and picks one action per event from pooled
+// empirical Beta posteriors (p0, ps, pm, pd, pp):
+//
+//   - attach_quiet: already covered by a story with no material delta (no
+//     wake; the forecast is still recorded so quiet events settle too);
+//   - feed: an existing story plus material new evidence (one consolidated
+//     Texture wake carrying the EvidencePacket delta);
+//   - open: a new event with >= 2 independent Law L9 origins and material
+//     scheduled evidence (opens Texture directly corpus-first, zero
+//     management_task LLM call);
+//   - search_1source: a promising single-origin event with positive expected
+//     uplift runs at most one host web search (zero LLM session), with a
+//     durable pre-dispatch CorroborationAttempt (Law L6 at-most-once) and
+//     search-discovered captures stamped search_lineage_id/search_discovered
+//     so they flow back through Store B + event_layer and never trigger a
+//     recursive search on that lineage;
+//   - park: weak or repetitive single-origin events retained on the graph for
+//     natural arrivals.
+
+const (
+	captureRouteOpen          = "open"
+	captureRouteFeed          = "feed"
+	captureRouteAttachQuiet   = "attach_quiet"
+	captureRouteSearch1Source = "search_1source"
+	captureRoutePark          = "park"
+)
+
+// corroborationSearchCost is the host search cost term in the expected-uplift
+// decision (not a call rate limit).
+const corroborationSearchCost = 0.02
+
+// Bounds sanctioned by AGENTS.md: the ready list is bounded to recent
+// captures so a deploy never opens a historical backlog, and the one host
+// search plus its page reads share a bounded deadline while stopping early
+// once an independent new origin is captured.
+const captureRouterReadyWindow = 24 * time.Hour
+
+// corroborationSearchDeadline bounds the one host search plus page reads; a
+// test may shorten it to prove the deadline is enforced.
+var corroborationSearchDeadline = 20 * time.Second
+
+// Host-authored constant objectives for router-minted Casts (A6: no
+// model-written text reaches an OriginSystem Cast's Objective/MainPoint; any
+// headline stays inside the capture-tainted EvidencePacket).
+const (
+	captureRouterOpenObjective = "Open a story from these corroborated captures."
+	captureRouterFeedObjective = "Add these new corroborated captures to the story."
+	captureRouterMainPoint     = "Corroborated captures from independent origins."
+)
+
+type routerPosteriors struct {
+	P0 float64 `json:"p0"`
+	Ps float64 `json:"ps"`
+	Pm float64 `json:"pm"`
+	Pd float64 `json:"pd"`
+	Pp float64 `json:"pp"`
+}
+
+type captureRouteDecision struct {
+	EventID         string
+	Headline        string
+	Action          string
+	StoryDoc        string
+	Origins         map[string]bool
+	Members         []store.EventMembership
+	CountedMembers  int
+	DeltaCaptureIDs []string
+	DeltaOrigins    int
+	SearchLineageID string
+	Posteriors      routerPosteriors
+	ExpectedUplift  float64
+	DecisionID      string
+	Reason          string
+	SourceID        string
+	OriginRank      int
+	LeadSeconds     float64
+}
+
+func captureRouterHash(parts ...string) string {
+	h := sha256.New()
+	for _, p := range parts {
+		h.Write([]byte(p))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+func clamp01(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+// computeRouterPosteriors pools empirical Beta posteriors from the event and
+// source evidence and the rolling learning summary. p0 is only spontaneous
+// natural corroboration of 1-origin events (parked single-origin trials count
+// negative until a second natural origin appears without search); search
+// outcomes feed ps/pd and never contaminate p0.
+func computeRouterPosteriors(view eventShadowView, counts routerPosteriorCounts) routerPosteriors {
+	beta := func(a, b float64) float64 {
+		if a <= 0 {
+			a = 1
+		}
+		if b <= 0 {
+			b = 1
+		}
+		return clamp01(a / (a + b))
+	}
+	p0Neg := counts.P0Trials - counts.P0OK
+	if p0Neg < 0 {
+		p0Neg = 0
+	}
+	searchMiss := counts.SearchN - counts.SearchOK
+	if searchMiss < 0 {
+		searchMiss = 0
+	}
+	p := routerPosteriors{
+		P0: beta(1+float64(counts.P0OK), 2+float64(p0Neg)),
+		Ps: beta(2+float64(counts.SearchOK), 2+float64(searchMiss)),
+		Pm: beta(2+float64(counts.Material), 2+float64(counts.Quiet)),
+		Pd: beta(2+float64(counts.Dup), 2+float64(counts.SearchOK)),
+		Pp: beta(2+float64(counts.Material), 2+float64(counts.Quiet+counts.Dup)),
+	}
+	// Event & source evidence: a single origin carried by several duplicate
+	// members is weak/repetitive; an event with real material gains is more
+	// likely to publish. This adjusts the event's own pm/pp/pd, never the
+	// spontaneous p0 rate.
+	counted := 0
+	searchDiscovered := 0
+	for _, m := range view.Members {
+		if m.Tentative {
+			continue
+		}
+		if _, origin := eventMembershipCountedOrigin(m); origin != "" {
+			counted++
+			if m.SearchDiscovered || m.SearchLineageID != "" {
+				searchDiscovered++
+			}
+		}
+	}
+	if counted > 1 && len(view.Origins) == 1 {
+		p.Pd = clamp01(p.Pd + 0.35)
+		p.Ps = clamp01(p.Ps - 0.30)
+	}
+	if lawL9Corroborated(view.Publishers, view.Origins) {
+		p.Pm = clamp01(p.Pm + 0.20)
+		p.Pp = clamp01(p.Pp + 0.15)
+	}
+	if searchDiscovered > 0 {
+		p.Pd = clamp01(p.Pd + 0.15)
+	}
+	if strings.TrimSpace(view.Headline) == "" {
+		p.Pm = clamp01(p.Pm - 0.25)
+		p.Pp = clamp01(p.Pp - 0.25)
+	}
+	return p
+}
+
+func (p routerPosteriors) expectedSearchUplift() float64 {
+	return (p.Ps-p.P0)*p.Pm*p.Pp - corroborationSearchCost
+}
+
+func eventLineageKey(view eventShadowView) string {
+	if len(view.SearchLineages) > 0 {
+		ls := append([]string(nil), view.SearchLineages...)
+		sort.Strings(ls)
+		return "search:" + strings.Join(ls, ",")
+	}
+	key := "event:" + strings.TrimSpace(view.EventID)
+	if f := strings.TrimSpace(view.Follows); f != "" {
+		key += "|follows:" + f
+	}
+	return key
+}
+
+func corroborationAttemptID(lineage string) string {
+	return "attempt:" + captureRouterHash("corroborate", lineage)
+}
+
+func matchingAttempt(attempts []CorroborationAttempt, lineage, eventID string, searchLineages []string) (CorroborationAttempt, bool) {
+	lineageSet := map[string]bool{}
+	for _, l := range searchLineages {
+		lineageSet[strings.TrimSpace(l)] = true
+	}
+	var found CorroborationAttempt
+	ok := false
+	for _, a := range attempts {
+		if a.Purpose != "" && a.Purpose != "corroborate" {
+			continue
+		}
+		match := a.Lineage == lineage || (strings.TrimSpace(eventID) != "" && a.EventID == strings.TrimSpace(eventID)) ||
+			(a.SearchLineageID != "" && lineageSet[a.SearchLineageID])
+		if !match {
+			continue
+		}
+		if !ok || a.State == types.CorroborationStateCompleted {
+			found, ok = a, true
+		}
+	}
+	return found, ok
+}
+
+func (rt *Runtime) evaluateCaptureRoute(ctx context.Context, ownerID, computerID string, view eventShadowView, counts routerPosteriorCounts, attempts []CorroborationAttempt, canSearch bool) (captureRouteDecision, error) {
+	d := captureRouteDecision{
+		EventID: view.EventID, Headline: strings.TrimSpace(view.Headline),
+		Origins: view.Origins, Members: view.Members, CountedMembers: view.CountedMembers,
+		Posteriors: computeRouterPosteriors(view, counts),
+	}
+	d.ExpectedUplift = d.Posteriors.expectedSearchUplift()
+	if len(view.SearchLineages) > 0 {
+		d.SearchLineageID = view.SearchLineages[0]
+	}
+	dispo := map[string]string{}
+	storySet := map[string]bool{}
+	for _, m := range view.Members {
+		id := strings.TrimSpace(m.CaptureID)
+		if id == "" {
+			continue
+		}
+		if _, done := dispo[id]; done {
+			continue
+		}
+		disp, found, err := rt.store.CaptureDispositionOf(objectgraph.WithCustodianReader(ctx, "choir.capture_disposition"), ownerID, computerID, id)
+		if err != nil {
+			return d, err
+		}
+		if !found {
+			continue
+		}
+		if (disp.Kind == types.DispositionOpen || disp.Kind == types.DispositionFeed) && deskmanifest.IsDocumentInbox(disp.Inbox) {
+			doc := docOfStoryRef(disp.Inbox)
+			dispo[id] = doc
+			if doc != "" {
+				storySet[doc] = true
+			}
+		}
+	}
+	story := ""
+	if len(storySet) > 0 {
+		stories := make([]string, 0, len(storySet))
+		for doc := range storySet {
+			stories = append(stories, doc)
+		}
+		sort.Strings(stories)
+		story = stories[0]
+	}
+	if story != "" {
+		storyOrigins := map[string]bool{}
+		candidateOrigins := map[string]bool{}
+		var delta []string
+		seenDelta := map[string]bool{}
+		for _, m := range view.Members {
+			id := strings.TrimSpace(m.CaptureID)
+			_, origin := eventMembershipCountedOrigin(m)
+			if origin == "" {
+				continue
+			}
+			if dispo[id] == story {
+				storyOrigins[origin] = true
+			}
+			if m.Research && strings.TrimSpace(m.SourceDocID) == story {
+				continue
+			}
+			candidateOrigins[origin] = true
+			if !storyOrigins[origin] && !seenDelta[id] {
+				seenDelta[id] = true
+				delta = append(delta, id)
+			}
+		}
+		newOrigins := 0
+		for o := range candidateOrigins {
+			if !storyOrigins[o] {
+				newOrigins++
+			}
+		}
+		sort.Strings(delta)
+		d.StoryDoc, d.DeltaOrigins = story, newOrigins
+		if newOrigins > 0 && len(delta) > 0 {
+			d.Action, d.DeltaCaptureIDs = captureRouteFeed, delta
+		} else {
+			d.Action = captureRouteAttachQuiet
+		}
+		return d, nil
+	}
+	hasScheduled := false
+	for _, m := range view.Members {
+		if _, origin := eventMembershipCountedOrigin(m); origin == "" {
+			continue
+		}
+		if !m.Research {
+			hasScheduled = true
+			break
+		}
+	}
+	total := len(view.Origins)
+	if total >= store.EventMinOrigins && lawL9Corroborated(view.Publishers, view.Origins) && hasScheduled {
+		d.Action = captureRouteOpen
+		return d, nil
+	}
+	// Single-origin (or research-only) event: park unless a promising
+	// single-source scheduled event may search once.
+	if total != 1 || !hasScheduled {
+		d.Action = captureRoutePark
+		d.Reason = "not_promising"
+		return d, nil
+	}
+	if len(view.SearchLineages) > 0 {
+		d.Action = captureRoutePark
+		d.Reason = "search_lineage_loop_proof"
+		return d, nil
+	}
+	lineage := eventLineageKey(view)
+	if attempt, exists := matchingAttempt(attempts, lineage, view.EventID, view.SearchLineages); exists {
+		if attempt.State == types.CorroborationStateClaimed {
+			// Law L6: a claim with no receipt is indeterminate; never blindly
+			// re-dispatch it. Mark it once so the tape carries the verdict.
+			mark := attempt
+			mark.State = types.CorroborationStateIndeterminate
+			mark.Error = "crash or interruption after pre-dispatch claim with no receipt"
+			_ = rt.appendCorroborationAttempt(ctx, ownerID, computerID, mark, "indeterminate")
+		}
+		d.Action = captureRoutePark
+		d.Reason = "already_attempted:" + attempt.State
+		return d, nil
+	}
+	if !canSearch {
+		d.Action = captureRoutePark
+		d.Reason = "search_unavailable_fail_closed"
+		return d, nil
+	}
+	if d.ExpectedUplift <= 0 {
+		d.Action = captureRoutePark
+		d.Reason = "expected_uplift_not_positive"
+		return d, nil
+	}
+	// A promising single-source event with positive expected uplift searches.
+	attemptID := corroborationAttemptID(lineage)
+	d.SearchLineageID = "search:" + attemptID
+	d.Action = captureRouteSearch1Source
+	d.DecisionID = "route:" + captureRouterHash(view.EventID, captureRouteSearch1Source, strings.Join(view.SearchLineages, ","), strings.Join(sortedMemberIDs(view.Members), ","))
+	return d, nil
+}
+
+func sortedMemberIDs(members []store.EventMembership) []string {
+	var ids []string
+	seen := map[string]bool{}
+	for _, m := range members {
+		if m.Tentative {
+			continue
+		}
+		if id := strings.TrimSpace(m.CaptureID); id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+func eventMembershipFingerprint(view eventShadowView) string {
+	parts := append([]string{strings.TrimSpace(view.EventID)}, sortedMemberIDs(view.Members)...)
+	return captureRouterHash(parts...)
+}
+
+// routerDecisionID is deterministic per event membership generation, so its
+// outcome LearningRecord is the durable terminal routing disposition for that
+// generation (a crash between membership write and routing finds it absent,
+// while a settled generation is never routed again).
+func routerDecisionID(view eventShadowView, d captureRouteDecision) string {
+	_ = d
+	return "route:" + captureRouterHash("event-generation", strings.TrimSpace(view.EventID), eventMembershipFingerprint(view))
+}
+
+func routerOutcomeTerminal(rec *LearningRecord) bool {
+	if rec == nil || rec.Stroke != types.LearningStrokeOutcome || rec.Outcome == nil {
+		return false
+	}
+	if rec.Outcome.Verdict == "error" || strings.TrimSpace(rec.Outcome.Error) != "" && rec.Action != captureRouteSearch1Source {
+		return false
+	}
+	switch rec.Action {
+	case captureRouteOpen, captureRouteFeed, captureRouteAttachQuiet, captureRoutePark:
+		return rec.Outcome.Success
+	case captureRouteSearch1Source:
+		// Completed or indeterminate search (receipt recorded, or the claim
+		// is already known) is terminal; a failed claim write is not.
+		return rec.Outcome.Verdict == captureRouteSearch1Source || rec.Outcome.Verdict == "already_attempted"
+	}
+	return false
+}
+
+func (rt *Runtime) routerEventDispositionTerminal(ctx context.Context, ownerID, computerID string, view eventShadowView) bool {
+	if rt == nil || rt.store == nil || strings.TrimSpace(view.EventID) == "" {
+		return false
+	}
+	decisionID := routerDecisionID(view, captureRouteDecision{})
+	recordID := learningRecordID(decisionID, types.LearningStrokeOutcome)
+	rec, err := rt.store.GetCommitmentRecord(ctx, ownerID, computerID, recordID)
+	if err != nil || rec == nil || rec.Learning == nil {
+		return false
+	}
+	if rec.Learning.SubjectRef != "event:"+view.EventID {
+		return false
+	}
+	return routerOutcomeTerminal(rec.Learning)
+}
+
+// routerGuardFor returns the per-owner/computer mutex shared by live event
+// flushes (resolveEvents / routeTouchedEvents) and the recovery sweep.
+func (rt *Runtime) routerGuardFor(ownerID, computerID string) *sync.Mutex {
+	key := eventKey(strings.TrimSpace(ownerID), strings.TrimSpace(computerID))
+	rt.routerGuardMu.Lock()
+	defer rt.routerGuardMu.Unlock()
+	if rt.routerGuards == nil {
+		rt.routerGuards = map[string]*sync.Mutex{}
+	}
+	guard := rt.routerGuards[key]
+	if guard == nil {
+		guard = &sync.Mutex{}
+		rt.routerGuards[key] = guard
+	}
+	return guard
+}
+
+// routeTouchedEvents is the live entry point: it takes the owner's router
+// guard for the whole routing pass so a concurrent recovery sweep skips the
+// owner instead of reconciling an in-flight claim.
+func (rt *Runtime) routeTouchedEvents(ctx context.Context, ownerID, computerID string, views []eventShadowView) {
+	if rt == nil || rt.store == nil {
+		return
+	}
+	guard := rt.routerGuardFor(ownerID, computerID)
+	guard.Lock()
+	defer guard.Unlock()
+	rt.routeTouchedEventsLocked(ctx, ownerID, computerID, views)
+}
+
+// routeTouchedEventsLocked is the sole active capture router driven by live
+// event-layer flushes (touched events plus this process's in-memory retry
+// queue from failed flushes). The caller holds the owner's router guard. It
+// never runs at boot or reconciles pre-cutover historical events. It skips any event generation whose durable outcome
+// disposition is already terminal, records the pre-action forecast (failing
+// closed before any action when that write fails), gates capture-content
+// actions on verified public capture metadata, acts, records the outcome, and
+// refreshes the learning fold incrementally so later events in the same flush
+// see the new counts and attempts.
+func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, computerID string, views []eventShadowView) {
+	if rt == nil || rt.store == nil {
+		return
+	}
+	retries := rt.takeCaptureRouteRetries(ownerID, computerID)
+	combined := make([]eventShadowView, 0, len(views)+len(retries))
+	seen := map[string]int{}
+	for _, view := range views {
+		id := strings.TrimSpace(view.EventID)
+		if id == "" {
+			continue
+		}
+		if at, ok := seen[id]; ok {
+			combined[at] = view
+			continue
+		}
+		seen[id] = len(combined)
+		combined = append(combined, view)
+	}
+	retryIDs := make([]string, 0, len(retries))
+	for id := range retries {
+		retryIDs = append(retryIDs, id)
+	}
+	sort.Strings(retryIDs)
+	for _, id := range retryIDs {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = len(combined)
+		combined = append(combined, retries[id])
+	}
+	if len(combined) == 0 {
+		return
+	}
+	snapshot, err := rt.routerLearningSnapshot(ctx, ownerID, computerID)
+	if err != nil {
+		log.Printf("capture router: read learning fold; failing closed and retrying on a later flush: %v", err)
+		for _, view := range combined {
+			rt.queueCaptureRouteRetry(ownerID, computerID, view)
+		}
+		return
+	}
+	canSearch := rt.searchClient() != nil
+	metaCache := map[string]routerCaptureMeta{}
+	requeueFrom := func(from int) {
+		for _, v := range combined[from:] {
+			rt.queueCaptureRouteRetry(ownerID, computerID, v)
+		}
+	}
+	for i, view := range combined {
+		if strings.TrimSpace(view.EventID) == "" {
+			continue
+		}
+		if rt.routerEventDispositionTerminal(ctx, ownerID, computerID, view) {
+			continue
+		}
+		decision, derr := rt.evaluateCaptureRoute(ctx, ownerID, computerID, view, snapshot.counts, snapshot.attempts, canSearch)
+		if derr != nil {
+			log.Printf("capture router: read capture disposition event=%s; leaving generation unsettled for a later flush: %v", view.EventID, derr)
+			rt.queueCaptureRouteRetry(ownerID, computerID, view)
+			continue
+		}
+		if decision.Action == captureRouteOpen || decision.Action == captureRouteFeed || decision.Action == captureRouteSearch1Source {
+			ok, reason, retryable := rt.routerViewVisibility(ctx, view, metaCache)
+			if !ok {
+				if retryable {
+					log.Printf("capture router: capture visibility unknown event=%s reason=%s; leaving generation unsettled for a later flush", view.EventID, reason)
+					rt.queueCaptureRouteRetry(ownerID, computerID, view)
+					continue
+				}
+				decision.Action = captureRoutePark
+				decision.Reason = reason
+				decision.DeltaCaptureIDs = nil
+				decision.StoryDoc = ""
+			}
+		}
+		decision.DecisionID = routerDecisionID(view, decision)
+		decision.SourceID, decision.OriginRank, decision.LeadSeconds = routerDecisionTelemetry(decision)
+		rt.logCaptureRoute(view, decision)
+		if err := rt.recordRouterForecast(ctx, ownerID, computerID, view, decision); err != nil {
+			log.Printf("capture router: forecast %s failed; action not performed: %v", decision.DecisionID, err)
+			rt.queueCaptureRouteRetry(ownerID, computerID, view)
+			continue
+		}
+		started := time.Now()
+		outcome := rt.performCaptureRoute(ctx, ownerID, computerID, view, decision, metaCache)
+		var callMs int64
+		if decision.Action == captureRouteSearch1Source {
+			callMs = time.Since(started).Milliseconds()
+		}
+		natural, discovered := viewOriginBreakdown(view)
+		if outcome.NaturalOrigins == 0 && outcome.SearchDiscoveredOrigins == 0 {
+			outcome.NaturalOrigins, outcome.SearchDiscoveredOrigins = natural, discovered
+		}
+		if outcome.NewOrigins == 0 && decision.Action != captureRouteSearch1Source {
+			outcome.NewOrigins = natural + discovered
+		}
+		if outcome.Verdict == "error" {
+			// Leave the generation without a terminal disposition so a later
+			// live flush retries it (no failed outcome record blocks the
+			// deterministic terminal disposition).
+			log.Printf("capture router: action %s event=%s failed; will retry on a later flush: %s", decision.Action, view.EventID, outcome.Error)
+			rt.queueCaptureRouteRetry(ownerID, computerID, view)
+			continue
+		}
+		if err := rt.recordRouterOutcome(ctx, ownerID, computerID, view, decision, outcome, callMs); err != nil {
+			log.Printf("capture router: outcome %s not recorded: %v", decision.DecisionID, err)
+			rt.queueCaptureRouteRetry(ownerID, computerID, view)
+			continue
+		}
+		refreshed, rerr := rt.routerLearningSnapshot(ctx, ownerID, computerID)
+		if rerr != nil {
+			log.Printf("capture router: refresh learning fold after %s failed; leaving later events for a later flush: %v", decision.DecisionID, rerr)
+			requeueFrom(i + 1)
+			return
+		}
+		snapshot = refreshed
+	}
+}
+
+// queueCaptureRouteRetry keeps an event view in this process's in-memory
+// retry queue for the next live flush after a transient fold, capture-read or
+// action failure. A crash drops it (no boot resumer).
+func (rt *Runtime) queueCaptureRouteRetry(ownerID, computerID string, view eventShadowView) {
+	if rt == nil || strings.TrimSpace(view.EventID) == "" {
+		return
+	}
+	rt.routerRetryMu.Lock()
+	defer rt.routerRetryMu.Unlock()
+	if rt.routerRetry == nil {
+		rt.routerRetry = map[string]map[string]eventShadowView{}
+	}
+	key := eventKey(ownerID, computerID)
+	byEvent := rt.routerRetry[key]
+	if byEvent == nil {
+		byEvent = map[string]eventShadowView{}
+		rt.routerRetry[key] = byEvent
+	}
+	byEvent[strings.TrimSpace(view.EventID)] = view
+}
+
+// takeCaptureRouteRetries removes and returns the in-memory retry views for
+// one owner/computer.
+func (rt *Runtime) takeCaptureRouteRetries(ownerID, computerID string) map[string]eventShadowView {
+	if rt == nil {
+		return nil
+	}
+	rt.routerRetryMu.Lock()
+	defer rt.routerRetryMu.Unlock()
+	key := eventKey(ownerID, computerID)
+	byEvent := rt.routerRetry[key]
+	delete(rt.routerRetry, key)
+	return byEvent
+}
+
+// routerDecisionTelemetry derives the optional source_id, origin_rank and
+// lead_seconds fields from the event's counted membership captures. origin_rank
+// is the number of independent counted Law L9 origins at routing; lead_seconds
+// is how far ahead the earliest counted origin arrived of the next counted
+// origin when more than one exists.
+func routerDecisionTelemetry(d captureRouteDecision) (sourceID string, originRank int, leadSeconds float64) {
+	originRank = len(d.Origins)
+	type captureTime struct {
+		origin    string
+		source    string
+		at        time.Time
+		captureID string
+	}
+	var captures []captureTime
+	earliestByOrigin := map[string]captureTime{}
+	seenOrigins := map[string]bool{}
+	for _, m := range d.Members {
+		if m.Tentative {
+			continue
+		}
+		_, origin := eventMembershipCountedOrigin(m)
+		if origin == "" {
+			continue
+		}
+		seenOrigins[origin] = true
+		ct := captureTime{origin: origin, source: strings.TrimSpace(m.SourceID), at: m.CapturedAt, captureID: strings.TrimSpace(m.CaptureID)}
+		captures = append(captures, ct)
+		prev, ok := earliestByOrigin[origin]
+		if !ok || earlierRouterCapture(ct.at, ct.captureID, prev.at, prev.captureID) {
+			if ct.source == "" {
+				ct.source = prev.source
+			}
+			earliestByOrigin[origin] = ct
+		} else if prev.source == "" && ct.source != "" {
+			prev.source = ct.source
+			earliestByOrigin[origin] = prev
+		}
+	}
+	if originRank == 0 {
+		originRank = len(seenOrigins)
+	}
+	earlier := func(a, b captureTime) bool {
+		return earlierRouterCapture(a.at, a.captureID, b.at, b.captureID)
+	}
+	if len(captures) > 0 {
+		sort.Slice(captures, func(i, j int) bool { return earlier(captures[i], captures[j]) })
+		for _, ct := range captures {
+			if ct.source != "" {
+				sourceID = ct.source
+				break
+			}
+		}
+	}
+	origins := make([]captureTime, 0, len(earliestByOrigin))
+	for _, ct := range earliestByOrigin {
+		origins = append(origins, ct)
+	}
+	sort.Slice(origins, func(i, j int) bool { return earlier(origins[i], origins[j]) })
+	if len(origins) >= 2 && !origins[0].at.IsZero() && !origins[1].at.IsZero() {
+		if lead := origins[1].at.Sub(origins[0].at).Seconds(); lead > 0 {
+			leadSeconds = lead
+		}
+	}
+	return sourceID, originRank, leadSeconds
+}
+
+func earlierRouterCapture(a time.Time, aid string, b time.Time, bid string) bool {
+	if !a.Equal(b) {
+		if a.IsZero() {
+			return false
+		}
+		if b.IsZero() {
+			return true
+		}
+		return a.Before(b)
+	}
+	return aid < bid
+}
+
+func deltaOriginBreakdown(view eventShadowView, captureIDs []string) (natural, discovered int) {
+	want := map[string]bool{}
+	for _, id := range captureIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			want[id] = true
+		}
+	}
+	nat, disc := map[string]bool{}, map[string]bool{}
+	for _, m := range view.Members {
+		if m.Tentative || !want[strings.TrimSpace(m.CaptureID)] {
+			continue
+		}
+		_, origin := eventMembershipCountedOrigin(m)
+		if origin == "" {
+			continue
+		}
+		if m.SearchDiscovered || m.SearchLineageID != "" {
+			disc[origin] = true
+		} else {
+			nat[origin] = true
+		}
+	}
+	return len(nat), len(disc)
+}
+
+func viewOriginBreakdown(view eventShadowView) (natural, discovered int) {
+	nat, disc := map[string]bool{}, map[string]bool{}
+	for _, m := range view.Members {
+		if m.Tentative {
+			continue
+		}
+		_, origin := eventMembershipCountedOrigin(m)
+		if origin == "" {
+			continue
+		}
+		if m.SearchDiscovered || m.SearchLineageID != "" {
+			disc[origin] = true
+		} else {
+			nat[origin] = true
+		}
+	}
+	return len(nat), len(disc)
+}
+
+func (rt *Runtime) logCaptureRoute(view eventShadowView, d captureRouteDecision) {
+	total := len(d.Origins)
+	switch d.Action {
+	case captureRouteFeed:
+		log.Printf("event layer shadow route: event=%s action=would_feed story=%s new_origins=%d total_origins=%d", d.EventID, d.StoryDoc, d.DeltaOrigins, total)
+	case captureRouteAttachQuiet:
+		log.Printf("event layer shadow route: event=%s action=would_attach_quiet story=%s total_origins=%d", d.EventID, d.StoryDoc, total)
+	case captureRouteOpen:
+		log.Printf("event layer shadow route: event=%s action=would_open total_origins=%d members=%d", d.EventID, total, d.CountedMembers)
+	default:
+		log.Printf("event layer shadow route: event=%s action=would_park total_origins=%d members=%d", d.EventID, total, d.CountedMembers)
+	}
+	extra := ""
+	if d.Reason != "" {
+		extra = " reason=" + d.Reason
+	}
+	log.Printf("capture router: event=%s action=%s origins=%d posteriors=%.2f/%.2f/%.2f/%.2f/%.2f uplift=%.4f%s",
+		d.EventID, d.Action, total, d.Posteriors.P0, d.Posteriors.Ps, d.Posteriors.Pm, d.Posteriors.Pd, d.Posteriors.Pp, d.ExpectedUplift, extra)
+}
+
+func (rt *Runtime) recordRouterForecast(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision) error {
+	if strings.TrimSpace(d.DecisionID) == "" {
+		return nil
+	}
+	prob := 0.5
+	summary := fmt.Sprintf("capture router %s event=%s origins=%d", d.Action, d.EventID, len(d.Origins))
+	switch d.Action {
+	case captureRouteSearch1Source:
+		prob = clamp01(d.Posteriors.Ps)
+	case captureRouteOpen, captureRouteFeed:
+		prob = clamp01(d.Posteriors.Pm)
+	case captureRouteAttachQuiet, captureRoutePark:
+		prob = clamp01(d.Posteriors.P0)
+	}
+	rec := LearningRecord{
+		Version:               types.LearningVersion,
+		DecisionID:            d.DecisionID,
+		Stroke:                types.LearningStrokeForecast,
+		Desk:                  "capture_desk",
+		SubjectRef:            "event:" + d.EventID,
+		Action:                d.Action,
+		PolicyRev:             captureRouterPolicyRev,
+		EvidenceRefs:          append([]string(nil), sortedMemberIDs(d.Members)...),
+		MembershipFingerprint: eventMembershipFingerprint(view),
+		SourceID:              d.SourceID,
+		OriginRank:            d.OriginRank,
+		LeadSeconds:           d.LeadSeconds,
+		Forecast: &LearningForecast{
+			Action:          d.Action,
+			Probability:     prob,
+			ExpectedUplift:  d.ExpectedUplift,
+			ExpectedQuality: clamp01(d.Posteriors.Pp),
+			Summary:         summary,
+			P0:              d.Posteriors.P0,
+			Ps:              d.Posteriors.Ps,
+			Pm:              d.Posteriors.Pm,
+			Pd:              d.Posteriors.Pd,
+			Pp:              d.Posteriors.Pp,
+		},
+	}
+	if err := rt.appendLearningRecord(ctx, ownerID, computerID, rec); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (rt *Runtime) recordRouterOutcome(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, outcome LearningOutcome, callMs int64) error {
+	if strings.TrimSpace(d.DecisionID) == "" {
+		return nil
+	}
+	rec := LearningRecord{
+		Version:               types.LearningVersion,
+		DecisionID:            d.DecisionID,
+		ParentID:              learningRecordID(d.DecisionID, types.LearningStrokeForecast),
+		Stroke:                types.LearningStrokeOutcome,
+		Desk:                  "capture_desk",
+		SubjectRef:            "event:" + d.EventID,
+		Action:                d.Action,
+		PolicyRev:             captureRouterPolicyRev,
+		EvidenceRefs:          append([]string(nil), sortedMemberIDs(d.Members)...),
+		MembershipFingerprint: eventMembershipFingerprint(view),
+		SourceID:              d.SourceID,
+		OriginRank:            d.OriginRank,
+		LeadSeconds:           d.LeadSeconds,
+		CallMs:                callMs,
+		Outcome:               &outcome,
+	}
+	if err := rt.appendLearningRecord(ctx, ownerID, computerID, rec); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (rt *Runtime) performCaptureRoute(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) LearningOutcome {
+	switch d.Action {
+	case captureRouteOpen:
+		doc, err := rt.openStoryFromRouter(ctx, ownerID, computerID, view, d, metaCache)
+		if err != nil {
+			log.Printf("capture router: open event=%s: %v", d.EventID, err)
+			return LearningOutcome{Verdict: "error", Error: err.Error()}
+		}
+		return LearningOutcome{Verdict: captureRouteOpen, Success: true, StoryDoc: doc, NewOrigins: len(d.Origins), Summary: "opened Texture corpus-first with EvidencePacket"}
+	case captureRouteFeed:
+		doc, err := rt.feedStoryFromRouter(ctx, ownerID, computerID, view, d, metaCache)
+		if err != nil {
+			log.Printf("capture router: feed event=%s story=%s: %v", d.EventID, d.StoryDoc, err)
+			return LearningOutcome{Verdict: "error", Error: err.Error()}
+		}
+		naturalDelta, discoveredDelta := deltaOriginBreakdown(view, d.DeltaCaptureIDs)
+		return LearningOutcome{Verdict: captureRouteFeed, Success: true, StoryDoc: doc,
+			NewOrigins: naturalDelta + discoveredDelta, NaturalOrigins: naturalDelta, SearchDiscoveredOrigins: discoveredDelta,
+			Summary: "fed one consolidated update to Texture with EvidencePacket delta"}
+	case captureRouteAttachQuiet:
+		return LearningOutcome{Verdict: captureRouteAttachQuiet, Success: true, StoryDoc: d.StoryDoc, Summary: "covered by story with no material delta; no wake"}
+	case captureRouteSearch1Source:
+		return rt.performCorroborationSearch(ctx, ownerID, computerID, view, d, metaCache)
+	case captureRoutePark:
+		return LearningOutcome{Verdict: captureRoutePark, Success: true, Summary: "parked: " + d.Reason}
+	default:
+		return LearningOutcome{Verdict: d.Action}
+	}
+}
+
+// routerCaptureMeta is one capture's verified metadata and privacy/provenance
+// state for routing. Verified requires an explicit labels field from the
+// capture store (an old/broken answer or read error fails closed).
+type routerCaptureMeta struct {
+	CaptureID string
+	URL       string
+	Title     string
+	Lead      string
+	Labels    types.LabelSet
+	Verified  bool
+	Public    bool
+}
+
+type routerCaptureBlock struct {
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+// routerCaptureRecord is the capture-store read shape shared by live router
+// visibility checks and recovery metadata hydration.
+type routerCaptureRecord struct {
+	CaptureID             string               `json:"capture_id"`
+	URL                   string               `json:"url"`
+	CanonicalURL          string               `json:"canonical_url"`
+	Title                 string               `json:"title"`
+	Outlet                string               `json:"outlet"`
+	Summary               string               `json:"summary"`
+	Language              string               `json:"language"`
+	SourceID              string               `json:"source_id"`
+	PublishedAt           string               `json:"published_at"`
+	FetchedAt             string               `json:"fetched_at"`
+	Body                  string               `json:"body"`
+	Blocks                []routerCaptureBlock `json:"blocks"`
+	Labels                *[]string            `json:"labels"`
+	SearchLineageID       string               `json:"search_lineage_id"`
+	SearchDiscovered      bool                 `json:"search_discovered"`
+	SearchProvenanceKnown bool                 `json:"search_provenance_known"`
+	DiscoveryKind         string               `json:"discovery_kind"`
+	SearchQuery           string               `json:"search_query"`
+}
+
+func parseRouterCaptureRecord(raw []byte) (routerCaptureRecord, bool) {
+	if len(raw) == 0 {
+		return routerCaptureRecord{}, false
+	}
+	var got routerCaptureRecord
+	if err := json.Unmarshal(raw, &got); err != nil {
+		return routerCaptureRecord{}, false
+	}
+	return got, true
+}
+
+// verifiedRouterCaptureLabels is the one strict label verification used by
+// live routing and recovery hydration: labels must be present, every atom
+// valid. Absent/null or malformed labels are unverified (fail closed).
+func verifiedRouterCaptureLabels(rec routerCaptureRecord) (types.LabelSet, bool) {
+	if rec.Labels == nil {
+		return nil, false
+	}
+	for _, l := range *rec.Labels {
+		if !types.ValidLabel(l) {
+			return nil, false
+		}
+	}
+	return types.NewLabelSet(*rec.Labels...), true
+}
+
+func routerCaptureLead(body string, blocks []routerCaptureBlock) string {
+	lead := strings.TrimSpace(body)
+	if lead == "" {
+		var parts []string
+		for _, b := range blocks {
+			if strings.EqualFold(strings.TrimSpace(b.Kind), "heading") {
+				continue
+			}
+			if t := strings.Join(strings.Fields(b.Text), " "); t != "" {
+				parts = append(parts, t)
+			}
+			if len([]rune(strings.Join(parts, " "))) >= 900 {
+				break
+			}
+		}
+		lead = strings.Join(parts, " ")
+	}
+	return intakeClip(lead, 900)
+}
+
+func (rt *Runtime) readRouterCaptureMeta(ctx context.Context, captureID string, cache map[string]routerCaptureMeta) routerCaptureMeta {
+	id := strings.TrimSpace(captureID)
+	if id == "" {
+		return routerCaptureMeta{}
+	}
+	if cache != nil {
+		if m, ok := cache[id]; ok {
+			return m
+		}
+	}
+	meta := routerCaptureMeta{CaptureID: id}
+	cacheable := false
+	defer func() {
+		if cache != nil && cacheable {
+			cache[id] = meta
+		}
+	}()
+	if rt == nil || rt.researchDeps == nil || rt.researchDeps.Captures == nil {
+		return meta
+	}
+	callCtx, cancel := context.WithTimeout(ctx, eventPeerMetaTimeout)
+	defer cancel()
+	raw, err := rt.researchDeps.Captures.ReadCapture(callCtx, id, 0, eventPeerLeadReadChars)
+	if err != nil || len(raw) == 0 {
+		return meta
+	}
+	rec, ok := parseRouterCaptureRecord(raw)
+	if !ok {
+		return meta
+	}
+	labels, verified := verifiedRouterCaptureLabels(rec)
+	if !verified {
+		return meta
+	}
+	meta.URL = firstNonEmpty(strings.TrimSpace(rec.URL), strings.TrimSpace(rec.CanonicalURL))
+	meta.Title = strings.TrimSpace(rec.Title)
+	meta.Labels = labels
+	meta.Verified = true
+	meta.Public = !labels.OwnerPrivate()
+	cacheable = true
+	if meta.Public {
+		meta.Lead = routerCaptureLead(rec.Body, rec.Blocks)
+	}
+	return meta
+}
+
+// routerViewVisibility fails closed: every counted/non-tentative member must
+// have verified public capture metadata before the event can enter an
+// EvidencePacket or a 1-source search query. A verified owner-private capture
+// is a terminal fail-closed park; an unreadable or malformed record is
+// retryable and leaves the event generation unsettled.
+func (rt *Runtime) routerViewVisibility(ctx context.Context, view eventShadowView, cache map[string]routerCaptureMeta) (ok bool, reason string, retryable bool) {
+	for _, m := range view.Members {
+		if m.Tentative {
+			continue
+		}
+		id := strings.TrimSpace(m.CaptureID)
+		if id == "" {
+			continue
+		}
+		meta := rt.readRouterCaptureMeta(ctx, id, cache)
+		if !meta.Verified {
+			return false, "capture_visibility_unknown:" + id, true
+		}
+		if !meta.Public {
+			return false, "capture_owner_private:" + id, false
+		}
+	}
+	return true, "", false
+}
+
+// routerOpeningVerifiedPublic reports whether the event's opening capture is
+// verified public. Headline text is only trusted after this check passes.
+func (rt *Runtime) routerOpeningVerifiedPublic(ctx context.Context, view eventShadowView, metaCache map[string]routerCaptureMeta) bool {
+	opening := strings.TrimSpace(view.OpenedBy)
+	if opening == "" {
+		return false
+	}
+	meta := rt.readRouterCaptureMeta(ctx, opening, metaCache)
+	return meta.Verified && meta.Public
+}
+
+func (rt *Runtime) buildEvidencePacket(ctx context.Context, ownerID, computerID string, view eventShadowView, decisionID string, metaCache map[string]routerCaptureMeta) (*EvidencePacket, types.LabelSet) {
+	headline := ""
+	if rt.routerOpeningVerifiedPublic(ctx, view, metaCache) {
+		headline = strings.TrimSpace(view.Headline)
+	}
+	packet := &EvidencePacket{
+		Version: types.EvidencePacketVersion, EventID: view.EventID, DecisionID: decisionID,
+		Headline: headline, GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	labels := captureReadLabels
+	publishers := map[string]bool{}
+	entities := map[string]bool{}
+	fallbackHeadline := ""
+	for _, m := range view.Members {
+		if m.Tentative {
+			continue
+		}
+		// Preserve every member capture's provenance labels on the Cast even
+		// if this member contributes no counted Law L9 origin.
+		meta := rt.readRouterCaptureMeta(ctx, m.CaptureID, metaCache)
+		if meta.Verified && meta.Public {
+			labels = labels.Union(meta.Labels)
+			if fallbackHeadline == "" {
+				if title := strings.TrimSpace(firstNonEmpty(strings.TrimSpace(m.Title), meta.Title)); title != "" {
+					fallbackHeadline = title
+				}
+			}
+		}
+		pub, origin := eventMembershipCountedOrigin(m)
+		if origin == "" {
+			continue
+		}
+		if !meta.Verified || !meta.Public {
+			// Defense in depth: an unverified/private capture never enters an
+			// auto-publish EvidencePacket.
+			continue
+		}
+		lead := meta.Lead
+		url := firstNonEmpty(strings.TrimSpace(m.URL), meta.URL)
+		title := firstNonEmpty(strings.TrimSpace(m.Title), meta.Title)
+		prov := captureProvenanceForRecord(url, m.Outlet, title, lead)
+		publisher := firstNonEmpty(prov.Publisher, pub)
+		entry := EvidenceCapture{
+			CaptureID: strings.TrimSpace(m.CaptureID), Title: title, URL: url,
+			Publisher: publisher, Origin: firstNonEmpty(prov.Origin, origin), Passage: lead, Lead: lead,
+			SearchDiscovered: m.SearchDiscovered || m.SearchLineageID != "", SearchLineageID: m.SearchLineageID,
+		}
+		packet.Captures = append(packet.Captures, entry)
+		if publisher != "" {
+			publishers[publisher] = true
+		}
+		if entry.SearchLineageID != "" && packet.SearchLineageID == "" {
+			packet.SearchLineageID = entry.SearchLineageID
+		}
+		if entry.SearchDiscovered {
+			packet.SearchDiscovered = true
+		}
+		for _, e := range wmExtractCaptureMentions(title, lead) {
+			entities[e] = true
+		}
+		summary := title
+		if lead != "" {
+			if summary != "" {
+				summary += ": "
+			}
+			summary += intakeClip(lead, 300)
+		}
+		if summary != "" {
+			packet.LeadSummaries = append(packet.LeadSummaries, summary)
+		}
+	}
+	if packet.Headline == "" {
+		packet.Headline = fallbackHeadline
+	}
+	for p := range publishers {
+		packet.IndependentPublishers = append(packet.IndependentPublishers, p)
+	}
+	sort.Strings(packet.IndependentPublishers)
+	for e := range entities {
+		packet.Entities = append(packet.Entities, e)
+	}
+	sort.Strings(packet.Entities)
+	return packet, labels
+}
+
+func (rt *Runtime) storyOpenRecordExists(ctx context.Context, ownerID, computerID, recordID string) bool {
+	exists, err := rt.store.CommitmentRecordExists(ctx, ownerID, computerID, recordID)
+	return err == nil && exists
+}
+
+func (rt *Runtime) openStoryFromRouter(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) (string, error) {
+	recordID := "capture-router:open:" + view.EventID
+	if rt.storyOpenRecordExists(ctx, ownerID, computerID, recordID) {
+		return "", nil
+	}
+	packet, labels := rt.buildEvidencePacket(ctx, ownerID, computerID, view, d.DecisionID, metaCache)
+	if len(packet.Captures) == 0 {
+		return "", fmt.Errorf("no verified public captures for open")
+	}
+	captures := sortedMemberIDs(view.Members)
+	management := deskmanifest.AdmitterInbox(ownerID)
+	rec := types.CommitmentRecord{
+		SchemaID: types.CommitmentRecordSchemaV1, RecordID: recordID,
+		Kind: types.CommitmentKindDirective, Discrepancy: types.DiscrepancyUnresolved,
+		Directive: &types.CommitmentDirective{Subtype: types.CommitmentDirectiveCast, Objective: captureRouterOpenObjective},
+		Cast: &types.CommitmentCast{
+			Publish: types.CastPublishAuto, Captures: captures, MainPoint: captureRouterMainPoint,
+			EvidencePacket: packet,
+		},
+		Provenance:  types.CommitmentProvenance{AgentID: management, Desk: management, Origin: types.OriginSystem, Labels: labels.Strings()},
+		EmitterKind: types.CommitmentEmitterAgent, ComputerID: computerID,
+		Inbox: types.StoryOpenInbox(), SenderInbox: management, Addressee: types.StoryOpenInbox(),
+		SubjectRefs: map[string]string{"event_id": view.EventID, "decision_id": d.DecisionID, "search_lineage_id": d.SearchLineageID},
+	}
+	req := types.CommitInboxRecordsRequest{OwnerID: ownerID, ComputerID: computerID, CommandID: "capture-router-open:" + view.EventID, Records: []types.CommitmentRecord{rec}}
+	digest, err := store.ComputeCommitInboxRecordsDigest(req)
+	if err != nil {
+		return "", err
+	}
+	req.CommandDigest = digest
+	receipt, err := rt.store.CommitInboxRecords(objectgraph.WithWriter(ctx, objectgraph.WriterManagement), req)
+	if err != nil {
+		if strings.Contains(err.Error(), "already committed") || errors.Is(err, store.ErrLifecycleCommandConflict) {
+			return "", nil
+		}
+		return "", err
+	}
+	if len(receipt.Records) > 0 && receipt.Records[0].OpenedStory {
+		return docOfStoryRef(receipt.Records[0].Inbox), nil
+	}
+	return "", nil
+}
+
+func (rt *Runtime) feedStoryFromRouter(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) (string, error) {
+	if strings.TrimSpace(d.StoryDoc) == "" {
+		return "", fmt.Errorf("feed without story")
+	}
+	delta := append([]string(nil), d.DeltaCaptureIDs...)
+	sort.Strings(delta)
+	recordID := "capture-router:feed:" + view.EventID + ":" + captureRouterHash(delta...)
+	if rt.storyOpenRecordExists(ctx, ownerID, computerID, recordID) {
+		return d.StoryDoc, nil
+	}
+	packet, labels := rt.buildEvidencePacket(ctx, ownerID, computerID, view, d.DecisionID, metaCache)
+	if len(packet.Captures) == 0 {
+		return d.StoryDoc, fmt.Errorf("no verified public captures for feed")
+	}
+	management := deskmanifest.AdmitterInbox(ownerID)
+	inbox := deskmanifest.DocumentInbox(d.StoryDoc)
+	rec := types.CommitmentRecord{
+		SchemaID: types.CommitmentRecordSchemaV1, RecordID: recordID,
+		Kind: types.CommitmentKindDirective, Discrepancy: types.DiscrepancyUnresolved,
+		Directive:   &types.CommitmentDirective{Subtype: types.CommitmentDirectiveCast, Objective: captureRouterFeedObjective},
+		Cast:        &types.CommitmentCast{Captures: delta, MainPoint: captureRouterMainPoint, EvidencePacket: packet},
+		Provenance:  types.CommitmentProvenance{AgentID: management, Desk: management, Origin: types.OriginSystem, Labels: labels.Strings()},
+		EmitterKind: types.CommitmentEmitterAgent, ComputerID: computerID,
+		Inbox: inbox, SenderInbox: management, Addressee: inbox,
+		SubjectRefs: map[string]string{"event_id": view.EventID, "decision_id": d.DecisionID, "search_lineage_id": d.SearchLineageID},
+	}
+	req := types.CommitInboxRecordsRequest{OwnerID: ownerID, ComputerID: computerID, CommandID: "capture-router-feed:" + captureRouterHash(view.EventID, strings.Join(delta, ",")), Records: []types.CommitmentRecord{rec}}
+	digest, err := store.ComputeCommitInboxRecordsDigest(req)
+	if err != nil {
+		return d.StoryDoc, err
+	}
+	req.CommandDigest = digest
+	if _, err := rt.store.CommitInboxRecords(objectgraph.WithWriter(ctx, objectgraph.WriterManagement), req); err != nil {
+		if strings.Contains(err.Error(), "already committed") || errors.Is(err, store.ErrLifecycleCommandConflict) {
+			return d.StoryDoc, nil
+		}
+		return d.StoryDoc, err
+	}
+	return d.StoryDoc, nil
+}
+
+func viewOriginSets(view eventShadowView) (origins, publishers map[string]bool) {
+	origins, publishers = map[string]bool{}, map[string]bool{}
+	for _, m := range view.Members {
+		if m.Tentative {
+			continue
+		}
+		pub, origin := eventMembershipCountedOrigin(m)
+		if origin == "" {
+			continue
+		}
+		origins[origin] = true
+		if pub != "" {
+			publishers[pub] = true
+		}
+	}
+	return origins, publishers
+}
+
+func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) LearningOutcome {
+	if ok, reason, retryable := rt.routerViewVisibility(ctx, view, metaCache); !ok {
+		if retryable {
+			return LearningOutcome{Verdict: "error", Error: reason}
+		}
+		return LearningOutcome{Verdict: captureRoutePark, Success: true, Summary: "parked: " + reason}
+	}
+	// Verify the opening capture's visibility before using the event headline
+	// as a search query; otherwise use only verified public capture titles.
+	query := ""
+	if rt.routerOpeningVerifiedPublic(ctx, view, metaCache) {
+		query = strings.TrimSpace(view.Headline)
+	}
+	if query == "" {
+		for _, m := range view.Members {
+			if m.Tentative {
+				continue
+			}
+			if meta := rt.readRouterCaptureMeta(ctx, m.CaptureID, metaCache); meta.Verified && meta.Public && meta.Title != "" {
+				query = meta.Title
+				break
+			}
+		}
+	}
+	if query == "" {
+		return LearningOutcome{Verdict: "error", Error: "no verified public capture title for corroboration search query"}
+	}
+	lineage := eventLineageKey(view)
+	attemptID := strings.TrimPrefix(d.SearchLineageID, "search:")
+	if attemptID == "" {
+		attemptID = corroborationAttemptID(lineage)
+	}
+	searchLineageID := "search:" + attemptID
+	claim := CorroborationAttempt{
+		AttemptID: attemptID, EventID: view.EventID, Lineage: lineage, Purpose: "corroborate",
+		State: types.CorroborationStateClaimed, SearchLineageID: searchLineageID,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	created, err := rt.claimCorroborationAttempt(ctx, ownerID, computerID, claim)
+	if err != nil {
+		return LearningOutcome{Verdict: "error", Error: err.Error()}
+	}
+	if !created {
+		// Law L6: an existing claim (including one from a concurrent writer or
+		// cache miss) is at-most-once; NEVER dispatch external HTTP search.
+		return LearningOutcome{Verdict: captureRouteSearch1Source, Success: false, SearchDiscovered: true, Summary: "corroboration claim already exists; no dispatch"}
+	}
+	existingOrigins, existingPublishers := viewOriginSets(view)
+	captureIDs, fetchedOrigins, queryUsed, err := rt.dispatchCorroborationSearch(ctx, ownerID, computerID, searchLineageID, query, existingOrigins, existingPublishers)
+	receipt := claim
+	receipt.State = types.CorroborationStateCompleted
+	receipt.Query = queryUsed
+	receipt.ResultCaptureIDs = append([]string(nil), captureIDs...)
+	receipt.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	if err != nil {
+		receipt.Error = err.Error()
+	}
+	if aerr := rt.appendCorroborationAttempt(ctx, ownerID, computerID, receipt, "receipt"); aerr != nil {
+		log.Printf("capture router: search receipt %s: %v", attemptID, aerr)
+	}
+	out := LearningOutcome{
+		Verdict: captureRouteSearch1Source, Success: err == nil && len(fetchedOrigins) > 0,
+		SearchDiscovered: true, ResultCaptureIDs: append([]string(nil), captureIDs...),
+		Summary: fmt.Sprintf("one host corroboration search query=%q new_origins=%d captures=%d", queryUsed, len(fetchedOrigins), len(captureIDs)),
+	}
+	if err != nil {
+		out.Error = err.Error()
+	}
+	natural := map[string]bool{}
+	for _, m := range view.Members {
+		if m.SearchDiscovered || m.SearchLineageID != "" {
+			continue
+		}
+		if _, o := eventMembershipCountedOrigin(m); o != "" {
+			natural[o] = true
+		}
+	}
+	out.NaturalOrigins = len(natural)
+	out.SearchDiscoveredOrigins = len(fetchedOrigins)
+	out.NewOrigins = len(fetchedOrigins)
+	return out
+}
+
+func readResultLeadText(blocks []researchtools.ReadBlock) string {
+	var parts []string
+	total := 0
+	for _, b := range blocks {
+		if strings.EqualFold(strings.TrimSpace(b.Kind), "heading") {
+			continue
+		}
+		t := strings.Join(strings.Fields(b.Text), " ")
+		if t == "" {
+			continue
+		}
+		parts = append(parts, t)
+		total += len([]rune(t))
+		if total >= 900 {
+			break
+		}
+	}
+	return intakeClip(strings.Join(parts, " "), 900)
+}
+
+func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, computerID, searchLineageID, query string, existingOrigins, existingPublishers map[string]bool) (captureIDs []string, fetchedOrigins map[string]bool, queryUsed string, err error) {
+	fetchedOrigins = map[string]bool{}
+	queryUsed = strings.TrimSpace(query)
+	client := rt.searchClient()
+	if client == nil {
+		return nil, fetchedOrigins, queryUsed, fmt.Errorf("no search gateway on this computer")
+	}
+	if queryUsed == "" {
+		return nil, fetchedOrigins, queryUsed, fmt.Errorf("empty corroboration search query")
+	}
+	if rt.researchDeps == nil {
+		return nil, fetchedOrigins, queryUsed, fmt.Errorf("research dependencies unavailable")
+	}
+	searchCtx, cancel := context.WithTimeout(ctx, corroborationSearchDeadline)
+	defer cancel()
+	stream, err := client.Stream(searchCtx, queryUsed, deskSearchMaxResults)
+	if err != nil {
+		return nil, fetchedOrigins, queryUsed, err
+	}
+	defer func() { _ = stream.Close() }()
+	var results []researchtools.SearchLeadHit
+	seenURL := map[string]bool{}
+	for {
+		arrival, rerr := stream.Next()
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded) {
+			if len(results) == 0 {
+				return nil, fetchedOrigins, queryUsed, rerr
+			}
+			break
+		}
+		if rerr != nil {
+			return nil, fetchedOrigins, queryUsed, rerr
+		}
+		for _, r := range arrival.Results {
+			u := strings.TrimSpace(r.URL)
+			if u == "" || seenURL[u] {
+				continue
+			}
+			seenURL[u] = true
+			results = append(results, researchtools.SearchLeadHit{URL: u, Title: strings.TrimSpace(r.Title), Snippet: strings.TrimSpace(r.Snippet), PublishedAt: strings.TrimSpace(r.PublishedAt)})
+		}
+	}
+	// Record search leads in corpusd (leads are never evidence; only fetched
+	// full captures passing Law L9 count).
+	if len(results) > 0 {
+		if writer, ok := rt.researchDeps.Captures.(researchtools.SearchLeadWriter); ok {
+			hits := make([]researchtools.SearchLeadHit, 0, len(results))
+			for _, r := range results {
+				hits = append(hits, researchtools.SearchLeadHit{URL: r.URL, Title: r.Title, Snippet: r.Snippet, PublishedAt: r.PublishedAt})
+			}
+			if _, werr := writer.WriteSearchLeads(searchCtx, researchtools.SearchLeadsWrite{
+				OwnerID: ownerID, ComputerID: computerID, Query: queryUsed, ConversationID: searchLineageID, Results: hits,
+			}); werr != nil {
+				log.Printf("capture router: write search leads: %v", werr)
+			}
+		}
+	}
+	meta := map[string]string{"search_lineage_id": searchLineageID, "search_discovered": "true"}
+	readCtx := toolregistry.WithExecutionContext(researchtools.WithCaptureMetadata(searchCtx, meta), toolregistry.ExecutionContext{
+		OwnerID: ownerID, ComputerID: computerID, AgentID: learningSystemSender,
+	})
+	fetchedPublishers := map[string]bool{}
+	for _, r := range results {
+		if searchCtx.Err() != nil {
+			if len(fetchedOrigins) > 0 {
+				break
+			}
+			return captureIDs, fetchedOrigins, queryUsed, searchCtx.Err()
+		}
+		if strictPublisherKey(r.URL, "") == "" {
+			// Choir-owned hosts, aggregators, shorteners and proxies never
+			// count as independent evidence; do not fetch them for corroboration.
+			continue
+		}
+		payload, _ := json.Marshal(map[string]any{"url": r.URL})
+		raw, rerr := rt.researchDeps.HostEgress(readCtx, "read", payload)
+		if rerr != nil {
+			if searchCtx.Err() != nil {
+				if len(fetchedOrigins) > 0 {
+					break
+				}
+				return captureIDs, fetchedOrigins, queryUsed, searchCtx.Err()
+			}
+			log.Printf("capture router: fetch corroboration page %s: %v", r.URL, rerr)
+			continue
+		}
+		var got researchtools.ReadResult
+		if json.Unmarshal(raw, &got) != nil {
+			continue
+		}
+		id := strings.TrimSpace(got.CaptureID)
+		if id == "" {
+			continue
+		}
+		if !got.New {
+			// A Repeat capture (the page was already held) never counts as a
+			// new independent origin or a search success.
+			continue
+		}
+		captureIDs = append(captureIDs, id)
+		pageURL := firstNonEmpty(got.URL, r.URL)
+		lead := readResultLeadText(got.Blocks)
+		prov := captureProvenanceForRecord(pageURL, "", firstNonEmpty(got.Title, r.Title), lead)
+		newlyFound := false
+		if prov.Publisher != "" && prov.Origin != "" &&
+			!existingPublishers[prov.Publisher] && !fetchedPublishers[prov.Publisher] &&
+			!existingOrigins[prov.Origin] && !fetchedOrigins[prov.Origin] {
+			fetchedOrigins[prov.Origin] = true
+			fetchedPublishers[prov.Publisher] = true
+			newlyFound = true
+		}
+		// Ensure the search-discovered capture flows back through the event
+		// layer even when no OnCaptured hook is bound (tests).
+		captured := sourcegraph.CapturedItem{
+			CaptureID: id, Title: firstNonEmpty(got.Title, r.Title), URL: pageURL,
+			Summary: firstNonEmpty(r.Snippet, got.Title), Metadata: map[string]string{"search_lineage_id": searchLineageID, "search_discovered": "true"},
+		}
+		rt.enqueueEventCaptures(ctx, ownerID, computerID, sourcegraph.ReadSourceID, []sourcegraph.CapturedItem{captured}, true)
+		if newlyFound {
+			// Objective achieved: stop reading further search results/pages.
+			break
+		}
+	}
+	return captureIDs, fetchedOrigins, queryUsed, nil
+}
+
+// readyCaptureInputs reads Store B's ready captures when the configured sink
+// supports the ready list, returning event inputs for any not already held.
+// It is bounded to a recent age window (24h) so a deploy never opens a
+// historical backlog, fails closed on captures whose visibility/labels cannot
+// be verified, excludes owner-private captures, and preserves source identity
+// plus search_lineage_id/search_discovered metadata.
+func (rt *Runtime) readyCaptureInputs(ctx context.Context, ownerID, computerID string) []eventInput {
+	if rt == nil || rt.researchDeps == nil || rt.researchDeps.Captures == nil {
+		return nil
+	}
+	lister, ok := rt.researchDeps.Captures.(researchtools.CaptureReadyLister)
+	if !ok {
+		return nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, eventNeighboursTimeout)
+	defer cancel()
+	cutoff := time.Now().UTC().Add(-captureRouterReadyWindow)
+	ans, err := lister.CaptureReadyList(callCtx, ownerID, computerID, cutoff.Format(time.RFC3339), 100)
+	if err != nil || ans.Ready == nil {
+		return nil
+	}
+	out := make([]eventInput, 0, len(ans.Ready.Captures))
+	for _, c := range ans.Ready.Captures {
+		id := strings.TrimSpace(c.CaptureID)
+		if id == "" {
+			continue
+		}
+		if c.Labels == nil {
+			// Visibility could not be verified (old corpusd or unreadable
+			// capture): fail closed.
+			continue
+		}
+		valid := true
+		for _, l := range *c.Labels {
+			if !types.ValidLabel(l) {
+				valid = false
+				break
+			}
+		}
+		if !valid {
+			continue
+		}
+		labels := types.NewLabelSet(*c.Labels...)
+		if labels.OwnerPrivate() {
+			continue
+		}
+		at := parseEventCaptureTime(c.FetchedAt)
+		if at.IsZero() || at.Before(cutoff) {
+			continue
+		}
+		lineage := strings.TrimSpace(c.SearchLineageID)
+		search := c.SearchDiscovered || lineage != ""
+		known := search || c.SearchProvenanceKnown
+		meta := map[string]string{}
+		switch {
+		case search:
+			if lineage != "" {
+				meta["search_lineage_id"] = lineage
+			}
+			meta["search_discovered"] = "true"
+		case !known:
+			// Discovery provenance was not verified on the recovered capture:
+			// fail closed so it can never count as spontaneous p0 corroboration.
+			meta["search_discovered"] = "true"
+			meta["search_provenance_unknown"] = "true"
+		}
+		if len(meta) == 0 {
+			meta = nil
+		}
+		out = append(out, eventInput{
+			Item: sourcegraph.CapturedItem{
+				CaptureID: id, Title: c.Title, Summary: c.Lead, Outlet: c.Outlet, Language: c.Language,
+				URL: c.URL, Metadata: meta,
+			},
+			SourceID: strings.TrimSpace(c.SourceID),
+			At:       at,
+			Research: strings.TrimSpace(c.SourceID) == sourcegraph.ReadSourceID,
+			// Recording whether discovery provenance was verified (natural or
+			// search) lets duplicate-input merges prefer this richer ready
+			// record over a stripped live stub.
+			SearchProvenanceKnown: known,
+		})
+	}
+	return out
+}

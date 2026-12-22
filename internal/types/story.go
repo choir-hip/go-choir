@@ -84,6 +84,16 @@ type CommitmentCaptures struct {
 // longer mints a per-poll management task for it.
 const CaptureRoutedCaptureDesk = "capture_desk"
 
+// CaptureRoutePending is the durable pending-route item committed in the same
+// atomic batch as a routed capture arrival. The Capture Router's background
+// sweep drains it after a crash that happened before the live event-layer
+// flush or routing wrote a terminal disposition (open/feed/quiet/park/search).
+type CaptureRoutePending struct {
+	ArrivalRecordID string           `json:"arrival_record_id,omitempty"`
+	SourceID        string           `json:"source_id,omitempty"`
+	Items           []CaptureArrival `json:"items"`
+}
+
 // Why an event's captures record woke management.
 const (
 	CaptureEventCorroborated = "corroborated"

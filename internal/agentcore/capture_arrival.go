@@ -95,21 +95,19 @@ func (rt *Runtime) appendCaptureArrival(ctx context.Context, ownerID, computerID
 }
 
 // captureDeskRoutes reports whether a captures record is one the Capture Desk
-// routes: the records the host used to start an intake task for (plain poll
-// arrivals and corroborated, unresolved, grown and released event records).
-// A record held for its event waits on the event layer, and an
-// official_single_outlet record needs a second source that only management
-// can ask research for, so both keep their old path: management is woken for
-// the latter.
+// routes: every live arrival record naming captures that has not already been
+// routed or given a legacy task. Held records, grown event records and
+// official_single_outlet records all route to the Capture Desk now: the
+// Capture Router opens/feeds Texture on corroborated events and runs the one
+// crash-safe host corroboration search for promising single-origin events, so
+// no legacy management_task intake is minted and no arrival is blocked on
+// intake labels.
 func captureDeskRoutes(rec types.CommitmentRecord) bool {
 	c := rec.Captures
 	if c == nil || len(c.Items) == 0 || c.RoutedTo != "" || len(c.StartedTasks) > 0 {
 		return false
 	}
-	if c.Held && !(c.Event != nil && c.Event.Reason == types.CaptureEventGrew) {
-		return false
-	}
-	return c.Event == nil || c.Event.Reason != types.CaptureEventOfficial
+	return true
 }
 
 // stampCaptureDeskRouted marks every captures record of req as routed to the
@@ -139,6 +137,40 @@ func stampCaptureDeskRouted(req types.CommitInboxRecordsRequest) (types.CommitIn
 	return req, nil
 }
 
+// captureRoutePendingRecords builds the durable Capture Router pending-route
+// records for each capture arrival record in records that is stamped routed to
+// the Capture Desk. They commit in the arrival's own atomic batch so a crash
+// after acceptance and before the live event-layer flush or routing cannot
+// leave a capture with no consumer; the periodic background router sweep
+// drains them to a terminal disposition (capture_router_recovery.go).
+func captureRoutePendingRecords(ownerID, computerID string, records []types.CommitmentRecord) []types.CommitmentRecord {
+	var out []types.CommitmentRecord
+	inbox := captureRouterInbox(ownerID)
+	for _, rec := range records {
+		c := rec.Captures
+		if c == nil || len(c.Items) == 0 || c.RoutedTo != types.CaptureRoutedCaptureDesk || len(c.StartedTasks) > 0 {
+			continue
+		}
+		body := &types.CaptureRoutePending{
+			ArrivalRecordID: rec.RecordID,
+			SourceID:        strings.TrimSpace(c.SourceID),
+			Items:           append([]types.CaptureArrival(nil), c.Items...),
+		}
+		out = append(out, types.CommitmentRecord{
+			SchemaID:    types.CommitmentRecordSchemaV1,
+			RecordID:    captureRoutePendingRecordID(rec.RecordID),
+			Kind:        types.CommitmentKindReport,
+			Discrepancy: types.DiscrepancyUnresolved,
+			Provenance:  types.CommitmentProvenance{AgentID: learningSystemSender, Origin: types.OriginSystem},
+			EmitterKind: types.CommitmentEmitterSystem, ComputerID: computerID,
+			Inbox: inbox, SenderInbox: learningSystemSender, Addressee: inbox,
+			SubjectRefs:  map[string]string{"arrival_record_id": rec.RecordID, "source_id": body.SourceID},
+			CaptureRoute: body,
+		})
+	}
+	return out
+}
+
 // commitCapturesRecord commits a captures record command.
 func (rt *Runtime) commitCapturesRecord(ctx context.Context, req types.CommitInboxRecordsRequest) error {
 	commit := rt.commitCaptureArrival
@@ -148,22 +180,29 @@ func (rt *Runtime) commitCapturesRecord(ctx context.Context, req types.CommitInb
 			return err
 		}
 	}
-	// Host start on arrival (enforce flip 13.5): the intake task and its
-	// opening Cast commit in the arrival's own batch. A failure to plan the
-	// task commits the plain arrival, which wakes management as before.
-	//
-	// The premature Capture Desk cutover (cb4a68cc4) stamped arrivals
-	// routed_to capture_desk and minted no task before the Capture Desk opened
-	// or fed stories; the paper stopped publishing and OOM-looped. Live
-	// arrivals mint their intake task again until the Capture Desk wires that
-	// wake path (docs/problems/paper-oom-and-premature-capture-desk-cutover-
-	// 2026-12-21.md). stampCaptureDeskRouted and CaptureRoutedCaptureDesk stay
-	// available for that later cutover, but are not stamped on live arrivals.
-	if minted, started, err := rt.withIntakeTask(ctx, req); err != nil {
-		log.Printf("capture arrival %s: no intake task minted, management is woken instead: %v", req.CommandID, err)
-	} else if started {
-		req = minted
-		ctx = withKindCustodian(ctx, "choir.management_task")
+	// Slice 3 cutover: live arrivals are stamped routed_to capture_desk and
+	// mint no legacy management_task intake. The Capture Router
+	// (capture_router.go) is now the live consumer: it opens/feeds Texture on
+	// corroborated events and runs the at-most-once host corroboration search
+	// for promising single-origin events. Routing never waits on intake labels.
+	stamped, err := stampCaptureDeskRouted(req)
+	if err != nil {
+		log.Printf("capture arrival %s: stamp capture desk route: %v", req.CommandID, err)
+	} else {
+		req = stamped
+	}
+	// The routed arrival and its durable pending-route item commit together.
+	// A crash after this commit but before the event-layer flush or router
+	// wrote a terminal disposition leaves the pending item for the periodic
+	// background router sweep (never synchronous in Start, Law L6).
+	if pending := captureRoutePendingRecords(req.OwnerID, req.ComputerID, req.Records); len(pending) > 0 {
+		records := append(append([]types.CommitmentRecord(nil), req.Records...), pending...)
+		req.Records = records
+		digest, derr := store.ComputeCommitInboxRecordsDigest(req)
+		if derr != nil {
+			return fmt.Errorf("capture arrival %s: digest pending route: %w", req.CommandID, derr)
+		}
+		req.CommandDigest = digest
 	}
 	if err := commit(ctx, req); err != nil {
 		return fmt.Errorf("capture arrival %s: %w", req.CommandID, err)

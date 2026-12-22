@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -229,7 +230,276 @@ func (rt *Runtime) BootstrapNewsroomTree(ctx context.Context, ownerID, computerI
 	}
 	wmCtx := wmKernelContext(ctx)
 	wm := rt.store.WorldMachine(ownerID, computerID)
-	return worldmachine.BootstrapNewsroomTree(wmCtx, wm, beats, time.Now().UTC())
+	now := time.Now().UTC()
+	res, err := worldmachine.BootstrapNewsroomTree(wmCtx, wm, beats, now)
+	if err != nil {
+		return res, err
+	}
+	// Newsroom/beat planning boundary: record/renew deterministic historical
+	// prior ground forecasts over the registered beats' real topical entity:*
+	// IDs so CastNewsroomSurprises and SweepDueWorldMachineForecasts execute
+	// (attention signals only; never a second story-opening router).
+	rt.ensureNewsroomGroundForecasts(ctx, ownerID, computerID, now)
+	return res, nil
+}
+
+// newsroomGroundPriorWindow returns the deterministic daily window of a
+// historical-prior ground forecast: the UTC day start and a 48-hour horizon.
+func newsroomGroundPriorWindow(at time.Time) (created, horizon time.Time) {
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	created = at.UTC().Truncate(24 * time.Hour)
+	return created, created.Add(48 * time.Hour)
+}
+
+// ensureNewsroomGroundForecast records one deterministic historical-prior
+// parent ground forecast for a newsroom desk over real topical entity:* IDs.
+// Empty/non-topical entities are refused rather than falling back to
+// corpus:choir, which a capture mention can never match. It is idempotent while
+// an active forecast covers the same topics.
+func (rt *Runtime) ensureNewsroomGroundForecast(ctx context.Context, ownerID, computerID, parentDeskID string, entities, tags []string, at time.Time) {
+	if rt == nil || rt.store == nil || strings.TrimSpace(ownerID) == "" || strings.TrimSpace(computerID) == "" {
+		return
+	}
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	parent := strings.TrimSpace(parentDeskID)
+	if parent == "" {
+		return
+	}
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	snap, err := wm.Snapshot(wmCtx)
+	if err != nil {
+		log.Printf("worldmachine: newsroom ground prior snapshot %s: %v", parent, err)
+		return
+	}
+	desk := newsroomGroundForecastDesk{
+		parentID: parent,
+		entities: newsroomTopicalEntities(entities),
+		tags:     newsroomTopicalTags(tags),
+	}
+	rt.recordNewsroomGroundPrior(ctx, ownerID, computerID, snap, desk, newsroomGroundPriorProbability(snap), at)
+}
+
+// newsroomGroundForecastDesk is one parent desk's ground-forecast topic set.
+type newsroomGroundForecastDesk struct {
+	parentID string
+	entities []string
+	tags     []string
+}
+
+// newsroomTopicalEntities keeps real entity:* handles (the form capture
+// mentions use), excluding corpus/desk/system IDs and owner-private labels.
+func newsroomTopicalEntities(raw []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, e := range raw {
+		e = strings.TrimSpace(e)
+		if e == "" || worldmachine.IsOwnerPrivateLabel(e) || !strings.HasPrefix(e, "entity:") {
+			continue
+		}
+		if seen[e] {
+			continue
+		}
+		seen[e] = true
+		out = append(out, e)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func newsroomTopicalTags(raw []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, t := range raw {
+		t = strings.ToLower(strings.TrimSpace(t))
+		if t == "" || worldmachine.IsOwnerPrivateLabel(t) || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// newsroomGroundForecastDesks derives the front desk's aggregate topical
+// entities and every non-dormant registered beat's own topical entities from
+// the stored newsroom tree. Only existing entity:* topics are planned.
+func newsroomGroundForecastDesks(snap *worldmachine.Snapshot) (front newsroomGroundForecastDesk, beats []newsroomGroundForecastDesk) {
+	if snap == nil {
+		return newsroomGroundForecastDesk{}, nil
+	}
+	if _, ok := snap.Entities[worldmachine.NewsroomFrontEntityID]; !ok {
+		return newsroomGroundForecastDesk{}, nil
+	}
+	front = newsroomGroundForecastDesk{parentID: worldmachine.NewsroomFrontEntityID}
+	ids := make([]string, 0)
+	for id := range snap.Entities {
+		if worldmachine.IsNewsroomBeat(id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		ent := snap.Entities[id]
+		if ent.Kind != worldmachine.EntityDesk {
+			continue
+		}
+		lifecycle := worldmachine.BeatLifecycle(snap, id)
+		if lifecycle == worldmachine.BeatLifecycleDormant {
+			continue
+		}
+		ents := newsroomTopicalEntities(wmParseCommaList(ent.Metadata[worldmachine.NewsroomTopicsKey]))
+		if len(ents) == 0 {
+			continue
+		}
+		tags := newsroomTopicalTags(wmParseCommaList(ent.Metadata[worldmachine.NewsroomTopicTagsKey]))
+		// Only record per-beat ground forecasts for already-active beats:
+		// recording a parent ground forecast on a seed beat promotes it to
+		// active before it ever receives stories (breaking beat-seed lifecycle).
+		if lifecycle == worldmachine.BeatLifecycleActive {
+			beats = append(beats, newsroomGroundForecastDesk{parentID: id, entities: ents, tags: tags})
+		}
+		front.entities = append(front.entities, ents...)
+		front.tags = append(front.tags, tags...)
+	}
+	front.entities = newsroomTopicalEntities(front.entities)
+	front.tags = newsroomTopicalTags(front.tags)
+	return front, beats
+}
+
+// ensureNewsroomGroundForecasts records/renews the front and per-beat ground
+// priors from the stored newsroom tree. Called at bootstrap/beat registration
+// and by the periodic horizon sweep after due forecasts settle, so an expired
+// prior is renewed with current topical entities.
+func (rt *Runtime) ensureNewsroomGroundForecasts(ctx context.Context, ownerID, computerID string, at time.Time) {
+	if rt == nil || rt.store == nil || strings.TrimSpace(ownerID) == "" || strings.TrimSpace(computerID) == "" {
+		return
+	}
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	wmCtx := wmKernelContext(ctx)
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	snap, err := wm.Snapshot(wmCtx)
+	if err != nil {
+		log.Printf("worldmachine: newsroom ground prior snapshot owner=%s computer=%s: %v", ownerID, computerID, err)
+		return
+	}
+	front, beats := newsroomGroundForecastDesks(snap)
+	if front.parentID == "" {
+		return
+	}
+	prior := newsroomGroundPriorProbability(snap)
+	if len(front.entities) > 0 {
+		rt.recordNewsroomGroundPrior(ctx, ownerID, computerID, snap, front, prior, at)
+	}
+	for _, beat := range beats {
+		rt.recordNewsroomGroundPrior(ctx, ownerID, computerID, snap, beat, prior, at)
+	}
+}
+
+// newsroomGroundPriorProbability computes a deterministic empirical base rate
+// from settled ground forecasts (met / settled; 0.5 without history) and
+// clamps it so a routine CollisionAdds stays strictly below
+// DefaultSurpriseThreshold even at full confidence (surprise <= 1-p). A
+// neutral p=0.5 prior yields surprise 0.46/0.50 on every routine addition and
+// would cast forever; the floor here keeps default priors attention-quiet.
+func newsroomGroundPriorProbability(snap *worldmachine.Snapshot) float64 {
+	met, settled := 0, 0
+	if snap != nil {
+		for id, ev := range snap.Events {
+			if ev.Payload == nil || ev.Payload.Claim == nil || ev.Payload.Claim.TargetKind != worldmachine.NewsroomGroundTargetKind {
+				continue
+			}
+			st, ok := snap.Settlements[id]
+			if !ok {
+				continue
+			}
+			settled++
+			if st.Verdict == worldmachine.VerdictMet {
+				met++
+			}
+		}
+	}
+	p := 0.5
+	if settled > 0 {
+		p = float64(met) / float64(settled)
+	}
+	minP := 1 - worldmachine.DefaultSurpriseThreshold + 0.01
+	if p < minP {
+		p = minP
+	}
+	if p > 0.95 {
+		p = 0.95
+	}
+	return p
+}
+
+func newsroomGroundPriorActive(snap *worldmachine.Snapshot, parentID string, entities []string, at time.Time) bool {
+	if snap == nil {
+		return false
+	}
+	want := strings.Join(entities, ",")
+	for id, ev := range snap.Events {
+		if ev.Envelope.AuthorEntityID != parentID || ev.Envelope.Stroke != worldmachine.StrokeForecast {
+			continue
+		}
+		if ev.Payload == nil || ev.Payload.Claim == nil || ev.Payload.Claim.TargetKind != worldmachine.NewsroomGroundTargetKind {
+			continue
+		}
+		if _, settled := snap.Settlements[id]; settled {
+			continue
+		}
+		if sup, ok := snap.Supersessions[id]; ok && sup != "" {
+			continue
+		}
+		horizon := ev.EffectiveHorizon()
+		if horizon.IsZero() || !horizon.After(at) {
+			continue
+		}
+		got := strings.Join(normalizeIDList(ev.Envelope.JoinedEntities), ",")
+		if got == want {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeIDList(ids []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (rt *Runtime) recordNewsroomGroundPrior(ctx context.Context, ownerID, computerID string, snap *worldmachine.Snapshot, desk newsroomGroundForecastDesk, probability float64, at time.Time) {
+	if len(desk.entities) == 0 {
+		return
+	}
+	if newsroomGroundPriorActive(snap, desk.parentID, desk.entities, at) {
+		return
+	}
+	created, horizon := newsroomGroundPriorWindow(at)
+	if _, err := rt.RecordNewsroomGroundForecast(ctx, ownerID, computerID, worldmachine.ParentGroundForecastInput{
+		ParentDeskID:   desk.parentID,
+		JoinedEntities: append([]string(nil), desk.entities...),
+		TopicTags:      append([]string(nil), desk.tags...),
+		Probability:    probability,
+		Horizon:        horizon,
+		CreatedAt:      created,
+		Summary:        "historical prior p=" + strconv.FormatFloat(probability, 'f', 2, 64) + " for " + desk.parentID,
+	}); err != nil && !errors.Is(err, worldmachine.ErrInvalidInput) {
+		log.Printf("worldmachine: newsroom ground prior %s: %v", desk.parentID, err)
+	}
 }
 
 // EnsureCorpusEntity idempotently registers the canonical corpus:choir entity
@@ -338,7 +608,12 @@ func (rt *Runtime) RegisterNewsroomBeat(ctx context.Context, ownerID, computerID
 	}
 	wmCtx := wmKernelContext(ctx)
 	wm := rt.store.WorldMachine(ownerID, computerID)
-	return worldmachine.RegisterNewsroomBeat(wmCtx, wm, spec, at)
+	ent, err := worldmachine.RegisterNewsroomBeat(wmCtx, wm, spec, at)
+	if err != nil {
+		return ent, err
+	}
+	rt.ensureNewsroomGroundForecasts(ctx, ownerID, computerID, at)
+	return ent, nil
 }
 
 // RegisterNewsroomStory attaches a story Texture sub-RLM (desk:texture:<docID>)

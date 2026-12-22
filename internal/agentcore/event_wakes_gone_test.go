@@ -80,8 +80,8 @@ func TestAPollsArrivalIsAnnouncedNotHeld(t *testing.T) {
 	if err != nil || len(records) != 1 || records[0].Captures == nil || records[0].Captures.Held {
 		t.Fatalf("arrival = %+v, %v; want one arrival that is not held", records, err)
 	}
-	if !store.RecordWakesReader(records[0]) && len(records[0].Captures.StartedTasks) == 0 {
-		t.Fatalf("the arrival neither wakes management nor started its intake task: %+v", records[0])
+	if store.RecordWakesReader(records[0]) || records[0].Captures.RoutedTo != types.CaptureRoutedCaptureDesk || len(records[0].Captures.StartedTasks) != 0 {
+		t.Fatalf("the arrival should be routed to capture_desk and wake no one: %+v", records[0])
 	}
 }
 
@@ -171,7 +171,12 @@ func TestAStoredHeldArrivalIsReadAsAPlainOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.commitCapturesRecord(ctx, req); err != nil {
+	// Stored before the Slice 3 cutover: an unrouted Held arrival with no
+	// Event commits directly (the cutover stamps only new live arrivals).
+	if req.CommandDigest, err = store.ComputeCommitInboxRecordsDigest(req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CommitInboxRecords(ctx, req); err != nil {
 		t.Fatal(err)
 	}
 	recs, err := s.ListInboxRecords(ctx, owner, computer, management, 0, 0)

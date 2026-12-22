@@ -223,4 +223,5 @@ func (rt *Runtime) logStoryResearchCast(ctx context.Context, ownerID, computerID
 		cause = "feed"
 	}
 	log.Print(storyResearchLine(runID, doc, rec.Round, rec.OpenedRound, cause))
+	rt.recordResearchGapForecast(ctx, ownerID, computerID, doc, runID, rec)
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/entitytext"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
-	"github.com/yusefmosiah/go-choir/internal/outlet"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
@@ -584,33 +583,7 @@ func wmKernelContext(ctx context.Context) context.Context {
 // (Law L9). When rawURL is non-empty, it NEVER falls back to outlet.Of or
 // fallbackOutlet.
 func wmCapturePublisherKey(rawURL, fallbackOutlet string) string {
-	rawURL = strings.TrimSpace(rawURL)
-	if rawURL != "" {
-		if worldmachine.IsChoirOwnedHost(rawURL) {
-			return ""
-		}
-		key, _ := outlet.PublisherKey(rawURL)
-		if key == "" || worldmachine.IsChoirOwnedHost(key) {
-			return ""
-		}
-		return key
-	}
-	fallback := strings.TrimSpace(fallbackOutlet)
-	if fallback == "" {
-		return ""
-	}
-	candidate := fallback
-	if !strings.Contains(candidate, "://") {
-		candidate = "https://" + candidate
-	}
-	if worldmachine.IsChoirOwnedHost(candidate) {
-		return ""
-	}
-	key, _ := outlet.PublisherKey(candidate)
-	if key == "" || worldmachine.IsChoirOwnedHost(key) {
-		return ""
-	}
-	return key
+	return strictPublisherKey(rawURL, fallbackOutlet)
 }
 
 // wmExtractCaptureMentions extracts deterministic entity handle mentions from a
@@ -696,6 +669,13 @@ func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, compute
 			continue
 		}
 		bodyRef, sourceDeskID, metadata := ossReporterCaptureFields(sourceID, item)
+		prov := captureProvenanceForRecord(item.URL, item.Outlet, item.Title, item.Summary)
+		if prov.WireOrigin != "" {
+			if metadata == nil {
+				metadata = map[string]string{}
+			}
+			metadata["wire_origin"] = prov.WireOrigin
+		}
 		inputs = append(inputs, worldmachine.CaptureIngestInput{
 			CaptureID:        capID,
 			URL:              strings.TrimSpace(item.URL),
@@ -756,6 +736,17 @@ func (rt *Runtime) IngestCaptureWorldMachine(ctx context.Context, ownerID, compu
 	// domains so private captures never persist unlabelled confidential entities.
 	ownerPrivate := in.OwnerPrivate || worldmachine.HasOwnerPrivateLabel(in.ProvenanceLabels)
 	in.OwnerPrivate = ownerPrivate
+	if !ownerPrivate && strings.TrimSpace(in.ExtraMetadata["wire_origin"]) == "" {
+		prov := captureProvenanceForRecord(in.URL, in.OriginPublisher, in.Title, in.Summary)
+		if prov.WireOrigin != "" {
+			meta := make(map[string]string, len(in.ExtraMetadata)+1)
+			for k, v := range in.ExtraMetadata {
+				meta[k] = v
+			}
+			meta["wire_origin"] = prov.WireOrigin
+			in.ExtraMetadata = meta
+		}
+	}
 	if ownerPrivate {
 		in.Mentions = nil
 		in.OriginPublisher = ""

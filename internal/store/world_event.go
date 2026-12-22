@@ -71,12 +71,19 @@ type EventMembership struct {
 	// Research marks a capture a research desk read (choir.Read) or polled,
 	// not one a source schedule captured; SourceDocID names the story that
 	// research served when known. Optional and additive.
-	Research    bool      `json:"research,omitempty"`
-	SourceDocID string    `json:"source_doc_id,omitempty"`
-	Model       string    `json:"model,omitempty"`
-	InputTokens int       `json:"input_tokens,omitempty"`
-	CostUSD     float64   `json:"cost_usd,omitempty"`
-	ResolvedAt  time.Time `json:"resolved_at"`
+	Research    bool   `json:"research,omitempty"`
+	SourceDocID string `json:"source_doc_id,omitempty"`
+	// SearchLineageID stamps a capture discovered by the Capture Router's
+	// single-source host corroboration search. SearchDiscovered separates it
+	// from natural corroboration in learning outcomes; any membership holding
+	// a lineage can never trigger another corroboration search (loop-proof
+	// across merges and splits).
+	SearchLineageID  string    `json:"search_lineage_id,omitempty"`
+	SearchDiscovered bool      `json:"search_discovered,omitempty"`
+	Model            string    `json:"model,omitempty"`
+	InputTokens      int       `json:"input_tokens,omitempty"`
+	CostUSD          float64   `json:"cost_usd,omitempty"`
+	ResolvedAt       time.Time `json:"resolved_at"`
 }
 
 func worldEventKey(computerID, eventID string) string {

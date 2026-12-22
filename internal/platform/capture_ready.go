@@ -130,6 +130,16 @@ type ReadyCapture struct {
 	Language  string `json:"language,omitempty"`
 	FetchedAt string `json:"fetched_at,omitempty"`
 	Vector    string `json:"vector"`
+	// URL, SourceID, Labels and the search tags ride the capture record so the
+	// Capture Router reconstructs an event input without losing provenance,
+	// source identity or search loop-proofing. Labels is always present and
+	// null only when the capture object could not be read (fail closed).
+	URL                   string   `json:"url,omitempty"`
+	SourceID              string   `json:"source_id,omitempty"`
+	Labels                []string `json:"labels"`
+	SearchLineageID       string   `json:"search_lineage_id,omitempty"`
+	SearchDiscovered      bool     `json:"search_discovered,omitempty"`
+	SearchProvenanceKnown bool     `json:"search_provenance_known"`
 	// Neighbours repeat the response's neighbour list for this capture, with
 	// event and entity links; the list at Neighbours[id] of the response is
 	// the same captures without them.
@@ -432,6 +442,7 @@ func (s *Service) assembleReady(ctx context.Context, owner, computer string, row
 		}
 		item.Outlet = registrableDomain(r.host)
 		if obj, ok := objs[r.id]; ok {
+			item.Labels = captureServedLabels(obj.Metadata)
 			if meta, merr := objectgraph.WebCaptureMetadataFromObject(obj); merr == nil {
 				if t := strings.TrimSpace(meta.Title); t != "" {
 					item.Title = t
@@ -439,12 +450,33 @@ func (s *Service) assembleReady(ctx context.Context, owner, computer string, row
 				if item.Outlet == "" {
 					item.Outlet = registrableDomain(hostOfURL(meta.URL))
 				}
+				item.URL = firstNonEmptyCaptureString(meta.URL, meta.CanonicalURL)
+				item.SourceID = strings.TrimSpace(meta.SourceID)
+				item.SearchLineageID = strings.TrimSpace(meta.SearchLineageID)
+				item.SearchDiscovered = meta.SearchDiscovered
+				item.SearchProvenanceKnown = meta.SearchProvenanceKnown
 				hash := strings.TrimPrefix(strings.TrimSpace(meta.ExtractedTextBlobID), "sha256:")
 				if len(hash) != 64 {
 					hash = ""
 				}
 				if lead, lerr := captureLeadPassage(s.captureBodies, hash); lerr == nil {
 					item.Lead = clipRunes(lead, readyLeadRunes)
+				}
+			} else {
+				var loose struct {
+					URL                   string `json:"url"`
+					CanonicalURL          string `json:"canonical_url"`
+					SourceID              string `json:"source_id"`
+					SearchLineageID       string `json:"search_lineage_id"`
+					SearchDiscovered      bool   `json:"search_discovered"`
+					SearchProvenanceKnown bool   `json:"search_provenance_known"`
+				}
+				if json.Unmarshal(obj.Metadata, &loose) == nil {
+					item.URL = firstNonEmptyCaptureString(loose.URL, loose.CanonicalURL)
+					item.SourceID = strings.TrimSpace(loose.SourceID)
+					item.SearchLineageID = strings.TrimSpace(loose.SearchLineageID)
+					item.SearchDiscovered = loose.SearchDiscovered
+					item.SearchProvenanceKnown = loose.SearchProvenanceKnown
 				}
 			}
 		}
@@ -884,4 +916,13 @@ func (s *Service) entityMentionCounts(ctx context.Context, canonicals map[string
 	}
 	s.readyCounts.mu.Unlock()
 	return out, nil
+}
+
+func firstNonEmptyCaptureString(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }

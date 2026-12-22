@@ -73,7 +73,7 @@ func (s *metaNeighbourSink) ReadCapture(_ context.Context, id string, _, _ int) 
 	if !ok || strings.TrimSpace(body) == "" {
 		return nil, fmt.Errorf("capture %s has no readable lead", id)
 	}
-	raw, err := json.Marshal(map[string]any{"capture_id": id, "body": body})
+	raw, err := json.Marshal(map[string]any{"capture_id": id, "body": body, "labels": []string{}})
 	if err != nil {
 		return nil, err
 	}
@@ -437,6 +437,63 @@ func TestEventLayerUnmappedPeerWireLeadIsDedupedAndUnreadPeerFailsClosed(t *test
 			}
 		}
 	})
+}
+
+// Rev5 (Seat B): a parked owner-private or unverified-label capture returned
+// as a vector neighbour is excluded before candidates or judge state.
+func TestEventLayerVectorNeighbourPrivateOrUnverifiedNeverReachesJudge(t *testing.T) {
+	ctx := context.Background()
+	oldFetched := time.Now().UTC().Add(-2 * time.Hour)
+	const (
+		secretTitle = "SECRET PRIVATE PEER TITLE 31337"
+		secretLead  = "PRIVATE PEER LEAD (Reuters) hidden 31337."
+	)
+	cases := map[string]struct {
+		labels    []string
+		setLabels bool
+	}{
+		"owner private":    {labels: []string{types.OwnerPrivateLabel("capture")}, setLabels: true},
+		"labels missing":   {setLabels: false},
+		"labels malformed": {labels: []string{"bad atom"}, setLabels: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			peer := webCaptureMeta("oldpeer", secretTitle, "https://www.bbc.co.uk/news/old", "rss:bbc", oldFetched)
+			metaSink := &metaNeighbourSink{
+				neighbourSink: &neighbourSink{near: map[string][]string{"in1": {"oldpeer"}}},
+				meta:          map[string]objectgraph.WebCaptureMetadata{"oldpeer": peer},
+				reads:         map[string]string{"oldpeer": secretLead},
+			}
+			read := func(_ context.Context, id string, _, _ int) (json.RawMessage, error) {
+				payload := map[string]any{"capture_id": id, "body": metaSink.reads[id], "title": secretTitle, "url": peer.URL}
+				if tc.setLabels {
+					payload["labels"] = tc.labels
+				}
+				return json.Marshal(payload)
+			}
+			wrap := &labelledReadSink{metaNeighbourSink: metaSink, read: read}
+			judge := &eventJudge{answers: map[string]eventAnswer{}}
+			rt, owner, computer := eventRuntime(t, judge)
+			rt.researchDeps = &researchtools.Dependencies{Captures: wrap}
+			if _, err := rt.resolveEvents(ctx, owner, computer, []eventInput{
+				capItem("in1", "Port reopens after storm damage", "https://www.dw.com/2", "Port reopens lead."),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, found, err := rt.store.EventMembershipOf(ctx, owner, computer, "oldpeer"); err != nil || found {
+				t.Fatalf("neighbour membership found=%v err=%v; want excluded", found, err)
+			}
+			text := recoveryJudgeText(t, judge)
+			for _, forbidden := range []string{"SECRET", "31337", "PRIVATE PEER LEAD"} {
+				if strings.Contains(text, forbidden) {
+					t.Fatalf("private/unverified neighbour (%s) reached judge input: %s", forbidden, text)
+				}
+			}
+			if !strings.Contains(text, "Port reopens after storm damage") {
+				t.Fatalf("verified waiting capture missing from judge input: %s", text)
+			}
+		})
+	}
 }
 
 type transientFailJudge struct {

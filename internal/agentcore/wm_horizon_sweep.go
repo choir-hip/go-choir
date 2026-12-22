@@ -515,7 +515,28 @@ func (rt *Runtime) runWMHorizonSweepPass(ctx context.Context, now time.Time) (in
 	if eerr := rt.sweepAllEmergentBeats(ctx, now); eerr != nil && err == nil && !errors.Is(eerr, context.Canceled) {
 		err = eerr
 	}
+	// Renew/ensure active ground forecasts after due forecasts settled and
+	// emergent beats were promoted: expired priors come back with the stored
+	// beats' real topical entity:* IDs; active ones append nothing.
+	rt.sweepAllNewsroomGroundForecasts(ctx, now)
 	return settled, err
+}
+
+// sweepAllNewsroomGroundForecasts ensures/renews parent ground forecasts for
+// every known world-machine owner on this computer. Owners without a newsroom
+// front tree are skipped; active forecasts make it idempotent, and the due
+// settlement above clears expired ones before renewal (Law L6 crash-safe).
+func (rt *Runtime) sweepAllNewsroomGroundForecasts(ctx context.Context, now time.Time) {
+	if rt == nil || rt.store == nil {
+		return
+	}
+	computerID := strings.TrimSpace(rt.TextureComputerID())
+	if computerID == "" {
+		return
+	}
+	for _, ownerID := range rt.knownWorldMachineOwners(ctx) {
+		rt.ensureNewsroomGroundForecasts(ctx, ownerID, computerID, now)
+	}
 }
 
 // sweepAllEmergentBeats runs DetectAndPromoteEmergentBeats for every known

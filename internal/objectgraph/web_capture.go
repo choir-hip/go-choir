@@ -44,6 +44,15 @@ type WebCaptureMetadata struct {
 	BlockCount   int    `json:"block_count,omitempty"`
 	MediaType    string `json:"media_type,omitempty"`
 	RawBytes     int    `json:"raw_bytes,omitempty"`
+	// SearchLineageID/SearchDiscovered carry the Capture Router's one
+	// corroboration-search tags on the capture itself so a later ready-list
+	// reconstruction preserves them across restarts. SearchProvenanceKnown
+	// marks that the writer recorded discovery provenance (natural or search),
+	// so a recovery path can fail closed on old or partial metadata instead
+	// of counting an unverified peer as spontaneous corroboration.
+	SearchLineageID       string `json:"search_lineage_id,omitempty"`
+	SearchDiscovered      bool   `json:"search_discovered,omitempty"`
+	SearchProvenanceKnown bool   `json:"search_provenance_known,omitempty"`
 }
 
 type CreateWebCaptureRequest struct {
@@ -75,6 +84,8 @@ type CreateWebCaptureRequest struct {
 	EmbeddingVersion    string
 	ExtractedText       []byte
 	Now                 time.Time
+	SearchLineageID     string
+	SearchDiscovered    bool
 }
 
 func (s *Service) CreateWebCapture(ctx context.Context, req CreateWebCaptureRequest) (Object, error) {
@@ -128,27 +139,30 @@ func BuildWebCaptureMetadata(req CreateWebCaptureRequest) (WebCaptureMetadata, e
 		return WebCaptureMetadata{}, fmt.Errorf("fetched_at is required")
 	}
 	metadata := WebCaptureMetadata{
-		SchemaVersion:       WebCaptureSchemaVersion,
-		URL:                 originalURL,
-		CanonicalURL:        canonicalURL,
-		Title:               strings.TrimSpace(req.Title),
-		FetchedAt:           req.FetchedAt.UTC().Format(time.RFC3339Nano),
-		ContentBlobID:       strings.TrimSpace(req.ContentBlobID),
-		ExtractedTextBlobID: strings.TrimSpace(req.ExtractedTextBlobID),
-		EmbeddingModel:      strings.TrimSpace(req.EmbeddingModel),
-		EmbeddingVersion:    strings.TrimSpace(req.EmbeddingVersion),
-		SourceID:            strings.TrimSpace(req.SourceID),
-		SourceType:          strings.TrimSpace(req.SourceType),
-		ItemID:              strings.TrimSpace(req.ItemID),
-		Language:            strings.TrimSpace(req.Language),
-		Region:              strings.TrimSpace(req.Region),
-		BodyKind:            strings.TrimSpace(req.BodyKind),
-		BlocksBlobID:        strings.TrimSpace(req.BlocksBlobID),
-		Extractor:           strings.TrimSpace(req.Extractor),
-		DocHash:             strings.TrimSpace(req.DocHash),
-		BlockCount:          req.BlockCount,
-		MediaType:           strings.TrimSpace(req.MediaType),
-		RawBytes:            req.RawBytes,
+		SchemaVersion:         WebCaptureSchemaVersion,
+		URL:                   originalURL,
+		CanonicalURL:          canonicalURL,
+		Title:                 strings.TrimSpace(req.Title),
+		FetchedAt:             req.FetchedAt.UTC().Format(time.RFC3339Nano),
+		ContentBlobID:         strings.TrimSpace(req.ContentBlobID),
+		ExtractedTextBlobID:   strings.TrimSpace(req.ExtractedTextBlobID),
+		EmbeddingModel:        strings.TrimSpace(req.EmbeddingModel),
+		EmbeddingVersion:      strings.TrimSpace(req.EmbeddingVersion),
+		SourceID:              strings.TrimSpace(req.SourceID),
+		SourceType:            strings.TrimSpace(req.SourceType),
+		ItemID:                strings.TrimSpace(req.ItemID),
+		Language:              strings.TrimSpace(req.Language),
+		Region:                strings.TrimSpace(req.Region),
+		BodyKind:              strings.TrimSpace(req.BodyKind),
+		BlocksBlobID:          strings.TrimSpace(req.BlocksBlobID),
+		Extractor:             strings.TrimSpace(req.Extractor),
+		DocHash:               strings.TrimSpace(req.DocHash),
+		BlockCount:            req.BlockCount,
+		MediaType:             strings.TrimSpace(req.MediaType),
+		RawBytes:              req.RawBytes,
+		SearchLineageID:       strings.TrimSpace(req.SearchLineageID),
+		SearchDiscovered:      req.SearchDiscovered,
+		SearchProvenanceKnown: true,
 	}
 	if !req.PublishedAt.IsZero() {
 		metadata.PublishedAt = req.PublishedAt.UTC().Format(time.RFC3339Nano)
