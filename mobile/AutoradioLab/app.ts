@@ -59,6 +59,8 @@ import * as survey from './onboarding-survey.ts';
 import * as carry from './state-carry.ts';
 import { choirDesk, choirFront } from './choir-desk.ts';
 import { choirTelemetry } from './choir-desk-telemetry.ts';
+import { deskHush, deskListen } from './desk-listen.ts';
+import { voicePickerChoose, voicePickerView } from './voice-choice.ts';
 
 // The app's data module: one line per source it answers, each in a module of its own (paper.ts, api.ts).
 // A source this file does not name is the Swift package's (the voice, and the pages not yet moved); a name is
@@ -209,6 +211,12 @@ const sources: Sources = {
   choirFront: ([tick]) => choirFront(tick),
   // The Choir Desk Live tab (choir-desk-telemetry.ts): the owner-only live route when signed in, the shipped public snapshot otherwise.
   choirTelemetry: ([signedIn, tick]) => choirTelemetry({ signedIn: signedIn === true, tick: typeof tick === 'number' ? tick : 0 }),
+  // Listen on a doc preview (desk-listen.ts): the answer stays open while it speaks; Stop is its own answer.
+  choirDeskListen: ([ref, words], _s, storage) => deskListen(String(ref ?? ''), String(words ?? ''), storage as never),
+  choirDeskHush: () => deskHush(),
+  // The reading voice (voice-choice.ts), chosen in Settings.
+  voicePicker: ([_signedOut], _s, storage) => voicePickerView(storage as never),
+  voicePickerSet: ([id], _s, storage) => voicePickerChoose(String(id ?? ''), storage as never),
   // Send Diagnostic Report (telemetry-report.ts): the shared ring buffer + native strict MetricKit/AVAudioSession bridge,
   // uploaded to the signed-in listener's own computer at Reports/autoradio-diag-<stamp>.json; the status row reads the result.
   diagnosticSend: ([signedIn, appVersion, platform], _s, storage) => sendDiagnosticReport({ signedIn: signedIn === true, appVersion: String(appVersion ?? ''), platform: String(platform ?? '') }, storage as never),

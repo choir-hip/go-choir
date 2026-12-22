@@ -10,11 +10,14 @@
 //  D8 no clock and no randomness in the module.
 //  D10 the committed snapshot holds no exact live operations (the public desk tier).
 //  D9 the page is wired: page kind, title, Menu entry, URL codec and the six views' test ids.
+//  D13 a doc's texture reference is not the deterministic `choir:desk:<path>`, its spoken words carry markdown, run past the clip or fail on an
+//      empty summary, making it changes the doc, or a path that is not a repo doc is called transcludable.
+//  D14 the Docs preview has no Listen/Stop, no reference strip, or leaves a voice playing for a doc no longer shown.
 //  D11 on a local web page (and only there) the front page says why it is the snapshot's.
 //  D12 the Live tab (health, computers, activity, sources) and the Architecture pipeline graph are wired from shared code.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
-import { claimBrier, choirDesk, choirFront, closeDocPreview, deskKpis, docPreview, DOC_PREVIEW_NOTICE, filterStations, forgetChoirDesk, meanBrier, normalizeSnapshot, parseFront, SCHEMA_VERSION, selectDocPreview } from './choir-desk.ts';
+import { claimBrier, choirDesk, choirFront, closeDocPreview, deskKpis, deskTextureRef, SPOKEN_LIMIT, docPreview, DOC_PREVIEW_NOTICE, filterStations, forgetChoirDesk, meanBrier, normalizeSnapshot, parseFront, SCHEMA_VERSION, selectDocPreview } from './choir-desk.ts';
 import { formatDeskURL, parseDeskURL } from './desk-layout.ts';
 import { defaultTitle, kindOf } from './pages.ts';
 import { localPageWithoutAPI } from './origin.ts';
@@ -311,5 +314,55 @@ describe('D13 Docs tab read-only document preview', () => {
     expect(types).toContain('notice: string');
     const app = read('./app.contract');
     for (const n of ['chdDocPath', 'chdDocPreview', 'chdDocOpen', 'chdDocTitle', 'chdDocStanding', 'chdDocRole', 'chdDocSummary', 'chdDocSelect', 'chdDocClose']) expect(app).toContain(`    ${n}\n`);
+  });
+});
+
+describe('D13 the doc as a texture reference', () => {
+  const doc = { path: 'docs/choir-doctrine.md', title: 'Choir Doctrine', standing: 'ratified doctrine', role: 'architecture', summary: 'Normative architecture.' };
+
+  test('deterministic reference and listening-first words; the input is not changed', () => {
+    const before = JSON.stringify(doc);
+    const a = deskTextureRef(Object.freeze({ ...doc }));
+    expect(a).toEqual({ ref: 'choir:desk:docs/choir-doctrine.md', kind: 'choir.desk.texture_ref.v0', title: 'Choir Doctrine', standing: 'ratified doctrine', role: 'architecture', transcludable: true, spokenText: 'Choir Doctrine. ratified doctrine architecture. Normative architecture.' });
+    expect(deskTextureRef(doc)).toEqual(a);
+    expect(JSON.stringify(doc)).toBe(before);
+  });
+  test('markdown is read as words', () => {
+    const t = deskTextureRef({ ...doc, title: 'The `tape`', summary: '## Head\n- **bold** and *soft* `code_name` [a link](docs/x.md)\n> quoted #1' }).spokenText;
+    expect(t).toBe('The tape. ratified doctrine architecture. Head. bold and soft code_name a link quoted #1.');
+  });
+  test('empty and missing fields still read cleanly', () => {
+    const t = deskTextureRef({ path: 'docs/a.md', title: 'A', standing: '', role: '', summary: '' });
+    expect(t.spokenText).toBe('A. No summary in this snapshot.');
+    expect(deskTextureRef({ path: 'docs/a.md', title: 'A' } as never).spokenText).toBe(t.spokenText);
+  });
+  test('a long summary is clipped at a sentence or a word', () => {
+    const t = deskTextureRef({ ...doc, summary: 'Alpha beta gamma. '.repeat(200) }).spokenText;
+    expect(t.length).toBeLessThanOrEqual(SPOKEN_LIMIT);
+    expect(t.endsWith('gamma.')).toBe(true);
+    const w = deskTextureRef({ ...doc, summary: 'word '.repeat(500) }).spokenText;
+    expect(w.length).toBeLessThanOrEqual(SPOKEN_LIMIT);
+    expect(w.endsWith('word\u2026')).toBe(true);
+  });
+  test('only a plain repo doc path is transcludable', () => {
+    for (const path of ['', '/etc/passwd', '../x.md', 'docs/../x.md', 'https://x.test/a.md', 'docs/a b.md']) expect(deskTextureRef({ ...doc, path }).transcludable).toBe(false);
+  });
+  test('the view carries one reference per listed doc', async () => {
+    const v = await choirDesk('all', 0);
+    expect(v.textures).toEqual(v.snapshot.docs.items.map(deskTextureRef));
+  });
+});
+
+describe('D14 Listen and the reference strip are wired', () => {
+  test('contract and members', () => {
+    const page = read('./choir-desk.contract'), members = read('./members-choirdesk.contract'), app = read('./app.ts');
+    expect(page).toContain('testId="choir-desk-doc-listen"');
+    expect(page).toContain('testId="choir-desk-doc-ref"');
+    expect(page).toContain('"Transcludable in Autopaper"');
+    expect(members).toContain('mutation chdSpeak as shape ChoirListen');
+    expect(members).toContain('mutation chdHush as shape ChoirListen');
+    expect(members).toContain('task chdHushAway');
+    expect(app).toContain('deskListen(');
+    expect(app).toContain('deskHush(');
   });
 });

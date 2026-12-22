@@ -128,6 +128,22 @@ shape ChoirDocPreview
   sections: ChoirDocSection[]
   notice: string
 
+// A doc as a texture (choir-desk.ts deskTextureRef): its canonical reference and the words Listen speaks.
+shape ChoirTextureRef
+  ref: string
+  kind: string
+  title: string
+  standing: string
+  role: string
+  transcludable: bool
+  spokenText: string
+
+// How the last Listen or Stop ended (desk-listen.ts).
+shape ChoirListen
+  state: string
+  message: string
+  ref: string
+
 shape ChoirTerm
   word: string
   today: string
@@ -275,3 +291,4 @@ shape ChoirDeskView
   recentBrier: number
   snapshot: ChoirDeskSnapshot
   pipelineGraph: ChoirGraphLayout
+  textures: ChoirTextureRef[]

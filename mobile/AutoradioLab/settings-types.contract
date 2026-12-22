@@ -65,3 +65,14 @@ shape AboutInfo
 shape DiagnosticStatus
   status: string
   message: string
+
+// The reading voice (voice-choice.ts voicePickerView).
+shape VoicePickerRow
+  id: string
+  label: string
+  accent: string
+  selected: bool
+
+shape VoicePicker
+  rows: VoicePickerRow[]
+  message: string

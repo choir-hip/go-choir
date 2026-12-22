@@ -1,5 +1,5 @@
 // Speech in the browser with self-hosted mesm-tts (docs/reference/MESM-TTS.md): sentences, the publisher's joins and levels, a player whose Stop is final,
-// the pinned asset list, and the two browser seams (loader, audio). Everything outside the seams is pure. No call site yet, and the assets are not deployed.
+// the pinned asset list, and the two browser seams (loader, audio). Everything outside the seams is pure. One call site (desk-listen.ts); the assets are not deployed.
 //
 // The assets are the publisher's `web/` folder served under one same-origin path (MESM_ASSET_BASE), with LICENSE and NOTICE beside it. Heart runs on the
 // v3 engine; the nine Phonon voices run on the `pv` engine. Both take their phoneme ids from the v3 front end, which needs no eSpeak NG. The publisher's own
@@ -260,12 +260,20 @@ export type MesmWebEnv = {
 /** The publisher's probe (web/v3/engine/pdn.mjs): a module whose one function uses a relaxed vector instruction. */
 const RELAXED_PROBE = [0,97,115,109,1,0,0,0,1,6,1,96,1,125,1,125,3,2,1,0,4,5,1,112,1,1,1,5,3,1,0,1,7,14,2,6,109,101,109,111,114,121,2,0,1,102,0,0,10,22,1,20,1,1,123,32,0,253,19,34,1,32,1,32,1,253,133,2,253,31,0,11];
 
+/** Imports one of the publisher's served modules by address. The call is made at run time from a string because the Hermes compiler (iPhone, Android)
+ *  refuses the `import()` syntax and fails the whole app bundle, and Exact's `Function` throws; a function's own constructor still runs on the web
+ *  (Exact reference, "Limits"). Only a host with an AudioContext gets this far: the player opens audio first. */
+function importServed(url: string): Promise<unknown> {
+  const make = (() => undefined).constructor as unknown as (arg: string, body: string) => (url: string) => Promise<unknown>;
+  return make('url', 'return import(url)')(url);
+}
+
 export function browserMesmEnv(): MesmWebEnv {
   const wasm = typeof WebAssembly === 'object';
   return {
     wasm, relaxed: wasm && WebAssembly.validate(new Uint8Array(RELAXED_PROBE)),
     fetch: (url) => globalThis.fetch(url),
-    importModule: (url) => import(url),
+    importModule: importServed,
   };
 }
 
@@ -294,11 +302,14 @@ export function createWebMesmLoader(env: MesmWebEnv = browserMesmEnv(), base: st
       files.set(a.path, bytes);
     }));
     const wasm = (dir: string): Uint8Array => files.get(`${dir}/engine/${relaxed ? 'pdn_r' : 'pdn'}.wasm`)!;
-    const paradee = (await env.importModule(base + 'v3/paradee.mjs')) as Paradee;
+    const load = async (path: string): Promise<unknown> => {
+      try { return await env.importModule(base + path); } catch { throw new MesmUnavailable(`This page cannot load the voice (${path}).`); }
+    };
+    const paradee = (await load('v3/paradee.mjs')) as Paradee;
     const heart = await paradee.loadParadee({ model: files.get('v3/models/v3.pdn')!, wasm: wasm('v3'), int8: 2, relaxed });
     let pdn = heart.engine;
     if (v.engine === 'phonon') {
-      const pv = (await env.importModule(base + 'pv/engine/pdn.mjs')) as Phonon;
+      const pv = (await load('pv/engine/pdn.mjs')) as Phonon;
       pdn = await pv.createEngine(files.get(`voices/${v.id}.pdn`)!, { wasm: wasm('pv'), int8: false, relaxed, warmup: true });
     }
     return {

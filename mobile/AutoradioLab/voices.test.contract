@@ -55,3 +55,20 @@ test "Settings, Voice and models: one tab per kind of model, and a voice is a ro
   expect tree has "mv-voice-kokoro:af_heart"
   expect tree has "mv-voice-test-kokoro:af_heart"
   expect text "mv-voice-name-kokoro:af_heart" == "Heart"
+
+test "Settings, Reading voice: the reading voice is chosen from the ten"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-settings"
+  clock settle
+  tap "settings-nav-reading-voice"
+  clock data
+  clock settle
+  expect tree has "settings-voice-section"
+  expect tree has "settings-voice-heart"
+  expect tree has "settings-voice-hugh"
+  tap "settings-voice-maeve"
+  clock data
+  clock settle
+  expect tree missing "settings-voice-message"

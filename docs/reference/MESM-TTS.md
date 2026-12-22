@@ -118,8 +118,16 @@ Policy must allow `wasm-unsafe-eval`. No COOP/COEP.
   time from tap to audible speech and main-thread stalls; move synthesis to a
   Worker with worklet streaming if either shows. The adapter is unavailable
   where the data module has no `AudioContext` (Exact's worker placement).
-- **To check**: that Exact's web bake keeps the runtime `import()` of the served
-  `.mjs` files.
+- **Loading the served `.mjs` files** (checked 2026-12-22): the adapter makes the
+  `import()` at run time through a function's own constructor. Written as syntax,
+  the Hermes compiler (iPhone, Android) rejects the whole bundle, and Exact's
+  `Function` throws. On Exact Web the data module imported a `data:` module this
+  way and had `AudioContext`; importing the publisher's files is not checked (they
+  are not deployed).
+- **Call site**: Listen on a Choir Desk document preview (`desk-listen.ts`), in
+  the voice chosen at Settings, Reading voice. With no files served it answers
+  "not available". **To check**: that audio still starts in Safari, where the
+  context is opened after the app's storage reads and not inside the tap.
 
 ### iOS and Apple Silicon (iPhone and Mac)
 

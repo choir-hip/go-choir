@@ -66,6 +66,27 @@ export function saveVoiceChoice(storage: Storage | undefined, id: string, gen: n
   return run;
 }
 
+// ---- the Settings picker (settings.contract) -------------------------------------------------------------------------
+
+export type VoicePickerRow = { id: string; label: string; accent: string; selected: boolean };
+export type VoicePicker = { rows: VoicePickerRow[]; message: string };
+
+const picker = (chosen: string, message = ''): VoicePicker => ({
+  rows: VOICES.map((v) => ({ id: v.id, label: v.label, accent: v.accent === 'uk' ? 'British English' : 'American English', selected: v.id === chosen })),
+  message,
+});
+
+export async function voicePickerView(storage: Storage | undefined): Promise<VoicePicker> {
+  return picker(await loadVoiceChoice(storage));
+}
+
+/** Keep `id` and answer what is now kept; a refused or failed save leaves the old choice and says so. */
+export async function voicePickerChoose(id: string, storage: Storage | undefined): Promise<VoicePicker> {
+  let saved = false;
+  try { saved = await saveVoiceChoice(storage, id); } catch { /* said below */ }
+  return picker(await loadVoiceChoice(storage), saved ? '' : 'That voice could not be saved.');
+}
+
 export async function wipeVoiceChoice(storage: Storage | undefined): Promise<void> {
   if (!storage) return;
   try { await storage.fs.rm(VOICE_CHOICE_FILE); } catch (e) { try { await storage.fs.stat(VOICE_CHOICE_FILE); } catch { return; } throw e; }

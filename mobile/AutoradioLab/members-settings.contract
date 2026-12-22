@@ -6,6 +6,7 @@ use ThemeCards, ThemeExtras, SettingsAck, LearnedInfo, SettingsFacts from "@choi
 
 use SettingsAccount, AboutBuild, SettingsComputer, ActivityInfo, AboutInfo, SettingsTime, DiagnosticStatus from "./settings-types.contract"
 use DeleteView, DeleteEnd from "./account-types.contract"
+use VoicePicker from "./settings-types.contract"
 
 members Autoradio
   derive settingsOpen = pg.top.startsWith("settings:")
@@ -55,6 +56,12 @@ members Autoradio
     diagTick = diagTick + 1
   action sendDiagnostics
     send diagSend = diagnosticSend(au.signedIn, about.app, hpg.platform)
+
+  // The reading voice (voice-choice.ts): kept on the phone, wiped by sign-out, so asked again when that wipe finishes.
+  resource vpk = voicePicker(signedOutTick) when pg.top == "settings:reading-voice" as shape VoicePicker else empty()
+  mutation vpkm as shape VoicePicker refreshes vpk
+  action vpkChoose(id: string)
+    send vpkm = voicePickerSet(id)
 
   // The id of a theme Texture typed in Appearance.
   state themeDoc = ""

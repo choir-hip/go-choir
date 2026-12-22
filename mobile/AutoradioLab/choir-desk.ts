@@ -80,7 +80,8 @@ export type ChoirDocPreview = {
   sections: ChoirDocSection[];
   notice: string;
 };
-export type ChoirDeskView = { origin: string; note: string; kpis: ChoirKpi[]; recentBrier: number; snapshot: ChoirDeskSnapshot; pipelineGraph: ChoirGraphLayout };
+export type ChoirTextureRef = { ref: string; kind: string; title: string; standing: string; role: string; transcludable: boolean; spokenText: string };
+export type ChoirDeskView = { origin: string; note: string; kpis: ChoirKpi[]; recentBrier: number; snapshot: ChoirDeskSnapshot; pipelineGraph: ChoirGraphLayout; textures: ChoirTextureRef[] };
 
 /** The document as a `choir.desk.snapshot.v0`, or null: another version or any wrong field rejects the whole of it. */
 export function normalizeSnapshot(raw: unknown): ChoirDeskSnapshot | null {
@@ -172,6 +173,43 @@ export function closeDocPreview(): DocPreviewSelection {
   return { path: '', preview: null };
 }
 
+// ---- a doc as a texture: its reference, and the words Listen speaks ----
+
+export const TEXTURE_REF_KIND = 'choir.desk.texture_ref.v0';
+export const SPOKEN_LIMIT = 1200;
+/** A plain relative path to a repo doc: what `choir:desk:<path>` may name. */
+const DOC_PATH = /^(?!\/)(?!.*\.\.)[A-Za-z0-9._\/-]+\.md$/;
+
+const sayable = (markdown: string): string => markdown
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/^[ \t]*(?:#{1,6}|>|[-*+])[ \t]+/gm, '')
+  .replace(/`|\*+/g, '')
+  .replace(/\s+/g, ' ')
+  .trim();
+const stopped = (s: string): string => (s === '' || /[.!?\u2026]$/.test(s) ? s : `${s}.`);
+
+/** Heading lines end as sentences, so the voice pauses before the text under them. */
+const sayLines = (markdown: string): string => sayable(markdown.replace(/^[ \t]*#{1,6}[ \t]+(.+?)[ \t#]*$/gm, (_m, h: string) => stopped(h)));
+
+function clipSpoken(text: string): string {
+  if (text.length <= SPOKEN_LIMIT) return text;
+  const head = text.slice(0, SPOKEN_LIMIT);
+  const sentence = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '));
+  if (sentence > SPOKEN_LIMIT / 2) return head.slice(0, sentence + 1);
+  const room = head.slice(0, SPOKEN_LIMIT - 1);
+  const word = room.lastIndexOf(' ');
+  return `${room.slice(0, word > 0 ? word : room.length)}\u2026`;
+}
+
+/** The doc's canonical reference and its listening-first words. Reads only; nothing is written. */
+export function deskTextureRef(doc: ChoirDoc): ChoirTextureRef {
+  const field = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const path = field(doc.path), title = field(doc.title), standing = field(doc.standing), role = field(doc.role);
+  const summary = sayLines(field(doc.summary));
+  const spoken = [sayable(title), sayable(`${standing} ${role}`), summary || 'No summary in this snapshot.'].map(stopped).filter(Boolean).join(' ');
+  return { ref: `choir:desk:${path}`, kind: TEXTURE_REF_KIND, title, standing, role, transcludable: DOC_PATH.test(path) && title !== '', spokenText: clipSpoken(spoken) };
+}
+
 export function deskKpis(p: ChoirPaper): ChoirKpi[] {
   const health = p.measured ? p.healthStatus : 'not measured';
   const kpi = (id: string, label: string, value: string, tone = 'neutral'): ChoirKpi => ({ id, label, value, tone });
@@ -245,5 +283,6 @@ export async function choirDesk(filter: string, tick: number): Promise<ChoirDesk
     recentBrier: Math.round(meanBrier(doc.learning.calibration.recentClaims) * 10000) / 10000,
     snapshot: { ...doc, campaign: { ...doc.campaign, stations: filterStations(doc.campaign.stations, filter) } },
     pipelineGraph: layoutChoirGraph(pipelineGraphFromSnapshot(doc)),
+    textures: doc.docs.items.map(deskTextureRef),
   };
 }

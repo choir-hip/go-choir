@@ -8,12 +8,20 @@
 //  V7 the wipe leaves the file, or swallows a removal that did not happen.
 //  V8 sign-out does not know the file.
 //  V9 a script's speaker override picks an unknown voice, or a speaker named like an object property picks a garbage one.
+// Settings picker (written before it):
+//  V10 the picker leaves a voice out, or marks none or more than one as chosen.
+//  V11 choosing one of the ten does not persist, or the next look does not show it.
+//  V12 an unknown id or a failed write changes the choice, or says nothing.
+//  V13 sign-out leaves the choice.
+//  V14 Settings does not draw the section, or does not ask again after a choice or a sign-out.
 import { describe, expect, test } from 'bun:test';
 import { nextGeneration } from './api.ts';
 import { WIPES, wipeAll, wipedPaths } from './account.ts';
 import {
   DEFAULT_VOICE_ID, VOICE_CHOICE_FILE, VOICES, loadVoiceChoice, resolveSpeakerVoice, resolveVoice, saveVoiceChoice, wipeVoiceChoice,
+  voicePickerChoose, voicePickerView,
 } from './voice-choice.ts';
+import { readFileSync } from 'node:fs';
 
 function mem() {
   const files = new Map<string, Uint8Array>();
@@ -120,5 +128,53 @@ describe('per-speaker voices', () => {
     expect(resolveSpeakerVoice('anchor', 'wren').id).toBe('wren');
     for (const s of ['constructor', '__proto__', 'toString']) expect(resolveSpeakerVoice(s, 'wren', over).id).toBe('wren');
     expect(resolveSpeakerVoice('anchor', 'nobody').id).toBe('heart');
+  });
+});
+
+const chosen = (v: { rows: { id: string; selected: boolean }[] }) => v.rows.filter((r) => r.selected).map((r) => r.id);
+
+describe('the Settings voice picker', () => {
+  test('V10 ten rows with name and accent, one chosen: Heart by default', async () => {
+    const v = await voicePickerView(mem().storage);
+    expect(v.rows.map((r) => [r.id, r.label])).toEqual(VOICES.map((x) => [x.id, x.label]));
+    expect(v.rows.map((r) => r.accent)).toEqual(VOICES.map((x) => (x.accent === 'uk' ? 'British English' : 'American English')));
+    expect(chosen(v)).toEqual(['heart']);
+    expect(v.message).toBe('');
+  });
+  test('V11 choosing each of the ten persists and is shown', async () => {
+    const m = mem();
+    for (const x of VOICES) {
+      expect(chosen(await voicePickerChoose(x.id, m.storage))).toEqual([x.id]);
+      expect(await loadVoiceChoice(m.storage)).toBe(x.id);
+      expect(chosen(await voicePickerView(m.storage))).toEqual([x.id]);
+    }
+  });
+  test('V12 an unknown id or a failed write keeps the choice and says so', async () => {
+    const m = mem();
+    for (const bad of ['', 'nova', '__proto__']) {
+      const v = await voicePickerChoose(bad, m.storage);
+      expect(chosen(v)).toEqual(['heart']); expect(v.message).not.toBe('');
+    }
+    expect(m.files.size).toBe(0);
+    m.fs.atomicWriteFile = async () => { throw new Error('ENOSPC'); };
+    const v = await voicePickerChoose('maeve', m.storage);
+    expect(chosen(v)).toEqual(['heart']); expect(v.message).not.toBe('');
+  });
+  test('V13 sign-out resets to Heart', async () => {
+    const m = mem();
+    await voicePickerChoose('hugh', m.storage);
+    await wipeAll(m.storage, undefined, WIPES.filter((w) => w.name === 'voice-choice'));
+    expect(chosen(await voicePickerView(m.storage))).toEqual(['heart']);
+  });
+  test('V14 Settings draws the section and asks again after a choice or a sign-out', () => {
+    const read = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
+    const page = read('./settings.contract'), members = read('./members-settings.contract'), app = read('./app.ts');
+    expect(page).toContain('NavRow(address="settings:reading-voice"');
+    expect(page).toContain('testId="settings-voice-section"');
+    expect(page).toContain('testId=`settings-voice-${v.id}`');
+    expect(members).toContain('resource vpk = voicePicker(signedOutTick)');
+    expect(members).toContain('mutation vpkm as shape VoicePicker refreshes vpk');
+    expect(app).toContain('voicePickerView(');
+    expect(app).toContain('voicePickerChoose(');
   });
 });

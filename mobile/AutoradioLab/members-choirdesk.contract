@@ -1,7 +1,7 @@
 // Members file (Choir Desk): the desk page's view, station filter and opened station, and its three sources (choir-desk.ts, choir-desk-telemetry.ts),
 // as if written in the root. All are asked only while the page is in front. A refresh raises `chdTick`: the desk route and the owner-only live
 // telemetry route are asked on open and on Refresh; the Live view falls back to the shipped public snapshot when the owner route is unavailable.
-use ChoirDeskView, ChoirFront, ChoirTelemetryView from "./choir-desk-types.contract"
+use ChoirDeskView, ChoirFront, ChoirTelemetryView, ChoirListen from "./choir-desk-types.contract"
 
 members Autoradio
   state chdTab = "overview"
@@ -16,6 +16,16 @@ members Autoradio
   derive chdDocStanding = chdDocPreview.map(d => d.standing == "" ? "not recorded" : d.standing).join("")
   derive chdDocRole = chdDocPreview.map(d => d.role == "" ? "document" : d.role).join("")
   derive chdDocSummary = chdDocPreview.map(d => d.summary == "" ? "No summary in this snapshot." : d.summary).join("")
+  derive chdDocTexture = chd.textures.filter(t => t.ref == `choir:desk:${chdDocPath}`)
+  derive chdDocRef = chdDocTexture.map(t => t.ref).join("")
+  derive chdDocSpoken = chdDocTexture.map(t => t.spokenText).join("")
+  derive chdDocTranscludable = chdDocTexture.filter(t => t.transcludable).length > 0
+  // Listen (desk-listen.ts): `chdSpeak` stays pending while the voice speaks. A notice is shown only for the doc it was asked on.
+  mutation chdSpeak as shape ChoirListen
+  mutation chdHush as shape ChoirListen
+  derive chdSpeaking = pending(chdSpeak)
+  state chdSpokeRef = ""
+  derive chdListenNote = match chdSpeak { case some(r) => (chdSpokeRef == chdDocRef ? r.message : ""), case none => "" }
   derive chdShown = pg.top == "choir-desk:"
   resource chd = choirDesk(chdFilter, chdTick) when chdShown as shape ChoirDeskView else empty()
   resource chf = choirFront(chdTick) when chdShown as shape ChoirFront else empty()
@@ -28,9 +38,22 @@ members Autoradio
     chdOpen = ""
   action chdToggle(id: string)
     chdOpen = chdOpen == id ? "" : id
+  action chdListenPress
+    if chdSpeaking
+      send chdHush = choirDeskHush()
+    else
+      chdSpokeRef = chdDocRef
+      send chdSpeak = choirDeskListen(chdDocRef, chdDocSpoken)
+  action chdStopListening
+    send chdHush = choirDeskHush()
   action chdDocSelect(path: string)
     chdDocPath = chdDocPath == path ? "" : path
+    send chdHush = choirDeskHush()
   action chdDocClose
     chdDocPath = ""
+    send chdHush = choirDeskHush()
+  // Leaving the page ends the voice: its Stop button goes with the page.
+  task chdHushAway when not chdShown and chdSpeaking
+    after(1, chdStopListening)
   action chdRefresh
     chdTick = chdTick + 1

@@ -50,6 +50,14 @@ test "the desk opens from the menu, offline, and shows its six views"
   expect text "choir-desk-doc-preview-title" == "Choir Doctrine"
   expect text "choir-desk-doc-preview-path" == "docs/choir-doctrine.md"
   expect text "choir-desk-doc-preview-summary" == "Normative architecture."
+  expect text "choir-desk-doc-ref-path" == "choir:desk:docs/choir-doctrine.md"
+  expect text "choir-desk-doc-ref-status" == "Transcludable in Autopaper"
+  // The web test host has no voice files, so Listen says so and the page goes on.
+  tap "choir-desk-doc-listen"
+  clock data
+  clock settle
+  expect tree has "choir-desk-doc-listen-note"
+  expect text "choir-desk-doc-listen-note" == "Listening is not available here. The voice files are not here (LICENSE)."
   tap "choir-desk-doc-preview-close"
   clock settle
   expect tree missing "choir-desk-doc-preview"

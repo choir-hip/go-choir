@@ -3,7 +3,8 @@
 // (choir-desk-graph.contract). Six views behind a row of words. Type, space and tonal fields carry the structure.
 // testIds: choir-desk, choir-desk-tabs, choir-desk-tab-<id>, choir-desk-origin, choir-desk-refresh, choir-desk-<view>, choir-desk-kpi-<id>,
 // choir-desk-story-<route>, choir-desk-filter-<id>, choir-desk-station-<id>, choir-desk-station-more-<id>, choir-desk-claim-<id>,
-// choir-desk-live-*, choir-desk-graph*, choir-desk-doc-row-<path>, choir-desk-doc-preview(-notice, -title, -standing, -role, -path, -summary, -close).
+// choir-desk-live-*, choir-desk-graph*, choir-desk-doc-row-<path>, choir-desk-doc-preview(-notice, -title, -standing, -role, -path, -summary, -close),
+// choir-desk-doc-listen, choir-desk-doc-listen-note, choir-desk-doc-ref(-path, -status).
 use Theme from "@choir/autoradio"
 use ChoirDeskView, ChoirFront, ChoirStation, ChoirTelemetryView from "./choir-desk-types.contract"
 use PageScroll, Card, Btn, ChoiceWord, SectionHeader, PageHeader, StackVp, dyn from "./ui.contract"
@@ -330,6 +331,11 @@ component ChoirDocPreview
     chdDocSummary: string
     chdDocPath: string
     chdDocClose: action
+    chdDocRef: string
+    chdDocTranscludable: bool
+    chdSpeaking: bool
+    chdListenNote: string
+    chdListenPress: action
   view
     Card(level=1, testId="choir-desk-doc-preview", minHeight=0)
       column width="100%" box-sizing="border-box" padding="16px 18px" gap=10 min-width=0
@@ -342,5 +348,13 @@ component ChoirDocPreview
           text `Standing: ${chdDocStanding}` testId="choir-desk-doc-preview-standing" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
           text `Role: ${chdDocRole}` testId="choir-desk-doc-preview-role" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
         text chdDocPath testId="choir-desk-doc-preview-path" font-family=th.fontMono font-size="-exact-footnote" color=th.muted
+        row width="100%" gap=12 align-items="center" flex-wrap="wrap"
+          button press=chdListenPress testId="choir-desk-doc-listen" appearance="none" aria-label=(chdSpeaking ? "Stop listening" : "Listen to this document")
+            Btn(label=(chdSpeaking ? "Stop" : "Listen"), primary=false, wide=false)
+          if chdListenNote != ""
+            text chdListenNote testId="choir-desk-doc-listen-note" role="status" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted flex=1 min-width=0
+        row testId="choir-desk-doc-ref" width="100%" gap=12 align-items="center" flex-wrap="wrap"
+          text chdDocRef testId="choir-desk-doc-ref-path" font-family=th.fontMono font-size="-exact-footnote" color=th.muted min-width=0 overflow-wrap="anywhere"
+          text (chdDocTranscludable ? "Transcludable in Autopaper" : "Not transcludable") testId="choir-desk-doc-ref-status" font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=(chdDocTranscludable ? th.success : th.muted)
         SectionHeader(label="Summary")
         text chdDocSummary testId="choir-desk-doc-preview-summary" font-family=th.fontText font-size="-exact-body" line-height=1.5 color=th.fg
