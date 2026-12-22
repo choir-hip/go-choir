@@ -39,13 +39,13 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL TRACK 4 (owner, 2026-12-19): rights-clean Image Corpus + on-demand generation serving Texture, Autoradio, Build 12 Dynamic Island, and Social, and a unified Takes + Comms multi-platform distribution desk (X, Bluesky, LinkedIn, audiograms, newsletters) behind supervised approval with engagement metrics feeding back into K9. Powers marketing launch and is offered as a flagship paid product ("let Choir automate your own media team!"). Provides Seam 2 and Seam 3 contracts. LIVE PROGRESS (2026-12-21, measured on Node B + choir.news): gateway image pool (`gpt-6-luna`), `corpusd` front-page backfill (`2928cdf12`), and Slice A (`3ed077fd7`, Wikimedia Commons CC0/CC-BY/BY-SA sourcing ahead of AI generation + visible web/Autoradio article rendering & provenance captions) are all LIVE on staging (`60/60` front stories with `image_url`, `73` ready attachments, `0` failures, `HTTP 200` JPEG verified). Distribution drafts still await owner approval act and `DISTRIBUTION_*` credentials (January dogfood track).'
+    note: 'ACTIVE PARALLEL TRACK 4 (owner, 2026-12-19): rights-clean Image Corpus + on-demand generation serving Texture, Autoradio, Build 12 Dynamic Island, and Social, and a unified Takes + Comms multi-platform distribution desk (X, Bluesky, LinkedIn, audiograms, newsletters) behind supervised approval with engagement metrics feeding back into K9. Powers marketing launch and is offered as a flagship paid product ("let Choir automate your own media team!"). Provides Seam 2 and Seam 3 contracts. LIVE REALITY (2026-12-22, measured on live choir.news & Node B Postgres): 0/60 live front stories currently show visible images. Earlier AI-illustrated backfill (60/60) was intentionally disabled in `16266fe7d` (owner ruling 2026-12-21: no automatic AI illustrations on Autopaper stories; all 95 existing `ai_generated=true` rows are filtered from story reads, and `StartImageCorpus` no longer runs background AI backfill). Real-photo replacements — M2 Wikidata/Commons `EntityVisual` + `WikiQuery` + `BlockFigure` (`9b96ec274`) and web/Autoradio rendering (`3ed077fd7`) — are landed in code, but 0 non-AI attachments are live yet. Next: wire non-AI-only real photo attachment / Research `EntityVisual` + `BlockFigure` publishing so real photographs are visible on choir.news and Autoradio 1. Distribution drafts remain gated behind owner approval act and `DISTRIBUTION_*` credentials (January dogfood track).'
   - id: K18
     path: docs/definitions/choir-autoradio-gzhel-chat-scripta-2026-12-20.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autoradio UX primitives and Scripta unification. Autoradio 1 v1.1 LANDED on the App Store (2026-12-21); immediate 1.1 QA fixes (hide PiP on visual-less segments + one-tap YouTube autoplay/PiP UX, `b1caa7786` + `f11221a59`) are landed on `origin/main`. Also LANDED: G1 (`12891f7c2`), G2a (`2269af8a8`), scrollable headings + full-screen reading (`f22702d62`), `ClipLocator` DAI shift (`f047f9460`), Slice A story images (`3ed077fd7`), 1.1 polish + visual stage (`db46fdf43`), M3 unfolding transclusion & 3-mode chat (`3cf677235`), G2b server reprompt (`c3b1db8f7`, RED), Takes Apple 1.2 Report/Block (`7af87cc90`, `bb579581b`), 1.3 Magazine (`9967fc13f` + `3d252900b` + `e06f19758`, live HTTP 200 1.60s), Wave 6A G3 server multi-agent chat routes `/api/chat/*` + `SubmitPromptBar` (`be2379aae`, RED, deployed), and Wave 6B `choir.news` Exact Web WIMP W0 (`7c522c545`, deployed) with zero non-voice native growth (30 files / 2,760 lines / 12 names). Next: owner morning QA + TestFlight 1.2 archive, G3 mobile client loop, and 1.3 hybrid-encrypted Matrix chat (G4).'
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20; updated 2026-12-22: Scripta is tabled — getting chat working well inside Autoradio 1 and choir.news Exact apps covers it): Autoradio UX primitives and unified chat. Autoradio 1 v1.1 LANDED on the App Store (2026-12-21); immediate 1.1 QA fixes (hide PiP on visual-less segments + one-tap YouTube autoplay/PiP UX, `b1caa7786` + `f11221a59`) are landed on `origin/main`. Also LANDED: G1 (`12891f7c2`), G2a (`2269af8a8`), scrollable headings + full-screen reading (`f22702d62`), `ClipLocator` DAI shift (`f047f9460`), Slice A story image rendering (`3ed077fd7`), 1.1 polish + visual stage (`db46fdf43`), M3 unfolding transclusion & 3-mode chat (`3cf677235`), G2b server reprompt (`c3b1db8f7`, RED), Takes Apple 1.2 Report/Block (`7af87cc90`, `bb579581b`), 1.3 Magazine (`9967fc13f` + `3d252900b` + `e06f19758`, live HTTP 200 1.60s), Wave 6A G3 server multi-agent chat routes `/api/chat/*` + `SubmitPromptBar` (`be2379aae`, RED, deployed), and Wave 6B `choir.news` Exact Web WIMP W0 (`7c522c545`, deployed) with zero non-voice native growth (30 files / 2,760 lines / 12 names). Next: owner morning QA + TestFlight 1.2 archive (integrating K21 O1-O4 Free Tier & Onboarding), G3 mobile/web chat client loop, and 1.3 hybrid-encrypted Matrix chat (G4).'
   - id: K19
     path: docs/definitions/choir-textures-exact-yaegi-rlm-2026-12-20.md
     readiness: executable
@@ -63,7 +63,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'DEDICATED MISSION (owner, 2026-12-21): Free Tier & Onboarding (Autoradio 1.4, target Dec 29). ALL FOUR stations (O1-O4) LANDED on `origin/main` (17860f959): O1 free-tier no-cloud-VM host admission split (`c0d4f149a`, RED, deployed & live 401 verified), O2 device-aware on-device model selection & storage-safe setup (`889b502c5`, deployed), O3 signed-out local voice turns & public-paper retrieval (`17860f959`, RED, 162 SwiftPM tests + real iPhone app compile ok, native boundary unchanged at 30/2,760/12), and O4 programmatic Exact Texture onboarding survey & signed-out/free-tier state carry (`f9cc43e6c`, deployed). Remaining proof: staging free-tier registration drill + slim-simulator cold onboarding tour.'
+    note: 'DEDICATED MISSION (owner, 2026-12-21; pulled into Autoradio 1 v1.2 on 2026-12-22): Free Tier & Onboarding. ALL FOUR stations (O1-O4) LANDED on `origin/main` (17860f959): O1 free-tier no-cloud-VM host admission split (`c0d4f149a`, RED, deployed & live 401 verified), O2 device-aware on-device model selection & storage-safe setup (`889b502c5`, deployed), O3 signed-out local voice turns & public-paper retrieval (`17860f959`, RED, 162 SwiftPM tests + real iPhone app compile ok, native boundary unchanged at 30/2,760/12), and O4 programmatic Exact Texture onboarding survey & signed-out/free-tier state carry (`f9cc43e6c`, deployed). Ready to ship integrated in Autoradio 1 v1.2 after staging zero-VM sign-up drill + slim-simulator cold onboarding QA tour.'
   - id: K17
     path: docs/definitions/choir-kobo-thin-client-and-autoradio-2026-12-20.md
     readiness: executable
@@ -135,6 +135,10 @@ decisions_for_the_owner:
   options: as drafted; move the vault and backups later; other
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
+- on: 2026-12-22
+  decision: Integrate Free Tier & Onboarding (K21) into Autoradio 1 v1.2; table Scripta; honest K16 live image accounting (0/60 visible)
+  said: '"so, free tier and, onboarding maybe should be iintegrated in app v1.2.. scripta is tabled. getting chat working well inside autoradio 1 and choir.news exact apps covers that. it says images live, but they arent live (visible) on choir.news or autoradio 1 app"'
+  read_as: '(1) Pull K21 Free Tier & Onboarding (O1-O4, already landed on origin/main) into Autoradio 1 v1.2 alongside Paper/Radio/Living Textures and 1.1 PiP/YouTube fixes. (2) Table Scripta — unified chat inside Autoradio 1 and choir.news Exact apps covers the chat surface completely. (3) Correct K16 status honestly: 0/60 live front stories currently have visible images because `16266fe7d` disabled automatic AI story images and filters all 95 existing `ai_generated=true` rows out of reads, while 0 non-AI real photos are attached yet; real-photo sourcing (non-AI Wikidata/Wikimedia attachment and/or Research `EntityVisual` + `BlockFigure`) must be wired and verified live on `choir.news` and Autoradio 1 before calling images live.'
 - on: 2026-12-22
   decision: One Optimal System platform consolidation, 1-source host corroboration search, pre-Jev webxtract extraction, free-tier token discipline, model routing, and interactive HTML architecture/campaign surfaces
   said: '"The overlapping half built systems need to GO! One optimal system replaces it. Let''s make architectural diagrams of the whole system, that''s a good way to do it. Indeed, we should make html pages for this. Not just markdown. This is the kind of content which should eventually be made by the choir desk as exact textures." Also: "I don''t want to expand spend rn. Let''s stay with paid as backup for now. Expanding our token budget should be separate from the architectural upgrades. But yes let''s go with capture desk and story/beat routing"; "Yea do quick offline benchmark [of taehnkim/webxtract], and Yes we should do web search for events with 1 source"; "We should really focus on clean smart architecture. We can use opus low and gpt 6.3 Astra low for more architectural design thinking as needed. And you, neon high, are also good for design. Sonnet and DeepSeek better for review and implementation."'
@@ -328,23 +332,28 @@ and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/univer
   `capture_router.go` → Texture/Beat RLMs) and deleting the competing legacy
   routers.
 - **K16 (Level 2/4), Imagery and Automated Media Team:** [Image Corpus and Automated Media Team](choir-imagery-automated-media-team-2026-12-19.md).
-  Image Corpus is **LIVE on staging** (`3ed077fd7`): gateway image pool
-  (`gpt-6-luna`), `corpusd` front-page backfill (`2928cdf12`), Slice A
-  Wikimedia Commons sourcing + web/Autoradio rendering, and M2 Wikidata/Commons
-  entity visuals + `BlockFigure` (`9b96ec274`). Distribution drafts remain
-  gated behind owner approval and `DISTRIBUTION_*` credentials (January
-  dogfood track).
-- **K18 (Level 2), Autoradio:** [Gzhel surfaces, full-screen chat and Scripta unification](choir-autoradio-gzhel-chat-scripta-2026-12-20.md).
-  **Autoradio 1 v1.1 LANDED on the App Store** (2026-12-21). Landed on
-  `origin/main` since v1.1: 1.1 PiP visual-guard + one-tap YouTube autoplay/PiP
-  (`b1caa7786` + `f11221a59`), M3 unfolding transclusion & 3-mode chat
-  (`3cf677235`), G2b server learned reprompt (`c3b1db8f7`, RED), Takes Apple
-  1.2 Report/Block (`7af87cc90`, `bb579581b`), 1.3 Magazine (`9967fc13f` +
-  `3d252900b` + `e06f19758`, live HTTP 200 1.60s), Wave 6A G3 multi-agent chat
-  routes `/api/chat/*` + `SubmitPromptBar` (`be2379aae`, RED), and Wave 6B
+  **NOT YET VISIBLY LIVE (`0/60` front stories on `choir.news` / Autoradio 1 as
+  of 2026-12-22):** `16266fe7d` stopped automatic AI story images and filters
+  all 95 existing `ai_generated=true` rows out of reads; `0` non-AI real photos
+  are attached yet. Web/Autoradio rendering (`3ed077fd7`) and M2
+  Wikidata/Commons `EntityVisual` + `WikiQuery` + `BlockFigure` (`9b96ec274`)
+  are landed in code, but live non-AI real-photo attachment still needs to be
+  wired and verified visible on `choir.news` and Autoradio 1. Distribution
+  drafts remain gated behind owner approval and `DISTRIBUTION_*` credentials
+  (January dogfood track).
+- **K18 (Level 2), Autoradio:** [Gzhel surfaces and full-screen chat](choir-autoradio-gzhel-chat-scripta-2026-12-20.md)
+  *(Scripta tabled 2026-12-22: chat inside Autoradio 1 and `choir.news` Exact
+  apps covers it)*. **Autoradio 1 v1.1 LANDED on the App Store** (2026-12-21).
+  Landed on `origin/main` since v1.1: 1.1 PiP visual-guard + one-tap YouTube
+  autoplay/PiP (`b1caa7786` + `f11221a59`), M3 unfolding transclusion & 3-mode
+  chat (`3cf677235`), G2b server learned reprompt (`c3b1db8f7`, RED), Takes
+  Apple 1.2 Report/Block (`7af87cc90`, `bb579581b`), 1.3 Magazine (`9967fc13f`
+  + `3d252900b` + `e06f19758`, live HTTP 200 1.60s), Wave 6A G3 multi-agent
+  chat routes `/api/chat/*` + `SubmitPromptBar` (`be2379aae`, RED), and Wave 6B
   `choir.news` Exact Web WIMP W0 (`7c522c545`) — all with zero non-voice native
   growth (30 files / 2,760 lines / 12 names). Next: morning QA + TestFlight 1.2
-  archive, G3 mobile client loop, and 1.3 hybrid-encrypted Matrix chat (G4).
+  archive (with K21 Free Tier & Onboarding integrated), G3 mobile/web chat loop,
+  and 1.3 hybrid-encrypted Matrix chat (G4).
 - **K19 (Level 1), Autopaper and Texture:** [Textures are Exact and the Yaegi RLM](choir-textures-exact-yaegi-rlm-2026-12-20.md).
   T0–T5 (`71da8a1c2`..`4904d0323`, `deskprotocol` `25.0.0`), M2 Research REPL
   `24.0.0` (`9b96ec274`), SQLite `readDB` + O(1) `rlm_inbox_cursor`
@@ -388,14 +397,16 @@ and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/univer
 Landed in code is not live. These need an explicit unblock before they are
 called working, and no one should build on them as if they ran.
 
-- **K16, Distribution Desk (outward publishing).** [The goal file](choir-imagery-automated-media-team-2026-12-19.md).
-  *Resolved on 2026-12-21:* Image Corpus generation, Wikimedia Commons sourcing,
-  front-page backfill, and visible web/Autoradio rendering are now LIVE on
-  staging (`60/60` illustrated front stories, `73` ready attachments, `0`
-  failures at `3ed077fd7`). *Still gated:* `199` `distribution_drafts` remain
-  in `pending_approval` with `0` published and `0` takes until the owner issues
-  an approval act and provides `DISTRIBUTION_*` credentials (sequenced for the
-  January dogfood track).
+- **K16, Visible Real Story Images & Distribution Desk.** [The goal file](choir-imagery-automated-media-team-2026-12-19.md).
+  *Verified 2026-12-22 on live `choir.news` + Node B Postgres:* **`0/60` front
+  stories currently have visible images** (`16266fe7d` disabled automatic AI
+  story images and filters all 95 existing `ai_generated=true` rows out of
+  reads; `0` non-AI attachments are live yet). Web/Autoradio rendering
+  (`3ed077fd7`) and M2 `EntityVisual`/`WikiQuery`/`BlockFigure` (`9b96ec274`)
+  are landed in code but not yet producing live visible photos on stories.
+  *Also gated:* `199` `distribution_drafts` remain in `pending_approval` with
+  `0` published until the owner issues an approval act and provides
+  `DISTRIBUTION_*` credentials (January dogfood track).
 - **K9, WM2/WM3/WM5-WM8 live gaps.** [The goal file](choir-world-machine-learning-engine-2026-12-16.md);
   landed and drilled on d@e with defects recorded in its ledger. The paper VM
   management-queue root cause landed in K19 `T0` (`71da8a1c2`, proved live on
