@@ -517,11 +517,28 @@ func BootstrapNewsroomTree(ctx context.Context, wm *Store, beats []NewsroomBeatS
 		return NewsroomBootstrapResult{}, err
 	}
 
-	snap, err := wm.Snapshot(ctx)
+	// Point reads, not a scope snapshot: this runs inside Runtime.Start.
+	stored, err := storedNewsroomEntities(ctx, wm, desired)
 	if err != nil {
 		return NewsroomBootstrapResult{}, err
 	}
-	return createMissingNewsroomEntities(ctx, wm, snap, desired)
+	return createMissingNewsroomEntities(ctx, wm, stored, desired)
+}
+
+// storedNewsroomEntities point-reads the members of desired that are already
+// stored into a partial snapshot.
+func storedNewsroomEntities(ctx context.Context, wm *Store, desired []Entity) (*Snapshot, error) {
+	stored := &Snapshot{Entities: make(map[string]Entity, len(desired))}
+	for _, want := range desired {
+		got, ok, err := wm.GetEntity(ctx, want.ID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			stored.Entities[want.ID] = got
+		}
+	}
+	return stored, nil
 }
 
 // createMissingNewsroomEntities writes the desired entities snap does not hold
@@ -613,15 +630,9 @@ func RegisterNewsroomBeatWithOptions(ctx context.Context, wm *Store, spec Newsro
 	if err != nil {
 		return Entity{}, err
 	}
-	stored := &Snapshot{Entities: make(map[string]Entity, len(desired))}
-	for _, want := range desired {
-		got, ok, err := wm.GetEntity(ctx, want.ID)
-		if err != nil {
-			return Entity{}, err
-		}
-		if ok {
-			stored.Entities[want.ID] = got
-		}
+	stored, err := storedNewsroomEntities(ctx, wm, desired)
+	if err != nil {
+		return Entity{}, err
 	}
 	return registerNewsroomBeatWithSnapshot(ctx, wm, stored, spec, at)
 }

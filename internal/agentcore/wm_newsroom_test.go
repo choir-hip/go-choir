@@ -79,6 +79,48 @@ func TestWMNewsroomBootstrapAndLawL6RestartDiscipline(t *testing.T) {
 	}
 }
 
+// Failure list (written before the fix): boot newsroom registration loads the
+// whole world-machine scope inside rt.Start (live Paper VM bcca62ac9b85 stalled
+// 7+ minutes in wm_newsroom_bootstrap). An undecodable source in the scope makes
+// any full-scope load fail, so registration succeeds only by point reads.
+func TestBootstrapNewsroomTreesAtBootSkipsFullSnapshot(t *testing.T) {
+	ctx := context.Background()
+	owner := "owner-wm-boot-nosnapshot"
+	rt, _ := testRuntime(t)
+	rt.selfdevRouteOwnerID = owner
+	computer := rt.TextureComputerID()
+
+	wmCtx := wmKernelContext(ctx)
+	poisonID, err := objectgraph.BuildCanonicalID(worldmachine.KindSource, owner, objectgraph.StableSuffixFromKey(computer+":poison"))
+	if err != nil {
+		t.Fatalf("BuildCanonicalID: %v", err)
+	}
+	body := []byte("not json")
+	if err := objectgraph.NewSQLStore(rt.store.DB()).PutObject(wmCtx, objectgraph.Object{
+		CanonicalID: poisonID,
+		ObjectKind:  worldmachine.KindSource,
+		OwnerID:     owner,
+		ComputerID:  computer,
+		ContentHash: objectgraph.ContentHash(worldmachine.KindSource, body, nil),
+		Body:        body,
+		Metadata:    json.RawMessage("{}"),
+	}); err != nil {
+		t.Fatalf("PutObject poison source: %v", err)
+	}
+	wm := rt.store.WorldMachine(owner, computer)
+	if _, err := wm.Snapshot(wmCtx); err == nil {
+		t.Fatal("precondition: a full-scope load must fail on the undecodable source")
+	}
+
+	rt.bootstrapNewsroomTreesAtBoot(ctx)
+
+	for _, id := range []string{worldmachine.NewsroomFrontEntityID, worldmachine.NewsroomOffbeatsEntityID} {
+		if _, ok, err := wm.GetEntity(wmCtx, id); err != nil || !ok {
+			t.Fatalf("boot bootstrap did not register %s (ok=%v err=%v)", id, ok, err)
+		}
+	}
+}
+
 func TestWMNewsroomFrontToBeatToStoryFrameLessonInheritance(t *testing.T) {
 	rt, _ := testRuntime(t)
 	ctx := context.Background()

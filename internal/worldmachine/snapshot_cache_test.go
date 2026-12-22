@@ -547,3 +547,25 @@ func TestHasActiveParentGroundForecastRefusesEndedContext(t *testing.T) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
+
+// Failure list (written before the fix): BootstrapNewsroomTree loads the whole
+// world-machine scope to register entities it can point-read.
+func TestBootstrapNewsroomTreeSkipsScopeLoad(t *testing.T) {
+	ctx := context.Background()
+	wm, counted, _ := newCacheTestStore(t)
+	now := time.Date(2026, 12, 22, 16, 0, 0, 0, time.UTC)
+	first, err := BootstrapNewsroomTree(ctx, wm, nil, now)
+	if err != nil {
+		t.Fatalf("first BootstrapNewsroomTree: %v", err)
+	}
+	second, err := BootstrapNewsroomTree(ctx, wm, nil, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("second BootstrapNewsroomTree: %v", err)
+	}
+	if len(first.Created) != 2 || len(second.Created) != 0 || len(second.Existing) != 2 {
+		t.Fatalf("first=%+v second=%+v, want 2 created then 2 existing", first, second)
+	}
+	if got := counted.loads.Load(); got != 0 {
+		t.Fatalf("scope loads = %d, want 0", got)
+	}
+}
