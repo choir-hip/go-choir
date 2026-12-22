@@ -250,6 +250,15 @@ state across.
 
 Run it with `/goal docs/definitions/choir-campaign.md`.
 
+## P0 Health Gate (owner, 2026-12-21)
+
+Before starting any new feature wave, and after every deploy (and after the
+minute-7 sweep when guest runtime changed), run
+`scripts/check-live-paper-health`. A `P0 BROKEN: ...` result is a P0: stop
+feature waves immediately, profile the live Paper VM, fix or revert, deploy,
+and prove recovery with `scripts/check-live-paper-health` before resuming
+feature work. Never deploy a new feature wave past a broken paper.
+
 ## Abstraction levels
 
 The overnight tracks are not independent. They stack in five levels, and each

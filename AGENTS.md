@@ -226,6 +226,15 @@ A commit subject ends with its class and rollback, for example
   never edit tracked files on Node B. The lead may restart a host service
   on Node B (owner, 2026-11-19: "Yes, you can restart a host service on
   Node B"); say so in the next report.
+- **Live paper health gate and P0 deploy interrupt** (owner, 2026-12-21):
+  run `scripts/check-live-paper-health` after every deploy (and after the
+  minute-7 sweep when guest runtime changed) and before starting any new
+  feature wave. Exit 1 (`P0 BROKEN: ...`) is a P0: stop feature waves
+  immediately, profile the live Paper VM, fix or revert, deploy, and prove
+  recovery with `scripts/check-live-paper-health` before resuming feature
+  work. The 2026-12-21 Paper VM OOM/publish outage went unnoticed until the
+  owner pointed it out; autonomous waves must never deploy past a broken
+  paper.
 - Docs-only commits skip CI and deploy by design. Do not weaken those filters.
   Docs-like now means `docs/`, top-level `*.md`, `skills/` (except Go files)
   and developer-side `scripts/` (owner, 2026-11-12); they ship with the next
@@ -251,6 +260,10 @@ A commit subject ends with its class and rollback, for example
 - Staging (`https://choir.news`) is the acceptance environment. Local proof
   does not count for vmctl, live computers, gateway credentials, model calls,
   auth, checkpoints, rollback or Choir-in-Choir.
+- Live Paper health proof: run `scripts/check-live-paper-health` after every
+  deploy (and after the minute-7 sweep when guest runtime changed) and before
+  each new feature wave. A `P0 BROKEN` result interrupts feature work as P0
+  until recovery is proved.
 - Prefer end-to-end tests that leave a rerunnable artifact. Never write unit
   tests after the code: write the failure list first, then tests, then code.
 - A check that has not run proves nothing. Do not report a test as passing

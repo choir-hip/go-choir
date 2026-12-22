@@ -1,6 +1,6 @@
 # Paper VM OOM-killed at 7.7 GiB, publishing stopped after the premature Capture Desk cutover, and telemetry retirement spun for 10 minutes (2026-12-21)
 
-Standing: governing | kind: happened | settled-by: a deployed build on `vm-1669020adcece51c2f5ff9b6df399ef5` where the public paper publishes again, autoputer has no further kernel OOM kill, and a full telemetry-retirement wake leaves `/health` answering with no `store_stalled` over 60 s | note: the code fixes are on a lane; the live proof on the paper VM is still owed
+Standing: governing | kind: happened | settled-by: a deployed build on `vm-1669020adcece51c2f5ff9b6df399ef5` where the public paper publishes again, autoputer has no further kernel OOM kill, and a full telemetry-retirement wake leaves `/health` answering with no `store_stalled` over 60 s | note: rescue deployed on staging/Paper VM at `f11221a59` (`2026-12-22T02:46Z`); minute-7/minute-12 proof shows 0 OOM kills and bounded memory; remaining transient `read_pool{max_open=4}` `store_stalled` under 12 concurrent runs is still open
 
 ## Problem
 
@@ -101,6 +101,24 @@ The function built `buckets := make(map[string]*entityBucket)` holding five
 nested maps for every unowned entity across all historical offbeat items at
 the same time.
 
+### 5. Live deployed proof on `f11221a59` (2026-12-22)
+
+Staging and the paper VM refreshed to `f11221a59` at `02:46Z`
+(`/health` `build.commit=f11221a598748760682004d4372ead1cd0d13790`).
+Minute-7 and minute-12 `procmem`/`pprof` reads on
+`vm-1669020adcece51c2f5ff9b6df399ef5` showed:
+
+- `0` kernel OOM kills in the current boot;
+- `autoputer` RSS `1.71 GiB`, `MemAvailable` `5.51 GiB`;
+- `worldmachine.detectEmergentBeatsIndexed` `0` samples, down from
+  `6,566 MB` (94.19% of live Go heap) before the rescue;
+- live `management_task` opening and feeding stories again.
+
+The new `scripts/check-live-paper-health` gate run from the Mac at `03:14Z`
+also caught the remaining error: `/health` still returned `503 store_stalled`
+transiently under 12 concurrent runs while `autoputer` RSS was `3.70 GiB` and
+the newest front story was `29.5 min` old.
+
 ## Belief
 
 These are four separate defects that lined up into one outage:
@@ -123,11 +141,15 @@ These are four separate defects that lined up into one outage:
 
 ## Remaining error
 
-- The fixes in `docs/changes/2026-12-21-paper-oom-retire-and-intake-restore.md`
-  are tested on a lane only; they have not yet been deployed to staging or the
-  paper VM.
+- The rescue is deployed at `f11221a59` with the minute-7 and minute-12 proof
+  above, but it is not fully settled yet: transient `read_pool{max_open=4}`
+  `store_stalled` saturation still surfaces under 12 concurrent runs
+  (`/health` returned 503 at `03:14Z`), and a full telemetry-retirement wake
+  leaving `/health` answering with no `store_stalled` over 60 s has not yet
+  been observed.
 - Whether the Capture Desk's world-machine objects can replace the intake task
   one day is not established here and is deliberately left for a later change
   once the Capture Desk actually opens and feeds stories.
-- The exact memory high-water mark and read-pool wait distribution on the
-  paper after deploy must be read back from the VM console.
+- The full memory high-water mark and read-pool wait distribution over a
+  longer live window on the paper after deploy must be read back from the VM
+  console.

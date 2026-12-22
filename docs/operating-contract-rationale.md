@@ -710,6 +710,38 @@ Between 2026-11-26 and 2026-12-02, durable owner direction was captured in a pla
 - **Owner alerts & desktop monitoring rewrite (2026-12-01):** *"Emailing me for notifications is something we can do now. App notifications in the next iOS app build (later this week). A status page is good too, but I'd rather it integrated into an app in my choir desktop. One of our tasks is to rewrite the monitoring apps in the choir desktop. We have 2 and they both suck."*
 - **GitHub Actions by default on lanes & multi-host zero-downtime deploys (2026-12-01 / 2026-12-02):** *"I don't want GitHub actions behind a flag. It should be default as much as possible. Can we get it working for non-main branches too?"*; *"maybe we should accelerate multi host, both additional server hosts and also Mac workstation host. Since this will enable zero downtime deployments"*; Node A: *"Site now, independent later. I think ultimate design splits host out from VMs."* and *"we can move the running VMs from node b to node a without service disruption."*
 
+## Paper Health Gate And P0 Deploy Interrupt (owner, 2026-12-21)
+
+Owner direction recorded 2026-12-21 (relayed by the orchestrating agent after
+the owner pointed out that the 2026-12-21 paper outage had gone unnoticed):
+"check live paper health after every deploy and before starting any new
+feature wave; on failure interrupt feature work as P0 and do not resume until
+recovery is proved."
+
+On 2026-12-21 two defects deployed back-to-back: `cb4a68cc4` stopped live
+publishing for more than two hours, and `da886f7dd` (specifically
+`worldmachine.detectEmergentBeatsIndexed`) triggered four 7.7 GiB kernel OOM
+kills and 10-minute `store_stalled` lockups. Neither was noticed until the
+owner pointed it out. Two gaps let that happen:
+
+- `scripts/paper-liveness-probe.py` only checked gateway inference lines and
+  exited `0` without wiring into `scripts/node-b-host-alerts`, so it never
+  mailed the owner and never checked VM OOM kills, `/health`
+  `store_stalled`/unreachable, critical persistent disk, or public front-page
+  publish freshness.
+- Autonomous `/goal` waves kept deploying new features without checking live
+  staging/paper health between waves or interrupting on a broken deploy as P0.
+
+The standing rule is therefore: `scripts/check-live-paper-health` runs after
+every deploy (and after the minute-7 sweep when guest runtime changed) and
+before starting any new feature wave. A failing result (`P0 BROKEN: ...`) is
+a P0: stop feature waves immediately, profile the live Paper VM, fix or revert,
+deploy, and prove recovery before resuming feature work. The probe now emits
+anchored `PAPER-HEALTH-ALERT`/`PAPER-HEALTH-OK` lines for `oom_kill`,
+`publish_stale`, `health_unhealthy`, `disk_critical` and `inference_quiet`,
+and `scripts/node-b-host-alerts` mails one alert, a 24 h reminder while open,
+and one recovery mail on the observed `PAPER-HEALTH-OK`.
+
 ## Architectural Principles (owner, 2026-12-20)
 
 These are the owner's architectural principles of 2026-12-20, dated here so

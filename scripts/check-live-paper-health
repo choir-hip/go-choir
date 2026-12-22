@@ -1,0 +1,641 @@
+#!/usr/bin/env python3
+"""check-live-paper-health: fast read-only P0 health gate for the live paper.
+
+Run from the Mac (or the lead's host) after every deploy, after the minute-7
+sweep when guest runtime changed, and before starting any new feature wave.
+Reads over one `ssh node-b` call plus the two public choir.news routes:
+
+  - staging deploy commit vs the Paper VM /health build.commit;
+  - Paper VM /health HTTP 200 and status == ready (no 503 store_stalled);
+  - current-boot console.log (and rotated console.log.1..4) has 0 kernel OOM kills;
+  - procmem autoputer RSS < 4.5 GiB and MemAvailable > 1.5 GiB;
+  - persistent_disk.used_percent (warn >= 85%, fail >= 90%);
+  - newest choir.news front story age <= 90 min;
+  - open paper:* alerts in /var/lib/go-choir/alerts/.
+
+Print a concise summary and exit 0 when healthy (warnings allowed) or 1 with
+`P0 BROKEN: <reasons>`. Never reads or prints any secret or host-internal
+token. `--selftest` checks the parsers/evaluator offline; `--fixture FILE`
+evaluates a captured facts document.
+
+usage: check-live-paper-health [--ssh HOST] [--vm-id VM] [--staging-url URL]
+         [--front-url URL] [--timeout SECONDS] [--selftest] [--fixture FILE]
+"""
+import argparse
+import concurrent.futures
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+DEFAULT_SSH = "node-b"
+DEFAULT_STAGING_URL = "https://choir.news"
+DEFAULT_TIMEOUT = 2.5
+RSS_LIMIT_GIB = 4.5
+MEMAVAIL_MIN_GIB = 1.5
+DISK_WARN_PCT = 85.0
+DISK_FAIL_PCT = 90.0
+STORY_MAX_AGE_MIN = 90.0
+CONSOLE_ROTATIONS = 4
+BOOT_BOUNDARY_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})? "
+    r"\[vm-[A-Za-z0-9_-]+:main\] Running Firecracker v\d+"
+)
+
+REMOTE_SCRIPT = r'''
+import glob, json, os, re, subprocess, urllib.error, urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+VM_ID = __VM_ID__
+OWNERSHIPS_FILE = __OWNERSHIPS__
+VMCTL_RECORDS_DIR = __RECORDS__
+ALERT_STATE_DIR = __ALERTS_DIR__
+TIMEOUT = __TIMEOUT__
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+CONSOLE_ROTATIONS = 4
+BOOT_BOUNDARY_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})? "
+    r"\[vm-[A-Za-z0-9_-]+:main\] Running Firecracker v\d+"
+)
+
+
+def read_ownership_rows():
+    with open(OWNERSHIPS_FILE) as f:
+        owned = json.load(f).get("ownerships", {})
+    rows = list(owned.values()) if isinstance(owned, dict) else list(owned)
+    return [r for r in rows if isinstance(r, dict) and r.get("vm_id")]
+
+
+def tiers_computer_ids():
+    candidates = []
+    try:
+        out = subprocess.run(
+            ["systemctl", "show", "-p", "Environment", "--value", "go-choir-paper-liveness-probe.service"],
+            capture_output=True, text=True, timeout=2).stdout
+        m = re.search(r"PAPER_TIERS_FILE=([^ \n]+)", out)
+        if m:
+            candidates.append(m.group(1))
+    except Exception:
+        pass
+    candidates.append("/etc/go-choir/computer-tiers.json")
+    for path in candidates:
+        if not path or not os.path.exists(path):
+            continue
+        try:
+            with open(path) as f:
+                tiers = json.load(f)
+            ids = {c.get("computer_id") for c in tiers.get("platform_computers", []) if c.get("computer_id")}
+            if ids:
+                return ids
+        except Exception:
+            continue
+    return set()
+
+
+def select_row(vm_id):
+    rows = read_ownership_rows()
+    if vm_id:
+        for r in rows:
+            if r.get("vm_id") == vm_id:
+                return r
+        return None
+    computers = tiers_computer_ids()
+    if computers:
+        matched = sorted(
+            [r for r in rows if r.get("computer_id") in computers],
+            key=lambda r: r.get("vm_id", ""),
+        )
+        if matched:
+            active = [r for r in matched if r.get("state") == "active"]
+            return (active or matched)[0]
+    prim = sorted(
+        [r for r in rows if r.get("warmness_class") == "primary"],
+        key=lambda r: r.get("vm_id", ""),
+    )
+    active = [r for r in prim if r.get("state") == "active"]
+    if active:
+        return active[0]
+    if prim:
+        return prim[0]
+    return None
+
+
+def guest_base(row):
+    for key in ("computer_url", "url", "address", "guest_ip", "ip"):
+        value = row.get(key)
+        if not isinstance(value, str):
+            continue
+        value = value.strip().rstrip("/")
+        if not value:
+            continue
+        if value.startswith("http://") or value.startswith("https://"):
+            return value
+        if ":" in value:
+            return "http://" + value
+        return "http://" + value + ":8085"
+    return ""
+
+
+def err_token(exc):
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    msg = str(exc).lower()
+    if "timed out" in msg or "timeout" in msg:
+        return "timeout"
+    return "unreachable"
+
+
+def get_json(url, headers=None):
+    req = urllib.request.Request(url, headers=headers or {})
+    try:
+        with OPENER.open(req, timeout=TIMEOUT) as resp:
+            code = resp.status
+            raw = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        try:
+            raw = exc.read().decode("utf-8", "replace")
+        except Exception:
+            raw = ""
+    except Exception as exc:
+        return None, None, err_token(exc)
+    try:
+        body = json.loads(raw)
+    except Exception:
+        return code, None, "invalid_json"
+    return code, body, None
+
+
+def fetch_health(base):
+    if not base:
+        return {"http_status": None, "body": None, "error": "no_guest_url"}
+    code, body, err = get_json(base + "/health")
+    return {"http_status": code, "body": body, "error": err}
+
+
+def fetch_procmem(base):
+    if not base:
+        return {"ok": False, "body": None, "error": "no_guest_url"}
+    # Marker header only, never the host-internal token; guest gates /internal on host source.
+    code, body, err = get_json(base + "/internal/debug/pprof/procmem", {"X-Internal-Caller": "true"})
+    ok = code == 200 and isinstance(body, dict)
+    if err is None and not ok:
+        err = "http_%s" % code if code else "no_body"
+    return {"ok": ok, "body": body, "error": err}
+
+
+def read_file_text(path):
+    try:
+        with open(path, errors="replace") as f:
+            return f.read(), None
+    except FileNotFoundError:
+        return None, "missing"
+    except PermissionError:
+        try:
+            p = subprocess.run(["sudo", "-n", "cat", path], capture_output=True, text=True, timeout=2)
+            if p.returncode == 0:
+                return p.stdout, None
+            return None, "unreadable"
+        except Exception:
+            return None, "unreadable"
+    except Exception as exc:
+        return None, err_token(exc)
+
+
+def read_console(vm_id):
+    base = os.path.join(VMCTL_RECORDS_DIR, vm_id, "console.log")
+    total = 0
+    scanned = 0
+    for idx in range(CONSOLE_ROTATIONS + 1):
+        path = base if idx == 0 else "%s.%d" % (base, idx)
+        text, err = read_file_text(path)
+        if err == "missing":
+            if idx == 0:
+                return {"ok": False, "oom_kills": None, "scope": "missing", "error": "missing"}
+            break
+        if err is not None:
+            return {"ok": False, "oom_kills": None, "scope": "unreadable", "error": err}
+        scanned += 1
+        lines = text.splitlines()
+        boundary = None
+        for i, line in enumerate(lines):
+            if BOOT_BOUNDARY_RE.match(line):
+                boundary = i
+        if boundary is not None:
+            total += sum(line.count("Out of memory: Killed process") for line in lines[boundary + 1:])
+            return {"ok": True, "oom_kills": total, "scope": "current_boot", "files_scanned": scanned}
+        total += sum(line.count("Out of memory: Killed process") for line in lines)
+    return {"ok": True, "oom_kills": total, "scope": "retained_history", "files_scanned": scanned}
+
+
+def read_alerts():
+    if not os.path.isdir(ALERT_STATE_DIR):
+        return {"ok": True, "open": []}
+    opened = []
+    for path in sorted(glob.glob(os.path.join(ALERT_STATE_DIR, "*.state"))):
+        vals = {}
+        try:
+            with open(path, errors="replace") as f:
+                for line in f:
+                    line = line.rstrip("\n")
+                    if "=" in line:
+                        k, v = line.split("=", 1)
+                        if k in ("key", "kind", "name", "last_seen", "mailed"):
+                            vals.setdefault(k, v)
+        except Exception:
+            continue
+        key = vals.get("key", "")
+        if vals.get("kind") == "paper" or key.startswith("paper:"):
+            opened.append({"key": key, "name": vals.get("name", ""), "last_seen": vals.get("last_seen", "")})
+    return {"ok": True, "open": opened}
+
+
+def main():
+    row = select_row(VM_ID)
+    if not row:
+        return {"error": "no paper vm in ownerships.json"}
+    vm_id = row.get("vm_id")
+    base = guest_base(row)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fh = pool.submit(fetch_health, base)
+        fp = pool.submit(fetch_procmem, base)
+        health = fh.result()
+        procmem = fp.result()
+    return {
+        "vm_id": vm_id,
+        "guest_url": base,
+        "health": health,
+        "procmem": procmem,
+        "console": read_console(vm_id),
+        "alerts": read_alerts(),
+    }
+
+
+try:
+    print(json.dumps(main()))
+except Exception as exc:
+    print(json.dumps({"error": err_token(exc) if not str(exc) else "remote_error"}))
+'''
+
+
+def parse_iso_epoch(value):
+    if not isinstance(value, str):
+        return None
+    s = value.strip()
+    if not s:
+        return None
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        m = re.match(r"^(.*?\.)(\d+)(.*)$", s)
+        if m:
+            s = m.group(1) + m.group(2)[:6] + m.group(3)
+        dt = datetime.datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def oom_kills_from_logs(texts):
+    """(count, scope) walking console log texts newest-first until Firecracker boot banner."""
+    total = 0
+    for text in texts:
+        lines = (text or "").splitlines()
+        boundary = None
+        for i, line in enumerate(lines):
+            if BOOT_BOUNDARY_RE.match(line):
+                boundary = i
+        if boundary is not None:
+            total += sum(line.count("Out of memory: Killed process") for line in lines[boundary + 1:])
+            return total, "current_boot"
+        total += sum(line.count("Out of memory: Killed process") for line in lines)
+    return total, "retained_history"
+
+
+def oom_kills_current_boot(text):
+    count, _ = oom_kills_from_logs([text])
+    return count
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def evaluate(facts):
+    now = facts.get("now") or time.time()
+    failures = []
+    warnings = []
+    summary = []
+
+    # (a) staging deploy commit vs paper build.commit
+    sh = facts.get("staging_health") or {}
+    sbody = sh.get("body") if sh.get("ok") and isinstance(sh.get("body"), dict) else None
+    staging_commit = None
+    if sbody is None:
+        failures.append("staging /health unavailable: %s" % (sh.get("error") or sh.get("http_status") or "no_answer"))
+    else:
+        platform = sbody.get("platform") if isinstance(sbody.get("platform"), dict) else {}
+        build = sbody.get("build") if isinstance(sbody.get("build"), dict) else {}
+        staging_commit = platform.get("deployed_commit") or build.get("deployed_commit") or build.get("commit")
+        if not staging_commit:
+            failures.append("staging deploy commit missing in /health")
+
+    # (b) paper /health HTTP 200 & status ready
+    ph = facts.get("paper_health") or {}
+    pbody = ph.get("body") if isinstance(ph.get("body"), dict) else None
+    paper_commit = None
+    if pbody is None:
+        failures.append("paper /health unavailable: %s" % (ph.get("error") or ph.get("http_status") or "no_answer"))
+    else:
+        pbuild = pbody.get("build") if isinstance(pbody.get("build"), dict) else {}
+        paper_commit = pbuild.get("commit")
+        if ph.get("http_status") != 200:
+            failures.append("paper /health HTTP %s status=%s" % (ph.get("http_status"), pbody.get("status")))
+        elif pbody.get("status") != "ready":
+            failures.append("paper /health status=%s" % pbody.get("status"))
+
+    if staging_commit and paper_commit:
+        if staging_commit != paper_commit:
+            failures.append("deploy commit mismatch: staging=%s paper=%s" % (staging_commit[:12], paper_commit[:12]))
+            summary.append("deploy: staging %s != paper %s" % (staging_commit[:12], paper_commit[:12]))
+        else:
+            summary.append("deploy: staging %s == paper %s" % (staging_commit[:12], paper_commit[:12]))
+    else:
+        summary.append("deploy: staging %s paper %s" % ((staging_commit or "?")[:12], (paper_commit or "?")[:12]))
+
+    if pbody is not None:
+        summary.append("health: HTTP %s status=%s" % (ph.get("http_status"), pbody.get("status")))
+
+    # (c) OOM kills in current boot (or retained console history if boot banner rotated out)
+    con = facts.get("console") or {}
+    if not con.get("ok"):
+        failures.append("console.log unreadable: %s" % (con.get("error") or "unavailable"))
+        summary.append("oom: console.log unavailable")
+    else:
+        if isinstance(con.get("oom_kills"), int) and not isinstance(con.get("oom_kills"), bool):
+            n = con["oom_kills"]
+            scope = con.get("scope") or "current_boot"
+        elif isinstance(con.get("files"), list):
+            n, scope = oom_kills_from_logs(con["files"])
+        else:
+            n, scope = oom_kills_from_logs([con.get("text") or ""])
+        scope_label = (
+            "in current boot"
+            if scope == "current_boot"
+            else "in retained console history (boot banner rotated out)"
+        )
+        if n > 0:
+            failures.append("%d kernel OOM kill(s) %s" % (n, scope_label))
+            summary.append("oom: %d kill(s) %s" % (n, scope_label))
+        else:
+            summary.append("oom: 0 kills %s" % scope_label)
+
+    # (d) procmem autoputer RSS and MemAvailable
+    pm = facts.get("procmem") or {}
+    pmb = pm.get("body") if pm.get("ok") and isinstance(pm.get("body"), dict) else None
+    if pmb is None:
+        failures.append("procmem unavailable: %s" % (pm.get("error") or "no_answer"))
+        summary.append("memory: procmem unavailable")
+    else:
+        by_name = pmb.get("by_name") if isinstance(pmb.get("by_name"), dict) else {}
+        rss_kib = None
+        ap = by_name.get("autoputer")
+        if isinstance(ap, dict) and _num(ap.get("rss_kib")):
+            rss_kib = ap.get("rss_kib")
+        elif isinstance(pmb.get("processes"), list):
+            vals = [p.get("rss_kib") for p in pmb["processes"]
+                    if isinstance(p, dict) and p.get("name") == "autoputer" and _num(p.get("rss_kib"))]
+            if vals:
+                rss_kib = sum(vals)
+        mi = pmb.get("meminfo") if isinstance(pmb.get("meminfo"), dict) else {}
+        avail_kib = mi.get("MemAvailable_kib", mi.get("MemAvailable"))
+        problems = []
+        if not _num(rss_kib):
+            problems.append("autoputer RSS missing")
+        if not _num(avail_kib):
+            problems.append("MemAvailable missing")
+        if problems:
+            failures.append("procmem " + ", ".join(problems))
+            summary.append("memory: incomplete procmem")
+        else:
+            rss_gib = rss_kib / 1048576.0
+            avail_gib = avail_kib / 1048576.0
+            if rss_gib >= RSS_LIMIT_GIB:
+                failures.append("autoputer RSS %.2f GiB >= %.1f GiB" % (rss_gib, RSS_LIMIT_GIB))
+            if avail_gib <= MEMAVAIL_MIN_GIB:
+                failures.append("MemAvailable %.2f GiB <= %.1f GiB" % (avail_gib, MEMAVAIL_MIN_GIB))
+            summary.append("memory: autoputer RSS %.2f GiB (limit %.1f); MemAvailable %.2f GiB (min %.1f)" % (
+                rss_gib, RSS_LIMIT_GIB, avail_gib, MEMAVAIL_MIN_GIB))
+
+    # (e) persistent disk usage
+    pd = pbody.get("persistent_disk") if pbody is not None else None
+    used = pd.get("used_percent") if isinstance(pd, dict) else None
+    if not _num(used):
+        warnings.append("persistent_disk used_percent unavailable")
+        summary.append("disk: used_percent unavailable")
+    elif used >= DISK_FAIL_PCT:
+        failures.append("persistent_disk %.1f%% >= %.0f%%" % (used, DISK_FAIL_PCT))
+        summary.append("disk: %.1f%% used (FAIL >= %.0f%%)" % (used, DISK_FAIL_PCT))
+    elif used >= DISK_WARN_PCT:
+        warnings.append("persistent_disk %.1f%% >= %.0f%% warning" % (used, DISK_WARN_PCT))
+        summary.append("disk: %.1f%% used (WARN >= %.0f%%)" % (used, DISK_WARN_PCT))
+    else:
+        summary.append("disk: %.1f%% used" % used)
+
+    # (f) newest front story age
+    fr = facts.get("front") or {}
+    fb = fr.get("body") if fr.get("ok") and isinstance(fr.get("body"), dict) else None
+    if fb is None:
+        failures.append("front page unavailable: %s" % (fr.get("error") or fr.get("http_status") or "no_answer"))
+        summary.append("front: unavailable")
+    else:
+        stories = fb.get("stories")
+        if not isinstance(stories, list) or not stories or not isinstance(stories[0], dict):
+            failures.append("front page has no stories")
+            summary.append("front: no stories")
+        else:
+            stamp = stories[0].get("updated_at") or stories[0].get("published_at")
+            ep = parse_iso_epoch(stamp)
+            if ep is None:
+                failures.append("front newest story has no parseable timestamp")
+                summary.append("front: newest story timestamp missing")
+            else:
+                age_min = (now - ep) / 60.0
+                if age_min > STORY_MAX_AGE_MIN:
+                    failures.append("newest story is %.1f min old (max %.0f)" % (age_min, STORY_MAX_AGE_MIN))
+                summary.append("front: newest story %.1f min old (max %.0f)" % (age_min, STORY_MAX_AGE_MIN))
+
+    # (g) open paper:* alerts
+    al = facts.get("alerts") or {}
+    if not al.get("ok"):
+        failures.append("alerts state unavailable: %s" % (al.get("error") or "unavailable"))
+        summary.append("alerts: unavailable")
+    else:
+        opened = [o for o in (al.get("open") or [])
+                  if isinstance(o, dict) and (str(o.get("key", "")).startswith("paper:") or o.get("kind") == "paper")]
+        if opened:
+            keys = ", ".join((o.get("key") or o.get("name") or "?") for o in opened) or "unknown"
+            failures.append("open paper alert(s): %s" % keys)
+            summary.append("alerts: %d open paper alert(s): %s" % (len(opened), keys))
+        else:
+            summary.append("alerts: 0 open paper alerts")
+
+    return {"ok": not failures, "failures": failures, "warnings": warnings, "summary": summary}
+
+
+def render(result):
+    lines = ["LIVE PAPER HEALTH: " + ("OK" if result["ok"] else "BROKEN")]
+    for line in result["summary"]:
+        lines.append("  " + line)
+    if result["warnings"]:
+        lines.append("WARNINGS: " + "; ".join(result["warnings"]))
+    if result["failures"]:
+        lines.append("P0 BROKEN: " + "; ".join(result["failures"]))
+    return "\n".join(lines)
+
+
+def fetch_public(url, timeout):
+    req = urllib.request.Request(url, headers={"User-Agent": "check-live-paper-health/1"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            code = resp.status
+            raw = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return {"ok": False, "http_status": exc.code, "body": None, "error": "http_%s" % exc.code}
+    except Exception as exc:
+        msg = str(exc).lower()
+        err = "timeout" if isinstance(exc, TimeoutError) or "timed out" in msg else "unreachable"
+        return {"ok": False, "http_status": None, "body": None, "error": err}
+    if code != 200:
+        return {"ok": False, "http_status": code, "body": None, "error": "http_%s" % code}
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return {"ok": False, "http_status": code, "body": None, "error": "invalid_json"}
+    return {"ok": True, "http_status": code, "body": body, "error": None}
+
+
+def ssh_collect(host, vm_id, timeout):
+    script = (REMOTE_SCRIPT
+              .replace("__VM_ID__", json.dumps(vm_id or ""))
+              .replace("__OWNERSHIPS__", json.dumps("/var/lib/go-choir/vm-state/ownerships.json"))
+              .replace("__RECORDS__", json.dumps("/var/lib/go-choir/vm-state"))
+              .replace("__ALERTS_DIR__", json.dumps("/var/lib/go-choir/alerts"))
+              .replace("__TIMEOUT__", repr(float(timeout))))
+    try:
+        proc = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", host, "python3", "-"],
+            input=script, capture_output=True, text=True, timeout=max(5.0, timeout * 4 + 1))
+    except Exception as exc:
+        return {"error": "ssh failed: %s" % (type(exc).__name__)}
+    if proc.returncode != 0:
+        return {"error": "ssh exit %d: %s" % (proc.returncode, proc.stderr.strip()[:160] or "no stderr")}
+    lines = [l for l in proc.stdout.splitlines() if l.strip()]
+    if not lines:
+        return {"error": "ssh returned no JSON"}
+    try:
+        return json.loads(lines[-1])
+    except ValueError:
+        return {"error": "ssh output was not JSON"}
+
+
+def collect_and_evaluate(args):
+    staging_url = args.staging_url.rstrip("/")
+    front_url = args.front_url or (staging_url + "/api/platform/publications/front?limit=5")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        f_staging = pool.submit(fetch_public, staging_url + "/health", args.timeout)
+        f_front = pool.submit(fetch_public, front_url, args.timeout)
+        f_remote = pool.submit(ssh_collect, args.ssh, args.vm_id, args.timeout)
+        staging = f_staging.result()
+        front = f_front.result()
+        remote = f_remote.result()
+    facts = {"now": time.time(), "staging_health": staging, "front": front}
+    if remote.get("error"):
+        err = remote["error"]
+        facts["paper_health"] = {"http_status": None, "body": None, "error": err}
+        facts["procmem"] = {"ok": False, "body": None, "error": err}
+        facts["console"] = {"ok": False, "text": None, "error": err}
+        facts["alerts"] = {"ok": False, "open": [], "error": err}
+    else:
+        facts["paper_health"] = remote.get("health") or {"http_status": None, "body": None, "error": "missing"}
+        facts["procmem"] = remote.get("procmem") or {"ok": False, "body": None, "error": "missing"}
+        facts["console"] = remote.get("console") or {"ok": False, "text": None, "error": "missing"}
+        facts["alerts"] = remote.get("alerts") or {"ok": False, "open": [], "error": "missing"}
+    return evaluate(facts)
+
+
+def selftest():
+    boot = "2026-12-22T02:46:06.495528391 [vm-1669020adcece51c2f5ff9b6df399ef5:main] Running Firecracker v1.17.0"
+    assert oom_kills_from_logs([
+        "Out of memory: Killed process 1\n" + boot + "\n"
+        "Out of memory: Killed process 2\nOut of memory: Killed process 3\n"
+    ]) == (2, "current_boot")
+    assert oom_kills_from_logs([
+        "Out of memory: Killed process 1\n" + boot + "\nclean\n"
+    ]) == (0, "current_boot")
+    assert oom_kills_from_logs([
+        "clean current log\n",
+        boot + "\nOut of memory: Killed process 2\n",
+    ]) == (1, "current_boot")
+    assert oom_kills_from_logs(["clean\n", "Out of memory: Killed process 2\n"]) == (1, "retained_history")
+    assert abs(parse_iso_epoch("2026-12-22T02:45:01.749976612Z") - 1797907501.749977) < 0.001
+    now = 1797910000.0
+    good = {
+        "now": now,
+        "staging_health": {"ok": True, "body": {"platform": {"deployed_commit": "abc"},
+                                                 "build": {"commit": "abc"}}},
+        "paper_health": {"http_status": 200, "body": {"status": "ready", "build": {"commit": "abc"},
+                                                       "persistent_disk": {"used_percent": 50.0}}},
+        "console": {"ok": True, "text": boot + "\nclean\n"},
+        "procmem": {"ok": True, "body": {"meminfo": {"MemAvailable_kib": 5 * 1048576},
+                                          "by_name": {"autoputer": {"rss_kib": 1048576}}}},
+        "front": {"ok": True, "body": {"stories": [{"updated_at": "2026-12-22T02:45:01Z"}]}},
+        "alerts": {"ok": True, "open": []},
+    }
+    r = evaluate(good)
+    assert r["ok"], r
+    assert "P0 BROKEN:" not in render(r)
+    bad = json.loads(json.dumps(good))
+    bad["paper_health"]["body"]["status"] = "store_stalled"
+    bad["console"]["text"] = boot + "\nOut of memory: Killed process 1\n"
+    r = evaluate(bad)
+    assert not r["ok"] and "P0 BROKEN:" in render(r)
+    print("check-live-paper-health selftest ok")
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Fast read-only live paper P0 health gate")
+    ap.add_argument("--ssh", default=os.environ.get("PAPER_HEALTH_SSH", DEFAULT_SSH))
+    ap.add_argument("--vm-id", default=os.environ.get("PAPER_VM_ID", ""))
+    ap.add_argument("--staging-url", default=os.environ.get("CHOIR_STAGING_URL", DEFAULT_STAGING_URL))
+    ap.add_argument("--front-url", default="")
+    ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--fixture", default="")
+    a = ap.parse_args(argv)
+    if a.selftest:
+        return selftest()
+    if a.fixture:
+        try:
+            with open(a.fixture) as f:
+                facts = json.load(f)
+        except (OSError, ValueError) as exc:
+            print("check-live-paper-health: cannot read fixture: %s" % exc, file=sys.stderr)
+            return 2
+        result = evaluate(facts)
+    else:
+        result = collect_and_evaluate(a)
+    print(render(result))
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

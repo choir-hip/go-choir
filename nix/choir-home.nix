@@ -2147,21 +2147,28 @@ in
     };
   };
 
-  # Paper liveness: alert in the journal (priority err) when the paper computer
-  # made no inference call for 30 minutes, judged from the gateway journal line
-  # "inference succeeded for autoputer <vm>" (scripts/paper-liveness-probe.py;
+  # Paper health probe: alerts in the journal (priority err) when the paper
+  # made no inference call for 30 minutes (gateway line "inference succeeded for
+  # autoputer <vm>") or when any of the four Paper Health checks fail: kernel
+  # OOM kills in the VM console, stale public front page, /health not ready, or
+  # persistent disk critical. scripts/node-b-host-alerts mails on the anchored
+  # PAPER-HEALTH-ALERT/PAPER-HEALTH-OK lines. (scripts/paper-liveness-probe.py;
   # tests: scripts/test_paper_liveness_probe.py;
-  # docs/archive/problems/paper-silent-since-10-56-after-host-reboot-2026-10-15.md).
+  # docs/archive/problems/paper-silent-since-10-56-after-host-reboot-2026-10-15.md;
+  # docs/problems/paper-oom-and-premature-capture-desk-cutover-2026-12-21.md).
   # The paper's vm id is looked up, not hardcoded: the platform computer in the
   # tracked tiers file, mapped to its vm_id by vmctl's ownerships.json. The
-  # probe reads only. See alerts:  journalctl -u go-choir-paper-liveness-probe -p err
+  # probe reads only and carries no secrets. See alerts:
+  # journalctl -u go-choir-paper-liveness-probe -p err
   # Rollback: remove this service and timer.
   systemd.services.go-choir-paper-liveness-probe = {
-    description = "go-choir paper liveness probe (no inference call for 30 minutes)";
+    description = "go-choir paper health probe (inference, OOM kills, publish age, /health, disk)";
     path = [ pkgs.coreutils pkgs.systemd ];
     environment = {
       PAPER_TIERS_FILE = "${../internal/computertiers/computer-tiers.json}";
       OWNERSHIPS_FILE = "${state.vmRecordsDir}/ownerships.json";
+      VMCTL_RECORDS_DIR = "${state.vmRecordsDir}";
+      PAPER_FRONT_URL = "http://127.0.0.1:8082/api/platform/publications/front?limit=1";
     };
     serviceConfig = commonServiceHardening // {
       Type = "oneshot";
@@ -2172,7 +2179,7 @@ in
   };
 
   systemd.timers.go-choir-paper-liveness-probe = {
-    description = "Check the paper made an inference call in the last 30 minutes, every 5 minutes";
+    description = "Check paper health (inference, OOM, publish age, /health, disk) every 5 minutes";
     wantedBy = [ "timers.target" ];
     timerConfig = {
       # The probe itself skips while the host has been up for under 30 minutes.

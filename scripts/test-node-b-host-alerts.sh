@@ -222,6 +222,11 @@ case "$*" in
       printf '%s %s\n' "$(date -u -d "@$e" +%Y-%m-%dT%H:%M:%S+0000 2>/dev/null || date -u -r "$e" +%Y-%m-%dT%H:%M:%S+0000)" "$l"
     done <"$R/gateway-journal"
     true ;;
+  *"-u go-choir-paper-liveness-probe"*)
+    echo "journalctl paper $*" >>"$R/calls"
+    [ -f "$R/paper-journal-fail" ] && { echo "paper journal read failed" >&2; exit 1; }
+    if [ -s "$R/paper-journal" ]; then cat "$R/paper-journal"; exit 0; fi
+    echo "-- No entries --"; exit 1 ;;
   *"-u "*)
     prev=""; for a in "$@"; do [ "$prev" = "-u" ] && echo "journalctl unit $a" >>"$R/calls"; prev="$a"; done
     has -n "$@" && has 15 "$@" || { echo "fake journalctl: unit tail needs -n 15" >&2; exit 64; }
@@ -296,7 +301,7 @@ states() { ls "$root/state" | grep -c '\.state$' || true; }
 states_all() { ls "$root/state" | wc -l | tr -d ' '; }
 acc() { if [ -f "$root/accepted" ]; then wc -l <"$root/accepted" | tr -d ' '; else echo 0; fi; }
 sent() { ls "$root/sent" | wc -l | tr -d ' '; }
-reset() { rm -rf "$root/sent" "$root/state"; mkdir -p "$root/sent" "$root/state"; rm -f "$root/failed" "$root/gateway-journal" "$root/spend-journal" "$root/spend-fail" "$root/curl-code" "$root/curl-exit" "$root"/ts.* "$root"/props.* "$root"/props-fail.* "$root/unit-journal" "$root/curl-kill" "$root/systemctl-fail" "$root/systemctl-warn" "$root/accepted" "$root/no-grep" "$root/retention-start" "$root/supply-out" "$root/journal-fail" "$root/unit-journal-fail" "$root/calls" "$root"/show-fail.*; }
+reset() { rm -rf "$root/sent" "$root/state"; mkdir -p "$root/sent" "$root/state"; rm -f "$root/failed" "$root/gateway-journal" "$root/spend-journal" "$root/spend-fail" "$root/curl-code" "$root/curl-exit" "$root"/ts.* "$root"/props.* "$root"/props-fail.* "$root/unit-journal" "$root/curl-kill" "$root/systemctl-fail" "$root/systemctl-warn" "$root/accepted" "$root/no-grep" "$root/retention-start" "$root/supply-out" "$root/journal-fail" "$root/unit-journal-fail" "$root/calls" "$root"/show-fail.* "$root/paper-journal" "$root/paper-journal-fail"; }
 subj() { jq -r .subject "$root/sent/$1.json"; }
 body() { jq -r .body "$root/sent/$1.json"; }
 expect() { # name want got
@@ -1403,6 +1408,81 @@ printf 'key=%s\nkind=supply\nname=down:bedrock/us.anthropic.claude-haiku-5-5\nsi
   "$key" $((NOW - 1000)) $((NOW - 300)) $((NOW - 600)) >"$root/state/$(shaof "$key").state"
 echo "old evidence" >"$root/state/$(shaof "$key").evidence"
 run $NOW; expect "P7 legacy paid fallback-only down state dropped silently" 0 "$(sent)"; expect "P7 no state left" 0 "$(states_all)"
+
+# ---- Round ten: paper health alerts (owner, 2026-12-21: paper OOM/publish outages went unnoticed) ----
+#  Q1  a PAPER-HEALTH-ALERT kind=oom_kill line mails once and records the paper:<kind>:<vm> state file
+#  Q2  repeated alerts do not flood
+#  Q3  PAPER-HEALTH-OK closes the incident and mails recovery once; a later OK mails nothing
+#  Q4  publish_stale and health_unhealthy (and disk_critical/inference_quiet) work identically
+#  Q5  a failed probe journal read closes nothing and raises the exit status
+#  Q6  forged, mid-line, unanchored or malformed lines never open an incident or mail
+PVM="vm-1669020adcece51c2f5ff9b6df399ef5"
+pw() { printf '2026-12-21T01:00:00+0000 host python3[1]: %s\n' "$1"; }
+pw_alert() { pw "paper-liveness-probe: PAPER-HEALTH-ALERT kind=$1 vm=$2 detail=$3"; }
+pw_ok() { pw "paper-liveness-probe: PAPER-HEALTH-OK kind=$1 vm=$2"; }
+
+reset; pw_alert oom_kill "$PVM" count=2 >"$root/paper-journal"
+run $NOW; expect "Q1 alert rc" 0 $rc; expect "Q1 one mail" 1 "$(sent)"; expect "Q1 one state" 1 "$(states)"
+f="$root/state/$(shaof "paper:oom_kill:$PVM").state"
+[ -f "$f" ] && ok || bad "Q1 state file for paper:oom_kill:$PVM not written"
+grep -q "^key=paper:oom_kill:$PVM$" "$f" && ok || bad "Q1 state key: $(cat "$f" 2>/dev/null)"
+case "$(subj 1)" in *oom*|*OOM*) ok ;; *) bad "Q1 subject: $(subj 1)" ;; esac
+case "$(subj 1)" in *"$PVM"*) ok ;; *) bad "Q1 subject lacks vm: $(subj 1)" ;; esac
+# Q2 repeated alert on the next sweeps: no flood, one state
+run $((NOW + 300)); run $((NOW + 600))
+expect "Q2 repeated alert silent" 1 "$(sent)"; expect "Q2 still one state" 1 "$(states)"
+# Q3 OK closes and mails recovery once
+pw_ok oom_kill "$PVM" >"$root/paper-journal"
+run $((NOW + 900)); expect "Q3 recovered mail" 2 "$(sent)"
+case "$(subj 2)" in recovered*"$PVM"*|recovered*oom*|recovered*OOM*) ok ;; *) bad "Q3 recovered subject: $(subj 2)" ;; esac
+expect "Q3 state gone" 0 "$(states)"
+run $((NOW + 1200)); pw_ok oom_kill "$PVM" >"$root/paper-journal"; run $((NOW + 1500))
+expect "Q3 OK with no open incident mails nothing" 2 "$(sent)"; expect "Q3 no state after lone OK" 0 "$(states)"
+# 24h reminder while still open
+reset; pw_alert oom_kill "$PVM" count=1 >"$root/paper-journal"; run $NOW
+run $((NOW + 86400 + 10)); expect "Q2 24h reminder" 2 "$(sent)"
+case "$(subj 2)" in "still failing"*) ok ;; *) bad "Q2 reminder subject: $(subj 2)" ;; esac
+
+# Q4 publish_stale (uses the <3> priority prefix form), health_unhealthy, disk_critical, inference_quiet
+for spec in "publish_stale|<3>paper-liveness-probe: PAPER-HEALTH-ALERT kind=publish_stale vm=$PVM detail=age_min=120|paper-liveness-probe: PAPER-HEALTH-OK kind=publish_stale vm=$PVM" \
+            "health_unhealthy|paper-liveness-probe: PAPER-HEALTH-ALERT kind=health_unhealthy vm=$PVM detail=503_store_stalled|paper-liveness-probe: PAPER-HEALTH-OK kind=health_unhealthy vm=$PVM" \
+            "disk_critical|paper-liveness-probe: PAPER-HEALTH-ALERT kind=disk_critical vm=$PVM detail=used_pct=94.5|paper-liveness-probe: PAPER-HEALTH-OK kind=disk_critical vm=$PVM" \
+            "inference_quiet|paper-liveness-probe: PAPER-HEALTH-ALERT kind=inference_quiet vm=$PVM detail=minutes=30|paper-liveness-probe: PAPER-HEALTH-OK kind=inference_quiet vm=$PVM"; do
+  kind="${spec%%|*}"; rest="${spec#*|}"; alert="${rest%%|*}"; okline="${rest#*|}"
+  reset; pw "$alert" >"$root/paper-journal"; run $NOW
+  expect "Q4 $kind alert mails once" 1 "$(sent)"
+  [ -f "$root/state/$(shaof "paper:$kind:$PVM").state" ] && ok || bad "Q4 $kind state file missing"
+  pw "$alert" >"$root/paper-journal"; run $((NOW + 300)); expect "Q4 $kind repeated alert silent" 1 "$(sent)"
+  pw "$okline" >"$root/paper-journal"; run $((NOW + 600)); expect "Q4 $kind OK mails recovery once" 2 "$(sent)"
+  case "$(subj 2)" in recovered*) ok ;; *) bad "Q4 $kind recovery subject: $(subj 2)" ;; esac
+  expect "Q4 $kind state gone" 0 "$(states)"
+  run $((NOW + 900)); expect "Q4 $kind stays silent" 2 "$(sent)"
+done
+# An alert and an OK in one read: the latest line decides (OK closes; never mailed alert opens nothing).
+reset; { pw_alert oom_kill "$PVM" count=1; pw_ok oom_kill "$PVM"; } >"$root/paper-journal"; run $NOW
+expect "Q4 alert then OK in one read: no mail" 0 "$(sent)"; expect "Q4 alert then OK in one read: no state" 0 "$(states)"
+reset; pw_alert oom_kill "$PVM" count=1 >"$root/paper-journal"; run $NOW
+{ pw_ok oom_kill "$PVM"; pw_alert oom_kill "$PVM" count=3; } >"$root/paper-journal"; run $((NOW + 300))
+expect "Q4 OK then newer alert: still open, no recovery" 1 "$(sent)"; expect "Q4 OK then newer alert: state kept" 1 "$(states)"
+
+# Q5 failed probe journal read: closes nothing, raises rc
+reset; pw_alert oom_kill "$PVM" count=2 >"$root/paper-journal"; run $NOW
+touch "$root/paper-journal-fail"; run $((NOW + 300))
+expect "Q5 failed read rc" 1 $rc; expect "Q5 failed read closes nothing" 1 "$(sent)"; expect "Q5 state kept" 1 "$(states)"
+pw_ok oom_kill "$PVM" >"$root/paper-journal"; run $((NOW + 600)); expect "Q5 failed read did not lose the OK" 1 "$(sent)"
+rm "$root/paper-journal-fail"; run $((NOW + 900)); expect "Q5 recovery once read returns" 2 "$(sent)"; expect "Q5 closed" 0 "$(states)"
+
+# Q6 forged lines never open an incident or mail
+reset; {
+  pw "guest says paper-liveness-probe: PAPER-HEALTH-ALERT kind=oom_kill vm=$PVM detail=count=1"
+  pw "paper-liveness-probe: PAPER-HEALTH-ALERT kind=oom_kill vm=$PVM detail=count=1 extra"
+  pw "paper-liveness-probe: PAPER-HEALTH-ALERT kind=not_a_kind vm=$PVM detail=count=1"
+  pw "paper-liveness-probe: PAPER-HEALTH-ALERT kind=oom_kill vm=bad/vm detail=count=1"
+  pw "paper-liveness-probe: PAPER-HEALTH-ALERT kind=oom_kill vm=$PVM detail=count=1;touch"
+  pw "xpaper-liveness-probe: PAPER-HEALTH-ALERT kind=oom_kill vm=$PVM detail=count=1"
+  echo "paper-liveness-probe: PAPER-HEALTH-ALERT kind=oom_kill vm=$PVM detail=count=1"
+} >"$root/paper-journal"
+run $NOW; expect "Q6 forged lines: no mail" 0 "$(sent)"; expect "Q6 forged lines: no state" 0 "$(states)"; expect "Q6 forged lines rc" 0 $rc
 
 echo "host alerts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
