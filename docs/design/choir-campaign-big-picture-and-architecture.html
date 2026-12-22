@@ -1,0 +1,954 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choir — Campaign, Big Picture &amp; One-System Architecture</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    color: var(--foreground, #111827);
+    line-height: 1.45;
+    font-size: 13px;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 100%;
+  }
+  /* Header strip (no outer card/border, sits natively on thread canvas) */
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .title-block {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .h1 {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    margin: 0;
+  }
+  .sub {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #6b7280);
+  }
+  .sha-pill {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--secondary, rgba(127,127,127,0.12));
+    color: var(--foreground, inherit);
+    border: 1px solid var(--border, rgba(127,127,127,0.22));
+  }
+
+  /* Single-row tab bar */
+  .tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--border, rgba(127,127,127,0.22));
+    margin-bottom: 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab-btn {
+    appearance: none;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--muted-foreground, #6b7280);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 7px 11px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color 120ms ease, border-color 120ms ease;
+  }
+  .tab-btn:hover { color: var(--foreground, inherit); }
+  .tab-btn.active {
+    color: var(--primary, #2563eb);
+    border-bottom-color: var(--primary, #2563eb);
+  }
+  .panel { display: none; }
+  .panel.active { display: block; }
+
+  /* Cards & grids */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  @media (max-width: 600px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .kpi {
+    background: var(--card, rgba(127,127,127,0.07));
+    border: 1px solid var(--border, rgba(127,127,127,0.2));
+    border-radius: var(--radius, 8px);
+    padding: 10px 12px;
+  }
+  .kpi-label {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground, #6b7280);
+    margin-bottom: 2px;
+  }
+  .kpi-val {
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .kpi-sub {
+    font-size: 11px;
+    color: var(--muted-foreground, #6b7280);
+    margin-top: 2px;
+  }
+
+  .card {
+    background: var(--card, rgba(127,127,127,0.06));
+    border: 1px solid var(--border, rgba(127,127,127,0.2));
+    border-radius: var(--radius, 8px);
+    padding: 14px 16px;
+    margin-bottom: 10px;
+  }
+  .card-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+  .card-title {
+    font-size: 13px;
+    font-weight: 700;
+    margin: 0;
+  }
+  .muted { color: var(--muted-foreground, #6b7280); }
+  .mono { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11.5px; }
+
+  /* Filter pills */
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 10px;
+  }
+  .pill {
+    appearance: none;
+    border: 1px solid var(--border, rgba(127,127,127,0.25));
+    background: var(--secondary, rgba(127,127,127,0.08));
+    color: var(--foreground, inherit);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .pill.active {
+    background: var(--primary, #2563eb);
+    color: var(--primary-foreground, #fff);
+    border-color: var(--primary, #2563eb);
+  }
+
+  /* Badges */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .b-ok { background: var(--accent-surface, rgba(22,163,74,0.14)); color: var(--success, #16a34a); }
+  .b-warn { background: var(--warning-surface, rgba(217,119,6,0.15)); color: var(--warning, #d97706); }
+  .b-info { background: var(--secondary, rgba(37,99,235,0.14)); color: var(--info, #2563eb); }
+  .b-del { background: var(--destructive-surface, rgba(220,38,38,0.14)); color: var(--destructive, #dc2626); }
+  .b-neu { background: var(--secondary, rgba(127,127,127,0.15)); color: var(--muted-foreground, #6b7280); }
+
+  /* Station grid */
+  .station-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 620px) {
+    .station-grid { grid-template-columns: 1fr; }
+  }
+  .st {
+    background: var(--card, rgba(127,127,127,0.06));
+    border: 1px solid var(--border, rgba(127,127,127,0.2));
+    border-radius: var(--radius, 8px);
+    padding: 11px 13px;
+    cursor: pointer;
+    transition: border-color 120ms ease;
+  }
+  .st:hover { border-color: var(--ring, #3b82f6); }
+  .st.expanded { border-color: var(--primary, #2563eb); }
+  .st-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  .st-id {
+    font-family: var(--font-mono, monospace);
+    font-weight: 700;
+    font-size: 12px;
+    color: var(--primary, #2563eb);
+  }
+  .st-name { font-weight: 650; font-size: 12.5px; margin-bottom: 4px; }
+  .st-line { font-size: 11.5px; color: var(--muted-foreground, #6b7280); margin: 0; }
+  .st-more {
+    display: none;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border, rgba(127,127,127,0.22));
+    font-size: 11.5px;
+  }
+  .st.expanded .st-more { display: block; }
+  .st-kv { margin-bottom: 4px; }
+  .st-kv strong { color: var(--foreground, inherit); }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  th, td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border, rgba(127,127,127,0.18));
+    vertical-align: top;
+  }
+  th {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground, #6b7280);
+    font-weight: 600;
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Sequence bar */
+  .seq {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  @media (max-width: 560px) { .seq { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .seq-step {
+    background: var(--card, rgba(127,127,127,0.06));
+    border: 1px solid var(--border, rgba(127,127,127,0.2));
+    border-radius: var(--radius, 8px);
+    padding: 9px 10px;
+  }
+  .seq-num { font-size: 10px; font-weight: 700; color: var(--primary, #2563eb); text-transform: uppercase; }
+  .seq-name { font-size: 13px; font-weight: 700; margin: 1px 0 2px; }
+  .seq-desc { font-size: 11px; color: var(--muted-foreground, #6b7280); }
+
+  /* Level stack */
+  .levels { display: flex; flex-direction: column; gap: 5px; }
+  .lvl {
+    display: grid;
+    grid-template-columns: 62px 1fr auto;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: var(--radius, 6px);
+    background: var(--secondary, rgba(127,127,127,0.07));
+    border: 1px solid var(--border, rgba(127,127,127,0.16));
+    font-size: 12px;
+  }
+  .lvl-tag {
+    font-family: var(--font-mono, monospace);
+    font-weight: 700;
+    font-size: 11px;
+    color: var(--primary, #2563eb);
+  }
+
+  /* Toggle group */
+  .seg-toggle {
+    display: inline-flex;
+    background: var(--secondary, rgba(127,127,127,0.12));
+    border: 1px solid var(--border, rgba(127,127,127,0.22));
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #6b7280);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .seg-btn.active {
+    background: var(--card, #fff);
+    color: var(--foreground, #111);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+  }
+
+  /* SVG boxes */
+  .svg-box {
+    width: 100%;
+    overflow-x: auto;
+    margin: 4px 0 8px;
+  }
+  .svg-box svg { display: block; width: 100%; }
+
+  /* Two-col helper */
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 620px) { .two-col { grid-template-columns: 1fr; } }
+
+  /* Slice steps */
+  .slice-row {
+    display: grid;
+    grid-template-columns: 64px 1fr auto;
+    gap: 8px;
+    align-items: start;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--border, rgba(127,127,127,0.16));
+    font-size: 12px;
+  }
+  .slice-row:last-child { border-bottom: none; }
+  .slice-id { font-family: var(--font-mono, monospace); font-weight: 700; color: var(--primary, #2563eb); }
+
+  /* Docs list */
+  .doc-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    padding: 5px 0;
+    border-bottom: 1px solid var(--border, rgba(127,127,127,0.14));
+    font-size: 11.5px;
+  }
+  .doc-item:last-child { border-bottom: none; }
+  .doc-path {
+    font-family: var(--font-mono, monospace);
+    font-size: 11px;
+    color: var(--primary, #2563eb);
+    word-break: break-all;
+  }
+
+  .callout {
+    border-left: 3px solid var(--primary, #2563eb);
+    background: var(--secondary, rgba(127,127,127,0.07));
+    padding: 8px 11px;
+    border-radius: 0 var(--radius, 6px) var(--radius, 6px) 0;
+    font-size: 12px;
+    margin-bottom: 10px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="meta-row">
+    <div class="title-block">
+      <h1 class="h1">Choir Control Room</h1>
+      <span class="sub">Campaign · Big Picture · One-System Architecture · System Map</span>
+    </div>
+    <span class="sha-pill">origin/main b427430de · 2026-12-22</span>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="campaign" role="tab" aria-selected="true">Campaign (10 Stations)</button>
+    <button class="tab-btn" data-tab="bigpicture" role="tab" aria-selected="false">Big Picture &amp; Plan</button>
+    <button class="tab-btn" data-tab="architecture" role="tab" aria-selected="false">One-System Architecture</button>
+    <button class="tab-btn" data-tab="systemmap" role="tab" aria-selected="false">System Map &amp; Docs</button>
+  </div>
+
+  <!-- TAB 1: CAMPAIGN -->
+  <section id="tab-campaign" class="panel active">
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label">App Store</div>
+        <div class="kpi-val">v1.1 Live</div>
+        <div class="kpi-sub">1.1 PiP/YT fix + 1.2–1.4 on main</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">P0 Paper Gate</div>
+        <div class="kpi-val">Armed</div>
+        <div class="kpi-sub">Slice 1a b427430de deploying</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Consolidation</div>
+        <div class="kpi-val">1a → 5</div>
+        <div class="kpi-sub">1b &amp; 2 building in parallel</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Native Ceiling</div>
+        <div class="kpi-val">30 / 2,760</div>
+        <div class="kpi-sub">files / lines · 0 non-voice growth</div>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>Active focus (2026-12-22):</strong> Eliminate overlapping half-built capture/routing systems and Paper VM SQLite scan storms (Slices 1a–5) under the <strong>P0 Deploy-Interrupt Rule</strong> (<span class="mono">scripts/check-live-paper-health</span>), staying on free-tier models primary with paid as backup, before morning QA &amp; Autoradio 1.2 TestFlight.
+    </div>
+
+    <div class="card">
+      <div class="card-hd">
+        <h2 class="card-title">Live Campaign Stations (click a card to expand)</h2>
+        <div class="filters" id="station-filters" style="margin:0;">
+          <button class="pill active" data-filter="all">All (10)</button>
+          <button class="pill" data-filter="core">Level 0–1 Core</button>
+          <button class="pill" data-filter="surfaces">Level 2–3 Surfaces</button>
+          <button class="pill" data-filter="media">Level 4 &amp; Media</button>
+        </div>
+      </div>
+      <div class="station-grid" id="station-grid"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-hd">
+        <h2 class="card-title">10-Day Finish-Strong Cadence (Dec 21–31) &amp; Q1 Horizon</h2>
+        <span class="badge b-info">Order of emphasis</span>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Release / Horizon</th><th>Client (Pure Exact)</th><th>Platform / Server Track</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>1.1</strong> <span class="muted">Dec 21</span></td>
+            <td>Rothko/Gzhel, K19 T4 v2 blocks, scrollable headings, visual stage, Shows/Imports.</td>
+            <td>Live on staging; 1.1 QA PiP/YouTube fix (<span class="mono">b1caa7786</span>) landed for next build.</td>
+            <td><span class="badge b-ok">App Store Live</span></td>
+          </tr>
+          <tr>
+            <td><strong>1.2</strong> <span class="muted">Paper &amp; Living Textures</span></td>
+            <td>Unfolding transclusion, 3-mode chat + G2b reprompt, <span class="mono">BlockFigure</span> entity photography.</td>
+            <td><strong>One-System consolidation (Slices 1a–5)</strong>, K9/K15 beats &amp; prominence, entity visuals, K19 T5, Wave 6A <span class="mono">/api/chat/*</span>.</td>
+            <td><span class="badge b-warn">Code Landed · Consolidating</span></td>
+          </tr>
+          <tr>
+            <td><strong>1.3</strong> <span class="muted">Launch Ready</span></td>
+            <td>Takes Report/Block (Apple 1.2), Magazine (<span class="mono">section=opinion</span>), hybrid-encrypted Matrix chat, Rothko Fields.</td>
+            <td>Takes/Magazine live (<span class="mono">1.60s</span>), W0 Exact WIMP (<span class="mono">7c522c545</span>); Matrix VMs built (deploy pending); Dec 24 K9 lane-CI score.</td>
+            <td><span class="badge b-info">Takes/Mag Landed · G4 Next</span></td>
+          </tr>
+          <tr>
+            <td><strong>1.4</strong> <span class="muted">K21 Free Tier</span></td>
+            <td>Device-aware model setup (O2), signed-out local voice (O3), Exact Texture survey + state carry (O4).</td>
+            <td>Free-tier no-cloud-VM host admission split (O1 <span class="mono">c0d4f149a</span>); <span class="mono">choir.news</span> Exact WIMP cutover.</td>
+            <td><span class="badge b-ok">O1–O4 Landed · QA Owed</span></td>
+          </tr>
+          <tr>
+            <td><strong>1.5 → Jan → Feb</strong></td>
+            <td>Visual Radio Exact scenes (OTA native + zero-bridge WebView), multiway social, private E2EE chat.</td>
+            <td>Jan: 24/7 FFmpeg broadcast encoder + Apify/X/TikTok dogfood + K16 distribution. Feb: turn-key org comms + Choir-in-Choir + "Texture all the things".</td>
+            <td><span class="badge b-neu">Planned</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB 2: BIG PICTURE -->
+  <section id="tab-bigpicture" class="panel">
+    <div class="seq">
+      <div class="seq-step">
+        <div class="seq-num">1 · Substrate</div>
+        <div class="seq-name">Autoputer</div>
+        <div class="seq-desc">Persistent Firecracker computer, tape, Yaegi RLM desks.</div>
+      </div>
+      <div class="seq-step">
+        <div class="seq-num">2 · Corpus</div>
+        <div class="seq-name">Autopaper</div>
+        <div class="seq-desc">Store B object graph, cited news, sparse adaptive beats.</div>
+      </div>
+      <div class="seq-step">
+        <div class="seq-num">3 · Proof Positive</div>
+        <div class="seq-name">Autoradio</div>
+        <div class="seq-desc">Shared Exact audio/visual/chat client + Kobo thin client.</div>
+      </div>
+      <div class="seq-step">
+        <div class="seq-num">4 · Next Unlock</div>
+        <div class="seq-name">Autocapital</div>
+        <div class="seq-desc">Compute credits matched to cited sources (C1 live shadow).</div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="card-hd"><h2 class="card-title">The System in Four Words</h2></div>
+        <table>
+          <thead><tr><th>Word</th><th>Today</th><th>Wanted</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Computer</strong></td><td>Persistent VM per owner (Node B &amp; Node A)</td><td>Org computer; desktop-replicated computer</td></tr>
+            <tr><td><strong>Host</strong></td><td>Node B (home) + Node A (site)</td><td>3+ hosts, zero-downtime moves, Mac host</td></tr>
+            <tr><td><strong>Service</strong></td><td>Autopaper, podcast, mail, gateway, corpusd</td><td>2 vaults, transcription, encoder, Matrix VMs</td></tr>
+            <tr><td><strong>Client</strong></td><td>iPhone Exact (v1.1 live), Kobo, choir.news, CLI/MCP</td><td>Exact WIMP web, Scripta unified, Android (post-marketing)</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><h2 class="card-title">Offers &amp; Core Arbitrages</h2></div>
+        <table>
+          <thead><tr><th>Offer / Arbitrage</th><th>Where Compute Runs</th><th>Unit Economics</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Free Autoradio</strong></td><td>Person's phone (signed-out local voice)</td><td>Serving shared text &amp; models only ($0 VM)</td></tr>
+            <tr><td><strong>Cloud Computer</strong></td><td>Our hosts (paid / invite entitled, O1)</td><td>Persistent Firecracker VM (~0.5–2 GB disk)</td></tr>
+            <tr><td><strong>Org Comms (Feb)</strong></td><td>Custom ingest → briefs → outbound</td><td>Compounding Exact Texture patterns</td></tr>
+            <tr><td><strong>Amortized Research</strong></td><td>Once into Store B corpus</td><td>Every next reader/agent gets it near-free</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-hd">
+        <h2 class="card-title">Five Abstraction Levels (lower level must prove live before building above)</h2>
+      </div>
+      <div class="levels">
+        <div class="lvl"><span class="lvl-tag">LEVEL 0</span><span><strong>Substrate &amp; Identity:</strong> Autoputer, Go/Yaegi RLM kernel, Store B object graph, Texture revision hash = code + data.</span><span class="badge b-warn">K9 · K15</span></div>
+        <div class="lvl"><span class="lvl-tag">LEVEL 1</span><span><strong>Thin-Client Contracts &amp; Desks:</strong> <span class="mono">/api/autoradio/thin/*</span>, Autoradio 4-stroke desk, <span class="mono">choir.texture_doc.v2</span>, Paper stability.</span><span class="badge b-ok">K14 · K17 · K19</span></div>
+        <div class="lvl"><span class="lvl-tag">LEVEL 2</span><span><strong>Interactive Surfaces:</strong> Pure Exact iOS/Web, Gzhel axes, full-screen Chatbox, Kobo Newspaper Mode, <span class="mono">choir.news</span> WIMP.</span><span class="badge b-ok">K18 · K13 · K16</span></div>
+        <div class="lvl"><span class="lvl-tag">LEVEL 3</span><span><strong>Onboarding &amp; Model Config:</strong> Live integration test — device-aware setup, signed-out voice, programmatic Exact Texture survey.</span><span class="badge b-ok">K21 O1–O4</span></div>
+        <div class="lvl"><span class="lvl-tag">LEVEL 4</span><span><strong>Autocapital &amp; Distribution:</strong> Shadow metering (87/87 exact live), source credits, Automated Media Team outbound comms.</span><span class="badge b-info">K20 · K16</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-hd"><h2 class="card-title">Governing Architectural Principles (2026-12-20 → 12-22)</h2></div>
+      <div class="two-col" style="font-size:12px;">
+        <div>
+          <p style="margin:0 0 6px;"><strong>1. Textures ARE Exact:</strong> Markdown gray is done. A Texture is the abstraction of the chat thread — prompt bar in, verified Exact UI out. Every persistent RLM owns a versioned self-Texture.</p>
+          <p style="margin:0 0 6px;"><strong>2. Desks, Beats &amp; Sub-Beats = One RLM:</strong> Recursive Go + Yaegi substrate (<span class="mono">desk_go_eval</span>, <span class="mono">rlm_reduce.go</span>, <span class="mono">beat.spawn</span>).</p>
+          <p style="margin:0;"><strong>3. Shared Thin-Client Voice Pipeline:</strong> Permanent invariant serving Kobo (512 MB), web, and low-RAM phones — and an on-ramp for Autocapital.</p>
+        </div>
+        <div>
+          <p style="margin:0 0 6px;"><strong>4. App Store Exact Boundary (2.5.2 / 4.7):</strong> Editorial Exact Textures &amp; Visual Radio Exact scenes ship OTA (native declarative + zero-bridge sandboxed WebView). Novel AppAgents ship on <span class="mono">choir.news</span> Web first, never OTA without App Review.</p>
+          <p style="margin:0 0 6px;"><strong>5. One Optimal System &amp; Token Discipline:</strong> Delete overlapping routers; stay free-tier primary with paid as backup; 1-source host web search without LLM sessions.</p>
+          <p style="margin:0;"><strong>6. Model Routing:</strong> Design = Neon High / Opus 5.6 Low-Med / GPT-6.3 Astra Low-Med. Build &amp; Review = Sonnet 5.6 + DeepSeek v4.1 Flash.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: ONE-SYSTEM ARCHITECTURE -->
+  <section id="tab-architecture" class="panel">
+    <div class="card">
+      <div class="card-hd">
+        <h2 class="card-title">Capture → Event → Story → Publish Consolidation</h2>
+        <div class="seg-toggle" id="arch-toggle">
+          <button class="seg-btn active" data-view="after">After: One Optimal System</button>
+          <button class="seg-btn" data-view="before">Before: 4 Competing Paths</button>
+        </div>
+      </div>
+
+      <div id="arch-after" class="svg-box">
+        <svg viewBox="0 0 700 220" height="220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="One Optimal Pipeline">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--primary, #2563eb)"/>
+            </marker>
+            <marker id="arr-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--success, #16a34a)"/>
+            </marker>
+          </defs>
+          <!-- Row 1: Ingest -> Store B -> Event Layer -> Capture Router -> Texture RLM -->
+          <rect x="6" y="18" width="118" height="72" rx="8" fill="var(--secondary, rgba(127,127,127,0.1))" stroke="var(--primary, #2563eb)" stroke-width="1.4"/>
+          <text x="65" y="37" text-anchor="middle" font-size="11" font-weight="700" fill="var(--foreground, #111)">1. webxtract Go</text>
+          <text x="65" y="52" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">html2+ · tiny.bin</text>
+          <text x="65" y="66" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">-48% boilerplate</text>
+          <text x="65" y="80" text-anchor="middle" font-size="9" fill="var(--success, #16a34a)">title · date · author</text>
+
+          <line x1="124" y1="54" x2="146" y2="54" stroke="var(--primary, #2563eb)" stroke-width="1.5" marker-end="url(#arr)"/>
+
+          <rect x="148" y="18" width="122" height="72" rx="8" fill="var(--secondary, rgba(127,127,127,0.1))" stroke="var(--info, #2563eb)" stroke-width="1.4"/>
+          <text x="209" y="37" text-anchor="middle" font-size="11" font-weight="700" fill="var(--foreground, #111)">2. Store B (PG17)</text>
+          <text x="209" y="52" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">pgvector · BM25</text>
+          <text x="209" y="66" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">entitytext · Law L9</text>
+          <text x="209" y="80" text-anchor="middle" font-size="9" fill="var(--info, #2563eb)">capture_ready.go</text>
+
+          <line x1="270" y1="54" x2="292" y2="54" stroke="var(--primary, #2563eb)" stroke-width="1.5" marker-end="url(#arr)"/>
+
+          <rect x="294" y="18" width="132" height="72" rx="8" fill="var(--secondary, rgba(127,127,127,0.1))" stroke="var(--primary, #2563eb)" stroke-width="1.6"/>
+          <text x="360" y="37" text-anchor="middle" font-size="11" font-weight="700" fill="var(--foreground, #111)">3. event_layer.go</text>
+          <text x="360" y="52" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">1 batched Jev / min</text>
+          <text x="360" y="66" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">0 LLM · strict L9</text>
+          <text x="360" y="80" text-anchor="middle" font-size="9" fill="var(--success, #16a34a)">unmapped NN recall</text>
+
+          <line x1="426" y1="54" x2="448" y2="54" stroke="var(--primary, #2563eb)" stroke-width="1.5" marker-end="url(#arr)"/>
+
+          <rect x="450" y="18" width="114" height="72" rx="8" fill="var(--secondary, rgba(127,127,127,0.1))" stroke="var(--success, #16a34a)" stroke-width="1.6"/>
+          <text x="507" y="37" text-anchor="middle" font-size="11" font-weight="700" fill="var(--foreground, #111)">4. capture_router</text>
+          <text x="507" y="52" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">deterministic Go</text>
+          <text x="507" y="66" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">≥2 outlets → open</text>
+          <text x="507" y="80" text-anchor="middle" font-size="9" fill="var(--success, #16a34a)">0 mgmt_task turns</text>
+
+          <line x1="564" y1="54" x2="586" y2="54" stroke="var(--success, #16a34a)" stroke-width="1.5" marker-end="url(#arr-ok)"/>
+
+          <rect x="588" y="18" width="106" height="72" rx="8" fill="var(--secondary, rgba(127,127,127,0.1))" stroke="var(--success, #16a34a)" stroke-width="1.4"/>
+          <text x="641" y="37" text-anchor="middle" font-size="11" font-weight="700" fill="var(--foreground, #111)">5. Texture RLM</text>
+          <text x="641" y="52" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">widened lane</text>
+          <text x="641" y="66" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">v2 Exact Texture</text>
+          <text x="641" y="80" text-anchor="middle" font-size="9" fill="var(--success, #16a34a)">beats + publish</text>
+
+          <!-- Row 2: 1-Source Host Corroboration Loop -->
+          <path d="M 360 90 L 360 132" stroke="var(--warning, #d97706)" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+          <rect x="208" y="134" width="304" height="68" rx="8" fill="var(--warning-surface, rgba(217,119,6,0.1))" stroke="var(--warning, #d97706)" stroke-width="1.3"/>
+          <text x="360" y="153" text-anchor="middle" font-size="11" font-weight="700" fill="var(--foreground, #111)">1-Source Corroboration Search (Host, 0 LLM)</text>
+          <text x="360" y="168" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">Atomic L6 claim · reuses platform/search_leads.go · learned pacer</text>
+          <text x="360" y="182" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">Fetches 2nd independent outlet → feeds Store B (loop-proof lineage)</text>
+          <path d="M 208 168 L 178 168 L 178 92" stroke="var(--warning, #d97706)" stroke-width="1.4" fill="none" marker-end="url(#arr)"/>
+
+          <!-- Label -->
+          <text x="641" y="156" text-anchor="middle" font-size="10" font-weight="700" fill="var(--success, #16a34a)">Guest SQLite</text>
+          <text x="641" y="170" text-anchor="middle" font-size="9" fill="var(--muted-foreground, #666)">Indexed trajectory</text>
+          <text x="641" y="182" text-anchor="middle" font-size="9" fill="var(--muted-foreground, #666)">Write-gen story cache</text>
+          <text x="641" y="194" text-anchor="middle" font-size="9" fill="var(--muted-foreground, #666)">Write-through Snapshot</text>
+        </svg>
+      </div>
+
+      <div id="arch-before" class="svg-box" style="display:none;">
+        <svg viewBox="0 0 700 220" height="220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Before: 4 Competing Paths">
+          <rect x="10" y="72" width="110" height="62" rx="8" fill="var(--secondary, rgba(127,127,127,0.1))" stroke="var(--border, #888)" stroke-width="1.3"/>
+          <text x="65" y="96" text-anchor="middle" font-size="11" font-weight="700" fill="var(--foreground, #111)">Raw HTML1+</text>
+          <text x="65" y="111" text-anchor="middle" font-size="9.5" fill="var(--muted-foreground, #666)">nav/cookie/promo</text>
+          <text x="65" y="124" text-anchor="middle" font-size="9.5" fill="var(--destructive, #dc2626)">48% boilerplate</text>
+
+          <!-- 4 competing boxes -->
+          <rect x="160" y="10" width="235" height="42" rx="6" fill="var(--destructive-surface, rgba(220,38,38,0.1))" stroke="var(--destructive, #dc2626)" stroke-width="1.2"/>
+          <text x="277" y="28" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--destructive, #dc2626)">DELETE: intake_labels.go + intake_job.go</text>
+          <text x="277" y="42" text-anchor="middle" font-size="9.2" fill="var(--muted-foreground, #666)">Duplicate Jev batch + uncached PublishStoryIndex scans</text>
+
+          <rect x="160" y="60" width="235" height="42" rx="6" fill="var(--destructive-surface, rgba(220,38,38,0.1))" stroke="var(--destructive, #dc2626)" stroke-width="1.2"/>
+          <text x="277" y="78" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--destructive, #dc2626)">DELETE: arrival_task + management_task</text>
+          <text x="277" y="92" text-anchor="middle" font-size="9.2" fill="var(--muted-foreground, #666)">42 deadline timeouts vs 25 done; burns 8 LLM slots</text>
+
+          <rect x="160" y="110" width="235" height="42" rx="6" fill="var(--warning-surface, rgba(217,119,6,0.1))" stroke="var(--warning, #d97706)" stroke-width="1.2"/>
+          <text x="277" y="128" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--warning, #d97706)">UPGRADE: event_layer.go (was dead-end!)</text>
+          <text x="277" y="142" text-anchor="middle" font-size="9.2" fill="var(--muted-foreground, #666)">53% unmapped NNs skipped; counted choir.news; no router</text>
+
+          <rect x="160" y="160" width="235" height="42" rx="6" fill="var(--destructive-surface, rgba(220,38,38,0.1))" stroke="var(--destructive, #dc2626)" stroke-width="1.2"/>
+          <text x="277" y="178" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--destructive, #dc2626)">REPLACE: worldmachine/capture.go + 27s Snap</text>
+          <text x="277" y="192" text-anchor="middle" font-size="9.2" fill="var(--muted-foreground, #666)">Single-entity attach + 15s ctx cancelling 27s loads</text>
+
+          <line x1="120" y1="103" x2="158" y2="31" stroke="var(--destructive, #dc2626)" stroke-width="1.2"/>
+          <line x1="120" y1="103" x2="158" y2="81" stroke="var(--destructive, #dc2626)" stroke-width="1.2"/>
+          <line x1="120" y1="103" x2="158" y2="131" stroke="var(--warning, #d97706)" stroke-width="1.2"/>
+          <line x1="120" y1="103" x2="158" y2="181" stroke="var(--destructive, #dc2626)" stroke-width="1.2"/>
+
+          <!-- Paper VM stall box -->
+          <rect x="430" y="34" width="258" height="148" rx="8" fill="var(--destructive-surface, rgba(220,38,38,0.08))" stroke="var(--destructive, #dc2626)" stroke-width="1.5"/>
+          <text x="559" y="56" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--destructive, #dc2626)">Why Paper VM Stalled (503)</text>
+          <text x="444" y="78" font-size="10" fill="var(--foreground, #111)">• 118 GB state.db full-table scan storms:</text>
+          <text x="452" y="94" font-size="9.5" fill="var(--muted-foreground, #666)">1) ListLifecycleRunsByChannel (60s lock)</text>
+          <text x="452" y="109" font-size="9.5" fill="var(--muted-foreground, #666)">2) PublishStoryIndex (383k waits / 9m)</text>
+          <text x="452" y="124" font-size="9.5" fill="var(--muted-foreground, #666)">3) SnapshotCache 15s ctx vs 27s load</text>
+          <text x="444" y="145" font-size="10" fill="var(--foreground, #111)">• Only 5 / 309 events corroborated:</text>
+          <text x="452" y="161" font-size="9.5" fill="var(--muted-foreground, #666)">2,801 / 5,268 nearest neighbors dropped</text>
+          <line x1="395" y1="81" x2="428" y2="95" stroke="var(--destructive, #dc2626)" stroke-width="1.3"/>
+          <line x1="395" y1="181" x2="428" y2="130" stroke="var(--destructive, #dc2626)" stroke-width="1.3"/>
+        </svg>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-hd">
+        <h2 class="card-title">5-Slice Execution Plan (Opus 5.6 + GPT-6.3 Astra + webxtract Benchmark)</h2>
+        <span class="badge b-info">Tonight's Sprint</span>
+      </div>
+      <div class="slice-row">
+        <span class="slice-id">Slice 1a</span>
+        <div><strong>Indexed Trajectory Runs &amp; Write-Gen Story-Index Cache</strong> (<span class="mono">b427430de</span>) — Switched all 4 <span class="mono">textureowner</span> callers off full-DB scans; added singleflight + write-gen cache on <span class="mono">PublishStoryIndex</span> / <span class="mono">ListStoryIndex</span>.</div>
+        <span class="badge b-warn">Deploying Now</span>
+      </div>
+      <div class="slice-row">
+        <span class="slice-id">Slice 1b</span>
+        <div><strong>Detached Write-Through <span class="mono">SnapshotCache</span></strong> (Sonnet 5.6) — 90s detached load context + incremental <span class="mono">ApplyObjects</span> on commit + skip dead ingest surprise loop when 0 ground forecasts exist + 3 Seat 2 polish fixes.</div>
+        <span class="badge b-info">Building</span>
+      </div>
+      <div class="slice-row">
+        <span class="slice-id">Slice 2</span>
+        <div><strong><span class="mono">event_layer.go</span> Recall, Strict L9, Shadow Router &amp; <span class="mono">wm_bundle</span> Batch</strong> (DeepSeek) — Shared strict Law L9 <span class="mono">PublisherKey</span>, unmapped NN recall in the same Jev call (<span class="mono">p ≥ 0.92</span>), shadow-route logging, single-batch egress commits.</div>
+        <span class="badge b-info">Building</span>
+      </div>
+      <div class="slice-row">
+        <span class="slice-id">Slice 3</span>
+        <div><strong>Single <span class="mono">capture_router.go</span> + 1-Source Host Corroboration Search (RED, 2 seats)</strong> — Wire <span class="mono">capture_ready.go</span> as sole Store B input, atomic L6 1-source web search via <span class="mono">search_leads.go</span> (0 LLM, loop-proof), widen Texture lane, d@e-prove &amp; flip, supersede legacy <span class="mono">management_task</span> backlog.</div>
+        <span class="badge b-neu">Queued (after 1b+2)</span>
+      </div>
+      <div class="slice-row">
+        <span class="slice-id">Slice 4</span>
+        <div><strong>Deletion Sweep</strong> — Delete <span class="mono">intake_labels.go</span>, <span class="mono">intake_job.go</span>, <span class="mono">intake_shadow.go</span>, <span class="mono">intake_overrides.go</span>, <span class="mono">arrival_task.go</span>, <span class="mono">management_opening_page.go</span>, <span class="mono">management_candidates.go</span>, intake <span class="mono">management_tasks</span> (keeping cold-replay decoders).</div>
+        <span class="badge b-del">Delete After Soak</span>
+      </div>
+      <div class="slice-row">
+        <span class="slice-id">Slice 5</span>
+        <div><strong>Pure-Go <span class="mono">webxtract</span> (<span class="mono">html2+</span>) + v2 Story Textures</strong> — Embed MIT <span class="mono">tiny.bin</span> (33.9 KB, 9.36 ms JS / ~2 ms Go, -48% boilerplate on 55 live Choir URLs), feed Store B vectors/BM25/<span class="mono">entitytext</span>/<span class="mono">event_layer</span>, wire deterministic <span class="mono">ProduceBeatIndexAt</span> + story v2 Textures.</div>
+        <span class="badge b-neu">Next</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: SYSTEM MAP & DOCS -->
+  <section id="tab-systemmap" class="panel">
+    <div class="card">
+      <div class="card-hd">
+        <h2 class="card-title">Live Production Topology (Node B Home ↔ WireGuard ↔ Node A Site)</h2>
+        <span class="badge b-ok">2 Hosts + S3 Cold Tier</span>
+      </div>
+      <div class="svg-box">
+        <svg viewBox="0 0 700 182" height="182" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Two-Host Production Topology">
+          <!-- Clients -->
+          <rect x="6" y="14" width="128" height="154" rx="8" fill="var(--secondary, rgba(127,127,127,0.08))" stroke="var(--border, #888)" stroke-width="1.2"/>
+          <text x="70" y="34" text-anchor="middle" font-size="11" font-weight="700" fill="var(--foreground, #111)">Clients</text>
+          <text x="70" y="56" text-anchor="middle" font-size="9.5" fill="var(--primary, #2563eb)" font-weight="600">iPhone Autoradio 1</text>
+          <text x="70" y="69" text-anchor="middle" font-size="9" fill="var(--muted-foreground, #666)">v1.1 live · Pure Exact</text>
+          <text x="70" y="92" text-anchor="middle" font-size="9.5" fill="var(--foreground, #111)" font-weight="600">Kobo N365</text>
+          <text x="70" y="105" text-anchor="middle" font-size="9" fill="var(--muted-foreground, #666)">kobo-choir thin client</text>
+          <text x="70" y="128" text-anchor="middle" font-size="9.5" fill="var(--foreground, #111)" font-weight="600">choir.news / CLI</text>
+          <text x="70" y="141" text-anchor="middle" font-size="9" fill="var(--muted-foreground, #666)">SSR /pub · Exact WIMP</text>
+          <text x="70" y="159" text-anchor="middle" font-size="8.5" fill="var(--muted-foreground, #666)">Android parked</text>
+
+          <line x1="134" y1="91" x2="162" y2="91" stroke="var(--primary, #2563eb)" stroke-width="1.5"/>
+
+          <!-- Node B -->
+          <rect x="164" y="14" width="290" height="154" rx="8" fill="var(--card, rgba(127,127,127,0.06))" stroke="var(--primary, #2563eb)" stroke-width="1.5"/>
+          <text x="309" y="33" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--primary, #2563eb)">Node B — Home (choir.news)</text>
+          <rect x="176" y="42" width="128" height="54" rx="6" fill="var(--secondary, rgba(127,127,127,0.1))" stroke="var(--border, #888)"/>
+          <text x="240" y="58" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--foreground, #111)">Host Services</text>
+          <text x="240" y="72" text-anchor="middle" font-size="8.8" fill="var(--muted-foreground, #666)">Caddy · auth · proxy</text>
+          <text x="240" y="85" text-anchor="middle" font-size="8.8" fill="var(--muted-foreground, #666)">vmctl · gateway · maild</text>
+
+          <rect x="314" y="42" width="128" height="54" rx="6" fill="var(--secondary, rgba(127,127,127,0.1))" stroke="var(--info, #2563eb)"/>
+          <text x="378" y="58" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--foreground, #111)">corpusd + PG17</text>
+          <text x="378" y="72" text-anchor="middle" font-size="8.8" fill="var(--muted-foreground, #666)">control + graph (Store B)</text>
+          <text x="378" y="85" text-anchor="middle" font-size="8.8" fill="var(--info, #2563eb)">S3 cold tier (136 GB)</text>
+
+          <rect x="176" y="104" width="266" height="54" rx="6" fill="var(--accent-surface, rgba(22,163,74,0.08))" stroke="var(--success, #16a34a)"/>
+          <text x="309" y="121" text-anchor="middle" font-size="10" font-weight="700" fill="var(--foreground, #111)">Firecracker VMs (The Paper + Owner + Drill)</text>
+          <text x="309" y="136" text-anchor="middle" font-size="8.8" fill="var(--muted-foreground, #666)">cmd/autoputer · SQLite WAL (readConns=12) · 253 sources</text>
+          <text x="309" y="149" text-anchor="middle" font-size="8.8" fill="var(--success, #16a34a)">P0 paper-liveness-probe + node-b-host-alerts</text>
+
+          <!-- WG Tunnel -->
+          <line x1="454" y1="91" x2="516" y2="91" stroke="var(--warning, #d97706)" stroke-width="1.8" stroke-dasharray="5 3"/>
+          <text x="485" y="83" text-anchor="middle" font-size="8.5" font-weight="700" fill="var(--warning, #d97706)">wg-choir</text>
+          <text x="485" y="104" text-anchor="middle" font-size="8" fill="var(--muted-foreground, #666)">signed relay</text>
+
+          <!-- Node A -->
+          <rect x="518" y="14" width="176" height="154" rx="8" fill="var(--card, rgba(127,127,127,0.06))" stroke="var(--border, #888)" stroke-width="1.3"/>
+          <text x="606" y="33" text-anchor="middle" font-size="11" font-weight="700" fill="var(--foreground, #111)">Node A — Site</text>
+          <text x="606" y="56" text-anchor="middle" font-size="9.5" fill="var(--foreground, #111)" font-weight="600">Site Relay + Epoch Fence</text>
+          <text x="606" y="70" text-anchor="middle" font-size="8.8" fill="var(--muted-foreground, #666)">Follows home deploys</text>
+          <text x="606" y="94" text-anchor="middle" font-size="9.5" fill="var(--foreground, #111)" font-weight="600">Placed User &amp; Service VMs</text>
+          <text x="606" y="108" text-anchor="middle" font-size="8.8" fill="var(--muted-foreground, #666)">siterelay allowlist</text>
+          <text x="606" y="132" text-anchor="middle" font-size="9.5" fill="var(--success, #16a34a)" font-weight="600">Off-Host S3 Restic Backup</text>
+          <text x="606" y="146" text-anchor="middle" font-size="8.8" fill="var(--muted-foreground, #666)">Daily backup + 6h freshness</text>
+        </svg>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="card-hd"><h2 class="card-title">Governing Docs Atlas</h2></div>
+        <div class="doc-item"><span class="doc-path">AGENTS.md</span><span class="muted">Operating contract &amp; P0 gate</span></div>
+        <div class="doc-item"><span class="doc-path">docs/definitions/choir-campaign.md</span><span class="muted">Live missions (/goal)</span></div>
+        <div class="doc-item"><span class="doc-path">docs/big-picture.md</span><span class="muted">The plan &amp; principles</span></div>
+        <div class="doc-item"><span class="doc-path">docs/system-map.md</span><span class="muted">Read first after compaction</span></div>
+        <div class="doc-item"><span class="doc-path">docs/current-architecture.md</span><span class="muted">What is actually built</span></div>
+        <div class="doc-item"><span class="doc-path">docs/choir-doctrine.md</span><span class="muted">Normative architecture</span></div>
+        <div class="doc-item"><span class="doc-path">docs/learning-engine.md</span><span class="muted">Four-stroke learning rules</span></div>
+        <div class="doc-item"><span class="doc-path">docs/design/world-machine-spec-2026-12-10.md</span><span class="muted">Hypergraph &amp; Laws L1–L9</span></div>
+        <div class="doc-item"><span class="doc-path">docs/design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md</span><span class="muted">Texture as agent context</span></div>
+        <div class="doc-item"><span class="doc-path">docs/changes/</span><span class="muted">Per-feature changelog</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><h2 class="card-title">Hard Facts &amp; Guardrails</h2></div>
+        <table>
+          <tbody>
+            <tr><td><strong>S3 Cold Tier (K11)</strong></td><td>5,066 tape-segs (136.4 GB) + 16.35M receipts tiered; PG table 30 GB → 4 GB.</td></tr>
+            <tr><td><strong>Live Paper Gate</strong></td><td><span class="mono">scripts/check-live-paper-health</span> after every deploy &amp; min-7 sweep.</td></tr>
+            <tr><td><strong>Token Policy</strong></td><td>Free-tier primary, paid backup only; 0 invented call limits (learned pacer only).</td></tr>
+            <tr><td><strong>webxtract Bench</strong></td><td>55 real <span class="mono">html1+</span> Choir URLs: 9.36 ms median, -48% boilerplate, 85% title, 82% date.</td></tr>
+            <tr><td><strong>Mac Hygiene</strong></td><td>291 GiB free (+169 GiB reclaimed); iOS 27.3 slim simulators only; 1 Mac build lock.</td></tr>
+            <tr><td><strong>Exact Prototype</strong></td><td>This HTML page is a prototype for future Choir-desk Exact Textures.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+const STATIONS = [
+  {
+    id: 'K9', lvl: 'Level 0', cat: 'core', status: 'Consolidating', badge: 'b-warn',
+    name: 'World-Machine Learning Engine & One-System Core',
+    summary: '4-stroke hypergraph learning + tonight\'s Slices 1a–5 Paper consolidation.',
+    done: 'WM0/1/4 proved; K9/K15 beats & prominence (7cc8e2d1f); OOM rescue (b98274107); P0 health gate (d5516f593); zero-rescan emergent beats + readConns=12 (015cc0a6c); Slice 1a indexed trajectory runs + write-gen story cache (b427430de, deploying).',
+    inflight: 'Slice 1b detached SnapshotCache (Sonnet 5.6) & Slice 2 event_layer L9 + neighbor recall + shadow router + wm_bundle batch (DeepSeek).',
+    next: 'Prove Slice 1a live past min-10, train 1b+2, ship Slice 3 single capture_router + 1-source host search, delete legacy routers (Slice 4), port webxtract Go html2+ (Slice 5), score 7-day lane-CI on Dec 24.'
+  },
+  {
+    id: 'K19', lvl: 'Level 1', cat: 'core', status: 'Active', badge: 'b-warn',
+    name: 'Textures ARE Exact & Yaegi RLM',
+    summary: 'T0–T5, BlockFigure, SQLite readDB + cursor cache, v2 beat index landed.',
+    done: 'T0–T4 native Exact & web v2 blocks; M2 Research REPL 24.0.0 + BlockFigure (9b96ec274); T5 recursive beat.spawn RLM & deskprotocol 25.0.0 (79da54363); readDB + O(1) inbox cursor (da886f7dd); WAL actor-log read pool (868fc6020).',
+    inflight: 'Slice 1a/1b/2 Paper VM stability & router unification.',
+    next: 'Deterministic ProduceBeatIndexAt on material revisions, extend WriteV2 to story Textures, Yaegi–Exact TextureCheck bridge.'
+  },
+  {
+    id: 'K18', lvl: 'Level 2', cat: 'surfaces', status: 'v1.1 Live', badge: 'b-ok',
+    name: 'Autoradio Gzhel, Chat & Scripta Unification',
+    summary: 'Autoradio 1 v1.1 LIVE on App Store; 1.2/1.3 slices & Wave 6A/6B landed.',
+    done: 'v1.1 live on App Store; 1.1 PiP visual-guard + one-tap YouTube autoplay/PiP (b1caa7786 + f11221a59); M3 unfolding transclusion + 3-mode chat; G2b reprompt; Takes Report/Block; Magazine (?section=opinion live 1.60s); Wave 6A /api/chat/* (be2379aae); Wave 6B W0 Exact WIMP (7c522c545).',
+    inflight: 'Waiting for Paper consolidation + morning QA.',
+    next: 'Owner QA pass, TestFlight 1.2 archive, G3 mobile chat loop, G4 hybrid-encrypted Matrix chat VMs.'
+  },
+  {
+    id: 'K21', lvl: 'Level 3', cat: 'surfaces', status: 'O1–O4 Landed', badge: 'b-ok',
+    name: 'Free Tier & Onboarding (Autoradio 1.4)',
+    summary: 'All 4 stations (no-VM split, device-aware models, signed-out voice, survey) landed.',
+    done: 'O1 free-tier no-cloud-VM host admission split (c0d4f149a); O2 device-aware model selection & storage headroom (889b502c5); O3 signed-out local voice turns & public-paper retrieval (17860f959, 162 SwiftPM tests); O4 Exact Texture survey & state carry (f9cc43e6c).',
+    inflight: 'Ready for live verification.',
+    next: 'Staging zero-VM sign-up drill + slim-simulator cold onboarding QA tour.'
+  },
+  {
+    id: 'K15', lvl: 'Level 0', cat: 'core', status: 'Working', badge: 'b-info',
+    name: 'Sparse Adaptive Beats & Sandbox Code Reporting',
+    summary: 'Sparse beat lifecycle, GitHub provider, oss-reporter & zero-rescan promotion landed.',
+    done: 'Sparse beat lifecycle, github_repo provider, oss-reporter desk, Store B capture-entity bridge (7cc8e2d1f), zero-rescan emergent beat promotion (015cc0a6c).',
+    inflight: 'Waiting on Slices 1–3 for sustained Paper throughput.',
+    next: 'Observe non-zero live beat promotions & deterministic beat v2 revisions on Paper and d@e.'
+  },
+  {
+    id: 'K14', lvl: 'Level 1', cat: 'core', status: 'Working', badge: 'b-info',
+    name: 'Autoradio Four-Stroke Desk & Listener Learning',
+    summary: 'Listener feedback mirror into K9 landed; desk promotion & clip learning next.',
+    done: 'Mirror of desk:autoradio events into listener K9 hypergraph (0f9616f8e); G2b server learned reprompt policy (c3b1db8f7); Wave 6A /api/chat/* routes (be2379aae).',
+    inflight: 'Depends on Level 0/1 stability.',
+    next: 'Promote autoradio from 2-route manifest to full four-stroke desk (R1) + clip-length/skip learning.'
+  },
+  {
+    id: 'K17', lvl: 'Level 1–2', cat: 'surfaces', status: 'Live on N365', badge: 'b-ok',
+    name: 'Kobo N365 Physical Newspaper & Thin Autoradio',
+    summary: 'Newspaper Mode V1 live on Kobo N365; S0/S2 live on staging.',
+    done: 'S0 fresh-first ranking (67ce8fae5), S2 /api/autoradio/thin/* + speechcache (7ee91f68d), HTML story attrs (cf7c9835d), kobo-choir Newspaper Mode V1 with 5-slot bar & swipe paging on N365.',
+    inflight: 'Paused behind platform consolidation.',
+    next: 'S3 on-device server speech playback, /thin/queue paging + ETag/304, V0 clip relocation.'
+  },
+  {
+    id: 'K13', lvl: 'Level 2–3', cat: 'surfaces', status: 'Working', badge: 'b-info',
+    name: 'Exact 3, Persistent Metal Simplex & Local Voice',
+    summary: 'Persistent simplex.bin & O2/O3 local voice landed; Exact 3 runtime cutover open.',
+    done: 'Continuous persistent Metal Simplex (simplex.bin); O2 device-aware model selection; O3 signed-out local voice turns.',
+    inflight: 'Android remains parked until marketing readiness.',
+    next: 'Exact 3 runtime boundary cutover on iOS + Web.'
+  },
+  {
+    id: 'K16', lvl: 'Level 2/4', cat: 'media', status: 'Images Live', badge: 'b-ok',
+    name: 'Image Corpus & Automated Media Team',
+    summary: '60/60 front stories illustrated live via Wikimedia Commons + gpt-6-luna.',
+    done: 'Gateway image pool, corpusd backfill (2928cdf12), Slice A Wikimedia Commons sourcing + visible web/Autoradio captions (3ed077fd7), M2 Wikidata/Commons entity visuals (9b96ec274).',
+    inflight: 'Distribution drafts held behind owner approval act & DISTRIBUTION_* creds.',
+    next: 'January dogfood track: automated outbound comms + 24/7 broadcast stream marketing.'
+  },
+  {
+    id: 'K20', lvl: 'Level 4', cat: 'media', status: 'C1 Live', badge: 'b-ok',
+    name: 'Autocapital (Compute & Source Credits)',
+    summary: 'C1 shadow metering live on Node B (87/87 exact match, 0 errors, 0 payouts).',
+    done: 'autocapital_shadow_meter in control DB, podcastworker hook, pure attribution engine, autocapital-shadow-report CLI (18bfa7b36).',
+    inflight: 'Accumulating live shadow rows on Node B.',
+    next: 'Run trailing-epoch top-20 report for owner reading; C2/C3 wait on C1 numbers + counsel.'
+  }
+];
+
+function renderStations(filter) {
+  const grid = document.getElementById('station-grid');
+  const rows = filter === 'all' ? STATIONS : STATIONS.filter(s => s.cat === filter);
+  grid.innerHTML = rows.map(s => `
+    <div class="st" data-id="${s.id}" tabindex="0" role="button" aria-expanded="false">
+      <div class="st-top">
+        <div><span class="st-id">${s.id}</span> <span class="muted" style="font-size:11px;">· ${s.lvl}</span></div>
+        <span class="badge ${s.badge}">${s.status}</span>
+      </div>
+      <div class="st-name">${s.name}</div>
+      <p class="st-line">${s.summary}</p>
+      <div class="st-more">
+        <div class="st-kv"><strong>Done / Live:</strong> ${s.done}</div>
+        <div class="st-kv"><strong>In flight:</strong> ${s.inflight}</div>
+        <div class="st-kv"><strong>Next:</strong> ${s.next}</div>
+      </div>
+    </div>
+  `).join('');
+  grid.querySelectorAll('.st').forEach(el => {
+    const toggle = () => {
+      const open = el.classList.toggle('expanded');
+      el.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+    el.addEventListener('click', toggle);
+    el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+  });
+}
+
+renderStations('all');
+
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.tab;
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      b.classList.toggle('active', b === btn);
+      b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
+    });
+    document.querySelectorAll('.panel').forEach(p => {
+      p.classList.toggle('active', p.id === 'tab-' + id);
+    });
+  });
+});
+
+document.querySelectorAll('#station-filters .pill').forEach(pill => {
+  pill.addEventListener('click', () => {
+    document.querySelectorAll('#station-filters .pill').forEach(p => p.classList.toggle('active', p === pill));
+    renderStations(pill.dataset.filter);
+  });
+});
+
+document.querySelectorAll('#arch-toggle .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#arch-toggle .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+    const v = btn.dataset.view;
+    document.getElementById('arch-after').style.display = v === 'after' ? 'block' : 'none';
+    document.getElementById('arch-before').style.display = v === 'before' ? 'block' : 'none';
+  });
+});
+</script>
+</body>
+</html>

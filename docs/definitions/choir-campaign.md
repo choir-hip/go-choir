@@ -15,7 +15,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine (WM0-WM8) across one shared hypergraph primitive, bundled REPL strokes, Choir lane-CI + Methods live feedback, capture local-region compression, hierarchical Autopaper newsroom with multi-horizon prominence and Choir self-citation, and personal privacy / anonymous aggregate seam. Supersedes K7/K8 and the 4 parked Dec 9 SPINE.v3 lanes. As of 2026-12-21: WM0/WM1/WM4 proved; 7-day lane-CI clock armed and running on d@e (to 2026-12-24T04:02:10Z); K9/K15 live beat surprises/emergence, Store B capture-entity bridge, and platform-only prominence writes landed & deployed (`7cc8e2d1f`, Main CI `50894715413`); Capture Desk cutover & reversible legacy task supersede landed & deployed (`cb4a68cc4`, Main CI `50910008918`); SQLite `readDB` + O(1) `rlm_inbox_cursor` cache landed & deployed (`da886f7dd`, Main CI `50920850270`). Next: observe live d@e/paper beat/prominence counts and score the 7-day lane-CI clock on Dec 24.'
+    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine (WM0-WM8) across one shared hypergraph primitive, bundled REPL strokes, Choir lane-CI + Methods live feedback, capture local-region compression, hierarchical Autopaper newsroom with multi-horizon prominence and Choir self-citation, and personal privacy / anonymous aggregate seam. Supersedes K7/K8 and the 4 parked Dec 9 SPINE.v3 lanes. As of 2026-12-22 (`b427430de`): WM0/WM1/WM4 proved; 7-day lane-CI clock armed on d@e (to 2026-12-24T04:02:10Z); K9/K15 beats/entities/prominence (`7cc8e2d1f`), SQLite `readDB` + O(1) `rlm_inbox_cursor` (`da886f7dd`), Paper OOM rescue (`b98274107`), zero-rescan emergent beat promotion + `readConns=12` (`015cc0a6c`), and indexed trajectory run lookups + write-gen story-index cache (`b427430de`) all landed. In flight: One-System platform consolidation (Slice 1b `SnapshotCache` detached/write-through + Slice 2 `event_layer.go` strict Law L9/neighbor recall/shadow router + Slice 3 single `capture_router.go` + 1-source host search + Slice 4 legacy router deletion + Slice 5 `webxtract` pure-Go `html2+`). Next: prove Slice 1a live past min-10, train 1b+2, then score 7-day lane-CI on Dec 24.'
   - id: K13
     path: docs/definitions/choir-exact3-simplex-local-autoradio-2026-12-19.md
     readiness: executable
@@ -45,13 +45,13 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autoradio UX primitives and Scripta unification. G1 (`12891f7c2`), G2a (`2269af8a8`), compact upward chat bar, scrollable headings + full-screen reading (`f22702d62`), `ClipLocator` DAI shift (`f047f9460`), Slice A story images (`3ed077fd7`), 1.1 polish + visual stage (`db46fdf43`), M3 unfolding transclusion & 3-mode chat (`3cf677235`), G2b server learned reprompt policy (`c3b1db8f7`, RED, live 401 auth verified), Takes Apple 1.2 UGC Report & Block backend + shared Exact UI (`7af87cc90`, `bb579581b`), and 1.3 Magazine (`section=opinion`, `9967fc13f` + `3d252900b` + `e06f19758`, proved live HTTP 200 in 1.60s with `responds_to`) are all LANDED on `origin/main` with zero non-voice native growth (30 files / 2,760 lines / 12 names; iPhone app compiled cleanly at `17860f959`, 2,982 Bun tests pass). Next: TestFlight 1.2 release archive when owner is ready, G3 cloud desk loop, and 1.3 hybrid-encrypted Matrix chat (G4).'
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Autoradio UX primitives and Scripta unification. Autoradio 1 v1.1 LANDED on the App Store (2026-12-21); immediate 1.1 QA fixes (hide PiP on visual-less segments + one-tap YouTube autoplay/PiP UX, `b1caa7786` + `f11221a59`) are landed on `origin/main`. Also LANDED: G1 (`12891f7c2`), G2a (`2269af8a8`), scrollable headings + full-screen reading (`f22702d62`), `ClipLocator` DAI shift (`f047f9460`), Slice A story images (`3ed077fd7`), 1.1 polish + visual stage (`db46fdf43`), M3 unfolding transclusion & 3-mode chat (`3cf677235`), G2b server reprompt (`c3b1db8f7`, RED), Takes Apple 1.2 Report/Block (`7af87cc90`, `bb579581b`), 1.3 Magazine (`9967fc13f` + `3d252900b` + `e06f19758`, live HTTP 200 1.60s), Wave 6A G3 server multi-agent chat routes `/api/chat/*` + `SubmitPromptBar` (`be2379aae`, RED, deployed), and Wave 6B `choir.news` Exact Web WIMP W0 (`7c522c545`, deployed) with zero non-voice native growth (30 files / 2,760 lines / 12 names). Next: owner morning QA + TestFlight 1.2 archive, G3 mobile client loop, and 1.3 hybrid-encrypted Matrix chat (G4).'
   - id: K19
     path: docs/definitions/choir-textures-exact-yaegi-rlm-2026-12-20.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Textures ARE Exact and the Go RLM / Yaegi doubled down. T0 (`71da8a1c2`), T1 (`96996d703`), T2 (`50c9da6a1`), T3 (`051ba0b5b`, RED), T4 (`ddb5f04ed`), M2 Wikidata/Commons entity visuals + Research REPL `24.0.0` + `BlockFigure` (`9b96ec274`), Capture Desk cutover & atomic legacy task supersede (`cb4a68cc4`, RED), T5 recursive `beat.spawn` RLM & live `choir.texture_doc.v2` beat index (`79da54363` + `4904d0323`, RED, `deskprotocol` `25.0.0`), and SQLite `readDB` + O(1) write-through `rlm_inbox_cursor` cache (`da886f7dd`, eliminating the 20,646-row / 3.5s write-pool stall) are ALL LANDED on `origin/main` and deployed to staging (Node B + Node A). Next: observe live d@e/staging beat v2 revision + `write_pool` wait drop, and wire Yaegi-Exact `TextureCheck`.'
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Textures ARE Exact and the Go RLM / Yaegi doubled down. T0 (`71da8a1c2`), T1 (`96996d703`), T2 (`50c9da6a1`), T3 (`051ba0b5b`, RED), T4 (`ddb5f04ed`), M2 Wikidata/Commons entity visuals + Research REPL `24.0.0` + `BlockFigure` (`9b96ec274`), T5 recursive `beat.spawn` RLM & live `choir.texture_doc.v2` beat index (`79da54363` + `4904d0323`, RED, `deskprotocol` `25.0.0`), SQLite `readDB` + O(1) `rlm_inbox_cursor` (`da886f7dd`), Paper OOM/intake rescue (`b98274107`, RED), WAL read-pool actor log (`868fc6020`), P0 live paper health gate (`d5516f593`), zero-rescan emergent beats + `readConns=12` (`015cc0a6c`), and indexed trajectory run lookups + write-gen story-index cache (`b427430de`, deploying) are ALL LANDED. Note: premature Capture Desk flip (`cb4a68cc4`) was safely rolled back to live intake in `b98274107` while we consolidate onto ONE optimal router (`event_layer.go` + `capture_router.go` + `webxtract html2+`). Next: finish Slices 1b–5, wire deterministic `ProduceBeatIndexAt` + v2 story Textures, and Yaegi-Exact `TextureCheck`.'
   - id: K20
     path: docs/definitions/choir-autocapital-compute-source-credits-2026-12-20.md
     readiness: executable
@@ -71,23 +71,23 @@ metamission:
     depends_on: []
     note: 'ACTIVE OVERNIGHT MISSION (owner, 2026-12-20): make the Kobo N365 as useful as possible with Choir, Autopaper-first as a physical newspaper. S0 (fresh-first ranking `67ce8fae5`), S2 (thin-client `/api/autoradio/thin/*` + `internal/speechcache` `7ee91f68d`), and HTML story attrs (`cf7c9835d`) are LIVE on staging. Kobo N365 (`yusefmosiah/oboe` `2485bd374`, deployed & running on N365 with custom `kobod` and auto-update disabled): Newspaper Mode V1 with inline links, 5-slot persistent bottom bar (`Prev|Stories|Related|Radio|Next`), horizontal swipe paging & back gesture, and `/thin/programme` Autoradio view. Still open on S3: on-device server speech playback, `/thin/queue` paging + ETag/304, and V0 clip relocation. Level 1/2.'
 start:
-  captured_at: 2026-12-21T12:48Z
+  captured_at: 2026-12-22T05:15Z
   source:
-    canonical_ref: origin/main ddb5f04ed
-    deploy_identity: 'staging serving ddb5f04ede193748dd95bce4337d6aa16c59e9c1 (activated 2026-12-21T12:45:47Z, Main CI 50801518831, Deploy to Staging Node B 156780963702 green); live Texture v2 bundle HTTP 200 (324,522 B); 59/60 front stories illustrated (78 ready corpus items, 0 failures)'
+    canonical_ref: origin/main b427430de
+    deploy_identity: 'staging (Node B + Node A) serving 230bc37c4 (Main CI 50970913800 green; P0 paper-liveness-probe live on Node B); Slice 1a b427430de (indexed trajectory run lookups + write-gen story-index cache) landed on origin/main and deploying via Main CI 50978750578'
   what_is_true_now:
-  - Autoradio 1 is on the App Store (approved 2026-11-25) and has no users yet; Build 22 `1.1 (509046)` is the latest TestFlight baseline, with scrollable headings (`f22702d62`), ClipLocator DAI shift (`f047f9460`), and Pure Exact story images (`3ed077fd7`) landed on `origin/main` for the next 1.1 build.
-  - 'Correction, 2026-12-01: docs/big-picture.md is the plan on the owner''s word, replacing the roadmap, ACTIVE.md and the mission graph; the owner will revise it. Its version table is an order of emphasis and a map of what needs what, not a calendar.'
-  - 'Live missions on 2026-12-21: K9 (the world-machine learning engine), K13-K16 (the 2026-12-19 parallel tracks), K17 (Kobo N365) and K18-K20 (the 2026-12-20 tracks), coordinated under the 2026-12-21 Dec-Feb horizon in docs/big-picture.md. K10-K12 are complete and graduated into docs/changes/2026-12-20-campaign-advancement-and-rename.md.'
-  - 'Resolved live on 2026-12-21: Image Corpus is now live with 60/60 front stories illustrated (73 ready attachments, 0 failures) and Wikimedia Commons sourcing + web/Autoradio rendering deployed at 3ed077fd7; K19 T0 management queue slot/lane fix (`71da8a1c2`) and T1 cell telemetry (`96996d703`) are live on the paper VM. Distribution drafts still await owner approval act and `DISTRIBUTION_*` credentials (January dogfood track).'
-  - 'Measured on 2026-11-27 (not re-measured): a landing takes 12.9 minutes at the median from push to staging serving it, the wait between queued lanes is a convention the deploy does not need, and the time before the push is recorded nowhere.'
+  - Autoradio 1 v1.1 LANDED on the App Store (2026-12-21); 1.1 QA fixes for PiP visual-guard and one-tap YouTube autoplay/PiP (`b1caa7786` + `f11221a59`) plus 1.2/1.3/1.4 Exact features are landed on `origin/main` with the native ceiling unchanged at 30 files / 2,760 lines / 12 names.
+  - 'P0 Live Paper Health Gate is live (`d5516f593`, 2026-12-21): `scripts/paper-liveness-probe.py` (anchored Firecracker boot banner, OOM/publish_stale/health_unhealthy/disk_critical/inference_quiet) runs in `node-b-host-alerts` and `scripts/check-live-paper-health` gates every deploy and feature wave.'
+  - 'One-System Consolidation Sprint active (2026-12-22, guided by Opus 5.6 + GPT-6.3 Astra reviews and live Paper VM traces): retire the 3 overlapping half-built capture routers (`intake_labels`, `arrival_task`/`management_task`, single-entity attach) and consolidate onto ONE pipeline: `webxtract` pure-Go `html2+` -> Store B (`capture_ready.go`) -> `event_layer.go` (strict Law L9 + unmapped neighbor recall + 1-source host corroboration search) -> `capture_router.go` -> Texture/Beat RLMs.'
+  - 'Claude 5.6 defaults landed (`bf24bfc61`, deployed); Mac disk reclaimed from 122 GiB to 291 GiB free (only iOS 27.3 simulators kept); free-tier models remain primary with paid providers as backup only.'
+  - 'Live missions on 2026-12-22: K9 (world-machine learning engine & platform consolidation), K13-K16 (Dec 19 tracks), K17 (Kobo N365), K18-K20 (Dec 20 tracks), and K21 (Free Tier & Onboarding, O1-O4 landed), coordinated under docs/big-picture.md.'
   worktrees:
-  - path: .lane/trees/big-picture
+  - path: .lane/trees/docs-campaign-and-html-surfaces
     status: clean
     class: goal_candidate
     owner: the lead of this session
     touch: goal_owned
-    recovery: lane rm big-picture after it lands
+    recovery: lane rm docs-campaign-and-html-surfaces after it lands
   - path: every other lane under .lane/trees
     status: unknown
     class: other_agent_wip
@@ -135,6 +135,14 @@ decisions_for_the_owner:
   options: as drafted; move the vault and backups later; other
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
+- on: 2026-12-22
+  decision: One Optimal System platform consolidation, 1-source host corroboration search, pre-Jev webxtract extraction, free-tier token discipline, model routing, and interactive HTML architecture/campaign surfaces
+  said: '"The overlapping half built systems need to GO! One optimal system replaces it. Let''s make architectural diagrams of the whole system, that''s a good way to do it. Indeed, we should make html pages for this. Not just markdown. This is the kind of content which should eventually be made by the choir desk as exact textures." Also: "I don''t want to expand spend rn. Let''s stay with paid as backup for now. Expanding our token budget should be separate from the architectural upgrades. But yes let''s go with capture desk and story/beat routing"; "Yea do quick offline benchmark [of taehnkim/webxtract], and Yes we should do web search for events with 1 source"; "We should really focus on clean smart architecture. We can use opus low and gpt 6.3 Astra low for more architectural design thinking as needed. And you, neon high, are also good for design. Sonnet and DeepSeek better for review and implementation."'
+  read_as: 'Dedicate the 2026-12-22 overnight sprint to platform architecture consolidation (Slices 1a-5) before returning to app QA: (1) eliminate Paper VM SQLite scan storms (1a indexed trajectory runs + write-gen story-index cache; 1b detached write-through SnapshotCache), (2) upgrade `event_layer.go` as the single event router (strict Law L9 PublisherKey, unmapped neighbor recall in the same Jev call, shadow routing, batched `wm_bundle` commits), (3) cut capture routing over to `capture_router.go` backed by Store B `capture_ready.go` plus 1 crash-safe loop-proof host web search per promising single-outlet event (zero LLM session) and widen Texture lane, (4) delete competing legacy routers (`intake_labels`, `intake_job`, `arrival_task`, intake `management_tasks`) while preserving replay decoders, (5) port MIT `taehnkim/webxtract` (`tiny.bin`) to pure no-cgo Go (`html2+`, benchmarked at 9.36 ms median and 48% boilerplate stripped on 55 live Choir captures) feeding Store B vectors/BM25/`entitytext`/`event_layer`, plus deterministic `ProduceBeatIndex` and v2 story Textures. Free-tier models stay primary with paid providers as backup only. Architecture/campaign HTML surfaces live in `docs/design/` as prototypes for future Choir-desk Exact Textures.'
+- on: 2026-12-21
+  decision: P0 Live Paper Health Gate, Claude 5.6 defaults, tech-reporter skill variant, and Mac cleanup (iOS 27.3 only, drop legacy mike)
+  said: '"We should learn from this. We need better health checks. And if such a broken deploy were to happen again, we should notice asap, investigate and fix automatically as P0 interrupting continued feature development." Also: "Claude 5.6 came out, so sonnet and opus should use 5.6 now"; "Drop Mike. We renamed it to scripta so that stuff is old. Be aggressive with deletion within reason"; "keep the latest 27.3 [simulators] only"; "i want another variant of reporter, tech-reporter ... which focuses on software architecture and the why and how of design and implementation."'
+  read_as: 'Codified in AGENTS.md and landed in `d5516f593` (P0 live paper health probe + host alerts + `scripts/check-live-paper-health` deploy-interrupt rule) and `bf24bfc61` (Claude Sonnet/Opus 5.6 defaults across AGENTS.md, Nix gateway relay, `anthropic_relay`, `claudedelegate`). Mac reclaimed +169 GiB (122 -> 291 GiB free) with only iOS 27.3 slim simulators kept.'
 - on: 2026-12-21
   decision: 10-day finish-strong 4-version cadence (1.2-1.5), dedicated Free Tier & Onboarding mission (K21), and App Store Exact visual-stage boundary
   said: '"10 days of 2026 remain. Goal: Finish Strong. ... I want 2 versions per week. With 1.3, we launch ready. 1.2 is paper & radio. 1.3 is takes & publishing. Onboarding needed too. 1.4, onboarding. 1.5: visual radio. ... Ahh, we should make our free tier its own mission. Well, combine it with onboarding since both heavily involve selecting the right on-device models. And let''s review the App Store rules again. I think we can ship visual radio in app even with visuals made by exact. What we won''t do is ship novel appagents without app review."'
@@ -207,9 +215,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'Completed Waves 1-5 of the 10-day finish-strong Dec 21-31 campaign (`origin/main` at `17860f959`): Autoradio 1 v1.1 (Build 510786) WAITING_FOR_REVIEW; 1.2 core (M1 K9/K15 beats/entities/prominence `7cc8e2d1f`, M2 Wikidata/Commons entity visuals + Research REPL `24.0.0` + `BlockFigure` `9b96ec274`, M3 unfolding transclusion & 3-mode chat `3cf677235` + G2b server reprompt `c3b1db8f7`, M4 Rothko Fields + WIMP spike, Capture Desk cutover & atomic legacy task supersede `cb4a68cc4`, K19 T5 recursive `beat.spawn` RLM `79da54363`/`4904d0323`, SQLite `readDB` + O(1) `rlm_inbox_cursor` cache `da886f7dd`), 1.3 Takes Report/Block (`7af87cc90`/`bb579581b`), 1.3 Magazine (`9967fc13f` + `?section=opinion` `MATERIALIZED` CTE SQL fix `3d252900b`/`e06f19758` proved live HTTP 200 in 1.60s + export HTML SEO `ca9850bc0` proved live), and ALL FOUR stations of K21 Free Tier & Onboarding (`O1` `c0d4f149a`, `O2` `889b502c5`, `O3` `17860f959`, `O4` `f9cc43e6c`) are LANDED, deployed on Node B + Node A (through `e06f19758`), and verified with real iPhone compilation (`17860f959`, 137s, 2,982 Bun tests, 30/2,760/12 native ceiling unchanged).'
-  source_ref: origin/main 17860f959
-  deploy_identity: 'staging (Node B + Node A) serving e06f19758 (Main CI 50924793658, Deploy 157205864930 green; live staging proofs: ?section=opinion HTTP 200 in 1.60s with responds_to, export HTML canonical/OG/Twitter tags live, Takes/reprompt/compute auth boundaries 401 verified, front HTTP 200 0.37s); mobile-only K21 O3 at 17860f959 (iPhone compiled ok 137s, CI 50924832460 green); Autoradio 1 v1.1 Build 510786 WAITING_FOR_REVIEW on App Store Connect.'
+  slice: 'One-System Platform Consolidation & P0 Paper Stability Sprint (`origin/main` at `b427430de`). Landed & deployed since 17860f959: Paper OOM/telemetry/intake rescue (`b98274107`, RED), WAL read-pool actor log (`868fc6020`), Claude 5.6 defaults (`bf24bfc61`), Autoradio 1.1 PiP/YouTube UX fixes (`b1caa7786` + `f11221a59`), Wave 6B `choir.news` Exact Web WIMP W0 (`7c522c545`), P0 Live Paper Health Gate + Node B host alerts (`d5516f593`, proved live), zero-rescan emergent beats + `readConns=12` (`015cc0a6c`), Wave 6A K18 G3 multi-agent chat routes `/api/chat/*` + `SubmitPromptBar` (`be2379aae`, RED), and Slice 1a indexed trajectory run lookups + write-gen story-index cache (`b427430de`, deploying now via Main CI `50978750578`). Autoradio 1 v1.1 LANDED on App Store; Mac reclaimed to 291 GiB free; Opus 5.6 + GPT-6.3 Astra architecture reviews and 55-capture `webxtract` offline benchmark complete. Slices 1b (Sonnet 5.6) and 2 (DeepSeek) building in parallel.'
+  source_ref: origin/main b427430de
+  deploy_identity: 'staging (Node B + Node A) serving 230bc37c4 (Main CI 50970913800 green; P0 paper-liveness-probe live on Node B); Slice 1a b427430de (Main CI 50978750578) deploying to staging now; Autoradio 1 v1.1 LIVE on App Store.'
   candidate:
     id: none
     state: none
@@ -219,26 +227,26 @@ now:
     scope: []
   conjecture:
     id: K-C1
-    calibration_claim: 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci
-    claim: see K9 (WM-1, claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci) and the K13-K20 station conjectures; this campaign file makes no separate claim of its own
-    test: the K9 and K13-K20 station proofs
+    calibration_claim: 20261222T0448Z-paper-trajectory-run-and-story-index-cache-clears-stall
+    claim: see K9 (WM-1, claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci), Slice 1a live Paper health proof (claim 20261222T0448Z), and the K13-K21 station conjectures; this campaign file makes no separate claim of its own
+    test: scripts/check-live-paper-health past minute 10 on b427430de plus the K9 and K13-K21 station proofs
     edge: independence
-    delta_o: one verified phase at a time with real receipts before locking the next; a station is not called live until its live counts are non-zero
+    delta_o: one verified phase at a time with real receipts before locking the next; a station is not called live until its live counts are non-zero and scripts/check-live-paper-health exits 0
     scope_if_supported: none of its own
     status: active
     evidence_refs: []
   decision:
-    what: 'Campaign active list is K9 plus parallel tracks K13-K21 arranged in abstraction levels 0-4 and coordinated under the 2026-12-21 10-day 4-version finish-strong cadence (1.1 submitted -> 1.2 Paper/Radio/Living Textures -> 1.3 Takes/Magazine/Encrypted Chat -> 1.4 K21 Free Tier & Onboarding -> 1.5 Visual Radio & Choir-in-Choir) and the Dec-Feb horizon. Under Apple 2.5.2/4.7, DPLA 3.3.1(B), and Google Play rules, editorial Exact Textures and Visual Radio Exact visuals ship OTA (native declarative + zero-bridge sandboxed WebView stage), while novel AppAgents require App Review. Computational cinematography lives inside Autoradio (no separate "Autovision" product surface). K10-K12 complete and graduated; Android parked until marketing readiness.'
+    what: 'Campaign active list is K9 plus parallel tracks K13-K21 arranged in abstraction levels 0-4, governed by the P0 Live Paper Health Gate (`d5516f593`) and tonight''s One-System Platform Consolidation ruling (retire overlapping capture routers onto `webxtract html2+` -> Store B `capture_ready.go` -> `event_layer.go` + 1-source host search -> `capture_router.go` -> Texture/Beat RLMs; free-tier models primary with paid backup). Coordinated with the 10-day 1.2-1.5 App Store cadence and Dec-Feb horizon in docs/big-picture.md.'
     kind: architecture
     status: settled
     evidence_ref: docs/big-picture.md
-    owner_ratification_ref: owner rulings 2026-12-19, 2026-12-20, and 2026-12-21 (10-day 4-version cadence, K21 Free Tier & Onboarding, App Store Exact visual-stage boundary)
+    owner_ratification_ref: owner rulings 2026-12-19, 2026-12-20, 2026-12-21, and 2026-12-22 (One Optimal System, 1-source search, webxtract, P0 health gate, free-tier discipline)
   belief:
-    believed_state: 'Autoradio 1 v1.1 (Build 510786) is WAITING_FOR_REVIEW on App Store Connect. All planned 1.2 core slices (Capture Desk cutover, K9/K15 beats/entities/prominence, entity visuals + Research REPL + BlockFigure, unfolding transclusion & 3-mode chat + G2b server reprompt, K19 T5 recursive beat.spawn RLM, SQLite readDB + O(1) inbox cursor cache, Rothko Fields + WIMP spike, export HTML SEO), 1.3 Takes Report/Block + Magazine (`?section=opinion` proved live HTTP 200 in 1.60s), and all four K21 Free Tier & Onboarding stations (`O1`-`O4`) are landed on `origin/main` (`17860f959`), deployed through `e06f19758`, and verified with real iPhone compilation (137s, 2,982 Bun tests, 30/2,760/12 native ceiling unchanged).'
-    main_uncertainty: 'Whether the armed 7-day K9 lane-CI window (to 2026-12-24) yields n >= 30 settled forecasts and >= 0.02 Brier improvement; real-device/slim-simulator memory peak for K21 O2-O4 cold onboarding; live paper-VM write_pool wait after `da886f7dd` + Capture Desk cutover; Apple holiday review turnaround on Dec 23-27.'
-    next_observation: 'Staging drill proofs for K21 O1 (free sign-up = 0 VMs) and Capture Desk / `da886f7dd` paper-VM `write_pool` wait telemetry, slim-simulator cold onboarding + Autoradio 1.2 TestFlight archive readiness, 1.3 hybrid-encrypted Matrix chat (G4), and K9 lane-CI scoring on Dec 24.'
-  blocker_or_risk: 'Device/simulator proofs for K21 O2-O4, Magazine, Takes Report/Block UI, and unfolding transclusion are still owed before cutting Autoradio 1.2/1.3/1.4 builds; Matrix service VMs (`nix/services/matrix-*.nix`) are built but not yet deployed; broadcast encoder hardware arrives in 1-2 weeks; Android stays parked.'
-  next_action: 'Run live staging drills (K21 O1 free-tier zero-VM registration, paper-VM write_pool/Capture Desk telemetry, d@e K19 T5 live v2 beat), run slim-simulator cold onboarding + 1.2 feature tour under the Mac build lock, advance 1.3 hybrid-encrypted Matrix chat (G4) + choir.news Exact WIMP slice W0/W1, and score K9 lane-CI on Dec 24.'
+    believed_state: 'Autoradio 1 v1.1 is LIVE on the App Store; 1.1 PiP/YouTube fixes (`b1caa7786`+`f11221a59`), all planned 1.2/1.3/1.4 Exact client & server slices (including Wave 6A `/api/chat/*` and Wave 6B W0 Exact WIMP), Claude 5.6 defaults (`bf24bfc61`), and the P0 live paper health gate (`d5516f593`) are landed on `origin/main` (`b427430de`). Slice 1a (`b427430de`) targets the exact Paper VM `store_stalled` hotspot (`ListLifecycleRunsByChannel` + uncached `PublishStoryIndex`) profiled on `230bc37c4`; Slices 1b (SnapshotCache) and 2 (`event_layer` L9 + neighbor recall + shadow router + `wm_bundle` batch) are building in parallel.'
+    main_uncertainty: 'Whether Slice 1a (`b427430de`) clears Paper VM `store_stalled` past minute 10 on its own or needs Slice 1b (`SnapshotCache`) too; whether Slice 2 shadow router proves `would_open + would_feed >= distinct stories published` with zero false merges before Slice 3 flips routing; whether K9 lane-CI hits >= 0.02 Brier improvement on Dec 24.'
+    next_observation: 'Run `scripts/check-live-paper-health` on `b427430de` immediately post-deploy and past minute 10 (settling claim 20261222T0448Z), then review/train/deploy Slices 1b + 2 and inspect live shadow-router logs before Slice 3.'
+  blocker_or_risk: 'Paper VM stability and single-router cutover (Slices 1a-3) gate resuming feature waves under the P0 Deploy-Interrupt Rule; device/simulator QA for 1.1 PiP/YouTube fixes, 1.2 unfolding transclusion/chat, 1.3 Takes/Magazine, and K21 O2-O4 cold onboarding waits for owner morning QA; Matrix VMs built not deployed; Android parked.'
+  next_action: '1) Prove Slice 1a (`b427430de`) live via `scripts/check-live-paper-health` and settle claim 20261222T0448Z; 2) review, train, and deploy Slices 1b + 2 and verify live shadow-router logs; 3) implement, 2-seat RED-review, d@e-prove, and deploy Slice 3 (`capture_router.go` + 1-source host search + `capture_ready.go`) + drain legacy `management_task` queue; 4) execute Slice 4 deletion sweep and Slice 5 (`webxtract` pure-Go `html2+` + deterministic `ProduceBeatIndex`/v2 story Textures); 5) return to morning QA & Autoradio 1.2 TestFlight archive.'
 receipts: []
 ---
 
@@ -308,33 +316,49 @@ Work that is being done and has a real next step, coordinated under the
 **December 2026 → February 2027 horizon** in [big-picture.md](../big-picture.md)
 and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md).
 
+- **K9 (Level 0), World-Machine Learning Engine & One-System Consolidation:**
+  [World-machine learning engine](choir-world-machine-learning-engine-2026-12-16.md).
+  WM0/WM1/WM4 proved; 7-day lane-CI clock armed on d@e (scores Dec 24);
+  K9/K15 beats/entities/prominence (`7cc8e2d1f`), Paper OOM rescue (`b98274107`),
+  P0 live paper health gate (`d5516f593`), zero-rescan emergent beats +
+  `readConns=12` (`015cc0a6c`), and Slice 1a indexed trajectory runs +
+  write-gen story-index cache (`b427430de`, deploying) landed. In flight:
+  Slices 1b–5 consolidating capture routing onto ONE pipeline (`webxtract html2+`
+  → Store B `capture_ready.go` → `event_layer.go` + 1-source host search →
+  `capture_router.go` → Texture/Beat RLMs) and deleting the competing legacy
+  routers.
 - **K16 (Level 2/4), Imagery and Automated Media Team:** [Image Corpus and Automated Media Team](choir-imagery-automated-media-team-2026-12-19.md).
-  Image Corpus is now **LIVE on staging** (`3ed077fd7`): gateway image pool
-  (`gpt-6-luna`), `corpusd` front-page backfill (`2928cdf12`), and Slice A
-  (Wikimedia Commons CC0/CC-BY/BY-SA real-image sourcing ahead of AI generation
-  + visible web & Autoradio article rendering and provenance captions) serve
-  `60/60` illustrated front stories (`73` ready attachments, `0` failures).
-  Distribution drafts remain gated behind owner approval and `DISTRIBUTION_*`
-  credentials for the January dogfood track.
+  Image Corpus is **LIVE on staging** (`3ed077fd7`): gateway image pool
+  (`gpt-6-luna`), `corpusd` front-page backfill (`2928cdf12`), Slice A
+  Wikimedia Commons sourcing + web/Autoradio rendering, and M2 Wikidata/Commons
+  entity visuals + `BlockFigure` (`9b96ec274`). Distribution drafts remain
+  gated behind owner approval and `DISTRIBUTION_*` credentials (January
+  dogfood track).
 - **K18 (Level 2), Autoradio:** [Gzhel surfaces, full-screen chat and Scripta unification](choir-autoradio-gzhel-chat-scripta-2026-12-20.md).
-  **G1** (`12891f7c2`), **G2a** (`2269af8a8`), scrollable Paper/story headings
-  and tap-to-toggle full-screen reading (`f22702d62`), `ClipLocator` DAI
-  file-growth shift (`f047f9460`), Slice A Pure Exact story images
-  (`3ed077fd7`), and Autoradio 1.1 Polish (`Imported documents` loading
-  skeleton + `Files` cache) & segment-paced Radio Visual Stage (`db46fdf43`,
-  Seat 2 Sonnet CLEAR, Main CI `50798076645`) are all landed on `origin/main`
-  with zero new native code; `qa-mac` verified ready at `ddb5f04ed` (`contract
-  build []`, 2,827 Bun + 16 Exact web + 46 SwiftPM tests pass). Next:
-  TestFlight Build 23 archive, G2b and G3 (both red).
+  **Autoradio 1 v1.1 LANDED on the App Store** (2026-12-21). Landed on
+  `origin/main` since v1.1: 1.1 PiP visual-guard + one-tap YouTube autoplay/PiP
+  (`b1caa7786` + `f11221a59`), M3 unfolding transclusion & 3-mode chat
+  (`3cf677235`), G2b server learned reprompt (`c3b1db8f7`, RED), Takes Apple
+  1.2 Report/Block (`7af87cc90`, `bb579581b`), 1.3 Magazine (`9967fc13f` +
+  `3d252900b` + `e06f19758`, live HTTP 200 1.60s), Wave 6A G3 multi-agent chat
+  routes `/api/chat/*` + `SubmitPromptBar` (`be2379aae`, RED), and Wave 6B
+  `choir.news` Exact Web WIMP W0 (`7c522c545`) — all with zero non-voice native
+  growth (30 files / 2,760 lines / 12 names). Next: morning QA + TestFlight 1.2
+  archive, G3 mobile client loop, and 1.3 hybrid-encrypted Matrix chat (G4).
 - **K19 (Level 1), Autopaper and Texture:** [Textures are Exact and the Yaegi RLM](choir-textures-exact-yaegi-rlm-2026-12-20.md).
-  **T0** (`71da8a1c2`), **T1** (`96996d703`), **T2** (`50c9da6a1`), **T3**
-  (RED, `051ba0b5b`), and **T4** (native Exact & web renderer for all 9
-  `choir.texture_doc.v2` blocks, `ddb5f04ed`, Seat 1 DeepSeek CLEAR, Lane CI
-  `50798742088` 36/36 green, Main CI `50801518831` + Deploy `156780963702`,
-  live HTTPS Texture bundle verified) are all landed on `origin/main`. Next:
-  paper-VM SQLite `write_pool` contention fix, Yaegi–Exact `TextureCheck`
-  bridge & Texture-as-agent-context substrate, and T5 recursive `beat.spawn`
-  RLM.
+  T0–T5 (`71da8a1c2`..`4904d0323`, `deskprotocol` `25.0.0`), M2 Research REPL
+  `24.0.0` (`9b96ec274`), SQLite `readDB` + O(1) `rlm_inbox_cursor`
+  (`da886f7dd`), WAL actor-log read pool (`868fc6020`), zero-rescan emergent
+  beats (`015cc0a6c`), and Slice 1a indexed trajectory runs + write-gen
+  story-index cache (`b427430de`, deploying) are all landed. Next: finish
+  Slices 1b–5, wire deterministic `ProduceBeatIndexAt` + v2 story Textures, and
+  Yaegi–Exact `TextureCheck`.
+- **K21 (Level 3), Free Tier & Onboarding:** [Free Tier and Onboarding](choir-free-tier-and-onboarding-2026-12-21.md).
+  All four stations (O1 no-VM free-tier host split `c0d4f149a`, O2 device-aware
+  model selection `889b502c5`, O3 signed-out local voice turns `17860f959`, O4
+  Exact Texture onboarding survey + state carry `f9cc43e6c`) are landed on
+  `origin/main`. Next: staging zero-VM drill + slim-simulator cold onboarding
+  QA tour.
 - **K17 (Level 1/2), Kobo thin client:** [Kobo thin-client and two-way Autoradio](choir-kobo-thin-client-and-autoradio-2026-12-20.md).
   S0 (`67ce8fae5`), S2 (`/api/autoradio/thin/*` + `internal/speechcache`,
   `7ee91f68d`), and HTML story attrs (`cf7c9835d`) are live on staging. Kobo
@@ -381,16 +405,36 @@ called working, and no one should build on them as if they ran.
 
 ## Next
 
-- **Rest of December:** paper-VM SQLite `write_pool` contention fix
-  ([problem record](../problems/management-task-queue-backlog-2026-12-20.md)),
-  K19 `T5` (RED, recursive `beat.spawn` RLM authoring the first live v2 beat),
-  Yaegi–Exact `TextureCheck` & Texture-as-agent-context substrate
-  ([design](../design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md)),
-  TestFlight Build 23 archive (`archive-store.sh`) for Autoradio 1.1, K17 `S3`
-  Kobo on-device server speech playback, K14 `R1` Autoradio four-stroke desk,
-  K18 `G2b`/`G3` (red), Level 3 onboarding Texture survey + model config, K20
-  `C1` trailing-epoch top-20 report (`16,079` live shadow-meter rows ready),
-  and K9 7-day lane-CI Brier evaluation after 2026-12-24T04:02:10Z.
+- **Immediate (2026-12-22 overnight platform consolidation — One Optimal System):**
+  1. **Slice 1a (`b427430de`, deploying):** prove live Paper health past minute 10
+     via `scripts/check-live-paper-health` and settle claim `20261222T0448Z`.
+  2. **Slices 1b + 2 (building in parallel):** detached write-through
+     `SnapshotCache` + skip dead ingest surprise routing (1b, Sonnet 5.6) and
+     `event_layer.go` strict Law L9 `PublisherKey` + unmapped neighbor recall +
+     shadow-router logging + single-batch `wm_bundle` commits (2, DeepSeek).
+     Review, train, deploy, and inspect live shadow-router logs.
+  3. **Slice 3 (RED, 2 review seats, d@e-proved before flip):** single
+     `capture_router.go` fed by Store B `capture_ready.go` + 1 crash-safe,
+     loop-proof host web search per promising single-outlet event (zero LLM
+     session, learned pacer only) + shared provenance resolver + widen Texture
+     lane + drain legacy `management_task` backlog.
+  4. **Slice 4 (Deletion):** delete competing legacy routers (`intake_labels.go`,
+     `intake_job.go`, `intake_shadow.go`, `intake_overrides.go`, `arrival_task.go`,
+     `management_opening_page.go`, `management_candidates.go`, intake
+     `management_tasks`) while preserving replay decoders.
+  5. **Slice 5 (Pre-Jev extraction & v2 Textures):** pure no-cgo Go port of MIT
+     `taehnkim/webxtract` (`tiny.bin`, `html2+`, `docs/reference/WEBXTRACT.md`)
+     feeding Store B vectors, BM25, `entitytext`, and `event_layer`; wire
+     deterministic `ProduceBeatIndexAt` + v2 story Textures.
+- **Rest of December (morning QA + App Store 1.2–1.5):**
+  Owner QA pass on 1.1 PiP/YouTube fixes, 1.2 unfolding transclusion/chat,
+  1.3 Takes/Magazine, and K21 O2–O4 cold onboarding; TestFlight 1.2 archive;
+  K18 G3 mobile chat client + G4 hybrid-encrypted Matrix VMs; Yaegi–Exact
+  `TextureCheck` & Texture-as-agent-context substrate; K17 S3 Kobo server
+  speech playback; K20 C1 trailing-epoch top-20 report; and K9 7-day lane-CI
+  Brier scoring after `2026-12-24T04:02:10Z`.
+- **Interactive HTML surfaces (prototype for future Choir-desk Exact Textures):**
+  [Campaign, Big Picture & One-System Architecture](../design/choir-campaign-big-picture-and-architecture.html).
 - **January (dogfood on owner/Choir first):** 24/7 interactive Exact+FFmpeg
   broadcast streaming on dedicated encoder hardware (arriving in 1–2 weeks;
   [sizing research](../design/autoradio-broadcast-stream-research-2026-12-21.md)),
