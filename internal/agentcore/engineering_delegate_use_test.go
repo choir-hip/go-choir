@@ -22,7 +22,7 @@ func TestDelegateCellCountsStartsAndSuccessesByRunID(t *testing.T) {
 	if s, d := delegateCellCalls(`choir.Exec("go", []string{"build"})`, ""); s != 0 || len(d) != 0 {
 		t.Fatalf("plain cell = %d %v", s, d)
 	}
-	if s, _ := delegateCellCalls(delegateStartCell, `{"ok": true, "model": "claude-sonnet-5-5"}`); s != 1 {
+	if s, _ := delegateCellCalls(delegateStartCell, `{"ok": true, "model": "claude-sonnet-5-6"}`); s != 1 {
 		t.Fatalf("start cell starts = %d", s)
 	}
 	_, done := delegateCellCalls(`r, _ := choir.Exec("choir-delegate", []string{"wait", "--id", "run-1"})`, delegateDoneOut)
@@ -58,7 +58,7 @@ func TestDelegateUseRecordsPatchAndLogsPatchWithoutDelegateOnce(t *testing.T) {
 	rt.noteDelegateCell("a2", 1, `choir.Exec("choir-delegate", []string{"wait"})`, delegateDoneOut, false)
 	rt.noteDelegateCell("a2", 1, "", "", true)
 	use = rt.delegateUseFor("a2", 1, true, nil)
-	if use == nil || use.Calls != 1 || use.Succeeded != 1 || use.Model != "claude-sonnet-5-5" || !use.SourcePatch {
+	if use == nil || use.Calls != 1 || use.Succeeded != 1 || use.Model != "claude-sonnet-5-6" || !use.SourcePatch {
 		t.Fatalf("use = %+v", use)
 	}
 	if buf.Len() != 0 {

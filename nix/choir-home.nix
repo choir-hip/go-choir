@@ -2336,7 +2336,7 @@ in
         "GATEWAY_PAID_SPEND_FILE=${state.gatewayFilesDir}/paid-spend.json"
         "GATEWAY_ANTHROPIC_RELAY_MAX_INFLIGHT=4"
         # The delegate's one model (internal/claudedelegate Model).
-        "GATEWAY_ANTHROPIC_RELAY_MODELS=claude-sonnet-5-5"
+        "GATEWAY_ANTHROPIC_RELAY_MODELS=claude-sonnet-5-6"
         # Under the unit's MemoryMax (choirHome.gatewayMemoryGiB, asserted above this limit): the collector runs harder past 6 GiB.
         "GOMEMLIMIT=${toString gatewayGoMemLimitGiB}GiB"
         # SearXNG self-hosted meta-search (free, no credits). SearXNGProvider

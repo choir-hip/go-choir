@@ -151,8 +151,8 @@ A commit subject ends with its class and rollback, for example
   - **Seat 1:** DeepSeek v4.1 Flash via OpenCode (`providerInstanceId: "opencode"`,
     `model: "opencode-go/deepseek-v4.1-flash"`; not OMP, which is not built into
     T3).
-  - **Seat 2:** Claude Sonnet 5.5 via Claude (`providerInstanceId: "claudeAgent"`,
-    `model: "claude-sonnet-5-5"`).
+  - **Seat 2:** Claude Sonnet 5.6 via Claude (`providerInstanceId: "claudeAgent"`,
+    `model: "claude-sonnet-5-6"`).
   Each seat is given the code and not the author's conclusion, and is never the
   agent that wrote the change. Tier 2 (red) uses seat 1 and seat 2 together.
   Tier 1 (orange) and re-review after a blocking finding use a non-author seat.
@@ -160,13 +160,14 @@ A commit subject ends with its class and rollback, for example
 - Guest-security paths need the `Security-Effect` and
   `Security-Effect-Reviewed-By` trailers (`scripts/check-guest-security-epoch`).
   Never write a review trailer that no review backs.
-- Models (owner, 2026-12-16, updated 2026-12-18): Gemini 4 Neon
+- Models (owner, 2026-12-16, updated 2026-12-21): Gemini 4 Neon
   (`antigravity`/`gemini-4-neon`) for orchestration and for open-ended design
-  (Opus is no longer the default for design; Sonnet does not orchestrate); for
+  (Opus — `claudeAgent`/`claude-opus-5-6` — is no longer the default for design;
+  Sonnet does not orchestrate); for
   workers (investigation, building, testing), split the work evenly between
   DeepSeek v4.1 Flash via OpenCode (`opencode`/`opencode-go/deepseek-v4.1-flash`)
-  and Claude Sonnet 5.5 (`claudeAgent`/`claude-sonnet-5-5`, or
-  `antigravity`/`claude-sonnet-5-5` while Antigravity quota allows), balanced
+  and Claude Sonnet 5.6 (`claudeAgent`/`claude-sonnet-5-6`, or
+  `antigravity`/`claude-sonnet-5-6` while Antigravity quota allows), balanced
   between the two (not Hydrogen, not OMP). Builders work in their own worktrees; a push to a `lane/<name>`
   branch runs CI on GitHub Actions with no deploy, and that is where a
   builder's full suite runs (owner, 2026-12-01: "I don't want GitHub actions

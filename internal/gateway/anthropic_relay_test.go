@@ -49,7 +49,7 @@ const (
 	// issuance, which the grant list, budget and in-flight bound key by.
 	relayTestVM       = "vm-relay-test"
 	relayTestIdentity = "computer-relay-test"
-	relayTestModel    = "claude-sonnet-5-5"
+	relayTestModel    = "claude-sonnet-5-6"
 )
 
 type relayHarness struct {
@@ -323,7 +323,7 @@ func TestAnthropicRelayOnlyServesTheDelegatesCalls(t *testing.T) {
 
 	// Models: the relay serves the delegate's model only.
 	for _, bad := range []struct{ body, why string }{
-		{relayMessageBody("claude-opus-5-5"), "another model"},
+		{relayMessageBody("claude-opus-5-6"), "another model"},
 		{relayMessageBody(""), "no model"},
 		{`{"messages":[]}`, "no model field"},
 		{`not json`, "not json"},
@@ -338,20 +338,20 @@ func TestAnthropicRelayOnlyServesTheDelegatesCalls(t *testing.T) {
 	// "model" is ambiguous (repeated, or spelled in another case, which Go's
 	// decoder would also match) is refused, never guessed at.
 	for _, ambiguous := range []string{
-		`{"model":"` + relayTestModel + `","model":"claude-opus-5-5","messages":[]}`,
-		`{"model":"claude-opus-5-5","model":"` + relayTestModel + `","messages":[]}`,
-		`{"Model":"claude-opus-5-5","model":"` + relayTestModel + `","messages":[]}`,
+		`{"model":"` + relayTestModel + `","model":"claude-opus-5-6","messages":[]}`,
+		`{"model":"claude-opus-5-6","model":"` + relayTestModel + `","messages":[]}`,
+		`{"Model":"claude-opus-5-6","model":"` + relayTestModel + `","messages":[]}`,
 		`{"MODEL":"` + relayTestModel + `","messages":[]}`,
 		`{"model":["` + relayTestModel + `"],"messages":[]}`,
 		`{"model":{"id":"` + relayTestModel + `"},"messages":[]}`,
-		`{"mod\u0065l":"claude-opus-5-5","model":"` + relayTestModel + `","messages":[]}`,
+		`{"mod\u0065l":"claude-opus-5-6","model":"` + relayTestModel + `","messages":[]}`,
 	} {
 		if w := rh.do(http.MethodPost, "/provider/anthropic/v1/messages", ambiguous, peerA, nil); w.Code != http.StatusBadRequest {
 			t.Fatalf("ambiguous model %s: %d, want 400", ambiguous, w.Code)
 		}
 	}
 	// A "model" nested deeper is not the request's model and is harmless.
-	nested := `{"model":"` + relayTestModel + `","metadata":{"model":"claude-opus-5-5"},"messages":[]}`
+	nested := `{"model":"` + relayTestModel + `","metadata":{"model":"claude-opus-5-6"},"messages":[]}`
 	if w := rh.do(http.MethodPost, "/provider/anthropic/v1/messages", nested, peerA, nil); w.Code != http.StatusOK {
 		t.Fatalf("nested model key: %d", w.Code)
 	}
@@ -412,7 +412,7 @@ func TestAnthropicRelayNeverLeaksTheKey(t *testing.T) {
 	rh.relay.key = ""
 	_ = rh.do(http.MethodPost, "/provider/anthropic/v1/messages", relayMessageBody(relayTestModel), peerA, nil)
 	rh.relay.key = relayTestKey
-	_ = rh.do(http.MethodPost, "/provider/anthropic/v1/messages", relayMessageBody("claude-opus-5-5"), peerA, nil)
+	_ = rh.do(http.MethodPost, "/provider/anthropic/v1/messages", relayMessageBody("claude-opus-5-6"), peerA, nil)
 	if strings.Contains(logs.String(), relayTestKey) || strings.Contains(logs.String(), "OTHER-secret") {
 		t.Fatalf("the key reached the log:\n%s", logs.String())
 	}

@@ -42,7 +42,7 @@ const (
 	// Workdir is the delegate's working directory: the capsule's source tree.
 	Workdir = "/workspace/platform"
 	// Model is the one model the delegate runs.
-	Model = "claude-sonnet-5-5"
+	Model = "claude-sonnet-5-6"
 	// Effort is the delegate's reasoning effort, set through Claude Code's
 	// CLAUDE_CODE_EFFORT_LEVEL environment variable.
 	Effort = "medium"

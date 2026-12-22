@@ -204,7 +204,7 @@ env | sed 's/"/ /g' | while read line; do echo "{\"type\":\"debug\",\"env\":\"$l
 if [ -n "$ANTHROPIC_API_KEY" ]; then echo '{"type":"debug","api_key":"present"}'; else echo '{"type":"debug","api_key":"unset"}'; fi
 echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"token is $ANTHROPIC_AUTH_TOKEN\"},{\"type\":\"tool_use\",\"name\":\"Edit\"}]}}"
 echo "leaked to stderr: $ANTHROPIC_AUTH_TOKEN" >&2
-echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":3,\"session_id\":\"123e4567-e89b-12d3-a456-426614174000\",\"total_cost_usd\":0.42,\"usage\":{\"input_tokens\":10},\"modelUsage\":{\"claude-opus-5-5\":{\"inputTokens\":10}},\"permission_denials\":[],\"result\":\"done; by the way $ANTHROPIC_AUTH_TOKEN\"}"
+echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":3,\"session_id\":\"123e4567-e89b-12d3-a456-426614174000\",\"total_cost_usd\":0.42,\"usage\":{\"input_tokens\":10},\"modelUsage\":{\"claude-opus-5-6\":{\"inputTokens\":10}},\"permission_denials\":[],\"result\":\"done; by the way $ANTHROPIC_AUTH_TOKEN\"}"
 `
 
 func TestServerRedactsTheTokenFromEveryRunFile(t *testing.T) {

@@ -30,7 +30,7 @@ import argparse, json, subprocess, sys
 
 # The flags the delegate runs under today (internal/claudedelegate/spec.go
 # Args), with the MCP config swapped for the probe server.
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-sonnet-5-6"
 PROMPT = ("Call the mcp__choirdesk__echo tool once with text \"probe\", then reply with the word done "
           "and nothing else.")
 

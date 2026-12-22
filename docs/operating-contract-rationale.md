@@ -486,6 +486,14 @@ are split evenly between DeepSeek v4.1 Flash via OpenCode and Claude Sonnet
 Hydrogen and never OMP. The review seats of 2026-12-16 (DeepSeek v4.1 Flash via
 OpenCode, Claude Sonnet 5.5 via Claude) are unchanged.
 
+**Agent models, 2026-12-21** (owner: "Claude 5.6 came out, so sonnet and opus
+should use 5.6 now"): active Claude defaults are Sonnet 5.6
+(`claudeAgent`/`claude-sonnet-5-6`, or `antigravity`/`claude-sonnet-5-6` while
+Antigravity quota allows) and Opus 5.6 (`claudeAgent`/`claude-opus-5-6`; still
+not a default for design). Review Seat 2 is Claude Sonnet 5.6 via Claude, and
+the delegate and gateway relay default to `claude-sonnet-5-6`. The 2026-12-18
+paragraph above is the record of that date.
+
 **Hard problems: change the frame before the patch** (owner, 2026-10-31:
 "when having a recurring problem, ask foundational questions, redefine it, go
 to the physics... we should be calling this more"). When a problem recurs,

@@ -70,7 +70,7 @@ const (
 	anthropicAPIBase          = "https://api.anthropic.com"
 	anthropicRelayPrefix      = "/provider/anthropic"
 	anthropicDefaultVersion   = "2023-06-01"
-	anthropicDefaultModel     = "claude-sonnet-5-5"
+	anthropicDefaultModel     = "claude-sonnet-5-6"
 	anthropicRelayMaxBody     = 32 << 20 // the Messages API's own request limit
 	anthropicRelayMaxInflight = 2
 	anthropicRelayTimeout     = inferenceTimeout
