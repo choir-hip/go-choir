@@ -3,6 +3,7 @@ package agentcore
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -15,7 +16,8 @@ import (
 
 // The owner's calibration routes (docs/archive/reports/icrl-calibration-experiment-2026-10-14.md):
 //
-//   - GET /api/calibration: each desk's digest as the guest computes it;
+//   - GET /api/calibration: each desk's digest as the guest computes it and
+//     the computer's Research-gap summary (research_gap, counts and rates);
 //     with detail=1, the settled observations (arm and held-out marked) and
 //     the claims still pending an independent settlement. Read-only.
 //   - POST /api/calibration/settlements: an independent scorer's
@@ -86,6 +88,11 @@ func (h *APIHandler) HandleCalibration(w http.ResponseWriter, r *http.Request) {
 		"observations": len(snap.Observations),
 		"pending":      len(snap.Pending),
 		"arm_rule":     "HMAC-SHA256 of the thread under the computer's secret salt, first byte even = digest; each observation carries its arm",
+	}
+	if gap, err := rt.researchGapPosteriors(ctx, ownerID, computerID); err == nil {
+		resp["research_gap"] = gap
+	} else {
+		log.Printf("calibration: research gap summary: %v", err)
 	}
 	if r.URL.Query().Get("detail") == "1" {
 		type armed struct {

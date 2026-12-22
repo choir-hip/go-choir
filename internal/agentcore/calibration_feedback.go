@@ -603,9 +603,14 @@ func (rt *Runtime) calibrationDigestForRun(ctx context.Context, rec *types.RunRe
 
 // calibrationDigestMessage is the digest's user turn.
 func calibrationDigestMessage(text string) json.RawMessage {
+	return headedTurnMessage(calibrationDigestHeader, text)
+}
+
+// headedTurnMessage is a runtime user turn found again by its header.
+func headedTurnMessage(header, text string) json.RawMessage {
 	msg, _ := json.Marshal(map[string]any{
 		"role":    "user",
-		"content": []any{map[string]string{"type": "text", "text": calibrationDigestHeader + "\n" + text}},
+		"content": []any{map[string]string{"type": "text", "text": header + "\n" + text}},
 	})
 	return msg
 }
@@ -613,6 +618,11 @@ func calibrationDigestMessage(text string) json.RawMessage {
 // lastCalibrationDigestText finds the newest digest turn in a run's
 // replayed history, so a resumed activation does not repeat it.
 func lastCalibrationDigestText(history []json.RawMessage) string {
+	return lastHeadedTurnText(history, calibrationDigestHeader)
+}
+
+// lastHeadedTurnText is the newest headedTurnMessage's text under a header.
+func lastHeadedTurnText(history []json.RawMessage, header string) string {
 	for i := len(history) - 1; i >= 0; i-- {
 		var msg struct {
 			Role    string `json:"role"`
@@ -624,7 +634,7 @@ func lastCalibrationDigestText(history []json.RawMessage) string {
 		if json.Unmarshal(history[i], &msg) != nil || msg.Role != "user" || len(msg.Content) != 1 {
 			continue
 		}
-		if text, ok := strings.CutPrefix(msg.Content[0].Text, calibrationDigestHeader+"\n"); ok {
+		if text, ok := strings.CutPrefix(msg.Content[0].Text, header+"\n"); ok {
 			return text
 		}
 	}

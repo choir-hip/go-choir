@@ -4335,9 +4335,10 @@ func (rt *Runtime) executeWithToolLoop(ctx context.Context, rec *types.RunRecord
 	}
 	opening.commitAfter(memory)
 	brief.commitAfter(memory)
-	// The calibration digest (ICRL experiment) is a user turn after the
-	// history, never the system prompt: the cached prefix holds.
-	calibrationTurns := rt.calibrationDigestInjector(rec, initialMessages)
+	// The calibration digest (ICRL experiment) and the Research track record
+	// are user turns after the history, never the system prompt: the cached
+	// prefix holds.
+	calibrationTurns := composeInjectors(rt.calibrationDigestInjector(rec, initialMessages), rt.researchTrackRecordInjector(rec, initialMessages))
 	injectUserTurns = composeInjectors(injectUserTurns, calibrationTurns)
 	// The images a ShotWait queued reach management's own model as one user
 	// turn after the cell that called it (desk_shots.go).

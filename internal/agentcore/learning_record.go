@@ -82,6 +82,8 @@ type routerLearningFold struct {
 	attempts         []CorroborationAttempt
 	recentAttemptIDs []string
 	attemptIDs       map[string]struct{}
+
+	research researchGapFold
 }
 
 func routerLearningKey(ownerID, computerID string) string {
@@ -142,6 +144,7 @@ func (f *routerLearningFold) noteRecord(recordID string, rec LearningRecord) {
 		delete(f.recordIDs, oldID)
 	}
 	f.applyOutcome(rec)
+	f.research.note(recordID, rec)
 }
 
 func (f *routerLearningFold) noteAttempt(recordID string, attempt CorroborationAttempt) {
@@ -219,6 +222,7 @@ type routerLearningSnapshot struct {
 	counts   routerPosteriorCounts
 	records  []LearningRecord
 	attempts []CorroborationAttempt
+	research researchGapTotals
 }
 
 // routerLearningSnapshot returns the cached posterior summary counts (scalar
@@ -265,6 +269,7 @@ func (rt *Runtime) routerLearningSnapshot(ctx context.Context, ownerID, computer
 		counts:   entry.counts,
 		records:  append([]LearningRecord(nil), entry.records...),
 		attempts: append([]CorroborationAttempt(nil), entry.attempts...),
+		research: entry.research.totals,
 	}, nil
 }
 
