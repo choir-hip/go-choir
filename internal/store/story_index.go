@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
@@ -187,7 +188,9 @@ func (s *Store) PublishStoryIndex(ctx context.Context, ownerID, computerID strin
 			select {
 			case <-flight.done:
 				if flight.err == nil {
-					return nil
+					// Re-check generations in case a write landed after the
+					// joined flight started.
+					continue
 				}
 				if ctx.Err() == nil && (errors.Is(flight.err, context.Canceled) || errors.Is(flight.err, context.DeadlineExceeded)) {
 					// The leader's own context ended; retry under this caller's.
@@ -204,17 +207,31 @@ func (s *Store) PublishStoryIndex(ctx context.Context, ownerID, computerID strin
 		s.storyIndexCache.reconcileRuns.Add(1)
 		hook := storyIndexReconcileHook
 		s.storyIndexCache.mu.Unlock()
-		if hook != nil {
-			hook()
+		return s.runStoryIndexFlight(ctx, ownerID, computerID, entry, flight, sourceGen, hook)
+	}
+}
+
+// runStoryIndexFlight executes one PublishStoryIndex flight and guarantees
+// entry.flight is cleared and flight.done is closed even if reconcile panics.
+func (s *Store) runStoryIndexFlight(
+	ctx context.Context,
+	ownerID, computerID string,
+	entry *storyIndexEntry,
+	flight *storyIndexFlight,
+	sourceGen uint64,
+	hook func(),
+) error {
+	completed := false
+	var err error
+	var sourceAfter, indexAfter uint64
+	defer func() {
+		if !completed {
+			flight.err = fmt.Errorf("story index reconcile panicked")
+		} else {
+			flight.err = err
 		}
-		err := s.reconcileStoryIndexPublished(ctx, ownerID, computerID)
-		var sourceAfter, indexAfter uint64
-		if err == nil {
-			sourceAfter, indexAfter = s.ogStore.StoryIndexGenerations()
-		}
-		flight.err = err
 		s.storyIndexCache.mu.Lock()
-		if err == nil && sourceAfter == sourceGen {
+		if completed && err == nil && sourceAfter == sourceGen {
 			entry.publishedValid = true
 			entry.publishedSourceGen = sourceAfter
 			entry.publishedIndexGen = indexAfter
@@ -226,7 +243,40 @@ func (s *Store) PublishStoryIndex(ctx context.Context, ownerID, computerID strin
 		}
 		close(flight.done)
 		s.storyIndexCache.mu.Unlock()
-		return err
+	}()
+	if hook != nil {
+		hook()
+	}
+	err = s.reconcileStoryIndexPublished(ctx, ownerID, computerID)
+	if err == nil {
+		sourceAfter, indexAfter = s.ogStore.StoryIndexGenerations()
+	}
+	completed = true
+	return err
+}
+
+// observeStoryBatchAfterCommit bumps objectgraph story generations after a
+// projection batch commits (including failed-append recovery projections that
+// bypass PutObject/PutBatch).
+func (s *Store) observeStoryBatchAfterCommit(batch *computerevent.ProjectionBatch) {
+	if s == nil || batch == nil || s.ogStore == nil {
+		return
+	}
+	for _, op := range batch.Ops {
+		switch strings.TrimSpace(op.Kind) {
+		case computerevent.ProjectionOpObject:
+			var head struct {
+				ObjectKind string `json:"object_kind"`
+			}
+			if err := json.Unmarshal(op.Body, &head); err != nil {
+				s.ogStore.NoteStoryDelete()
+				return
+			}
+			s.ogStore.NoteStoryKind(objectgraph.ObjectKind(head.ObjectKind))
+		case computerevent.ProjectionOpObjectRetire:
+			s.ogStore.NoteStoryDelete()
+			return
+		}
 	}
 }
 

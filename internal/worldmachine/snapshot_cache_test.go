@@ -3,6 +3,9 @@ package worldmachine
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +20,10 @@ type countingSnapshotStore struct {
 	loads   atomic.Int32
 	entered chan struct{}
 	release chan struct{}
+	// readDone/publish block after the scan has read its rows, so a write
+	// landing in between is absent from them.
+	readDone chan struct{}
+	publish  chan struct{}
 }
 
 func (s *countingSnapshotStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, computerID string, kinds []objectgraph.ObjectKind, keep func(kind objectgraph.ObjectKind, metadata json.RawMessage) bool) ([]objectgraph.Object, error) {
@@ -33,7 +40,12 @@ func (s *countingSnapshotStore) ReadObjectSnapshotFiltered(ctx context.Context, 
 			return nil, context.DeadlineExceeded
 		}
 	}
-	return s.SQLStore.ReadObjectSnapshotFiltered(ctx, ownerID, computerID, kinds, keep)
+	out, err := s.SQLStore.ReadObjectSnapshotFiltered(ctx, ownerID, computerID, kinds, keep)
+	if s.publish != nil {
+		s.readDone <- struct{}{}
+		<-s.publish
+	}
+	return out, err
 }
 
 func newCacheTestStore(t *testing.T) (*Store, *countingSnapshotStore, *SnapshotCache) {
@@ -152,7 +164,7 @@ func TestSnapshotCacheHitSingleflightImmutabilityAndInvalidation(t *testing.T) {
 		t.Fatalf("after flight loads = %d, want 1", got)
 	}
 
-	// Invalidation on CommitConditional success.
+	// Write-through on CommitConditional success: no reload.
 	if err := wm.PutEntity(ctx, Entity{ID: "ent-cache-2", Kind: EntityOther, Label: "two", CreatedAt: now}); err != nil {
 		t.Fatalf("second PutEntity: %v", err)
 	}
@@ -160,8 +172,8 @@ func TestSnapshotCacheHitSingleflightImmutabilityAndInvalidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if counted.loads.Load() != 2 {
-		t.Fatalf("loads after commit = %d, want 2 (invalidated)", counted.loads.Load())
+	if counted.loads.Load() != 1 {
+		t.Fatalf("loads after commit = %d, want 1 (written through)", counted.loads.Load())
 	}
 	if _, ok := snapAfterWrite.Entities["ent-cache-2"]; !ok {
 		t.Fatal("snapshot after commit missing new entity")
@@ -183,78 +195,355 @@ func TestSnapshotCacheHitSingleflightImmutabilityAndInvalidation(t *testing.T) {
 	if _, err := wm.Snapshot(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if counted.loads.Load() != 3 {
-		t.Fatalf("loads after conflicted commit = %d, want 3 (invalidated on error too)", counted.loads.Load())
+	if counted.loads.Load() != 2 {
+		t.Fatalf("loads after conflicted commit = %d, want 2 (invalidated on error)", counted.loads.Load())
 	}
 
-	// Invalidation after a projection batch that writes any choir.wm_* object
-	// and Reset on Reopen are covered in internal/store.
+	// Write-through from a projection batch and Reset on Reopen are covered in
+	// internal/store.
 }
 
-func TestSnapshotCacheWaiterRecoversWhenLeaderCancels(t *testing.T) {
+// Failure list (written before the fix, 2026-12-22 Paper VM traces):
+//
+//	F1. A caller's deadline cancels the shared load, so the next caller starts
+//	    over and a load longer than any one deadline never completes.
+//	F2. A commit landing mid-load discards the loaded snapshot.
+//	F3. Every commit drops the cache, or a written-through snapshot differs
+//	    from a fresh load.
+//	F4. Write-through races with readers cloning the cached snapshot.
+//	F5. A tombstone or Reset lets a stale snapshot serve or publish.
+func TestSnapshotCacheF1LoadOutlivesCancelledFirstCaller(t *testing.T) {
 	cache := NewSnapshotCache()
-	scope := Scope{OwnerID: "owner-sf", ComputerID: "comp-sf"}
+	scope := Scope{OwnerID: "owner-f1", ComputerID: "comp-f1"}
 	var loads atomic.Int32
-	firstEntered := make(chan struct{})
-
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	type key struct{}
 	load := func(ctx context.Context) (*Snapshot, error) {
-		n := loads.Add(1)
-		if n == 1 {
-			close(firstEntered)
-			<-ctx.Done()
+		if loads.Add(1) == 1 {
+			close(entered)
+		}
+		if ctx.Value(key{}) != "kept" {
+			return nil, errors.New("load ctx lost the caller's values")
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		snap := &Snapshot{
-			Entities: map[string]Entity{
-				"ent-recovered": {ID: "ent-recovered", Kind: EntityOther, Label: "ok"},
-			},
-		}
-		return snap, nil
+		return &Snapshot{Entities: map[string]Entity{"e": {ID: "e"}}}, nil
 	}
-
-	leaderCtx, cancelLeader := context.WithCancel(context.Background())
-	leaderErr := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), key{}, "kept"))
+	first := make(chan error, 1)
 	go func() {
-		_, err := cache.GetOrLoad(leaderCtx, scope, load)
-		leaderErr <- err
+		_, err := cache.GetOrLoad(ctx, scope, load)
+		first <- err
 	}()
+	<-entered
+	cancel()
 	select {
-	case <-firstEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("leader never started load")
-	}
-
-	// Start a waiter with a live context, let it join the in-flight entry,
-	// then cancel the leader.
-	waiterDone := make(chan struct {
-		snap *Snapshot
-		err  error
-	}, 1)
-	go func() {
-		s, err := cache.GetOrLoad(context.Background(), scope, load)
-		waiterDone <- struct {
-			snap *Snapshot
-			err  error
-		}{snap: s, err: err}
-	}()
-	time.Sleep(25 * time.Millisecond)
-	cancelLeader()
-
-	if err := <-leaderErr; err != context.Canceled {
-		t.Fatalf("leader err = %v, want context.Canceled", err)
-	}
-	select {
-	case res := <-waiterDone:
-		if res.err != nil {
-			t.Fatalf("waiter failed after leader cancel: %v", res.err)
-		}
-		if res.snap == nil || res.snap.Entities["ent-recovered"].ID != "ent-recovered" {
-			t.Fatalf("waiter got unexpected snapshot: %+v", res.snap)
+	case err := <-first:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("first caller err = %v, want context.Canceled", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("waiter did not finish after leader cancel")
+		t.Fatal("first caller did not return on its own cancel")
 	}
-	if got := loads.Load(); got != 2 {
-		t.Fatalf("loads = %d, want 2 (cancelled leader + recovered waiter)", got)
+	close(release)
+	snap, err := cache.GetOrLoad(context.WithValue(context.Background(), key{}, "kept"), scope, load)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Entities["e"].ID != "e" || loads.Load() != 1 {
+		t.Fatalf("second caller: entities=%v loads=%d, want the first load", snap.Entities, loads.Load())
+	}
+}
+
+// writeEveryKind drives one write of every snapshot relation: entity, source,
+// outcome event, backing, split, merge, forecast, supersession, citation and
+// settlement.
+func writeEveryKind(t *testing.T, wm *Store, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	must := func(what string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	outcome := func(id string) Event {
+		return Event{Envelope: EventEnvelope{ID: id, AuthorEntityID: "desk:a", Stroke: StrokeOutcome, Tense: TensePast, BackingKind: BackingSources, CreatedAt: now}}
+	}
+	forecast := func(id, supersedes string, at time.Time) Event {
+		return Event{
+			Envelope: EventEnvelope{ID: id, AuthorEntityID: "desk:a", Stroke: StrokeForecast, Tense: TenseForecast, BackingKind: BackingClaim, CreatedAt: at, Horizon: now.Add(time.Hour), JoinedEntities: []string{"ent-w"}, SupersedesEventID: supersedes},
+			Payload:  &EventPayload{Claim: &ClaimSpec{Probability: 0.4, Horizon: now.Add(time.Hour)}},
+		}
+	}
+	must("PutEntity", wm.PutEntity(ctx, Entity{ID: "ent-w", Kind: EntityOther, Label: "w", CreatedAt: now}))
+	for _, id := range []string{"s1", "s2", "s3"} {
+		must("Arrive "+id, wm.Arrive(ctx, Source{ID: id, BodyRef: "ref:" + id, ArrivedAt: now, Mentions: []string{"ent-w"}}))
+	}
+	must("open ev1", wm.OpenOutcomeEvent(ctx, outcome("ev1")))
+	must("open ev2", wm.OpenOutcomeEvent(ctx, outcome("ev2")))
+	for _, id := range []string{"s1", "s2"} {
+		must("Attach "+id, wm.Attach(ctx, id, "ev1", "desk:a", now))
+	}
+	must("Attach s3", wm.Attach(ctx, "s3", "ev2", "desk:a", now))
+	must("Split", wm.Split(ctx, "ev1", outcome("ev3"), []string{"s2"}, "desk:a", now.Add(time.Minute)))
+	must("Merge", wm.Merge(ctx, "ev3", "ev2", "desk:a", now.Add(2*time.Minute)))
+	must("Call fc1", wm.Call(ctx, forecast("fc1", "", now)))
+	must("Call fc2", wm.Call(ctx, forecast("fc2", "fc1", now.Add(time.Second))))
+	must("Cite", wm.Cite(ctx, Citation{FromEventID: "ev2", ToEventID: "ev1", Kind: CiteSupports, CreatedAt: now, AuthorEntityID: "desk:a"}))
+	_, err := wm.SettleAtHorizon(ctx, "fc2", now.Add(3*time.Hour))
+	must("SettleAtHorizon", err)
+}
+
+func assertMatchesFreshLoad(t *testing.T, wm *Store, counted *countingSnapshotStore) {
+	t.Helper()
+	ctx := context.Background()
+	got, err := wm.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := NewStore(counted.SQLStore, wm.scope).Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want.Backings) != 3 || len(want.Settlements) != 1 || len(want.Supersessions) != 1 || len(want.Citations) == 0 {
+		t.Fatalf("fixture does not cover the relations: %+v", want)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("written-through snapshot differs from a fresh load:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestSnapshotCacheF3WriteThroughMatchesFreshLoad(t *testing.T) {
+	wm, counted, _ := newCacheTestStore(t)
+	if _, err := wm.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	writeEveryKind(t, wm, time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC))
+	assertMatchesFreshLoad(t, wm, counted)
+	if got := counted.loads.Load(); got != 1 {
+		t.Fatalf("loads = %d, want 1: a commit dropped the cache", got)
+	}
+}
+
+func TestSnapshotCacheF2CommitMidLoadIsReplayed(t *testing.T) {
+	wm, counted, _ := newCacheTestStore(t)
+	counted.readDone = make(chan struct{}, 1)
+	counted.publish = make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := wm.Snapshot(context.Background())
+		done <- err
+	}()
+	<-counted.readDone // the scan has read an empty scope and not yet published
+
+	// A second handle on the same cache writes; its own snapshot reads (Split,
+	// Merge, SettleAtHorizon) would join the blocked load, so only the writes
+	// that need none run here.
+	ctx := context.Background()
+	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	writer := NewStoreReadWrite(counted.SQLStore, counted.SQLStore, wm.scope, wm.cache)
+	if err := writer.PutEntity(ctx, Entity{ID: "ent-mid", Kind: EntityOther, Label: "mid", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Arrive(ctx, Source{ID: "s-mid", BodyRef: "ref", ArrivedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	close(counted.publish)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snap.Entities["ent-mid"]; !ok {
+		t.Fatal("entity committed mid-load is missing")
+	}
+	if _, ok := snap.Sources["s-mid"]; !ok {
+		t.Fatal("source committed mid-load is missing")
+	}
+	if got := counted.loads.Load(); got != 1 {
+		t.Fatalf("loads = %d, want 1: the mid-load commit discarded the load", got)
+	}
+}
+
+func TestSnapshotCacheF4ConcurrentReadAndApplyIsRaceFree(t *testing.T) {
+	ctx := context.Background()
+	wm, _, _ := newCacheTestStore(t)
+	if _, err := wm.Snapshot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := range 100 {
+			if err := wm.PutEntity(ctx, Entity{ID: fmt.Sprintf("ent-%d", i), CreatedAt: now}); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			snap, err := wm.Snapshot(ctx)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			for range snap.Entities {
+			}
+			if _, err := wm.HasActiveParentGroundForecast(ctx); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Entities) != 100 {
+		t.Fatalf("entities = %d, want 100", len(snap.Entities))
+	}
+}
+
+func TestSnapshotCacheF5TombstoneAndResetNeverServeStale(t *testing.T) {
+	ctx := context.Background()
+	scope := Scope{OwnerID: "owner-f5", ComputerID: "comp-f5"}
+	cache := NewSnapshotCache()
+	var loads atomic.Int32
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	load := func(context.Context) (*Snapshot, error) {
+		n := loads.Add(1)
+		if n == 1 {
+			// The old database: ignores cancellation and still returns rows.
+			close(entered)
+			<-release
+		}
+		return &Snapshot{Entities: map[string]Entity{"e": {ID: "e", Label: fmt.Sprint(n)}}}, nil
+	}
+	first := make(chan *Snapshot, 1)
+	go func() {
+		snap, err := cache.GetOrLoad(ctx, scope, load)
+		if err != nil {
+			t.Error(err)
+		}
+		first <- snap
+	}()
+	<-entered
+	cache.Reset()
+	close(release)
+	if snap := <-first; snap == nil || snap.Entities["e"].Label != "2" {
+		t.Fatalf("a waiter was served the pre-Reset load: %+v", snap)
+	}
+	snap, err := cache.GetOrLoad(ctx, scope, load)
+	if err != nil || snap.Entities["e"].Label != "2" || loads.Load() != 2 {
+		t.Fatalf("after Reset: %+v loads=%d err=%v", snap, loads.Load(), err)
+	}
+
+	for name, obj := range map[string]objectgraph.Object{
+		"tombstone":   {ObjectKind: KindEntity, OwnerID: scope.OwnerID, ComputerID: scope.ComputerID, Body: []byte(`{"id":"e"}`), Tombstone: true},
+		"undecodable": {ObjectKind: KindEntity, OwnerID: scope.OwnerID, ComputerID: scope.ComputerID, Body: []byte(`{`)},
+	} {
+		if _, err := cache.GetOrLoad(ctx, scope, load); err != nil {
+			t.Fatal(err)
+		}
+		before := loads.Load()
+		cache.ApplyObjects(scope, []objectgraph.Object{obj})
+		if _, err := cache.GetOrLoad(ctx, scope, load); err != nil {
+			t.Fatal(err)
+		}
+		if loads.Load() != before+1 {
+			t.Fatalf("%s: loads = %d, want %d (invalidated)", name, loads.Load(), before+1)
+		}
+	}
+}
+
+// doneSignalCtx reports when a caller starts waiting on it, so a test knows a
+// second caller has joined an in-flight load.
+type doneSignalCtx struct {
+	context.Context
+	once    sync.Once
+	waiting chan struct{}
+}
+
+func (c *doneSignalCtx) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+// F6: a waiter on a load that is invalidated mid-flight must not be served the
+// load's pre-write rows.
+func TestSnapshotCacheF6InvalidateMidLoadNeverServesWaiterStale(t *testing.T) {
+	for name, invalidate := range map[string]func(*SnapshotCache, Scope){
+		"invalidate": func(c *SnapshotCache, scope Scope) { c.Invalidate(scope) },
+		"tombstone": func(c *SnapshotCache, scope Scope) {
+			c.ApplyObjects(scope, []objectgraph.Object{{ObjectKind: KindEntity, OwnerID: scope.OwnerID, ComputerID: scope.ComputerID, Body: []byte(`{"id":"gone"}`), Tombstone: true}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			wm, counted, cache := newCacheTestStore(t)
+			counted.readDone = make(chan struct{}, 8)
+			counted.publish = make(chan struct{})
+			type result struct {
+				snap *Snapshot
+				err  error
+			}
+			call := func(ctx context.Context) chan result {
+				out := make(chan result, 1)
+				go func() {
+					snap, err := wm.Snapshot(ctx)
+					out <- result{snap, err}
+				}()
+				return out
+			}
+			first := call(ctx)
+			<-counted.readDone // the scan has read an empty scope and not yet published
+
+			now := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+			writer := NewStoreReadWrite(counted.SQLStore, counted.SQLStore, wm.scope, cache)
+			if err := writer.PutEntity(ctx, Entity{ID: "ent-mid", Kind: EntityOther, Label: "mid", CreatedAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			joined := &doneSignalCtx{Context: ctx, waiting: make(chan struct{})}
+			waiter := call(joined)
+			<-joined.waiting
+			invalidate(cache, wm.scope)
+			close(counted.publish)
+
+			for who, ch := range map[string]chan result{"first caller": first, "waiter": waiter} {
+				got := <-ch
+				if got.err != nil {
+					t.Fatalf("%s: %v", who, got.err)
+				}
+				if _, ok := got.snap.Entities["ent-mid"]; !ok {
+					t.Errorf("%s was served the pre-write snapshot: %v", who, got.snap.Entities)
+				}
+			}
+		})
+	}
+}
+
+// F7: a warm cached answer is still refused on an ended context.
+func TestHasActiveParentGroundForecastRefusesEndedContext(t *testing.T) {
+	wm, _, _ := newCacheTestStore(t)
+	if _, err := wm.Snapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := wm.HasActiveParentGroundForecast(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }

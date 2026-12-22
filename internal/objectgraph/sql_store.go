@@ -373,6 +373,26 @@ func (s *SQLStore) noteStoryWrite(objs []Object) {
 	}
 }
 
+// NoteStoryKind bumps the story generation for one committed object kind (used
+// by projection-batch commit and recovery paths that bypass PutObject/PutBatch).
+func (s *SQLStore) NoteStoryKind(kind ObjectKind) {
+	if s == nil {
+		return
+	}
+	if storySourceKinds[kind] {
+		s.storySourceGen.Add(1)
+	}
+	if kind == storyIndexKind {
+		s.storyIndexGen.Add(1)
+	}
+}
+
+// NoteStoryDelete bumps both story generations after a committed delete or
+// retire whose affected kinds are not enumerated.
+func (s *SQLStore) NoteStoryDelete() {
+	s.noteStoryDelete()
+}
+
 // noteStoryDelete bumps both story generations after a committed delete: the
 // id alone does not say which kind was removed, so both caches invalidate.
 func (s *SQLStore) noteStoryDelete() {
