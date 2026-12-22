@@ -58,6 +58,7 @@ import * as reprompt from './reprompt.ts';
 import * as survey from './onboarding-survey.ts';
 import * as carry from './state-carry.ts';
 import { choirDesk, choirFront } from './choir-desk.ts';
+import { choirTelemetry } from './choir-desk-telemetry.ts';
 
 // The app's data module: one line per source it answers, each in a module of its own (paper.ts, api.ts).
 // A source this file does not name is the Swift package's (the voice, and the pages not yet moved); a name is
@@ -206,6 +207,8 @@ const sources: Sources = {
   // The Choir Desk (choir-desk.ts): the shipped or served snapshot, and the public front page.
   choirDesk: ([filter, tick]) => choirDesk(filter, tick),
   choirFront: ([tick]) => choirFront(tick),
+  // The Choir Desk Live tab (choir-desk-telemetry.ts): the owner-only live route when signed in, the shipped public snapshot otherwise.
+  choirTelemetry: ([signedIn, tick]) => choirTelemetry({ signedIn: signedIn === true, tick: typeof tick === 'number' ? tick : 0 }),
   // Send Diagnostic Report (telemetry-report.ts): the shared ring buffer + native strict MetricKit/AVAudioSession bridge,
   // uploaded to the signed-in listener's own computer at Reports/autoradio-diag-<stamp>.json; the status row reads the result.
   diagnosticSend: ([signedIn, appVersion, platform], _s, storage) => sendDiagnosticReport({ signedIn: signedIn === true, appVersion: String(appVersion ?? ''), platform: String(platform ?? '') }, storage as never),

@@ -1,0 +1,40 @@
+// Declarative `graph` Exact Texture component (choir-desk-graph.ts): layered nodes with tone words and labeled outgoing connections.
+// Only shared Exact primitives: no raw HTML, no SVG, no native code; the same rendering on Exact Web, iPhone and Android.
+// testIds: choir-desk-graph, choir-desk-graph-layer-<index>, choir-desk-graph-node-<id>, choir-desk-graph-edge-<from>-<to>, choir-desk-graph-cycle, choir-desk-graph-empty.
+use Theme from "@choir/autoradio"
+use ChoirGraphLayout from "./choir-desk-types.contract"
+use Card from "./ui.contract"
+
+component ChoirGraphView
+  inject
+    th: Theme
+  props
+    g: ChoirGraphLayout
+  view
+    column testId="choir-desk-graph" width="100%" gap=10 min-width=0
+      row width="100%" gap=8 align-items="baseline" flex-wrap="wrap"
+        text g.title font-family=th.fontHead font-size="-exact-title3" font-weight=600 color=th.fg
+        text `${g.nodeCount} ${g.nodeCount == 1 ? "node" : "nodes"} · ${g.edgeCount} ${g.edgeCount == 1 ? "edge" : "edges"}` testId="choir-desk-graph-counts" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted font-variant-numeric="tabular-nums"
+      if g.caption != ""
+        text g.caption font-family=th.fontText font-size="-exact-subheadline" line-height=1.4 color=th.muted
+      if g.hasCycle
+        text "A cycle was found. Edges that close a cycle are ignored when placing layers; every node and connection is still shown." testId="choir-desk-graph-cycle" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.35 color=th.accent2
+      if g.layers.length == 0
+        text "No nodes in this graph." testId="choir-desk-graph-empty" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+      for layer in g.layers key=layer.index
+        column testId=`choir-desk-graph-layer-${layer.index}` width="100%" gap=6 min-width=0
+          row gap=8 align-items="baseline" width="100%"
+            text `LAYER ${layer.index + 1}` font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.muted
+            text `${layer.nodes.length} ${layer.nodes.length == 1 ? "node" : "nodes"}` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted font-variant-numeric="tabular-nums"
+          for n in layer.nodes key=n.id
+            Card(level=1, testId=`choir-desk-graph-node-${n.id}`, minHeight=0)
+              column width="100%" box-sizing="border-box" padding="12px 14px" gap=6 align-items="flex-start" min-width=0
+                row width="100%" gap=8 align-items="flex-start"
+                  text n.label font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg flex=1 min-width=0
+                  text n.tone font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=(n.tone == "ok" ? th.success : (n.tone == "bad" ? th.danger : (n.tone == "warn" ? th.accent2 : (n.tone == "info" ? th.accent : th.muted)))) flex-shrink=0
+                if n.detail != ""
+                  text n.detail font-family=th.fontText font-size="-exact-footnote" line-height=1.4 color=th.muted
+                if n.outgoing.length > 0
+                  column width="100%" gap=2 align-items="flex-start"
+                    for e, j in n.outgoing key=j
+                      text (e.label == "" ? `→ ${e.to}` : `→ ${e.label}: ${e.to}`) testId=`choir-desk-graph-edge-${e.from}-${e.to}` font-family=th.fontLabel font-size="-exact-footnote" color=th.accent

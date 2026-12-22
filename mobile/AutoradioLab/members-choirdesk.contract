@@ -1,6 +1,7 @@
-// Members file (Choir Desk): the desk page's view, station filter and opened station, and its two sources (choir-desk.ts), as if written in
-// the root. Both are asked only while the page is in front. A refresh raises `chdTick`: the one time the desk route is asked.
-use ChoirDeskView, ChoirFront from "./choir-desk-types.contract"
+// Members file (Choir Desk): the desk page's view, station filter and opened station, and its three sources (choir-desk.ts, choir-desk-telemetry.ts),
+// as if written in the root. All are asked only while the page is in front. A refresh raises `chdTick`: the desk route and the owner-only live
+// telemetry route are asked on open and on Refresh; the Live view falls back to the shipped public snapshot when the owner route is unavailable.
+use ChoirDeskView, ChoirFront, ChoirTelemetryView from "./choir-desk-types.contract"
 
 members Autoradio
   state chdTab = "overview"
@@ -10,6 +11,7 @@ members Autoradio
   derive chdShown = pg.top == "choir-desk:"
   resource chd = choirDesk(chdFilter, chdTick) when chdShown as shape ChoirDeskView else empty()
   resource chf = choirFront(chdTick) when chdShown as shape ChoirFront else empty()
+  resource cht = choirTelemetry(au.signedIn, chdTick) when chdShown as shape ChoirTelemetryView else empty()
 
   action chdTabTo(next: string)
     chdTab = next

@@ -660,6 +660,7 @@ component Autoradio
     // ---- Choir Desk (members-choirdesk.contract) ----
     chd
     chf
+    cht
     chdTab
     chdFilter
     chdOpen

@@ -48,6 +48,8 @@ import { forgetOldCopy } from './mail-store.ts';
 import { keepKey, KEY_ID_NAME, KEY_NAME } from './app-signin.ts';
 import { wipePicks, PICKS_FILE } from './edition-picks.ts';
 import { wipeOnboarding, PROGRESS_FILE as ONBOARDING_FILE } from './onboarding.ts';
+import { forgetChoirDesk } from './choir-desk.ts';
+import { forgetChoirTelemetry } from './choir-desk-telemetry.ts';
 import { wipeConsent, CONSENT_FILE } from './consent.ts';
 import { forgetModelTests } from './models.ts';
 import { wipeLearn } from './voicelearn.ts';
@@ -110,6 +112,8 @@ export const WIPES: Wipe[] = [
   { name: 'chat-drafts', run: async (s) => { await wipeChatDrafts(s); await rmAll(s, [DRAFTS_FILE]); } },                 // per-target chat drafts (chat.ts)
   { name: 'skills-cache', run: async (s) => { await wipeSkillsCache(s); await rmAll(s, [SKILLS_CACHE_FILE]); } },   // the cached skill list (skill-macros.ts)
   { name: 'reprompt-cache', run: async (s) => { await wipeReprompt(s); await rmAll(s, [REPROMPT_CACHE_FILE]); } },       // the cached learned reprompt placeholder (reprompt.ts)
+  { name: 'choir-desk', run: async () => forgetChoirDesk() },                                                     // the server snapshot and last live front page, in memory only (choir-desk.ts)
+  { name: 'choir-desk-telemetry', run: async () => forgetChoirTelemetry() },                                      // the last live telemetry reading, in memory only (choir-desk-telemetry.ts)
   { name: 'dictation', run: async () => { await wipeDictation(); } },                                               // the composer's dictation state and native cancel
   { name: 'voice-choice', run: (s) => wipeVoiceChoice(s) },                                                     // the speaking voice the listener chose (voice-choice.ts)
   { name: 'account-stamp', run: (s) => rmAll(s, [STAMP_FILE]) },

@@ -5,6 +5,7 @@
 import shipped from './choir-desk-snapshot.json';
 import { getJSON } from './api.ts';
 import { localPageWithoutAPI } from './origin.ts';
+import { layoutChoirGraph, pipelineGraphFromSnapshot, type ChoirGraphLayout } from './choir-desk-graph.ts';
 
 export const SCHEMA_VERSION = 'choir.desk.snapshot.v0';
 const SNAPSHOT_PATH = '/api/desk/choir/snapshot';
@@ -68,7 +69,7 @@ export type ChoirClaim = ChoirDeskSnapshot['learning']['calibration']['recentCla
 export type ChoirStory = ReturnType<typeof story>;
 export type ChoirFront = { source: string; status: string; stories: ChoirStory[] };
 export type ChoirKpi = { id: string; label: string; value: string; tone: string };
-export type ChoirDeskView = { origin: string; note: string; kpis: ChoirKpi[]; recentBrier: number; snapshot: ChoirDeskSnapshot };
+export type ChoirDeskView = { origin: string; note: string; kpis: ChoirKpi[]; recentBrier: number; snapshot: ChoirDeskSnapshot; pipelineGraph: ChoirGraphLayout };
 
 /** The document as a `choir.desk.snapshot.v0`, or null: another version or any wrong field rejects the whole of it. */
 export function normalizeSnapshot(raw: unknown): ChoirDeskSnapshot | null {
@@ -172,5 +173,6 @@ export async function choirDesk(filter: string, tick: number): Promise<ChoirDesk
     kpis: deskKpis(doc.paper),
     recentBrier: Math.round(meanBrier(doc.learning.calibration.recentClaims) * 10000) / 10000,
     snapshot: { ...doc, campaign: { ...doc.campaign, stations: filterStations(doc.campaign.stations, filter) } },
+    pipelineGraph: layoutChoirGraph(pipelineGraphFromSnapshot(doc)),
   };
 }

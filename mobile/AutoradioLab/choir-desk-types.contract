@@ -164,10 +164,100 @@ shape ChoirKpi
   value: string
   tone: string
 
-// What the page reads: the snapshot (its stations filtered), where it came from and the figures derived from it.
+shape ChoirGraphEdge
+  from: string
+  to: string
+  label: string
+
+shape ChoirGraphNode
+  id: string
+  label: string
+  detail: string
+  layer: number
+  tone: string
+
+shape ChoirGraphLayerNode
+  id: string
+  label: string
+  detail: string
+  layer: number
+  tone: string
+  outgoing: ChoirGraphEdge[]
+
+shape ChoirGraphLayer
+  index: number
+  nodes: ChoirGraphLayerNode[]
+
+// The declarative graph layout: layered nodes with outgoing edge badges and summary counts (choir-desk-graph.ts).
+shape ChoirGraphLayout
+  id: string
+  title: string
+  caption: string
+  layers: ChoirGraphLayer[]
+  nodeCount: number
+  edgeCount: number
+  hasCycle: bool
+
+shape ChoirGraph
+  id: string
+  title: string
+  caption: string
+  nodes: ChoirGraphNode[]
+  edges: ChoirGraphEdge[]
+
+// One `choir.telemetry.v0` reading as the Live tab reads it (choir-desk-telemetry.ts): live, last live read, shipped public snapshot or unavailable.
+shape ChoirTelemetrySource
+  name: string
+  status: string
+  measuredAt: string
+  detail: string
+
+shape ChoirTelemetryHealth
+  status: string
+  summary: string
+  newestStoryMin: number
+  diskUsedPct: number
+  walMiB: number
+  pendingRoutes: number
+  lastFlushAt: string
+
+shape ChoirTelemetryComputer
+  id: string
+  label: string
+  role: string
+  state: string
+  commit: string
+  rssGiB: number
+  diskUsedPct: number
+
+shape ChoirTelemetryActivity
+  at: string
+  kind: string
+  title: string
+  detail: string
+  commit: string
+
+shape ChoirTelemetryView
+  schemaVersion: string
+  tier: string
+  origin: string
+  source: string
+  note: string
+  measuredAt: string
+  stale: bool
+  sources: ChoirTelemetrySource[]
+  health: ChoirTelemetryHealth
+  computers: ChoirTelemetryComputer[]
+  activity: ChoirTelemetryActivity[]
+  healthTone: string
+  healthWord: string
+  measureWord: string
+
+// What the page reads: the snapshot (its stations filtered), the pipeline graph, where it came from and the figures derived from it.
 shape ChoirDeskView
   origin: string
   note: string
   kpis: ChoirKpi[]
   recentBrier: number
   snapshot: ChoirDeskSnapshot
+  pipelineGraph: ChoirGraphLayout

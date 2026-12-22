@@ -9,8 +9,9 @@
 //  D7 the server snapshot is asked for only on refresh; a bad or failed answer keeps the shipped one.
 //  D8 no clock and no randomness in the module.
 //  D10 the committed snapshot holds no exact live operations (the public desk tier).
-//  D9 the page is wired: page kind, title, Menu entry, URL codec and the five views' test ids.
+//  D9 the page is wired: page kind, title, Menu entry, URL codec and the six views' test ids.
 //  D11 on a local web page (and only there) the front page says why it is the snapshot's.
+//  D12 the Live tab (health, computers, activity, sources) and the Architecture pipeline graph are wired from shared code.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { claimBrier, choirDesk, choirFront, deskKpis, filterStations, forgetChoirDesk, meanBrier, normalizeSnapshot, parseFront, SCHEMA_VERSION } from './choir-desk.ts';
@@ -187,11 +188,49 @@ describe('D8, D9 purity and wiring', () => {
     expect(formatDeskURL('choir-desk:')).toBe('/p/choir-desk');
   });
 
-  test('the contracts wire the page, the menu entry and the five views', () => {
+  test('the contracts wire the page, the menu entry and the six views', () => {
     expect(read('./app.contract')).toContain('members "./members-choirdesk.contract"');
     expect(read('./pages.contract')).toContain('ChoirDeskPage(address=address, title=title)');
     expect(read('./launcher.contract')).toContain('PlaceRow(slug="choir-desk", name="Choir Desk", address="choir-desk:"');
     const page = read('./choir-desk.contract');
-    for (const id of ['choir-desk-tabs', 'choir-desk-overview', 'choir-desk-campaign', 'choir-desk-learning', 'choir-desk-architecture', 'choir-desk-docs', 'choir-desk-origin', 'choir-desk-refresh']) expect(page).toContain(id);
+    for (const id of ['choir-desk-tabs', 'choir-desk-overview', 'choir-desk-live', 'choir-desk-campaign', 'choir-desk-learning', 'choir-desk-architecture', 'choir-desk-docs', 'choir-desk-origin', 'choir-desk-refresh']) expect(page).toContain(id);
+    for (const id of ['ChoirTab(id="live", label="Live")', 'choir-desk-live-health', 'choir-desk-live-computers-empty', 'choir-desk-live-activity-empty', 'ChoirGraphView(g=chd.pipelineGraph)']) expect(page).toContain(id);
+    expect(read('./members-choirdesk.contract')).toContain('resource cht = choirTelemetry(au.signedIn, chdTick) when chdShown as shape ChoirTelemetryView');
+    expect(read('./app.contract')).toContain('cht');
+    expect(read('./app.ts')).toContain('choirTelemetry: ([signedIn, tick]) => choirTelemetry(');
+  });
+});
+
+describe('D12 the Live tab data and the Architecture graph', () => {
+  test('the snapshot view carries the layered pipeline graph of the after stages', async () => {
+    const v = await choirDesk('all', 0);
+    const after = shipped.architecture.pipelineStages.filter((s) => s.phase === 'after');
+    expect(v.pipelineGraph.id).toBe('choir-pipeline');
+    expect(v.pipelineGraph.nodeCount).toBe(after.length);
+    expect(v.pipelineGraph.edgeCount).toBe(after.length - 1);
+    expect(v.pipelineGraph.hasCycle).toBe(false);
+    expect(v.pipelineGraph.layers.length).toBe(after.length);
+    expect(v.pipelineGraph.layers[0].nodes[0].label).toContain('webxtract');
+    expect(v.pipelineGraph.layers[0].nodes[0].outgoing[0]).toEqual({ from: 'stage-1', to: 'stage-2', label: 'feeds' });
+    const page = read('./choir-desk-graph.contract');
+    for (const id of ['choir-desk-graph', 'choir-desk-graph-layer-', 'choir-desk-graph-node-', 'choir-desk-graph-edge-', 'choir-desk-graph-cycle']) expect(page).toContain(id);
+  });
+
+  test('Live has a signed-out public snapshot fallback with zero owner figures', async () => {
+    const { telemetryFromSnapshot, choirTelemetry } = await import('./choir-desk-telemetry.ts');
+    const snap = normalizeSnapshot(shipped)!;
+    const v = telemetryFromSnapshot(snap, Date.parse('2026-12-22T09:01:00Z'));
+    expect(v.origin).toBe('snapshot');
+    expect(v.tier).toBe('public');
+    expect(v.computers).toEqual([]);
+    expect([v.health.diskUsedPct, v.health.walMiB, v.health.pendingRoutes, v.health.lastFlushAt]).toEqual([-1, -1, -1, '']);
+    expect(v.health.status).toBe(snap.paper.healthStatus);
+    expect(v.activity.length).toBe(snap.campaign.releases.length);
+    let asked = 0;
+    const live = await choirTelemetry({ signedIn: false, tick: 0 }, async () => { asked += 1; return { body: {}, serverTime: 0 }; });
+    expect(asked).toBe(0);
+    expect(live.origin).toBe('snapshot');
+    expect(live.tier).toBe('public');
+    expect(live.health.diskUsedPct).toBe(-1);
   });
 });

@@ -1,10 +1,13 @@
 // The Choir Desk (choir-desk:, Menu, More): the campaign, the live paper, the learning engine, the architecture and the plan, read from one
-// `choir.desk.snapshot.v0` (choir-desk.ts). Five views behind a row of words. Type, space and tonal fields carry the structure.
+// `choir.desk.snapshot.v0` (choir-desk.ts), plus the shared Live telemetry view (choir-desk-telemetry.ts) and the declarative graph component
+// (choir-desk-graph.contract). Six views behind a row of words. Type, space and tonal fields carry the structure.
 // testIds: choir-desk, choir-desk-tabs, choir-desk-tab-<id>, choir-desk-origin, choir-desk-refresh, choir-desk-<view>, choir-desk-kpi-<id>,
-// choir-desk-story-<route>, choir-desk-filter-<id>, choir-desk-station-<id>, choir-desk-station-more-<id>, choir-desk-claim-<id>.
+// choir-desk-story-<route>, choir-desk-filter-<id>, choir-desk-station-<id>, choir-desk-station-more-<id>, choir-desk-claim-<id>,
+// choir-desk-live-*, choir-desk-graph*.
 use Theme from "@choir/autoradio"
-use ChoirDeskView, ChoirFront, ChoirStation from "./choir-desk-types.contract"
+use ChoirDeskView, ChoirFront, ChoirStation, ChoirTelemetryView from "./choir-desk-types.contract"
 use PageScroll, Card, Btn, ChoiceWord, SectionHeader, PageHeader, StackVp, dyn from "./ui.contract"
+use ChoirGraphView from "./choir-desk-graph.contract"
 
 fn chdToneWord(status: string): string = (status == "landed" or status == "addressed" or status == "ratified" or status == "deleted") ? "ok" : ((status == "building" or status == "open" or status == "still in tree") ? "warn" : "neutral")
 
@@ -24,6 +27,7 @@ component ChoirDeskPage
         PageHeader(title="Choir Desk", subtitle=`Campaign, paper and plan at ${chd.snapshot.meta.repoHead}`, subId="choir-desk-sub")
         row testId="choir-desk-tabs" flex-wrap="wrap" gap=10 width="100%"
           ChoirTab(id="overview", label="Overview")
+          ChoirTab(id="live", label="Live")
           ChoirTab(id="campaign", label="Campaign")
           ChoirTab(id="learning", label="Learning")
           ChoirTab(id="architecture", label="Architecture")
@@ -34,6 +38,8 @@ component ChoirDeskPage
             Btn(label="Refresh", primary=false, wide=false)
         if chdTab == "overview"
           ChoirOverview()
+        if chdTab == "live"
+          ChoirLiveView()
         if chdTab == "campaign"
           ChoirCampaignView()
         if chdTab == "learning"
@@ -88,6 +94,65 @@ component ChoirTag
     tone: string
   view
     text word font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=(tone == "ok" ? th.success : (tone == "bad" ? th.danger : (tone == "warn" ? th.accent2 : (tone == "info" ? th.accent : th.muted)))) flex-shrink=0
+
+component ChoirMetric
+  inject
+    th: Theme
+  props
+    testId: string
+    label: string
+    value: string
+  view
+    Card(level=1, testId=testId, minHeight=0)
+      column width="100%" box-sizing="border-box" padding="12px 14px" gap=4
+        text label font-family=th.fontLabel font-size="-exact-caption1" color=th.muted
+        text value font-family=th.fontHead font-size="-exact-title3" font-weight=600 color=th.fg font-variant-numeric="tabular-nums"
+
+component ChoirLiveView
+  inject
+    th: Theme
+    vp: StackVp
+    cht: ChoirTelemetryView
+  view
+    column testId="choir-desk-live" width="100%" gap=12 min-width=0
+      row width="100%" gap=8 align-items="center" flex-wrap="wrap"
+        text cht.measureWord testId="choir-desk-live-measure" font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=(cht.healthTone == "ok" ? th.success : (cht.healthTone == "bad" ? th.danger : (cht.healthTone == "warn" ? th.accent2 : th.muted)))
+        text `Tier: ${cht.tier == "" ? "public" : cht.tier}` testId="choir-desk-live-tier" font-family=th.fontLabel font-size="-exact-caption1" color=th.muted
+        if cht.measuredAt != ""
+          text `Measured ${cht.measuredAt}` testId="choir-desk-live-measured-at" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted font-variant-numeric="tabular-nums"
+      if cht.note != ""
+        text cht.note testId="choir-desk-live-note" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.35 color=th.muted
+      SectionHeader(label="Health")
+      ChoirBlock(testId="choir-desk-live-health", name=`Paper health: ${cht.healthWord}`, tag=cht.measureWord, tone=cht.healthTone, body=cht.health.summary, note=(cht.measuredAt == "" ? "No measurement time" : `Measured at ${cht.measuredAt}`), half=false)
+      row flex-wrap="wrap" gap=12 width="100%"
+        if cht.health.newestStoryMin >= 0
+          column width=(vp.width >= 840 ? "calc(33% - 8px)" : "calc(50% - 6px)") min-width=0
+            ChoirMetric(testId="choir-desk-live-newest-story", label="Newest story", value=`${cht.health.newestStoryMin} min`)
+        if cht.health.pendingRoutes >= 0
+          column width=(vp.width >= 840 ? "calc(33% - 8px)" : "calc(50% - 6px)") min-width=0
+            ChoirMetric(testId="choir-desk-live-pending-routes", label="Pending routes", value=`${cht.health.pendingRoutes}`)
+        if cht.health.diskUsedPct >= 0
+          column width=(vp.width >= 840 ? "calc(33% - 8px)" : "calc(50% - 6px)") min-width=0
+            ChoirMetric(testId="choir-desk-live-disk", label="Disk used", value=`${cht.health.diskUsedPct}%`)
+        if cht.health.walMiB >= 0
+          column width=(vp.width >= 840 ? "calc(33% - 8px)" : "calc(50% - 6px)") min-width=0
+            ChoirMetric(testId="choir-desk-live-wal", label="WAL", value=`${cht.health.walMiB} MiB`)
+      if cht.health.lastFlushAt != ""
+        ChoirBlock(testId="choir-desk-live-last-flush", name="Last completed flush", tag="measured", tone="neutral", body=cht.health.lastFlushAt, note="", half=false)
+      SectionHeader(label="Computers")
+      if cht.computers.length == 0
+        text "No computer readings in this view." testId="choir-desk-live-computers-empty" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+      row flex-wrap="wrap" gap=12 width="100%" align-items="flex-start"
+        for c in cht.computers key=c.id
+          ChoirBlock(testId=`choir-desk-live-computer-${c.id}`, name=(c.label == "" ? c.id : c.label), tag=c.state, tone=(cht.stale ? "neutral" : (c.state == "running" or c.state == "ok" or c.state == "ready" ? "ok" : (c.state == "failed" or c.state == "broken" or c.state == "error" ? "bad" : "neutral"))), body=(c.role == "" ? "" : `${c.role}${c.commit == "" ? "" : ` · ${c.commit}`}`), note=(`${c.rssGiB >= 0 ? `${c.rssGiB} GiB RSS` : "memory not measured"} · ${c.diskUsedPct >= 0 ? `${c.diskUsedPct}% disk` : "disk not measured"}`), half=true)
+      SectionHeader(label="Activity")
+      if cht.activity.length == 0
+        text "No recent changes or releases in this view." testId="choir-desk-live-activity-empty" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+      for a, i in cht.activity key=i
+        ChoirBlock(testId=`choir-desk-live-activity-${i}`, name=(a.title == "" ? a.kind : a.title), tag=a.kind, tone="neutral", body=a.detail, note=(a.commit == "" ? a.at : `${a.at} · ${a.commit}`), half=false)
+      SectionHeader(label="Sources")
+      for s, i in cht.sources key=i
+        ChoirBlock(testId=`choir-desk-live-source-${i}`, name=s.name, tag=s.status, tone=(s.status == "ok" ? "ok" : (s.status == "stale" ? "warn" : "neutral")), body=s.detail, note=(s.measuredAt == "" ? "No measurement time" : s.measuredAt), half=true)
 
 component ChoirOverview
   inject
@@ -218,6 +283,8 @@ component ChoirArchitectureView
     chd: ChoirDeskView
   view
     column testId="choir-desk-architecture" width="100%" gap=12 min-width=0
+      SectionHeader(label="Pipeline graph")
+      ChoirGraphView(g=chd.pipelineGraph)
       SectionHeader(label="One pipeline, after consolidation")
       for x, i in chd.snapshot.architecture.pipelineStages.filter(p => p.phase == "after") key=x.name
         ChoirBlock(testId="choir-desk-stage-after", name=`${i + 1}. ${x.name}`, tag="", tone="neutral", body=x.detail, note="", half=false)

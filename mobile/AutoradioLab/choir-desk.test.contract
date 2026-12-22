@@ -1,5 +1,5 @@
-// The Choir Desk opens from the menu and switches its five views, with every fetch failing (the shipped snapshot answers).
-test "the desk opens from the menu, offline, and shows its five views"
+// The Choir Desk opens from the menu and switches its six views, with every fetch failing (the shipped snapshot answers).
+test "the desk opens from the menu, offline, and shows its six views"
   clock data
   fail fetch "http"
   tap "bar-mark"
@@ -11,6 +11,12 @@ test "the desk opens from the menu, offline, and shows its five views"
   expect tree has "choir-desk-overview"
   expect tree has "choir-desk-kpi-health"
   expect tree has "choir-desk-origin"
+  tap "choir-desk-tab-live"
+  clock settle
+  expect tree has "choir-desk-live"
+  expect tree has "choir-desk-live-health"
+  expect tree has "choir-desk-live-computers-empty"
+  expect tree has "choir-desk-live-activity-0"
   tap "choir-desk-tab-campaign"
   clock settle
   expect tree has "choir-desk-station-K9"
@@ -30,6 +36,9 @@ test "the desk opens from the menu, offline, and shows its five views"
   tap "choir-desk-tab-architecture"
   clock settle
   expect tree has "choir-desk-architecture"
+  expect tree has "choir-desk-graph"
+  expect tree has "choir-desk-graph-node-stage-1"
+  expect tree has "choir-desk-graph-edge-stage-1-stage-2"
   tap "choir-desk-tab-docs"
   clock settle
   expect tree has "choir-desk-docs"
