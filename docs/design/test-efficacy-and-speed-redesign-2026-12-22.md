@@ -43,6 +43,31 @@ Measured at `origin/main` `3430aa4a7` (read-only audit by GPT-6.3 Astra Low, 202
 5. IFC label-combination & mixed citation-graph producer-consumer matrix tests (visibility + zero private leak + Law L9 detector/promoter parity).
 6. Historical counterexample harness replaying all six historical defects against their broken commits (each invariant MUST fail on the broken SHA and pass on the fix).
 
+#### `TE1` as built (2026-12-22)
+
+`scripts/verify-te1-counterexamples` runs each case in a scratch export of
+HEAD, with the fix taken out (or put in, when HEAD lacks it), and counts only
+a named test's PASS or FAIL, never a build error. All nine cases proved in one
+run on the Mac on 2026-12-22.
+
+| Escape | Invariant and test (`TestTE1_…`) | Fix used as counterexample |
+|---|---|---|
+| redrive-family scan | `ActorPollReadsSeekOnSkewedBacklog` records the SQL the mailbox issues and refuses a walk of `actor_updates` | `bd1c196da` |
+| pending-count history walk | `HealthCountAndObjectListsSeekOnSkewedStore` | `bd1c196da` |
+| `/health` and reads on the writer | `HealthAndCriticalReadsIgnoreAHeldWriter` | `bd1c196da` |
+| live intake stop | `ArrivalReachesAConsumerThroughDuplicateCrashAndReplay` | `b98274107` |
+| prominence 0 of 4,118 | `PublicationGateAndProminenceAgreeOnEveryLabelSet` | `0253e6a3d` |
+| `friedrich-merz` sweep stall | `EmergentBeatDetectorAndPromoterAgree` | `0253e6a3d` |
+| 7.7 GiB OOM | `EmergentBeatDetectionScalesLinearly` (overlaid on `b98274107^`) | `b98274107` |
+| opinion planner trap | `FrontQueriesKeepTheirPlanOnACaptureHeavyCorpus` | `e06f19758` |
+| `runningMu` hang | `HealthAnswersWhileALifecycleTransitionIsStuckOnTheWriter` | `e5b97601c` |
+
+Not covered: the OOM's other two causes (four concurrent cold snapshots on the
+write connection; the retirement spin) have only the shared-scope-read bound.
+The SQL gate covers the queries listed above, not an inventory of every query.
+There is no generated (randomized) arrival sequence and no planned-restart leg;
+the arrival table is fixed and the restart is a crash boot.
+
 ### Slice 2 (`TE2`): Template-DB fixtures, fake clocks & parallelism (−10–25k LOC, ~30–40% faster CI)
 1. Build one closed, checkpointed SQLite template per schema version per test process; clone into isolated test dirs (keep dedicated cold-open/migration tests).
 2. Bootstrap immutable PostgreSQL templates once per test process; clone `control` and `graph` databases via `CREATE DATABASE ... TEMPLATE`.

@@ -83,8 +83,8 @@ stations:
     class: yellow
     review: one-seat
     depends_on: [TE0]
-    carrier: planned
-    status: pending
+    carrier: lane k22-te1-production-invariants
+    status: working
   - id: TE2
     name: Template-DB cloning, fake-clock waits, global-state removal, and t.Parallel()
     scope: Clone checkpointed SQLite and PostgreSQL template DBs instead of re-migrating hundreds of times per package; split pure decision tests off `testRuntime`/`radioRuntime`; replace `time.Sleep` scheduling waits with signals/virtual clocks; eliminate process-global fixture state so `t.Parallel()` runs cleanly under `-race -shuffle=on`; refresh `scripts/go-test-runtime-weights` from observed CI timings.
@@ -109,7 +109,7 @@ owner_rulings:
     read_as: 'Create dedicated mission K22 (`TE0`-`TE3`) executing Slice 1 (six executable production invariants + historical escape counterexample harness), Slice 2 (template-DB cloning, fake clocks, global-state removal, `t.Parallel()`), and Slice 3 (kill-preserving consolidation & deletion of 70-140k redundant/brittle test lines).'
 now:
   status: working
-  slice: 'TE0 authored from GPT-6.3 Astra Low baseline audit at `3430aa4a7` (759,316 test LOC; 0.81% `t.Parallel()`; 18m26s Go CI wall clock / 143m28s runner time; 6 production escapes). TE1 queued to begin right after the active P0 Paper SQLite `/health` recovery deploys and proves green.'
+  slice: 'TE0 authored from GPT-6.3 Astra Low baseline audit at `3430aa4a7` (759,316 test LOC; 0.81% `t.Parallel()`; 18m26s Go CI wall clock / 143m28s runner time; 6 production escapes). TE1 is built and passes locally on 0253e6a3d with 0 skips (nine counterexample cases proved); its landing and CI run are pending.'
   source_ref: origin/main 3430aa4a7
   deploy_identity: 'staging serving a8a9dd8f1; P0 SQLite substrate fix bd1c196da running in Lane CI 50999356154.'
   candidate:
@@ -137,11 +137,11 @@ now:
     evidence_ref: docs/design/test-efficacy-and-speed-redesign-2026-12-22.md
     owner_ratification_ref: owner rulings 2026-12-22 ("tests 3 slice redesign need be its own mission")
   belief:
-    believed_state: 'Baseline footprint, fixture amplification, CI shard profile, and six historical production escapes are measured at `3430aa4a7`. TE1-TE3 implementation waits on active P0 Paper VM recovery (`bd1c196da`).'
+    believed_state: 'Baseline footprint, fixture amplification, CI shard profile, and six historical production escapes are measured at `3430aa4a7`. TE1 is built on a lane: the three defects its invariants found open are fixed on origin/main (0253e6a3d, e5b97601c) and all TE1 invariants pass with 0 skips. TE2 and TE3 are not started.'
     main_uncertainty: 'How much hidden global state exists across `agentcore` and `platform` tests when `t.Parallel()` and `-shuffle=on` are enabled in TE2, and how much runner-queue variance masks test-execution speedup on GitHub Actions.'
-    next_observation: 'Land TE0 docs commit after P0 `bd1c196da` fast-forwards `origin/main`, then launch TE1 historical counterexample + invariant harnesses.'
-  blocker_or_risk: 'Active P0 Paper VM `/health` recovery (`bd1c196da`) takes strict priority over new feature/tooling waves.'
-  next_action: '1) Land K22 docs commit right after `bd1c196da` lands on `origin/main`; 2) implement TE1 six executable production invariants + counterexample harness; 3) execute TE2 template-DB/parallelism speedup and TE3 kill-preserving consolidation.'
+    next_observation: 'CI run of the TE1 lane commit on GitHub Actions.'
+  blocker_or_risk: 'TE1 is not landed and its CI run has not happened.'
+  next_action: '1) Review and land the TE1 lane commit; 2) execute TE2 template-DB/parallelism speedup and TE3 kill-preserving consolidation.'
 receipts:
   - id: TE0-audit-2026-12-22
     boundary: define
@@ -150,6 +150,14 @@ receipts:
       - docs/design/test-efficacy-and-speed-redesign-2026-12-22.md
     rollback_ref: revert this docs commit
     disposition: baseline measured (759,316 test LOC; 0.81% t.Parallel(); 535/453/1 waits; 18m26s Go CI / 143m28s runner-time on run 50983925134; 6 production escapes mapped to executable invariants)
+  - id: TE1-local-2026-12-22
+    boundary: build
+    identity: lane k22-te1-production-invariants on 0253e6a3d
+    proof_refs:
+      - scripts/verify-te1-counterexamples
+      - docs/changes/2026-12-22-k22-te1-six-production-invariants.md
+    rollback_ref: revert the TE1 commit
+    disposition: 'built and proved locally (nine broken/fixed counterexample cases); not reviewed, not pushed, CI not run. The three defects that were open (two fixed by 0253e6a3d, one by e5b97601c) are fixed on origin/main; every TE1 invariant runs and passes with 0 skips.'
 ---
 
 # K22: Test suite 10–100× efficacy and speed redesign
