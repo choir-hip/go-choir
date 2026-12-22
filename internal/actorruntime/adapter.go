@@ -32,6 +32,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/actor"
 	"github.com/yusefmosiah/go-choir/internal/agentcore"
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
+	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/events"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
@@ -75,6 +76,7 @@ type Adapter struct {
 	handler      *actorHandler
 	textureOwner *textureowner.Handler
 	logDB        *sql.DB
+	logReadDB    *sql.DB
 	logPath      string
 
 	// Actor runtime options (applied before actorRT construction).
@@ -119,8 +121,25 @@ func New(cfg provideriface.Config, s *store.Store, bus *events.EventBus, provide
 		_ = logDB.Close()
 		log.Fatalf("actorruntime: init actor log schema: %v", err)
 	}
+	// Read-only actor log polls (PendingAgents, NextDue, Unprocessed, ...) run
+	// on a WAL read pool, same read-only DSN shape as the store's read pool,
+	// so they never queue behind the single write connection.
+	logReadDB, err := sql.Open("sqlite", dbx.SQLiteDSN(logPath, dbx.SQLiteOptions{BusyTimeout: time.Minute}, true))
+	if err != nil {
+		_ = logDB.Close()
+		log.Fatalf("actorruntime: open actor log read pool: %v", err)
+	}
+	logReadDB.SetMaxOpenConns(4)
+	logReadDB.SetMaxIdleConns(4)
+	if err := logReadDB.Ping(); err != nil {
+		_ = logReadDB.Close()
+		_ = logDB.Close()
+		log.Fatalf("actorruntime: ping actor log read pool: %v", err)
+	}
+	actorLog.SetReadDB(logReadDB)
 	a.log = actorLog
 	a.logDB = logDB
+	a.logReadDB = logReadDB
 	a.logPath = logPath
 
 	// Create the handler and actor runtime. Texture ownership is bound by the
@@ -668,6 +687,9 @@ func (a *Adapter) Start(ctx context.Context) error {
 func (a *Adapter) Stop() {
 	a.actorRT.Stop()
 	a.Runtime.Stop()
+	if a.logReadDB != nil {
+		_ = a.logReadDB.Close()
+	}
 	if a.logDB != nil {
 		_ = a.logDB.Close()
 	}
@@ -682,6 +704,10 @@ func actorLogPath(storePath string) string {
 
 // Cleanup removes the actor log file (for tests).
 func (a *Adapter) cleanupLog() {
+	if a.logReadDB != nil {
+		_ = a.logReadDB.Close()
+		a.logReadDB = nil
+	}
 	if a.logDB != nil {
 		_ = a.logDB.Close()
 		a.logDB = nil

@@ -2028,14 +2028,15 @@ func (s *Store) ListCoagentMailboxBacklogAll(ctx context.Context, limit int) ([]
 	if limit < 0 {
 		return nil, fmt.Errorf("query coagent mailbox backlog all: limit must not be negative")
 	}
-	if s.ogStore == nil {
+	graph := s.ogReader()
+	if graph == nil {
 		return nil, fmt.Errorf("query coagent mailbox backlog all: object graph not initialized")
 	}
 	var updates []types.CoagentSourcePacket
 	cursorByTarget := make(map[string]int64)
 	after := ""
 	for {
-		objs, err := s.ogStore.ListObjectsPage(ctx, "choir.worker_update", after, 1000)
+		objs, err := graph.ListObjectsPage(ctx, "choir.worker_update", after, 1000)
 		if err != nil {
 			return nil, fmt.Errorf("query coagent mailbox backlog all: %w", err)
 		}

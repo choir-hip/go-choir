@@ -264,6 +264,17 @@ func (s *Store) ogForEachByMetadataPageSize(ctx context.Context, kind objectgrap
 	}
 }
 
+// ogReader is the concurrent WAL read store for object-graph reads outside a
+// write transaction, falling back to the write store when the store has no
+// separate read pool. Read callers inside an uncommitted write transaction
+// must keep reading s.ogStore so they observe that transaction's writes.
+func (s *Store) ogReader() *objectgraph.SQLStore {
+	if s.ogReadStore != nil {
+		return s.ogReadStore
+	}
+	return s.ogStore
+}
+
 func (s *Store) ogListAllObjectsByKind(ctx context.Context, kind objectgraph.ObjectKind) ([]objectgraph.Object, error) {
 	store := s.ogReadStore
 	if store == nil {

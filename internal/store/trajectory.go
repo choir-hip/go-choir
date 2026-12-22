@@ -268,12 +268,16 @@ func (s *Store) ListOpenAssignedWorkItems(ctx context.Context, limit int) ([]typ
 	if limit < 0 {
 		return nil, fmt.Errorf("list open assigned work items: limit must not be negative")
 	}
+	graph := s.ogReader()
+	if graph == nil {
+		return nil, fmt.Errorf("list open assigned work items: object graph not initialized")
+	}
 	const pageSize = 1000
 	var candidates []types.WorkItemRecord
 	trajectoryStatus := make(map[string]types.TrajectoryStatus)
 	after := ""
 	for {
-		objs, err := s.ogStore.ListObjectsPage(ctx, string(ogKindWorkItem), after, pageSize)
+		objs, err := graph.ListObjectsPage(ctx, string(ogKindWorkItem), after, pageSize)
 		if err != nil {
 			return nil, fmt.Errorf("list open assigned work items: %w", err)
 		}

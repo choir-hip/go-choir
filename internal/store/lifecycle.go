@@ -2140,13 +2140,14 @@ func (s *Store) ListLifecycleSubjects(ctx context.Context, computerID string) ([
 	if computerID == "" {
 		return nil, fmt.Errorf("list lifecycle subjects: computer_id is required")
 	}
-	if s.ogStore == nil {
+	graph := s.ogReader()
+	if graph == nil {
 		return nil, fmt.Errorf("list lifecycle subjects: object graph not initialized")
 	}
 	var objs []objectgraph.Object
 	after := ""
 	for {
-		page, err := s.ogStore.ListObjectsPage(ctx, string(ogKindAgent), after, 1000)
+		page, err := graph.ListObjectsPage(ctx, string(ogKindAgent), after, 1000)
 		if err != nil {
 			return nil, err
 		}

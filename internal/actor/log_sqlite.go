@@ -10,8 +10,27 @@ import (
 
 // SQLiteLog is the durable update log over a SQLite database. It can share
 // the runtime's database or use its own file; the schema is self-contained.
+// Reads go through readDB when set (the WAL read pool), so read-only polls do
+// not queue behind the single-connection write pool; every write stays on db.
 type SQLiteLog struct {
-	db *sql.DB
+	db     *sql.DB
+	readDB *sql.DB
+}
+
+// SetReadDB routes read-only queries to db, a WAL read pool over the same
+// database file as the write handle. Nil keeps reads on the write handle.
+// Call it before serving concurrent traffic.
+func (l *SQLiteLog) SetReadDB(db *sql.DB) {
+	l.readDB = db
+}
+
+// reader is the handle for read-only queries: the read pool when set, else
+// the write handle.
+func (l *SQLiteLog) reader() *sql.DB {
+	if l.readDB != nil {
+		return l.readDB
+	}
+	return l.db
 }
 
 // NewSQLiteLog initializes the schema and returns a log over db.
@@ -87,7 +106,7 @@ ON CONFLICT(update_id) DO NOTHING`,
 }
 
 func (l *SQLiteLog) Unprocessed(ctx context.Context, agentID string) ([]Update, error) {
-	rows, err := l.db.QueryContext(ctx, `
+	rows, err := l.reader().QueryContext(ctx, `
 SELECT update_id, to_agent_id, from_agent_id, kind, content, trajectory_id, created_at, not_before
 FROM actor_updates
 WHERE to_agent_id = ? AND processed_at IS NULL
@@ -269,7 +288,7 @@ ON CONFLICT(agent_id) DO UPDATE SET memory = excluded.memory, updated_at = exclu
 // Epoch returns the actor's current durable epoch (0 if unseen).
 func (l *SQLiteLog) Epoch(ctx context.Context, agentID string) (int64, error) {
 	var epoch int64
-	err := l.db.QueryRowContext(ctx, `SELECT epoch FROM actor_heads WHERE agent_id = ?`, agentID).Scan(&epoch)
+	err := l.reader().QueryRowContext(ctx, `SELECT epoch FROM actor_heads WHERE agent_id = ?`, agentID).Scan(&epoch)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
@@ -292,7 +311,7 @@ func (l *SQLiteLog) Epoch(ctx context.Context, agentID string) (int64, error) {
 // (docs/problems/research-more-slow-and-hidden-2026-10-21.md, E6).
 // Timestamps are stored as UTC time.Time strings, which sort as times.
 func (l *SQLiteLog) PendingAgents(ctx context.Context, now time.Time) ([]string, error) {
-	rows, err := l.db.QueryContext(ctx, `
+	rows, err := l.reader().QueryContext(ctx, `
 SELECT to_agent_id FROM actor_updates
 WHERE processed_at IS NULL AND (not_before IS NULL OR not_before <= ?)
 GROUP BY to_agent_id
@@ -317,7 +336,7 @@ ORDER BY MIN(COALESCE(not_before, created_at)), to_agent_id`, now.UTC())
 // in the future.
 func (l *SQLiteLog) NextDue(ctx context.Context, now time.Time) (time.Time, bool, error) {
 	var raw sql.NullString
-	err := l.db.QueryRowContext(ctx, `
+	err := l.reader().QueryRowContext(ctx, `
 SELECT MIN(not_before) FROM actor_updates
 WHERE processed_at IS NULL AND not_before IS NOT NULL AND not_before > ?`, now.UTC()).Scan(&raw)
 	if err != nil {
@@ -346,7 +365,7 @@ WHERE processed_at IS NULL AND not_before IS NOT NULL AND not_before > ?`, now.U
 // occurrences; it does not mutate or reopen durable history.
 func (l *SQLiteLog) UpdateStatus(ctx context.Context, agentID, updateID string) (exists, processed bool, err error) {
 	var processedAt sql.NullTime
-	err = l.db.QueryRowContext(ctx, `SELECT processed_at FROM actor_updates WHERE update_id = ? AND to_agent_id = ?`, updateID, agentID).Scan(&processedAt)
+	err = l.reader().QueryRowContext(ctx, `SELECT processed_at FROM actor_updates WHERE update_id = ? AND to_agent_id = ?`, updateID, agentID).Scan(&processedAt)
 	if err == sql.ErrNoRows {
 		return false, false, nil
 	}
@@ -363,7 +382,7 @@ func (l *SQLiteLog) UpdateStatus(ctx context.Context, agentID, updateID string) 
 // processed row is a durable no-op and the obligation stays stranded forever.
 // Returns total family size and whether any member is still unprocessed.
 func (l *SQLiteLog) RedriveFamilyStatus(ctx context.Context, agentID, updateID string) (size int, pending bool, err error) {
-	rows, err := l.db.QueryContext(ctx, `
+	rows, err := l.reader().QueryContext(ctx, `
 SELECT processed_at IS NULL FROM actor_updates
 WHERE to_agent_id = ? AND (update_id = ? OR update_id LIKE ?)`, agentID, updateID, updateID+"#redrive-%")
 	if err != nil {
@@ -386,7 +405,7 @@ WHERE to_agent_id = ? AND (update_id = ? OR update_id LIKE ?)`, agentID, updateI
 // MailboxIdentities lists every durable actor identity, including identities
 // retained only by processed history or a compacted snapshot.
 func (l *SQLiteLog) MailboxIdentities(ctx context.Context) ([]string, error) {
-	rows, err := l.db.QueryContext(ctx, `
+	rows, err := l.reader().QueryContext(ctx, `
 SELECT mailbox_id FROM (
 	SELECT to_agent_id AS mailbox_id FROM actor_updates
 	UNION
@@ -417,7 +436,7 @@ ON CONFLICT(agent_id) DO UPDATE SET memory = excluded.memory, updated_at = exclu
 
 func (l *SQLiteLog) LoadSnapshot(ctx context.Context, agentID string) ([]byte, error) {
 	var memory []byte
-	err := l.db.QueryRowContext(ctx, `
+	err := l.reader().QueryRowContext(ctx, `
 SELECT memory FROM actor_snapshots WHERE agent_id = ?`, agentID).Scan(&memory)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -596,7 +615,7 @@ func (l *SQLiteLog) UnprocessedSummary(ctx context.Context, now time.Time, limit
 	if limit <= 0 {
 		limit = 1000
 	}
-	rows, err := l.db.QueryContext(ctx, `
+	rows, err := l.reader().QueryContext(ctx, `
 SELECT update_id, to_agent_id, kind, created_at, not_before, defer_count, attempts
 FROM actor_updates
 WHERE processed_at IS NULL
