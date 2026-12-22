@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -159,22 +160,36 @@ func (s *Store) PutEventMembership(ctx context.Context, m EventMembership) (Even
 	return m, true, nil
 }
 
-// EventMembershipOf returns a capture's membership.
+// EventMembershipOf returns a capture's membership. PutEventMembership has
+// always keyed each membership worldEventKey(computer, capture), so the read
+// is a primary-key get instead of scanning every event membership's
+// $.capture_id metadata (an O(N) JSON scan that held the router guard for
+// minutes on the paper's state.db).
 func (s *Store) EventMembershipOf(ctx context.Context, ownerID, computerID, captureID string) (EventMembership, bool, error) {
-	objs, err := s.ogListAllByMetadata(ctx, ogKindEventMembership, "capture_id", strings.TrimSpace(captureID))
+	ownerID, computerID, captureID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID), strings.TrimSpace(captureID)
+	if ownerID == "" || computerID == "" || captureID == "" {
+		return EventMembership{}, false, nil
+	}
+	// The key already names the computer, and the membership was created
+	// with that key unscoped, so the get passes no lifecycle scope.
+	obj, err := s.ogGetByIdentityKey(ctx, ogKindEventMembership, ownerID, "", worldEventKey(computerID, captureID))
+	if errors.Is(err, objectgraph.ErrNotFound) {
+		return EventMembership{}, false, nil
+	}
 	if err != nil {
 		return EventMembership{}, false, err
 	}
-	for _, obj := range objs {
-		var m EventMembership
-		if err := ogDecode(obj, &m); err != nil {
-			return EventMembership{}, false, err
-		}
-		if m.OwnerID == strings.TrimSpace(ownerID) && m.ComputerID == strings.TrimSpace(computerID) {
-			return m, true, nil
-		}
+	if obj.Tombstone {
+		return EventMembership{}, false, nil
 	}
-	return EventMembership{}, false, nil
+	var m EventMembership
+	if err := ogDecode(obj, &m); err != nil {
+		return EventMembership{}, false, err
+	}
+	if m.OwnerID != ownerID || m.ComputerID != computerID {
+		return EventMembership{}, false, nil
+	}
+	return m, true, nil
 }
 
 // RecentWorldEvents returns the computer's newest limit events, oldest

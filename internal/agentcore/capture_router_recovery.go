@@ -60,6 +60,11 @@ const (
 	captureRouterPoisonRetryLimit = 3
 )
 
+// captureRouterRecoveryTickTimeout bounds one background recovery tick so a
+// slow store read or judge call can never hold the owner's router guard (and
+// starve live event-layer flushes) indefinitely. Var so tests can shorten it.
+var captureRouterRecoveryTickTimeout = 3 * time.Minute
+
 type captureRouterSweepState struct {
 	mu       sync.Mutex
 	stop     chan struct{}
@@ -145,7 +150,13 @@ func (rt *Runtime) startCaptureRouterRecoverySweep(ctx context.Context) {
 			if rt.bootInProgress.Load() {
 				continue
 			}
-			if _, err := rt.sweepCaptureRouterPending(runCtx); err != nil && !errors.Is(err, context.Canceled) {
+			err := func() error {
+				tickCtx, cancel := context.WithTimeout(runCtx, captureRouterRecoveryTickTimeout)
+				defer cancel()
+				_, err := rt.sweepCaptureRouterPending(tickCtx)
+				return err
+			}()
+			if err != nil && !errors.Is(err, context.Canceled) {
 				log.Printf("capture router recovery: sweep error: %v", err)
 			}
 		}
@@ -301,36 +312,44 @@ func (rt *Runtime) clearCaptureRecoveryAttempt(ownerID, computerID, captureID st
 // CaptureDisposition, or a terminal Capture Router LearningRecord outcome for
 // its event generation (quiet, park, search_1source, open or feed).
 func (rt *Runtime) captureRouteCaptureSettled(ctx context.Context, ownerID, computerID, captureID string) (bool, error) {
+	settled, _, _, err := rt.captureRouteCaptureStatus(ctx, ownerID, computerID, captureID)
+	return settled, err
+}
+
+// captureRouteCaptureStatus is captureRouteCaptureSettled plus the capture's
+// membership when one exists, so callers that need both do one membership
+// lookup instead of two.
+func (rt *Runtime) captureRouteCaptureStatus(ctx context.Context, ownerID, computerID, captureID string) (settled bool, m store.EventMembership, hasMembership bool, err error) {
 	captureID = strings.TrimSpace(captureID)
 	if captureID == "" {
-		return true, nil
+		return true, store.EventMembership{}, false, nil
 	}
 	parked, err := rt.captureRouteCaptureParked(ctx, ownerID, computerID, captureID)
 	if err != nil {
-		return false, err
+		return false, store.EventMembership{}, false, err
 	}
 	if parked {
-		return true, nil
+		return true, store.EventMembership{}, false, nil
 	}
 	disp, found, err := rt.store.CaptureDispositionOf(objectgraph.WithCustodianReader(ctx, "choir.capture_disposition"), ownerID, computerID, captureID)
 	if err != nil {
-		return false, err
+		return false, store.EventMembership{}, false, err
 	}
 	if found && strings.TrimSpace(disp.Kind) != "" {
-		return true, nil
+		return true, store.EventMembership{}, false, nil
 	}
 	m, ok, err := rt.store.EventMembershipOf(withKindReader(ctx, "choir.event_membership"), ownerID, computerID, captureID)
 	if err != nil {
-		return false, err
+		return false, store.EventMembership{}, false, err
 	}
 	if !ok || strings.TrimSpace(m.EventID) == "" {
-		return false, nil
+		return false, m, ok, nil
 	}
 	view, ok, err := rt.captureRouterEventView(ctx, ownerID, computerID, m.EventID)
 	if err != nil || !ok {
-		return false, err
+		return false, m, true, err
 	}
-	return rt.routerEventDispositionTerminal(ctx, ownerID, computerID, view), nil
+	return rt.routerEventDispositionTerminal(ctx, ownerID, computerID, view), m, true, nil
 }
 
 // captureRouterEventView returns the current event generation view from the
@@ -466,7 +485,23 @@ func (rt *Runtime) hydrateRecoveryCapture(ctx context.Context, pending *types.Ca
 	}
 }
 
-func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, computerID string) (int, error) {
+func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, computerID string) (progressed int, err error) {
+	started := time.Now()
+	recordsCount, handledCount, batchCount := 0, 0, 0
+	defer func() {
+		if recordsCount > 0 || err != nil {
+			log.Printf("capture router recovery: owner=%s records=%d handled=%d batch=%d progressed=%d elapsed=%s err=%v",
+				strings.TrimSpace(ownerID), recordsCount, handledCount, batchCount, progressed,
+				time.Since(started).Round(time.Millisecond), err)
+		}
+	}()
+	// Every recovery tick is bounded even when called directly without a
+	// deadline, so it can never hold the router guard indefinitely.
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, captureRouterRecoveryTickTimeout)
+		defer cancel()
+	}
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -505,6 +540,7 @@ func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, 
 	if len(records) == 0 {
 		return 0, nil
 	}
+	recordsCount = len(records)
 
 	var batch []eventInput
 	seenCapture := map[string]bool{}
@@ -526,7 +562,7 @@ func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, 
 			if err := ctx.Err(); err != nil {
 				return 0, err
 			}
-			settled, err := rt.captureRouteCaptureSettled(ctx, ownerID, computerID, id)
+			settled, m, has, err := rt.captureRouteCaptureStatus(ctx, ownerID, computerID, id)
 			if err != nil {
 				return 0, err
 			}
@@ -537,11 +573,8 @@ func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, 
 			// A capture that already has a membership but an unsettled event
 			// generation (crash between membership write and routing) only
 			// needs its event routed; don't re-judge it.
-			m, has, err := rt.store.EventMembershipOf(withKindReader(ctx, "choir.event_membership"), ownerID, computerID, id)
-			if err != nil {
-				return 0, err
-			}
 			handledCaptureIDs = append(handledCaptureIDs, id)
+			handledCount = len(handledCaptureIDs)
 			remaining--
 			if has {
 				if eid := strings.TrimSpace(m.EventID); eid != "" {
@@ -568,6 +601,7 @@ func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, 
 				continue
 			}
 			batch = append(batch, hydration.Input)
+			batchCount = len(batch)
 		}
 	}
 
@@ -631,7 +665,7 @@ func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, 
 	// Bound retries for captures still unsettled after resolution/routing:
 	// park fail-closed durably so a persistent poison cannot wedge the cursor.
 	for _, id := range handledCaptureIDs {
-		settled, err := rt.captureRouteCaptureSettled(ctx, ownerID, computerID, id)
+		settled, m, has, err := rt.captureRouteCaptureStatus(ctx, ownerID, computerID, id)
 		if err != nil {
 			return 0, err
 		}
@@ -649,10 +683,6 @@ func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, 
 		}
 		// An event whose search waits for a later pass is not a poison record.
 		if failureReason[id] == "" && len(deferred) > 0 {
-			m, has, err := rt.store.EventMembershipOf(withKindReader(ctx, "choir.event_membership"), ownerID, computerID, id)
-			if err != nil {
-				return 0, err
-			}
 			if has && deferred[m.EventID] {
 				continue
 			}
@@ -668,7 +698,6 @@ func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, 
 
 	// Advance the persisted cursor ONLY over the contiguous settled prefix.
 	newCursor := cursor
-	progressed := 0
 	for _, rec := range records {
 		if err := ctx.Err(); err != nil {
 			return progressed, err

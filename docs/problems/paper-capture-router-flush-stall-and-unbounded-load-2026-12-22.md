@@ -71,6 +71,29 @@ not.
 - The health gate reports P0 when a boot has polled and has no completed flush
   and no router line.
 
+## Later finding: recovery sweep held the router guard on an O(N) membership scan (2026-12-22)
+
+- **Problem:** the background Capture Router recovery sweep held the owner's
+  router guard while `store.EventMembershipOf` ran `ogListAllByMetadata`
+  (`ListObjectsByMetadataPage`), an unindexed SQLite JSON scan of every
+  `choir.event_membership` object's `$.capture_id` over the paper's 99.5 GiB
+  `state.db` (7+ minutes for one capture). That starved the live
+  `drainEventQueue` -> `resolveEvents` at `event_layer.go:460`, which waits on
+  the same guard.
+- **Evidence:** code reading (the sweep acquired `guard.TryLock` at
+  `capture_router_recovery.go:476` and called `EventMembershipOf` inside it;
+  `EventMembershipOf` called `ogListAllByMetadata`), plus a failure-first SQL
+  query-spy test showing the old `json_extract` metadata scan.
+- **Belief:** the scan is the dominant cost; every membership has been keyed
+  `worldEventKey(computer, capture)` since `84344ffa8`, so a primary-key get
+  serves all rows created by `PutEventMembership`.
+- **Fix:** `EventMembershipOf` reads by canonical-ID primary key;
+  `captureRouterRecoveryTickTimeout` (3 minutes) bounds every tick and
+  releases the guard on timeout; the sweep logs each owner tick that read
+  records or errored.
+- **Remaining error:** live latency on the 99.5 GiB `state.db` and the
+  deployed console line are not measured yet.
+
 ## Remaining error
 
 - Why routed events are 35 s to 174 s apart, and where the first hour went, is

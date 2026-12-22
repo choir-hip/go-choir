@@ -3,6 +3,7 @@ package agentcore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -851,4 +852,69 @@ func (j *recoveryBlockingJudge) Judge(ctx context.Context, _ json.RawMessage, _ 
 	<-ctx.Done()
 	j.cancelOnce.Do(func() { close(j.canceled) })
 	return nil, ctx.Err()
+}
+
+// 6. A recovery tick has a deadline: a hung judge/capture read must time out,
+// release the owner's router guard, and leave live resolveEvents able to lock
+// and flush normally.
+func TestCaptureRouterRecoveryTickTimeoutReleasesGuardForLiveFlush(t *testing.T) {
+	ctx := context.Background()
+	shortened(t, &captureRouterRecoveryTickTimeout, 150*time.Millisecond)
+	owner := "owner-recovery-timeout"
+	t.Setenv("CHOIR_OWNER_ID", owner)
+	blocking := &recoveryBlockingJudge{entered: make(chan struct{}), canceled: make(chan struct{})}
+	rt, _ := testRuntime(t)
+	rt.SetCandidateJudge(blocking)
+	computer := rt.cfg.ComputerID
+	sink := newRouterCaptureSink()
+	recoverySeedCapture(sink, "timeout-1", "Timeout harbor report", "https://www.bbc.co.uk/news/timeout-1", "Staff report.")
+	recoverySeedCapture(sink, "live-after-timeout", "Harbor reopens after storm", "https://www.dw.com/en/live-after-timeout", "Good body.")
+	rt.researchDeps = &researchtools.Dependencies{Captures: sink}
+	recoveryAppendArrival(t, rt, owner, computer, "rss:timeout",
+		types.CaptureArrival{CaptureID: "timeout-1", Title: "Timeout harbor report", URL: "https://www.bbc.co.uk/news/timeout-1"})
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	sweepErr := make(chan error, 1)
+	go func() {
+		_, err := rt.sweepCaptureRouterPending(runCtx)
+		sweepErr <- err
+	}()
+	select {
+	case <-blocking.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("recovery tick never reached the judge")
+	}
+
+	select {
+	case err := <-sweepErr:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("timed-out recovery tick error = %v; want context.DeadlineExceeded", err)
+		}
+	case <-time.After(2 * time.Second):
+		cancelRun()
+		t.Fatal("recovery tick did not honor captureRouterRecoveryTickTimeout; guard could stay held")
+	}
+	guardFree(t, rt, owner, computer)
+
+	// The live flush can take the guard and complete after the timed-out tick.
+	rt.SetCandidateJudge(&eventJudge{answers: map[string]eventAnswer{}})
+	liveCtx, cancelLive := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelLive()
+	liveDone := make(chan error, 1)
+	go func() {
+		_, err := rt.resolveEvents(liveCtx, owner, computer, []eventInput{
+			capItem("live-after-timeout", "Harbor reopens after storm", "https://www.dw.com/en/live-after-timeout", "Good body."),
+		})
+		liveDone <- err
+	}()
+	select {
+	case err := <-liveDone:
+		if err != nil {
+			t.Fatalf("live resolveEvents after timed-out recovery tick: %v", err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("live resolveEvents could not acquire the router guard after recovery timed out")
+	}
+	guardFree(t, rt, owner, computer)
 }
