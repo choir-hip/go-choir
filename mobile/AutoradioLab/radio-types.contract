@@ -32,6 +32,7 @@ shape RadioPageFacts
   stale: string[]
   takeTranscript: string
   takeRecord: string
+  pipArt: bool
 
 // What the pump answers: a number the screens ask again on.
 shape RadioTick
