@@ -1,0 +1,37 @@
+# Paper VM persistent disk growth (87.73%) and broken World Machine feedback loops (2026-12-22)
+
+Status: open; audited live on Node B (`a8a9dd8f1`) at 2026-12-22T07:02Z. Fixes sequenced immediately after the active P0 SQLite `/health` substrate fix and `WM10`.
+
+## Problem
+
+1. **Paper VM persistent disk is at 87.73% (`118.39 / 134.95 GB`, `3.1 GB` before the 90% gate).** `state.db` is `106.6 GB` (`26,029,608` pages, `0` free pages); full compaction cannot run (`compact.go` needs `1.2x` live size free, ~`128 GB`), so only row retirement followed by bounded `incremental_vacuum` can shrink the file.
+2. **Multi-horizon prominence never reaches the live front page (`0 / 4,118` rows in `scores.json`, `0 / 100` public front rows).** Front ranking falls back to recency, and old prominence forecasts pile up without supersession.
+3. **Emergent beat promotion stalls the entire sweep.** Beat `friedrich-merz` fails promotion on every pass, doubling the sweep interval (`10 → 20 min`).
+4. **Capture-compression trust raw-read audits fail on timeouts (`~538` failed audits in retained logs),** keeping the spot-check share pinned at its `0.25` default, while snapshot failures report `CaptureTrustScore: 1.0` instead of unknown/neutral (`wm_capture.go:393`).
+5. **Derived-key validation after boot walks `765,300` `actor_wake_outbox` rows at ~`10 rows/s` (~21 h) and restarts on every boot.**
+
+## Evidence (live Node B `a8a9dd8f1` + code audit, 2026-12-22 07:02Z)
+
+- **Disk & snapshots:** Volume `118.39 / 134.95 GB` (`87.73%`, `16.56 GB` free); `state.db` `106.6 GB` (`0` free pages); WAL `0.91 GB` at `03:40Z`. Snapshots are current (`snapshots_overdue=0`, `snapshots_unrecoverable=0`, `snapshots_ahead=0`; last capture `03:40Z` took `17m57s`, re-uploading `22,671 / 25,470` chunks = `14.7 GB`). Host disk is `69%` used (`147 GiB` free: `106 GiB` Paper `data.img`, `92 GiB` artifact store incl. `68 GiB` Paper chunks, `54 GiB` capture bodies, `35 GiB` tape segments, `28 GiB` Postgres, `28 GiB` Nix store).
+- **Top three unbounded growers:**
+  1. Non-event `og_objects` / `og_bodies` (`~48 GiB` growth since Nov 23, unmeasured composition; `ObjectRetireProjection.Validate` allows only six `choir.event` kinds). First candidate once `?store_composition=start` runs: projected `actor_wake_outbox` rows (~`1 GiB`).
+  2. `run_memory_entries`: `2,153,036` rows, of which **`1,239,991` (`58%`)** are kept solely as carry sources aged `7–30` days (`runMemoryCarryMaxAge = 30d` in `internal/store/run_memory_retire.go`).
+  3. `actor_updates`: processed rows never prune; rows must **never** be deleted (`update_id` is the replay-deduplication key and redrive family counter), but `content` on rows processed `>7d` ago can be blanked in small batches after auditing readers.
+- **Prominence leak:** `RecordTextureWriteProminence` (`internal/agentcore/wm_bundle.go:917`) stamps the run's labels (`owner_private:capture`, `document`, `story`) onto prominence forecasts. `StoryProminenceScore` (`internal/worldmachine/prominence.go:610`) skips owner-private events, and supersession (`prominence.go:240`) skips them too.
+- **Sweep mismatch:** Emergent beat detector (`internal/worldmachine/newsroom.go:1273`) counts outlets through citations; promoter (`newsroom.go:2443`) counts only direct sources, so `friedrich-merz` fails on every sweep and triggers exponential sweep backoff (`wm_horizon_sweep.go:503`).
+- **WM10 pre-landing traps caught before merge:**
+  - `ensureNewsroomGroundForecast` ran from boot with no beats (joining `corpus:choir` while captures mention `entity:*`), expired after `48h` with no sweep renewal, and passing beats at `p=0.5` would trigger permanent surprise casts (`0.46 > 0.35`).
+  - `LearningRecord` needs `source_id`, `lead_seconds`, `origin_rank`, `provider`, `model`, `input_tokens`, `cached_tokens`, and `call_ms` before shipping, and `evaluateCaptureRoute` should fold incrementally by sequence cursor rather than reloading all learning records on every flush.
+
+## Belief
+
+1. Stripping only the four `publishAutoLabels` when `publishAutoProvenance` holds (`internal/agentcore/publish_auto_admission.go:41,85`) at `wm_bundle.go:781` and `:917–958` restores live front prominence scoring and supersession without ever leaking private stories (RED, two seats).
+2. Lowering `runMemoryCarryMaxAge` from `30` to `7` days (replay-exact named-ID retire op) frees ~`2.5 GiB` + indexes across ~3 incremental vacuum runs, buying immediate disk runway while `?store_composition=start` runs after P0 clears (RED, two seats).
+3. Aligning beat-promoter outlet counting with citation traversal, skipping unqualified beats instead of failing the sweep, and issuing ground forecasts from the sweep with real beat entities and base-rate probabilities closes the newsroom loop cleanly (orange, one seat).
+4. Reporting unknown/neutral instead of `CaptureTrustScore: 1.0` on snapshot failure eliminates false confidence during store stress.
+
+## Remaining error
+
+- Non-event `og_objects` / `og_bodies` composition (~`48 GiB` growth since Nov 23) is still unmeasured until P0 clears and `?store_composition=start` runs safely on a healthy Paper VM.
+- Whether any reader still inspects `actor_updates.content` after `7` days must be audited in code before blanking old processed content.
+- Whether `scores.json` prominence reaches `>= 50%` coverage within one news cycle after the label fix must be proved live on staging.

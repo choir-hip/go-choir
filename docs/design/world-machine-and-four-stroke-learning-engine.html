@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choir — World Machine &amp; Four-Stroke Learning Engine</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :root {
+    --bg: #faf9f6;
+    --card: #ffffff;
+    --card-2: #f3f1ec;
+    --fg: #14171a;
+    --muted: #5a636e;
+    --border: rgba(20, 23, 26, 0.14);
+    --accent: #1d4ed8;
+    --accent-soft: rgba(29, 78, 216, 0.10);
+    --ok: #15803d;
+    --ok-soft: rgba(21, 128, 61, 0.11);
+    --warn: #b45309;
+    --warn-soft: rgba(180, 83, 9, 0.11);
+    --err: #b91c1c;
+    --err-soft: rgba(185, 28, 28, 0.11);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111317;
+      --card: #181b21;
+      --card-2: #20242c;
+      --fg: #edf0f5;
+      --muted: #98a2b3;
+      --border: rgba(237, 240, 245, 0.14);
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.14);
+      --ok: #4ade80;
+      --ok-soft: rgba(74, 222, 128, 0.14);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.14);
+      --err: #f87171;
+      --err-soft: rgba(248, 113, 113, 0.14);
+    }
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--sans);
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 18px 44px; }
+  .header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  h1 { font-size: 20px; font-weight: 750; letter-spacing: -0.02em; margin: 0; }
+  .sub { font-size: 12px; color: var(--muted); }
+  .pill {
+    display: inline-block; font-family: var(--mono); font-size: 11px;
+    padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border);
+    background: var(--card-2); color: var(--fg);
+  }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; overflow-x: auto; }
+  .tab {
+    appearance: none; background: transparent; border: none; border-bottom: 2px solid transparent;
+    color: var(--muted); font: 600 13px/1 var(--sans); padding: 10px 14px; cursor: pointer; white-space: nowrap;
+  }
+  .tab:hover { color: var(--fg); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  @media (max-width: 720px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 11px 13px; }
+  .kpi-l { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .kpi-v { font-size: 18px; font-weight: 750; margin: 2px 0; }
+  .kpi-s { font-size: 11.5px; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; }
+  .card h2 { font-size: 14.5px; font-weight: 700; margin: 0 0 8px; }
+  .card h3 { font-size: 13px; font-weight: 700; margin: 12px 0 6px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
+  .eq {
+    font-family: var(--mono); font-size: 13px; background: var(--card-2);
+    border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto;
+  }
+  .badge {
+    display: inline-block; font-size: 10.5px; font-weight: 650; padding: 2px 7px; border-radius: 5px;
+    text-transform: uppercase; letter-spacing: 0.03em;
+  }
+  .b-ok { background: var(--ok-soft); color: var(--ok); }
+  .b-warn { background: var(--warn-soft); color: var(--warn); }
+  .b-err { background: var(--err-soft); color: var(--err); }
+  .b-info { background: var(--accent-soft); color: var(--accent); }
+  .b-muted { background: var(--card-2); color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--card-2); }
+  code { font-family: var(--mono); font-size: 11.5px; background: var(--card-2); padding: 1px 4px; border-radius: 4px; }
+  .law-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 820px) { .law-grid { grid-template-columns: 1fr; } }
+  .law {
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 8px; padding: 11px 12px;
+    cursor: pointer; transition: border-color 120ms ease;
+  }
+  .law:hover, .law.sel { border-color: var(--accent); }
+  .law-id { font-family: var(--mono); font-weight: 750; color: var(--accent); font-size: 12px; }
+  .law-name { font-weight: 700; margin-left: 6px; }
+  .law-body { font-size: 12px; color: var(--muted); margin-top: 5px; }
+  .bar-row { display: grid; grid-template-columns: 150px 1fr 78px; align-items: center; gap: 10px; margin: 7px 0; font-size: 12px; }
+  .bar-track { height: 11px; background: var(--card-2); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+  .bar-fill { height: 100%; border-radius: 999px; }
+  svg { width: 100%; height: auto; display: block; }
+  .note { font-size: 12px; color: var(--muted); border-left: 3px solid var(--accent); padding-left: 10px; margin: 10px 0 0; }
+  .footer { margin-top: 20px; font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div>
+      <h1>World Machine &amp; Four-Stroke Learning Engine (K9)</h1>
+      <div class="sub">One shared hypergraph · Calibrated allocation before spend · 10–16× Autopaper throughput via production quality efficiency · Prototype for Choir Desk Exact Texture</div>
+    </div>
+    <div>
+      <span class="pill">K9 ratified 2026-12-16 · refocused 2026-12-22</span>
+      <span class="pill">origin/main c9b86d42b</span>
+    </div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi">
+      <div class="kpi-l">Throughput North Star</div>
+      <div class="kpi-v">~20 pubs / hr</div>
+      <div class="kpi-s">10–16× over ~2/hr baseline · strict Law L9 · unchanged paid spend</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-l">Inference Efficiency</div>
+      <div class="kpi-v">363 → ~22 calls/pub</div>
+      <div class="kpi-s">Free pool already holds ~16.5× headroom (363 ok calls / 30m)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-l">Live Shadow-Router Signal</div>
+      <div class="kpi-v">90.5% parked at 1 outlet</div>
+      <div class="kpi-s">67/74 events on a8a9dd8f1 need 1-source corroboration search</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-l">Formal Proof (WM0)</div>
+      <div class="kpi-v">115.68M TLC states</div>
+      <div class="kpi-s">0 unseeded violations · 5/5 seeded defects caught · L1–L9 checked</div>
+    </div>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button class="tab active" data-tab="cycle">1. Four-Stroke &amp; 10× Allocation</button>
+    <button class="tab" data-tab="pipeline">2. One-System Feedback Loops</button>
+    <button class="tab" data-tab="laws">3. Hypergraph &amp; Laws L1–L9</button>
+    <button class="tab" data-tab="stations">4. Stations WM0–WM12 &amp; Privacy Fence</button>
+  </div>
+
+  <!-- TAB 1 -->
+  <section class="panel active" id="tab-cycle">
+    <div class="card">
+      <h2>The Four-Stroke Cycle — Call It, Check It, Learn It, Earn It</h2>
+      <svg viewBox="0 0 980 230" aria-label="Four-stroke learning engine cycle diagram">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 1 L10 5 L0 9 z" fill="currentColor"/>
+          </marker>
+        </defs>
+        <g style="color: var(--accent);">
+          <line x1="215" y1="88" x2="255" y2="88" stroke="currentColor" stroke-width="2.2" marker-end="url(#arr)"/>
+          <line x1="455" y1="88" x2="495" y2="88" stroke="currentColor" stroke-width="2.2" marker-end="url(#arr)"/>
+          <line x1="695" y1="88" x2="735" y2="88" stroke="currentColor" stroke-width="2.2" marker-end="url(#arr)"/>
+          <path d="M845 148 C845 206, 115 206, 115 148" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+        </g>
+        <g>
+          <rect x="20" y="28" width="190" height="118" rx="10" fill="var(--card-2)" stroke="var(--accent)" stroke-width="1.8"/>
+          <text x="34" y="52" font-size="13" font-weight="750" fill="var(--accent)">1. FORECAST (Intake)</text>
+          <text x="34" y="73" font-size="11.5" fill="var(--fg)">Precommit probability before</text>
+          <text x="34" y="89" font-size="11.5" fill="var(--fg)">every read, search, cast, or</text>
+          <text x="34" y="105" font-size="11.5" fill="var(--fg)">Texture edit (Law L4).</text>
+          <text x="34" y="130" font-size="10.5" font-family="var(--mono)" fill="var(--muted)">p0, ps, pm, pd, pp · LearningRecord</text>
+        </g>
+        <g>
+          <rect x="260" y="28" width="190" height="118" rx="10" fill="var(--card-2)" stroke="var(--ok)" stroke-width="1.8"/>
+          <text x="274" y="52" font-size="13" font-weight="750" fill="var(--ok)">2. OUTCOME (Power)</text>
+          <text x="274" y="73" font-size="11.5" fill="var(--fg)">World, host rules &amp; peer desks</text>
+          <text x="274" y="89" font-size="11.5" fill="var(--fg)">meet the forecast after grace</text>
+          <text x="274" y="105" font-size="11.5" fill="var(--fg)">buffer (Law L3). Self vs external.</text>
+          <text x="274" y="130" font-size="10.5" font-family="var(--mono)" fill="var(--muted)">Brier · quiet/parked settled too</text>
+        </g>
+        <g>
+          <rect x="500" y="28" width="190" height="118" rx="10" fill="var(--card-2)" stroke="var(--warn)" stroke-width="1.8"/>
+          <text x="514" y="52" font-size="13" font-weight="750" fill="var(--warn)">3. LESSON (World Model)</text>
+          <text x="514" y="73" font-size="11.5" fill="var(--fg)">Student updates prompts &amp;</text>
+          <text x="514" y="89" font-size="11.5" fill="var(--fg)">posteriors from surprise; cites</text>
+          <text x="514" y="105" font-size="11.5" fill="var(--fg)">records; survives model swaps.</text>
+          <text x="514" y="130" font-size="10.5" font-family="var(--mono)" fill="var(--muted)">recursive forecast · T_s* · pools</text>
+        </g>
+        <g>
+          <rect x="740" y="28" width="210" height="118" rx="10" fill="var(--card-2)" stroke="var(--fg)" stroke-width="1.5"/>
+          <text x="754" y="52" font-size="13" font-weight="750" fill="var(--fg)">4. TRUST (Flywheel)</text>
+          <text x="754" y="73" font-size="11.5" fill="var(--fg)">Relational channel weight: dials</text>
+          <text x="754" y="89" font-size="11.5" fill="var(--fg)">compression (raw &gt; 0 floor),</text>
+          <text x="754" y="105" font-size="11.5" fill="var(--fg)">forecast weight &amp; authority.</text>
+          <text x="754" y="130" font-size="10.5" font-family="var(--mono)" fill="var(--muted)">reputation = corpus trust (L9 intact)</text>
+        </g>
+        <text x="490" y="217" text-anchor="middle" font-size="11.5" fill="var(--accent)">Flywheel: calibrated trust &amp; lessons raise compression and sharpen the next cycle's forecast</text>
+      </svg>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Unified Expected-Value Allocation Rule</h2>
+        <div class="eq">V(a, x) = E[ΔQ | a, x] + β · I(Y; θ | a, x) − Σ_r λ_r · E[C_r | a, x]</div>
+        <p style="margin-top:10px;">Every intelligence-spending decision is a precommitted forecast before expenditure — replacing ad-hoc retries and invented limits:</p>
+        <table>
+          <thead><tr><th>Decision boundary</th><th>Calibrated quantity</th><th>What it prevents</th></tr></thead>
+          <tbody>
+            <tr><td><strong>1-source corroboration search</strong></td><td><code>(p_s − p_0) · p_m · E[Q] − C_search</code></td><td>Blind searches on wire dupes or low-materiality stubs</td></tr>
+            <tr><td><strong>Story open / feed</strong></td><td><code>p_corrob · p_publish · E[ΔQ] − C_story</code></td><td>Generative <code>management_task</code> triage (22.2% of calls)</td></tr>
+            <tr><td><strong>Research cast from Texture</strong></td><td><code>p_gap_fill · E[ΔQ_gap] − C_research</code></td><td>Open-ended Research runs (56.1% of calls; 3 runs = 46%)</td></tr>
+            <tr><td><strong>Source poll cadence</strong></td><td><code>T_s* = sqrt(2c / (w · μ_s))</code></td><td>Over-polling dead feeds &amp; under-polling breaking sources</td></tr>
+            <tr><td><strong>Free-pool routing</strong></td><td>Cache-locality + learned pacer</td><td>Cold-prefix cache misses &amp; premature paid fallback</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Measured Live Spend vs Target Budget (Node B, 2026-12-22)</h2>
+        <p class="sub" style="margin-top:0;">Measured 05:30–06:00Z: 374 requests · 363 ok · 12.62M input tokens (62.7% cache read) · 1 publish · 0 flush corroborations</p>
+        <h3>Observed baseline (~363 calls / publish)</h3>
+        <div class="bar-row"><span>Research (runaway)</span><div class="bar-track"><div class="bar-fill" style="width:56.1%;background:var(--err);"></div></div><span>56.1%</span></div>
+        <div class="bar-row"><span>management_task</span><div class="bar-track"><div class="bar-fill" style="width:22.2%;background:var(--warn);"></div></div><span>22.2%</span></div>
+        <div class="bar-row"><span>Texture (writer)</span><div class="bar-track"><div class="bar-fill" style="width:14.7%;background:var(--ok);"></div></div><span>14.7%</span></div>
+        <div class="bar-row"><span>Other / host</span><div class="bar-track"><div class="bar-fill" style="width:7.0%;background:var(--muted);"></div></div><span>7.0%</span></div>
+
+        <h3>Target Four-Stroke Budget (~22 calls / publish → ~20 pubs/hr)</h3>
+        <div class="bar-row"><span>Texture corpus-first</span><div class="bar-track"><div class="bar-fill" style="width:64%;background:var(--ok);"></div></div><span>~14 calls</span></div>
+        <div class="bar-row"><span>Explicit-gap Research</span><div class="bar-track"><div class="bar-fill" style="width:27%;background:var(--accent);"></div></div><span>~6 calls</span></div>
+        <div class="bar-row"><span>Jev event/prominence</span><div class="bar-track"><div class="bar-fill" style="width:9%;background:var(--warn);"></div></div><span>~2 calls</span></div>
+        <div class="bar-row"><span>management_task</span><div class="bar-track"><div class="bar-fill" style="width:1%;background:var(--muted);"></div></div><span>0 calls</span></div>
+        <p class="note"><strong>Anti-Goodhart invariants:</strong> Count only distinct, Law L9 (&ge;2 independent original outlets), materially useful publications; settle quiet/parked non-actions; never validate spontaneous-corroboration forecasts with search-discovered captures; paid providers stay backup only.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2 -->
+  <section class="panel" id="tab-pipeline">
+    <div class="card">
+      <h2>One Optimal Pipeline — Replacing Three Competing Half-Built Routers</h2>
+      <svg viewBox="0 0 980 265" aria-label="One optimal Autopaper pipeline and closed feedback loops">
+        <defs>
+          <marker id="arr2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M0 1 L10 5 L0 9 z" fill="currentColor"/>
+          </marker>
+        </defs>
+        <!-- Main forward chain -->
+        <g style="color: var(--fg);">
+          <line x1="150" y1="74" x2="176" y2="74" stroke="currentColor" stroke-width="2" marker-end="url(#arr2)"/>
+          <line x1="316" y1="74" x2="342" y2="74" stroke="currentColor" stroke-width="2" marker-end="url(#arr2)"/>
+          <line x1="502" y1="74" x2="528" y2="74" stroke="currentColor" stroke-width="2" marker-end="url(#arr2)"/>
+          <line x1="678" y1="74" x2="704" y2="74" stroke="currentColor" stroke-width="2" marker-end="url(#arr2)"/>
+          <line x1="834" y1="74" x2="854" y2="74" stroke="currentColor" stroke-width="2" marker-end="url(#arr2)"/>
+        </g>
+        <!-- Boxes -->
+        <rect x="16" y="34" width="134" height="80" rx="8" fill="var(--card-2)" stroke="var(--accent)" stroke-width="1.6"/>
+        <text x="26" y="56" font-size="11.5" font-weight="750" fill="var(--accent)">1. webxtract html2+</text>
+        <text x="26" y="74" font-size="10.5" fill="var(--fg)">Pure-Go tiny.bin</text>
+        <text x="26" y="89" font-size="10.5" fill="var(--muted)">9.4 ms · -48% noise</text>
+        <text x="26" y="104" font-size="10" font-family="var(--mono)" fill="var(--muted)">WM12</text>
+
+        <rect x="180" y="34" width="136" height="80" rx="8" fill="var(--card-2)" stroke="var(--accent)" stroke-width="1.6"/>
+        <text x="190" y="56" font-size="11.5" font-weight="750" fill="var(--accent)">2. Store B (PG17)</text>
+        <text x="190" y="74" font-size="10.5" fill="var(--fg)">Vectors + BM25 +</text>
+        <text x="190" y="89" font-size="10.5" fill="var(--fg)">entities + photo pool</text>
+        <text x="190" y="104" font-size="10" font-family="var(--mono)" fill="var(--muted)">capture_ready.go</text>
+
+        <rect x="346" y="34" width="156" height="80" rx="8" fill="var(--card-2)" stroke="var(--ok)" stroke-width="1.8"/>
+        <text x="356" y="56" font-size="11.5" font-weight="750" fill="var(--ok)">3. event_layer.go</text>
+        <text x="356" y="74" font-size="10.5" fill="var(--fg)">1 Jev batch/min + strict</text>
+        <text x="356" y="89" font-size="10.5" fill="var(--fg)">Law L9 + peer lead read</text>
+        <text x="356" y="104" font-size="10" font-family="var(--mono)" fill="var(--muted)">WM9 proved</text>
+
+        <rect x="532" y="34" width="146" height="80" rx="8" fill="var(--card-2)" stroke="var(--warn)" stroke-width="1.8"/>
+        <text x="542" y="56" font-size="11.5" font-weight="750" fill="var(--warn)">4. capture_router.go</text>
+        <text x="542" y="74" font-size="10.5" fill="var(--fg)">Deterministic V(a,x) +</text>
+        <text x="542" y="89" font-size="10.5" fill="var(--fg)">1-src host search (0 LLM)</text>
+        <text x="542" y="104" font-size="10" font-family="var(--mono)" fill="var(--muted)">WM10 building</text>
+
+        <rect x="708" y="34" width="126" height="80" rx="8" fill="var(--card-2)" stroke="var(--ok)" stroke-width="1.8"/>
+        <text x="718" y="56" font-size="11.5" font-weight="750" fill="var(--ok)">5. Texture Lane</text>
+        <text x="718" y="74" font-size="10.5" fill="var(--fg)">EvidencePacket first;</text>
+        <text x="718" y="89" font-size="10.5" fill="var(--fg)">gap-gated Research</text>
+        <text x="718" y="104" font-size="10" font-family="var(--mono)" fill="var(--muted)">texture: isolated</text>
+
+        <rect x="858" y="34" width="106" height="80" rx="8" fill="var(--card-2)" stroke="var(--fg)" stroke-width="1.5"/>
+        <text x="868" y="56" font-size="11.5" font-weight="750" fill="var(--fg)">6. Publish</text>
+        <text x="868" y="74" font-size="10.5" fill="var(--fg)">v2 Exact Texture</text>
+        <text x="868" y="89" font-size="10.5" fill="var(--fg)">+ Cinema Vérité</text>
+        <text x="868" y="104" font-size="10" font-family="var(--mono)" fill="var(--muted)">L9 &ge; 2 outlets</text>
+
+        <!-- Feedback loops -->
+        <rect x="190" y="160" width="600" height="84" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5"/>
+        <text x="208" y="182" font-size="12" font-weight="750" fill="var(--accent)">Closed Feedback Loops over Append-Only LearningRecords (Same Commitment Tape)</text>
+        <text x="208" y="201" font-size="11" fill="var(--fg)">• Loop A (1-source search): search_corroborated settles p_s → updates uplift threshold (separate from spontaneous p_0)</text>
+        <text x="208" y="218" font-size="11" fill="var(--fg)">• Loop B (Research gap): gap_filled &amp; publish_passed settle p_gap_fill → caps wasted Research turns</text>
+        <text x="208" y="235" font-size="11" fill="var(--fg)">• Loop C (Sources &amp; Beats): yield μ_s adapts T_s* polling · RecordNewsroomGroundForecast settles beat prominence</text>
+
+        <g style="color: var(--accent);">
+          <path d="M910 114 L910 202 L794 202" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#arr2)"/>
+          <path d="M605 114 L605 156" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arr2)"/>
+          <path d="M190 202 L83 202 L83 118" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#arr2)"/>
+        </g>
+      </svg>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Compulsory Deletions (WM11 — Slice 4)</h2>
+        <p class="sub" style="margin-top:0;">Deleted only after WM10 soaks live with 0 legacy <code>management_task</code> intake runs; cold-replay decoders stay intact.</p>
+        <table>
+          <thead><tr><th>Retire / Delete</th><th>Replaced by</th></tr></thead>
+          <tbody>
+            <tr><td><code>intake_labels.go</code>, <code>intake_job.go</code></td><td><code>event_layer.go</code> (one Jev call/min)</td></tr>
+            <tr><td><code>intake_shadow.go</code>, <code>intake_overrides.go</code></td><td><code>capture_router.go</code></td></tr>
+            <tr><td><code>arrival_task.go</code>, intake <code>management_tasks</code></td><td><code>capture_ready.go</code> + <code>capture_router.go</code></td></tr>
+            <tr><td><code>management_opening_page.go</code>, <code>management_candidates.go</code></td><td>Deterministic <code>EvidencePacket</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Data Lifecycle &amp; SQLite Substrate (P0 Active)</h2>
+        <p class="sub" style="margin-top:0;">Three rounds cleared <code>read_pool</code> (now 0 ms wait, 11/12 idle) and WM scope timeouts (now 0). Root cause #4 is in flight:</p>
+        <table>
+          <thead><tr><th>Bottleneck</th><th>Live evidence (06:20–06:53Z)</th><th>Substrate fix</th></tr></thead>
+          <tbody>
+            <tr><td><code>/health</code> probes on <code>s.db</code></td><td><code>write_pool</code> 6,827 waits / 447s; 12 <code>sqlite3SchemaClear</code> teardowns</td><td>Route <code>Head</code>, <code>CountPendingAgentMutations</code>, <code>selfdev.ListByStates</code> to <code>s.readDB</code></td></tr>
+            <tr><td><code>RedriveFamilyStatus</code> scan</td><td>Leading stall holder (<code>OR LIKE</code> full table scan on <code>actor_updates</code>)</td><td>2-branch PK seek <code>UNION ALL</code> (<code>EXPLAIN</code> verified; never delete rows — blank old content &gt;7d)</td></tr>
+            <tr><td><code>CountPendingAgentMutations</code></td><td>Walks all completed mutation rows on every <code>/health</code></td><td>Partial index <code>WHERE state='pending'</code></td></tr>
+            <tr><td>Persistent disk 87.73% (106.6 GB <code>state.db</code>)</td><td>3.1 GB to 90% gate; 58% of <code>run_memory_entries</code> (1.24M rows) are 7–30d carry</td><td>Lower carry retention 30d → 7d (~2.5 GiB + idx); run <code>?store_composition=start</code> after P0</td></tr>
+            <tr><td>Prominence &amp; sweep loops broken</td><td><code>0/4,118</code> <code>scores.json</code> carry prominence (owner_private label leak); <code>friedrich-merz</code> stalls sweep</td><td>Strip only <code>publishAutoLabels</code> under <code>publishAutoProvenance</code>; align promoter citation counting</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3 -->
+  <section class="panel" id="tab-laws">
+    <div class="card">
+      <h2>Unified Hypergraph Primitive (WM1 — Proved)</h2>
+      <p style="margin-top:0;">All desks, beats, stories, captures, and forecasts project from one append-only hypergraph over the commitment tape (zero generic graph writes from RLMs; every mutation goes through bundled four-stroke REPL verbs):</p>
+      <table>
+        <thead><tr><th>Relation / Node</th><th>Role</th><th>Derived Pure Views (Law L1)</th></tr></thead>
+        <tbody>
+          <tr><td><code>entity</code> (incl. desks), <code>source</code>, <code>mentions</code></td><td>Shared identity &amp; attribution graph</td><td>Neighborhood query, co-occurrence, virtual vector edges</td></tr>
+          <tr><td><code>event</code> (<code>intervention_mode</code> + separable envelope/payload)</td><td>Forecasts, outcomes, captures, lessons</td><td>Per-source check (L4), self-vs-external difference, world-model lessons</td></tr>
+          <tr><td><code>joins</code>, <code>backs</code>, <code>claim</code>, <code>cites</code></td><td>Event membership, story backing, Choir self-citation</td><td>Law L9 underlying-outlet corroboration count, source trust &amp; corpus reputation</td></tr>
+          <tr><td><code>horizon_settlement</code></td><td>Stamped once after grace buffer (Law L3)</td><td>Multi-horizon prominence Brier scores, carry + exercise staking</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Laws L1–L9 (Click Any Law to Inspect Enforcement)</h2>
+      <div class="law-grid" id="law-grid"></div>
+      <div class="note" id="law-detail">Select a law above to see its exact invariant and code/TLC enforcement.</div>
+    </div>
+  </section>
+
+  <!-- TAB 4 -->
+  <section class="panel" id="tab-stations">
+    <div class="card">
+      <h2>K9 World Machine Stations (WM0–WM12)</h2>
+      <table>
+        <thead><tr><th>ID</th><th>Status</th><th>Scope &amp; Evidence</th></tr></thead>
+        <tbody>
+          <tr><td><strong>WM0</strong></td><td><span class="badge b-ok">proved</span></td><td>TLA+ <code>FourStroke.tla</code>: 12.79M + 6.16M + 96.73M states PASS; 5/5 seeded defects caught; SPINE.v3 retired.</td></tr>
+          <tr><td><strong>WM1</strong></td><td><span class="badge b-ok">proved</span></td><td>Unified hypergraph &amp; four-stroke storage primitive (<code>123227c4c</code>, 2-seat RED CLEAR, deployed).</td></tr>
+          <tr><td><strong>WM2</strong></td><td><span class="badge b-info">landed</span></td><td>REPL four-stroke bundling &amp; explicit learning concept (<code>fab64d0c5</code>, <code>deskprotocol 21.0.0</code>).</td></tr>
+          <tr><td><strong>WM3</strong></td><td><span class="badge b-info">landed</span></td><td>Choir software (lane-CI) beat &amp; Methods desk (<code>10d411773</code>); 7-day Brier clock armed on <code>d@e</code> until 2026-12-24T04:02Z.</td></tr>
+          <tr><td><strong>WM4</strong></td><td><span class="badge b-ok">proved</span></td><td>Capture local-region compression &amp; Texture raw-text scoring (<code>89cea0f7d</code>; proved live on <code>d@e</code>: 25 collisions, 47 scores, raw &gt; 0).</td></tr>
+          <tr><td><strong>WM5</strong></td><td><span class="badge b-info">landed</span></td><td>Hierarchical Autopaper newsroom tree: <code>front → beats/offbeats → story</code> sub-RLMs (<code>8e89cfb16</code>).</td></tr>
+          <tr><td><strong>WM6</strong></td><td><span class="badge b-info">landed</span></td><td>Multi-horizon prominence forecasts, Choir self-citation/transclusion, Law L9 underlying-outlet gate (<code>6f019c6f3</code>).</td></tr>
+          <tr><td><strong>WM7</strong></td><td><span class="badge b-info">landed</span></td><td>Calibrated capture-trust raw-read dialing (floor &gt; 0), corpus reputation, learned carry/exercise (<code>993da87bf</code>).</td></tr>
+          <tr><td><strong>WM8</strong></td><td><span class="badge b-info">landed</span></td><td>Personal computer explicit-publish privacy boundary + opt-in anonymous aggregate seam (<code>099620c8b</code>).</td></tr>
+          <tr><td><strong>WM9</strong></td><td><span class="badge b-ok">proved</span></td><td>Slices 1a+1b+2 (<code>b427430de</code>, <code>a509c9f9f</code>, <code>a8a9dd8f1</code>): 0 read-pool waits, 0 WM scope timeouts, strict L9 peer recall &amp; shadow router live (claim <code>20261222T0608Z</code> true, Brier 0.09).</td></tr>
+          <tr><td><strong>WM10</strong></td><td><span class="badge b-warn">working</span></td><td>Slice 3 (RED): deterministic Four-Stroke <code>capture_router.go</code>, crash-safe 1-source host search, corpus-first Texture <code>EvidencePacket</code>, gap-gated Research, dedicated <code>texture:</code> lane, <code>LearningRecord</code>, <code>capture_arrival.go</code> cutover. Held behind P0 SQLite substrate fix.</td></tr>
+          <tr><td><strong>WM11</strong></td><td><span class="badge b-muted">pending</span></td><td>Slice 4: delete legacy intake routers (<code>intake_labels</code>, <code>intake_job</code>, <code>arrival_task</code>, intake <code>management_tasks</code>) keeping replay decoders.</td></tr>
+          <tr><td><strong>WM12</strong></td><td><span class="badge b-muted">pending</span></td><td>Slices 5/5b: pure-Go <code>webxtract</code> <code>html2+</code>, Store B multi-image real-photo collection in Sources + fallback hero (Cinema Vérité), deterministic <code>ProduceBeatIndexAt</code> + v2 story Textures, closed-loop <code>T_s*</code> &amp; free-pool routing, two-tier Choir Desk.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Two-Tier Choir Desk Privacy &amp; Disclosure Fence (Owner Ruling, 2026-12-22)</h2>
+      <div class="grid-2">
+        <div style="background:var(--ok-soft);border:1px solid var(--ok);border-radius:8px;padding:12px;">
+          <h3 style="margin-top:0;color:var(--ok);">Public Tier (Shared Corpus · choir.news &amp; Autoradio 1)</h3>
+          <ul style="margin:6px 0 0;padding-left:18px;">
+            <li>Architecture, campaign status, Four-Stroke/WM doctrine, calibration scorecard.</li>
+            <li>Coarse paper health (<code>ok / degraded / broken / unknown</code>) &amp; newest story age.</li>
+            <li>Coarsened / k-anonymized aggregate throughput &amp; learning trends.</li>
+            <li><strong>HARD RED LINES:</strong> Zero PII, zero emails/tokens, zero exact live host/VM operational internals (no RSS, alert IDs, host IPs, exact deploy SHAs, or raw operational error strings).</li>
+          </ul>
+        </div>
+        <div style="background:var(--accent-soft);border:1px solid var(--accent);border-radius:8px;padding:12px;">
+          <h3 style="margin-top:0;color:var(--accent);">Owner-Private Tier (Personal Choir Computer · Autoradio &amp; Kobo)</h3>
+          <ul style="margin:6px 0 0;padding-left:18px;">
+            <li>Deeper analysis over anonymized traffic patterns &amp; provider pool performance.</li>
+            <li>Exact live VM operational diagnostics, SQLite pool telemetry, and disk lifecycle trends.</li>
+            <li>Full "Art Is Process" RLM trace inspection (REPL cells, prompts, contexts, multi-agent comms) behind <code>owner_private</code> taint &amp; disclosure gate.</li>
+            <li>Choir Desk Exact v0 spike (<code>41f5efe4d</code>) enforces this split via default <code>public_tier()</code> + local-only <code>--owner --out FILE</code>.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="footer">
+    <span>Governing sources: <code>docs/learning-engine.md</code> · <code>docs/design/world-machine-spec-2026-12-10.md</code> · <code>docs/definitions/choir-world-machine-learning-engine-2026-12-16.md</code></span>
+    <span>Standing: explanatory · generated 2026-12-22</span>
+  </div>
+</div>
+
+<script>
+const LAWS = [
+  { id: "L1", name: "Views are pure", status: "TLC + WM1", body: "All derived views (neighborhoods, lessons, trust, reputation) are pure deterministic projections over append-only hypergraph events.", detail: "Enforced in internal/worldmachine replay equivalence tests: rebuilding state from the tape yields byte-equivalent views." },
+  { id: "L2", name: "Split and merge keep rows", status: "TLC + WM1", body: "Splitting or merging entities/events never deletes historical rows; supersession links preserve auditability.", detail: "Exhaustive supersession checked in FourStroke.tla (sup_ok: 12.79M states, 0 violations)." },
+  { id: "L3", name: "Settle once, after grace", status: "TLC + WM6", body: "Horizon settlements stamp exactly once after a short grace buffer while keeping raw append-only sources.", detail: "Checked in FourStroke.tla; raw sources remain immutable so retroactive/predictive scoring can layer on later." },
+  { id: "L4", name: "No witness before the call", status: "TLC + WM1", body: "Strict per-source causality: a forecast cannot cite an outcome or witness captured before the forecast was committed.", detail: "Verified in FourStroke.tla; seeded L4 violation caught reliably. Crucial for keeping 1-source search captures separate from spontaneous corroboration forecasts." },
+  { id: "L5", name: "Scoring changes nothing else", status: "TLC + WM1", body: "Computing or recording a score mutates no world facts, no source records, and no other party's score.", detail: "Readable is not writable: desks read self-vs-external differences without altering underlying events." },
+  { id: "L6", name: "A crash never resumes", status: "TLC + runtime", body: "Crash boots close all in-flight obligations as interrupted and never blindly re-dispatch external searches; planned marker boots run each unstored step once.", detail: "Checked across boot_chain_ok (6.16M states) and boot_full_ok (96.73M states). WM10 persists 1-source search entitlements BEFORE external HTTP dispatch." },
+  { id: "L7", name: "Every wake has a cause", status: "TLC + actor", body: "Every desk activation names its durable triggering record or deadline on the tape.", detail: "Actor dispatcher wakes carry durable cause IDs; prevents orphan loops and silent polling drift." },
+  { id: "L8", name: "No self-delivery", status: "TLC + custody", body: "An actor cannot unilaterally grant itself authority or deliver unverified self-scores as sole trust authority.", detail: "Self-scoring is encouraged, but external/world scores anchor trust; custodian leases govern cross-desk writes." },
+  { id: "L9", name: "Two independent publishers", status: "WM6 + WM9 + WM10", body: "Autopaper publication requires ≥2 independent original outlets; syndicated wire duplicates collapse to one origin and cited Choir stories count strictly as their underlying external outlets.", detail: "Unified in WM9/WM10 provenance.go across admission, peer lead reads (fail-closed), and story_publish.go." }
+];
+
+const grid = document.getElementById("law-grid");
+const detail = document.getElementById("law-detail");
+LAWS.forEach((law, idx) => {
+  const el = document.createElement("div");
+  el.className = "law" + (idx === 0 ? " sel" : "");
+  el.innerHTML = `<div><span class="law-id">${law.id}</span><span class="law-name">${law.name}</span></div><div class="law-body">${law.body}</div>`;
+  el.addEventListener("click", () => {
+    document.querySelectorAll(".law").forEach(x => x.classList.remove("sel"));
+    el.classList.add("sel");
+    detail.innerHTML = `<strong>${law.id} — ${law.name}</strong> (${law.status}): ${law.detail}`;
+  });
+  grid.appendChild(el);
+});
+detail.innerHTML = `<strong>${LAWS[0].id} — ${LAWS[0].name}</strong> (${LAWS[0].status}): ${LAWS[0].detail}`;
+
+document.querySelectorAll(".tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+  });
+});
+</script>
+</body>
+</html>
