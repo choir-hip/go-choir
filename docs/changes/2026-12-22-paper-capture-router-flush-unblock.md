@@ -1,0 +1,10 @@
+---
+date: 2026-12-22
+title: event layer flushes fire under steady arrivals, are bounded per phase, and searches yield
+class: orange
+---
+What: The event layer's flush timer is armed once; a new capture no longer resets it. The index load (45 s, now 1500 events and 3000 memberships), the ready list (15 s), unmapped-peer reads (15 s) and the learning-fold cold load (30 s) each have a deadline. The flush logs `flush begin`, `index_load begin/end` and `load_ms`, `vec_ms`, `jev_ms`, `route_ms`. A routing pass acts on non-search events first, then searches oldest first for 45 s of wall time (at least one), queues the rest for a pass 5 s later and logs `capture router: pass`. A search action's outside reads have a 25 s bound; its claim and receipt are written outside it. The recovery sweep does not count a deferred event against a capture's poison limit. `scripts/check-live-paper-health` fails when a boot has polled and shows no completed flush and no router line.
+Why: The live Paper VM polled for over an hour with no `event layer:` or `capture router:` line while the health gate said OK. See [the problem record](../problems/paper-capture-router-flush-stall-and-unbounded-load-2026-12-22.md): the timer reset is reproduced; slow store work on the VM is likely the larger part of the boot read at 18:30Z and is logged now, not fixed.
+Proof: `internal/agentcore/event_flush_stall_test.go` (failure list first; the tests failed before the fix, and the continuation and recovery tests fail when their code is removed) and `scripts/test_check_live_paper_health.py`. Not proved: CI, deploy and a Paper VM boot logging `op=event_flush` and `capture router: pass`; the 45 s index bound against the live `state.db`.
+Replaced: A flush timer reset by every arrival (`a8a9dd8f1`); unbounded flush phases; one routing pass that searched for every single-source event in event-id order; a 10000-event, 20000-membership index load; a health gate that judged routing by the front page's newest story.
+Undo: `git revert` the landing commit.

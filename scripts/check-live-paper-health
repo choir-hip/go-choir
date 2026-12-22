@@ -8,6 +8,9 @@ Reads over one `ssh node-b` call plus the two public choir.news routes:
   - staging deploy commit vs the Paper VM /health build.commit;
   - Paper VM /health HTTP 200 and status == ready (no 503 store_stalled);
   - current-boot console.log (and rotated console.log.1..4) has 0 kernel OOM kills;
+  - that boot's console shows the event layer or Capture Router getting
+    somewhere once it has polled (a silent flush stall keeps the front fresh
+    from older backlog work, so story age alone does not see it);
   - procmem autoputer RSS < 4.5 GiB and MemAvailable > 1.5 GiB;
   - persistent_disk.used_percent (warn >= 85%, fail >= 90%);
   - newest choir.news front story age <= 90 min;
@@ -24,6 +27,7 @@ usage: check-live-paper-health [--ssh HOST] [--vm-id VM] [--staging-url URL]
 import argparse
 import concurrent.futures
 import datetime
+import inspect
 import json
 import os
 import re
@@ -42,10 +46,59 @@ DISK_WARN_PCT = 85.0
 DISK_FAIL_PCT = 90.0
 STORY_MAX_AGE_MIN = 90.0
 CONSOLE_ROTATIONS = 4
+# A boot that has polled and shows no routing is stalled after this uptime, or
+# once this many intake polls span this long (the uptime is unknown when the
+# boot banner has rotated out).
+STALL_UPTIME_MIN = 20.0
+STALL_POLLS = 5
+STALL_POLL_SPAN_MIN = 15.0
 BOOT_BOUNDARY_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})? "
     r"\[vm-[A-Za-z0-9_-]+:main\] Running Firecracker v\d+"
 )
+
+
+def routing_facts(texts):
+    """Intake polls and routing progress of the current boot, from console log
+    texts newest first. Sent to the host inside REMOTE_SCRIPT, so it uses only
+    the standard library and BOOT_BOUNDARY_RE.
+
+    Progress is a completed flush or a router decision or pass. A flush's begin,
+    index-load and failure lines are not progress: a stuck flush logs them.
+    """
+    import calendar
+    import time
+
+    boot_at = None
+    kept = []
+    for text in texts:
+        lines = (text or "").splitlines()
+        boundary = None
+        for i, line in enumerate(lines):
+            if BOOT_BOUNDARY_RE.match(line):
+                boundary = i
+        if boundary is not None:
+            stamp = lines[boundary].split()[0][:19]
+            boot_at = calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%S"))
+            kept.extend(lines[boundary + 1:])
+            break
+        kept.extend(lines)
+
+    polls, seen, progress = 0, [], 0
+    for line in kept:
+        if "intake labels: flush captures=" in line:
+            polls += 1
+            m = re.search(r"\d{4}/\d\d/\d\d \d\d:\d\d:\d\d", line)
+            if m:
+                seen.append(calendar.timegm(time.strptime(m.group(0), "%Y/%m/%d %H:%M:%S")))
+        elif ("op=event_flush" in line or "capture router: event=" in line
+              or "capture router: pass " in line):
+            progress += 1
+    return {"boot_at": boot_at, "intake_flushes": polls,
+            "intake_first": min(seen) if seen else None,
+            "intake_last": max(seen) if seen else None,
+            "progress_lines": progress}
+
 
 REMOTE_SCRIPT = r'''
 import glob, json, os, re, subprocess, urllib.error, urllib.request
@@ -63,6 +116,8 @@ BOOT_BOUNDARY_RE = re.compile(
     r"\[vm-[A-Za-z0-9_-]+:main\] Running Firecracker v\d+"
 )
 
+
+__ROUTING_FACTS__
 
 def read_ownership_rows():
     with open(OWNERSHIPS_FILE) as f:
@@ -211,6 +266,7 @@ def read_console(vm_id):
     base = os.path.join(VMCTL_RECORDS_DIR, vm_id, "console.log")
     total = 0
     scanned = 0
+    texts = []
     for idx in range(CONSOLE_ROTATIONS + 1):
         path = base if idx == 0 else "%s.%d" % (base, idx)
         text, err = read_file_text(path)
@@ -221,6 +277,7 @@ def read_console(vm_id):
         if err is not None:
             return {"ok": False, "oom_kills": None, "scope": "unreadable", "error": err}
         scanned += 1
+        texts.append(text)
         lines = text.splitlines()
         boundary = None
         for i, line in enumerate(lines):
@@ -228,9 +285,11 @@ def read_console(vm_id):
                 boundary = i
         if boundary is not None:
             total += sum(line.count("Out of memory: Killed process") for line in lines[boundary + 1:])
-            return {"ok": True, "oom_kills": total, "scope": "current_boot", "files_scanned": scanned}
+            return {"ok": True, "oom_kills": total, "scope": "current_boot", "files_scanned": scanned,
+                    "routing": routing_facts(texts)}
         total += sum(line.count("Out of memory: Killed process") for line in lines)
-    return {"ok": True, "oom_kills": total, "scope": "retained_history", "files_scanned": scanned}
+    return {"ok": True, "oom_kills": total, "scope": "retained_history", "files_scanned": scanned,
+            "routing": routing_facts(texts)}
 
 
 def read_alerts():
@@ -397,6 +456,24 @@ def evaluate(facts):
         else:
             summary.append("oom: 0 kills %s" % scope_label)
 
+    # (c2) routing progress on this boot
+    routing = con.get("routing") if con.get("ok") else None
+    if routing is None and con.get("ok"):
+        texts = con.get("files") if isinstance(con.get("files"), list) else [con.get("text") or ""]
+        routing = routing_facts(texts)
+    if routing is not None:
+        polls = routing.get("intake_flushes") or 0
+        progress = routing.get("progress_lines") or 0
+        boot_at, first, last = routing.get("boot_at"), routing.get("intake_first"), routing.get("intake_last")
+        uptime = (now - boot_at) / 60.0 if boot_at else None
+        span = (last - first) / 60.0 if first and last else 0.0
+        long_enough = (uptime is not None and uptime >= STALL_UPTIME_MIN) or (
+            polls >= STALL_POLLS and span >= STALL_POLL_SPAN_MIN)
+        if polls and not progress and long_enough:
+            failures.append("capture router stalled (0 event-layer/router lines despite %d intake polls)" % polls)
+        summary.append("routing: %d progress line(s), %d intake poll(s), boot up %s" % (
+            progress, polls, "%.0f min" % uptime if uptime is not None else "unknown"))
+
     # (d) procmem autoputer RSS and MemAvailable
     pm = facts.get("procmem") or {}
     pmb = pm.get("body") if pm.get("ok") and isinstance(pm.get("body"), dict) else None
@@ -522,13 +599,19 @@ def fetch_public(url, timeout):
     return {"ok": True, "http_status": code, "body": body, "error": None}
 
 
+def remote_script(vm_id, timeout, ownerships="/var/lib/go-choir/vm-state/ownerships.json",
+                  records="/var/lib/go-choir/vm-state", alerts="/var/lib/go-choir/alerts"):
+    return (REMOTE_SCRIPT
+            .replace("__VM_ID__", json.dumps(vm_id or ""))
+            .replace("__OWNERSHIPS__", json.dumps(ownerships))
+            .replace("__RECORDS__", json.dumps(records))
+            .replace("__ALERTS_DIR__", json.dumps(alerts))
+            .replace("__TIMEOUT__", repr(float(timeout)))
+            .replace("__ROUTING_FACTS__", inspect.getsource(routing_facts)))
+
+
 def ssh_collect(host, vm_id, timeout):
-    script = (REMOTE_SCRIPT
-              .replace("__VM_ID__", json.dumps(vm_id or ""))
-              .replace("__OWNERSHIPS__", json.dumps("/var/lib/go-choir/vm-state/ownerships.json"))
-              .replace("__RECORDS__", json.dumps("/var/lib/go-choir/vm-state"))
-              .replace("__ALERTS_DIR__", json.dumps("/var/lib/go-choir/alerts"))
-              .replace("__TIMEOUT__", repr(float(timeout))))
+    script = remote_script(vm_id, timeout)
     try:
         proc = subprocess.run(
             ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", host, "python3", "-"],
@@ -607,6 +690,12 @@ def selftest():
     bad["console"]["text"] = boot + "\nOut of memory: Killed process 1\n"
     r = evaluate(bad)
     assert not r["ok"] and "P0 BROKEN:" in render(r)
+    stalled = json.loads(json.dumps(good))
+    stalled["console"]["text"] = boot + "\n2026/12/22 02:47:00 intake labels: flush captures=2 calls=1\n"
+    stalled["now"] = parse_iso_epoch(boot.split()[0]) + 25 * 60
+    stalled["front"]["body"]["stories"][0]["updated_at"] = "2026-12-22T03:05:00Z"
+    r = evaluate(stalled)
+    assert r["failures"] == ["capture router stalled (0 event-layer/router lines despite 1 intake polls)"], r
     print("check-live-paper-health selftest ok")
     return 0
 

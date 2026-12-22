@@ -49,6 +49,20 @@ var (
 	// are asked again in the live process (Law L6: memory only, never a crash
 	// resumer).
 	eventRetryBackoff = 5 * time.Second
+	// Per-phase bounds of a flush, so a slow store or corpusd ends the phase
+	// with a log line instead of holding the router guard and the queue
+	// (docs/problems/paper-capture-router-flush-stall-and-unbounded-load-2026-12-22.md).
+	// eventIndexLoadTimeout covers both index reads; a load that fails leaves
+	// the index unloaded and the flush's captures are retried.
+	eventIndexLoadTimeout = 45 * time.Second
+	// eventReadyListTimeout bounds Store B's ready list, and
+	// eventUnmappedPeersTimeout all of one flush's unmapped-peer reads. Both
+	// answers are optional to the flush.
+	eventReadyListTimeout     = 15 * time.Second
+	eventUnmappedPeersTimeout = 15 * time.Second
+	// eventRouteContinueDelay is the wait before the pass that routes the
+	// searches a flush left when its search slice ran out.
+	eventRouteContinueDelay = 5 * time.Second
 )
 
 const (
@@ -111,9 +125,14 @@ const (
 	// long-context line (a design choice of 2026-11-12, see the Delivery rules in CLAUDE.md).
 	eventSummaryRunes = 400
 	eventRecentTitles = 2
-	// eventIndexLoad bounds the rebuild read.
-	eventIndexLoadEvents      = 10000
-	eventIndexLoadMemberships = 20000
+	// eventIndexLoad bounds the rebuild read: the newest events and
+	// memberships, by last write. A load costs about its row count, and
+	// 10000/20000 rows of a large state.db held the router guard with no
+	// bound (docs/problems/paper-capture-router-flush-stall-and-unbounded-load-2026-12-22.md).
+	// An event past the window is not in memory: a late second report can
+	// mint a second event.
+	eventIndexLoadEvents      = 1500
+	eventIndexLoadMemberships = 3000
 )
 
 // eventInput is one capture to resolve.
@@ -162,6 +181,12 @@ type eventResolveReport struct {
 	// Retryable are the captures whose chunk failed transiently and may be
 	// re-queued once inside the live process by drainEventQueue.
 	Retryable []eventInput
+	// Deferred is the routing actions left for a later pass.
+	Deferred int
+	// The flush's wall time by phase: load is the ready list and the index
+	// load, vec the neighbours and their peers, jev the calls and their
+	// membership writes, route the Capture Router.
+	LoadDur, VecDur, JevDur, RouteDur time.Duration
 }
 
 // eventSummary is an event as the index holds it.
@@ -306,6 +331,10 @@ type eventQueue struct {
 	// bounded in-process retry timer (memory only; never resumed at boot).
 	retry      []eventInput
 	retryTimer *time.Timer
+	// continueTimer arms the pass for searches a flush left behind; routeDue
+	// says that pass is due, with or without new captures.
+	continueTimer *time.Timer
+	routeDue      bool
 }
 
 // eventLayer is the runtime's event-layer state.
@@ -341,14 +370,21 @@ func (idx *eventIndex) loadLocked(ctx context.Context, s *store.Store, ownerID, 
 	if idx.loaded {
 		return nil
 	}
-	ctx = withKindReader(ctx, "choir.world_event")
+	ctx, cancel := context.WithTimeout(withKindReader(ctx, "choir.world_event"), eventIndexLoadTimeout)
+	defer cancel()
+	started := time.Now()
+	log.Print("event layer: index_load begin")
+	failed := func(what string, err error) error {
+		log.Printf("event layer: index_load end error=%q dur=%s", what+": "+err.Error(), time.Since(started).Round(time.Millisecond))
+		return fmt.Errorf("event layer: load %s: %w", what, err)
+	}
 	events, err := s.RecentWorldEvents(ctx, ownerID, computerID, eventIndexLoadEvents)
 	if err != nil {
-		return fmt.Errorf("event layer: load events: %w", err)
+		return failed("events", err)
 	}
 	memberships, err := s.RecentEventMemberships(ctx, ownerID, computerID, eventIndexLoadMemberships)
 	if err != nil {
-		return fmt.Errorf("event layer: load memberships: %w", err)
+		return failed("memberships", err)
 	}
 	for _, ev := range events {
 		idx.events[ev.EventID] = &eventView{ev: ev, outlets: map[string]bool{}, origins: map[string]bool{}, last: ev.FirstSeen}
@@ -373,6 +409,7 @@ func (idx *eventIndex) loadLocked(ctx context.Context, s *store.Store, ownerID, 
 		}
 	}
 	idx.loaded = true
+	log.Printf("event layer: index_load end events=%d memberships=%d dur=%s", len(events), len(memberships), time.Since(started).Round(time.Millisecond))
 	return nil
 }
 
@@ -443,6 +480,7 @@ func (rt *Runtime) resolveEventsWithOptions(ctx context.Context, ownerID, comput
 	if judge == nil {
 		return report, fmt.Errorf("event layer: no Jev judge")
 	}
+	phase := time.Now()
 	// Store B's ready captures (when the configured sink answers the ready
 	// list) join this flush's inputs; eventPendingLocked dedupes captures
 	// already held or queued and prefers the richer capture metadata.
@@ -461,11 +499,15 @@ func (rt *Runtime) resolveEventsWithOptions(ctx context.Context, ownerID, comput
 	err := idx.loadLocked(ctx, rt.store, ownerID, computerID)
 	waiting := eventPendingLocked(idx, inputs)
 	idx.mu.Unlock()
+	report.LoadDur = time.Since(phase)
 	if err != nil {
 		return report, err
 	}
+	phase = time.Now()
 	report.vec = rt.eventNeighbours(ctx, ownerID, computerID, waiting)
 	rt.eventFetchUnmappedPeers(ctx, ownerID, computerID, idx, waiting, report.vec)
+	report.VecDur = time.Since(phase)
+	phase = time.Now()
 	idx.mu.Lock()
 	pending := eventPendingLocked(idx, inputs)
 	report.Queued = len(pending)
@@ -523,11 +565,14 @@ func (rt *Runtime) resolveEventsWithOptions(ctx context.Context, ownerID, comput
 	}
 	touched := eventTouchedForShadow(idx, report)
 	idx.mu.Unlock()
+	report.JevDur = time.Since(phase)
 	// Route only the events this live flush touched; plus any in-memory
 	// retry queue from failed flushes in this process inside routeTouchedEvents.
 	// Never retroactively route pre-cutover historical events.
 	if opts.Route {
-		rt.routeTouchedEventsLocked(ctx, ownerID, computerID, touched)
+		phase = time.Now()
+		report.Deferred = len(rt.routeTouchedEventsLocked(ctx, ownerID, computerID, touched))
+		report.RouteDur = time.Since(phase)
 	}
 	return report, nil
 }
@@ -573,6 +618,8 @@ func (rt *Runtime) eventFetchUnmappedPeers(ctx context.Context, ownerID, compute
 	if len(need) == 0 {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, eventUnmappedPeersTimeout)
+	defer cancel()
 	vec.peers = rt.fetchEventPeerMeta(ctx, ownerID, computerID, need)
 }
 
@@ -892,6 +939,9 @@ type eventShadowView struct {
 	CountedMembers int
 	SearchLineages []string
 	LastSeen       time.Time
+	// SearchTries is how often this view's search could not be made; the
+	// untried go first.
+	SearchTries int
 }
 
 func eventViewShadow(id string, v *eventView) eventShadowView {
@@ -2031,11 +2081,14 @@ func (rt *Runtime) enqueueEventInputs(ownerID, computerID string, inputs []event
 	return true
 }
 
-// scheduleEventFlushLocked arms the queue's single flush timer. The caller
-// holds rt.events.mu.
+// scheduleEventFlushLocked arms the queue's single flush timer. A pending
+// timer is left as it is: resetting it on each arrival postponed the flush for
+// as long as captures kept coming
+// (docs/problems/paper-capture-router-flush-stall-and-unbounded-load-2026-12-22.md).
+// The caller holds rt.events.mu.
 func (rt *Runtime) scheduleEventFlushLocked(ownerID, computerID string, q *eventQueue, delay time.Duration) {
 	if q.timer != nil {
-		q.timer.Stop()
+		return
 	}
 	q.timer = time.AfterFunc(delay, func() {
 		rt.events.mu.Lock()
@@ -2067,26 +2120,55 @@ func (rt *Runtime) startEventFlushLocked(ownerID, computerID string, q *eventQue
 	}()
 }
 
+// armRouteContinuationLocked arms the pass that routes what a flush deferred,
+// so it does not wait for a capture that may not come. The caller holds
+// rt.events.mu.
+func (rt *Runtime) armRouteContinuationLocked(ownerID, computerID string, q *eventQueue) {
+	if q.continueTimer != nil {
+		return
+	}
+	q.continueTimer = time.AfterFunc(eventRouteContinueDelay, func() {
+		rt.events.mu.Lock()
+		defer rt.events.mu.Unlock()
+		q.continueTimer = nil
+		if rt.events.stopped {
+			return
+		}
+		q.routeDue = true
+		if !q.inFlight {
+			rt.startEventFlushLocked(ownerID, computerID, q)
+		}
+	})
+}
+
 // drainEventQueue resolves the queue until it is empty or the runtime
 // stops.
 func (rt *Runtime) drainEventQueue(layerCtx context.Context, ownerID, computerID string, q *eventQueue) {
+	deferred := false
 	for {
 		rt.events.mu.Lock()
-		if rt.events.stopped || len(q.items) == 0 {
+		if rt.events.stopped || (len(q.items) == 0 && !q.routeDue) {
 			q.inFlight = false
+			if !rt.events.stopped && deferred {
+				rt.armRouteContinuationLocked(ownerID, computerID, q)
+			}
 			rt.events.mu.Unlock()
 			return
 		}
 		items := q.items
 		q.items = nil
+		q.routeDue = false
 		rt.events.mu.Unlock()
-		// No deadline across the flush: each chunk has its own (resolveEvents).
+		log.Printf("event layer: flush begin queued=%d", len(items))
+		// No deadline across the flush: each phase and each chunk has its own
+		// (resolveEvents).
 		report, err := rt.resolveEvents(layerCtx, ownerID, computerID, items)
 		if err != nil {
 			log.Printf("event layer: %d captures unresolved (whole flush failed, requeued with backoff): %v", len(items), err)
 			rt.requeueEventRetries(ownerID, computerID, q, items)
 			continue
 		}
+		deferred = report.Deferred > 0
 		log.Print(eventFlushLine(report))
 		if len(report.Retryable) > 0 {
 			rt.requeueEventRetries(ownerID, computerID, q, report.Retryable)
@@ -2171,6 +2253,10 @@ func (rt *Runtime) stopEventLayer() {
 			q.retryTimer.Stop()
 			q.retryTimer = nil
 		}
+		if q.continueTimer != nil {
+			q.continueTimer.Stop()
+			q.continueTimer = nil
+		}
 		q.items = nil
 		q.retry = nil
 	}
@@ -2191,7 +2277,8 @@ func (rt *Runtime) stopEventLayer() {
 // is partial, not missing; a capture whose vector the embedder refused is
 // counted by corpusd as refused=, which this line does not carry, so it is in
 // neither missing field), the neighbours that mapped to no event
-// (vector_unmapped), and what became of the questions.
+// (vector_unmapped), what became of the questions, and the flush's wall time
+// by phase (load_ms: ready list and index load; vec_ms; jev_ms; route_ms).
 func eventFlushLine(r eventResolveReport) string {
 	vector, state := "unavailable", "unavailable"
 	var unembedded, excluded, unmapped int
@@ -2199,7 +2286,8 @@ func eventFlushLine(r eventResolveReport) string {
 		vector, state = fmt.Sprintf("%d", r.vec.Rows), firstNonEmpty(r.vec.State, "ok")
 		unembedded, excluded, unmapped = r.vec.Unembedded, r.vec.Excluded, len(r.vec.unmapped)
 	}
-	return fmt.Sprintf("event layer: resolved %d captures in %d calls: op=event_flush queued=%d research_reads=%d calls=%d shortlist_recent=%d shortlist_vector=%d shortlist_vector_new=%d vector=%s vector_state=%s missing_unembedded=%d missing_excluded=%d vector_unmapped=%d joined=%d minted=%d tentative=%d unresolved=%d corroborated=%d cost_usd=%.5f",
+	return fmt.Sprintf("event layer: resolved %d captures in %d calls: op=event_flush queued=%d research_reads=%d calls=%d shortlist_recent=%d shortlist_vector=%d shortlist_vector_new=%d vector=%s vector_state=%s missing_unembedded=%d missing_excluded=%d vector_unmapped=%d joined=%d minted=%d tentative=%d unresolved=%d corroborated=%d cost_usd=%.5f load_ms=%d vec_ms=%d jev_ms=%d route_ms=%d",
 		r.Queued, r.Calls, r.Queued, r.ResearchReads, r.Calls, r.ShortRecent, len(r.vectorEvents), len(r.vectorOnlyEvts), vector, state, unembedded, excluded, unmapped,
-		r.Joined, r.Minted, r.Tentative, r.Unresolved, len(r.Corroborated), r.CostUSD)
+		r.Joined, r.Minted, r.Tentative, r.Unresolved, len(r.Corroborated), r.CostUSD,
+		r.LoadDur.Milliseconds(), r.VecDur.Milliseconds(), r.JevDur.Milliseconds(), r.RouteDur.Milliseconds())
 }

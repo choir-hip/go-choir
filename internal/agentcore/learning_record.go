@@ -210,6 +210,11 @@ func (f *routerLearningFold) applyOutcome(rec LearningRecord) {
 	}
 }
 
+// routerLearningLoadTimeout bounds the one cold read of the learning and
+// corroboration inboxes; a load that fails is not cached and the router fails
+// closed.
+var routerLearningLoadTimeout = 30 * time.Second
+
 type routerLearningSnapshot struct {
 	counts   routerPosteriorCounts
 	records  []LearningRecord
@@ -233,6 +238,8 @@ func (rt *Runtime) routerLearningSnapshot(ctx context.Context, ownerID, computer
 			c.entries = make(map[string]*routerLearningFold)
 		}
 		entry = newRouterLearningFold()
+		ctx, cancel := context.WithTimeout(ctx, routerLearningLoadTimeout)
+		defer cancel()
 		recs, err := rt.listLearningInboxRecords(ctx, ownerID, computerID, "learning", learningInbox(ownerID))
 		if err != nil {
 			return routerLearningSnapshot{}, err

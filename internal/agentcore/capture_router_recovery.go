@@ -39,8 +39,8 @@ import (
 // A poison record (permanently unreadable/malformed or repeatedly unsettled)
 // is retried boundedly and then parked fail-closed durably, so it can never
 // wedge the cursor or starve later good captures. The per-owner router guard
-// skips a tick while live routing (including a 20s 1-source search) is in
-// flight. Stop cancels the in-flight pass immediately.
+// skips a tick while live routing is in flight. Its own routing has the same
+// per-search deadline and search slice. Stop cancels the in-flight pass immediately.
 
 const (
 	captureRouterInboxPrefix = "capture-router:"
@@ -598,7 +598,9 @@ func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, 
 	}
 
 	// Route once for every event this tick's captures touch or still need
-	// routing. routeTouchedEventsLocked skips already-terminal generations.
+	// routing. routeTouchedEventsLocked skips already-terminal generations and
+	// returns the ones it left for a later pass.
+	var deferred map[string]bool
 	if len(existingEventIDs) > 0 {
 		ids := make([]string, 0, len(existingEventIDs))
 		for id := range existingEventIDs {
@@ -619,7 +621,7 @@ func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, 
 			}
 		}
 		if len(views) > 0 {
-			rt.routeTouchedEventsLocked(ctx, ownerID, computerID, views)
+			deferred = rt.routeTouchedEventsLocked(ctx, ownerID, computerID, views)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -644,6 +646,16 @@ func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, 
 		// still park after bounded retries.
 		if failureReason[id] == "" && (batchOutage || transientBatch[id]) {
 			continue
+		}
+		// An event whose search waits for a later pass is not a poison record.
+		if failureReason[id] == "" && len(deferred) > 0 {
+			m, has, err := rt.store.EventMembershipOf(withKindReader(ctx, "choir.event_membership"), ownerID, computerID, id)
+			if err != nil {
+				return 0, err
+			}
+			if has && deferred[m.EventID] {
+				continue
+			}
 		}
 		attempts := rt.noteCaptureRecoveryAttempt(ownerID, computerID, id)
 		if attempts >= captureRouterPoisonRetryLimit {

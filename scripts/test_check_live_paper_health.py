@@ -219,6 +219,102 @@ class PureChecks(unittest.TestCase):
         self.assertNotIn("P0 BROKEN:", ok_text)
 
 
+BOOT_EPOCH = M.parse_iso_epoch(BOOT_BANNER.split()[0])
+
+
+def guest_line(seconds_after_boot, text):
+    stamp = time.strftime("%Y/%m/%d %H:%M:%S", time.gmtime(BOOT_EPOCH + seconds_after_boot))
+    return "[  123.456789] autoputer[612]: %s %s\r" % (stamp, text)
+
+
+def intake(seconds_after_boot):
+    return guest_line(seconds_after_boot, "intake labels: flush captures=3 calls=1 questions=9")
+
+
+def console_facts(uptime_min, lines):
+    f = healthy_facts()
+    now = BOOT_EPOCH + uptime_min * 60
+    f["now"] = now
+    f["front"]["body"]["stories"][0] = {"updated_at": iso_at(now - 18 * 60)}
+    f["console"] = {"ok": True, "text": "\n".join([BOOT_BANNER] + lines) + "\n"}
+    return f
+
+
+def stall_failures(facts):
+    return [x for x in M.evaluate(facts)["failures"] if "capture router stalled" in x]
+
+
+class RouterStall(unittest.TestCase):
+    def test_polls_without_routing_after_20_minutes_fail(self):
+        got = stall_failures(console_facts(21, [intake(60), intake(70)]))
+        self.assertEqual(got, ["capture router stalled (0 event-layer/router lines despite 2 intake polls)"])
+        self.assertIn("P0 BROKEN:", M.render(M.evaluate(console_facts(21, [intake(60)]))))
+
+    def test_five_polls_over_15_minutes_fail_without_uptime(self):
+        lines = [intake(s) for s in (10, 200, 400, 700, 910)]
+        self.assertTrue(stall_failures(console_facts(16, lines)))
+
+    def test_five_polls_over_15_minutes_fail_when_the_boot_banner_rotated_out(self):
+        f = console_facts(16, [])
+        f["console"]["text"] = "\n".join(intake(s) for s in (10, 200, 400, 700, 910)) + "\n"
+        self.assertTrue(stall_failures(f))
+
+    def test_short_uptime_is_ok(self):
+        lines = [intake(s) for s in (10, 100, 200, 300, 400, 500)]
+        self.assertEqual(stall_failures(console_facts(14, lines)), [])
+
+    def test_no_polls_is_not_a_stall(self):
+        self.assertEqual(stall_failures(console_facts(60, ["booting"])), [])
+
+    def test_completed_flush_or_router_line_is_ok(self):
+        for line in (
+            "event layer: resolved 3 captures in 1 calls: op=event_flush queued=3",
+            "capture router: event=ev-1 action=park origins=1",
+            "capture router: pass events=2 open=0 feed=0 search=1 park=1 deferred=0 dur=1s",
+        ):
+            f = console_facts(60, [intake(10), intake(1000), guest_line(1010, line)])
+            self.assertEqual(stall_failures(f), [], line)
+
+    def test_begin_and_failure_lines_are_not_progress(self):
+        lines = [intake(10), intake(1000)] + [guest_line(1100, t) for t in (
+            "event layer: flush begin queued=4",
+            "event layer: index_load begin",
+            'event layer: index_load end error="events: context deadline exceeded" dur=45s',
+            "event layer: index_load end events=1500 memberships=3000 dur=2s",
+            "event layer: 4 captures unresolved (whole flush failed, requeued with backoff): x",
+            "capture router: read learning fold; failing closed and retrying on a later flush: x",
+        )]
+        self.assertTrue(stall_failures(console_facts(30, lines)))
+
+    def test_lines_of_an_earlier_boot_do_not_count(self):
+        f = console_facts(30, [intake(10)])
+        f["console"]["text"] = (
+            OLD_BOOT_BANNER + "\ncapture router: event=ev-0 action=open\n" + f["console"]["text"])
+        self.assertTrue(stall_failures(f))
+
+    def test_remote_script_reads_the_rotated_current_boot(self):
+        with tempfile.TemporaryDirectory() as d:
+            vm = os.path.join(d, "vm-1")
+            os.makedirs(vm)
+            owned = os.path.join(d, "ownerships.json")
+            with open(owned, "w") as f:
+                json.dump({"ownerships": {"a": {"vm_id": "vm-1"}}}, f)
+            with open(os.path.join(vm, "console.log.1"), "w") as f:
+                f.write("capture router: event=old action=open\n" + BOOT_BANNER + "\n" + intake(10) + "\n")
+            with open(os.path.join(vm, "console.log"), "w") as f:
+                f.write(intake(1000) + "\n")
+            script = M.remote_script("vm-1", 1.0, ownerships=owned, records=d, alerts=os.path.join(d, "alerts"))
+            p = subprocess.run([sys.executable, "-I", "-"], input=script, capture_output=True, text=True, timeout=20)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            console = json.loads(p.stdout.splitlines()[-1])["console"]
+        self.assertEqual(console["routing"], {
+            "boot_at": int(BOOT_EPOCH), "intake_flushes": 2, "intake_first": int(BOOT_EPOCH) + 10,
+            "intake_last": int(BOOT_EPOCH) + 1000, "progress_lines": 0})
+        f = console_facts(30, [])
+        f["console"] = console
+        self.assertTrue(stall_failures(f))
+
+
 class CliModes(unittest.TestCase):
     def test_selftest_exits_zero(self):
         p = subprocess.run([sys.executable, "-I", SCRIPT, "--selftest"], capture_output=True, text=True)

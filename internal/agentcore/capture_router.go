@@ -66,6 +66,17 @@ const captureRouterReadyWindow = 24 * time.Hour
 // test may shorten it to prove the deadline is enforced.
 var corroborationSearchDeadline = 20 * time.Second
 
+var (
+	// corroborationActionDeadline bounds all the outside I/O of one
+	// search_1source action: the capture reads that build the query, then the
+	// search and its page reads. The claim and the receipt are not under it.
+	corroborationActionDeadline = 25 * time.Second
+	// captureRouterSearchSlice is how long one routing pass goes on starting
+	// searches. It is a yield, not a quota: what is left is queued for the next
+	// pass, so the router guard frees and new arrivals are resolved.
+	captureRouterSearchSlice = 45 * time.Second
+)
+
 // Host-authored constant objectives for router-minted Casts (A6: no
 // model-written text reaches an OriginSystem Cast's Objective/MainPoint; any
 // headline stays inside the capture-tainted EvidencePacket).
@@ -478,9 +489,14 @@ func (rt *Runtime) routeTouchedEvents(ctx context.Context, ownerID, computerID s
 // actions on verified public capture metadata, acts, records the outcome, and
 // refreshes the learning fold incrementally so later events in the same flush
 // see the new counts and attempts.
-func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, computerID string, views []eventShadowView) {
+//
+// The pass acts on every non-search decision first, then searches, oldest
+// first, for at most captureRouterSearchSlice (one is always tried). What is
+// left goes back on the retry queue and its event ids are returned: they are
+// waiting, not failing.
+func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, computerID string, views []eventShadowView) (deferred map[string]bool) {
 	if rt == nil || rt.store == nil {
-		return
+		return nil
 	}
 	retries := rt.takeCaptureRouteRetries(ownerID, computerID)
 	combined := make([]eventShadowView, 0, len(views)+len(retries))
@@ -503,50 +519,65 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 	}
 	sort.Strings(retryIDs)
 	for _, id := range retryIDs {
-		if _, ok := seen[id]; ok {
+		if at, ok := seen[id]; ok {
+			combined[at].SearchTries = max(combined[at].SearchTries, retries[id].SearchTries)
 			continue
 		}
 		seen[id] = len(combined)
 		combined = append(combined, retries[id])
 	}
 	if len(combined) == 0 {
-		return
+		return nil
+	}
+	started := time.Now()
+	requeue := func(views []eventShadowView) {
+		for _, v := range views {
+			rt.queueCaptureRouteRetry(ownerID, computerID, v)
+		}
 	}
 	snapshot, err := rt.routerLearningSnapshot(ctx, ownerID, computerID)
 	if err != nil {
 		log.Printf("capture router: read learning fold; failing closed and retrying on a later flush: %v", err)
-		for _, view := range combined {
-			rt.queueCaptureRouteRetry(ownerID, computerID, view)
-		}
-		return
+		requeue(combined)
+		return nil
 	}
+	acted := map[string]int{}
+	defer func() {
+		log.Printf("capture router: pass events=%d open=%d feed=%d search=%d park=%d deferred=%d dur=%s",
+			len(combined), acted[captureRouteOpen], acted[captureRouteFeed], acted[captureRouteSearch1Source], acted[captureRoutePark],
+			len(deferred), time.Since(started).Round(time.Millisecond))
+	}()
 	canSearch := rt.searchClient() != nil
 	metaCache := map[string]routerCaptureMeta{}
-	requeueFrom := func(from int) {
-		for _, v := range combined[from:] {
-			rt.queueCaptureRouteRetry(ownerID, computerID, v)
-		}
-	}
-	for i, view := range combined {
-		if strings.TrimSpace(view.EventID) == "" {
-			continue
-		}
-		if rt.routerEventDispositionTerminal(ctx, ownerID, computerID, view) {
-			continue
+	// evaluate is false for a generation that needs nothing now: already
+	// settled, or unreadable and queued again.
+	evaluate := func(view eventShadowView) (captureRouteDecision, bool) {
+		if strings.TrimSpace(view.EventID) == "" || rt.routerEventDispositionTerminal(ctx, ownerID, computerID, view) {
+			return captureRouteDecision{}, false
 		}
 		decision, derr := rt.evaluateCaptureRoute(ctx, ownerID, computerID, view, snapshot.counts, snapshot.attempts, canSearch)
 		if derr != nil {
 			log.Printf("capture router: read capture disposition event=%s; leaving generation unsettled for a later flush: %v", view.EventID, derr)
 			rt.queueCaptureRouteRetry(ownerID, computerID, view)
-			continue
+			return captureRouteDecision{}, false
+		}
+		return decision, true
+	}
+	// act performs one decision. It is false when the learning fold could not be
+	// refreshed and the pass must end.
+	act := func(view eventShadowView, decision captureRouteDecision) bool {
+		// A search that cannot be made is queued behind the untried ones.
+		later := view
+		if decision.Action == captureRouteSearch1Source {
+			later.SearchTries++
 		}
 		if decision.Action == captureRouteOpen || decision.Action == captureRouteFeed || decision.Action == captureRouteSearch1Source {
-			ok, reason, retryable := rt.routerViewVisibility(ctx, view, metaCache)
-			if !ok {
+			visible, reason, retryable := rt.routerViewVisibility(ctx, view, metaCache)
+			if !visible {
 				if retryable {
 					log.Printf("capture router: capture visibility unknown event=%s reason=%s; leaving generation unsettled for a later flush", view.EventID, reason)
-					rt.queueCaptureRouteRetry(ownerID, computerID, view)
-					continue
+					rt.queueCaptureRouteRetry(ownerID, computerID, later)
+					return true
 				}
 				decision.Action = captureRoutePark
 				decision.Reason = reason
@@ -559,14 +590,14 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 		rt.logCaptureRoute(view, decision)
 		if err := rt.recordRouterForecast(ctx, ownerID, computerID, view, decision); err != nil {
 			log.Printf("capture router: forecast %s failed; action not performed: %v", decision.DecisionID, err)
-			rt.queueCaptureRouteRetry(ownerID, computerID, view)
-			continue
+			rt.queueCaptureRouteRetry(ownerID, computerID, later)
+			return true
 		}
-		started := time.Now()
+		actionStarted := time.Now()
 		outcome := rt.performCaptureRoute(ctx, ownerID, computerID, view, decision, metaCache)
 		var callMs int64
 		if decision.Action == captureRouteSearch1Source {
-			callMs = time.Since(started).Milliseconds()
+			callMs = time.Since(actionStarted).Milliseconds()
 		}
 		natural, discovered := viewOriginBreakdown(view)
 		if outcome.NaturalOrigins == 0 && outcome.SearchDiscoveredOrigins == 0 {
@@ -580,22 +611,76 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 			// live flush retries it (no failed outcome record blocks the
 			// deterministic terminal disposition).
 			log.Printf("capture router: action %s event=%s failed; will retry on a later flush: %s", decision.Action, view.EventID, outcome.Error)
-			rt.queueCaptureRouteRetry(ownerID, computerID, view)
-			continue
+			rt.queueCaptureRouteRetry(ownerID, computerID, later)
+			return true
+		}
+		acted[decision.Action]++
+		if decision.Action == captureRouteSearch1Source {
+			log.Printf("capture router: search done event=%s dur=%dms new_origins=%d", view.EventID, callMs, outcome.NewOrigins)
 		}
 		if err := rt.recordRouterOutcome(ctx, ownerID, computerID, view, decision, outcome, callMs); err != nil {
 			log.Printf("capture router: outcome %s not recorded: %v", decision.DecisionID, err)
 			rt.queueCaptureRouteRetry(ownerID, computerID, view)
-			continue
+			return true
 		}
 		refreshed, rerr := rt.routerLearningSnapshot(ctx, ownerID, computerID)
 		if rerr != nil {
 			log.Printf("capture router: refresh learning fold after %s failed; leaving later events for a later flush: %v", decision.DecisionID, rerr)
-			requeueFrom(i + 1)
-			return
+			return false
 		}
 		snapshot = refreshed
+		return true
 	}
+
+	var searches []eventShadowView
+	for i, view := range combined {
+		decision, todo := evaluate(view)
+		if !todo {
+			continue
+		}
+		if decision.Action == captureRouteSearch1Source {
+			searches = append(searches, view)
+			continue
+		}
+		if !act(view, decision) {
+			requeue(combined[i+1:])
+			requeue(searches)
+			return nil
+		}
+	}
+	sort.SliceStable(searches, func(i, j int) bool {
+		a, b := searches[i], searches[j]
+		if a.SearchTries != b.SearchTries {
+			return a.SearchTries < b.SearchTries
+		}
+		return a.LastSeen.Before(b.LastSeen)
+	})
+	// An attempt that fails counts too, so a slow capture store cannot hold the
+	// pass; it sorts behind the untried ones next time.
+	searchStarted, tried := time.Now(), 0
+	for i, view := range searches {
+		if tried > 0 && time.Since(searchStarted) >= captureRouterSearchSlice {
+			requeue(searches[i:])
+			deferred = make(map[string]bool, len(searches)-i)
+			for _, v := range searches[i:] {
+				deferred[v.EventID] = true
+			}
+			break
+		}
+		// Evaluated again: the searches before it moved the counts.
+		decision, todo := evaluate(view)
+		if !todo {
+			continue
+		}
+		if decision.Action == captureRouteSearch1Source {
+			tried++
+		}
+		if !act(view, decision) {
+			requeue(searches[i+1:])
+			break
+		}
+	}
+	return deferred
 }
 
 // queueCaptureRouteRetry keeps an event view in this process's in-memory
@@ -1241,7 +1326,11 @@ func viewOriginSets(view eventShadowView) (origins, publishers map[string]bool) 
 }
 
 func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) LearningOutcome {
-	if ok, reason, retryable := rt.routerViewVisibility(ctx, view, metaCache); !ok {
+	// ioCtx bounds the outside I/O only. The claim and the receipt are written
+	// on ctx, so an expired search never leaves a claim without its receipt.
+	ioCtx, cancel := context.WithTimeout(ctx, corroborationActionDeadline)
+	defer cancel()
+	if ok, reason, retryable := rt.routerViewVisibility(ioCtx, view, metaCache); !ok {
 		if retryable {
 			return LearningOutcome{Verdict: "error", Error: reason}
 		}
@@ -1250,7 +1339,7 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 	// Verify the opening capture's visibility before using the event headline
 	// as a search query; otherwise use only verified public capture titles.
 	query := ""
-	if rt.routerOpeningVerifiedPublic(ctx, view, metaCache) {
+	if rt.routerOpeningVerifiedPublic(ioCtx, view, metaCache) {
 		query = strings.TrimSpace(view.Headline)
 	}
 	if query == "" {
@@ -1258,7 +1347,7 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 			if m.Tentative {
 				continue
 			}
-			if meta := rt.readRouterCaptureMeta(ctx, m.CaptureID, metaCache); meta.Verified && meta.Public && meta.Title != "" {
+			if meta := rt.readRouterCaptureMeta(ioCtx, m.CaptureID, metaCache); meta.Verified && meta.Public && meta.Title != "" {
 				query = meta.Title
 				break
 			}
@@ -1278,6 +1367,10 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 		State: types.CorroborationStateClaimed, SearchLineageID: searchLineageID,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}
+	// Out of time before the claim: claim nothing, so a later pass may search.
+	if err := ioCtx.Err(); err != nil {
+		return LearningOutcome{Verdict: "error", Error: "search deadline before the claim: " + err.Error()}
+	}
 	created, err := rt.claimCorroborationAttempt(ctx, ownerID, computerID, claim)
 	if err != nil {
 		return LearningOutcome{Verdict: "error", Error: err.Error()}
@@ -1288,7 +1381,7 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 		return LearningOutcome{Verdict: captureRouteSearch1Source, Success: false, SearchDiscovered: true, Summary: "corroboration claim already exists; no dispatch"}
 	}
 	existingOrigins, existingPublishers := viewOriginSets(view)
-	captureIDs, fetchedOrigins, queryUsed, err := rt.dispatchCorroborationSearch(ctx, ownerID, computerID, searchLineageID, query, existingOrigins, existingPublishers)
+	captureIDs, fetchedOrigins, queryUsed, err := rt.dispatchCorroborationSearch(ioCtx, ownerID, computerID, searchLineageID, query, existingOrigins, existingPublishers)
 	receipt := claim
 	receipt.State = types.CorroborationStateCompleted
 	receipt.Query = queryUsed
@@ -1486,7 +1579,7 @@ func (rt *Runtime) readyCaptureInputs(ctx context.Context, ownerID, computerID s
 	if !ok {
 		return nil
 	}
-	callCtx, cancel := context.WithTimeout(ctx, eventNeighboursTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, eventReadyListTimeout)
 	defer cancel()
 	cutoff := time.Now().UTC().Add(-captureRouterReadyWindow)
 	ans, err := lister.CaptureReadyList(callCtx, ownerID, computerID, cutoff.Format(time.RFC3339), 100)
