@@ -75,24 +75,24 @@ stations:
     class: green
     review: none
     depends_on: []
-    carrier: lane docs-k22-test-efficacy-mission
-    status: working
+    carrier: origin/main 4bb3d9ca5
+    status: landed
   - id: TE1
     name: Six executable production invariants and historical counterexample harness
     scope: Build reusable harnesses (+1.5-3k LOC) for (1) SQL boundary inventory & skewed SQLite/Postgres EXPLAIN gates, (2) held-writer read-pool attribution, (3) generated arrival->consumer/duplicate/crash/replay equivalence, (4) IFC label-combination & Law L9 detector/promoter parity matrices, (5) dense-graph memory/allocation scaling bounds, and (6) replay verification against all six December 2026 production escapes.
     class: yellow
     review: one-seat
     depends_on: [TE0]
-    carrier: lane k22-te1-production-invariants
-    status: working
+    carrier: origin/main bd0c32193
+    status: landed
   - id: TE2
     name: Template-DB cloning, fake-clock waits, global-state removal, and t.Parallel()
     scope: Clone checkpointed SQLite and PostgreSQL template DBs instead of re-migrating hundreds of times per package; split pure decision tests off `testRuntime`/`radioRuntime`; replace `time.Sleep` scheduling waits with signals/virtual clocks; eliminate process-global fixture state so `t.Parallel()` runs cleanly under `-race -shuffle=on`; refresh `scripts/go-test-runtime-weights` from observed CI timings.
     class: orange
     review: one-seat
     depends_on: [TE1]
-    carrier: planned
-    status: pending
+    carrier: 'TE2a e67d355b4 and TE2b 4d98d0f51 on origin/main; the rest planned'
+    status: working
   - id: TE3
     name: Kill-preserving test consolidation and brittle source-text deletion
     scope: Consolidate duplicated auth/routing/pagination/malformed-input examples into contract matrices and replace brittle source-string assertions (`69` AutoradioLab `readFileSync` files, `373` Go `ReadFile`/`ParseFile` files where behavioral/AST checks dominate), removing 70-140k redundant LOC strictly under the kill-preservation rule.
@@ -109,9 +109,9 @@ owner_rulings:
     read_as: 'Create dedicated mission K22 (`TE0`-`TE3`) executing Slice 1 (six executable production invariants + historical escape counterexample harness), Slice 2 (template-DB cloning, fake clocks, global-state removal, `t.Parallel()`), and Slice 3 (kill-preserving consolidation & deletion of 70-140k redundant/brittle test lines).'
 now:
   status: working
-  slice: 'TE0 authored from GPT-6.3 Astra Low baseline audit at `3430aa4a7` (759,316 test LOC; 0.81% `t.Parallel()`; 18m26s Go CI wall clock / 143m28s runner time; 6 production escapes). TE1 is built and passes locally on 0253e6a3d with 0 skips (nine counterexample cases proved); its landing and CI run are pending.'
-  source_ref: origin/main 3430aa4a7
-  deploy_identity: 'staging serving a8a9dd8f1; P0 SQLite substrate fix bd1c196da running in Lane CI 50999356154.'
+  slice: 'TE1 (bd0c32193), TE2a (e67d355b4) and TE2b (4d98d0f51) are on origin/main. After TE2b, scripts/land took 56s for bcca62ac9 and 48s for d0ae2c171 (gates 13s) against 1,568s (gates 1,511s) before. Template-DB cloning, virtual clocks, t.Parallel() and TE3 are not started.'
+  source_ref: origin/main d0ae2c171
+  deploy_identity: 'staging d0ae2c171aad'
   candidate:
     id: none
     state: none
@@ -130,6 +130,7 @@ now:
     status: active
     evidence_refs:
       - docs/design/test-efficacy-and-speed-redesign-2026-12-22.md
+      - docs/changes/2026-12-22-k22-te1-six-production-invariants.md
   decision:
     what: Build the six executable production invariants (TE1) first as an accountable safety net before accelerating fixtures/parallelism (TE2) and consolidating/deleting redundant test clusters (TE3).
     kind: architecture
@@ -137,11 +138,11 @@ now:
     evidence_ref: docs/design/test-efficacy-and-speed-redesign-2026-12-22.md
     owner_ratification_ref: owner rulings 2026-12-22 ("tests 3 slice redesign need be its own mission")
   belief:
-    believed_state: 'Baseline footprint, fixture amplification, CI shard profile, and six historical production escapes are measured at `3430aa4a7`. TE1 is built on a lane: the three defects its invariants found open are fixed on origin/main (0253e6a3d, e5b97601c) and all TE1 invariants pass with 0 skips. TE2 and TE3 are not started.'
+    believed_state: 'Baseline measured at 3430aa4a7. TE1 and the two small TE2 slices are on origin/main; landing is about 28 to 33 times faster on a green lane. The fixture, clock and parallelism work and TE3 are not started.'
     main_uncertainty: 'How much hidden global state exists across `agentcore` and `platform` tests when `t.Parallel()` and `-shuffle=on` are enabled in TE2, and how much runner-queue variance masks test-execution speedup on GitHub Actions.'
-    next_observation: 'CI run of the TE1 lane commit on GitHub Actions.'
-  blocker_or_risk: 'TE1 is not landed and its CI run has not happened.'
-  next_action: '1) Review and land the TE1 lane commit; 2) execute TE2 template-DB/parallelism speedup and TE3 kill-preserving consolidation.'
+    next_observation: 'CI wall-clock time after template-DB cloning and t.Parallel().'
+  blocker_or_risk: 'The CI wall-clock target (claim 20261222T0732Z) is untouched by the landing speedup and still unmeasured.'
+  next_action: '1) Execute TE2 template-DB cloning and t.Parallel(); 2) TE3 kill-preserving consolidation.'
 receipts:
   - id: TE0-audit-2026-12-22
     boundary: define
@@ -158,6 +159,20 @@ receipts:
       - docs/changes/2026-12-22-k22-te1-six-production-invariants.md
     rollback_ref: revert the TE1 commit
     disposition: 'built and proved locally (nine broken/fixed counterexample cases); not reviewed, not pushed, CI not run. The three defects that were open (two fixed by 0253e6a3d, one by e5b97601c) are fixed on origin/main; every TE1 invariant runs and passes with 0 skips.'
+  - id: TE1-landed-2026-12-22
+    boundary: implement
+    identity: origin/main bd0c32193
+    proof_refs:
+      - scripts/verify-te1-counterexamples
+      - docs/changes/2026-12-22-k22-te1-six-production-invariants.md
+    rollback_ref: revert bd0c32193
+    disposition: '17/17 invariants enforced with 0 skips; 9/9 historical counterexamples verified fail then pass; live on origin/main'
+    landing:
+      source_commit: bd0c32193
+      ci_ref: 'lane CI 51031002109 (30/30, on the lane commit 41a7f4dfe)'
+      deploy_ref: not_applicable
+      environment_identity: e1d4d29e8f6b
+      deployed_acceptance: not_applicable
 ---
 
 # K22: Test suite 10–100× efficacy and speed redesign

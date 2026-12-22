@@ -1,7 +1,8 @@
 # The ring walk skipped site-placed d@e, so the rollback baseline froze (2026-12-22)
 
-Status: fix on a branch, not proved on staging. Class: red (deploy routing,
-ring-walk rollback).
+Status: fixed by `54937272d` and proved on staging 2026-12-22 (walk
+`walk-9m9xf2g1dfm0-1797945770` completed; baseline `e1d4d29e8f6b`). The
+remaining errors below are open. Class: red (deploy routing, ring-walk rollback).
 
 ## Problem
 

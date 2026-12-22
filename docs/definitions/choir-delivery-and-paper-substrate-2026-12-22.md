@@ -1,0 +1,235 @@
+---
+definition_version: 7
+readiness: executable
+authority: 'Orchestrator-authored on 2026-12-22 from that day''s Opus 5.6 "Slow Down to Speed Up" strategy memo (relayed by the orchestrating agent; the memo is not in the repository) and live evidence. It runs under the standing authority of the P0 Live Paper Health Gate (AGENTS.md, owner 2026-12-21) and the campaign. The owner has not ratified this file: its mission boundary is a proposal, and it authorizes no red work by itself; each red station carries its own two-seat review.'
+review:
+  reviewer: none (not reviewed as a file; each red station carries its own review)
+  frozen_ref: none
+  verdict: none
+  evidence_ref: none
+start:
+  captured_at: 2026-12-22T14:15Z
+  source:
+    canonical_ref: origin/main e1d4d29e8
+    deploy_identity: 'staging e1d4d29e8f6b; Paper VM e1d4d29e8f6b (scripts/check-live-paper-health, 2026-12-22 about 14:22Z)'
+  what_is_true_now:
+    - 'Until 2026-12-22 the ring walk skipped site-placed d@e, the only member of R0, so no walk finished and the cluster rollback baseline stayed at 8bc99ebd7491 (2026-12-07), 620 commits behind e1d4d29e8 (`git rev-list --count`).'
+    - 'Walk walk-9m9xf2g1dfm0-1797945770 completed on e1d4d29e8 and /var/lib/go-choir/vm-state/ring-walk.json on Node B now holds e1d4d29e8f6b as the baseline.'
+    - 'The Paper VM persistent disk read 87.9% used (warn at 85%, fail at 90%) at about 14:22Z.'
+    - 'd@e had been wedged by a site route-projection 403 that left a self-development operation open; the lead cleared the spent apply before the walk, and the code repair is not on origin/main.'
+  worktrees:
+    - path: /Users/wiz/Dev/go-choir
+      status: unknown
+      class: user_wip
+      owner: primary checkout
+      touch: forbidden
+      recovery: never edit in the primary checkout; work in lanes
+finish:
+  deliver: A feature wave can ship to the Paper and to d@e knowing that a bad release rolls back to a recent good one, that d@e does not wedge itself, that CI accepts what it built, and that the Paper has disk room.
+  artifact: a ring-walk.json baseline that advances with each completed walk; d@e refreshing across deploys without a hand clear; a Paper VM below the disk warning line with a measured store composition
+  acceptance:
+    - action: read /var/lib/go-choir/vm-state/ring-walk.json on Node B after each deploy whose walk completes
+      proves: the rollback target is the last completed release, with a site-placed computer in R0
+      evidence_class: deployed proof
+    - action: watch d@e across 3 consecutive deploys with no hand intervention
+      proves: d@e does not auto-wedge on a site route-projection refusal
+      evidence_class: deployed proof
+    - action: read the SBOM baseline artifact upload and the accept job on the first main run after Slice B
+      proves: CI acceptance compares against the run's own baseline, not an evictable cache
+      evidence_class: CI
+    - action: run scripts/check-live-paper-health and read the store composition of the Paper VM
+      proves: persistent disk is below 85% or the dominant table or blob store has a bound with evidence
+      evidence_class: deployed proof
+  rollback: Each station lands independently and reverts by commit revert. Slice A keeps security_epoch 129 on revert; run memory already retired and actor content already blanked are not restored.
+  landing:
+    required: true
+    environment: staging
+    required_receipts: [pushed_commit, ci, deploy, environment_identity, deployed_acceptance]
+value:
+  better_means: Feature landings stop waiting on a stale rollback target, a wedged drill computer, false-red CI or a full Paper disk.
+  goodharting_would_be: A baseline that advances because unseen computers are counted healthy; d@e unwedged by hand and called fixed; disk percentage lowered once without knowing what grows; the health gate passing only because the warning was ignored.
+homotopy:
+  realism_axis: observe the site computer, then let it settle its own refusals, then measure and bound what fills the disk
+boundaries:
+  mutation_class: red
+  authority_sources:
+    - 'AGENTS.md: P0 Live Paper Health Gate, landing loop, review seats'
+    - docs/definitions/choir-campaign.md
+  must_preserve:
+    - A computer that cannot be seen is never counted healthy and the walk never wakes, enrolls or refreshes a site computer
+    - The site relay's ComputerVersion route-projection boundary stays closed
+    - Append-only evidence and actor update_id deduplication
+  excluded:
+    - Widening vmctl route authority to make d@e pass
+    - Deleting actor_updates rows
+    - Returning a site computer to an earlier release on rollback (recorded as remaining error, not built here)
+  protected_surfaces:
+    - vmctl ring walk and deploy routing
+    - self-development materialization and route projection
+    - objectgraph append conditions and the world-machine capture path
+    - CI workflow contract and SBOM verification
+stations:
+  - id: SC
+    name: Ring walk observes site-placed computers
+    scope: Home reads a site computer's guest health over the signed status instruction; R0 and R5 close only while it is seen healthy.
+    class: red
+    review: two seats
+    depends_on: []
+    carrier: origin/main 54937272d (deployed in e1d4d29e8)
+    status: proved
+  - id: PH
+    name: Paper health recovery
+    scope: Split runningMu from the lifecycle lock and bound the /health statfs.
+    class: orange
+    review: one seat
+    depends_on: []
+    carrier: origin/main e5b97601c
+    status: proved
+  - id: PD
+    name: Paper disk relief
+    scope: Run-memory carry 30 days to 7 and bounded 500-row blanking of processed actor_updates content.
+    class: red
+    review: two seats
+    depends_on: []
+    carrier: origin/main ae6e46e72 (deployed; disk effect not yet scored, claim 20261222T0756Z)
+    status: landed
+  - id: SA
+    name: Objectgraph write conditions and capture retry
+    scope: Re-check write conditions inside the append under the appender lock, pre-check on the WAL read pool, explicit AllowTombstone CAS, bounded 60s world-machine capture batch retry, security_epoch 128 to 129.
+    class: red
+    review: two seats
+    depends_on: []
+    carrier: origin/main 63ff976ce (landed with Train 1, main tip e67d355b4)
+    status: proved
+  - id: SB
+    name: Site route-projection refusal self-heal and run-scoped SBOM baseline
+    scope: Settle a refused site route projection instead of retrying the 403, and upload the accepted SBOM baseline as a run artifact before build-sboms-differential.
+    class: red
+    review: two seats
+    depends_on: [SA]
+    carrier: origin/main 526415f21
+    status: landed
+  - id: SD
+    name: Disk composition and three-deploy d@e check
+    scope: Measure the Paper store composition; if the 7-day carry relief does not bring the disk under 85% by 2026-12-22T20:00Z, bound the dominant table or blob store. Confirm d@e refreshes across 3 consecutive deploys unaided.
+    class: red
+    review: two seats
+    depends_on: [PD, SB]
+    carrier: 'd@e refreshed unaided on 2 of 3 deploys (bcca62ac9, d0ae2c171); store composition not yet measured by table'
+    status: working
+decisions_for_the_owner:
+  - id: D1
+    question: Should the sprint's active slots be limited to K23, K9, K22, K19, K13 and K16, with K14, K17 and K20 parked until those stabilize?
+    why: Opus 5.6's 2026-12-22 recommendation; it decides where builder time goes.
+    options: adopt; adopt with changes; keep all stations active
+    default: keep the campaign's stations as they are; nothing is parked until the owner says so
+now:
+  status: working
+  slice: 'Slices A and B are on origin/main (as of 2026-12-22T17:09Z, origin/main d0ae2c171) and deployed. Slice D is in progress: d@e has refreshed unaided across 2 of 3 deploys and the Paper disk is still about 87.9%.'
+  source_ref: origin/main d0ae2c171
+  deploy_identity: 'staging and Paper VM d0ae2c171aad; LIVE PAPER HEALTH: OK with persistent_disk 87.9% warning (17:10Z); rollback baseline d0ae2c171aad (walk closed 17:12Z)'
+  candidate:
+    id: none
+    state: none
+    ref: none
+    base: none
+    digest: none
+    scope: []
+  conjecture:
+    id: K23-C1
+    calibration_claim: 20261222T0756Z-paper-disk-relief-7d-carry-reclaims-run-memory
+    claim: With the ring walk observing site computers, d@e settling its own route refusals and the Paper disk bounded, later feature landings keep a recent rollback target and do not stop on the delivery path or a disk P0.
+    test: Ring-walk baseline after each deploy, d@e across 3 deploys, and check-live-paper-health disk readings; the cited claim scores only the disk-relief half, and no claim is entered yet for the d@e half.
+    edge: missing_oracle
+    delta_o: Store composition by table on the Paper VM, so disk growth is attributed before it is bounded.
+    scope_if_supported: Node B and Node A delivery path and the Paper VM.
+    status: testing
+    evidence_refs:
+      - docs/problems/ring-walk-r0-skips-site-placed-dae-freezing-rollback-baseline-2026-12-22.md
+      - docs/problems/paper-actor-wake-outbox-backlog-and-slow-projection-scan-2026-12-22.md
+  decision:
+    what: Repair the delivery path and Paper substrate before widening feature waves (K9 WM10 and WM12 first in line).
+    kind: operational
+    status: proposal
+    evidence_ref: docs/reports/2026-12-22-sprint-closing-world-engine-and-paper-report.md
+    owner_ratification_ref: none
+  belief:
+    believed_state: 'The rollback baseline now follows completed walks, the capture-batch timeouts are gone, d@e has refreshed unaided twice, and the disk is still above the warning line. The refusal self-heal path itself has not been seen to fire live.'
+    main_uncertainty: Whether run-memory retirement lowers the disk before the 90% failure line, and how much of it is the actor_wake_outbox (768,306 rows).
+    next_observation: Disk reading at 2026-12-22T20:00Z (settles claim 20261222T0756Z); d@e on the next deploy.
+  blocker_or_risk: 'Paper persistent disk 87.9% against a 90% failure line; actor_wake_outbox projection scans 3 rows/s; a site computer still cannot be returned to an earlier release on rollback.'
+  next_action: Read the disk at 20:00Z and score claim 20261222T0756Z; measure store composition and bound actor_wake_outbox; count d@e on a third deploy.
+receipts:
+  - id: SA-SB-landed
+    boundary: implement
+    identity: origin/main e67d355b4 (Train 1, includes 63ff976ce) and 526415f21
+    proof_refs:
+      - docs/changes/2026-12-22-k23-og-conditions-read-pool-and-wm-batch-requeue.md
+      - docs/changes/2026-12-22-k23-site-clean-rebase-and-sbom-verify.md
+      - 'GitHub Actions 51074747056 (lane, attempt 2), 51086414212 (main), 51087604302 (lane), 51097842140 (main): all success'
+    rollback_ref: revert 526415f21; revert 63ff976ce keeping security_epoch 129
+    disposition: 'landed and deployed; Slice A proved by the disappearance of capture-batch context-deadline lines (every 15-30s at 14:54-14:56Z, 0 on e67d355b4, 526415f21, bcca62ac9 and d0ae2c171; lead console readings); Slice B SBOM acceptance passed on main run 51097842140'
+    landing:
+      source_commit: 526415f21
+      ci_ref: '51097842140'
+      deploy_ref: walk-3w5skjbka3cx (closed complete, lead reading)
+      environment_identity: 526415f21781, later bcca62ac9b85 and d0ae2c171aad
+      deployed_acceptance: 'after one manual clear of an operation opened before Slice B, d@e refreshed with no intervention on bcca62ac9 and d0ae2c171'
+  - id: SC
+    boundary: implement
+    identity: origin/main 54937272d, deployed as e1d4d29e8
+    proof_refs:
+      - docs/changes/2026-12-22-k23-ring-walk-observe-site-placed-computers.md
+      - /var/lib/go-choir/vm-state/ring-walk.json (walk-9m9xf2g1dfm0-1797945770)
+    rollback_ref: revert 54937272d
+    disposition: 'proved: after e1d4d29e8 deployed to Node B and Node A and d@e cleared its spent apply, the walk closed R0 (d@e), R2, R3 (3/3) and R5 (Paper VM, 11/11) clean (R0 at 2026-12-22T13:33:58Z) and the baseline moved from 8bc99ebd7491 to e1d4d29e8f6b'
+    landing:
+      source_commit: e1d4d29e8
+      ci_ref: not_applicable
+      deploy_ref: walk-9m9xf2g1dfm0-1797945770
+      environment_identity: e1d4d29e8f6b
+      deployed_acceptance: ring-walk.json baseline e1d4d29e8f6b read on Node B
+---
+
+# K23: Delivery and Paper substrate
+
+Standing: governing | kind: decided | settled-by: AGENTS.md P0 Live Paper Health Gate, owner 2026-12-21; the mission boundary is an orchestrator proposal of 2026-12-22 awaiting the owner
+
+Mission **K23** of [the campaign](choir-campaign.md). Keep the deployment
+pipeline, the rollback safety net (`ring-walk.json`), self-development on the
+site-placed drill computer (`node-a`, `d@e`), CI SBOM acceptance, and the Paper
+VM's SQLite and persistent disk solid, so feature waves, K9 `WM10` first, ship
+with fast and accurate rollback targets.
+
+Run with `/goal docs/definitions/choir-delivery-and-paper-substrate-2026-12-22.md`.
+
+## Landed and proved on 2026-12-22
+
+- **Ring walk (`54937272d`).** Home observes site-placed computers. The rollback
+  baseline left 2026-12-07 and advanced four times that day:
+  `8bc99ebd7491` to `e1d4d29e8f6b`, `526415f21781`, `bcca62ac9b85` and, when
+  the walk closed clean at 17:12Z, `d0ae2c171aad`
+  ([problem](../problems/ring-walk-r0-skips-site-placed-dae-freezing-rollback-baseline-2026-12-22.md)).
+- **Paper health (`e5b97601c`).** `runningMu` split from the lifecycle lock and
+  `/health`'s `statfs` bounded (claim `20261222T0810Z`, true).
+- **Slice A (`63ff976ce`, red, `security_epoch` 128 to 129).** Write conditions
+  re-checked inside the append, read-pool pre-flight, `AllowTombstone` CAS,
+  bounded 60s capture batch retry. The `capture batch ingest ... context
+  deadline exceeded` line, every 15 to 30 s from 14:54 to 14:56Z, did not
+  appear on `e67d355b4` or any later boot.
+- **Slice B (`526415f21`, red).** Site route-projection refusal self-heal and
+  the run-scoped SBOM baseline artifact. `Accept Differential SBOMs` passed on
+  main run `51097842140`. After one operation from before this slice was
+  cleared by hand, `d@e` refreshed unaided on `bcca62ac9` and `d0ae2c171`. The
+  refusal path itself was not seen to fire.
+- **Paper disk relief (`ae6e46e72`).** Deployed and retiring about 118
+  `run_memory_retire_recorded` batches an hour; disk still 87.8 to 87.9% (claim
+  `20261222T0756Z`, open to 20:00Z).
+
+## Remaining
+
+Read the disk at 20:00Z. Measure the Paper store composition and bound
+`actor_wake_outbox`: 768,306 rows, with its projected-key derivation scanning
+at about 3 rows/s, near 71 hours a boot
+([problem](../problems/paper-actor-wake-outbox-backlog-and-slow-projection-scan-2026-12-22.md)).
+Count `d@e` on a third unaided deploy.

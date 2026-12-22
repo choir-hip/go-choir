@@ -170,8 +170,8 @@ stations:
     class: red
     review: two seats
     depends_on: [WM9]
-    carrier: in progress (DeepSeek isolated worktree, pending 2-seat RED review + d@e replay proof)
-    status: working
+    carrier: 'origin/main bcca62ac9, boot fix d0ae2c171; deployed'
+    status: landed
   - id: WM11
     name: Delete competing legacy capture and intake routers (Slice 4)
     scope: After WM10 soaks live and proves 0 legacy management_task intake runs, delete intake_labels.go, intake_job.go, intake_shadow.go, intake_overrides.go, arrival_task.go, management_opening_page.go, management_candidates.go, and intake-specific management_tasks branches while preserving cold-replay decoders.
@@ -186,8 +186,8 @@ stations:
     class: orange
     review: one seat
     depends_on: [WM10, WM11]
-    carrier: planned
-    status: pending
+    carrier: 'Slice A 78d8d7bd1 and Slice A2 03bb7ec31 live on origin/main; the rest planned'
+    status: working
 decisions_for_the_owner: []
 owner_rulings:
   - on: 2026-12-22
@@ -216,9 +216,9 @@ owner_rulings:
     said: 'idea supervision ui is texture... no need to worry about that as a separate thing. and i want to go aggressive with a hybrid of option a and option b. we should build everything, but do so in a way that lets us gain feedback and course correct as we build. ... so we should stick to the learning engine for now. its the real core, the part that needs to be derisked. ... this should be a throughline mission, and the active mission in the campaign.'
 now:
   status: working
-  slice: 'Phase 4 (10-16x Four-Stroke Production-Efficiency Consolidation) active on top of WM0-WM8: WM9 (Slices 1a+1b+2, b427430de + a8a9dd8f1) is LIVE on Node B + Node A (scripts/check-live-paper-health exit 0: LIVE PAPER HEALTH: OK, 0 open alerts, 0 read-pool waits since boot, 0 load worldmachine scope timeouts, 0 OOM kills, RSS 2.17 GiB). WM10 (Slice 3 RED: Four-Stroke capture_router.go + crash-safe 1-source host search + corpus-first EvidencePacket + explicit-gap Research forecast + dedicated texture: lane + restored RecordNewsroomGroundForecast + append-only LearningRecord + capture_arrival cutover) is building in an isolated worktree. 7-day lane-CI Brier clock on d@e scores after 2026-12-24T04:02:10Z.'
-  source_ref: origin/main 289dc6d21
-  deploy_identity: 'staging (Node B + Node A) serving a8a9dd8f1 (Main CI 50987121215 green); live Paper VM on a8a9dd8f11d8, HTTP 200 status=ready, 0 open paper alerts, 0 OOM kills, RSS 2.17 GiB, 0 read-pool waits since 06:20:42Z boot; minute-10+ soak & shadow-router proof armed for 06:33Z.'
+  slice: 'Phase 4 (10-16x production efficiency), 2026-12-22 17:09Z. LIVE on origin/main d0ae2c171: WM9; WM10 + TE1 bcca62ac9 (single capture_router.go) with boot fix d0ae2c171 (wm_newsroom_bootstrap from more than 10 minutes to 10ms); WM12 Slice A 78d8d7bd1 and A2 03bb7ec31 (4 to 5 of 30 front stories with a real File photo); prominence 22/30. 0 legacy management_task intake runs and 0 capture-batch timeouts (lead console readings). 7-day lane-CI Brier clock on d@e scores after 2026-12-24T04:02:10Z.'
+  source_ref: origin/main d0ae2c171
+  deploy_identity: 'staging and Paper VM d0ae2c171aad; scripts/check-live-paper-health OK 17:10Z with persistent_disk 87.9% warning.'
   candidate:
     id: none
     state: none
@@ -244,11 +244,11 @@ now:
     evidence_ref: docs/design/world-machine-spec-2026-12-10.md
     owner_ratification_ref: owner ratifications 2026-12-16 (691933046) and 2026-12-22 (10-16x throughput via production quality efficiency, One Optimal System, free-tier primary, two-tier Choir Desk)
   belief:
-    believed_state: 'WM0, WM1, WM4 proved; WM2, WM3, WM5-WM8 landed; WM9 (b427430de + a8a9dd8f1) is LIVE on Node B with LIVE PAPER HEALTH: OK, 0 open alerts, 0 read-pool waits since boot, and 0 load worldmachine scope timeouts. Live Node B measurement (05:30-06:00Z) confirmed free-tier inference already supplies ~16.5x headroom (363 successful calls / 12.62M input tokens in 30 min), while 78.3% of calls burned on Research (56.1%, 3 runs = 46%) and management_task triage (22.2%) with 0 newly corroborated events from flushes. WM10 (Slice 3 RED) is implementing the Four-Stroke Capture Router, crash-safe uplift-ranked 1-source host search, corpus-first Texture EvidencePacket, explicit-gap Research forecast, dedicated texture: lane, restored RecordNewsroomGroundForecast, and append-only LearningRecord.'
-    main_uncertainty: 'Whether improved peer recall + targeted 1-source host search + natural arrivals can sustain ~25 distinct, material, Law L9-qualified opportunities/hour (the evidence-side constraint for 10-16x throughput); whether live a8a9dd8f1 shadow-router logs show zero false merges past minute 10; whether the 7-day lane-CI clock hits n >= 30 and >= 0.02 Brier improvement on Dec 24.'
-    next_observation: 'Minute-10+ live check of a8a9dd8f1 at 06:33Z (settle claim 20261222T0608Z and hand-check live shadow-router corroborated events), then 2-seat RED review + d@e replay drill of WM10 (Slice 3), then WM11 deletion and WM12 webxtract + closed-loop adaptation, plus Dec 24 WM3 lane-CI evaluation.'
-  blocker_or_risk: 'WM10 is RED (must pass Seat 1 DeepSeek + Seat 2 Sonnet 5.6 + d@e replay before flipping live intake); actor SQLiteLog RedriveFamilyStatus still appeared in transient store_stalled traces and should be inspected; earlier d@e defects (site selfdev ops, My notebook 409) remain tracked in docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md.'
-  next_action: '1) Run minute-10+ live check on a8a9dd8f1 (06:33Z) and settle 20261222T0608Z; 2) 2-seat RED review + d@e proof + deploy WM10 (Slice 3) and drain legacy management_task backlog; 3) execute WM11 deletion (Slice 4) and WM12 webxtract + Store B image collection + closed-loop polling/routing adaptation (Slice 5/5b); 4) score WM3 7-day lane-CI Brier clock after 2026-12-24T04:02:10Z.'
+    believed_state: 'WM0, WM1, WM4, WM9 proved; WM2, WM3, WM5-WM8 landed with recorded live gaps. WM10 is landed and deployed and is the live intake path; its LearningRecord and route counts have not been read. WM12 Slices A and A2 serve a few real photos.'
+    main_uncertainty: 'Whether improved peer recall, targeted 1-source host search and natural arrivals sustain ~25 distinct, material, Law L9-qualified opportunities/hour; whether WM10 holds over a longer soak; whether the 7-day lane-CI clock hits n >= 30 and >= 0.02 Brier improvement on Dec 24.'
+    next_observation: 'Live CaptureRoute and LearningRecord counts after a soak; the Dec 24 WM3 lane-CI evaluation.'
+  blocker_or_risk: 'WM10 is RED, changed live intake and has soaked only hours; Paper disk 87.9% against a 90% line (K23); earlier d@e defect (My notebook 409) remains in docs/problems/k9-dae-staging-drills-hit-stale-selfdev-ops-and-notebook-edit-refusal-2026-12-17.md.'
+  next_action: '1) Soak WM10 and read its live route and learning-record counts; 2) WM11 deletion; 3) rest of WM12 and picture quality; 4) score WM3 after 2026-12-24T04:02:10Z.'
 receipts:
   - id: ratify-2026-12-16
     boundary: define
@@ -409,6 +409,6 @@ and continuously improving Brier calibration.
 4. **Phase 3 (`WM7`–`WM8`, landed):** Calibrated capture-trust raw-read dialing (strictly `> 0` floor), corpus reputation, learned carry/exercise, and personal-computer explicit-publish + opt-in anonymous aggregate statistics boundary.
 5. **Phase 4 (`WM9`–`WM12`, active — 10–16× One-System Production-Efficiency Consolidation):**
    - **`WM9` (Live on `a8a9dd8f1`):** SQLite scan-storm elimination (`b427430de`, `a509c9f9f`) + `event_layer.go` strict L9, unmapped peer lead recall, shadow router, and 1-batch `wm_bundle` (`a8a9dd8f1`).
-   - **`WM10` (Building — Slice 3, RED):** Single Four-Stroke `capture_router.go` (`CaptureDecision` + `EvidencePacket` forecast-before-spend), uplift-ranked crash-safe loop-proof 1-source host corroboration search (`0` LLM), corpus-first Texture + explicit-gap Research forecast, dedicated `texture:` dispatcher lane, restored `RecordNewsroomGroundForecast`, append-only `LearningRecord` over existing commitment records, and `capture_arrival.go` cutover + `SupersedeLegacyIntakeTasks` drain.
+   - **`WM10` (Live on `bcca62ac9`, boot fix `d0ae2c171` — Slice 3, RED):** Single Four-Stroke `capture_router.go` (`CaptureDecision` + `EvidencePacket` forecast-before-spend), uplift-ranked crash-safe loop-proof 1-source host corroboration search (`0` LLM), corpus-first Texture + explicit-gap Research forecast, dedicated `texture:` dispatcher lane, restored `RecordNewsroomGroundForecast`, append-only `LearningRecord` over existing commitment records, and `capture_arrival.go` cutover + `SupersedeLegacyIntakeTasks` drain.
    - **`WM11` (Slice 4):** Delete competing legacy capture/intake routers (`intake_labels`, `intake_job`, `arrival_task`, intake `management_tasks`) while preserving replay decoders.
    - **`WM12` (Slices 5 / 5b):** Pure-Go `webxtract` (`html2+`) upstream of Store B vectors/BM25/`entitytext`/`event_layer`; Store B programmatic multi-image candidate collection (Sources + fallback hero); deterministic `ProduceBeatIndexAt` + v2 story Textures; closed-loop source-polling ($T_s^*$) & free-pool cache-locality adaptation; and the two-tier Choir Desk Exact Texture projection (public k-anonymized vs owner-private anonymized traffic/ops analysis).

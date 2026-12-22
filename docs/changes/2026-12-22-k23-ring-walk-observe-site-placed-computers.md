@@ -19,7 +19,10 @@ finish and the rollback baseline stayed at a 2026-12-07 release. See
 [the problem record](../problems/ring-walk-r0-skips-site-placed-dae-freezing-rollback-baseline-2026-12-22.md),
 which also lists what is left: no return of a site computer on a rollback.
 
-Proof: not proved on staging yet (local -race tests pass).
+Proof: local -race tests pass. On staging, after `e1d4d29e8` deployed and d@e
+cleared its spent apply, walk `walk-9m9xf2g1dfm0-1797945770` completed (R0
+clean 2026-12-22T13:33:58Z) and `ring-walk.json`'s baseline moved to
+`e1d4d29e8f6b`.
 
 Replaced: the skip of every non-active computer this host does not serve.
 

@@ -113,22 +113,14 @@ not released [6][CH].
    or capture reports the same event and which story shares its topic. A
    minute later the event layer joins captures to world events with one
    more call [4].
-4. One arrival record per poll names its captures. The host mints its intake
-   management task and opening Cast in the arrival's own batch again
-   (`withIntakeTask`): the premature Capture Desk cutover (`cb4a68cc4`,
-   2026-12-21) stamped arrivals `routed_to: capture_desk` and minted no task
-   before the Capture Desk opened or fed stories, and the paper stopped
-   publishing; live arrivals use host intake tasks until that wake path exists.
-   The captures also reach the world machine's local-region router (attach,
-   backs, forecast surprise casts to beats, the beat sweep), which wakes story
-   and beat Textures. `SupersedeLegacyIntakeTasks` and the `routed_to` field
-   remain available for the later cutover; management's `choir.Delegate`
-   still opens tasks for residuals: up to 12 captures, 4 at once (max 8),
-   10 minute deadline, oldest first, never expiring (a crash boot closes what is
-   queued; a planned restart resumes it), in their own dispatcher lane. A task sees
-   stories updated in 8 h and up to 12 candidate stories per capture, and must
-   Feed a story, Decline, or open a new one with a main point (20 to 240
-   chars) [4][3].
+4. One arrival record per poll names its captures. Since `bcca62ac9`
+   (2026-12-22) one deterministic Capture Router (`capture_router.go`, fed by
+   the event layer) decides for each touched event to attach quietly, feed a
+   story, open one (two or more independent origins), search once for a second
+   source, or park, and records a forecast before acting. No intake management
+   task is minted on a live arrival; Texture is woken with the held passages in
+   its own lane. Management's `choir.Delegate` still opens tasks for residuals.
+   The legacy routers are still in the tree until WM11.
 5. Texture, the sole writer of a story, writes a revision and ends the turn
    with Done, Wait, or a Cast to research [4][3].
 6. Research starts from the paper's graph (a host-built digest of up to 40
@@ -181,7 +173,9 @@ story published [4] (different denominators). One window (20:30 to 00:00Z):
    appender wedge, boot success, crash restart) pin back on a breach [1].
    A computer placed on a site is read from its site (guest `/health`
    included), never woken or refreshed by the walk, and a rollback cannot
-   return it.
+   return it. On 2026-12-22 a walk with d@e (on node-a) completed and the
+   rollback baseline moved from a 2026-12-07 release to `e1d4d29e8`, and by
+   17:12Z to `d0ae2c171` [K23].
 5. A `Ring-Expedite:` trailer or a touched protected path skips the soak
    floors; the guards stay [1][CL].
 6. Boot: a fresh marker (under 15 min) with the same work-state epoch
@@ -384,7 +378,7 @@ opening capture on the guest; the host recomputes it with `internal/eventid`.
 Corroboration reads "unavailable" until step 1c.
 
 Key paths: `internal/agentcore/source_schedule.go`,
-`intake_labels.go`, `intake_job.go`, `event_layer.go`,
+`intake_labels.go`, `intake_job.go`, `event_layer.go`, `capture_router.go`,
 `management_tasks.go`, `research_digest.go`, `story_publish.go`,
 `story_publish_quality.go`; `internal/researchtools/poll_source.go`;
 `internal/sources/registry.json`; `internal/platform/publication_front.go`;
@@ -467,7 +461,8 @@ Shared TypeScript and Contract pages own the run sheet, queue, reader and
 onboarding. The native modules handle the deck, voice, model execution and
 remaining platform seams. See the [shipped package map](reference/exact/build-and-ship.md#which-packages-autoradio-actually-builds-2026-11-25).
 The older Swift-heavy build and the Exact migration lanes in map [6] are
-historical snapshots.
+historical snapshots. Choir Desk v0, a shared Exact page over the campaign,
+paper and plan, is on main (`b5328d527`), not seen on a device.
 
 Build `473021` was archived from `16f04df4d` and submitted for App Review.
 This confirms the store artifact's source, not what is installed on the
@@ -539,7 +534,9 @@ published stories through `GET /api/platform/publications/ask`, no model call,
 then the desktop below it).
 The proxy answers platform routes and forwards other `/api/*` to the
 owner's computer with identity headers it alone sets. The `choir` CLI
-(about 55 commands, also a stdio MCP server) drives the same API [7].
+(about 55 commands, also a stdio MCP server) drives the same API [7]. Since
+`e1d4d29e8` (2026-12-22) it remembers a default computer (`choir use`, `choir
+computers`).
 
 Key paths: `internal/proxy/handlers.go`, `internal/apihandler/routes.go`,
 `cmd/choir/commands.go`, `frontend/src/App.svelte`, `internal/maild/`,
@@ -565,6 +562,10 @@ go through `scripts/land-queue`, which starts the next lane's suites while the
 last one's CI and deploy run and holds its push until they pass. Memory is
 CLAUDE.md (301 lines), 1,692 files under docs/ (43 MB), and a calibration
 ledger of the lead's own claims (C20 to C198) [8].
+
+Since 2026-12-22 the test suites carry 17 production invariants (`TestTE1_*`,
+`bd0c32193`, K22), and the campaign has K23 (delivery and Paper substrate,
+`docs/definitions/choir-delivery-and-paper-substrate-2026-12-22.md`).
 
 Key paths: `scripts/land`, `scripts/land-queue`, `scripts/gates`, `docs/calibration/claude-ledger.md`,
 `docs/current-architecture.md`, `docs/big-picture.md` (the plan), `docs/changes.md`,
