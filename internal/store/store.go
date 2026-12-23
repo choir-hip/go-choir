@@ -107,6 +107,9 @@ type Store struct {
 	// reducer settles (SetTrajectorySettledObserver), so the runtime can close
 	// what the trajectory left open (its undecided self-development candidates).
 	trajectorySettled atomic.Pointer[func(ownerID, computerID, trajectoryID string)]
+	// textureSourceSetRetire is the planner's bounded in-process spare set
+	// (texture_source_set_retire.go); never state, never on the tape.
+	textureSourceSetRetire textureSourceSetRetireState
 	// retireCited is the cited-event-id snapshot (a JSON array) of the
 	// telemetry run in flight, nil outside one (telemetry_retire.go).
 	retireCited atomic.Pointer[string]

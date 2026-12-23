@@ -22,7 +22,8 @@ import (
 // copied; it has no error result) changes it, or it carries a canonical
 // obj:/edge: token the replay alias ledger can rewrite (see
 // textureSourceLeafReplaySafe). Text that is not JSON is unsafe. An empty run
-// id is unsafe: the marker needs one.
+// id is unsafe for a version 1 marker (the marker needs one); version 2
+// retirement allows it because historical rows carry none.
 //
 // "Safe" is judged against today's replay rules (vocab_upcast_deposit.go,
 // vocab_migrate_og.go). A later vocabulary rule that would rewrite a leaf of
@@ -33,7 +34,26 @@ import (
 // so such a change is noticed (a rule for a token outside that corpus is
 // not).
 func textureSourceSetReplaySafe(rev types.Revision, runID string) bool {
-	if strings.TrimSpace(runID) == "" {
+	return textureSourceSetInputsReplaySafe(rev, runID, false)
+}
+
+// textureSourceSetRetireReplaySafe is the same leaf safety test for a version
+// 2 retirement: the marker may carry an empty run_id (historical rows with no
+// created_run_id), every other input still leaves every leaf unchanged by
+// replay.
+func textureSourceSetRetireReplaySafe(rev types.Revision, runID string) bool {
+	return textureSourceSetInputsReplaySafe(rev, runID, true)
+}
+
+func textureSourceSetInputsReplaySafe(rev types.Revision, runID string, allowEmptyRunID bool) bool {
+	if runID != strings.TrimSpace(runID) {
+		return false
+	}
+	if runID == "" {
+		if !allowEmptyRunID {
+			return false
+		}
+	} else if strings.TrimSpace(runID) == "" {
 		return false
 	}
 	// CreatedAt is read by the projection (the records' created_at). It is

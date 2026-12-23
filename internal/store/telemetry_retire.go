@@ -445,6 +445,21 @@ func (s *Store) StartTelemetryRetirement(ctx context.Context, ready, forceCompac
 			} else {
 				log.Printf("store: actor wake outbox retirement: %d ops in %s", awOps, time.Since(awStart).Round(time.Millisecond))
 			}
+			// Texture source-set retirement is its own isolated step: an error
+			// in telemetry, actor wake outbox or source-set retirement never
+			// starves the other steps. A backlog beyond one pass's cap drains
+			// in bounded passes with a short yield between them, not one pass a
+			// day, so the paper's 3.83M-row backlog clears in hours.
+			tsStart := time.Now()
+			tsOps, tsPasses, tsErr := s.RetireTextureSourceSetsBacklog(ctx, time.Now().UTC(), textureSourceSetRetireCatchUpGap, ready)
+			if tsErr != nil {
+				log.Printf("store: texture source set retirement: after %d ops in %d passes: %v", tsOps, tsPasses, tsErr)
+				if tsOps > 0 {
+					s.reclaimFreePagesLogged(ctx, "texture source set retirement error")
+				}
+			} else {
+				log.Printf("store: texture source set retirement: %d ops in %d passes in %s", tsOps, tsPasses, time.Since(tsStart).Round(time.Millisecond))
+			}
 			memStart := time.Now()
 			// A backlog beyond one pass's cap runs back to back, not a pass a day.
 			memOps, memPasses, memErr := retireRunMemoryBacklogFn(s, ctx, ready)

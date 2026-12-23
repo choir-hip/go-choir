@@ -67,6 +67,49 @@ func textureSourceSetMarker(runID string) map[string]any {
 	return map[string]any{"form": textureSourceSetForm, "version": textureSourceSetVersion1, "run_id": runID}
 }
 
+// textureSourceSetMarkerValue is a decoded source_set marker. Present is false
+// when the metadata carries no marker (or is not a JSON object).
+type textureSourceSetMarkerValue struct {
+	Present bool
+	Form    string
+	Version int
+	RunID   string
+}
+
+// parseTextureSourceSetMarker decodes one revision metadata JSON's source_set
+// marker. A missing marker or metadata that is not a JSON object is absent; a
+// marker that is not an object, or whose run_id is present and not a string,
+// is an error (the caller formats it).
+func parseTextureSourceSetMarker(metadata json.RawMessage) (textureSourceSetMarkerValue, error) {
+	var meta map[string]json.RawMessage
+	if len(bytes.TrimSpace(metadata)) == 0 || json.Unmarshal(metadata, &meta) != nil {
+		return textureSourceSetMarkerValue{}, nil
+	}
+	rawMarker, marked := meta[textureSourceSetMarkerKey]
+	if !marked {
+		return textureSourceSetMarkerValue{}, nil
+	}
+	var marker struct {
+		Form    string          `json:"form"`
+		Version int             `json:"version"`
+		RawRun  json.RawMessage `json:"run_id"`
+		RunID   string          `json:"-"`
+	}
+	err := json.Unmarshal(rawMarker, &marker)
+	// run_id is absent or a string: decoding null into a string is silent.
+	if err == nil && marker.RawRun != nil {
+		if marker.RawRun[0] != '"' {
+			err = errors.New("run_id is not a string")
+		} else {
+			err = json.Unmarshal(marker.RawRun, &marker.RunID)
+		}
+	}
+	if err != nil {
+		return textureSourceSetMarkerValue{}, err
+	}
+	return textureSourceSetMarkerValue{Present: true, Form: marker.Form, Version: marker.Version, RunID: marker.RunID}, nil
+}
+
 // TextureSourceSetError reports, by revision, the marked revisions of one
 // batch read whose source set could not be derived. The batch still returns
 // the sets of every other revision.
@@ -140,31 +183,12 @@ func textureSourceSetFromRevisionObject(obj objectgraph.Object, docID, revisionI
 	docID, revisionID = strings.TrimSpace(docID), strings.TrimSpace(revisionID)
 	// A legacy revision object may carry no metadata, or none that is a JSON
 	// object: it has no marker (nothing read this metadata before).
-	var meta map[string]json.RawMessage
-	if trimmed := bytes.TrimSpace(obj.Metadata); len(trimmed) == 0 || json.Unmarshal(trimmed, &meta) != nil {
-		return TextureSourceGraphWriteSet{}, false, nil
-	}
-	rawMarker, marked := meta[textureSourceSetMarkerKey]
-	if !marked {
-		return TextureSourceGraphWriteSet{}, false, nil
-	}
-	var marker struct {
-		Form    string          `json:"form"`
-		Version int             `json:"version"`
-		RawRun  json.RawMessage `json:"run_id"`
-		RunID   string          `json:"-"`
-	}
-	err := json.Unmarshal(rawMarker, &marker)
-	// run_id is absent or a string: decoding null into a string is silent.
-	if err == nil && marker.RawRun != nil {
-		if marker.RawRun[0] != '"' {
-			err = errors.New("run_id is not a string")
-		} else {
-			err = json.Unmarshal(marker.RawRun, &marker.RunID)
-		}
-	}
+	marker, err := parseTextureSourceSetMarker(obj.Metadata)
 	if err != nil {
 		return TextureSourceGraphWriteSet{}, false, fmt.Errorf("revision %s has a malformed %s marker: %w", revisionID, textureSourceSetMarkerKey, err)
+	}
+	if !marker.Present {
+		return TextureSourceGraphWriteSet{}, false, nil
 	}
 	if marker.Form != textureSourceSetForm || (marker.Version != textureSourceSetVersion1 && marker.Version != textureSourceSetVersion2) {
 		return TextureSourceGraphWriteSet{}, false, fmt.Errorf("revision %s carries source_set form %q version %d, which this reader does not know", revisionID, marker.Form, marker.Version)

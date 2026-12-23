@@ -2,6 +2,7 @@ package computerevent
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,7 +66,13 @@ const (
 	// choir.actor_wake_outbox rows from the working store; the rows stay on
 	// the sealed tape in the batches that recorded them.
 	ProjectionOpActorWakeRetire = "actor_wake_outbox_retire_recorded"
-	ProjectionBatchMediaType    = "application/vnd.choir.projection-batch+json"
+	// ProjectionOpTextureSourceSetRetire stamps the authoritative version 2
+	// source_set marker on verified computer-scoped choir.texture_revision
+	// objects and removes their verified choir.source_ref and unreferenced
+	// choir.source_entity rows from the working store; the rows stay on the
+	// sealed tape in the batches that recorded them.
+	ProjectionOpTextureSourceSetRetire = "texture_source_set_retire_recorded"
+	ProjectionBatchMediaType           = "application/vnd.choir.projection-batch+json"
 )
 
 var (
@@ -97,12 +104,13 @@ var projectionOpKinds = map[string]struct{}{
 	ProjectionOpObjectRetire:               {},
 	ProjectionOpRunMemoryRetire:            {},
 	ProjectionOpActorWakeRetire:            {},
+	ProjectionOpTextureSourceSetRetire:     {},
 }
 
 func isProjectionV2OnlyKind(kind string) bool {
 	switch kind {
 	case ProjectionOpRunMemoryEntry, ProjectionOpRunMemoryEntries, ProjectionOpSelfDevelopmentStartIntent, ProjectionOpSelfDevelopmentOperation, ProjectionOpTextureAgentMutation, ProjectionOpTextureDocumentAlias, ProjectionOpTextureDocumentAliasDelete,
-		ProjectionOpMediaProgress, ProjectionOpMediaRecent, ProjectionOpMediaRecentDelete, ProjectionOpUserPreference, ProjectionOpObjectRetire, ProjectionOpRunMemoryRetire, ProjectionOpActorWakeRetire:
+		ProjectionOpMediaProgress, ProjectionOpMediaRecent, ProjectionOpMediaRecentDelete, ProjectionOpUserPreference, ProjectionOpObjectRetire, ProjectionOpRunMemoryRetire, ProjectionOpActorWakeRetire, ProjectionOpTextureSourceSetRetire:
 		return true
 	default:
 		return false
@@ -603,6 +611,81 @@ func (p RunMemoryRetireProjection) Validate() error {
 	return nil
 }
 
+// TextureSourceSetRetireMaxRevisions is the most revisions one
+// ProjectionOpTextureSourceSetRetire op may name.
+const TextureSourceSetRetireMaxRevisions = 128
+
+// TextureSourceSetRetireEntry names one computer-scoped Texture revision whose
+// verified source rows are retired, with the caller run id its version 2
+// derivation uses (empty when the historical rows carried no created_run_id).
+type TextureSourceSetRetireEntry struct {
+	RevisionCanonicalID string `json:"revision_canonical_id"`
+	RunID               string `json:"run_id"`
+}
+
+// TextureSourceSetRetireProjection is the body of a
+// ProjectionOpTextureSourceSetRetire op. Revisions is strictly ascending by
+// RevisionCanonicalID (unique choir.texture_revision canonical ids), non-empty
+// and at most TextureSourceSetRetireMaxRevisions. The apply verifies each
+// revision's surviving rows against its own projection with the recorded run
+// id and spares any revision that cannot be independently verified.
+type TextureSourceSetRetireProjection struct {
+	Revisions []TextureSourceSetRetireEntry `json:"revisions"`
+	Reason    string                        `json:"reason,omitempty"`
+}
+
+// DecodeTextureSourceSetRetire parses and validates a source-set retirement
+// body.
+func DecodeTextureSourceSetRetire(body json.RawMessage) (TextureSourceSetRetireProjection, error) {
+	var p TextureSourceSetRetireProjection
+	if err := json.Unmarshal(body, &p); err != nil {
+		return TextureSourceSetRetireProjection{}, fmt.Errorf("decode texture source set retire: %w", err)
+	}
+	if err := p.Validate(); err != nil {
+		return TextureSourceSetRetireProjection{}, err
+	}
+	return p, nil
+}
+
+// Validate refuses an empty or oversized revision list, a revision id that is
+// not a valid choir.texture_revision canonical id, list order that is not
+// strictly ascending (a duplicate or out of order), and a padded run id.
+func (p TextureSourceSetRetireProjection) Validate() error {
+	if len(p.Revisions) == 0 || len(p.Revisions) > TextureSourceSetRetireMaxRevisions {
+		return fmt.Errorf("texture source set retire: %d revisions, want 1 to %d", len(p.Revisions), TextureSourceSetRetireMaxRevisions)
+	}
+	prev := ""
+	for i, entry := range p.Revisions {
+		id := entry.RevisionCanonicalID
+		if id == "" || id != strings.TrimSpace(id) {
+			return fmt.Errorf("texture source set retire: revisions[%d] canonical id is blank or padded", i)
+		}
+		if !isValidTextureRevisionCanonicalID(id) {
+			return fmt.Errorf("texture source set retire: revisions[%d] %q is not a valid choir.texture_revision canonical id", i, id)
+		}
+		if entry.RunID != strings.TrimSpace(entry.RunID) {
+			return fmt.Errorf("texture source set retire: revisions[%d] run_id %q is padded", i, entry.RunID)
+		}
+		if i > 0 && id <= prev {
+			return fmt.Errorf("texture source set retire: revisions[%d] %q is not strictly after %q", i, id, prev)
+		}
+		prev = id
+	}
+	return nil
+}
+
+// isValidTextureRevisionCanonicalID mirrors objectgraph.ParseCanonicalID for
+// choir.texture_revision without importing internal/objectgraph into the
+// guest-floor computerevent package.
+func isValidTextureRevisionCanonicalID(id string) bool {
+	parts := strings.Split(id, ":")
+	if len(parts) != 4 || parts[0] != "obj" || parts[1] != "choir.texture_revision" || parts[3] == "" {
+		return false
+	}
+	rawOwner, err := base64.RawURLEncoding.DecodeString(parts[2])
+	return err == nil && strings.TrimSpace(string(rawOwner)) != ""
+}
+
 func (b ProjectionBatch) Validate() error {
 	validVersion := (b.Version == ProjectionBatchV1 && b.ProjectorVersion == ProjectorVersionV1) ||
 		(b.Version == ProjectionBatchV2 && b.ProjectorVersion == ProjectorVersionV2) ||
@@ -654,6 +737,11 @@ func (b ProjectionBatch) Validate() error {
 		}
 		if kind == ProjectionOpActorWakeRetire {
 			if _, err := DecodeActorWakeRetire(op.Body); err != nil {
+				return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
+			}
+		}
+		if kind == ProjectionOpTextureSourceSetRetire {
+			if _, err := DecodeTextureSourceSetRetire(op.Body); err != nil {
 				return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
 			}
 		}

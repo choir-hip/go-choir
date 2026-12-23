@@ -246,7 +246,7 @@ func (s *Store) DryRunProjectionBatchAt(ctx context.Context, computerID string, 
 	dry.Ops = make([]computerevent.ProjectionOp, 0, len(batch.Ops))
 	for _, op := range batch.Ops {
 		switch kind := strings.TrimSpace(op.Kind); kind {
-		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpRunMemoryRetire, computerevent.ProjectionOpActorWakeRetire:
+		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpRunMemoryRetire, computerevent.ProjectionOpActorWakeRetire, computerevent.ProjectionOpTextureSourceSetRetire:
 		default:
 			dry.Ops = append(dry.Ops, op)
 		}

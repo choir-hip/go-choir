@@ -117,6 +117,9 @@ func projectOp(ctx context.Context, tx *sql.Tx, op computerevent.ProjectionOp, p
 	case computerevent.ProjectionOpActorWakeRetire:
 		_, err := projectActorWakeRetire(ctx, tx, op.Body, derived, recordedAt)
 		return err
+	case computerevent.ProjectionOpTextureSourceSetRetire:
+		_, err := projectTextureSourceSetRetire(ctx, tx, op.Body, derived)
+		return err
 	default:
 		return fmt.Errorf("%w: kind %q", computerevent.ErrProjectionBatchInvalid, op.Kind)
 	}

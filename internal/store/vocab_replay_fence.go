@@ -133,6 +133,16 @@ func (s *Store) noteVocabReplayDeposit(batch *computerevent.ProjectionBatch, seq
 			}
 		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpActorWakeRetire:
 			t.retired = true
+		case computerevent.ProjectionOpTextureSourceSetRetire:
+			p, err := computerevent.DecodeTextureSourceSetRetire(op.Body)
+			if err != nil {
+				t.overflow = true
+				break
+			}
+			t.retired = true
+			for _, entry := range p.Revisions {
+				t.objects[entry.RevisionCanonicalID] = struct{}{}
+			}
 		case computerevent.ProjectionOpObjectEdge:
 			if err := json.Unmarshal(op.Body, &ids); err != nil || ids.EdgeID == "" {
 				t.overflow = true

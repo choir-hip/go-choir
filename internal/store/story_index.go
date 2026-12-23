@@ -274,7 +274,7 @@ func (s *Store) observeStoryBatchAfterCommit(batch *computerevent.ProjectionBatc
 				return
 			}
 			s.ogStore.NoteStoryKind(objectgraph.ObjectKind(head.ObjectKind))
-		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpActorWakeRetire:
+		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpActorWakeRetire, computerevent.ProjectionOpTextureSourceSetRetire:
 			s.ogStore.NoteStoryDelete()
 			return
 		}
