@@ -1,0 +1,8 @@
+// Members file (App Dock, app-dock.contract): one paint per docked page, asked by address and name, so a page's button keeps its paint while
+// the row changes around it and the paints are ready before the menu opens.
+use DockPaint from "./app-dock-types.contract"
+use dockName from "./app-dock.contract"
+
+members Autoradio
+  derive dockAddrs = stackAddrs.concat(deskMinimized.filter(a => stackAddrs.includes(a) == false))
+  resource dockPaints = dockPaintFor(a, dockName(pfront, pg, a), th) for a in dockAddrs key=a as shape DockPaint

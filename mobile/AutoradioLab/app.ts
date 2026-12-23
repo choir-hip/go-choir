@@ -14,6 +14,7 @@ import { bindTelemetryStorage, ensureTelemetryLoaded, flushTelemetryIfDue, telem
 import { diagnosticsStatus, sendDiagnosticReport } from './telemetry-report.ts';
 import { resetLapClock } from './lap.ts';
 import { accountNative, accountSettled, accountSignOut, adoptKey, settleAccount } from './account.ts';
+import { dockPaintFor } from './app-dock.ts';
 import { clearDemoLeftovers, demoLeftoversSettled } from './demo-leftovers.ts';
 import * as pages from './pages.ts';
 import { hostMode } from './host.ts';
@@ -323,6 +324,8 @@ const sources: Sources = {
   readerWindowDoc: ([address, acc]) => readerWindowDoc(String(address ?? ''), String(acc ?? '')),
   // The paint of an expanding Rothko transclusion field (rothko-field.ts: SHA-256 digest, six red families, theme fallback).
   fieldPaintForCite: ([key, docs, theme]) => fieldPaintForCiteOf(String(key ?? ''), Array.isArray(docs) ? docs as never : [], theme as never),
+  // The paint of one App Dock button (app-dock.ts).
+  dockPaintFor: ([address, title, theme]) => dockPaintFor(String(address ?? ''), String(title ?? ''), theme as never),
   // The typed blocks of a v2 revision and its scenarios' outputs for the chosen values (texture-v2.ts: shared code, both platforms).
   readerTypedShared: ([address, revision, ids]) => readerTypedShared(String(address), Number(revision), String(ids)),
   scenarioViewShared: ([address, ids, chosen]) => scenarioViewShared(String(address), String(ids), String(chosen)),

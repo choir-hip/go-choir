@@ -159,7 +159,7 @@ describe('G4 the launcher menu is glassy like the bottom dock', () => {
   test('the sheet is a Layer and its wells are not solid cards (glass themes stay a faint wash; Color Field gets nested pigment wells)', () => {
     expect(launcher).toContain('Layer(testId="launcher-layer")');
     expect(launcher).not.toContain('Card(level=');
-    for (const id of ['launcher-hits-card', 'launcher-key-card', 'launcher-deck-card', 'launcher-more-card']) expect(launcher).toContain(`GlassWell(testId="${id}", minHeight=0)`);
+    for (const id of ['launcher-hits-card', 'launcher-key-card', 'launcher-more-card']) expect(launcher).toContain(`GlassWell(testId="${id}", minHeight=0)`);
   });
   test('a well is a faint wash over the glass, with no outline; the Color Field nested well is conditional on fieldMode', () => {
     const well = launcher.slice(launcher.indexOf('component GlassWell'), launcher.indexOf('component PlaceRow'));
@@ -176,11 +176,11 @@ describe('G4 the launcher menu is glassy like the bottom dock', () => {
     const field = launcher.slice(launcher.indexOf('testId="launcher-search"') - 700, launcher.indexOf('testId="launcher-search"'));
     expect(field).toContain('background-color=th.fg opacity=0.05');
   });
-  test('the key glyphs, the Gzhel ornament between groups (no divider line) and the deck rows are kept', () => {
+  test('the key glyphs, the Gzhel ornament between groups (no divider line) and the open pages are kept', () => {
     expect(launcher).toContain('CeramicOrnament()'); expect(launcher).not.toContain('CeramicDivider');
     expect(launcher).toContain('stroke=th.accent');
     expect(launcher).toContain('min-height=64 padding="6px 2px"');
-    expect(launcher).toContain('testId=`launcher-open-${address}`');
+    expect(read('app-dock.contract')).toContain('testId=`launcher-open-${a}`');
   });
   test('opening the launcher casts no grey veil over the screen while keeping tap-outside-to-close', () => {
     const app = read('app.contract');

@@ -1,0 +1,94 @@
+// The App Dock (owner, 2026-12-23): one row of pages as Rothko field buttons, directly above the prompt bar, scrolling sideways
+// when it is longer than the bar is wide. One component in two places:
+//   OpenPagesDock   in the menu sheet, at its foot: every open page, recent first; a tap brings it to the front. On a phone this is
+//                   the only dock, so it shows only while the Simplex menu is open.
+//   MinimizedDock   on the wide web desk, in the bar's own column: the minimized windows; a tap restores one. It takes no space when
+//                   nothing is minimized, and gives way to the open pages while the menu is open. The desk keeps
+//                   deskDockSpace (members-deskstage.contract) clear for it, from the lens's measured height.
+// Each button is one RothkoField whose paint comes whole from fieldPaint(address, title, theme): neighbours make the colours, and
+// this file names no field of the paint. The words sit over the paint in th.fg; a plain tile stands in until the paint answers.
+// testIds: launcher-deck-card, launcher-open-<address>, launcher-close-<address>, desk-minimized-dock-wrap, desk-minimized-dock,
+// desk-restore-<address>, dock-scroll, dock-field-<address>, dock-here-<address>.
+use Theme, PageList from "@choir/autoradio"
+use DockPaint from "./app-dock-types.contract"
+use PaperFront from "./paper-types.contract"
+use RothkoField from "./source-field.contract"
+use stackName, frontTitle, isFixed, kindOf, kindWord from "./ui.contract"
+
+// The name a page has in its window's title bar and in the dock: the paper says its product name.
+fn deskTitle(address: string, name: string): string = address == "paper:front" ? "Autopaper" : name
+fn dockName(front: PaperFront, pg: PageList, a: string): string =
+  deskTitle(a, frontTitle(front.routes, front.titles, a) != "" ? frontTitle(front.routes, front.titles, a) : stackName(pg.rows, a))
+
+component DockRow
+  props
+    testId: string
+  slot
+  view
+    scroll testId=testId overflow-x="auto" overflow-y="hidden" scrollbar-width="none" width="100%" flex-shrink=0 pointer-events="auto"
+      row gap=8 align-items="center" width="max-content" min-width="100%" padding="0px 2px" box-sizing="border-box"
+        children
+
+// The tile under a button's words: 52 tall is the field's own vertical padding, so the paint fits it exactly.
+component DockTile
+  inject
+    th: Theme
+    dockPaints: DockPaint[]
+  props
+    address: string
+  slot
+  derive mine = dockPaints.filter(p => p.address == address).slice(0, 1)
+  view
+    row position="relative" height=52 min-width=76 max-width="12rem" flex-shrink=0 align-items="center"
+      box position="absolute" inset=0 pointer-events="none" aria-hidden=true background-color=(mine.length == 0 ? th.paper2 : "transparent")
+        for p in mine key=p.address
+          RothkoField(paint=p.paint, testId=`dock-field-${p.address}`, fill=true)
+      children
+
+component DockLabel
+  inject
+    th: Theme
+  props
+    name: string
+  view
+    text name font-family=th.fontLabel font-size="-exact-footnote" color=th.fg line-clamp=1 min-width=0 pointer-events="none"
+
+component OpenPagesDock
+  inject
+    th: Theme
+    pg: PageList
+    pfront: PaperFront
+    stackAddrs: string[]
+    topAddr: string
+    focusPage: action
+    closePage: action
+  view
+    column testId="launcher-deck-card" role="region" aria-label="Open pages, recent first" width="100%" flex-shrink=0 padding="8px 10px 10px 10px" box-sizing="border-box"
+      DockRow(testId="dock-scroll")
+        for a in stackAddrs key=a
+          DockTile(address=a)
+            button press=focusPage(a) testId=`launcher-open-${a}` appearance="none" position="relative" height=52 flex=1 min-width=0 aria-label=`${a == topAddr ? "Current page, " : "Go to "}${dockName(pfront, pg, a)}, ${kindWord(kindOf(a), a)}`
+              row height=52 width="100%" align-items="center" justify-content="center" gap=6 min-width=0 box-sizing="border-box" padding=(isFixed(a) or a == topAddr ? "0px 16px" : "0px 0px 0px 16px") pointer-events="none"
+                if a == topAddr
+                  box testId=`dock-here-${a}` width=3 height=16 flex-shrink=0 background-color=th.fg
+                DockLabel(name=dockName(pfront, pg, a))
+            // the page in front and the key pages cannot be closed, so only the others carry the control: its own full-size target beside the name
+            if isFixed(a) == false and a != topAddr
+              button press=closePage(a) testId=`launcher-close-${a}` appearance="none" position="relative" width=44 height=52 flex-shrink=0 aria-label=`Remove ${dockName(pfront, pg, a)} from the open pages`
+                row width=44 height=52 align-items="center" justify-content="center" pointer-events="none"
+                  image "symbol:close" color=th.fg
+
+component MinimizedDock
+  inject
+    pg: PageList
+    pfront: PaperFront
+    deskMinimized: string[]
+    deskRestore: action
+  view
+    column testId="desk-minimized-dock-wrap" role="region" aria-label="Minimized windows" width="100%" flex-shrink=0
+      DockRow(testId="desk-minimized-dock")
+        for g in deskMinimized key=g
+          DockTile(address=g)
+            button press=deskRestore(g) testId=`desk-restore-${g}` appearance="none" position="relative" height=52 flex=1 min-width=0 aria-label=`Restore ${dockName(pfront, pg, g)}`
+              row height=52 width="100%" align-items="center" justify-content="center" min-width=0 box-sizing="border-box" padding="0px 16px" pointer-events="none"
+                DockLabel(name=dockName(pfront, pg, g))

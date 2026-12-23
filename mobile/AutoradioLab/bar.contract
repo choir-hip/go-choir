@@ -26,6 +26,7 @@ use ChatInfo from "./chat-types.contract"
 use MailMessageView from "./mail-types.contract"
 use BarMark from "./tetramark.contract"
 use Launcher from "./launcher.contract"
+use MinimizedDock from "./app-dock.contract"
 use StackVp from "./ui.contract"
 use ContentRow from "./content.contract"
 use SignedOutBanner from "./signedout.contract"
@@ -85,6 +86,9 @@ component BarShell
     mmsg: MailMessageView
     vp: StackVp
     layer: string
+    deskOn: bool
+    deskMinimized: string[]
+    barSized: action
     readingFullOn: bool
     typing: bool
     barFocused: bool
@@ -179,9 +183,12 @@ component BarShell
       if layer == "menu"
         column testId="launcher" width="100%" height=panelH animation=enter -exact-exit-animation=leave pointer-events="auto"
           Launcher()
+      // the wide web desk's minimized windows, in the bar's own column so the dock always sits on the lens, whatever the lens's height (app-dock.contract)
+      if deskOn and layer == "" and deskMinimized.length > 0
+        MinimizedDock()
       // the lens: floating Liquid Glass dock over the full-bleed scrolling page.
       // Uniform four-corner radius keeps Exact's iOS cornerConfiguration active on the native glass (zero corner triangles).
-      column testId="bar" position="relative" width="100%" box-sizing="border-box" gap=4 pointer-events="auto"
+      column testId="bar" resize=barSized position="relative" width="100%" box-sizing="border-box" gap=4 pointer-events="auto"
         padding="8px 12px 8px 12px"
         border-radius=(th.radiusCard * 1.9)
         backgroundMaterial=(th.lensStyle == "B" or inBrowser ? "none" : (th.lensStyle == "C" ? "glass-clear" : "glass"))

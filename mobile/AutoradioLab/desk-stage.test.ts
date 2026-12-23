@@ -458,7 +458,7 @@ describe('S14-S18 interactive desktop windows', () => {
 
   test('S18 contract wires drag/resize/max/min, visible borders, full-width opaque bodies, dock, and matching clearance', () => {
     const c = read('./desk-stage.contract');
-    expect(c).toContain('pan=deskDrag(f.address)');
+    expect(c).toContain('pan=deskDrag(f.address) panrelease=deskDragEnd(f.address)');
     expect(c).toContain('testId=`desk-window-maximize-${f.address}`');
     expect(c).toContain('testId=`desk-window-minimize-${f.address}`');
     expect(c).toContain('testId=`desk-window-resize-e-${f.address}`');
@@ -491,20 +491,19 @@ describe('S14-S18 interactive desktop windows', () => {
     const pages = read('./pages.contract');
     expect(pages).toContain('deskMinimized: string[]');
     expect(pages).toContain('deskMaxAddr: string');
-    expect(pages).toContain('deskRestore: action');
     expect(pages).toContain('if deskMinimized.includes(g) == false');
     expect(pages).toContain('maximized=(g == deskMaxAddr)');
-    expect(pages).toContain('testId="desk-minimized-dock"');
-    expect(pages).toContain('testId=`desk-restore-${g}`');
-    expect(pages).toContain('press=deskRestore(g)');
-    expect(pages).toContain('bottom=104 z-index=21');
-    expect(pages).toContain('pointer-events="none"');
-    expect(pages).toContain('pointer-events="auto"');
-    const pageStage = pages.slice(pages.indexOf('component PageStage'), pages.indexOf('component DeskMinimizedDock'));
-    expect(pageStage).not.toContain('DeskMinimizedDock()');
+    const dock = read('./app-dock.contract');
+    expect(dock).toContain('testId="desk-minimized-dock"');
+    expect(dock).toContain('press=deskRestore(g) testId=`desk-restore-${g}`');
+    // The dock lives in the bar's own column, so it sits on the lens at any height; nothing is pinned to a fixed offset any more.
+    expect(pages).not.toContain('DeskMinimizedDock');
+    const bar = read('./bar.contract');
+    expect(bar).toMatch(/if deskOn and layer == "" and deskMinimized\.length > 0\n\s+MinimizedDock\(\)/);
+    expect(bar.indexOf('MinimizedDock()')).toBeLessThan(bar.indexOf('column testId="bar" '));
+    expect(bar).toContain('column testId="bar" resize=barSized');
     const app = read('./app.contract');
-    expect(app).toContain('use PageStage, DeskMinimizedDock from "./pages.contract"');
-    expect(app).toMatch(/BarShell\(\)\n\s+\/\/[^\n]*\n\s+if deskOn\n\s+DeskMinimizedDock\(\)/);
+    expect(app).not.toContain('DeskMinimizedDock');
     const desk = read('./members-deskstage.contract');
     expect(desk).toContain('fn deskAvailH(vh: number): number = max(1, deskVh(vh) - 24 - 104)');
     expect(desk).toContain('state deskMinimized: string[] = []');
@@ -673,13 +672,13 @@ describe('S9 contract foundation and single-stage host', () => {
     for (const bad of ['<div', '<span', '<svg', '<script', '<iframe', 'web-page', 'innerHTML']) expect(c, bad).not.toContain(bad);
     // The live pages.contract mount: wide-web desk stage when deskOn, the exact single-stage stack otherwise.
     const pages = read('./pages.contract');
-    expect(pages).toContain('use DeskStage, DeskWindowChrome, DeskFrame, deskFrameAt from "./desk-stage.contract"');
+    expect(pages).toContain('use DeskStage, DeskWindowChrome, DeskResizeGhost, DeskFrame, deskFrameAt from "./desk-stage.contract"');
     expect(pages).toContain('if deskOn');
     expect(pages).toContain('DeskStage()');
     expect(pages).toContain('derive deskAddrs = deskFrames.map(f => f.address)');
     expect(pages).toContain('for g in deskAddrs key=g');
-    expect(pages).toContain('DeskWindowChrome(f=deskFrameAt(deskFrames, g)');
-    expect(pages).toContain('PageFrame(address=g, onbd=onbd, paneW=deskFrameAt(deskFrames, g).w, inWindow=true)');
+    expect(pages).toContain('DeskWindowChrome(f=deskFrameAt(deskShown, g)');
+    expect(pages).toContain('PageFrame(address=g, onbd=onbd, paneW=deskFrameAt(deskShown, g).w, inWindow=true)');
     const stage = pages.slice(pages.indexOf('component PageStage'));
     expect(stage).toContain('derive kept = unfoldRoot.startsWith("paper:") ? unfoldRoot : ""');
     expect(stage).toContain('derive frames = kept == "" ? [pg.top] : (pg.top == kept or pg.top == "" ? [kept] : [kept, pg.top])');

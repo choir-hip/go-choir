@@ -1,0 +1,16 @@
+---
+date: 2026-12-23
+title: smooth window dragging on Exact Web and one App Dock above the prompt bar
+class: orange
+---
+Standing: built | kind: happened | settled-by: lane ipad-drag-and-rothko-app-dock `contract build app.contract --json --errors-only` ([]), `bun test` over every file in `mobile/AutoradioLab`, and Exact Web `desk-drag.test.contract`, `desk-stage.test.contract`, `launcher.test.contract`; not proved on an iPad
+
+What: Shared Exact only (`mobile/AutoradioLab/`). Dragging: a move of a desk window's title bar now changes only a transient offset (`deskDragAddr`, `deskDragMode`, `deskDragDx`, `deskDragDy` in `members-deskstage.contract`), drawn as `translate` on the dragged window. The first move does the one-time work (leave tiled or maximized mode, raise, bring the page to the front); `panrelease` (`deskDragEnd`) writes the clamped frame once. The offset is the finger's whole travel, so a window held at an edge follows the finger back exactly. A resize shows its size as a wash (`DeskResizeGhost`) and lays the window out once, on release. Dock: `app-dock.contract` is one row of Rothko field buttons that scrolls sideways, used twice. `OpenPagesDock` sits at the foot of the Simplex menu, right above the bar, and holds every open page (a mark on the page in front, a remove control on pages that can close). `MinimizedDock` sits in the bar's own column on the wide web desk and holds the minimized windows. While it is up the windows are drawn fitted above it, using the lens's measured height; their kept frames do not change, so they return when it empties. Each button's paint is `fieldPaint(address, title, theme)`, passed whole to `RothkoField`.
+
+Why: The owner, 2026-12-23: "window dragging in exact web is stuttering (on iPad)"; "minimized apps appear in a row (as Rothko field labeled buttons) above the prompt bar. On mobile this should only be visible when the simplex button is pressed"; the wide dock "seems as hoc, not well designed". Cause of the stutter: every move rewrote both frame lists, re-ranked every window's z, moved the window by `left`/`top`, and sent the page to the front again until the focus answered.
+
+Proof: Exact's `perf` counters over one 500 ms, 200 by 40 drag with two windows, counted from boot in both trees: window-chrome evaluations fell from 1,065 to 197. The pages inside the windows were evaluated equally often before and after, so they were not re-rendered by a drag. `desk-drag.test.contract` 6/6 reads the state while the finger is down (frames unchanged, offset live) and after; `desk-stage.test.contract` 9/9; `launcher.test.contract` 1/1. Unit tests: 0 fail (`files.test.ts` and `voice-demo.test.ts` fail to load when run alone, on the base commit too, and pass beside other files). Seven web contract files fail identically on the base commit 8771f3882: activity, axis, chat, consent, pages-perf, paper, signin; so does unfolding-transclusion (U2, U4). Not proved: the frame rate on a real iPad, and that Safari gives the dragged window its own layer.
+
+Replaced: `DeskMinimizedDock` (a pill pinned 104 px from the bottom, which the bar could overlap), the menu's "Open pages, recent first" list of rows, and live re-layout during a resize.
+
+Undo: revert the commit; nothing is stored.

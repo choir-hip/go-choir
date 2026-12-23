@@ -1,0 +1,136 @@
+// Dragging and resizing a desk window by touch, and the App Dock. Failure list, written first:
+//  W1 a move writes the kept frames (every window's layout) instead of the transient offset alone, or the release does not land where the window was shown.
+//  W2 a drag past the edge and back leaves the window behind the finger (the offset was clamped move by move).
+//  W3 dragging a background window does not raise it and bring its page to the front.
+//  W4 a tiled or maximized window does not return to floating on its first move.
+//  W5 a resize lays the window out on every move, or the size does not land on release.
+//  W6 minimizing, tiling, maximizing or closing after a drag leaves a stale offset.
+//  A1 a phone shows a dock while the menu is closed, or the menu has no open pages.
+//  A2 the minimized dock overlaps a window or the bar, or the windows do not return when it empties.
+test "W1 W2 a drag moves only the offset; the release lands the frame once"
+  size 1440x900
+  clock data
+  clock settle
+  expect state deskFrames.0.x == 12
+  tap "desk-window-bar-radio:" drag 100 60 over 200 hold 100 during "expect state deskFrames.0.x == 12" "expect state deskFrames.0.y == 12" "expect state deskDragAddr == \"radio:\"" "expect state deskMoveX == 100" "expect state deskMoveY == 60"
+  clock settle
+  expect state deskDragAddr == ""
+  expect state deskFrames.0.x == 112
+  expect state deskFrames.0.y == 72
+  expect state deskFloatFrames.0.x == 112
+  expect layout "desk-window-radio:" left == 112
+  expect layout "desk-window-radio:" top == 72
+  tap "desk-window-bar-radio:" drag -300 0 over 200 hold 50 during "expect state deskMoveX == -100" then 250 0 over 200 hold 50 during "expect state deskMoveX == -50" "expect state deskFrames.0.x == 112"
+  clock settle
+  expect state deskFrames.0.x == 62
+  expect no failures
+
+test "W3 dragging a background window raises it once and brings its page to the front"
+  size 1440x900
+  clock data
+  clock settle
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state pg.top == "paper:front"
+  tap "desk-window-bar-radio:" drag 0 200 from 300 8 over 200 hold 100 during "expect state deskFrames.0.z == 1" "expect state deskFrames.0.y == 12" "expect state deskMoveY == 200"
+  clock data
+  clock settle
+  expect state pg.top == "radio:"
+  expect state deskFrames.0.y == 212
+  expect state deskFrames.0.z == 1
+  expect state deskFrames.1.x == 40
+  expect state deskFrames.1.z == 0
+  expect no failures
+
+test "W4 W6 tiled and maximized windows float on the first move, and window controls leave no offset"
+  size 1440x900
+  clock data
+  clock settle
+  tap "desk-window-tile-radio:"
+  clock settle
+  expect state deskTiled == true
+  tap "desk-window-bar-radio:" drag 40 30 over 100
+  clock settle
+  expect state deskTiled == false
+  expect state deskFrames.0.w == 906
+  expect state deskFrames.0.x == 52
+  tap "desk-window-maximize-radio:"
+  clock settle
+  expect state deskMaxAddr == "radio:"
+  tap "desk-window-bar-radio:" drag 40 30 over 100
+  clock settle
+  expect state deskMaxAddr == ""
+  expect state deskFrames.0.w == 906
+  expect state deskFrames.0.x == 92
+  tap "desk-window-minimize-radio:"
+  clock data
+  clock settle
+  expect state deskDragAddr == ""
+  tap "desk-restore-radio:"
+  clock data
+  clock settle
+  expect layout "desk-window-radio:" left == 92
+  expect no failures
+
+test "W5 a resize shows the size it will take and lays the window out once"
+  size 1440x900
+  clock data
+  clock settle
+  tap "desk-window-resize-se-radio:" drag 80 40 over 200 hold 100 during "expect tree has \"desk-resize-ghost\"" "expect state deskFrames.0.w == 906" "expect state deskDragTo.w == 986"
+  clock settle
+  expect tree missing "desk-resize-ghost"
+  expect state deskFrames.0.w == 986
+  expect state deskFrames.0.h == 565
+  expect no failures
+
+test "A1 a phone shows the open pages dock only while the menu is open"
+  size 393x852
+  clock data
+  clock settle
+  expect tree missing "launcher-deck-card"
+  expect tree missing "desk-minimized-dock"
+  tap "bar-mark"
+  clock settle
+  expect tree has "launcher-deck-card"
+  expect tree has "launcher-open-radio:"
+  expect tree has "dock-here-radio:"
+  expect tree has "dock-field-radio:"
+  expect tree missing "launcher-close-radio:"
+  expect layout "launcher-deck-card" bottom <= layout "bar" top
+  expect layout "dock-scroll" width <= 393
+  expect layout "launcher-open-paper:front" top == layout "launcher-open-radio:" top
+  tap "launcher-open-paper:front"
+  clock data
+  clock settle
+  expect state pg.top == "paper:front"
+  expect tree missing "launcher-deck-card"
+  expect no failures
+
+test "A2 the minimized dock sits between the windows and the bar, and the windows return when it empties"
+  size 1440x900
+  clock data
+  clock settle
+  tap "desk-window-minimize-radio:"
+  clock data
+  clock settle
+  tap "bar-mark"
+  clock settle
+  expect tree missing "desk-minimized-dock"
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "desk-window-maximize-paper:front"
+  clock settle
+  expect tree has "dock-field-radio:"
+  expect layout "desk-minimized-dock" top >= layout "desk-window-paper:front" bottom
+  expect layout "desk-minimized-dock" bottom <= layout "bar" top
+  expect layout "desk-window-paper:front" top == 12
+  tap "desk-restore-radio:"
+  clock data
+  clock settle
+  expect tree missing "desk-minimized-dock"
+  expect layout "desk-window-paper:front" height == 772
+  expect no failures

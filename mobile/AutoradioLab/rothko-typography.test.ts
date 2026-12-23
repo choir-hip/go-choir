@@ -153,7 +153,7 @@ describe('the Gzhel ornaments, theme-coloured and without a single line', () => 
     for (const f of ['radio.contract', 'paper.contract', 'launcher.contract']) expect(read(f)).toMatch(/^\s+CeramicOrnament\(\)$/m);
     const launcher = read('launcher.contract');
     expect(launcher.indexOf('CeramicOrnament()')).toBeGreaterThan(launcher.indexOf('KeyGlyph(slug="settings"'));
-    expect(launcher.indexOf('CeramicOrnament()')).toBeLessThan(launcher.indexOf('SectionHeader(label="Open pages, recent first")'));
+    expect(launcher.indexOf('CeramicOrnament()')).toBeLessThan(launcher.indexOf('SectionHeader(label="More")'));
   });
   test('RT7 the GzhelAxis seam is pure-SVG paths and circles in th.accent/th.accent2 only: no box, rule, border, line or stroke spanning the row, and reduced motion disables animation', () => {
     const axis = read('axis.contract');

@@ -1,0 +1,5 @@
+// One dock button's paint (app-dock.ts `dockPaintFor`), with the page it belongs to.
+use FieldPaint from "./source-field-types.contract"
+shape DockPaint
+  address: string
+  paint: FieldPaint

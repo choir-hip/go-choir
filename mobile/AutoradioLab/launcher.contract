@@ -1,16 +1,17 @@
 // The launcher (round 3): the mark's menu sheet, as on choir.news; it rises above the bar, which stays visible and usable under it.
-// It opens the key pages (each becomes the page in front) and lists the open pages, recent first (tap to bring one to the front, a
-// remove button on opened ones; the key pages stay), and the app's other destinations,
+// It opens the key pages (each becomes the page in front) and the app's other destinations, and holds the open pages at its foot, right above
+// the prompt bar, as the App Dock's row of field buttons (app-dock.contract: recent first, a remove control on opened ones; the key pages stay),
 // plus search over pages, files and stories. Titles are human: a page's title, else one made from its slug; never an address.
 // The panel is placed by the bar (bar.contract); the scrim behind the page is the root's.
 // testIds: launcher-layer, launcher-search, launcher-open-<address>, launcher-close-<address>, search-hit-<address>,
 // place-<slug> (radio, notebook, paper, textures, files, mail, books, podcasts (named Shows), settings as glyphs; activity, told, components in More), launcher-nohits.
 use Theme, PageList, LauncherData, LauncherHit from "@choir/autoradio"
-use Layer, stackName, kindOf, kindWord, isFixed, pageName, SectionHeader, Breath from "./ui.contract"
+use Layer, kindOf, kindWord, pageName, SectionHeader from "./ui.contract"
+use OpenPagesDock from "./app-dock.contract"
 use SearchGlyph, CeramicOrnament from "./ornament.contract"
 
 // A well inside the glass sheet (owner, 2026-12-18: the sheet should be glassy like the bottom input area): a faint wash of the text colour, not a solid slab (and no outline: the design rule),
-// so the glass shows through the key glyphs, the open pages and the lists. Same props as Card; the wash sits under the content as the lens's does (bar.contract).
+// so the glass shows through the key glyphs and the lists. Same props as Card; the wash sits under the content as the lens's does (bar.contract).
 component GlassWell
   inject
     th: Theme
@@ -92,37 +93,6 @@ component KeyGlyph
             circle cx=15 cy=16 r=2.2
         text name testId=`place-label-${slug}` aria-hidden=true font-family=th.fontLabel font-size="-exact-footnote" color=th.fg text-align="center" pointer-events="none"
 
-// One page of the stack: tap to jump to it; a close button when it can be closed.
-component StackRow
-  inject
-    th: Theme
-    pg: PageList
-    topAddr: string
-    focusPage: action
-    closePage: action
-  props
-    address: string
-    index: number
-  derive name = stackName(pg.rows, address)
-  derive word = kindWord(kindOf(address), address)
-  derive here = address == topAddr
-  view
-    row width="100%" align-items="center" gap=4 min-height=48
-      button press=focusPage(address) testId=`launcher-open-${address}` appearance="none" flex=1 min-width=0 aria-label=`${here ? "Current page, " : "Go to "}${name}, ${word}`
-        row align-items="center" gap=10 width="100%" padding="6px 0"
-          text `${index + 1}` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted width="1.125rem" font-variant-numeric="tabular-nums"
-          column flex=1 min-width=0 gap=1 align-items="flex-start"
-            text name font-family=th.fontHead font-size="-exact-callout" font-weight=600 color=th.fg line-clamp=1 text-align="left"
-            if name.startsWith(word) == false
-              text word font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.6 text-transform="uppercase" color=th.muted
-          if here
-            box width=3 height=18 background-color=th.accent
-          image "symbol:forward-chevron" color=th.muted
-      if isFixed(address) == false and here == false
-        button press=closePage(address) testId=`launcher-close-${address}` appearance="none" width=44 height=44 aria-label=`Remove ${name} from the open pages`
-          row width=44 height=44 align-items="center" justify-content="center"
-            image "symbol:close" color=th.muted
-
 component Launcher
   inject
     th: Theme
@@ -131,7 +101,6 @@ component Launcher
     shownHits: LauncherHit[]
     shownNote: string
     lq: string
-    stackAddrs: string[]
     editLq: action
     openPage: action
   view
@@ -182,14 +151,12 @@ component Launcher
               column width="100%" padding="4px 14px" box-sizing="border-box" gap=0
                 PlaceRow(slug="choir-desk", name="Choir Desk", address="choir-desk:", line="The campaign, the paper and the plan")
             CeramicOrnament()
-            SectionHeader(label="Open pages, recent first")
-            GlassWell(testId="launcher-deck-card", minHeight=0)
-              column width="100%" padding="4px 14px" box-sizing="border-box" gap=0
-                for a, i in stackAddrs key=a
-                  StackRow(address=a, index=i)
             SectionHeader(label="More")
             GlassWell(testId="launcher-more-card", minHeight=0)
               column width="100%" padding="4px 14px" box-sizing="border-box" gap=0
                 PlaceRow(slug="activity", name="Activity", address="activity:", line="What your computer has been doing")
                 PlaceRow(slug="edit-edition", name="Edit my edition", address="onboarding:edit", line="Topics you follow")
                 PlaceRow(slug="told", name="What I've told the paper", address="settings:learned", line="")
+      // the App Dock: outside the scroller, so the open pages stay in reach right above the prompt bar; a search takes its place while one is typed
+      if lnc.hasQuery == false
+        OpenPagesDock()

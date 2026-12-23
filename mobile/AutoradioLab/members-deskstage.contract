@@ -63,11 +63,15 @@ fn deskAppendFrames(kept: DeskFrame[], additions: string[], baseCount: number, v
 fn deskReconcileFrames(frames: DeskFrame[], open: string[], vw: number, vh: number): DeskFrame[] =
   deskRanked(deskKept(frames, deskWanted(open)).concat(deskAppendFrames(deskKept(frames, deskWanted(open)), deskAdditions(frames, deskWanted(open)), frames.length, vw, vh)))
 
-// Frame geometry mutations: only the addressed frame moves/resizes, then clamps inside the work area (above the 104px bottom clearance).
-fn deskMovedFrames(frames: DeskFrame[], address: string, dx: number, dy: number, vw: number, vh: number): DeskFrame[] =
-  frames.map(f => f.address == address ? deskClampFrame(DeskFrame(f, x=f.x + dx, y=f.y + dy), vw, vh) : f)
-fn deskResizedFrames(frames: DeskFrame[], address: string, dw: number, dh: number, vw: number, vh: number): DeskFrame[] =
-  frames.map(f => f.address == address ? deskClampFrame(DeskFrame(f, w=f.w + dw, h=f.h + dh), vw, vh) : f)
+// Where a drag leaves a frame: `mode` is "move", or the resized edge ("e", "s" or "se"). dx and dy are the finger's whole offset from the press, so
+// a frame held at its bound follows the finger back exactly. Clamped inside the work area, above the bottom clearance.
+fn deskDragFrame(f: DeskFrame, mode: string, dx: number, dy: number, vw: number, vh: number): DeskFrame =
+  deskClampFrame(mode == "move" ? DeskFrame(f, x=f.x + dx, y=f.y + dy) : DeskFrame(f, w=f.w + (mode == "s" ? 0 : dx), h=f.h + (mode == "e" ? 0 : dy)), vw, vh)
+fn deskSetFrame(frames: DeskFrame[], next: DeskFrame): DeskFrame[] = frames.map(f => f.address == next.address ? DeskFrame(next, z=f.z) : f)
+
+// The room the App Dock needs beyond the 104px clearance (and the 12px margin) while a window is minimized. The dock rides on the lens, which grows
+// (a now-playing line, the tools strip), so it is counted from the lens's measured content height: its 16 of padding, 10 below the lens, 8 to the dock's 52px row, 8 to the windows.
+fn deskDockSpace(minimized: number, lens: number): number = minimized > 0 ? max(60, ceil(lens) + 16 + 10 + 8 + 52 + 8 - 116) : 0
 // Restore the saved pre-maximize rect for `address` in a frame list when present; other frames stay put.
 fn deskRestoreSaved(frames: DeskFrame[], saved: DeskFrame[], address: string): DeskFrame[] =
   match saved.filter(f => f.address == address).at(0) {
@@ -113,6 +117,24 @@ members Autoradio
   state deskMaxAddr = ""
   state deskMaxSaved: DeskFrame[] = []
   state deskTopSeen = ""
+  // The lens's content height as laid out (bar.contract, `resize`), for the dock's room.
+  state barLensH = 0
+  action barSized(w: number, h: number)
+    barLensH = h
+  // The drag under the finger: which window, "move" or the resized edge, and the whole offset since the press. Only these change on a move.
+  state deskDragAddr = ""
+  state deskDragMode = "move"
+  state deskDragDx = 0
+  state deskDragDy = 0
+
+  // The frames as drawn. While the App Dock is up the windows are fitted above it (tiles are laid out again, others clamped); the kept frames
+  // do not change, so the windows return to where they were when the dock empties.
+  derive deskWorkH = vp.height - deskDockSpace(deskMinimized.length, barLensH)
+  derive deskShown = deskMinimized.length == 0 ? deskFrames : (deskTiled ? deskTileOpen(deskFrames, vp.width, deskWorkH) : deskFrames.map(f => deskClampFrame(f, vp.width, deskWorkH)))
+  derive deskDragFrom = deskFrameAt(deskShown, deskDragAddr)
+  derive deskDragTo = deskDragFrame(deskDragFrom, deskDragMode, deskDragDx, deskDragDy, vp.width, deskWorkH)
+  derive deskMoveX = deskDragTo.x - deskDragFrom.x
+  derive deskMoveY = deskDragTo.y - deskDragFrom.y
 
   // Reconcile the open frames with the shared open set and viewport whenever either changes (or the stage opens on resize).
   // Keeps the floating geometry, drops closed windows (and their minimized/maximized-saved state), appends cascaded defaults,
@@ -142,6 +164,8 @@ members Autoradio
       deskFrames = frames
       deskFocusAddr = want
       deskTopSeen = pg.top
+      if deskDragAddr != "" and deskOpenAddrs.includes(deskDragAddr) == false
+        deskDragAddr = ""
     else
       deskFrames = []
       deskFloatFrames = []
@@ -151,6 +175,7 @@ members Autoradio
       deskMaxAddr = ""
       deskMaxSaved = []
       deskTopSeen = ""
+      deskDragAddr = ""
 
   // Bring a window out of minimization from the Launcher, Menu or Paper (called before pg.top or the frame list changes).
   // Only writes when the window is actually minimized so an internal focusPage call never clobbers the caller's state.
@@ -176,6 +201,7 @@ members Autoradio
   // Toggle tiled and floated layouts; floating restores the frames' saved floating geometry (reconciled with the open set).
   action deskTile
     if deskOn and deskFrames.length > 0
+      deskDragAddr = ""
       if deskTiled
         deskTiled = false
         deskFrames = deskFloatFrames
@@ -188,54 +214,52 @@ members Autoradio
         deskMaxAddr = ""
         deskMaxSaved = []
 
-  // Drag one window by (dx, dy) from its title bar: focus/raise it, exit tiled or maximized mode into floating geometry,
-  // and clamp inside the stage work area (above the 104px bottom bar/dock clearance). Other frames keep their geometry.
+  // A drag from the title bar, or a resize from an edge. Each move only adds to the transient offset; no frame changes until the finger lifts.
   action deskDrag(address: string, dx: number, dy: number)
-    if deskHasFrame(deskFrames, address)
+    deskPan(address, "move", dx, dy)
+  action deskResize(address: string, edge: string, dx: number, dy: number)
+    deskPan(address, edge, dx, dy)
+
+  // The first move of a drag does the one-time work: leave tiled or maximized mode for floating geometry, raise the window and bring its page to the
+  // front. The exact frame on screen (deskShown) is the base, so nothing jumps while the dock is up. Every later move is two additions.
+  // A drag whose release never came is dropped here when another begins, and by every action that changes the windows.
+  action deskPan(address: string, mode: string, dx: number, dy: number)
+    if deskDragAddr == address and deskDragMode == mode
+      deskDragDx = deskDragDx + dx
+      deskDragDy = deskDragDy + dy
+    else if deskHasFrame(deskFrames, address) and deskMinimized.includes(address) == false
       let wasMax = deskMaxAddr == address
       let raw0 = deskTiled ? deskFloatFrames : deskFrames
       let source0 = wasMax ? deskRestoreSaved(raw0, deskMaxSaved, address) : raw0
-      let saved0 = wasMax ? deskMaxSaved.filter(f => f.address != address) : deskMaxSaved
-      let max0 = wasMax ? "" : deskMaxAddr
-      let moved = deskMovedFrames(source0, address, dx, dy, vp.width, vp.height)
-      let raised = deskRaiseFrames(moved, address)
+      let based = deskSetFrame(source0, deskClampFrame(deskFrameAt(source0, address), vp.width, deskWorkH))
+      let raised = deskTopAddress(based) == address ? based : deskRaiseFrames(based, address)
       deskTiled = false
-      deskMaxAddr = max0
-      deskMaxSaved = saved0
+      if wasMax
+        deskMaxAddr = ""
+        deskMaxSaved = deskMaxSaved.filter(f => f.address != address)
       deskFrames = raised
       deskFloatFrames = raised
-      deskMinimized = deskMinimized.filter(a => a != address)
       deskFocusAddr = address
+      deskDragAddr = address
+      deskDragMode = mode
+      deskDragDx = dx
+      deskDragDy = dy
       if pg.top != address
         focusPage(address)
 
-  // Resize one window from an edge/corner handle: "e" (right edge: width), "s" (bottom edge: height) or "se" (both).
-  // Focus/raises it, exits tiled or maximized mode into floating geometry, and clamps to min/max bounds above the clearance.
-  action deskResize(address: string, edge: string, dx: number, dy: number)
-    if deskHasFrame(deskFrames, address)
-      let dw = edge == "e" or edge == "se" ? dx : 0
-      let dh = edge == "s" or edge == "se" ? dy : 0
-      let wasMax = deskMaxAddr == address
-      let raw0 = deskTiled ? deskFloatFrames : deskFrames
-      let source0 = wasMax ? deskRestoreSaved(raw0, deskMaxSaved, address) : raw0
-      let saved0 = wasMax ? deskMaxSaved.filter(f => f.address != address) : deskMaxSaved
-      let max0 = wasMax ? "" : deskMaxAddr
-      let resized = deskResizedFrames(source0, address, dw, dh, vp.width, vp.height)
-      let raised = deskRaiseFrames(resized, address)
-      deskTiled = false
-      deskMaxAddr = max0
-      deskMaxSaved = saved0
-      deskFrames = raised
-      deskFloatFrames = raised
-      deskMinimized = deskMinimized.filter(a => a != address)
-      deskFocusAddr = address
-      if pg.top != address
-        focusPage(address)
+  // The finger lifted (or the browser took the contact): the offset becomes the frame, once, in the same commit that clears it.
+  action deskDragEnd(address: string, vx: number, vy: number)
+    if deskDragAddr == address
+      let placed = deskSetFrame(deskFrames, deskDragTo)
+      deskFrames = placed
+      deskFloatFrames = placed
+      deskDragAddr = ""
 
   // Maximize one window to fill the work area at top z, or restore its saved floating frame when already maximized.
   // At most one window is maximized: maximizing another restores the previous one's saved rect and drops its saved state.
   action deskMaximize(address: string)
     if deskHasFrame(deskFrames, address)
+      deskDragAddr = ""
       if deskMaxAddr == address
         let frames0 = deskRestoreSaved(deskFrames, deskMaxSaved, address)
         let raised = deskRaiseFrames(frames0, address)
@@ -274,6 +298,7 @@ members Autoradio
     if deskHasFrame(deskFrames, address) and deskMinimized.includes(address) == false
       let wasMax = deskMaxAddr == address
       let hadFocus = deskFocusAddr == address
+      deskDragAddr = ""
       let frames0 = wasMax ? deskRestoreSaved(deskFrames, deskMaxSaved, address) : deskFrames
       let float0 = wasMax ? deskRestoreSaved(deskFloatFrames, deskMaxSaved, address) : deskFloatFrames
       let saved0 = wasMax ? deskMaxSaved.filter(f => f.address != address) : deskMaxSaved
@@ -304,6 +329,7 @@ members Autoradio
   // Close a non-fixed window: remove it from the stage and the shared open set. Fixed key pages refuse cleanly.
   action deskClose(address: string)
     if isFixed(address) == false and deskFrames.filter(f => f.address == address).length > 0
+      deskDragAddr = ""
       let nextFloat = deskCloseFrames(deskFloatFrames, address)
       let nextFrames = deskCloseFrames(deskFrames, address)
       let mins = deskMinimized.filter(a => a != address)
