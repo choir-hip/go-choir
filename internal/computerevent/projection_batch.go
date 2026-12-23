@@ -1,6 +1,7 @@
 package computerevent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,6 +61,10 @@ const (
 	// finished runs from the working store; the entries stay on the sealed
 	// tape in the batches that recorded them.
 	ProjectionOpRunMemoryRetire = "run_memory_retire_recorded"
+	// ProjectionOpActorWakeRetire removes aged, delivered (projected), no-fate
+	// choir.actor_wake_outbox rows from the working store; the rows stay on
+	// the sealed tape in the batches that recorded them.
+	ProjectionOpActorWakeRetire = "actor_wake_outbox_retire_recorded"
 	ProjectionBatchMediaType    = "application/vnd.choir.projection-batch+json"
 )
 
@@ -91,12 +96,13 @@ var projectionOpKinds = map[string]struct{}{
 	ProjectionOpUserPreference:             {},
 	ProjectionOpObjectRetire:               {},
 	ProjectionOpRunMemoryRetire:            {},
+	ProjectionOpActorWakeRetire:            {},
 }
 
 func isProjectionV2OnlyKind(kind string) bool {
 	switch kind {
 	case ProjectionOpRunMemoryEntry, ProjectionOpRunMemoryEntries, ProjectionOpSelfDevelopmentStartIntent, ProjectionOpSelfDevelopmentOperation, ProjectionOpTextureAgentMutation, ProjectionOpTextureDocumentAlias, ProjectionOpTextureDocumentAliasDelete,
-		ProjectionOpMediaProgress, ProjectionOpMediaRecent, ProjectionOpMediaRecentDelete, ProjectionOpUserPreference, ProjectionOpObjectRetire, ProjectionOpRunMemoryRetire:
+		ProjectionOpMediaProgress, ProjectionOpMediaRecent, ProjectionOpMediaRecentDelete, ProjectionOpUserPreference, ProjectionOpObjectRetire, ProjectionOpRunMemoryRetire, ProjectionOpActorWakeRetire:
 		return true
 	default:
 		return false
@@ -384,6 +390,176 @@ func (p ObjectRetireProjection) Slice() (from, before time.Time, err error) {
 	return from, before, nil
 }
 
+// ActorWakeRetireKindOutbox is the only object kind an actor wake outbox
+// retirement may name. A retire op for any other kind is refused at validation,
+// live and on replay alike.
+const ActorWakeRetireKindOutbox = "choir.actor_wake_outbox"
+
+// ActorWakeRetireMaxSlice is the longest time slice one actor wake outbox
+// retire op may name. The slice bounds the rows an op reads and removes and is
+// recorded in the body, never read from the wall clock at apply, so live apply
+// and replay remove the same rows.
+const ActorWakeRetireMaxSlice = 24 * time.Hour
+
+// ActorWakeRetireMaxRows is the most rows one actor wake outbox retire op
+// deletes in one transaction, and the largest MaxRows an op body may name. A
+// dense slice is split across several bounded ops: the select orders matching
+// rows by (updated_at, canonical_id) and stops at EffectiveMaxRows, a strict
+// total order, so live apply and replay delete the same rows even when more
+// rows share one updated_at.
+const ActorWakeRetireMaxRows = 5000
+
+// ActorWakeRetireWindow is how long a delivered actor wake outbox row stays
+// before retirement. A retire op's UpdatedBefore must be at or before the
+// recording event's occurred_at minus this window: validated before the CAS
+// and again at apply, so a slice inside the window is refused before it can
+// become canonical and poison the tape.
+const ActorWakeRetireWindow = 7 * 24 * time.Hour
+
+// ActorWakeRetireProjection is the body of a ProjectionOpActorWakeRetire op:
+// remove from the working store the first MaxRows (ordered by updated_at,
+// canonical_id) choir.actor_wake_outbox rows whose updated_at is in the
+// half-open slice [UpdatedFrom, UpdatedBefore), that are not tombstoned, carry
+// valid JSON metadata with projected = true (the delivered form) and have no
+// fate (json_extract(metadata, '$.fate') IS NULL). Rows with a fate
+// (dispatch_exhausted, interrupted_by_restart), unprojected rows and tombstones
+// stay. MaxRows omitted or zero means ActorWakeRetireMaxRows.
+type ActorWakeRetireProjection struct {
+	ObjectKind    string `json:"object_kind"`
+	UpdatedFrom   string `json:"updated_from"`
+	UpdatedBefore string `json:"updated_before"`
+	MaxRows       int    `json:"max_rows,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+}
+
+// EffectiveMaxRows is the bound the op applies: MaxRows when set, else
+// ActorWakeRetireMaxRows.
+func (p ActorWakeRetireProjection) EffectiveMaxRows() int {
+	if p.MaxRows == 0 {
+		return ActorWakeRetireMaxRows
+	}
+	return p.MaxRows
+}
+
+// DecodeActorWakeRetire parses and validates an actor wake outbox retire body.
+func DecodeActorWakeRetire(body json.RawMessage) (ActorWakeRetireProjection, error) {
+	var p ActorWakeRetireProjection
+	if err := json.Unmarshal(body, &p); err != nil {
+		return ActorWakeRetireProjection{}, fmt.Errorf("decode actor wake outbox retire: %w", err)
+	}
+	if err := p.Validate(); err != nil {
+		return ActorWakeRetireProjection{}, err
+	}
+	return p, nil
+}
+
+// Validate refuses any object kind but choir.actor_wake_outbox, a missing,
+// zero or unparseable bound, and an empty, reversed or over-a-day slice.
+func (p ActorWakeRetireProjection) Validate() error {
+	if p.ObjectKind != ActorWakeRetireKindOutbox {
+		return fmt.Errorf("actor wake outbox retire: object_kind %q is not %q", p.ObjectKind, ActorWakeRetireKindOutbox)
+	}
+	if _, _, err := p.Slice(); err != nil {
+		return err
+	}
+	if p.MaxRows < 0 || p.MaxRows > ActorWakeRetireMaxRows {
+		return fmt.Errorf("actor wake outbox retire: max_rows %d is outside 0..%d", p.MaxRows, ActorWakeRetireMaxRows)
+	}
+	return nil
+}
+
+// Slice is the half-open [from, before) slice as UTC times; neither is zero,
+// from is before before, and the slice is at most ActorWakeRetireMaxSlice.
+func (p ActorWakeRetireProjection) Slice() (from, before time.Time, err error) {
+	parse := func(name, raw string) (time.Time, error) {
+		t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw))
+		if err != nil {
+			return time.Time{}, fmt.Errorf("actor wake outbox retire: %s: %w", name, err)
+		}
+		if t.IsZero() || t.Year() < 2000 {
+			return time.Time{}, fmt.Errorf("actor wake outbox retire: %s is the zero time", name)
+		}
+		return t.UTC(), nil
+	}
+	if from, err = parse("updated_from", p.UpdatedFrom); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if before, err = parse("updated_before", p.UpdatedBefore); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if !from.Before(before) {
+		return time.Time{}, time.Time{}, fmt.Errorf("actor wake outbox retire: updated_from is not before updated_before")
+	}
+	if before.Sub(from) > ActorWakeRetireMaxSlice {
+		return time.Time{}, time.Time{}, fmt.Errorf("actor wake outbox retire: the slice is longer than %s", ActorWakeRetireMaxSlice)
+	}
+	return from, before, nil
+}
+
+// ValidateRecordedAt enforces the 7-day retention age against the recording
+// event's occurred_at: a missing/zero timestamp is refused rather than
+// bypassing the check, and UpdatedBefore must be at or before recordedAt minus
+// ActorWakeRetireWindow. This is the shared rule the pre-CAS/dry-run
+// validation and projectActorWakeRetire both enforce.
+func (p ActorWakeRetireProjection) ValidateRecordedAt(recordedAt time.Time) error {
+	_, before, err := p.Slice()
+	if err != nil {
+		return err
+	}
+	if recordedAt.IsZero() {
+		return fmt.Errorf("actor wake outbox retire: recorded_at is required")
+	}
+	if before.After(recordedAt.UTC().Add(-ActorWakeRetireWindow)) {
+		return fmt.Errorf("actor wake outbox retire: updated_before %s is within retention window of %s", p.UpdatedBefore, recordedAt.UTC().Format(time.RFC3339Nano))
+	}
+	return nil
+}
+
+// ValidateProjectionBatchRecordedAt validates every ProjectionOpActorWakeRetire
+// op in batch against the event's recorded time before the batch can reach the
+// canonical CAS. Refusals wrap ErrProjectionBatchInvalid.
+func ValidateProjectionBatchRecordedAt(batch *ProjectionBatch, recordedAt time.Time) error {
+	if batch == nil {
+		return nil
+	}
+	for i, op := range batch.Ops {
+		if strings.TrimSpace(op.Kind) != ProjectionOpActorWakeRetire {
+			continue
+		}
+		p, err := DecodeActorWakeRetire(op.Body)
+		if err != nil {
+			return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
+		}
+		if err := p.ValidateRecordedAt(recordedAt); err != nil {
+			return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
+		}
+	}
+	return nil
+}
+
+type eventOccurredAtKey struct{}
+
+// WithEventOccurredAt attaches a prepared event's occurred_at to ctx so the
+// store's dry run validates timestamp-guarded ops against the same time
+// finalize and replay use. A missing value is the zero time, which those ops
+// refuse closed.
+func WithEventOccurredAt(ctx context.Context, occurredAt time.Time) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, eventOccurredAtKey{}, occurredAt)
+}
+
+// EventOccurredAtFromContext returns the occurred_at attached by
+// WithEventOccurredAt, or the zero time when none was provided.
+func EventOccurredAtFromContext(ctx context.Context) time.Time {
+	if ctx == nil {
+		return time.Time{}
+	}
+	at, _ := ctx.Value(eventOccurredAtKey{}).(time.Time)
+	return at
+}
+
 // RunMemoryRetireMaxRuns bounds the runs one run-memory retire op names.
 const RunMemoryRetireMaxRuns = 100
 
@@ -473,6 +649,11 @@ func (b ProjectionBatch) Validate() error {
 		}
 		if kind == ProjectionOpRunMemoryRetire {
 			if _, err := DecodeRunMemoryRetire(op.Body); err != nil {
+				return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
+			}
+		}
+		if kind == ProjectionOpActorWakeRetire {
+			if _, err := DecodeActorWakeRetire(op.Body); err != nil {
 				return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
 			}
 		}

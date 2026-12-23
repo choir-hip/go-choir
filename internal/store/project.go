@@ -43,15 +43,15 @@ type projectedSessionIdentity struct {
 //
 // pb collects the batch's telemetry partition writes (telemetry_partition.go);
 // the caller flushes it before it commits tx.
-func projectBatch(ctx context.Context, tx *sql.Tx, batch computerevent.ProjectionBatch, pos uint64, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
-	return projectBatchWithReplayTextureBootstrap(ctx, tx, batch, pos, false, strings.TrimSpace(batch.ComputerID), derived, stmts, pb)
+func projectBatch(ctx context.Context, tx *sql.Tx, batch computerevent.ProjectionBatch, pos uint64, recordedAt time.Time, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
+	return projectBatchWithReplayTextureBootstrap(ctx, tx, batch, pos, false, strings.TrimSpace(batch.ComputerID), recordedAt, derived, stmts, pb)
 }
 
-func projectBatchForReplay(ctx context.Context, tx *sql.Tx, batch computerevent.ProjectionBatch, pos uint64, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
-	return projectBatchWithReplayTextureBootstrap(ctx, tx, batch, pos, true, strings.TrimSpace(batch.ComputerID), derived, stmts, pb)
+func projectBatchForReplay(ctx context.Context, tx *sql.Tx, batch computerevent.ProjectionBatch, pos uint64, recordedAt time.Time, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
+	return projectBatchWithReplayTextureBootstrap(ctx, tx, batch, pos, true, strings.TrimSpace(batch.ComputerID), recordedAt, derived, stmts, pb)
 }
 
-func projectBatchWithReplayTextureBootstrap(ctx context.Context, tx *sql.Tx, batch computerevent.ProjectionBatch, pos uint64, allowReplayTextureBootstrap bool, replayComputerID string, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
+func projectBatchWithReplayTextureBootstrap(ctx context.Context, tx *sql.Tx, batch computerevent.ProjectionBatch, pos uint64, allowReplayTextureBootstrap bool, replayComputerID string, recordedAt time.Time, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
 	if tx == nil {
 		return fmt.Errorf("computer event projection: missing transaction")
 	}
@@ -63,14 +63,14 @@ func projectBatchWithReplayTextureBootstrap(ctx context.Context, tx *sql.Tx, bat
 		computerID = replayComputerID
 	}
 	for i, op := range batch.Ops {
-		if err := projectOp(ctx, tx, op, pos, i, allowReplayTextureBootstrap, replayComputerID, computerID, derived, stmts, pb); err != nil {
+		if err := projectOp(ctx, tx, op, pos, i, allowReplayTextureBootstrap, replayComputerID, computerID, recordedAt, derived, stmts, pb); err != nil {
 			return fmt.Errorf("computer event projection: op %d: %w", i, err)
 		}
 	}
 	return nil
 }
 
-func projectOp(ctx context.Context, tx *sql.Tx, op computerevent.ProjectionOp, pos uint64, opIndex int, allowReplayTextureBootstrap bool, replayComputerID, computerID string, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
+func projectOp(ctx context.Context, tx *sql.Tx, op computerevent.ProjectionOp, pos uint64, opIndex int, allowReplayTextureBootstrap bool, replayComputerID, computerID string, recordedAt time.Time, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
 	switch strings.TrimSpace(op.Kind) {
 	case computerevent.ProjectionOpDesktopState:
 		return projectDesktopState(ctx, tx, op.Body, computerID)
@@ -114,6 +114,9 @@ func projectOp(ctx context.Context, tx *sql.Tx, op computerevent.ProjectionOp, p
 		return err
 	case computerevent.ProjectionOpRunMemoryRetire:
 		return projectRunMemoryRetire(ctx, tx, op.Body)
+	case computerevent.ProjectionOpActorWakeRetire:
+		_, err := projectActorWakeRetire(ctx, tx, op.Body, derived, recordedAt)
+		return err
 	default:
 		return fmt.Errorf("%w: kind %q", computerevent.ErrProjectionBatchInvalid, op.Kind)
 	}

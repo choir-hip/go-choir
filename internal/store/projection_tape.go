@@ -219,12 +219,13 @@ func (t *projectionTape) appendDirectParts(ctx context.Context, parts [][]comput
 	if err != nil {
 		return fmt.Errorf("store: marshal projection batch: %w", err)
 	}
+	occurredAt := time.Now().UTC()
 	event := computerevent.Event{
 		SchemaVersion:  computerevent.SchemaVersionV1,
 		EventID:        eventID,
 		ComputerID:     t.computerID,
 		EventKind:      computerevent.EventProjectionBatchRecorded,
-		OccurredAt:     time.Now().UTC().Format(time.RFC3339Nano),
+		OccurredAt:     occurredAt.Format(time.RFC3339Nano),
 		IdempotencyKey: "projection-batch:" + eventID,
 		ActorProfile:   "trusted-core",
 		AuthorityRef:   authority,
@@ -241,7 +242,7 @@ func (t *projectionTape) appendDirectParts(ctx context.Context, parts [][]comput
 			return fmt.Errorf("store: decode projection batch for dry run: %w", err)
 		}
 		if t.dryRun != nil && validateOutside {
-			head, err := t.dryRun(ctx, &batch)
+			head, err := t.dryRun(computerevent.WithEventOccurredAt(ctx, occurredAt), &batch)
 			if err != nil {
 				t.stats.tapeBatchesRefused.Add(1)
 				return fmt.Errorf("store: append projection batch: %w: %v", computerevent.ErrBatchRefused, err)

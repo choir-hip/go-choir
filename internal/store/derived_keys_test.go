@@ -39,10 +39,11 @@ var ogWriterStatement = regexp.MustCompile(`(?i)\b(INSERT(\s+IGNORE)?\s+INTO|REP
 // shared upsert from a function that does. A new writer fails this test until
 // it is added here with its maintenance.
 var maintainedOGWriters = map[string][]string{
-	"objectgraph/sql_store.go":  {"<package>", "DeleteObject"}, // <package>: upsertObjectSQL, used by PutObject and putBatchTx
-	"store/project.go":          {"projectObject"},             // writes through objectgraph.WriteObjectStmts / WriteObjectTx
-	"store/object_retire.go":    {"projectObjectRetire"},
-	"store/vocab_migrate_og.go": {"applyOGMigration", "revertOGMigration"},
+	"objectgraph/sql_store.go":   {"<package>", "DeleteObject"}, // <package>: upsertObjectSQL, used by PutObject and putBatchTx
+	"store/project.go":           {"projectObject"},             // writes through objectgraph.WriteObjectStmts / WriteObjectTx
+	"store/object_retire.go":     {"projectObjectRetire"},
+	"store/actor_wake_retire.go": {"projectActorWakeRetire"},
+	"store/vocab_migrate_og.go":  {"applyOGMigration", "revertOGMigration"},
 }
 
 // privateCopyOGWriters write og_objects of a private offline copy of the store,

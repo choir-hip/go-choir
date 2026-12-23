@@ -234,21 +234,49 @@ func (s *Store) DryRunProjectionBatchAt(ctx context.Context, computerID string, 
 	}
 	// A retire op's body is validated here and applied only at finalize:
 	// applying it to roll it back would pay the delete twice, under the lock
-	// a retirement is bounded to keep short (object_retire.go).
+	// a retirement is bounded to keep short (object_retire.go,
+	// actor_wake_retire.go).
 	if err := batch.Validate(); err != nil {
+		return headSequence, err
+	}
+	if err := computerevent.ValidateProjectionBatchRecordedAt(batch, computerevent.EventOccurredAtFromContext(ctx)); err != nil {
 		return headSequence, err
 	}
 	dry := *batch
 	dry.Ops = make([]computerevent.ProjectionOp, 0, len(batch.Ops))
 	for _, op := range batch.Ops {
-		if kind := strings.TrimSpace(op.Kind); kind != computerevent.ProjectionOpObjectRetire && kind != computerevent.ProjectionOpRunMemoryRetire {
+		switch kind := strings.TrimSpace(op.Kind); kind {
+		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpRunMemoryRetire, computerevent.ProjectionOpActorWakeRetire:
+		default:
 			dry.Ops = append(dry.Ops, op)
 		}
 	}
 	if len(dry.Ops) == 0 {
 		return headSequence, nil
 	}
-	return headSequence, projectBatch(ctx, tx, dry, pos, nil, stmts, s.newPartitionBatch(true))
+	return headSequence, projectBatch(ctx, tx, dry, pos, time.Time{}, nil, stmts, s.newPartitionBatch(true))
+}
+
+// trustedRecordedEventTime is the timestamp the apply may treat as "now":
+// the prepared event's occurred_at, which the receipt's event_digest binds
+// and the tape preserves across replay; the signed receipt's issued_at is the
+// fallback for a row whose prepared event body is gone. A row with neither
+// returns the zero time, which low-level projection tests that do not come
+// from an event use: a projection that needs a clock must refuse rather than
+// read the wall clock, and a tape-recorded op applies with the same timestamp
+// live and on replay.
+func trustedRecordedEventTime(preparedEvent sql.NullString, receipt computerevent.Receipt) time.Time {
+	if preparedEvent.Valid && preparedEvent.String != "" {
+		if event, err := computerevent.DecodeHistoricEvent([]byte(preparedEvent.String)); err == nil {
+			if at, err := time.Parse(time.RFC3339Nano, event.OccurredAt); err == nil && !at.IsZero() {
+				return at.UTC()
+			}
+		}
+	}
+	if at, err := time.Parse(time.RFC3339Nano, receipt.IssuedAt); err == nil && !at.IsZero() {
+		return at.UTC()
+	}
+	return time.Time{}
 }
 
 func (s *Store) finalizeBatch(ctx context.Context, computerID, eventDigest string, receipt computerevent.Receipt, batch *computerevent.ProjectionBatch, allowLegacyTextureBootstrap bool) error {
@@ -352,15 +380,16 @@ func (s *Store) finalizeBatch(ctx context.Context, computerID, eventDigest strin
 	}
 	pb := s.newPartitionBatch(false)
 	if batch != nil {
+		recordedAt := trustedRecordedEventTime(preparedEvent, receipt)
 		var projectErr error
 		if allowLegacyTextureBootstrap {
 			// Replay keeps the side table in step in its transaction, as the
 			// live projector does, so a replayed tail (a compact rebase, a
 			// snapshot restore, a crash between a pin and its finalize)
 			// leaves no family stale (docs/design/derived-key-marks-2026-11-01.md).
-			projectErr = projectBatchForReplay(ctx, tx, *batch, sequence, s.derivedKeys(), stmts, pb)
+			projectErr = projectBatchForReplay(ctx, tx, *batch, sequence, recordedAt, s.derivedKeys(), stmts, pb)
 		} else {
-			projectErr = projectBatch(ctx, tx, *batch, sequence, s.derivedKeys(), stmts, pb)
+			projectErr = projectBatch(ctx, tx, *batch, sequence, recordedAt, s.derivedKeys(), stmts, pb)
 		}
 		if projectErr != nil {
 			return projectErr

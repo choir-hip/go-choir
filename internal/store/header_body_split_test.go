@@ -368,7 +368,7 @@ func TestSplitMigratesFixtureStore(t *testing.T) {
 	}
 	// Every index of the new DDL is there, and the old expression indexes
 	// are not.
-	for _, ix := range append([]string{"idx_og_key_index_lookup", "idx_og_edges_to", "idx_wire_publish_debounce_entries_scope", "idx_choir_events_kind_updated_phase"}, objectgraph.ChoirEventRetireIndex, objectgraph.ChoirEventUpdatedIndex, "idx_og_objects_rec_claim") {
+	for _, ix := range append([]string{"idx_og_key_index_lookup", "idx_og_edges_to", "idx_wire_publish_debounce_entries_scope", "idx_choir_events_kind_updated_phase"}, objectgraph.ChoirEventRetireIndex, objectgraph.ChoirEventUpdatedIndex, objectgraph.ActorWakeOutboxRetireIndex, "idx_og_objects_rec_claim") {
 		if n := scalar[int](t, f.statePath, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = '`+ix+`'`); n != 1 {
 			t.Errorf("index %s missing", ix)
 		}

@@ -73,7 +73,7 @@ func projectAt(t *testing.T, s *Store, pos uint64, ops ...computerevent.Projecti
 	batch := computerevent.ProjectionBatch{Version: computerevent.ProjectionBatchV2, ProjectorVersion: computerevent.ProjectorVersionV2,
 		ComputerID: "computer-event-table", EventID: fmt.Sprintf("event-%d", pos), Ops: ops}
 	pb := s.newPartitionBatch(false)
-	if err := projectBatch(ctx, tx, batch, pos, nil, nil, pb); err != nil {
+	if err := projectBatch(ctx, tx, batch, pos, time.Time{}, nil, nil, pb); err != nil {
 		t.Fatalf("project at %d: %v", pos, err)
 	}
 	if err := pb.flush(ctx); err != nil {

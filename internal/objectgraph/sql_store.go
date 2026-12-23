@@ -71,6 +71,14 @@ const ChoirEventUpdatedIndex = "idx_og_objects_choir_event_updated"
 // only the headers of its own rows and never a body.
 const ChoirEventRetireIndex = "idx_og_objects_choir_event_retire"
 
+// ActorWakeOutboxRetireIndex is the partial index actor wake outbox retirement
+// reads (store/actor_wake_retire.go): updated_at and canonical_id of the
+// choir.actor_wake_outbox rows, so a bounded select ordered by
+// (updated_at, canonical_id) reads its rows in order without a sort. The
+// select must carry the literal predicate object_kind =
+// 'choir.actor_wake_outbox' for the planner to use it. It is in objectIndexes.
+const ActorWakeOutboxRetireIndex = "idx_og_objects_actor_wake_outbox_updated"
+
 // ChoirEventKindSQL is a choir.event row's kind (metadata "kind"), or NULL
 // when the metadata is not JSON: the expression of og_objects.event_kind.
 const ChoirEventKindSQL = `CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.kind') END`
@@ -212,6 +220,7 @@ func objectIndexes() []string {
 		fmt.Sprintf("%s ON og_objects(object_kind, owner_id, %s, updated_at, canonical_id) WHERE %s IS NOT NULL", recordClaimIndex, recordClaimColumn, recordClaimColumn),
 		ChoirEventUpdatedIndex+" ON og_objects(updated_at) WHERE object_kind = 'choir.event'",
 		ChoirEventRetireIndex+" ON og_objects(event_kind, updated_at, event_phase) WHERE object_kind = 'choir.event'",
+		ActorWakeOutboxRetireIndex+" ON og_objects(updated_at, canonical_id) WHERE object_kind = 'choir.actor_wake_outbox'",
 	)
 }
 

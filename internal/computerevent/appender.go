@@ -336,10 +336,11 @@ func (a *ComputerEventAppender) HeadsAligned(ctx context.Context) error {
 // state no longer accepts it. It replaces a "did a recovery happen in this
 // append" trigger, which missed every other writer's head move.
 type batchGuard struct {
-	a       *ComputerEventAppender
-	payload []byte // the bytes dry-run: what finalize and replay read
-	seq     uint64 // local head sequence the last dry run validated against
-	known   bool   // the dry run reported a head (a projection without one never does)
+	a          *ComputerEventAppender
+	payload    []byte    // the bytes dry-run: what finalize and replay read
+	seq        uint64    // local head sequence the last dry run validated against
+	known      bool      // the dry run reported a head (a projection without one never does)
+	recordedAt time.Time // the prepared event's occurred_at for timestamp-guarded ops
 }
 
 // newBatchGuard is nil for anything but a projection batch, and when the
@@ -368,6 +369,17 @@ func (a *ComputerEventAppender) dryRunBatch(ctx context.Context, batch *Projecti
 	return 0, false, runner.DryRunProjectionBatch(ctx, a.computerID, batch)
 }
 
+// eventRecordedAt parses the prepared event's occurred_at; a missing,
+// malformed or zero timestamp returns the zero time so timestamp-guarded ops
+// refuse closed instead of bypassing their age check.
+func eventRecordedAt(event Event) time.Time {
+	at, err := time.Parse(time.RFC3339Nano, event.OccurredAt)
+	if err != nil || at.IsZero() {
+		return time.Time{}
+	}
+	return at.UTC()
+}
+
 // record notes the head a dry run just validated against.
 func (g *batchGuard) record(seq uint64, known bool) {
 	if g != nil {
@@ -394,7 +406,7 @@ func (g *batchGuard) check(ctx context.Context, local *Head, force bool) error {
 	if err != nil {
 		return batchRefused(fmt.Errorf("computer event appender: projection dry-run decode after the local head moved: %w", err))
 	}
-	seq, known, err := g.a.dryRunBatch(ctx, &batch)
+	seq, known, err := g.a.dryRunBatch(WithEventOccurredAt(ctx, g.recordedAt), &batch)
 	if err != nil {
 		return batchRefused(fmt.Errorf("computer event appender: projection dry-run refused batch after the local head moved since it was validated: %w", err))
 	}
@@ -653,14 +665,19 @@ func (a *ComputerEventAppender) AppendNewPayload(ctx context.Context, event Even
 	if err != nil {
 		return Receipt{}, "", fmt.Errorf("computer event appender: compute payload pin intent: %w", err)
 	}
+	recordedAt := eventRecordedAt(event)
 	var guard *batchGuard
 	if strings.TrimSpace(mediaType) == ProjectionBatchMediaType {
+		batch, derr := DecodeProjectionBatch(payload)
+		if derr != nil {
+			return Receipt{}, "", batchRefused(fmt.Errorf("computer event appender: projection dry-run decode: %w", derr))
+		}
+		if derr := ValidateProjectionBatchRecordedAt(&batch, recordedAt); derr != nil {
+			return Receipt{}, "", batchRefused(fmt.Errorf("computer event appender: projection batch event time: %w", derr))
+		}
 		if guard = a.newBatchGuard(mediaType, payload); guard != nil {
-			batch, derr := DecodeProjectionBatch(payload)
-			if derr != nil {
-				return Receipt{}, "", batchRefused(fmt.Errorf("computer event appender: projection dry-run decode: %w", derr))
-			}
-			seq, known, derr := a.dryRunBatch(ctx, &batch)
+			guard.recordedAt = recordedAt
+			seq, known, derr := a.dryRunBatch(WithEventOccurredAt(ctx, recordedAt), &batch)
 			if derr != nil {
 				return Receipt{}, "", batchRefused(fmt.Errorf("computer event appender: projection dry-run refused batch: %w", derr))
 			}
@@ -735,18 +752,29 @@ func (a *ComputerEventAppender) AppendNewPrivatePayload(ctx context.Context, eve
 	}
 	// The store dry-ran this batch before sealing and says against which local
 	// head (the context value); check compares it under the mutex.
+	recordedAt := eventRecordedAt(event)
 	guard := a.newBatchGuard(mediaType, plaintext)
+	if guard != nil {
+		guard.recordedAt = recordedAt
+	}
+	var decoded *ProjectionBatch
+	if strings.TrimSpace(mediaType) == ProjectionBatchMediaType {
+		batch, derr := DecodeProjectionBatch(plaintext)
+		if derr != nil {
+			return Receipt{}, "", batchRefused(fmt.Errorf("computer event appender: projection dry-run decode: %w", derr))
+		}
+		if derr := ValidateProjectionBatchRecordedAt(&batch, recordedAt); derr != nil {
+			return Receipt{}, "", batchRefused(fmt.Errorf("computer event appender: projection batch event time: %w", derr))
+		}
+		decoded = &batch
+	}
 	if seq, ok := validatedHeadFrom(ctx); ok && guard != nil {
 		guard.record(seq, true)
 	} else if guard != nil {
 		// The caller did not validate the batch (a direct append: no leader
 		// adjacency to make an outside dry run worth it): validate it here,
 		// once, under the mutex, against the head it will be appended on.
-		batch, derr := DecodeProjectionBatch(plaintext)
-		if derr != nil {
-			return Receipt{}, "", batchRefused(fmt.Errorf("computer event appender: projection dry-run decode: %w", derr))
-		}
-		seq, known, derr := a.dryRunBatch(ctx, &batch)
+		seq, known, derr := a.dryRunBatch(WithEventOccurredAt(ctx, recordedAt), decoded)
 		if derr != nil {
 			return Receipt{}, "", batchRefused(fmt.Errorf("computer event appender: projection dry-run refused batch: %w", derr))
 		}
@@ -770,8 +798,11 @@ func (a *ComputerEventAppender) AppendNewPrivatePayload(ctx context.Context, eve
 		if err != nil {
 			return Receipt{}, "", batchRefused(fmt.Errorf("computer event appender: sealed batch decode: %w", err))
 		}
+		if err := ValidateProjectionBatchRecordedAt(&batch, recordedAt); err != nil {
+			return Receipt{}, "", batchRefused(fmt.Errorf("computer event appender: sealed batch event time: %w", err))
+		}
 		if guard != nil {
-			seq, known, err := a.dryRunBatch(ctx, &batch)
+			seq, known, err := a.dryRunBatch(WithEventOccurredAt(ctx, recordedAt), &batch)
 			if err != nil {
 				return Receipt{}, "", batchRefused(fmt.Errorf("computer event appender: projection dry-run refused sealed batch: %w", err))
 			}
@@ -1031,6 +1062,19 @@ func (a *ComputerEventAppender) appendLockedInner(ctx context.Context, event Eve
 	}
 	if event.RequestCommitment != requestCommitment {
 		return Receipt{}, fmt.Errorf("computer event appender: request commitment mismatch")
+	}
+	// Re-check timestamp-guarded projection ops against this event's occurred_at
+	// right before the canonical CAS: an op inside the retention window or with
+	// a missing/zero event timestamp must be refused before it can be sealed
+	// onto the tape and poison every finalize/replay.
+	if guard != nil {
+		batch, derr := DecodeProjectionBatch(guard.payload)
+		if derr != nil {
+			return Receipt{}, batchRefused(fmt.Errorf("computer event appender: projection pre-CAS decode: %w", derr))
+		}
+		if derr := ValidateProjectionBatchRecordedAt(&batch, eventRecordedAt(event)); derr != nil {
+			return Receipt{}, batchRefused(fmt.Errorf("computer event appender: projection pre-CAS event time: %w", derr))
+		}
 	}
 	var platformHead *Head
 	if bound != nil {
