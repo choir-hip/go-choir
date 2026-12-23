@@ -59,6 +59,9 @@ const (
 	editorialImageMatchMinScore = 0.70
 	editorialImageSearchMax     = 12
 	editorialImageSearchDefault = 6
+	// Fewer vetted Commons hits than this and the search also asks Wikidata
+	// P18, so a thin or busy Commons answer still leaves choices.
+	editorialWikidataFallbackMin = 3
 
 	// Strict corpusd-side bounds on editorial image request fields.
 	editorialMaxQueryRunes     = 2048
@@ -107,7 +110,10 @@ type ImageSearchResult struct {
 	Candidates     []ImageSearchCandidate `json:"candidates"`
 	CorpusHits     int                    `json:"corpus_hits"`
 	CommonsHits    int                    `json:"commons_hits"`
+	WikidataHits   int                    `json:"wikidata_hits,omitempty"`
 	RejectedRights int                    `json:"rejected_rights"`
+	CirrusBusy     bool                   `json:"cirrus_busy,omitempty"`
+	FallbackUsed   bool                   `json:"fallback_used,omitempty"`
 	Note           string                 `json:"note,omitempty"`
 	CommonsNote    string                 `json:"commons_note,omitempty"`
 }
@@ -275,21 +281,34 @@ func editorialSearchTerms(text string) []string {
 	return out
 }
 
-func (s *Service) searchCommonsImages(ctx context.Context, queryText string, entities []string, limit int) ([]ImageSearchCandidate, int, string) {
+type commonsSearchOutcome struct {
+	candidates     []ImageSearchCandidate
+	rejectedRights int
+	note           string
+	cirrusBusy     bool
+	queryFallback  bool
+	backoff        bool
+}
+
+func (s *Service) searchCommonsImages(ctx context.Context, terms []string, limit int) commonsSearchOutcome {
+	var out commonsSearchOutcome
 	if s.wikimedia == nil {
-		return nil, 0, "Wikimedia Commons is not configured"
+		out.note = "Wikimedia Commons is not configured"
+		return out
 	}
-	terms := wikimediaQueryTerms(ImageSubject{Title: queryText, Description: strings.Join(entities, " ")})
 	if len(terms) == 0 {
-		return nil, 0, "no distinctive search terms"
+		out.note = "no distinctive search terms"
+		return out
 	}
-	pages, err := s.wikimedia.search(ctx, terms)
+	searched, err := s.wikimedia.searchOutcome(ctx, terms)
+	out.cirrusBusy, out.queryFallback = searched.cirrusBusy, searched.queryFallback
 	if err != nil {
-		return nil, 0, "Wikimedia Commons search unavailable: " + err.Error()
+		out.note = "Wikimedia Commons search unavailable: " + err.Error()
+		out.backoff = errors.Is(err, errWikimediaBackoff)
+		return out
 	}
+	pages := searched.pages
 	sortWikimediaPages(pages)
-	var out []ImageSearchCandidate
-	rejectedRights := 0
 	for _, page := range pages {
 		if len(page.ImageInfo) == 0 {
 			continue
@@ -297,43 +316,47 @@ func (s *Service) searchCommonsImages(ctx context.Context, queryText string, ent
 		cand, reason, ok := acceptWikimediaCandidateChecked(page.Title, page.ImageInfo[0], terms, false, page.categoryTitles()...)
 		if !ok {
 			if reason == "rights" {
-				rejectedRights++
+				out.rejectedRights++
 			}
 			continue
 		}
-		title := strings.TrimSpace(strings.TrimPrefix(page.Title, "File:"))
-		if title == "" {
-			title = cand.title
-		}
-		info := page.ImageInfo[0]
-		candidate := ImageSearchCandidate{
-			CandidateID:  "commons:" + page.Title,
-			Source:       "commons",
-			CommonsTitle: page.Title,
-			Title:        title,
-			Description:  cand.description,
-			Caption:      firstNonEmpty(cand.description, title),
-			Alt:          cand.alt,
-			Width:        info.Width,
-			Height:       info.Height,
-			Rights:       cand.rights.Kind,
-			License:      cand.rights.License,
-			LicenseURL:   cand.rights.LicenseURL,
-			Attribution:  cand.rights.Attribution,
-			Creator:      cand.rights.Creator,
-			SourceURL:    cand.rights.SourceURL,
-		}
-		var corpusID string
-		if err := s.store.corpus().QueryRowContext(ctx, `SELECT image_id FROM image_corpus_items
-			WHERE NOT tombstone AND source_url=? ORDER BY image_id LIMIT 1`, cand.rights.SourceURL).Scan(&corpusID); err == nil {
-			candidate.InCorpus, candidate.CorpusImageID = true, corpusID
-		}
-		out = append(out, candidate)
-		if len(out) >= limit {
+		out.candidates = append(out.candidates, s.commonsSearchCandidate(ctx, page, cand))
+		if len(out.candidates) >= limit {
 			break
 		}
 	}
-	return out, rejectedRights, ""
+	return out
+}
+
+func (s *Service) commonsSearchCandidate(ctx context.Context, page wikimediaPage, cand wikimediaCandidate) ImageSearchCandidate {
+	title := strings.TrimSpace(strings.TrimPrefix(page.Title, "File:"))
+	if title == "" {
+		title = cand.title
+	}
+	info := page.ImageInfo[0]
+	candidate := ImageSearchCandidate{
+		CandidateID:  "commons:" + page.Title,
+		Source:       "commons",
+		CommonsTitle: page.Title,
+		Title:        title,
+		Description:  cand.description,
+		Caption:      firstNonEmpty(cand.description, title),
+		Alt:          cand.alt,
+		Width:        info.Width,
+		Height:       info.Height,
+		Rights:       cand.rights.Kind,
+		License:      cand.rights.License,
+		LicenseURL:   cand.rights.LicenseURL,
+		Attribution:  cand.rights.Attribution,
+		Creator:      cand.rights.Creator,
+		SourceURL:    cand.rights.SourceURL,
+	}
+	var corpusID string
+	if err := s.store.corpus().QueryRowContext(ctx, `SELECT image_id FROM image_corpus_items
+		WHERE NOT tombstone AND source_url=? ORDER BY image_id LIMIT 1`, cand.rights.SourceURL).Scan(&corpusID); err == nil {
+		candidate.InCorpus, candidate.CorpusImageID = true, corpusID
+	}
+	return candidate
 }
 
 func sortWikimediaPages(pages []wikimediaPage) {
@@ -432,20 +455,46 @@ func (s *Service) SearchEditorialImages(ctx context.Context, req ImageSearchRequ
 		notes = append(notes, semNote)
 	}
 	result.CorpusHits = len(corpus)
-	commons, rejected, commonsNote := s.searchCommonsImages(ctx, req.Query, req.Entities, limit)
-	result.RejectedRights = rejected
-	result.CommonsHits = len(commons)
-	result.CommonsNote = commonsNote
-	result.Candidates = mergeEditorialCandidates(corpus, commons, limit)
+	terms := wikimediaQueryTerms(ImageSubject{Title: req.Query, Description: strings.Join(req.Entities, " ")})
+	commons := s.searchCommonsImages(ctx, terms, limit)
+	result.RejectedRights = commons.rejectedRights
+	result.CommonsHits = len(commons.candidates)
+	result.CommonsNote = commons.note
+	result.CirrusBusy = commons.cirrusBusy
+	fallbackUsed := commons.queryFallback
+	allCommons := commons.candidates
+	// Commons CirrusSearch busy, or too few vetted Commons hits, falls back to
+	// Wikidata wbsearchentities -> P18 -> Commons fileInfo with the same
+	// rights/dimension/AI gates. A provider HTTP 429/503 backoff is not
+	// bypassed by this fallback.
+	if !commons.backoff && len(terms) > 0 &&
+		(commons.cirrusBusy || len(commons.candidates) < min(editorialWikidataFallbackMin, limit)) {
+		fallbackUsed = true
+		wikidata, rejected, wdErr := s.searchWikidataEditorialImages(ctx, req.Query, req.Entities, terms, limit, allCommons)
+		if wdErr != nil {
+			if !errors.Is(wdErr, errWikimediaBackoff) {
+				log.Printf("corpusd: wikidata image fallback unavailable: %v", wdErr)
+			}
+			if result.CommonsNote == "" {
+				result.CommonsNote = "Wikidata image fallback unavailable: " + wdErr.Error()
+			}
+		}
+		result.WikidataHits = len(wikidata)
+		result.RejectedRights += rejected
+		allCommons = append(allCommons, wikidata...)
+	}
+	result.FallbackUsed = fallbackUsed
+	result.Candidates = mergeEditorialCandidates(corpus, allCommons, limit)
 	if len(notes) > 0 {
 		result.Note = strings.Join(notes, "; ")
 	}
 	if result.Candidates == nil {
 		result.Candidates = []ImageSearchCandidate{}
 	}
-	log.Printf("corpusd: image search owner=%s computer=%s query=%q corpus_hits=%d commons_hits=%d rejected_rights=%d returned=%d notes=%q",
+	log.Printf("corpusd: image search owner=%s computer=%s query=%q corpus_hits=%d commons_hits=%d wikidata_hits=%d rejected_rights=%d returned=%d cirrus_busy=%t fallback_used=%t notes=%q",
 		req.OwnerID, req.ComputerID, clipLogText(req.Query, 160),
-		result.CorpusHits, result.CommonsHits, result.RejectedRights, len(result.Candidates), result.CommonsNote)
+		result.CorpusHits, result.CommonsHits, result.WikidataHits, result.RejectedRights,
+		len(result.Candidates), result.CirrusBusy, result.FallbackUsed, result.CommonsNote)
 	return result, nil
 }
 

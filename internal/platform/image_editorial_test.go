@@ -174,6 +174,13 @@ func newEditorialFixture(t *testing.T) *vecFixture {
 	f.svc.relationTier = func(computerID string) (bool, error) {
 		return computerID == editorialTestComputer, nil
 	}
+	// Editorial searches fall back to Wikidata; point every test at a local
+	// empty server so no test reaches the live Wikidata API.
+	wd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"search": []any{}, "entities": map[string]any{}})
+	}))
+	t.Cleanup(wd.Close)
+	f.svc.wikidataBase = wd.URL + "/wd/api.php"
 	if err := f.svc.StartImageCorpus(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
