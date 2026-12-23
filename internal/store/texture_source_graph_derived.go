@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/texturedoc"
@@ -36,10 +37,29 @@ import (
 // and keeps the version 1 path; a reader that meets a version it does not
 // know fails, never answers an empty set. TestProjectedSourceSetVersion1IsFrozen
 // pins version 1 with literal ids.
+//
+// Version 2 is the backfill marker, stamped on a historical revision whose
+// rows are to be retired:
+//
+//	"source_set": {"form": "projected", "version": 2, "run_id": "<run, may be empty>"}
+//
+// It invokes the same frozen version 1 projection (run_id is empty when the
+// rows carried no created_run_id). Unlike version 1, under which surviving
+// rows win, version 2 is AUTHORITATIVE: the readers derive from the revision
+// and ignore any rows still stored for it, so a partly finished cleanup cannot
+// change what is read. A writer of version 2 must therefore first prove the
+// projection equals the rows it retires. Version 2 is honoured only for a
+// revision of a computer (as version 1 is). Nothing writes version 2 yet.
+//
+// A marker on a computer's revision that is neither a valid version 1 nor a
+// valid version 2 marker fails every reader before any row is read: it may
+// stand on a revision whose rows were retired, and leftover rows are not its
+// set.
 const (
 	textureSourceSetMarkerKey = "source_set"
 	textureSourceSetForm      = "projected"
 	textureSourceSetVersion1  = 1
+	textureSourceSetVersion2  = 2
 )
 
 // textureSourceSetMarker is the marker a revision object carries.
@@ -72,19 +92,52 @@ func (e *TextureSourceSetError) Error() string {
 // not found, is not of a computer, is of another document, or has no marker is
 // not derived (its rows are read, as before). A marker that is malformed or
 // of an unknown version, a revision that cannot be read, and any other failure
-// are errors, never an empty set.
+// are errors, never an empty set. Readers call it when a revision has no rows,
+// for either marker version.
 func (s *Store) derivedTextureSourceSet(ctx context.Context, ownerID, computerID, docID, revisionID string) (TextureSourceGraphWriteSet, bool, error) {
-	ownerID, computerID, docID, revisionID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID), strings.TrimSpace(docID), strings.TrimSpace(revisionID)
+	return s.readTextureSourceSet(ctx, ownerID, computerID, docID, revisionID, false)
+}
+
+// authoritativeTextureSourceSet returns the derived set of a revision that
+// carries a version 2 marker, and whether it does. Readers call it BEFORE they
+// look at rows: when it answers true the rows of the revision are not read.
+// An unmarked, version 1 or absent revision answers false with no error, and
+// its readers behave as before. A malformed or unknown marker, and a version 2
+// revision that cannot be projected, are errors, never a fallback to rows.
+func (s *Store) authoritativeTextureSourceSet(ctx context.Context, ownerID, computerID, docID, revisionID string) (TextureSourceGraphWriteSet, bool, error) {
+	return s.readTextureSourceSet(ctx, ownerID, computerID, docID, revisionID, true)
+}
+
+func (s *Store) readTextureSourceSet(ctx context.Context, ownerID, computerID, docID, revisionID string, authoritativeOnly bool) (TextureSourceGraphWriteSet, bool, error) {
+	obj, err := s.textureSourceSetRevisionObject(ctx, ownerID, computerID, revisionID)
+	if err != nil || obj == nil {
+		return TextureSourceGraphWriteSet{}, false, err
+	}
+	return textureSourceSetFromRevisionObject(*obj, docID, revisionID, authoritativeOnly)
+}
+
+// textureSourceSetRevisionObject reads the revision object that may carry a
+// marker: nil for an owner-level read or a revision that is not found.
+func (s *Store) textureSourceSetRevisionObject(ctx context.Context, ownerID, computerID, revisionID string) (*objectgraph.Object, error) {
+	ownerID, computerID, revisionID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID), strings.TrimSpace(revisionID)
 	if computerID == "" || revisionID == "" {
-		return TextureSourceGraphWriteSet{}, false, nil
+		return nil, nil
 	}
 	obj, err := s.lifecycleGetObject(objectgraph.WithCustodianReader(ctx, ogKindTexRev), ogKindTexRev, ownerID, computerID, revisionID)
 	if errors.Is(err, ErrNotFound) {
-		return TextureSourceGraphWriteSet{}, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return TextureSourceGraphWriteSet{}, false, fmt.Errorf("read revision %s for its source set: %w", revisionID, err)
+		return nil, fmt.Errorf("read revision %s for its source set: %w", revisionID, err)
 	}
+	return &obj, nil
+}
+
+// textureSourceSetFromRevisionObject judges the marker of a revision object
+// already read, and derives its set as derivedTextureSourceSet (or, with
+// authoritativeOnly, authoritativeTextureSourceSet) says.
+func textureSourceSetFromRevisionObject(obj objectgraph.Object, docID, revisionID string, authoritativeOnly bool) (TextureSourceGraphWriteSet, bool, error) {
+	docID, revisionID = strings.TrimSpace(docID), strings.TrimSpace(revisionID)
 	// A legacy revision object may carry no metadata, or none that is a JSON
 	// object: it has no marker (nothing read this metadata before).
 	var meta map[string]json.RawMessage
@@ -96,18 +149,31 @@ func (s *Store) derivedTextureSourceSet(ctx context.Context, ownerID, computerID
 		return TextureSourceGraphWriteSet{}, false, nil
 	}
 	var marker struct {
-		Form    string `json:"form"`
-		Version int    `json:"version"`
-		RunID   string `json:"run_id"`
+		Form    string          `json:"form"`
+		Version int             `json:"version"`
+		RawRun  json.RawMessage `json:"run_id"`
+		RunID   string          `json:"-"`
 	}
-	if err := json.Unmarshal(rawMarker, &marker); err != nil {
-		return TextureSourceGraphWriteSet{}, true, fmt.Errorf("revision %s has a malformed %s marker: %w", revisionID, textureSourceSetMarkerKey, err)
+	err := json.Unmarshal(rawMarker, &marker)
+	// run_id is absent or a string: decoding null into a string is silent.
+	if err == nil && marker.RawRun != nil {
+		if marker.RawRun[0] != '"' {
+			err = errors.New("run_id is not a string")
+		} else {
+			err = json.Unmarshal(marker.RawRun, &marker.RunID)
+		}
 	}
-	if marker.Form != textureSourceSetForm || marker.Version != textureSourceSetVersion1 {
-		return TextureSourceGraphWriteSet{}, true, fmt.Errorf("revision %s carries source_set form %q version %d, which this reader does not know", revisionID, marker.Form, marker.Version)
+	if err != nil {
+		return TextureSourceGraphWriteSet{}, false, fmt.Errorf("revision %s has a malformed %s marker: %w", revisionID, textureSourceSetMarkerKey, err)
 	}
-	if strings.TrimSpace(marker.RunID) == "" {
-		return TextureSourceGraphWriteSet{}, true, fmt.Errorf("revision %s is marked source_set projected without its run id", revisionID)
+	if marker.Form != textureSourceSetForm || (marker.Version != textureSourceSetVersion1 && marker.Version != textureSourceSetVersion2) {
+		return TextureSourceGraphWriteSet{}, false, fmt.Errorf("revision %s carries source_set form %q version %d, which this reader does not know", revisionID, marker.Form, marker.Version)
+	}
+	if marker.Version == textureSourceSetVersion1 && strings.TrimSpace(marker.RunID) == "" {
+		return TextureSourceGraphWriteSet{}, false, fmt.Errorf("revision %s is marked source_set projected without its run id", revisionID)
+	}
+	if authoritativeOnly && marker.Version != textureSourceSetVersion2 {
+		return TextureSourceGraphWriteSet{}, false, nil
 	}
 	rev, err := decodeLifecycleObject[types.Revision](obj)
 	if err != nil {
@@ -191,6 +257,20 @@ func textureTurnProjectSourceSet(rev types.Revision, runID string) (TextureSourc
 	}})
 	sort.Stable(byKey{keys: refKeys, swap: func(i, j int) { set.SourceRefs[i], set.SourceRefs[j] = set.SourceRefs[j], set.SourceRefs[i] }})
 	return set, nil
+}
+
+// textureSourceSetInputsUnchanged reports whether two revision object bodies
+// give textureTurnProjectSourceSet the same inputs, so that a marker on the
+// first still describes the second. A body that cannot be decoded does not.
+func textureSourceSetInputsUnchanged(storedBody, nextBody []byte) bool {
+	var a, b types.Revision
+	if json.Unmarshal(storedBody, &a) != nil || json.Unmarshal(nextBody, &b) != nil {
+		return false
+	}
+	return a.OwnerID == b.OwnerID && a.ComputerID == b.ComputerID && a.DocID == b.DocID &&
+		a.RevisionID == b.RevisionID && a.ParentRevisionID == b.ParentRevisionID &&
+		a.CreatedAt.Format(time.RFC3339Nano) == b.CreatedAt.Format(time.RFC3339Nano) &&
+		bytes.Equal(a.BodyDoc, b.BodyDoc) && bytes.Equal(a.SourceEntities, b.SourceEntities)
 }
 
 // byKey sorts a slice by precomputed keys (one hash per record, not one per

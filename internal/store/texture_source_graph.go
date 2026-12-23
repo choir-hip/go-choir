@@ -150,6 +150,40 @@ func (s *Store) ListTextureSourceEntitiesForRefsByScope(ctx context.Context, own
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
 	out := make([]TextureSourceEntityGraphRecord, 0, len(refs))
 	seen := make(map[string]bool, len(refs))
+	// A version 2 revision answers only its own refs: every ref asked for must
+	// be one of its projection, pinning the entity that projected ref pins.
+	// Leftover rows are not read.
+	set, authoritative, err := s.authoritativeTextureSourceSet(ctx, ownerID, computerID, docID, revisionID)
+	if err != nil {
+		return nil, false, err
+	}
+	if authoritative {
+		projected := make(map[string]TextureSourceEntityGraphRecord, len(set.SourceEntities))
+		for _, e := range set.SourceEntities {
+			projected[entityVersionKey(e.CanonicalID, e.VersionID)] = e
+		}
+		projectedRefs := make(map[string]TextureSourceRefGraphRecord, len(set.SourceRefs))
+		for _, r := range set.SourceRefs {
+			projectedRefs[r.CanonicalID+"\x00"+r.VersionID] = r
+		}
+		for _, ref := range refs {
+			key := entityVersionKey(ref.SourceEntityCanonicalID, ref.SourceEntityVersionID)
+			own, member := projectedRefs[ref.CanonicalID+"\x00"+ref.VersionID]
+			if !member || entityVersionKey(own.SourceEntityCanonicalID, own.SourceEntityVersionID) != key {
+				return nil, false, fmt.Errorf("revision %s: ref %s is not a ref of its source set", revisionID, ref.CanonicalID)
+			}
+			if seen[key] {
+				continue
+			}
+			e, found := projected[key]
+			if !found {
+				return nil, false, fmt.Errorf("revision %s: ref %s pins a source entity outside its source set", revisionID, ref.CanonicalID)
+			}
+			seen[key] = true
+			out = append(out, e)
+		}
+		return out, false, nil
+	}
 	var derivedEntities map[string]TextureSourceEntityGraphRecord
 	derivedTried := false
 	for _, ref := range refs {
@@ -275,7 +309,51 @@ func (s *Store) ListTextureSourceGraphForRevisionsByScope(ctx context.Context, o
 		return out, nil
 	}
 
-	refsByRevision, err := s.listTextureSourceRefsForRevisions(ctx, ownerID, computerID, docID, ids)
+	// One revision whose marker cannot be honoured must not hide the sets of
+	// the others: its error is reported by revision, never read as an empty set.
+	var failed *TextureSourceSetError
+	fail := func(revisionID string, err error) {
+		if failed == nil {
+			failed = &TextureSourceSetError{Revisions: map[string]error{}}
+		}
+		failed.Revisions[revisionID] = err
+		// Not an empty set: the revision is absent from the result, so a
+		// caller cannot read its failure as "no sources".
+		delete(out, revisionID)
+	}
+	// Version 2 revisions are settled first, from their bodies: no row, theirs
+	// left over or another's, is added to them.
+	rowIDs := make([]string, 0, len(ids))
+	// Each revision object is read once per call: the derived fallback below
+	// judges the one read here.
+	revisionObjects := make(map[string]*objectgraph.Object, len(ids))
+	for _, revisionID := range ids {
+		var set TextureSourceGraphWriteSet
+		var authoritative bool
+		obj, err := s.textureSourceSetRevisionObject(ctx, ownerID, computerID, revisionID)
+		if err == nil && obj != nil {
+			revisionObjects[revisionID] = obj
+			set, authoritative, err = textureSourceSetFromRevisionObject(*obj, docID, revisionID, true)
+		}
+		switch {
+		case err != nil:
+			fail(revisionID, err)
+		case authoritative:
+			out[revisionID] = set
+		default:
+			rowIDs = append(rowIDs, revisionID)
+			continue
+		}
+		delete(wanted, revisionID)
+	}
+	if len(rowIDs) == 0 {
+		if failed != nil {
+			return out, failed
+		}
+		return out, nil
+	}
+
+	refsByRevision, err := s.listTextureSourceRefsForRevisions(ctx, ownerID, computerID, docID, rowIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -322,24 +400,17 @@ func (s *Store) ListTextureSourceGraphForRevisionsByScope(ctx context.Context, o
 		}
 	}
 	// A revision with no rows at all may be of the derived form: its set is
-	// in its own body. (A revision with any row is of the old form.) One
-	// revision whose marker cannot be honoured must not hide the sets of the
-	// others: its error is reported by revision, never read as an empty set.
-	var failed *TextureSourceSetError
-	for _, revisionID := range ids {
+	// in its own body. (A revision with any row, and not version 2, is read as
+	// the old form.)
+	for _, revisionID := range rowIDs {
 		set := out[revisionID]
-		if len(set.SourceRefs) != 0 || len(set.SourceEntities) != 0 {
+		obj := revisionObjects[revisionID]
+		if obj == nil || len(set.SourceRefs) != 0 || len(set.SourceEntities) != 0 {
 			continue
 		}
-		derived, isDerived, err := s.derivedTextureSourceSet(ctx, ownerID, computerID, docID, revisionID)
+		derived, isDerived, err := textureSourceSetFromRevisionObject(*obj, docID, revisionID, false)
 		if err != nil {
-			if failed == nil {
-				failed = &TextureSourceSetError{Revisions: map[string]error{}}
-			}
-			failed.Revisions[revisionID] = err
-			// Not an empty set: the revision is absent from the result, so a
-			// caller cannot read its failure as "no sources".
-			delete(out, revisionID)
+			fail(revisionID, err)
 			continue
 		}
 		if isDerived {

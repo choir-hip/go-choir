@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -2554,9 +2555,18 @@ func (s *Store) CreateTextureRevisionOG(ctx context.Context, rec types.Revision)
 		"created_at":         rec.CreatedAt.UTC().Format(time.RFC3339Nano),
 	}
 
-	obj, err := s.ogPut(ctx, ogKindTexRev, rec.OwnerID, rec.RevisionID, rec, metadata, now)
-	if err != nil {
-		return err
+	// A conflict means the stored object changed after it was read (a marker
+	// stamp, another write): read it again rather than overwrite it.
+	var obj objectgraph.Object
+	var err error
+	for attempt := 1; ; attempt++ {
+		obj, err = s.putTextureRevisionObject(ctx, rec, metadata, now)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, objectgraph.ErrConflict) || attempt == textureRevisionPutAttempts {
+			return err
+		}
 	}
 
 	// Write edge from revision to document.
@@ -2572,6 +2582,70 @@ func (s *Store) CreateTextureRevisionOG(ctx context.Context, rec types.Revision)
 		_ = s.ogPutEdge(ctx, obj.CanonicalID, parentID, ogEdgeRevParent, nil)
 	}
 	return nil
+}
+
+const textureRevisionPutAttempts = 4
+
+// putTextureRevisionObject writes rec's object over exactly the stored object
+// it read (or over none), or returns objectgraph.ErrConflict.
+//
+// The write replaces the object's metadata whole. A source_set marker on the
+// stored object says where its source set is read from, so it is carried over
+// (a marker stripped here would lose the set of a revision whose rows were
+// retired), but only while the inputs of the projection are unchanged: a
+// marker says nothing about another body.
+func (s *Store) putTextureRevisionObject(ctx context.Context, rec types.Revision, metadata map[string]any, now time.Time) (objectgraph.Object, error) {
+	if s.ogStore == nil {
+		return objectgraph.Object{}, fmt.Errorf("store: object graph not initialized")
+	}
+	if rec.OwnerID == "" || rec.RevisionID == "" {
+		return objectgraph.Object{}, fmt.Errorf("store: create object: owner_id and revision_id are required")
+	}
+	bodyJSON, err := json.Marshal(rec)
+	if err != nil {
+		return objectgraph.Object{}, fmt.Errorf("store: marshal body: %w", err)
+	}
+	id, err := objectgraph.BuildCanonicalID(ogKindTexRev, rec.OwnerID, objectgraph.StableSuffixFromKey(rec.RevisionID))
+	if err != nil {
+		return objectgraph.Object{}, fmt.Errorf("store: create object: %w", err)
+	}
+	condition := objectgraph.ObjectCondition{CanonicalID: id}
+	meta := maps.Clone(metadata)
+	existing, err := s.ogGetByIdentityKey(ctx, ogKindTexRev, rec.OwnerID, "", rec.RevisionID)
+	switch {
+	case errors.Is(err, objectgraph.ErrNotFound):
+	case err != nil:
+		return objectgraph.Object{}, fmt.Errorf("read revision %s before write: %w", rec.RevisionID, err)
+	default:
+		condition = objectgraph.ObjectCondition{CanonicalID: id, Exists: true,
+			ExpectedVersionID: existing.VersionID, ExpectedContentHash: existing.ContentHash,
+			AllowTombstone: existing.Tombstone}
+		var stored map[string]json.RawMessage
+		// Metadata that is not a JSON object carries no marker.
+		if json.Unmarshal(existing.Metadata, &stored) == nil {
+			if marker, ok := stored[textureSourceSetMarkerKey]; ok && textureSourceSetInputsUnchanged(existing.Body, bodyJSON) {
+				meta[textureSourceSetMarkerKey] = marker
+			}
+		}
+	}
+	metadataJSON, err := objectgraph.NormalizeMetadata(meta)
+	if err != nil {
+		return objectgraph.Object{}, fmt.Errorf("store: create object: %w", err)
+	}
+	obj := objectgraph.Object{
+		CanonicalID: id,
+		ObjectKind:  ogKindTexRev,
+		OwnerID:     rec.OwnerID,
+		ContentHash: objectgraph.ContentHash(ogKindTexRev, bodyJSON, metadataJSON),
+		Body:        bodyJSON,
+		Metadata:    metadataJSON,
+		CreatedAt:   now.UTC(),
+		UpdatedAt:   now.UTC(),
+	}
+	if err := s.ogStore.PutBatchConditional(ctx, []objectgraph.ObjectCondition{condition}, objectgraph.Batch{Objects: []objectgraph.Object{obj}}); err != nil {
+		return objectgraph.Object{}, fmt.Errorf("store: create object: %w", err)
+	}
+	return obj, nil
 }
 
 // GetTextureRevisionOG retrieves an unscoped texture revision by ID. The
@@ -3313,6 +3387,12 @@ func (s *Store) ListTextureSourceRefsByRevisionAndScopeOG(ctx context.Context, o
 		limit = 500
 	}
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	// A version 2 revision is read from its body alone; leftover rows are ignored.
+	if set, authoritative, err := s.authoritativeTextureSourceSet(ctx, ownerID, computerID, docID, revisionID); err != nil {
+		return nil, err
+	} else if authoritative {
+		return set.SourceRefs[:min(limit, len(set.SourceRefs))], nil
+	}
 	// One doc-scoped metadata scan covers the revision — no indexed
 	// texture_revision_id lookup exists; doc_id is the narrowest filter.
 	byRevision, err := s.listTextureSourceRefsForRevisions(ctx, ownerID, computerID, docID, []string{revisionID})

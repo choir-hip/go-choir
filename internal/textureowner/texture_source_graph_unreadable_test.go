@@ -56,7 +56,7 @@ func TestUnreadableSourceSetIsServedAsUnreadableNotAsSourceless(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), `DELETE FROM og_objects WHERE object_kind IN ('choir.source_ref','choir.source_entity')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(t.Context(), `UPDATE og_objects SET metadata = json_set(metadata, '$.source_set', json('{"form":"projected","version":2,"run_id":"run-x"}'))
+	if _, err := db.ExecContext(t.Context(), `UPDATE og_objects SET metadata = json_set(metadata, '$.source_set', json('{"form":"projected","version":3,"run_id":"run-x"}'))
 		WHERE object_kind = 'choir.texture_revision' AND json_extract(metadata, '$.revision_id') = ?`, revision.RevisionID); err != nil {
 		t.Fatal(err)
 	}

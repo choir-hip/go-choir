@@ -356,7 +356,7 @@ func TestMarkerErrorsAreNotEmptySets(t *testing.T) {
 		marker any
 		mutate func(t *testing.T, f *projectedFixture, rev types.Revision)
 	}{
-		"unknown version":   {marker: map[string]any{"form": "projected", "version": 2, "run_id": "run"}},
+		"unknown version":   {marker: map[string]any{"form": "projected", "version": 3, "run_id": "run"}},
 		"unknown form":      {marker: map[string]any{"form": "inherited", "version": 1, "run_id": "run"}},
 		"marker not object": {marker: "projected"},
 		"no run id":         {marker: map[string]any{"form": "projected", "version": 1}},
@@ -470,7 +470,7 @@ func TestOneBadMarkerDoesNotHideTheOtherRevisions(t *testing.T) {
 	r2 := f.commit(t, "rev-b2", "Two.", []texturedoc.SourceEntity{a}, []string{"src-a"})
 	r3, g3 := f.commitGraph(t, "rev-b3", "Three.", []texturedoc.SourceEntity{a}, []string{"src-a"})
 	want := map[string]sourceSetAnswers{r1.RevisionID: f.oracle(t, r1, g1), r3.RevisionID: f.oracle(t, r3, g3)}
-	f.setMarker(t, r2.RevisionID, map[string]any{"form": "projected", "version": 2, "run_id": "run"})
+	f.setMarker(t, r2.RevisionID, map[string]any{"form": "projected", "version": 3, "run_id": "run"})
 	batch, err := f.s.ListTextureSourceGraphForRevisionsByScope(context.Background(), st.OwnerID, st.ComputerID, st.InitialDocument.DocID,
 		[]string{r1.RevisionID, r2.RevisionID, r3.RevisionID})
 	var bad *TextureSourceSetError
@@ -961,10 +961,9 @@ func TestWriterRefusesOrUnmarksMissingIdentifiers(t *testing.T) {
 	}
 }
 
-// A revision with rows is old-form whatever its metadata says: rows win, by
-// design, over a malformed or unknown marker (nothing in the writer produces
-// that combination; a revision with no rows and such a marker is an error).
-func TestRowsWinOverAMalformedMarker(t *testing.T) {
+// An unknown marker may stand on a revision whose rows were retired, so rows
+// still stored beside it are not its set: every reader fails instead.
+func TestRowsDoNotAnswerForAMalformedMarker(t *testing.T) {
 	f := newProjectedFixture(t)
 	e := projectedEntity("src-a", "https://example.com/a")
 	e.Display.Title = "Research" // unsafe: rows are written whatever the writer's rule is
@@ -972,7 +971,10 @@ func TestRowsWinOverAMalformedMarker(t *testing.T) {
 	if f.revisionHasMarker(t, rev.RevisionID) {
 		t.Fatal("setup: the unsafe revision was marked")
 	}
-	want := f.oracle(t, rev, graph)
+	requireSizes(t, "rows before the marker", f.oracle(t, rev, graph), 1, 1)
 	f.setMarker(t, rev.RevisionID, map[string]any{"form": "projected", "version": 99})
-	requireSameJSON(t, "rows beside a malformed marker", f.answers(t, rev.RevisionID), want)
+	st := f.start
+	if got, err := f.s.ListTextureSourceRefsForRevisionByScope(context.Background(), st.OwnerID, st.ComputerID, st.InitialDocument.DocID, rev.RevisionID); err == nil {
+		t.Fatalf("rows beside an unknown marker read as %+v", got)
+	}
 }
