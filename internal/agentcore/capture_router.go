@@ -245,7 +245,75 @@ func matchingAttempt(attempts []CorroborationAttempt, lineage, eventID string, s
 	return found, ok
 }
 
+type routerDispositionLookup struct {
+	disp  types.CaptureDisposition
+	found bool
+	err   error
+}
+
+// prefetchRouterDispositions reads every member capture's disposition once
+// across the pass, concurrently but bounded (the read pool serializes SQLite
+// reads anyway; a handful of workers keeps one slow point read from gating
+// every event in sequence). The routing decision itself stays sequential and
+// still falls back to a direct read for any id not in the map.
+func (rt *Runtime) prefetchRouterDispositions(ctx context.Context, ownerID, computerID string, views []eventShadowView) map[string]routerDispositionLookup {
+	if rt == nil || rt.store == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, view := range views {
+		for _, m := range view.Members {
+			if m.Tentative {
+				continue
+			}
+			id := strings.TrimSpace(m.CaptureID)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make(map[string]routerDispositionLookup, len(ids))
+	var mu sync.Mutex
+	jobs := make(chan string, len(ids))
+	for _, id := range ids {
+		jobs <- id
+	}
+	close(jobs)
+	workers := min(8, len(ids))
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range jobs {
+				if err := ctx.Err(); err != nil {
+					mu.Lock()
+					out[id] = routerDispositionLookup{err: err}
+					mu.Unlock()
+					continue
+				}
+				disp, found, err := rt.store.CaptureDispositionOf(objectgraph.WithCustodianReader(ctx, "choir.capture_disposition"), ownerID, computerID, id)
+				mu.Lock()
+				out[id] = routerDispositionLookup{disp: disp, found: found, err: err}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
 func (rt *Runtime) evaluateCaptureRoute(ctx context.Context, ownerID, computerID string, view eventShadowView, counts routerPosteriorCounts, attempts []CorroborationAttempt, canSearch bool) (captureRouteDecision, error) {
+	return rt.evaluateCaptureRouteWithDispositions(ctx, ownerID, computerID, view, counts, attempts, canSearch, nil)
+}
+
+func (rt *Runtime) evaluateCaptureRouteWithDispositions(ctx context.Context, ownerID, computerID string, view eventShadowView, counts routerPosteriorCounts, attempts []CorroborationAttempt, canSearch bool, dispoCache map[string]routerDispositionLookup) (captureRouteDecision, error) {
 	d := captureRouteDecision{
 		EventID: view.EventID, Headline: strings.TrimSpace(view.Headline),
 		Origins: view.Origins, Members: view.Members, CountedMembers: view.CountedMembers,
@@ -265,9 +333,19 @@ func (rt *Runtime) evaluateCaptureRoute(ctx context.Context, ownerID, computerID
 		if _, done := dispo[id]; done {
 			continue
 		}
-		disp, found, err := rt.store.CaptureDispositionOf(objectgraph.WithCustodianReader(ctx, "choir.capture_disposition"), ownerID, computerID, id)
-		if err != nil {
-			return d, err
+		var disp types.CaptureDisposition
+		var found bool
+		if lookup, ok := dispoCache[id]; ok {
+			if lookup.err != nil {
+				return d, lookup.err
+			}
+			disp, found = lookup.disp, lookup.found
+		} else {
+			var err error
+			disp, found, err = rt.store.CaptureDispositionOf(objectgraph.WithCustodianReader(ctx, "choir.capture_disposition"), ownerID, computerID, id)
+			if err != nil {
+				return d, err
+			}
 		}
 		if !found {
 			continue
@@ -570,13 +648,92 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 	}()
 	canSearch := rt.searchClient() != nil
 	metaCache := map[string]routerCaptureMeta{}
+	dispoCache := rt.prefetchRouterDispositions(ctx, ownerID, computerID, combined)
+	localFold := rt.cloneRouterLearningFoldForBatch(ownerID, computerID, snapshot)
+	type pendingRouterLearning struct {
+		view     eventShadowView
+		forecast LearningRecord
+		outcome  LearningRecord
+	}
+	var pending []pendingRouterLearning
+	// flushPending commits the batched forecast+outcome pairs of the
+	// no-side-effect actions (park, attach_quiet) in one inbox commit. Those
+	// actions have no external effect, so writing their pair atomically keeps
+	// forecast-before-action and cuts the live store/tape write count from two
+	// per parked event to one per batch. A rejected record leaves its event
+	// queued for a later flush, as one-at-a-time writes did.
+	flushPending := func() {
+		if len(pending) == 0 {
+			return
+		}
+		items := pending
+		pending = nil
+		var recs []LearningRecord
+		var accepted []eventShadowView
+		for _, item := range items {
+			if strings.TrimSpace(item.forecast.DecisionID) == "" || strings.TrimSpace(item.outcome.DecisionID) == "" {
+				continue
+			}
+			failed := false
+			if rt.routerLearningWriteFail != nil {
+				if err := rt.routerLearningWriteFail(learningRecordID(item.forecast.DecisionID, item.forecast.Stroke)); err != nil {
+					log.Printf("capture router: forecast %s failed; action not performed: %v", item.forecast.DecisionID, err)
+					later := item.view
+					later.Fresh = false
+					rt.queueCaptureRouteRetry(ownerID, computerID, later)
+					failed = true
+				} else if err := rt.routerLearningWriteFail(learningRecordID(item.outcome.DecisionID, item.outcome.Stroke)); err != nil {
+					log.Printf("capture router: outcome %s not recorded: %v", item.outcome.DecisionID, err)
+					later := item.view
+					later.Fresh = false
+					rt.queueCaptureRouteRetry(ownerID, computerID, later)
+					failed = true
+				}
+			}
+			if failed {
+				continue
+			}
+			recs = append(recs, item.forecast, item.outcome)
+			accepted = append(accepted, item.view)
+		}
+		if len(recs) == 0 {
+			return
+		}
+		if err := rt.appendLearningRecords(ctx, ownerID, computerID, recs); err != nil {
+			log.Printf("capture router: commit %d batched learning records failed; leaving %d events for a later flush: %v", len(recs), len(accepted), err)
+			for _, view := range accepted {
+				later := view
+				later.Fresh = false
+				rt.queueCaptureRouteRetry(ownerID, computerID, later)
+			}
+		}
+	}
+	refreshFold := func() {
+		refreshed, rerr := rt.routerLearningSnapshot(ctx, ownerID, computerID)
+		if rerr != nil {
+			log.Printf("capture router: refresh learning fold failed; continuing with the committed copy: %v", rerr)
+			return
+		}
+		snapshot = refreshed
+		localFold = rt.cloneRouterLearningFoldForBatch(ownerID, computerID, snapshot)
+	}
+	flushAndRefresh := func() {
+		flushPending()
+		refreshFold()
+	}
 	// evaluate is false for a generation that needs nothing now: already
 	// settled, or unreadable and queued again.
 	evaluate := func(view eventShadowView) (captureRouteDecision, bool) {
-		if strings.TrimSpace(view.EventID) == "" || rt.routerEventDispositionTerminal(ctx, ownerID, computerID, view) {
+		if strings.TrimSpace(view.EventID) == "" {
 			return captureRouteDecision{}, false
 		}
-		decision, derr := rt.evaluateCaptureRoute(ctx, ownerID, computerID, view, snapshot.counts, snapshot.attempts, canSearch)
+		// A fresh generation's membership was just written under this guard;
+		// no outcome record can exist for it, so skip the write-pool point
+		// read that a retried or recovered view still needs.
+		if !view.Fresh && rt.routerEventDispositionTerminal(ctx, ownerID, computerID, view) {
+			return captureRouteDecision{}, false
+		}
+		decision, derr := rt.evaluateCaptureRouteWithDispositions(ctx, ownerID, computerID, view, snapshot.counts, snapshot.attempts, canSearch, dispoCache)
 		if derr != nil {
 			log.Printf("capture router: read capture disposition event=%s; leaving generation unsettled for a later flush: %v", view.EventID, derr)
 			rt.queueCaptureRouteRetry(ownerID, computerID, view)
@@ -592,7 +749,12 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 		if decision.Action == captureRouteSearch1Source {
 			later.SearchTries++
 		}
-		if decision.Action == captureRouteOpen || decision.Action == captureRouteFeed || decision.Action == captureRouteSearch1Source {
+		needsSideEffect := decision.Action == captureRouteOpen || decision.Action == captureRouteFeed || decision.Action == captureRouteSearch1Source
+		if needsSideEffect {
+			// Commit batched park/attach_quiet outcomes before a side-effecting
+			// action, so this action's own forecast sees the same committed
+			// fold every later pass would see.
+			flushAndRefresh()
 			visible, reason, retryable := rt.routerViewVisibility(ctx, view, metaCache)
 			if !visible {
 				if retryable {
@@ -604,11 +766,35 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 				decision.Reason = reason
 				decision.DeltaCaptureIDs = nil
 				decision.StoryDoc = ""
+				needsSideEffect = false
 			}
 		}
 		decision.DecisionID = routerDecisionID(view, decision)
 		decision.SourceID, decision.OriginRank, decision.LeadSeconds = routerDecisionTelemetry(decision)
 		rt.logCaptureRoute(view, decision)
+		if !needsSideEffect {
+			outcome := rt.performCaptureRoute(ctx, ownerID, computerID, view, decision, metaCache)
+			natural, discovered := viewOriginBreakdown(view)
+			if outcome.NaturalOrigins == 0 && outcome.SearchDiscoveredOrigins == 0 {
+				outcome.NaturalOrigins, outcome.SearchDiscoveredOrigins = natural, discovered
+			}
+			if outcome.NewOrigins == 0 {
+				outcome.NewOrigins = natural + discovered
+			}
+			if outcome.Verdict == "error" {
+				log.Printf("capture router: action %s event=%s failed; will retry on a later flush: %s", decision.Action, view.EventID, outcome.Error)
+				rt.queueCaptureRouteRetry(ownerID, computerID, later)
+				return true
+			}
+			acted[decision.Action]++
+			outcomeRec := routerOutcomeRecord(view, decision, outcome, 0)
+			pending = append(pending, pendingRouterLearning{
+				view: view, forecast: routerForecastRecord(view, decision), outcome: outcomeRec,
+			})
+			localFold.applyOutcome(outcomeRec)
+			snapshot.counts = localFold.counts
+			return true
+		}
 		if err := rt.recordRouterForecast(ctx, ownerID, computerID, view, decision); err != nil {
 			log.Printf("capture router: forecast %s failed; action not performed: %v", decision.DecisionID, err)
 			rt.queueCaptureRouteRetry(ownerID, computerID, later)
@@ -641,7 +827,8 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 		}
 		if err := rt.recordRouterOutcome(ctx, ownerID, computerID, view, decision, outcome, callMs); err != nil {
 			log.Printf("capture router: outcome %s not recorded: %v", decision.DecisionID, err)
-			rt.queueCaptureRouteRetry(ownerID, computerID, view)
+			later.Fresh = false
+			rt.queueCaptureRouteRetry(ownerID, computerID, later)
 			return true
 		}
 		refreshed, rerr := rt.routerLearningSnapshot(ctx, ownerID, computerID)
@@ -650,6 +837,7 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 			return false
 		}
 		snapshot = refreshed
+		localFold = rt.cloneRouterLearningFoldForBatch(ownerID, computerID, snapshot)
 		return true
 	}
 
@@ -664,11 +852,13 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 			continue
 		}
 		if !act(view, decision) {
+			flushPending()
 			requeue(combined[i+1:])
 			requeue(searches)
 			return nil
 		}
 	}
+	flushAndRefresh()
 	sort.SliceStable(searches, func(i, j int) bool {
 		a, b := searches[i], searches[j]
 		if a.SearchTries != b.SearchTries {
@@ -697,10 +887,12 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 			tried++
 		}
 		if !act(view, decision) {
+			flushPending()
 			requeue(searches[i+1:])
 			break
 		}
 	}
+	flushPending()
 	return deferred
 }
 
@@ -722,6 +914,9 @@ func (rt *Runtime) queueCaptureRouteRetry(ownerID, computerID string, view event
 		byEvent = map[string]eventShadowView{}
 		rt.routerRetry[key] = byEvent
 	}
+	// A requeued view is no longer guaranteed to be a fresh event generation,
+	// so the next pass must check routerEventDispositionTerminal before acting.
+	view.Fresh = false
 	byEvent[strings.TrimSpace(view.EventID)] = view
 }
 
@@ -882,10 +1077,7 @@ func (rt *Runtime) logCaptureRoute(view eventShadowView, d captureRouteDecision)
 		d.EventID, d.Action, total, d.Posteriors.P0, d.Posteriors.Ps, d.Posteriors.Pm, d.Posteriors.Pd, d.Posteriors.Pp, d.ExpectedUplift, extra)
 }
 
-func (rt *Runtime) recordRouterForecast(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision) error {
-	if strings.TrimSpace(d.DecisionID) == "" {
-		return nil
-	}
+func routerForecastRecord(view eventShadowView, d captureRouteDecision) LearningRecord {
 	prob := 0.5
 	summary := fmt.Sprintf("capture router %s event=%s origins=%d", d.Action, d.EventID, len(d.Origins))
 	switch d.Action {
@@ -896,7 +1088,7 @@ func (rt *Runtime) recordRouterForecast(ctx context.Context, ownerID, computerID
 	case captureRouteAttachQuiet, captureRoutePark:
 		prob = clamp01(d.Posteriors.P0)
 	}
-	rec := LearningRecord{
+	return LearningRecord{
 		Version:               types.LearningVersion,
 		DecisionID:            d.DecisionID,
 		Stroke:                types.LearningStrokeForecast,
@@ -922,17 +1114,17 @@ func (rt *Runtime) recordRouterForecast(ctx context.Context, ownerID, computerID
 			Pp:              d.Posteriors.Pp,
 		},
 	}
-	if err := rt.appendLearningRecord(ctx, ownerID, computerID, rec); err != nil {
-		return err
-	}
-	return nil
 }
 
-func (rt *Runtime) recordRouterOutcome(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, outcome LearningOutcome, callMs int64) error {
+func (rt *Runtime) recordRouterForecast(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision) error {
 	if strings.TrimSpace(d.DecisionID) == "" {
 		return nil
 	}
-	rec := LearningRecord{
+	return rt.appendLearningRecord(ctx, ownerID, computerID, routerForecastRecord(view, d))
+}
+
+func routerOutcomeRecord(view eventShadowView, d captureRouteDecision, outcome LearningOutcome, callMs int64) LearningRecord {
+	return LearningRecord{
 		Version:               types.LearningVersion,
 		DecisionID:            d.DecisionID,
 		ParentID:              learningRecordID(d.DecisionID, types.LearningStrokeForecast),
@@ -949,8 +1141,168 @@ func (rt *Runtime) recordRouterOutcome(ctx context.Context, ownerID, computerID 
 		CallMs:                callMs,
 		Outcome:               &outcome,
 	}
-	if err := rt.appendLearningRecord(ctx, ownerID, computerID, rec); err != nil {
+}
+
+func (rt *Runtime) recordRouterOutcome(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, outcome LearningOutcome, callMs int64) error {
+	if strings.TrimSpace(d.DecisionID) == "" {
+		return nil
+	}
+	return rt.appendLearningRecord(ctx, ownerID, computerID, routerOutcomeRecord(view, d, outcome, callMs))
+}
+
+// cloneRouterLearningFoldForBatch starts a local folding copy of the committed
+// posterior counts and pending set. Batched park/attach_quiet outcomes apply to
+// this copy in decision order so later events in the same pass see the same
+// counts they would have seen had each record been committed immediately;
+// noteCachedLearningRecord applies the same outcomes to the shared cache when
+// the batch commits.
+func (rt *Runtime) cloneRouterLearningFoldForBatch(ownerID, computerID string, snapshot routerLearningSnapshot) *routerLearningFold {
+	f := &routerLearningFold{
+		counts:     snapshot.counts,
+		pending:    map[string]bool{},
+		recordIDs:  map[string]struct{}{},
+		attemptIDs: map[string]struct{}{},
+	}
+	c := &rt.routerLearning
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry := c.entries[routerLearningKey(ownerID, computerID)]; entry != nil {
+		for subject, pending := range entry.pending {
+			f.pending[subject] = pending
+		}
+		f.pendingOrder = append([]string(nil), entry.pendingOrder...)
+	}
+	return f
+}
+
+// appendLearningRecords persists several LearningRecords in one inbox command
+// (one SQLite transaction and one projection-tape append) instead of one
+// command per record. Every record keeps its deterministic record id and is
+// still individually replayable; if the batch meets an already committed
+// record it falls back to committing each record on its own, which is
+// idempotent for existing records.
+func (rt *Runtime) appendLearningRecords(ctx context.Context, ownerID, computerID string, recs []LearningRecord) error {
+	if len(recs) == 0 {
+		return nil
+	}
+	if rt == nil || rt.store == nil {
+		return fmt.Errorf("learning record: runtime store unavailable")
+	}
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	if ownerID == "" || computerID == "" {
+		return fmt.Errorf("learning record: owner_id and computer_id are required")
+	}
+	if len(recs) == 1 {
+		return rt.commitLearningRecord(ctx, ownerID, computerID, recs[0])
+	}
+	records := make([]types.CommitmentRecord, 0, len(recs))
+	bodies := make([]LearningRecord, 0, len(recs))
+	ids := make([]string, 0, len(recs))
+	for _, rec := range recs {
+		body := rec
+		if body.Version == 0 {
+			body.Version = types.LearningVersion
+		}
+		if body.CreatedAt == "" {
+			body.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		}
+		if strings.TrimSpace(body.PolicyRev) == "" {
+			body.PolicyRev = captureRouterPolicyRev
+		}
+		recordID := learningRecordID(body.DecisionID, body.Stroke)
+		record := types.CommitmentRecord{
+			RecordID: recordID, Kind: types.CommitmentKindReport,
+			Discrepancy: types.DiscrepancyUnresolved,
+			Provenance:  types.CommitmentProvenance{AgentID: learningSystemSender, Origin: types.OriginSystem},
+			EmitterKind: types.CommitmentEmitterSystem, ComputerID: computerID,
+			Inbox: learningInbox(ownerID), SenderInbox: learningSystemSender, Addressee: learningInbox(ownerID),
+			SubjectRefs: map[string]string{"decision_id": body.DecisionID, "stroke": body.Stroke, "subject_ref": body.SubjectRef},
+			Learning:    &body,
+		}
+		one, err := systemRecordRequest(ownerID, computerID, record)
+		if err != nil {
+			return err
+		}
+		records = append(records, one.Records[0])
+		bodies = append(bodies, body)
+		ids = append(ids, recordID)
+	}
+	req := types.CommitInboxRecordsRequest{
+		OwnerID: ownerID, ComputerID: computerID,
+		CommandID: "learning-batch:" + captureRouterHash(ids...),
+		Records:   records,
+	}
+	digest, err := store.ComputeCommitInboxRecordsDigest(req)
+	if err != nil {
 		return err
+	}
+	req.CommandDigest = digest
+	receipt, err := rt.store.CommitInboxRecords(withKernelWriter(ctx), req)
+	if err != nil {
+		if strings.Contains(err.Error(), "already committed") || errors.Is(err, store.ErrLifecycleCommandConflict) ||
+			errors.Is(err, store.ErrConcurrentStateChange) {
+			for _, rec := range bodies {
+				if cerr := rt.commitLearningRecord(ctx, ownerID, computerID, rec); cerr != nil {
+					return cerr
+				}
+			}
+			return nil
+		}
+		return fmt.Errorf("learning records batch: %w", err)
+	}
+	if !receipt.Replay {
+		for i, body := range bodies {
+			rt.noteCachedLearningRecord(ownerID, computerID, ids[i], body)
+		}
+	}
+	return nil
+}
+
+// commitLearningRecord is the one-record learning write used by the single
+// learning-record path and as the idempotent fallback of a mixed batch. It
+// does not consult routerLearningWriteFail; callers that surface that test
+// hook (appendLearningRecord, the router's batched flush) do so before here.
+func (rt *Runtime) commitLearningRecord(ctx context.Context, ownerID, computerID string, rec LearningRecord) error {
+	if rt == nil || rt.store == nil {
+		return fmt.Errorf("learning record: runtime store unavailable")
+	}
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	if ownerID == "" || computerID == "" {
+		return fmt.Errorf("learning record: owner_id and computer_id are required")
+	}
+	if rec.Version == 0 {
+		rec.Version = types.LearningVersion
+	}
+	if rec.CreatedAt == "" {
+		rec.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	if strings.TrimSpace(rec.PolicyRev) == "" {
+		rec.PolicyRev = captureRouterPolicyRev
+	}
+	recordID := learningRecordID(rec.DecisionID, rec.Stroke)
+	body := rec
+	record := types.CommitmentRecord{
+		RecordID: recordID, Kind: types.CommitmentKindReport,
+		Discrepancy: types.DiscrepancyUnresolved,
+		Provenance:  types.CommitmentProvenance{AgentID: learningSystemSender, Origin: types.OriginSystem},
+		EmitterKind: types.CommitmentEmitterSystem, ComputerID: computerID,
+		Inbox: learningInbox(ownerID), SenderInbox: learningSystemSender, Addressee: learningInbox(ownerID),
+		SubjectRefs: map[string]string{"decision_id": rec.DecisionID, "stroke": rec.Stroke, "subject_ref": rec.SubjectRef},
+		Learning:    &body,
+	}
+	req, err := systemRecordRequest(ownerID, computerID, record)
+	if err != nil {
+		return err
+	}
+	receipt, err := rt.store.CommitInboxRecords(withKernelWriter(ctx), req)
+	if err != nil {
+		if strings.Contains(err.Error(), "already committed") || errors.Is(err, store.ErrLifecycleCommandConflict) {
+			return nil
+		}
+		return fmt.Errorf("learning record %s: %w", recordID, err)
+	}
+	if !receipt.Replay {
+		rt.noteCachedLearningRecord(ownerID, computerID, recordID, body)
 	}
 	return nil
 }
