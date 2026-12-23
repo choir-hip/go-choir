@@ -667,14 +667,13 @@ describe('S9 contract foundation and single-stage host', () => {
     expect(pages).toContain('derive deskAddrs = deskFrames.map(f => f.address)');
     expect(pages).toContain('for g in deskAddrs key=g');
     expect(pages).toContain('DeskWindowChrome(f=deskFrameAt(deskFrames, g)');
-    expect(pages).toContain('PageFrame(address=g, onbd=onbd, paneW=deskFrameAt(deskFrames, g).w)');
-    expect(pages).toContain('PageFrame(address=g, onbd=onbd, paneW=vp.width)');
+    expect(pages).toContain('PageFrame(address=g, onbd=onbd, paneW=deskFrameAt(deskFrames, g).w, inWindow=true)');
     const stage = pages.slice(pages.indexOf('component PageStage'));
     expect(stage).toContain('derive kept = unfoldRoot.startsWith("paper:") ? unfoldRoot : ""');
     expect(stage).toContain('derive frames = kept == "" ? [pg.top] : (pg.top == kept or pg.top == "" ? [kept] : [kept, pg.top])');
     expect(stage).toContain('for g in frames key=g');
     expect(stage).toContain('opacity=(g == pg.top ? 1 : 0) inert=(g != pg.top) aria-hidden=(g != pg.top)');
-    expect(stage).toContain('PageFrame(address=g, onbd=onbd, paneW=vp.width)');
+    expect(stage).toContain('PageFrame(address=g, onbd=onbd, paneW=vp.width, inWindow=false)');
     // The desk coordinator lives in members-deskstage.contract, wired to pg.rows and the viewport; only wide web opens it.
     const desk = read('./members-deskstage.contract');
     expect(desk).toContain('derive deskOn = deskStageOn(inBrowser, vp.width)');

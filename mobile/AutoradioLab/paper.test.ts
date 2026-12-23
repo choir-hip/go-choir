@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { paperFront, forget, composeFront, CACHE_FILE, type PaperArgs, type PaperFront } from './paper.ts';
 import { parseDate, parseList, parseStory, buildMine, sections, parseLiveSections, HOUSE, MAGAZINE_EMPTY } from './paper-model.ts';
 import { ORIGIN } from './api.ts';
-import { compose, approxMeasurer } from './paper-layout.ts';
+import { arrange, compose, approxMeasurer, type Band } from './paper-layout.ts';
 import real from '../fixtures/paper/front-live-2026-11-18.json';
 import dayBig from '../fixtures/paper/day-big.json';
 import dayEven from '../fixtures/paper/day-even.json';
@@ -354,7 +354,7 @@ describe('K18 G1 the Paper horizontal view axis', () => {
     expect(c).toContain('testId="paper-scroll"');
     expect(c).toContain('refresh=paperReload refreshing=paperLoading');
     expect(c).toContain('testId=`paper-section-${v}`');
-    expect(c).toContain('Band(b=b)');
+    expect(c).toContain('Band(b=b, cols=1)');
     expect(c).not.toContain('ViewChip'); expect(c).not.toContain('SegmentedTrack');
     expect(c).not.toContain('secOpen'); expect(c).not.toContain('toggleSections');
     expect(c).not.toContain('paper-views'); expect(c).not.toContain('paper-sections');
@@ -422,9 +422,9 @@ describe('F14 a story with artwork carries the image and its credit onto the pag
   test('the paper contract draws the image only when the story has one, square-cornered, with the credit under it', () => {
     const c = require('node:fs').readFileSync(new URL('./paper.contract', import.meta.url), 'utf8') as string;
     expect(c).toContain('if art > 0 and s.imageUrl != ""');
-    expect(c).toContain('image s.imageUrl width="100%" height=tall object-fit="cover" aria-label=s.imageAlt');
+    expect(c).toContain('image s.imageUrl width="100%" height=tall max-height=cap object-fit="contain" aria-label=s.imageAlt');
     expect(c).toContain('if s.imageCredit != ""');
-    expect(c).toContain('Story(s=s, kicker=true, listen=true, art=200)');          // the lead
+    expect(c).toContain('art=(cols > 1 ? 260 : 200)');                              // the lead
     expect(c).not.toMatch(/image s\.imageUrl[^\n]*border-radius/);
     const types = require('node:fs').readFileSync(new URL('./paper-types.contract', import.meta.url), 'utf8') as string;
     for (const f of ['imageUrl: string', 'imageAlt: string', 'imageCredit: string', 'respondsTo: string']) expect(types).toContain(f);
@@ -542,7 +542,7 @@ describe('F15 Magazine (the Opinion section)', () => {
     expect(block).toContain('testId=`paper-magazine-byline-${s.route}`');
     expect(block).toContain('text `In response to ${s.respondsTo}`');
     expect(block).toContain('testId=`paper-magazine-response-${s.route}`');
-    expect(block).toContain('StoryArt(s=s, tall=180)');
+    expect(block).toContain('StoryArt(s=s, tall=tall)');
     expect(block).toContain('color=th.muted');
     expect(block).not.toMatch(/#[0-9a-fA-F]{3,6}\b|rgb\(/);
     expect(block).not.toContain('Written by AI');
@@ -552,5 +552,56 @@ describe('F15 Magazine (the Opinion section)', () => {
     expect(c).toContain('testId=`paper-axis-item-${v}`');
     expect(c).toContain('testId=`paper-section-${v}`');
     expect(readFile('./members-paper.contract')).toContain('derive paperViewIds = ["front", "mine"].concat(pfront.sections.map(s => s.id))');
+  });
+});
+
+// Desktop multi-column front page (owner + panel, 2026-12-23). Failure list, written first:
+//  D1 lead and colead are the "lead" zone; with no lead there is no rail.
+//  D2 the rail beside the lead is the briefs band, else the developing cluster, else the pair, else the first river; never the magazine.
+//  D3 every other band is in the grid once, with a column under 2 and under 3 columns; the columns are filled shortest first (none is left empty).
+//  D4 arranging keeps the bands, their order and their stories (the article stack's routes do not change).
+//  D5 the contract picks columns by the pane's width (<700: 1, 700..1079: 2, >=1080: 3), never the viewport's.
+//  D6 no front-page story image is cropped: contain, in a quiet paper2 field, bounded in height, square and unbordered.
+describe('desktop front page arrangement', () => {
+  const band = (module: string, n: number, id: string = module): Band => ({ id, module, label: '', side: module === 'pair', rule: false, items: Array.from({ length: n }, (_, i) => ({ route: `/pub/${id}-${i}` }) as never) });
+  const full = [band('lead', 1), band('pair', 2), band('cluster', 2), band('briefs', 4), band('river', 4, 'river-a'), band('river', 4, 'river-b'), band('river', 2, 'river-c'), band('opinion', 3)];
+  const zones = (bs: Band[]) => arrange(bs).map((b) => `${b.id}:${b.zone}`);
+  test('D1 D2 lead and rail', () => {
+    expect(zones(full).filter((z) => !z.endsWith(':grid'))).toEqual(['lead:lead', 'briefs:rail']);
+    expect(zones(full.filter((b) => b.module !== 'briefs'))).toContain('cluster:rail');
+    expect(zones(full.filter((b) => b.module !== 'briefs' && b.module !== 'cluster'))).toContain('pair:rail');
+    expect(zones([band('lead', 1), band('river', 3, 'river-a')])).toEqual(['lead:lead', 'river-a:rail']);
+    expect(zones([band('colead', 2), band('briefs', 2)])).toEqual(['colead:lead', 'briefs:rail']);
+    expect(zones([band('lead', 1)])).toEqual(['lead:lead']);
+    expect(zones([band('briefs', 3), band('river', 2, 'river-a')]).every((z) => z.endsWith(':grid'))).toBe(true);
+    expect(zones([band('magazine', 5)])).toEqual(['magazine:grid']);
+  });
+  test('D3 D4 the grid holds every other band once, in order, across filled columns', () => {
+    const out = arrange(full);
+    expect(out.map((b) => b.id)).toEqual(full.map((b) => b.id));
+    expect(out.map((b) => b.items)).toEqual(full.map((b) => b.items));
+    const grid = out.filter((b) => b.zone === 'grid');
+    for (const b of out.filter((b) => b.zone !== 'lead')) expect([0, 1]).toContain(b.col2);
+    for (const b of grid) expect([0, 1, 2]).toContain(b.col3);
+    expect(new Set(out.filter((b) => b.zone !== 'lead').map((b) => b.col2))).toEqual(new Set([0, 1]));
+    expect(new Set(grid.map((b) => b.col3))).toEqual(new Set([0, 1, 2]));
+  });
+  test('D4 composeFront answers arranged bands', () => {
+    const f = composeFront(parseList(real), { view: 'front', picks: [], category: null, live: [], width: 1200, now: NOW, status: 'ready', message: '' });
+    expect(f.bands.length).toBeGreaterThan(1);
+    for (const b of f.bands as unknown as { zone: string; col2: number; col3: number }[]) { expect(['lead', 'rail', 'grid']).toContain(b.zone); expect(typeof b.col2).toBe('number'); expect(typeof b.col3).toBe('number'); }
+  });
+  const contract = (): string => require('node:fs').readFileSync(new URL('./paper.contract', import.meta.url), 'utf8') as string;
+  test('D5 columns come from the pane width', () => {
+    expect(contract()).toContain('fn paperCols(w: number): number = w >= 1080 ? 3 : (w >= 700 ? 2 : 1)');
+    expect(contract()).toContain('derive cols = paperCols(paneW)');
+  });
+  test('D6 story images are contained, not cropped', () => {
+    const art = contract().slice(contract().indexOf('component StoryArt'), contract().indexOf('component Story\n'));
+    expect(art).toContain('object-fit="contain"');
+    expect(art).not.toContain('"cover"');
+    expect(art).toContain('background-color=th.paper2');
+    expect(art).not.toContain('border');
+    expect(contract()).toContain('derive cap = tall >= 200 ? 320 : 180');
   });
 });

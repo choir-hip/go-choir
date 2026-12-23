@@ -14,7 +14,7 @@
 // Time: the server's `Date` header is "now" (ranking, "Updated 2 h ago"); with none, the newest story's time.
 
 import type { Storage } from './app.contract.d.ts';
-import { composition, compose, magazineBands, stack, type Band } from './paper-layout.ts';
+import { composition, compose, magazineBands, stack, arrange, type Arranged } from './paper-layout.ts';
 import {
   FRONT, FRONT_LIMIT, LIST_LIMIT, MAGAZINE, MAGAZINE_EMPTY, MAGAZINE_LABEL, MINE, buildMine, belongs, dateLine, display, isCategory, isMagazinePiece,
   isMagazineView, isOpinion, parseList, parseLiveSections, relative, resolveView, sections, withMagazine,
@@ -66,7 +66,7 @@ export type PaperArgs = { view: string; width: number; tick: number; focus: stri
 export type PaperFront = {
   status: string; message: string; layout: string; composition: string; dateLine: string; updated: string; sectionId: string;
   sectionLabel: string; viewId: string; viewLabel: string; mineState: string; mineFrom: string; note: string; count: number;
-  sections: Section[]; bands: Band[]; routes: string[]; titles: string[];
+  sections: Section[]; bands: Arranged[]; routes: string[]; titles: string[];
 };
 
 type Listing = { stories: Story[]; status: string; message: string; sections: LiveSection[]; serverTime: number | null };
@@ -220,7 +220,7 @@ export function composeFront(stories: Story[], o: {
   return {
     status, message,
     layout: 'Autopaper default', composition: composition(bands), dateLine: dateLine(at), updated: latest === null ? '' : `Updated ${relative(latest, at)}`,
-    sectionId, sectionLabel, viewId, viewLabel, mineState, mineFrom, note, count: shown.length, sections: secs, bands, routes: st.routes, titles: st.titles,
+    sectionId, sectionLabel, viewId, viewLabel, mineState, mineFrom, note, count: shown.length, sections: secs, bands: arrange(bands), routes: st.routes, titles: st.titles,
   };
 }
 

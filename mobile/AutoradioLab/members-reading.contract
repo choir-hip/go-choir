@@ -3,6 +3,8 @@
 // a press does not reach an ancestor's) hides the bar and the native Simplex together, and the next tap brings them back. Leaving it with the
 // page scrolled past its heading shows that heading again in a compact bar (`ReadingChrome`, reading.contract) until the first drag of the page.
 //
+// It is the phone's alone (owner, 2026-12-23): on the web (`inBrowser`, wide or narrow) a click on a page is only a click, so `readingSurface` is closed there.
+//
 // One mechanism does every reset. `readingAt` is the context the mode was entered in (`readingKey`: the page, the paper view and whether the
 // surface is a reading surface at all). `readingFullOn` is true only while that context still holds, so the bar is back in the same commit that
 // opens the menu, the chat, a sheet, sign-in, the gate or the editor, focuses the bar's field, or goes to another page or view; the task below
@@ -13,7 +15,7 @@ members Autoradio
   state readingAt = ""
 
   derive readingKind = topAddr == "paper:front" ? "paper" : ((topAddr.startsWith("pub:") or topAddr.startsWith("texture:")) ? "reader" : "")
-  derive readingSurface = readingKind != "" and onbd == false and layer == "" and authOpen == false and gate == "" and barFocused == false and (edOn == false or edFor != topAddr) and (sheet == "" or sheetFor != topAddr) and (webUrl == "" or webFor != topAddr) and qv.webUrl == "" and ctlUp == false and (readingKind == "paper" or (rdoc.address == topAddr and rdoc.status == "ready"))
+  derive readingSurface = inBrowser == false and readingKind != "" and onbd == false and layer == "" and authOpen == false and gate == "" and barFocused == false and (edOn == false or edFor != topAddr) and (sheet == "" or sheetFor != topAddr) and (webUrl == "" or webFor != topAddr) and qv.webUrl == "" and ctlUp == false and (readingKind == "paper" or (rdoc.address == topAddr and rdoc.status == "ready"))
   derive readingKey = `${topAddr}|${paperView}|${readingSurface}`
   derive readingFullOn = readingFull and readingSurface and readingAt == readingKey
   derive readingRevealOn = chromeHeadingReveal and readingSurface and readingFull == false and readingAt == readingKey and (readingKind == "paper" or rdoc.revising == false)

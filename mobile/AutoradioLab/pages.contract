@@ -26,6 +26,9 @@ use NotebookPage from "./notebook.contract"
 use ChoirDeskPage from "./choir-desk.contract"
 use DeskStage, DeskWindowChrome, DeskFrame, deskFrameAt from "./desk-stage.contract"
 
+// A desk window's title: the paper's window says its product name.
+fn deskTitle(address: string, name: string): string = address == "paper:front" ? "Autopaper" : name
+
 // A kind not listed in `known` shows the not-yet page, not a blank screen.
 component PageHost
   inject
@@ -40,6 +43,7 @@ component PageHost
     kind: string
     title: string
     paneW: number
+    inWindow: bool
   derive known = ["radio", "notebook", "paper", "reader", "textures", "file", "mail", "mailbox", "activity", "settings", "onboarding", "imported", "doc", "conversation", "podcast", "choir-desk"].includes(kind)
   view
     column position="absolute" inset=0
@@ -49,7 +53,7 @@ component PageHost
       if kind == "notebook"
         NotebookPage(address=address, title=title)
       if kind == "paper"
-        PaperPage(address=address, title=title)
+        PaperPage(address=address, title=title, paneW=paneW, inWindow=inWindow)
       if kind == "reader"
         ReaderPage(address=address, title=title, doc=readerDocAt([rdoc].concat(rdocs), address), paneW=paneW)
       if kind == "textures"
@@ -98,7 +102,9 @@ component PageFrame
   props
     address: string
     onbd: bool
+    // the width of the pane the page is in (a desk window's, else the viewport's), and whether that pane is a desk window
     paneW: number
+    inWindow: bool
   derive listed = frontTitle(pfront.routes, pfront.titles, address)
   derive name = listed != "" ? listed : stackName(pg.rows, address)
   view
@@ -107,7 +113,7 @@ component PageFrame
         column position="absolute" inset=0
           animation=((onbd or th.reducedMotion) ? "none" : `pageIn ${th.motionEnterMs}ms cubic-bezier(0.16, 1, 0.3, 1) both`)
           -exact-exit-animation=((onbd or th.reducedMotion) ? "none" : `pageOut ${th.motionFastMs}ms ease-in both`)
-          PageHost(address=g, kind=kindOf(g), title=name, paneW=paneW)
+          PageHost(address=g, kind=kindOf(g), title=name, paneW=paneW, inWindow=inWindow)
 
 component PageStage
   inject
@@ -135,13 +141,13 @@ component PageStage
           column position="absolute" inset=0
             for g in deskAddrs key=g
               if deskMinimized.includes(g) == false
-                DeskWindowChrome(f=deskFrameAt(deskFrames, g), title=(frontTitle(pfront.routes, pfront.titles, g) != "" ? frontTitle(pfront.routes, pfront.titles, g) : stackName(pg.rows, g)), focused=(g == pg.top), tiled=deskTiled, maximized=(g == deskMaxAddr))
-                  PageFrame(address=g, onbd=onbd, paneW=deskFrameAt(deskFrames, g).w)
+                DeskWindowChrome(f=deskFrameAt(deskFrames, g), title=deskTitle(g, frontTitle(pfront.routes, pfront.titles, g) != "" ? frontTitle(pfront.routes, pfront.titles, g) : stackName(pg.rows, g)), focused=(g == pg.top), tiled=deskTiled, maximized=(g == deskMaxAddr))
+                  PageFrame(address=g, onbd=onbd, paneW=deskFrameAt(deskFrames, g).w, inWindow=true)
       else
         // Phones, native hosts and narrow web: the exact single-stage stack, one page in front.
         for g in frames key=g
           column position="absolute" inset=0 opacity=(g == pg.top ? 1 : 0) inert=(g != pg.top) aria-hidden=(g != pg.top) pointer-events=(g == pg.top ? "auto" : "none")
-            PageFrame(address=g, onbd=onbd, paneW=vp.width)
+            PageFrame(address=g, onbd=onbd, paneW=vp.width, inWindow=false)
 
 // The minimized-window dock: a compact strip pinned cleanly above the floating bar (and inside the 104px bottom clearance),
 // one restore control per minimized address. Mounted by app.contract beside BarShell (outside the PageStage scale column) at
@@ -160,5 +166,5 @@ component DeskMinimizedDock
           border-radius=th.radiusCard background-color=th.paper2 box-shadow=th.shadow2 overflow="hidden"
           for g in deskMinimized key=g
             button press=deskRestore(g) testId=`desk-restore-${g}` appearance="none" height=32 flex-shrink=0 max-width="15rem" aria-label="Restore minimized window"
-              text (frontTitle(pfront.routes, pfront.titles, g) != "" ? frontTitle(pfront.routes, pfront.titles, g) : stackName(pg.rows, g)) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg line-clamp=1
+              text deskTitle(g, frontTitle(pfront.routes, pfront.titles, g) != "" ? frontTitle(pfront.routes, pfront.titles, g) : stackName(pg.rows, g)) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg line-clamp=1
 

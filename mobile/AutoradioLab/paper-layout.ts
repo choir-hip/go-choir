@@ -239,6 +239,26 @@ export function compose(stories: Story[], width: number, now: number, priority: 
   return bands;
 }
 
+/** Where a band sits on a wide page: `lead` across the top, `rail` beside it (three columns only), `grid` below; `col2`/`col3` are its column under two and three. */
+export type Arranged = Band & { zone: 'lead' | 'rail' | 'grid'; col2: number; col3: number };
+
+/** The desktop arrangement (paper.contract draws it; a phone ignores it and draws the bands in order). Bands, order and stories are unchanged. */
+export function arrange(bands: Band[]): Arranged[] {
+  const isLead = (b: Band): boolean => b.module === 'lead' || b.module === 'colead';
+  const rail = bands.some(isLead)
+    ? ['briefs', 'cluster', 'pair', 'river'].map((m) => bands.find((b) => b.module === m)).find((b) => b !== undefined)
+    : undefined;
+  // Shortest column first, by a rough height: a story with artwork counts three, a compact row one, and every band one for its label.
+  const height = (b: Band): number => 1 + b.items.length * (b.module === 'pair' ? 3 : 1);
+  const load2 = [0, 0], load3 = [0, 0, 0];
+  const place = (load: number[], h: number): number => { const c = load.indexOf(Math.min(...load)); load[c] += h; return c; };
+  return bands.map((b) => {
+    const zone = isLead(b) ? 'lead' : b === rail ? 'rail' : 'grid';
+    const inGrid = b.module !== 'magazine';                                    // the magazine lays its own essays out in columns
+    return { ...b, zone, col2: inGrid && zone !== 'lead' ? place(load2, height(b)) : 0, col3: inGrid && zone === 'grid' ? place(load3, height(b)) : 0 };
+  });
+}
+
 /** The Magazine view's bands: every published essay, in the order the list gave (newest first), each route once. */
 export function magazineBands(stories: Story[], width: number, now: number, doc: Doc = DEFAULT_DOC, measure: Measurer = approxMeasurer): Band[] {
   const seen = new Set<string>();

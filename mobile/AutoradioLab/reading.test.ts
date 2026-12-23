@@ -1,10 +1,11 @@
-// Scrollable headings and full-screen reading, source pins (owner, 2026-12-21). The behaviour is proved in reading.test.contract on the web host;
+// Scrollable headings and full-screen reading, source pins (owner, 2026-12-21). The web behaviour is proved in reading.test.contract; the phone's cases are reading-phone.ios-test.contract;
 // these pin what that host cannot reach (the Reader, a story page, needs the native page package) and the wiring the bar and Simplex rely on.
 // Failure list, written first:
 //  S1 paper.contract: the masthead, the section strip and the page-title sit inside `scroll id=paper-${v}`, nothing pinned above it.
 //  S2 reader.contract: in the paper branch ReaderHead and the Gzhel axis sit inside `scroll id="reader-scroll"`, as in the other branch.
 //  S3 both scrollers tap-toggle (`readingToggle` on the content column) and hide the reveal on a drag (`scrolldragstart=readingScrolled`).
 //  S4 bar.contract hides Simplex with readingFullOn and the stack is inert and out of the accessibility tree in full-screen.
+//  S6 full-screen reading is the phone's alone: the one mechanism is closed on the web (`inBrowser`), so no tap there hides anything.
 //  S5 app.contract wires members-reading.contract, provides its names and draws ReadingChrome above the page and under the bar.
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -82,5 +83,24 @@ describe('S5 the root wires it', () => {
   test('revealed heading is suppressed while a story is revising so it never covers reader-revising', () => {
     const members = read('members-reading.contract');
     expect(members).toContain('derive readingRevealOn = chromeHeadingReveal and readingSurface and readingFull == false and readingAt == readingKey and (readingKind == "paper" or rdoc.revising == false)');
+  });
+});
+
+describe('S6 full-screen reading is for the phone, never the web', () => {
+  const members = read('members-reading.contract');
+  test('the reading surface is closed on the web, and every reset and tap goes through it', () => {
+    expect(members).toMatch(/derive readingSurface = inBrowser == false and readingKind != ""/);
+    expect(members).toContain('derive readingFullOn = readingFull and readingSurface and');
+    expect(members).toMatch(/action readingToggle\n\s+if readingSurface\n/);
+  });
+  test('the web is the only host it is closed on: `inBrowser` is the page platform being "web", so a phone keeps it', () => {
+    expect(read('spine.contract')).toMatch(/derive inBrowser = hpg\.platform == "web"/);
+    expect((members.match(/inBrowser/g) ?? []).length).toBe(2);        // the comment and the one gate
+  });
+  test('the web cases tap and expect nothing; the phone cases are kept, out of the web run', () => {
+    const cases = (f: string) => read(f).split(/^test /m).slice(1).map((t) => t.slice(1, t.indexOf(' ')));
+    expect(cases('reading.test.contract')).toEqual(['R1', 'W1', 'W2']);
+    expect(cases('reading-phone.ios-test.contract')).toEqual(['R2', 'R3', 'R4', 'R5', 'R6']);
+    for (const t of read('reading.test.contract').split(/^test "W/m).slice(1)) expect(t).toContain('expect state readingFull == false');
   });
 });

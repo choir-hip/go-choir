@@ -4,8 +4,9 @@
 // river (by section) and opinion. This file only draws a band by its module; sizes and weights of headlines come with the
 // items, faces, colours and depth come from the theme. The page has views (owner QA round 1, 2026-11-15): Front page, My edition, then one per category; `paperView` (state, kept for the session) says which, and
 // the article stack reads the answer's routes, so a story swipes through the list of the view it was opened from.
-// The masthead and the section strip are the first things inside the active pane's scroller, so they scroll away with the page (owner, 2026-12-21); a tap on non-control content toggles full-screen reading (members-reading.contract).
-// testIds: page-title, paper-content, paper-axis, paper-axis-item-<view>, paper-axis-view, paper-section-front, paper-section-mine, paper-section-<id>, paper-magazine, paper-magazine-byline-<route>, paper-magazine-response-<route>, paper-scroll, paper-mine-from, paper-edit-edition, paper-choose-topics, paper-mine-note, paper-band-<id>, paper-story-<route>, paper-art-<route>, paper-art-credit-<route>, paper-play-<route>, paper-status.
+// The masthead and the section strip are the first things inside the active pane's scroller, so they scroll away with the page (owner, 2026-12-21); on the phone a tap on non-control content toggles full-screen reading (members-reading.contract; never on the web).
+// The page is laid out by its pane's width (`paneW`: the desk window's, else the viewport's): one column under 700, two to 1079, three from 1080. Inside a desk window (`inWindow`) the title bar names the paper, so the page draws no nameplate.
+// testIds: page-title, paper-content, paper-axis, paper-axis-item-<view>, paper-axis-view, paper-section-front, paper-section-mine, paper-section-<id>, paper-magazine, paper-magazine-byline-<route>, paper-magazine-response-<route>, paper-cols-<n>, paper-rail, paper-scroll, paper-mine-from, paper-edit-edition, paper-choose-topics, paper-mine-note, paper-band-<id>, paper-story-<route>, paper-art-<route>, paper-art-credit-<route>, paper-play-<route>, paper-status.
 use Theme, ChoirAuth from "@choir/autoradio"
 use PaperFront, PaperBand, PaperItem from "./paper-types.contract"
 use Card, CardFill, Btn, BarClear, sectionName, Emerge, Breath, dyn from "./ui.contract"
@@ -13,6 +14,9 @@ use MastheadOrnament, CeramicOrnament from "./ornament.contract"
 use FirstRunCard from "./onboarding.contract"
 use AxisView from "./axis.contract"
 use SkeletonBody from "./transitions.contract"
+
+// The front page's columns for a pane this wide.
+fn paperCols(w: number): number = w >= 1080 ? 3 : (w >= 700 ? 2 : 1)
 
 // The two actions of a story, one form everywhere (a card, a brief, a follow-up): an icon and one short word each on one line, Play in the accent and
 // Queue muted (one accent use per row). The full words are the aria labels.
@@ -35,7 +39,7 @@ component StoryActions
           image "symbol:sf/text.badge.plus" width=16 height=16 color=th.muted
           text "Queue" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.muted line-clamp=1
 
-// A story's artwork: a flat, square-cornered plate (no radius, no frame) cropped to `tall` points, with the server's credit line under it
+// A story's artwork: the whole picture (never cropped: a portrait keeps its head) on a flat, square-cornered quiet field (no radius, no frame) `tall` points high, with the server's credit line under it
 // ("Photo: <creator> · <license>", or "AI illustration" for generated artwork). Drawn only when the story has an image address; a tap opens the story like its headline.
 component StoryArt
   inject
@@ -44,11 +48,12 @@ component StoryArt
   props
     s: PaperItem
     tall: number
+  derive cap = tall >= 200 ? 320 : 180
   view
     column gap=4 width="100%" align-items="flex-start" testId=`paper-art-${s.route}`
       button press=unfoldOpen(`pub:${s.route}`, s.title) appearance="none" width="100%" aria-label=`Open ${s.title}`
-        box width="100%" height=tall overflow="hidden" background-color=th.paper2
-          image s.imageUrl width="100%" height=tall object-fit="cover" aria-label=s.imageAlt
+        box width="100%" height=tall max-height=cap overflow="hidden" background-color=th.paper2
+          image s.imageUrl width="100%" height=tall max-height=cap object-fit="contain" aria-label=s.imageAlt
       if s.imageCredit != ""
         text s.imageCredit font-family=th.fontLabel font-size="-exact-caption1" line-height=1.3 color=th.muted text-align="left" testId=`paper-art-credit-${s.route}`
 
@@ -116,11 +121,12 @@ component MagazineEssay
     unfoldOpen: action
   props
     s: PaperItem
+    tall: number
   view
     Card(level=1, testId=`paper-magazine-${s.route}`, minHeight=0)
       column padding=16 gap=10 width="100%" box-sizing="border-box"
         if s.imageUrl != ""
-          StoryArt(s=s, tall=180)
+          StoryArt(s=s, tall=tall)
         if s.respondsTo != ""
           text `In response to ${s.respondsTo}` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted text-align="left" testId=`paper-magazine-response-${s.route}`
         button press=unfoldOpen(`pub:${s.route}`, s.title) appearance="none" testId=`paper-story-${s.route}` width="100%"
@@ -156,6 +162,7 @@ component Band
     pickView: action
   props
     b: PaperBand
+    cols: number
   view
     column width="100%" gap=12
       if b.module == "lead"
@@ -163,13 +170,22 @@ component Band
           column width="100%" box-sizing="border-box" border-radius=th.radiusCard overflow="hidden"
             column padding=16 gap=10 width="100%" box-sizing="border-box"
               for s in b.items key=s.route
-                Story(s=s, kicker=true, listen=true, art=200)
-      if b.module == "colead"
+                Story(s=s, kicker=true, listen=true, art=(cols > 1 ? 260 : 200))
+      if b.module == "colead" and cols == 1
         for s, i in b.items key=s.route
           Card(level=1, testId=`paper-band-${b.id}-${i}`, minHeight=0)
             column padding=16 gap=10 width="100%" box-sizing="border-box"
               Story(s=s, kicker=true, listen=true, art=180)
-      if b.module == "pair" and b.side
+      // two leads on a wide page stand side by side
+      if b.module == "colead" and cols > 1
+        row gap=24 width="100%" align-items="stretch"
+          for s, i in b.items key=s.route
+            column flex=1 min-width=0
+              CardFill(level=1, testId=`paper-band-${b.id}-${i}`, minHeight=0)
+                column padding=16 gap=10 width="100%" box-sizing="border-box" flex=1
+                  Story(s=s, kicker=true, listen=true, art=260)
+      // a column of a wide page is too narrow for a side-by-side pair: it stacks there
+      if b.module == "pair" and b.side and cols == 1
         row gap=12 width="100%" align-items="stretch" testId=`paper-band-${b.id}`
           for s in b.items key=s.route
             column flex=1 min-width=0
@@ -177,12 +193,12 @@ component Band
               CardFill(level=1, testId=`paper-pair-${s.route}`, minHeight=0)
                 column padding=14 gap=8 width="100%" box-sizing="border-box" flex=1
                   Story(s=s, kicker=true, listen=true, art=120)
-      if b.module == "pair" and b.side == false
+      if b.module == "pair" and (b.side == false or cols > 1)
         column gap=12 width="100%" testId=`paper-band-${b.id}`
           for s in b.items key=s.route
             Card(level=1, testId=`paper-pair-${s.route}`, minHeight=0)
               column padding=16 gap=8 width="100%" box-sizing="border-box"
-                Story(s=s, kicker=true, listen=true, art=180)
+                Story(s=s, kicker=true, listen=true, art=(cols > 1 ? 160 : 180))
       if b.module == "cluster"
         Card(level=1, testId=`paper-band-${b.id}`, minHeight=0)
           column padding=16 gap=2 width="100%" box-sizing="border-box"
@@ -205,9 +221,36 @@ component Band
             for s, i in b.items key=s.route
               BriefRow(s=s, kicker=false, first=(i == 0))
       if b.module == "magazine"
-        column gap=12 width="100%" testId="paper-magazine"
-          for s in b.items key=s.route
-            MagazineEssay(s=s)
+        row gap=24 width="100%" align-items="flex-start" testId="paper-magazine"
+          for c in [0, 1, 2].slice(0, cols) key=c
+            column flex=1 min-width=0 gap=12
+              for s in b.items.filter((x, i) => i % cols == c) key=s.route
+                MagazineEssay(s=s, tall=(cols > 1 ? 160 : 180))
+
+// The wide front page: the lead across the top (with three columns, two thirds of it beside a rail of the next band), then the other bands in columns.
+component PaperDesk
+  inject
+    pfront: PaperFront
+  props
+    cols: number
+  view
+    column width="100%" gap=24 testId=`paper-cols-${cols}`
+      if pfront.bands.filter(x => x.zone == "lead").length > 0
+        row gap=24 width="100%" align-items="flex-start"
+          column flex=(cols == 3 ? 2 : 1) min-width=0 gap=14
+            for b in pfront.bands.filter(x => x.zone == "lead") key=b.id
+              Band(b=b, cols=cols)
+          if cols == 3 and pfront.bands.filter(x => x.zone == "rail").length > 0
+            column flex=1 min-width=0 gap=14 testId="paper-rail"
+              for b in pfront.bands.filter(x => x.zone == "rail") key=b.id
+                Band(b=b, cols=cols)
+      for b in pfront.bands.filter(x => x.module == "magazine") key=b.id
+        Band(b=b, cols=cols)
+      row gap=24 width="100%" align-items="flex-start"
+        for c in [0, 1, 2].slice(0, cols) key=c
+          column flex=1 min-width=0 gap=14
+            for b in pfront.bands.filter(x => x.module != "magazine" and ((cols == 3 and x.zone == "grid" and x.col3 == c) or (cols == 2 and x.zone != "lead" and x.col2 == c))) key=b.id
+              Band(b=b, cols=cols)
 
 component PaperPage
   inject
@@ -233,7 +276,10 @@ component PaperPage
   props
     address: string
     title: string
+    paneW: number
+    inWindow: bool
   derive axisCount = paperViewIds.length
+  derive cols = paperCols(paneW)
   view
     column flex=1 min-height=0 width="100%" resize=paperFit
       background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
@@ -243,27 +289,35 @@ component PaperPage
             if vi == paperAxis
               scroll id=`paper-${v}` testId="paper-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%" refresh=paperReload refreshing=paperLoading scrolldragstart=readingScrolled
                 // one content column inside the scroller: the masthead and the section strip are part of the page and scroll away with it (owner, 2026-12-21).
-                // A tap on content that is not itself a control (a margin, the masthead, a card's gap) toggles full-screen reading; a button, text press or link has its own press, and a press does not reach this one (reading.test.contract R3).
+                // On the phone a tap on content that is not itself a control (a margin, the masthead, a card's gap) toggles full-screen reading; a button, text press or link has its own press, and a press does not reach this one (reading.test.contract R3).
                 column width="100%" min-width=0 testId="paper-content" press=readingToggle
                   // the masthead: nameplate, the date and when it was last updated (negative space, no rule)
                   column width="100%" box-sizing="border-box" min-width=0 padding-top="calc(var(--exact-safe-area-inset-top, 0px) + 6px)" padding-left=20 padding-right=20 gap=10 font-family=th.fontText color=th.fg
-                    row align-items="baseline" justify-content="space-between" width="100%"
-                      text "AUTOPAPER" font-family=th.fontHead font-size="-exact-large-title" font-weight=700 letter-spacing=-0.3 color=th.fg testId="page-title" role="heading" aria-level=1
-                      text pfront.dateLine font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="paper-date"
-                    row justify-content="space-between" width="100%"
-                      text ((pfront.viewId == "front" or pfront.viewId == "mine" or pfront.viewLabel == "") ? "" : pfront.viewLabel) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted testId="paper-section-title"
-                      text pfront.updated font-family=th.fontLabel font-size="-exact-caption1" color=th.muted testId="paper-updated"
+                    if inWindow == false
+                      row align-items="baseline" justify-content="space-between" width="100%"
+                        text "AUTOPAPER" font-family=th.fontHead font-size="-exact-large-title" font-weight=700 letter-spacing=-0.3 color=th.fg testId="page-title" role="heading" aria-level=1
+                        text pfront.dateLine font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="paper-date"
+                      row justify-content="space-between" width="100%"
+                        text ((pfront.viewId == "front" or pfront.viewId == "mine" or pfront.viewLabel == "") ? "" : pfront.viewLabel) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted testId="paper-section-title"
+                        text pfront.updated font-family=th.fontLabel font-size="-exact-caption1" color=th.muted testId="paper-updated"
+                    // in a desk window the title bar already names the paper: only the date and the update line, centred over the sections
+                    if inWindow
+                      row align-items="baseline" justify-content="center" gap=16 width="100%"
+                        text ((pfront.viewId == "front" or pfront.viewId == "mine" or pfront.viewLabel == "") ? "" : pfront.viewLabel) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted testId="paper-section-title"
+                        text pfront.dateLine font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="paper-date"
+                        text pfront.updated font-family=th.fontLabel font-size="-exact-caption1" color=th.muted testId="paper-updated"
                     MastheadOrnament()
                   // the section strip: every view (Front page, My edition, then the live sections) in one horizontal scroller, so
                   // several sections are visible at once and each is one tap away; the active one is the accent with an accent bar under it
                   scroll testId="paper-axis" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0 width="100%"
-                    row gap=20 align-items="center" padding="0px 20px" box-sizing="border-box" flex-shrink=0
+                    // at least the strip's width, so the tabs centre when they fit; as wide as the tabs when they do not, so the first is never cut off
+                    row gap=20 align-items="center" justify-content="center" width="max-content" min-width="100%" padding="0px 20px" box-sizing="border-box" flex-shrink=0
                       for v, vi in paperViewIds key=v
                         button press=paperAxisJump(vi) testId=`paper-axis-item-${v}` appearance="none" flex-shrink=0 min-height=44 aria-label=`Show ${paperViewLabels.slice(vi, vi + 1).join("")}`
                           column align-items="center" justify-content="center" gap=4 min-height=44
                             text paperViewLabels.slice(vi, vi + 1).join("") font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=(vi == paperAxis ? th.accent : th.muted) white-space="nowrap"
                             box width=24 height=2 background-color=(vi == paperAxis ? th.accent : "transparent")
-                  column width="100%" box-sizing="border-box" min-width=0 padding-top=8 padding-left=20 padding-right=20 gap=14 font-family=th.fontText color=th.fg testId=`paper-section-${v}` role="region" aria-label=`${paperViewLabels.slice(vi, vi + 1).join("")} view`
+                  column width="100%" max-width="80rem" align-self="center" box-sizing="border-box" min-width=0 padding-top=8 padding-left=20 padding-right=20 gap=14 font-family=th.fontText color=th.fg testId=`paper-section-${v}` role="region" aria-label=`${paperViewLabels.slice(vi, vi + 1).join("")} view`
                     CeramicOrnament()
                     if pfront.viewId == v
                       // My edition: what it is built from, and the way to change it (the edit page is `onboarding:edit`, the topic tree with the saved picks preselected; the paper has no other edit link: the owner asked for it in My edition)
@@ -293,9 +347,13 @@ component PaperPage
                           if pfront.status != "empty"
                             button press=paperReload testId="paper-retry" appearance="none"
                               Btn(label="Try again", primary=false, wide=false)
-                      for b, bi in pfront.bands key=b.id
-                        Emerge(delay=((bi > 5 ? 5 : bi) * th.staggerMs))
-                          Band(b=b)
+                      if cols == 1
+                        for b, bi in pfront.bands key=b.id
+                          Emerge(delay=((bi > 5 ? 5 : bi) * th.staggerMs))
+                            Band(b=b, cols=1)
+                      if cols > 1
+                        Emerge(delay=0)
+                          PaperDesk(cols=cols)
                       if pfront.count > 0 and pfront.viewId == "opinion"
                         text `${pfront.count} ${pfront.count == 1 ? "essay" : "essays"} · pull down to refresh` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted text-align="center" width="100%"
                       if pfront.count > 0 and pfront.viewId != "opinion"

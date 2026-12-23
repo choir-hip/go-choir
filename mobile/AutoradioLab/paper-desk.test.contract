@@ -1,0 +1,53 @@
+// The front page on the wide web desk and on a narrow one (owner + panel, 2026-12-23).
+// Failure list, written first:
+//  P1 wide: the window says "Autopaper", and the page inside has no second "AUTOPAPER" headline; the date and the update line stay.
+//  P2 narrow: the "AUTOPAPER" headline stays.
+//  P3 the section strip is centred when it fits and starts at "Front page" (never clipped) when it does not.
+//  P4 a window 700 to 1079 wide shows the lead across the top and two columns below; 1080 and wider puts a rail beside the lead and three columns below.
+//  P5 the column count follows the window, not the viewport: a default window on a 1400 viewport is under 1080 and shows two.
+size 1600x900
+answer fetch "https://choir.news" with 200 {"stories":[{"publication_id":"p1","title":"First story of the day","dek":"What happened today.","updated_at":"2026-12-20T10:00:00Z","route":{"bare":"/pub/texture/s1"},"section":"world","sections":["world"],"importance":9,"source_count":2,"words":120,"entities":[{"id":"e1","label":"Alpha"}]},{"publication_id":"p2","title":"Second story of the day","dek":"More of what happened.","updated_at":"2026-12-20T09:59:00Z","route":{"bare":"/pub/texture/s2"},"section":"world","sections":["world"],"importance":6,"source_count":2,"words":140,"entities":[]},{"publication_id":"p3","title":"Third story of the day","dek":"More.","updated_at":"2026-12-20T09:58:00Z","route":{"bare":"/pub/texture/s3"},"section":"us","sections":["us"],"importance":6,"source_count":2,"words":140,"entities":[]},{"publication_id":"p4","title":"Fourth story of the day","dek":"More.","updated_at":"2026-12-20T09:57:00Z","route":{"bare":"/pub/texture/s4"},"section":"business","sections":["business"],"importance":5,"source_count":2,"words":140,"entities":[]},{"publication_id":"p5","title":"Fifth story of the day","dek":"More.","updated_at":"2026-12-20T09:56:00Z","route":{"bare":"/pub/texture/s5"},"section":"health","sections":["health"],"importance":5,"source_count":2,"words":140,"entities":[]},{"publication_id":"p6","title":"Sixth story of the day","dek":"More.","updated_at":"2026-12-20T09:55:00Z","route":{"bare":"/pub/texture/s6"},"section":"science","sections":["science"],"importance":4,"source_count":2,"words":140,"entities":[]},{"publication_id":"p7","title":"Seventh story of the day","dek":"More.","updated_at":"2026-12-20T09:54:00Z","route":{"bare":"/pub/texture/s7"},"section":"sports","sections":["sports"],"importance":4,"source_count":2,"words":140,"entities":[]},{"publication_id":"p8","title":"Eighth story of the day","dek":"More.","updated_at":"2026-12-20T09:53:00Z","route":{"bare":"/pub/texture/s8"},"section":"climate","sections":["climate"],"importance":3,"source_count":2,"words":140,"entities":[]}],"sections":[{"id":"world","label":"World"},{"id":"us","label":"U.S."}]}
+
+test "P1 P4 P5 a default desk window says Autopaper and shows two columns"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state deskOn == true
+  expect text "desk-window-title-paper:front" == "Autopaper"
+  expect tree missing "page-title"
+  expect tree has "paper-date"
+  expect tree has "paper-updated"
+  expect tree has "paper-cols-2"
+  expect tree missing "paper-cols-3"
+  expect no failures
+
+test "P4 a maximized window on a wide screen shows a rail and three columns"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "desk-window-maximize-paper:front"
+  clock settle
+  expect tree has "paper-cols-3"
+  expect tree has "paper-rail"
+  expect tree missing "paper-cols-2"
+  expect no failures
+
+test "P2 P3 a narrow screen keeps the headline, one column, and the first section in view"
+  size 390x800
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect tree has "page-title"
+  expect tree missing "paper-cols-2"
+  expect tree missing "paper-cols-3"
+  expect layout "paper-axis-item-front" x >= 0
+  expect no failures

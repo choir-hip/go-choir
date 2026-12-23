@@ -32,6 +32,10 @@ shape PaperBand
   side: bool
   rule: bool
   items: PaperItem[]
+  // the wide page's arrangement (paper-layout.ts `arrange`)
+  zone: string
+  col2: number
+  col3: number
 
 shape PaperSection
   id: string

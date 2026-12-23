@@ -109,7 +109,7 @@ describe('U3 Paper stays mounted, Reader unfolds in place and keeps ids', () => 
     expect(stage).toContain('derive frames = kept == "" ? [pg.top] : (pg.top == kept or pg.top == "" ? [kept] : [kept, pg.top])');
     expect(stage).toContain('for g in frames key=g');
     expect(stage).toContain('opacity=(g == pg.top ? 1 : 0) inert=(g != pg.top) aria-hidden=(g != pg.top)');
-    expect(stage).toContain('PageFrame(address=g, onbd=onbd, paneW=vp.width)');
+    expect(stage).toContain('PageFrame(address=g, onbd=onbd, paneW=vp.width, inWindow=false)');
   });
   test('reader.contract unfolds citation/ref/transclusion rows and renders the breadcrumb only on the active frame', () => {
     const sourceField = read('source-field.contract');
