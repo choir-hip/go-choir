@@ -188,7 +188,12 @@ func NormalizeWikidataID(raw string) (string, bool) {
 func (c *wikimediaClient) wikidataGet(ctx context.Context, wikidataBase string, q url.Values) ([]byte, error) {
 	q.Set("format", "json")
 	q.Set("formatversion", "2")
-	return c.get(ctx, wikidataBase+"?"+q.Encode())
+	body, err := c.get(ctx, wikidataBase+"?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	c.noteSuccess()
+	return body, nil
 }
 
 // wikidataPictureFiles reads the item's P18, P154 and P242 statements: for each
@@ -308,6 +313,7 @@ func (c *wikimediaClient) commonsFile(ctx context.Context, name string) (wikimed
 	if resp.Error != nil {
 		return wikimediaPage{}, false, fmt.Errorf("wikimedia file refused: %s", resp.Error.Code)
 	}
+	c.noteSuccess()
 	for _, p := range resp.Query.Pages {
 		if len(p.ImageInfo) > 0 {
 			return p, true, nil

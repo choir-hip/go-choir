@@ -40,9 +40,20 @@ const (
 	wikimediaMinAspect     = 0.5
 	wikimediaMaxAspect     = 2.5
 	wikimediaMaxQueryTerms = 8
+
+	// The CirrusSearch query stays lean: four high-signal terms, and a short
+	// retry of two terms without the filetype:bitmap filter after a busy
+	// refusal or an empty multi-term answer. acceptWikimediaCandidate still
+	// enforces JPEG/PNG and every rights/size gate.
+	wikimediaSearchQueryTerms    = 4
+	wikimediaFallbackQueryTerms  = 2
+	wikimediaSearchMinRetryTerms = 3
 )
 
-var errWikimediaNoMatch = errors.New("no rights-permitted Wikimedia Commons image")
+var (
+	errWikimediaNoMatch    = errors.New("no rights-permitted Wikimedia Commons image")
+	errWikimediaSearchBusy = errors.New("wikimedia search too busy")
+)
 
 type wikimediaClient struct {
 	baseURL string
@@ -55,14 +66,24 @@ type wikimediaClient struct {
 	// (docs/definitions/choir-learned-pacer-2026-12-09.md).
 	pace struct {
 		sync.Mutex
-		until   time.Time
-		backoff time.Duration
+		until         time.Time
+		backoff       time.Duration
+		searchUntil   time.Time
+		searchBackoff time.Duration
 	}
 }
 
 const (
 	wikimediaInitialBackoff = 30 * time.Second
 	wikimediaMaxBackoff     = 15 * time.Minute
+
+	// CirrusSearch's cirrussearch-too-busy-error is a transient load shed, not
+	// an HTTP 429/503 refusal. After both the lean query and its short retry
+	// are refused, the search backs off briefly (doubling per consecutive
+	// refusal without a successful search) so Commons is not hammered, while
+	// Commons fileInfo and Wikidata remain usable for the P18 fallback.
+	wikimediaSearchBusyInitialBackoff = 15 * time.Second
+	wikimediaSearchBusyMaxBackoff     = 5 * time.Minute
 )
 
 // errWikimediaBackoff marks a request refused locally, or by the provider,
@@ -74,7 +95,33 @@ var errWikimediaBackoff = errors.New("wikimedia asked clients to back off")
 func (c *wikimediaClient) backoffLeft() time.Duration {
 	c.pace.Lock()
 	defer c.pace.Unlock()
+	until := c.pace.until
+	if c.pace.searchUntil.After(until) {
+		until = c.pace.searchUntil
+	}
+	if left := time.Until(until); left > 0 {
+		return left
+	}
+	return 0
+}
+
+// httpBackoffLeft is the provider's HTTP 429/503 wait only. CirrusSearch busy
+// pacing gates new searches, never Commons fileInfo or Wikidata reads.
+func (c *wikimediaClient) httpBackoffLeft() time.Duration {
+	c.pace.Lock()
+	defer c.pace.Unlock()
 	if left := time.Until(c.pace.until); left > 0 {
+		return left
+	}
+	return 0
+}
+
+// searchBusyLeft is the learned wait after repeated cirrussearch-too-busy
+// refusals.
+func (c *wikimediaClient) searchBusyLeft() time.Duration {
+	c.pace.Lock()
+	defer c.pace.Unlock()
+	if left := time.Until(c.pace.searchUntil); left > 0 {
 		return left
 	}
 	return 0
@@ -108,6 +155,30 @@ func (c *wikimediaClient) noteSuccess() {
 	c.pace.Lock()
 	c.pace.backoff = 0
 	c.pace.Unlock()
+}
+
+// noteSearchSuccess clears the learned CirrusSearch busy backoff after a
+// search request succeeded.
+func (c *wikimediaClient) noteSearchSuccess() {
+	c.pace.Lock()
+	c.pace.searchBackoff = 0
+	c.pace.searchUntil = time.Time{}
+	c.pace.Unlock()
+}
+
+// noteSearchBusy records a consecutively refused search after both the lean
+// query and its short retry answered cirrussearch-too-busy-error.
+func (c *wikimediaClient) noteSearchBusy() {
+	c.pace.Lock()
+	defer c.pace.Unlock()
+	if c.pace.searchBackoff == 0 {
+		c.pace.searchBackoff = wikimediaSearchBusyInitialBackoff
+	} else {
+		c.pace.searchBackoff = min(c.pace.searchBackoff*2, wikimediaSearchBusyMaxBackoff)
+	}
+	if until := time.Now().Add(c.pace.searchBackoff); until.After(c.pace.searchUntil) {
+		c.pace.searchUntil = until
+	}
 }
 
 // newWikimediaClient is the production client. Tests inject a client whose
@@ -251,7 +322,100 @@ func (c *wikimediaClient) find(ctx context.Context, subject ImageSubject) (*wiki
 	return nil, errWikimediaNoMatch
 }
 
+// wikimediaSearchOutcome is one search call's answer plus what happened on the
+// way: whether CirrusSearch refused as busy and whether the short query retry
+// ran.
+type wikimediaSearchOutcome struct {
+	pages         []wikimediaPage
+	cirrusBusy    bool
+	queryFallback bool
+}
+
 func (c *wikimediaClient) search(ctx context.Context, terms []string) ([]wikimediaPage, error) {
+	out, err := c.searchOutcome(ctx, terms)
+	return out.pages, err
+}
+
+// searchOutcome runs a lean Commons query. On cirrussearch-too-busy-error (or
+// zero pages from a multi-term query) it retries once with the top two terms
+// and no filetype:bitmap filter; acceptWikimediaCandidate still enforces
+// JPEG/PNG and every rights and size gate. Only when both queries are refused
+// as busy does it apply the learned search backoff.
+func (c *wikimediaClient) searchOutcome(ctx context.Context, terms []string) (wikimediaSearchOutcome, error) {
+	var out wikimediaSearchOutcome
+	if c == nil {
+		return out, errWikimediaNoMatch
+	}
+	focused := wikimediaFocusTerms(terms, wikimediaSearchQueryTerms)
+	if len(focused) == 0 {
+		return out, nil
+	}
+	if left := c.searchBusyLeft(); left > 0 {
+		out.cirrusBusy = true
+		return out, fmt.Errorf("%w: search backed off for %s", errWikimediaSearchBusy, left.Round(time.Second))
+	}
+	retryShort := func(firstBusy bool) (wikimediaSearchOutcome, error) {
+		out.queryFallback = true
+		short := wikimediaFocusTerms(focused, wikimediaFallbackQueryTerms)
+		retry, retryErr := c.searchRaw(ctx, short, false)
+		if retryErr == nil {
+			out.pages = retry
+			return out, nil
+		}
+		if errors.Is(retryErr, errWikimediaSearchBusy) {
+			out.cirrusBusy = true
+			if !firstBusy {
+				// First query succeeded with 0 pages; a busy speculative retry
+				// is simply no match and must not start the global search backoff.
+				return out, nil
+			}
+			c.noteSearchBusy()
+		}
+		return out, retryErr
+	}
+	pages, err := c.searchRaw(ctx, focused, true)
+	if err != nil {
+		if errors.Is(err, errWikimediaSearchBusy) {
+			out.cirrusBusy = true
+			return retryShort(true)
+		}
+		return out, err
+	}
+	if len(pages) == 0 && len(focused) >= wikimediaSearchMinRetryTerms {
+		return retryShort(false)
+	}
+	out.pages = pages
+	return out, nil
+}
+
+// wikimediaFocusTerms keeps the first max distinct usable terms so a query
+// stays light for CirrusSearch. wikimediaQueryTerms still builds the full
+// relevance list separately.
+func wikimediaFocusTerms(terms []string, max int) []string {
+	if max <= 0 || len(terms) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(terms), max))
+	seen := map[string]bool{}
+	for _, raw := range terms {
+		term := strings.TrimSpace(raw)
+		key := strings.ToLower(term)
+		if term == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, term)
+		if len(out) >= max {
+			break
+		}
+	}
+	return out
+}
+
+func (c *wikimediaClient) searchRaw(ctx context.Context, terms []string, filetype bool) ([]wikimediaPage, error) {
+	if len(terms) == 0 {
+		return nil, nil
+	}
 	q := url.Values{}
 	q.Set("action", "query")
 	q.Set("format", "json")
@@ -259,7 +423,11 @@ func (c *wikimediaClient) search(ctx context.Context, terms []string) ([]wikimed
 	q.Set("generator", "search")
 	q.Set("gsrnamespace", "6")
 	q.Set("gsrlimit", strconv.Itoa(wikimediaSearchLimit))
-	q.Set("gsrsearch", "filetype:bitmap "+strings.Join(terms, " "))
+	gsrsearch := strings.Join(terms, " ")
+	if filetype {
+		gsrsearch = "filetype:bitmap " + gsrsearch
+	}
+	q.Set("gsrsearch", gsrsearch)
 	q.Set("prop", "imageinfo")
 	q.Set("iiprop", "url|size|mime|extmetadata")
 	q.Set("iiurlwidth", strconv.Itoa(wikimediaThumbWidth))
@@ -268,7 +436,13 @@ func (c *wikimediaClient) search(ctx context.Context, terms []string) ([]wikimed
 	if err != nil {
 		return nil, err
 	}
-	return decodeWikimediaPages(body)
+	pages, err := decodeWikimediaPages(body)
+	if err != nil {
+		return nil, err
+	}
+	c.noteSuccess()
+	c.noteSearchSuccess()
+	return pages, nil
 }
 
 // fileInfo reads one Commons file's imageinfo by title. Editorial selection
@@ -302,6 +476,7 @@ func (c *wikimediaClient) fileInfo(ctx context.Context, title string) (wikimedia
 	if err != nil {
 		return wikimediaPage{}, err
 	}
+	c.noteSuccess()
 	for _, page := range pages {
 		if page.Title == "" || len(page.ImageInfo) == 0 {
 			continue
@@ -311,12 +486,25 @@ func (c *wikimediaClient) fileInfo(ctx context.Context, title string) (wikimedia
 	return wikimediaPage{}, errWikimediaNoMatch
 }
 
+// wikimediaSearchBusyCode matches the MediaWiki API error codes a busy search
+// backend returns: CirrusSearch's own load shed, a search error and maxlag.
+func wikimediaSearchBusyCode(code string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "cirrussearch-too-busy-error", "search-error", "maxlag", "maxlag-error":
+		return true
+	}
+	return false
+}
+
 func decodeWikimediaPages(body []byte) ([]wikimediaPage, error) {
 	var resp wikimediaResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, fmt.Errorf("wikimedia search response: %w", err)
 	}
 	if resp.Error != nil {
+		if wikimediaSearchBusyCode(resp.Error.Code) {
+			return nil, fmt.Errorf("wikimedia search refused: %s: %w", resp.Error.Code, errWikimediaSearchBusy)
+		}
 		return nil, fmt.Errorf("wikimedia search refused: %s", resp.Error.Code)
 	}
 	return resp.Query.Pages, nil
@@ -327,11 +515,16 @@ func (c *wikimediaClient) download(ctx context.Context, address string) ([]byte,
 	if err != nil || !c.allowedHost(u) {
 		return nil, errors.New("wikimedia image URL is not on an allowed host")
 	}
-	return c.get(ctx, address)
+	data, err := c.get(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	c.noteSuccess()
+	return data, nil
 }
 
 func (c *wikimediaClient) get(ctx context.Context, address string) ([]byte, error) {
-	if left := c.backoffLeft(); left > 0 {
+	if left := c.httpBackoffLeft(); left > 0 {
 		return nil, fmt.Errorf("%w: wait %s", errWikimediaBackoff, left.Round(time.Second))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -364,7 +557,6 @@ func (c *wikimediaClient) get(ctx context.Context, address string) ([]byte, erro
 	if len(data) > wikimediaMaxBodyBytes {
 		return nil, errors.New("wikimedia response exceeds the byte limit")
 	}
-	c.noteSuccess()
 	return data, nil
 }
 
