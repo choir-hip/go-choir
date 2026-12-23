@@ -289,7 +289,8 @@ func egressReadLabels(action yaegikernel.BrokerAction, payload, result json.RawM
 		// world's; no passage of a stored page.
 		return worldReadLabels, true
 	case yaegikernel.ActionRead, yaegikernel.ActionPollSource, yaegikernel.ActionSourceAPI,
-		yaegikernel.ActionSearchStart, yaegikernel.ActionWikiQuery, yaegikernel.ActionEntityVisual:
+		yaegikernel.ActionSearchStart, yaegikernel.ActionWikiQuery, yaegikernel.ActionEntityVisual,
+		yaegikernel.ActionImageSearch, yaegikernel.ActionSelectStoryImage:
 		return worldReadLabels, true
 	case yaegikernel.ActionReadEvidence:
 		// An evidence object carries the labels its writer's run held.

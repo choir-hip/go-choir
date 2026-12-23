@@ -8,7 +8,12 @@ import (
 )
 
 type PublishTextureRequest struct {
-	OwnerID          string          `json:"owner_id"`
+	OwnerID string `json:"owner_id"`
+	// ComputerID is the publishing computer bound by the proxy for a guest
+	// story publish (never read from a guest body; empty for an owner/opinion
+	// publish). It binds a published Autopaper story to its computer for
+	// editorial image selection.
+	ComputerID       string          `json:"computer_id,omitempty"`
 	SourceDocID      string          `json:"source_doc_id"`
 	SourceRevisionID string          `json:"source_revision_id"`
 	Title            string          `json:"title"`

@@ -1614,6 +1614,9 @@ func (rt *Runtime) deskEgressRead(egrCtx context.Context, deskRole string, cellE
 	if action == yaegikernel.ActionTextureSearch {
 		return rt.textureSearchEgress(egrCtx, cellExec, payload)
 	}
+	if action == yaegikernel.ActionSelectStoryImage || action == yaegikernel.ActionRefuseStoryImage {
+		return rt.storyImageEgress(egrCtx, deskRole, cellExec, action, payload)
+	}
 	if fn, ok := rt.egressEvidenceTool()[string(action)]; ok {
 		out, err := fn(egrCtx, payload)
 		return json.RawMessage(out), err

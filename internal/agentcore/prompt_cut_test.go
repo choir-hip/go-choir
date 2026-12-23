@@ -36,9 +36,12 @@ import (
 // outlet is fed for its cite (docs/problems/autopaper-stories-accrete-
 // without-bound-2026-12-19.md).
 // texturePromptBound rose 15,200 to 15,400 on 2026-12-20 for the K19 T2
-// in-cell choir.CheckWrite sentence and its cold surface verb.
+// in-cell choir.CheckWrite sentence and its cold surface verb, and 15,400 to
+// 15,900 on 2026-12-23 for the editorial image verbs (SearchImages,
+// SelectStoryImage, RefuseStoryImage) and concise hero-selection guidance
+// (docs/changes/2026-12-23-paper-editorial-image-search-and-selection.md).
 const (
-	texturePromptBound    = 15400
+	texturePromptBound    = 15900
 	managementPromptBound = 36000
 	taskPromptBound       = 12300
 )

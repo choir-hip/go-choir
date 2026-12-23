@@ -33,6 +33,9 @@ type publishTextureRequest struct {
 	// AuthorLabel is the opinion route's byline, set by the proxy from the
 	// session and never read from a body.
 	AuthorLabel string `json:"-"`
+	// ComputerID is the publishing computer bound by the proxy's ownership
+	// lookup for a guest story publish; never read from a body.
+	ComputerID string `json:"-"`
 }
 
 type autoputerTextureDocument struct {
@@ -317,6 +320,11 @@ func (h *Handler) publishTextureRevisionVia(w http.ResponseWriter, r, fetchR *ht
 		h.lifecycle.record("platform_publish.private_read", "revision_mismatch", time.Since(started))
 		return
 	}
+	if req.ComputerID != "" && doc.ComputerID != "" && strings.TrimSpace(doc.ComputerID) != req.ComputerID {
+		writeJSON(w, http.StatusForbidden, errorResponse{Error: "document does not belong to the publishing computer"})
+		h.lifecycle.record("platform_publish.private_read", "computer_mismatch", time.Since(started))
+		return
+	}
 	// Station TE (E6): a document holding private embeds (capsule evidence)
 	// is refused here, before corpusd, which refuses it too.
 	if private := texturedoc.PrivateEmbedsInBody(rev.BodyDoc); len(private) > 0 {
@@ -365,6 +373,7 @@ func (h *Handler) publishTextureRevisionVia(w http.ResponseWriter, r, fetchR *ht
 	}
 	platformReq := platform.PublishTextureRequest{
 		OwnerID:          authResult.UserID,
+		ComputerID:       strings.TrimSpace(req.ComputerID),
 		SourceDocID:      doc.DocID,
 		SourceRevisionID: rev.RevisionID,
 		Title:            doc.Title,

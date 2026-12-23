@@ -338,6 +338,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	defer s.writeMu.Unlock()
 
 	req.OwnerID = strings.TrimSpace(req.OwnerID)
+	req.ComputerID = strings.TrimSpace(req.ComputerID)
 	req.SourceDocID = strings.TrimSpace(req.SourceDocID)
 	req.SourceRevisionID = strings.TrimSpace(req.SourceRevisionID)
 	req.RevisionHash = strings.TrimSpace(req.RevisionHash)
@@ -686,26 +687,27 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 		FrontUpdatedAt:             frontUpdatedAt,
 		PublicationUpdatedAt:       publicationUpdatedAt,
 		VersionMetadata: versionMetadata{
-			EditionLabel:         "v" + strconv.Itoa(revision),
-			Revision:             revision,
-			PublicationID:        ident.PublicationID,
-			PublicationVersionID: versionID,
-			SourceDocID:          req.SourceDocID,
-			SourceRevisionID:     req.SourceRevisionID,
-			SourceRevisionHash:   sourceRevisionHash,
-			RevisionHash:         req.RevisionHash,
-			ProjectionHash:       projectionHash,
-			ArtifactManifestID:   manifestID,
-			ManifestHash:         manifestHash,
-			PreviousManifestHash: previousManifestHash,
-			SupersedesVersionID:  supersedesVersionID,
-			RoutePath:            routePath,
-			PermalinkPath:        permalink,
-			PublishedAt:          now.Format(time.RFC3339Nano),
-			Signatures:           signatures,
-			RespondsTo:           respondsTo,
-			Parents:              parents,
-			MinorUpdate:          minorUpdate,
+			EditionLabel:          "v" + strconv.Itoa(revision),
+			Revision:              revision,
+			PublicationID:         ident.PublicationID,
+			PublicationVersionID:  versionID,
+			PublishedByComputerID: req.ComputerID,
+			SourceDocID:           req.SourceDocID,
+			SourceRevisionID:      req.SourceRevisionID,
+			SourceRevisionHash:    sourceRevisionHash,
+			RevisionHash:          req.RevisionHash,
+			ProjectionHash:        projectionHash,
+			ArtifactManifestID:    manifestID,
+			ManifestHash:          manifestHash,
+			PreviousManifestHash:  previousManifestHash,
+			SupersedesVersionID:   supersedesVersionID,
+			RoutePath:             routePath,
+			PermalinkPath:         permalink,
+			PublishedAt:           now.Format(time.RFC3339Nano),
+			Signatures:            signatures,
+			RespondsTo:            respondsTo,
+			Parents:               parents,
+			MinorUpdate:           minorUpdate,
 		},
 		ResolvedBlocksJSON:   resolvedBlocksJSON,
 		ResolvedBlocksHash:   resolvedBlocksHash,
@@ -849,12 +851,21 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	}
 
 	if publicationAccessPolicyAllowsPublicRoute(sourceMetadata.AccessPolicy) {
-		// Owner ruling, 2026-12-21: publishing never generates AI artwork.
-		// Only an existing non-AI attachment on the superseded version carries over.
-		s.queuePublicationImage(supersedesVersionID, ImageSubject{
-			Kind: publicationImageSubject, ID: versionID, Title: req.Title,
-			Description: dekFromText(req.Content),
-		})
+		// An explicit editorial choice or refusal recorded on the document
+		// (including before first publication) applies to this newly
+		// published version. Otherwise an existing non-AI attachment on the
+		// superseded version carries over; publishing never generates AI
+		// artwork.
+		pendingApplied, pendingErr := s.applyPendingEditorialImage(ctx, req.OwnerID, req.ComputerID, req.SourceDocID, versionID)
+		if pendingErr != nil {
+			log.Printf("corpusd: pending editorial image for %s: %v", versionID, pendingErr)
+		}
+		if !pendingApplied {
+			s.queuePublicationImage(supersedesVersionID, ImageSubject{
+				Kind: publicationImageSubject, ID: versionID, Title: req.Title,
+				Description: dekFromText(req.Content),
+			})
+		}
 		// Real pictures are associated off the publish response path.
 		s.queueStoryMedia(ident.CanonicalID)
 	}

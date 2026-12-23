@@ -410,7 +410,7 @@ func (c *wikimediaClient) findEntityVisual(ctx context.Context, wikidataBase str
 			if !ok {
 				continue
 			}
-			cand, ok := acceptWikimediaCandidateOpts(page.Title, page.ImageInfo[0], nil, true)
+			cand, ok := acceptWikimediaCandidateOpts(page.Title, page.ImageInfo[0], nil, true, page.categoryTitles()...)
 			if !ok {
 				continue
 			}

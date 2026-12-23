@@ -81,6 +81,9 @@ var payloadBounds = map[BrokerAction]map[string]payloadFieldBound{
 	ActionSourceAPI:         {"provider": strMax(128), "endpoint": strMax(256)},
 	ActionEntityVisual:      {"entity": strMax(512)},
 	ActionWikiQuery:         {"site": strMax(64)},
+	ActionImageSearch:       {"query": strMax(8192), "limit": numRange(0, 50)},
+	ActionSelectStoryImage:  {"candidate_id": strMax(512), "alt_text": strMax(2048), "caption": strMax(2048), "label": strMax(64)},
+	ActionRefuseStoryImage:  {"reason": strMax(1024)},
 	ActionReadEvidence:      {"evidence_id": strMax(256)},
 	ActionListEvidence:      {"agent_id": strMax(256), "limit": numRange(0, 1000)},
 	ActionGetRunMemoryEntry: {"entry_id": strMax(256)},
@@ -104,6 +107,7 @@ var payloadBounds = map[BrokerAction]map[string]payloadFieldBound{
 // payloadListBounds limit the number of elements of a top-level array field
 // and the length of each string element.
 var payloadListBounds = map[BrokerAction]map[string]struct{ n, elemLen int }{
+	ActionImageSearch: {"entities": {16, 256}},
 	ActionCorpusTexts: {"ids": {200, 256}},
 	ActionRequestLease: {
 		"grants":         {maxLeaseListItems, 128},

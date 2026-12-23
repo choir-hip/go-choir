@@ -55,8 +55,8 @@ func closedCall(service int, methods, path, why string) guestCall {
 }
 
 const (
-	whySelfDev     = "self-development from a site is a named residual of docs/reference/COLD-MOVE.md (owner question 6 of the paper-on-a-site design)"
-	whyMirror      = "the capsule mirrors are ports 8088 and 8089, which the relay does not carry (a named residual of the runbook)"
+	whySelfDev      = "self-development from a site is a named residual of docs/reference/COLD-MOVE.md (owner question 6 of the paper-on-a-site design)"
+	whyMirror       = "the capsule mirrors are ports 8088 and 8089, which the relay does not carry (a named residual of the runbook)"
 	whyHostDiag     = "a diagnostic the host triggers; no guest sends it to home"
 	whyPublication  = "owned by the publication lane (P1, P2)"
 	whyEntityVisual = "entity visual enrichment triggers host-side Wikidata/Commons egress and image_attachments writes without a platform-tier gate; kept closed at the relay door until platform-tier gating and relayed E2E tests land (paper runs at home)"
@@ -103,6 +103,8 @@ var guestCalls = []guestCall{
 	relayedCall(8086, "GET", "/internal/computers/selfdev-builds/<job>"),
 	closedCall(8086, "POST", "/internal/computers/platform-updates/offer", whyHostDiag),
 	// corpusd: the platform routes a guest is bound to by (site, address)
+	relayedCall(8086, "POST", "/internal/platform/images/search"),
+	relayedCall(8086, "POST", "/internal/platform/publications/image"),
 	relayedCall(8086, "POST", "/internal/platform/captures"),
 	relayedCall(8086, "GET", "/internal/platform/captures/<id>"),
 	relayedCall(8086, "GET", "/internal/platform/captures/bodies/<sha>"),

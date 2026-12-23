@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/yusefmosiah/go-choir/internal/imagecorpus"
 	"github.com/yusefmosiah/go-choir/internal/provider"
@@ -158,9 +159,24 @@ type wikimediaResponse struct {
 }
 
 type wikimediaPage struct {
-	Title     string          `json:"title"`
-	Index     int             `json:"index"`
-	ImageInfo []wikimediaInfo `json:"imageinfo"`
+	Title      string              `json:"title"`
+	Index      int                 `json:"index"`
+	ImageInfo  []wikimediaInfo     `json:"imageinfo"`
+	Categories []wikimediaCategory `json:"categories,omitempty"`
+}
+
+type wikimediaCategory struct {
+	Title string `json:"title"`
+}
+
+func (p wikimediaPage) categoryTitles() []string {
+	out := make([]string, 0, len(p.Categories))
+	for _, c := range p.Categories {
+		if title := strings.TrimSpace(c.Title); title != "" {
+			out = append(out, title)
+		}
+	}
+	return out
 }
 
 type wikimediaInfo struct {
@@ -215,7 +231,7 @@ func (c *wikimediaClient) find(ctx context.Context, subject ImageSubject) (*wiki
 			continue
 		}
 		info := page.ImageInfo[0]
-		cand, ok := acceptWikimediaCandidate(page.Title, info, terms)
+		cand, ok := acceptWikimediaCandidate(page.Title, info, terms, page.categoryTitles()...)
 		if !ok {
 			continue
 		}
@@ -252,6 +268,50 @@ func (c *wikimediaClient) search(ctx context.Context, terms []string) ([]wikimed
 	if err != nil {
 		return nil, err
 	}
+	return decodeWikimediaPages(body)
+}
+
+// fileInfo reads one Commons file's imageinfo by title. Editorial selection
+// revalidates a candidate through this read before ingesting, so a license
+// change or withdrawal after a search is refused, never trusted from the
+// earlier answer.
+func (c *wikimediaClient) fileInfo(ctx context.Context, title string) (wikimediaPage, error) {
+	if c == nil {
+		return wikimediaPage{}, errWikimediaNoMatch
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return wikimediaPage{}, errors.New("wikimedia file title is required")
+	}
+	if !strings.HasPrefix(title, "File:") {
+		title = "File:" + title
+	}
+	q := url.Values{}
+	q.Set("action", "query")
+	q.Set("format", "json")
+	q.Set("formatversion", "2")
+	q.Set("titles", title)
+	q.Set("prop", "imageinfo")
+	q.Set("iiprop", "url|size|mime|extmetadata")
+	q.Set("iiurlwidth", strconv.Itoa(wikimediaThumbWidth))
+	body, err := c.get(ctx, c.baseURL+"?"+q.Encode())
+	if err != nil {
+		return wikimediaPage{}, err
+	}
+	pages, err := decodeWikimediaPages(body)
+	if err != nil {
+		return wikimediaPage{}, err
+	}
+	for _, page := range pages {
+		if page.Title == "" || len(page.ImageInfo) == 0 {
+			continue
+		}
+		return page, nil
+	}
+	return wikimediaPage{}, errWikimediaNoMatch
+}
+
+func decodeWikimediaPages(body []byte) ([]wikimediaPage, error) {
 	var resp wikimediaResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return nil, fmt.Errorf("wikimedia search response: %w", err)
@@ -318,8 +378,9 @@ type wikimediaCandidate struct {
 
 // acceptWikimediaCandidate applies every filter: raster type, size, aspect,
 // open license, relevance and complete attribution.
-func acceptWikimediaCandidate(pageTitle string, info wikimediaInfo, terms []string) (wikimediaCandidate, bool) {
-	return acceptWikimediaCandidateOpts(pageTitle, info, terms, false)
+func acceptWikimediaCandidate(pageTitle string, info wikimediaInfo, terms []string, categories ...string) (wikimediaCandidate, bool) {
+	cand, _, ok := acceptWikimediaCandidateChecked(pageTitle, info, terms, false, categories...)
+	return cand, ok
 }
 
 // acceptWikimediaCandidateOpts is acceptWikimediaCandidate with one relaxation
@@ -328,7 +389,16 @@ func acceptWikimediaCandidate(pageTitle string, info wikimediaInfo, terms []stri
 // the file to the subject, so relevance is not required, and a vector original
 // (SVG) is taken through the PNG rendition Commons serves. The license,
 // attribution, NonFree and Restrictions checks are identical and never relaxed.
-func acceptWikimediaCandidateOpts(pageTitle string, info wikimediaInfo, terms []string, linked bool) (wikimediaCandidate, bool) {
+func acceptWikimediaCandidateOpts(pageTitle string, info wikimediaInfo, terms []string, linked bool, categories ...string) (wikimediaCandidate, bool) {
+	cand, _, ok := acceptWikimediaCandidateChecked(pageTitle, info, terms, linked, categories...)
+	return cand, ok
+}
+
+// acceptWikimediaCandidateChecked is acceptWikimediaCandidateOpts with the
+// rejection class ("raster", "dimensions", "rights", "relevance" or
+// "download") so an editorial search can count rights refusals apart from
+// unrelated or undersized files.
+func acceptWikimediaCandidateChecked(pageTitle string, info wikimediaInfo, terms []string, linked bool, categories ...string) (wikimediaCandidate, string, bool) {
 	var cand wikimediaCandidate
 	width, height := info.Width, info.Height
 	switch info.MIME {
@@ -336,52 +406,57 @@ func acceptWikimediaCandidateOpts(pageTitle string, info wikimediaInfo, terms []
 	case "image/jpeg", "image/png":
 	case "image/svg+xml":
 		if !linked || info.ThumbMIME != "image/png" || info.ThumbURL == "" {
-			return cand, false
+			return cand, "raster", false
 		}
 		width, height = info.ThumbWidth, info.ThumbHeight
 	default:
-		return cand, false
+		return cand, "raster", false
 	}
 	if width < wikimediaMinWidth || height < wikimediaMinHeight {
-		return cand, false
+		return cand, "dimensions", false
 	}
 	aspect := float64(width) / float64(height)
 	if aspect < wikimediaMinAspect || aspect > wikimediaMaxAspect {
-		return cand, false
+		return cand, "dimensions", false
+	}
+	// A Commons file marked as AI-generated is never a real photograph: refuse
+	// it on both search and revalidation and count it with the rights refusals.
+	if wikimediaAIGenerated(pageTitle, info, categories...) {
+		return cand, "rights", false
 	}
 	if wikimediaIsNonFree(info.meta("NonFree")) || strings.TrimSpace(info.meta("Restrictions")) != "" {
-		return cand, false
+		return cand, "rights", false
 	}
 	kind, licenseName, licenseURL, ok := wikimediaRights(info)
 	if !ok {
-		return cand, false
+		return cand, "rights", false
 	}
 	creator := wikimediaPlain(info.meta("Artist"))
 	if wikimediaUnknownCreator(creator) {
 		creator = ""
 	}
 	if kind != "cc0" && creator == "" {
-		return cand, false
+		return cand, "rights", false
 	}
 	sourceURL := strings.TrimSpace(info.DescriptionURL)
 	if u, err := url.Parse(sourceURL); err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return cand, false
+		return cand, "rights", false
 	}
 	description := wikimediaPlain(info.meta("ImageDescription"))
 	fileTitle := strings.TrimSpace(strings.TrimPrefix(pageTitle, "File:"))
 	if !linked && !wikimediaRelevant(terms, fileTitle+" "+description+" "+wikimediaPlain(info.meta("Categories"))) {
-		return cand, false
+		return cand, "relevance", false
 	}
 	// Prefer the 1280px rendition; the original only when it is small enough.
 	download := info.ThumbURL
 	if download == "" {
 		download = info.URL
 		if info.Size > wikimediaMaxBodyBytes {
-			return cand, false
+			return cand, "download", false
 		}
 	}
 	if download == "" {
-		return cand, false
+		return cand, "download", false
 	}
 	attribution := "Wikimedia Commons / " + licenseName
 	if creator != "" {
@@ -403,7 +478,87 @@ func acceptWikimediaCandidateOpts(pageTitle string, info wikimediaInfo, terms []
 			LicenseURL: licenseURL, SourceURL: sourceURL, Creator: creator},
 		downloadURL: download, title: fileTitle, description: description, alt: alt,
 	}
-	return cand, true
+	return cand, "", true
+}
+
+// wikimediaAIPhrases are normalized marker phrases that identify an
+// AI-generated or synthetic Commons file (license tags such as PD-AI,
+// generator names and AI-generation categories/descriptions).
+var wikimediaAIPhrases = func() []string {
+	raw := []string{
+		"ai generated", "ai created", "ai made",
+		"generated by ai", "generated with ai", "generated using ai",
+		"created by ai", "created with ai", "created using ai",
+		"made by ai", "made with ai",
+		"generated by artificial intelligence", "generated with artificial intelligence",
+		"generated using artificial intelligence", "created by artificial intelligence",
+		"artificial intelligence generated", "artificial intelligence image", "artificial intelligence art",
+		"generative ai", "generative artificial intelligence",
+		"pd ai", "midjourney", "dall e", "dalle", "stable diffusion", "stability ai",
+		"adobe firefly", "firefly ai", "flux ai", "flux 1", "black forest labs",
+		"synthetic image", "synthetic photo", "synthetic photograph", "synthetic portrait",
+		"synthetic artwork", "synthetic illustration", "synthetic media",
+		"ai art", "ai artwork", "ai image", "ai illustration", "ai photo", "ai photograph",
+		"text to image", "txt2img", "img2img",
+	}
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		if q := wikimediaNormalizeWords(p); q != "" {
+			out = append(out, q)
+		}
+	}
+	return out
+}()
+
+// wikimediaNormalizeWords lowercases and turns every non-letter/non-digit rune
+// into one space, so marker phrases match whole words only ("ai art" never
+// matches "Mumbai art").
+func wikimediaNormalizeWords(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	space := false
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+			space = false
+			continue
+		}
+		if !space && b.Len() > 0 {
+			b.WriteByte(' ')
+			space = true
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// wikimediaAIGenerated reports whether a Commons file (title, metadata values
+// or MediaWiki categories) carries an AI-generation marker.
+func wikimediaAIGenerated(pageTitle string, info wikimediaInfo, categories ...string) bool {
+	var b strings.Builder
+	b.WriteString(pageTitle)
+	b.WriteByte(' ')
+	for _, c := range categories {
+		b.WriteString(c)
+		b.WriteByte(' ')
+	}
+	for _, entry := range info.ExtMetadata {
+		if entry.Value == nil {
+			continue
+		}
+		b.WriteString(wikimediaPlain(fmt.Sprint(entry.Value)))
+		b.WriteByte(' ')
+	}
+	norm := wikimediaNormalizeWords(b.String())
+	if norm == "" {
+		return false
+	}
+	padded := " " + norm + " "
+	for _, phrase := range wikimediaAIPhrases {
+		if strings.Contains(padded, " "+phrase+" ") {
+			return true
+		}
+	}
+	return false
 }
 
 var (

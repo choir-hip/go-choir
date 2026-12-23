@@ -214,6 +214,24 @@ func egressDisclosure(action yaegikernel.BrokerAction, payload json.RawMessage) 
 			return "", "", false
 		}
 		return "wikidata and wikimedia commons", "entity visual lookup " + p.Entity, true
+	case yaegikernel.ActionImageSearch:
+		var p yaegikernel.ImageSearchPayload
+		if json.Unmarshal(payload, &p) != nil {
+			return "", "", false
+		}
+		return "corpusd and wikimedia commons", "image search " + p.Query, true
+	case yaegikernel.ActionSelectStoryImage:
+		var p yaegikernel.SelectStoryImagePayload
+		if json.Unmarshal(payload, &p) != nil {
+			return "", "", false
+		}
+		return "corpusd publication image", "select story image " + p.CandidateID + " " + p.AltText, true
+	case yaegikernel.ActionRefuseStoryImage:
+		var p yaegikernel.RefuseStoryImagePayload
+		if json.Unmarshal(payload, &p) != nil {
+			return "", "", false
+		}
+		return "corpusd publication image", "refuse story image " + p.Reason, true
 	}
 	return "", "", false
 }

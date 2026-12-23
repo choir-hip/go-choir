@@ -1,0 +1,87 @@
+package yaegikernel
+
+import (
+	"strings"
+)
+
+// Editorial image search and selection for the Research and Texture desks
+// (docs/changes/2026-12-23-paper-editorial-image-search-and-selection.md).
+// SearchImages searches the vetted non-AI image corpus and Wikimedia Commons
+// for real rights-permitted photographs. Texture alone may SelectStoryImage
+// or RefuseStoryImage for its own published story version.
+
+// ImageSearchPayload defines ActionImageSearch: a topic, optional entity
+// terms and the result count (0 means the host's default).
+type ImageSearchPayload struct {
+	Query    string   `json:"query"`
+	Entities []string `json:"entities,omitempty"`
+	Limit    int      `json:"limit,omitempty"`
+}
+
+// SelectStoryImagePayload defines ActionSelectStoryImage: the vetted
+// candidate, honest alt text, caption and the label ("File photo" when empty).
+type SelectStoryImagePayload struct {
+	CandidateID string `json:"candidate_id"`
+	AltText     string `json:"alt_text"`
+	Caption     string `json:"caption,omitempty"`
+	Label       string `json:"label,omitempty"`
+}
+
+// RefuseStoryImagePayload defines ActionRefuseStoryImage: Texture's explicit
+// "no image" for its story version.
+type RefuseStoryImagePayload struct {
+	Reason string `json:"reason"`
+}
+
+// SearchImages searches the image corpus and Wikimedia Commons for real,
+// rights-permitted photographs (CC0 / public domain, CC BY, CC BY-SA only) to
+// illustrate a story. query is the topic or scene; entities is optional
+// comma-separated entity/subject names; limit 0 means 6 (at most 12). The
+// answer is JSON bytes: query, candidates (candidate_id, source, title,
+// description, caption, alt, width, height, rights, license, license_url,
+// attribution, creator, source_url, in_corpus, score), corpus_hits,
+// commons_hits, rejected_rights, note and commons_note. A Commons refusal or
+// backoff is a note beside any corpus hits, never a failed call. Use a
+// candidate's candidate_id with choir.SelectStoryImage.
+func (s *ChoirScope) SearchImages(query string, entities string, limit int) (JSON, error) {
+	var list []string
+	for _, part := range strings.FieldsFunc(entities, func(r rune) bool { return r == ',' || r == ';' }) {
+		if part = strings.TrimSpace(part); part != "" {
+			list = append(list, part)
+		}
+	}
+	var out JSON
+	err := s.call(ActionImageSearch, ImageSearchPayload{Query: strings.TrimSpace(query), Entities: list, Limit: limit}, &out)
+	return out, err
+}
+
+// SelectStoryImage attaches one vetted image to this story's latest published
+// version as its hero. candidateID is a candidate_id from SearchImages (a
+// corpus img-... id or commons:File:...). altText is the reader-facing alt
+// text, caption the credit line/caption, and label "File photo" for an
+// archival photograph (empty also means "File photo"). Returns JSON with the
+// selected image_url, alt_text, label and provenance.
+func (s *ChoirScope) SelectStoryImage(candidateID string, altText string, caption string, label string) (JSON, error) {
+	var out JSON
+	err := s.call(ActionSelectStoryImage, SelectStoryImagePayload{
+		CandidateID: strings.TrimSpace(candidateID), AltText: strings.TrimSpace(altText),
+		Caption: strings.TrimSpace(caption), Label: strings.TrimSpace(label),
+	}, &out)
+	return out, err
+}
+
+// RefuseStoryImage records Texture's explicit "no image" for this story's
+// latest published version: no automatic fallback hero is served, and the
+// refusal carries to later versions. reason says why no candidate honestly
+// fits. Returns JSON confirming the refusal.
+func (s *ChoirScope) RefuseStoryImage(reason string) (JSON, error) {
+	var out JSON
+	err := s.call(ActionRefuseStoryImage, RefuseStoryImagePayload{Reason: strings.TrimSpace(reason)}, &out)
+	return out, err
+}
+
+func init() {
+	choirFunctionDocs["SearchImages"] = FunctionDoc{Args: []string{"query", "entities", "limit"}, Summary: "Searches vetted non-AI corpus and Wikimedia Commons (CC0/CC BY/CC BY-SA) for editorial photos; entities is comma-separated, limit 0->6 (max 12). Returns JSON with candidate_id for SelectStoryImage.", Example: "r, err := choir.SearchImages(\"harbor solar array\", \"Harbor Authority\", 6)"}
+	choirFunctionDocs["SelectStoryImage"] = FunctionDoc{Args: []string{"candidateID", "altText", "caption", "label"}, Summary: "Attaches a vetted SearchImages candidate_id (img-... or commons:File:...) as this story's hero with honest altText, caption and label (\"File photo\" when archival); saved pending if not yet published.", Example: "r, err := choir.SelectStoryImage(\"commons:File:Harbor.jpg\", \"Harbor solar array\", \"\", \"File photo\")"}
+	choirFunctionDocs["RefuseStoryImage"] = FunctionDoc{Args: []string{"reason"}, Summary: "Records explicit \"no image\" for this story (suppressing fallback hero across publishes) with a brief reason.", Example: "r, err := choir.RefuseStoryImage(\"no candidate honestly fits\")"}
+}

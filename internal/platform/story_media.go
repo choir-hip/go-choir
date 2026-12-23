@@ -425,9 +425,15 @@ func (s *Service) addStoryMedia(ctx context.Context, versionID string, c storyMe
 	return err
 }
 
-// addCorpusStoryMedia links corpus images near the story's text, at the
-// corpus's editorial reuse threshold.
+// addCorpusStoryMedia links corpus images near the story's text. The 0.80
+// identical-query reuse floor is kept for an image's own editorial query
+// (image_corpus.go); a story's headline and dek are a different query, so a
+// semantic score just above the model's measured unrelated-pair cosine
+// (0.679, docs/reference/EMBEDDINGGEMMA.md) is accepted only when the image's
+// text also shares a distinctive word with the story. The rights gate is not
+// changed and AI images are never eligible.
 func (s *Service) addCorpusStoryMedia(ctx context.Context, story storyMediaStory) error {
+	const storyMediaCorpusMinScore = 0.70
 	emb := s.store.searchEmbedder()
 	query := imagecorpus.IndexText(story.title, story.dek)
 	if emb == nil || query == "" {
@@ -438,22 +444,30 @@ func (s *Service) addCorpusStoryMedia(ctx context.Context, story storyMediaStory
 		return fmt.Errorf("corpus search: %w", err)
 	}
 	literal := vecLiteral(v)
-	rows, err := s.store.corpus().QueryContext(ctx, `SELECT i.image_id,1-(v.embedding <=> ?::halfvec)
+	rows, err := s.store.corpus().QueryContext(ctx, `SELECT i.image_id,i.index_text,1-(v.embedding <=> ?::halfvec)
 		FROM vec_image_corpus v JOIN image_corpus_items i USING(image_id)
 		WHERE v.model=? AND v.embedding IS NOT NULL AND`+storyMediaEligible+`
-		ORDER BY v.embedding <=> ?::halfvec LIMIT ?`, literal, embedder.ModelHash, literal, storyMediaLimit)
+		ORDER BY v.embedding <=> ?::halfvec LIMIT ?`, literal, embedder.ModelHash, literal, 24)
 	if err != nil {
 		return fmt.Errorf("corpus search: %w", err)
 	}
 	var ids []string
+	var best float64
+	scanned := 0
 	for rows.Next() {
-		var id string
+		var id, indexText string
 		var score float64
-		if err := rows.Scan(&id, &score); err != nil {
+		if err := rows.Scan(&id, &indexText, &score); err != nil {
 			rows.Close()
 			return err
 		}
-		if score >= imageCorpusReuseMinScore {
+		scanned++
+		if score > best {
+			best = score
+		}
+		matched := score >= imageCorpusReuseMinScore ||
+			(score >= storyMediaCorpusMinScore && storyMediaSharesTerm(query, indexText))
+		if matched && len(ids) < storyMediaLimit {
 			ids = append(ids, id)
 		}
 	}
@@ -461,6 +475,8 @@ func (s *Service) addCorpusStoryMedia(ctx context.Context, story storyMediaStory
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	log.Printf("corpusd: story media corpus reuse version=%s query=%q candidates=%d matched=%d best=%.3f min=%.2f",
+		story.versionID, clipLogText(query, 160), scanned, len(ids), best, storyMediaCorpusMinScore)
 	for i, id := range ids {
 		if err := s.addStoryMedia(ctx, story.versionID, storyMediaCandidateRow{
 			imageID: id, rank: rankCorpus + i, sourceKind: "corpus-match", label: storyMediaFilePhoto}); err != nil {
@@ -468,6 +484,27 @@ func (s *Service) addCorpusStoryMedia(ctx context.Context, story storyMediaStory
 		}
 	}
 	return nil
+}
+
+// storyMediaSharesTerm reports whether the story query and an image's index
+// text share a distinctive word (whole word, case-insensitive).
+func storyMediaSharesTerm(storyQuery, imageText string) bool {
+	storyTerms := editorialSearchTerms(storyQuery)
+	if len(storyTerms) == 0 {
+		return false
+	}
+	words := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(imageText), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r >= 0x80)
+	}) {
+		words[w] = true
+	}
+	for _, term := range storyTerms {
+		if words[term] {
+			return true
+		}
+	}
+	return false
 }
 
 // addEntityStoryMedia links the pictures of the story's central persons,

@@ -394,23 +394,27 @@ func navFor(versions []publishedVersion, revision int) PublicationNav {
 
 // versionMetadata is the stored metadata of a choir.publication_version.
 type versionMetadata struct {
-	EditionLabel         string                 `json:"edition_label"`
-	Revision             int                    `json:"revision"`
-	PublicationID        string                 `json:"publication_id"`
-	PublicationVersionID string                 `json:"publication_version_id"`
-	SourceDocID          string                 `json:"source_doc_id"`
-	SourceRevisionID     string                 `json:"source_revision_id"`
-	SourceRevisionHash   string                 `json:"source_revision_hash"`
-	RevisionHash         string                 `json:"revision_hash,omitempty"`
-	ProjectionHash       string                 `json:"projection_hash"`
-	ArtifactManifestID   string                 `json:"artifact_manifest_id"`
-	ManifestHash         string                 `json:"manifest_hash"`
-	PreviousManifestHash string                 `json:"previous_manifest_hash"`
-	SupersedesVersionID  string                 `json:"supersedes_version_id"`
-	RoutePath            string                 `json:"route_path"`
-	PermalinkPath        string                 `json:"permalink_path"`
-	PublishedAt          string                 `json:"published_at"`
-	Signatures           []PublicationSignature `json:"signatures"`
+	EditionLabel         string `json:"edition_label"`
+	Revision             int    `json:"revision"`
+	PublicationID        string `json:"publication_id"`
+	PublicationVersionID string `json:"publication_version_id"`
+	// PublishedByComputerID is the computer that published this version when
+	// the publish came from a guest computer (empty on older versions and
+	// owner/opinion publishes). Editorial image selection binds to it.
+	PublishedByComputerID string                 `json:"published_by_computer_id,omitempty"`
+	SourceDocID           string                 `json:"source_doc_id"`
+	SourceRevisionID      string                 `json:"source_revision_id"`
+	SourceRevisionHash    string                 `json:"source_revision_hash"`
+	RevisionHash          string                 `json:"revision_hash,omitempty"`
+	ProjectionHash        string                 `json:"projection_hash"`
+	ArtifactManifestID    string                 `json:"artifact_manifest_id"`
+	ManifestHash          string                 `json:"manifest_hash"`
+	PreviousManifestHash  string                 `json:"previous_manifest_hash"`
+	SupersedesVersionID   string                 `json:"supersedes_version_id"`
+	RoutePath             string                 `json:"route_path"`
+	PermalinkPath         string                 `json:"permalink_path"`
+	PublishedAt           string                 `json:"published_at"`
+	Signatures            []PublicationSignature `json:"signatures"`
 	// RespondsTo is the story version an op-ed answers; Parents are the
 	// versions this one was made from. Both are verified by corpusd.
 	RespondsTo *versionLink  `json:"responds_to,omitempty"`

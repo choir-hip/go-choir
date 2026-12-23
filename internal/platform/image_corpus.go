@@ -48,6 +48,8 @@ type ImageProvenance struct {
 	// Label says how the picture relates to the story ("File photo") when
 	// it was not chosen for it.
 	Label string `json:"label,omitempty"`
+	// Caption is the editorial caption stored with the attachment.
+	Caption string `json:"caption,omitempty"`
 }
 
 type ImageSubject struct {

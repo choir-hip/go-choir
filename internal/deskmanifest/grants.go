@@ -168,7 +168,12 @@ var catalogue = map[string]grantSpec{
 	// and read-only Wikimedia Action API queries. No model call, no AI image. Held by
 	// research only, like corpus.read: its web child reads pages that can steer it,
 	// and an entity attachment is a write to the image corpus.
-	"wiki.read":      {Verbs: []string{"EntityVisual", "WikiQuery"}, Privileged: true},
+	"wiki.read": {Verbs: []string{"EntityVisual", "WikiQuery"}, Privileged: true},
+	// Editorial images (2026-12-23): rights-permitted photo discovery from
+	// the image corpus and Wikimedia Commons (Research and Texture), and
+	// Texture's explicit choice or refusal of a story version's hero image.
+	"image.search":   {Verbs: []string{"SearchImages"}, Privileged: true},
+	"story.image":    {Verbs: []string{"SelectStoryImage", "RefuseStoryImage"}, Privileged: true},
 	"source.poll":    {Verbs: []string{"PollSource"}, Privileged: true},
 	"evidence.read":  {Verbs: []string{"ReadEvidence", "ListEvidence"}},
 	"run.memory":     {Verbs: []string{"RunMemoryEntry"}},

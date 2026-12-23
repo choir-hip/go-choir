@@ -688,7 +688,8 @@ var serialFrameActions = map[BrokerAction]bool{ActionResearch: true}
 // r1, D1). Sinks do not wait for each other: a sink's payload cannot carry a
 // result still in flight.
 var DisclosureSinkActions = map[BrokerAction]bool{ActionRead: true, ActionSourceAPI: true, ActionSearchStart: true,
-	ActionEntityVisual: true, ActionWikiQuery: true}
+	ActionEntityVisual: true, ActionWikiQuery: true, ActionImageSearch: true,
+	ActionSelectStoryImage: true, ActionRefuseStoryImage: true}
 
 // maxTracedRefusalsPerCell bounds the refusal events one cell leaves: the
 // first ones are traced, then one more saying the rest are not (review r1, S3).

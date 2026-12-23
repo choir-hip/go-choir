@@ -198,7 +198,8 @@ func (h *Handler) HandleGuestTexturePublication(w http.ResponseWriter, r *http.R
 		writeJSON(w, http.StatusBadRequest, errorResponse{Error: "doc_id and revision_id are required"})
 		return
 	}
-	req := publishTextureRequest{DocID: strings.TrimSpace(story.DocID), RevisionID: strings.TrimSpace(story.RevisionID)}
+	req := publishTextureRequest{DocID: strings.TrimSpace(story.DocID), RevisionID: strings.TrimSpace(story.RevisionID),
+		ComputerID: strings.TrimSpace(ownership.ComputerID)}
 	// K9 Station WM8 explicit-publish-only content boundary (fail closed):
 	// automatic guest publication is admitted ONLY for platform-tier computers
 	// (embedded computertiers roster, never warmness classes). A personal
