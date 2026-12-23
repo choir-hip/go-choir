@@ -117,6 +117,11 @@ func readSideRows(t *testing.T, db *sql.DB) map[string]sideRow {
 		if err := rows.Scan(&id, &r.Key, &r.Value, &r.Owner, &r.UpdatedAt, &r.Hash, &r.OK); err != nil {
 			t.Fatal(err)
 		}
+		// Sentinel rows (marks and validation progress cursors) are not key
+		// rows of an object and are compared by their own tests.
+		if id == derivedKeyMarkID || id == derivedKeyCursorID {
+			continue
+		}
 		out[id+"|"+r.Key] = r
 	}
 	return out

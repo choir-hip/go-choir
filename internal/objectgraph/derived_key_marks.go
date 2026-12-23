@@ -35,6 +35,7 @@ const derivedKeyMarkGeneration = 1
 // DerivedKeyTx is the part of *sql.Tx (or *sql.DB) the marks need.
 type DerivedKeyTx interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
@@ -74,10 +75,12 @@ const markUpsertSQL = `INSERT INTO ` + DerivedKeysTable + ` (canonical_id, key_n
 
 const markDeleteSQL = `DELETE FROM ` + DerivedKeysTable + ` WHERE canonical_id = '' AND key_name = ?`
 
-// dropMark deletes one family's mark inside the caller's transaction. A
-// failure is logged: the next head-moving transaction or pass deletes it.
+// dropMark deletes one family's mark and progress cursor inside the caller's
+// transaction. A failure is logged: the next head-moving transaction or pass
+// deletes it.
 func (d *DerivedKeys) dropMark(ctx context.Context, x DerivedKeyExecer, name string) {
-	if _, err := x.ExecContext(ctx, markDeleteSQL, name); err != nil {
+	d.setCursorVerified(name, false)
+	if _, err := x.ExecContext(ctx, dropFamilySentinelsSQL, name); err != nil {
 		log.Printf("objectgraph sql: derived keys %s: delete mark: %v", name, err)
 	}
 }
@@ -109,13 +112,13 @@ func (d *DerivedKeys) StampMarks(ctx context.Context, tx DerivedKeyTx) {
 		}
 		drop = append(drop, fam.Name)
 	}
-	if len(drop) == 0 {
-		return
+	if len(drop) > 0 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(drop)), ",")
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+DerivedKeysTable+` WHERE canonical_id = '' AND key_name IN (`+marks+`)`, drop...); err != nil {
+			log.Printf("objectgraph sql: derived keys: delete marks: %v", err)
+		}
 	}
-	marks := strings.TrimSuffix(strings.Repeat("?,", len(drop)), ",")
-	if _, err := tx.ExecContext(ctx, `DELETE FROM `+DerivedKeysTable+` WHERE canonical_id = '' AND key_name IN (`+marks+`)`, drop...); err != nil {
-		log.Printf("objectgraph sql: derived keys: delete marks: %v", err)
-	}
+	d.advanceCursors(ctx, tx, head)
 }
 
 // stampFamilyMark is a pass's publication made durable: in its own
@@ -144,7 +147,17 @@ func (s *SQLStore) stampFamilyMark(ctx context.Context, fam *derivedFamily) erro
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	// The progress cursor goes in the same transaction: a pass that stamped
+	// its mark is complete, and a pass that did not (withdrawn or malformed)
+	// starts over on the next boot.
+	if _, err := tx.ExecContext(ctx, cursorDeleteSQL, fam.Name); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.derived.setCursorVerified(fam.Name, false)
+	return nil
 }
 
 // deleteFamilyMark durably deletes a family's mark, before a pass over it. It
@@ -189,12 +202,37 @@ func (s *SQLStore) trustDerivedKeyMarks(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	cursorRows, err := s.readCursorRows(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var trusted, untrusted []string
 	for i := range derivedFamilies {
 		fam := &derivedFamilies[i]
 		var identity, markHead string
 		err := s.db.QueryRowContext(ctx, `SELECT owner_id, content_hash FROM `+DerivedKeysTable+` WHERE canonical_id = '' AND key_name = ?`, fam.Name).Scan(&identity, &markHead)
 		if errors.Is(err, sql.ErrNoRows) {
+			if cs, hasCursor := cursorRows[fam.Name]; hasCursor {
+				_, ok := parseDerivedKeyCursor(fam, head, cs.identity, cs.content)
+				if ok {
+					var one int
+					switch berr := s.db.QueryRowContext(ctx, derivedKeyBadProbeSQL, fam.Name).Scan(&one); {
+					case berr == nil:
+						ok = false
+					case !errors.Is(berr, sql.ErrNoRows):
+						return trusted, berr
+					}
+				}
+				if ok {
+					d.setCursorVerified(fam.Name, true)
+				} else {
+					d.setCursorVerified(fam.Name, false)
+					if _, err := s.db.ExecContext(ctx, cursorDeleteSQL, fam.Name); err != nil {
+						return trusted, err
+					}
+					delete(cursorRows, fam.Name)
+				}
+			}
 			continue
 		}
 		if err != nil {
@@ -212,15 +250,51 @@ func (s *SQLStore) trustDerivedKeyMarks(ctx context.Context) ([]string, error) {
 				return trusted, err
 			}
 		}
+		cs, hasCursor := cursorRows[fam.Name]
 		if head == "" || identity != fam.markIdentity() || markHead != head || hasBad {
 			untrusted = append(untrusted, fam.Name)
 			if _, err := s.db.ExecContext(ctx, markDeleteSQL, fam.Name); err != nil {
 				return trusted, err
 			}
+			// A cursor that no longer matches the head or family definition,
+			// or belongs to a family with malformed rows, fails closed here.
+			if hasCursor {
+				ok := !hasBad
+				if ok {
+					_, ok = parseDerivedKeyCursor(fam, head, cs.identity, cs.content)
+				}
+				if ok {
+					var one int
+					switch berr := s.db.QueryRowContext(ctx, derivedKeyBadProbeSQL, fam.Name).Scan(&one); {
+					case berr == nil:
+						ok = false
+					case !errors.Is(berr, sql.ErrNoRows):
+						return trusted, berr
+					}
+				}
+				if ok {
+					d.setCursorVerified(fam.Name, true)
+				} else {
+					d.setCursorVerified(fam.Name, false)
+					if _, err := s.db.ExecContext(ctx, cursorDeleteSQL, fam.Name); err != nil {
+						return trusted, err
+					}
+					delete(cursorRows, fam.Name)
+				}
+			}
 			continue
+		}
+		// A trusted family is complete; a leftover cursor must not survive.
+		d.setCursorVerified(fam.Name, false)
+		if hasCursor {
+			if _, err := s.db.ExecContext(ctx, cursorDeleteSQL, fam.Name); err != nil {
+				return trusted, err
+			}
+			delete(cursorRows, fam.Name)
 		}
 		d.pubMu.Lock()
 		d.bad[fam.Name].Store(false)
+		d.poisoned[fam.Name].Store(false)
 		d.passWrites[fam.Name].Store(d.writes[fam.Name].Load())
 		d.validated[fam.Name].Store(true)
 		d.pubMu.Unlock()
@@ -236,11 +310,11 @@ func (s *SQLStore) trustDerivedKeyMarks(ctx context.Context) ([]string, error) {
 // The plan-shape test EXPLAINs this text.
 const derivedKeyBadProbeSQL = `SELECT 1 FROM ` + DerivedKeysTable + ` INDEXED BY ` + derivedKeyBadIndex + ` WHERE key_name = ? AND derive_ok = 0 AND canonical_id <> '' LIMIT 1`
 
-// dropMarkDurably deletes a family's mark outside any transaction, through
-// the write handle: the read tripwire's withdrawal, made to survive a crash.
-// The caller holds no transaction on the write handle. A failure is logged;
-// the family stays withdrawn in memory, and the next head-moving transaction
-// or pass deletes the mark.
+// dropMarkDurably deletes a family's mark and progress cursor outside any
+// transaction, through the write handle: the read tripwire's withdrawal,
+// made to survive a crash. The caller holds no transaction on the write
+// handle. A failure is logged; the family stays withdrawn in memory, and the
+// next head-moving transaction or pass deletes them.
 func (d *DerivedKeys) dropMarkDurably(ctx context.Context, name string) {
 	db := d.markDB.Load()
 	if db == nil {
@@ -248,7 +322,7 @@ func (d *DerivedKeys) dropMarkDurably(ctx context.Context, name string) {
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if _, err := db.ExecContext(cctx, markDeleteSQL, name); err != nil {
+	if _, err := db.ExecContext(cctx, dropFamilySentinelsSQL, name); err != nil {
 		log.Printf("objectgraph sql: derived keys %s: delete mark after a tripwire: %v (the family stays withdrawn)", name, err)
 	}
 }

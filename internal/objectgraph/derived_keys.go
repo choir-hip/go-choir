@@ -69,6 +69,15 @@ const (
 	derivedKeyProgressEvery = 5 * time.Second
 )
 
+var (
+	// derivedKeyCheckpointPages and derivedKeyCheckpointEvery bound how often
+	// a validation pass persists its progress cursor: at most one small write
+	// per this many pages or this much time, never one per page. Tests may set
+	// them lower.
+	derivedKeyCheckpointPages = 64
+	derivedKeyCheckpointEvery = 30 * time.Second
+)
+
 const derivedKeysDDL = `CREATE TABLE IF NOT EXISTS ` + DerivedKeysTable + ` (
 	canonical_id TEXT     NOT NULL,
 	key_name     TEXT     NOT NULL,
@@ -175,12 +184,14 @@ type DerivedKeyExecer interface {
 // readability after its snapshot is taken sees every withdrawal of a row the
 // snapshot holds (readDerived).
 type DerivedKeys struct {
-	tableReady    atomic.Bool
-	validated     map[string]*atomic.Bool
-	bad           map[string]*atomic.Bool
-	badWrites     map[string]*atomic.Uint64
-	invalidations map[string]*atomic.Uint64
-	mismatches    map[string]*atomic.Uint64
+	tableReady     atomic.Bool
+	validated      map[string]*atomic.Bool
+	bad            map[string]*atomic.Bool
+	poisoned       map[string]*atomic.Bool
+	cursorVerified map[string]*atomic.Bool
+	badWrites      map[string]*atomic.Uint64
+	invalidations  map[string]*atomic.Uint64
+	mismatches     map[string]*atomic.Uint64
 	// writes counts the family's maintained writes and drops; passWrites is
 	// its value when the last published pass started. A bad family written
 	// since may have had its malformed row repaired (RepairPending).
@@ -201,24 +212,31 @@ type DerivedKeys struct {
 	// for the tripwire's durable mark delete from a read store.
 	markDB atomic.Pointer[sql.DB]
 	// Test seams, nil in production: beforeRead runs as a side-table read
-	// starts, beforePublish as a pass is about to check and publish. The interleaving tests put a writer at each.
+	// starts, beforePublish as a pass is about to check and publish,
+	// afterCheckpoint after a progress cursor was persisted. The interleaving
+	// tests put a writer at each.
 	beforeRead, beforePublish func(name string)
+	afterCheckpoint           func(name, last string, checked int64)
 }
 
 func newDerivedKeys() *DerivedKeys {
 	d := &DerivedKeys{
-		validated:     map[string]*atomic.Bool{},
-		bad:           map[string]*atomic.Bool{},
-		badWrites:     map[string]*atomic.Uint64{},
-		invalidations: map[string]*atomic.Uint64{},
-		mismatches:    map[string]*atomic.Uint64{},
-		writes:        map[string]*atomic.Uint64{},
-		passWrites:    map[string]*atomic.Uint64{},
-		wake:          make(chan struct{}, 1),
+		validated:      map[string]*atomic.Bool{},
+		bad:            map[string]*atomic.Bool{},
+		poisoned:       map[string]*atomic.Bool{},
+		cursorVerified: map[string]*atomic.Bool{},
+		badWrites:      map[string]*atomic.Uint64{},
+		invalidations:  map[string]*atomic.Uint64{},
+		mismatches:     map[string]*atomic.Uint64{},
+		writes:         map[string]*atomic.Uint64{},
+		passWrites:     map[string]*atomic.Uint64{},
+		wake:           make(chan struct{}, 1),
 	}
 	for _, fam := range derivedFamilies {
 		d.validated[fam.Name] = new(atomic.Bool)
 		d.bad[fam.Name] = new(atomic.Bool)
+		d.poisoned[fam.Name] = new(atomic.Bool)
+		d.cursorVerified[fam.Name] = new(atomic.Bool)
 		d.badWrites[fam.Name] = new(atomic.Uint64)
 		d.invalidations[fam.Name] = new(atomic.Uint64)
 		d.mismatches[fam.Name] = new(atomic.Uint64)
@@ -309,6 +327,12 @@ func (d *DerivedKeys) Invalidate(name, reason string) {
 	}
 	d.pubMu.Lock()
 	d.invalidations[name].Add(1)
+	if p := d.poisoned[name]; p != nil {
+		p.Store(true)
+	}
+	if cv := d.cursorVerified[name]; cv != nil {
+		cv.Store(false)
+	}
 	was := v.Swap(false)
 	d.pubMu.Unlock()
 	if was {
@@ -390,6 +414,9 @@ func (d *DerivedKeys) deriveOne(ctx context.Context, x DerivedKeyExecer, fam *de
 	d.dropMark(ctx, x, fam.Name)
 	d.pubMu.Lock()
 	d.badWrites[fam.Name].Add(1)
+	if p := d.poisoned[fam.Name]; p != nil {
+		p.Store(true)
+	}
 	marked := d.bad[fam.Name].CompareAndSwap(false, true)
 	d.pubMu.Unlock()
 	if marked {
@@ -699,7 +726,12 @@ type passState struct {
 	pageSize                   int
 	logf                       func(format string, args ...any)
 	total                      int64
+	priorChecked               int64
 	checked, rederived, orphan int64
+	pagesSinceCheckpoint       int
+	lastCheckpoint             time.Time
+	startInvalidations         uint64
+	startBadWrites             uint64
 	sawBad                     bool
 	started, lastLog           time.Time
 }
@@ -724,8 +756,9 @@ func (p *passState) page(ctx context.Context, work func() (n, fixed, dropped int
 	p.sawBad = p.sawBad || bad
 	if now := time.Now(); now.Sub(p.lastLog) >= derivedKeyProgressEvery {
 		p.lastLog = now
+		done := p.priorChecked + p.checked
 		rate := float64(p.checked) / now.Sub(p.started).Seconds()
-		p.logf("derived keys %s: %d of %d rows checked (%d left), %d re-derived, %d orphans dropped, %.0f rows/s", p.fam.Name, p.checked, p.total, max(p.total-p.checked, 0), p.rederived, p.orphan, rate)
+		p.logf("derived keys %s: %d of %d rows checked (%d left), %d re-derived, %d orphans dropped, %.0f rows/s", p.fam.Name, done, p.total, max(p.total-done, 0), p.rederived, p.orphan, rate)
 	}
 	if p.opt.DutyCycle > 0 && p.opt.DutyCycle < 1 {
 		pause := time.Duration(float64(hold) * (1 - p.opt.DutyCycle) / p.opt.DutyCycle)
@@ -738,6 +771,14 @@ func (p *passState) page(ctx context.Context, work func() (n, fixed, dropped int
 	return nil
 }
 
+// checkpointDue reports whether a pass should persist its progress cursor now.
+func (p *passState) checkpointDue() bool {
+	if derivedKeyCheckpointPages > 0 && p.pagesSinceCheckpoint >= derivedKeyCheckpointPages {
+		return true
+	}
+	return derivedKeyCheckpointEvery > 0 && time.Since(p.lastCheckpoint) >= derivedKeyCheckpointEvery
+}
+
 func (s *SQLStore) validateFamily(ctx context.Context, fam *derivedFamily, opt DerivedKeyValidation) error {
 	d := s.derived
 	p := &passState{d: d, fam: fam, opt: opt, pageSize: opt.PageSize, logf: opt.Logf}
@@ -747,28 +788,55 @@ func (s *SQLStore) validateFamily(ctx context.Context, fam *derivedFamily, opt D
 	if p.pageSize <= 0 {
 		p.pageSize = derivedKeyDefaultPageLen
 	}
-	startInvalidations := d.invalidations[fam.Name].Load()
-	startBadWrites := d.badWrites[fam.Name].Load()
+	d.pubMu.Lock()
+	p.startInvalidations = d.invalidations[fam.Name].Load()
+	p.startBadWrites = d.badWrites[fam.Name].Load()
 	startWrites := d.writes[fam.Name].Load()
+	withdrawnAtStart := d.poisoned[fam.Name].Load()
+	d.pubMu.Unlock()
 	readDB := s.db
 	if opt.ReadDB != nil {
 		readDB = opt.ReadDB
 	}
+	cur, cursorValid, cursorFound, err := s.loadValidCursor(ctx, readDB, fam, withdrawnAtStart)
+	if err != nil {
+		return fmt.Errorf("objectgraph sql: validate %s: load progress cursor: %w", fam.Name, err)
+	}
+	if cursorFound && !cursorValid {
+		if err := s.deleteCursor(ctx, fam); err != nil {
+			return fmt.Errorf("objectgraph sql: validate %s: delete stale progress cursor: %w", fam.Name, err)
+		}
+		p.logf("derived keys %s: progress cursor discarded; validating from the start", fam.Name)
+	}
+	// The pass owns the family's cursor state now; an earlier withdrawal was
+	// dealt with above, and any new one sets the flag again.
+	d.pubMu.Lock()
+	if d.invalidations[fam.Name].Load() == p.startInvalidations {
+		d.poisoned[fam.Name].Store(false)
+	}
+	d.pubMu.Unlock()
 	// The family is not vouched for while it is checked: a crash in the pass
 	// leaves no mark, and the next open validates again.
 	if err := s.deleteFamilyMark(ctx, readDB, fam); err != nil {
 		return fmt.Errorf("objectgraph sql: validate %s: delete mark: %w", fam.Name, err)
 	}
-	err := readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM og_objects WHERE object_kind = ?`, string(fam.Kind)).Scan(&p.total)
+	err = readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM og_objects WHERE object_kind = ?`, string(fam.Kind)).Scan(&p.total)
 	if err != nil {
 		return fmt.Errorf("objectgraph sql: count %s rows: %w", fam.Kind, err)
 	}
-	p.logf("derived keys %s: validation pass starts over %d rows (page %d)", fam.Name, p.total, p.pageSize)
-	p.started, p.lastLog = time.Now(), time.Now()
 
 	// The kind's primary-key range, a page at a time.
 	lo, hi := derivedKeyRange(fam.Kind)
 	cursor := lo
+	if cursorValid {
+		cursor = cur.Last
+		p.priorChecked = cur.Checked
+		p.logf("derived keys %s: validation pass resumes at %s over %d rows (%d already checked, page %d)", fam.Name, cursor, p.total, p.priorChecked, p.pageSize)
+	} else {
+		p.logf("derived keys %s: validation pass starts over %d rows (page %d)", fam.Name, p.total, p.pageSize)
+	}
+	p.started, p.lastLog = time.Now(), time.Now()
+	p.lastCheckpoint = p.started
 	for done := false; !done; {
 		var last string
 		if err := p.page(ctx, func() (n, fixed, dropped int, bad bool, err error) {
@@ -782,6 +850,17 @@ func (s *SQLStore) validateFamily(ctx context.Context, fam *derivedFamily, opt D
 			return err
 		}
 		cursor = last
+		p.pagesSinceCheckpoint++
+		if !done && cursor != lo && d.headBound() && p.checkpointDue() {
+			p.pagesSinceCheckpoint = 0
+			p.lastCheckpoint = time.Now()
+			if err := s.checkpointCursor(ctx, p, cursor); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				p.logf("derived keys %s: save progress cursor: %v", fam.Name, err)
+			}
+		}
 	}
 
 	// Rows and side rows whose ids are outside the range.
@@ -814,21 +893,26 @@ func (s *SQLStore) validateFamily(ctx context.Context, fam *derivedFamily, opt D
 	// Check and publish under pubMu: a withdrawal or a bad write is either
 	// counted here or comes after and undoes the publication.
 	d.pubMu.Lock()
-	withdrawn := d.invalidations[fam.Name].Load() != startInvalidations
-	bad := p.sawBad || d.badWrites[fam.Name].Load() != startBadWrites
+	withdrawn := d.invalidations[fam.Name].Load() != p.startInvalidations
+	bad := p.sawBad || d.badWrites[fam.Name].Load() != p.startBadWrites
 	if !withdrawn {
 		d.bad[fam.Name].Store(bad)
+		d.poisoned[fam.Name].Store(bad)
 		d.passWrites[fam.Name].Store(startWrites)
 		d.validated[fam.Name].Store(true)
 	}
 	d.pubMu.Unlock()
 	if withdrawn {
 		p.logf("derived keys %s: pass over %d rows ended in %s but the family was withdrawn during it; it will be run again", fam.Name, p.checked, elapsed)
+		if err := s.deleteCursor(ctx, fam); err != nil {
+			p.logf("derived keys %s: delete progress cursor after withdrawal: %v", fam.Name, err)
+		}
 		return nil
 	}
 	p.logf("derived keys %s: validated %d rows in %s (%d re-derived, %d orphans dropped, malformed rows %t)", fam.Name, p.checked, elapsed, p.rederived, p.orphan, bad)
 	// Durable: the next open trusts the family while nothing has moved the
-	// head since without stamping it.
+	// head since without stamping it. The mark and the cursor's deletion
+	// commit in the same transaction.
 	if err := s.stampFamilyMark(ctx, fam); err != nil {
 		p.logf("derived keys %s: stamp mark: %v (the next open validates again)", fam.Name, err)
 	}
@@ -1044,7 +1128,7 @@ func derivedStrayIDs(ctx context.Context, db *sql.DB, fam *derivedFamily, lo, hi
 		args  []any
 	}{
 		{`SELECT canonical_id FROM og_objects WHERE object_kind = ? AND (canonical_id <= ? OR canonical_id >= ?)`, []any{string(fam.Kind), lo, hi}},
-		{`SELECT canonical_id FROM ` + DerivedKeysTable + ` WHERE key_name = ? AND canonical_id <> '' AND (canonical_id <= ? OR canonical_id >= ?)`, []any{fam.Name, lo, hi}},
+		{`SELECT canonical_id FROM ` + DerivedKeysTable + ` WHERE key_name = ? AND canonical_id <> '' AND canonical_id <> ? AND (canonical_id <= ? OR canonical_id >= ?)`, []any{fam.Name, derivedKeyCursorID, lo, hi}},
 	} {
 		rows, err := db.QueryContext(ctx, q.query, q.args...)
 		if err != nil {
