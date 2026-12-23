@@ -15,7 +15,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine across one shared hypergraph primitive. As of 2026-12-22 14:15Z: WM0/WM1/WM4/WM9 proved; the 7-day lane-CI clock on d@e scores after 2026-12-24T04:02:10Z. LIVE on origin/main: prominence front loop (`0253e6a3d`; 12/30 front stories with `prominence: 0.5` at 12:46Z, 0 `friedrich-merz` sweep errors, claim 20261222T0745Z true), Paper disk relief (`ae6e46e72`, disk effect unscored), Choir Desk v0 (`b5328d527`), and `cmd/choir` default-computer selection (`e1d4d29e8`). UPDATE 17:09Z: WM10 + TE1 landed solo (`bcca62ac9`, red) and a boot-time stall it introduced was fixed (`d0ae2c171`, `wm_newsroom_bootstrap` 10ms); both deployed, `LIVE PAPER HEALTH: OK`, 0 legacy `management_task` intake runs, 22/30 front stories with prominence. UPDATE 2026-12-23 01:28Z (6d7410ff0): flushes restored (e2f03a868); duplicate-story prevention, version-churn control and empirical Research-gap odds are deployed (df56acf26, 23c71437b, 9ce406f95). Next: measure learning across desks and whether duplicates stop.'
+    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine across one shared hypergraph primitive. As of 2026-12-22 14:15Z: WM0/WM1/WM4/WM9 proved; the 7-day lane-CI clock on d@e scores after 2026-12-24T04:02:10Z. LIVE on origin/main: prominence front loop (`0253e6a3d`; 12/30 front stories with `prominence: 0.5` at 12:46Z, 0 `friedrich-merz` sweep errors, claim 20261222T0745Z true), Paper disk relief (`ae6e46e72`, disk effect unscored), Choir Desk v0 (`b5328d527`), and `cmd/choir` default-computer selection (`e1d4d29e8`). UPDATE 17:09Z: WM10 + TE1 landed solo (`bcca62ac9`, red) and a boot-time stall it introduced was fixed (`d0ae2c171`, `wm_newsroom_bootstrap` 10ms); both deployed, `LIVE PAPER HEALTH: OK`, 0 legacy `management_task` intake runs, 22/30 front stories with prominence. UPDATE 2026-12-23 01:28Z (6d7410ff0): flushes restored (e2f03a868); duplicate-story prevention, version-churn control and empirical Research-gap odds are deployed (df56acf26, 23c71437b, 9ce406f95). Next: measure learning across desks and whether duplicates stop. UPDATE 2026-12-23 09:45Z (14d829f50): WM11 deleted the legacy intake routers (b22cb0f3f); router throughput and origins fixed (58c3ce73b: route_ms 26.3 min to 29-80s, jev_ms 7.3 min to 11-168s); total intake closure (c7eacfe5f) swept all 1,508 retired intake tasks to remaining=0; corroboration searches run off the router guard (9d6372feb). Paper funnel on 09668398b over 79 min: captures=454 events_routed=323 corroboration_started=40 found=40 two_outlet_ready=8 texture_started=8 distinct_published=22 (16.7 distinct stories/hour), 0 OOMs, 0 open alerts. Desk learning against throughput is still to be measured.'
   - id: K13
     path: docs/definitions/choir-exact3-simplex-local-autoradio-2026-12-19.md
     readiness: executable
@@ -45,13 +45,13 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20; updated 2026-12-22: Scripta is tabled — getting chat working well inside Autoradio 1 and choir.news Exact apps covers it): Autoradio UX primitives and unified chat. Autoradio 1 v1.1 LANDED on the App Store (2026-12-21); immediate 1.1 QA fixes (hide PiP on visual-less segments + one-tap YouTube autoplay/PiP UX, `b1caa7786` + `f11221a59`) are landed on `origin/main`. Also LANDED: G1 (`12891f7c2`), G2a (`2269af8a8`), scrollable headings + full-screen reading (`f22702d62`), `ClipLocator` DAI shift (`f047f9460`), Slice A story image rendering (`3ed077fd7`), 1.1 polish + visual stage (`db46fdf43`), M3 unfolding transclusion & 3-mode chat (`3cf677235`), G2b server reprompt (`c3b1db8f7`, RED), Takes Apple 1.2 Report/Block (`7af87cc90`, `bb579581b`), 1.3 Magazine (`9967fc13f` + `3d252900b` + `e06f19758`, live HTTP 200 1.60s), Wave 6A G3 server multi-agent chat routes `/api/chat/*` + `SubmitPromptBar` (`be2379aae`, RED, deployed), and Wave 6B `choir.news` Exact Web WIMP W0 (`7c522c545`, deployed) with zero non-voice native growth (30 files / 2,760 lines / 12 names). Next: owner morning QA + TestFlight 1.2 archive (integrating K21 O1-O4 Free Tier & Onboarding), G3 mobile/web chat client loop, and 1.3 hybrid-encrypted Matrix chat (G4).'
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20; updated 2026-12-22: Scripta is tabled — getting chat working well inside Autoradio 1 and choir.news Exact apps covers it): Autoradio UX primitives and unified chat. Autoradio 1 v1.1 LANDED on the App Store (2026-12-21); immediate 1.1 QA fixes (hide PiP on visual-less segments + one-tap YouTube autoplay/PiP UX, `b1caa7786` + `f11221a59`) are landed on `origin/main`. Also LANDED: G1 (`12891f7c2`), G2a (`2269af8a8`), scrollable headings + full-screen reading (`f22702d62`), `ClipLocator` DAI shift (`f047f9460`), Slice A story image rendering (`3ed077fd7`), 1.1 polish + visual stage (`db46fdf43`), M3 unfolding transclusion & 3-mode chat (`3cf677235`), G2b server reprompt (`c3b1db8f7`, RED), Takes Apple 1.2 Report/Block (`7af87cc90`, `bb579581b`), 1.3 Magazine (`9967fc13f` + `3d252900b` + `e06f19758`, live HTTP 200 1.60s), Wave 6A G3 server multi-agent chat routes `/api/chat/*` + `SubmitPromptBar` (`be2379aae`, RED, deployed), and Wave 6B `choir.news` Exact Web WIMP W0 (`7c522c545`, deployed) with zero non-voice native growth (30 files / 2,760 lines / 12 names). Next: owner morning QA + TestFlight 1.2 archive (integrating K21 O1-O4 Free Tier & Onboarding), G3 mobile/web chat client loop, and 1.3 hybrid-encrypted Matrix chat (G4). UPDATE 2026-12-23: Exact Web Autopaper is a multi-column broadsheet by window width with uncropped photos, window title Autopaper and phone-only tap-to-read (4359ebc64), deployed to /exact/ and checked in a browser at 1440x900. The phone cases are not run on a simulator.'
   - id: K19
     path: docs/definitions/choir-textures-exact-yaegi-rlm-2026-12-20.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Textures ARE Exact and the Go RLM / Yaegi doubled down. T0 (`71da8a1c2`), T1 (`96996d703`), T2 (`50c9da6a1`), T3 (`051ba0b5b`, RED), T4 (`ddb5f04ed`), M2 Wikidata/Commons entity visuals + Research REPL `24.0.0` + `BlockFigure` (`9b96ec274`), T5 recursive `beat.spawn` RLM & live `choir.texture_doc.v2` beat index (`79da54363` + `4904d0323`, RED, `deskprotocol` `25.0.0`), SQLite `readDB` + O(1) `rlm_inbox_cursor` (`da886f7dd`), Paper OOM/intake rescue (`b98274107`, RED), WAL read-pool actor log (`868fc6020`), P0 live paper health gate (`d5516f593`), zero-rescan emergent beats + `readConns=12` (`015cc0a6c`), and indexed trajectory run lookups + write-gen story-index cache (`b427430de`, deploying) are ALL LANDED. Note: premature Capture Desk flip (`cb4a68cc4`) was safely rolled back to live intake in `b98274107` while we consolidate onto ONE optimal router (`event_layer.go` + `capture_router.go` + `webxtract html2+`). Next: finish Slices 1b–5, wire deterministic `ProduceBeatIndexAt` + v2 story Textures, and Yaegi-Exact `TextureCheck`.'
+    note: 'ACTIVE PARALLEL OVERNIGHT TRACK (owner principles, 2026-12-20): Textures ARE Exact and the Go RLM / Yaegi doubled down. T0 (`71da8a1c2`), T1 (`96996d703`), T2 (`50c9da6a1`), T3 (`051ba0b5b`, RED), T4 (`ddb5f04ed`), M2 Wikidata/Commons entity visuals + Research REPL `24.0.0` + `BlockFigure` (`9b96ec274`), T5 recursive `beat.spawn` RLM & live `choir.texture_doc.v2` beat index (`79da54363` + `4904d0323`, RED, `deskprotocol` `25.0.0`), SQLite `readDB` + O(1) `rlm_inbox_cursor` (`da886f7dd`), Paper OOM/intake rescue (`b98274107`, RED), WAL read-pool actor log (`868fc6020`), P0 live paper health gate (`d5516f593`), zero-rescan emergent beats + `readConns=12` (`015cc0a6c`), and indexed trajectory run lookups + write-gen story-index cache (`b427430de`, deploying) are ALL LANDED. Note: premature Capture Desk flip (`cb4a68cc4`) was safely rolled back to live intake in `b98274107` while we consolidate onto ONE optimal router (`event_layer.go` + `capture_router.go` + `webxtract html2+`). Next: finish Slices 1b–5, wire deterministic `ProduceBeatIndexAt` + v2 story Textures, and Yaegi-Exact `TextureCheck`. UPDATE 2026-12-23: three-state expanding Rothko transclusion fields replace the SideNote/CiteCard rectangles (34e126389), deployed to /exact/. Under K23, Texture source sets moved to the v2 marker (8f43d45c0, 09668398b, 14d829f50).'
   - id: K20
     path: docs/definitions/choir-autocapital-compute-source-credits-2026-12-20.md
     readiness: executable
@@ -81,7 +81,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'Delivery and Paper substrate (K23). Routing restored; d@e refreshed unaided on six consecutive deploys. Disk 86.5% at 01:28Z on 2026-12-23, above the 85% warning. Next: measure the store by table on a sealed copy.'
+    note: 'Delivery and Paper substrate (K23). Routing restored; d@e refreshed unaided on six consecutive deploys. Landed 2026-12-23: resumable derived-key validation (0e13f3b08; all 4 families trusted from head marks at boot), source-ref safety fix (8f43d45c0; newly loaded revisions fallback=0), actor-wake retirement (1eca905b4; 110,000+ rows retired live), v2 source_set reader (09668398b) and historical source-set retirement (14d829f50; deployed, its drain not yet observed). Disk 86.2% at 2026-12-23T09:49Z, above the 85% warning; claim 20261223T0945Z-paper-disk-below-85-after-k23-a-and-b2 predicts under 85% within 24 hours. Next: score it, then measure the store by table on a sealed copy.'
   - id: K24
     path: docs/definitions/choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md
     readiness: executable
@@ -89,14 +89,16 @@ metamission:
     depends_on: [K19]
     note: Prove Exact authoring in Choir Desk first. Coordinate the live Paper cutover with K9 at S4.
 start:
-  captured_at: 2026-12-23T01:28Z
+  captured_at: 2026-12-23T09:45Z
   source:
-    canonical_ref: origin/main 6d7410ff0
-    deploy_identity: 'staging (Node B and Node A) and Paper VM 6d7410ff03a8 (scripts/check-live-paper-health 2026-12-23T01:28Z: OK, persistent_disk 86.5% warning)'
+    canonical_ref: origin/main 14d829f50
+    deploy_identity: 'staging and Paper VM 14d829f50be5 (scripts/check-live-paper-health 2026-12-23T09:49Z: OK, persistent_disk 86.2% warning; at 09:45Z the Paper was mid ring-walk restart)'
   what_is_true_now:
-  - 'LIVE on origin/main 6d7410ff0: routing recovery and continuous vacuum, /exact/ with browser-cookie sessions and compressed payloads, signed-out story HTML, choir.telemetry.v0, empirical Research-gap odds, duplicate-story prevention, version-churn control with operator merge, the wide-web multi-window desktop, a ten-voice picker and the /mesm-tts/ voice files. Browser use of /exact/ and audible speech are not yet proved.'
-  - 'The cluster rollback baseline is 6d7410ff03a8 (ring-walk.json walk_status complete, r0_outcome clean).'
-  - '4 to 5 of 30 live front stories serve a real File photo (4 at 17:10Z) and 22 of 30 carry prominence.'
+  - 'LIVE on origin/main 14d829f50: the Paper runs one Capture Router with the legacy intake routers deleted, total intake closure (1,508 retired intake tasks swept to 0), corroboration search off the router guard, resumable derived-key validation and tape-backed actor-wake retirement.'
+  - 'Paper funnel on 09668398b over 79 min: 454 captures, 323 events routed, 40 of 40 corroboration searches found, 22 distinct stories published (16.7 per hour), 0 OOMs, 0 open alerts.'
+  - 'Historical Texture source-set retirement (14d829f50, main deploy 51298007807 success) is on the Paper since about 09:45Z; rows retired and disk effect are not yet observed.'
+  - '/exact/ serves the multi-column Autopaper front page (4359ebc64) and Rothko transclusion fields (34e126389), checked in a browser at 1440x900. Browser sign-in and audible speech are not yet proved.'
+  - '4 to 5 of 30 live front stories serve a real File photo (4 at 2026-12-22T17:10Z) and 22 of 30 carry prominence.'
   - 'Autoradio 1 v1.1 is on the App Store (2026-12-21).'
   - 'P0 Live Paper Health Gate is live (`d5516f593`): `scripts/check-live-paper-health` gates every deploy and feature wave.'
   - 'Live missions: K9, K13–K16, K18, K19 and K21–K23. Kobo and compute credits are parked.'
@@ -254,9 +256,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'Owner morning check of Exact Web; measure the Paper store; measure desk learning against useful publication throughput.'
-  source_ref: origin/main 6d7410ff0
-  deploy_identity: 'staging, Paper VM and rollback baseline 6d7410ff03a8; Autoradio 1 v1.1 on the App Store.'
+  slice: 'Score the disk claim after K23-A and K23-B2; owner check of Exact Web; measure desk learning against useful publication throughput.'
+  source_ref: origin/main 14d829f50
+  deploy_identity: 'staging and Paper VM 14d829f50be5; Autoradio 1 v1.1 on the App Store.'
   candidate:
     id: none
     state: none
@@ -281,11 +283,11 @@ now:
     evidence_ref: docs/big-picture.md
     owner_ratification_ref: owner rulings 2026-12-19, 2026-12-20, 2026-12-21, and 2026-12-22
   belief:
-    believed_state: 'Routing recovered, the rollback baseline follows completed walks and Exact Web is served on choir.news. Disk fell from 88.7% to 86.5% and is still above the warning line.'
-    main_uncertainty: 'Whether the browser app works by hand and by ear, and which tables occupy the most space.'
-    next_observation: 'The owner morning check, disk readings over a day, and the K9 lane-CI score after 2026-12-24T04:02:10Z.'
+    believed_state: 'The Paper publishes through one router with corroboration off its guard, and /exact/ shows the multi-column Autopaper. Disk is 86.2%, above the warning line.'
+    main_uncertainty: 'Whether K23-A and K23-B2 shrink the volume below 85%, and whether the browser app works by hand and by ear.'
+    next_observation: 'Disk readings to 2026-12-24T10:00Z, the owner check of /exact/, and the K9 lane-CI score after 2026-12-24T04:02:10Z.'
   blocker_or_risk: 'Disk is above the 85% warning line. About 5,900 pre-cutover management intake captures and the duplicate Hokkaido pair wait for owner approval before anyone touches them.'
-  next_action: 'Run the health gate, take the owner check of /exact/, then measure the store.'
+  next_action: 'Run the health gate, score the disk claim, take the owner check of /exact/, then measure the store.'
 receipts: []
 ---
 

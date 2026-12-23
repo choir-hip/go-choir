@@ -109,10 +109,9 @@ not released [6][CH].
    stores a capture: bodies on the host, one object row, a text index, a
    256-dim vector [4]. Research's own web reads are captures too, and were
    65% of 72,993 captures in the week of 11-15 [4].
-3. Intake label: one Jev job per flush asks, for each capture, which story
-   or capture reports the same event and which story shares its topic. A
-   minute later the event layer joins captures to world events with one
-   more call [4].
+3. The event layer joins captures to world events with one Jev call [4]. The
+   per-poll intake label job is deleted (WM11, `b22cb0f3f`, deployed
+   2026-12-23).
 4. One arrival record per poll names its captures. Since `bcca62ac9`
    (2026-12-22) one deterministic Capture Router (`capture_router.go`, fed by
    the event layer) decides for each touched event to attach quietly, feed a
@@ -121,12 +120,14 @@ not released [6][CH].
    call also asks which recent story already reports each capture's incident;
    a matched event is fed or attached there, never opened again. No intake management
    task is minted on a live arrival; Texture is woken with the held passages in
-   its own lane. `choir.Delegate` refuses intake and no queued intake task starts (built 2026-12-23, not deployed).
-   The legacy routers are still in the tree until WM11. On December 22,
-   large event reads and serial searches for single-source events blocked
-   corroborated news for over an hour; a primary-key membership read
-   (`e2f03a868`) restored flushes the same day. Check completed flushes as well as
-   guest health ([delivery mission](definitions/choir-delivery-and-paper-substrate-2026-12-22.md)).
+   its own lane. `choir.Delegate` refuses intake and no queued intake task
+   starts (`c7eacfe5f`); the live sweep closed all 1,508 retired intake tasks,
+   and WM11 deleted the legacy routers. The one search for a second source
+   runs on 4 workers off the router guard (`9d6372feb`). On `09668398b`, 79
+   minutes of serving gave 454 captures, 323 events routed, 40 of 40 searches
+   finding a source and 22 distinct stories published (16.7 an hour). Check
+   completed flushes as well as guest health
+   ([delivery mission](definitions/choir-delivery-and-paper-substrate-2026-12-22.md)).
 5. Texture, the sole writer of a story, writes a revision and ends the turn
    with Done, Wait, or a Cast to research [4][3].
 6. Research starts from the paper's graph (a host-built digest of up to 40
@@ -255,7 +256,12 @@ On 2026-12-22 the Paper guest's `state.db` measured 99.46 GiB (94.7% of
 guest files). Its volume was 88.72% used, 1.61 GiB below the 90% gate.
 `actor_wake_outbox` held 768,990 rows. Their share of bytes is unknown.
 Vacuum now runs between retirement batches (`256391c14`); the volume read
-86.5% used at 01:28Z on 12-23, still above the 85% warning.
+86.5% used at 01:28Z on 12-23 and 86.2% at 09:49Z, still above the 85% warning.
+Three tape-safe shrinks followed on 12-23: delivered wake rows older than 7 days
+retire (`1eca905b4`, K23-A; 110,000+ seen live), new revisions carry a
+`source_set` marker instead of `choir.source_ref` rows (`8f43d45c0`,
+`09668398b`, K23-B1), and verified historical source rows retire (`14d829f50`,
+K23-B2; deployed, its drain not yet observed).
 
 Each computer has one `state.db`. Writes go through the appender
 (`internal/computerevent/appender.go`): pin the payload on the host,
@@ -549,7 +555,9 @@ link, OpenGraph tags and a `<noscript>` copy of the article written into it
 (`internal/proxy/public_texture_page.go`). The Exact Web build has a static
 route at `/exact/` beside the desktop (`internal/proxy/exact_web.go`);
 `scripts/deploy-exact-web` installs a build there by hand, not on a platform
-deploy (the live one is from `b1dca877d`). The voice files are served under
+deploy (the live one carries `4359ebc64`: a multi-column Autopaper front page
+by window width and the expanding Rothko transclusion fields of `34e126389`,
+checked in a browser at 1440x900 on 2026-12-23). The voice files are served under
 `/mesm-tts/` and installed the same way by `scripts/deploy-mesm-tts`.
 The proxy answers platform routes and forwards other `/api/*` to the
 owner's computer with identity headers it alone sets. The `choir` CLI

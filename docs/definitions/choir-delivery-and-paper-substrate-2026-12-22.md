@@ -118,14 +118,14 @@ stations:
     class: red
     review: two seats
     depends_on: [PD, SB]
-    carrier: 'd@e half met: unaided on six consecutive deploys, aaca5015e through 6d7410ff0, and earlier on bcca62ac9 and d0ae2c171. Disk 86.6% at about 01:30Z on 2026-12-23, still above 85%; store composition not yet measured by table'
+    carrier: 'd@e half met: unaided on six consecutive deploys, aaca5015e through 6d7410ff0, and earlier on bcca62ac9 and d0ae2c171. Disk 86.2% at 2026-12-23T09:49Z, still above 85%, with 0e13f3b08, 8f43d45c0, 1eca905b4, 09668398b and 14d829f50 landed; store composition not yet measured by table'
     status: working
 decisions_for_the_owner: []
 now:
   status: working
-  slice: 'Delivery and routing are restored. What remains is disk: measure the store by table and bring Paper below 85%.'
-  source_ref: origin/main 6d7410ff0
-  deploy_identity: 'staging, Paper VM and rollback baseline 6d7410ff03a8 (ring-walk.json complete, R0 clean); LIVE PAPER HEALTH: OK with persistent_disk 86.5% warning (2026-12-23T01:28Z)'
+  slice: 'Retirement of completed wakes and historical Texture source rows is deployed. Score the disk claim, then measure the store by table.'
+  source_ref: origin/main 14d829f50
+  deploy_identity: 'staging and Paper VM 14d829f50be5; LIVE PAPER HEALTH: OK with persistent_disk 86.2% warning (2026-12-23T09:49Z)'
   candidate:
     id: none
     state: none
@@ -135,9 +135,9 @@ now:
     scope: []
   conjecture:
     id: K23-C1
-    calibration_claim: 20261222T0756Z-paper-disk-relief-7d-carry-reclaims-run-memory
+    calibration_claim: 20261223T0945Z-paper-disk-below-85-after-k23-a-and-b2
     claim: With the ring walk observing site computers, d@e settling its own route refusals and the Paper disk bounded, later feature landings keep a recent rollback target and do not stop on the delivery path or a disk P0.
-    test: Ring-walk baseline after each deploy, d@e across 3 deploys, and check-live-paper-health disk readings; the cited claim scored only the disk-relief half (false), and no claim is entered for the d@e half.
+    test: Ring-walk baseline after each deploy, d@e across 3 deploys, and check-live-paper-health disk readings; the cited claim covers the disk after K23-A and K23-B2, the earlier disk claim 20261222T0756Z settled false, and no claim is entered for the d@e half.
     edge: missing_oracle
     delta_o: Store composition by table on the Paper VM, so disk growth is attributed before it is bounded.
     scope_if_supported: Node B and Node A delivery path and the Paper VM.
@@ -152,11 +152,11 @@ now:
     evidence_ref: docs/reports/2026-12-23-overnight-campaign-closing-report.md
     owner_ratification_ref: none
   belief:
-    believed_state: 'Routing is restored, the rollback baseline follows completed walks and d@e refreshes unaided. Continuous vacuum and the primary-key lookup were followed by the disk falling from 88.7% to 86.5%; how much each contributed is not measured. The refusal self-heal path has still not been seen to fire live.'
-    main_uncertainty: 'How much space each table and index occupies and how much more vacuum can return to the filesystem.'
-    next_observation: 'Disk readings over a day of retirement, and dbstat on an isolated restore of a sealed snapshot.'
+    believed_state: 'Routing is restored, the rollback baseline follows completed walks and d@e refreshes unaided. Validation passes resume across restarts, new Paper revisions write no source_ref rows, and aged wake rows retire. The historical source-set drain is deployed but not yet observed. The refusal self-heal path has still not been seen to fire live.'
+    main_uncertainty: 'How far the two retirements and vacuum lower the volume, and how much space each table and index occupies.'
+    next_observation: 'Source-row retirement lines and disk readings to 2026-12-24T10:00Z, then dbstat on an isolated restore of a sealed snapshot.'
   blocker_or_risk: 'Disk is above the 85% warning line. Site rollback to an earlier release remains unavailable.'
-  next_action: 'Measure the restored store by table, then bound or move the dominant one.'
+  next_action: 'Score the disk claim, measure the restored store by table, then bound or move the dominant one.'
 receipts:
   - id: SA-SB-landed
     boundary: implement
@@ -187,6 +187,46 @@ receipts:
       deploy_ref: walk-9m9xf2g1dfm0-1797945770
       environment_identity: e1d4d29e8f6b
       deployed_acceptance: ring-walk.json baseline e1d4d29e8f6b read on Node B
+  - id: K23-derived-key-cursor
+    boundary: implement
+    identity: origin/main 0e13f3b08
+    proof_refs:
+      - docs/changes/2026-12-23-k23-resumable-derived-key-validation-cursor.md
+      - 'deploy 51257606949'
+    rollback_ref: revert 0e13f3b08
+    disposition: 'proved live: all 4 derived-key families trusted from head marks at boot, ending the restart-from-zero passes'
+  - id: K23-source-ref-safety
+    boundary: implement
+    identity: origin/main 8f43d45c0
+    proof_refs:
+      - docs/changes/2026-12-23-k23-fix-source-ref-projection-safety-for-web-captures.md
+      - 'deploy 51260814179'
+    rollback_ref: revert 8f43d45c0
+    disposition: 'proved live: newly loaded Autopaper Texture revisions read fallback=0 and write no new choir.source_ref rows'
+  - id: K23-A
+    boundary: implement
+    identity: origin/main 1eca905b4
+    proof_refs:
+      - docs/changes/2026-12-23-k23-a-retire-actor-wake-outbox.md
+      - 'deploy 51279928600'
+    rollback_ref: stop emitting the retire op and keep its decoder for replay
+    disposition: 'proved live on 09668398b: 110,000+ aged wake rows (Oct 13-26) retired in 70 minutes, 0 OOMs, 0 alerts; the one-time index build took 8m49s at boot'
+  - id: K23-B1
+    boundary: implement
+    identity: origin/main 09668398b
+    proof_refs:
+      - docs/changes/2026-12-23-k23-b1-v2-source-set-reader.md
+      - 'deploy 51279928600'
+    rollback_ref: revert only while no version 2 marker has been written
+    disposition: 'live on the Paper with LIVE PAPER HEALTH: OK'
+  - id: K23-B2
+    boundary: implement
+    identity: origin/main 14d829f50
+    proof_refs:
+      - docs/changes/2026-12-23-k23-b2-retire-texture-source-sets.md
+      - 'CI 51294595594 and main deploy 51298007807 success'
+    rollback_ref: stop emitting the retire op and keep its decoder and the K23-B1 reader
+    disposition: 'deployed, Paper on 14d829f50 at 2026-12-23T09:49Z; rows retired and disk effect not yet observed'
 ---
 
 # K23: Delivery and Paper substrate
@@ -239,6 +279,17 @@ through `6d7410ff0`, so the three-deploy check is met.
 
 Keep requiring `scripts/check-live-paper-health` to pass after deployment and
 after the minute-seven sweep.
+
+## Landed on 2026-12-23
+
+`0e13f3b08` resumes derived-key validation across restarts. `8f43d45c0` lets
+new Paper revisions use the `source_set` marker, so they write no
+`choir.source_ref` rows. `1eca905b4` retires delivered wake rows older than 7
+days (110,000+ retired live). `09668398b` reads the authoritative version 2
+marker, and `14d829f50` retires verified historical `choir.source_ref` rows and
+their derived keys, leaving `choir.source_entity`. That last drain is deployed
+and not yet observed. Disk read 86.2% at 09:49Z (claim
+`20261223T0945Z-paper-disk-below-85-after-k23-a-and-b2`).
 
 ## Reduce the hot database fivefold, with tenfold as a stretch goal
 
