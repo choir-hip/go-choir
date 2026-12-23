@@ -34,38 +34,14 @@ let
   # Enforce from 2026-10-27: trains 28 (f6bd05924) and 29 (cba66873b) both
   # observed PASS, with reviewed trailers recognized. Rollback: "observe".
   ciGateEpochCheck = "enforce";
-  # Release materialization and retention (scripts/node-b-guest-release-*;
-  # tests: scripts/test-node-b-guest-release-retention.sh).
-  # Dedupe (FIDEDUPERANGE, bounded memory; see the script header).
-  # Where this host's controller answers the host's own units (disk sweep,
-  # release retention). On a home it is loopback 8083, as it always was; on a
-  # site the relay owns 127.0.0.1:8083 and the controller is on the tunnel
-  # address (choirSeam.vmctlOverTunnel), so the units must say so.
-  vmctlUrl =
-    if config.choirSite.isHome then "http://127.0.0.1:8083"
-    else "http://${config.choirSeam.siteAddress}:${toString config.choirSeam.vmctlPort}";
-  guestReleaseDedupe = config.choirSite.guestReleaseDedupe;
-  guestReleaseMaterialize = config.choirSite.guestReleaseMaterialize;
-  guestReleaseRetention = pkgs.writeShellScript "go-choir-guest-release-retention"
-    ''
-      export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.curl pkgs.gawk pkgs.gnugrep pkgs.jq pkgs.btrfs-progs pkgs.procps pkgs.findutils ]}:$PATH"
-      # Retention is by reference (2026-10-31), no count cap. Stale jails
-      # (no ownership row) are removed, not just reported.
-      export GO_CHOIR_PRUNE_JAILS="''${GO_CHOIR_PRUNE_JAILS:-1}"
-      export GO_CHOIR_GUEST_RELEASE_DEDUPE="${guestReleaseDedupe}"${lib.optionalString (!config.choirSite.isHome) "\n      export GO_CHOIR_VMCTL_URL=\"${vmctlUrl}\""}
-      ${builtins.readFile ../scripts/node-b-guest-release-retention}
-    '';
-  # Store retention, the one place that decides which system generations and
-  # builder-release GC roots stay (scripts/node-b-nix-retention; tests:
-  # scripts/test-node-b-nix-retention.sh;
-  # docs/problems/node-b-nix-store-and-host-disk-policy-2026-10-22.md).
-  # Called by go-choir-nix-gc, the disk-gc sweep and the deploy preflight;
-  # each runs `nix store gc` after it. Enforce (owner, 2026-10-23) keeps the
-  # newest 2 system generations and unroots builder-release roots past the
-  # newest 2 and 7 days; the observe mode (the legacy +4, logging only) is
-  # the rollback.
-  nixRetention = pkgs.writeShellScript "go-choir-nix-retention"
-    (builtins.readFile ../scripts/node-b-nix-retention);
+  # Release retention and Nix store retention (scripts/node-b-guest-release-*,
+  # scripts/node-b-nix-retention; tests: scripts/test-node-b-guest-release-
+  # retention.sh) are defined in choir-site.nix so home and every site carry
+  # them alike; this host's disk sweep and the deploy preflight call the same
+  # derivations through the read-only choirSite options.
+  vmctlUrl = config.choirSite.vmctlUrl;
+  guestReleaseRetention = config.choirSite.guestReleaseRetention;
+  nixRetention = config.choirSite.nixRetention;
   diskRetentionSweep = pkgs.writeShellScript "go-choir-disk-retention-sweep" ''
     set -euo pipefail
     export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.curl pkgs.gawk pkgs.gnugrep pkgs.gnused pkgs.nix pkgs.systemd ]}:$PATH"
@@ -432,94 +408,17 @@ in
     };
   };
 
-  # Guest release retention (D2 S2): keeps current, previous, young and in-use
-  # release directories, prunes the rest (scripts/node-b-guest-release-
-  # retention). Only files under /var/lib/go-choir/guest-releases are touched;
-  # with snapshotReleaseRetain off it prunes to current and previous.
-  systemd.services.go-choir-guest-release-retention = {
-    description = "go-choir guest release retention";
-    after = [ "go-choir-vmctl.service" ];
-    serviceConfig = {
-      Type = "oneshot";
-      Nice = 19;
-      IOSchedulingClass = "idle";
-      CPUWeight = 1;
-      # The dedupe catch-up scans two 3.4 GB images; the tool holds about
-      # 20 MB (up to ~130 MB at its index cap) and drops read pages as it goes.
-      MemoryMax = "384M";
-      LoadCredential = [ "choir-internal-token.header:${internalTokenHeaderFile}" ];
-      Environment = [ "VMCTL_RECORDS_DIR=${paths.state.vmRecordsDir}" ];
-      ExecStart = guestReleaseRetention;
-    };
-  };
-
-  systemd.timers.go-choir-guest-release-retention = {
-    description = "go-choir guest release retention every 30 minutes";
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*:0/30";
-      RandomizedDelaySec = "2m";
-      Persistent = true;
-    };
-  };
-
+  # Guest release retention, the Nix store retention unit, its 4-hour timer
+  # and the post-deploy activation script are in nix/choir-site.nix so every
+  # host that runs computers (Node B and Node A) prunes its release
+  # directories and old system generations alike. Only the daily disk sweep
+  # below is this machine's own.
   systemd.timers.go-choir-disk-gc = {
     description = "Daily go-choir disk retention sweep";
     wantedBy = [ "timers.target" ];
     timerConfig = {
       OnCalendar = "daily";
       RandomizedDelaySec = "1h";
-      Persistent = true;
-    };
-  };
-
-  # Nix store retention between the daily sweeps. Every deploy adds a system
-  # generation whose closure roots a new 3.26 GB guest image; at ~20 deploys a
-  # day the daily sweep let 25 generations (~80 GB of images) pile up
-  # (docs/problems/artifact-store-grows-12gb-a-day-2026-10-14.md). Which
-  # generations and builder-release roots stay is nixRetention's (above);
-  # this unit runs it and collects unrooted paths every 4 hours. Prebuild
-  # and deploy out-links stay GC roots. Only Nix state is touched: no VM,
-  # journal or vmctl work. Rollback: remove this unit and timer (the daily
-  # sweep remains).
-  systemd.services.go-choir-nix-gc = {
-    description = "go-choir Nix generation and store retention";
-    serviceConfig = {
-      Type = "oneshot";
-      Nice = 19;
-      IOSchedulingClass = "idle";
-      Environment = [ "GO_CHOIR_NIX_RETENTION_MODE=enforce" ];
-      ExecStart = pkgs.writeShellScript "go-choir-nix-gc" ''
-        set -euo pipefail
-        export PATH="${lib.makeBinPath [ pkgs.coreutils pkgs.gawk pkgs.gnused pkgs.nix ]}:$PATH"
-        df -h /
-        ${nixRetention}
-        nix store gc
-        df -h /
-      '';
-    };
-  };
-
-  # Each deploy is a system generation that roots its own 3.7 GB guest image,
-  # and deploys come faster than the 4-hour timer: on 2026-10-31 eleven
-  # generations (1636-1646) rooted eleven images, about 40 GB, and one GC
-  # freed 52 GiB of store. So every activation schedules the same retention
-  # ten minutes later (after the deploy's own health checks). A pending
-  # schedule from a deploy minutes earlier makes systemd-run fail, which is
-  # fine: that one runs. Rollback: remove this script (the timer remains).
-  system.activationScripts.go-choir-nix-gc-after-deploy = ''
-    ${pkgs.systemd}/bin/systemd-run --no-block --on-active=10min \
-      --unit=go-choir-nix-gc-after-deploy \
-      ${pkgs.systemd}/bin/systemctl start --no-block go-choir-nix-gc.service \
-      >/dev/null 2>&1 || true
-  '';
-
-  systemd.timers.go-choir-nix-gc = {
-    description = "go-choir Nix generation and store retention every 4 hours";
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*-*-* 00/4:30:00";
-      RandomizedDelaySec = "15m";
       Persistent = true;
     };
   };

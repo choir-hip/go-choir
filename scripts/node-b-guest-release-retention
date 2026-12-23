@@ -34,22 +34,31 @@
 #
 # Stale jails (internal/vmmanager creates vm-state/.jail/firecracker/<vm>; the
 # jail hard-links the store disk and so pins an old release's bytes): the run
-# reports every jail directory whose VM has no row in vm-state/ownerships.json,
-# and with --prune-jails (or GO_CHOIR_PRUNE_JAILS=1) removes them, unless a
-# Firecracker process names the VM, something is mounted inside, or the
-# ownership file cannot be read. A VM with a row (running, hibernated,
-# stopped) keeps its jail. Every run first starts the dedupe catch-up
+# reports every jail directory whose VM is not known to vmctl, and with
+# --prune-jails (or GO_CHOIR_PRUNE_JAILS=1) removes them, unless a Firecracker
+# process names the VM, something is mounted inside, or the known-VM list
+# cannot be read. On home the known VMs are the rows of
+# vm-state/ownerships.json; on a site (GO_CHOIR_VMCTL_UNIX_SOCKET set) the
+# vmctl answer is the only source: it must have complete:true and a
+# `known_vms` array (every live, recorded, or state-dir VM on that site), and
+# ownerships.json is never read or used as a fallback (a site has no ownership
+# registry). A known VM (running, hibernated, stopped) keeps its jail. Every
+# run first starts the dedupe catch-up
 # (GO_CHOIR_GUEST_RELEASE_DEDUPE) for releases that have no result yet.
 #
 # vmctl's answer (GET /internal/vmctl/guest-releases):
 #   no answer (connection error, 5xx, unparsable)  delete nothing
 #   404 (an older or rolled-back vmctl)  delete nothing; only a parsed 200 is an answer
-#   complete:false (an unreadable snapshot root)  delete only past-window
-#       releases the answer does not list as running
+#   complete:false on home (an unreadable snapshot root or VM release)  delete only
+#       past-window releases the answer does not list as running
+#   complete:false on a site  the inventory is untrusted: delete NO releases,
+#       bases, tools or jails (fail closed)
 # Symlinks, odd names and .tmp-* trees are never touched.
 #
 # Env: GO_CHOIR_GUEST_RELEASES_DIR, GO_CHOIR_GUEST_LINK, GO_CHOIR_VMCTL_URL,
-# GO_CHOIR_VM_STATE_DIR (/var/lib/go-choir/vm-state),
+# GO_CHOIR_VMCTL_UNIX_SOCKET (when set, request
+# http://localhost/internal/vmctl/guest-releases over that unix socket instead
+# of GO_CHOIR_VMCTL_URL), GO_CHOIR_VM_STATE_DIR (/var/lib/go-choir/vm-state),
 # GO_CHOIR_GUEST_RELEASE_SUPPORT_WINDOW_HOURS (168),
 # GO_CHOIR_GUEST_RELEASE_YOUNG_HOURS (2), GO_CHOIR_PRUNE_JAILS,
 # GO_CHOIR_GUEST_BASES_DIR, GO_CHOIR_GUEST_TOOLS_DIR (guest-bases and guest-tools
@@ -62,6 +71,7 @@ rel_dir="${GO_CHOIR_GUEST_RELEASES_DIR:-/var/lib/go-choir/guest-releases}"
 link="${GO_CHOIR_GUEST_LINK:-/var/lib/go-choir/guest}"
 layered_link="${GO_CHOIR_GUEST_LAYERED_LINK:-/var/lib/go-choir/guest-layered}"
 vmctl="${GO_CHOIR_VMCTL_URL:-http://127.0.0.1:8083}"
+vmctl_sock="${GO_CHOIR_VMCTL_UNIX_SOCKET:-}"
 state_dir="${GO_CHOIR_VM_STATE_DIR:-/var/lib/go-choir/vm-state}"
 prune_jails="${GO_CHOIR_PRUNE_JAILS:-0}"
 for arg in "$@"; do [ "$arg" = "--prune-jails" ] && prune_jails=1; done
@@ -98,10 +108,16 @@ if [ -n "${CREDENTIALS_DIRECTORY:-}" ] && [ -r "${CREDENTIALS_DIRECTORY}/choir-i
 fi
 body="$(mktemp)"
 trap 'rm -f "$body"' EXIT
-code="$(curl -s -m 20 -o "$body" -w '%{http_code}' -H 'X-Internal-Caller: true' "${auth[@]}" "$vmctl/internal/vmctl/guest-releases" 2>/dev/null)" || code=000
+if [ -n "$vmctl_sock" ]; then
+	code="$(curl -s -m 20 --unix-socket "$vmctl_sock" -o "$body" -w '%{http_code}' -H 'X-Internal-Caller: true' "${auth[@]}" "http://localhost/internal/vmctl/guest-releases" 2>/dev/null)" || code=000
+else
+	code="$(curl -s -m 20 -o "$body" -w '%{http_code}' -H 'X-Internal-Caller: true' "${auth[@]}" "$vmctl/internal/vmctl/guest-releases" 2>/dev/null)" || code=000
+fi
 running=""
 snapshots=""
 complete=true
+site_mode=false
+[ -n "$vmctl_sock" ] && site_mode=true
 case "$code" in
 200)
 	if ! jq -e '.in_use | type == "array"' "$body" >/dev/null 2>&1; then
@@ -127,6 +143,14 @@ case "$code" in
 	exit 0
 	;;
 esac
+
+# On a site an incomplete answer cannot be trusted: an unreadable VM config
+# could hide a running or stopped VM's release and known_vms could be partial.
+site_incomplete=false
+if [ "$site_mode" = true ] && [ "$complete" != true ]; then
+	site_incomplete=true
+	log "site vmctl inventory is incomplete (complete=false); deleting no releases, bases, tools or jails"
+fi
 
 in_list() { printf '%s\n' "$2" | grep -qx "$1"; }
 # a Firecracker process names the VM id (its jail directory or API socket path)
@@ -195,7 +219,7 @@ for id in "${ids[@]}"; do
 	newer=false
 	if [ "${first_at[$id]}" -gt "$cur_at" ] && ! is_aside "$id"; then newer=true; fi
 	if [ "$id" = "$current" ] || [ "$id" = "$previous" ] || [ "$id" = "$rollback" ] || [ "$newer" = true ] || [ "$id" = "$layered_current" ] \
-		|| in_list "$id" "$running" || in_list "$id" "$fs_hard" || [ "$age" -lt "$young_s" ] || [ "$tmp_active" = true ]; then
+		|| in_list "$id" "$running" || in_list "$id" "$fs_hard" || [ "$age" -lt "$young_s" ] || [ "$tmp_active" = true ] || [ "$site_incomplete" = true ]; then
 		remaining+=("$id")
 		continue
 	fi
@@ -238,6 +262,7 @@ bases_dir="${GO_CHOIR_GUEST_BASES_DIR:-$(dirname "$rel_dir")/guest-bases}"
 bases_deleted=0
 if [ -d "$bases_dir" ]; then
 	bases_ok=true
+	[ "$site_incomplete" = true ] && bases_ok=false
 	keep_bases="$(jq -r '.in_use[] | .base_id // empty' "$body" 2>/dev/null)" || bases_ok=false
 	for id in "${remaining[@]}"; do
 		lj="$rel_dir/$id/layers.json"
@@ -277,6 +302,7 @@ tools_dir="${GO_CHOIR_GUEST_TOOLS_DIR:-$(dirname "$rel_dir")/guest-tools}"
 tools_deleted=0
 if [ -d "$tools_dir" ]; then
 	tools_ok=true
+	[ "$site_incomplete" = true ] && tools_ok=false
 	keep_tools="$(jq -r '.in_use[] | (.tool_ids // [])[]' "$body" 2>/dev/null)" || tools_ok=false
 	for id in "${remaining[@]}"; do
 		lj="$rel_dir/$id/layers.json"
@@ -317,25 +343,53 @@ fi
 log "current=$current previous=${previous:-none} rollback=${rollback:-none} releases=${#ids[@]} deleted=${#deleted[@]} complete=$complete tmp_active=$tmp_active bases_deleted=$bases_deleted tools_deleted=$tools_deleted"
 
 # --- stale jails ------------------------------------------------------------------
-own="${VMCTL_RECORDS_DIR:-$state_dir}/ownerships.json"   # the controller's records (internal/vmrecords)
+# On a site (GO_CHOIR_VMCTL_UNIX_SOCKET set), vmctl's answer is the only source
+# of known VMs and ownerships.json is never read: both complete:true and a
+# `known_vms` array are required, or no jail is removed. On home, an answer
+# that carries known_vms uses it; otherwise ownerships.json is the list,
+# exactly as before. If the answer names known_vms but it is not an array,
+# nothing is removed.
 jail_root="$state_dir/.jail"
 if [ -d "$jail_root" ]; then
-	if ! rows="$(jq -er '.ownerships | map(.vm_id) | .[]' "$own" 2>/dev/null)" && ! jq -e '.ownerships | type == "array"' "$own" >/dev/null 2>&1; then
-		log "jails: $own is unreadable; reporting and removing nothing"
+	jail_known_ok=true
+	own="${VMCTL_RECORDS_DIR:-$state_dir}/ownerships.json"   # the controller's records (internal/vmrecords)
+	if [ "$site_mode" = true ]; then
+		if [ "$complete" = true ] && jq -e '.known_vms | type == "array"' "$body" >/dev/null 2>&1; then
+			rows="$(jq -r '.known_vms[]' "$body" 2>/dev/null)" || jail_known_ok=false
+			jail_known_desc="not a known VM"
+		else
+			jail_known_ok=false
+			log "jails: site vmctl inventory is incomplete (complete=$complete, known_vms may not be a list); reporting and removing nothing"
+		fi
+	elif jq -e 'has("known_vms")' "$body" >/dev/null 2>&1; then
+		if jq -e '.known_vms | type == "array"' "$body" >/dev/null 2>&1; then
+			rows="$(jq -r '.known_vms[]' "$body" 2>/dev/null)" || jail_known_ok=false
+			jail_known_desc="not a known VM"
+		else
+			jail_known_ok=false
+			log "jails: vmctl's known_vms is not a list; reporting and removing nothing"
+		fi
 	else
+		jail_known_desc="no ownership row"
+		if ! rows="$(jq -er '.ownerships | map(.vm_id) | .[]' "$own" 2>/dev/null)" && ! jq -e '.ownerships | type == "array"' "$own" >/dev/null 2>&1; then
+			jail_known_ok=false
+			log "jails: $own is unreadable; reporting and removing nothing"
+		fi
+	fi
+	if [ "$jail_known_ok" = true ]; then
 		for jd in "$jail_root"/*/*/; do
 			[ -d "$jd" ] && [ ! -L "${jd%/}" ] || continue
 			vm="$(basename "$jd")"
 			printf '%s' "$vm" | grep -Eq '^[A-Za-z0-9_-]+$' || continue
 			in_list "$vm" "$rows" && continue
-			if vm_alive "$vm"; then log "jail $vm has no ownership row but a Firecracker names it; kept"; continue; fi
+			if vm_alive "$vm"; then log "jail $vm has $jail_known_desc but a Firecracker names it; kept"; continue; fi
 			if grep -q " ${jd%/}/" /proc/mounts 2>/dev/null; then log "jail $vm has a mount inside; kept"; continue; fi
 			size="$(du -sk "$jd" 2>/dev/null | cut -f1)"
 			if [ "$prune_jails" = 1 ]; then
 				chmod -R u+w "${jd%/}" 2>/dev/null
-				rm -rf "${jd%/}" && log "removed stale jail $vm (no ownership row, ${size:-?} KiB listed; hard-linked bytes free only when the last link goes)"
+				rm -rf "${jd%/}" && log "removed stale jail $vm ($jail_known_desc, ${size:-?} KiB listed; hard-linked bytes free only when the last link goes)"
 			else
-				log "stale jail $vm (no ownership row, ${size:-?} KiB listed); --prune-jails removes it"
+				log "stale jail $vm ($jail_known_desc, ${size:-?} KiB listed); --prune-jails removes it"
 			fi
 		done
 	fi

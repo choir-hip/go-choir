@@ -1,15 +1,21 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/guestident"
+	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/siteforward"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
@@ -121,6 +127,26 @@ func runSiteMode(siteID string) {
 		CurrentRelease: func() string { cur, _ := mgr.CurrentGuestReleaseInfo(); return cur },
 		LaunchRelease:  mgr.LaunchReleaseID,
 		ReleaseContent: mgr.ReleaseContentKey,
+		ManagerUsage: func() vmctl.SiteManagerReleaseUsage {
+			u := mgr.GuestReleaseUsage()
+			out := vmctl.SiteManagerReleaseUsage{
+				Retain:   u.Retain,
+				Current:  u.Current,
+				Complete: u.Complete,
+				InUse:    make([]vmctl.GuestReleaseEntry, 0, len(u.InUse)),
+			}
+			for _, e := range u.InUse {
+				out.InUse = append(out.InUse, vmctl.GuestReleaseEntry{
+					ID:        e.ID,
+					BaseID:    e.BaseID,
+					ToolIDs:   append([]string(nil), e.ToolIDs...),
+					Running:   append([]string(nil), e.Running...),
+					Snapshots: append([]string(nil), e.Snapshots...),
+					PinnedBy:  e.PinnedBy,
+				})
+			}
+			return out
+		},
 		StateFile:      vmrecords.SiteInstructions(mgrCfg.StateDir),
 		ServiceCeiling: serviceCeilingLoader(os.Getenv),
 		JailChrootBase: mgrCfg.Jailer.ChrootBase,
@@ -145,8 +171,105 @@ func runSiteMode(siteID string) {
 	if h := siteHealthHandler(server.BindHostFromEnv()); h != nil {
 		s.SetHealthHandler(h)
 	}
+	// The site's own retention unit (go-choir-guest-release-retention) reads
+	// the one release-usage route on a host-local root-only unix socket. It is
+	// deliberately NOT on the tunnel mux above: the tunnel advertises only
+	// /health and signed home instructions, and internal callers cannot come
+	// from the tunnel's address. Without VMCTL_LOCAL_SOCKET the route is not
+	// served (retention fails closed and deletes nothing).
+	if localSocket := strings.TrimSpace(os.Getenv("VMCTL_LOCAL_SOCKET")); localSocket != "" {
+		closeLocal, lerr := startSiteLocalSocket(localSocket, ctl)
+		if lerr != nil {
+			log.Fatalf("vmctl (site %s): host-local socket %s: %v", siteID, localSocket, lerr)
+		}
+		log.Printf("vmctl (site %s): host-local read-only guest-releases socket on %s", siteID, localSocket)
+		s.AddShutdownHook(func(ctx context.Context) { closeLocal(ctx) })
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			closeLocal(ctx)
+		}()
+	}
 	log.Printf("vmctl: SITE MODE for %s: no placements, no credentials, no registry; starts a VM only on home's signed instruction", siteID)
 	s.Start()
+}
+
+// startSiteLocalSocket serves the site's host-local read-only routes on a
+// unix socket in a root-only directory, created 0600 and removed on close. It
+// has its own mux (separate from the tunnel server) carrying only what
+// RegisterLocalRoutes adds, and is wrapped with the same build identity and
+// host credential middleware a service gets so a wrong or missing token is
+// refused before the handler.
+func startSiteLocalSocket(path string, ctl *vmctl.SiteController) (func(context.Context), error) {
+	dir := filepath.Dir(path)
+	// The socket's directory is the root-only fence around the credential-
+	// authenticating route: reject a symlinked parent outright and make the
+	// real directory 0700 before anything is bound inside it.
+	if fi, err := os.Lstat(dir); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("local socket directory %s is a symlink", dir)
+		}
+		if !fi.IsDir() {
+			return nil, fmt.Errorf("local socket directory %s is not a directory", dir)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("stat local socket directory: %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("create local socket directory: %w", err)
+	}
+	if fi, err := os.Lstat(dir); err != nil {
+		return nil, fmt.Errorf("stat local socket directory: %w", err)
+	} else if fi.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("local socket directory %s is a symlink", dir)
+	} else if !fi.IsDir() {
+		return nil, fmt.Errorf("local socket directory %s is not a directory", dir)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("chmod local socket directory: %w", err)
+	}
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSocket == 0 {
+			return nil, fmt.Errorf("path exists and is not a socket")
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, fmt.Errorf("remove stale socket: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("stat socket: %w", err)
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, fmt.Errorf("listen: %w", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = ln.Close()
+		_ = os.Remove(path)
+		return nil, fmt.Errorf("chmod socket: %w", err)
+	}
+	mux := http.NewServeMux()
+	ctl.RegisterLocalRoutes(mux)
+	handler := server.WithBuildIdentity("vmctl-site-local", guestident.Middleware(hostauth.Middleware(mux)))
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("vmctl (site): host-local socket %s: %v", path, err)
+		}
+	}()
+	var once sync.Once
+	return func(ctx context.Context) {
+		once.Do(func() {
+			_ = srv.Shutdown(ctx)
+			_ = ln.Close()
+			_ = os.Remove(path)
+		})
+	}, nil
 }
 
 // siteForwardVerifier reads the public half of home's forwarding key from

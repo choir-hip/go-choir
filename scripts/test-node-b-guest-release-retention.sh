@@ -245,6 +245,30 @@ env GO_CHOIR_GUEST_RELEASES_DIR="$d/rel" GO_CHOIR_GUEST_LINK="$d/guest" GO_CHOIR
 [ $fail -eq $f0 ] && ok "jails: reported by default; --prune-jails removes only row-less, Firecracker-less jails; an unreadable ownership file removes nothing"
 stop_stub
 
+# site mode: vmctl's answer carries known_vms; it replaces ownerships.json (a
+# site has no ownership registry), keeping every known VM's jail and removing
+# only orphan jails. A malformed known_vms removes nothing.
+f0=$fail
+d="$root/j2"; fixture "$d"; answer true
+jq '.known_vms = ["vm-known","service-probe"]' "$root/answer.json" >"$root/answer-kv.json"
+jq '.known_vms = "not-a-list"' "$root/answer-kv.json" >"$root/answer-badkv.json"
+start_stub 200 "$root/answer-kv.json"
+jb="$d/state/.jail/firecracker"
+mkdir -p "$jb/vm-known/root" "$jb/service-probe/root" "$jb/vm-orphan/root" "$jb/vm-oldrow/root"
+echo '{"ownerships":[{"vm_id":"vm-oldrow","state":"stopped"}]}' >"$d/state/ownerships.json"
+run_retention "$d" "$URL" GO_CHOIR_PRUNE_JAILS=1
+[ -d "$jb/vm-known" ] && [ -d "$jb/service-probe" ] || bad "jails known_vms: a known VM's jail was removed"
+[ ! -e "$jb/vm-orphan" ] || bad "jails known_vms: the orphan jail was kept"
+[ ! -e "$jb/vm-oldrow" ] || bad "jails known_vms: ownerships.json was read although known_vms was supplied"
+grep -q "stale jail vm-orphan (not a known VM" "$d/out.log" || bad "jails known_vms: the orphan was not reported with the known_vms reason"
+stop_stub
+start_stub 200 "$root/answer-badkv.json"
+mkdir -p "$jb/vm-orphan2/root"
+run_retention "$d" "$URL" GO_CHOIR_PRUNE_JAILS=1
+[ -d "$jb/vm-orphan2" ] || bad "jails known_vms: removed although known_vms was not an array"
+[ $fail -eq $f0 ] && ok "jails (site): known_vms is authoritative (ownerships.json ignored), only orphans go, a malformed list removes nothing"
+stop_stub
+
 f0=$fail
 d="$root/t8"; fixture "$d"; answer true; start_stub 200 "$root/answer.json"
 # a young release that nothing uses: a launch that resolved just before a switch
@@ -689,11 +713,12 @@ grep -E 'ReadOnlyPaths' "$site" | grep -q 'guest-releases' && ok "nix: vmctl rea
 # The rules are defined in the module and installed on both hosts: node-b.nix splices the group into its systemd.tmpfiles.rules, and a host that is not home gets them all from the module's own systemd.tmpfiles.rules.
 grep -q 'd /var/lib/go-choir/guest-releases 0755 root root -' "$site" && grep -q 'guestDirs = \[' "$site" && grep -q 'systemd.tmpfiles.rules = lib.concatLists (lib.attrValues tmpfilesRules)' "$site" && grep -qE '^\s*systemd\.tmpfiles\.rules = config\.choirSite\.tmpfilesRules\.guestDirs \+\+ config\.choirHome\.extraTmpfilesRules \+\+ config\.choirSite\.tmpfilesRules\.kvm \+\+ \[' "$home" && ok "nix: the tmpfiles rule (defined in the module, installed by the home's rules and by the module on a site)" || bad "nix: the guest-releases tmpfiles rule is not both defined in the module and installed on each host"
 grep -q 'system.activationScripts.go-choir-guest-release' "$site" && grep -q 'deps = \[ "go-choir-guest-release" \]' "$site" && ok "nix: go-choir-guest-image depends on the release snippet" || bad "nix: the guest-image snippet does not depend on go-choir-guest-release"
-grep -q 'systemd.services.go-choir-guest-release-retention' "$nb" && grep -q 'systemd.timers.go-choir-guest-release-retention' "$nb" && ok "nix: the retention oneshot and timer" || bad "nix: the retention unit or timer is missing"
-# The module defines the dedupe and materialize tools and exports them; node-b reads the export.
-grep -q 'guestReleaseDedupe = pkgs.writeScript "go-choir-guest-release-dedupe"' "$site" && grep -q 'default = guestReleaseDedupe;' "$site" && grep -q 'guestReleaseDedupe = config.choirSite.guestReleaseDedupe;' "$nb" && ok "nix: the dedupe tool is defined in the module and read by node-b" || bad "nix: the dedupe tool is not both defined in the module and read by node-b"
-# node-b.nix owns the retention script: it defines it, and the sweep and the unit call it.
-grep -qE '^  guestReleaseRetention = pkgs.writeShellScript "go-choir-guest-release-retention"' "$nb" && grep -c 'guestReleaseRetention' "$nb" | grep -qE '^[3-9]' && ok "nix: node-b defines the release retention script and the sweep and the unit call it" || bad "nix: node-b does not define the release retention script, or the sweep or the unit does not call it"
+grep -q 'systemd.services.go-choir-guest-release-retention' "$site" && grep -q 'systemd.timers.go-choir-guest-release-retention' "$site" && ok "nix: the retention oneshot and timer" || bad "nix: the retention unit or timer is missing"
+# The module defines the dedupe and materialize tools and exports them; node-b reads the release retention export for its sweep.
+grep -q 'guestReleaseDedupe = pkgs.writeScript "go-choir-guest-release-dedupe"' "$site" && grep -q 'default = guestReleaseDedupe;' "$site" && grep -q 'default = guestReleaseRetention;' "$site" && grep -q 'guestReleaseRetention = config.choirSite.guestReleaseRetention;' "$nb" && ok "nix: the dedupe and retention tools are defined in the module and the retention script is read by node-b" || bad "nix: the dedupe or retention tool is not both defined in the module and read by node-b"
+# choir-site.nix owns the retention script: it defines it, its unit calls it, and node-b's sweep calls it.
+grep -qE '^  guestReleaseRetention = pkgs.writeShellScript "go-choir-guest-release-retention"' "$site" && grep -q 'ExecStart = guestReleaseRetention;' "$site" && grep -Fq '${guestReleaseRetention}' "$nb" && ok "nix: the site module defines the release retention script and its unit and node-b's sweep call it" || bad "nix: choir-site.nix does not define the release retention script, or its unit or node-b's sweep does not call it"
+grep -q 'siteLocalSocket = "/run/go-choir-vmctl/local.sock"' "$site" && grep -q 'export GO_CHOIR_VMCTL_UNIX_SOCKET=' "$site" && grep -q 'VMCTL_LOCAL_SOCKET=${siteLocalSocket}' "$site" && grep -q 'CHOIR_INTERNAL_AUTH_MODE=enforce' "$site" && grep -q 'RuntimeDirectory = if cfg.isHome then "go-choir" else "go-choir-vmctl"' "$site" && ok "nix: a site's retention uses vmctl's host-local unix socket, enforces internal auth and uses its own 0700 runtime directory" || bad "nix: the site local unix socket or internal auth wiring is missing from choir-site.nix"
 
 grep -q 'VM_SNAPSHOT_RELEASE_RETAIN=${if cfg.snapshotReleaseRetain then "on" else "off"}' "$site" && grep -q 'VM_GUEST_RELEASES_DIR=/var/lib/go-choir/guest-releases' "$site" && grep -q 'VM_GUEST_RELEASE_SUPPORT_WINDOW=168h' "$site" && grep -q 'VM_GUEST_RELEASE_LINK=/var/lib/go-choir/guest"' "$site" && ok "nix: vmctl's four release variables follow the one switch" || bad "nix: the vmctl release env lines are missing"
 # The wiring, both sides: node-b passes the three values in, the module uses them.

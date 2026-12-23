@@ -183,6 +183,15 @@ check("F11 the gateway's MemoryMax and GOMEMLIMIT text are \"8G\" and \"GOMEMLIM
 SITEVIEW = '''
 in {
   names = builtins.attrNames c.systemd.services;
+  timers = builtins.attrNames c.systemd.timers;
+  activation = builtins.attrNames c.system.activationScripts;
+  retentionAfter = c.systemd.services.go-choir-guest-release-retention.after;
+  retentionWants = c.systemd.services.go-choir-guest-release-retention.wants;
+  retentionEnv = c.systemd.services.go-choir-guest-release-retention.serviceConfig.Environment;
+  retentionText = c.systemd.services.go-choir-guest-release-retention.serviceConfig.ExecStart.text or "";
+  nixGcEnv = c.systemd.services.go-choir-nix-gc.serviceConfig.Environment;
+  vmctlRuntimeDir = c.systemd.services.go-choir-vmctl.serviceConfig.RuntimeDirectory;
+  vmctlRuntimeMode = c.systemd.services.go-choir-vmctl.serviceConfig.RuntimeDirectoryMode;
   tmpfiles = c.systemd.tmpfiles.rules;
   tcp = c.networking.firewall.allowedTCPPorts;
   users = builtins.attrNames c.users.users;
@@ -200,6 +209,25 @@ without_home = ev(fresh(False, None, import_home=False) + SITEVIEW + "}")
 check("F5 a site that imports the module and sets no fact evaluates, and reads computerPolicy and edgeUpstreams",
       sorted(with_home["policy"]) == ["guestDnsOnly", "guestLayeredComputers", "guestToolProfile", "jailerOnly", "snapshotReleaseRetain"]
       and "choir.news" in with_home["up"]["hosts"], with_home["policy"])
+F19_REQUIRED = {"go-choir-guest-release-retention", "go-choir-nix-gc"}
+check("F19 a non-home site (choir-site.nix with isHome=false) defines guest-release retention (service+timer) and Nix retention (service+timer+post-deploy activation)",
+      F19_REQUIRED <= set(without_home["names"]) and F19_REQUIRED <= set(without_home["timers"])
+      and "go-choir-nix-gc-after-deploy" in without_home["activation"],
+      (sorted(F19_REQUIRED - set(without_home["names"])), sorted(F19_REQUIRED - set(without_home["timers"])), without_home["activation"]))
+check("F19 the site's retention waits for the token header, sets VMCTL_RECORDS_DIR and enforces Nix retention",
+      "go-choir-vmctl.service" in without_home["retentionAfter"]
+      and "go-choir-site-secrets.service" in without_home["retentionAfter"]
+      and "go-choir-site-secrets.service" in without_home["retentionWants"]
+      and "VMCTL_RECORDS_DIR=/var/lib/go-choir/vm-state" in without_home["retentionEnv"]
+      and "GO_CHOIR_NIX_RETENTION_MODE=enforce" in without_home["nixGcEnv"],
+      (without_home["retentionAfter"], without_home["retentionWants"], without_home["retentionEnv"], without_home["nixGcEnv"]))
+check("F19 a non-home site's retention reads vmctl's host-local unix socket (never the tunnel URL) and its vmctl creates the 0700 runtime directory",
+      'GO_CHOIR_VMCTL_UNIX_SOCKET="/run/go-choir-vmctl/local.sock"' in without_home["retentionText"]
+      and "export GO_CHOIR_VMCTL_URL=" not in without_home["retentionText"]
+      and "VMCTL_LOCAL_SOCKET=/run/go-choir-vmctl/local.sock" in with_home["vmctlEnv"]
+      and "CHOIR_INTERNAL_AUTH_MODE=enforce" in with_home["vmctlEnv"]
+      and with_home["vmctlRuntimeDir"] == "go-choir-vmctl" and with_home["vmctlRuntimeMode"] == "0700",
+      (without_home["retentionText"][-400:], with_home["vmctlEnv"], with_home["vmctlRuntimeDir"], with_home["vmctlRuntimeMode"]))
 check("F13 on a site the module sets no choirSeam.ingress", with_home["ingress"] == {"environment": [], "loadCredential": [], "after": [], "requires": []}, with_home["ingress"])
 check("F18 a site's vmctl has no VMCTL_RECORDS_DIR (its records stay in VM_STATE_DIR) and no extra writable path",
       not [e for e in with_home["vmctlEnv"] if e.startswith("VMCTL_RECORDS_DIR")] and with_home["vmctlRW"] == ["/var/lib/go-choir", "/var/lib/go-choir/vm-state"], (with_home["vmctlEnv"], with_home["vmctlRW"]))

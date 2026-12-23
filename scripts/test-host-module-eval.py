@@ -35,9 +35,12 @@
 #   H9 the role directory /var/lib/choir-role is made on a home and on a site
 #   H10 (review 1) on a site no unit that is enabled names home's loopback controller
 #      (127.0.0.1:8083, which a site's relay owns) unless it also names the URL it
-#      should use; the disk sweep and the release retention name the site's controller
-#      on the tunnel; a site writes the header form of its internal token; a home's
-#      disk sweep is still loopback
+#      should use; the disk sweep names the site's controller on the tunnel; the
+#      release retention is told the site's host-local unix socket (never the tunnel
+#      address) and the site vmctl gets that local socket path plus its own 0700
+#      runtime directory; a site writes the header form of its internal token; a home's
+#      disk sweep and release retention are loopback as before and home's vmctl keeps
+#      its go-choir runtime directory
 #   H11 the follow channel is a oneshot unit that a switch does not stop or restart,
 #      with a RuntimeDirectory and a long start limit, started (not run) by the key's
 #      forced command; its program has curl, gawk, coreutils, findutils, nix, git and
@@ -192,9 +195,19 @@ SWEEP = PRE + r'''
   c = b.config;
 ''' + UNITVIEW + r'''
 in {
+  names = builtins.attrNames svcs;
   loopbackNoOverride = lib.filter (n: !(lib.hasInfix "VMCTL_URL" (txt n)) && (lib.hasInfix "127.0.0.1:8083" (txt n) || lib.hasInfix "localhost:8083" (txt n))) names;
   any8083NoOverride = lib.filter (n: !(lib.hasInfix "VMCTL_URL" (txt n))) names8083;
   diskGc = txt "go-choir-disk-gc"; retention = txt "go-choir-guest-release-retention";
+  vmctlLocalEnv = svcs.go-choir-vmctl.serviceConfig.Environment;
+  vmctlRuntimeDir = svcs.go-choir-vmctl.serviceConfig.RuntimeDirectory;
+  vmctlRuntimeMode = svcs.go-choir-vmctl.serviceConfig.RuntimeDirectoryMode;
+  retentionEnv = svcs.go-choir-guest-release-retention.serviceConfig.Environment;
+  timers = builtins.attrNames c.systemd.timers;
+  activation = builtins.attrNames c.system.activationScripts;
+  retentionAfter = svcs.go-choir-guest-release-retention.after;
+  retentionWants = svcs.go-choir-guest-release-retention.wants;
+  nixGcEnv = svcs.go-choir-nix-gc.serviceConfig.Environment;
   secrets = txt "go-choir-site-secrets"; secretsCred = svcs.go-choir-disk-gc.serviceConfig.LoadCredential or [];
   retentionCred = svcs.go-choir-guest-release-retention.serviceConfig.LoadCredential or [];
   follow = let f = svcs.choir-follow-home; in {
@@ -208,7 +221,23 @@ sw = ev(SWEEP, "headA")
 check("H10 on a site (not on a home; a textual check of each unit's own text and environment, not of scripts it calls) no unit names home's loopback controller without the URL it should use", sw["loopbackNoOverride"] == [], sw["loopbackNoOverride"])
 check("H10 ... and no unit names 8083 at all without it", sw["any8083NoOverride"] == [], sw["any8083NoOverride"])
 check("H10 the disk sweep calls the site's controller on the tunnel", "http://10.66.0.2:8093/internal/vmctl/reclaim" in sw["diskGc"] and "127.0.0.1:8083" not in sw["diskGc"], sw["diskGc"][-300:])
-check("H10 the release retention is told the site's controller", 'GO_CHOIR_VMCTL_URL="http://10.66.0.2:8093"' in sw["retention"], "GO_CHOIR_VMCTL_URL" in sw["retention"])
+check("H10 the release retention uses vmctl's host-local unix socket, never the tunnel controller URL",
+      'GO_CHOIR_VMCTL_UNIX_SOCKET="/run/go-choir-vmctl/local.sock"' in sw["retention"]
+      and "export GO_CHOIR_VMCTL_URL=" not in sw["retention"], sw["retention"][-500:])
+check("H10 a site's vmctl serves the local socket from its own 0700 runtime directory and enforces internal auth",
+      "VMCTL_LOCAL_SOCKET=/run/go-choir-vmctl/local.sock" in sw["vmctlLocalEnv"]
+      and "CHOIR_INTERNAL_AUTH_MODE=enforce" in sw["vmctlLocalEnv"]
+      and sw["vmctlRuntimeDir"] == "go-choir-vmctl" and sw["vmctlRuntimeMode"] == "0700",
+      (sw["vmctlLocalEnv"], sw["vmctlRuntimeDir"], sw["vmctlRuntimeMode"]))
+check("H15 on a site guest-release retention and Nix retention exist with their timers and post-deploy activation",
+      {"go-choir-guest-release-retention", "go-choir-nix-gc"} <= set(sw["names"])
+      and {"go-choir-guest-release-retention", "go-choir-nix-gc"} <= set(sw["timers"])
+      and "go-choir-nix-gc-after-deploy" in sw["activation"],
+      (sorted(set(["go-choir-guest-release-retention", "go-choir-nix-gc"]) - set(sw["names"])), sorted(sw["timers"]), sorted(sw["activation"])))
+check("H15 on a site retention waits for the token header and Nix retention enforces",
+      "go-choir-site-secrets.service" in sw["retentionAfter"] and "go-choir-site-secrets.service" in sw["retentionWants"]
+      and "GO_CHOIR_NIX_RETENTION_MODE=enforce" in sw["nixGcEnv"],
+      (sw["retentionAfter"], sw["retentionWants"], sw["nixGcEnv"]))
 check("H10 a site writes the header form of its internal token, from the token, every start", "internal-service-token.header" in sw["secrets"] and "X-Choir-Internal-Token" in sw["secrets"], sw["secrets"])
 check("H10 the sweep's credential file is the one the site writes", any(c.endswith("/internal-service-token.header") for c in sw["secretsCred"] + sw["retentionCred"]), (sw["secretsCred"], sw["retentionCred"]))
 fo = sw["follow"]
@@ -224,8 +253,14 @@ check("H11 the follow keys carry the forced command that starts the unit", len(s
 home_sweep = ev(PRE + r'''
   c = b.config;
 ''' + UNITVIEW + r'''
-in { diskGc = txt "go-choir-disk-gc"; retention = txt "go-choir-guest-release-retention"; hasFollow = svcs ? choir-follow-home; hasSiteSecrets = svcs ? go-choir-site-secrets; tmp = c.systemd.tmpfiles.rules; }''', "head")
-check("H10 control: a home's disk sweep is loopback and its release retention sets no URL", "127.0.0.1:8083/internal/vmctl/reclaim" in home_sweep["diskGc"] and "export GO_CHOIR_VMCTL_URL" not in home_sweep["retention"], home_sweep["diskGc"][-200:])
+in { diskGc = txt "go-choir-disk-gc"; retention = txt "go-choir-guest-release-retention"; hasFollow = svcs ? choir-follow-home; hasSiteSecrets = svcs ? go-choir-site-secrets; tmp = c.systemd.tmpfiles.rules;
+  vmctlLocalEnv = svcs.go-choir-vmctl.serviceConfig.Environment; vmctlRuntimeDir = svcs.go-choir-vmctl.serviceConfig.RuntimeDirectory; }''', "head")
+check("H10 control: a home's disk sweep is loopback, its release retention sets no URL or socket, and its vmctl keeps the go-choir runtime directory",
+      "127.0.0.1:8083/internal/vmctl/reclaim" in home_sweep["diskGc"] and "export GO_CHOIR_VMCTL_URL" not in home_sweep["retention"]
+      and "export GO_CHOIR_VMCTL_UNIX_SOCKET=" not in home_sweep["retention"]
+      and "VMCTL_LOCAL_SOCKET" not in " ".join(home_sweep["vmctlLocalEnv"])
+      and home_sweep["vmctlRuntimeDir"] == "go-choir",
+      (home_sweep["diskGc"][-200:], home_sweep["retention"][-200:], home_sweep["vmctlLocalEnv"], home_sweep["vmctlRuntimeDir"]))
 check("H11 a home has no follow unit", home_sweep["hasFollow"] is False)
 check("H10 the header-form token is written by the site-only secrets unit: a home has none, so a home never writes it", home_sweep["hasSiteSecrets"] is False)
 ROLE = "d /var/lib/choir-role 0755 root root -"

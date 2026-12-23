@@ -131,6 +131,11 @@ type SiteConfig struct {
 	// ServiceCeiling is the site's own ceiling file, read at every service
 	// request; nil (a missing or unreadable file) declares nothing.
 	ServiceCeiling func() *sc.ServiceCeilingFile
+	// ManagerUsage, when set, is the VM manager's own release usage
+	// (vmmanager.Manager.GuestReleaseUsage), adapted by cmd/vmctl. The
+	// site's host-local guest-releases answer merges it with the host's
+	// records and state directory.
+	ManagerUsage   func() SiteManagerReleaseUsage
 	JailChrootBase string
 	JailExecName   string
 }

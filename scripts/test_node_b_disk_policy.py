@@ -45,10 +45,16 @@ def nix_src():
     return (REPO / "nix" / "node-b.nix").read_text()
 
 
+def site_src():
+    return (REPO / "nix" / "choir-site.nix").read_text()
+
+
 def block(src, marker):
     i = src.index(marker)
+    line_start = src.rfind("\n", 0, i) + 1
+    indent = i - line_start
     rest = src[i:]
-    end = rest.index("\n  };\n")
+    end = rest.index("\n" + " " * indent + "};\n")
     return rest[:end]
 
 
@@ -98,12 +104,14 @@ class NixPolicy(unittest.TestCase):
 
     def test_n4_one_generation_count(self):
         src = nix_src()
+        site = site_src()
         pre = (HERE / "node-b-deploy-disk-preflight").read_text()
-        for name, text in (("node-b.nix", src), ("preflight", pre)):
+        for name, text in (("node-b.nix", src), ("choir-site.nix", site), ("preflight", pre)):
             self.assertIsNone(re.search(r"--delete-generations\s+\+\d", text), name + " still prunes generations itself")
-        self.assertIn("../scripts/node-b-nix-retention", src)
+        self.assertIn("../scripts/node-b-nix-retention", site)
         self.assertIn("node-b-nix-retention", pre)
-        self.assertIn("nixRetention", block(src, "systemd.services.go-choir-nix-gc ="))
+        self.assertIn("nixRetention = config.choirSite.nixRetention;", src)
+        self.assertIn("nixRetention", block(site, "systemd.services.go-choir-nix-gc ="))
         sweep = src[src.index("diskRetentionSweep = "):src.index("# Off-host backup stopgap")]
         self.assertIn("nixRetention", sweep)
 
@@ -125,10 +133,11 @@ class NixPolicy(unittest.TestCase):
 
     def test_n6_retention_observe(self):
         src = nix_src()
+        site = site_src()
         # Owner, 2026-10-23: retention enforces (was observe through D6).
-        self.assertIn('"GO_CHOIR_NIX_RETENTION_MODE=enforce"', block(src, "systemd.services.go-choir-nix-gc ="))
+        self.assertIn('"GO_CHOIR_NIX_RETENTION_MODE=enforce"', block(site, "systemd.services.go-choir-nix-gc ="))
         self.assertIn('"GO_CHOIR_NIX_RETENTION_MODE=enforce"', block(src, "systemd.services.go-choir-disk-gc ="))
-        self.assertNotIn("GO_CHOIR_NIX_RETENTION_MODE=observe", src)
+        self.assertNotIn("GO_CHOIR_NIX_RETENTION_MODE=observe", src + site)
 
 
 class DedupEstimate(unittest.TestCase):

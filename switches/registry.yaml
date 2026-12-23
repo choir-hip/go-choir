@@ -1049,7 +1049,8 @@
    "surface": "auth",
    "introduced": "2026-10-28",
    "nix": [
-    "internalAuthMode"
+    "internalAuthMode",
+    "CHOIR_INTERNAL_AUTH_MODE"
    ],
    "ladder": [
     "observe",
