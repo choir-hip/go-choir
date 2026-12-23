@@ -2,6 +2,7 @@ package agentcore
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
@@ -44,40 +45,94 @@ func (rt *Runtime) storiesShownCount(runID string) int {
 	return 0
 }
 
-// noteOpeningOffer records what the opening a task was handed carried: the
-// page's size and the held stories offered. Building the opening marks
-// nothing; the commit calls this.
-func (rt *Runtime) noteOpeningOffer(runID string, offer *openingOffer) {
-	runID = strings.TrimSpace(runID)
-	if rt == nil || runID == "" || offer == nil {
-		return
-	}
-	rt.openingOffers.Store(runID, offer)
-}
-
-func (rt *Runtime) openingShownCount(runID string) int {
-	if o := rt.openingOfferOf(runID); o != nil {
-		return o.Shown
-	}
-	return 0
-}
-
 func (rt *Runtime) forgetStoriesShown(runID string) {
-	runID = strings.TrimSpace(runID)
-	rt.storiesShown.Delete(runID)
-	rt.openingOffers.Delete(runID)
+	rt.storiesShown.Delete(strings.TrimSpace(runID))
 }
 
-// managementStoryChoiceLine: candidates_shown stays the sum of the two, for
-// readers of the line from before the split. The page's window, its stories in
-// that window and how many it left out, the candidate stories offered for the
-// decision's captures and the answers given (none: an offered story with no
-// answer, which the host's check refuses for a task opening; -: not asked, as
-// for a feed or a decline) follow, then what the main-point judgment adds:
-// captures (how many the act disposes of), sources (candidates offered, by
-// how they were found), main_point (characters; an open's only) and succeeds
-// (the document a successor continues, - for none). Ids and counts only.
-func managementStoryChoiceLine(runID, choice, storyID string, opening, verb int, d choiceDetail) string {
+// mainPointMinRunes and mainPointMaxRunes bound the one sentence a story's
+// opening Cast records as its main point.
+const (
+	mainPointMinRunes = 20
+	mainPointMaxRunes = 240
+)
+
+// openingPacket is the part of a texture:new Cast's spec the host reads.
+type openingPacket struct {
+	Captures  []string `json:"captures"`
+	MainPoint string   `json:"main_point"`
+	Succeeds  string   `json:"succeeds"`
+}
+
+func parseOpeningPacket(packet string) openingPacket {
+	var p openingPacket
+	// A packet that is empty or not JSON reads as one with no main point.
+	_ = json.Unmarshal([]byte(strings.TrimSpace(packet)), &p)
+	return p
+}
+
+// requireMainPoint refuses a management texture:new Cast whose spec has no main
+// point of the right size, or that names a story it succeeds: no candidate
+// stories are offered to succeed. It is a correctness refusal; nothing is sent.
+func requireMainPoint(packet string) error {
+	p := parseOpeningPacket(packet)
+	if n := len([]rune(strings.TrimSpace(p.MainPoint))); n < mainPointMinRunes || n > mainPointMaxRunes {
+		return fmt.Errorf("a Cast to %s records the story's main point: add to the spec \"main_point\": \"<one sentence, %d to %d characters, at the level of the beat>\"; yours is %d characters (nothing was sent)",
+			types.StoryOpenInbox(), mainPointMinRunes, mainPointMaxRunes, n)
+	}
+	if s := strings.TrimSpace(p.Succeeds); s != "" {
+		return fmt.Errorf("succeeds %s: no story is offered to succeed; leave succeeds out of the spec (nothing was sent)", s)
+	}
+	return nil
+}
+
+// choiceDetail is what a decision's log line adds to the run's counts.
+type choiceDetail struct {
+	// Captures is how many captures the act disposes of.
+	Captures int
+	// MainPoint is the characters of the opening's main point; Succeeds the
+	// document the new story succeeds, "" for none.
+	MainPoint int
+	Succeeds  string
+	// CaptureIDs are the captures the act disposes of, in the order named
+	// and once each; the story-choice line carries them so the choice joins
+	// to the captures' ids.
+	CaptureIDs []string
+}
+
+// detailOfDecision reads a decision's detail from the captures the act names
+// (an open's spec, a feed's or a decline's captures).
+func detailOfDecision(captures []string, packet string) choiceDetail {
+	d := choiceDetail{Captures: len(captures)}
+	if packet != "" {
+		p := parseOpeningPacket(packet)
+		if len(p.Captures) > 0 {
+			captures, d.Captures = p.Captures, len(p.Captures)
+		}
+		d.MainPoint = len([]rune(strings.TrimSpace(p.MainPoint)))
+		d.Succeeds = docOfStoryRef(p.Succeeds)
+	}
+	d.CaptureIDs = uniqueIDs(captures)
+	return d
+}
+
+// uniqueIDs trims ids and drops blanks and repeats, keeping the first order.
+func uniqueIDs(ids []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// managementStoryChoiceLine: the run, the choice and the story it went to, how
+// many stories the run was shown, the captures the act disposes of, the main
+// point's length (an open's only) and the document a successor continues (-
+// for none). Ids and counts only; the story-choice status script reads it.
+func managementStoryChoiceLine(runID, choice, storyID string, shown int, d choiceDetail) string {
 	if storyID == "" {
 		storyID = "-"
 	}
@@ -89,9 +144,8 @@ func managementStoryChoiceLine(runID, choice, storyID string, opening, verb int,
 	if len(d.CaptureIDs) > 0 {
 		captureIDs = strings.Join(d.CaptureIDs, ",")
 	}
-	return fmt.Sprintf("management story choice run=%s choice=%s story=%s opening_shown=%d verb_shown=%d candidates_shown=%d window=%s page_in_window=%d page_left_out=%d offered=%s answers=%s captures=%d sources=near:%d,lead:%d main_point=%d succeeds=%s capture_ids=%s",
-		runID, choice, storyID, opening, verb, opening+verb, shortDuration(d.Window), d.InWindow, d.LeftOut, d.offeredText(), d.answersText(),
-		d.Captures, d.Sources.Near, d.Sources.Lead, d.MainPoint, succeeds, captureIDs)
+	return fmt.Sprintf("management story choice run=%s choice=%s story=%s verb_shown=%d captures=%d main_point=%d succeeds=%s capture_ids=%s",
+		runID, choice, storyID, shown, d.Captures, d.MainPoint, succeeds, captureIDs)
 }
 
 // managementChoice is what one logged management choice observed: the
@@ -110,22 +164,16 @@ type managementChoice struct {
 
 // decisionRows are the decision-record rows of one observed choice: one per
 // capture, at the management route stage, the decider the management desk.
-// The candidates a capture was offered are the stories its opening or
-// choir.Stories page showed for it.
+// CandidatesShown counts the stories choir.Stories showed the run.
 func (rt *Runtime) decisionRows(ownerID, computerID, runID, commandID string, c managementChoice, at time.Time) []types.DecisionRecord {
-	offer := rt.openingOfferOf(runID)
-	shown := rt.openingShownCount(runID) + rt.storiesShownCount(runID)
+	shown := rt.storiesShownCount(runID)
 	rows := make([]types.DecisionRecord, 0, len(c.Captures))
 	for _, id := range c.Captures {
-		var candidates []string
-		if offer != nil {
-			candidates = offer.offeredFor([]string{id})
-		}
 		rows = append(rows, types.DecisionRecord{
 			OwnerID: ownerID, ComputerID: computerID, CaptureID: id,
 			Stage: types.DecisionStageManagementRoute, Decision: c.Choice, Target: c.Story,
 			DeciderKind: types.DeciderDesk, Decider: deskmanifest.AdmitterName(),
-			RunID: runID, CommandID: commandID, Candidates: candidates, CandidatesShown: shown, Probability: c.PSuccess, At: at,
+			RunID: runID, CommandID: commandID, CandidatesShown: shown, Probability: c.PSuccess, At: at,
 		})
 	}
 	return rows
@@ -174,20 +222,20 @@ func (rt *Runtime) logManagementStoryChoice(runID, profile string, rec types.Inb
 	}
 	switch {
 	case rec.OpenedStory:
-		d := rt.detailOfDecision(runID, stagedDecision{captures: in.Captures, packet: in.Statement})
+		d := detailOfDecision(in.Captures, in.Statement)
 		story := strings.TrimPrefix(rec.Inbox, deskmanifest.DocumentCustodianName()+":")
-		log.Print(managementStoryChoiceLine(runID, "open", story, rt.openingShownCount(runID), rt.storiesShownCount(runID), d))
+		log.Print(managementStoryChoiceLine(runID, "open", story, rt.storiesShownCount(runID), d))
 		return &managementChoice{Choice: types.DecisionOpen, Story: story, Captures: d.CaptureIDs, Detail: d, PSuccess: pSuccessOf(in)}
 	case in.Kind == yaegikernel.IntentDecline:
-		d := rt.detailOfDecision(runID, stagedDecision{captures: in.Captures})
-		log.Print(managementStoryChoiceLine(runID, "decline", "", rt.openingShownCount(runID), rt.storiesShownCount(runID), d))
+		d := detailOfDecision(in.Captures, "")
+		log.Print(managementStoryChoiceLine(runID, "decline", "", rt.storiesShownCount(runID), d))
 		return &managementChoice{Choice: types.DecisionDecline, Captures: d.CaptureIDs, Detail: d, PSuccess: pSuccessOf(in)}
 	case strings.HasPrefix(rec.Inbox, deskmanifest.DocumentCustodianName()+":"):
 		// A feed sent as a Cast names its captures in the spec (the packet);
 		// choir.Feed names them on the intent.
-		d := rt.detailOfDecision(runID, stagedDecision{captures: in.Captures, packet: in.Statement})
+		d := detailOfDecision(in.Captures, in.Statement)
 		story := strings.TrimPrefix(rec.Inbox, deskmanifest.DocumentCustodianName()+":")
-		log.Print(managementStoryChoiceLine(runID, "feed", story, rt.openingShownCount(runID), rt.storiesShownCount(runID), d))
+		log.Print(managementStoryChoiceLine(runID, "feed", story, rt.storiesShownCount(runID), d))
 		return &managementChoice{Choice: types.DecisionFeed, Story: story, Captures: d.CaptureIDs, Detail: d, PSuccess: pSuccessOf(in)}
 	}
 	return nil

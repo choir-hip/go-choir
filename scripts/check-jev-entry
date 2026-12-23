@@ -13,7 +13,8 @@
 #   - a file with a direct Jev call is not listed (a new site);
 #   - a listed file has more call sites than its count (a second call loop in a
 #     listed file) or fewer (lower the count so the list shrinks visibly);
-#   - with --base REF: a file is added or a count is raised against REF's list.
+#   - with --base REF: a file is added or a count is raised against REF's list
+#     (a line saying "moved-from:<path>" may replace that path's line).
 # A base that cannot be read fails (a check that passes when it cannot see the
 # base is open exactly then).
 # What it cannot catch (it counts regex matches of call sites per file, not a
@@ -78,10 +79,37 @@ if [ -n "$base" ]; then
   if git cat-file -e "$base:$baseline" 2>/dev/null; then
     basefile="$(mktemp)"
     git show "$base:$baseline" >"$basefile"
+    claimed=""
     for f in $(listed_files); do
       now="$(listed_count "$f")"
       was="$(awk -F'|' -v f="$f" '$0 !~ /^#/ && $1 == f { print $2 }' "$basefile")"
+      dup_claim=0
       if [ -z "$was" ]; then
+        # A move: the line names the one file its call sites came from
+        # ("moved-from:<path>"), that file was on the base's list, is gone
+        # from this one, has not been claimed by another line, and the count
+        # did not grow.
+        from_matches="$(awk -F'|' -v f="$f" '$0 !~ /^#/ && $1 == f { print $3 }' "$baseline" | grep -oE 'moved-from:[^ ]+' | cut -d: -f2- || true)"
+        from_count="$(printf '%s\n' "$from_matches" | awk 'NF { c++ } END { print c+0 }')"
+        if [ "$from_count" -eq 1 ]; then
+          from="$(printf '%s\n' "$from_matches" | awk 'NF { print; exit }')"
+          if [ -n "$from" ] && [ -z "$(listed_count "$from")" ]; then
+            if printf '%s\n' "$claimed" | grep -Fxq "$from"; then
+              echo "check-jev-entry: $f duplicates moved-from:$from against $base; each removed file may be claimed once." >&2
+              fail=1
+              dup_claim=1
+            else
+              was="$(awk -F'|' -v f="$from" '$0 !~ /^#/ && $1 == f { print $2 }' "$basefile")"
+              if [ -n "$was" ]; then
+                claimed="${claimed}${from}"$'\n'
+              fi
+            fi
+          fi
+        fi
+      fi
+      if [ "$dup_claim" -eq 1 ]; then
+        continue
+      elif [ -z "$was" ]; then
         echo "check-jev-entry: $f is new on the list against $base; the list only shrinks." >&2
         fail=1
       elif [ "$now" -gt "$was" ]; then

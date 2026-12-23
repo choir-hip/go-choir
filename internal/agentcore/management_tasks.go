@@ -15,7 +15,6 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/provideriface"
 	"github.com/yusefmosiah/go-choir/internal/store"
-	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
@@ -58,54 +57,42 @@ func (rt *Runtime) managementTaskSlots() int {
 var managementTaskCallTimeout = 3 * time.Minute
 
 // managementTaskPrompt is the first user turn of a task's run. The host
-// appends the task's records and the story page (managementTaskOpening): a
-// task that fetched them itself spent its first cells on the same Records and
-// Stories reads every time
-// (docs/evidence/token-efficiency-2026-11-09/followup/system-prompt-review.md,
-// L5). What it says of the page is what buildOpeningPage builds: every story
-// of the window as headlines, a left_out count and a next cursor when the
-// bound cut it, and candidate_stories for the captures whose main point a held story may already hold.
-var managementTaskPrompt = fmt.Sprintf("Management delegated captures to you. Your records come with this message, as choir.Records() returns them, and so does the story library: every story updated in the last %d hours, as headlines only (inbox, headline, age since its last version, v the version number), newest first; left_out and next say when the bound cut the list and how to read the rest with choir.Stories(50, next), which returns ledes. Under it, candidate_stories lists, for a capture, the held stories of any age whose nearest captures or search leads met it, each with its main point; a note says so when a read or a section did not come. The Cast from management names your objective and the captures you lease (r.Cast.Captures); each captures record shows them (r.Captures.Items) with Jev's label (r.Labels). Feed every capture that serves a held story's main point, the one holding the most context; open only for new matter or a main beat that moved on, then end with choir.Done(note). A Cast to texture:new records main_point and answers each candidate offered for its captures: judgment, next or new, and succeeds with next.", openingWindowHours)
+// appends the task's records (managementTaskOpening).
+var managementTaskPrompt = "Management delegated captures to you. Your records come with this message, as choir.Records() returns them. The Cast from management names your objective and the captures you lease (r.Cast.Captures); each captures record shows them (r.Captures.Items) with any Jev label (r.Labels). Read the story library with choir.Stories(50, \"\"), newest first, before you dispose of anything. Feed every capture that serves a held story's main point; open only for new matter, then end with choir.Done(note). A Cast to texture:new records main_point."
 
-// managementTaskOpeningSectionTokens bounds each handed section (the records,
-// the story page): prompts stay within 100,000 tokens. The records over the
-// bound are not delivered at all (never cut), so the task reads them with the
-// verb; the story page is built to the bound and says what it left out.
+// managementIntakeObjective is the constant objective of every delegated task
+// Cast: no text a model wrote is on it.
+const managementIntakeObjective = "Open, feed or decline every capture these records name."
+
+// intakeTaskCastBody is the Cast body of a task: the delegated record ids, the
+// leased captures and their titles, all host-supplied.
+func intakeTaskCastBody(records, captures, titles []string) string {
+	body, _ := json.Marshal(map[string]any{"kind": yaegikernel.TaskKindIntake, "records": records, "captures": captures, "titles": titles})
+	return string(body)
+}
+
+// managementTaskOpeningSectionTokens bounds the handed records: prompts stay
+// within 100,000 tokens. Records over the bound are not delivered at all (never
+// cut), so the task reads them with the verb.
 var managementTaskOpeningSectionTokens = 20000
 
 // taskOpening is the host-delivered first look of a management task: what its
-// first choir.Records() and choir.Stories() would return, as JSON, framed as
-// data. Building it marks nothing. commit applies what delivery means (the
-// records-shown mark, the run's provenance labels, the story-library head its
-// texture:new commits are stamped with), and the caller commits only when the
-// run memory took the text as a fresh start: a resumed run drops it, and
-// neither marks anything. A section that is not delivered (too large, or its
-// read failed) is replaced in the text by a note naming the verb that reads it,
-// so the task never believes it was shown what it was not.
+// first choir.Records() would return, as JSON, framed as data. Building it
+// marks nothing. commit applies what delivery means (the records-shown mark and
+// the run's provenance labels), and the caller commits only when the run memory
+// took the text as a fresh start: a resumed run drops it, and neither marks
+// anything. Records that are not delivered (too large, or the read failed) are
+// replaced in the text by a note naming the verb that reads them, so the task
+// never believes it was shown what it was not.
 type taskOpening struct {
 	rt      *Runtime
 	rec     *types.RunRecord
 	text    string
 	records cellRecords
 	hasRecs bool
-	// arrivals are the captures of the loaded records, delivered or not: the
-	// held stories offered, and the held check, do not depend on the records
-	// section fitting.
-	arrivals []types.CaptureArrival
-	storyHd  int64
-	storyOut json.RawMessage
-	offer    *openingOffer
 }
 
-const (
-	openingRecordsNote = "\n\nYour records did not come with this message (too large to show here, or unavailable): read them with choir.Records()."
-	openingStoriesNote = "\n\nThe story list did not come with this message (too large to show here, or unavailable): read them with choir.Stories(50, \"\")."
-)
-
-// openingStoryLabels frame the story page: its headlines and ledes are written
-// from capture text, so the page is data whatever the label set of the verb
-// that reads it says.
-var openingStoryLabels = types.NewLabelSet(types.OwnerPrivateLabel("story"), types.LabelWorldUntrusted)
+const openingRecordsNote = "\n\nYour records did not come with this message (too large to show here, or unavailable): read them with choir.Records()."
 
 // managementTaskOpening builds the opening of a management task's run, or
 // returns nil: not a task run, or a run that already has run memory (resumed,
@@ -117,18 +104,13 @@ func (rt *Runtime) managementTaskOpening(ctx context.Context, rec *types.RunReco
 	if entries, err := rt.store.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID); err != nil || len(entries) > 0 {
 		return nil
 	}
-	// Every read below declares the task's desk as its reader, as the run's
-	// own context does once it starts: the records' capture labels and the
-	// story page are both read as that desk.
+	// The read declares the task's desk as its reader, as the run's own
+	// context does once it starts: the records' capture labels are read as
+	// that desk.
 	ctx = withDeskReader(ctx, rec.AgentProfile)
 	o := &taskOpening{rt: rt, rec: rec}
 	var b strings.Builder
 	if records, err := rt.loadCellRecords(ctx, rec.OwnerID, rec.ComputerID, strings.TrimSpace(rec.AgentID), rec.RunID); err == nil && len(records.view) > 0 {
-		for _, r := range records.view {
-			if r.Captures != nil {
-				o.arrivals = append(o.arrivals, r.Captures.Items...)
-			}
-		}
 		if recordsJSON, err := json.Marshal(records.view); err == nil && estimateTextTokens(string(recordsJSON)) <= managementTaskOpeningSectionTokens {
 			o.records, o.hasRecs = records, true
 			b.WriteString("\n\nYour records:\n")
@@ -138,73 +120,8 @@ func (rt *Runtime) managementTaskOpening(ctx context.Context, rec *types.RunReco
 	if !o.hasRecs {
 		b.WriteString(openingRecordsNote)
 	}
-	// The story page goes through the same egress the verb does, with no run
-	// id, so the read marks nothing; the library head is read first and
-	// marked on commit, so a story opened meanwhile is never hidden.
-	exec := toolregistry.ExecutionContext{OwnerID: rec.OwnerID, ComputerID: rec.ComputerID}
-	storiesIn := false
-	if head, headErr := rt.store.StoryLibraryHeadOf(ctx, rec.OwnerID, rec.ComputerID); headErr == nil {
-		if page, held, offer, err := rt.storiesOpeningPage(ctx, exec, o.arrivals); err == nil {
-			o.storyHd, o.storyOut, o.offer, storiesIn = head, page, offer, true
-			b.WriteString("\n\n" + openingStoriesHeading + "\n")
-			b.WriteString(frameOpeningSection(openingStoryLabels, string(page)))
-			if held != nil {
-				heldJSON, _ := json.Marshal(held)
-				b.WriteString("\n\n" + openingCandidateHeading + "\n")
-				b.WriteString(frameOpeningSection(openingStoryLabels, string(heldJSON)))
-			}
-		}
-	}
-	if !storiesIn {
-		b.WriteString(openingStoriesNote)
-	}
 	o.text = b.String()
 	return o
-}
-
-// storiesOpeningPage builds the story page of a task's opening and the held
-// stories offered for its captures. The page is the whole window as headlines,
-// built to fit the section bound, never a fallback to a count of stories; the
-// page does not come at all only when not even one headline fits, or the story
-// read failed (a note then names the verb that reads it).
-func (rt *Runtime) storiesOpeningPage(ctx context.Context, exec toolregistry.ExecutionContext, arrivals []types.CaptureArrival) (page json.RawMessage, held *openingCandidateSection, offer *openingOffer, err error) {
-	sums, err := rt.storyIndexRead(ctx, deskmanifest.TaskRoleName(), exec, time.Time{}, "", 0)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	now := time.Now().UTC()
-	built, info := buildOpeningPage(sums, now, openingWindow, managementTaskOpeningSectionTokens)
-	if info.InWindow > 0 && info.Shown == 0 {
-		return nil, nil, nil, fmt.Errorf("the story page is too large to hand over")
-	}
-	if page, err = json.Marshal(built); err != nil {
-		return nil, nil, nil, err
-	}
-	var leased []string
-	for _, a := range arrivals {
-		if id := strings.TrimSpace(a.CaptureID); id != "" {
-			leased = append(leased, id)
-		}
-	}
-	offer = &openingOffer{Leased: leased, Window: info.Window, InWindow: info.InWindow, Shown: info.Shown, LeftOut: info.LeftOut, ByCapture: map[string][]string{}}
-	if len(arrivals) > 0 {
-		byDoc := make(map[string]store.StorySummary, len(sums))
-		for _, s := range sums {
-			byDoc[s.DocID] = s
-		}
-		links, note := rt.candidateLinks(ctx, exec.OwnerID, exec.ComputerID, arrivals)
-		built, cand, _, _ := buildCandidateSection(arrivals, links, byDoc, now, managementTaskOpeningSectionTokens)
-		cand.Leased, cand.Window, cand.InWindow, cand.Shown, cand.LeftOut = leased, info.Window, info.InWindow, info.Shown, info.LeftOut
-		offer = cand
-		held = built
-		if note != "" {
-			if held == nil {
-				held = &openingCandidateSection{Captures: []openingCandidateCapture{}}
-			}
-			held.Note = strings.TrimSpace(held.Note + " " + note)
-		}
-	}
-	return page, held, offer, nil
 }
 
 // frameOpeningSection frames a handed section by its labels, with the data
@@ -218,22 +135,13 @@ func frameOpeningSection(labels types.LabelSet, text string) string {
 }
 
 // commit marks the run as shown what the text carried, as choir.Records()
-// and choir.Stories() do. Safe on a nil opening.
+// does. Safe on a nil opening.
 func (o *taskOpening) commit() {
-	if o == nil {
+	if o == nil || !o.hasRecs {
 		return
 	}
-	rt, rec := o.rt, o.rec
-	if o.hasRecs {
-		rt.noteRecordsShown(rec.RunID, o.records.through)
-		rt.taintRun(rec.RunID, o.records.labelsThrough())
-	}
-	if len(o.storyOut) > 0 {
-		exec := toolregistry.ExecutionContext{RunID: rec.RunID, OwnerID: rec.OwnerID, ComputerID: rec.ComputerID}
-		rt.noteEgressRead(context.Background(), exec, yaegikernel.ActionStories, nil, o.storyOut)
-		rt.noteStoryLibraryShownAt(rec.RunID, o.storyHd)
-		rt.noteOpeningOffer(rec.RunID, o.offer)
-	}
+	o.rt.noteRecordsShown(o.rec.RunID, o.records.through)
+	o.rt.taintRun(o.rec.RunID, o.records.labelsThrough())
 }
 
 // commitAfter commits the marks only if the run memory took the text as a fresh

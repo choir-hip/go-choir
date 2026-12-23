@@ -215,10 +215,6 @@ type Runtime struct {
 	// storiesShown counts the candidate stories each running desk run was
 	// shown through choir.Stories (management_story_choice.go).
 	storiesShown sync.Map
-	// openingOffers is what a task's opening message carried (run id ->
-	// *openingOffer): the page's size and the held stories offered, apart
-	// from the verb's count.
-	openingOffers sync.Map
 	// storyReads holds, for each story (owner, computer, doc), the captures its
 	// Texture has asked to read: a research Cast follows only reads of what was
 	// fed (story_research_context.go). A restart forgets them, which asks one
@@ -507,8 +503,8 @@ type Runtime struct {
 	// plan and its apply (selfdev_stamp_heal.go).
 	selfdevStampHealMu        sync.Mutex
 	selfdevStampHealAfterPlan func()
-	// candidateJudge is the decision model (Jev): support judgement and
-	// intake labels.
+	// candidateJudge is the decision model (Jev): support judgement, the
+	// event layer and the other judgments.
 	candidateJudge CandidateJudge
 	// system1Mu serializes choir.System1 calls, so a replay check, its request
 	// record and the judge call are one step (system1_verb.go).
@@ -532,8 +528,6 @@ type Runtime struct {
 	// captureRouterSweep is the periodic crash-durability drain of pending
 	// capture-route records (capture_router_recovery.go).
 	captureRouterSweep captureRouterSweepState
-	// intakeLabels holds new captures for their computer's label flush.
-	intakeLabels intakeLabelLayer
 
 	assignmentHandleResolver interface {
 		AssignmentHandle(string, string) (string, error)
@@ -1529,7 +1523,6 @@ func (rt *Runtime) Stop() {
 	rt.stopCaptureRouterRecoverySweep()
 	rt.stopPlatformPolls()
 	rt.stopEventLayer()
-	rt.stopIntakeLabels()
 	rt.stopWMCaptureWorker()
 	rt.bgStopOnce.Do(func() { close(rt.backgroundStop()) })
 	// The sub-call settler ends before the store can: its context is

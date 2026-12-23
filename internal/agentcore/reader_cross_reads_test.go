@@ -11,7 +11,6 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/server"
-	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -96,26 +95,6 @@ func requireNoManagementTextureRead(t *testing.T) {
 			t.Errorf("counter %q = %d; management must read the story index, not %s", key, n, kind)
 		}
 	}
-}
-
-// X9 (MA3.7a): the intake labeler's candidates come from the story index.
-func TestIntakeLabelerReadsTheStoryIndexNotTextureKinds(t *testing.T) {
-	ctx := context.Background()
-	rt, st := testRuntime(t)
-	owner, computer, sourceID := "owner-x9", rt.cfg.ComputerID, "rss:x9"
-	storeIntakeLabelsOn(t, st, owner, computer)
-	pope := openTestStory(t, st, owner, computer, "Pope has lung surgery")
-	captured := []sourcegraph.CapturedItem{{CaptureID: "choir.web_capture:x9-1", Title: "Papst operiert", URL: "https://x9.example/1", Language: "de", Summary: "Vatikan", Outlet: "DW"}}
-	rt.SetCandidateJudge(&fakeIntakeJudge{answers: map[string]string{"Papst operiert": "Pope has lung surgery"}})
-	objectgraph.ResetReaderGateCounts()
-	if labelled, _ := labelNow(rt, ctx, owner, computer, sourceID, captured); labelled != 1 {
-		t.Fatalf("labelled %d", labelled)
-	}
-	labels, err := st.CaptureLabels(ctx, owner, computer, "choir.web_capture:x9-1")
-	if err != nil || len(labels) != 1 || labels[0].EventDocID != pope {
-		t.Fatalf("labels = %+v, %v; want the story from the index", labels, err)
-	}
-	requireNoManagementTextureRead(t)
 }
 
 // X18 (MA3.7b): research's get_run_memory_entry is self-scoped: a run reads

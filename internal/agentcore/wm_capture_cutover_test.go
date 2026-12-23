@@ -345,7 +345,7 @@ func (f *delegationFixture) legacyDelegatedTask(source, parentRun string, items 
 		f.t.Fatal(err)
 	}
 	ctx := withKindCustodian(context.Background(), "choir.management_task")
-	planned, started, err := f.rt.withIntakeTask(ctx, req)
+	planned, started, err := f.rt.legacyIntakeRequest(ctx, req)
 	if err != nil || !started {
 		f.t.Fatalf("plan %s: %v %v", source, started, err)
 	}

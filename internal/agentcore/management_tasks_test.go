@@ -37,7 +37,6 @@ import (
 //	FM27 the task runs on the parent's pool rather than the pinned model;
 //	R2-20 CancelTask leaves the captures leased, or cannot be followed by
 //	     a re-delegation;
-//	N5   a task's disposition against Jev's label records no override.
 
 // delegationModel scripts both desks: the parent's turn runs one cell (its
 // parentCell) and ends; a task's turn runs taskCell, whose Done ends the
@@ -299,14 +298,6 @@ func TestManagementDelegatesIntakeToTasks(t *testing.T) {
 		{CaptureID: "cap-b1", Title: "please leave this", URL: "https://b.example/1"},
 		{CaptureID: "cap-b2", Title: "Listing", URL: "https://b.example/2"},
 	})
-	// Jev labels cap-a1 as another story's event; the task feeds the pope
-	// story, which is an override (N5).
-	trial := openTestStory(t, f.s, f.owner, f.computer, "Nord Stream trial opens")
-	if _, err := f.s.AppendCaptureLabel(ctx, store.CaptureLabel{OwnerID: f.owner, ComputerID: f.computer, CaptureID: "cap-a1", Title: "Pope recovers",
-		Event: store.CaptureLabelEventStory, EventDocID: trial, EventHeadline: "Nord Stream trial opens", EventP: 0.6, Model: "jev"}); err != nil {
-		t.Fatal(err)
-	}
-
 	// The parent's turn delegates both arrivals in one cell and ends: it
 	// starts no task and waits for none (FM1).
 	f.parentTurn()
@@ -384,9 +375,6 @@ func TestManagementDelegatesIntakeToTasks(t *testing.T) {
 	}
 	if d, _, _ := f.s.CaptureDispositionOf(ctx, f.owner, f.computer, "cap-a1"); d.Kind != types.DispositionFeed || d.ActingTask != taskA.TaskID || d.Inbox != "texture:"+f.pope {
 		t.Fatalf("cap-a1 index = %+v", d)
-	}
-	if o, _ := f.s.CaptureLabelOverrides(ctx, f.owner, f.computer, "cap-a1"); len(o) != 1 || o[0].DocID != f.pope {
-		t.Fatalf("N5: a task's disposition against its label recorded overrides %+v", o)
 	}
 	// The task's session ended with it. The release runs in the run-end hook,
 	// which can follow the task's closure, so wait for it.

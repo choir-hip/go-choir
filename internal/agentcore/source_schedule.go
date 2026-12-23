@@ -265,21 +265,10 @@ func (rt *Runtime) HandleSourcePollDue(ctx context.Context, ownerID, computerID,
 		if pollErr != nil {
 			usage.Status, usage.Error = "error", pollErr.Error()
 		}
-		// With intake.labels on, Jev labels the new captures before the
-		// arrival names them (L2a A1). Labels are their own objects and
-		// never gate the arrival.
-		if len(report.Captured) > 0 && rt.intakeLabelsEnabled(ctx, ownerID, computerID) {
-			// Held for the computer's flush, and waited for here, so the
-			// labels exist before the arrival wakes management (as before
-			// the batching). No schedule lock is held across the wait:
-			// sourceScheduleMu was released after the in-flight mark above
-			// and is taken again after the arrival below. A failed label
-			// still announces, unlabelled. Per-call timeouts bound the wait;
-			// ctx and a stop end it.
-			select {
-			case <-rt.enqueueIntakeLabels(ownerID, computerID, sched.SourceID, report.Captured):
-			case <-ctx.Done():
-			}
+		// One line per poll that captured something: the live-paper health
+		// check counts these to tell a stalled router from a quiet one.
+		if len(report.Captured) > 0 {
+			log.Printf("source schedule: %s: poll captured=%d", sched.SourceID, len(report.Captured))
 		}
 		// The new captures queue for the event layer AFTER their arrival
 		// record commits, carrying arrival_record_id onto each membership.

@@ -13,10 +13,10 @@ lines with no network (scripts/test-status-scripts.sh).
 T is YYYY-MM-DDTHH:MMZ; the window is [since, until). Exit 0, or 2 when the fetch failed.
 
 It reads two console lines, written by internal/agentcore management_story_choice.go:
-  management story choice run= choice=(open|feed|decline) story= opening_shown= verb_shown=
-      candidates_shown= window= page_in_window= page_left_out= offered=(-|doc,doc)
-      answers=(-|doc:(next|new|none),...) captures=<n> sources=near:<n>,lead:<n>
-      main_point=<chars> succeeds=(-|doc)
+  management story choice run= choice=(open|feed|decline) story= verb_shown= captures=<n>
+      main_point=<chars> succeeds=(-|doc) capture_ids=
+      (since K9 WM11 no story page or candidates are offered, so the page and candidate counts
+      below are zero; an older line also carries opening_shown=, offered=, answers= and sources=)
   story research cast run= story= round= opened= cause=   (every Cast a story's Texture sends to research,
       logged where its turn commits; cause is open, successor, feed or continue. An owner's research
       button and the entity backfill write their own Casts and are not counted)

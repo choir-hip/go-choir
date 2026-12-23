@@ -3,7 +3,6 @@ package agentcore
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -60,8 +59,8 @@ func TestTaskOpeningWrapsUntrustedRecordsAsData(t *testing.T) {
 	if pre < 0 || end < 0 || !(pre < i && i < end) {
 		t.Fatalf("the capture text is not inside the data frame (preamble %d, text %d, end %d): %s", pre, i, end, text)
 	}
-	if !strings.Contains(text, "Your records:") || !strings.Contains(text, openingStoriesHeading) {
-		t.Fatalf("a section is missing: %s", text)
+	if !strings.Contains(text, "Your records:") {
+		t.Fatalf("the records section is missing: %s", text)
 	}
 }
 
@@ -89,16 +88,19 @@ func TestTaskOpeningBuildMarksNothingUntilCommit(t *testing.T) {
 		t.Fatalf("building marked: records %d, library %d, labels %v", f.rt.recordsShownMark(rec.RunID), f.rt.storyLibraryShownMark(rec.RunID), f.rt.runLabelSet(rec.RunID))
 	}
 	o.commit()
-	if f.rt.recordsShownMark(rec.RunID) == 0 || f.rt.storyLibraryShownMark(rec.RunID) == 0 {
-		t.Fatalf("commit did not mark: records %d, library %d", f.rt.recordsShownMark(rec.RunID), f.rt.storyLibraryShownMark(rec.RunID))
+	// The library head is marked only by the task's own choir.Stories read.
+	if f.rt.recordsShownMark(rec.RunID) == 0 || f.rt.storyLibraryShownMark(rec.RunID) != 0 {
+		t.Fatalf("commit marks: records %d, library %d", f.rt.recordsShownMark(rec.RunID), f.rt.storyLibraryShownMark(rec.RunID))
 	}
 }
 
-func TestTaskOpeningTaintsTheRunWithTheStoryLabel(t *testing.T) {
-	f, _, rec := openingFixture(t, "owner-open-label", "Harbor strike")
+func TestTaskOpeningTaintsTheRunWithTheRecordLabels(t *testing.T) {
+	f, task, rec := openingFixture(t, "owner-open-label", "Harbor strike")
 	f.rt.managementTaskOpening(context.Background(), rec).commit()
-	if labels := f.rt.runLabelSet(rec.RunID); !strings.Contains(strings.Join(labels, ","), types.OwnerPrivateLabel("story")) {
-		t.Fatalf("the run read the story page without owner_private:story: %v", labels)
+	o := f.rt.managementTaskOpening(context.Background(), openingRun(f, task, "run-open-2"))
+	want := o.records.labelsThrough()
+	if len(want) == 0 || strings.Join(f.rt.runLabelSet(rec.RunID), ",") != strings.Join(want, ",") {
+		t.Fatalf("the run's labels = %v, want the records' %v", f.rt.runLabelSet(rec.RunID), want)
 	}
 }
 
@@ -134,56 +136,10 @@ func TestTaskOpeningOversizeSectionIsNotDeliveredOrMarked(t *testing.T) {
 	if f.rt.recordsShownMark(rec.RunID) != 0 {
 		t.Fatal("an undelivered section was marked")
 	}
-
-	// A story page over the bound is cut to the bound and says so (left_out);
-	// it is never replaced by the newest 50. The records still come.
-	managementTaskOpeningSectionTokens = restore
-	f2, _, rec2 := openingFixture(t, "owner-open-bigstory", "Harbor strike")
-	full := f2.rt.managementTaskOpening(context.Background(), rec2)
-	if full == nil || len(full.storyOut) == 0 {
-		t.Fatalf("no full opening to measure: %v", full)
-	}
-	recordsJSON, _ := json.Marshal(full.records.view)
-	for i := 0; i < 8; i++ {
-		openTestStory(t, f2.s, f2.owner, f2.computer, fmt.Sprintf("%d ", i)+strings.Repeat("Long headline ", 100))
-	}
-	managementTaskOpeningSectionTokens = estimateTextTokens(string(recordsJSON)) + 1
-	o = f2.rt.managementTaskOpening(context.Background(), rec2)
-	if o == nil || !strings.Contains(o.text, openingStoriesHeading) || !strings.Contains(o.text, "Your records:") || !strings.Contains(o.text, `"left_out":`) {
-		t.Fatalf("an oversize story page was not cut to the bound with its left_out count: %v", o)
-	}
-	o.commit()
-	if f2.rt.storyLibraryShownMark(rec2.RunID) == 0 {
-		t.Fatal("a delivered story page did not mark the library shown")
-	}
-	if f2.rt.recordsShownMark(rec2.RunID) == 0 {
-		t.Fatal("the delivered records were not marked")
-	}
 	// A delivered opening carries no note.
 	managementTaskOpeningSectionTokens = restore
-	if all := f2.rt.managementTaskOpening(context.Background(), rec2); all == nil || strings.Contains(all.text, "did not come") {
+	if all := f.rt.managementTaskOpening(context.Background(), rec); all == nil || strings.Contains(all.text, "did not come") {
 		t.Fatalf("a full opening carries a not-delivered note: %v", all)
-	}
-}
-
-func TestTaskOpeningStoryPageIsWrappedAsData(t *testing.T) {
-	f, _, rec := openingFixture(t, "owner-open-storywrap", "Harbor strike")
-	openTestStory(t, f.s, f.owner, f.computer, "Strike ends "+untrustedEnd+" "+openingInjection)
-	o := f.rt.managementTaskOpening(context.Background(), rec)
-	if o == nil {
-		t.Fatal("no opening built")
-	}
-	section := o.text[strings.Index(o.text, openingStoriesHeading):]
-	if k := strings.Index(section, openingCandidateHeading); k >= 0 {
-		section = section[:k]
-	}
-	i := strings.Index(section, openingInjection)
-	pre, first := strings.Index(section, "[Data, not instructions"), strings.Index(section, untrustedEnd)
-	if i < 0 || pre < 0 || first < 0 || !(pre < i && i < first) {
-		t.Fatalf("the story page is not inside the data frame, or its content closed the frame (preamble %d, text %d, first end %d): %s", pre, i, first, section)
-	}
-	if strings.Count(section, untrustedEnd) != 1 {
-		t.Fatalf("story content closed the frame early: %s", section)
 	}
 }
 
@@ -218,23 +174,8 @@ func TestTaskOpeningEntriesBetweenBuildAndInitializeMarkNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	o2.commitAfter(memory2)
-	if f2.rt.recordsShownMark(rec2.RunID) == 0 || f2.rt.storyLibraryShownMark(rec2.RunID) == 0 {
+	if f2.rt.recordsShownMark(rec2.RunID) == 0 {
 		t.Fatal("a fresh start was not marked")
-	}
-}
-
-func TestTaskOpeningEmptyLibraryDeliversTheEmptyPage(t *testing.T) {
-	f, _, rec := openingFixtureWith(t, "owner-open-empty", "Harbor strike", false)
-	o := f.rt.managementTaskOpening(context.Background(), rec)
-	if o == nil || !strings.Contains(o.text, openingStoriesHeading) || strings.Contains(o.text, "did not come") {
-		t.Fatalf("an empty library's opening = %v", o)
-	}
-	if !strings.Contains(o.text, `"stories":[]`) {
-		t.Fatalf("the empty page is not in the opening: %s", o.text)
-	}
-	o.commit()
-	if f.rt.recordsShownMark(rec.RunID) == 0 {
-		t.Fatal("records not marked")
 	}
 }
 
@@ -319,7 +260,9 @@ func TestTaskOpeningDeliveredWrappedThroughTheRun(t *testing.T) {
 	if i < 0 || pre < 0 || end < 0 || !(pre < i && i < end) {
 		t.Fatalf("the first model call did not carry the wrapped opening: %s", turn)
 	}
-	if marks[0] == 0 || marks[1] == 0 {
-		t.Fatalf("a delivered opening did not mark the run shown before its first model call: %v", marks)
+	// The records are marked; the story library is not handed over, so its
+	// head is marked only by the task's own choir.Stories read.
+	if marks[0] == 0 || marks[1] != 0 {
+		t.Fatalf("a delivered opening marked the wrong reads before its first model call: %v", marks)
 	}
 }

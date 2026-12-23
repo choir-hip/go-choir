@@ -46,33 +46,30 @@ func TestStoriesShownCountsPerRunAndIsForgotten(t *testing.T) {
 }
 
 func TestManagementStoryChoiceLine(t *testing.T) {
-	if got := managementStoryChoiceLine("run-9", "feed", "doc-4", 50, 25, choiceDetail{}); got != "management story choice run=run-9 choice=feed story=doc-4 opening_shown=50 verb_shown=25 candidates_shown=75 window=- page_in_window=0 page_left_out=0 offered=- answers=- captures=0 sources=near:0,lead:0 main_point=0 succeeds=- capture_ids=-" {
+	if got := managementStoryChoiceLine("run-9", "feed", "doc-4", 25, choiceDetail{}); got != "management story choice run=run-9 choice=feed story=doc-4 verb_shown=25 captures=0 main_point=0 succeeds=- capture_ids=-" {
 		t.Fatalf("feed line = %q", got)
 	}
-	if got := managementStoryChoiceLine("run-9", "open", "", 0, 0, choiceDetail{}); got != "management story choice run=run-9 choice=open story=- opening_shown=0 verb_shown=0 candidates_shown=0 window=- page_in_window=0 page_left_out=0 offered=- answers=- captures=0 sources=near:0,lead:0 main_point=0 succeeds=- capture_ids=-" {
+	if got := managementStoryChoiceLine("run-9", "open", "", 0, choiceDetail{}); got != "management story choice run=run-9 choice=open story=- verb_shown=0 captures=0 main_point=0 succeeds=- capture_ids=-" {
 		t.Fatalf("open line = %q", got)
 	}
 }
 
-// Defect 2 (recurring-agent-failures record, 2026-11-19): the line counted only
-// choir.Stories calls, not the page the task's opening delivered.
-func TestOpeningStoriesShownIsCountedSeparately(t *testing.T) {
-	rt := &Runtime{}
-	rt.noteOpeningOffer("run-1", &openingOffer{Shown: 50})
-	rt.noteOpeningOffer("run-2", nil)
-	rt.noteStoriesShown("run-1", 7)
-	if got := rt.openingShownCount("run-1"); got != 50 {
-		t.Fatalf("opening shown = %d, want 50", got)
+// Every management open records its story's main point, and none may name a
+// story it succeeds: no candidate stories are offered to succeed.
+func TestRequireMainPointRefusesByShape(t *testing.T) {
+	good := `"main_point":"Whether the Rotterdam dock strike ends and on what terms"`
+	for packet, want := range map[string]string{
+		"":                                       "main point",
+		"not json":                               "main point",
+		`{"main_point":"short"}`:                 "main point",
+		"{" + good + `,"succeeds":"texture:d1"}`: "succeeds",
+	} {
+		if err := requireMainPoint(packet); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "nothing was sent") {
+			t.Errorf("requireMainPoint(%q) = %v; want a refusal naming %q", packet, err, want)
+		}
 	}
-	if got := rt.storiesShownCount("run-1"); got != 7 {
-		t.Fatalf("verb shown = %d, want 7", got)
-	}
-	if got := rt.openingShownCount("run-2"); got != 0 {
-		t.Fatalf("unreadable page counted %d", got)
-	}
-	rt.forgetStoriesShown("run-1")
-	if rt.openingShownCount("run-1") != 0 || rt.storiesShownCount("run-1") != 0 {
-		t.Fatal("forget left a count behind")
+	if err := requireMainPoint("{" + good + "}"); err != nil {
+		t.Errorf("a good packet is refused: %v", err)
 	}
 }
 
@@ -137,14 +134,9 @@ func TestStoryResearchCastLineCarriesItsCauseAtTheSource(t *testing.T) {
 
 // A feed sent as a Cast (choir.Cast("texture:<doc>", ...)) carries its captures
 // in the spec, not in the intent's Captures: the line counts them from the
-// packet, and names the candidates offered for them (review round 3, finding 2:
-// it logged captures=0 and every candidate).
+// packet (review round 3, finding 2: it logged captures=0).
 func TestFeedSentAsACastLogsItsCapturesFromThePacket(t *testing.T) {
 	rt := &Runtime{}
-	rt.noteOpeningOffer("run-f", &openingOffer{
-		ByCapture: map[string][]string{"c1": {"docA"}, "c2": {"docA", "docB"}, "c9": {"docZ"}},
-		Found:     map[string]map[string][]string{"c1": {"docA": {"near:1"}}, "c2": {"docA": {"lead"}}},
-	})
 	var out strings.Builder
 	prev := log.Writer()
 	log.SetOutput(&out)
@@ -153,13 +145,10 @@ func TestFeedSentAsACastLogsItsCapturesFromThePacket(t *testing.T) {
 	rt.logManagementStoryChoice("run-f", deskmanifest.AdmitterName(), rec, yaegikernel.StagedIntent{
 		Kind: yaegikernel.IntentCast, ToDesk: deskmanifest.DocumentInbox("docA"), Statement: `{"captures":["c1","c2"]}`})
 	line := out.String()
-	for _, want := range []string{"choice=feed", "story=docA", "captures=2", "offered=docA,docB", "sources=near:1,lead:1"} {
+	for _, want := range []string{"choice=feed", "story=docA", "captures=2", "capture_ids=c1,c2"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("a feed sent as a Cast: the line lacks %q: %q", want, line)
 		}
-	}
-	if strings.Contains(line, "docZ") {
-		t.Errorf("a candidate offered for a capture the feed does not name is in the line: %q", line)
 	}
 	// choir.Feed carries its captures on the intent and no packet.
 	out.Reset()
@@ -171,15 +160,13 @@ func TestFeedSentAsACastLogsItsCapturesFromThePacket(t *testing.T) {
 }
 
 // R0: the story-choice line gains its capture ids, and the host writes one
-// decision-record row per capture from the choice it observed, with the
-// candidates offered for that capture alone. Ways this fails: the line lacks
-// the ids; a row carries another capture's candidates; a decline or open
-// writes no rows; the row names management as having written it (the decider
+// decision-record row per capture from the choice it observed. Ways this
+// fails: the line lacks the ids; a decline or open writes no rows; the row names management as having written it (the decider
 // is observed, the writer is the decisions service); a non-management profile
 // writes rows.
 func TestChoiceLineNamesCaptureIDsAndRowsAreOnePerCapture(t *testing.T) {
 	rt := &Runtime{}
-	rt.noteOpeningOffer("run-r", &openingOffer{ByCapture: map[string][]string{"c1": {"docA"}, "c2": {"docB", "docC"}}})
+	rt.noteStoriesShown("run-r", 4)
 	var out strings.Builder
 	prev := log.Writer()
 	log.SetOutput(&out)
@@ -196,11 +183,8 @@ func TestChoiceLineNamesCaptureIDsAndRowsAreOnePerCapture(t *testing.T) {
 	if len(rows) != 2 || rows[0].CaptureID != "c1" || rows[1].CaptureID != "c2" {
 		t.Fatalf("rows = %+v", rows)
 	}
-	if got := rows[0].Candidates; len(got) != 1 || got[0] != "docA" {
-		t.Errorf("c1 candidates = %v", got)
-	}
-	if got := rows[1].Candidates; len(got) != 2 || got[0] != "docB" {
-		t.Errorf("c2 candidates = %v", got)
+	if rows[0].CandidatesShown != 4 || len(rows[0].Candidates) != 0 {
+		t.Errorf("candidates = %v of %d shown", rows[0].Candidates, rows[0].CandidatesShown)
 	}
 	r := rows[0]
 	if r.Stage != types.DecisionStageManagementRoute || r.Decision != "feed" || r.Target != "docA" || r.DeciderKind != types.DeciderDesk || r.Decider != deskmanifest.AdmitterName() || r.CommandID != "cmd-1" || r.RunID != "run-r" || r.Probability == nil || *r.Probability != 0.8 || !r.At.Equal(at) {

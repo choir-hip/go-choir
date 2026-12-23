@@ -682,13 +682,10 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 		}
 		if strings.TrimSpace(in.ToDesk) == types.StoryOpenInbox() && in.Kind == yaegikernel.IntentCast {
 			opensStory = true
-			// A task's open records its main point and answers for each
-			// candidate story its opening offered for the captures (judgment);
-			// both are recorded with the Cast's packet. Refused only for shape.
+			// Every management open, a task's or the parent's, records the
+			// story's main point. Refused only for shape.
 			if task || parent {
-				// Every management open, a task's or the parent's, records its
-				// main point; the parent, offered no candidates, answers none.
-				if err := requireJudgment(rt.openingOfferOf(r.scope.RunID), in.Statement); err != nil {
+				if err := requireMainPoint(in.Statement); err != nil {
 					return nil, fmt.Errorf("reduce: %s: %w", in.LocalID, err)
 				}
 			}
@@ -928,12 +925,6 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 	// the committed choices (never management), after the commit.
 	finishTask()
 	rt.appendDecisionRows(ctx, decisionRows)
-	// Management's dispositions are compared with Jev's labels; a mismatch
-	// is recorded as an override on the label (L2a A3 / R2-5). Best effort:
-	// the records are committed.
-	if deskmanifest.AdmitsAssignments(strings.TrimSpace(r.rec.AgentProfile)) {
-		rt.recordLabelOverrides(ctx, r.scope.OwnerID, r.scope.ComputerID, records, committed.Records)
-	}
 	return rest, nil
 }
 

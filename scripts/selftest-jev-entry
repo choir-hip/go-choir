@@ -2,7 +2,8 @@
 # Self-test of scripts/check-jev-entry on a scratch repo: a clean tree passes;
 # a new file with a direct Jev call, a second call site in a listed file, a
 # removed call site whose count is not lowered, a count raised against the
-# base and a file added against the base each fail.
+# base and a file added against the base each fail; a declared move
+# (moved-from:) passes only when the source is gone and the count did not grow.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"
@@ -56,5 +57,18 @@ git checkout -q -- .
 printf 'package agentcore\nfunc b() { _ = rt.judgeCall(2) }\n' >internal/agentcore/new.go
 printf '# list\ninternal/agentcore/site.go|1|UNMOVED site: 1 call per job\ninternal/agentcore/new.go|1|UNMOVED new\n' >scripts/jev-entry-baseline.txt
 expect_ok
+expect_fail --base HEAD
+
+# A declared move: the source file is gone, claimed once, and its count moved, not grown.
+rm internal/agentcore/site.go
+printf '# list\ninternal/agentcore/new.go|1|ENTRY moved moved-from:internal/agentcore/site.go\n' >scripts/jev-entry-baseline.txt
+expect_ok --base HEAD
+# A duplicate moved-from claim on the same removed source must fail so total count cannot grow.
+printf 'package agentcore\nfunc d() { _ = rt.judgeCall(4) }\n' >internal/agentcore/new2.go
+printf '# list\ninternal/agentcore/new.go|1|ENTRY moved moved-from:internal/agentcore/site.go\ninternal/agentcore/new2.go|1|ENTRY moved moved-from:internal/agentcore/site.go\n' >scripts/jev-entry-baseline.txt
+expect_fail --base HEAD
+rm internal/agentcore/new2.go
+printf 'package agentcore\nfunc b() { _ = rt.judgeCall(2); _ = rt.judgeCall(3) }\n' >internal/agentcore/new.go
+printf '# list\ninternal/agentcore/new.go|2|ENTRY moved moved-from:internal/agentcore/site.go\n' >scripts/jev-entry-baseline.txt
 expect_fail --base HEAD
 echo "selftest-jev-entry: ok"

@@ -73,7 +73,7 @@ func TestNoCallSiteSkipsTheRecord(t *testing.T) {
 		for _, line := range strings.Split(string(raw), "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.Contains(line, "callJudgeWithin(") && !strings.HasPrefix(trimmed, "//") && !strings.HasPrefix(trimmed, "func callJudgeWithin") {
-				if name != "intake_labels.go" {
+				if name != "jev_call.go" {
 					t.Errorf("%s calls callJudgeWithin directly: %s", name, trimmed)
 				}
 			}

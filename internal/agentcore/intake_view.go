@@ -22,6 +22,9 @@ import (
 const (
 	storiesDefaultLimit = 50
 	storiesMaxLimit     = 200
+	// intakeNoCandidatesModel marks a historical label written without a call
+	// because there was nothing to compare the capture with.
+	intakeNoCandidatesModel = "none"
 )
 
 // captureLabelViews reads the newest label of each item.

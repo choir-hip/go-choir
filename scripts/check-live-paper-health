@@ -86,7 +86,9 @@ def routing_facts(texts):
 
     polls, seen, progress = 0, [], 0
     for line in kept:
-        if "intake labels: flush captures=" in line:
+        # A source poll that captured something. The intake-labels line is
+        # what a computer printed before K9 WM11 removed the labeller.
+        if ("source schedule: " in line and ": poll captured=" in line) or "intake labels: flush captures=" in line:
             polls += 1
             m = re.search(r"\d{4}/\d\d/\d\d \d\d:\d\d:\d\d", line)
             if m:
@@ -691,7 +693,7 @@ def selftest():
     r = evaluate(bad)
     assert not r["ok"] and "P0 BROKEN:" in render(r)
     stalled = json.loads(json.dumps(good))
-    stalled["console"]["text"] = boot + "\n2026/12/22 02:47:00 intake labels: flush captures=2 calls=1\n"
+    stalled["console"]["text"] = boot + "\n2026/12/22 02:47:00 source schedule: rss:a: poll captured=2\n"
     stalled["now"] = parse_iso_epoch(boot.split()[0]) + 25 * 60
     stalled["front"]["body"]["stories"][0]["updated_at"] = "2026-12-22T03:05:00Z"
     r = evaluate(stalled)

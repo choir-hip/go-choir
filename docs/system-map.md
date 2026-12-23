@@ -390,7 +390,7 @@ opening capture on the guest; the host recomputes it with `internal/eventid`.
 Corroboration reads "unavailable" until step 1c.
 
 Key paths: `internal/agentcore/source_schedule.go`,
-`intake_labels.go`, `intake_job.go`, `event_layer.go`, `capture_router.go`,
+`event_layer.go`, `capture_router.go`,
 `management_tasks.go`, `research_digest.go`, `story_publish.go`,
 `story_publish_quality.go`; `internal/researchtools/poll_source.go`;
 `internal/sources/registry.json`; `internal/platform/publication_front.go`;

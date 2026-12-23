@@ -6,30 +6,22 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
-	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
-// Structured dispositions (L2a R2-5) and corrections (A3). Ways they can
-// fail, written before the code:
+// Structured dispositions (L2a R2-5). Ways they can fail:
 //   - choir.Feed or choir.Decline writes a different record from the Note
 //     a hand-written feed or decline writes (another inbox, kind or body),
 //     so Texture or the source reads something new;
 //   - the capture list is lost, so the "every capture has a disposition"
-//     score and the override rate cannot be read from the ledger;
+//     score cannot be read from the ledger;
 //   - a decline goes to the wrong source, or one capture's source is
 //     guessed when the record does not name it;
-//   - a disposition that agrees with the label is recorded as an override,
-//     or one that disagrees is not;
-//   - an override edits the label version management saw instead of
-//     linking to it;
-//   - with intake.labels off, Feed and Decline work (new behaviour before
-//     the fixture passed), or with it on, overrides never reach Jev.
+//   - with intake.labels off, Feed and Decline work.
 
 func managementCell(t *testing.T, rt *Runtime, owner, computer, runID string) func(string) string {
 	t.Helper()
@@ -58,7 +50,7 @@ func managementCell(t *testing.T, rt *Runtime, owner, computer, runID string) fu
 	}
 }
 
-func TestFeedAndDeclineWriteTheNoteRecordsWithCapturesAndRecordOverrides(t *testing.T) {
+func TestFeedAndDeclineWriteTheNoteRecordsWithCaptures(t *testing.T) {
 	deskTestWorkerBin(t)
 	ctx := context.Background()
 	rt, s := testRuntime(t)
@@ -123,62 +115,7 @@ choir.Decline([]string{"cap-d3", "cap-d4"}, "no news event: a signup page and a 
 		t.Fatalf("decline records = %+v", declines)
 	}
 
-	// Overrides: cap-d2 (label said the pope story, fed into the trial)
-	// and cap-d4 (label said the trial, declined). cap-d1 agreed; cap-d3
-	// was new and declined.
-	for id, want := range map[string]int{"cap-d1": 0, "cap-d2": 1, "cap-d3": 0, "cap-d4": 1} {
-		got, err := s.CaptureLabelOverrides(ctx, owner, computer, id)
-		if err != nil || len(got) != want {
-			t.Fatalf("overrides of %s = %+v, %v; want %d", id, got, err, want)
-		}
-	}
-	o, _ := s.CaptureLabelOverrides(ctx, owner, computer, "cap-d2")
-	if o[0].LabelVersion != 1 || o[0].Disposition != types.DispositionFeed || o[0].DocID != trial || o[0].Headline != "Nord Stream trial opens in Hamburg" ||
-		!strings.Contains(o[0].Reason, "not the pope") || !strings.Contains(o[0].JevSaid, pope) {
-		t.Fatalf("override of cap-d2 = %+v", o[0])
-	}
-	// The label version management saw is unchanged.
-	labels, _ := s.CaptureLabels(ctx, owner, computer, "cap-d2")
-	if len(labels) != 1 || labels[0].EventDocID != pope {
-		t.Fatalf("an override edited the label: %+v", labels)
-	}
 	if out := cell(`choir.Decline([]string{"cap-unknown"}, "no", map[string]any{"p_success": 0.8, "weight": 0.3, "settlement": "recipient"})`); !strings.Contains(out, "not named by a captures record") {
 		t.Fatalf("Decline of a capture no record names: %s", out)
-	}
-}
-
-func TestLatestTwelveOverridesAreWorkedExamplesInJevsState(t *testing.T) {
-	ctx := context.Background()
-	rt, s := testRuntime(t)
-	owner, computer := "owner-examples", rt.cfg.ComputerID
-	if err := s.PutComputerSetting(ctx, store.ComputerSetting{OwnerID: owner, ComputerID: computer, Key: store.SettingIntakeLabels, Value: true}); err != nil {
-		t.Fatal(err)
-	}
-	openTestStory(t, s, owner, computer, "Pope has lung surgery")
-	base := time.Now().UTC().Add(-time.Hour)
-	for i := 0; i < 13; i++ {
-		if err := s.PutCaptureLabelOverride(ctx, store.CaptureLabelOverride{OwnerID: owner, ComputerID: computer, CaptureID: fmt.Sprintf("cap-o%02d", i), LabelVersion: 1,
-			CaptureTitle: fmt.Sprintf("Capture %02d", i), JevSaid: "Jev: new (p 0.70)", Disposition: types.DispositionFeed, Headline: "Pope has lung surgery",
-			RecordID: fmt.Sprintf("rec-%d", i), Reason: fmt.Sprintf("reason %02d", i), CreatedAt: base.Add(time.Duration(i) * time.Minute)}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	judge := &fakeIntakeJudge{}
-	rt.SetCandidateJudge(judge)
-	if labelled, _ := labelNow(rt, ctx, owner, computer, "rss:examples", []sourcegraph.CapturedItem{{CaptureID: "cap-new", Title: "Papst operiert", URL: "https://e.example/1"}}); labelled != 1 {
-		t.Fatal("capture not labelled")
-	}
-	corrections, _ := judge.calls[0].state["corrections"].([]any)
-	if len(corrections) != 12 {
-		t.Fatalf("Jev's state carries %d corrections; want the latest 12", len(corrections))
-	}
-	first, _ := corrections[0].(map[string]any)
-	if first["capture"] != "Capture 12" || first["reason"] != "reason 12" || !strings.Contains(fmt.Sprint(first["editor_did"]), "Pope has lung surgery") || first["label_said"] != "Jev: new (p 0.70)" {
-		t.Fatalf("newest correction = %+v", first)
-	}
-	for _, c := range corrections {
-		if m, _ := c.(map[string]any); m["capture"] == "Capture 00" {
-			t.Fatal("the oldest of 13 corrections is still shown")
-		}
 	}
 }
