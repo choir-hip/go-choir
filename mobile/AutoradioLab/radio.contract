@@ -10,7 +10,7 @@
 // radio-onair-cta, radio-onair-byline, radio-onair-sentence, radio-greeting, radio-heard-words, radio-cannot, radio-retry, radio-then-back,
 // radio-visual-stage, radio-visual-meta, radio-visual-credit, radio-visual-count,
 // radio-progress, radio-elapsed, radio-remaining, radio-play, radio-next, radio-why, radio-why-text, radio-forecast, radio-back15, radio-fwd15,
-// radio-speed, radio-speed-toggle, radio-speed-slider, radio-speed-down, radio-speed-up, radio-speed-reset, radio-speed-preset-075, radio-speed-preset-1, radio-speed-preset-125, radio-speed-preset-15, radio-speed-preset-2, radio-pip-toggle, radio-next-list, radio-next-<n>, radio-next-play-<n>,
+// radio-speed, radio-speed-toggle, radio-speed-slider, radio-speed-down, radio-speed-up, radio-speed-reset, radio-pip-toggle, radio-next-list, radio-next-<n>, radio-next-play-<n>,
 // radio-next-grip-<n>, radio-next-all, radio-next-writing, radio-next-empty, radio-notice, radio-builton-<n>, radio-heard-<n>, radio-heard-built-<n>, radio-heard-builton-<n>-<m>,
 // radio-axis, radio-axis-prev, radio-axis-next, radio-axis-view, radio-up-next, radio-heard, radio-queue, radio-related, radio-related-open-<id>, radio-related-queue-<id>, player-keep, queue-open-episode, queue-scrub.
 // A YouTube video on air (kind video): radio-youtube-player (YouTube's own embed, whole and unobstructed, only while radio: is in front), radio-youtube-open (Open in Safari / YouTube), radio-youtube-away; Next is radio-next.
@@ -412,23 +412,6 @@ component RadioPage
                               text "1×" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
                         else
                           box width="2rem" height=44
-                    // one-click presets for desktop mouse users (no touch slider drag needed)
-                    row gap=4 width="100%" align-items="center" testId="radio-speed-presets"
-                      button press=setSpeed("0.75") testId="radio-speed-preset-075" appearance="none" flex=1 min-width=0 height=40 aria-label="Playback speed 0.75 times"
-                        row width="100%" height=40 align-items="center" justify-content="center" pointer-events="none"
-                          text "0.75×" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=(speedShown == 0.75 ? th.accent : th.muted) font-variant-numeric="tabular-nums"
-                      button press=setSpeed("1") testId="radio-speed-preset-1" appearance="none" flex=1 min-width=0 height=40 aria-label="Playback speed 1 times"
-                        row width="100%" height=40 align-items="center" justify-content="center" pointer-events="none"
-                          text "1×" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=(speedShown == 1 ? th.accent : th.muted) font-variant-numeric="tabular-nums"
-                      button press=setSpeed("1.25") testId="radio-speed-preset-125" appearance="none" flex=1 min-width=0 height=40 aria-label="Playback speed 1.25 times"
-                        row width="100%" height=40 align-items="center" justify-content="center" pointer-events="none"
-                          text "1.25×" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=(speedShown == 1.25 ? th.accent : th.muted) font-variant-numeric="tabular-nums"
-                      button press=setSpeed("1.5") testId="radio-speed-preset-15" appearance="none" flex=1 min-width=0 height=40 aria-label="Playback speed 1.5 times"
-                        row width="100%" height=40 align-items="center" justify-content="center" pointer-events="none"
-                          text "1.5×" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=(speedShown == 1.5 ? th.accent : th.muted) font-variant-numeric="tabular-nums"
-                      button press=setSpeed("2") testId="radio-speed-preset-2" appearance="none" flex=1 min-width=0 height=40 aria-label="Playback speed 2 times"
-                        row width="100%" height=40 align-items="center" justify-content="center" pointer-events="none"
-                          text "2×" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=(speedShown == 2 ? th.accent : th.muted) font-variant-numeric="tabular-nums"
               if showWhy
                 Card(level=1, testId="radio-why-panel", minHeight=0)
                   row padding=14 gap=10 width="100%" box-sizing="border-box" align-items="stretch"

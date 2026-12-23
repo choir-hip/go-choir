@@ -4,10 +4,10 @@
 //     a stale generation write lands after sign-out, or currentWebSpeed is not synchronous under the account generation.
 //  W3 sign-out does not wipe the file or reset the speed to 1, or the grants do not name it.
 //  W4 the browser deck does not start at the saved speed, does not pass it to speech, does not scale elapsed by speed,
-//     does not set playbackRate on audio elements and live setSpeed, or does not reset to 1 on wipe.
+//     does not set playbackRate on audio elements and live setSpeed, lets an audio element change pitch with speed, or does not reset to 1 on wipe.
 //  W5 radioPage prefers the stale static radioView speed on web instead of the live facts speed, or loses native rawSpeed precedence;
 //     radio-bridge facts on web do not carry currentWebSpeed.
-//  W6 the contracts or app.ts do not wire the web speed source/actions or the one-click presets.
+//  W6 the contracts or app.ts do not wire the web speed source/actions, or the web shows a speed control other than the phone's one toggle and drawer.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { bindNative, nextGeneration, resetSeam } from './api.ts';
@@ -137,6 +137,9 @@ function fakeSpeech() {
 
 class FakeAudio implements WebAudioElement {
   src: string; currentTime = 0; duration = 0; playbackRate = 1; ended = false; preload = '';
+  preservesPitch = false; mozPreservesPitch = false; webkitPreservesPitch = false;
+  pitchHeld(): boolean { return this.preservesPitch && this.mozPreservesPitch && this.webkitPreservesPitch; }
+  dropPitch(): void { this.preservesPitch = this.mozPreservesPitch = this.webkitPreservesPitch = false; }
   private listeners = new Map<string, (() => void)[]>();
   constructor(url: string) { this.src = url; }
   play(): Promise<void> | void {}
@@ -183,13 +186,18 @@ describe('W4 browser deck speed', () => {
     await deck.play(audio('ep'));
     const el = elements[0];
     expect(el.playbackRate).toBe(1);
+    expect(el.pitchHeld()).toBe(true);
+    el.dropPitch();
     deck.setSpeed(1.25);
     expect(el.playbackRate).toBe(1.25);
+    expect(el.pitchHeld()).toBe(true);
     deck.setSpeed(9);
     expect(deck.speed()).toBe(3);
     expect(el.playbackRate).toBe(3);
+    el.dropPitch();
     el.emit('loadedmetadata');
     expect(el.playbackRate).toBe(3);
+    expect(el.pitchHeld()).toBe(true);
     deck.setSpeed(0.1);
     expect(deck.speed()).toBe(0.5);
     expect(el.playbackRate).toBe(0.5);
@@ -237,12 +245,10 @@ describe('W6 wiring', () => {
     expect(bar).toContain('send wspm = webSpeedSet(speed)');
     expect(bar).toContain('send wspm = webSpeedSet("1")');
     const radio = read('./radio.contract');
-    for (const id of ['radio-speed-preset-075', 'radio-speed-preset-1', 'radio-speed-preset-125', 'radio-speed-preset-15', 'radio-speed-preset-2']) expect(radio).toContain(`testId="${id}"`);
-    expect(radio).toContain('press=setSpeed("0.75")');
-    expect(radio).toContain('press=setSpeed("2")');
-    expect(radio).toContain('testId="radio-speed-toggle"');
-    expect(radio).toContain('testId="radio-speed-drawer"');
-    expect(radio).toContain('testId="radio-speed-reset"');
+    expect(radio).not.toContain('radio-speed-presets');
+    expect(radio).not.toContain('radio-speed-preset-');
+    expect(radio).not.toContain('press=setSpeed(');
+    for (const id of ['toggle', 'drawer', 'down', 'slider', 'up', 'reset']) expect(radio.split(`testId="radio-speed-${id}"`).length).toBe(2);
     const bridge = read('./radio-bridge.ts');
     expect(bridge).toContain('if (!later) return { ...NO_FACTS, speed: currentWebSpeed() };');
     expect(bridge).toContain('webSpeed,');

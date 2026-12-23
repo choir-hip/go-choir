@@ -74,10 +74,13 @@ A browser heap and a device's resident memory measure different things.
 - `mobile/AutoradioLab/mesm-tts.ts`: sentence splitting, the publisher's joins and
   level rule, a player whose Stop discards stale audio, and a loader that fetches
   from `/mesm-tts/` only and checks every file against a pinned size and SHA-256.
-  Playback speed (0.5–3×) is passed to the engine's pitch-preserving `synth` rate;
-  live speed changes reschedule the shared AudioContext at the played sample
-  offset with the relative playback rate, and a 4 s lookahead (`AHEAD_S = 4`)
-  keeps transitions to natural pitch-preserved synthesis short. Measured against
+  Playback speed (0.5–3×) is passed to the engine's pitch-preserving `synth` rate,
+  and nothing else changes speed: an `AudioBufferSourceNode.playbackRate` stays 1,
+  because resampling moves pitch. A change mid-sentence synthesizes the sentence
+  again at the new speed, replaces the queued audio from the same fraction of it
+  (10 ms fade-in) and synthesizes what follows afresh; the lookahead is 4 s
+  (`AHEAD_S = 4`). The place is proportional, not word-aligned. HTML `<audio>`
+  (podcasts, takes) uses `playbackRate` with `preservesPitch`. Measured against
   the pinned WASM engine on 2026-12-23: `speed > 1` is faster; Phonon voices
   (e.g. Miles) reach ~2.87× at setting 3×, while Heart tops out near ~2.17×
   effective rate at setting 3× (1.83× at setting 2×, 0.50× at 0.5×).

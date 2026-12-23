@@ -28,6 +28,9 @@ export type WebAudioElement = {
   currentTime: number;
   duration: number;
   playbackRate?: number;
+  preservesPitch?: boolean;
+  mozPreservesPitch?: boolean;
+  webkitPreservesPitch?: boolean;
   ended?: boolean;
   preload?: string;
   play(): Promise<void> | void;
@@ -57,7 +60,7 @@ export type WebDeck = DeckPort & {
   snapshot(): DeckState;
   /** The playback speed now (0.5..3, default 1). */
   speed(): number;
-  /** Change the playback speed now: speech changes rate at once, audio sets its element's playbackRate, and speech elapsed follows. */
+  /** Change the playback speed now: speech is synthesized again at the new speed, audio sets its element's playbackRate with pitch held, and speech elapsed follows. */
   setSpeed(speed: number): DeckState;
 };
 
@@ -106,6 +109,14 @@ function listen(el: WebAudioElement, type: string, fn: () => void): () => void {
   const prev = o[key];
   o[key] = fn;
   return () => { if (o[key] === fn) o[key] = typeof prev === 'function' ? prev : null; };
+}
+
+/** Plays an element at `speed` with its pitch held: browsers default to this, and the flags say so where a default or an older name differs. */
+function applyAudioSpeed(el: WebAudioElement, speed: number): void {
+  try { el.preservesPitch = true; } catch { /* not settable */ }
+  try { el.mozPreservesPitch = true; } catch { /* not settable */ }
+  try { el.webkitPreservesPitch = true; } catch { /* not settable */ }
+  try { el.playbackRate = speed; } catch { /* not settable */ }
 }
 
 // One HTML audio element for every `audio` item: a browser unlocks it inside the first user gesture; a fresh element per item stayed blocked.
@@ -242,7 +253,7 @@ class WebDeckImpl implements WebDeck {
     }
     this.curSpeed = next;
     if (cur) {
-      if (cur.kind === 'audio' && cur.audio) { try { cur.audio.playbackRate = next; } catch { /* not settable */ } }
+      if (cur.kind === 'audio' && cur.audio) applyAudioSpeed(cur.audio, next);
       if (cur.kind === 'speech') { try { cur.speech?.setSpeed?.(next); } catch { /* gone */ } }
     }
     return this.snapshot();
@@ -436,7 +447,7 @@ class WebDeckImpl implements WebDeck {
     }
     cur.audio = el;
     try { el.preload = 'auto'; el.src = cur.item.url; } catch { /* a fake may not keep it */ }
-    try { el.playbackRate = this.curSpeed; } catch { /* not settable */ }
+    applyAudioSpeed(el, this.curSpeed);
     const token = cur.token;
     const cleanups: (() => void)[] = [];
     const on = (type: string, fn: () => void): void => { cleanups.push(listen(el as WebAudioElement, type, () => {
@@ -460,7 +471,7 @@ class WebDeckImpl implements WebDeck {
     on('loadedmetadata', () => {
       const c = this.current;
       if (!c || c.token !== token) return;
-      try { if (el) el.playbackRate = this.curSpeed; } catch { /* not settable */ }
+      if (el) applyAudioSpeed(el, this.curSpeed);
       try { if (c.startAt > 0 && el && Number(el.currentTime) === 0) el.currentTime = c.startAt; } catch { /* ignored */ }
     });
     cur.cleanup = () => { for (const f of cleanups) { try { f(); } catch { /* gone */ } } };
