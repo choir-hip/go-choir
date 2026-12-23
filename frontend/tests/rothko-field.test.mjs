@@ -23,13 +23,19 @@ import {
   pickReadableInk,
   sampleRothkoGamut,
   ROTHKO_GAMUT_PRESETS,
+  ROTHKO_NEIGHBOR_FAMILIES,
   DEFAULT_GAMUT,
+  fieldIdentity,
+  selectIdentityGamut,
   evalRothkoFieldSDF,
   evalRothkoFieldAlpha,
   sampleRothkoFieldGrid,
   resolveFieldGeometry,
+  FIELD_MIN_CONTRAST,
   generateRothkoFieldPath,
+  generateRothkoUndercoatPath,
   generateRothkoMaskSVG,
+  fitGamutToInks,
   quantizeFieldDimension,
   makeFieldCacheKey,
   createFieldCache,
@@ -627,4 +633,224 @@ test('WebGL2 GLSL shaders satisfy the GLSL ES 3.00 syntax and uniform contract',
   // Renderer API guards without a DOM.
   assert.equal(typeof createRothkoWebGLRenderer, 'function');
   assert.throws(() => createRothkoWebGLRenderer(null), TypeError);
+});
+
+// ---------- Cross-surface parity: frontend/src/lib/surface and mobile/AutoradioLab/rothko-field.ts ----------
+
+test('canonical frontend surface and Exact rothko-field.ts agree byte-for-byte on digest, gamut and organic geometry', async () => {
+  const mobile = await import('../../mobile/AutoradioLab/rothko-field.ts');
+
+  // SHA-256, fieldIdentity and the single-tone neighbouring families.
+  for (const input of ['', 'abc', 'Rothko ✓ 色', 'texture:doc-9@rev-2']) {
+    assert.equal(mobile.sha256Hex(input), sha256Hex(input), `sha256Hex(${input})`);
+    assert.equal(mobile.fieldIdentity(input), fieldIdentity(input), `fieldIdentity(${input})`);
+  }
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(ROTHKO_NEIGHBOR_FAMILIES).map(([k, list]) => [k, list.map((f) => ({ ...f }))])),
+    JSON.parse(JSON.stringify(mobile.ROTHKO_NEIGHBOR_FAMILIES)),
+  );
+  const identities = ['politico.com', 'reuters.com', 'apnews.com', 'texture:doc-1@r2', 'host-7.example'];
+  for (const preset of ['rothko-triad-cinnabar', 'rothko-daylight-ochre']) {
+    for (const id of identities) {
+      const f = selectIdentityGamut(id, preset);
+      const m = mobile.selectIdentityGamut(id, preset);
+      assert.equal(m.name, f.name);
+      assert.deepEqual({ base: f.base, range: f.range, mode: f.mode }, { base: m.base, range: m.range, mode: m.mode });
+    }
+  }
+
+  // OKLCH gamut sampling matches coat-for-coat, including the four single-tone coats.
+  for (const id of identities) {
+    const gain = selectIdentityGamut(id, 'rothko-triad-cinnabar');
+    const spec = rothkoFieldParams(`parity quote for ${id}`, { width: 320, height: 200, shape: 'rect', irregularity: 0.65, identityBytes: fieldIdentity(id) });
+    const specM = mobile.rothkoFieldParams(`parity quote for ${id}`, { width: 320, height: 200, shape: 'rect', irregularity: 0.65, identityBytes: mobile.fieldIdentity(id) });
+    assert.equal(specM.digest, spec.digest);
+    assert.equal(specM.seed, spec.seed);
+    assert.deepEqual(specM.harmonics, spec.harmonics);
+    assert.deepEqual(specM.cornerRadiiPx, spec.cornerRadiiPx);
+    assert.deepEqual(specM.cornerOffsets, spec.cornerOffsets);
+    assert.deepEqual(specM.bleed, spec.bleed);
+    assert.deepEqual(specM.coatOffsets, spec.coatOffsets);
+    assert.equal(specM.insetPx, spec.insetPx);
+    assert.equal(specM.innerHalfW, spec.innerHalfW);
+    assert.equal(specM.innerHalfH, spec.innerHalfH);
+
+    const g = sampleRothkoGamut(spec.digest, gain);
+    const gm = mobile.sampleRothkoGamut(specM.digest, mobile.selectIdentityGamut(id, 'rothko-triad-cinnabar'));
+    for (const k of ['undercoat', 'body', 'halo', 'band']) {
+      assert.equal(gm[k].hex, g[k].hex, `${id} ${k} hex`);
+      assert.ok(Math.abs(gm[k].oklch.l - g[k].oklch.l) < 1e-12);
+      assert.ok(Math.abs(gm[k].oklch.c - g[k].oklch.c) < 1e-12);
+      assert.ok(Math.abs(gm[k].oklch.h - g[k].oklch.h) < 1e-12);
+    }
+
+    // Organic Catmull-Rom cubic Bézier path and feather filter definition are identical.
+    const traced = generateRothkoFieldPath(spec, { samplesPerEdge: 12, precision: 1 });
+    const tracedM = mobile.generateRothkoFieldPath(specM, { samplesPerEdge: 12, precision: 1 });
+    assert.equal(tracedM.path, traced.path, `${id} organic path`);
+    assert.equal(tracedM.d, traced.d);
+    assert.equal(tracedM.filterId, traced.filterId);
+    assert.equal(tracedM.filterDef, traced.filterDef);
+    assert.equal(tracedM.svg, traced.svg);
+    assert.deepEqual(tracedM.points, traced.points);
+    assert.equal(mobile.generateRothkoUndercoatPath(specM, { samplesPerEdge: 24, precision: 1 }), generateRothkoUndercoatPath(spec, { samplesPerEdge: 24, precision: 1 }));
+  }
+  for (const [w, h] of [[640, 220], [720, 900]]) {
+    const spec = rothkoFieldParams(`aspect parity ${w}`, { width: w, height: h, shape: 'rect', irregularity: 0.65, identityBytes: 'politico.com' });
+    const specM = mobile.rothkoFieldParams(`aspect parity ${w}`, { width: w, height: h, shape: 'rect', irregularity: 0.65, identityBytes: 'politico.com' });
+    const traced = generateRothkoFieldPath(spec, { samplesPerEdge: 24, precision: 1 });
+    const tracedM = mobile.generateRothkoFieldPath(specM, { samplesPerEdge: 24, precision: 1 });
+    assert.equal(tracedM.path, traced.path, `${w}x${h} organic path`);
+    assert.equal(tracedM.filterDef, traced.filterDef, `${w}x${h} filter def`);
+    assert.deepEqual(tracedM.points, traced.points);
+    assert.equal(mobile.generateRothkoUndercoatPath(specM, { samplesPerEdge: 24, precision: 1 }), generateRothkoUndercoatPath(spec, { samplesPerEdge: 24, precision: 1 }));
+  }
+  // Daylight luminous undercoat parity between the Svelte surface and the Exact port.
+  {
+    const digest = rothkoFieldParams('daylight parity', { width: 640, height: 220, irregularity: 0.65 }).digest;
+    const ink = hexToRgb01('#2B0709');
+    const f = fitGamutToInks(digest, 'rothko-daylight-ochre', [ink]);
+    const m = mobile.fitGamutToInks(digest, 'rothko-daylight-ochre', [ink]);
+    assert.equal(m.gamut.undercoat.hex, f.gamut.undercoat.hex);
+    assert.equal(m.gamut.body.hex, f.gamut.body.hex);
+    assert.deepEqual(m.gamut.coats.map((c) => c.hex), f.gamut.coats.map((c) => c.hex));
+  }
+});
+
+
+// ---------- Content-addressed painterly silhouette quality & text containment ----------
+
+const pathCoords = (path) => {
+  const nums = [...path.matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+  const pts = [];
+  for (let i = 0; i + 1 < nums.length; i += 2) pts.push({ x: nums[i], y: nums[i + 1] });
+  return pts;
+};
+const insidePoly = (x, y, pts) => {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i].x, yi = pts[i].y, xj = pts[j].x, yj = pts[j].y;
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+};
+const minDistToPoly = (x, y, pts) => {
+  let best = Infinity;
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const l2 = dx * dx + dy * dy;
+    let t = l2 ? ((x - a.x) * dx + (y - a.y) * dy) / l2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy));
+    if (d < best) best = d;
+  }
+  return best;
+};
+const edgeUndulation = (points, width, height) => {
+  const pp = (values) => Math.max(...values) - Math.min(...values);
+  const top = points.filter((p) => p.x > width * 0.12 && p.x < width * 0.88 && p.y < height / 2).map((p) => p.y);
+  const bottom = points.filter((p) => p.x > width * 0.12 && p.x < width * 0.88 && p.y > height / 2).map((p) => p.y);
+  const left = points.filter((p) => p.y > height * 0.12 && p.y < height * 0.88 && p.x < width / 2).map((p) => p.x);
+  const right = points.filter((p) => p.y > height * 0.12 && p.y < height * 0.88 && p.x > width / 2).map((p) => p.x);
+  return { top: pp(top), bottom: pp(bottom), left: pp(left), right: pp(right) };
+};
+
+test('B3 every field has visible edge undulation, corner asymmetry and content-distinct silhouettes', () => {
+  for (const box of [{ width: 640, height: 220 }, { width: 720, height: 900 }]) {
+    for (const id of ['politico.com', 'reuters.com', 'apnews.com', 'texture:doc-1']) {
+      for (let i = 0; i < 4; i += 1) {
+        const content = `quote-${i}`;
+        const spec = rothkoFieldParams(content, { width: box.width, height: box.height, shape: 'rect', irregularity: 0.65, identityBytes: fieldIdentity(id) });
+        const traced = generateRothkoFieldPath(spec, { samplesPerEdge: 24, precision: 1 });
+        const edge = edgeUndulation(traced.points, box.width, box.height);
+        for (const side of ['top', 'bottom', 'left', 'right']) {
+          assert.ok(edge[side] > 4, `${box.width}x${box.height} ${id} ${content} ${side} pp=${edge[side]}`);
+        }
+        const dxs = spec.cornerOffsets.map((c) => c.dx);
+        const dys = spec.cornerOffsets.map((c) => c.dy);
+        assert.ok(Math.max(...dxs) - Math.min(...dxs) > 4, `${id} corner X cant`);
+        assert.ok(Math.max(...dys) - Math.min(...dys) > 4, `${id} corner Y cant`);
+        const radii = spec.cornerRadiiPx;
+        assert.ok(Math.max(...radii) - Math.min(...radii) > 2, `${id} distinct corner radii`);
+        const otherSpec = rothkoFieldParams(`${content} altered`, { width: box.width, height: box.height, shape: 'rect', irregularity: 0.65, identityBytes: fieldIdentity(id) });
+        const other = generateRothkoFieldPath(otherSpec, { samplesPerEdge: 24, precision: 1 });
+        assert.equal(other.points.length, traced.points.length);
+        let maxDelta = 0;
+        for (let k = 0; k < traced.points.length; k += 1) {
+          const a = traced.points[k], b = other.points[k];
+          maxDelta = Math.max(maxDelta, Math.hypot(a.x - b.x, a.y - b.y));
+        }
+        const blur = (1.0 + 0.4 * 0.65) * Math.max(0.35, Math.min(1, Math.min(box.width, box.height) / 220));
+        assert.ok(maxDelta > 4 * blur, `${id} silhouette delta ${maxDelta} vs blur ${blur}`);
+        assert.notEqual(other.path, traced.path);
+      }
+    }
+  }
+});
+
+test('B2 the feathered organic contour encloses the text padding at every card size and the undercoat halo never clips', () => {
+  const boxes = [
+    { box: { width: 640, height: 220 }, w: 320, h: 120, padT: 34, padL: 30 },
+    { box: { width: 640, height: 220 }, w: 480, h: 180, padT: 42, padL: 42 },
+    { box: { width: 640, height: 220 }, w: 680, h: 220, padT: 42, padL: 42 },
+    { box: { width: 720, height: 900 }, w: 680, h: 620, padT: 56, padL: 54 },
+    { box: { width: 720, height: 900 }, w: 680, h: 1000, padT: 56, padL: 54 },
+    { box: { width: 720, height: 900 }, w: 840, h: 900, padT: 56, padL: 54 },
+    { box: { width: 720, height: 900 }, w: 320, h: 1200, padT: 56, padL: 30 },
+  ];
+  for (const id of ['politico.com', 'reuters.com', 'apnews.com', 'texture:doc-1']) {
+    for (let i = 0; i < 3; i += 1) {
+      const content = `quote-${i}`;
+      for (const b of boxes) {
+        const spec = rothkoFieldParams(content, { width: b.box.width, height: b.box.height, shape: 'rect', irregularity: 0.65, identityBytes: fieldIdentity(id) });
+        const traced = generateRothkoFieldPath(spec, { samplesPerEdge: 24, precision: 1 });
+        const pts = traced.points;
+        for (const pt of pts) {
+          assert.ok(pt.x > 0.5 && pt.x < b.box.width - 0.5 && pt.y > 0.5 && pt.y < b.box.height - 0.5);
+        }
+        const irr = spec.irregularity;
+        const fs = Math.max(0.35, Math.min(1, Math.min(b.box.width, b.box.height) / 220));
+        const dispScale = Math.max(0.6, Math.min(4, (1.8 + 1.2 * irr) * fs));
+        const blur = Math.max(0.2, (1.0 + 0.4 * irr) * fs);
+        const haloBlur = Math.max(0.2, (1.5 + 0.5 * irr) * fs);
+        const f = dispScale / 2 + 3 * blur;
+        const sx = b.w / b.box.width;
+        const sy = b.h / b.box.height;
+        const x0 = b.padL / sx, x1 = b.box.width - b.padL / sx;
+        const y0 = b.padT / sy, y1 = b.box.height - b.padT / sy;
+        for (let t = 0; t <= 20; t += 1) {
+          const u = t / 20;
+          for (const [x, y] of [[x0 + (x1 - x0) * u, y0], [x0 + (x1 - x0) * u, y1], [x0, y0 + (y1 - y0) * u], [x1, y0 + (y1 - y0) * u]]) {
+            assert.ok(insidePoly(x, y, pts), `${b.w}x${b.h} ${id} padding point outside contour`);
+            assert.ok(minDistToPoly(x, y, pts) - f > 1, `${b.w}x${b.h} ${id} feathered contour reaches padding`);
+          }
+        }
+        const under = pathCoords(generateRothkoUndercoatPath(spec, { samplesPerEdge: 24, precision: 1 }));
+        const haloReach = 3 * haloBlur + dispScale / 2;
+        for (const pt of under) {
+          assert.ok(
+            pt.x > haloReach && pt.x < b.box.width - haloReach && pt.y > haloReach && pt.y < b.box.height - haloReach,
+            `${b.w}x${b.h} undercoat halo clipped at (${pt.x},${pt.y})`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test('Daylight undercoat is a warm luminous veil close to body lightness, not a murky grey shadow', () => {
+  const daylightInk = hexToRgb01('#2B0709');
+  for (let i = 0; i < 12; i += 1) {
+    const spec = rothkoFieldParams(`daylight-${i}`, { width: 640, height: 220, irregularity: 0.65 });
+    const day = fitGamutToInks(spec.digest, 'rothko-daylight-ochre', [daylightInk]);
+    assert.ok(day.gamut.body.oklch.l >= 0.62);
+    assert.ok(day.gamut.undercoat.oklch.l > day.gamut.body.oklch.l, 'edge veil is luminous, never darker/greyer');
+    assert.ok(day.gamut.undercoat.oklch.l - day.gamut.body.oklch.l < 0.05, 'edge veil stays close to body lightness');
+    assert.ok(day.gamut.undercoat.oklch.l > 0.7, 'edge veil is a light tint');
+    assert.ok(hueDelta(day.gamut.undercoat.oklch.h, day.gamut.body.oklch.h) < 1, 'edge veil keeps the warm family hue');
+    assert.ok(day.worst >= FIELD_MIN_CONTRAST);
+    const dark = fitGamutToInks(spec.digest, 'rothko-triad-cinnabar', [hexToRgb01('#F7F1E6')]);
+    assert.ok(dark.gamut.undercoat.oklch.l < dark.gamut.body.oklch.l, 'dark Rothko keeps its deep undercoat');
+  }
 });

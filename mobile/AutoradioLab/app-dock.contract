@@ -29,7 +29,7 @@ component DockRow
       row gap=8 align-items="center" width="max-content" min-width="100%" padding="0px 2px" box-sizing="border-box"
         children
 
-// The tile under a button's words: 52 tall is the field's own vertical padding, so the paint fits it exactly.
+// The tile under a button's words: 52 tall with zero inner padding so the organic paint field fills the tile cleanly.
 component DockTile
   inject
     th: Theme
@@ -42,7 +42,7 @@ component DockTile
     row position="relative" height=52 min-width=76 max-width="12rem" flex-shrink=0 align-items="center"
       box position="absolute" inset=0 pointer-events="none" aria-hidden=true background-color=(mine.length == 0 ? th.paper2 : "transparent")
         for p in mine key=p.address
-          RothkoField(paint=p.paint, testId=`dock-field-${p.address}`, fill=true)
+          RothkoField(paint=p.paint, testId=`dock-field-${p.address}`, fill=true, tall=false, pad="0px")
       children
 
 component DockLabel

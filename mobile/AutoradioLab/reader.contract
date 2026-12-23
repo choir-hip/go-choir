@@ -37,7 +37,7 @@ fn clip(s: string, n: number): string = s.length > n ? `${s.slice(0, n)}…` : s
 
 // A source field's paint from the resource list `rpaint`, keyed by "<address>|<anchor>" in `openCites` order; a neutral flat paint before it answers.
 fn paintAt(paints: FieldPaint[], open: string[], address: string, anchor: string): FieldPaint =
-  match paints.at(open.indexOf(ckey(address, anchor))) { case some(p) => p, case none => FieldPaint(top="#241A1B", body="#241A1B", seam="#241A1B", glow="transparent", shade="transparent", topPct=34, seamPct=0, flat=true) }
+  match paints.at(open.indexOf(ckey(address, anchor))) { case some(p) => p, case none => FieldPaint(path="", tallPath="", underPath="", tallUnderPath="", filterId="", haloFilterId="", washId="", bloomId="", seed=1, dispScale=2, blur=1.2, haloBlur=2.4, undercoat="#241A1B", body="#241A1B", halo="#241A1B", band="#241A1B", washCx="36%", washCy="28%", bloomCx="70%", bloomCy="74%", flat=true) }
 
 // The zero document, and the lookup that gives each Reader window its own document by address.
 fn blankReaderDoc(): ReaderDoc = ReaderDoc(address="", status="", message="", title="", kicker="", dek="", byline="", meta="", kind="", disclosure="", blocks=[], cites=[], sources=[], versions=[], related=[], refs=[], revision=0, latest=0, newer=false, historical=false, revising=false, revisingNote="", trajectory="", permalink="", plain="", textBlocks=0, markdown="", editable=false, source="", docId="", imageUrl="", imageAlt="", imageCredit="", pictures=[])
@@ -165,7 +165,7 @@ component BlockView
       if aimed
         box position="absolute" left=-12 top=2 bottom=remv(0.9) width=3 background-color=th.accent2
       for c in wideHere key=c.anchor
-        SourceExpanded(c=c, address=address, paint=paintAt(rpaint, openCites, address, c.anchor), tdoc=readerDocAt([doc].concat(rdocs).concat(rtrans), c.target))
+        SourceExpanded(c=c, address=address, paint=paintAt(rpaint, openCites, address, c.anchor), tdoc=readerDocAt([doc].concat(rdocs).concat(rtrans), c.target), wide=wideField)
       for c in belowHere key=c.anchor
         SourcePreview(c=c, address=address, paint=paintAt(rpaint, openCites, address, c.anchor), wide=wideField)
 
@@ -447,7 +447,7 @@ component ReaderArticle
         text doc.markdown markup="markdown" atoms="citation" atompress=mdPress testId="reader-md"
           font-family=th.fontText font-size=remv(size) line-height=lh color=th.fg
         for c in doc.cites.filter(c => openCites.includes(ckey(address, c.anchor))) key=c.anchor
-          SourceExpanded(c=c, address=address, paint=paintAt(rpaint, openCites, address, c.anchor), tdoc=readerDocAt([doc].concat(rdocs).concat(rtrans), c.target))
+          SourceExpanded(c=c, address=address, paint=paintAt(rpaint, openCites, address, c.anchor), tdoc=readerDocAt([doc].concat(rdocs).concat(rtrans), c.target), wide=wideField)
       else
         for b, bi in doc.blocks key=b.id
           BlockView(b=b, address=address, size=size, lh=lh, wideField=wideField, doc=doc, rdocs=rdocs, slide=(wideBlockIdx >= 0 and bi > wideBlockIdx))

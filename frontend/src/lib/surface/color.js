@@ -243,6 +243,18 @@ export function pickReadableInk(background, options = {}) {
 
 export const GAMUT_MODES = Object.freeze(['monochrome', 'tonal', 'duotone', 'polychrome']);
 
+/**
+ * The identity of a field: a host, or the document id of a Texture (the
+ * revision does not change the family).
+ */
+export function fieldIdentity(identity = '') {
+  const s = String(identity ?? '').trim();
+  if (!s.startsWith('texture:')) return s;
+  const rest = s.slice('texture:'.length);
+  const at = rest.indexOf('@');
+  return at < 0 ? rest : rest.slice(0, at);
+}
+
 export const DEFAULT_GAMUT = Object.freeze({
   base: { l: 0.43, c: 0.125, h: 34 },
   range: { l: 0.16, c: 0.055, h: 14 },
@@ -294,6 +306,45 @@ export const ROTHKO_GAMUT_PRESETS = Object.freeze({
     substrate: 'rag_paper',
   },
 });
+
+/**
+ * Six single-tone neighbouring families per Rothko preset. Each rectangle is ONE
+ * color tone (mode 'tonal', tight hue spread) whose four OKLCH coats blend
+ * painterly inside it; color variety comes from neighbouring fields, not from
+ * second hues or hardcoded stripes inside one rectangle.
+ */
+export const ROTHKO_NEIGHBOR_FAMILIES = Object.freeze({
+  'rothko-triad-cinnabar': Object.freeze([
+    Object.freeze({ name: 'Vermilion', base: Object.freeze({ l: 0.4, c: 0.15, h: 27 }), range: Object.freeze({ l: 0.16, c: 0.06, h: 12 }), mode: 'tonal', accentHueOffset: 165, substrate: 'linen' }),
+    Object.freeze({ name: 'Venetian', base: Object.freeze({ l: 0.36, c: 0.14, h: 16 }), range: Object.freeze({ l: 0.15, c: 0.055, h: 10 }), mode: 'tonal', accentHueOffset: 165, substrate: 'linen' }),
+    Object.freeze({ name: 'Maroon', base: Object.freeze({ l: 0.31, c: 0.12, h: 5 }), range: Object.freeze({ l: 0.13, c: 0.045, h: 8 }), mode: 'tonal', accentHueOffset: 165, substrate: 'linen' }),
+    Object.freeze({ name: 'Umber', base: Object.freeze({ l: 0.36, c: 0.105, h: 40 }), range: Object.freeze({ l: 0.14, c: 0.045, h: 10 }), mode: 'tonal', accentHueOffset: 165, substrate: 'linen' }),
+    Object.freeze({ name: 'Ochre', base: Object.freeze({ l: 0.4, c: 0.115, h: 68 }), range: Object.freeze({ l: 0.14, c: 0.05, h: 11 }), mode: 'tonal', accentHueOffset: 165, substrate: 'linen' }),
+    Object.freeze({ name: 'Cerulean', base: Object.freeze({ l: 0.37, c: 0.095, h: 232 }), range: Object.freeze({ l: 0.14, c: 0.045, h: 11 }), mode: 'tonal', accentHueOffset: 165, substrate: 'linen' }),
+  ]),
+  'rothko-daylight-ochre': Object.freeze([
+    Object.freeze({ name: 'Ochre', base: Object.freeze({ l: 0.82, c: 0.1, h: 82 }), range: Object.freeze({ l: 0.13, c: 0.05, h: 12 }), mode: 'tonal', accentHueOffset: 150, substrate: 'rag_paper' }),
+    Object.freeze({ name: 'Sand', base: Object.freeze({ l: 0.84, c: 0.075, h: 72 }), range: Object.freeze({ l: 0.12, c: 0.04, h: 9 }), mode: 'tonal', accentHueOffset: 150, substrate: 'rag_paper' }),
+    Object.freeze({ name: 'Clay', base: Object.freeze({ l: 0.8, c: 0.095, h: 52 }), range: Object.freeze({ l: 0.13, c: 0.045, h: 10 }), mode: 'tonal', accentHueOffset: 150, substrate: 'rag_paper' }),
+    Object.freeze({ name: 'Saffron', base: Object.freeze({ l: 0.83, c: 0.11, h: 93 }), range: Object.freeze({ l: 0.12, c: 0.045, h: 10 }), mode: 'tonal', accentHueOffset: 150, substrate: 'rag_paper' }),
+    Object.freeze({ name: 'Olive', base: Object.freeze({ l: 0.81, c: 0.07, h: 118 }), range: Object.freeze({ l: 0.12, c: 0.035, h: 9 }), mode: 'tonal', accentHueOffset: 150, substrate: 'rag_paper' }),
+    Object.freeze({ name: 'Porcelain', base: Object.freeze({ l: 0.83, c: 0.065, h: 225 }), range: Object.freeze({ l: 0.12, c: 0.035, h: 10 }), mode: 'tonal', accentHueOffset: 150, substrate: 'rag_paper' }),
+  ]),
+});
+
+/**
+ * Pick the one deterministic tonal family for an identity under a preset.
+ * Hashing only `fieldIdentity(identity)` keeps the family stable across
+ * stories, revisions and web/Exact hosts.
+ */
+export function selectIdentityGamut(identity = '', presetName = 'rothko-triad-cinnabar') {
+  const families = ROTHKO_NEIGHBOR_FAMILIES[presetName];
+  if (families && families.length) {
+    const bytes = sha256Bytes(fieldIdentity(identity));
+    return families[digestWord(bytes, 0) % families.length];
+  }
+  return ROTHKO_GAMUT_PRESETS[presetName] || ROTHKO_GAMUT_PRESETS['rothko-triad-cinnabar'];
+}
 
 function normalizeDigestBytes(digest) {
   if (typeof digest === 'string' && /^[0-9a-fA-F]{64}$/.test(digest)) {

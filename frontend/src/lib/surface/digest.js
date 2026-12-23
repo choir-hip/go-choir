@@ -149,9 +149,10 @@ export const ROTHKO_FIELD_DEFAULTS = Object.freeze({
 
 /**
  * Deterministic Rothko field parameters from content bytes (and optional identity bytes).
- * Maps SHA-256 digest + dimensions into aspect-ratio-aware edge harmonics, brush-lift
- * corner softness, bleed asymmetry and pigment coat offsets. Changing one content byte
- * changes the digest, which subtly and boundedly shifts geometry/color.
+ * Maps SHA-256 digest + dimensions into content-addressed edge harmonics with a guaranteed
+ * visible macro-undulation on every edge, independent inward corner cant and hand-rounded
+ * corner radii, bleed asymmetry and pigment coat offsets. Changing one content byte changes
+ * the digest and visibly reshapes the silhouette while every edge stays inside the viewBox.
  */
 export function rothkoFieldParams(contentBytes, options = {}) {
   const width = Number.isFinite(options.width) && options.width > 0 ? options.width : ROTHKO_FIELD_DEFAULTS.width;
@@ -179,31 +180,61 @@ export function rothkoFieldParams(contentBytes, options = {}) {
   const seed = (digestWord(contentBytes32, 0) ^ (identityBytes32 ? digestWord(identityBytes32, 0) : 0)) >>> 0;
   const rng = createPrng(seed);
 
-  const defaultFeather = clamp(minDim * 0.06, 1.25, 24);
+  const defaultFeather = clamp(minDim * 0.045, 1.0, 10);
   const featherPx = clamp(
     Number.isFinite(options.featherPx) ? options.featherPx : defaultFeather,
     0.5,
     Math.max(0.5, minDim * 0.18),
   );
 
-  // Quiet hand-pulled macro drift: Rothko painted with wide flat brushes parallel to the
-  // canvas edges, so the macro spine stays architecturally straight (no rhythmic flag waves)
-  // while micro bristle drag and canvas-tooth scumble break up the edge in the renderer.
-  const ampMax = Math.min(minDim * (0.003 + 0.009 * irregularity), 3.2);
-  const rawWeights = [rng(), rng(), rng(), rng()];
-  const weightSum = rawWeights.reduce((s, v) => s + v, 0) || 1;
-  const harmonics = rawWeights.map((w) => {
-    // Low aperiodic bow/drift (<= 0.55 cycles across the field) instead of multi-crest waves.
-    const fx = 0.16 + rng() * 0.36;
-    const fyBase = 0.16 + rng() * 0.36;
-    const fy = aspect >= 1 ? fyBase * clamp(1 / Math.sqrt(aspect), 0.45, 1) : fyBase * clamp(Math.sqrt(aspect), 0.45, 1);
-    return {
-      amp: (ampMax * w) / weightSum,
-      fx,
-      fy,
-      phase: rng() * TAU,
-    };
-  });
+  // Painterly macro-undulation: every edge carries a content-addressed wave, and each field
+  // picks the best of 12 deterministic harmonic sets so no content cancels onto a flat edge.
+  const ampMax = Math.min(minDim * (0.008 + 0.036 * irregularity), 8);
+  const fyAspect = aspect >= 1
+    ? clamp(1 / Math.sqrt(aspect), 0.55, 1)
+    : clamp(Math.sqrt(aspect), 0.55, 1);
+  const makeHarmonics = () => {
+    const rawWeights = [0, 0, 0, 0].map(() => 0.6 + rng() * 0.9);
+    const weightSum = rawWeights.reduce((s, v) => s + v, 0) || 1;
+    return rawWeights.map((w) => {
+      const fx = 0.55 + rng() * 0.65;
+      const fy = clamp((0.55 + rng() * 0.65) * fyAspect, 0.36, 1.25);
+      return { amp: (ampMax * w) / weightSum, fx, fy, phase: rng() * TAU };
+    });
+  };
+  const edgeMinPp = (hs) => {
+    const n = 32;
+    const c = 0.94;
+    let worst = Infinity;
+    for (let side = 0; side < 4; side += 1) {
+      let mn = Infinity;
+      let mx = -Infinity;
+      for (let i = 0; i <= n; i += 1) {
+        const t = -0.85 + (1.7 * i) / n;
+        const u = side < 2 ? t : (side === 2 ? -c : c);
+        const v = side < 2 ? (side === 0 ? -c : c) : t;
+        let d = 0;
+        for (let k = 0; k < hs.length; k += 1) {
+          const h = hs[k];
+          d += h.amp * Math.sin(TAU * (h.fx * u + h.fy * v) + h.phase);
+        }
+        if (d < mn) mn = d;
+        if (d > mx) mx = d;
+      }
+      if (mx - mn < worst) worst = mx - mn;
+    }
+    return worst;
+  };
+  let harmonics = null;
+  let bestEdgePp = -1;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const candidate = makeHarmonics();
+    const score = edgeMinPp(candidate);
+    if (score > bestEdgePp) {
+      bestEdgePp = score;
+      harmonics = candidate;
+    }
+  }
 
   // Asymmetric edge breath: top/bottom horizons breathe slightly softer where stacked fields
   // meet; left/right stops sit tighter with brisker dry-brush pull.
@@ -215,12 +246,27 @@ export function rothkoFieldParams(contentBytes, options = {}) {
     bottom: (0.06 + rng() * 0.42) * bleedScale,
   };
 
-  // Squared Rothko corners with subtle brush-turn lift (never circular border-radius or ovals).
+  // Content-addressed trapezoidal corner cant: each corner is pulled inward in X and Y by a
+  // distinct amount, so one field leans wider at the top and another narrows at a shoulder.
+  const cantMax = Math.min(minDim * (0.01 + 0.025 * irregularity), 8);
+  const rawCant = [0, 1, 2, 3].map(() => ({ dx: rng(), dy: rng() }));
+  const spread = (vals) => {
+    const mn = Math.min(...vals);
+    const mx = Math.max(...vals);
+    const span = mx - mn;
+    return vals.map((v, i) => (span > 1e-9 ? cantMax * ((v - mn) / span) : cantMax * (i / 3)));
+  };
+  const cantX = spread(rawCant.map((c) => c.dx));
+  const cantY = spread(rawCant.map((c) => c.dy));
+  const cornerOffsets = rawCant.map((_, i) => ({ dx: cantX[i], dy: cantY[i] }));
+
+  // Squared Rothko corners with distinctly different hand-rounded radii (never circular
+  // border-radius or ovals): the four drawn values always span a visible radius range.
   const lift = {
-    tl: 0.2 + rng() * 0.8,
-    tr: 0.2 + rng() * 0.8,
-    br: 0.2 + rng() * 0.8,
-    bl: 0.2 + rng() * 0.8,
+    tl: rng(),
+    tr: rng(),
+    br: rng(),
+    bl: rng(),
   };
   let cornerRadiiNorm;
   if (shape === 'pill') {
@@ -228,8 +274,15 @@ export function rothkoFieldParams(contentBytes, options = {}) {
   } else if (shape === 'seal') {
     cornerRadiiNorm = [0.5, 0.5, 0.5, 0.5];
   } else {
-    const baseCorner = 0.022 + rng() * 0.024;
-    cornerRadiiNorm = [lift.tl, lift.tr, lift.br, lift.bl].map((l) => clamp(baseCorner * (0.65 + 0.65 * l), 0.012, 0.065));
+    const baseCorner = 0.04 + rng() * 0.02;
+    const lvals = [lift.tl, lift.tr, lift.br, lift.bl];
+    const lmin = Math.min(...lvals);
+    const lmax = Math.max(...lvals);
+    const lspan = lmax - lmin;
+    cornerRadiiNorm = lvals.map((l, i) => {
+      const t = lspan > 1e-9 ? (l - lmin) / lspan : i / 3;
+      return clamp(baseCorner * (0.55 + 0.9 * t), 0.02, 0.08);
+    });
   }
 
   // Pigment coat offsets (normalized to field dimensions): undercoat, body, halo.
@@ -260,7 +313,17 @@ export function rothkoFieldParams(contentBytes, options = {}) {
     Math.abs(bleed.bottom),
   );
   const featherMaxPx = featherPx * (1 + 0.7 * maxBleedAbs);
-  const insetPx = Math.min(featherMaxPx + ampMax + 0.5, Math.max(0, minDim * 0.42));
+  // Crisp painterly edge: bristle drag displacement plus a modest Gaussian blur, with the
+  // opaque inner margin sized so paths, displaced edges and the undercoat halo never clip.
+  const filterScale = clamp(minDim / 220, 0.35, 1);
+  const blur = (1.0 + 0.4 * irregularity) * filterScale;
+  const haloBlur = (1.5 + 0.5 * irregularity) * filterScale;
+  const dispScale = (1.8 + 1.2 * irregularity) * filterScale;
+  const fBody = dispScale / 2 + 3 * blur;
+  const fHalo = dispScale / 2 + 3 * haloBlur;
+  const underGrow = 2.6 * filterScale;
+  const edgeMargin = Math.max(fBody, underGrow + fHalo) + 0.6 * filterScale;
+  const insetPx = Math.min(ampMax + edgeMargin, Math.max(0, minDim * 0.42));
   const innerHalfW = Math.max(0.5, width / 2 - insetPx);
   const innerHalfH = Math.max(0.5, height / 2 - insetPx);
   const cornerRadiiPx = cornerRadiiNorm.map((v) => clamp(v, 0, 0.95) * Math.min(innerHalfW, innerHalfH));
@@ -285,6 +348,7 @@ export function rothkoFieldParams(contentBytes, options = {}) {
     lift,
     cornerRadiiNorm,
     cornerRadiiPx,
+    cornerOffsets,
     insetPx,
     innerHalfW,
     innerHalfH,

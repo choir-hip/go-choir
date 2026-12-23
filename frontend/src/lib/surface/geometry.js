@@ -20,8 +20,9 @@ export function resolveFieldGeometry(spec = {}) {
   const width = Number.isFinite(spec.width) && spec.width > 0 ? spec.width : 320;
   const height = Number.isFinite(spec.height) && spec.height > 0 ? spec.height : 200;
   const minDim = Math.min(width, height);
+  const irregularity = clamp(Number.isFinite(spec.irregularity) ? spec.irregularity : 0.5, 0, 1);
   const featherPx = clamp(
-    Number.isFinite(spec.featherPx) ? spec.featherPx : clamp(minDim * 0.06, 1.25, 24),
+    Number.isFinite(spec.featherPx) ? spec.featherPx : clamp(minDim * 0.045, 1.0, 10),
     0.5,
     Math.max(0.5, minDim * 0.18),
   );
@@ -35,18 +36,30 @@ export function resolveFieldGeometry(spec = {}) {
     Math.abs(bleed.bottom || 0),
   );
   const featherMaxPx = featherPx * (1 + 0.7 * maxBleedAbs);
-  const insetPx = Math.min(featherMaxPx + ampMax + 0.5, Math.max(0, minDim * 0.42));
+  const filterScale = clamp(minDim / 220, 0.35, 1);
+  const blur = (1.0 + 0.4 * irregularity) * filterScale;
+  const haloBlur = (1.5 + 0.5 * irregularity) * filterScale;
+  const dispScale = (1.8 + 1.2 * irregularity) * filterScale;
+  const fBody = dispScale / 2 + 3 * blur;
+  const fHalo = dispScale / 2 + 3 * haloBlur;
+  const underGrow = 2.6 * filterScale;
+  const edgeMargin = Math.max(fBody, underGrow + fHalo) + 0.6 * filterScale;
+  const insetPx = Math.min(ampMax + edgeMargin, Math.max(0, minDim * 0.42));
   const innerHalfW = Math.max(0.5, width / 2 - insetPx);
   const innerHalfH = Math.max(0.5, height / 2 - insetPx);
   const cornerRadiiNorm = Array.isArray(spec.cornerRadiiNorm) && spec.cornerRadiiNorm.length === 4
     ? spec.cornerRadiiNorm
     : [0.2, 0.2, 0.2, 0.2];
   const cornerRadiiPx = cornerRadiiNorm.map((v) => clamp(Number(v) || 0, 0, 0.95) * Math.min(innerHalfW, innerHalfH));
+  const cornerOffsets = Array.isArray(spec.cornerOffsets) && spec.cornerOffsets.length === 4
+    ? spec.cornerOffsets
+    : [{ dx: 0, dy: 0 }, { dx: 0, dy: 0 }, { dx: 0, dy: 0 }, { dx: 0, dy: 0 }];
   return {
     ...spec,
     width,
     height,
     minDim,
+    irregularity,
     shape: spec.shape === 'seal' || spec.shape === 'pill' ? spec.shape : 'rect',
     featherPx,
     featherMaxPx,
@@ -59,6 +72,7 @@ export function resolveFieldGeometry(spec = {}) {
     innerHalfH,
     cornerRadiiNorm,
     cornerRadiiPx,
+    cornerOffsets,
   };
 }
 
@@ -158,8 +172,12 @@ function fmt(n, precision = 2) {
 function traceBoundaryPoints(g, samplesPerEdge) {
   const cx = g.width / 2;
   const cy = g.height / 2;
-  const hx = g.innerHalfW;
-  const hy = g.innerHalfH;
+  const W = g.width;
+  const H = g.height;
+  const s = g.insetPx;
+  const co = Array.isArray(g.cornerOffsets) && g.cornerOffsets.length === 4
+    ? g.cornerOffsets
+    : [{ dx: 0, dy: 0 }, { dx: 0, dy: 0 }, { dx: 0, dy: 0 }, { dx: 0, dy: 0 }];
   const radii = g.cornerRadiiPx;
   const raw = [];
 
@@ -169,56 +187,67 @@ function traceBoundaryPoints(g, samplesPerEdge) {
       const a = (i / count) * TAU - Math.PI / 2;
       const ca = Math.cos(a);
       const sa = Math.sin(a);
-      const x = cx + hx * ca;
-      const y = cy + hy * sa;
-      let nx = ca / hx;
-      let ny = sa / hy;
+      const x = cx + g.innerHalfW * ca;
+      const y = cy + g.innerHalfH * sa;
+      let nx = ca / g.innerHalfW;
+      let ny = sa / g.innerHalfH;
       const len = Math.hypot(nx, ny) || 1;
       nx /= len;
       ny /= len;
       raw.push({ x, y, nx, ny });
     }
   } else {
-    const [rTL, rTR, rBR, rBL] = radii;
+    const corners = [
+      { x: s + (Number(co[0].dx) || 0), y: s + (Number(co[0].dy) || 0) },
+      { x: W - s - (Number(co[1].dx) || 0), y: s + (Number(co[1].dy) || 0) },
+      { x: W - s - (Number(co[2].dx) || 0), y: H - s - (Number(co[2].dy) || 0) },
+      { x: s + (Number(co[3].dx) || 0), y: H - s - (Number(co[3].dy) || 0) },
+    ];
     const arcCount = Math.max(3, Math.round(samplesPerEdge / 2));
-    const addLine = (x0, y0, x1, y1, nx, ny, count) => {
-      for (let i = 0; i < count; i += 1) {
-        const t = count === 1 ? 0.5 : i / count;
-        raw.push({ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, nx, ny });
+    for (let i = 0; i < 4; i += 1) {
+      const p = corners[i];
+      const q = corners[(i + 1) % 4];
+      const prev = corners[(i + 3) % 4];
+      const dpx = q.x - p.x;
+      const dpy = q.y - p.y;
+      const lp = Math.hypot(dpx, dpy) || 1;
+      const tx = dpx / lp;
+      const ty = dpy / lp;
+      const dvx = p.x - prev.x;
+      const dvy = p.y - prev.y;
+      const lv = Math.hypot(dvx, dvy) || 1;
+      const inTx = dvx / lv;
+      const inTy = dvy / lv;
+      const r = radii[i];
+      const pIn = { x: p.x - inTx * r, y: p.y - inTy * r };
+      const pOut = { x: p.x + tx * r, y: p.y + ty * r };
+      for (let k = 0; k < arcCount; k += 1) {
+        const t = k / arcCount;
+        const x = (1 - t) * (1 - t) * pIn.x + 2 * (1 - t) * t * p.x + t * t * pOut.x;
+        const y = (1 - t) * (1 - t) * pIn.y + 2 * (1 - t) * t * p.y + t * t * pOut.y;
+        const dx = 2 * (1 - t) * (p.x - pIn.x) + 2 * t * (pOut.x - p.x);
+        const dy = 2 * (1 - t) * (p.y - pIn.y) + 2 * t * (pOut.y - p.y);
+        const l = Math.hypot(dx, dy) || 1;
+        raw.push({ x, y, nx: dy / l, ny: -dx / l });
       }
-    };
-    const addArc = (ox, oy, r, a0, a1) => {
-      if (r <= 0.01) {
-        raw.push({ x: ox, y: oy, nx: Math.cos((a0 + a1) / 2), ny: Math.sin((a0 + a1) / 2) });
-        return;
+      const qIn = { x: q.x - tx * radii[(i + 1) % 4], y: q.y - ty * radii[(i + 1) % 4] };
+      for (let k = 0; k < samplesPerEdge; k += 1) {
+        const t = k / samplesPerEdge;
+        raw.push({
+          x: pOut.x + (qIn.x - pOut.x) * t,
+          y: pOut.y + (qIn.y - pOut.y) * t,
+          nx: ty,
+          ny: -tx,
+        });
       }
-      for (let i = 0; i < arcCount; i += 1) {
-        const t = i / arcCount;
-        const a = a0 + (a1 - a0) * t;
-        const nx = Math.cos(a);
-        const ny = Math.sin(a);
-        raw.push({ x: ox + r * nx, y: oy + r * ny, nx, ny });
-      }
-    };
-    // Top edge (left -> right)
-    addLine(cx - hx + rTL, cy - hy, cx + hx - rTR, cy - hy, 0, -1, samplesPerEdge);
-    addArc(cx + hx - rTR, cy - hy + rTR, rTR, -Math.PI / 2, 0);
-    // Right edge (top -> bottom)
-    addLine(cx + hx, cy - hy + rTR, cx + hx, cy + hy - rBR, 1, 0, samplesPerEdge);
-    addArc(cx + hx - rBR, cy + hy - rBR, rBR, 0, Math.PI / 2);
-    // Bottom edge (right -> left)
-    addLine(cx + hx - rBR, cy + hy, cx - hx + rBL, cy + hy, 0, 1, samplesPerEdge);
-    addArc(cx - hx + rBL, cy + hy - rBL, rBL, Math.PI / 2, Math.PI);
-    // Left edge (bottom -> top)
-    addLine(cx - hx, cy + hy - rBL, cx - hx, cy - hy + rTL, -1, 0, samplesPerEdge);
-    addArc(cx - hx + rTL, cy - hy + rTL, rTL, Math.PI, (3 * Math.PI) / 2);
+    }
   }
 
   const points = [];
   for (let i = 0; i < raw.length; i += 1) {
     const p = raw[i];
-    const u = (p.x - cx) / hx;
-    const v = (p.y - cy) / hy;
+    const u = (p.x - cx) / g.innerHalfW;
+    const v = (p.y - cy) / g.innerHalfH;
     const disp = harmonicDisplacement(u, v, g.harmonics);
     let x = p.x + p.nx * disp;
     let y = p.y + p.ny * disp;
@@ -253,17 +282,19 @@ function closedCatmullRomPath(points, precision = 2) {
  */
 export function generateRothkoFieldPath(fieldSpec, options = {}) {
   const g = resolveFieldGeometry(fieldSpec);
-  const samplesPerEdge = Math.max(4, Math.round(options.samplesPerEdge ?? 12));
+  const samplesPerEdge = Math.max(4, Math.round(options.samplesPerEdge ?? 24));
   const precision = options.precision ?? 2;
   const points = traceBoundaryPoints(g, samplesPerEdge);
   const path = closedCatmullRomPath(points, precision);
-  const blur = Math.max(0.3, g.featherPx * (options.blurScale ?? 0.24));
-  const dispScale = clamp(g.featherPx * 0.85, 1.4, 9.5);
+  const irr = clamp(Number.isFinite(g.irregularity) ? g.irregularity : 0.5, 0, 1);
+  const filterScale = clamp(g.minDim / 220, 0.35, 1);
+  const blur = Math.max(0.2, (1.0 + 0.4 * irr) * filterScale);
+  const dispScale = clamp((1.8 + 1.2 * irr) * filterScale, 0.6, 4);
   const digest = typeof g.digest === 'string' && g.digest ? g.digest.slice(0, 8) : 'field';
   const seedNum = Number.isFinite(g.seed) ? (g.seed % 997) + 1 : 17;
   const filterId = `${FEATHER_FILTER_PREFIX}${digest}`;
-  // Anisotropic horizontal bristle-drag turbulence + displacement + dry-brush veil blur
-  // breaks up the straight spine into fine Rothko brush fibers instead of smooth waves.
+  // Anisotropic horizontal bristle-drag turbulence + displacement + crisp edge blur breaks the
+  // spine into fine painterly brush fibers instead of a soft featureless blur.
   const filterDef =
     `<filter id="${filterId}" x="-22%" y="-22%" width="144%" height="144%" color-interpolation-filters="sRGB">` +
     `<feTurbulence type="fractalNoise" baseFrequency="0.022 0.26" numOctaves="3" seed="${seedNum}" result="bristle"/>` +
@@ -283,6 +314,29 @@ export function generateRothkoFieldPath(fieldSpec, options = {}) {
     height: g.height,
     svg,
   };
+}
+
+/**
+ * The slightly expanded and offset undercoat boundary: the same content-addressed
+ * organic shape nudged modestly by the undercoat's stored coat offset and grown outward
+ * by a small fixed margin so its blurred halo stays inside the viewBox without clipping.
+ */
+export function generateRothkoUndercoatPath(fieldSpec, options = {}) {
+  const g = resolveFieldGeometry(fieldSpec);
+  const samplesPerEdge = Math.max(4, Math.round(options.samplesPerEdge ?? 24));
+  const precision = options.precision ?? 2;
+  const base = traceBoundaryPoints(g, samplesPerEdge);
+  const off = Array.isArray(g.coatOffsets) && g.coatOffsets[0] ? g.coatOffsets[0] : { dx: 0, dy: 0 };
+  const cx = g.width / 2;
+  const cy = g.height / 2;
+  const grow = 1.25;
+  const dx = clamp(Number(off.dx) || 0, -0.05, 0.05) * g.width * 0.025;
+  const dy = clamp(Number(off.dy) || 0, -0.05, 0.05) * g.height * 0.025;
+  const points = base.map((p) => ({
+    x: clamp(cx + (p.x - cx) * (1 + grow / Math.max(1, g.innerHalfW)) + dx, 0.5, g.width - 0.5),
+    y: clamp(cy + (p.y - cy) * (1 + grow / Math.max(1, g.innerHalfH)) + dy, 0.5, g.height - 0.5),
+  }));
+  return closedCatmullRomPath(points, precision);
 }
 
 /**

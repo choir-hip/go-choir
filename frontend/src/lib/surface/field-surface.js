@@ -18,6 +18,7 @@ import {
   ROTHKO_GAMUT_PRESETS,
   contrastRatio,
   hexToRgb01,
+  oklchToColor,
   sampleRothkoGamut,
 } from './color.js';
 import {
@@ -148,6 +149,30 @@ export function fitGamutToInks(contentDigest, presetName, inks, minRatio = FIELD
     };
     gamut = sampleRothkoGamut(contentDigest, spec);
     worst = worstCoatContrast(gamut, inks);
+  }
+  if (gamut.body.oklch.l >= 0.62) {
+    // Light/daylight fields: the edge veil is a warm, luminous tint close in lightness to
+    // the body coat, never a murky grey drop shadow peeking under the paint.
+    const body = gamut.body;
+    const undercoat = oklchToColor({
+      l: Math.min(0.96, Math.max(0.03, body.oklch.l + 0.02)),
+      c: Math.min(0.22, Math.max(0, body.oklch.c * 1.08 + 0.01)),
+      h: body.oklch.h,
+    });
+    const coats = [undercoat, body, gamut.halo, gamut.band];
+    const next = {
+      ...gamut,
+      undercoat,
+      coats,
+      contrast: {
+        ...gamut.contrast,
+        bodyUndercoat: contrastRatio(body.rgb01, undercoat.rgb01),
+      },
+    };
+    if (worstCoatContrast(next, inks) >= minRatio) {
+      gamut = next;
+      worst = worstCoatContrast(gamut, inks);
+    }
   }
   return { gamut, spec, steps, worst };
 }

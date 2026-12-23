@@ -37,7 +37,10 @@ export {
   DEFAULT_INK_DARK,
   GAMUT_MODES,
   DEFAULT_GAMUT,
+  fieldIdentity,
   ROTHKO_GAMUT_PRESETS,
+  ROTHKO_NEIGHBOR_FAMILIES,
+  selectIdentityGamut,
   normalizeGamutSpec,
   sampleRothkoGamut,
 } from './color.js';
@@ -49,6 +52,7 @@ export {
   evalRothkoFieldAlpha,
   sampleRothkoFieldGrid,
   generateRothkoFieldPath,
+  generateRothkoUndercoatPath,
   generateRothkoMaskSVG,
   quantizeFieldDimension,
   makeFieldCacheKey,
