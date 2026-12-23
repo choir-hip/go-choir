@@ -160,6 +160,9 @@ func newDelegationFixtureWith(t *testing.T, owner string, openPope bool) *delega
 	// These tests start tasks by hand; a run's end does not also start the
 	// next (TestARunsEndStartsTheNextQueuedTaskAtOnce turns it on).
 	rt.managementTaskRefillOff = true
+	// Intake is retired in the product; these tests drive the lifecycle of the
+	// intake tasks already on computers' tapes.
+	rt.managementTaskRetired = func(types.ManagementTask) bool { return false }
 	f := &delegationFixture{t: t, rt: rt, s: s, owner: owner, computer: rt.cfg.ComputerID}
 	f.model = &delegationModel{StubProvider: provider.NewStubProvider(0), parentCell: delegateAllCell}
 	rt.provider = f.model

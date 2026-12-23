@@ -238,6 +238,14 @@ type Runtime struct {
 	// run's end does not also start the next one (requestManagementTaskStart).
 	// Nothing in the product sets it.
 	managementTaskRefillOff bool
+	// managementTaskRetired replaces the retired-intake rule
+	// (isRetiredIntakeTask) in tests of the lifecycle of tasks already on the
+	// tape; nil is the product's rule. Nothing in the product sets it.
+	managementTaskRetired func(types.ManagementTask) bool
+	// commitTaskClosures replaces the supersede sweep's commit of closing
+	// Reports in tests; nil is store.CommitInboxRecords. Nothing in the
+	// product sets it.
+	commitTaskClosures func(ctx context.Context, req types.CommitInboxRecordsRequest) error
 	// managementTaskLastQueueLog is when the queue line was last logged;
 	// guarded by managementTaskStartMu.
 	managementTaskLastQueueLog time.Time

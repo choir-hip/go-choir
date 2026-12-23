@@ -919,8 +919,8 @@ func (h *APIHandler) HandleWorldMachineBeats(w http.ResponseWriter, r *http.Requ
 
 // HandleWorldMachineSupersedeIntake serves POST
 // /api/worldmachine/supersede-intake: the owner-authenticated maintenance
-// trigger that drains the legacy queued arrival intake task backlog on this
-// computer through SupersedeLegacyIntakeTasks. It is a host call, never a boot
+// trigger that drains the queued intake task backlog on this computer through
+// SupersedeLegacyIntakeTasks and requeues its recent undisposed captures. It is a host call, never a boot
 // resumer (Law L6), and idempotent (a second pass closes nothing).
 func (h *APIHandler) HandleWorldMachineSupersedeIntake(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")

@@ -121,7 +121,7 @@ not released [6][CH].
    call also asks which recent story already reports each capture's incident;
    a matched event is fed or attached there, never opened again. No intake management
    task is minted on a live arrival; Texture is woken with the held passages in
-   its own lane. Management's `choir.Delegate` still opens tasks for residuals.
+   its own lane. `choir.Delegate` refuses intake and no queued intake task starts (built 2026-12-23, not deployed).
    The legacy routers are still in the tree until WM11. On December 22,
    large event reads and serial searches for single-source events blocked
    corroborated news for over an hour; a primary-key membership read

@@ -361,7 +361,7 @@ func (f *delegationFixture) legacyDelegatedTask(source, parentRun string, items 
 	return f.task(planned.Tasks[0].TaskID)
 }
 
-// C6: the supersede sweep closes only the legacy queued arrival intake tasks.
+// C6: the supersede sweep closes every queued intake task, delegated or not.
 func TestCaptureCutoverSupersedeLegacyIntakeTasks(t *testing.T) {
 	f := newDelegationFixture(t, "owner-cutover-supersede")
 	ctx := context.Background()
@@ -389,25 +389,25 @@ func TestCaptureCutoverSupersedeLegacyIntakeTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Superseded != 2 || res.Remaining != 1 {
-		t.Fatalf("bounded pass = %+v; want 2 superseded, 1 remaining", res)
+	if res.Closed != 2 || res.Remaining != 2 {
+		t.Fatalf("bounded pass = %+v; want 2 closed, 2 remaining", res)
 	}
 	// An unbounded pass closes the rest of the legacy backlog.
 	res, err = f.rt.SupersedeLegacyIntakeTasks(ctx, f.owner, f.computer, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Superseded != 1 || res.Remaining != 0 {
-		t.Fatalf("second pass = %+v; want the last legacy task superseded", res)
+	if res.Closed != 2 || res.Remaining != 0 {
+		t.Fatalf("second pass = %+v; want the rest, delegated included, superseded", res)
 	}
 	// Idempotent: a third pass closes nothing.
-	if res, err = f.rt.SupersedeLegacyIntakeTasks(ctx, f.owner, f.computer, 0); err != nil || res.Superseded != 0 {
+	if res, err = f.rt.SupersedeLegacyIntakeTasks(ctx, f.owner, f.computer, 0); err != nil || res.Closed != 0 {
 		t.Fatalf("third pass = %+v, %v; want nothing closed", res, err)
 	}
 
 	closed := f.tasks(types.ManagementTaskClosed)
-	if len(closed) != 3 {
-		t.Fatalf("closed tasks = %d, want 3 (rows kept, not deleted)", len(closed))
+	if len(closed) != 4 {
+		t.Fatalf("closed tasks = %d, want 4 (rows kept, not deleted)", len(closed))
 	}
 	for _, task := range closed {
 		if task.ClosureReason != types.TaskClosureSuperseded || task.State != types.ManagementTaskClosed || task.ClosingRecordID == "" {
@@ -431,12 +431,12 @@ func TestCaptureCutoverSupersedeLegacyIntakeTasks(t *testing.T) {
 			}
 		}
 	}
-	// The running task and the management-delegated task are untouched.
+	// The running task is untouched; the delegated one closed with the rest.
 	if got := f.task(running.TaskID); got.State != types.ManagementTaskRunning {
 		t.Fatalf("running task = %+v; want it left running", got)
 	}
-	if got := f.task(delegated.TaskID); got.State != types.ManagementTaskQueued {
-		t.Fatalf("delegated task = %+v; want it left queued", got)
+	if got := f.task(delegated.TaskID); got.State != types.ManagementTaskClosed {
+		t.Fatalf("delegated task = %+v; want it superseded", got)
 	}
 	// The sweep woke no one and started no next task.
 	if after := f.outboxWakes(f.management(), ""); after != wakesBefore {

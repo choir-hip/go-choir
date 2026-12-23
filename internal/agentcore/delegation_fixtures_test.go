@@ -188,6 +188,32 @@ func hasString(list []string, want string) bool {
 	return false
 }
 
+// arriveAt is arrive with the captures record committed at committedAt.
+func (f *delegationFixture) arriveAt(committedAt time.Time, source string, items ...types.CaptureArrival) string {
+	f.t.Helper()
+	ids := make([]string, len(items))
+	for i, it := range items {
+		ids[i] = it.CaptureID
+	}
+	req, err := captureArrivalRequest(f.owner, f.computer, source, items)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	req.Records[0].Provenance.CommittedAt = committedAt.UTC().Format(time.RFC3339Nano)
+	if req.CommandDigest, err = store.ComputeCommitInboxRecordsDigest(req); err != nil {
+		f.t.Fatal(err)
+	}
+	ctx := withKindCustodian(context.Background(), "choir.management_task")
+	planned, started, err := f.rt.legacyIntakeRequest(ctx, req)
+	if err != nil || !started {
+		f.t.Fatalf("plan %s: %v %v", source, started, err)
+	}
+	if _, err := f.s.CommitInboxRecords(ctx, planned); err != nil {
+		f.t.Fatalf("arrival %s: %v", source, err)
+	}
+	return types.CaptureArrivalRecordID(source, ids)
+}
+
 // arrive commits captures in the retired host-start shape: Slice 3's
 // product path stamps live arrivals routed_to capture_desk and mints no
 // legacy task, so legacy task-runtime tests build their queued tasks here.

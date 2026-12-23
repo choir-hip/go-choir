@@ -22,9 +22,10 @@ import (
 // Management tasks (management delegation S2a,
 // docs/archive/reports/management-delegation-design-2026-10-14.md, round 2).
 //
-// Management delegates only unrouted or residual capture intake to tasks with
-// choir.Delegate; fresh arrivals are routed to the Capture Desk and handled by
-// the Capture Router. A task is a run of profile management and role
+// Intake is retired (2026-12-23): captures are routed to the Capture Desk and
+// handled by the Capture Router, choir.Delegate refuses intake, and the starter
+// never claims an intake task. The lifecycle below serves tasks already on the
+// tape. A task is a run of profile management and role
 // management_task, reading its own inbox
 // (management-task:<id>) in its own desk session, sending outward as
 // management:<owner> with the task named in provenance, and ending with one
@@ -241,8 +242,17 @@ func (rt *Runtime) startQueuedManagementTasks(ctx context.Context, ownerID, comp
 		log.Printf("runtime: management task queue: queued=%d oldest_age_s=%.0f running=%d slots=%d queued_captures=%d computer=%s", len(queued), oldest, busy, slots, queuedCaptureCount(queued), computerID)
 		rt.managementTaskLastQueueLog = now
 	}
-	var first *types.RunRecord
+	// Retired intake tasks leave the queue only through the supersede sweep
+	// (management_task_supersede.go): they are dropped here, before any slot
+	// is filled, so they never take one or launch a run.
+	var startable []types.ManagementTask
 	for _, task := range queued { // ListManagementTasks lists oldest first
+		if !rt.taskRetired(task) {
+			startable = append(startable, task)
+		}
+	}
+	var first *types.RunRecord
+	for _, task := range startable {
 		if busy >= slots {
 			break
 		}
@@ -409,6 +419,10 @@ func (rt *Runtime) managementTaskObservability(ctx context.Context, ownerID, com
 // task that cannot start is closed with the error, so its captures return
 // to the parent as residuals.
 func (rt *Runtime) startManagementTask(ctx context.Context, task types.ManagementTask, slots int) (*types.RunRecord, error) {
+	if rt.taskRetired(task) {
+		log.Printf("runtime: management task %s is retired intake; not started", task.TaskID)
+		return nil, nil // no claim, no slot
+	}
 	ctx = withKindCustodian(ctx, "choir.management_task")
 	claimed, err := rt.store.ClaimManagementTask(ctx, task.OwnerID, task.ComputerID, task.TaskID, time.Now().UTC())
 	if err != nil {
@@ -476,13 +490,7 @@ func (rt *Runtime) closeManagementTask(ctx context.Context, task types.Managemen
 	if runID == "" {
 		runID = current.RunID
 	}
-	closing := types.NewTaskClosingReport(current, reason, note, errText, runID, time.Now().UTC().Format(time.RFC3339Nano))
-	closing.ComputerID = current.ComputerID
-	// The Report that reaches the parent carries what the task read and its
-	// opening Cast's stamp (MA3.5, enforce flip 13.7), from their records: the
-	// caches of an ended run are gone. The delegating run's labels are not
-	// folded in; the Cast carries no text that run wrote.
-	closing.Provenance.Labels = rt.taskReportLabels(ctx, current, runID).Strings()
+	closing := rt.taskClosingReport(ctx, current, reason, note, errText, runID)
 	req := types.CommitInboxRecordsRequest{OwnerID: current.OwnerID, ComputerID: current.ComputerID, CommandID: "task-closure:" + closing.RecordID, Records: []types.CommitmentRecord{closing}}
 	if req.CommandDigest, err = store.ComputeCommitInboxRecordsDigest(req); err != nil {
 		log.Printf("runtime: close management task %s: %v", task.TaskID, err)
@@ -510,6 +518,36 @@ func (rt *Runtime) closeManagementTask(ctx context.Context, task types.Managemen
 		return // a host-minted expiry or supersede Report did no work to score
 	}
 	rt.scoreClosedTask(ctx, current, closing.RecordID)
+}
+
+// taskClosingReport is the final Report a task's closure commits. The Report
+// that reaches the parent carries what the task read and its opening Cast's
+// stamp (MA3.5, enforce flip 13.7), from their records: the caches of an ended
+// run are gone. The delegating run's labels are not folded in; the Cast carries
+// no text that run wrote.
+func (rt *Runtime) taskClosingReport(ctx context.Context, task types.ManagementTask, reason, note, errText, runID string) types.CommitmentRecord {
+	observedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	if reason == types.TaskClosureSuperseded {
+		observedAt = supersededTaskObservedAt(task)
+	}
+	closing := types.NewTaskClosingReport(task, reason, note, errText, runID, observedAt)
+	closing.ComputerID = task.ComputerID
+	closing.Provenance.Labels = rt.taskReportLabels(ctx, task, runID).Strings()
+	return closing
+}
+
+// supersededTaskObservedAt returns a deterministic timestamp derived from the
+// task row itself so reconstructing an identical supersede batch yields the
+// same command digest on idempotent replay.
+func supersededTaskObservedAt(task types.ManagementTask) string {
+	switch {
+	case !task.CreatedAt.IsZero():
+		return task.CreatedAt.UTC().Format(time.RFC3339Nano)
+	case !task.UpdatedAt.IsZero():
+		return task.UpdatedAt.UTC().Format(time.RFC3339Nano)
+	default:
+		return time.Unix(0, 0).UTC().Format(time.RFC3339Nano)
+	}
 }
 
 // closeManagementTaskOfEndedRun closes the task a run served when the run
@@ -566,6 +604,9 @@ func (r *rlmCallReduction) planDelegation(ctx context.Context, in yaegikernel.St
 	var spec yaegikernel.DelegateSpec
 	if err := json.Unmarshal([]byte(in.Body), &spec); err != nil {
 		return nil, nil, fmt.Errorf("delegate %s: %w", in.LocalID, err)
+	}
+	if rt.taskRetired(types.ManagementTask{Kind: types.ManagementTaskKind(spec.Kind)}) {
+		return nil, nil, fmt.Errorf("delegate %s: intake tasks are retired; the Capture Desk router handles captures. Delegate nothing: choose choir.Decline for a capture no story takes", in.LocalID)
 	}
 	if spec.Kind != yaegikernel.TaskKindIntake {
 		return nil, nil, fmt.Errorf("delegate %s: kind %q is not open; S2a delegates intake", in.LocalID, spec.Kind)

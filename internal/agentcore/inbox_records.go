@@ -98,9 +98,28 @@ func (rt *Runtime) loadCellRecords(ctx context.Context, ownerID, computerID, des
 	if out.through <= from {
 		return out, nil
 	}
-	recs, err := rt.store.ListInboxRecords(ctx, ownerID, computerID, inbox, from, out.through)
-	if err != nil {
-		return cellRecords{}, fmt.Errorf("records: list %s (%d, %d]: %w", inbox, after, head, err)
+	var recs []types.CommitmentRecord
+	// A supersede sweep leaves one closing Report per retired task in
+	// management's inbox, thousands at once. They stay on the tape and are
+	// read past: never shown, and taking no room in the window.
+	for lo, hi := from, out.through; ; {
+		page, err := rt.store.ListInboxRecords(ctx, ownerID, computerID, inbox, lo, hi)
+		if err != nil {
+			return cellRecords{}, fmt.Errorf("records: list %s (%d, %d]: %w", inbox, after, head, err)
+		}
+		skipped := int64(0)
+		for _, rec := range page {
+			if !isSupersededTaskReport(rec) {
+				recs = append(recs, rec)
+			} else if rec.InboxSeq > after {
+				skipped++
+			}
+		}
+		out.through = hi
+		if skipped == 0 || hi >= head {
+			break
+		}
+		lo, hi = hi, min(head, hi+skipped)
 	}
 	// Jev's labels join a captures record's view here, where the store is,
 	// and only when intake labels are on (L2a A2 / R2-6).
@@ -1064,7 +1083,7 @@ func (rt *Runtime) WakeResearchInbox(ctx context.Context, ownerID, computerID, d
 // run a records desk starts for its inbox.
 const researchInboxPrompt = "Your inbox has new records from Texture: read them with choir.Records() (each has seq, kind, from, conversation_id, round, objective and body). The host tries to search this computer's corpus for your objective before this turn: this message normally ends with a corpus brief, or a sentence saying why there is none (a resumed run keeps the message it began with); if neither is there, search the corpus yourself first. Start from what the brief holds. A brief that found nothing on a thread, or says the host's search did not answer for it, is not proof that nothing is held: for such a thread make one corpus search in your own words before the web. Answer in the same conversation with choir.ReportPacket(\"texture\", packet, \"\"); a packet whose work_disposition is completed or empty is your final Report and closes the round. Send an interim packet (no work_disposition) as soon as you have read one new source you can cite, and another each time you have read more; the final Report comes last."
 
-const admitterInboxPrompt = "Your inbox has new records: read them with choir.Records() (each has seq, kind, from, conversation_id, round, objective and body; a Texture's Cast carries its packet in body). Answer each Texture in its own conversation with choir.ReportPacket(r.From, packet, \"\") where r.From is the Texture's inbox (texture:<doc>); a packet whose work_disposition is completed or empty is your final Report and closes the round that Texture's Cast opened. A captures record names a source poll's new captures in r.Captures.Items. Fresh captures are routed to the Capture Desk and handled by the Capture Router, which opens, feeds, attaches or parks them; they are not delegated to an intake task. Keep choir.Delegate only for a captures record the Capture Router did not route or a task Report's residuals, and choose choir.Decline for a capture no story takes; never open or feed a story yourself for a fresh capture."
+const admitterInboxPrompt = "Your inbox has new records: read them with choir.Records() (each has seq, kind, from, conversation_id, round, objective and body; a Texture's Cast carries its packet in body). Answer each Texture in its own conversation with choir.ReportPacket(r.From, packet, \"\") where r.From is the Texture's inbox (texture:<doc>); a packet whose work_disposition is completed or empty is your final Report and closes the round that Texture's Cast opened. A captures record names a source poll's new captures in r.Captures.Items. Fresh captures are routed to the Capture Desk and handled by the Capture Router, which opens, feeds, attaches or parks them; they are not delegated to an intake task. Intake tasks are retired: choir.Delegate refuses intake, so delegate no captures. Choose choir.Decline for a capture no story takes; never open or feed a story yourself for a fresh capture."
 
 // recordsInboxPromptFor is a records desk's inbox prompt, by the grant its
 // desk holds now; ok is false for a desk that is not a records desk.
