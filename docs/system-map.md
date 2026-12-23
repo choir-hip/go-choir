@@ -82,12 +82,12 @@ not released [6][CH].
   cell confined, then commits what it staged [3].
 - The tape is the computer's hash-chained event log; `state.db` is a
   rebuildable projection of it. The host keeps tape segments on disk and
-  heads and receipts in Postgres [2]. Sealed `tape-seg` files older than 14 days
+  heads and receipts in Postgres [2]. Sealed `tape-seg` files older than 7 days (the pass runs every four hours)
   are cold-tiered to S3 (`choir-cold/tape-seg/<computer>/<seg>`, encrypted as
   sealed on disk) with local `.idx` + `.tiered.json` sidecars and a bounded
   1 GiB LRU read-through cache in corpusd (K11 D3a, deployed & proved live on
   staging 2026-12-17: 5,066 segments = 136.43 GB tiered).
-  Capture bodies older than 30 days follow the same path with no sidecar
+  Capture bodies older than 7 days follow the same path with no sidecar
   (`choir-cold/capture-bodies/<2 hex>/<sha256>`, 512 MiB read-through cache,
   `capture_bodies` on corpusd `/health`; K11 D3b, deployed & proved live on
   staging 2026-12-17): a body missing from `capture-bodies/` is not
