@@ -667,13 +667,14 @@ describe('S9 contract foundation and single-stage host', () => {
     expect(pages).toContain('derive deskAddrs = deskFrames.map(f => f.address)');
     expect(pages).toContain('for g in deskAddrs key=g');
     expect(pages).toContain('DeskWindowChrome(f=deskFrameAt(deskFrames, g)');
-    expect(pages).toContain('PageFrame(address=g, onbd=onbd)');
+    expect(pages).toContain('PageFrame(address=g, onbd=onbd, paneW=deskFrameAt(deskFrames, g).w)');
+    expect(pages).toContain('PageFrame(address=g, onbd=onbd, paneW=vp.width)');
     const stage = pages.slice(pages.indexOf('component PageStage'));
     expect(stage).toContain('derive kept = unfoldRoot.startsWith("paper:") ? unfoldRoot : ""');
     expect(stage).toContain('derive frames = kept == "" ? [pg.top] : (pg.top == kept or pg.top == "" ? [kept] : [kept, pg.top])');
     expect(stage).toContain('for g in frames key=g');
     expect(stage).toContain('opacity=(g == pg.top ? 1 : 0) inert=(g != pg.top) aria-hidden=(g != pg.top)');
-    expect(stage).toContain('PageFrame(address=g, onbd=onbd)');
+    expect(stage).toContain('PageFrame(address=g, onbd=onbd, paneW=vp.width)');
     // The desk coordinator lives in members-deskstage.contract, wired to pg.rows and the viewport; only wide web opens it.
     const desk = read('./members-deskstage.contract');
     expect(desk).toContain('derive deskOn = deskStageOn(inBrowser, vp.width)');
@@ -709,13 +710,13 @@ describe('S10-S12 address-scoped window resources and desk-only background lists
     expect(pages).toContain('fvInfos: FileInfo[]');
     expect(pages).toContain('mmsg: MailMessageView');
     expect(pages).toContain('mmsgs: MailMessageView[]');
-    expect(pages).toContain('ReaderPage(address=address, title=title, doc=readerDocAt([rdoc].concat(rdocs), address))');
+    expect(pages).toContain('ReaderPage(address=address, title=title, doc=readerDocAt([rdoc].concat(rdocs), address), paneW=paneW)');
     expect(pages).toContain('FilePage(address=address, title=title, info=fileInfoAt([fvInfo].concat(fvInfos), address))');
     expect(pages).toContain('MailPage(address=address, title=title, msg=mailMessageAt([mmsg].concat(mmsgs), address))');
     // The page components and viewers use their own address-scoped value, never the focused global only.
     expect(read('./reader.contract')).toContain('component ReaderPage');
     expect(read('./reader.contract')).toContain('doc: ReaderDoc');
-    expect(read('./reader.contract')).toContain('ReaderBody(address=address, doc=doc)');
+    expect(read('./reader.contract')).toContain('ReaderBody(address=address, doc=doc, paneW=paneW)');
     expect(read('./files.contract')).toContain('info: FileInfo');
     expect(read('./files.contract')).toContain('ImageViewer(info=info)');
     expect(read('./viewers.contract')).toContain('queueFilePlay("now", info.address, info.local, info.name)');
@@ -723,8 +724,9 @@ describe('S10-S12 address-scoped window resources and desk-only background lists
     expect(read('./mail.contract')).toContain('MailMessage(address=address, title=title, msg=msg)');
     // Background lists exist only on the wide-web desk stage (empty on phones/narrow web = no extra fetch).
     const reader = read('./members-reader.contract');
-    expect(reader).toContain('derive readerBgAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and (a.startsWith("pub:") or a.startsWith("texture:"))).slice(0, 15) : []');
-    expect(reader).toContain('resource rdocs = readerWindowDoc(a, acs.state) for a in readerBgAddrs as shape ReaderDoc');
+    expect(reader).toContain('derive readerDeskAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and (a.startsWith("pub:") or a.startsWith("texture:"))).slice(0, 15) : []');
+    expect(reader).toContain('resource rdocs = readerWindowDoc(a, acs.state) for a in readerDeskAddrs as shape ReaderDoc');
+    expect(reader).toContain('resource rtrans = readerWindowDoc(a, acs.state) for a in readerTransAddrs as shape ReaderDoc');
     expect(reader).toContain('mutation rack as shape ReaderAck refreshes tlist, rdoc, rdocs');
     const files = read('./members-files.contract');
     expect(files).toContain('derive fileBgAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and a.startsWith("file:") and a.endsWith("/") == false).slice(0, 15) : []');

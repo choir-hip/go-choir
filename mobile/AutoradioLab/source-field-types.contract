@@ -1,0 +1,11 @@
+// The paint of an expanding Rothko transclusion field (design 2026-12-23, sections 4.4-4.5).
+// `fieldPaint(identity, content, theme)` in rothko-field.ts answers it on every host.
+shape FieldPaint
+  top: string
+  body: string
+  seam: string
+  glow: string
+  shade: string
+  topPct: number
+  seamPct: number
+  flat: bool

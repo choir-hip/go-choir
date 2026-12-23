@@ -6,8 +6,9 @@
 // `fontText`; the headings are `fontHead`, the labels `fontLabel`, the words that press `fontAction`; the measure is `max-width` in rem. No colour or font is named here.
 // A citation is a tappable pill (no hover): the card opens under its paragraph and pushes the text down; "Open source" opens
 // the source page in place, over the story and above the bar (WebLayer), with no sheet between. A transclusion of another Texture is a nested card that opens as its own page.
-// testIds: page-title, reader-menu, reader-versions, reader-block-<id>, reader-cite-<anchor>, reader-card-<anchor>,
-//          reader-card-source-<anchor>, reader-card-open-<anchor>, reader-sources, reader-reference-<key>, reader-refs-toggle,
+// testIds: page-title, reader-menu, reader-versions, reader-block-<id>, reader-cite-<anchor>, reader-field-preview-<anchor>,
+//          reader-field-expanded-<anchor>, reader-field-paint-<anchor>, reader-field-quote-<anchor>, reader-field-source-<anchor>,
+//          reader-field-fold-<anchor>, reader-card-open-<anchor>, reader-sources, reader-reference-<key>, reader-refs-toggle,
 //          reader-sheet(-layer, -scrim), reader-web(-view; the host, close, read, add and safari are in content.contract), reader-revising, reader-stop, reader-aim, reader-aim-clear, reader-md, reader-newer.
 use Theme, ReaderDoc, ReaderBlock, ReaderRun, ReaderCite, ReaderRef, ReaderPicture, PageList from "@choir/autoradio"
 use ReaderAimInfo, ReaderFollowInfo from "./reader-types.contract"
@@ -18,6 +19,8 @@ use UnfoldBar from "./unfold.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
 use ClipRows from "./podcast-types.contract"
 use V2Block from "./texture-block-views.contract"   // K19 T4: the typed blocks of a v2 revision
+use FieldPaint from "./source-field-types.contract"
+use SourcePreview, SourceExpanded from "./source-field.contract"
 
 // Citations drawn as atom pills in the Markdown experiment (no control reaches it now). Atom styles are literals, not tokens.
 atom citation link="cite:" color="light-dark(#7a0a57, #ff9bd6)" padding-inline="3px"
@@ -26,15 +29,15 @@ atom citation link="cite:" color="light-dark(#7a0a57, #ff9bd6)" padding-inline="
 keyframes readerEmerge
   from opacity=0 translate="0px 12px"
 
-shape ReaderViewport
-  width: number
-  height: number
-
 fn kscale(scale: string): number = scale == "compact" ? 0.94 : (scale == "large" ? 1.1 : 1)
 fn remv(n: number): string = `${n}rem`
 fn tint(c: string, a: string): string = c.length == 7 ? `${c}${a}` : c
 fn ckey(address: string, anchor: string): string = `${address}|${anchor}`
 fn clip(s: string, n: number): string = s.length > n ? `${s.slice(0, n)}…` : s
+
+// A source field's paint from the resource list `rpaint`, keyed by "<address>|<anchor>" in `openCites` order; a neutral flat paint before it answers.
+fn paintAt(paints: FieldPaint[], open: string[], address: string, anchor: string): FieldPaint =
+  match paints.at(open.indexOf(ckey(address, anchor))) { case some(p) => p, case none => FieldPaint(top="#241A1B", body="#241A1B", seam="#241A1B", glow="transparent", shade="transparent", topPct=34, seamPct=0, flat=true) }
 
 // The zero document, and the lookup that gives each Reader window its own document by address.
 fn blankReaderDoc(): ReaderDoc = ReaderDoc(address="", status="", message="", title="", kicker="", dek="", byline="", meta="", kind="", disclosure="", blocks=[], cites=[], sources=[], versions=[], related=[], refs=[], revision=0, latest=0, newer=false, historical=false, revising=false, revisingNote="", trajectory="", permalink="", plain="", textBlocks=0, markdown="", editable=false, source="", docId="", imageUrl="", imageAlt="", imageCredit="", pictures=[])
@@ -46,6 +49,7 @@ fn readerDocAt(list: ReaderDoc[], address: string): ReaderDoc = match list.filte
 component Runs
   inject
     th: Theme
+    openCites: string[]
     toggleCite: action
     openRef: action
   props
@@ -59,13 +63,14 @@ component Runs
   view
     for r in runs key=r.id
       if r.kind == "cite"
-        text r.text testId=`reader-cite-${r.anchor}` press=toggleCite(ckey(address, r.anchor)) role="button" aria-label=`Source ${r.label}`
+        text r.text id=`reader-cite-${address}-${r.anchor}` testId=`reader-cite-${r.anchor}` press=toggleCite(ckey(address, r.anchor)) role="button" aria-label=`Source ${r.label}`
           font-family=th.fontAction font-size=remv(size * 0.8) font-weight=600 line-height=lh color=th.accent
+          min-width=24 min-height=24 padding="4px 6px" -exact-hit-slop="6px" text-decoration=(openCites.includes(ckey(address, r.anchor)) ? "underline" : "none")
       else if r.kind == "ref"
         text r.text testId=`reader-ref-${r.anchor}` press=openRef(address, r.anchor) role="button" aria-label=`Document ${r.label}`
           font-family=th.fontAction font-size=remv(size * 0.82) font-weight=600 line-height=lh color=th.accent2
       else if r.kind == "num"
-        text r.text font-family=th.fontText font-size=remv(size) font-weight=(r.weight > weight ? r.weight : weight) line-height=lh color=th.fg font-variant-numeric="tabular-nums"
+        text r.text font-family=th.fontText font-size=remv(size) font-weight=(r.weight > weight ? r.weight : weight) line-height=lh color=th.fg
       else if r.kind == "entity"
         text r.text font-family=th.fontText font-size=remv(size) font-weight=600 line-height=lh color=th.fg
       else if r.kind == "code"
@@ -81,65 +86,8 @@ component Runs
           background-color=(hi == r.sent ? tint(th.accent, "30") : "")
 
 // ---------------------------------------------------------------------------------------------------------------------
-// A citation's card, opened in place under its paragraph. A source on the web shows its host, title, the pinned quote with its
-// check badge, and "Open source". A transclusion of another Texture is a nested card with "Open as page".
-component CiteCard
-  inject
-    th: Theme
-    toggleCite: action
-    openLink: action
-    unfoldOpen: action
-  props
-    c: ReaderCite
-    address: string
-  view
-    row width="100%" margin-bottom=remv(1) gap=8 align-items="stretch" testId=`reader-card-row-${c.anchor}`
-      column flex=1 min-width=0
-        Card(level=1, testId=`reader-card-${c.anchor}`, minHeight=0)
-          column padding=14 gap=8
-            row align-items="center" gap=8
-              text (c.kind == "texture" ? "Texture" : `${c.number}`) font-family=th.fontLabel font-size="-exact-footnote" color=th.accent
-              text (c.kind == "texture" ? "Another document" : c.host) font-family=th.fontLabel font-size="-exact-footnote" color=th.muted flex=1 min-width=0 line-clamp=1
-              button press=toggleCite(ckey(address, c.anchor)) testId=`reader-card-close-${c.anchor}` appearance="none" aria-label="Close" width=32 height=32
-                image "symbol:close" color=th.muted
-            text c.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg
-            if c.quote != ""
-              row gap=10 padding="10px 12px" border-radius=th.radiusControl background-color=th.paper
-                if th.fieldMode == "color-field"
-                  box width=3 align-self="stretch" background-image=th.fieldQuoteBar pointer-events="none" aria-hidden=true
-                text `“${c.quote}”` font-family=th.fontText font-style="italic" font-size="-exact-subheadline" line-height=1.5 color=th.fg flex=1 min-width=0
-            if c.kind != "texture"
-              row align-items="center" gap=6
-                image "symbol:checkmark" color=(c.check == "exact" or c.check == "tolerant" ? th.success : (c.check == "failed" ? th.danger : th.muted))
-                text c.checkLabel font-family=th.fontLabel font-size="-exact-footnote" 
-                  color=(c.check == "exact" or c.check == "tolerant" ? th.success : (c.check == "failed" ? th.danger : th.muted))
-            row gap=8
-              if c.kind == "texture"
-                button press=unfoldOpen(c.target, c.title) testId=`reader-card-open-${c.anchor}` appearance="none"
-                  Btn(label="Unfold", primary=false, wide=false)
-              else if c.url != ""
-                button press=openLink(c.url, c.host) testId=`reader-card-source-${c.anchor}` appearance="none"
-                  Btn(label="Open source", primary=false, wide=false)
-
-// A small note for a wide layout: the paragraph's text flows around this box (wrap-flow, shape-outside).
-component SideNote
-  inject
-    th: Theme
-    toggleCite: action
-    openLink: action
-  props
-    c: ReaderCite
-    address: string
-  view
-    column testId=`reader-note-${c.anchor}` padding=10 gap=4 box-sizing="border-box" width="100%" border-radius=th.radiusCard
-      background-color=th.paper2 box-shadow=th.shadow1
-      text (c.kind == "texture" ? c.title : `${c.number} ${c.host}`) font-family=th.fontLabel font-size="-exact-caption1" color=th.accent line-clamp=2
-      text c.quote font-family=th.fontText font-style="italic" font-size="-exact-footnote" line-height=1.35 color=th.fg line-clamp=5
-      button press=openLink(c.url, c.host) testId=`reader-note-source-${c.anchor}` appearance="none"
-        text "Source" font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
-
-// ---------------------------------------------------------------------------------------------------------------------
-// One block of the document, its open citation cards after it.
+// One block of the document, its open source fields (State 1 preview or State 2 expanded) after it. The root is a plain
+// `view` so Exact's auto-height wrapping works through it to the paragraph text inside a positioned group wrapper.
 component BlockView
   inject
     th: Theme
@@ -147,34 +95,31 @@ component BlockView
     rfollow: ReaderFollowInfo
     raim: ReaderAimInfo
     openCites: string[]
+    wideCites: string[]
+    rpaint: FieldPaint[]
+    rtrans: ReaderDoc[]
     aimAt: action
-    toggleCite: action
   props
     b: ReaderBlock
     address: string
     size: number
     lh: number
-    sideOn: bool
+    wideField: bool
+    doc: ReaderDoc
+    rdocs: ReaderDoc[]
+    slide: bool
   derive hi = rfollow.address == address and rfollow.blockId == b.id ? rfollow.sentence : -1
   derive following = rfollow.address == address and rfollow.blockId == b.id
   derive aimed = raim.address == address and raim.blockId == b.id
   derive openHere = b.citeRows.filter(c => openCites.includes(ckey(address, c.anchor)))
-  derive noted = sideOn and b.kind == "p" and openHere.length > 0
-  derive stacked = noted ? openHere.slice(1) : openHere
+  derive wideHere = openHere.filter(c => wideCites.includes(ckey(address, c.anchor)))
+  derive belowHere = openHere.filter(c => wideCites.includes(ckey(address, c.anchor)) == false)
   view
-    column width="100%" position="relative"
+    view width="100%" position="relative" -exact-layout-transition=(th.reducedMotion or slide == false ? "none" : "320ms ease")
       if b.kind == "p"
-        if noted
-          box position="relative" width="100%" margin-bottom=remv(0.9)
-            text testId=`reader-block-${b.id}` font-family=th.fontText font-size=remv(size) line-height=lh hyphens="auto" overflow-wrap="anywhere" color=th.fg
-              Runs(runs=b.runs, address=address, size=size, weight=400, lh=lh, hi=hi, italic=false)
-            for c in openHere.slice(0, 1) key=c.anchor
-              box position="absolute" right=0 top=0 width="9.375rem" wrap-flow="both" shape-outside="inset(0 round 12px)" shape-margin=10
-                SideNote(c=c, address=address)
-        else
-          text testId=`reader-block-${b.id}` font-family=th.fontText font-size=remv(size) line-height=lh hyphens="auto" overflow-wrap="anywhere" color=th.fg
-            margin-bottom=remv(0.9) contextmenu=aimAt(address, b.id, clip(b.text, 64))
-            Runs(runs=b.runs, address=address, size=size, weight=400, lh=lh, hi=hi, italic=false)
+        text testId=`reader-block-${b.id}` font-family=th.fontText font-size=remv(size) line-height=lh hyphens="auto" overflow-wrap="anywhere" color=th.fg
+          margin-bottom=remv(0.9) contextmenu=aimAt(address, b.id, clip(b.text, 64))
+          Runs(runs=b.runs, address=address, size=size, weight=400, lh=lh, hi=hi, italic=false)
       if b.kind == "h"
         text role="heading" aria-level=2 testId=`reader-block-${b.id}` text-wrap="balance"
           font-family=th.fontHead font-size=remv((b.level < 3 ? 1.1875 : 1) * size / 1.125) font-weight=600 line-height=1.25 color=th.fg
@@ -219,8 +164,10 @@ component BlockView
         box testId="reader-following" position="absolute" left=-12 top=2 bottom=remv(0.9) width=3 background-color=th.accent
       if aimed
         box position="absolute" left=-12 top=2 bottom=remv(0.9) width=3 background-color=th.accent2
-      for c in stacked key=c.anchor
-        CiteCard(c=c, address=address)
+      for c in wideHere key=c.anchor
+        SourceExpanded(c=c, address=address, paint=paintAt(rpaint, openCites, address, c.anchor), tdoc=readerDocAt([doc].concat(rdocs).concat(rtrans), c.target))
+      for c in belowHere key=c.anchor
+        SourcePreview(c=c, address=address, paint=paintAt(rpaint, openCites, address, c.anchor), wide=wideField)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // A sheet over the page, rising from the bottom, clear of the bar (an authored layer, not a UIKit sheet).
@@ -317,7 +264,6 @@ component MenuSheet
   inject
     th: Theme
     rdoc: ReaderDoc
-    sideNotes: bool
     mdMode: bool
     showSheet: action
     hideSheet: action
@@ -326,7 +272,6 @@ component MenuSheet
     shareDoc: action
     openLink: action
     reloadDoc: action
-    toggleSideNotes: action
     toggleMdMode: action
     queuePlay: action
     queueLater: action
@@ -471,6 +416,10 @@ component ReaderArticle
     th: Theme
     pg: PageList
     openCites: string[]
+    wideCites: string[]
+    rpaint: FieldPaint[]
+    rdocs: ReaderDoc[]
+    rtrans: ReaderDoc[]
     mdMode: bool
     refsOpen: bool
     refsFor: string
@@ -484,7 +433,12 @@ component ReaderArticle
     size: number
     lh: number
     k: number
-    sideOn: bool
+    wideField: bool
+    paneW: number
+  derive wideKeyHere = wideCites.filter(x => x.startsWith(`${address}|`)).slice(0, 1).join("")
+  derive wideAnchor = wideKeyHere == "" ? "" : wideKeyHere.slice(address.length + 1)
+  derive wideBlockId = wideAnchor == "" ? "" : doc.cites.filter(c => c.anchor == wideAnchor).map(c => c.blockId).slice(0, 1).join("")
+  derive wideBlockIdx = wideBlockId == "" ? -1 : doc.blocks.map(x => x.id).indexOf(wideBlockId)
   view
     column gap=0 width="100%"
       Breath(size=22)
@@ -493,10 +447,10 @@ component ReaderArticle
         text doc.markdown markup="markdown" atoms="citation" atompress=mdPress testId="reader-md"
           font-family=th.fontText font-size=remv(size) line-height=lh color=th.fg
         for c in doc.cites.filter(c => openCites.includes(ckey(address, c.anchor))) key=c.anchor
-          CiteCard(c=c, address=address)
+          SourceExpanded(c=c, address=address, paint=paintAt(rpaint, openCites, address, c.anchor), tdoc=readerDocAt([doc].concat(rdocs).concat(rtrans), c.target))
       else
-        for b in doc.blocks key=b.id
-          BlockView(b=b, address=address, size=size, lh=lh, sideOn=sideOn)
+        for b, bi in doc.blocks key=b.id
+          BlockView(b=b, address=address, size=size, lh=lh, wideField=wideField, doc=doc, rdocs=rdocs, slide=(wideBlockIdx >= 0 and bi > wideBlockIdx))
       // lane autoradio-joins: podcast clips cut from this story; nothing is drawn when there are none (focused window only)
       if address == pg.top and hearClips.rows.length > 0
         column testId="reader-hear-it" width="100%" margin-top=remv(1.4) gap=0
@@ -542,7 +496,6 @@ component ReaderBody
     sheetFor: string
     webUrl: string
     webFor: string
-    sideNotes: bool
     mdMode: bool
     showSheet: action
     openLink: action
@@ -564,12 +517,14 @@ component ReaderBody
   props
     address: string
     doc: ReaderDoc
-  resource vp = exactViewport() as shape ReaderViewport
+    paneW: number
   derive k = kscale(th.scale)
   derive size = 1.125 * k
   derive lh = 1.62
-  derive wide = vp.width >= 700
-  derive sideOn = sideNotes or wide
+  // T1a has no columns yet: the layout is one column; T1c replaces this with the column count of paneW (and large text).
+  derive cols = 1
+  // State 1 Rothko field centers at 80% text width on wide panes (>= 520px) and 100% on phone/narrow; never from viewport on the desk.
+  derive wideField = paneW >= 520
   derive sheetOn = sheet != "" and sheetFor == address
   view
     column position="absolute" inset=0 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
@@ -591,7 +546,7 @@ component ReaderBody
                     column width="100%" box-sizing="border-box" padding-left=20 padding-right=20 color=th.fg font-family=th.fontText
                       GzhelAxis(testId="reader-axis", index=readerIdx, count=readerCount, dx=readerAxisDx, dragging=readerAxisDragging, mode="reveal", leftLabel=readerPrevLabel, rightLabel=readerNextLabel, hasPrev=readerIdx > 0, hasNext=readerIdx < readerCount - 1, prevPress=readerAxisJump(readerIdx - 1), nextPress=readerAxisJump(readerIdx + 1))
                     column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
-                      ReaderArticle(address=address, doc=doc, size=size, lh=lh, k=k, sideOn=sideOn)
+                      ReaderArticle(address=address, doc=doc, size=size, lh=lh, k=k, wideField=wideField, paneW=paneW)
                     BarClear()
               else
                 // a neighbouring story revealed while dragging shows its title only, never the current story's words
@@ -606,7 +561,7 @@ component ReaderBody
               UnfoldBar()
             column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
               ReaderHead(address=address, doc=doc)
-              ReaderArticle(address=address, doc=doc, size=size, lh=lh, k=k, sideOn=sideOn)
+              ReaderArticle(address=address, doc=doc, size=size, lh=lh, k=k, wideField=wideField, paneW=paneW)
             BarClear()
       // the desk is writing a new version: this overlay sits above the scroller (outside its native content inset), so it uses the document's inset
       if doc.revising
@@ -697,6 +652,7 @@ component ReaderPage
     address: string
     title: string
     doc: ReaderDoc
+    paneW: number
   view
     if doc.address != address or doc.status == "loading"
       ReaderMessage(address=address, title=title, message="", busy=true)
@@ -704,6 +660,6 @@ component ReaderPage
       if doc.editable and edOn and edFor == address
         TextureEditArea()
       else
-        ReaderBody(address=address, doc=doc)
+        ReaderBody(address=address, doc=doc, paneW=paneW)
     else
       ReaderMessage(address=address, title=title, message=doc.message, busy=false)

@@ -92,10 +92,8 @@ describe('U2 the unfold stack and actions', () => {
     expect(reconciled).not.toContain('unfoldRoot = ""');
     expect(reconciled).not.toContain('unfoldRootTitle = ""');
   });
-  test('openRef unfolds a Texture citation directly and toggles the card for any other citation', () => {
+  test('openRef opens the Rothko transclusion field for inline Texture and source citations', () => {
     const ref = m.slice(m.indexOf('action openRef'));
-    expect(ref).toContain('rdoc.cites.filter(c => c.anchor == anchor and c.kind == "texture" and c.target != "")');
-    expect(ref).toContain('unfoldOpen(target, title == "" ? "Texture" : title)');
     expect(ref).toContain('toggleCite(`${address}|${anchor}`)');
   });
 });
@@ -111,16 +109,18 @@ describe('U3 Paper stays mounted, Reader unfolds in place and keeps ids', () => 
     expect(stage).toContain('derive frames = kept == "" ? [pg.top] : (pg.top == kept or pg.top == "" ? [kept] : [kept, pg.top])');
     expect(stage).toContain('for g in frames key=g');
     expect(stage).toContain('opacity=(g == pg.top ? 1 : 0) inert=(g != pg.top) aria-hidden=(g != pg.top)');
-    expect(stage).toContain('PageFrame(address=g, onbd=onbd)');
+    expect(stage).toContain('PageFrame(address=g, onbd=onbd, paneW=vp.width)');
   });
   test('reader.contract unfolds citation/ref/transclusion rows and renders the breadcrumb only on the active frame', () => {
+    const sourceField = read('source-field.contract');
     expect(reader).toContain('use UnfoldBar from "./unfold.contract"');
     expect(reader).toContain('else if r.kind == "ref"\n        text r.text testId=`reader-ref-${r.anchor}` press=openRef(address, r.anchor)');
-    expect(reader).toContain('button press=unfoldOpen(c.target, c.title) testId=`reader-card-open-${c.anchor}`');
+    expect(sourceField).toContain('button press=unfoldOpen(c.target, c.title) testId=`reader-card-open-${c.anchor}`');
     expect(reader).toContain('button press=unfoldOpen(r.address, r.title) testId=`reader-reference-${r.key}`');
     // two ReaderBody branches (paper axis / plain reader) plus ReaderMessage (loading or error of an unfolded Texture), all gated to the active frame
     expect((reader.match(/if unfoldRoot != "" and topAddr == address\n\s+UnfoldBar\(\)/g) ?? []).length).toBe(3);
-    for (const id of ['reader-scroll', 'reader-content', 'reader-axis', 'reader-axis-view', 'reader-cite-', 'reader-ref-', 'reader-card-', 'reader-card-open-', 'reader-reference-']) expect(reader).toContain(id);
+    for (const id of ['reader-scroll', 'reader-content', 'reader-axis', 'reader-axis-view', 'reader-cite-', 'reader-ref-', 'reader-reference-']) expect(reader).toContain(id);
+    for (const id of ['reader-card-open-', 'reader-field-preview-', 'reader-field-expanded-', 'reader-field-fold-']) expect(sourceField).toContain(id);
   });
   test('app wires members-unfold and provides every name the components inject', () => {
     expect(app).toContain('members "./members-unfold.contract"');

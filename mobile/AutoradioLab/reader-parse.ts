@@ -36,6 +36,12 @@ const wordCh = (c: string): boolean => c !== undefined && (c.toLowerCase() !== c
 
 export const MAX_VERSIONS = 500;
 export const MAX_SENTENCE_CHARS = 20000;
+const SUPERSCRIPT_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/** A citation number as Unicode superscript figures (¹²³...): Exact has no vertical-align on text (design 2026-12-23, 2.3). */
+export function superscript(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return '';
+  return String(Math.trunc(n)).split('').map((d) => SUPERSCRIPT_DIGITS[Number(d)] ?? d).join('');
+}
 export const DISCLOSURE_STORY = 'Written by AI. Autopaper’s agent desks wrote this story from the sources it links; no human editor reviewed it before publication.';
 export const NOTICE_OPINION = 'Opinion. Written and published by a reader; Autopaper’s agent desks did not write it and no editor reviewed it.';
 
@@ -501,7 +507,7 @@ class Builder {
       const c = this.addCite(`${id}-c${++cites}`, r.source_entity_id, id, null);
       previous = c.number;
       const isRef = c.kind === 'texture';
-      runs.push(run(`x${runs.length}`, isRef ? ` ${c.title} ` : ` ${c.number} `, { kind: isRef ? 'ref' : 'cite', weight: 700, anchor: c.anchor, label: `${c.number}` }));
+      runs.push(run(`x${runs.length}`, isRef ? ` ${c.title} ` : superscript(c.number), { kind: isRef ? 'ref' : 'cite', weight: 700, anchor: c.anchor, label: `${c.number}` }));
     };
     for (const s of p.spans) {
       const text = spanText(s);
@@ -581,7 +587,7 @@ class Builder {
           const published = ma ? refObject(ma.ref)?.doc !== undefined : false;
           if (published) { if (c.number === previousPublished) continue; previousPublished = c.number; } else previousPublished = 0;
           const isRef = c.kind === 'texture';
-          runs.push(run(`x${runs.length}`, isRef ? ` ${c.title} ` : ` ${c.number} `, { kind: isRef ? 'ref' : 'cite', weight: 700, anchor: c.anchor, label: `${c.number}` }));
+          runs.push(run(`x${runs.length}`, isRef ? ` ${c.title} ` : superscript(c.number), { kind: isRef ? 'ref' : 'cite', weight: 700, anchor: c.anchor, label: `${c.number}` }));
         } else if (typeof n.text === 'string' && n.text !== '') { runs.push(run(`x${runs.length}`, n.text)); plain += n.text; }
         else if (Array.isArray(n.content)) walk(arr(n.content));
       }
