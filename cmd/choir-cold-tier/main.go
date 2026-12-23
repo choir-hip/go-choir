@@ -9,7 +9,7 @@
 //
 //	choir-cold-tier tape-seg [--artifacts-root /var/lib/go-choir/platform-artifacts] [--min-age 336h] [--computer <id>[,<id>]] [--max-files N] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
 //	choir-cold-tier rehydrate [--artifacts-root ...] [--computer <id>[,<id>]] [--max-files N] [--dry-run] [--secrets-dir <dir>]
-//	choir-cold-tier capture-bodies [--artifacts-root ...] [--min-age 720h] [--max-files N] [--time-budget 0] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
+//	choir-cold-tier capture-bodies [--artifacts-root ...] [--min-age 720h] [--max-files N] [--time-budget 0] [--workers 16] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
 //	choir-cold-tier rehydrate-captures [--artifacts-root ...] [--hash <sha256>[,...]] [--dsn <graph dsn>] [--max-files N] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
 //	choir-cold-tier receipts [--dsn <dsn>] [--min-age 336h] [--chunk-rows 50000] [--computer <id>[,<id>]] [--max-chunks N] [--time-budget 15m] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
 //	choir-cold-tier rehydrate-receipts [--dsn <dsn>] [--computer <id>[,<id>]] [--max-chunks N] [--dry-run] [--secrets-dir <dir>]
@@ -274,6 +274,11 @@ func runRehydrate(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// defaultCaptureTierWorkers is how many capture bodies are tiered at once. One
+// at a time, each body waits on two or three S3 round trips, and a 25 minute
+// pass on Node B moved about 1.5 GiB (2026-12-23).
+const defaultCaptureTierWorkers = 16
+
 // dryRunCaptureStore stands in for S3 on a dry run with no credentials: a dry
 // run makes no S3 call, so only the prefix is real.
 type dryRunCaptureStore struct {
@@ -325,6 +330,7 @@ func runCaptureBodies(args []string, stdout, stderr io.Writer) int {
 	minAge := fs.Duration("min-age", platform.DefaultCaptureTierMinAge, "minimum age of capture bodies before tiering")
 	maxFiles := fs.Int("max-files", 0, "maximum number of bodies to tier in this run (0 = unlimited)")
 	timeBudget := fs.Duration("time-budget", 0, "soft wall-clock budget to stop cleanly with exit 0 before starting another body (0 = unlimited)")
+	workers := fs.Int("workers", defaultCaptureTierWorkers, "bodies tiered at once (at least 1); each holds memory and one S3 connection, inside the unit's MemoryMax")
 	prefix := fs.String("prefix", s3cold.DefaultColdPrefix, "disjoint S3 prefix for cold-tiered objects")
 	dryRun := fs.Bool("dry-run", false, "validate and report eligible bodies without uploading or deleting")
 	secretsDir := fs.String("secrets-dir", "", "override S3 secrets directory (defaults to CHOIR_S3_SECRETS_DIR, CREDENTIALS_DIRECTORY, or /var/lib/go-choir/secrets/s3-backup)")
@@ -340,6 +346,10 @@ func runCaptureBodies(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "choir-cold-tier capture-bodies: --min-age, --max-files and --time-budget must not be negative")
 		return 2
 	}
+	if *workers < 1 {
+		fmt.Fprintln(stderr, "choir-cold-tier capture-bodies: --workers must be at least 1")
+		return 2
+	}
 	store, err := openCaptureColdStore(*secretsDir, *prefix, *dryRun)
 	if err != nil {
 		fmt.Fprintf(stderr, "choir-cold-tier capture-bodies: %v\n", err)
@@ -350,6 +360,7 @@ func runCaptureBodies(args []string, stdout, stderr io.Writer) int {
 		AllowZeroAge: *minAge == 0,
 		MaxFiles:     *maxFiles,
 		TimeBudget:   *timeBudget,
+		Workers:      *workers,
 		DryRun:       *dryRun,
 	}
 	if !*quiet {

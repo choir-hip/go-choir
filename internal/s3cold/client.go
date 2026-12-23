@@ -101,6 +101,10 @@ func NewClient(cfg *Config, opts ...Option) (*Client, error) {
 	baseTransport := http.DefaultTransport.(*http.Transport).Clone()
 	// Ignore ambient proxy environment variables (matching choir-s3-restic).
 	baseTransport.Proxy = nil
+	// One Client serves parallel tiering, all against one host: keep every idle
+	// connection the pool allows rather than Go's two per host, which would
+	// redial and re-handshake on each request past the second.
+	baseTransport.MaxIdleConnsPerHost = baseTransport.MaxIdleConns
 	c := &Client{
 		cfg: &cp,
 		httpClient: &http.Client{

@@ -377,16 +377,16 @@ let
     fi
     exec "${goChoirPackages.corpusd}/bin/choir-cold-tier" "$@"
   '';
-  # One daily pass, three independent steps (K11 D3a tape-seg, D3b
+  # One pass, every four hours, three independent steps (K11 D3a tape-seg, D3b
   # capture-bodies, D3c receipts): a failure in one must not keep the others
   # from running, and must still fail the unit. Each step stops itself at its
   # own soft time budget, inside the unit's 90-minute timeout.
   coldTierAllExec = pkgs.writeShellScript "go-choir-cold-tier-all" ''
     set -u
     rc=0
-    ${coldTierExec} tape-seg --artifacts-root ${platformArtifactsDir} --min-age 336h --time-budget 25m || rc=1
-    ${coldTierExec} capture-bodies --artifacts-root ${platformArtifactsDir} --min-age 720h --time-budget 25m || rc=1
-    ${coldTierExec} receipts --min-age 336h --time-budget 15m || rc=1
+    ${coldTierExec} tape-seg --artifacts-root ${platformArtifactsDir} --min-age 168h --time-budget 25m || rc=1
+    ${coldTierExec} capture-bodies --artifacts-root ${platformArtifactsDir} --min-age 168h --workers 16 --time-budget 25m || rc=1
+    ${coldTierExec} receipts --min-age 168h --time-budget 15m || rc=1
     exit "$rc"
   '';
   # Common systemd service hardening options applied to all go-choir
@@ -1364,17 +1364,18 @@ in
     };
   };
 
-  # K11 D3a: daily S3 cold tiering for sealed tape-seg files older than 14 days
-  # (336h). Uploads raw sealed segment bytes preserving on-disk encryption,
-  # verifies SHA-256 + S3 HEAD, writes <seg>.tiered.json atomically, and only
+  # K11 D3a: S3 cold tiering, every four hours, for sealed tape-seg files older
+  # than 7 days (168h). Uploads raw sealed segment bytes preserving on-disk
+  # encryption, verifies SHA-256 + S3 HEAD, writes <seg>.tiered.json atomically, and only
   # then removes the local .seg while keeping .idx locally.
-  # K11 D3b: the same pass then tiers capture bodies older than 30 days (720h)
-  # to <prefix>/capture-bodies/<2 hex>/<sha256>, with no sidecar. Roll back with
+  # K11 D3b: the same pass then tiers capture bodies older than 7 days (168h)
+  # to <prefix>/capture-bodies/<2 hex>/<sha256>, with no sidecar, 16 at a time
+  # (one at a time a pass moved about 1.5 GiB a day and fell behind). Roll back with
   # `choir-cold-tier rehydrate-captures` (and `rehydrate` for tape-seg).
-  # K11 D3c: the same pass then archives aged projection_batch_recorded append
-  # receipts of the control database to S3 (receipts): an object is written and
-  # verified before its rows are deleted, in bounded chunks, inside a soft time
-  # budget. The database password reaches it as a systemd credential, like the
+  # K11 D3c: the same pass then archives to S3 (receipts) the control database's
+  # projection_batch_recorded append receipts older than 7 days (168h) and below
+  # the oldest named snapshot root: an object is written and verified before its
+  # rows are deleted, in bounded chunks, inside a soft time budget. The database password reaches it as a systemd credential, like the
   # other database clients; the DSN carries none. Rollback: stop the timer and
   # run `choir-cold-tier rehydrate-receipts`.
   systemd.services.go-choir-cold-tier = {
@@ -1403,10 +1404,11 @@ in
     };
   };
   systemd.timers.go-choir-cold-tier = {
-    description = "Daily S3 cold tiering for aged sealed tape-seg files and capture bodies";
+    description = "S3 cold tiering every four hours for aged tape-seg files, capture bodies, and receipts";
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      OnCalendar = "daily";
+      OnCalendar = "*-*-* 00/4:15:00";
+      RandomizedDelaySec = "5m";
       AccuracySec = "5min";
       Persistent = false;
     };

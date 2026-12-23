@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/s3cold"
@@ -38,8 +39,14 @@ type CaptureTierOptions struct {
 	// MaxFiles bounds the bodies tiered (or planned, in a dry run); <= 0 is none.
 	MaxFiles int
 	// TimeBudget, when > 0, stops cleanly before starting another body once it
-	// has elapsed (StoppedByBudget; not an error).
+	// has elapsed (StoppedByBudget; not an error). Bodies already started
+	// finish.
 	TimeBudget time.Duration
+	// Workers is how many bodies are tiered at once; <= 1 is one at a time, in
+	// walk order. Each holds one hash, one upload and one connection, so it
+	// bounds the pass's memory and connections. Above one, the order of
+	// Results and Progress is the order bodies finish.
+	Workers int
 	// DryRun hashes and counts what would be tiered without any S3 call or
 	// local change.
 	DryRun bool
@@ -48,7 +55,8 @@ type CaptureTierOptions struct {
 	CollectResults bool
 	// Now overrides the clock for age checks.
 	Now func() time.Time
-	// Progress receives one line per tiered, planned or failed body.
+	// Progress receives one line per tiered, planned or failed body. Calls are
+	// serialized.
 	Progress func(string)
 
 	// beforeEvict, when set (tests), runs after the object is verified on S3
@@ -118,7 +126,8 @@ func validCaptureShard(name string) bool {
 	return true
 }
 
-// TierCaptureBodies moves capture bodies older than MinAge to S3, fail closed.
+// TierCaptureBodies moves capture bodies older than MinAge to S3, fail closed,
+// Workers bodies at a time. No worker outlives the call.
 // It walks <artifactsRoot>/capture-bodies/<2 hex>/<64 hex> in sorted order and
 // leaves alone every symlink, non-regular file, and name that is not the
 // 64-hex digest under its own shard. For each old body it:
@@ -172,21 +181,158 @@ func TierCaptureBodies(ctx context.Context, artifactsRoot string, store CaptureC
 		return rep, fmt.Errorf("capture cold tier: list %s: %w", root, err)
 	}
 
-	var firstErr error
-	fail := func(hash, key string, size int64, err error) {
-		rep.Errors++
-		if firstErr == nil {
-			firstErr = err
-			rep.FirstError = err.Error()
+	workers := max(opts.Workers, 1)
+	var (
+		mu       sync.Mutex // guards rep, firstErr, inFlight, processed and Progress
+		freed    = sync.NewCond(&mu)
+		wg       sync.WaitGroup
+		firstErr error
+		inFlight int // bodies being tiered
+		// processed counts the bodies tiered or planned, which MaxFiles bounds.
+		processed int
+	)
+	// record applies one outcome to the report and emits its progress line.
+	record := func(line string, result *CaptureTierResult, count func()) {
+		mu.Lock()
+		defer mu.Unlock()
+		count()
+		if result != nil && opts.CollectResults {
+			rep.Results = append(rep.Results, *result)
 		}
-		if opts.CollectResults {
-			rep.Results = append(rep.Results, CaptureTierResult{Hash: hash, S3Key: key, Size: size, Action: "error", Error: err.Error()})
-		}
-		if opts.Progress != nil {
-			opts.Progress(fmt.Sprintf("error %s: %v", hash, err))
+		if line != "" && opts.Progress != nil {
+			opts.Progress(line)
 		}
 	}
-	processed := 0
+	fail := func(hash, key string, size int64, err error) {
+		record(fmt.Sprintf("error %s: %v", hash, err),
+			&CaptureTierResult{Hash: hash, S3Key: key, Size: size, Action: "error", Error: err.Error()},
+			func() {
+				rep.Errors++
+				if firstErr == nil {
+					firstErr = err
+					rep.FirstError = err.Error()
+				}
+			})
+	}
+	// tierOne takes one old body through hash, upload, verification and unlink.
+	tierOne := func(p, name string, orig os.FileInfo) {
+		size, err := verifyCaptureBodyFile(p, name, orig)
+		if err != nil {
+			fail(name, "", orig.Size(), err)
+			return
+		}
+		key := captureColdKey(prefix, name)
+		if opts.DryRun {
+			record(fmt.Sprintf("dry-run would tier %s (%d bytes) -> %s", name, size, key),
+				&CaptureTierResult{Hash: name, S3Key: key, Size: size, Action: "would_tier"},
+				func() {
+					rep.WouldTier++
+					rep.BytesWouldTier += size
+					processed++
+				})
+			return
+		}
+
+		head, err := store.HeadObject(ctx, key)
+		if err != nil {
+			fail(name, key, size, fmt.Errorf("capture cold tier: head %s: %w", key, err))
+			return
+		}
+		already := head.Exists && head.Size == size && head.SHA256 == name
+		if !already {
+			if err := store.PutFile(ctx, key, p, name, size); err != nil {
+				fail(name, key, size, fmt.Errorf("capture cold tier: upload %s: %w", key, err))
+				return
+			}
+			head, err = store.HeadObject(ctx, key)
+			if err != nil {
+				fail(name, key, size, fmt.Errorf("capture cold tier: head %s after upload: %w", key, err))
+				return
+			}
+			if !head.Exists || head.Size != size || head.SHA256 != name {
+				fail(name, key, size, fmt.Errorf("capture cold tier: head verification mismatch for %s (exists=%v size=%d/%d sha=%s)",
+					key, head.Exists, head.Size, size, head.SHA256))
+				return
+			}
+		}
+
+		if opts.beforeEvict != nil {
+			opts.beforeEvict(p)
+		}
+		cur, err := os.Lstat(p)
+		if err != nil || !os.SameFile(cur, orig) || cur.Size() != size {
+			record("", &CaptureTierResult{Hash: name, Action: "skipped", Skip: "replaced_during_tier"},
+				func() { rep.SkippedReplaced++ })
+			return
+		}
+		if nowFn().UTC().Sub(cur.ModTime()) < minAge {
+			record("", &CaptureTierResult{Hash: name, Action: "skipped", Skip: "refreshed_during_tier"},
+				func() { rep.SkippedYoung++ })
+			return
+		}
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			fail(name, key, size, fmt.Errorf("capture cold tier: remove %s: %w", p, err))
+			return
+		}
+		record(fmt.Sprintf("tiered %s (%d bytes) -> %s", name, size, key),
+			&CaptureTierResult{Hash: name, S3Key: key, Size: size, Action: "tiered"},
+			func() {
+				rep.Tiered++
+				if already {
+					rep.AlreadyOnS3++
+				}
+				rep.BytesTiered += size
+				processed++
+			})
+	}
+	// stop reports whether the pass must start no further body.
+	stop := func() bool {
+		if err := ctx.Err(); err != nil {
+			fail("", "", 0, err)
+			return true
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if opts.MaxFiles > 0 && processed >= opts.MaxFiles {
+			return true
+		}
+		if opts.TimeBudget > 0 && time.Since(started) >= opts.TimeBudget {
+			rep.StoppedByBudget = true
+			return true
+		}
+		return false
+	}
+	// claim waits for a free worker and, under MaxFiles, for a slot: a body in
+	// flight holds one until it ends, and keeps it only if it was tiered.
+	claim := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for inFlight > 0 && (inFlight >= workers || (opts.MaxFiles > 0 && processed+inFlight >= opts.MaxFiles)) {
+			freed.Wait()
+		}
+	}
+	start := func(p, name string, orig os.FileInfo) {
+		mu.Lock()
+		inFlight++
+		mu.Unlock()
+		wg.Add(1)
+		run := func() {
+			defer wg.Done()
+			defer func() {
+				mu.Lock()
+				inFlight--
+				mu.Unlock()
+				freed.Signal()
+			}()
+			tierOne(p, name, orig)
+		}
+		if workers == 1 {
+			run()
+			return
+		}
+		go run()
+	}
+	count := func(n *int) { record("", nil, func() { *n++ }) }
 
 shardLoop:
 	for _, shard := range shards {
@@ -203,23 +349,15 @@ shardLoop:
 			continue
 		}
 		for _, entry := range entries {
-			if err := ctx.Err(); err != nil {
-				fail("", "", 0, err)
-				break shardLoop
-			}
-			if opts.MaxFiles > 0 && processed >= opts.MaxFiles {
-				break shardLoop
-			}
-			if opts.TimeBudget > 0 && time.Since(started) >= opts.TimeBudget {
-				rep.StoppedByBudget = true
+			if stop() {
 				break shardLoop
 			}
 			name := entry.Name()
 			if !entry.Type().IsRegular() || !validCaptureBodyName(shard.Name(), name) {
-				rep.SkippedInvalid++
+				count(&rep.SkippedInvalid)
 				continue
 			}
-			rep.Scanned++
+			count(&rep.Scanned)
 			p := filepath.Join(dir, name)
 			orig, err := os.Lstat(p)
 			if err != nil {
@@ -229,91 +367,22 @@ shardLoop:
 				continue
 			}
 			if !orig.Mode().IsRegular() {
-				rep.SkippedInvalid++
+				count(&rep.SkippedInvalid)
 				continue
 			}
 			if nowFn().UTC().Sub(orig.ModTime()) < minAge {
-				rep.SkippedYoung++
+				count(&rep.SkippedYoung)
 				continue
 			}
-			size, err := verifyCaptureBodyFile(p, name, orig)
-			if err != nil {
-				fail(name, "", orig.Size(), err)
-				continue
+			claim()
+			// The wait may have outlasted the budget, the context or the bound.
+			if stop() {
+				break shardLoop
 			}
-			key := captureColdKey(prefix, name)
-			if opts.DryRun {
-				rep.WouldTier++
-				rep.BytesWouldTier += size
-				processed++
-				if opts.CollectResults {
-					rep.Results = append(rep.Results, CaptureTierResult{Hash: name, S3Key: key, Size: size, Action: "would_tier"})
-				}
-				if opts.Progress != nil {
-					opts.Progress(fmt.Sprintf("dry-run would tier %s (%d bytes) -> %s", name, size, key))
-				}
-				continue
-			}
-
-			head, err := store.HeadObject(ctx, key)
-			if err != nil {
-				fail(name, key, size, fmt.Errorf("capture cold tier: head %s: %w", key, err))
-				continue
-			}
-			already := head.Exists && head.Size == size && head.SHA256 == name
-			if !already {
-				if err := store.PutFile(ctx, key, p, name, size); err != nil {
-					fail(name, key, size, fmt.Errorf("capture cold tier: upload %s: %w", key, err))
-					continue
-				}
-				head, err = store.HeadObject(ctx, key)
-				if err != nil {
-					fail(name, key, size, fmt.Errorf("capture cold tier: head %s after upload: %w", key, err))
-					continue
-				}
-				if !head.Exists || head.Size != size || head.SHA256 != name {
-					fail(name, key, size, fmt.Errorf("capture cold tier: head verification mismatch for %s (exists=%v size=%d/%d sha=%s)",
-						key, head.Exists, head.Size, size, head.SHA256))
-					continue
-				}
-			}
-
-			if opts.beforeEvict != nil {
-				opts.beforeEvict(p)
-			}
-			cur, err := os.Lstat(p)
-			if err != nil || !os.SameFile(cur, orig) || cur.Size() != size {
-				rep.SkippedReplaced++
-				if opts.CollectResults {
-					rep.Results = append(rep.Results, CaptureTierResult{Hash: name, Action: "skipped", Skip: "replaced_during_tier"})
-				}
-				continue
-			}
-			if nowFn().UTC().Sub(cur.ModTime()) < minAge {
-				rep.SkippedYoung++
-				if opts.CollectResults {
-					rep.Results = append(rep.Results, CaptureTierResult{Hash: name, Action: "skipped", Skip: "refreshed_during_tier"})
-				}
-				continue
-			}
-			if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				fail(name, key, size, fmt.Errorf("capture cold tier: remove %s: %w", p, err))
-				continue
-			}
-			rep.Tiered++
-			if already {
-				rep.AlreadyOnS3++
-			}
-			rep.BytesTiered += size
-			processed++
-			if opts.CollectResults {
-				rep.Results = append(rep.Results, CaptureTierResult{Hash: name, S3Key: key, Size: size, Action: "tiered"})
-			}
-			if opts.Progress != nil {
-				opts.Progress(fmt.Sprintf("tiered %s (%d bytes) -> %s", name, size, key))
-			}
+			start(p, name, orig)
 		}
 	}
+	wg.Wait()
 	return rep, firstErr
 }
 
