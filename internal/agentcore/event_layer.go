@@ -486,24 +486,70 @@ type eventResolveOptions struct {
 	// touched. Recovery sweeps disable it and route one combined view list
 	// themselves while holding the shared router guard.
 	Route bool
+	// guard is the owner's router guard as this resolution takes and frees it
+	// around its store commits and routing. Nil: the caller holds the guard
+	// for the whole resolution, and it is never taken or freed here.
+	guard *eventGuard
+}
+
+// eventGuard is the router guard of one live resolution: held only while it
+// commits memberships and routes, free across every network call, so finished
+// corroboration searches are applied while Jev or corpusd answers. A nil
+// eventGuard does nothing.
+//
+// Lock order, the same everywhere:
+//
+//	eventResolveMu -> routerGuard -> eventIndex.mu -> leaf locks
+//	(events.mu, routerRetryMu, routerSearchMu, routerSearchPool.mu)
+//
+// eventResolveMu is never taken while routerGuard or idx.mu is held, and
+// routerGuard is never taken while idx.mu is held. Only a holder of
+// eventResolveMu (a live flush, a recovery tick) mutates the event index, so a
+// request built against it still matches it when the answer is committed,
+// whatever held routerGuard in between.
+type eventGuard struct {
+	mu   *sync.Mutex
+	held bool
+	// committed is set by a membership commit; exposed once the guard was
+	// freed after one, so another pass may have routed those generations.
+	committed, exposed bool
+}
+
+func (g *eventGuard) lock() {
+	if g != nil && !g.held {
+		g.mu.Lock()
+		g.held = true
+	}
+}
+
+func (g *eventGuard) unlock() {
+	if g != nil && g.held {
+		g.exposed = g.exposed || g.committed
+		g.held = false
+		g.mu.Unlock()
+	}
 }
 
 // resolveEvents is the live event-layer entry point. It holds the owner's
-// router guard for the whole resolution and routing pass so the background
-// recovery sweep skips this owner while a live flush (including a 1-source
-// search) is in flight, and never reconciles a claim the live router minted.
+// eventResolveMu for the whole resolution and routing pass: live flushes run
+// one at a time, and the background recovery sweep skips this owner, so it
+// never reconciles a claim the live router minted. The router guard is taken
+// only to commit and to route (eventGuard).
 func (rt *Runtime) resolveEvents(ctx context.Context, ownerID, computerID string, inputs []eventInput) (eventResolveReport, error) {
 	if rt == nil || rt.store == nil {
 		return eventResolveReport{}, fmt.Errorf("event layer: no store")
 	}
-	guard := rt.routerGuardFor(ownerID, computerID)
-	guard.Lock()
-	defer guard.Unlock()
-	return rt.resolveEventsWithOptions(ctx, ownerID, computerID, inputs, eventResolveOptions{IncludeReady: true, Route: true})
+	resolving := rt.eventResolveMuFor(ownerID, computerID)
+	resolving.Lock()
+	defer resolving.Unlock()
+	guard := &eventGuard{mu: rt.routerGuardFor(ownerID, computerID)}
+	defer guard.unlock()
+	return rt.resolveEventsWithOptions(ctx, ownerID, computerID, inputs, eventResolveOptions{IncludeReady: true, Route: true, guard: guard})
 }
 
 // resolveEventsForRecoveryLocked is the recovery sweep's resolution path. The
-// caller holds the owner's router guard and routes touched views itself.
+// caller holds the owner's eventResolveMu and router guard, keeps both across
+// this call, and routes touched views itself.
 func (rt *Runtime) resolveEventsForRecoveryLocked(ctx context.Context, ownerID, computerID string, inputs []eventInput) (eventResolveReport, error) {
 	return rt.resolveEventsWithOptions(ctx, ownerID, computerID, inputs, eventResolveOptions{})
 }
@@ -598,14 +644,14 @@ func (rt *Runtime) resolveEventsWithOptions(ctx context.Context, ownerID, comput
 	// (resolveEventChunkAt, jev_failure.go); what still fails leaves its
 	// captures unresolved (counted in report.Unresolved, and transient
 	// failures are also named in report.Retryable for a bounded live retry).
-	// idx.mu is released across each Jev network call and retry backoff so
-	// eventSummary readers never wait behind model latency; index mutations
-	// still happen under idx.mu and the per-owner router guard.
+	// idx.mu and the router guard are released across each Jev network call and
+	// retry backoff so eventSummary readers and corroboration completions never
+	// wait behind model latency; index mutations still happen under both.
 	for _, chunk := range chunks {
 		// Each call has its own deadline (scaled to its size); a flush has none, so
 		// retries and halves never starve the chunks behind it.
 		chunkCtx, cancel := context.WithCancel(ctx)
-		rt.resolveEventChunk(chunkCtx, idx, ownerID, computerID, chunk, &report)
+		rt.resolveEventChunk(chunkCtx, idx, opts.guard, ownerID, computerID, chunk, &report)
 		cancel()
 	}
 	touched := eventTouchedForShadow(idx, report)
@@ -616,6 +662,14 @@ func (rt *Runtime) resolveEventsWithOptions(ctx context.Context, ownerID, comput
 	// Never retroactively route pre-cutover historical events.
 	if opts.Route {
 		phase = time.Now()
+		opts.guard.lock()
+		// Fresh lets the router skip its terminal-outcome read, which holds
+		// only while the guard has not been free since the commit.
+		if opts.guard != nil && opts.guard.exposed {
+			for i := range touched {
+				touched[i].Fresh = false
+			}
+		}
 		report.Deferred = len(rt.routeTouchedEventsLocked(ctx, ownerID, computerID, touched))
 		report.RouteDur = time.Since(phase)
 	}
@@ -1461,9 +1515,10 @@ func (rt *Runtime) askEventChunk(ctx context.Context, chunk []eventInput, state 
 }
 
 // resolveEventChunk asks Jev once about chunk and writes the result. The
-// caller holds idx.mu (released only across the Jev call and its backoff).
-func (rt *Runtime) resolveEventChunk(ctx context.Context, idx *eventIndex, ownerID, computerID string, chunk []eventInput, report *eventResolveReport) {
-	rt.resolveEventChunkAt(ctx, idx, ownerID, computerID, chunk, report, 0, 0)
+// caller holds idx.mu (released only across the Jev call and its backoff);
+// guard is taken before idx.mu to commit and left held.
+func (rt *Runtime) resolveEventChunk(ctx context.Context, idx *eventIndex, guard *eventGuard, ownerID, computerID string, chunk []eventInput, report *eventResolveReport) {
+	rt.resolveEventChunkAt(ctx, idx, guard, ownerID, computerID, chunk, report, 0, 0)
 }
 
 // resolveEventChunkAt is resolveEventChunk for a chunk that sits depth halvings
@@ -1471,7 +1526,7 @@ func (rt *Runtime) resolveEventChunk(ctx context.Context, idx *eventIndex, owner
 // is handled as intake's is (jev_failure.go): a rate refusal backs off, other
 // failures are asked once more and then halved to a bounded depth, except a
 // dial failure, which fails at once.
-func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, ownerID, computerID string, chunk []eventInput, report *eventResolveReport, depth, retries int) {
+func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, guard *eventGuard, ownerID, computerID string, chunk []eventInput, report *eventResolveReport, depth, retries int) {
 	now := time.Now().UTC()
 	stateRaw, questions, alias, cands, split := eventPrepareChunk(idx, report.vec, chunk, now, report.stories)
 	if split {
@@ -1483,16 +1538,17 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 			limit = jevbudget.LimitRequest
 		}
 		log.Printf("jev split: site=event_layer items=%d calls=2 forced_by=map[%s:1]", len(chunk), limit)
-		rt.resolveEventChunkAt(ctx, idx, ownerID, computerID, chunk[:half], report, depth, retries)
-		rt.resolveEventChunkAt(ctx, idx, ownerID, computerID, chunk[half:], report, depth, retries)
+		rt.resolveEventChunkAt(ctx, idx, guard, ownerID, computerID, chunk[:half], report, depth, retries)
+		rt.resolveEventChunkAt(ctx, idx, guard, ownerID, computerID, chunk[half:], report, depth, retries)
 		return
 	}
 	report.noteShortlist(cands)
-	// The index lock is released across the Jev network call and its retry
-	// backoff: eventSummary and the events API read the index, and a slow
-	// model call must not hold them for minutes. Only this flush mutates the
-	// index (the router guard serializes recovery), so the prepared request
-	// and its answer still belong to this generation.
+	// The index lock and the router guard are released across the Jev network
+	// call and its retry backoff: eventSummary, the events API and finished
+	// corroboration searches must not wait minutes for a slow model call. Only
+	// an eventResolveMu holder mutates the index, so the prepared request and
+	// its answer still belong to this generation.
+	guard.unlock()
 	idx.mu.Unlock()
 	raw, err := rt.askEventChunk(ctx, chunk, stateRaw, questions)
 	report.Calls++
@@ -1508,7 +1564,7 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 		}
 		idx.mu.Lock()
 		if ctx.Err() == nil {
-			rt.resolveEventChunkAt(ctx, idx, ownerID, computerID, chunk, report, depth, retries+1)
+			rt.resolveEventChunkAt(ctx, idx, guard, ownerID, computerID, chunk, report, depth, retries+1)
 			return
 		}
 	} else {
@@ -1516,8 +1572,8 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 		if err != nil && ctx.Err() == nil && act == jevHalve {
 			half := len(chunk) / 2
 			log.Printf("jev split: site=event_layer items=%d calls=2 forced_by=map[%s:1] error=%q", len(chunk), forcedBy, err.Error())
-			rt.resolveEventChunkAt(ctx, idx, ownerID, computerID, chunk[:half], report, depth+1, 1)
-			rt.resolveEventChunkAt(ctx, idx, ownerID, computerID, chunk[half:], report, depth+1, 1)
+			rt.resolveEventChunkAt(ctx, idx, guard, ownerID, computerID, chunk[:half], report, depth+1, 1)
+			rt.resolveEventChunkAt(ctx, idx, guard, ownerID, computerID, chunk[half:], report, depth+1, 1)
 			return
 		}
 	}
@@ -1543,6 +1599,13 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 		return
 	}
 	report.CostUSD += dist.Usage.Cost
+	// Commit: the guard comes before the index in the lock order.
+	if guard != nil {
+		idx.mu.Unlock()
+		guard.lock()
+		idx.mu.Lock()
+		guard.committed = true
+	}
 	model := firstNonEmpty(dist.Model, candidateJudgmentModel)
 	share := dist.Usage.Cost / float64(len(chunk))
 
@@ -1640,6 +1703,10 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, own
 	// minted, opened by the component's earliest capture.
 	groups := map[int][]int{}
 	for j := 0; j < nChunk; j++ {
+		// A capture that already has a membership is never assigned again.
+		if idx.byCapture[strings.TrimSpace(chunk[j].Item.CaptureID)] != "" {
+			continue
+		}
 		if !decisions[j].answered {
 			report.Unresolved++
 			log.Printf("event layer: %s unresolved: Jev's answer omitted it", chunk[j].Item.CaptureID)

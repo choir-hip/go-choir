@@ -557,6 +557,24 @@ func (rt *Runtime) routerEventDispositionTerminal(ctx context.Context, ownerID, 
 	return routerOutcomeTerminal(rec.Learning)
 }
 
+// eventResolveMuFor returns the per-owner/computer mutex that serializes event
+// resolution: a live flush holds it end to end and the recovery sweep only
+// tries it. It comes before routerGuard (lock order at eventGuard).
+func (rt *Runtime) eventResolveMuFor(ownerID, computerID string) *sync.Mutex {
+	key := eventKey(strings.TrimSpace(ownerID), strings.TrimSpace(computerID))
+	rt.routerGuardMu.Lock()
+	defer rt.routerGuardMu.Unlock()
+	if rt.eventResolveMus == nil {
+		rt.eventResolveMus = map[string]*sync.Mutex{}
+	}
+	mu := rt.eventResolveMus[key]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		rt.eventResolveMus[key] = mu
+	}
+	return mu
+}
+
 // routerGuardFor returns the per-owner/computer mutex shared by live event
 // flushes (resolveEvents / routeTouchedEvents) and the recovery sweep.
 func (rt *Runtime) routerGuardFor(ownerID, computerID string) *sync.Mutex {
@@ -585,6 +603,66 @@ func (rt *Runtime) routeTouchedEvents(ctx context.Context, ownerID, computerID s
 	guard.Lock()
 	defer guard.Unlock()
 	rt.routeTouchedEventsLocked(ctx, ownerID, computerID, views)
+}
+
+// refreshRetryView replaces a retry-queued event view with the live index's
+// current one, so a generation a later commit has superseded is never routed:
+// a flush releases the router guard between Jev chunks, after committing the
+// earlier chunk, and a corroboration completion may drain the retry queue then.
+// The caller holds the router guard (guard before eventIndex.mu). ok is false
+// when the index cannot be read; the view must then wait. An event the index
+// does not hold cannot have a newer generation there, so the queued view stands.
+func (rt *Runtime) refreshRetryView(ctx context.Context, ownerID, computerID string, queued eventShadowView) (eventShadowView, bool) {
+	current, found, err := rt.captureRouterEventView(ctx, ownerID, computerID, queued.EventID)
+	if err != nil {
+		log.Printf("capture router: read current view event=%s; leaving it for a later flush: %v", queued.EventID, err)
+		return queued, false
+	}
+	if !found {
+		return queued, true
+	}
+	current.SearchTries = queued.SearchTries
+	return current, true
+}
+
+// routesAsFirstPublish reports whether routing would open a first story for
+// view. It asks the router's own decision, so a stale matched story, a
+// research-only event and an unreadable disposition are treated exactly as the
+// pass will treat them (the last is not promoted: routing leaves it unsettled).
+// The prechecks are the open conditions, and keep the call off the
+// single-origin path, which may write a corroboration mark.
+func (rt *Runtime) routesAsFirstPublish(ctx context.Context, ownerID, computerID string, view eventShadowView, dispos map[string]routerDispositionLookup) bool {
+	if len(view.Origins) < store.EventMinOrigins || !lawL9Corroborated(view.Publishers, view.Origins) {
+		return false
+	}
+	d, err := rt.evaluateCaptureRouteWithDispositions(ctx, ownerID, computerID, view, routerPosteriorCounts{}, nil, false, dispos)
+	return err == nil && d.Action == captureRouteOpen
+}
+
+// orderFirstPublishes moves the events that would open a first story ahead of
+// everything else, so their wakes reach Texture's lane before this pass's
+// updates: most origins first, then longest waiting, then event id. It only
+// reorders; every view is still acted on in the same pass, so updates are not
+// starved.
+func (rt *Runtime) orderFirstPublishes(ctx context.Context, ownerID, computerID string, views []eventShadowView, dispos map[string]routerDispositionLookup) {
+	first := make(map[string]bool, len(views))
+	for _, view := range views {
+		first[view.EventID] = rt.routesAsFirstPublish(ctx, ownerID, computerID, view, dispos)
+	}
+	sort.SliceStable(views, func(i, j int) bool {
+		a, b := views[i], views[j]
+		af, bf := first[a.EventID], first[b.EventID]
+		if af != bf || !af {
+			return af && !bf
+		}
+		if len(a.Origins) != len(b.Origins) {
+			return len(a.Origins) > len(b.Origins)
+		}
+		if !a.LastSeen.Equal(b.LastSeen) {
+			return a.LastSeen.Before(b.LastSeen)
+		}
+		return a.EventID < b.EventID
+	})
 }
 
 // routeTouchedEventsLocked is the sole active capture router driven by live
@@ -635,8 +713,13 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 			combined[at].SearchTries = max(combined[at].SearchTries, retries[id].SearchTries)
 			continue
 		}
+		view, ok := rt.refreshRetryView(ctx, ownerID, computerID, retries[id])
+		if !ok {
+			rt.queueCaptureRouteRetry(ownerID, computerID, view)
+			continue
+		}
 		seen[id] = len(combined)
-		combined = append(combined, retries[id])
+		combined = append(combined, view)
 	}
 	if len(combined) == 0 {
 		return nil
@@ -666,6 +749,7 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 	canSearch := rt.searchClient() != nil
 	metaCache := map[string]routerCaptureMeta{}
 	dispoCache := rt.prefetchRouterDispositions(ctx, ownerID, computerID, combined)
+	rt.orderFirstPublishes(ctx, ownerID, computerID, combined, dispoCache)
 	localFold := rt.cloneRouterLearningFoldForBatch(ownerID, computerID, snapshot)
 	type pendingRouterLearning struct {
 		view     eventShadowView

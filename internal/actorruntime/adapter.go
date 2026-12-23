@@ -166,6 +166,7 @@ func New(cfg provideriface.Config, s *store.Store, bus *events.EventBus, provide
 	// actor message. No fallback path exists.
 	rt.SetCheckedDispatchActor(a.dispatch)
 	rt.SetScheduleActor(a.schedule)
+	rt.SetDisarmActor(a.disarm)
 	rt.SetDispatchActorRedrive(a.dispatchRedrive)
 	rt.SetScheduleActorRedrive(a.scheduleRedrive)
 	rt.SetActorObligationsReader(a.actorObligations)
@@ -387,6 +388,19 @@ func (a *Adapter) schedule(ctx context.Context, ownerID, computerID, toAgentID, 
 		return fmt.Errorf("actorruntime: schedule requires not_before")
 	}
 	return a.dispatchAt(ctx, ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID, notBefore.UTC())
+}
+
+// disarm consumes a scheduled occurrence that is no longer owed, named by the
+// same arguments schedule took (the update id is derived from them). One armed
+// in the current activation is still in its emission buffer and is dropped
+// there, with no write; one already durable is marked processed.
+func (a *Adapter) disarm(ctx context.Context, ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID string) error {
+	ownerID, computerID, toAgentID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID), strings.TrimSpace(toAgentID)
+	updateID := actorDispatchUpdateID(ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID)
+	if buf := actor.EmissionsFromCtx(ctx); buf != nil && buf.Discard(updateID) {
+		return nil
+	}
+	return a.log.MarkProcessed(ctx, scopedActorMailboxID(ownerID, computerID, toAgentID), updateID)
 }
 
 func (a *Adapter) dispatchAt(ctx context.Context, ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID string, notBefore time.Time) error {

@@ -114,9 +114,14 @@ func decodeCellTerminalDeadline(content string) (cellTerminalDeadline, error) {
 	return deadline, nil
 }
 
+// cellDeadlineDisarmTimeout bounds the best-effort disarm write.
+const cellDeadlineDisarmTimeout = 5 * time.Second
+
 // armCellTerminalDeadline mints a timeout wake at cell dispatch. It shares the
 // activation's hard deadline, so a cell cannot outlive its activation and a
-// restart still has the exact cell identity to close.
+// restart still has the exact cell identity to close. The reduction keeps the
+// matching disarm, which recordFate runs once a terminal fate is durable; a
+// cell with no fate keeps its wake.
 func (rt *Runtime) armCellTerminalDeadline(ctx context.Context, reduction *rlmCallReduction) {
 	if rt == nil || reduction == nil || !reduction.active || reduction.rec == nil {
 		return
@@ -130,9 +135,26 @@ func (rt *Runtime) armCellTerminalDeadline(ctx context.Context, reduction *rlmCa
 		log.Printf("runtime: encode cell terminal deadline: %v", err)
 		return
 	}
-	rt.scheduleContinuation(context.WithoutCancel(ctx), reduction.rec.OwnerID, reduction.rec.ComputerID,
-		reduction.rec.AgentID, cellTerminalDeadlineUpdateKind, content,
-		trajectoryIDForRun(reduction.rec), "", deadline)
+	// The disarm names exactly the occurrence armed here (the run record may
+	// move on), on the arming context, which carries the activation's buffer.
+	armCtx := context.WithoutCancel(ctx)
+	ownerID, computerID, agentID := reduction.rec.OwnerID, reduction.rec.ComputerID, reduction.rec.AgentID
+	trajectoryID := trajectoryIDForRun(reduction.rec)
+	rt.scheduleContinuation(armCtx, ownerID, computerID, agentID, cellTerminalDeadlineUpdateKind, content,
+		trajectoryID, "", deadline)
+	reduction.disarmDeadline = func() {
+		if !rt.kernelMode || rt.disarmActor == nil {
+			return
+		}
+		// Best effort: a wake left armed finds the fate and does nothing. The
+		// write is bounded here, not at arming, so a busy store cannot hang the
+		// cell's fate and a long cell still gets the whole bound.
+		disarmCtx, cancel := context.WithTimeout(armCtx, cellDeadlineDisarmTimeout)
+		defer cancel()
+		if err := rt.disarmActor(disarmCtx, ownerID, computerID, agentID, cellTerminalDeadlineUpdateKind, content, trajectoryID, ""); err != nil {
+			log.Printf("runtime: disarm cell terminal deadline target=%s: %v", agentID, err)
+		}
+	}
 }
 
 // HandleCellTerminalDeadline records timeout for an unfinished dispatched

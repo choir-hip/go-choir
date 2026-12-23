@@ -512,8 +512,14 @@ func (rt *Runtime) sweepCaptureRouterPendingOwner(ctx context.Context, ownerID, 
 		return 0, err
 	}
 	// Shared with live resolveEvents/routeTouchedEvents: if the live flush is
-	// resolving or performing a 1-source search for this owner, skip the whole
-	// owner this tick instead of reconciling an in-flight claim.
+	// resolving (eventResolveMu, held even while its router guard is free) or a
+	// routing pass or completion is running (routerGuard), skip the whole owner
+	// this tick instead of reconciling an in-flight claim.
+	resolving := rt.eventResolveMuFor(ownerID, computerID)
+	if !resolving.TryLock() {
+		return 0, nil
+	}
+	defer resolving.Unlock()
 	guard := rt.routerGuardFor(ownerID, computerID)
 	if !guard.TryLock() {
 		return 0, nil

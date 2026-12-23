@@ -738,6 +738,8 @@ type rlmCallReduction struct {
 	// one transaction.
 	records cellRecords
 	receipt ReductionReceipt
+	// disarmDeadline consumes the cell_terminal_deadline wake this cell armed.
+	disarmDeadline func()
 	// gatedMessages are the staged acts the disclosure gate already decided,
 	// so the records route and the per-intent loop count one act once.
 	gatedMessages map[string]bool
@@ -1104,6 +1106,10 @@ func (r *rlmCallReduction) declareWriter(ctx context.Context) context.Context {
 func (r *rlmCallReduction) recordFate(ctx context.Context, fate, reason string) error {
 	if err := RecordCellFate(context.WithoutCancel(ctx), r.st, r.scope, fate, reason); err != nil {
 		return fmt.Errorf("reduce: record cell fate %s: %w", fate, err)
+	}
+	if r.disarmDeadline != nil {
+		r.disarmDeadline()
+		r.disarmDeadline = nil
 	}
 	if r.receipt.Cursor == 0 {
 		r.receipt.Cursor = r.scope.Cursor
