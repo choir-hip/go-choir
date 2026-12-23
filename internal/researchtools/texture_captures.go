@@ -141,7 +141,7 @@ func (t *TextureCaptures) read(ctx context.Context, id string) (texturewrite.Cap
 			out = texturewrite.Capture{Doc: firstNonEmptyString(got.CaptureID, id), Version: got.DocHash, URL: got.URL, Title: got.Title}
 		}
 		for _, b := range got.Blocks {
-			out.Blocks = append(out.Blocks, quotematch.Block{ID: b.ID, Text: b.Text})
+			out.Blocks = append(out.Blocks, quotematch.Block{ID: b.ID, Text: b.Text, Kind: b.Kind})
 		}
 		if !got.Truncated || got.NextBlock <= from {
 			return out, nil

@@ -68,6 +68,9 @@ var tiers = []Tier{TierExact, TierWSCase, TierPunct}
 type Block struct {
 	ID   string
 	Text string
+	// Kind is the block's kind ("heading", "paragraph"), when the source
+	// keeps it; matching does not read it.
+	Kind string
 }
 
 // Span is a byte range of a block's original Text and the bytes it covers.

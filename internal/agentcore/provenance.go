@@ -41,26 +41,46 @@ func wireOrigin(texts ...string) string {
 	return ""
 }
 
-// captureLeadText is the one lead-extraction helper shared by publication and
-// event admission: the opening running text of a cited capture (the wire
-// dateline sits in the lead, not the URL). It is capped so detection is
-// bounded without dropping a dateline near the start.
-func captureLeadText(blocks []quotematch.Block) string {
-	var b strings.Builder
+// captureLeadRunes bounds a capture's lead.
+const captureLeadRunes = 900
+
+// captureLead is the one lead of a stored capture: its opening running text,
+// headings skipped (the title is passed to wire detection on its own, and a
+// heading before the dateline would hide an opening "AP -"). Search, the
+// router's EvidencePacket and the publish gate all read it, so they agree on a
+// capture's wire origin.
+func captureLead[B any](blocks []B, of func(B) (kind, text string)) string {
+	var parts []string
+	total := 0
+	appendCaptureLead(&parts, &total, blocks, of)
+	return finalizeCaptureLead(parts)
+}
+
+func appendCaptureLead[B any](parts *[]string, total *int, blocks []B, of func(B) (kind, text string)) {
 	for _, blk := range blocks {
-		t := strings.Join(strings.Fields(blk.Text), " ")
+		if *total >= captureLeadRunes {
+			return
+		}
+		kind, text := of(blk)
+		if strings.EqualFold(strings.TrimSpace(kind), "heading") {
+			continue
+		}
+		t := strings.Join(strings.Fields(text), " ")
 		if t == "" {
 			continue
 		}
-		if b.Len() > 0 {
-			b.WriteByte(' ')
-		}
-		b.WriteString(t)
-		if b.Len() >= 900 {
-			break
-		}
+		*parts = append(*parts, t)
+		*total += len([]rune(t))
 	}
-	return b.String()
+}
+
+func finalizeCaptureLead(parts []string) string {
+	return intakeClip(strings.Join(parts, " "), captureLeadRunes)
+}
+
+// captureLeadText is captureLead over the publish gate's cited blocks.
+func captureLeadText(blocks []quotematch.Block) string {
+	return captureLead(blocks, func(b quotematch.Block) (string, string) { return b.Kind, b.Text })
 }
 
 // lawL9Corroborated is the one Law L9 >= 2 gate: a story or event needs at

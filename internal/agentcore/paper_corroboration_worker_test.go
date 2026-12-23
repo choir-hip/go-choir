@@ -922,7 +922,7 @@ func TestPaperFunnelCountersAndLine(t *testing.T) {
 	}
 	stats = rt.PaperFunnelTelemetryStats()
 	line := formatPaperFunnelLine(stats)
-	want := fmt.Sprintf("paper funnel: captures=2 events_routed=%d corroboration_started=0 corroboration_found=0 two_outlet_ready=1 texture_started=1 distinct_published=1", stats.EventsRouted)
+	want := fmt.Sprintf("paper funnel: captures=2 events_routed=%d corroboration_started=0 corroboration_found=0 two_outlet_ready=1 texture_started=1 distinct_published=1 first_published=1 corroboration_deferred=0 corroboration_deferred_distinct=0 corroboration_completion_queued=0 corroboration_pending=0 corroboration_net_ms=0 corroboration_guard_wait_ms=0 corroboration_requeued_on_read_err=0", stats.EventsRouted)
 	if line != want {
 		t.Fatalf("funnel line = %q; want %q", line, want)
 	}
@@ -970,11 +970,12 @@ type paperPublishSpy struct {
 	published int
 }
 
-func (p *paperPublishSpy) PublishVersion(context.Context, StoryVersion) error {
+// PublishVersion answers revision 1 and 2 as a story's first publication.
+func (p *paperPublishSpy) PublishVersion(_ context.Context, v StoryVersion) (bool, error) {
 	p.mu.Lock()
 	p.published++
 	p.mu.Unlock()
-	return nil
+	return v.Revision <= 2, nil
 }
 
 func (p *paperPublishSpy) PublishVerdicts(context.Context, types.StoryVerdictsRequest) error {

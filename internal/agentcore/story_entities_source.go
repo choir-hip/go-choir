@@ -204,18 +204,17 @@ func storyPublishRetryable(err error) bool {
 // backoff above. Each retry has its own deadline: the job's deadline covers
 // the first attempt, and a publish whose first attempt timed out has none left.
 // It returns the attempts made and the last error.
-func publishVersionWithRetry(ctx context.Context, publisher StoryPublisher, v StoryVersion) (int, error) {
-	attempts := 0
+func publishVersionWithRetry(ctx context.Context, publisher StoryPublisher, v StoryVersion) (first bool, attempts int, err error) {
 	for {
 		attempts++
 		attemptCtx, cancel := ctx, context.CancelFunc(func() {})
 		if attempts > 1 {
 			attemptCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), storyPublishTimeout)
 		}
-		err := publisher.PublishVersion(attemptCtx, v)
+		first, err = publisher.PublishVersion(attemptCtx, v)
 		cancel()
 		if err == nil || attempts > len(storyPublishBackoff) || !storyPublishRetryable(err) {
-			return attempts, err
+			return first, attempts, err
 		}
 		wait := storyPublishBackoff[attempts-1]
 		log.Printf("story publish: %s v%d (revision %s) attempt %d failed, retrying in %s: %v", v.DocID, v.Revision, v.RevisionID, attempts, wait, err)
@@ -227,12 +226,13 @@ func publishVersionWithRetry(ctx context.Context, publisher StoryPublisher, v St
 // exports the story's entities the tape holds (slice c, F6): the export of a
 // story recorded before it published follows the publish.
 func (rt *Runtime) publishStoryVersion(ctx context.Context, publisher StoryPublisher, v StoryVersion) {
-	if attempts, err := publishVersionWithRetry(ctx, publisher, v); err != nil {
+	first, attempts, err := publishVersionWithRetry(ctx, publisher, v)
+	if err != nil {
 		log.Printf("story publish: %s v%d (revision %s) failed and stays a gap after %d attempt(s): %v", v.DocID, v.Revision, v.RevisionID, attempts, err)
 		return
 	}
 	log.Printf("story publish: %s published v%d (revision %s)", v.DocID, v.Revision, v.RevisionID)
-	rt.paperFunnel.recordPublished(v.DocID)
+	rt.paperFunnel.recordPublished(v.DocID, first)
 	if entities, ok := publisher.(StoryEntityPublisher); ok {
 		// The export has its own deadline: a publish a retry recovered ran on a
 		// fresh context, and the job's may be spent.

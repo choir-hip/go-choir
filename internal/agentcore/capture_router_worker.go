@@ -2,7 +2,6 @@ package agentcore
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -14,29 +13,30 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
-// Decoupled corroboration search worker (Converged 1a Slice #2).
+// Decoupled corroboration search worker (Converged 1a Slice #2; completion
+// queue added by Paper Pass #2 Wave P1).
 //
 // The Capture Router never runs the 7-20s host corroboration search while
-// holding the per-owner routerGuard. Under the guard it checks eligibility, reserves
-// one of corroborationSearchWorkers fixed worker slots, records the durable
-// pre-dispatch CorroborationAttempt claim, marks the (owner, computer, attemptID)
-// in-flight, and starts the search on the worker; then releases the guard so
-// other events (including 2-outlet ready stories) keep routing at full speed.
+// holding the per-owner routerGuard. Under the guard it reserves one of
+// corroborationSearchWorkers fixed worker slots BEFORE the visibility check
+// and the durable forecast, then records the durable pre-dispatch
+// CorroborationAttempt claim, marks the (owner, computer, attemptID)
+// in-flight, and starts the search on the worker. When every slot is busy the
+// router writes nothing for any search candidate, queues them all for a later
+// pass and goes on with the other actions.
 //
-// A slot is always acquired before the durable claim is written. When every
-// worker slot is busy the router skips the event on this pass without claiming
-// it and queues it for the next pass; a finishing worker wakes routing as its
-// slot frees, so no claimed job sits queued behind workers and burns its
-// deadline, and Stop never abandons a claimed-but-unstarted job.
-//
-// A worker re-runs the same fail-closed visibility/owner-private gate,
+// A worker re-runs the same fail-closed visibility/owner-private gate and
 // performs the bounded search with a deadline that starts when the worker
-// actually begins, and is tied only to the worker pool/runtime lifetime
-// context (never a scheduling pass context). It then acquires the guard FIRST,
-// takes a fresh bounded write context from that pool context to record the
-// receipt, revalidate the event generation/state, ingest any found captures,
-// and record the outcome, releases the guard, and triggers event routing under
-// a fresh runtime-scoped context.
+// actually begins, tied only to the worker pool/runtime lifetime context
+// (never a scheduling pass context). When its network I/O ends it frees the
+// slot and puts the result on the owner's pending-completion queue; a slot
+// never waits for routerGuard. The queue is applied under routerGuard by
+// whichever gets there first: the next router pass, before it looks at any
+// candidate, or the worker's own goroutine. Each application takes a fresh
+// bounded write context to record the receipt, revalidate the event
+// generation/state, ingest any found captures and record the outcome. A job
+// stays counted in the pool and in rt.wg until its completion is applied, so
+// Stop drains it.
 //
 // No boot-time resumer is added: a crash leaves only the durable claim, and
 // the normal routing/recovery paths never re-dispatch it (Law L6).
@@ -48,17 +48,29 @@ const (
 	// every search gets a slot before its claim and runs; the semaphore is the
 	// worker count.
 	corroborationSearchWorkers = 4
+
+	// corroborationCompletionAttempts is how often a completion holding
+	// fetched captures tries to read the event view before it gives up.
+	corroborationCompletionAttempts = 3
 )
 
 var (
+	// corroborationCompletionMax bounds one owner's unfinished searches:
+	// those still searching plus those waiting for routerGuard. A reservation
+	// takes a unit of it with its worker slot and gives it back only when the
+	// job's completion is applied (retries included) or the reservation is
+	// released unused, so the completion queue never holds more. At the bound
+	// no slot is reserved. Nothing is ever dropped. A test may shorten it.
+	corroborationCompletionMax = 32
+
 	// corroborationCompletionWriteTimeout bounds the receipt/captures/outcome
 	// write a worker performs after acquiring routerGuard. A test may shorten
 	// it to prove a live flush holding the guard cannot spend the write budget.
 	corroborationCompletionWriteTimeout = 10 * time.Second
 
-	// errCorroborationSearchDeferred means all worker slots were busy; no
-	// claim was written and the event is retried by a later routing pass.
-	errCorroborationSearchDeferred = errors.New("corroboration search workers busy; deferred")
+	// corroborationCompletionRetryDelay is the wait before the second view
+	// read of a completion; the third waits twice as long.
+	corroborationCompletionRetryDelay = 500 * time.Millisecond
 )
 
 type corroborationSearchJob struct {
@@ -83,6 +95,51 @@ type routerSearchPool struct {
 	active     int
 	idle       chan struct{}
 	idleClosed bool
+	// pending holds finished searches waiting to be applied under
+	// routerGuard, by owner/computer. mu is never held across I/O or
+	// routerGuard.
+	pending map[string][]*corroborationCompletion
+	// reserved counts, by owner/computer, the jobs that hold a unit of
+	// corroborationCompletionMax: reserved, searching, queued or applying.
+	reserved map[string]int
+}
+
+// corroborationPoolKey is the one key of the pool's per-owner maps.
+func corroborationPoolKey(ownerID, computerID string) string {
+	return eventKey(strings.TrimSpace(ownerID), strings.TrimSpace(computerID))
+}
+
+// corroborationCompletion is one finished search waiting for routerGuard.
+type corroborationCompletion struct {
+	poolCtx        context.Context
+	job            *corroborationSearchJob
+	outcome        LearningOutcome
+	receipt        CorroborationAttempt
+	captured       []sourcegraph.CapturedItem
+	callMs         int64
+	queuedAt       time.Time
+	notBefore      time.Time
+	viewReads      int
+	receiptWritten bool
+}
+
+// corroborationReservation is one worker slot held before anything durable is
+// written for a search. release is safe to defer: it does nothing once the
+// slot has been handed to a worker.
+type corroborationReservation struct {
+	rt   *Runtime
+	key  string
+	ctx  context.Context
+	done bool
+}
+
+func (r *corroborationReservation) release() {
+	if r == nil || r.done {
+		return
+	}
+	r.done = true
+	r.rt.freeCorroborationSlot()
+	r.rt.finishCorroborationJob(r.key)
 }
 
 func cloneEventShadowView(view eventShadowView) eventShadowView {
@@ -154,21 +211,20 @@ func (rt *Runtime) corroborationSearchActive(ownerID, computerID, attemptID stri
 	return ok
 }
 
-// tryAcquireCorroborationSearchSlot reserves one of the bounded worker slots
-// without blocking. It is called before the durable claim is written, so a job
-// is never claimed unless a worker can start it immediately. The returned
-// context is the worker pool/runtime lifetime context, never a scheduling
-// pass context. On success the caller owns the slot and one rt.wg entry; it
-// must either hand both to runCorroborationSearchWorker or release them with
-// releaseCorroborationSearchSlot and rt.wg.Done.
-func (rt *Runtime) tryAcquireCorroborationSearchSlot() (context.Context, bool) {
+// reserveCorroborationSlot reserves one of the bounded worker slots without
+// blocking. The reservation's context is the worker pool/runtime lifetime
+// context, never a scheduling pass context. It holds the slot, one active job
+// and one rt.wg entry until release, or until the worker frees the slot and
+// the completion is applied.
+func (rt *Runtime) reserveCorroborationSlot(ownerID, computerID string) (*corroborationReservation, bool) {
 	if rt == nil {
 		return nil, false
 	}
+	key := corroborationPoolKey(ownerID, computerID)
 	p := &rt.routerSearchPool
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.stopped {
+	if p.stopped || p.reserved[key] >= corroborationCompletionMax {
 		return nil, false
 	}
 	if p.ctx == nil {
@@ -188,22 +244,32 @@ func (rt *Runtime) tryAcquireCorroborationSearchSlot() (context.Context, bool) {
 		p.active = 0
 	}
 	p.active++
+	if p.reserved == nil {
+		p.reserved = map[string]int{}
+	}
+	p.reserved[key]++
 	rt.wg.Add(1)
-	return p.ctx, true
+	return &corroborationReservation{rt: rt, key: key, ctx: p.ctx}, true
 }
 
-func (rt *Runtime) releaseCorroborationSearchSlot() {
-	if rt == nil {
-		return
-	}
+// freeCorroborationSlot returns a worker slot: the network work is over.
+func (rt *Runtime) freeCorroborationSlot() {
 	p := &rt.routerSearchPool
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.slots != nil {
-		select {
-		case <-p.slots:
-		default:
-		}
+	select {
+	case <-p.slots:
+	default:
+	}
+}
+
+// finishCorroborationJob ends one job's tracking: its completion is applied,
+// or it never started.
+func (rt *Runtime) finishCorroborationJob(key string) {
+	p := &rt.routerSearchPool
+	p.mu.Lock()
+	if p.reserved[key]--; p.reserved[key] <= 0 {
+		delete(p.reserved, key)
 	}
 	p.active--
 	if p.active <= 0 {
@@ -213,12 +279,56 @@ func (rt *Runtime) releaseCorroborationSearchSlot() {
 			p.idleClosed = true
 		}
 	}
+	p.mu.Unlock()
+	rt.wg.Done()
+}
+
+func (rt *Runtime) queueCorroborationCompletion(c *corroborationCompletion) {
+	key := corroborationPoolKey(c.job.ownerID, c.job.computerID)
+	p := &rt.routerSearchPool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pending == nil {
+		p.pending = map[string][]*corroborationCompletion{}
+	}
+	p.pending[key] = append(p.pending[key], c)
+	rt.paperFunnel.corroborationPending.Add(1)
+}
+
+// takeCorroborationCompletions removes one owner's completions that are due
+// (all of them once the pool is stopping). With take false it only reports
+// whether any is due.
+func (rt *Runtime) takeCorroborationCompletions(ownerID, computerID string, take bool) (due []*corroborationCompletion, any bool) {
+	key := corroborationPoolKey(ownerID, computerID)
+	p := &rt.routerSearchPool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	var later []*corroborationCompletion
+	for _, c := range p.pending[key] {
+		if !p.stopped && c.notBefore.After(now) {
+			later = append(later, c)
+			continue
+		}
+		due = append(due, c)
+	}
+	if !take || len(due) == 0 {
+		return nil, len(due) > 0
+	}
+	if len(later) == 0 {
+		delete(p.pending, key)
+	} else {
+		p.pending[key] = later
+	}
+	rt.paperFunnel.corroborationPending.Add(-int64(len(due)))
+	return due, true
 }
 
 // stopCorroborationSearchWorkers refuses new slots and cancels the pool
-// lifetime context. Every claimed job already owns a slot and a running worker
-// (none is queued), so each one observes the cancellation and writes its
-// completion receipt instead of being abandoned.
+// lifetime context. A claimed job is searching on its worker, or its
+// completion is queued for routerGuard: a search observes the cancellation and
+// queues its completion, and every queued one is due at once and is applied
+// with its receipt written, not abandoned.
 func (rt *Runtime) stopCorroborationSearchWorkers() {
 	if rt == nil {
 		return
@@ -309,30 +419,22 @@ func (rt *Runtime) corroborationSearchQuery(ctx context.Context, view eventShado
 }
 
 // scheduleCorroborationSearchLocked performs the eligibility/claim/register
-// phase under routerGuard and hands the network work to a worker slot. A slot
-// is acquired BEFORE the durable claim: if all workers are busy the event is
-// not claimed and gets errCorroborationSearchDeferred so the caller retries it
-// when a worker finishes. scheduled is true when a job started;
+// phase under routerGuard and hands the network work to the worker slot the
+// caller reserved (before its visibility check and forecast). The caller
+// releases the reservation; a started job takes it over. scheduled is true
+// when a job started;
 // terminalOutcome is set when the claim already exists and a terminal
 // "already_attempted" outcome should be recorded under the guard. A non-nil
 // error means no claim was created and the event generation stays unsettled
 // for a later live flush.
-func (rt *Runtime) scheduleCorroborationSearchLocked(ctx context.Context, ownerID, computerID string, view eventShadowView, decision captureRouteDecision, metaCache map[string]routerCaptureMeta) (terminalOutcome LearningOutcome, scheduled bool, terminal bool, err error) {
+func (rt *Runtime) scheduleCorroborationSearchLocked(ctx context.Context, ownerID, computerID string, view eventShadowView, decision captureRouteDecision, metaCache map[string]routerCaptureMeta, slot *corroborationReservation) (terminalOutcome LearningOutcome, scheduled bool, terminal bool, err error) {
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
 	if corroborationActionDeadline <= 0 {
 		return LearningOutcome{}, false, false, fmt.Errorf("search deadline before claim: %w", context.DeadlineExceeded)
 	}
-	poolCtx, ok := rt.tryAcquireCorroborationSearchSlot()
-	if !ok {
-		return LearningOutcome{}, false, false, errCorroborationSearchDeferred
+	if slot == nil || slot.done {
+		return LearningOutcome{}, false, false, fmt.Errorf("corroboration search without a reserved worker slot")
 	}
-	keepSlot := false
-	defer func() {
-		if !keepSlot {
-			rt.releaseCorroborationSearchSlot()
-			rt.wg.Done()
-		}
-	}()
 	// Bound the pre-claim reads/checks only; the worker starts its own fresh
 	// search deadline when it actually begins executing the search.
 	deadline := time.Now().Add(corroborationActionDeadline)
@@ -391,20 +493,27 @@ func (rt *Runtime) scheduleCorroborationSearchLocked(ctx context.Context, ownerI
 		return LearningOutcome{}, false, false, fmt.Errorf("corroboration search already in flight for %s", attemptID)
 	}
 	rt.paperFunnel.corroborationStarted.Add(1)
-	keepSlot = true
-	go rt.runCorroborationSearchWorker(poolCtx, job)
+	slot.done = true
+	rt.wg.Add(1) // the goroutine; the job's entry ends when it is applied
+	go rt.runCorroborationSearchWorker(slot.ctx, job)
 	return LearningOutcome{}, true, false, nil
 }
 
 func (rt *Runtime) runCorroborationSearchWorker(poolCtx context.Context, job *corroborationSearchJob) {
 	defer rt.wg.Done()
-	rt.runCorroborationSearchJob(poolCtx, job)
+	completion := rt.runCorroborationSearchJob(poolCtx, job)
+	// Free the slot before queueing: a pass that takes the completion must
+	// also find the slot free, or its deferred searches would not be woken.
+	rt.freeCorroborationSlot()
+	completion.queuedAt = time.Now()
+	rt.paperFunnel.corroborationCompletionQueued.Add(1)
+	rt.queueCorroborationCompletion(completion)
+	rt.drainCorroborationCompletions(poolCtx, job.ownerID, job.computerID)
 }
 
-func (rt *Runtime) runCorroborationSearchJob(poolCtx context.Context, job *corroborationSearchJob) {
-	if rt == nil || job == nil {
-		return
-	}
+// runCorroborationSearchJob does one job's network I/O and builds its
+// completion. It writes nothing durable and never takes routerGuard.
+func (rt *Runtime) runCorroborationSearchJob(poolCtx context.Context, job *corroborationSearchJob) *corroborationCompletion {
 	started := time.Now()
 	// The search deadline starts when the worker actually begins executing,
 	// never at claim time, and is derived only from the pool/runtime lifetime
@@ -431,6 +540,7 @@ func (rt *Runtime) runCorroborationSearchJob(poolCtx context.Context, job *corro
 	}
 	cancel()
 	callMs := time.Since(started).Milliseconds()
+	rt.paperFunnel.corroborationNetMs.Add(callMs)
 
 	outcome := LearningOutcome{
 		Verdict:          captureRouteSearch1Source,
@@ -466,35 +576,100 @@ func (rt *Runtime) runCorroborationSearchJob(poolCtx context.Context, job *corro
 	if derr != nil {
 		receipt.Error = derr.Error()
 	}
-	followUp := rt.finishCorroborationSearch(poolCtx, job, outcome, receipt, captured, callMs)
-	// Release the worker slot before any follow-up routing: the triggered pass
-	// may schedule the next deferred search that is waiting for this slot.
-	rt.releaseCorroborationSearchSlot()
-	if followUp != nil {
-		followUp()
+	return &corroborationCompletion{poolCtx: poolCtx, job: job, outcome: outcome, receipt: receipt, captured: captured, callMs: callMs}
+}
+
+// drainCorroborationCompletions is the goroutine side of the queue: it takes
+// routerGuard (holding no worker slot), applies what is due, and runs the
+// follow-up routing under the pool context after releasing the guard.
+func (rt *Runtime) drainCorroborationCompletions(poolCtx context.Context, ownerID, computerID string) {
+	if _, any := rt.takeCorroborationCompletions(ownerID, computerID, false); !any {
+		return
+	}
+	guard := rt.routerGuardFor(ownerID, computerID)
+	guard.Lock()
+	applied, ingested := rt.applyCorroborationCompletionsLocked(ownerID, computerID)
+	guard.Unlock()
+	if applied == 0 || poolCtx.Err() != nil {
+		return
+	}
+	if ingested {
+		// Resolve + route the newly ingested corroborating capture
+		// immediately so a 2-origin event opens/feeds Texture without
+		// waiting a full eventFlushInterval.
+		rt.flushEventQueue(ownerID, computerID)
+	}
+	if rt.hasCaptureRouteRetries(ownerID, computerID) {
+		rt.routeTouchedEvents(poolCtx, ownerID, computerID, nil)
 	}
 }
 
-// finishCorroborationSearch commits a completed search under routerGuard.
-// The guard is acquired FIRST; only then is the bounded write context created
-// from the runtime pool context, so a live flush holding the guard can never
-// spend the write budget before found captures are committed. It returns the
-// follow-up routing/flush action (if any) that the worker runs after releasing
-// its slot under a fresh runtime-scoped context.
-func (rt *Runtime) finishCorroborationSearch(poolCtx context.Context, job *corroborationSearchJob, outcome LearningOutcome, receipt CorroborationAttempt, captured []sourcegraph.CapturedItem, callMs int64) func() {
-	ownerID, computerID := job.ownerID, job.computerID
-	guard := rt.routerGuardFor(ownerID, computerID)
+// applyCorroborationCompletionsLocked applies every due completion of one
+// owner. The caller holds the owner's router guard. ingested reports that
+// found captures were queued for the event layer.
+func (rt *Runtime) applyCorroborationCompletionsLocked(ownerID, computerID string) (applied int, ingested bool) {
+	due, _ := rt.takeCorroborationCompletions(ownerID, computerID, true)
+	for _, c := range due {
+		done, queued := rt.finishCorroborationSearch(c)
+		ingested = ingested || queued
+		if done {
+			applied++
+			rt.finishCorroborationJob(corroborationPoolKey(c.job.ownerID, c.job.computerID))
+		}
+	}
+	return applied, ingested
+}
 
-	guard.Lock()
+// requeueCorroborationCompletion puts back a completion whose event view
+// could not be read, and wakes a drain when it is due (at once on shutdown).
+// The job's rt.wg entry is still held, so adding the waker is safe.
+func (rt *Runtime) requeueCorroborationCompletion(c *corroborationCompletion) {
+	delay := time.Duration(c.viewReads) * corroborationCompletionRetryDelay
+	c.notBefore = time.Now().Add(delay)
+	rt.paperFunnel.corroborationRequeuedOnReadErr.Add(1)
+	rt.queueCorroborationCompletion(c)
+	rt.wg.Add(1)
+	go func() {
+		defer rt.wg.Done()
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-c.poolCtx.Done():
+		}
+		rt.drainCorroborationCompletions(c.poolCtx, c.job.ownerID, c.job.computerID)
+	}()
+}
+
+// finishCorroborationSearch commits a completed search. The caller holds the
+// owner's router guard; the bounded write context is created here, from the
+// runtime pool context, so a live flush holding the guard can never spend the
+// write budget before found captures are committed. done is false when the
+// completion went back on the queue to read the event view again.
+func (rt *Runtime) finishCorroborationSearch(c *corroborationCompletion) (done, ingested bool) {
+	poolCtx, job, outcome, captured, callMs := c.poolCtx, c.job, c.outcome, c.captured, c.callMs
+	ownerID, computerID := job.ownerID, job.computerID
+	guardWaitMs := int64(0)
+	if c.viewReads == 0 {
+		guardWaitMs = time.Since(c.queuedAt).Milliseconds()
+		rt.paperFunnel.corroborationGuardWaitMs.Add(guardWaitMs)
+		log.Printf("capture router: search done event=%s net_ms=%d guard_wait_ms=%d captures=%d new_origins=%d pending=%d",
+			job.eventID, callMs, guardWaitMs, len(captured), outcome.NewOrigins, rt.paperFunnel.corroborationPending.Load())
+	}
 	writeCtx, writeCancel := context.WithTimeout(context.WithoutCancel(poolCtx), corroborationCompletionWriteTimeout)
-	if aerr := rt.appendCorroborationAttempt(writeCtx, ownerID, computerID, receipt, "receipt"); aerr != nil {
-		log.Printf("capture router: search receipt %s: %v", job.attemptID, aerr)
+	defer writeCancel()
+	if !c.receiptWritten {
+		if aerr := rt.appendCorroborationAttempt(writeCtx, ownerID, computerID, c.receipt, "receipt"); aerr != nil {
+			log.Printf("capture router: search receipt %s: %v", job.attemptID, aerr)
+		} else {
+			c.receiptWritten = true
+		}
 	}
 	stopping := poolCtx.Err() != nil
 
 	// A search with no fetched captures is terminal for its event generation
 	// (hit or miss/error/deadline); record its outcome cleanly, release the
-	// in-flight marker, and wake any deferred routing for a changed generation.
+	// in-flight marker, and queue routing for a changed generation.
 	if len(captured) == 0 {
 		var outcomeErr error
 		if err := rt.recordRouterOutcome(writeCtx, ownerID, computerID, job.view, job.decision, outcome, callMs); err != nil {
@@ -502,42 +677,48 @@ func (rt *Runtime) finishCorroborationSearch(poolCtx context.Context, job *corro
 			outcomeErr = err
 		}
 		rt.unregisterCorroborationSearch(job)
-		needRetry := false
 		if outcomeErr != nil {
 			retryView := job.view
 			retryView.Fresh = false
 			rt.queueCaptureRouteRetry(ownerID, computerID, retryView)
-			needRetry = true
 		} else if currentView, ok, err := rt.captureRouterEventView(writeCtx, ownerID, computerID, job.eventID); err == nil && ok {
 			if !rt.routerEventDispositionTerminal(writeCtx, ownerID, computerID, currentView) &&
 				routerDecisionID(currentView, captureRouteDecision{}) != job.decisionID {
 				retryView := currentView
 				retryView.Fresh = false
 				rt.queueCaptureRouteRetry(ownerID, computerID, retryView)
-				needRetry = true
 			}
 		}
-		writeCancel()
-		guard.Unlock()
-		if stopping || poolCtx.Err() != nil {
-			return nil
-		}
-		if needRetry || rt.hasCaptureRouteRetries(ownerID, computerID) {
-			return func() {
-				rt.routeTouchedEvents(poolCtx, ownerID, computerID, nil)
-			}
-		}
-		return nil
+		return true, false
 	}
 
 	// Captures were fetched. Revalidate that the event still exists and its
-	// generation/state still accepts corroboration, then ingest the captures,
-	// record the outcome, and re-trigger event routing.
-	currentView, exists, viewErr := rt.captureRouterEventView(writeCtx, ownerID, computerID, job.eventID)
+	// generation/state still accepts corroboration, then ingest the captures
+	// and record the outcome.
+	var currentView eventShadowView
+	var exists bool
+	var viewErr error
+	if rt.routerCompletionViewFail != nil {
+		viewErr = rt.routerCompletionViewFail(job.eventID)
+	}
+	if viewErr == nil {
+		currentView, exists, viewErr = rt.captureRouterEventView(writeCtx, ownerID, computerID, job.eventID)
+	}
+	if viewErr != nil && !stopping {
+		c.viewReads++
+		if c.viewReads < corroborationCompletionAttempts {
+			log.Printf("capture router: search completion event=%s view read %d failed, keeping %d captures for another try: %v",
+				job.eventID, c.viewReads, len(captured), viewErr)
+			rt.requeueCorroborationCompletion(c)
+			return false, false
+		}
+		log.Printf("capture router: search completion event=%s view read failed %d times, %d fetched captures not ingested: %v",
+			job.eventID, c.viewReads, len(captured), viewErr)
+		outcome.Summary += " (event view unreadable; fetched captures not ingested)"
+	}
 	sameGeneration := viewErr == nil && exists && routerDecisionID(currentView, captureRouteDecision{}) == job.decisionID
 	terminal := viewErr == nil && exists && rt.routerEventDispositionTerminal(writeCtx, ownerID, computerID, currentView)
 	acceptCaptures := viewErr == nil && exists && !terminal && (sameGeneration || len(currentView.Origins) <= 1)
-	ingested := false
 	if acceptCaptures && !stopping {
 		if rt.enqueueEventCaptures(writeCtx, ownerID, computerID, sourcegraph.ReadSourceID, captured, true) {
 			ingested = true
@@ -549,39 +730,15 @@ func (rt *Runtime) finishCorroborationSearch(poolCtx context.Context, job *corro
 		retryView.Fresh = false
 		rt.queueCaptureRouteRetry(ownerID, computerID, retryView)
 	}
-	needRetry := false
 	if viewErr == nil && exists && !terminal && !sameGeneration {
 		if !rt.routerEventDispositionTerminal(writeCtx, ownerID, computerID, currentView) {
 			retryView := currentView
 			retryView.Fresh = false
 			rt.queueCaptureRouteRetry(ownerID, computerID, retryView)
-			needRetry = !ingested
 		}
 	}
 	rt.unregisterCorroborationSearch(job)
-	writeCancel()
-	guard.Unlock()
-
-	if stopping || poolCtx.Err() != nil {
-		return nil
-	}
-	if ingested {
-		return func() {
-			// Resolve + route the newly ingested corroborating capture
-			// immediately so a 2-origin event opens/feeds Texture without
-			// waiting a full eventFlushInterval.
-			rt.flushEventQueue(ownerID, computerID)
-			if rt.hasCaptureRouteRetries(ownerID, computerID) {
-				rt.routeTouchedEvents(poolCtx, ownerID, computerID, nil)
-			}
-		}
-	}
-	if needRetry || rt.hasCaptureRouteRetries(ownerID, computerID) {
-		return func() {
-			rt.routeTouchedEvents(poolCtx, ownerID, computerID, nil)
-		}
-	}
-	return nil
+	return true, ingested
 }
 
 func (rt *Runtime) hasCaptureRouteRetries(ownerID, computerID string) bool {

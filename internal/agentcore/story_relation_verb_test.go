@@ -66,7 +66,9 @@ func (f *fakeRelationPublisher) validations() []types.StoryRelationsRequest {
 	return append([]types.StoryRelationsRequest(nil), f.checks...)
 }
 
-func (f *fakeRelationPublisher) PublishVersion(context.Context, StoryVersion) error { return nil }
+func (f *fakeRelationPublisher) PublishVersion(context.Context, StoryVersion) (bool, error) {
+	return false, nil
+}
 func (f *fakeRelationPublisher) PublishVerdicts(context.Context, types.StoryVerdictsRequest) error {
 	return nil
 }

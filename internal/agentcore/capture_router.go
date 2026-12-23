@@ -605,6 +605,11 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 	if rt == nil || rt.store == nil {
 		return nil
 	}
+	// Finished corroboration searches first, so their captures and retries are
+	// in hand before any candidate is looked at.
+	if _, ingested := rt.applyCorroborationCompletionsLocked(ownerID, computerID); ingested {
+		rt.flushEventQueue(ownerID, computerID)
+	}
 	retries := rt.takeCaptureRouteRetries(ownerID, computerID)
 	combined := make([]eventShadowView, 0, len(views)+len(retries))
 	seen := map[string]int{}
@@ -755,7 +760,10 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 	}
 	// act performs one decision. It is false when the learning fold could not be
 	// refreshed and the pass must end.
-	act := func(view eventShadowView, decision captureRouteDecision) bool {
+	// A search's caller hands act the worker slot it reserved; act releases it
+	// unless a worker took it.
+	act := func(view eventShadowView, decision captureRouteDecision, slot *corroborationReservation) bool {
+		defer slot.release()
 		// A search that cannot be made is queued behind the untried ones.
 		later := view
 		if decision.Action == captureRouteSearch1Source {
@@ -817,16 +825,10 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 			// are recorded here under the guard, then the 7-20s web search runs
 			// on the worker pool after the guard is released. No outcome is
 			// written here; the worker records the receipt and outcome.
-			outcome, scheduled, terminal, serr := rt.scheduleCorroborationSearchLocked(ctx, ownerID, computerID, view, decision, metaCache)
+			outcome, scheduled, terminal, serr := rt.scheduleCorroborationSearchLocked(ctx, ownerID, computerID, view, decision, metaCache, slot)
 			if serr != nil {
 				log.Printf("capture router: search event=%s not dispatched: %v", view.EventID, serr)
 				rt.queueCaptureRouteRetry(ownerID, computerID, later)
-				if errors.Is(serr, errCorroborationSearchDeferred) {
-					if deferred == nil {
-						deferred = map[string]bool{}
-					}
-					deferred[view.EventID] = true
-				}
 				return true
 			}
 			if terminal {
@@ -906,7 +908,7 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 			searches = append(searches, view)
 			continue
 		}
-		if !act(view, decision) {
+		if !act(view, decision, nil) {
 			flushPending()
 			requeue(combined[i+1:])
 			requeue(searches)
@@ -948,10 +950,28 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 			deferred[view.EventID] = true
 			continue
 		}
+		var slot *corroborationReservation
 		if decision.Action == captureRouteSearch1Source {
+			// The slot comes before the visibility check and the durable
+			// forecast. With none free, nothing is written for this or any
+			// later search; they wait, in order, and none counts as tried.
+			var free bool
+			if slot, free = rt.reserveCorroborationSlot(ownerID, computerID); !free {
+				requeue(searches[i:])
+				if deferred == nil {
+					deferred = map[string]bool{}
+				}
+				for _, v := range searches[i:] {
+					deferred[v.EventID] = true
+					rt.paperFunnel.recordSearchDeferred(v.EventID)
+				}
+				log.Printf("capture router: search workers busy; requeued=%d pending_completions=%d",
+					len(searches[i:]), rt.paperFunnel.corroborationPending.Load())
+				break
+			}
 			tried++
 		}
-		if !act(view, decision) {
+		if !act(view, decision, slot) {
 			flushPending()
 			requeue(searches[i+1:])
 			break
@@ -1447,6 +1467,8 @@ type routerCaptureRecord struct {
 	FetchedAt             string               `json:"fetched_at"`
 	Body                  string               `json:"body"`
 	Blocks                []routerCaptureBlock `json:"blocks"`
+	Truncated             bool                 `json:"truncated"`
+	NextBlock             int                  `json:"next_block"`
 	Labels                *[]string            `json:"labels"`
 	SearchLineageID       string               `json:"search_lineage_id"`
 	SearchDiscovered      bool                 `json:"search_discovered"`
@@ -1482,23 +1504,59 @@ func verifiedRouterCaptureLabels(rec routerCaptureRecord) (types.LabelSet, bool)
 }
 
 func routerCaptureLead(body string, blocks []routerCaptureBlock) string {
-	lead := strings.TrimSpace(body)
-	if lead == "" {
-		var parts []string
-		for _, b := range blocks {
-			if strings.EqualFold(strings.TrimSpace(b.Kind), "heading") {
-				continue
-			}
-			if t := strings.Join(strings.Fields(b.Text), " "); t != "" {
-				parts = append(parts, t)
-			}
-			if len([]rune(strings.Join(parts, " "))) >= 900 {
-				break
-			}
-		}
-		lead = strings.Join(parts, " ")
+	if lead := strings.TrimSpace(body); lead != "" {
+		return intakeClip(lead, captureLeadRunes)
 	}
-	return intakeClip(lead, 900)
+	return captureLead(blocks, func(b routerCaptureBlock) (string, string) { return b.Kind, b.Text })
+}
+
+// readCaptureLeadComplete extends an opening block page across subsequent
+// ReadCapture pages whenever leading headings or truncation leave fewer than
+// captureLeadRunes of non-heading text, so search (6000-char preview),
+// EvidencePacket/recovery (2000-char preview) and the publish gate (every
+// block) derive the exact same lead. It continues for as long as pagination
+// advances and propagates read/parse errors so incomplete leads never stand in
+// for a complete capture.
+func readCaptureLeadComplete[B any](ctx context.Context, sink researchtools.CaptureSink, id string, firstBlocks []B, of func(B) (string, string), truncated bool, nextBlock int) (string, error) {
+	var parts []string
+	total := 0
+	appendCaptureLead(&parts, &total, firstBlocks, of)
+	if total >= captureLeadRunes || !truncated {
+		return finalizeCaptureLead(parts), nil
+	}
+	if nextBlock <= 0 || sink == nil || strings.TrimSpace(id) == "" {
+		return "", fmt.Errorf("incomplete capture lead for %s: truncated at block %d without continuation", id, nextBlock)
+	}
+	from := nextBlock
+	for total < captureLeadRunes {
+		raw, err := sink.ReadCapture(ctx, id, from, eventPeerLeadReadChars)
+		if err != nil {
+			return "", fmt.Errorf("read capture lead %s from block %d: %w", id, from, err)
+		}
+		if len(raw) == 0 {
+			return "", fmt.Errorf("read capture lead %s from block %d: empty response", id, from)
+		}
+		rec, ok := parseRouterCaptureRecord(raw)
+		if !ok {
+			return "", fmt.Errorf("read capture lead %s from block %d: malformed record", id, from)
+		}
+		appendCaptureLead(&parts, &total, rec.Blocks, func(b routerCaptureBlock) (string, string) { return b.Kind, b.Text })
+		if total >= captureLeadRunes || !rec.Truncated {
+			break
+		}
+		if rec.NextBlock <= from {
+			return "", fmt.Errorf("read capture lead %s: pagination stalled at block %d", id, from)
+		}
+		from = rec.NextBlock
+	}
+	return finalizeCaptureLead(parts), nil
+}
+
+func routerCaptureLeadComplete(ctx context.Context, sink researchtools.CaptureSink, id string, rec routerCaptureRecord) (string, error) {
+	if lead := strings.TrimSpace(rec.Body); lead != "" {
+		return intakeClip(lead, captureLeadRunes), nil
+	}
+	return readCaptureLeadComplete(ctx, sink, id, rec.Blocks, func(b routerCaptureBlock) (string, string) { return b.Kind, b.Text }, rec.Truncated, rec.NextBlock)
 }
 
 func (rt *Runtime) readRouterCaptureMeta(ctx context.Context, captureID string, cache map[string]routerCaptureMeta) routerCaptureMeta {
@@ -1542,7 +1600,12 @@ func (rt *Runtime) readRouterCaptureMeta(ctx context.Context, captureID string, 
 	meta.Public = !labels.OwnerPrivate()
 	cacheable = true
 	if meta.Public {
-		meta.Lead = routerCaptureLead(rec.Body, rec.Blocks)
+		lead, lerr := routerCaptureLeadComplete(callCtx, rt.researchDeps.Captures, id, rec)
+		if lerr != nil {
+			cacheable = false
+			return routerCaptureMeta{CaptureID: id}
+		}
+		meta.Lead = lead
 	}
 	return meta
 }
@@ -1627,7 +1690,10 @@ func (rt *Runtime) buildEvidencePacket(ctx context.Context, ownerID, computerID 
 		publisher := firstNonEmpty(prov.Publisher, pub)
 		entry := EvidenceCapture{
 			CaptureID: strings.TrimSpace(m.CaptureID), Title: title, URL: url,
-			Publisher: publisher, Origin: firstNonEmpty(prov.Origin, origin), Passage: lead, Lead: lead,
+			// A wire the stored text names wins; else the membership's counted
+			// origin stands, so a wire copy collapsed there is never shown to
+			// Texture as this publisher's own reporting.
+			Publisher: publisher, Origin: firstNonEmpty(prov.WireOrigin, origin), Passage: lead, Lead: lead,
 			SearchDiscovered: m.SearchDiscovered || m.SearchLineageID != "", SearchLineageID: m.SearchLineageID,
 		}
 		packet.Captures = append(packet.Captures, entry)
@@ -1860,23 +1926,7 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 }
 
 func readResultLeadText(blocks []researchtools.ReadBlock) string {
-	var parts []string
-	total := 0
-	for _, b := range blocks {
-		if strings.EqualFold(strings.TrimSpace(b.Kind), "heading") {
-			continue
-		}
-		t := strings.Join(strings.Fields(b.Text), " ")
-		if t == "" {
-			continue
-		}
-		parts = append(parts, t)
-		total += len([]rune(t))
-		if total >= 900 {
-			break
-		}
-	}
-	return intakeClip(strings.Join(parts, " "), 900)
+	return captureLead(blocks, func(b researchtools.ReadBlock) (string, string) { return b.Kind, b.Text })
 }
 
 func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, computerID, searchLineageID, query string, existingOrigins, existingPublishers map[string]bool) (captureIDs []string, fetchedOrigins map[string]bool, queryUsed string, capturedItems []sourcegraph.CapturedItem, err error) {
@@ -1983,8 +2033,23 @@ func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, com
 		}
 		captureIDs = append(captureIDs, id)
 		pageURL := firstNonEmpty(got.URL, r.URL)
-		lead := readResultLeadText(got.Blocks)
-		prov := captureProvenanceForRecord(pageURL, "", firstNonEmpty(got.Title, r.Title), lead)
+		// The stored capture's text alone decides the wire origin, here, on
+		// the event membership (Title and Summary), in the EvidencePacket and
+		// at the publish gate. The search result's snippet, and a result title
+		// naming a wire, are not the capture's text and decide nothing.
+		summary, lerr := readCaptureLeadComplete(searchCtx, rt.researchDeps.Captures, id, got.Blocks, func(b researchtools.ReadBlock) (string, string) { return b.Kind, b.Text }, got.Truncated, got.NextBlock)
+		if lerr != nil {
+			if searchCtx.Err() != nil {
+				return captureIDs, fetchedOrigins, queryUsed, capturedItems, searchCtx.Err()
+			}
+			log.Printf("capture router: read corroboration lead %s: %v", id, lerr)
+			continue
+		}
+		title := strings.TrimSpace(got.Title)
+		if title == "" && wireOrigin(r.Title) == "" {
+			title = r.Title
+		}
+		prov := captureProvenanceForRecord(pageURL, "", title, summary)
 		newlyFound := false
 		if prov.Publisher != "" && prov.Origin != "" &&
 			!existingPublishers[prov.Publisher] && !fetchedPublishers[prov.Publisher] &&
@@ -1997,8 +2062,8 @@ func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, com
 		// generation revalidation, never while routerGuard is held and never
 		// for a stale settled generation.
 		capturedItems = append(capturedItems, sourcegraph.CapturedItem{
-			CaptureID: id, Title: firstNonEmpty(got.Title, r.Title), URL: pageURL,
-			Summary: firstNonEmpty(r.Snippet, got.Title), Metadata: map[string]string{"search_lineage_id": searchLineageID, "search_discovered": "true"},
+			CaptureID: id, Title: title, URL: pageURL,
+			Summary: summary, Metadata: map[string]string{"search_lineage_id": searchLineageID, "search_discovered": "true"},
 		})
 		if newlyFound {
 			// Objective achieved: stop reading further search results/pages.
