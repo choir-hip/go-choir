@@ -34,6 +34,11 @@ test "wide web opens the desk stage; fixed pages hide Close, focus raises only z
   expect tree has "desk-stage"
   expect tree has "desk-window-radio:"
   expect tree missing "desk-window-close-radio:"
+  // streetlight controls keep their ids and accessible labels; Close is a muted placeholder dot on fixed pages
+  expect tree has "desk-window-minimize-radio:"
+  expect tree has "desk-window-maximize-radio:"
+  expect tree has "desk-window-tile-radio:"
+  expect text "desk-window-title-radio:" == "Autoradio"
   expect state deskFrames.length == 1
   expect state deskFrames.0.address == "radio:"
   expect state deskFrames.0.x == 12
@@ -101,6 +106,9 @@ test "wide web opens the desk stage; fixed pages hide Close, focus raises only z
   clock settle
   expect tree has "desk-window-pub:/pub/texture/first-story"
   expect tree has "desk-window-close-pub:/pub/texture/first-story"
+  expect tree has "desk-window-minimize-pub:/pub/texture/first-story"
+  expect tree has "desk-window-maximize-pub:/pub/texture/first-story"
+  expect tree has "desk-window-tile-pub:/pub/texture/first-story"
   tap "desk-window-close-pub:/pub/texture/first-story"
   clock data
   clock settle

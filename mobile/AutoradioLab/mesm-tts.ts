@@ -136,19 +136,26 @@ export async function verifyMesmAsset(a: MesmAsset, bytes: Uint8Array): Promise<
 
 // ---- The player -------------------------------------------------------------------------------------------------------
 
-/** One loaded voice: raw 24 kHz mono audio for one sentence, before joins and level. */
-export type MesmEngine = { synth(sentence: string): Promise<Float32Array> };
+/** One loaded voice: raw 24 kHz mono audio for one sentence, before joins and level. `speed` is the pitch-preserving neural rate (0.5..3). */
+export type MesmEngine = { synth(sentence: string, speed?: number): Promise<Float32Array> };
 export type MesmLoader = (voice: Voice) => Promise<MesmEngine>;
 export type MesmAudioOutput = {
-  /** Queue after what is already queued. A promise holds the writer back while the queue is long. */
-  write(samples: Float32Array): void | Promise<void>;
+  /** Queue after what is already queued, synthesized at `synthSpeed` (default the output's current rate). A promise holds the writer back while the queue is long. */
+  write(samples: Float32Array, synthSpeed?: number): void | Promise<void>;
   /** Settles when everything queued has played, or on stop. */
   drain(): Promise<void>;
   pause(): void; resume(): void;
   /** Stops what is queued and resets its schedule, keeping a shared browser device alive for the next item. */
   stop(): void;
+  /** Changes the playback rate now: scheduled audio keeps its sample offset, and later sentences use the new rate at natural pitch. */
+  setSpeed?(speed: number): void;
   /** False while the browser's audio context is suspended (autoplay policy): nothing written can be heard. */
   audible?: () => boolean;
+};
+
+const clampPlayback = (speed: unknown): number => {
+  const n = typeof speed === 'number' ? speed : Number(speed);
+  return Number.isFinite(n) && n > 0 ? Math.min(3, Math.max(0.5, n)) : 1;
 };
 
 export type MesmAvailability = 'ready' | 'unavailable' | 'error';
@@ -205,6 +212,7 @@ export class MesmTtsPlayer {
   private held: { id: string; engine: Promise<MesmEngine> } | null = null;
   private availability: MesmAvailability = 'unavailable';
   private message = '';
+  private speed = 1;
 
   constructor(private readonly seams: { load: MesmLoader; open: () => MesmAudioOutput | null; deadlineMs?: number }) {}
 
@@ -212,6 +220,13 @@ export class MesmTtsPlayer {
     return { availability: this.availability, playback: !this.turn ? 'idle' : this.turn.paused ? 'paused' : this.turn.phase, message: this.message };
   }
 
+  /** The playback speed for this player (0.5..3, default 1). Live: an in-flight turn changes rate at once. */
+  setSpeed(speed: number): void {
+    const next = clampPlayback(speed);
+    if (next === this.speed) return;
+    this.speed = next;
+    if (this.turn) { try { this.turn.out.setSpeed?.(next); } catch { /* the device is gone */ } }
+  }
   pause(): void { if (this.turn) { this.turn.paused = true; try { this.turn.out.pause(); } catch { /* the device is gone */ } } }
   resume(): void { if (this.turn) { this.turn.paused = false; try { this.turn.out.resume(); } catch { /* the device is gone */ } } }
   stop(): void {
@@ -223,7 +238,8 @@ export class MesmTtsPlayer {
   }
 
   /** Speaks `text`, ending whatever was speaking. Never rejects. Call it from the person's tap: the audio device opens before any wait. */
-  async play(text: string, voiceId: string): Promise<MesmOutcome> {
+  async play(text: string, voiceId: string, speed?: number): Promise<MesmOutcome> {
+    if (speed !== undefined) this.speed = clampPlayback(speed);
     this.stop();
     const sentences = splitSentences(text);
     if (!sentences.length) return 'ended';
@@ -235,6 +251,7 @@ export class MesmTtsPlayer {
     const cancelled = new Promise<typeof CANCELLED>((r) => { cancel = () => r(CANCELLED); });
     const t: Turn = { token: this.token, out, cancel, cancelled, phase: 'loading', paused: false };
     this.turn = t;
+    try { out.setSpeed?.(this.speed); } catch { /* the device is gone */ }
     /** The value, or CANCELLED once this turn is over. With `ms`, a wait that runs out is a failure. */
     const wait = async <T>(p: T | Promise<T>, ms?: number): Promise<T | typeof CANCELLED> => {
       let timer: Timer | undefined;
@@ -252,10 +269,11 @@ export class MesmTtsPlayer {
       if (engine === CANCELLED) return 'cancelled';
       this.availability = 'ready'; this.message = '';
       for (let i = 0; i < sentences.length; i++) {
-        const raw = await wait(engine.synth(sentences[i]), deadline);
+        const speed = this.speed;
+        const raw = await wait(engine.synth(sentences[i], speed), deadline);
         if (raw === CANCELLED) return 'cancelled';
         // no deadline: a paused queue holds the writer for as long as the listener likes
-        if ((await wait(out.write(joinSentence(raw, i, i === sentences.length - 1, v)))) === CANCELLED) return 'cancelled';
+        if ((await wait(out.write(joinSentence(raw, i, i === sentences.length - 1, v), speed))) === CANCELLED) return 'cancelled';
         t.phase = 'playing';
         if ((await wait(yieldTask())) === CANCELLED) return 'cancelled';   // lets a tap on Stop in without a timer Exact would drop
       }
@@ -353,8 +371,9 @@ export function createWebMesmLoader(env: MesmWebEnv = browserMesmEnv(), base: st
       pdn = await pv.createEngine(files.get(`voices/${v.id}.pdn`)!, { wasm: wasm('pv'), int8: false, relaxed, warmup: true });
     }
     return {
-      synth: async (sentence) => {
-        const parts = (await heart.plan(sentence)).filter((p) => p.ids.length > 2).map((p) => pdn.synth(p.ids, 1));
+      synth: async (sentence, speed = 1) => {
+        const rate = clampPlayback(speed);
+        const parts = (await heart.plan(sentence)).filter((p) => p.ids.length > 2).map((p) => pdn.synth(p.ids, rate));
         const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
         let o = 0;
         for (const p of parts) { out.set(p, o); o += p.length; }
@@ -365,7 +384,7 @@ export function createWebMesmLoader(env: MesmWebEnv = browserMesmEnv(), base: st
 }
 
 type WebBuffer = { duration: number; copyToChannel(samples: Float32Array, channel: number): void };
-type WebSource = { buffer: WebBuffer | null; onended: (() => void) | null; connect(to: unknown): void; start(at: number): void; stop?: () => void; disconnect?: () => void };
+type WebSource = { buffer: WebBuffer | null; onended: (() => void) | null; connect(to: unknown): void; start(at: number, offset?: number): void; stop?: () => void; disconnect?: () => void; playbackRate?: { value: number } };
 type WebContext = {
   currentTime: number; destination: unknown; state?: string;
   createBuffer(channels: number, length: number, rate: number): WebBuffer;
@@ -374,7 +393,7 @@ type WebContext = {
 };
 type WebContextCtor = new () => WebContext;
 
-const AHEAD_S = 30;                                            // audio queued past this holds the writer, so a long text is not all in memory
+const AHEAD_S = 4;                                             // keep only ~1–2 sentences queued ahead so live speed changes transition to natural neural speech quickly
 
 // One browser AudioContext for speech and the deck: browsers unlock it inside a real user gesture and keep it running across sentences and
 // auto-advanced items. A new context per item was suspended (silent) outside a gesture and cost one per sentence. Never closed between items.
@@ -431,15 +450,22 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
   if (!ctx) return null;
   const quiet = (run: () => Promise<void>): void => { try { const p = run(); p?.catch?.(() => undefined); } catch { /* gone */ } };
   quiet(() => ctx.resume());
-  type Scheduled = { samples: Float32Array; startAt: number; duration: number; source: WebSource };
-  let end = 0, stopped = false, paused = false;
+  type Chunk = { samples: Float32Array; synthSpeed: number };
+  type Scheduled = Chunk & { startAt: number; duration: number; relRate: number; source: WebSource };
+  let end = 0, stopped = false, paused = false, rate = 1;
   const scheduled: Scheduled[] = [];
-  const held: Float32Array[] = [];
+  const held: Chunk[] = [];
   let room: (() => void)[] = [], empty: (() => void)[] = [];
+  const statsFor = (chunk: Chunk): { relRate: number; wall: number } => {
+    const relRate = rate / (chunk.synthSpeed > 0 && Number.isFinite(chunk.synthSpeed) ? chunk.synthSpeed : rate);
+    const wall = (chunk.samples.length / SAMPLE_RATE) / (relRate > 0 ? relRate : 1);
+    return { relRate, wall };
+  };
+  const wallDuration = (chunk: Chunk): number => statsFor(chunk).wall;
   const aheadSeconds = (): number => {
     const playing = scheduled.length > 0 ? Math.max(0, end - ctx.currentTime) : 0;
     let queued = 0;
-    for (const chunk of held) queued += chunk.length / SAMPLE_RATE;
+    for (const chunk of held) queued += wallDuration(chunk);
     return playing + queued;
   };
   const release = (): void => {
@@ -451,16 +477,26 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
     try { source.stop?.(); } catch { /* already ended */ }
     try { source.disconnect?.(); } catch { /* already gone */ }
   };
-  const schedule = (samples: Float32Array): void => {
-    if (stopped || paused || !samples.length) return;
-    const buffer = ctx.createBuffer(1, samples.length, SAMPLE_RATE);
-    buffer.copyToChannel(samples, 0);
+  /** The unplayed audio of a scheduled entry at `now`, in buffer samples after its current playback rate. */
+  const remainingOf = (entry: Scheduled, now: number): Float32Array | undefined => {
+    if (now <= entry.startAt) return entry.samples;
+    if (now >= entry.startAt + entry.duration) return undefined;
+    const playedBufferSeconds = (now - entry.startAt) * entry.relRate;
+    const played = Math.min(entry.samples.length, Math.max(0, Math.floor(playedBufferSeconds * SAMPLE_RATE)));
+    return played < entry.samples.length ? entry.samples.subarray(played) : undefined;
+  };
+  const schedule = (chunk: Chunk): void => {
+    if (stopped || paused || !chunk.samples.length) return;
+    const { relRate, wall } = statsFor(chunk);
+    const buffer = ctx.createBuffer(1, chunk.samples.length, SAMPLE_RATE);
+    buffer.copyToChannel(chunk.samples, 0);
     const source = ctx.createBufferSource();
     source.buffer = buffer;
+    try { if (source.playbackRate) source.playbackRate.value = relRate; } catch { /* fixed rate */ }
     source.connect(ctx.destination);
     const at = Math.max(ctx.currentTime, end);
-    end = at + buffer.duration;
-    const entry: Scheduled = { samples, startAt: at, duration: buffer.duration, source };
+    end = at + wall;
+    const entry: Scheduled = { samples: chunk.samples, synthSpeed: chunk.synthSpeed, startAt: at, duration: wall, relRate, source };
     scheduled.push(entry);
     source.onended = () => {
       const idx = scheduled.indexOf(entry);
@@ -471,10 +507,15 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
     };
     source.start(at);
   };
+  const reschedule = (chunks: Chunk[]): void => {
+    for (const chunk of chunks) schedule(chunk);
+    release();
+  };
   return {
-    write(samples) {
+    write(samples, synthSpeed) {
       if (stopped || !samples.length) return;
-      if (paused) held.push(samples); else schedule(samples);
+      const chunk: Chunk = { samples, synthSpeed: typeof synthSpeed === 'number' && Number.isFinite(synthSpeed) && synthSpeed > 0 ? synthSpeed : rate };
+      if (paused) held.push(chunk); else schedule(chunk);
       if (aheadSeconds() > AHEAD_S) return new Promise<void>((r) => { room.push(r); });
     },
     drain: () => (stopped || (!paused && scheduled.length === 0 && held.length === 0) ? Promise.resolve() : new Promise<void>((r) => { empty.push(r); })),
@@ -482,15 +523,11 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
       if (stopped || paused) return;
       paused = true;
       const now = ctx.currentTime;
-      const remaining: Float32Array[] = [];
+      const remaining: Chunk[] = [];
       for (const entry of scheduled.splice(0)) {
         stopSource(entry.source);
-        if (now <= entry.startAt) {
-          remaining.push(entry.samples);
-        } else if (now < entry.startAt + entry.duration) {
-          const played = Math.min(entry.samples.length, Math.max(0, Math.floor((now - entry.startAt) * SAMPLE_RATE)));
-          if (played < entry.samples.length) remaining.push(entry.samples.subarray(played));
-        }
+        const left = remainingOf(entry, now);
+        if (left && left.length > 0) remaining.push({ samples: left, synthSpeed: entry.synthSpeed });
       }
       end = 0;
       if (remaining.length > 0) held.unshift(...remaining);
@@ -499,8 +536,23 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
       if (stopped || !paused) return;
       paused = false;
       quiet(() => ctx.resume());
-      for (const chunk of held.splice(0)) schedule(chunk);
-      release();
+      reschedule(held.splice(0));
+    },
+    setSpeed: (speed) => {
+      if (stopped) return;
+      const next = clampPlayback(speed);
+      if (next === rate) return;
+      if (paused || scheduled.length === 0) { rate = next; release(); return; }
+      const now = ctx.currentTime;
+      const keeping: Chunk[] = [];
+      for (const entry of scheduled.splice(0)) {
+        stopSource(entry.source);
+        const left = remainingOf(entry, now);
+        if (left && left.length > 0) keeping.push({ samples: left, synthSpeed: entry.synthSpeed });
+      }
+      end = 0;
+      rate = next;
+      reschedule(keeping);
     },
     stop: () => {
       if (stopped) return;

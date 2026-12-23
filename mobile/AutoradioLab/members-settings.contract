@@ -57,8 +57,8 @@ members Autoradio
   action sendDiagnostics
     send diagSend = diagnosticSend(au.signedIn, about.app, hpg.platform)
 
-  // The reading voice (voice-choice.ts): kept on the phone, wiped by sign-out, so asked again when that wipe finishes.
-  resource vpk = voicePicker(signedOutTick) when pg.top == "settings:reading-voice" as shape VoicePicker else empty()
+  // The reading voice (voice-choice.ts): kept on the phone, wiped by sign-out, so asked again when that wipe finishes; chosen inside Voice and models (an old reading-voice link lands there too).
+  resource vpk = voicePicker(signedOutTick) when pg.top == "settings:voice" or pg.top == "settings:reading-voice" as shape VoicePicker else empty()
   mutation vpkm as shape VoicePicker refreshes vpk
   action vpkChoose(id: string)
     send vpkm = voicePickerSet(id)

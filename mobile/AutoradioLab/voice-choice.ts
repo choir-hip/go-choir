@@ -4,6 +4,7 @@
 // Failure list: voice-choice.test.ts.
 import type { Storage } from './app.contract.d.ts';
 import { accountGeneration, writeCurrent } from './api.ts';
+import { defaultVoicePreviewer, type VoicePreviewer } from './voice-demo.ts';
 
 export const VOICE_CHOICE_FILE = 'app:/data/voice-choice.json';
 
@@ -112,15 +113,37 @@ export async function voicePickerView(storage: Storage | undefined): Promise<Voi
   return picker(await loadVoiceChoice(storage));
 }
 
-/** Keep `id` and answer what is now kept; a refused or failed save leaves the old choice and says so. */
-export async function voicePickerChoose(id: string, storage: Storage | undefined): Promise<VoicePicker> {
+/** The line a newly chosen voice speaks, so every one of the ten is heard when chosen. */
+export const voiceSampleLine = (v: Voice): string => `Hi, I'm ${v.label}. This is how Autoradio sounds with my voice.`;
+
+let previewSeq = 0;
+let lastPreviewer: VoicePreviewer = defaultVoicePreviewer;
+
+/** Keep `id` and answer what is now kept; a refused or failed save leaves the old choice and says so. A saved choice is demoed at once,
+ *  with the unlock and the stop of any earlier demo already done synchronously in this tap's turn. */
+export async function voicePickerChoose(id: string, storage: Storage | undefined, previewer: VoicePreviewer = defaultVoicePreviewer): Promise<VoicePicker> {
+  lastPreviewer = previewer;
+  const v = known(id);
+  let token = 0;
+  if (v) {
+    token = ++previewSeq;
+    try { previewer.arm(); } catch { /* preview never breaks the picker */ }
+  }
   let saved = false;
   try { saved = await saveVoiceChoice(storage, id); } catch { /* said below */ }
+  if (saved && v && token === previewSeq) {
+    try {
+      const started = previewer.play(v, voiceSampleLine(v));
+      if (started && typeof (started as Promise<unknown>).catch === 'function') (started as Promise<unknown>).catch(() => undefined);
+    } catch { /* the sample is a courtesy, never a failure */ }
+  }
   return picker(await loadVoiceChoice(storage), saved ? '' : 'That voice could not be saved.');
 }
 
 export async function wipeVoiceChoice(storage: Storage | undefined): Promise<void> {
   forgetVoiceChoice();
+  try { lastPreviewer.stop(); } catch { /* gone */ }
+  if (lastPreviewer !== defaultVoicePreviewer) { try { defaultVoicePreviewer.stop(); } catch { /* gone */ } }
   if (!storage) return;
   try { await storage.fs.rm(VOICE_CHOICE_FILE); } catch (e) { try { await storage.fs.stat(VOICE_CHOICE_FILE); } catch { return; } throw e; }
 }

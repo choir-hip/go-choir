@@ -6,7 +6,8 @@
 use Theme from "@choir/autoradio"
 use ModelsView from "./models-types.contract"
 use VoiceCards, VoiceCard from "@choir/autoradio"
-use Btn, ChoiceWord from "./ui.contract"
+use VoicePicker from "./settings-types.contract"
+use Btn, ChoiceWord, SelectMark from "./ui.contract"
 
 // One option of a job.
 component ModelRowFace
@@ -125,7 +126,28 @@ component ModelsVoiceOffer
             Btn(label=o.downloadLabel, primary=false, wide=true)
 
 // ---- Settings > Voice and models: the tab bar and one tab's body. Every tab draws the same row (ModelRowFace); the voices of the speaking tab are rows of the same shape.
-// testIds: mv-tabs, mv-tab-<id>, mv-body-<id>, mv-voice-<id>, mv-voice-name-<id>, mv-voice-line-<id>, mv-voice-test-<id>, mv-voice-use-<id>.
+// testIds: mv-tabs, mv-tab-<id>, mv-body-<id>, mv-voice-<id>, mv-voice-name-<id>, mv-voice-line-<id>, mv-voice-test-<id>, mv-voice-use-<id>, mv-voice-tap-<id>,
+//   settings-voice-section, settings-voice-<id>, settings-voice-message.
+
+// The ten speaking voices (voice-choice.ts, mesm-tts.ts): listening to Autoradio and documents. Selecting one saves it and plays a sample in that voice.
+component ReadingVoiceSection
+  inject
+    th: Theme
+    vpk: VoicePicker
+    vpkChoose: action
+  view
+    column testId="settings-voice-section" width="100%" gap=8 min-width=0 padding="14px 0px"
+      text "Speaking voice" role="heading" aria-level=2 font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
+      text "Tap a voice to select and hear a sample. Used by Autoradio and document reading." font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.muted
+      column role="radiogroup" aria-label="Speaking voice" width="100%" min-width=0
+        for v in vpk.rows key=v.id
+          button press=vpkChoose(v.id) testId=`settings-voice-${v.id}` role="radio" aria-checked=v.selected aria-label=`${v.label}, ${v.accent}` appearance="none" width="100%"
+            row width="100%" min-height=44 gap=12 align-items="center"
+              text v.label font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
+              text v.accent font-family=th.fontLabel font-size="-exact-footnote" color=th.muted flex=1 min-width=0
+              SelectMark(state=(v.selected ? "on" : "none"))
+      if vpk.message != ""
+        text vpk.message testId="settings-voice-message" role="status" font-family=th.fontLabel font-size="-exact-footnote" color=th.danger
 
 component ModelsTabBar
   inject
@@ -145,6 +167,7 @@ component VoiceRowFace
     th: Theme
     vcPick: action
     vcHear: action
+    vcTap: action
   props
     c: VoiceCard
   view
@@ -152,7 +175,8 @@ component VoiceRowFace
       column testId=`mv-voice-${c.id}` width="100%" box-sizing="border-box" gap=4 padding="12px 0px"
         row width="100%" gap=8 align-items="flex-start"
           column flex=1 min-width=0 gap=2
-            text c.name testId=`mv-voice-name-${c.id}` font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
+            button press=vcTap(c.id, c.selected) testId=`mv-voice-tap-${c.id}` appearance="none" align-self="flex-start" aria-label=(c.selected ? `Hear ${c.name} again` : `Use ${c.name} and hear a sample`)
+              text c.name testId=`mv-voice-name-${c.id}` role="heading" aria-level=3 font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
             text `${c.blurb} · ${c.sizeLabel}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
           text (c.playing ? "Playing" : c.selected ? "In use" : c.state == "ready" ? "On this phone" : c.state == "downloading" ? "Downloading" : "Not on this phone") testId=`mv-voice-line-${c.id}` font-family=th.fontLabel font-size="-exact-footnote" color=(c.selected or c.playing ? th.success : th.muted)
         if c.state == "downloading"

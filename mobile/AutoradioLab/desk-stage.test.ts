@@ -469,6 +469,18 @@ describe('S14-S18 interactive desktop windows', () => {
     expect(c).toContain('pan=deskResize(f.address, "se")');
     expect(c).toContain('desk-window-resize-e-${f.address}`');
     expect(c).toContain('maximized: bool');
+    // Streetlight controls (owner 2026-12-23): familiar red/amber/green circles on the left, no words, a 2-pane tile icon on the right.
+    expect(c).toContain('background-color=(focused ? "#FF5F57" : th.rule)');
+    expect(c).toContain('background-color=(focused ? "#FEBC2E" : th.rule)');
+    expect(c).toContain('background-color=(focused ? "#28C840" : th.rule)');
+    expect(c).toContain('border-radius=999');
+    expect(c).toContain('aria-label=`Close ${title}`');
+    expect(c).toContain('aria-label=`Minimize ${title}`');
+    expect(c).toContain('aria-label=(maximized ? `Restore ${title}` : `Maximize ${title}`)');
+    expect(c).toContain('aria-label=(tiled ? "Float the windows" : "Tile the windows")');
+    expect(c).toContain('width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)');
+    for (const word of ['Minimize', 'Maximize', 'Restore', 'Close', 'Tile', 'Float']) expect(c).not.toContain(`text "${word}"`);
+    expect(c).toMatch(/else\n\s+row width=22 height=40 align-items="center" justify-content="center" opacity=0\.35 aria-hidden=true/);
     // The owner's no-line rule: no 1px outline on window chrome; depth is the shadow over the paper2 title bar.
     expect(c).not.toContain('border-width=1');
     expect(c).not.toContain('border-style="solid"');

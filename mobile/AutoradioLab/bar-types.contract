@@ -1,6 +1,10 @@
 // The bar's shapes. Declared here and answered by `app.ts` (bar.ts: `barInfo`); they were the Swift package's (interface/spine.json `BarInfo`, source `barState`)
 // before the bar's page model moved to shared code. The native side hands over only the facts (`BarFacts`, interface/bar.json, source `barFacts`).
 
+// The web Autoradio playback speed (web-speed.ts), kept under app:/data/web-speed.json and wiped at sign-out.
+shape WebSpeed
+  speed: number
+
 shape BarInfo
   state: string
   text: string

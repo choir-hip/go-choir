@@ -214,11 +214,38 @@ describe('the player', () => {
       (globalThis as { setTimeout: typeof setTimeout }).setTimeout = realSetTimeout;
     }
   });
+  test('M11 the player passes the chosen speed to synth, clamps it, and forwards live setSpeed to the output', async () => {
+    const speeds: number[] = [];
+    const setSpeeds: number[] = [];
+    const out: MesmAudioOutput = {
+      write: () => undefined, drain: async () => undefined, pause: () => undefined, resume: () => undefined, stop: () => undefined,
+      setSpeed: (n) => { setSpeeds.push(n); },
+    };
+    let release!: (e: MesmEngine) => void;
+    const p = new MesmTtsPlayer({ load: () => new Promise<MesmEngine>((r) => { release = r; }), open: () => out });
+    const turn = p.play(two, 'heart', 1.5);
+    await Promise.resolve();
+    p.setSpeed(2.5);
+    expect(setSpeeds).toContain(2.5);
+    p.setSpeed(9); expect(setSpeeds[setSpeeds.length - 1]).toBe(3);
+    p.setSpeed(0.1); expect(setSpeeds[setSpeeds.length - 1]).toBe(0.5);
+    p.setSpeed(2.5);
+    release({ synth: async (_s, speed) => { speeds.push(speed ?? -1); return sound(1); } });
+    expect(await turn).toBe('ended');
+    expect(speeds).toEqual([2.5, 2.5]);
+    expect(setSpeeds[0]).toBe(1.5);
+    const defaults: number[] = [];
+    for (const s of [undefined, Number.NaN]) {
+      const q = new MesmTtsPlayer({ load: async () => ({ synth: async (_t, speed) => { defaults.push(speed ?? -1); return sound(1); } }), open: () => ({ ...out, setSpeed: undefined }) });
+      expect(await q.play('One.', 'heart', s)).toBe('ended');
+    }
+    expect(defaults).toEqual([1, 1]);
+  });
 });
 
 /** A fake deploy: every pinned asset answers with its own bytes; hashing is injected, so no real weights are needed. */
 function deploy(over: { missing?: string; corrupt?: string } = {}) {
-  const asked: string[] = [], imported: string[] = [], made: { which: string; model: string; wasm: string; ids?: number[] }[] = [];
+  const asked: string[] = [], imported: string[] = [], speeds: number[] = [], made: { which: string; model: string; wasm: string; ids?: number[] }[] = [];
   const text = (b: Uint8Array) => new TextDecoder().decode(b);
   const env = {
     wasm: true,
@@ -234,16 +261,16 @@ function deploy(over: { missing?: string; corrupt?: string } = {}) {
       if (url.endsWith('v3/paradee.mjs')) {
         return { loadParadee: async (o: { model: Uint8Array; wasm: Uint8Array }) => ({
           plan: async (t: string) => [{ ids: [0, t.length, 0] }, { ids: [0, 0] }],
-          engine: { synth: (ids: number[]) => { made.push({ which: 'heart', model: text(o.model), wasm: text(o.wasm), ids }); return sound(1); } },
+          engine: { synth: (ids: number[], speed: number) => { speeds.push(speed); made.push({ which: 'heart', model: text(o.model), wasm: text(o.wasm), ids }); return sound(1); } },
         }) };
       }
       return {
         relaxedSimdSupported: () => false,
-        createEngine: async (model: Uint8Array, o: { wasm: Uint8Array }) => ({ synth: (ids: number[]) => { made.push({ which: 'phonon', model: text(model), wasm: text(o.wasm), ids }); return sound(2); } }),
+        createEngine: async (model: Uint8Array, o: { wasm: Uint8Array }) => ({ synth: (ids: number[], speed: number) => { speeds.push(speed); made.push({ which: 'phonon', model: text(model), wasm: text(o.wasm), ids }); return sound(2); } }),
       };
     },
   };
-  return { env, asked, imported, made };
+  return { env, asked, imported, speeds, made };
 }
 
 describe('the browser loader', () => {
@@ -278,11 +305,23 @@ describe('the browser loader', () => {
     expect(err!.message).toContain('v3/engine/pdn.wasm');
     expect(d.imported).toEqual([]);
   });
+  test('M11 the browser loader passes the requested speed to the publisher engine (pitch-preserving rate)', async () => {
+    const d = deploy();
+    const e = await createWebMesmLoader(d.env)(resolveVoice('heart'));
+    await e.synth('Hi.', 1.5);
+    await e.synth('Hi.');
+    expect(d.speeds).toEqual([1.5, 1]);
+    const p = deploy();
+    const pe = await createWebMesmLoader(p.env)(resolveVoice('maeve'));
+    await pe.synth('Hi.', 2.5);
+    await pe.synth('Hi.', 9);
+    expect(p.speeds).toEqual([2.5, 3]);
+  });
 });
 
 /** A WebAudio stand-in that records where each buffer was scheduled and which context was constructed. */
 function fakeContext() {
-  const sources: { at: number; duration: number; stopped: boolean; disconnected: boolean; onended: null | (() => void) }[] = [];
+  const sources: { at: number; duration: number; bufferDuration: number; rate: number; stopped: boolean; disconnected: boolean; onended: null | (() => void) }[] = [];
   const log: string[] = [];
   const contexts: unknown[] = [];
   class Ctx {
@@ -290,9 +329,9 @@ function fakeContext() {
     constructor() { contexts.push(this); }
     createBuffer(_c: number, length: number, rate: number) { return { duration: length / rate, copyToChannel: () => undefined }; }
     createBufferSource() {
-      const rec = { at: 0, duration: 0, stopped: false, disconnected: false, get onended() { return s.onended; } };
-      const s = { buffer: null as null | { duration: number }, onended: null as null | (() => void), connect: () => undefined,
-        start: (at: number) => { rec.at = at; rec.duration = s.buffer!.duration; sources.push(rec); },
+      const rec = { at: 0, duration: 0, bufferDuration: 0, rate: 1, stopped: false, disconnected: false, get onended() { return s.onended; }, set onended(fn: null | (() => void)) { s.onended = fn; } };
+      const s = { buffer: null as null | { duration: number }, onended: null as null | (() => void), playbackRate: { value: 1 }, connect: () => undefined,
+        start: (at: number) => { rec.at = at; rec.bufferDuration = s.buffer!.duration; rec.rate = s.playbackRate.value; rec.duration = s.buffer!.duration / s.playbackRate.value; sources.push(rec); },
         stop: () => { rec.stopped = true; },
         disconnect: () => { rec.disconnected = true; } };
       return s;
@@ -362,5 +401,56 @@ describe('the browser audio', () => {
     expect(f.sources[3].duration).toBeCloseTo(0.5, 5);
     f.sources[2].onended!(); await tick(); expect(drained).toBe(false);
     f.sources[3].onended!(); await d1; expect(drained).toBe(true);
+  });
+  test('M12 setSpeed changes live playback rate at the exact sample offset and reschedules without gaps', async () => {
+    const f = fakeContext();
+    const o = createWebAudioOutput(f.Ctx as never)!;
+    const ctx = f.contexts[0] as { currentTime: number };
+    await o.write(new Float32Array(48000), 1);                                // 2.0 s synthesized at 1x
+    expect([f.sources[0].at, f.sources[0].duration, f.sources[0].rate]).toEqual([0, 2, 1]);
+    ctx.currentTime = 0.5;                                                    // 0.5 s played at 1x (12000 samples)
+    o.setSpeed!(2);
+    expect(f.sources[0].stopped).toBe(true);
+    expect(f.sources[0].onended).toBe(null);                                  // stop never triggers false completion
+    expect(f.sources.length).toBe(2);
+    expect(f.sources[1].at).toBeCloseTo(0.5, 5);
+    expect(f.sources[1].bufferDuration).toBeCloseTo(1.5, 5);                  // 1.5 s buffer left
+    expect(f.sources[1].rate).toBe(2);                                        // relative playbackRate new / synthSpeed
+    expect(f.sources[1].duration).toBeCloseTo(0.75, 5);                       // wall time at 2x
+    await o.write(new Float32Array(24000), 2);                                // next sentence synthesized at 2x
+    expect(f.sources[2].rate).toBe(1);                                        // natural pitch, no double speed
+    expect(f.sources[2].duration).toBeCloseTo(1, 5);
+    expect(f.sources[2].at).toBeCloseTo(1.25, 5);                             // back-to-back after the remaining chunk
+    ctx.currentTime = 1.25;
+    o.setSpeed!(1);
+    expect(f.sources[3].at).toBeCloseTo(1.25, 5);
+    expect(f.sources[3].rate).toBeCloseTo(0.5, 5);                            // 1x over a 2x-synthesized buffer: relative 0.5
+    expect(f.sources[3].bufferDuration).toBeCloseTo(1, 5);
+    expect(f.sources[3].duration).toBeCloseTo(2, 5);
+  });
+  test('M12 pause at 2x slices the played buffer by playbackRate and resumes at the same word', async () => {
+    const f = fakeContext();
+    const o = createWebAudioOutput(f.Ctx as never)!;
+    const ctx = f.contexts[0] as { currentTime: number };
+    await o.write(new Float32Array(48000), 1);                                // 2.0 s at 1x: 2.0 s wall
+    o.setSpeed!(2);                                                           // reschedules at 2x: 1.0 s wall
+    expect(f.sources[1].duration).toBeCloseTo(1, 5);
+    ctx.currentTime = 0.25;                                                   // 0.25 s wall at 2x = 0.5 s buffer = 12000 samples
+    o.pause();
+    expect(f.sources[1].stopped).toBe(true);
+    await o.write(new Float32Array(12000), 2);                                // written while paused
+    const drained = o.drain();
+    ctx.currentTime = 1.0;
+    o.resume();
+    expect(f.sources[2].at).toBeCloseTo(1.0, 5);
+    expect(f.sources[2].rate).toBe(2);
+    expect(f.sources[2].bufferDuration).toBeCloseTo(1.5, 5);                  // 1.5 s left, not 1.75 s
+    expect(f.sources[2].duration).toBeCloseTo(0.75, 5);
+    expect(f.sources[3].at).toBeCloseTo(1.75, 5);
+    expect(f.sources[3].rate).toBe(1);                                        // held chunk synthesized at 2x plays naturally
+    expect(f.sources[3].duration).toBeCloseTo(0.5, 5);
+    f.sources[2].onended!(); await tick();
+    f.sources[3].onended!(); await drained;
+    expect(f.sources.length).toBe(4);
   });
 });

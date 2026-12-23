@@ -1,0 +1,11 @@
+// Exact Web offers the Autoradio speed control (native-answers.ts TABLE.web answers radioSpeed; members-bar.contract
+// uses the shared web speed source) and starts at 1 times. The presets and live playback are covered by web-speed.test.ts,
+// deck-web.test.ts and mesm-tts.test.ts.
+test "S1 the web host offers the radio speed control and starts at 1 times"
+  clock data
+  clock settle
+  expect state inBrowser == true
+  expect state canSpeed == true
+  expect state speedShown == 1
+  expect state speedActive == 1
+  expect no failures

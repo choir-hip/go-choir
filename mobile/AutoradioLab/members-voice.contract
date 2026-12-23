@@ -12,6 +12,12 @@ members Autoradio
   // Test on a voice: its sample plays and nothing is chosen (Use is vcPick).
   action vcHear(id: string)
     send vcm = voiceHear(id=id)
+  // Tapping a voice row: an unselected voice is chosen and its sample plays (vcPick); an already-selected one plays its sample again (vcHear).
+  action vcTap(id: string, selected: bool)
+    if selected
+      vcHear(id)
+    else
+      vcPick(id)
   action vcStop
     send vcm = voiceStop()
   // First-run: the chosen voice stays; on to the interview.

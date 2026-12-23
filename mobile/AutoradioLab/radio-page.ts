@@ -12,12 +12,12 @@ import { relative } from './paper-model.ts';
 
 export type RadioFacts = {
   at: number; sheet: string; playing: boolean; sentence: string; progress: number;
-  ready: boolean; onAir: boolean; waiting: boolean; remoteAudio: boolean; remoteElapsed: number; spokenElapsed: number; spokenDuration: number; speed: number; remoteDuration: number; wants: boolean; message: string; notice: string; writing: boolean; dry: boolean;
+  ready: boolean; onAir: boolean; waiting: boolean; remoteAudio: boolean; remoteElapsed: number; spokenElapsed: number; spokenDuration: number; speed: number; webSpeed: boolean; remoteDuration: number; wants: boolean; message: string; notice: string; writing: boolean; dry: boolean;
   /** The title and route of the programme on air (the headline being read and the story it is); "" when none. */
   airTitle: string; airRoute: string; publishedAt: number; versionRoutes: string[]; versionNumbers: number[]; stale: string[]; takeTranscript: string; takeRecord: string; pipArt?: boolean;
 };
 export const EMPTY_FACTS: RadioFacts = {
-  at: 0, sheet: '', playing: false, sentence: '', progress: 0, ready: false, onAir: false, waiting: false, remoteAudio: false, remoteElapsed: 0, spokenElapsed: 0, spokenDuration: 0, speed: 1, remoteDuration: 0, wants: false, message: '', notice: '', writing: false, dry: false,
+  at: 0, sheet: '', playing: false, sentence: '', progress: 0, ready: false, onAir: false, waiting: false, remoteAudio: false, remoteElapsed: 0, spokenElapsed: 0, spokenDuration: 0, speed: 1, webSpeed: false, remoteDuration: 0, wants: false, message: '', notice: '', writing: false, dry: false,
   airTitle: '', airRoute: '', publishedAt: 0, versionRoutes: [], versionNumbers: [], stale: [], takeTranscript: '', takeRecord: '', pipArt: false,
 };
 
@@ -64,7 +64,8 @@ export function radioPage(rawFacts: unknown, rawBar: unknown, rawEntries: unknow
   const remote = f.remoteAudio === true, duration = num(f.remoteDuration), elapsed = num(f.remoteElapsed);
   const published = num(f.publishedAt);
   const takeTranscript = str(f.takeTranscript), takeRecord = str(f.takeRecord);
-  const speed = num(rawSpeed) > 0 ? num(rawSpeed) : (num(f.speed) > 0 ? num(f.speed) : 1);
+  // On Exact Web `ri.speedValue` comes from the static radioView substitute (1), while the facts carry the live web speed; native keeps rawSpeed first so a reset wins over stale facts.
+  const speed = f.webSpeed === true ? (num(f.speed) > 0 ? num(f.speed) : 1) : (num(rawSpeed) > 0 ? num(rawSpeed) : (num(f.speed) > 0 ? num(f.speed) : 1));
   return make({
     sheet: namedOnAir(readSheet(str(f.sheet)), str(f.airTitle), str(f.airRoute), remote),
     barState: b.state, heardWords: b.text,

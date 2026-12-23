@@ -19,7 +19,7 @@ import { nextGeneration } from './api.ts';
 import { WIPES, wipeAll, wipedPaths } from './account.ts';
 import {
   DEFAULT_VOICE_ID, VOICE_CHOICE_FILE, VOICES, loadVoiceChoice, resolveSpeakerVoice, resolveVoice, saveVoiceChoice, wipeVoiceChoice,
-  voicePickerChoose, voicePickerView,
+  voicePickerChoose, voicePickerView, voiceSampleLine,
 } from './voice-choice.ts';
 import { readFileSync } from 'node:fs';
 
@@ -166,15 +166,80 @@ describe('the Settings voice picker', () => {
     await wipeAll(m.storage, undefined, WIPES.filter((w) => w.name === 'voice-choice'));
     expect(chosen(await voicePickerView(m.storage))).toEqual(['heart']);
   });
-  test('V14 Settings draws the section and asks again after a choice or a sign-out', () => {
+  test('V14 Settings draws the web speaking voice section inside Voice and models (inBrowser only) and keeps native tabs off-web', () => {
     const read = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
-    const page = read('./settings.contract'), members = read('./members-settings.contract'), app = read('./app.ts');
-    expect(page).toContain('NavRow(address="settings:reading-voice"');
-    expect(page).toContain('testId="settings-voice-section"');
-    expect(page).toContain('testId=`settings-voice-${v.id}`');
-    expect(members).toContain('resource vpk = voicePicker(signedOutTick)');
+    const page = read('./settings.contract'), models = read('./models.contract'), members = read('./members-settings.contract'), app = read('./app.ts');
+    expect(page).not.toContain('settings-nav-reading-voice');
+    expect(page).toContain('NavRow(address="settings:voice", title="Voice and models", subtitle="Voices, hearing, and on-device models", testId="settings-nav-voice")');
+    expect(page).toMatch(/component VoiceScreen[\s\S]*if inBrowser\n\s+ReadingVoiceSection\(\)\n\s+else[\s\S]*ModelsTabBar\(\)\n\s+ModelsTabBody\(\)/);
+    expect(models).toContain('testId="settings-voice-section"');
+    expect(models).toContain('testId=`settings-voice-${v.id}`');
+    expect(models).toContain('component ReadingVoiceSection');
+    const tabBody = models.slice(models.indexOf('component ModelsTabBody'));
+    expect(tabBody).not.toContain('ReadingVoiceSection');
+    expect(tabBody).toContain('VoiceRows()');
+    expect(members).toContain('resource vpk = voicePicker(signedOutTick) when pg.top == "settings:voice" or pg.top == "settings:reading-voice"');
     expect(members).toContain('mutation vpkm as shape VoicePicker refreshes vpk');
     expect(app).toContain('voicePickerView(');
     expect(app).toContain('voicePickerChoose(');
+  });
+  test('V15 choosing a voice arms the preview before the write and plays the sample after saving, without waiting for audio', async () => {
+    const m = mem();
+    const events: string[] = [];
+    const write = m.fs.atomicWriteFile;
+    m.fs.atomicWriteFile = async (p, b) => { events.push('write'); await write(p, b); };
+    const plays: { id: string; text: string }[] = [];
+    let arms = 0;
+    const previewer = {
+      arm: () => { arms += 1; events.push('arm'); },
+      play: (v: { id: string }, text: string) => { events.push('play'); plays.push({ id: v.id, text }); return new Promise(() => undefined); },
+      stop: () => { events.push('stop'); },
+    };
+    const v = await voicePickerChoose('maeve', m.storage, previewer);
+    expect(events.slice(0, 3)).toEqual(['arm', 'write', 'play']);
+    expect(arms).toBe(1);
+    expect(plays).toEqual([{ id: 'maeve', text: "Hi, I'm Maeve. This is how Autoradio sounds with my voice." }]);
+    expect(plays[0].text).toBe(voiceSampleLine(VOICES.find((x) => x.id === 'maeve')!));
+    expect(v.message).toBe('');
+    expect(chosen(v)).toEqual(['maeve']);
+  });
+  test('V16 a failed save, an unknown id or a rapid earlier choice does not play the wrong sample', async () => {
+    const m = mem();
+    const plays: string[] = [];
+    const previewer = { arm: () => undefined, play: (v: { id: string }) => { plays.push(v.id); }, stop: () => undefined };
+    const unknown = await voicePickerChoose('nobody', m.storage, previewer);
+    expect(unknown.message).not.toBe('');
+    expect(plays).toEqual([]);
+    const write = m.fs.atomicWriteFile;
+    m.fs.atomicWriteFile = async () => { throw new Error('disk'); };
+    const failed = await voicePickerChoose('maeve', m.storage, previewer);
+    expect(failed.message).not.toBe('');
+    expect(plays).toEqual([]);
+    const n = mem();
+    const nwrite = n.fs.atomicWriteFile;
+    let delay = true;
+    n.fs.atomicWriteFile = async (p, b) => { if (delay) { delay = false; await new Promise((r) => setTimeout(r, 10)); } await nwrite(p, b); };
+    const rapid: string[] = [];
+    const rapidPreview = { arm: () => undefined, play: (v: { id: string }) => { rapid.push(v.id); }, stop: () => undefined };
+    const [, latest] = await Promise.all([voicePickerChoose('wren', n.storage, rapidPreview), voicePickerChoose('hugh', n.storage, rapidPreview)]);
+    expect(rapid).toEqual(['hugh']);
+    expect(chosen(latest)).toEqual(['hugh']);
+    void write;
+  });
+  test('V17 sign-out stops any running preview and resets to Heart', async () => {
+    const m = mem();
+    let stopped = 0;
+    const previewer = { arm: () => undefined, play: () => undefined, stop: () => { stopped += 1; } };
+    await voicePickerChoose('hugh', m.storage, previewer);
+    await wipeVoiceChoice(m.storage);
+    expect(stopped).toBeGreaterThan(0);
+    expect(chosen(await voicePickerView(m.storage))).toEqual(['heart']);
+  });
+  test('V18 sign-out stops the default previewer too', () => {
+    const read = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
+    const src = read('./voice-choice.ts');
+    expect(src).toContain('lastPreviewer.stop()');
+    expect(src).toContain('previewer.arm()');
+    expect(src).toContain('voiceSampleLine(v)');
   });
 });

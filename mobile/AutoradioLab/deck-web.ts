@@ -10,14 +10,16 @@
 import { DECK_HELD_MAX, NO_PLACE, type DeckEnd, type DeckEvent, type DeckItem, type DeckOp, type DeckPlace, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
 import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, resetSharedWebAudioForTest, unlockWebAudio as unlockAudioContext, webAudioAudible, type MesmOutcome, type MesmReport } from './mesm-tts.ts';
 import { currentVoiceId } from './voice-choice.ts';
+import { currentWebSpeed, snapWebSpeed } from './web-speed.ts';
 
 /** What the deck needs of a speech player: MesmTtsPlayer is one, a test passes a fake. */
 export type SpeechPlayer = {
-  play(text: string, voiceId: string): Promise<MesmOutcome>;
+  play(text: string, voiceId: string, speed?: number): Promise<MesmOutcome>;
   pause(): void;
   resume(): void;
   stop(): void;
   report(): MesmReport;
+  setSpeed?(speed: number): void;
 };
 
 /** What the deck needs of an HTML audio element: the browser's Audio is one, a test passes a fake. */
@@ -25,6 +27,7 @@ export type WebAudioElement = {
   src: string;
   currentTime: number;
   duration: number;
+  playbackRate?: number;
   ended?: boolean;
   preload?: string;
   play(): Promise<void> | void;
@@ -41,6 +44,8 @@ export type WebDeckDeps = {
   createAudio?: (url: string) => WebAudioElement | null;
   /** The listener's chosen voice id, read synchronously when a speech item starts (default currentVoiceId). */
   voice?: () => string;
+  /** The listener's playback speed, read when the deck is made (default currentWebSpeed). */
+  speed?: () => number;
   /** Milliseconds clock for speech elapsed time (tests pass a fake). */
   now?: () => number;
   /** Whether browser audio may start now (a user gesture unlocked the shared AudioContext). Default: true off a browser host, else the shared context is running. */
@@ -50,6 +55,10 @@ export type WebDeckDeps = {
 export type WebDeck = DeckPort & {
   /** The state as it is now, synchronously (effectiveDeckState reads this on each radio tick). */
   snapshot(): DeckState;
+  /** The playback speed now (0.5..3, default 1). */
+  speed(): number;
+  /** Change the playback speed now: speech changes rate at once, audio sets its element's playbackRate, and speech elapsed follows. */
+  setSpeed(speed: number): DeckState;
 };
 
 /** True only in a browser main thread that can play audio: Exact Web hides `window` from app code, so AudioContext is the capability
@@ -209,15 +218,35 @@ class WebDeckImpl implements WebDeck {
   private readonly voice: () => string;
   private readonly createAudio: (url: string) => WebAudioElement | null;
   private readonly audioReady: () => boolean;
+  private curSpeed: number;
 
   constructor(private readonly deps: WebDeckDeps) {
     this.now = deps.now ?? (() => Date.now());
     this.voice = deps.voice ?? currentVoiceId;
     this.createAudio = deps.createAudio ?? defaultCreateAudio;
     this.audioReady = deps.audioReady ?? defaultAudioReady;
+    this.curSpeed = snapWebSpeed((deps.speed ?? currentWebSpeed)());
   }
 
   absent(): boolean { return false; }
+
+  speed(): number { return this.curSpeed; }
+
+  setSpeed(speed: number): DeckState {
+    const next = snapWebSpeed(speed);
+    if (next === this.curSpeed) return this.snapshot();
+    const cur = this.current;
+    if (cur && this.why === 'playing' && cur.since !== null && cur.kind === 'speech') {
+      cur.elapsed = this.elapsedOf(cur);
+      cur.since = this.now();
+    }
+    this.curSpeed = next;
+    if (cur) {
+      if (cur.kind === 'audio' && cur.audio) { try { cur.audio.playbackRate = next; } catch { /* not settable */ } }
+      if (cur.kind === 'speech') { try { cur.speech?.setSpeed?.(next); } catch { /* gone */ } }
+    }
+    return this.snapshot();
+  }
 
   private player(): SpeechPlayer {
     if (this.deps.player) return this.deps.player;
@@ -240,7 +269,7 @@ class WebDeckImpl implements WebDeck {
       const t = Number(cur.audio.currentTime);
       if (Number.isFinite(t) && t >= 0) return t;
     }
-    const extra = cur.since !== null ? Math.max(0, (this.now() - cur.since) / 1000) : 0;
+    const extra = cur.since !== null ? Math.max(0, (this.now() - cur.since) / 1000) * this.curSpeed : 0;
     return cur.elapsed + extra;
   }
 
@@ -352,6 +381,7 @@ class WebDeckImpl implements WebDeck {
   /** Actually start the current item's media (after the audio gate) and journal its start. */
   private beginCurrent(cur: Current): void {
     if (this.current !== cur) return;
+    notifyBeforePlay();
     cur.pending = false;
     cur.since = this.now();
     this.why = 'playing';
@@ -366,7 +396,7 @@ class WebDeckImpl implements WebDeck {
     cur.speech = player;
     const voice = this.voice();
     let outcome: Promise<MesmOutcome>;
-    try { outcome = player.play(cur.item.paragraphs, voice); } catch (e) {
+    try { player.setSpeed?.(this.curSpeed); outcome = player.play(cur.item.paragraphs, voice, this.curSpeed); } catch (e) {
       this.endCurrent('failed', { rendered: false, seconds: 0, reason: reasonOf(e) || 'the voice could not start' }, true);
       return;
     }
@@ -406,6 +436,7 @@ class WebDeckImpl implements WebDeck {
     }
     cur.audio = el;
     try { el.preload = 'auto'; el.src = cur.item.url; } catch { /* a fake may not keep it */ }
+    try { el.playbackRate = this.curSpeed; } catch { /* not settable */ }
     const token = cur.token;
     const cleanups: (() => void)[] = [];
     const on = (type: string, fn: () => void): void => { cleanups.push(listen(el as WebAudioElement, type, () => {
@@ -429,6 +460,7 @@ class WebDeckImpl implements WebDeck {
     on('loadedmetadata', () => {
       const c = this.current;
       if (!c || c.token !== token) return;
+      try { if (el) el.playbackRate = this.curSpeed; } catch { /* not settable */ }
       try { if (c.startAt > 0 && el && Number(el.currentTime) === 0) el.currentTime = c.startAt; } catch { /* ignored */ }
     });
     cur.cleanup = () => { for (const f of cleanups) { try { f(); } catch { /* gone */ } } };
@@ -529,6 +561,7 @@ class WebDeckImpl implements WebDeck {
         }
         if (this.why !== 'playing') {
           if (!this.audioReady()) { this.why = 'paused_listener'; break; }
+          notifyBeforePlay();
           cur.since = this.now();
           if (cur.kind === 'speech') { try { cur.speech?.resume(); } catch { /* gone */ } }
           else {
@@ -615,6 +648,9 @@ class WebDeckImpl implements WebDeck {
     this.token += 1;
     if (this.current) this.stopMedia(this.current);
     try { this.speech?.stop(); } catch { /* gone */ }
+    this.curSpeed = 1;
+    try { this.deps.player?.setSpeed?.(1); } catch { /* gone */ }
+    try { this.speech?.setSpeed?.(1); } catch { /* gone */ }
     this.current = undefined;
     this.held = [];
     this.journal = [];
@@ -625,6 +661,15 @@ class WebDeckImpl implements WebDeck {
     this.lastHeard = false;
     return Promise.resolve(this.snapshot());
   }
+}
+
+const beforePlayHooks: (() => void)[] = [];
+/** Register a callback invoked before browser deck playback starts or resumes (e.g. to stop a voice demo so two voices never overlap). */
+export function onWebDeckStart(fn: () => void): void {
+  if (!beforePlayHooks.includes(fn)) beforePlayHooks.push(fn);
+}
+function notifyBeforePlay(): void {
+  for (const fn of beforePlayHooks) { try { fn(); } catch { /* ignored */ } }
 }
 
 /** A browser deck over the given seams (tests pass a fake player and audio element; the app takes the defaults). */

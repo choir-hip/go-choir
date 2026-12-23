@@ -63,6 +63,8 @@ import { choirTelemetry } from './choir-desk-telemetry.ts';
 import { fieldPaintForCite as fieldPaintForCiteOf } from './rothko-field.ts';
 import { deskHush, deskListen } from './desk-listen.ts';
 import { voicePickerChoose, voicePickerView } from './voice-choice.ts';
+import { currentWebSpeed, loadWebSpeed, saveWebSpeed, snapWebSpeed } from './web-speed.ts';
+import { isWebDeckHost, webDeck } from './deck-web.ts';
 
 // The app's data module: one line per source it answers, each in a module of its own (paper.ts, api.ts).
 // A source this file does not name is the Swift package's (the voice, and the pages not yet moved); a name is
@@ -164,6 +166,8 @@ fs.read app:/data/reprompt-cache.json
 fs.write app:/data/reprompt-cache.json
 fs.read app:/data/voice-choice.json
 fs.write app:/data/voice-choice.json
+fs.read app:/data/web-speed.json
+fs.write app:/data/web-speed.json
 sqlite.open app:/data/content.db`;
 
 // The sign-in's environment: the platform's passkey screen, the secret store of this answer, and a revoke for a key that is minted and not kept. The key passes through this data layer only.
@@ -216,9 +220,26 @@ const sources: Sources = {
   // Listen on a doc preview (desk-listen.ts): the answer stays open while it speaks; Stop is its own answer.
   choirDeskListen: ([ref, words], _s, storage) => deskListen(String(ref ?? ''), String(words ?? ''), storage as never),
   choirDeskHush: () => deskHush(),
-  // The reading voice (voice-choice.ts), chosen in Settings.
+  // The reading voice (voice-choice.ts), chosen in Settings; choosing it speaks a sample in that voice.
   voicePicker: ([_signedOut], _s, storage) => voicePickerView(storage as never),
   voicePickerSet: ([id], _s, storage) => voicePickerChoose(String(id ?? ''), storage as never),
+  // The web Autoradio playback speed (web-speed.ts): kept under app:/data, wiped at sign-out, and applied to the browser deck at once.
+  webSpeed: async ([_signedOut], _s, storage) => {
+    const speed = await loadWebSpeed(storage as never);
+    if (isWebDeckHost()) { try { webDeck().setSpeed(speed); } catch { /* no deck */ } }
+    return { speed };
+  },
+  webSpeedSet: async ([speed], _s, storage) => {
+    const before = currentWebSpeed();
+    const next = snapWebSpeed(Number(speed));
+    if (isWebDeckHost()) { try { webDeck().setSpeed(next); } catch { /* no deck */ } }
+    const saved = await saveWebSpeed(storage as never, next);
+    if (!saved) {
+      if (isWebDeckHost()) { try { webDeck().setSpeed(before); } catch { /* no deck */ } }
+      return { speed: before };
+    }
+    return { speed: next };
+  },
   // Send Diagnostic Report (telemetry-report.ts): the shared ring buffer + native strict MetricKit/AVAudioSession bridge,
   // uploaded to the signed-in listener's own computer at Reports/autoradio-diag-<stamp>.json; the status row reads the result.
   diagnosticSend: ([signedIn, appVersion, platform], _s, storage) => sendDiagnosticReport({ signedIn: signedIn === true, appVersion: String(appVersion ?? ''), platform: String(platform ?? '') }, storage as never),

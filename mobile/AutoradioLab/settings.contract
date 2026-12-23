@@ -3,8 +3,8 @@
 //   settings:appearance           themes as preview cards, light/dark/system, a theme from a Texture, the type and depth specimens
 //   settings:account              who am I, the device's key label, sign out
 //   settings:delete               delete the account: what goes, what stays, the 72 hours, then the passkey (account-delete.ts)
-//   settings:voice                voice and models: every model of every job, each downloaded, used, tested and removed from its own row (models.ts), and the voice cards
-//   settings:reading-voice        the voice pages read aloud in on the web: the ten of voice-choice.ts
+//   settings:voice                voice and models: on web, the ten speaking voices (voice-choice.ts); on phones, every model of every job (models.ts) and the native voice cards
+//   settings:reading-voice        an old bookmark: opens Voice and models
 //   settings:computer             status, Wake, Restart to update
 //   settings:learned              what the paper has learned, with Reset
 //   settings:about                app and server builds (commit rows: about.ts)
@@ -12,18 +12,17 @@
 //   settings-nav-<screen>, settings-back, settings-theme-doc, settings-theme-load,
 //   settings-theme-status, settings-theme-remove-<id>, settings-signout, settings-account-*, settings-delete-*,
 //   settings-choice-<setting>-<option>, settings-wake, settings-update, settings-computer-*, settings-learned-reset, settings-learned-row,
-//   settings-about-*, settings-voice-components, settings-nav-reading-voice, settings-voice-section, settings-voice-<id>, settings-voice-message,
+//   settings-about-*, settings-voice-components, settings-voice-section, settings-voice-<id>, settings-voice-message,
 //   settings-take-blocks, settings-take-blocks-empty, settings-take-block-<block_id>, take-unblock-<block_id>, settings-take-moderation (Blocked publishers, on the account screen: Apple Guideline 1.2).
 // Every colour, face, radius and shadow is a theme token (th.*, tx.*); a theme's own preview card paints from the card's data.
 use Theme, ThemeList, ThemeCard, ThemeExtras, LearnedInfo, ThemeCards, ChoirAuth, VoiceProfile from "@choir/autoradio"
 use SettingsAccount, AboutBuild, SettingsComputer, AboutInfo, DiagnosticStatus from "./settings-types.contract"
 use AccountView from "./account-state-types.contract"
-use VoicePicker from "./settings-types.contract"
 use TakesPageInfo from "./takes-types.contract"
 use DeleteView from "./account-types.contract"
-use ToolScroll, Card, Btn, SegmentedTrack, SegmentFace, SelectMark, PlainList, Breath, dyn from "./ui.contract"
+use ToolScroll, Card, Btn, SegmentedTrack, SegmentFace, PlainList, Breath, dyn from "./ui.contract"
 use SpecimenMedallion from "./ornament.contract"
-use ModelsTabBar, ModelsTabBody from "./models.contract"
+use ModelsTabBar, ModelsTabBody, ReadingVoiceSection from "./models.contract"
 use LearnCard from "./learn.contract"
 use SkeletonLine from "./transitions.contract"
 
@@ -42,7 +41,7 @@ component SettingsPage
     if screen == "voice"
       VoiceScreen()
     if screen == "reading-voice"
-      ReadingVoiceScreen()
+      VoiceScreen()
     if screen == "voiceprint"
       VoiceprintScreen()
     if screen == "computer"
@@ -241,8 +240,7 @@ component RootScreen
       SectionLabel(label="Listening")
       PlainList(testId="settings-card-listening")
         NavRow(address="onboarding:setup", title="Voice setup", subtitle="Download the voice models and check the microphone", testId="settings-setup-voice")
-        NavRow(address="settings:voice", title="Voice and models", subtitle="Every model: its size, download, test and removal", testId="settings-nav-voice")
-        NavRow(address="settings:reading-voice", title="Reading voice", subtitle="The voice that reads documents aloud on the web", testId="settings-nav-reading-voice")
+        NavRow(address="settings:voice", title="Voice and models", subtitle="Voices, hearing, and on-device models", testId="settings-nav-voice")
         // Lane autoradio-talk: the reader's voice, learned on this phone so the radio can tell you from a TV.
         column width="100%" box-sizing="border-box" padding="14px 16px" gap=8 align-items="flex-start" testId="settings-my-voice"
           text (voicep.learned ? "Your voice is learned" : (voicep.heard > 0 ? `Learning your voice: ${voicep.heard} of ${voicep.needed}` : "Your voice is not learned yet")) font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg testId="settings-voice-state"
@@ -448,36 +446,16 @@ component VoiceScreen
   inject
     th: Theme
     tx: ThemeExtras
+    inBrowser: bool
   view
     ToolScroll(id="settings")
       ScreenTitle(label="Voice and models", back=true)
-      text "One tab for each kind of model, the same row on every tab: what it is, its size, who made it, and where it stands. A model is fetched only when you press Download on its row; then Test it, make it the one in Use, or Remove it." testId="settings-voice-note" font-family=th.fontText font-size=dyn(tx.sizeBody) line-height=tx.lineBody color=th.fg
-      ModelsTabBar()
-      ModelsTabBody()
-
-// ---------------------------------------------------------------- reading voice
-
-// The voice a page reads aloud in on the web (voice-choice.ts, mesm-tts.ts). The radio's own voices are on "Voice and models".
-component ReadingVoiceScreen
-  inject
-    th: Theme
-    tx: ThemeExtras
-    vpk: VoicePicker
-    vpkChoose: action
-  view
-    ToolScroll(id="settings")
-      ScreenTitle(label="Reading voice", back=true)
-      column testId="settings-voice-section" width="100%" gap=8 min-width=0
-        text "For listening to Choir Desk documents in a web browser. The radio's voice is chosen in Voice and models." font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted
-        column role="radiogroup" aria-label="Reading voice" width="100%" min-width=0
-          for v in vpk.rows key=v.id
-            button press=vpkChoose(v.id) testId=`settings-voice-${v.id}` role="radio" aria-checked=v.selected aria-label=`${v.label}, ${v.accent}` appearance="none" width="100%"
-              row width="100%" min-height=44 gap=12 align-items="center"
-                text v.label font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
-                text v.accent font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted flex=1 min-width=0
-                SelectMark(state=(v.selected ? "on" : "none"))
-        if vpk.message != ""
-          text vpk.message testId="settings-voice-message" role="status" font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.danger
+      if inBrowser
+        ReadingVoiceSection()
+      else
+        text "One tab for each kind of model, the same row on every tab: what it is, its size, who made it, and where it stands. A model is fetched only when you press Download on its row; then Test it, make it the one in Use, or Remove it." testId="settings-voice-note" font-family=th.fontText font-size=dyn(tx.sizeBody) line-height=tx.lineBody color=th.fg
+        ModelsTabBar()
+        ModelsTabBody()
 
 // ---------------------------------------------------------------- your voice
 

@@ -64,6 +64,8 @@ describe('no line structures a page', () => {
     const bad: string[] = [];
     for (const f of contracts) for (const l of code(f)) {
       if (!/\b(th|t)\.rule\b/.test(l)) continue;
+      // The owner asked for streetlight window controls (2026-12-23): an unfocused 12pt close/minimize/maximize dot is th.rule in desk-stage.contract.
+      if (f.endsWith('desk-stage.contract') && l.includes('border-radius=999')) continue;
       if (!/\bheight=(3|4|6|10)\b/.test(l)) bad.push(`${f}: ${l.trim().slice(0, 120)}`);
     }
     expect(bad).toEqual([]);

@@ -16,8 +16,10 @@ shape RadioPageFacts
   remoteElapsed: number
   spokenElapsed: number
   // True 1.0x spoken duration estimate from the text handed to the deck (calibrated by measured block audio), and the live playback rate (0.5..3).
+  // webSpeed is true on a browser (no native module): the page prefers `speed` over the static radioView substitute.
   spokenDuration: number
   speed: number
+  webSpeed: bool
   remoteDuration: number
   wants: bool
   message: string

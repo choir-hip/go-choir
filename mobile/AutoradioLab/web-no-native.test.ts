@@ -64,8 +64,8 @@ describe('a host with no player', () => {
 });
 
 describe('what web offers', () => {
-  test('N4 no voice or player op on web; iPhone answers all', () => {
-    expect(nativeOps('web')).toEqual({ known: true, all: false, ops: [] });
+  test('N4 no voice or player op on web beyond the shared deck\'s radio speed; iPhone answers all', () => {
+    expect(nativeOps('web')).toEqual({ known: true, all: false, ops: ['radioSpeed'] });
     expect(nativeOps('ios')).toEqual({ known: true, all: true, ops: [] });
   });
 

@@ -13,8 +13,15 @@ const player = (): MesmTtsPlayer => (shared ??= new MesmTtsPlayer({ load: create
 /** Counts Listen and Stop presses, so a Stop that comes while the chosen voice is still being read is obeyed. */
 let asked = 0;
 
+const beforeListenHooks: (() => void)[] = [];
+/** Register a callback invoked before Choir Desk Listen starts (e.g. to stop a voice demo so two voices never overlap). */
+export function onDeskListenStart(fn: () => void): void {
+  if (!beforeListenHooks.includes(fn)) beforeListenHooks.push(fn);
+}
+
 export async function deskListen(ref: string, words: string, storage: Storage | undefined, p: MesmTtsPlayer = player()): Promise<ChoirListen> {
   unlockWebAudio();                                              // the browser AudioContext must resume inside this tap, before any await
+  for (const fn of beforeListenHooks) { try { fn(); } catch { /* ignored */ } }
   const turn = ++asked;
   p.stop();
   const voice = await loadVoiceChoice(storage);

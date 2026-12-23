@@ -3,10 +3,16 @@
 use radioView, radioSpeed from "@choir/autoradio"
 use RadioInfo, SettingsAck from "@choir/autoradio"
 use StackVp from "./ui.contract"
+use WebSpeed from "./bar-types.contract"
+
+fn speedFromText(s: string): number = match parseNumber(s) { case some(n) => min(max(n, 0.5), 3), case none => 1 }
 
 members Autoradio
   // The radio view: what plays, the block's sentences, the programme's items, the yield level, the talk mode.
   resource ri = radioView() as shape RadioInfo else empty()
+  // The web Autoradio speed (web-speed.ts): kept on the page and wiped at sign-out; the browser deck reads it synchronously.
+  resource wsp = webSpeed(signedOutTick) when inBrowser as shape WebSpeed else empty(speed=1)
+  mutation wspm as shape WebSpeed refreshes wsp, rpulse, rpfacts, rp
   mutation rm as shape RadioInfo
   mutation rm2 as shape SettingsAck refreshes rpulse
 
@@ -26,7 +32,12 @@ members Autoradio
   derive typing = barFocused and ask != ""
 
   action setSpeed(speed: string)
-    send rm = radioSpeed(speed=speed)
+    speedBase = inBrowser ? wsp.speed : ri.speedValue
+    speedLive = speedFromText(speed)
+    if inBrowser
+      send wspm = webSpeedSet(speed)
+    else
+      send rm = radioSpeed(speed=speed)
 
   // Next and previous STORY (the module answers with the new RadioInfo): the next in the list the story came from, the previous within its
   // first 3 seconds and otherwise the start of this one; in a programme the next and previous segment.
@@ -42,24 +53,34 @@ members Autoradio
   state speedLive = 0
   state speedBase = 0
   derive speedNow = speedLive > 0 and speedBase == ri.speedValue ? speedLive : ri.speedValue
-  derive speedShown = floor(speedNow * 20 + 0.5) / 20
-  derive speedPct = floor((speedNow - 0.5) / 2.5 * 100)
+  derive speedActive = inBrowser ? (speedLive > 0 and speedBase == wsp.speed ? speedLive : wsp.speed) : speedNow
+  derive speedShown = floor(speedActive * 20 + 0.5) / 20
+  derive speedPct = floor((speedActive - 0.5) / 2.5 * 100)
   action speedMove(dx: number, dy: number)
-    // Relative to what the control showed when the move began (speedNow follows speedBase, which this move re-bases).
-    let speedWas = speedNow
-    speedBase = ri.speedValue
+    // Relative to what the control showed when the move began (speedActive follows speedBase, which this move re-bases).
+    let speedWas = speedActive
+    speedBase = inBrowser ? wsp.speed : ri.speedValue
     speedLive = min(max(speedWas + dx / max(spVp.width - 250, 1) * 2.5, 0.5), 3)
   action speedEnd(vx: number, vy: number)
     if speedLive > 0
       let v = floor(speedLive * 20 + 0.5) / 20
       speedLive = v
-      send rm = radioSpeed(speed=`${v}`)
+      if inBrowser
+        send wspm = webSpeedSet(`${v}`)
+      else
+        send rm = radioSpeed(speed=`${v}`)
   action speedNudge(d: number)
-    let v = min(max(floor((speedNow + d) * 20 + 0.5) / 20, 0.5), 3)
-    speedBase = ri.speedValue
+    let v = min(max(floor((speedActive + d) * 20 + 0.5) / 20, 0.5), 3)
+    speedBase = inBrowser ? wsp.speed : ri.speedValue
     speedLive = v
-    send rm = radioSpeed(speed=`${v}`)
+    if inBrowser
+      send wspm = webSpeedSet(`${v}`)
+    else
+      send rm = radioSpeed(speed=`${v}`)
   action speedReset
-    speedBase = ri.speedValue
+    speedBase = inBrowser ? wsp.speed : ri.speedValue
     speedLive = 1
-    send rm = radioSpeed(speed="1")
+    if inBrowser
+      send wspm = webSpeedSet("1")
+    else
+      send rm = radioSpeed(speed="1")

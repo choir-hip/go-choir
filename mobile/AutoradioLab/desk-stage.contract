@@ -67,20 +67,28 @@ component DeskWindowChrome
     column testId=`desk-window-${f.address}` position="absolute" left=f.x top=f.y width=f.w height=f.h z-index=f.z
       border-radius=th.radiusCard
       background-color=th.paper box-shadow=(focused ? th.shadow3 : th.shadow2) overflow="hidden" min-width=0 box-sizing="border-box"
-      row testId=`desk-window-bar-${f.address}` width="100%" height=40 align-items="center" gap=4 padding="0px 6px 0px 0px" box-sizing="border-box"
+      row testId=`desk-window-bar-${f.address}` width="100%" height=40 align-items="center" gap=2 padding="0px 6px" box-sizing="border-box"
         background-color=th.paper2 pan=deskDrag(f.address) touch-action="none"
+        if isFixed(f.address) == false
+          button press=deskClose(f.address) testId=`desk-window-close-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=`Close ${title}`
+            row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
+              box width=12 height=12 border-radius=999 background-color=(focused ? "#FF5F57" : th.rule)
+        else
+          row width=22 height=40 align-items="center" justify-content="center" opacity=0.35 aria-hidden=true
+            box width=12 height=12 border-radius=999 background-color=th.rule
+        button press=deskMinimize(f.address) testId=`desk-window-minimize-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=`Minimize ${title}`
+          row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
+            box width=12 height=12 border-radius=999 background-color=(focused ? "#FEBC2E" : th.rule)
+        button press=deskMaximize(f.address) testId=`desk-window-maximize-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=(maximized ? `Restore ${title}` : `Maximize ${title}`)
+          row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
+            box width=12 height=12 border-radius=999 background-color=(focused ? "#28C840" : th.rule)
         button press=deskFocus(f.address) testId=`desk-window-focus-${f.address}` appearance="none" flex=1 min-width=0 height=40 aria-label=`Raise ${title}`
           row width="100%" height=40 align-items="center" padding="0px 10px" gap=6 min-width=0
             text title role="heading" aria-level=2 testId=`desk-window-title-${f.address}` font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1
-        button press=deskMinimize(f.address) testId=`desk-window-minimize-${f.address}` appearance="none" height=40 aria-label=`Minimize ${title}`
-          text "Minimize" font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
-        button press=deskMaximize(f.address) testId=`desk-window-maximize-${f.address}` appearance="none" height=40 aria-label=(maximized ? `Restore ${title}` : `Maximize ${title}`)
-          text (maximized ? "Restore" : "Maximize") font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
-        button press=deskTile testId=`desk-window-tile-${f.address}` appearance="none" height=40 aria-label=(tiled ? "Float the windows" : "Tile the windows")
-          text (tiled ? "Float" : "Tile") font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
-        if isFixed(f.address) == false
-          button press=deskClose(f.address) testId=`desk-window-close-${f.address}` appearance="none" height=40 aria-label=`Close ${title}`
-            text "Close" font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
+        button press=deskTile testId=`desk-window-tile-${f.address}` appearance="none" width=28 height=40 padding=0 aria-label=(tiled ? "Float the windows" : "Tile the windows")
+          row width=28 height=40 align-items="center" justify-content="center" gap=2 pointer-events="none"
+            box width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)
+            box width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)
       column testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch" background-color=th.paper
         column width="100%" flex=1 min-height=0 position="relative" inert=(focused == false) pointer-events=(focused ? "auto" : "none")
           children

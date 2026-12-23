@@ -69,10 +69,18 @@ A browser heap and a device's resident memory measure different things.
 
 - `mobile/AutoradioLab/voice-choice.ts`: the ten voices with their `gain_db` and
   join settings, and the listener's choice in `app:/data/voice-choice.json`
-  (removed at sign-out; anything unreadable is Heart).
+  (removed at sign-out; anything unreadable is Heart). Choosing a voice plays a
+  short sample in it through `voice-demo.ts` (and on native through `voicePick`).
 - `mobile/AutoradioLab/mesm-tts.ts`: sentence splitting, the publisher's joins and
   level rule, a player whose Stop discards stale audio, and a loader that fetches
   from `/mesm-tts/` only and checks every file against a pinned size and SHA-256.
+  Playback speed (0.5–3×) is passed to the engine's pitch-preserving `synth` rate;
+  live speed changes reschedule the shared AudioContext at the played sample
+  offset with the relative playback rate, and a 4 s lookahead (`AHEAD_S = 4`)
+  keeps transitions to natural pitch-preserved synthesis short. Measured against
+  the pinned WASM engine on 2026-12-23: `speed > 1` is faster; Phonon voices
+  (e.g. Miles) reach ~2.87× at setting 3×, while Heart tops out near ~2.17×
+  effective rate at setting 3× (1.83× at setting 2×, 0.50× at 0.5×).
 - `internal/proxy/mesm_tts.go`: the read-only `/mesm-tts/` route. It opens
   `PROXY_MESM_TTS_ROOT` (default `/var/www/go-choir/mesm-tts-current`) with
   `os.OpenRoot` and serves only the 27 paths in `MESM_ASSETS`, with exact media

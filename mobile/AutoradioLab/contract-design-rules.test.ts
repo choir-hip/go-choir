@@ -15,10 +15,14 @@ import { allElements, code, contracts, lab, numberAfter, radii, sizes, trim } fr
 const isRowRule = (l: string): boolean => l.includes('border-top-width=1 border-right-width=0 border-bottom-width=0');
 
 describe('design rules', () => {
+  // The owner asked for familiar streetlight window controls (2026-12-23): 12pt circles on desk-stage.contract's window chrome are
+  // the one deliberate circle; nothing else may be a capsule or bubble.
+  const trafficLight = (f: string, l: string): boolean => f === 'desk-stage.contract' && /width=12 height=12 border-radius=999/.test(l);
   test('R2 no contract draws a capsule', () => {
     const bad: string[] = []; let seen = 0;
     for (const f of contracts().filter((c) => c.name !== 'ui.contract')) f.lines.forEach((raw, n) => {
       const l = code(raw); seen++;
+      if (trafficLight(f.name, l)) return;
       if (l.includes('th.radiusPill')) bad.push(`${f.name}:${n + 1} uses th.radiusPill`);
       for (const v of radii(l)) if (v > 12) bad.push(`${f.name}:${n + 1} a radius above 12 (a capsule or a bubble)`);
     });
@@ -40,6 +44,7 @@ describe('design rules', () => {
     const bad: string[] = [];
     for (const f of contracts().filter((c) => c.name !== 'ui.contract')) f.lines.forEach((raw, n) => {
       const l = code(raw);
+      if (trafficLight(f.name, l)) return;
       if (l.includes('●') || l.includes('○')) bad.push(`${f.name}:${n + 1} a radio glyph`);
       const r = radii(l)[0]; const h = numberAfter(' height=', l);
       if (r === undefined || r <= 0 || h === undefined) return;
@@ -53,6 +58,7 @@ describe('design rules', () => {
     const bad: string[] = []; let elements = 0;
     for (const els of allElements()) for (const e of els) {
       elements++;
+      if (trafficLight(e.file, e.text)) continue;
       const rs = radii(e.text).filter((r) => r > 0);
       if (rs.length === 0) continue;
       const r = Math.max(...rs);

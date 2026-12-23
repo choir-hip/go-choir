@@ -7,6 +7,7 @@ import { authedText, authedToFile, getJSON, nativeLater, accountGeneration, reje
 import { effectiveDeckState, deckPort } from './deck-native.ts';
 import { unlockWebAudio } from './deck-web.ts';
 import { ensureVoiceChoice } from './voice-choice.ts';
+import { currentWebSpeed } from './web-speed.ts';
 import { refusedHere } from './refused.ts';
 import { RadioRuntime, NO_FACTS, type NativeFacts, type Resolvers } from './radio-runtime.ts';
 import { Writer, ASK_DEADLINE_MS, phoneOpening, PROGRAMME_PATH, frontFill } from './radio-writer.ts';
@@ -113,7 +114,7 @@ function placeStorage(s: Store | undefined): RunStorage | undefined {
 /** The native facts, over the app module's `radioFacts` op: the audio's own facts and the inbox of what native callers and the voice turn handed over. */
 async function readFacts(r: { inbox: string[] } & Partial<Radio>): Promise<NativeFacts> {
   const later = nativeLater();
-  if (!later) return NO_FACTS;
+  if (!later) return { ...NO_FACTS, speed: currentWebSpeed() };
   try {
     const o = obj(await later({ op: 'radioFacts' }));
     if (num(o.at) > 0) clock.ms = num(o.at);
@@ -909,9 +910,10 @@ export async function radioPageFacts(storage: Store | undefined, native: NativeR
     id: airEntry.id, kind: airEntry.kind, sourceRef: airEntry.source?.ref, sourceUrl: airEntry.source?.ref, privacy: airRaw.privacy,
     published: airEntry.kind === 'take' ? takePublished(airRaw, take) : undefined, image_url: airRaw.image_url, artworkUrl: r.rt.deckItemFor(airEntry.id)?.artwork,
   } }).artworkUrl !== '';
+  const webSpeed = !nativeLater();
   return {
     pipArt, at: clock.ms / 1000, sheet: sheetText(sheet), playing: v.playing, sentence: v.audio ? '' : now.sentence, progress: v.audio ? v.fraction : now.progress,
-    ready: r.rt.restored || sheet.entries.length > 0 || storage === undefined, onAir: r.rt.restored ? v.onAir : airEntry !== undefined, waiting: v.waiting, remoteAudio: r.rt.restored ? v.audio : (airEntry ? audioSpec(airEntry) !== undefined : false), remoteElapsed: v.elapsed, spokenElapsed: v.spokenElapsed, spokenDuration, speed: r.rt.speed(), remoteDuration: v.duration, wants: r.rt.director.wants, message: v.message, notice: v.notice, writing: v.writing, dry: v.dry,
+    ready: r.rt.restored || sheet.entries.length > 0 || storage === undefined, onAir: r.rt.restored ? v.onAir : airEntry !== undefined, waiting: v.waiting, remoteAudio: r.rt.restored ? v.audio : (airEntry ? audioSpec(airEntry) !== undefined : false), remoteElapsed: v.elapsed, spokenElapsed: v.spokenElapsed, spokenDuration, speed: webSpeed ? currentWebSpeed() : r.rt.speed(), webSpeed, remoteDuration: v.duration, wants: r.rt.director.wants, message: v.message, notice: v.notice, writing: v.writing, dry: v.dry,
     airTitle: prog.title, airRoute: route, publishedAt: published, versionRoutes: versions.map(([k]) => k), versionNumbers: versions.map(([, n]) => n),
     stale: r.rt.restored ? r.rt.store.ahead().filter((e) => r.rt.store.isStale(e)).map((e) => e.id) : [], takeTranscript: take?.transcript ?? '', takeRecord: take?.record?.summary ?? '',
   };

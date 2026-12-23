@@ -16,35 +16,38 @@ import { item, type DeckItem } from './deck.ts';
 import { createWebDeck, isWebDeckHost, setWebDeckForTest, unlockWebAudio, webDeck, type SpeechPlayer, type WebAudioElement } from './deck-web.ts';
 import { deckPort, effectiveDeckState } from './deck-native.ts';
 import { currentVoiceId, forgetVoiceChoice, saveVoiceChoice, wipeVoiceChoice } from './voice-choice.ts';
+import { forgetWebSpeed, saveWebSpeed } from './web-speed.ts';
 import { createWebAudioOutput, MesmTtsPlayer, resetSharedWebAudioForTest, type MesmOutcome, type MesmReport } from './mesm-tts.ts';
 import { radioMove, resetRadio } from './radio-bridge.ts';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function fakeSpeech() {
-  const calls: { text: string; voice: string }[] = [];
+  const calls: { text: string; voice: string; speed?: number }[] = [];
+  const setSpeeds: number[] = [];
   const log: string[] = [];
   let finish: ((o: MesmOutcome) => void) | undefined;
   let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
   const player: SpeechPlayer = {
-    play(text, voice) {
-      calls.push({ text, voice }); log.push('play');
+    play(text, voice, speed) {
+      calls.push({ text, voice, speed }); log.push('play');
       report = { ...report, playback: 'playing' };
       return new Promise<MesmOutcome>((r) => { finish = r; });
     },
     pause() { log.push('pause'); report = { ...report, playback: 'paused' }; },
     resume() { log.push('resume'); report = { ...report, playback: 'playing' }; },
     stop() { log.push('stop'); report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
+    setSpeed(speed) { setSpeeds.push(speed); },
     report: () => report,
   };
   return {
-    player, calls, log,
+    player, calls, setSpeeds, log,
     finish: (o: MesmOutcome = 'ended') => { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.(o); },
   };
 }
 
 class FakeAudio implements WebAudioElement {
-  src: string; currentTime = 0; duration = 0; ended = false; preload = '';
+  src: string; currentTime = 0; duration = 0; playbackRate = 1; ended = false; preload = '';
   played = 0; paused = 0; playResult: Promise<void> | void = undefined;
   private listeners = new Map<string, (() => void)[]>();
   constructor(url: string) { this.src = url; }
@@ -81,6 +84,7 @@ const originalAudioContext = globals.AudioContext;
 afterEach(() => {
   setWebDeckForTest(undefined);
   forgetVoiceChoice();
+  forgetWebSpeed();
   if (originalAudioContext === undefined) delete globals.AudioContext; else globals.AudioContext = originalAudioContext;
 });
 
@@ -547,5 +551,50 @@ describe('W8 browser audio unlock, shared context and pause races', () => {
     } finally {
       resetRadio();
     }
+  });
+});
+
+describe('W9 playback speed', () => {
+  test('speech starts at the saved web speed, passes it to play, scales elapsed, and live setSpeed keeps elapsed honest', async () => {
+    const m = mem();
+    expect(await saveWebSpeed(m.storage, 2)).toBe(true);
+    let now = 0;
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => now });
+    expect(deck.speed()).toBe(2);
+    await deck.play(speech('s1'));
+    expect(f.calls[0]).toMatchObject({ voice: 'heart', speed: 2 });
+    now += 1000;
+    expect((await deck.state()).seconds).toBeCloseTo(2, 2);
+    deck.setSpeed(1.5);
+    expect(deck.speed()).toBe(1.5);
+    expect(f.setSpeeds).toContain(1.5);
+    now += 1000;
+    expect((await deck.state()).seconds).toBeCloseTo(3.5, 2);
+    const paused = await deck.act('pause');
+    now += 5000;
+    expect((await deck.state()).seconds).toBeCloseTo(paused.seconds, 2);
+    await deck.wipe();
+    expect(deck.speed()).toBe(1);
+    expect(f.setSpeeds).toContain(1);
+  });
+  test('audio elements take playbackRate at start, loadedmetadata and live setSpeed; out-of-range speeds clamp', async () => {
+    const a = fakeAudio();
+    const deck = createWebDeck({ player: fakeSpeech().player, createAudio: a.createAudio, now: () => 0, speed: () => 1 });
+    await deck.play(audio('ep'));
+    const el = a.elements[0];
+    expect(el.playbackRate).toBe(1);
+    deck.setSpeed(1.25);
+    expect(el.playbackRate).toBe(1.25);
+    deck.setSpeed(9);
+    expect(deck.speed()).toBe(3);
+    expect(el.playbackRate).toBe(3);
+    el.emit('loadedmetadata');
+    expect(el.playbackRate).toBe(3);
+    deck.setSpeed(0.1);
+    expect(deck.speed()).toBe(0.5);
+    expect(el.playbackRate).toBe(0.5);
+    await deck.wipe();
+    expect(deck.speed()).toBe(1);
   });
 });

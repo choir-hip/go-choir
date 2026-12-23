@@ -308,4 +308,20 @@ describe('device-aware models', () => {
     const fresh = view({ ...f });
     expect(fresh.canStartSetup).toBe(true); expect(fresh.storageWarning).toBe(''); expect(fresh.deviceTierLabel).toBe('');
   });
+  test('M22 native ModelRowFace draws licence credits only when present and gates row actions on state', () => {
+    const { readFileSync } = require('node:fs');
+    const mc = readFileSync(new URL('./models.contract', import.meta.url), 'utf8');
+    const sc = readFileSync(new URL('./settings.contract', import.meta.url), 'utf8');
+    expect(mc).toContain('if o.credit != ""\n                text o.credit testId=`md-credit-${s.section}-${o.id}`');
+    expect(mc).toContain('if o.canDownload');
+    expect(mc).toContain('if o.canTest');
+    expect(mc).toContain('if o.canUse');
+    expect(mc).toContain('if o.canRemove');
+    expect(sc).toMatch(/component VoiceScreen[\s\S]*if inBrowser[\s\S]*else[\s\S]*ModelsTabBar\(\)\n\s+ModelsTabBody\(\)/);
+    // Data side: a row with credit preserves it verbatim; a row without credit has ""
+    const v = view();
+    expect(row(v, 'transcriber', 'ear-two').credit).toBe('Ear two by Example Lab, CC BY 4.0.');
+    expect(row(v, 'voice', 'zeta').credit).toBe('');
+    expect(row(v, 'voice', 'zeta')).toMatchObject({ line: 'Not downloaded', canDownload: true, canUse: false, canTest: false, canRemove: false });
+  });
 });

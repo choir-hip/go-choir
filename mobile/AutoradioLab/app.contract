@@ -497,6 +497,7 @@ component Autoradio
     vc
     vcPick
     vcHear
+    vcTap
     vcStop
     vcContinue
     // ---- lane 9: motion and the mark ----

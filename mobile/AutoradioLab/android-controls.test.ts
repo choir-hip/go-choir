@@ -1,5 +1,5 @@
 // A control whose native op the platform does not answer is not offered (owner's conservative default, 2026-11-28). The failure list, written before the change:
-//  K1 no native name is added (the interface has no `nativeAnswers`); the fact is the table in native-answers.ts: Android has a row and web has an empty one; ios, macos and unknown platforms answer everything.
+//  K1 no native name is added (the interface has no `nativeAnswers`); the fact is the table in native-answers.ts: Android has its row without radioSpeed, web has the one radioSpeed shared deck-web.ts answers, and ios, macos and unknown platforms answer everything.
 //  K2 the Android row equals Kotlin's `when` cases in `AutoradioModule.kt` exactly, and none of the four unanswered ops is in it; every iPhone interface name has a Swift handler (so "all" is true there).
 //  K3 shared code decides "answered" in ONE place (`opAnswered`, from the table by `hpg.platform`): no platform name, no `noNative`, no `if android` in the derives.
 //  K4 the speed row of the Autoradio page, the bar's microphone button, its Cancel, its Send, the placeholder and the line above the field, the mail page's "Summarise this thread" and the Texture list's "Make your edition"
@@ -77,6 +77,9 @@ describe('a control is offered only when its op is answered', () => {
     const a = nativeOps('android');
     expect(a.all).toBe(false);
     for (const never of ['radioSpeed', 'choirAsk', 'choirHandsFreeToggle', 'choirTalkCancel']) expect(a.ops).not.toContain(never);
+    const w = nativeOps('web');
+    expect(w).toEqual({ known: true, all: false, ops: ['radioSpeed'] });
+    for (const never of ['choirAsk', 'choirHandsFreeToggle', 'choirTalkCancel']) expect(w.ops).not.toContain(never);
     expect(spine).toContain('fn opAnswered(all: bool, ops: string[], name: string): bool = all or ops.indexOf(name) >= 0');
     expect(spine).toContain('resource nans = nativeOps(hpg.platform) as shape NativeOps else empty(known=false, all=false, ops=[])');
     expect(read('./app.ts')).toContain("nativeOps: ([platform]) => nativeOps(String(platform ?? '')),");
@@ -131,7 +134,7 @@ describe('a control is offered only when its op is answered', () => {
   test('K7 the platform not yet known offers nothing native; an unknown future platform answers all', () => {
     expect(nativeOps('')).toEqual({ known: false, all: false, ops: [] });
     expect(nativeOps('ios')).toEqual({ known: true, all: true, ops: [] });
-    expect(nativeOps('web')).toEqual({ known: true, all: false, ops: [] });      // no native module in a browser
+    expect(nativeOps('web')).toEqual({ known: true, all: false, ops: ['radioSpeed'] });      // no native module in a browser; the shared web deck answers speed
     expect(nativeOps('visionos')).toEqual({ known: true, all: true, ops: [] });
     const a = nativeOps('android');
     expect(a.known).toBe(true);

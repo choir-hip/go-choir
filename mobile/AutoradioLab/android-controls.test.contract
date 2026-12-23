@@ -1,14 +1,16 @@
 // A control whose op the platform does not answer is not offered (android-controls.test.ts has the failure list and the table). The harness cannot set `exactPage().platform` (`prefer` has no platform), so only
-// the host it is, "web", runs here: a platform with no row in native-answers.ts answers everything, so the bar is as it was (the iPhone's case too). The Android row is tested in android-controls.test.ts.
-test "A1 a host with no row answers every op: the bar is as it was"
+// the host it is, "web", runs here: a browser has the shared web deck's radio speed op only (no native voice controls), while a platform with no row answers everything (the iPhone's case). The Android row is tested in android-controls.test.ts.
+test "A1 the web host answers the radio speed op: no native voice controls, and a question stays in the field"
   clock data
-  expect tree has "bar-mic"
-  expect state canAsk == true
+  expect state opsKnown == true
   expect state canSpeed == true
-  expect state canHandsFree == true
+  expect state canAsk == false
+  expect state canHandsFree == false
+  expect tree missing "bar-mic"
   type "bar-field" "what is this"
+  expect state sendOffered == false
+  expect tree missing "bar-send"
+  // an address still opens in place (shared code), so Send is offered for it
+  type "bar-field" "choir.news"
   expect state sendOffered == true
   expect tree has "bar-send"
-  // focused, the voice button moves up into the tools strip; the field keeps the row
-  expect tree has "bar-tools"
-  expect tree has "bar-mic"
