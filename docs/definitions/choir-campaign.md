@@ -15,7 +15,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine across one shared hypergraph primitive. As of 2026-12-22 14:15Z: WM0/WM1/WM4/WM9 proved; the 7-day lane-CI clock on d@e scores after 2026-12-24T04:02:10Z. LIVE on origin/main: prominence front loop (`0253e6a3d`; 12/30 front stories with `prominence: 0.5` at 12:46Z, 0 `friedrich-merz` sweep errors, claim 20261222T0745Z true), Paper disk relief (`ae6e46e72`, disk effect unscored), Choir Desk v0 (`b5328d527`), and `cmd/choir` default-computer selection (`e1d4d29e8`). UPDATE 17:09Z: WM10 + TE1 landed solo (`bcca62ac9`, red) and a boot-time stall it introduced was fixed (`d0ae2c171`, `wm_newsroom_bootstrap` 10ms); both deployed, `LIVE PAPER HEALTH: OK`, 0 legacy `management_task` intake runs, 22/30 front stories with prominence. Restore flushes first, then fix duplicate stories and measure learning across desks.'
+    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine across one shared hypergraph primitive. As of 2026-12-22 14:15Z: WM0/WM1/WM4/WM9 proved; the 7-day lane-CI clock on d@e scores after 2026-12-24T04:02:10Z. LIVE on origin/main: prominence front loop (`0253e6a3d`; 12/30 front stories with `prominence: 0.5` at 12:46Z, 0 `friedrich-merz` sweep errors, claim 20261222T0745Z true), Paper disk relief (`ae6e46e72`, disk effect unscored), Choir Desk v0 (`b5328d527`), and `cmd/choir` default-computer selection (`e1d4d29e8`). UPDATE 17:09Z: WM10 + TE1 landed solo (`bcca62ac9`, red) and a boot-time stall it introduced was fixed (`d0ae2c171`, `wm_newsroom_bootstrap` 10ms); both deployed, `LIVE PAPER HEALTH: OK`, 0 legacy `management_task` intake runs, 22/30 front stories with prominence. UPDATE 2026-12-23 01:28Z (6d7410ff0): flushes restored (e2f03a868); duplicate-story prevention, version-churn control and empirical Research-gap odds are deployed (df56acf26, 23c71437b, 9ce406f95). Next: measure learning across desks and whether duplicates stop.'
   - id: K13
     path: docs/definitions/choir-exact3-simplex-local-autoradio-2026-12-19.md
     readiness: executable
@@ -81,7 +81,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'Delivery and Paper substrate (K23). Restore Capture Router progress first. Disk usage is 88.72%. Measure a sealed copy before moving cold data. Two of three unaided drill refreshes observed.'
+    note: 'Delivery and Paper substrate (K23). Routing restored; d@e refreshed unaided on six consecutive deploys. Disk 86.5% at 01:28Z on 2026-12-23, above the 85% warning. Next: measure the store by table on a sealed copy.'
   - id: K24
     path: docs/definitions/choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md
     readiness: executable
@@ -89,13 +89,13 @@ metamission:
     depends_on: [K19]
     note: Prove Exact authoring in Choir Desk first. Coordinate the live Paper cutover with K9 at S4.
 start:
-  captured_at: 2026-12-22T17:09Z
+  captured_at: 2026-12-23T01:28Z
   source:
-    canonical_ref: origin/main d0ae2c171
-    deploy_identity: 'staging and Paper VM d0ae2c171aad (scripts/check-live-paper-health 17:10Z: OK, persistent_disk 87.9% warning)'
+    canonical_ref: origin/main 6d7410ff0
+    deploy_identity: 'staging (Node B and Node A) and Paper VM 6d7410ff03a8 (scripts/check-live-paper-health 2026-12-23T01:28Z: OK, persistent_disk 86.5% warning)'
   what_is_true_now:
-  - 'LIVE on origin/main: Train 1 (`e67d355b4`: K23 Slice A `63ff976ce`, WM12 Slice A2 `03bb7ec31`, K22 TE2b `4d98d0f51`, TE2a), K23 Slice B (`526415f21`), WM10 + TE1 (`bcca62ac9`) and the boot-stall fix (`d0ae2c171`), on top of the morning''s prominence, disk relief, Choir Desk, story pictures, TE1, ring walk and `cmd/choir` work.'
-  - 'The cluster rollback baseline left 2026-12-07 (`8bc99ebd7491`) and advanced four times on 2026-12-22, to `d0ae2c171aad` (walk closed clean 17:12Z).'
+  - 'LIVE on origin/main 6d7410ff0: routing recovery and continuous vacuum, /exact/ with browser-cookie sessions and compressed payloads, signed-out story HTML, choir.telemetry.v0, empirical Research-gap odds, duplicate-story prevention, version-churn control with operator merge, the wide-web multi-window desktop, a ten-voice picker and the /mesm-tts/ voice files. Browser use of /exact/ and audible speech are not yet proved.'
+  - 'The cluster rollback baseline is 6d7410ff03a8 (ring-walk.json walk_status complete, r0_outcome clean).'
   - '4 to 5 of 30 live front stories serve a real File photo (4 at 17:10Z) and 22 of 30 carry prominence.'
   - 'Autoradio 1 v1.1 is on the App Store (2026-12-21).'
   - 'P0 Live Paper Health Gate is live (`d5516f593`): `scripts/check-live-paper-health` gates every deploy and feature wave.'
@@ -254,9 +254,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'Recover Paper delivery and reclaim disk space. Design desk learning alongside the 10–16× throughput target. Bring Exact Web and Choir Desk forward.'
-  source_ref: origin/main d0ae2c171
-  deploy_identity: 'staging and Paper VM d0ae2c171aad; rollback baseline d0ae2c171aad; Autoradio 1 v1.1 on the App Store.'
+  slice: 'Owner morning check of Exact Web; measure the Paper store; measure desk learning against useful publication throughput.'
+  source_ref: origin/main 6d7410ff0
+  deploy_identity: 'staging, Paper VM and rollback baseline 6d7410ff03a8; Autoradio 1 v1.1 on the App Store.'
   candidate:
     id: none
     state: none
@@ -281,11 +281,11 @@ now:
     evidence_ref: docs/big-picture.md
     owner_ratification_ref: owner rulings 2026-12-19, 2026-12-20, 2026-12-21, and 2026-12-22
   belief:
-    believed_state: 'The earlier healthy check missed a later Capture Router stall. The rollback baseline advanced, but disk pressure increased.'
-    main_uncertainty: 'How quickly routing recovers and which tables occupy the most space.'
-    next_observation: 'Check flushes under load and disk usage, including the 20:00Z reading for claim 20261222T0756Z.'
-  blocker_or_risk: 'Corroborated news waited over an hour. Disk usage reached 88.72%, with 768,990 wake rows.'
-  next_action: 'Prove live recovery before feature work, then follow the delivery and learning plans below.'
+    believed_state: 'Routing recovered, the rollback baseline follows completed walks and Exact Web is served on choir.news. Disk fell from 88.7% to 86.5% and is still above the warning line.'
+    main_uncertainty: 'Whether the browser app works by hand and by ear, and which tables occupy the most space.'
+    next_observation: 'The owner morning check, disk readings over a day, and the K9 lane-CI score after 2026-12-24T04:02:10Z.'
+  blocker_or_risk: 'Disk is above the 85% warning line. About 5,900 pre-cutover management intake captures and the duplicate Hokkaido pair wait for owner approval before anyone touches them.'
+  next_action: 'Run the health gate, take the owner check of /exact/, then measure the store.'
 receipts: []
 ---
 
@@ -356,16 +356,20 @@ Work that is being done and has a real next step, coordinated under the
 and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/universal-texture-agent-context-and-exact-bridge-2026-12-21.md).
 
 - **K23 (Level 0), Delivery and Paper substrate:**
-  [goal file](choir-delivery-and-paper-substrate-2026-12-22.md). Slices A and B
-  are live; the rollback baseline follows completed walks. The urgent work is to restore
-  routing and reduce the hot database from 99.46 GiB toward 20 GiB, with
-  10 GiB as a stretch goal. A third unaided drill refresh remains to prove.
+  [goal file](choir-delivery-and-paper-substrate-2026-12-22.md). Routing is
+  restored, the rollback baseline follows completed walks and `d@e` refreshes
+  unaided. Disk read 86.5% on December 23; measure the store and bring it
+  below 85%, then reduce the hot database toward 20 GiB, with 10 GiB as a
+  stretch goal.
 - **K9 (Level 0), World-Machine Learning Engine & One-System Consolidation:**
   [World-machine learning engine](choir-world-machine-learning-engine-2026-12-16.md).
   WM0/WM1/WM4/WM9 proved; 7-day lane-CI clock on d@e scores Dec 24. WM10's
   single Capture Router is live (`bcca62ac9`, boot fix `d0ae2c171`). Capture, Research,
   Texture and Management must learn together to deliver 10–16× more useful
   stories per hour. Count independent stories and material updates only.
+  Duplicate prevention (`df56acf26`), version-churn control (`23c71437b`) and
+  empirical Research-gap odds (`9ce406f95`) are deployed; their effect on
+  throughput is not yet measured.
 - **K16 (Level 2/4), Imagery and Automated Media Team:** [Image Corpus and Automated Media Team](choir-imagery-automated-media-team-2026-12-19.md).
   **Partly live (2026-12-22):** 4 to 5 of 30 front stories serve a real File
   photo from Wikimedia Commons (`78d8d7bd1`, `03bb7ec31`), none AI-generated.
@@ -455,15 +459,15 @@ can wait. The existing mission numbers below identify the work on hold.
 
 ## Next
 
-- **Immediate (2026-12-22):**
-  1. Restore Capture Router flushes and prove recovery with
-     `scripts/check-live-paper-health`. Reclaim disk space continuously.
-  2. Measure the restored database, fix duplicate stories and teach desks
-     from failed work. Compare useful stories per hour over full news cycles.
-  3. Bring forward [Exact Web](../design/choir-news-exact-wimp-lens-2026-12-21.md)
-     and [Choir Desk](../design/choir-desk-rlm-api-v0-2026-12-22.md). The desk
-     produces Textures for Autoradio playback and cited use in Autopaper.
-     Its Live tab also brings Choir-in-Choir telemetry to Autoradio 1.
+- **Immediate (2026-12-23):**
+  1. Owner morning check of [Exact Web](../design/choir-news-exact-wimp-lens-2026-12-21.md)
+     and [Choir Desk](../design/choir-desk-rlm-api-v0-2026-12-22.md): sign-in,
+     windows, the Live tab, document preview and the reading voice by ear
+     ([closing report](../reports/2026-12-23-overnight-campaign-closing-report.md)).
+  2. Owner decisions: clear the pre-cutover management intake captures on Paper
+     or not; merge the duplicate Hokkaido pair or not.
+  3. Measure the restored database and bring Paper below 85% disk. Compare
+     useful stories per hour over full news cycles.
 - **Rest of December (morning QA + App Store 1.2–1.5):**
   Owner QA pass on 1.1 PiP/YouTube fixes, 1.2 unfolding transclusion/chat,
   1.3 Takes/Magazine, and K21 O2–O4 cold onboarding; TestFlight 1.2 archive;

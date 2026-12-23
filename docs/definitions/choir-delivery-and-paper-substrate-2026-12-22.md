@@ -94,7 +94,7 @@ stations:
     class: red
     review: two seats
     depends_on: []
-    carrier: origin/main ae6e46e72 (deployed; disk effect not yet scored, claim 20261222T0756Z)
+    carrier: origin/main ae6e46e72 (deployed; its predicted disk effect scored false, claim 20261222T0756Z)
     status: landed
   - id: SA
     name: Objectgraph write conditions and capture retry
@@ -118,14 +118,14 @@ stations:
     class: red
     review: two seats
     depends_on: [PD, SB]
-    carrier: 'd@e refreshed unaided on 2 of 3 deploys (bcca62ac9, d0ae2c171); store composition not yet measured by table'
+    carrier: 'd@e half met: unaided on six consecutive deploys, aaca5015e through 6d7410ff0, and earlier on bcca62ac9 and d0ae2c171. Disk 86.6% at about 01:30Z on 2026-12-23, still above 85%; store composition not yet measured by table'
     status: working
 decisions_for_the_owner: []
 now:
   status: working
-  slice: 'Restore progress for corroborated news and reclaim disk space. Two of three unaided drill refreshes observed.'
-  source_ref: origin/main d0ae2c171
-  deploy_identity: 'staging and Paper VM d0ae2c171aad; LIVE PAPER HEALTH: OK with persistent_disk 87.9% warning (17:10Z); rollback baseline d0ae2c171aad (walk closed 17:12Z)'
+  slice: 'Delivery and routing are restored. What remains is disk: measure the store by table and bring Paper below 85%.'
+  source_ref: origin/main 6d7410ff0
+  deploy_identity: 'staging, Paper VM and rollback baseline 6d7410ff03a8 (ring-walk.json complete, R0 clean); LIVE PAPER HEALTH: OK with persistent_disk 86.5% warning (2026-12-23T01:28Z)'
   candidate:
     id: none
     state: none
@@ -137,26 +137,26 @@ now:
     id: K23-C1
     calibration_claim: 20261222T0756Z-paper-disk-relief-7d-carry-reclaims-run-memory
     claim: With the ring walk observing site computers, d@e settling its own route refusals and the Paper disk bounded, later feature landings keep a recent rollback target and do not stop on the delivery path or a disk P0.
-    test: Ring-walk baseline after each deploy, d@e across 3 deploys, and check-live-paper-health disk readings; the cited claim scores only the disk-relief half, and no claim is entered yet for the d@e half.
+    test: Ring-walk baseline after each deploy, d@e across 3 deploys, and check-live-paper-health disk readings; the cited claim scored only the disk-relief half (false), and no claim is entered for the d@e half.
     edge: missing_oracle
     delta_o: Store composition by table on the Paper VM, so disk growth is attributed before it is bounded.
     scope_if_supported: Node B and Node A delivery path and the Paper VM.
     status: testing
     evidence_refs:
-      - docs/problems/ring-walk-r0-skips-site-placed-dae-freezing-rollback-baseline-2026-12-22.md
-      - docs/problems/paper-actor-wake-outbox-backlog-and-slow-projection-scan-2026-12-22.md
+      - docs/problems/paper-capture-router-flush-stall-and-unbounded-load-2026-12-22.md
+      - docs/problems/paper-disk-growth-and-broken-wm-feedback-loops-2026-12-22.md
   decision:
-    what: 'Restore Paper health before expanding feature work. Follow the campaign ruling on Kobo, credits and desk learning.'
+    what: 'Keep the health gate ahead of feature work; measure the store before moving or bounding data.'
     kind: operational
     status: proposal
-    evidence_ref: docs/reports/2026-12-22-sprint-closing-world-engine-and-paper-report.md
+    evidence_ref: docs/reports/2026-12-23-overnight-campaign-closing-report.md
     owner_ratification_ref: none
   belief:
-    believed_state: 'The rollback baseline now follows completed walks, the capture-batch timeouts are gone, d@e has refreshed unaided twice, and the disk is still above the warning line. The refusal self-heal path itself has not been seen to fire live.'
-    main_uncertainty: 'How much space each table and index occupies and how much vacuum can return to the filesystem.'
-    next_observation: 'Measure completed flushes, oldest waiting event and filesystem usage. Check claim 20261222T0756Z at 20:00Z and count the next drill refresh.'
-  blocker_or_risk: 'Capture Router stalled. Disk is 88.72% used. Site rollback to an earlier release remains unavailable.'
-  next_action: 'Restore flushes and verify the live health gate, then measure continuous vacuum and inspect a restored snapshot.'
+    believed_state: 'Routing is restored, the rollback baseline follows completed walks and d@e refreshes unaided. Continuous vacuum and the primary-key lookup were followed by the disk falling from 88.7% to 86.5%; how much each contributed is not measured. The refusal self-heal path has still not been seen to fire live.'
+    main_uncertainty: 'How much space each table and index occupies and how much more vacuum can return to the filesystem.'
+    next_observation: 'Disk readings over a day of retirement, and dbstat on an isolated restore of a sealed snapshot.'
+  blocker_or_risk: 'Disk is above the 85% warning line. Site rollback to an earlier release remains unavailable.'
+  next_action: 'Measure the restored store by table, then bound or move the dominant one.'
 receipts:
   - id: SA-SB-landed
     boundary: implement
@@ -220,24 +220,25 @@ Run with `/goal docs/definitions/choir-delivery-and-paper-substrate-2026-12-22.m
   main run `51097842140`. After one operation from before this slice was
   cleared by hand, `d@e` refreshed unaided on `bcca62ac9` and `d0ae2c171`. The
   refusal path itself was not seen to fire.
-- **Paper disk relief (`ae6e46e72`).** Deployed and retiring about 118
-  `run_memory_retire_recorded` batches an hour; disk still 87.8 to 87.9% (claim
-  `20261222T0756Z`, open to 20:00Z).
+- **Paper disk relief (`ae6e46e72`).** Deployed and retiring, but on its own it
+  did not move the disk: it rose to 88.7% and claim `20261222T0756Z` settled
+  false.
 
-## Restore Paper delivery first (December 22)
+## Restored the same day (December 22)
 
-The earlier batch timeout fix and healthy reading did not establish continued
-progress. The event layer loaded 10,000 and 20,000 records without bounding
-work to the events at hand. Serial web searches for single-source events took
-up to 100 seconds each. Already corroborated news waited over an hour without
-a completed flush. Treat that as a critical outage even if the guest responds.
+The morning's healthy reading did not establish continued progress: captures
+kept arriving while the event layer and Capture Router stopped routing.
+`207fb20c0` armed the flush timer once, bounded the loads and hardened the
+health check, and its first boot still stalled (claim `20261222T1832Z`, false).
+`e2f03a868` replaced an unindexed membership scan, which held the router guard
+for over seven minutes, with a primary-key read. On `b1dca877d`, 21 minutes
+after boot, the check read 19 routing progress lines. `256391c14` runs vacuum
+between retirement batches; the disk read 86.5% at 01:28Z on December 23, down
+from 88.7%. `d@e` refreshed unaided on six consecutive deploys, `aaca5015e`
+through `6d7410ff0`, so the three-deploy check is met.
 
-Bound the event read and let ready news through independently of searches.
-The December 22 investigation reports a hardened health check for zero
-flushes with pending work. Confirm it on the deployed revision. Require
-`scripts/check-live-paper-health` to pass after deployment and after the
-minute-seven sweep, with completed flushes and declining age of waiting news.
-Count the third unaided `d@e` refresh separately.
+Keep requiring `scripts/check-live-paper-health` to pass after deployment and
+after the minute-seven sweep.
 
 ## Reduce the hot database fivefold, with tenfold as a stretch goal
 
@@ -246,7 +247,7 @@ files. The volume was **88.72% used**, only **1.61 GiB** below the 90% gate.
 Tape and raw captures already live outside the guest in Corpus and S3.
 Moving those again would leave the database untouched.
 
-1. **Continuous reclamation (in progress).** SQLite already has
+1. **Continuous reclamation (landed, `256391c14`; still measuring).** SQLite already has
    `auto_vacuum=INCREMENTAL`. Retirement freed 503 MiB inside the database,
    but vacuum waited behind backlog passes lasting 4.2 hours. Run bounded
    incremental steps throughout each pass. Measure actual file shrinkage

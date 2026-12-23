@@ -124,7 +124,8 @@ not released [6][CH].
    its own lane. Management's `choir.Delegate` still opens tasks for residuals.
    The legacy routers are still in the tree until WM11. On December 22,
    large event reads and serial searches for single-source events blocked
-   corroborated news for over an hour. Check completed flushes as well as
+   corroborated news for over an hour; a primary-key membership read
+   (`e2f03a868`) restored flushes the same day. Check completed flushes as well as
    guest health ([delivery mission](definitions/choir-delivery-and-paper-substrate-2026-12-22.md)).
 5. Texture, the sole writer of a story, writes a revision and ends the turn
    with Done, Wait, or a Cast to research [4][3].
@@ -180,7 +181,7 @@ story published [4] (different denominators). One window (20:30 to 00:00Z):
    included), never woken or refreshed by the walk, and a rollback cannot
    return it. On 2026-12-22 a walk with d@e (on node-a) completed and the
    rollback baseline moved from a 2026-12-07 release to `e1d4d29e8`, and by
-   17:12Z to `d0ae2c171` [K23].
+   01:28Z on 12-23 to `6d7410ff0` [K23].
 5. A `Ring-Expedite:` trailer or a touched protected path skips the soak
    floors; the guards stay [1][CL].
 6. Boot: a fresh marker (under 15 min) with the same work-state epoch
@@ -253,6 +254,8 @@ Not true, though a reader would assume it:
 On 2026-12-22 the Paper guest's `state.db` measured 99.46 GiB (94.7% of
 guest files). Its volume was 88.72% used, 1.61 GiB below the 90% gate.
 `actor_wake_outbox` held 768,990 rows. Their share of bytes is unknown.
+Vacuum now runs between retirement batches (`256391c14`); the volume read
+86.5% used at 01:28Z on 12-23, still above the 85% warning.
 
 Each computer has one `state.db`. Writes go through the appender
 (`internal/computerevent/appender.go`): pin the payload on the host,
@@ -544,8 +547,10 @@ then the desktop below it).
 A signed-out `GET /pub/texture/<slug>` is that shell with the story's canonical
 link, OpenGraph tags and a `<noscript>` copy of the article written into it
 (`internal/proxy/public_texture_page.go`). The Exact Web build has a static
-route at `/exact/` beside the desktop (`internal/proxy/exact_web.go`); nothing
-installs a build there yet.
+route at `/exact/` beside the desktop (`internal/proxy/exact_web.go`);
+`scripts/deploy-exact-web` installs a build there by hand, not on a platform
+deploy (the live one is from `b1dca877d`). The voice files are served under
+`/mesm-tts/` and installed the same way by `scripts/deploy-mesm-tts`.
 The proxy answers platform routes and forwards other `/api/*` to the
 owner's computer with identity headers it alone sets. The `choir` CLI
 (about 55 commands, also a stdio MCP server) drives the same API [7]. Since
