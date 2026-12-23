@@ -155,6 +155,9 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	// host files and published stories; neither reaches a computer.
 	s.HandleFunc("/exact", h.HandleExactWeb)
 	s.HandleFunc(exactWebPrefix, h.HandleExactWeb)
+	// Allowlisted Apache-2.0 mesm-tts voice assets from host disk beside
+	// /exact/; public read-only files, never reaches a computer.
+	s.HandleFunc(mesmTTSPrefix, h.HandleMesmTTS)
 	s.HandleFunc(publicTexturePrefix, h.HandlePublicTexturePage)
 	s.HandleFunc("/assets/", h.HandleComputerSurface)
 	s.HandleFunc("/", h.HandleComputerSurface)

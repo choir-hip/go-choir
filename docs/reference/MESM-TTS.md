@@ -2,12 +2,13 @@
 
 Standing: undecided | kind: wanted | settled-by: device measurements and a playback decision
 
-As of 2026-12-22, this is a candidate for immediate browser playback of
+As of 2026-12-23, this is a candidate for immediate browser playback of
 [Choir Desk Textures](../design/choir-desk-rlm-api-v0-2026-12-22.md).
-The shared code has a voice choice and a browser adapter (below), with no call
-site, no deployed assets and no device benchmark. Paper delivery,
-disk space, story clustering and Exact Web take priority over voice quality
-and multi-voice scripting.
+The shared code has a voice choice, a browser adapter and a Listen call site,
+the proxy serves the pinned assets read-only at `/mesm-tts/`, and
+`scripts/deploy-mesm-tts` installs or rolls them back; no live deployment or
+device benchmark has been proved. Paper delivery, disk space, story clustering
+and Exact Web take priority over voice quality and multi-voice scripting.
 
 ## What the publisher ships
 
@@ -72,10 +73,22 @@ A browser heap and a device's resident memory measure different things.
 - `mobile/AutoradioLab/mesm-tts.ts`: sentence splitting, the publisher's joins and
   level rule, a player whose Stop discards stale audio, and a loader that fetches
   from `/mesm-tts/` only and checks every file against a pinned size and SHA-256.
+- `internal/proxy/mesm_tts.go`: the read-only `/mesm-tts/` route. It opens
+  `PROXY_MESM_TTS_ROOT` (default `/var/www/go-choir/mesm-tts-current`) with
+  `os.OpenRoot` and serves only the 27 paths in `MESM_ASSETS`, with exact media
+  types, a SHA-256 `ETag` and `Cache-Control: public, max-age=86400`. Every
+  other path is 404 JSON `no-store`; it never reaches a computer.
+- `scripts/deploy-mesm-tts`: parses `MESM_REVISION` and `MESM_ASSETS` from
+  `mesm-tts.ts`, downloads and verifies the 27 files into a local cache (or
+  verifies `--dist`), and atomically deploys or rolls back
+  `mesm-tts-current`/`mesm-tts-previous` on the host under `flock`, checking
+  counts, sizes, SHA-256 sums and the live `/mesm-tts/` responses.
 
-The deploy to make is the publisher's `web/` folder at `/mesm-tts/` (`v3/`, `pv/`,
-`voices/`), with `LICENSE` and `NOTICE` beside them. The file list is
-`MESM_ASSETS`. Do not serve `web/espeak.mjs` or `kokoro-phonemize.mjs`.
+The deployed tree is the publisher's `web/` folder at `/mesm-tts/` (`v3/`, `pv/`,
+`voices/`), with `LICENSE` and `NOTICE` beside them, installed from the
+`MESM_ASSETS` list by `scripts/deploy-mesm-tts`. The proxy's allowlist serves
+only those 27 paths (fail-closed 404 for everything else), so
+`web/espeak.mjs` and `kokoro-phonemize.mjs` are never served.
 `voices.json` gives SHA-256 sums for `v3.pdn` and `v4.pdn` that differ from
 `web/v3/MANIFEST.json`; the file downloaded December 22 matched the manifest.
 

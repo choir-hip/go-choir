@@ -1,0 +1,1243 @@
+#!/usr/bin/env python3
+"""deploy-mesm-tts: install the 27 pinned Apache-2.0 mesm-tts voice assets as
+<root>/mesm-tts-current, or roll it back.
+
+  scripts/deploy-mesm-tts [--dry-run] [--dist DIR] [--cache DIR]
+                          [--host HOST] [--root DIR] [--url URL]
+  scripts/deploy-mesm-tts --fetch-only [--cache DIR] [--dry-run]
+  scripts/deploy-mesm-tts --verify-only [--url URL]
+  scripts/deploy-mesm-tts --rollback [--host HOST] [--root DIR] [--url URL] [--dry-run]
+  scripts/deploy-mesm-tts --selftest
+
+The single source of truth is mobile/AutoradioLab/mesm-tts.ts: its
+MESM_REVISION and the 27 MESM_ASSETS paths, byte sizes and SHA-256 sums are
+parsed on every run. Downloads map LICENSE and NOTICE to the repository root
+and the other 25 files to web/ at
+https://huggingface.co/mesmertech/mesm-tts/resolve/<revision>/...; the GPL
+files espeak.mjs and kokoro-phonemize.mjs are refused and never downloaded or
+staged.
+
+  --cache DIR         verified local cache (default ~/.cache/choir-mesm-tts/<revision>)
+  --dist DIR          already-staged directory to verify and deploy (no fetch)
+  --fetch-only        download and verify all 27 files into --cache; no SSH
+  --verify-only       run only the live route checks against --url
+  --dry-run           print the plan; fetch, touch no cache and touch no host
+  --host HOST         ssh host (default node-b)
+  --root DIR          remote root holding mesm-tts-current and mesm-tts-previous
+                      (default /var/www/go-choir)
+  --url URL           live site to check after deploy/rollback (default https://choir.news)
+
+The proxy (internal/proxy/mesm_tts.go) opens mesm-tts-current on every
+request from PROXY_MESM_TTS_ROOT, so the swap takes effect at once and no
+service restarts. Only mesm-tts-current, mesm-tts-previous, .mesm-tts-next.<id>,
+.mesm-tts-swap.<id> and .mesm-tts-lock under --root are written; frontend-current,
+exact-current and exact-previous are never touched. A remote flock serialises
+deploys and rollbacks. The swap is two renames: between them /mesm-tts/ can
+answer 404 for an instant. --rollback restores mesm-tts-previous; running it
+again undoes it. A failed live check after a swap exits 1 and leaves the new
+tree installed.
+
+Failure list (--selftest):
+  F1  parsing mesm-tts.ts gives revision 40a3b2aa... and 27 unique assets with
+      positive sizes and 64-hex SHA-256 sums (including the ten voices)
+  F2  a malformed revision, asset line, duplicate path or count other than 27
+      is refused
+  F3  the remote URL mapping puts LICENSE and NOTICE at the repo root and the
+      other 25 under web/; espeak.mjs and kokoro-phonemize.mjs are refused
+  F4  --dist verifies all 27 files and refuses missing, wrong-size and
+      wrong-hash files
+  F5  --dist refuses unexpected files (espeak.mjs, kokoro-phonemize.mjs,
+      dotfiles), unexpected directories and symlinks
+  F6  fetch into cache writes every mapped URL, refuses tampered bytes,
+      leaves a valid cache untouched and no partial cache behind, and refuses
+      to replace a non-directory or a cache dir holding foreign entries
+  F7  the default cache path is ~/.cache/choir-mesm-tts/<revision>
+  F8  --dry-run prints the swap plan and touches nothing local or remote
+  F9  a first swap installs 27 files with 0755 directories and 0644 files; no
+      mesm-tts-previous exists
+  F10 a later swap moves the old tree to mesm-tts-previous and replaces the
+      one before
+  F11 cut, empty, altered, short and extra-file uploads are refused and
+      mesm-tts-current is unchanged with no staging directory left
+  F12 a held flock lock refuses the swap and leaves the current tree unchanged
+  F13 rollback restores the previous tree; a second rollback undoes it;
+      absent, short, extra-file, symlinked and missing-path previous trees are
+      refused
+  F14 the live check reads LICENSE, v3/paradee.mjs, v3/engine/pdn.wasm,
+      v3/models/v3.pdn and espeak.mjs (404) and fails on a wrong status, type,
+      hash, ETag, cache header or 404 body
+  F15 --verify-only runs only the live checks and fails on a fault, without
+      parsing assets, fetching or touching a host
+  F16 the remote ssh command quoting survives a root with spaces, $(), quotes
+      and a multiline manifest (no ssh call is made)
+"""
+import argparse
+import fcntl
+import hashlib
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+
+DEFAULT_HOST = "node-b"
+DEFAULT_ROOT = "/var/www/go-choir"
+DEFAULT_URL = "https://choir.news"
+SOURCE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "mobile", "AutoradioLab", "mesm-tts.ts")
+REPO_URL = "https://huggingface.co/mesmertech/mesm-tts/resolve/%s/%s"
+ROOT_ASSETS = ("LICENSE", "NOTICE")
+EXPECTED_ASSETS = 27
+TIMEOUT = 30
+
+REVISION_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+PATH_RE = re.compile(r"^(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+$")
+FORBIDDEN = {"espeak.mjs", "kokoro-phonemize.mjs"}
+
+LIVE_CHECKS = (
+    ("LICENSE", "text/plain", 200),
+    ("v3/paradee.mjs", "text/javascript", 200),
+    ("v3/engine/pdn.wasm", "application/wasm", 200),
+    ("v3/models/v3.pdn", "application/octet-stream", 200),
+    ("espeak.mjs", None, 404),
+)
+
+
+class Refused(Exception):
+    """A verify, fetch, deploy, rollback or live check that did not pass."""
+
+
+@dataclass(frozen=True)
+class Asset:
+    path: str
+    bytes: int
+    sha256: str
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+# --- mesm-tts.ts, the single source of truth ---------------------------------
+
+def validate_asset(path, size, digest):
+    if not isinstance(path, str) or not PATH_RE.match(path):
+        raise Refused("asset path %r is not a plain relative path" % (path,))
+    for segment in path.split("/"):
+        if segment == "" or segment == "." or segment == ".." or segment.startswith("."):
+            raise Refused("asset path %r has a dot or empty segment" % path)
+    if path.rsplit("/", 1)[-1] in FORBIDDEN:
+        raise Refused("refusing forbidden GPL file %s" % path)
+    if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+        raise Refused("asset %s has an invalid size %r" % (path, size))
+    if not isinstance(digest, str) or not SHA_RE.match(digest):
+        raise Refused("asset %s has an invalid SHA-256 %r" % (path, digest))
+    return Asset(path, size, digest)
+
+
+def parse_assets_text(text):
+    match = re.search(r"export const MESM_REVISION = '([^']*)';", text)
+    if not match:
+        raise Refused("mesm-tts.ts has no MESM_REVISION")
+    revision = match.group(1)
+    if not REVISION_RE.match(revision):
+        raise Refused("MESM_REVISION %r is not a 40-hex revision" % revision)
+
+    assets = []
+    raw_assets = len(re.findall(r"\basset\((?!`)", text))
+    for match in re.finditer(r"\basset\('([^']*)',\s*(\d+),\s*'([^']*)'\)", text):
+        assets.append(validate_asset(match.group(1), int(match.group(2)), match.group(3)))
+    if raw_assets != len(assets):
+        raise Refused("mesm-tts.ts has a malformed asset(...) entry")
+
+    weight_def = re.search(r"const weights = \(id: string, sha256: string, bytes = (\d+)\)", text)
+    if not weight_def:
+        raise Refused("mesm-tts.ts has no weights(...) default byte size")
+    default_bytes = int(weight_def.group(1))
+    raw_weights = len(re.findall(r"\bweights\(", text))
+    weights = list(re.finditer(r"\bweights\('([^']*)',\s*'([^']*)'(?:,\s*(\d+))?\)", text))
+    if not weights or raw_weights != len(weights):
+        raise Refused("mesm-tts.ts has no or malformed weights(...) entries")
+    for match in weights:
+        voice, digest, explicit = match.group(1), match.group(2), match.group(3)
+        size = int(explicit) if explicit is not None else default_bytes
+        assets.append(validate_asset("voices/%s.pdn" % voice, size, digest))
+
+    if len(assets) != EXPECTED_ASSETS:
+        raise Refused("mesm-tts.ts lists %d assets, expected %d" % (len(assets), EXPECTED_ASSETS))
+    paths = [asset.path for asset in assets]
+    if len(set(paths)) != len(paths):
+        raise Refused("mesm-tts.ts lists a duplicate asset path")
+    return revision, sorted(assets, key=lambda asset: asset.path)
+
+
+def load_assets(path=SOURCE):
+    try:
+        with open(path, "r", encoding="utf-8") as source:
+            text = source.read()
+    except OSError as error:
+        raise Refused("cannot read %s: %s" % (path, error))
+    return parse_assets_text(text)
+
+
+def remote_url(revision, path):
+    if path.rsplit("/", 1)[-1] in FORBIDDEN:
+        raise Refused("refusing to fetch forbidden GPL file %s" % path)
+    parts = path.split("/")
+    if path.startswith("/") or ".." in parts or "." in parts or "" in parts or "\\" in path or "\x00" in path:
+        raise Refused("refusing unsafe asset path %r" % path)
+    if not REVISION_RE.match(revision):
+        raise Refused("revision %r is not a 40-hex revision" % revision)
+    if path in ROOT_ASSETS:
+        return REPO_URL % (revision, urllib.parse.quote(path, safe="/"))
+    return REPO_URL % (revision, "web/" + urllib.parse.quote(path, safe="/"))
+
+
+def manifest_text(assets):
+    return "\n".join("%s %d %s" % (asset.path, asset.bytes, asset.sha256)
+                     for asset in sorted(assets, key=lambda a: a.path))
+
+
+def default_cache_dir(revision, home=None):
+    if home is None:
+        home = os.path.expanduser("~")
+    return os.path.join(home, ".cache", "choir-mesm-tts", revision)
+
+
+# --- Local verification, fetching and packing --------------------------------
+
+def check_file(path, asset):
+    try:
+        info = os.lstat(path)
+    except OSError as error:
+        raise Refused("missing %s: %s" % (asset.path, error))
+    if stat.S_ISLNK(info.st_mode):
+        raise Refused("%s is a symlink" % asset.path)
+    if not stat.S_ISREG(info.st_mode):
+        raise Refused("%s is not a regular file" % asset.path)
+    if info.st_size != asset.bytes:
+        raise Refused("%s is %d bytes, expected %d" % (asset.path, info.st_size, asset.bytes))
+    digest = hashlib.sha256()
+    size = 0
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+            size += len(chunk)
+    if size != asset.bytes:
+        raise Refused("%s read %d bytes, expected %d" % (asset.path, size, asset.bytes))
+    if digest.hexdigest() != asset.sha256:
+        raise Refused("%s does not match its pinned SHA-256" % asset.path)
+
+
+def verify_dir(path, assets):
+    if not os.path.isdir(path) or os.path.islink(path):
+        raise Refused("%s is not a directory" % path)
+    expected = {asset.path: asset for asset in assets}
+    allowed_dirs = set()
+    for rel in expected:
+        parts = rel.split("/")[:-1]
+        for i in range(1, len(parts) + 1):
+            allowed_dirs.add("/".join(parts[:i]))
+    actual = {}
+
+    def fail(error):
+        raise Refused("cannot read %s: %s" % (path, error))
+
+    for folder, dirs, names in os.walk(path, onerror=fail, followlinks=False):
+        for name in dirs + names:
+            full = os.path.join(folder, name)
+            rel = os.path.relpath(full, path).replace(os.sep, "/")
+            info = os.lstat(full)
+            if stat.S_ISLNK(info.st_mode):
+                raise Refused("%s/%s is a symlink" % (path, rel))
+            if stat.S_ISDIR(info.st_mode):
+                if rel not in allowed_dirs:
+                    raise Refused("%s has unexpected directory %s" % (path, rel))
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise Refused("%s/%s is not a regular file" % (path, rel))
+            actual[rel] = full
+    missing = sorted(set(expected) - set(actual))
+    extra = sorted(set(actual) - set(expected))
+    if missing:
+        raise Refused("%s is missing %s" % (path, missing[0]))
+    if extra:
+        raise Refused("%s has unexpected file %s" % (path, extra[0]))
+    total = 0
+    for rel in sorted(expected):
+        check_file(actual[rel], expected[rel])
+        total += expected[rel].bytes
+    return total
+
+
+def download(url, dest):
+    request = urllib.request.Request(url, headers={"User-Agent": "deploy-mesm-tts"})
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
+            if answer.status != 200:
+                raise Refused("GET %s answered %s" % (url, answer.status))
+            with open(dest, "wb") as handle:
+                shutil.copyfileobj(answer, handle, 1 << 20)
+    except urllib.error.HTTPError as error:
+        raise Refused("GET %s answered %s" % (url, error.code))
+    except OSError as error:
+        raise Refused("GET %s failed: %s" % (url, error))
+
+
+def check_cache_replaceable(cache, assets):
+    """Refuse to replace a cache path holding anything we did not put there."""
+    if not os.path.lexists(cache):
+        return
+    info = os.lstat(cache)
+    if stat.S_ISLNK(info.st_mode):
+        raise Refused("refusing to replace cache %s: it is a symlink" % cache)
+    if not stat.S_ISDIR(info.st_mode):
+        raise Refused("refusing to replace cache %s: it is not a directory" % cache)
+    expected = {asset.path for asset in assets}
+    allowed_dirs = set()
+    for rel in expected:
+        parts = rel.split("/")[:-1]
+        for i in range(1, len(parts) + 1):
+            allowed_dirs.add("/".join(parts[:i]))
+
+    def fail(error):
+        raise Refused("cannot read cache %s: %s" % (cache, error))
+
+    for folder, dirs, names in os.walk(cache, onerror=fail, followlinks=False):
+        for name in dirs + names:
+            full = os.path.join(folder, name)
+            rel = os.path.relpath(full, cache).replace(os.sep, "/")
+            entry = os.lstat(full)
+            if stat.S_ISLNK(entry.st_mode):
+                raise Refused("refusing to replace cache %s: %s is a symlink" % (cache, rel))
+            if stat.S_ISDIR(entry.st_mode):
+                if rel not in allowed_dirs:
+                    raise Refused("refusing to replace cache %s: unexpected directory %s"
+                                  % (cache, rel))
+                continue
+            if not stat.S_ISREG(entry.st_mode) or rel not in expected:
+                raise Refused("refusing to replace cache %s: unexpected entry %s" % (cache, rel))
+
+
+def ensure_cache(cache, revision, assets, fetcher=None, force=False):
+    fetcher = fetcher or download
+    check_cache_replaceable(cache, assets)
+    if not force:
+        try:
+            return verify_dir(cache, assets)
+        except Refused:
+            pass
+    parent = os.path.dirname(os.path.abspath(cache))
+    os.makedirs(parent, exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix=".mesm-tts-fetch.", dir=parent)
+    backup = None
+    try:
+        for asset in sorted(assets, key=lambda a: a.path):
+            url = remote_url(revision, asset.path)
+            dest = os.path.join(tmp, *asset.path.split("/"))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            fetcher(url, dest)
+            try:
+                check_file(dest, asset)
+            except Refused as error:
+                raise Refused("download of %s failed verification: %s" % (asset.path, error))
+        total = verify_dir(tmp, assets)
+        if os.path.lexists(cache):
+            backup = "%s.old.%d.%s" % (cache, os.getpid(), os.urandom(4).hex())
+            os.rename(cache, backup)
+        try:
+            os.rename(tmp, cache)
+        except OSError:
+            if backup:
+                os.rename(backup, cache)
+                backup = None
+            raise
+        tmp = None
+        if backup:
+            if os.path.isdir(backup) and not os.path.islink(backup):
+                shutil.rmtree(backup, ignore_errors=True)
+            else:
+                os.remove(backup)
+        return total
+    finally:
+        if tmp and os.path.exists(tmp):
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def pack(dist, assets):
+    out = io.BytesIO()
+    folders = set()
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        for asset in sorted(assets, key=lambda a: a.path):
+            parts = asset.path.split("/")
+            for i in range(1, len(parts)):
+                folder = "/".join(parts[:i])
+                if folder not in folders:
+                    folders.add(folder)
+                    info = tarfile.TarInfo(folder)
+                    info.type, info.mode = tarfile.DIRTYPE, 0o755
+                    tar.addfile(info)
+            with open(os.path.join(dist, *parts), "rb") as handle:
+                data = handle.read()
+            info = tarfile.TarInfo(asset.path)
+            info.size, info.mode = len(data), 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+# --- Remote atomic swap ------------------------------------------------------
+
+SWAP = r'''
+set -eu
+umask 022
+root=$1 action=$2 id=$3 manifest=$4
+current=$root/mesm-tts-current
+previous=$root/mesm-tts-previous
+next=$root/.mesm-tts-next.$id
+aside=$root/.mesm-tts-swap.$id
+lock=$root/.mesm-tts-lock
+
+die() { echo "refused: $*" >&2; exit 1; }
+sha() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi | cut -d' ' -f1
+}
+regular() { [ -f "$1" ] && [ ! -L "$1" ]; }
+
+mkdir -p "$root"
+exec 9>"$lock"
+flock -n 9 || die "another deploy is running ($lock is held)"
+moved=""
+cleanup() {
+  if [ -n "$moved" ] && [ ! -e "$current" ] && [ -d "$moved" ]; then mv "$moved" "$current"; fi
+  rm -rf "$next"
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+
+expected_count=$(printf '%s\n' "$manifest" | grep -c . || true)
+[ "$expected_count" = 27 ] || die "the manifest names $expected_count assets, not 27"
+
+check_hashes() {
+  dir=$1
+  [ -d "$dir" ] && [ ! -L "$dir" ] || die "$dir is not a directory"
+  [ -z "$(find "$dir" ! -type f ! -type d)" ] || die "the tree holds a link or special file"
+  actual=$(find "$dir" -type f | wc -l | tr -d ' ')
+  [ "$actual" = 27 ] || die "the tree has $actual files, not 27"
+  while read -r path bytes sum; do
+    [ -n "$path" ] && [ -n "$bytes" ] && [ -n "$sum" ] || die "malformed manifest line"
+    f="$dir/$path"
+    regular "$f" || die "missing regular file: $path"
+    size=$(wc -c <"$f" | tr -d ' ')
+    [ "$size" = "$bytes" ] || die "wrong size for $path: $size, expected $bytes"
+    got=$(sha "$f")
+    [ "$got" = "$sum" ] || die "wrong sha256 for $path"
+  done <<EOF
+$manifest
+EOF
+}
+
+check_paths() {
+  dir=$1
+  [ -d "$dir" ] && [ ! -L "$dir" ] || die "$dir is not a directory"
+  [ -z "$(find "$dir" ! -type f ! -type d)" ] || die "the tree holds a link or special file"
+  actual=$(find "$dir" -type f | wc -l | tr -d ' ')
+  [ "$actual" = 27 ] || die "the tree has $actual files, not 27"
+  while read -r path bytes sum; do
+    [ -n "$path" ] || die "malformed manifest line"
+    f="$dir/$path"
+    regular "$f" || die "missing regular file: $path"
+    [ -s "$f" ] || die "empty file: $path"
+  done <<EOF
+$manifest
+EOF
+}
+
+if [ "$action" = deploy ]; then
+  mkdir "$next"
+  tar -xf - -C "$next" || die "the upload did not unpack"
+  check_hashes "$next"
+  find "$next" -type d -exec chmod 0755 {} +
+  find "$next" -type f -exec chmod 0644 {} +
+  rm -rf "$previous"
+  if [ -e "$current" ]; then moved=$previous; mv "$current" "$previous"; fi
+  mv "$next" "$current"
+  moved=""
+  echo "installed mesm-tts-current (27 assets)"
+else
+  [ -d "$previous" ] && [ ! -L "$previous" ] || die "there is no mesm-tts-previous to roll back to"
+  check_paths "$previous"
+  if [ -e "$current" ]; then moved=$aside; mv "$current" "$aside"; fi
+  mv "$previous" "$current"
+  if [ -n "$moved" ]; then mv "$aside" "$previous"; fi
+  moved=""
+  echo "rolled back mesm-tts-current to mesm-tts-previous (27 assets)"
+fi
+'''
+
+
+def remote_command(root, action, ident, manifest, host):
+    argv = ["sh", "-c", SWAP, "sh", root, action, ident, manifest]
+    if not host:
+        return argv
+    return ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", host,
+            " ".join(shlex.quote(part) for part in argv)]
+
+
+def run_remote(action, root, host, payload=b"", manifest=""):
+    ident = "%d-%s" % (os.getpid(), os.urandom(4).hex())
+    done = subprocess.run(remote_command(root, action, ident, manifest, host),
+                          input=payload, capture_output=True, timeout=600)
+    if done.returncode != 0:
+        why = done.stderr.decode("utf-8", "replace").strip() or "exit %d" % done.returncode
+        raise Refused("%s failed on %s: %s" % (action, host or root, why))
+    return done.stdout.decode("utf-8", "replace").strip()
+
+
+# --- Live check --------------------------------------------------------------
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def http_get(url, timeout=TIMEOUT):
+    opener = urllib.request.build_opener(NoRedirect)
+    if urllib.parse.urlsplit(url).hostname in ("127.0.0.1", "localhost"):
+        opener = urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(url, headers={
+        "Accept-Encoding": "identity", "User-Agent": "deploy-mesm-tts"})
+    try:
+        with opener.open(request, timeout=timeout) as answer:
+            return answer.status, answer.headers, answer.read()
+    except urllib.error.HTTPError as error:
+        try:
+            body = error.read()
+        except OSError:
+            body = b""
+        return error.code, error.headers, body
+    except OSError as error:
+        return None, {}, str(error).encode()
+
+
+def verify(url, manifest=None, getter=None, quiet=False):
+    getter = getter or http_get
+    base = url.rstrip("/")
+    pinned = {}
+    if manifest:
+        for line in manifest.splitlines():
+            parts = line.split()
+            if len(parts) == 3:
+                pinned[parts[0]] = (int(parts[1]), parts[2])
+    problems = []
+    for path, want_type, want_status in LIVE_CHECKS:
+        target = base + "/mesm-tts/" + path
+        status, headers, body = getter(target)
+        got_type = (headers.get("Content-Type") or "").split(";")[0].strip()
+        if not quiet:
+            note = "GET /mesm-tts/%s -> %s" % (path, status)
+            if got_type:
+                note += " %s" % got_type
+            print("  " + note)
+        if status != want_status:
+            detail = ""
+            if status not in (200, 201, 204, 304):
+                detail = " (%s)" % body.decode("utf-8", "replace")[:120]
+            problems.append("%s answered %s, not %s%s" % (path, status, want_status, detail))
+            continue
+        if headers.get("X-Content-Type-Options") != "nosniff":
+            problems.append("%s has no X-Content-Type-Options: nosniff" % path)
+        if want_status == 404:
+            try:
+                if json.loads(body.decode("utf-8")).get("error") != "not found":
+                    problems.append("%s 404 body is not {\"error\":\"not found\"}" % path)
+            except (ValueError, AttributeError, UnicodeDecodeError):
+                problems.append("%s 404 body is not JSON" % path)
+            cache = headers.get("Cache-Control") or ""
+            if "no-store" not in cache:
+                problems.append("%s 404 has Cache-Control %r, not no-store" % (path, cache))
+            continue
+        if want_type and got_type != want_type:
+            problems.append("%s has Content-Type %r, not %s" % (path, got_type, want_type))
+        cache = headers.get("Cache-Control") or ""
+        if "max-age=86400" not in cache:
+            problems.append("%s has Cache-Control %r, not public max-age=86400" % (path, cache))
+        if not headers.get("ETag"):
+            problems.append("%s has no ETag" % path)
+        if manifest and path in pinned:
+            want_bytes, want_sha = pinned[path]
+            if len(body) != want_bytes or sha256(body) != want_sha:
+                problems.append("%s does not match the deployed manifest" % path)
+    return problems
+
+
+# --- CLI ---------------------------------------------------------------------
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(prog="deploy-mesm-tts",
+                                     description=__doc__.split("\n\nFailure list")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--rollback", action="store_true")
+    mode.add_argument("--verify-only", action="store_true")
+    mode.add_argument("--fetch-only", action="store_true")
+    mode.add_argument("--selftest", action="store_true")
+    parser.add_argument("--dist", metavar="DIR")
+    parser.add_argument("--cache", metavar="DIR")
+    parser.add_argument("--host", default=DEFAULT_HOST)
+    parser.add_argument("--root", default=DEFAULT_ROOT)
+    parser.add_argument("--url", default=DEFAULT_URL)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    if args.dist and (args.fetch_only or args.rollback or args.verify_only or args.selftest):
+        parser.error("--dist is used only for a deploy")
+    if args.cache and (args.rollback or args.verify_only or args.selftest):
+        parser.error("--cache is not used by this mode")
+    args.root = args.root.rstrip("/")
+    if not args.root.startswith("/") or args.root == "":
+        parser.error("--root must be an absolute path")
+    if not args.host.strip():
+        parser.error("--host must not be empty")
+    if not args.url.startswith(("http://", "https://")):
+        parser.error("--url must be an http(s) URL")
+    if args.cache:
+        args.cache = os.path.expanduser(args.cache)
+    return args
+
+
+def print_plan(args):
+    print("swap plan on %s:%s (dry run, nothing touched):" % (args.host, args.root))
+    steps = [
+        "upload 27 files to .mesm-tts-next.<id>, check count, size and hashes, set 0755/0644",
+        "rm -rf mesm-tts-previous",
+        "mv mesm-tts-current mesm-tts-previous (if it exists)",
+        "mv .mesm-tts-next.<id> mesm-tts-current",
+    ]
+    for i, step in enumerate(steps, 1):
+        print("  %d. %s" % (i, step))
+    print("then check %s" % args.url)
+
+
+def run(args, getter=None):
+    getter = getter or http_get
+    if args.verify_only:
+        print("checking %s" % args.url)
+        problems = verify(args.url, None, getter)
+        if problems:
+            for problem in problems:
+                print("FAILED: " + problem, file=sys.stderr)
+            return 1
+        print("live check passed")
+        return 0
+
+    revision, assets = load_assets()
+    manifest = manifest_text(assets)
+
+    if args.fetch_only:
+        cache = args.cache or default_cache_dir(revision)
+        check_cache_replaceable(cache, assets)
+        if args.dry_run:
+            print("fetch plan for revision %s into %s (dry run, nothing touched):" % (revision, cache))
+            for asset in assets:
+                print("  %s" % remote_url(revision, asset.path))
+            return 0
+        total = ensure_cache(cache, revision, assets, force=True)
+        print("cached 27 assets, %d bytes at %s (revision %s)" % (total, cache, revision))
+        return 0
+
+    if args.rollback:
+        if args.dry_run:
+            print("rollback plan on %s:%s (dry run, nothing touched):" % (args.host, args.root))
+            steps = [
+                "refuse unless mesm-tts-previous holds 27 regular files at the pinned paths",
+                "mv mesm-tts-current .mesm-tts-swap.<id> (if it exists)",
+                "mv mesm-tts-previous mesm-tts-current",
+                "mv .mesm-tts-swap.<id> mesm-tts-previous",
+            ]
+            for i, step in enumerate(steps, 1):
+                print("  %d. %s" % (i, step))
+            print("then check %s" % args.url)
+            return 0
+        out = run_remote("rollback", args.root, args.host, b"", manifest)
+        print(out or "rolled back mesm-tts-current to mesm-tts-previous")
+        print("checking %s" % args.url)
+        problems = verify(args.url, None, getter)
+        if problems:
+            for problem in problems:
+                print("FAILED: " + problem, file=sys.stderr)
+            print("The rolled-back tree stays installed.", file=sys.stderr)
+            return 1
+        print("live check passed")
+        return 0
+
+    if args.dist:
+        total = verify_dir(args.dist, assets)
+        source = args.dist
+        print("staged dist %s: 27 assets, %d bytes, revision %s" % (source, total, revision))
+    else:
+        cache = args.cache or default_cache_dir(revision)
+        check_cache_replaceable(cache, assets)
+        if args.dry_run:
+            try:
+                total = verify_dir(cache, assets)
+                print("cached %s: 27 assets, %d bytes, revision %s" % (cache, total, revision))
+            except Refused:
+                print("will fetch 27 pinned assets for revision %s into %s (dry run, nothing fetched)"
+                      % (revision, cache))
+            print_plan(args)
+            return 0
+        total = ensure_cache(cache, revision, assets, force=False)
+        source = cache
+        print("staged cache %s: 27 assets, %d bytes, revision %s" % (source, total, revision))
+
+    if args.dry_run:
+        print_plan(args)
+        return 0
+
+    payload = pack(source, assets)
+    out = run_remote("deploy", args.root, args.host, payload, manifest)
+    print(out or "installed mesm-tts-current (27 assets)")
+    print("checking %s" % args.url)
+    problems = verify(args.url, manifest, getter)
+    if problems:
+        for problem in problems:
+            print("FAILED: " + problem, file=sys.stderr)
+        print("The new tree stays installed. To undo: scripts/deploy-mesm-tts --rollback"
+              " --host %s --root %s" % (shlex.quote(args.host), shlex.quote(args.root)), file=sys.stderr)
+        return 1
+    print("live check passed")
+    return 0
+
+
+# --- selftest ----------------------------------------------------------------
+
+def selftest():
+    script = os.path.abspath(__file__)
+    temp = tempfile.mkdtemp(prefix="deploy-mesm-tts-selftest.")
+    passed = []
+
+    def at(*parts):
+        return os.path.join(temp, *parts)
+
+    def cli(*args, env=None):
+        done = subprocess.run([sys.executable, "-I", script, *args],
+                              capture_output=True, text=True, env=env, timeout=120)
+        return done.returncode, done.stdout + done.stderr
+
+    def check(name, ok, detail=""):
+        if not ok:
+            raise AssertionError("%s\n%s" % (name, detail))
+        passed.append(name)
+        print("ok  " + name)
+
+    def read_bytes(*parts):
+        with open(at(*parts), "rb") as handle:
+            return handle.read()
+
+    def snapshot(path):
+        out = {}
+        for folder, dirs, names in os.walk(path):
+            for name in dirs + names:
+                full = os.path.join(folder, name)
+                info = os.lstat(full)
+                data = None
+                if stat.S_ISREG(info.st_mode):
+                    with open(full, "rb") as handle:
+                        data = handle.read()
+                out[os.path.relpath(full, path)] = (data, stat.S_IMODE(info.st_mode))
+        return out
+
+    def staging(root):
+        return sorted(name for name in os.listdir(root)
+                      if name.startswith((".mesm-tts-next", ".mesm-tts-swap")))
+
+    try:
+        revision, assets = load_assets()
+        asset_paths = {asset.path for asset in assets}
+        check("F1 parse pins revision and 27 unique assets",
+              revision == "40a3b2aa25ac9f1eea64b7ecb1da39891590820e"
+              and len(assets) == 27
+              and len(asset_paths) == 27
+              and all(asset.bytes > 0 and SHA_RE.match(asset.sha256) for asset in assets)
+              and all("voices/%s.pdn" % v in asset_paths
+                      for v in ("wren", "everly", "hadley", "miles", "trevor",
+                                "bryony", "maeve", "edwin", "hugh"))
+              and "espeak.mjs" not in asset_paths
+              and "kokoro-phonemize.mjs" not in asset_paths,
+              repr(revision))
+
+        with open(SOURCE, "r", encoding="utf-8") as handle:
+            source_text = handle.read()
+
+        def parse_refused(text):
+            try:
+                parse_assets_text(text)
+            except Refused:
+                return True
+            return False
+
+        malformed = {
+            "bad revision": source_text.replace(revision, "not-a-revision"),
+            "malformed size": source_text.replace("asset('LICENSE', 11358,", "asset('LICENSE', 11x58,"),
+            "malformed sha": source_text.replace(
+                "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", "xyz"),
+            "missing asset": re.sub(r"  asset\('LICENSE',[^\n]*\n", "", source_text, count=1),
+            "duplicate path": source_text.replace(
+                "asset('NOTICE', 1886, '1df35dd3f7517ba2932c6c56e837ed55c8bc59a4173966b341e95bc5d39c545d'),",
+                "asset('NOTICE', 1886, '1df35dd3f7517ba2932c6c56e837ed55c8bc59a4173966b341e95bc5d39c545d'),\n"
+                "  asset('NOTICE', 1886, '1df35dd3f7517ba2932c6c56e837ed55c8bc59a4173966b341e95bc5d39c545d'),"),
+            "extra asset": source_text.replace(
+                "asset('v3/models/v3.pdn', 929992,",
+                "asset('v3/models/v4.pdn', 929992, 'b851978ac240b355025d6d5279e84a2c96d3e1c052eec6d5bac17241ec8e91a0'),\n"
+                "  asset('v3/models/v3.pdn', 929992,"),
+        }
+        check("F2 malformed source and wrong count are refused",
+              all(parse_refused(text) for text in malformed.values()),
+              str([k for k, t in malformed.items() if not parse_refused(t)]))
+
+        base = "https://huggingface.co/mesmertech/mesm-tts/resolve/%s" % revision
+
+        def url_refused(path):
+            try:
+                remote_url(revision, path)
+            except Refused:
+                return True
+            return False
+
+        check("F3 remote URL mapping and forbidden GPL files",
+              remote_url(revision, "LICENSE") == base + "/LICENSE"
+              and remote_url(revision, "NOTICE") == base + "/NOTICE"
+              and remote_url(revision, "v3/paradee.mjs") == base + "/web/v3/paradee.mjs"
+              and remote_url(revision, "voices/wren.pdn") == base + "/web/voices/wren.pdn"
+              and all(url_refused(path) for path in (
+                  "espeak.mjs", "kokoro-phonemize.mjs", "web/espeak.mjs", "v3/../espeak.mjs",
+                  "/LICENSE", "v3\\paradee.mjs", "v3/\x00x")))
+
+        paths = [asset.path for asset in assets]
+
+        def make_bodies(tag):
+            bodies = {}
+            for i, path in enumerate(paths):
+                bodies[path] = ("%s:%s:%d" % (tag, path, i)).encode()
+            syn = [Asset(path, len(bodies[path]), sha256(bodies[path])) for path in paths]
+            return syn, bodies
+
+        def write_tree(path, bodies):
+            os.makedirs(path)
+            for rel, data in bodies.items():
+                full = os.path.join(path, *rel.split("/"))
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "wb") as handle:
+                    handle.write(data)
+
+        syn1, bodies1 = make_bodies("one")
+        syn2, bodies2 = make_bodies("two")
+        syn3, bodies3 = make_bodies("three")
+        write_tree(at("dist1"), bodies1)
+        write_tree(at("dist2"), bodies2)
+        write_tree(at("dist3"), bodies3)
+
+        check("F4 --dist verifies all 27 files",
+              verify_dir(at("dist1"), syn1) == sum(asset.bytes for asset in syn1))
+        bad_cases = {}
+        missing = dict(bodies1)
+        missing.pop("LICENSE")
+        write_tree(at("bad-missing"), missing)
+        bad_cases["missing"] = at("bad-missing")
+        short = dict(bodies1)
+        short["LICENSE"] = short["LICENSE"][:-1]
+        write_tree(at("bad-short"), short)
+        bad_cases["wrong-size"] = at("bad-short")
+        altered = dict(bodies1)
+        data = altered["LICENSE"]
+        altered["LICENSE"] = data[:-1] + bytes([data[-1] ^ 1])
+        write_tree(at("bad-hash"), altered)
+        bad_cases["wrong-hash"] = at("bad-hash")
+        for label, path in bad_cases.items():
+            try:
+                verify_dir(path, syn1)
+                ok = False
+            except Refused:
+                ok = True
+            check("F4 %s file is refused" % label, ok)
+
+        extra_cases = {}
+        for label, name in (("espeak.mjs", "espeak.mjs"),
+                            ("kokoro-phonemize.mjs", "kokoro-phonemize.mjs"),
+                            ("dotfile", ".DS_Store")):
+            bodies = dict(bodies1)
+            bodies[name] = b"junk"
+            folder = at("extra-" + label.replace(".", "-"))
+            write_tree(folder, bodies)
+            extra_cases[label] = folder
+        write_tree(at("extra-dir"), bodies1)
+        os.makedirs(at("extra-dir", "unexpected"), exist_ok=True)
+        extra_cases["unexpected directory"] = at("extra-dir")
+        for label, path in extra_cases.items():
+            try:
+                verify_dir(path, syn1)
+                ok = False
+            except Refused:
+                ok = True
+            check("F5 extra %s is refused" % label, ok)
+        write_tree(at("symlink-tree"), bodies1)
+        os.remove(at("symlink-tree", "NOTICE"))
+        os.symlink(at("dist1", "LICENSE"), at("symlink-tree", "NOTICE"))
+        try:
+            verify_dir(at("symlink-tree"), syn1)
+            symlink_ok = False
+        except Refused:
+            symlink_ok = True
+        os.symlink(at("dist1"), at("symlink-root"))
+        try:
+            verify_dir(at("symlink-root"), syn1)
+            symlink_root_ok = False
+        except Refused:
+            symlink_root_ok = True
+        check("F5 symlinks are refused", symlink_ok and symlink_root_ok,
+              "file=%s root=%s" % (symlink_ok, symlink_root_ok))
+
+        url_bodies = {remote_url(revision, asset.path): bodies1[asset.path] for asset in syn1}
+        seen_urls = []
+
+        def good_fetcher(url, dest):
+            seen_urls.append(url)
+            with open(dest, "wb") as handle:
+                handle.write(url_bodies[url])
+
+        cache = at("cache")
+        total = ensure_cache(cache, revision, syn1, fetcher=good_fetcher, force=True)
+        check("F6 fetch writes all 27 mapped URLs into cache",
+              total == sum(asset.bytes for asset in syn1) and len(seen_urls) == 27
+              and base + "/LICENSE" in seen_urls and base + "/NOTICE" in seen_urls
+              and base + "/web/v3/paradee.mjs" in seen_urls
+              and base + "/web/voices/hugh.pdn" in seen_urls
+              and verify_dir(cache, syn1) == total,
+              "%d urls" % len(seen_urls))
+
+        def bad_fetcher(url, dest):
+            with open(dest, "wb") as handle:
+                handle.write(b"tampered bytes")
+
+        bad_cache = at("bad-cache")
+        try:
+            ensure_cache(bad_cache, revision, syn1, fetcher=bad_fetcher, force=True)
+            refused_bad = False
+        except Refused:
+            refused_bad = True
+        try:
+            ensure_cache(cache, revision, syn1, fetcher=bad_fetcher, force=True)
+            refused_replace = False
+        except Refused:
+            refused_replace = True
+        leftovers = [n for n in os.listdir(temp) if n.startswith(".mesm-tts-fetch.")]
+        check("F6 tampered fetch is refused and keeps a valid cache",
+              refused_bad and refused_replace and not os.path.exists(bad_cache)
+              and verify_dir(cache, syn1) == sum(asset.bytes for asset in syn1) and leftovers == [],
+              "bad=%s replace=%s leftovers=%r" % (refused_bad, refused_replace, leftovers))
+
+        precious = at("precious-cache")
+        os.makedirs(os.path.join(precious, "subdir"))
+        with open(os.path.join(precious, "precious.txt"), "wb") as handle:
+            handle.write(b"do not delete")
+        with open(os.path.join(precious, "subdir", "more.txt"), "wb") as handle:
+            handle.write(b"also stay")
+        precious_before = snapshot(precious)
+        try:
+            ensure_cache(precious, revision, syn1, fetcher=good_fetcher, force=True)
+            refused_precious = False
+        except Refused:
+            refused_precious = True
+        code_precious, out_precious = cli("--fetch-only", "--cache", precious)
+        precious_file = at("precious-file")
+        with open(precious_file, "wb") as handle:
+            handle.write(b"a plain file")
+        try:
+            ensure_cache(precious_file, revision, syn1, fetcher=good_fetcher, force=True)
+            refused_file = False
+        except Refused:
+            refused_file = True
+        precious_link = at("precious-link")
+        os.symlink(precious, precious_link)
+        try:
+            ensure_cache(precious_link, revision, syn1, fetcher=good_fetcher, force=True)
+            refused_link = False
+        except Refused:
+            refused_link = True
+        check("F6 cache with foreign entries, a file or a symlink is refused untouched",
+              refused_precious and code_precious != 0 and "refusing" in out_precious
+              and snapshot(precious) == precious_before
+              and refused_file and read_bytes("precious-file") == b"a plain file"
+              and refused_link and os.path.islink(precious_link)
+              and snapshot(precious) == precious_before,
+              "%s %r" % (out_precious, (refused_precious, refused_file, refused_link)))
+
+        home = at("home")
+        env = dict(os.environ, HOME=home)
+        code, out = cli("--fetch-only", "--dry-run", env=env)
+        default_cache = os.path.join(home, ".cache", "choir-mesm-tts", revision)
+        check("F7 default cache is ~/.cache/choir-mesm-tts/<revision>",
+              code == 0 and default_cache in out
+              and default_cache_dir(revision, home=home) == default_cache
+              and not os.path.exists(home), out)
+
+        code, out = cli("--dry-run", "--cache", at("nocache"))
+        code2, out2 = cli("--rollback", "--dry-run")
+        code3, out3 = cli("--fetch-only", "--dry-run", "--cache", at("nocache2"))
+        check("F8 --dry-run prints the plan and touches nothing",
+              code == 0 and "swap plan" in out and "mesm-tts-next.<id>" in out
+              and "mesm-tts-current" in out
+              and code2 == 0 and "rollback plan" in out2 and "mesm-tts-previous" in out2
+              and code3 == 0 and out3.count("https://huggingface.co/mesmertech/mesm-tts/resolve/") == 27
+              and not os.path.exists(at("nocache")) and not os.path.exists(at("nocache2")),
+              out + out2 + out3)
+
+        root = at("root odd $(x) 'q'")
+        os.makedirs(os.path.join(root, "frontend-current"))
+        with open(os.path.join(root, "frontend-current", "index.html"), "w") as handle:
+            handle.write("svelte")
+        frontend = snapshot(os.path.join(root, "frontend-current"))
+        manifest1 = manifest_text(syn1)
+        manifest2 = manifest_text(syn2)
+        manifest3 = manifest_text(syn3)
+
+        out = run_remote("deploy", root, None, pack(at("dist1"), syn1), manifest1)
+        current = os.path.join(root, "mesm-tts-current")
+        installed = snapshot(current)
+        files = {rel: data for rel, (data, _) in installed.items() if data is not None}
+        modes = {(data is None, mode) for data, mode in installed.values()}
+        check("F9 first deploy installs 27 files with 0755/0644 and no previous",
+              "installed" in out and len(files) == 27
+              and modes == {(True, 0o755), (False, 0o644)}
+              and stat.S_IMODE(os.stat(current).st_mode) == 0o755
+              and not os.path.exists(os.path.join(root, "mesm-tts-previous"))
+              and staging(root) == []
+              and read_bytes("root odd $(x) 'q'", "mesm-tts-current", "LICENSE") == bodies1["LICENSE"]
+              and snapshot(os.path.join(root, "frontend-current")) == frontend,
+              out)
+
+        out = run_remote("deploy", root, None, pack(at("dist2"), syn2), manifest2)
+        check("F10 second deploy keeps the old tree as mesm-tts-previous",
+              "installed" in out
+              and read_bytes("root odd $(x) 'q'", "mesm-tts-current", "LICENSE") == bodies2["LICENSE"]
+              and read_bytes("root odd $(x) 'q'", "mesm-tts-previous", "LICENSE") == bodies1["LICENSE"]
+              and staging(root) == [], out)
+        out = run_remote("deploy", root, None, pack(at("dist3"), syn3), manifest3)
+        check("F10 third deploy replaces the previous tree without nesting",
+              "installed" in out
+              and read_bytes("root odd $(x) 'q'", "mesm-tts-current", "LICENSE") == bodies3["LICENSE"]
+              and read_bytes("root odd $(x) 'q'", "mesm-tts-previous", "LICENSE") == bodies2["LICENSE"]
+              and not os.path.exists(os.path.join(root, "mesm-tts-previous", "mesm-tts-current")),
+              out)
+
+        before = snapshot(root)
+        payload2 = pack(at("dist2"), syn2)
+        altered = payload2.replace(bodies2["LICENSE"], b"X" * len(bodies2["LICENSE"]), 1)
+        short_payload = pack(at("dist2"), syn2[:26])
+        extra_dir = at("dist-extra")
+        os.makedirs(extra_dir)
+        for rel, data in bodies2.items():
+            full = os.path.join(extra_dir, *rel.split("/"))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "wb") as handle:
+                handle.write(data)
+        with open(os.path.join(extra_dir, "espeak.mjs"), "wb") as handle:
+            handle.write(b"gpl")
+        extra_payload = pack(extra_dir, list(syn2) + [Asset("espeak.mjs", 3, sha256(b"gpl"))])
+        bad_uploads = {
+            "cut": payload2[:len(payload2) // 2],
+            "empty": b"",
+            "altered": altered,
+            "short": short_payload,
+            "extra": extra_payload,
+        }
+        for label, payload in bad_uploads.items():
+            try:
+                run_remote("deploy", root, None, payload, manifest2)
+                refused_upload = False
+            except Refused:
+                refused_upload = True
+            check("F11 %s upload is refused and current stays" % label,
+                  refused_upload and snapshot(root) == before and staging(root) == [],
+                  str(os.listdir(root)))
+
+        lock_path = os.path.join(root, ".mesm-tts-lock")
+        lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            try:
+                run_remote("deploy", root, None, payload2, manifest2)
+                refused_lock = False
+            except Refused as error:
+                refused_lock = "another deploy is running" in str(error)
+        finally:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+        check("F12 a held flock refuses the swap",
+              refused_lock and snapshot(root) == before and staging(root) == [])
+
+        rollroot = at("roll-root")
+        run_remote("deploy", rollroot, None, pack(at("dist1"), syn1), manifest1)
+        run_remote("deploy", rollroot, None, pack(at("dist2"), syn2), manifest2)
+        out = run_remote("rollback", rollroot, None, b"", manifest2)
+        check("F13 rollback restores the previous tree",
+              "rolled back" in out
+              and read_bytes("roll-root", "mesm-tts-current", "LICENSE") == bodies1["LICENSE"]
+              and read_bytes("roll-root", "mesm-tts-previous", "LICENSE") == bodies2["LICENSE"]
+              and staging(rollroot) == [], out)
+        out = run_remote("rollback", rollroot, None, b"", manifest2)
+        check("F13 second rollback undoes the first",
+              "rolled back" in out
+              and read_bytes("roll-root", "mesm-tts-current", "LICENSE") == bodies2["LICENSE"]
+              and read_bytes("roll-root", "mesm-tts-previous", "LICENSE") == bodies1["LICENSE"],
+              out)
+
+        previous = os.path.join(rollroot, "mesm-tts-previous")
+
+        def reset_previous(bodies):
+            if os.path.lexists(previous):
+                if os.path.isdir(previous) and not os.path.islink(previous):
+                    shutil.rmtree(previous)
+                else:
+                    os.remove(previous)
+            if bodies is not None:
+                write_tree(previous, bodies)
+
+        rollback_cases = {}
+
+        def refused_rollback(label):
+            state = snapshot(rollroot)
+            try:
+                run_remote("rollback", rollroot, None, b"", manifest2)
+                ok = False
+            except Refused:
+                ok = snapshot(rollroot) == state and staging(rollroot) == []
+            rollback_cases[label] = ok
+
+        reset_previous(None)
+        refused_rollback("absent")
+        reset_previous({p: b for p, b in bodies1.items() if p != "LICENSE"})
+        refused_rollback("missing path")
+        reset_previous(bodies1)
+        with open(os.path.join(previous, "espeak.mjs"), "wb") as handle:
+            handle.write(b"gpl")
+        refused_rollback("extra file")
+        reset_previous(dict(list(bodies1.items())[:26]))
+        refused_rollback("short")
+        reset_previous(bodies1)
+        os.remove(os.path.join(previous, "LICENSE"))
+        os.symlink(os.path.join(rollroot, "mesm-tts-current", "LICENSE"),
+                   os.path.join(previous, "LICENSE"))
+        refused_rollback("symlink")
+        check("F13 bad previous trees are refused and current stays",
+              all(rollback_cases.values()),
+              repr(rollback_cases))
+
+        def fake_ctype(path):
+            if path in ("LICENSE", "NOTICE"):
+                return "text/plain; charset=utf-8"
+            if path.endswith((".mjs", ".js")):
+                return "text/javascript; charset=utf-8"
+            if path.endswith(".wasm"):
+                return "application/wasm"
+            if path.endswith(".json"):
+                return "application/json"
+            return "application/octet-stream"
+
+        def fake_getter(bodies, overrides=None):
+            calls = []
+
+            def get(url):
+                path = url.split("/mesm-tts/", 1)[1]
+                calls.append(path)
+                if path == "espeak.mjs":
+                    status = 404
+                    headers = {"Content-Type": "application/json",
+                               "X-Content-Type-Options": "nosniff",
+                               "Cache-Control": "no-store"}
+                    body = b'{"error":"not found"}\n'
+                else:
+                    status = 200
+                    headers = {"Content-Type": fake_ctype(path),
+                               "X-Content-Type-Options": "nosniff",
+                               "Cache-Control": "public, max-age=86400",
+                               "ETag": '"' + "0" * 32 + '"'}
+                    body = bodies.get(path, b"")
+                if overrides and path in overrides:
+                    status, headers, body = overrides[path](status, dict(headers), body)
+                return status, headers, body
+            return get, calls
+
+        expected_calls = ["LICENSE", "v3/paradee.mjs", "v3/engine/pdn.wasm",
+                          "v3/models/v3.pdn", "espeak.mjs"]
+        getter, calls = fake_getter(bodies1)
+        problems = verify("https://choir.example", manifest1, getter, quiet=True)
+        check("F14 live check reads the five paths",
+              problems == [] and calls == expected_calls,
+              "%r %r" % (problems, calls))
+        faults = {
+            "status": ("LICENSE", lambda s, h, b: (500, h, b"boom")),
+            "type": ("v3/engine/pdn.wasm",
+                     lambda s, h, b: (s, dict(h, **{"Content-Type": "application/octet-stream"}), b)),
+            "hash": ("v3/models/v3.pdn", lambda s, h, b: (s, h, b[:-1] + bytes([b[-1] ^ 1]))),
+            "etag": ("LICENSE", lambda s, h, b: (s, {k: v for k, v in h.items() if k != "ETag"}, b)),
+            "cache": ("LICENSE", lambda s, h, b: (s, dict(h, **{"Cache-Control": "no-store"}), b)),
+            "404": ("espeak.mjs", lambda s, h, b: (200, dict(h, **{
+                "Content-Type": "text/javascript; charset=utf-8",
+                "Cache-Control": "public, max-age=86400",
+                "ETag": '"' + "0" * 32 + '"'}), b"export default 1")),
+        }
+        for label, (path, override) in faults.items():
+            bad_getter, _ = fake_getter(bodies1, {path: override})
+            bad_problems = verify("https://choir.example", manifest1, bad_getter, quiet=True)
+            check("F14 live check fails on wrong %s" % label, bool(bad_problems))
+
+        getter, calls = fake_getter(bodies1)
+        code = run(parse_args(["--verify-only", "--url", "https://choir.example"]), getter)
+        check("F15 --verify-only runs only the live checks",
+              code == 0 and calls == expected_calls,
+              repr(calls))
+        bad_getter, _ = fake_getter(bodies1, {"LICENSE": faults["status"][1]})
+        code = run(parse_args(["--verify-only", "--url", "https://choir.example"]), bad_getter)
+        check("F15 --verify-only fails on a fault", code == 1)
+
+        odd = "/srv/odd root $(x) 'q'"
+        command = remote_command(odd, "deploy", "id-1", manifest1, "test-host")
+        want = ["sh", "-c", SWAP, "sh", odd, "deploy", "id-1", manifest1]
+        check("F16 remote command quoting survives an odd root and multiline manifest",
+              command[:2] == ["ssh", "-T"]
+              and command[-2] == "test-host"
+              and shlex.split(command[-1]) == want
+              and remote_command(odd, "deploy", "id-1", manifest1, None) == want
+              and "mesm-tts-current" in SWAP and "flock -n 9" in SWAP,
+              repr(command[:8]))
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+    print("deploy-mesm-tts selftest: ok (%d checks)" % len(passed))
+    return 0
+
+
+def main():
+    args = parse_args(sys.argv[1:])
+    if args.selftest:
+        return selftest()
+    try:
+        return run(args)
+    except (Refused, OSError, subprocess.TimeoutExpired) as error:
+        print("deploy-mesm-tts: %s" % error, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

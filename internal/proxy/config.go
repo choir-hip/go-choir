@@ -85,6 +85,11 @@ type Config struct {
 	// rest of the site is unaffected.
 	ExactWebRoot string
 
+	// MesmTTSRoot is the installed Apache-2.0 mesm-tts voice asset tree served
+	// read-only under /mesm-tts/ (installed by the mesm-tts deploy helper). With no tree
+	// there, /mesm-tts/ is 404 and the rest of the site is unaffected.
+	MesmTTSRoot string
+
 	// AllowDirectAutoputerForTests permits package tests to exercise proxying
 	// without constructing a vmctl service. Production configuration never sets
 	// this field; served routes otherwise fail closed without D-ROUTE authority.
@@ -178,6 +183,7 @@ func LoadConfig() (*Config, error) {
 		AuthDBPath:                os.Getenv("PROXY_AUTH_DB_PATH"),
 		PlatformShellRoot:         envOr("PROXY_PLATFORM_SHELL_ROOT", "/var/www/go-choir/frontend-current"),
 		ExactWebRoot:              envOr("PROXY_EXACT_WEB_ROOT", "/var/www/go-choir/exact-current"),
+		MesmTTSRoot:               envOr("PROXY_MESM_TTS_ROOT", "/var/www/go-choir/mesm-tts-current"),
 		ExpandPublic:              strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_EXPAND_PUBLIC")), "on"),
 		ObjectGraphInternalAuth:   objectGraphInternalAuthFromEnv(),
 	}
