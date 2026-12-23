@@ -43,6 +43,58 @@ func boolWord(b bool) string {
 	return "same"
 }
 
+// The source-set safety predicate refuses only leaves a replay's own rules can
+// rewrite: ogLeafMigrate changes them, or they carry a token the alias ledger
+// or planOGMigration's seed pass can rewrite. A key-suffixed canonical id of a
+// frozen kind with no identity formula (choir.web_capture is Autopaper's
+// capture id shape) is immutable across replay: ogRekey never renames it.
+// Prose with "knowledge:" or "pledge:" is not an edge: token. Content-hash
+// ids, kinds with identity formulas, unknown kinds and well-formed edge: ids
+// stay unsafe.
+func TestReplayLeafSourceSetSafetyRuleIsPinned(t *testing.T) {
+	hex := strings.Repeat("a", 64)
+	owner := "b3duZXI"
+	captureKey := "obj:choir.web_capture:" + owner + ":key-" + hex
+	contentCapture := "obj:choir.web_capture:" + owner + ":sha256-" + hex
+	legacyAgent := "obj:choir.agent:" + owner + ":key-" + hex
+	legacyRevision := "obj:choir.texture_revision:" + owner + ":key-" + hex
+	edgeToken := "edge:doc_revision:" + hex
+	cases := []struct {
+		name string
+		leaf string
+		safe bool
+	}{
+		{"canonical web_capture key id", captureKey, true},
+		{"embedded web_capture key id", "see " + captureKey + " for details", true},
+		{"plain knowledge colon", "knowledge:", true},
+		{"plain pledge colon", "pledge:", true},
+		{"prose with knowledge colon and web_capture id", "knowledge: pledge: " + captureKey, true},
+		{"edge: inside an ordinary word", "the knowledge: label", true},
+		{"a short edge: prefix is not a token", "the edge:abc link", true},
+		{"content-hash web_capture id", contentCapture, false},
+		{"legacy agent key id", legacyAgent, false},
+		{"legacy revision key id", legacyRevision, false},
+		{"embedded legacy obj: id", "see " + legacyAgent + " here", false},
+		{"canonical edge: id", edgeToken, false},
+		{"edge: id in prose", "the " + edgeToken + " link", false},
+		{"edge: id with space in kind", "edge:custom kind:" + hex, false},
+		{"edge: id with leading space in kind and trailing period", "edge: custom kind:" + hex + ".", false},
+		{"edge: id with leading space in kind and glued suffix", "edge: x:" + hex + "zz", false},
+		{"obj: id with space in kind", "obj:custom kind:" + owner + ":sha256-" + hex, false},
+		{"malformed obj: fails closed", "obj:incomplete", false},
+		{"glued obj: after web_capture key id", captureKey + "obj:choir.agent:" + owner + ":sha256-" + hex, false},
+		{"glued edge: after web_capture key id", captureKey + "edge:x:bbbb", false},
+		{"dot-glued edge: after web_capture key id", captureKey + ".edge:relies_on:" + hex, false},
+		{"unknown kind key id", "obj:choir.x:abc:key-1", false},
+		{"desk token", "Research", false},
+	}
+	for _, tc := range cases {
+		if got := textureSourceLeafReplaySafe(tc.leaf); got != tc.safe {
+			t.Errorf("textureSourceLeafReplaySafe(%q) = %v, want %v", tc.leaf, got, tc.safe)
+		}
+	}
+}
+
 const pinnedReplayLeafRule = `2026-12-08T12:00:00.123456Z => 2026-12-08T12:00:00.123456Z same
 Conductor => conductor changed
 Email => email changed

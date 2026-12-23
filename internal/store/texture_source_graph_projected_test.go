@@ -42,6 +42,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -722,12 +723,27 @@ func (f *projectedFixture) revisionHasMarker(t *testing.T, revisionID string) bo
 // change no input of the projection; any other revision writes its rows as
 // before, with no marker, and its readers answer from the rows.
 func TestWriterMarksOnlyReplaySafeRevisions(t *testing.T) {
+	captureID := projectedWebCaptureID(t, "owner-lifecycle", "autopaper:capture:https://example.com/a#hash-a")
+	contentCaptureID, err := objectgraph.BuildCanonicalID(objectgraph.WebCaptureObjectKind, "owner-lifecycle", objectgraph.StableSuffixFromContent("sha256:"+strings.Repeat("c", 64)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edgeToken := "edge:doc_revision:" + strings.Repeat("d", 64)
 	cases := []struct {
 		name   string
 		mutate func(e *texturedoc.SourceEntity)
 		marked bool
 	}{
 		{"plain strings", func(e *texturedoc.SourceEntity) {}, true},
+		{"a canonical web_capture id in the target", func(e *texturedoc.SourceEntity) {
+			e.Target.ID = captureID
+			e.Target.Metadata = map[string]any{"capture_doc": captureID}
+		}, true},
+		{"a web_capture id and prose with knowledge:", func(e *texturedoc.SourceEntity) {
+			e.Target.ID = captureID
+			e.Display.Description = "knowledge: pledge: " + captureID
+		}, true},
+		{"prose with edge: inside a word", func(e *texturedoc.SourceEntity) { e.Display.Label = "the knowledge: label" }, true},
 		{"a title equal to a desk token", func(e *texturedoc.SourceEntity) { e.Display.Title = "Research" }, false},
 		{"created_by equal to a desk token", func(e *texturedoc.SourceEntity) { e.Provenance.CreatedBy = "Texture" }, false},
 		{"a researcher: prefix", func(e *texturedoc.SourceEntity) { e.Display.Description = "researcher:doc-1" }, false},
@@ -735,7 +751,8 @@ func TestWriterMarksOnlyReplaySafeRevisions(t *testing.T) {
 			e.Target.Kind = "command_output"
 			e.ReaderSnapshot = map[string]any{"text": "see obj:choir.texture_revision:b3duZXI:key-abc for details"}
 		}, false},
-		{"an edge: token in prose", func(e *texturedoc.SourceEntity) { e.Display.Label = "the edge:abc link" }, false},
+		{"a content-hash web_capture id", func(e *texturedoc.SourceEntity) { e.Target.ID = contentCaptureID }, false},
+		{"a canonical edge: token in prose", func(e *texturedoc.SourceEntity) { e.Display.Label = "the " + edgeToken + " link" }, false},
 	}
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -774,6 +791,21 @@ func TestReplaySafetyOfEveryInput(t *testing.T) {
 	if textureSourceSetReplaySafe(base(), "researcher:run-1") {
 		t.Fatal("a run id the replay rewrites is safe")
 	}
+	captureID := projectedWebCaptureID(t, "owner-1", "autopaper:capture:https://example.com/a#hash")
+	safeCapture := base()
+	safeCapture.BodyDoc = mustJSONRawT(projectedBody("knowledge: pledge: "+captureID, []string{"src-a"}))
+	captureEntity := projectedEntity("src-a", "https://example.com/a")
+	captureEntity.Target.ID = captureID
+	captureEntity.Target.Metadata = map[string]any{"capture_doc": captureID}
+	safeCapture.SourceEntities = mustJSONRawT([]texturedoc.SourceEntity{captureEntity})
+	if !textureSourceSetReplaySafe(safeCapture, "run-1") {
+		t.Fatal("a revision carrying a key-suffixed frozen web_capture id and prose with knowledge: was judged unsafe")
+	}
+	edgeToken := "edge:doc_revision:" + strings.Repeat("e", 64)
+	contentCapture, err := objectgraph.BuildCanonicalID(objectgraph.WebCaptureObjectKind, "owner-1", objectgraph.StableSuffixFromContent("sha256:"+strings.Repeat("f", 64)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, mutate := range map[string]func(r *types.Revision){
 		"owner":    func(r *types.Revision) { r.OwnerID = "Texture" },
 		"computer": func(r *types.Revision) { r.ComputerID = "Email" },
@@ -785,6 +817,15 @@ func TestReplaySafetyOfEveryInput(t *testing.T) {
 		},
 		"body obj token": func(r *types.Revision) {
 			r.BodyDoc = mustJSONRawT(projectedBody("see obj:choir.x:abc:key-1 here", []string{"src-a"}))
+		},
+		"body legacy obj token": func(r *types.Revision) {
+			r.BodyDoc = mustJSONRawT(projectedBody("see "+projectedLegacyAgentID(t, "owner-1", "computer-1", "super:a")+" here", []string{"src-a"}))
+		},
+		"body content-hash capture token": func(r *types.Revision) {
+			r.BodyDoc = mustJSONRawT(projectedBody("see "+contentCapture+" here", []string{"src-a"}))
+		},
+		"body edge token": func(r *types.Revision) {
+			r.BodyDoc = mustJSONRawT(projectedBody("see "+edgeToken+" here", []string{"src-a"}))
 		},
 		"entities not json": func(r *types.Revision) { r.SourceEntities = json.RawMessage("{") },
 		"body not json":     func(r *types.Revision) { r.BodyDoc = json.RawMessage("{") },
@@ -815,7 +856,7 @@ func TestEveryMarkerTheWriterEmitsIsReadable(t *testing.T) {
 		t.Fatalf("the marker the writer wrote did not read: %+v", got)
 	}
 	// A run id the safety test refuses never reaches a marker.
-	for _, runID := range []string{"", " ", "run obj:x", "researcher:run"} {
+	for _, runID := range []string{"", " ", "run obj:choir.agent:abc:key-1", "researcher:run"} {
 		if textureSourceSetReplaySafe(rev, runID) {
 			t.Fatalf("run id %q judged safe", runID)
 		}
