@@ -54,9 +54,12 @@ type StoryVersion struct {
 }
 
 // StoryPublisher publishes story versions and support verdicts to the
-// platform.
+// platform. PublishVersion's first reports that the published version is the
+// story's first published one: it supersedes no earlier version. The revision
+// number cannot say so (revision 1 is the unpublished story seed, and a held
+// or failed revision is a gap).
 type StoryPublisher interface {
-	PublishVersion(ctx context.Context, v StoryVersion) error
+	PublishVersion(ctx context.Context, v StoryVersion) (first bool, err error)
 	PublishVerdicts(ctx context.Context, req types.StoryVerdictsRequest) error
 }
 
@@ -646,19 +649,20 @@ func (p *httpStoryPublisher) post(ctx context.Context, baseURL, path string, bod
 	return nil
 }
 
-func (p *httpStoryPublisher) PublishVersion(ctx context.Context, v StoryVersion) error {
+func (p *httpStoryPublisher) PublishVersion(ctx context.Context, v StoryVersion) (bool, error) {
 	var resp struct {
-		Revision      int    `json:"revision"`
-		PermalinkPath string `json:"permalink_path"`
+		Revision            int    `json:"revision"`
+		PermalinkPath       string `json:"permalink_path"`
+		SupersedesVersionID string `json:"supersedes_version_id"`
 	}
 	if p.proxyURL == "" {
-		return fmt.Errorf("no proxy URL (choir.proxy_url) to publish through; this computer booted without one")
+		return false, fmt.Errorf("no proxy URL (choir.proxy_url) to publish through; this computer booted without one")
 	}
 	if err := p.post(ctx, p.proxyURL, types.StoryPublishPath, types.StoryPublishRequest{DocID: v.DocID, RevisionID: v.RevisionID}, &resp); err != nil {
-		return err
+		return false, err
 	}
 	if resp.Revision != v.Revision {
-		return fmt.Errorf("published as v%d, want v%d", resp.Revision, v.Revision)
+		return false, fmt.Errorf("published as v%d, want v%d", resp.Revision, v.Revision)
 	}
 	if bare := bareStoryRouteFromPermalink(resp.PermalinkPath); bare != "" {
 		p.routeMu.Lock()
@@ -668,7 +672,7 @@ func (p *httpStoryPublisher) PublishVersion(ctx context.Context, v StoryVersion)
 		p.routes[publishedRouteKey(v.OwnerID, v.ComputerID, v.DocID)] = bare
 		p.routeMu.Unlock()
 	}
-	return nil
+	return strings.TrimSpace(resp.SupersedesVersionID) == "", nil
 }
 
 // ValidateRelations posts the relations validate-only and requires the

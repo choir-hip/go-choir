@@ -168,6 +168,9 @@ type Runtime struct {
 	routerSearchPool routerSearchPool
 	routerSearchMu   sync.Mutex
 	routerSearches   map[string]*corroborationSearchJob
+	// routerCompletionViewFail, set by tests only, fails a completion's
+	// event-view read.
+	routerCompletionViewFail func(eventID string) error
 	// paperFunnel counts the Paper throughput funnel since boot with pure
 	// atomics; no DB writes and no hot-path locks (paper_funnel.go).
 	paperFunnel paperFunnelCounters

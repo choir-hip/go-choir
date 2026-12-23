@@ -18,10 +18,10 @@ type scriptedPublisher struct {
 	calls int
 }
 
-func (p *scriptedPublisher) PublishVersion(context.Context, StoryVersion) error {
+func (p *scriptedPublisher) PublishVersion(context.Context, StoryVersion) (bool, error) {
 	err := p.errs[min(p.calls, len(p.errs)-1)]
 	p.calls++
-	return err
+	return false, err
 }
 
 func withNoBackoff(t *testing.T) *[]time.Duration {
@@ -37,7 +37,7 @@ func TestPublishVersionRetriesAProxyTimeoutThenSucceeds(t *testing.T) {
 	waits := withNoBackoff(t)
 	gateway := &platformStatusError{Path: "/p", Status: http.StatusBadGateway, Body: `{"error":"failed to load private texture revision"}`}
 	p := &scriptedPublisher{errs: []error{gateway, gateway, nil}}
-	attempts, err := publishVersionWithRetry(context.Background(), p, StoryVersion{DocID: "d", RevisionID: "r", Revision: 2})
+	_, attempts, err := publishVersionWithRetry(context.Background(), p, StoryVersion{DocID: "d", RevisionID: "r", Revision: 2})
 	if err != nil || attempts != 3 || p.calls != 3 {
 		t.Fatalf("attempts=%d calls=%d err=%v; want 3 attempts and success", attempts, p.calls, err)
 	}
@@ -49,7 +49,7 @@ func TestPublishVersionRetriesAProxyTimeoutThenSucceeds(t *testing.T) {
 func TestPublishVersionGivesUpAfterThreeAttempts(t *testing.T) {
 	withNoBackoff(t)
 	p := &scriptedPublisher{errs: []error{context.DeadlineExceeded}}
-	attempts, err := publishVersionWithRetry(context.Background(), p, StoryVersion{})
+	_, attempts, err := publishVersionWithRetry(context.Background(), p, StoryVersion{})
 	if err == nil || attempts != 3 || p.calls != 3 {
 		t.Fatalf("attempts=%d calls=%d err=%v; want 3 attempts and the error", attempts, p.calls, err)
 	}
@@ -63,7 +63,7 @@ func TestPublishVersionDoesNotRetryARefusal(t *testing.T) {
 		errors.New("published as v3, want v2"),
 	} {
 		p := &scriptedPublisher{errs: []error{err}}
-		attempts, got := publishVersionWithRetry(context.Background(), p, StoryVersion{})
+		_, attempts, got := publishVersionWithRetry(context.Background(), p, StoryVersion{})
 		if got == nil || attempts != 1 || p.calls != 1 {
 			t.Fatalf("%v: attempts=%d calls=%d; want one attempt", err, attempts, p.calls)
 		}
@@ -82,10 +82,10 @@ type firstTimesOutThenChecksItsContext struct {
 	attempts int
 }
 
-func (p *firstTimesOutThenChecksItsContext) PublishVersion(ctx context.Context, _ StoryVersion) error {
+func (p *firstTimesOutThenChecksItsContext) PublishVersion(ctx context.Context, _ StoryVersion) (bool, error) {
 	p.attempts++
 	if p.attempts == 1 {
-		return context.DeadlineExceeded
+		return false, context.DeadlineExceeded
 	}
 	if err := ctx.Err(); err != nil {
 		p.t.Errorf("attempt %d got a dead context: %v", p.attempts, err)
@@ -93,7 +93,7 @@ func (p *firstTimesOutThenChecksItsContext) PublishVersion(ctx context.Context, 
 	if _, ok := ctx.Deadline(); !ok {
 		p.t.Errorf("attempt %d got a context with no deadline", p.attempts)
 	}
-	return nil
+	return false, nil
 }
 
 func expiredContext() (context.Context, context.CancelFunc) {
@@ -105,7 +105,7 @@ func TestPublishVersionRetryGetsALiveContextAfterTheJobContextExpired(t *testing
 	ctx, cancel := expiredContext()
 	defer cancel()
 	p := &firstTimesOutThenChecksItsContext{fakeEntityPublisher: &fakeEntityPublisher{fakeRelationPublisher: &fakeRelationPublisher{}}, t: t}
-	attempts, err := publishVersionWithRetry(ctx, p, StoryVersion{})
+	_, attempts, err := publishVersionWithRetry(ctx, p, StoryVersion{})
 	if err != nil || attempts != 2 {
 		t.Fatalf("attempts=%d err=%v; want a recovery on attempt 2", attempts, err)
 	}

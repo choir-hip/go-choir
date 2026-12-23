@@ -327,7 +327,9 @@ type verdictRecorder struct {
 	got chan types.StoryVerdictsRequest
 }
 
-func (v *verdictRecorder) PublishVersion(context.Context, StoryVersion) error { return nil }
+func (v *verdictRecorder) PublishVersion(context.Context, StoryVersion) (bool, error) {
+	return false, nil
+}
 func (v *verdictRecorder) PublishVerdicts(_ context.Context, req types.StoryVerdictsRequest) error {
 	v.got <- req
 	return nil

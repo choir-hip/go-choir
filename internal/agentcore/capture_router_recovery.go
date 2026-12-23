@@ -431,7 +431,13 @@ func (rt *Runtime) hydrateRecoveryCapture(ctx context.Context, pending *types.Ca
 	}
 	// Prefer the body lead so a wire dateline there is never masked by a
 	// generic summary; fall back to the stored summary when no lead exists.
-	summary := routerCaptureLead(rec.Body, rec.Blocks)
+	summary, lerr := routerCaptureLeadComplete(callCtx, rt.researchDeps.Captures, id, rec)
+	if lerr != nil {
+		if ctx.Err() != nil {
+			return recoveryCaptureHydration{Reason: "context_canceled", Retryable: false}
+		}
+		return recoveryCaptureHydration{Reason: "capture_unreadable: " + lerr.Error(), Retryable: true}
+	}
 	if summary == "" {
 		summary = strings.TrimSpace(rec.Summary)
 	}

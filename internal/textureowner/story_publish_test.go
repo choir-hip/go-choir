@@ -2,8 +2,12 @@ package textureowner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -49,16 +53,16 @@ func newRecordingStoryPublisher() *recordingStoryPublisher {
 	return &recordingStoryPublisher{fail: map[int]bool{}, done: make(chan agentcore.StoryVersion, 16)}
 }
 
-func (p *recordingStoryPublisher) PublishVersion(_ context.Context, v agentcore.StoryVersion) error {
+func (p *recordingStoryPublisher) PublishVersion(_ context.Context, v agentcore.StoryVersion) (bool, error) {
 	p.mu.Lock()
 	p.versions = append(p.versions, v)
 	fail := p.fail[v.Revision]
 	p.mu.Unlock()
 	p.done <- v
 	if fail {
-		return errors.New("platform unavailable")
+		return false, errors.New("platform unavailable")
 	}
-	return nil
+	return false, nil
 }
 
 func (p *recordingStoryPublisher) PublishVerdicts(context.Context, types.StoryVerdictsRequest) error {
@@ -570,5 +574,88 @@ func TestPublicationGateCountsOnlyRealPublishes(t *testing.T) {
 	pub.none(t, "a held revision")
 	if n := publicationDecisions(); n != 2 {
 		t.Fatalf("a held revision counted a publication decision (%d total): %v", n, disclosure.Counts())
+	}
+}
+
+// first_published counts a story's first ever publication, read from the
+// platform's answer (it supersedes no earlier version), not a revision
+// number: the seed is revision 1 and never publishes, so the first published
+// version is v2, or later when v2 did not publish.
+func TestFirstPublishedCountsTheStorysFirstPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		refuse int // the revision the platform refuses
+		want   []int
+	}{
+		{"v2 is the first publication, v3 an update", 0, []int{2, 3}},
+		{"v2 refused, v3 is the first publication", 2, []int{3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			core, h, s, _ := storySetup(t)
+			suffix := fmt.Sprintf("first-%d", tc.refuse)
+			owner, computer := "owner-story-"+suffix, core.TextureComputerID()
+			var mu sync.Mutex
+			var published []int
+			// The platform's publish answer: supersedes_version_id is empty
+			// only for a publication's first version.
+			platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req types.StoryPublishRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				rev, err := s.GetLifecycleRevision(r.Context(), owner, computer, req.RevisionID)
+				if err != nil {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				n := types.RevisionNumber(rev.VersionNumber)
+				if n == tc.refuse {
+					w.WriteHeader(http.StatusConflict)
+					return
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				answer := map[string]any{"revision": n}
+				if len(published) > 0 {
+					answer["supersedes_version_id"] = fmt.Sprintf("version-%d", published[len(published)-1])
+				}
+				published = append(published, n)
+				_ = json.NewEncoder(w).Encode(answer)
+			}))
+			t.Cleanup(platform.Close)
+			core.SetStoryPublisher(agentcore.NewHTTPStoryPublisher(platform.URL, ""))
+
+			rec := openStoryForTexture(t, h, s, suffix, types.CastPublishAuto)
+			if seed := headOf(t, s, rec); types.RevisionNumber(seed.VersionNumber) != 1 {
+				t.Fatalf("seed is revision %d; want 1", types.RevisionNumber(seed.VersionNumber))
+			}
+			storyWrite(t, h, s, &rec, "write-1", cited("The harbor reopens Monday."))
+			storyWrite(t, h, s, &rec, "write-2", cited("The harbor reopens Monday. Ferries resume Tuesday."))
+			waitFor := func(n int) {
+				t.Helper()
+				for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+					mu.Lock()
+					got := len(published)
+					mu.Unlock()
+					stats := core.PaperFunnelTelemetryStats()
+					if got == n && stats.DistinctPublished == 1 {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("published=%d stats=%+v; want %d publications", got, stats, n)
+					}
+				}
+			}
+			waitFor(len(tc.want))
+			mu.Lock()
+			defer mu.Unlock()
+			if fmt.Sprint(published) != fmt.Sprint(tc.want) {
+				t.Fatalf("published %v; want %v", published, tc.want)
+			}
+			if stats := core.PaperFunnelTelemetryStats(); stats.FirstPublished != 1 || stats.DistinctPublished != 1 {
+				t.Fatalf("first_published=%d distinct_published=%d; want 1 and 1", stats.FirstPublished, stats.DistinctPublished)
+			}
+		})
 	}
 }

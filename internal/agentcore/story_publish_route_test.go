@@ -56,7 +56,7 @@ func TestStoryVersionsGoToTheProxyAndVerdictsToTheComputersPlatformURL(t *testin
 		t.Fatal("no publisher with a platform and a proxy URL")
 	}
 	ctx := context.Background()
-	if err := publisher.PublishVersion(ctx, StoryVersion{OwnerID: "o", ComputerID: "c", DocID: "doc-1", RevisionID: "rev-2", Revision: 2}); err != nil {
+	if _, err := publisher.PublishVersion(ctx, StoryVersion{OwnerID: "o", ComputerID: "c", DocID: "doc-1", RevisionID: "rev-2", Revision: 2}); err != nil {
 		t.Fatalf("publish version: %v", err)
 	}
 	if got := <-proxyHits; got != types.StoryPublishPath {
@@ -83,7 +83,7 @@ func TestStoryVersionWithoutAProxyURLIsAGapThatSaysSo(t *testing.T) {
 	if publisher == nil {
 		t.Fatal("verdicts need a publisher even without a proxy URL")
 	}
-	err := publisher.PublishVersion(context.Background(), StoryVersion{DocID: "doc-1", RevisionID: "rev-2", Revision: 2})
+	_, err := publisher.PublishVersion(context.Background(), StoryVersion{DocID: "doc-1", RevisionID: "rev-2", Revision: 2})
 	if err == nil {
 		t.Fatal("a version published with no proxy URL to publish through")
 	}
