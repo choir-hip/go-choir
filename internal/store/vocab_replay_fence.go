@@ -131,7 +131,7 @@ func (s *Store) noteVocabReplayDeposit(batch *computerevent.ProjectionBatch, seq
 			} else {
 				t.objects[ids.CanonicalID] = struct{}{}
 			}
-		case computerevent.ProjectionOpObjectRetire:
+		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpActorWakeRetire:
 			t.retired = true
 		case computerevent.ProjectionOpObjectEdge:
 			if err := json.Unmarshal(op.Body, &ids); err != nil || ids.EdgeID == "" {

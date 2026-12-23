@@ -31,6 +31,7 @@ import (
 type webCaptureReplayHarness struct {
 	live     *Store
 	appender *computerevent.ComputerEventAppender
+	cas      *tapeRecorder
 }
 
 func newWebCaptureReplayHarness(t *testing.T, computerID string) *webCaptureReplayHarness {
@@ -96,7 +97,7 @@ func newWebCaptureReplayHarness(t *testing.T, computerID string) *webCaptureRepl
 	if err := live.BindProjectionTape(computerID, appender); err != nil {
 		t.Fatal(err)
 	}
-	return &webCaptureReplayHarness{live: live, appender: appender}
+	return &webCaptureReplayHarness{live: live, appender: appender, cas: cas}
 }
 
 // setupWebCaptureReplayFixture is the smallest lifecycle a Texture turn needs:

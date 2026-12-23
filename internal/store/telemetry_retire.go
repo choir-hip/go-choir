@@ -430,9 +430,21 @@ func (s *Store) StartTelemetryRetirement(ctx context.Context, ready, forceCompac
 					// next wake so an error cannot pin them in the file for a day.
 					s.reclaimFreePagesLogged(ctx, "telemetry retirement error")
 				}
-				continue
+			} else {
+				log.Printf("store: telemetry retirement: %d ops in %s", ops, time.Since(start).Round(time.Millisecond))
 			}
-			log.Printf("store: telemetry retirement: %d ops in %s", ops, time.Since(start).Round(time.Millisecond))
+			// Actor wake outbox retirement is its own step: an error in
+			// telemetry retirement must not starve it (or vice versa).
+			awStart := time.Now()
+			awOps, awErr := s.RetireActorWakeOutbox(ctx, time.Now().UTC())
+			if awErr != nil {
+				log.Printf("store: actor wake outbox retirement: after %d ops: %v", awOps, awErr)
+				if awOps > 0 {
+					s.reclaimFreePagesLogged(ctx, "actor wake outbox retirement error")
+				}
+			} else {
+				log.Printf("store: actor wake outbox retirement: %d ops in %s", awOps, time.Since(awStart).Round(time.Millisecond))
+			}
 			memStart := time.Now()
 			// A backlog beyond one pass's cap runs back to back, not a pass a day.
 			memOps, memPasses, memErr := retireRunMemoryBacklogFn(s, ctx, ready)
