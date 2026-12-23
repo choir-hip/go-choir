@@ -42,6 +42,7 @@ fn sectionName(s: string): string = s.includes(" ") ? s : (["tech_ai", "tech-ai"
 component Card
   inject
     th: Theme
+    inBrowser: bool
   props
     level: number
     testId: string
@@ -49,7 +50,8 @@ component Card
   slot
   // A content card is a solid surface in the theme's card colour at every level (the level only deepens its shadow): a glass card over a plain page read as a
   // light grey slab with low contrast (owner QA, 2026-11-15). Only level 3 may be glass.
-  derive glass = level >= 3 and th.material3 == "glass"
+  // The web draws no native glass, and a transparent card there let the page read through (owner QA, 2026-12-23): a card on the web is always solid.
+  derive glass = level >= 3 and th.material3 == "glass" and inBrowser == false
   view
     column testId=testId position="relative" min-height=minHeight border-radius=th.radiusCard
       backgroundMaterial=(glass ? "glass" : "none")
@@ -73,22 +75,29 @@ component CardFill
       box-shadow=(level >= 3 ? th.shadow3 : level == 2 ? th.shadow2 : th.shadow1)
       children
 
+// On the web (inBrowser) there is no UIGlassEffect: a "glass" node with a transparent background showed the windows straight through the menu (owner QA, 2026-12-23).
+// So the web sheet names no material, blurs what is behind it (backdrop-filter) and carries a nearly opaque page-colour backing on every theme (0.98: in the browser the blur was seen to do
+// nothing under the menu's enter animation, so legibility does not rest on it). The sheet is
+// separated by its backing and its shadow, never a line (the design rule, RT3). Native is as it was.
 component Layer
   inject
     th: Theme
+    inBrowser: bool
   props
     testId: string
   slot
+  derive nativeGlass = th.material3 == "glass" and th.lensStyle != "B"
   view
     column testId=testId width="100%" height="100%" position="relative"
       border-radius=(th.radiusCard * 1.6)
-      backgroundMaterial=(th.material3 == "glass" and th.lensStyle != "B" ? "glass" : "none")
-      background-color=(th.material3 == "glass" and th.lensStyle != "B" ? "transparent" : th.paper2)
+      backgroundMaterial=(nativeGlass and inBrowser == false ? "glass" : "none")
+      background-color=(nativeGlass ? "transparent" : th.paper2)
+      backdrop-filter=(inBrowser ? "blur(20px)" : "none")
       // the same floating shadow as the bar's lens (bar.contract), so the sheet and the dock read as one glass; Color Field themes use their warm theme shadow3 instead of black/navy
       box-shadow=(th.fieldMode == "color-field" ? th.shadow3 : (th.scheme == "dark" ? "0 14px 36px rgba(0,0,0,0.44)" : "0 12px 32px rgba(14,38,64,0.14)"))
       // only a whisper of the page colour under the glass, as the lens has (owner, 2026-12-18: "the menu that opens when you hit the tetramark should have the same kind of glassy background as the bottom input area"):
       // the native glass refracts the page, and the text on it stays legible. A theme that asks for the opaque style (lensStyle B, no native glass in the lens either) keeps its full backing, th.layerBacking.
-      box position="absolute" inset=0 pointer-events="none" z-index=-1 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none") opacity=(th.lensStyle == "B" ? th.layerBacking : (th.scheme == "dark" ? 0.14 : 0.10))
+      box position="absolute" inset=0 pointer-events="none" z-index=-1 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none") opacity=(th.lensStyle == "B" ? th.layerBacking : (inBrowser ? 0.98 : (th.scheme == "dark" ? 0.14 : 0.10)))
         border-radius=(th.radiusCard * 1.6)
       children
 

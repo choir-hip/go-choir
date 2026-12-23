@@ -357,22 +357,22 @@ export function resolve(d: ThemeDoc, scheme: string, reduced: boolean): Theme {
       const v = fd[k]; return v ? (scheme === 'dark' ? v.dark : v.light) : fallback;
     };
     const glow = fc('underpaintingGlow', t.accent2), mid = fc('underpaintingMid', t.accent2), elevated = fc('fieldElevated', t.paper2), signal = fc('signalLuminous', t.accent);
-    const feather = fd.featherSpread ?? 0.85, tooth = fd.toothOpacity ?? 0.032;
+    const feather = fd.featherSpread ?? 0.85;
     const rgba = (c: string, a: number): string => { const p = parseColor(c); const [r, g, b] = p ? p.rgb : [0, 0, 0]; return `rgba(${r},${g},${b},${Number(a.toFixed(3))})`; };
     const pct = (n: number): string => `${Math.max(0, Math.min(100, Math.round(n)))}`;
-    const ink = rgba(t.fg, tooth);
     t.fieldMode = 'color-field';
     t.fieldElevated = elevated; t.signalLuminous = signal; t.underpaintingGlow = glow;
     t.fieldGround = [
-      `radial-gradient(${pct(112 + feather * 28)}% ${pct(68 + feather * 22)}% at 10% 0%, ${rgba(glow, 0.16)} 0%, ${rgba(glow, 0.06)} ${pct(36 + feather * 8)}%, transparent ${pct(64 + feather * 10)}%)`,
-      `radial-gradient(${pct(104 + feather * 24)}% ${pct(72 + feather * 22)}% at 92% 100%, ${rgba(mid, 0.14)} 0%, ${rgba(mid, 0.05)} ${pct(38 + feather * 10)}%, transparent ${pct(68 + feather * 10)}%)`,
-      `repeating-linear-gradient(-45deg, ${ink} 0px, ${ink} 1px, transparent 1px, transparent 6px)`,
-      `repeating-linear-gradient(45deg, ${ink} 0px, ${ink} 1px, transparent 1px, transparent 6px)`,
+      `radial-gradient(${pct(112 + feather * 28)}% ${pct(68 + feather * 22)}% at 10% 0%, ${rgba(glow, 0.12)} 0%, ${rgba(glow, 0.045)} ${pct(36 + feather * 8)}%, transparent ${pct(64 + feather * 10)}%)`,
+      `radial-gradient(${pct(104 + feather * 24)}% ${pct(72 + feather * 22)}% at 92% 100%, ${rgba(mid, 0.10)} 0%, ${rgba(mid, 0.035)} ${pct(38 + feather * 10)}%, transparent ${pct(68 + feather * 10)}%)`,
+      // a broad, soft body of the field itself. No 1px tooth: the 6px cross-hatch read as a plaid mesh on a desktop monitor (owner QA, 2026-12-23),
+      // so field.toothOpacity is still accepted from a theme but no longer drawn.
+      `radial-gradient(${pct(96 + feather * 24)}% ${pct(64 + feather * 20)}% at 50% 42%, ${rgba(elevated, 0.34)} 0%, ${rgba(elevated, 0.12)} 46%, transparent 76%)`,
     ].join(', ');
     t.fieldCard = [
-      `radial-gradient(${pct(118 + feather * 16)}% ${pct(84 + feather * 16)}% at 88% 8%, ${rgba(glow, 0.24)} 0%, ${rgba(glow, 0.09)} ${pct(38 + feather * 6)}%, transparent ${pct(68 + feather * 8)}%)`,
-      `radial-gradient(105% 82% at 8% 96%, ${rgba(mid, 0.22)} 0%, ${rgba(mid, 0.08)} ${pct(40 + feather * 8)}%, transparent ${pct(70 + feather * 8)}%)`,
-      `radial-gradient(${pct(64 + feather * 16)}% ${pct(50 + feather * 14)}% at 20% 18%, ${rgba(glow, 0.10)} 0%, transparent ${pct(54 + feather * 12)}%)`,
+      `radial-gradient(${pct(118 + feather * 16)}% ${pct(84 + feather * 16)}% at 88% 8%, ${rgba(glow, 0.08)} 0%, ${rgba(glow, 0.03)} ${pct(38 + feather * 6)}%, transparent ${pct(68 + feather * 8)}%)`,
+      `radial-gradient(105% 82% at 8% 96%, ${rgba(mid, 0.09)} 0%, ${rgba(mid, 0.03)} ${pct(40 + feather * 8)}%, transparent ${pct(70 + feather * 8)}%)`,
+      `radial-gradient(${pct(64 + feather * 16)}% ${pct(50 + feather * 14)}% at 20% 18%, ${rgba(elevated, 0.60)} 0%, transparent ${pct(54 + feather * 12)}%)`,
     ].join(', ');
     t.fieldCardElevated = [
       `radial-gradient(125% 90% at 50% 0%, ${rgba(glow, 0.80)} 0%, ${rgba(glow, 0.34)} 42%, transparent 74%)`,
@@ -381,7 +381,11 @@ export function resolve(d: ThemeDoc, scheme: string, reduced: boolean): Theme {
     ].join(', ');
     t.fieldWashRule = `linear-gradient(90deg, transparent 0%, ${rgba(glow, 0.34)} 50%, transparent 100%)`;
     t.fieldQuoteBar = `linear-gradient(180deg, transparent 0%, ${rgba(t.accent, 0.70)} 22%, ${rgba(signal, 0.55)} 78%, transparent 100%)`;
-    t.fieldSheetCrown = `radial-gradient(120% 46% at 50% 0%, ${rgba(glow, 0.26)} 0%, ${rgba(glow, 0.08)} 44%, transparent 74%)`;
+    // the crown of the sheet and the lens: the field's own elevated colour, with only a breath of the warm glow (more read as a tan smudge).
+    t.fieldSheetCrown = [
+      `radial-gradient(120% 46% at 50% 0%, ${rgba(elevated, 0.70)} 0%, ${rgba(elevated, 0.24)} 44%, transparent 74%)`,
+      `radial-gradient(80% 24% at 50% 0%, ${rgba(glow, 0.09)} 0%, transparent 100%)`,
+    ].join(', ');
     t.fieldDockGlow = [
       `radial-gradient(64% 130% at 8% 100%, ${rgba(t.accent, 0.28)} 0%, ${rgba(signal, 0.12)} 44%, transparent 74%)`,
       `radial-gradient(42% 110% at 18% 92%, ${rgba(signal, 0.18)} 0%, transparent 68%)`,

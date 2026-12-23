@@ -7,6 +7,8 @@
 //  RT5 the page keeps its structure by type and space: Breath exists, the section eyebrow is tracked caps in the muted colour, a field is a tonal field (th.paper2), not a stroke.
 //  RT7 the Gzhel ornaments are back, theme-coloured and line-free: MastheadOrnament and CeramicOrnament exist in ornament.contract using only th.accent / th.accent2 SVG paths and circles (no box, no th.rule, no horizontal line),
 //      the AUTORADIO and AUTOPAPER mastheads hold MastheadOrnament, and the launcher and the page breaks hold CeramicOrnament.
+//  RT8 Red Rothko is a smooth, deep field: no repeating cross-hatch in fieldGround (it read as a plaid mesh on a desktop monitor), the warm glow stays a whisper
+//      (cards and the sheet's crown read crimson, not tan), and muted text stays AAA over the strongest point of each wash.
 //  RT6 the app icon files are three opaque 1024 RGB PNGs, none the same as another.
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -78,6 +80,32 @@ describe('no line structures a page', () => {
     for (const f of ['paper.contract', 'settings.contract']) expect(read(f)).toContain('Breath(size=');
     for (const f of ['paper.contract', 'radio.contract', 'launcher.contract']) expect(read(f)).toContain('CeramicOrnament()');
     for (const f of ['files', 'mail', 'content', 'podcasts', 'textures']) expect(read(`${f}.contract`)).toContain('border-radius=th.radiusControl border-width=0 background-color=th.paper2');
+  });
+});
+
+describe('Red Rothko is a deep field, not a plaid or a tan smudge', () => {
+  const layers = (css: string): { c: [number, number, number]; a: number }[] => css.split('radial-gradient(').slice(1).map((l) => {
+    const m = l.match(/rgba\((\d+),(\d+),(\d+),([\d.]+)\)/)!;            // the first stop of a layer is its strongest
+    return { c: [Number(m[1]), Number(m[2]), Number(m[3])], a: Number(m[4]) };
+  });
+  // the washes are centred in different places, so each is checked alone, at its own centre
+  const over = (base: [number, number, number], l: { c: [number, number, number]; a: number }): [number, number, number] => base.map((v, i) => v * (1 - l.a) + l.c[i]! * l.a) as [number, number, number];
+  for (const id of ['rothko', 'rothko-daylight']) test(`RT8 ${id} under both system schemes`, () => {
+    const s = new T.ThemeStore(); s.setTheme(id);
+    for (const host of [light, dark]) {
+      const t = s.current(host);
+      expect(t.id).toBe(id); expect(t.scheme).toBe(id === 'rothko' ? 'dark' : 'light');
+      expect(t.fieldGround).not.toContain('repeating-');
+      const gold = T.rgb(t.underpaintingGlow)!.join(',');
+      for (const g of [t.fieldCard, t.fieldSheetCrown]) for (const l of layers(g)) if (l.c.join(',') === gold) expect(l.a).toBeLessThanOrEqual(0.10);
+      for (const [g, base] of [[t.fieldGround, t.paper], [t.fieldCard, t.paper2], [t.fieldSheetCrown, t.paper]] as const) {
+        for (const l of layers(g)) {
+          const at = over(T.rgb(base)!, l);
+          expect([g.slice(0, 40), T.ratio(T.rgb(t.muted)!, at) >= 7]).toEqual([g.slice(0, 40), true]);
+          expect(T.ratio(T.rgb(t.fg)!, at)).toBeGreaterThanOrEqual(7);
+        }
+      }
+    }
   });
 });
 

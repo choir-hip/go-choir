@@ -241,6 +241,7 @@ All [src] unless marked.
   animate. Whether an interactive glass variant can be chosen by attribute: not
   found; `materialEffect(kind, interactive:)` (`Backdrop.swift:238`) is chosen
   by the host.
+- **Glass on the web** (2026-12-23): a `backgroundMaterial` node gets the material's tint and blur from the page stylesheet (`host/web/index.html`), but an inline `background-color="transparent"` overrides the tint, and the live site computed `backdrop-filter: none`. So our web sheet and dock name no material (`inBrowser`) and carry a nearly opaque backing of their own; a `backdrop-filter` written beside it was not seen to blur under the menu's enter animation (`agent web` screenshot).
 - **Blend modes**: `mix-blend-mode` is a row, but the iOS SVG path logs "not
   supported on iOS" (`SvgIsland.swift:283`). Treat blend modes as unavailable on
   iOS boxes [inferred beyond the SVG case]. Canvas 2D has
