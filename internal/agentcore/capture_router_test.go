@@ -348,6 +348,19 @@ func TestCaptureRouterOneSourceSearchCorroboratesAndIsLoopProof(t *testing.T) {
 		{CaptureID: "r1", Title: "Quake hits the coast", URL: "https://www.bbc.co.uk/news/1"},
 	})
 	rt.flushEventQueueForTest(ctx)
+	waitPaperCondition(t, "async corroboration search to open the event", func() bool {
+		attempts, err := rt.CorroborationAttempts(ctx, owner, computer)
+		if err != nil || len(attempts) != 2 || attempts[1].State != types.CorroborationStateCompleted {
+			return false
+		}
+		ev, ok := rt.eventSummary(ctx, owner, computer, eventOf(t, rt, owner, computer, "r1"))
+		if !ok || len(ev.Outlets) < 2 || !ev.Corroborated || ev.SearchDiscoveredOrigins != 1 {
+			return false
+		}
+		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
+		return err == nil && len(docs) == 1
+	})
+	waitPaperPipelineIdle(t, rt)
 
 	if got := client.callCount(); got != 1 {
 		t.Fatalf("host search calls = %d, want exactly 1", got)
@@ -393,6 +406,7 @@ func TestCaptureRouterOneSourceSearchCorroboratesAndIsLoopProof(t *testing.T) {
 		Metadata: map[string]string{"search_lineage_id": m.SearchLineageID, "search_discovered": "true"},
 	}}, true)
 	rt.flushEventQueueForTest(ctx)
+	waitPaperPipelineIdle(t, rt)
 	if got := client.callCount(); got != 1 {
 		t.Fatalf("host search calls after lineage-bearing event = %d, want still 1 (loop-proof)", got)
 	}

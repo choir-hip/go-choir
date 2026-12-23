@@ -454,6 +454,14 @@ func (rt *Runtime) evaluateCaptureRouteWithDispositions(ctx context.Context, own
 		return d, nil
 	}
 	lineage := eventLineageKey(view)
+	// An async corroboration search already in flight for this event/lineage
+	// must not be dispatched again or marked indeterminate while it runs; the
+	// worker completion wakes this deferred view once it is settled.
+	if rt.corroborationSearchActive(ownerID, computerID, corroborationAttemptID(lineage)) {
+		d.Action = captureRouteWaitSearch
+		d.Reason = "corroboration_search_in_flight"
+		return d, nil
+	}
 	if attempt, exists := matchingAttempt(attempts, lineage, view.EventID, view.SearchLineages); exists {
 		if attempt.State == types.CorroborationStateClaimed {
 			// Law L6: a claim with no receipt is indeterminate; never blindly
@@ -641,6 +649,10 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 		return nil
 	}
 	acted := map[string]int{}
+	noteActed := func(action string) {
+		acted[action]++
+		rt.paperFunnel.eventsRouted.Add(1)
+	}
 	defer func() {
 		log.Printf("capture router: pass events=%d open=%d feed=%d search=%d park=%d deferred=%d dur=%s",
 			len(combined), acted[captureRouteOpen], acted[captureRouteFeed], acted[captureRouteSearch1Source], acted[captureRoutePark],
@@ -786,7 +798,7 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 				rt.queueCaptureRouteRetry(ownerID, computerID, later)
 				return true
 			}
-			acted[decision.Action]++
+			noteActed(decision.Action)
 			outcomeRec := routerOutcomeRecord(view, decision, outcome, 0)
 			pending = append(pending, pendingRouterLearning{
 				view: view, forecast: routerForecastRecord(view, decision), outcome: outcomeRec,
@@ -798,6 +810,41 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 		if err := rt.recordRouterForecast(ctx, ownerID, computerID, view, decision); err != nil {
 			log.Printf("capture router: forecast %s failed; action not performed: %v", decision.DecisionID, err)
 			rt.queueCaptureRouteRetry(ownerID, computerID, later)
+			return true
+		}
+		if decision.Action == captureRouteSearch1Source {
+			// Decoupled corroboration: the durable claim and in-flight marker
+			// are recorded here under the guard, then the 7-20s web search runs
+			// on the worker pool after the guard is released. No outcome is
+			// written here; the worker records the receipt and outcome.
+			outcome, scheduled, terminal, serr := rt.scheduleCorroborationSearchLocked(ctx, ownerID, computerID, view, decision, metaCache)
+			if serr != nil {
+				log.Printf("capture router: search event=%s not dispatched: %v", view.EventID, serr)
+				rt.queueCaptureRouteRetry(ownerID, computerID, later)
+				if errors.Is(serr, errCorroborationSearchDeferred) {
+					if deferred == nil {
+						deferred = map[string]bool{}
+					}
+					deferred[view.EventID] = true
+				}
+				return true
+			}
+			if terminal {
+				noteActed(decision.Action)
+				if rerr := rt.recordRouterOutcome(ctx, ownerID, computerID, view, decision, outcome, 0); rerr != nil {
+					log.Printf("capture router: outcome %s not recorded: %v", decision.DecisionID, rerr)
+					later.Fresh = false
+					rt.queueCaptureRouteRetry(ownerID, computerID, later)
+					return true
+				}
+				refreshFold()
+				return true
+			}
+			if scheduled {
+				noteActed(decision.Action)
+				refreshFold()
+				return true
+			}
 			return true
 		}
 		actionStarted := time.Now()
@@ -821,7 +868,7 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 			rt.queueCaptureRouteRetry(ownerID, computerID, later)
 			return true
 		}
-		acted[decision.Action]++
+		noteActed(decision.Action)
 		if decision.Action == captureRouteSearch1Source {
 			log.Printf("capture router: search done event=%s dur=%dms new_origins=%d", view.EventID, callMs, outcome.NewOrigins)
 		}
@@ -845,6 +892,14 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 	for i, view := range combined {
 		decision, todo := evaluate(view)
 		if !todo {
+			continue
+		}
+		if decision.Action == captureRouteWaitSearch {
+			rt.queueCaptureRouteRetry(ownerID, computerID, view)
+			if deferred == nil {
+				deferred = map[string]bool{}
+			}
+			deferred[view.EventID] = true
 			continue
 		}
 		if decision.Action == captureRouteSearch1Source {
@@ -872,7 +927,9 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 	for i, view := range searches {
 		if tried > 0 && time.Since(searchStarted) >= captureRouterSearchSlice {
 			requeue(searches[i:])
-			deferred = make(map[string]bool, len(searches)-i)
+			if deferred == nil {
+				deferred = map[string]bool{}
+			}
 			for _, v := range searches[i:] {
 				deferred[v.EventID] = true
 			}
@@ -881,6 +938,14 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 		// Evaluated again: the searches before it moved the counts.
 		decision, todo := evaluate(view)
 		if !todo {
+			continue
+		}
+		if decision.Action == captureRouteWaitSearch {
+			rt.queueCaptureRouteRetry(ownerID, computerID, view)
+			if deferred == nil {
+				deferred = map[string]bool{}
+			}
+			deferred[view.EventID] = true
 			continue
 		}
 		if decision.Action == captureRouteSearch1Source {
@@ -1310,17 +1375,29 @@ func (rt *Runtime) commitLearningRecord(ctx context.Context, ownerID, computerID
 func (rt *Runtime) performCaptureRoute(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) LearningOutcome {
 	switch d.Action {
 	case captureRouteOpen:
-		doc, err := rt.openStoryFromRouter(ctx, ownerID, computerID, view, d, metaCache)
+		// The event reached >=2 distinct origins and is eligible for a Texture
+		// open; count readiness separately from an actual Texture dispatch.
+		rt.paperFunnel.twoOutletReady.Add(1)
+		doc, dispatched, err := rt.openStoryFromRouter(ctx, ownerID, computerID, view, d, metaCache)
 		if err != nil {
 			log.Printf("capture router: open event=%s: %v", d.EventID, err)
 			return LearningOutcome{Verdict: "error", Error: err.Error()}
 		}
+		if dispatched {
+			rt.paperFunnel.textureStarted.Add(1)
+		}
 		return LearningOutcome{Verdict: captureRouteOpen, Success: true, StoryDoc: doc, NewOrigins: len(d.Origins), Summary: "opened Texture corpus-first with EvidencePacket"}
 	case captureRouteFeed:
-		doc, err := rt.feedStoryFromRouter(ctx, ownerID, computerID, view, d, metaCache)
+		// The event is eligible to feed Texture; count readiness separately
+		// from the dispatch itself.
+		rt.paperFunnel.twoOutletReady.Add(1)
+		doc, dispatched, err := rt.feedStoryFromRouter(ctx, ownerID, computerID, view, d, metaCache)
 		if err != nil {
 			log.Printf("capture router: feed event=%s story=%s: %v", d.EventID, d.StoryDoc, err)
 			return LearningOutcome{Verdict: "error", Error: err.Error()}
+		}
+		if dispatched {
+			rt.paperFunnel.textureStarted.Add(1)
 		}
 		naturalDelta, discoveredDelta := deltaOriginBreakdown(view, d.DeltaCaptureIDs)
 		return LearningOutcome{Verdict: captureRouteFeed, Success: true, StoryDoc: doc,
@@ -1596,14 +1673,14 @@ func (rt *Runtime) storyOpenRecordExists(ctx context.Context, ownerID, computerI
 	return err == nil && exists
 }
 
-func (rt *Runtime) openStoryFromRouter(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) (string, error) {
+func (rt *Runtime) openStoryFromRouter(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) (string, bool, error) {
 	recordID := "capture-router:open:" + view.EventID
 	if rt.storyOpenRecordExists(ctx, ownerID, computerID, recordID) {
-		return "", nil
+		return "", false, nil
 	}
 	packet, labels := rt.buildEvidencePacket(ctx, ownerID, computerID, view, d.DecisionID, metaCache)
 	if len(packet.Captures) == 0 {
-		return "", fmt.Errorf("no verified public captures for open")
+		return "", false, fmt.Errorf("no verified public captures for open")
 	}
 	captures := sortedMemberIDs(view.Members)
 	management := deskmanifest.AdmitterInbox(ownerID)
@@ -1623,35 +1700,35 @@ func (rt *Runtime) openStoryFromRouter(ctx context.Context, ownerID, computerID 
 	req := types.CommitInboxRecordsRequest{OwnerID: ownerID, ComputerID: computerID, CommandID: "capture-router-open:" + view.EventID, Records: []types.CommitmentRecord{rec}}
 	digest, err := store.ComputeCommitInboxRecordsDigest(req)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	req.CommandDigest = digest
 	receipt, err := rt.store.CommitInboxRecords(objectgraph.WithWriter(ctx, objectgraph.WriterManagement), req)
 	if err != nil {
 		if strings.Contains(err.Error(), "already committed") || errors.Is(err, store.ErrLifecycleCommandConflict) {
-			return "", nil
+			return "", false, nil
 		}
-		return "", err
+		return "", false, err
 	}
 	if len(receipt.Records) > 0 && receipt.Records[0].OpenedStory {
-		return docOfStoryRef(receipt.Records[0].Inbox), nil
+		return docOfStoryRef(receipt.Records[0].Inbox), true, nil
 	}
-	return "", nil
+	return "", true, nil
 }
 
-func (rt *Runtime) feedStoryFromRouter(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) (string, error) {
+func (rt *Runtime) feedStoryFromRouter(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) (string, bool, error) {
 	if strings.TrimSpace(d.StoryDoc) == "" {
-		return "", fmt.Errorf("feed without story")
+		return "", false, fmt.Errorf("feed without story")
 	}
 	delta := append([]string(nil), d.DeltaCaptureIDs...)
 	sort.Strings(delta)
 	recordID := "capture-router:feed:" + view.EventID + ":" + captureRouterHash(delta...)
 	if rt.storyOpenRecordExists(ctx, ownerID, computerID, recordID) {
-		return d.StoryDoc, nil
+		return d.StoryDoc, false, nil
 	}
 	packet, labels := rt.buildEvidencePacket(ctx, ownerID, computerID, view, d.DecisionID, metaCache)
 	if len(packet.Captures) == 0 {
-		return d.StoryDoc, fmt.Errorf("no verified public captures for feed")
+		return d.StoryDoc, false, fmt.Errorf("no verified public captures for feed")
 	}
 	management := deskmanifest.AdmitterInbox(ownerID)
 	inbox := deskmanifest.DocumentInbox(d.StoryDoc)
@@ -1668,16 +1745,16 @@ func (rt *Runtime) feedStoryFromRouter(ctx context.Context, ownerID, computerID 
 	req := types.CommitInboxRecordsRequest{OwnerID: ownerID, ComputerID: computerID, CommandID: "capture-router-feed:" + captureRouterHash(view.EventID, strings.Join(delta, ",")), Records: []types.CommitmentRecord{rec}}
 	digest, err := store.ComputeCommitInboxRecordsDigest(req)
 	if err != nil {
-		return d.StoryDoc, err
+		return d.StoryDoc, false, err
 	}
 	req.CommandDigest = digest
 	if _, err := rt.store.CommitInboxRecords(objectgraph.WithWriter(ctx, objectgraph.WriterManagement), req); err != nil {
 		if strings.Contains(err.Error(), "already committed") || errors.Is(err, store.ErrLifecycleCommandConflict) {
-			return d.StoryDoc, nil
+			return d.StoryDoc, false, nil
 		}
-		return d.StoryDoc, err
+		return d.StoryDoc, false, err
 	}
-	return d.StoryDoc, nil
+	return d.StoryDoc, true, nil
 }
 
 func viewOriginSets(view eventShadowView) (origins, publishers map[string]bool) {
@@ -1711,21 +1788,7 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 	}
 	// Verify the opening capture's visibility before using the event headline
 	// as a search query; otherwise use only verified public capture titles.
-	query := ""
-	if rt.routerOpeningVerifiedPublic(ioCtx, view, metaCache) {
-		query = strings.TrimSpace(view.Headline)
-	}
-	if query == "" {
-		for _, m := range view.Members {
-			if m.Tentative {
-				continue
-			}
-			if meta := rt.readRouterCaptureMeta(ioCtx, m.CaptureID, metaCache); meta.Verified && meta.Public && meta.Title != "" {
-				query = meta.Title
-				break
-			}
-		}
-	}
+	query := rt.corroborationSearchQuery(ioCtx, view, metaCache)
 	if query == "" {
 		return LearningOutcome{Verdict: "error", Error: "no verified public capture title for corroboration search query"}
 	}
@@ -1753,26 +1816,30 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 		// cache miss) is at-most-once; NEVER dispatch external HTTP search.
 		return LearningOutcome{Verdict: captureRouteSearch1Source, Success: false, SearchDiscovered: true, Summary: "corroboration claim already exists; no dispatch"}
 	}
+	rt.paperFunnel.corroborationStarted.Add(1)
 	existingOrigins, existingPublishers := viewOriginSets(view)
-	captureIDs, fetchedOrigins, queryUsed, err := rt.dispatchCorroborationSearch(ioCtx, ownerID, computerID, searchLineageID, query, existingOrigins, existingPublishers)
+	captureIDs, fetchedOrigins, queryUsed, captured, derr := rt.dispatchCorroborationSearch(ioCtx, ownerID, computerID, searchLineageID, query, existingOrigins, existingPublishers)
+	if len(captured) > 0 {
+		rt.enqueueEventCaptures(ctx, ownerID, computerID, sourcegraph.ReadSourceID, captured, true)
+	}
 	receipt := claim
 	receipt.State = types.CorroborationStateCompleted
 	receipt.Query = queryUsed
 	receipt.ResultCaptureIDs = append([]string(nil), captureIDs...)
 	receipt.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	if err != nil {
-		receipt.Error = err.Error()
+	if derr != nil {
+		receipt.Error = derr.Error()
 	}
 	if aerr := rt.appendCorroborationAttempt(ctx, ownerID, computerID, receipt, "receipt"); aerr != nil {
 		log.Printf("capture router: search receipt %s: %v", attemptID, aerr)
 	}
 	out := LearningOutcome{
-		Verdict: captureRouteSearch1Source, Success: err == nil && len(fetchedOrigins) > 0,
+		Verdict: captureRouteSearch1Source, Success: derr == nil && len(fetchedOrigins) > 0,
 		SearchDiscovered: true, ResultCaptureIDs: append([]string(nil), captureIDs...),
 		Summary: fmt.Sprintf("one host corroboration search query=%q new_origins=%d captures=%d", queryUsed, len(fetchedOrigins), len(captureIDs)),
 	}
-	if err != nil {
-		out.Error = err.Error()
+	if derr != nil {
+		out.Error = derr.Error()
 	}
 	natural := map[string]bool{}
 	for _, m := range view.Members {
@@ -1786,6 +1853,9 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 	out.NaturalOrigins = len(natural)
 	out.SearchDiscoveredOrigins = len(fetchedOrigins)
 	out.NewOrigins = len(fetchedOrigins)
+	if out.NewOrigins > 0 {
+		rt.paperFunnel.corroborationFound.Add(1)
+	}
 	return out
 }
 
@@ -1809,24 +1879,24 @@ func readResultLeadText(blocks []researchtools.ReadBlock) string {
 	return intakeClip(strings.Join(parts, " "), 900)
 }
 
-func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, computerID, searchLineageID, query string, existingOrigins, existingPublishers map[string]bool) (captureIDs []string, fetchedOrigins map[string]bool, queryUsed string, err error) {
+func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, computerID, searchLineageID, query string, existingOrigins, existingPublishers map[string]bool) (captureIDs []string, fetchedOrigins map[string]bool, queryUsed string, capturedItems []sourcegraph.CapturedItem, err error) {
 	fetchedOrigins = map[string]bool{}
 	queryUsed = strings.TrimSpace(query)
 	client := rt.searchClient()
 	if client == nil {
-		return nil, fetchedOrigins, queryUsed, fmt.Errorf("no search gateway on this computer")
+		return nil, fetchedOrigins, queryUsed, nil, fmt.Errorf("no search gateway on this computer")
 	}
 	if queryUsed == "" {
-		return nil, fetchedOrigins, queryUsed, fmt.Errorf("empty corroboration search query")
+		return nil, fetchedOrigins, queryUsed, nil, fmt.Errorf("empty corroboration search query")
 	}
 	if rt.researchDeps == nil {
-		return nil, fetchedOrigins, queryUsed, fmt.Errorf("research dependencies unavailable")
+		return nil, fetchedOrigins, queryUsed, nil, fmt.Errorf("research dependencies unavailable")
 	}
 	searchCtx, cancel := context.WithTimeout(ctx, corroborationSearchDeadline)
 	defer cancel()
 	stream, err := client.Stream(searchCtx, queryUsed, deskSearchMaxResults)
 	if err != nil {
-		return nil, fetchedOrigins, queryUsed, err
+		return nil, fetchedOrigins, queryUsed, nil, err
 	}
 	defer func() { _ = stream.Close() }()
 	var results []researchtools.SearchLeadHit
@@ -1838,12 +1908,12 @@ func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, com
 		}
 		if errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded) {
 			if len(results) == 0 {
-				return nil, fetchedOrigins, queryUsed, rerr
+				return nil, fetchedOrigins, queryUsed, nil, rerr
 			}
 			break
 		}
 		if rerr != nil {
-			return nil, fetchedOrigins, queryUsed, rerr
+			return nil, fetchedOrigins, queryUsed, nil, rerr
 		}
 		for _, r := range arrival.Results {
 			u := strings.TrimSpace(r.URL)
@@ -1879,7 +1949,7 @@ func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, com
 			if len(fetchedOrigins) > 0 {
 				break
 			}
-			return captureIDs, fetchedOrigins, queryUsed, searchCtx.Err()
+			return captureIDs, fetchedOrigins, queryUsed, capturedItems, searchCtx.Err()
 		}
 		if strictPublisherKey(r.URL, "") == "" {
 			// Choir-owned hosts, aggregators, shorteners and proxies never
@@ -1893,7 +1963,7 @@ func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, com
 				if len(fetchedOrigins) > 0 {
 					break
 				}
-				return captureIDs, fetchedOrigins, queryUsed, searchCtx.Err()
+				return captureIDs, fetchedOrigins, queryUsed, capturedItems, searchCtx.Err()
 			}
 			log.Printf("capture router: fetch corroboration page %s: %v", r.URL, rerr)
 			continue
@@ -1923,19 +1993,19 @@ func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, com
 			fetchedPublishers[prov.Publisher] = true
 			newlyFound = true
 		}
-		// Ensure the search-discovered capture flows back through the event
-		// layer even when no OnCaptured hook is bound (tests).
-		captured := sourcegraph.CapturedItem{
+		// The search-discovered capture is enqueued by the caller after any
+		// generation revalidation, never while routerGuard is held and never
+		// for a stale settled generation.
+		capturedItems = append(capturedItems, sourcegraph.CapturedItem{
 			CaptureID: id, Title: firstNonEmpty(got.Title, r.Title), URL: pageURL,
 			Summary: firstNonEmpty(r.Snippet, got.Title), Metadata: map[string]string{"search_lineage_id": searchLineageID, "search_discovered": "true"},
-		}
-		rt.enqueueEventCaptures(ctx, ownerID, computerID, sourcegraph.ReadSourceID, []sourcegraph.CapturedItem{captured}, true)
+		})
 		if newlyFound {
 			// Objective achieved: stop reading further search results/pages.
 			break
 		}
 	}
-	return captureIDs, fetchedOrigins, queryUsed, nil
+	return captureIDs, fetchedOrigins, queryUsed, capturedItems, nil
 }
 
 // readyCaptureInputs reads Store B's ready captures when the configured sink

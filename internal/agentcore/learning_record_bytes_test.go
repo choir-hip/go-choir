@@ -105,6 +105,10 @@ func TestLearningRecordBytesPerRoutedCapture(t *testing.T) {
 		default:
 			t.Fatalf("unknown action %s", action)
 		}
+		if action == captureRouteSearch1Source {
+			waitRouterSearchOutcomeRecorded(t, rt, owner, computer)
+			waitPaperPipelineIdle(t, rt)
+		}
 		recs, err = rt.LearningRecords(ctx, owner, computer)
 		if err != nil {
 			t.Fatal(err)

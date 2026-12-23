@@ -553,6 +553,9 @@ func (rt *Runtime) resolveEventsWithOptions(ctx context.Context, ownerID, comput
 	phase = time.Now()
 	idx.mu.Lock()
 	pending := eventPendingLocked(idx, inputs)
+	if len(pending) > 0 {
+		rt.paperFunnel.captures.Add(int64(len(pending)))
+	}
 	report.Queued = len(pending)
 	for _, in := range pending {
 		if in.Research {

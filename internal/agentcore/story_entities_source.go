@@ -232,6 +232,7 @@ func (rt *Runtime) publishStoryVersion(ctx context.Context, publisher StoryPubli
 		return
 	}
 	log.Printf("story publish: %s published v%d (revision %s)", v.DocID, v.Revision, v.RevisionID)
+	rt.paperFunnel.recordPublished(v.DocID)
 	if entities, ok := publisher.(StoryEntityPublisher); ok {
 		// The export has its own deadline: a publish a retry recovered ran on a
 		// fresh context, and the job's may be spent.

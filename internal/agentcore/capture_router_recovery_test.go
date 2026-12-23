@@ -304,6 +304,18 @@ func TestCaptureRouterRecoveryDoesNotRaceLiveSearch(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("live flush did not finish after releasing the search")
 	}
+	waitPaperCondition(t, "live search to record its receipt and outcome", func() bool {
+		attempts, err := rt.CorroborationAttempts(ctx, owner, computer)
+		if err != nil || len(attempts) != 2 || attempts[0].State != types.CorroborationStateClaimed || attempts[1].State != types.CorroborationStateCompleted {
+			return false
+		}
+		for _, rec := range routerLearningRecords(t, rt, owner, computer) {
+			if rec.Stroke == types.LearningStrokeOutcome && rec.Action == captureRouteSearch1Source && rec.Outcome != nil {
+				return true
+			}
+		}
+		return false
+	})
 	if got := client.callCount(); got != 1 {
 		t.Fatalf("live host search calls = %d; want 1", got)
 	}

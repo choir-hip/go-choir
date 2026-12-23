@@ -133,12 +133,22 @@ func TestCaptureRouterPosteriorsUpdateIncrementallyWithinFlush(t *testing.T) {
 	rt.researchDeps = &researchtools.Dependencies{Captures: sink, Search: client}
 	if _, err := rt.resolveEvents(ctx, owner, computer, []eventInput{
 		capItem("f1", "First failed search event", "https://www.bbc.co.uk/news/f1", ""),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitRouterSearchOutcomeRecorded(t, rt, owner, computer)
+	waitPaperPipelineIdle(t, rt)
+	if got := client.callCount(); got != 1 {
+		t.Fatalf("search calls for the first event = %d; want 1", got)
+	}
+	if _, err := rt.resolveEvents(ctx, owner, computer, []eventInput{
 		capItem("f2", "Second event after failed search", "https://www.dw.com/en/f2", ""),
 	}); err != nil {
 		t.Fatal(err)
 	}
+	waitPaperPipelineIdle(t, rt)
 	if got := client.callCount(); got != 1 {
-		t.Fatalf("search calls within one flush = %d; want 1 (second event must see updated posteriors)", got)
+		t.Fatalf("search calls after the first failed search = %d; want 1 (second event must see updated posteriors)", got)
 	}
 	var searchOutcomes, parkedForUplift int
 	for _, rec := range routerLearningRecords(t, rt, owner, computer) {
@@ -240,13 +250,20 @@ func TestCaptureRouterLearningFoldTransientFailureRetriesAndSearches(t *testing.
 	if _, err := rt.resolveEvents(ctx, owner, computer, nil); err != nil {
 		t.Fatal(err)
 	}
+	waitPaperCondition(t, "retry after fold failure to dispatch its search", func() bool { return client.callCount() == 1 })
+	waitRouterSearchOutcomeRecorded(t, rt, owner, computer)
+	waitPaperPipelineIdle(t, rt)
 	if got := client.callCount(); got != 1 {
 		t.Fatalf("retry after fold failure search calls = %d; want 1", got)
 	}
+	// The search result capture is a separate research event and may
+	// legitimately park; the original event generation must not gain a
+	// terminal park outcome.
+	origEvent := eventOf(t, rt, owner, computer, "c1")
 	sawSearchOutcome := false
 	for _, rec := range routerLearningRecords(t, rt, owner, computer) {
-		if rec.Stroke == types.LearningStrokeOutcome && rec.Action == captureRoutePark {
-			t.Fatalf("fold retry wrote terminal park outcome: %+v", rec)
+		if rec.Stroke == types.LearningStrokeOutcome && rec.Action == captureRoutePark && rec.SubjectRef == "event:"+origEvent {
+			t.Fatalf("fold retry wrote terminal park outcome for the retried event: %+v", rec)
 		}
 		if rec.Stroke == types.LearningStrokeOutcome && rec.Action == captureRouteSearch1Source {
 			sawSearchOutcome = true

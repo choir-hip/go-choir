@@ -189,6 +189,8 @@ func TestCaptureRouterP0SpontaneousNotParkSuccessAndSearchStillFires(t *testing.
 		CaptureID: "fresh-1", Title: "Quake hits the coast", URL: "https://www.bbc.co.uk/news/fresh",
 	}}, false)
 	rt.flushEventQueueForTest(ctx)
+	waitPaperCondition(t, "the single-source search to dispatch", func() bool { return client.callCount() == 1 })
+	waitPaperPipelineIdle(t, rt)
 	if got := client.callCount(); got != 1 {
 		t.Fatalf("host searches after 10 parked events = %d; want 1", got)
 	}
@@ -214,13 +216,19 @@ func TestCaptureRouterSearchRepeatAndExistingPublisherDoNotCount(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		recs := routerLearningRecords(t, rt, owner, computer)
 		var outcome *LearningRecord
-		for i := range recs {
-			if recs[i].Action == captureRouteSearch1Source && recs[i].Stroke == types.LearningStrokeOutcome {
-				outcome = &recs[i]
+		waitPaperCondition(t, "repeat capture search outcome", func() bool {
+			outcome = nil
+			recs := routerLearningRecords(t, rt, owner, computer)
+			for i := range recs {
+				if recs[i].Action == captureRouteSearch1Source && recs[i].Stroke == types.LearningStrokeOutcome {
+					r := recs[i]
+					outcome = &r
+				}
 			}
-		}
+			return outcome != nil
+		})
+		waitPaperPipelineIdle(t, rt)
 		if outcome == nil || outcome.Outcome == nil || outcome.Outcome.Success || outcome.Outcome.NewOrigins != 0 || outcome.Outcome.SearchDiscoveredOrigins != 0 {
 			t.Fatalf("repeat capture search outcome = %+v; want zero new origins and not success", outcome)
 		}
@@ -241,13 +249,19 @@ func TestCaptureRouterSearchRepeatAndExistingPublisherDoNotCount(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		recs := routerLearningRecords(t, rt, owner, computer)
 		var outcome *LearningRecord
-		for i := range recs {
-			if recs[i].Action == captureRouteSearch1Source && recs[i].Stroke == types.LearningStrokeOutcome {
-				outcome = &recs[i]
+		waitPaperCondition(t, "same-publisher search outcome", func() bool {
+			outcome = nil
+			recs := routerLearningRecords(t, rt, owner, computer)
+			for i := range recs {
+				if recs[i].Action == captureRouteSearch1Source && recs[i].Stroke == types.LearningStrokeOutcome {
+					r := recs[i]
+					outcome = &r
+				}
 			}
-		}
+			return outcome != nil
+		})
+		waitPaperPipelineIdle(t, rt)
 		if outcome == nil || outcome.Outcome == nil || !outcome.Outcome.Success || outcome.Outcome.NewOrigins != 1 || outcome.Outcome.SearchDiscoveredOrigins != 1 || outcome.Outcome.NaturalOrigins != 1 {
 			t.Fatalf("same-publisher search outcome = %+v; want exactly 1 new independent origin", outcome)
 		}
@@ -295,6 +309,8 @@ func TestCaptureRouterSearchEarlyStopsAndDeadlineBounds(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		waitPaperCondition(t, "early-stopped page read", func() bool { return counter.count() >= 1 })
+		waitPaperPipelineIdle(t, rt)
 		if counter.count() != 1 {
 			t.Fatalf("page reads = %d; want 1 (early stop after verified independent origin)", counter.count())
 		}
@@ -323,6 +339,14 @@ func TestCaptureRouterSearchEarlyStopsAndDeadlineBounds(t *testing.T) {
 		if elapsed := time.Since(started); elapsed > 2*time.Second {
 			t.Fatalf("bounded search took %v; deadline not enforced", elapsed)
 		}
+		waitPaperCondition(t, "deadline-bounded search receipt", func() bool {
+			attempts, err := rt.CorroborationAttempts(ctx, owner, computer)
+			return err == nil && len(attempts) == 2 &&
+				attempts[0].State == types.CorroborationStateClaimed &&
+				attempts[1].State == types.CorroborationStateCompleted &&
+				strings.Contains(attempts[1].Error, "deadline")
+		})
+		waitPaperPipelineIdle(t, rt)
 		attempts, err := rt.CorroborationAttempts(ctx, owner, computer)
 		if err != nil || len(attempts) != 2 || attempts[0].State != types.CorroborationStateClaimed || attempts[1].State != types.CorroborationStateCompleted {
 			t.Fatalf("attempts = %+v, %v; want claim + completed receipt", attempts, err)

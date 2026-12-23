@@ -160,6 +160,20 @@ type Runtime struct {
 	// live routing is in flight instead of reconciling a live search claim.
 	routerGuardMu sync.Mutex
 	routerGuards  map[string]*sync.Mutex
+	// routerSearchPool runs host corroboration searches off the router guard
+	// with a bounded worker pool, and routerSearches tracks the in-flight
+	// claims by owner/computer/attempt so one (eventID, generation) never
+	// dispatches two concurrent or duplicate searches
+	// (capture_router_worker.go).
+	routerSearchPool routerSearchPool
+	routerSearchMu   sync.Mutex
+	routerSearches   map[string]*corroborationSearchJob
+	// paperFunnel counts the Paper throughput funnel since boot with pure
+	// atomics; no DB writes and no hot-path locks (paper_funnel.go).
+	paperFunnel paperFunnelCounters
+	// paperFunnelLogMu guards the periodic funnel logger stop channel.
+	paperFunnelLogMu sync.Mutex
+	paperFunnelStop  chan struct{}
 	// captureRecoveryMu guards captureRecoveryAttempts, the per-capture count
 	// of bounded recovery failures before a poison capture is parked
 	// fail-closed durably (capture_router_recovery.go).
@@ -1450,6 +1464,8 @@ func (rt *Runtime) Start(ctx context.Context) {
 	rt.startWMCIScheduleSweep(ctx)
 	rt.startWMHorizonSweep(ctx)
 	rt.startCaptureRouterRecoverySweep(ctx)
+	rt.startPaperFunnelLogger(ctx)
+	rt.watchCorroborationRuntimeContext(ctx)
 	bootPhase("selfdev_materialization_reconcile", func() { rt.triggerSelfDevelopmentReconcile() })
 	// Automatic checkpoints: a standing intent whose ticks are new work. It
 	// binds nothing before its initial delay, and counts from the platform's
@@ -1529,6 +1545,8 @@ func (rt *Runtime) Stop() {
 	rt.stopWMCIScheduleSweep()
 	rt.stopWMHorizonSweep()
 	rt.stopCaptureRouterRecoverySweep()
+	rt.stopPaperFunnelLogger()
+	rt.stopCorroborationSearchWorkers()
 	rt.stopPlatformPolls()
 	rt.stopEventLayer()
 	rt.stopWMCaptureWorker()

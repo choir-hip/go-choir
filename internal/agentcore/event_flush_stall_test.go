@@ -250,6 +250,7 @@ func TestEventFlushStallCorroboratedEventsRouteBeforeSearches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitPaperCondition(t, "first corroboration search to start", func() bool { return len(client.asked()) > 0 })
 	if len(client.asked()) == 0 {
 		t.Fatal("no search ran")
 	}
@@ -265,18 +266,23 @@ func TestEventFlushStallCorroboratedEventsRouteBeforeSearches(t *testing.T) {
 	if !strings.Contains(logs.String(), "capture router: pass events=7 open=1 feed=0 search=") {
 		t.Fatalf("no pass summary:\n%s", logs.String())
 	}
+	waitPaperPipelineIdle(t, rt)
 }
 
 // F6, and the oldest deferred search goes before a newer arrival.
 func TestEventFlushStallSearchBacklogYieldsAndIsNotDropped(t *testing.T) {
 	logs := captureLog(t)
-	rt, owner, computer, client, _ := stallRuntime(t, &eventJudge{answers: map[string]eventAnswer{}})
+	rt, owner, computer, _, _ := stallRuntime(t, &eventJudge{answers: map[string]eventAnswer{}})
+	client := newGatedSearchClient(nil)
+	t.Cleanup(client.releaseSearch)
+	rt.researchDeps.Search = client
 	shortened(t, &captureRouterSearchSlice, time.Nanosecond)
 	ctx := context.Background()
 	report, err := rt.resolveEvents(ctx, owner, computer, singles(3))
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitPaperCondition(t, "the oldest deferred search to start", func() bool { return len(client.asked()) >= 1 })
 	if got := client.asked(); len(got) != 1 || got[0] != "Single report 1" {
 		t.Fatalf("searches = %v; want the oldest only", got)
 	}
@@ -292,13 +298,21 @@ func TestEventFlushStallSearchBacklogYieldsAndIsNotDropped(t *testing.T) {
 	if _, err := rt.resolveEvents(ctx, owner, computer, []eventInput{late}); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 4; i++ {
-		rt.routeTouchedEvents(ctx, owner, computer, nil)
-	}
+	waitPaperCondition(t, "the second deferred search to start", func() bool {
+		got := client.asked()
+		return len(got) >= 2 && got[1] == "Single report 2"
+	})
 	want := []string{"Single report 1", "Single report 2", "Single report 3", "Single report late"}
+	for i := 0; i < 6 && len(client.asked()) < len(want); i++ {
+		before := len(client.asked())
+		rt.routeTouchedEvents(ctx, owner, computer, nil)
+		waitPaperCondition(t, "the next deferred search to start", func() bool { return len(client.asked()) > before || len(client.asked()) >= len(want) })
+	}
 	if got := client.asked(); !slices.Equal(got, want) {
 		t.Fatalf("searches = %v; want %v", got, want)
 	}
+	client.releaseSearch()
+	waitPaperPipelineIdle(t, rt)
 	if n := retryCount(rt, owner, computer); n != 0 {
 		t.Fatalf("%d events still queued", n)
 	}
@@ -318,11 +332,16 @@ func TestEventFlushStallUnreadableCandidateDoesNotBlockSearches(t *testing.T) {
 		t.Fatalf("searches = %v; the unreadable candidate took the pass", got)
 	}
 	for _, want := range [][]string{{"Single report 2"}, {"Single report 2", "Single report 3"}} {
+		before := len(client.asked())
 		rt.routeTouchedEvents(ctx, owner, computer, nil)
+		waitPaperCondition(t, "the readable candidate to search", func() bool {
+			return len(client.asked()) > before || len(client.asked()) >= len(want)
+		})
 		if got := client.asked(); !slices.Equal(got, want) {
 			t.Fatalf("searches = %v; want %v", got, want)
 		}
 	}
+	waitPaperPipelineIdle(t, rt)
 }
 
 // F9. The searches find nothing, so no search capture arrives to drive the
@@ -330,14 +349,21 @@ func TestEventFlushStallUnreadableCandidateDoesNotBlockSearches(t *testing.T) {
 func TestEventFlushStallDeferredSearchesRunWithoutNewCaptures(t *testing.T) {
 	logs := captureLog(t)
 	rt, owner, computer, _, _ := stallRuntime(t, &eventJudge{answers: map[string]eventAnswer{}})
-	rt.researchDeps.Search = &routerSearchClient{}
+	client := newGatedSearchClient(nil)
+	t.Cleanup(client.releaseSearch)
+	rt.researchDeps.Search = client
 	shortened(t, &captureRouterSearchSlice, time.Nanosecond)
 	shortened(t, &eventRouteContinueDelay, 20*time.Millisecond)
 	rt.enqueueEventInputs(owner, computer, singles(3))
 	rt.flushEventQueue(owner, computer)
-	waitFor(t, "the deferred events to be routed", func() bool {
-		return strings.Contains(logs.String(), "capture router: pass events=2 open=0 feed=0 search=1 park=1 deferred=0")
+	waitPaperCondition(t, "deferred searches to run without new captures", func() bool {
+		return client.callCount() == 3
 	})
+	if !strings.Contains(logs.String(), "event layer: flush begin queued=0") {
+		t.Fatalf("deferred searches did not run on a routing-only continuation pass:\n%s", logs.String())
+	}
+	client.releaseSearch()
+	waitPaperPipelineIdle(t, rt)
 }
 
 // F7.
@@ -363,6 +389,15 @@ func TestEventFlushStallTimedOutSearchIsTerminalWithItsReceipt(t *testing.T) {
 	if d := time.Since(started); d > 2*time.Second {
 		t.Fatalf("search held the flush %v", d)
 	}
+	waitPaperCondition(t, "timed-out search to record its receipt and terminal outcome", func() bool {
+		attempts, err := rt.CorroborationAttempts(ctx, owner, computer)
+		if err != nil || len(attempts) != 2 || attempts[1].State != types.CorroborationStateCompleted || !strings.Contains(attempts[1].Error, "deadline") {
+			return false
+		}
+		view, ok, err := rt.captureRouterEventView(ctx, owner, computer, eventOf(t, rt, owner, computer, "s1"))
+		return err == nil && ok && rt.routerEventDispositionTerminal(ctx, owner, computer, view)
+	})
+	waitPaperPipelineIdle(t, rt)
 	attempts, err := rt.CorroborationAttempts(ctx, owner, computer)
 	if err != nil || len(attempts) != 2 || attempts[1].State != types.CorroborationStateCompleted || !strings.Contains(attempts[1].Error, "deadline") {
 		t.Fatalf("attempts = %+v, %v; want claim + receipt naming the deadline", attempts, err)
@@ -378,6 +413,7 @@ func TestEventFlushStallTimedOutSearchIsTerminalWithItsReceipt(t *testing.T) {
 		t.Fatal("timed-out search left no terminal disposition")
 	}
 	rt.routeTouchedEvents(ctx, owner, computer, []eventShadowView{view})
+	waitPaperPipelineIdle(t, rt)
 	if client.callCount() != 1 {
 		t.Fatalf("search calls = %d; want 1", client.callCount())
 	}
@@ -401,6 +437,8 @@ func TestEventFlushStallDeadlineBeforeClaimClaimsNothing(t *testing.T) {
 	}
 	corroborationActionDeadline = old
 	rt.routeTouchedEvents(ctx, owner, computer, nil)
+	waitPaperCondition(t, "search after restoring the deadline", func() bool { return len(client.asked()) == 1 })
+	waitPaperPipelineIdle(t, rt)
 	if len(client.asked()) != 1 {
 		t.Fatalf("searches = %v; want 1", client.asked())
 	}
@@ -419,10 +457,22 @@ func TestEventFlushStallRecoveryDoesNotParkDeferredCaptures(t *testing.T) {
 		items = append(items, types.CaptureArrival{CaptureID: id, Title: title, URL: url})
 	}
 	recoveryAppendArrival(t, rt, owner, computer, "src", items...)
-	for tick := 0; tick < n+2; tick++ {
+	for tick := 0; tick < 60 && len(client.asked()) < n; tick++ {
 		if _, err := rt.sweepCaptureRouterPendingOwner(ctx, owner, computer); err != nil {
 			t.Fatal(err)
 		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	waitPaperCondition(t, "all deferred recovery searches to dispatch", func() bool { return len(client.asked()) == n })
+	waitPaperPipelineIdle(t, rt)
+	for tick := 0; tick < 30; tick++ {
+		if _, err := rt.sweepCaptureRouterPendingOwner(ctx, owner, computer); err != nil {
+			t.Fatal(err)
+		}
+		if cursor, head := recoveryCursorHead(t, rt, owner, computer); cursor == head && head > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	for _, it := range items {
 		parked, err := rt.captureRouteCaptureParked(ctx, owner, computer, it.CaptureID)
@@ -430,10 +480,11 @@ func TestEventFlushStallRecoveryDoesNotParkDeferredCaptures(t *testing.T) {
 			t.Fatalf("capture %s parked=%v err=%v; a deferred search is not a poison record", it.CaptureID, parked, err)
 		}
 	}
-	if len(client.asked()) != n {
+	waitPaperCondition(t, "recovery cursor to advance after deferred searches settle", func() bool {
+		cursor, head := recoveryCursorHead(t, rt, owner, computer)
+		return cursor == head && head > 0
+	})
+	if got := len(client.asked()); got != n {
 		t.Fatalf("searches = %v; want %d", client.asked(), n)
-	}
-	if cursor, head := recoveryCursorHead(t, rt, owner, computer); cursor != head {
-		t.Fatalf("cursor = %d head = %d", cursor, head)
 	}
 }
