@@ -193,9 +193,15 @@ component Autoradio
     webHost
     webFor
     webBusy
-    sideNotes
+    wideCites
+    rtrans
+    rpaint
     mdMode
     toggleCite
+    expandCite
+    foldCite
+    fieldFocus
+    fieldKey
     refsOpen
     refsFor
     toggleRefs
@@ -206,7 +212,6 @@ component Autoradio
     openWebTab
     hideSheet
     jumpSources
-    toggleSideNotes
     toggleMdMode
     mdPress
     aimAt

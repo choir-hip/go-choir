@@ -7,16 +7,23 @@ use ReaderAimInfo, ReaderFollowInfo from "./reader-types.contract"
 use TextureBlocks from "./texture-blocks.contract"
 use ScnView from "./texture-block-views.contract"
 use TextureList from "./textures-types.contract"
+use FieldPaint from "./source-field-types.contract"
 use axisClipTitle, axisLocks, axisPanDx, axisStep from "./axis.contract"
 
 members Autoradio
   // The story or document in front, read by shared code on both platforms (reader.ts, reader-parse.ts; any other address answers "loading"). It is asked again when the account state changes (a sign-in from
   // the banner), when the editor saves (the Texture editor says "saved"), after a stop, a restore or a reload (`rack` refreshes it) and every few seconds while the desk is revising it (`rtick`).
   resource rdoc = readerDocShared(pg.top, acs.state, edInfo.status == "saved", rtick) as shape ReaderDoc else empty()
-  // Wide-web desk stage only: every other open Reader window (up to 15) resolves its own document by address, cached per account generation in reader.ts (WindowResourceMap). On phones and narrow web the list is
-  // empty, so the single-stage host keeps exactly one document ask and no extra fetch.
-  derive readerBgAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and (a.startsWith("pub:") or a.startsWith("texture:"))).slice(0, 15) : []
-  resource rdocs = readerWindowDoc(a, acs.state) for a in readerBgAddrs as shape ReaderDoc
+  // Wide-web desk stage only: every other open Reader window (up to 15) resolves its own document by address, cached per account generation in reader.ts (WindowResourceMap). On phones and narrow web the desk list is
+  // empty, so the single-stage host keeps one document ask; the one exception is an expanded Texture citation (wideCites, below), whose target document joins this ask on every host, one level deep.
+  // One expanded field (State 2) per document, keyed "<address>|<anchor>"; expanding a second in the same document folds the first back to State 0 without disturbing other desk windows.
+  state wideCites: string[] = []
+  state focusedField = ""
+  derive readerDeskAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and (a.startsWith("pub:") or a.startsWith("texture:"))).slice(0, 15) : []
+  resource rdocs = readerWindowDoc(a, acs.state) for a in readerDeskAddrs as shape ReaderDoc
+  derive readerWideTargets = [rdoc].concat(rdocs).map(d => d.cites.filter(c => wideCites.includes(`${d.address}|${c.anchor}`) and c.kind == "texture" and c.target != "").map(c => c.target)).flat()
+  derive readerTransAddrs = readerWideTargets.filter(t => t != "" and t != pg.top and readerDeskAddrs.includes(t) == false)
+  resource rtrans = readerWindowDoc(a, acs.state) for a in readerTransAddrs as shape ReaderDoc
   state rtick = 0
   action rbump
     rtick = rtick + 1
@@ -43,8 +50,10 @@ members Autoradio
   mutation rext as shape ReaderAck
   mutation raimm as shape ReaderAimInfo refreshes raim
 
-  // Open citation cards, keyed "<address>|<anchor>": several can be open, and a card is open for one page only.
+  // Open citation fields, keyed "<address>|<anchor>": several previews (State 1) can be open; one field is expanded (State 2)
+  // per document (`wideCites`). Paint is resolved across every mounted Reader window keyed by "<address>|<anchor>" so desk windows never collide.
   state openCites: string[] = []
+  resource rpaint = fieldPaintForCite(k, [rdoc].concat(rdocs), th) for k in openCites key=k as shape FieldPaint
   // "Sources & related stories" shows its first six rows; `refsOpen` shows them all, for the page `refsFor` (another story starts collapsed again).
   state refsOpen = false
   state refsFor = ""
@@ -59,13 +68,46 @@ members Autoradio
   state webHost = ""
   state webFor = ""
   state webBusy = false
-  // Experiments (no control in the page menu reaches them now): the side note that text flows around (textflow), and the document
-  // drawn as one Markdown text with citations as atom pills.
-  state sideNotes = false
+  // The document drawn as one Markdown text with citations as atom pills (no control in the page menu reaches it now).
   state mdMode = false
 
   action toggleCite(key: string)
-    openCites = openCites.includes(key) ? openCites.filter(k => k != key) : openCites.concat([key])
+    if openCites.includes(key)
+      openCites = openCites.filter(k => k != key)
+      wideCites = wideCites.filter(k => k != key)
+      if focusedField == key
+        focusedField = ""
+    else
+      openCites = openCites.concat([key])
+  // State 1 -> State 2: the expanded field takes focus (Escape folds it); a second expansion in the SAME document folds the first back to State 0, leaving other desk windows untouched.
+  action expandCite(address: string, anchor: string)
+    let key = `${address}|${anchor}`
+    let prefix = `${address}|`
+    if wideCites.includes(key) == false
+      let prevWide = wideCites.filter(k => k.startsWith(prefix))
+      openCites = openCites.filter(k => prevWide.includes(k) == false and k != key).concat([key])
+      wideCites = wideCites.filter(k => k.startsWith(prefix) == false).concat([key])
+      focusedField = key
+      focus(`reader-field-${address}-${anchor}`)
+  // Fold returns to State 0 and gives focus back to the citation numeral.
+  action foldCite(address: string, anchor: string)
+    let key = `${address}|${anchor}`
+    openCites = openCites.filter(k => k != key)
+    wideCites = wideCites.filter(k => k != key)
+    if focusedField == key
+      focusedField = ""
+    focus(`reader-cite-${address}-${anchor}`)
+  action fieldFocus(address: string, anchor: string)
+    focusedField = `${address}|${anchor}`
+  action fieldKey(k: string)
+    if k == "Escape"
+      let prefix = `${pg.top}|`
+      let target = focusedField != "" and focusedField.startsWith(prefix) and openCites.includes(focusedField) ? focusedField : (wideCites.filter(x => x.startsWith(prefix)).slice(0, 1).join("") != "" ? wideCites.filter(x => x.startsWith(prefix)).slice(0, 1).join("") : openCites.filter(x => x.startsWith(prefix)).slice(-1).join(""))
+      if target != ""
+        let parts = target.split("|")
+        let addr = parts.slice(0, 1).join("")
+        let anchor = parts.slice(1).join("|")
+        foldCite(addr, anchor)
   action showSheet(name: string)
     sheet = name
     sheetFor = pg.top
@@ -74,9 +116,6 @@ members Autoradio
   action jumpSources
     sheet = ""
     scrollIntoView("reader-sources")
-  action toggleSideNotes
-    sideNotes = sideNotes == false
-    sheet = ""
   action toggleMdMode
     mdMode = mdMode == false
     sheet = ""

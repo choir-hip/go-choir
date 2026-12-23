@@ -108,12 +108,6 @@ members Autoradio
           unfoldRootTitle = ""
           unfoldStack = []
 
-  // Inline transclusion/citation: a run that points to a Texture unfolds it directly; any other citation toggles its source card.
+  // Inline transclusion/citation: tapping a Texture or source citation opens its Rothko transclusion field (State 1 -> State 2 live transclusion -> Open unfolds the Texture).
   action openRef(address: string, anchor: string)
-    let matches = rdoc.cites.filter(c => c.anchor == anchor and c.kind == "texture" and c.target != "")
-    let target = matches.map(c => c.target).slice(0, 1).join("")
-    let title = matches.map(c => c.title).slice(0, 1).join("")
-    if target != ""
-      unfoldOpen(target, title == "" ? "Texture" : title)
-    else
-      toggleCite(`${address}|${anchor}`)
+    toggleCite(`${address}|${anchor}`)

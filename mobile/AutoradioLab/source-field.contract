@@ -1,0 +1,183 @@
+// Expanding Rothko transclusion fields (design 2026-12-23, sections 4.2-4.5; T1a, converged 3/3 panel + owner).
+// A source is painted as a Rothko field: square, line-free and shadow-free (owner no-line rule). State 1 is
+// SourcePreview (an ~80%-width centered Rothko field directly below its citing paragraph on wide panes, or 100% width on a
+// phone); State 2 is SourceExpanded (the full width under the citing paragraph, with the quote in its parsed context or the
+// live transcluded Texture, one level deep). The paint is on layers behind the text so the words are never faded; the
+// padding keeps text inside the fully opaque part of the mask (5% horizontally and 9% vertically). Motion is a fade only;
+// Reduce Motion makes every change immediate.
+use Theme, ReaderDoc, ReaderBlock, ReaderRun, ReaderCite from "@choir/autoradio"
+use FieldPaint from "./source-field-types.contract"
+use Btn from "./ui.contract"
+
+keyframes fieldFadeIn
+  from opacity=0
+keyframes fieldFadeOut
+  to opacity=0
+
+// The layered Rothko field of section 4.5: a horizontal soft-edge mask over three absolute bands (upper block, optional cool
+// seam, main block), each with two radial gradients. `break-inside="avoid"` is required because the colour is on inner
+// layers, so the kernel would otherwise cut the field in two (failure F5).
+component RothkoField
+  props
+    paint: FieldPaint
+    testId: string
+    fill: bool
+  slot
+  view
+    view testId=testId position="relative" width="100%" box-sizing="border-box" break-inside="avoid" padding="26px 30px" height=(fill ? "100%" : "auto")
+      if paint.flat
+        box position="absolute" inset=0 pointer-events="none" aria-hidden=true
+          box position="absolute" left=0 right=0 top="0%" height=`${paint.topPct}%` background-color=paint.top
+          box position="absolute" left=0 right=0 top=`${paint.topPct}%` height=`${paint.seamPct}%` background-color=paint.seam
+          box position="absolute" left=0 right=0 top=`${paint.topPct + paint.seamPct}%` height=`${100 - paint.topPct - paint.seamPct}%` background-color=paint.body
+      else
+        box position="absolute" inset=0 pointer-events="none" aria-hidden=true mask-image="linear-gradient(90deg, transparent 0%, #000 5%, #000 95%, transparent 100%)"
+          FieldBand(from=0, size=paint.topPct, ink=paint.top, glow=paint.glow, shade=paint.shade)
+          FieldBand(from=paint.topPct, size=paint.seamPct, ink=paint.seam, glow="transparent", shade="transparent")
+          FieldBand(from=(paint.topPct + paint.seamPct), size=(100 - paint.topPct - paint.seamPct), ink=paint.body, glow=paint.glow, shade=paint.shade)
+      column width="100%" position="relative" gap=8
+        children
+
+component FieldBand
+  props
+    from: number
+    size: number
+    ink: string
+    glow: string
+    shade: string
+  view
+    box position="absolute" left=0 right=0 top=`${from}%` height=`${size}%` background-color=ink
+      mask-image="linear-gradient(180deg, transparent 0%, #000 9%, #000 91%, transparent 100%)"
+      background-image=`radial-gradient(110% 80% at 36% 28%, ${glow} 0%, transparent 72%), radial-gradient(90% 90% at 82% 84%, ${shade} 0%, transparent 70%)`
+
+// State 1: the preview field (~80% text width centered directly below its citing paragraph on wide panes, 100% on phone).
+// The whole field is one button that expands it to State 2 (100% width).
+component SourcePreview
+  inject
+    th: Theme
+    expandCite: action
+    fieldKey: action
+    fieldFocus: action
+  props
+    c: ReaderCite
+    address: string
+    paint: FieldPaint
+    wide: bool
+  derive label = c.kind == "texture" ? `Expand ${c.title}` : `Expand source ${c.number}, ${c.host}`
+  view
+    column width="100%" align-items="center" margin-top="0.2rem" margin-bottom="1rem"
+      button press=expandCite(address, c.anchor) focus=fieldFocus(address, c.anchor) key=fieldKey testId=`reader-field-preview-${c.anchor}` appearance="none" width=(wide ? "80%" : "100%") padding=0 aria-label=label
+        animation=(th.reducedMotion ? "none" : "fieldFadeIn 240ms ease-out both")
+        -exact-exit-animation=(th.reducedMotion ? "none" : "fieldFadeOut 160ms ease-in both")
+        RothkoField(paint=paint, testId=`reader-field-${c.anchor}`, fill=false)
+          column gap=6 width="100%"
+            row align-items="center" gap=6 width="100%"
+              text (c.kind == "texture" ? "Texture" : `${c.number}`) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
+              text (c.kind == "texture" ? c.title : c.host) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg flex=1 min-width=0 line-clamp=1
+            if c.quote != ""
+              text c.quote font-family=th.fontText font-style="italic" font-size="-exact-footnote" line-height=1.35 color=th.fg line-clamp=4
+
+// The quote inside the passage it came from: before and after in regular th.fg, the hit in bold th.fg so every line clears >= 4.9:1 even when crossing the upper block under full glow.
+component QuoteContext
+  inject
+    th: Theme
+  props
+    c: ReaderCite
+  view
+    if c.hit != ""
+      text c.before font-family=th.fontText font-size="-exact-subheadline" line-height=1.5 font-weight=400 color=th.fg
+      text c.hit font-family=th.fontText font-size="-exact-subheadline" line-height=1.5 font-weight=700 color=th.fg
+      text c.after font-family=th.fontText font-size="-exact-subheadline" line-height=1.5 font-weight=400 color=th.fg
+    else if c.quote != ""
+      text `“${c.quote}”` font-family=th.fontText font-style="italic" font-size="-exact-subheadline" line-height=1.5 color=th.fg
+
+// The live transcluded Texture (title, dek, opening blocks, one level deep). A citation inside it opens as a page.
+component TranscludedRuns
+  inject
+    th: Theme
+    openLink: action
+    unfoldOpen: action
+  props
+    runs: ReaderRun[]
+    doc: ReaderDoc
+  view
+    for r in runs key=r.id
+      if r.kind == "cite" or r.kind == "ref"
+        for c in doc.cites.filter(x => x.anchor == r.anchor) key=c.anchor
+          if c.kind == "texture"
+            text r.text press=unfoldOpen(c.target, c.title) role="button" aria-label=`Open ${c.title}` font-family=th.fontAction font-size="-exact-caption1" font-weight=600 line-height=1.45 color=th.fg text-decoration="underline"
+          else
+            text r.text press=openLink(c.url, c.host) role="button" aria-label=`Open source ${c.host}` font-family=th.fontAction font-size="-exact-caption1" font-weight=600 line-height=1.45 color=th.fg text-decoration="underline"
+      else if r.kind == "br"
+        text "\n" white-space="pre-line" font-family=th.fontText font-size="-exact-footnote" line-height=1.45
+      else
+        text r.text font-family=th.fontText font-size="-exact-footnote" font-weight=(r.weight > 400 ? r.weight : 400) font-style=(r.slant) line-height=1.45 color=th.fg
+
+component TranscludedDoc
+  inject
+    th: Theme
+    openLink: action
+    unfoldOpen: action
+  props
+    doc: ReaderDoc
+  view
+    column gap=6 width="100%"
+      if doc.title != ""
+        text doc.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 line-height=1.25 color=th.fg
+      if doc.dek != ""
+        text doc.dek font-family=th.fontText font-style="italic" font-size="-exact-footnote" line-height=1.45 color=th.fg
+      if doc.newer
+        text "Newer version" testId="reader-field-newer" font-family=th.fontLabel font-size="-exact-caption1" color=th.fg
+      for b in doc.blocks.slice(0, 4) key=b.id
+        if b.kind == "h"
+          text b.text font-family=th.fontHead font-size="-exact-footnote" font-weight=600 line-height=1.25 color=th.fg
+        else if b.kind == "p" or b.kind == "quote" or b.kind == "li"
+          text testId=`reader-field-transcluded-${b.id}` font-family=th.fontText font-size="-exact-footnote" line-height=1.45 color=th.fg
+            TranscludedRuns(runs=b.runs, doc=doc)
+        else if b.text != ""
+          text b.text font-family=th.fontText font-size="-exact-footnote" line-height=1.45 color=th.fg
+
+// State 2: the expanded field, full text width directly under the citing paragraph (or in the mdMode Markdown view).
+component SourceExpanded
+  inject
+    th: Theme
+    foldCite: action
+    openLink: action
+    unfoldOpen: action
+    fieldKey: action
+    fieldFocus: action
+  props
+    c: ReaderCite
+    address: string
+    paint: FieldPaint
+    tdoc: ReaderDoc
+  view
+    view testId=`reader-field-expanded-${c.anchor}` id=`reader-field-${address}-${c.anchor}` tabindex=0 focus=fieldFocus(address, c.anchor) key=fieldKey width="100%" margin-bottom="1rem"
+      animation=(th.reducedMotion ? "none" : "fieldFadeIn 320ms ease-out both")
+      -exact-exit-animation=(th.reducedMotion ? "none" : "fieldFadeOut 160ms ease-in both")
+      RothkoField(paint=paint, testId=`reader-field-paint-${c.anchor}`, fill=false)
+        row align-items="center" gap=8 width="100%" testId=`reader-field-upper-${c.anchor}`
+          text (c.kind == "texture" ? "Texture" : `${c.number}`) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
+          text (c.kind == "texture" ? c.title : c.host) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg flex=1 min-width=0 line-clamp=1
+          if c.kind == "texture"
+            text "Texture" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
+          else
+            text ((c.check == "exact" or c.check == "tolerant") ? "Quote found" : "Not checked") font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
+        if c.kind == "texture"
+          TranscludedDoc(doc=tdoc)
+        else
+          column gap=6 width="100%"
+            if c.title != ""
+              text c.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 line-height=1.25 color=th.fg
+            if c.hit != "" or c.quote != ""
+              text testId=`reader-field-quote-${c.anchor}` font-family=th.fontText font-size="-exact-subheadline" line-height=1.5 color=th.fg
+                QuoteContext(c=c)
+        row align-items="center" gap=8 width="100%"
+          if c.kind == "texture"
+            button press=unfoldOpen(c.target, c.title) testId=`reader-card-open-${c.anchor}` appearance="none"
+              Btn(label="Open", primary=false, wide=false)
+          else if c.url != ""
+            button press=openLink(c.url, c.host) testId=`reader-field-source-${c.anchor}` appearance="none"
+              Btn(label="Open source", primary=false, wide=false)
+          button press=foldCite(address, c.anchor) testId=`reader-field-fold-${c.anchor}` appearance="none"
+            Btn(label="Fold", primary=false, wide=false)

@@ -60,6 +60,7 @@ import * as survey from './onboarding-survey.ts';
 import * as carry from './state-carry.ts';
 import { choirDesk, choirFront } from './choir-desk.ts';
 import { choirTelemetry } from './choir-desk-telemetry.ts';
+import { fieldPaintForCite as fieldPaintForCiteOf } from './rothko-field.ts';
 import { deskHush, deskListen } from './desk-listen.ts';
 import { voicePickerChoose, voicePickerView } from './voice-choice.ts';
 
@@ -299,6 +300,8 @@ const sources: Sources = {
   // The reader (reader.ts): the story or document in front, and what its page does to it.
   readerDocShared: ([address, acc, saved, _tick]) => readerDocShared(address, acc, saved),
   readerWindowDoc: ([address, acc]) => readerWindowDoc(String(address ?? ''), String(acc ?? '')),
+  // The paint of an expanding Rothko transclusion field (rothko-field.ts: SHA-256 digest, six red families, theme fallback).
+  fieldPaintForCite: ([key, docs, theme]) => fieldPaintForCiteOf(String(key ?? ''), Array.isArray(docs) ? docs as never : [], theme as never),
   // The typed blocks of a v2 revision and its scenarios' outputs for the chosen values (texture-v2.ts: shared code, both platforms).
   readerTypedShared: ([address, revision, ids]) => readerTypedShared(String(address), Number(revision), String(ids)),
   scenarioViewShared: ([address, ids, chosen]) => scenarioViewShared(String(address), String(ids), String(chosen)),

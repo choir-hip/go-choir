@@ -676,7 +676,7 @@ if [ -n "$READER_STORY" ]; then
   chk "reader: a citation mark is in the text" '\[reader-cite-' "$R1"
   chk "reader: the Sources & related stories list is there and has a row" '\[reader-reference-' "$R1"
   if grep -qE 'RELATED STORY' "$R1"; then echo "ok: reader: related stories listed in the unified list"; else echo "info: reader: this story had no related story in the unified list (live content)"; fi
-  [ -n "$CITE1" ] && chk "reader: tapping a citation opens its card" '\[reader-card-[^]]*\]' "$R2"
+  [ -n "$CITE1" ] && chk "reader: tapping a citation opens its Rothko preview field" '\[reader-field-preview-[^]]*\]' "$R2"
   chk "reader: the page menu opens" '\[reader-menu-versions\]' "$R2"
   chk "reader: the Versions sheet lists a version or says there is one" '\[reader-version-[0-9]+\]|This page has one version' "$R2"
 fi
