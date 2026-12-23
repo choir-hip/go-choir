@@ -22,15 +22,25 @@
 //  S13 Background windows are inert under a focus-catcher cover; Reader v2 blocks/hear-clips and Mail toggles/note are gated to
 //      the focused address (no bleed into a background window); Reader/Files duplicate DOM ids are scoped to the focused window;
 //      unfocused video windows are paused; background mail loads preserve the focused message's mail-*.html original.
+//  S14 Dragging a window raises/focuses it, exits tiled and maximized modes cleanly into floating geometry and clamps above the bottom bar.
+//  S15 Resizing a window raises/focuses it, exits tiled/maximized modes cleanly, and clamps to [minW, availW] / [minH, availH].
+//  S16 Maximize fills the desktop work area and raises to top z; Restore returns the saved floating frame; one max window at a time;
+//      closing/reconciling keeps the maximized fill in step with the viewport and drops closed saved frames.
+//  S17 Minimize hides a window from the visible set (never closing or discarding its frame/resources), moves focus to the next topmost
+//      visible window, and restore/focus/open brings it back; fixed pages CAN be minimized; all-minimized leaves focus empty.
+//  S18 desk-stage.contract/pages.contract/members-deskstage.contract wire drag/resize/max/min controls, opaque full-width window
+//      bodies with visible focused/unfocused borders, and the minimized dock strip; the contract dynamic bottom clearance matches TS.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { accountGeneration, nextGeneration, resetSeam } from './api.ts';
 import {
-  closeWindow, emptyDeskStage, FIXED_WINDOW_ADDRESSES, focusWindow, isFixedWindow, isWebDeskStage, moveWindow,
-  openWindow, readingMeasureWidth, reconcileOpenWindows, resizeWindow, tileOpenWindows, WindowResourceMap,
+  closeWindow, emptyDeskStage, FIXED_WINDOW_ADDRESSES, focusWindow, isFixedWindow, isWebDeskStage, maximizeWindow,
+  minimizeWindow, moveWindow, openWindow, readingMeasureWidth, reconcileOpenWindows, resizeWindow, restoreWindow,
+  tileOpenWindows, visibleFrames, WindowResourceMap,
 } from './desk-stage.ts';
 import {
-  defaultFrame, DESK_BREAKPOINT, FRAME_MARGIN, FRAME_MIN_H, FRAME_MIN_W, MAX_WINDOWS, type DeskFrame, type Viewport,
+  defaultFrame, DESK_BOTTOM_CLEARANCE, DESK_BREAKPOINT, FRAME_MARGIN, FRAME_MIN_H, FRAME_MIN_W, MAX_WINDOWS,
+  type DeskFrame, type Viewport,
 } from './desk-layout.ts';
 
 const DESK: Viewport = { width: 1440, height: 900 };
@@ -45,6 +55,10 @@ const frameOf = (s: { frames: DeskFrame[] }, address: string): DeskFrame => s.fr
 function inside(f: DeskFrame, vp: Viewport): boolean {
   return f.x >= FRAME_MARGIN && f.y >= FRAME_MARGIN && f.x + f.w <= vp.width - FRAME_MARGIN && f.y + f.h <= vp.height - FRAME_MARGIN;
 }
+function aboveBar(f: DeskFrame, vp: Viewport): boolean {
+  return f.y + f.h <= vp.height - FRAME_MARGIN - DESK_BOTTOM_CLEARANCE;
+}
+const fillRect = (vp: Viewport) => ({ x: FRAME_MARGIN, y: FRAME_MARGIN, w: vp.width - 2 * FRAME_MARGIN, h: vp.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE });
 function overlaps(a: DeskFrame, b: DeskFrame): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
@@ -74,12 +88,12 @@ describe('S2-S6 window state coordinator', () => {
     expect(snapshot(start)).toBe(snap);
     expect(a.frames).toHaveLength(1);
     expect(a.focus).toBe('pub:/pub/texture/story-a');
-    expect(rect(a.frames[0])).toEqual(defaultFrame(0, DESK));
+    expect(rect(a.frames[0])).toEqual(defaultFrame(0, DESK, 'pub:/pub/texture/story-a'));
     expect(a.frames[0].z).toBe(0);
 
     const b = openWindow(a, 'pub:/pub/texture/story-b', DESK);
     expect(b.frames.map((f) => f.address)).toEqual(['pub:/pub/texture/story-a', 'pub:/pub/texture/story-b']);
-    expect(rect(b.frames[1])).toEqual(defaultFrame(1, DESK));
+    expect(rect(b.frames[1])).toEqual(defaultFrame(1, DESK, 'pub:/pub/texture/story-b'));
     expect(b.focus).toBe('pub:/pub/texture/story-b');
 
     const again = openWindow(b, 'pub:/pub/texture/story-a', DESK);
@@ -210,7 +224,7 @@ describe('S2-S6 window state coordinator', () => {
     for (let i = 0; i < tiled.frames.length; i++) for (let j = i + 1; j < tiled.frames.length; j++) expect(overlaps(tiled.frames[i], tiled.frames[j])).toBe(false);
 
     const empty = tileOpenWindows(emptyDeskStage(), WIDE);
-    expect(empty).toEqual({ frames: [], focus: '' });
+    expect(empty).toEqual({ frames: [], focus: '', tiled: false, floatFrames: [], minimized: [], maximized: '', maxSaved: [] });
   });
 
   test('S6 moveWindow and resizeWindow wrap moveFrame and resizeFrame purely', () => {
@@ -231,11 +245,13 @@ describe('S2-S6 window state coordinator', () => {
     expect(snapshot(state)).toBe(snap);
     expect(grown.frames[0].w).toBe(state.frames[0].w + 80);
     expect(grown.frames[0].h).toBe(state.frames[0].h + 40);
-    expect(grown.frames[1]).toEqual(state.frames[1]);
+    expect(rect(grown.frames[1])).toEqual(rect(state.frames[1]));
+    expect(grown.focus).toBe('paper:front');
     const tiny = resizeWindow(state, 'paper:front', -99999, -99999, DESK);
     expect(tiny.frames[0].w).toBe(FRAME_MIN_W);
     expect(tiny.frames[0].h).toBe(FRAME_MIN_H);
     expect(inside(moveWindow(state, 'paper:front', 99999, 99999, DESK).frames[0], DESK)).toBe(true);
+    expect(aboveBar(moveWindow(state, 'paper:front', 99999, 99999, DESK).frames[0], DESK)).toBe(true);
   });
 
   test('reconcileOpenWindows keeps geometry and stable order, drops closed, appends new defaults', () => {
@@ -246,8 +262,261 @@ describe('S2-S6 window state coordinator', () => {
     const reconciled = reconcileOpenWindows(state, ['pub:/pub/texture/a', 'file:/Docs'], DESK);
     expect(reconciled.frames.map((f) => f.address)).toEqual(['pub:/pub/texture/a', 'file:/Docs']);
     expect(rect(frameOf(reconciled, 'pub:/pub/texture/a'))).toEqual(beforeA);
-    expect(rect(frameOf(reconciled, 'file:/Docs'))).toEqual(defaultFrame(1, DESK));
+    expect(rect(frameOf(reconciled, 'file:/Docs'))).toEqual(defaultFrame(1, DESK, 'file:/Docs'));
+    expect(rect(frameOf(reconciled, 'pub:/pub/texture/a'))).toEqual(defaultFrame(0, DESK, 'pub:/pub/texture/a'));
     expect(reconciled.frames.every((f) => inside(f, DESK))).toBe(true);
+  });
+});
+
+describe('S14-S18 interactive desktop windows', () => {
+  const openTwo = () => {
+    let s = openWindow(emptyDeskStage(), 'pub:/pub/texture/a', DESK);
+    s = openWindow(s, 'paper:front', DESK);
+    return s;
+  };
+
+  test('S14 moveWindow raises/focuses, exits tiled and maximized modes into floating geometry, and clamps above the bottom bar', () => {
+    const state = openTwo();
+    const preA = rect(frameOf(state, 'pub:/pub/texture/a'));
+    const preP = rect(frameOf(state, 'paper:front'));
+    const tiled = tileOpenWindows(state, DESK);
+    expect(tiled.tiled).toBe(true);
+    const dragged = moveWindow(tiled, 'pub:/pub/texture/a', 15, 10, DESK);
+    expect(dragged.tiled).toBe(false);
+    expect(dragged.maximized).toBe('');
+    expect(dragged.focus).toBe('pub:/pub/texture/a');
+    expect(rect(frameOf(dragged, 'pub:/pub/texture/a'))).toEqual({ ...preA, x: preA.x + 15, y: preA.y + 10 });
+    expect(rect(frameOf(dragged, 'paper:front'))).toEqual(preP);
+    expect(frameOf(dragged, 'pub:/pub/texture/a').z).toBe(1);
+    expect(frameOf(dragged, 'paper:front').z).toBe(0);
+
+    const maxed = maximizeWindow(state, 'paper:front', DESK);
+    expect(maxed.maximized).toBe('paper:front');
+    const restoredDrag = moveWindow(maxed, 'paper:front', 12, 8, DESK);
+    expect(restoredDrag.maximized).toBe('');
+    expect(restoredDrag.maxSaved).toEqual([]);
+    expect(restoredDrag.focus).toBe('paper:front');
+    expect(rect(frameOf(restoredDrag, 'paper:front'))).toEqual({ ...preP, x: preP.x + 12, y: preP.y + 8 });
+
+    const far = moveWindow(state, 'paper:front', 99999, 99999, DESK);
+    const f = frameOf(far, 'paper:front');
+    expect(f.x + f.w).toBe(DESK.width - FRAME_MARGIN);
+    expect(f.y + f.h).toBe(DESK.height - FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
+    expect(aboveBar(f, DESK)).toBe(true);
+    expect(moveWindow(state, 'nope:x', 10, 10, DESK)).toEqual(state);
+  });
+
+  test('S15 resizeWindow raises/focuses, exits tiled/maximized into floating geometry, and clamps min/max', () => {
+    const state = openTwo();
+    const preP = rect(frameOf(state, 'paper:front'));
+    const tiled = tileOpenWindows(state, DESK);
+    const resized = resizeWindow(tiled, 'paper:front', 40, 30, DESK);
+    expect(resized.tiled).toBe(false);
+    expect(resized.focus).toBe('paper:front');
+    expect(rect(frameOf(resized, 'paper:front'))).toEqual({ ...preP, w: preP.w + 40, h: preP.h + 30 });
+    expect(frameOf(resized, 'paper:front').z).toBe(1);
+    expect(visibleFrames(resized)).toHaveLength(2);
+
+    const maxed = maximizeWindow(state, 'paper:front', DESK);
+    const back = resizeWindow(maxed, 'paper:front', 20, 10, DESK);
+    expect(back.maximized).toBe('');
+    expect(rect(frameOf(back, 'paper:front'))).toEqual({ ...preP, w: preP.w + 20, h: preP.h + 10 });
+
+    const huge = resizeWindow(state, 'paper:front', 99999, 99999, DESK);
+    expect(frameOf(huge, 'paper:front').w).toBe(DESK.width - 2 * FRAME_MARGIN);
+    expect(frameOf(huge, 'paper:front').h).toBe(DESK.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
+    expect(aboveBar(frameOf(huge, 'paper:front'), DESK)).toBe(true);
+    const tiny = resizeWindow(state, 'paper:front', -99999, -99999, DESK);
+    expect(frameOf(tiny, 'paper:front').w).toBe(FRAME_MIN_W);
+    expect(frameOf(tiny, 'paper:front').h).toBe(FRAME_MIN_H);
+    expect(resizeWindow(state, 'nope:x', 10, 10, DESK)).toEqual(state);
+  });
+
+  test('S16 maximize fills the work area, raises to top, restores the saved floating frame, and keeps only one maximized window', () => {
+    const state = openTwo();
+    const preA = rect(frameOf(state, 'pub:/pub/texture/a'));
+    const preP = rect(frameOf(state, 'paper:front'));
+    const focusedA = focusWindow(state, 'pub:/pub/texture/a');
+    const maxed = maximizeWindow(focusedA, 'pub:/pub/texture/a', DESK);
+    expect(maxed.maximized).toBe('pub:/pub/texture/a');
+    expect(maxed.focus).toBe('pub:/pub/texture/a');
+    expect(frameOf(maxed, 'pub:/pub/texture/a').z).toBe(maxed.frames.length - 1);
+    expect(rect(frameOf(maxed, 'pub:/pub/texture/a'))).toEqual(fillRect(DESK));
+
+    const restored = maximizeWindow(maxed, 'pub:/pub/texture/a', DESK);
+    expect(restored.maximized).toBe('');
+    expect(restored.maxSaved).toEqual([]);
+    expect(restored.focus).toBe('pub:/pub/texture/a');
+    expect(rect(frameOf(restored, 'pub:/pub/texture/a'))).toEqual(preA);
+    expect(frameOf(restored, 'pub:/pub/texture/a').z).toBe(1);
+
+    const maxB = maximizeWindow(maxed, 'paper:front', DESK);
+    expect(maxB.maximized).toBe('paper:front');
+    expect(rect(frameOf(maxB, 'pub:/pub/texture/a'))).toEqual(preA);
+    expect(rect(frameOf(maxB, 'paper:front'))).toEqual(fillRect(DESK));
+    expect(maxB.maxSaved.some((f) => f.address === 'pub:/pub/texture/a')).toBe(false);
+    expect(maxB.maxSaved.some((f) => f.address === 'paper:front')).toBe(true);
+
+    let closable = openWindow(emptyDeskStage(), 'choir-desk:', DESK);
+    closable = maximizeWindow(closable, 'choir-desk:', DESK);
+    const closed = closeWindow(closable, 'choir-desk:');
+    expect(closed.maximized).toBe('');
+    expect(closed.maxSaved.some((f) => f.address === 'choir-desk:')).toBe(false);
+
+    const smaller: Viewport = { width: 1200, height: 800 };
+    const reconciled = reconcileOpenWindows(maxed, ['pub:/pub/texture/a', 'paper:front'], smaller);
+    expect(reconciled.maximized).toBe('pub:/pub/texture/a');
+    expect(rect(frameOf(reconciled, 'pub:/pub/texture/a'))).toEqual(fillRect(smaller));
+    expect(aboveBar(frameOf(reconciled, 'pub:/pub/texture/a'), smaller)).toBe(true);
+    expect(maximizeWindow(state, 'nope:x', DESK)).toEqual(state);
+  });
+
+  test('S16b tileOpenWindows clears maximized state, restoring the saved floating rect before tiling so focus never re-fills it', () => {
+    let state = openWindow(emptyDeskStage(), 'pub:/pub/texture/a', DESK);
+    state = openWindow(state, 'paper:front', DESK);
+    const preP = rect(frameOf(state, 'paper:front'));
+    const maxed = maximizeWindow(state, 'paper:front', DESK);
+    expect(maxed.maximized).toBe('paper:front');
+    expect(rect(frameOf(maxed, 'paper:front'))).toEqual(fillRect(DESK));
+    const tiled = tileOpenWindows(maxed, DESK);
+    expect(tiled.tiled).toBe(true);
+    expect(tiled.maximized).toBe('');
+    expect(tiled.maxSaved).toEqual([]);
+    // The formerly maximized window returns to its saved floating rect in floatFrames.
+    expect(rect(frameOf({ frames: tiled.floatFrames }, 'paper:front'))).toEqual(preP);
+    // Both windows are tiled side by side; the formerly maximized one is not full work-area width.
+    const paperTile = rect(frameOf(tiled, 'paper:front'));
+    expect(paperTile.w).toBe(704);
+    expect(paperTile.x).toBe(724);
+    expect(rect(frameOf(tiled, 'pub:/pub/texture/a')).w).toBe(704);
+    // Focusing the other tiled window keeps the tiled geometry and never re-maximizes the formerly maximized one.
+    const focused = focusWindow(tiled, 'pub:/pub/texture/a');
+    expect(focused.maximized).toBe('');
+    expect(focused.maxSaved).toEqual([]);
+    expect(focused.tiled).toBe(true);
+    expect(rect(frameOf(focused, 'paper:front'))).toEqual(paperTile);
+    expect(rect(frameOf(focused, 'pub:/pub/texture/a')).w).toBe(704);
+  });
+
+  test('S17 minimize hides from the visible set, moves focus, restores on dock/focus/open/href, and allows fixed pages', () => {
+    let state = openWindow(emptyDeskStage(), 'radio:', DESK);
+    state = openWindow(state, 'paper:front', DESK);
+    state = openWindow(state, 'choir-desk:', DESK);
+    const snap = snapshot(state);
+    const min1 = minimizeWindow(state, 'choir-desk:');
+    expect(snapshot(state)).toBe(snap);
+    expect(min1.minimized).toEqual(['choir-desk:']);
+    expect(visibleFrames(min1).map((f) => f.address)).toEqual(['radio:', 'paper:front']);
+    expect(min1.frames.map((f) => f.address)).toEqual(['radio:', 'paper:front', 'choir-desk:']);
+    expect(rect(frameOf(min1, 'choir-desk:'))).toEqual(rect(frameOf(state, 'choir-desk:')));
+    expect(min1.focus).toBe('paper:front');
+    expect(frameOf(min1, 'choir-desk:').z).toBe(2);
+
+    const restored = restoreWindow(min1, 'choir-desk:');
+    expect(restored.minimized).toEqual([]);
+    expect(restored.focus).toBe('choir-desk:');
+    expect(restored.frames.map((f) => f.address)).toEqual(['radio:', 'paper:front', 'choir-desk:']);
+
+    const minRadio = minimizeWindow(state, 'radio:');
+    expect(minRadio.minimized).toEqual(['radio:']);
+    expect(minRadio.frames.some((f) => f.address === 'radio:')).toBe(true);
+
+    const focusBack = focusWindow(min1, 'choir-desk:');
+    expect(focusBack.minimized).toEqual([]);
+    expect(focusBack.focus).toBe('choir-desk:');
+    const openBack = openWindow(min1, 'choir-desk:', DESK);
+    expect(openBack.minimized).toEqual([]);
+    expect(openBack.focus).toBe('choir-desk:');
+    expect(openBack.frames.filter((f) => f.address === 'choir-desk:')).toHaveLength(1);
+
+    let all = state;
+    all = minimizeWindow(all, 'choir-desk:');
+    all = minimizeWindow(all, 'paper:front');
+    all = minimizeWindow(all, 'radio:');
+    expect(visibleFrames(all)).toEqual([]);
+    expect(all.focus).toBe('');
+    expect(all.minimized).toEqual(['choir-desk:', 'paper:front', 'radio:']);
+    const backOne = restoreWindow(all, 'paper:front');
+    expect(backOne.minimized).toEqual(['choir-desk:', 'radio:']);
+    expect(backOne.focus).toBe('paper:front');
+    expect(minimizeWindow(min1, 'choir-desk:')).toEqual(min1);
+
+    const maxed = maximizeWindow(state, 'choir-desk:', DESK);
+    const minMax = minimizeWindow(maxed, 'choir-desk:');
+    expect(minMax.maximized).toBe('');
+    expect(minMax.maxSaved).toEqual([]);
+    expect(rect(frameOf(minMax, 'choir-desk:'))).toEqual(rect(frameOf(state, 'choir-desk:')));
+    expect(minMax.minimized).toEqual(['choir-desk:']);
+
+    const closedMin = closeWindow(min1, 'choir-desk:');
+    expect(closedMin.minimized).toEqual([]);
+    expect(closedMin.frames.some((f) => f.address === 'choir-desk:')).toBe(false);
+    const closedFixed = closeWindow(minRadio, 'radio:');
+    expect(closedFixed.minimized).toEqual(['radio:']);
+    expect(closedFixed.frames.some((f) => f.address === 'radio:')).toBe(true);
+  });
+
+  test('S18 contract wires drag/resize/max/min, visible borders, full-width opaque bodies, dock, and matching clearance', () => {
+    const c = read('./desk-stage.contract');
+    expect(c).toContain('pan=deskDrag(f.address)');
+    expect(c).toContain('testId=`desk-window-maximize-${f.address}`');
+    expect(c).toContain('testId=`desk-window-minimize-${f.address}`');
+    expect(c).toContain('testId=`desk-window-resize-e-${f.address}`');
+    expect(c).toContain('testId=`desk-window-resize-s-${f.address}`');
+    expect(c).toContain('testId=`desk-window-resize-se-${f.address}`');
+    expect(c).toContain('pan=deskResize(f.address, "e")');
+    expect(c).toContain('pan=deskResize(f.address, "s")');
+    expect(c).toContain('pan=deskResize(f.address, "se")');
+    expect(c).toContain('desk-window-resize-e-${f.address}`');
+    expect(c).toContain('maximized: bool');
+    // The owner's no-line rule: no 1px outline on window chrome; depth is the shadow over the paper2 title bar.
+    expect(c).not.toContain('border-width=1');
+    expect(c).not.toContain('border-style="solid"');
+    expect(c).toContain('box-shadow=(focused ? th.shadow3 : th.shadow2)');
+    expect(c).toContain('testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch" background-color=th.paper');
+    expect(c).not.toContain('max-width=deskBodyMeasure');
+    expect(c).not.toContain('max-width=deskMeasureWidth');
+    const pages = read('./pages.contract');
+    expect(pages).toContain('deskMinimized: string[]');
+    expect(pages).toContain('deskMaxAddr: string');
+    expect(pages).toContain('deskRestore: action');
+    expect(pages).toContain('if deskMinimized.includes(g) == false');
+    expect(pages).toContain('maximized=(g == deskMaxAddr)');
+    expect(pages).toContain('testId="desk-minimized-dock"');
+    expect(pages).toContain('testId=`desk-restore-${g}`');
+    expect(pages).toContain('press=deskRestore(g)');
+    expect(pages).toContain('bottom=104 z-index=21');
+    expect(pages).toContain('pointer-events="none"');
+    expect(pages).toContain('pointer-events="auto"');
+    const pageStage = pages.slice(pages.indexOf('component PageStage'), pages.indexOf('component DeskMinimizedDock'));
+    expect(pageStage).not.toContain('DeskMinimizedDock()');
+    const app = read('./app.contract');
+    expect(app).toContain('use PageStage, DeskMinimizedDock from "./pages.contract"');
+    expect(app).toMatch(/BarShell\(\)\n\s+\/\/[^\n]*\n\s+if deskOn\n\s+DeskMinimizedDock\(\)/);
+    const desk = read('./members-deskstage.contract');
+    expect(desk).toContain('fn deskAvailH(vh: number): number = max(1, deskVh(vh) - 24 - 104)');
+    expect(desk).toContain('state deskMinimized: string[] = []');
+    expect(desk).toContain('state deskMaxAddr = ""');
+    expect(desk).toContain('state deskMaxSaved: DeskFrame[] = []');
+    expect(desk).toContain('action deskDrag(address: string, dx: number, dy: number)');
+    expect(desk).toContain('action deskResize(address: string, edge: string, dx: number, dy: number)');
+    expect(desk).toContain('action deskMaximize(address: string)');
+    expect(desk).toContain('action deskMinimize(address: string)');
+    expect(desk).toContain('action deskRestore(address: string)');
+    expect(desk).toContain('action deskShow(address: string)');
+    expect(desk).toContain('deskTopSeen');
+    expect(desk).toContain('deskIsReaderAddr');
+    expect(DESK_BOTTOM_CLEARANCE).toBe(104);
+    for (const name of ['deskMinimized', 'deskMaxAddr', 'deskDrag', 'deskResize', 'deskMaximize', 'deskMinimize', 'deskRestore']) expect(app).toContain(name);
+    // B3: members-stack canonicalizes slashless pub:pub/... before order/deskShow/pagesOpen.
+    const stack = read('./members-stack.contract');
+    expect(stack).toContain('fn canonicalAddr(a: string): string = a.startsWith("pub:pub/") ? "pub:/" + a.slice(4) : a');
+    expect(stack).toMatch(/action openPage\(address: string, title: string\)\n\s+let addr = canonicalAddr\(address\)/);
+    expect(stack).toMatch(/action focusPage\(address: string\)\n\s+let addr = canonicalAddr\(address\)/);
+    const openPage = stack.slice(stack.indexOf('action openPage'), stack.indexOf('derive fresTarget'));
+    expect(openPage.indexOf('let addr = canonicalAddr(address)')).toBeLessThan(openPage.indexOf('order ='));
+    expect(openPage.indexOf('let addr = canonicalAddr(address)')).toBeLessThan(openPage.indexOf('deskShow(addr)'));
+    expect(openPage.indexOf('deskShow(addr)')).toBeLessThan(openPage.indexOf('send pms = pagesOpen(addr, title)'));
   });
 });
 
@@ -369,7 +638,8 @@ describe('S9 contract foundation and single-stage host', () => {
     expect(c).toContain('component DeskStage');
     expect(c).toContain('component DeskWindowChrome');
     expect(c).toContain('fn deskStageOn(isWeb: bool, width: number): bool = isWeb and width >= 840');
-    expect(c).toContain('min(max(frameWidth - 32, 0), 680)');
+    expect(c).not.toContain('deskMeasureWidth');
+    expect(c).not.toContain('deskBodyMeasure');
     expect(c).toContain('testId="desk-stage"');
     expect(c).toContain('testId=`desk-window-${f.address}`');
     expect(c).toContain('testId=`desk-window-bar-${f.address}`');

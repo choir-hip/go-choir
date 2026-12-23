@@ -10,6 +10,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import * as P from './pages.ts';
 import { bindNative, nextGeneration, resetSeam } from './api.ts';
+import { formatDeskURL } from './desk-layout.ts';
 
 const files = new Map<string, Uint8Array>();
 const storage = {
@@ -183,5 +184,41 @@ describe('the voice\'s facts and a native request (P14, P15)', () => {
     await P.pagesClose(storage, 'podcast:episode/x');
     expect(addrs(await P.pageRequested(storage, 1, 'podcast:episode/x', 'Episode'))).toEqual(['radio:']);       // the same id again: not reopened
     expect(addrs(await P.pageRequested(storage, 2, 'podcast:episode/y', 'Episode'))).toEqual(['podcast:episode/y', 'radio:']);
+  });
+});
+
+describe('P16 pub story addresses canonicalise across Radio and Paper', () => {
+  test('slashless radio pub:pub/... and Paper pub:/pub/... open the one canonical page, URL and reader route', async () => {
+    expect(P.canonical('pub:pub/texture/first-story')).toBe('pub:/pub/texture/first-story');
+    expect(P.canonical('pub:/pub/texture/first-story')).toBe('pub:/pub/texture/first-story');
+    expect(P.canonical('pub:/pub/texture/first-story/v2')).toBe('pub:/pub/texture/first-story/v2');
+    expect(P.canonical('pub:texture/first-story')).toBe('pub:/pub/texture/first-story');
+    expect(P.canonical('pub:/texture/first-story')).toBe('pub:/pub/texture/first-story');
+    expect(P.canonical('pub:')).toBe('pub:');
+    expect(P.canonical('pub:pub/texture/first-story')).toBe(P.canonical('pub:/pub/texture/first-story'));
+
+    let v = await P.pagesOpen(storage, 'pub:pub/texture/first-story', 'First story');
+    v = await P.pagesOpen(storage, 'pub:/pub/texture/first-story', 'First story');
+    expect(addrs(v)).toEqual(['pub:/pub/texture/first-story', 'radio:']);
+    expect(v.top).toBe('pub:/pub/texture/first-story');
+    expect(v.rows.filter((r) => r.address === 'pub:/pub/texture/first-story')).toHaveLength(1);
+    expect(formatDeskURL(v.top)).toBe('/pub/texture/first-story');
+
+    v = await P.pagesFocus(storage, 'pub:pub/texture/first-story');
+    expect(v.top).toBe('pub:/pub/texture/first-story');
+    v = await P.pagesPin(storage, 'pub:pub/texture/first-story');
+    expect(v.rows.find((r) => r.address === 'pub:/pub/texture/first-story')?.pinned).toBe(true);
+    v = await P.pagesClose(storage, 'pub:pub/texture/first-story');
+    expect(addrs(v)).toEqual(['radio:']);
+
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      pages: [{ address: 'pub:pub/texture/legacy', title: 'Legacy', opener: '', pinned: false }],
+      recency: ['pub:pub/texture/legacy'],
+    })));
+    P.forget();
+    expect(addrs(await P.pagesView(storage)).sort()).toEqual(['pub:/pub/texture/legacy', 'radio:']);
+
+    const { parseAddress } = await import('./reader-parse.ts');
+    expect(parseAddress(P.canonical('pub:pub/texture/first-story'))).toEqual({ kind: 'pub', route: '/pub/texture/first-story', doc: '', rev: '' });
   });
 });

@@ -31,6 +31,8 @@ export const FRAME_MARGIN = 12;
 export const FRAME_MIN_W = 320;
 export const FRAME_MIN_H = 240;
 export const FRAME_GAP = 8;
+/** Space kept clear at the bottom of the desktop stage for the floating bar (and the minimized dock), mirrored in members-deskstage.contract. */
+export const DESK_BOTTOM_CLEARANCE = 104;
 export const MAX_WINDOWS = 16;
 
 export type Viewport = { width: number; height: number };
@@ -51,30 +53,48 @@ function workArea(viewport: Viewport): WorkArea {
   const width = finite(viewport?.width) ? Math.max(1, Math.trunc(viewport.width)) : 1;
   const height = finite(viewport?.height) ? Math.max(1, Math.trunc(viewport.height)) : 1;
   const availW = Math.max(1, width - 2 * FRAME_MARGIN);
-  const availH = Math.max(1, height - 2 * FRAME_MARGIN);
+  const availH = Math.max(1, height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
   const minW = Math.max(1, Math.min(FRAME_MIN_W, availW));
   const minH = Math.max(1, Math.min(FRAME_MIN_H, availH));
   return { width, height, availW, availH, minW, maxW: availW, minH, maxH: availH };
 }
 
-/** Clamp one frame inside the viewport's margins and size bounds (title bar on screen, never NaN). */
+/** The full desktop work area a maximized window fills (margins kept, bottom bar clearance reserved). */
+export function maximizedFrameGeometry(viewport: Viewport): FrameGeometry {
+  const a = workArea(viewport);
+  return { x: FRAME_MARGIN, y: FRAME_MARGIN, w: a.availW, h: a.availH };
+}
+
+/** Clamp one frame inside the viewport's margins (including the bottom bar clearance) and size bounds (title bar on screen, never NaN). */
 export function clampFrame(frame: DeskFrame, viewport: Viewport): DeskFrame {
   const a = workArea(viewport);
   const w = clampNum(Math.round(finite(frame.w) ? frame.w : a.minW), a.minW, a.maxW);
   const h = clampNum(Math.round(finite(frame.h) ? frame.h : a.minH), a.minH, a.maxH);
   const maxX = Math.max(FRAME_MARGIN, a.width - FRAME_MARGIN - w);
-  const maxY = Math.max(FRAME_MARGIN, a.height - FRAME_MARGIN - h);
+  const maxY = Math.max(FRAME_MARGIN, a.height - FRAME_MARGIN - DESK_BOTTOM_CLEARANCE - h);
   const x = clampNum(Math.round(finite(frame.x) ? frame.x : FRAME_MARGIN), FRAME_MARGIN, maxX);
   const y = clampNum(Math.round(finite(frame.y) ? frame.y : FRAME_MARGIN), FRAME_MARGIN, maxY);
   const z = finite(frame.z) ? Math.max(0, Math.trunc(frame.z)) : 0;
   return { ...frame, x, y, w, h, z };
 }
 
-/** A smart cascaded initial geometry for the window at `index`, inside the viewport margins (min 320 x 240). */
-export function defaultFrame(index: number, viewport: Viewport): FrameGeometry {
+/** Comfortable content-width default frame for story and document windows (kind `reader` or `doc`). */
+export const READER_DEFAULT_W = 688;
+
+/** True for story and document page addresses (kindOf `reader`/`doc`): pub:, texture: and doc:. */
+export function isReaderWindowAddress(address: string): boolean {
+  return typeof address === 'string' && (address.startsWith('pub:') || address.startsWith('texture:') || address.startsWith('doc:'));
+}
+
+/** A smart cascaded initial geometry for the window at `index`, inside the viewport margins (min 320 x 240).
+ *  Reader and doc windows open at a comfortable content width (688 px, 86% of work-area height); other kinds keep 64% x 68%. */
+export function defaultFrame(index: number, viewport: Viewport, address = ''): FrameGeometry {
   const a = workArea(viewport);
-  const w = clampNum(Math.round(a.availW * 0.64), a.minW, a.maxW);
-  const h = clampNum(Math.round(a.availH * 0.68), a.minH, a.maxH);
+  const reader = isReaderWindowAddress(address);
+  const w = reader
+    ? clampNum(Math.min(READER_DEFAULT_W, a.availW), a.minW, a.maxW)
+    : clampNum(Math.round(a.availW * 0.64), a.minW, a.maxW);
+  const h = clampNum(Math.round(a.availH * (reader ? 0.86 : 0.68)), a.minH, a.maxH);
   const spanX = Math.max(0, a.availW - w);
   const spanY = Math.max(0, a.availH - h);
   const step = 28;
@@ -179,7 +199,7 @@ export function syncFrames(frames: readonly DeskFrame[], openAddresses: readonly
   for (const a of target) {
     if (seen.has(a)) continue;
     seen.add(a);
-    out.push({ address: a, ...defaultFrame(out.length, viewport), z: out.length });
+    out.push({ address: a, ...defaultFrame(out.length, viewport, a), z: out.length });
   }
   return reindex(out);
 }

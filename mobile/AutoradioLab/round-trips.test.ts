@@ -46,6 +46,10 @@ describe('the mail approval page', () => {
     const r = await mailReviewOpen(OK, (u) => queueAct(undefined, undefined, 'openWeb', u));
     expect(r).toEqual({ status: 'opened', message: '' });
     expect((await queueAct(undefined, undefined, 'openWeb', OK)).webUrl).toBe(OK);
+    expect((await queueAct(undefined, undefined, 'openWeb', 'http://example.test/a')).webUrl).toBe('http://example.test/a');
+    for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'choir.news/x', 'https://x y', '']) {
+      expect((await queueAct(undefined, undefined, 'openWeb', bad)).webUrl).toBe('');
+    }
   });
 });
 

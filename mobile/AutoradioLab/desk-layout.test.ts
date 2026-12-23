@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { nextGeneration, resetSeam } from './api.ts';
 import {
-  clampFrame, defaultFrame, deskMode, DESK_BREAKPOINT, DESK_FRAMES_FILE, DESK_FRAMES_MAX_BYTES, formatDeskURL,
+  clampFrame, defaultFrame, deskMode, DESK_BOTTOM_CLEARANCE, DESK_BREAKPOINT, DESK_FRAMES_FILE, DESK_FRAMES_MAX_BYTES, formatDeskURL,
   FRAME_GAP, FRAME_MARGIN, FRAME_MIN_H, FRAME_MIN_W, loadDeskFrames, MAX_WINDOWS, moveFrame, parseDeskURL,
   raiseFrame, resizeFrame, SAFE_PAGE_KINDS, saveDeskFrames, syncFrames, tileFrames, wipeDeskFrames,
   type DeskFrame, type Viewport,
@@ -33,6 +33,9 @@ function overlaps(a: DeskFrame, b: DeskFrame): boolean {
 function inside(f: DeskFrame, vp: Viewport): boolean {
   return f.x >= FRAME_MARGIN && f.y >= FRAME_MARGIN && f.x + f.w <= vp.width - FRAME_MARGIN && f.y + f.h <= vp.height - FRAME_MARGIN;
 }
+function aboveBar(f: DeskFrame, vp: Viewport): boolean {
+  return f.y + f.h <= vp.height - FRAME_MARGIN - DESK_BOTTOM_CLEARANCE;
+}
 
 describe('L1 deskMode', () => {
   test('compact below 840, desk at 840 and above', () => {
@@ -56,12 +59,30 @@ describe('L2 defaultFrame', () => {
     for (let i = 0; i < MAX_WINDOWS; i++) {
       const f = { address: `paper:${i}`, ...defaultFrame(i, DESK), z: i };
       expect(inside(f, DESK)).toBe(true);
+      expect(aboveBar(f, DESK)).toBe(true);
       expect(f.w).toBeGreaterThanOrEqual(FRAME_MIN_W);
       expect(f.h).toBeGreaterThanOrEqual(FRAME_MIN_H);
     }
     const phone = defaultFrame(0, PHONE);
     expect(phone.w).toBe(FRAME_MIN_W); expect(phone.h).toBeGreaterThanOrEqual(FRAME_MIN_H);
     expect(inside({ address: 'x', ...phone, z: 0 }, PHONE)).toBe(true);
+    // Story (`reader`) and document (`doc`) windows open at a comfortable content width (688 px), never 64% of a wide monitor;
+    // other kinds (Autoradio, Paper, Settings, Files, Mail, Choir Desk) keep their normal default width.
+    for (const address of ['pub:/pub/texture/first-story', 'texture:doc-1', 'doc:notes/1']) {
+      const r = defaultFrame(0, DESK, address);
+      expect(r.w).toBe(688);
+      expect(r.h).toBe(Math.round((DESK.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE) * 0.86));
+      expect(inside({ address, ...r, z: 0 }, DESK)).toBe(true);
+      expect(aboveBar({ address, ...r, z: 0 }, DESK)).toBe(true);
+      const wide = defaultFrame(0, { width: 1920, height: 1080 }, address);
+      expect(wide.w).toBe(688);
+      expect(wide.h).toBe(Math.round((1080 - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE) * 0.86));
+    }
+    for (const address of ['radio:', 'paper:front', 'settings:root', 'file:/Docs', 'mailbox:inbox', 'choir-desk:']) {
+      const r = defaultFrame(0, DESK, address);
+      expect(r.w).toBe(Math.round((DESK.width - 2 * FRAME_MARGIN) * 0.64));
+      expect(r.h).toBe(Math.round((DESK.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE) * 0.68));
+    }
   });
 });
 
@@ -71,7 +92,8 @@ describe('L3 clampFrame', () => {
     expect(small).toEqual({ address: 'a', x: FRAME_MARGIN, y: FRAME_MARGIN, w: FRAME_MIN_W, h: FRAME_MIN_H, z: 2 });
     const huge = clampFrame({ address: 'b', x: 99999, y: 99999, w: 99999, h: 99999, z: 0 }, DESK);
     expect(inside(huge, DESK)).toBe(true);
-    expect(huge.w).toBe(DESK.width - 2 * FRAME_MARGIN); expect(huge.h).toBe(DESK.height - 2 * FRAME_MARGIN);
+    expect(aboveBar(huge, DESK)).toBe(true);
+    expect(huge.w).toBe(DESK.width - 2 * FRAME_MARGIN); expect(huge.h).toBe(DESK.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
     const nan = clampFrame({ address: 'c', x: NaN, y: Infinity, w: NaN, h: -Infinity, z: NaN }, DESK);
     expect(Object.values(rect(nan)).every(Number.isFinite)).toBe(true);
     expect(nan.x).toBe(FRAME_MARGIN); expect(nan.y).toBe(FRAME_MARGIN); expect(nan.w).toBe(FRAME_MIN_W); expect(nan.h).toBe(FRAME_MIN_H);
@@ -93,6 +115,7 @@ describe('L4 moveFrame and resizeFrame', () => {
     expect(far[1].x).toBe(FRAME_MARGIN); expect(far[1].y).toBe(FRAME_MARGIN);
     const edge = moveFrame(frames, 'mailbox:inbox', 99999, 99999, DESK);
     expect(inside(edge[1], DESK)).toBe(true);
+    expect(aboveBar(edge[1], DESK)).toBe(true);
     expect(moveFrame(frames, 'missing:page', 10, 10, DESK)).toEqual(frames);
   });
   test('resize grows and shrinks the addressed frame within min/max bounds', () => {
@@ -105,7 +128,8 @@ describe('L4 moveFrame and resizeFrame', () => {
     expect(tiny[0].w).toBe(FRAME_MIN_W); expect(tiny[0].h).toBe(FRAME_MIN_H);
     const huge = resizeFrame(frames, 'paper:front', 99999, 99999, DESK);
     expect(inside(huge[0], DESK)).toBe(true);
-    expect(huge[0].w).toBe(DESK.width - 2 * FRAME_MARGIN); expect(huge[0].h).toBe(DESK.height - 2 * FRAME_MARGIN);
+    expect(aboveBar(huge[0], DESK)).toBe(true);
+    expect(huge[0].w).toBe(DESK.width - 2 * FRAME_MARGIN); expect(huge[0].h).toBe(DESK.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
   });
 });
 
@@ -127,7 +151,8 @@ describe('L6 tileFrames', () => {
   test('1 fills the work area; 2 is side by side', () => {
     const one = tileFrames(['radio:'], DESK);
     expect(one).toHaveLength(1);
-    expect(rect(one[0])).toEqual({ x: FRAME_MARGIN, y: FRAME_MARGIN, w: DESK.width - 2 * FRAME_MARGIN, h: DESK.height - 2 * FRAME_MARGIN });
+    expect(rect(one[0])).toEqual({ x: FRAME_MARGIN, y: FRAME_MARGIN, w: DESK.width - 2 * FRAME_MARGIN, h: DESK.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE });
+    expect(aboveBar(one[0], DESK)).toBe(true);
     const two = tileFrames(['paper:front', 'mailbox:inbox'], DESK);
     expect(two.map((f) => f.address)).toEqual(['paper:front', 'mailbox:inbox']);
     expect(two[0].y).toBe(two[1].y); expect(two[0].h).toBe(two[1].h);
@@ -135,12 +160,14 @@ describe('L6 tileFrames', () => {
     expect(two[0].w + two[1].w + FRAME_GAP).toBe(DESK.width - 2 * FRAME_MARGIN);
     expect(overlaps(two[0], two[1])).toBe(false);
     expect(two.every((f) => inside(f, DESK))).toBe(true);
+    expect(two.every((f) => aboveBar(f, DESK))).toBe(true);
   });
   test('3 is one tall left and two stacked right; 4+ is a balanced non-overlapping grid', () => {
     const three = tileFrames(['radio:', 'paper:front', 'mailbox:inbox'], DESK);
     expect(three.every((f) => inside(f, DESK))).toBe(true);
-    expect(three[0].h).toBe(DESK.height - 2 * FRAME_MARGIN);
-    expect(three[1].h + three[2].h + FRAME_GAP).toBe(DESK.height - 2 * FRAME_MARGIN);
+    expect(three.every((f) => aboveBar(f, DESK))).toBe(true);
+    expect(three[0].h).toBe(DESK.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
+    expect(three[1].h + three[2].h + FRAME_GAP).toBe(DESK.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
     expect(three[1].x).toBe(three[2].x);
     for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) expect(overlaps(three[i], three[j])).toBe(false);
 

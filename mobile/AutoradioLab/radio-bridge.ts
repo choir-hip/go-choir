@@ -661,7 +661,7 @@ export async function queueAct(storage: Store | undefined, native: NativeReader 
     case 'clear': rt.clear(); break;
     case 'keep': await rt.keepEnd(); break;
     case 'openEpisode': await openEpisodeOf(r); break;
-    case 'openWeb': r.web.url = arg; break;
+    case 'openWeb': r.web.url = typeof arg === 'string' && /^https?:\/\/[^\s]+$/i.test(arg) ? arg : ''; break;
     case 'closeWeb': r.web.url = ''; break;
     default: break;
   }

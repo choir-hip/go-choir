@@ -2,13 +2,18 @@
 // Web-only at 840 px and wider: mounted by pages.contract when deskStageOn(inBrowser, vp.width) holds, with address-scoped
 // Reader, Files and Mail resources for every open window; phones, native hosts and narrow web keep the single-stage stack.
 // Every window is positioned from an explicit DeskFrame (f.x, f.y, f.w, f.h, f.z), never from a recency index: raising a window
-// changes only its paint order (z) and never reshuffles or moves another window. A title bar holds raise, tile and close; fixed
-// key pages (ui.contract isFixed) never show Close. Story and document windows hold a comfortable 65-75ch reading measure
-// (deskMeasureWidth, max 680px). Only shared Exact primitives are used: no raw HTML/DOM, no SVG, no native code.
+// changes only its paint order (z) and never reshuffles or moves another window. A title bar holds raise, drag, minimize,
+// maximize/restore, tile/float and close; fixed key pages (ui.contract isFixed) never show Close but may be minimized. Right,
+// bottom and bottom-right resize handles drag from their edge. The body is full-width opaque paper (no visual bleed) with no
+// border line: depth comes from the focused/unfocused shadow over a paper2 title bar, and Story and document windows keep a
+// comfortable width through their default frame and the host page's own content column. Only shared Exact primitives are used:
+// no raw HTML/DOM, no SVG, no native code.
 // Unfocused windows are inert over their body content (pointer-events off) and carry a transparent full-body focus-catcher button,
 // so a press anywhere in a background window raises and focuses it first and never fires a control in the wrong window.
-// testIds: desk-stage, desk-window-<address>, desk-window-bar-<address>, desk-window-focus-<address>, desk-window-tile-<address>,
-//          desk-window-close-<address>, desk-window-body-<address>, desk-window-cover-<address>.
+// testIds: desk-stage, desk-window-<address>, desk-window-bar-<address>, desk-window-focus-<address>,
+//          desk-window-minimize-<address>, desk-window-maximize-<address>, desk-window-tile-<address>,
+//          desk-window-close-<address>, desk-window-resize-e-<address>, desk-window-resize-s-<address>,
+//          desk-window-resize-se-<address>, desk-window-body-<address>, desk-window-cover-<address>.
 use Theme from "@choir/autoradio"
 use isFixed from "./ui.contract"
 
@@ -22,11 +27,6 @@ shape DeskFrame
   z: number
 
 fn deskStageOn(isWeb: bool, width: number): bool = isWeb and width >= 840
-
-fn deskMeasureWidth(frameWidth: number): number = min(max(frameWidth - 32, 0), 680)
-
-// Story and document windows cap their content at the comfortable reading measure; other pages use the window width.
-fn deskBodyMeasure(kind: string, frameWidth: number): number = (kind == "reader" or kind == "doc") ? deskMeasureWidth(frameWidth) : max(frameWidth, 1)
 
 // The frame for one address in a stable frame list (the stage's keyed loop runs over addresses, never over shapes).
 fn deskFrameAt(frames: DeskFrame[], address: string): DeskFrame =
@@ -42,36 +42,50 @@ component DeskStage
       background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
       children
 
-// One window: its frame comes from the DeskFrame's explicit x, y, w, h and z; the title bar raises on press, Tile/Float and,
-// for non-fixed pages only, Close. The reading width inside Story and Texture windows is capped at the comfortable measure.
+// One window: its frame comes from the DeskFrame's explicit x, y, w, h and z; the title bar raises and drags, hands off to
+// maximize/restore, minimize, tile/float and (for non-fixed pages only) close. The body is full-width opaque paper with no
+// outline (th.shadow3 when focused, th.shadow2 otherwise over the paper2 title bar) and inert background content under a
+// focus-catcher cover.
 component DeskWindowChrome
   inject
     th: Theme
     deskFocus: action
+    deskDrag: action
+    deskResize: action
     deskTile: action
+    deskMaximize: action
+    deskMinimize: action
     deskClose: action
   props
     f: DeskFrame
     title: string
-    kind: string
     focused: bool
     tiled: bool
+    maximized: bool
   slot
   view
     column testId=`desk-window-${f.address}` position="absolute" left=f.x top=f.y width=f.w height=f.h z-index=f.z
-      border-radius=th.radiusCard background-color=th.paper box-shadow=(focused ? th.shadow3 : th.shadow2) overflow="hidden" min-width=0
-      row testId=`desk-window-bar-${f.address}` width="100%" height=40 align-items="center" gap=4 padding="0px 6px 0px 0px" box-sizing="border-box" background-color=th.paper2
+      border-radius=th.radiusCard
+      background-color=th.paper box-shadow=(focused ? th.shadow3 : th.shadow2) overflow="hidden" min-width=0 box-sizing="border-box"
+      row testId=`desk-window-bar-${f.address}` width="100%" height=40 align-items="center" gap=4 padding="0px 6px 0px 0px" box-sizing="border-box"
+        background-color=th.paper2 pan=deskDrag(f.address) touch-action="none"
         button press=deskFocus(f.address) testId=`desk-window-focus-${f.address}` appearance="none" flex=1 min-width=0 height=40 aria-label=`Raise ${title}`
           row width="100%" height=40 align-items="center" padding="0px 10px" gap=6 min-width=0
             text title role="heading" aria-level=2 testId=`desk-window-title-${f.address}` font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1
+        button press=deskMinimize(f.address) testId=`desk-window-minimize-${f.address}` appearance="none" height=40 aria-label=`Minimize ${title}`
+          text "Minimize" font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
+        button press=deskMaximize(f.address) testId=`desk-window-maximize-${f.address}` appearance="none" height=40 aria-label=(maximized ? `Restore ${title}` : `Maximize ${title}`)
+          text (maximized ? "Restore" : "Maximize") font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
         button press=deskTile testId=`desk-window-tile-${f.address}` appearance="none" height=40 aria-label=(tiled ? "Float the windows" : "Tile the windows")
           text (tiled ? "Float" : "Tile") font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
         if isFixed(f.address) == false
           button press=deskClose(f.address) testId=`desk-window-close-${f.address}` appearance="none" height=40 aria-label=`Close ${title}`
             text "Close" font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
-      column testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="center" background-color=th.paper
-        column width="100%" flex=1 min-height=0 align-items="center" position="relative" inert=(focused == false)
-          column width="100%" max-width=deskBodyMeasure(kind, f.w) height="100%" position="relative" min-height=0 pointer-events=(focused ? "auto" : "none")
-            children
+      column testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch" background-color=th.paper
+        column width="100%" flex=1 min-height=0 position="relative" inert=(focused == false) pointer-events=(focused ? "auto" : "none")
+          children
         if focused == false
           button press=deskFocus(f.address) testId=`desk-window-cover-${f.address}` position="absolute" inset=0 z-index=50 width="100%" height="100%" appearance="none" padding=0 border-width=0 background-color="transparent" aria-label=`Focus ${title}`
+      box testId=`desk-window-resize-e-${f.address}` position="absolute" top=0 right=0 bottom=0 width=6 pan=deskResize(f.address, "e") touch-action="none" z-index=20 cursor="ew-resize" aria-label=`Resize ${title}`
+      box testId=`desk-window-resize-s-${f.address}` position="absolute" left=0 right=0 bottom=0 height=6 pan=deskResize(f.address, "s") touch-action="none" z-index=20 cursor="ns-resize" aria-label=`Resize ${title}`
+      box testId=`desk-window-resize-se-${f.address}` position="absolute" right=0 bottom=0 width=10 height=10 pan=deskResize(f.address, "se") touch-action="none" z-index=21 cursor="nwse-resize" aria-label=`Resize ${title}`

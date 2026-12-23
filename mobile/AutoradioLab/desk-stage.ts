@@ -36,7 +36,7 @@
 
 import { accountGeneration } from './api.ts';
 import {
-  defaultFrame, deskMode, moveFrame, resizeFrame, tileFrames,
+  defaultFrame, deskMode, maximizedFrameGeometry, moveFrame, resizeFrame, tileFrames,
   MAX_WINDOWS, type DeskFrame, type Viewport,
 } from './desk-layout.ts';
 
@@ -56,7 +56,15 @@ export function isFixedWindow(address: string): boolean {
   return typeof address === 'string' && FIXED_WINDOW_SET.has(address);
 }
 
-export type DeskStageState = { frames: DeskFrame[]; focus: string };
+export type DeskStageState = {
+  frames: DeskFrame[];
+  focus: string;
+  tiled: boolean;
+  floatFrames: DeskFrame[];
+  minimized: string[];
+  maximized: string;
+  maxSaved: DeskFrame[];
+};
 
 /** The web-only desk stage is open only on a web host at 840 px and wider; native hosts (even wide tablets) stay compact. */
 export function isWebDeskStage(isWebHost: boolean, viewportWidth: number): boolean {
@@ -71,9 +79,9 @@ export function readingMeasureWidth(frameWidth: number): number {
   return Math.min(inner, READING_MEASURE_MAX);
 }
 
-/** An empty stage: no frames, no focus. */
+/** An empty stage: no frames, no focus, no tiled/minimized/maximized windows. */
 export function emptyDeskStage(): DeskStageState {
-  return { frames: [], focus: '' };
+  return { frames: [], focus: '', tiled: false, floatFrames: [], minimized: [], maximized: '', maxSaved: [] };
 }
 
 /** Rank `z` to a unique 0..n-1 paint order by existing z (ties keep stable array order); array order is never changed. */
@@ -84,11 +92,16 @@ function ranked(frames: DeskFrame[]): DeskFrame[] {
   return frames.map((f, i) => (f.z === zByIndex[i] ? f : { ...f, z: zByIndex[i] }));
 }
 
-/** The address of the topmost frame (highest z), or "" when the stage is empty. */
+/** The address of the topmost frame (highest z), or "" when the list is empty. */
 function topAddress(frames: readonly DeskFrame[]): string {
   let best: DeskFrame | undefined;
   for (const f of frames) if (!best || f.z > best.z) best = f;
   return best ? best.address : '';
+}
+
+/** The address of the topmost visible (not minimized) frame, or "" when none is visible. */
+function topVisibleAddress(frames: readonly DeskFrame[], minimized: readonly string[]): string {
+  return topAddress(frames.filter((f) => !minimized.includes(f.address)));
 }
 
 /** Raise an address to the top of paint order: only its z (and the re-rank of the others) changes, never geometry/order. */
@@ -98,21 +111,72 @@ function raised(frames: DeskFrame[], address: string): DeskFrame[] {
   return ranked(frames.map((f) => (f.address === address ? { ...f, z: topZ } : f)));
 }
 
-/** Normalize an input state into a new state: fresh frames in stable order, z ranked bottom-to-top, focus always open. */
-function normalized(state: DeskStageState | undefined): DeskStageState {
-  const raw = state && Array.isArray(state.frames) ? state.frames : [];
+function sanitizedFrames(raw: unknown): DeskFrame[] {
+  const list = Array.isArray(raw) ? (raw as DeskFrame[]) : [];
   const seen = new Set<string>();
-  const frames: DeskFrame[] = [];
-  for (const f of raw) {
+  const out: DeskFrame[] = [];
+  for (const f of list) {
     if (!f || typeof f.address !== 'string' || f.address === '' || f.address.length > MAX_ADDRESS_LENGTH || seen.has(f.address)) continue;
     seen.add(f.address);
-    const z = typeof f.z === 'number' && Number.isFinite(f.z) ? Math.max(0, Math.trunc(f.z)) : frames.length;
-    frames.push({ ...f, z });
+    const z = typeof f.z === 'number' && Number.isFinite(f.z) ? Math.max(0, Math.trunc(f.z)) : out.length;
+    out.push({ ...f, z });
   }
-  const rankedFrames = ranked(frames);
-  const top = topAddress(rankedFrames);
-  const focus = state && typeof state.focus === 'string' && rankedFrames.some((f) => f.address === state.focus) ? state.focus : top;
-  return { frames: rankedFrames, focus };
+  return out;
+}
+
+/** Tile addresses while preserving the z rank each address already had in `source`. */
+function tilePreservingZ(source: DeskFrame[], viewport: Viewport): DeskFrame[] {
+  const zByAddress = new Map<string, number>();
+  for (const f of source) zByAddress.set(f.address, f.z);
+  const tiled = tileFrames(source.map((f) => f.address), viewport);
+  return ranked(tiled.map((f) => ({ ...f, z: zByAddress.has(f.address) ? (zByAddress.get(f.address) as number) : f.z })));
+}
+
+/** Normalize an input state into a new state: fresh frames in stable order, z ranked bottom-to-top, focus on a visible open frame. */
+function normalized(state: DeskStageState | undefined): DeskStageState {
+  const rawFrames = sanitizedFrames(state && Array.isArray(state.frames) ? state.frames : []);
+  const frames = ranked(rawFrames);
+  const present = new Set(frames.map((f) => f.address));
+  const tiled = state?.tiled === true && frames.length > 0;
+  let floatFrames = frames.map((f) => ({ ...f }));
+  if (tiled && state && Array.isArray(state.floatFrames)) {
+    const floatMap = new Map(sanitizedFrames(state.floatFrames).map((f) => [f.address, f] as const));
+    floatFrames = frames.map((f) => {
+      const g = floatMap.get(f.address);
+      return g ? { ...f, x: g.x, y: g.y, w: g.w, h: g.h } : { ...f };
+    });
+  }
+  const minimized: string[] = [];
+  const minRaw = state && Array.isArray(state.minimized) ? state.minimized : [];
+  for (const a of minRaw) if (typeof a === 'string' && present.has(a) && !minimized.includes(a)) minimized.push(a);
+  const maxRaw = state && typeof state.maximized === 'string' ? state.maximized : '';
+  const maximized = maxRaw !== '' && present.has(maxRaw) && !minimized.includes(maxRaw) ? maxRaw : '';
+  const savedRaw = state && Array.isArray(state.maxSaved) ? sanitizedFrames(state.maxSaved) : [];
+  const maxSaved = savedRaw.filter((f) => present.has(f.address));
+  const visible = frames.filter((f) => !minimized.includes(f.address));
+  const focusRaw = state && typeof state.focus === 'string' ? state.focus : '';
+  const focus = focusRaw !== '' && present.has(focusRaw) && !minimized.includes(focusRaw) ? focusRaw : topAddress(visible);
+  return { frames, focus, tiled, floatFrames, minimized, maximized, maxSaved };
+}
+
+/** The visible (not minimized) windows in stable creation order. */
+export function visibleFrames(state: DeskStageState): DeskFrame[] {
+  const base = normalized(state);
+  return base.frames.filter((f) => !base.minimized.includes(f.address));
+}
+
+/** Restore a maximized/tiled window list to its floating geometry, restoring the addressed window's pre-maximize rect too. */
+function exitToFloat(base: DeskStageState, address: string): DeskStageState {
+  let source = base.tiled ? base.floatFrames : base.frames;
+  let maxSaved = base.maxSaved;
+  let maximized = base.maximized;
+  if (maximized === address) {
+    const saved = maxSaved.find((f) => f.address === address);
+    if (saved) source = source.map((f) => (f.address === address ? { ...f, x: saved.x, y: saved.y, w: saved.w, h: saved.h } : f));
+    maxSaved = maxSaved.filter((f) => f.address !== address);
+    maximized = '';
+  }
+  return { ...base, frames: source, floatFrames: source, tiled: false, maximized, maxSaved };
 }
 
 /** Open a window by address (stable creation order), or raise it if already open. Invalid addresses are ignored; at 16 windows a new one is refused. */
@@ -120,50 +184,143 @@ export function openWindow(state: DeskStageState, address: string, viewport: Vie
   const base = normalized(state);
   if (typeof address !== 'string' || address === '' || address.length > MAX_ADDRESS_LENGTH) return base;
   if (base.frames.some((f) => f.address === address)) {
-    return { frames: raised(base.frames, address), focus: address };
+    const source = base.tiled ? base.floatFrames : base.frames;
+    const raisedSource = raised(source, address);
+    const frames = base.tiled ? tilePreservingZ(raisedSource, viewport) : raisedSource;
+    return { ...base, frames, floatFrames: raisedSource, minimized: base.minimized.filter((a) => a !== address), focus: address };
   }
   if (base.frames.length >= MAX_WINDOWS) return base;
   const index = base.frames.length;
-  const frame: DeskFrame = { address, ...defaultFrame(index, viewport), z: base.frames.length };
-  return { frames: ranked(base.frames.concat([frame])), focus: address };
+  const frame: DeskFrame = { address, ...defaultFrame(index, viewport, address), z: base.frames.length };
+  const floatSource = ranked(base.frames.concat([frame]));
+  const frames = base.tiled ? tilePreservingZ(floatSource, viewport) : floatSource;
+  return { ...base, frames, floatFrames: floatSource, focus: address };
 }
 
-/** Close a non-fixed window and hand focus to the topmost remaining frame (or "" when none remain). Fixed key pages are refused. */
+/** Close a non-fixed window and hand focus to the topmost remaining visible frame (or "" when none remain). Fixed key pages are refused. */
 export function closeWindow(state: DeskStageState, address: string): DeskStageState {
   const base = normalized(state);
   if (isFixedWindow(address)) return base;
   if (!base.frames.some((f) => f.address === address)) return base;
   const frames = ranked(base.frames.filter((f) => f.address !== address));
-  return { frames, focus: topAddress(frames) };
+  const floatFrames = ranked(base.floatFrames.filter((f) => f.address !== address));
+  const minimized = base.minimized.filter((a) => a !== address);
+  const maximized = base.maximized === address ? '' : base.maximized;
+  const maxSaved = base.maxSaved.filter((f) => f.address !== address);
+  const focus = topVisibleAddress(frames, minimized);
+  return { ...base, frames, floatFrames, minimized, maximized, maxSaved, focus, tiled: base.tiled && frames.length > 0 };
 }
 
-/** Focus a window: raise its paint order (`z`) to the top. Geometry, array order and every other window's (x, y, w, h) stay put. */
+/** Focus a window: raise its paint order (`z`) to the top, and un-minimize it if it was hidden. Geometry, array order and every other window's (x, y, w, h) stay put. */
 export function focusWindow(state: DeskStageState, address: string): DeskStageState {
   const base = normalized(state);
   if (!base.frames.some((f) => f.address === address)) return base;
-  return { frames: raised(base.frames, address), focus: address };
+  const frames = raised(base.frames, address);
+  const floatFrames = base.tiled ? raised(base.floatFrames, address) : frames;
+  return { ...base, frames, floatFrames, minimized: base.minimized.filter((a) => a !== address), focus: address };
 }
 
-/** Tile every open window cleanly in the viewport in stable creation order, preserving paint order and keeping the top focused. */
+/** Tile every open window cleanly in the viewport in stable creation order, preserving paint order and keeping the top visible window focused.
+ *  Tiling clears any maximized window (restoring its saved floating rect first) so focusing a tiled window never re-fills it over the tiles. */
 export function tileOpenWindows(state: DeskStageState, viewport: Viewport): DeskStageState {
   const base = normalized(state);
-  const zByAddress = new Map<string, number>();
-  for (const f of base.frames) zByAddress.set(f.address, f.z);
-  const tiled = tileFrames(base.frames.map((f) => f.address), viewport);
-  const frames = ranked(tiled.map((f) => ({ ...f, z: zByAddress.has(f.address) ? (zByAddress.get(f.address) as number) : f.z })));
-  return { frames, focus: topAddress(frames) };
+  if (base.frames.length === 0) return { ...base, tiled: false, floatFrames: [], focus: '' };
+  let source = base.tiled ? base.floatFrames : base.frames;
+  if (base.maximized !== '') {
+    const saved = base.maxSaved.find((f) => f.address === base.maximized);
+    if (saved) source = source.map((f) => (f.address === base.maximized ? { ...f, x: saved.x, y: saved.y, w: saved.w, h: saved.h } : f));
+  }
+  const frames = tilePreservingZ(source, viewport);
+  return { ...base, frames, floatFrames: source, tiled: true, maximized: '', maxSaved: [], focus: topVisibleAddress(frames, base.minimized) };
 }
 
-/** Move one window by (dx, dy), clamped by moveFrame; every other frame, its z and focus are unchanged. */
+/** Drag one window by (dx, dy): raises/focuses it, exits tiled or maximized mode to floating geometry, and clamps inside the stage bounds. */
 export function moveWindow(state: DeskStageState, address: string, dx: number, dy: number, viewport: Viewport): DeskStageState {
   const base = normalized(state);
-  return { frames: moveFrame(base.frames, address, dx, dy, viewport), focus: base.focus };
+  if (!base.frames.some((f) => f.address === address)) return base;
+  const exited = exitToFloat(base, address);
+  const moved = moveFrame(exited.frames, address, dx, dy, viewport);
+  const frames = ranked(raised(moved, address));
+  return { ...exited, frames, floatFrames: frames, minimized: exited.minimized.filter((a) => a !== address), focus: address };
 }
 
-/** Resize one window by (dw, dh), clamped by resizeFrame; every other frame, its z and focus are unchanged. */
+/** Resize one window by (dw, dh): raises/focuses it, exits tiled or maximized mode to floating geometry, and clamps to min/max bounds. */
 export function resizeWindow(state: DeskStageState, address: string, dw: number, dh: number, viewport: Viewport): DeskStageState {
   const base = normalized(state);
-  return { frames: resizeFrame(base.frames, address, dw, dh, viewport), focus: base.focus };
+  if (!base.frames.some((f) => f.address === address)) return base;
+  const exited = exitToFloat(base, address);
+  const resized = resizeFrame(exited.frames, address, dw, dh, viewport);
+  const frames = ranked(raised(resized, address));
+  return { ...exited, frames, floatFrames: frames, minimized: exited.minimized.filter((a) => a !== address), focus: address };
+}
+
+/** Resize one window from an edge handle: "e" (right edge, width), "s" (bottom edge, height) or "se" (both). */
+export function resizeWindowEdge(state: DeskStageState, address: string, edge: string, dx: number, dy: number, viewport: Viewport): DeskStageState {
+  const dw = edge === 'e' || edge === 'se' ? dx : 0;
+  const dh = edge === 's' || edge === 'se' ? dy : 0;
+  return resizeWindow(state, address, dw, dh, viewport);
+}
+
+/** Maximize one window to fill the work area at top z, or restore its saved floating frame when it is already maximized. */
+export function maximizeWindow(state: DeskStageState, address: string, viewport: Viewport): DeskStageState {
+  const base = normalized(state);
+  if (!base.frames.some((f) => f.address === address)) return base;
+  const minimized = base.minimized.filter((a) => a !== address);
+  if (base.maximized === address) {
+    const saved = base.maxSaved.find((f) => f.address === address);
+    let frames = base.frames;
+    if (saved) frames = frames.map((f) => (f.address === address ? { ...f, x: saved.x, y: saved.y, w: saved.w, h: saved.h } : f));
+    const raisedFrames = ranked(raised(frames, address));
+    return { ...base, frames: raisedFrames, floatFrames: raisedFrames, tiled: false, maximized: '', maxSaved: base.maxSaved.filter((f) => f.address !== address), minimized, focus: address };
+  }
+  const fill = maximizedFrameGeometry(viewport);
+  let source = base.tiled ? base.floatFrames : base.frames;
+  let maxSaved = base.maxSaved;
+  if (base.maximized !== '' && base.maximized !== address) {
+    const prevSaved = maxSaved.find((f) => f.address === base.maximized);
+    if (prevSaved) source = source.map((f) => (f.address === base.maximized ? { ...f, x: prevSaved.x, y: prevSaved.y, w: prevSaved.w, h: prevSaved.h } : f));
+    maxSaved = maxSaved.filter((f) => f.address !== base.maximized);
+  }
+  const cur = source.find((f) => f.address === address) as DeskFrame;
+  const savedFrame: DeskFrame = { ...cur, z: 0 };
+  maxSaved = maxSaved.filter((f) => f.address !== address).concat([savedFrame]);
+  const filled = source.map((f) => (f.address === address ? { ...f, x: fill.x, y: fill.y, w: fill.w, h: fill.h } : f));
+  const frames = ranked(raised(filled, address));
+  return { ...base, frames, floatFrames: frames, tiled: false, maximized: address, maxSaved, minimized, focus: address };
+}
+
+/** Minimize a window: hide it from the visible set without closing its page/frame; moves focus to the next topmost visible one. */
+export function minimizeWindow(state: DeskStageState, address: string): DeskStageState {
+  const base = normalized(state);
+  if (!base.frames.some((f) => f.address === address)) return base;
+  if (base.minimized.includes(address)) return base;
+  let frames = base.frames;
+  let floatFrames = base.floatFrames;
+  let maxSaved = base.maxSaved;
+  let maximized = base.maximized;
+  if (maximized === address) {
+    const saved = maxSaved.find((f) => f.address === address);
+    if (saved) {
+      const restore = (list: DeskFrame[]): DeskFrame[] => list.map((f) => (f.address === address ? { ...f, x: saved.x, y: saved.y, w: saved.w, h: saved.h } : f));
+      frames = restore(frames);
+      floatFrames = restore(floatFrames);
+    }
+    maxSaved = maxSaved.filter((f) => f.address !== address);
+    maximized = '';
+  }
+  const minimized = base.minimized.concat([address]);
+  const focus = base.focus === address ? topVisibleAddress(frames, minimized) : base.focus;
+  return { ...base, frames, floatFrames, minimized, maximized, maxSaved, focus };
+}
+
+/** Restore a minimized window from the dock and bring it to the top focused. */
+export function restoreWindow(state: DeskStageState, address: string): DeskStageState {
+  const base = normalized(state);
+  if (!base.frames.some((f) => f.address === address)) return base;
+  const minimized = base.minimized.filter((a) => a !== address);
+  const frames = ranked(raised(base.frames, address));
+  const floatFrames = base.tiled ? raised(base.floatFrames, address) : frames;
+  return { ...base, frames, floatFrames, minimized, focus: address };
 }
 
 /** Reconcile the open set with a list of open addresses: keep geometry and stable order, drop closed, append new defaults, cap at 16. */
@@ -175,14 +332,25 @@ export function reconcileOpenWindows(state: DeskStageState, openAddresses: reado
     wanted.push(a);
     if (wanted.length >= MAX_WINDOWS) break;
   }
-  const kept = base.frames.filter((f) => wanted.includes(f.address));
+  const source = base.tiled ? base.floatFrames : base.frames;
+  const kept = source.filter((f) => wanted.includes(f.address));
   const keptAddresses = new Set(kept.map((f) => f.address));
   const additions = wanted.filter((a) => !keptAddresses.has(a));
   // Cascade each new window by its creation slot (existing count + its order among additions) and paint it above kept frames.
-  const appended: DeskFrame[] = additions.map((a, i) => ({ address: a, ...defaultFrame(kept.length + i, viewport), z: base.frames.length + i }));
-  const frames = ranked(kept.concat(appended));
-  const focus = frames.length === 0 ? '' : (frames.some((f) => f.address === base.focus) ? base.focus : topAddress(frames));
-  return { frames, focus };
+  const appended: DeskFrame[] = additions.map((a, i) => ({ address: a, ...defaultFrame(kept.length + i, viewport, a), z: base.frames.length + i }));
+  const floatFrames = ranked(kept.concat(appended));
+  const minimized = base.minimized.filter((a) => wanted.includes(a));
+  const hasMax = base.maximized !== '' && wanted.includes(base.maximized) && !minimized.includes(base.maximized);
+  const maximized = hasMax ? base.maximized : '';
+  const maxSaved = base.maxSaved.filter((f) => wanted.includes(f.address) && (maximized !== '' || f.address !== base.maximized));
+  let frames = base.tiled ? tilePreservingZ(floatFrames, viewport) : floatFrames;
+  if (maximized !== '') {
+    const fill = maximizedFrameGeometry(viewport);
+    frames = ranked(raised(frames.map((f) => (f.address === maximized ? { ...f, x: fill.x, y: fill.y, w: fill.w, h: fill.h } : f)), maximized));
+  }
+  const hasFocus = base.focus !== '' && frames.some((f) => f.address === base.focus) && !minimized.includes(base.focus);
+  const focus = hasFocus ? base.focus : topVisibleAddress(frames, minimized);
+  return { ...base, frames, floatFrames, minimized, maximized, maxSaved, focus };
 }
 
 // ---- address-scoped resource slots ----

@@ -8,6 +8,9 @@
 // for half a second (something outside the launcher opened a page) the order follows it (task syncTop).
 use StackVp, stackName, isFixed, kindOf, kindWord from "./ui.contract"
 
+// Radio's slashless `pub:pub/...` and Paper's canonical `pub:/pub/...` name the one story page (matches pages.ts canonical).
+fn canonicalAddr(a: string): string = a.startsWith("pub:pub/") ? "pub:/" + a.slice(4) : a
+
 members Autoradio
   resource vp = exactViewport() as shape StackVp
   state order = ["radio:", "paper:front", "textures:", "file:/", "mailbox:inbox", "settings:root"]
@@ -25,25 +28,30 @@ members Autoradio
   // A file (not a folder) is opened through fileResolve, which may answer with another page (a PDF is a Reader document, text a Texture document, either
   // possibly already open): the order follows the focus the Kit lands on (followOpen).
   action openPage(address: string, title: string)
-    let waitFor = (address.startsWith("file:") and address.endsWith("/") == false) ? address : ""
+    let addr = canonicalAddr(address)
+    let waitFor = (addr.startsWith("file:") and addr.endsWith("/") == false) ? addr : ""
     awaiting = waitFor
-    order = (address.startsWith("onboarding:") or waitFor != "") ? order : [address].concat(order.filter(a => a != address))
+    order = (addr.startsWith("onboarding:") or waitFor != "") ? order : [addr].concat(order.filter(a => a != addr))
+    deskShow(addr)
     // A file asks the listener's computer first (fileResolve, files.ts): a PDF, e-book, text, Markdown or code file answers the texture: page the computer
     // opened for it (decision D4), any other file answers its own address. Either way the Kit's pile then opens the answer (fileResolved).
     if waitFor != ""
-      send fvRes = fileResolve(address, title)
+      send fvRes = fileResolve(addr, title)
     else
-      send pms = pagesOpen(address, title)
+      send pms = pagesOpen(addr, title)
     layer = ""
   derive fresTarget = match fvRes { case some(r) => r.target != "" ? r.target : r.address, case none => "" }
   derive fresTitle = match fvRes { case some(r) => r.title, case none => "" }
   action fileResolved
     if fresTarget != ""
       awaiting = fresTarget
+      deskShow(fresTarget)
       send pms = pagesOpen(fresTarget, fresTitle)
   action focusPage(address: string)
-    order = [address].concat(order.filter(a => a != address))
-    send pms = pagesOpen(address, "")
+    let addr = canonicalAddr(address)
+    order = [addr].concat(order.filter(a => a != addr))
+    deskShow(addr)
+    send pms = pagesOpen(addr, "")
     layer = ""
   // Remove an opened page (from the launcher). The fixed key pages stay. The page on top is kept too: it is the one
   // being looked at.

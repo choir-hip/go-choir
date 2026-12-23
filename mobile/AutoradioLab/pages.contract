@@ -116,6 +116,8 @@ component PageStage
     deskOn: bool
     deskFrames: DeskFrame[]
     deskTiled: bool
+    deskMinimized: string[]
+    deskMaxAddr: string
   // A Paper root stays mounted underneath an unfolded story/Texture so folding back returns to the exact scroll offset and
   // view axis (the root frame keeps its key and is only hidden/inert while a reader frame is on top; a non-Paper root has
   // no second scrolling surface with the same scroll id and is a normal page swap).
@@ -129,11 +131,31 @@ component PageStage
         DeskStage()
           column position="absolute" inset=0
             for g in deskAddrs key=g
-              DeskWindowChrome(f=deskFrameAt(deskFrames, g), title=(frontTitle(pfront.routes, pfront.titles, g) != "" ? frontTitle(pfront.routes, pfront.titles, g) : stackName(pg.rows, g)), kind=kindOf(g), focused=(g == pg.top), tiled=deskTiled)
-                PageFrame(address=g, onbd=onbd)
+              if deskMinimized.includes(g) == false
+                DeskWindowChrome(f=deskFrameAt(deskFrames, g), title=(frontTitle(pfront.routes, pfront.titles, g) != "" ? frontTitle(pfront.routes, pfront.titles, g) : stackName(pg.rows, g)), focused=(g == pg.top), tiled=deskTiled, maximized=(g == deskMaxAddr))
+                  PageFrame(address=g, onbd=onbd)
       else
         // Phones, native hosts and narrow web: the exact single-stage stack, one page in front.
         for g in frames key=g
           column position="absolute" inset=0 opacity=(g == pg.top ? 1 : 0) inert=(g != pg.top) aria-hidden=(g != pg.top) pointer-events=(g == pg.top ? "auto" : "none")
             PageFrame(address=g, onbd=onbd)
+
+// The minimized-window dock: a compact strip pinned cleanly above the floating bar (and inside the 104px bottom clearance),
+// one restore control per minimized address. Mounted by app.contract beside BarShell (outside the PageStage scale column) at
+// z-index 21, above the bar's z-index 20, with pointer-events none on its wrapper so only the dock itself takes taps.
+component DeskMinimizedDock
+  inject
+    th: Theme
+    pg: PageList
+    pfront: PaperFront
+    deskMinimized: string[]
+    deskRestore: action
+  view
+    if deskMinimized.length > 0
+      row testId="desk-minimized-dock-wrap" position="absolute" left=12 right=12 bottom=104 z-index=21 justify-content="center" align-items="center" pointer-events="none"
+        row testId="desk-minimized-dock" pointer-events="auto" align-items="center" gap=6 padding="4px 8px" box-sizing="border-box"
+          border-radius=th.radiusCard background-color=th.paper2 box-shadow=th.shadow2 overflow="hidden"
+          for g in deskMinimized key=g
+            button press=deskRestore(g) testId=`desk-restore-${g}` appearance="none" height=32 flex-shrink=0 max-width="15rem" aria-label="Restore minimized window"
+              text (frontTitle(pfront.routes, pfront.titles, g) != "" ? frontTitle(pfront.routes, pfront.titles, g) : stackName(pg.rows, g)) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg line-clamp=1
 

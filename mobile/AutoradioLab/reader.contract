@@ -257,15 +257,30 @@ component WebLayer
   inject
     th: Theme
     webUrl: string
+    webHost: string
     webMsg: action
+    closeWeb: action
+    openWebTab: action
     ctlClear: number
+    inBrowser: bool
+    deskOn: bool
   view
-    column testId="reader-web" position="absolute" left=0 right=0 top=0 bottom=`calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + ${ctlClear}px)` z-index=8
-      background-color=th.paper box-shadow=th.shadow2 border-bottom-left-radius=th.radiusCard border-bottom-right-radius=th.radiusCard
-      padding-top="env(safe-area-inset-top)" box-sizing="border-box"
+    column testId="reader-web" position="absolute" left=0 right=0 top=0 bottom=(deskOn ? "0px" : `calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + ${ctlClear}px)`) z-index=8
+      background-color=th.paper box-shadow=th.shadow2 border-bottom-left-radius=(deskOn ? 0 : th.radiusCard) border-bottom-right-radius=(deskOn ? 0 : th.radiusCard)
+      padding-top=(deskOn ? "0px" : "env(safe-area-inset-top)") box-sizing="border-box"
       overflow="hidden"
       animation=(th.reducedMotion ? `sourceFade ${th.motionEnterMs}ms ease-out both` : `sourceGrow ${th.motionEnterMs * 2}ms ease-out both`)
-      web-page page=webUrl message=webMsg testId="reader-web-view" width="100%" flex=1 min-height=0
+      if inBrowser
+        row testId="reader-web-toolbar" width="100%" height=44 align-items="center" gap=8 padding="0px 10px" box-sizing="border-box" background-color=th.paper2
+          text (webHost != "" ? webHost : webUrl) flex=1 min-width=0 line-clamp=1 font-family=th.fontLabel font-size="-exact-footnote" color=th.muted aria-label=webUrl
+          button press=openWebTab(webUrl) testId="reader-web-open-external" appearance="none" height=44 aria-label="Open in new tab"
+            text "Open in new tab" font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
+          button press=closeWeb testId="reader-web-close" appearance="none" height=44 aria-label="Close source"
+            text "Close" font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
+        iframe src=webUrl title="Source page" testId="reader-web-frame" width="100%" flex=1 min-height=0 background-color="#ffffff" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+        text "Some publishers block embedded viewing. Use Open in new tab if this page stays blank." font-family=th.fontLabel font-size="-exact-caption2" color=th.muted padding="6px 10px" text-align="center"
+      else
+        web-page page=webUrl message=webMsg testId="reader-web-view" width="100%" flex=1 min-height=0
 
 component VersionsSheet
   inject

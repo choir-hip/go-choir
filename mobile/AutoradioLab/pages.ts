@@ -16,7 +16,20 @@ export const LIMIT = 30;
 export type Page = { address: string; kind: string; title: string; opener: string; pinned: boolean };
 export type PageList = { rows: Page[]; top: string; topKind: string; topTitle: string; count: number };
 
+/** One canonical page address for a story: Radio's slashless `pub:pub/...` and Paper's `pub:/pub/...` (and bare `texture/...`)
+ *  all open `pub:/pub/texture/...`, matching Paper, the reader route and the web URL codec (zero duplicate windows).
+ *  Generic `pub:` addresses (`pub:a`, `pub:/x`) keep their existing form. */
+function canonicalPubAddress(address: string): string {
+  const rest = address.trim().slice(4).trim();
+  if (rest === '') return 'pub:';
+  const body = rest.replace(/^\/+/, '');
+  if (body === '') return 'pub:';
+  if (body.startsWith('pub/')) return `pub:/${body}`;
+  if (body.startsWith('texture/')) return `pub:/pub/${body}`;
+  return `pub:${rest}`;
+}
 export function canonical(address: string): string {
+  if (address.trim().startsWith('pub:')) return canonicalPubAddress(address);
   const doc = /^doc:(.+)@\d+$/.exec(address);                         // a search hit's block is remembered by the Swift reader; here the document page opens
   if (doc) return `doc:${doc[1]}`;
   if (address.trim().toLowerCase() === 'texture:my-edition') return EDITION;

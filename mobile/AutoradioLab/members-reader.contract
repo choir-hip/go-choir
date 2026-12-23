@@ -114,6 +114,9 @@ members Autoradio
     webBusy = m == "loading"
   action openExternal(u: string)
     send rext = readerOpenExternal(url=u)
+  // The web source panel's "Open in new tab" action: the host's own URL opener (Exact Web opens a new tab inside the press).
+  action openWebTab(u: string)
+    openURL(u)
   action shareDoc
     share(title=rdoc.title, text=rdoc.plain, url=(rdoc.permalink == "" ? "" : `https://choir.news/${rdoc.permalink}`))
     sheet = ""

@@ -1,9 +1,11 @@
 // Lane members file (desk stage): the wide-web WIMP desktop coordinator, as if written in the root.
 // Mirrors desk-stage.ts's pure coordinator (same constants and geometry): frames stay in stable creation order, every frame's
 // geometry is keyed by address, focusing changes only paint order z (never geometry or array order), and the fixed key pages
-// cannot be closed. The stage is live only when deskStageOn(inBrowser, vp.width) holds (web host at 840 px and wider); below
-// that the single-stage PageStage stack is rendered unchanged. pg.rows and the viewport drive a change task so opening a page
-// from Paper, Menu, Launcher or URL appends a cascaded window in creation order and focus follows pg.top.
+// cannot be closed. Minimized windows stay in the frame list (their page and resources stay alive) but are hidden from the
+// visible set until restored, focused or opened; at most one window is maximized and its pre-maximize rect is saved in
+// deskMaxSaved so Restore returns it. The stage is live only when deskStageOn(inBrowser, vp.width) holds (web host at 840 px
+// and wider); below that the single-stage PageStage stack is rendered unchanged. pg.rows and the viewport drive a change task
+// so opening a page from Paper, Menu, Launcher or URL appends a cascaded window in creation order and focus follows pg.top.
 use DeskFrame, deskStageOn from "./desk-stage.contract"
 use isFixed from "./ui.contract"
 
@@ -12,7 +14,7 @@ fn deskClamp(v: number, lo: number, hi: number): number = v < lo ? lo : (v > hi 
 fn deskVw(vw: number): number = max(1, floor(vw))
 fn deskVh(vh: number): number = max(1, floor(vh))
 fn deskAvailW(vw: number): number = max(1, deskVw(vw) - 24)
-fn deskAvailH(vh: number): number = max(1, deskVh(vh) - 24)
+fn deskAvailH(vh: number): number = max(1, deskVh(vh) - 24 - 104)
 fn deskMinW(vw: number): number = max(1, min(320, deskAvailW(vw)))
 fn deskMinH(vh: number): number = max(1, min(240, deskAvailH(vh)))
 fn deskWOf(f: DeskFrame, vw: number): number = deskClamp(round(f.w), deskMinW(vw), deskAvailW(vw))
@@ -20,19 +22,23 @@ fn deskHOf(f: DeskFrame, vh: number): number = deskClamp(round(f.h), deskMinH(vh
 fn deskClampFrame(f: DeskFrame, vw: number, vh: number): DeskFrame =
   DeskFrame(f,
     x=deskClamp(round(f.x), 12, max(12, deskVw(vw) - 12 - deskWOf(f, vw))),
-    y=deskClamp(round(f.y), 12, max(12, deskVh(vh) - 12 - deskHOf(f, vh))),
+    y=deskClamp(round(f.y), 12, max(12, deskVh(vh) - 12 - 104 - deskHOf(f, vh))),
     w=deskWOf(f, vw),
     h=deskHOf(f, vh))
-fn deskDefW(vw: number): number = deskClamp(round(deskAvailW(vw) * 0.64), deskMinW(vw), deskAvailW(vw))
-fn deskDefH(vh: number): number = deskClamp(round(deskAvailH(vh) * 0.68), deskMinH(vh), deskAvailH(vh))
-fn deskSpanX(vw: number): number = max(0, deskAvailW(vw) - deskDefW(vw))
-fn deskSpanY(vh: number): number = max(0, deskAvailH(vh) - deskDefH(vh))
-fn deskStepsX(vw: number): number = max(1, floor(deskSpanX(vw) / 28) + 1)
-fn deskStepsY(vh: number): number = max(1, floor(deskSpanY(vh) / 28) + 1)
-fn deskDefX(index: number, vw: number): number = 12 + min(deskSpanX(vw), (max(0, floor(index)) % deskStepsX(vw)) * 28)
-fn deskDefY(index: number, vh: number): number = 12 + min(deskSpanY(vh), (max(0, floor(index)) % deskStepsY(vh)) * 28)
+fn deskIsReaderAddr(address: string): bool = address.startsWith("pub:") or address.startsWith("texture:") or address.startsWith("doc:")
+fn deskDefW(vw: number, address: string): number =
+  deskIsReaderAddr(address) ? deskClamp(min(688, deskAvailW(vw)), deskMinW(vw), deskAvailW(vw)) : deskClamp(round(deskAvailW(vw) * 0.64), deskMinW(vw), deskAvailW(vw))
+fn deskDefH(vh: number, address: string): number = deskClamp(round(deskAvailH(vh) * (deskIsReaderAddr(address) ? 0.86 : 0.68)), deskMinH(vh), deskAvailH(vh))
+fn deskSpanX(vw: number, address: string): number = max(0, deskAvailW(vw) - deskDefW(vw, address))
+fn deskSpanY(vh: number, address: string): number = max(0, deskAvailH(vh) - deskDefH(vh, address))
+fn deskStepsX(vw: number, address: string): number = max(1, floor(deskSpanX(vw, address) / 28) + 1)
+fn deskStepsY(vh: number, address: string): number = max(1, floor(deskSpanY(vh, address) / 28) + 1)
+fn deskDefX(index: number, vw: number, address: string): number = 12 + min(deskSpanX(vw, address), (max(0, floor(index)) % deskStepsX(vw, address)) * 28)
+fn deskDefY(index: number, vh: number, address: string): number = 12 + min(deskSpanY(vh, address), (max(0, floor(index)) % deskStepsY(vh, address)) * 28)
 fn deskDefaultFrame(address: string, index: number, vw: number, vh: number): DeskFrame =
-  DeskFrame(address=address, x=deskDefX(index, vw), y=deskDefY(index, vh), w=deskDefW(vw), h=deskDefH(vh), z=index)
+  DeskFrame(address=address, x=deskDefX(index, vw, address), y=deskDefY(index, vh, address), w=deskDefW(vw, address), h=deskDefH(vh, address), z=index)
+fn deskMaxFrame(address: string, vw: number, vh: number): DeskFrame =
+  DeskFrame(address=address, x=12, y=12, w=deskAvailW(vw), h=deskAvailH(vh), z=0)
 
 fn deskRanked(frames: DeskFrame[]): DeskFrame[] =
   frames.map((f, i) => DeskFrame(f, z=frames.filter((o, j) => o.z < f.z or (o.z == f.z and j < i)).length))
@@ -42,6 +48,13 @@ fn deskCloseFrames(frames: DeskFrame[], address: string): DeskFrame[] =
   deskRanked(frames.filter(f => f.address != address))
 fn deskTopAddress(frames: DeskFrame[]): string =
   match sortBy(frames, f => f.z, "desc").at(0) { case some(f) => f.address, case none => "" }
+fn deskTopVisible(frames: DeskFrame[], minimized: string[]): string =
+  deskTopAddress(frames.filter(f => minimized.includes(f.address) == false))
+fn deskFrameAt(frames: DeskFrame[], address: string): DeskFrame =
+  match frames.filter(f => f.address == address).at(0) { case some(f) => f, case none => DeskFrame(address=address, x=0, y=0, w=0, h=0, z=0) }
+fn deskHasFrame(frames: DeskFrame[], address: string): bool =
+  frames.filter(f => f.address == address).length > 0
+
 fn deskWanted(open: string[]): string[] = open.filter(a => a != "" and a.length <= 2048).slice(0, 16)
 fn deskKept(frames: DeskFrame[], wanted: string[]): DeskFrame[] = frames.filter(f => wanted.includes(f.address))
 fn deskAdditions(frames: DeskFrame[], wanted: string[]): string[] = wanted.filter(a => frames.filter(f => f.address == a).length == 0)
@@ -49,6 +62,20 @@ fn deskAppendFrames(kept: DeskFrame[], additions: string[], baseCount: number, v
   additions.map((a, i) => DeskFrame(deskDefaultFrame(a, kept.length + i, vw, vh), z=baseCount + i))
 fn deskReconcileFrames(frames: DeskFrame[], open: string[], vw: number, vh: number): DeskFrame[] =
   deskRanked(deskKept(frames, deskWanted(open)).concat(deskAppendFrames(deskKept(frames, deskWanted(open)), deskAdditions(frames, deskWanted(open)), frames.length, vw, vh)))
+
+// Frame geometry mutations: only the addressed frame moves/resizes, then clamps inside the work area (above the 104px bottom clearance).
+fn deskMovedFrames(frames: DeskFrame[], address: string, dx: number, dy: number, vw: number, vh: number): DeskFrame[] =
+  frames.map(f => f.address == address ? deskClampFrame(DeskFrame(f, x=f.x + dx, y=f.y + dy), vw, vh) : f)
+fn deskResizedFrames(frames: DeskFrame[], address: string, dw: number, dh: number, vw: number, vh: number): DeskFrame[] =
+  frames.map(f => f.address == address ? deskClampFrame(DeskFrame(f, w=f.w + dw, h=f.h + dh), vw, vh) : f)
+// Restore the saved pre-maximize rect for `address` in a frame list when present; other frames stay put.
+fn deskRestoreSaved(frames: DeskFrame[], saved: DeskFrame[], address: string): DeskFrame[] =
+  match saved.filter(f => f.address == address).at(0) {
+    case some(s) => frames.map(f => f.address == address ? DeskFrame(f, x=s.x, y=s.y, w=s.w, h=s.h) : f),
+    case none => frames,
+  }
+fn deskFilledFrames(frames: DeskFrame[], address: string, vw: number, vh: number): DeskFrame[] =
+  frames.map(f => f.address == address ? DeskFrame(f, x=12, y=12, w=deskAvailW(vw), h=deskAvailH(vh)) : f)
 
 fn deskTileLeft(vw: number): number = round((deskAvailW(vw) - 8) / 2)
 fn deskTileRight(vw: number): number = deskAvailW(vw) - 8 - deskTileLeft(vw)
@@ -82,34 +109,66 @@ members Autoradio
   state deskFloatFrames: DeskFrame[] = []
   state deskFocusAddr = ""
   state deskTiled = false
+  state deskMinimized: string[] = []
+  state deskMaxAddr = ""
+  state deskMaxSaved: DeskFrame[] = []
+  state deskTopSeen = ""
 
   // Reconcile the open frames with the shared open set and viewport whenever either changes (or the stage opens on resize).
+  // Keeps the floating geometry, drops closed windows (and their minimized/maximized-saved state), appends cascaded defaults,
+  // keeps at most one maximized window filled to the 104px-cleared work area, and keeps focus on a visible open frame.
   task deskSync when deskOn key=`${pg.top}|${deskOpenAddrs.join("\n")}|${vp.width}|${vp.height}`
     change(deskReconcileNow)
   action deskReconcileNow
     if deskOn
       let source = deskTiled ? deskFloatFrames : deskFrames
       let base = deskReconcileFrames(source, deskOpenAddrs, vp.width, vp.height)
-      let want = deskOpenAddrs.includes(pg.top) ? pg.top : deskTopAddress(base)
-      let raised = want != "" and deskFocusAddr != want ? deskRaiseFrames(base, want) : base
+      let mins0 = deskMinimized.filter(a => deskOpenAddrs.includes(a))
+      let maxOk = deskMaxAddr != "" and deskOpenAddrs.includes(deskMaxAddr) and mins0.includes(deskMaxAddr) == false
+      let maxAddr = maxOk ? deskMaxAddr : ""
+      let saved = deskMaxSaved.filter(f => deskOpenAddrs.includes(f.address) and (maxAddr != "" or f.address != deskMaxAddr))
+      // Only a real page change (pg.top moved) un-minimizes; a viewport resize keeps every minimized window minimized.
+      let topMoved = pg.top != "" and pg.top != deskTopSeen and deskOpenAddrs.includes(pg.top)
+      let mins1 = topMoved and mins0.includes(pg.top) ? mins0.filter(a => a != pg.top) : mins0
+      // pg.top names the page in front when visible; otherwise focus stays with another visible window (none when all are minimized).
+      let want = deskOpenAddrs.includes(pg.top) and mins1.includes(pg.top) == false ? pg.top : deskTopVisible(base, mins1)
+      let raised = want != "" and deskTopAddress(base) != want ? deskRaiseFrames(base, want) : base
+      let tiledFrames = deskTiled ? deskTileOpen(raised, vp.width, vp.height) : raised
+      let frames = maxAddr != "" ? deskRaiseFrames(deskFilledFrames(tiledFrames, maxAddr, vp.width, vp.height), maxAddr) : tiledFrames
       deskFloatFrames = raised
-      deskFrames = deskTiled ? deskTileOpen(raised, vp.width, vp.height) : raised
+      deskMinimized = mins1
+      deskMaxSaved = saved
+      deskMaxAddr = maxAddr
+      deskFrames = frames
       deskFocusAddr = want
+      deskTopSeen = pg.top
     else
       deskFrames = []
       deskFloatFrames = []
       deskFocusAddr = ""
       deskTiled = false
+      deskMinimized = []
+      deskMaxAddr = ""
+      deskMaxSaved = []
+      deskTopSeen = ""
+
+  // Bring a window out of minimization from the Launcher, Menu or Paper (called before pg.top or the frame list changes).
+  // Only writes when the window is actually minimized so an internal focusPage call never clobbers the caller's state.
+  action deskShow(address: string)
+    if deskMinimized.includes(address)
+      deskMinimized = deskMinimized.filter(a => a != address)
+      deskFocusAddr = address
 
   // Raise only paint order z and bring the page to the front (pg.top), never moving or reordering any frame's geometry.
   action deskFocus(address: string)
-    if deskFrames.filter(f => f.address == address).length > 0
+    if deskHasFrame(deskFrames, address)
       let raised = deskRaiseFrames(deskFrames, address)
       deskFrames = raised
       if deskTiled
         deskFloatFrames = deskRaiseFrames(deskFloatFrames, address)
       else
         deskFloatFrames = raised
+      deskMinimized = deskMinimized.filter(a => a != address)
       deskFocusAddr = address
       if pg.top != address
         focusPage(address)
@@ -121,18 +180,140 @@ members Autoradio
         deskTiled = false
         deskFrames = deskFloatFrames
       else
+        // Tiling clears the maximized window (restoring its saved floating rect first) so focusing a tiled window never re-fills it.
+        let base = deskMaxAddr != "" ? deskRestoreSaved(deskFrames, deskMaxSaved, deskMaxAddr) : deskFrames
         deskTiled = true
-        deskFloatFrames = deskFrames
-        deskFrames = deskTileOpen(deskFrames, vp.width, vp.height)
+        deskFloatFrames = base
+        deskFrames = deskTileOpen(base, vp.width, vp.height)
+        deskMaxAddr = ""
+        deskMaxSaved = []
+
+  // Drag one window by (dx, dy) from its title bar: focus/raise it, exit tiled or maximized mode into floating geometry,
+  // and clamp inside the stage work area (above the 104px bottom bar/dock clearance). Other frames keep their geometry.
+  action deskDrag(address: string, dx: number, dy: number)
+    if deskHasFrame(deskFrames, address)
+      let wasMax = deskMaxAddr == address
+      let raw0 = deskTiled ? deskFloatFrames : deskFrames
+      let source0 = wasMax ? deskRestoreSaved(raw0, deskMaxSaved, address) : raw0
+      let saved0 = wasMax ? deskMaxSaved.filter(f => f.address != address) : deskMaxSaved
+      let max0 = wasMax ? "" : deskMaxAddr
+      let moved = deskMovedFrames(source0, address, dx, dy, vp.width, vp.height)
+      let raised = deskRaiseFrames(moved, address)
+      deskTiled = false
+      deskMaxAddr = max0
+      deskMaxSaved = saved0
+      deskFrames = raised
+      deskFloatFrames = raised
+      deskMinimized = deskMinimized.filter(a => a != address)
+      deskFocusAddr = address
+      if pg.top != address
+        focusPage(address)
+
+  // Resize one window from an edge/corner handle: "e" (right edge: width), "s" (bottom edge: height) or "se" (both).
+  // Focus/raises it, exits tiled or maximized mode into floating geometry, and clamps to min/max bounds above the clearance.
+  action deskResize(address: string, edge: string, dx: number, dy: number)
+    if deskHasFrame(deskFrames, address)
+      let dw = edge == "e" or edge == "se" ? dx : 0
+      let dh = edge == "s" or edge == "se" ? dy : 0
+      let wasMax = deskMaxAddr == address
+      let raw0 = deskTiled ? deskFloatFrames : deskFrames
+      let source0 = wasMax ? deskRestoreSaved(raw0, deskMaxSaved, address) : raw0
+      let saved0 = wasMax ? deskMaxSaved.filter(f => f.address != address) : deskMaxSaved
+      let max0 = wasMax ? "" : deskMaxAddr
+      let resized = deskResizedFrames(source0, address, dw, dh, vp.width, vp.height)
+      let raised = deskRaiseFrames(resized, address)
+      deskTiled = false
+      deskMaxAddr = max0
+      deskMaxSaved = saved0
+      deskFrames = raised
+      deskFloatFrames = raised
+      deskMinimized = deskMinimized.filter(a => a != address)
+      deskFocusAddr = address
+      if pg.top != address
+        focusPage(address)
+
+  // Maximize one window to fill the work area at top z, or restore its saved floating frame when already maximized.
+  // At most one window is maximized: maximizing another restores the previous one's saved rect and drops its saved state.
+  action deskMaximize(address: string)
+    if deskHasFrame(deskFrames, address)
+      if deskMaxAddr == address
+        let frames0 = deskRestoreSaved(deskFrames, deskMaxSaved, address)
+        let raised = deskRaiseFrames(frames0, address)
+        deskFrames = raised
+        deskFloatFrames = raised
+        deskTiled = false
+        deskMaxAddr = ""
+        deskMaxSaved = deskMaxSaved.filter(f => f.address != address)
+        deskMinimized = deskMinimized.filter(a => a != address)
+        deskFocusAddr = address
+        if pg.top != address
+          focusPage(address)
+      else
+        let source0 = deskTiled ? deskFloatFrames : deskFrames
+        let hadOther = deskMaxAddr != "" and deskMaxAddr != address
+        let source1 = hadOther ? deskRestoreSaved(source0, deskMaxSaved, deskMaxAddr) : source0
+        let saved0 = hadOther ? deskMaxSaved.filter(f => f.address != deskMaxAddr) : deskMaxSaved
+        let cur = deskFrameAt(source1, address)
+        let savedFrame = DeskFrame(cur, z=0)
+        let saved1 = saved0.filter(f => f.address != address).concat([savedFrame])
+        let filled = deskFilledFrames(source1, address, vp.width, vp.height)
+        let raised = deskRaiseFrames(filled, address)
+        deskTiled = false
+        deskMaxAddr = address
+        deskMaxSaved = saved1
+        deskFrames = raised
+        deskFloatFrames = raised
+        deskMinimized = deskMinimized.filter(a => a != address)
+        deskFocusAddr = address
+        if pg.top != address
+          focusPage(address)
+
+  // Minimize a window: hide it from the visible set without closing its page/frame/resources, restoring its pre-maximize
+  // rect if it was maximized, and moving focus to the next topmost visible window ("" when none remain).
+  action deskMinimize(address: string)
+    if deskHasFrame(deskFrames, address) and deskMinimized.includes(address) == false
+      let wasMax = deskMaxAddr == address
+      let hadFocus = deskFocusAddr == address
+      let frames0 = wasMax ? deskRestoreSaved(deskFrames, deskMaxSaved, address) : deskFrames
+      let float0 = wasMax ? deskRestoreSaved(deskFloatFrames, deskMaxSaved, address) : deskFloatFrames
+      let saved0 = wasMax ? deskMaxSaved.filter(f => f.address != address) : deskMaxSaved
+      let max0 = wasMax ? "" : deskMaxAddr
+      let mins0 = deskMinimized.concat([address])
+      let nextFocus = hadFocus ? deskTopVisible(frames0, mins0) : deskFocusAddr
+      deskFrames = frames0
+      deskFloatFrames = float0
+      deskMaxAddr = max0
+      deskMaxSaved = saved0
+      deskMinimized = mins0
+      deskFocusAddr = nextFocus
+      if hadFocus and nextFocus != "" and pg.top != nextFocus
+        focusPage(nextFocus)
+
+  // Restore a minimized window from the dock and bring it to the top focused.
+  action deskRestore(address: string)
+    if deskHasFrame(deskFrames, address)
+      let raised = deskRaiseFrames(deskFrames, address)
+      let floatRaised = deskTiled ? deskRaiseFrames(deskFloatFrames, address) : raised
+      deskMinimized = deskMinimized.filter(a => a != address)
+      deskFrames = raised
+      deskFloatFrames = floatRaised
+      deskFocusAddr = address
+      if pg.top != address
+        focusPage(address)
 
   // Close a non-fixed window: remove it from the stage and the shared open set. Fixed key pages refuse cleanly.
   action deskClose(address: string)
     if isFixed(address) == false and deskFrames.filter(f => f.address == address).length > 0
       let nextFloat = deskCloseFrames(deskFloatFrames, address)
       let nextFrames = deskCloseFrames(deskFrames, address)
+      let mins = deskMinimized.filter(a => a != address)
       deskFloatFrames = nextFloat
+      deskMinimized = mins
+      if deskMaxAddr == address
+        deskMaxAddr = ""
+      deskMaxSaved = deskMaxSaved.filter(f => f.address != address)
       deskFrames = deskTiled ? deskTileOpen(nextFrames, vp.width, vp.height) : nextFrames
       if deskFocusAddr == address
-        deskFocusAddr = deskTopAddress(nextFrames)
+        deskFocusAddr = deskTopVisible(nextFrames, mins)
       order = order.filter(a => a != address)
       send pcs = pagesClose(address)

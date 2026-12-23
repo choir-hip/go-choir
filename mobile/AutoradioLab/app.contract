@@ -2,7 +2,7 @@
 // Everything else lives in other files. SHARED FILE: lanes edit this file in exactly two places, each a band of
 // their own, one line each: the `members` line (already present for every lane) and their `provide` band.
 // Nothing else here is a lane's to change (the spine owns the view).
-use PageStage from "./pages.contract"
+use PageStage, DeskMinimizedDock from "./pages.contract"
 use BarShell from "./bar.contract"
 use SignInScreen from "./onboarding.contract"
 use SignedOutBanner from "./signedout.contract"
@@ -203,6 +203,7 @@ component Autoradio
     closeWeb
     webMsg
     openExternal
+    openWebTab
     hideSheet
     jumpSources
     toggleSideNotes
@@ -693,9 +694,16 @@ component Autoradio
     deskOn
     deskFrames
     deskTiled
+    deskMinimized
+    deskMaxAddr
     deskFocus
     deskTile
     deskClose
+    deskDrag
+    deskResize
+    deskMaximize
+    deskMinimize
+    deskRestore
     // ---- address-scoped background window resources ----
     rdocs
     fvInfos
@@ -739,6 +747,9 @@ component Autoradio
       ReadingChrome()
       // elevation 2: the glass bar, always on top, with the launcher and the player rising from it
       BarShell()
+      // wide-web desk stage only: the minimized-window dock above the bar, outside PageStage's scale column so every chip is clickable
+      if deskOn
+        DeskMinimizedDock()
       // The sheet in front of a signed-out ask (consent.contract).
       GateSheet()
       // Signed out the paper still reads and plays. Signing in is asked for when an action needs it (Sign in on the paper,
