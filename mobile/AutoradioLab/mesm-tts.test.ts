@@ -8,7 +8,8 @@
 //  M7 Stop, a hung load or a late failure leaves a promise hanging or unhandled.
 //  M8 a missing deploy, no WebAudio or no WebAssembly reads as ready, or throws.
 //  M9 the browser loader runs unverified weights, or a Phonon voice does not get the shared front end's ids.
-//  M10 the browser audio overlaps chunks, or stop leaves a waiter.
+//  M10 the browser audio overlaps chunks, or stop leaves a waiter. One shared AudioContext is kept alive across items.
+//  B1 a dropped setTimeout hangs the player between sentences.
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
@@ -197,6 +198,22 @@ describe('the player', () => {
     const p = new MesmTtsPlayer({ load: async () => engine(), open: () => ({ write: () => { throw new Error('device'); }, drain: async () => undefined, pause: () => undefined, resume: () => undefined, stop: () => undefined }) });
     expect(await p.play(two, 'heart')).toBe('error');
   });
+  test('B1 a three-sentence item writes every sentence and finishes when setTimeout silently never fires (Exact Web drops timers)', async () => {
+    const s = speaker();
+    const p = new MesmTtsPlayer({ load: async () => ({ synth: async () => sound(1) }), open: s.open });
+    const realSetTimeout = globalThis.setTimeout;
+    const dropped: unknown[] = [];
+    (globalThis as { setTimeout: typeof setTimeout }).setTimeout = ((fn: () => void) => { dropped.push(fn); return 1 as unknown as ReturnType<typeof setTimeout>; }) as typeof setTimeout;
+    try {
+      expect(await p.play('One thing. Another thing. Third thing.', 'heart')).toBe('ended');
+      expect(s.outputs[0].written).toEqual([F, F, F]);
+      expect(s.outputs[0].log).toEqual(['drain', 'stop']);
+      expect(p.report()).toEqual({ availability: 'ready', playback: 'idle', message: '' });
+      expect(dropped.length).toBeGreaterThan(0);                             // the deadline timers were armed and never fired: neither the yield nor the turn waited on them
+    } finally {
+      (globalThis as { setTimeout: typeof setTimeout }).setTimeout = realSetTimeout;
+    }
+  });
 });
 
 /** A fake deploy: every pinned asset answers with its own bytes; hashing is injected, so no real weights are needed. */
@@ -263,23 +280,28 @@ describe('the browser loader', () => {
   });
 });
 
-/** A WebAudio stand-in that records where each buffer was scheduled. */
+/** A WebAudio stand-in that records where each buffer was scheduled and which context was constructed. */
 function fakeContext() {
-  const sources: { at: number; duration: number; onended: null | (() => void) }[] = [];
+  const sources: { at: number; duration: number; stopped: boolean; disconnected: boolean; onended: null | (() => void) }[] = [];
   const log: string[] = [];
+  const contexts: unknown[] = [];
   class Ctx {
     currentTime = 0; destination = {};
+    constructor() { contexts.push(this); }
     createBuffer(_c: number, length: number, rate: number) { return { duration: length / rate, copyToChannel: () => undefined }; }
     createBufferSource() {
+      const rec = { at: 0, duration: 0, stopped: false, disconnected: false, get onended() { return s.onended; } };
       const s = { buffer: null as null | { duration: number }, onended: null as null | (() => void), connect: () => undefined,
-        start: (at: number) => { sources.push({ at, duration: s.buffer!.duration, get onended() { return s.onended; } }); } };
+        start: (at: number) => { rec.at = at; rec.duration = s.buffer!.duration; sources.push(rec); },
+        stop: () => { rec.stopped = true; },
+        disconnect: () => { rec.disconnected = true; } };
       return s;
     }
     async suspend() { log.push('suspend'); }
     async resume() { log.push('resume'); }
     async close() { log.push('close'); }
   }
-  return { Ctx, sources, log };
+  return { Ctx, sources, log, contexts };
 }
 
 describe('the browser audio', () => {
@@ -292,13 +314,53 @@ describe('the browser audio', () => {
     f.sources[0].onended!(); await tick(); expect(drained).toBe(false);
     f.sources[1].onended!(); await d; expect(drained).toBe(true);
   });
-  test('M10 a long queue holds the writer back, and stop releases it and closes the device', async () => {
+  test('M10 a long queue holds the writer back, pause holds only this output without suspending the shared context, and stop keeps the shared context alive', async () => {
     const f = fakeContext(); const o = createWebAudioOutput(f.Ctx as never)!;
     let done = false; const w = Promise.resolve(o.write(new Float32Array(24000 * 40))).then(() => { done = true; });
     await tick(); expect(done).toBe(false);
-    o.pause(); o.resume();
+    o.pause();
+    expect(f.sources[0].stopped).toBe(true);
+    expect(f.log).toEqual(['resume']);                                        // pause never suspends the shared AudioContext
+    o.resume();
+    expect(f.sources.length).toBe(2);                                         // remaining audio rescheduled on resume
+    expect(f.sources[1].duration).toBeCloseTo(40, 5);
     const d = o.drain(); o.stop(); await w; await d;
-    expect(f.log).toEqual(['resume', 'suspend', 'resume', 'close']);
-    o.stop(); expect(f.log.filter((x) => x === 'close').length).toBe(1);
+    expect(f.log).toEqual(['resume', 'resume']);                              // stop never closes or suspends the shared AudioContext
+    expect(f.sources[1].stopped).toBe(true); expect(f.sources[1].disconnected).toBe(true);
+    const next = createWebAudioOutput(f.Ctx as never)!;
+    await next.write(new Float32Array(24000));
+    f.sources[f.sources.length - 1].onended!();
+    await next.drain();
+    expect(f.contexts.length).toBe(1);                                        // one AudioContext for every output (sentences and auto-advanced items)
+    expect(f.log.filter((x) => x === 'close').length).toBe(0);
+    o.stop(); expect(f.sources.filter((s) => s.stopped).length).toBeGreaterThanOrEqual(2);
+  });
+  test('M10 pausing mid-sentence holds the unplayed tail while another output plays on the same shared context', async () => {
+    const f = fakeContext();
+    const o1 = createWebAudioOutput(f.Ctx as never)!;
+    const ctx = f.contexts[0] as { currentTime: number };
+    await o1.write(new Float32Array(24000));                                  // 1.0 s at t = 0
+    ctx.currentTime = 0.4;                                                    // 0.4 s played
+    o1.pause();
+    await o1.write(new Float32Array(12000));                                  // written while paused: held, not started
+    expect(f.sources.length).toBe(1);                                         // nothing new started while paused
+    const o2 = createWebAudioOutput(f.Ctx as never)!;                         // e.g. Choir Desk Listen on the same context
+    await o2.write(new Float32Array(24000));
+    expect(f.sources.length).toBe(2);
+    f.sources[1].onended!();
+    await o2.drain();
+    expect(f.sources.length).toBe(2);                                         // o1 stayed silent while o2 ran and resumed ctx
+    let drained = false;
+    const d1 = Promise.resolve(o1.drain()).then(() => { drained = true; });
+    await tick(); expect(drained).toBe(false);
+    ctx.currentTime = 2.0;
+    o1.resume();
+    expect(f.sources.length).toBe(4);                                         // remaining 0.6 s tail + held 0.5 s chunk
+    expect(f.sources[2].at).toBeCloseTo(2.0, 5);
+    expect(f.sources[2].duration).toBeCloseTo(0.6, 5);
+    expect(f.sources[3].at).toBeCloseTo(2.6, 5);
+    expect(f.sources[3].duration).toBeCloseTo(0.5, 5);
+    f.sources[2].onended!(); await tick(); expect(drained).toBe(false);
+    f.sources[3].onended!(); await d1; expect(drained).toBe(true);
   });
 });

@@ -145,8 +145,10 @@ export type MesmAudioOutput = {
   /** Settles when everything queued has played, or on stop. */
   drain(): Promise<void>;
   pause(): void; resume(): void;
-  /** Drops what is queued and releases the device. */
+  /** Stops what is queued and resets its schedule, keeping a shared browser device alive for the next item. */
   stop(): void;
+  /** False while the browser's audio context is suspended (autoplay policy): nothing written can be heard. */
+  audible?: () => boolean;
 };
 
 export type MesmAvailability = 'ready' | 'unavailable' | 'error';
@@ -160,6 +162,42 @@ export class MesmUnavailable extends Error { constructor(message: string) { supe
 
 const CANCELLED = Symbol('cancelled');
 type Turn = { token: number; out: MesmAudioOutput; cancel: () => void; cancelled: Promise<typeof CANCELLED>; phase: 'loading' | 'playing'; paused: boolean };
+type Timer = ReturnType<typeof setTimeout>;
+/** A timer if this host allows one here. Exact Web refuses timers outside an answer (background work), and speech there still plays: the
+ *  deadline is then absent and the turn waits on its work and cancellation. */
+function armTimer(fn: () => void, ms: number): Timer | undefined {
+  try { return setTimeout(fn, ms); } catch { return undefined; }
+}
+function clearTimer(t: Timer | undefined): void {
+  if (t === undefined) return;
+  try { clearTimeout(t); } catch { /* no timer */ }
+}
+/** A real page task so a tap on Stop can run between sentences. Exact Web drops setTimeout timers when an answer settles, so a timer must
+ *  never be the yield: the host's scheduler.yield() and a MessageChannel message are tasks it does not own. */
+function yieldTask(): Promise<void> {
+  const sched = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (typeof sched?.yield === 'function') {
+    try {
+      const p = sched.yield();
+      if (p && typeof (p as Promise<void>).then === 'function') return Promise.resolve(p).then(() => undefined, () => channelYield());
+      return Promise.resolve();
+    } catch { /* fall through to a MessageChannel */ }
+  }
+  return channelYield();
+}
+function channelYield(): Promise<void> {
+  const Channel = (globalThis as {
+    MessageChannel?: new () => { port1: { onmessage: (() => void) | null; close?: () => void }; port2: { postMessage(v: unknown): void; close?: () => void } };
+  }).MessageChannel;
+  if (typeof Channel !== 'function') return Promise.resolve();
+  try {
+    return new Promise<void>((resolve) => {
+      const ch = new Channel();
+      ch.port1.onmessage = () => { try { ch.port1.close?.(); ch.port2.close?.(); } catch { /* gone */ } resolve(); };
+      ch.port2.postMessage(0);
+    });
+  } catch { return Promise.resolve(); }
+}
 
 export class MesmTtsPlayer {
   private token = 0;
@@ -199,12 +237,14 @@ export class MesmTtsPlayer {
     this.turn = t;
     /** The value, or CANCELLED once this turn is over. With `ms`, a wait that runs out is a failure. */
     const wait = async <T>(p: T | Promise<T>, ms?: number): Promise<T | typeof CANCELLED> => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = ms === undefined ? [] : [new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('The voice did not answer in time.')), ms); })];
+      let timer: Timer | undefined;
+      const late = ms === undefined ? [] : [new Promise<never>((_, reject) => {
+        timer = armTimer(() => reject(new Error('The voice did not answer in time.')), ms);
+      })];
       try {
         const value = await Promise.race([p, t.cancelled, ...late]);
         return t.token === this.token ? value : CANCELLED;
-      } finally { clearTimeout(timer); }
+      } finally { clearTimer(timer); }
     };
     const deadline = this.seams.deadlineMs ?? 60_000;
     try {
@@ -217,7 +257,7 @@ export class MesmTtsPlayer {
         // no deadline: a paused queue holds the writer for as long as the listener likes
         if ((await wait(out.write(joinSentence(raw, i, i === sentences.length - 1, v)))) === CANCELLED) return 'cancelled';
         t.phase = 'playing';
-        if ((await wait(new Promise<void>((r) => setTimeout(r, 0)))) === CANCELLED) return 'cancelled';   // lets a tap on Stop in
+        if ((await wait(yieldTask())) === CANCELLED) return 'cancelled';   // lets a tap on Stop in without a timer Exact would drop
       }
       return (await wait(out.drain())) === CANCELLED ? 'cancelled' : 'ended';
     } catch (e) {
@@ -325,45 +365,151 @@ export function createWebMesmLoader(env: MesmWebEnv = browserMesmEnv(), base: st
 }
 
 type WebBuffer = { duration: number; copyToChannel(samples: Float32Array, channel: number): void };
-type WebSource = { buffer: WebBuffer | null; onended: (() => void) | null; connect(to: unknown): void; start(at: number): void };
+type WebSource = { buffer: WebBuffer | null; onended: (() => void) | null; connect(to: unknown): void; start(at: number): void; stop?: () => void; disconnect?: () => void };
 type WebContext = {
-  currentTime: number; destination: unknown;
+  currentTime: number; destination: unknown; state?: string;
   createBuffer(channels: number, length: number, rate: number): WebBuffer;
   createBufferSource(): WebSource;
   suspend(): Promise<void>; resume(): Promise<void>; close(): Promise<void>;
 };
+type WebContextCtor = new () => WebContext;
 
 const AHEAD_S = 30;                                            // audio queued past this holds the writer, so a long text is not all in memory
 
-/** WebAudio: buffers scheduled end to end. Null where there is no AudioContext (a worker, an old browser). */
-export function createWebAudioOutput(Context: (new () => WebContext) | undefined = (globalThis as { AudioContext?: new () => WebContext }).AudioContext): MesmAudioOutput | null {
+// One browser AudioContext for speech and the deck: browsers unlock it inside a real user gesture and keep it running across sentences and
+// auto-advanced items. A new context per item was suspended (silent) outside a gesture and cost one per sentence. Never closed between items.
+let sharedContext: WebContext | undefined;
+let sharedCtor: WebContextCtor | undefined;
+
+function audioContextCtor(): WebContextCtor | undefined {
+  const g = globalThis as { AudioContext?: WebContextCtor; webkitAudioContext?: WebContextCtor };
+  return typeof g.AudioContext === 'function' ? g.AudioContext : typeof g.webkitAudioContext === 'function' ? g.webkitAudioContext : undefined;
+}
+function contextSuspended(ctx: WebContext): boolean {
+  const state = (ctx as { state?: unknown }).state;
+  return state === 'suspended' || state === 'interrupted' || state === 'closed';
+}
+/** The one shared AudioContext, created if needed. Null where there is no AudioContext (a worker, an old browser). */
+export function sharedWebAudioContext(Ctor: WebContextCtor | undefined = audioContextCtor()): WebContext | null {
+  if (!Ctor) return null;
+  if (sharedContext && sharedCtor === Ctor) return sharedContext;
+  try {
+    const ctx = new Ctor();
+    sharedContext = ctx; sharedCtor = Ctor;
+    return ctx;
+  } catch { return null; }
+}
+/** True once the shared browser audio context exists and is not suspended: speech may start and is audible. */
+export function webAudioAudible(): boolean {
+  const Ctor = audioContextCtor();
+  if (!Ctor || !sharedContext || sharedCtor !== Ctor) return false;
+  return !contextSuspended(sharedContext);
+}
+/** Creates/resumes the shared AudioContext synchronously inside a user gesture. Returns whether audio is running now. */
+export function unlockWebAudio(): boolean {
+  const Ctor = audioContextCtor();
+  if (!Ctor) return false;
+  const ctx = sharedWebAudioContext(Ctor);
+  if (!ctx) return false;
+  try {
+    const p = ctx.resume();
+    if (p && typeof (p as Promise<void>).catch === 'function') (p as Promise<void>).catch(() => undefined);
+  } catch { /* refused by the browser */ }
+  return !contextSuspended(ctx);
+}
+/** Tests: forget the shared context so a new fake AudioContext is constructed. */
+export function resetSharedWebAudioForTest(): void {
+  sharedContext = undefined; sharedCtor = undefined;
+}
+
+/** WebAudio: buffers scheduled end to end on the one shared AudioContext. Pause stops and holds only this output's unplayed
+ *  audio so the shared context stays running (unlock clicks, queue edits and other speakers cannot un-pause it). Stop stops its
+ *  own sources and resets its schedule; it never closes the context. Null where there is no AudioContext (a worker, an old browser). */
+export function createWebAudioOutput(Context: WebContextCtor | undefined = audioContextCtor()): MesmAudioOutput | null {
   if (!Context) return null;
-  const ctx = new Context();
-  const quiet = (p: Promise<void>): void => { p.catch(() => undefined); };
-  quiet(ctx.resume());
-  let end = 0, queued = 0, stopped = false;
+  const ctx = sharedWebAudioContext(Context);
+  if (!ctx) return null;
+  const quiet = (run: () => Promise<void>): void => { try { const p = run(); p?.catch?.(() => undefined); } catch { /* gone */ } };
+  quiet(() => ctx.resume());
+  type Scheduled = { samples: Float32Array; startAt: number; duration: number; source: WebSource };
+  let end = 0, stopped = false, paused = false;
+  const scheduled: Scheduled[] = [];
+  const held: Float32Array[] = [];
   let room: (() => void)[] = [], empty: (() => void)[] = [];
+  const aheadSeconds = (): number => {
+    const playing = scheduled.length > 0 ? Math.max(0, end - ctx.currentTime) : 0;
+    let queued = 0;
+    for (const chunk of held) queued += chunk.length / SAMPLE_RATE;
+    return playing + queued;
+  };
   const release = (): void => {
-    if (stopped || queued === 0 || end - ctx.currentTime <= AHEAD_S) room.splice(0).forEach((r) => r());
-    if (stopped || queued === 0) empty.splice(0).forEach((r) => r());
+    if (stopped || (!paused && aheadSeconds() <= AHEAD_S)) room.splice(0).forEach((r) => r());
+    if (stopped || (!paused && scheduled.length === 0 && held.length === 0)) empty.splice(0).forEach((r) => r());
+  };
+  const stopSource = (source: WebSource): void => {
+    try { source.onended = null; } catch { /* gone */ }
+    try { source.stop?.(); } catch { /* already ended */ }
+    try { source.disconnect?.(); } catch { /* already gone */ }
+  };
+  const schedule = (samples: Float32Array): void => {
+    if (stopped || paused || !samples.length) return;
+    const buffer = ctx.createBuffer(1, samples.length, SAMPLE_RATE);
+    buffer.copyToChannel(samples, 0);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    const at = Math.max(ctx.currentTime, end);
+    end = at + buffer.duration;
+    const entry: Scheduled = { samples, startAt: at, duration: buffer.duration, source };
+    scheduled.push(entry);
+    source.onended = () => {
+      const idx = scheduled.indexOf(entry);
+      if (idx >= 0) scheduled.splice(idx, 1);
+      if (scheduled.length === 0) end = 0;
+      if (stopped || paused) return;
+      release();
+    };
+    source.start(at);
   };
   return {
     write(samples) {
       if (stopped || !samples.length) return;
-      const buffer = ctx.createBuffer(1, samples.length, SAMPLE_RATE);
-      buffer.copyToChannel(samples, 0);
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.connect(ctx.destination);
-      const at = Math.max(ctx.currentTime, end);
-      end = at + buffer.duration; queued += 1;
-      source.onended = () => { queued -= 1; release(); };
-      source.start(at);
-      if (end - ctx.currentTime > AHEAD_S) return new Promise<void>((r) => { room.push(r); });
+      if (paused) held.push(samples); else schedule(samples);
+      if (aheadSeconds() > AHEAD_S) return new Promise<void>((r) => { room.push(r); });
     },
-    drain: () => (stopped || queued === 0 ? Promise.resolve() : new Promise<void>((r) => { empty.push(r); })),
-    pause: () => { if (!stopped) quiet(ctx.suspend()); },
-    resume: () => { if (!stopped) quiet(ctx.resume()); },
-    stop: () => { if (stopped) return; stopped = true; release(); quiet(ctx.close()); },
+    drain: () => (stopped || (!paused && scheduled.length === 0 && held.length === 0) ? Promise.resolve() : new Promise<void>((r) => { empty.push(r); })),
+    pause: () => {
+      if (stopped || paused) return;
+      paused = true;
+      const now = ctx.currentTime;
+      const remaining: Float32Array[] = [];
+      for (const entry of scheduled.splice(0)) {
+        stopSource(entry.source);
+        if (now <= entry.startAt) {
+          remaining.push(entry.samples);
+        } else if (now < entry.startAt + entry.duration) {
+          const played = Math.min(entry.samples.length, Math.max(0, Math.floor((now - entry.startAt) * SAMPLE_RATE)));
+          if (played < entry.samples.length) remaining.push(entry.samples.subarray(played));
+        }
+      }
+      end = 0;
+      if (remaining.length > 0) held.unshift(...remaining);
+    },
+    resume: () => {
+      if (stopped || !paused) return;
+      paused = false;
+      quiet(() => ctx.resume());
+      for (const chunk of held.splice(0)) schedule(chunk);
+      release();
+    },
+    stop: () => {
+      if (stopped) return;
+      stopped = true; paused = false;
+      for (const entry of scheduled.splice(0)) stopSource(entry.source);
+      held.length = 0;
+      end = 0;
+      release();
+    },
+    audible: () => !contextSuspended(ctx),
   };
 }

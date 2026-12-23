@@ -41,6 +41,27 @@ export const DEFAULT_VOICE_ID = HEART.id;
 const known = (id: unknown): Voice | undefined => VOICES.find((v) => v.id === id);
 export const resolveVoice = (id: unknown): Voice => known(id) ?? HEART;
 
+// The choice in memory, so a Play tap on Exact Web can open speech with the listener's voice synchronously (the audio device must open
+// inside the tap's turn, before any await). Kept under the account generation: a sign-out resets it to Heart even before the file wipe runs.
+let voiceVersion = 0;
+let cachedVoice: { gen: number; id: string; version: number; loaded: boolean } = { gen: -1, id: DEFAULT_VOICE_ID, version: 0, loaded: false };
+/** The chosen voice id now, synchronously: Heart until a choice was loaded or saved under this account. */
+export function currentVoiceId(): string {
+  const gen = accountGeneration();
+  return cachedVoice.gen === gen ? cachedVoice.id : DEFAULT_VOICE_ID;
+}
+function rememberVoice(id: string, gen = accountGeneration()): void {
+  const v = known(id);
+  if (!v) return;
+  voiceVersion += 1;
+  cachedVoice = { gen, id: v.id, version: voiceVersion, loaded: true };
+}
+/** Sign-out: forget the in-memory voice, back to Heart (the file wipe is wipeVoiceChoice). */
+export function forgetVoiceChoice(): void {
+  voiceVersion += 1;
+  cachedVoice = { gen: accountGeneration(), id: DEFAULT_VOICE_ID, version: voiceVersion, loaded: false };
+}
+
 /** The voice for one speaker of a script: the script's override when it names a voice in the catalog, else the listener's own. */
 export function resolveSpeakerVoice(speaker: string, userDefault: unknown, scriptOverrides?: Readonly<Record<string, unknown>>): Voice {
   const named = scriptOverrides && Object.hasOwn(scriptOverrides, speaker) ? known(scriptOverrides[speaker]) : undefined;
@@ -48,13 +69,24 @@ export function resolveSpeakerVoice(speaker: string, userDefault: unknown, scrip
 }
 
 export async function loadVoiceChoice(storage: Storage | undefined): Promise<string> {
-  if (!storage) return DEFAULT_VOICE_ID;
-  const gen = accountGeneration();
+  const gen = accountGeneration(), version = voiceVersion;
+  const remember = (id: string): string => {
+    if (gen === accountGeneration() && version === voiceVersion) cachedVoice = { gen, id, version, loaded: true };
+    return id;
+  };
+  if (!storage) return remember(DEFAULT_VOICE_ID);
   try {
     const kept = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(VOICE_CHOICE_FILE))) as { v?: unknown; voice?: unknown } | null;
-    if (gen !== accountGeneration() || kept?.v !== 1) return DEFAULT_VOICE_ID;
-    return resolveVoice(kept.voice).id;
-  } catch { return DEFAULT_VOICE_ID; }
+    if (gen !== accountGeneration() || kept?.v !== 1) return remember(DEFAULT_VOICE_ID);
+    return remember(resolveVoice(kept.voice).id);
+  } catch { return remember(DEFAULT_VOICE_ID); }
+}
+
+/** The chosen voice id, reading the kept choice first when this account has not loaded or saved one yet (a page reload). */
+export async function ensureVoiceChoice(storage: Storage | undefined): Promise<string> {
+  const gen = accountGeneration();
+  if (cachedVoice.gen === gen && cachedVoice.loaded) return cachedVoice.id;
+  return loadVoiceChoice(storage);
 }
 
 let saving: Promise<unknown> = Promise.resolve();
@@ -63,7 +95,7 @@ export function saveVoiceChoice(storage: Storage | undefined, id: string, gen: n
   if (!known(id)) return Promise.resolve(false);
   const run = saving.then(() => writeCurrent(gen, storage, VOICE_CHOICE_FILE, new TextEncoder().encode(JSON.stringify({ v: 1, voice: id }))));
   saving = run.catch(() => undefined);
-  return run;
+  return run.then((ok) => { if (ok && gen === accountGeneration()) rememberVoice(id, gen); return ok; });
 }
 
 // ---- the Settings picker (settings.contract) -------------------------------------------------------------------------
@@ -88,6 +120,7 @@ export async function voicePickerChoose(id: string, storage: Storage | undefined
 }
 
 export async function wipeVoiceChoice(storage: Storage | undefined): Promise<void> {
+  forgetVoiceChoice();
   if (!storage) return;
   try { await storage.fs.rm(VOICE_CHOICE_FILE); } catch (e) { try { await storage.fs.stat(VOICE_CHOICE_FILE); } catch { return; } throw e; }
 }

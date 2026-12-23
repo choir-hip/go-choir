@@ -34,6 +34,7 @@ import * as radioBridge from './radio-bridge.ts';
 import { radioPage } from './radio-page.ts';
 import * as pipBridge from './pip-bridge.ts';
 import { followOf } from './radio-follow.ts';
+import { effectiveDeckState } from './deck-native.ts';
 import { retrievalServe, paperSearch } from './retrieval-live.ts';
 import * as imported from './imported.ts';
 import { act as takesAct, report as takesReport, pageFor as takesPageFor, newOverlay as newTakes, liveEnv as takesEnv } from './take-session.ts';
@@ -302,7 +303,7 @@ const sources: Sources = {
   readerTypedShared: ([address, revision, ids]) => readerTypedShared(String(address), Number(revision), String(ids)),
   scenarioViewShared: ([address, ids, chosen]) => scenarioViewShared(String(address), String(ids), String(chosen)),
   // What the bar's prompt is aimed at (reader-aim.ts): shared code, so Android has it. The open pages and the document in front are arguments, so an aim at a page that closed or a block that went is dropped.
-  readerFollowShared: ([deck, air, address, ids, texts]) => followOf(deck, air, String(address), String(ids), String(texts)),
+  readerFollowShared: ([deck, air, address, ids, texts]) => followOf(effectiveDeckState(deck) ?? deck, air, String(address), String(ids), String(texts)),
   readerAimShared: ([_tick, open, docAddress, docStatus, blocks]) => aimView(open, docAddress, docStatus, blocks),
   readerAimSetShared: ([address, blockId, label]) => setAim(address, blockId, label),
   readerStopShared: ([address]) => readerStop(address),

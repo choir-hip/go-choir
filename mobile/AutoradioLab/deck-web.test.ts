@@ -1,0 +1,551 @@
+// Failure list for deck-web.ts (written before the module): the browser DeckPort over mesm-tts speech and HTML audio.
+//  W1 play() on a speech item opens playback synchronously with the chosen voice, emits started + sounding, sets why
+//     playing and advances seconds; the place names the entry and its text digest.
+//  W2 pause() / resume() move why between playing and paused_listener, pause/resume the player and freeze/advance seconds.
+//  W3 a speech item that ends emits ended (finished, rendered) and auto-advances through held items, then empty.
+//  W4 skip() emits ended (skipped) and advances to the next held item; play() while playing emits ended (replaced).
+//  W5 audio items respect start, end (auto-advance at end), clearEnd, seekTo/seekBy and failed-audio recovery.
+//  W6 ack() trims acknowledged journal lines monotonically; wipe() stops playback and clears current, held and journal.
+//  W7 effectiveDeckState prefers live webDeck() state on web (even over the empty substitute) and is undefined on a
+//     non-browser host; a voice choice is picked up on the next play and reset to Heart at sign-out.
+//  W8 browser audio: one shared AudioContext across auto-advance; a suspended or not-yet-unlocked context never claims
+//     playing nor emits sounding; pause during a pending play() rejection (AbortError) never fails or advances; a
+//     persisted voice choice is loaded after a page reload before speaking.
+import { afterEach, describe, expect, test } from 'bun:test';
+import { item, type DeckItem } from './deck.ts';
+import { createWebDeck, isWebDeckHost, setWebDeckForTest, unlockWebAudio, webDeck, type SpeechPlayer, type WebAudioElement } from './deck-web.ts';
+import { deckPort, effectiveDeckState } from './deck-native.ts';
+import { currentVoiceId, forgetVoiceChoice, saveVoiceChoice, wipeVoiceChoice } from './voice-choice.ts';
+import { createWebAudioOutput, MesmTtsPlayer, resetSharedWebAudioForTest, type MesmOutcome, type MesmReport } from './mesm-tts.ts';
+import { radioMove, resetRadio } from './radio-bridge.ts';
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+function fakeSpeech() {
+  const calls: { text: string; voice: string }[] = [];
+  const log: string[] = [];
+  let finish: ((o: MesmOutcome) => void) | undefined;
+  let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
+  const player: SpeechPlayer = {
+    play(text, voice) {
+      calls.push({ text, voice }); log.push('play');
+      report = { ...report, playback: 'playing' };
+      return new Promise<MesmOutcome>((r) => { finish = r; });
+    },
+    pause() { log.push('pause'); report = { ...report, playback: 'paused' }; },
+    resume() { log.push('resume'); report = { ...report, playback: 'playing' }; },
+    stop() { log.push('stop'); report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
+    report: () => report,
+  };
+  return {
+    player, calls, log,
+    finish: (o: MesmOutcome = 'ended') => { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.(o); },
+  };
+}
+
+class FakeAudio implements WebAudioElement {
+  src: string; currentTime = 0; duration = 0; ended = false; preload = '';
+  played = 0; paused = 0; playResult: Promise<void> | void = undefined;
+  private listeners = new Map<string, (() => void)[]>();
+  constructor(url: string) { this.src = url; }
+  play(): Promise<void> | void { this.played += 1; return this.playResult; }
+  pause(): void { this.paused += 1; }
+  addEventListener(type: string, fn: () => void): void { const l = this.listeners.get(type) ?? []; l.push(fn); this.listeners.set(type, l); }
+  removeEventListener(type: string, fn: () => void): void { const l = this.listeners.get(type); if (!l) return; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); }
+  emit(type: string): void { for (const fn of [...(this.listeners.get(type) ?? [])]) fn(); }
+}
+
+function fakeAudio() {
+  const elements: FakeAudio[] = [];
+  return { elements, createAudio: (url: string) => { const el = new FakeAudio(url); elements.push(el); return el; } };
+}
+
+const speech = (id: string, text = 'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.'): DeckItem =>
+  item({ id, kind: 'speech', title: id, paragraphs: text, segment: 'story' });
+const audio = (id: string, o: Partial<DeckItem> = {}): DeckItem =>
+  item({ id, kind: 'audio', title: id, url: `https://example.test/${id}.mp3`, ...o });
+
+function mem() {
+  const files = new Map<string, Uint8Array>();
+  const fs = {
+    atomicWriteFile: async (p: string, b: Uint8Array) => { files.set(p, b); },
+    readFile: async (p: string) => { const b = files.get(p); if (!b) throw new Error('ENOENT'); return b; },
+    stat: async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return { size: 1, modifiedMs: 0 }; },
+    rm: async (p: string) => { if (!files.delete(p)) throw new Error('ENOENT'); },
+  };
+  return { files, fs, storage: { fs, sqlite: {} } as never };
+}
+
+const globals = globalThis as typeof globalThis & { AudioContext?: unknown };
+const originalAudioContext = globals.AudioContext;
+afterEach(() => {
+  setWebDeckForTest(undefined);
+  forgetVoiceChoice();
+  if (originalAudioContext === undefined) delete globals.AudioContext; else globals.AudioContext = originalAudioContext;
+});
+
+describe('W1 speech playback', () => {
+  test('play opens synchronously with the chosen voice, emits started + sounding, and seconds advance', async () => {
+    let now = 1000;
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => now, voice: () => 'maeve' });
+    const p = deck.play(speech('s1'));
+    expect(f.calls).toHaveLength(1);                       // the player was opened in the tap's turn, before any await
+    expect(f.calls[0].voice).toBe('maeve');
+    const s = await p;
+    expect(s.why).toBe('playing');
+    expect(s.item).toBe('s1');
+    expect(s.duration).toBeGreaterThan(2);
+    expect(s.journal.map((l) => l.type)).toEqual(['started', 'sounding']);
+    expect(s.journal.map((l) => l.seq)).toEqual([1, 2]);
+    expect(s.journal[0]).toMatchObject({ item: 's1', type: 'started' });
+    expect(s.journal[1]).toMatchObject({ item: 's1', type: 'sounding', rendered: true });
+    expect(s.place.entry).toBe('s1');
+    expect(s.place.digest).toMatch(/^\d+:[0-9a-f]{8}$/);
+    expect(s.place.length).toBe(speech('s1').paragraphs.length);
+    now += 2000;
+    const s2 = await deck.state();
+    expect(s2.seconds).toBeCloseTo(2, 1);
+    expect(s2.place.seconds).toBeCloseTo(2, 1);
+  });
+});
+
+describe('W2 pause and resume', () => {
+  test('pause freezes seconds and resumes from the same place', async () => {
+    let now = 0;
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => now });
+    await deck.play(speech('s1'));
+    now += 1000;
+    const paused = await deck.act('pause');
+    expect(paused.why).toBe('paused_listener');
+    expect(f.log).toContain('pause');
+    const frozen = paused.seconds;
+    expect(frozen).toBeCloseTo(1, 1);
+    now += 5000;
+    expect((await deck.state()).seconds).toBeCloseTo(frozen, 5);
+    const resumed = await deck.act('resume');
+    expect(resumed.why).toBe('playing');
+    expect(f.log).toContain('resume');
+    now += 1000;
+    expect((await deck.state()).seconds).toBeCloseTo(frozen + 1, 1);
+  });
+});
+
+describe('W3 auto-advance', () => {
+  test('a speech item that ends emits finished and plays the next held item, then empty', async () => {
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => 0 });
+    await deck.play(speech('s1'));
+    await deck.enqueue(speech('s2'));
+    f.finish('ended');
+    await tick();
+    const s = await deck.state();
+    expect(s.item).toBe('s2');
+    expect(s.why).toBe('playing');
+    const ended1 = s.journal.find((l) => l.type === 'ended' && l.item === 's1');
+    expect(ended1).toMatchObject({ end: 'finished', rendered: true });
+    expect(s.journal.some((l) => l.type === 'started' && l.item === 's2')).toBe(true);
+    expect(f.calls).toHaveLength(2);
+    f.finish('ended');
+    await tick();
+    const e = await deck.state();
+    expect(e.why).toBe('empty');
+    expect(e.item).toBe('');
+    expect(e.journal.find((l) => l.type === 'ended' && l.item === 's2')).toMatchObject({ end: 'finished', rendered: true });
+  });
+});
+
+describe('W4 skip and replace', () => {
+  test('skip emits skipped and advances; play while playing emits replaced and cuts', async () => {
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => 0 });
+    await deck.play(speech('s1'));
+    await deck.enqueue(speech('s2'));
+    const skipped = await deck.act('skip');
+    expect(skipped.item).toBe('s2');
+    expect(skipped.why).toBe('playing');
+    expect(skipped.journal.find((l) => l.type === 'ended' && l.item === 's1')).toMatchObject({ end: 'skipped' });
+    expect(skipped.journal.some((l) => l.type === 'started' && l.item === 's2')).toBe(true);
+    const replaced = await deck.play(speech('s4'));
+    expect(replaced.item).toBe('s4');
+    expect(replaced.why).toBe('playing');
+    expect(replaced.journal.find((l) => l.type === 'ended' && l.item === 's2')).toMatchObject({ end: 'replaced' });
+    expect(replaced.journal.some((l) => l.type === 'started' && l.item === 's4')).toBe(true);
+    expect(f.log).toContain('stop');
+  });
+});
+
+describe('W5 audio items', () => {
+  test('start is seeked, end auto-advances, and ended is finished rendered', async () => {
+    const a = fakeAudio();
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, createAudio: a.createAudio, now: () => 0 });
+    await deck.enqueue(audio('next'));
+    const s = await deck.play(audio('clip', { start: 10, end: 20 }));
+    const el = a.elements[0];
+    expect(el.src).toBe('https://example.test/clip.mp3');
+    expect(el.currentTime).toBe(10);
+    expect(el.played).toBe(1);
+    expect(s.why).toBe('playing');
+    expect(s.seconds).toBe(10);
+    expect(s.duration).toBe(20);
+    expect(s.journal.map((l) => l.type)).toEqual(['started', 'sounding']);
+    el.currentTime = 15;
+    expect((await deck.state()).seconds).toBe(15);
+    el.currentTime = 20;
+    el.emit('timeupdate');
+    const after = await deck.state();
+    expect(after.item).toBe('next');
+    expect(after.why).toBe('playing');
+    expect(after.journal.find((l) => l.type === 'ended' && l.item === 'clip')).toMatchObject({ end: 'finished', rendered: true, seconds: 20 });
+    expect(a.elements).toHaveLength(2);
+  });
+
+  test('clearEnd lets the episode run on past the clip end', async () => {
+    const a = fakeAudio();
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, createAudio: a.createAudio, now: () => 0 });
+    await deck.play(audio('clip', { start: 5, end: 10 }));
+    const el = a.elements[0];
+    el.duration = 100;
+    await deck.act('clearEnd');
+    el.currentTime = 10;
+    el.emit('timeupdate');
+    const s = await deck.state();
+    expect(s.item).toBe('clip');
+    expect(s.why).toBe('playing');
+    expect(s.duration).toBe(100);
+    el.currentTime = 100;
+    el.emit('timeupdate');
+    const e = await deck.state();
+    expect(e.item).toBe('');
+    expect(e.why).toBe('empty');
+    expect(e.journal.find((l) => l.type === 'ended' && l.item === 'clip')).toMatchObject({ end: 'finished', rendered: true });
+  });
+
+  test('seekTo and seekBy move the element and seconds', async () => {
+    const a = fakeAudio();
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, createAudio: a.createAudio, now: () => 0 });
+    await deck.play(audio('ep', { start: 0 }));
+    const el = a.elements[0];
+    el.duration = 100;
+    await deck.act('seekTo', 30);
+    expect(el.currentTime).toBe(30);
+    expect((await deck.state()).seconds).toBe(30);
+    await deck.act('seekBy', -5);
+    expect(el.currentTime).toBe(25);
+    expect((await deck.state()).seconds).toBe(25);
+    await deck.act('seekTo', 999);
+    expect(el.currentTime).toBe(100);
+  });
+
+  test('an audio error emits failed and advances to the next held item', async () => {
+    const a = fakeAudio();
+    const f = fakeSpeech();
+    const elements = a.elements;
+    const createAudio = (url: string) => {
+      const el = new FakeAudio(url);
+      if (url.endsWith('/bad.mp3')) el.play = () => { throw new Error('NotAllowedError'); };
+      elements.push(el);
+      return el;
+    };
+    const deck = createWebDeck({ player: f.player, createAudio, now: () => 0 });
+    await deck.enqueue(audio('good'));
+    await deck.play(audio('bad'));
+    const s = await deck.state();
+    expect(s.item).toBe('good');
+    expect(s.why).toBe('playing');
+    const ended = s.journal.find((l) => l.type === 'ended' && l.item === 'bad');
+    expect(ended).toMatchObject({ end: 'failed', rendered: false, reason: 'NotAllowedError' });
+    expect(a.elements).toHaveLength(2);
+  });
+});
+
+describe('W6 ack and wipe', () => {
+  test('ack trims acknowledged lines monotonically and wipe stops and clears everything', async () => {
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => 0 });
+    const s0 = await deck.play(speech('s1'));
+    expect(s0.seq).toBe(2);
+    const a1 = await deck.ack(1);
+    expect(a1.acked).toBe(1);
+    expect(a1.journal.every((l) => l.seq > 1)).toBe(true);
+    expect(a1.journal.map((l) => l.seq)).toEqual([2]);
+    const a0 = await deck.ack(0);
+    expect(a0.acked).toBe(1);
+    const all = await deck.ack(999);
+    expect(all.acked).toBe(2);
+    expect(all.journal).toEqual([]);
+    await deck.enqueue(speech('s2'));
+    const w = await deck.wipe();
+    expect(w).toMatchObject({ why: 'empty', item: '', held: [], journal: [], seq: 0, acked: 0 });
+    expect(f.log).toContain('stop');
+    const s1 = await deck.play(speech('s3'));
+    expect(s1.journal.map((l) => l.seq)).toEqual([1, 2]);
+  });
+});
+
+describe('W7 wiring and voice choice', () => {
+  test('effectiveDeckState prefers live web state on web and is undefined on a non-browser host', async () => {
+    delete globals.AudioContext;
+    expect(isWebDeckHost()).toBe(false);
+    expect(effectiveDeckState({})).toBeUndefined();
+    expect(effectiveDeckState(undefined)).toBeUndefined();
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => 0 });
+    setWebDeckForTest(deck);
+    globals.AudioContext = class FakeAudioContext {};
+    try {
+      expect(isWebDeckHost()).toBe(true);
+      unlockWebAudio();
+      expect(deckPort()).toBe(deck);
+      await webDeck().play(speech('w1'));
+      expect(effectiveDeckState({})?.item).toBe('w1');
+      expect(effectiveDeckState(undefined)?.item).toBe('w1');
+      const substitute = { why: 'empty', item: '', block: 0, seconds: 0, duration: 0, place: { entry: '', digest: '', start: 0, length: 0, seconds: 0, total: 0 }, held: [], seq: 0, acked: 0, journal: [] };
+      expect(effectiveDeckState(substitute)?.item).toBe('w1');
+    } finally {
+      setWebDeckForTest(undefined);
+    }
+  });
+
+  test('a voice choice is used on the next play and reset to Heart at sign-out', async () => {
+    const m = mem();
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => 0 });
+    expect(await saveVoiceChoice(m.storage, 'maeve')).toBe(true);
+    expect(currentVoiceId()).toBe('maeve');
+    await deck.play(speech('v1'));
+    expect(f.calls[0].voice).toBe('maeve');
+    await wipeVoiceChoice(m.storage);
+    expect(currentVoiceId()).toBe('heart');
+    await deck.play(speech('v2'));
+    expect(f.calls[1].voice).toBe('heart');
+  });
+});
+
+describe('W8 browser audio unlock, shared context and pause races', () => {
+  test('auto-advancing from item A to item B reuses the SAME shared AudioContext (constructed once)', async () => {
+    let made = 0, closed = 0;
+    class CountingContext {
+      currentTime = 0; destination = {}; state = 'running';
+      constructor() { made += 1; }
+      createBuffer(_c: number, length: number, rate: number) { return { duration: length / rate, copyToChannel: () => undefined }; }
+      createBufferSource() {
+        const s = {
+          buffer: null as null | { duration: number }, onended: null as null | (() => void), connect: () => undefined,
+          start: () => { s.onended?.(); }, stop: () => undefined, disconnect: () => undefined,
+        };
+        return s;
+      }
+      async suspend() { /* no-op */ }
+      async resume() { /* no-op */ }
+      async close() { closed += 1; }
+    }
+    globals.AudioContext = CountingContext as never;
+    resetSharedWebAudioForTest();
+    expect(unlockWebAudio()).toBe(true);
+    expect(made).toBe(1);
+    const engine = {
+      synth: (sentence: string) => sentence.startsWith('Two') ? new Promise<Float32Array>(() => undefined) : Promise.resolve(new Float32Array(240)),
+    };
+    const deck = createWebDeck({
+      createPlayer: () => new MesmTtsPlayer({ load: async () => engine, open: () => createWebAudioOutput() }),
+      now: () => 0,
+    });
+    await deck.enqueue(speech('b', 'Two thing.'));
+    await deck.play(speech('a', 'One thing.'));
+    for (let i = 0; i < 100 && (await deck.state()).item !== 'b'; i++) await new Promise((r) => setTimeout(r, 5));
+    const st = await deck.state();
+    expect(st.item).toBe('b');
+    expect(st.why).toBe('playing');
+    expect(st.journal.find((l) => l.type === 'ended' && l.item === 'a')).toMatchObject({ end: 'finished', rendered: true });
+    expect(made).toBe(1);                                                   // the second item reused the first context
+    expect(closed).toBe(0);
+    await deck.act('stop');
+    expect(closed).toBe(0);
+    expect(made).toBe(1);
+  });
+
+  test('web launch before any user gesture does not start speech, claim playing nor emit sounding', async () => {
+    class UncreatedContext {
+      currentTime = 0; destination = {}; state = 'running';
+      async suspend() { /* no-op */ }
+      async resume() { /* no-op */ }
+      async close() { /* no-op */ }
+    }
+    globals.AudioContext = UncreatedContext as never;
+    resetSharedWebAudioForTest();
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => 0 });
+    const s = await deck.play(speech('s1'));
+    expect(s.why).toBe('paused_listener');
+    expect(s.item).toBe('s1');
+    expect(s.journal.some((l) => l.type === 'sounding')).toBe(false);
+    expect(f.calls).toHaveLength(0);
+    unlockWebAudio();                                                       // the listener's gesture
+    const r = await deck.act('resume');
+    expect(r.why).toBe('playing');
+    expect(f.calls).toHaveLength(1);
+    expect(r.journal.some((l) => l.type === 'sounding')).toBe(true);
+  });
+
+  test('a suspended AudioContext never emits sounding nor leaves why playing; Play resumes once running', async () => {
+    let state = 'suspended';
+    class SuspendedContext {
+      currentTime = 0; destination = {};
+      get state() { return state; }
+      async suspend() { /* no-op */ }
+      async resume() { /* stays suspended until the browser allows it */ }
+      async close() { /* no-op */ }
+    }
+    globals.AudioContext = SuspendedContext as never;
+    resetSharedWebAudioForTest();
+    unlockWebAudio();
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => 0 });
+    const s = await deck.play(speech('s1'));
+    expect(s.why).toBe('paused_listener');
+    expect(s.journal.some((l) => l.type === 'sounding')).toBe(false);
+    expect(f.calls).toHaveLength(0);
+    const r = await deck.act('resume');
+    expect(r.why).toBe('paused_listener');
+    expect(r.journal.some((l) => l.type === 'sounding')).toBe(false);
+    expect(f.calls).toHaveLength(0);
+    state = 'running';
+    const resumed = await deck.act('resume');
+    expect(resumed.why).toBe('playing');
+    expect(f.calls).toHaveLength(1);
+    expect(resumed.journal.some((l) => l.type === 'sounding')).toBe(true);
+  });
+
+  test('pause during a pending el.play() AbortError never fails the item nor starts the next', async () => {
+    const elements: FakeAudio[] = [];
+    let rejectPlay: ((e: unknown) => void) | undefined;
+    const createAudio = (url: string) => {
+      const el = new FakeAudio(url);
+      el.playResult = new Promise<void>((_, reject) => { rejectPlay = reject; });
+      elements.push(el);
+      return el;
+    };
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, createAudio, now: () => 0 });
+    await deck.play(audio('a'));
+    await deck.enqueue(audio('b'));
+    expect(elements).toHaveLength(1);
+    const paused = await deck.act('pause');
+    expect(paused.why).toBe('paused_listener');
+    expect(paused.item).toBe('a');
+    rejectPlay!(Object.assign(new Error('The play() request was interrupted by a call to pause().'), { name: 'AbortError' }));
+    await tick();
+    const s = await deck.state();
+    expect(s.why).toBe('paused_listener');
+    expect(s.item).toBe('a');
+    expect(s.journal.some((l) => l.type === 'ended' && l.end === 'failed')).toBe(false);
+    expect(s.journal.some((l) => l.type === 'started' && l.item === 'b')).toBe(false);
+    expect(elements).toHaveLength(1);
+  });
+
+  test('a non-abort el.play() rejection after pause also leaves the item paused, not failed', async () => {
+    const elements: FakeAudio[] = [];
+    let rejectPlay: ((e: unknown) => void) | undefined;
+    const createAudio = (url: string) => {
+      const el = new FakeAudio(url);
+      el.playResult = new Promise<void>((_, reject) => { rejectPlay = reject; });
+      elements.push(el);
+      return el;
+    };
+    const deck = createWebDeck({ player: fakeSpeech().player, createAudio, now: () => 0 });
+    await deck.play(audio('a'));
+    await deck.enqueue(audio('b'));
+    await deck.act('pause');
+    rejectPlay!(new Error('late failure'));
+    await tick();
+    const s = await deck.state();
+    expect(s.why).toBe('paused_listener');
+    expect(s.item).toBe('a');
+    expect(s.journal.some((l) => l.type === 'ended' && l.end === 'failed')).toBe(false);
+    expect(elements).toHaveLength(1);
+  });
+
+  test('unlockWebAudio while speech is paused never un-pauses or auto-advances; explicit resume finishes and advances', async () => {
+    type Rec = { stopped: boolean; onended: null | (() => void) };
+    const started: Rec[] = [];
+    class StatefulContext {
+      currentTime = 0; destination = {}; state: 'suspended' | 'running' = 'suspended';
+      createBuffer(_c: number, length: number, rate: number) { return { duration: length / rate, copyToChannel: () => undefined }; }
+      createBufferSource() {
+        const rec: Rec = { stopped: false, onended: null };
+        const s = {
+          buffer: null as null | { duration: number },
+          get onended() { return rec.onended; },
+          set onended(fn: null | (() => void)) { rec.onended = fn; },
+          connect: () => undefined,
+          start: () => { started.push(rec); },
+          stop: () => { rec.stopped = true; },
+          disconnect: () => undefined,
+        };
+        return s;
+      }
+      async suspend() { this.state = 'suspended'; }
+      async resume() {
+        this.state = 'running';
+        // If a paused source were still live on the context, resuming the context would drive it to completion.
+        for (const r of [...started]) { if (!r.stopped && r.onended) { const fn = r.onended; r.onended = null; fn(); } }
+      }
+      async close() { this.state = 'suspended'; }
+    }
+    globals.AudioContext = StatefulContext as never;
+    resetSharedWebAudioForTest();
+    expect(unlockWebAudio()).toBe(true);
+    const engine = {
+      synth: (sentence: string) => sentence.startsWith('Two') ? new Promise<Float32Array>(() => undefined) : Promise.resolve(new Float32Array(24000)),
+    };
+    const deck = createWebDeck({
+      createPlayer: () => new MesmTtsPlayer({ load: async () => engine, open: () => createWebAudioOutput() }),
+      now: () => 0,
+    });
+    await deck.enqueue(speech('b', 'Two thing.'));
+    await deck.play(speech('a', 'One thing.'));
+    for (let i = 0; i < 100 && started.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(started.length).toBe(1);
+    const paused = await deck.act('pause');
+    expect(paused.why).toBe('paused_listener');
+    expect(paused.item).toBe('a');
+    expect(started[0].stopped).toBe(true);
+    // Any pointerdown, keydown, queue edit or Desk Listen unlocks the shared context while speech is paused:
+    unlockWebAudio();
+    await new Promise((r) => setTimeout(r, 20));
+    const stillPaused = await deck.state();
+    expect(stillPaused.why).toBe('paused_listener');
+    expect(stillPaused.item).toBe('a');
+    expect(started.length).toBe(1);
+    // Explicit resume reschedules the remaining speech, plays to completion, and advances to b:
+    const resumed = await deck.act('resume');
+    expect(resumed.why).toBe('playing');
+    expect(resumed.item).toBe('a');
+    expect(started.length).toBe(2);
+    started[1].onended?.();
+    for (let i = 0; i < 100 && (await deck.state()).item !== 'b'; i++) await new Promise((r) => setTimeout(r, 5));
+    const next = await deck.state();
+    expect(next.item).toBe('b');
+    expect(next.why).toBe('playing');
+    await deck.act('stop');
+  });
+
+  test('a persisted voice choice is loaded after a page reload before the radio speaks', async () => {
+    resetRadio();
+    const m = mem();
+    try {
+      expect(await saveVoiceChoice(m.storage, 'edwin')).toBe(true);
+      forgetVoiceChoice();                                                  // simulate a page reload: memory is empty, the file remains
+      expect(currentVoiceId()).toBe('heart');
+      await radioMove(m.storage, undefined, 'next');
+      expect(currentVoiceId()).toBe('edwin');
+    } finally {
+      resetRadio();
+    }
+  });
+});

@@ -4,7 +4,9 @@
 // shelf is native until it moves) and the voice turn's queue snapshot and server ops (`radioSet`, and the inbox in `radioFacts`): the turn engine is native and Exact has no call from native into shared code,
 // so shared code PUSHES the snapshot and native hands back the server's `queue_ops` text, which the pump applies (the retrieval lane's pattern).
 import { authedText, authedToFile, getJSON, nativeLater, accountGeneration, rejectedDigest, refusalSequence, sealingBlocked, signOutUncertain, type NativeReader } from './api.ts';
-import { contractDeck, deckPort } from './deck-native.ts';
+import { effectiveDeckState, deckPort } from './deck-native.ts';
+import { unlockWebAudio } from './deck-web.ts';
+import { ensureVoiceChoice } from './voice-choice.ts';
 import { refusedHere } from './refused.ts';
 import { RadioRuntime, NO_FACTS, type NativeFacts, type Resolvers } from './radio-runtime.ts';
 import { Writer, ASK_DEADLINE_MS, phoneOpening, PROGRAMME_PATH, frontFill } from './radio-writer.ts';
@@ -371,6 +373,7 @@ async function restoreOf(r: Radio, storage: Store | undefined): Promise<boolean>
 async function workRadio(storage: Store | undefined, native: NativeReader | undefined): Promise<Radio> {
   const r = await getRadio(storage, native);
   if (!(await restoreOf(r, storage))) throw new Error('The radio is still reading its list. Try again in a moment.');
+  await ensureVoiceChoice(r.storage as never);                                // the saved Reading Voice before any speech starts (persisted across a page reload)
   await turnEnd();
   return radio === r ? r : workRadio(storage, native);
 }
@@ -429,7 +432,7 @@ export type Pulse = { tick: number; write: boolean; hold: boolean; live: boolean
 export async function radioPulse(storage: Store | undefined, native: NativeReader | undefined, deck?: unknown, radioTick = 0): Promise<Pulse> {
   const r = await getRadio(storage, native);
   if (!r.launchBootNoted && clock.ms > 0) { r.launchBootNoted = true; recordPlayback('recover', { reason: 'launch_boot', at: clock.ms }); }
-  const st = contractDeck(deck);
+  const st = effectiveDeckState(deck);
   if (st) r.rt.seeDeck(st);                                                // the contract's placeholder (not read yet) leaves what was last known
   // The generation this RADIO was made under, not the one the pulse happens to read: a pulse that begins after the sign-out began reads the new generation while the radio still holds the old account's sheet, and
   // would carry a stamp native takes. A sign-out under way keeps the radio's own; one that was given up (or never wiped this radio) leaves it the same account's, so it takes the current one.
@@ -508,6 +511,8 @@ async function holdInner(r: Radio, storage: Store | undefined): Promise<Pulse> {
   const wasRestored = r.rt.restored;
   if (!(await restoreOf(r, storage))) return { tick: r.tick, write: false, hold: false, live: false, beat: 0, slow: false, refused: rejectedDigest() !== '', refusalSeq: refusalSequence() };       // not read yet: the pulse says hold again
   lap('hold: restored');
+  if (gone()) return EMPTY_PULSE;
+  await ensureVoiceChoice(r.storage as never);                                // speaking starts from the listener's saved voice, loaded before the first deck play
   if (gone()) return EMPTY_PULSE;
   if (!r.started && r.rt.tookUp !== undefined && r.rt.store.onAir()?.id === r.rt.tookUp) {
     // The restore took up the entry that was on air at the kill (playing, or waiting for Play): the radio is on as it was, with no opening, and the desk is asked from now on.
@@ -632,6 +637,7 @@ async function handle(r: Radio, text: string): Promise<void> {
 }
 
 export async function queueAdd(storage: Store | undefined, native: NativeReader | undefined, mode: string, kind: string, ref: string, title: string, local: string): Promise<QueueAnswer> {
+  unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
   const e = requestEntry(kind, ref, title);
   if (e) { if (mode === 'now') r.rt.play(e); else if (mode === 'next') r.rt.playNext(e); else r.rt.queue(e); }
@@ -640,6 +646,7 @@ export async function queueAdd(storage: Store | undefined, native: NativeReader 
 }
 
 export async function queueAct(storage: Store | undefined, native: NativeReader | undefined, op: string, arg: string): Promise<QueueAnswer> {
+  unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
   const rt = r.rt;
   switch (op) {
@@ -713,6 +720,7 @@ async function openRadioOf(r: Radio): Promise<void> {
 
 /** Play or queue one audio address (an episode, a clip's episode): the podcast page's Play and Add to queue. The audio is the deck's; the entry and the order are the sheet's. */
 export async function radioPlayAudio(storage: Store | undefined, native: NativeReader | undefined, op: string, id: string, url: string, title: string, show: string, start: number): Promise<{ status: string; message: string }> {
+  unlockWebAudio();
   if (op === 'keep') {                                  // "Keep listening" to a clip: the clip no longer ends, the episode goes on from where it is (the deck's act, the player's own rule)
     const k = await workRadio(storage, native); k.writer.listenerActed();
     await k.rt.keepEnd(id);
@@ -731,6 +739,7 @@ export async function radioPlayAudio(storage: Store | undefined, native: NativeR
  *  (YouTube's own takes over) and answers `ok` (the page then opens the radio stage); next and queued place it ahead, play nothing, and answer `queued` so the Shows page stays where it is. While the phone is locked YouTube's player
  *  cannot run: a video with a podcast twin (the same show's episode, from what the phone holds) plays that audio, and one without is placed next and says so, rather than going silent. */
 export async function radioPlayVideo(storage: Store | undefined, native: NativeReader | undefined, mode: string, videoId: string, title: string, channel: string, startSec: number, published = ''): Promise<{ status: string; message: string }> {
+  unlockWebAudio();
   const e = videoEntry({ videoId, title: typeof title === 'string' ? title : '', channel: typeof channel === 'string' ? channel : '', startSec: typeof startSec === 'number' ? startSec : 0, estSeconds: 0 });
   if (!e) return { status: 'error', message: 'That is not a YouTube video the radio can play.' };
   const r = await workRadio(storage, native); r.writer.listenerActed();
@@ -753,6 +762,7 @@ export async function radioPlayVideo(storage: Store | undefined, native: NativeR
 
 /** "Queue all" on a list: up to 15 of its playable videos, in order, after what the listener already queued. Ids are joined by commas, titles/channels/publish times by U+001F (the contract's own join). */
 export async function radioQueueVideos(storage: Store | undefined, native: NativeReader | undefined, ids: string, titles: string, channels: string, publisheds = ''): Promise<{ status: string; message: string }> {
+  unlockWebAudio();
   const vs = String(ids ?? '').split(',').filter((x) => x !== ''), ts = String(titles ?? '').split('\u001F'), cs = String(channels ?? '').split('\u001F'), ps = String(publisheds ?? '').split('\u001F');
   const items = vs.slice(0, 15).flatMap((id, i) => {
     if (!isVideoId(id)) return [];
@@ -773,6 +783,7 @@ export async function radioQueueVideos(storage: Store | undefined, native: Nativ
 
 /** Play or queue one entry that shared code made (a clip row's Play and Queue: clip-play.ts). */
 export async function radioPlayEntry(storage: Store | undefined, native: NativeReader | undefined, op: string, e: Entry): Promise<void> {
+  unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
   if (op === 'queue') r.rt.queue(e); else r.rt.play(e);
   await r.rt.pump({ freshFacts: true });
@@ -780,6 +791,7 @@ export async function radioPlayEntry(storage: Store | undefined, native: NativeR
 
 /** Read an imported document aloud (or queue it): the words are the document's own, one line per block from block `at`; the entry is the sheet's book entry. */
 export async function radioHandWords(storage: Store | undefined, native: NativeReader | undefined, op: string, id: string, title: string, at: number, text: string): Promise<{ ok: boolean; message: string }> {
+  unlockWebAudio();
   const paragraphs = text.split('\n').filter((p) => p !== '');
   if (id === '' || paragraphs.length === 0) return { ok: false, message: 'This document has nothing to read.' };
   const r = await workRadio(storage, native); r.writer.listenerActed();
@@ -790,9 +802,10 @@ export async function radioHandWords(storage: Store | undefined, native: NativeR
   return { ok: true, message: '' };
 }
 
-export async function radioPlayPause(storage: Store | undefined, native: NativeReader | undefined): Promise<Ack> { const r = await workRadio(storage, native); r.writer.listenerActed(); await radioPlayPauseOf(r); return ACK; }
-export async function radioStart(storage: Store | undefined, native: NativeReader | undefined): Promise<Ack> { const r = await workRadio(storage, native); r.writer.listenerActed(); await openRadioOf(r); return ACK; }
+export async function radioPlayPause(storage: Store | undefined, native: NativeReader | undefined): Promise<Ack> { unlockWebAudio(); const r = await workRadio(storage, native); r.writer.listenerActed(); await radioPlayPauseOf(r); return ACK; }
+export async function radioStart(storage: Store | undefined, native: NativeReader | undefined): Promise<Ack> { unlockWebAudio(); const r = await workRadio(storage, native); r.writer.listenerActed(); await openRadioOf(r); return ACK; }
 export async function radioPlayStory(storage: Store | undefined, native: NativeReader | undefined, route: string, title: string): Promise<Ack> {
+  unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
   if (route !== '') r.rt.play(paperStory(route, title));
   await turnEnd();
@@ -802,12 +815,14 @@ export async function radioPlayStory(storage: Store | undefined, native: NativeR
   return ACK;
 }
 export async function radioListen(storage: Store | undefined, native: NativeReader | undefined, address: string, title: string, text: string): Promise<Ack> {
+  unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
   const w = listenWords(title, text);
   if (w) { const e = readAloud(address, title); e.est_seconds = estimateSeconds(w.paragraphs.join(' ')); r.rt.play(e, w); }
   await r.rt.pump({ freshFacts: true }); return ACK;
 }
 export async function radioMove(storage: Store | undefined, native: NativeReader | undefined, move: string): Promise<Ack> {
+  unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
   if (move === 'previous') await r.rt.previous(); else r.rt.skip();
   await r.rt.pump({ freshFacts: true }); return ACK;
@@ -815,6 +830,7 @@ export async function radioMove(storage: Store | undefined, native: NativeReader
 
 /** The gestures on the Autoradio page: reorder (one `move`), remove (a swipe), play (a tap on a row), replay (a tap on Heard). */
 export async function radioPageAct(storage: Store | undefined, native: NativeReader | undefined, op: string, arg: string, to: string): Promise<Ack> {
+  unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
   const g = op === 'reorder' ? { kind: 'reorder' as const, id: arg, before: to === '' ? undefined : to } : op === 'remove' ? { kind: 'remove' as const, id: arg } : op === 'play' ? { kind: 'playNow' as const, id: arg } : op === 'replay' ? { kind: 'replay' as const, id: arg } : undefined;
   if (g) {
@@ -830,6 +846,7 @@ export async function radioPageAct(storage: Store | undefined, native: NativeRea
 /** A reported take, or every take of a blocked publisher (Apple Guideline 1.2), leaves the radio at once: the held list the page and the desk read, the entries waiting in Up next, and, if one is on air, the radio goes
  *  on to the next (a skip, the listener's own gesture). The server already hides them from this listener; this is the phone not waiting for its next list. Heard history stays as it was. */
 export async function hideTakes(storage: Store | undefined, native: NativeReader | undefined, h: { ids: string[]; handles: string[] }): Promise<void> {
+  unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
   const ids = new Set(h.ids), handles = new Set(h.handles);
   for (const t of r.takeList) if (handles.has(t.publisher)) ids.add(t.takeID);
@@ -843,7 +860,7 @@ export async function hideTakes(storage: Store | undefined, native: NativeReader
 
 /** What the bar shows of what plays, for both phones: a pure function of the deck's state and the on-air entry (radio-follow.ts `runOf`), both arguments (the contract's `ds` and `rair`). It reads no runtime state. */
 export async function barRun(_storage: Store | undefined, _native: NativeReader | undefined, deck: unknown, air: unknown): Promise<Record<string, unknown>> {
-  return runOf(deck, air);
+  return runOf(effectiveDeckState(deck) ?? deck, air);
 }
 
 /** The sheet as the page's facts carry it. The facts are asked again every second while the radio sounds (spine.contract `posKey`), and the sheet can be a megabyte: it is written out when it moved
@@ -876,7 +893,7 @@ export async function radioPageFacts(storage: Store | undefined, native: NativeR
     recordPlayback('recover', { reason: r.rt.restored ? 'launch_content_restored' : 'launch_content_preview', at: clock.ms });
   }
   const v = r.rt.view();
-  const now = nowOf(deck, air);
+  const now = nowOf(effectiveDeckState(deck) ?? deck, air);
   const prog = r.rt.programme(), route = prog.route;
   const airEntry = r.rt.restored ? r.rt.store.onAir() : onAirEntry(sheet);
   const takeRef = airEntry?.kind === 'take' && airEntry.source?.ref.startsWith('take:') ? airEntry.source.ref.slice(5) : '';

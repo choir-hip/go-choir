@@ -3,6 +3,7 @@
 // An absent package answers the EMPTY state. A failed send answers it too (the next pump asks again), but a failed deckState THROWS: an unreadable deck is not an empty one.
 import { deckAck, deckAct, deckEnqueue, deckPlay, deckState, deckWipe } from '@choir/autoradio';
 import { NO_PLACE, type DeckEvent, type DeckItem, type DeckOp, type DeckPlace, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
+import { isWebDeckHost, webDeck, webDeckSnapshot } from './deck-web.ts';
 
 type PackageCall = (name: string, args: Record<string, unknown>, onAbsent?: () => void) => Promise<unknown>;
 
@@ -41,6 +42,13 @@ export function contractDeck(raw: unknown): DeckState | undefined {
   return WHYS.includes(str(obj(raw).why)) ? readState(raw) : undefined;
 }
 
+/** The deck state the radio acts on. On a browser host the @choir/autoradio substitute answers an empty deck (why: "empty") and would
+ *  shadow the real one, so the live browser deck is read instead; on iPhone and Android the package's state is used as before. */
+export function effectiveDeckState(raw: unknown): DeckState | undefined {
+  if (isWebDeckHost()) return webDeckSnapshot();
+  return contractDeck(raw);
+}
+
 // A *start* is dispatched and not waited for: the deck acts natively at once, and its journal and
 // state reach shared code through `deckState` on the next radio tick. Waiting here held a data
 // answer open across the deck's start (seconds of on-device speech, a foreground service) and the
@@ -66,7 +74,7 @@ const packageDeck: PackageCall = async (name, args, onAbsent) => {
 /** The app's deck port; a test replaces it with a fake (the generated package names have no host under Bun). */
 let portForTest: (() => DeckPort) | undefined;
 export function setDeckPortForTest(port: (() => DeckPort) | undefined): void { portForTest = port; }
-export function deckPort(): DeckPort { return portForTest ? portForTest() : nativeDeck(); }
+export function deckPort(): DeckPort { return portForTest ? portForTest() : (isWebDeckHost() ? webDeck() : nativeDeck()); }
 
 /** The deck port over the generated package functions. The injectable call is for tests; the app uses Exact's binding. */
 export function nativeDeck(call: PackageCall = packageDeck): DeckPort {
