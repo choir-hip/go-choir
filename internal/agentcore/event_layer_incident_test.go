@@ -18,14 +18,23 @@ import (
 // cannot prove Jev reads the new text correctly; the staging blind sample
 // (scripts/event-blind-sample.py) is that evidence.
 
-// questionChoices returns the choices of capture key's question in call n.
+// questionChoices returns the option handles of capture key's question in call
+// n. The event layer sends them as criteria keys, the vendor's option set.
 func questionChoices(t *testing.T, j *eventJudge, call int, key string) []string {
 	t.Helper()
 	var q struct {
-		Choices []string `json:"choices"`
+		Criteria map[string]json.RawMessage `json:"criteria"`
+		Choices  []string                   `json:"choices"`
 	}
 	if err := json.Unmarshal(j.asked[call][key], &q); err != nil {
 		t.Fatal(err)
+	}
+	if len(q.Criteria) > 0 {
+		out := make([]string, 0, len(q.Criteria))
+		for k := range q.Criteria {
+			out = append(out, k)
+		}
+		return out
 	}
 	return q.Choices
 }
@@ -264,10 +273,18 @@ func TestEventLayerLinkChoicesAreBounded(t *testing.T) {
 		}
 		for key, raw := range judge.asked[i] {
 			var q struct {
-				Choices []string `json:"choices"`
+				Criteria map[string]json.RawMessage `json:"criteria"`
+				Choices  []string                   `json:"choices"`
 			}
 			_ = json.Unmarshal(raw, &q)
-			if n := len(afterChoices(q.Choices)); n > eventLinkChoices {
+			options := q.Choices
+			if len(q.Criteria) > 0 {
+				options = options[:0]
+				for k := range q.Criteria {
+					options = append(options, k)
+				}
+			}
+			if n := len(afterChoices(options)); n > eventLinkChoices {
 				t.Fatalf("call %d question %s offers %d after_ choices, want at most %d", i, key, n, eventLinkChoices)
 			} else if n > 0 {
 				sawLinks = true

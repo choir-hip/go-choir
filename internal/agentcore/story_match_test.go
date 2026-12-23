@@ -93,8 +93,11 @@ func TestStoryClusterCitedOutletsAreNotNewOrigins(t *testing.T) {
 	}
 }
 
-// Offering stories never splits a flush: the oldest are left out instead.
-func TestStoryClusterStoriesNeverForceASecondCall(t *testing.T) {
+// Offering stories never silently trims them to zero: when the vendor request
+// budget refuses even one story question with the full chunk, the overflow is
+// split by captures (the vendor limit is the reason) and every resulting call
+// still offers active stories in the same request.
+func TestStoryClusterStoriesRideWithEveryCall(t *testing.T) {
 	idx := &eventIndex{events: map[string]*eventView{}, byCapture: map[string]string{}}
 	now := time.Now().UTC()
 	long := strings.Repeat("harbor inspection report ", 40)
@@ -112,15 +115,29 @@ func TestStoryClusterStoriesNeverForceASecondCall(t *testing.T) {
 		}
 		chunk = next
 	}
-	state, questions, alias, _, split := eventPrepareChunk(idx, nil, chunk, now, stories)
-	if split || !jevbudget.Fits(state, questions) {
-		t.Fatalf("split=%v limit=%q; offering stories must not split", split, jevbudget.Limit(state, questions))
+	var check func(part []eventInput)
+	check = func(part []eventInput) {
+		t.Helper()
+		state, questions, alias, _, split := eventPrepareChunk(idx, nil, part, now, stories)
+		if split {
+			if len(part) <= 1 {
+				t.Fatal("a lone capture could not carry a story question")
+			}
+			half := len(part) / 2
+			check(part[:half])
+			check(part[half:])
+			return
+		}
+		if !jevbudget.Fits(state, questions) {
+			t.Fatalf("limit=%q; offering stories must not exceed the vendor budget", jevbudget.Limit(state, questions))
+		}
+		if len(alias.stories) == 0 || questions["k1_story"] == nil {
+			t.Fatalf("stories_offered=%d for a %d-capture call; active-story matching was starved", len(alias.stories), len(part))
+		}
 	}
-	if len(alias.stories) >= len(stories) {
-		t.Fatalf("offered %d of %d stories at a full budget", len(alias.stories), len(stories))
-	}
+	check(chunk)
 	// With room, every story is offered, newest first, one question a capture.
-	state, questions, alias, _, _ = eventPrepareChunk(idx, nil, chunk[:1], now, stories)
+	state, questions, alias, _, _ := eventPrepareChunk(idx, nil, chunk[:1], now, stories)
 	if len(alias.stories) != len(stories) || alias.stories["s1"] != "doc-0" || questions["k1_story"] == nil || !jevbudget.Fits(state, questions) {
 		t.Fatalf("offered %d stories, questions %d", len(alias.stories), len(questions))
 	}

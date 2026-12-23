@@ -149,6 +149,35 @@ func (w *wmCaptureWorker) queuedLocked() int {
 	return len(w.ingestQueue) + len(w.scoreQueue)
 }
 
+// mergeScoreJobLocked appends a score job's items to the newest queued score
+// job of the same owner, computer, run and scorer when the combined batch
+// stays within wmCaptureMaxScorePerCall. It never crosses a Flush barrier.
+// The caller holds w.mu.
+func (w *wmCaptureWorker) mergeScoreJobLocked(job wmCaptureJob) bool {
+	if len(job.scoreItems) == 0 {
+		return false
+	}
+	for i := len(w.scoreQueue) - 1; i >= 0; i-- {
+		existing := &w.scoreQueue[i]
+		if existing.kind == wmCaptureJobBarrier {
+			return false
+		}
+		if existing.kind != wmCaptureJobScore {
+			continue
+		}
+		if existing.ownerID != job.ownerID || existing.computerID != job.computerID ||
+			existing.runID != job.runID || existing.scorerID != job.scorerID {
+			continue
+		}
+		if len(existing.scoreItems)+len(job.scoreItems) > wmCaptureMaxScorePerCall {
+			continue
+		}
+		existing.scoreItems = append(existing.scoreItems, job.scoreItems...)
+		return true
+	}
+	return false
+}
+
 func (rt *Runtime) enqueueWMCaptureJob(job wmCaptureJob) bool {
 	if rt == nil {
 		return false
@@ -174,6 +203,13 @@ func (rt *Runtime) enqueueWMCaptureJob(job wmCaptureJob) bool {
 		// worker drains all queued ingest jobs ahead of it.
 		w.scoreQueue = append(w.scoreQueue, job)
 	case wmCaptureJobScore:
+		// A burst of read_capture calls from one run arrives as many one-item
+		// jobs; coalesce them into the tail queued job for that run (up to the
+		// per-call item cap) so queued score work scales with active runs, not
+		// with read call count, and cannot flood the 64-slot queue.
+		if w.mergeScoreJobLocked(job) {
+			return true
+		}
 		if len(w.scoreQueue) >= wmCaptureScoreQueueCapacity {
 			w.counters.scoreDropped.Add(1)
 			log.Printf("worldmachine: capture score queue full (%d); dropping score job owner=%s computer=%s",
