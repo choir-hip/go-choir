@@ -84,9 +84,11 @@ type Matcher struct {
 	// episodes.
 	LocalTracksOnly bool
 
-	downgraded  bool // the fingerprint downgrade was logged this process
-	state       *matchState
-	transcripts map[string][]podcastmatch.Segment
+	downgraded bool // the fingerprint downgrade was logged this process
+	state      *matchState
+	// transcripts keeps each transcript of the window packed, so a run holds
+	// one in full at a time and none is fetched twice.
+	transcripts map[string]packedTranscript
 }
 
 // MatchReport is one run's counts.
@@ -257,7 +259,7 @@ func (m *Matcher) Run(ctx context.Context) (MatchReport, error) {
 			earliest = t
 		}
 	}
-	eps, err := m.B.Episodes(ctx, earliest, 500)
+	eps, err := m.B.Episodes(ctx, earliest, transcribedListing)
 	if err != nil {
 		return rep, fmt.Errorf("episodes: %w", err)
 	}
@@ -299,33 +301,35 @@ func (m *Matcher) Run(ctx context.Context) (MatchReport, error) {
 		return rep, nil
 	}
 	if m.transcripts == nil {
-		m.transcripts = map[string][]podcastmatch.Segment{}
+		m.transcripts = map[string]packedTranscript{}
 	}
 	var pm []podcastmatch.Episode
 	info := map[string]EpisodeInfo{}
 	seen := map[string]bool{}
 	for _, e := range have {
 		seen[e.EpisodeID] = true
-		segs, cached := m.transcripts[e.EpisodeID]
+	}
+	for id := range m.transcripts {
+		if !seen[id] {
+			delete(m.transcripts, id) // left the window: freed before new ones are read
+		}
+	}
+	var packer transcriptPacker
+	for _, e := range have {
+		packed, cached := m.transcripts[e.EpisodeID]
 		if !cached {
 			blocks, err := m.B.Transcript(ctx, e.FeedURL, e.GUID)
 			if err != nil {
 				m.logf("podcast-worker match: episode %s: transcript unavailable: %v", e.EpisodeID, err)
 				continue
 			}
-			segs = make([]podcastmatch.Segment, len(blocks))
-			for i, b := range blocks {
-				segs[i] = podcastmatch.Segment{Start: b.Start, End: b.End, Text: b.Text}
+			if packed, err = packer.pack(blocks); err != nil {
+				return rep, fmt.Errorf("keep transcript %s: %w", e.EpisodeID, err)
 			}
-			m.transcripts[e.EpisodeID] = segs
+			m.transcripts[e.EpisodeID] = packed
 		}
 		info[e.EpisodeID] = e
-		pm = append(pm, podcastmatch.Episode{Key: e.EpisodeID, AudioKey: audioKey(e), Published: e.Published, DurationSeconds: e.DurationSeconds, Segs: segs})
-	}
-	for id := range m.transcripts {
-		if !seen[id] {
-			delete(m.transcripts, id)
-		}
+		pm = append(pm, podcastmatch.Episode{Key: e.EpisodeID, AudioKey: audioKey(e), Published: e.Published, DurationSeconds: e.DurationSeconds, Load: packed.segments})
 	}
 	// What the platform already holds for these stories: it counts toward the
 	// cap, and its audio and words are not offered again. The clips written in

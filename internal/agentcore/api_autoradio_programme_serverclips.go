@@ -24,6 +24,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -107,10 +108,64 @@ func candidateVersion(c programmeCandidate) string {
 
 func clipRouteKey(route string) string { return strings.TrimLeft(strings.TrimSpace(route), "/") }
 
+// clipStats counts what happened to one call's podcast clips, for the one
+// completion log line: clips the phone sent, clips attached here, the paper's
+// clips refused (and why), and what the model then did with them.
+type clipStats struct {
+	phone, server                                     int
+	filteredUnrelocatable, filteredURL, filteredCheck int
+	emitted, placed, dropped                          int
+	lookupFailed                                      bool
+	reasons                                           []string
+}
+
+func (s *clipStats) offered() int { return s.phone + s.server }
+
+// note keeps a drop reason once, at most three.
+func (s *clipStats) note(reason string) {
+	if reason = truncate(reason, 120); reason == "" || len(s.reasons) >= 3 || slices.Contains(s.reasons, reason) {
+		return
+	}
+	s.reasons = append(s.reasons, reason)
+}
+
+// line is the structured count of the completion log line. status is the
+// stretch's; a stretch that offered clips and placed none says why.
+func (s *clipStats) line(status string) string {
+	out := fmt.Sprintf("clips{phone=%d server=%d offered=%d filtered_unrelocatable=%d filtered_url=%d filtered_check=%d emitted=%d placed=%d dropped=%d}",
+		s.phone, s.server, s.offered(), s.filteredUnrelocatable, s.filteredURL, s.filteredCheck, s.emitted, s.placed, s.dropped)
+	var why []string
+	if s.lookupFailed {
+		why = append(why, "the paper's clips lookup failed")
+	}
+	if s.offered() > 0 && s.placed == 0 {
+		if status != "completed" {
+			why = append(why, "the stretch ended "+status)
+		}
+		if s.emitted == 0 {
+			why = append(why, "the model wrote no podcast_clip line")
+		}
+		why = append(why, s.reasons...)
+	}
+	if len(why) > 0 {
+		out += fmt.Sprintf(" clips_reason=%q", strings.Join(why, "; "))
+	}
+	return out
+}
+
+// clipText is the phone's clipLine: one line, no control characters, cut to the
+// programme's byte bound. Without it a long episode title or a non-Latin quote
+// made check refuse the whole clip.
+func clipText(v string, max int) string { return strings.TrimSpace(cutBytes(safeLine(v), max)) }
+
 // withServerClips attaches clips to the candidates that came without any. It
 // returns the request unchanged when there is nothing to ask or the paper does
 // not answer.
-func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) programmeRequest {
+func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) (programmeRequest, clipStats) {
+	var stats clipStats
+	for _, c := range req.Candidates {
+		stats.phone += len(c.Clips)
+	}
 	var routes []string
 	seenRoute := map[string]bool{}
 	for _, c := range req.Candidates {
@@ -121,7 +176,7 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 		routes = append(routes, c.Route)
 	}
 	if len(routes) == 0 {
-		return req
+		return req, stats
 	}
 	if len(routes) > programmeClipRoutesMax {
 		log.Printf("autoradio programme: request %s: podcast clips asked for %d of %d routes (the public route's bound)", req.RequestID, programmeClipRoutesMax, len(routes))
@@ -131,7 +186,8 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 	ans, err := askPodcastClips(ctx, strings.TrimSpace(rt.cfg.CorpusdURL), routes)
 	if err != nil {
 		log.Printf("autoradio programme: request %s: podcast clips skipped after %d ms: %v", req.RequestID, time.Since(start).Milliseconds(), err)
-		return req
+		stats.lookupFailed = true
+		return req, stats
 	}
 	wanted := map[string]bool{}
 	for _, r := range routes {
@@ -140,22 +196,25 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 	// Clip ids the request already holds are not attached twice.
 	held := map[string]bool{}
 	arrivedClipless := make([]bool, len(req.Candidates))
-	phoneSupplied := 0
 	for i, c := range req.Candidates {
 		arrivedClipless[i] = !c.isTake() && len(c.Clips) == 0
-		phoneSupplied += len(c.Clips)
 		for _, k := range c.Clips {
 			held[k.ClipID] = true
 		}
 	}
-	attached := 0
 	for _, a := range ans.Clips {
 		key := clipRouteKey(a.Story.Route)
 		if !wanted[key] || held[a.ClipID] {
 			continue
 		}
-		if !clipRelocatable(a.Fingerprint) || !clipAudioPlayable(a.AudioURL) {
-			continue // the phone would drop a clip it cannot find in a served file or cannot stream
+		// The phone would drop a clip it cannot find in a served file or cannot stream.
+		if !clipRelocatable(a.Fingerprint) {
+			stats.filteredUnrelocatable++
+			continue
+		}
+		if !clipAudioPlayable(a.AudioURL) {
+			stats.filteredURL++
+			continue
 		}
 		// Only a candidate that arrived with no clips takes one, the one of the
 		// clip's own story version when the route has several, else the first.
@@ -178,18 +237,22 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) pr
 		}
 		c := &req.Candidates[target]
 		k := programmeClip{
-			ClipID: a.ClipID, Show: a.Show, EpisodeTitle: a.EpisodeTitle, Published: a.Published, Seconds: a.End - a.Start, Quote: a.Quote,
+			ClipID: a.ClipID, Show: clipText(a.Show, programmeClipLineMax), EpisodeTitle: clipText(a.EpisodeTitle, programmeClipLineMax), Published: a.Published, Seconds: a.End - a.Start, Quote: clipText(a.Quote, programmeClipQuoteMax),
 			AudioURL: a.AudioURL, Start: a.Start, End: a.End, StoryTitle: a.Story.Title, Route: clipRouteKey(a.Story.Route), Version: a.Story.Version, Relocatable: true,
 		}
+		if _, err := time.Parse(time.RFC3339, k.Published); err != nil {
+			k.Published = "" // left out, as the phone does
+		}
 		if err := k.check(target, len(c.Clips)); err != nil {
+			stats.filteredCheck++
 			continue // the programme's own check: a clip it would refuse is not attached
 		}
 		c.Clips = append(c.Clips, k)
 		held[k.ClipID] = true
-		attached++
+		stats.server++
 	}
-	log.Printf("autoradio programme: request %s: podcast clips phone_supplied=%d server_attached=%d offered=%d for %d routes in %d ms", req.RequestID, phoneSupplied, attached, phoneSupplied+attached, len(routes), time.Since(start).Milliseconds())
-	return req
+	log.Printf("autoradio programme: request %s: podcast clips phone_supplied=%d server_attached=%d offered=%d for %d routes in %d ms", req.RequestID, stats.phone, stats.server, stats.offered(), len(routes), time.Since(start).Milliseconds())
+	return req, stats
 }
 
 // askPodcastClips is the one public read for all the routes. The deadline is

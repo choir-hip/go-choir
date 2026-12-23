@@ -106,10 +106,15 @@ func (c *Client) StoryText(ctx context.Context, route string) (string, error) {
 	return ans.Content, nil
 }
 
-// Episodes lists the operator's episodes, newest first (all of them, not only
-// those that need a transcript).
+// transcribedListing is how many transcribed episodes are asked for: the
+// platform's own bound (platform.podcastMaxTranscribedListing).
+const transcribedListing = 3000
+
+// Episodes lists the transcribed episodes of the featured feeds, newest first.
+// A platform that predates need=transcribed answers its ordinary listing, which
+// callers filter by HasTranscript.
 func (c *Client) Episodes(ctx context.Context, since time.Time, limit int) ([]EpisodeInfo, error) {
-	q := url.Values{"limit": {fmt.Sprint(limit)}}
+	q := url.Values{"limit": {fmt.Sprint(limit)}, "need": {"transcribed"}}
 	if !since.IsZero() {
 		q.Set("since", since.UTC().Format(time.RFC3339))
 	}
@@ -222,7 +227,7 @@ func BuildCandidates(ctx context.Context, c *Client, stories, perStory int, logf
 			earliest = st.UpdatedAt.Add(-episodesBeforeStory)
 		}
 	}
-	eps, err := c.Episodes(ctx, earliest, 500)
+	eps, err := c.Episodes(ctx, earliest, transcribedListing)
 	if err != nil {
 		return nil, fmt.Errorf("episodes: %w", err)
 	}

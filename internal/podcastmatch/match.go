@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unique"
 )
 
 // Segment is one sentence or pause bounded stretch of a transcript.
@@ -25,9 +26,25 @@ type Window struct {
 	Key         string // the caller's id for the transcript (an episode id)
 	First, Last int    // segment indices, inclusive
 	Start, End  float64
-	Text        string
-	terms       map[string]int
-	length      int
+	// A window keeps its terms, not its words: a matcher run holds tens of
+	// thousands of windows. Sorted by term; the strings are shared process-wide.
+	terms  []termCount
+	length int
+}
+
+// termCount is one distinct term of a window.
+type termCount struct {
+	term unique.Handle[string]
+	n    int32
+}
+
+// tf is how often the window says term.
+func (w *Window) tf(term string) int {
+	i := sort.Search(len(w.terms), func(i int) bool { return w.terms[i].term.Value() >= term })
+	if i < len(w.terms) && w.terms[i].term.Value() == term {
+		return int(w.terms[i].n)
+	}
+	return 0
 }
 
 const (
@@ -162,8 +179,8 @@ func Windows(key string, segs []Segment) []Window {
 			}
 			b.WriteString(segs[k].Text)
 		}
-		w := Window{Key: key, First: i, Last: j, Start: segs[i].Start, End: segs[j].End, Text: b.String()}
-		w.index()
+		w := Window{Key: key, First: i, Last: j, Start: segs[i].Start, End: segs[j].End}
+		w.index(b.String())
 		out = append(out, w)
 		if j == len(segs)-1 {
 			break
@@ -172,11 +189,23 @@ func Windows(key string, segs []Segment) []Window {
 	return out
 }
 
-func (w *Window) index() {
-	w.terms = map[string]int{}
-	for _, t := range Tokens(w.Text) {
-		w.terms[t]++
-		w.length++
+func (w *Window) index(text string) {
+	toks := Tokens(text)
+	sort.Strings(toks)
+	w.length = len(toks)
+	distinct := 0
+	for i := range toks {
+		if i == 0 || toks[i] != toks[i-1] {
+			distinct++
+		}
+	}
+	w.terms = make([]termCount, 0, distinct)
+	for i := range toks {
+		if i > 0 && toks[i] == toks[i-1] {
+			w.terms[len(w.terms)-1].n++
+			continue
+		}
+		w.terms = append(w.terms, termCount{term: unique.Make(toks[i]), n: 1})
 	}
 }
 
@@ -205,24 +234,35 @@ type corpus struct {
 }
 
 func newCorpus(windows []Window) *corpus {
-	c := &corpus{windows: windows, n: float64(len(windows)), df: map[string]int{}}
+	c := &corpus{windows: windows, df: map[string]int{}}
 	for i := range windows {
-		c.avg += float64(windows[i].length)
-		for t := range windows[i].terms {
-			c.df[t]++
-		}
+		c.count(&windows[i])
 	}
+	c.finish()
+	return c
+}
+
+// count adds one window's terms and length to the statistics.
+func (c *corpus) count(w *Window) {
+	c.n++
+	c.avg += float64(w.length)
+	for _, e := range w.terms {
+		c.df[e.term.Value()]++
+	}
+}
+
+// finish turns the summed length into the mean, after the last count.
+func (c *corpus) finish() {
 	if c.n > 0 {
 		c.avg /= c.n
 	}
-	return c
 }
 
 // score is the BM25 of one window for a query's terms, and how many distinct
 // query terms the window carries (near-miss spellings included).
 func (c *corpus) score(qterms map[string]int, w *Window) (score float64, matched int) {
 	for term := range qterms {
-		tf := float64(w.terms[term])
+		tf := float64(w.tf(term))
 		weight := 1.0
 		if tf == 0 && len(term) >= 6 {
 			tf = nearTF(w, term)
@@ -252,8 +292,8 @@ func queryTerms(text string) map[string]int {
 
 // rankOne returns up to topK hits for one query: positive score, at least two
 // distinct matched terms, best first, windows of one transcript that overlap
-// a better hit left out. scored is how many windows were scored.
-func (c *corpus) rankOne(ctx context.Context, q Query, topK int) (kept []Hit, err error) {
+// a better hit left out.
+func (c *corpus) rankOne(ctx context.Context, q Query, topK int) ([]Hit, error) {
 	qterms := queryTerms(q.Text)
 	var hits []Hit
 	for wi := range c.windows {
@@ -263,12 +303,24 @@ func (c *corpus) rankOne(ctx context.Context, q Query, topK int) (kept []Hit, er
 				return nil, err
 			}
 		}
-		w := &c.windows[wi]
-		score, matched := c.score(qterms, w)
-		if score > 0 && matched >= 2 {
-			hits = append(hits, Hit{QueryID: q.ID, Window: w, Score: score, Matched: matched})
+		if h, ok := c.hit(q.ID, qterms, &c.windows[wi]); ok {
+			hits = append(hits, h)
 		}
 	}
+	return best(hits, topK), nil
+}
+
+// hit scores one window for one query and reports whether it ranks at all.
+func (c *corpus) hit(queryID string, qterms map[string]int, w *Window) (Hit, bool) {
+	score, matched := c.score(qterms, w)
+	return Hit{QueryID: queryID, Window: w, Score: score, Matched: matched}, score > 0 && matched >= 2
+}
+
+// best sorts hits, best first and otherwise as given, and keeps up to topK of
+// them that overlap no better hit of their own transcript. Only hits of one
+// transcript exclude each other, so the best of the best of each transcript,
+// merged in the transcripts' order, is the best of all.
+func best(hits []Hit, topK int) (kept []Hit) {
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	for _, h := range hits {
 		overlap := false
@@ -285,7 +337,7 @@ func (c *corpus) rankOne(ctx context.Context, q Query, topK int) (kept []Hit, er
 			break
 		}
 	}
-	return kept, nil
+	return kept
 }
 
 // Rank scores every window for every query by BM25 (document frequency from
@@ -312,9 +364,16 @@ func Rank(ctx context.Context, queries []Query, windows []Window, topK int) (map
 // least six letters), the garbled-name case.
 func nearTF(w *Window, term string) float64 {
 	n := 0
-	for t, c := range w.terms {
-		if len(t) >= 6 && absInt(len(t)-len(term)) <= 1 && t[0] == term[0] && withinOne(t, term) {
-			n += c
+	// The terms are sorted, so those sharing the first letter are one run.
+	first := term[:1]
+	from := sort.Search(len(w.terms), func(i int) bool { return w.terms[i].term.Value() >= first })
+	for _, e := range w.terms[from:] {
+		t := e.term.Value()
+		if t[0] != term[0] {
+			break
+		}
+		if len(t) >= 6 && absInt(len(t)-len(term)) <= 1 && withinOne(t, term) {
+			n += int(e.n)
 		}
 	}
 	return float64(n)

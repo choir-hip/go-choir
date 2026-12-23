@@ -22,6 +22,7 @@ package podcastworker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -275,23 +276,114 @@ func TestA6_A7_StateSurvivesARestartAndForgetsStoriesThatLeft(t *testing.T) {
 
 func TestA8_TheLoopMatchesWhenTheQueueIsDrainedAndOnTheTimer(t *testing.T) {
 	b := &fakeBackend{pending: []PendingEpisode{ep("a"), ep("b"), ep("c")}}
-	e := &fakeEngine{}
-	calls := 0
-	storedWhenCalled := []int{}
-	cfg := ServeConfig{Match: func(context.Context) error {
-		calls++
-		storedWhenCalled = append(storedWhenCalled, len(b.put))
-		return nil
-	}}
-	runServe(t, b, e, 3, cfg)
-	// Once at the start (timer never run), once after the queue drained: never between episodes.
-	for _, n := range storedWhenCalled {
-		if n != 0 && n != 3 {
-			t.Fatalf("A8: matched after %d of 3 transcripts: %v", n, storedWhenCalled)
-		}
+	started := make(chan struct{}) // the pass at the start has looked
+	e := &fakeEngine{onRun: func(string) { <-started }}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var storedWhenCalled []int
+	cfg := ServeConfig{
+		Now:   func() time.Time { return matchNow }, // the timer fires once, at the start
+		Logf:  func(string, ...any) {},
+		Sleep: func(context.Context, time.Duration) { time.Sleep(time.Millisecond) },
+		Match: func(context.Context) error {
+			b.mu.Lock()
+			n := len(b.put)
+			b.mu.Unlock()
+			mu.Lock()
+			defer mu.Unlock()
+			storedWhenCalled = append(storedWhenCalled, n)
+			if len(storedWhenCalled) == 1 {
+				close(started)
+			}
+			if n == 3 {
+				cancel()
+			}
+			return nil
+		},
 	}
-	if calls < 2 || storedWhenCalled[len(storedWhenCalled)-1] != 3 {
-		t.Fatalf("A8: calls %v", storedWhenCalled)
+	if err := Serve(ctx, b, e, cfg); !errors.Is(err, context.Canceled) {
+		t.Fatalf("A8: Serve returned %v", err)
+	}
+	// Once at the start (the timer), once after the queue drained: never between episodes.
+	if len(storedWhenCalled) != 2 || storedWhenCalled[0] != 0 || storedWhenCalled[1] != 3 {
+		t.Fatalf("A8: stored at each pass: %v, want [0 3]", storedWhenCalled)
+	}
+}
+
+// R3. A match pass takes minutes over thousands of transcripts. Failure list:
+// it holds up the launch of new transcriptions; a second pass starts while one
+// runs; Serve returns while a pass is still running.
+func TestR3_ASlowMatchDoesNotHoldUpTranscriptionAndIsNotOverlapped(t *testing.T) {
+	b := &fakeBackend{pending: []PendingEpisode{ep("a"), ep("b"), ep("c")}}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	running, most, calls := 0, 0, 0
+	release := make(chan struct{})
+	cfg := ServeConfig{
+		MatchEvery: time.Nanosecond, // due on every turn of the loop
+		Logf:       func(string, ...any) {},
+		Sleep:      func(context.Context, time.Duration) { time.Sleep(time.Millisecond) },
+		Match: func(context.Context) error {
+			mu.Lock()
+			calls++
+			running++
+			most = max(most, running)
+			mu.Unlock()
+			<-release
+			mu.Lock()
+			running--
+			mu.Unlock()
+			return nil
+		},
+	}
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, b, &fakeEngine{}, cfg) }()
+	stored := func() int { b.mu.Lock(); defer b.mu.Unlock(); return len(b.put) }
+	for stored() < 3 && ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	if n := stored(); n != 3 {
+		t.Fatalf("R3: %d of 3 transcripts stored while the match ran", n)
+	}
+	time.Sleep(20 * time.Millisecond) // the loop turns many times
+	cancel()
+	select {
+	case <-served:
+		t.Fatal("R3: Serve returned while a match was running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	mu.Lock()
+	if calls != 1 || most != 1 {
+		t.Errorf("R3: %d passes, %d at once, want 1 and 1", calls, most)
+	}
+	mu.Unlock()
+	close(release)
+	select {
+	case <-served:
+	case <-time.After(10 * time.Second):
+		t.Fatal("R3: Serve did not return after the match ended")
+	}
+}
+
+// R4. The packed cache must give back exactly what the platform answered.
+func TestR4_APackedTranscriptOpensAsItWas(t *testing.T) {
+	var p transcriptPacker
+	for _, in := range [][]Segment{ferrySpoken(), {{Start: 1.5, End: 2.25, Text: "Café — «oui»."}, {Start: 3, End: 4}}, nil} {
+		packed, err := p.pack(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := packed.segments()
+		if err != nil || len(out) != len(in) {
+			t.Fatalf("R4: %d segments, %v; want %d", len(out), err, len(in))
+		}
+		for i := range in {
+			if out[i] != (podcastmatch.Segment{Start: in[i].Start, End: in[i].End, Text: in[i].Text}) {
+				t.Fatalf("R4: segment %d is %+v, want %+v", i, out[i], in[i])
+			}
+		}
 	}
 }
 
@@ -499,5 +591,38 @@ func TestAlreadyWrittenIsTheStatesMemoryOfWhatTheServerNoLongerShows(t *testing.
 	rep, _ := m2.Run(context.Background())
 	if rep.AlreadyWritten != 1 || rep.Written != 0 || len(b.puts) != 1 {
 		t.Fatalf("%+v puts %d", rep, len(b.puts))
+	}
+}
+
+// R1. The matcher asks for only 500 episodes, so most transcribed ones are never
+// seen.
+type limitRecorder struct {
+	*fakeMatchBackend
+	limit int
+}
+
+func (l *limitRecorder) Episodes(ctx context.Context, since time.Time, limit int) ([]EpisodeInfo, error) {
+	l.limit = limit
+	return l.fakeMatchBackend.Episodes(ctx, since, limit)
+}
+
+func TestR1_TheMatcherAsksForEveryTranscribedEpisode(t *testing.T) {
+	b := &limitRecorder{fakeMatchBackend: newFakeMatch()}
+	var logs []string
+	if _, err := newMatcher(b, &logs).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if b.limit <= 500 {
+		t.Errorf("R1: asked for %d episodes", b.limit)
+	}
+}
+
+// R2. The loop's default match cadence leaves new front stories without clips
+// for half an hour.
+func TestR2_TheDefaultMatchCadenceIsTenMinutes(t *testing.T) {
+	c := ServeConfig{Match: func(context.Context) error { return nil }}
+	c.defaults()
+	if c.MatchEvery != 10*time.Minute {
+		t.Fatalf("R2: MatchEvery = %s", c.MatchEvery)
 	}
 }

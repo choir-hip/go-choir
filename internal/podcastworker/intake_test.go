@@ -792,10 +792,10 @@ func TestI15_EpisodesScopeFeaturedPendingUnscoped(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("I15: queries = %v, want 2", got)
 	}
-	if !strings.Contains(got[0], "scope=featured") || strings.Contains(got[0], "need=transcript") {
-		t.Fatalf("I15: Episodes query = %q, want scope=featured without need=transcript", got[0])
+	if !strings.Contains(got[0], "scope=featured") || !strings.Contains(got[0], "need=transcribed") {
+		t.Fatalf("I15: Episodes query = %q, want scope=featured and need=transcribed", got[0])
 	}
-	if !strings.Contains(got[1], "need=transcript") || strings.Contains(got[1], "scope=featured") {
+	if !strings.Contains(got[1]+"&", "need=transcript&") || strings.Contains(got[1], "scope=featured") {
 		t.Fatalf("I15: PendingEpisodes query = %q, want need=transcript without scope=featured", got[1])
 	}
 }

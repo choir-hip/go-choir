@@ -39,6 +39,7 @@ package podcastmatch
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -63,6 +64,17 @@ type Episode struct {
 	Published       time.Time
 	DurationSeconds float64
 	Segs            []Segment
+	// Load, when set, gives the segments in place of Segs each time they are
+	// needed, so a run over thousands of transcripts holds one at a time. It
+	// must answer the same segments every time.
+	Load func() ([]Segment, error)
+}
+
+func (e *Episode) segments() ([]Segment, error) {
+	if e.Load != nil {
+		return e.Load()
+	}
+	return e.Segs, nil
 }
 
 // Params are the thresholds. Strict, Default and Loose are the three settings
@@ -217,17 +229,42 @@ func sameWords(a, b string) bool {
 func MatchSubjects(ctx context.Context, stories []Story, subjects map[string]bool, held map[string][]Held, eps []Episode, p Params) (Result, error) {
 	res := Result{Rejected: map[Rule]int{}}
 	byKey := map[string]*Episode{}
-	var wins []Window
-	for i := range eps {
-		byKey[eps[i].Key] = &eps[i]
-		wins = append(wins, Windows(eps[i].Key, eps[i].Segs)...)
-	}
-	c := newCorpus(wins)
-	for _, st := range stories {
+	gists := make([]string, len(stories))
+	qts := make([]map[string]int, len(stories))
+	for i, st := range stories {
+		gists[i] = strings.TrimSpace(st.Title + ". " + st.Dek)
+		qts[i] = queryTerms(gists[i])
 		if subjects == nil || subjects[st.ID] {
 			res.Stories++
 		}
 	}
+	// One transcript at a time, twice: once for the corpus statistics, once to
+	// rank. No window is kept, so memory does not grow with the windows.
+	c := &corpus{df: map[string]int{}}
+	each := func(do func([]Window)) error {
+		for i := range eps {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			segs, err := eps[i].segments()
+			if err != nil {
+				return fmt.Errorf("transcript %s: %w", eps[i].Key, err)
+			}
+			do(Windows(eps[i].Key, segs))
+		}
+		return nil
+	}
+	for i := range eps {
+		byKey[eps[i].Key] = &eps[i]
+	}
+	if err := each(func(wins []Window) {
+		for j := range wins {
+			c.count(&wins[j])
+		}
+	}); err != nil {
+		return res, err
+	}
+	c.finish()
 	if c.n == 0 || c.avg == 0 || len(stories) == 0 {
 		return res, nil
 	}
@@ -235,23 +272,45 @@ func MatchSubjects(ctx context.Context, stories []Story, subjects map[string]boo
 	if topK <= 0 {
 		topK = 12
 	}
-	gists := make([]string, len(stories))
-	qts := make([]map[string]int, len(stories))
 	ents := make([]entitySet, len(stories))
-	for i, st := range stories {
-		gists[i] = strings.TrimSpace(st.Title + ". " + st.Dek)
-		qts[i] = queryTerms(gists[i])
+	for i := range stories {
 		ents[i] = c.entities(gists[i], p.RareTermDF)
+	}
+	top := make([][]Hit, len(stories))
+	if err := each(func(wins []Window) {
+		for i, st := range stories {
+			if subjects != nil && !subjects[st.ID] {
+				continue
+			}
+			var hits []Hit
+			for j := range wins {
+				if h, ok := c.hit(st.ID, qts[i], &wins[j]); ok {
+					hits = append(hits, h)
+				}
+			}
+			res.Scored += len(wins)
+			if len(hits) == 0 {
+				continue
+			}
+			top[i] = best(append(top[i], best(hits, topK)...), topK)
+			for k, h := range top[i] {
+				if h.Window.terms != nil {
+					// A kept hit holds its window's place, not the
+					// transcript's windows and their terms.
+					w := *h.Window
+					w.terms = nil
+					top[i][k].Window = &w
+				}
+			}
+		}
+	}); err != nil {
+		return res, err
 	}
 	for i, st := range stories {
 		if subjects != nil && !subjects[st.ID] {
 			continue
 		}
-		hits, err := c.rankOne(ctx, Query{ID: st.ID, Text: gists[i]}, topK)
-		if err != nil {
-			return res, err
-		}
-		res.Scored += len(wins)
+		hits := top[i]
 		res.Candidates += len(hits)
 		taken := map[string]bool{}
 		upgradeable := map[string]float64{} // audio key -> held clip duration (< ClipMaxSeconds)
@@ -271,7 +330,13 @@ func MatchSubjects(ctx context.Context, stories []Story, subjects map[string]boo
 				continue
 			}
 			res.Passages++
-			rule, acc := c.judge(ctx, stories, qts, ents, i, ep, h, p)
+			segs, err := ep.segments()
+			if err != nil {
+				return res, fmt.Errorf("transcript %s: %w", ep.Key, err)
+			}
+			loaded := *ep
+			loaded.Segs = segs
+			rule, acc := c.judge(ctx, stories, qts, ents, i, &loaded, h, p)
 			if rule == "" {
 				epAudio := ep.audio()
 				dur := acc.End - acc.Start
@@ -327,8 +392,8 @@ func (c *corpus) judge(ctx context.Context, stories []Story, qts []map[string]in
 	if isAdRead(clip.Text) {
 		return RuleAd, Accepted{}
 	}
-	cw := Window{Key: ep.Key, First: clip.First, Last: clip.Last, Start: clip.Start, End: clip.End, Text: clip.Text}
-	cw.index()
+	cw := Window{Key: ep.Key, First: clip.First, Last: clip.Last, Start: clip.Start, End: clip.End}
+	cw.index(clip.Text)
 	ownRaw, _ := c.score(qts[si], &cw)
 	ceiling := c.ceiling(qts[si])
 	own := 0.0
@@ -513,15 +578,15 @@ func (c *corpus) entityGate(e entitySet, qterms map[string]int, cw *Window, clip
 	directOn := 0
 	for i := clip.First; i <= clip.Last; i++ {
 		idx := i - clip.First
-		sw := Window{Text: segs[i].Text}
-		sw.index()
+		var sw Window
+		sw.index(segs[i].Text)
 		segWins[idx] = sw
 		hit := false
 		for t := range qterms {
 			if float64(c.df[t])/c.n > 0.2 {
 				continue
 			}
-			if sw.terms[t] > 0 || (len(t) >= 6 && nearTF(&sw, t) > 0) {
+			if sw.tf(t) > 0 || (len(t) >= 6 && nearTF(&sw, t) > 0) {
 				hit = true
 				break
 			}
@@ -529,7 +594,8 @@ func (c *corpus) entityGate(e entitySet, qterms map[string]int, cw *Window, clip
 		if hit {
 			direct[idx] = true
 			directOn++
-			for t := range sw.terms {
+			for _, e := range sw.terms {
+				t := e.term.Value()
 				if float64(c.df[t])/c.n <= 0.2 {
 					coreRare[t] = true
 				}
@@ -559,8 +625,8 @@ func (c *corpus) entityGate(e entitySet, qterms map[string]int, cw *Window, clip
 			continue
 		}
 		shared := 0
-		for t := range segWins[idx].terms {
-			if coreRare[t] {
+		for _, e := range segWins[idx].terms {
+			if coreRare[e.term.Value()] {
 				shared++
 				if shared >= 2 {
 					cohesive[idx] = true
@@ -603,7 +669,7 @@ func (c *corpus) entityHits(ents []string, w *Window, rareDF float64) (matched i
 		return 0, 0, false
 	}
 	for _, t := range ents {
-		hit := w.terms[t] > 0
+		hit := w.tf(t) > 0
 		if !hit && len(t) >= 6 {
 			hit = nearTF(w, t) > 0
 		}

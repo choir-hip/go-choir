@@ -111,6 +111,17 @@ type clipRef struct {
 	clip programmeClip
 }
 
+// clipRefs are the refs of the candidates that list a clip, in list order.
+func (in *programmeInput) clipRefs() []string {
+	var out []string
+	for _, c := range in.candidates {
+		if !c.isTake() && len(c.Clips) > 0 {
+			out = append(out, c.ref)
+		}
+	}
+	return out
+}
+
 // buildInput reads what the call's input lists from the tape and the request.
 func (c *programmeCall) buildInput(ctx context.Context) (*programmeInput, error) {
 	in := &programmeInput{
@@ -349,6 +360,12 @@ func (c *programmeCall) frame(in *programmeInput, local string) (stable, volatil
 	}
 	v.WriteString(c.casesBlock(in, raw))
 	v.WriteString(c.recentTransitionsBlock(in, raw))
+	if refs := in.clipRefs(); len(refs) > 0 && c.req.Cause != "open" {
+		// In the volatile part, after the candidates, where it is the last thing
+		// the model reads before the cause: the clips section alone left the
+		// model free to tell only the clip-free stories at the top of the list.
+		fmt.Fprintf(&v, "Podcast clips are listed for these candidates: %s. Unless each of them was already heard with nothing new, or what its clip says is not about the story, tell at least one of them in this stretch and write its podcast_clip line directly after it (one or two clips in all). A clip goes only with the story it sources.\n", strings.Join(refs, ", "))
+	}
 	fmt.Fprintf(&v, "Cause: %s\n", c.req.Cause)
 	fmt.Fprintf(&v, "Local time: %s\n", local)
 	if c.req.Cause == "open" {

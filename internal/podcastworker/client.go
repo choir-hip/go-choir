@@ -59,8 +59,8 @@ func NewClient(base, apiKey string) (*Client, error) {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
-	// The operator episode listing without need=transcript is the public clip
-	// matcher's read (Client.Episodes): it asks for featured feeds only
+	// The operator episode listing without need=transcript (need=transcribed) is
+	// the public clip matcher's read (Client.Episodes): it asks for featured feeds only
 	// (scope=featured) so an account's private/subscribed feed's episodes are
 	// never offered to the public clip matcher. PendingEpisodes sets
 	// need=transcript and is the transcription queue, which includes active
@@ -72,7 +72,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 			if len(path) > len(episodesPath)+1 {
 				rawQuery = path[len(episodesPath)+1:]
 			}
-			if q, err := url.ParseQuery(rawQuery); err == nil && q.Get("need") == "" && q.Get("scope") == "" {
+			if q, err := url.ParseQuery(rawQuery); err == nil && q.Get("need") != "transcript" && q.Get("scope") == "" {
 				q.Set("scope", "featured")
 				path = episodesPath + "?" + q.Encode()
 			}

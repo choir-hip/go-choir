@@ -68,7 +68,9 @@ type ServeConfig struct {
 	ReportEvery time.Duration // the volume line (default 1 h)
 	// Match runs the automatic clip matcher (no model call). It runs when the
 	// queue of episodes is drained after a transcript was stored, and at least
-	// every MatchEvery (default 30 min) so stories new to the front are seen.
+	// every MatchEvery (default 10 min) so stories new to the front are seen: a
+	// loaded worker's queue is seldom drained, and at 30 min the newest front
+	// stories, the ones Autoradio tells first, had no clip.
 	Match      func(ctx context.Context) error
 	MatchEvery time.Duration
 	// Stored runs after an episode's transcript is stored (the worker keeps the
@@ -124,7 +126,7 @@ func (c *ServeConfig) defaults() {
 		c.IntakeEvery = 30 * time.Minute
 	}
 	if c.Match != nil && c.MatchEvery == 0 {
-		c.MatchEvery = 30 * time.Minute
+		c.MatchEvery = 10 * time.Minute
 	}
 	if c.Repair != nil && c.RepairEvery == 0 {
 		c.RepairEvery = 30 * time.Minute
@@ -188,6 +190,8 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		holds   int // refusals for lack of space or a decoder in a row
 		// intakeRunning is the single-flight guard for background intake.
 		intakeRunning bool
+		// matchRunning is the single-flight guard for background matching.
+		matchRunning bool
 	)
 	// What the last run left: the episodes it died on and how many times in a row.
 	carry := map[string]int{}
@@ -212,14 +216,6 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			stats.stored, stats.failed, stats.audio, stats.wall.Seconds(), now.Sub(windowFrom).Minutes())
 		stats.stored, stats.failed, stats.audio, stats.wall = 0, 0, 0, 0
 		windowFrom = now
-	}
-	runMatch := func() {
-		mu.Lock()
-		lastMatch, matchDirty = cfg.Now(), false
-		mu.Unlock()
-		if err := cfg.Match(ctx); err != nil && ctx.Err() == nil {
-			cfg.Logf("podcast-worker: match failed: %v", err)
-		}
 	}
 	// writeMarker records every episode in flight (mu held).
 	writeMarker := func() {
@@ -311,6 +307,29 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 	}
 	done := make(chan struct{}, 1)
 	var wg sync.WaitGroup
+	// startMatch runs a match pass beside the loop: it takes minutes over
+	// thousands of transcripts and must not hold up new transcriptions. A pass
+	// still running is not overlapped; what was stored meanwhile stays dirty.
+	startMatch := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if matchRunning {
+			return
+		}
+		matchRunning, lastMatch, matchDirty = true, cfg.Now(), false
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				mu.Lock()
+				matchRunning = false
+				mu.Unlock()
+			}()
+			if err := cfg.Match(ctx); err != nil && ctx.Err() == nil {
+				cfg.Logf("podcast-worker: match failed: %v", err)
+			}
+		}()
+	}
 	renewCtx, stopRenew := context.WithCancel(ctx)
 	var renewWG sync.WaitGroup
 	if rb, ok := b.(RenewBackend); ok {
@@ -353,7 +372,7 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		busy := len(inflight)
 		mu.Unlock()
 		if cfg.Match != nil && cfg.Now().Sub(lastMatch) >= cfg.MatchEvery {
-			runMatch()
+			startMatch()
 		}
 		if cfg.Intake != nil && cfg.Now().Sub(lastIntake) >= cfg.IntakeEvery {
 			mu.Lock()
@@ -437,7 +456,7 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		mu.Unlock()
 		if len(toLaunch) == 0 {
 			if cfg.Match != nil && dirty {
-				runMatch()
+				startMatch()
 			}
 			if busy == 0 && cfg.Repair != nil && cfg.Now().Sub(lastRepair) >= cfg.RepairEvery {
 				lastRepair = cfg.Now()

@@ -519,6 +519,9 @@ type programmeCall struct {
 	sheet               programmeSheet
 	placed, placeFailed int
 	madeRoom            bool
+
+	// clips counts the call's podcast clips for the completion log line.
+	clips clipStats
 }
 
 func (c *programmeCall) memberName() string {
@@ -733,7 +736,7 @@ func (h *APIHandler) HandleAutoradioProgramme(w http.ResponseWriter, r *http.Req
 	// it neither waits on the read nor is told about clips.
 	clipsUsable := programmeCauseTakes(c.req.Cause, "podcast_clip")
 	if clipsUsable {
-		c.req = rt.withServerClips(ctx, c.req)
+		c.req, c.clips = rt.withServerClips(ctx, c.req)
 	}
 	req = c.req
 	if clipsUsable && req.hasClips() {
@@ -947,6 +950,30 @@ func (c *programmeCall) handleLine(line string, tooLong bool) bool {
 	if !tooLong && isSkippable(line) {
 		return true
 	}
+	if tooLong || !isClipLine(line) {
+		return c.handleContentLine(line, tooLong)
+	}
+	c.clips.emitted++
+	placed, dropped := c.clips.placed, len(c.dropped)
+	more := c.handleContentLine(line, tooLong)
+	if c.clips.placed == placed {
+		c.clips.dropped++
+		if len(c.dropped) > dropped {
+			c.clips.note(c.dropped[len(c.dropped)-1].Reason)
+		}
+	}
+	return more
+}
+
+// isClipLine reports whether a model line says it is a podcast_clip, valid or not.
+func isClipLine(line string) bool {
+	var k struct {
+		Kind string `json:"kind"`
+	}
+	return json.Unmarshal([]byte(strings.TrimSpace(line)), &k) == nil && k.Kind == "podcast_clip"
+}
+
+func (c *programmeCall) handleContentLine(line string, tooLong bool) bool {
 	c.lineNo++
 	var seg *programmeSegment
 	class, reason := lineInvalid, ""
@@ -1093,7 +1120,15 @@ func (c *programmeCall) commitOne(seg *programmeSegment, fromModel bool) bool {
 	}
 	// The entry goes on the server's run sheet before the phone hears of it,
 	// so an op the phone posts about it always finds it.
+	placedBefore := c.placed
 	c.placeOnSheet(ctx, seg)
+	if seg.Kind == "podcast_clip" {
+		if c.placed > placedBefore {
+			c.clips.placed++
+		} else {
+			c.clips.note("the clip was not placed on the run sheet")
+		}
+	}
 	c.segmentIDs = append(c.segmentIDs, seg.ID)
 	c.lastSegID = seg.ID
 	c.lastSegKind = seg.Kind
@@ -1184,9 +1219,13 @@ func (c *programmeCall) finish(ctx context.Context, status, reason string, index
 	}
 	done := time.Now()
 	c.logHeard()
-	log.Printf("autoradio programme: stretch=%s request=%s status=%s member=%s segments=%d claims=%d dropped=%d tokens_in=%d tokens_out=%d ms{first_segment=%d done=%d} stretches_total=%d model_calls_total=%d",
+	clips := ""
+	if c.req.Cause != "open" {
+		clips = " " + c.clips.line(status)
+	}
+	log.Printf("autoradio programme: stretch=%s request=%s status=%s member=%s segments=%d claims=%d dropped=%d tokens_in=%d tokens_out=%d ms{first_segment=%d done=%d} stretches_total=%d model_calls_total=%d%s",
 		c.stretchID, c.req.RequestID, status, c.memberName(), c.segCount, len(c.claimIDs), len(c.dropped), c.usage.InputTokens, c.usage.OutputTokens,
-		c.timings(done)["first_segment"], c.timings(done)["done"], programmeStretchesTotal.Load(), programmeCallsTotal.Load())
+		c.timings(done)["first_segment"], c.timings(done)["done"], programmeStretchesTotal.Load(), programmeCallsTotal.Load(), clips)
 	if status != "completed" {
 		c.event("error", map[string]any{"stretch_id": c.stretchID, "spoken": programmeFallbackLine, "reason": reason, "status": status})
 		return

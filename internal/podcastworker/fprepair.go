@@ -154,7 +154,7 @@ func (r *Repairer) Run(ctx context.Context) (RepairReport, error) {
 	if len(todo) == 0 {
 		return rep, nil
 	}
-	eps, err := r.B.Episodes(ctx, r.now().Add(-14*24*time.Hour), 500)
+	eps, err := r.B.Episodes(ctx, r.now().Add(-14*24*time.Hour), transcribedListing)
 	if err != nil {
 		return rep, fmt.Errorf("episodes: %w", err)
 	}

@@ -158,6 +158,19 @@ func (h *Handler) HandlePodcastEpisodes(w http.ResponseWriter, r *http.Request) 
 			since = t
 		}
 		limit, _ := strconv.Atoi(q.Get("limit"))
+		if q.Get("need") == "transcribed" {
+			// The clip matcher's read (podcast_transcribed.go), with its own bound.
+			list, err := h.service.ListTranscribedPodcastEpisodes(r.Context(), since, limit)
+			if err != nil {
+				podcastFail(w, "transcribed episode list", err)
+				return
+			}
+			for i := range list {
+				list[i].Notes = ""
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"episodes": list})
+			return
+		}
 		if limit > podcastMaxEpisodeListing {
 			limit = podcastMaxEpisodeListing
 		}
