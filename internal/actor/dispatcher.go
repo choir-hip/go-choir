@@ -7,6 +7,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -100,6 +101,17 @@ func (b *emissionBuffer) Add(u Update) {
 	b.mu.Lock()
 	b.updates = append(b.updates, u)
 	b.mu.Unlock()
+}
+
+// Discard removes a buffered update that is no longer owed, such as a timer
+// disarmed within the activation that armed it. It reports whether one was
+// there.
+func (b *emissionBuffer) Discard(updateID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(b.updates)
+	b.updates = slices.DeleteFunc(b.updates, func(u Update) bool { return u.UpdateID == updateID })
+	return len(b.updates) < n
 }
 
 // drain returns the buffered updates in emission order and clears the buffer,

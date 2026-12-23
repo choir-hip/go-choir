@@ -154,12 +154,14 @@ type Runtime struct {
 	// the next live event-layer flush (never resumed at boot).
 	routerRetryMu sync.Mutex
 	routerRetry   map[string]map[string]eventShadowView
-	// routerGuardMu guards routerGuards, the per-owner/computer mutexes that
-	// serialize the live Capture Router (resolve + routing + search) against
-	// the background recovery sweep. The sweep TryLock-skips an owner whose
-	// live routing is in flight instead of reconciling a live search claim.
-	routerGuardMu sync.Mutex
-	routerGuards  map[string]*sync.Mutex
+	// routerGuardMu guards two per-owner/computer mutex maps. eventResolveMus
+	// serialize event resolution (held across its network calls); routerGuards
+	// serialize routing, completions and membership commits (never held across
+	// a Jev or vector call of a live flush). The recovery sweep TryLock-skips
+	// an owner that holds either instead of reconciling a live search claim.
+	routerGuardMu   sync.Mutex
+	routerGuards    map[string]*sync.Mutex
+	eventResolveMus map[string]*sync.Mutex
 	// routerSearchPool runs host corroboration searches off the router guard
 	// with a bounded worker pool, and routerSearches tracks the in-flight
 	// claims by owner/computer/attempt so one (eventID, generation) never
@@ -430,6 +432,8 @@ type Runtime struct {
 	// only in kernel mode, where NotBefore is interpreted by the dispatcher.
 	scheduleActor        func(ctx context.Context, ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID string, notBefore time.Time) error
 	scheduleActorRedrive func(ctx context.Context, ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID string, notBefore time.Time) error
+	// disarmActor consumes a scheduled occurrence that is no longer owed.
+	disarmActor func(ctx context.Context, ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID string) error
 	// admissionNow is the clock engineering admission reads to decide a
 	// queued request's expiry. Nil is the wall clock; tests set it so expiry
 	// does not depend on how fast the test runs.
@@ -918,6 +922,14 @@ func (rt *Runtime) SetScheduleActor(fn func(context.Context, string, string, str
 	rt.deliveryHooksMu.Lock()
 	defer rt.deliveryHooksMu.Unlock()
 	rt.scheduleActor = fn
+}
+
+// SetDisarmActor sets the kernel-only hook that consumes a scheduled event
+// named by the arguments it was scheduled with.
+func (rt *Runtime) SetDisarmActor(fn func(context.Context, string, string, string, string, string, string, string) error) {
+	rt.deliveryHooksMu.Lock()
+	defer rt.deliveryHooksMu.Unlock()
+	rt.disarmActor = fn
 }
 
 // SetDispatchActorRedrive binds the re-drive delivery hook used only by the
