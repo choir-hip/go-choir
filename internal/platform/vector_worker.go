@@ -70,6 +70,9 @@ var (
 	// vectorBackoffStart and vectorBackoffMax bound the wait after a failed pass.
 	vectorBackoffStart = 5 * time.Second
 	vectorBackoffMax   = 5 * time.Minute
+	// vectorStoryMark reads the story mark for a pass; a test seam for a mark
+	// error.
+	vectorStoryMark = func(s *Service, ctx context.Context) (storyMarkT, error) { return s.storyMark(ctx) }
 )
 
 // logEmbedGap writes the gap reader's line (scripts/status-vectors): the
@@ -614,18 +617,23 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 		return res, err
 	}
 	// The story mark decides whether the story sweep is due and is reused by
-	// the story walk below.
-	mark, err := s.storyMark(ctx)
-	if err != nil {
-		return res, fmt.Errorf("vectors: story mark: %w", err)
+	// the story walk below. A story mark error must not skip the capture
+	// sweep, which runs every pass and needs no story mark; it fails the pass
+	// after that sweep.
+	mark, markErr := vectorStoryMark(s, ctx)
+	if markErr != nil {
+		log.Printf("corpusd vectors story mark: %v", markErr)
 	}
 	// The capture sweep runs every pass; the story sweep runs hourly or when
 	// the story mark changed. Neither needs the embedder.
-	sweepStories := s.storySweepDue(mark)
+	sweepStories := markErr == nil && s.storySweepDue(mark)
 	removed, err := s.store.sweepVectors(ctx, sweepStories)
 	res.Removed += removed
 	if err != nil {
 		return res, err
+	}
+	if markErr != nil {
+		return res, fmt.Errorf("vectors: story mark: %w", markErr)
 	}
 	if sweepStories {
 		s.storySweepAt = time.Now()
