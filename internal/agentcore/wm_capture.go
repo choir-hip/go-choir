@@ -853,10 +853,8 @@ func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, compute
 		}
 	}
 	if hasFreshPublic && ctx.Err() == nil {
-		// Surprise routing has nothing to route today: RecordNewsroomGroundForecast
-		// has no production caller, and a cast wakes no desk. Ask the cached
-		// snapshot first, so an ingest without a ground forecast neither clones
-		// nor reloads the scope.
+		// Surprise routing needs an open ground forecast. Ask the cached snapshot
+		// first, so an ingest without one neither clones nor reloads the scope.
 		active, err := wm.HasActiveParentGroundForecast(wmCtx)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("worldmachine: newsroom ground forecast check owner=%s computer=%s: %v", ownerID, computerID, err)

@@ -202,7 +202,7 @@ func TestNewsroomGroundForecastsCoverBeatTopicsWithSafePrior(t *testing.T) {
 	}
 	sawBeatEnergy, sawBeatAI, sawFront := false, false, false
 	for _, ev := range forecasts {
-		joined := strings.Join(normalizeIDList(ev.Envelope.JoinedEntities), ",")
+		joined := strings.Join(ev.Envelope.JoinedEntities, ",")
 		if strings.Contains(joined, worldmachine.CorpusEntityID) || strings.Contains(joined, worldmachine.NewsroomFrontEntityID) {
 			t.Fatalf("ground forecast %s joined non-topical fallback %q", ev.Envelope.ID, joined)
 		}
@@ -308,7 +308,7 @@ func TestNewsroomGroundForecastSweepRenewsExpiredAndDoesNotStorm(t *testing.T) {
 			continue
 		}
 		if ev.Envelope.AuthorEntityID == worldmachine.NewsroomBeatEntityID("energy") &&
-			strings.Join(normalizeIDList(ev.Envelope.JoinedEntities), ",") == "entity:ercot" &&
+			strings.Join(ev.Envelope.JoinedEntities, ",") == "entity:ercot" &&
 			ev.EffectiveHorizon().After(renewAt) {
 			foundRenewal = true
 		}
