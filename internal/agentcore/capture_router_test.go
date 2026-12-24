@@ -524,7 +524,7 @@ func TestResearchGapForecastAndOutcomeLearningRecords(t *testing.T) {
 	recs, _ = rt.LearningRecords(ctx, owner, computer)
 	var outcome *LearningRecord
 	for i := range recs {
-		if recs[i].Stroke == types.LearningStrokeOutcome && recs[i].Action == "cast_research" {
+		if recs[i].Stroke == types.LearningStrokeOutcome && recs[i].Action == "cast_research" && strings.HasPrefix(recs[i].DecisionID, "research-outcome:") {
 			outcome = &recs[i]
 		}
 	}

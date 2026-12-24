@@ -59,13 +59,47 @@ func gapForecastOf(t *testing.T, rt *Runtime, doc, castID string) LearningForeca
 	return LearningForecast{}
 }
 
-// gapHistory casts n times and settles each with one final report.
+// gapExternalOutcome appends one self-contained terminal external outcome
+// record for one Cast in the summary tests (the settlement path writes the
+// same record from committed revisions and Report self-score).
+func gapExternalOutcome(t *testing.T, rt *Runtime, doc, castID, verdict string, selfSupported bool, claims, origins int) {
+	t.Helper()
+	parent := learningRecordID(researchGapDecisionID(doc, castID), types.LearningStrokeForecast)
+	selfVerdict := "unsupported"
+	if selfSupported {
+		selfVerdict = "supported"
+	}
+	rec := LearningRecord{
+		Version: types.LearningVersion, DecisionID: "research-external:" + doc + ":" + castID,
+		ParentID: parent, Stroke: types.LearningStrokeOutcome, Desk: deskmanifest.DocumentCustodianName(),
+		SubjectRef: "story:" + doc, Action: "cast_research", PolicyRev: captureRouterPolicyRev,
+		Forecast: &LearningForecast{Action: "cast_research", Probability: 0.5},
+		Outcome: &LearningOutcome{
+			Verdict: verdict, Success: verdict == "used", NewClaims: claims, NewOrigins: origins,
+			SelfVerdict: selfVerdict, StoryDoc: doc, Summary: "external outcome " + verdict,
+		},
+	}
+	if err := rt.appendLearningRecord(context.Background(), gapOwner, rt.cfg.ComputerID, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// gapHistory casts n times, records each self-score Report, and settles each
+// Cast with its external outcome (used for the supported packet, unused for
+// the wasted one).
 func gapHistory(t *testing.T, rt *Runtime, n int, packet string) {
 	t.Helper()
+	verdict := "unused"
+	selfSupported := false
+	claims, origins := 0, 0
+	if packet == gapSupportedPacket {
+		verdict, selfSupported, claims, origins = "used", true, 1, 1
+	}
 	for i := 0; i < n; i++ {
 		castID := fmt.Sprintf("cast-h%d", i)
 		gapCast(t, rt, "doc-h", castID)
 		rt.recordResearchOutcome(context.Background(), gapOwner, rt.cfg.ComputerID, "doc-h", "run-res", castID, packet, true, fmt.Sprintf("report-h%d", i))
+		gapExternalOutcome(t, rt, "doc-h", castID, verdict, selfSupported, claims, origins)
 	}
 }
 
@@ -78,6 +112,10 @@ type gapSummary struct {
 	Probability         float64 `json:"probability"`
 	ExpectedQualityGain float64 `json:"expected_quality_gain"`
 	BrierScore          float64 `json:"brier_score"`
+	Used                int     `json:"used"`
+	Unused              int     `json:"unused"`
+	SelfSupportedUnused int     `json:"self_supported_unused"`
+	SelfUnsupportedUsed int     `json:"self_unsupported_used"`
 }
 
 func gapSummaryFromAPI(t *testing.T, rt *Runtime) gapSummary {
@@ -140,8 +178,8 @@ func TestResearchGapForecastRisesAfterSupportedOutcomes(t *testing.T) {
 	gapHistory(t, rt, 6, gapSupportedPacket)
 	gapCast(t, rt, "doc-next", "cast-next")
 	f := gapForecastOf(t, rt, "doc-next", "cast-next")
-	if f.Probability <= 0.70 || f.ExpectedQualityGain <= 0.65 || f.Probability > 1 || f.ExpectedQualityGain > 1 {
-		t.Fatalf("after 6 supported: p=%v gain=%v, want over 0.70 and 0.65", f.Probability, f.ExpectedQualityGain)
+	if f.Probability <= 0.70 || f.ExpectedQualityGain < 0.65 || f.Probability > 1 || f.ExpectedQualityGain > 1 {
+		t.Fatalf("after 6 supported: p=%v gain=%v, want over 0.70 and at least 0.65", f.Probability, f.ExpectedQualityGain)
 	}
 	got := gapSummaryFromAPI(t, rt)
 	if got.Total != 6 || got.Supported != 6 || got.Wasted != 0 || got.TotalNewClaims != 6 || got.TotalNewOrigins != 6 {
@@ -154,22 +192,29 @@ func TestResearchGapForecastRisesAfterSupportedOutcomes(t *testing.T) {
 	}
 }
 
-// F2: Research sends interim packets before its final Report; the Cast is one.
+// F2: Research sends interim packets before its final Report; the Cast is one;
+// self-score Report records without a Texture revision stay pending, not
+// settled.
 func TestResearchGapCountsOneCastAcrossItsReports(t *testing.T) {
 	rt, _ := testRuntime(t)
 	ctx := context.Background()
 	gapCast(t, rt, "doc-1", "cast-1")
-	// Its own forecast was 0.5 and it is supported in the end: Brier 0.25.
+	// Its own forecast was 0.5 and it is used in the end: Brier 0.25.
 	rt.recordResearchOutcome(ctx, gapOwner, rt.cfg.ComputerID, "doc-1", "run-res", "cast-1", gapWastedPacket, false, "report-a")
 	got := gapSummaryFromAPI(t, rt)
-	if got.Total != 1 || got.Wasted != 1 || got.Supported != 0 {
-		t.Fatalf("after an empty interim: %+v", got)
+	if got.Total != 0 || got.Wasted != 0 || got.Supported != 0 {
+		t.Fatalf("after an empty interim: %+v, want open only", got)
 	}
 	rt.recordResearchOutcome(ctx, gapOwner, rt.cfg.ComputerID, "doc-1", "run-res", "cast-1", gapSupportedPacket, false, "report-b")
 	rt.recordResearchOutcome(ctx, gapOwner, rt.cfg.ComputerID, "doc-1", "run-res", "cast-1", gapSupportedPacket, true, "report-c")
 	got = gapSummaryFromAPI(t, rt)
+	if got.Total != 0 || got.Used != 0 || got.Unused != 0 {
+		t.Fatalf("self Reports alone settled a cast: %+v, want open", got)
+	}
+	gapExternalOutcome(t, rt, "doc-1", "cast-1", "used", true, 1, 1)
+	got = gapSummaryFromAPI(t, rt)
 	if got.Total != 1 || got.Supported != 1 || got.Wasted != 0 || got.TotalNewClaims != 1 || got.TotalNewOrigins != 1 || got.BrierScore != 0.25 {
-		t.Fatalf("one cast, three reports: %+v", got)
+		t.Fatalf("one cast, three reports and one external outcome: %+v", got)
 	}
 }
 
@@ -245,6 +290,7 @@ func TestResearchGapTrackRecordReachesTextureAndResearchRunsOnly(t *testing.T) {
 		castID := fmt.Sprintf("cast-w%d", i)
 		gapCast(t, rt, "doc-w", castID)
 		rt.recordResearchOutcome(context.Background(), gapOwner, rt.cfg.ComputerID, "doc-w", "run-res", castID, gapWastedPacket, true, "report-"+castID)
+		gapExternalOutcome(t, rt, "doc-w", castID, "unused", false, 0, 0)
 	}
 	texture := gapRunNotes(t, rt, model, agentprofile.Texture, "texture:doc-2")
 	research := gapRunNotes(t, rt, model, agentprofile.Research, "research:doc-2")
@@ -252,7 +298,7 @@ func TestResearchGapTrackRecordReachesTextureAndResearchRunsOnly(t *testing.T) {
 		t.Fatalf("notes: texture %q research %q, want one each", texture, research)
 	}
 	for desk, note := range map[string]string{"texture": texture[0], "research": research[0]} {
-		for _, want := range []string{"4/6", "2 wasted", "0.67 new claims", "0.67 new independent origins"} {
+		for _, want := range []string{"4/6", "used=4", "unused=2", "self score called 0 supported casts that the story did not use"} {
 			if !strings.Contains(note, want) {
 				t.Fatalf("%s note lacks %q: %q", desk, want, note)
 			}
@@ -305,6 +351,7 @@ func TestResearchGapTrackRecordIsALateTurnAppendedOncePerChange(t *testing.T) {
 	}
 	gapCast(t, rt, "doc-n", "cast-n")
 	rt.recordResearchOutcome(context.Background(), gapOwner, rt.cfg.ComputerID, "doc-n", "run-res", "cast-n", gapWastedPacket, true, "report-n")
+	gapExternalOutcome(t, rt, "doc-n", "cast-n", "unused", false, 0, 0)
 	if changed, _ := rt.researchTrackRecordInjector(run, history)(false); len(changed) != 1 {
 		t.Fatal("a changed record was not appended on resume")
 	}

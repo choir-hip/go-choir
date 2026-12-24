@@ -149,6 +149,19 @@ type Runtime struct {
 	// and corroboration attempts per owner/computer in memory so event flushes
 	// do not reload all commitment history (learning_record.go).
 	routerLearning routerLearningCache
+	// researchExternalMu serializes the per-story external-score evaluation
+	// manager (research_external_score.go): one evaluation at a time per story,
+	// coalesced reruns, no new work after Stop begins, and Wait without a
+	// WaitGroup Add racing Wait.
+	researchExternalMu       sync.Mutex
+	researchExternalCond     *sync.Cond
+	researchExternalStories  map[researchExternalStoryKey]*researchExternalStoryState
+	researchExternalActive   int
+	researchExternalStopping bool
+	researchExternalStopCh   chan struct{}
+	// researchExternalRunHook, set by tests only, runs inside a scheduled
+	// evaluation goroutine before settlement; nil in production.
+	researchExternalRunHook func(context.Context, string)
 	// routerRetryMu guards routerRetry, the in-memory event views whose
 	// capture routing failed transiently in this process and are retried on
 	// the next live event-layer flush (never resumed at boot).
@@ -1548,6 +1561,8 @@ func (rt *Runtime) MaintenanceHeld() bool {
 // Stop gracefully shuts down the runtime, cancelling all in-flight runs.
 // It is safe to call Stop multiple times.
 func (rt *Runtime) Stop() {
+	// No external-score evaluation may be admitted once Stop has begun.
+	rt.beginStopResearchExternalScores()
 	// A composition reading ends first, so it is not reading while the rest
 	// of Stop winds the runtime down, and no new one may start. (Stop does
 	// not close the store; the process's shutdown hook calls
@@ -1566,6 +1581,7 @@ func (rt *Runtime) Stop() {
 	rt.stopEventLayer()
 	rt.stopWMCaptureWorker()
 	rt.bgStopOnce.Do(func() { close(rt.backgroundStop()) })
+	rt.stopResearchExternalScores()
 	// The sub-call settler ends before the store can: its context is
 	// cancelled and Stop waits for it, bounded.
 	rt.stopSubCallJudge()

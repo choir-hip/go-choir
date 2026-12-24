@@ -80,6 +80,17 @@ type LearningOutcome struct {
 	ResultCaptureIDs        []string `json:"result_capture_ids,omitempty"`
 	StoryDoc                string   `json:"story_doc,omitempty"`
 	Error                   string   `json:"error,omitempty"`
+	// SelfVerdict is Research's self verdict carried by a terminal external
+	// Research outcome record, computed from the Cast's Report packets: "supported"
+	// when any parsed packet has claims, "unsupported" when all packets parsed
+	// and none has claims, and empty when an unparseable packet leaves it
+	// undecided. Never read from the self-score record, so ordering cannot lose it.
+	SelfVerdict string `json:"self_verdict,omitempty"`
+	// ForecastMissing records that no gap forecast record existed when a
+	// terminal external Research outcome was written: the record's Forecast is
+	// nil (no probability is invented) and the Cast is left out of Brier while
+	// still counting used/unused.
+	ForecastMissing bool `json:"forecast_missing,omitempty"`
 }
 
 // CorroborationAttempt is the durable at-most-once entitlement for one host
