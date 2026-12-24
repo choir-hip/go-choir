@@ -110,7 +110,6 @@ const H0 = new Uint32Array([
   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ]);
 
-const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 
 /** Coerce a string or bytes-like into a Uint8Array view. */

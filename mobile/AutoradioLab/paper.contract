@@ -9,11 +9,12 @@
 // testIds: page-title, paper-content, paper-axis, paper-axis-item-<view>, paper-axis-view, paper-section-front, paper-section-mine, paper-section-<id>, paper-magazine, paper-magazine-byline-<route>, paper-magazine-response-<route>, paper-cols-<n>, paper-rail, paper-scroll, paper-mine-from, paper-edit-edition, paper-choose-topics, paper-mine-note, paper-band-<id>, paper-story-<route>, paper-art-<route>, paper-art-credit-<route>, paper-play-<route>, paper-status.
 use Theme, ChoirAuth from "@choir/autoradio"
 use PaperFront, PaperBand, PaperItem from "./paper-types.contract"
-use Card, CardFill, Btn, BarClear, sectionName, Emerge, Breath, dyn from "./ui.contract"
+use ContentCard, Btn, BarClear, sectionName, Emerge, Breath, dyn from "./ui.contract"
 use MastheadOrnament, CeramicOrnament from "./ornament.contract"
 use FirstRunCard from "./onboarding.contract"
 use AxisView from "./axis.contract"
 use SkeletonBody from "./transitions.contract"
+use Ground from "./ground.contract"
 
 // The front page's columns for a pane this wide.
 fn paperCols(w: number): number = w >= 1080 ? 3 : (w >= 700 ? 2 : 1)
@@ -52,7 +53,8 @@ component StoryArt
   view
     column gap=4 width="100%" align-items="flex-start" testId=`paper-art-${s.route}`
       button press=unfoldOpen(`pub:${s.route}`, s.title) appearance="none" width="100%" aria-label=`Open ${s.title}`
-        box width="100%" height=tall max-height=cap overflow="hidden" background-color=th.paper2
+        box width="100%" height=tall max-height=cap position="relative" z-index=0
+          Ground(seed=s.imageUrl, tone="paper")
           image s.imageUrl width="100%" height=tall max-height=cap object-fit="contain" aria-label=s.imageAlt
       if s.imageCredit != ""
         text s.imageCredit font-family=th.fontLabel font-size="-exact-caption1" line-height=1.3 color=th.muted text-align="left" testId=`paper-art-credit-${s.route}`
@@ -123,8 +125,8 @@ component MagazineEssay
     s: PaperItem
     tall: number
   view
-    Card(level=1, testId=`paper-magazine-${s.route}`, minHeight=0)
-      column padding=16 gap=10 width="100%" box-sizing="border-box"
+    ContentCard(seed=s.title, testId=`paper-magazine-${s.route}`, fill=false)
+      column padding=20 gap=10 width="100%" box-sizing="border-box"
         if s.imageUrl != ""
           StoryArt(s=s, tall=tall)
         if s.respondsTo != ""
@@ -164,56 +166,56 @@ component Band
     b: PaperBand
     cols: number
   view
-    column width="100%" gap=12
+    column width="100%" gap=24
       if b.module == "lead"
-        Card(level=1, testId=`paper-band-${b.id}`, minHeight=0)
-          column width="100%" box-sizing="border-box" border-radius=th.radiusCard overflow="hidden"
-            column padding=16 gap=10 width="100%" box-sizing="border-box"
+        ContentCard(seed=b.items.map(s => s.title).join(" "), testId=`paper-band-${b.id}`, fill=false)
+          column width="100%" box-sizing="border-box"
+            column padding=20 gap=10 width="100%" box-sizing="border-box"
               for s in b.items key=s.route
                 Story(s=s, kicker=true, listen=true, art=(cols > 1 ? 260 : 200))
       if b.module == "colead" and cols == 1
         for s, i in b.items key=s.route
-          Card(level=1, testId=`paper-band-${b.id}-${i}`, minHeight=0)
-            column padding=16 gap=10 width="100%" box-sizing="border-box"
+          ContentCard(seed=s.title, testId=`paper-band-${b.id}-${i}`, fill=false)
+            column padding=20 gap=10 width="100%" box-sizing="border-box"
               Story(s=s, kicker=true, listen=true, art=180)
       // two leads on a wide page stand side by side
       if b.module == "colead" and cols > 1
         row gap=24 width="100%" align-items="stretch"
           for s, i in b.items key=s.route
             column flex=1 min-width=0
-              CardFill(level=1, testId=`paper-band-${b.id}-${i}`, minHeight=0)
-                column padding=16 gap=10 width="100%" box-sizing="border-box" flex=1
+              ContentCard(seed=s.title, testId=`paper-band-${b.id}-${i}`, fill=true)
+                column padding=20 gap=10 width="100%" box-sizing="border-box" flex=1
                   Story(s=s, kicker=true, listen=true, art=260)
       // a column of a wide page is too narrow for a side-by-side pair: it stacks there
       if b.module == "pair" and b.side and cols == 1
-        row gap=12 width="100%" align-items="stretch" testId=`paper-band-${b.id}`
+        row gap=20 width="100%" align-items="stretch" testId=`paper-band-${b.id}`
           for s in b.items key=s.route
             column flex=1 min-width=0
               // cards in a row are as tall as the tallest, and each card's actions sit at its bottom, so they are in the same place
-              CardFill(level=1, testId=`paper-pair-${s.route}`, minHeight=0)
-                column padding=14 gap=8 width="100%" box-sizing="border-box" flex=1
+              ContentCard(seed=s.title, testId=`paper-pair-${s.route}`, fill=true)
+                column padding=18 gap=8 width="100%" box-sizing="border-box" flex=1
                   Story(s=s, kicker=true, listen=true, art=120)
       if b.module == "pair" and (b.side == false or cols > 1)
-        column gap=12 width="100%" testId=`paper-band-${b.id}`
+        column gap=24 width="100%" testId=`paper-band-${b.id}`
           for s in b.items key=s.route
-            Card(level=1, testId=`paper-pair-${s.route}`, minHeight=0)
-              column padding=16 gap=8 width="100%" box-sizing="border-box"
+            ContentCard(seed=s.title, testId=`paper-pair-${s.route}`, fill=false)
+              column padding=20 gap=8 width="100%" box-sizing="border-box"
                 Story(s=s, kicker=true, listen=true, art=(cols > 1 ? 160 : 180))
       if b.module == "cluster"
-        Card(level=1, testId=`paper-band-${b.id}`, minHeight=0)
-          column padding=16 gap=2 width="100%" box-sizing="border-box"
+        ContentCard(seed=b.items.map(s => s.title).join(" "), testId=`paper-band-${b.id}`, fill=false)
+          column padding=20 gap=2 width="100%" box-sizing="border-box"
             text sectionName(b.label) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted
             for s in b.items key=s.route
               FollowRow(s=s)
       if b.module == "briefs" or b.module == "opinion"
-        Card(level=1, testId=`paper-band-${b.id}`, minHeight=0)
-          column padding="14px 16px 4px 16px" width="100%" box-sizing="border-box"
+        ContentCard(seed=b.items.map(s => s.title).join(" "), testId=`paper-band-${b.id}`, fill=false)
+          column padding="18px 20px 10px 20px" width="100%" box-sizing="border-box"
             text sectionName(b.label) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted
             for s, i in b.items key=s.route
               BriefRow(s=s, kicker=(b.module == "briefs"), first=(i == 0))
       if b.module == "river"
-        Card(level=1, testId=`paper-band-${b.id}`, minHeight=0)
-          column padding="6px 16px 4px 16px" width="100%" box-sizing="border-box"
+        ContentCard(seed=b.items.map(s => s.title).join(" "), testId=`paper-band-${b.id}`, fill=false)
+          column padding="12px 20px 10px 20px" width="100%" box-sizing="border-box"
             button press=pickView(b.id.slice(6)) appearance="none" testId=`paper-more-${b.id.slice(6)}` width="100%"
               row align-items="center" justify-content="space-between" padding="10px 0 2px 0" width="100%" box-sizing="border-box"
                 text sectionName(b.label) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted

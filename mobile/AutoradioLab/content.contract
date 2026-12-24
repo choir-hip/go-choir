@@ -18,6 +18,7 @@
 use Theme from "@choir/autoradio"
 use ImportedDocInfo, ImportedSection, ImportedFind from "./imported-types.contract"
 use StackVp, Btn, ChipFace, ChoiceWord, PlainList, LineRow from "./ui.contract"
+use FieldWell from "./ground.contract"
 
 // A list under the actions: it scrolls inside the panel only when it is long (the page behind it never moves).
 component Capped
@@ -92,8 +93,9 @@ component DocExpanded
       if ctlPanel == "find"
         row gap=8 align-items="center" width="100%"
           column flex=1 min-width=0
-            input type="search" value=ldFindDraft input=ldEditFind submit=ldDoFind placeholder="Find in this document" aria-label="Find in this document" testId="doc-find"
-              enterkeyhint="search" min-width=0 font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+            FieldWell(seed="doc-find", tone="card")
+              input type="search" value=ldFindDraft input=ldEditFind submit=ldDoFind placeholder="Find in this document" aria-label="Find in this document" testId="doc-find" width="100%" box-sizing="border-box"
+                enterkeyhint="search" min-width=0 font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 16px" border-width=0 background-color="transparent"
           if ldFind != ""
             button press=ldClearFind testId="doc-find-clear" appearance="none" aria-label="Clear the search"
               ChipFace(label="Clear", selected=false)
@@ -170,8 +172,10 @@ component TextureExpanded
             ChipFace(label="Open link", selected=false)
       if ctlPanel == "link"
         row gap=8 align-items="center" width="100%"
-          input id="texture-link-url" value=edUrl input=edUrlChanged submit=edApplyLink aria-label="Link address" placeholder="https://" testId="texture-link-url"
-            min-width=0 flex=1 font-family=th.fontLabel font-size=16 color=th.fg min-height=44 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+          column flex=1 min-width=0
+            FieldWell(seed="texture-link-url", tone="card")
+              input id="texture-link-url" value=edUrl input=edUrlChanged submit=edApplyLink aria-label="Link address" placeholder="https://" testId="texture-link-url" width="100%" box-sizing="border-box"
+                min-width=0 font-family=th.fontLabel font-size=16 color=th.fg min-height=44 padding="10px 16px" border-width=0 background-color="transparent"
           button press=edApplyLink retainFocus=true testId="texture-link-apply" appearance="none" aria-label="Apply the link"
             ChipFace(label="Apply", selected=false)
 

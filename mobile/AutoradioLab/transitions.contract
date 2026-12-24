@@ -74,9 +74,9 @@ component SkeletonRows
       for i in lines key=i
         column gap=8 padding="14px 0" width="100%"
           animation=(th.reducedMotion ? "none" : `tSkel 1.2s ${i * 90}ms ease-in-out infinite`)
-          box height=12 width=`${40 + (i * 13) % 30}%` border-radius=2 background-color=th.paper2
-          box height=12 width=`${70 + (i * 7) % 25}%` border-radius=2 background-color=th.paper2
-          box height=10 width="90%" border-radius=2 background-color=th.paper2
+          box height=12 width=`${40 + (i * 13) % 30}%` background-color=th.paper2
+          box height=12 width=`${70 + (i * 7) % 25}%` background-color=th.paper2
+          box height=10 width="90%" background-color=th.paper2
 
 // A page's body shape while it opens: a title-sized bar and a few lines, no words (the page's real title is in the frame).
 component SkeletonBody
@@ -88,7 +88,7 @@ component SkeletonBody
     column testId=testId width="100%" gap=12 padding="8px 0" aria-hidden=true
       animation=(th.reducedMotion ? "none" : "tSkel 1.2s ease-in-out infinite")
       for w in [92, 98, 86, 95, 60] key=w
-        box height=14 width=`${w}%` border-radius=2 background-color=th.paper2
+        box height=14 width=`${w}%` background-color=th.paper2
 
 // One quiet line where a single value is on its way (an account line): same breathing as the rows.
 component SkeletonLine
@@ -97,4 +97,4 @@ component SkeletonLine
   props
     testId: string
   view
-    box testId=testId height=12 width="60%" border-radius=2 background-color=th.paper2 animation=(th.reducedMotion ? "none" : "tSkel 1.2s ease-in-out infinite")
+    box testId=testId height=12 width="60%" background-color=th.paper2 animation=(th.reducedMotion ? "none" : "tSkel 1.2s ease-in-out infinite")

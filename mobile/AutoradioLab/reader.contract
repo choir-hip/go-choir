@@ -21,6 +21,7 @@ use ClipRows from "./podcast-types.contract"
 use V2Block from "./texture-block-views.contract"   // K19 T4: the typed blocks of a v2 revision
 use FieldPaint from "./source-field-types.contract"
 use SourcePreview, SourceExpanded from "./source-field.contract"
+use Ground from "./ground.contract"
 
 // Citations drawn as atom pills in the Markdown experiment (no control reaches it now). Atom styles are literals, not tokens.
 atom citation link="cite:" color="light-dark(#7a0a57, #ff9bd6)" padding-inline="3px"
@@ -35,9 +36,9 @@ fn tint(c: string, a: string): string = c.length == 7 ? `${c}${a}` : c
 fn ckey(address: string, anchor: string): string = `${address}|${anchor}`
 fn clip(s: string, n: number): string = s.length > n ? `${s.slice(0, n)}…` : s
 
-// A source field's paint from the resource list `rpaint`, keyed by "<address>|<anchor>" in `openCites` order; an empty paint (no path or box, so no sharp rectangle) before it answers.
+// A source field's paint from the resource list `rpaint`, keyed by "<address>|<anchor>" in `openCites` order; an empty paint (no seed, so nothing is drawn) before it answers.
 fn paintAt(paints: FieldPaint[], open: string[], address: string, anchor: string): FieldPaint =
-  match paints.at(open.indexOf(ckey(address, anchor))) { case some(p) => p, case none => FieldPaint(path="", tallPath="", underPath="", tallUnderPath="", filterId="", haloFilterId="", washId="", bloomId="", seed=1, dispScale=2, blur=1.2, haloBlur=2.4, undercoat="#241A1B", body="#241A1B", halo="#241A1B", band="#241A1B", washCx="36%", washCy="28%", bloomCx="70%", bloomCy="74%") }
+  match paints.at(open.indexOf(ckey(address, anchor))) { case some(p) => p, case none => FieldPaint(seed="", undercoat="#241A1B", body="#241A1B", halo="#241A1B", band="#241A1B") }
 
 // The zero document, and the lookup that gives each Reader window its own document by address.
 fn blankReaderDoc(): ReaderDoc = ReaderDoc(address="", status="", message="", title="", kicker="", dek="", byline="", meta="", kind="", disclosure="", blocks=[], cites=[], sources=[], versions=[], related=[], refs=[], revision=0, latest=0, newer=false, historical=false, revising=false, revisingNote="", trajectory="", permalink="", plain="", textBlocks=0, markdown="", editable=false, source="", docId="", imageUrl="", imageAlt="", imageCredit="", pictures=[])
@@ -132,25 +133,28 @@ component BlockView
             contextmenu=aimAt(address, b.id, clip(b.text, 64))
             Runs(runs=b.runs, address=address, size=size, weight=400, lh=lh, hi=hi, italic=false)
       if b.kind == "quote"
-        row gap=14 width="100%" margin-bottom=remv(0.9) margin-left=remv((b.depth - 1) * 1.0) padding="10px 14px" box-sizing="border-box" border-radius=th.radiusControl background-color=th.paper2
+        row gap=14 width="100%" margin-bottom=remv(0.9) margin-left=remv((b.depth - 1) * 1.0) padding="16px 20px" box-sizing="border-box" position="relative" z-index=0
+          Ground(seed=b.text, tone="card")
           if th.fieldMode == "color-field"
             box width=3 align-self="stretch" background-image=th.fieldQuoteBar pointer-events="none" aria-hidden=true
           text testId=`reader-block-${b.id}` flex=1 min-width=0 font-family=th.fontText font-size=remv(size) line-height=lh overflow-wrap="anywhere" color=th.fg
             contextmenu=aimAt(address, b.id, clip(b.text, 64))
             Runs(runs=b.runs, address=address, size=size, weight=400, lh=lh, hi=hi, italic=true)
       if b.kind == "code"
-        column width="100%" margin-bottom=remv(0.9) border-radius=th.radiusControl background-color=th.paper2 box-sizing="border-box"
-          text b.text testId=`reader-block-${b.id}` white-space="pre-wrap" overflow-wrap="anywhere" min-width=0 font-family=th.fontMono font-size=remv(size * 0.85) line-height=1.5 color=th.fg padding=12
+        column width="100%" margin-bottom=remv(0.9) box-sizing="border-box" position="relative" z-index=0
+          Ground(seed=b.text, tone="card")
+          text b.text testId=`reader-block-${b.id}` white-space="pre-wrap" overflow-wrap="anywhere" min-width=0 font-family=th.fontMono font-size=remv(size * 0.85) line-height=1.5 color=th.fg padding="16px 20px"
       if b.kind == "rule"
         text "·    ·    ·" aria-hidden=true width="100%" text-align="center" font-family=th.fontText font-size=remv(size) color=th.muted margin-top=remv(0.6) margin-bottom=remv(1.1)
       if b.kind == "table"
         column width="100%" margin-bottom=remv(1.1) testId=`reader-block-${b.id}` box-sizing="border-box"
           column width="100%" box-sizing="border-box"
             for r in b.rows key=r.id
-              row width="100%"
+              row width="100%" position="relative" z-index=0
+                if r.cells.filter(x => x.header).length == r.cells.length
+                  Ground(seed=r.id, tone="card")
                 for cell in r.cells key=cell.id
                   column flex=1 min-width=0 padding="10px 12px"
-                    background-color=(cell.header ? th.paper2 : "")
                     text
                       Runs(runs=cell.runs, address=address, size=(size * 0.88), weight=(cell.header ? 700 : 400), lh=1.4, hi=(0 - 1), italic=false)
       if b.kind == "v2"
@@ -213,12 +217,11 @@ component WebLayer
     deskOn: bool
   view
     column testId="reader-web" position="absolute" left=0 right=0 top=0 bottom=(deskOn ? "0px" : `calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + ${ctlClear}px)`) z-index=8
-      background-color=th.paper box-shadow=th.shadow2 border-bottom-left-radius=(deskOn ? 0 : th.radiusCard) border-bottom-right-radius=(deskOn ? 0 : th.radiusCard)
       padding-top=(deskOn ? "0px" : "env(safe-area-inset-top)") box-sizing="border-box"
-      overflow="hidden"
       animation=(th.reducedMotion ? `sourceFade ${th.motionEnterMs}ms ease-out both` : `sourceGrow ${th.motionEnterMs * 2}ms ease-out both`)
+      Ground(seed=webUrl, tone="paper")
       if inBrowser
-        row testId="reader-web-toolbar" width="100%" height=44 align-items="center" gap=8 padding="0px 10px" box-sizing="border-box" background-color=th.paper2
+        row testId="reader-web-toolbar" width="100%" height=44 align-items="center" gap=8 padding="0px 16px" box-sizing="border-box"
           text (webHost != "" ? webHost : webUrl) flex=1 min-width=0 line-clamp=1 font-family=th.fontLabel font-size="-exact-footnote" color=th.muted aria-label=webUrl
           button press=openWebTab(webUrl) testId="reader-web-open-external" appearance="none" height=44 aria-label="Open in new tab"
             text "Open in new tab" font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent
@@ -359,7 +362,8 @@ component PictureRow
   view
     button press=openLink(p.sourceUrl, p.host) testId=`reader-picture-${p.key}` appearance="none" width="100%" disabled=(p.sourceUrl == "")
       column gap=4 width="100%" align-items="flex-start" padding="9px 0"
-        box width="100%" height=180 overflow="hidden" background-color=th.paper2
+        box width="100%" height=180 position="relative" z-index=0
+          Ground(seed=p.url, tone="card")
           image p.url width="100%" height=180 object-fit="cover" aria-label=p.alt
         if p.caption != ""
           text p.caption font-family=th.fontText font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left" line-clamp=2
@@ -405,7 +409,8 @@ component ReaderHead
       // the story's artwork, as the server attached it, with its credit ("Photo: <creator> · <license>" or "AI illustration"); nothing is drawn when the story has no image
       if doc.imageUrl != ""
         column gap=4 width="100%" align-items="flex-start" margin-top=remv(0.6) testId="reader-image"
-          box width="100%" height=220 overflow="hidden" background-color=th.paper2
+          box width="100%" height=220 position="relative" z-index=0
+            Ground(seed=doc.imageUrl, tone="card")
             image doc.imageUrl width="100%" height=220 object-fit="cover" aria-label=doc.imageAlt
           if doc.imageCredit != ""
             text doc.imageCredit testId="reader-image-credit" font-family=th.fontLabel font-size="-exact-caption1" line-height=1.3 color=th.muted
@@ -568,10 +573,8 @@ component ReaderBody
       // the desk is writing a new version: this overlay sits above the scroller (outside its native content inset), so it uses the document's inset
       if doc.revising
         row testId="reader-revising" position="absolute" left=16 right=16 top="calc(env(safe-area-inset-top) + 8px)" z-index=5
-          align-items="center" gap=10 padding="10px 14px" box-sizing="border-box" border-radius=th.radiusCard
-          backgroundMaterial=(th.material2 == "glass" ? "glass" : "none")
-          background-color=(th.material2 == "glass" ? "transparent" : th.paper)
-          box-shadow=th.shadow2
+          align-items="center" gap=10 padding="12px 18px" box-sizing="border-box"
+          Ground(seed=doc.revisingNote, tone="card")
           progress aria-label="Revising" width=20 height=20 color=th.accent
           column flex=1 min-width=0
             text "Revising" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
@@ -581,8 +584,8 @@ component ReaderBody
       // the prompt is aimed at this document or one block of it
       if raim.address == address
         row testId="reader-aim" position="absolute" left=16 right=16 bottom="calc(env(safe-area-inset-bottom) + 8px + 56px + 10px)" z-index=6
-          align-items="center" gap=8 padding="8px 8px 8px 14px" box-sizing="border-box" border-radius=th.radiusCard
-          background-color=th.paper2 box-shadow=th.shadow2
+          align-items="center" gap=8 padding="10px 12px 10px 18px" box-sizing="border-box"
+          Ground(seed=(raim.blockId == "" ? raim.address : raim.label), tone="card")
           text (raim.blockId == "" ? "Asking about this document" : `Asking about “${raim.label}”`) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg flex=1 min-width=0 line-clamp=1
           button press=clearAim testId="reader-aim-clear" appearance="none" aria-label="Clear" width=32 height=32
             image "symbol:close" color=th.muted
@@ -620,7 +623,7 @@ component ReaderMessage
       if busy
         column gap=12 width="100%" margin-top=12 testId="reader-loading"
           for w, i in bars key=w
-            box height=14 border-radius=th.radiusControl background-color=th.paper2 width=`${floor(w * 100)}%`
+            box height=14 background-color=th.paper2 width=`${floor(w * 100)}%`
               animation=(still ? "none" : `readerEmerge ${th.motionEnterMs}ms ${th.staggerMs * (i + 1)}ms ease-out both`)
       if message != ""
         text message testId="reader-message" font-family=th.fontText font-size="-exact-body" line-height=1.4 color=th.muted

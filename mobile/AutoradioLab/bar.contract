@@ -31,6 +31,7 @@ use StackVp from "./ui.contract"
 use ContentRow from "./content.contract"
 use SignedOutBanner from "./signedout.contract"
 use tRiseInOf, tRiseOutOf, tOut from "./transitions.contract"
+use Ground, FieldGround from "./ground.contract"
 
 keyframes barPulse
   50% scale=1.16 opacity=0.5
@@ -173,9 +174,10 @@ component BarShell
   derive enter = tRiseInOf(still)
   derive leave = tRiseOutOf(still)
   derive panelH = vp.height * 0.62
+  derive lensGlass = th.lensStyle != "B" and inBrowser == false
   view
     column testId="bar-stack" position="absolute" left=0 right=0 bottom=0 z-index=20
-      padding-left=10 padding-right=10 padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" gap=8 pointer-events="none"
+      padding-left=10 padding-right=10 padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" gap=16 pointer-events="none"
       // full-screen reading: the stack slides down and fades (a plain change under Reduce Motion), takes no taps and is out of the accessibility tree; it stays mounted so the Simplex anchor keeps its slot
       opacity=(readingFullOn ? 0 : 1) translate=(readingFullOn ? "0px 96px" : "0px 0px") inert=readingFullOn aria-hidden=readingFullOn
       transition=(still ? "none" : `opacity ${th.motionEnterMs}ms ease, translate ${th.motionEnterMs}ms cubic-bezier(0.16, 1, 0.3, 1)`)
@@ -190,22 +192,24 @@ component BarShell
         MinimizedDock()
       // the lens: floating Liquid Glass dock over the full-bleed scrolling page.
       // Uniform four-corner radius keeps Exact's iOS cornerConfiguration active on the native glass (zero corner triangles).
-      column testId="bar" resize=barSized position="relative" width="100%" box-sizing="border-box" gap=4 pointer-events="auto"
-        padding="8px 12px 8px 12px"
-        border-radius=(th.radiusCard * 1.9)
-        backgroundMaterial=(th.lensStyle == "B" or inBrowser ? "none" : (th.lensStyle == "C" ? "glass-clear" : "glass"))
+      column testId="bar" resize=barSized position="relative" z-index=0 width="100%" box-sizing="border-box" gap=4 pointer-events="auto"
+        padding="10px 14px 10px 14px"
+        border-radius=(lensGlass ? th.radiusCard * 1.9 : 0)
+        backgroundMaterial=(lensGlass ? (th.lensStyle == "C" ? "glass-clear" : "glass") : "none")
         background-color="transparent"
-        box-shadow=(th.fieldMode == "color-field" ? th.shadow2 : (th.scheme == "dark" ? "0 12px 32px rgba(0,0,0,0.42)" : "0 10px 28px rgba(14,38,64,0.12)"))
-        // an optional wash of the page colour inside the lens (theme data: th.lensWash, 0 for the native glass and nonzero for a theme
-        // that explicitly asks for one, such as style B), so the controls stay legible without frosting the native glass
-        box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=(th.radiusCard * 1.9)
-          background-color=th.paper opacity=(inBrowser ? 1 : th.lensWash) background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none")
-        // the state's tint
-        box position="absolute" inset=0 pointer-events="none" border-radius=(th.radiusCard * 1.9)
-          background-color=tint opacity=tintOn
-          transition=`opacity ${th.motionFastMs * calm}ms ease, background-color ${th.motionFastMs * calm}ms ease`
+        // native glass: an optional wash of the page colour inside the lens (theme data: th.lensWash). Everywhere else the lens is a paper field.
+        if lensGlass
+          box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=(th.radiusCard * 1.9) background-color=th.paper opacity=th.lensWash
+        else
+          Ground(seed="bar", tone="paper")
+        // the state's tint, on the same contour as the lens
+        box position="absolute" inset=0 pointer-events="none" z-index=-1 opacity=tintOn transition=`opacity ${th.motionFastMs * calm}ms ease`
+          if lensGlass
+            box position="absolute" inset=0 border-radius=(th.radiusCard * 1.9) background-color=tint
+          else
+            FieldGround(seed="bar", body=tint, halo=tint, under=tint, underWarm=tint, live=true)
         // oxidized verdigris radiance blooming from the left Simplex along the dock edge during listening or thinking (Color Field; scales with stateBloom and drops to 0 under Reduce Motion)
-        box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=(th.radiusCard * 1.9)
+        box position="absolute" inset=0 pointer-events="none" z-index=-1 border-radius=(lensGlass ? th.radiusCard * 1.9 : 0)
           background-image=(th.fieldMode == "color-field" ? th.fieldDockGlow : "none")
           opacity=((th.fieldMode == "color-field" and (simplexMode == "listening" or simplexMode == "thinking") and th.fieldStateBloom > 0) ? min(1, th.fieldStateBloom * 4.5) : 0)
           transition=(still ? "none" : `opacity ${th.motionFastMs}ms ease`)

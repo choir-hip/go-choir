@@ -20,7 +20,20 @@ component Ground
   view
     FieldGround(seed=seed, body=body, halo=(tone == "accent" ? th.accent : (tones.halo == "" ? body : tones.halo)),
       under=(tones.glow == "" ? body : (tone == "card" ? tones.glow : tones.deep)),
-      underWarm=(tones.glow == "" ? body : (tone == "accent" ? tones.deep : (tone == "card" ? tones.glowWarm : tones.deepWarm))))
+      underWarm=(tones.glow == "" ? body : (tone == "accent" ? tones.deep : (tone == "card" ? tones.glowWarm : tones.deepWarm))), live=true)
+
+// A text input's surface: the field, and the input (transparent, its own padding) on it.
+component FieldWell
+  props
+    seed: string
+    tone: string
+  slot
+  view
+    column width="100%" min-width=0 box-sizing="border-box" position="relative" z-index=0
+      Ground(seed=seed, tone=tone)
+      children
+
+// The coats themselves, in colours the caller gives. `live` false keeps the first contour and stretches it (a surface resized on every pointer move).
 
 component FieldGround
   inject
@@ -32,12 +45,13 @@ component FieldGround
     halo: string
     under: string
     underWarm: string
+    live: bool
   state w = 0
   state h = 0
   action sized(nw: number, nh: number)
     w = ceil(nw / 4) * 4
     h = ceil(nh / 4) * 4
-    if nw > 0 and nh > 0
+    if nw > 0 and nh > 0 and (live or grounds.filter(g => g.seed == seed).length == 0)
       groundAsk(`${seed}|${ceil(nw / 4) * 4}x${ceil(nh / 4) * 4}`)
   // The contour at this size; while a new size is asked for, the last one of the same content, stretched.
   derive exact = grounds.filter(g => g.key == `${seed}|${w}x${h}`).slice(0, 1)

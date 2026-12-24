@@ -3,6 +3,7 @@
 // Reduce Motion cross-fades. testId: reading-heading, reading-heading-title.
 use Theme from "@choir/autoradio"
 use tRiseInOf, tRiseOutOf from "./transitions.contract"
+use Ground from "./ground.contract"
 
 component ReadingChrome
   inject
@@ -16,7 +17,6 @@ component ReadingChrome
     if readingRevealOn
       row testId="reading-heading" position="absolute" left=0 right=0 top=0 z-index=8 pointer-events="none" align-items="center"
         padding="calc(env(safe-area-inset-top) + 8px) 20px 10px 20px" box-sizing="border-box"
-        backgroundMaterial=(th.material2 == "glass" ? "glass" : "none")
-        background-color=(th.material2 == "glass" ? "transparent" : th.paper)
-        box-shadow=th.shadow2 animation=enter -exact-exit-animation=leave
+        animation=enter -exact-exit-animation=leave
+        Ground(seed=readingTitle, tone="paper")
         text readingTitle testId="reading-heading-title" font-family=th.fontHead font-size="-exact-headline" font-weight=700 color=th.fg line-clamp=1 flex=1 min-width=0

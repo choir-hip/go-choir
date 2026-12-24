@@ -27,7 +27,7 @@ component RothkoField
   view
     view testId=testId position="relative" z-index=0 width="100%" box-sizing="border-box" break-inside="avoid" padding=pad height=(fill ? "100%" : "auto")
       if paint.seed != ""
-        FieldGround(seed=paint.seed, body=paint.body, halo=paint.halo, under=paint.undercoat, underWarm=paint.undercoat)
+        FieldGround(seed=paint.seed, body=paint.body, halo=paint.halo, under=paint.undercoat, underWarm=paint.undercoat, live=true)
       column width="100%" position="relative" gap=8
         children
 
