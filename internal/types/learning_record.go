@@ -79,7 +79,20 @@ type LearningOutcome struct {
 	NaturalOrigins          int      `json:"natural_origins,omitempty"`
 	ResultCaptureIDs        []string `json:"result_capture_ids,omitempty"`
 	StoryDoc                string   `json:"story_doc,omitempty"`
-	Error                   string   `json:"error,omitempty"`
+	// Final and Supported are set on a Research use outcome: the consumed
+	// Report closed its round, and Research's own packet held a claim.
+	Final     bool   `json:"final,omitempty"`
+	Supported bool   `json:"supported,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// ConsumedReport is one Research Report a Texture turn consumed: its frame
+// showed the record and the turn's commit advanced the read cursor past it.
+// Used says whether the turn's Write newly cited a source the record brought.
+type ConsumedReport struct {
+	RecordID string `json:"record_id"`
+	Final    bool   `json:"final,omitempty"`
+	Used     bool   `json:"used"`
 }
 
 // CorroborationAttempt is the durable at-most-once entitlement for one host

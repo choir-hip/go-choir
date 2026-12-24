@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -45,6 +46,8 @@ type CaptureSource interface {
 
 // Source is one source the frame shows under a record, by handle.
 type Source struct {
+	// RecordID is the inbox record that brought the source.
+	RecordID  string `json:"record_id,omitempty"`
 	Handle    string `json:"handle"`
 	URL       string `json:"url,omitempty"`
 	CaptureID string `json:"capture_id,omitempty"`
@@ -92,6 +95,8 @@ type Result struct {
 	Entities []texturedoc.SourceEntity
 	Dropped  []DroppedCitation
 	Ops      int
+	// UsedRecords are the frame records whose sources this Write newly cites.
+	UsedRecords []string
 }
 
 // plan parses the script and lays its new blocks over base: the part of a
@@ -161,7 +166,7 @@ func Apply(ctx context.Context, in Input) (Result, error) {
 	if strings.TrimSpace(doc.Schema) == "" {
 		doc.Schema = texturedoc.SchemaV1
 	}
-	return Result{Doc: doc, Entities: w.usedEntities(doc), Dropped: w.dropped, Ops: len(ops)}, nil
+	return Result{Doc: doc, Entities: w.usedEntities(doc), Dropped: w.dropped, Ops: len(ops), UsedRecords: w.usedRecords(doc.Doc)}, nil
 }
 
 type writer struct {
@@ -180,18 +185,30 @@ type writer struct {
 	seq      int
 	dropped  []DroppedCitation
 	captures map[string]Capture
+	// cited is every source the base document already cites, and credit the
+	// frame records each newly cited source_ref came from, by its id.
+	cited  map[string]bool
+	credit map[string][]string
 	// lines is the script line each built block came from, by block id.
 	lines map[string]int
 }
 
 func (w *writer) indexBase() {
 	w.existing = map[string][]texturedoc.Node{}
+	w.cited, w.credit = map[string]bool{}, map[string][]string{}
 	var walk func(texturedoc.Node)
 	walk = func(n texturedoc.Node) {
 		if id := nodeID(n); id != "" {
 			w.ids[id] = true
 		}
 		if n.Type == "source_ref" {
+			e := w.entities[stringAttr(n, "source_entity_id")]
+			ref, _ := RefOf(n)
+			for _, id := range []string{ref.Doc, e.Target.ID, e.Target.URI} {
+				if id != "" {
+					w.cited[sourceKey(id)] = true
+				}
+			}
 			key := tokenKey(tokenOf(n))
 			w.existing[key] = append(w.existing[key], n)
 		}
@@ -900,8 +917,10 @@ func (w *writer) citation(t Token) (texturedoc.Node, bool) {
 	}
 	key, label := t.Handle, t.Handle
 	sourceTitle, sourceURL := "", ""
+	// named is the frame source the token means, when it means one.
+	var named Source
 	if src, ok := w.in.Handles[t.Handle]; ok {
-		key = src.Key()
+		named, key = src, src.Key()
 		label = t.Handle + " (" + key + ")"
 		sourceTitle, sourceURL = strings.TrimSpace(src.Title), strings.TrimSpace(src.URL)
 	} else if frameHandleRE.MatchString(t.Handle) {
@@ -911,7 +930,7 @@ func (w *writer) citation(t Token) (texturedoc.Node, bool) {
 	capture, err := w.capture(key)
 	if errors.Is(err, ErrNotCaptured) {
 		if src, ok := w.frameSourceByCaptureKey(key); ok {
-			key = src.Key()
+			named, key = src, src.Key()
 			sourceTitle = firstNonEmpty(sourceTitle, strings.TrimSpace(src.Title))
 			sourceURL = firstNonEmpty(sourceURL, strings.TrimSpace(src.URL))
 			capture, err = w.capture(key)
@@ -953,7 +972,55 @@ func (w *writer) citation(t Token) (texturedoc.Node, bool) {
 	if tier != "" {
 		attrs[tierAttr] = tier
 	}
+	if !w.cited[sourceKey(capture.Doc)] && (capture.URL == "" || !w.cited[sourceKey(capture.URL)]) {
+		w.credit[attrs["id"].(string)] = w.recordsOf(named, key)
+	}
 	return texturedoc.Node{Type: "source_ref", Attrs: attrs}, true
+}
+
+// sourceKey is how two namings of one source compare: a web URL with its
+// scheme and host in lower case and no fragment or closing slash, anything
+// else (a capture id) as written.
+func sourceKey(id string) string {
+	id = strings.TrimSpace(id)
+	u, err := url.Parse(id)
+	if err != nil || u.Host == "" {
+		return id
+	}
+	u.Scheme, u.Host, u.Fragment = strings.ToLower(u.Scheme), strings.ToLower(u.Host), ""
+	return strings.TrimRight(u.String(), "/")
+}
+
+// recordsOf is the frame records that brought a cited source: named is the
+// frame source the token meant (its capture id and URL both count), else key
+// is the capture id or URL as written. Every record that brought it counts.
+func (w *writer) recordsOf(named Source, key string) []string {
+	want := map[string]bool{}
+	for _, id := range []string{named.CaptureID, named.URL} {
+		if id != "" {
+			want[sourceKey(id)] = true
+		}
+	}
+	if len(want) == 0 {
+		want[sourceKey(key)] = true
+	}
+	var out []string
+	for _, src := range w.in.Handles {
+		if src.RecordID != "" && (want[sourceKey(src.CaptureID)] || want[sourceKey(src.URL)]) {
+			out = append(out, src.RecordID)
+		}
+	}
+	return out
+}
+
+// usedRecords is the records credited by the citations doc actually holds.
+func (w *writer) usedRecords(doc texturedoc.Node) []string {
+	var out []string
+	for _, r := range sourceRefs(doc) {
+		out = append(out, w.credit[stringAttr(r, "id")]...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // quoteRefusal explains a quote that matched no block: a cross-block

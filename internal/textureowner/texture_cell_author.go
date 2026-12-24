@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +71,14 @@ func (h *Handler) CommitCellTextureAuthor(ctx context.Context, rec *types.RunRec
 		h.recordCellAuthorReceipt(ctx, rec, revisionIdentity, receipt)
 	} else {
 		receipt = replayedReceipt(receipt)
+	}
+	// What the turn did with the Research Reports it consumed, recorded at
+	// its commit point; a replay repeats it under the same record ids.
+	var consumed struct {
+		Reports []types.ConsumedReport `json:"research_reports"`
+	}
+	if json.Unmarshal([]byte(receipt), &consumed) == nil && len(consumed.Reports) > 0 {
+		h.Core.RecordResearchUse(ctx, rec.OwnerID, strings.TrimSpace(rec.ComputerID), textureTurnDocID(rec), consumed.Reports)
 	}
 	// The backstop runs on a replay too: an Idle turn whose request close
 	// failed after the turn committed closes it on the retry.
@@ -188,6 +197,11 @@ func (h *Handler) commitTextureTurn(ctx context.Context, rec *types.RunRecord, t
 	if turn.Write == nil && turn.Done == "" && turn.Wait == "" && len(turn.Rejects) == 0 && turn.Idle == "" {
 		return "", fmt.Errorf("texture cell author: the turn has no Write, Done, Wait or Reject")
 	}
+	// A consumed Report is used only if this turn's Write cites what it
+	// brought (commitTextureWrite).
+	for i := range turn.Reports {
+		turn.Reports[i].Used = false
+	}
 	computerID := strings.TrimSpace(rec.ComputerID)
 	mutation, err := h.Store.GetAgentMutationByRun(ctx, rec.OwnerID, agentMutationComputerID(rec), rec.RunID)
 	if err != nil {
@@ -272,7 +286,7 @@ func (h *Handler) commitTextureTurn(ctx context.Context, rec *types.RunRecord, t
 		out, _ := json.Marshal(map[string]any{
 			"turn": string(result.TextureTurn.Outcome), "doc_id": docID, "head_revision_id": result.TextureTurn.HeadRevisionID,
 			"command_id": result.Receipt.CommandID, "replay": result.Replay, "done": turn.Done != "",
-			"inbox_records": sentRecords(result),
+			"inbox_records": sentRecords(result), "research_reports": turn.Reports,
 		})
 		return string(out), nil
 	}
@@ -330,6 +344,9 @@ func (h *Handler) commitTextureWrite(ctx context.Context, rec *types.RunRecord, 
 		return "", fmt.Errorf("choir.Write refused, nothing committed: %s", refusal)
 	}
 	result, projection, bodyDoc, entities, content := v.Result, v.Projection, v.BodyDoc, v.SourceEntities, v.Content
+	for i, r := range turn.Reports {
+		turn.Reports[i].Used = slices.Contains(result.UsedRecords, r.RecordID)
+	}
 	// After the Write's own checks, so a script error is named first: a
 	// Write that leaves the owner's request open names its next actor, or
 	// nothing commits (texture_next_actor.go).
@@ -348,6 +365,9 @@ func (h *Handler) commitTextureWrite(ctx context.Context, rec *types.RunRecord, 
 		meta = map[string]any{}
 	}
 	meta["texture_write_why"] = strings.TrimSpace(turn.Write.Why)
+	if len(turn.Reports) > 0 {
+		meta["texture_research_reports"] = turn.Reports
+	}
 	if p := turn.Write.PSupported; p != nil {
 		// The Write's self-score; the turn's transaction copies it onto
 		// each new citation's check memo (icrl-calibration-experiment).
@@ -496,7 +516,7 @@ func (h *Handler) commitTextureWrite(ctx context.Context, rec *types.RunRecord, 
 		"dropped_citations": len(result.Dropped), "done": turn.Done != "",
 		// The records the turn sent, each with the round it opened: the
 		// runtime logs a story's Casts to research from them.
-		"inbox_records": sent,
+		"inbox_records": sent, "research_reports": turn.Reports,
 	}
 	if publishHeld != "" {
 		committed["publish_held"] = "not published: " + publishHeld

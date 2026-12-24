@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
@@ -91,6 +92,16 @@ func foldTextureDispatch(intents []yaegikernel.StagedIntent, scope ReductionScop
 		turn.InboxRecords = inboxRecords
 	}
 	turn.InboxCursor = records.cursorAdvance()
+	// The Research Reports this turn consumes: the ones the cursor passes.
+	// The host names them; whatever the turn arrived with is replaced.
+	turn.Reports = nil
+	if turn.InboxCursor != nil {
+		for _, r := range records.view {
+			if r.Report != nil && deskmanifest.IsResearchInbox(r.From) {
+				turn.Reports = append(turn.Reports, types.ConsumedReport{RecordID: r.RecordID, Final: r.Final})
+			}
+		}
+	}
 	if handles := texturewrite.Handles(texturewrite.RecordsFrom(textureRecordInputs(records.view))); len(handles) > 0 {
 		turn.Handles = handles
 	}

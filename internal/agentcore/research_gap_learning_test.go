@@ -27,6 +27,8 @@ import (
 //   - F6 the note carries a title, gap, claim or source;
 //   - F7 a resumed activation repeats an unchanged note;
 //   - F8 the summary is lost on a restart (cold fold).
+//
+// What decides the posterior is Texture's use (research_use_learning_test.go).
 
 const (
 	gapOwner       = "owner-gap-posterior"
@@ -66,7 +68,14 @@ func gapHistory(t *testing.T, rt *Runtime, n int, packet string) {
 		castID := fmt.Sprintf("cast-h%d", i)
 		gapCast(t, rt, "doc-h", castID)
 		rt.recordResearchOutcome(context.Background(), gapOwner, rt.cfg.ComputerID, "doc-h", "run-res", castID, packet, true, fmt.Sprintf("report-h%d", i))
+		// Texture used the supported ones and left the empty ones.
+		gapUse(rt, "doc-h", fmt.Sprintf("report-h%d", i), packet == gapSupportedPacket)
 	}
+}
+
+// gapUse records what Texture did with a final Report.
+func gapUse(rt *Runtime, doc, recordID string, used bool) {
+	rt.RecordResearchUse(context.Background(), gapOwner, rt.cfg.ComputerID, doc, []types.ConsumedReport{{RecordID: recordID, Final: true, Used: used}})
 }
 
 type gapSummary struct {
@@ -167,6 +176,7 @@ func TestResearchGapCountsOneCastAcrossItsReports(t *testing.T) {
 	}
 	rt.recordResearchOutcome(ctx, gapOwner, rt.cfg.ComputerID, "doc-1", "run-res", "cast-1", gapSupportedPacket, false, "report-b")
 	rt.recordResearchOutcome(ctx, gapOwner, rt.cfg.ComputerID, "doc-1", "run-res", "cast-1", gapSupportedPacket, true, "report-c")
+	gapUse(rt, "doc-1", "report-c", true)
 	got = gapSummaryFromAPI(t, rt)
 	if got.Total != 1 || got.Supported != 1 || got.Wasted != 0 || got.TotalNewClaims != 1 || got.TotalNewOrigins != 1 || got.BrierScore != 0.25 {
 		t.Fatalf("one cast, three reports: %+v", got)
@@ -245,6 +255,7 @@ func TestResearchGapTrackRecordReachesTextureAndResearchRunsOnly(t *testing.T) {
 		castID := fmt.Sprintf("cast-w%d", i)
 		gapCast(t, rt, "doc-w", castID)
 		rt.recordResearchOutcome(context.Background(), gapOwner, rt.cfg.ComputerID, "doc-w", "run-res", castID, gapWastedPacket, true, "report-"+castID)
+		gapUse(rt, "doc-w", "report-"+castID, false)
 	}
 	texture := gapRunNotes(t, rt, model, agentprofile.Texture, "texture:doc-2")
 	research := gapRunNotes(t, rt, model, agentprofile.Research, "research:doc-2")
@@ -252,7 +263,7 @@ func TestResearchGapTrackRecordReachesTextureAndResearchRunsOnly(t *testing.T) {
 		t.Fatalf("notes: texture %q research %q, want one each", texture, research)
 	}
 	for desk, note := range map[string]string{"texture": texture[0], "research": research[0]} {
-		for _, want := range []string{"4/6", "2 wasted", "0.67 new claims", "0.67 new independent origins"} {
+		for _, want := range []string{"4/6", "0 it called supported went unused", "0.67 new claims", "0.67 new independent origins"} {
 			if !strings.Contains(note, want) {
 				t.Fatalf("%s note lacks %q: %q", desk, want, note)
 			}
@@ -305,6 +316,7 @@ func TestResearchGapTrackRecordIsALateTurnAppendedOncePerChange(t *testing.T) {
 	}
 	gapCast(t, rt, "doc-n", "cast-n")
 	rt.recordResearchOutcome(context.Background(), gapOwner, rt.cfg.ComputerID, "doc-n", "run-res", "cast-n", gapWastedPacket, true, "report-n")
+	gapUse(rt, "doc-n", "report-n", false)
 	if changed, _ := rt.researchTrackRecordInjector(run, history)(false); len(changed) != 1 {
 		t.Fatal("a changed record was not appended on resume")
 	}
