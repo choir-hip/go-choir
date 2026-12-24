@@ -44,7 +44,7 @@ members Autoradio
     let rx = paperAxisRawX + dx
     let ry = paperAxisRawY + dy
     if paperAxisLocked
-      let next = axisPanDx(paperAxis, paperViewIds.length, rx, max(vp.width, 1))
+      let next = axisPanDx(paperAxis, paperViewIds.length, rx, topPaneW)
       paperAxisRawX = rx
       paperAxisRawY = ry
       paperAxisDx = next
@@ -52,12 +52,12 @@ members Autoradio
       paperAxisRawX = rx
       paperAxisRawY = ry
       if axisLocks(false, rx, ry)
-        let locked = axisPanDx(paperAxis, paperViewIds.length, rx, max(vp.width, 1))
+        let locked = axisPanDx(paperAxis, paperViewIds.length, rx, topPaneW)
         paperAxisLocked = true
         paperAxisDragging = true
         paperAxisDx = locked
   action paperAxisRelease(vx: number, vy: number)
-    let next = axisStep(paperAxis, paperViewIds.length, paperAxisDx, vx, max(vp.width, 1))
+    let next = axisStep(paperAxis, paperViewIds.length, paperAxisDx, vx, topPaneW)
     paperAxisJump(next)
   // Switch the paper's view (the river's section link): the axis lands on the view's index; the list the article stack and the player read is the new view's (pfront.routes, PaperCurrentList).
   action pickView(v: string)

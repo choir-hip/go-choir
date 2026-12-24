@@ -14,7 +14,7 @@ use Theme, ReaderDoc, ReaderBlock, ReaderRun, ReaderCite, ReaderRef, ReaderPictu
 use ReaderAimInfo, ReaderFollowInfo from "./reader-types.contract"
 use PaperFront from "./paper-types.contract"
 use PageScroll, Card, Layer, Btn, BarClear, Breath from "./ui.contract"
-use GzhelAxis, AxisView from "./axis.contract"
+use GzhelAxis, AxisView, axisClipTitle from "./axis.contract"
 use UnfoldBar from "./unfold.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
 use ClipRows from "./podcast-types.contract"
@@ -480,11 +480,6 @@ component ReaderBody
     pg: PageList
     raim: ReaderAimInfo
     pfront: PaperFront
-    readerInPaper: bool
-    readerIdx: number
-    readerCount: number
-    readerPrevLabel: string
-    readerNextLabel: string
     readerAxisDx: number
     readerAxisDragging: bool
     readerAxisLocked: bool
@@ -526,10 +521,17 @@ component ReaderBody
   // State 1 Rothko field centers at 80% text width on wide panes (>= 520px) and 100% on phone/narrow; never from viewport on the desk.
   derive wideField = paneW >= 520
   derive sheetOn = sheet != "" and sheetFor == address
+  // This page's own place in the paper's list, from its own address: several stories can be mounted at once (desk windows), and only the one in front follows a swipe.
+  derive readerIdx = address.startsWith("pub:") ? pfront.routes.indexOf(address.slice(4)) : -1
+  derive readerInPaper = readerIdx >= 0
+  derive readerCount = pfront.routes.length
+  derive readerPrevLabel = readerIdx > 0 ? axisClipTitle(pfront.titles.slice(readerIdx - 1, readerIdx).join(""), "Previous story") : ""
+  derive readerNextLabel = readerInPaper and readerIdx < readerCount - 1 ? axisClipTitle(pfront.titles.slice(readerIdx + 1, readerIdx + 2).join(""), "Next story") : ""
+  derive axisDx = address == topAddr ? readerAxisDx : 0
   view
     column position="absolute" inset=0 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
       if readerInPaper
-        AxisView(testId="reader-axis-view", index=readerIdx, count=readerCount, dx=readerAxisDx, height=0, fill=true, touchable=(readerCount > 1), axisLocked=readerAxisLocked, axisPan=readerAxisPan, axisRelease=readerAxisRelease, inset=0)
+        AxisView(testId="reader-axis-view", index=readerIdx, count=readerCount, dx=axisDx, height=0, fill=true, touchable=(readerCount > 1), axisLocked=readerAxisLocked, axisPan=readerAxisPan, axisRelease=readerAxisRelease)
           for r, ri in pfront.routes key=r
             column width="100%" flex-shrink=0 height="100%" min-height=0
               if ri == readerIdx
@@ -544,7 +546,7 @@ component ReaderBody
                     column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
                       ReaderHead(address=address, doc=doc)
                     column width="100%" box-sizing="border-box" padding-left=20 padding-right=20 color=th.fg font-family=th.fontText
-                      GzhelAxis(testId="reader-axis", index=readerIdx, count=readerCount, dx=readerAxisDx, dragging=readerAxisDragging, mode="reveal", leftLabel=readerPrevLabel, rightLabel=readerNextLabel, hasPrev=readerIdx > 0, hasNext=readerIdx < readerCount - 1, prevPress=readerAxisJump(readerIdx - 1), nextPress=readerAxisJump(readerIdx + 1))
+                      GzhelAxis(testId="reader-axis", index=readerIdx, count=readerCount, dx=axisDx, dragging=readerAxisDragging, mode="reveal", leftLabel=readerPrevLabel, rightLabel=readerNextLabel, hasPrev=readerIdx > 0, hasNext=readerIdx < readerCount - 1, prevPress=readerAxisJump(readerIdx - 1), nextPress=readerAxisJump(readerIdx + 1))
                     column width="100%" max-width="38rem" padding-left=20 padding-right=20 box-sizing="border-box" color=th.fg font-family=th.fontText
                       ReaderArticle(address=address, doc=doc, size=size, lh=lh, k=k, wideField=wideField, paneW=paneW)
                     BarClear()

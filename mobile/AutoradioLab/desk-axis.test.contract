@@ -1,0 +1,187 @@
+// The sliding tracks (Reader, Paper, Shows, Radio) inside a desk window (owner, 2026-12-24: articles fail to load only in windowed mode).
+// Failure list, written first:
+//  T1 a story that is not first in the list is displaced by index * (viewport width - window width), so a later story's title-only pane is in the window.
+//  T2 it is displaced in one viewport or window size and not in another: a short wide phone in landscape, tiled, resized, maximized and restored.
+//  T3 two story windows: the one behind takes the index of the one in front, or moves with its drag, or is remade when a page that is no story is in front.
+//  T4 the Paper's own sections, in a window, are displaced the same way.
+//  T5 a swipe is measured against the browser's width, so 30% of the window does not turn the page.
+//  T6 the narrow single page changes: its story must stay flush.
+//  T8 a story window scrolled down goes back to its top when another page comes in front of it.
+//  T7 Shows and Radio, in a window, are displaced the same way.
+size 1440x900
+answer fetch "https://choir.news" with 200 {"stories":[{"publication_id":"p1","title":"First story of the day","dek":"What happened.","updated_at":"2026-12-20T13:00:00Z","route":{"bare":"/pub/texture/first-story"},"section":"world","sections":["world"],"importance":9,"source_count":2,"words":120,"entities":[]},{"publication_id":"p2","title":"Second story of the day","dek":"What happened.","updated_at":"2026-12-20T12:00:00Z","route":{"bare":"/pub/texture/second-story"},"section":"world","sections":["world"],"importance":8,"source_count":2,"words":120,"entities":[]},{"publication_id":"p3","title":"Third story of the day","dek":"What happened.","updated_at":"2026-12-20T11:00:00Z","route":{"bare":"/pub/texture/third-story"},"section":"world","sections":["world"],"importance":7,"source_count":2,"words":120,"entities":[]},{"publication_id":"p4","title":"Fourth story of the day","dek":"What happened.","updated_at":"2026-12-20T10:00:00Z","route":{"bare":"/pub/texture/fourth-story"},"section":"world","sections":["world"],"importance":6,"source_count":2,"words":120,"entities":[]}],"sections":[{"id":"world","label":"World"},{"id":"sports","label":"Sports"}]}
+answer fetch "https://choir.news/api/platform/publications/resolve?route=%2Fpub%2Ftexture%2Ffirst-story" with 200 {"publication":{"title":"First story of the day","kind":"story","section":"world","dek":"What happened."},"route":{"bare":"/pub/texture/first-story","permalink":"/pub/texture/first-story/v1"},"artifact":{"content":"# First story of the day\n\nFirst story body."},"nav":{"revision":1,"latest":1}}
+answer fetch "https://choir.news/api/platform/publications/resolve?route=%2Fpub%2Ftexture%2Fsecond-story" with 200 {"publication":{"title":"Second story of the day","kind":"story","section":"world","dek":"What happened."},"route":{"bare":"/pub/texture/second-story","permalink":"/pub/texture/second-story/v1"},"artifact":{"content":"# Second story of the day\n\nSecond story body."},"nav":{"revision":1,"latest":1}}
+answer fetch "https://choir.news/api/platform/publications/resolve?route=%2Fpub%2Ftexture%2Fthird-story" with 200 {"publication":{"title":"Third story of the day","kind":"story","section":"world","dek":"What happened."},"route":{"bare":"/pub/texture/third-story","permalink":"/pub/texture/third-story/v1"},"artifact":{"content":"# Third story of the day\n\nThird story body."},"nav":{"revision":1,"latest":1}}
+answer fetch "https://choir.news/api/platform/publications/resolve?route=%2Fpub%2Ftexture%2Ffourth-story" with 200 {"publication":{"title":"Fourth story of the day","kind":"story","section":"world","dek":"What happened."},"route":{"bare":"/pub/texture/fourth-story","permalink":"/pub/texture/fourth-story/v1"},"artifact":{"content":"# Fourth story of the day\n\nFourth story body."},"nav":{"revision":1,"latest":1}}
+
+test "T1 the last story of the list fills its window"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/fourth-story"
+  clock data
+  clock settle
+  expect state pg.top == "pub:/pub/texture/fourth-story"
+  expect layout "reader-scroll" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1
+  expect layout "reader-scroll" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
+  expect no failures
+
+test "T2 the story stays flush on a landscape phone"
+  size 1000x390
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/fourth-story"
+  clock data
+  clock settle
+  expect state pg.top == "pub:/pub/texture/fourth-story"
+  expect layout "reader-scroll" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1
+  expect layout "reader-scroll" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
+  expect no failures
+
+test "T2 the story stays flush tiled, floated, maximized, restored and resized"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/fourth-story"
+  clock data
+  clock settle
+  expect state pg.top == "pub:/pub/texture/fourth-story"
+  tap "desk-window-tile-pub:/pub/texture/fourth-story"
+  clock settle
+  expect layout "reader-scroll" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1
+  expect layout "reader-scroll" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
+  tap "desk-window-tile-pub:/pub/texture/fourth-story"
+  clock settle
+  expect layout "reader-scroll" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1
+  expect layout "reader-scroll" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
+  tap "desk-window-maximize-pub:/pub/texture/fourth-story"
+  clock settle
+  expect layout "reader-scroll" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1
+  expect layout "reader-scroll" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
+  tap "desk-window-maximize-pub:/pub/texture/fourth-story"
+  clock settle
+  expect layout "reader-scroll" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1
+  expect layout "reader-scroll" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
+  tap "desk-window-resize-e-pub:/pub/texture/fourth-story" drag -160 0 over 200 hold 50
+  clock settle
+  expect layout "reader-scroll" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1
+  expect layout "reader-scroll" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
+  expect no failures
+
+test "T3 a story behind another, or behind a page that is no story, keeps its own place"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/second-story"
+  clock data
+  clock settle
+  expect state pg.top == "pub:/pub/texture/second-story"
+  tap "desk-window-focus-paper:front"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/fourth-story"
+  clock data
+  clock settle
+  expect state pg.top == "pub:/pub/texture/fourth-story"
+  expect layout "reader-scroll" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1
+  expect layout "reader-scroll" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
+  expect layout "reader-scroll-pub:/pub/texture/second-story" left == layout "desk-window-body-pub:/pub/texture/second-story" left within 1
+  expect layout "reader-scroll-pub:/pub/texture/second-story" width == layout "desk-window-body-pub:/pub/texture/second-story" width within 1
+  tap "desk-window-focus-paper:front"
+  clock data
+  clock settle
+  expect layout "reader-scroll-pub:/pub/texture/fourth-story" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1
+  expect layout "reader-scroll-pub:/pub/texture/fourth-story" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
+  expect layout "reader-scroll-pub:/pub/texture/second-story" left == layout "desk-window-body-pub:/pub/texture/second-story" left within 1
+  expect layout "reader-scroll-pub:/pub/texture/second-story" width == layout "desk-window-body-pub:/pub/texture/second-story" width within 1
+  expect no failures
+
+test "T4 the Paper's sections fill its window"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-axis-item-sports"
+  clock settle
+  expect state paperAxis == 3
+  expect layout "paper-scroll" left == layout "desk-window-body-paper:front" left within 1
+  expect layout "paper-scroll" width == layout "desk-window-body-paper:front" width within 1
+  expect no failures
+
+test "T5 a swipe past 30% of the window, under 30% of the browser, turns the section"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  expect state paperAxis == 0
+  tap "paper-axis-view" drag -330 0 over 400 hold 100
+  clock settle
+  expect state paperAxis == 1
+  expect no failures
+
+test "T6 a narrow screen keeps the story flush"
+  size 390x800
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/fourth-story"
+  clock data
+  clock settle
+  expect state pg.top == "pub:/pub/texture/fourth-story"
+  expect layout "reader-scroll" left == 0
+  expect layout "reader-scroll" width == 390
+  expect no failures
+
+test "T7 Radio's Heard pane fills its card in a window"
+  clock data
+  clock settle
+  tap "radio-axis-next"
+  clock settle
+  expect state radioAxis == 1
+  expect layout "radio-heard" left == layout "radio-queue-card" left within 1
+  expect layout "radio-heard" width == layout "radio-queue-card" width within 1
+  expect no failures
+
+test "T8 a story window keeps its scroll place when another page comes in front"
+  size 1000x390
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/fourth-story"
+  clock data
+  clock settle
+  tap "reader-scroll" drag 0 -120 hold 100
+  clock settle
+  expect layout "reader-content" top <= 0
+  tap "bar-mark"
+  clock settle
+  tap "place-radio"
+  clock data
+  clock settle
+  expect state pg.top == "radio:"
+  expect layout "reader-content" top <= 0
+  expect no failures

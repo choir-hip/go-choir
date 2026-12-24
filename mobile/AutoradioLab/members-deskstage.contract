@@ -131,6 +131,8 @@ members Autoradio
   // do not change, so the windows return to where they were when the dock empties.
   derive deskWorkH = vp.height - deskDockSpace(deskMinimized.length, barLensH)
   derive deskShown = deskMinimized.length == 0 ? deskFrames : (deskTiled ? deskTileOpen(deskFrames, vp.width, deskWorkH) : deskFrames.map(f => deskClampFrame(f, vp.width, deskWorkH)))
+  // The width of the pane the page in front is in (its desk window's, else the viewport's): what a swipe across that page is measured against.
+  derive topPaneW = deskOn and deskHasFrame(deskShown, pg.top) ? deskFrameAt(deskShown, pg.top).w : max(vp.width, 1)
   derive deskDragFrom = deskFrameAt(deskShown, deskDragAddr)
   derive deskDragTo = deskDragFrame(deskDragFrom, deskDragMode, deskDragDx, deskDragDy, vp.width, deskWorkH)
   derive deskMoveX = deskDragTo.x - deskDragFrom.x

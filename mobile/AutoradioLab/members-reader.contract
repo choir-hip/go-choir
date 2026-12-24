@@ -8,7 +8,7 @@ use TextureBlocks from "./texture-blocks.contract"
 use ScnView from "./texture-block-views.contract"
 use TextureList from "./textures-types.contract"
 use FieldPaint from "./source-field-types.contract"
-use axisClipTitle, axisLocks, axisPanDx, axisStep from "./axis.contract"
+use axisLocks, axisPanDx, axisStep from "./axis.contract"
 
 members Autoradio
   // The story or document in front, read by shared code on both platforms (reader.ts, reader-parse.ts; any other address answers "loading"). It is asked again when the account state changes (a sign-in from
@@ -161,7 +161,8 @@ members Autoradio
     sheet = ""
 
   // The Reader's own article axis within the current paper view's route list (design 2026-12-20, 3.4). A non-paper page
-  // (a Texture document) has readerInPaper false and renders no axis.
+  // (a Texture document) has readerInPaper false and renders no axis. These are the page in front's, which is the one a swipe moves; each
+  // mounted story finds its own place in the list (reader.contract, ReaderBody), so a desk window behind keeps its story.
   mutation rpf as shape ReaderAck
   state readerAxis = 0
   state readerAxisDx = 0
@@ -175,8 +176,6 @@ members Autoradio
   derive readerCount = readerInPaper ? pfront.routes.length : 0
   derive readerPrevAddr = readerInPaper and readerIdx > 0 ? `pub:${pfront.routes.slice(readerIdx - 1, readerIdx).join("")}` : ""
   derive readerNextAddr = readerInPaper and readerIdx < readerCount - 1 ? `pub:${pfront.routes.slice(readerIdx + 1, readerIdx + 2).join("")}` : ""
-  derive readerPrevLabel = readerPrevAddr != "" ? axisClipTitle(pfront.titles.slice(readerIdx - 1, readerIdx).join(""), "Previous story") : ""
-  derive readerNextLabel = readerNextAddr != "" ? axisClipTitle(pfront.titles.slice(readerIdx + 1, readerIdx + 2).join(""), "Next story") : ""
   task readerAxisSync when readerInPaper and readerAxis != readerIdx key=`${topAddr}|${readerAxis}`
     after(1, readerAxisSyncNow)
   action readerAxisSyncNow
@@ -198,7 +197,7 @@ members Autoradio
       let rx = readerAxisRawX + dx
       let ry = readerAxisRawY + dy
       if readerAxisLocked
-        let next = axisPanDx(readerIdx, readerCount, rx, max(vp.width, 1))
+        let next = axisPanDx(readerIdx, readerCount, rx, topPaneW)
         readerAxisRawX = rx
         readerAxisRawY = ry
         readerAxisDx = next
@@ -206,12 +205,12 @@ members Autoradio
         readerAxisRawX = rx
         readerAxisRawY = ry
         if axisLocks(false, rx, ry)
-          let locked = axisPanDx(readerIdx, readerCount, rx, max(vp.width, 1))
+          let locked = axisPanDx(readerIdx, readerCount, rx, topPaneW)
           readerAxisLocked = true
           readerAxisDragging = true
           readerAxisDx = locked
   action readerAxisRelease(vx: number, vy: number)
-    let next = axisStep(readerIdx, max(readerCount, 1), readerAxisDx, vx, max(vp.width, 1))
+    let next = axisStep(readerIdx, max(readerCount, 1), readerAxisDx, vx, topPaneW)
     readerAxisJump(next)
   // Prefetch the adjacent stories as the reader lands on one (readerPrefetchShared holds them for the swipe).
   task warmReader when readerInPaper key=`${topAddr}|${pfront.count}`

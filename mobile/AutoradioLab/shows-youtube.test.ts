@@ -458,7 +458,6 @@ describe('Y11 the five tabs', () => {
     expect(home).toContain('for v, vi in viewIds key=v');
     expect(home).toContain('press=showsAxisJump(vi) testId=`shows-axis-item-${v}`');
     expect(home).toContain('AxisView(testId="shows-axis-view"');
-    expect(home).toContain('inset=0');
     expect(home).toContain('PageHeader(title="Shows"');
     for (const t of Y.SHOWS_TABS) expect(home).toContain(`testId="shows-pane-${t.key}"`);
     expect(home).not.toContain('shows-tabs'); expect(home).not.toContain('shows-tab-');

@@ -59,7 +59,7 @@ members Autoradio
     let rx = showsAxisRawX + dx
     let ry = showsAxisRawY + dy
     if showsAxisLocked
-      let next = axisPanDx(showsAxis, 5, rx, max(vp.width, 1))
+      let next = axisPanDx(showsAxis, 5, rx, topPaneW)
       showsAxisRawX = rx
       showsAxisRawY = ry
       showsAxisDx = next
@@ -67,12 +67,12 @@ members Autoradio
       showsAxisRawX = rx
       showsAxisRawY = ry
       if axisLocks(false, rx, ry)
-        let locked = axisPanDx(showsAxis, 5, rx, max(vp.width, 1))
+        let locked = axisPanDx(showsAxis, 5, rx, topPaneW)
         showsAxisLocked = true
         showsAxisDragging = true
         showsAxisDx = locked
   action showsAxisRelease(vx: number, vy: number)
-    let next = axisStep(showsAxis, 5, showsAxisDx, vx, max(vp.width, 1))
+    let next = axisStep(showsAxis, 5, showsAxisDx, vx, topPaneW)
     showsAxisJump(next)
   action showsLatestFilterTo(f: string)
     showsLatestFilter = f
