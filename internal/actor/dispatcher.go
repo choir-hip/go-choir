@@ -140,11 +140,16 @@ type Dispatcher struct {
 	// dueAgents is the pending projection's size at the last pass, for the
 	// activation wait log.
 	dueAgents int
-	// heldUntil is when each mailbox whose handler failed may run again
-	// (handlerRetryBackoff). Process memory only: a restart forgets it and
-	// the boot's restart rules decide what is delivered; the attempt count
-	// that bounds the retries is durable.
+	// heldUntil is when each mailbox whose handler or store write failed may
+	// run again (handlerRetryBackoff). Process memory only: a restart forgets
+	// it and the boot's restart rules decide what is delivered; the attempt
+	// count that bounds the handler retries is durable.
 	heldUntil map[string]time.Time
+	// storeFailures counts each mailbox's activations in a row that ended on
+	// a store error, to lengthen its hold. It never feeds a decision to give
+	// up on an update. An activation whose store calls succeed removes the
+	// entry; so does a dispatch pass that finds the mailbox owes nothing.
+	storeFailures map[string]int
 	// skips is why each due agent was last passed over, and since when, for
 	// the activation wait line (skipNote). Process memory only; observation,
 	// never read by a scheduling decision.
@@ -259,6 +264,8 @@ func NewDispatcher(log KernelLog, handler Handler, opts DispatcherOptions) *Disp
 		wake:      make(chan struct{}, 1),
 		stop:      make(chan struct{}),
 		done:      make(chan struct{}),
+
+		storeFailures: make(map[string]int),
 	}
 }
 
@@ -349,6 +356,7 @@ func (d *Dispatcher) dispatchPending(ctx context.Context) {
 	}
 	d.mu.Lock()
 	d.dueAgents = len(agents)
+	d.forgetStoreFailuresLocked(agents)
 	d.mu.Unlock()
 	for _, agentID := range agents {
 		d.mu.Lock()
@@ -423,9 +431,77 @@ func (d *Dispatcher) skipCauseLocked(agentID string) (string, time.Time) {
 func (d *Dispatcher) holdAfterFailure(agentID, updateID string, attempts int) {
 	delay := handlerRetryBackoff(attempts, d.jitter())
 	d.mu.Lock()
-	d.heldUntil[agentID] = time.Now().Add(delay)
+	d.holdLocked(agentID, delay)
 	d.mu.Unlock()
 	log.Printf("dispatcher: retry %s/%s after attempt %d in %s", agentID, updateID, attempts, delay.Round(time.Millisecond))
+}
+
+// holdLocked holds agentID's mailbox for delay, and never shortens a hold:
+// one activation can fail a handler and then the commit of the updates before
+// it. Callers hold d.mu.
+func (d *Dispatcher) holdLocked(agentID string, delay time.Duration) {
+	if until := time.Now().Add(delay); until.After(d.heldUntil[agentID]) {
+		d.heldUntil[agentID] = until
+	}
+}
+
+// storeFailure is the last store call an activation saw fail.
+type storeFailure struct {
+	call     string
+	updateID string // empty for a call about the whole mailbox
+	err      error
+}
+
+// settleStore ends an activation's store accounting. A failed store call holds
+// the mailbox, or the activation's own Notify would dispatch it again at once
+// and spin for as long as the store refuses
+// (docs/problems/actor-dispatcher-spins-on-a-failed-store-write-2026-12-24.md).
+// The wait grows on the handler retry's steps and cap. Nothing is written:
+// the updates stay owed. A call that failed because the dispatcher's context
+// ended is not held. An epoch conflict (stale) is not a store failure and
+// leaves the count as it is.
+func (d *Dispatcher) settleStore(ctx context.Context, agentID string, failed storeFailure, stale bool) {
+	if failed.err == nil {
+		if !stale {
+			d.mu.Lock()
+			delete(d.storeFailures, agentID)
+			d.mu.Unlock()
+		}
+		return
+	}
+	what := failed.call + " " + agentID
+	if failed.updateID != "" {
+		what += "/" + failed.updateID
+	}
+	if ctx.Err() != nil {
+		log.Printf("dispatcher: %s: %v", what, failed.err)
+		return
+	}
+	d.mu.Lock()
+	d.storeFailures[agentID]++
+	n := d.storeFailures[agentID]
+	delay := handlerRetryBackoff(n, d.jitter())
+	d.holdLocked(agentID, delay)
+	d.mu.Unlock()
+	log.Printf("dispatcher: %s: %v (store failure %d in a row, retry in %s)", what, failed.err, n, delay.Round(time.Millisecond))
+}
+
+// forgetStoreFailuresLocked drops the counts of mailboxes that are neither due
+// nor in flight: what they failed to write is no longer owed. It keeps the
+// map within the due mailboxes. Callers hold d.mu.
+func (d *Dispatcher) forgetStoreFailuresLocked(due []string) {
+	if len(d.storeFailures) == 0 {
+		return
+	}
+	owed := make(map[string]bool, len(due))
+	for _, id := range due {
+		owed[id] = true
+	}
+	for id := range d.storeFailures {
+		if _, busy := d.running[id]; !busy && !owed[id] {
+			delete(d.storeFailures, id)
+		}
+	}
 }
 
 // heldLocked reports whether agentID is waiting out a retry backoff, and
@@ -502,21 +578,26 @@ func (d *Dispatcher) hasRoomLocked(agentID string) bool {
 // activate runs one fenced activation: snapshot the actor's epoch, fold each
 // due event through the handler, then Commit {emitted + incorporated} at the
 // starting epoch. On epoch conflict the activation is stale — it discards
-// its work and the dispatcher re-fires from the new head.
+// its work and the dispatcher re-fires from the new head. A failed store call
+// holds the mailbox before the next activation (settleStore).
 func (d *Dispatcher) activate(ctx context.Context, agentID string) {
+	var failed storeFailure
+	var stale bool
+	defer func() { d.settleStore(ctx, agentID, failed, stale) }()
+
 	epoch, err := d.log.Epoch(ctx, agentID)
 	if err != nil {
-		log.Printf("dispatcher: epoch %s: %v", agentID, err)
+		failed = storeFailure{call: "epoch", err: err}
 		return
 	}
 	memory, err := d.log.LoadSnapshot(ctx, agentID)
 	if err != nil {
-		log.Printf("dispatcher: snapshot %s: %v", agentID, err)
+		failed = storeFailure{call: "snapshot", err: err}
 		return
 	}
 	pending, err := d.log.Unprocessed(ctx, agentID)
 	if err != nil {
-		log.Printf("dispatcher: backlog %s: %v", agentID, err)
+		failed = storeFailure{call: "backlog", err: err}
 		return
 	}
 	if len(pending) == 0 {
@@ -545,8 +626,9 @@ func (d *Dispatcher) activate(ctx context.Context, agentID string) {
 		attempts, aerr := d.log.RecordAttempt(ctx, agentID, u.UpdateID)
 		if aerr != nil {
 			// Without a durable attempt count this delivery is unbounded; skip
-			// rather than risk an unrecorded crash loop. Retried next cycle.
-			log.Printf("dispatcher: record attempt %s/%s: %v", agentID, u.UpdateID, aerr)
+			// rather than risk an unrecorded crash loop. Retried after the
+			// store hold.
+			failed = storeFailure{call: "record attempt", updateID: u.UpdateID, err: aerr}
 			break
 		}
 		// Poison check BEFORE the handler: an event that already exhausted its
@@ -604,7 +686,7 @@ func (d *Dispatcher) activate(ctx context.Context, agentID string) {
 				return time.Now().UTC().Add(deferralBackoff(deferCount))
 			})
 			if derr != nil {
-				log.Printf("dispatcher: defer %s/%s: %v", agentID, u.UpdateID, derr)
+				failed = storeFailure{call: "defer", updateID: u.UpdateID, err: derr}
 				break
 			}
 			if d.opts.MaxDeferrals > 0 && n > d.opts.MaxDeferrals && d.opts.ErrorSink != "" && u.Kind != "delivery_failed" {
@@ -683,10 +765,10 @@ func (d *Dispatcher) activate(ctx context.Context, agentID string) {
 				ids = append(ids, e.UpdateID)
 			}
 			log.Printf("dispatcher: commit %s epoch conflict: discards %d emitted + %d incorporated update(s) emitted_ids=%v", agentID, len(emitted), len(incorporated), ids)
+			stale = true
 			return
 		}
-		log.Printf("dispatcher: commit %s: %v", agentID, err)
-		return
+		failed = storeFailure{call: "commit", err: err}
 	}
 }
 
