@@ -2,6 +2,8 @@
 
 Standing: undecided | kind: wanted | settled-by: the owner's verdict on the decisions of section 11 and the deployed proofs of slices 1 to 3 (section 10); nothing here is built
 
+> Read with [choir-system-definition-2026-12-24.md](choir-system-definition-2026-12-24.md) §1–§2: credit also goes to users who contribute their own inference (on-device or a linked inference subscription), kept distinct from verified public work and measured before anything is spendable.
+
 Class of this file: green. Written on the owner's direction of 2026-12-20 for a design of Autocapital, the fourth word of the sequence Autoputer, Autopaper, Autoradio, Autocapital. The slices it describes are orange and red; each carries its own class and review (section 10). Nothing in this document is deployed, and no number in it is measured unless it says so.
 
 Tags: **[V]** read at the place cited, not run. **[B]** belief or estimate, with its basis. **[N]** not checked. A starting value is a guess that a measurement of slice 1 replaces; CLAUDE.md's rule applies: "a limit we learned is not a limit we invented", so every bound below names the observation that will set it.

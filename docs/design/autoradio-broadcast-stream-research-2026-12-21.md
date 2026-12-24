@@ -2,6 +2,8 @@
 
 Standing: undecided | kind: wanted | settled-by: owner decision on dedicated encoder host + CDN edge, plus passing Milestone 1 60s 1080p30 HLS+karaoke proof | note: read-only technical research & sizing pass grounded in `origin/main` (`e84e13062`) and vendor specifications; nothing in this document is built yet.
 
+> Used by [choir-system-definition-2026-12-24.md](choir-system-definition-2026-12-24.md) §2: the 24/7 global stream creates the shared segment pool; per-user assembly (skips and queue) needs a deterministic transition contract.
+
 Class: green (research/design doc). Rollback: revert. Written 2026-12-21.
 
 **Status:** research only; no files edited, created, committed or pushed. Current worktree was clean. Ready to promote to `docs/design/autoradio-broadcast-stream-research-2026-12-21.md`.

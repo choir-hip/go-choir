@@ -75,6 +75,7 @@ Read the relevant contract before touching its protected surface.
   [`archive/texture-live-supervision-architecture.md`](archive/texture-live-supervision-architecture.md)
   (historical `platform-os-app-state.md` is in [`archive/platform-os-app-state.md`](archive/platform-os-app-state.md);
   `texture-acceptance-suite.md` and `desk-rlm-rectification-plan-2026-09-23.md` are in git history prior to 2026-12-16).
+- **Current system direction (three levels, Autoradio chat/search/stream, Exact Textures, Choir Desk and repo desks)**: [`design/choir-system-definition-2026-12-24.md`](design/choir-system-definition-2026-12-24.md). Read with [`big-picture.md`](big-picture.md), the Autoradio designs it continues, and [`design/owner-rulings-2026-12-09.md`](design/owner-rulings-2026-12-09.md) R80–R82.
 - **Autopaper (the automatic newspaper)**: [`design/world-machine-spec-2026-12-10.md`](design/world-machine-spec-2026-12-10.md),
   [`design/desks-and-engine-2026-11-24.md`](design/desks-and-engine-2026-11-24.md),
   the data system (host PostgreSQL control and graph databases, guest SQLite, the tape) in

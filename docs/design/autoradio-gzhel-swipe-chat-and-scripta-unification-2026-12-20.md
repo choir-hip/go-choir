@@ -2,6 +2,8 @@
 
 Standing: undecided | kind: wanted | settled-by: owner review of this design and the Slice 1 staging proof; owner direction of 2026-12-20 is the authority for the principles, the mechanics below are not yet ruled
 
+> Continued in part by [choir-system-definition-2026-12-24.md](choir-system-definition-2026-12-24.md) §3: the disjoint full-screen chat sheet is replaced by a chat log that extends vertically up above the prompt bar, with cloud-first prompt bar, active context and story-agent targets.
+
 Status: design, not built. Mutation class of this document: green
 (rollback: revert). Every slice below states its own mutation class and
 rollback. Read-only inspection of `/Users/wiz/Dev/scripta` was used for

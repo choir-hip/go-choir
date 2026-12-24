@@ -2,6 +2,8 @@
 
 Standing: undecided | kind: wanted | settled-by: nothing yet; the owner asked on 2026-12-22 for a spike that helps design this API
 
+> Continued by [choir-system-definition-2026-12-24.md](choir-system-definition-2026-12-24.md) §4–§5: every doc becomes an Exact Texture tracking GitHub, the Choir Desk RLM synthesizes doc/code change report textures, and any added GitHub repo becomes a full repo desk (Choir Desk moves to an icon on page 2 of a swipeable 3×3 grid).
+
 The owner, 2026-12-22: "we should make a choir desk web app with exact. we can
 get all of our docs and live data visualized in it. just making it work now as a
 spike will help us design the api for fitting it as a rlm inside choir. and

@@ -2,6 +2,8 @@
 
 Standing: governing | kind: decided | settled-by: owner rulings 2026-11-17 (line 122) | note: supersedes parts of design/autoradio-learning-engine-2026-11-14.md
 
+> Continued in part by [choir-system-definition-2026-12-24.md](choir-system-definition-2026-12-24.md) §4: notebooks and takes cease to be special cases and become Exact Textures with typed payloads (code + human-readable document, versioned together).
+
 Design for the next build of the Autoradio learning loop, from the owner's
 rulings of 2026-11-17. It supersedes parts of
 [autoradio-learning-engine-2026-11-14.md](autoradio-learning-engine-2026-11-14.md)

@@ -2,6 +2,8 @@
 
 Standing: undecided | kind: wanted | settled-by: the K24 paired trial (claim 20261222T1844Z-choir-desk-exact-edit-cost)
 
+> Extended by [choir-system-definition-2026-12-24.md](choir-system-definition-2026-12-24.md) §4: notebook/algorithm, voice take, response and external-author payloads must be typed Exact Textures with code + human-readable prose versioned together.
+
 A proposal for K24 S2 and the first part of S3. The findings behind it are in
 [the problem record](../problems/exact-texture-v2-has-no-live-writer-and-research-scores-itself-2026-12-23.md).
 

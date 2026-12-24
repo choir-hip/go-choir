@@ -1,0 +1,292 @@
+# Choir system definition: the three levels, Autoradio, Exact Textures and Choir Desk (2026-12-24)
+
+Standing: undecided | kind: wanted | settled-by: owner review of the 2026-12-24 direction and the implementation proofs named in §7; nothing in this document is built unless it says a part is built today
+
+This document records the owner's system direction of 2026-12-24 in one place,
+so the active design lanes and the SDLC work read one frame rather than
+several. It is a design definition, not a landing: no behavior changes here.
+It continues or revises the designs listed in §7 and records where each one
+stands on disk.
+
+## 1. The frame
+
+The ladder is **Autoputer → Autopaper → Autoradio → Autocapital** (owner:
+"this was always the view"). Autoputer is the automatic computer that builds
+Autopaper; Autopaper is the public record that builds Autoradio; Autoradio is
+the distribution and listening surface that builds Autocapital, the ledger
+that distributes credit to content producers and to people who contribute
+inference of their own (on-device inference, or an inference subscription
+such as ChatGPT or another provider connected to their account). The purpose
+is to **elevate the discourse** and take part in the world's conversation
+about AI and the future.
+
+### 1.1 The three levels of AI use
+
+The levels are already recorded in [owner-rulings-2026-12-09.md](owner-rulings-2026-12-09.md)
+R80–R82 and summarized in [world-machine-spec-2026-12-10.md](world-machine-spec-2026-12-10.md) §1
+and [world-machine-checkpoint-2026-12-10.md](world-machine-checkpoint-2026-12-10.md) §1.
+
+- **Level 1** — question and answer, and writing assistance. Listing and
+  retrieving what exists, reading, drafting.
+- **Level 2** — task delegation, from one-minute jobs to large agent research
+  swarms, and ordinary chatbot interaction (the prompt bar: send a message,
+  get a reply, in a normal chat loop).
+- **Level 3** — cybernetic systems: learning systems that continuously
+  optimize explicit objectives. The owner's earlier recorded wording: "the key
+  to continuous learning is the learning, not the continuous... continuous is
+  just the density of events." This is where general-purpose natural language
+  lets complex objectives be compressed and adapted at inference time.
+
+A big part of why AI is often disappointing is that most use is Level 1 or
+Level 2 (both useful, neither by itself driving great impact). The power is
+Level 3. Choir is meant to give people **control of the algorithm that
+controls their thinking**: the algorithm is readable, editable and versioned,
+and can be applied to their own enterprises and endeavors, and shared and
+built on with other people.
+
+### 1.2 Top of funnel, the growth team, and external platforms
+
+- The **global radio** is the top of funnel: one shared 24/7 stream for
+  logged-out listeners. It is the shared segment pool; logged-out listeners
+  skip and queue segments and get per-user assembly, never per-user
+  generated scripts or inference.
+- **Automated comms, marketing and sales** is Choir productizing its own growth
+  team: first Choir's growth, then the same machinery for members and their
+  enterprises (for example a one-off live visual Autoradio in a Zoom sales
+  call that learns continuously). This is not a pivot; it is the next use of
+  the same substrate.
+- **External social platforms** are how we meet users where they are. They are
+  expected to change terms or block; by then Choir and Autoradio are meant to
+  have their own growth momentum. Interoperability is natural: news covers
+  relevant information from around the world. Keep two axes separate:
+  - **distribution adapters** (posting/responding on external platforms) —
+    temporary bootstrap; thin adapters over Choir's own substrate so switching
+    or losing a platform costs reach, not the product;
+  - **content interoperability** (podcasts, YouTube videos, web articles and
+    documents ingested as Exact Textures with external authors) — permanent and
+    foundational.
+- **Collaboration** is the value hinge: the move from content consumption to
+  production. Responses are textures in the same author/texture graph.
+
+## 2. Actors and inference placement
+
+Owner decisions (2026-12-24):
+
+| Actor | Inference and personalization |
+| --- | --- |
+| Logged-out web listener | **No per-user inference or generation.** Server-side embeddings in hybrid search only. Plays the global 24/7 stream and gets per-user assembly: skip and queue over shared, already-synthesized segments. No per-user script. |
+| Logged-in web/mobile listener | The user's own readable/editable algorithm and the Autoradio desk; prompt bar is cloud-based first, then local where useful. |
+| Logged-in mobile app | Local inference is kept and bundled with **customized learning** (on-device models plus a personalized algorithm). Existing local inference code is not thrown away; it belongs with account holders and the mobile app, not with top-of-funnel logged-out web. |
+| Choir platform | Global stream production, sharing/memoized segments, cloud inference for the logged-out stream, organic/content desks. |
+
+Consequence to reconcile on disk: the signed-out local-only turn path of
+[K21 O3](../changes/2026-12-21-k21-o3-signed-out-local-voice-turns.md) was
+built as the opposite (signed-out turns answered by the phone's own model with
+no desk). The owner's direction keeps the local inference code but re-homes it
+to account holders on mobile; the logged-out web path becomes the shared
+stream, per-user assembly and server hybrid search. This needs an explicit
+change before either path is extended.
+
+The 24/7 stream already has technical research in
+[autoradio-broadcast-stream-research-2026-12-21.md](autoradio-broadcast-stream-research-2026-12-21.md):
+no HLS/RTMP/chat-intake code exists, Node B cannot run the encoder (a
+dedicated encoder host/CDN is needed), YouTube chat polling is quota-limited,
+and `internal/speechcache` returns audio with no timing metadata. Good
+transitions and pronunciation on the global stream need shared/cloud
+production, not browser local inference; per-user assembly over an arbitrary
+skip/reorder needs a deterministic transition contract (stingers, bed or
+pre-rendered boundaries) that does not run inference.
+
+## 3. Autoradio as a full chatbot (Levels 1–2) and the Level 3 layer
+
+Owner clarification (2026-12-24): when the owner says Autoradio should have a
+full chatbot, that means the **Level 2 prompt bar must work as an ordinary
+chatbot** — a normal conversational surface with turns, history, targets and
+the chat log. **Level 3 is not a chatbot in the owner's view**: it is the
+continuous-learning/objective layer (readable and editable algorithms, the
+global radio objective, learning from outcomes) that sits behind Autoradio and
+chat. Do not model Level 3 as or force it into a conversational UI.
+
+- **Level 1 — search.** Search has been overlooked; it is how users list what
+  exists and browse intelligently. Today there is launcher/paper search,
+  document find, and the public `/api/platform/publications/ask` route
+  (keyword + vector over published stories, no model call). The direction is a
+  cloud-based search/listing surface over published content, takes/Salon,
+  shows, documents and people, with logged-out web using server embeddings in
+  hybrid search and no per-user inference.
+- **Level 2 — the prompt bar as an ordinary chatbot.** It must work as a
+  full chatbot: send/receive turns, history, retries, attachments/macros,
+  target selection, voice + transcribed text. Significantly improve it, built
+  cloud-based first, then see what can be done locally (rather than a
+  local-first design).
+  For a signed-in user, the prompt bar hits their Autoradio desk, which
+  responds in voice and with transcribed text in a **chat log view that
+  extends vertically up above the prompt bar**. The current chat surface is a
+  disjoint full-screen sheet ([chat.contract](../../mobile/AutoradioLab/chat.contract)
+  anchored at `top=0` and stopping above the prompt bar) that leaves a "bare
+  midriff" of other page content. It should become a continuous vertical
+  extension above the prompt bar (and a Rothko field, per the design system,
+  not a plain rounded sheet).
+- **Active context.** The Autoradio desk should have the user's active
+  context: what they are or were listening to (including paused state and
+  position), and what Texture stories/documents are loaded or active. The desk
+  already receives the queue block (`Playing: ... seconds in`, upcoming) in
+  `internal/agentcore/api_autoradio.go` `describeQueue`; paused vs playing and
+  open/active story context are not yet an explicit packet. Context is data,
+  not instructions (the listener fence stays).
+- **Target routing.** Default target is the Autoradio desk. The chat target
+  menu already lists addressable desks (`Autoradio`, `Research`, `Texture`,
+  `Management`) in [chat-types.contract](../../mobile/AutoradioLab/chat-types.contract)
+  and the 2026-12-20 design already says the chat surface addresses desks and,
+  where a Matrix host is present, human rooms. Extension: direct chat to the
+  **agent of a Texture story** (to comment on/respond to it) and to another
+  **human user** through the hybrid-encryption Matrix chat. Exact semantics of
+  a story agent, permissions and cross-tenant boundaries are still to be
+  defined.
+- **Level 3 (not a chatbot).** User algorithms are readable/editable Exact
+  Textures; the global radio objective is likewise a transparent readable
+  texture, with precommitted metrics and an auditable change record (the
+  learning engine's forecast/outcome/lesson discipline). "Objectives
+  compressed and adapted at inference time" must not become ungoverned
+  objective drift. Level 3 is the learning/objective layer behind the radio
+  and chat, not another chat surface.
+
+## 4. Exact Textures as the universal substrate
+
+### 4.1 Notebooks and takes cease to be special cases
+
+- **Notebooks** and **takes** become **Exact Textures with particular payload
+  types**, intelligible as textures: code with a human-readable written
+  document, version-controlled together.
+- The notebook is already one Texture document per listener
+  ([AUTORADIO-NOTEBOOK.md](../reference/AUTORADIO-NOTEBOOK.md)) but with its
+  own grammar (`internal/notebook`) and special owner
+  (`internal/textureowner/notebook_owner.go`). Generalizing it to a typed
+  texture payload retires the special case.
+- Notebooks as code make user algorithms expressive: they can encode symbolic
+  relationships, not only sentiments. That needs a clear grammar/sandbox,
+  revision semantics and evaluation/settlement rules.
+- **Takes** today are platform `choir.take` records (audio + transcript out of
+  voice recording, outcomes, report/block moderation —
+  [AUTORADIO-TAKES.md](../reference/AUTORADIO-TAKES.md)). As Exact Textures with
+  audio + transcript payloads they become user-authored written textures with
+  voice embedded, playable alongside the visible transcript and readable by a
+  research desk RLM. A take can be revised: new recordings of the same point
+  encode conceptual and rhetorical development in one artifact over time.
+- **Magazine** is built for user-authored text essays (`section=opinion`,
+  `magazineBands`, byline, `responds_to` —
+  [2026-12-21-autoradio-1-3-magazine-surface.md](../changes/2026-12-21-autoradio-1-3-magazine-surface.md));
+  **Salon** is the proposed Autopaper section for user-voiced speech takes,
+  browsable and searchable by skimming transcripts.
+
+### 4.2 Authors, responses, external authors, notifications
+
+- Textures have authors; authors are addressable with responses. Agents and
+  texture-desk RLMs write Autopaper stories; users write/speak Magazine and
+  Salon pieces; podcasts, YouTube videos, web articles and documents are
+  additionally defined as Exact Textures with **external authors**.
+- **Responses are themselves textures.** Responding to a podcast clip engages
+  that external author; if they make a Choir account, they get a notification
+  when someone responds. Notifications are not built yet (they go with chat
+  and response textures).
+- Gap in the current type: `types.Document`/`Revision` distinguishes only
+  `AuthorKind` (`user` | `appagent`) and a free-text `AuthorLabel`
+  ([texture.go](../../internal/types/texture.go)); it has no stable
+  addressable author/entity id and no external-author kind. Opinion pieces
+  already parse `responds_to`/`parents` metadata, which is the seed for
+  response textures.
+
+### 4.3 Docs as Exact Textures and the Choir Desk RLM
+
+- Each doc should be an **Exact Texture, readable and listenable**, and
+  automatically revised tracking GitHub (a repo doc is versioned with the
+  code it describes). The Choir Desk RLM synthesizes understanding across the
+  docs and code and writes/updates new textures that report on docs and code
+  changes.
+- This is a **general pattern for any git repository**: adding another GitHub
+  repo makes a full desk for that repository. Choir Desk is the first repo
+  desk, not a one-off app.
+- On disk today ([choir-desk-rlm-api-v0-2026-12-22.md](choir-desk-rlm-api-v0-2026-12-22.md)):
+  Choir Desk v0 is a shared Exact page over a shipped snapshot
+  (`scripts/choir-desk-snapshot.py`), with a read-only doc preview and
+  local Listen; there is no live route, no Go RLM, and no self-Texture yet.
+- Constraints to define: public vs private repositories (never publish private
+  content or operational records), provenance/pinned revision, author
+  identity, quote tests, and who may run a repo desk (custodian boundary).
+
+## 5. Choir Desk and repository desks in the interface
+
+Owner direction (2026-12-24):
+
+- Choir Desk ceases to be its own row in the Simplex menu. It becomes an
+  **icon like the other pages in the 3×3 grid**.
+- Since it is another page, it sits on **page 2** of that grid. The grid of
+  icons **swipes left/right like a mobile homescreen**, revealing more apps.
+- **Adding another GitHub repo makes a full desk for that repo**, and that
+  desk appears in the same grid.
+
+Not built; the current Exact Web/AutoradioLab work is owned by the parity
+orchestrator's lanes. This belongs in the design-system/Exact Web
+implementation queue after the Rothko field redesign.
+
+## 6. Where the documents live
+
+- This document is the single owner-direction/system definition for the
+  2026-12-24 direction. It points to existing design docs rather than copying
+  them:
+  - [big-picture.md](../big-picture.md) — the plan; [choir-vision.md](../choir-vision.md) — north star; [choir-doctrine.md](../choir-doctrine.md) — apex doctrine.
+  - [autoradio-learned-document-2026-11-17.md](autoradio-learned-document-2026-11-17.md) — per-listener notebook (continued in §4.1; special grammar to be generalized).
+  - [autoradio-broadcast-stream-research-2026-12-21.md](autoradio-broadcast-stream-research-2026-12-21.md) — 24/7 stream research (referenced in §2).
+  - [autoradio-gzhel-swipe-chat-and-scripta-unification-2026-12-20.md](autoradio-gzhel-swipe-chat-and-scripta-unification-2026-12-20.md) — chat surface design (the full-screen sheet is superseded in part by the vertical chat log in §3).
+  - [autocapital-compute-credits-and-source-matching-2026-12-20.md](autocapital-compute-credits-and-source-matching-2026-12-20.md) — compute credits (the producer + inference-provider credit split in §1).
+  - [choir-desk-rlm-api-v0-2026-12-22.md](choir-desk-rlm-api-v0-2026-12-22.md) — Choir Desk v0 shapes/roadmap (general repo-desk pattern in §4.3).
+  - [one-write-verb-for-exact-textures-2026-12-23.md](one-write-verb-for-exact-textures-2026-12-23.md) — one Write verb for Exact Textures (typed payloads extend this).
+  - [owner-rulings-2026-12-09.md](owner-rulings-2026-12-09.md) — R80–R82 the three levels.
+- Update [docs/README.md](../README.md) pointer and the affected existing docs
+  in the same change that this direction settles further. Each repo doc is
+  itself intended to become an Exact Texture tracking GitHub (§4.3).
+
+## 7. Built, partly built, not built
+
+- **Built:** Magazine (`section=opinion`), chat surface and addressee desk
+  menu (not the vertical extension or story agent semantics), launcher/paper
+  search and public ask route (keyword + vector), 24/7 stream research (no
+  stream code), notebook as Texture document (special custodian), takes server
+  routes (separate `choir.take` objects), Choir Desk v0 page + snapshot +
+  doc preview/listen, Rothko field visual surface and content-addressed fields
+  on landing/Exact Web (in review).
+- **Not built:** global 24/7 stream encoder/segment pool, per-user segment
+  assembly/skip/queue, cloud-first prompt bar chat with vertical log and active
+  context, server hybrid search with embeddings as a user-facing Level 1
+  surface, notebooks/takes as general typed Exact Textures, response textures
+  and addressable authors, external author ingestion, notifications, Choir Desk
+  RLM live route/self-texture, repo desks, menu page-2 swipeable grid, account
+  linked inference subscriptions, growth/comms/sales automation.
+
+## 8. Open decisions before SDLC steps
+
+1. Re-home signed-out local turns (K21 O3): keep peak local inference only for
+   logged-in mobile or remove the signed-out path.
+2. Transition/assembly contract for per-user skips/queues over the shared
+   segment pool (pre-rendered boundaries/stingers vs. re-synthesis).
+3. Author identity model: stable author ids/entities and external-author kinds
+   for addressable responses and notifications.
+4. Typed Exact Texture payload schemas for notebook/algorithm and voice take,
+   and how code + human-readable prose share one version history.
+5. Story agent semantics and target permissions (story desk vs story author
+   vs tenant boundary); human Matrix DMs beside desks.
+6. Public/private repository boundary and custody for repo desks and Choir Desk
+   RLM-written report textures.
+7. Global stream objective and chat-health proxies: readable objective
+   texture, precommitted metrics, limits on attention/impact/sales
+   optimization, and what is explicitly out of scope.
+8. Credit accounting split: verified public work (producer credits, shared
+   segment synthesis) vs. personal inference allowance and linked subscription
+   contributions.
+9. Interface: page-2 swipeable 3×3 grid and Choir Desk icon; how a new repo
+   desk appears in it.
+
+## 9. Undo
+
+Docs-only change; revert the commit to remove this document and any pointer
+updates.

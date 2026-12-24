@@ -1,7 +1,7 @@
 # Autoradio takes: the server, as built
 
 Status: built on lane `takes-server`, not deployed, not proven on staging
-(2026-11-18). Specification: section 11 of
+(2026-11-18). Continued by [choir-system-definition-2026-12-24.md](../design/choir-system-definition-2026-12-24.md) §4: takes become Exact Textures with audio + transcript payloads (revised recordings of the same point), browsable in Salon. Specification: section 11 of
 `docs/design/autoradio-learned-document-2026-11-17.md`. This page records what
 the code does where the design is silent or differs. Station L7 of
 `docs/definitions/choir-autoradio-learning-loop-2026-11-18.md`.
