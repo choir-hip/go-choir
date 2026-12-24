@@ -12,8 +12,9 @@
 // Failure list (written before the code; rothko-field.test.ts names each):
 //  F3 the same host gets different families, boundaries or colours on two stories, or on web and iPhone.
 //  F4 a field falls below the contrast gates: dark Rothko ivory >= 7:1 and sand >= 4.5:1 across all four coats under the
-//     worst-case grain endpoints; Daylight and other color-field themes >= 4.5:1 against their fg; non-field themes keep
-//     flat paper2 with fg >= 4.5:1.
+//     worst-case grain endpoints; Daylight and other color-field themes >= 4.5:1 against their fg; a theme without a `field`
+//     block paints the organic field in one tonal family from its own paper2/accent/accent2, stands out from paper and
+//     paper2, and keeps fg >= 4.5:1 on every coat.
 //  F5 one rectangle carries a second contrasting hue: every coat stays within +-range.h of its family base hue, and
 //     neighbouring identities span all six tonal families.
 //  F6 one content byte does not change the organic boundary, or the boundary collapses to a sharp rectangle or leaves
@@ -99,11 +100,11 @@ export type FieldPaint = {
   washCy: string;
   bloomCx: string;
   bloomCy: string;
-  flat: boolean;
 };
 
 export type FieldTheme = {
   id?: string;
+  paper?: string;
   paper2?: string;
   accent2?: string;
   accent?: string;
@@ -1293,29 +1294,62 @@ function pct(value: number): string {
   return `${Math.round(clamp(value, 8, 92))}%`;
 }
 
-function flatFieldPaint(paper2: string): FieldPaint {
+function themeRgb01(value: string | undefined, fallback: string): Rgb01 {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (raw.startsWith('#')) {
+    try { return hexToRgb01(raw); } catch { return hexToRgb01(fallback); }
+  }
+  const m = /^rgba?\(([^)]+)\)$/i.exec(raw);
+  if (m) {
+    const parts = m[1].replace(/\//g, ' ').split(/[\s,]+/).filter(Boolean);
+    if (parts.length >= 3) {
+      const chan = (t: string): number => {
+        const pct = t.endsWith('%');
+        const n = parseFloat(pct ? t.slice(0, -1) : t);
+        return Number.isFinite(n) ? clamp01(pct ? n / 100 : n / 255) : NaN;
+      };
+      const r = chan(parts[0]);
+      const g = chan(parts[1]);
+      const b = chan(parts[2]);
+      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) return { r: clamp01(r), g: clamp01(g), b: clamp01(b) };
+    }
+  }
+  return hexToRgb01(fallback);
+}
+
+function oklchOfRgb(rgb: Rgb01): Oklch {
+  return oklabToOklch(linearRgbToOklab(srgbToLinearRgb(rgb)));
+}
+
+/**
+ * A theme without a `field` block still paints the organic field: one tonal family derived from its own paper2
+ * lightness, accent and accent2 hue and chroma, varied deterministically by identity so neighbours differ as
+ * they do in Rothko. fitGamutToInks keeps fg >= 4.5:1 on every coat.
+ */
+function themeFieldGamut(theme: FieldTheme, identityKey: string): GamutSpec {
+  const paper2Hex = theme.paper2 || '#3A070B';
+  const paper2 = oklchOfRgb(themeRgb01(paper2Hex, '#3A070B'));
+  const paperRgb = themeRgb01(theme.paper, paper2Hex);
+  const accentHex = theme.accent || theme.accent2 || '#27B2AA';
+  const accent = oklchOfRgb(themeRgb01(accentHex, '#27B2AA'));
+  const accent2 = oklchOfRgb(themeRgb01(theme.accent2, accentHex));
+  const light = relativeLuminance(paperRgb) > 0.5;
+  const bytes = sha256Bytes(identityKey);
+  const u1 = digestWord(bytes, 0) / 0xffffffff;
+  const u2 = digestWord(bytes, 4) / 0xffffffff;
+  const u3 = digestWord(bytes, 8) / 0xffffffff;
+  const hueStep = ((accent2.h - accent.h + 540) % 360) - 180;
+  const baseHue = wrapHue(accent.h + hueStep * 0.5 + (u3 - 0.5) * 12);
+  const baseChroma = Math.min(accent.c, accent2.c) * 0.55 * (0.85 + 0.3 * u2);
+  const baseLight = paper2.l + (light ? -0.20 : 0.20) + (u1 - 0.5) * 0.07;
   return {
-    path: '',
-    tallPath: '',
-    underPath: '',
-    tallUnderPath: '',
-    filterId: '',
-    haloFilterId: '',
-    washId: '',
-    bloomId: '',
-    seed: 1,
-    dispScale: 2,
-    blur: 1.2,
-    haloBlur: 2.4,
-    undercoat: paper2,
-    body: paper2,
-    halo: paper2,
-    band: paper2,
-    washCx: '36%',
-    washCy: '28%',
-    bloomCx: '70%',
-    bloomCy: '74%',
-    flat: true,
+    name: 'Theme field',
+    label: 'Theme field',
+    base: { l: clamp(baseLight, 0.25, 0.85), c: clamp(baseChroma, 0.02, 0.12), h: baseHue },
+    range: { l: 0.065, c: 0.025, h: 5 },
+    mode: 'tonal',
+    accentHueOffset: 160,
+    substrate: 'tinted',
   };
 }
 
@@ -1323,8 +1357,6 @@ function flatFieldPaint(paper2: string): FieldPaint {
 export function fieldPaint(identity: string, content: string, theme: FieldTheme, idSalt = ''): FieldPaint {
   const paper2 = theme.paper2 || '#3A070B';
   const isColorField = theme.fieldMode === 'color-field';
-  if (!isColorField) return flatFieldPaint(paper2);
-
   const id = theme.id ?? '';
   const darkRothko = id === 'rothko' || id === '';
   const lightPaper = relativeLuminance(hexToRgb01(paper2)) > 0.5;
@@ -1334,7 +1366,7 @@ export function fieldPaint(identity: string, content: string, theme: FieldTheme,
       ? 'rothko-triad-cinnabar'
       : (lightPaper ? 'rothko-daylight-ochre' : 'rothko-triad-cinnabar');
   const identityKey = fieldIdentity(identity ?? '');
-  const gamutSpec = selectIdentityGamut(identityKey, preset);
+  const gamutSpec = isColorField ? selectIdentityGamut(identityKey, preset) : themeFieldGamut(theme, identityKey);
   const source = content ?? '';
   // Aspect-matched viewBoxes: 640x220 for the State 1 preview card and 720x900 for the
   // State 2 expanded field, so one viewBox unit is about one rendered pixel on both cards.
@@ -1352,10 +1384,10 @@ export function fieldPaint(identity: string, content: string, theme: FieldTheme,
     irregularity: 0.65,
     identityBytes: identityKey,
   });
-  const inks = darkRothko
+  const inks = isColorField && darkRothko
     ? [hexToRgb01(IVORY), hexToRgb01(SAND)]
     : [hexToRgb01(theme.fg || (lightPaper ? '#1A1210' : IVORY))];
-  const minRatio: number | number[] = darkRothko ? [7.0, 4.5] : FIELD_MIN_CONTRAST;
+  const minRatio: number | number[] = isColorField && darkRothko ? [7.0, 4.5] : FIELD_MIN_CONTRAST;
   const fit = fitGamutToInks(spec.digest, gamutSpec, inks, minRatio);
   const traced = generateRothkoFieldPath(spec, { samplesPerEdge: 24, precision: 1 });
   const tall = generateRothkoFieldPath(tallSpec, { samplesPerEdge: 24, precision: 1 });
@@ -1388,7 +1420,6 @@ export function fieldPaint(identity: string, content: string, theme: FieldTheme,
     washCy: pct(28 + offH.dy * 100 + (band.center - 0.5) * 20),
     bloomCx: pct(70 + offU.dx * 100),
     bloomCy: pct(74 + offU.dy * 100),
-    flat: false,
   };
 }
 

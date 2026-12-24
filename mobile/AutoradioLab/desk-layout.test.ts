@@ -86,6 +86,49 @@ describe('L2 defaultFrame', () => {
   });
 });
 
+
+describe('L2b short work areas keep vertical travel', () => {
+  const SHORT: Viewport = { width: 844, height: 390 };
+  const IPAD: Viewport = { width: 1180, height: 820 };
+  const workH = (vp: Viewport): number => vp.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE;
+  test('844x390 gives a default window at least a third of the work area of vertical travel', () => {
+    const availH = workH(SHORT);
+    expect(availH).toBe(262);
+    expect(FRAME_MIN_H).toBe(240);
+    for (const address of ['radio:', 'paper:front', 'settings:root', 'pub:/pub/texture/story-a']) {
+      const f = defaultFrame(0, SHORT, address);
+      expect(f.h).toBeLessThanOrEqual(Math.floor((availH * 2) / 3));
+      expect((availH - f.h) / availH).toBeGreaterThanOrEqual(1 / 3);
+      const placed = clampFrame({ address, ...f, z: 0 }, SHORT);
+      expect(placed.y).toBe(FRAME_MARGIN);
+      // The whole vertical work area is reachable: dragging to the far edge puts the top at its lower bound and
+      // leaves the title bar (40px) on screen above the bar.
+      const low = clampFrame({ ...placed, y: 99999 }, SHORT);
+      const travel = low.y - placed.y;
+      expect(travel).toBe(availH - placed.h);
+      expect(travel * 3).toBeGreaterThanOrEqual(availH);
+      expect(low.y).toBeGreaterThanOrEqual(FRAME_MARGIN);
+      expect(low.y + low.h).toBeLessThanOrEqual(SHORT.height - FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
+      expect(low.y + 40).toBeLessThanOrEqual(SHORT.height - FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
+    }
+  });
+  test('a short work area lowers the minimum height by work area; tall desktop and iPad keep 240 and unchanged frames', () => {
+    const shortTiny = clampFrame({ address: 'a', x: 12, y: 12, w: 300, h: 1, z: 0 }, SHORT);
+    expect(shortTiny.h).toBe(Math.floor((workH(SHORT) * 2) / 3));
+    expect(clampFrame({ address: 'a', x: 12, y: 12, w: 300, h: 1, z: 0 }, DESK).h).toBe(FRAME_MIN_H);
+    expect(clampFrame({ address: 'a', x: 12, y: 12, w: 300, h: 1, z: 0 }, IPAD).h).toBe(FRAME_MIN_H);
+    // Desktop and iPad default frames are exactly the old 64% x 68% / 688 x 86% geometry.
+    for (const vp of [DESK, IPAD]) {
+      const normal = defaultFrame(0, vp, 'radio:');
+      expect(normal.h).toBe(Math.round(workH(vp) * 0.68));
+      expect(normal.w).toBe(Math.round((vp.width - 2 * FRAME_MARGIN) * 0.64));
+      const reader = defaultFrame(0, vp, 'pub:/pub/texture/story-a');
+      expect(reader.h).toBe(Math.round(workH(vp) * 0.86));
+      expect(reader.w).toBe(Math.min(688, vp.width - 2 * FRAME_MARGIN));
+    }
+  });
+});
+
 describe('L3 clampFrame', () => {
   test('pulls off-screen frames into the margins, enforces size bounds and never emits non-finite values', () => {
     const small = clampFrame({ address: 'a', x: -200, y: -50, w: 100, h: 50, z: 2 }, DESK);

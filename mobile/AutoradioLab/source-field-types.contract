@@ -23,4 +23,3 @@ shape FieldPaint
   washCy: string
   bloomCx: string
   bloomCy: string
-  flat: bool

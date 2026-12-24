@@ -33,6 +33,9 @@
 //  S11 A sign-out generation move clears every per-window cache (WindowResourceMap) and drops stale in-flight completions;
 //      the focused window's answer is cached for the background list so losing focus never shows a skeleton.
 //  S12 Focusing raises only z and leaves every frame's geometry and stable order unchanged; fixed pages refuse close.
+//  S19 A short landscape work area (844x390) lowers the minimum window height with the work area because desk-layout's
+//      clampFrame/defaultFrame (mirrored by members-deskstage.contract) give a default window at least a third of the work
+//      area of vertical travel while keeping the title bar on screen; desktop and iPad frames are unchanged.
 
 import { accountGeneration } from './api.ts';
 import {

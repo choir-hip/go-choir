@@ -7,8 +7,11 @@
 //
 // Failure list (desk-layout.test.ts):
 //  L1  deskMode is compact below 840 and desk at 840 and above.
-//  L2  defaultFrame stays inside the viewport margins, respects 320x240 minimums, and cascades with the index.
-//  L3  clampFrame pulls off-screen frames back, enforces size bounds, and never emits non-finite coordinates.
+//  L2  defaultFrame stays inside the viewport margins, respects the work-area-dependent minimum height (240 where the work
+//      area is comfortably tall; on a short landscape phone the minimum and default height both fall to two thirds of the
+//      work area so a default window travels at least a third of it, while desktop and iPad default frames stay unchanged),
+//      and cascades with the index.
+//  L3  clampFrame pulls off-screen frames back, enforces size bounds, keeps the title bar on screen, and never emits non-finite coordinates.
 //  L4  moveFrame and resizeFrame clamp the moved/resized frame only and leave the input array untouched.
 //  L5  raiseFrame promotes the addressed frame to the top (end, highest z), deterministically.
 //  L6  tileFrames: 1 fills the work area, 2 is side by side, 3 is one tall left + two stacked right, 4+ is a grid.
@@ -55,7 +58,9 @@ function workArea(viewport: Viewport): WorkArea {
   const availW = Math.max(1, width - 2 * FRAME_MARGIN);
   const availH = Math.max(1, height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
   const minW = Math.max(1, Math.min(FRAME_MIN_W, availW));
-  const minH = Math.max(1, Math.min(FRAME_MIN_H, availH));
+  // Where the work area is comfortably tall (availH >= 360) the minimum stays 240; a short landscape work area
+  // (844x390 gives availH = 262) lowers it to two thirds of the work area, leaving a third for vertical travel.
+  const minH = Math.max(1, Math.min(FRAME_MIN_H, Math.floor((availH * 2) / 3)));
   return { width, height, availW, availH, minW, maxW: availW, minH, maxH: availH };
 }
 
@@ -86,15 +91,18 @@ export function isReaderWindowAddress(address: string): boolean {
   return typeof address === 'string' && (address.startsWith('pub:') || address.startsWith('texture:') || address.startsWith('doc:'));
 }
 
-/** A smart cascaded initial geometry for the window at `index`, inside the viewport margins (min 320 x 240).
- *  Reader and doc windows open at a comfortable content width (688 px, 86% of work-area height); other kinds keep 64% x 68%. */
+/** A smart cascaded initial geometry for the window at `index`, inside the viewport margins (min 320 x work-area minH).
+ *  Reader and doc windows open at a comfortable content width (688 px, 86% of work-area height); other kinds keep 64% x 68%.
+ *  On a short work area (minH < 240) the default height is capped at minH so a default window keeps at least a third of
+ *  the work area of vertical travel; tall desktop and iPad frames are unchanged. */
 export function defaultFrame(index: number, viewport: Viewport, address = ''): FrameGeometry {
   const a = workArea(viewport);
   const reader = isReaderWindowAddress(address);
   const w = reader
     ? clampNum(Math.min(READER_DEFAULT_W, a.availW), a.minW, a.maxW)
     : clampNum(Math.round(a.availW * 0.64), a.minW, a.maxW);
-  const h = clampNum(Math.round(a.availH * (reader ? 0.86 : 0.68)), a.minH, a.maxH);
+  const rawH = Math.round(a.availH * (reader ? 0.86 : 0.68));
+  const h = clampNum(a.minH < FRAME_MIN_H ? Math.min(rawH, a.minH) : rawH, a.minH, a.maxH);
   const spanX = Math.max(0, a.availW - w);
   const spanY = Math.max(0, a.availH - h);
   const step = 28;

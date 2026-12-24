@@ -30,6 +30,8 @@
 //      visible window, and restore/focus/open brings it back; fixed pages CAN be minimized; all-minimized leaves focus empty.
 //  S18 desk-stage.contract/pages.contract/members-deskstage.contract wire drag/resize/max/min controls, opaque full-width window
 //      bodies with visible focused/unfocused borders, and the minimized dock strip; the contract dynamic bottom clearance matches TS.
+//  S19 A short landscape work area (844x390) lowers the minimum window height with the work area so a default window has at
+//      least a third of the work area of vertical travel and its title bar stays on screen; desktop and iPad frames are unchanged.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { accountGeneration, nextGeneration, resetSeam } from './api.ts';
@@ -528,6 +530,36 @@ describe('S14-S18 interactive desktop windows', () => {
     expect(openPage.indexOf('let addr = canonicalAddr(address)')).toBeLessThan(openPage.indexOf('order ='));
     expect(openPage.indexOf('let addr = canonicalAddr(address)')).toBeLessThan(openPage.indexOf('deskShow(addr)'));
     expect(openPage.indexOf('deskShow(addr)')).toBeLessThan(openPage.indexOf('send pms = pagesOpen(addr, title)'));
+  });
+});
+
+
+describe('S19 short landscape work area vertical travel', () => {
+  const SHORT: Viewport = { width: 844, height: 390 };
+  test('a default window travels at least a third of the work area while the title bar stays inside the stage', () => {
+    const availH = SHORT.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE;
+    expect(availH).toBe(262);
+    let s = openWindow(emptyDeskStage(), 'radio:', SHORT);
+    const f = frameOf(s, 'radio:');
+    expect(f.h).toBe(174);
+    expect(f.y).toBe(FRAME_MARGIN);
+    expect((availH - f.h) / availH).toBeGreaterThanOrEqual(1 / 3);
+    const moved = moveWindow(s, 'radio:', 0, 99999, SHORT);
+    const low = frameOf(moved, 'radio:');
+    expect(low.y).toBe(SHORT.height - FRAME_MARGIN - DESK_BOTTOM_CLEARANCE - low.h);
+    expect(low.y - f.y).toBe(availH - f.h);
+    expect((low.y - f.y) * 3).toBeGreaterThanOrEqual(availH);
+    expect(low.y + 40).toBeLessThanOrEqual(SHORT.height - FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
+    const resized = resizeWindow(s, 'radio:', 0, -99999, SHORT);
+    expect(frameOf(resized, 'radio:').h).toBe(Math.floor((availH * 2) / 3));
+    const reconciled = reconcileOpenWindows(emptyDeskStage(), ['radio:', 'pub:/pub/texture/a'], SHORT);
+    expect(rect(frameOf(reconciled, 'radio:'))).toEqual(defaultFrame(0, SHORT, 'radio:'));
+    expect(rect(frameOf(reconciled, 'pub:/pub/texture/a'))).toEqual(defaultFrame(1, SHORT, 'pub:/pub/texture/a'));
+  });
+  test('members-deskstage.contract mirrors the work-area-dependent minimum and short default height', () => {
+    const desk = read('./members-deskstage.contract');
+    expect(desk).toContain('fn deskMinH(vh: number): number = max(1, min(240, floor(deskAvailH(vh) * 2 / 3)))');
+    expect(desk).toContain('deskMinH(vh) < 240 ? min(round(deskAvailH(vh) * (deskIsReaderAddr(address) ? 0.86 : 0.68)), deskMinH(vh)) : round(deskAvailH(vh) * (deskIsReaderAddr(address) ? 0.86 : 0.68))');
   });
 });
 

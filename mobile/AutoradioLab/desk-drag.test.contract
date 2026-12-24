@@ -7,6 +7,7 @@
 //  W6 minimizing, tiling, maximizing or closing after a drag leaves a stale offset.
 //  A1 a phone shows a dock while the menu is closed, or the menu has no open pages.
 //  A2 the minimized dock overlaps a window or the bar, or the windows do not return when it empties.
+//  W7 a short landscape work area (844x390) leaves a default window only 22px of vertical travel or moves its title bar off screen.
 test "W1 W2 a drag moves only the offset; the release lands the frame once"
   size 1440x900
   clock data
@@ -133,4 +134,22 @@ test "A2 the minimized dock sits between the windows and the bar, and the window
   clock settle
   expect tree missing "desk-minimized-dock"
   expect layout "desk-window-paper:front" height == 772
+  expect no failures
+
+test "W7 a short landscape work area gives a window real vertical travel with its title bar on screen"
+  size 844x390
+  clock data
+  clock settle
+  expect state deskOn == true
+  expect state deskFrames.0.address == "radio:"
+  expect state deskFrames.0.y == 12
+  expect state deskFrames.0.h == 174
+  tap "desk-window-bar-radio:" drag 0 200 over 200 hold 100 during "expect state deskMoveY == 88"
+  clock settle
+  expect state deskFrames.0.y == 100
+  expect state deskFrames.0.h == 174
+  expect layout "desk-window-bar-radio:" top == 100
+  expect layout "desk-window-bar-radio:" height == 40
+  expect layout "desk-window-bar-radio:" bottom == 140
+  expect layout "desk-window-radio:" bottom <= 286
   expect no failures
