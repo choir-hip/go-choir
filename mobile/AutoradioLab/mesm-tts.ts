@@ -242,7 +242,7 @@ function channelYield(): Promise<void> {
 export class MesmTtsPlayer {
   private token = 0;
   private turn: Turn | null = null;
-  private held: { id: string; engine: Promise<MesmEngine>; late: number } | null = null;
+  private held: { id: string; engine: Promise<MesmEngine>; late: number; loaded: boolean } | null = null;
   private availability: MesmAvailability = 'unavailable';
   private message = '';
   private speed = 1;
@@ -272,8 +272,8 @@ export class MesmTtsPlayer {
     const at = t.total > 0 ? ((t.before[p.sentence] ?? 0) + p.fraction * (t.lengths[p.sentence] ?? 0)) / t.total : 0;
     return { heard: p.audible, samples: p.samples, at: Math.min(1, Math.max(0, at)) };
   }
-  /** The load missed its deadline. A slow load is kept once, so the next play goes on waiting for it and not from nothing; one that is late twice is dropped and loaded again. */
-  loadWasLate(): void { if (this.held && ++this.held.late >= 2) this.held = null; }
+  /** Nothing came of the voice in time. A slow load is kept once, so the next play goes on waiting for it and not from nothing; one that is late twice, or a loaded voice that hangs, is dropped and loaded again. */
+  loadWasLate(): void { if (this.held && (this.held.loaded || ++this.held.late >= 2)) this.held = null; }
   pause(): void { if (this.turn) { this.turn.paused = true; try { this.turn.out.pause(); } catch { /* the device is gone */ } } }
   resume(): void { if (this.turn) { this.turn.paused = false; try { this.turn.out.resume(); } catch { /* the device is gone */ } } }
   stop(): void {
@@ -411,9 +411,9 @@ export class MesmTtsPlayer {
   private engine(v: Voice): Promise<MesmEngine> {
     if (this.held?.id === v.id) return this.held.engine;
     const engine = Promise.resolve().then(() => this.seams.load(v));
-    const held = { id: v.id, engine, late: 0 };
+    const held = { id: v.id, engine, late: 0, loaded: false };
     this.held = held;
-    engine.catch(() => { if (this.held === held) this.held = null; });
+    engine.then(() => { held.loaded = true; }, () => { if (this.held === held) this.held = null; });
     return engine;
   }
 }

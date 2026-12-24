@@ -349,7 +349,7 @@ export class RadioRuntime {
       clip: (spec?.is_clip ?? false) && !(air && this.kept.has(air.id)), keepTitle: air && spec ? (spec.show === '' ? spec.title : `${spec.title} (${spec.show})`) : '', canOpenEpisode: spec?.episode_id !== undefined && parseEpisodeKey(spec.episode_id) !== null,
       elapsed, spokenElapsed: air && !spec && this.spoken.id === air.id ? Math.floor(this.spoken.ms / 1000) : 0, duration, elapsedLabel: air && spec ? clockLabel(elapsed) : '',
       remainingLabel: air && spec && duration > 0 ? '-' + clockLabel(Math.max(0, duration - elapsed)) : '', fraction: spec && duration > 0 ? Math.min(1, Math.max(0, elapsed / duration)) : 0,
-      message: this.director.visibleMessage(), notice: this.desk.notice, writing: this.desk.writing, dry: this.desk.dry && !this.desk.writing,
+      message: this.pageMessage(air !== undefined && (why === 'paused_listener' || why === 'paused_system')), notice: this.desk.notice, writing: this.desk.writing, dry: this.desk.dry && !this.desk.writing,
     };
   }
 
@@ -1141,10 +1141,17 @@ export class RadioRuntime {
     this.savedPlace = p; this.savedPlaceAt = clock.ms;
   }
 
+  /** A message that does not go by itself is why an earlier entry failed: it is not the state of the entry now paused. */
+  private pageMessage(paused: boolean): string {
+    const said = this.director.visibleMessage();
+    return paused && this.director.messageAt === 0 ? '' : said;
+  }
+
   /** Sign-out: what was on air stops, the deck forgets, the sheet and its file go. A line for the old account that arrives later does nothing. */
   async signOut(): Promise<void> {
     this.epoch += 1;
     this.director.stopAll(this.report());
+    this.director.message = ''; this.director.messageAt = 0;
     this.pendingStarts = []; this.known.clear(); this.kept.clear(); this.dropWelcome();
     this.parked = undefined; this.pauseStamp = undefined; this.restoredPause = undefined; this.livePauseAt = undefined; this.tookUp = undefined; this.resumeAt.clear(); this.resumeBase.clear(); this.savedPlace = undefined; this.savedPlaceAt = 0;
     try { await this.deck.act('stop'); } catch { /* the deck is gone */ }

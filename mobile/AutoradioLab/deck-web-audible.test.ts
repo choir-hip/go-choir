@@ -13,6 +13,8 @@
 //  A13 the first item that never sounds is replaced by the next one's plain "Starting": its reason is not seen for another minute.
 //  A14 a voice that is slow, not stuck, is thrown away at the deadline, so every try starts from nothing and none ever plays.
 //  A15 a speed change while the last audible words play out fails the item at once instead of playing them at the new speed.
+//  A16 the reason the last item failed is shown as the state of the next one when the listener pauses it, or is still there after sign-out.
+//  A17 a voice that was late once, then loaded, is thrown away at its next single miss; or a loaded voice that hangs is kept.
 //  A11 an HTML audio item claims playing before the element plays.
 //  A12 the file that unlocks the shared <audio> element holds no sample, which WebKit cannot decode ("Media failed to decode").
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
@@ -146,6 +148,14 @@ describe('A2 a voice that never arrives', () => {
     arrive(voice());
     expect(await r.run(2)).toMatchObject({ item: 's2', why: 'playing' });
     expect(r.loads()).toBe(1);
+  });
+  test('A17 a loaded voice that hangs is loaded afresh after one miss', async () => {
+    const r = rig((n) => Promise.resolve(n === 1 ? { synth: () => new Promise<Float32Array>(() => undefined) } : voice()));
+    await r.deck.play(speech('s1'));
+    expect(ended(await r.run(64, 2), 's1')).toMatchObject({ end: 'failed' });
+    await r.deck.play(speech('s2'));
+    expect((await r.run(2)).why).toBe('playing');
+    expect(r.loads()).toBe(2);
   });
   test('a long gap between two reads counts for little: a page that was asleep does not fail a voice at once', async () => {
     const r = rig(() => new Promise<MesmEngine>(() => undefined));
@@ -356,6 +366,21 @@ describe('A10 through the radio: the sheet, the page and the button', () => {
     const sheet = { version: 1, entries: [{ ...story('b'), state: 'on_air' }] };
     const page = make({ sheet, playing: false, starting: true, message: 'Can’t speak: The voice did not arrive in time.', now: 1 } as never);
     expect(page).toMatchObject({ state: 'starting', starting: true, statusLine: 'Last try failed: The voice did not arrive in time. Starting' });
+  });
+  test('A16 pausing the item after a failed one says paused, not the old reason; sign-out leaves no reason', async () => {
+    let n = 0;
+    const r = rig((): Promise<MesmEngine> => Promise.resolve({ synth: () => (n++ === 0 ? Promise.resolve(tone(1, 0)) : new Promise<Float32Array>(() => undefined)) }));
+    const rt = radio(r);
+    rt.play({ ...story('a'), text: 'One.' });
+    rt.store.place(story('b'), 'end', { by: 'listener' } as never);
+    await settle();
+    for (let i = 0; i < 3; i++) { await r.run(1); await rt.pump(); await settle(); }
+    expect(rt.view()).toMatchObject({ current: 'T b', starting: true, message: 'Can’t speak: The voice made no sound.' });
+    expect(await rt.toggle()).toBe('paused');
+    await rt.pump();
+    expect(rt.view()).toMatchObject({ paused: true, message: '' });
+    await rt.signOut();
+    expect(rt.director.message).toBe('');
   });
   test('while starting the radio is not playing, and the button and a video both pause it', async () => {
     const r = rig(() => new Promise<MesmEngine>(() => undefined));

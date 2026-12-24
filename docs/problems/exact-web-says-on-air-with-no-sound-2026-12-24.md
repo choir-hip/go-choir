@@ -33,7 +33,8 @@ date).
 Found in review and fixed before landing: the first item's reason was hidden
 behind the next item's "Starting" for another minute; a slow voice was dropped at
 60 s, so each try began from nothing; a speed change while the last audible words
-played out failed the item.
+played out failed the item; pausing the item after a failed one showed the old
+reason in place of "Paused".
 
 ## Remaining error
 
