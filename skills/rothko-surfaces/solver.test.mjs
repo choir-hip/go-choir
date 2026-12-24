@@ -204,13 +204,15 @@ test('F13 a veil uses only existing hues, stays <= 13 coats, keeps the outer edg
   // No second hue: every coat in a veil uses either `under` or `body` (or `focus` when focused).
   for (const c of bar.coats) assert.ok(c.fill === bar.under || c.fill === bar.body, `unexpected fill ${c.fill}`);
   const focused = S.surface(s, { role: 'float', content: 'Simplex menu', width: 340, height: 240, state: 'focus' });
+  assert.equal(focused.veil, null);
   assert.ok(focused.coats.length <= 13);
-  for (const c of focused.coats) assert.ok(c.fill === s.tones.act || c.fill === focused.body);
+  assert.equal(focused.coats.filter((c) => c.kind === 'body').at(-1).opacity, 1);
+  assert.equal(S.pathOf(focused.coats.filter((c) => c.kind === 'body').at(-1).points), S.pathOf(S.surface(s, { role: 'float', content: 'Simplex menu', width: 340, height: 240 }).coats.filter((c) => c.kind === 'body').at(-1).points));
 });
 const behind = (s) => [...Object.values(s.tones), ...Object.values(s.ink).map((i) => i.hex)];
 const seen = (coats, bg) => coats.reduce((acc, c) => S.over(c.fill, acc, c.opacity), bg);
-const VEILS = [[92, 44], [160, 60], [320, 120], [340, 244], [352, 72], [900, 700]];
-test('F14 every word on a veil stands on solid paint, whatever the content', () => {
+const VEILS = [[28, 28], [92, 44], [160, 60], [320, 120], [340, 244], [352, 72], [900, 700], [1200, 32]];
+test('F14 every word on a veil stands on solid paint, whatever the content; tiny fields stay opaque without crashing', () => {
   const { s } = named('rothko/dark');
   for (const [w, h] of VEILS) for (const tier of [2, 1]) for (let n = 0; n < 40; n += 1) {
     const f = S.surface(s, { role: 'float', content: `Menu ${n}`, width: w, height: h, tier }), solid = f.coats.filter((c) => c.kind === 'veil' && c.opacity === 1);
@@ -218,10 +220,16 @@ test('F14 every word on a veil stands on solid paint, whatever the content', () 
     for (let k = 0; k <= 12; k += 1) for (const [x, y] of [[f.pad + (w - 2 * f.pad) * k / 12, f.pad], [f.pad + (w - 2 * f.pad) * k / 12, h - f.pad], [f.pad, f.pad + (h - 2 * f.pad) * k / 12], [w - f.pad, f.pad + (h - 2 * f.pad) * k / 12]])
       assert.ok(inside(solid[0].points, x, y), `${w}x${h} T${tier} content ${n} at ${x},${y}`);
   }
+  for (const [w, h] of [[8, 8], [16, 16], [20, 20], [24, 24], [300, 16], [16, 300]]) for (let n = 0; n < 20; n += 1) {
+    const f = S.surface(s, { role: 'float', content: `Tiny ${n}`, width: w, height: h, tier: 2 });
+    assert.equal(f.veil, null);
+    assert.equal(f.coats.filter((c) => c.kind === 'body').at(-1).opacity, 1);
+    for (const c of f.coats) { assert.ok(c.points.length >= 4); assert.match(S.pathOf(c.points), /^M/); }
+  }
 });
 test('F15 the margin shows the page, never as strongly as a mark, and the same at T1 and T2', () => {
   const verify = (label, s) => {
-    for (const role of ['float', 'plane']) for (const state of ['rest', 'press']) {
+    for (const role of ['float', 'plane']) for (const state of ['rest', 'hover', 'press']) {
       const [t2, t1] = [2, 1].map((tier) => S.surface(s, { role, over: role === 'plane', content: 'Menu', width: 320, height: 200, tier, state }).coats.filter((c) => c.kind !== 'veil'));
       const through = (coats) => coats.reduce((p, c) => p * (1 - c.opacity), 1);
       assert.ok(through(t2) >= 0.15 && Math.abs(through(t2) - through(t1)) < 1e-9, `${label} ${role} shows ${through(t2)}`);
@@ -234,7 +242,7 @@ test('F15 the margin shows the page, never as strongly as a mark, and the same a
   const next = randomThemes(20261224);
   for (let i = 0; i < 200; i += 1) { const s = S.solveTheme(next()); if (!S.broken(s).length) verify(`random#${i}`, s); }
   const { s } = named('rothko/dark');
-  for (const [t, o] of [[s, { tier: 0 }], [s, { state: 'disabled' }], [S.PANEL, { tier: 0 }]]) {
+  for (const [t, o] of [[s, { tier: 0 }], [s, { state: 'disabled' }], [s, { state: 'focus' }], [S.PANEL, { tier: 0 }]]) {
     const f = S.surface(t, { role: 'float', content: 'Menu', width: 320, height: 200, ...o });
     assert.equal(f.veil, null); assert.ok(f.coats.every((c) => c.kind !== 'veil'));
   }
