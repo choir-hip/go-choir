@@ -13,6 +13,9 @@
 //  F10 a lower tier moves the body, its tone or an ink; T0 draws a frame round a window on a desk, or loses which window is on top.
 //  F11 two sources in one theme look the same, or their words cannot be read.
 //  F12 the document prints values the solver no longer gives.
+//  F13 a veil adds a second hue, exceeds 13 coats, moves the body edge, or applies to a card, well, act, ground or desktop window.
+//  F14 an ink on a veil fails 4.5:1 (rest, pressed or focused) over any theme tone or ink behind it, background text exceeds 1.12:1 in the middle, or a failing theme does not fall back to opaque.
+//  F15 a foreground word sits outside the densest veil coat, T1 drifts from T2's middle or edge opacity, or T0/disabled/PANEL is translucent.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -143,7 +146,8 @@ test('F10 T0 keeps body, tone and ink, and a window\'s one coat is the desk show
     assert.ok(t0.body === t2.body && t1.body === t2.body && t0.ink.read.hex === t2.ink.read.hex);
     assert.ok(t0.coats.every((c) => c.opacity === 1));
     assert.equal(t0.coats.length, role === 'plane' ? 2 : 1);
-    assert.deepEqual([t1.coats.length, t2.coats.length], role === 'well' ? [2, 9] : [4, 13]);
+    const veiled = role === 'float' && !s.veil.float.opaque;
+    assert.deepEqual([t1.coats.length, t2.coats.length], role === 'well' ? [2, 9] : veiled ? [5, 11] : [4, 13]);
     if (role === 'plane') assert.equal(t0.coats[0].fill, S.toneOf(s, 'ground', 'ground', true));
   }
   const menu = (on) => S.surface(named('signal/light').s, { role: 'float', on, content: 'Copy', width: 160, height: 120, tier: 0 }).coats.length;
@@ -175,10 +179,92 @@ test('F12 the document prints what the solver gives', () => {
     ['signal/light', { role: 'plane', content: '  Letters\n', width: 688, height: 700 }],
     ['signal/light', { role: 'plane', content: 'Letters', width: 688, height: 700, tier: 0 }],
     ['gzhel/light', { role: 'card', on: 'card', content: 'Turnout passed sixty percent by noon.', identity: 'reuters.com', width: 340, height: 120 }],
+    ['rothko/dark', { role: 'plane', over: true, content: 'Prompt bar', width: 352, height: 72 }],
+    ['lantern/light', { role: 'float', content: 'Simplex menu', width: 340, height: 300 }],
   ];
   for (const [n, o] of E) {
     const a = answer(named(n), o), line = `| ${a.seed} | ${a.pigment} | ${a.body} | ${a.under} | ${a.ink} | ${a.pad} | ${a.coats} | ${a.edge} |`;
     assert.ok(doc.includes(line), `${n} ${o.role}: ${line}`);
   }
   for (const t of themes) { const m = measure(t), line = `| ${t.name} | ${m.read.toFixed(2)} | ${m.small[0].toFixed(2)} ${m.small[1]} | ${m.act.toFixed(2)} | ${m.least.toFixed(3)} (${m.raw.toFixed(3)}) |`; assert.ok(doc.includes(line), line); }
+  const fmtV = (v) => (v.opaque ? `opaque (${v.worst.toFixed(2)} ${v.worstInk})` : `${v.mid.toFixed(3)} / ${v.edge.toFixed(3)} (${v.worst.toFixed(2)} ${v.worstInk})`);
+  for (const { name, s } of themes) { const line = `| ${name} | ${fmtV(s.veil.float)} | ${fmtV(s.veil.plane)} |`; assert.ok(doc.includes(line), line); }
+});
+test('F13 a veil uses only existing hues, stays <= 13 coats, keeps the outer edge, and never applies to forbidden roles', () => {
+  const { s } = named('rothko/dark');
+  for (const role of ['ground', 'card', 'well', 'act']) {
+    assert.throws(() => S.surface(s, { role, over: true, content: 'x', width: 200, height: 100 }), /only a float or plane/);
+    assert.equal(S.surface(s, { role, content: 'x', width: 200, height: 100 }).veil, null);
+  }
+  // A desktop plane (without over) is opaque; a bar plane (with over) is a veil; both keep the exact same body contour.
+  const win = S.surface(s, { role: 'plane', content: 'Prompt bar', width: 352, height: 72 });
+  const bar = S.surface(s, { role: 'plane', over: true, content: 'Prompt bar', width: 352, height: 72 });
+  assert.equal(win.veil, null);
+  assert.ok(bar.veil && bar.coats.length === 11 && bar.coats.length <= 13);
+  assert.equal(S.pathOf(win.coats.filter((c) => c.kind === 'body').at(-1).points), S.pathOf(bar.coats.filter((c) => c.kind === 'body').at(-1).points));
+  // No second hue: every coat in a veil uses either `under` or `body` (or `focus` when focused).
+  for (const c of bar.coats) assert.ok(c.fill === bar.under || c.fill === bar.body, `unexpected fill ${c.fill}`);
+  const focused = S.surface(s, { role: 'float', content: 'Simplex menu', width: 340, height: 240, state: 'focus' });
+  assert.ok(focused.coats.length <= 13);
+  for (const c of focused.coats) assert.ok(c.fill === s.tones.act || c.fill === focused.body);
+});
+test('F14 every ink clears 4.5:1 on the composited veil stack over any theme colour behind it, and background pairs stay <= 1.12:1', () => {
+  const composite = (coats, bg) => coats.reduce((acc, c) => S.over(c.fill, acc, c.opacity), bg);
+  const verify = (label, s, role) => {
+    const v = s.veil[role], over = role === 'plane';
+    const behinds = [...Object.values(s.tones), ...Object.values(s.ink).map((i) => i.hex)];
+    if (v.opaque) {
+      const f = S.surface(s, { role, over, content: 'Menu', width: 320, height: 200, tier: 2 });
+      assert.equal(f.veil, null, `${label} ${role} opaque`);
+      assert.equal(f.coats.length, 13, `${label} ${role} opaque coats`);
+      return;
+    }
+    assert.ok(v.edge < v.mid && 1 - v.edge >= S.VEIL_EDGE_SHOW, `${label} ${role} edge/mid`);
+    for (const tier of [2, 1]) {
+      for (const state of ['rest', 'press', 'focus']) {
+        const f = S.surface(s, { role, over, content: 'Menu', width: 320, height: 200, tier, state });
+        assert.ok(f.veil && f.coats.length <= 13, `${label} ${role} T${tier} ${state}`);
+        const comps = behinds.map((bg) => composite(f.coats, bg));
+        for (const comp of comps) for (const k of ['read', 'quiet', 'press', 'danger', 'success']) {
+          assert.ok(contrastRatio(f.ink[k].hex, comp) >= 4.5, `${label} ${role} T${tier} ${state} ${k}`);
+        }
+        if (state === 'rest') {
+          for (let i = 0; i < comps.length; i += 1) for (let j = i + 1; j < comps.length; j += 1) {
+            assert.ok(contrastRatio(comps[i], comps[j]) <= S.VEIL_BG_CAP + 0.015, `${label} ${role} T${tier} bgCR`);
+          }
+        }
+      }
+    }
+  };
+  for (const { name, s } of themes) for (const role of ['float', 'plane']) verify(name, s, role);
+  const next = randomThemes(20261224);
+  for (let i = 0; i < 60; i += 1) { const s = S.solveTheme(next()); if (!S.broken(s).length) for (const role of ['float', 'plane']) verify(`random#${i}`, s, role); }
+});
+test('F15 words sit inside the densest veil coat, T1 matches T2 opacities, and T0/disabled/PANEL are opaque', () => {
+  const { s } = named('rothko/dark');
+  const joint = (coats) => 1 - coats.reduce((p, c) => p * (1 - c.opacity), 1);
+  for (const [w, h] of [[92, 44], [320, 120], [340, 244], [352, 72]]) {
+    const pad = S.padOf(w, h);
+    const t2 = S.surface(s, { role: 'float', content: 'Simplex menu', width: w, height: h, tier: 2 });
+    const t1 = S.surface(s, { role: 'float', content: 'Simplex menu', width: w, height: h, tier: 1 });
+    const inner = t2.coats.filter((c) => c.kind === 'veil').at(-1).points;
+    for (const [x, y] of [[pad, pad], [w - pad, pad], [w - pad, h - pad], [pad, h - pad]]) {
+      assert.ok(inside(inner, x, y), `${w}x${h} corner (${x},${y})`);
+    }
+    // Exact T1 == T2 cumulative middle and edge opacity:
+    assert.ok(Math.abs(joint(t2.coats) - joint(t1.coats)) < 1e-9, `${w}x${h} mid T1==T2`);
+    const edge2 = t2.coats.filter((c) => c.kind !== 'veil'), edge1 = t1.coats.filter((c) => c.kind !== 'veil');
+    assert.ok(Math.abs(joint(edge2) - joint(edge1)) < 1e-9, `${w}x${h} edge T1==T2`);
+    assert.ok(Math.abs(joint(t2.coats) - t2.veil.mid) < 0.001);
+    assert.ok(Math.abs(joint(edge2) - t2.veil.edge) < 0.001);
+  }
+  for (const f of [
+    S.surface(s, { role: 'float', content: 'Menu', width: 320, height: 200, tier: 0 }),
+    S.surface(s, { role: 'float', content: 'Menu', width: 320, height: 200, tier: 2, state: 'disabled' }),
+    S.surface(S.PANEL, { role: 'float', content: 'Menu', width: 320, height: 200, tier: 0 }),
+    S.surface(s, { role: 'plane', over: true, content: 'Bar', width: 352, height: 72, tier: 0 }),
+  ]) {
+    assert.equal(f.veil, null);
+    assert.ok(f.coats.every((c) => c.kind !== 'veil'));
+  }
 });
