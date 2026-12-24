@@ -50,6 +50,7 @@ func TestMain(m *testing.M) {
 	// there is no t in TestMain.
 	_ = objectgraph.SetModeForTest(objectgraph.WriterGateObserve)
 	code := m.Run()
+	cleanupSQLiteTestTemplate()
 	_ = os.RemoveAll(storeTestDir())
 	os.Exit(code)
 }
@@ -80,6 +81,9 @@ func openTestStore(t *testing.T) *Store {
 	path := testStorePath(t)
 	// Clean up any previous test database.
 	cleanupTestStorePath(path)
+	if err := cloneSQLiteTestTemplate(StateDBPath(path)); err != nil {
+		t.Fatalf("clone template store: %v", err)
+	}
 
 	s, err := Open(path)
 	if err != nil {

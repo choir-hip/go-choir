@@ -30,37 +30,41 @@ func TestMain(m *testing.M) {
 	fileCASVolumeUsage = func(string) (persistentdisk.Usage, error) {
 		return persistentdisk.Usage{TotalBytes: 1 << 40, UsedBytes: 1 << 39, AvailBytes: 1 << 39}, nil
 	}
-	os.Exit(dbxtest.Main(m))
+	code := dbxtest.Main(m)
+	cleanupPlatformTemplates()
+	os.Exit(code)
 }
 
 // openTestPlatformStore opens a Store on two fresh PostgreSQL databases
-// (control and graph). The returned string is a scratch directory.
+// (control and graph) cloned from this process's migrated templates. The
+// returned string is a scratch directory.
 func openTestPlatformStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	root := t.TempDir()
-	control, err := dbx.OpenPostgres(dbxtest.PostgresDSN(t), dbx.PGOptions{})
+	controlDSN, graphDSN := clonePlatformTemplates(t)
+	control, err := dbx.OpenPostgres(controlDSN, dbx.PGOptions{})
 	if err != nil {
 		t.Fatalf("open control: %v", err)
 	}
-	graph, err := dbx.OpenPostgres(dbxtest.PostgresDSN(t), dbx.PGOptions{})
+	graph, err := dbx.OpenPostgres(graphDSN, dbx.PGOptions{})
 	if err != nil {
 		_ = control.Close()
 		t.Fatalf("open graph: %v", err)
 	}
 	s := NewStore(control, graph)
-	if err := s.Bootstrap(context.Background()); err != nil {
-		t.Fatalf("bootstrap: %v", err)
-	}
-	// The platform bootstrap creates no home row (a home vmctl seeds its own);
-	// these tests place computers on node-b, as today's database is.
-	if err := placement.NewStore(control).EnsureSchema(context.Background()); err != nil {
+	// Templates are migrated once per process and row-free. Each clone gets
+	// its own node-b home row with a fresh timestamp, as today's fixture did;
+	// the platform bootstrap itself creates no home row (a home vmctl seeds
+	// its own).
+	if err := placement.NewStore(control).SeedHome(context.Background(), placement.DefaultHomeSiteID); err != nil {
+		_ = s.Close()
 		t.Fatalf("seed today's home: %v", err)
 	}
-	// Production runs these beside the listener; tests run them first so
-	// every store test reads through the retrieval indexes.
-	if err := s.MigrateRetrieval(context.Background()); err != nil {
-		t.Fatalf("migrate retrieval: %v", err)
-	}
+	// Production runs retrieval migrations beside the listener; the template
+	// already has every retrieval table and index, so set the same in-memory
+	// live state and baseline a full MigrateRetrieval reaches on an empty
+	// database.
+	markPlatformTemplateRetrievalLive(context.Background(), s)
 	t.Cleanup(func() { _ = s.Close() })
 	return s, root
 }

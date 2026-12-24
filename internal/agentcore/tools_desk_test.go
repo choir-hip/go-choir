@@ -64,6 +64,7 @@ func TestMain(m *testing.M) {
 	stopTracking := objectgraph.TrackUndeclaredWrites()
 	stopReads := objectgraph.TrackUndeclaredReads()
 	code := dbxtest.Main(m)
+	cleanupAgentcoreSQLiteTestTemplate()
 	stopTracking()
 	stopReads()
 	if deskTestWorkerBinDir != "" {
