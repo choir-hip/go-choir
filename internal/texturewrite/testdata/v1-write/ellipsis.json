@@ -1,0 +1,104 @@
+{
+  "body_doc": {
+    "schema": "choir.texture_doc.v1",
+    "doc": {
+      "type": "doc",
+      "attrs": {
+        "id": "root"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "attrs": {
+            "id": "p1"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Opening line."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "attrs": {
+            "id": "p-e911f38aca48"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "The ruling stands "
+            },
+            {
+              "type": "source_ref",
+              "attrs": {
+                "display_mode": "numbered_ref",
+                "id": "ref-c1327eebfd84",
+                "quote_tier": "exact",
+                "ref": {
+                  "cid": "k1",
+                  "doc": "cap-cafe",
+                  "hash": "sha256:a3ab20e25257c3d8414ab1d3a7fc996a44cd9632ef9a195ebde94d0e13db2f57",
+                  "quote": "The court ruled ... again on Monday",
+                  "span": {
+                    "end": 109,
+                    "segments": [
+                      {
+                        "end": 36,
+                        "start": 21
+                      },
+                      {
+                        "end": 109,
+                        "start": 94
+                      }
+                    ],
+                    "start": 21,
+                    "text_hash": "sha256:7b9f0bc7017c2192cd7c3e72807d7a7f36604196598f8ccc37b6db9c61a242be"
+                  },
+                  "version": "v1"
+                },
+                "source_entity_id": "src_cf46e17548694b0a"
+              }
+            },
+            {
+              "type": "text",
+              "text": "."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "source_entities": [
+    {
+      "entity": {
+        "source_entity_id": "src_cf46e17548694b0a",
+        "target": {
+          "kind": "web_url",
+          "uri": "https://example.org/cafe",
+          "id": "cap-cafe",
+          "metadata": {
+            "capture_doc": "cap-cafe",
+            "capture_version": "v1"
+          }
+        },
+        "selectors": [
+          {
+            "kind": "whole_resource"
+          }
+        ],
+        "display": {
+          "mode": "numbered_ref",
+          "title": "Café"
+        },
+        "evidence": {
+          "state": "available",
+          "open_surface": "source"
+        },
+        "provenance": {
+          "created_by": "texture_write"
+        }
+      }
+    }
+  ]
+}

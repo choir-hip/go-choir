@@ -1,0 +1,94 @@
+{
+  "body_doc": {
+    "schema": "choir.texture_doc.v1",
+    "doc": {
+      "type": "doc",
+      "attrs": {
+        "id": "root"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "attrs": {
+            "id": "p1"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Opening line."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "attrs": {
+            "id": "p-2016f541bac0"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "The ruling stands "
+            },
+            {
+              "type": "source_ref",
+              "attrs": {
+                "display_mode": "numbered_ref",
+                "id": "ref-f7d0d1f7157a",
+                "quote_tier": "tolerant_ws_case",
+                "ref": {
+                  "cid": "k1",
+                  "doc": "cap-cafe",
+                  "hash": "sha256:a3ab20e25257c3d8414ab1d3a7fc996a44cd9632ef9a195ebde94d0e13db2f57",
+                  "quote": "The court ruled that the merger",
+                  "span": {
+                    "end": 52,
+                    "start": 21,
+                    "text_hash": "sha256:be38151a65e7a740007ce0cf7f093b7767dc271c8f9924279925d9792b125f35"
+                  },
+                  "version": "v1"
+                },
+                "source_entity_id": "src_cf46e17548694b0a"
+              }
+            },
+            {
+              "type": "text",
+              "text": "."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "source_entities": [
+    {
+      "entity": {
+        "source_entity_id": "src_cf46e17548694b0a",
+        "target": {
+          "kind": "web_url",
+          "uri": "https://example.org/cafe",
+          "id": "cap-cafe",
+          "metadata": {
+            "capture_doc": "cap-cafe",
+            "capture_version": "v1"
+          }
+        },
+        "selectors": [
+          {
+            "kind": "whole_resource"
+          }
+        ],
+        "display": {
+          "mode": "numbered_ref",
+          "title": "Café"
+        },
+        "evidence": {
+          "state": "available",
+          "open_surface": "source"
+        },
+        "provenance": {
+          "created_by": "texture_write"
+        }
+      }
+    }
+  ]
+}

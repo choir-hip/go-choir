@@ -56,9 +56,13 @@ const (
 type LineError struct {
 	Line int
 	Msg  string
+	// Cause, when set, is the typed error Msg reports.
+	Cause error
 }
 
 func (e *LineError) Error() string { return fmt.Sprintf("line %d: %s", e.Line, e.Msg) }
+
+func (e *LineError) Unwrap() error { return e.Cause }
 
 // Errors is every refusal one script earned, in line order.
 type Errors []*LineError
@@ -69,6 +73,15 @@ func (e Errors) Error() string {
 		parts[i] = le.Error()
 	}
 	return strings.Join(parts, "; ")
+}
+
+// Unwrap lets errors.Is and errors.As reach a refusal's cause.
+func (e Errors) Unwrap() []error {
+	out := make([]error, len(e))
+	for i, le := range e {
+		out[i] = le
+	}
+	return out
 }
 
 func (e Errors) sorted() Errors {

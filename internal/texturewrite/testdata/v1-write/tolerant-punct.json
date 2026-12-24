@@ -1,0 +1,94 @@
+{
+  "body_doc": {
+    "schema": "choir.texture_doc.v1",
+    "doc": {
+      "type": "doc",
+      "attrs": {
+        "id": "root"
+      },
+      "content": [
+        {
+          "type": "paragraph",
+          "attrs": {
+            "id": "p1"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Opening line."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "attrs": {
+            "id": "p-9a0c80be2ccf"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "The ruling stands "
+            },
+            {
+              "type": "source_ref",
+              "attrs": {
+                "display_mode": "numbered_ref",
+                "id": "ref-2f5c02cafc30",
+                "quote_tier": "tolerant_punct",
+                "ref": {
+                  "cid": "k1",
+                  "doc": "cap-cafe",
+                  "hash": "sha256:a3ab20e25257c3d8414ab1d3a7fc996a44cd9632ef9a195ebde94d0e13db2f57",
+                  "quote": "may proceed — “finally",
+                  "span": {
+                    "end": 75,
+                    "start": 53,
+                    "text_hash": "sha256:457853bf878cfb0f6bfee816b7a4af535ac2a2222dd7be0fae649ae268516c4d"
+                  },
+                  "version": "v1"
+                },
+                "source_entity_id": "src_cf46e17548694b0a"
+              }
+            },
+            {
+              "type": "text",
+              "text": "."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "source_entities": [
+    {
+      "entity": {
+        "source_entity_id": "src_cf46e17548694b0a",
+        "target": {
+          "kind": "web_url",
+          "uri": "https://example.org/cafe",
+          "id": "cap-cafe",
+          "metadata": {
+            "capture_doc": "cap-cafe",
+            "capture_version": "v1"
+          }
+        },
+        "selectors": [
+          {
+            "kind": "whole_resource"
+          }
+        ],
+        "display": {
+          "mode": "numbered_ref",
+          "title": "Café"
+        },
+        "evidence": {
+          "state": "available",
+          "open_surface": "source"
+        },
+        "provenance": {
+          "created_by": "texture_write"
+        }
+      }
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,12 +94,13 @@ type Result struct {
 	Ops      int
 }
 
-// Apply materializes a Write. Every refusal is an Errors of line-located
-// refusals; nothing is partially applied.
-func Apply(ctx context.Context, in Input) (Result, error) {
+// plan parses the script and lays its new blocks over base: the part of a
+// Write that the v1 and v2 documents share. guard, when set, refuses
+// directives before any block is built. taken are ids base does not show and
+// no new block may have.
+func plan(ctx context.Context, in Input, base []Block, guard func([]Block, []Op, *Errors), taken ...string) (*writer, []Op, []texturedoc.Node, error) {
 	var errs Errors
 	ops := parse(in.Script, &errs)
-	base := DocBlocks(in.Base)
 	headings := map[string]bool{}
 	for _, b := range base {
 		if b.Kind == "heading" {
@@ -106,21 +108,38 @@ func Apply(ctx context.Context, in Input) (Result, error) {
 		}
 	}
 	checkOps(ops, len(base), headings, &errs)
+	if len(errs) == 0 && guard != nil {
+		guard(base, ops, &errs)
+	}
 	if len(errs) > 0 {
-		return Result{}, errs.sorted()
+		return nil, nil, nil, errs.sorted()
 	}
 	resolveEmbeds(ctx, ops, in.Media, &errs)
 	if len(errs) > 0 {
-		return Result{}, errs.sorted()
+		return nil, nil, nil, errs.sorted()
 	}
 	w := &writer{ctx: ctx, in: in, base: base, errs: &errs, entities: map[string]texturedoc.SourceEntity{}, ids: map[string]bool{}}
 	for _, e := range in.Entities {
 		w.entities[e.SourceEntityID] = e
 	}
+	for _, id := range taken {
+		w.ids[id] = true
+	}
 	w.indexBase()
 	content := w.apply(ops)
 	if len(errs) > 0 {
-		return Result{}, errs.sorted()
+		return nil, nil, nil, errs.sorted()
+	}
+	return w, ops, content, nil
+}
+
+// Apply materializes a Write. Every refusal is an Errors of line-located
+// refusals; nothing is partially applied.
+func Apply(ctx context.Context, in Input) (Result, error) {
+	base := DocBlocks(in.Base)
+	w, ops, content, err := plan(ctx, in, base, nil)
+	if err != nil {
+		return Result{}, err
 	}
 	if kept := dropEmbedOnlyBlocks(content); len(kept) > 0 {
 		content = kept
@@ -153,22 +172,32 @@ type writer struct {
 	entities map[string]texturedoc.SourceEntity
 	// existing indexes the base's Write citations by token text, so a token
 	// copied from the frame reuses its citation without the capture store.
-	existing map[string]texturedoc.Node
-	ids      map[string]bool
-	seq      int
-	dropped  []DroppedCitation
-	captures map[string]Capture
+	existing map[string][]texturedoc.Node
+	// own and ownUsed are the citations of the block being rewritten, by token,
+	// and how many of each the new block has taken.
+	own     map[string][]texturedoc.Node
+	ownUsed map[string]int
+	// chosen and ownChosen keep cautious's answer by token, so a document that
+	// repeats one quote costs one pass over its citations.
+	chosen, ownChosen map[string]texturedoc.Node
+	ids               map[string]bool
+	seq               int
+	dropped           []DroppedCitation
+	captures          map[string]Capture
+	// lines is the script line each built block came from, by block id.
+	lines map[string]int
 }
 
 func (w *writer) indexBase() {
-	w.existing = map[string]texturedoc.Node{}
+	w.existing = map[string][]texturedoc.Node{}
 	var walk func(texturedoc.Node)
 	walk = func(n texturedoc.Node) {
 		if id := nodeID(n); id != "" {
 			w.ids[id] = true
 		}
 		if n.Type == "source_ref" {
-			w.existing[tokenKey(tokenOf(n))] = n
+			key := tokenKey(tokenOf(n))
+			w.existing[key] = append(w.existing[key], n)
 		}
 		for _, c := range n.Content {
 			walk(c)
@@ -181,6 +210,88 @@ func (w *writer) indexBase() {
 
 func tokenKey(t Token) string {
 	return t.Kind + "\x00" + t.Handle + "\x00" + normalizeText(t.Quote)
+}
+
+// prior is the stored citation a copied token reuses. In a rewritten block it
+// is that block's own citation of the same token, the k-th occurrence taking
+// the k-th. Otherwise it is one of the document's, and never one whose quote
+// tier is stronger than another's with the same token.
+func (w *writer) prior(key string) (texturedoc.Node, bool) {
+	if own := w.own[key]; len(own) > 0 {
+		k := w.ownUsed[key]
+		w.ownUsed[key]++
+		if k < len(own) {
+			return own[k], true
+		}
+		return memo(w.ownChosen, key, own), true
+	}
+	if all := w.existing[key]; len(all) > 0 {
+		if w.chosen == nil {
+			w.chosen = map[string]texturedoc.Node{}
+		}
+		return memo(w.chosen, key, all), true
+	}
+	return texturedoc.Node{}, false
+}
+
+func memo(chosen map[string]texturedoc.Node, key string, refs []texturedoc.Node) texturedoc.Node {
+	n, ok := chosen[key]
+	if !ok {
+		n = cautious(refs)
+		chosen[key] = n
+	}
+	return n
+}
+
+// cautious picks among citations of one token: the last when they agree on
+// tier, span and source; otherwise the first of those with the weakest tier.
+func cautious(refs []texturedoc.Node) texturedoc.Node {
+	weakest, agree := refs[0], true
+	for _, r := range refs[1:] {
+		agree = agree && tierRank(r) == tierRank(refs[0]) && spanOf(r) == spanOf(refs[0]) &&
+			stringAttr(r, "source_entity_id") == stringAttr(refs[0], "source_entity_id")
+		if tierRank(r) < tierRank(weakest) {
+			weakest = r
+		}
+	}
+	if agree {
+		return refs[len(refs)-1]
+	}
+	return weakest
+}
+
+// tierRank orders quote tiers by strength. An absent tier means exact; one the
+// matcher does not name ranks below all of them.
+func tierRank(n texturedoc.Node) int {
+	v, ok := n.Attrs[tierAttr]
+	if !ok {
+		return 3
+	}
+	tier, _ := v.(string)
+	switch quotematch.Tier(tier) {
+	case quotematch.TierExact:
+		return 3
+	case quotematch.TierWSCase:
+		return 2
+	case quotematch.TierPunct:
+		return 1
+	}
+	return 0
+}
+
+func spanOf(n texturedoc.Node) string {
+	ref, _ := RefOf(n)
+	return jsonOf(ref.Span)
+}
+
+// ownCitations makes old the block being rewritten: its tokens take old's
+// citations first.
+func (w *writer) ownCitations(old Block) {
+	w.own, w.ownUsed, w.ownChosen = map[string][]texturedoc.Node{}, map[string]int{}, map[string]texturedoc.Node{}
+	for _, r := range sourceRefs(old.Node) {
+		key := tokenKey(tokenOf(r))
+		w.own[key] = append(w.own[key], r)
+	}
 }
 
 // apply lays the base blocks out with the ops applied. Targets and anchors
@@ -236,18 +347,11 @@ func (w *writer) apply(ops []Op) []texturedoc.Node {
 			}
 		case OpSection:
 			head := op.Targets[0]
-			i := index[head]
-			level := intAttr(w.base[i].Node, "level")
-			span := []Block{w.base[i]}
-			for j := i + 1; j < len(w.base); j++ {
-				b := w.base[j]
-				if b.Kind == "heading" && intAttr(b.Node, "level") <= level {
-					break
-				}
+			span := sectionSpan(w.base, index[head])
+			for _, b := range span[1:] {
 				if line, ok := claimed[b.Alias]; ok && line != op.Line {
 					w.errs.add(op.Line, "@section %s includes %s, which the directive on line %d changes; one directive per block", head, b.Alias, line)
 				}
-				span = append(span, b)
 				gone[b.Alias] = true
 			}
 			replace[head] = w.reconcile(span, op.Body)
@@ -297,6 +401,20 @@ func (w *writer) apply(ops []Op) []texturedoc.Node {
 	return out
 }
 
+// sectionSpan is the heading at base[i] and the blocks under it, up to the
+// next heading of its level or above.
+func sectionSpan(base []Block, i int) []Block {
+	level := intAttr(base[i].Node, "level")
+	span := []Block{base[i]}
+	for _, b := range base[i+1:] {
+		if b.Kind == "heading" && intAttr(b.Node, "level") <= level {
+			break
+		}
+		span = append(span, b)
+	}
+	return span
+}
+
 // reconcile lays new text over old blocks. A new block whose text equals an
 // old block's (whitespace aside) is that old block, kept exactly. Between
 // those anchors, a new block takes the id of the next unmatched old block of
@@ -331,7 +449,9 @@ func (w *writer) reconcile(old []Block, body []BodyBlock) []texturedoc.Node {
 				out = append(out, w.node(body[ni], ""))
 				continue
 			}
+			w.ownCitations(*paired)
 			node := w.node(body[ni], paired.ID)
+			w.own, w.ownUsed, w.ownChosen = nil, nil, nil
 			out = append(out, w.carry(*paired, node))
 		}
 		oi = oEnd
@@ -345,36 +465,93 @@ func (w *writer) reconcile(old []Block, body []BodyBlock) []texturedoc.Node {
 	return out
 }
 
-// lcs aligns equal texts in order and returns (old, new) index pairs.
+// lcs aligns equal texts in order and returns (old, new) index pairs: the
+// walk from the start that takes every equal head, and otherwise drops the old
+// text unless dropping the new one keeps a longer alignment. It holds two rows
+// rather than a table of len(a)*len(b): it finds where the walk crosses the
+// middle old text, then walks each half (Hirschberg). A shared start is taken
+// directly. A shared end is not: trimming it would pair a repeated text with a
+// later copy than the walk does.
 func lcs(a, b []string) [][2]int {
-	n, m := len(a), len(b)
-	dp := make([][]int, n+1)
-	for i := range dp {
-		dp[i] = make([]int, m+1)
+	var out [][2]int
+	k := 0
+	for ; k < len(a) && k < len(b) && a[k] == b[k]; k++ {
+		out = append(out, [2]int{k, k})
 	}
-	for i := n - 1; i >= 0; i-- {
-		for j := m - 1; j >= 0; j-- {
-			if a[i] == b[j] {
-				dp[i][j] = dp[i+1][j+1] + 1
-			} else {
-				dp[i][j] = max(dp[i+1][j], dp[i][j+1])
+	ids := map[string]int32{}
+	intern := func(in []string) []int32 {
+		out := make([]int32, len(in))
+		for i, s := range in {
+			id, ok := ids[s]
+			if !ok {
+				id = int32(len(ids))
+				ids[s] = id
+			}
+			out[i] = id
+		}
+		return out
+	}
+	x, y := intern(a), intern(b)
+	rows := make([]int32, 4*(len(b)+1))
+	lcsWalk(x, y, k, len(a), k, len(b), rows, &out)
+	return out
+}
+
+// lcsWalk appends the pairs of the walk from (lo, left) until it has passed
+// old texts lo..hi, over new texts left..right.
+func lcsWalk(a, b []int32, lo, hi, left, right int, rows []int32, out *[][2]int) {
+	switch {
+	case lo >= hi || left >= right:
+		return
+	case hi-lo == 1:
+		if j := slices.Index(b[left:right], a[lo]); j >= 0 {
+			*out = append(*out, [2]int{lo, left + j})
+		}
+		return
+	}
+	mid := lo + (hi-lo)/2
+	cross := lcsCross(a, b, lo, mid, hi, left, right, rows)
+	lcsWalk(a, b, lo, mid, left, cross, rows, out)
+	lcsWalk(a, b, mid, hi, cross, right, rows, out)
+}
+
+// lcsCross is the new index at which the walk from (lo, left) reaches old
+// text mid. score[j] is the alignment length of the two suffixes from (i, j),
+// and at[j] is where the walk from (i, j) reaches mid.
+func lcsCross(a, b []int32, lo, mid, hi, left, right int, rows []int32) int {
+	w := right - left + 1
+	score, next := rows[:w], rows[w:2*w]
+	at, atNext := rows[2*w:3*w], rows[3*w:4*w]
+	clear(next)
+	for i := hi - 1; i >= lo; i-- {
+		score[w-1] = 0
+		at[w-1] = int32(right)
+		for j := w - 2; j >= 0; j-- {
+			switch {
+			case a[i] == b[left+j]:
+				score[j] = next[j+1] + 1
+				if i < mid {
+					at[j] = atNext[j+1]
+				}
+			case next[j] >= score[j+1]:
+				score[j] = next[j]
+				if i < mid {
+					at[j] = atNext[j]
+				}
+			default:
+				score[j] = score[j+1]
+				if i < mid {
+					at[j] = at[j+1]
+				}
+			}
+			if i == mid {
+				at[j] = int32(left + j)
 			}
 		}
+		score, next = next, score
+		at, atNext = atNext, at
 	}
-	var out [][2]int
-	for i, j := 0, 0; i < n && j < m; {
-		switch {
-		case a[i] == b[j]:
-			out = append(out, [2]int{i, j})
-			i++
-			j++
-		case dp[i+1][j] >= dp[i][j+1]:
-			i++
-		default:
-			j++
-		}
-	}
-	return out
+	return int(atNext[0])
 }
 
 // carry adds old's citations that the new text dropped but whose quote it
@@ -483,6 +660,23 @@ func (w *writer) newID(prefix, preferred string) string {
 
 // node builds one block; id, when set, is the paired old block's id.
 func (w *writer) node(b BodyBlock, id string) texturedoc.Node {
+	n := w.build(b, id)
+	if w.lines == nil {
+		w.lines = map[string]int{}
+	}
+	w.lines[nodeID(n)] = b.Line
+	return n
+}
+
+// lineOf is the script line a built block came from, or fallback.
+func (w *writer) lineOf(n texturedoc.Node, fallback int) int {
+	if line := w.lines[nodeID(n)]; line > 0 {
+		return line
+	}
+	return fallback
+}
+
+func (w *writer) build(b BodyBlock, id string) texturedoc.Node {
 	switch b.Kind {
 	case "embed":
 		return w.embedNode(b.Embed, id)
@@ -656,7 +850,7 @@ func (w *writer) frameHandleList() string {
 
 // citation resolves one token to a source_ref node.
 func (w *writer) citation(t Token) (texturedoc.Node, bool) {
-	if prior, ok := w.existing[tokenKey(t)]; ok {
+	if prior, ok := w.prior(tokenKey(t)); ok {
 		n := prior
 		n.Attrs = copyAttrs(prior.Attrs)
 		n.Attrs["id"] = w.newID("ref", "")
@@ -810,6 +1004,22 @@ func (w *writer) usedEntities(doc texturedoc.StructuredTextureDoc) []texturedoc.
 	for _, r := range sourceRefs(doc.Doc) {
 		used[stringAttr(r, "source_entity_id")] = true
 	}
+	return w.orderedEntities(used)
+}
+
+// allEntities is every source entity the Write knows: the base's and the ones
+// its new citations made.
+func (w *writer) allEntities() []texturedoc.SourceEntity {
+	used := map[string]bool{}
+	for id := range w.entities {
+		used[id] = true
+	}
+	return w.orderedEntities(used)
+}
+
+// orderedEntities is the used source entities, base order first, then new ones
+// by id.
+func (w *writer) orderedEntities(used map[string]bool) []texturedoc.SourceEntity {
 	var out []texturedoc.SourceEntity
 	seen := map[string]bool{}
 	for _, e := range w.in.Entities {

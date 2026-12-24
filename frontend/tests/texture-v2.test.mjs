@@ -370,3 +370,14 @@ test('W9 a picture that fails to load is hidden and the plate shows; nothing els
   page.listeners.error({ type: 'error', target: { hidden: false } });
   assert.equal(other.hidden, false);
 });
+
+// What this shows is the hand-over only: how the host renderer draws a tier is not tested here.
+test('a prose citation is handed to the host renderer with its quote_tier and ref.span unchanged', () => {
+  for (const quote_tier of ['exact', 'tolerant_ws_case', 'tolerant_punct']) {
+    const attrs = { id: 'r1', source_entity_id: 's1', display_mode: 'numbered_ref', quote_tier, ref: { quote: 'may proceed', span: { start: 4, end: 15, text_hash: `sha256:${'0'.repeat(64)}` } } };
+    const body = { schema: TEXTURE_DOC_SCHEMA_V2, doc: { type: 'doc', attrs: { id: 'd' }, content: [{ type: 'paragraph', attrs: { id: 'p1' }, content: [{ type: 'source_ref', attrs: structuredClone(attrs) }] }] } };
+    let seen;
+    renderTextureV2HTML(body, [{ source_entity_id: 's1' }], { sourceEntityID: entityID, renderProse: (v1) => { seen = v1.doc.content[0].content[0].attrs; return ''; } });
+    assert.deepEqual(seen, attrs);
+  }
+});

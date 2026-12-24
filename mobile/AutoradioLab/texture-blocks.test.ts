@@ -51,8 +51,9 @@ function expected(goType: string, optional: boolean, field: string, owner: strin
   return optional ? `option<${base}>` : base;
 }
 
+// The document wrappers have no shape, nor has a prose source_ref's quote span: a prose block stays its raw node here, so the attrs are carried, not decoded.
 describe('the shapes are the lock\'s vocabulary', () => {
-  const structs = Object.entries(lock.names).filter(([n, v]) => v.kind === 'struct' && !['DocV2', 'RootV2', 'RootAttrs'].includes(n.replace('texturedoc.', '')));
+  const structs = Object.entries(lock.names).filter(([n, v]) => v.kind === 'struct' && !['DocV2', 'RootV2', 'RootAttrs', 'QuoteSpan', 'QuoteRange'].includes(n.replace('texturedoc.', '')));
   test('the lock holds the structs this test reads', () => expect(structs.length).toBeGreaterThanOrEqual(18));
   for (const [full, struct] of structs) {
     const goName = full.replace('texturedoc.', '');

@@ -18,7 +18,7 @@ type V2Spec struct {
 // v2Structs are the types of the surface, by the name the lock gives them.
 var v2Structs = []any{
 	DocV2{}, RootV2{}, RootAttrs{}, Para{}, Span{}, Ref{}, Claims{}, ClaimRow{}, Matrix{}, MatrixColumn{}, MatrixRow{}, MatrixCell{}, Timeline{},
-	TimelineEvent{}, Scenario{}, ScenarioParam{}, ScenarioOutput{}, ExprNode{}, Clip{}, Figure{}, Changed{}, Frame{},
+	TimelineEvent{}, Scenario{}, ScenarioParam{}, ScenarioOutput{}, ExprNode{}, Clip{}, Figure{}, Changed{}, Frame{}, QuoteSpan{}, QuoteRange{},
 }
 
 // v2Enums are the closed vocabularies. Each is the list the validator reads.
@@ -30,6 +30,7 @@ var v2Enums = map[string][]string{
 	"EventStatuses": V2EventStatuses,
 	"ExprOps":       V2ExprOps,
 	"Comparators":   V2Comparators,
+	"QuoteTiers":    V2QuoteTiers,
 }
 
 // v2Quotas are the bounds: raising one is minor, lowering one major.
@@ -44,6 +45,7 @@ var v2Quotas = map[string]float64{
 	"MaxUnitRunes": MaxUnitRunes, "MaxNameRunes": MaxNameRunes, "MaxIDRunes": MaxIDRunes, "MaxDerivedFrom": MaxDerivedFrom,
 	"MaxChangedIDs": MaxChangedIDs, "MaxClipMillis": MaxClipMillis, "MaxFingerprint": MaxFingerprint, "MaxPathRunes": MaxPathRunes,
 	"MaxEventRunes": MaxEventRunes, "MaxExprMagnitude": MaxExprMagnitude,
+	"MaxQuoteSegments": MaxQuoteSegments, "MaxQuoteOffset": MaxQuoteOffset,
 }
 
 // v2Rules are the constants a change to which changes what is accepted, without being a bound: any change is major.

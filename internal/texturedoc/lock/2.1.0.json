@@ -1,0 +1,1087 @@
+{
+  "schema": "choir.texture-doc-surface/v1",
+  "version": "2.1.0",
+  "sha256": "4ec57fa730186ca19a7ad573091e8a76faa79e21b3e84abffe100ea03f2aee23",
+  "names": {
+    "texturedoc.BlockKinds": {
+      "kind": "enum",
+      "direction": "both",
+      "underlying": "string",
+      "values": {
+        "changed": "changed",
+        "claims": "claims",
+        "clip": "clip",
+        "figure": "figure",
+        "frame": "frame",
+        "matrix": "matrix",
+        "para": "para",
+        "scenario": "scenario",
+        "timeline": "timeline"
+      }
+    },
+    "texturedoc.Changed": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Added": {
+          "type": "[]string",
+          "json": "added"
+        },
+        "ID": {
+          "type": "string",
+          "json": "id"
+        },
+        "Retired": {
+          "type": "[]string",
+          "json": "retired"
+        },
+        "Reworded": {
+          "type": "[]string",
+          "json": "reworded"
+        },
+        "Since": {
+          "type": "string",
+          "json": "since"
+        },
+        "Type": {
+          "type": "string",
+          "json": "type"
+        }
+      }
+    },
+    "texturedoc.ClaimRow": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "AsOf": {
+          "type": "string",
+          "json": "as_of"
+        },
+        "Claim": {
+          "type": "string",
+          "json": "claim"
+        },
+        "ID": {
+          "type": "string",
+          "json": "id"
+        },
+        "Refs": {
+          "type": "[]texturedoc.Ref",
+          "json": "refs"
+        },
+        "Verdict": {
+          "type": "string",
+          "json": "verdict"
+        }
+      }
+    },
+    "texturedoc.Claims": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "DerivedFrom": {
+          "type": "[]texturedoc.Ref",
+          "json": "derived_from"
+        },
+        "ID": {
+          "type": "string",
+          "json": "id"
+        },
+        "Rows": {
+          "type": "[]texturedoc.ClaimRow",
+          "json": "rows"
+        },
+        "Type": {
+          "type": "string",
+          "json": "type"
+        }
+      }
+    },
+    "texturedoc.ClaimsPublicRow": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "supported"
+    },
+    "texturedoc.Clip": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Caption": {
+          "type": "string",
+          "json": "caption"
+        },
+        "DerivedFrom": {
+          "type": "[]texturedoc.Ref",
+          "json": "derived_from"
+        },
+        "EndMs": {
+          "type": "int64",
+          "json": "end_ms"
+        },
+        "Fingerprint": {
+          "type": "string",
+          "json": "fingerprint"
+        },
+        "ID": {
+          "type": "string",
+          "json": "id"
+        },
+        "Source": {
+          "type": "texturedoc.Ref",
+          "json": "source"
+        },
+        "StartMs": {
+          "type": "int64",
+          "json": "start_ms"
+        },
+        "Type": {
+          "type": "string",
+          "json": "type"
+        }
+      }
+    },
+    "texturedoc.Comparators": {
+      "kind": "enum",
+      "direction": "both",
+      "underlying": "string",
+      "values": {
+        "\u003c": "\u003c",
+        "\u003c=": "\u003c=",
+        "==": "==",
+        "\u003e": "\u003e",
+        "\u003e=": "\u003e="
+      }
+    },
+    "texturedoc.DigestPattern": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "^sha256:[0-9a-f]{64}$"
+    },
+    "texturedoc.DocV2": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Doc": {
+          "type": "texturedoc.RootV2",
+          "json": "doc"
+        },
+        "Schema": {
+          "type": "string",
+          "json": "schema"
+        }
+      }
+    },
+    "texturedoc.EventStatuses": {
+      "kind": "enum",
+      "direction": "both",
+      "underlying": "string",
+      "values": {
+        "confirmed": "confirmed",
+        "forecast": "forecast",
+        "reported": "reported"
+      }
+    },
+    "texturedoc.ExprClamp": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "min(max(x, lo), hi)"
+    },
+    "texturedoc.ExprConstants": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "each carries a ref or assumption, never both"
+    },
+    "texturedoc.ExprDivision": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "refused when the divisor's range includes zero"
+    },
+    "texturedoc.ExprNode": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Args": {
+          "type": "[]texturedoc.ExprNode",
+          "json": "args",
+          "optional": true
+        },
+        "Assumption": {
+          "type": "bool",
+          "json": "assumption",
+          "optional": true
+        },
+        "Cmp": {
+          "type": "string",
+          "json": "cmp",
+          "optional": true
+        },
+        "Exp": {
+          "type": "*int",
+          "json": "exp",
+          "optional": true
+        },
+        "Name": {
+          "type": "string",
+          "json": "name",
+          "optional": true
+        },
+        "Op": {
+          "type": "string",
+          "json": "op"
+        },
+        "Ref": {
+          "type": "*texturedoc.Ref",
+          "json": "ref",
+          "optional": true
+        },
+        "Value": {
+          "type": "*float64",
+          "json": "value",
+          "optional": true
+        }
+      }
+    },
+    "texturedoc.ExprOps": {
+      "kind": "enum",
+      "direction": "both",
+      "underlying": "string",
+      "values": {
+        "abs": "abs",
+        "add": "add",
+        "clamp": "clamp",
+        "div": "div",
+        "if": "if",
+        "max": "max",
+        "min": "min",
+        "mul": "mul",
+        "num": "num",
+        "param": "param",
+        "pow": "pow",
+        "sub": "sub"
+      }
+    },
+    "texturedoc.ExprPow": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "repeated multiplication"
+    },
+    "texturedoc.Figure": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Alt": {
+          "type": "string",
+          "json": "alt"
+        },
+        "Caption": {
+          "type": "string",
+          "json": "caption"
+        },
+        "DerivedFrom": {
+          "type": "[]texturedoc.Ref",
+          "json": "derived_from"
+        },
+        "ID": {
+          "type": "string",
+          "json": "id"
+        },
+        "Image": {
+          "type": "string",
+          "json": "image"
+        },
+        "Ref": {
+          "type": "texturedoc.Ref",
+          "json": "ref"
+        },
+        "Type": {
+          "type": "string",
+          "json": "type"
+        }
+      }
+    },
+    "texturedoc.FilesPathRe": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$"
+    },
+    "texturedoc.FingerprintRe": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "^[A-Za-z0-9+/_=-]{16,}$"
+    },
+    "texturedoc.Frame": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "DerivedFrom": {
+          "type": "[]texturedoc.Ref",
+          "json": "derived_from",
+          "optional": true
+        },
+        "From": {
+          "type": "string",
+          "json": "from"
+        },
+        "ID": {
+          "type": "string",
+          "json": "id"
+        },
+        "Text": {
+          "type": "string",
+          "json": "text"
+        },
+        "To": {
+          "type": "string",
+          "json": "to"
+        },
+        "Type": {
+          "type": "string",
+          "json": "type"
+        }
+      }
+    },
+    "texturedoc.IDPattern": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+    },
+    "texturedoc.Matrix": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Caption": {
+          "type": "string",
+          "json": "caption",
+          "optional": true
+        },
+        "Columns": {
+          "type": "[]texturedoc.MatrixColumn",
+          "json": "columns"
+        },
+        "DerivedFrom": {
+          "type": "[]texturedoc.Ref",
+          "json": "derived_from"
+        },
+        "ID": {
+          "type": "string",
+          "json": "id"
+        },
+        "Rows": {
+          "type": "[]texturedoc.MatrixRow",
+          "json": "rows"
+        },
+        "Type": {
+          "type": "string",
+          "json": "type"
+        }
+      }
+    },
+    "texturedoc.MatrixCell": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "AsOf": {
+          "type": "string",
+          "json": "as_of",
+          "optional": true
+        },
+        "Ref": {
+          "type": "*texturedoc.Ref",
+          "json": "ref",
+          "optional": true
+        },
+        "Unit": {
+          "type": "string",
+          "json": "unit",
+          "optional": true
+        },
+        "Value": {
+          "type": "string",
+          "json": "value"
+        }
+      }
+    },
+    "texturedoc.MatrixColumn": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Label": {
+          "type": "string",
+          "json": "label"
+        },
+        "Numeric": {
+          "type": "bool",
+          "json": "numeric"
+        }
+      }
+    },
+    "texturedoc.MatrixRow": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Cells": {
+          "type": "[]texturedoc.MatrixCell",
+          "json": "cells"
+        }
+      }
+    },
+    "texturedoc.MaxAltRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "200"
+    },
+    "texturedoc.MaxCaptionRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "200"
+    },
+    "texturedoc.MaxCellRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "80"
+    },
+    "texturedoc.MaxChanged": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "1"
+    },
+    "texturedoc.MaxChangedIDs": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "64"
+    },
+    "texturedoc.MaxClaimRefs": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "6"
+    },
+    "texturedoc.MaxClaimRows": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "12"
+    },
+    "texturedoc.MaxClaimRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "400"
+    },
+    "texturedoc.MaxClaimWords": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "40"
+    },
+    "texturedoc.MaxClaimsList": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "2"
+    },
+    "texturedoc.MaxClipMillis": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "8.64e+07"
+    },
+    "texturedoc.MaxDerivedFrom": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "24"
+    },
+    "texturedoc.MaxDocBytes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "1.048576e+06"
+    },
+    "texturedoc.MaxEventRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "240"
+    },
+    "texturedoc.MaxExprDepth": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "8"
+    },
+    "texturedoc.MaxExprMagnitude": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "1e+12"
+    },
+    "texturedoc.MaxExprNodes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "40"
+    },
+    "texturedoc.MaxExprPow": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "4"
+    },
+    "texturedoc.MaxFingerprint": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "2048"
+    },
+    "texturedoc.MaxFrameRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "600"
+    },
+    "texturedoc.MaxFrameWords": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "60"
+    },
+    "texturedoc.MaxFrames": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "1"
+    },
+    "texturedoc.MaxIDRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "96"
+    },
+    "texturedoc.MaxJSONDepth": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "64"
+    },
+    "texturedoc.MaxLabelRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "60"
+    },
+    "texturedoc.MaxMatrices": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "3"
+    },
+    "texturedoc.MaxMatrixColumns": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "6"
+    },
+    "texturedoc.MaxMatrixRows": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "12"
+    },
+    "texturedoc.MaxNameRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "32"
+    },
+    "texturedoc.MaxParaRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "1600"
+    },
+    "texturedoc.MaxPathRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "200"
+    },
+    "texturedoc.MaxQuoteOffset": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "1.073741824e+09"
+    },
+    "texturedoc.MaxQuoteSegments": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "64"
+    },
+    "texturedoc.MaxScenarioOutputs": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "4"
+    },
+    "texturedoc.MaxScenarioParams": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "6"
+    },
+    "texturedoc.MaxScenarios": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "2"
+    },
+    "texturedoc.MaxSpanRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "600"
+    },
+    "texturedoc.MaxSpans": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "64"
+    },
+    "texturedoc.MaxTimelineEvents": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "20"
+    },
+    "texturedoc.MaxTimelines": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "1"
+    },
+    "texturedoc.MaxUnitRunes": {
+      "kind": "const",
+      "direction": "both",
+      "quota": true,
+      "underlying": "number",
+      "value": "24"
+    },
+    "texturedoc.NamePattern": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "^[a-z][a-z0-9_]{0,31}$"
+    },
+    "texturedoc.NumberPattern": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "^-?[0-9]+(\\.[0-9]+)?$"
+    },
+    "texturedoc.NumberRounding": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "four decimals, half away from zero, shortest form"
+    },
+    "texturedoc.Para": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "DerivedFrom": {
+          "type": "[]texturedoc.Ref",
+          "json": "derived_from"
+        },
+        "ID": {
+          "type": "string",
+          "json": "id"
+        },
+        "Spans": {
+          "type": "[]texturedoc.Span",
+          "json": "spans"
+        },
+        "Type": {
+          "type": "string",
+          "json": "type"
+        }
+      }
+    },
+    "texturedoc.ProseKinds": {
+      "kind": "enum",
+      "direction": "both",
+      "underlying": "string",
+      "values": {
+        "blockquote": "blockquote",
+        "bullet_list": "bullet_list",
+        "code_block": "code_block",
+        "embed": "embed",
+        "heading": "heading",
+        "horizontal_rule": "horizontal_rule",
+        "list_item": "list_item",
+        "ordered_list": "ordered_list",
+        "paragraph": "paragraph"
+      }
+    },
+    "texturedoc.QuoteRange": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "End": {
+          "type": "*int",
+          "json": "end"
+        },
+        "Start": {
+          "type": "*int",
+          "json": "start"
+        }
+      }
+    },
+    "texturedoc.QuoteSpan": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "End": {
+          "type": "*int",
+          "json": "end"
+        },
+        "Segments": {
+          "type": "[]texturedoc.QuoteRange",
+          "json": "segments",
+          "optional": true
+        },
+        "Start": {
+          "type": "*int",
+          "json": "start"
+        },
+        "TextHash": {
+          "type": "string",
+          "json": "text_hash"
+        }
+      }
+    },
+    "texturedoc.QuoteTiers": {
+      "kind": "enum",
+      "direction": "both",
+      "underlying": "string",
+      "values": {
+        "exact": "exact",
+        "tolerant_punct": "tolerant_punct",
+        "tolerant_ws_case": "tolerant_ws_case"
+      }
+    },
+    "texturedoc.Ref": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Selector": {
+          "type": "*int",
+          "json": "selector",
+          "optional": true
+        },
+        "SourceEntityID": {
+          "type": "string",
+          "json": "source_entity_id"
+        }
+      }
+    },
+    "texturedoc.RootAttrs": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "ID": {
+          "type": "string",
+          "json": "id"
+        }
+      }
+    },
+    "texturedoc.RootV2": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Attrs": {
+          "type": "texturedoc.RootAttrs",
+          "json": "attrs"
+        },
+        "Content": {
+          "type": "[]texturedoc.BlockV2",
+          "json": "content"
+        },
+        "Type": {
+          "type": "string",
+          "json": "type"
+        }
+      }
+    },
+    "texturedoc.Scenario": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "AsOf": {
+          "type": "string",
+          "json": "as_of"
+        },
+        "Caption": {
+          "type": "string",
+          "json": "caption"
+        },
+        "DerivedFrom": {
+          "type": "[]texturedoc.Ref",
+          "json": "derived_from"
+        },
+        "ID": {
+          "type": "string",
+          "json": "id"
+        },
+        "Outputs": {
+          "type": "[]texturedoc.ScenarioOutput",
+          "json": "outputs"
+        },
+        "Params": {
+          "type": "[]texturedoc.ScenarioParam",
+          "json": "params"
+        },
+        "Type": {
+          "type": "string",
+          "json": "type"
+        }
+      }
+    },
+    "texturedoc.ScenarioOutput": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Expr": {
+          "type": "texturedoc.ExprNode",
+          "json": "expr"
+        },
+        "Name": {
+          "type": "string",
+          "json": "name"
+        },
+        "Unit": {
+          "type": "string",
+          "json": "unit"
+        }
+      }
+    },
+    "texturedoc.ScenarioParam": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "Assumption": {
+          "type": "bool",
+          "json": "assumption",
+          "optional": true
+        },
+        "Default": {
+          "type": "*float64",
+          "json": "default"
+        },
+        "Max": {
+          "type": "*float64",
+          "json": "max"
+        },
+        "Min": {
+          "type": "*float64",
+          "json": "min"
+        },
+        "Name": {
+          "type": "string",
+          "json": "name"
+        },
+        "Ref": {
+          "type": "*texturedoc.Ref",
+          "json": "ref",
+          "optional": true
+        },
+        "Unit": {
+          "type": "string",
+          "json": "unit"
+        }
+      }
+    },
+    "texturedoc.SchemaV2": {
+      "kind": "const",
+      "direction": "both",
+      "underlying": "string",
+      "value": "choir.texture_doc.v2"
+    },
+    "texturedoc.Span": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "AsOf": {
+          "type": "string",
+          "json": "as_of",
+          "optional": true
+        },
+        "EntityID": {
+          "type": "string",
+          "json": "entity_id",
+          "optional": true
+        },
+        "Kind": {
+          "type": "string",
+          "json": "kind"
+        },
+        "Ref": {
+          "type": "*texturedoc.Ref",
+          "json": "ref",
+          "optional": true
+        },
+        "Text": {
+          "type": "string",
+          "json": "text",
+          "optional": true
+        },
+        "Unit": {
+          "type": "string",
+          "json": "unit",
+          "optional": true
+        },
+        "Value": {
+          "type": "*float64",
+          "json": "value",
+          "optional": true
+        }
+      }
+    },
+    "texturedoc.SpanKinds": {
+      "kind": "enum",
+      "direction": "both",
+      "underlying": "string",
+      "values": {
+        "emph": "emph",
+        "entity": "entity",
+        "qty": "qty",
+        "quote": "quote",
+        "ref": "ref",
+        "strong": "strong",
+        "text": "text"
+      }
+    },
+    "texturedoc.Timeline": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "DerivedFrom": {
+          "type": "[]texturedoc.Ref",
+          "json": "derived_from"
+        },
+        "Events": {
+          "type": "[]texturedoc.TimelineEvent",
+          "json": "events"
+        },
+        "ID": {
+          "type": "string",
+          "json": "id"
+        },
+        "Type": {
+          "type": "string",
+          "json": "type"
+        }
+      }
+    },
+    "texturedoc.TimelineEvent": {
+      "kind": "struct",
+      "direction": "both",
+      "fields": {
+        "At": {
+          "type": "string",
+          "json": "at"
+        },
+        "ID": {
+          "type": "string",
+          "json": "id"
+        },
+        "Refs": {
+          "type": "[]texturedoc.Ref",
+          "json": "refs"
+        },
+        "ResolvesBy": {
+          "type": "string",
+          "json": "resolves_by",
+          "optional": true
+        },
+        "Status": {
+          "type": "string",
+          "json": "status"
+        },
+        "Text": {
+          "type": "string",
+          "json": "text"
+        }
+      }
+    },
+    "texturedoc.Verdicts": {
+      "kind": "enum",
+      "direction": "both",
+      "underlying": "string",
+      "values": {
+        "contested": "contested",
+        "partial": "partial",
+        "supported": "supported",
+        "unsupported": "unsupported"
+      }
+    }
+  },
+  "verbs": {},
+  "desks": {},
+  "transitions": {},
+  "enforced": []
+}

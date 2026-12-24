@@ -16,6 +16,15 @@ import (
 // Write dropped; the next frame shows them.
 const DroppedMetadataKey = "texture_dropped_citations"
 
+// SchemaError is a body whose schema Base does not read.
+type SchemaError struct {
+	RevisionID, Schema string
+}
+
+func (e *SchemaError) Error() string {
+	return fmt.Sprintf("revision %s body is %s, which Write does not read or edit: saving it would replace it with %s", e.RevisionID, e.Schema, texturedoc.SchemaV1)
+}
+
 // Base is a revision as a Write applies to it: its structured body and
 // source entities. A revision with no structured body (an early owner
 // draft) reads as markdown blocks of its content, with ids derived from the
@@ -28,6 +37,12 @@ func Base(rev types.Revision) (texturedoc.StructuredTextureDoc, []texturedoc.Sou
 		}
 	}
 	if raw := strings.TrimSpace(string(rev.BodyDoc)); raw != "" && raw != "null" {
+		var head struct {
+			Schema string `json:"schema"`
+		}
+		if json.Unmarshal(rev.BodyDoc, &head) == nil && head.Schema == texturedoc.SchemaV2 {
+			return texturedoc.StructuredTextureDoc{}, nil, &SchemaError{RevisionID: rev.RevisionID, Schema: head.Schema}
+		}
 		var doc texturedoc.StructuredTextureDoc
 		if err := json.Unmarshal(rev.BodyDoc, &doc); err != nil {
 			return texturedoc.StructuredTextureDoc{}, nil, fmt.Errorf("revision %s body: %w", rev.RevisionID, err)
