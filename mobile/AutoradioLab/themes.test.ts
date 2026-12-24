@@ -91,7 +91,7 @@ describe('the default pair (ThemeDefaultsTests)', () => {
       const t = s.current(light);
       expect(t.scheme).toBe('dark');
       expect(t.scrim).not.toBe(''); expect(t.scrim).not.toBe('rgba(0,0,0,.7)'); expect(t.onScrim).not.toBe('');
-      expect(t.barBacking).toBe(0.96); expect(t.layerBacking).toBe(0.96); expect(t.material2).toBe('solid'); expect(t.material3).toBe('solid'); expect(t.lensStyle).toBe('B'); expect(t.lensWash).toBe(0.96);
+      expect(t.material2).toBe('solid');
       expect(T.ratio(T.rgb(t.fg)!, T.rgb(t.paper)!)).toBeGreaterThanOrEqual(4.5);
       expect(T.ratio(T.rgb(t.muted)!, T.rgb(t.paper2)!)).toBeGreaterThanOrEqual(4.5);
       expect(T.ratio(T.rgb(t.onScrim)!, T.rgb('#000000')!)).toBeGreaterThanOrEqual(4.5);
@@ -178,7 +178,7 @@ describe('the loader (ThemeLoaderTests)', () => {
     expect(gl.id).toBe('gzhel'); expect(gl.name).toBe('Gzhel'); expect(gl.scheme).toBe('light'); expect(gl.schemes).toBe('light,dark');
     expect(gl.paper).toBe('#F9FAFD'); expect(gl.paper2).toBe('#ECF2FA'); expect(gl.accent).toBe('#1440A6');
     expect(gl.fontHead).toBe('ui-serif'); expect(gl.fontText).toBe('ui-serif'); expect(gl.fontLabel).toBe('system-ui');
-    expect(gl.material2).toBe('glass'); expect(gl.material3).toBe('glass');
+    expect(gl.material2).toBe('glass');
     expect(T.contrastProblem(gl)).toBeNull();
     expect(T.ratio(T.rgb(gl.fg)!, T.rgb(gl.paper)!)).toBeGreaterThanOrEqual(7);
     expect(T.ratio(T.rgb(gl.muted)!, T.rgb(gl.paper2)!)).toBeGreaterThanOrEqual(7);
@@ -219,8 +219,7 @@ describe('the loader (ThemeLoaderTests)', () => {
       expect(t.radiusCard).toBe(12); expect(t.radiusPill).toBeLessThanOrEqual(6); expect(t.radiusRules).toBe(0);
       expect([t.edge1, t.edge2, t.edge3]).toEqual(['none', 'none', 'none']);
       expect(t.shadow1).toContain('rgba(43,7,9'); expect(t.shadow1).not.toContain('#000000');
-      expect(t.material2).toBe('solid'); expect(t.material3).toBe('solid'); expect(t.lensStyle).toBe('B'); expect(t.lensWash).toBe(0.96);
-      expect(t.barBacking).toBe(0.96); expect(t.layerBacking).toBe(0.96);
+      expect(t.material2).toBe('solid');
       for (const g of [t.fieldGround, t.fieldCard, t.fieldCardElevated, t.fieldWashRule, t.fieldQuoteBar, t.fieldSheetCrown, t.fieldDockGlow]) {
         expect(g).not.toBe('none'); expect(g).not.toMatch(/url\(|calc\(|var\(|;/); expect((g.match(/gradient\(/g) ?? []).length).toBeGreaterThanOrEqual(1); expect((g.match(/gradient\(/g) ?? []).length).toBeLessThanOrEqual(4);
       }
@@ -245,8 +244,7 @@ describe('the loader (ThemeLoaderTests)', () => {
     expect(T.ratio(T.rgb(dl.fg)!, T.rgb(dl.paper)!)).toBeGreaterThanOrEqual(7); expect(T.ratio(T.rgb(dl.fg)!, T.rgb(dl.paper2)!)).toBeGreaterThanOrEqual(7);
     expect(T.ratio(T.rgb(dl.muted)!, T.rgb(dl.paper)!)).toBeGreaterThanOrEqual(7); expect(T.ratio(T.rgb(dl.muted)!, T.rgb(dl.paper2)!)).toBeGreaterThanOrEqual(7);
     expect(T.ratio(T.rgb(dl.onAccent)!, T.rgb(dl.accent)!)).toBeGreaterThanOrEqual(4.5); expect(T.ratio(T.rgb(dl.accent)!, T.rgb(dl.paper)!)).toBeGreaterThanOrEqual(4.5);
-    expect([dl.edge1, dl.edge2, dl.edge3]).toEqual(['none', 'none', 'none']); expect(dl.lensStyle).toBe('B'); expect(dl.lensWash).toBe(0.96);
-    expect(dl.barBacking).toBe(0.96); expect(dl.layerBacking).toBe(0.96); expect(dl.material3).toBe('solid');
+    expect([dl.edge1, dl.edge2, dl.edge3]).toEqual(['none', 'none', 'none']);
     expect(dl.fieldGround).not.toBe('none'); expect(dl.fieldCard).toContain('radial-gradient'); expect(dl.fieldQuoteBar).toContain('linear-gradient(180deg');
     const red = s.current({ scheme: 'light', reduceMotion: true }); expect(red.fieldStateBloom).toBe(0); expect(red.fieldGround).not.toBe('none');
   });
@@ -370,27 +368,16 @@ describe('the loader (ThemeLoaderTests)', () => {
   });
 });
 
-describe('the lens (ThemeLensTests)', () => {
-  const withLens = (lens: unknown): Record<string, unknown> => { const o = JSON.parse(JSON.stringify(BUNDLED.depth)); o.id = 'lens-test'; o.name = 'Lens test'; if (lens === undefined) delete o.lens; else o.lens = lens; return o; };
-  test('L1 glass themes say native glass and no wash, Color Field themes use the opaque oxblood lens B with a 0.96 wash; one without a lens key defaults to native glass', () => {
-    for (const [name, o] of Object.entries(BUNDLED)) {
-      const l = (o as { lens?: { style?: string; wash?: number } }).lens;
-      const field = (o as { field?: unknown }).field !== undefined;
-      expect(l?.style).toBe(field ? 'B' : 'A'); expect(l?.wash).toBe(field ? 0.96 : 0); void name;
-    }
-    const s = store(); expect(s.current(light).lensStyle).toBe('B'); expect(s.current(light).lensWash).toBe(0.96);
-    s.installFromTexture(withLens(undefined)); s.setTheme('lens-test');
-    expect(s.current(light).lensStyle).toBe('A'); expect(s.current(light).lensWash).toBe(0);
+describe('no theme asks for native glass (owner, 2026-12-24: fields on all platforms)', () => {
+  test('L1 no bundled theme names a lens, and the theme has no lens or sheet material to read', () => {
+    for (const o of Object.values(BUNDLED)) expect('lens' in o).toBe(false);
+    const t = store().current(light);
+    for (const k of ['lensStyle', 'lensWash', 'material3', 'barBacking', 'layerBacking']) expect(k in t).toBe(false);
   });
-  test('L2 a lens style and wash reach the theme', () => {
-    const s = store(); s.installFromTexture(withLens({ style: 'B', wash: 0.55 })); s.setTheme('lens-test');
-    expect(s.current(light).lensStyle).toBe('B'); expect(s.current(light).lensWash).toBe(0.55);
-  });
-  test('L3 a bad lens is refused with a reason', () => {
-    const s = store();
-    expect(() => s.installFromTexture(withLens({ style: 'Z', wash: 0 }))).toThrow(/lens\.style/);
-    expect(() => s.installFromTexture(withLens({ style: 'A', wash: 2 }))).toThrow(/lens\.wash/);
-    expect(s.list(light).some((t) => t.id === 'lens-test')).toBe(false);
+  test('L2 a theme written before, with a lens and a glass material, still installs', () => {
+    const o = JSON.parse(JSON.stringify(BUNDLED.depth)); o.id = 'lens-test'; o.name = 'Lens test'; o.lens = { style: 'A', wash: 0 };
+    const s = store(); s.installFromTexture(o); s.setTheme('lens-test');
+    expect(s.current(light).id).toContain('lens-test');
   });
 });
 

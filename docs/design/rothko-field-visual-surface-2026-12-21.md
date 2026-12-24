@@ -78,7 +78,7 @@ Inside a desk window a page paints no ground of its own; the window's field show
 
 Every filled surface is a field: cards, lists, wells, the menu sheet, the bar, desk windows, text inputs, the accent action, dock buttons, transclusions, reader notices, toasts. Photographs keep their pixels and sit inside a field as in a mat, square and unrounded (on the landing page they are masked by the field).
 
-Not fields: a video and the frame of a mail's original page (their content fills them), the native glass sheet and bar on iPhone and Android where a theme asks for glass (the platform draws it), full-screen pages (they are the ground), the traffic lights, progress tracks, accent marks a few points wide, and loading bars standing for lines of text.
+Not fields: a video and the frame of a mail's original page (their content fills them), full-screen pages (they are the ground), the traffic lights, progress tracks, accent marks a few points wide, and loading bars standing for lines of text.
 
 ## 7. The landing page's margins
 

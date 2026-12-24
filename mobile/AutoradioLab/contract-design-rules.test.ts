@@ -72,21 +72,21 @@ describe('design rules', () => {
     expect(bad).toEqual([]); expect(elements).toBeGreaterThan(2000);
   });
 
-  // R8 (docs/design/rothko-field-visual-surface-2026-12-21.md, section 6): only native glass keeps a radius, nothing keeps a shadow, and a fill in a surface
+  // R8 (docs/design/rothko-field-visual-surface-2026-12-21.md, section 6): nothing keeps a radius or a shadow, and a fill in a surface
   // tone is a Ground. What may stay a plain fill: full-screen pages, the first frame before a contour answers, bars that stand for lines of text, and the veils behind a sheet (`press=` puts it away).
   test('R8 every filled surface is a Rothko field', () => {
     const plain: Record<string, RegExp> = {
       'app.contract': /testId="app"|testId="radio-loading"|inset=0 background-color=th\.paper z-index=50/,
       'app-dock.contract': /mine\.length == 0/, 'desk-stage.contract': /testId="desk-stage"/, 'mail.contract': /testId="mail-original-frame"/,
       'pages.contract': /inset=0/, 'paper.contract': /resize=paperFit/, 'radio.contract': /testId="radio-page"|testId="radio-loading-slot"/,
-      'reader.contract': /inset=0|box height=14 /, 'transitions.contract': /box (testId=testId )?height=1[024] /, 'ui.contract': /th\.scheme == "dark" \? 0\.14/,
-      'bar.contract': /opacity=th\.lensWash/, 'viewers.contract': /testId="video-view"/,
+      'reader.contract': /inset=0|box height=14 /, 'transitions.contract': /box (testId=testId )?height=1[024] /,
+      'viewers.contract': /testId="video-view"/,
     };
     const bad: string[] = [];
     for (const els of allElements()) for (const e of els) {
       if (/box-shadow=/.test(e.text)) bad.push(`${e.file}:${e.line} a shadow`);
       const r = e.text.match(/border-(?:[a-z]+-)*radius=(\([^)]*\)|\S+)/)?.[1];
-      if (r !== undefined && r !== '0' && !/\b(lensGlass|glass)\b/.test(e.text) && !(e.file === 'bar.contract' && r.includes('th.radiusCard * 1.9')) && !trafficLight(e.file, e.text) && !/width=6 height=12/.test(e.text) && !plain[e.file]?.test(e.text)) bad.push(`${e.file}:${e.line} radius ${r}`);
+      if (r !== undefined && r !== '0' && !trafficLight(e.file, e.text) && !/width=6 height=12/.test(e.text) && !plain[e.file]?.test(e.text)) bad.push(`${e.file}:${e.line} radius ${r}`);
       if (/ inset=0\b.* background-color=th\.(accent2?|fg|muted|success|danger)\b/.test(e.text) && !/ press=/.test(e.text)) bad.push(`${e.file}:${e.line} a plain wash`);
       if (/background-color=(\(.*)?\b(th|t)\.paper2?\b/.test(e.text) && !plain[e.file]?.test(e.text)) bad.push(`${e.file}:${e.line} a plain fill: ${trim(e.text).slice(0, 90)}`);
     }

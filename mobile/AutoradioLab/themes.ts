@@ -1,6 +1,6 @@
 // Themes as data (schema version 3), in shared code. It was Swift (AutoradioKit ThemeLoader.swift: ThemeStore, answered by the native sources theme, themeList, themeExtras and themeCards, with the
 // choice in UserDefaults and the user's themes in Application Support); Android had no themes at all. A theme is JSON: colours (one value, or {light, dark}), type stacks and a named scale, radii,
-// elevation (shadow, material, behind), motion (with reduced-motion values), the lens and the mark. This module reads the bundled themes (themes-bundled.ts), the user's themes under
+// elevation (shadow, material, behind), motion (with reduced-motion values), the mark. This module reads the bundled themes (themes-bundled.ts), the user's themes under
 // app:/data/themes (a file dropped in, or a theme installed from a Texture, saved as texture-<id>.json), validates each, gates contrast, and resolves one theme for one scheme into `Theme`
 // (flat strings and numbers the contracts bind) and `ThemeExtras` (the type scale and the rest of the mark and motion tokens). No component names a colour, a font or a radius.
 //
@@ -20,7 +20,7 @@
 //  F8 A new colour role is missing in a partial theme: roles fall back to the base (paper2 to paper, accent2 to accent).
 //  F9 A Texture or a file installs a theme under a bundled id (or the reserved id "default") and replaces the bundled one: refused.
 //  F10 A chosen theme that has only one scheme meets a mode control that asks for the other: the control shows the one scheme and refuses the other; the "default" id clears the choice.
-//  F11 The lens is a style (A native glass, B no material with a wash, C ultra-thin) and a wash of the page colour: a theme without a "lens" key shows the native glass; an unknown style or a wash outside 0...1 is refused.
+//  F11 A theme written before 2026-12-24 still names a "lens" or a "glass" material: it is accepted and drawn as fields like every other (the native glass is gone).
 import type { Storage } from './app.contract.d.ts';
 import { authedJSON, HTTPError, type Reply, isSignedOut } from './api.ts';
 import { WORDS } from './words.ts';
@@ -31,8 +31,8 @@ export type Theme = {
   paper: string; paper2: string; fg: string; muted: string; accent: string; accent2: string; success: string; danger: string; onAccent: string; rule: string; scrim: string; onScrim: string;
   fontRead: string; fontUi: string; fontMono: string; fontHead: string; fontText: string; fontLabel: string; fontAction: string; scale: string;
   radiusCard: number; radiusControl: number; radiusPill: number; radiusRules: number;
-  shadow1: string; shadow2: string; shadow3: string; edge1: string; edge2: string; edge3: string; material1: string; material2: string; material3: string;
-  press1: number; behindScale3: number; behindDim3: number; barBacking: number; layerBacking: number; lensStyle: string; lensWash: number;
+  shadow1: string; shadow2: string; shadow3: string; edge1: string; edge2: string; edge3: string; material1: string; material2: string;
+  press1: number; behindScale3: number; behindDim3: number;
   motionFastMs: number; motionEnterMs: number; motionSheetMs: number; staggerMs: number; springStiffness: number; springDamping: number; springMass: number;
   reducedMotion: boolean; markDriftS: number; markListenScale: number; markTumble: string;
   fieldMode: string; fieldElevated: string; signalLuminous: string; underpaintingGlow: string;
@@ -63,8 +63,8 @@ export const defaultTheme = (): Theme => ({
   paper: '#3A070B', paper2: '#560D13', fg: '#F4ECE2', muted: '#D6BEA6', accent: '#27B2AA', accent2: '#E8C67D', success: '#35BCB4', danger: '#FF8577', onAccent: '#072221', rule: 'rgba(223,172,84,0.18)', scrim: 'rgba(26,4,6,0.88)', onScrim: '#F4ECE2',
   fontRead: 'ui-serif', fontUi: 'system-ui', fontMono: 'ui-monospace', fontHead: 'ui-serif', fontText: 'ui-serif', fontLabel: 'system-ui', fontAction: 'system-ui', scale: 'editorial',
   radiusCard: 12, radiusControl: 6, radiusPill: 6, radiusRules: 0,
-  shadow1: 'none', shadow2: 'none', shadow3: 'none', edge1: 'none', edge2: 'none', edge3: 'none', material1: 'solid', material2: 'solid', material3: 'solid',
-  press1: 1, behindScale3: 1, behindDim3: 0, barBacking: 0.94, layerBacking: 0.86, lensStyle: 'A', lensWash: 0,
+  shadow1: 'none', shadow2: 'none', shadow3: 'none', edge1: 'none', edge2: 'none', edge3: 'none', material1: 'solid', material2: 'solid',
+  press1: 1, behindScale3: 1, behindDim3: 0,
   motionFastMs: 120, motionEnterMs: 320, motionSheetMs: 260, staggerMs: 40, springStiffness: 240, springDamping: 26, springMass: 1,
   reducedMotion: false, markDriftS: 60, markListenScale: 1.15, markTumble: '3.3s,5.9s',
   fieldMode: '', fieldElevated: '#560D13', signalLuminous: '#27B2AA', underpaintingGlow: '#E8C67D',
@@ -89,7 +89,6 @@ export type ThemeDoc = {
   radii?: Record<string, string>; elevation?: Record<string, Level>;
   motion?: { fast?: string; enter?: string; sheet?: string; stagger?: string; spring?: { stiffness?: number; damping?: number; mass?: number }; reduced?: { enter?: string; spring?: string } };
   mark?: { drift?: string; tumble?: string[]; listenScale?: number; flip?: { stiffness?: number; damping?: number }; reduced?: string };
-  lens?: { style?: string; wash?: number };
   field?: FieldDoc;
 };
 
@@ -151,7 +150,6 @@ export function decode(raw: unknown): ThemeDoc {
   }
   const mk = sub(raw, 'mark');
   if (mk) { const fl = sub(mk, 'flip', 'mark.'); doc.mark = { drift: str(mk, 'drift', 'mark.'), tumble: strList(mk, 'tumble', 'mark.'), listenScale: num(mk, 'listenScale', 'mark.'), flip: fl ? { stiffness: num(fl, 'stiffness'), damping: num(fl, 'damping') } : undefined, reduced: str(mk, 'reduced', 'mark.') }; }
-  const ln = sub(raw, 'lens'); if (ln) doc.lens = { style: str(ln, 'style', 'lens.'), wash: num(ln, 'wash', 'lens.') };
   const fd = sub(raw, 'field');
   if (fd) doc.field = {
     underpaintingGlow: optColor(fd, 'underpaintingGlow', 'field.'), underpaintingMid: optColor(fd, 'underpaintingMid', 'field.'),
@@ -285,10 +283,6 @@ export function validate(d: ThemeDoc): void {
       if (sp.mass !== undefined && !(sp.mass >= 0.1 && sp.mass <= 10)) throw new ThemeError('spring mass out of range');
     }
   }
-  if (d.lens) {
-    if (d.lens.style !== undefined && !['A', 'B', 'C'].includes(d.lens.style)) throw new ThemeError('lens.style is A, B or C');
-    if (d.lens.wash !== undefined && !(d.lens.wash >= 0 && d.lens.wash <= 1)) throw new ThemeError('lens.wash is between 0 and 1');
-  }
   if (d.field) {
     const f = d.field;
     for (const [k, c] of [['field.underpaintingGlow', f.underpaintingGlow], ['field.underpaintingMid', f.underpaintingMid], ['field.fieldElevated', f.fieldElevated], ['field.signalLuminous', f.signalLuminous]] as const) {
@@ -339,8 +333,8 @@ export function resolve(d: ThemeDoc, scheme: string, reduced: boolean): Theme {
   if (e) {
     const l1 = e['1'], l2 = e['2'], l3 = e['3'];
     if (l1) { t.shadow1 = l1.shadow ?? 'none'; t.edge1 = edge(l1.edge); t.material1 = l1.material ?? 'solid'; t.press1 = l1.press ?? 1; }
-    if (l2) { t.shadow2 = l2.shadow ?? 'none'; t.edge2 = edge(l2.edge); t.material2 = l2.material ?? 'solid'; t.barBacking = l2.backing ?? t.barBacking; }
-    if (l3) { t.shadow3 = l3.shadow ?? 'none'; t.edge3 = edge(l3.edge); t.material3 = l3.material ?? 'solid'; t.behindScale3 = l3.behind?.scale ?? 1; t.behindDim3 = l3.behind?.dim ?? 0; t.layerBacking = l3.backing ?? t.layerBacking; }
+    if (l2) { t.shadow2 = l2.shadow ?? 'none'; t.edge2 = edge(l2.edge); t.material2 = l2.material ?? 'solid'; }
+    if (l3) { t.shadow3 = l3.shadow ?? 'none'; t.edge3 = edge(l3.edge); t.behindScale3 = l3.behind?.scale ?? 1; t.behindDim3 = l3.behind?.dim ?? 0; }
   }
   const joined = (shadow: string, ed: string): string => (shadow === 'none' ? ed : ed === 'none' ? shadow : shadow + ', ' + ed);
   t.shadow1 = joined(t.shadow1, t.edge1); if (t.material2 !== 'glass') t.shadow2 = joined(t.shadow2, t.edge2); t.shadow3 = joined(t.shadow3, t.edge3);
@@ -349,7 +343,6 @@ export function resolve(d: ThemeDoc, scheme: string, reduced: boolean): Theme {
     t.motionFastMs = ms(m.fast) ?? t.motionFastMs; t.motionEnterMs = ms(m.enter) ?? t.motionEnterMs; t.motionSheetMs = ms(m.sheet) ?? t.motionSheetMs; t.staggerMs = ms(m.stagger) ?? t.staggerMs;
     t.springStiffness = m.spring?.stiffness ?? t.springStiffness; t.springDamping = m.spring?.damping ?? t.springDamping; t.springMass = m.spring?.mass ?? t.springMass;
   }
-  if (d.lens) { t.lensStyle = d.lens.style ?? t.lensStyle; t.lensWash = d.lens.wash ?? t.lensWash; }
   if (d.mark) { t.markDriftS = (ms(d.mark.drift) ?? 0) / 1000; t.markListenScale = d.mark.listenScale ?? 1; t.markTumble = (d.mark.tumble ?? []).join(','); }
   if (d.field) {
     const fd = d.field;

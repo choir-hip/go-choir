@@ -34,6 +34,5 @@
     "spring": { "stiffness": 260, "damping": 26, "mass": 1 }, "stagger": "40ms",
     "reduced": { "enter": "0ms", "spring": "none" }
   },
-  "mark": { "drift": "60s", "tumble": ["3.6s", "6.4s"], "flip": { "stiffness": 280, "damping": 22 }, "listenScale": 1.16, "reduced": "static" },
-  "lens": { "style": "A", "wash": 0 }
+  "mark": { "drift": "60s", "tumble": ["3.6s", "6.4s"], "flip": { "stiffness": 280, "damping": 22 }, "listenScale": 1.16, "reduced": "static" }
 }

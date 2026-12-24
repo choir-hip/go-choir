@@ -814,9 +814,7 @@ banner), not fixture text. `REAL_PROMPT=1` adds one typed question in the bar (a
 
 ## Round 3 merge (lane/ar3-app)
 
-- The lens is theme data: a theme's `lens` is `{ "style": "A", "wash": 0 }` (A native glass, B no material with a wash of the page colour,
-  C ultra-thin; wash 0 to 1). Absent, it is A and 0. `Theme.lensStyle` / `Theme.lensWash` reach the bar as `th.lensStyle` / `th.lensWash`;
-  there is no in-app switch (the launcher's Developer lens rows are gone). Failure list F11 in `AutoradioLab/themes.ts`, tests in `themes.test.ts` (L1-L3).
+- The lens and the menu sheet are Rothko fields on every platform (owner, 2026-12-24); a theme's old `lens` key and `glass` material are accepted and draw nothing.
 - Cancel while listening calls `choirTalkCancel` (the engine drops the audio and the words, nothing is sent); Send is the microphone again.
 - `aim` (the address of the page in front) goes from the bar to `choirAsk` / `choirTalkDown`, into `LabRuntime.aimAddress`, and from there into the
   Autoradio desk request's `page.address`.
