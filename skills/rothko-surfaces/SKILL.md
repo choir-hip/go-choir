@@ -58,7 +58,7 @@ Take the first that exists: the object's `address@revision`; a picture's digest 
 - Wrong: a warning that shows only as a red field
 - Right: a warning in words, in `danger` ink
 
-**R9. The veil is computed, never chosen.** A `float`, and a `plane` that content scrolls under (`--over`, such as the bar), paints thinner at T2 and T1 whenever its theme clears 4.5:1 over any tone or ink behind it, and falls back to opaque otherwise and at T0; cards, wells, acts and desktop windows are always opaque.
+**R9. The veil is computed, never chosen.** A `float`, and a `plane` that content scrolls under (`--over`, such as the bar), is solid under its words and lets the page show through its margin. Keep every word inside the padding. Cards, wells, acts and desktop windows are never translucent.
 
 If a theme fails, fix or refuse the theme; never patch one surface for it.
 

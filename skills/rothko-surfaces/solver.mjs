@@ -10,8 +10,7 @@ export const FLOOR = 2 * JND;                              // C4: two tones that
 export const BAND = 0.03;                                  // C6: how far paint inside a body may stray from it
 export const GATE = { read: 4.5, quiet: 4.5, press: 4.5, danger: 4.5, success: 4.5, onAct: 4.5, mark: 3 };
 export const AIM = { read: 7, darkSmall: 5.5 };            // C7: what the solver tries for before it settles for the gate
-export const VEIL_BG_CAP = 1.12;                           // C13: max background contrast through the middle of a veil (~5.7% Michelson)
-export const VEIL_EDGE_SHOW = 0.10;                        // C13: at least 10% of what lies behind shows at the box edge, else opaque
+export const VEIL_CAP = 3;                                  // C13: what shows through a veil's margin never reaches the contrast of a mark
 const L_STEP = 0.005;
 const NEIGHBOUR = 0.17;                                    // a neighbour's two outer projection coats, lying over this body's margin
 
@@ -127,42 +126,20 @@ function solve(t, side) {
   const veil = { float: solveVeil(fullTones, under, wash, ink, 'float'), plane: solveVeil(fullTones, under, wash, ink, 'plane') };
   return { tones: fullTones, act: { ...act, worst: worst(act.hex, all) }, under, wash, ink, glazes, veil, theme: t };
 }
-/** C13: the thinnest body paint for a veil (`float`, or a `plane` over scrolling content) at which every ink keeps its 4.5:1 gate over ANY theme tone or ink behind it (rest, pressed, focused) and background pairs stay <= VEIL_BG_CAP in the middle. Falls back to opaque when less than VEIL_EDGE_SHOW shows at the edge. */
+/**
+ * C13: how thin the paint of a veil may be at its edge. Under the words a veil is opaque, so no ink depends on what is behind it; the margin holds no words, and
+ * there any two theme colours behind the paint may differ by less than VEIL_CAP, so what shows through is never as strong as a mark. Returns the opacity at the box edge.
+ */
 function solveVeil(tones, under, wash, ink, role) {
-  const behinds = [...Object.values(tones), ...Object.values(ink).map((i) => i.hex)];
-  const unders = [under.warm.hex, under.cool.hex], rest = role === 'plane' ? tones.ground : tones[role];
-  const pressed = over(ink.read.hex, rest, wash.press), pAlpha = MERGED.projection.alpha, tProj = 1 - pAlpha;
-  const inks = ['read', 'quiet', 'press', 'danger', 'success'];
-  const evalAt = (aBody) => {
-    let minInk = Infinity, worstInk = '', maxBgCR = 1;
-    for (const u of unders) {
-      const after = behinds.map((bg) => over(u, bg, pAlpha));
-      for (const a of after) for (const b of [rest, pressed]) {
-        const comp = over(b, a, aBody);
-        for (const k of inks) { const c = contrastRatio(ink[k].hex, comp); if (c < minInk) { minInk = c; worstInk = k; } }
-      }
-      const comps = after.map((a) => over(rest, a, aBody));
-      for (let i = 0; i < comps.length; i += 1) for (let j = i + 1; j < comps.length; j += 1) {
-        const c = contrastRatio(comps[i], comps[j]);
-        if (c > maxBgCR) maxBgCR = c;
-      }
-    }
-    for (const b of [rest, pressed]) {
-      const comp = over(b, tones.act, aBody);
-      for (const k of inks) { const c = contrastRatio(ink[k].hex, comp); if (c < minInk) { minInk = c; worstInk = k; } }
-    }
-    return { minInk, worstInk, maxBgCR };
-  };
-  let best = 1;
-  for (let a = 99; a >= 30; a -= 1) {
-    const r = evalAt(a / 100);
-    if (r.minInk >= GATE.read && r.maxBgCR <= VEIL_BG_CAP) best = a / 100;
-    else break;
-  }
-  const r1 = evalAt(1), edge = 1 - tProj * Math.sqrt(1 - best);
-  if (best >= 1 || 1 - edge < VEIL_EDGE_SHOW) return { opaque: true, aBody: 1, mid: 1, edge: 1, worst: r1.minInk, worstInk: r1.worstInk, bgCRMid: 1, bgCREdge: 1 };
-  const rMid = evalAt(best), rEdge = evalAt(1 - Math.sqrt(1 - best));
-  return { opaque: false, aBody: best, mid: +(1 - tProj * (1 - best)).toFixed(3), edge: +edge.toFixed(3), worst: rMid.minInk, worstInk: rMid.worstInk, bgCRMid: rMid.maxBgCR, bgCREdge: rEdge.maxBgCR };
+  const behinds = [...Object.values(tones), ...Object.values(ink).map((i) => i.hex)], rest = role === 'plane' ? tones.ground : tones[role];
+  const bodies = [rest, ...Object.values(wash).map((a) => over(ink.read.hex, rest, a))];
+  const strongest = (alpha) => Math.max(...[under.warm.hex, under.cool.hex].flatMap((u) => bodies.map((b) => {
+    const seen = behinds.map((x) => over(b, over(u, x, MERGED.projection.alpha), alpha));
+    return Math.max(...seen.flatMap((x) => seen.map((y) => contrastRatio(x, y))));
+  })));
+  let body = 0.95;
+  for (let a = 0.94; a >= 0.3 && strongest(a) < VEIL_CAP; a -= 0.01) body = +a.toFixed(2);
+  return { body, edge: +(1 - (1 - MERGED.projection.alpha) * (1 - body)).toFixed(3), shows: strongest(body) };
 }
 function solveInks(t, backs, dark) {
   const small = dark ? AIM.darkSmall : GATE.quiet, one = (hex) => solveInk(hex, backs, small, GATE.quiet);
@@ -246,7 +223,7 @@ export function fieldCoats(content, width, height, { role = 'card', on = 'ground
   const coats = [], add = (kind, opacity, points) => coats.push({ kind, opacity, points });
   const out = () => ({ seed, w, h, amp, reach, bleed: Math.ceil(reach + amp * 4.4), coats });
   if (role === 'ground') return out();
-  const full = tier === 2 && Math.min(w, h) >= SMALL, thin = !!(veil && !veil.opaque && tier > 0);
+  const full = tier === 2 && Math.min(w, h) >= SMALL, thin = !!veil && tier > 0;
   if (focus) {
     if (tier > 0) add('focus', 0.35, lay(15, 3 * amp + 2 + reach * 0.4, { loose: 1.7 }));
     add('focus', 1, lay(10, 3 * amp + 2, { loose: 1.3, keep: true }));
@@ -256,15 +233,12 @@ export function fieldCoats(content, width, height, { role = 'card', on = 'ground
     add('gap', 1, lay(MERGED.near[0], reach * MERGED.near[1], { loose: MERGED.near[2], step: step * 1.6 }));
   }
   if (thin) {
-    const tauMid = -Math.log(1 - veil.aBody), tauEdge = 0.5 * tauMid, rimScale = (tauEdge * (2 / 3)) / -Math.log(1 - MERGED.rim.alpha);
-    const aOuter = 1 - Math.exp(-tauEdge / 3), mInner = Math.max(0, Math.min(padOf(w, h) - 2 * amp, (Math.min(w, h) - 8) / 2));
-    for (const [coat, far, loose, alpha] of full ? RIM : [MERGED.rim]) add('body', 1 - (1 - alpha) ** rimScale, lay(coat, reach * far, { loose }));
-    add('body', aOuter, lay(9, 0, { keep: true }));
-    if (full) {
-      const aStep = 1 - Math.exp(-tauMid / 4);
-      add('veil', aStep, lay(11, -mInner / 2, { keep: true }));
-      add('veil', aStep, lay(12, -mInner, { keep: true }));
-    } else add('veil', 1 - Math.exp(-tauMid / 2), lay(12, -mInner, { keep: true }));
+    // the paint of the edge is shared by the rim and the body's own outline; then it thickens once at T2, and is opaque before the first word
+    const tau = -Math.log(1 - veil.body), rim = (tau / 2) / -Math.log(1 - MERGED.rim.alpha), inner = Math.max(0, padOf(w, h) - 2 * amp);
+    for (const [coat, far, loose, alpha] of full ? RIM : [MERGED.rim]) add('body', 1 - (1 - alpha) ** rim, lay(coat, reach * far, { loose }));
+    add('body', 1 - Math.exp(-tau / 2), lay(9, 0, { keep: true }));
+    if (full) add('veil', 0.5, lay(11, -inner / 2, { keep: true }));
+    add('veil', 1, lay(12, -inner, { keep: true }));
     return out();
   }
   if (tier > 0) for (const [coat, far, loose, alpha] of full ? RIM : [MERGED.rim]) add('body', alpha, lay(coat, reach * far, { loose }));
@@ -289,7 +263,7 @@ export function surface(s, { role, on = 'ground', content = '', identity, width 
   if (scrolls && role !== 'plane' && role !== 'float') throw new Error('only a float or plane can lie over scrolling content');
   const rest = !identity ? toneOf(s, role, on, windows) : s.theme ? identityTone(s, identity, parent ?? toneOf(s, on, 'ground', windows), families) : toneOf(s, 'well', on);
   const wantsVeil = tier > 0 && state !== 'disabled' && (role === 'float' || (role === 'plane' && scrolls));
-  const veil = wantsVeil && s.veil?.[role] && !s.veil[role].opaque ? s.veil[role] : null;
+  const veil = wantsVeil ? s.veil?.[role] ?? null : null;
   const g = fieldCoats(content, width, height, { role, on, tier, focus: state === 'focus', veil });
   const ink = identity && s.theme ? solveInks(s.theme, backsOf(rest, s.ink.read.hex, s.wash.press, s.glazes), isDark(rest)) : s.ink;
   const body = s.wash[state] ? over(s.ink.read.hex, rest, s.wash[state]) : rest;
@@ -297,7 +271,7 @@ export function surface(s, { role, on = 'ground', content = '', identity, width 
   const scumble = scumbleOf(rest, s.tones.ground), fill = { under, gap: s.tones.recess, focus: role === 'act' ? s.focusOnAct ?? ink.read.hex : s.tones.act, body, veil: body, scumble: scumble.hex };
   const coats = g.coats.filter((c) => (c.kind !== 'under' || under) && (c.kind !== 'scumble' || scumble.opacity > 0))
     .map((c) => ({ ...c, fill: fill[c.kind], opacity: c.kind === 'scumble' ? scumble.opacity : c.opacity }));
-  return { ...g, body, under: tier === 0 ? null : under, ink, coats, veil: veil ? { mid: veil.mid, edge: veil.edge, worst: veil.worst } : null, pad: padOf(width, height), gap: gapOf(width, height) };
+  return { ...g, body, under: tier === 0 ? null : under, ink, coats, veil: veil ? { edge: veil.edge, shows: veil.shows } : null, pad: padOf(width, height), gap: gapOf(width, height) };
 }
 
 /**
