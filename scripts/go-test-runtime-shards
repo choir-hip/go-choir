@@ -35,7 +35,7 @@ plan_deal() {
         while ((getline line < wfile) > 0) {
           if (line ~ /^[ \t]*(#|$)/) continue
           if (line !~ /^[ \t]*[0-9]+[ \t]+[^ \t:]+:[A-Za-z0-9_]+[ \t]*$/) {
-            print "bad weights line \"" line "\" (want: <seconds> <package>:<TestName>)" > "/dev/stderr"; exit 2
+            print "bad weights line \"" line "\" (want: <tenths of a second> <package>:<TestName>)" > "/dev/stderr"; exit 2
           }
           split(line, f, /[ \t]+/); if (f[1] == "") { f[1] = f[2]; f[2] = f[3] }
           weight[f[2]] = f[1] + 0

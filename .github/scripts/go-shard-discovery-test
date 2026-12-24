@@ -245,10 +245,10 @@ elif os.environ.get('FAIL_EXECUTION'): sys.exit(8)
             assert result.returncode != 0, ('stale split entry must fail closed', stale, shard)
             assert stale.removeprefix('./') in result.stderr, result.stderr
             assert not executions(invocations), invocations
-    # Weights (scripts/go-test-split-weights): "<seconds> <package>:<Test>".
+    # Weights (scripts/go-test-split-weights): "<tenths of a second> <package>:<Test>".
     # A package's tests run serially, packages run side by side, so a shard's
     # time is its heaviest package's load; the whole-package shards (the last
-    # two) start with the "@whole" seconds their whole packages take.
+    # two) start with the "@whole" load, in tenths of a second, that their whole packages take.
     weighted = root / 'weighted'
     weighted.mkdir()
     for name in ('go-test-non-runtime-shards', 'go-test-with-timing', 'go-test-split-packages'):
