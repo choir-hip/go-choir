@@ -1123,6 +1123,9 @@ func (rt *Runtime) emitTextureRevisionCitations(
 	for _, ref := range refs {
 		capID := ref.id
 		capURL := ref.url
+		isPublishedStory := false
+		storyPubID := ""
+		storyRef := ""
 		if captures != nil {
 			lookup := firstNonEmpty(capID, capURL)
 			if lookup != "" {
@@ -1133,20 +1136,24 @@ func (rt *Runtime) emitTextureRevisionCitations(
 					if strings.TrimSpace(capDoc.URL) != "" {
 						capURL = strings.TrimSpace(capDoc.URL)
 					}
+					isPublishedStory = capDoc.IsPublishedStory()
+					storyPubID = strings.TrimSpace(capDoc.PublicationID)
+					storyRef = firstNonEmpty(capDoc.Permalink, capDoc.Route, capURL)
 				}
 			}
 		}
 
-		// Own-host Choir story capture -> CiteTranscludes to cited story rev event
-		// (never self, never owner-private, never non-story events).
-		isChoirURL := worldmachine.IsChoirOwnedHost(capURL)
+		// Own-host Choir story (corpus publication_span or legacy capture) ->
+		// CiteTranscludes to cited story rev event (never self, never
+		// owner-private, never non-story events).
+		isChoirURL := isPublishedStory || worldmachine.IsChoirOwnedHost(capURL)
 		if !isChoirURL && capURL != "" {
 			if pubKey, _ := outlet.PublisherKey(capURL); pubKey != "" && worldmachine.IsChoirOwnedHost(pubKey) {
 				isChoirURL = true
 			}
 		}
 		if isChoirURL {
-			if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, capURL, "", docID); citedRevEvID != "" && citedRevEvID != revEventID {
+			if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, firstNonEmpty(storyRef, capURL), storyPubID, docID); citedRevEvID != "" && citedRevEvID != revEventID {
 				wmCiteIdempotent(ctx, wm, worldmachine.Citation{
 					FromEventID:    revEventID,
 					ToEventID:      citedRevEvID,
@@ -1158,7 +1165,8 @@ func (rt *Runtime) emitTextureRevisionCitations(
 		}
 
 		// Capture outcome event -> CiteSupports (NEVER Attach, preserving Law L2).
-		if capID != "" {
+		// Corpus publication citations have no web_capture outcome event.
+		if !isPublishedStory && capID != "" {
 			var targetEvID string
 			if b, ok := snap.Backings[worldmachine.CaptureSourceID(capID)]; ok && strings.TrimSpace(b.EventID) != "" {
 				targetEvID = b.EventID
@@ -1560,7 +1568,7 @@ func (rt *Runtime) worldMachineFrameContext(ctx context.Context, ownerID, comput
 		if len(relSummaries) > 0 {
 			candRel := make([]texturewrite.FrameRelated, 0, len(relSummaries))
 			for _, r := range relSummaries {
-				route, readURL := rt.relatedStoryRoute(ctx, ownerID, computerID, r.DocID)
+				route, title := rt.relatedStoryInfo(ctx, ownerID, computerID, r.DocID)
 				candRel = append(candRel, texturewrite.FrameRelated{
 					DocID:            r.DocID,
 					EventID:          r.EventID,
@@ -1570,8 +1578,8 @@ func (rt *Runtime) worldMachineFrameContext(ctx context.Context, ownerID, comput
 					SharedEntities:   r.SharedEntities,
 					Summary:          r.Summary,
 					ProvenanceLabels: types.NewLabelSet(r.ProvenanceLabels...).Strings(),
+					Title:            title,
 					Route:            route,
-					ReadURL:          readURL,
 				})
 			}
 			keptRelated, _ = texturewrite.BoundFrameRelated(texturewrite.FrameRelatedHeader, candRel)

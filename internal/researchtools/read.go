@@ -16,6 +16,7 @@ import (
 	contentowner "github.com/yusefmosiah/go-choir/internal/content"
 	"github.com/yusefmosiah/go-choir/internal/sourcefetch"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
+	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 )
 
@@ -51,20 +52,25 @@ type ReadHeading struct {
 // NextBlock names the first block not shown and Headings is a digest of
 // every heading with its block index.
 type ReadResult struct {
-	CaptureID  string        `json:"capture_id"`
-	New        bool          `json:"new"`
-	URL        string        `json:"url"`
-	Title      string        `json:"title,omitempty"`
-	MediaType  string        `json:"media_type"`
-	Extractor  string        `json:"extractor"`
-	DocHash    string        `json:"doc_hash"`
-	RawBytes   int           `json:"raw_bytes"`
-	BlockCount int           `json:"block_count"`
-	Blocks     []ReadBlock   `json:"blocks"`
-	Truncated  bool          `json:"truncated,omitempty"`
-	NextBlock  int           `json:"next_block,omitempty"`
-	Headings   []ReadHeading `json:"headings,omitempty"`
-	Warnings   []string      `json:"warnings,omitempty"`
+	CaptureID            string        `json:"capture_id"`
+	SourceKind           string        `json:"source_kind,omitempty"`
+	PublicationID        string        `json:"publication_id,omitempty"`
+	PublicationVersionID string        `json:"publication_version_id,omitempty"`
+	RoutePath            string        `json:"route_path,omitempty"`
+	PermalinkPath        string        `json:"permalink_path,omitempty"`
+	New                  bool          `json:"new"`
+	URL                  string        `json:"url"`
+	Title                string        `json:"title,omitempty"`
+	MediaType            string        `json:"media_type"`
+	Extractor            string        `json:"extractor"`
+	DocHash              string        `json:"doc_hash"`
+	RawBytes             int           `json:"raw_bytes"`
+	BlockCount           int           `json:"block_count"`
+	Blocks               []ReadBlock   `json:"blocks"`
+	Truncated            bool          `json:"truncated,omitempty"`
+	NextBlock            int           `json:"next_block,omitempty"`
+	Headings             []ReadHeading `json:"headings,omitempty"`
+	Warnings             []string      `json:"warnings,omitempty"`
 }
 
 // newReadTool is research's one world-read verb (Cut 2 unit 2a; it
@@ -105,6 +111,37 @@ func newReadTool(deps Dependencies) toolregistry.Tool {
 }
 
 func readPage(ctx context.Context, deps Dependencies, ownerID, computerID, target string) (res ReadResult, err error) {
+	if ref, ok := texturewrite.ParsePublishedStoryRef(target); ok {
+		if reader, hasReader := deps.Captures.(PublishedStoryReader); hasReader {
+			story, _, rerr := reader.ReadPublishedStory(ctx, ref, 0, readShownChars)
+			if rerr != nil {
+				return ReadResult{}, fmt.Errorf("read %s: %w", target, rerr)
+			}
+			blocks := make([]ReadBlock, 0, len(story.Blocks))
+			for _, b := range story.Blocks {
+				blocks = append(blocks, ReadBlock{ID: b.ID, Kind: b.Kind, Text: b.Text})
+			}
+			permalink := firstNonEmptyText(story.PermalinkPath, story.RoutePath)
+			return ReadResult{
+				CaptureID:            story.PublicationVersionID,
+				SourceKind:           "publication_version",
+				PublicationID:        story.PublicationID,
+				PublicationVersionID: story.PublicationVersionID,
+				RoutePath:            story.RoutePath,
+				PermalinkPath:        permalink,
+				New:                  false,
+				URL:                  permalink,
+				Title:                story.Title,
+				MediaType:            "application/vnd.choir.publication+json",
+				Extractor:            "corpus",
+				DocHash:              story.ManifestHash,
+				BlockCount:           story.BlockCount,
+				Blocks:               blocks,
+				Truncated:            story.NextBlock > 0,
+				NextBlock:            story.NextBlock,
+			}, nil
+		}
+	}
 	parsed, err := url.Parse(target)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return ReadResult{}, fmt.Errorf("read: %q is not an http(s) URL", target)

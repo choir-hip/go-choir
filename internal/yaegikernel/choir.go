@@ -866,6 +866,9 @@ func (s *ChoirScope) frameCaptureID(ref string) (string, error) {
 			if id := strings.TrimSpace(src.CaptureID); id != "" {
 				return id, nil
 			}
+			if _, ok := texturewrite.ParsePublishedStoryRef(src.URL); ok {
+				return strings.TrimSpace(src.URL), nil
+			}
 			return "", fmt.Errorf("choir: %s has no capture (%s); cite its URL, or Cast research to capture it", ref, src.URL)
 		}
 	}

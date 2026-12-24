@@ -27,6 +27,8 @@ type citationSourceInfo struct {
 	targetID      string
 	uri           string
 	captureID     string
+	pubVersionID  string
+	refDoc        string
 	refCID        string
 	explicitTitle string
 	metaRoute     string
@@ -113,8 +115,15 @@ func (s *Service) enrichPublicationCitations(
 			if tr.Ref == nil {
 				continue
 			}
-			if doc := strings.TrimSpace(tr.Ref.Doc); isCaptureCanonicalID(doc) && info.captureID == "" {
+			doc := strings.TrimSpace(tr.Ref.Doc)
+			if isCaptureCanonicalID(doc) && info.captureID == "" {
 				info.captureID = doc
+			}
+			if isPublicationVersionCanonicalID(doc) && info.pubVersionID == "" {
+				info.pubVersionID = doc
+			}
+			if info.refDoc == "" && (isCaptureCanonicalID(doc) || isPublicationVersionCanonicalID(doc)) {
+				info.refDoc = doc
 			}
 			if cid := strings.TrimSpace(tr.Ref.CID); cid != "" && info.refCID == "" {
 				info.refCID = cid
@@ -126,6 +135,9 @@ func (s *Service) enrichPublicationCitations(
 			} else if isCaptureCanonicalID(captureDoc) {
 				info.captureID = captureDoc
 			}
+		}
+		if info.refDoc == "" {
+			info.refDoc = firstNonEmpty(info.pubVersionID, info.captureID)
 		}
 		if info.captureID != "" {
 			captureIDs[info.captureID] = true
@@ -172,7 +184,7 @@ func (s *Service) enrichPublicationCitations(
 			addURL(meta.URL)
 			addURL(meta.CanonicalURL)
 		}
-		if b := citationResolvedBlock(resolved, info.captureID, info.refCID, info.uri); b != nil {
+		if b := citationResolvedBlock(resolved, firstNonEmpty(info.refDoc, info.captureID), info.refCID, info.uri); b != nil {
 			addURL(b.URL)
 		}
 		if obj, ok := captures[info.captureID]; ok {
@@ -239,7 +251,7 @@ func (s *Service) enrichPublicationCitations(
 	for i := range infos {
 		info := &infos[i]
 		var block *ResolvedBlock
-		block = citationResolvedBlock(resolved, info.captureID, info.refCID, info.uri)
+		block = citationResolvedBlock(resolved, firstNonEmpty(info.refDoc, info.captureID), info.refCID, info.uri)
 		meta, hasMeta := captureMeta[info.captureID]
 		captureURLs := []string{}
 		if hasMeta {
@@ -250,35 +262,49 @@ func (s *Service) enrichPublicationCitations(
 		}
 		urls := append([]string{info.uri}, captureURLs...)
 
-		// Detect an own-host story citation from every citation URI and the
-		// preserved target_route metadata. Stored target_route is honoured
-		// only when the citation names no URI or its URI is on our own host,
-		// so an external URL with forged target_route metadata cannot adopt
-		// a public story's identity. Only an active public publication makes
-		// it a story reference.
-		var route string
-		if info.metaRoute != "" {
-			metaRouteAllowed := strings.TrimSpace(info.uri) == ""
-			if !metaRouteAllowed {
-				_, metaRouteAllowed = classifyOwnURL(info.uri, ownHost)
-			}
-			if metaRouteAllowed {
-				if bare, _, ok := parsePublicationRoute(normalizePublicationRoutePath(info.metaRoute)); ok {
-					route = bare
-				}
-			}
-		}
-		if route == "" {
-			for _, rawURL := range urls {
-				if r, _ := classifyOwnURL(rawURL, ownHost); r != "" {
-					route = r
-					break
-				}
-			}
-		}
+		// Detect an own-host story citation:
+		//   1. Direct corpus publication_version references come ONLY from
+		//      verified transclusion anchors (tr.Ref.Doc), never untrusted
+		//      target metadata or target.id, and resolve authoritatively from
+		//      the object graph; if withdrawn or non-public, never fall back.
+		//   2. pub:/pub/texture/... URIs resolve strictly through storyForRoute
+		//      only for publication_span/publication_version entities without a
+		//      web capture anchor.
+		//   3. Legacy web capture citations honor stored target_route only when
+		//      the URI is empty or on our own host, so an external URL with forged
+		//      target_route metadata cannot adopt a public story's identity.
 		var story *citationStoryTarget
-		if route != "" {
-			story = storyForRoute(route)
+		targetKind := firstString(mapValue(info.raw["target"]), "kind")
+		if info.pubVersionID != "" {
+			story = s.citationStoryTargetForVersion(ctx, og, info.pubVersionID)
+		} else if info.captureID == "" && (targetKind == "publication_span" || targetKind == "publication_version") && strings.HasPrefix(strings.TrimSpace(info.uri), "pub:") {
+			if bare, _, ok := parsePublicationRoute(normalizePublicationRoutePath(strings.TrimPrefix(strings.TrimSpace(info.uri), "pub:"))); ok {
+				story = storyForRoute(bare)
+			}
+		} else {
+			var route string
+			if info.metaRoute != "" {
+				metaRouteAllowed := strings.TrimSpace(info.uri) == ""
+				if !metaRouteAllowed {
+					_, metaRouteAllowed = classifyOwnURL(info.uri, ownHost)
+				}
+				if metaRouteAllowed {
+					if bare, _, ok := parsePublicationRoute(normalizePublicationRoutePath(info.metaRoute)); ok {
+						route = bare
+					}
+				}
+			}
+			if route == "" {
+				for _, rawURL := range urls {
+					if r, _ := classifyOwnURL(rawURL, ownHost); r != "" {
+						route = r
+						break
+					}
+				}
+			}
+			if route != "" {
+				story = storyForRoute(route)
+			}
 		}
 
 		host := ""
@@ -795,6 +821,41 @@ func backfillSourceEntityDisplay(raw json.RawMessage, title, excerpt, route stri
 	return json.RawMessage(updated)
 }
 
+// citationStoryTargetForVersion resolves an active public publication_version
+// canonical ID directly from the object graph into a story reference target.
+func (s *Service) citationStoryTargetForVersion(ctx context.Context, og *ObjectGraphStore, versionID string) *citationStoryTarget {
+	if og == nil || !isPublicationVersionCanonicalID(versionID) {
+		return nil
+	}
+	story, err := s.readCanonicalPublicationVersion(ctx, versionID)
+	if err != nil || story == nil || story.routePath == "" {
+		return nil
+	}
+	title := story.pubTitle
+	dek := ""
+	for _, b := range story.blocks {
+		if b.Kind == "heading" {
+			continue
+		}
+		if t := strings.TrimSpace(b.Text); t != "" {
+			dek = dekFromText(t)
+			break
+		}
+	}
+	if dek == "" {
+		dek = dekFromBodyDoc(story.bodyDoc)
+	}
+	if title == "" && dek == "" {
+		return nil
+	}
+	return &citationStoryTarget{
+		PublicationID: story.meta.PublicationID,
+		Title:         title,
+		Dek:           dek,
+		Route:         story.routePath,
+	}
+}
+
 // citationStoryTargetForRoute resolves an active public publication route
 // into a story reference target (title, dek/lead paragraph and publication id).
 func (s *Service) citationStoryTargetForRoute(ctx context.Context, og *ObjectGraphStore, route string) *citationStoryTarget {
@@ -818,7 +879,7 @@ func (s *Service) citationStoryTargetForRoute(ctx context.Context, og *ObjectGra
 		Title         string `json:"title"`
 		State         string `json:"state"`
 	}
-	if json.Unmarshal(pubObj.Metadata, &pub) != nil || pub.State != "published" {
+	if json.Unmarshal(pubObj.Metadata, &pub) != nil || (pub.State != "published" && pub.State != "merged") {
 		return nil
 	}
 	versions, err := publishedVersions(ctx, og, pubObj.CanonicalID)

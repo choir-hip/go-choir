@@ -130,6 +130,8 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc("/internal/platform/published/search", h.HandlePlatformObjectGraph)
 	// The Autoradio desk's ask of the paper: the same carve-out, one more path.
 	s.HandleFunc("/internal/platform/published/ask", h.HandlePlatformObjectGraph)
+	// Corpus-native read of an active public published story's blocks.
+	s.HandleFunc("/internal/platform/published/story", h.HandlePlatformObjectGraph)
 	// A computer's polls of its op-ed and notice feeds, and the paper's
 	// verdict post (the proxy scopes each to the owner it bound).
 	s.HandleFunc("/internal/platform/opeds", h.HandlePlatformObjectGraph)

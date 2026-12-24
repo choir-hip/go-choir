@@ -15,6 +15,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/outlet"
+	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
@@ -266,10 +267,30 @@ func (rt *Runtime) resolveChoirStoryRevEventID(ctx context.Context, snap *worldm
 				}
 			}
 		}
-		if hint == "" {
+		slug := hint
+		version := 0
+		if parsed, ok := texturewrite.ParsePublishedStoryRef(rawURL); ok {
+			if parsed.PublicationID != "" {
+				slug = parsed.PublicationID
+			} else if strings.HasPrefix(parsed.Route, "/pub/texture/") {
+				slug = strings.TrimPrefix(parsed.Route, "/pub/texture/")
+			}
+			version = parsed.Revision
+		}
+		if parsedHint, ok := texturewrite.ParsePublishedStoryRef(hint); ok {
+			if parsedHint.PublicationID != "" {
+				slug = parsedHint.PublicationID
+			} else if slug == "" && strings.HasPrefix(parsedHint.Route, "/pub/texture/") {
+				slug = strings.TrimPrefix(parsedHint.Route, "/pub/texture/")
+			}
+			if version == 0 {
+				version = parsedHint.Revision
+			}
+		}
+		if slug == "" {
 			return ""
 		}
-		ref = choirStoryURLRef{Slug: hint}
+		ref = choirStoryURLRef{Slug: slug, Version: version}
 	}
 
 	// Collect all resolvable Texture revision events in snap grouped by docID.

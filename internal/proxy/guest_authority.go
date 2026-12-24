@@ -341,7 +341,9 @@ func (h *Handler) checkGuestObjectGraphRequest(r *http.Request, ownership *vmctl
 		// can already open.
 		// The ask beside it (one GET path, the same stories): the Autoradio
 		// desk's turn asks the paper for a listener's words.
-		if r.URL.Path == "/internal/platform/published/search" || r.URL.Path == "/internal/platform/published/ask" {
+		// published/story serves quotable blocks of one active public story
+		// directly from the corpus without creating web captures.
+		if r.URL.Path == "/internal/platform/published/search" || r.URL.Path == "/internal/platform/published/ask" || r.URL.Path == "/internal/platform/published/story" {
 			return nil
 		}
 		// A computer's own feeds (op-eds on its stories, notices for its
