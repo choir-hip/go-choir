@@ -1,14 +1,28 @@
 #!/usr/bin/env bash
 # Home's check of the site host's disk (Node B reading Node A's
 # go-choir-host-disk-alarm line over the WireGuard tunnel). Runs as
-# go-choir-site-disk-alarm.service on a five-minute timer: exits 0 only when the
-# site answered a <6>host disk ok: line; a <4> WARNING or <3> ERROR (including
-# an unreadable disk), an unreachable or malformed answer, or no configured
-# URL exits 1 after printing one priority-prefixed journal line. The unit
-# therefore ENDS FAILED while the site's disk is low or the check cannot be
-# read, and the existing host alert sweep (scripts/node-b-host-alerts) mails
-# the owner once per incident, reminds every 24 h, and mails one recovery when
-# the site answers ok again. It sends no mail itself and reads no credential.
+# go-choir-site-disk-alarm.service on a five-minute timer. One reading is ok
+# only when the site answered a <6>host disk ok: line; a <4> WARNING or <3>
+# ERROR (including an unreadable disk), an unreachable or malformed answer is a
+# bad reading. Every run prints its reading as one priority-prefixed line.
+#
+# The unit's result follows a RUN of readings, kept in $STATE_DIRECTORY/last as
+# "<reported> <n>" (n: consecutive readings that disagree with what is
+# reported), so a tunnel restart or a figure hovering at a line does not mail an
+# alert and a recovery each time:
+#   reported ok  -> bad after BAD_RUN  (3, about 15 minutes) bad readings
+#   reported bad -> ok  after GOOD_RUN (6, about 30 minutes) ok readings
+# While bad is reported the script exits 1, so the unit ENDS FAILED and the
+# host alert sweep (scripts/node-b-host-alerts) mails the owner once per
+# incident, reminds every 24 h, and mails one recovery. If the state cannot be
+# read or written, the reading alone decides: a lost state never hides a low
+# disk. It sends no mail itself and reads no credential.
+#
+# Accepted limits: a warning that becomes an error sends no new mail before the
+# 24 h reminder; a host switch or a reboot of this host resets failed units, so
+# either one during an incident can send one recovery and one alert (the other
+# failing checks on this host behave the same); a disk that is low for less than
+# three readings at a time, with an ok one between, is never mailed.
 #
 # SITE_DISK_STATUS_URL is set by nix/choir-home.nix to the site's tunnel
 # address and its status port; the script never prints it (or curl's error
@@ -16,6 +30,48 @@
 #
 # Tests: scripts/test-node-b-site-disk-alarm.sh
 set -u
+
+BAD_RUN=3
+GOOD_RUN=6
+state="${STATE_DIRECTORY:-}/last"
+
+# finish ok|bad: apply this reading to the kept state and exit with the result.
+finish() {
+  local reading="$1" reported="" n="" need
+  if [ -z "${STATE_DIRECTORY:-}" ]; then
+    echo "<4>site-disk-alarm: no state directory; this reading alone decides"
+    [ "$reading" = ok ] && exit 0
+    exit 1
+  fi
+  if [ -e "$state" ]; then
+    read -r reported n <"$state" 2>/dev/null || true
+  else
+    reported=ok n=0
+  fi
+  case "$reported:$n" in
+    ok:[0-9]|bad:[0-9]) ;;
+    *)
+      echo "<4>site-disk-alarm: the kept state cannot be read; this reading alone decides"
+      reported="$reading" n=0 ;;
+  esac
+  if [ "$reading" = "$reported" ]; then
+    n=0
+  else
+    n=$((n + 1))
+    need="$BAD_RUN"; [ "$reported" = bad ] && need="$GOOD_RUN"
+    if [ "$n" -ge "$need" ]; then
+      reported="$reading" n=0
+    else
+      echo "<5>site-disk-alarm: $reading reading $n of $need; still reporting $reported"
+    fi
+  fi
+  if ! { printf '%s %s\n' "$reported" "$n" >"$state.tmp" && mv -f "$state.tmp" "$state"; } 2>/dev/null; then
+    echo "<4>site-disk-alarm: the state cannot be written; this reading alone decides"
+    reported="$reading"
+  fi
+  [ "$reported" = ok ] && exit 0
+  exit 1
+}
 
 url="${SITE_DISK_STATUS_URL:-}"
 if [ -z "$url" ]; then
@@ -27,26 +83,26 @@ body="$(curl -fsS --max-time 10 --max-filesize 4096 "$url" 2>/dev/null)"
 rc=$?
 if [ "$rc" -ne 0 ]; then
   echo "<3>SITE-DISK-ALARM: cannot read the site host disk status (curl exit $rc)"
-  exit 1
+  finish bad
 fi
 if [ -z "$body" ]; then
   echo "<3>SITE-DISK-ALARM: the site host disk status returned nothing"
-  exit 1
+  finish bad
 fi
 case "$body" in
   *$'\n'*|*$'\r'*)
     echo "<3>SITE-DISK-ALARM: the site host disk status returned more than one line or a carriage return"
-    exit 1 ;;
+    finish bad ;;
 esac
 case "$body" in
   '<6>host disk ok:'*)
     printf '%s\n' "$body"
-    exit 0 ;;
+    finish ok ;;
   '<4>host disk WARNING:'*|'<3>host disk ERROR:'*)
     printf '%s\n' "$body"
-    exit 1 ;;
+    finish bad ;;
   *)
     safe="$(printf '%s' "${body:0:200}" | tr -d '\000-\010\013\014\016-\037\177')"
     echo "<3>SITE-DISK-ALARM: the site host disk status returned an unrecognized line: $safe"
-    exit 1 ;;
+    finish bad ;;
 esac

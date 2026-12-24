@@ -134,7 +134,10 @@ check("H4 the peer unit is peer-up and nothing is gated on a file", b["peerStart
 
 off = ev(site(False)); on = ev(site(True))
 check("S1 off: vmctl binds loopback (no SERVER_HOST)", off["host"] is None, str(off["host"]))
-check("S1 off: no vmctl rule in the host firewall or the module's table", "10.66.0.2" not in off["input"] and "tcp dport 8093" not in off["table"])
+check("S1 off: no vmctl rule in the host firewall or the module's table", "8093" not in off["input"] + off["table"])
+# Every site also answers home's disk status read at one port (choirSite.hostDiskStatusPort).
+diskrule = 'iifname "wg-choir" ip saddr 10.66.0.1 ip daddr 10.66.0.2 tcp dport { 8095 } accept'
+diskdrop = 'iifname != { "wg-choir", "lo" } ip daddr 10.66.0.2 tcp dport { 8095 } drop'
 check("S2 on: VMCTL_PORT is the option's, set by the module", on["port"] == "8093", str(on["port"]))
 check("S2 on: SERVER_HOST is the site's tunnel address", on["host"] == "10.66.0.2", str(on["host"]))
 check("S2 on: vmctl requires and follows the interface", "wireguard-wg-choir.service" in on["after"] and "wireguard-wg-choir.service" in on["requires"])
@@ -142,7 +145,9 @@ rule = "ip saddr 10.66.0.1 ip daddr 10.66.0.2 tcp dport 8093 accept"
 check("S3 on: both nft places admit home to vmctl's port", rule in on["input"] and rule in on["table"])
 drop = 'iifname != { "wg-choir", "lo" } ip daddr 10.66.0.2 tcp dport 8093 drop'
 check("S3 on: every other interface is dropped at the vmctl address, ahead of the host firewall", drop in on["table"] and on["table"].index(drop) < on["table"].index('iifname "wg-choir" ct state'), on["table"])
-check("S3 on: nothing else from the tunnel but replies", len([l for l in on["table"].splitlines() if 'iifname "wg-choir"' in l and l.rstrip().endswith("accept")]) == 2, on["table"])
+check("S3 on: the disk status port is admitted from home and dropped from every other interface first",
+      diskrule in on["input"] and diskrule in on["table"] and on["table"].index(diskdrop) < on["table"].index('iifname "wg-choir" ct state'), on["table"])
+check("S3 on: nothing else from the tunnel but replies and the disk status port", len([l for l in on["table"].splitlines() if 'iifname "wg-choir"' in l and l.rstrip().endswith("accept")]) == 3, on["table"])
 # ---- the second half: home on either firewall, and the database for a peer ----
 def host(home, nft, role="none", pw=True, pg=True, force_onsite=False):
     return r"""
@@ -223,14 +228,15 @@ check("F1 home nft: a guest's packet to the tunnel network is dropped before rou
 check("F1 home nft: nothing is forwarded to or from the tunnel", 'iifname "wg-choir" drop' in hn["table"] and 'oifname "wg-choir" drop' in hn["table"])
 check("F1 home nft: the ports the peer may reach are the five ingress ports", hn["ports"] == "18082,18083,18084,18086,18087", hn["ports"])
 nodb(hn, "F3 home nft none")
-# a site on nftables, no database peer: no prerouting chain, no home rule
+# a site on nftables, no database peer: no home rule; the peer reaches the disk status
+# port only, and the guest guard is there because the site now has a listener on the tunnel
 sn = ev(host(False, True))
-check("F3 site nft none: no ingress rule, no prerouting chain (what it was)", sn["failed"] == [] and "prerouting" not in sn["table"] and "18082" not in sn["input"] + sn["table"] and sn["ports"] == "", str(sn["failed"]))
+check("F3 site nft none: no ingress rule, the disk status port alone, and the guest guard", sn["failed"] == [] and 'iifname "vm-*" ip daddr { 10.66.0.1, 10.66.0.2 } drop' in sn["table"] and "18082" not in sn["input"] + sn["table"] and sn["ports"] == "8095", str((sn["failed"], sn["ports"], sn["table"])))
 nodb_site(sn, "F3 site nft none")
 # F2 / F3 on iptables
 si = ev(host(False, False))
 check("F2 a site on iptables evaluates", si["failed"] == [], str(si["failed"]))
-check("F2 site iptables: no nft table, no extra firewall command, nothing for the peer to reach", si["hasTable"] is False and "go-choir-tunnel" not in si["fwExtra"] and si["ports"] == "", str((si["hasTable"], si["ports"])))
+check("F2 site iptables: no nft table, no extra firewall command, only the disk status port for the peer to reach", si["hasTable"] is False and "go-choir-tunnel" not in si["fwExtra"] and si["ports"] == "8095", str((si["hasTable"], si["ports"])))
 nodb_site(si, "F3 site iptables none")
 hi = ev(host(True, False))
 check("F3 home iptables none: ingress ports for the rules unit, no extra firewall command, no table",
@@ -319,8 +325,8 @@ check("F8 IPv4 only: a primary's listen_addresses holds no IPv6 address", ":" no
 check("F5 primary iptables: the host firewall's own commands are untouched", "5432" not in pi["fwExtra"] and "go-choir-tunnel" not in pi["fwExtra"], pi["fwExtra"])
 check("F5 primary iptables: no nft table", pi["hasTable"] is False)
 sbi = ev(host(False, False, "standby", pw=False))
-check("F6 standby iptables: no listen address, no hba line, no rule, no firewall command",
-      sbi["listen"] == "127.0.0.1" and "replicat" not in sbi["hba"] and sbi["ports"] == "" and "go-choir-tunnel" not in sbi["fwExtra"] and "5432" not in sbi["fwExtra"] and sbi["hasTable"] is False, str((sbi["listen"], sbi["hba"], sbi["ports"])))
+check("F6 standby iptables: no listen address, no hba line, no database rule, no firewall command",
+      sbi["listen"] == "127.0.0.1" and "replicat" not in sbi["hba"] and sbi["ports"] == "8095" and "go-choir-tunnel" not in sbi["fwExtra"] and "5432" not in sbi["fwExtra"] and sbi["hasTable"] is False, str((sbi["listen"], sbi["hba"], sbi["ports"])))
 check("F6 standby iptables: enabled by the seam, the roles unit exists", sbi["pgEnable"] is True and sbi["hasRoles"] is True)
 check("F6 standby iptables: the replication settings and the guard are there", sbi["settings"].get("hot_standby") == "on" and "pg_is_in_recovery" in sbi["rolesScript"])
 check("F3/F6 no database fence unit unless this host is a primary on iptables", not any(h["dbFence"]["up"] for h in (hn, sn, si, hi, sb, sbi, pn)))

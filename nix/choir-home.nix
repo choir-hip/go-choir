@@ -2032,10 +2032,10 @@ in
 
   # The site host disk check: reads the site's go-choir-host-disk-alarm line
   # over the tunnel (go-choir-site-disk-status.socket on the site, port
-  # choirSite.hostDiskStatusPort) and EXITS NONZERO on a warning or error or
-  # when the answer cannot be read, so this oneshot ends failed and the host
-  # alert sweep above mails the owner once per incident, reminds every 24 h,
-  # and mails one recovery when the site answers ok again. No mail code or
+  # choirSite.hostDiskStatusPort) and EXITS NONZERO after three readings in a row
+  # that are a warning, an error or no answer, until six in a row are ok, so this
+  # oneshot ends failed and the host alert sweep above mails the owner once per
+  # incident, reminds every 24 h, and mails one recovery. No mail code or
   # credential lives here; the site's own mail path stays absent.
   # scripts/node-b-site-disk-alarm; tests: scripts/test-node-b-site-disk-alarm.sh.
   systemd.services.go-choir-site-disk-alarm = {
@@ -2046,6 +2046,8 @@ in
       Type = "oneshot";
       Nice = 10;
       TimeoutStartSec = "30s";
+      # the run of readings, so one bad answer does not flap the unit
+      StateDirectory = "go-choir-site-disk-alarm";
       Environment = [
         "PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.curl ]}"
         "SITE_DISK_STATUS_URL=http://${config.choirSeam.siteAddress}:${toString config.choirSite.hostDiskStatusPort}/disk"

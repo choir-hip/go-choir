@@ -123,7 +123,7 @@ for label, x, home in (("Node B", b, True), ("site", s, False)):
 
 check("D2 Node B thresholds are exactly its old 60/20/24/10",
       all(b["alarmSvc"]["env"].get(k) == v for k, v in {"HOST_DISK_WARN_FREE_GIB": "60", "HOST_DISK_WARN_UNALLOC_GIB": "20", "HOST_DISK_ERR_FREE_GIB": "24", "HOST_DISK_ERR_UNALLOC_GIB": "10"}.items()))
-check("D2 the site's warning line (120 GiB) is above the 2026-12-23 863 GiB-release fill state and its error line (48 GiB) leaves time to act",
+check("D2 the site's warning lines are above its error lines",
       int(s["alarmSvc"]["env"]["HOST_DISK_WARN_FREE_GIB"]) > int(s["alarmSvc"]["env"]["HOST_DISK_ERR_FREE_GIB"])
       and int(s["alarmSvc"]["env"]["HOST_DISK_WARN_UNALLOC_GIB"]) > int(s["alarmSvc"]["env"]["HOST_DISK_ERR_UNALLOC_GIB"]))
 
@@ -132,8 +132,9 @@ check("D3 site has the status socket on its tunnel address and port, Accept=yes,
       and s["statusSock"]["socketConfig"].get("ListenStream") == f"{s['siteAddr']}:{s['port']}"
       and s["statusSock"]["socketConfig"].get("Accept") is True
       and s["statusSock"]["wantedBy"] == ["sockets.target"]
-      and "wireguard-wg-choir.service" in s["statusSock"]["after"]
-      and "wireguard-wg-choir.service" in s["statusSock"]["requires"], s["statusSock"])
+      and s["statusSock"]["socketConfig"].get("FreeBind") is True, s["statusSock"])
+check("D3 the socket is ordered after no service (a service starts after sockets.target: that is a cycle at boot)",
+      not any(u.endswith(".service") for u in s["statusSock"]["after"] + s["statusSock"]["requires"]), s["statusSock"])
 check("D3 the status template service is oneshot on the socket, runs the responder with the shared alarm script and site thresholds, and is absent on home",
       s["statusSvc"] is not None
       and s["statusSvc"]["sc"].get("Type") == "oneshot"
@@ -155,6 +156,7 @@ check("D5 home has go-choir-site-disk-alarm oneshot+timer fetching the site tunn
       and b["pollSvc"]["env"].get("SITE_DISK_STATUS_URL") == f"http://{b['siteAddr']}:{b['port']}/disk"
       and b["pollSvc"]["env"].get("PATH", "").find("curl") >= 0
       and b["pollSvc"]["env"].get("PATH", "").find("coreutils") >= 0
+      and b["pollSvc"]["sc"].get("StateDirectory") == "go-choir-site-disk-alarm"
       and not (b["pollSvc"]["sc"].get("LoadCredential") or []),
       (b["pollSvc"], b["pollTimer"]))
 check("D5 the home poll timer starts after activation (deploy-race delay), repeats every 5 min, not persistent",

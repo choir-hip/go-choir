@@ -1213,15 +1213,18 @@ in
       systemd.sockets.go-choir-site-disk-status = {
         description = "go-choir site host disk status socket (tunnel address only)";
         wantedBy = [ "sockets.target" ];
-        after = [ "wireguard-wg-choir.service" ];
-        requires = [ "wireguard-wg-choir.service" ];
+        # Not ordered after the tunnel: an ordinary service starts after
+        # sockets.target, so that would be a cycle at boot. FreeBind lets the
+        # socket bind the tunnel address before the interface has it.
         socketConfig = {
+          FreeBind = true;
           ListenStream = "${config.choirSeam.siteAddress}:${toString cfg.hostDiskStatusPort}";
           Accept = true;
         };
       };
       systemd.services."go-choir-site-disk-status@" = {
         description = "go-choir site host disk status responder (one request)";
+        unitConfig.CollectMode = "inactive-or-failed";
         serviceConfig = {
           Type = "oneshot";
           StandardInput = "socket";
@@ -1237,6 +1240,7 @@ in
           ProtectKernelTunables = true;
           ProtectControlGroups = true;
           CapabilityBoundingSet = "";
+          InaccessiblePaths = [ "-/var/lib/go-choir" "-/etc/wireguard" ];
         };
       };
     })

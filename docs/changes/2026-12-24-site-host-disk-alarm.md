@@ -23,8 +23,10 @@ packets to the tunnel address). On home, `nix/choir-home.nix` adds
 after activation, then every 5 minutes) running the new
 `scripts/node-b-site-disk-alarm`, which fetches
 `http://<site tunnel address>:8095/disk` with no credential and exits nonzero
-on warning, error, unreachable or malformed status; the existing host alert
-sweep sees the failed unit and mails the owner once, reminds every 24 h and
+after three bad readings in a row (a warning, an error, no answer or a
+malformed one; about 15 minutes) and until six good ones in a row (about 30
+minutes), so a tunnel restart or a figure hovering at a line does not flap; the
+existing host alert sweep sees the failed unit and mails the owner once, reminds every 24 h and
 mails one recovery when it answers ok. Neither Node A nor the new scripts send
 mail or hold a mail credential. `scripts/test_node_b_disk_policy.py` checks
 the shared definitions and both threshold sets; new tests cover the responder
@@ -48,16 +50,27 @@ Proof: Not proved on staging or on the hosts (not deployed). Failure lists were
 written first in the three new test files and seen failing before the scripts
 and Nix wiring existed. Local checks: `bash
 scripts/test-node-b-host-disk-status.sh` (15 passed), `bash
-scripts/test-node-b-site-disk-alarm.sh` (31 passed), `python3 -I
+scripts/test-node-b-site-disk-alarm.sh` (63 passed), `python3 -I
 scripts/test-site-disk-alarm-eval.py` (both Node B and a stand-in site built
 from `choir-site.nix` + `choir-site-seam.nix` evaluate with no failed
-assertion and pass all 18 checks), `python3 -I
+assertion and pass every check), `python3 -I
 scripts/test_node_b_disk_policy.py`, `bash
 scripts/test-node-b-host-disk-alarm.sh`, `bash
 scripts/test-node-b-host-alerts.sh`, `.github/scripts/ci-impact-classify-test`,
 `.github/scripts/deploy-impact-classify-test`, `scripts/check-entries`,
 `scripts/check-doc-standing`, and `scripts/check-guest-security-epoch`.
-Deployed proof owed: on both hosts after deploy, Node A's
+The first lane CI run (51545094315) failed: `scripts/test-home-instruction-eval.sh`
+pinned a site with no peer port, and now names port 8095 exactly. Review found
+that ordering the socket after the tunnel service made a systemd cycle at boot,
+which a live switch would have hidden; the socket now has no service ordering
+and binds with `FreeBind`. Not proved by a reboot of Node A. Known limits: a
+warning that becomes an error sends no new mail before the 24 h reminder; a host
+switch or a reboot of home resets failed units, so either during an incident can
+send one recovery and one alert; a disk that is low for under three readings at a
+time is never mailed; while the unit is failed, a home switch that runs the poll may need
+its retry, and `scripts/node_b_host_reboot.py` reports it as a failed unit; Node A
+has no `go-choir-btrfs-headroom` unit (175 GiB was unallocated at 09:02Z on
+2026-12-24, over the 40 GiB line). Deployed proof owed: on both hosts after deploy, Node A's
 `go-choir-host-disk-alarm` journal line and Node B's
 `go-choir-site-disk-alarm` successful read; a low/unreadable simulated status
 makes the home unit fail and the next host alert sweep mail once. Node A's
