@@ -342,12 +342,13 @@ func newsroomGroundForecastDesks(snap *worldmachine.Snapshot) (front newsroomGro
 		}
 	}
 	sort.Strings(ids)
+	lifecycles := worldmachine.BeatLifecycles(snap)
 	for _, id := range ids {
 		ent := snap.Entities[id]
 		if ent.Kind != worldmachine.EntityDesk {
 			continue
 		}
-		lifecycle := worldmachine.BeatLifecycle(snap, id)
+		lifecycle := lifecycles[id]
 		if lifecycle == worldmachine.BeatLifecycleDormant {
 			continue
 		}

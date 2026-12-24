@@ -143,14 +143,22 @@ func (s *Store) commitConditional(ctx context.Context, conditions []objectgraph.
 		lock.Lock()
 		defer lock.Unlock()
 	}
+	// Nothing is written after the caller's context has ended, so the cached
+	// snapshot is still right. Dropping it would make every other caller wait
+	// for a full reload.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	err := s.backend.CommitConditional(ctx, conditions, batch)
 	if s.cache != nil {
-		if err != nil {
+		switch {
+		case err == nil:
+			s.cache.ApplyObjects(s.scope, batch.Objects)
+		case errors.Is(err, objectgraph.ErrWriteNotStarted):
+		default:
 			// A racing writer or a partial apply must never leave a cached
 			// snapshot serving the old scope.
 			s.cache.Invalidate(s.scope)
-		} else {
-			s.cache.ApplyObjects(s.scope, batch.Objects)
 		}
 	}
 	if errors.Is(err, objectgraph.ErrConflict) {

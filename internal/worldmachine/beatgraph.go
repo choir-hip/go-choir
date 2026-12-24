@@ -132,6 +132,23 @@ func BeatLifecycle(snap *Snapshot, beatID string) BeatLifecycleState {
 	return idx.beatLifecycleFor(canon)
 }
 
+// BeatLifecycles returns the derived lifecycle state of every newsroom beat in
+// snap from one index build. A caller that reads more than one beat uses this:
+// BeatLifecycle builds the whole index on each call.
+func BeatLifecycles(snap *Snapshot) map[string]BeatLifecycleState {
+	out := make(map[string]BeatLifecycleState)
+	if snap == nil {
+		return out
+	}
+	idx := buildNewsroomIndex(snap)
+	for id := range snap.Entities {
+		if IsNewsroomBeat(id) {
+			out[id] = idx.beatLifecycleFor(id)
+		}
+	}
+	return out
+}
+
 // beatLifecycleFor returns the precomputed lifecycle state for canon.
 func (idx *newsroomIndex) beatLifecycleFor(beatID string) BeatLifecycleState {
 	if idx == nil {
