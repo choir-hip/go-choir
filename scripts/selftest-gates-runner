@@ -29,6 +29,8 @@
 #   F21 a serial check that outlives GATES_STALL ends the run: bounded, non-zero, named
 #   F22 a job that is STOPPED (SIGSTOP to its wrapper) ends the run the same way, with 4 jobs and with 1
 #   F23 GATES_JOBS=1 is guarded too: a hung check ends the run
+#   F24 checks that finish one after another, each at once replaced by the next, are progress: the
+#       number of running jobs stays the same for longer than GATES_STALL and the run still passes
 #   F15 a throttled pool of 2 still finishes every check when jobs end out of order
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -223,6 +225,12 @@ run true'
 GATES_STALL=1 bounded 20 drive 1 ""; rc=$?; out=$(cat "$T/b.out")
 expect "F23 GATES_JOBS=1 is guarded: a hung check ends the run" 1 "$rc"
 has "F23 and is named" "sleep 7" "$out"
+body 'run sleep 1.5
+run sleep 1.5
+run sleep 1.5
+run sleep 1.5'
+GATES_STALL=3 bounded 30 drive 1 ""; rc=$?; out=$(cat "$T/b.out")
+expect "F24 checks that keep finishing are not a stall, however long they take together" 0 "$rc"
 
 echo "timing"
 n=$(grep -c '^gates	' "$T/timings.tsv" 2>/dev/null); [ "${n:-0}" -ge 1 ] && ok "F11 a gates line is in the timing log" || bad "F11 a gates line is in the timing log" "$(cat "$T/timings.tsv" 2>/dev/null)"

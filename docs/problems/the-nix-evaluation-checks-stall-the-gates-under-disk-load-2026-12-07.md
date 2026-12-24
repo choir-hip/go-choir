@@ -46,3 +46,12 @@ scripts, evaluated once per system with the variants expressed as overrides
 inside one evaluation where nix allows it; and the temporary trees placed
 where Spotlight does not index. Whether the gates should run evaluation
 checks one at a time was not measured.
+
+## 2026-12-24: the guard itself was part of it
+
+A landing was ended after 2,152 seconds of gates as stalled on
+`test-host-module-eval.py`. A process list a minute later showed that check's
+process had started less than three minutes before the end, so other work had
+finished meanwhile. The guard compared only the number of running checks,
+which stays the same while each finished check is replaced at once. It now
+counts finished checks too. The checks' own cost, above, is unchanged.

@@ -109,7 +109,7 @@ gates_exec() {
   echo "$rc" >"$gd/$i.rc"
   return "$rc"
 }
-# Progress guard: if the number of running jobs has not changed for $stall seconds, name the
+# Progress guard: if no job has started or ended for $stall seconds, name the
 # running checks, stop them and end the run non-zero (a job killed from outside is not running,
 # so it never blocks this; a job that hangs does, and is named).
 gs_prev=-1; gs_last=$(date +%s)
@@ -117,6 +117,8 @@ gates_count() { local l; l=$(gates_live); if [ -z "$l" ]; then echo 0; else prin
 gates_progress() { # <live count>: the guard covers every phase, the serial checks and GATES_JOBS=1 too
   local n=$1 now p k
   now=$(date +%s)
+  # A finished check whose place the next one took leaves the count as it was; its status file shows it.
+  n="$n $(find "$gd" -name '*.rc' 2>/dev/null | wc -l | tr -d ' ')"
   if [ "$n" != "$gs_prev" ]; then gs_prev=$n; gs_last=$now; return 0; fi
   [ $((now - gs_last)) -ge "$stall" ] || return 0
   echo "gates: stalled: no check finished for ${stall}s (GATES_STALL); still running or stopped:"
