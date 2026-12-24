@@ -10,6 +10,9 @@
 //  A8 a speed change moves the position by anything but the audio played.
 //  A9 the next item inherits the last one's position or claims playing before its own sound.
 //  A10 an item nobody could hear is journalled heard, or the page shows no reason, or says On air while starting.
+//  A13 the first item that never sounds is replaced by the next one's plain "Starting": its reason is not seen for another minute.
+//  A14 a voice that is slow, not stuck, is thrown away at the deadline, so every try starts from nothing and none ever plays.
+//  A15 a speed change while the last audible words play out fails the item at once instead of playing them at the new speed.
 //  A11 an HTML audio item claims playing before the element plays.
 //  A12 the file that unlocks the shared <audio> element holds no sample, which WebKit cannot decode ("Media failed to decode").
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
@@ -117,17 +120,32 @@ describe('A1 a slow voice', () => {
 });
 
 describe('A2 a voice that never arrives', () => {
-  test('fails with a reason when timers are refused, is not rendered, and is loaded afresh next time', async () => {
+  test('fails with a reason when timers are refused, is not rendered, and is loaded afresh once it was late twice', async () => {
     globalThis.setTimeout = ((fn: () => void, msDelay?: number) => { if ((msDelay ?? 0) >= 1000) throw new Error('refused'); return realSetTimeout(fn, msDelay); }) as typeof setTimeout;
     const r = rig((n) => (n === 1 ? new Promise<MesmEngine>(() => undefined) : Promise.resolve(voice())));
     await r.deck.play(speech('s1'));
-    expect((await r.run(55)).why).toBe('starting');
-    const gone = await r.run(10);
+    expect((await r.run(55, 2)).why).toBe('starting');
+    const gone = await r.run(10, 2);
     expect(ended(gone, 's1')).toMatchObject({ end: 'failed', rendered: false, reason: 'The voice did not arrive in time.' });
     expect(gone.item).toBe('');
+    await r.deck.play(speech('again'));
+    expect(ended(await r.run(65, 2), 'again')).toMatchObject({ end: 'failed' });
+    expect(r.loads()).toBe(1);
     await r.deck.play(speech('s2'));
     expect((await r.run(2)).why).toBe('playing');
     expect(r.loads()).toBe(2);
+  });
+  test('A14 a voice that takes 90 s is kept: the next item plays it, with one load', async () => {
+    let arrive!: (e: MesmEngine) => void;
+    const r = rig(() => new Promise((res) => { arrive = res; }));
+    await r.deck.play(speech('s1'));
+    await r.deck.enqueue(speech('s2'));
+    const st = await r.run(90, 2);
+    expect(ended(st, 's1')).toMatchObject({ end: 'failed' });
+    expect(st).toMatchObject({ item: 's2', why: 'starting' });
+    arrive(voice());
+    expect(await r.run(2)).toMatchObject({ item: 's2', why: 'playing' });
+    expect(r.loads()).toBe(1);
   });
   test('a long gap between two reads counts for little: a page that was asleep does not fail a voice at once', async () => {
     const r = rig(() => new Promise<MesmEngine>(() => undefined));
@@ -169,6 +187,18 @@ describe('A4 some sentences silent', () => {
     expect(mid.why).toBe('playing');
     const st = await r.run(5);
     expect(ended(st, 's1')).toMatchObject({ end: 'failed', rendered: true, reason: 'The voice made no sound.' });
+  });
+  test('A15 a speed change while the audible words play out is applied, not a failure', async () => {
+    const said: number[] = [];
+    const r = rig(ready(voice((s, sp) => { if (s.includes('Good')) said.push(sp ?? 1); return s.includes('Good') ? tone(3) : tone(1, 0); })));
+    await r.deck.play(speech('s1', 'Good start. Bad one. Bad two. Bad three.'));
+    await r.run(1);
+    r.deck.setSpeed(1.5);
+    const st = await r.run(1);
+    expect(ended(st, 's1')).toBeUndefined();
+    expect(st.why).toBe('playing');
+    expect(said).toEqual([1, 1.5]);
+    expect(ended(await r.run(8), 's1')).toMatchObject({ end: 'failed', rendered: true });
   });
 });
 
@@ -321,6 +351,11 @@ describe('A10 through the radio: the sheet, the page and the button', () => {
     expect(rt.store.entry('a')?.ended?.outcome).toBe('failed');
     expect(rt.store.entry('a')?.state).not.toBe('heard');
     expect(rt.director.message).toBe('Can’t speak: The voice made no sound.');
+  });
+  test('A13 the page says why the first item failed while the next one is starting', () => {
+    const sheet = { version: 1, entries: [{ ...story('b'), state: 'on_air' }] };
+    const page = make({ sheet, playing: false, starting: true, message: 'Can’t speak: The voice did not arrive in time.', now: 1 } as never);
+    expect(page).toMatchObject({ state: 'starting', starting: true, statusLine: 'Last try failed: The voice did not arrive in time. Starting' });
   });
   test('while starting the radio is not playing, and the button and a video both pause it', async () => {
     const r = rig(() => new Promise<MesmEngine>(() => undefined));

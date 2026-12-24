@@ -434,17 +434,18 @@ export function make(i: PageInput): PageInfo {
   // the status line, one state at a time; the first that is true wins
   // (the greeting is not offered while the radio cannot speak: it would say "Press play" over the reason)
   const listening = ['listening', 'talking', 'heard'].includes(i.barState ?? 'idle');
-  const failure = playing || o.starting ? '' : (i.message ?? '').trim();
+  const failure = playing ? '' : (i.message ?? '').trim();
   if (i.now > 0 && !air && failure === '' && ahead.length > 0) o.greeting = greeting(ahead, i.now, off);
+  let why = failure;
+  for (const p of ['Can’t speak: ', "Can't speak: "]) if (why.startsWith(p)) why = why.slice(p.length);
   if (listening) {
     o.state = 'listening'; o.statusLine = 'Listening'; o.dim = true;
     const w = (i.heardWords ?? '').trim();
     o.heardWords = w === 'Listening…' ? '' : w;
   } else if (o.starting) {
-    o.state = 'starting'; o.statusLine = 'Starting';
+    // The reason the last try failed stays in view until something sounds: the next one may take as long to fail.
+    o.state = 'starting'; o.statusLine = why !== failure ? `Last try failed: ${why}${/[.!?]$/.test(why) ? '' : '.'} Starting` : 'Starting';
   } else if (failure !== '') {
-    let why = failure;
-    for (const p of ['Can’t speak: ', "Can't speak: "]) if (why.startsWith(p)) why = why.slice(p.length);
     // A word from the radio that is not a failure to speak (an address too long to add) is said as it is, not labelled "Can’t speak".
     const spoke = !PLAIN_WORDS.includes(failure);
     o.state = 'error'; o.cannotSpeak = spoke ? why : ''; o.statusLine = spoke ? `Can’t speak: ${why}` : failure; o.action = spoke || /Tap play/.test(failure) ? 'Try again' : '';
