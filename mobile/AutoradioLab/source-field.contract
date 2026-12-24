@@ -1,9 +1,6 @@
 // Expanding Rothko transclusion fields (design 2026-12-23, sections 4.2-4.5; converged 3/3 panel + owner).
-// A source is painted as one single-tone Rothko field with the canonical content-addressed irregular organic boundary
-// (geometry.js `generateRothkoFieldPath`: closed Catmull-Rom cubic Béziers + bristle-drag turbulence/displacement/blur),
-// never a sharp rounded rectangle (owner: "the particular irregularity is a function of the content within it"). The
-// four OKLCH coats of ONE tonal family blend inside the path; colour variety comes from neighbouring fields, never from
-// stripes or a contrasting seam inside one rectangle. Square, line-free and shadow-free (owner no-line rule). State 1 is
+// A source is painted as one single-tone Rothko field whose contour and coats come from its content (ground.contract), never a rectangle. Colour variety comes
+// from neighbouring fields, never from stripes or a contrasting seam inside one. Square, line-free and shadow-free. State 1 is
 // SourcePreview (an ~80%-width centered Rothko field directly below its citing paragraph on wide panes, or 100% width on a
 // phone); State 2 is SourceExpanded (the full width under the citing paragraph, with the quote in its parsed context or the
 // live transcluded Texture, one level deep). The paint is on a layer behind the text so the words are never faded; the
@@ -11,52 +8,26 @@
 // every change immediate.
 use Theme, ReaderDoc, ReaderBlock, ReaderRun, ReaderCite from "@choir/autoradio"
 use FieldPaint from "./source-field-types.contract"
+use FieldGround from "./ground.contract"
 
 keyframes fieldFadeIn
   from opacity=0
 keyframes fieldFadeOut
   to opacity=0
 
-// The single-tone Rothko field: one inline SVG behind the text with two bristle-drag filters (main body + halo),
-// two same-tone radial washes (halo/band + undercoat) and four organic paths of ONE tonal family. The body, wash and
-// bloom paths share one filtered `<g>` so each field runs two filter passes, not four. Every inline `<defs>` id is
-// carried in FieldPaint and salted by the citation key, so two fields on one page never collide. The viewBox matches
-// the card aspect: 640x220 for the State 1 preview and 720x900 for the State 2 expanded field, so the painted organic
-// interior encloses the text padding at every rendered size. `break-inside="avoid"` is required because the colour is
-// on inner layers, so the kernel would otherwise cut the field in two (failure F5).
+// The single-tone Rothko field behind a transclusion or a dock button: its own tonal family on the ground every surface has (ground.contract).
+// `break-inside="avoid"` is required because the colour is on an inner layer, so the kernel would otherwise cut the field in two (failure F5).
 component RothkoField
   props
     paint: FieldPaint
     testId: string
     fill: bool
-    tall: bool
     pad: string
   slot
   view
-    view testId=testId position="relative" width="100%" box-sizing="border-box" break-inside="avoid" padding=pad height=(fill ? "100%" : "auto")
-      svg testId=`${testId}-svg` position="absolute" inset=0 width="100%" height="100%" viewBox=(tall ? "0 0 720 900" : "0 0 640 220") preserveAspectRatio="none" pointer-events="none" aria-hidden=true
-        defs
-          filter id=paint.filterId testId=paint.filterId x="-22%" y="-22%" width="144%" height="144%" color-interpolation-filters="sRGB"
-            feTurbulence type="fractalNoise" baseFrequency="0.022 0.26" numOctaves="3" seed=paint.seed result="bristle"
-            feDisplacementMap in="SourceGraphic" in2="bristle" feScale=paint.dispScale xChannelSelector="R" yChannelSelector="G" result="dragged"
-            feGaussianBlur in="dragged" stdDeviation=paint.blur
-          filter id=paint.haloFilterId testId=paint.haloFilterId x="-26%" y="-26%" width="152%" height="152%" color-interpolation-filters="sRGB"
-            feTurbulence type="fractalNoise" baseFrequency="0.018 0.20" numOctaves="2" seed=paint.seed result="veil"
-            feDisplacementMap in="SourceGraphic" in2="veil" feScale=paint.dispScale xChannelSelector="R" yChannelSelector="G" result="veilDrag"
-            feGaussianBlur in="veilDrag" stdDeviation=paint.haloBlur
-          radialGradient id=paint.washId cx=paint.washCx cy=paint.washCy r="76%"
-            stop offset="0%" stop-color=paint.halo stop-opacity=0.55
-            stop offset="55%" stop-color=paint.band stop-opacity=0.28
-            stop offset="100%" stop-color=paint.body stop-opacity=0
-          radialGradient id=paint.bloomId cx=paint.bloomCx cy=paint.bloomCy r="70%"
-            stop offset="0%" stop-color=paint.undercoat stop-opacity=0.52
-            stop offset="65%" stop-color=paint.body stop-opacity=0.18
-            stop offset="100%" stop-color=paint.body stop-opacity=0
-        path d=(tall ? paint.tallUnderPath : paint.underPath) fill=paint.undercoat fill-opacity=0.92 filter=`url(#${paint.haloFilterId})`
-        g testId=`${testId}-body` filter=`url(#${paint.filterId})`
-          path d=(tall ? paint.tallPath : paint.path) fill=paint.body
-          path d=(tall ? paint.tallPath : paint.path) fill=`url(#${paint.washId})`
-          path d=(tall ? paint.tallPath : paint.path) fill=`url(#${paint.bloomId})`
+    view testId=testId position="relative" z-index=0 width="100%" box-sizing="border-box" break-inside="avoid" padding=pad height=(fill ? "100%" : "auto")
+      if paint.seed != ""
+        FieldGround(seed=paint.seed, body=paint.body, halo=paint.halo, under=paint.undercoat, underWarm=paint.undercoat)
       column width="100%" position="relative" gap=8
         children
 
@@ -79,7 +50,7 @@ component SourcePreview
       button press=expandCite(address, c.anchor) focus=fieldFocus(address, c.anchor) key=fieldKey testId=`reader-field-preview-${c.anchor}` appearance="none" width=(wide ? "80%" : "100%") padding=0 aria-label=label
         animation=(th.reducedMotion ? "none" : "fieldFadeIn 240ms ease-out both")
         -exact-exit-animation=(th.reducedMotion ? "none" : "fieldFadeOut 160ms ease-in both")
-        RothkoField(paint=paint, testId=`reader-field-${c.anchor}`, fill=false, tall=false, pad=(wide ? "42px 42px" : "34px 30px"))
+        RothkoField(paint=paint, testId=`reader-field-${c.anchor}`, fill=false, pad=(wide ? "26px 30px" : "22px 22px"))
           column gap=6 width="100%"
             row align-items="center" gap=6 width="100%"
               text (c.kind == "texture" ? "Texture" : `${c.number}`) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
@@ -166,7 +137,7 @@ component SourceExpanded
     view testId=`reader-field-expanded-${c.anchor}` id=`reader-field-${address}-${c.anchor}` tabindex=0 focus=fieldFocus(address, c.anchor) key=fieldKey width="100%" margin-bottom="1rem"
       animation=(th.reducedMotion ? "none" : "fieldFadeIn 320ms ease-out both")
       -exact-exit-animation=(th.reducedMotion ? "none" : "fieldFadeOut 160ms ease-in both")
-      RothkoField(paint=paint, testId=`reader-field-paint-${c.anchor}`, fill=false, tall=true, pad=(wide ? "56px 54px" : "56px 30px"))
+      RothkoField(paint=paint, testId=`reader-field-paint-${c.anchor}`, fill=false, pad=(wide ? "34px 38px" : "26px 24px"))
         row align-items="center" gap=8 width="100%" testId=`reader-field-upper-${c.anchor}`
           text (c.kind == "texture" ? "Texture" : `${c.number}`) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
           text (c.kind == "texture" ? c.title : c.host) font-family=th.fontLabel font-size="-exact-footnote" color=th.fg flex=1 min-width=0 line-clamp=1

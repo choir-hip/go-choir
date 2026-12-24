@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   sha256Bytes,
+  fieldSeed,
+  rothkoGround,
   sha256Hex,
   bytesToHex,
-  rothkoFieldParams,
   createPrng,
   clamp,
   srgbToLinearRgb,
@@ -27,24 +28,11 @@ import {
   DEFAULT_GAMUT,
   fieldIdentity,
   selectIdentityGamut,
-  evalRothkoFieldSDF,
-  evalRothkoFieldAlpha,
-  sampleRothkoFieldGrid,
-  resolveFieldGeometry,
   FIELD_MIN_CONTRAST,
-  generateRothkoFieldPath,
-  generateRothkoUndercoatPath,
-  generateRothkoMaskSVG,
   fitGamutToInks,
   quantizeFieldDimension,
   makeFieldCacheKey,
   createFieldCache,
-  ROTHKO_VERTEX_SHADER,
-  ROTHKO_FRAGMENT_SHADER,
-  ROTHKO_UNIFORM_NAMES,
-  ROTHKO_ATTRIBUTE_NAMES,
-  MEDIUM_IDS,
-  createRothkoWebGLRenderer,
 } from '../src/lib/surface/index.js';
 
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -97,192 +85,11 @@ test('SHA-256 matches NIST vectors for strings, bytes and multi-block input', ()
 
 // ---------- Determinism & avalanche sensitivity ----------
 
-test('rothkoFieldParams is deterministic and 1-byte content edits subtly shift geometry/color within bounds', () => {
-  const opts = { width: 320, height: 180 };
-  const a = rothkoFieldParams('Rothko field content', opts);
-  const a2 = rothkoFieldParams('Rothko field content', opts);
-  const b = rothkoFieldParams('Rothko field contenT', opts);
 
-  assert.equal(a.digest, a2.digest);
-  assert.deepEqual(a.harmonics, a2.harmonics);
-  assert.deepEqual(a.cornerRadiiPx, a2.cornerRadiiPx);
-  assert.deepEqual(a.bleed, a2.bleed);
-  assert.notEqual(a.digest, b.digest);
-  assert.notEqual(a.seed, b.seed);
-
-  // Geometry stays inside the same layout bounds and harmonic amplitudes stay bounded.
-  for (const p of [a, b]) {
-    assert.equal(p.width, 320);
-    assert.equal(p.height, 180);
-    assert.ok(p.featherPx > 0 && p.featherPx <= Math.min(p.width, p.height) * 0.18 + 1e-9);
-    assert.ok(p.insetPx <= Math.min(p.width, p.height) * 0.42 + 1e-9);
-    assert.ok(p.innerHalfW > 0 && p.innerHalfH > 0);
-    assert.ok(p.innerHalfW < p.width / 2 && p.innerHalfH < p.height / 2);
-    let ampSum = 0;
-    for (const h of p.harmonics) {
-      assert.ok(finite(h.amp) && finite(h.fx) && finite(h.fy) && finite(h.phase));
-      assert.ok(Math.abs(h.amp) <= p.ampMax + 1e-9);
-      ampSum += Math.abs(h.amp);
-    }
-    assert.ok(ampSum <= p.ampMax + 1e-6);
-    for (const r of p.cornerRadiiPx) {
-      assert.ok(r >= 0 && r <= Math.min(p.innerHalfW, p.innerHalfH) * 0.95 + 1e-9);
-    }
-    for (const side of ['left', 'right', 'top', 'bottom']) {
-      assert.ok(Math.abs(p.bleed[side]) <= 0.14 + 1e-9);
-    }
-    for (const c of p.coatOffsets) {
-      assert.ok(Math.abs(c.dx) <= 0.08 + 1e-9);
-      assert.ok(Math.abs(c.dy) <= 0.08 + 1e-9);
-      assert.ok(c.seed >= 0 && c.seed <= 1);
-    }
-    assert.ok(p.band.center > 0 && p.band.center < 1);
-    assert.ok(p.band.height > 0 && p.band.height < 0.5);
-  }
-
-  // The 1-byte edit changes the field but not its envelope/aspect or layout bounds.
-  assert.ok(a.aspect === b.aspect && a.minDim === b.minDim);
-  assert.ok(a.featherPx === b.featherPx);
-  const gridA = sampleRothkoFieldGrid(a, { cols: 48, rows: 32 }).alphas;
-  const gridB = sampleRothkoFieldGrid(b, { cols: 48, rows: 32 }).alphas;
-  let maxDiff = 0;
-  let sumDiff = 0;
-  for (let i = 0; i < gridA.length; i += 1) {
-    const d = Math.abs(gridA[i] - gridB[i]);
-    maxDiff = Math.max(maxDiff, d);
-    sumDiff += d;
-  }
-  const meanDiff = sumDiff / gridA.length;
-  assert.ok(meanDiff > 1e-4, `expected visible alpha shift, meanDiff=${meanDiff}`);
-  assert.ok(maxDiff < 0.85, `expected bounded alpha shift, maxDiff=${maxDiff}`);
-
-  const ga = sampleRothkoGamut(a.digest, ROTHKO_GAMUT_PRESETS['rothko-triad-cinnabar']);
-  const gb = sampleRothkoGamut(b.digest, ROTHKO_GAMUT_PRESETS['rothko-triad-cinnabar']);
-  assertColorValid(ga.body);
-  assertColorValid(gb.body);
-  assert.notEqual(ga.body.hex + ga.halo.hex + ga.undercoat.hex, gb.body.hex + gb.halo.hex + gb.undercoat.hex);
-
-  // Optional identity bytes deterministically alter macro temperament.
-  const withIdentity1 = rothkoFieldParams('Rothko field content', { ...opts, identityBytes: 'entity-1' });
-  const withIdentity2 = rothkoFieldParams('Rothko field content', { ...opts, identityBytes: 'entity-1' });
-  assert.equal(withIdentity1.identityDigest, withIdentity2.identityDigest);
-  assert.deepEqual(withIdentity1.harmonics, withIdentity2.harmonics);
-  assert.equal(withIdentity1.digest, a.digest); // content digest stays the content's digest
-  assert.notEqual(withIdentity1.identityDigest, a.identityDigest);
-  assert.notEqual(withIdentity1.seed, a.seed);
-  assert.notEqual(JSON.stringify(withIdentity1.harmonics), JSON.stringify(a.harmonics));
-});
-
-test('parameter options are deterministic and safely clamped; PRNG is stable', () => {
-  const low = rothkoFieldParams('x', { width: 100, height: 100, irregularity: 0 });
-  const high = rothkoFieldParams('x', { width: 100, height: 100, irregularity: 5, featherPx: 999 });
-  assert.ok(low.irregularity === 0);
-  assert.ok(high.irregularity === 1);
-  assert.ok(high.featherPx <= 100 * 0.18 + 1e-9);
-  assert.ok(low.ampMax < high.ampMax);
-  const pill = rothkoFieldParams('x', { width: 384, height: 24, shape: 'pill' });
-  assert.equal(pill.shape, 'pill');
-  assert.ok(pill.cornerRadiiPx.every((r) => r > 0));
-  const seal = rothkoFieldParams('x', { width: 120, height: 120, shape: 'seal' });
-  assert.equal(seal.shape, 'seal');
-
-  const r1 = createPrng(12345);
-  const r2 = createPrng(12345);
-  for (let i = 0; i < 10; i += 1) {
-    const v = r1();
-    assert.equal(v, r2());
-    assert.ok(v >= 0 && v < 1);
-  }
-  assert.equal(clamp(5, 0, 1), 1);
-  assert.equal(clamp(-5, 0, 1), 0);
-});
 
 // ---------- Aspect-ratio invariance ----------
 
-test('Rothko field geometry is aspect-ratio invariant with feathered margin inside the box', () => {
-  const cases = [
-    { label: '16:9 hero', opts: { width: 320, height: 180 } },
-    { label: '1:1 tile', opts: { width: 200, height: 200 } },
-    { label: '3:4 article', opts: { width: 180, height: 240 } },
-    { label: '9:16 phone', opts: { width: 150, height: 267 } },
-    { label: '18:1 pill', opts: { width: 384, height: 24, shape: 'pill' } },
-    { label: '1:1 seal', opts: { width: 120, height: 120, shape: 'seal' } },
-  ];
-  for (const c of cases) {
-    const spec = rothkoFieldParams(`aspect-${c.label}`, { ...c.opts, irregularity: 0.7 });
-    const { width: w, height: h } = spec;
-    // Center is fully opaque and inside; border is fully transparent so the feather margin sits inside.
-    assert.ok(evalRothkoFieldAlpha(w / 2, h / 2, spec) > 0.99, `${c.label} center alpha`);
-    assert.ok(evalRothkoFieldSDF(w / 2, h / 2, spec) < 0, `${c.label} center sdf`);
-    for (let i = 0; i <= 20; i += 1) {
-      const t = i / 20;
-      for (const [px, py] of [
-        [t * w, 0],
-        [t * w, h],
-        [0, t * h],
-        [w, t * h],
-      ]) {
-        const a = evalRothkoFieldAlpha(px, py, spec);
-        assert.ok(a >= 0 && a <= 1, `${c.label} alpha range at (${px},${py})=${a}`);
-        assert.ok(a < 1e-4, `${c.label} border alpha at (${px},${py})=${a}`);
-      }
-    }
-    for (const [px, py] of [[0, 0], [w, 0], [0, h], [w, h]]) {
-      assert.ok(evalRothkoFieldAlpha(px, py, spec) < 1e-4, `${c.label} corner alpha`);
-    }
-    // Outside the box is always transparent.
-    assert.equal(evalRothkoFieldAlpha(-10, h / 2, spec), 0);
-    assert.equal(evalRothkoFieldAlpha(w + 10, h / 2, spec), 0);
-    assert.equal(evalRothkoFieldAlpha(w / 2, -10, spec), 0);
-    assert.equal(evalRothkoFieldAlpha(w / 2, h + 10, spec), 0);
 
-    // Grid is finite, bounded and has a substantial opaque interior with a feathered skirt.
-    const grid = sampleRothkoFieldGrid(spec, { cols: 40, rows: 30 });
-    let min = Infinity;
-    let max = -Infinity;
-    for (const a of grid.alphas) {
-      assert.ok(Number.isFinite(a) && a >= 0 && a <= 1, `${c.label} grid alpha`);
-      min = Math.min(min, a);
-      max = Math.max(max, a);
-    }
-    assert.ok(max > 0.99, `${c.label} max alpha`);
-    assert.ok(grid.coverage > 0.25 && grid.coverage < 0.99, `${c.label} coverage=${grid.coverage}`);
-    assert.ok(min < 0.2, `${c.label} has feathered edge samples`);
-    assert.ok(Number.isFinite(evalRothkoFieldSDF(1, 1, spec)));
-    assert.ok(evalRothkoFieldSDF(w - 1, h - 1, spec) > 0);
-
-    // Seal corners are outside the ellipse.
-    if (spec.shape === 'seal') {
-      assert.equal(evalRothkoFieldAlpha(2, 2, spec), 0);
-      assert.ok(evalRothkoFieldSDF(2, 2, spec) > 0);
-    }
-    // Pill (18:1) is rounded at its ends: near the extreme left edge midpoint alpha is near 0.
-    if (spec.shape === 'pill') {
-      assert.ok(evalRothkoFieldAlpha(0.5, h / 2, spec) < 0.05, 'pill left tip is feather-rounded');
-    }
-  }
-});
-
-test('resolveFieldGeometry derives the same bounds from a raw minimal spec', () => {
-  const prepared = rothkoFieldParams('raw-spec', { width: 240, height: 120 });
-  const raw = {
-    width: 240,
-    height: 120,
-    featherPx: prepared.featherPx,
-    harmonics: prepared.harmonics,
-    bleed: prepared.bleed,
-    cornerRadiiNorm: prepared.cornerRadiiNorm,
-    shape: 'rect',
-  };
-  const resolved = resolveFieldGeometry(raw);
-  assert.ok(Math.abs(resolved.innerHalfW - prepared.innerHalfW) < 1e-9);
-  assert.ok(Math.abs(resolved.innerHalfH - prepared.innerHalfH) < 1e-9);
-  assert.ok(evalRothkoFieldAlpha(120, 60, raw) > 0.99);
-  assert.ok(evalRothkoFieldSDF(120, 60, raw) < 0);
-  const bare = resolveFieldGeometry({ width: 200, height: 100 });
-  assert.equal(bare.shape, 'rect');
-  assert.ok(bare.featherPx > 0);
-});
 
 // ---------- OKLCH gamut & contrast ----------
 
@@ -436,49 +243,6 @@ test('WCAG contrast helpers and readable ink selection are accurate', () => {
 
 // ---------- SVG mask & cache ----------
 
-test('generateRothkoFieldPath and generateRothkoMaskSVG produce valid organic masks for img/video', () => {
-  const specA = rothkoFieldParams('mask-content-a', { width: 320, height: 180 });
-  const specB = rothkoFieldParams('mask-content-b', { width: 320, height: 180 });
-  const traced = generateRothkoFieldPath(specA, { samplesPerEdge: 10 });
-  assert.ok(traced.path.startsWith('M'));
-  assert.ok(traced.path.endsWith('Z'));
-  assert.equal(traced.path.match(/C/g).length, traced.points.length);
-  assert.match(traced.filterId, /^rothko-feather-[0-9a-f]{8}$/);
-  assert.ok(traced.filterDef.includes('<filter') && traced.filterDef.includes('<feGaussianBlur'));
-  assert.ok(traced.svg.includes(`id="${traced.filterId}"`));
-  assert.ok(traced.svg.includes(`fill="url(#${traced.filterId})"`) === false);
-  for (const p of traced.points) {
-    assert.ok(p.x >= 0 && p.x <= specA.width, `path x in bounds: ${p.x}`);
-    assert.ok(p.y >= 0 && p.y <= specA.height, `path y in bounds: ${p.y}`);
-  }
-
-  const mask = generateRothkoMaskSVG(specA, { samplesPerEdge: 10 });
-  assert.match(mask.svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
-  assert.ok(mask.svg.includes(`width="${specA.width}"`) && mask.svg.includes(`height="${specA.height}"`));
-  assert.ok(mask.svg.includes(`viewBox="0 0 ${specA.width} ${specA.height}"`));
-  assert.ok(mask.svg.includes('<filter') && mask.svg.includes('<feGaussianBlur') && mask.svg.includes('<path'));
-  assert.ok(mask.svg.includes('fill="#fff"'));
-  assert.ok(mask.dataUri.startsWith('data:image/svg+xml;charset=utf-8,'));
-  assert.ok(!mask.dataUri.includes('#'), 'data URI must encode # characters');
-  assert.equal(decodeURIComponent(mask.dataUri.slice('data:image/svg+xml;charset=utf-8,'.length)), mask.svg);
-  assert.equal(mask.cssMaskImage, `url("${mask.dataUri}")`);
-  assert.ok(mask.cssMaskImage.startsWith('url("data:image/svg+xml'));
-  assert.ok(mask.svg.length < 12000, `lightweight mask svg (${mask.svg.length} bytes)`);
-  assert.ok(mask.dataUri.length < 20000, `lightweight data URI (${mask.dataUri.length} bytes)`);
-  assert.equal(mask.width, 320);
-  assert.equal(mask.height, 180);
-  assert.equal(mask.filterId, traced.filterId);
-
-  const maskB = generateRothkoMaskSVG(specB, { samplesPerEdge: 10 });
-  assert.notEqual(mask.path, maskB.path);
-  assert.ok(maskB.svg.length < 12000);
-
-  // Stamp/pill masks use the same data-URI contract and stay inside bounds.
-  const pill = rothkoFieldParams('pill-mask', { width: 384, height: 24, shape: 'pill' });
-  const pillMask = generateRothkoMaskSVG(pill, { samplesPerEdge: 8 });
-  assert.ok(pillMask.svg.startsWith('<svg'));
-  assert.ok(pillMask.svg.length < 9000);
-});
 
 test('bounded LRU field cache hits, evicts and keys on quantized dimensions', () => {
   const cache = createFieldCache({ maxEntries: 3 });
@@ -568,72 +332,6 @@ function balanced(source, open, close) {
   return depth === 0;
 }
 
-test('WebGL2 GLSL shaders satisfy the GLSL ES 3.00 syntax and uniform contract', () => {
-  for (const [name, src] of [['vertex', ROTHKO_VERTEX_SHADER], ['fragment', ROTHKO_FRAGMENT_SHADER]]) {
-    assert.ok(src.startsWith('#version 300 es\n'), `${name} must start with #version 300 es`);
-    assert.ok(src.includes('precision highp float;'), `${name} precision`);
-    assert.ok(balanced(src, '{', '}'), `${name} braces balanced`);
-    assert.ok(balanced(src, '(', ')'), `${name} parens balanced`);
-    assert.ok(balanced(src, '[', ']'), `${name} brackets balanced`);
-    assert.ok(!/\btexture2D\s*\(/.test(src), `${name} uses GLSL ES 3 texture()`);
-    assert.ok(!/\bgl_FragColor\b/.test(src), `${name} no legacy gl_FragColor`);
-    assert.ok(!/\b(attribute|varying)\b/.test(src), `${name} no legacy qualifiers`);
-    assert.ok(!/uniform\s+\w+\s+\w+\s*=\s*/.test(src), `${name} uniform initializers are invalid in GLSL ES`);
-  }
-
-  // Vertex attribute + varyings.
-  for (const attr of ROTHKO_ATTRIBUTE_NAMES) {
-    assert.match(ROTHKO_VERTEX_SHADER, new RegExp(`\\bin\\s+\\w+\\s+${attr}\\s*;`));
-  }
-  assert.match(ROTHKO_VERTEX_SHADER, /\bout\s+vec2\s+vUv\s*;/);
-  assert.match(ROTHKO_FRAGMENT_SHADER, /\bin\s+vec2\s+vUv\s*;/);
-  assert.match(ROTHKO_FRAGMENT_SHADER, /\bout\s+vec4\s+fragColor\s*;/);
-  assert.match(ROTHKO_VERTEX_SHADER, /gl_Position\s*=/);
-  assert.match(ROTHKO_FRAGMENT_SHADER, /fragColor\s*=/);
-
-  // Uniform declarations in fragment shader match the exported contract list exactly.
-  const declared = [];
-  for (const m of ROTHKO_FRAGMENT_SHADER.matchAll(/^\s*uniform\s+\w+\s+(\w+)(?:\[(\d+)\])?\s*;/gm)) {
-    declared.push({ name: m[1], array: m[2] ? Number(m[2]) : 0 });
-  }
-  assert.deepEqual(
-    declared.map((d) => d.name).sort(),
-    [...ROTHKO_UNIFORM_NAMES].sort(),
-    'fragment uniforms must match ROTHKO_UNIFORM_NAMES',
-  );
-  const byName = Object.fromEntries(declared.map((d) => [d.name, d]));
-  assert.equal(byName.uHarmonics.array, 4);
-  assert.equal(byName.uCoatLab.array, 4);
-  assert.equal(byName.uMediaTex.array, 0);
-  assert.match(ROTHKO_FRAGMENT_SHADER, /uniform\s+sampler2D\s+uMediaTex\s*;/);
-  assert.match(ROTHKO_FRAGMENT_SHADER, /uniform\s+vec4\s+uHarmonics\[4\]\s*;/);
-  assert.match(ROTHKO_FRAGMENT_SHADER, /uniform\s+vec3\s+uCoatLab\[4\]\s*;/);
-
-  // Required shader features exist in source.
-  assert.ok(ROTHKO_FRAGMENT_SHADER.includes('fieldAlpha'));
-  assert.ok(ROTHKO_FRAGMENT_SHADER.includes('fieldSDF'));
-  assert.ok(ROTHKO_FRAGMENT_SHADER.includes('oklabToLinearRgb'));
-  assert.ok(ROTHKO_FRAGMENT_SHADER.includes('mediumGrain'));
-  assert.ok(ROTHKO_FRAGMENT_SHADER.includes('uWorldOrigin + px'));
-  assert.ok(ROTHKO_FRAGMENT_SHADER.includes('texture(uMediaTex'));
-  assert.ok(ROTHKO_FRAGMENT_SHADER.includes('uHasMedia > 0.5'));
-  assert.ok(ROTHKO_FRAGMENT_SHADER.includes('uBand'));
-  assert.ok(ROTHKO_FRAGMENT_SHADER.includes('uCoatLab[3]'));
-  assert.ok(ROTHKO_FRAGMENT_SHADER.includes('TAU'));
-  assert.ok(/for\s*\(\s*int\s+i\s*=\s*0\s*;\s*i\s*<\s*4\s*;/.test(ROTHKO_FRAGMENT_SHADER));
-  assert.equal(MEDIUM_IDS.linen, 1);
-  assert.equal(MEDIUM_IDS.eink, 4);
-
-  // Geometry SDF constants used by the shader agree with JS (same harmonic loop, insets).
-  const spec = rothkoFieldParams('shader-contract', { width: 300, height: 180 });
-  assert.ok(spec.harmonics.length <= 4);
-  assert.ok(Number.isFinite(spec.innerHalfW) && Number.isFinite(spec.innerHalfH));
-  assert.equal(spec.cornerRadiiPx.length, 4);
-
-  // Renderer API guards without a DOM.
-  assert.equal(typeof createRothkoWebGLRenderer, 'function');
-  assert.throws(() => createRothkoWebGLRenderer(null), TypeError);
-});
 
 // ---------- Cross-surface parity: frontend/src/lib/surface and mobile/AutoradioLab/rothko-field.ts ----------
 
@@ -662,18 +360,9 @@ test('canonical frontend surface and Exact rothko-field.ts agree byte-for-byte o
   // OKLCH gamut sampling matches coat-for-coat, including the four single-tone coats.
   for (const id of identities) {
     const gain = selectIdentityGamut(id, 'rothko-triad-cinnabar');
-    const spec = rothkoFieldParams(`parity quote for ${id}`, { width: 320, height: 200, shape: 'rect', irregularity: 0.65, identityBytes: fieldIdentity(id) });
-    const specM = mobile.rothkoFieldParams(`parity quote for ${id}`, { width: 320, height: 200, shape: 'rect', irregularity: 0.65, identityBytes: mobile.fieldIdentity(id) });
-    assert.equal(specM.digest, spec.digest);
-    assert.equal(specM.seed, spec.seed);
-    assert.deepEqual(specM.harmonics, spec.harmonics);
-    assert.deepEqual(specM.cornerRadiiPx, spec.cornerRadiiPx);
-    assert.deepEqual(specM.cornerOffsets, spec.cornerOffsets);
-    assert.deepEqual(specM.bleed, spec.bleed);
-    assert.deepEqual(specM.coatOffsets, spec.coatOffsets);
-    assert.equal(specM.insetPx, spec.insetPx);
-    assert.equal(specM.innerHalfW, spec.innerHalfW);
-    assert.equal(specM.innerHalfH, spec.innerHalfH);
+    const spec = { digest: sha256Hex(`parity quote for ${id}`) };
+    const specM = { digest: mobile.sha256Hex(`parity quote for ${id}`) };
+    assert.equal(mobile.fieldSeed('q', id), fieldSeed('q', id));
 
     const g = sampleRothkoGamut(spec.digest, gain);
     const gm = mobile.sampleRothkoGamut(specM.digest, mobile.selectIdentityGamut(id, 'rothko-triad-cinnabar'));
@@ -684,30 +373,16 @@ test('canonical frontend surface and Exact rothko-field.ts agree byte-for-byte o
       assert.ok(Math.abs(gm[k].oklch.h - g[k].oklch.h) < 1e-12);
     }
 
-    // Organic Catmull-Rom cubic Bézier path and feather filter definition are identical.
-    const traced = generateRothkoFieldPath(spec, { samplesPerEdge: 12, precision: 1 });
-    const tracedM = mobile.generateRothkoFieldPath(specM, { samplesPerEdge: 12, precision: 1 });
-    assert.equal(tracedM.path, traced.path, `${id} organic path`);
-    assert.equal(tracedM.d, traced.d);
-    assert.equal(tracedM.filterId, traced.filterId);
-    assert.equal(tracedM.filterDef, traced.filterDef);
-    assert.equal(tracedM.svg, traced.svg);
-    assert.deepEqual(tracedM.points, traced.points);
-    assert.equal(mobile.generateRothkoUndercoatPath(specM, { samplesPerEdge: 24, precision: 1 }), generateRothkoUndercoatPath(spec, { samplesPerEdge: 24, precision: 1 }));
   }
-  for (const [w, h] of [[640, 220], [720, 900]]) {
-    const spec = rothkoFieldParams(`aspect parity ${w}`, { width: w, height: h, shape: 'rect', irregularity: 0.65, identityBytes: 'politico.com' });
-    const specM = mobile.rothkoFieldParams(`aspect parity ${w}`, { width: w, height: h, shape: 'rect', irregularity: 0.65, identityBytes: 'politico.com' });
-    const traced = generateRothkoFieldPath(spec, { samplesPerEdge: 24, precision: 1 });
-    const tracedM = mobile.generateRothkoFieldPath(specM, { samplesPerEdge: 24, precision: 1 });
-    assert.equal(tracedM.path, traced.path, `${w}x${h} organic path`);
-    assert.equal(tracedM.filterDef, traced.filterDef, `${w}x${h} filter def`);
-    assert.deepEqual(tracedM.points, traced.points);
-    assert.equal(mobile.generateRothkoUndercoatPath(specM, { samplesPerEdge: 24, precision: 1 }), generateRothkoUndercoatPath(spec, { samplesPerEdge: 24, precision: 1 }));
+  // The contour and every coat, at the sizes both surfaces use.
+  for (const [w, h] of [[8, 8], [108, 52], [350, 56], [340, 380], [960, 640]]) {
+    for (const id of identities) {
+      assert.deepEqual(mobile.rothkoGround(`q ${id}`, w, h, { identity: id }), rothkoGround(`q ${id}`, w, h, { identity: id }), `${w}x${h} ${id}`);
+    }
   }
   // Daylight luminous undercoat parity between the Svelte surface and the Exact port.
   {
-    const digest = rothkoFieldParams('daylight parity', { width: 640, height: 220, irregularity: 0.65 }).digest;
+    const digest = sha256Hex('daylight parity');
     const ink = hexToRgb01('#2B0709');
     const f = fitGamutToInks(digest, 'rothko-daylight-ochre', [ink]);
     const m = mobile.fitGamutToInks(digest, 'rothko-daylight-ochre', [ink]);
@@ -718,131 +393,10 @@ test('canonical frontend surface and Exact rothko-field.ts agree byte-for-byte o
 });
 
 
-// ---------- Content-addressed painterly silhouette quality & text containment ----------
-
-const pathCoords = (path) => {
-  const nums = [...path.matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
-  const pts = [];
-  for (let i = 0; i + 1 < nums.length; i += 2) pts.push({ x: nums[i], y: nums[i + 1] });
-  return pts;
-};
-const insidePoly = (x, y, pts) => {
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const xi = pts[i].x, yi = pts[i].y, xj = pts[j].x, yj = pts[j].y;
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-};
-const minDistToPoly = (x, y, pts) => {
-  let best = Infinity;
-  for (let i = 0; i < pts.length; i += 1) {
-    const a = pts[i], b = pts[(i + 1) % pts.length];
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const l2 = dx * dx + dy * dy;
-    let t = l2 ? ((x - a.x) * dx + (y - a.y) * dy) / l2 : 0;
-    t = Math.max(0, Math.min(1, t));
-    const d = Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy));
-    if (d < best) best = d;
-  }
-  return best;
-};
-const edgeUndulation = (points, width, height) => {
-  const pp = (values) => Math.max(...values) - Math.min(...values);
-  const top = points.filter((p) => p.x > width * 0.12 && p.x < width * 0.88 && p.y < height / 2).map((p) => p.y);
-  const bottom = points.filter((p) => p.x > width * 0.12 && p.x < width * 0.88 && p.y > height / 2).map((p) => p.y);
-  const left = points.filter((p) => p.y > height * 0.12 && p.y < height * 0.88 && p.x < width / 2).map((p) => p.x);
-  const right = points.filter((p) => p.y > height * 0.12 && p.y < height * 0.88 && p.x > width / 2).map((p) => p.x);
-  return { top: pp(top), bottom: pp(bottom), left: pp(left), right: pp(right) };
-};
-
-test('B3 every field has visible edge undulation, corner asymmetry and content-distinct silhouettes', () => {
-  for (const box of [{ width: 640, height: 220 }, { width: 720, height: 900 }]) {
-    for (const id of ['politico.com', 'reuters.com', 'apnews.com', 'texture:doc-1']) {
-      for (let i = 0; i < 4; i += 1) {
-        const content = `quote-${i}`;
-        const spec = rothkoFieldParams(content, { width: box.width, height: box.height, shape: 'rect', irregularity: 0.65, identityBytes: fieldIdentity(id) });
-        const traced = generateRothkoFieldPath(spec, { samplesPerEdge: 24, precision: 1 });
-        const edge = edgeUndulation(traced.points, box.width, box.height);
-        for (const side of ['top', 'bottom', 'left', 'right']) {
-          assert.ok(edge[side] > 4, `${box.width}x${box.height} ${id} ${content} ${side} pp=${edge[side]}`);
-        }
-        const dxs = spec.cornerOffsets.map((c) => c.dx);
-        const dys = spec.cornerOffsets.map((c) => c.dy);
-        assert.ok(Math.max(...dxs) - Math.min(...dxs) > 4, `${id} corner X cant`);
-        assert.ok(Math.max(...dys) - Math.min(...dys) > 4, `${id} corner Y cant`);
-        const radii = spec.cornerRadiiPx;
-        assert.ok(Math.max(...radii) - Math.min(...radii) > 2, `${id} distinct corner radii`);
-        const otherSpec = rothkoFieldParams(`${content} altered`, { width: box.width, height: box.height, shape: 'rect', irregularity: 0.65, identityBytes: fieldIdentity(id) });
-        const other = generateRothkoFieldPath(otherSpec, { samplesPerEdge: 24, precision: 1 });
-        assert.equal(other.points.length, traced.points.length);
-        let maxDelta = 0;
-        for (let k = 0; k < traced.points.length; k += 1) {
-          const a = traced.points[k], b = other.points[k];
-          maxDelta = Math.max(maxDelta, Math.hypot(a.x - b.x, a.y - b.y));
-        }
-        const blur = (1.0 + 0.4 * 0.65) * Math.max(0.35, Math.min(1, Math.min(box.width, box.height) / 220));
-        assert.ok(maxDelta > 4 * blur, `${id} silhouette delta ${maxDelta} vs blur ${blur}`);
-        assert.notEqual(other.path, traced.path);
-      }
-    }
-  }
-});
-
-test('B2 the feathered organic contour encloses the text padding at every card size and the undercoat halo never clips', () => {
-  const boxes = [
-    { box: { width: 640, height: 220 }, w: 320, h: 120, padT: 34, padL: 30 },
-    { box: { width: 640, height: 220 }, w: 480, h: 180, padT: 42, padL: 42 },
-    { box: { width: 640, height: 220 }, w: 680, h: 220, padT: 42, padL: 42 },
-    { box: { width: 720, height: 900 }, w: 680, h: 620, padT: 56, padL: 54 },
-    { box: { width: 720, height: 900 }, w: 680, h: 1000, padT: 56, padL: 54 },
-    { box: { width: 720, height: 900 }, w: 840, h: 900, padT: 56, padL: 54 },
-    { box: { width: 720, height: 900 }, w: 320, h: 1200, padT: 56, padL: 30 },
-  ];
-  for (const id of ['politico.com', 'reuters.com', 'apnews.com', 'texture:doc-1']) {
-    for (let i = 0; i < 3; i += 1) {
-      const content = `quote-${i}`;
-      for (const b of boxes) {
-        const spec = rothkoFieldParams(content, { width: b.box.width, height: b.box.height, shape: 'rect', irregularity: 0.65, identityBytes: fieldIdentity(id) });
-        const traced = generateRothkoFieldPath(spec, { samplesPerEdge: 24, precision: 1 });
-        const pts = traced.points;
-        for (const pt of pts) {
-          assert.ok(pt.x > 0.5 && pt.x < b.box.width - 0.5 && pt.y > 0.5 && pt.y < b.box.height - 0.5);
-        }
-        const irr = spec.irregularity;
-        const fs = Math.max(0.35, Math.min(1, Math.min(b.box.width, b.box.height) / 220));
-        const dispScale = Math.max(0.6, Math.min(4, (1.8 + 1.2 * irr) * fs));
-        const blur = Math.max(0.2, (1.0 + 0.4 * irr) * fs);
-        const haloBlur = Math.max(0.2, (1.5 + 0.5 * irr) * fs);
-        const f = dispScale / 2 + 3 * blur;
-        const sx = b.w / b.box.width;
-        const sy = b.h / b.box.height;
-        const x0 = b.padL / sx, x1 = b.box.width - b.padL / sx;
-        const y0 = b.padT / sy, y1 = b.box.height - b.padT / sy;
-        for (let t = 0; t <= 20; t += 1) {
-          const u = t / 20;
-          for (const [x, y] of [[x0 + (x1 - x0) * u, y0], [x0 + (x1 - x0) * u, y1], [x0, y0 + (y1 - y0) * u], [x1, y0 + (y1 - y0) * u]]) {
-            assert.ok(insidePoly(x, y, pts), `${b.w}x${b.h} ${id} padding point outside contour`);
-            assert.ok(minDistToPoly(x, y, pts) - f > 1, `${b.w}x${b.h} ${id} feathered contour reaches padding`);
-          }
-        }
-        const under = pathCoords(generateRothkoUndercoatPath(spec, { samplesPerEdge: 24, precision: 1 }));
-        const haloReach = 3 * haloBlur + dispScale / 2;
-        for (const pt of under) {
-          assert.ok(
-            pt.x > haloReach && pt.x < b.box.width - haloReach && pt.y > haloReach && pt.y < b.box.height - haloReach,
-            `${b.w}x${b.h} undercoat halo clipped at (${pt.x},${pt.y})`,
-          );
-        }
-      }
-    }
-  }
-});
-
 test('Daylight undercoat is a warm luminous veil close to body lightness, not a murky grey shadow', () => {
   const daylightInk = hexToRgb01('#2B0709');
   for (let i = 0; i < 12; i += 1) {
-    const spec = rothkoFieldParams(`daylight-${i}`, { width: 640, height: 220, irregularity: 0.65 });
+    const spec = { digest: sha256Hex(`daylight-${i}`) };
     const day = fitGamutToInks(spec.digest, 'rothko-daylight-ochre', [daylightInk]);
     assert.ok(day.gamut.body.oklch.l >= 0.62);
     assert.ok(day.gamut.undercoat.oklch.l > day.gamut.body.oklch.l, 'edge veil is luminous, never darker/greyer');

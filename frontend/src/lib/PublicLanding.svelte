@@ -131,9 +131,9 @@
     ({ content: fieldContentKey({ kind, id, revision, prompt: promptText }) });
   /** A story card: its publication id and latest revision address the field. */
   const storyField = (story: FrontStory) => fk('story', story.publication_id, story.latest_revision);
-  /** A story's artwork is masked by its own field so the plate shows through its edges. */
+  /** A story's artwork is masked by its own field so the card's paint shows through its edges. */
   const figureField = (story: FrontStory) =>
-    ({ ...fk('figure', story.publication_id, story.latest_revision), mode: 'mask', target: '.ap-figure-link', featherPx: 4 });
+    ({ ...fk('figure', story.publication_id, story.latest_revision), mode: 'mask', target: '.ap-figure-link' });
   /** The edition (front page or the words asked) addresses the prompt bar and the briefs shelf. */
   $: editionKey = shownMode === 'custom' ? customQuery : 'front';
 
@@ -276,6 +276,7 @@
             target="_blank"
             rel="noopener noreferrer"
             data-landing-appstore
+            use:rothkoField={{ ...fk('cta', 'appstore'), tone: 'accent' }}
           >Get Autoradio 1 on the App Store</a>
           <button type="button" class="pl-button" data-landing-signin use:rothkoField={fk('cta', 'signin')} on:click={() => dispatch('signin')}>Sign in</button>
           <button type="button" class="pl-button" data-landing-explore use:rothkoField={fk('cta', 'explore')} on:click={exploreDesktop}>Explore Desktop ↓</button>
@@ -299,7 +300,7 @@
             data-landing-prompt
             bind:value={prompt}
           />
-          <button class="pl-submit" type="submit" disabled={askState === 'loading'} data-landing-submit>
+          <button class="pl-submit" type="submit" disabled={askState === 'loading'} data-landing-submit use:rothkoField={{ ...fk('cta', 'compose'), tone: 'accent' }}>
             {askState === 'loading' ? 'Composing…' : 'Compose'}
           </button>
         </form>
@@ -312,7 +313,7 @@
                 class:current={chip.id === activeChipId}
                 aria-pressed={chip.id === activeChipId}
                 data-landing-chip={chip.id}
-                use:rothkoField={fk('chip', chip.id)}
+                use:rothkoField={{ ...fk('chip', chip.id), tone: chip.id === activeChipId ? 'accent' : 'field' }}
                 on:click={() => pickChip(chip)}
               >{chip.label}</button>
             </li>
@@ -401,11 +402,11 @@
         </div>
         <p class="pl-desktop-actions">
           <button type="button" class="pl-button" data-landing-back use:rothkoField={fk('cta', 'back')} on:click={backToFront}>Back to front page ↑</button>
-          <button type="button" class="pl-button pl-button-primary" data-landing-signin on:click={() => dispatch('signin')}>Sign in</button>
+          <button type="button" class="pl-button pl-button-primary" data-landing-signin use:rothkoField={{ ...fk('cta', 'signin-desktop'), tone: 'accent' }} on:click={() => dispatch('signin')}>Sign in</button>
         </p>
       </div>
       <div class="pl-sheet">
-        <div class="pl-mat" use:rothkoField={{ ...fk('frame', 'desktop'), featherPx: 10 }}>
+        <div class="pl-mat" use:rothkoField={fk('frame', 'desktop')}>
         <div class="pl-frame" data-landing-frame>
           {#if desktopMounted}
             <slot name="desktop" />
@@ -451,8 +452,8 @@
   }
 
   /* Rothko Triad and Rothko Daylight are square: no rounded corner on any
-     card, control or frame of the public page. The field's feathered edge,
-     not a radius, is the card's outline (docs/design/rothko-field-visual-
+     card, control or frame of the public page. The field's own contour, not
+     a radius, is the card's outline (docs/design/rothko-field-visual-
      surface-2026-12-21.md). */
   :global(:root[data-theme-id='rothko']) .pl,
   :global(:root[data-theme-id='rothko-daylight']) .pl {
@@ -473,18 +474,33 @@
     backdrop-filter: none;
   }
 
+  /* Focus is in the caret and the accent rule under the words, never a box drawn round the field. */
   .pl :global(.rf-host[data-rothko-field].pl-form:focus-within) {
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--choir-accent) 55%, transparent);
+    box-shadow: none;
   }
 
-  /* An active chip and the primary controls keep their solid accent: their
-     plate is hidden, only the square corner changes. */
-  .pl :global(.pl-chip.current > .rf-plate) {
-    display: none;
+  .pl :global(.rf-host.pl-form .pl-input:focus-visible) {
+    text-decoration: none;
+    box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--choir-accent) 70%, transparent);
   }
 
-  .pl :global(.pl-chip.current.rf-host[data-rothko-field]) {
-    background: var(--choir-accent);
+  /* The accent field's body answers the pointer; nothing is lifted. */
+  .pl :global(.rf-host.pl-button-primary:hover),
+  .pl :global(.rf-host.pl-submit:hover:not(:disabled)) {
+    --rf-accent: color-mix(in srgb, var(--choir-accent) 86%, var(--choir-fg));
+  }
+
+  /* Where the page carries fields it draws no lines, and the padding is the
+     margin round the text: the field's body covers the whole box, so the text
+     stands this far inside it. The gaps let two projections meet without the
+     bodies touching. */
+  :global(:root[data-theme-id='rothko']) .pl,
+  :global(:root[data-theme-id='rothko-daylight']) .pl {
+    --pl-line: transparent;
+    --pl-field-pad: clamp(1.35rem, 5.6vw, 1.9rem);
+    --pl-field-gap: 2.4rem;
+    --pl-control-pad: 0.7rem 1.6rem;
+    --pl-control-gap: 1.15rem;
   }
 
   :global(:root[data-theme-id='rothko']) .pl {
@@ -545,7 +561,7 @@
     justify-content: space-between;
     gap: 1rem;
     padding: 1rem 0 0.45rem;
-    border-bottom: 1px solid var(--choir-border);
+    border-bottom: 1px solid var(--pl-line, var(--choir-border));
   }
 
   .pl-brand {
@@ -626,7 +642,7 @@
   .pl-nameplate {
     margin: 0;
     padding: 0 0 0.65rem;
-    border-bottom: 1px solid var(--choir-border);
+    border-bottom: 1px solid var(--pl-line, var(--choir-border));
     color: var(--choir-fg);
     font-family: var(--choir-font-display, var(--ap-serif));
     font-size: clamp(3rem, 15vw, 6.6rem);
@@ -644,7 +660,7 @@
     gap: 0.15rem 1rem;
     margin: 0;
     padding: 0.55rem 0;
-    border-bottom: 1px solid var(--choir-border);
+    border-bottom: 1px solid var(--pl-line, var(--choir-border));
     color: var(--choir-muted);
     font-size: 0.74rem;
     letter-spacing: 0.04em;
@@ -667,7 +683,7 @@
 
   .pl-hero {
     padding: 1.9rem 0 1.7rem;
-    border-bottom: 1px solid var(--choir-border);
+    border-bottom: 1px solid var(--pl-line, var(--choir-border));
   }
 
   .pl-lede {
@@ -684,7 +700,7 @@
   .pl-departments {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 1rem var(--ap-gap-x);
+    gap: var(--pl-field-gap, 1rem) var(--ap-gap-x);
     margin: 0 0 1.6rem;
     padding: 0;
     list-style: none;
@@ -692,7 +708,7 @@
 
   .pl-departments li {
     min-width: 0;
-    padding: 1rem 1.15rem 1.15rem;
+    padding: var(--pl-field-pad, 1rem 1.15rem 1.15rem);
     border: 1px solid var(--pl-card-border);
     border-radius: var(--pl-card-radius);
     background: var(--pl-card-bg);
@@ -722,7 +738,7 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 0.65rem;
+    gap: var(--pl-control-gap, 0.65rem);
     margin: 0;
   }
 
@@ -731,7 +747,7 @@
     align-items: center;
     justify-content: center;
     min-height: 2.75rem;
-    padding: 0.55rem 1.25rem;
+    padding: var(--pl-control-pad, 0.55rem 1.25rem);
     border: 1px solid var(--choir-border-strong);
     border-radius: var(--pl-control-radius);
     background: color-mix(in srgb, var(--choir-panel) 72%, transparent);
@@ -788,7 +804,7 @@
   .pl-form {
     display: flex;
     gap: 0.35rem;
-    padding: 0.35rem;
+    padding: 0.5rem;
     border: 1px solid var(--choir-border-strong);
     border-radius: var(--pl-card-radius);
     background: var(--pl-card-bg);
@@ -807,7 +823,7 @@
     flex: 1;
     min-width: 0;
     min-height: 3rem;
-    padding: 0.55rem 0.85rem;
+    padding: 0.55rem 1.1rem;
     border: 0;
     border-radius: var(--pl-control-radius);
     background: transparent;
@@ -851,15 +867,15 @@
   .pl-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem;
-    margin: 0.85rem 0 0;
+    gap: var(--pl-control-gap, 0.5rem);
+    margin: var(--pl-control-gap, 0.85rem) 0 0;
     padding: 0;
     list-style: none;
   }
 
   .pl-chip {
     min-height: 2.25rem;
-    padding: 0.3rem 0.9rem;
+    padding: 0.4rem 1.05rem;
     border: 1px solid var(--choir-border);
     border-radius: var(--pl-control-radius);
     background: color-mix(in srgb, var(--choir-panel) 55%, transparent);
@@ -890,7 +906,7 @@
     min-height: 2.5rem;
     margin-top: 0.45rem;
     padding: 0.25rem 0;
-    border-bottom: 1px solid var(--choir-border);
+    border-bottom: 1px solid var(--pl-line, var(--choir-border));
     font-size: 0.8rem;
     line-height: 2.4;
   }
@@ -936,16 +952,15 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-auto-flow: row dense;
-    gap: var(--ap-gap-y) var(--ap-gap-x);
+    gap: var(--pl-field-gap, var(--ap-gap-y)) var(--ap-gap-x);
     margin: 0;
     padding: 0;
-    overflow: hidden;
   }
 
   .pl-cell {
     position: relative;
     min-width: 0;
-    padding: 1.15rem 1.25rem 1.25rem;
+    padding: var(--pl-field-pad, 1.15rem 1.25rem 1.25rem);
     border: 1px solid var(--pl-card-border);
     border-radius: var(--pl-card-radius);
     background: var(--pl-card-bg);
@@ -962,7 +977,7 @@
   .pl-list li {
     break-inside: avoid;
     padding: 0.65rem 0;
-    border-bottom: 1px solid var(--choir-border);
+    border-bottom: 1px solid var(--pl-line, var(--choir-border));
   }
 
   .pl-list li:first-child {
@@ -974,8 +989,8 @@
   }
 
   .pl-more {
-    margin-top: 1.75rem;
-    padding: 1rem 1.25rem 1.1rem;
+    margin-top: var(--pl-field-gap, 1.75rem);
+    padding: var(--pl-field-pad, 1rem 1.25rem 1.1rem);
     border: 1px solid var(--pl-card-border);
     border-radius: var(--pl-card-radius);
     background: var(--pl-card-bg);
@@ -985,14 +1000,14 @@
 
   .pl-list-more {
     column-gap: var(--ap-gap-x);
-    column-rule: 1px solid var(--choir-border);
+    column-rule: 1px solid var(--pl-line, var(--choir-border));
   }
 
   /* ---- footer ---- */
 
   .pl-footer {
     padding: 1.4rem 0 2.5rem;
-    border-top: 1px solid var(--choir-border);
+    border-top: 1px solid var(--pl-line, var(--choir-border));
     color: var(--choir-muted);
     font-size: 0.78rem;
     text-align: center;
@@ -1020,7 +1035,7 @@
 
   .pl-desktop {
     padding: 2.2rem 0 3.2rem;
-    border-top: 1px solid var(--choir-border);
+    border-top: 1px solid var(--pl-line, var(--choir-border));
     background: color-mix(in srgb, var(--choir-bg) 78%, var(--choir-panel));
     /* Reaching the desktop by link or button puts its heading at the top. */
     scroll-margin-top: 0;
@@ -1126,7 +1141,7 @@
     .pl-cell-briefs .pl-list {
       columns: 2;
       column-gap: var(--ap-gap-x);
-      column-rule: 1px solid var(--choir-border);
+      column-rule: 1px solid var(--pl-line, var(--choir-border));
     }
 
     .pl-list-more {

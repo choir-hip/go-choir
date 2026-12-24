@@ -1,32 +1,17 @@
-// Expanding Rothko transclusion fields: the paint of a source field, in shared code (design 2026-12-23, section 4.4-4.5).
-// The canonical OKLCH tonal gamut, content-addressed `rothkoFieldParams` and organic Catmull-Rom field geometry are a
-// port of frontend/src/lib/surface/{digest,color,geometry,field-surface}.js so the Svelte surface and the
-// Exact surface pick the same single-tone family, the same organic boundary and the same OKLCH coats for the same
-// identity and content on web and iPhone (failure F3).
+// The Rothko field in shared code (docs/design/rothko-field-visual-surface-2026-12-21.md): the digest, the OKLCH gamut, the
+// contour and its coats, ported from frontend/src/lib/surface/{digest,color,geometry,field-surface}.js so the landing page and
+// the app paint the same field for the same content; and the paint of a source field, `fieldPaint(identity, content, theme)`.
 //
 // Owner direction (2026-12-23): "each rectangle should be basically one color tone, just painterly blended together. The
-// multiple colors come from neighboring color fields." and "our new transclusion rectangles are sharp corners. What
-// happened to the Rothko field rectangular complex shapes?? The irregular shapes (and coloring) are essential — the idea
-// is that the particular irregularity is a function of the content within it."
+// multiple colors come from neighboring color fields." (2026-12-24): the shapes were "too regular — they look like flags/waves".
 //
-// Failure list (written before the code; rothko-field.test.ts names each):
-//  F3 the same host gets different families, boundaries or colours on two stories, or on web and iPhone.
-//  F4 a field falls below the contrast gates: dark Rothko ivory >= 7:1 and sand >= 4.5:1 across all four coats under the
-//     worst-case grain endpoints; Daylight and other color-field themes >= 4.5:1 against their fg; a theme without a `field`
-//     block paints the organic field in one tonal family from its own paper2/accent/accent2, stands out from paper and
-//     paper2, and keeps fg >= 4.5:1 on every coat.
-//  F5 one rectangle carries a second contrasting hue: every coat stays within +-range.h of its family base hue, and
-//     neighbouring identities span all six tonal families.
-//  F6 one content byte does not change the organic boundary, or the boundary collapses to a sharp rectangle or leaves
-//     the 0..320 x 0..200 viewBox.
-//  F7 duplicate SVG <defs> ids across two citations on one page.
-//  F8 text padding no longer clears the feathered organic edge at the narrowest 15rem x 10.5rem field.
-//
-// Single-source geometry: the SVG boundary is `generateRothkoFieldPath` (closed Catmull-Rom cubic Béziers whose visible
-// edge macro-undulation, trapezoidal corner cant and hand-rounded corner radii come from SHA-256 of content + identity),
-// painted in aspect-matched viewBoxes (640x220 preview, 720x900 expanded) with `preserveAspectRatio="none"` and crisp
-// bristle-drag turbulence/displacement/blur filters. Every rectangle is one OKLCH tone: undercoat, body, halo and band
-// coats stay inside one family's narrow hue envelope.
+// Failure list (written before the code; rothko-field.test.ts and frontend/tests/rothko-contour.test.mjs name each):
+//  F3 the same host gets different families, boundaries or colours on two stories, or on the landing page and in the app.
+//  F4 a field falls below the contrast gates: dark Rothko ivory >= 7:1 and sand >= 4.5:1 across all four coats; Daylight and
+//     other color-field themes >= 4.5:1 against their fg; a theme without a `field` block paints one tonal family from its own
+//     paper2/accent/accent2, stands out from paper and paper2, and keeps fg >= 4.5:1 on every coat.
+//  F5 one field carries a second contrasting hue.
+//  F6 an ordinary surface's projection is the ground's own colour (nothing floats) or black (a drop shadow).
 
 import { rgb } from './themes.ts';
 
@@ -81,28 +66,8 @@ export type Gamut = {
   };
 };
 
-export type FieldPaint = {
-  path: string;
-  tallPath: string;
-  underPath: string;
-  tallUnderPath: string;
-  filterId: string;
-  haloFilterId: string;
-  washId: string;
-  bloomId: string;
-  seed: number;
-  dispScale: number;
-  blur: number;
-  haloBlur: number;
-  undercoat: string;
-  body: string;
-  halo: string;
-  band: string;
-  washCx: string;
-  washCy: string;
-  bloomCx: string;
-  bloomCy: string;
-};
+/** A transclusion's or dock button's colour, and the seed its contour is drawn from (`Ground` asks for that at its own size). */
+export type FieldPaint = { seed: string; undercoat: string; body: string; halo: string; band: string };
 
 export type FieldTheme = {
   id?: string;
@@ -126,7 +91,7 @@ export const IVORY = '#F4ECE2';
 export const SAND = '#D6BEA6';
 
 export const FIELD_MIN_CONTRAST = 4.5;
-export const FIELD_MAX_GRAIN_SHIFT = 0.15;
+export const FIELD_MAX_SHIFT = 0.15;
 
 // ---- Pure SHA-256 (ported from frontend/src/lib/surface/digest.js; no node: imports, no WebCrypto)
 
@@ -265,227 +230,11 @@ export function digestWord(bytes: Uint8Array, offset = 0): number {
   return ((at(0) << 24) | (at(1) << 16) | (at(2) << 8) | at(3)) >>> 0;
 }
 
-export const FIELD_SHAPES = Object.freeze(['rect', 'pill', 'seal']);
-
-export const ROTHKO_FIELD_DEFAULTS = Object.freeze({
-  width: 320,
-  height: 200,
-  irregularity: 0.5,
-  coats: 3,
-  shape: 'rect',
-});
-
-/**
- * Deterministic Rothko field parameters from content bytes (and optional identity bytes).
- * Exact port of frontend/src/lib/surface/digest.js `rothkoFieldParams`.
- */
-export function rothkoFieldParams(contentBytes: string | Uint8Array | ArrayBuffer | ArrayBufferView | null | undefined, options: {
-  width?: number;
-  height?: number;
-  irregularity?: number;
-  coats?: number;
-  shape?: string;
-  featherPx?: number;
-  identityBytes?: string | Uint8Array | ArrayBuffer | ArrayBufferView | null;
-} = {}) {
-  const width = Number.isFinite(options.width) && (options.width as number) > 0 ? (options.width as number) : ROTHKO_FIELD_DEFAULTS.width;
-  const height = Number.isFinite(options.height) && (options.height as number) > 0 ? (options.height as number) : ROTHKO_FIELD_DEFAULTS.height;
-  const minDim = Math.min(width, height);
-  const aspect = width / height;
-  const irregularity = clamp(
-    Number.isFinite(options.irregularity) ? (options.irregularity as number) : ROTHKO_FIELD_DEFAULTS.irregularity,
-    0,
-    1,
-  );
-  const shape = typeof options.shape === 'string' && (FIELD_SHAPES as readonly string[]).includes(options.shape) ? options.shape : ROTHKO_FIELD_DEFAULTS.shape;
-  const coatCount = clamp(
-    Math.round(Number.isFinite(options.coats) ? (options.coats as number) : ROTHKO_FIELD_DEFAULTS.coats),
-    1,
-    3,
-  );
-
-  const contentHex = sha256Hex(contentBytes);
-  const contentBytes32 = sha256Bytes(contentBytes);
-  const identityHex = options.identityBytes !== undefined ? sha256Hex(options.identityBytes) : null;
-  const identityBytes32 = identityHex ? sha256Bytes(options.identityBytes) : null;
-
-  // Identity (when present) establishes macro temperament; content digest perturbs it.
-  const seed = (digestWord(contentBytes32, 0) ^ (identityBytes32 ? digestWord(identityBytes32, 0) : 0)) >>> 0;
-  const rng = createPrng(seed);
-
-  const defaultFeather = clamp(minDim * 0.045, 1.0, 10);
-  const featherPx = clamp(
-    Number.isFinite(options.featherPx) ? (options.featherPx as number) : defaultFeather,
-    0.5,
-    Math.max(0.5, minDim * 0.18),
-  );
-
-  // Painterly macro-undulation: every edge carries a content-addressed wave, and each field
-  // picks the best of 12 deterministic harmonic sets so no content cancels onto a flat edge.
-  const ampMax = Math.min(minDim * (0.008 + 0.036 * irregularity), 8);
-  const fyAspect = aspect >= 1
-    ? clamp(1 / Math.sqrt(aspect), 0.55, 1)
-    : clamp(Math.sqrt(aspect), 0.55, 1);
-  const makeHarmonics = () => {
-    const rawWeights = [0, 0, 0, 0].map(() => 0.6 + rng() * 0.9);
-    const weightSum = rawWeights.reduce((s, v) => s + v, 0) || 1;
-    return rawWeights.map((w) => {
-      const fx = 0.55 + rng() * 0.65;
-      const fy = clamp((0.55 + rng() * 0.65) * fyAspect, 0.36, 1.25);
-      return { amp: (ampMax * w) / weightSum, fx, fy, phase: rng() * TAU };
-    });
-  };
-  const edgeMinPp = (hs: { amp: number; fx: number; fy: number; phase: number }[]): number => {
-    const n = 32;
-    const c = 0.94;
-    let worst = Infinity;
-    for (let side = 0; side < 4; side += 1) {
-      let mn = Infinity;
-      let mx = -Infinity;
-      for (let i = 0; i <= n; i += 1) {
-        const t = -0.85 + (1.7 * i) / n;
-        const u = side < 2 ? t : (side === 2 ? -c : c);
-        const v = side < 2 ? (side === 0 ? -c : c) : t;
-        let d = 0;
-        for (let k = 0; k < hs.length; k += 1) {
-          const h = hs[k];
-          d += h.amp * Math.sin(TAU * (h.fx * u + h.fy * v) + h.phase);
-        }
-        if (d < mn) mn = d;
-        if (d > mx) mx = d;
-      }
-      if (mx - mn < worst) worst = mx - mn;
-    }
-    return worst;
-  };
-  let harmonics = makeHarmonics();
-  let bestEdgePp = edgeMinPp(harmonics);
-  for (let attempt = 1; attempt < 12; attempt += 1) {
-    const candidate = makeHarmonics();
-    const score = edgeMinPp(candidate);
-    if (score > bestEdgePp) {
-      bestEdgePp = score;
-      harmonics = candidate;
-    }
-  }
-
-  // Asymmetric edge breath: top/bottom horizons breathe slightly softer where stacked fields
-  // meet; left/right stops sit tighter with brisker dry-brush pull.
-  const bleedScale = 0.26 * (0.35 + 0.65 * irregularity);
-  const bleed = {
-    left: (-0.12 + rng() * 0.28) * bleedScale,
-    right: (-0.12 + rng() * 0.28) * bleedScale,
-    top: (0.06 + rng() * 0.42) * bleedScale,
-    bottom: (0.06 + rng() * 0.42) * bleedScale,
-  };
-
-  // Content-addressed trapezoidal corner cant: each corner is pulled inward in X and Y by a
-  // distinct amount, so one field leans wider at the top and another narrows at a shoulder.
-  const cantMax = Math.min(minDim * (0.01 + 0.025 * irregularity), 8);
-  const rawCant = [0, 1, 2, 3].map(() => ({ dx: rng(), dy: rng() }));
-  const spread = (vals: number[]): number[] => {
-    const mn = Math.min(...vals);
-    const mx = Math.max(...vals);
-    const span = mx - mn;
-    return vals.map((v, i) => (span > 1e-9 ? cantMax * ((v - mn) / span) : cantMax * (i / 3)));
-  };
-  const cantX = spread(rawCant.map((c) => c.dx));
-  const cantY = spread(rawCant.map((c) => c.dy));
-  const cornerOffsets = rawCant.map((_, i) => ({ dx: cantX[i], dy: cantY[i] }));
-
-  // Squared Rothko corners with distinctly different hand-rounded radii (never circular
-  // border-radius or ovals): the four drawn values always span a visible radius range.
-  const lift = {
-    tl: rng(),
-    tr: rng(),
-    br: rng(),
-    bl: rng(),
-  };
-  let cornerRadiiNorm: number[];
-  if (shape === 'pill') {
-    cornerRadiiNorm = [0.92, 0.92, 0.92, 0.92];
-  } else if (shape === 'seal') {
-    cornerRadiiNorm = [0.5, 0.5, 0.5, 0.5];
-  } else {
-    const baseCorner = 0.04 + rng() * 0.02;
-    const lvals = [lift.tl, lift.tr, lift.br, lift.bl];
-    const lmin = Math.min(...lvals);
-    const lmax = Math.max(...lvals);
-    const lspan = lmax - lmin;
-    cornerRadiiNorm = lvals.map((l, i) => {
-      const t = lspan > 1e-9 ? (l - lmin) / lspan : i / 3;
-      return clamp(baseCorner * (0.55 + 0.9 * t), 0.02, 0.08);
-    });
-  }
-
-  const coatOffsets = [0, 1, 2].map((i) => {
-    const maxShift = 0.055 + 0.025 * irregularity;
-    return {
-      dx: (rng() * 2 - 1) * maxShift,
-      dy: (rng() * 2 - 1) * maxShift * clamp(aspect >= 1 ? 1 : aspect, 0.4, 1),
-      twist: (rng() * 2 - 1) * 0.35,
-      seed: rng(),
-      coat: i,
-    };
-  });
-
-  const band = {
-    center: 0.34 + rng() * 0.32,
-    height: 0.13 + rng() * 0.14,
-    tilt: (rng() * 2 - 1) * 0.08,
-    strength: 0.35 + rng() * 0.35,
-    seed: rng(),
-  };
-
-  const maxBleedAbs = Math.max(
-    Math.abs(bleed.left),
-    Math.abs(bleed.right),
-    Math.abs(bleed.top),
-    Math.abs(bleed.bottom),
-  );
-  const featherMaxPx = featherPx * (1 + 0.7 * maxBleedAbs);
-  // Crisp painterly edge: bristle drag displacement plus a modest Gaussian blur, with the
-  // opaque inner margin sized so paths, displaced edges and the undercoat halo never clip.
-  const filterScale = clamp(minDim / 220, 0.35, 1);
-  const blur = (1.0 + 0.4 * irregularity) * filterScale;
-  const haloBlur = (1.5 + 0.5 * irregularity) * filterScale;
-  const dispScale = (1.8 + 1.2 * irregularity) * filterScale;
-  const fBody = dispScale / 2 + 3 * blur;
-  const fHalo = dispScale / 2 + 3 * haloBlur;
-  const underGrow = 2.6 * filterScale;
-  const edgeMargin = Math.max(fBody, underGrow + fHalo) + 0.6 * filterScale;
-  const insetPx = Math.min(ampMax + edgeMargin, Math.max(0, minDim * 0.42));
-  const innerHalfW = Math.max(0.5, width / 2 - insetPx);
-  const innerHalfH = Math.max(0.5, height / 2 - insetPx);
-  const cornerRadiiPx = cornerRadiiNorm.map((v) => clamp(v, 0, 0.95) * Math.min(innerHalfW, innerHalfH));
-
-  return {
-    digest: contentHex,
-    identityDigest: identityHex,
-    seed,
-    width,
-    height,
-    aspect,
-    minDim,
-    shape,
-    coatCount,
-    irregularity,
-    featherPx,
-    featherMaxPx,
-    ampMax,
-    harmonics,
-    bleed,
-    maxBleedAbs,
-    lift,
-    cornerRadiiNorm,
-    cornerRadiiPx,
-    cornerOffsets,
-    insetPx,
-    innerHalfW,
-    innerHalfH,
-    coatOffsets,
-    band,
-  };
+/** The seed of a field: its content's digest, mixed with the identity's digest when there is one. */
+export function fieldSeed(content: string, identity?: string): number {
+  const c = digestWord(sha256Bytes(content), 0);
+  const i = identity === undefined || identity === null || identity === '' ? 0 : digestWord(sha256Bytes(identity), 0);
+  return (c ^ i) >>> 0;
 }
 
 // ---- OKLCH / OKLab / sRGB color math (ported from frontend/src/lib/surface/color.js)
@@ -948,10 +697,10 @@ function scaleRgb01(rgb: Rgb01, factor: number): Rgb01 {
   };
 }
 
-export function worstInkContrast(gamut: Gamut, ink: any, maxGrainShift = FIELD_MAX_GRAIN_SHIFT): number {
+export function worstInkContrast(gamut: Gamut, ink: any, maxShift = FIELD_MAX_SHIFT): number {
   let worst = Infinity;
-  const lo = 1 - maxGrainShift;
-  const hi = 1 + maxGrainShift;
+  const lo = 1 - maxShift;
+  const hi = 1 + maxShift;
   for (const coat of gamut.coats) {
     worst = Math.min(
       worst,
@@ -963,9 +712,9 @@ export function worstInkContrast(gamut: Gamut, ink: any, maxGrainShift = FIELD_M
   return worst;
 }
 
-export function worstCoatContrast(gamut: Gamut, inks: any[], maxGrainShift = FIELD_MAX_GRAIN_SHIFT): number {
+export function worstCoatContrast(gamut: Gamut, inks: any[], maxShift = FIELD_MAX_SHIFT): number {
   let worst = Infinity;
-  for (const ink of inks) worst = Math.min(worst, worstInkContrast(gamut, ink, maxGrainShift));
+  for (const ink of inks) worst = Math.min(worst, worstInkContrast(gamut, ink, maxShift));
   return worst;
 }
 
@@ -1032,270 +781,219 @@ export function fitGamutToInks(
   return { gamut, spec, steps, worst, passed: clears(gamut) };
 }
 
-// ---- Content-addressed organic field geometry (ported from frontend/src/lib/surface/geometry.js)
+// ---- The contour and the coats (a port of frontend/src/lib/surface/geometry.js; rothko-field.test.ts holds the two byte for byte)
 
-export const FEATHER_FILTER_PREFIX = 'rothko-feather-';
+/** One random stream per (field, coat, side, feature), so no two edges and no two coats move together. */
+function stream(seed: number, coat: number, side: number, feature: number): () => number {
+  return createPrng((seed ^ Math.imul(coat * 64 + side * 8 + feature + 1, 0x9e3779b1)) >>> 0);
+}
 
-/** Compute the canonical derived geometry for a raw or prepared field spec. */
-export function resolveFieldGeometry(spec: any = {}) {
-  if (
-    spec &&
-    Number.isFinite(spec.innerHalfW) &&
-    Number.isFinite(spec.innerHalfH) &&
-    Array.isArray(spec.cornerRadiiPx) &&
-    Array.isArray(spec.harmonics)
-  ) {
-    return spec;
+const smooth = (t: number): number => t * t * (3 - 2 * t);
+
+/** Value noise in [-1, 1] on irregular knots. Knots are drawn in order from 0, so a longer side keeps the noise it had. */
+function raggedNoise(rng: () => number, length: number, wave: number): (x: number) => number {
+  const xs = [-wave * rng()];
+  const vs = [rng() * 2 - 1];
+  while (xs[xs.length - 1] <= length) {
+    const u = rng();
+    xs.push(xs[xs.length - 1] + wave * (0.35 + 1.5 * u * u));
+    vs.push(rng() * 2 - 1);
   }
-  const width = Number.isFinite(spec.width) && spec.width > 0 ? spec.width : 320;
-  const height = Number.isFinite(spec.height) && spec.height > 0 ? spec.height : 200;
-  const minDim = Math.min(width, height);
-  const irregularity = clamp(Number.isFinite(spec.irregularity) ? spec.irregularity : 0.5, 0, 1);
-  const featherPx = clamp(
-    Number.isFinite(spec.featherPx) ? spec.featherPx : clamp(minDim * 0.045, 1.0, 10),
-    0.5,
-    Math.max(0.5, minDim * 0.18),
-  );
-  const harmonics = Array.isArray(spec.harmonics) ? spec.harmonics : [];
-  const ampMax = harmonics.reduce((sum: number, h: any) => sum + Math.abs(Number(h.amp) || 0), 0);
-  const bleed = spec.bleed || { left: 0, right: 0, top: 0, bottom: 0 };
-  const maxBleedAbs = Math.max(
-    Math.abs(bleed.left || 0),
-    Math.abs(bleed.right || 0),
-    Math.abs(bleed.top || 0),
-    Math.abs(bleed.bottom || 0),
-  );
-  const featherMaxPx = featherPx * (1 + 0.7 * maxBleedAbs);
-  const filterScale = clamp(minDim / 220, 0.35, 1);
-  const blur = (1.0 + 0.4 * irregularity) * filterScale;
-  const haloBlur = (1.5 + 0.5 * irregularity) * filterScale;
-  const dispScale = (1.8 + 1.2 * irregularity) * filterScale;
-  const fBody = dispScale / 2 + 3 * blur;
-  const fHalo = dispScale / 2 + 3 * haloBlur;
-  const underGrow = 2.6 * filterScale;
-  const edgeMargin = Math.max(fBody, underGrow + fHalo) + 0.6 * filterScale;
-  const insetPx = Math.min(ampMax + edgeMargin, Math.max(0, minDim * 0.42));
-  const innerHalfW = Math.max(0.5, width / 2 - insetPx);
-  const innerHalfH = Math.max(0.5, height / 2 - insetPx);
-  const cornerRadiiNorm = Array.isArray(spec.cornerRadiiNorm) && spec.cornerRadiiNorm.length === 4
-    ? spec.cornerRadiiNorm
-    : [0.2, 0.2, 0.2, 0.2];
-  const cornerRadiiPx = cornerRadiiNorm.map((v: number) => clamp(Number(v) || 0, 0, 0.95) * Math.min(innerHalfW, innerHalfH));
-  const cornerOffsets = Array.isArray(spec.cornerOffsets) && spec.cornerOffsets.length === 4
-    ? spec.cornerOffsets
-    : [{ dx: 0, dy: 0 }, { dx: 0, dy: 0 }, { dx: 0, dy: 0 }, { dx: 0, dy: 0 }];
-  return {
-    ...spec,
-    width,
-    height,
-    minDim,
-    irregularity,
-    shape: spec.shape === 'seal' || spec.shape === 'pill' ? spec.shape : 'rect',
-    featherPx,
-    featherMaxPx,
-    ampMax,
-    harmonics,
-    bleed,
-    maxBleedAbs,
-    insetPx,
-    innerHalfW,
-    innerHalfH,
-    cornerRadiiNorm,
-    cornerRadiiPx,
-    cornerOffsets,
+  let i = 1;
+  return (x) => {
+    while (i < xs.length - 1 && xs[i] < x) i += 1;
+    while (i > 1 && xs[i - 1] > x) i -= 1;
+    const t = clamp((x - xs[i - 1]) / (xs[i] - xs[i - 1]), 0, 1);
+    return vs[i - 1] + (vs[i] - vs[i - 1]) * smooth(t);
   };
 }
 
-function harmonicDisplacement(u: number, v: number, harmonics: any[]): number {
-  let disp = 0;
-  for (let i = 0; i < harmonics.length; i += 1) {
-    const h = harmonics[i];
-    if (!h) continue;
-    disp += (Number(h.amp) || 0) * Math.sin(TAU * ((Number(h.fx) || 0) * u + (Number(h.fy) || 0) * v) + (Number(h.phase) || 0));
+const DECKLE = [[52, 0.36], [21, 0.27], [9, 0.19], [4, 0.11]];
+
+/**
+ * One side as a hand lays it: outward displacement in units of the amplitude, at `x` points from the side's first corner.
+ * Pulls (unequal strokes that lap), deckle (four scales, wetted unevenly) and incidents (bites and overruns).
+ */
+function paintSide(seed: number, coat: number, side: number, length: number, span: number): (x: number) => number {
+  let rng = stream(seed, coat, side, 0);
+  const pulls: { from: number; long: number; level: number; lean: number; lap: number }[] = [];
+  let at = 0;
+  while (at < length) {
+    const u = rng();
+    const long = span * (0.2 + 1.7 * u * u);
+    const lap = rng() < 0.4 ? 2 + rng() * 4 : 8 + rng() * 34;
+    pulls.push({ from: at, long, level: (rng() * 2 - 1) * 0.62, lean: (rng() * 2 - 1) * 0.42, lap: Math.min(lap, long * 0.8) });
+    at += long;
   }
-  return disp;
+  // A small piece is painted with a finer brush: no scale of the deckle may be as long as a side.
+  const fine = clamp(span / 150, 0.42, 1);
+  const octaves = DECKLE.map(([wave, weight], i): [(x: number) => number, number] => [raggedNoise(stream(seed, coat, side, 1 + i), length, wave * fine), weight]);
+  const wet = raggedNoise(stream(seed, coat, side, 5), length, 120 * fine);
+  rng = stream(seed, coat, side, 6);
+  const incidents: { at: number; a: number; b: number; depth: number }[] = [];
+  at = 0;
+  for (;;) {
+    const u = rng();
+    at += span * (0.3 + 2.2 * u);
+    const a = 2 + rng() * rng() * 30;
+    const b = 2 + rng() * rng() * 30;
+    const depth = (rng() < 0.62 ? -1 : 0.8) * (0.45 + rng() * 0.75);
+    if (at >= length) break;
+    incidents.push({ at, a, b, depth });
+  }
+  let j = 0;
+  return (x) => {
+    while (j < pulls.length - 1 && x > pulls[j].from + pulls[j].long) j += 1;
+    const p = pulls[j];
+    let v = p.level + p.lean * ((x - p.from) / p.long - 0.5);
+    if (j < pulls.length - 1) {
+      const s = (x - (p.from + p.long - p.lap)) / p.lap;
+      if (s > 0) v += (pulls[j + 1].level - pulls[j + 1].lean * 0.5 - v) * smooth(clamp(s, 0, 1));
+    }
+    const w = 0.5 + 0.5 * wet(x);
+    const g = 0.2 + 1.2 * w * w;
+    for (const [noise, weight] of octaves) v += g * weight * noise(x);
+    for (const q of incidents) {
+      const t = x < q.at ? 1 - (q.at - x) / q.a : 1 - (x - q.at) / q.b;
+      if (t > 0) v += q.depth * (x < q.at ? Math.sqrt(t) : t * Math.sqrt(t));
+    }
+    return clamp(v, -1.6, 1.4);
+  };
 }
 
-function fmtNum(n: number, precision = 2): string {
-  const s = Number(n).toFixed(precision);
-  return s.replace(/\.?0+$/, '') || '0';
-}
-
-/** Trace organic boundary points in pixel space (outward normals included). */
-function traceBoundaryPoints(g: any, samplesPerEdge: number): { x: number; y: number }[] {
-  const cx = g.width / 2;
-  const cy = g.height / 2;
-  const W = g.width;
-  const H = g.height;
-  const s = g.insetPx;
-  const co = Array.isArray(g.cornerOffsets) && g.cornerOffsets.length === 4
-    ? g.cornerOffsets
-    : [{ dx: 0, dy: 0 }, { dx: 0, dy: 0 }, { dx: 0, dy: 0 }, { dx: 0, dy: 0 }];
-  const radii = g.cornerRadiiPx;
-  const raw: { x: number; y: number; nx: number; ny: number }[] = [];
-
-  if (g.shape === 'seal') {
-    const count = Math.max(16, samplesPerEdge * 4);
-    for (let i = 0; i < count; i += 1) {
-      const a = (i / count) * TAU - Math.PI / 2;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      const x = cx + g.innerHalfW * ca;
-      const y = cy + g.innerHalfH * sa;
-      let nx = ca / g.innerHalfW;
-      let ny = sa / g.innerHalfH;
-      const len = Math.hypot(nx, ny) || 1;
-      nx /= len;
-      ny /= len;
-      raw.push({ x, y, nx, ny });
+/**
+ * The closed contour of one coat around the box (x0, y0, x1, y1), clockwise from the top left.
+ * `amp` is the brush's amplitude in points, `loose` multiplies it, `keep` holds the edge outside the box (the body only).
+ */
+type Brush = { coat?: number; amp: number; loose?: number; step?: number; keep?: boolean };
+export function rothkoContour(seed: number, box: number[], { coat = 0, amp, loose = 1, step = 4.5, keep = false }: Brush): [number, number][] {
+  const [x0, y0, x1, y1] = box;
+  const span = clamp(Math.min(x1 - x0, y1 - y0) * 1.1, 34, 170);
+  const crng = stream(seed, coat, 4, 0);
+  const corners = [[x0, y0, -1, -1], [x1, y0, 1, -1], [x1, y1, 1, 1], [x0, y1, -1, 1]].map(([x, y, sx, sy]) => ({
+    x: x + sx * crng() * 1.5 * amp,
+    y: y + sy * crng() * 1.5 * amp,
+    worn: (0.7 + crng() * crng() * 3) * amp,
+  }));
+  const points: [number, number][] = [];
+  for (let side = 0; side < 4; side += 1) {
+    const p = corners[side];
+    const q = corners[(side + 1) % 4];
+    const length = Math.hypot(q.x - p.x, q.y - p.y);
+    const tx = (q.x - p.x) / length;
+    const ty = (q.y - p.y) / length;
+    const edge = paintSide(seed, coat, side, length, span);
+    const from = p.worn * 0.7;
+    const to = length - q.worn * 0.7;
+    for (let x = from; x <= to; x += step) {
+      let d = edge(x) * amp * loose;
+      // How far the straight side stands outside the box here; the body never dips below it.
+      if (keep) d = Math.max(d, 0.2 * amp - (side % 2 === 0
+        ? (side === 0 ? y0 - (p.y + ty * x) : p.y + ty * x - y1)
+        : (side === 1 ? p.x + tx * x - x1 : x0 - (p.x + tx * x))));
+      const near = x < length / 2 ? x / p.worn : (length - x) / q.worn;
+      if (near < 1) d -= (x < length / 2 ? p.worn : q.worn) * 0.3 * (1 - near) * (1 - near);
+      points.push([p.x + tx * x + ty * d, p.y + ty * x - tx * d]);
     }
-  } else {
-    const corners = [
-      { x: s + (Number(co[0].dx) || 0), y: s + (Number(co[0].dy) || 0) },
-      { x: W - s - (Number(co[1].dx) || 0), y: s + (Number(co[1].dy) || 0) },
-      { x: W - s - (Number(co[2].dx) || 0), y: H - s - (Number(co[2].dy) || 0) },
-      { x: s + (Number(co[3].dx) || 0), y: H - s - (Number(co[3].dy) || 0) },
-    ];
-    const arcCount = Math.max(3, Math.round(samplesPerEdge / 2));
-    for (let i = 0; i < 4; i += 1) {
-      const p = corners[i];
-      const q = corners[(i + 1) % 4];
-      const prev = corners[(i + 3) % 4];
-      const dpx = q.x - p.x;
-      const dpy = q.y - p.y;
-      const lp = Math.hypot(dpx, dpy) || 1;
-      const tx = dpx / lp;
-      const ty = dpy / lp;
-      const dvx = p.x - prev.x;
-      const dvy = p.y - prev.y;
-      const lv = Math.hypot(dvx, dvy) || 1;
-      const inTx = dvx / lv;
-      const inTy = dvy / lv;
-      const r = radii[i];
-      const pIn = { x: p.x - inTx * r, y: p.y - inTy * r };
-      const pOut = { x: p.x + tx * r, y: p.y + ty * r };
-      for (let k = 0; k < arcCount; k += 1) {
-        const t = k / arcCount;
-        const x = (1 - t) * (1 - t) * pIn.x + 2 * (1 - t) * t * p.x + t * t * pOut.x;
-        const y = (1 - t) * (1 - t) * pIn.y + 2 * (1 - t) * t * p.y + t * t * pOut.y;
-        const dx = 2 * (1 - t) * (p.x - pIn.x) + 2 * t * (pOut.x - p.x);
-        const dy = 2 * (1 - t) * (p.y - pIn.y) + 2 * t * (pOut.y - p.y);
-        const l = Math.hypot(dx, dy) || 1;
-        raw.push({ x, y, nx: dy / l, ny: -dx / l });
-      }
-      const qIn = { x: q.x - tx * radii[(i + 1) % 4], y: q.y - ty * radii[(i + 1) % 4] };
-      for (let k = 0; k < samplesPerEdge; k += 1) {
-        const t = k / samplesPerEdge;
-        raw.push({
-          x: pOut.x + (qIn.x - pOut.x) * t,
-          y: pOut.y + (qIn.y - pOut.y) * t,
-          nx: ty,
-          ny: -tx,
-        });
-      }
-    }
-  }
-
-  const points: { x: number; y: number }[] = [];
-  for (let i = 0; i < raw.length; i += 1) {
-    const p = raw[i];
-    const u = (p.x - cx) / g.innerHalfW;
-    const v = (p.y - cy) / g.innerHalfH;
-    const disp = harmonicDisplacement(u, v, g.harmonics);
-    let x = p.x + p.nx * disp;
-    let y = p.y + p.ny * disp;
-    x = clamp(x, 0.25, g.width - 0.25);
-    y = clamp(y, 0.25, g.height - 0.25);
-    points.push({ x, y });
   }
   return points;
 }
 
-function closedCatmullRomPath(points: { x: number; y: number }[], precision = 2): string {
-  const n = points.length;
-  if (n < 3) return '';
-  let d = `M${fmtNum(points[0].x, precision)} ${fmtNum(points[0].y, precision)}`;
-  for (let i = 0; i < n; i += 1) {
-    const p0 = points[(i - 1 + n) % n];
-    const p1 = points[i];
-    const p2 = points[(i + 1) % n];
-    const p3 = points[(i + 2) % n];
-    const c1x = p1.x + (p2.x - p0.x) / 6;
-    const c1y = p1.y + (p2.y - p0.y) / 6;
-    const c2x = p2.x - (p3.x - p1.x) / 6;
-    const c2y = p2.y - (p3.y - p1.y) / 6;
-    d += `C${fmtNum(c1x, precision)} ${fmtNum(c1y, precision)} ${fmtNum(c2x, precision)} ${fmtNum(c2y, precision)} ${fmtNum(p2.x, precision)} ${fmtNum(p2.y, precision)}`;
+/** A closed path in tenths of a point: absolute start, then relative lines that cannot drift. */
+export function contourPath(points: [number, number][]): string {
+  const tenth = (n: number): string => (n / 10).toString();
+  let px = Math.round(points[0][0] * 10);
+  let py = Math.round(points[0][1] * 10);
+  let d = `M${tenth(px)} ${tenth(py)}l`;
+  for (let i = 1; i < points.length; i += 1) {
+    const x = Math.round(points[i][0] * 10);
+    const y = Math.round(points[i][1] * 10);
+    d += `${i > 1 ? ' ' : ''}${tenth(x - px)} ${tenth(y - py)}`;
+    px = x;
+    py = y;
   }
-  return `${d}Z`;
+  return `${d}z`;
+}
+
+/** The brush for a box: amplitude of the edge and reach of the projection, in points. */
+export function fieldBrush(width: number, height: number): { amp: number; reach: number } {
+  const m = Math.min(width, height);
+  return { amp: clamp(m * 0.028, 1.5, 4.8), reach: clamp(m * 0.11, 5, 22) };
+}
+
+// Far to near: [colour role, reach, looseness, opacity]. Every coat has a contour of its own, so no two edges coincide.
+type CoatRole = 'undercoat' | 'halo' | 'body';
+export type GroundCoat = { role: CoatRole; opacity: number; d: string };
+const PROJECTION: [CoatRole, number, number, number][] = [
+  ['undercoat', 0.95, 1.9, 0.08],
+  ['undercoat', 0.72, 1.7, 0.1],
+  ['undercoat', 0.52, 1.5, 0.13],
+  ['halo', 0.38, 1.4, 0.16],
+];
+const RIM: [CoatRole, number, number, number][] = [
+  ['body', 0.28, 1.7, 0.16],
+  ['body', 0.19, 1.5, 0.26],
+  ['body', 0.11, 1.3, 0.38],
+  ['body', 0.05, 1.15, 0.55],
+];
+
+/**
+ * A field for a box of `width` by `height` points: the coats, bottom first, in a drawing `bleed` points larger on every side.
+ * The body covers the box (except the worn corners); rim and projection lie outside it.
+ */
+export function rothkoGround(content: string, width: number, height: number, { identity }: { identity?: string } = {}) {
+  const w = Math.max(8, width);
+  const h = Math.max(8, height);
+  const seed = fieldSeed(content, identity);
+  const { amp, reach } = fieldBrush(w, h);
+  const bleed = Math.ceil(reach + amp * 4.4);
+  const step = clamp((w + h) / 200, 3.5, 9);
+  const around = (grow: number): number[] => [bleed - grow, bleed - grow, bleed + w + grow, bleed + h + grow];
+  const coats: GroundCoat[] = [];
+  const lay = (role: CoatRole, opacity: number, box: number[], opts: Omit<Brush, 'coat' | 'amp'>): number => coats.push({ role, opacity, d: contourPath(rothkoContour(seed, box, { coat: coats.length + 1, amp, ...opts })) });
+  for (const [role, far, loose, opacity] of PROJECTION) lay(role, opacity, around(reach * far), { loose, step: step * 1.6 });
+  for (const [role, far, loose, opacity] of RIM) lay(role, opacity, around(reach * far), { loose, step });
+  lay('body', 1, around(0), { step, keep: true });
+  // Two scumbled bands inside the body, in its own family's halo.
+  const rng = stream(seed, 0, 5, 0);
+  for (let i = 0; i < 2; i += 1) {
+    const top = h * (i === 0 ? 0.06 + rng() * 0.2 : 0.5 + rng() * 0.2);
+    const tall = h * (0.16 + rng() * 0.2);
+    const l = w * (0.03 + rng() * 0.12);
+    const r = w * (0.03 + rng() * 0.12);
+    for (const [inset, opacity] of [[0, 0.1], [Math.min(4, tall * 0.2), 0.12]]) {
+      lay('halo', opacity, [bleed + l + inset, bleed + top + inset, bleed + w - r - inset, bleed + top + tall - inset], { loose: 1.5, step: step * 1.6 });
+    }
+  }
+  return { seed, width: w, height: h, bleed, fullWidth: w + 2 * bleed, fullHeight: h + 2 * bleed, coats };
+}
+
+/** The contour of one mounted surface, asked by "<seed>|<width>x<height>" (members-ground.contract). */
+export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; coats: (GroundCoat & { id: number })[] };
+export function groundPaint(key: string): GroundPaint {
+  const at = key.lastIndexOf('|');
+  const seed = key.slice(0, at);
+  const [w, h] = key.slice(at + 1).split('x').map(Number);
+  const g = rothkoGround(seed, w || 8, h || 8);
+  return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, coats: g.coats.map((c, id) => ({ id, ...c })) };
 }
 
 /**
- * Generate the organic closed SVG path + feather filter definition for the field.
- * Exact port of frontend/src/lib/surface/geometry.js `generateRothkoFieldPath`.
+ * What an ordinary surface's projection is made of. Its body is the theme's own token (paper2, paper, accent), so the
+ * theme's text contrast stands; the undercoats are its paper with one accent or the other ground into it.
  */
-export function generateRothkoFieldPath(fieldSpec: any, options: { samplesPerEdge?: number; precision?: number } = {}) {
-  const g = resolveFieldGeometry(fieldSpec);
-  const samplesPerEdge = Math.max(4, Math.round(options.samplesPerEdge ?? 24));
-  const precision = options.precision ?? 2;
-  const points = traceBoundaryPoints(g, samplesPerEdge);
-  const path = closedCatmullRomPath(points, precision);
-  const irr = clamp(Number.isFinite(g.irregularity) ? g.irregularity : 0.5, 0, 1);
-  const filterScale = clamp(g.minDim / 220, 0.35, 1);
-  const blur = Math.max(0.2, (1.0 + 0.4 * irr) * filterScale);
-  const dispScale = clamp((1.8 + 1.2 * irr) * filterScale, 0.6, 4);
-  const digest = typeof g.digest === 'string' && g.digest ? g.digest.slice(0, 8) : 'field';
-  const seedNum = Number.isFinite(g.seed) ? (g.seed % 997) + 1 : 17;
-  const filterId = `${FEATHER_FILTER_PREFIX}${digest}`;
-  const filterDef =
-    `<filter id="${filterId}" x="-22%" y="-22%" width="144%" height="144%" color-interpolation-filters="sRGB">` +
-    `<feTurbulence type="fractalNoise" baseFrequency="0.022 0.26" numOctaves="3" seed="${seedNum}" result="bristle"/>` +
-    `<feDisplacementMap in="SourceGraphic" in2="bristle" scale="${fmtNum(dispScale, 2)}" xChannelSelector="R" yChannelSelector="G" result="dragged"/>` +
-    `<feGaussianBlur in="dragged" stdDeviation="${fmtNum(blur, 2)}"/></filter>`;
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${fmtNum(g.width, 2)}" height="${fmtNum(g.height, 2)}" ` +
-    `viewBox="0 0 ${fmtNum(g.width, 2)} ${fmtNum(g.height, 2)}"><defs>${filterDef}</defs>` +
-    `<path d="${path}" fill="#fff" filter="url(#${filterId})"/></svg>`;
-  return {
-    path,
-    d: path,
-    points,
-    filterId,
-    filterDef,
-    width: g.width,
-    height: g.height,
-    svg,
+export type GroundTones = { halo: string; glow: string; glowWarm: string; deep: string; deepWarm: string };
+export function groundTones(theme: FieldTheme): GroundTones {
+  const paper = themeRgb01(theme.paper || theme.paper2, '#3A070B');
+  const paper2 = themeRgb01(theme.paper2 || theme.paper, '#560D13');
+  const accent = themeRgb01(theme.accent || theme.accent2, '#27B2AA');
+  const accent2 = themeRgb01(theme.accent2 || theme.accent, '#E8C67D');
+  const mix = (a: Rgb01, b: Rgb01, t: number): string => {
+    const x = linearRgbToOklab(srgbToLinearRgb(a));
+    const y = linearRgbToOklab(srgbToLinearRgb(b));
+    return gamutMapOklch(oklabToOklch({ l: x.l + (y.l - x.l) * t, a: x.a + (y.a - x.a) * t, b: x.b + (y.b - x.b) * t })).hex;
   };
-}
-
-/**
- * The slightly expanded and offset undercoat boundary: the same content-addressed
- * organic shape nudged modestly by the undercoat's stored coat offset and grown outward
- * by a small fixed margin so its blurred halo stays inside the viewBox without clipping.
- */
-export function generateRothkoUndercoatPath(fieldSpec: any, options: { samplesPerEdge?: number; precision?: number } = {}): string {
-  const g = resolveFieldGeometry(fieldSpec);
-  const samplesPerEdge = Math.max(4, Math.round(options.samplesPerEdge ?? 24));
-  const precision = options.precision ?? 2;
-  const base = traceBoundaryPoints(g, samplesPerEdge);
-  const off = Array.isArray(g.coatOffsets) && g.coatOffsets[0] ? g.coatOffsets[0] : { dx: 0, dy: 0 };
-  const cx = g.width / 2;
-  const cy = g.height / 2;
-  const grow = 1.25;
-  const dx = clamp(Number(off.dx) || 0, -0.05, 0.05) * g.width * 0.025;
-  const dy = clamp(Number(off.dy) || 0, -0.05, 0.05) * g.height * 0.025;
-  const points = base.map((p) => ({
-    x: clamp(cx + (p.x - cx) * (1 + grow / Math.max(1, g.innerHalfW)) + dx, 0.5, g.width - 0.5),
-    y: clamp(cy + (p.y - cy) * (1 + grow / Math.max(1, g.innerHalfH)) + dy, 0.5, g.height - 0.5),
-  }));
-  return closedCatmullRomPath(points, precision);
-}
-
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
-function pct(value: number): string {
-  return `${Math.round(clamp(value, 8, 92))}%`;
+  return { halo: mix(paper2, paper, 0.5), glow: mix(paper, accent, 0.4), glowWarm: mix(paper, accent2, 0.4), deep: mix(paper, accent, 0.62), deepWarm: mix(paper, accent2, 0.62) };
 }
 
 /** A theme's colour, in any form themes.ts accepts (hex of 3, 4, 6 or 8 digits, rgb(), rgba()). */
@@ -1339,7 +1037,7 @@ function themeFieldGamut(theme: FieldTheme, identityKey: string): GamutSpec {
 }
 
 /** The paint of a source field: `fieldPaint(identity, content, theme)`. */
-export function fieldPaint(identity: string, content: string, theme: FieldTheme, idSalt = ''): FieldPaint {
+export function fieldPaint(identity: string, content: string, theme: FieldTheme): FieldPaint {
   const paper2 = themeRgb01(theme.paper2, '#3A070B');
   const isColorField = theme.fieldMode === 'color-field';
   const id = theme.id ?? '';
@@ -1353,61 +1051,20 @@ export function fieldPaint(identity: string, content: string, theme: FieldTheme,
   const identityKey = fieldIdentity(identity ?? '');
   const gamutSpec = isColorField ? selectIdentityGamut(identityKey, preset) : themeFieldGamut(theme, identityKey);
   const source = content ?? '';
-  // Aspect-matched viewBoxes: 640x220 for the State 1 preview card and 720x900 for the
-  // State 2 expanded field, so one viewBox unit is about one rendered pixel on both cards.
-  const spec = rothkoFieldParams(source, {
-    width: 640,
-    height: 220,
-    shape: 'rect',
-    irregularity: 0.65,
-    identityBytes: identityKey,
-  });
-  const tallSpec = rothkoFieldParams(source, {
-    width: 720,
-    height: 900,
-    shape: 'rect',
-    irregularity: 0.65,
-    identityBytes: identityKey,
-  });
   const inks = isColorField && darkRothko
     ? [hexToRgb01(IVORY), hexToRgb01(SAND)]
     : [themeRgb01(theme.fg, lightPaper ? '#1A1210' : IVORY)];
   const minRatio: number | number[] = isColorField && darkRothko ? [7.0, 4.5] : FIELD_MIN_CONTRAST;
   // The coats move away from the text on the side its paper already is, so a saturated text colour (red on black) is never chased. A theme's own
   // text clears 4.5:1 on paper2 (themes.ts), so a field that cannot be made readable is painted in paper2 itself.
-  const fit = fitGamutToInks(spec.digest, gamutSpec, inks, minRatio, relativeLuminance(paper2) < relativeLuminance(inks[0]) ? -1 : 1);
+  const fit = fitGamutToInks(sha256Hex(source), gamutSpec, inks, minRatio, relativeLuminance(paper2) < relativeLuminance(inks[0]) ? -1 : 1);
   const coat = (c: { hex: string }): string => (fit.passed ? c.hex : rgb01ToHex(paper2));
-  const traced = generateRothkoFieldPath(spec, { samplesPerEdge: 24, precision: 1 });
-  const tall = generateRothkoFieldPath(tallSpec, { samplesPerEdge: 24, precision: 1 });
-  const underPath = generateRothkoUndercoatPath(spec, { samplesPerEdge: 24, precision: 1 });
-  const tallUnderPath = generateRothkoUndercoatPath(tallSpec, { samplesPerEdge: 24, precision: 1 });
-  const token = sha256Hex(`${identityKey}|${source}${idSalt ? `|${idSalt}` : ''}`).slice(0, 8);
-  const offU = spec.coatOffsets[0];
-  const offH = spec.coatOffsets[2];
-  const band = spec.band;
-  const irr = spec.irregularity;
-  const filterScale = clamp(spec.minDim / 220, 0.35, 1);
   return {
-    path: traced.path,
-    tallPath: tall.path,
-    underPath,
-    tallUnderPath,
-    filterId: `rf-f-${token}`,
-    haloFilterId: `rf-h-${token}`,
-    washId: `rf-w-${token}`,
-    bloomId: `rf-b-${token}`,
-    seed: (spec.seed % 997) + 1,
-    dispScale: round2(clamp((1.8 + 1.2 * irr) * filterScale, 0.6, 4)),
-    blur: round2(Math.max(0.2, (1.0 + 0.4 * irr) * filterScale)),
-    haloBlur: round2(Math.max(0.3, (1.5 + 0.5 * irr) * filterScale)),
+    seed: sha256Hex(`${identityKey}|${source}`).slice(0, 16),
     undercoat: coat(fit.gamut.undercoat),
     body: coat(fit.gamut.body),
     halo: coat(fit.gamut.halo),
     band: coat(fit.gamut.band),
-    washCx: pct(36 + offH.dx * 100 + band.tilt * 10),
-    washCy: pct(28 + offH.dy * 100 + (band.center - 0.5) * 20),
-    bloomCx: pct(70 + offU.dx * 100),
-    bloomCy: pct(74 + offU.dy * 100),
   };
 }
 
@@ -1428,11 +1085,11 @@ export function fieldPaintForCite(key: string, docs: readonly FieldDocLike[] | n
       const c = d.cites.find((x: FieldCiteLike) => Boolean(x && x.anchor === anchor));
       if (c) {
         const id = c.kind === 'texture' ? (c.target || '') : (c.host || '');
-        return fieldPaint(id, c.quote || '', theme, key);
+        return fieldPaint(id, c.quote || '', theme);
       }
     }
   }
-  return fieldPaint(address || key, '', theme, key);
+  return fieldPaint(address || key, '', theme);
 }
 
 /** WCAG contrast of two colours, kept as a named export for callers and tests. */

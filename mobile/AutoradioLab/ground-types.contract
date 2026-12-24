@@ -1,0 +1,21 @@
+// A painted ground (rothko-field.ts `groundPaint`, `groundTones`): the coats of one surface at its own size, bottom first, in a
+// drawing `bleed` points larger than the surface on every side; and what an ordinary surface's projection is made of.
+shape GroundCoat
+  id: number
+  role: string
+  opacity: number
+  d: string
+shape GroundPaint
+  key: string
+  seed: string
+  bleed: number
+  fullWidth: number
+  fullHeight: number
+  warm: bool
+  coats: GroundCoat[]
+shape GroundTones
+  halo: string
+  glow: string
+  glowWarm: string
+  deep: string
+  deepWarm: string

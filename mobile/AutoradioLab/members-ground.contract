@@ -1,0 +1,11 @@
+// Members file (ground.contract): one contour per mounted surface, asked by "<seed>|<width>x<height>". A surface asks when it is laid out and when its size
+// changes; the newest asks are kept, so a long session does not grow without end. A surface whose contour was dropped asks again when it is next mounted or resized.
+use GroundPaint, GroundTones from "./ground-types.contract"
+
+members Autoradio
+  state groundKeys: string[] = []
+  action groundAsk(key: string)
+    if groundKeys.includes(key) == false
+      groundKeys = groundKeys.concat([key]).slice(0 - 300)
+  resource grounds = groundPaint(k) for k in groundKeys key=k as shape GroundPaint
+  resource tones = groundTones(th) as shape GroundTones else empty()

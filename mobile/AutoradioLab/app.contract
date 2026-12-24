@@ -46,6 +46,7 @@ component Autoradio
   members "./members-unfold.contract"         // unfolding transclusion: paper/story -> story/Texture in place (2026-12-21)
   members "./members-reading.contract"        // full-screen reading: a tap on content hides the bar (owner, 2026-12-21)
   members "./members-choirdesk.contract"      // Choir Desk (choir-desk.contract)
+  members "./members-ground.contract"          // the painted ground of every surface (ground.contract)
   members "./members-dock.contract"            // the App Dock's paints (app-dock.contract)
   members "./members-deskstage.contract"      // WIMP desk stage: wide-web windows, focus, tile and close (desk-stage.ts / desk-stage.contract)
   // ---- end of members ----
@@ -714,6 +715,9 @@ component Autoradio
     deskDragTo
     deskDragEnd
     dockPaints
+    grounds
+    groundAsk
+    tones
     barSized
     deskTiled
     deskMinimized
