@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Find the green pull-request run that already tested a main push's commit.
+"""Find the finished green run that already proves a main push's Go lanes.
 
-docs/design/ci-prove-once-2026-10-24.md. Also names a green push run of the exact commit on a lane/** branch (a lane that
-reached main unchanged: only that sha, never an ancestor, because a lane is a
-builder's mutable branch), and a green landing-candidate
-run (a push run on a land-verify/** branch, from the lander's verify-on-Actions mode) of
-the commit or one of its recent ancestors: that run tested the commit itself,
-not a merge, so it needs no base check. Prints `reuse_pr_run=<id>` (empty when
+docs/design/ci-prove-once-2026-10-24.md. In this order:
+  - a green pull-request run, or a green landing-candidate run (a push run on a
+    land-verify/** branch, from the lander's verify-on-Actions mode), of the
+    commit or of one of its last 50 ancestors, or a green push run on a lane/**
+    branch of the commit itself; a change since the tested commit must set none
+    of the classifier's go, ci and high_risk_race;
+  - failing those, a green push run (main, lane/** or land-verify/**) of one of
+    the last 20 ancestors, if every path changed since that ancestor is
+    docs-like (.github/scripts/ci-docs-like-paths) and sets none of those keys.
+Either way no run of the pushed commit, of the tested commit or of a commit
+between them may hold a failed required job; a cancelled or superseded run
+without one does not count against it. Prints `reuse_pr_run=<id>` (empty when
 nothing is provable) and a `reuse_note=...` line, appended to the file named by
 argv[1] when given, otherwise to stdout. Every failure, ambiguity or doubt
 prints an empty id: the caller then runs the tests. Exits non-zero only on a
@@ -66,6 +72,15 @@ SHA = re.compile(r"[0-9a-f]{40}")
 ANCESTORS = 50
 CANDIDATE_PREFIX = "land-verify/"
 LANE_PREFIX = "lane/"
+# How far the docs-like walk goes; each step is up to two API calls and more.
+DOCS_ANCESTORS = 20
+# The most commits between the tested one and the pushed one whose runs are read
+# for a failed job (one call each, and one for each run that is not plain green).
+WALKED_COMMITS = 30
+FAILED = ("failure", "timed_out")
+# The aggregate job runs even when a run is cancelled, and then reports failure
+# although nothing in it failed (run 51523723387).
+AGGREGATE = "Go Vet + Test + Build"
 
 
 def decide(repo, after):
@@ -97,8 +112,9 @@ def decide(repo, after):
     candidates = [r for r in pushed
                   if r.get("event") == "push" and isinstance(r.get("head_branch"), str)
                   and r["head_branch"].startswith(CANDIDATE_PREFIX) and len(r["head_branch"]) > len(CANDIDATE_PREFIX)]
-    # A lane push run counts only for AFTER itself (the exact commit): asked for by head_sha, so a busy main
-    # cannot push it out of a page. An ancestor tested on a lane is never extended over later commits.
+    # Under this first rule a lane push run counts only for AFTER itself (the exact commit): asked for by
+    # head_sha, so a busy main cannot push it out of a page. A lane run of an ancestor counts only under the
+    # docs-like rule (decide_docs_like).
     exact = gh_json(
         "repos/%s/actions/workflows/%s/runs?event=push&status=completed&head_sha=%s&per_page=100" % (repo, WORKFLOW, after)
     ).get("workflow_runs")
@@ -147,31 +163,32 @@ def decide(repo, after):
     # does for a docs-only push today).
     delta = "identical"
     if tested != after:
-        cmp = gh_json("repos/%s/compare/%s...%s" % (repo, tested, after))
-        delta = cmp.get("status")
-        files = cmp.get("files")
-        if delta != "ahead" or not isinstance(files, list) or len(files) >= 300 or cmp.get("ahead_by", 0) > 250:
-            raise NoReuse("cannot read the change from %s to %s (%s)" % (tested[:9], after[:9], delta))
-        names = []
-        for f in files:
-            if not isinstance(f.get("filename"), str):
-                raise NoReuse("compare file entry without a name")
-            names.append(f["filename"])
-            if f.get("previous_filename"):
-                names.append(f["previous_filename"])
-        classify = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "scripts", "ci-impact-classify")
-        try:
-            proc = subprocess.run([classify, "--sha", after], input="\n".join(names) + "\n",
-                                  capture_output=True, text=True, timeout=60,
-                                  env=dict(os.environ, CI_FORCE_ALL="false"))
-        except (OSError, subprocess.TimeoutExpired) as err:
-            raise NoReuse("classifier failed to run: %s" % err)
-        if proc.returncode != 0:
-            raise NoReuse("classifier failed: %s" % proc.stderr.strip()[:200])
-        plan = dict(l.split("=", 1) for l in proc.stdout.splitlines() if re.fullmatch(r"[a-z_]+=[a-z0-9-]*", l))
-        for key in ("go", "ci", "high_risk_race"):
-            if plan.get(key) != "false":
-                raise NoReuse("the change from %s to %s touches Go or CI paths (%s=%s)" % (tested[:9], after[:9], key, plan.get(key)))
+        delta, names = changed_since(repo, tested, after)
+        require_quiet(names, tested, after)
+    counts = require_jobs(repo, run_id)
+    return run_id, "run %s %s tested %s (base %s, %s); change to %s is %s with no Go or CI path; jobs: %s" % (
+        run_id, run.get("html_url", ""), tested[:9], base, status, after[:9], delta, counts), tested
+
+
+def changed_since(repo, tested, after):
+    """(status, every path changed from tested to after, renames by both names), or NoReuse."""
+    cmp = gh_json("repos/%s/compare/%s...%s" % (repo, tested, after))
+    status = cmp.get("status")
+    files = cmp.get("files")
+    if status != "ahead" or not isinstance(files, list) or len(files) >= 300 or cmp.get("ahead_by", 0) > 250:
+        raise NoReuse("cannot read the change from %s to %s (%s)" % (tested[:9], after[:9], status))
+    names = []
+    for f in files:
+        if not isinstance(f.get("filename"), str):
+            raise NoReuse("compare file entry without a name")
+        names.append(f["filename"])
+        if f.get("previous_filename"):
+            names.append(f["previous_filename"])
+    return status, names
+
+
+def require_jobs(repo, run_id):
+    """Every job the lanes `always` and `go` require ran and succeeded in the run, or NoReuse."""
     jobs = gh_json("repos/%s/actions/runs/%s/jobs?filter=latest&per_page=100" % (repo, run_id))
     listed = jobs.get("jobs")
     if not isinstance(listed, list) or jobs.get("total_count") != len(listed):
@@ -184,17 +201,150 @@ def decide(repo, after):
     problems = mod.check(rows, REUSE_LANES, [(j.get("name"), j.get("conclusion")) for j in listed if isinstance(j.get("name"), str)])
     if problems:
         raise NoReuse("run %s: %s" % (run_id, "; ".join(problems)))
-    counts = ["%d required jobs succeeded" % sum(1 for r in rows if r[0] in REUSE_LANES)]
-    return run_id, "run %s %s tested %s (base %s, %s); change to %s is %s with no Go or CI path; jobs: %s" % (
-        run_id, run.get("html_url", ""), tested[:9], base, status, after[:9], delta, "; ".join(counts))
+    return "%d required jobs succeeded" % sum(1 for r in rows if r[0] in REUSE_LANES)
+
+
+def require_quiet(names, tested, after):
+    """NoReuse unless the classifier reports go, ci and high_risk_race false for the change."""
+    classify = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "scripts", "ci-impact-classify")
+    try:
+        proc = subprocess.run([classify, "--sha", after], input="\n".join(names) + "\n",
+                              capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, CI_FORCE_ALL="false"))
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise NoReuse("classifier failed to run: %s" % err)
+    if proc.returncode != 0:
+        raise NoReuse("classifier failed: %s" % proc.stderr.strip()[:200])
+    plan = dict(l.split("=", 1) for l in proc.stdout.splitlines() if re.fullmatch(r"[a-z_]+=[a-z0-9-]*", l))
+    for key in ("go", "ci", "high_risk_race"):
+        if plan.get(key) != "false":
+            raise NoReuse("the change from %s to %s touches Go or CI paths (%s=%s)" % (tested[:9], after[:9], key, plan.get(key)))
+
+
+def require_no_red(repo, tested, after):
+    """NoReuse if a run of after, of tested or of a commit between them has a failed required job, or if
+    that cannot be read in full. The compare's commit list is the range, so merged side branches are in it."""
+    shas = [after]
+    if tested != after:
+        cmp = gh_json("repos/%s/compare/%s...%s" % (repo, tested, after))
+        commits = cmp.get("commits")
+        if cmp.get("status") != "ahead" or not isinstance(commits, list) or len(commits) != cmp.get("ahead_by"):
+            raise NoReuse("cannot list the commits from %s to %s" % (tested[:9], after[:9]))
+        if len(commits) > WALKED_COMMITS:
+            raise NoReuse("%d commits from %s to %s; more than %d are not read" % (len(commits), tested[:9], after[:9], WALKED_COMMITS))
+        shas = [tested] + [c.get("sha") for c in commits]
+        if after not in shas or not all(isinstance(x, str) and SHA.fullmatch(x) for x in shas):
+            raise NoReuse("the commit list from %s to %s is not usable" % (tested[:9], after[:9]))
+    mod = required_jobs()
+    try:
+        rows = mod.load()
+    except mod.Undecided as err:
+        raise NoReuse(str(err))
+
+    def required(name):
+        name = name.replace("(standard,", "(race,")
+        return any(name == n if kind == "exact" else name.startswith(n) for _, kind, _, n in rows)
+
+    for sha in shas:
+        answer = gh_json("repos/%s/actions/workflows/%s/runs?head_sha=%s&per_page=100" % (repo, WORKFLOW, sha))
+        runs = answer.get("workflow_runs")
+        if not isinstance(runs, list) or answer.get("total_count") != len(runs):
+            raise NoReuse("the run list of %s is incomplete" % sha[:9])
+        for run in runs:
+            run_id, conclusion = run.get("id"), run.get("conclusion")
+            if not isinstance(run_id, int):
+                raise NoReuse("a run of %s has no id" % sha[:9])
+            if run.get("status") == "completed" and conclusion == "success" and run.get("run_attempt") == 1:
+                continue
+            jobs = gh_json("repos/%s/actions/runs/%s/jobs?filter=all&per_page=100" % (repo, run_id))
+            listed = jobs.get("jobs")
+            if not isinstance(listed, list) or jobs.get("total_count") != len(listed):
+                raise NoReuse("run %s job list is incomplete" % run_id)
+            if conclusion == "failure" and not listed:
+                raise NoReuse("run %s failed and lists no job" % run_id)
+            for job in listed:
+                name = job.get("name")
+                if not isinstance(name, str):
+                    raise NoReuse("run %s has a job without a name" % run_id)
+                if job.get("conclusion") in FAILED and required(name) and not (name == AGGREGATE and conclusion == "cancelled"):
+                    raise NoReuse("run %s of %s: required job '%s' failed" % (run_id, sha[:9], name))
+
+
+def require_docs_like(names):
+    """NoReuse unless every name is docs-like by the file the plan's classifiers source."""
+    paths = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "scripts", "ci-docs-like-paths")
+    try:
+        proc = subprocess.run(
+            ["bash", "-c", 'source "$1" || exit 2; while IFS= read -r p; do is_docs_like_path "$p" || { printf "%s" "$p"; exit 1; }; done', "_", paths],
+            input="".join(n + "\n" for n in names), capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise NoReuse("the docs-like test failed to run: %s" % err)
+    if proc.returncode == 1 and proc.stdout:
+        raise NoReuse("%s is not docs-like" % proc.stdout)
+    if proc.returncode != 0 or any("\n" in n for n in names):
+        raise NoReuse("the docs-like test could not decide: %s" % proc.stderr.strip()[:200])
+
+
+def proof_branch(branch):
+    if not isinstance(branch, str):
+        return False
+    if branch == "main":
+        return True
+    if branch.startswith("lane/land-"):
+        return False
+    return any(branch.startswith(p) and len(branch) > len(p) for p in (LANE_PREFIX, CANDIDATE_PREFIX))
+
+
+def decide_docs_like(repo, after):
+    """The nearest ancestor with a fully green push run, across docs-like changes only."""
+    if not SHA.fullmatch(after or "") or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
+        raise NoReuse("AFTER or GH_REPO is not usable")
+    commits = gh_json("repos/%s/commits?sha=%s&per_page=%d" % (repo, after, ANCESTORS))
+    if not isinstance(commits, list) or not commits or commits[0].get("sha") != after:
+        raise NoReuse("could not list the ancestry of %s" % after[:9])
+    passed_over = []
+    for commit in commits[1:DOCS_ANCESTORS + 1]:
+        sha = commit.get("sha")
+        if not isinstance(sha, str) or not SHA.fullmatch(sha):
+            raise NoReuse("ancestry list holds a bad sha")
+        # A path that is not docs-like ends the walk: older ancestors are further still.
+        names = changed_since(repo, sha, after)[1]
+        require_docs_like(names)
+        require_quiet(names, sha, after)
+        runs = gh_json(
+            "repos/%s/actions/workflows/%s/runs?event=push&status=completed&head_sha=%s&per_page=100" % (repo, WORKFLOW, sha)
+        ).get("workflow_runs")
+        if not isinstance(runs, list):
+            raise NoReuse("no workflow_runs list in the ancestor answer")
+        for run in runs:
+            if not (run.get("event") == "push" and run.get("head_sha") == sha and run.get("status") == "completed"
+                    and run.get("conclusion") == "success" and proof_branch(run.get("head_branch"))
+                    and isinstance(run.get("id"), int)):
+                continue
+            try:
+                counts = require_jobs(repo, run["id"])
+            except NoReuse as why:
+                passed_over.append(str(why))
+                continue
+            return run["id"], "run %s %s tested %s (%s); every path changed to %s is docs-like; jobs: %s" % (
+                run["id"], run.get("html_url", ""), sha[:9], run["head_branch"], after[:9], counts), sha
+    raise NoReuse("no fully green run of an ancestor%s" % ("".join("; " + p for p in passed_over[:2])))
 
 
 def main(argv):
     if len(argv) > 2:
         print("usage: ci-find-green-pr-run [output-file]", file=sys.stderr)
         return 2
+    repo, after = os.environ.get("GH_REPO", ""), os.environ.get("AFTER", "")
     try:
-        run_id, note = decide(os.environ.get("GH_REPO", ""), os.environ.get("AFTER", ""))
+        try:
+            run_id, note, tested = decide(repo, after)
+        except NoReuse as first:
+            try:
+                run_id, note, tested = decide_docs_like(repo, after)
+            except NoReuse as second:
+                raise NoReuse("%s; docs-like rule: %s" % (first, second))
+        require_no_red(repo, tested, after)
         lines = ["reuse_pr_run=%s" % run_id, "reuse_note=%s" % note]
     except NoReuse as why:
         lines = ["reuse_pr_run=", "reuse_note=not reused: %s" % why]

@@ -46,14 +46,33 @@ with tempfile.TemporaryDirectory() as d:
 import json, os, sys
 s = json.load(open(os.environ["FAKE_GH"]))
 path = sys.argv[2]
+open(os.environ["FAKE_GH"] + ".log", "a").write(path + "\\n")
 if s.get("fail") and s["fail"] in path:
     sys.stderr.write("boom"); sys.exit(1)
-if "/jobs" in path: out = s["jobs"]
+if "/jobs" in path:
+    out = s.get("jobs_by_run", {}).get(path.split("/runs/")[1].split("/")[0], s["jobs"])
 elif "/commits?" in path: out = s["commits"]
 elif "/compare/" in path:
-    out = s["delta"] if path.split("/compare/")[1].startswith(s["tested"]) else s["compare"]
+    base = path.split("/compare/")[1].split("...")[0]
+    if "deltas" in s and base in s["deltas"]: out = s["deltas"][base]
+    else: out = s["delta"] if base == s["tested"] else s["compare"]
+    shas = [c.get("sha") for c in s["commits"]] if isinstance(s["commits"], list) else []
+    if isinstance(out, dict) and base in shas and out.get("status") == "ahead" and "commits" not in out:
+        walked = [{"sha": x} for x in reversed(shas[:shas.index(base)])]
+        out = dict(out, commits=walked)
+        if out.get("ahead_by", 0) <= 250: out["ahead_by"] = len(walked)
+elif "/runs?head_sha=" in path:
+    out = s.get("all_runs", [])
+    if isinstance(out, list):
+        want = path.split("head_sha=")[1].split("&")[0]
+        out = [r for r in out if r.get("head_sha") == want]
+        out = {"total_count": s.get("all_total", len(out)), "workflow_runs": out}
 elif "/runs?" in path and "status=completed" not in path: sys.exit(4)
-elif "/runs?" in path and "head_sha=" in path: out = s["exact_runs"]
+elif "/runs?" in path and "head_sha=" in path:
+    out = s["exact_runs"]
+    if isinstance(out, dict) and "workflow_runs" in out:
+        want = path.split("head_sha=")[1].split("&")[0]
+        out = {"workflow_runs": [r for r in out["workflow_runs"] if r.get("head_sha") == want]}
 elif "/runs?" in path and "event=push" in path: out = s["push_runs"]
 elif "/runs?" in path: out = s["runs"]
 else: sys.exit(3)
@@ -63,12 +82,13 @@ print(json.dumps(out))
     fake.chmod(0o755)
     cfg = d / "s.json"
 
-    def run(s, after=AFTER, repo=REPO):
+    def run(s, after=AFTER, repo=REPO, script="scripts/ci-find-green-pr-run"):
         cfg.write_text(json.dumps(s))
+        (d / "s.json.log").write_text("")
         env = dict(os.environ, GH_BIN=str(fake), FAKE_GH=str(cfg), AFTER=after, GH_REPO=repo)
         out = d / "out"
         out.write_text("")
-        r = subprocess.run(["python3", "-I", "scripts/ci-find-green-pr-run", str(out)],
+        r = subprocess.run(["python3", "-I", script, str(out)],
                            env=env, capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         lines = dict(l.split("=", 1) for l in out.read_text().splitlines())
@@ -205,10 +225,184 @@ print(json.dumps(out))
     none("lane run and a candidate of the same sha", scenario(runs={"workflow_runs": []}, exact_runs={"workflow_runs": [lane]}, push_runs={"workflow_runs": [cand]}))
     none("exact answer is garbage", scenario(exact_runs="garbage"))
     none("exact query fails", scenario(fail="head_sha="))
-    # an ancestor tested only on a lane is never extended over a docs-only delta
-    none("lane run of an ancestor", scenario(runs={"workflow_runs": []}, exact_runs={"workflow_runs": []},
-         push_runs={"workflow_runs": [dict(lane, head_sha=ANC)]}, tested=ANC, delta=docs))
-    none("lane run of an ancestor offered as exact", scenario(runs={"workflow_runs": []}, exact_runs={"workflow_runs": [dict(lane, head_sha=ANC)]}, tested=ANC, delta=docs))
+    # A finished, fully green push run (main, lane/**, land-verify/**) of an
+    # ancestor proves AFTER when every path changed since it is docs-like
+    # (.github/scripts/ci-docs-like-paths). Ways this can go wrong:
+    #   1. the ancestor's own main run skipped the Go jobs (it reused another
+    #      run), and counts as proof, or hides the run that did test it;
+    #   2. a missing, failed, cancelled, unfinished or partial run counts;
+    #   3. a path that is not docs-like changed since, and the run still counts
+    #      (a test, a weights script, the workflow, a rename out of Go, a
+    #      frontend file the Go classifier does not look at);
+    #   4. the change since cannot be read in full, and the run still counts;
+    #   5. a run of another branch, event or commit counts.
+    A1, A2, A3 = ("%040x" % i for i in (1, 2, 3))
+    def delta(*files, **over):
+        return dict({"status": "ahead", "ahead_by": len(files), "files": [{"filename": f} for f in files]}, **over)
+    d1 = delta("docs/a.md")
+    d2 = delta("docs/a.md", "docs/b.md")
+    d3 = delta("docs/a.md", "docs/b.md", "README.md", "skills/x/SKILL.md")
+    main_run = dict(lane, id=94, head_branch="main", head_sha=A3, html_url="https://example/runs/94")
+    lane_a3 = dict(lane, head_sha=A3)
+    def proven(runs, deltas=None, **kw):
+        return scenario(runs={"workflow_runs": []}, exact_runs={"workflow_runs": runs},
+                        deltas=deltas or {A1: d1, A2: d2, A3: d3}, **kw)
+    for label, one in (("lane", lane_a3), ("main", main_run), ("candidate", dict(cand, head_sha=A3))):
+        rid, note = run(proven([one]))
+        assert rid == str(one["id"]) and "docs-like" in note and A3[:9] in note, (label, rid, note)
+    # 1: the run of 2026-12-24 (51493232115): the code commit's main run reused
+    # its lane run, so only the lane run tested it.
+    skipped = {"total_count": len(skipped_go), "jobs": skipped_go}
+    rid, note = run(proven([main_run, lane_a3], jobs_by_run={"94": skipped}))
+    assert rid == "93", (rid, note)
+    none("only a run that skipped the Go jobs", proven([main_run], jobs_by_run={"94": skipped}))
+    # a docs commit's own skipped main run is passed over for the older proof
+    rid, note = run(proven([dict(main_run, id=95, head_sha=A1), lane_a3], jobs_by_run={"95": skipped}))
+    assert rid == "93", (rid, note)
+    # 2
+    none("no run at all", proven([]))
+    for label, over in (("failed", {"conclusion": "failure"}), ("cancelled", {"conclusion": "cancelled"}),
+                        ("unfinished", {"status": "in_progress", "conclusion": None})):
+        none("ancestor run " + label, proven([dict(lane_a3, **over)]))
+    partial = [j for j in jobs() if j["name"] != "Go Test (race, non-runtime shard 6)"]
+    none("ancestor run partial", proven([lane_a3], jobs={"total_count": len(partial), "jobs": partial}))
+    none("ancestor run job list truncated", proven([lane_a3], jobs={"total_count": 99, "jobs": jobs()}))
+    # 3
+    for bad in ("internal/store/x.go", "internal/store/x_test.go", "scripts/go-test-split-weights", "scripts/ci-find-green-pr-run",
+                ".github/workflows/ci.yml", "frontend/src/a.js", "go.mod", "skills/x/check/main.go", "internal/a/README.md"):
+        none("since the ancestor: " + bad, proven([lane_a3], {A1: d1, A2: d2, A3: delta("docs/a.md", bad)}))
+    none("rename out of go since the ancestor", proven([lane_a3], {A1: d1, A2: d2, A3: {"status": "ahead", "ahead_by": 1,
+         "files": [{"filename": "docs/x.md", "previous_filename": "internal/a/a.go"}]}}))
+    # the walk ends at the first ancestor with a code change since it
+    none("a code change nearer than the proof", proven([lane_a3], {A1: d1, A2: delta("internal/store/x.go"), A3: d3}))
+    # 4
+    for label, broken in (("diverged", dict(d3, status="diverged")), ("too many files", delta(*["docs/f%d.md" % i for i in range(300)])),
+                          ("too many commits", dict(d3, ahead_by=300)), ("no files", {"status": "ahead", "ahead_by": 1})):
+        none("delta " + label, proven([lane_a3], {A1: d1, A2: d2, A3: broken}))
+    none("delta compare fails", proven([lane_a3], fail="/compare/" + A3))
+    none("ancestor runs query fails", proven([lane_a3], fail="head_sha=" + A3))
+    none("ancestor jobs query fails", proven([lane_a3], fail="/jobs"))
+    # 5
+    for label, over in (("a transfer ref", {"head_branch": "lane/land-abc"}), ("another branch", {"head_branch": "feature/x"}),
+                        ("a pull_request event", {"event": "pull_request"}), ("a dispatch", {"event": "workflow_dispatch"})):
+        none("ancestor run of " + label, proven([dict(lane_a3, **over)]))
+    none("a run outside the ancestry", proven([dict(lane, head_sha="f" * 40)]))
+    # the walk is bounded however long the docs-only tail is
+    long = [{"sha": AFTER}] + [{"sha": "%040x" % i} for i in range(1, 50)]
+    none("a long docs tail with no run", proven([], {c["sha"]: d1 for c in long[1:]}, commits=long))
+    asked = [l for l in (d / "s.json.log").read_text().splitlines() if "head_sha=" in l]
+    assert len(asked) <= 1 + 20, len(asked)
+
+    # A red run vetoes reuse. Every completed or running run of the pushed
+    # commit, of the commit the proof tested and of every commit between them
+    # (the compare's own list, so a merged side branch is in it) is read; one
+    # required job that failed, in any attempt, and the tests run. A cancelled
+    # or superseded run without a failed job says nothing. Anything unreadable
+    # counts as red. Ways this can go wrong:
+    #   1. a red pushed commit is covered by a green ancestor;
+    #   2. a red commit between them is covered by the older proof;
+    #   3. a red sibling run of the proof commit, or an earlier red attempt of
+    #      a run that later passed, is not seen;
+    #   4. a cancelled run, or a job no lane requires, is taken for red;
+    #   5. a red standard-matrix shard is not matched by the race names;
+    #   6. a red commit on a merged side branch is not walked;
+    #   7. an unreadable or truncated answer passes;
+    #   8. a delta the classifier calls Go, CI or high-risk passes.
+    def red_run(sha, **over):
+        return dict({"id": 500, "head_sha": sha, "event": "push", "head_branch": "main", "status": "completed",
+                     "conclusion": "failure", "run_attempt": 1}, **over)
+    def job_list(**by_name):
+        j = [dict(x, conclusion=by_name.get(x["name"], x["conclusion"])) for x in jobs()]
+        return {"total_count": len(j), "jobs": j}
+    SHARD = "Go Test (race, non-runtime shard 2)"
+    CHECK = "Go Vet + Test + Build"
+    bad = job_list(**{SHARD: "failure", CHECK: "failure"})
+    def vetoed(run_, listed=bad, runs=None, **kw):
+        return proven(runs if runs is not None else [lane_a3], all_runs=[run_], jobs_by_run={str(run_["id"]): listed}, **kw)
+    must_block = []
+    for label, sha in (("a red pushed commit with a green ancestor", AFTER), ("a red commit in between", A2)):
+        rid, note = run(vetoed(red_run(sha)))
+        if rid != "":
+            must_block.append((label, rid))
+    assert not must_block, must_block
+    rid, note = run(vetoed(red_run(AFTER)))
+    assert "failed" in note and SHARD in note, note
+    none("a red sibling run of the proof commit", vetoed(red_run(A3)))
+    none("a red run of the pushed commit under the pull-request rule", scenario(all_runs=[red_run(AFTER)], jobs_by_run={"500": bad}))
+    none("an earlier red attempt", vetoed(red_run(A1, conclusion="success", run_attempt=2)))
+    none("a running run with a red job", vetoed(red_run(AFTER, status="in_progress", conclusion=None)))
+    none("a timed out job", vetoed(red_run(A1), job_list(**{SHARD: "timed_out"})))
+    none("a red required gate that is not a Go job", vetoed(red_run(A1), job_list(**{"Desk Protocol Lock": "failure"})))
+    none("a red standard shard", vetoed(red_run(A1), {"total_count": 1, "jobs": [{"name": "Go Test (standard, non-runtime shard 4)", "conclusion": "failure"}]}))
+    none("a cancelled run with a red shard", vetoed(red_run(A1, conclusion="cancelled"), bad))
+    for label, run_, listed in (
+        ("cancelled, nothing red", red_run(A1, conclusion="cancelled"), job_list(**{SHARD: "cancelled"})),
+        ("superseded: only the aggregate check is red", red_run(A1, conclusion="cancelled"), job_list(**{SHARD: "cancelled", CHECK: "failure"})),
+        ("a job no lane requires", red_run(A1), {"total_count": 2, "jobs": [{"name": "govulncheck (report only)", "conclusion": "failure"}, {"name": "Plan CI Lanes", "conclusion": "success"}]}),
+        ("a run still going", red_run(AFTER, status="in_progress", conclusion=None), job_list(**{SHARD: None})),
+    ):
+        rid, note = run(vetoed(run_, listed))
+        assert rid == "93", (label, rid, note)
+    rid, note = run(vetoed(red_run(A1, conclusion="success")))
+    assert rid == "93" and "/runs/500/jobs" not in (d / "s.json.log").read_text(), ("a green first attempt needs no job list", rid, note)
+    assert "filter=all" not in (d / "s.json.log").read_text()
+    run(vetoed(red_run(A1)))
+    assert "/runs/500/jobs?filter=all" in (d / "s.json.log").read_text()
+    # 7
+    none("the red-run query fails", proven([lane_a3], fail="/runs?head_sha="))
+    none("the red-run answer is garbage", proven([lane_a3], all_runs="garbage"))
+    none("the run list is truncated", proven([lane_a3], all_total=200))
+    none("a red run's job list is truncated", vetoed(red_run(A1), {"total_count": 40, "jobs": []}))
+    none("a failed run with no jobs", vetoed(red_run(A1), {"total_count": 0, "jobs": []}))
+    none("the range's commits are not all listed", proven([lane_a3], {A1: d1, A2: d2, A3: dict(d3, commits=[{"sha": AFTER}], ahead_by=3)}))
+    many = [{"sha": AFTER}] + [{"sha": "%040x" % i} for i in range(1, 50)]
+    none("a proof further back than the walk reads", scenario(commits=many, tested=many[40]["sha"], delta=delta("docs/a.md"),
+         runs={"workflow_runs": [dict(r, head_sha=many[40]["sha"])]}))
+    # 6: S is on a side branch merged in above the proof; the ancestry listing
+    # puts it after the proof, the compare's own commit list holds it.
+    S = "d" * 40
+    merged = dict(commits=[{"sha": AFTER}, {"sha": A1}, {"sha": A3}, {"sha": S}])
+    ranged = {A1: d1, A3: dict(d2, commits=[{"sha": S}, {"sha": A1}, {"sha": AFTER}], ahead_by=3)}
+    rid, note = run(proven([lane_a3], ranged, **merged))
+    assert rid == "93", (rid, note)
+    none("a red commit on a merged side branch", vetoed(red_run(S), deltas=ranged, **merged))
+    none("a side branch whose delta holds code", proven([dict(lane, head_sha=S)], {S: delta("internal/store/x.go")},
+         commits=[{"sha": AFTER}, {"sha": S}, {"sha": A3}]))
+
+    # What GitHub's compare lists (read from this repository's history on
+    # 2026-12-24): a mode-only change is "modified" with 0 changes; a file that
+    # became a symlink is "removed" and "added" under one name; a submodule
+    # pointer is "modified"; a deletion is "removed". The path decides.
+    def entries(*files):
+        return {"status": "ahead", "ahead_by": 1, "files": [{"filename": f, "status": st, "changes": n} for f, st, n in files]}
+    def at_a3(change):
+        return proven([lane_a3], {A1: d1, A2: d2, A3: change})
+    for label, change in (
+        ("a mode-only change of a script CI runs", entries(("scripts/go-test-runtime-shards", "modified", 0))),
+        ("a file turned symlink", entries(("internal/a/a.go", "removed", 1), ("internal/a/a.go", "added", 1))),
+        ("a submodule pointer", entries(("third_party/dep", "modified", 0))),
+        ("a deleted test", entries(("internal/a/a_test.go", "removed", 9))),
+    ):
+        none(label, at_a3(change))
+    for label, change in (
+        ("a mode-only change of a document", entries(("docs/a.md", "modified", 0))),
+        ("a deleted document", entries(("docs/a.md", "removed", 9))),
+    ):
+        rid, note = run(at_a3(change))
+        assert rid == "93", (label, rid, note)
+
+    # 8: no docs-like path sets these keys today, so a stand-in classifier says so.
+    import shutil
+    for key, value in (("go", "true"), ("ci", "true"), ("high_risk_race", "true"), ("go", "maybe")):
+        with tempfile.TemporaryDirectory() as copy:
+            shutil.copytree("scripts", copy + "/scripts", symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(".github", copy + "/.github")
+            stub = pathlib.Path(copy, ".github/scripts/ci-impact-classify")
+            plan = dict(go="false", ci="false", high_risk_race="false")
+            plan[key] = value
+            stub.write_text("#!/bin/sh\ncat >/dev/null\n" + "".join("echo %s=%s\n" % kv for kv in plan.items()))
+            rid, note = run(proven([lane_a3]), script=copy + "/scripts/ci-find-green-pr-run")
+            assert rid == "", (key, value, rid, note)
 
     # API failures at each call, garbage, a bad sha and a bad repo.
     for part in ("/runs?", "/compare/", "/jobs"):
