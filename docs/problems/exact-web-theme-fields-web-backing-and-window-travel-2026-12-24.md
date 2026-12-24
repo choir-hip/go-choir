@@ -64,6 +64,11 @@ for `vp.prefersReducedMotion`.
 
 ## Remaining error
 
+An installed theme whose text only just clears 4.5:1 on its paper, and whose
+`paper2` equals `paper` (`#007A00` on white), gets a field painted in `paper2`,
+which cannot be seen. No bundled theme does; before this change such a theme
+had the same flat colour.
+
 Not proved on a physical iPhone or iPad, nor deployed on staging. The iPad
 stutter was not reproduced on a Mac and its cause remains unproven; the
 device's Reduce Motion setting is unknown. Browser proof is Playwright WebKit

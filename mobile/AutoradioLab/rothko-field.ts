@@ -1,6 +1,6 @@
 // Expanding Rothko transclusion fields: the paint of a source field, in shared code (design 2026-12-23, section 4.4-4.5).
 // The canonical OKLCH tonal gamut, content-addressed `rothkoFieldParams` and organic Catmull-Rom field geometry are a
-// zero-dependency port of frontend/src/lib/surface/{digest,color,geometry,field-surface}.js so the Svelte surface and the
+// port of frontend/src/lib/surface/{digest,color,geometry,field-surface}.js so the Svelte surface and the
 // Exact surface pick the same single-tone family, the same organic boundary and the same OKLCH coats for the same
 // identity and content on web and iPhone (failure F3).
 //
