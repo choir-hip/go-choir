@@ -24,19 +24,39 @@ not traced.
 
 ## 2. Research marks its own outcome
 
-**Problem.** The Research-gap forecast learns from an outcome that Research
-itself decides, against rule 1 of the [learning engine](../learning-engine.md).
+**Problem.** The Research-gap forecast learned only from an outcome that
+Research itself decides. Rule 1 of the [learning engine](../learning-engine.md)
+was amended on 2026-12-09, not a flat prohibition: self-scoring is encouraged
+but is never sole authority, and the **difference** between the self-score
+and external scores is the key signal. The defect here was that Research's
+self-score stood alone as authority over the posterior that fed the next
+forecast and the track record both desks read, not that Research scored
+itself.
 
 **Evidence.** `recordResearchOutcome`
 (`internal/agentcore/research_gap_learning.go`) records `supported` and
-success when Research's own packet holds at least one claim. The result feeds
-the next forecast and the track record shown to Texture and Research.
+success when Research's own packet holds at least one claim. The result fed
+the next forecast and the track record shown to Texture and Research; no
+other outcome entered the fold.
 
-**Belief.** The posterior measures whether Research reported something, not
+**Belief.** The posterior measured whether Research reported something, not
 whether the story used it. A better witness is Texture's next committed
 revision: does it cite a source this packet brought?
 
-**Remaining error.** The live agreement between the two measures is unmeasured.
+**Fixed by this change (2026-12-23).**
+[the entry](../changes/2026-12-23-research-casts-scored-by-texture-citations.md)
+keeps the self-score record for history and adds an external outcome
+LearningRecord settled at Texture's committed revision from the stored Report
+packets and the revision's actual citations and source entities. The
+posterior (Probability, ExpectedQualityGain, Brier) and the track record use
+the external outcomes; the self-score stays visible beside them and the
+summary carries used/unused/pending and the two self-versus-external
+difference counts. Reports Texture has not read stay pending; old
+self-score-only records are not counted as externally settled.
+
+**Remaining error.** The live share of externally settled Casts marked used
+is unmeasured; claim `20261224T0438Z-paper-external-research-use-share`
+settles whether at least 30% of live Paper Casts are used by 2026-12-27.
 Citation by Texture is independent of Research but is not a reader outcome.
 
 ## 3. The most common cell failure cannot be read
@@ -66,7 +86,7 @@ wrong verb or argument from an ordinary Go mistake, with no cell source leaked.
    conflicting Research rules.
 3. Typed v2 builders and block edits.
 4. A private v2 note through the Texture custodian.
-5. Research outcomes scored by Texture's citations.
+5. Research outcomes scored by Texture's citations. (Fixed in the 2026-12-23 change; live use share open in claim `20261224T0438Z-paper-external-research-use-share`.)
 6. v2 story readers and publication, after 4.
 
 Starting beats is not needed for K24 S1 and waits.

@@ -292,6 +292,56 @@ func CitedCaptures(rev types.Revision) ([]string, error) {
 	return out, nil
 }
 
+// CitedSourceKeys returns the capture ids and URIs a revision's body
+// actually cites: the capture document of each Write Ref, and the target id,
+// capture_doc metadata and URI of every source entity a source_ref names
+// (a citation made before Write). Uncited entities are not listed.
+func CitedSourceKeys(rev types.Revision) (captures []string, uris []string, err error) {
+	doc, entities, err := Base(rev)
+	if err != nil {
+		return nil, nil, err
+	}
+	byID := make(map[string]texturedoc.SourceEntity, len(entities))
+	for _, e := range entities {
+		byID[e.SourceEntityID] = e
+	}
+	seenCap := map[string]bool{}
+	seenURI := map[string]bool{}
+	addCap := func(id string) {
+		id = strings.TrimSpace(id)
+		if id != "" && !seenCap[id] {
+			seenCap[id] = true
+			captures = append(captures, id)
+		}
+	}
+	addURI := func(uri string) {
+		uri = strings.TrimSpace(uri)
+		if uri != "" && !seenURI[uri] {
+			seenURI[uri] = true
+			uris = append(uris, uri)
+		}
+	}
+	for _, node := range sourceRefs(doc.Doc) {
+		if ref, ok := RefOf(node); ok {
+			addCap(ref.Doc)
+		}
+		eid := stringAttr(node, "source_entity_id")
+		if eid == "" {
+			continue
+		}
+		e, ok := byID[eid]
+		if !ok {
+			continue
+		}
+		addCap(e.Target.ID)
+		if raw, ok := e.Target.Metadata["capture_doc"].(string); ok {
+			addCap(raw)
+		}
+		addURI(e.Target.URI)
+	}
+	return captures, uris, nil
+}
+
 // ChecksFrom reads the citation checks a revision recorded.
 func ChecksFrom(rev types.Revision) []QuoteCheck {
 	var meta map[string]json.RawMessage

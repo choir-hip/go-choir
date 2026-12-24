@@ -149,7 +149,7 @@ func TestResearchGapLearningRecordsRunCallTelemetry(t *testing.T) {
 	}
 	var outcome *LearningRecord
 	for i := range recs {
-		if recs[i].Action == "cast_research" && recs[i].Stroke == types.LearningStrokeOutcome {
+		if recs[i].Action == "cast_research" && recs[i].Stroke == types.LearningStrokeOutcome && strings.HasPrefix(recs[i].DecisionID, "research-outcome:") {
 			outcome = &recs[i]
 		}
 	}

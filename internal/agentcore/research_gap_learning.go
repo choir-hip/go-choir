@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
@@ -240,6 +241,8 @@ func (rt *Runtime) recordResearchOutcome(ctx context.Context, ownerID, computerI
 	}
 	if err := rt.appendLearningRecord(ctx, ownerID, computerID, rec); err != nil {
 		log.Printf("research outcome story=%s run=%s: %v", doc, runID, err)
+	} else {
+		rt.recordResearchExternalPending(ctx, ownerID, computerID, doc, castID, parentID)
 	}
 }
 
@@ -259,15 +262,19 @@ func jsonNumber(v int) string {
 	return string(b)
 }
 
-// Research-gap posteriors: what this computer's settled Research Casts
-// delivered, folded with the router's learning records (learning_record.go),
-// so a new forecast and the two desks in the exchange start from evidence.
-// The unit is the Cast, not the Report: Research sends interim packets before
-// its final one, and those are one Cast's one outcome.
+// Research-gap posteriors: what this computer's Casts delivered, folded with
+// the router's learning records (learning_record.go), so a new forecast and
+// the two desks in the exchange start from evidence. The posterior and the
+// track record use the EXTERNAL outcome (Texture's committed revision cited a
+// source the Report brought and the story did not already cite); the self
+// score Research records when its Report commits stays visible beside it as
+// counts and the self-versus-external difference. The unit is the Cast, not
+// the Report: Research sends interim packets before its final one, and those
+// are one Cast's one outcome.
 
 // researchGapFold keeps rolling all-time totals and the most recent
-// routerLearningRecentLimit casts, so a later Report of one of them revises
-// its contribution instead of adding another.
+// routerLearningRecentLimit casts, so a later Report or Texture revision of
+// one of them revises its contribution instead of adding another.
 type researchGapFold struct {
 	totals researchGapTotals
 	casts  map[string]researchGapCast // by gap forecast record id
@@ -275,44 +282,115 @@ type researchGapFold struct {
 }
 
 type researchGapTotals struct {
-	total, supported, wasted int
-	newClaims, newOrigins    int
-	brierSum                 float64
-	brierN                   int
+	// External (Texture's committed citation) settled outcomes.
+	total, used, unused int
+	// Open Casts: a Report recorded, no external settlement yet.
+	pending int
+	// The key signal: where Research's self score and Texture's external
+	// outcome disagree on an externally settled Cast.
+	selfSupportedUnused int
+	selfUnsupportedUsed int
+	// Self-reported claims and origins beside the external outcome, summed
+	// only over externally settled Casts so old self-only history is not
+	// counted.
+	selfClaims, selfOrigins int
+	brierSum                float64
+	brierN                  int
 }
 
 type researchGapCast struct {
-	forecast           bool
-	p                  float64
-	settled, sourced   bool
-	newClaims, origins int
+	forecast      bool
+	p             float64
+	doc, castID   string
+	selfSettled   bool
+	selfSupported bool
+	selfClaims    int
+	selfOrigins   int
+	reportIDs     []string
+	extPending    bool
+	extSettled    bool
+	extUsed       bool
+}
+
+type researchExternalCandidate struct {
+	forecastRecordID string
+	doc, castID      string
+	reportIDs        []string
+	extSettled       bool // true: settled unused, may upgrade; false: pending
 }
 
 // apply adds (sign 1) or removes (sign -1) one cast's contribution.
 func (t *researchGapTotals) apply(c researchGapCast, sign int) {
-	if !c.settled {
-		return
+	if c.extSettled {
+		t.total += sign
+		y := 0.0
+		if c.extUsed {
+			t.used += sign
+			y = 1
+		} else {
+			t.unused += sign
+		}
+		if c.forecast {
+			t.brierSum += float64(sign) * (c.p - y) * (c.p - y)
+			t.brierN += sign
+		}
+		if c.selfSettled {
+			t.selfClaims += sign * c.selfClaims
+			t.selfOrigins += sign * c.selfOrigins
+			if c.selfSupported && !c.extUsed {
+				t.selfSupportedUnused += sign
+			}
+			if !c.selfSupported && c.extUsed {
+				t.selfUnsupportedUsed += sign
+			}
+		}
 	}
-	t.total += sign
-	t.newClaims += sign * c.newClaims
-	t.newOrigins += sign * c.origins
-	y := 0.0
-	if c.newClaims > 0 {
-		t.supported += sign
-		y = 1
-	} else if !c.sourced {
-		t.wasted += sign
+	if c.extPending && !c.extSettled {
+		t.pending += sign
 	}
-	if c.forecast {
-		t.brierSum += float64(sign) * (c.p - y) * (c.p - y)
-		t.brierN += sign
+}
+
+func storyDocOfResearchRecord(rec LearningRecord) string {
+	if rec.Outcome != nil {
+		if doc := strings.TrimSpace(rec.Outcome.StoryDoc); doc != "" {
+			return doc
+		}
 	}
+	return strings.TrimPrefix(strings.TrimSpace(rec.SubjectRef), "story:")
+}
+
+func castIDFromResearchGapDecision(decisionID, doc string) string {
+	prefix := "research-gap:" + strings.TrimSpace(doc) + ":"
+	decisionID = strings.TrimSpace(decisionID)
+	if strings.HasPrefix(decisionID, prefix) {
+		return strings.TrimSpace(strings.TrimPrefix(decisionID, prefix))
+	}
+	return ""
+}
+
+func castIDFromExternalDecision(decisionID, doc, verdict string) string {
+	prefix := "research-external-" + strings.TrimSpace(verdict) + ":" + strings.TrimSpace(doc) + ":"
+	decisionID = strings.TrimSpace(decisionID)
+	if strings.HasPrefix(decisionID, prefix) {
+		return strings.TrimSpace(strings.TrimPrefix(decisionID, prefix))
+	}
+	return ""
+}
+
+func reportRecordIDFromOutcomeDecision(decisionID, doc string) string {
+	prefix := "research-outcome:" + strings.TrimSpace(doc) + ":"
+	decisionID = strings.TrimSpace(decisionID)
+	if strings.HasPrefix(decisionID, prefix) {
+		return strings.TrimSpace(strings.TrimPrefix(decisionID, prefix))
+	}
+	return ""
 }
 
 func (f *researchGapFold) note(recordID string, rec LearningRecord) {
 	if rec.Action != "cast_research" {
 		return
 	}
+	external := isResearchExternalRecord(rec)
 	key := recordID
 	switch {
 	case rec.Stroke == types.LearningStrokeForecast && rec.Forecast != nil:
@@ -338,47 +416,123 @@ func (f *researchGapFold) note(recordID string, rec LearningRecord) {
 	f.totals.apply(c, -1)
 	if rec.Forecast != nil {
 		c.forecast, c.p = true, rec.Forecast.Probability
+		if c.doc == "" {
+			c.doc = storyDocOfResearchRecord(rec)
+		}
+		if c.castID == "" {
+			c.castID = castIDFromResearchGapDecision(rec.DecisionID, c.doc)
+		}
 	}
-	if out := rec.Outcome; out != nil {
-		c.settled = true
-		c.sourced = c.sourced || out.Verdict != "wasted"
+	switch {
+	case external:
+		switch rec.Outcome.Verdict {
+		case researchExternalPending:
+			c.extPending = true
+		case researchExternalUsed:
+			c.extSettled, c.extUsed = true, true
+		case researchExternalUnused:
+			c.extSettled, c.extUsed = true, false
+		}
+		if c.doc == "" {
+			c.doc = storyDocOfResearchRecord(rec)
+		}
+		if c.castID == "" {
+			c.castID = castIDFromExternalDecision(rec.DecisionID, c.doc, rec.Outcome.Verdict)
+		}
+	case rec.Outcome != nil:
+		c.selfSettled = true
+		c.selfSupported = rec.Outcome.Success
 		// A final packet may repeat its interims: the largest, never the sum.
-		c.newClaims = max(c.newClaims, out.NewClaims)
-		c.origins = max(c.origins, out.NewOrigins)
+		c.selfClaims = max(c.selfClaims, rec.Outcome.NewClaims)
+		c.selfOrigins = max(c.selfOrigins, rec.Outcome.NewOrigins)
+		if c.doc == "" {
+			c.doc = storyDocOfResearchRecord(rec)
+		}
+		if rid := reportRecordIDFromOutcomeDecision(rec.DecisionID, c.doc); rid != "" {
+			duplicate := false
+			for _, existing := range c.reportIDs {
+				if existing == rid {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				c.reportIDs = append(c.reportIDs, rid)
+			}
+		}
 	}
 	f.casts[key] = c
 	f.totals.apply(c, 1)
 }
 
+func (f *researchGapFold) externalCandidates(doc string) []researchExternalCandidate {
+	doc = strings.TrimSpace(doc)
+	var out []researchExternalCandidate
+	for key, c := range f.casts {
+		if c.doc != doc || c.castID == "" || len(c.reportIDs) == 0 {
+			continue
+		}
+		if !c.extPending && !c.extSettled {
+			continue
+		}
+		if c.extSettled && c.extUsed {
+			continue
+		}
+		out = append(out, researchExternalCandidate{
+			forecastRecordID: key,
+			doc:              c.doc,
+			castID:           c.castID,
+			reportIDs:        append([]string(nil), c.reportIDs...),
+			extSettled:       c.extSettled,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].forecastRecordID < out[j].forecastRecordID })
+	return out
+}
+
 // ResearchGapPosteriorSummary is the computer's Research record: counts and
-// rates only, no text of any gap, claim or source.
+// rates only, no text of any gap, claim or source. The posterior is over the
+// EXTERNAL outcomes (Texture's committed revision cited a source the Report
+// brought and the story did not already cite). Total, Supported and Wasted
+// count externally settled Casts (Supported means used, Wasted means unused;
+// old self-score-only records are counted in neither). TotalNewClaims and
+// TotalNewOrigins are Research's self-reported totals beside the external
+// score, over the externally settled Casts only. Used, Unused and Pending are
+// the external counts, and SelfSupportedUnused / SelfUnsupportedUsed are the
+// difference between Research's self score and Texture's external outcome.
 type ResearchGapPosteriorSummary struct {
 	Total           int `json:"total"`
 	Supported       int `json:"supported"`
 	Wasted          int `json:"wasted"`
 	TotalNewClaims  int `json:"total_new_claims"`
 	TotalNewOrigins int `json:"total_new_origins"`
-	// Probability is the Beta(2,2) posterior that a Cast delivers a
-	// supported claim.
+	// Probability is the Beta(2,2) posterior that a Cast brings a source a
+	// Texture revision then cites (used / externally settled).
 	Probability float64 `json:"probability"`
 	// ExpectedQualityGain is the same posterior over how much a Cast
-	// delivered: a supported Cast is worth a half, plus a quarter for up to
-	// two new claims and a quarter for an independent origin.
+	// delivered: a used Cast is worth 0.75 (half for a delivered source plus
+	// a quarter for the independent origin it added); an unused Cast is zero.
 	ExpectedQualityGain float64 `json:"expected_quality_gain"`
-	// BrierScore is the mean squared error of the forecasts that have
-	// settled; -1 when none has.
-	BrierScore float64 `json:"brier_score"`
+	// BrierScore is the mean squared error of the forecasts against the
+	// external outcomes that have settled; -1 when none has.
+	BrierScore          float64 `json:"brier_score"`
+	Used                int     `json:"used"`
+	Unused              int     `json:"unused"`
+	Pending             int     `json:"pending"`
+	SelfSupportedUnused int     `json:"self_supported_unused"`
+	SelfUnsupportedUsed int     `json:"self_unsupported_used"`
 }
 
 func (t researchGapTotals) summary() ResearchGapPosteriorSummary {
-	s := float64(t.supported)
-	depth := 0.5*s + 0.25*min(float64(t.newClaims)/2, s) + 0.25*min(float64(t.newOrigins), s)
+	used := float64(t.used)
 	out := ResearchGapPosteriorSummary{
-		Total: t.total, Supported: t.supported, Wasted: t.wasted,
-		TotalNewClaims: t.newClaims, TotalNewOrigins: t.newOrigins,
-		Probability:         (2 + s) / float64(4+t.total),
-		ExpectedQualityGain: (2 + depth) / float64(4+t.total),
+		Total: t.total, Supported: t.used, Wasted: t.unused,
+		TotalNewClaims: t.selfClaims, TotalNewOrigins: t.selfOrigins,
+		Probability:         (2 + used) / float64(4+t.total),
+		ExpectedQualityGain: (2 + 0.75*used) / float64(4+t.total),
 		BrierScore:          -1,
+		Used:                t.used, Unused: t.unused, Pending: t.pending,
+		SelfSupportedUnused: t.selfSupportedUnused, SelfUnsupportedUsed: t.selfUnsupportedUsed,
 	}
 	if t.brierN > 0 {
 		out.BrierScore = t.brierSum / float64(t.brierN)
@@ -400,23 +554,29 @@ func (rt *Runtime) researchGapPosteriors(ctx context.Context, ownerID, computerI
 const researchTrackRecordHeader = "Research track record:"
 
 // researchTrackRecordText is the note a desk reads; "" for a desk outside the
-// Texture and Research exchange and on a computer with no settled cast.
+// Texture and Research exchange and on a computer with no settled or pending
+// cast. It speaks in external counts (a settled Cast whose Report source the
+// story then cited, an unused one, or one pending Texture's revision) and
+// shows Research's self-versus-external difference, with no gap, claim or
+// source text.
 func researchTrackRecordText(desk string, s ResearchGapPosteriorSummary) string {
-	if s.Total == 0 {
+	if s.Total == 0 && s.Pending == 0 {
 		return ""
 	}
-	hit := fmt.Sprintf("%d/%d (%d wasted: no claims and no sources)", s.Supported, s.Total, s.Wasted)
+	hit := fmt.Sprintf("settled casts brought a source the story then cited in %d/%d (used=%d, unused=%d; %d pending)",
+		s.Used, s.Total, s.Used, s.Unused, s.Pending)
+	difference := fmt.Sprintf("Research's self score called %d supported casts that the story did not use, and called %d casts unsupported that the story did use",
+		s.SelfSupportedUnused, s.SelfUnsupportedUsed)
 	var guidance string
 	switch desk {
 	case deskmanifest.DocumentCustodianName():
-		guidance = "Cast Research only for a concrete unresolved gap; settled casts produced supported claims in " + hit + "."
+		guidance = "On this computer, " + hit + ". Cast Research only for a concrete unresolved gap. " + difference + "."
 	case deskmanifest.ResearcherName():
-		guidance = "Settled Research casts delivered supported claims in " + hit + "; verify claims against independent sources before returning."
+		guidance = "On this computer, " + hit + " for the whole exchange. " + difference + "; verify claims against independent sources before returning."
 	default:
 		return ""
 	}
-	n := float64(s.Total)
-	return fmt.Sprintf("%s\nPer settled cast on this computer: %.2f new claims, %.2f new independent origins.", guidance, float64(s.TotalNewClaims)/n, float64(s.TotalNewOrigins)/n)
+	return guidance
 }
 
 // researchTrackRecordInjector appends the note as a user turn after the

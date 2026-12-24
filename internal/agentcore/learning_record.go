@@ -225,6 +225,44 @@ type routerLearningSnapshot struct {
 	research researchGapTotals
 }
 
+// routerLearningEntryLocked returns the cached fold for (owner, computer),
+// cold-loading both silent system inboxes once. The caller holds c.mu.
+func (rt *Runtime) routerLearningEntryLocked(ctx context.Context, ownerID, computerID string) (*routerLearningFold, error) {
+	key := routerLearningKey(ownerID, computerID)
+	c := &rt.routerLearning
+	entry := c.entries[key]
+	if entry != nil {
+		return entry, nil
+	}
+	if c.entries == nil {
+		c.entries = make(map[string]*routerLearningFold)
+	}
+	entry = newRouterLearningFold()
+	ctx, cancel := context.WithTimeout(ctx, routerLearningLoadTimeout)
+	defer cancel()
+	recs, err := rt.listLearningInboxRecords(ctx, ownerID, computerID, "learning", learningInbox(ownerID))
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range recs {
+		if rec.Learning != nil {
+			entry.noteRecord(rec.RecordID, *rec.Learning)
+		}
+	}
+	attemptRecs, err := rt.listLearningInboxRecords(ctx, ownerID, computerID, "corroboration", corroborationInbox(ownerID))
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range attemptRecs {
+		if rec.Corroboration != nil {
+			entry.noteAttempt(rec.RecordID, *rec.Corroboration)
+		}
+	}
+	c.entries[key] = entry
+	c.coldLoads++
+	return entry, nil
+}
+
 // routerLearningSnapshot returns the cached posterior summary counts (scalar
 // copy) plus bounded recent records and attempts.
 func (rt *Runtime) routerLearningSnapshot(ctx context.Context, ownerID, computerID string) (routerLearningSnapshot, error) {
@@ -232,38 +270,12 @@ func (rt *Runtime) routerLearningSnapshot(ctx context.Context, ownerID, computer
 		return routerLearningSnapshot{}, fmt.Errorf("learning records: runtime store unavailable")
 	}
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
-	key := routerLearningKey(ownerID, computerID)
 	c := &rt.routerLearning
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry := c.entries[key]
-	if entry == nil {
-		if c.entries == nil {
-			c.entries = make(map[string]*routerLearningFold)
-		}
-		entry = newRouterLearningFold()
-		ctx, cancel := context.WithTimeout(ctx, routerLearningLoadTimeout)
-		defer cancel()
-		recs, err := rt.listLearningInboxRecords(ctx, ownerID, computerID, "learning", learningInbox(ownerID))
-		if err != nil {
-			return routerLearningSnapshot{}, err
-		}
-		for _, rec := range recs {
-			if rec.Learning != nil {
-				entry.noteRecord(rec.RecordID, *rec.Learning)
-			}
-		}
-		attemptRecs, err := rt.listLearningInboxRecords(ctx, ownerID, computerID, "corroboration", corroborationInbox(ownerID))
-		if err != nil {
-			return routerLearningSnapshot{}, err
-		}
-		for _, rec := range attemptRecs {
-			if rec.Corroboration != nil {
-				entry.noteAttempt(rec.RecordID, *rec.Corroboration)
-			}
-		}
-		c.entries[key] = entry
-		c.coldLoads++
+	entry, err := rt.routerLearningEntryLocked(ctx, ownerID, computerID)
+	if err != nil {
+		return routerLearningSnapshot{}, err
 	}
 	return routerLearningSnapshot{
 		counts:   entry.counts,

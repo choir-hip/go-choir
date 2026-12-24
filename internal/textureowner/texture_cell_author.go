@@ -465,6 +465,15 @@ func (h *Handler) commitTextureWrite(ctx context.Context, rec *types.RunRecord, 
 	h.emitTextureDocumentRevisionEventForRun(ctx, rec, stored)
 	completed, _ := json.Marshal(map[string]string{"doc_id": doc.DocID, "revision_id": stored.RevisionID, "loop_id": rec.RunID})
 	h.emitTextureAgentEvent(ctx, rec, types.EventTextureAgentRevisionCompleted, events.CauseToolExecution, completed)
+	// Texture's committed revision is the external witness for an open
+	// Research Cast: did it cite a new source the stored Report brought?
+	// After the commit, from committed data; a learning failure is logged
+	// and never fails or delays the commit beyond bounded reads.
+	if h.Core != nil && strings.TrimSpace(stored.RevisionID) != "" {
+		if err := h.Core.SettleResearchOutcomeForTextureRevision(context.WithoutCancel(ctx), rec.OwnerID, computerID, stored); err != nil {
+			log.Printf("texture commit: research external outcome %s revision %s: %v", stored.DocID, stored.RevisionID, err)
+		}
+	}
 	// A live Texture write records its multi-horizon prominence forecasts in
 	// the world machine before auto-publish reads the revision, so the
 	// published manifest and the revision response carry the normalized
