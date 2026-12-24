@@ -56,3 +56,5 @@ prompt; the old overlay test expectations.
 Undo: revert the commit.
 
 After review (Claude Sonnet 5.6, CLEAR): Management's import and bare-expression notes were not duplicates and are back, as is the statement that an early final Report is refused. A computer whose owner overrides the research prompt no longer gets the graph-first and stop rules from the overlay.
+
+After the second review: Management no longer reads that a story it opens "asks the owner" at publication. Work marked publish-auto never does; it is refused when the disclosure rule does not clear it (`publishAutoWork`, `internal/agentcore/disclosure_gate.go`). The two lists of what it may do with an unrouted capture now agree.

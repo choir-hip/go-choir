@@ -201,7 +201,7 @@ func TestManagementSurfaceListsIntakeFunctionsOnlyWhenOn(t *testing.T) {
 		}
 	}
 	// The block renders as one bullet of the Living stories list.
-	if !strings.Contains(on, "its publication asks the owner.\n- Intake labels:") {
+	if !strings.Contains(on, "its publication may be refused.\n- Intake labels:") {
 		t.Fatalf("the intake bullet is not rendered in the surface list:\n%s", on)
 	}
 }
