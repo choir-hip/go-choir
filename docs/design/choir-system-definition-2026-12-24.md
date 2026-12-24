@@ -68,6 +68,55 @@ built on with other people.
 - **Collaboration** is the value hinge: the move from content consumption to
   production. Responses are textures in the same author/texture graph.
 
+### 1.3 Trust is the Autocapital primitive
+
+Owner direction (2026-12-24): the fourth stroke of the learning engine, **trust**,
+is the Autocapital primitive. We allocate credit for transcluded sources and
+for providing inference; trust credits should also apply to internal desks as
+an economy of compute, so desks are compute-efficient while improving quality.
+
+The seam already exists in part: [learning-engine.md](../learning-engine.md) §4
+defines trust as what is given ahead of the outcome (relational: who, whom, for
+what; it decides compression, forecast weight, audit and authority);
+[autocapital-compute-credits-and-source-matching-2026-12-20.md](autocapital-compute-credits-and-source-matching-2026-12-20.md)
+§5.5 already weights the source pool by `CorpusReputation` (K9 settled-outcome
+trust), and Autocapital runs the four strokes on contributor workers (trust =
+audit rate and hold).
+
+The generalisation and its constraints:
+
+- **Keep trust and credits distinct.** Trust is a relational prediction and
+  grant of authority ahead of the outcome; credits are a scalar ledger of
+  verified contribution and spend. Trust **allocates** credits and autonomy;
+  trust is not itself spendable currency.
+- **External credits** (source-match pool, verified inference work) belong to
+  the Autocapital ledger: measured, independently verified, never money in
+  beta.
+- **Internal desk budgets** are non-transferable compute accounting (model
+  calls, search, VM time) allocated by earned trust and stakes, recorded per
+  outcome, and never convertible to external credits (no self-dealing or
+  arbitrage). Scores, lessons and trust attach to the desk and task class, not
+  to a model or a computer.
+- **Quality is settled externally** (requester criteria or the world outcome;
+  calibrated forecasts, publication acceptance, story quality), never
+  self-scored. Efficiency is **settled quality gained per credit spent**, not
+  fewer calls for their own sake.
+- **The desk's compute-vs-quality choice is a forecast.** Before work a desk
+  declares planned spend and expected quality/reliability (with stop
+  conditions); after the outcome both calibration and reliability are scored,
+  and trust sets the next budget and autonomy. Accurate "worth spending more"
+  calls earn headroom; optimistic overspend loses trust; cheap equal quality
+  builds trust. Keep an explicit exploration share (owner/management
+  authorised) so pure efficiency-maximising does not starve learning the
+  frontier.
+- **Guardrails.** Use diminishing/clamped trust influence (Autocapital already
+  clamps `rep`), quality-per-credit rather than volume, and the independence
+  rules (origin, ownership groups, self-citation excluded) so a desk
+  transcluding sources cannot award itself source credit and trusted desks do
+  not compound without bound. Internal budgets are an economy of earned
+  allocation and observability, not the forbidden arbitrary per-call rate cap:
+  if calls are too many, fix the caller or earn the budget.
+
 ## 2. Actors and inference placement
 
 Owner decisions (2026-12-24):
@@ -195,6 +244,11 @@ chat. Do not model Level 3 as or force it into a conversational UI.
   addressable author/entity id and no external-author kind. Opinion pieces
   already parse `responds_to`/`parents` metadata, which is the seed for
   response textures.
+- Own-story transclusion is not yet wired: no published story cites an own
+  Choir story (0 of ~89,600 published source entities; Texture cannot capture
+  an own page), so the reader's nested live Texture field never fires. See
+  [no-published-story-cites-an-own-choir-story-2026-12-24.md](../problems/no-published-story-cites-an-own-choir-story-2026-12-24.md)
+  and `lane/story-transclusion`.
 
 ### 4.3 Docs as Exact Textures and the Choir Desk RLM
 
@@ -229,6 +283,35 @@ Not built; the current Exact Web/AutoradioLab work is owned by the parity
 orchestrator's lanes. This belongs in the design-system/Exact Web
 implementation queue after the Rothko field redesign.
 
+## 5.1 Rothko fields: paint tiers and the veil (owner direction, 2026-12-24)
+
+Owner feedback on the field redesign screenshots:
+
+- The ragged field borders look good, but the **interior must be mottled
+  brushes, Rothko-esque** across the whole rectangle: overlapping translucent
+  painterly strokes with bristle marks and dry patches, undercolour breathing
+  through. A flat-colour interior is not the full-fidelity field.
+- **Progressive paint tiers** by available resources:
+  - **T2 full resources** — brushed mottled interior (design: one painted-stroke
+    texture, recoloured per theme, each field showing its own part of it; no
+    WebGL and no repaint on scroll; strength middle by default, solver lowers
+    it where small text would lose contrast; design agreed by both models and
+    measured before landing).
+  - **T1 low resources** — today's flat interior with ragged translucent edges
+    (the `mv.png` version). This is the floor shown in the running landing
+    (`mv.png` style), not the default when resources permit.
+  - **T0 print / e-ink** — flat.
+- **Translucent fields ("veil")**: a field over other content lets the page
+  show through the paint, more at the ragged edge and less under the words so
+  text stays readable. It is thinner paint, not a blur effect. Weak devices,
+  reduced-transparency requests or e-ink fall back to the same opaque field.
+- **All rects/rounded rects are Rothko fields on every platform and theme**,
+  including the native iPhone/Android Simplex menu, reader sheets, bottom bar
+  and cards; native Liquid Glass and the last rounded plates are gone. The
+  Simplex menu uses Rothko fields on all platforms (owner, 2026-12-24).
+- The earlier "wavy flags" appearance was the low-resource contour; the
+  content-addressed painted-edge redesign and brushwork tiers replace it.
+
 ## 6. Where the documents live
 
 - This document is the single owner-direction/system definition for the
@@ -242,6 +325,8 @@ implementation queue after the Rothko field redesign.
   - [choir-desk-rlm-api-v0-2026-12-22.md](choir-desk-rlm-api-v0-2026-12-22.md) — Choir Desk v0 shapes/roadmap (general repo-desk pattern in §4.3).
   - [one-write-verb-for-exact-textures-2026-12-23.md](one-write-verb-for-exact-textures-2026-12-23.md) — one Write verb for Exact Textures (typed payloads extend this).
   - [owner-rulings-2026-12-09.md](owner-rulings-2026-12-09.md) — R80–R82 the three levels.
+  - [sdlc-pathway-2026-12-24.md](sdlc-pathway-2026-12-24.md) — staged process proposal (Paper throughput as top priority/evaluator not blocker, orchestrator ownership, docs workflow, landing cadence), not yet on `main`.
+  - [no-published-story-cites-an-own-choir-story-2026-12-24.md](../problems/no-published-story-cites-an-own-choir-story-2026-12-24.md) — open problem record for own-story transclusion (fix in `lane/story-transclusion`).
 - Update [docs/README.md](../README.md) pointer and the affected existing docs
   in the same change that this direction settles further. Each repo doc is
   itself intended to become an Exact Texture tracking GitHub (§4.3).
