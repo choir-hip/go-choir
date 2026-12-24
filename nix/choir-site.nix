@@ -506,6 +506,11 @@ in
         type = lib.types.listOf lib.types.str;
         description = "vmctl's environment after this module's site block (the host's own policy).";
       };
+      environmentBeforeShared = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "vmctl's environment entries placed just before this module's shared tail entry (Node B's memory and health settings, so Node B's unit stays byte-identical).";
+      };
     };
     serviceHardening = lib.mkOption {
       type = lib.types.attrs;
@@ -971,6 +976,16 @@ in
       # renders its own from choirHome.pressure, which node-b.nix takes from the
       # same derivation). Before the tail, so a host's own line still wins.
       ++ profileEnv
+      ++ cfg.vmctl.environmentBeforeShared
+      # Free page reporting (virtio balloon, never inflated): freed guest
+      # memory returns to the host while the guest runs. Applies at each
+      # computer's next cold boot. This is in the shared module so home and
+      # every site get it; before, only choir-home.nix set it and site VMs
+      # had no balloon. It sits before the host tail so a host's own line
+      # still wins; Node B's environmentBeforeShared keeps its evaluated unit
+      # byte-identical. Rollback: delete this line
+      # (docs/changes/2026-12-24-site-free-page-reporting.md).
+      ++ [ "VM_BALLOON_FREE_PAGE_REPORTING=1" ]
       ++ cfg.vmctl.environmentTail;
     };
   };
