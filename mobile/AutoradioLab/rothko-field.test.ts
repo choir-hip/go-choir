@@ -9,6 +9,8 @@
 //     4.5:1 under the worst-case grain endpoints; on Daylight and other color-field themes every coat clears fg 4.5:1;
 //     a theme without a field block paints the organic field in one tonal family from its own paper2, accent and accent2,
 //     stands out from paper and paper2 (body >= 1.45:1) and keeps fg >= 4.5:1 on every coat in light and dark.
+//  F4b an installed theme that writes a colour in any form themes.ts accepts (rgb(), 3, 4 or 8 digit hex) throws, or paints as if the colour were another.
+//  F4c text in a saturated colour (red on black) counts as dark ink, so the field moves toward it and the text is lost; or a fit that failed is painted anyway.
 //  F5 one rectangle carries a second contrasting hue: every coat stays within +-range.h of its single family base hue,
 //     neighbouring identities span all six tonal families, and the contract has no FieldBand or stripe bands.
 //  F6 one content byte does not change the organic boundary, or the boundary collapses to a sharp rectangle,
@@ -313,6 +315,28 @@ describe('F4 every single-tone family clears its contrast gates', () => {
           }
         }
       }
+    }
+  });
+
+  test('F4b every colour form a theme may use paints the same field as its six-digit hex', () => {
+    const base = { id: 'x', paper: '#F0F0F0', paper2: '#EEEEEE', fg: '#111111', accent: '#AA2211', accent2: '#771100', fieldMode: '' };
+    const want = fieldPaint('politico.com', 'q', base);
+    for (const t of [
+      { ...base, paper2: 'rgb(238,238,238)', fg: 'rgb(17 17 17)' }, { ...base, paper2: '#EEEEEEFF', fg: '#111F' },
+      { ...base, paper2: '#EEE', accent: 'rgba(170, 34, 17, 1)', accent2: '#771100FF' },
+    ]) {
+      expect(fieldPaint('politico.com', 'q', t)).toEqual(want);
+      expect(() => fieldPaint('politico.com', 'q', { ...t, fieldMode: 'color-field' })).not.toThrow();
+    }
+  });
+
+  test('F4c text a theme may use stays readable on every coat, whatever its hue', () => {
+    for (const fieldMode of ['', 'color-field']) for (const [paper, paper2, fg] of [
+      ['#000000', '#0A0A0A', '#FF5050'], ['#000000', '#0A0A0A', '#00A0A0'], ['#000000', '#000000', '#8080FF'], ['#FFFFFF', '#F4F4F4', '#C00000'],
+      ['#FFFFFF', '#FFFFFF', '#007A00'], ['#6A6A6A', '#707070', '#FFFFFF'], ['#808080', '#858585', '#000000'],
+    ]) for (const accent of ['#FF5050', '#27B2AA', '#FFFF00', '#2020FF']) for (const id of ['politico.com', 'reuters.com', 'apnews.com']) {
+      const p = fieldPaint(id, 'q', { id: 'x', paper, paper2, fg, accent, accent2: accent, fieldMode });
+      for (const c of paintColors(p)) expect(contrastRatio(c, hexToRgb01(fg))).toBeGreaterThanOrEqual(4.5);
     }
   });
 

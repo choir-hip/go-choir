@@ -559,7 +559,7 @@ describe('S19 short landscape work area vertical travel', () => {
   test('members-deskstage.contract mirrors the work-area-dependent minimum and short default height', () => {
     const desk = read('./members-deskstage.contract');
     expect(desk).toContain('fn deskMinH(vh: number): number = max(1, min(240, floor(deskAvailH(vh) * 2 / 3)))');
-    expect(desk).toContain('deskMinH(vh) < 240 ? min(round(deskAvailH(vh) * (deskIsReaderAddr(address) ? 0.86 : 0.68)), deskMinH(vh)) : round(deskAvailH(vh) * (deskIsReaderAddr(address) ? 0.86 : 0.68))');
+    expect(desk).toContain('min(round(deskAvailH(vh) * (deskIsReaderAddr(address) ? 0.86 : 0.68)), deskMinH(vh) + 2 * max(0, deskAvailH(vh) - 360))');
   });
 });
 

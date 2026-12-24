@@ -93,8 +93,9 @@ export function isReaderWindowAddress(address: string): boolean {
 
 /** A smart cascaded initial geometry for the window at `index`, inside the viewport margins (min 320 x work-area minH).
  *  Reader and doc windows open at a comfortable content width (688 px, 86% of work-area height); other kinds keep 64% x 68%.
- *  On a short work area (minH < 240) the default height is capped at minH so a default window keeps at least a third of
- *  the work area of vertical travel; tall desktop and iPad frames are unchanged. */
+ *  On a short work area (up to SHORT_WORK_H) the default height is minH, so a default window keeps a third of the work area
+ *  as vertical travel; above it the cap rises 2 px per px, with no jump, and is gone by 421. Desktop and iPad frames are unchanged. */
+const SHORT_WORK_H = 360;
 export function defaultFrame(index: number, viewport: Viewport, address = ''): FrameGeometry {
   const a = workArea(viewport);
   const reader = isReaderWindowAddress(address);
@@ -102,7 +103,7 @@ export function defaultFrame(index: number, viewport: Viewport, address = ''): F
     ? clampNum(Math.min(READER_DEFAULT_W, a.availW), a.minW, a.maxW)
     : clampNum(Math.round(a.availW * 0.64), a.minW, a.maxW);
   const rawH = Math.round(a.availH * (reader ? 0.86 : 0.68));
-  const h = clampNum(a.minH < FRAME_MIN_H ? Math.min(rawH, a.minH) : rawH, a.minH, a.maxH);
+  const h = clampNum(Math.min(rawH, a.minH + 2 * Math.max(0, a.availH - SHORT_WORK_H)), a.minH, a.maxH);
   const spanX = Math.max(0, a.availW - w);
   const spanY = Math.max(0, a.availH - h);
   const step = 28;

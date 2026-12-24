@@ -55,9 +55,12 @@ for `vp.prefersReducedMotion`.
   lower the minimum height on short work areas: at 844x390 the default window
   is 174 px tall (min 174), giving 88 px vertical travel (a third of 262 is
   87.33 px); desktop and iPad keep 240 and their default frames.
-- `spine.contract` keeps the static default placeholder and derives the first
-  frame from `firstTheme(vp.prefersReducedMotion)` until the theme resource
-  answers.
+- `spine.contract` derives the first frame from
+  `firstTheme(vp.prefersReducedMotion)` until the theme resource first answers.
+- Found in review and fixed before landing: `pending()` is true on a refresh
+  too, so every theme change flashed the default theme; `fieldPaint` threw on
+  `rgb()` and 8-digit hex, which installed themes may use; saturated text on
+  black (`#FF5050`) got coats at 2.95:1.
 
 ## Remaining error
 

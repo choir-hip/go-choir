@@ -112,6 +112,12 @@ describe('L2b short work areas keep vertical travel', () => {
       expect(low.y + 40).toBeLessThanOrEqual(SHORT.height - FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
     }
   });
+  test('the default height grows smoothly with the work area: no jump where the minimum reaches 240', () => {
+    for (const address of ['radio:', 'pub:/pub/texture/story-a']) for (let height = 300; height < 1000; height++) {
+      const a = defaultFrame(0, { width: 1000, height }, address).h, b = defaultFrame(0, { width: 1000, height: height + 1 }, address).h;
+      expect(b - a).toBeGreaterThanOrEqual(0); expect(b - a).toBeLessThanOrEqual(3);
+    }
+  });
   test('a short work area lowers the minimum height by work area; tall desktop and iPad keep 240 and unchanged frames', () => {
     const shortTiny = clampFrame({ address: 'a', x: 12, y: 12, w: 300, h: 1, z: 0 }, SHORT);
     expect(shortTiny.h).toBe(Math.floor((workH(SHORT) * 2) / 3));
