@@ -24,6 +24,7 @@ use SurveyPage, SurveyPicker from "./onboarding-survey.contract"
 use ModelsFirstLines, ModelsVoiceOffer from "./models.contract"
 use LearnCard from "./learn.contract"
 use ModelsView from "./models-types.contract"
+use FieldWell, FieldGround from "./ground.contract"
 
 keyframes obBreathe
   from opacity=1 scale=1
@@ -75,17 +76,19 @@ component SignInScreen
             Btn(label="Sign in with a passkey", primary=true, wide=true)
           text "New here?" testId="signin-or" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="center"
           column width="100%"
-            input type="text" inputmode="email" autocapitalize="none" autocorrect="off" value=authEmail input=editAuthEmail submit=emailSubmit placeholder="Your email address" aria-label="Your email address" testId="signup-email" enterkeyhint="go" min-height=44
-              font-family=th.fontText font-size=17 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-              ::placeholder
-                color=th.muted
+            FieldWell(seed="signup-email", tone="card")
+              input type="text" inputmode="email" autocapitalize="none" autocorrect="off" value=authEmail input=editAuthEmail submit=emailSubmit placeholder="Your email address" aria-label="Your email address" testId="signup-email" width="100%" box-sizing="border-box" enterkeyhint="go" min-height=44
+                font-family=th.fontText font-size=17 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+                ::placeholder
+                  color=th.muted
           // A user name in the field (no "@"): a second field and Sign in. An address keeps the flow below exactly.
           if nameLogin
             column width="100%" gap=8
-              input type="password" value=namePass input=editNamePass submit=nameSignIn aria-label="Secret" testId="name-pass" autocomplete="current-password" enterkeyhint="go" min-height=44
-                font-family=th.fontText font-size=17 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-                ::placeholder
-                  color=th.muted
+              FieldWell(seed="name-pass", tone="card")
+                input type="password" value=namePass input=editNamePass submit=nameSignIn aria-label="Secret" testId="name-pass" width="100%" box-sizing="border-box" autocomplete="current-password" enterkeyhint="go" min-height=44
+                  font-family=th.fontText font-size=17 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+                  ::placeholder
+                    color=th.muted
             button press=nameSignIn testId="name-submit" appearance="none" width="100%"
               Btn(label="Sign in", primary=true, wide=true)
           if not nameLogin
@@ -93,10 +96,11 @@ component SignInScreen
             if siv.phase == "code"
               column width="100%" gap=8
                 text "We emailed you an 8-digit code. Type it here and tap Create account. If this email already has an account, no code will come: we emailed a recovery link instead. Open it on choir.news to add a passkey, then sign in here with the passkey." testId="signup-code-sent" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.muted
-                input type="text" value=authCode input=editAuthCode submit=createAccount placeholder="8-digit code" aria-label="8-digit code" testId="signup-code" enterkeyhint="go" min-height=44
-                  font-family=th.fontText font-size=17 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-                  ::placeholder
-                    color=th.muted
+                FieldWell(seed="signup-code", tone="card")
+                  input type="text" value=authCode input=editAuthCode submit=createAccount placeholder="8-digit code" aria-label="8-digit code" testId="signup-code" width="100%" box-sizing="border-box" enterkeyhint="go" min-height=44
+                    font-family=th.fontText font-size=17 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+                    ::placeholder
+                      color=th.muted
             // The one place a person agrees (owner, 2026-11-23): readable, above the button, in the page's own text colour. Tapping "Create account" is the agreement.
             text "By creating an account you confirm you are 16 or older and agree to the Privacy Policy and Terms. What you ask the radio is sent to outside AI companies, which during the beta may use it to train their models." testId="signup-consent" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.fg text-align="center"
             row gap=24 justify-content="center"
@@ -210,7 +214,9 @@ component TopicRowItem
       if kind != "yoursHead"
         row align-items="center" width="100%" min-height=rowH position="relative" testId=`ob-trow-${rowId}`
           animation=((sub and th.reducedMotion == false) ? "obReveal 220ms ease-out" : "none")
-          box position="absolute" inset=0 pointer-events="none" background-color=th.accent opacity=wash transition=`opacity ${th.motionFastMs}ms ease`
+          box position="absolute" inset=0 z-index=0 pointer-events="none" opacity=wash transition=`opacity ${th.motionFastMs}ms ease`
+            if selected
+              FieldGround(seed=label, body=th.accent, halo=th.accent, under=th.accent, underWarm=th.accent, live=true)
           // the leading column: the chevron of a category that opens, the guide of a subtopic, or nothing
           if kind == "category" and expandable
             button press=obExpandTopic(label) testId=`ob-topic-open-${label}` appearance="none" aria-label=discLabel width=48 height=52
@@ -255,10 +261,11 @@ component TopicPicker
           TopicRowItem(rowId=r.key, label=r.label, kind=r.kind, selected=r.selected, partial=r.partial, expandable=r.expandable, expanded=r.expanded, note=r.note)
       row gap=8 align-items="center" width="100%"
         column flex=1 min-width=0
-          input value=obTopicText input=editObTopic submit=obAddTopic placeholder="Add your own topic" aria-label="Add your own topic" testId="ob-topic-input" enterkeyhint="done" min-height=44
-            font-family=th.fontText font-size=17 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-            ::placeholder
-              color=th.muted
+          FieldWell(seed="ob-topic-input", tone="card")
+            input value=obTopicText input=editObTopic submit=obAddTopic placeholder="Add your own topic" aria-label="Add your own topic" testId="ob-topic-input" width="100%" box-sizing="border-box" enterkeyhint="done" min-height=44
+              font-family=th.fontText font-size=17 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+              ::placeholder
+                color=th.muted
         button press=obAddTopic testId="ob-topic-add" appearance="none" aria-label="Add this topic"
           Btn(label="Add", primary=false, wide=false)
       text ep.selectionLine testId="ob-selection" font-family=th.fontLabel font-size="-exact-subheadline" line-height=1.4 color=th.muted

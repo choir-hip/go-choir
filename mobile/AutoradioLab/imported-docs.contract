@@ -12,6 +12,7 @@ use Theme, PageList from "@choir/autoradio"
 use ImportedList, ImportedDocInfo, ImportedSection, ImportedBlock from "./imported-types.contract"
 use SkeletonBody, SkeletonRows from "./transitions.contract"
 use PageScroll, BarClear, Emerge, PageHeader, SectionHeader, PlainList, LineRow, ChipFace, Btn, EmptyState, dyn from "./ui.contract"
+use Ground, FieldWell from "./ground.contract"
 
 component ImportedDocsPage
   inject
@@ -60,8 +61,12 @@ component ImportedDocsPage
               Btn(label="Import file", primary=false, wide=false)
         Emerge(delay=th.staggerMs)
           row align-items="center" gap=8 width="100%"
-            input value=lbUrl input=lbEditUrl submit=lbImportUrl placeholder="Paste a web address…" aria-label="Web address to import" testId="reader-url-input" enterkeyhint="go" flex=1 min-width=0 min-height=44
-              font-family=th.fontText font-size=16 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+            column flex=1 min-width=0
+              FieldWell(seed="reader-url-input", tone="card")
+                input value=lbUrl input=lbEditUrl submit=lbImportUrl placeholder="Paste a web address…" aria-label="Web address to import" testId="reader-url-input" width="100%" box-sizing="border-box" enterkeyhint="go" min-width=0 min-height=44
+                  font-family=th.fontText font-size=16 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+                  ::placeholder
+                    color=th.muted
             button press=lbImportUrl testId="reader-url-add" appearance="none" aria-label="Import web address"
               Btn(label="Import URL", primary=false, wide=false)
         Emerge(delay=th.staggerMs)
@@ -70,17 +75,23 @@ component ImportedDocsPage
               Btn(label=(lbPasteOpen ? "Close paste" : "Paste text"), primary=false, wide=false)
             if lbPasteOpen
               column gap=8 width="100%" box-sizing="border-box"
-                input value=lbPasteTitle input=lbEditPasteTitle placeholder="Title (optional)" aria-label="Title (optional)" testId="reader-paste-title" min-height=44
-                  font-family=th.fontText font-size=16 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-                textarea value=lbPasteBody input=lbEditPasteBody placeholder="Paste text or Markdown…" aria-label="Pasted text" testId="reader-paste-body" appearance="none" width="100%" min-height=180 box-sizing="border-box"
-                  font-family=th.fontText font-size=17 line-height=1.5 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+                FieldWell(seed="reader-paste-title", tone="card")
+                  input value=lbPasteTitle input=lbEditPasteTitle placeholder="Title (optional)" aria-label="Title (optional)" testId="reader-paste-title" width="100%" box-sizing="border-box" min-height=44
+                    font-family=th.fontText font-size=16 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+                    ::placeholder
+                      color=th.muted
+                FieldWell(seed="reader-paste-body", tone="card")
+                  textarea value=lbPasteBody input=lbEditPasteBody placeholder="Paste text or Markdown…" aria-label="Pasted text" testId="reader-paste-body" appearance="none" width="100%" min-height=180 box-sizing="border-box"
+                    font-family=th.fontText font-size=17 line-height=1.5 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+                    ::placeholder
+                      color=th.muted
                 button press=lbImportText testId="reader-paste-add" appearance="none" aria-label="Save pasted text"
                   Btn(label="Save pasted text", primary=false, wide=false)
       // The system file picker (Add) opens this input; its copy lands under app:/tmp/picked.
       input type="file" id="lib-pick" change=lbPicked aria-label="Choose a file to import" width=1 height=1 opacity=0
 
 // One paragraph, heading, quote or list item. A tap chooses it (read aloud starts here) and lights it. Choosing
-// changes only the background colour: the padding is the same either way, so nothing moves.
+// puts a field under it: the padding is the same either way, so nothing moves.
 component DocBlockView
   inject
     th: Theme
@@ -93,8 +104,9 @@ component DocBlockView
   derive isHead = b.kind == "heading"
   view
     button press=ldPlace(b.n) testId=`doc-block-${b.n}` appearance="none" width="100%"
-      column id=`doc-block-${b.n}` width="100%" box-sizing="border-box" padding="8px 10px" border-radius=6 background-color=(lit ? th.paper2 : "transparent")
-        transition=`background-color ${th.motionFastMs}ms ease`
+      column id=`doc-block-${b.n}` width="100%" box-sizing="border-box" padding="8px 10px" position="relative" z-index=0
+        if lit
+          Ground(seed=b.text, tone="card")
         text (b.kind == "item" ? `${b.marker}${b.text}` : b.text) font-family=(isHead ? th.fontHead : th.fontText) font-size=dyn((isHead ? 22 : 19))
           font-weight=(isHead ? 700 : 400) line-height=(isHead ? 1.25 : 1.65) color=(b.kind == "quote" ? th.muted : th.fg) text-align="left"
 

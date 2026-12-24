@@ -18,6 +18,7 @@ use PageScroll, PageHeader, SectionHeader, PlainList, LineRow, EmptyState, Emerg
 use SkeletonRows, SkeletonBody from "./transitions.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
 use AxisView from "./axis.contract"
+use Ground, FieldWell from "./ground.contract"
 
 // A text action: no capsule, no outline. Accent text (strong ones heavier) with an optional symbol; the caller wraps it in a button.
 component PodAction
@@ -40,7 +41,8 @@ component PodArt
     src: string
     size: number
   view
-    box width=size height=size flex-shrink=0 border-radius=th.radiusControl background-color=th.paper2 overflow="hidden"
+    box width=size height=size flex-shrink=0 position="relative" z-index=0
+      Ground(seed=(src == "" ? "no-artwork" : src), tone="card")
       if src != ""
         image src width=size height=size object-fit="cover"
 
@@ -171,10 +173,11 @@ component ShowsPodcastsTab
     editPodQ: action
   view
     column gap=12 width="100%"
-      input type="search" value=podQ input=editPodQ placeholder="Search podcasts" aria-label="Search podcasts" testId="podcasts-search"
-        enterkeyhint="search" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-        ::placeholder
-          color=th.muted
+      FieldWell(seed="podcasts-search", tone="card")
+        input type="search" value=podQ input=editPodQ placeholder="Search podcasts" aria-label="Search podcasts" testId="podcasts-search" width="100%" box-sizing="border-box"
+          enterkeyhint="search" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 16px" border-width=0 background-color="transparent"
+          ::placeholder
+            color=th.muted
       if podHome.hasQuery
         if podHome.results.length > 0
           Emerge(delay=0)
@@ -264,10 +267,11 @@ component ShowsYouTubeAccount
               button press=ytConnect testId="shows-yt-connect" appearance="none" width="100%" aria-label="Connect YouTube"
                 PodAction(label="Connect YouTube", icon="symbol:forward-chevron", strong=true)
               if ytAccountStatus == "opened" or ytAccountStatus == "error"
-                input type="url" value=ytHandle input=editYtHandle placeholder="Paste the address you landed on after Google" aria-label="Connection address" testId="shows-yt-handle"
-                  enterkeyhint="go" autocapitalize="none" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-                  ::placeholder
-                    color=th.muted
+                FieldWell(seed="shows-yt-handle", tone="card")
+                  input type="url" value=ytHandle input=editYtHandle placeholder="Paste the address you landed on after Google" aria-label="Connection address" testId="shows-yt-handle" width="100%" box-sizing="border-box"
+                    enterkeyhint="go" autocapitalize="none" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 16px" border-width=0 background-color="transparent"
+                    ::placeholder
+                      color=th.muted
                 button press=ytHandleSubmit testId="shows-yt-handle-open" appearance="none" width="100%" aria-label="Finish connecting YouTube"
                   PodAction(label="Finish connecting", icon="", strong=false)
       if ytAccountNote != ""
@@ -306,7 +310,8 @@ component YtThumb
   props
     src: string
   view
-    box width=64 height=40 flex-shrink=0 border-radius=th.radiusControl background-color=th.paper2 overflow="hidden"
+    box width=64 height=40 flex-shrink=0 position="relative" z-index=0
+      Ground(seed=(src == "" ? "no-thumbnail" : src), tone="card")
       if src != ""
         image src width=64 height=40 object-fit="cover"
 
@@ -381,10 +386,11 @@ component ShowsYouTubeTab
     ytRecommended: ShowsYtList
   view
     column gap=12 width="100%"
-      input type="search" value=ytLink input=editYtLink submit=ytSubmit placeholder="Paste a YouTube link or search" aria-label="Paste a YouTube link or search YouTube" testId="youtube-link"
-        enterkeyhint="go" autocapitalize="none" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-        ::placeholder
-          color=th.muted
+      FieldWell(seed="youtube-link", tone="card")
+        input type="search" value=ytLink input=editYtLink submit=ytSubmit placeholder="Paste a YouTube link or search" aria-label="Paste a YouTube link or search YouTube" testId="youtube-link" width="100%" box-sizing="border-box"
+          enterkeyhint="go" autocapitalize="none" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 16px" border-width=0 background-color="transparent"
+          ::placeholder
+            color=th.muted
       button press=ytSubmit testId="youtube-link-open" appearance="none" width="100%" aria-label="Open the link or search YouTube"
         PodAction(label="Go", icon="symbol:play-fill", strong=true)
       if ytNote != ""
@@ -488,10 +494,11 @@ component ShowsSubscriptionsTab
       if ytStatus.state == "disconnected" or ytStatus.state == "revoked" or ytStatus.state == "expired"
         EmptyState(message="The YouTube channels you subscribe to will be listed here, read-only, once YouTube is connected.", detail="Podcasts work without a Google account. Choir never changes your YouTube subscriptions.", testId="shows-subscriptions-youtube")
       if ytStatus.state == "connected"
-        input type="search" value=ytSubFilter input=editYtSubFilter placeholder="Filter channels" aria-label="Filter channels" testId="shows-subscriptions-filter"
-          enterkeyhint="search" autocapitalize="none" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-          ::placeholder
-            color=th.muted
+        FieldWell(seed="shows-subscriptions-filter", tone="card")
+          input type="search" value=ytSubFilter input=editYtSubFilter placeholder="Filter channels" aria-label="Filter channels" testId="shows-subscriptions-filter" width="100%" box-sizing="border-box"
+            enterkeyhint="search" autocapitalize="none" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 16px" border-width=0 background-color="transparent"
+            ::placeholder
+              color=th.muted
         ShowsYtListState(status=ytSubs.status, message=ytSubs.message, stale=ytSubs.stale, empty=(ytSubFilter != "" ? "No channel matches that." : "You do not subscribe to any YouTube channels."))
         if ytSubs.rows.length > 0
           Emerge(delay=0)
@@ -795,10 +802,11 @@ component PodcastEpisodePage
           Emerge(delay=60)
             column gap=8 width="100%" testId="podcast-transcript"
               SectionHeader(label="Transcript")
-              input type="search" value=podFind input=editPodFind placeholder="Find in the transcript" aria-label="Find in the transcript" testId="podcast-find"
-                enterkeyhint="search" font-family=th.fontLabel font-size=16 color=th.fg min-height=44 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-                ::placeholder
-                  color=th.muted
+              FieldWell(seed="podcast-find", tone="card")
+                input type="search" value=podFind input=editPodFind placeholder="Find in the transcript" aria-label="Find in the transcript" testId="podcast-find" width="100%" box-sizing="border-box"
+                  enterkeyhint="search" font-family=th.fontLabel font-size=16 color=th.fg min-height=44 padding="10px 16px" border-width=0 background-color="transparent"
+                  ::placeholder
+                    color=th.muted
               if podEp.transcriptNote != ""
                 text podEp.transcriptNote testId="podcast-transcript-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
               for t in podEp.transcript key=t.key

@@ -12,6 +12,7 @@ use AccountView from "./account-state-types.contract"
 use MailBoxView, MailMessageView, MailComposeView, MailSyncView from "./mail-types.contract"
 use PageScroll, Card, Btn, ChoiceWord, dyn from "./ui.contract"
 use Swap, SkeletonRows, SkeletonBody, tLayout, tOut from "./transitions.contract"
+use FieldWell from "./ground.contract"
 
 // The zero message view (matching mail.ts `emptyMessage`) and the lookup that gives each Mail message window its own view by address.
 fn emptyMailMessageView(): MailMessageView = MailMessageView(status="", message="", id="", address="", subject="", sender="", fromAddress="", toLine="", ccLine="", date="", trust="", trustNote="", unread=false, htmlOnly=false, hasOriginal=false, hasQuoted=false, canReply=false, cut=false, originalPath="", blocks=[], attachments=[], thread=[], replyLabel="", spoken="")
@@ -191,7 +192,7 @@ component MailMessage
         // The body, in the reader's type. Quoted earlier messages are folded away until asked for.
         if mailOriginal and msg.hasOriginal
           text "The sender's own layout. Scripts and pictures are turned off, and a link goes nowhere: its address is written after it." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
-          iframe src=msg.originalPath sandbox="" testId="mail-original-frame" width="100%" height=520 border-radius=th.radiusControl background-color=th.paper2
+          iframe src=msg.originalPath sandbox="" testId="mail-original-frame" width="100%" height=520 background-color=th.paper2
         if mailOriginal == false or msg.hasOriginal == false
           column testId="mail-body" gap=14 margin-top=6
             if msg.htmlOnly
@@ -291,16 +292,25 @@ component MailCompose
                   Btn(label="Open the approval page", primary=false, wide=false)
         column gap=4
           text "To" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
-          input value=mailCurTo input=editMailTo type="email" placeholder="name@example.com" aria-label="To" testId="mail-field-to"
-            font-family=th.fontText font-size=16 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+          FieldWell(seed="mail-field-to", tone="card")
+            input value=mailCurTo input=editMailTo type="email" placeholder="name@example.com" aria-label="To" testId="mail-field-to" width="100%" box-sizing="border-box"
+              font-family=th.fontText font-size=16 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+              ::placeholder
+                color=th.muted
         column gap=4
           text "Subject" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
-          input value=mailCurSubject input=editMailSubject placeholder="Subject" aria-label="Subject" testId="mail-field-subject"
-            font-family=th.fontText font-size=16 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+          FieldWell(seed="mail-field-subject", tone="card")
+            input value=mailCurSubject input=editMailSubject placeholder="Subject" aria-label="Subject" testId="mail-field-subject" width="100%" box-sizing="border-box"
+              font-family=th.fontText font-size=16 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+              ::placeholder
+                color=th.muted
         column gap=4
           text "Message" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
-          textarea value=mailCurBody input=editMailBody placeholder="Write here" aria-label="Message" testId="mail-field-body" appearance="none" width="100%" min-height=220 box-sizing="border-box"
-            font-family=th.fontText font-size=17 line-height=1.5 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+          FieldWell(seed="mail-field-body", tone="card")
+            textarea value=mailCurBody input=editMailBody placeholder="Write here" aria-label="Message" testId="mail-field-body" appearance="none" width="100%" min-height=220 box-sizing="border-box"
+              font-family=th.fontText font-size=17 line-height=1.5 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+              ::placeholder
+                color=th.muted
 
 component MailPage
   inject

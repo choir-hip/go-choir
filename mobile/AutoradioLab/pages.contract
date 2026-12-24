@@ -106,7 +106,7 @@ component PageFrame
   derive listed = frontTitle(pfront.routes, pfront.titles, address)
   derive name = listed != "" ? listed : stackName(pg.rows, address)
   view
-    column position="absolute" inset=0 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none") overflow="hidden" role="region" aria-label=name
+    column position="absolute" inset=0 background-color=(inWindow ? "transparent" : th.paper) background-image=(inWindow == false and th.fieldMode == "color-field" ? th.fieldGround : "none") overflow="hidden" role="region" aria-label=name
       for g in [address] key=g
         column position="absolute" inset=0
           animation=((onbd or th.reducedMotion) ? "none" : `pageIn ${th.motionEnterMs}ms cubic-bezier(0.16, 1, 0.3, 1) both`)

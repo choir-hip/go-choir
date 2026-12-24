@@ -1,0 +1,23 @@
+// Members file (ground.contract): one contour per mounted surface, asked by "<seed>|<width>x<height>". A surface asks when it is laid out and when its size
+// changes. The newest six sizes of a seed and the newest `groundRoom` asks are kept. A surface on screen whose contour was dropped, with no other size of its
+// seed left to stand in, asks again (ground.contract, `lost`), and that makes room for one more: a page with more surfaces than room settles. Room stops at 1200;
+// past that a surface keeps its plain tone, so neither the memory nor the asking goes on without end.
+use GroundPaint, GroundTones from "./ground-types.contract"
+
+// Whether a key is one of this seed's (a seed may hold the separator, so what follows it must be a size alone), and the keys after one more ask.
+fn groundOf(key: string, seed: string): bool = key.startsWith(`${seed}|`) and key.slice(seed.length + 1).includes("|") == false
+fn groundRoomed(keys: string[], seed: string, size: string, room: number): string[] =
+  keys.filter(k => groundOf(k, seed) == false or keys.filter(o => groundOf(o, seed)).slice(0 - 5).includes(k)).concat([`${seed}|${size}`]).slice(0 - room)
+
+members Autoradio
+  state groundKeys: string[] = []
+  state groundRoom = 300
+  action groundAsk(seed: string, size: string)
+    if groundKeys.includes(`${seed}|${size}`) == false
+      groundKeys = groundRoomed(groundKeys, seed, size, groundRoom)
+  action groundAgain(seed: string, size: string)
+    if groundKeys.includes(`${seed}|${size}`) == false and groundRoom < 1200
+      groundKeys = groundRoomed(groundKeys, seed, size, groundRoom + 1)
+      groundRoom = groundRoom + 1
+  resource grounds = groundPaint(k) for k in groundKeys key=k as shape GroundPaint
+  resource tones = groundTones(th) as shape GroundTones else empty()

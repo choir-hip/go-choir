@@ -5,7 +5,7 @@
 // changes only its paint order (z) and never reshuffles or moves another window. A title bar holds raise, drag, minimize,
 // maximize/restore, tile/float and close; fixed key pages (ui.contract isFixed) never show Close but may be minimized. Right,
 // bottom and bottom-right resize handles drag from their edge. The body is full-width opaque paper (no visual bleed) with no
-// border line: depth comes from the focused/unfocused shadow over a paper2 title bar, and Story and document windows keep a
+// border line, radius or shadow: the window is one Rothko field whose rim and projection reach over the stage, and Story and document windows keep a
 // comfortable width through their default frame and the host page's own content column. Only shared Exact primitives are used:
 // no raw HTML/DOM, no SVG, no native code.
 // While a title bar is dragged the frame does not change: the window is moved by `translate` alone, so its page is not laid out again on
@@ -17,6 +17,7 @@
 //          desk-window-minimize-<address>, desk-window-maximize-<address>, desk-window-tile-<address>,
 //          desk-window-close-<address>, desk-window-resize-e-<address>, desk-window-resize-s-<address>,
 //          desk-window-resize-se-<address>, desk-window-body-<address>, desk-window-cover-<address>, desk-resize-ghost.
+use Ground, FieldGround from "./ground.contract"
 use Theme from "@choir/autoradio"
 use isFixed from "./ui.contract"
 
@@ -46,9 +47,9 @@ component DeskStage
       children
 
 // One window: its frame comes from the DeskFrame's explicit x, y, w, h and z; the title bar raises and drags, hands off to
-// maximize/restore, minimize, tile/float and (for non-fixed pages only) close. The body is full-width opaque paper with no
-// outline (th.shadow3 when focused, th.shadow2 otherwise over the paper2 title bar) and inert background content under a
-// focus-catcher cover.
+// maximize/restore, minimize, tile/float and (for non-fixed pages only) close. The window is one paper field from
+// the title bar down (its edge comes from its page's address): no outline, radius or shadow. Inert background content lies under a
+// focus-catcher cover. Only the body clips, so the field's rim and projection reach over the stage.
 component DeskWindowChrome
   inject
     th: Theme
@@ -75,10 +76,10 @@ component DeskWindowChrome
   view
     column testId=`desk-window-${f.address}` position="absolute" left=f.x top=f.y width=f.w height=f.h z-index=f.z
       translate=(moving ? `${deskMoveX}px ${deskMoveY}px 1px` : "0px 0px")
-      border-radius=th.radiusCard
-      background-color=th.paper box-shadow=(focused ? th.shadow3 : th.shadow2) overflow="hidden" min-width=0 box-sizing="border-box"
+      min-width=0 box-sizing="border-box"
+      Ground(seed=f.address, tone="paper")
       row testId=`desk-window-bar-${f.address}` width="100%" height=40 align-items="center" gap=2 padding="0px 6px" box-sizing="border-box"
-        background-color=th.paper2 pan=deskDrag(f.address) panrelease=deskDragEnd(f.address) touch-action="none"
+        pan=deskDrag(f.address) panrelease=deskDragEnd(f.address) touch-action="none"
         if isFixed(f.address) == false
           button press=deskClose(f.address) testId=`desk-window-close-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=`Close ${title}`
             row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
@@ -93,13 +94,13 @@ component DeskWindowChrome
           row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
             box width=12 height=12 border-radius=999 background-color=(focused ? "#28C840" : th.rule)
         button press=deskFocus(f.address) testId=`desk-window-focus-${f.address}` appearance="none" flex=1 min-width=0 height=40 aria-label=`Raise ${title}`
-          row width="100%" height=40 align-items="center" padding="0px 10px" gap=6 min-width=0
+          row width="100%" box-sizing="border-box" height=40 align-items="center" padding="0px 10px" gap=6 min-width=0
             text title role="heading" aria-level=2 testId=`desk-window-title-${f.address}` font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1
         button press=deskTile testId=`desk-window-tile-${f.address}` appearance="none" width=28 height=40 padding=0 aria-label=(tiled ? "Float the windows" : "Tile the windows")
           row width=28 height=40 align-items="center" justify-content="center" gap=2 pointer-events="none"
             box width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)
             box width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)
-      column testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch" background-color=th.paper
+      column testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch"
         column width="100%" flex=1 min-height=0 position="relative" inert=(focused == false) pointer-events=(focused ? "auto" : "none")
           children
         if focused == false
@@ -118,4 +119,5 @@ component DeskResizeGhost
   view
     if deskDragAddr != "" and deskDragMode != "move"
       box testId="desk-resize-ghost" position="absolute" left=deskDragTo.x top=deskDragTo.y width=deskDragTo.w height=deskDragTo.h z-index=60
-        border-radius=th.radiusCard background-color=th.accent opacity=0.22 pointer-events="none" aria-hidden=true
+        opacity=0.16 pointer-events="none" aria-hidden=true
+        FieldGround(seed=deskDragAddr, body=th.fg, halo=th.fg, under=th.fg, underWarm=th.fg, live=false)

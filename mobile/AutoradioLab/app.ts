@@ -61,7 +61,7 @@ import * as survey from './onboarding-survey.ts';
 import * as carry from './state-carry.ts';
 import { choirDesk, choirFront } from './choir-desk.ts';
 import { choirTelemetry } from './choir-desk-telemetry.ts';
-import { fieldPaintForCite as fieldPaintForCiteOf } from './rothko-field.ts';
+import { fieldPaintForCite as fieldPaintForCiteOf, groundPaint, groundTones } from './rothko-field.ts';
 import { deskHush, deskListen } from './desk-listen.ts';
 import { voicePickerChoose, voicePickerView } from './voice-choice.ts';
 import { currentWebSpeed, loadWebSpeed, saveWebSpeed, snapWebSpeed } from './web-speed.ts';
@@ -322,8 +322,11 @@ const sources: Sources = {
   // The reader (reader.ts): the story or document in front, and what its page does to it.
   readerDocShared: ([address, acc, saved, _tick]) => readerDocShared(address, acc, saved),
   readerWindowDoc: ([address, acc]) => readerWindowDoc(String(address ?? ''), String(acc ?? '')),
-  // The paint of an expanding Rothko transclusion field (rothko-field.ts: SHA-256 digest, six red families, theme fallback).
+  // The paint of an expanding Rothko transclusion field (rothko-field.ts).
   fieldPaintForCite: ([key, docs, theme]) => fieldPaintForCiteOf(String(key ?? ''), Array.isArray(docs) ? docs as never : [], theme as never),
+  // The contour of one mounted surface at its own size, and the tones of the theme's ordinary surfaces (ground.contract).
+  groundPaint: ([key]) => groundPaint(String(key ?? '')),
+  groundTones: ([theme]) => groundTones(theme as never),
   // The paint of one App Dock button (app-dock.ts).
   dockPaintFor: ([address, title, theme]) => dockPaintFor(String(address ?? ''), String(title ?? ''), theme as never),
   // The typed blocks of a v2 revision and its scenarios' outputs for the chosen values (texture-v2.ts: shared code, both platforms).

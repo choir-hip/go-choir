@@ -507,7 +507,7 @@ describe('Y11 the five tabs', () => {
     const mine = ['ShowsHome', 'ShowsLatestTab', 'ShowsPodcastsTab', 'ShowsYouTubeTab', 'ShowsPlaylistsTab', 'ShowsSubscriptionsTab', 'YouTubeVideoPage', 'ShowsNote', 'ShowsYouTubeAccount', 'ShowsYtListState', 'YtVideoRow', 'YtThumb', 'YtListEntry', 'YouTubeListPage'].map(sliceOf).join('\n');
     expect(mine).not.toMatch(/1px|border-width=[1-9]|border-style|border-color|border=|outline|th\.radiusPill|border-radius=(1[3-9]|[2-9]\d|\d{3})|box-shadow|border-top|border-bottom|th\.rule/);
     expect(mine).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgb\(|rgba\(/);
-    expect(mine).toMatch(/th\.paper2/); expect(mine).toMatch(/th\.muted/); expect(mine).toMatch(/PodAction|th\.accent/);   // the accent comes through PodAction (th.accent text, no capsule)
+    expect(mine).toMatch(/Ground\(seed=/); expect(mine).toMatch(/th\.muted/); expect(mine).toMatch(/PodAction|th\.accent/);   // the accent comes through PodAction (th.accent text, no capsule)
     expect(mine).toMatch(/PageScroll/); expect(mine).toMatch(/PageHeader/); expect(mine).toMatch(/SectionHeader/); expect(mine).toMatch(/PlainList/); expect(mine).toMatch(/EmptyState/);
     expect(mine).not.toMatch(/\bCard\(/); expect(mine).not.toMatch(/primary=true/);
   });

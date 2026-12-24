@@ -5,6 +5,7 @@
 use Theme from "@choir/autoradio"
 use ConsentView from "./consent-types.contract"
 use Btn from "./ui.contract"
+use Ground from "./ground.contract"
 
 component GateSheet
   inject
@@ -19,7 +20,8 @@ component GateSheet
   view
     if gate != ""
       box testId="gate-scrim" position="absolute" inset=0 z-index=40 background-color=th.fg opacity=0.4 press=hideGate role="button" aria-label="Close"
-      column position="absolute" left=0 right=0 bottom=0 z-index=41 padding="20px 20px 28px 20px" gap=12 box-sizing="border-box" background-color=th.paper2 box-shadow=th.shadow3 testId="gate-sheet" role="dialog" aria-modal=true
+      column position="absolute" left=0 right=0 bottom=0 z-index=41 padding="20px 20px 28px 20px" gap=12 box-sizing="border-box" testId="gate-sheet" role="dialog" aria-modal=true
+        Ground(seed=`gate-${gate}`, tone="card")
         if gate == "signin"
           text cons.signTitle testId="gate-signin-title" role="heading" aria-level=2 font-family=th.fontHead font-size="-exact-title3" font-weight=700 color=th.fg
           text cons.signWhy testId="gate-signin-why" font-family=th.fontText font-size="-exact-body" line-height=1.4 color=th.fg
