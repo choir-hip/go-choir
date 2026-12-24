@@ -22,8 +22,8 @@ Proof: `internal/store/texture_source_set_row_times_test.go`, which fails when t
 planner is strict, when any time is excused, or when apply ignores the flag. The
 live Paper appended its first such ops from 12:30Z on 2026-12-24: 32 ops, 611
 revisions by 12:37Z, where none had retired before. One op took 16.9 s, the
-others at most about 1 s; whether it waited for the writer or worked was not
-measured. Whether the disk falls is still open
+others at most about 1 s; later samples showed such operations waiting for
+another writer ([record](../problems/the-front-desk-forecast-is-rewritten-whole-for-each-new-topic-2026-12-24.md)). Whether the disk falls is still open
 ([claim](../calibration/claims/20261224T0922Z-paper-source-rows-retire-and-disk-falls.md)).
 
 Conjecture delta: the refusal was a comparison stricter than the readers need.
