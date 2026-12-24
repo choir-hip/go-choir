@@ -5,6 +5,10 @@ shape GroundCoat
   role: string
   opacity: number
   d: string
+shape BrushTile
+  id: number
+  x: number
+  y: number
 shape GroundPaint
   key: string
   seed: string
@@ -13,6 +17,9 @@ shape GroundPaint
   fullHeight: number
   warm: bool
   veil: bool
+  clip: string
+  cell: number
+  tiles: BrushTile[]
   coats: GroundCoat[]
 shape GroundTones
   halo: string
@@ -21,3 +28,11 @@ shape GroundTones
   deep: string
   deepWarm: string
   veil: number[]
+  brushed: bool
+// The strokes of one body (rothko-brush.ts), asked by "<body>|<under>|<inks>": 0 the pigment beneath, 1 where the paint is lighter, 2 where it is darker.
+shape BrushCoat
+  id: number
+  tint: string
+shape BrushPaint
+  key: string
+  coats: BrushCoat[]

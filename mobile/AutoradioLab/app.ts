@@ -61,6 +61,7 @@ import * as survey from './onboarding-survey.ts';
 import * as carry from './state-carry.ts';
 import { choirDesk, choirFront } from './choir-desk.ts';
 import { choirTelemetry } from './choir-desk-telemetry.ts';
+import { brushPaint } from './rothko-brush.ts';
 import { fieldPaintForCite as fieldPaintForCiteOf, groundPaint, groundTones } from './rothko-field.ts';
 import { deskHush, deskListen } from './desk-listen.ts';
 import { voicePickerChoose, voicePickerView } from './voice-choice.ts';
@@ -326,6 +327,7 @@ const sources: Sources = {
   fieldPaintForCite: ([key, docs, theme]) => fieldPaintForCiteOf(String(key ?? ''), Array.isArray(docs) ? docs as never : [], theme as never),
   // The contour of one mounted surface at its own size, and the tones of the theme's ordinary surfaces (ground.contract).
   groundPaint: ([key]) => groundPaint(String(key ?? '')),
+  brushPaint: ([key, theme]) => brushPaint(String(key ?? ''), theme as object),
   groundTones: ([theme]) => groundTones(theme as never),
   // The paint of one App Dock button (app-dock.ts).
   dockPaintFor: ([address, title, theme]) => dockPaintFor(String(address ?? ''), String(title ?? ''), theme as never),

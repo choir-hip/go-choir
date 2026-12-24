@@ -13,6 +13,7 @@
 //  F5 one field carries a second contrasting hue.
 //  F6 an ordinary surface's projection is the ground's own colour (nothing floats) or black (a drop shadow).
 
+import { brushClip, brushRoom, brushTiles, type BrushTile } from './rothko-brush.ts';
 import { rgb } from './themes.ts';
 
 export type Oklch = { l: number; c: number; h: number };
@@ -1003,21 +1004,23 @@ export function veilOpacity(theme: FieldTheme, unders: string[], halo: string): 
 }
 
 /** The contour of one mounted surface, asked by "<seed>|<width>x<height>", or for a veil "<seed>|<width>x<height>~<roomX>x<roomY>" (members-ground.contract). */
-export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; veil: boolean; coats: (GroundCoat & { id: number })[] };
+export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; veil: boolean; clip: string; cell: number; tiles: BrushTile[]; coats: (GroundCoat & { id: number })[] };
 export function groundPaint(key: string): GroundPaint {
   const at = key.lastIndexOf('|');
   const seed = key.slice(0, at);
   const [size, room] = key.slice(at + 1).split('~').map((s) => s.split('x').map(Number));
   const w = size[0] || 8, h = size[1] || 8;
   const g = room ? rothkoVeil(seed, w, h, room[0], room[1]) : rothkoGround(seed, w, h);
-  return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, veil: room !== undefined, coats: g.coats.map((c, id) => ({ id, ...c })) };
+  const margin = Math.ceil(2.9 * fieldBrush(g.width, g.height).amp);
+  const { cell, tiles } = brushTiles(g.seed, g.width, g.height, margin), solid = g.coats.filter((c) => c.opacity === 1).at(-1)!;
+  return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, veil: room !== undefined, clip: tiles.length ? brushClip(solid.d, g.fullWidth, g.fullHeight) : 'none', cell, tiles, coats: g.coats.map((c, id) => ({ id, ...c })) };
 }
 
 /**
  * What an ordinary surface's projection is made of. Its body is the theme's own token (paper2, paper, accent), so the
  * theme's text contrast stands; the undercoats are its paper with one accent or the other ground into it.
  */
-export type GroundTones = { halo: string; glow: string; glowWarm: string; deep: string; deepWarm: string; veil: number[] };
+export type GroundTones = { halo: string; glow: string; glowWarm: string; deep: string; deepWarm: string; veil: number[]; brushed: boolean };
 export function groundTones(theme: FieldTheme): GroundTones {
   const paper = themeRgb01(theme.paper || theme.paper2, '#3A070B');
   const paper2 = themeRgb01(theme.paper2 || theme.paper, '#560D13');
@@ -1037,7 +1040,7 @@ export function groundTones(theme: FieldTheme): GroundTones {
   };
   const deep = glaze(paper, accent, 0.5), deepWarm = glaze(paper, accent2, 0.5);
   const halo = mix(paper2, paper, 0.5);
-  return { halo, glow: glaze(paper, accent, 0.4), glowWarm: glaze(paper, accent2, 0.4), deep, deepWarm, veil: veilOpacity(theme, [deep, deepWarm], halo) };
+  return { halo, glow: glaze(paper, accent, 0.4), glowWarm: glaze(paper, accent2, 0.4), deep, deepWarm, veil: veilOpacity(theme, [deep, deepWarm], halo), brushed: brushRoom() };
 }
 
 /** A theme's colour, in any form themes.ts accepts (hex of 3, 4, 6 or 8 digits, rgb(), rgba()). */

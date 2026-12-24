@@ -35,3 +35,19 @@ test "two citations render single-tone organic Rothko fields and no runtime fail
   expect tree missing "reader-field-preview-c1"
   expect tree has "reader-field-preview-c2"
   expect no failures
+
+test "the fields are brushed, and flat for a person who asked for less transparency"
+  prefer prefers-reduced-transparency no-preference
+  clock data
+  clock settle
+  tap "bar-mark"
+  clock settle
+  clock data
+  expect state brushed == true
+  expect tree has "field-strokes"
+  prefer prefers-reduced-transparency reduce
+  clock data
+  clock settle
+  expect state brushed == false
+  expect tree missing "field-strokes"
+  expect no failures

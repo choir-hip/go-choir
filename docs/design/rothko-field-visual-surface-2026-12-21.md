@@ -60,14 +60,19 @@ Colour:
 - Transclusion fields and dock buttons keep the tonal families of 2026-12-23 (`fieldPaint`), with every coat held at 4.5:1 or better.
 - On the landing page the coats are fitted to WCAG AA against every ink, as before.
 
+### 4.1 Mottled brushwork interior (T2) and flat floor (T1/T0)
+
+On full-resource devices (T2), every field with a short side of at least 40 pt overlays three shared 320×320 toroidal opacity-only PNG coats (`pigment`, `light`, `dark`), tinted per body/underpainting/ink set within `BRUSH_DEPTH = 0.055` OKLCH lightness and `BRUSH_PIGMENT = 0.275` ground share while keeping every ink above its contrast gate across every mixture of the coats. Tiles cover both the box and its solid-contour margin (`ceil(2.9 * amp)`, keeping phone cards and the fixed bar single-tiled) on integer coordinates so no seam or cutoff appears, and the stack is clipped to the solid contour (the body's edge, or the innermost solid coat of a veil so strokes never enter a veil's translucent margin). On low-memory (`deviceMemory <= 2`), data-saving (`connection.saveData === true`), `prefers-reduced-transparency: reduce`, disabled, ground, tiny (< 40 pt), or T1/T0 surfaces, the interior stays flat.
+
 ## 5. Where it is
 
 | Part | Path |
 | --- | --- |
 | Digest and generator | `frontend/src/lib/surface/digest.js`, `geometry.js` (`rothkoGround`) |
 | Colour | `frontend/src/lib/surface/color.js` |
+| Brushwork generator & coats | `skills/rothko-surfaces/brush.mjs`, `frontend/src/lib/surface/brush.js`, `frontend/src/lib/surface/brush/*.png` |
 | Landing page | `frontend/src/lib/surface/field-surface.js` (Svelte action `rothkoField`), `PublicLanding.svelte` |
-| App, generator and colour | `mobile/AutoradioLab/rothko-field.ts` (a port; a test holds the two byte for byte) |
+| App, generator, brushwork and colour | `mobile/AutoradioLab/rothko-field.ts`, `mobile/AutoradioLab/rothko-brush.ts`, `mobile/AutoradioLab/assets/brush/*.png` (tests hold landing page and app identical) |
 | App, components | `mobile/AutoradioLab/ground.contract`: `Ground` (a theme tone), `FieldWell` (around a text input), `FieldGround` (any colours); `members-ground.contract` |
 
 On the app a surface puts `Ground(seed=..., tone=...)` first inside itself. `Ground` learns its own size from the element resize event and asks the root for a contour at that size; until the answer comes (one frame) it shows the plain tone. The answers are kept by seed and size: six sizes of a seed, 300 in all. A surface on screen left with none asks again, and each such loss makes room for one more, up to 1200.

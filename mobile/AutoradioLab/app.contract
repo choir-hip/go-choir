@@ -720,6 +720,9 @@ component Autoradio
     groundAgain
     veiled
     tones
+    brushes
+    brushed
+    brushAsk
     barSized
     deskTiled
     deskMinimized

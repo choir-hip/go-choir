@@ -312,19 +312,26 @@ describe('the browser history', () => {
 });
 
 describe('the bridge the page hands over', () => {
-  test('app.json pushes, replaces and reports the base element, and nothing else is read from the page', () => {
+  test('app.json pushes, replaces, reports the base element and device hints, and nothing else is read from the page', () => {
     const head = JSON.parse(read('./app.json')).host.web.head as { script?: { text: string } }[];
     const script = head.map((h) => h.script?.text ?? '').find((t) => t.startsWith('window.choirWeb='))!;
     const calls: unknown[][] = [];
-    const window: { choirWeb?: { push: (u: string) => void; replace: (u: string) => void; base: () => string } } = {};
+    const window: { choirWeb?: { push: (u: string) => void; replace: (u: string) => void; base: () => string; nav?: () => { deviceMemory?: number; connection?: { saveData?: boolean } } } } = {};
     const history = { state: { exact: 1 }, pushState: (...a: unknown[]) => { calls.push(['push', ...a]); }, replaceState: (...a: unknown[]) => { calls.push(['replace', ...a]); } };
     let baseElement: object | null = {};
     const document = { querySelector: (q: string) => { expect(q).toBe('base[href]'); return baseElement; }, baseURI: 'https://choir.news/exact/' };
-    new Function('window', 'location', 'history', 'document', 'addEventListener', script)(window, { href: 'x' }, history, document, () => {});
+    new Function('window', 'location', 'history', 'document', 'addEventListener', 'navigator', script)(window, { href: 'x' }, history, document, () => {}, { deviceMemory: 2, connection: { saveData: true } });
     window.choirWeb!.push('/exact/p/paper'); window.choirWeb!.replace('/exact/');
     expect(calls).toEqual([['push', null, '', '/exact/p/paper'], ['replace', { exact: 1 }, '', '/exact/']]);
     expect(window.choirWeb!.base()).toBe('/exact/');
+    expect(window.choirWeb!.nav?.()).toEqual({ deviceMemory: 2, connection: { saveData: true } });
     baseElement = null;                                                      // no <base>: the document's own address is not a base
     expect(window.choirWeb!.base()).toBe('/');
+    const emptyWin: typeof window = {};
+    new Function('window', 'location', 'history', 'document', 'addEventListener', 'navigator', script)(emptyWin, { href: 'x' }, history, document, () => {}, {});
+    expect(emptyWin.choirWeb!.nav?.()).toEqual({ deviceMemory: undefined, connection: { saveData: false } });
+    const noNavWin: typeof window = {};
+    new Function('window', 'location', 'history', 'document', 'addEventListener', 'navigator', script)(noNavWin, { href: 'x' }, history, document, () => {}, undefined);
+    expect(noNavWin.choirWeb!.nav?.()).toEqual({ deviceMemory: undefined, connection: { saveData: false } });
   });
 });

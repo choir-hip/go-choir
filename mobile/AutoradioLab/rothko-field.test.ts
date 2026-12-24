@@ -288,7 +288,7 @@ describe('F6 the ground every surface stands on', () => {
     for (const raw of Object.values(BUNDLED)) for (const scheme of ['light', 'dark']) {
       const t = resolve(decode(raw), scheme, false);
       const tones = groundTones(t);
-      const { veil: _veil, ...hexes } = tones;
+      const { veil: _veil, brushed: _brushed, ...hexes } = tones;
       for (const hex of Object.values(hexes)) expect(hex).toMatch(/^#[0-9a-f]{6}$/);
       // The halo is laid inside the body at 0.1 and 0.12: text on it loses almost nothing.
       const over = (body: string): Rgb01 => { const b = hexToRgb01(rgb01ToHex(hexToRgb01(body))), h = hexToRgb01(tones.halo), a = 0.21; return { r: b.r * (1 - a) + h.r * a, g: b.g * (1 - a) + h.g * a, b: b.b * (1 - a) + h.b * a }; };
@@ -364,7 +364,7 @@ describe('V a veil is solid under its words and lets the page through its margin
   test('V4 opaque for a person who asked for less transparency, and only the sheet and the bar are veils', () => {
     const read = (f: string): string => readFileSync(join(import.meta.dir, f), 'utf8');
     expect(read('members-ground.contract')).toContain('derive veiled = vp.prefersReducedTransparency == false');
-    expect(read('ground.contract')).toMatch(/if veiled\n +FieldGround\([^\n]*room=room\)\n +else\n +FieldGround\([^\n]*room=""\)/);
+    expect(read('ground.contract')).toMatch(/if veiled\n +FieldGround\([^\n]*room=room, inks=""\)\n +else\n +FieldGround\([^\n]*room="", inks=""\)/);
     expect(read('app-dock.contract')).toContain('box-sizing="border-box"'); expect(read('app-dock.contract')).toMatch(/testId="launcher-deck-card"[^\n]*padding="2px 20px 0px 20px"/);
     expect(read('ui.contract').match(/\bVeil\(/g)?.length).toBe(1); expect(read('ui.contract')).toContain('Veil(seed=testId, room="~20x12")');
     expect(read('bar.contract').match(/\bVeil\(/g)?.length).toBe(1);

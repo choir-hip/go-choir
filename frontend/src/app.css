@@ -847,6 +847,15 @@ body {
   height: 100%;
 }
 
+.rf-strokes,
+.rf-strokes > i {
+  position: absolute;
+}
+
+.rf-strokes {
+  inset: 0;
+}
+
 /* Idle (set by lib/idle.ts after 2 idle minutes): no animation may keep the
    compositor drawing. Cleared on input; the look while active is unchanged. */
 :root[data-idle],

@@ -2,7 +2,7 @@
 // changes. The newest six sizes of a seed and the newest `groundRoom` asks are kept. A surface on screen whose contour was dropped, with no other size of its
 // seed left to stand in, asks again (ground.contract, `lost`), and that makes room for one more: a page with more surfaces than room settles. Room stops at 1200;
 // past that a surface keeps its plain tone, so neither the memory nor the asking goes on without end.
-use GroundPaint, GroundTones from "./ground-types.contract"
+use GroundPaint, GroundTones, BrushPaint from "./ground-types.contract"
 
 // Whether a key is one of this seed's (a seed may hold the separator, so what follows it must be a size alone), and the keys after one more ask.
 fn groundOf(key: string, seed: string): bool = key.startsWith(`${seed}|`) and key.slice(seed.length + 1).includes("|") == false
@@ -23,3 +23,11 @@ members Autoradio
   // Whether the menu and the bar may let the page through: not when the person asked the system for less transparency.
   derive veiled = vp.prefersReducedTransparency == false
   resource tones = groundTones(th) as shape GroundTones else empty()
+  // The strokes inside the fields: the colours of each body and pigment on screen, asked by the field itself; the newest 200 are kept. Flat where there is little room,
+  // or when the person asked the system for less transparency (rothko-brush.ts, C14 of the design system).
+  derive brushed = tones.brushed and vp.prefersReducedTransparency == false
+  state brushKeys: string[] = []
+  action brushAsk(key: string)
+    if brushKeys.includes(key) == false
+      brushKeys = brushKeys.concat([key]).slice(0 - 200)
+  resource brushes = brushPaint(k, th) for k in brushKeys key=k as shape BrushPaint

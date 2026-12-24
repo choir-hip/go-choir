@@ -200,6 +200,51 @@ test('the planner is deterministic, content-addressed and cached', () => {
   assert.notEqual(day.gamut.body.hex, a.gamut.body.hex);
 });
 
+// Failure list for the strokes (written before the code): B1 a field is a flat fill; B2 its strokes leave the body's edge; B3 text on a stroke falls below AA;
+// B6 little memory, or a wish for less transparency, still gets them.
+test('a field is brushed inside its own edge, in tones that keep every ink, and flat where there is no room', () => {
+  for (const themeId of Object.keys(ROTHKO_FIELD_THEMES)) {
+    const args = { content: 'pub_1|3', width: 340, height: 180, themeId, inks: THEMES[themeId] };
+    const flat = createFieldPlanner().plan(args), brushed = createFieldPlanner().plan({ ...args, brushed: true });
+    assert.equal(flat.strokes, ''); assert.equal(brushed.svg, flat.svg);
+    assert.equal((brushed.strokes.match(/<i /g) ?? []).length, 3);
+    assert.match(brushed.strokes, /clip-path:polygon\(/);
+    for (const [, tone] of brushed.strokes.matchAll(/background:(#[0-9a-f]{6})/g)) for (const ink of args.inks) assert.ok(contrastRatio(parseCssColor(tone), ink) >= 4.5, `${themeId} ${tone}`);
+    assert.equal(createFieldPlanner().plan({ ...args, height: 36, brushed: true }).strokes, '');
+  }
+  for (const [win, count] of [[{}, 1], [{ navigator: { deviceMemory: 1 } }, 0], [{ matchMedia: () => ({ matches: true }) }, 0]]) {
+    const env = fakeEnv();
+    Object.assign(env.window, win);
+    const mgr = createFieldSurfaceManager(env), node = fakeNode('li');
+    mgr.register(node, { content: 'pub_1|3' });
+    env.drain();
+    assert.equal((node.children[0].innerHTML.match(/rf-strokes/g) ?? []).length, count);
+  }
+  // Toggling prefers-reduced-transparency live removes and restores strokes, and detaches on dispose.
+  const env = fakeEnv();
+  const mq = {
+    matches: false,
+    listeners: new Set(),
+    addEventListener(type, fn) { if (type === 'change') this.listeners.add(fn); },
+    removeEventListener(type, fn) { if (type === 'change') this.listeners.delete(fn); },
+    flip(next) { this.matches = next; for (const fn of [...this.listeners]) fn({ matches: next }); },
+  };
+  env.window.matchMedia = () => mq;
+  const mgr = createFieldSurfaceManager(env), node = fakeNode('li');
+  mgr.register(node, { content: 'pub_1|3' });
+  env.drain();
+  assert.equal((node.children[0].innerHTML.match(/rf-strokes/g) ?? []).length, 1);
+  assert.equal(mq.listeners.size, 1);
+  mq.flip(true);
+  env.drain();
+  assert.equal((node.children[0].innerHTML.match(/rf-strokes/g) ?? []).length, 0);
+  mq.flip(false);
+  env.drain();
+  assert.equal((node.children[0].innerHTML.match(/rf-strokes/g) ?? []).length, 1);
+  mgr.dispose();
+  assert.equal(mq.listeners.size, 0);
+});
+
 // ---- manager --------------------------------------------------------------
 
 test('many fields paint once each, as SVG, with no canvas and no animation frame', () => {

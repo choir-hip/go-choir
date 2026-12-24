@@ -16,6 +16,7 @@
 //  F13 a veil adds a hue, passes 13 coats, moves the body's edge, or applies to a card, well, act, ground or desktop window.
 //  F14 a word on a veil stands where the page shows through, so its contrast depends on the page.
 //  F15 the margin is too solid to look translucent, or lets something through as strong as a mark; T0, disabled or the grey panel is translucent; T1's edge is not T2's.
+//  F16 T2 fields >= 40 pt carry mottled brushwork that keeps every ink's gate; T1, T0, tiny fields, grounds, disabled fields, lowMemory and saveData stay flat.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -246,4 +247,28 @@ test('F15 the margin shows the page, never as strongly as a mark, and the same a
     const f = S.surface(t, { role: 'float', content: 'Menu', width: 320, height: 200, ...o });
     assert.equal(f.veil, null); assert.ok(f.coats.every((c) => c.kind !== 'veil'));
   }
+});
+test('F16 T2 fields from 40 pt carry brushwork that keeps every ink gate; T1, T0, small, ground, disabled, lowMemory and saveData stay flat', () => {
+  const { s } = named('rothko/dark');
+  const mix = (a, b, o) => S.over(a, b, o);
+  for (const { name, s: st } of themes) for (const role of ['card', 'plane', 'float', 'well', 'act']) {
+    const f = S.surface(st, { role, over: role === 'plane', content: 'Grid storage', width: 320, height: 120, tier: 2 });
+    assert.ok(f.brush && f.brush.tiles.length >= 1 && f.brush.clip.startsWith('polygon('), `${name} ${role} missing brush`);
+    const inks = role === 'act' ? [f.ink.onAct.hex] : [f.ink.read.hex, f.ink.quiet.hex, f.ink.press.hex, f.ink.danger.hex, f.ink.success.hex];
+    for (const ink of inks) {
+      const base = contrastRatio(ink, f.body), gate = ink === f.ink.read.hex && base >= 4.5 ? Math.min(7, Math.max(4.5, base * 0.85)) : base >= 4.5 ? 4.5 : base >= 3 ? 3 : 0;
+      for (const stroke of [f.brush.light, f.brush.dark]) for (let i = 0; i <= 10; i += 1) for (let j = 0; j <= 10; j += 1) {
+        const bg = mix(stroke, mix(f.brush.pigment, f.body, i / 10), j / 10);
+        if (gate > 0) assert.ok(contrastRatio(ink, bg) >= gate, `${name} ${role} ${ink} ${contrastRatio(ink, bg).toFixed(2)} < ${gate.toFixed(2)}`);
+      }
+    }
+  }
+  assert.equal(S.surface(s, { role: 'card', content: 'Grid storage', width: 320, height: 120, tier: 1 }).brush, null);
+  assert.equal(S.surface(s, { role: 'card', content: 'Grid storage', width: 320, height: 120, tier: 0 }).brush, null);
+  assert.equal(S.surface(s, { role: 'card', content: 'Tiny', width: 300, height: 36, tier: 2 }).brush, null);
+  assert.equal(S.surface(s, { role: 'ground', content: '', width: 390, height: 844, tier: 2 }).brush, null);
+  assert.equal(S.surface(s, { role: 'card', content: 'Disabled', width: 320, height: 120, tier: 2, state: 'disabled' }).brush, null);
+  assert.equal(S.tierOf({ lowMemory: true }), 1);
+  assert.equal(S.tierOf({ saveData: true }), 1);
+  assert.equal(S.tierOf({ lowMemory: true, reducedTransparency: true }), 0);
 });

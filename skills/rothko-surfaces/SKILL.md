@@ -54,7 +54,7 @@ Take the first that exists: the object's `address@revision`; a picture's digest 
 
 **R7. Leave room.** Use the printed `pad` and `gap` as least values, and do not clip a field's parent: the paint runs past the box.
 
-**R8. It must work at T0.** The page chooses its tier once. Do not test for a device, and do not say anything by glow, motion or colour alone.
+**R8. It must work at T0 and T1.** The page chooses its tier once: T2 paints mottled brushwork across the solid interior (fields >= 40 pt, C14), T1 keeps the ragged/veil contour with a flat interior (low memory, `saveData`, or late frames), and T0 is flat print. Do not test for a device name or `gpuTier` (which reports `"low"` on all phones), and do not say anything by glow, motion or colour alone.
 - Wrong: a warning that shows only as a red field
 - Right: a warning in words, in `danger` ink
 

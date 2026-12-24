@@ -75,6 +75,7 @@ export function answer(t, o) {
   return {
     canonical: S.canonical(o.content ?? ''), seed: f.seed, pigment: S.warmOf(o.content ?? '', o.identity) ? 'warm' : 'cool', size: `${f.w}x${f.h}`, pad: f.pad, gap: f.gap, body: f.body, under: f.under ?? 'none',
     veil: f.veil ? f.veil.edge.toFixed(3) : 'opaque',
+    brush: f.brush ? { light: f.brush.light, dark: f.brush.dark, pigment: f.brush.pigment, tiles: f.brush.tiles.length } : 'flat',
     ink: (o.role === 'act' ? f.ink.onAct : f.ink.read).hex, quiet: f.ink.quiet.hex, coats: f.coats.length, edge: createHash('sha256').update(S.pathOf(body.points)).digest('hex').slice(0, 16),
   };
 }

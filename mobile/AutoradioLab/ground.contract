@@ -8,7 +8,7 @@
 // What lies over the page (the menu sheet, the bar) stands on a `Veil` instead: the same paper field, thin at its margin.
 // Until the contour answers (one frame) the plain tone stands in, so words are never bare.
 use Theme from "@choir/autoradio"
-use GroundPaint, GroundTones from "./ground-types.contract"
+use GroundPaint, GroundTones, BrushPaint from "./ground-types.contract"
 
 component Ground
   inject
@@ -21,7 +21,7 @@ component Ground
   view
     FieldGround(seed=seed, body=body, halo=(tone == "accent" ? th.accent : (tones.halo == "" ? body : tones.halo)),
       under=(tones.glow == "" ? body : (tone == "card" ? tones.glow : tones.deep)),
-      underWarm=(tones.glow == "" ? body : (tone == "accent" ? tones.deep : (tone == "card" ? tones.glowWarm : tones.deepWarm))), live=true, room="")
+      underWarm=(tones.glow == "" ? body : (tone == "accent" ? tones.deep : (tone == "card" ? tones.glowWarm : tones.deepWarm))), live=true, room="", inks="")
 
 // The field of what lies over the page: the menu sheet and the bar (owner, 2026-12-24: "we can have translucent Rothko fields as well"). The page shows through its
 // margin; from `room` inward it is solid, so words never lie on the page's words. `room` is "~<x>x<y>": the padding that no word enters, also while a scroller moves.
@@ -39,9 +39,9 @@ component Veil
   view
     // two fields, not one whose room changes: a field asks for its contour when it is laid out, so a change of the preference must lay out another
     if veiled
-      FieldGround(seed=seed, body=body, halo=(tones.halo == "" ? body : tones.halo), under=(tones.deep == "" ? body : tones.deep), underWarm=(tones.deepWarm == "" ? body : tones.deepWarm), live=true, room=room)
+      FieldGround(seed=seed, body=body, halo=(tones.halo == "" ? body : tones.halo), under=(tones.deep == "" ? body : tones.deep), underWarm=(tones.deepWarm == "" ? body : tones.deepWarm), live=true, room=room, inks="")
     else
-      FieldGround(seed=seed, body=body, halo=(tones.halo == "" ? body : tones.halo), under=(tones.deep == "" ? body : tones.deep), underWarm=(tones.deepWarm == "" ? body : tones.deepWarm), live=true, room="")
+      FieldGround(seed=seed, body=body, halo=(tones.halo == "" ? body : tones.halo), under=(tones.deep == "" ? body : tones.deep), underWarm=(tones.deepWarm == "" ? body : tones.deepWarm), live=true, room="", inks="")
 
 // A text input's surface: the field, and the input (transparent, its own padding) on it.
 component FieldWell
@@ -63,6 +63,9 @@ component FieldGround
     groundAsk: action
     groundAgain: action
     tones: GroundTones
+    brushes: BrushPaint[]
+    brushed: bool
+    brushAsk: action
   props
     seed: string
     body: string
@@ -71,6 +74,7 @@ component FieldGround
     underWarm: string
     live: bool
     room: string
+    inks: string
   state w = 0
   state h = 0
   action sized(nw: number, nh: number)
@@ -84,6 +88,12 @@ component FieldGround
   // Laid out only when there is no contour: a surface that asked long ago (the bar) and whose contour was dropped asks again.
   action lost(nw: number, nh: number)
     groundAgain(seed, `${w}x${h}${room}`)
+  // The brushstrokes (rothko-brush.ts): three pictures of opacity in the body's own colours, cut along the solid paint. None on a plain wash (its pigment is its body).
+  derive warm = mine.filter(g => g.warm).length > 0
+  derive brushKey = `${body}|${warm ? underWarm : under}|${inks}`
+  derive strokes = brushed and body != (warm ? underWarm : under) ? brushes.filter(b => b.key == brushKey).slice(0, 1) : []
+  action unbrushed(nw: number, nh: number)
+    brushAsk(brushKey)
   view
     box resize=sized position="absolute" inset=0 z-index=-1 pointer-events="none" aria-hidden=true background-color=(mine.length == 0 ? body : "transparent")
       if mine.length == 0 and w > 0 and h > 0
@@ -92,3 +102,11 @@ component FieldGround
         svg testId=(g.veil ? `veil-${seed}` : "field") position="absolute" left=(0 - g.bleed) top=(0 - g.bleed) width=`calc(100% + ${g.bleed * 2}px)` height=`calc(100% + ${g.bleed * 2}px)` viewBox=`0 0 ${g.fullWidth} ${g.fullHeight}` preserveAspectRatio="none" pointer-events="none"
           for c in g.coats key=c.id
             path d=c.d opacity=(room == "" ? c.opacity : veilOf(tones.veil, c.id, c.opacity)) fill=(c.role == "body" ? body : (c.role == "halo" ? halo : (g.warm ? underWarm : under)))
+        if brushed and strokes.length == 0 and g.tiles.length > 0 and body != (g.warm ? underWarm : under)
+          box resize=unbrushed position="absolute" inset=0 pointer-events="none"
+        for b in strokes key=b.key
+          box testId="field-strokes" position="absolute" left=(0 - g.bleed) top=(0 - g.bleed) width=`calc(100% + ${g.bleed * 2}px)` height=`calc(100% + ${g.bleed * 2}px)` clip-path=g.clip pointer-events="none"
+            // One element for the three, its source chosen here: on the web a picture with its source written out and a computed tint is drawn untinted (2026-12-24).
+            for t in g.tiles key=t.id
+              for c in b.coats key=c.id
+                image (c.id == 0 ? "assets/brush/pigment.png" : (c.id == 1 ? "assets/brush/light.png" : "assets/brush/dark.png")) alt="" -exact-tint-color=c.tint position="absolute" left=(g.bleed + t.x) top=(g.bleed + t.y) width=g.cell height=g.cell

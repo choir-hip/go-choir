@@ -10,15 +10,18 @@
 //   - only the Rothko themes carry fields; every other theme is left alone.
 
 import { sha256Hex } from './digest.js';
+import { brushClip, brushRoom, brushTiles, brushTones } from './brush.js';
 import {
   ROTHKO_GAMUT_PRESETS,
   contrastRatio,
   hexToRgb01,
   oklchToColor,
+  rgb01ToHex,
   sampleRothkoGamut,
 } from './color.js';
 import {
   createFieldCache,
+  fieldBrush,
   makeFieldCacheKey,
   quantizeFieldDimension,
   rothkoGround,
@@ -161,6 +164,27 @@ export function fieldSvg(ground, colors) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ground.fullWidth} ${ground.fullHeight}" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>`;
 }
 
+/** The brush pictures (skills/rothko-surfaces/brush.mjs), painted from the bottom: opacity only, the colour is the field's. */
+const BRUSH = Object.freeze({
+  pigment: new URL('./brush/pigment.png', import.meta.url).href,
+  light: new URL('./brush/light.png', import.meta.url).href,
+  dark: new URL('./brush/dark.png', import.meta.url).href,
+});
+
+/** The brushwork inside a field, over its body and cut along the body's edge (design system, C14); '' where the field is too small for it. */
+export function fieldStrokes(ground, body, under, inks) {
+  const margin = Math.ceil(2.9 * fieldBrush(ground.width, ground.height).amp);
+  const { cell, tiles } = brushTiles(ground.seed, ground.width, ground.height, margin);
+  if (!tiles.length) return '';
+  const tones = brushTones(body, under, inks);
+  const clip = brushClip(ground.coats.filter((c) => c.opacity === 1).at(-1).d, ground.fullWidth, ground.fullHeight);
+  const coats = tiles.flatMap((t) => Object.keys(BRUSH).map((n) => {
+    const mask = `url(&quot;${BRUSH[n]}&quot;) 0 0/100% 100% no-repeat`;
+    return `<i style="left:${ground.bleed + t.x}px;top:${ground.bleed + t.y}px;width:${cell}px;height:${cell}px;background:${tones[n]};-webkit-mask:${mask};mask:${mask}"></i>`;
+  }));
+  return `<span class="rf-strokes" style="clip-path:${clip}">${coats.join('')}</span>`;
+}
+
 /** The one action of the page: its body is the theme's accent, which its label is made for. */
 const ACCENT_COLORS = Object.freeze({
   body: 'var(--rf-accent, var(--choir-accent))',
@@ -173,20 +197,21 @@ const ACCENT_COLORS = Object.freeze({
  */
 export function createFieldPlanner({ maxEntries = 192 } = {}) {
   const cache = createFieldCache({ maxEntries });
-  function plan({ content, width, height, themeId, inks = [], tone = 'field', mode = 'plate' }) {
+  function plan({ content, width, height, themeId, inks = [], tone = 'field', mode = 'plate', act = null, brushed = false }) {
     const preset = ROTHKO_FIELD_THEMES[themeId];
     if (!preset) return null;
     const bucket = fieldBucket(width, height);
-    const inkKey = inks.map((c) => [c.r, c.g, c.b].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')).join('.');
-    const key = `${themeId}|${inkKey}|${tone}|${mode}|${makeFieldCacheKey(String(content), bucket.width, bucket.height, preset)}`;
+    const inkKey = [...inks, ...(act ?? [])].map((c) => [c.r, c.g, c.b].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')).join('.');
+    const key = `${themeId}|${inkKey}|${tone}|${mode}|${brushed ? 'strokes' : 'flat'}|${makeFieldCacheKey(String(content), bucket.width, bucket.height, preset)}`;
     return cache.getOrCompute(key, () => {
       const digest = sha256Hex(String(content));
       if (mode === 'mask') return { key, bucket, digest, mask: rothkoMask(String(content), bucket.width, bucket.height) };
       const ground = rothkoGround(String(content), bucket.width, bucket.height);
-      if (tone === 'accent') return { key, bucket, digest, ground, svg: fieldSvg(ground, ACCENT_COLORS) };
+      const strokes = (body, under, over) => (brushed ? fieldStrokes(ground, body, under, over.map(rgb01ToHex)) : '');
+      if (tone === 'accent') return { key, bucket, digest, ground, svg: fieldSvg(ground, ACCENT_COLORS), strokes: act ? strokes(rgb01ToHex(act[0]), rgb01ToHex(act[1]), act.slice(2)) : '' };
       const fit = fitGamutToInks(digest, preset, inks);
       const { undercoat, halo, body } = fit.gamut;
-      return { key, bucket, digest, ground, gamut: fit.gamut, fit, svg: fieldSvg(ground, { undercoat: undercoat.hex, halo: halo.hex, body: body.hex }) };
+      return { key, bucket, digest, ground, gamut: fit.gamut, fit, svg: fieldSvg(ground, { undercoat: undercoat.hex, halo: halo.hex, body: body.hex }), strokes: strokes(body.hex, undercoat.hex, inks) };
     });
   }
   return { plan, cache };
@@ -228,6 +253,16 @@ export function createFieldSurfaceManager(env = {}) {
     const read = (name) => parseCssColor(cs?.getPropertyValue?.(name) ?? '');
     return FIELD_INK_TOKENS.map(read).filter(Boolean);
   }
+
+  /** The action's body, the page and the label, from which its strokes are mixed; null when a token is missing. */
+  function readAct(node) {
+    const cs = win?.getComputedStyle?.(node);
+    const act = ['--choir-accent', '--choir-bg', '--choir-on-accent'].map((name) => parseCssColor(cs?.getPropertyValue?.(name) ?? ''));
+    return act.every(Boolean) ? act : null;
+  }
+
+  // Asked at each paint: the flat body where there is little room, or when the person asked for less transparency.
+  const brushed = () => brushRoom(win?.navigator ?? {}) && !win?.matchMedia?.('(prefers-reduced-transparency: reduce)')?.matches;
 
   function ensurePlate(entry) {
     if (entry.plate) return entry.plate;
@@ -291,7 +326,7 @@ export function createFieldSurfaceManager(env = {}) {
     const plate = ensurePlate(entry);
     const { bleed } = planned.ground;
     plate.style.setProperty('inset', `${-bleed}px`);
-    plate.innerHTML = planned.svg;
+    plate.innerHTML = planned.svg + planned.strokes;
     entry.node.setAttribute('data-rothko-field', 'plate');
     entry.node.setAttribute('data-rothko-field-digest', planned.digest.slice(0, 12));
     stats.platePaints += 1;
@@ -343,6 +378,8 @@ export function createFieldSurfaceManager(env = {}) {
       inks,
       tone: options.tone,
       mode: options.mode,
+      act: options.tone === 'accent' ? readAct(node) : null,
+      brushed: options.mode !== 'mask' && brushed(),
     });
     if (!planned) return;
     const paintKey = `${planned.key}|${options.mode}`;
@@ -409,6 +446,11 @@ export function createFieldSurfaceManager(env = {}) {
       });
       mo.observe(root(), { attributes: true, attributeFilter: ['data-theme-id', 'data-idle'] });
       observers.push(() => mo.disconnect());
+    }
+    const mq = win?.matchMedia?.('(prefers-reduced-transparency: reduce)');
+    if (mq?.addEventListener) {
+      mq.addEventListener('change', repaintAll);
+      observers.push(() => mq.removeEventListener?.('change', repaintAll));
     }
   }
 

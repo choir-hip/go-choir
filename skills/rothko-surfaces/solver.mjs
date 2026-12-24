@@ -3,6 +3,7 @@
 import { createPrng, sha256Bytes, digestWord } from '../../frontend/src/lib/surface/digest.js';
 import { rothkoContour, contourPath, fieldBrush } from '../../frontend/src/lib/surface/geometry.js';
 import { contrastRatio, fieldIdentity, gamutMapOklch, hexToRgb01, linearRgbToOklab, oklabToOklch, relativeLuminance, rgb01ToHex, selectIdentityGamut, srgbToLinearRgb } from '../../frontend/src/lib/surface/color.js';
+import { BRUSH_LEAST, brushClip, brushTiles, brushTones } from '../../frontend/src/lib/surface/brush.js';
 
 export const ROLES = ['ground', 'plane', 'card', 'well', 'float', 'act'];
 export const JND = 0.02;                                   // one just noticeable difference in OKLab (CSS Color 4, section 14.2)
@@ -279,7 +280,17 @@ export function surface(s, { role, on = 'ground', content = '', identity, width 
   const scumble = scumbleOf(rest, s.tones.ground), fill = { under, gap: s.tones.recess, focus: role === 'act' ? s.focusOnAct ?? ink.read.hex : s.tones.act, body, veil: body, scumble: scumble.hex };
   const coats = g.coats.filter((c) => (c.kind !== 'under' || under) && (c.kind !== 'scumble' || scumble.opacity > 0))
     .map((c) => ({ ...c, fill: fill[c.kind], opacity: c.kind === 'scumble' ? scumble.opacity : c.opacity }));
-  return { ...g, body, under: tier === 0 ? null : under, ink, coats, veil: veil ? { edge: veil.edge, shows: veil.shows } : null, pad: padOf(width, height), gap: gapOf(width, height) };
+  // C14: mottled brushwork interior at T2 on fields >= BRUSH_LEAST; T1/T0, disabled and grounds stay flat.
+  let brush = null;
+  if (tier === 2 && role !== 'ground' && state !== 'disabled' && Math.min(w, h) >= BRUSH_LEAST) {
+    const solid = coats.filter((c) => c.opacity === 1).at(-1);
+    const inks = role === 'act' ? [ink.onAct.hex] : [ink.read.hex, ink.quiet.hex, ink.press.hex, ink.danger.hex, ink.success.hex];
+    const tones = brushTones(body, under ?? s.tones.ground, inks);
+    const grid = brushTiles(g.seed, w, h, Math.ceil(2.9 * g.amp));
+    const shifted = solid ? pathOf(solid.points.map(([x, y]) => [x + g.bleed, y + g.bleed])) : '';
+    brush = { ...tones, cell: grid.cell, tiles: grid.tiles, clip: shifted ? brushClip(shifted, w + 2 * g.bleed, h + 2 * g.bleed) : 'none' };
+  }
+  return { ...g, body, under: tier === 0 ? null : under, ink, coats, veil: veil ? { edge: veil.edge, shows: veil.shows } : null, brush, pad: padOf(width, height), gap: gapOf(width, height) };
 }
 
 /**
@@ -302,9 +313,9 @@ export function serverClip(content, likely = [340, 260], longest = [760, 1200], 
 }
 
 // ---- C12: the tier a page uses, chosen once from what the host says of itself, and how long a change of state may take
-export function tierOf({ paths = true, alpha = true, forcedColors = false, update = 'fast', greys = 256, reducedTransparency = false, late = false } = {}) {
+export function tierOf({ paths = true, alpha = true, forcedColors = false, update = 'fast', greys = 256, reducedTransparency = false, late = false, lowMemory = false, saveData = false } = {}) {
   if (!paths || !alpha || forcedColors || update !== 'fast' || greys <= 16 || reducedTransparency) return 0;
-  return late ? 1 : 2;
+  return late || lowMemory || saveData ? 1 : 2;
 }
 export const fadeOf = (tier, { reducedMotion = false } = {}) => (tier === 0 || reducedMotion ? 0 : 120);
 /** T0 on a panel of 16 greys: one palette for every theme, each tone two greys from the next. Used in place of solveTheme's colours. */
