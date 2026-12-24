@@ -21,7 +21,8 @@ the bar; Safari then sends the title a `pointerout` with no `relatedTarget`. The
 `relatedTarget` as the pointer leaving the page, gives up the capture and ends the
 drag. A finger that lifts and tries again gets a few more points: the stutter.
 
-Exact's own `pointer.js` already ignores that event while the capture is held.
+Exact's `pointer.js` ignores that event for a mouse or pen whose capture is held and
+no `pan` has taken; for a finger, or a pan's contact, nothing did.
 Playwright's WebKit on a Mac does not send it, so every earlier browser check passed.
 
 ## Belief
@@ -39,7 +40,18 @@ A mouse that leaves the window still ends it, as Exact's tests require.
 
 ## Remaining error
 
-A real iPhone or iPad has not been tried. Two costs were found on the way and
+A real iPhone or iPad has not been tried.
+
+Exact has the same rule in two more places, not patched: `host/web-js/pointer.js`
+(`up`) and its copy in `host/web/input-glue.js`. There a node with its own
+`pointerdown`, `pointermove`, `pointerup` or `pointercancel` handler, on, inside or around a
+`pan`, would get a false `pointercancel` when the pan begins on iPhone or iPad
+(found in review, read from the code, not run). No page of ours declares such a
+handler (`grep` over the contracts, 2026-12-24), so it cannot happen today; the
+first page that does needs those two patched, by asking whether the pan's node
+holds the capture (`holdsPointerCapture` is always false for a finger).
+
+Two costs were found on the way and
 left alone, because frames stay on time without a change:
 
 - While motion is on, WebKit repaints the bottom bar (1180x162) on every frame,

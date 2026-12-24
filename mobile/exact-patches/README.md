@@ -17,7 +17,8 @@ and `0004` apply cleanly, `contract build app.contract --errors-only` passes, iO
 `host/web/input-glue.js`, `outside`: a `pointerout` with no `relatedTarget` ends a pan, as the pointer leaving the page. Safari on iOS and
 iPadOS also sends one to the pressed child when the pan's own node takes the capture from it, so every pan that began on a child of its node
 stopped after about 5 points (window title bars, story swipes). The patch ignores it when it is sent to another element and the pan's
-node holds the capture, which is `pointer.js`'s rule already. A case in `host/web/tests/pan-release.test.mjs` sends that event. Record:
+node holds the capture. `pointer.js` and its copy in `input-glue.js` have the same fault for a node with its own pointer handlers on, inside or around a
+pan; no page of ours has one, so they are not patched. A case in `host/web/tests/pan-release.test.mjs` sends that event. Record:
 `docs/problems/exact-web-window-drag-stops-on-ios-2026-12-24.md`. Not reported upstream yet; drop it when upstream has the rule.
 
 ## 0004 (added 2026-12-10): match arm unit type in Android `host/painted/src/canvas/reader.rs`
