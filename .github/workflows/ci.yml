@@ -203,8 +203,9 @@ jobs:
       - name: Find a green pull-request or landing-candidate run of this exact commit (prove once)
         # Prove once (docs/design/ci-prove-once-2026-10-24.md): a push to main
         # whose exact commit a green pull-request run already tested (the run's
-        # lanes and base checked through the API) skips the Go test lanes.
-        # Anything not provable runs them.
+        # lanes and base checked through the API) skips the Go test lanes, and
+        # so does a fully green push run of an ancestor when every path changed
+        # since it is docs-like. Anything not provable runs them.
         id: reuse
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.classify.outputs.go == 'true'
         shell: bash
