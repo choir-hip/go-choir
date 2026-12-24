@@ -174,7 +174,7 @@ jobs:
           if [[ "$force_all" == "true" ]]; then
             printf '' | CI_FORCE_ALL=true .github/scripts/ci-impact-classify --sha "$AFTER" "$GITHUB_OUTPUT"
           else
-            git diff --name-only "$before" "$AFTER" |
+            git diff --name-only --no-renames "$before" "$AFTER" |
               .github/scripts/ci-impact-classify --sha "$AFTER" "$GITHUB_OUTPUT"
           fi
           echo "base=${deployed}" >> "$GITHUB_OUTPUT"
@@ -1685,7 +1685,7 @@ jobs:
             exit 0
           fi
           echo "Diff base: deployed staging identity $before ($base_source)"
-          mapfile -t changed < <(git diff --name-only "$before" "$after")
+          mapfile -t changed < <(git diff --name-only --no-renames "$before" "$after")
 
           printf '%s\n' "${changed[@]}" | DEPLOY_IMPACT_BASE="$before" DEPLOY_IMPACT_HEAD="$after" .github/scripts/deploy-impact-classify "$GITHUB_OUTPUT"
 

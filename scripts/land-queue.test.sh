@@ -12,6 +12,7 @@
 #   pushing on top of a red main                 "CI red on the first push": no second push
 #   the old queue is gone                        "serial" cases live in scripts/land.test.sh (--serial)
 #   waiting for staging by default               "wait-staging": waits only with the flag
+#   an hour's wait for a landing that deploys nothing  "a landing that deploys nothing"
 #   docs-only read as a failure                  "docs-only": no CI run is not red
 #   red CI on the last push read as green        "CI red on the last push": exit 4
 #   no timing line                               "queue timing line"
@@ -61,7 +62,7 @@ G() { git -c user.name=t -c user.email=t@example.com "$@"; }
 M=$T/m; mkdir -p "$M" && cd "$M" || exit 2
 git init -q -b main . 2>/dev/null || git init -q .
 mkdir docs .github .github/scripts
-cp "$here/../.github/scripts/ci-docs-like-paths" .github/scripts/ci-docs-like-paths
+cp "$here/../.github/scripts/ci-docs-like-paths" "$here/../.github/scripts/deploy-impact-classify" .github/scripts/
 printf 'module example.com/t\n\ngo 1.22\n' >go.mod
 printf 'package a\nfunc A() int { return 1 }\n' >a.go
 echo '# docs' >docs/x.md
@@ -102,6 +103,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "gh $*" >>"$T/gh.calls"' \
   'done' >"$T/bin/gh"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "curl $*" >>"$T/curl.calls"' \
   'if [ -e "$T/staging.child" ]; then rm -f "$T/staging.child"; rm -rf "$T/sc"; git clone -q "$O" "$T/sc"; (cd "$T/sc"; echo c >child.txt; git add -A; git -c user.name=t -c user.email=t@example.com commit -q -m child; git push -q origin HEAD:main); fi' \
+  'if [ -e "$T/staging.behind" ]; then b=$(cat "$T/staging.behind"); case "$*" in *health*) echo "{\"platform\":{\"deployed_commit\":\"$b\"}}" ;; *) echo "X-Choir-Build-Commit: $b" ;; esac; exit 0; fi' \
   'if [ -e "$T/staging.partial" ]; then case "$*" in *health*) echo "{\"status\":\"ok\",\"platform\":{\"deployed_commit\":\"$(git --git-dir="$O" rev-parse main)\",\"source\":\"receipt.deployed_commit\"}}" ;; *) echo "X-Choir-Build-Commit: $(git --git-dir="$O" rev-parse main~1)" ;; esac; exit 0; fi' \
   'echo "X-Choir-Build-Commit: $(git --git-dir="$O" rev-parse main)"' >"$T/bin/curl"
 chmod +x "$T/gate.sh" "$T/bin/gh" "$T/bin/curl"
@@ -226,6 +228,29 @@ out=$(cd "$W" && PATH="$T/bin:$PATH" LAND_QUEUE_TIMEOUT=8 LAND_QUEUE_POLL=1 LAND
 rm -f "$T/staging.partial"
 expect "partial deploy: exit 0" 0 $rc
 has "partial deploy: the deployed commit on /health counts" "staging has deployed" "$out"
+
+echo "--wait-staging, a landing that deploys nothing"
+# 2026-12-24: app code runs CI but is deployed by nothing, so staging never serves it and the queue waited an hour and
+# failed. A deployed path in the same range (here one that landed before and is not deployed yet) must still be waited for.
+behind() { out=$(cd "$W" && PATH="$T/bin:$PATH" LAND_QUEUE_TIMEOUT=3 LAND_QUEUE_POLL=1 LAND_QUEUE_LOGS=$T/logs-nd bash "$QUEUE" --local --wait-staging "$1" 2>&1); rc=$?; }
+git --git-dir="$O" rev-parse main >"$T/staging.behind"
+lane nd1 mobile/AutoradioKit/a.swift 1
+behind nd1
+expect "app only: exit 0" 0 $rc
+has "app only: said why" "changes nothing that is deployed" "$out"
+lane nd2 internal/nd2.go "package internal"
+behind nd2
+expect "a deployed path: still waited for, exit 4" 4 $rc
+lane nd3 mobile/AutoradioKit/b.swift 1
+behind nd3
+expect "app only on top of an undeployed path: still waited for, exit 4" 4 $rc
+# A deployed file moved into mobile/ is a deployed file removed: git's rename detection would name only the new path.
+git --git-dir="$O" rev-parse main >"$T/staging.behind"
+git fetch -q origin main; git checkout -q -B nd4 origin/main; mkdir -p mobile; git mv internal/nd2.go mobile/nd2.go; G commit -q -m "lane nd4"
+git checkout -q --detach origin/main
+behind nd4
+expect "a deployed file moved into mobile/: still waited for, exit 4" 4 $rc
+rm -f "$T/staging.behind"
 
 echo "--serial"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "$1" >>"$T/green.calls"' 'exit 0' >"$T/green.sh"

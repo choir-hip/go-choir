@@ -46,5 +46,13 @@ computer that is behind it. It is not yet known which input does it.
   release built before the field) is still refreshed on an id change (an
   unknown is not "the same").
 - The home-side deploy refresh (`internal/vmctl/deploy_refresh_retry.go:573`)
-  still compares ids and commits; it has not been shown to restart
-  computers whose content did not change.
+  still compares ids and commits. **Shown on 2026-12-24**: the deploy of
+  `420e80815` (app source and docs) named no refresh
+  (`deploy_active_vm_refresh=false`, "Skipping active computer refresh"), but its
+  host deploy moved the guest pointers at 16:47:13Z, and at 16:49:48Z vmctl's
+  retry sweep restarted the Paper (`cause=refresh`, target `420e80815`). The
+  releases before and after have the same `content_digest`: single image
+  `846cc43d…`, layered `330edf27…`. The likely entry (read in code, not in a
+  trace) is `ringWalkState.observeRelease` (`internal/vmctl/ring_walk.go`), which
+  starts a walk for any new release id. Candidate: a deploy leaves the pointer
+  where it is when the new image's `content_digest` equals the current one's.

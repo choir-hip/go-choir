@@ -260,7 +260,24 @@ docs_only_range() {
   )
 }
 
-CI_SECS=0; DOCS_ONLY=0
+# nothing_to_deploy <deployed> <sha>: by the pushed commit's own classifier, no
+# path changed from the deployed commit to sha is deployed (app code, .github), so
+# staging will never serve sha by itself. CI decides from the same base. Anything
+# that cannot be read means "not known", and the caller keeps waiting.
+nothing_to_deploy() {
+  local deployed=$1 sha=$2 dir=$STAGE/classify files out f
+  git merge-base --is-ancestor "$deployed" "$sha" 2>/dev/null || return 1
+  mkdir -p "$dir" || return 1
+  for f in deploy-impact-classify ci-docs-like-paths; do
+    git show "$sha:.github/scripts/$f" >"$dir/$f" 2>/dev/null || return 1
+  done
+  files=$(git diff --name-only --no-renames "$deployed" "$sha" 2>/dev/null) || return 1
+  [ -n "$files" ] || return 1
+  out=$(printf '%s\n' "$files" | env -u DEPLOY_IMPACT_BASE -u DEPLOY_IMPACT_HEAD bash "$dir/deploy-impact-classify" 2>/dev/null) || return 1
+  grep -qx 'deploy_needed=false' <<<"$out"
+}
+
+CI_SECS=0; DOCS_ONLY=0; NO_DEPLOY=0
 # wait_green <sha> [staging 1|0] [base]: records "ci" (until CI passed, or until no
 # CI run was expected) and "staging" (until staging served the sha) as steps of one
 # wait line. Returns 0 green or docs-only, 1 red, 2 unknown. A base (origin/main
@@ -274,7 +291,7 @@ wait_green() {
 }
 wait_green_run() { # sha [staging 1|0] [base]
   local sha=$1 base=${3:-} t0 c d appear=${LAND_QUEUE_CI_APPEAR:-300} limit=${LAND_QUEUE_TIMEOUT:-3600} poll=${LAND_QUEUE_POLL:-30}
-  t0=$(date +%s); DOCS_ONLY=0
+  t0=$(date +%s); DOCS_ONLY=0; NO_DEPLOY=0
   while :; do
     ci_decide "$sha"
     case "$CI_STATE" in
@@ -321,6 +338,8 @@ wait_green_run() { # sha [staging 1|0] [base]
       [ "$d" = "$sha" ] && { say "staging has deployed ${sha:0:9} (the proxy, not restarted, still answers as ${c:0:9})"; return 0; }
       if git cat-file -e "$d^{commit}" 2>/dev/null && git merge-base --is-ancestor "$sha" "$d" 2>/dev/null; then
         say "staging has deployed ${d:0:9}, which holds ${sha:0:9} (the proxy, not restarted, still answers as ${c:0:9})"; return 0; fi
+      if nothing_to_deploy "$d" "$sha"; then
+        NO_DEPLOY=1; say "nothing from the deployed ${d:0:9} to ${sha:0:9} is deployed: staging stays as it is"; return 0; fi
     fi
     [ $(( $(date +%s) - t0 )) -lt "$limit" ] || { say "staging did not serve ${sha:0:9} in ${limit}s (the proxy answers as ${c:-nothing readable}; deployed: ${d:-not readable})"; return 2; }
     sleep "$poll"
@@ -658,6 +677,7 @@ if [ -n "$LAST_PUSHED" ]; then
   if [ "$CI_RC" = 1 ]; then CI_NOTE="RED (${CI_DESC:-not success})"
   elif [ "$CI_RC" != 0 ]; then CI_NOTE="UNKNOWN for ${TARGET:0:9} (gh failed, no run covered it, or it never finished)"
   elif [ "$DOCS_ONLY" = 1 ] && [ -z "${LAND_QUEUE_GREEN:-}" ]; then CI_NOTE="no CI run: docs-only push"
+  elif [ "$NO_DEPLOY" = 1 ]; then CI_NOTE="green, and it changes nothing that is deployed"
   elif [ "$WAIT_STAGING" = 1 ]; then CI_NOTE="green, and staging serves it"
   else CI_NOTE="green"; fi
 fi

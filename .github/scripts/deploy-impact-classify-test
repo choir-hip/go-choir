@@ -482,6 +482,9 @@ assert_contains "$gate_moved_output" "guest content digest moved sha256:aaaa -> 
 gate_unknown_output="$(gate broken internal/store/schema.go)"
 assert_contains "$gate_unknown_output" "deploy_active_vm_refresh=true"
 assert_not_contains "$gate_unknown_output" "guest content digest"
+assert_contains "$gate_unknown_output" "guest digest could not be computed"
+assert_not_contains "$gate_same_output" "could not be computed"
+assert_not_contains "$gate_moved_output" "could not be computed"
 rm -rf "$stub_dir"
 
 # 5 and 2 with the real digest script in a temp repo (GUEST_DIGEST_DIRS stands in
@@ -690,5 +693,41 @@ assert_contains "$pg_output" "deploy_active_vm_refresh=false"
 assert_contains "$pg_output" "scripts/choir-pg-replication-check -> host OS only"
 pg_test_output="$(run_classifier "scripts/test-choir-pg-replication.sh" "scripts/test-pg-replication-eval.py")"
 assert_contains "$pg_test_output" "deploy_needed=false"
+
+# The gate runner, its selftest and its lists run on a developer's machine and in CI only. The guard looks for a
+# path or a quoted name (nix/services/builder.nix names the runner in a comment).
+gates_output="$(run_classifier "scripts/gates" "scripts/selftest-gates-runner" "scripts/gates-ci-exemptions.txt" "scripts/gates-self-certifying.txt")"
+assert_contains "$gates_output" "deploy_needed=false"
+assert_contains "$gates_output" "scripts/gates -> ignored (CI/local/operator tooling"
+if gates_readers="$(cd "$ROOT" && grep -rnE '[./"]scripts/(gates|selftest-gates-runner|gates-ci-exemptions\.txt|gates-self-certifying\.txt)([^[:alnum:]_-]|$)|[/"](gates|selftest-gates-runner|gates-ci-exemptions\.txt|gates-self-certifying\.txt)"' flake.nix nix witness)"; then
+  printf 'a deployed build names the gate runner, which deploy-impact-classify ignores:\n%s\n' "$gates_readers" >&2
+  exit 1
+fi
+
+# The phone app and the Exact Web source deploy nothing by themselves, and do not
+# hide a deployed path that changes with them.
+mobile_output="$(run_classifier "mobile/AutoradioLab/radio.contract" "mobile/AutoradioKit/Package.swift" "mobile/fixtures/runsheet/a.json")"
+assert_contains "$mobile_output" "deploy_needed=false"
+assert_contains "$mobile_output" "deploy_active_vm_refresh=false"
+assert_contains "$mobile_output" "mobile/AutoradioLab/radio.contract -> ignored (phone app"
+assert_not_contains "$mobile_output" "unknown deployed path"
+mobile_mixed_output="$(run_classifier "mobile/AutoradioLab/radio.contract" "internal/proxy/exact_web.go")"
+assert_contains "$mobile_mixed_output" "deploy_needed=true"
+assert_contains "$mobile_mixed_output" "deploy_host_service=true"
+# That holds only while no build or host unit reads mobile/. A comment that names
+# it fails too: reword it, or look again at the rule.
+for f in flake.nix nix witness scripts/guest-content-digest; do
+  test -e "$ROOT/$f" || { echo "the mobile/ guard names $f, which is gone" >&2; exit 1; }
+done
+if mobile_readers="$(cd "$ROOT" && grep -rnE '(^|[^[:alnum:]_-])mobile([^[:alnum:]_-]|$)' flake.nix nix witness scripts/guest-content-digest)"; then
+  printf 'a deployed build names mobile, which deploy-impact-classify ignores:\n%s\n' "$mobile_readers" >&2
+  exit 1
+fi
+# A file moved out of a deployed folder must show its old name: both CI diffs that
+# feed a classifier list a rename as a removal and an addition.
+if renames_hidden="$(grep -nE 'git diff --name-only "\$(before|\{before)' "$ROOT/.github/workflows/ci.yml")"; then
+  printf 'a classifier diff in ci.yml lacks --no-renames:\n%s\n' "$renames_hidden" >&2
+  exit 1
+fi
 
 printf 'deploy-impact-classify-test: ok\n'

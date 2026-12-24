@@ -6,7 +6,7 @@ usage() {
 deploy-impact-classify reads changed file paths from stdin, not git SHAs.
 
 Usage:
-  git diff --name-only <base>..<head> | .github/scripts/deploy-impact-classify [output-file]
+  git diff --name-only --no-renames <base>..<head> | .github/scripts/deploy-impact-classify [output-file]
   git diff --name-only --cached       | .github/scripts/deploy-impact-classify
 
 CI example:
@@ -66,6 +66,7 @@ if [[ -n "${DEPLOY_IMPACT_BASE:-}" && -n "${DEPLOY_IMPACT_HEAD:-}" ]]; then
   else
     guest_digest_base=
     guest_digest_head=
+    explanations+=("guest digest could not be computed for ${DEPLOY_IMPACT_BASE} and ${DEPLOY_IMPACT_HEAD}: the path rules alone decide, which may name a refresh the deploy does not need (run scripts/guest-content-digest to see the error)")
   fi
 fi
 
@@ -164,6 +165,13 @@ for path in "${changed[@]}"; do
       add_explanation "$path -> ignored (undistributed Choir CLI; not installed on Node B or guest closures)"
       continue
       ;;
+    mobile/*)
+      # The phone app and its web build. The web build reaches /exact/ only by
+      # scripts/deploy-exact-web, and no nix source filter takes mobile/ in; the
+      # test refuses a nix file that names it.
+      add_explanation "$path -> ignored (phone app and Exact Web source; in no host or guest closure)"
+      continue
+      ;;
     cmd/desktop/*)
       add_explanation "$path -> ignored (native Wails distribution module; not installed on Node B or guest closures)"
       continue
@@ -210,7 +218,7 @@ for path in "${changed[@]}"; do
     # change must run CI) and that no host or guest closure reads: the spend
     # report, two status and proof readers, and
     # the native-boundary gate's two data files.  The lander, its queue and stage helper, and the files scripts/gates itself reads (list in ci-docs-like-paths) are ignored here too.
-    scripts/land|scripts/land-queue|scripts/land-stage.sh|scripts/land-timing.sh|scripts/lane-run-green|scripts/gates-self-certifying.txt|scripts/spend-report|scripts/match-cell-sig|scripts/status-vectors|scripts/status-corpus-reuse|scripts/proofs/corpus-search-recall|scripts/proofs/service-tap-netns.sh|scripts/proofs/service-reach-netns.sh|scripts/autoradio-native-ceiling.txt|scripts/autoradio-native-voice-list.txt)
+    scripts/land|scripts/land-queue|scripts/land-stage.sh|scripts/land-timing.sh|scripts/lane-run-green|scripts/gates|scripts/selftest-gates-runner|scripts/gates-ci-exemptions.txt|scripts/gates-self-certifying.txt|scripts/spend-report|scripts/match-cell-sig|scripts/status-vectors|scripts/status-corpus-reuse|scripts/proofs/corpus-search-recall|scripts/proofs/service-tap-netns.sh|scripts/proofs/service-reach-netns.sh|scripts/autoradio-native-ceiling.txt|scripts/autoradio-native-voice-list.txt)
       add_explanation "$path -> ignored (CI/local/operator tooling; not deployed to host or guest closures)"
       continue
       ;;
@@ -504,7 +512,7 @@ done
 # may have added autoputer for a path outside the guest digest.
 if [[ "$guest_digest_state" == "same" ]]; then
   declare -a kept_services=()
-  for service in "${host_services[@]}"; do
+  for service in ${host_services[@]+"${host_services[@]}"}; do
     if [[ "$service" == "autoputer" ]]; then
       add_explanation "guest content digest unchanged (${guest_digest_head}): autoputer package pointer and active VM refresh stay as deployed"
       continue
@@ -531,7 +539,7 @@ fi
 # new realization) on older code (version skew, docs/problems/fresh-
 # realization-skips-file-hydration-2026-10-09.md, decision 2026-10-09).
 # Layering remains for self-development releases.
-for service in "${host_services[@]}"; do
+for service in ${host_services[@]+"${host_services[@]}"}; do
   if [[ "$service" == "autoputer" ]]; then
     mark_guest_boot_contract
     add_explanation "autoputer runtime selected -> canonical guest boot closure + active VM refresh"
@@ -548,7 +556,7 @@ if [[ -n "$output_file" ]]; then
     echo "deploy_host_os=${deploy_host_os}"
     echo "deploy_vmctl_restart=${deploy_vmctl_restart}"
     echo "deploy_active_vm_refresh=${deploy_active_vm_refresh}"
-    echo "host_services=$(IFS=,; echo "${host_services[*]}")"
+    echo "host_services=$(IFS=,; echo "${host_services[*]-}")"
     echo "changed_paths<<EOF"
     printf '%s\n' "${changed[@]}"
     echo "EOF"
@@ -566,7 +574,7 @@ deploy_host_service=${deploy_host_service}
 deploy_host_os=${deploy_host_os}
 deploy_vmctl_restart=${deploy_vmctl_restart}
 deploy_active_vm_refresh=${deploy_active_vm_refresh}
-host_services=$(IFS=,; echo "${host_services[*]}")
+host_services=$(IFS=,; echo "${host_services[*]-}")
 EOF
 
 printf '%s\n' "${explanations[@]}"
