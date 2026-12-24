@@ -84,10 +84,10 @@ export function scene(s, name, tier, families) {
 const TIERS = [[2, 'T2 Coats'], [1, 'T1 Glaze'], [0, 'T0 Print']];
 export function page(themes) {
   const row = (title, note, cells) => `<section><h2>${esc(title)}</h2><p>${esc(note)}</p><div class="row">${cells.map(([cap, svg]) => `<figure><figcaption>${cap}</figcaption>${svg}</figure>`).join('')}</div></section>`;
-  const fmtV = (v) => (v.opaque ? 'opaque' : `${v.mid.toFixed(3)}/${v.edge.toFixed(3)}`);
+  const fmtV = (v) => v.edge.toFixed(3);
   const rows = themes.map((t) => {
     const s = S.solveTheme(t.colors), k = s.tones;
-    return row(t.label, `ground ${k.ground}, card ${k.card}, float ${k.float}, recess ${k.recess}, act ${k.act}. Reading ink at worst ${s.ink.read.worst.toFixed(2)}:1. Veil float ${fmtV(s.veil.float)}, bar ${fmtV(s.veil.plane)}.`, ['page', 'desk', 'veil'].flatMap((n) => TIERS.map(([tier, cap]) => [`${n}, ${cap}`, scene(s, n, tier, t.families)])));
+    return row(t.label, `ground ${k.ground}, card ${k.card}, float ${k.float}, recess ${k.recess}, act ${k.act}. Reading ink at worst ${s.ink.read.worst.toFixed(2)}:1. Veil edge: float ${fmtV(s.veil.float)}, bar ${fmtV(s.veil.plane)}.`, ['page', 'desk', 'veil'].flatMap((n) => TIERS.map(([tier, cap]) => [`${n}, ${cap}`, scene(s, n, tier, t.families)])));
   });
   rows.push(row('A panel of sixteen greys, whatever the theme', 'T0 with the fixed palette.', ['page', 'desk', 'veil'].map((n) => [`${n}, T0 Print`, scene(S.PANEL, n, 0)])));
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rothko surfaces</title><style>

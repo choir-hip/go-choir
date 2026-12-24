@@ -74,7 +74,7 @@ export function answer(t, o) {
   const f = S.surface(s, { ...o, families: t.families }), body = f.coats.filter((c) => c.kind === 'body').at(-1);
   return {
     canonical: S.canonical(o.content ?? ''), seed: f.seed, pigment: S.warmOf(o.content ?? '', o.identity) ? 'warm' : 'cool', size: `${f.w}x${f.h}`, pad: f.pad, gap: f.gap, body: f.body, under: f.under ?? 'none',
-    veil: f.veil ? `${f.veil.mid.toFixed(3)} / ${f.veil.edge.toFixed(3)}` : 'opaque',
+    veil: f.veil ? f.veil.edge.toFixed(3) : 'opaque',
     ink: (o.role === 'act' ? f.ink.onAct : f.ink.read).hex, quiet: f.ink.quiet.hex, coats: f.coats.length, edge: createHash('sha256').update(S.pathOf(body.points)).digest('hex').slice(0, 16),
   };
 }
@@ -89,8 +89,8 @@ async function main([cmd, ...args]) {
     return 0;
   }
   if (cmd === 'veil') {
-    const fmt = (v) => (v.opaque ? `opaque (${v.worst.toFixed(2)} ${v.worstInk})` : `${v.mid.toFixed(3)} / ${v.edge.toFixed(3)} (${v.worst.toFixed(2)} ${v.worstInk})`);
-    console.log('| Theme | Float veil (mid / edge, worst ink) | Bar plane veil (mid / edge, worst ink) |\n| --- | --- | --- |');
+    const fmt = (v) => `${v.edge.toFixed(3)} (${v.shows.toFixed(2)})`;
+    console.log('| Theme | Float | Bar plane |\n| --- | --- | --- |');
     for (const t of all) {
       const s = S.solveTheme(t.colors);
       console.log(`| ${t.name} | ${fmt(s.veil.float)} | ${fmt(s.veil.plane)} |`);
