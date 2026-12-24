@@ -12,7 +12,8 @@ current membership; a new member is routed again.
 Why: such events were never searched and were queued again on every flush
 ([record](../problems/untitled-posts-are-never-searched-and-retried-for-ever-2026-12-24.md)).
 
-Proof: not proved on any computer. Local tests
+Proof: on the Paper, in the two hours from 13:31Z on 2026-12-24, no event was
+refused for want of a title and 66 searches finished. Local tests
 (`internal/agentcore/capture_router_untitled_test.go`) fail on the old
 behaviour. The live measure is claim
 `20261224T1035Z-paper-stops-retrying-untitled-searches`.

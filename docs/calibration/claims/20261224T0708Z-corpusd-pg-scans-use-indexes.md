@@ -6,7 +6,11 @@ kind: runtime
 p: 0.85
 settle_by: 2026-12-25T12:00Z
 evidence_source: read-only EXPLAIN and SQL counts on Node B's graph Postgres after this commit is deployed to corpusd and restarted, read at least one hour after the lookup backfill completes
-status: open
+status: settled
+settled: 2026-12-24T15:50Z
+outcome: true
+evidence: read-only on Node B's graph Postgres about 15:45Z on 2026-12-24, corpusd started 13:10:47Z: the sweep plan reads publications by idx_og_objects_kind_owner and policy edges by idx_og_edges_from with no Seq Scan on og_objects or og_edges; both lookups seek og_lookup_field_keys_pkey and rows come by og_objects_pkey; 18813 source_doc_id rows for 18813 objects and 0 merged_into for 0
+brier: 0.0225
 ---
 On Node B's graph Postgres after deploy and restart: (1) read-only EXPLAIN of
 the story-vector sweep DELETE shows no Seq Scan on og_objects or og_edges and
