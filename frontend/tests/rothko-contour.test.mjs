@@ -7,6 +7,7 @@
 //  C4 the same content gives another contour (another device, another call).
 //  C5 a card that grows by a line redraws the edge it had.
 //  C6 the body leaves part of its own box bare, so padding is no longer text margin.
+//  C8 content and identity cancel: equal strings give seed 0, swapped strings give one seed.
 //  C7 the drawing clips a coat, or its coats share an edge (a line instead of a blend).
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -197,4 +198,10 @@ test('a picture mask is the same hand, inside the picture', () => {
   assert.match(m, /^url\("data:image\/svg\+xml,<svg /);
   assert.notEqual(m, decodeURIComponent(rothkoMask('fig2', 280, 158)));
   assert.doesNotMatch(m, /filter/);
+});
+
+test('C8 content and identity never cancel each other', () => {
+  assert.notEqual(fieldSeed('reuters.com', 'reuters.com'), 0);
+  assert.notEqual(fieldSeed('alpha', 'beta'), fieldSeed('beta', 'alpha'));
+  assert.equal(fieldSeed('alpha', ''), fieldSeed('alpha'));
 });

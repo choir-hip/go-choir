@@ -295,16 +295,22 @@ component MailCompose
           FieldWell(seed="mail-field-to", tone="card")
             input value=mailCurTo input=editMailTo type="email" placeholder="name@example.com" aria-label="To" testId="mail-field-to" width="100%" box-sizing="border-box"
               font-family=th.fontText font-size=16 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+              ::placeholder
+                color=th.muted
         column gap=4
           text "Subject" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
           FieldWell(seed="mail-field-subject", tone="card")
             input value=mailCurSubject input=editMailSubject placeholder="Subject" aria-label="Subject" testId="mail-field-subject" width="100%" box-sizing="border-box"
               font-family=th.fontText font-size=16 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+              ::placeholder
+                color=th.muted
         column gap=4
           text "Message" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
           FieldWell(seed="mail-field-body", tone="card")
             textarea value=mailCurBody input=editMailBody placeholder="Write here" aria-label="Message" testId="mail-field-body" appearance="none" width="100%" min-height=220 box-sizing="border-box"
               font-family=th.fontText font-size=17 line-height=1.5 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+              ::placeholder
+                color=th.muted
 
 component MailPage
   inject

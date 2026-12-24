@@ -141,9 +141,9 @@ test('content keys are deterministic and distinguish story, revision and prompt'
   assert.notEqual(a, fieldContentKey({ kind: 'edition', prompt: 'iran' }));
 });
 
-test('size buckets: 2px under 96px, 8px above', () => {
-  assert.deepEqual(fieldBucket(101, 37), { step: 2, width: 102, height: 38 });
-  assert.deepEqual(fieldBucket(393, 200), { step: 8, width: 392, height: 200 });
+test('a box is rounded up to 4px at every size, so the body never falls short of it', () => {
+  assert.deepEqual(fieldBucket(101, 37), { width: 104, height: 40 });
+  assert.deepEqual(fieldBucket(393, 200), { width: 396, height: 200 });
 });
 
 test('parseCssColor reads hex and rgb()', () => {
@@ -189,7 +189,7 @@ test('the planner is deterministic, content-addressed and cached', () => {
   assert.equal(planner.cache.stats.hits, 1);
   const c = planner.plan({ ...args, content: fieldContentKey({ kind: 'story', id: 'p', revision: 2 }) });
   assert.notEqual(a.digest, c.digest);
-  assert.equal(a.bucket.width, 304);
+  assert.equal(a.bucket.width, 300);
   assert.match(a.svg, /^<svg [^>]*viewBox/);
   assert.equal((a.svg.match(/<path /g) ?? []).length, a.ground.coats.length);
   assert.match(planner.plan({ ...args, mode: 'mask' }).mask, /^url\("data:image\/svg\+xml/);

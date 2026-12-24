@@ -286,12 +286,10 @@ test('bounded LRU field cache hits, evicts and keys on quantized dimensions', ()
   assert.equal(cache.size, 0);
 
   // Quantized dimension keys: near-identical sizes share a bucket, different digests/gamuts do not.
-  assert.equal(quantizeFieldDimension(321, 8), 320);
-  assert.equal(quantizeFieldDimension(320, 8), 320);
+  assert.equal(quantizeFieldDimension(321), 324);
+  assert.equal(quantizeFieldDimension(320), 320);
   const k1 = makeFieldCacheKey('abc', 320, 180, 'tonal');
-  const k2 = makeFieldCacheKey('abc', 321, 181, 'tonal');
-  assert.equal(quantizeFieldDimension(320, 8), quantizeFieldDimension(321, 8));
-  assert.equal(quantizeFieldDimension(180, 8), quantizeFieldDimension(181, 8));
+  const k2 = makeFieldCacheKey('abc', 317, 179, 'tonal');
   assert.equal(k1, k2);
   assert.notEqual(k1, makeFieldCacheKey('abd', 320, 180, 'tonal'));
   assert.notEqual(k1, makeFieldCacheKey('abc', 320, 180, 'monochrome'));

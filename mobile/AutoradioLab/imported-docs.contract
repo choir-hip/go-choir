@@ -65,6 +65,8 @@ component ImportedDocsPage
               FieldWell(seed="reader-url-input", tone="card")
                 input value=lbUrl input=lbEditUrl submit=lbImportUrl placeholder="Paste a web address…" aria-label="Web address to import" testId="reader-url-input" width="100%" box-sizing="border-box" enterkeyhint="go" min-width=0 min-height=44
                   font-family=th.fontText font-size=16 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+                  ::placeholder
+                    color=th.muted
             button press=lbImportUrl testId="reader-url-add" appearance="none" aria-label="Import web address"
               Btn(label="Import URL", primary=false, wide=false)
         Emerge(delay=th.staggerMs)
@@ -76,9 +78,13 @@ component ImportedDocsPage
                 FieldWell(seed="reader-paste-title", tone="card")
                   input value=lbPasteTitle input=lbEditPasteTitle placeholder="Title (optional)" aria-label="Title (optional)" testId="reader-paste-title" width="100%" box-sizing="border-box" min-height=44
                     font-family=th.fontText font-size=16 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+                    ::placeholder
+                      color=th.muted
                 FieldWell(seed="reader-paste-body", tone="card")
                   textarea value=lbPasteBody input=lbEditPasteBody placeholder="Paste text or Markdown…" aria-label="Pasted text" testId="reader-paste-body" appearance="none" width="100%" min-height=180 box-sizing="border-box"
                     font-family=th.fontText font-size=17 line-height=1.5 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+                    ::placeholder
+                      color=th.muted
                 button press=lbImportText testId="reader-paste-add" appearance="none" aria-label="Save pasted text"
                   Btn(label="Save pasted text", primary=false, wide=false)
       // The system file picker (Add) opens this input; its copy lands under app:/tmp/picked.

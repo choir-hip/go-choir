@@ -69,14 +69,8 @@ export function fieldContentKey({ kind = 'surface', id = '', revision = '', prom
   return `rothko_field|${kind}|${id}|${revision}|${prompt}`;
 }
 
-/** 4 px buckets under 96 px (buttons, chips), 8 px above (cards, frames). */
 export function fieldBucket(width, height) {
-  const step = Math.min(width, height) < 96 ? 2 : 8;
-  return {
-    step,
-    width: quantizeFieldDimension(width, step),
-    height: quantizeFieldDimension(height, step),
-  };
+  return { width: quantizeFieldDimension(width), height: quantizeFieldDimension(height) };
 }
 
 function scaleRgb01(rgb, factor) {
@@ -184,7 +178,7 @@ export function createFieldPlanner({ maxEntries = 192 } = {}) {
     if (!preset) return null;
     const bucket = fieldBucket(width, height);
     const inkKey = inks.map((c) => [c.r, c.g, c.b].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')).join('.');
-    const key = `${themeId}|${inkKey}|${tone}|${mode}|${makeFieldCacheKey(String(content), bucket.width, bucket.height, preset, bucket.step)}`;
+    const key = `${themeId}|${inkKey}|${tone}|${mode}|${makeFieldCacheKey(String(content), bucket.width, bucket.height, preset)}`;
     return cache.getOrCompute(key, () => {
       const digest = sha256Hex(String(content));
       if (mode === 'mask') return { key, bucket, digest, mask: rothkoMask(String(content), bucket.width, bucket.height) };

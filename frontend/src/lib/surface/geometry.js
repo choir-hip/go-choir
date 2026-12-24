@@ -201,16 +201,15 @@ export function rothkoMask(content, width, height) {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
-/** Quantize a dimension into stable cache buckets. */
-export function quantizeFieldDimension(value, step = 8) {
-  const s = Math.max(1, step);
-  return Math.max(1, Math.round(value / s) * s);
+/** A field is painted for its box rounded up to 4 points, as in the app: rounding down would leave the box partly bare. */
+export function quantizeFieldDimension(value) {
+  return Math.max(4, Math.ceil(value / 4) * 4);
 }
 
 /** Stable cache key for (digestHex, quantizedW, quantizedH, gamutKey). */
-export function makeFieldCacheKey(digestHex, width, height, gamutKey = '', step = 8) {
-  const qw = quantizeFieldDimension(width, step);
-  const qh = quantizeFieldDimension(height, step);
+export function makeFieldCacheKey(digestHex, width, height, gamutKey = '') {
+  const qw = quantizeFieldDimension(width);
+  const qh = quantizeFieldDimension(height);
   const gk = typeof gamutKey === 'string' ? gamutKey : JSON.stringify(gamutKey ?? '');
   return `${digestHex}:${qw}x${qh}:${gk}`;
 }

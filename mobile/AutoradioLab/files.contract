@@ -86,6 +86,8 @@ component FileRowItem
           FieldWell(seed="files-rename-input", tone="card")
             input value=fsRenameText input=fsEditName submit=fsRename placeholder="New name" aria-label="New name" testId="files-rename-input" width="100%" box-sizing="border-box"
               font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 16px" border-width=0 background-color="transparent"
+              ::placeholder
+                color=th.muted
           row gap=8 align-items="center"
             Chip(label="Rename", active=false, testId="files-rename-go", press=fsRename)
             button press=fsDelete(item.path) testId=`files-delete-${item.path}` appearance="none" padding="0px 12px 0px 0px"
@@ -184,6 +186,8 @@ component FilesPlace
               FieldWell(seed="files-new-input", tone="card")
                 input value=fsNewName input=fsEditNew submit=fsMakeFolder placeholder="Folder name" aria-label="Folder name" testId="files-new-input" width="100%" box-sizing="border-box"
                   min-width=0 font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 16px" border-width=0 background-color="transparent"
+                  ::placeholder
+                    color=th.muted
             Chip(label="Create", active=true, testId="files-new-go", press=fsMakeFolder)
       if fsList.mode == "search"
         row gap=8 align-items="center"
