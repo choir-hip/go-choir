@@ -1,6 +1,6 @@
 # A window drag stops after a few points on iPhone and iPad (2026-12-24)
 
-Standing: undecided | kind: happened | settled-by: the owner's word on their iPhone or iPad on the deployed fix
+Standing: built | kind: happened | settled-by: the owner's word that window dragging works on their iPhone/iPad (given 2026-12-24)
 
 ## Seen
 
@@ -40,7 +40,8 @@ A mouse that leaves the window still ends it, as Exact's tests require.
 
 ## Remaining error
 
-A real iPhone or iPad has not been tried.
+None for our pages: the owner confirmed on their real iPhone/iPad that dragging works
+on the live site (2026-12-24, built from `0716d0f23`).
 
 Exact has the same rule in two more places, not patched: `host/web-js/pointer.js`
 (`up`) and its copy in `host/web/input-glue.js`. There a node with its own
