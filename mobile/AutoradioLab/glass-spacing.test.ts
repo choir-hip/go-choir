@@ -79,12 +79,12 @@ describe('G3/G5 the lens, the sheet and the cards are fields on every platform',
   const ui = read('ui.contract'), bar = read('bar.contract');
   const part = (name: string): string => ui.slice(ui.indexOf(`component ${name}\n`), ui.indexOf('\ncomponent ', ui.indexOf(`component ${name}\n`) + 5));
   test('each is one field, with no condition on the host or the theme', () => {
-    for (const [name, tone] of [['Layer', 'paper'], ['Card', 'card'], ['PaperCard', 'card']]) {
-      expect(part(name)).toContain(`Ground(seed=testId, tone="${tone}")`);
+    for (const [name, field] of [['Layer', 'Veil(seed=testId, room="~20x12")'], ['Card', 'Ground(seed=testId, tone="card")'], ['PaperCard', 'Ground(seed=testId, tone="card")']]) {
+      expect(part(name)).toContain(field);
       expect(part(name)).not.toMatch(/\bif\b|inBrowser|border-radius|box-shadow|blur/);
     }
-    expect(bar).toMatch(/background-color="transparent"\n        Ground\(seed="bar", tone="paper"\)/);
-    expect(bar).toMatch(/opacity=tintOn .*\n          FieldGround\(seed="bar", body=tint/);                     // the tint has the lens's own contour
+    expect(bar).toMatch(/background-color="transparent"\n        Veil\(seed="bar", room="~14x8"\)/);
+    expect(bar).toMatch(/opacity=tintOn .*\n          if veiled\n            FieldGround\(seed="bar", body=tint/);                     // the tint has the lens's own contour
     expect(bar).not.toMatch(/inBrowser|backdrop-filter=|blur\(|box-shadow/);
   });
   test('no contract of the app names a native material', () => {

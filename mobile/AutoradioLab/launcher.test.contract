@@ -2,6 +2,7 @@
 // Failure list, written first:
 //  L1 the launcher opens from the mark with the key page glyphs and Open pages, and has no Mode heading/card or menu-mode-* rows
 //     (no Manual chat, Live voice, Radio or Rooms stub).
+//  L2 less transparency is asked for, or no longer, while the menu is open: the sheet has no contour of the kind it now needs, and stretches the other kind.
 test "L1 the launcher shows the key pages and no Mode band or stubs"
   clock data
   tap "bar-mark"
@@ -19,4 +20,25 @@ test "L1 the launcher shows the key pages and no Mode band or stubs"
   expect tree missing "menu-mode-voice"
   expect tree missing "menu-mode-radio"
   expect tree missing "menu-mode-rooms"
+  expect no failures
+
+test "L2 the open menu gets the contour it needs when the person changes the transparency preference"
+  prefer prefers-reduced-transparency reduce
+  clock data
+  tap "bar-mark"
+  clock settle
+  clock data
+  expect state veiled == false
+  expect tree missing "veil-launcher-layer"
+  prefer prefers-reduced-transparency no-preference
+  clock data
+  clock settle
+  expect state veiled == true
+  expect tree has "veil-launcher-layer"
+  expect tree has "veil-bar"
+  prefer prefers-reduced-transparency reduce
+  clock data
+  clock settle
+  expect tree missing "veil-launcher-layer"
+  expect tree missing "veil-bar"
   expect no failures

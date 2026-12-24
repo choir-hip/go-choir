@@ -629,8 +629,8 @@ if it adds a name a child component must `inject`).
 ### How the pieces fit
 
 - `AutoradioLab/app.contract` is the root: `members` lines (already wired, one per lane), the `provide` list (a band per
-  lane), and the view: sign-in screen, or the page deck (full bleed; `pages.contract` PageDeck, order and drag in `members-stack.contract`), and the glass
-  lens bar (`bar.contract`) with the launcher and the player rising from it as sheets. There is no pile view (round 3).
+  lane), and the view: sign-in screen, or the page deck (full bleed; `pages.contract` PageDeck, order and drag in `members-stack.contract`), and the
+  bar (`bar.contract`, a Rothko field) with the launcher and the player rising from it as sheets. There is no pile view (round 3).
 - A **page** is `{address, kind, title}` (`Pages.swift`). `PageHost` in `pages.contract` maps kind to a component, one
   `if` line per kind, already pointing at each lane's component (`PaperPage`, `ReaderPage`, ...). The lane owns the
   component; it takes what it needs with `inject` (the root `provide`s names; children cannot hold resources, so a lane's
@@ -647,7 +647,7 @@ if it adds a name a child component must `inject`).
 - **Themes** are data (plan section 5, schema v3) and shared code (`AutoradioLab/themes.ts`): `mobile/themes/*.json`, imported by `themes-bundled.ts` (a new file needs one line there; `themes.test.ts` checks),
   plus any `*.json` dropped in `app:/data/themes` (read once at launch). The choice is `app:/data/theme-choice.json`; the system scheme and Reduce Motion are `exactViewport()` facts.
   The `th` record (`Theme`) is what views bind: `th.paper`, `th.fg`, `th.accent`, `th.fontRead` (the body face), `th.fontUi`, `th.radiusCard`,
-  `th.shadow1..3`, `th.material1..3`, `th.motionFastMs`, `th.springStiffness`... No component names a colour, a font or a radius.
+  `th.shadow1..3`, `th.material1..2`, `th.motionFastMs`, `th.springStiffness`... No component names a colour, a font or a radius.
   `Card(level, testId, minHeight)`, `Layer(testId)`, `Surface(level, radius, bleed)`, `PageScroll(id)` are in `ui.contract`.
 - **Demo mode is gone** (owner, 2026-11-20: "i never asked for that"). There are no fixtures served to the app, no `AutoradioDemo` flag and no demo session; every proof runs on real data (`scripts/proof-real.sh`) or, for page logic, in bun tests with a canned `fetch`. `Demo.clearLeftovers` (DemoLeftovers.swift) stays once: a phone that was in demo mode loses what demo left on it.
 - `PageSource` (`Pages.swift`): `handles(address)` and `load(address) -> PageModel`; register in your `registerX()` with `pageSources.register(...)`
@@ -656,7 +656,7 @@ if it adds a name a child component must `inject`).
 ### Test id conventions
 
 `<lane>-<thing>[-<id>]`, lower case, every interactive element has one, ids built from addresses keep the address as is.
-Existing: `bar-stack`, `bar` (the glass lens), `bar-mark` (opens the launcher), `bar-field`, `bar-mic` (tap to talk, tap to send), `bar-send`, `bar-play`,
+Existing: `bar-stack`, `bar` (the lens, a Rothko field), `bar-mark` (opens the launcher), `bar-field`, `bar-mic` (tap to talk, tap to send), `bar-send`, `bar-play`,
 `bar-text` (the now-playing line), `bar-progress`, `page-indicator`, `mark`, `page-deck` (the pan surface), `deck-slot-<address>`, `story-more`, `launcher`,
 `launcher-layer`, `launcher-open-<address>` (bring to the top), `launcher-close-<address>` (remove from the deck), `layer-scrim`, `place-<slug>`, `radio-page` (the Autoradio page, the first deck card), the Takes section (`radio-takes`, `takes-record`, `takes-stop`, `takes-review`, `takes-transcript`, `takes-publish`, `takes-mine-<n>`, `takes-muted-<n>`, `radio-take-mute`; tour `fixtures/tours/takes-record-publish.steps`, wire in `Choir/Takes.swift`), the notebook page (`notebook-page`, `notebook-line-<id>`, `notebook-score-<n>`, `notebook-behind`, `notebook-held-<n>`, `radio-notebook`, `place-notebook`; tour `fixtures/tours/notebook-page.steps`, wire in `Choir/Learning.swift`, model in `Notebook.swift`, fixtures `fixtures/learning/`), `paper-story-<route>`, `reader-cite-<anchor>` (lane 3),
 `settings-theme-<id>`, `settings-mode-<light|dark|system>`, `settings-components`, `page-title` (every page's heading), plus the
@@ -777,7 +777,7 @@ Decisions made at the seams:
   applies (the setup no longer forces "open"). Gesture meanings: Settings' `swipeLeft`/`swipeRight`, handed to lane 4's `Preferences`
   (`syncGestureMeanings`), and lane 4's own buttons write back to Settings. "What the paper has learned": `PreferencesLearned`, over lane 4's acts.
 - **Signed out** the paper is the root; sign-in is the passkey screen the paper's Sign in button opens (`app-signin.ts`; the old device-code screen and `au.status == "pending"` are gone, and `ChoirAuth` has no `userCode` or `verificationURL`).
-- **Bar**: a page-colour backing under the glass (`th.paper`, 0.82), the aim reads `raim` (reader-aim.ts; a block of the open document) and `ob.aim` before setup;
+- **Bar**: a paper field, solid under its words and translucent at its margin (`Veil`), the aim reads `raim` (reader-aim.ts; a block of the open document) and `ob.aim` before setup;
   the mic level (`RadioInfo.micLevel`, from the audio bus) reaches `MarkAt(level=)`.
 - **Proof state.** `defaults write` from `simctl spawn` does not override what the app itself has written (theme, mode, talk mode, gestures live in
   the app's own preferences file): `proof-real.sh` removes the app's plist.

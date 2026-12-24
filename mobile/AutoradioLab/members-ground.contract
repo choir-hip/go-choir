@@ -20,4 +20,6 @@ members Autoradio
       groundKeys = groundRoomed(groundKeys, seed, size, groundRoom + 1)
       groundRoom = groundRoom + 1
   resource grounds = groundPaint(k) for k in groundKeys key=k as shape GroundPaint
+  // Whether the menu and the bar may let the page through: not when the person asked the system for less transparency.
+  derive veiled = vp.prefersReducedTransparency == false
   resource tones = groundTones(th) as shape GroundTones else empty()

@@ -2,7 +2,7 @@
 // A page is elevation 0, a Card is 1, the bar 2, a Layer 3. No component names a colour, a font or a radius.
 // Every one is a Rothko field on every platform (ground.contract); no native glass (owner, 2026-12-24).
 use Theme, Page from "@choir/autoradio"
-use Ground from "./ground.contract"
+use Ground, Veil from "./ground.contract"
 
 // ---- the words a reader sees (owner, 2026-11-11: never a raw address, id or kind) ----
 // The window the app reports (the pager needs the page width).
@@ -13,6 +13,8 @@ shape StackVp
   // The two facts the themes need from the system (themes.ts): the colour scheme ("light" or "dark") and Reduce Motion. Exact's own, on every host.
   prefersColorScheme: string
   prefersReducedMotion: bool
+  // Exact's own too: a veil is opaque when it is on (ground.contract).
+  prefersReducedTransparency: bool
 
 // A size in points that follows Dynamic Type: rem is the system body size (17 at the default setting), so this is the same number of points by default.
 fn dyn(px: number): string = `${px / 17}rem`
@@ -61,15 +63,16 @@ component ContentCard
       Ground(seed=seed, tone="card")
       children
 
-// The sheet that rises from the bar (the Simplex menu): a paper field on every platform and theme (owner, 2026-12-24: "I want the simplex menu to use Rothko
+// The sheet that rises from the bar (the Simplex menu): a veil (a paper field, thin at its margin) on every platform and theme (owner, 2026-12-24: "I want the simplex menu to use Rothko
 // fields on all platforms"). No native glass, no backdrop blur (a blur is recomputed whenever a window moves beneath it), no radius, shadow or line.
+// The page shows through its margin, most of all at the sides: whatever is in the sheet, a scroller too, stays 12 pt from its top and foot and 20 pt from its sides.
 component Layer
   props
     testId: string
   slot
   view
-    column testId=testId width="100%" height="100%" position="relative" z-index=0
-      Ground(seed=testId, tone="paper")
+    column testId=testId width="100%" height="100%" position="relative" z-index=0 padding="12px 0px" box-sizing="border-box"
+      Veil(seed=testId, room="~20x12")
       children
 
 // An opaque card: the theme's surface colour with no material, so nothing behind it reads through (the pile's cards, the
@@ -340,7 +343,7 @@ component BarClear
     // the signed-out card stands above the bar while it shows (about 64): the end of a scroll clears it too
     box width="100%" height=(bannerOn ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)")
 
-// For tool pages (Activity, Settings): scrolls full bleed underneath the floating Liquid Glass lens, with BarClear at the foot so
+// For tool pages (Activity, Settings): scrolls full bleed underneath the floating lens, with BarClear at the foot so
 // every control scrolls clear above the lens.
 component ToolScroll
   inject
