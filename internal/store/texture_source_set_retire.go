@@ -71,8 +71,9 @@ var (
 	// textureSourceSetRetireRevisionsPerOp is how many verified revisions one
 	// appended op names (at most computerevent.TextureSourceSetRetireMaxRevisions).
 	textureSourceSetRetireRevisionsPerOp = 50
-	// textureSourceSetRetireMaxOps bounds the ops one pass appends; the next
-	// maintenance wake continues.
+	// textureSourceSetRetireMaxOps sizes one pass: it scans revisions and
+	// documents enough for this many full ops. Revisions that pack badly take
+	// more ops (see retireTextureSourceSetsPass).
 	textureSourceSetRetireMaxOps = 10
 	// textureSourceSetRetireReclaimEveryOps is how many committed retire ops
 	// between bounded interim incremental_vacuum calls.
@@ -99,6 +100,13 @@ var (
 	// bad state cannot spin forever. 10,000 passes of 500 revisions is well
 	// past a 3.83M-row backlog; what is left continues on the next wake.
 	textureSourceSetRetireWakeMaxPasses = 10000
+	// textureSourceSetRetireBarrenPasses is how many passes in a row may retire
+	// nothing before a wake stops. A pass sees at most 500 revisions of 50
+	// documents, so this is up to 10,000 revisions but may be only 1,000
+	// documents, or one large one: enough to name what refuses them, not proof
+	// that nothing later qualifies. The next wake of the same process goes on
+	// from there; a restart begins again at the front.
+	textureSourceSetRetireBarrenPasses = 20
 )
 
 // textureRetireScanHook, set only by tests, observes how many rows each
@@ -574,7 +582,7 @@ func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier,
 			return out, err
 		}
 		if found {
-			return spareAll(errors.New("texture source set retire: NULL source_ref.doc_id key exists; failing closed")), nil
+			return spareAll(errTextureRetireNullDocKey), nil
 		}
 		docs := make([]string, 0, len(docKeys))
 		for d := range docKeys {
@@ -601,7 +609,7 @@ func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier,
 		return out, err
 	}
 	if found {
-		return spareAll(errors.New("texture source set retire: NULL source_ref.doc_id key exists; failing closed")), nil
+		return spareAll(errTextureRetireNullDocKey), nil
 	}
 	query, args := textureSourceSetRetireLegacyRefsSQL(docKeys)
 	if query != "" {
@@ -838,90 +846,107 @@ type textureRetirePrepared struct {
 // verify by primary key. entryRunID nil means the caller (planner) derives it
 // from rows/marker; non-nil (apply) requires the op's value to agree with what
 // the state itself requires.
+// An empty reason means the revision may be retired.
 func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, refs []textureRetireRefRow,
 	badDoc error, entryRunID *string,
-) (textureRetirePrepared, bool) {
-	if badDoc != nil || len(refs) == 0 {
-		return textureRetirePrepared{}, false
+) (textureRetirePrepared, textureRetireSpareReason) {
+	if errors.Is(badDoc, errTextureRetireNullDocKey) {
+		return textureRetirePrepared{}, textureRetireSpareNullDocKey
+	}
+	if badDoc != nil {
+		return textureRetirePrepared{}, textureRetireSpareRefsUnreadable
+	}
+	if len(refs) == 0 {
+		return textureRetirePrepared{}, textureRetireSpareNoRefs
 	}
 	var metaObj map[string]json.RawMessage
 	if err := json.Unmarshal(obj.Metadata, &metaObj); err != nil || metaObj == nil {
-		return textureRetirePrepared{}, false
+		return textureRetirePrepared{}, textureRetireSpareRevisionMetadata
 	}
 	marker, err := parseTextureSourceSetMarker(obj.Metadata)
 	if err != nil {
-		return textureRetirePrepared{}, false
+		return textureRetirePrepared{}, textureRetireSpareMarker
 	}
 	runID := ""
 	if marker.Present {
 		if marker.Form != textureSourceSetForm || (marker.Version != textureSourceSetVersion1 && marker.Version != textureSourceSetVersion2) {
-			return textureRetirePrepared{}, false
+			return textureRetirePrepared{}, textureRetireSpareMarker
 		}
 		if marker.Version == textureSourceSetVersion1 && strings.TrimSpace(marker.RunID) == "" {
-			return textureRetirePrepared{}, false
+			return textureRetirePrepared{}, textureRetireSpareMarker
 		}
 		if marker.RunID != strings.TrimSpace(marker.RunID) {
-			return textureRetirePrepared{}, false
+			return textureRetirePrepared{}, textureRetireSpareMarker
 		}
 		runID = marker.RunID
 	} else {
 		derived, ok := textureSourceSetRetireDeriveRunID(refs)
 		if !ok {
-			return textureRetirePrepared{}, false
+			return textureRetirePrepared{}, textureRetireSpareRunIDs
 		}
 		runID = derived
 	}
 	if entryRunID != nil && *entryRunID != runID {
-		return textureRetirePrepared{}, false
+		return textureRetirePrepared{}, textureRetireSpareRunIDs
 	}
 	if !textureSourceSetRetireReplaySafe(rev, runID) {
-		return textureRetirePrepared{}, false
+		return textureRetirePrepared{}, textureRetireReplayReason(rev, runID)
 	}
 	set, err := textureTurnProjectSourceSet(rev, runID)
 	if err != nil {
-		return textureRetirePrepared{}, false
+		return textureRetirePrepared{}, textureRetireSpareProjection
 	}
 	expectedRefs := make(map[string]TextureSourceRefGraphRecord, len(set.SourceRefs))
+	expectedByCanonical := make(map[string]TextureSourceRefGraphRecord, len(set.SourceRefs))
 	for _, rec := range set.SourceRefs {
 		id, err := lifecycleSourceGraphCanonicalID(TextureSourceRefObjectKind, rec.OwnerID, rec.ComputerID, rec.CanonicalID+"\x00"+rec.VersionID)
 		if err != nil {
-			return textureRetirePrepared{}, false
+			return textureRetirePrepared{}, textureRetireSpareProjection
 		}
 		if _, dup := expectedRefs[id]; dup {
-			return textureRetirePrepared{}, false
+			return textureRetirePrepared{}, textureRetireSpareProjection
 		}
 		expectedRefs[id] = rec
+		expectedByCanonical[rec.CanonicalID] = rec
 	}
 	if len(refs) != len(expectedRefs) {
-		return textureRetirePrepared{}, false
+		return textureRetirePrepared{}, textureRetireSpareRefCount
 	}
 	prep := textureRetirePrepared{runID: runID}
 	for _, row := range refs {
 		if row.Err != nil {
-			return textureRetirePrepared{}, false
+			return textureRetirePrepared{}, textureRetireSpareRefsUnreadable
 		}
 		rec, ok := expectedRefs[row.ObjectID]
 		if !ok {
-			return textureRetirePrepared{}, false
+			// The object id hashes the ref's metadata, so a row that differs
+			// there misses the lookup. The ref of the same occurrence says how.
+			if same, ok := expectedByCanonical[row.Record.CanonicalID]; ok {
+				return textureRetirePrepared{}, textureRetireRefFieldReason(row.Record, same)
+			}
+			return textureRetirePrepared{}, textureRetireSpareRefIdentity
 		}
-		if !textureSourceSetRetireRefRecordEqual(row.Record, rec) || !textureSourceSetRetireRefOuterOK(row.Metadata, rec) {
-			return textureRetirePrepared{}, false
+		if !textureSourceSetRetireRefRecordEqual(row.Record, rec) {
+			return textureRetirePrepared{}, textureRetireRefFieldReason(row.Record, rec)
+		}
+		if !textureSourceSetRetireRefOuterOK(row.Metadata, rec) {
+			return textureRetirePrepared{}, textureRetireSpareRefOuter
 		}
 		delete(expectedRefs, row.ObjectID)
 		prep.refIDs = append(prep.refIDs, row.ObjectID)
 	}
 	if len(expectedRefs) != 0 {
-		return textureRetirePrepared{}, false
+		return textureRetirePrepared{}, textureRetireSpareRefCount
 	}
 	prep.expectedEntities = make(map[string]TextureSourceEntityGraphRecord, len(set.SourceEntities))
 	seenIDs := map[string]bool{}
 	for _, rec := range set.SourceEntities {
 		id, err := lifecycleSourceGraphCanonicalID(TextureSourceEntityObjectKind, rec.OwnerID, rec.ComputerID, rec.CanonicalID+"\x00"+rec.VersionID)
 		if err != nil {
-			return textureRetirePrepared{}, false
+			return textureRetirePrepared{}, textureRetireSpareProjection
 		}
 		if _, dup := prep.expectedEntities[id]; dup {
-			return textureRetirePrepared{}, false
+			return textureRetirePrepared{}, textureRetireSpareProjection
 		}
 		prep.expectedEntities[id] = rec
 		if !seenIDs[id] {
@@ -935,7 +960,7 @@ func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, r
 		rec := row.Record
 		id, err := lifecycleSourceGraphCanonicalID(TextureSourceEntityObjectKind, rec.OwnerID, rec.ComputerID, rec.SourceEntityCanonicalID+"\x00"+rec.SourceEntityVersionID)
 		if err != nil {
-			return textureRetirePrepared{}, false
+			return textureRetirePrepared{}, textureRetireSpareProjection
 		}
 		if !seenIDs[id] {
 			seenIDs[id] = true
@@ -944,14 +969,14 @@ func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, r
 	}
 	sort.Strings(prep.refIDs)
 	sort.Strings(prep.entityIDs)
-	return prep, true
+	return prep, ""
 }
 
 // verifyEntities compares the primary-key-read entity rows with the
-// projection field for field.
-func (p textureRetirePrepared) verifyEntities(entities []textureRetireEntityRow) bool {
+// projection field for field. An empty reason means they agree.
+func (p textureRetirePrepared) verifyEntities(entities []textureRetireEntityRow) textureRetireSpareReason {
 	if len(entities) != len(p.expectedEntities) {
-		return false
+		return textureRetireSpareEntityCount
 	}
 	expected := make(map[string]TextureSourceEntityGraphRecord, len(p.expectedEntities))
 	for id, rec := range p.expectedEntities {
@@ -959,18 +984,24 @@ func (p textureRetirePrepared) verifyEntities(entities []textureRetireEntityRow)
 	}
 	for _, row := range entities {
 		if row.Err != nil {
-			return false
+			return textureRetireSpareEntityUnreadable
 		}
 		rec, ok := expected[row.ObjectID]
 		if !ok {
-			return false
+			return textureRetireSpareEntityCount
 		}
-		if !textureSourceSetRetireEntityRecordEqual(row.Record, rec) || !textureSourceSetRetireEntityOuterOK(row.Metadata, rec) {
-			return false
+		if !textureSourceSetRetireEntityRecordEqual(row.Record, rec) {
+			return textureRetireEntityFieldReason(row.Record, rec)
+		}
+		if !textureSourceSetRetireEntityOuterOK(row.Metadata, rec) {
+			return textureRetireSpareEntityOuter
 		}
 		delete(expected, row.ObjectID)
 	}
-	return len(expected) == 0
+	if len(expected) != 0 {
+		return textureRetireSpareEntityCount
+	}
+	return ""
 }
 
 // textureSourceSetRetireStampMetadata returns metadata with the authoritative
@@ -1047,8 +1078,8 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 		}
 		key := st.target.key()
 		badDoc := loaded.badDocs[st.target.Scope.key()+"\x00"+st.target.DocID]
-		prep, ok := textureSourceSetRetirePrepare(st.obj, st.rev, loaded.refs[key], badDoc, &st.entry.RunID)
-		if !ok {
+		prep, reason := textureSourceSetRetirePrepare(st.obj, st.rev, loaded.refs[key], badDoc, &st.entry.RunID)
+		if reason != "" {
 			continue
 		}
 		pending = append(pending, pendingEntry{st: st, prep: prep})
@@ -1068,7 +1099,7 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 	var verified []verifiedEntry
 	var removed int64
 	for _, pd := range pending {
-		if !pd.prep.verifyEntities(entities[pd.st.target.key()]) {
+		if pd.prep.verifyEntities(entities[pd.st.target.key()]) != "" {
 			continue
 		}
 		verified = append(verified, verifiedEntry{obj: pd.st.obj, runID: pd.prep.runID, refIDs: pd.prep.refIDs})
@@ -1171,10 +1202,10 @@ func (s *Store) textureSourceSetRetireDerivedKeysValidated() bool {
 // index with a persisted (key_value, canonical_id) cursor, grouping by
 // document and collecting up to limit distinct non-spared revision targets
 // from at most maxDocs distinct documents. It never starts from the front
-// again until the cursor reaches the end of the index.
-func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context, limit, maxDocs int, spared map[string]struct{}) ([]textureSourceSetRetireCandidate, error) {
+// again until the cursor reaches the end of the index, which atEnd reports.
+func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context, limit, maxDocs int, spared map[string]struct{}) (found []textureSourceSetRetireCandidate, atEnd bool, err error) {
 	if limit <= 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	db := s.retireReader()
 	seen := map[string]bool{}
@@ -1183,7 +1214,7 @@ func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context,
 	cursorDoc, cursorID, cursorOK := s.textureSourceSetRetire.cursor()
 	for len(out) < limit && (maxDocs <= 0 || len(docsTouched) < maxDocs) {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		want := limit - len(out)
 		if want < 32 {
@@ -1195,7 +1226,7 @@ func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context,
 		query, args := textureSourceSetRetireCandidateSQL(cursorDoc, cursorID, cursorOK, want)
 		rows, err := db.QueryContext(ctx, query, args...)
 		if err != nil {
-			return nil, fmt.Errorf("texture source set retire: scan candidates: %w", err)
+			return nil, false, fmt.Errorf("texture source set retire: scan candidates: %w", err)
 		}
 		type rawCandidate struct {
 			keyDoc, id, owner, computer, revID sql.NullString
@@ -1205,22 +1236,23 @@ func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context,
 			var r rawCandidate
 			if err := rows.Scan(&r.keyDoc, &r.id, &r.owner, &r.computer, &r.revID); err != nil {
 				rows.Close()
-				return nil, err
+				return nil, false, err
 			}
 			page = append(page, r)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, false, err
 		}
 		if err := rows.Close(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if textureRetireScanHook != nil {
 			textureRetireScanHook("candidates", len(page))
 		}
 		if len(page) == 0 {
 			s.textureSourceSetRetire.clearCursor()
+			atEnd = true
 			break
 		}
 		stop := false
@@ -1265,20 +1297,21 @@ func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context,
 		}
 		if exhausted {
 			s.textureSourceSetRetire.clearCursor()
+			atEnd = true
 			break
 		}
 		s.textureSourceSetRetire.setCursor(lastDoc, lastID)
 		cursorDoc, cursorID, cursorOK = lastDoc, lastID, true
 	}
-	return out, nil
+	return out, atEnd, nil
 }
 
 // textureSourceSetRetireFindCandidates walks the validated source_ref.doc_id
 // key index. The live planner never runs the legacy kind scan: an unvalidated
 // family leaves retirement idle until validation finishes.
-func (s *Store) textureSourceSetRetireFindCandidates(ctx context.Context, limit, maxDocs int, spared map[string]struct{}) ([]textureSourceSetRetireCandidate, error) {
+func (s *Store) textureSourceSetRetireFindCandidates(ctx context.Context, limit, maxDocs int, spared map[string]struct{}) (found []textureSourceSetRetireCandidate, atEnd bool, err error) {
 	if !s.textureSourceSetRetireDerivedKeysValidated() {
-		return nil, nil
+		return nil, false, nil
 	}
 	return s.textureSourceSetRetireFindCandidatesDerived(ctx, limit, maxDocs, spared)
 }
@@ -1291,7 +1324,7 @@ type textureSourceSetRetirePlanned struct {
 // textureSourceSetRetirePlan verifies candidate targets on the read pool and
 // returns the eligible entries in ascending canonical-id order, plus the
 // candidates to record as spared. The eligible list may be empty.
-func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []textureSourceSetRetireCandidate) ([]textureSourceSetRetirePlanned, []string, error) {
+func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []textureSourceSetRetireCandidate) ([]textureSourceSetRetirePlanned, []textureRetireSpared, error) {
 	if len(candidates) == 0 {
 		return nil, nil, nil
 	}
@@ -1330,17 +1363,17 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 	}
 	var pending []pendingEntry
 	var requests []textureRetireEntityRequest
-	var spared []string
+	var spared []textureRetireSpared
 	for _, st := range states {
 		if !st.usable {
-			spared = append(spared, st.cand.target.CanonicalID)
+			spared = append(spared, textureRetireSpared{st.cand.target.CanonicalID, textureRetireSpareRevisionUnusable})
 			continue
 		}
 		key := st.target.key()
 		badDoc := loaded.badDocs[st.target.Scope.key()+"\x00"+st.target.DocID]
-		prep, ok := textureSourceSetRetirePrepare(st.obj, st.rev, loaded.refs[key], badDoc, nil)
-		if !ok {
-			spared = append(spared, st.cand.target.CanonicalID)
+		prep, reason := textureSourceSetRetirePrepare(st.obj, st.rev, loaded.refs[key], badDoc, nil)
+		if reason != "" {
+			spared = append(spared, textureRetireSpared{st.cand.target.CanonicalID, reason})
 			continue
 		}
 		pending = append(pending, pendingEntry{st: st, prep: prep})
@@ -1354,8 +1387,8 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 	}
 	var eligible []textureSourceSetRetirePlanned
 	for _, pd := range pending {
-		if !pd.prep.verifyEntities(entities[pd.st.target.key()]) {
-			spared = append(spared, pd.st.cand.target.CanonicalID)
+		if reason := pd.prep.verifyEntities(entities[pd.st.target.key()]); reason != "" {
+			spared = append(spared, textureRetireSpared{pd.st.cand.target.CanonicalID, reason})
 			continue
 		}
 		eligible = append(eligible, textureSourceSetRetirePlanned{
@@ -1380,13 +1413,30 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 // bounded in-process set and the candidate cursor advances across passes so a
 // spared revision or document is not re-scanned from the front every time.
 func (s *Store) RetireTextureSourceSets(ctx context.Context, now time.Time) (int, error) {
+	pass, err := s.retireTextureSourceSetsPass(ctx)
+	return pass.ops, err
+}
+
+// textureSourceSetRetirePass is what one pass did. stop, when set, is the fixed
+// word for why another pass now has nothing to look at: the scan reached the
+// end of the index, or no revision can be judged in the store's present state.
+type textureSourceSetRetirePass struct {
+	ops, revisions, scanned int
+	spared                  map[textureRetireSpareReason]int
+	stop                    string
+}
+
+func (s *Store) retireTextureSourceSetsPass(ctx context.Context) (pass textureSourceSetRetirePass, err error) {
 	if s == nil || s.projectionTape == nil {
-		return 0, nil
+		pass.stop = "no_tape"
+		return pass, nil
 	}
+	pass.spared = map[textureRetireSpareReason]int{}
 	if !s.textureSourceSetRetireDerivedKeysValidated() {
-		return 0, nil
+		pass.stop = string(textureRetireSpareKeysNotValidated)
+		pass.spared[textureRetireSpareKeysNotValidated]++
+		return pass, nil
 	}
-	_ = now
 	perOp := textureSourceSetRetireRevisionsPerOp
 	if perOp <= 0 {
 		perOp = 1
@@ -1403,22 +1453,30 @@ func (s *Store) RetireTextureSourceSets(ctx context.Context, now time.Time) (int
 		docsPerOp = 1
 	}
 	spared := s.textureSourceSetRetire.snapshot()
-	candidates, err := s.textureSourceSetRetireFindCandidates(ctx, perOp*maxOps, docsPerOp*maxOps, spared)
+	candidates, atEnd, err := s.textureSourceSetRetireFindCandidates(ctx, perOp*maxOps, docsPerOp*maxOps, spared)
 	if err != nil {
-		return 0, err
+		return pass, err
 	}
 	planned, newlySpared, err := s.textureSourceSetRetirePlan(ctx, candidates)
 	if err != nil {
-		return 0, err
+		return pass, err
 	}
-	for _, id := range newlySpared {
-		s.textureSourceSetRetire.add(id)
+	if atEnd {
+		pass.stop = "end"
+	}
+	pass.scanned = len(candidates)
+	for _, sp := range newlySpared {
+		s.textureSourceSetRetire.add(sp.canonicalID)
+		pass.spared[sp.reason]++
+	}
+	if pass.spared[textureRetireSpareNullDocKey] > 0 {
+		// One ref without a document key spares every revision until it is
+		// repaired, so more passes would only repeat the refusal.
+		pass.stop = string(textureRetireSpareNullDocKey)
 	}
 
-	appended := 0
-	emittedRevisions := 0
 	defer func() {
-		if appended > 0 {
+		if pass.ops > 0 {
 			s.reclaimTextureSourceSetRetireInterim(ctx)
 		}
 	}()
@@ -1443,9 +1501,15 @@ func (s *Store) RetireTextureSourceSets(ctx context.Context, now time.Time) (int
 		byDoc[dk] = entries
 	}
 	docIdx := 0
-	for docIdx < len(docOrder) && appended < maxOps {
+	// Every verified revision is appended here, because the scan has already
+	// moved past it. The candidates are bounded above, and an op ends only when
+	// it is full or names docsPerOp documents: at most about twice maxOps ops
+	// when each document id belongs to one owner and computer, and never more
+	// than perOp*maxOps/docsPerOp plus maxOps. Each op is its own transaction
+	// with a rest after it.
+	for docIdx < len(docOrder) {
 		if err := ctx.Err(); err != nil {
-			return appended, err
+			return pass, err
 		}
 		chunk := make([]computerevent.TextureSourceSetRetireEntry, 0, perOp)
 		docsInOp := 0
@@ -1476,79 +1540,112 @@ func (s *Store) RetireTextureSourceSets(ctx context.Context, now time.Time) (int
 			Reason:    "texture source set retirement: verified derivable historical rows",
 		}
 		if err := p.Validate(); err != nil {
-			return appended, err
+			return pass, err
 		}
 		body, err := json.Marshal(p)
 		if err != nil {
-			return appended, err
+			return pass, err
 		}
 		opStart := time.Now()
 		if err := s.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{
 			Kind: computerevent.ProjectionOpTextureSourceSetRetire, Body: body,
 		}}); err != nil {
-			return appended, err
+			return pass, err
 		}
-		appended++
-		emittedRevisions += len(chunk)
-		if ctx.Err() == nil && textureSourceSetRetireReclaimEveryOps > 0 && appended%textureSourceSetRetireReclaimEveryOps == 0 {
+		pass.ops++
+		pass.revisions += len(chunk)
+		if ctx.Err() == nil && textureSourceSetRetireReclaimEveryOps > 0 && pass.ops%textureSourceSetRetireReclaimEveryOps == 0 {
 			s.reclaimTextureSourceSetRetireInterim(ctx)
 		}
 		rest := max(telemetryRetireChunkPause, time.Duration(telemetryRetireRest*float64(time.Since(opStart))))
 		select {
 		case <-ctx.Done():
-			return appended, ctx.Err()
+			return pass, ctx.Err()
 		case <-time.After(rest):
 		}
 	}
-	if appended > 0 {
-		log.Printf("store: texture source set retirement: %d ops appended (%d revisions)", appended, emittedRevisions)
+	if pass.ops > 0 {
+		log.Printf("store: texture source set retirement: %d ops appended (%d revisions)", pass.ops, pass.revisions)
 	}
-	return appended, nil
+	return pass, nil
 }
 
 // RetireTextureSourceSetsBacklog drains the source-set backlog in bounded
-// passes until a pass retires nothing, ready says no, the wake cap is reached
-// or ctx ends. Each pass keeps its ops small; gap between passes yields to
-// live Paper traffic, and each pass returns its freed pages with a bounded
-// incremental vacuum. The next wake continues with the normal periodic
-// cadence if anything remains.
+// passes until the candidate scan reaches the end of its index, ready says no,
+// a cap is reached or ctx ends. A pass that retires nothing is not the end: it
+// saw 500 revisions of the backlog, and the ones after them may qualify. Only
+// textureSourceSetRetireBarrenPasses of them in a row end the wake, so a store
+// whose revisions are all spared is not read whole every day. Each pass keeps
+// its ops small, and the rest between passes is at least as long as the pass,
+// so the scan never takes more than half of the reader's time. What stopped the
+// drain and why revisions were spared are logged, as fixed words.
 func (s *Store) RetireTextureSourceSetsBacklog(ctx context.Context, now time.Time, gap time.Duration, ready func() bool) (ops, passes int, err error) {
 	if s == nil {
 		return 0, 0, nil
 	}
+	_ = now
+	scanned, revisions, barren := 0, 0, 0
+	spared := map[textureRetireSpareReason]int{}
+	stopped := "error"
+	defer func() {
+		log.Printf("store: texture source set retirement: drain stopped=%s passes=%d scanned=%d retired=%d spared=%s",
+			stopped, passes, scanned, revisions, formatTextureRetireSpared(spared))
+	}()
 	for {
-		n, err := s.RetireTextureSourceSets(ctx, now)
+		start := time.Now()
+		pass, err := s.retireTextureSourceSetsPass(ctx)
 		passes++
-		ops += n
+		ops += pass.ops
+		scanned += pass.scanned
+		revisions += pass.revisions
+		for reason, n := range pass.spared {
+			spared[reason] += n
+		}
+		if ctx.Err() == nil && pass.ops > 0 {
+			s.reclaimTextureSourceSetRetireInterim(ctx)
+		}
+		if ctx.Err() != nil {
+			stopped = "canceled"
+		}
 		if err != nil {
-			if ctx.Err() == nil && n > 0 {
-				s.reclaimTextureSourceSetRetireInterim(ctx)
-			}
 			return ops, passes, err
 		}
 		if ctx.Err() != nil {
 			return ops, passes, ctx.Err()
 		}
-		if n > 0 {
-			s.reclaimTextureSourceSetRetireInterim(ctx)
+		if pass.ops > 0 {
+			barren = 0
+		} else {
+			barren++
 		}
-		if n == 0 || passes >= textureSourceSetRetireWakeMaxPasses {
+		switch {
+		case pass.stop != "":
+			stopped = pass.stop
 			return ops, passes, nil
-		}
-		if ready != nil && !ready() {
+		case barren >= textureSourceSetRetireBarrenPasses:
+			stopped = "barren"
+			return ops, passes, nil
+		case passes >= textureSourceSetRetireWakeMaxPasses:
+			stopped = "cap"
+			return ops, passes, nil
+		case ready != nil && !ready():
+			stopped = "not_ready"
 			return ops, passes, nil
 		}
 		select {
 		case <-ctx.Done():
+			stopped = "canceled"
 			return ops, passes, ctx.Err()
-		case <-time.After(gap):
+		case <-time.After(max(gap, time.Since(start))):
 		}
 		// Re-check after the yield: a deferred wake, outage or shutdown
 		// during the gap must not start another pass.
 		if err := ctx.Err(); err != nil {
+			stopped = "canceled"
 			return ops, passes, err
 		}
 		if ready != nil && !ready() {
+			stopped = "not_ready"
 			return ops, passes, nil
 		}
 	}

@@ -1521,7 +1521,7 @@ func TestTextureSourceSetRetireIgnoresCursorSentinel(t *testing.T) {
 	t.Cleanup(func() { textureRetireScanHook = oldHook })
 
 	// Planner: the sentinel must not spare the revision.
-	candidates, err := s.textureSourceSetRetireFindCandidates(ctx, 64, 64, nil)
+	candidates, _, err := s.textureSourceSetRetireFindCandidates(ctx, 64, 64, nil)
 	if err != nil {
 		t.Fatalf("find candidates: %v", err)
 	}
