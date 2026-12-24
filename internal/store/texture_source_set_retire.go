@@ -24,7 +24,8 @@ package store
 // Only computer-scoped revisions are eligible. An owner-level revision (empty
 // computer_id), a revision with a malformed or unknown marker, a revision
 // whose projection fails or is not replay-safe, and a revision whose surviving
-// rows disagree in any field with the projection is spared completely: no
+// rows disagree in any field with the projection is spared completely (a row's
+// created_at may be earlier than its revision's when the op says so): no
 // marker is stamped and no row is deleted. Apply re-runs the same checks from
 // the transaction, so live apply and replay agree even for a hand-written op.
 //
@@ -839,6 +840,19 @@ type textureRetirePrepared struct {
 	refIDs           []string
 	entityIDs        []string
 	expectedEntities map[string]TextureSourceEntityGraphRecord
+	earlierRowTimes  bool
+}
+
+// textureRetireWantTime is the created_at a row must carry. The projection uses
+// the revision's time. A turn's rows were stamped by its caller, before the store
+// gave the revision its own time, and an entity version keeps the time of the
+// revision that first wrote it; with earlier set, such a row is held to its own
+// time. A row later than its revision, or without a time, is never excused.
+func textureRetireWantTime(projected, row time.Time, earlier bool) time.Time {
+	if earlier && !row.IsZero() && row.Before(projected) {
+		return row
+	}
+	return projected
 }
 
 // textureSourceSetRetirePrepare checks one revision against its surviving ref
@@ -846,9 +860,10 @@ type textureRetirePrepared struct {
 // verify by primary key. entryRunID nil means the caller (planner) derives it
 // from rows/marker; non-nil (apply) requires the op's value to agree with what
 // the state itself requires.
+// earlierRowTimes is the op's AcceptEarlierRowTimes.
 // An empty reason means the revision may be retired.
 func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, refs []textureRetireRefRow,
-	badDoc error, entryRunID *string,
+	badDoc error, entryRunID *string, earlierRowTimes bool,
 ) (textureRetirePrepared, textureRetireSpareReason) {
 	if errors.Is(badDoc, errTextureRetireNullDocKey) {
 		return textureRetirePrepared{}, textureRetireSpareNullDocKey
@@ -912,7 +927,7 @@ func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, r
 	if len(refs) != len(expectedRefs) {
 		return textureRetirePrepared{}, textureRetireSpareRefCount
 	}
-	prep := textureRetirePrepared{runID: runID}
+	prep := textureRetirePrepared{runID: runID, earlierRowTimes: earlierRowTimes}
 	for _, row := range refs {
 		if row.Err != nil {
 			return textureRetirePrepared{}, textureRetireSpareRefsUnreadable
@@ -926,6 +941,7 @@ func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, r
 			}
 			return textureRetirePrepared{}, textureRetireSpareRefIdentity
 		}
+		rec.CreatedAt = textureRetireWantTime(rec.CreatedAt, row.Record.CreatedAt, earlierRowTimes)
 		if !textureSourceSetRetireRefRecordEqual(row.Record, rec) {
 			return textureRetirePrepared{}, textureRetireRefFieldReason(row.Record, rec)
 		}
@@ -990,6 +1006,7 @@ func (p textureRetirePrepared) verifyEntities(entities []textureRetireEntityRow)
 		if !ok {
 			return textureRetireSpareEntityCount
 		}
+		rec.CreatedAt = textureRetireWantTime(rec.CreatedAt, row.Record.CreatedAt, p.earlierRowTimes)
 		if !textureSourceSetRetireEntityRecordEqual(row.Record, rec) {
 			return textureRetireEntityFieldReason(row.Record, rec)
 		}
@@ -1078,7 +1095,7 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 		}
 		key := st.target.key()
 		badDoc := loaded.badDocs[st.target.Scope.key()+"\x00"+st.target.DocID]
-		prep, reason := textureSourceSetRetirePrepare(st.obj, st.rev, loaded.refs[key], badDoc, &st.entry.RunID)
+		prep, reason := textureSourceSetRetirePrepare(st.obj, st.rev, loaded.refs[key], badDoc, &st.entry.RunID, p.AcceptEarlierRowTimes)
 		if reason != "" {
 			continue
 		}
@@ -1371,7 +1388,7 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 		}
 		key := st.target.key()
 		badDoc := loaded.badDocs[st.target.Scope.key()+"\x00"+st.target.DocID]
-		prep, reason := textureSourceSetRetirePrepare(st.obj, st.rev, loaded.refs[key], badDoc, nil)
+		prep, reason := textureSourceSetRetirePrepare(st.obj, st.rev, loaded.refs[key], badDoc, nil, true)
 		if reason != "" {
 			spared = append(spared, textureRetireSpared{st.cand.target.CanonicalID, reason})
 			continue
@@ -1538,6 +1555,8 @@ func (s *Store) retireTextureSourceSetsPass(ctx context.Context) (pass textureSo
 		p := computerevent.TextureSourceSetRetireProjection{
 			Revisions: chunk,
 			Reason:    "texture source set retirement: verified derivable historical rows",
+
+			AcceptEarlierRowTimes: true,
 		}
 		if err := p.Validate(); err != nil {
 			return pass, err

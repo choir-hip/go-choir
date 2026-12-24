@@ -629,9 +629,16 @@ type TextureSourceSetRetireEntry struct {
 // and at most TextureSourceSetRetireMaxRevisions. The apply verifies each
 // revision's surviving rows against its own projection with the recorded run
 // id and spares any revision that cannot be independently verified.
+//
+// AcceptEarlierRowTimes says that a row may carry a created_at earlier than its
+// revision's and still be verified; everything else must be equal. A turn's rows
+// were stamped by the caller before the store stamped the revision. It is on the
+// op, so an op recorded without it replays under the exact comparison it was
+// planned with.
 type TextureSourceSetRetireProjection struct {
-	Revisions []TextureSourceSetRetireEntry `json:"revisions"`
-	Reason    string                        `json:"reason,omitempty"`
+	Revisions             []TextureSourceSetRetireEntry `json:"revisions"`
+	Reason                string                        `json:"reason,omitempty"`
+	AcceptEarlierRowTimes bool                          `json:"accept_earlier_row_times,omitempty"`
 }
 
 // DecodeTextureSourceSetRetire parses and validates a source-set retirement

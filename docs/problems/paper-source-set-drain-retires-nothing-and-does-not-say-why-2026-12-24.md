@@ -1,6 +1,6 @@
 # The Paper's source-set drain retires nothing, and does not say why
 
-Date: 2026-12-24. State: the loop and the missing reasons are fixed in code, not deployed. The cause of the refusals is unknown.
+Date: 2026-12-24. State: the loop and the missing reasons are fixed and deployed (`5b819da66`). The live line named the cause; its fix is built, not deployed.
 
 ## Evidence
 
@@ -18,7 +18,20 @@ in 7.55s` (2026-12-24 05:37:01Z). The disk is 83.7% used.
    most ids are random, so 500 refusals in a row are close to a sample of the
    store. Some check probably refuses production rows as a class.
 
-## Remaining error
+## Cause, read on the live Paper (2026-12-24 09:16:35Z)
+
+`drain stopped=barren passes=20 scanned=3464 retired=0
+spared=ref_field_created_at_subsecond:2462,ref_field_created_at:1002`: every
+scanned revision was spared for `created_at` and nothing else. The writer stamps a
+turn's rows, then the store gives the revision its own, later time. The time is
+not part of a row's identity or version, and the readers of the marker form have
+answered with the revision's time since that form was written, so a retire op now
+says that an earlier row time is accepted
+([change](../changes/2026-12-24-source-rows-stamped-before-their-revision-retire.md)).
+A row later than its revision is still spared: the live line does not say in which
+direction the 1,002 differ, so some may remain.
+
+## Remaining error, as first written
 
 Which check refuses is unknown: the pass counted nothing. The fix logs a count
 per fixed reason, and the next step is chosen from that line. If one reason
