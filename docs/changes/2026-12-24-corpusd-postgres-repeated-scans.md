@@ -61,6 +61,12 @@ within the hour while running on a changed mark, and a story-mark error still
 runs the capture sweep. `GOFLAGS=-mod=readonly go test ./internal/platform`
 passes uncached; not proved on staging or Node B yet.
 
+Limits: metadata of a keyed kind that is not a JSON object, or a key value
+holding a NUL, is refused when written. One such row already stored would keep
+every keyed lookup on its old JSON scan; a read-only count on Node B on
+2026-12-24 found none in 1.46 million rows. A policy edit or a withdrawal that
+moves no count or newest time waits for the hourly story sweep.
+
 Replaced: the old story sweep predicate and every-pass story sweep; the
 implicit "one metadata field per kind" assumption in `og_lookup_keys`; the
 locked-page backfill and the two-commit object/key delete.

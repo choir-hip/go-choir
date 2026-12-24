@@ -763,7 +763,7 @@ func (o *ObjectGraphStore) captureBodyReadableBy(ctx context.Context, blobRef st
 }
 
 // GetObjectByMetadata finds a single object by kind + a metadata JSON path
-// equality check. Reads the path with the jsonb #>> operator over the byte-exact text.
+// equality check. Reads the path with the json #>> operator over the byte-exact text.
 // Example: GetObjectByMetadata(ctx, "choir.public_route", "$.route_path", "/pub/texture/foo")
 func (o *ObjectGraphStore) GetObjectByMetadata(ctx context.Context, kind, jsonPath, value string) (_ objectgraph.Object, err error) {
 	if o == nil || o.store == nil || o.store.db == nil {
