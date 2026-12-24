@@ -1,88 +1,111 @@
 #!/usr/bin/env python3
-"""Find the source messages behind a cell line's sig=<h.h.h>.
+"""Find the source messages behind a cell line's sig=<hex>.
 
 Usage: scripts/match-cell-sig <sig> [<sig> ...]
 
-The runtime logs a refusal it has no code for as hashes of four words each
-(deskCellSig, internal/agentcore/desk_cell_telemetry.go). This hashes every four
-words in a row of every string literal in internal/ the same way and prints the
-places that match, most matches first. Words come from a wrapped message too, so
-two hashes of one signature may name two places. A %s is tried empty (an id is
-not signed) and as each intent kind and desk name; any other value it held is
-not guessed, and nor are four words that cross into a wrapped error. Exit 1:
-nothing matched, which does not mean the message is not in the source.
+The runtime logs a refusal it has no code for as one hex digit for each of its
+first words (deskCellSig, internal/agentcore/desk_cell_telemetry.go). This signs
+the words of every string literal in internal/ the same way and prints, for each
+sig, the literals that fit it: every fixed word of the literal is there, in
+order, with gaps only where the literal has a verb. A sig may end inside the
+literal in two ways: at its 16th word, or inside a value that held a quote mark
+or a newline, which the line marks "cut". Most words first, then uncut, then
+fewest verbs. A line shows how many of the sig's words are fixed words of the
+literal and at which word it starts, so a wrapped message shows as several
+literals that start at different places. One digit is a weak sign: three or four
+words fit by chance, eight hardly ever. Exit 1: nothing fits, which does not
+mean the message is not in the source.
 """
 import collections
+import functools
 import hashlib
 import pathlib
 import re
 import sys
 
-WORDS = 4
+LEAST = 3
+SHOWN = 15
+MAX_WORDS = 16
 LITERALS = re.compile(r'(?:"(?:[^"\\\n]|\\.)*"(?:\s*\+\s*)?)+|`[^`]*`')
 PART = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+FLAGS = r"%[-+#0-9.\[\]]*"
+VERB = re.compile(FLAGS + "[a-zA-Z]")
+# The runtime signs the first line, up to the first quote mark; %q prints one.
+END = re.compile("[\"'`\u201c\u2018\n]|" + FLAGS + "q")
+ESCAPES = {"\\n": "\n", "\\t": "\t", '\\"': '"', "\\\\": "\\"}
+GAP = None
 
 
-VERB = re.compile(r"%[sv]")
-# Where the names a refusal is filled with are declared.
-NAMES = {
-    "internal/yaegikernel/intent.go": re.compile(r'\bIntent\w+\s*=\s*"([a-z_]+)"'),
-    "internal/agentprofile/agentprofile.go": re.compile(r'^\s*[A-Z]\w+\s*=\s*"([a-z_]+)"', re.M),
-}
+def signed(text):
+    """The digits of a literal's fixed words, with a GAP for each verb's word."""
+    out = []
+    for word in END.split(text, maxsplit=1)[0].split():
+        if VERB.search(word):
+            out.append(GAP)
+        elif not re.search("[0-9]", word):
+            out.append(hashlib.sha256(word.lower().encode()).hexdigest()[0])
+    while out and out[0] is GAP:
+        out.pop(0)
+    return tuple(out)
 
 
-def runs(text, names):
-    """Every four signed words in a row, with at most one value filled in."""
-    tokens = [w for w in text.lower().split() if not re.search(r"[0-9]", w)]
-    fixed = [None if "%" in w else w for w in tokens]
-    out = set()
+def fit(have, want):
+    """The best fit of have in want: fixed words, whether it is uncut, -start."""
+    never = (-MAX_WORDS, False)
 
-    def add(ws):
-        ws = [w for w in ws if w]
-        out.update(" ".join(ws[i : i + WORDS]) for i in range(len(ws) - WORDS + 1))
+    @functools.cache
+    def rest(i, j):
+        if i == len(have):
+            return 0, True
+        if have[i] is GAP:
+            ends = [rest(i + 1, k) for k in range(j, len(want) + 1)]
+            return max(ends + [(0, False)])
+        if j == len(want):
+            return (0, True) if j == MAX_WORDS else never
+        if have[i] != want[j]:
+            return never
+        n, uncut = rest(i + 1, j + 1)
+        return n + 1, uncut
 
-    add(fixed)
-    for i, w in enumerate(tokens):
-        filled = VERB.sub("\0", w)
-        if filled.count("\0") == 1 and "%" not in filled:
-            for name in names:
-                add(fixed[:i] + [filled.replace("\0", name)] + fixed[i + 1 :])
-    return out
+    return max((*rest(0, j), -j) for j in range(len(want)))
 
 
-def main(args):
-    wanted = {h for sig in args for h in sig.removeprefix("sig=").split(".") if h}
-    if not wanted:
-        print(__doc__, file=sys.stderr)
-        return 2
-    root = pathlib.Path(__file__).resolve().parent.parent
-    names = set()
-    for file, declared in NAMES.items():
-        got = declared.findall((root / file).read_text())
-        if not got:
-            print(f"{file}: no names found; NAMES is out of date", file=sys.stderr)
-            return 2
-        names.update(got)
-    found = collections.defaultdict(set)
-    text = {}
+def literals(root):
+    found = collections.defaultdict(list)
     for path in sorted((root / "internal").rglob("*.go")):
         if path.name.endswith("_test.go"):
             continue
         source = path.read_text(errors="replace")
         for m in LITERALS.finditer(source):
             raw = m[0]
-            literal = raw[1:-1] if raw[0] == "`" else "".join(PART.findall(raw)).replace('\\"', '"')
-            # The runtime stops at the first quote mark; a literal may go on
-            # after one, and those words are never signed.
-            for run in runs(re.split("[\"'`\u201c\u2018]", literal)[0], names):
-                h = hashlib.sha256(run.encode()).hexdigest()[:6]
-                if h in wanted:
-                    place = f"{path.relative_to(root)}:{source.count(chr(10), 0, m.start()) + 1}"
-                    found[place].add(h)
-                    text[place] = literal[:160]
-    for place, hashes in sorted(found.items(), key=lambda kv: -len(kv[1])):
-        print(f"{len(hashes)}/{len(wanted)} {place}: {text[place]}")
-    return 0 if found else 1
+            text = raw[1:-1] if raw[0] == "`" else re.sub(r"\\.", lambda e: ESCAPES.get(e[0], e[0]), "".join(PART.findall(raw)))
+            if " " in text:
+                found[text].append(f"{path.relative_to(root)}:{source.count(chr(10), 0, m.start()) + 1}")
+    return found
+
+
+def main(args):
+    sigs = [a.removeprefix("sig=") for a in args]
+    if not sigs or not all(re.fullmatch(r"[0-9a-f]{4,16}", s) for s in sigs):
+        print(__doc__, file=sys.stderr)
+        return 2
+    found = literals(pathlib.Path(__file__).resolve().parent.parent)
+    digits = {t: signed(t) for t in found}
+    matched = False
+    for sig in sigs:
+        hits = []
+        for text, have in digits.items():
+            if len(have) < LEAST or have[0] not in sig:
+                continue
+            n, uncut, start = fit(have, sig)
+            if n >= LEAST:
+                hits.append((-n, not uncut, have.count(GAP), -start, text))
+        hits.sort()
+        print(f"{sig}: {len(sig)} words, {len(hits)} literals fit, at most {SHOWN} shown")
+        for n, cut, _, start, text in hits[:SHOWN]:
+            matched = True
+            print(f"  {-n}/{len(sig)} words from word {start + 1}{', cut' if cut else ''} {' '.join(found[text])}: {text[:160]!r}")
+    return 0 if matched else 1
 
 
 if __name__ == "__main__":
