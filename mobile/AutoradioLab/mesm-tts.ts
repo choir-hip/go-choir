@@ -870,16 +870,20 @@ export function createElementAudioOutput(slot: ElementSlot = 'deck'): MesmAudioO
     playFile();
   };
   const on = (type: string, fn: () => void): void => {
-    const run = (): void => { if (!stopped && file) fn(); };
+    const run = (): void => { if (!stopped && (file || interrupted)) fn(); };   // with no file, only what ends an interruption matters
     el.addEventListener?.(type, run);
     listened.push([type, run]);
   };
   on('timeupdate', () => release());
-  on('ended', () => { if (el.ended === false) return; retire(file!.length); start(); release(); });
-  on('error', () => fail('The audio could not play.'));
+  on('ended', () => { if (!file || el.ended === false) return; retire(file.length); start(); release(); });
+  on('error', () => { if (file) fail('The audio could not play.'); });
   // A pause we did not ask for (the car's button, a call, a navigation prompt), and the end of it.
   on('pause', () => { if (!paused && el.paused === true && el.ended !== true) interrupted = true; });
-  on('play', () => { if (paused) el.pause(); else interrupted = false; });
+  on('play', () => {
+    if (paused) { el.pause(); return; }
+    interrupted = false;
+    if (!file) { start(); release(); }                          // the file had ended as the pause came: the next one plays
+  });
   const settle = (list: Waiter[]): Promise<void> => new Promise<void>((done, reject) => { list.push({ done, fail: reject }); });
   return {
     write(samples, meta) {

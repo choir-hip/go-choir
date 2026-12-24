@@ -628,6 +628,20 @@ describe('Android: speech through an audio element', () => {
     await r.deck.act('resume');
     expect((await r.run(0.5)).why).toBe('playing');
   });
+  test('E11 the car pausing just as a file ends, then playing, goes on with the next sentence', async () => {
+    const r = android();
+    await r.deck.play(speech('s1'));
+    await r.run(2);
+    const el = r.el(), files = el.sources.length;
+    el.pause(); await settle();
+    el.ended = true; el.emit('ended'); await settle();                       // the end was already on its way
+    expect(r.deck.snapshot().why).toBe('paused_listener');
+    expect(el.sources.length).toBe(files);
+    await el.play(); el.emit('play'); await settle();
+    expect(el.sources.length).toBe(files + 1);
+    expect(el.paused).toBe(false);
+    expect((await r.run(1)).why).toBe('playing');
+  });
   test('E11 the system resuming what it paused is playing again; a pause by the listener stays one', async () => {
     const r = android();
     await r.deck.play(speech('s1'));
