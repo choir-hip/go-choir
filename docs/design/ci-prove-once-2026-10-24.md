@@ -131,3 +131,46 @@ Dispatch and rerun are not used: a rerun reuses the same run id and attempt
 and is not a new proof.
 
 **Update 2026-11-05.** The `CI_REUSE_GREEN_PR_RUN` switch is retired: prove-once is the CI default (no switch, per the owner's 2026-11-03 no-switches rule). The registry entry was deleted when its grandfather date passed; Devin reviewed the flip.
+
+**Update 2026-12-24: a docs-like tail.** A push is planned against the live
+staging commit, so a test-only commit, which deploys nothing, stays in every
+later push's change set: the docs push of run 51493232115 ran the whole Go
+tree again (160.7 runner minutes) although run 51490373107 had tested the
+commit under it. When the rules above find nothing, a push also reuses a
+finished, successful `push` run (main, `lane/**`, `land-verify/**`) of an
+ancestor `T` if every path changed from `T` to the pushed commit, renames by
+both names, is docs-like by `.github/scripts/ci-docs-like-paths`, the classifier
+reports `go`, `ci` and `high_risk_race` false for them, and `T`'s run holds
+every job `.github/ci-required-jobs` names for `always` and `go`. A run that
+skipped the Go jobs (it reused another) is passed over for an older one. The
+walk stops at the first ancestor with a change that is not docs-like, at 20
+ancestors, or at any answer it cannot read. It replaces "a lane run of an
+ancestor is never extended": the run is pinned to a commit sha in the pushed
+commit's history, whatever its branch does later. What still has to deploy
+still deploys: deploy-impact diffs from the deployed commit and is unchanged.
+
+**A red run vetoes reuse** (both rules). Every run of the pushed commit, of the
+tested commit and of every commit between them (the compare's own list, at most
+30) is read. A required job that failed or timed out, in any attempt, means the
+tests run. A cancelled or superseded run with no failed job does not count; the
+aggregate check is ignored in a cancelled run, where it reports failure with
+nothing failed (run 51523723387). An answer that cannot be read in full counts
+as red. So a commit whose own push failed makes every later push that walks
+over it run the tests, until a newer commit is tested. A job that GitHub ends
+as `cancelled` at its time limit is not told apart from a superseded one.
+
+**What this does not prove.** Some Go tests read docs-like files, so a docs-only
+change can break one, and it stays unseen until the next code change runs the
+tests: `internal/appids/appids_test.go:96` and
+`internal/platform/attribution_writer_test.go:512` read files under `docs/`,
+`cmd/choir/precommit_test.go:155` the calibration ledger,
+`skills/throughline/check/main_test.go:137` the goal files, and
+`internal/platform/receipt_indexes_test.go:228`,
+`internal/vmrecords/vmrecords_test.go:324` and
+`internal/agentcore/api_autoradio_sheet_test.go:1214` scan `scripts/`. A
+docs-only push over tested code already skipped the Go lanes when the live
+commit was current; the new rule extends the same gap to a tail behind it.
+
+**Caches.** A main push that reuses a run writes no Go build cache for the lanes
+it skips: see
+[main writes no race build cache](../problems/main-writes-no-go-race-cache-for-lanes-2026-12-24.md).
