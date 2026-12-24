@@ -229,7 +229,7 @@ func TestTextureRetireNamesTheFieldOfWriterMadeRows(t *testing.T) {
 			t.Fatal(err)
 		}
 		run := caller.RunID
-		_, got := textureSourceSetRetirePrepare(revObj, rev, []textureRetireRefRow{{ObjectID: id, Record: rec, Metadata: revObj.Metadata}}, nil, &run)
+		_, got := textureSourceSetRetirePrepare(revObj, rev, []textureRetireRefRow{{ObjectID: id, Record: rec, Metadata: revObj.Metadata}}, nil, &run, false)
 		return got
 	}
 	for want, change := range map[textureRetireSpareReason]func(*TextureSourceRefGraphRecord){

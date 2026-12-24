@@ -261,7 +261,8 @@ Three tape-safe shrinks followed on 12-23: delivered wake rows older than 7 days
 retire (`1eca905b4`, K23-A; 110,000+ seen live), new revisions carry a
 `source_set` marker instead of `choir.source_ref` rows (`8f43d45c0`,
 `09668398b`, K23-B1), and verified historical source rows retire (`14d829f50`,
-K23-B2; deployed, its drain not yet observed).
+K23-B2; deployed, but its first observed drain retired nothing: every row was
+spared for a `created_at` that differs from its revision's; fix built).
 
 Each computer has one `state.db`. Writes go through the appender
 (`internal/computerevent/appender.go`): pin the payload on the host,
