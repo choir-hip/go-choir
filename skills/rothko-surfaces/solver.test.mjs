@@ -79,7 +79,17 @@ test('F5 every ink clears its gate on every backdrop of every bundled theme', ()
 });
 test('F5 300 themes a user could install solve; one that cannot is refused with a reason', () => {
   const next = randomThemes();
-  for (let i = 0; i < 300; i += 1) { const t = next(); assert.deepEqual(S.broken(S.solveTheme(t)), [], JSON.stringify(t)); }
+  for (let i = 0; i < 300; i += 1) {
+    const t = next(), s = S.solveTheme(t);
+    assert.deepEqual(S.broken(s), [], JSON.stringify(t));
+    // Inks must hold over the actual pressed body painted with solved reading ink (not only raw fg).
+    for (const role of BODIES) {
+      const pressed = S.over(s.ink.read.hex, s.tones[role], s.wash.press);
+      for (const k of ['read', 'quiet', 'press', 'danger', 'success']) assert.ok(contrastRatio(s.ink[k].hex, pressed) >= 4.5, `random#${i} ${role} ${k}`);
+    }
+    const idPress = S.surface(s, { role: 'card', on: 'card', identity: 'reuters.com', content: 'q', width: 200, height: 80, state: 'press' });
+    for (const k of ['read', 'quiet', 'press', 'danger', 'success']) assert.ok(contrastRatio(idPress.ink[k].hex, idPress.body) >= 4.5, `random#${i} id press ${k}`);
+  }
   const g = '#777777', why = S.broken(S.solveTheme({ paper: g, paper2: g, fg: g, muted: g, accent: g, onAccent: g }));
   assert.ok(why.length > 0 && why.every((x) => x.length > 8), String(why));
 });
@@ -146,9 +156,9 @@ test('F10 the tier follows what the host says, not what it is', () => {
 test('F11 six neighbours can be told apart and read, on every parent', () => {
   const ids = [];
   for (let i = 0; ids.filter(Boolean).length < 6; i += 1) ids[S.seedOf(`h${i}`) % 6] ??= `h${i}`;
-  for (const { name, s, families } of themes) for (const on of ['ground', 'plane', 'card', 'float']) {
-    const f = ids.map((identity) => S.surface(s, { role: 'card', on, content: 'q', identity, width: 300, height: 100, families }));
-    for (const x of f) { assert.ok(S.dist(x.body, S.toneOf(s, on)) >= S.FLOOR, `${name} on ${on}`); for (const k of ['read', 'quiet', 'press', 'danger', 'success']) assert.ok(x.ink[k].worst >= 4.5, `${name} ${k}`); }
+  for (const { name, s, families } of themes) for (const [on, windows] of [['ground', false], ['ground', true], ['plane', false], ['card', false], ['float', false]]) {
+    const f = ids.map((identity) => S.surface(s, { role: 'card', on, windows, content: 'q', identity, width: 300, height: 100, families }));
+    for (const x of f) { assert.ok(S.dist(x.body, S.toneOf(s, on, 'ground', windows)) >= S.FLOOR, `${name} on ${on}${windows ? ' (desk)' : ''}`); for (const k of ['read', 'quiet', 'press', 'danger', 'success']) assert.ok(x.ink[k].worst >= 4.5, `${name} ${k}`); }
     f.forEach((a, i) => f.slice(i + 1).forEach((b) => assert.ok(S.dist(a.body, b.body) >= (families ? S.JND : 0.035), `${name} on ${on}: ${a.body} ${b.body}`)));
   }
 });

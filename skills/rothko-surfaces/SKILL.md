@@ -20,11 +20,11 @@ Take the first line that is true.
 5. It takes input or holds raw material (text input, search, code, empty slot): `well`.
 6. Otherwise: `card`. If it speaks for someone else (a quoted source, a transcluded document, an app's tile), give it an identity: the host, the document, the app.
 
-Not fields: the three window buttons, progress tracks, underlines and selection marks, loading bars, marks in a chart, the phone's own glass sheet. A picture stays square, inside a card.
+Not fields: a second action (it is a word in press ink), the three window buttons, progress tracks, underlines and selection marks, loading bars, marks in a chart, the phone's own glass sheet. A picture stays square, inside a card.
 
 ## 2. Choose the content
 
-Take the first that exists: the object's `address@revision`; a picture's digest or its URL without the query; an input's accessible name; the title of a container whose rows change; the visible words.
+Take the first that exists: the object's `address@revision`; a picture's digest or its URL without the query; the accessible name of an input, menu, sheet or bar; the title of a container whose rows change; the visible words. A ground takes no content and no size. An address with no revision (such as `app:mail`) is an identity, not content; the identity is the system name.
 
 ## 3. Rules
 
@@ -79,7 +79,7 @@ From the repository root, with node 22.18 or later:
     node skills/rothko-surfaces/cli.mjs check
     node skills/rothko-surfaces/cli.mjs page /tmp/rothko.html lantern/light
 
-The first prints seed 2160617421, body #560d13, projection #704d00, ink #f4ece2, padding 16 and edge e1414fec3eef4b92. If yours differs, stop and say so. Add `--on` with the parent's role when it is not the ground, and `--identity`, `--state` or `--tier` as needed.
+The first prints seed 2160617421, body #560d13, projection #704d00, ink #f4ece2, padding 16 and edge e1414fec3eef4b92. If yours differs, stop and say so. Add `--on` with the parent's role when it is not the ground, `--windows` for a desk ground (no `--content` or `--size`), and `--identity`, `--state` or `--tier` as needed.
 
 ## 6. Before you finish
 

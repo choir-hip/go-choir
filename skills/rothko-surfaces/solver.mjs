@@ -98,15 +98,19 @@ function solve(t, side) {
   };
   const under = { cool: glaze(pigment.cool), warm: glaze(pigment.warm) };
   // C8: hover and press are washes of reading ink, just strong enough to see. The inks below are solved over the pressed body.
-  const wash = {};
-  for (const [name, start, need] of [['hover', 0.06, JND], ['press', 0.12, FLOOR]]) {
-    let a = start;
-    while (a < 0.3 && bodies.some((b) => dist(over(t.fg, b, a), b) < need)) a += 0.01;
-    wash[name] = Math.round(a * 100) / 100;
+  const glazes = [under.cool.hex, under.warm.hex], inks = (on) => solveInks(t, on, isDark(ground));
+  let washInk = t.fg, wash = {}, ink;
+  for (let pass = 0; pass < 4; pass += 1) {
+    wash = {};
+    for (const [name, start, need] of [['hover', 0.06, JND], ['press', 0.12, FLOOR]]) {
+      let a = start;
+      while (a < 0.3 && bodies.some((b) => dist(over(washInk, b, a), b) < need)) a += 0.01;
+      wash[name] = Math.round(a * 100) / 100;
+    }
+    ink = inks(bodies.flatMap((b) => backsOf(b, washInk, wash.press, glazes)));
+    if (ink.read.hex === washInk) break;
+    washInk = ink.read.hex;
   }
-  const glazes = [under.cool.hex, under.warm.hex], backs = bodies.flatMap((b) => backsOf(b, t.fg, wash.press, glazes));
-  const inks = (on) => solveInks(t, on, isDark(ground));
-  const ink = inks(backs);
   // C7: the act. Its body is the accent, moved only if it does not stand 3:1 on every tone with a label at 4.5:1. The label keeps the
   // theme's own side (light or dark) when the accent can meet it by moving 0.1 or less; else it takes the other side.
   const label = t.onAccent ?? ground, actBacks = (hex) => backsOf(hex, ink.read.hex, wash.press, []);
@@ -226,9 +230,9 @@ export const pathOf = contourPath;
 /** P2: the whole function. Everything a renderer needs for one field; equal arguments, equal drawing. */
 export function surface(s, { role, on = 'ground', content = '', identity, width = 0, height = 0, state = 'rest', tier = 2, windows = false, families, parent }) {
   if (identity && role !== 'card') throw new Error('only a card has an identity');
-  const rest = !identity ? toneOf(s, role, on, windows) : s.theme ? identityTone(s, identity, parent ?? toneOf(s, on), families) : toneOf(s, 'well', on);
+  const rest = !identity ? toneOf(s, role, on, windows) : s.theme ? identityTone(s, identity, parent ?? toneOf(s, on, 'ground', windows), families) : toneOf(s, 'well', on);
   const g = fieldCoats(content, width, height, { role, on, tier, focus: state === 'focus' });
-  const ink = identity && s.theme ? solveInks(s.theme, backsOf(rest, s.theme.fg, s.wash.press, s.glazes), isDark(rest)) : s.ink;
+  const ink = identity && s.theme ? solveInks(s.theme, backsOf(rest, s.ink.read.hex, s.wash.press, s.glazes), isDark(rest)) : s.ink;
   const body = s.wash[state] ? over(s.ink.read.hex, rest, s.wash[state]) : rest;
   const under = role === 'ground' || role === 'well' || state === 'disabled' ? null : s.under[warmOf(content, identity) ? 'warm' : 'cool'].hex;
   const scumble = scumbleOf(rest, s.tones.ground), fill = { under, gap: s.tones.recess, focus: role === 'act' ? s.focusOnAct ?? ink.read.hex : s.tones.act, body, scumble: scumble.hex };

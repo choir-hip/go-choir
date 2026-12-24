@@ -15,9 +15,13 @@ should build it then converge". This is the merge of the two designs.
 Proof: `node --test skills/rothko-surfaces/solver.test.mjs`, 16 of 16. All 24
 bundled theme sides and web presets solve: worst reading ink 7.18:1, worst other
 ink 4.50:1, worst act or focus mark 3.06:1, least distance between two tones
-0.040. The prototype was viewed in WebKit and Chromium. Not proved: the second
-designer's signature, two models choosing the same roles, phones, real e-ink,
-forced colours, and the owner's verdict.
+0.040. Signed by both Claude Opus and Gemini Neon on 2026-12-24; in a 10-brief
+blind test across four models (Opus's key, Gemini Neon, Claude Sonnet 5.6,
+DeepSeek v4.1 Flash) all four picked the same role in 10 of 10 briefs (with one
+content divergence on a menu, fixed in `SKILL.md`). The prototype was viewed in
+WebKit and Chromium across six themes and the 16-grey panel. Not proved: phones,
+real e-ink, forced colours, re-running the blind test after the wording fix, and
+the owner's verdict.
 
 Replaced: nothing. The two separate designs stay on their own branches and do
 not land.

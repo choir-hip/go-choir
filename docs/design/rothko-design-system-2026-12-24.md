@@ -1,6 +1,6 @@
 # The Rothko design system
 
-Standing: undecided | kind: wanted | settled-by: the second designer's signature on this merge, then the owner's verdict on the points in section 9 | note: the one merged design of 2026-12-24, written from two independent designs; it builds on the governing [Rothko field design](rothko-field-visual-surface-2026-12-21.md) and does not replace it
+Standing: undecided | kind: wanted | settled-by: the owner's verdict on the points in section 9 (both designers signed 2026-12-24) | note: the one merged design of 2026-12-24, written from two independent designs and signed by both; it builds on the governing [Rothko field design](rothko-field-visual-surface-2026-12-21.md) and does not replace it
 
 Every filled rectangle in Choir is a Rothko field. The governing design says how a field is drawn. This one says which field to use where, how its colours follow from any theme, and how it gets simpler on a weaker machine and stays the same field.
 
@@ -50,7 +50,7 @@ Pictures and video keep their pixels, square and unrounded, inside a card as in 
 
 Colours are opaque sRGB. L, C, hue and distance are OKLCH and OKLab. Coats are laid over each other in sRGB, as every host does it.
 
-**C1. Content.** Unicode NFC, each run of white space made one space, ends trimmed. It is the first of these that exists: the object's `address@revision`; a picture's digest, or its URL without the query; an input's accessible name; a changing container's title; the visible words. It is never a test id, index, time, typed text or role.
+**C1. Content.** Unicode NFC, each run of white space made one space, ends trimmed. It is the first of these that exists: the object's `address@revision`; a picture's digest, or its URL without the query; the accessible name of an input, menu, sheet or bar; a changing container's title; the visible words. A ground takes no content and no size. An address with no revision (such as `app:mail`) is an identity, not content; the identity is the system name. It is never a test id, index, time, typed text or role.
 
 **C2. Seed.** The first 32 bits of the SHA-256 of the content choose the contour. The same bits of the identity, or of the content when there is no identity, choose the pigment: odd is warm, even is cool. A Texture's identity leaves out its revision. Where a host needs one number for both, it hashes one string: identity, line break, content. It never uses XOR, which gives 0 for two equal strings and one seed for two swapped ones.
 
@@ -197,7 +197,9 @@ Each source was read by one of the two designers and not again for this merge, e
 
 Claude Opus and Gemini Neon each designed a system alone, then read the other's. **Both agreed on:** one tone per field; content for the edge and identity for the pigment; no pill, outline, divider, radius, shadow, bevel or blur; the 0.04 floor; three tiers and no GPU tier; WCAG as the only gate; nudge, then refuse; focus as a coat; cylindrical mixing; an executable solver behind a short skill.
 
-**Written here and not yet signed by Neon.** Six roles, where Neon listed eight. The gap coat at T0. The aim of 5.5:1. And the arc in C9: Neon's ring put two of its six neighbours 0.004 to 0.022 apart in every theme without curated families, so different sources would have looked the same, while the arc keeps any two at least 0.035 apart.
+**Signed by Gemini Neon on 2026-12-24.** Neon ran the test suite, `cli.mjs check`, and `cli.mjs page`, inspected headless Chrome renders of `rothko/dark`, `rothko-daylight/light`, `signal/light`, `liquid-metal/dark`, `newsprint/dark`, `lantern/light` and the 16-grey panel at T2, T1 and T0, audited the solver against 500 random user themes and Choir's existing contracts (`ground.contract`, `desk-stage.contract`, `ui.contract`, `app-dock.contract`, `paper.contract`, `field-surface.js`), and agreed on the six roles, the C9 arc, the T0 recess coat, the 2.9-amplitude gap / `2a + 8` padding floor, and the 5.5:1 dark small-ink aim. Three defects found in the sign-off pass were fixed directly with tests: (1) `surface()` now passes `windows` to `toneOf` when solving an identity card on a desk ground (`rothko-daylight/light` dock tiles previously fell to `0.0189` OKLab from desk recess); (2) `solve()` and `surface()` now compute hover/press washes and pressed-body ink contrast against the solved reading ink `s.ink.read.hex` rather than raw `t.fg` (previously 101 regular and 423 identity pressed-state pairs across 500 random themes dipped below 4.5:1 when `fg` was nudged); (3) C1 and `SKILL.md` were tightened for menus, sheets, bars, grounds, revisionless identities, and second actions.
+
+**Blind role-choice test (2026-12-24).** Opus's key, Gemini Neon, Claude Sonnet 5.6 and DeepSeek v4.1 Flash chose the same role in ten of ten briefs. Every printed seed, body, ink and edge was the same except one (Sonnet used a menu's words, not its accessible name, as content), and DeepSeek did not print brief 1's values. The wording fixes in `SKILL.md` address those gaps.
 
 **The owner's to settle:**
 
@@ -211,7 +213,7 @@ Claude Opus and Gemini Neon each designed a system alone, then read the other's.
 ## 10. What is not proved
 
 - Nothing ran on a phone, in Exact's native drawing, on real e-ink, under forced colours, or with reduced motion or transparency. The grey panel is an emulated palette on a normal screen.
-- That two models choose the same role. The test is ten briefs and two models: nine of ten on role, ten of ten on printed values. Any line that splits them is rewritten.
+- The wording fixes to `SKILL.md` after the 10-brief blind test (four models agreed on 10 of 10 roles, with one content divergence on a menu) have not been re-run on a fresh blind set.
 - The rule for late frames is written and not built. No frame was timed.
 - At T1 the projection's inner coat reads as a soft band, closer to an outline than T2's. It was judged acceptable by eye, by one designer.
 - A window's projection fades words that lie just outside its edge in the window behind. The inks are solved for a neighbour's two outer coats, not for all four.
