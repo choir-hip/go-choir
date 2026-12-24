@@ -25,8 +25,8 @@ type Reader struct {
 	root string // the artifacts root; segments live in <root>/tape-seg
 
 	mu     sync.Mutex
-	sealed map[string]*sealedSeg // by index path
-	open   map[string]*openSeg   // by segment path
+	sealed map[sealedKey]*sealedSeg
+	open   map[string]*openSeg // by segment path
 
 	coldMu       sync.RWMutex
 	coldFetcher  ColdFetcher
@@ -65,7 +65,7 @@ type Stats struct {
 func NewReader(artifactsRoot string) *Reader {
 	return &Reader{
 		root:   filepath.Clean(artifactsRoot),
-		sealed: map[string]*sealedSeg{},
+		sealed: map[sealedKey]*sealedSeg{},
 		open:   map[string]*openSeg{},
 	}
 }
@@ -431,6 +431,13 @@ func readRecordAt(f io.ReaderAt, segLabel string, off int64, limit int64, ns NS,
 
 // --- sealed segments ---------------------------------------------------------
 
+// sealedKey names a sealed segment without building its path, which a lookup
+// would otherwise do for every segment it passes.
+type sealedKey struct {
+	dir   string
+	segno uint64
+}
+
 type sealedSeg struct {
 	segno    uint64
 	segPath  string
@@ -438,6 +445,7 @@ type sealedSeg struct {
 	segSize  int64
 	count    uint32
 	fanout   [256]uint32
+	filter   digestFilter
 	computer string
 
 	mu     sync.RWMutex
@@ -457,9 +465,9 @@ func (s *sealedSeg) setTiered(m *TieredMeta) {
 }
 
 func (r *Reader) loadSealed(dir, computerID string, segno uint64) (*sealedSeg, error) {
-	idxPath := filepath.Join(dir, IndexFileName(segno))
+	key := sealedKey{dir, segno}
 	r.mu.Lock()
-	s := r.sealed[idxPath]
+	s := r.sealed[key]
 	r.mu.Unlock()
 	if s != nil {
 		return s, nil
@@ -469,13 +477,14 @@ func (r *Reader) loadSealed(dir, computerID string, segno uint64) (*sealedSeg, e
 		return nil, err
 	}
 	r.mu.Lock()
-	r.sealed[idxPath] = s
+	r.sealed[key] = s
 	r.mu.Unlock()
 	return s, nil
 }
 
 // openSealed validates an index end to end (size, crc, header, fanout) and
-// the segment it describes (size and header), then keeps only the fanout.
+// the segment it describes (size and header), then keeps only the fanout and a
+// filter of the digests.
 func openSealed(dir, computerID string, segno uint64) (*sealedSeg, error) {
 	idxPath := filepath.Join(dir, IndexFileName(segno))
 	segPath := filepath.Join(dir, SegmentFileName(segno))
@@ -526,6 +535,7 @@ func openSealed(dir, computerID string, segno uint64) (*sealedSeg, error) {
 	// The whole index is in memory already: check that the entries are
 	// strictly sorted and that the fanout describes them. A lying fanout
 	// would otherwise hide a record as "absent".
+	s.filter = newDigestFilter(int(count))
 	var bucket [256]uint32
 	var last *idxEntry
 	for i := 0; i < int(count); i++ {
@@ -541,6 +551,7 @@ func openSealed(dir, computerID string, segno uint64) (*sealedSeg, error) {
 		cp := e
 		last = &cp
 		bucket[e.digest[0]]++
+		s.filter.add(&e.digest)
 	}
 	var cum uint32
 	for i := 0; i < 256; i++ {
@@ -585,8 +596,16 @@ func openSealed(dir, computerID string, segno uint64) (*sealedSeg, error) {
 	return s, nil
 }
 
-// read looks (ns, digest) up in the index and returns the verified record.
+// openIndexFile is os.Open; a test seam counts the indexes a lookup opens.
+var openIndexFile = os.Open
+
+// read looks (ns, digest) up in the index and returns the verified record. A
+// digest the filter rules out is absent without a read of the index: the filter
+// was built from the entries openSealed validated, and an index never changes.
 func (s *sealedSeg) read(r *Reader, ns NS, digest [32]byte) ([]byte, bool, error) {
+	if !s.filter.mayHold(&digest) {
+		return nil, false, nil
+	}
 	b0 := int(digest[0])
 	lo := uint32(0)
 	if b0 > 0 {
@@ -596,7 +615,7 @@ func (s *sealedSeg) read(r *Reader, ns NS, digest [32]byte) ([]byte, bool, error
 	if lo == hi {
 		return nil, false, nil
 	}
-	idx, err := os.Open(s.idxPath)
+	idx, err := openIndexFile(s.idxPath)
 	if err != nil {
 		return nil, false, fmt.Errorf("tapestore: open index %s: %w", s.idxPath, err)
 	}
@@ -664,9 +683,15 @@ type openSeg struct {
 func (r *Reader) retireSealed(dir string, segs []segFiles) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, f := range segs {
-		if f.hasIdx {
-			delete(r.open, filepath.Join(dir, SegmentFileName(f.segno)))
+	// The open segments are few and the sealed ones thousands, so the walk is
+	// over the open ones; segs is in segment order.
+	for path, o := range r.open {
+		if filepath.Dir(path) != dir {
+			continue
+		}
+		i := sort.Search(len(segs), func(i int) bool { return segs[i].segno >= o.segno })
+		if i < len(segs) && segs[i].segno == o.segno && segs[i].hasIdx {
+			delete(r.open, path)
 		}
 	}
 }
