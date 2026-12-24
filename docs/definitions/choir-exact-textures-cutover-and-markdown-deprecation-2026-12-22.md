@@ -205,11 +205,11 @@ now:
     evidence_ref: Owner ruling above
     owner_ratification_ref: Owner direction of 2026-12-22
   belief:
-    believed_state: K19 supplies a starting contract. End-to-end coverage is unproved.
+    believed_state: K19 supplies types, a validator and readers, but nothing in production writes v2 and no beat runs. See docs/problems/exact-texture-v2-has-no-live-writer-and-research-scores-itself-2026-12-23.md.
     main_uncertainty: Can a short edit preserve surrounding blocks and evidence without resending the document?
     next_observation: Fetch the first revised note and graph and compare their run ledgers with the requested changes.
   blocker_or_risk: A successful compile can still leave a diagram silent or a citation pointing to a newer revision.
-  next_action: Reconcile worktrees and deployed identity, check live Paper health, then inventory K19 writers and readers against Choir Desk.
+  next_action: When live Paper health passes, land cell failure reason codes, then typed v2 builders, then a private v2 note through the Texture custodian. The order is in the problem record.
 receipts: []
 ---
 
