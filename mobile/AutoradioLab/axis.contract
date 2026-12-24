@@ -3,7 +3,6 @@
 // binds pan, and it stores nothing itself (each surface keeps its own axis index/dx state in members-*.contract).
 // Pure grammar and gesture helpers: threshold, lock, rubber band, commit.
 use Theme from "@choir/autoradio"
-use StackVp from "./ui.contract"
 
 fn axisAbs(x: number): number = x < 0 ? 0 - x : x
 // Horizontal lock only after a move past 8 points, and only when the move is more horizontal than vertical.
@@ -33,7 +32,7 @@ keyframes gzhelRespond
 component GzhelAxis
   inject
     th: Theme
-    vp: StackVp
+    topPaneW: number
   props
     testId: string
     index: number
@@ -49,7 +48,7 @@ component GzhelAxis
     nextPress: action
   derive still = th.reducedMotion
   derive sp = `-exact-spring(${th.springStiffness}, ${th.springDamping}, ${th.springMass})`
-  derive progress = still ? 0 : axisProgress(dx, vp.width, mode)
+  derive progress = still ? 0 : axisProgress(dx, topPaneW, mode)
   derive leftShift = dx > 0 ? 0 - progress * 6 : 0
   derive rightShift = dx < 0 ? progress * 6 : 0
   derive centerScale = 1 + 0.08 * progress

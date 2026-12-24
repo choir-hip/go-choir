@@ -163,6 +163,51 @@ test "T7 Radio's Heard pane fills its card in a window"
   expect layout "radio-heard" width == layout "radio-queue-card" width within 1
   expect no failures
 
+test "T7 every Shows pane fills its window"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-podcasts"
+  clock data
+  clock settle
+  tap "shows-axis-item-podcasts"
+  clock settle
+  expect layout "shows-pane-podcasts" left == layout "shows-axis-view" left within 1
+  expect layout "shows-pane-podcasts" width == layout "shows-axis-view" width within 1
+  tap "shows-axis-item-youtube"
+  clock settle
+  expect layout "shows-pane-youtube" left == layout "shows-axis-view" left within 1
+  expect layout "shows-pane-youtube" width == layout "shows-axis-view" width within 1
+  tap "shows-axis-item-subscriptions"
+  clock settle
+  expect layout "shows-pane-subscriptions" left == layout "shows-axis-view" left within 1
+  expect layout "shows-pane-subscriptions" width == layout "shows-axis-view" width within 1
+  expect no failures
+
+test "T3 T5 a swipe across the front story turns it, and a story behind does not move"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/fourth-story"
+  clock data
+  clock settle
+  tap "bar-mark"
+  clock settle
+  tap "place-paper"
+  clock data
+  clock settle
+  tap "paper-story-/pub/texture/second-story"
+  clock data
+  clock settle
+  tap "reader-axis-view" drag -240 0 over 400 hold 100 during "expect state readerAxisLocked == true" "expect layout \"reader-scroll-pub:/pub/texture/fourth-story\" left == layout \"desk-window-body-pub:/pub/texture/fourth-story\" left within 1"
+  clock data
+  clock settle
+  expect state pg.top == "pub:/pub/texture/third-story"
+  expect no failures
+
 test "T8 a story window keeps its scroll place when another page comes in front"
   size 1000x390
   clock data

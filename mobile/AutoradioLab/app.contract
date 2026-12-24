@@ -706,6 +706,7 @@ component Autoradio
     deskOn
     deskFrames
     deskShown
+    topPaneW
     deskDragAddr
     deskDragMode
     deskMoveX
