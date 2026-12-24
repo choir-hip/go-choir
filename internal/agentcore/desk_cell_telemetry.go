@@ -10,6 +10,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
@@ -64,6 +65,15 @@ const (
 	deskCellReasonStaleBase          deskCellReason = "stale_base"
 	deskCellReasonChangesNothing     deskCellReason = "changes_nothing"
 	deskCellReasonAddressNotAllowed  deskCellReason = "address_not_allowed"
+	deskCellReasonFedRecordsUnread   deskCellReason = "fed_records_unread"
+	deskCellReasonTurnShape          deskCellReason = "turn_shape"
+	deskCellReasonCitationUnresolved deskCellReason = "citation_unresolved"
+	deskCellReasonWriteScript        deskCellReason = "write_script"
+	deskCellReasonRequestFields      deskCellReason = "request_fields"
+	deskCellReasonRunNotWritable     deskCellReason = "run_not_writable"
+	deskCellReasonStoryLimits        deskCellReason = "story_limits"
+	deskCellReasonRequestOpen        deskCellReason = "request_open"
+	deskCellReasonDoneRefused        deskCellReason = "done_refused"
 	deskCellReasonOther              deskCellReason = "other"
 )
 
@@ -76,7 +86,23 @@ var deskCellReasons = []deskCellReason{
 	deskCellReasonDefinitionLoop, deskCellReasonCompilePanic,
 	deskCellReasonPanic, deskCellReasonTimeout, deskCellReasonWorkerDead,
 	deskCellReasonQuoteNotFound, deskCellReasonDisclosureRefused, deskCellReasonStaleBase,
-	deskCellReasonChangesNothing, deskCellReasonAddressNotAllowed, deskCellReasonOther,
+	deskCellReasonChangesNothing, deskCellReasonAddressNotAllowed,
+	deskCellReasonFedRecordsUnread, deskCellReasonTurnShape, deskCellReasonCitationUnresolved,
+	deskCellReasonWriteScript, deskCellReasonRequestFields, deskCellReasonRunNotWritable,
+	deskCellReasonStoryLimits, deskCellReasonRequestOpen, deskCellReasonDoneRefused,
+	deskCellReasonOther,
+}
+
+// Fixed detail tables for a failed cell's console line. Only these tokens
+// leave the process; any type, count or panic text is mapped into one of them
+// and the message itself is never copied.
+var deskCellTypeTokens = []string{
+	"string", "strings", "int", "float", "bool", "map", "map_string_any",
+	"slice_any", "error", "nil", "func", "record", "records", "choir_type", "other",
+}
+
+var deskCellPanicCauses = []string{
+	"index_out_of_range", "nil_map", "nil_pointer", "type_assertion", "other",
 }
 
 // deskCellOutcome is the structural result of one desk_go_eval call: the
@@ -172,6 +198,9 @@ func classifyDeskCellReason(o deskCellOutcome, class deskCellClass) deskCellReas
 	case deskCellClassPoisoned:
 		return deskCellReasonWorkerDead
 	case deskCellClassReduceRefused:
+		if errors.Is(o.evalErr, store.ErrStaleDocumentHead) || errors.Is(o.evalErr, store.ErrConcurrentStateChange) {
+			return deskCellReasonStaleBase
+		}
 		return classifyReduceRefusal(deskCellFirstLine(o.resultError))
 	}
 	if o.ownBoundFired || o.diagKind == yaegikernel.DiagTimeout || errors.Is(o.evalErr, context.DeadlineExceeded) {
@@ -257,11 +286,169 @@ func classifyCompileError(msg string) deskCellReason {
 	return deskCellReasonOther
 }
 
+var (
+	deskCellPositionRE   = regexp.MustCompile(`^(?:[^:\s]*\.go:)?\d+:\d+:\s*`)
+	deskCellIntLiteralRE = regexp.MustCompile(`^[+-]?(?:0[xX][0-9a-fA-F]+|[0-9]+)$`)
+	deskCellIntTypeRE    = regexp.MustCompile(`^(?:u?int(?:8|16|32|64)?|uintptr|byte|rune|untyped (?:int|rune|byte))$`)
+	deskCellFloatTypeRE  = regexp.MustCompile(`^(?:float(?:32|64)|complex(?:64|128)|untyped (?:float|complex))$`)
+	deskCellMismatchRE   = regexp.MustCompile(`^assignment mismatch: ([0-9]) variables? but .* returns ([0-9]) values?$`)
+	deskCellTypeRules    = []struct {
+		re        *regexp.Regexp
+		got, want func(string) string
+	}{
+		{regexp.MustCompile(`^cannot convert expression of type (.+) to type (.+)$`), deskCellTypeToken, deskCellTypeToken},
+		{regexp.MustCompile(`^cannot convert (.+) to (.+)$`), deskCellValueTypeToken, deskCellTypeToken},
+		{regexp.MustCompile(`^cannot use type (.+) as type (.+?)(?: in .*)?$`), deskCellTypeToken, deskCellTypeToken},
+		{regexp.MustCompile(`^cannot use .* \(type (.+?)\) as type (.+?)(?: in .*)?$`), deskCellTypeToken, deskCellTypeToken},
+		{regexp.MustCompile(`^cannot use (.+) as type (.+?)(?: in .*)?$`), deskCellValueTypeToken, deskCellTypeToken},
+		{regexp.MustCompile(`^invalid operation: mismatched types (.+) and (.+)$`), deskCellTypeToken, deskCellTypeToken},
+		{regexp.MustCompile(`^invalid argument type (.+) for .+$`), deskCellTypeToken, nil},
+		{regexp.MustCompile(`^invalid operation: operator .+ not defined on (.+)$`), deskCellTypeToken, nil},
+	}
+	deskCellOneCallRE = regexp.MustCompile(`^\s*(?:(?:var\s+)?[\w, ]+(?:\[\])?[\w.]*\s*:?=\s*)?choir\.([A-Za-z_]\w*)\(`)
+)
+
+func deskCellWithoutPosition(s string) string {
+	return strings.TrimSpace(deskCellPositionRE.ReplaceAllString(s, ""))
+}
+
+var deskCellTypeAliases = map[string]string{
+	"nil": "nil", "untyped nil": "nil", "string": "string", "untyped string": "string",
+	"[]string": "strings", "bool": "bool", "untyped bool": "bool", "error": "error",
+	"map[string]any": "map_string_any", "map[string]interface {}": "map_string_any",
+	"map[string]interface{}": "map_string_any", "[]any": "slice_any",
+	"[]interface {}": "slice_any", "[]interface{}": "slice_any",
+	// A return mismatch prints the interpreter's own names.
+	"stringt": "string", "intt": "int", "boolt": "bool", "errort": "error", "float64t": "float",
+}
+
+func deskCellKnownTypeToken(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "type ")))
+	if tok, ok := deskCellTypeAliases[s]; ok {
+		return tok
+	}
+	switch {
+	case deskCellIntTypeRE.MatchString(s):
+		return "int"
+	case deskCellFloatTypeRE.MatchString(s):
+		return "float"
+	case strings.HasPrefix(s, "map["):
+		return "map"
+	case strings.HasPrefix(s, "func(") || strings.HasPrefix(s, "func "):
+		return "func"
+	case strings.HasPrefix(s, "[]") && strings.HasSuffix(s, "record"):
+		return "records"
+	case strings.HasPrefix(s, "["):
+		return "other"
+	case strings.Contains(s, "record"):
+		return "record"
+	}
+	for _, p := range []string{"yaegikernel.", "types.", "texturewrite.", "texturedoc.", "store.", "agentprofile.", "choir."} {
+		if strings.HasPrefix(s, p) {
+			return "choir_type"
+		}
+	}
+	return ""
+}
+
+func deskCellTypeToken(raw string) string {
+	if tok := deskCellKnownTypeToken(raw); tok != "" {
+		return tok
+	}
+	return "other"
+}
+
+func deskCellValueTypeToken(raw string) string {
+	s := strings.TrimSpace(raw)
+	if tok := deskCellKnownTypeToken(s); tok != "" {
+		return tok
+	}
+	switch {
+	case strings.HasPrefix(s, `"`) || strings.HasPrefix(s, "`") || strings.HasPrefix(s, "“"):
+		return "string"
+	case strings.HasPrefix(s, "'") || deskCellIntLiteralRE.MatchString(s):
+		return "int"
+	}
+	return ""
+}
+
+func deskCellTypeFields(msg string) (got, want string) {
+	s := deskCellWithoutPosition(deskCellFirstLine(msg))
+	if strings.HasPrefix(strings.ToLower(s), "use of untyped nil") {
+		return "nil", ""
+	}
+	for _, r := range deskCellTypeRules {
+		m := r.re.FindStringSubmatch(s)
+		if m == nil {
+			continue
+		}
+		if r.got != nil {
+			got = r.got(m[1])
+		}
+		if r.want != nil && len(m) > 2 {
+			want = r.want(m[2])
+		}
+		return got, want
+	}
+	return "", ""
+}
+
+func deskCellResultCountFields(msg string) (string, string) {
+	s := deskCellWithoutPosition(deskCellFirstLine(msg))
+	if m := deskCellMismatchRE.FindStringSubmatch(s); m != nil {
+		return m[2], m[1]
+	}
+	return "", ""
+}
+
+func deskCellPanicCause(msg string) string {
+	m := strings.ToLower(deskCellFirstLine(msg))
+	switch {
+	case strings.Contains(m, "index out of range") || strings.Contains(m, "slice bounds out of range"):
+		return "index_out_of_range"
+	case strings.Contains(m, "nil map"):
+		return "nil_map"
+	case strings.Contains(m, "nil pointer") || strings.Contains(m, "invalid memory address") || strings.Contains(m, "zero value"):
+		return "nil_pointer"
+	case strings.Contains(m, "interface conversion") || strings.Contains(m, "type assertion"):
+		return "type_assertion"
+	}
+	return "other"
+}
+
+// refusalAfter returns what follows a refusal's fixed opening.
+func refusalAfter(m, opening string) (string, bool) {
+	_, rest, ok := strings.Cut(m, opening)
+	return rest, ok
+}
+
+// classifyReduceRefusal reads a refusal by its fixed opening where it has one:
+// what follows may quote the story, whose words must not pick the code.
 func classifyReduceRefusal(msg string) deskCellReason {
-	raw := deskCellFirstLine(msg)
-	m := strings.ToLower(raw)
+	m := strings.ToLower(deskCellFirstLine(msg))
 	if m == "" {
 		return deskCellReasonOther
+	}
+	if _, ok := refusalAfter(m, "choir: turn refused: the owner's request is still open"); ok {
+		return deskCellReasonRequestOpen
+	}
+	if _, ok := refusalAfter(m, "choir: done refused: "); ok {
+		return deskCellReasonDoneRefused
+	}
+	script := false
+	if why, ok := refusalAfter(m, "choir.write refused, nothing committed: "); ok {
+		switch {
+		case strings.HasPrefix(why, "line "):
+			script = true
+		case strings.HasPrefix(why, "the write changes nothing"):
+			return deskCellReasonChangesNothing
+		case strings.HasPrefix(why, "the text carries an unresolved citation token"), strings.HasPrefix(why, "the document would have no text"):
+			return deskCellReasonWriteScript
+		case strings.HasPrefix(why, "a paragraph runs on for "), strings.HasPrefix(why, "it adds "), strings.HasPrefix(why, "the story is already "):
+			return deskCellReasonStoryLimits
+		default:
+			return deskCellReasonOther
+		}
 	}
 	if strings.Contains(m, "was not found in the capture") ||
 		(strings.Contains(m, "quote") && containsAnyString(m, "not found", "needs the quoted", "quotes one block", "quote the source")) {
@@ -273,18 +460,34 @@ func classifyReduceRefusal(msg string) deskCellReason {
 	if containsAnyString(m, "changes nothing", "changed nothing", "changed no /workspace/platform source") {
 		return deskCellReasonChangesNothing
 	}
-	if containsAnyString(m, "changed since your frame", "stale document head", "base_moved",
-		"booted_base_moved", "stack_base_moved", "stale base", "stale head",
-		"changed while this turn committed", "does not match parent", "concurrent state change") {
+	if containsAnyString(m, "changed since your frame", "stale document head", "base_moved", "booted_base_moved", "stack_base_moved", "stale base", "stale head", "changed while this turn committed", "does not match parent", "concurrent state change") {
 		return deskCellReasonStaleBase
 	}
-	if containsAnyString(m, "is not an address", "not on the records path", "registered desk",
-		"known desk", "addressable desk", "does not address another", "does not take requests",
-		"records inbox", "no inbox for", "cannot be forwarded", "system inbox",
-		"address management", "management task sends only", "only management declines",
-		"reaches only its own subject", "by its inbox", "is management's to address",
-		"targets unknown desk", "is not a known desk", "is not an addressable desk") {
+	if containsAnyString(m, "is not an address", "not on the records path", "registered desk", "known desk", "addressable desk", "does not address another", "does not take requests", "records inbox", "no inbox for", "cannot be forwarded", "system inbox", "address management", "management task sends only", "only management declines", "reaches only its own subject", "by its inbox", "is management's to address", "targets unknown desk", "is not a known desk", "is not an addressable desk") {
 		return deskCellReasonAddressNotAllowed
+	}
+	if containsAnyString(m, "captures were fed to it that you have not read", "had no page write, done or wait to commit without its research cast", "read what you were fed before you research again") {
+		return deskCellReasonFedRecordsUnread
+	}
+	if containsAnyString(m, "stages one turn, not two", "the turn has no write, done, wait or reject", "decode turn") ||
+		(strings.Contains(m, "texture_turn") && strings.Contains(m, "missing its body")) {
+		return deskCellReasonTurnShape
+	}
+	if containsAnyString(m, "is not a source in your frame", "is not captured", "could not be read from the capture store", "names no source of this document") {
+		return deskCellReasonCitationUnresolved
+	}
+	if containsAnyString(m, "needs p_success, weight and settlement", "p_success is required", "weight is required", "settlement is required", "missing objective", "missing question", "missing body", "missing destination desk", "missing resolver", "missing p (or distribution)", "invalid typed body", "missing the claim or packet body", "weight 0 is refused") ||
+		(strings.Contains(m, "p_success") && strings.Contains(m, "is outside [0,1]")) ||
+		(strings.Contains(m, "weight") && strings.Contains(m, "outside [0,1]")) ||
+		(strings.Contains(m, "settlement") && strings.Contains(m, "is neither")) ||
+		(strings.Contains(m, "impact_class") && strings.Contains(m, "is not one of")) {
+		return deskCellReasonRequestFields
+	}
+	if containsAnyString(m, "no longer writable", "texture mutation not found", "texture mutation does not match", "requires the exact lifecycle texture caller", "need a lifecycle texture document") {
+		return deskCellReasonRunNotWritable
+	}
+	if script {
+		return deskCellReasonWriteScript
 	}
 	return deskCellReasonOther
 }
@@ -310,38 +513,82 @@ func deskCellSurfaceVerb(msg, desk string) string {
 	case choirVerbRefusedRE.MatchString(line):
 		candidate = choirVerbRefusedRE.FindStringSubmatch(line)[1]
 	}
-	if candidate == "" {
-		return ""
-	}
 	desk = strings.TrimSpace(desk)
 	if desk == "" {
 		return ""
 	}
-	table := yaegikernel.DeskImportSet(desk, nil).Choir
-	for _, name := range table {
-		if candidate == name {
-			return name
+	if candidate != "" {
+		if deskCellSurfaceHasVerb(desk, candidate) {
+			return candidate
 		}
+		return ""
 	}
-	return ""
+	// A compile error's first line often names no verb; the source line under
+	// it can, when that line is one statement calling one verb. Anything less
+	// certain names none.
+	return deskCellVerbFromSourceLine(msg, desk)
 }
 
-// classifyDeskCellFailure returns one failed cell's fixed reason code and,
-// when the failure names a verb the desk's fixed surface table holds, that
-// table name. Nothing else from the error leaves here.
+func deskCellVerbFromSourceLine(msg, desk string) string {
+	_, rest, _ := strings.Cut(msg, "\n")
+	source, _, _ := strings.Cut(rest, "\n")
+	source, ok := strings.CutPrefix(source, "  | ")
+	if !ok || strings.Count(source, "choir.") != 1 || strings.Contains(source, ";") ||
+		strings.Count(source, "`")%2 != 0 || containsAnyString(source, "&&", "||") {
+		return ""
+	}
+	m := deskCellOneCallRE.FindStringSubmatch(source)
+	if m == nil || !deskCellSurfaceHasVerb(desk, m[1]) {
+		return ""
+	}
+	return m[1]
+}
+
+type deskCellFailureDetail struct {
+	reason                 deskCellReason
+	verb, got, want, cause string
+}
+
 func classifyDeskCellFailure(o deskCellOutcome, class deskCellClass, desk string) (deskCellReason, string) {
+	d := classifyDeskCellFailureDetail(o, class, desk)
+	return d.reason, d.verb
+}
+
+func classifyDeskCellFailureDetail(o deskCellOutcome, class deskCellClass, desk string) deskCellFailureDetail {
 	reason := classifyDeskCellReason(o, class)
 	if class == deskCellClassOK || reason == "" {
-		return "", ""
+		return deskCellFailureDetail{}
 	}
-	if class != deskCellClassCompile && class != deskCellClassReduceRefused {
-		return reason, ""
+	full := o.resultError
+	if full == "" && o.evalErr != nil {
+		full = o.evalErr.Error()
 	}
-	msg := o.resultError
-	if msg == "" && o.evalErr != nil {
-		msg = o.evalErr.Error()
+	first := deskCellFirstLine(full)
+	d := deskCellFailureDetail{reason: reason}
+	switch reason {
+	case deskCellReasonWrongType:
+		if class == deskCellClassCompile {
+			d.got, d.want = deskCellTypeFields(first)
+		}
+	case deskCellReasonWrongResultCount:
+		if class == deskCellClassCompile {
+			d.got, d.want = deskCellResultCountFields(first)
+		}
+	case deskCellReasonPanic:
+		d.cause = deskCellPanicCause(first)
 	}
-	return reason, deskCellSurfaceVerb(msg, desk)
+	if class == deskCellClassCompile {
+		// Only an error about a call's arguments or results is the call's: an
+		// undefined name on its line may be anything.
+		src := first
+		if reason == deskCellReasonWrongType || reason == deskCellReasonWrongArgCount || reason == deskCellReasonWrongResultCount {
+			src = full
+		}
+		d.verb = deskCellSurfaceVerb(src, desk)
+	} else if class == deskCellClassReduceRefused {
+		d.verb = deskCellSurfaceVerb(first, desk)
+	}
+	return d
 }
 
 // deskCellTelemetryEvent is one cell's log record. callArgsBytes is the
@@ -355,11 +602,10 @@ type deskCellTelemetryEvent struct {
 	ms            int64
 	outBytes      int
 	callArgsBytes int
-	// reason is the failed cell's fixed code (empty for ok); verb is a verb
-	// name validated against the desk's fixed surface table (empty when none
-	// is named or the named one is not on the table).
-	reason deskCellReason
-	verb   string
+	// reason, verb and detail tokens are fixed table values ("" when absent).
+	reason          deskCellReason
+	verb, got, want string
+	cause           string
 	// loop is the tool loop's own worker set, so a retry is a cell after a
 	// failed one of the same loop, not of a sibling research child.
 	loop *deskSessionWorkers
@@ -367,11 +613,10 @@ type deskCellTelemetryEvent struct {
 
 // formatDeskCellLine formats the design's per-cell line:
 //
-//	runtime: cell run=<id> desk=<d> class=ok|compile|runtime|timeout|poisoned|reduce_refused ms=<n> out_bytes=<n> role=<r> reason=<code> verb=<Name>
+//	runtime: cell run=<id> desk=<d> class=ok|compile|runtime|timeout|poisoned|reduce_refused ms=<n> out_bytes=<n> role=<r> reason=<code> verb=<Name> got=<t> want=<t> cause=<c>
 //
-// The design's keys come first in their exact order; role, reason and the
-// optional verb are appended so the design's regex prefix stays intact. An
-// ok cell appends nothing.
+// The keys keep this order, so a reader's prefix match holds; an absent field
+// is left out and an ok cell ends at role.
 func formatDeskCellLine(ev deskCellTelemetryEvent) string {
 	if ev.ms < 0 {
 		ev.ms = 0
@@ -386,8 +631,10 @@ func formatDeskCellLine(ev deskCellTelemetryEvent) string {
 		return line
 	}
 	line += " reason=" + string(ev.reason)
-	if ev.verb != "" {
-		line += " verb=" + ev.verb
+	for _, f := range [][2]string{{"verb", ev.verb}, {"got", ev.got}, {"want", ev.want}, {"cause", ev.cause}} {
+		if f[1] != "" {
+			line += " " + f[0] + "=" + f[1]
+		}
 	}
 	return line
 }
@@ -414,13 +661,22 @@ func deskCellSurfaceHasVerb(desk, verb string) bool {
 	return false
 }
 
-// normalizeDeskCellEvent keeps an event's reason and verb inside the fixed
-// tables before any of the three outputs can see them: an unknown reason is
-// "other", and a verb is kept only for a compile or reducer failure, only on
-// the desk's surface table, and only as the table's own token.
+func deskCellTokenIn(tok string, table []string) bool {
+	for _, t := range table {
+		if tok == t {
+			return true
+		}
+	}
+	return false
+}
+
+func deskCellCountFixed(tok string) bool {
+	return len(tok) == 1 && tok[0] >= '0' && tok[0] <= '9'
+}
+
 func normalizeDeskCellEvent(ev deskCellTelemetryEvent) deskCellTelemetryEvent {
 	if ev.class == deskCellClassOK {
-		ev.reason, ev.verb = "", ""
+		ev.reason, ev.verb, ev.got, ev.want, ev.cause = "", "", "", "", ""
 		return ev
 	}
 	if !deskCellReasonIsFixed(ev.reason) {
@@ -429,7 +685,32 @@ func normalizeDeskCellEvent(ev deskCellTelemetryEvent) deskCellTelemetryEvent {
 	if ev.verb != "" && (ev.class != deskCellClassCompile && ev.class != deskCellClassReduceRefused || !deskCellSurfaceHasVerb(ev.desk, ev.verb)) {
 		ev.verb = ""
 	}
+	ev.got, ev.want, ev.cause = deskCellFixedDetail(ev.reason, ev.got, ev.want, ev.cause)
 	return ev
+}
+
+func deskCellFixedDetail(reason deskCellReason, got, want, cause string) (string, string, string) {
+	pick := func(tok string, ok bool) string {
+		if ok {
+			return tok
+		}
+		return ""
+	}
+	switch reason {
+	case deskCellReasonWrongType:
+		got, want = pick(got, deskCellTokenIn(got, deskCellTypeTokens)), pick(want, deskCellTokenIn(want, deskCellTypeTokens))
+	case deskCellReasonWrongResultCount:
+		got, want = pick(got, deskCellCountFixed(got)), pick(want, deskCellCountFixed(want))
+	default:
+		got, want = "", ""
+	}
+	if reason != deskCellReasonPanic {
+		return got, want, ""
+	}
+	if cause = pick(cause, deskCellTokenIn(cause, deskCellPanicCauses)); cause == "" {
+		cause = "other"
+	}
+	return got, want, cause
 }
 
 // telemetryToken makes an identifier safe for a key=value console line:

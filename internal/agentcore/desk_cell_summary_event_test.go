@@ -82,6 +82,7 @@ fmt.Println(undefinedSummarySymbol) // ` + secrets[1])
 	call(`import "choir"
 _, err := choir.Cast("not-a-real-desk", "` + secrets[2] + `", nil, map[string]any{"p_success": 0.8, "weight": 0.3, "settlement": "recipient"})
 if err != nil { panic(err) }`)
+	call(`choir.Precommit(map[string]any{"question": "", "p": 0.5, "resolver": "research"})`)
 	return rt, rec
 }
 
@@ -168,12 +169,12 @@ func TestDeskCellSummaryEventIsDurableBatchedTelemetry(t *testing.T) {
 		}
 	}
 	reasons, ok := payload["reasons"].(map[string]any)
-	if !ok || len(reasons) != 2 || reasons["undefined_name"] != float64(1) || reasons["address_not_allowed"] != float64(1) {
-		t.Fatalf("payload reasons = %v, want one undefined_name and one address_not_allowed", payload["reasons"])
+	if !ok || len(reasons) != 3 || reasons["undefined_name"] != float64(1) || reasons["address_not_allowed"] != float64(1) || reasons["request_fields"] != float64(1) {
+		t.Fatalf("payload reasons = %v, want one undefined_name, one address_not_allowed and one request_fields", payload["reasons"])
 	}
 	for key, want := range map[string]float64{
-		"cells": 3, "ok": 1, "compile": 1, "runtime": 0, "timeout": 0,
-		"poisoned": 0, "reduce_refused": 1, "retries": 1, "prose_chars": 0,
+		"cells": 4, "ok": 1, "compile": 1, "runtime": 0, "timeout": 0,
+		"poisoned": 0, "reduce_refused": 2, "retries": 2, "prose_chars": 0,
 	} {
 		if payload[key] != want {
 			t.Errorf("payload %s = %v, want %v", key, payload[key], want)
@@ -228,7 +229,7 @@ func TestObservabilityServesDeskCells(t *testing.T) {
 		t.Fatalf("desk_cells keys = %v, want %v", keys, wantKeys)
 	}
 	for key, want := range map[string]float64{
-		"cells": 3, "ok": 1, "compile": 1, "reduce_refused": 1, "retries": 1,
+		"cells": 4, "ok": 1, "compile": 1, "reduce_refused": 2, "retries": 2,
 		"runs_completed": 1, "runs_with_failures": 1,
 	} {
 		if got[key] != want {
@@ -236,8 +237,8 @@ func TestObservabilityServesDeskCells(t *testing.T) {
 		}
 	}
 	reasons, ok := got["reasons"].(map[string]any)
-	if !ok || reasons["undefined_name"] != float64(1) || reasons["address_not_allowed"] != float64(1) {
-		t.Errorf("desk_cells reasons = %v, want undefined_name=1 and address_not_allowed=1", got["reasons"])
+	if !ok || reasons["undefined_name"] != float64(1) || reasons["address_not_allowed"] != float64(1) || reasons["request_fields"] != float64(1) {
+		t.Errorf("desk_cells reasons = %v, want undefined_name=1, address_not_allowed=1 and request_fields=1", got["reasons"])
 	}
 	for _, leak := range secrets {
 		if strings.Contains(resp.Body.String(), leak) {

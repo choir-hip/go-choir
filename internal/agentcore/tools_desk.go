@@ -921,7 +921,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 				cellOutcome.reuse = result.Reuse
 			}
 			cellClass := classifyDeskCell(cellOutcome)
-			cellReason, cellVerb := classifyDeskCellFailure(cellOutcome, cellClass, deskRole)
+			cellDetail := classifyDeskCellFailureDetail(cellOutcome, cellClass, deskRole)
 			rt.recordDeskEvent(ctx, execCtx, types.EventDeskCell, cellEvent)
 			if reduction.active && result.Error != "" {
 				fate := cellFateFailure
@@ -932,7 +932,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 					rt.logDeskCell(deskCellTelemetryEvent{
 						runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
 						class: cellClass, ms: time.Since(evalStart).Milliseconds(), outBytes: len(fateErr.Error()), callArgsBytes: callArgsBytes, loop: workers,
-						reason: cellReason, verb: cellVerb,
+						reason: cellDetail.reason, verb: cellDetail.verb, got: cellDetail.got, want: cellDetail.want, cause: cellDetail.cause,
 					})
 					return "", fateErr
 				}
@@ -945,12 +945,12 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 				// are stamped (run_labels.go).
 				rt.taintRun(execCtx.RunID, reduction.records.labelsThrough())
 				if rerr := reduction.commit(ctx, result.Intents); rerr != nil {
-					reduceOutcome := deskCellOutcome{resultError: rerr.Error()}
-					reduceReason, reduceVerb := classifyDeskCellFailure(reduceOutcome, deskCellClassReduceRefused, deskRole)
+					reduceOutcome := deskCellOutcome{resultError: rerr.Error(), evalErr: rerr}
+					reduceDetail := classifyDeskCellFailureDetail(reduceOutcome, deskCellClassReduceRefused, deskRole)
 					rt.logDeskCell(deskCellTelemetryEvent{
 						runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
 						class: deskCellClassReduceRefused, ms: time.Since(evalStart).Milliseconds(), outBytes: len(rerr.Error()), callArgsBytes: callArgsBytes, loop: workers,
-						reason: reduceReason, verb: reduceVerb,
+						reason: reduceDetail.reason, verb: reduceDetail.verb, got: reduceDetail.got, want: reduceDetail.want, cause: reduceDetail.cause,
 					})
 					return "", rerr
 				}
@@ -1017,7 +1017,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			rt.logDeskCell(deskCellTelemetryEvent{
 				runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
 				class: cellClass, ms: time.Since(evalStart).Milliseconds(), outBytes: len(out), callArgsBytes: callArgsBytes, loop: workers,
-				reason: cellReason, verb: cellVerb,
+				reason: cellDetail.reason, verb: cellDetail.verb, got: cellDetail.got, want: cellDetail.want, cause: cellDetail.cause,
 			})
 			return string(out), nil
 		},

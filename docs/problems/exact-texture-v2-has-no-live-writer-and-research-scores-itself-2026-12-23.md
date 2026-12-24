@@ -71,12 +71,25 @@ reason for a compile failure is not in any reading the lead can reach.
 | Management | 189 | 27 (14%) | 8 |
 | Research | 65 | 11 (17%) | 0 |
 
-The line carries the class only. The text is in the owner-scoped run ledger.
+The line carried the class only. The text is in the owner-scoped run ledger.
+The 2026-12-24 04:53Z-06:08Z window's console counts were Texture compile
+`wrong_type` 15, `undefined_name` 4, `wrong_result_count` 2, `syntax_error`
+1, and Texture reducer `other` 7, `quote_not_found` 1, with two runtime
+panics and Research `undefined_name` 1 and `definition_loop` 1.
 
-**Belief.** A small set of fixed reason codes on the line would separate a
-wrong verb or argument from an ordinary Go mistake, with no cell source leaked.
+**Belief.** The class alone did not separate a wrong verb or argument from an
+ordinary Go mistake. Fixed type, count, panic and Texture refusal tokens
+separate those fixes with no cell source leaked.
 
-**Remaining error.** The mix of reasons is unknown until such a line is live.
+**Repair (2026-12-24, in a lane, not yet landed or proved on staging).** The
+console line names the types confused, the cause of a panic and, where one
+statement calls one verb, that verb. Nine reducer refusals that read `other`
+have codes of their own
+([change](../changes/2026-12-24-desk-cell-reason-detail.md)).
+
+**Remaining error.** The live mix of the new tokens is unknown until a deploy
+and a console window; a message that gives no fixed token still omits the
+field and falls to `other`.
 
 ## 4. v2 cannot hold a citation Write has checked
 
