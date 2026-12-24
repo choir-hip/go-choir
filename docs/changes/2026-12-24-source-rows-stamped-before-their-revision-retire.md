@@ -9,6 +9,10 @@ What: `Standing: built`. A `texture_source_set_retire_recorded` op carries
 verified against its own time; every other field must still equal the revision's
 projection. The planner sets it on every op it writes. A row later than its
 revision, or without a time, still spares the whole revision.
+A store being rebuilt from its tape now validates its derived keys once, before
+the first such op it applies. Without them each op scans every `choir.source_ref`
+row twice (review estimated 15 s a scan at 3.8 million rows), and a drain writes
+thousands of ops. Each pass that retires logs its slowest op.
 
 Why: on the live Paper all 3,464 scanned revisions were spared for `created_at`
 alone, so none of the 16 to 20 GiB of historical rows went. See
@@ -34,7 +38,11 @@ Heresy delta: none introduced. Adds no switch: the flag records what the op mean
 
 Replaced: the exact `created_at` comparison, for new ops.
 
-Undo: revert the commit; retiring stops again. Rows already retired stay retired in
-the store, and the marker form is read by the older build. An older build that
-replays a tape with these ops ignores the flag and keeps the rows: the same
-sources and refs, in more space, and a store witness that differs.
+Undo: once the drain has written such an op, do not revert the whole commit. Stop
+the planner setting the flag (or stop the drain) and keep the apply that honours
+it. A build without that apply, whether by revert or by a rollback to an older
+release, still serves the live store correctly, because it reads the marker form.
+But it replays these ops without retiring the rows, so a restore from a base older
+than the drain to a checkpoint after it is refused for a different witness. It
+ignores the flag silently; nothing on the tape stops it. The tape loses nothing: a
+build with this apply restores it. Before the first such op, revert the commit.

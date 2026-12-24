@@ -194,6 +194,33 @@ func (st *textureSourceSetRetireState) clearCursor() {
 	st.cursorID = ""
 }
 
+// replayDerivedKeyPageSize is larger than the live derivedKeyPageSize: nothing
+// else waits for the write connection of a store being rebuilt.
+const replayDerivedKeyPageSize = 2000
+
+// validateSourceRefKeysForReplay validates the derived keys of a store being
+// rebuilt from its tape before the first source-set retirement op is applied to
+// it. Nothing else validates such a store, and without the source_ref.doc_id
+// keys each op scans every source_ref row twice; a drain writes thousands of
+// ops. Both reads answer the same, so a pass that fails or finds the family
+// malformed costs time only, and it is tried once per store.
+func (s *Store) validateSourceRefKeysForReplay(ctx context.Context, batch *computerevent.ProjectionBatch) {
+	if s == nil || batch == nil || s.textureSourceSetRetireDerivedKeysValidated() {
+		return
+	}
+	retires := false
+	for _, op := range batch.Ops {
+		retires = retires || strings.TrimSpace(op.Kind) == computerevent.ProjectionOpTextureSourceSetRetire
+	}
+	if !retires || !s.replayKeysTried.CompareAndSwap(false, true) {
+		return
+	}
+	start := time.Now()
+	err := s.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{PageSize: replayDerivedKeyPageSize, OnlyNeeded: true})
+	log.Printf("store: replay: derived keys checked before the first source set retirement in %s (validated=%v err=%v)",
+		time.Since(start).Round(time.Millisecond), s.textureSourceSetRetireDerivedKeysValidated(), err)
+}
+
 // textureRetireQuerier is the read surface shared by *sql.DB and *sql.Tx.
 type textureRetireQuerier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
@@ -845,8 +872,7 @@ type textureRetirePrepared struct {
 
 // textureRetireWantTime is the created_at a row must carry. The projection uses
 // the revision's time. A turn's rows were stamped by its caller, before the store
-// gave the revision its own time, and an entity version keeps the time of the
-// revision that first wrote it; with earlier set, such a row is held to its own
+// gave the revision its own time; with earlier set, such a row is held to its own
 // time. A row later than its revision, or without a time, is never excused.
 func textureRetireWantTime(projected, row time.Time, earlier bool) time.Time {
 	if earlier && !row.IsZero() && row.Before(projected) {
@@ -1439,6 +1465,7 @@ func (s *Store) RetireTextureSourceSets(ctx context.Context, now time.Time) (int
 // end of the index, or no revision can be judged in the store's present state.
 type textureSourceSetRetirePass struct {
 	ops, revisions, scanned int
+	slowestOp               time.Duration
 	spared                  map[textureRetireSpareReason]int
 	stop                    string
 }
@@ -1573,6 +1600,7 @@ func (s *Store) retireTextureSourceSetsPass(ctx context.Context) (pass textureSo
 		}
 		pass.ops++
 		pass.revisions += len(chunk)
+		pass.slowestOp = max(pass.slowestOp, time.Since(opStart))
 		if ctx.Err() == nil && textureSourceSetRetireReclaimEveryOps > 0 && pass.ops%textureSourceSetRetireReclaimEveryOps == 0 {
 			s.reclaimTextureSourceSetRetireInterim(ctx)
 		}
@@ -1584,7 +1612,7 @@ func (s *Store) retireTextureSourceSetsPass(ctx context.Context) (pass textureSo
 		}
 	}
 	if pass.ops > 0 {
-		log.Printf("store: texture source set retirement: %d ops appended (%d revisions)", pass.ops, pass.revisions)
+		log.Printf("store: texture source set retirement: %d ops appended (%d revisions), slowest op %s", pass.ops, pass.revisions, pass.slowestOp.Round(time.Millisecond))
 	}
 	return pass, nil
 }

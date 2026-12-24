@@ -221,7 +221,7 @@ func TestTextureRetireNamesTheFieldOfWriterMadeRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reason := func(change func(*TextureSourceRefGraphRecord)) textureRetireSpareReason {
+	reason := func(earlier bool, change func(*TextureSourceRefGraphRecord)) textureRetireSpareReason {
 		rec := graph.SourceRefs[0]
 		change(&rec)
 		id, err := lifecycleSourceGraphCanonicalID(TextureSourceRefObjectKind, rec.OwnerID, rec.ComputerID, rec.CanonicalID+"\x00"+rec.VersionID)
@@ -229,7 +229,7 @@ func TestTextureRetireNamesTheFieldOfWriterMadeRows(t *testing.T) {
 			t.Fatal(err)
 		}
 		run := caller.RunID
-		_, got := textureSourceSetRetirePrepare(revObj, rev, []textureRetireRefRow{{ObjectID: id, Record: rec, Metadata: revObj.Metadata}}, nil, &run, false)
+		_, got := textureSourceSetRetirePrepare(revObj, rev, []textureRetireRefRow{{ObjectID: id, Record: rec, Metadata: revObj.Metadata}}, nil, &run, earlier)
 		return got
 	}
 	for want, change := range map[textureRetireSpareReason]func(*TextureSourceRefGraphRecord){
@@ -245,8 +245,19 @@ func TestTextureRetireNamesTheFieldOfWriterMadeRows(t *testing.T) {
 		},
 		"ref_identity": func(r *TextureSourceRefGraphRecord) { r.CanonicalID += "0" },
 	} {
-		if got := reason(change); got != want {
+		if got := reason(false, change); got != want {
 			t.Errorf("reason = %q, want %q", got, want)
+		}
+	}
+	// With the op's flag only an earlier time gets past the time check (and is
+	// then refused here for its outer metadata, which this row does not have).
+	for want, at := range map[textureRetireSpareReason]time.Time{
+		"ref_outer_metadata":             rev.CreatedAt.Add(-time.Minute),
+		"ref_field_created_at_subsecond": rev.CreatedAt.Add(time.Millisecond),
+		"ref_field_created_at":           {},
+	} {
+		if got := reason(true, func(r *TextureSourceRefGraphRecord) { r.CreatedAt = at }); got != want {
+			t.Errorf("row at %v: reason = %q, want %q", at, got, want)
 		}
 	}
 }

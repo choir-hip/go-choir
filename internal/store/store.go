@@ -110,6 +110,8 @@ type Store struct {
 	// textureSourceSetRetire is the planner's bounded in-process spare set
 	// (texture_source_set_retire.go); never state, never on the tape.
 	textureSourceSetRetire textureSourceSetRetireState
+	// replayKeysTried is set once validateSourceRefKeysForReplay has run.
+	replayKeysTried atomic.Bool
 	// retireCited is the cited-event-id snapshot (a JSON array) of the
 	// telemetry run in flight, nil outside one (telemetry_retire.go).
 	retireCited atomic.Pointer[string]

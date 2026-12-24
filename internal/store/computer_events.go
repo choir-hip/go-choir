@@ -178,6 +178,7 @@ func (s *Store) FinalizeBatch(ctx context.Context, computerID, eventDigest strin
 // fresh reconstructions and cut-over stores, never a retained V1 store whose
 // one-time cutover is MigrateAndFenceServingVocabulary's job.
 func (s *Store) FinalizeReplayBatch(ctx context.Context, computerID, eventDigest string, receipt computerevent.Receipt, batch *computerevent.ProjectionBatch) error {
+	s.validateSourceRefKeysForReplay(ctx, batch)
 	return s.finalizeBatch(ctx, computerID, eventDigest, receipt, batch, true)
 }
 
