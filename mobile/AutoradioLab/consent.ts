@@ -79,6 +79,11 @@ export async function modelsAgreement(storage: Storage | undefined, group = 'sea
   return { ok: a === 'agreed' || a === 'agreed-mobile', mobile: a === 'agreed-mobile' };
 }
 
+/** The key the person's agreement is kept under: the model's own id, except the search model, whose agreement the background search pass reads under "search". */
+export const agreementKey = (job: string, id: string): string => (job === 'search' ? 'search' : id);
+/** Said when an agreement could not be written, so nothing was fetched. */
+export const NOT_RECORDED_LINE = 'Your choice could not be saved just now, so nothing was downloaded. Try again.';
+
 /** The press on a group's download button: record the agreement for that group, and say whether it is on disk (nothing may start when it is not). */
 export async function consentAgree(group: string, mobile: boolean, storage: Storage | undefined): Promise<boolean> {
   const m = await load(storage);

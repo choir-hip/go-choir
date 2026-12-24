@@ -221,7 +221,8 @@ final class OnboardingController: @unchecked Sendable {
         await lease.release()
     }
 
-    func stopMicrophone() { lock.lock(); micActive = false; lock.unlock() }
+    /// A check that is stopped has no result: the state goes back to "unasked", or the page would say Listening until the app is relaunched. A result already given is kept.
+    func stopMicrophone() { set { micActive = false; if mic == "checking" { mic = "unasked"; level = 0 } } }
 
     /// The hearing check uses the same engine and selected voice as radio playback.
     func playHearing() {

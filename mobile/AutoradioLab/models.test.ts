@@ -23,7 +23,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { modelsAct, modelsPage, modelsView, firstRunLines, forgetModelTests } from './models.ts';
 import { onKickSearch, onTestSearch } from './search-kick.ts';
-import { consentPicks, forgetConsent, modelsAgreement, CONSENT_FILE } from './consent.ts';
+import { consentPicks, forgetConsent, modelsAgreement, CONSENT_FILE, NOT_RECORDED_LINE } from './consent.ts';
 import { noVoice, type VoiceFacts } from './onboarding.ts';
 import { requiredStorageBytes, sizeLabel, type OfferJob, type Option } from './offers.ts';
 import { bindNative, nextGeneration, resetSeam } from './api.ts';
@@ -447,8 +447,10 @@ describe('P3, P5, P6, P7, P8, P10 the press is careful', () => {
   });
   test('P10 a failed agreement write starts nothing', async () => {
     const bad = { fs: { ...(storage as { fs: Record<string, unknown> }).fs, atomicWriteFile: async () => { throw new Error('ENOSPC'); }, writeFile: async () => { throw new Error('ENOSPC'); } } } as never;
-    await modelsAct('downloadAll', '', NEEDED.join(','), f, bad);
+    const after = await modelsAct('downloadAll', '', NEEDED.join(','), f, bad);
     expect(begins().length).toBe(0);
+    expect(after.statusNote).toBe(NOT_RECORDED_LINE);                                            // a press that did nothing says so
+    await press(f); expect((await modelsPage(f, storage)).statusNote).not.toBe(NOT_RECORDED_LINE);   // until the next press
   });
 });
 
@@ -468,6 +470,10 @@ describe('P11 failure and progress', () => {
     const running = (done: string[]): VoiceFacts => ({ ...withReady(done), setupStarted: true, setupFinished: false, modelRuns: NEEDED.filter((x) => !done.includes(x)).map((id) => ({ id, state: 'downloading', progress: 0.2, line: '' })) });
     expect(view(running(['ear-two'])).status).toBe('Downloading 2 of 5.');
     expect(view(running([])).status).toBe('Downloading 1 of 5.');
+  });
+  test('one row downloaded after the whole batch is not counted as part of it', async () => {
+    await press(f); await modelsAct('download', 'voice', 'zeta', f, storage);
+    expect(view({ ...f, setupStarted: true, setupFinished: false, modelRuns: [{ id: 'zeta', state: 'downloading', progress: 0.1, line: '' }] }).status).toBe('Downloading.');
   });
   test('a run this page did not press says only that it is downloading', () => {
     expect(view({ ...f, setupStarted: true, setupFinished: false, modelRuns: [{ id: 'gate', state: 'downloading', progress: 0.1, line: '' }] }).status).toBe('Downloading.');

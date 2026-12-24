@@ -5,7 +5,7 @@ import { onboardingAct, onboardingPage, forgetOnboarding, wipeOnboarding, parseP
 import { resetSeam, nextGeneration, bindNative } from './api.ts';
 import { firstRunOver, liveEnv, NOT_RECORDED_LINE } from './onboarding.ts';
 import { requiredStorageBytes, type OfferJob } from './offers.ts';
-import { consentPick, forgetConsent } from './consent.ts';
+import { consentPick, forgetConsent, modelsAgreement } from './consent.ts';
 import { FAILED_LINE, type Writer } from './edition-writer.ts';
 
 const files = new Map<string, Uint8Array>();
@@ -254,7 +254,14 @@ describe('first run without an account, and the agreement', () => {
     const o = (job: string, group: string, ids: string[]): OfferJob => ({ job, group, host: 'Example Hub', options: ids.map((id, i) => ({ id, model: id, bytes: 1_000_000, sizeLabel: '1 MB', recommended: i === 0, ready: false })) });
     v = { ...v, offers: [o('voice', 'voice', ['a', 'b']), o('transcriber', 'voice-rest', ['c']), o('speaker', 'voice-rest', ['print']), o('search', 'search', ['e'])] };
     await act('begin', '', '', SETUP, env({ agree: async (_m, ids) => { asked.push(ids ?? []); } }));
-    expect(asked).toEqual([['a', 'c', 'print', 'e']]);   // the search embedding model is essential, never optional (owner, 2026-11-25)
+    expect(asked).toEqual([['a', 'c', 'print', 'search']]);   // the search embedding model is essential, never optional (owner, 2026-11-25); its agreement is kept under "search", the one key its own pass reads
+  });
+  test('O16d after the first run the search pass finds its agreement (it was kept under the model id, so a fresh phone never fetched it)', async () => {
+    const o = (job: string, group: string, id: string): OfferJob => ({ job, group, host: 'Example Hub', options: [{ id, model: id, bytes: 1_000_000, sizeLabel: '1 MB', recommended: true, ready: false }] });
+    v = { ...v, offers: [o('voice', 'voice', 'a'), o('search', 'search', 'embedder')] };
+    let atKick = false;
+    await act('begin', '', '', SETUP, env({ agree: liveEnv(storage).agree, kickSearch: async (st) => { atKick = (await modelsAgreement(st)).ok; } }));
+    expect(atKick).toBe(true);
   });
   test('O16c every model shown is already on the phone (downloaded from Voice and models): the first run still begins, and agrees to nothing new', async () => {
     const o = (job: string, group: string, id: string): OfferJob => ({ job, group, host: 'Example Hub', options: [{ id, model: id, bytes: 1_000_000, sizeLabel: '1 MB', recommended: true, ready: true }] });

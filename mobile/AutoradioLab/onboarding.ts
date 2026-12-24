@@ -43,7 +43,7 @@ import { shapeTopics } from './onboarding-survey.ts';
 import { settleInterests } from './state-carry.ts';
 import { launchedOnAPage, onWeb } from './web-route.ts';
 import * as pages from './pages.ts';
-import { consentAgree, consentPicks } from './consent.ts';
+import { agreementKey, consentAgree, consentPicks, NOT_RECORDED_LINE } from './consent.ts';
 import { deviceMemoryLabel, failedStages, picksFor, setupBytes, storageHeadroom, totalWords, forFirstRun, needsForDevice, STAGE_JOBS, type OfferJob } from './offers.ts';
 import { noEnrol, type Enrol } from './voicelearn.ts';
 import { kickSearch } from './search-kick.ts';
@@ -105,7 +105,7 @@ export function startStep(p: Progress): string {
 const TITLES: Record<string, string> = { welcome: 'Make it yours', setup: 'Set up your voice', mic: 'Can I hear you?', hearing: 'Can you hear me?', learn: 'Your voice', voice: 'Pick a voice', ready: 'Voice is ready',
   topics: 'Your edition', writing: 'Writing your edition', done: 'Your edition', skipped: 'Make it yours' };
 export const NO_OFFERS_LINE = 'The voice files are not available just now. Try again in a moment.';
-export const NOT_RECORDED_LINE = 'Your choice could not be saved just now, so nothing was downloaded. Try again.';
+export { NOT_RECORDED_LINE };
 export const MIC_REFUSED_LINE = 'Microphone is off for Autoradio 1. You can turn it on in Settings.';
 export const TALK_REFUSED_LINE = 'Talking to the radio needs the microphone. You can allow it in Settings, or tap topics instead.';
 export const MIC_SILENT_LINE = 'I could not hear anything. The paper keeps working, and you can tap your topics instead.';
@@ -285,7 +285,7 @@ export async function onboardingAct(op: string, arg: string, topics: string, top
       if (!f.onWiFi && arg !== 'true') { m.step = 'setup'; m.askMobile = true; m.message = ''; break; }                      // O2
       // What was shown is what is fetched (O18, O19): the chosen option of every job of the two voice groups (the person's pick, else the one recommended for this phone), each as the one stage it runs in, and the voice-print model beside them. Never the configurator, never a stage that was not shown.
       let agreed = true;
-      try { agreed = (await env.agree?.(!f.onWiFi, shown.map((j) => needsForDevice(j, kept, f.memoryBytes)?.id).filter((x): x is string => !!x))) !== false; } catch { agreed = false; }
+      try { agreed = (await env.agree?.(!f.onWiFi, shown.map((j) => { const o = needsForDevice(j, kept, f.memoryBytes); return o ? agreementKey(j.job, o.id) : undefined; }).filter((x): x is string => !!x))) !== false; } catch { agreed = false; }
       if (!agreed) { m.message = NOT_RECORDED_LINE; break; }                                                                   // the agreement is on disk before anything is fetched
       m.askMobile = false; m.step = 'setup'; m.message = ''; m.p.skipped = false;
       await save(env, m);

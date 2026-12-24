@@ -9,7 +9,7 @@
 // after the model passed its check on this phone (a file that is only on disk is not ready; the voice print, which has no check, is its files). Hearing you and knowing when you speak are what the bar's microphone needs
 // (`hearingReady`, spine.contract); until then the radio reads with its built-in voice (Tiny Voca, which needs no download) and cannot be talked to. The voice job is done by a neural voice; until then the built-in one speaks.
 import type { Storage } from './app.contract.d.ts';
-import { consentAgree, consentPick, consentPicks, consentView } from './consent.ts';
+import { agreementKey, consentAgree, consentPick, consentPicks, consentView, NOT_RECORDED_LINE } from './consent.ts';
 import { accountGeneration, nativeLater } from './api.ts';
 import { kickSearch, testSearch } from './search-kick.ts';
 import { clock } from './clock.ts';   // the time a data source may know: the device's own, handed in as a fact
@@ -47,17 +47,17 @@ const TITLES: Record<string, [string, string]> = {
 const PLAIN: Record<string, string> = { transcriber: 'Hearing you', bounds: 'Knowing when you speak', voice: 'The voice', decision: 'Quick decisions', responder: 'Answering', speaker: 'Knowing your voice' };
 /** The native job a section runs as (live words are the recogniser job). */
 const nativeJob = (section: string): string => (section === 'live' ? 'transcriber' : section);
-/** The key the person's agreement is kept under: the model's own id, except the search model, whose agreement the background search pass reads under "search". */
-const agreementKey = (job: string, id: string): string => (job === 'search' ? 'search' : id);
 /** The first run's one line when the voice on offer is withheld (a neural voice is fetched from Voice and models first). */
 export const VOICE_NOTE = "The radio uses its built-in voice for now. A better voice is in Settings, Voice and models.";
 
 /** The tests Exact runs itself (search: the index is shared code); native's are in the facts. */
 const local = new Map<string, ModelTest>();
 /** Sign-out (account.ts WIPES): the test lines belong to the account that ran them. */
-export const forgetModelTests = (): void => { local.clear(); batch = null; };
+export const forgetModelTests = (): void => { local.clear(); batch = null; notKept = null; };
 /** The files the last "Download everything" press asked for, so the status can say how far along it is. */
 let batch: { gen: number; ids: string[] } | null = null;
+/** The line for a press whose agreement could not be kept: said until the next press. */
+let notKept: number | null = null;
 /** A press is between its read of the facts and its start: a second one does nothing. */
 let starting = false;
 const ACTIVE = ['downloading', 'waiting', 'preparing'];
@@ -233,7 +233,8 @@ const present = async (): Promise<boolean | null> => {
 /** Source: the page. */
 export async function modelsPage(facts: VoiceFacts | null | undefined, storage: Storage | undefined): Promise<ModelsView> {
   const c = await consentView(storage);
-  return modelsView({ ...noVoice(), ...(facts ?? {}) }, await present(), c.rev, await consentPicks(storage));
+  const v = modelsView({ ...noVoice(), ...(facts ?? {}) }, await present(), c.rev, await consentPicks(storage));
+  return notKept === accountGeneration() ? { ...v, statusNote: NOT_RECORDED_LINE } : v;
 }
 
 /** The voice side's facts now (the network path, the offers), or the page's own when native answers nothing (a web build). */
@@ -254,7 +255,7 @@ async function downloadAll(mobile: boolean, listed: string[], f: VoiceFacts, pre
     if (ids.length === 0 || ids.some((id) => !listed.includes(id))) return;                        // P3: what is fetched is what was listed
     if (!mobile && !f.onWiFi) return;                                                             // P5
     if (!storageHeadroom(need.unmet, picks, f.freeStorageBytes, f.memoryBytes).fits) return;
-    for (const id of ids) if (!(await consentAgree(id, mobile && !f.onWiFi, storage))) return;    // P10: on disk before anything is fetched
+    for (const id of ids) if (!(await consentAgree(id, mobile && !f.onWiFi, storage))) { notKept = accountGeneration(); return; }    // P10: on disk before anything is fetched, and the page says so
     const chosen: Record<string, string> = {};
     for (const j of need.unmet) { const o = needsForDevice(j, picks, f.memoryBytes); if (o && STAGE_JOBS.includes(j.job)) chosen[j.job] = o.id; }
     const speaker = need.unmet.some((j) => j.job === 'speaker');
@@ -266,6 +267,7 @@ async function downloadAll(mobile: boolean, listed: string[], f: VoiceFacts, pre
 
 /** The press. `op`: download | downloadMobile | use | remove | test (a row: `section`, `id`); downloadAll | downloadAllMobile | removeUnused (`id`: the ids listed beside the button, by commas); mic | micStop. Returns the page after it. */
 export async function modelsAct(op: string, section: string, id: string, facts: VoiceFacts | null | undefined, storage: Storage | undefined): Promise<ModelsView> {
+  notKept = null;
   const later = nativeLater();
   const f = await liveFacts(later, { ...noVoice(), ...(facts ?? {}) });                       // M11: the facts as they are at the press, not as the page was drawn
   if (op === 'mic' || op === 'micStop') {                                                     // native: only it has the microphone (askMicrophone); the facts carry what it heard
@@ -288,7 +290,8 @@ export async function modelsAct(op: string, section: string, id: string, facts: 
   if (op === 'download' || op === 'downloadMobile') {
     const mobile = op === 'downloadMobile';
     if (r.canDownload && (mobile || f.onWiFi)) {                                                // M5: on mobile data only the mobile press starts anything
-      if (!(await consentAgree(agreementKey(job, id), mobile && !f.onWiFi, storage))) return modelsPage(f, storage);   // M12: not recorded, nothing starts
+      if (!(await consentAgree(agreementKey(job, id), mobile && !f.onWiFi, storage))) { notKept = accountGeneration(); return modelsPage(f, storage); }   // M12: not recorded, nothing starts, and the page says so
+      batch = null;                                                                                // one row is not the whole batch: its progress is its own
       if (job === 'search') kickSearch(storage);
       else if (later) {
         const speaker = job === 'speaker';
