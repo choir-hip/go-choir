@@ -40,6 +40,25 @@ func TestStoryVectorSweepDeleteUsesIndexesForPublicationsAndPolicies(t *testing.
 	if err := f.store.ensureVectorTables(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	// On empty tables every plan costs nothing and the planner's choice is
+	// arbitrary; these rows make a full read cost more than a probe, as on
+	// Node B.
+	for _, q := range []string{
+		`INSERT INTO og_objects (canonical_id, object_kind, owner_id, content_hash, metadata, created_at, updated_at)
+			SELECT 'obj:' || k || ':o:' || lpad(g::text, 8, '0'), k, 'o', 'h', '{}', now(), now()
+			FROM (SELECT g, CASE WHEN g % 100 = 0 THEN 'choir.publication' WHEN g % 100 = 1 THEN 'choir.publication_version' ELSE 'choir.filler' END AS k
+				FROM generate_series(1, 20000) g) r`,
+		`INSERT INTO og_edges (edge_id, from_id, to_id, kind, metadata, created_at)
+			SELECT 'plan-edge-' || g, 'plan-from-' || g, 'plan-to-' || g, CASE WHEN g % 100 = 0 THEN 'has_policy' ELSE 'cites' END, '{}', now()
+			FROM generate_series(1, 20000) g`,
+		`INSERT INTO vec_story_passages (story_id, version_id, ordinal, text_sha, day, model, embedding, refused, embedded_on)
+			SELECT 'plan-story-' || g, 'plan-version-' || g, 0, 'sha', now()::date, 'm', NULL, 'plan', now()::date
+			FROM generate_series(1, 20000) g`,
+	} {
+		if _, err := f.store.corpus().ExecContext(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
 	plan := explainPlan(t, f.store.corpus(), storyVectorSweepDeleteSQL())
 	for _, bad := range []string{"Seq Scan on og_objects", "Seq Scan on og_edges"} {
 		if strings.Contains(plan, bad) {
