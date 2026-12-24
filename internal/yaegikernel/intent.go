@@ -148,6 +148,8 @@ type TextureTurn struct {
 	// over the range the cell read.
 	InboxRecords []types.CommitmentRecord  `json:"inbox_records,omitempty"`
 	InboxCursor  *types.InboxCursorAdvance `json:"inbox_cursor,omitempty"`
+	// Reports are the Research Reports this turn consumes (host-set).
+	Reports []types.ConsumedReport `json:"reports,omitempty"`
 	// Lesson carries an optional world-modeling lesson bundled with Done/Wait
 	// carrying its own testable forecast claim (WM2, R55).
 	Lesson *types.WorldModelLesson `json:"lesson,omitempty"`

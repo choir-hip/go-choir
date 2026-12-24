@@ -238,6 +238,7 @@ func composeInjectors(injectors ...toolregistry.InjectUserTurnsFunc) toolregistr
 // capToTextureFrame limits a Texture cell's records to those the run's last
 // frame showed.
 func capToTextureFrame(records cellRecords, mark textureFrameMark) cellRecords {
+	records.framed = mark.ok
 	if !mark.ok || mark.through >= records.through {
 		return records
 	}

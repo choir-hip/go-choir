@@ -52,6 +52,9 @@ type cellRecords struct {
 	// labels are the provenance labels of the records in view, host-side
 	// only (run_labels.go): the view the cell sees carries none.
 	labels []recordLabel
+	// framed says a frame showed a Texture run these records: without one the
+	// cursor still moves, but the turn has not read them.
+	framed bool
 }
 
 // loadCellRecords reads the records in (cursor, head] of a records desk's

@@ -1524,7 +1524,7 @@ func (r *rlmCallReduction) commitTextureAuthorIntent(ctx context.Context, in yae
 			return 0, nil
 		}
 	}
-	revisionIdentity := intentIdempotencyKey(r.scope, in.LocalID, deskmanifest.DocumentCustodianName(), in.Body)
+	revisionIdentity := intentIdempotencyKey(r.scope, in.LocalID, deskmanifest.DocumentCustodianName(), textureTurnIdentityBody(in.Body))
 	receipt, err := rt.commitDeskTurn(ctx, r.scope.FromRole, TextureRevisionKind, r.rec, in.Body, revisionIdentity)
 	if err != nil {
 		return 0, err
@@ -1551,6 +1551,32 @@ func (r *rlmCallReduction) commitTextureAuthorIntent(ctx context.Context, in yae
 		log.Printf("worldmachine: bundle texture turn %s: %v", revisionIdentity, wmErr)
 	}
 	return 0, nil
+}
+
+// textureTurnIdentityBody is a turn's body as its identity reads it: without
+// the names of the Reports it consumes and of the records that brought its
+// sources. They follow from the cell's records and change nothing it writes,
+// and a cell committed before they existed must replay under its old identity.
+func textureTurnIdentityBody(body string) string {
+	var turn yaegikernel.TextureTurn
+	if json.Unmarshal([]byte(body), &turn) != nil {
+		return body
+	}
+	named := turn.Reports != nil
+	turn.Reports = nil
+	for handle, src := range turn.Handles {
+		named = named || src.RecordID != ""
+		src.RecordID = ""
+		turn.Handles[handle] = src
+	}
+	if !named {
+		return body
+	}
+	raw, err := json.Marshal(turn)
+	if err != nil {
+		return body
+	}
+	return string(raw)
 }
 
 // dropResearchUntilRead takes a story Texture's dispatches to its research

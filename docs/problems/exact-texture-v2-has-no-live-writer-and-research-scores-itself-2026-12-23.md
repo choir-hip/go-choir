@@ -25,19 +25,38 @@ not traced.
 ## 2. Research marks its own outcome
 
 **Problem.** The Research-gap forecast learns from an outcome that Research
-itself decides, against rule 1 of the [learning engine](../learning-engine.md).
+itself decides. [Learning engine](../learning-engine.md) rule 1, as amended on
+2026-12-09, encourages self-scoring but bars an unverified self-score from
+standing alone as the authority. (This section first cited the rule in its
+older, flat form, that the one who forecast does not settle.)
 
 **Evidence.** `recordResearchOutcome`
 (`internal/agentcore/research_gap_learning.go`) records `supported` and
-success when Research's own packet holds at least one claim. The result feeds
-the next forecast and the track record shown to Texture and Research.
+success when Research's own packet holds at least one claim. That alone fed the
+next forecast and the track record shown to Texture and Research.
 
 **Belief.** The posterior measures whether Research reported something, not
-whether the story used it. A better witness is Texture's next committed
-revision: does it cite a source this packet brought?
+whether the story used it. The witness is Texture: did the Write that consumed
+the Report cite a source it brought?
+
+**Abandoned approach (2026-12-23, lanes `research-external-score` and
+`research-external-score-2`, not landed).** Both worked out use afterwards, from
+revision history. The second reached some 4,300 added lines with tests over
+three rounds, and each review found new ways to write a permanent wrong
+verdict: interim Reports, the choice of revision window, timing against the
+Report, failed capture lookups and attribution between Casts. What a Write
+knows when it is made had to be guessed back.
+
+**Repair (2026-12-24, in a lane, not yet landed or proved on staging).** The
+frame already names each Report's sources by handle, and the turn's commit
+moves the read cursor past the Reports it showed. So the Write says which
+records it cited, and the commit records it
+([change](../changes/2026-12-24-research-outcome-from-texture-use.md)).
+Research's self-score stays beside it and the difference is counted.
 
 **Remaining error.** The live agreement between the two measures is unmeasured.
-Citation by Texture is independent of Research but is not a reader outcome.
+A source cited only in a later turn is not credited. Citation by Texture is
+independent of Research but is not a reader outcome.
 
 ## 3. The most common cell failure cannot be read
 
@@ -86,7 +105,7 @@ repair; its test is now `TestV2NewCitationCarriesTierAndSpan`.
    conflicting Research rules.
 3. Typed v2 builders and block edits.
 4. A private v2 note through the Texture custodian.
-5. Research outcomes scored by Texture's citations.
+5. Research outcomes scored by Texture's citations (section 2).
 6. v2 story readers and publication, after 4.
 
 Starting beats is not needed for K24 S1 and waits.
