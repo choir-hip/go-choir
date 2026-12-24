@@ -43,7 +43,19 @@ var textureCaptureWindow = textureCaptureListLimit
 // below 1 MiB of characters.
 const textureCapturePageChars = 900_000
 
-// CaptureBlocks resolves a capture id or a URL (the newest capture of it)
+// PublishedStoryReader exposes the underlying corpus story reader when
+// configured, so callers like Texture's frame builder can resolve canonical
+// active routes without creating web captures.
+func (t *TextureCaptures) PublishedStoryReader() PublishedStoryReader {
+	if t == nil || t.sink == nil {
+		return nil
+	}
+	r, _ := t.sink.(PublishedStoryReader)
+	return r
+}
+
+// CaptureBlocks resolves a published own-story ref directly from the corpus
+// (zero web_capture rows), or a capture id / URL (the newest capture of it)
 // to the capture's blocks. A capture written before Cut 2 has no blocks to
 // quote, so it is not captured for citation.
 func (t *TextureCaptures) CaptureBlocks(ctx context.Context, ownerID, handle string) (texturewrite.Capture, error) {
@@ -51,6 +63,11 @@ func (t *TextureCaptures) CaptureBlocks(ctx context.Context, ownerID, handle str
 		return texturewrite.Capture{}, texturewrite.ErrNotCaptured
 	}
 	handle = strings.TrimSpace(handle)
+	if ref, ok := texturewrite.ParsePublishedStoryRef(handle); ok {
+		if reader, hasReader := t.sink.(PublishedStoryReader); hasReader {
+			return t.readPublishedStory(ctx, reader, ref)
+		}
+	}
 	id := handle
 	if kind, _, _, err := objectgraph.ParseCanonicalID(handle); err != nil || kind != objectgraph.WebCaptureObjectKind {
 		found, err := t.newestCaptureOf(ctx, ownerID, handle)
@@ -60,6 +77,52 @@ func (t *TextureCaptures) CaptureBlocks(ctx context.Context, ownerID, handle str
 		id = found
 	}
 	return t.read(ctx, id)
+}
+
+func (t *TextureCaptures) readPublishedStory(ctx context.Context, reader PublishedStoryReader, ref texturewrite.PublishedStoryRef) (texturewrite.Capture, error) {
+	var out texturewrite.Capture
+	from := 0
+	const pageChars = 32768
+	for {
+		res, _, err := reader.ReadPublishedStory(ctx, ref, from, pageChars)
+		if errors.Is(err, ErrCaptureNotFound) {
+			return texturewrite.Capture{}, texturewrite.ErrNotCaptured
+		}
+		if err != nil {
+			return texturewrite.Capture{}, err
+		}
+		if res == nil || len(res.Blocks) == 0 {
+			if from == 0 {
+				return texturewrite.Capture{}, texturewrite.ErrNotCaptured
+			}
+			return out, nil
+		}
+		if from == 0 {
+			permalink := strings.TrimSpace(res.PermalinkPath)
+			urlVal := strings.TrimSpace(res.URL)
+			if urlVal == "" && permalink != "" {
+				urlVal = "pub:" + permalink
+			}
+			out = texturewrite.Capture{
+				Doc:                  strings.TrimSpace(res.PublicationVersionID),
+				Version:              strings.TrimSpace(res.ManifestHash),
+				URL:                  urlVal,
+				Title:                res.Title,
+				PublicationID:        strings.TrimSpace(res.PublicationID),
+				PublicationVersionID: strings.TrimSpace(res.PublicationVersionID),
+				Route:                strings.TrimSpace(res.RoutePath),
+				Permalink:            permalink,
+				Revision:             res.Revision,
+			}
+		}
+		for _, b := range res.Blocks {
+			out.Blocks = append(out.Blocks, quotematch.Block{ID: b.ID, Text: b.Text, Kind: b.Kind})
+		}
+		if res.NextBlock <= 0 || res.NextBlock <= from {
+			return out, nil
+		}
+		from = res.NextBlock
+	}
 }
 
 // newestCaptureOf finds the newest block capture of a URL among the

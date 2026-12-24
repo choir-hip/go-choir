@@ -107,7 +107,29 @@ export function checkLabel(state: string): { state: string; label: string } {
     default: return { state: 'pending', label: 'Not yet checked' };
   }
 }
-const isTextureKind = (kind: string, uri: string): boolean => ['texture_span', 'publication_span', 'texture', 'texture_doc'].includes(kind) || uri.startsWith('texture:');
+const isPrivateTextureKind = (kind: string, uri: string): boolean => ['texture_span', 'texture', 'texture_doc'].includes(kind) || uri.startsWith('texture:');
+const isPublicationSpanKind = (kind: string): boolean => kind === 'publication_span' || kind === 'publication_version';
+const STORY_SLUG_RE = /^[A-Za-z0-9](?:[A-Za-z0-9_-]|\.(?!\.))*[A-Za-z0-9]$|^[A-Za-z0-9]$/;
+/** Validates a bare or versioned Autopaper story route (/pub/texture/<slug>[/v<n>]), rejecting traversal, whitespace and query/fragment text. */
+function validStoryRoute(raw: string): string {
+  const s = trim(raw);
+  if (!s.startsWith('/pub/texture/') || /[\s\\?#]/.test(s) || s.includes('..')) return '';
+  const rest = s.slice('/pub/texture/'.length).replace(/\/$/, '');
+  if (rest === '') return '';
+  const parts = rest.split('/');
+  if (parts.length > 2) return '';
+  if (!STORY_SLUG_RE.test(parts[0])) return '';
+  if (parts.length === 2) {
+    if (!/^[vV]\d+$/.test(parts[1])) return '';
+    const rev = parseInt(parts[1].slice(1), 10);
+    if (!Number.isFinite(rev) || rev <= 0) return '';
+  }
+  return parts.length === 2 ? `/pub/texture/${parts[0]}/v${parseInt(parts[1].slice(1), 10)}` : `/pub/texture/${parts[0]}`;
+}
+function bareStoryRoute(route: string): string {
+  const v = validStoryRoute(route);
+  return v === '' ? '' : splitRoute(v).bare;
+}
 /** A ref given as an object or as JSON text (the web's parseJSON of attrs.ref). */
 function refObject(v: unknown): Obj | null {
   if (obj(v)) return v;
@@ -163,16 +185,26 @@ export function contextOf(quote: string, block: string): { before: string; hit: 
   return { before: block.slice(0, s), hit: block.slice(s, e), after: block.slice(e) };
 }
 
-type Ctx = { entities: Map<string, Obj>; transclusions: Map<string, Obj>; resolved: Map<string, Obj>; checks: Map<string, Obj>; manifestAnchors: Map<string, Obj> };
-const newCtx = (): Ctx => ({ entities: new Map(), transclusions: new Map(), resolved: new Map(), checks: new Map(), manifestAnchors: new Map() });
+type Ctx = { entities: Map<string, Obj>; transclusions: Map<string, Obj>; resolved: Map<string, Obj>; checks: Map<string, Obj>; manifestAnchors: Map<string, Obj>; storyRoutes: Map<string, string>; externalIds: Set<string> };
+const newCtx = (): Ctx => ({ entities: new Map(), transclusions: new Map(), resolved: new Map(), checks: new Map(), manifestAnchors: new Map(), storyRoutes: new Map(), externalIds: new Set() });
 
 function makeCite(anchor: string, number: number, blockId: string, entityId: string, ctx: Ctx, nodeRef: Obj | null): Cite {
   const entity = ctx.entities.get(entityId);
   const target = obj(entity?.target) ? entity!.target as Obj : {}; const display = obj(entity?.display) ? entity!.display as Obj : {};
   const kindRaw = str(target.kind), uri = str(target.uri), tid = str(target.id);
   const c: Cite = { anchor, number, blockId, entityId, title: '', host: '', url: '', kind: 'unknown', target: '', quote: '', before: '', hit: '', after: '', check: 'pending', checkLabel: 'Not yet checked' };
+  const serverRoute = ctx.storyRoutes.get(entityId) ?? '';
+  const rejectedByServer = ctx.externalIds.has(entityId);
+  const uriRoute = uri.startsWith('pub:') ? validStoryRoute(uri.slice(4)) : validStoryRoute(uri);
+  const storyTarget = !rejectedByServer && (serverRoute !== '' || isPublicationSpanKind(kindRaw) || uri.startsWith('pub:/pub/texture/'))
+    ? (serverRoute !== '' ? (uriRoute !== '' && bareStoryRoute(uriRoute) === serverRoute ? uriRoute : serverRoute) : uriRoute)
+    : '';
   if (!entity) { c.title = 'Source unavailable'; c.kind = 'unknown'; }
-  else if (isTextureKind(kindRaw, uri)) {
+  else if (storyTarget !== '') {
+    c.kind = 'texture';
+    c.target = `pub:${storyTarget}`;
+    c.title = firstNonEmpty([display.title, display.label], 'Autopaper story');
+  } else if (isPrivateTextureKind(kindRaw, uri)) {
     c.kind = 'texture';
     const raw = uri.startsWith('texture:') ? uri.slice(8) : tid;
     c.target = raw === '' ? '' : `texture:${raw}`;
@@ -733,7 +765,22 @@ function* parseBundleSteps(o: Obj, address: string): Generator<string, ReaderDoc
   const nav = obj(o.nav) ? o.nav : {}, route = obj(o.route) ? o.route : {};
   const title = trim(str(pub.title)), kindRaw = str(pub.kind);
   const ctx = newCtx();
-  for (const e of arr(o.source_entities)) if (typeof e.source_entity_id === 'string' && obj(e.entity)) ctx.entities.set(e.source_entity_id, e.entity);
+  for (const e of arr(o.source_entities)) {
+    if (typeof e.source_entity_id !== 'string') continue;
+    if (obj(e.entity)) ctx.entities.set(e.source_entity_id, e.entity);
+    const validated = bareStoryRoute(str(e.target_route));
+    if (validated !== '') ctx.storyRoutes.set(e.source_entity_id, validated);
+    else ctx.storyRoutes.delete(e.source_entity_id);
+  }
+  for (const r of arr(o.references)) {
+    const id = str(r.id); if (id === '') continue;
+    const tk = str(r.target_kind);
+    if (tk !== 'story') { ctx.externalIds.add(id); ctx.storyRoutes.delete(id); }
+    else {
+      const validated = bareStoryRoute(str(r.route)) || bareStoryRoute(str(r.target_route));
+      if (validated !== '') ctx.storyRoutes.set(id, validated);
+    }
+  }
   for (const e of arr(artifact.source_entities)) if (typeof e.source_entity_id === 'string' && !ctx.entities.has(e.source_entity_id)) ctx.entities.set(e.source_entity_id, e);
   for (const t of arr(o.transclusions)) if (str(t.anchor_id) !== '') ctx.transclusions.set(str(t.anchor_id), t);
   yield 'entities';

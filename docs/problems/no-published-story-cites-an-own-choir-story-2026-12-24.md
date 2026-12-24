@@ -1,7 +1,8 @@
 # No published story cites an own Choir story, so own Texture transclusion never happens (2026-12-24)
 
-Status: open; found read-only by the Exact Textures orchestrator while tracing why
-own Texture stories are not transcluded; fix in `lane/story-transclusion`.
+Status: Stage 1 (corpus-native own-story citation and reader resolution)
+implemented on `lane/story-transclusion`; Stage 2 (`BlockTransclusion` /
+`texture_ref` in texturedoc v2) remains open.
 
 ## Problem
 

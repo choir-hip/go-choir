@@ -411,25 +411,27 @@ func (rt *Runtime) citedProvenanceInScope(ctx context.Context, ownerID, computer
 		}
 		lead := captureLeadText(capture.Blocks)
 		prov := captureProvenanceForRecord(capture.URL, "", capture.Title, lead)
-		if prov.ChoirOwned {
+		if capture.IsPublishedStory() || prov.ChoirOwned {
 			if captureHoldsOnlyLinks(capture.Blocks) {
 				continue
 			}
-			// Law L9: Choir-owned story captures never count as an external
-			// outlet themselves; resolve the cited Choir story's WM revision
-			// event (strictly excluding this story's own docID) and union its
-			// underlying external outlets.
+			// Law L9: Choir-owned stories (corpus publication_span or legacy
+			// capture) never count as an external outlet themselves; resolve
+			// the cited Choir story's WM revision event (strictly excluding
+			// this story's own docID) and union its underlying external outlets.
 			snap := loadWMSnap()
-			if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, capture.URL, "", excludeDocID); citedRevEvID != "" {
+			storyURL := firstNonEmpty(capture.Permalink, capture.Route, capture.URL)
+			storyHint := firstNonEmpty(capture.PublicationID, capture.Route)
+			if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, storyURL, storyHint, excludeDocID); citedRevEvID != "" {
 				for _, u := range choirUnderlyingOutlets(snap, citedRevEvID) {
 					addOrigin(u.Publisher, u.Origin)
 				}
 			} else {
-				// An own-host story capture never counts as an independent
-				// external outlet itself, whether its WM revision event
-				// resolves or it predates WM6; the other cited external
-				// outlets alone decide Law L9's >= 2 outlet gate.
-				log.Printf("story publish: own-host cited story %s has no resolvable WM revision event; it counts no external outlet itself", capture.URL)
+				// An own-host story never counts as an independent external
+				// outlet itself, whether its WM revision event resolves or it
+				// predates WM6; the other cited external outlets alone decide
+				// Law L9's >= 2 outlet gate.
+				log.Printf("story publish: own-host cited story %s has no resolvable WM revision event; it counts no external outlet itself", storyURL)
 			}
 			continue
 		}

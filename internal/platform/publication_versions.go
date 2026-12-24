@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/sourcefetch"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/texturedoc"
 	"github.com/yusefmosiah/go-choir/internal/texturewrite"
@@ -500,11 +501,32 @@ func (s *Service) captureBlockDoc(ctx context.Context, captureID string) (source
 	return doc, meta, nil
 }
 
-// resolveAnchors pins every anchor's capture blocks: a cite or a quoted
-// embed pins the one block its Ref names, an embed without a block pins the
-// whole capture. A Ref whose capture version or block hash no longer
-// matches what was cited is refused, so a version never pins text its
-// author did not cite. Blocks are deduplicated in first-anchor order.
+// publicationVersionBlockDoc loads an active public published story version
+// directly from the corpus as block documents for anchor resolution without
+// any web_capture row.
+func (s *Service) publicationVersionBlockDoc(ctx context.Context, versionID string) (sourcegraph.CaptureBlocks, objectgraph.WebCaptureMetadata, error) {
+	var doc sourcegraph.CaptureBlocks
+	story, err := s.readCanonicalPublicationVersion(ctx, versionID)
+	if err != nil {
+		return doc, objectgraph.WebCaptureMetadata{}, fmt.Errorf("%w: %s: %v", errCaptureUnavailable, versionID, err)
+	}
+	blocks := make([]sourcefetch.Block, 0, len(story.blocks))
+	for _, b := range story.blocks {
+		blocks = append(blocks, sourcefetch.Block{ID: b.ID, Kind: b.Kind, Text: b.Text})
+	}
+	meta := objectgraph.WebCaptureMetadata{
+		DocHash: story.meta.ManifestHash,
+		URL:     "pub:" + story.permalinkPath,
+		Title:   story.pubTitle,
+	}
+	return sourcegraph.CaptureBlocks{Blocks: blocks}, meta, nil
+}
+
+// resolveAnchors pins every anchor's capture or corpus publication blocks: a
+// cite or a quoted embed pins the one block its Ref names, an embed without a
+// block pins the whole capture. A Ref whose version or block hash no longer
+// matches what was cited is refused, so a version never pins text its author
+// did not cite. Blocks are deduplicated in first-anchor order.
 func (s *Service) resolveAnchors(ctx context.Context, anchors []PublicationAnchor) ([]PublicationAnchor, []ResolvedBlock, error) {
 	type captureDoc struct {
 		blocks sourcegraph.CaptureBlocks
@@ -526,7 +548,16 @@ func (s *Service) resolveAnchors(ctx context.Context, anchors []PublicationAncho
 	for _, a := range anchors {
 		doc, ok := captures[a.Ref.Doc]
 		if !ok {
-			blocks, meta, err := s.captureBlockDoc(ctx, a.Ref.Doc)
+			var (
+				blocks sourcegraph.CaptureBlocks
+				meta   objectgraph.WebCaptureMetadata
+				err    error
+			)
+			if isPublicationVersionCanonicalID(a.Ref.Doc) {
+				blocks, meta, err = s.publicationVersionBlockDoc(ctx, a.Ref.Doc)
+			} else {
+				blocks, meta, err = s.captureBlockDoc(ctx, a.Ref.Doc)
+			}
 			if err != nil {
 				return nil, nil, fmt.Errorf("citation %s: %w", a.AnchorID, err)
 			}

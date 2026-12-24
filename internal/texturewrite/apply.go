@@ -25,11 +25,24 @@ import (
 // id and version (its doc_hash), the page it captured, and its blocks with
 // their cids.
 type Capture struct {
-	Doc     string
-	Version string
-	URL     string
-	Title   string
-	Blocks  []quotematch.Block
+	Doc                  string
+	Version              string
+	URL                  string
+	Title                string
+	Blocks               []quotematch.Block
+	PublicationID        string
+	PublicationVersionID string
+	Route                string
+	Permalink            string
+	Revision             int
+}
+
+// IsPublishedStory reports whether this Capture represents an own Choir
+// published story resolved directly from the corpus rather than an external
+// web_capture row.
+func (c Capture) IsPublishedStory() bool {
+	return strings.TrimSpace(c.PublicationVersionID) != "" ||
+		strings.HasPrefix(strings.TrimSpace(c.Doc), publicationVersionCanonicalPrefix)
 }
 
 // ErrNotCaptured is what a CaptureSource returns when a handle names no
@@ -932,7 +945,15 @@ func (w *writer) citation(t Token) (texturedoc.Node, bool) {
 	}
 	if err != nil {
 		if errors.Is(err, ErrNotCaptured) {
-			w.errs.add(t.Line, "%s is not captured: a citation needs a captured copy of the source to check its quote against. Cite a frame source by its handle (%s), or ask research to Read it", label, w.frameHandleList())
+			if ref, ok := ParsePublishedStoryRef(key); ok {
+				hint := ref.Route
+				if hint == "" {
+					hint = key
+				}
+				w.errs.add(t.Line, "%s could not be resolved from the corpus: check its exact /pub/texture/... route in Related Choir stories and read it with choir.ReadCapture(%q, 0, 0)", label, hint)
+			} else {
+				w.errs.add(t.Line, "%s is not captured: a citation needs a captured copy of the source to check its quote against. Cite a frame source by its handle (%s), or ask research to Read it", label, w.frameHandleList())
+			}
 		} else {
 			w.errs.add(t.Line, "%s could not be read from the capture store: %v", label, err)
 		}
@@ -1073,6 +1094,63 @@ func (w *writer) entityFor(c Capture) string {
 	sum := sha256.Sum256([]byte(c.Doc + "\x00" + c.Version))
 	id := "src_" + hex.EncodeToString(sum[:8])
 	if _, ok := w.entities[id]; ok {
+		return id
+	}
+	if c.IsPublishedStory() {
+		bareRoute := strings.TrimSpace(c.Route)
+		if bareRoute == "" {
+			bareRoute = ChoirStoryRoute(c.URL)
+		}
+		if bareRoute == "" && c.Permalink != "" {
+			if parsed, ok := ParsePublishedStoryRef(c.Permalink); ok {
+				bareRoute = parsed.Route
+			}
+		}
+		permalink := strings.TrimSpace(c.Permalink)
+		if permalink == "" && bareRoute != "" && c.Revision > 0 {
+			permalink = fmt.Sprintf("%s/v%d", bareRoute, c.Revision)
+		}
+		if permalink == "" {
+			permalink = bareRoute
+		}
+		uri := c.URL
+		if permalink != "" {
+			uri = "pub:" + permalink
+		}
+		docID := strings.TrimSpace(c.PublicationVersionID)
+		if docID == "" {
+			docID = strings.TrimSpace(c.Doc)
+		}
+		targetMeta := map[string]any{
+			"target_kind":             "story",
+			"publication_version_doc": docID,
+		}
+		if bareRoute != "" {
+			targetMeta["target_route"] = bareRoute
+		}
+		if permalink != "" {
+			targetMeta["target_permalink"] = permalink
+		}
+		if pubID := strings.TrimSpace(c.PublicationID); pubID != "" {
+			targetMeta["publication_id"] = pubID
+		}
+		if docID != "" {
+			targetMeta["publication_version_id"] = docID
+		}
+		if c.Version != "" {
+			targetMeta["manifest_hash"] = c.Version
+		}
+		if c.Revision > 0 {
+			targetMeta["revision"] = c.Revision
+		}
+		w.entities[id] = texturedoc.SourceEntity{
+			SourceEntityID: id,
+			Target:         texturedoc.SourceTarget{Kind: sourcecontract.SourceKindPublicationSpan, URI: uri, ID: docID, Metadata: targetMeta},
+			Selectors:      []texturedoc.SourceSelector{{Kind: sourcecontract.SelectorKindWholeResource}},
+			Display:        texturedoc.SourceDisplay{Mode: "numbered_ref", Title: c.Title},
+			Evidence:       texturedoc.SourceEvidence{State: sourcecontract.EvidenceStateAvailable, OpenSurface: sourcecontract.OpenSurfaceTexture},
+			Provenance:     texturedoc.SourceEntityProvenance{CreatedBy: "texture_write"},
+		}
 		return id
 	}
 	kind := "content_item"

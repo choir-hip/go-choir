@@ -15,6 +15,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
+	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 )
 
 // CaptureSink writes captures (a poll's items, or a page choir.Read
@@ -137,6 +138,13 @@ func (c *CorpusdCaptureSink) writeCaptureBatch(ctx context.Context, ownerID, com
 func (c *CorpusdCaptureSink) ReadCapture(ctx context.Context, captureID string, fromBlock, maxChars int) (json.RawMessage, error) {
 	if c == nil || c.BaseURL == "" {
 		return nil, fmt.Errorf("capture reader: corpusd URL is not configured")
+	}
+	if ref, ok := texturewrite.ParsePublishedStoryRef(captureID); ok {
+		_, raw, err := c.ReadPublishedStory(ctx, ref, fromBlock, maxChars)
+		if err != nil {
+			return nil, fmt.Errorf("capture reader: %w", err)
+		}
+		return raw, nil
 	}
 	query := url.Values{}
 	if fromBlock > 0 {

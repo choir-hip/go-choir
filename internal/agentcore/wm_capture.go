@@ -1061,10 +1061,12 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 		var req yaegikernel.ReadCapturePayload
 		_ = json.Unmarshal(payload, &req)
 		var rec struct {
-			CaptureID string `json:"capture_id"`
-			OwnerID   string `json:"owner_id"`
-			Body      string `json:"body"`
-			Blocks    []struct {
+			CaptureID            string `json:"capture_id"`
+			SourceKind           string `json:"source_kind"`
+			PublicationVersionID string `json:"publication_version_id"`
+			OwnerID              string `json:"owner_id"`
+			Body                 string `json:"body"`
+			Blocks               []struct {
 				Text string `json:"text"`
 			} `json:"blocks"`
 			Truncated       bool     `json:"truncated"`
@@ -1075,6 +1077,10 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 		if json.Unmarshal(out, &rec) != nil {
 			return
 		}
+		// Never audit corpus publication reads as external capture-desk compressions.
+		if rec.SourceKind == "publication_version" || strings.TrimSpace(rec.PublicationVersionID) != "" {
+			return
+		}
 		// Never cross-contaminate across owners.
 		if recOwner := strings.TrimSpace(rec.OwnerID); recOwner != "" && recOwner != ownerID {
 			return
@@ -1083,7 +1089,7 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 		if capID == "" {
 			capID = strings.TrimSpace(req.CaptureID)
 		}
-		if capID == "" {
+		if capID == "" || strings.HasPrefix(capID, "obj:choir.publication_version:") {
 			return
 		}
 		blockTexts := make([]string, len(rec.Blocks))

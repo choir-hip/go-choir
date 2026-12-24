@@ -186,6 +186,44 @@ describe('reader document model', () => {
     expect(parseRelated({ links: [{ title: 'A', route: '/pub/a', dek: 'd' }, { title: '', route: 'x' }, { title: 'C', route: { bare: 'pub/c' } }, { title: 'D' }] })).toEqual([{ address: 'pub:pub/a', title: 'A', dek: 'd' }, { address: 'pub:pub/c', title: 'C', dek: '' }]);
     expect(parseRelated({ related: [{ title: 'Z', route: 'z' }] }).length).toBe(1); expect(parseRelated({})).toEqual([]);
   });
+  test('P18 corpus publication_span preserves pinned /v<n> as kind=texture pub:<route>', () => {
+    const body = bodyDoc('{"type":"paragraph","content":[{"type":"text","text":"Earlier"},{"type":"source_ref","attrs":{"id":"a1","source_entity_id":"s1"}}]}');
+    const o = {
+      ...bundle({
+        body,
+        entities: '[{"source_entity_id":"s1","target_route":"/pub/texture/harbor-pub123","entity":{"target":{"kind":"publication_span","uri":"pub:/pub/texture/harbor-pub123/v2","id":"obj:choir.publication_version:o:v2"},"display":{"title":"Harbor strike ends"}}}]',
+        trans: '[{"anchor_id":"a1","snapshot_text":"Dockworkers ratified the deal."}]',
+      }),
+      references: [{ id: 's1', kind: 'cited', target_kind: 'story', route: '/pub/texture/harbor-pub123', title: 'Harbor strike ends' }],
+    };
+    const d = parseBundle(o, 'pub:/pub/texture/ferries-pub456');
+    expect([d.cites[0].kind, d.cites[0].target, d.cites[0].title]).toEqual(['texture', 'pub:/pub/texture/harbor-pub123/v2', 'Harbor strike ends']);
+    expect(d.blocks[0].runs[d.blocks[0].runs.length - 1].kind).toBe('ref');
+  });
+  test('P19 server-validated legacy web_url promotes; forged metadata and server-rejected publication_span stay web', () => {
+    const body = bodyDoc('{"type":"paragraph","content":[{"type":"text","text":"One"},{"type":"source_ref","attrs":{"id":"a1","source_entity_id":"leg"}},{"type":"source_ref","attrs":{"id":"a2","source_entity_id":"forged"}},{"type":"source_ref","attrs":{"id":"a3","source_entity_id":"rej"}},{"type":"source_ref","attrs":{"id":"a4","source_entity_id":"priv"}},{"type":"source_ref","attrs":{"id":"a5","source_entity_id":"dup"}}]}');
+    const ents = JSON.stringify([
+      { source_entity_id: 'leg', target_route: '/pub/texture/leg-pub1', entity: { target: { kind: 'web_url', uri: 'https://choir.news/api/platform/publications/export?route=/pub/texture/leg-pub1' }, display: { title: 'Legacy story' } } },
+      { source_entity_id: 'forged', entity: { target: { kind: 'web_url', uri: 'https://evil.example/post', metadata: { target_route: '/pub/texture/leg-pub1' } }, display: { title: 'Forged' } } },
+      { source_entity_id: 'rej', entity: { target: { kind: 'publication_span', uri: 'pub:/pub/texture/gone-pub9/v1', id: 'obj:choir.publication_version:o:gone' }, display: { title: 'Withdrawn' } } },
+      { source_entity_id: 'priv', entity: { target: { kind: 'texture_span', uri: 'texture:doc-9@rev-2' }, display: { title: 'Private note' } } },
+      { source_entity_id: 'dup', target_route: '/pub/texture/leg-pub1', entity: { target: { kind: 'web_url', uri: 'https://choir.news/pub/texture/leg-pub1' }, display: { title: 'First' } } },
+      { source_entity_id: 'dup', entity: { target: { kind: 'web_url', uri: 'https://evil.example/other' }, display: { title: 'Conflict' } } },
+    ]);
+    const o = {
+      ...bundle({ body, entities: ents }),
+      references: [
+        { id: 'leg', target_kind: 'story', route: '/pub/texture/leg-pub1' },
+        { id: 'rej', target_kind: 'external' },
+      ],
+    };
+    const d = parseBundle(o, 'pub:/pub/texture/curr');
+    expect([d.cites[0].kind, d.cites[0].target]).toEqual(['texture', 'pub:/pub/texture/leg-pub1']);
+    expect([d.cites[1].kind, d.cites[1].target]).toEqual(['web', '']);
+    expect([d.cites[2].kind, d.cites[2].target]).toEqual(['web', '']);
+    expect([d.cites[3].kind, d.cites[3].target]).toEqual(['texture', 'texture:doc-9@rev-2']);
+    expect([d.cites[4].kind, d.cites[4].target]).toEqual(['web', '']);
+  });
 });
 
 describe('one splitter', () => {

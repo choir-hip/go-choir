@@ -114,13 +114,60 @@ func relianceRoute(route string) string {
 // writes nothing; none of them fails the publish. When a cited capture is on
 // the paper's own host the step logs one line (relianceLog).
 func (p *PublicationGraphStore) reliesOnEdges(ctx context.Context, params PublishGraphParams, now time.Time) []objectgraph.Edge {
-	if p == nil || p.store == nil || params.OwnHost == "" {
+	if p == nil || p.store == nil {
 		return nil
 	}
 	var edges []objectgraph.Edge
 	seen := map[string]bool{}
 	var skips relianceSkips
 	captures, ownHost := 0, 0
+	for _, tr := range params.Transclusions {
+		if tr.Ref == nil || !isPublicationVersionCanonicalID(tr.Ref.Doc) {
+			continue
+		}
+		ownHost++
+		versionObj, err := p.store.GetObject(ctx, tr.Ref.Doc)
+		if err != nil || versionObj.Tombstone || string(versionObj.ObjectKind) != "choir.publication_version" {
+			skips.add("story_version_unreadable", "")
+			continue
+		}
+		if versionObj.OwnerID != params.OwnerID {
+			skips.add("different_owner", "")
+			continue
+		}
+		meta, err := decodeVersionMetadata(versionObj)
+		if err != nil {
+			skips.add("story_version_unreadable", "")
+			continue
+		}
+		identity, err := publicationIdentityFor(versionObj.OwnerID, meta.SourceDocID)
+		if err != nil {
+			skips.add("story_version_unreadable", meta.RoutePath)
+			continue
+		}
+		target := identity.CanonicalID
+		if target == params.PublicationCanonicalID {
+			skips.add("self", meta.RoutePath)
+			continue
+		}
+		if seen[target] {
+			skips.add("duplicate", meta.RoutePath)
+			continue
+		}
+		pub, err := p.store.GetObject(ctx, target)
+		if err != nil || pub.Tombstone || !publicationIsPublished(pub.Metadata) {
+			skips.add("not_published", meta.RoutePath)
+			continue
+		}
+		seen[target] = true
+		edges = append(edges, makeEdge(params.PublicationCanonicalID, target, objectgraph.EdgeReliesOn, now, []byte(objectgraph.ReliesOnMetadata)))
+	}
+	if params.OwnHost == "" {
+		if ownHost > 0 {
+			relianceLog(params, captures, ownHost, len(edges), &skips)
+		}
+		return edges
+	}
 	for _, captureID := range citedCaptureIDs(params.Transclusions) {
 		captures++
 		capture, err := p.store.GetObject(ctx, captureID)

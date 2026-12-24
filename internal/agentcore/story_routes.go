@@ -5,10 +5,13 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/publicsite"
+	"github.com/yusefmosiah/go-choir/internal/researchtools"
+	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -41,35 +44,101 @@ func storyExportReadURL(route string) string {
 	return strings.TrimRight(publicsite.DefaultBaseURL, "/") + "/api/platform/publications/export?" + q.Encode()
 }
 
-// relatedStoryRoute resolves the published route of a related story for a
-// Texture frame: the route observed at publish in this process when present,
-// else the deterministic route from the story's title and publication id when
-// the local lifecycle record is a publish-auto story. Without one it returns
-// empty, so unresolved or non-story relations carry no misleading link.
-func (rt *Runtime) relatedStoryRoute(ctx context.Context, ownerID, computerID, docID string) (route, readURL string) {
+func (rt *Runtime) publishedStoryReader() researchtools.PublishedStoryReader {
+	if rt == nil {
+		return nil
+	}
+	if rt.researchDeps != nil {
+		if r, ok := rt.researchDeps.Captures.(researchtools.PublishedStoryReader); ok && r != nil {
+			return r
+		}
+	}
+	if tc, ok := rt.TextureCaptures().(*researchtools.TextureCaptures); ok && tc != nil {
+		return tc.PublishedStoryReader()
+	}
+	return nil
+}
+
+func (rt *Runtime) cachedStoryRoute(ownerID, docID string) string {
+	key := ownerID + "\x00" + docID
+	rt.relatedStoryRouteMu.Lock()
+	defer rt.relatedStoryRouteMu.Unlock()
+	return rt.relatedStoryRouteCache[key]
+}
+
+const maxRelatedStoryRouteCache = 4096
+
+func (rt *Runtime) storeCachedStoryRoute(ownerID, docID, route string) {
+	if route == "" {
+		return
+	}
+	key := ownerID + "\x00" + docID
+	rt.relatedStoryRouteMu.Lock()
+	if rt.relatedStoryRouteCache == nil || len(rt.relatedStoryRouteCache) >= maxRelatedStoryRouteCache {
+		rt.relatedStoryRouteCache = map[string]string{}
+	}
+	rt.relatedStoryRouteCache[key] = route
+	rt.relatedStoryRouteMu.Unlock()
+}
+
+// relatedStoryInfo resolves the active published route and headline of a
+// related story for a Texture frame directly from the corpus (never guessing a
+// stale-title slug when corpusd is configured).
+func (rt *Runtime) relatedStoryInfo(ctx context.Context, ownerID, computerID, docID string) (route, title string) {
 	if rt == nil || strings.TrimSpace(docID) == "" {
 		return "", ""
+	}
+	lifecycleAuto := false
+	if rt.store != nil {
+		if doc, err := rt.store.GetLifecycleDocument(ctx, ownerID, computerID, docID); err == nil {
+			title = strings.TrimSpace(doc.Title)
+			if title != "" {
+				if trajectory, terr := rt.store.GetLifecycleTrajectory(ctx, ownerID, computerID, doc.TrajectoryID); terr == nil && types.StoryPublishesAuto(trajectory) {
+					lifecycleAuto = true
+				}
+			}
+		}
 	}
 	if pub := rt.storyPublisher(); pub != nil {
 		if routes, ok := pub.(StoryRoutePublisher); ok {
 			if got, found := routes.PublishedRoute(ownerID, computerID, docID); found {
-				route = strings.TrimSpace(got)
+				route = bareStoryRouteFromPermalink(got)
 			}
 		}
 	}
-	if route == "" && rt.store != nil {
-		doc, err := rt.store.GetLifecycleDocument(ctx, ownerID, computerID, docID)
-		if err == nil && strings.TrimSpace(doc.Title) != "" {
-			if trajectory, terr := rt.store.GetLifecycleTrajectory(ctx, ownerID, computerID, doc.TrajectoryID); terr == nil && types.StoryPublishesAuto(trajectory) {
-				route = "/pub/texture/" + frameRouteSlug(doc.Title) + "-" + shortPubIDSuffix(types.StoryPublicationID(ownerID, docID))
-			}
-		}
-	}
-	route = bareStoryRouteFromPermalink(route)
 	if route == "" {
-		return "", ""
+		route = rt.cachedStoryRoute(ownerID, docID)
 	}
-	return route, storyExportReadURL(route)
+	if route == "" {
+		if reader := rt.publishedStoryReader(); reader != nil {
+			rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			res, _, err := reader.ReadPublishedStory(rctx, texturewrite.PublishedStoryRef{
+				PublicationID: types.StoryPublicationID(ownerID, docID),
+			}, 0, 1)
+			cancel()
+			if err == nil && res != nil {
+				if got := bareStoryRouteFromPermalink(res.RoutePath); got != "" {
+					route = got
+					rt.storeCachedStoryRoute(ownerID, docID, got)
+				}
+				if title == "" {
+					title = strings.TrimSpace(res.Title)
+				}
+			}
+		} else if lifecycleAuto && title != "" {
+			// Offline fallback only when no PublishedStoryReader is configured.
+			route = bareStoryRouteFromPermalink("/pub/texture/" + frameRouteSlug(title) + "-" + shortPubIDSuffix(types.StoryPublicationID(ownerID, docID)))
+		}
+	}
+	return route, title
+}
+
+// relatedStoryRoute resolves the published route of a related story for a
+// Texture frame, returning an empty legacy readURL (Texture reads routes
+// directly from corpusd via choir.ReadCapture).
+func (rt *Runtime) relatedStoryRoute(ctx context.Context, ownerID, computerID, docID string) (route, readURL string) {
+	route, _ = rt.relatedStoryInfo(ctx, ownerID, computerID, docID)
+	return route, ""
 }
 
 func frameRouteSlug(raw string) string {
