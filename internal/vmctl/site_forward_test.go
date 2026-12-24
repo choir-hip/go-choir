@@ -291,7 +291,14 @@ func TestAForwardedAnswerThatStartsBeforeTheBodyEndsArrivesWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	siteforward.Sign(f.fwdPriv, "", "node-a", "c1", 3, http.MethodPost, "/early", "", req.Header, f.now, "early")
-	go func() { _, _ = io.WriteString(pw, "first,") }()
+	// The guest answers before it reads any of the body, so the answer can
+	// arrive first; a pipe does not order two writers. The second write waits
+	// for this one.
+	firstWritten := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(pw, "first,")
+		firstWritten <- err
+	}()
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("no answer while the body was open: %v", err)
@@ -300,6 +307,9 @@ func TestAForwardedAnswerThatStartsBeforeTheBodyEndsArrivesWhole(t *testing.T) {
 	head := make([]byte, len("early;"))
 	if _, err := io.ReadFull(resp.Body, head); err != nil || string(head) != "early;" {
 		t.Fatalf("answer began %q: %v", head, err)
+	}
+	if err := <-firstWritten; err != nil {
+		t.Fatalf("the first half of the body was not taken: %v", err)
 	}
 	if _, err := io.WriteString(pw, "second"); err != nil {
 		t.Fatalf("the body could not be finished: %v", err)
