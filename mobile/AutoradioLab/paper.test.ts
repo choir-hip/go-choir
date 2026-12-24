@@ -560,7 +560,7 @@ describe('F15 Magazine (the Opinion section)', () => {
 //  D3 every other band is in the grid once, with a column under 2 and under 3 columns; the columns are filled shortest first (none is left empty).
 //  D4 arranging keeps the bands, their order and their stories (the article stack's routes do not change).
 //  D5 the contract picks columns by the pane's width (<700: 1, 700..1079: 2, >=1080: 3), never the viewport's.
-//  D6 no front-page story image is cropped: contain, in a quiet paper2 field, bounded in height, square and unbordered.
+//  D6 no front-page story image is cropped: contain, on a field of its own, bounded in height, square and unbordered.
 describe('desktop front page arrangement', () => {
   const band = (module: string, n: number, id: string = module): Band => ({ id, module, label: '', side: module === 'pair', rule: false, items: Array.from({ length: n }, (_, i) => ({ route: `/pub/${id}-${i}` }) as never) });
   const full = [band('lead', 1), band('pair', 2), band('cluster', 2), band('briefs', 4), band('river', 4, 'river-a'), band('river', 4, 'river-b'), band('river', 2, 'river-c'), band('opinion', 3)];
@@ -599,7 +599,7 @@ describe('desktop front page arrangement', () => {
     const art = contract().slice(contract().indexOf('component StoryArt'), contract().indexOf('component Story\n'));
     expect(art).toContain('object-fit="contain"');
     expect(art).not.toContain('"cover"');
-    expect(art).toContain('background-color=th.paper2');
+    expect(art).toContain('Ground(seed=s.imageUrl, tone="paper")');
     expect(art).not.toContain('border');
     expect(contract()).toContain('derive cap = tall >= 200 ? 320 : 180');
   });

@@ -1,6 +1,5 @@
-// Expanding Rothko transclusion fields on the real Exact web runtime: one citation opens a single-tone organic SVG
-// Rothko field (closed Catmull-Rom path + bristle-drag turbulence/displacement/blur filters + same-tone washes), two
-// citations on one story render distinct fields with unique SVG <defs> ids, and nothing fails at runtime.
+// Expanding Rothko transclusion fields on the real Exact web runtime: one citation opens a single-tone Rothko field,
+// two citations on one story render two fields, one expands and folds, and nothing fails at runtime.
 size 390x844
 answer fetch "https://choir.news/api/platform/publications/front" with 200 {"stories":[{"publication_id":"p1","title":"First story of the day","dek":"What happened today.","updated_at":"2026-12-20T10:00:00Z","route":{"bare":"/pub/texture/first-story"},"section":"world","sections":["world"],"importance":8,"source_count":2,"words":120,"entities":[]}],"sections":[{"id":"world","label":"World"}]}
 answer fetch "https://choir.news/api/platform/publications/resolve" with 200 {"publication":{"title":"First story of the day","kind":"story","section":"world","dek":"What happened today."},"route":{"bare":"/pub/texture/first-story","permalink":"/pub/texture/first-story/v1"},"artifact":{"content":"# First story of the day\n\nBody sentence with a source and another source.","body_doc":"{\"schema\":\"choir.texture_doc.v1\",\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Body sentence with a source \"},{\"type\":\"source_ref\",\"attrs\":{\"id\":\"c1\",\"source_entity_id\":\"e1\",\"ref\":\"{\\\"quote\\\":\\\"The quoted line from the first source.\\\"}\"}},{\"type\":\"text\",\"text\":\" and another \"},{\"type\":\"source_ref\",\"attrs\":{\"id\":\"c2\",\"source_entity_id\":\"e2\",\"ref\":\"{\\\"quote\\\":\\\"A second quoted line here.\\\"}\"}}]}]}}"},"source_entities":[{"source_entity_id":"e1","entity":{"target":{"kind":"web","uri":"https://politico.com/story-a"},"display":{"title":"Politico A"}}},{"source_entity_id":"e2","entity":{"target":{"kind":"web","uri":"https://reuters.com/story-b"},"display":{"title":"Reuters B"}}}],"nav":{"revision":1,"latest":1},"references":[]}
@@ -8,7 +7,7 @@ answer fetch "https://choir.news/api/platform/publications/related" with 200 {"l
 answer fetch "https://choir.news/api/platform/podcast-clips" with 200 {"clips":[]}
 answer fetch "https://choir.news" with 200 {}
 
-test "two citations render single-tone organic Rothko fields with unique defs ids and no runtime failures"
+test "two citations render single-tone organic Rothko fields and no runtime failures"
   clock data
   tap "bar-mark"
   clock settle
@@ -23,22 +22,14 @@ test "two citations render single-tone organic Rothko fields with unique defs id
   tap "reader-cite-c1"
   clock settle
   expect tree has "reader-field-preview-c1"
-  expect tree has "reader-field-c1-svg"
-  expect tree has "rf-f-8aa9cdc0"
-  expect tree has "rf-h-8aa9cdc0"
   tap "reader-cite-c2"
   clock settle
   expect tree has "reader-field-preview-c2"
-  expect tree has "reader-field-c2-svg"
-  expect tree has "rf-f-97f5a645"
-  expect tree has "rf-h-97f5a645"
-  // Expand c1 to State 2: the tall field paints with its own viewBox and the action row labels live in th.fg.
+  // Expand c1 to State 2: the field takes the full width and the action row labels live in th.fg.
   tap "reader-field-preview-c1"
   clock settle
   expect tree has "reader-field-expanded-c1"
   expect tree has "reader-field-paint-c1"
-  expect tree has "reader-field-paint-c1-svg"
-  expect tree has "reader-field-paint-c1-body"
   expect tree has "reader-field-quote-c1"
   expect tree has "reader-field-fold-c1"
   expect tree missing "reader-field-preview-c1"

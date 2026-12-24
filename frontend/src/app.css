@@ -825,8 +825,10 @@ body {
 
 /* Rothko field plates (frontend/src/lib/surface/field-surface.js). A host that
    paints a field gets `.rf-host` and a first-child `.rf-plate` that fills it,
-   sits under its content, and never takes the pointer. Corners are square:
-   the plate's feathered edge is the outline. Nothing here animates. */
+   sits under its content, and never takes the pointer. The field is larger
+   than the host on every side (the plate's inset is set with the paint):
+   its body covers the host's box, its rim and projection lie outside it.
+   Nothing here animates. */
 .rf-host {
   position: relative;
   isolation: isolate;
@@ -834,23 +836,15 @@ body {
 
 .rf-plate {
   position: absolute;
-  inset: 0;
   z-index: -1;
   display: block;
   pointer-events: none;
 }
 
-.rf-plate > .rf-canvas,
-.rf-plate > .rf-svg {
+.rf-plate > svg {
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: 0;
-}
-
-.rf-plate > .rf-svg {
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
 }
 
 /* Idle (set by lib/idle.ts after 2 idle minutes): no animation may keep the

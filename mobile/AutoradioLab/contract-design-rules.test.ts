@@ -6,6 +6,8 @@
 //  R5 a circle or a half-height rounding: a box whose border-radius is half its height or more outside ui.contract; across lines in every contract.
 //  R6 a radio drawn as a glyph (● or ○).
 //  R7 a filled primary block (`primary=true`) outside the flow pages: every other action is an accent text action (Reader's Add, Reply, Sign in).
+//  R8 a filled box with a radius or a shadow, or a plain box in a card's tone: every filled surface is a Rothko field (owner, 2026-12-24).
+//  R9 a full-width padded row is wider than its parent and lies over the button beside it (a window's tile button could not be clicked, 2026-12-24).
 //  R4 ui.contract itself draws no capsule or outline.
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -68,6 +70,40 @@ describe('design rules', () => {
       if (!(r * 2 < d)) bad.push(`${e.file}:${e.line} radius ${r} on a box ${Math.trunc(d)} pt across (half or more of it)`);
     }
     expect(bad).toEqual([]); expect(elements).toBeGreaterThan(2000);
+  });
+
+  // R8 (docs/design/rothko-field-visual-surface-2026-12-21.md, section 6): only native glass keeps a radius, nothing keeps a shadow, and a fill in a surface
+  // tone is a Ground. What may stay a plain fill: full-screen pages, the first frame before a contour answers, bars that stand for lines of text, and the veils behind a sheet (`press=` puts it away).
+  test('R8 every filled surface is a Rothko field', () => {
+    const plain: Record<string, RegExp> = {
+      'app.contract': /testId="app"|testId="radio-loading"|inset=0 background-color=th\.paper z-index=50/,
+      'app-dock.contract': /mine\.length == 0/, 'desk-stage.contract': /testId="desk-stage"/, 'mail.contract': /testId="mail-original-frame"/,
+      'pages.contract': /inset=0/, 'paper.contract': /resize=paperFit/, 'radio.contract': /testId="radio-page"|testId="radio-loading-slot"/,
+      'reader.contract': /inset=0|box height=14 /, 'transitions.contract': /box (testId=testId )?height=1[024] /, 'ui.contract': /th\.scheme == "dark" \? 0\.14/,
+      'bar.contract': /opacity=th\.lensWash/, 'viewers.contract': /testId="video-view"/,
+    };
+    const bad: string[] = [];
+    for (const els of allElements()) for (const e of els) {
+      if (/box-shadow=/.test(e.text)) bad.push(`${e.file}:${e.line} a shadow`);
+      const r = e.text.match(/border-(?:[a-z]+-)*radius=(\([^)]*\)|\S+)/)?.[1];
+      if (r !== undefined && r !== '0' && !/\b(lensGlass|glass)\b/.test(e.text) && !(e.file === 'bar.contract' && r.includes('th.radiusCard * 1.9')) && !trafficLight(e.file, e.text) && !/width=6 height=12/.test(e.text) && !plain[e.file]?.test(e.text)) bad.push(`${e.file}:${e.line} radius ${r}`);
+      if (/ inset=0\b.* background-color=th\.(accent2?|fg|muted|success|danger)\b/.test(e.text) && !/ press=/.test(e.text)) bad.push(`${e.file}:${e.line} a plain wash`);
+      if (/background-color=(\(.*)?\b(th|t)\.paper2?\b/.test(e.text) && !plain[e.file]?.test(e.text)) bad.push(`${e.file}:${e.line} a plain fill: ${trim(e.text).slice(0, 90)}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  test('R9 a full-width box with side padding counts the padding in its width', () => {
+    const bad: string[] = []; let seen = 0;
+    for (const els of allElements()) for (const e of els) {
+      if (!/^\s*(row|column|box) /.test(e.text) || !e.text.includes('width="100%"')) continue;
+      const pad = e.text.match(/ padding="([^"]*)"/)?.[1].trim().split(/\s+/);
+      const side = pad ? parseFloat(pad[3] ?? pad[1] ?? pad[0]) + parseFloat(pad[1] ?? pad[0]) : parseFloat(e.text.match(/ padding-(?:left|right)=(\d+)/)?.[1] ?? '0');
+      if (!(side > 0)) continue;
+      seen++;
+      if (!e.text.includes('box-sizing="border-box"')) bad.push(`${e.file}:${e.line} ${trim(e.text).slice(0, 90)}`);
+    }
+    expect(bad).toEqual([]); expect(seen).toBeGreaterThan(20);
   });
 
   // R7: a flat accent block is for a page whose whole job is one action in a sequence.

@@ -8,9 +8,7 @@ export {
   createPrng,
   digestWord,
   clamp,
-  FIELD_SHAPES,
-  ROTHKO_FIELD_DEFAULTS,
-  rothkoFieldParams,
+  fieldSeed,
 } from './digest.js';
 
 export {
@@ -46,39 +44,25 @@ export {
 } from './color.js';
 
 export {
-  FEATHER_FILTER_PREFIX,
-  resolveFieldGeometry,
-  evalRothkoFieldSDF,
-  evalRothkoFieldAlpha,
-  sampleRothkoFieldGrid,
-  generateRothkoFieldPath,
-  generateRothkoUndercoatPath,
-  generateRothkoMaskSVG,
+  rothkoContour,
+  contourPath,
+  fieldBrush,
+  rothkoGround,
+  rothkoMask,
   quantizeFieldDimension,
   makeFieldCacheKey,
   createFieldCache,
 } from './geometry.js';
 
 export {
-  ROTHKO_VERTEX_SHADER,
-  ROTHKO_FRAGMENT_SHADER,
-  ROTHKO_UNIFORM_NAMES,
-  ROTHKO_ATTRIBUTE_NAMES,
-  MEDIUM_IDS,
-  createRothkoWebGLRenderer,
-} from './webgl.js';
-
-export {
   ROTHKO_FIELD_THEMES,
   FIELD_INK_TOKENS,
   FIELD_MIN_CONTRAST,
-  FIELD_MAX_PIXELS,
   FIELD_SLICE_MS,
   isRothkoFieldTheme,
   parseCssColor,
   fieldContentKey,
   fieldBucket,
-  fieldDpr,
   worstCoatContrast,
   fitGamutToInks,
   createFieldPlanner,

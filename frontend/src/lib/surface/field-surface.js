@@ -1,19 +1,15 @@
-// Production wiring for the Rothko field (`rothko_field`): a content-addressed,
-// theme-gamut-fitted surface painted behind an element from ONE shared WebGL2
-// context, with a static SVG-mask fallback. Pure ES module (no Svelte, no Node
-// built-ins); the DOM and the renderer factory are injected so the whole policy
-// is testable under `node --test`.
+// The Rothko field on the landing page: a content-addressed field painted behind an element, or masking a
+// picture (docs/design/rothko-field-visual-surface-2026-12-21.md). The coats are plain SVG paths, the same ones
+// the Exact app draws: no GPU context, no filter, no canvas. Pure ES module; the DOM is injected so the whole
+// policy is testable under `node --test`.
 //
-// Rules this module keeps (docs/design/rothko-field-visual-surface-2026-12-21.md):
-//   - one shared WebGL2 context for the page, never one per card;
-//   - NO requestAnimationFrame anywhere: a field is painted on demand when its
-//     content, size bucket or theme changes, so an idle page costs 0 frames;
-//   - painting is deferred while the document is hidden or `data-idle` is set,
-//     and flushed when the page wakes;
-//   - `prefers-reduced-motion` and a missing WebGL2 both take the static SVG tier;
+// Rules this module keeps:
+//   - NO requestAnimationFrame anywhere: a field is painted when its content, size or theme changes, so an idle page costs 0 frames;
+//   - painting is deferred while the document is hidden or `data-idle` is set, and flushed when the page wakes;
+//   - nothing moves, so reduced motion needs no other tier;
 //   - only the Rothko themes carry fields; every other theme is left alone.
 
-import { rothkoFieldParams } from './digest.js';
+import { sha256Hex } from './digest.js';
 import {
   ROTHKO_GAMUT_PRESETS,
   contrastRatio,
@@ -23,11 +19,11 @@ import {
 } from './color.js';
 import {
   createFieldCache,
-  generateRothkoMaskSVG,
   makeFieldCacheKey,
   quantizeFieldDimension,
+  rothkoGround,
+  rothkoMask,
 } from './geometry.js';
-import { createRothkoWebGLRenderer } from './webgl.js';
 
 /** Theme id -> gamut preset. Only these themes carry Rothko fields. */
 export const ROTHKO_FIELD_THEMES = Object.freeze({
@@ -42,14 +38,10 @@ export const FIELD_INK_TOKENS = Object.freeze(['--choir-fg', '--choir-muted', '-
 export const FIELD_MIN_CONTRAST = 4.5;
 
 /**
- * Conservative worst-case post-coat sRGB channel modulation from `webgl.js`:
- * `srgb * (1 + grain * uGrainStrength * edgeToothBoost)` with |grain| <= 1,
- * default uGrainStrength = 0.085, edgeToothBoost <= 1.65 (~0.14025), plus 8-bit rounding margin.
+ * How far a coat may be from the pixel it paints, as a share of each sRGB channel: two coats of one family
+ * laid over each other, and rounding. The contrast fit keeps this margin on both sides.
  */
-export const FIELD_MAX_GRAIN_SHIFT = 0.15;
-
-/** Largest backing store for one field (device pixels). Soft pigment needs no more. */
-export const FIELD_MAX_PIXELS = 1_000_000;
+export const FIELD_MAX_SHIFT = 0.15;
 
 /** Paint at most this long before yielding to the event loop (milliseconds). */
 export const FIELD_SLICE_MS = 8;
@@ -77,22 +69,8 @@ export function fieldContentKey({ kind = 'surface', id = '', revision = '', prom
   return `rothko_field|${kind}|${id}|${revision}|${prompt}`;
 }
 
-/** 4 px buckets under 96 px (buttons, chips), 8 px above (cards, frames). */
 export function fieldBucket(width, height) {
-  const step = Math.min(width, height) < 96 ? 2 : 8;
-  return {
-    step,
-    width: quantizeFieldDimension(width, step),
-    height: quantizeFieldDimension(height, step),
-  };
-}
-
-/** Device-pixel ratio that keeps the backing store within FIELD_MAX_PIXELS unconditionally. */
-export function fieldDpr(width, height, requestedDpr = 1, maxDpr = 2, maxPixels = FIELD_MAX_PIXELS) {
-  const wanted = Math.min(maxDpr, Math.max(0.5, Number.isFinite(requestedDpr) ? requestedDpr : 1));
-  const area = Math.max(1, width * height);
-  const cap = Math.sqrt(maxPixels / area);
-  return Math.min(wanted, cap);
+  return { width: quantizeFieldDimension(width), height: quantizeFieldDimension(height) };
 }
 
 function scaleRgb01(rgb, factor) {
@@ -104,15 +82,13 @@ function scaleRgb01(rgb, factor) {
 }
 
 /**
- * Worst contrast across every coat AND its worst-case WebGL grain-modulated
- * sRGB endpoints (`1 ± maxGrainShift`) against every ink. Because WCAG contrast
- * is monotonic in luminance, bounding both shaded endpoints guarantees every
- * rendered WebGL pixel clears `minRatio`.
+ * Worst contrast of every coat, and of every coat shifted by `maxShift` either way, against every ink. WCAG
+ * contrast is monotonic in luminance, so bounding both ends bounds every pixel between them.
  */
-export function worstCoatContrast(gamut, inks, maxGrainShift = FIELD_MAX_GRAIN_SHIFT) {
+export function worstCoatContrast(gamut, inks, maxShift = FIELD_MAX_SHIFT) {
   let worst = Infinity;
-  const lo = 1 - maxGrainShift;
-  const hi = 1 + maxGrainShift;
+  const lo = 1 - maxShift;
+  const hi = 1 + maxShift;
   for (const ink of inks) {
     for (const coat of gamut.coats) {
       worst = Math.min(
@@ -128,7 +104,7 @@ export function worstCoatContrast(gamut, inks, maxGrainShift = FIELD_MAX_GRAIN_S
 
 /**
  * Deterministic gamut for (content, theme): the theme preset, shifted in
- * lightness (away from the ink) until every grain-modulated coat clears
+ * lightness (away from the ink) until every coat clears
  * `minRatio` against every ink the surface carries. Returns the gamut plus the fit it needed.
  */
 export function fitGamutToInks(contentDigest, presetName, inks, minRatio = FIELD_MIN_CONTRAST) {
@@ -177,66 +153,65 @@ export function fitGamutToInks(contentDigest, presetName, inks, minRatio = FIELD
   return { gamut, spec, steps, worst };
 }
 
+/** One field as SVG: `colors` maps a coat's role to a CSS colour. It is `ground.bleed` larger than its box on every side. */
+export function fieldSvg(ground, colors) {
+  const paths = ground.coats
+    .map((c) => `<path style="fill:${colors[c.role]}" opacity="${c.opacity}" d="${c.d}"/>`)
+    .join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ground.fullWidth} ${ground.fullHeight}" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>`;
+}
+
+/** The one action of the page: its body is the theme's accent, which its label is made for. */
+const ACCENT_COLORS = Object.freeze({
+  body: 'var(--rf-accent, var(--choir-accent))',
+  halo: 'var(--rf-accent, var(--choir-accent))',
+  undercoat: 'color-mix(in srgb, var(--choir-accent) 60%, var(--choir-bg))',
+});
+
 /**
- * Deterministic field plan: params, gamut and SVG mask for
- * (content, size bucket, theme, inks). Cached in a bounded LRU.
+ * Deterministic field plan for (content, size bucket, theme, inks, tone, mode). Cached in a bounded LRU.
  */
 export function createFieldPlanner({ maxEntries = 192 } = {}) {
   const cache = createFieldCache({ maxEntries });
-  function plan({ content, width, height, themeId, inks = [], shape = 'rect', featherPx, irregularity = 0.5, needMask = true }) {
+  function plan({ content, width, height, themeId, inks = [], tone = 'field', mode = 'plate' }) {
     const preset = ROTHKO_FIELD_THEMES[themeId];
     if (!preset) return null;
     const bucket = fieldBucket(width, height);
     const inkKey = inks.map((c) => [c.r, c.g, c.b].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')).join('.');
-    const optKey = `${shape}|${featherPx ?? ''}|${irregularity}|${needMask ? 'm' : 'g'}`;
-    const key = `${themeId}|${inkKey}|${optKey}|${makeFieldCacheKey(String(content), bucket.width, bucket.height, preset, bucket.step)}`;
+    const key = `${themeId}|${inkKey}|${tone}|${mode}|${makeFieldCacheKey(String(content), bucket.width, bucket.height, preset)}`;
     return cache.getOrCompute(key, () => {
-      const spec = rothkoFieldParams(content, {
-        width: bucket.width,
-        height: bucket.height,
-        shape,
-        irregularity,
-        ...(Number.isFinite(featherPx) ? { featherPx } : {}),
-      });
-      const fit = fitGamutToInks(spec.digest, preset, inks);
-      const mask = needMask ? generateRothkoMaskSVG(spec) : null;
-      return { key, bucket, spec, gamut: fit.gamut, fit, mask, themeId };
+      const digest = sha256Hex(String(content));
+      if (mode === 'mask') return { key, bucket, digest, mask: rothkoMask(String(content), bucket.width, bucket.height) };
+      const ground = rothkoGround(String(content), bucket.width, bucket.height);
+      if (tone === 'accent') return { key, bucket, digest, ground, svg: fieldSvg(ground, ACCENT_COLORS) };
+      const fit = fitGamutToInks(digest, preset, inks);
+      const { undercoat, halo, body } = fit.gamut;
+      return { key, bucket, digest, ground, gamut: fit.gamut, fit, svg: fieldSvg(ground, { undercoat: undercoat.hex, halo: halo.hex, body: body.hex }) };
     });
   }
   return { plan, cache };
 }
 
-function coatGradient(gamut) {
-  const [under, body, halo, band] = gamut.coats;
-  return `linear-gradient(180deg, ${halo.css} 0%, ${body.css} 22%, ${band.css} 52%, ${body.css} 78%, ${under.css} 100%)`;
-}
-
 /**
  * The page-wide field surface manager. `env` injects the DOM so tests can run it
- * in Node: { document, window, createRenderer }. `register(node, options)` paints
+ * in Node: { document, window }. `register(node, options)` paints
  * a plate behind `node` and returns { update, destroy }.
  */
 export function createFieldSurfaceManager(env = {}) {
   const doc = env.document ?? (typeof document !== 'undefined' ? document : null);
   const win = env.window ?? (typeof window !== 'undefined' ? window : null);
-  const createRenderer = env.createRenderer ?? ((canvas) => createRothkoWebGLRenderer(canvas, { maxDpr: 2, preserveDrawingBuffer: true }));
   const schedule = env.schedule ?? ((fn) => setTimeout(fn, 0));
   const now = env.now ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
   const planner = createFieldPlanner();
 
   const entries = new Set();
   const dirty = new Set();
-  let renderer = null;
-  let rendererTried = false;
-  let sharedCanvas = null;
   let flushScheduled = false;
   let started = false;
   const observers = [];
   const stats = {
-    contexts: 0,
     paints: 0,
-    webglPaints: 0,
-    svgPaints: 0,
+    platePaints: 0,
     maskPaints: 0,
     deferred: 0,
     rafFrames: 0, // by construction: this module never requests an animation frame
@@ -247,20 +222,6 @@ export function createFieldSurfaceManager(env = {}) {
   const themeId = () => root()?.getAttribute?.('data-theme-id') ?? root()?.dataset?.themeId ?? '';
   const isIdle = () => !!root()?.hasAttribute?.('data-idle');
   const isHidden = () => !!doc?.hidden;
-  const reducedMotion = () => !!win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-
-  function sharedRenderer() {
-    if (rendererTried) return renderer;
-    rendererTried = true;
-    try {
-      sharedCanvas = doc.createElement('canvas');
-      renderer = createRenderer(sharedCanvas) || null;
-      if (renderer) stats.contexts = 1;
-    } catch (_err) {
-      renderer = null;
-    }
-    return renderer;
-  }
 
   function readInks(node) {
     const cs = win?.getComputedStyle?.(node);
@@ -283,8 +244,6 @@ export function createFieldSurfaceManager(env = {}) {
     if (entry.plate) {
       entry.plate.remove?.();
       entry.plate = null;
-      entry.canvas = null;
-      entry.svg = null;
       entry.node.removeAttribute?.('data-rothko-field');
       entry.node.removeAttribute?.('data-rothko-field-digest');
       entry.node.classList?.remove('rf-host');
@@ -316,7 +275,7 @@ export function createFieldSurfaceManager(env = {}) {
 
   function paintMask(entry, planned, n) {
     entry.masked = n;
-    const uri = planned.mask.cssMaskImage;
+    const uri = planned.mask;
     n.style.setProperty('mask-image', uri);
     n.style.setProperty('-webkit-mask-image', uri);
     n.style.setProperty('mask-size', '100% 100%');
@@ -324,57 +283,18 @@ export function createFieldSurfaceManager(env = {}) {
     n.style.setProperty('mask-repeat', 'no-repeat');
     n.style.setProperty('-webkit-mask-repeat', 'no-repeat');
     n.setAttribute('data-rothko-field', 'mask');
-    n.setAttribute('data-rothko-field-digest', planned.spec.digest.slice(0, 12));
+    n.setAttribute('data-rothko-field-digest', planned.digest.slice(0, 12));
     stats.maskPaints += 1;
   }
 
-  function paintSvg(entry, planned) {
+  function paintPlate(entry, planned) {
     const plate = ensurePlate(entry);
-    if (entry.canvas) {
-      entry.canvas.remove?.();
-      entry.canvas = null;
-    }
-    if (!entry.svg) {
-      entry.svg = doc.createElement('span');
-      entry.svg.className = 'rf-svg';
-      plate.appendChild(entry.svg);
-    }
-    const mask = planned.mask.cssMaskImage;
-    const s = entry.svg.style;
-    s.setProperty('background-image', coatGradient(planned.gamut));
-    s.setProperty('mask-image', mask);
-    s.setProperty('-webkit-mask-image', mask);
-    s.setProperty('mask-size', '100% 100%');
-    s.setProperty('-webkit-mask-size', '100% 100%');
-    entry.node.setAttribute('data-rothko-field', 'svg');
-    stats.svgPaints += 1;
-  }
-
-  function paintWebgl(entry, planned, r) {
-    const { bucket } = planned;
-    const dpr = fieldDpr(bucket.width, bucket.height, win?.devicePixelRatio ?? 1, r.maxDpr ?? 2);
-    const result = r.render(planned.spec, planned.gamut, { width: bucket.width, height: bucket.height, dpr });
-    if (!result) return false;
-    const plate = ensurePlate(entry);
-    if (entry.svg) {
-      entry.svg.remove?.();
-      entry.svg = null;
-    }
-    if (!entry.canvas) {
-      entry.canvas = doc.createElement('canvas');
-      entry.canvas.className = 'rf-canvas';
-      plate.appendChild(entry.canvas);
-    }
-    const c = entry.canvas;
-    if (c.width !== result.pixelWidth) c.width = result.pixelWidth;
-    if (c.height !== result.pixelHeight) c.height = result.pixelHeight;
-    const ctx = c.getContext('2d');
-    if (!ctx) return false;
-    ctx.clearRect(0, 0, c.width, c.height);
-    ctx.drawImage(sharedCanvas, 0, 0);
-    entry.node.setAttribute('data-rothko-field', 'webgl');
-    stats.webglPaints += 1;
-    return true;
+    const { bleed } = planned.ground;
+    plate.style.setProperty('inset', `${-bleed}px`);
+    plate.innerHTML = planned.svg;
+    entry.node.setAttribute('data-rothko-field', 'plate');
+    entry.node.setAttribute('data-rothko-field-digest', planned.digest.slice(0, 12));
+    stats.platePaints += 1;
   }
 
   function paintEntry(entry) {
@@ -414,17 +334,15 @@ export function createFieldSurfaceManager(env = {}) {
     const width = Math.round(rect?.width ?? 0);
     const height = Math.round(rect?.height ?? 0);
     if (width < 8 || height < 8) return; // not laid out yet; the ResizeObserver will ask again
-    const inks = options.mode === 'mask' ? [] : readInks(node);
+    const inks = options.mode === 'mask' || options.tone === 'accent' ? [] : readInks(node);
     const planned = planner.plan({
       content: options.content,
       width,
       height,
       themeId: theme,
       inks,
-      shape: options.shape,
-      featherPx: options.featherPx,
-      irregularity: options.irregularity,
-      needMask: true,
+      tone: options.tone,
+      mode: options.mode,
     });
     if (!planned) return;
     const paintKey = `${planned.key}|${options.mode}`;
@@ -433,9 +351,7 @@ export function createFieldSurfaceManager(env = {}) {
       paintMask(entry, planned, target);
     } else {
       node.classList?.add('rf-host');
-      node.setAttribute('data-rothko-field-digest', planned.spec.digest.slice(0, 12));
-      const r = reducedMotion() ? null : sharedRenderer();
-      if (!(r && paintWebgl(entry, planned, r))) paintSvg(entry, planned);
+      paintPlate(entry, planned);
     }
     entry.paintedKey = paintKey;
     stats.paints += 1;
@@ -494,21 +410,14 @@ export function createFieldSurfaceManager(env = {}) {
       mo.observe(root(), { attributes: true, attributeFilter: ['data-theme-id', 'data-idle'] });
       observers.push(() => mo.disconnect());
     }
-    const mql = win?.matchMedia?.('(prefers-reduced-motion: reduce)');
-    if (mql?.addEventListener) {
-      mql.addEventListener('change', repaintAll);
-      observers.push(() => mql.removeEventListener('change', repaintAll));
-    }
   }
 
   function register(node, options = {}) {
     start();
     const entry = {
       node,
-      options: { mode: 'plate', shape: 'rect', irregularity: 0.5, ...options },
+      options: { mode: 'plate', tone: 'field', ...options },
       plate: null,
-      canvas: null,
-      svg: null,
       paintedKey: '',
       masked: null,
       observed: null,
@@ -544,10 +453,6 @@ export function createFieldSurfaceManager(env = {}) {
     }
     entries.clear();
     dirty.clear();
-    renderer?.dispose?.();
-    renderer = null;
-    sharedCanvas = null;
-    rendererTried = false;
     flushScheduled = false;
     started = false;
   }
@@ -572,10 +477,10 @@ export function getFieldSurfaceManager() {
 }
 
 /**
- * Svelte action: `use:rothkoField={{ content, mode, shape, featherPx }}`.
- * `mode: 'plate'` (default) paints the field behind the element; `mode: 'mask'`
+ * Svelte action: `use:rothkoField={{ content, mode, tone }}`.
+ * `mode: 'plate'` (default) paints the field behind the element (`tone: 'accent'` for the one action); `mode: 'mask'`
  * masks the element (or, with `target`, its first descendant matching that
- * selector: an image figure inside a card) by the field's alpha.
+ * selector: an image figure inside a card) by the field's contour.
  */
 export function rothkoField(node, options) {
   if (typeof document === 'undefined') return {};

@@ -4,6 +4,7 @@
 // A clip's "Keep listening" and "Open episode" are the on-air stage's own header actions (radio.contract: player-keep, queue-open-episode).
 use Theme from "@choir/autoradio"
 use QueueInfo from "./queue-types.contract"
+use Ground from "./ground.contract"
 
 // The scrubber of remote audio, under the player's title: elapsed, the track, remaining. Dragged like the speed slider (the move is relative,
 // the position is sent when the finger lifts). The track is the width less 120 (`scrubMove` in members-queue.contract).
@@ -41,11 +42,11 @@ component BarWebLayer
     inBrowser: bool
   view
     column testId="bar-web" position="absolute" left=0 right=0 top=0 bottom=`calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + ${ctlClear}px)` z-index=8
-      background-color=th.paper box-shadow=th.shadow2 border-bottom-left-radius=th.radiusCard border-bottom-right-radius=th.radiusCard overflow="hidden"
       padding-top="env(safe-area-inset-top)" box-sizing="border-box"
       animation=(th.reducedMotion ? "none" : `barWebGrow ${th.motionEnterMs * 2}ms ease-out both`)
+      Ground(seed=qv.webUrl, tone="paper")
       if inBrowser
-        row testId="bar-web-toolbar" width="100%" height=44 align-items="center" gap=8 padding="0px 10px" box-sizing="border-box" background-color=th.paper2
+        row testId="bar-web-toolbar" width="100%" height=44 align-items="center" gap=8 padding="0px 16px" box-sizing="border-box"
           text (qv.webHost != "" ? qv.webHost : qv.webUrl) flex=1 min-width=0 line-clamp=1 font-family=th.fontLabel font-size="-exact-footnote" color=th.muted aria-label=qv.webUrl
           button press=openWebTab(qv.webUrl) testId="bar-web-open-external" appearance="none" height=44 aria-label="Open in new tab"
             text "Open in new tab" font-family=th.fontAction font-size="-exact-caption1" font-weight=600 color=th.accent

@@ -1,25 +1,8 @@
-// The paint of an expanding Rothko transclusion field (design 2026-12-23, sections 4.4-4.5).
-// `fieldPaint(identity, content, theme)` in rothko-field.ts answers it on every host: aspect-matched organic
-// closed Catmull-Rom paths for the State 1 preview (640x220) and State 2 expanded field (720x900), unique SVG
-// <defs> ids, bristle-drag turbulence/displacement/blur parameters, four same-tone OKLCH coat hexes and wash focal points.
+// The colour of an expanding Rothko transclusion field or a dock button: `fieldPaint(identity, content, theme)` in rothko-field.ts answers it on every host.
+// Four same-tone OKLCH coats and the seed of the contour, which `FieldGround` (ground.contract) asks for at its own size.
 shape FieldPaint
-  path: string
-  tallPath: string
-  underPath: string
-  tallUnderPath: string
-  filterId: string
-  haloFilterId: string
-  washId: string
-  bloomId: string
-  seed: number
-  dispScale: number
-  blur: number
-  haloBlur: number
+  seed: string
   undercoat: string
   body: string
   halo: string
   band: string
-  washCx: string
-  washCy: string
-  bloomCx: string
-  bloomCy: string

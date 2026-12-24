@@ -1,6 +1,6 @@
 // Production wiring of the Rothko field (frontend/src/lib/surface/field-surface.js):
-// content-addressed plans, WCAG-fitted theme gamuts, the one shared WebGL2
-// context, the static SVG tier, and the zero-idle-frame rule. The DOM is a small
+// content-addressed plans, WCAG-fitted theme gamuts, plain SVG plates with no GPU
+// context, and the zero-idle-frame rule. The DOM is a small
 // fake so the policy runs under `node --test` with no browser.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -14,7 +14,6 @@ import {
   createFieldSurfaceManager,
   fieldBucket,
   fieldContentKey,
-  fieldDpr,
   fitGamutToInks,
   isRothkoFieldTheme,
   parseCssColor,
@@ -44,8 +43,6 @@ const THEMES = {
 };
 
 // ---- fake DOM -------------------------------------------------------------
-
-const drawCount = { n: 0 };
 
 function fakeNode(tag = 'div') {
   const node = {
@@ -77,18 +74,17 @@ function fakeNode(tag = 'div') {
     get firstChild() { return this.children[0] ?? null; },
     getBoundingClientRect() { return this.rect; },
     querySelector(sel) { return sel === '.ap-figure-link' ? this.figure ?? null : null; },
-    getContext() { return { clearRect() {}, drawImage() { drawCount.n += 1; } }; },
+    getContext() { throw new Error('a field must not ask for a canvas context'); },
   };
   return node;
 }
 
-function fakeEnv({ themeId = 'rothko', reduced = false, webgl = true } = {}) {
+function fakeEnv({ themeId = 'rothko' } = {}) {
   const queue = [];
-  const rendererCalls = { created: 0, renders: 0 };
   const rafCalls = { n: 0 };
   const root = fakeNode('html');
   root.setAttribute('data-theme-id', themeId);
-  const listeners = { docAdd: 0, docRemove: 0, mqlAdd: 0, mqlRemove: 0, moDisconnect: 0, rendererDispose: 0, roObserved: [], roUnobserved: [], roDisconnect: 0 };
+  const listeners = { docAdd: 0, docRemove: 0, moDisconnect: 0, roObserved: [], roUnobserved: [], roDisconnect: 0 };
   const documentFake = {
     documentElement: root,
     hidden: false,
@@ -99,11 +95,6 @@ function fakeEnv({ themeId = 'rothko', reduced = false, webgl = true } = {}) {
   const inkValues = { ...(THEME_CSS_INKS[themeId] || THEME_CSS_INKS.rothko) };
   const windowFake = {
     devicePixelRatio: 2,
-    matchMedia: () => ({
-      matches: reduced,
-      addEventListener() { listeners.mqlAdd += 1; },
-      removeEventListener() { listeners.mqlRemove += 1; },
-    }),
     MutationObserver: class {
       observe() {}
       disconnect() { listeners.moDisconnect += 1; }
@@ -117,29 +108,14 @@ function fakeEnv({ themeId = 'rothko', reduced = false, webgl = true } = {}) {
     requestAnimationFrame: () => { rafCalls.n += 1; return 0; },
   };
   const env = {
-    draws: 0,
     root,
     queue,
-    rendererCalls,
     rafCalls,
     inkValues,
     listeners,
     document: documentFake,
     window: windowFake,
     schedule: (fn) => queue.push(fn),
-    createRenderer: webgl
-      ? () => {
-          rendererCalls.created += 1;
-          return {
-            maxDpr: 2,
-            render: (_spec, _gamut, o) => {
-              rendererCalls.renders += 1;
-              return { pixelWidth: Math.round(o.width * o.dpr), pixelHeight: Math.round(o.height * o.dpr) };
-            },
-            dispose() { listeners.rendererDispose += 1; },
-          };
-        }
-      : () => null,
     drain() {
       while (queue.length) queue.shift()();
     },
@@ -165,15 +141,9 @@ test('content keys are deterministic and distinguish story, revision and prompt'
   assert.notEqual(a, fieldContentKey({ kind: 'edition', prompt: 'iran' }));
 });
 
-test('size buckets: 2px under 96px, 8px above; DPR respects the pixel ceiling', () => {
-  assert.deepEqual(fieldBucket(101, 37), { step: 2, width: 102, height: 38 });
-  assert.deepEqual(fieldBucket(393, 200), { step: 8, width: 392, height: 200 });
-  assert.equal(fieldDpr(300, 200, 2), 2);
-  const big = fieldDpr(1240, 700, 2);
-  assert.ok(big < 2 && big * big * 1240 * 700 <= 1_000_000 + 1, `big dpr ${big}`);
-  const huge = fieldDpr(3000, 2000, 2);
-  assert.ok(huge * huge * 3000 * 2000 <= 1_000_000 + 1, `huge dpr ${huge} exceeds 1 Mpx cap`);
-  assert.ok(fieldDpr(100, 100, 5) <= 2);
+test('a box is rounded up to 4px at every size, so the body never falls short of it', () => {
+  assert.deepEqual(fieldBucket(101, 37), { width: 104, height: 40 });
+  assert.deepEqual(fieldBucket(393, 200), { width: 396, height: 200 });
 });
 
 test('parseCssColor reads hex and rgb()', () => {
@@ -185,14 +155,14 @@ test('parseCssColor reads hex and rgb()', () => {
   assert.equal(FIELD_INK_TOKENS.length, 4);
 });
 
-test('every rendered grain-modulated coat clears WCAG AA against fg, muted, subtle and accent in both Rothko themes', () => {
+test('every coat, shifted as far as overlap and rounding can take it, clears WCAG AA against fg, muted, subtle and accent in both Rothko themes', () => {
   for (const [themeId, inks] of Object.entries(THEMES)) {
     for (let i = 0; i < 400; i += 1) {
       const fit = fitGamutToInks(`probe-${themeId}-${i}`, ROTHKO_FIELD_THEMES[themeId], inks);
       const worst = worstCoatContrast(fit.gamut, inks);
       assert.ok(worst >= FIELD_MIN_CONTRAST, `${themeId} #${i}: worst shaded ${worst.toFixed(3)} after ${fit.steps} steps`);
       assert.ok(fit.gamut.coats.every((c) => Object.values(c.rgb01).every((v) => v >= 0 && v <= 1)));
-      // Also verify 8-bit rounded grain-modulated pixels at +-14.025% (uGrainStrength=0.085 * edgeToothBoost=1.65)
+      // and as 8-bit pixels at the ends of the shift
       for (const coat of fit.gamut.coats) {
         for (const mult of [1 - 0.14025, 1, 1 + 0.14025]) {
           const shaded = {
@@ -218,19 +188,21 @@ test('the planner is deterministic, content-addressed and cached', () => {
   assert.equal(a, b, 'second plan is a cache hit');
   assert.equal(planner.cache.stats.hits, 1);
   const c = planner.plan({ ...args, content: fieldContentKey({ kind: 'story', id: 'p', revision: 2 }) });
-  assert.notEqual(a.spec.digest, c.spec.digest);
-  assert.equal(a.bucket.width, 304);
-  assert.match(a.mask.dataUri, /^data:image\/svg\+xml/);
+  assert.notEqual(a.digest, c.digest);
+  assert.equal(a.bucket.width, 300);
+  assert.match(a.svg, /^<svg [^>]*viewBox/);
+  assert.equal((a.svg.match(/<path /g) ?? []).length, a.ground.coats.length);
+  assert.match(planner.plan({ ...args, mode: 'mask' }).mask, /^url\("data:image\/svg\+xml/);
   assert.equal(planner.plan({ ...args, themeId: 'london-salmon' }), null);
   // The same content in the other theme is a different, still-fitted field.
   const day = planner.plan({ ...args, themeId: 'rothko-daylight', inks: THEMES['rothko-daylight'] });
-  assert.equal(day.spec.digest, a.spec.digest);
+  assert.equal(day.digest, a.digest);
   assert.notEqual(day.gamut.body.hex, a.gamut.body.hex);
 });
 
 // ---- manager --------------------------------------------------------------
 
-test('one shared WebGL2 context serves many fields; no animation frames are requested', () => {
+test('many fields paint once each, as SVG, with no canvas and no animation frame', () => {
   const env = fakeEnv();
   const mgr = createFieldSurfaceManager(env);
   const handles = [];
@@ -239,25 +211,23 @@ test('one shared WebGL2 context serves many fields; no animation frames are requ
     handles.push({ node, h: mgr.register(node, { content: fieldContentKey({ kind: 'card', id: String(i) }) }) });
   }
   env.drain();
-  assert.equal(env.rendererCalls.created, 1, 'exactly one shared renderer');
-  assert.equal(env.rendererCalls.renders, 30);
-  assert.equal(mgr.stats.contexts, 1);
-  assert.equal(mgr.stats.webglPaints, 30);
-  assert.equal(drawCount.n, 30, 'each plate copies the shared canvas once');
+  assert.equal(mgr.stats.platePaints, 30);
   assert.equal(mgr.stats.rafFrames, 0);
   assert.equal(env.rafCalls.n, 0, 'requestAnimationFrame never called');
   for (const { node } of handles) {
-    assert.equal(node.getAttribute('data-rothko-field'), 'webgl');
+    assert.equal(node.getAttribute('data-rothko-field'), 'plate');
     assert.ok(node.classList.set.has('rf-host'));
     assert.equal(node.firstChild.className, 'rf-plate');
+    assert.match(node.firstChild.innerHTML, /^<svg /);
+    assert.match(node.firstChild.style.props.get('inset'), /^-\d+px$/, 'the rim lies outside the box');
   }
   // Painting again with nothing changed costs nothing.
-  const before = env.rendererCalls.renders;
+  const before = mgr.stats.platePaints;
   mgr.repaintAll();
   env.drain();
-  assert.equal(env.rendererCalls.renders, before + 30, 'a theme change repaints once');
+  assert.equal(mgr.stats.platePaints, before + 30, 'a theme change repaints once');
   env.drain();
-  assert.equal(env.rendererCalls.renders, before + 30, 'and then stays still');
+  assert.equal(mgr.stats.platePaints, before + 30, 'and then stays still');
   assert.equal(env.queue.length, 0);
   mgr.dispose();
 });
@@ -270,10 +240,10 @@ test('an unchanged update does not repaint; a changed one does', () => {
   env.drain();
   h.update({ content: 'a' });
   env.drain();
-  assert.equal(env.rendererCalls.renders, 1);
+  assert.equal(mgr.stats.platePaints, 1);
   h.update({ content: 'b' });
   env.drain();
-  assert.equal(env.rendererCalls.renders, 2);
+  assert.equal(mgr.stats.platePaints, 2);
   h.destroy();
   assert.equal(node.firstChild, null, 'plate removed on destroy');
   assert.equal(node.getAttribute('data-rothko-field'), null);
@@ -286,46 +256,28 @@ test('hidden or idle documents paint nothing until they wake (0 frames while idl
   env.document.hidden = true;
   mgr.register(node, { content: 'x' });
   env.drain();
-  assert.equal(env.rendererCalls.renders, 0);
-  assert.equal(env.rendererCalls.created, 0, 'no context is even created while hidden');
+  assert.equal(mgr.stats.platePaints, 0);
   env.document.hidden = false;
   env.root.setAttribute('data-idle', '');
   mgr.repaintAll();
   env.drain();
-  assert.equal(env.rendererCalls.renders, 0, 'data-idle defers painting');
+  assert.equal(mgr.stats.platePaints, 0, 'data-idle defers painting');
   env.root.removeAttribute('data-idle');
   mgr.repaintAll();
   env.drain();
-  assert.equal(env.rendererCalls.renders, 1);
+  assert.equal(mgr.stats.platePaints, 1);
   assert.equal(env.rafCalls.n, 0);
 });
 
-test('prefers-reduced-motion and a missing WebGL2 take the static SVG tier', () => {
-  for (const opts of [{ reduced: true }, { webgl: false }]) {
-    const env = fakeEnv(opts);
-    const mgr = createFieldSurfaceManager(env);
-    const node = fakeNode();
-    mgr.register(node, { content: 'static' });
-    env.drain();
-    assert.equal(node.getAttribute('data-rothko-field'), 'svg');
-    assert.equal(env.rendererCalls.renders, 0);
-    const svg = node.firstChild.children[0];
-    assert.match(svg.style.props.get('mask-image'), /^url\("data:image\/svg\+xml/);
-    assert.match(svg.style.props.get('background-image'), /^linear-gradient\(/);
-    assert.equal(mgr.stats.svgPaints, 1);
-  }
-});
-
-test('mask mode masks the element by the field and needs no GPU context', () => {
+test('mask mode masks the element by the field and adds no plate', () => {
   const env = fakeEnv();
   const mgr = createFieldSurfaceManager(env);
   const node = fakeNode('a');
   node.rect = { width: 300, height: 169 };
-  mgr.register(node, { content: fieldContentKey({ kind: 'figure', id: 'p', revision: 2 }), mode: 'mask', featherPx: 4 });
+  mgr.register(node, { content: fieldContentKey({ kind: 'figure', id: 'p', revision: 2 }), mode: 'mask' });
   env.drain();
   assert.equal(node.getAttribute('data-rothko-field'), 'mask');
   assert.match(node.style.props.get('mask-image'), /^url\("data:image\/svg\+xml/);
-  assert.equal(env.rendererCalls.created, 0);
   assert.equal(node.firstChild, null, 'no plate for a mask');
 });
 
@@ -336,7 +288,7 @@ test('mask mode with a target masks the artwork inside a card, and a story witho
   const link = fakeNode('a');
   link.rect = { width: 280, height: 158 };
   card.figure = link;
-  const opts = { content: fieldContentKey({ kind: 'figure', id: 'p', revision: 1 }), mode: 'mask', target: '.ap-figure-link', featherPx: 4 };
+  const opts = { content: fieldContentKey({ kind: 'figure', id: 'p', revision: 1 }), mode: 'mask', target: '.ap-figure-link' };
   mgr.register(card, opts);
   env.drain();
   assert.equal(link.getAttribute('data-rothko-field'), 'mask');
@@ -346,7 +298,6 @@ test('mask mode with a target masks the artwork inside a card, and a story witho
   mgr.register(bare, opts);
   env.drain();
   assert.equal(bare.getAttribute('data-rothko-field'), null);
-  assert.equal(env.rendererCalls.created, 0);
 });
 
 test('other themes are left alone and a theme switch clears the plates', () => {
@@ -356,11 +307,10 @@ test('other themes are left alone and a theme switch clears the plates', () => {
   mgr.register(node, { content: 'x' });
   env.drain();
   assert.equal(node.getAttribute('data-rothko-field'), null);
-  assert.equal(env.rendererCalls.created, 0);
   env.root.setAttribute('data-theme-id', 'rothko');
   mgr.repaintAll();
   env.drain();
-  assert.equal(node.getAttribute('data-rothko-field'), 'webgl');
+  assert.equal(node.getAttribute('data-rothko-field'), 'plate');
   env.root.setAttribute('data-theme-id', 'london-salmon');
   mgr.repaintAll();
   env.drain();
@@ -375,10 +325,10 @@ test('un-laid-out nodes wait for a size instead of painting a degenerate field',
   node.rect = { width: 0, height: 0 };
   mgr.register(node, { content: 'x' });
   env.drain();
-  assert.equal(env.rendererCalls.renders, 0);
+  assert.equal(mgr.stats.platePaints, 0);
 });
 
-test('destroying the last field auto-disposes global listeners, observers and WebGL context', () => {
+test('destroying the last field auto-disposes global listeners and observers', () => {
   const env = fakeEnv();
   const mgr = createFieldSurfaceManager(env);
   const n1 = fakeNode();
@@ -387,14 +337,11 @@ test('destroying the last field auto-disposes global listeners, observers and We
   const h2 = mgr.register(n2, { content: 'b' });
   env.drain();
   assert.equal(env.listeners.docAdd, 1);
-  assert.equal(env.listeners.mqlAdd, 1);
   h1.destroy();
   assert.equal(env.listeners.docRemove, 0, 'still active while one entry remains');
   h2.destroy();
   assert.equal(env.listeners.docRemove, 1, 'visibilitychange removed when last entry unmounts');
-  assert.equal(env.listeners.mqlRemove, 1, 'reduced-motion listener removed');
   assert.equal(env.listeners.moDisconnect, 1, 'MutationObserver disconnected');
-  assert.equal(env.listeners.rendererDispose, 1, 'shared WebGL renderer disposed');
 });
 
 test('mask mode clear does not strip co-located plate host attributes and mode switch cleans mask CSS', () => {
@@ -404,10 +351,10 @@ test('mask mode clear does not strip co-located plate host attributes and mode s
   const plateHandle = mgr.register(card, { content: 'plate-card', mode: 'plate' });
   const emptyMaskHandle = mgr.register(card, { content: 'fig-card', mode: 'mask', target: '.ap-figure-link' });
   env.drain();
-  assert.equal(card.getAttribute('data-rothko-field'), 'webgl');
+  assert.equal(card.getAttribute('data-rothko-field'), 'plate');
   // Destroying the unmasked artwork action must leave the co-located plate intact.
   emptyMaskHandle.destroy();
-  assert.equal(card.getAttribute('data-rothko-field'), 'webgl');
+  assert.equal(card.getAttribute('data-rothko-field'), 'plate');
   assert.ok(card.classList.set.has('rf-host'));
   plateHandle.destroy();
 
@@ -419,7 +366,7 @@ test('mask mode clear does not strip co-located plate host attributes and mode s
   h.update({ mode: 'plate' });
   env.drain();
   assert.equal(imgBox.style.props.get('mask-image'), undefined);
-  assert.equal(imgBox.getAttribute('data-rothko-field'), 'webgl');
+  assert.equal(imgBox.getAttribute('data-rothko-field'), 'plate');
   h.destroy();
 
   // Replacing a mask target, or losing an un-laid-out target before paint, unobserves the old target.

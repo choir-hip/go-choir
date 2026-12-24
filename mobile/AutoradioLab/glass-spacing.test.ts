@@ -16,6 +16,7 @@
 //     whisper (0.14/0.10, and th.lensWash).
 //  G6 on the web no Card is a transparent glass card.
 import { describe, expect, test } from 'bun:test';
+import { groundPaint } from './rothko-field.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -83,79 +84,49 @@ describe('G2 tightened bottom dock clearance', () => {
 });
 
 describe('G3 native Liquid Glass lens and Layer', () => {
-  test('the lens uses native glass/glass-clear and uniform four-corner radius', () => {
+  test('the lens is native glass with one radius natively, and a paper field everywhere else', () => {
     const bar = read('bar.contract');
-    expect(bar).toContain('backgroundMaterial=(th.lensStyle == "B" or inBrowser ? "none" : (th.lensStyle == "C" ? "glass-clear" : "glass"))');
-    expect(bar).not.toContain('"ultra-thin"');
-    expect(bar).not.toContain('"thin"');
-    expect(bar).toContain('border-radius=(th.radiusCard * 1.9)');
-    expect(bar).not.toContain('border-top-left-radius');
-    expect(bar).not.toContain('border-top-right-radius');
+    expect(bar).toContain('derive lensGlass = th.lensStyle != "B" and inBrowser == false');
+    expect(bar).toContain('backgroundMaterial=(lensGlass ? (th.lensStyle == "C" ? "glass-clear" : "glass") : "none")');
+    expect(bar).toContain('border-radius=(lensGlass ? th.radiusCard * 1.9 : 0)');
+    expect(bar).toContain('Ground(seed="bar", tone="paper")');
+    expect(bar).toContain('FieldGround(seed="bar", body=tint');                     // the tint has the lens's own contour
+    expect(bar).toContain('background-color=th.paper opacity=th.lensWash');
+    for (const bad of ['"ultra-thin"', '"thin"', 'border-top-left-radius', 'border-top-right-radius', 'max(th.lensWash', 'background-image="linear-gradient(180deg', 'box-shadow']) expect(bar).not.toContain(bad);
   });
-  test('the lens wash is exactly th.lensWash and the frost gradient and heavy inner strokes are gone', () => {
-    const bar = read('bar.contract');
-    expect(bar).toContain('background-color=th.paper opacity=(inBrowser ? 1 : th.lensWash)');
-    expect(bar).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none")');
-    expect(bar).not.toContain('max(th.lensWash');
-    expect(bar).not.toContain('background-image="linear-gradient(180deg');
-    expect(bar).toContain('box-shadow=(th.fieldMode == "color-field" ? th.shadow2 : (th.scheme == "dark" ? "0 12px 32px rgba(0,0,0,0.42)" : "0 10px 28px rgba(14,38,64,0.12)"))');
-    expect(bar).not.toContain('inset 0 1px 0');
-    expect(bar).not.toContain('inset 0 0 0 1px');
-  });
-  test('Layer is native glass with uniform corners and only a whisper of backing (the lens\'s clarity)', () => {
+  test('Layer is native glass with a whisper of backing, and a paper field everywhere else', () => {
     const ui = read('ui.contract');
     const layer = ui.slice(ui.indexOf('component Layer'), ui.indexOf('component PaperCard'));
-    expect(layer).toContain('backgroundMaterial=(nativeGlass and inBrowser == false ? "glass" : "none")');
-    expect(layer).toContain('derive nativeGlass = th.material3 == "glass" and th.lensStyle != "B"');
-    expect(layer).toContain('border-radius=(th.radiusCard * 1.6)');
-    expect(layer).toContain('opacity=(inBrowser ? 1 : (th.lensStyle == "B" ? th.layerBacking : (th.scheme == "dark" ? 0.14 : 0.10)))');
-    expect(layer).not.toContain('opacity=th.layerBacking\n');                      // the heavy slab is only for the opaque lens style
-    expect(layer).toContain('box-shadow=(th.fieldMode == "color-field" ? th.shadow3 : (th.scheme == "dark" ? "0 14px 36px rgba(0,0,0,0.44)" : "0 12px 32px rgba(14,38,64,0.14)"))');
-    expect(layer).not.toContain('box-shadow=th.shadow3');
-    expect(ui).not.toContain('backgroundMaterial=(th.material3 == "glass" ? "thin" : "none")');
+    expect(layer).toContain('derive glass = th.material3 == "glass" and th.lensStyle != "B" and inBrowser == false');
+    expect(layer).toContain('backgroundMaterial=(glass ? "glass" : "none")');
+    expect(layer).toContain('border-radius=(glass ? th.radiusCard * 1.6 : 0)');
+    expect(layer).toContain('opacity=(th.scheme == "dark" ? 0.14 : 0.10)');
+    expect(layer).toMatch(/if glass\n[\s\S]*?\n      else\n        Ground\(seed=testId, tone="paper"\)/);
+    expect(layer).not.toContain('box-shadow');
   });
 });
 
 describe('G5/G6 the web is never see-through; native glass is as it was', () => {
   const ui = read('ui.contract'), bar = read('bar.contract');
   const layer = ui.slice(ui.indexOf('component Layer'), ui.indexOf('component PaperCard'));
-  // the contracts' own expressions, evaluated for a host and a theme
-  const value = (src: string, attr: string, env: Record<string, unknown>): unknown => {
-    const at = src.indexOf(`${attr}=(`); expect(at).toBeGreaterThanOrEqual(0);
-    let i = at + attr.length + 2, depth = 1; const from = i;
-    for (; depth > 0; i++) depth += src[i] === '(' ? 1 : src[i] === ')' ? -1 : 0;
-    const js = src.slice(from, i - 1).replace(/\band\b/g, '&&').replace(/\bor\b/g, '||');
+  // the contracts' own conditions, evaluated for a host and a theme
+  const derive = (src: string, name: string, env: Record<string, unknown>): unknown => {
+    const js = src.match(new RegExp(`derive ${name} = ([^\\n]+)`))![1].replace(/\band\b/g, '&&').replace(/\bor\b/g, '||');
     return new Function(...Object.keys(env), `return (${js});`)(...Object.values(env));
   };
-  for (const [scheme, native] of [['dark', 0.14], ['light', 0.10]] as const) {
-    test(`Layer, ${scheme} glass theme`, () => {
-      const th = { material3: 'glass', lensStyle: 'A', scheme, layerBacking: 0.86, paper2: '#111' };
-      const on = (inBrowser: boolean) => ({ th, inBrowser, nativeGlass: true });
-      expect(value(layer, 'opacity', on(true))).toBe(1);
-      expect(value(layer, 'backgroundMaterial', on(true))).toBe('none');
-      expect(layer).not.toMatch(/backdrop-filter=/);
-      expect(layer).not.toContain('blur(20px)');
-      expect(value(layer, 'opacity', on(false))).toBe(native);
-      expect(value(layer, 'backgroundMaterial', on(false))).toBe('glass');
-    });
-  }
-  test('the lens: fully opaque on the web with no blur, exactly the theme\'s own material and wash natively', () => {
-    expect(bar).not.toContain('webFrost');
-    expect(bar).not.toMatch(/backdrop-filter=/);
-    expect(layer).not.toMatch(/backdrop-filter=/);
-    expect(bar).not.toContain('blur(20px)');
-    expect(layer).not.toContain('blur(20px)');
-    for (const scheme of ['dark', 'light']) {
-      const th = { lensStyle: 'A', scheme, lensWash: 0 };
-      expect(value(bar, 'background-color=th.paper opacity', { th, inBrowser: true })).toBe(1);
-      expect(value(bar, 'background-color=th.paper opacity', { th, inBrowser: false })).toBe(0);
-      expect(value(bar, 'backgroundMaterial', { th, inBrowser: true })).toBe('none');
-      expect(value(bar, 'backgroundMaterial', { th, inBrowser: false })).toBe('glass');
-      const thB = { lensStyle: 'B', scheme, lensWash: 0.96 };
-      expect(value(bar, 'background-color=th.paper opacity', { th: thB, inBrowser: true })).toBe(1);
-      expect(value(bar, 'background-color=th.paper opacity', { th: thB, inBrowser: false })).toBe(0.96);
+  test('on the web the sheet and the lens are never glass, whatever the theme; natively only the opaque style (B) is not', () => {
+    for (const lensStyle of ['A', 'B', 'C']) {
+      const th = { material3: 'glass', lensStyle };
+      expect(derive(layer, 'glass', { th, inBrowser: true })).toBe(false);
+      expect(derive(bar, 'lensGlass', { th, inBrowser: true })).toBe(false);
+      expect(derive(layer, 'glass', { th, inBrowser: false })).toBe(lensStyle !== 'B');
+      expect(derive(bar, 'lensGlass', { th, inBrowser: false })).toBe(lensStyle !== 'B');
     }
   });
+  test('no blur behind either: it had to be recomputed whenever a window moved', () => {
+    for (const src of [bar, layer]) { expect(src).not.toMatch(/backdrop-filter=/); expect(src).not.toContain('blur(20px)'); expect(src).not.toContain('webFrost'); }
+  });
+  test('a field\'s body is opaque', () => { expect(groundPaint('bar|390x120').coats.find((c) => c.role === 'body' && c.opacity === 1)).toBeDefined(); });
   test('a Card is never glass on the web', () => {
     expect(ui).toContain('derive glass = level >= 3 and th.material3 == "glass" and inBrowser == false');
   });
@@ -168,20 +139,15 @@ describe('G4 the launcher menu is glassy like the bottom dock', () => {
     expect(launcher).not.toContain('Card(level=');
     for (const id of ['launcher-hits-card', 'launcher-key-card', 'launcher-more-card']) expect(launcher).toContain(`GlassWell(testId="${id}", minHeight=0)`);
   });
-  test('a well is a faint wash over the glass, with no outline; the Color Field nested well is conditional on fieldMode', () => {
+  test('a well is a card field, with no outline, radius or second glass', () => {
     const well = launcher.slice(launcher.indexOf('component GlassWell'), launcher.indexOf('component PlaceRow'));
-    expect(well).not.toContain('border-color');
-    expect(well).not.toContain('border-style');
-    expect(well).toContain('background-color=th.fg opacity=(inBrowser ? 0.06 : 0.05)');
-    expect(well).toContain('background-color=(th.fieldMode == "color-field" ? th.paper2 : "transparent")');
-    expect(well).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")');
-    expect(well).not.toContain('backgroundMaterial');                                 // the sheet is the glass; a second glass inside it would stack
+    expect(well).toContain('Ground(seed=testId, tone="card")');
+    for (const bad of ['border-', 'box-shadow', 'backgroundMaterial', 'background-']) expect(well).not.toContain(bad);
   });
-  test('the search field is the same wash, with its test id and 44pt height kept', () => {
+  test('the search field is a field too, with its test id and 44pt height kept', () => {
     expect(launcher).toContain('testId="launcher-search"');
     expect(launcher).toContain('min-height=44');
-    const field = launcher.slice(launcher.indexOf('testId="launcher-search"') - 700, launcher.indexOf('testId="launcher-search"'));
-    expect(field).toContain('background-color=th.fg opacity=0.05');
+    expect(launcher).toContain('Ground(seed="launcher-search", tone="card")');
   });
   test('the key glyphs, the Gzhel ornament between groups (no divider line) and the open pages are kept', () => {
     expect(launcher).toContain('CeramicOrnament()'); expect(launcher).not.toContain('CeramicDivider');

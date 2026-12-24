@@ -4,7 +4,7 @@
 //  RT2 a page contract draws a structural line: MastheadRule, CeramicDivider, RowRule or Hairline, a 1px border, a border style or colour, or a 1 point box in the rule colour.
 //  RT3 th.rule paints something other than a progress track, a level meter or the sheet's grabber (a bar 3 to 10 points thick).
 //  RT4 the dividers' components are still defined (ornament.contract, ui.contract, settings.contract), so a page could use them again.
-//  RT5 the page keeps its structure by type and space: Breath exists, the section eyebrow is tracked caps in the muted colour, a field is a tonal field (th.paper2), not a stroke.
+//  RT5 the page keeps its structure by type and space: Breath exists, the section eyebrow is tracked caps in the muted colour, a surface is a Rothko field (Ground), not a stroke.
 //  RT7 the Gzhel ornaments are back, theme-coloured and line-free: MastheadOrnament and CeramicOrnament exist in ornament.contract using only th.accent / th.accent2 SVG paths and circles (no box, no th.rule, no horizontal line),
 //      the AUTORADIO and AUTOPAPER mastheads hold MastheadOrnament, and the launcher and the page breaks hold CeramicOrnament.
 //  RT8 Red Rothko is a smooth, deep field: no repeating cross-hatch in fieldGround (it read as a plaid mesh on a desktop monitor), the warm glow stays a whisper
@@ -77,11 +77,11 @@ describe('no line structures a page', () => {
     const ui = read('ui.contract');
     expect(ui).toContain('component Breath');
     expect(ui).toMatch(/text label role="heading" aria-level=2 font-family=th\.fontLabel[^\n]*letter-spacing=1\.3 text-transform="uppercase" color=th\.muted/);
-    expect(ui).toContain('border-radius=th.radiusCard background-color=th.paper2');          // ListGroup: a tonal field
+    expect(ui).toMatch(/component ListGroup[\s\S]*?Ground\(seed=testId, tone="card"\)/);          // ListGroup: a Rothko field
     expect(ui).not.toMatch(/box-shadow=[^\n]*inset/);                                        // no inset edge
     for (const f of ['paper.contract', 'settings.contract']) expect(read(f)).toContain('Breath(size=');
     for (const f of ['paper.contract', 'radio.contract', 'launcher.contract']) expect(read(f)).toContain('CeramicOrnament()');
-    for (const f of ['files', 'mail', 'content', 'podcasts', 'textures']) expect(read(`${f}.contract`)).toContain('border-radius=th.radiusControl border-width=0 background-color=th.paper2');
+    for (const f of ['files', 'mail', 'content', 'podcasts', 'textures']) expect(read(`${f}.contract`)).toMatch(/FieldWell\(seed=/);
   });
 });
 
@@ -182,7 +182,7 @@ describe('the Gzhel ornaments, theme-coloured and without a single line', () => 
 });
 
 describe('Color Field surfaces in the Exact contracts', () => {
-  test('C1 viewport ground, masthead wash, player bloom, quote bars, sheet crown and dock glow are wired for Color Field only', () => {
+  test('C1 viewport ground, masthead wash, player bloom, quote bars and dock glow are wired for Color Field only', () => {
     for (const f of ['app.contract', 'radio.contract', 'paper.contract', 'reader.contract', 'pages.contract']) expect(read(f)).toContain('th.fieldGround');
     expect(read('app.contract')).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")');
     expect(read('ornament.contract')).not.toContain('component FieldWash');
@@ -192,7 +192,7 @@ describe('Color Field surfaces in the Exact contracts', () => {
       expect(c).not.toContain('FieldWash');
     }
     const radio = read('radio.contract');
-    expect(radio).toContain('th.fieldCardElevated'); expect(radio).toContain('opacity=(rp.playing ? th.fieldStateBloom : 0)');
+    expect(radio).toContain('FieldGround(seed="radio-onair-stage", body=th.fieldElevated'); expect(radio).toContain('opacity=(rp.playing ? th.fieldStateBloom : 0)');
     expect(radio).toContain('transition=(th.reducedMotion ? "none" : `opacity ${th.motionFastMs}ms ease`)');
     // Segment text has no vertical bar (owner, 2026-12-19); Play/Pause is a borderless accent editorial control, never a flat colored box; no opaque statusbar-band clips the page or canvas at the top safe area.
     expect(radio).not.toContain('th.fieldQuoteBar');
@@ -203,17 +203,12 @@ describe('Color Field surfaces in the Exact contracts', () => {
     expect(radio).not.toContain('testId="radio-statusbar-band"');
     expect(read('reader.contract')).toContain('background-image=th.fieldQuoteBar');
     const ui = read('ui.contract');
-    for (const c of ['Card', 'CardFill', 'PaperCard', 'ListGroup']) {
+    for (const c of ['Card', 'PaperCard', 'ListGroup']) {
       const start = ui.indexOf(`component ${c}`); const end = ui.indexOf('component ', start + 8);
       const body = ui.slice(start, end === -1 ? undefined : end);
-      expect(body).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")');
+      expect(body).toContain('Ground(seed=testId, tone="card")');
     }
-    const layer = ui.slice(ui.indexOf('component Layer'), ui.indexOf('component PaperCard'));
-    expect(layer).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none")');
-    expect(layer).toContain('box-shadow=(th.fieldMode == "color-field" ? th.shadow3 :');
     const bar = read('bar.contract');
-    expect(bar).toContain('box-shadow=(th.fieldMode == "color-field" ? th.shadow2 :');
-    expect(bar).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none")');
     expect(bar).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldDockGlow : "none")');
     expect(bar).toContain('micOn or heardNow or st == "listening" or st == "talking" ? "listening"');
     expect(bar).toContain('simplexMode == "listening" or simplexMode == "thinking") and th.fieldStateBloom > 0');

@@ -6,6 +6,7 @@
 use Theme from "@choir/autoradio"
 use RadioPageInfo from "./radio-types.contract"
 use Btn, ChoiceWord from "./ui.contract"
+use FieldWell from "./ground.contract"
 
 component TakeModerate
   inject
@@ -42,10 +43,11 @@ component TakeModerate
               ChoiceWord(label="Illegal content", selected=reportReason == "illegal")
             button press=takeReportPick("other") testId="take-report-reason-other" appearance="none" aria-label="Reason: something else"
               ChoiceWord(label="Something else", selected=reportReason == "other")
-          input type="text" value=reportNote input=editReportNote submit=takeReportSubmit placeholder="Add a short note (optional)" aria-label="Add a short note (optional)" testId="take-report-note" enterkeyhint="send" min-height=44 width="100%" box-sizing="border-box"
-            font-family=th.fontText font-size=17 color=th.fg padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-            ::placeholder
-              color=th.muted
+          FieldWell(seed="take-report-note", tone="card")
+            input type="text" value=reportNote input=editReportNote submit=takeReportSubmit placeholder="Add a short note (optional)" aria-label="Add a short note (optional)" testId="take-report-note" enterkeyhint="send" min-height=44 width="100%" box-sizing="border-box"
+              font-family=th.fontText font-size=17 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+              ::placeholder
+                color=th.muted
           row gap=16 align-items="center"
             if reportReason != ""
               button press=takeReportSubmit testId="take-report-submit" appearance="none" aria-label="Send report"
