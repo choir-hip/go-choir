@@ -137,7 +137,9 @@ export function contourPath(points) {
 /** The brush for a box: amplitude of the edge and reach of the projection, in points. */
 export function fieldBrush(width, height) {
   const m = Math.min(width, height);
-  return { amp: clamp(m * 0.028, 1.5, 4.8), reach: clamp(m * 0.11, 5, 22) };
+  // A piece as large as a window lies over other work: its projection draws in, so it does not cover the title of the window behind it.
+  const near = 1 - 0.5 * clamp((m - 320) / 160, 0, 1);
+  return { amp: clamp(m * 0.028, 1.5, 4.8) * near, reach: clamp(m * 0.11, 5, 22) * near };
 }
 
 // Far to near: [colour role, reach, looseness, opacity]. Every coat has a contour of its own, so no two edges coincide.

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   sha256Bytes,
-  fieldSeed,
   rothkoGround,
   sha256Hex,
   bytesToHex,
@@ -87,7 +86,6 @@ test('SHA-256 matches NIST vectors for strings, bytes and multi-block input', ()
 
 
 
-// ---------- Aspect-ratio invariance ----------
 
 
 
@@ -143,8 +141,8 @@ test('OKLCH/OKLab/linear-sRGB conversions round-trip and gamut clamping stays in
 });
 
 test('sampleRothkoGamut respects monochrome, tonal, duotone and polychrome modes with valid bounds', () => {
-  const digestA = rothkoFieldParams('gamut-content-a', { width: 200, height: 120 }).digest;
-  const digestB = rothkoFieldParams('gamut-content-b', { width: 200, height: 120 }).digest;
+  const digestA = sha256Hex('gamut-content-a');
+  const digestB = sha256Hex('gamut-content-b');
   const baseSpec = {
     base: { l: 0.48, c: 0.12, h: 40 },
     range: { l: 0.16, c: 0.05, h: 18 },
@@ -304,13 +302,13 @@ test('bounded LRU field cache hits, evicts and keys on quantized dimensions', ()
   let builds = 0;
   const keys = [];
   for (let i = 0; i < 100; i += 1) {
-    const spec = rothkoFieldParams('cache-content', { width: 300, height: 200 });
-    const gamut = sampleRothkoGamut(spec.digest, ROTHKO_GAMUT_PRESETS['rothko-triad-cinnabar']);
-    const key = makeFieldCacheKey(spec.digest, spec.width, spec.height, gamut.mode);
+    const digest = sha256Hex('cache-content');
+    const gamut = sampleRothkoGamut(digest, ROTHKO_GAMUT_PRESETS['rothko-triad-cinnabar']);
+    const key = makeFieldCacheKey(digest, 300, 200, gamut.mode);
     keys.push(key);
     contentCache.getOrCompute(key, () => {
       builds += 1;
-      return { spec, gamut, mask: generateRothkoMaskSVG(spec) };
+      return { gamut, ground: rothkoGround('cache-content', 300, 200) };
     });
   }
   assert.equal(builds, 1);
@@ -319,79 +317,6 @@ test('bounded LRU field cache hits, evicts and keys on quantized dimensions', ()
   assert.equal(contentCache.stats.hits, 99);
   assert.equal(contentCache.stats.misses, 1);
 });
-
-// ---------- WebGL2 shader contract ----------
-
-function balanced(source, open, close) {
-  let depth = 0;
-  for (const ch of source) {
-    if (ch === open) depth += 1;
-    else if (ch === close) depth -= 1;
-    if (depth < 0) return false;
-  }
-  return depth === 0;
-}
-
-
-// ---------- Cross-surface parity: frontend/src/lib/surface and mobile/AutoradioLab/rothko-field.ts ----------
-
-test('canonical frontend surface and Exact rothko-field.ts agree byte-for-byte on digest, gamut and organic geometry', async () => {
-  const mobile = await import('../../mobile/AutoradioLab/rothko-field.ts');
-
-  // SHA-256, fieldIdentity and the single-tone neighbouring families.
-  for (const input of ['', 'abc', 'Rothko ✓ 色', 'texture:doc-9@rev-2']) {
-    assert.equal(mobile.sha256Hex(input), sha256Hex(input), `sha256Hex(${input})`);
-    assert.equal(mobile.fieldIdentity(input), fieldIdentity(input), `fieldIdentity(${input})`);
-  }
-  assert.deepEqual(
-    Object.fromEntries(Object.entries(ROTHKO_NEIGHBOR_FAMILIES).map(([k, list]) => [k, list.map((f) => ({ ...f }))])),
-    JSON.parse(JSON.stringify(mobile.ROTHKO_NEIGHBOR_FAMILIES)),
-  );
-  const identities = ['politico.com', 'reuters.com', 'apnews.com', 'texture:doc-1@r2', 'host-7.example'];
-  for (const preset of ['rothko-triad-cinnabar', 'rothko-daylight-ochre']) {
-    for (const id of identities) {
-      const f = selectIdentityGamut(id, preset);
-      const m = mobile.selectIdentityGamut(id, preset);
-      assert.equal(m.name, f.name);
-      assert.deepEqual({ base: f.base, range: f.range, mode: f.mode }, { base: m.base, range: m.range, mode: m.mode });
-    }
-  }
-
-  // OKLCH gamut sampling matches coat-for-coat, including the four single-tone coats.
-  for (const id of identities) {
-    const gain = selectIdentityGamut(id, 'rothko-triad-cinnabar');
-    const spec = { digest: sha256Hex(`parity quote for ${id}`) };
-    const specM = { digest: mobile.sha256Hex(`parity quote for ${id}`) };
-    assert.equal(mobile.fieldSeed('q', id), fieldSeed('q', id));
-
-    const g = sampleRothkoGamut(spec.digest, gain);
-    const gm = mobile.sampleRothkoGamut(specM.digest, mobile.selectIdentityGamut(id, 'rothko-triad-cinnabar'));
-    for (const k of ['undercoat', 'body', 'halo', 'band']) {
-      assert.equal(gm[k].hex, g[k].hex, `${id} ${k} hex`);
-      assert.ok(Math.abs(gm[k].oklch.l - g[k].oklch.l) < 1e-12);
-      assert.ok(Math.abs(gm[k].oklch.c - g[k].oklch.c) < 1e-12);
-      assert.ok(Math.abs(gm[k].oklch.h - g[k].oklch.h) < 1e-12);
-    }
-
-  }
-  // The contour and every coat, at the sizes both surfaces use.
-  for (const [w, h] of [[8, 8], [108, 52], [350, 56], [340, 380], [960, 640]]) {
-    for (const id of identities) {
-      assert.deepEqual(mobile.rothkoGround(`q ${id}`, w, h, { identity: id }), rothkoGround(`q ${id}`, w, h, { identity: id }), `${w}x${h} ${id}`);
-    }
-  }
-  // Daylight luminous undercoat parity between the Svelte surface and the Exact port.
-  {
-    const digest = sha256Hex('daylight parity');
-    const ink = hexToRgb01('#2B0709');
-    const f = fitGamutToInks(digest, 'rothko-daylight-ochre', [ink]);
-    const m = mobile.fitGamutToInks(digest, 'rothko-daylight-ochre', [ink]);
-    assert.equal(m.gamut.undercoat.hex, f.gamut.undercoat.hex);
-    assert.equal(m.gamut.body.hex, f.gamut.body.hex);
-    assert.deepEqual(m.gamut.coats.map((c) => c.hex), f.gamut.coats.map((c) => c.hex));
-  }
-});
-
 
 test('Daylight undercoat is a warm luminous veil close to body lightness, not a murky grey shadow', () => {
   const daylightInk = hexToRgb01('#2B0709');

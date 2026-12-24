@@ -481,6 +481,7 @@ component ReaderArticle
 
 component ReaderBody
   inject
+    deskOn: bool
     th: Theme
     pg: PageList
     raim: ReaderAimInfo
@@ -534,7 +535,7 @@ component ReaderBody
   derive readerNextLabel = readerInPaper and readerIdx < readerCount - 1 ? axisClipTitle(pfront.titles.slice(readerIdx + 1, readerIdx + 2).join(""), "Next story") : ""
   derive axisDx = address == topAddr ? readerAxisDx : 0
   view
-    column position="absolute" inset=0 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
+    column position="absolute" inset=0 background-color=(deskOn ? "transparent" : th.paper) background-image=(deskOn == false and th.fieldMode == "color-field" ? th.fieldGround : "none")
       if readerInPaper
         AxisView(testId="reader-axis-view", index=readerIdx, count=readerCount, dx=axisDx, height=0, fill=true, touchable=(readerCount > 1), axisLocked=readerAxisLocked, axisPan=readerAxisPan, axisRelease=readerAxisRelease)
           for r, ri in pfront.routes key=r

@@ -162,7 +162,7 @@ export function fitGamutToInks(contentDigest, presetName, inks, minRatio = FIELD
 /** One field as SVG: `colors` maps a coat's role to a CSS colour. It is `ground.bleed` larger than its box on every side. */
 export function fieldSvg(ground, colors) {
   const paths = ground.coats
-    .map((c) => `<path style="fill:${colors[c.role]}" fill-opacity="${c.opacity}" d="${c.d}"/>`)
+    .map((c) => `<path style="fill:${colors[c.role]}" opacity="${c.opacity}" d="${c.d}"/>`)
     .join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ground.fullWidth} ${ground.fullHeight}" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>`;
 }

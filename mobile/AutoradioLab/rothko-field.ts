@@ -917,7 +917,9 @@ export function contourPath(points: [number, number][]): string {
 /** The brush for a box: amplitude of the edge and reach of the projection, in points. */
 export function fieldBrush(width: number, height: number): { amp: number; reach: number } {
   const m = Math.min(width, height);
-  return { amp: clamp(m * 0.028, 1.5, 4.8), reach: clamp(m * 0.11, 5, 22) };
+  // A piece as large as a window lies over other work: its projection draws in, so it does not cover the title of the window behind it.
+  const near = 1 - 0.5 * clamp((m - 320) / 160, 0, 1);
+  return { amp: clamp(m * 0.028, 1.5, 4.8) * near, reach: clamp(m * 0.11, 5, 22) * near };
 }
 
 // Far to near: [colour role, reach, looseness, opacity]. Every coat has a contour of its own, so no two edges coincide.
@@ -992,7 +994,7 @@ export function groundTones(theme: FieldTheme): GroundTones {
     const y = linearRgbToOklab(srgbToLinearRgb(b));
     return gamutMapOklch(oklabToOklch({ l: x.l + (y.l - x.l) * t, a: x.a + (y.a - x.a) * t, b: x.b + (y.b - x.b) * t })).hex;
   };
-  return { halo: mix(paper2, paper, 0.5), glow: mix(paper, accent, 0.4), glowWarm: mix(paper, accent2, 0.4), deep: mix(paper, accent, 0.62), deepWarm: mix(paper, accent2, 0.62) };
+  return { halo: mix(paper2, paper, 0.5), glow: mix(paper, accent, 0.4), glowWarm: mix(paper, accent2, 0.4), deep: mix(paper, accent, 0.5), deepWarm: mix(paper, accent2, 0.5) };
 }
 
 /** A theme's colour, in any form themes.ts accepts (hex of 3, 4, 6 or 8 digits, rgb(), rgba()). */
