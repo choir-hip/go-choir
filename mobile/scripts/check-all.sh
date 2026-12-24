@@ -29,8 +29,7 @@ grep -q 'choirAsk(text=askText, aim=pg.top)' "$C/spine.contract" || fail "wiring
 if grep -rIniE --exclude-dir=target --exclude-dir=node_modules --exclude-dir=.exact 'hold to talk|hold or tap|modeLabel|setLensStyle|lens-[abc]\b' "$C" "$M/exact-package/interface" "$M/AutoradioKit/Sources" >/dev/null 2>&1; then
   fail "wiring" "hold-to-talk wording, RadioInfo.modeLabel or the lens-variant switch is still in the app"
 fi
-for f in "$M"/themes/*.json; do grep -q '"lens"' "$f" || fail "wiring" "$(basename "$f") has no lens data"; done
-echo "ok: cancel, aim, no hold wording, lens is theme data"
+echo "ok: cancel, aim, no hold wording"
 
 # 3. the native boundary only falls
 python3 "$M/../scripts/check-autoradio-native-boundary" >/dev/null 2>&1 || { python3 "$M/../scripts/check-autoradio-native-boundary" 2>&1 | tail -4; fail "native boundary"; }

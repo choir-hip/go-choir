@@ -1,6 +1,6 @@
 // Card and Layer: the depth primitives, driven by theme tokens (plan section 5, "Elevation"). Owned by the spine.
 // A page is elevation 0, a Card is 1, the bar 2, a Layer 3. No component names a colour, a font or a radius.
-// Elevation 2 and 3 use the theme's material ("glass" is UIGlassEffect on iOS 26, a blur before; "solid" is a fill).
+// Every one is a Rothko field on every platform (ground.contract); no native glass (owner, 2026-12-24).
 use Theme, Page from "@choir/autoradio"
 use Ground from "./ground.contract"
 
@@ -37,27 +37,16 @@ fn stackName(rows: Page[], a: string): string = isFixed(a) ? fixedName(a) : page
 // Section names: a display-name map (the ids the edition uses), then a title-case fallback; a name that already has spaces is kept.
 fn sectionName(s: string): string = s.includes(" ") ? s : (["tech_ai", "tech-ai", "techai", "us", "uk", "ai", "us_news", "world_news", "business_finance", "arts_culture", "science_health", "sports_games", "opinion_editorial"].indexOf(s.toLowerCase()) >= 0 ? ["Tech and AI", "Tech and AI", "Tech and AI", "US", "UK", "AI", "US news", "World news", "Business and finance", "Arts and culture", "Science and health", "Sports and games", "Opinion"].slice(["tech_ai", "tech-ai", "techai", "us", "uk", "ai", "us_news", "world_news", "business_finance", "arts_culture", "science_health", "sports_games", "opinion_editorial"].indexOf(s.toLowerCase()), ["tech_ai", "tech-ai", "techai", "us", "uk", "ai", "us_news", "world_news", "business_finance", "arts_culture", "science_health", "sports_games", "opinion_editorial"].indexOf(s.toLowerCase()) + 1).join("") : plainWords(s).split(" ").map(w => sentence(w)).join(" "))
 
-// Card (elevation 1, or 2 when `level` says) and Layer (elevation 3): the theme's material, fill, radius and shadow are on
-// the node itself (a separate glass node under the content would sit above a text field and swallow its taps: found on
-// the bar's input). `backgroundMaterial` takes literal arms only, so the material is a ternary of "glass" and "none".
+// Card, a content card: a card field in the theme's surface colour. `level` is the caller's word for its rank; it changes nothing drawn.
 component Card
-  inject
-    th: Theme
-    inBrowser: bool
   props
     level: number
     testId: string
     minHeight: number
   slot
-  // A content card is a solid surface in the theme's card colour at every level (the level only deepens its shadow): a glass card over a plain page read as a
-  // light grey slab with low contrast (owner QA, 2026-11-15). Only level 3 may be glass.
-  // The web draws no native glass, and a transparent card there let the page read through (owner QA, 2026-12-23): a card on the web is always solid.
-  derive glass = level >= 3 and th.material3 == "glass" and inBrowser == false
   view
-    column testId=testId position="relative" z-index=0 min-height=minHeight border-radius=(glass ? th.radiusCard : 0)
-      backgroundMaterial=(glass ? "glass" : "none")
-      if glass == false
-        Ground(seed=testId, tone="card")
+    column testId=testId position="relative" z-index=0 min-height=minHeight
+      Ground(seed=testId, tone="card")
       children
 
 // A card whose edge comes from the words in it (a story's title), so the paper's cards change shape when the news does. `fill` takes the height the parent gives.
@@ -72,27 +61,15 @@ component ContentCard
       Ground(seed=seed, tone="card")
       children
 
-// On the web (inBrowser) there is no UIGlassEffect: a "glass" node with a transparent background showed the windows straight through the menu (owner QA, 2026-12-23).
-// So the web sheet names no material and carries a fully opaque page-colour backing on every theme. A 20px backdrop-filter blur behind a 0.98 backing was removed on 2026-12-24:
-// it had to be recomputed whenever a window moved beneath the sheet, a likely contributor to iPad stutter, NOT a proven cause (on a Mac the frame times are the same with and
-// without it). The sheet is a paper field (ground.contract): opaque body, ragged rim, projection into what is behind it; no shadow, no line (RT3). Native keeps its glass.
+// The sheet that rises from the bar (the Simplex menu): a paper field on every platform and theme (owner, 2026-12-24: "I want the simplex menu to use Rothko
+// fields on all platforms"). No native glass, no backdrop blur (a blur is recomputed whenever a window moves beneath it), no radius, shadow or line.
 component Layer
-  inject
-    th: Theme
-    inBrowser: bool
   props
     testId: string
   slot
-  derive glass = th.material3 == "glass" and th.lensStyle != "B" and inBrowser == false
   view
     column testId=testId width="100%" height="100%" position="relative" z-index=0
-      border-radius=(glass ? th.radiusCard * 1.6 : 0)
-      backgroundMaterial=(glass ? "glass" : "none")
-      if glass
-        // only a whisper of the page colour under the native glass, as the lens has (owner, 2026-12-18): the glass refracts the page and the text on it stays legible
-        box position="absolute" inset=0 pointer-events="none" z-index=-1 background-color=th.paper opacity=(th.scheme == "dark" ? 0.14 : 0.10) border-radius=(th.radiusCard * 1.6)
-      else
-        Ground(seed=testId, tone="paper")
+      Ground(seed=testId, tone="paper")
       children
 
 // An opaque card: the theme's surface colour with no material, so nothing behind it reads through (the pile's cards, the
@@ -139,7 +116,7 @@ component Btn
 //     an icon control          the icon alone with a caption under it; on is the accent, off is muted: no ring, no circle (the bar)
 //     a field                  text on a Rothko field (FieldWell, ground.contract; no outline), or the bar's own surface: no capsule, no stroke
 //     a mark of selection      a check at the trailing edge (picked), a dash (some inside picked), a quiet plus (not picked)
-//   No radius and no shadow: every filled surface is a Rothko field (Ground, docs/design/rothko-field-visual-surface-2026-12-21.md). Only native glass keeps a radius.
+//   No radius and no shadow: every filled surface is a Rothko field (Ground, docs/design/rothko-field-visual-surface-2026-12-21.md).
 //   The Kit clamps every theme to these (ThemeLoader), so th.radiusPill is a block radius too; do not use it for a new look.
 //   Cards are Rothko fields (th.paper2 on th.paper, with their projection into the ground), not outlines. NO LINE structures the page (Rothko, 2026-12-19): no hairline between rows, no rule under a masthead, no
 //   divider between sections, no border on a card, row, field or table. Type (a serif headline, a tracked caps eyebrow), negative space and the paper/paper2 tone carry the structure. th.rule is only the

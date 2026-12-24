@@ -11,8 +11,8 @@ use OpenPagesDock from "./app-dock.contract"
 use SearchGlyph, CeramicOrnament from "./ornament.contract"
 use Ground from "./ground.contract"
 
-// A well inside the sheet: a card field on the sheet's paper field (or on the native glass). Same props as Card.
-component GlassWell
+// A well inside the sheet: a card field on the sheet's paper field. Same props as Card.
+component LauncherWell
   props
     testId: string
     minHeight: number
@@ -114,7 +114,7 @@ component Launcher
               ::placeholder
                 color=th.muted
           if lnc.hasQuery
-            GlassWell(testId="launcher-hits-card", minHeight=0)
+            LauncherWell(testId="launcher-hits-card", minHeight=0)
               column width="100%" padding="6px 18px" box-sizing="border-box" gap=0
                 for h in shownHits key=h.address
                   button press=openPage(h.address, pageName(h.title, h.address)) testId=`search-hit-${h.address}` appearance="none" width="100%"
@@ -130,7 +130,7 @@ component Launcher
             if shownHits.length == 0 and shownNote == ""
               text "Nothing found." testId="launcher-nohits" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted
           if lnc.hasQuery == false
-            GlassWell(testId="launcher-key-card", minHeight=0)
+            LauncherWell(testId="launcher-key-card", minHeight=0)
               row flex-wrap="wrap" gap=0 width="100%" padding="8px 4px" box-sizing="border-box" testId="launcher-key-pages"
                 // nine glyphs: a row holds `cols` of them (3), so three even rows
                 KeyGlyph(slug="radio", name="Autoradio", address="radio:", cols=3)
@@ -143,12 +143,12 @@ component Launcher
                 KeyGlyph(slug="podcasts", name="Shows", address="shows:", cols=3)           // the old Podcasts square: same slot, glyph and test id (place-podcasts); `podcasts:` still resolves to shows:
                 KeyGlyph(slug="settings", name="Settings", address="settings:root", cols=3)
             // the desk, one tap from the menu on every width (owner, 2026-12-22)
-            GlassWell(testId="launcher-desk-card", minHeight=0)
+            LauncherWell(testId="launcher-desk-card", minHeight=0)
               column width="100%" padding="6px 18px" box-sizing="border-box" gap=0
                 PlaceRow(slug="choir-desk", name="Choir Desk", address="choir-desk:", line="The campaign, the paper and the plan")
             CeramicOrnament()
             SectionHeader(label="More")
-            GlassWell(testId="launcher-more-card", minHeight=0)
+            LauncherWell(testId="launcher-more-card", minHeight=0)
               column width="100%" padding="6px 18px" box-sizing="border-box" gap=0
                 PlaceRow(slug="activity", name="Activity", address="activity:", line="What your computer has been doing")
                 PlaceRow(slug="edit-edition", name="Edit my edition", address="onboarding:edit", line="Topics you follow")

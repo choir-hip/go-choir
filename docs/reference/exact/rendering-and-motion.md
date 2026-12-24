@@ -324,7 +324,8 @@ and mutation results".
   literal names plus `none`, each arm checked at compile time
   (`styles_rows.rs:448-471`). An opaque runtime string such as
   `th.material2` is not shown anywhere and is likely refused [inferred]. Write
-  `backgroundMaterial=(th.material2 == "glass" ? "glass" : "none")`. One node
+  `backgroundMaterial=(th.material2 == "glass" ? "glass" : "none")` (since 2026-12-24 no Autoradio contract
+  names a material: every surface is a Rothko field). One node
   with that conditional replaces an if/else that duplicates a box, and avoids a
   remount when the theme changes.
 - Motion durations: bind them inside the `transition` string,

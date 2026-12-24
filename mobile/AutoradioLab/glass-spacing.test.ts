@@ -3,21 +3,13 @@
 //     var(--exact-safe-area-inset-top, 0px) (0 on native, still the document inset on web), never env(safe-area-inset-top) again.
 //  G2 tighter bottom dock clearance: the floating lens sits 14pt from the bottom on a home-indicator iPhone (10pt floor elsewhere),
 //     and the end-of-scroll BarClear and content-row clearance follow it without leaving a dead tail.
-//  G3 true native Liquid Glass: the lens and Layer use Exact's "glass"/"glass-clear" material with uniform four-corner radius
-//     (so UIGlassEffect clips cleanly with no corner triangles), the optional wash is exactly th.lensWash (0 for native glass),
-//     and there is no opaque frost gradient or heavy inner white stroke over the glass.
-//  G4 the tetramark's launcher menu is as glassy as the bottom input area (owner, 2026-12-18): the Layer's page-colour backing is a whisper
-//     (the lens's own clarity), not the 0.86-0.88 paper slab, with the lens's floating shadow; the launcher's inner wells are a faint wash and a
-//     wash over the glass (no outline: the design rule), not solid card slabs, and keep their test ids and touch targets.
-// Web (owner QA, 2026-12-23: the menu showed the windows through it on the glass themes; the web draws no UIGlassEffect):
-//  G5 on the web the Layer and the lens name no material, draw no backdrop-filter blur and carry a fully opaque page-colour backing on
-//     every theme; the 20px blur behind a 0.96/0.98 backing was removed (a likely contributor to iPad stutter, NOT a proven cause:
-//     on a Mac the frame times are the same with and without it); native (inBrowser false) keeps the material, no blur and the old
-//     whisper (0.14/0.10, and th.lensWash).
-//  G6 on the web no Card is a transparent glass card.
+//  G3 the lens and the menu sheet are Rothko fields on EVERY platform and theme (owner, 2026-12-24: "I want the simplex menu to use Rothko fields
+//     on all platforms"); this replaces the native Liquid Glass of 2026-12-18. No contract names a native material, so none can come back by a theme.
+//  G4 the launcher's wells are card fields on the sheet's paper field, and keep their test ids and touch targets.
+//  G5 no backdrop blur: it was recomputed whenever a window moved beneath it.
 import { describe, expect, test } from 'bun:test';
 import { groundPaint } from './rothko-field.ts';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const lab = import.meta.dir;
@@ -83,64 +75,35 @@ describe('G2 tightened bottom dock clearance', () => {
   });
 });
 
-describe('G3 native Liquid Glass lens and Layer', () => {
-  test('the lens is native glass with one radius natively, and a paper field everywhere else', () => {
-    const bar = read('bar.contract');
-    expect(bar).toContain('derive lensGlass = th.lensStyle != "B" and inBrowser == false');
-    expect(bar).toContain('backgroundMaterial=(lensGlass ? (th.lensStyle == "C" ? "glass-clear" : "glass") : "none")');
-    expect(bar).toContain('border-radius=(lensGlass ? th.radiusCard * 1.9 : 0)');
-    expect(bar).toContain('Ground(seed="bar", tone="paper")');
-    expect(bar).toContain('FieldGround(seed="bar", body=tint');                     // the tint has the lens's own contour
-    expect(bar).toContain('background-color=th.paper opacity=th.lensWash');
-    for (const bad of ['"ultra-thin"', '"thin"', 'border-top-left-radius', 'border-top-right-radius', 'max(th.lensWash', 'background-image="linear-gradient(180deg', 'box-shadow']) expect(bar).not.toContain(bad);
-  });
-  test('Layer is native glass with a whisper of backing, and a paper field everywhere else', () => {
-    const ui = read('ui.contract');
-    const layer = ui.slice(ui.indexOf('component Layer'), ui.indexOf('component PaperCard'));
-    expect(layer).toContain('derive glass = th.material3 == "glass" and th.lensStyle != "B" and inBrowser == false');
-    expect(layer).toContain('backgroundMaterial=(glass ? "glass" : "none")');
-    expect(layer).toContain('border-radius=(glass ? th.radiusCard * 1.6 : 0)');
-    expect(layer).toContain('opacity=(th.scheme == "dark" ? 0.14 : 0.10)');
-    expect(layer).toMatch(/if glass\n[\s\S]*?\n      else\n        Ground\(seed=testId, tone="paper"\)/);
-    expect(layer).not.toContain('box-shadow');
-  });
-});
-
-describe('G5/G6 the web is never see-through; native glass is as it was', () => {
+describe('G3/G5 the lens, the sheet and the cards are fields on every platform', () => {
   const ui = read('ui.contract'), bar = read('bar.contract');
-  const layer = ui.slice(ui.indexOf('component Layer'), ui.indexOf('component PaperCard'));
-  // the contracts' own conditions, evaluated for a host and a theme
-  const derive = (src: string, name: string, env: Record<string, unknown>): unknown => {
-    const js = src.match(new RegExp(`derive ${name} = ([^\\n]+)`))![1].replace(/\band\b/g, '&&').replace(/\bor\b/g, '||');
-    return new Function(...Object.keys(env), `return (${js});`)(...Object.values(env));
-  };
-  test('on the web the sheet and the lens are never glass, whatever the theme; natively only the opaque style (B) is not', () => {
-    for (const lensStyle of ['A', 'B', 'C']) {
-      const th = { material3: 'glass', lensStyle };
-      expect(derive(layer, 'glass', { th, inBrowser: true })).toBe(false);
-      expect(derive(bar, 'lensGlass', { th, inBrowser: true })).toBe(false);
-      expect(derive(layer, 'glass', { th, inBrowser: false })).toBe(lensStyle !== 'B');
-      expect(derive(bar, 'lensGlass', { th, inBrowser: false })).toBe(lensStyle !== 'B');
+  const part = (name: string): string => ui.slice(ui.indexOf(`component ${name}\n`), ui.indexOf('\ncomponent ', ui.indexOf(`component ${name}\n`) + 5));
+  test('each is one field, with no condition on the host or the theme', () => {
+    for (const [name, tone] of [['Layer', 'paper'], ['Card', 'card'], ['PaperCard', 'card']]) {
+      expect(part(name)).toContain(`Ground(seed=testId, tone="${tone}")`);
+      expect(part(name)).not.toMatch(/\bif\b|inBrowser|border-radius|box-shadow|blur/);
     }
+    expect(bar).toMatch(/background-color="transparent"\n        Ground\(seed="bar", tone="paper"\)/);
+    expect(bar).toMatch(/opacity=tintOn .*\n          FieldGround\(seed="bar", body=tint/);                     // the tint has the lens's own contour
+    expect(bar).not.toMatch(/inBrowser|backdrop-filter=|blur\(|box-shadow/);
   });
-  test('no blur behind either: it had to be recomputed whenever a window moved', () => {
-    for (const src of [bar, layer]) { expect(src).not.toMatch(/backdrop-filter=/); expect(src).not.toContain('blur(20px)'); expect(src).not.toContain('webFrost'); }
+  test('no contract of the app names a native material', () => {
+    const files = readdirSync(lab).filter((f) => f.endsWith('.contract'));
+    expect(files.length).toBeGreaterThan(20);
+    expect(files.filter((f) => /backgroundMaterial=|lensGlass|th\.lens|th\.material3/.test(read(f)))).toEqual([]);
   });
   test('a field\'s body is opaque', () => { expect(groundPaint('bar|390x120').coats.find((c) => c.role === 'body' && c.opacity === 1)).toBeDefined(); });
-  test('a Card is never glass on the web', () => {
-    expect(ui).toContain('derive glass = level >= 3 and th.material3 == "glass" and inBrowser == false');
-  });
 });
 
-describe('G4 the launcher menu is glassy like the bottom dock', () => {
+describe('G4 the launcher menu', () => {
   const launcher = read('launcher.contract');
-  test('the sheet is a Layer and its wells are not solid cards (glass themes stay a faint wash; Color Field gets nested pigment wells)', () => {
+  test('the sheet is a Layer and its wells are not solid cards', () => {
     expect(launcher).toContain('Layer(testId="launcher-layer")');
     expect(launcher).not.toContain('Card(level=');
-    for (const id of ['launcher-hits-card', 'launcher-key-card', 'launcher-more-card']) expect(launcher).toContain(`GlassWell(testId="${id}", minHeight=0)`);
+    for (const id of ['launcher-hits-card', 'launcher-key-card', 'launcher-more-card']) expect(launcher).toContain(`LauncherWell(testId="${id}", minHeight=0)`);
   });
-  test('a well is a card field, with no outline, radius or second glass', () => {
-    const well = launcher.slice(launcher.indexOf('component GlassWell'), launcher.indexOf('component PlaceRow'));
+  test('a well is a card field, with no outline or radius', () => {
+    const well = launcher.slice(launcher.indexOf('component LauncherWell'), launcher.indexOf('component PlaceRow'));
     expect(well).toContain('Ground(seed=testId, tone="card")');
     for (const bad of ['border-', 'box-shadow', 'backgroundMaterial', 'background-']) expect(well).not.toContain(bad);
   });
