@@ -86,13 +86,12 @@ component GzhelAxis
 
 // The clipped horizontal track (the pager mechanics): a full-width viewport, panning only after horizontal lock,
 // rubber-banding at boundaries and springing continuously to the committed pane. Height transitions numerically when a
-// numeric height is supplied; full-height surfaces pass fill=true and let the parent column give it flex=1. `inset` is
-// the horizontal page padding the track sits inside (0 full-bleed; 40 inside a page column padded 20 each side), so each
-// pane is exactly as wide as the track and a committed pane lands flush at x=0 instead of sliding past the card edge.
+// numeric height is supplied; full-height surfaces pass fill=true and let the parent column give it flex=1. Every pane is as
+// wide as the track, and the offset is a percentage of the track's own width: never the browser's, which is wider than a desk
+// window and left a later story's title in the window (docs/problems/exact-web-windows-slide-to-the-wrong-page-2026-12-24.md).
 component AxisView
   inject
     th: Theme
-    vp: StackVp
   props
     testId: string
     index: number
@@ -104,11 +103,9 @@ component AxisView
     axisLocked: bool
     axisPan: action
     axisRelease: action
-    inset: number
   slot
   derive sp = `-exact-spring(${th.springStiffness}, ${th.springDamping}, ${th.springMass})`
-  derive paneW = max(vp.width - inset, 1)
-  derive off = (0 - index) * paneW + dx
+  derive off = `calc(${(0 - index) * 100}% + ${dx}px)`
   derive panning = axisLocked or dx != 0
   derive tr = (th.reducedMotion or panning) ? "none" : `translate ${sp}`
   derive hTr = th.reducedMotion ? "none" : "height 200ms ease"
@@ -116,7 +113,7 @@ component AxisView
     column testId=testId width="100%" position="relative" overflow="hidden" padding=0
       flex=(fill ? 1 : 0) min-height=0 height=(fill ? none : height) transition=hTr
       touch-action="pan-y" pan=axisPan panrelease=axisRelease
-      row width="100%" height="100%" min-height=0 flex-shrink=0 translate=`${off}px 0px` transition=tr
+      row width="100%" height="100%" min-height=0 flex-shrink=0 translate=`${off} 0px` transition=tr
         children
 
 // The one-call axis: GzhelAxis seam above an AxisView track. Pages may also place the two components separately.
@@ -138,7 +135,6 @@ component AxisPager
     fill: bool
     touchable: bool
     axisLocked: bool
-    inset: number
     prevPress: action
     nextPress: action
     axisPan: action
@@ -147,5 +143,5 @@ component AxisPager
   view
     column width="100%" min-width=0 flex=(fill ? 1 : 0) min-height=0
       GzhelAxis(testId=testId, index=index, count=count, dx=dx, dragging=dragging, mode=mode, leftLabel=leftLabel, rightLabel=rightLabel, hasPrev=hasPrev, hasNext=hasNext, prevPress=prevPress, nextPress=nextPress)
-      AxisView(testId=`${testId}-view`, index=index, count=count, dx=dx, height=height, fill=fill, touchable=touchable, axisLocked=axisLocked, axisPan=axisPan, axisRelease=axisRelease, inset=inset)
+      AxisView(testId=`${testId}-view`, index=index, count=count, dx=dx, height=height, fill=fill, touchable=touchable, axisLocked=axisLocked, axisPan=axisPan, axisRelease=axisRelease)
         children

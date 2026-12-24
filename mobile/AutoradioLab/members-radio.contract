@@ -70,8 +70,8 @@ members Autoradio
   action radioToggleAll
     radioAll = radioAll == false
   // The Broadcast Timeline's Gzhel horizontal axis: 0 = Up next, 1 = Heard. The card sits inside the page's 20 pt side
-  // gutters, so its panes are vp.width - 40 wide (the same inset radio.contract passes to AxisView).
-  derive radioPaneW = max(vp.width - 40, 1)
+  // gutters, so its panes are 40 narrower than the pane the page is in.
+  derive radioPaneW = max(topPaneW - 40, 1)
   state radioAxis = 0
   state radioAxisDx = 0
   state radioAxisDragging = false

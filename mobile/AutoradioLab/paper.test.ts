@@ -350,7 +350,6 @@ describe('K18 G1 the Paper horizontal view axis', () => {
     expect(c).toContain('for v, vi in paperViewIds key=v');
     expect(c).toContain('press=paperAxisJump(vi) testId=`paper-axis-item-${v}`');
     expect(c).toContain('AxisView(testId="paper-axis-view"');
-    expect(c).toContain('inset=0');
     expect(c).toContain('testId="paper-scroll"');
     expect(c).toContain('refresh=paperReload refreshing=paperLoading');
     expect(c).toContain('testId=`paper-section-${v}`');

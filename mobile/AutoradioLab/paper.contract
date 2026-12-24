@@ -283,7 +283,7 @@ component PaperPage
   view
     column flex=1 min-height=0 width="100%" resize=paperFit
       background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
-      AxisView(testId="paper-axis-view", index=paperAxis, count=axisCount, dx=paperAxisDx, height=0, fill=true, touchable=true, axisLocked=paperAxisLocked, axisPan=paperAxisPan, axisRelease=paperAxisRelease, inset=0)
+      AxisView(testId="paper-axis-view", index=paperAxis, count=axisCount, dx=paperAxisDx, height=0, fill=true, touchable=true, axisLocked=paperAxisLocked, axisPan=paperAxisPan, axisRelease=paperAxisRelease)
         for v, vi in paperViewIds key=v
           column width="100%" flex-shrink=0 height="100%" min-height=0
             if vi == paperAxis

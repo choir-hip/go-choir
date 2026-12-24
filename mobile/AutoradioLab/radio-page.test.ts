@@ -281,8 +281,8 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     expect(contract).toContain('testId="radio-heard"');
     expect(contract).toContain('testId="radio-next-all"');
     expect(contract).toContain('derive shownRows = radioAll ? rp.ahead : rp.ahead.slice(0, 7)');
-    expect(contract).toContain('AxisView(testId="radio-axis-view", index=radioAxis, count=2, dx=radioAxisDx, height=axisHeight, fill=false, touchable=true, axisLocked=radioAxisLocked, axisPan=radioAxisPan, axisRelease=radioAxisRelease, inset=40)');
-    expect(readFileSync(new URL('./members-radio.contract', import.meta.url), 'utf8')).toContain('derive radioPaneW = max(vp.width - 40, 1)');
+    expect(contract).toContain('AxisView(testId="radio-axis-view", index=radioAxis, count=2, dx=radioAxisDx, height=axisHeight, fill=false, touchable=true, axisLocked=radioAxisLocked, axisPan=radioAxisPan, axisRelease=radioAxisRelease)');
+    expect(readFileSync(new URL('./members-radio.contract', import.meta.url), 'utf8')).toContain('derive radioPaneW = max(topPaneW - 40, 1)');
     expect(contract).not.toContain('radio-tab-next');
     expect(contract).not.toContain('radio-tab-heard');
     expect(contract).not.toContain('setQueueTab');

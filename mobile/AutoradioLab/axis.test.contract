@@ -59,11 +59,14 @@ test "A2 tapping a section jumps directly and swiping the axis still moves betwe
   expect state paperAxis == 3
   expect state paperView == "sports"
   tap "paper-axis-view" drag -200 0 hold 100
+  expect state paperAxis == 4
+  expect state paperView == "opinion"
+  tap "paper-axis-view" drag -200 0 hold 100
+  expect state paperAxis == 4
+  expect state paperView == "opinion"
+  tap "paper-axis-view" drag 200 0 hold 100
   expect state paperAxis == 3
   expect state paperView == "sports"
-  tap "paper-axis-view" drag 200 0 hold 100
-  expect state paperAxis == 2
-  expect state paperView == "world"
   expect state paperAxisDx == 0
   expect no failures
 

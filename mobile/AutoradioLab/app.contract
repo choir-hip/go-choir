@@ -288,11 +288,6 @@ component Autoradio
     ldClearFind
     ldRead
     ldQueue
-    readerInPaper
-    readerIdx
-    readerCount
-    readerPrevLabel
-    readerNextLabel
     readerAxis
     readerAxisDx
     readerAxisDragging
