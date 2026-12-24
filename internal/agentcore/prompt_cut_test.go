@@ -101,6 +101,7 @@ func TestTexturePromptCutKeepsWriteGrammar(t *testing.T) {
 	for _, want := range []string{
 		"@replace", "@insert", "@delete", "@move", "@section", "@all", `{{cite r2.c1 "`, "{{ref", "{{image", "{{file", "{{video", "{{audio", "pSupported",
 		"A cite shows as a number, never its quote",
+		"choir.SearchImages(query, entities, 6)",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("Texture's built prompt does not teach %q", want)
