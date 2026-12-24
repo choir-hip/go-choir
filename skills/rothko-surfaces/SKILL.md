@@ -20,7 +20,7 @@ Take the first line that is true.
 5. It takes input or holds raw material (text input, search, code, empty slot): `well`.
 6. Otherwise: `card`. If it speaks for someone else (a quoted source, a transcluded document, an app's tile), give it an identity: the host, the document, the app.
 
-Not fields: a second action (it is a word in press ink), the three window buttons, progress tracks, underlines and selection marks, loading bars, marks in a chart, the phone's own glass sheet. A picture stays square, inside a card.
+Not fields: a second action (it is a word in press ink), the three window buttons, progress tracks, underlines and selection marks, loading bars, marks in a chart. Menus, sheets and the bar are fields on every platform. A picture stays square, inside a card.
 
 ## 2. Choose the content
 
@@ -58,6 +58,8 @@ Take the first that exists: the object's `address@revision`; a picture's digest 
 - Wrong: a warning that shows only as a red field
 - Right: a warning in words, in `danger` ink
 
+**R9. The veil is computed, never chosen.** A `float`, and a `plane` that content scrolls under (`--over`, such as the bar), paints thinner at T2 and T1 whenever its theme clears 4.5:1 over any tone or ink behind it, and falls back to opaque otherwise and at T0; cards, wells, acts and desktop windows are always opaque.
+
 If a theme fails, fix or refuse the theme; never patch one surface for it.
 
 ## 4. Do not copy the pattern next door
@@ -79,7 +81,7 @@ From the repository root, with node 22.18 or later:
     node skills/rothko-surfaces/cli.mjs check
     node skills/rothko-surfaces/cli.mjs page /tmp/rothko.html lantern/light
 
-The first prints seed 2160617421, body #560d13, projection #704d00, ink #f4ece2, padding 16 and edge e1414fec3eef4b92. If yours differs, stop and say so. Add `--on` with the parent's role when it is not the ground, `--windows` when the ground is a desk (for the desk itself, and for a dock tile on it), and `--identity`, `--state` or `--tier` as needed.
+The first prints seed 2160617421, body #560d13, projection #704d00, ink #f4ece2, padding 16 and edge e1414fec3eef4b92. If yours differs, stop and say so. Add `--on` with the parent's role when it is not the ground, `--windows` when the ground is a desk (for the desk itself, and for a dock tile on it), `--over` for a `plane` that content scrolls under (such as the bar), and `--identity`, `--state` or `--tier` as needed.
 
 ## 6. Before you finish
 

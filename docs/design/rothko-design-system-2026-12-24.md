@@ -1,6 +1,6 @@
 # The Rothko design system
 
-Standing: undecided | kind: wanted | settled-by: the owner's verdict on the points in section 9 (both designers signed 2026-12-24) | note: the one merged design of 2026-12-24, written from two independent designs and signed by both; it builds on the governing [Rothko field design](rothko-field-visual-surface-2026-12-21.md) and does not replace it
+Standing: undecided | kind: wanted | settled-by: the owner's verdict on the points in section 9 (base signed by both designers 2026-12-24; veil amendment C13 drafted by Gemini Neon 2026-12-24, awaiting Claude Opus's signature) | note: the one merged design of 2026-12-24, written from two independent designs and signed by both, amended on 2026-12-24 with the veil (C13) after the owner retired N6; it builds on the governing [Rothko field design](rothko-field-visual-surface-2026-12-21.md) and does not replace it
 
 Every filled rectangle in Choir is a Rothko field. The governing design says how a field is drawn. This one says which field to use where, how its colours follow from any theme, and how it gets simpler on a weaker machine and stays the same field.
 
@@ -42,7 +42,8 @@ Not fields (the exclusions of the governing design, numbered here):
 - **N3.** Progress tracks.
 - **N4.** Marks a few points wide: the underline of a chosen word, the selection mark, the caret.
 - **N5.** Loading bars that stand for lines of text, and the marks inside a chart.
-- **N6.** The phone's own glass sheet and bar, where a theme asks for glass (section 9, point 6).
+
+There is no platform glass exception (the former N6 was retired on 2026-12-24). Menus, sheets and the bar are Rothko fields on every platform — owner, 2026-12-24: *"I want the simplex menu to use Rothko fields on all platforms. And we can have translucent Rothko fields as well (if resources permit ofc)."*
 
 Pictures and video keep their pixels, square and unrounded, inside a card as in a mat. On the landing page the field masks them.
 
@@ -88,15 +89,23 @@ Colours are opaque sRGB. L, C, hue and distance are OKLCH and OKLab. Coats are l
 
 **C12. Choice of tier.** Once for the page, from what the host says of itself and never from a device name. T0 if it has no vector paths or no transparency, forced colours are on, updates are not fast, there are 16 greys or fewer, or the reader asks for less transparency. T1 if frames came late; it then stays there for the visit. Otherwise T2.
 
+**C13. Veil.** A `float` (menu, sheet, toast), or a `plane` that other content scrolls behind (such as the prompt and player bar; marked structurally by `over`, never a taste switch), may be painted thinner at T2 and T1 so what lies behind breathes through the pigment. `ground`, `card`, `well`, `act`, and any `plane` on its own ground (such as a desktop window) are never veils; passing `over` to another role is refused. No blur, no filter, no backdrop effect and no second hue are added: only the opacities of the existing projection (`under`) and `body` coats change, with the four scumble coats omitted so the coat count stays 11 at T2 and 5 at T1 (both 13 or fewer).
+
+- **Densest under the words, thinner toward the ragged edge.** Every foreground word lives inside `[pad, pad, w − pad, h − pad]` (C11). Because `keep: true` wears corners in by at most 1.52*a* (decision 3), nesting two inner `body` coats at T2 — inset by *m*/2 and *m* = max(0, pad − 2*a*) — guarantees that every foreground word lies over the full middle paint, while the outer body coat at `[0, 0, w, h]` and the rim coats outside it carry thinner paint. At T1 the two inner coats merge into one at *m*, giving the exact same middle and edge opacity as T2.
+- **Middle opacity (derived).** Let *α*_body be the joint opacity of the `body` coats in the middle, sitting over the theme's projection coats (*α*_proj ≈ 0.395, *T*_proj ≈ 0.605; total middle opacity *α*_mid = 1 − *T*_proj(1 − *α*_body)). The solver finds the least *α*_body (in steps of 0.01) at which: (1) every ink (`read`, `quiet`, `press`, `danger`, `success`) clears WCAG 4.5:1 over the composited middle body — at rest, pressed, and focused (opaque `act` coat beneath the body) — with ANY of the theme's tones or inks behind it; and (2) any two theme colours behind the middle have composited WCAG contrast at most **1.12:1** (~5.7% Michelson, below the reading-contrast threshold for sharp unblurred letterforms in Legge, Rubin & Luebker 1987, and free of OKLab's cube-root singularity near `#000000`). Across bundled veiling themes, 3.0%–5.4% of what lies behind shows through in the middle (*α*_mid = 0.946–0.970).
+- **Edge opacity (derived) and opaque fallback.** In Beer–Lambert glazing, the edge carries half the body optical depth of the middle (*τ*_edge = ½ *τ*_mid, so body transmittance at the box edge is √(1 − *α*_body), total edge opacity *α*_edge = 1 − *T*_proj√(1 − *α*_body)): the rim coats take ⅔ of *τ*_edge (preserving their optical-depth ratios), the outer body coat takes ⅓ of *τ*_edge, and the inner veil coats add the other ½ *τ*_mid (¼ + ¼ at T2, ½ at T1). Across bundled veiling themes, 13.5%–18.2% of what lies behind shows through at the edge (*α*_edge = 0.818–0.865; background contrast 1.42–1.70:1, well below WCAG 3:1 yet 4–5× brighter than the middle). If no *α*_body clears both middle gates with at least **10%** of the background showing at the edge (*α*_edge ≤ 0.90), the solver falls back to an ordinary opaque field (13 coats at T2, 4 at T1). A veil is always opaque at T0, under `reducedTransparency` or `forcedColors`, on a 16-grey panel, and when `disabled`.
+
 ## 3. Tiers
 
 | | T2 Coats | T1 Glaze | T0 Print |
 | --- | --- | --- | --- |
 | Coats on a card | 13: 4 projection, 4 rim, body, 4 scumble | 4: 2 projection, 1 rim, body | 1: body |
+| Coats on a veil | 11: 4 projection, 4 rim, outer body, 2 inner body | 5: 2 projection, 1 rim, outer body, 1 inner body | opaque (1, or 2 on plane / float-on-float) |
 | Path data, 340 by 260 | 26.5 KB | 9.8 KB | 2.8 KB |
 | **Body contour, tones, inks, boxes, words** | **same** | **same** | **same** |
 
-- T2 is the governing design, coat for coat. A field with a short side under 60 points uses T1's coats, because its own lie closer together than the brush is ragged.
+- T2 is the governing design, coat for coat. A field with a short side under 60 points uses T1's coats, because its own lie closer together than the brush is ragged. A veil runs at both T2 and T1 so compact bars and toasts under 60 points keep the same middle and edge opacity as larger menus.
+- Cost of a veil: at T2 a veil lays 11 coats instead of 13 (two nested body coats replace the four scumble coats; at T1, 5 coats instead of 4, one extra coat), and because it uses plain path opacity with no backdrop filter or blur, its paths are cached once and repaint nothing while content scrolls behind it.
 - T1 merges coats that lay together, at their joint opacity.
 - T0 has no transparency. A window keeps one more coat, in the recess tone (decision 5). It is also what a server sends before any script runs: `serverClip` writes the contour as a CSS polygon that fits any box.
 - On a panel of 16 greys every theme uses one fixed palette, two greys between tones. There a card with an identity takes the tone a well would, and its words carry the source's name.
@@ -116,6 +125,7 @@ Rules for a renderer, learned from the build:
 3. **Padding is 2*a* + 8.** Over 600 contents at each of nine sizes no body dipped inside its box along a side, and no corner wore in by more than 1.52*a*; so 2*a* clears the wear and 8 points are margin, which gives the governing design's 20 on a large card.
 4. **Light floats are darker than the page.** A white page leaves nothing whiter: the lighter float stood 0.003 from the page on Signal, Gzhel and Chrome Pastel and vanished at T0, and the darker one stands at least 0.04 off everywhere.
 5. **No ring at T0.** A window's extra coat is in the recess tone, so on a desk it cannot be seen, and over another window it is the desk showing between them. In the renders two overlapped windows of one tone read apart, and nothing has a frame. A float needs it only when it lies on another float.
+6. **No `--veil` switch; structural `--over` on `plane` only.** Giving an agent a `--veil` toggle turns translucency into a taste call and invites translucent cards or forgotten menus. Every `float` covers other content by P5 and is solved as a veil with no flag; a `plane` is solved as a veil only when other content scrolls beneath it (`--over`, e.g., the bar), while a desktop window on its own ground stays opaque; every other role refuses `--over`.
 
 ## 5. Worked examples
 
@@ -124,16 +134,19 @@ Rules for a renderer, learned from the build:
 | # | Input | Seed | Pigment | Body | Projection | Main ink | Padding | Coats | Edge |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | rothko/dark, card on ground, “Grid storage”, 320x120 | 2160617421 | warm | #560d13 | #704d00 | #f4ece2 | 16 | 13 | e1414fec3eef4b92 |
-| 2 | the same as a float on a plane | 2160617421 | warm | #6b131a | #704d00 | #f4ece2 | 16 | 13 | e1414fec3eef4b92 |
+| 2 | the same as a float on a plane (veil 0.964 / 0.852) | 2160617421 | warm | #6b131a | #704d00 | #f4ece2 | 16 | 11 | e1414fec3eef4b92 |
 | 3 | liquid-metal/dark, well on card, “Search this story”, 160x40 | 622866273 | warm | #1c242e | none | #f5f8fa | 12 | 2 | 2890390524d4889d |
 | 4 | lantern/light, act on card, “Read”, 70x40 (drawn 72x40) | 2610597125 | warm | #b5470f | #ce9f8d | #ffffff | 12 | 4 | cb4924bdaa46164c |
 | 5 | signal/light, plane on ground, “  Letters” and a line break, 688x700 | 188976266 | cool | #ffffff | #96b4f1 | #000000 | 16 | 13 | cab730226d530535 |
 | 6 | the same at T0 | 188976266 | cool | #ffffff | none | #000000 | 16 | 2 | cab730226d530535 |
 | 7 | gzhel/light, card on card, identity reuters.com, “Turnout passed sixty percent by noon.”, 340x120 | 2482957011 | cool | #d2e2ff | #99b0de | #101e3a | 16 | 13 | d95bcb7c8b5173c5 |
+| 8 | rothko/dark, plane `--over` (bar), “Prompt bar”, 352x72 (veil 0.952 / 0.829) | 3549993835 | warm | #3a070b | #704d00 | #f4ece2 | 16 | 11 | 6011ba8b58b534c0 |
+| 9 | lantern/light, float (menu, opaque fallback), “Simplex menu”, 340x300 | 3450715621 | warm | #e8d5ba | #ce9f8d | #2b1b0e | 20 | 13 | c18670e64d469450 |
 
-Examples 1 and 2 have the same words, so they have the same edge; the role changed only the tone. Example 6 dropped eleven coats and kept its edge.
+Examples 1 and 2 have the same words, so they have the same edge; the role changed the tone and turned the float into an 11-coat veil. Example 6 dropped eleven coats and kept its edge. Example 8 is a bar veil over scrolling text; Example 9 falls back to an opaque 13-coat menu because Lantern light's small inks sit at 4.52:1 on pressed float.
 
     node skills/rothko-surfaces/cli.mjs surface --theme rothko/dark --role card --content "Grid storage" --size 320x120
+    node skills/rothko-surfaces/cli.mjs surface --theme rothko/dark --role plane --over --content "Prompt bar" --size 352x72
 
 ## 6. Every bundled theme
 
@@ -168,13 +181,46 @@ The phone's 14 theme sides and the web's 10 presets (`web:`), as solved. The ink
 
 No bundled theme is refused. The worst reading ink is 7.18:1, the worst other ink 4.50:1, and the worst act or focus mark 3.06:1. Most small inks sit at their limit because the solver moves an ink no further than it must. Without solving, 7 of the 24 would have a card within 0.04 of its page. Of 4,000 random themes that pass today's install gate 3,997 solve, and in 374 of those the reading ink passes 4.5:1 but not 7:1. The other three are refused: their papers are middle tones, on which white itself reaches only 4.23 to 4.46:1 once a body is pressed.
 
+### Veil opacities (C13)
+
+Printed by `node skills/rothko-surfaces/cli.mjs veil`. Each cell is total middle opacity / total edge opacity (projection + body coats), followed by the worst ink contrast over ANY theme tone or ink behind the middle (rest, pressed or focused).
+
+| Theme | Float veil (mid / edge, worst ink) | Bar plane veil (mid / edge, worst ink) |
+| --- | --- | --- |
+| chrome-pastel/light | opaque (4.52 press) | 0.946 / 0.818 (5.12 press) |
+| depth/light | opaque (4.50 success) | 0.946 / 0.818 (4.95 success) |
+| depth/dark | 0.970 / 0.865 (5.05 danger) | 0.952 / 0.829 (6.07 danger) |
+| gzhel/light | opaque (4.50 danger) | 0.952 / 0.829 (5.03 danger) |
+| gzhel/dark | 0.970 / 0.865 (5.02 danger) | 0.958 / 0.840 (6.52 danger) |
+| lantern/light | opaque (4.52 press) | 0.952 / 0.829 (5.13 press) |
+| lantern/dark | 0.964 / 0.852 (4.95 success) | 0.958 / 0.840 (6.17 success) |
+| liquid-metal/dark | 0.970 / 0.865 (5.02 danger) | 0.964 / 0.852 (6.43 danger) |
+| newsprint/light | opaque (4.52 quiet) | 0.952 / 0.829 (5.13 quiet) |
+| newsprint/dark | 0.970 / 0.865 (5.10 press) | 0.952 / 0.829 (6.41 press) |
+| rothko-daylight/light | 0.946 / 0.818 (5.53 press) | opaque (4.51 press) |
+| rothko/dark | 0.964 / 0.852 (5.07 press) | 0.952 / 0.829 (6.81 press) |
+| signal/light | 0.970 / 0.865 (4.55 danger) | 0.958 / 0.840 (5.65 danger) |
+| signal/dark | 0.964 / 0.852 (4.89 danger) | 0.933 / 0.799 (6.14 danger) |
+| web:rothko | 0.964 / 0.852 (5.03 press) | 0.952 / 0.829 (6.75 press) |
+| web:rothko-daylight | 0.952 / 0.829 (5.59 press) | opaque (4.51 press) |
+| web:futuristic-noir | 0.964 / 0.852 (4.89 press) | 0.946 / 0.818 (6.16 press) |
+| web:carbon-fiber-kintsugi | 0.964 / 0.852 (4.78 success) | 0.952 / 0.829 (5.91 success) |
+| web:london-salmon | opaque (4.51 press) | 0.952 / 0.829 (4.64 press) |
+| web:frutiger-aero | opaque (4.51 press) | 0.946 / 0.818 (4.55 press) |
+| web:vector-heart | opaque (4.56 press) | 0.952 / 0.829 (4.52 press) |
+| web:liquid-metal | 0.970 / 0.865 (5.01 danger) | 0.958 / 0.840 (6.49 danger) |
+| web:aero-chrome-heart | opaque (4.53 danger) | 0.964 / 0.852 (4.56 danger) |
+| web:chrome-pastel.hybrid | opaque (4.51 danger) | 0.952 / 0.829 (4.64 danger) |
+
+Ten light themes fall back to opaque on `float` because decision 4 makes `float` their darkest body and their small inks were nudged only to 4.50–4.56:1 on pressed float. Two themes (`rothko-daylight/light` and `web:rothko-daylight`) fall back to opaque on bar `plane` because their ochre `ground` is their darkest body and `press` sits at 4.51:1 there. Every other theme veils cleanly with worst ink contrast ≥ 4.52:1 and middle background contrast ≤ 1.12:1.
+
 ## 7. What the current code should change
 
 In order of value. None of these files was edited here. Each step ships and reverts alone.
 
 1. **One solver, run when a theme is installed.** Move `solver.mjs` beside the generator, use its tones and inks in `Ground` and on the landing page, and let `broken()` replace the list of pairs in `contrastProblem` (`themes.ts`). This also gives fields to the eight web presets the landing page leaves plain today.
 2. **Seeds from content.** Many `Ground` calls pass a test id or a fixed name (`ui.contract`, `launcher.contract`, `chat.contract`, `bar.contract`), and the landing page's key starts with a kind. Pass C1's content, and make a seed equal to the test id fail a gate.
-3. **Roles in place of tones.** `Ground` takes "card", "paper" or "accent". Sheets and menus become `float`, windows `plane`, and the desk's stage takes the recess tone.
+3. **Roles in place of tones, and remove platform glass.** `Ground` takes "card", "paper" or "accent". Sheets and menus (`Layer` in `ui.contract`, `Launcher` in `launcher.contract`) become `float` on every platform (dropping `backgroundMaterial="glass"`), the bar (`BarShell` in `bar.contract`) becomes `plane` with `over` on every platform, windows become `plane`, and the desk's stage takes the recess tone.
 4. **Press ink for words.** The raw accent is held only to 3:1 but is also used for words.
 5. **Identity alone chooses a source's tone.** `fieldPaint` also shifts it by content, and checks only the reading ink outside Rothko dark. Use C9 and its inks, and let the edge come from the content alone.
 6. **Focus as a coat** on every control (C8).
@@ -191,7 +237,7 @@ Each source was read by one of the two designers and not again for this merge, e
 
 - Pablo's [Design system foundations for the AI era](https://pastebin.com/raw/m0SM7srx): roles instead of colours, solved text, and rules shipped as a skill. Its elevation shadow and lightness borders are what P8 replaces.
 - [Tate Papers 23](https://www.tate.org.uk/research/tate-papers/23/conserving-mark-rothkos-black-on-maroon-1958-the-construction-of-a-representative-sample-and-the-removal-of-graffiti-ink) on *Black on Maroon*: thin glazes, and an undocumented orange layer seen only at the feathered edges. That is the projection, and focus.
-- [Oklab](https://bottosson.github.io/posts/oklab/) for distance, [Media Queries 5](https://www.w3.org/TR/mediaqueries-5/) for what a host can say of itself, and [Perrig and Song](https://www.netsec.ethz.ch/publications/papers/validation.pdf) for the limit of shapes made from digests: people notice a change, but a shape is never proof of identity.
+- [Oklab](https://bottosson.github.io/posts/oklab/) for distance, [Media Queries 5](https://www.w3.org/TR/mediaqueries-5/) for what a host can say of itself, Legge, Rubin & Luebker (1987, *Vision Research* 27(7)) for the contrast threshold of unblurred reading, and [Perrig and Song](https://www.netsec.ethz.ch/publications/papers/validation.pdf) for the limit of shapes made from digests: people notice a change, but a shape is never proof of identity.
 
 ## 9. What two models agreed, and what is the owner's to settle
 
@@ -203,18 +249,23 @@ Claude Opus and Gemini Neon each designed a system alone, then read the other's.
 
 **Blind role-choice test (2026-12-24).** Opus's key, Gemini Neon, Claude Sonnet 5.6 and DeepSeek v4.1 Flash chose the same role in ten of ten briefs. Every printed seed, body, ink and edge was the same except one (Sonnet used a menu's words, not its accessible name, as content), and DeepSeek did not print brief 1's values. The wording fixes in `SKILL.md` address those gaps.
 
+**Veil amendment (C13, N6 removed — 2026-12-24, awaiting Claude Opus's signature).** Drafted by Gemini Neon after the owner retired N6 (*"I want the simplex menu to use Rothko fields on all platforms. And we can have translucent Rothko fields as well (if resources permit ofc)."*). Neon implemented C13 in `solver.mjs`, `cli.mjs`, `prototype.mjs` and `solver.test.mjs` (F13–F15), updated `SKILL.md`, and inspected headless Chrome renders of `rothko/dark`, `rothko-daylight/light`, `signal/light` and `liquid-metal/dark` at T2, T1 and T0 with paragraphs of text behind both the menu veil and the bar veil. **This amendment awaits Claude Opus's signature.**
+
 **The owner's to settle:**
 
-1. The look itself. The owner has not seen it.
-2. Light menus darker than the page (decision 4). They are always visible and heavier than a white menu.
+1. The look itself (including the veil over text). The owner has not seen it.
+2. Light menus darker than the page (decision 4). They are always visible and heavier than a white menu; this is also why ten light themes fall back to opaque on `float`.
 3. The neighbours' colours in ordinary themes. A theme with one hue gains greens and pinks beside it.
 4. Whether 0.04 is enough outdoors, on a phone.
 5. Whether the scumble earns its four coats of thirteen. It is quiet by design.
-6. Whether the iPhone's glass menu stays as an exception or becomes a `float`.
+
+*(Former point 6 — whether the iPhone's glass menu stays — was settled by the owner on 2026-12-24: menus, sheets and the bar are Rothko fields on every platform.)*
 
 ## 10. What is not proved
 
-- Nothing ran on a phone, in Exact's native drawing, on real e-ink, under forced colours, or with reduced motion or transparency. The grey panel is an emulated palette on a normal screen.
+- Nothing ran on a phone, in Exact's native drawing, on real e-ink, under forced colours, or with reduced motion or transparency. The grey panel is an emulated palette on a normal screen. The veil has not been timed while scrolling live content on an iPhone or iPad, and has not been tested over photographs or video behind the menu or bar (C13 bounds theme tones and inks, not arbitrary image pixels).
+- At T1 a veil merges its two inner body coats into one at *m*, so the step between edge and middle reads as a slightly firmer inner frame than T2's two-step build-up (most visible on `signal/light`). On `rothko-daylight/light`, the sharpest background letter heads inside the outer 10 pt margin of the 0.946 / 0.818 menu are more visible than on dark themes, though foreground menu text stays uncontested.
+- The veil amendment has not yet been reviewed or signed by Claude Opus, and `SKILL.md`'s `--over` addition has not been re-run on a fresh blind role-choice set.
 - The wording changes to `SKILL.md` after the 10-brief blind test (four models agreed on 10 of 10 roles, with one content divergence on a menu) have not been re-run on a fresh blind set.
 - The rule for late frames is written and not built. No frame was timed.
 - At T1 the projection's inner coat reads as a soft band, closer to an outline than T2's. It was judged acceptable by eye, by one designer.
