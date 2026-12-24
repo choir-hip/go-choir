@@ -225,9 +225,15 @@ func TestIdStepsWriteOneSummaryLineAndNoLinePerStep(t *testing.T) {
 	if err := f.store.ensureVectorTables(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	old := vectorStepLogEvery
-	vectorStepLogEvery = time.Hour
-	defer func() { vectorStepLogEvery = old }()
+	// The interval is this store's own: a worker an earlier test started may
+	// still be stopping, and it reads its own.
+	setEvery := func(d time.Duration) {
+		l := &f.store.vec.stepLog
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.every = d
+	}
+	setEvery(time.Hour)
 	f.store.takePendingCaptures()
 	for i := 0; i < 3; i++ {
 		f.capture(t, "o1", "c1", fmt.Sprintf("s-%d", i), "S", fmt.Sprintf("step text number%d", i), time.Now().UTC(), false)
@@ -238,7 +244,7 @@ func TestIdStepsWriteOneSummaryLineAndNoLinePerStep(t *testing.T) {
 	if strings.Contains(logs.String(), "corpusd vectors ids") {
 		t.Fatalf("a line per step:\n%s", logs.String())
 	}
-	vectorStepLogEvery = 0
+	setEvery(time.Nanosecond)
 	f.capture(t, "o1", "c1", "s-last", "S", "last text", time.Now().UTC(), false)
 	if _, err := f.svc.runCaptureIDStep(context.Background()); err != nil {
 		t.Fatal(err)

@@ -197,13 +197,14 @@ func (s *Store) embedder() embedder.Embedder {
 var vectorPendingMax = 5000
 
 // vectorStepLogEvery is how often the id steps' summary line is written.
-var vectorStepLogEvery = time.Minute
+const vectorStepLogEvery = time.Minute
 
 // stepSummary folds the id steps into one log line per vectorStepLogEvery
 // (steps, ids named, embedded, skipped, refused, ms), so a steady stream of
 // captures does not write a line a step. A failing step logs at once.
 type stepSummary struct {
 	mu                                    sync.Mutex
+	every                                 time.Duration // 0 means vectorStepLogEvery
 	since                                 time.Time
 	steps, named, embedded, skipped, refd int
 	took                                  time.Duration
@@ -222,7 +223,11 @@ func (l *stepSummary) add(named, embedded, skipped, refused int, took time.Durat
 	l.skipped += skipped
 	l.refd += refused
 	l.took += took
-	if now.Sub(l.since) < vectorStepLogEvery {
+	every := l.every
+	if every == 0 {
+		every = vectorStepLogEvery
+	}
+	if now.Sub(l.since) < every {
 		return
 	}
 	log.Printf("corpusd vectors ids steps=%d named=%d embedded=%d skipped=%d refused=%d ms=%.0f over=%s",
