@@ -42,6 +42,7 @@ Not fields (the exclusions of the governing design, numbered here):
 - **N3.** Progress tracks.
 - **N4.** Marks a few points wide: the underline of a chosen word, the selection mark, the caret.
 - **N5.** Loading bars that stand for lines of text, and the marks inside a chart.
+- **N6.** The phone's own glass sheet and bar, where a theme asks for glass (section 9, point 6).
 
 Pictures and video keep their pixels, square and unrounded, inside a card as in a mat. On the landing page the field masks them.
 
@@ -175,15 +176,14 @@ In order of value. None of these files was edited here. Each step ships and reve
 2. **Seeds from content.** Many `Ground` calls pass a test id or a fixed name (`ui.contract`, `launcher.contract`, `chat.contract`, `bar.contract`), and the landing page's key starts with a kind. Pass C1's content, and make a seed equal to the test id fail a gate.
 3. **Roles in place of tones.** `Ground` takes "card", "paper" or "accent". Sheets and menus become `float`, windows `plane`, and the desk's stage takes the recess tone.
 4. **Press ink for words.** The raw accent is held only to 3:1 but is also used for words.
-5. **No XOR in `fieldSeed`** (`digest.js`, `rothko-field.ts`). Use C2.
-6. **Cylindrical projection.** `groundTones` mixes in OKLab; use C5.
-7. **Identity alone chooses a source's tone.** `fieldPaint` also shifts it by content, and checks only the reading ink outside Rothko dark. Use C9 and its inks.
-8. **One size rule.** The landing page rounds to the nearest 2 or 8 points and the app up to 4, so the same words get two edges. Use C3.
-9. **Focus as a coat** on every control (C8).
-10. **`opacity` in `rothkoMask`**, which still writes `fill-opacity`.
-11. **T0 from the server, T1's coats under 60 points**, and T1 when frames are late.
-12. **Padding and gaps from C11**, and the projections of a group painted before its bodies.
-13. **The web's two Rothko presets carry the phone themes' `field` hints**, so both hosts solve to the same colours.
+5. **Identity alone chooses a source's tone.** `fieldPaint` also shifts it by content, and checks only the reading ink outside Rothko dark. Use C9 and its inks, and let the edge come from the content alone.
+6. **Focus as a coat** on every control (C8).
+7. **`opacity` in `rothkoMask`**, which still writes `fill-opacity`.
+8. **T0 from the server, T1's coats under 60 points**, and T1 when frames are late.
+9. **Padding and gaps from C11**, and the projections of a group painted before its bodies.
+10. **The web's two Rothko presets carry the phone themes' `field` hints**, so both hosts solve to the same colours.
+
+Three more were made on the implementation branch while this was written (`f694fc22b`): `fieldSeed` no longer uses XOR, `groundTones` mixes in cylindrical OKLCH, and the landing page rounds sizes up to 4 points as the app does.
 
 ## 8. Where the ideas come from
 

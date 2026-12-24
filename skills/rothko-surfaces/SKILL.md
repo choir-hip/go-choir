@@ -20,7 +20,7 @@ Take the first line that is true.
 5. It takes input or holds raw material (text input, search, code, empty slot): `well`.
 6. Otherwise: `card`. If it speaks for someone else (a quoted source, a transcluded document, an app's tile), give it an identity: the host, the document, the app.
 
-Not fields: the three window buttons, progress tracks, underlines and selection marks, loading bars, marks in a chart. A picture stays square, inside a card.
+Not fields: the three window buttons, progress tracks, underlines and selection marks, loading bars, marks in a chart, the phone's own glass sheet. A picture stays square, inside a card.
 
 ## 2. Choose the content
 

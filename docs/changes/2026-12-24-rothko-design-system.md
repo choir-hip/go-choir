@@ -4,7 +4,7 @@ title: one Rothko design system, merged from two models' designs, with a solver 
 class: green
 ---
 What: `docs/design/rothko-design-system-2026-12-24.md` (six roles, computed
-colours, three tiers, thirteen proposals for the product code) and the skill
+colours, three tiers, ten proposals for the product code) and the skill
 `skills/rothko-surfaces` with its solver, command line, prototype generator and
 tests. No product code uses any of it.
 
