@@ -178,6 +178,41 @@ func (rt *Runtime) currentTextureFrame(ctx context.Context, rec *types.RunRecord
 	return frame, nil
 }
 
+// heldHeadReason is why the publish check holds the head revision of the run's
+// publish-auto story, or "" when it publishes, is the story's seed, or belongs
+// to no such story. It runs the check again rather than reading what happened
+// at the commit, so a cited capture that is missing or cannot be read now says
+// nothing about the version, and then it says nothing. It reads the cited
+// captures, so it runs only for a frame that is shown, under one deadline.
+func (rt *Runtime) heldHeadReason(ctx context.Context, rec *types.RunRecord) string {
+	doc, rev, _, err := rt.textureRunRevision(ctx, rec, "")
+	if err != nil || revisionRole(rev) == types.StorySeedRole {
+		return ""
+	}
+	ownerID, computerID := strings.TrimSpace(rec.OwnerID), strings.TrimSpace(rec.ComputerID)
+	ctx = withKindReader(ctx, "choir.texture_document")
+	if !StoryWriteGuard(ctx, rt.store, ownerID, computerID, doc.TrajectoryID, strings.TrimSpace(doc.TrajectoryID) != "") {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, citedOutletsTimeout)
+	defer cancel()
+	held := rt.evaluateStoryPublish(ctx, ownerID, doc, rev).Held
+	if held == "" {
+		return ""
+	}
+	captures := rt.TextureCaptures()
+	cited, err := texturewrite.CitedCaptures(rev)
+	if captures == nil || err != nil {
+		return ""
+	}
+	for _, id := range cited {
+		if _, err := captures.CaptureBlocks(ctx, ownerID, id); err != nil {
+			return ""
+		}
+	}
+	return held
+}
+
 // textureFrameInjector injects the frame before a Texture run's next model
 // call whenever its revision or its records changed since the last frame
 // the run saw.
@@ -197,6 +232,7 @@ func (rt *Runtime) textureFrameInjector(rec *types.RunRecord) toolregistry.Injec
 		if mark.ok && mark.revisionID == frame.RevisionID && mark.through == frame.ThroughSeq {
 			return nil, nil
 		}
+		frame.Held = rt.heldHeadReason(ctx, rec)
 		msg, err := json.Marshal(map[string]any{
 			"role":    "user",
 			"content": []any{map[string]string{"type": "text", "text": frame.Render()}},

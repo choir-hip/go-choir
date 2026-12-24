@@ -33,3 +33,25 @@ func ResearchGapPosteriorsForTest(t *testing.T, rt *Runtime, ownerID, computerID
 	}
 	return s
 }
+
+// TextureFrameTextForTest is the frame the run's next model call would be
+// shown, without showing it.
+func TextureFrameTextForTest(t *testing.T, rt *Runtime, rec *types.RunRecord) string {
+	t.Helper()
+	turns, err := rt.textureFrameInjector(rec)(false)
+	if err != nil || len(turns) != 1 {
+		t.Fatalf("frame turns = %d, %v", len(turns), err)
+	}
+	return string(turns[0])
+}
+
+// TextureFrameTurnsForTest counts the frames the run's next model call would
+// be shown.
+func TextureFrameTurnsForTest(t *testing.T, rt *Runtime, rec *types.RunRecord) int {
+	t.Helper()
+	turns, err := rt.textureFrameInjector(rec)(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(turns)
+}

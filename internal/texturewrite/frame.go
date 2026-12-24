@@ -37,6 +37,11 @@ type Frame struct {
 	Changed map[string]bool
 	// Dropped lists citations the head revision's Write did not carry.
 	Dropped []DroppedCitation
+	// Held, when set, is why the publish check, run for this frame, holds the head
+	// revision of a publish-auto story. It is not a record of what published. The turn that wrote it was told in its own result;
+	// a later run learns it only here
+	// (docs/problems/a-held-story-is-rewritten-without-knowing-it-was-held-2026-12-24.md).
+	Held    string
 	Records []FrameRecord
 	// Captured, when set, says which frame sources have a capture.
 	Captured map[string]bool
@@ -512,6 +517,9 @@ func (f Frame) Render() string {
 	if section := FormatFrameCaptureTrustBudget(f.CaptureTrustBudget); section != "" {
 		b.WriteString("\n")
 		b.WriteString(section)
+	}
+	if f.Held != "" {
+		fmt.Fprintf(&b, "\nThe publish check holds this version: %s. Repair that if you Write again. If nothing you hold repairs it, do not write the story again only to restate it.\n", f.Held)
 	}
 	if len(f.Dropped) > 0 {
 		alias := map[string]string{}
