@@ -24,7 +24,7 @@ October 2026 at least fifteen other hosted or open models share its wire shape
 [R] ([model-space.md](system1/model-space.md) surprise 1), so this page is
 about the role and Jev is the current vendor.
 
-We use it at 14 call sites (section 3.4): intake labels, the event layer, the
+We use it at 15 call sites (section 3.4): intake labels, the event layer, the
 support judge, the prompt router, the disclosure gate, desk and sub-call
 judges, front-page importance, the op-ed gate and the `choir.System1` verb a
 research cell can call. Next: the Autoradio phone, which will run a smaller
@@ -191,6 +191,7 @@ counted 13 because it merged the router and classifier):
 | 12 | front importance `frontimportance/scorer.go:686` (host door) | one story | 12 a call (importance, promo, section yes/no) | section P(yes)>=0.5 |
 | 13 | op-ed gate `oped_gate.go:242` | an op-ed | 4 yes/no | first P(yes)>=0.5 rejects; never accepts on failure |
 | 14 | desk judge `deskjudge/choice.go:84` | an event | 1 | accepted if share >=0.6 |
+| 15 | corroboration pick `agentcore/corroboration_pick.go` | one corroboration search's other-outlet results | 1 `jevJob` (all results; splits only on vendor limits) | read `same` results with p>=0.5, highest first; falls back to search order on error/empty |
 
 All C. The thresholds are guesses, not calibrated against recorded outcomes;
 0.92 was raised from 0.85 after false merges on staging, and the vendor's

@@ -19,7 +19,6 @@ import (
 const (
 	defaultPollMaxItems = 20
 	maxPollMaxItems     = 100
-	pollSourceTimeout   = 90 * time.Second
 	// pollExamineFactor bounds the items one poll sends to the capture
 	// writer (and so the articles it reads) to this many times its limit,
 	// so a poll after a restart, which has forgotten what it handled, does
@@ -28,6 +27,10 @@ const (
 	// pollSummaryRunes bounds the feed summary reported with a capture.
 	pollSummaryRunes = 600
 )
+
+// pollSourceTimeout bounds one source poll including its capture writes, so a
+// stalled host write cannot pin a source poll lane slot indefinitely.
+var pollSourceTimeout = 90 * time.Second
 
 // pollState keeps, per source in this process, the conditional GET
 // validators and the feed items already sent to the capture writer. A
@@ -274,7 +277,7 @@ func pollDefinedSource(ctx context.Context, deps Dependencies, reg sources.Regis
 			report.ItemBytes += len(item.Body)
 			batch = append(batch, sourcegraph.CaptureItem{Item: item})
 		}
-		written, err := deps.Captures.WriteCaptures(ctx, ownerID, computerID, batch)
+		written, err := deps.Captures.WriteCaptures(pollCtx, ownerID, computerID, batch)
 		report.New += written.New
 		report.Repeated += written.Repeated
 		report.Skipped += written.Skipped

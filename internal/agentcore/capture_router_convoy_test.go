@@ -148,11 +148,11 @@ func TestCorroborationSlotIsFreedWhileCompletionsWaitForTheGuard(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 
 	// The pass that holds the guard applies the waiting completions first and
-	// starts a fifth search on a free slot.
-	if _, err := rt.resolveEventsWithOptions(ctx, owner, computer, singles(5)[4:], eventResolveOptions{Route: true}); err != nil {
+	// starts one more search on a free slot.
+	if _, err := rt.resolveEventsWithOptions(ctx, owner, computer, singles(corroborationSearchWorkers+1)[corroborationSearchWorkers:], eventResolveOptions{Route: true}); err != nil {
 		t.Fatal(err)
 	}
-	waitPaperCondition(t, "the fifth search", func() bool { return client.callCount() == corroborationSearchWorkers+1 })
+	waitPaperCondition(t, "the extra search", func() bool { return client.callCount() == corroborationSearchWorkers+1 })
 	if got := convoyCompletedReceipts(t, rt, owner, computer); got < corroborationSearchWorkers {
 		t.Fatalf("receipts after a pass = %d; want >= %d", got, corroborationSearchWorkers)
 	}
@@ -464,7 +464,7 @@ func TestOriginParityFromSearchThroughPublishGate(t *testing.T) {
 			firstID := written.CaptureIDs[0]
 
 			// Search.
-			_, origins, _, captured, err := rt.dispatchCorroborationSearch(ctx, owner, computer, "search:parity", "quake", map[string]bool{}, map[string]bool{})
+			_, origins, _, captured, err := rt.dispatchCorroborationSearch(ctx, owner, computer, "search:parity", "quake", corroborationSubject{Headline: "quake"}, map[string]bool{}, map[string]bool{})
 			if err != nil || len(captured) != 1 {
 				t.Fatalf("captured = %+v, %v", captured, err)
 			}

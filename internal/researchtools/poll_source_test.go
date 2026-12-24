@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
 	"github.com/yusefmosiah/go-choir/internal/guestident"
@@ -324,5 +325,56 @@ func TestPollSourceDefersNewItemsBeyondTheLimitAndCatchesUp(t *testing.T) {
 	}
 	if quiet := poll(); !quiet.NotModified {
 		t.Fatalf("third poll after a restart = %+v; want a 304", quiet)
+	}
+}
+
+type blockingWriteSink struct {
+	sawDeadline atomic.Bool
+}
+
+func (s *blockingWriteSink) WriteCaptures(ctx context.Context, _, _ string, _ []sourcegraph.CaptureItem) (sourcegraph.CaptureWriteResult, error) {
+	if _, ok := ctx.Deadline(); ok {
+		s.sawDeadline.Store(true)
+	}
+	<-ctx.Done()
+	return sourcegraph.CaptureWriteResult{}, ctx.Err()
+}
+
+func (s *blockingWriteSink) ReadCapture(context.Context, string, int, int) (json.RawMessage, error) {
+	return nil, fmt.Errorf("not used")
+}
+
+func (s *blockingWriteSink) ListCaptures(context.Context, string, string, int) ([]objectgraph.Object, error) {
+	return nil, fmt.Errorf("not used")
+}
+
+func TestPollSourceBoundsWriteCapturesToPollTimeout(t *testing.T) {
+	prevAllow := sourcefetch.SetAllowPrivateNetworkForTests(true)
+	defer sourcefetch.SetAllowPrivateNetworkForTests(prevAllow)
+	prevTimeout := pollSourceTimeout
+	pollSourceTimeout = 300 * time.Millisecond
+	defer func() { pollSourceTimeout = prevTimeout }()
+
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		_, _ = io.WriteString(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>Slow Write</title><item><title>Item 1</title><link>https://slow.example/1</link><description>Body 1</description><guid>s-1</guid></item></channel></rss>`)
+	}))
+	defer feed.Close()
+
+	const sourceID = "rss:slow_write"
+	reg := &sources.Registry{UserAgent: "test", Sources: []sources.Source{{ID: sourceID, Type: sources.SourceTypeRSS, Name: "Slow", URL: feed.URL}}}
+	sink := &blockingWriteSink{}
+	report, err := PollSourceOnce(context.Background(), Dependencies{Sources: reg, Captures: sink}, "owner-1", "computer-1", sourceID, 5)
+	if err != nil {
+		t.Fatalf("PollSourceOnce error: %v", err)
+	}
+	if !sink.sawDeadline.Load() {
+		t.Fatalf("WriteCaptures did not receive a deadline-bounded context")
+	}
+	if !strings.Contains(report.Error, context.DeadlineExceeded.Error()) {
+		t.Fatalf("report.Error = %q, want context deadline exceeded", report.Error)
+	}
+	if report.New != 0 || report.Deferred != 1 {
+		t.Fatalf("report new=%d deferred=%d; want new=0 deferred=1", report.New, report.Deferred)
 	}
 }

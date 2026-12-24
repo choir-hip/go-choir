@@ -65,7 +65,9 @@ func (j *gatedJudge) JudgeScoped(ctx context.Context, scope string, state json.R
 	j.mu.Lock()
 	gate, entered := j.gate, j.entered
 	j.mu.Unlock()
-	if gate != nil {
+	// The gate holds the flush's call; a search's own question about its
+	// results (state.results) is another call and passes.
+	if gate != nil && !strings.Contains(string(state), `"results":`) {
 		entered <- struct{}{}
 		select {
 		case <-gate:

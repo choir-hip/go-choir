@@ -1,0 +1,611 @@
+#!/usr/bin/env python3
+"""status-paper-throughput: read-only Paper funnel, token, and ceiling evaluator.
+
+Shared evaluator for Paper throughput changes and feature landings (accounting
+for Firecracker boot/restart windows so restart dips are explicit, never
+hidden). Reads over one `ssh node-b` call using read-only Postgres transactions
+and bounded console/gateway log scans. Prints zero secrets or tokens.
+
+usage: status-paper-throughput [--ssh HOST] [--hours N] [--boot] [--json]
+                               [--selftest]
+"""
+import argparse
+import collections
+import datetime
+import inspect
+import json
+import re
+import subprocess
+import sys
+
+DEFAULT_SSH = "node-b"
+PAPER_VM = "vm-1669020adcece51c2f5ff9b6df399ef5"
+PAPER_COMPUTER = "computer-1355b83bced1613eb048ee28d66688a8"
+
+# Paid gateway daily caps (platform-wide, UTC midnight reset).
+CAPS_USD = {"bedrock": 40.0, "river": 10.0, "openrouter": 5.0}
+OPENROUTER_FREE_DAILY_CAP = 1000
+# Bedrock Claude Haiku 5.5 reference pricing ($/M tokens, internal/modelcatalog).
+HAIKU_IN_PER_M = 0.10
+HAIKU_CACHE_WRITE_PER_M = 0.125
+HAIKU_CACHED_PER_M = 0.01
+HAIKU_OUT_PER_M = 0.50
+
+BOOT_BANNER_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z? \[vm-[A-Za-z0-9_-]+:main\] Running Firecracker v\d+"
+)
+FUNNEL_RE = re.compile(r"(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) paper funnel: (.+)")
+FLUSH_RE = re.compile(
+    r"event layer: resolved (\d+) captures .*?joined=(\d+) minted=(\d+) tentative=(\d+) .*?corroborated=(\d+).*?load_ms=(\d+) vec_ms=(\d+) jev_ms=(\d+) route_ms=(\d+)"
+)
+ROUTER_EVENT_RE = re.compile(
+    r"capture router: event=\S+ action=(\S+) origins=(\d+).*?(?:reason=(\S+))?$"
+)
+PICK_RE = re.compile(
+    r"capture router: corroboration pick \S+ results=(\d+) answered=(\d+) same=(\d+) copies=(\d+) best=([0-9.]+)"
+)
+PUBLISH_RE = re.compile(
+    r"story publish: \S+ (published v\d+|revision \S+ not published: (.+))"
+)
+WAIT_RE = re.compile(
+    r"dispatcher: activation wait agent=(\S+?) .*?slots=(\S+) due_agents=(\d+) cause=(\S+)"
+)
+
+
+def parse_kv_ints(text):
+    out = {}
+    for tok in text.split():
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            try:
+                out[k] = int(v)
+            except ValueError:
+                pass
+    return out
+
+
+def percentile(vals, pct):
+    if not vals:
+        return 0
+    s = sorted(vals)
+    idx = min(len(s) - 1, max(0, int(len(s) * pct)))
+    return s[idx]
+
+
+def parse_gateway_lines(text, vm):
+    """Parse gateway journal lines for one VM; injected into REMOTE_SCRIPT."""
+    import collections
+    import re
+
+    llm_calls = 0
+    llm_in = 0
+    llm_out = 0
+    llm_cached = 0
+    llm_cache_write = 0
+    by_prov = collections.defaultdict(lambda: [0, 0, 0, 0, 0])
+    by_desk = collections.Counter()
+    jev_sites = collections.Counter()
+    jev_other_or_host = 0
+    jev_429 = 0
+    jev_fail = 0
+    llm_429 = 0
+    spend_line = ""
+
+    succ_re = re.compile(
+        r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d gateway: (?:streaming )?inference succeeded for autoputer (\S+) "
+        r"\(provider=(\S+) tokens=(\d+)\+(\d+) cached=(\d+)(?:[^)]*?\bcache_write=(\d+))?"
+    )
+    req_re = re.compile(
+        r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d gateway: inference request from autoputer (\S+) .*?\bdesk=(\S+)"
+    )
+    jev_re = re.compile(
+        r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d gateway: jev call computer=(\S+) .*?\bsite=(\S+) .*?\bstatus=(\d+)"
+    )
+    for line in (text or "").splitlines():
+        if "gateway: spend today " in line:
+            spend_line = line.strip()
+            continue
+        m = jev_re.search(line)
+        if m:
+            comp, site, st = m.group(1), m.group(2), int(m.group(3))
+            if comp == vm:
+                jev_sites[site] += 1
+                if st == 429:
+                    jev_429 += 1
+                elif st >= 400:
+                    jev_fail += 1
+            else:
+                jev_other_or_host += 1
+            continue
+        m = succ_re.search(line)
+        if m:
+            if m.group(1) != vm:
+                continue
+            p = m.group(2)
+            inp, out, cas = int(m.group(3)), int(m.group(4)), int(m.group(5))
+            cw = int(m.group(6)) if m.group(6) else 0
+            llm_calls += 1
+            llm_in += inp
+            llm_out += out
+            llm_cached += cas
+            llm_cache_write += cw
+            by_prov[p][0] += 1
+            by_prov[p][1] += inp
+            by_prov[p][2] += out
+            by_prov[p][3] += cas
+            by_prov[p][4] += cw
+            continue
+        m = req_re.search(line)
+        if m:
+            if m.group(1) == vm:
+                by_desk[m.group(2)] += 1
+            continue
+        if vm in line and ("status=429" in line or "status 429" in line):
+            llm_429 += 1
+
+    return {
+        "llm": {
+            "calls": llm_calls,
+            "in_tokens": llm_in,
+            "out_tokens": llm_out,
+            "cached_tokens": llm_cached,
+            "cache_write_tokens": llm_cache_write,
+            "by_provider": dict(by_prov),
+            "by_desk": dict(by_desk),
+            "llm_429": llm_429,
+        },
+        "jev": {
+            "calls": sum(jev_sites.values()),
+            "by_site": dict(jev_sites.most_common(12)),
+            "other_or_host_calls": jev_other_or_host,
+            "status_429": jev_429,
+            "status_fail": jev_fail,
+        },
+        "spend_line": spend_line,
+    }
+
+
+def analyze_console(texts, boot_only=False):
+    """Parse boot banners, funnel lines, flushes, router actions, picks, publishes, waits.
+
+    texts must be ordered oldest -> newest.
+    """
+    boots = []
+    boot_lines = []
+    current = []
+    for text in texts:
+        for line in (text or "").splitlines():
+            m = BOOT_BANNER_RE.match(line)
+            if m:
+                if current:
+                    boot_lines.append(current)
+                    current = []
+                boots.append(m.group(1) + "Z")
+            current.append(line)
+    if current:
+        boot_lines.append(current)
+
+    selected_lines = boot_lines[-1] if (boot_only and boot_lines) else [l for b in boot_lines for l in b]
+    current_lines = boot_lines[-1] if boot_lines else []
+
+    funnels = []
+    for line in current_lines:
+        m = FUNNEL_RE.search(line)
+        if m:
+            kv = parse_kv_ints(m.group(2))
+            kv["ts"] = m.group(1)
+            funnels.append(kv)
+
+    flushes = []
+    actions = collections.Counter()
+    picks = {"calls": 0, "with_same": 0, "results": 0, "answered": 0, "same": 0, "copies": 0}
+    publishes = collections.Counter()
+    waits = collections.Counter()
+    max_due = collections.Counter()
+
+    for line in selected_lines:
+        m = FLUSH_RE.search(line)
+        if m:
+            flushes.append([int(x) for x in m.groups()])
+            continue
+        m = PICK_RE.search(line)
+        if m:
+            res, ans, same, copies = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+            picks["calls"] += 1
+            if same > 0:
+                picks["with_same"] += 1
+            picks["results"] += res
+            picks["answered"] += ans
+            picks["same"] += same
+            picks["copies"] += copies
+            continue
+        m = ROUTER_EVENT_RE.search(line)
+        if m:
+            actions[(m.group(1), m.group(2), m.group(3) or "-")] += 1
+            continue
+        m = PUBLISH_RE.search(line)
+        if m:
+            reason = m.group(2)[:55] if m.group(2) else "published"
+            publishes[reason] += 1
+            continue
+        m = WAIT_RE.search(line)
+        if m:
+            lane = m.group(1).split(":", 1)[0]
+            waits[(lane, m.group(2), m.group(4))] += 1
+            due = int(m.group(3))
+            if due > max_due[lane]:
+                max_due[lane] = due
+
+    latest_funnel = funnels[-1] if funnels else {}
+    boot_rate = None
+    if len(funnels) >= 2:
+        t0 = datetime.datetime.strptime(funnels[0]["ts"], "%Y/%m/%d %H:%M:%S")
+        t1 = datetime.datetime.strptime(funnels[-1]["ts"], "%Y/%m/%d %H:%M:%S")
+        dt_hr = (t1 - t0).total_seconds() / 3600.0
+        if dt_hr > 0:
+            boot_rate = {
+                "span_hours": round(dt_hr, 2),
+                "distinct_published_delta": funnels[-1].get("distinct_published", 0) - funnels[0].get("distinct_published", 0),
+                "distinct_published_per_hr": round(
+                    (funnels[-1].get("distinct_published", 0) - funnels[0].get("distinct_published", 0)) / dt_hr, 2
+                ),
+                "first_published_per_hr": round(
+                    (funnels[-1].get("first_published", 0) - funnels[0].get("first_published", 0)) / dt_hr, 2
+                ),
+                "captures_per_hr": round(
+                    (funnels[-1].get("captures", 0) - funnels[0].get("captures", 0)) / dt_hr, 2
+                ),
+            }
+
+    return {
+        "boots": boots[-12:],
+        "boot_count_in_logs": len(boots),
+        "latest_funnel": latest_funnel,
+        "boot_funnel_rate": boot_rate,
+        "flushes": {
+            "count": len(flushes),
+            "captures": sum(x[0] for x in flushes),
+            "joined": sum(x[1] for x in flushes),
+            "minted": sum(x[2] for x in flushes),
+            "corroborated": sum(x[4] for x in flushes),
+            "route_ms_p50": percentile([x[8] for x in flushes], 0.5),
+            "route_ms_max": max((x[8] for x in flushes), default=0),
+            "jev_ms_p50": percentile([x[7] for x in flushes], 0.5),
+            "jev_ms_max": max((x[7] for x in flushes), default=0),
+        },
+        "router_actions": [{"action": k[0], "origins": k[1], "reason": k[2], "count": v} for k, v in actions.most_common(20)],
+        "corroboration_pick": picks,
+        "publishes": [{"outcome": k, "count": v} for k, v in publishes.most_common(12)],
+        "dispatcher_waits": [{"lane": k[0], "slots": k[1], "cause": k[2], "count": v} for k, v in waits.most_common(10)],
+        "dispatcher_max_due": dict(max_due),
+    }
+
+
+def compute_ceiling(llm_stats, distinct_stories, spend_line):
+    calls = llm_stats["calls"]
+    inp = llm_stats["in_tokens"]
+    cached = llm_stats["cached_tokens"]
+    cache_write = llm_stats.get("cache_write_tokens", 0)
+    out = llm_stats["out_tokens"]
+    uncached = max(0, inp - cached - cache_write)
+    cache_pct = round(100.0 * cached / inp, 1) if inp > 0 else 0.0
+
+    per_story = None
+    haiku_cost_per_story = None
+    bedrock_story_ceiling = None
+    if distinct_stories > 0 and calls > 0:
+        c_ps = calls / distinct_stories
+        in_ps = inp / distinct_stories
+        ca_ps = cached / distinct_stories
+        cw_ps = cache_write / distinct_stories
+        un_ps = uncached / distinct_stories
+        out_ps = out / distinct_stories
+        haiku_cost_per_story = (
+            un_ps * HAIKU_IN_PER_M
+            + cw_ps * HAIKU_CACHE_WRITE_PER_M
+            + ca_ps * HAIKU_CACHED_PER_M
+            + out_ps * HAIKU_OUT_PER_M
+        ) / 1e6
+        if haiku_cost_per_story > 0:
+            bedrock_story_ceiling = int(CAPS_USD["bedrock"] / haiku_cost_per_story)
+        per_story = {
+            "calls": round(c_ps, 2),
+            "in_k": round(in_ps / 1e3, 1),
+            "cached_k": round(ca_ps / 1e3, 1),
+            "cache_write_k": round(cw_ps / 1e3, 1),
+            "uncached_k": round(un_ps / 1e3, 1),
+            "out_k": round(out_ps / 1e3, 1),
+            "haiku_usd_est": round(haiku_cost_per_story, 5),
+        }
+
+    # Estimate daily paid-USD equivalent consumed at Haiku 5.5 reference rates.
+    haiku_day_equiv = (
+        uncached * HAIKU_IN_PER_M
+        + cache_write * HAIKU_CACHE_WRITE_PER_M
+        + cached * HAIKU_CACHED_PER_M
+        + out * HAIKU_OUT_PER_M
+    ) / 1e6
+    paid_cap_total = sum(CAPS_USD.values())
+    or_free_calls = llm_stats.get("by_provider", {}).get("openrouter", [0])[0]
+    return {
+        "cache_hit_pct": cache_pct,
+        "per_story": per_story,
+        "haiku_equiv_usd": round(haiku_day_equiv, 2),
+        "paid_caps_usd": CAPS_USD,
+        "paid_cap_total_usd": paid_cap_total,
+        "bedrock_stories_per_day_est": bedrock_story_ceiling,
+        "bedrock_pct_at_current_rate": round(100.0 * haiku_day_equiv / CAPS_USD["bedrock"], 2) if CAPS_USD["bedrock"] else 0.0,
+        "openrouter_free_calls": or_free_calls,
+        "openrouter_free_cap": OPENROUTER_FREE_DAILY_CAP,
+        "spend_line": spend_line,
+    }
+
+
+REMOTE_SCRIPT = r'''
+import collections, glob, json, os, re, subprocess, sys
+
+VM = __VM__
+CI = __CI__
+HOURS = __HOURS__
+BOOT_ONLY = __BOOT_ONLY__
+
+__PARSE_GATEWAY_LINES__
+
+def psql_rows(sql):
+    env = dict(os.environ)
+    env["PGOPTIONS"] = "-c default_transaction_read_only=on -c statement_timeout=30000"
+    out = subprocess.check_output(
+        ["runuser", "-u", "postgres", "--", "psql", "-X", "-d", "graph", "-At", "-F", "\t", "-c", sql],
+        env=env, text=True, stderr=subprocess.DEVNULL
+    )
+    return [line.split("\t") for line in out.splitlines() if line]
+
+cap_rows = psql_rows(f"""
+SELECT split_part(source_id, ':', 1), count(DISTINCT source_id), count(*)
+FROM proj_capture_index
+WHERE computer_id = '{CI}' AND fetched_at::timestamptz > now() - interval '{HOURS} hours'
+GROUP BY 1 ORDER BY 3 DESC;
+""")
+captures_by_prefix = [{"prefix": r[0], "active_sources": int(r[1]), "captures": int(r[2])} for r in cap_rows if len(r) >= 3]
+
+pub_rows = psql_rows(f"""
+SELECT count(*) FILTER (WHERE created_at > now() - interval '{HOURS} hours'),
+       count(*) FILTER (WHERE updated_at > now() - interval '{HOURS} hours')
+FROM og_objects
+WHERE object_kind = 'choir.publication';
+""")
+new_stories = int(pub_rows[0][0]) if pub_rows else 0
+updated_stories = int(pub_rows[0][1]) if pub_rows else 0
+
+pub_hourly = psql_rows(f"""
+SELECT to_char(date_trunc('hour', created_at), 'YYYY-MM-DD"T"HH24"Z"'), count(*)
+FROM og_objects
+WHERE object_kind = 'choir.publication' AND created_at > now() - interval '{HOURS} hours'
+GROUP BY 1 ORDER BY 1;
+""")
+
+# Console logs (oldest -> newest), capped tail per file for fast execution.
+log_dir = f"/var/lib/go-choir/vm-state/{VM}"
+files = []
+for i in range(4, 0, -1):
+    p = f"{log_dir}/console.log.{i}"
+    if os.path.exists(p):
+        files.append(p)
+p0 = f"{log_dir}/console.log"
+if os.path.exists(p0):
+    files.append(p0)
+texts = []
+console_errors = []
+if not files:
+    console_errors.append(f"no console logs found in {log_dir}")
+for p in files:
+    try:
+        with open(p, "rb") as f:
+            f.seek(0, 2)
+            sz = f.tell()
+            cap = 40_000_000 if p == p0 else 15_000_000
+            f.seek(max(0, sz - cap))
+            texts.append(f.read().decode("utf-8", "replace").replace("\x00", "").replace("\r", ""))
+    except Exception as exc:
+        console_errors.append(f"{os.path.basename(p)}: {type(exc).__name__}: {str(exc)[:80]}")
+
+# Gateway journal scan
+gw = subprocess.check_output(
+    ["journalctl", "-u", "go-choir-gateway", "--since", f"-{HOURS} hours", "--no-pager", "-o", "cat"],
+    text=True, stderr=subprocess.DEVNULL
+)
+parsed_gw = parse_gateway_lines(gw, VM)
+
+print(json.dumps({
+    "captures_by_prefix": captures_by_prefix,
+    "new_stories": new_stories,
+    "updated_stories": updated_stories,
+    "pub_hourly": [{"hour": r[0], "new": int(r[1])} for r in pub_hourly if len(r) >= 2],
+    "console_texts": texts,
+    "console_errors": console_errors,
+    "llm": parsed_gw["llm"],
+    "jev": parsed_gw["jev"],
+    "spend_line": parsed_gw["spend_line"],
+}))
+'''
+
+
+def render(data, hours, boot_only):
+    lines = []
+    if boot_only:
+        scope = f"console: current boot; DB/gateway: last {hours}h"
+    else:
+        scope = f"console: retained logs; DB/gateway: last {hours}h"
+    lines.append(f"PAPER THROUGHPUT ({scope}; new stories={data['new_stories']}, updated={data['updated_stories']}, {round(data['new_stories']/max(1,hours), 2)}/hr)")
+    if data.get("console_errors"):
+        lines.append("  CONSOLE WARNING: " + "; ".join(data["console_errors"]))
+    c = data["console"]
+    if c["boots"]:
+        lines.append(f"  boots ({c['boot_count_in_logs']} in retained logs): " + ", ".join(c["boots"][-5:]))
+    if c["latest_funnel"]:
+        lf = c["latest_funnel"]
+        lines.append(
+            f"  funnel @{lf.get('ts','?')}: captures={lf.get('captures',0)} routed={lf.get('events_routed',0)} "
+            f"corr={lf.get('corroboration_started',0)}/{lf.get('corroboration_found',0)} "
+            f"two_outlet={lf.get('two_outlet_ready',0)} tex={lf.get('texture_started',0)} "
+            f"dist_pub={lf.get('distinct_published',0)} first_pub={lf.get('first_published',0)}"
+        )
+    if c["boot_funnel_rate"]:
+        br = c["boot_funnel_rate"]
+        lines.append(
+            f"  boot active rate ({br['span_hours']}h): dist_pub={br['distinct_published_per_hr']}/hr "
+            f"first_pub={br['first_published_per_hr']}/hr captures={br['captures_per_hr']}/hr"
+        )
+    if data["captures_by_prefix"]:
+        parts = [f"{r['prefix']}:{r['captures']}({r['active_sources']}s)" for r in data["captures_by_prefix"]]
+        lines.append(f"  captures ({hours}h): " + " ".join(parts))
+    fl = c["flushes"]
+    lines.append(
+        f"  flushes: n={fl['count']} caps={fl['captures']} joined={fl['joined']} minted={fl['minted']} "
+        f"corr={fl['corroborated']} route_ms=p50:{fl['route_ms_p50']}/max:{fl['route_ms_max']} "
+        f"jev_ms=p50:{fl['jev_ms_p50']}/max:{fl['jev_ms_max']}"
+    )
+    pk = c["corroboration_pick"]
+    if pk["calls"] > 0:
+        lines.append(
+            f"  corroboration_pick: calls={pk['calls']} with_same={pk['with_same']} "
+            f"results={pk['results']} same={pk['same']} copies={pk['copies']}"
+        )
+    top_acts = [f"{a['action']}(o={a['origins']},{a['reason']})={a['count']}" for a in c["router_actions"][:8]]
+    if top_acts:
+        lines.append("  router: " + " ".join(top_acts))
+    top_pub = [f"{p['outcome']}={p['count']}" for p in c["publishes"][:5]]
+    if top_pub:
+        lines.append("  publish: " + " | ".join(top_pub))
+    if c["dispatcher_waits"]:
+        wt = [f"{w['lane']}({w['slots']},{w['cause']})={w['count']}" for w in c["dispatcher_waits"][:6]]
+        lines.append("  waits: " + " ".join(wt) + (f" max_due={c['dispatcher_max_due']}" if c["dispatcher_max_due"] else ""))
+
+    llm = data["llm"]
+    ce = data["ceiling"]
+    cw_note = f" cache_write={llm.get('cache_write_tokens',0)/1e6:.2f}M" if llm.get("cache_write_tokens") else ""
+    lines.append(
+        f"  llm ({hours}h): calls={llm['calls']} in={llm['in_tokens']/1e6:.2f}M "
+        f"cached={llm['cached_tokens']/1e6:.2f}M ({ce['cache_hit_pct']}%){cw_note} "
+        f"out={llm['out_tokens']/1e6:.2f}M 429s={llm['llm_429']}"
+    )
+    if ce["per_story"]:
+        ps = ce["per_story"]
+        lines.append(
+            f"  per story: calls={ps['calls']} in={ps['in_k']}k cached={ps['cached_k']}k "
+            f"cache_write={ps['cache_write_k']}k uncached={ps['uncached_k']}k out={ps['out_k']}k "
+            f"haiku_est=${ps['haiku_usd_est']}"
+        )
+    if ce["bedrock_stories_per_day_est"]:
+        lines.append(
+            f"  ceiling (Haiku 5.5 $40/d @ {ce['cache_hit_pct']}% cache): ~{ce['bedrock_stories_per_day_est']} stories/d "
+            f"(window equiv ${ce['haiku_equiv_usd']}, {ce['bedrock_pct_at_current_rate']}% of $40; "
+            f"OR_free={ce['openrouter_free_calls']}/{ce['openrouter_free_cap']})"
+        )
+    jev = data["jev"]
+    other_note = f" other_or_host={jev['other_or_host_calls']}" if jev.get("other_or_host_calls") else ""
+    lines.append(f"  jev ({hours}h, paper): calls={jev['calls']} 429s={jev['status_429']} fail={jev['status_fail']}{other_note} sites={jev['by_site']}")
+    if ce["spend_line"]:
+        lines.append("  " + ce["spend_line"])
+    return "\n".join(lines)
+
+
+def selftest():
+    boot1 = "2026-12-24T19:00:00.123456 [vm-1669020adcece51c2f5ff9b6df399ef5:main] Running Firecracker v1.17.0"
+    boot2 = "2026-12-24T20:30:00.123456 [vm-1669020adcece51c2f5ff9b6df399ef5:main] Running Firecracker v1.17.0"
+    sample = "\n".join([
+        boot1,
+        "2026/12/24 19:30:00 paper funnel: captures=50 events_routed=40 corroboration_started=5 corroboration_found=5 two_outlet_ready=2 texture_started=2 distinct_published=1 first_published=1",
+        boot2,
+        "2026/12/24 21:00:00 paper funnel: captures=100 events_routed=80 corroboration_started=10 corroboration_found=10 two_outlet_ready=6 texture_started=6 distinct_published=4 first_published=3",
+        "2026/12/24 22:00:00 paper funnel: captures=160 events_routed=130 corroboration_started=16 corroboration_found=16 two_outlet_ready=12 texture_started=12 distinct_published=10 first_published=8",
+        "2026/12/24 21:10:00 event layer: resolved 5 captures in 1 calls: op=event_flush joined=2 minted=3 tentative=0 unresolved=0 corroborated=1 cost_usd=0.001 load_ms=100 vec_ms=50 jev_ms=400 route_ms=1200",
+        "2026/12/24 21:11:00 capture router: corroboration pick search:abc results=40 answered=40 same=3 copies=1 best=0.92",
+        "2026/12/24 21:12:00 capture router: event=ev-1 action=open origins=2 posteriors=0.1/0.9/0.5/0.1/0.5 uplift=0.10",
+        "2026/12/24 21:13:00 story publish: doc1 published v1 (revision r1)",
+        "2026/12/24 21:14:00 dispatcher: activation wait agent=source:rss:a waited=40s updates=1 slots=4/4 due_agents=10 cause=busy",
+    ])
+    c = analyze_console([sample], boot_only=True)
+    assert c["boot_count_in_logs"] == 2, c
+    assert c["boot_funnel_rate"]["distinct_published_per_hr"] == 6.0, c["boot_funnel_rate"]
+    assert c["corroboration_pick"]["same"] == 3 and c["corroboration_pick"]["with_same"] == 1, c["corroboration_pick"]
+    assert c["flushes"]["route_ms_max"] == 1200, c["flushes"]
+    assert c["dispatcher_max_due"]["source"] == 10, c["dispatcher_max_due"]
+
+    # Blocking #1 regression: single banner preceded by tail of previous boot.
+    one_banner = "\n".join([
+        "2026/12/24 19:50:00 paper funnel: captures=999 events_routed=999 corroboration_started=99 corroboration_found=99 two_outlet_ready=99 texture_started=99 distinct_published=50 first_published=50",
+        "2026/12/24 19:51:00 capture router: corroboration pick search:old results=40 answered=40 same=9 copies=0 best=0.99",
+        "2026/12/24 19:52:00 capture router: event=ev-old action=open origins=2 posteriors=0.1/0.9/0.5/0.1/0.5 uplift=0.10",
+        boot2,
+        "2026/12/24 21:00:00 paper funnel: captures=10 events_routed=8 corroboration_started=2 corroboration_found=2 two_outlet_ready=1 texture_started=1 distinct_published=1 first_published=1",
+        "2026/12/24 22:00:00 paper funnel: captures=30 events_routed=24 corroboration_started=4 corroboration_found=4 two_outlet_ready=3 texture_started=3 distinct_published=4 first_published=3",
+        "2026/12/24 21:05:00 capture router: corroboration pick search:new results=10 answered=10 same=2 copies=1 best=0.88",
+    ])
+    c1 = analyze_console([one_banner], boot_only=True)
+    assert c1["boot_count_in_logs"] == 1, c1
+    assert c1["corroboration_pick"]["calls"] == 1 and c1["corroboration_pick"]["same"] == 2, c1["corroboration_pick"]
+    assert c1["boot_funnel_rate"]["distinct_published_delta"] == 3, c1["boot_funnel_rate"]
+    assert c1["router_actions"] == [], c1["router_actions"]
+
+    # Blocking #2 + non-blocking: streaming inference lines, cache_write, and Jev computer scoping.
+    gw = "\n".join([
+        f"2026/12/24 21:00:00 gateway: inference succeeded for autoputer {PAPER_VM} (provider=chatgpt tokens=1000+100 cached=600 text_len=0 cache_write=0 model=gpt-6-luna)",
+        f"2026/12/24 21:01:00 gateway: streaming inference succeeded for autoputer {PAPER_VM} (provider=bedrock tokens=2000+200 cached=1000 text_len=5 cache_write=500 cache_write_1h=200 model=us.anthropic.claude-haiku-5-5)",
+        "2026/12/24 21:01:05 gateway: streaming inference succeeded for autoputer vm-other (provider=bedrock tokens=9999+999 cached=0 text_len=5 model=x)",
+        f"2026/12/24 21:02:00 gateway: inference request from autoputer {PAPER_VM} (provider=bedrock desk=texture run=r1)",
+        f"2026/12/24 21:03:00 gateway: jev call computer={PAPER_VM} class=bulk site=corroboration_pick desk=host run=- bytes=1000 questions=10 queue_ms=0 upstream_ms=100 status=200 ok",
+        "2026/12/24 21:03:01 gateway: jev call computer=vm-other class=bulk site=event_layer desk=host run=- bytes=1000 questions=10 queue_ms=0 upstream_ms=100 status=200 ok",
+        "2026/12/24 21:03:02 gateway: jev call computer=front-importance class=bulk site=front_importance desk=host run=- bytes=500 questions=12 queue_ms=0 upstream_ms=100 status=200 ok",
+        "2026/12/24 21:04:00 gateway: spend today 2026-12-24 bedrock $0.00/40",
+    ])
+    parsed = parse_gateway_lines(gw, PAPER_VM)
+    assert parsed["llm"]["calls"] == 2, parsed["llm"]
+    assert parsed["llm"]["in_tokens"] == 3000 and parsed["llm"]["cached_tokens"] == 1600 and parsed["llm"]["cache_write_tokens"] == 500, parsed["llm"]
+    assert parsed["jev"]["calls"] == 1 and parsed["jev"]["other_or_host_calls"] == 2, parsed["jev"]
+
+    ce = compute_ceiling({"calls": 180, "in_tokens": 3_500_000, "cached_tokens": 3_000_000, "cache_write_tokens": 100_000, "out_tokens": 100_000, "by_provider": {"openrouter": [12, 0, 0, 0, 0]}}, 10, "gateway: spend today test")
+    assert ce["per_story"]["calls"] == 18.0, ce
+    assert ce["per_story"]["cache_write_k"] == 10.0 and ce["per_story"]["uncached_k"] == 40.0, ce
+    assert ce["bedrock_stories_per_day_est"] > 2000, ce
+    print("status-paper-throughput selftest ok")
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Read-only Paper throughput, funnel, and token-ceiling evaluator")
+    ap.add_argument("--ssh", default=DEFAULT_SSH)
+    ap.add_argument("--hours", type=int, default=24)
+    ap.add_argument("--boot", action="store_true", help="Focus console aggregates on current boot")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args(argv)
+    if a.selftest:
+        return selftest()
+
+    script = (REMOTE_SCRIPT
+              .replace("__VM__", json.dumps(PAPER_VM))
+              .replace("__CI__", json.dumps(PAPER_COMPUTER))
+              .replace("__HOURS__", str(max(1, a.hours)))
+              .replace("__BOOT_ONLY__", "True" if a.boot else "False")
+              .replace("__PARSE_GATEWAY_LINES__", inspect.getsource(parse_gateway_lines)))
+    proc = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", a.ssh, "python3", "-"],
+        input=script, capture_output=True, text=True, timeout=120
+    )
+    if proc.returncode != 0:
+        sys.stderr.write(f"status-paper-throughput ssh failed (exit {proc.returncode}): {proc.stderr.strip()[:240]}\n")
+        return 1
+    raw = json.loads(proc.stdout.splitlines()[-1])
+    console = analyze_console(raw.pop("console_texts", []), boot_only=a.boot)
+    ceiling = compute_ceiling(raw["llm"], raw["new_stories"], raw.get("spend_line", ""))
+    out = dict(raw, console=console, ceiling=ceiling)
+    if a.json:
+        print(json.dumps(out, indent=2, sort_keys=True))
+    else:
+        print(render(out, a.hours, a.boot))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

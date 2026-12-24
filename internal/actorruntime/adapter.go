@@ -51,7 +51,7 @@ type RuntimeOption func(*Adapter)
 
 // sourcePollLane is how many source polls run at once in their dispatcher
 // lane.
-const sourcePollLane = 4
+const sourcePollLane = 12
 
 func WithKernelMode() RuntimeOption {
 	return func(a *Adapter) {}
@@ -205,7 +205,7 @@ func kernelDispatcherOptions(sinkMailbox string) actor.DispatcherOptions {
 			{Prefix: types.TaskInboxDesk + ":", MaxConcurrent: 2 * provideriface.MaxManagementTaskSlots},
 			// Texture wakes have their own lane so a story's draft/feed never
 			// starves behind slow research: runs in the shared slots.
-			{Prefix: deskmanifest.DocumentCustodianName() + ":", MaxConcurrent: 8},
+			{Prefix: deskmanifest.DocumentCustodianName() + ":", MaxConcurrent: 16},
 		},
 	}
 }

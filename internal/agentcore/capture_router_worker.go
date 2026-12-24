@@ -48,7 +48,7 @@ const (
 	// corroborationSearchWorkers bounds worker parallelism, not a call quota:
 	// every search gets a slot before its claim and runs; the semaphore is the
 	// worker count.
-	corroborationSearchWorkers = 4
+	corroborationSearchWorkers = 12
 
 	// corroborationCompletionAttempts is how often a completion holding
 	// fetched captures tries to read the event view before it gives up.
@@ -62,7 +62,7 @@ var (
 	// job's completion is applied (retries included) or the reservation is
 	// released unused, so the completion queue never holds more. At the bound
 	// no slot is reserved. Nothing is ever dropped. A test may shorten it.
-	corroborationCompletionMax = 32
+	corroborationCompletionMax = 48
 
 	// corroborationCompletionWriteTimeout bounds the receipt/captures/outcome
 	// write a worker performs after acquiring routerGuard. A test may shorten
@@ -590,7 +590,7 @@ func (rt *Runtime) runCorroborationSearchJob(poolCtx context.Context, job *corro
 	} else {
 		queryUsed = q
 		existingOrigins, existingPublishers := viewOriginSets(job.view)
-		captureIDs, fetchedOrigins, queryUsed, captured, derr = rt.dispatchCorroborationSearch(ioCtx, job.ownerID, job.computerID, job.searchLineageID, q, existingOrigins, existingPublishers)
+		captureIDs, fetchedOrigins, queryUsed, captured, derr = rt.dispatchCorroborationSearch(ioCtx, job.ownerID, job.computerID, job.searchLineageID, q, rt.corroborationSubjectOf(ioCtx, job.view, q, freshMeta), existingOrigins, existingPublishers)
 	}
 	cancel()
 	callMs := time.Since(started).Milliseconds()

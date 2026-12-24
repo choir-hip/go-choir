@@ -2001,7 +2001,7 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 	}
 	rt.paperFunnel.corroborationStarted.Add(1)
 	existingOrigins, existingPublishers := viewOriginSets(view)
-	captureIDs, fetchedOrigins, queryUsed, captured, derr := rt.dispatchCorroborationSearch(ioCtx, ownerID, computerID, searchLineageID, query, existingOrigins, existingPublishers)
+	captureIDs, fetchedOrigins, queryUsed, captured, derr := rt.dispatchCorroborationSearch(ioCtx, ownerID, computerID, searchLineageID, query, rt.corroborationSubjectOf(ioCtx, view, query, metaCache), existingOrigins, existingPublishers)
 	if len(captured) > 0 {
 		rt.enqueueEventCaptures(ctx, ownerID, computerID, sourcegraph.ReadSourceID, captured, true)
 	}
@@ -2046,7 +2046,7 @@ func readResultLeadText(blocks []researchtools.ReadBlock) string {
 	return captureLead(blocks, func(b researchtools.ReadBlock) (string, string) { return b.Kind, b.Text })
 }
 
-func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, computerID, searchLineageID, query string, existingOrigins, existingPublishers map[string]bool) (captureIDs []string, fetchedOrigins map[string]bool, queryUsed string, capturedItems []sourcegraph.CapturedItem, err error) {
+func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, computerID, searchLineageID, query string, subject corroborationSubject, existingOrigins, existingPublishers map[string]bool) (captureIDs []string, fetchedOrigins map[string]bool, queryUsed string, capturedItems []sourcegraph.CapturedItem, err error) {
 	fetchedOrigins = map[string]bool{}
 	queryUsed = strings.TrimSpace(query)
 	client := rt.searchClient()
@@ -2110,18 +2110,23 @@ func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, com
 	readCtx := toolregistry.WithExecutionContext(researchtools.WithCaptureMetadata(searchCtx, meta), toolregistry.ExecutionContext{
 		OwnerID: ownerID, ComputerID: computerID, AgentID: learningSystemSender,
 	})
-	fetchedPublishers := map[string]bool{}
+	// Choir-owned hosts, aggregators, shorteners and proxies never count as
+	// independent evidence, and neither does an outlet the event already has:
+	// neither is judged or read.
+	var candidates []researchtools.SearchLeadHit
 	for _, r := range results {
+		if key := strictPublisherKey(r.URL, ""); key != "" && !existingPublishers[key] {
+			candidates = append(candidates, r)
+		}
+	}
+	candidates = rt.pickCorroborationResults(searchCtx, subject, searchLineageID, candidates)
+	fetchedPublishers := map[string]bool{}
+	for _, r := range candidates {
 		if searchCtx.Err() != nil {
 			if len(fetchedOrigins) > 0 {
 				break
 			}
 			return captureIDs, fetchedOrigins, queryUsed, capturedItems, searchCtx.Err()
-		}
-		if strictPublisherKey(r.URL, "") == "" {
-			// Choir-owned hosts, aggregators, shorteners and proxies never
-			// count as independent evidence; do not fetch them for corroboration.
-			continue
 		}
 		payload, _ := json.Marshal(map[string]any{"url": r.URL})
 		raw, rerr := rt.researchDeps.HostEgress(readCtx, "read", payload)
