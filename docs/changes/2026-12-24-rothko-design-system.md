@@ -1,0 +1,25 @@
+---
+date: 2026-12-24
+title: one Rothko design system, merged from two models' designs, with a solver and an agent skill
+class: green
+---
+What: `docs/design/rothko-design-system-2026-12-24.md` (six roles, computed
+colours, three tiers, thirteen proposals for the product code) and the skill
+`skills/rothko-surfaces` with its solver, command line, prototype generator and
+tests. No product code uses any of it.
+
+Why: the owner, 2026-12-24: "the point of a design system is that it works
+across models so actually we want both opus and agy to agree on it. they both
+should build it then converge". This is the merge of the two designs.
+
+Proof: `node --test skills/rothko-surfaces/solver.test.mjs`, 16 of 16. All 24
+bundled theme sides and web presets solve: worst reading ink 7.18:1, worst other
+ink 4.50:1, worst act or focus mark 3.06:1, least distance between two tones
+0.040. The prototype was viewed in WebKit and Chromium. Not proved: the second
+designer's signature, two models choosing the same roles, phones, real e-ink,
+forced colours, and the owner's verdict.
+
+Replaced: nothing. The two separate designs stay on their own branches and do
+not land.
+
+Undo: revert the commit; no code depends on it.
