@@ -25,6 +25,7 @@ use SpecimenMedallion from "./ornament.contract"
 use ModelsHome, ReadingVoiceSection from "./models.contract"
 use LearnCard from "./learn.contract"
 use SkeletonLine from "./transitions.contract"
+use Ground, FieldGround, FieldWell from "./ground.contract"
 
 component SettingsPage
   props
@@ -125,9 +126,9 @@ component ActionButton
     primary: bool
     danger: bool
   view
-    column testId=testId align-items="center" justify-content="center" padding=(primary ? "12px 18px" : "12px 4px") min-height=44
-      border-radius=(primary ? th.radiusControl : 0)
-      background-color=(primary ? th.accent : "transparent")
+    column testId=testId align-items="center" justify-content="center" padding=(primary ? "12px 22px" : "12px 4px") min-height=44 position="relative" z-index=0
+      if primary
+        Ground(seed=label, tone="accent")
       text label font-family=th.fontAction font-size=dyn(tx.sizeLabel) font-weight=600 color=(primary ? th.onAccent : (danger ? th.danger : th.accent))
 
 // light / dark / system: a segmented control in the theme's own colours and radius (the native button styles tint blue and
@@ -169,10 +170,11 @@ component ThemePreview
     column width="100%" gap=6 box-sizing="border-box"
       button press=setTheme(t.id) testId=`settings-theme-${t.id}` role="radio" aria-checked=t.current appearance="none" width="100%" box-sizing="border-box"
         aria-label=`${t.name}${t.current ? ", selected" : ""}`
-        column width="100%" box-sizing="border-box" align-items="stretch" background-color=t.paper border-radius=th.radiusCard box-shadow=t.shadow
-          column width="100%" box-sizing="border-box" border-radius=th.radiusCard overflow="hidden"
+        column width="100%" box-sizing="border-box" align-items="stretch" position="relative" z-index=0
+          FieldGround(seed=t.id, body=t.paper, halo=t.paper2, under=t.accent, underWarm=t.accent2, live=true)
+          column width="100%" box-sizing="border-box"
             // glazed top crest stripe in the previewed theme's own accent
-            column width="100%" box-sizing="border-box" align-items="stretch" gap=10 padding="14px 16px 16px 16px"
+            column width="100%" box-sizing="border-box" align-items="stretch" gap=14 padding="18px 20px 20px 20px"
               // specimen nameplate header with Gzhel ceramic rosette medallion
               row align-items="center" gap=8 width="100%"
                 SpecimenMedallion(accent=t.accent, accent2=t.accent2)
@@ -184,15 +186,16 @@ component ThemePreview
                     image "symbol:checkmark" width=14 height=14 color=t.accent
                     text "In use" font-family=th.fontLabel font-size="-exact-footnote" color=t.accent
               // nested porcelain/paper surface specimen (t.paper2 on t.paper)
-              column width="100%" box-sizing="border-box" gap=8 padding="10px 12px" background-color=t.paper2 border-radius=t.radiusControl
+              column width="100%" box-sizing="border-box" gap=8 padding="14px 16px" position="relative" z-index=0
+                FieldGround(seed=t.name, body=t.paper2, halo=t.paper, under=t.accent, underWarm=t.accent2, live=true)
                 if compact == false
                   row gap=8 width="100%" align-items="stretch"
                     text "The harbor barrier vote moves to Thursday, and the council wants the storm-surge figures first." font-family=th.fontText font-size="-exact-subheadline" line-height=1.45 color=t.fg text-align="left" flex=1 min-width=0
                 row gap=6 align-items="center" width="100%"
-                  box width=18 height=18 background-color=t.accent border-radius=t.radiusControl
-                  box width=18 height=18 background-color=t.accent2 border-radius=t.radiusControl
-                  box width=18 height=18 background-color=t.fg border-radius=t.radiusControl
-                  box width=18 height=18 background-color=t.muted border-radius=t.radiusControl
+                  box width=18 height=18 background-color=t.accent
+                  box width=18 height=18 background-color=t.accent2
+                  box width=18 height=18 background-color=t.fg
+                  box width=18 height=18 background-color=t.muted
                   row flex=1 min-width=0 justify-content="flex-end"
                     text `${t.scale} · ${t.schemes.replaceAll(",", " + ")}${t.origin == "bundled" ? "" : " · " + t.origin}` font-family=th.fontLabel font-size="-exact-caption1" color=t.muted
               if compact == false
@@ -284,8 +287,11 @@ component AppearanceScreen
           text "A theme is a Texture with one choir-theme block. Paste its id to add it here; the server checks it and so does the phone." font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted
           row gap=8 align-items="center" width="100%"
             column flex=1 min-width=0
-              input value=themeDoc input=editThemeDoc placeholder="Theme Texture id" aria-label="Theme Texture id" testId="settings-theme-doc" min-width=0
-                font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+              FieldWell(seed="settings-theme-doc", tone="card")
+                input value=themeDoc input=editThemeDoc placeholder="Theme Texture id" aria-label="Theme Texture id" testId="settings-theme-doc" width="100%" box-sizing="border-box" min-width=0
+                  font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 16px" border-width=0 background-color="transparent"
+                  ::placeholder
+                    color=th.muted
             button press=loadThemeDoc testId="settings-theme-load" appearance="none"
               Btn(label="Add", primary=false, wide=false)
           if tc.status != ""
@@ -303,15 +309,18 @@ component AppearanceScreen
         column gap=14 padding=16 width="100%" box-sizing="border-box"
           row gap=12 width="100%"
             column flex=1 min-width=0
-              Card(level=1, testId="settings-depth-1", minHeight=56)
-                text "1" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.muted padding="16px 0px"
+              box testId="settings-depth-1" position="relative" z-index=0 min-height=56 padding="18px 12px" box-sizing="border-box"
+                Ground(seed="settings-depth-1", tone="card")
+                text "Card" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.fg text-align="center"
             column flex=1 min-width=0
-              Card(level=2, testId="settings-depth-2", minHeight=56)
-                text "2" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.muted padding="16px 0px"
+              box testId="settings-depth-2" position="relative" z-index=0 min-height=56 padding="18px 12px" box-sizing="border-box"
+                Ground(seed="settings-depth-2", tone="paper")
+                text "Window" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.fg text-align="center"
             column flex=1 min-width=0
-              Card(level=3, testId="settings-depth-3", minHeight=56)
-                text "3" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.muted padding="16px 0px"
-          text `Cards ${th.material1}, the bar ${th.material2}, layers ${th.material3}. Corners ${th.radiusCard.toFixed(0)} pt.` font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted
+              box testId="settings-depth-3" position="relative" z-index=0 min-height=56 padding="18px 12px" box-sizing="border-box"
+                Ground(seed="settings-depth-3", tone="accent")
+                text "Action" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.onAccent text-align="center"
+          text "Every surface is a painted field. Its edge comes from what is in it, and its colour bleeds into the ground around it." font-family=th.fontLabel font-size=dyn(tx.sizeMeta) line-height=1.4 color=th.muted
 
 // ---------------------------------------------------------------- account
 

@@ -70,8 +70,8 @@ fn deskDragFrame(f: DeskFrame, mode: string, dx: number, dy: number, vw: number,
 fn deskSetFrame(frames: DeskFrame[], next: DeskFrame): DeskFrame[] = frames.map(f => f.address == next.address ? DeskFrame(next, z=f.z) : f)
 
 // The room the App Dock needs beyond the 104px clearance (and the 12px margin) while a window is minimized. The dock rides on the lens, which grows
-// (a now-playing line, the tools strip), so it is counted from the lens's measured content height: its 16 of padding, 10 below the lens, 8 to the dock's 52px row, 8 to the windows.
-fn deskDockSpace(minimized: number, lens: number): number = minimized > 0 ? max(60, ceil(lens) + 16 + 10 + 8 + 52 + 8 - 116) : 0
+// (a now-playing line, the tools strip), so it is counted from the lens's measured content height: its 16 of padding, 10 below the lens, 12 to the dock, the dock's 52px row with 10 above and below for the fields' rims, 8 to the windows.
+fn deskDockSpace(minimized: number, lens: number): number = minimized > 0 ? max(84, ceil(lens) + 16 + 10 + 12 + 72 + 8 - 116) : 0
 // Restore the saved pre-maximize rect for `address` in a frame list when present; other frames stay put.
 fn deskRestoreSaved(frames: DeskFrame[], saved: DeskFrame[], address: string): DeskFrame[] =
   match saved.filter(f => f.address == address).at(0) {

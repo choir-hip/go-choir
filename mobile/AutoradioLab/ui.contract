@@ -2,6 +2,7 @@
 // A page is elevation 0, a Card is 1, the bar 2, a Layer 3. No component names a colour, a font or a radius.
 // Elevation 2 and 3 use the theme's material ("glass" is UIGlassEffect on iOS 26, a blur before; "solid" is a fill).
 use Theme, Page from "@choir/autoradio"
+use Ground from "./ground.contract"
 
 // ---- the words a reader sees (owner, 2026-11-11: never a raw address, id or kind) ----
 // The window the app reports (the pager needs the page width).
@@ -53,32 +54,28 @@ component Card
   // The web draws no native glass, and a transparent card there let the page read through (owner QA, 2026-12-23): a card on the web is always solid.
   derive glass = level >= 3 and th.material3 == "glass" and inBrowser == false
   view
-    column testId=testId position="relative" min-height=minHeight border-radius=th.radiusCard
+    column testId=testId position="relative" z-index=0 min-height=minHeight border-radius=(glass ? th.radiusCard : 0)
       backgroundMaterial=(glass ? "glass" : "none")
-      background-color=(glass ? "transparent" : th.paper2)
-      background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")
-      box-shadow=(level >= 3 ? th.shadow3 : level == 2 ? th.shadow2 : th.shadow1)
+      if glass == false
+        Ground(seed=testId, tone="card")
       children
 
-// A Card that fills the height its parent gives it (a card in a row of cards, whose cards should be as tall as the tallest): the same surface as Card.
-component CardFill
-  inject
-    th: Theme
+// A card whose edge comes from the words in it (a story's title), so the paper's cards change shape when the news does. `fill` takes the height the parent gives.
+component ContentCard
   props
-    level: number
+    seed: string
     testId: string
-    minHeight: number
+    fill: bool
   slot
   view
-    column testId=testId position="relative" flex=1 min-height=minHeight border-radius=th.radiusCard background-color=th.paper2
-      background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")
-      box-shadow=(level >= 3 ? th.shadow3 : level == 2 ? th.shadow2 : th.shadow1)
+    column testId=testId position="relative" z-index=0 flex-grow=(fill ? 1 : 0)
+      Ground(seed=seed, tone="card")
       children
 
 // On the web (inBrowser) there is no UIGlassEffect: a "glass" node with a transparent background showed the windows straight through the menu (owner QA, 2026-12-23).
 // So the web sheet names no material and carries a fully opaque page-colour backing on every theme. A 20px backdrop-filter blur behind a 0.98 backing was removed on 2026-12-24:
 // it had to be recomputed whenever a window moved beneath the sheet, a likely contributor to iPad stutter, NOT a proven cause (on a Mac the frame times are the same with and
-// without it). The sheet is separated by its backing and its shadow, never a line (the design rule, RT3). Native is as it was.
+// without it). The sheet is a paper field (ground.contract): opaque body, ragged rim, projection into what is behind it; no shadow, no line (RT3). Native keeps its glass.
 component Layer
   inject
     th: Theme
@@ -86,18 +83,16 @@ component Layer
   props
     testId: string
   slot
-  derive nativeGlass = th.material3 == "glass" and th.lensStyle != "B"
+  derive glass = th.material3 == "glass" and th.lensStyle != "B" and inBrowser == false
   view
-    column testId=testId width="100%" height="100%" position="relative"
-      border-radius=(th.radiusCard * 1.6)
-      backgroundMaterial=(nativeGlass and inBrowser == false ? "glass" : "none")
-      background-color=(nativeGlass ? "transparent" : th.paper2)
-      // the same floating shadow as the bar's lens (bar.contract), so the sheet and the dock read as one glass; Color Field themes use their warm theme shadow3 instead of black/navy
-      box-shadow=(th.fieldMode == "color-field" ? th.shadow3 : (th.scheme == "dark" ? "0 14px 36px rgba(0,0,0,0.44)" : "0 12px 32px rgba(14,38,64,0.14)"))
-      // only a whisper of the page colour under the glass, as the lens has (owner, 2026-12-18: "the menu that opens when you hit the tetramark should have the same kind of glassy background as the bottom input area"):
-      // the native glass refracts the page, and the text on it stays legible. A theme that asks for the opaque style (lensStyle B, no native glass in the lens either) keeps its full backing, th.layerBacking.
-      box position="absolute" inset=0 pointer-events="none" z-index=-1 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none") opacity=(inBrowser ? 1 : (th.lensStyle == "B" ? th.layerBacking : (th.scheme == "dark" ? 0.14 : 0.10)))
-        border-radius=(th.radiusCard * 1.6)
+    column testId=testId width="100%" height="100%" position="relative" z-index=0
+      border-radius=(glass ? th.radiusCard * 1.6 : 0)
+      backgroundMaterial=(glass ? "glass" : "none")
+      if glass
+        // only a whisper of the page colour under the native glass, as the lens has (owner, 2026-12-18): the glass refracts the page and the text on it stays legible
+        box position="absolute" inset=0 pointer-events="none" z-index=-1 background-color=th.paper opacity=(th.scheme == "dark" ? 0.14 : 0.10) border-radius=(th.radiusCard * 1.6)
+      else
+        Ground(seed=testId, tone="paper")
       children
 
 // An opaque card: the theme's surface colour with no material, so nothing behind it reads through (the pile's cards, the
@@ -110,12 +105,11 @@ component PaperCard
     minHeight: number
   slot
   view
-    column testId=testId position="relative" min-height=minHeight border-radius=th.radiusCard background-color=th.paper2
-      background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")
-      box-shadow=th.shadow3
+    column testId=testId position="relative" z-index=0 min-height=minHeight
+      Ground(seed=testId, tone="card")
       children
 
-// The one button face. primary: THE action of the page, a flat block in the accent (radius 4 to 6, never a capsule); otherwise a text action
+// The one button face. primary: THE action of the page, an accent field whose edge comes from its label (never a capsule); otherwise a text action
 // in the accent colour. Neither has an outline. It is the content of a `button ... appearance="none"` that keeps its own press and testId,
 // so no button draws the system's blue.
 component Btn
@@ -126,9 +120,10 @@ component Btn
     primary: bool
     wide: bool
   view
-    row align-items="center" justify-content="center" min-height=44 padding=(primary ? "10px 16px" : "10px 4px") box-sizing="border-box"
-      width=(wide ? "100%" : "auto") border-radius=(primary ? th.radiusControl : 0)
-      background-color=(primary ? th.accent : "transparent")
+    row align-items="center" justify-content="center" min-height=44 padding=(primary ? "12px 22px" : "10px 4px") box-sizing="border-box"
+      width=(wide ? "100%" : "auto") position="relative" z-index=0
+      if primary
+        Ground(seed=label, tone="accent")
       text label font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=(primary ? th.onAccent : th.accent) text-align="center"
 
 // ================================================================ the design system (lane autoradio-design, 2026-11-15)
@@ -137,16 +132,16 @@ component Btn
 //   No pill, no capsule, no outline drawn around text. A control reads as a control through type, position and one consistent affordance:
 //     a choice in a set        the chosen word at full strength with a short accent rule under it, the others muted (ChoiceWord, SegmentFace)
 //     an action                a text action in the accent colour, weight 600 (Btn, not primary), or a row with a chevron (ListRow)
-//     THE action of a flow step a flat full-width block, the accent fill, radius 4 to 6 (Btn, primary), ONLY on the flow pages (onboarding, the voice step:
+//     THE action of a flow step a full-width accent field (Btn, primary), ONLY on the flow pages (onboarding, the voice step:
 //                              the page's whole job is the one action); everywhere else an action is an accent text action. The bun test contract-design-rules.test.ts (R7) keeps this.
 //   Lists: a list that is the page is a PlainList of LineRows on the page's own left edge (Podcasts); a list among other things is a ListGroup of ListRows.
 //   Text: at most three sizes in a card or a row; one accent use per list row (the others muted).
 //     an icon control          the icon alone with a caption under it; on is the accent, off is muted: no ring, no circle (the bar)
-//     a field                  text on a tonal field (th.paper2, radius 4 to 6, no outline), or the bar's own surface: no capsule, no stroke
+//     a field                  text on a Rothko field (FieldWell, ground.contract; no outline), or the bar's own surface: no capsule, no stroke
 //     a mark of selection      a check at the trailing edge (picked), a dash (some inside picked), a quiet plus (not picked)
-//   Radii: 0 for rules and fields, 4 to 6 for blocks (th.radiusControl), 8 to 12 for content cards (th.radiusCard), never half the height.
+//   No radius and no shadow: every filled surface is a Rothko field (Ground, docs/design/rothko-field-visual-surface-2026-12-21.md). Only native glass keeps a radius.
 //   The Kit clamps every theme to these (ThemeLoader), so th.radiusPill is a block radius too; do not use it for a new look.
-//   Cards are tonal fields (th.paper2 on th.paper, with the theme's soft shadow), not outlines. NO LINE structures the page (Rothko, 2026-12-19): no hairline between rows, no rule under a masthead, no
+//   Cards are Rothko fields (th.paper2 on th.paper, with their projection into the ground), not outlines. NO LINE structures the page (Rothko, 2026-12-19): no hairline between rows, no rule under a masthead, no
 //   divider between sections, no border on a card, row, field or table. Type (a serif headline, a tracked caps eyebrow), negative space and the paper/paper2 tone carry the structure. th.rule is only the
 //   unfilled track of a progress bar. A choice-in-a-set underline is a state mark, not a divider.
 //   A Kit test (DesignRulesTests) fails when a contract outside this file draws an outlined box or a capsule.
@@ -204,7 +199,7 @@ component Breath
   view
     box width="100%" height=size flex-shrink=0 aria-hidden=true pointer-events="none"
 
-// A grouped list: rows sit in one tonal field (th.paper2, modest radius, no outline, no hairline), separated by their own padding, clipped to its corners.
+// A grouped list: rows sit in one Rothko field (Ground, no radius, no shadow, no outline, no hairline), separated by their own padding.
 component ListGroup
   inject
     th: Theme
@@ -212,9 +207,9 @@ component ListGroup
     testId: string
   slot
   view
-    column testId=testId width="100%" box-sizing="border-box" min-width=0 border-radius=th.radiusCard background-color=th.paper2 box-shadow=th.shadow1
-      background-image=(th.fieldMode == "color-field" ? th.fieldCard : "none")
-      column width="100%" box-sizing="border-box" min-width=0 overflow="hidden" border-radius=th.radiusCard
+    column testId=testId width="100%" box-sizing="border-box" min-width=0 position="relative" z-index=0
+      Ground(seed=testId, tone="card")
+      column width="100%" box-sizing="border-box" min-width=0
         children
 
 // A plain list: rows on the page's own surface, spaced by their own padding (no hairline, no box; the page's one left edge is the rows' left edge). Use it where a list

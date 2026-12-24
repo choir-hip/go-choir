@@ -483,11 +483,12 @@ describe('S14-S18 interactive desktop windows', () => {
     expect(c).toContain('width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)');
     for (const word of ['Minimize', 'Maximize', 'Restore', 'Close', 'Tile', 'Float']) expect(c).not.toContain(`text "${word}"`);
     expect(c).toMatch(/else\n\s+row width=22 height=40 align-items="center" justify-content="center" opacity=0\.35 aria-hidden=true/);
-    // The owner's no-line rule: no 1px outline on window chrome; depth is the shadow over the paper2 title bar.
+    // The owner's no-line rule: no 1px outline on window chrome; the window is one paper field (2026-12-24), with no shadow, and only its body clips.
     expect(c).not.toContain('border-width=1');
     expect(c).not.toContain('border-style="solid"');
-    expect(c).toContain('box-shadow=(focused ? th.shadow3 : th.shadow2)');
-    expect(c).toContain('testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch" background-color=th.paper');
+    expect(c).toContain('Ground(seed=f.address, tone="paper")');
+    expect(c).not.toMatch(/box-shadow=|th\.radiusCard/);
+    expect(c).toContain('testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch"');
     expect(c).not.toContain('max-width=deskBodyMeasure');
     expect(c).not.toContain('max-width=deskMeasureWidth');
     const pages = read('./pages.contract');

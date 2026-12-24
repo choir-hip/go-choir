@@ -10,6 +10,7 @@ use FileListing, FileInfo, FileRow from "./files-types.contract"
 use PageScroll, Card, PlainList from "./ui.contract"
 use Swap, SkeletonRows, SkeletonBody from "./transitions.contract"
 use Chip, ChoiceChip, NoPreview, FileWaiting, ImageViewer, VideoViewer, AudioViewer, CsvViewer from "./viewers.contract"
+use Ground, FieldWell from "./ground.contract"
 
 // The empty FileInfo (matching files-model.ts `emptyInfo`) and the lookup that gives each File window its own file by address.
 fn emptyFileInfo(): FileInfo = FileInfo(address="", path="", folder="/", name="", kind="other", kindLabel="File", size=0, sizeLabel="", modifiedLabel="", mime="", status="empty", message="", src="", local="", truncated=false, rows=[], width=0, height=0, target="")
@@ -82,8 +83,11 @@ component FileRowItem
           image "symbol:ellipsis" color=th.muted
       if fsSel == item.path
         column padding="0 0 14px 0" gap=10
-          input value=fsRenameText input=fsEditName submit=fsRename placeholder="New name" aria-label="New name" testId="files-rename-input"
-            font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+          FieldWell(seed="files-rename-input", tone="card")
+            input value=fsRenameText input=fsEditName submit=fsRename placeholder="New name" aria-label="New name" testId="files-rename-input" width="100%" box-sizing="border-box"
+              font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 16px" border-width=0 background-color="transparent"
+              ::placeholder
+                color=th.muted
           row gap=8 align-items="center"
             Chip(label="Rename", active=false, testId="files-rename-go", press=fsRename)
             button press=fsDelete(item.path) testId=`files-delete-${item.path}` appearance="none" padding="0px 12px 0px 0px"
@@ -100,13 +104,15 @@ component FileTile
   view
     if item.isDir
       button press=fsBrowse(item.path) testId=`files-row-${item.path}` appearance="none"
-        column padding=14 gap=10 align-items="flex-start" min-height=112 border-radius=th.radiusCard background-color=th.paper2 box-shadow=th.shadow1
+        column padding=18 gap=10 align-items="flex-start" min-height=112 position="relative" z-index=0
+          Ground(seed=item.path, tone="card")
           image item.symbol width=34 height=34 color=th.accent
           text item.name font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left" line-clamp=2
           text item.detail font-family=th.fontLabel font-size="-exact-caption1" color=th.muted text-align="left" line-clamp=1
     else
       button press=openPage(item.address, item.name) testId=`files-row-${item.path}` appearance="none"
-        column padding=14 gap=10 align-items="flex-start" min-height=112 border-radius=th.radiusCard background-color=th.paper2 box-shadow=th.shadow1
+        column padding=18 gap=10 align-items="flex-start" min-height=112 position="relative" z-index=0
+          Ground(seed=item.path, tone="card")
           image item.symbol width=34 height=34 color=th.muted
           text item.name font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left" line-clamp=2
           text item.detail font-family=th.fontLabel font-size="-exact-caption1" color=th.muted text-align="left" line-clamp=1
@@ -151,10 +157,11 @@ component FilesPlace
           Chip(label="Add a file", active=false, testId="files-upload", press=fsUpload)
       // Search the names under this folder (a bounded walk); Enter sends it. The field is the system's search field.
       if acs.state == "signedIn"
-        input type="search" value=fsDraft input=fsEditQuery submit=fsSearch placeholder="Search files" aria-label="Search files" testId="files-search"
-          enterkeyhint="search" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
-          ::placeholder
-            color=th.muted
+        FieldWell(seed="files-search", tone="card")
+          input type="search" value=fsDraft input=fsEditQuery submit=fsSearch placeholder="Search files" aria-label="Search files" testId="files-search" width="100%" box-sizing="border-box"
+            enterkeyhint="search" font-family=th.fontLabel font-size=17 color=th.fg min-height=48 padding="10px 16px" border-width=0 background-color="transparent"
+            ::placeholder
+              color=th.muted
       // one row: the two modes (a set) at the left; at the right the sort (tap to change what it sorts by; the arrow turns it round) and the view
       row gap=4 align-items="center" width="100%" testId="files-sorts"
         ChoiceChip(label="Browse", active=(fsMode == "browse"), testId="files-mode-browse", press=fsSetMode("browse"))
@@ -176,8 +183,11 @@ component FilesPlace
         if fsNewing and acs.state == "signedIn"
           row gap=8 align-items="center"
             column flex=1 min-width=0
-              input value=fsNewName input=fsEditNew submit=fsMakeFolder placeholder="Folder name" aria-label="Folder name" testId="files-new-input"
-                min-width=0 font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 12px" border-radius=th.radiusControl border-width=0 background-color=th.paper2
+              FieldWell(seed="files-new-input", tone="card")
+                input value=fsNewName input=fsEditNew submit=fsMakeFolder placeholder="Folder name" aria-label="Folder name" testId="files-new-input" width="100%" box-sizing="border-box"
+                  min-width=0 font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 16px" border-width=0 background-color="transparent"
+                  ::placeholder
+                    color=th.muted
             Chip(label="Create", active=true, testId="files-new-go", press=fsMakeFolder)
       if fsList.mode == "search"
         row gap=8 align-items="center"

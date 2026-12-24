@@ -9,6 +9,7 @@ keyframes chatSurfaceIn
 
 use Theme from "@choir/autoradio"
 use ChatInfo from "./chat-types.contract"
+use Ground, FieldWell from "./ground.contract"
 
 component ChatSurface
   inject
@@ -25,9 +26,9 @@ component ChatSurface
     answerRetry: action
   view
     column testId="chat-surface" position="absolute" left=0 right=0 top=0 bottom="calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 200px)" z-index=10
-      background-color=th.paper box-shadow=th.shadow2 border-bottom-left-radius=th.radiusCard border-bottom-right-radius=th.radiusCard overflow="hidden"
       padding-top="env(safe-area-inset-top)" box-sizing="border-box"
       animation=(th.reducedMotion ? "none" : `chatSurfaceIn ${th.motionEnterMs}ms ease-out both`)
+      Ground(seed="chat-surface", tone="paper")
       row align-items="center" gap=8 width="100%" padding="8px 16px" box-sizing="border-box" min-height=48
         button press=chatClose testId="chat-close" appearance="none" min-height=44 aria-label="Close chat"
           text "Close" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent
@@ -74,15 +75,17 @@ component ChatSurface
       if chatSendNote != ""
         text chatSendNote testId="chat-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted padding="0px 16px"
       if chat.pickerOpen
-        column testId="skill-macros-menu" padding="8px 16px" gap=8 box-sizing="border-box" width="100%" border-radius=th.radiusCard background-color=th.paper2
+        column testId="skill-macros-menu" padding="16px 20px" gap=8 box-sizing="border-box" width="100%" position="relative" z-index=0
+          Ground(seed="skill-macros-menu", tone="card")
           row align-items="center" gap=8
             text "Skill macros" font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.muted flex=1
             button press=chatClosePicker testId="skill-macros-close" appearance="none" min-height=44 aria-label="Close the macro picker"
               text "Close" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
-          input type="search" value=chat.pickerQuery input=editChatPickerQuery placeholder="Search macros" aria-label="Search macros" testId="skill-macros-search" min-height=44
-            font-family=th.fontLabel font-size=17 color=th.fg padding="8px 12px" border-width=0 border-radius=th.radiusControl background-color=th.paper
-            ::placeholder
-              color=th.muted
+          FieldWell(seed="skill-macros-search", tone="paper")
+            input type="search" value=chat.pickerQuery input=editChatPickerQuery placeholder="Search macros" aria-label="Search macros" testId="skill-macros-search" width="100%" box-sizing="border-box" min-height=44
+              font-family=th.fontLabel font-size=17 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+              ::placeholder
+                color=th.muted
           for sk, i in chat.skills key=sk.slug
             if i == 0 or (match chat.skills.at(i - 1) { case some(prev) => prev.group != sk.group, case none => true })
               text sk.group font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=th.muted

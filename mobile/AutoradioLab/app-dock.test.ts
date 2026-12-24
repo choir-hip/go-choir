@@ -23,8 +23,7 @@ describe('App Dock', () => {
   test('D1b a no-field theme dock paint receives its paper/accent tokens and paints the organic field', () => {
     const t = { id: 'newsprint', scheme: 'light', paper: '#F7F5F0', paper2: '#EDEAE2', fg: '#111111', accent: '#B3261E', accent2: '#7F1A15', fieldMode: '' };
     const p = dockPaintFor('radio:', 'Autoradio', t).paint;
-    expect(p.path.startsWith('M')).toBe(true);
-    expect(p.path.length).toBeGreaterThan(100);
+    expect(p.seed).toMatch(/^[0-9a-f]{16}$/);
     expect(contrastRatio(p.body, hexToRgb01(t.paper))).toBeGreaterThanOrEqual(1.45);
     expect(contrastRatio(p.body, hexToRgb01(t.paper2))).toBeGreaterThanOrEqual(1.45);
   });
@@ -43,9 +42,10 @@ describe('App Dock', () => {
     for (const f of ['./bar.contract', './app.contract', './pages.contract']) expect(read(f)).not.toContain('OpenPagesDock()');
     expect(read('./bar.contract')).toMatch(/if layer == "menu"\n\s+column testId="launcher"[^\n]*\n\s+Launcher\(\)/);
   });
-  test('D5 the desk keeps the dock\'s 52px row, the bar column\'s 8px gap and the lens\'s measured height clear', () => {
+  test('D5 the desk keeps the dock\'s 52px row, the bar column\'s 12px gap and the lens\'s measured height clear', () => {
     expect(dock).toContain('row position="relative" height=52');
-    expect(read('./bar.contract')).toMatch(/testId="bar-stack"[^\n]*\n[^\n]* gap=8 /);
-    expect(read('./members-deskstage.contract')).toContain('minimized > 0 ? max(60, ceil(lens) + 16 + 10 + 8 + 52 + 8 - 116) : 0');
+    expect(dock).toContain('min-width="100%" padding="10px 12px"');                 // the rims of the fields are inside the scroller, so it does not cut them
+    expect(read('./bar.contract')).toMatch(/testId="bar-stack"[^\n]*\n[^\n]* gap=12 /);
+    expect(read('./members-deskstage.contract')).toContain('minimized > 0 ? max(84, ceil(lens) + 16 + 10 + 12 + 72 + 8 - 116) : 0');
   });
 });
