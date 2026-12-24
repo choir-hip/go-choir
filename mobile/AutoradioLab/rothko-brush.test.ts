@@ -156,6 +156,11 @@ describe('the brushwork inside a field', () => {
     expect(groundC).not.toContain('body !=');
     expect(groundC).toContain('if g.tiles.length > 0\n          for b in strokes key=b.key');
     expect(groundC).toContain('if brushTried != brushKey');
+    // Overlay state washes and transient resize ghosts never paint a second brushwork stack.
+    for (const f of ['bar.contract', 'onboarding.contract', 'desk-stage.contract', 'radio.contract']) {
+      const calls = readFileSync(here(f), 'utf8').match(/FieldGround\([^\n]+/g) ?? [];
+      expect([f, calls.length > 0, calls.every((c) => c.includes('brush=false'))]).toEqual([f, true, true]);
+    }
     expect(readFileSync(here('members-ground.contract'), 'utf8')).toContain('resource brushes = brushPaint(k, th) for k in brushKeys key=k as shape BrushPaint');
   });
 });
