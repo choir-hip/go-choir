@@ -59,6 +59,26 @@ wrong verb or argument from an ordinary Go mistake, with no cell source leaked.
 
 **Remaining error.** The mix of reasons is unknown until such a line is live.
 
+## 4. v2 cannot hold a citation Write has checked
+
+**Problem.** `ValidateV2` refuses `quote_tier` and `ref.span` on a `source_ref`,
+and v1 Write sets them on the citations it checks.
+
+**Evidence.** `proseAttrs` and `checkProseAttrValue`
+(`internal/texturedoc/v2_validate.go`), `citation`
+(`internal/texturewrite/apply.go`), and
+`TestV2NewCitationIsRefusedForTierAndSpan`.
+
+**Belief.** The v2 attribute list was copied from fixtures that lack both.
+
+**Repair (2026-12-23, in a lane, not yet landed or proved on staging).** Lock
+2.1.0 accepts both, typed and bounded, and `texturewrite.Base` refuses a v2
+body. The web and phone readers were checked: they show the quoted words and
+take no verdict from the tier. The evidence above is of the code before the
+repair; its test is now `TestV2NewCitationCarriesTierAndSpan`.
+
+**Remaining error.** No count of stored revisions that carry them.
+
 ## Order of work
 
 1. Reason codes on the cell line.

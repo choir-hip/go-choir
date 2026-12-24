@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { parseBundle, parseRevision, typedBlocksOf } from './reader-parse.ts';
 import * as R from './reader.ts';
 import { resetSeam, type Reply } from './api.ts';
+import { merge, type Body } from './texture-body.ts';
 import { corpusImageId, corpusImageURL, figureHero, genericText, parseValues, publicView, scenarioView, shapeBlock, stepOf, toTyped, typedText, type Obj, type TypedBlock } from './texture-v2.ts';
 import { evalFlat, flattenExpr, formatNumber, type Scenario } from './texture-scenario.ts';
 
@@ -436,5 +437,21 @@ describe('V10 a figure draws its corpus picture, or its plate', () => {
       expect(typedText(t)).toBe('Figure: c (image: a)');
       expect(corpusImageId(t.figure!.image)).toBe('');
     }
+  });
+});
+
+// A prose citation as Write records it (quote_tier, ref.span). Failure: the reader drops the citation or its quote, calls a tolerant match exact, or an edit of the block loses the two fields.
+describe('a prose citation with a tier and a span', () => {
+  const attrs = { id: 'r1', source_entity_id: 's1', display_mode: 'numbered_ref', quote_tier: 'tolerant_punct', ref: { doc: 'cap', cid: 'k1', quote: 'may proceed, “finally”', span: { start: 4, end: 26, text_hash: `sha256:${'0'.repeat(64)}` } } };
+  const body = { schema: 'choir.texture_doc.v2', doc: { type: 'doc', attrs: { id: 'd' }, content: [{ type: 'paragraph', attrs: { id: 'p1' }, content: [{ type: 'text', text: 'The ruling stands.' }, { type: 'source_ref', attrs }] }] } };
+  test('is read with the source\'s own words and no verdict', () => {
+    const doc = parseRevision({ revision_id: 'r', content: '', body_doc: body, source_entities: [{ source_entity_id: 's1', target: { kind: 'web_url', uri: 'https://example.org/a' } }] }, { doc_id: 'd', title: '' }, 'texture:d', []);
+    expect(doc.sources.map((s) => s.quotes)).toEqual([['may proceed, “finally”']]);
+    expect(wholeJSON(doc)).not.toContain('"exact"');
+    expect(wholeJSON(doc)).toContain('Not yet checked');
+  });
+  test('keeps both fields through an edit of its paragraph', () => {
+    const merged = merge(body as unknown as Body, 'The ruling stands.', 'The ruling still stands.');
+    expect(wholeJSON(merged.body)).toContain(wholeJSON(attrs));
   });
 });

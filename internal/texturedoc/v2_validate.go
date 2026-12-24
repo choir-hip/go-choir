@@ -19,8 +19,9 @@ type V2Options struct {
 	QuantityCarried func(ref Ref, value float64, unit string) bool
 }
 
-// ValidateV2 checks a v2 document: every rule of v1 for the prose subset, and for each typed block its fields, bounds, strings, refs and, for a scenario, its
-// expressions. A document that validates as v1 validates as v2 once its schema says v2.
+// ValidateV2 checks a v2 document: the rules of v1 for the prose subset and narrower ones of v2 (a closed list of attributes, no markup, entity or citation
+// token in text), and for each typed block its fields, bounds, strings, refs and, for a scenario, its expressions. So not every v1 document validates as v2.
+// It judges the decoded document; the serialized size and depth bounds are ParseV2's (a producer asks CheckV2Wire).
 func ValidateV2(doc DocV2, entities []SourceEntity, unusedSourceEntityIDs ...string) error {
 	return ValidateV2With(doc, entities, V2Options{}, unusedSourceEntityIDs...)
 }
@@ -135,7 +136,7 @@ func (d *docV2) validate(doc DocV2) error {
 
 // ---- v1 prose ----
 
-// proseAttrs are the attributes each v1 node keeps in v2: exactly what v1 fixtures carry, nothing that styles.
+// proseAttrs are the attributes each v1 node keeps in v2: what v1 fixtures carry and what Write records, nothing that styles.
 var proseAttrs = map[string][]string{
 	"paragraph":       {"id"},
 	"heading":         {"id", "level"},
@@ -147,7 +148,7 @@ var proseAttrs = map[string][]string{
 	"horizontal_rule": {"id"},
 	"text":            {},
 	"hard_break":      {},
-	"source_ref":      {"id", "source_entity_id", "display_mode", "label", "ref"},
+	"source_ref":      {"id", "source_entity_id", "display_mode", "label", "ref", "quote_tier"},
 }
 
 func (d *docV2) validateProseBlock(node Node) error {
@@ -234,6 +235,10 @@ func checkProseAttrValue(nodeType, key string, val any, path string) error {
 		default:
 			return fmt.Errorf("%s must be an integer", at)
 		}
+	case "quote_tier":
+		if s, ok := val.(string); !ok || !containsString(V2QuoteTiers, s) {
+			return fmt.Errorf("%s must be one of %s", at, strings.Join(V2QuoteTiers, ", "))
+		}
 	case "language":
 		s, ok := val.(string)
 		if !ok || !langPattern.MatchString(s) {
@@ -245,6 +250,12 @@ func checkProseAttrValue(nodeType, key string, val any, path string) error {
 			return fmt.Errorf("%s must be an object", at)
 		}
 		for rk, rv := range ref {
+			if rk == "span" && rv != nil {
+				if err := checkQuoteSpan(at+".span", rv); err != nil {
+					return err
+				}
+				continue
+			}
 			switch rv.(type) {
 			case string, float64, bool, nil:
 			default:

@@ -2,7 +2,7 @@ package texturedoc
 
 // choir.texture_doc.v2 (K19 T3; docs/design/textures-are-exact-and-yaegi-rlm-audit-2026-12-20.md sections 2.3 to 2.5 and 2.8).
 //
-// A v2 revision is an ordered list of blocks: the v1 prose subset, unchanged (so every v1 story is a valid v2 story and projects to the same `content`), and
+// A v2 revision is an ordered list of blocks: the v1 prose subset (a v1 story that validates here projects to the same `content`; v2_validate.go says what it refuses), and
 // nine typed editorial blocks. A block is data. It has an id, typed fields, plain-text strings with length bounds and its sources as refs. There is no field
 // for colour, size, font, class, style, markup or a URL; the decoder refuses an unknown key (and a key spelled in another case), so the model cannot ask for
 // a look. Exact's themes own the look.
@@ -23,7 +23,7 @@ const SchemaV2 = "choir.texture_doc.v2"
 
 // V2Version is the locked vocabulary version, MAJOR.MINOR.PATCH. It names the lock the current source must equal: lock/<V2Version>.json. It moves when the
 // extracted surface moves, by at least the bump the change classifies as (a closed enum gaining a value is major, as in internal/deskprotocol).
-const V2Version = "2.0.0"
+const V2Version = "2.1.0"
 
 // The block kinds a v2 document adds to the v1 prose subset.
 const (
@@ -499,12 +499,29 @@ type Frame struct {
 
 // ---- strict decoding ----
 
+// LimitError is a serialized v2 document over MaxDocBytes or MaxJSONDepth.
+type LimitError struct{ msg string }
+
+func (e *LimitError) Error() string { return e.msg }
+
+// CheckV2Wire serializes doc and reads it back with ParseV2: a producer asks it
+// before it returns a document, so that it never makes one the reader refuses.
+// ValidateV2 judges the decoded document and knows nothing of its bytes.
+func CheckV2Wire(doc DocV2) error {
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	_, err = ParseV2(raw)
+	return err
+}
+
 // ParseV2 reads a v2 document strictly. It refuses a document over MaxDocBytes or MaxJSONDepth, an unknown or case-variant key anywhere, an unknown block kind
 // and trailing data. It does not validate: ValidateV2 does.
 func ParseV2(raw []byte) (DocV2, error) {
 	var doc DocV2
 	if len(raw) > MaxDocBytes {
-		return doc, fmt.Errorf("a v2 document is at most %d bytes, this one is %d", MaxDocBytes, len(raw))
+		return doc, &LimitError{fmt.Sprintf("a v2 document is at most %d bytes, this one is %d", MaxDocBytes, len(raw))}
 	}
 	if err := jsonDepthWithin(raw, MaxJSONDepth); err != nil {
 		return doc, err
@@ -618,7 +635,7 @@ func jsonDepthWithin(raw []byte, max int) error {
 		case c == '{' || c == '[':
 			depth++
 			if depth > max {
-				return fmt.Errorf("a v2 document nests objects and arrays at most %d deep", max)
+				return &LimitError{fmt.Sprintf("a v2 document nests objects and arrays at most %d deep", max)}
 			}
 		case c == '}' || c == ']':
 			depth--
