@@ -5,6 +5,8 @@ shape RadioPageFacts
   at: number
   sheet: string
   playing: bool
+  // On the deck and no sound yet (the browser deck).
+  starting: bool
   // The sentence being said and the entry's progress, from the deck's place (radio-follow.ts `nowOf`); "" and 0 when the place is not the entry on air's.
   sentence: string
   progress: number
@@ -117,6 +119,8 @@ shape RadioPageInfo
   statusLine: string
   dim: bool
   playing: bool
+  // Meant to play, no sound yet: the button says Pause, the status line "Starting".
+  starting: bool
   dateLine: string
   onAir: bool
   kindLabel: string

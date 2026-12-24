@@ -452,7 +452,8 @@ export async function radioPulse(storage: Store | undefined, native: NativeReade
   const posting = r.rt.store.canPost;                                     // pending ops and not backing off (the route's Retry-After, or 30 s doubling): the pulse does not call for a post it would not make
   // `live`: something is sounding and the app is in front (native's `foreground`: with the screen off or the app away the audio plays on and nothing here asks again), so the position is moving and the screens that show it are asked again smoothly (spine.contract `posKey`). `beat` moves once per 500 ms bucket while it is, and not otherwise:
   // the key is the beat, so the screens are asked after THIS pulse's read of the deck (they never read a position older than the pulse that said so), and a pause or a hidden page leaves the key still.
-  const live = r.rt.view().playing && r.rt.inFront();
+  const seeing = r.rt.view();
+  const live = (seeing.playing || seeing.starting) && r.rt.inFront();       // `starting` is read as often: sound beginning, or never coming, is seen here
   const halfSec = Math.floor(clock.ms / 500);
   if (live && (halfSec !== r.beatHalfSec || clock.ms <= 0)) { r.beat += 1; r.beatHalfSec = halfSec; }
   r.pulses += 1;
@@ -912,7 +913,7 @@ export async function radioPageFacts(storage: Store | undefined, native: NativeR
   } }).artworkUrl !== '';
   const webSpeed = !nativeLater();
   return {
-    pipArt, at: clock.ms / 1000, sheet: sheetText(sheet), playing: v.playing, sentence: v.audio ? '' : now.sentence, progress: v.audio ? v.fraction : now.progress,
+    pipArt, at: clock.ms / 1000, sheet: sheetText(sheet), playing: v.playing, starting: v.starting, sentence: v.audio ? '' : now.sentence, progress: v.audio ? v.fraction : now.progress,
     ready: r.rt.restored || sheet.entries.length > 0 || storage === undefined, onAir: r.rt.restored ? v.onAir : airEntry !== undefined, waiting: v.waiting, remoteAudio: r.rt.restored ? v.audio : (airEntry ? audioSpec(airEntry) !== undefined : false), remoteElapsed: v.elapsed, spokenElapsed: v.spokenElapsed, spokenDuration, speed: webSpeed ? currentWebSpeed() : r.rt.speed(), webSpeed, remoteDuration: v.duration, wants: r.rt.director.wants, message: v.message, notice: v.notice, writing: v.writing, dry: v.dry,
     airTitle: prog.title, airRoute: route, publishedAt: published, versionRoutes: versions.map(([k]) => k), versionNumbers: versions.map(([, n]) => n),
     stale: r.rt.restored ? r.rt.store.ahead().filter((e) => r.rt.store.isStale(e)).map((e) => e.id) : [], takeTranscript: take?.transcript ?? '', takeRecord: take?.record?.summary ?? '',

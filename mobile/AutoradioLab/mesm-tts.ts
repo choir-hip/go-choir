@@ -9,6 +9,19 @@ import { resolveVoice, type Voice } from './voice-choice.ts';
 
 export const SAMPLE_RATE = 24000;
 
+/** A synthesized sentence whose largest sample is under this (-46 dBFS) is silent: nobody would hear it. Measured 2026-12-24 over the ten pinned voices on the plain SIMD build:
+ *  full sentences peak at 0.26 to 0.65, the quietest one-word speech at 0.011 (Trevor "Hm."), and output for punctuation or a foreign script mostly under 0.008. */
+export const SILENT_PEAK = 0.005;
+/** This many silent sentences with words, one after another, and the voice has broken: the item fails. A lone one is passed over; an item with no audible sentence fails too. */
+const SILENT_RUN = 3;
+const NO_SOUND = 'The voice made no sound.';
+const hasWords = (s: string): boolean => /[\p{L}\p{N}]/u.test(s);
+/** The first sample anyone could hear, or -1. NaN and infinities are not sound. */
+function firstLoud(y: Float32Array): number {
+  for (let i = 0; i < y.length; i++) { const a = Math.abs(y[i]); if (a >= SILENT_PEAK && a !== Infinity) return i; }
+  return -1;
+}
+
 // ---- Text ------------------------------------------------------------------------------------------------------------
 
 const ABBREV = /(?:^|[\s"“(])(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|Prof|Rev|Gen|Gov|Sen|Rep|Capt|Lt|Col|Sgt|Adm|Mt|Ft|No|Nos|vs|etc|Inc|Ltd|Co|Corp|Bros|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|[A-Z]|(?:[A-Za-z]\.)+[A-Za-z])\.$/;
@@ -141,6 +154,10 @@ export type MesmEngine = { synth(sentence: string, speed?: number): Promise<Floa
 export type MesmLoader = (voice: Voice) => Promise<MesmEngine>;
 /** Where a written chunk sits in its sentence: the chunk is the samples from `offsetSamples` of a sentence `totalSamples` long. */
 export type MesmWriteMeta = { sentence: number; totalSamples: number; offsetSamples: number };
+export type MesmPlayed = { samples: number; audible: boolean; sentence: number; fraction: number };
+/** How far an item has been heard: `heard` once a non-silent sample has begun to play, `samples` rises only while audio plays, `at` is the share (0..1) of the item's words whose audio has played. */
+export type MesmProgress = { heard: boolean; samples: number; at: number };
+const NO_PROGRESS: MesmProgress = { heard: false, samples: 0, at: 0 };
 export type MesmAudioOutput = {
   /** Queue after what is already queued, always played at its own sample rate. A promise holds the writer back while the queue is long. */
   write(samples: Float32Array, meta?: MesmWriteMeta): void | Promise<void>;
@@ -151,6 +168,8 @@ export type MesmAudioOutput = {
   stop(): void;
   /** The sentence now playing (or at the head of a paused queue) and how much of it has played, 0..1. Null when nothing is queued. */
   position?(): { sentence: number; fraction: number } | null;
+  /** What has actually played, by the context's own clock: all the samples so far, whether any of them could be heard, and the latest place reached. A clock that stands still stands these still. */
+  played?(): MesmPlayed;
   /** Drops everything queued so the writer can queue it again. Unlike stop, the output stays usable and stays paused if it was. */
   replace?(): void;
   /** False while the browser's audio context is suspended (autoplay policy): nothing written can be heard. */
@@ -177,6 +196,8 @@ const RETUNE = Symbol('retune');
 type Turn = {
   token: number; out: MesmAudioOutput; cancel: () => void; cancelled: Promise<typeof CANCELLED>; phase: 'loading' | 'playing'; paused: boolean;
   speedVersion: number; retune: () => void; retuned: Promise<typeof RETUNE>;
+  /** The length of each sentence, and of all of them: what turns a place in a sentence into a share of the item. */
+  lengths: number[]; before: number[]; total: number;
 };
 function armRetune(t: Turn): void {
   t.retuned = new Promise<typeof RETUNE>((r) => { t.retune = () => r(RETUNE); });
@@ -225,6 +246,7 @@ export class MesmTtsPlayer {
   private availability: MesmAvailability = 'unavailable';
   private message = '';
   private speed = 1;
+  private last: MesmProgress = NO_PROGRESS;
 
   constructor(private readonly seams: { load: MesmLoader; open: () => MesmAudioOutput | null; deadlineMs?: number }) {}
 
@@ -239,10 +261,24 @@ export class MesmTtsPlayer {
     this.speed = next;
     if (this.turn) { this.turn.speedVersion += 1; this.turn.retune(); }
   }
+  /** How far the item being spoken (or the last one) has been heard. */
+  progress(): MesmProgress {
+    if (this.turn) this.last = this.read(this.turn);
+    return this.last;
+  }
+  private read(t: Turn): MesmProgress {
+    const p = t.out.played?.();
+    if (!p) return NO_PROGRESS;
+    const at = t.total > 0 ? ((t.before[p.sentence] ?? 0) + p.fraction * (t.lengths[p.sentence] ?? 0)) / t.total : 0;
+    return { heard: p.audible, samples: p.samples, at: Math.min(1, Math.max(0, at)) };
+  }
+  /** Drop the held voice, so the next play loads it again: for a load that never answered. */
+  forget(): void { this.held = null; }
   pause(): void { if (this.turn) { this.turn.paused = true; try { this.turn.out.pause(); } catch { /* the device is gone */ } } }
   resume(): void { if (this.turn) { this.turn.paused = false; try { this.turn.out.resume(); } catch { /* the device is gone */ } } }
   stop(): void {
     const t = this.turn;
+    if (t) this.last = this.read(t);
     this.token += 1; this.turn = null;
     if (!t) return;
     t.cancel();
@@ -253,6 +289,7 @@ export class MesmTtsPlayer {
   async play(text: string, voiceId: string, speed?: number): Promise<MesmOutcome> {
     if (speed !== undefined) this.speed = clampPlayback(speed);
     this.stop();
+    this.last = NO_PROGRESS;
     const sentences = splitSentences(text);
     if (!sentences.length) return 'ended';
     const v = resolveVoice(voiceId);
@@ -261,7 +298,9 @@ export class MesmTtsPlayer {
     if (!out) return this.failed(new MesmUnavailable('This browser cannot play the audio.'));
     let cancel!: () => void;
     const cancelled = new Promise<typeof CANCELLED>((r) => { cancel = () => r(CANCELLED); });
-    const t = { token: this.token, out, cancel, cancelled, phase: 'loading', paused: false, speedVersion: 0 } as Turn;
+    const lengths = sentences.map((s) => [...s].length), before = lengths.map((_n, i) => lengths.slice(0, i).reduce((a, b) => a + b, 0));
+    const total = lengths.reduce((a, b) => a + b, 0);
+    const t = { token: this.token, out, cancel, cancelled, phase: 'loading', paused: false, speedVersion: 0, lengths, before, total } as Turn;
     armRetune(t);
     this.turn = t;
     /** The value, CANCELLED once this turn is over, or RETUNE when the speed changes first. With `ms`, a wait that runs out is a failure. */
@@ -285,6 +324,7 @@ export class MesmTtsPlayer {
       const audio = (raw: Float32Array, n: number): Float32Array => joinSentence(raw, n, n === sentences.length - 1, v);
       let applied = 0;                                         // the speed change the queued audio reflects
       let next = 0;                                            // the next sentence to write
+      let sounded = false, silent = 0;                         // whether anything written can be heard, and the worded sentences in a row that cannot
       for (;;) {
         if (t.speedVersion !== applied) {
           // The speed changed: say the sentence now playing again at the new speed, from the same place in it. What was queued after it
@@ -296,6 +336,7 @@ export class MesmTtsPlayer {
           const raw = await wait(engine.synth(sentences[at.sentence], this.speed), deadline);
           if (raw === CANCELLED) return 'cancelled';
           if (raw === RETUNE || t.speedVersion !== applied) continue;
+          if (firstLoud(raw) < 0) continue;                    // nothing to say it again with: what is queued plays on
           const live = out.position!();                        // where playback is now, after the work
           if (!live) continue;                                 // it all played out meanwhile: nothing to say again
           if (live.sentence !== at.sentence) { t.speedVersion += 1; continue; }   // it moved into another sentence: redo for that one
@@ -318,11 +359,23 @@ export class MesmTtsPlayer {
           const drained = await wait(out.drain());
           if (drained === CANCELLED) return 'cancelled';
           if (drained === RETUNE) continue;
+          if (!sounded) throw new Error(NO_SOUND);
+          this.last = { ...this.read(t), at: 1 };
           return 'ended';
         }
         const raw = await wait(engine.synth(sentences[next], this.speed), deadline);
         if (raw === CANCELLED) return 'cancelled';
         if (raw === RETUNE || t.speedVersion !== applied) continue;
+        if (firstLoud(raw) < 0) {
+          if (hasWords(sentences[next]) && ++silent >= SILENT_RUN) {
+            if (sounded && (await wait(out.drain())) === CANCELLED) return 'cancelled';   // what did sound is heard out first
+            throw new Error(NO_SOUND);
+          }
+          next += 1;
+          if ((await wait(yieldTask())) === CANCELLED) return 'cancelled';
+          continue;
+        }
+        sounded = true; silent = 0;
         const chunk = audio(raw, next);
         const written = out.write(chunk, { sentence: next, totalSamples: chunk.length, offsetSamples: 0 });
         next += 1;
@@ -338,7 +391,7 @@ export class MesmTtsPlayer {
       this.held = null;                                        // load afresh next time
       return this.failed(e);
     } finally {
-      if (this.turn === t) { this.turn = null; try { out.stop(); } catch { /* already closed */ } }
+      if (this.turn === t) { if (this.last.at < 1) this.last = this.read(t); this.turn = null; try { out.stop(); } catch { /* already closed */ } }
     }
   }
 
@@ -507,7 +560,7 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
   const quiet = (run: () => Promise<void>): void => { try { const p = run(); p?.catch?.(() => undefined); } catch { /* gone */ } };
   quiet(() => ctx.resume());
   type Chunk = MesmWriteMeta & { samples: Float32Array };
-  type Scheduled = Chunk & { startAt: number; duration: number; source: WebSource };
+  type Scheduled = Chunk & { startAt: number; duration: number; source: WebSource; loud: number };
   let end = 0, stopped = false, paused = false;
   const scheduled: Scheduled[] = [];
   const held: Chunk[] = [];
@@ -529,6 +582,15 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
   };
   const playedOf = (entry: Scheduled, now: number): number =>
     Math.min(entry.samples.length, Math.max(0, Math.round((now - entry.startAt) * SAMPLE_RATE)));
+  // What has played of sources that are gone: ended, or dropped by a pause, a replace or a stop.
+  const gone: MesmPlayed = { samples: 0, audible: false, sentence: 0, fraction: 0 };
+  const tally = (into: MesmPlayed, entry: Scheduled, played: number): void => {
+    if (played <= 0) return;
+    into.samples += played;
+    if (entry.loud >= 0 && played > entry.loud) into.audible = true;
+    into.sentence = entry.sentence;
+    into.fraction = entry.totalSamples > 0 ? Math.min(1, (entry.offsetSamples + played) / entry.totalSamples) : 0;
+  };
   const schedule = (chunk: Chunk): void => {
     if (stopped || paused || !chunk.samples.length) return;
     const duration = chunk.samples.length / SAMPLE_RATE;
@@ -539,11 +601,11 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
     source.connect(ctx.destination);
     const at = Math.max(ctx.currentTime, end);
     end = at + duration;
-    const entry: Scheduled = { ...chunk, startAt: at, duration, source };
+    const entry: Scheduled = { ...chunk, startAt: at, duration, source, loud: firstLoud(chunk.samples) };
     scheduled.push(entry);
     source.onended = () => {
       const idx = scheduled.indexOf(entry);
-      if (idx >= 0) scheduled.splice(idx, 1);
+      if (idx >= 0) { scheduled.splice(idx, 1); tally(gone, entry, entry.samples.length); }
       if (scheduled.length === 0) end = 0;
       if (stopped || paused) return;
       release();
@@ -555,7 +617,8 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
     release();
   };
   const dropQueue = (): void => {
-    for (const entry of scheduled.splice(0)) stopSource(entry.source);
+    const now = ctx.currentTime;
+    for (const entry of scheduled.splice(0)) { tally(gone, entry, playedOf(entry, now)); stopSource(entry.source); }
     held.length = 0;
     end = 0;
   };
@@ -575,6 +638,7 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
       for (const entry of scheduled.splice(0)) {
         stopSource(entry.source);
         const played = playedOf(entry, now);
+        tally(gone, entry, played);
         if (played >= entry.samples.length) continue;
         remaining.push({ samples: entry.samples.subarray(played), sentence: entry.sentence, totalSamples: entry.totalSamples, offsetSamples: entry.offsetSamples + played });
       }
@@ -596,6 +660,11 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
       if (!chunk || !(chunk.totalSamples > 0)) return null;
       const at = chunk.offsetSamples + (live ? playedOf(live, now) : 0);
       return { sentence: chunk.sentence, fraction: Math.min(1, Math.max(0, at / chunk.totalSamples)) };
+    },
+    played: () => {
+      const now = ctx.currentTime, so: MesmPlayed = { ...gone };
+      for (const entry of scheduled) tally(so, entry, playedOf(entry, now));
+      return so;
     },
     replace: () => {
       if (stopped) return;

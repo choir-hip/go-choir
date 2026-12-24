@@ -132,6 +132,14 @@ application/wasm` for wasm; put the publisher revision in the path (the adapter
 takes the base as an argument) and cache it `immutable`. A Content Security
 Policy must allow `wasm-unsafe-eval`. No COOP/COEP.
 
+- **What counts as sound** (2026-12-24, plain SIMD build on an Apple Silicon Mac, all
+  ten voices): full sentences peak at 0.26–0.65, the quietest one-word speech at
+  0.011 (Trevor, "Hm."), punctuation or a foreign script mostly under 0.008.
+  `mesm-tts.ts` calls a sentence silent below 0.005. The engines add their own noise:
+  one build gives different samples each call (Heart: correlation 0.96 between two
+  calls). In Chromium on the same Mac, relaxed and plain agree as closely as that
+  allows (Miles: within 0.00012; Heart: 10 ms loudness within 2.3%, correlation 0.89).
+  No ARM phone has been compared. Playwright's WebKit does not accept the relaxed build.
 - **Relaxed or plain SIMD** (upstream fact): the publisher reports 990x against
   596x for Heart v3. The adapter probes with `WebAssembly.validate` and takes
   `pdn.wasm` otherwise. There is no scalar build: without SIMD128 the voice is

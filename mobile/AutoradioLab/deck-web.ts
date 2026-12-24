@@ -6,9 +6,12 @@
 // its app global; AudioContext is the one capability probe (the same one createWebAudioOutput and desk-listen use). A host without it is
 // not a browser deck host.
 //
-// Failure list: deck-web.test.ts (W1 to W8).
-import { DECK_HELD_MAX, NO_PLACE, type DeckEnd, type DeckEvent, type DeckItem, type DeckOp, type DeckPlace, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
-import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, resetSharedWebAudioForTest, unlockWebAudio as unlockAudioContext, webAudioAudible, type MesmOutcome, type MesmReport } from './mesm-tts.ts';
+// "playing" is a claim about sound: speech is "starting" until a non-silent sample has begun to play by the context's own clock, and again when that clock stops moving;
+// its position is the share of the words whose audio has played, never the wall clock. A voice that gets no sound out fails with a reason, judged at each read of the state
+// (Exact Web refuses timers). What a page cannot know, a volume at zero or a muted tab, it does not claim to.
+// Failure list: deck-web.test.ts (W1 to W8), deck-web-audible.test.ts (A1 to A12).
+import { DECK_HELD_MAX, NO_PLACE, deckRunning, type DeckEnd, type DeckEvent, type DeckItem, type DeckOp, type DeckPlace, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
+import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, resetSharedWebAudioForTest, unlockWebAudio as unlockAudioContext, webAudioAudible, type MesmOutcome, type MesmProgress, type MesmReport } from './mesm-tts.ts';
 import { currentVoiceId } from './voice-choice.ts';
 import { currentWebSpeed, snapWebSpeed } from './web-speed.ts';
 
@@ -19,6 +22,9 @@ export type SpeechPlayer = {
   resume(): void;
   stop(): void;
   report(): MesmReport;
+  progress(): MesmProgress;
+  /** Drop a voice whose load never answered. */
+  forget?(): void;
   setSpeed?(speed: number): void;
 };
 
@@ -49,7 +55,7 @@ export type WebDeckDeps = {
   voice?: () => string;
   /** The listener's playback speed, read when the deck is made (default currentWebSpeed). */
   speed?: () => number;
-  /** Milliseconds clock for speech elapsed time (tests pass a fake). */
+  /** Milliseconds clock for the journal and for how long no sound has come (tests pass a fake). */
   now?: () => number;
   /** Whether browser audio may start now (a user gesture unlocked the shared AudioContext). Default: true off a browser host, else the shared context is running. */
   audioReady?: () => boolean;
@@ -71,6 +77,13 @@ export function isWebDeckHost(): boolean {
     return typeof (globalThis as { AudioContext?: unknown }).AudioContext === 'function';
   } catch { return false; }
 }
+
+/** Sound that has not advanced for this long is not playing (a gap between sentences is shorter). */
+const STALL_MS = 1500;
+/** An item that has made no new sound for this long, while meant to play, has failed. */
+const NO_SOUND_MS = 60_000;
+/** The most one read adds to that wait: a page that was asleep is not judged on the time it slept. */
+const MAX_STEP_MS = 2000;
 
 /** A rough spoken length in seconds (~155 words a minute, at least 2 s), or `given` when the item carries one. */
 export function estimateSpeechSeconds(paragraphs: string, given = 0): number {
@@ -121,7 +134,8 @@ function applyAudioSpeed(el: WebAudioElement, speed: number): void {
 
 // One HTML audio element for every `audio` item: a browser unlocks it inside the first user gesture; a fresh element per item stayed blocked.
 let sharedAudioElement: WebAudioElement | undefined;
-const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=';
+/** Eight silent samples. It must hold some: WebKit cannot decode a WAV whose data is empty. */
+export const SILENT_WAV = 'data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YRAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
 function sharedWebAudioElement(): WebAudioElement | null {
   if (sharedAudioElement) return sharedAudioElement;
@@ -195,11 +209,16 @@ const reasonOf = (e: unknown): string => (e instanceof Error ? e.message : typeo
 type Current = {
   item: DeckItem;
   kind: 'speech' | 'audio';
+  /** Speech: samples heard when last read, when that last rose, when last read, and how long it has not risen. */
+  seen: number;
+  movedAt: number;
+  checkedAt: number;
+  waited: number;
   /** Speech: the estimated length in seconds. Audio: the media's length when known (recomputed from the element). */
   duration: number;
-  /** Seconds reached at `since` (speech) or the last known position (audio without a readable currentTime). */
+  /** Speech: the seconds heard. Audio: the position at `since`, or the last known one when currentTime cannot be read. */
   elapsed: number;
-  /** The clock (ms) when running began, or null while paused. */
+  /** Audio: the clock (ms) when running began, or null while paused. */
   since: number | null;
   token: number;
   rendered: boolean;
@@ -240,6 +259,7 @@ class WebDeckImpl implements WebDeck {
   }
 
   absent(): boolean { return false; }
+  readonly saysWhy = true;
 
   speed(): number { return this.curSpeed; }
 
@@ -247,10 +267,6 @@ class WebDeckImpl implements WebDeck {
     const next = snapWebSpeed(speed);
     if (next === this.curSpeed) return this.snapshot();
     const cur = this.current;
-    if (cur && this.why === 'playing' && cur.since !== null && cur.kind === 'speech') {
-      cur.elapsed = this.elapsedOf(cur);
-      cur.since = this.now();
-    }
     this.curSpeed = next;
     if (cur) {
       if (cur.kind === 'audio' && cur.audio) applyAudioSpeed(cur.audio, next);
@@ -275,8 +291,16 @@ class WebDeckImpl implements WebDeck {
     return event;
   }
 
+  private heardOf(cur: Current): boolean {
+    return cur.rendered || (cur.speech?.progress().heard ?? false);
+  }
+
   private elapsedOf(cur: Current): number {
-    if (cur.kind === 'audio' && cur.audio) {
+    if (cur.kind === 'speech') {
+      if (cur.speech) cur.elapsed = Math.max(cur.elapsed, cur.speech.progress().at * cur.duration);
+      return cur.elapsed;
+    }
+    if (cur.audio) {
       const t = Number(cur.audio.currentTime);
       if (Number.isFinite(t) && t >= 0) return t;
     }
@@ -298,7 +322,9 @@ class WebDeckImpl implements WebDeck {
   }
 
   private markSounding(cur: Current): void {
-    if (cur.rendered || this.current !== cur || this.why !== 'playing') return;
+    if (this.current !== cur || !deckRunning(this.why)) return;
+    this.why = 'playing';
+    if (cur.rendered) return;
     cur.rendered = true;
     this.emit('sounding', cur, { block: 0, seconds: clamp(this.elapsedOf(cur), 0, Math.max(0, this.durationOf(cur)) || Number.MAX_SAFE_INTEGER), final: 0, rendered: true });
   }
@@ -316,7 +342,7 @@ class WebDeckImpl implements WebDeck {
   /** Hold the item where it is without claiming playing while the browser's audio is suspended. */
   private holdCurrent(cur: Current): void {
     if (cur.pending) { this.why = 'paused_listener'; return; }
-    if (this.why === 'playing') {
+    if (deckRunning(this.why)) {
       cur.elapsed = this.elapsedOf(cur);
       cur.since = null;
       if (cur.kind === 'speech') { try { cur.speech?.pause(); } catch { /* gone */ } }
@@ -330,11 +356,25 @@ class WebDeckImpl implements WebDeck {
     const cur = this.current;
     if (!cur) return;
     if (!this.audioReady()) { this.holdCurrent(cur); return; }
-    if (cur.kind === 'speech') {
-      if (!cur.rendered && this.why === 'playing' && cur.speech?.report().playback === 'playing') this.markSounding(cur);
-      return;
-    }
-    if (this.why === 'playing') this.checkAudioEnd(cur);
+    if (cur.kind === 'speech') { this.listenToSpeech(cur); return; }
+    if (deckRunning(this.why)) this.checkAudioEnd(cur);
+  }
+
+  /** Whether sound is coming out of this speech item now: it has been heard and the heard samples are still rising. */
+  private listenToSpeech(cur: Current): void {
+    const player = cur.speech;
+    if (!player || !deckRunning(this.why)) return;
+    const now = this.now(), p = player.progress();
+    if (p.samples > cur.seen) { cur.seen = p.samples; cur.movedAt = now; cur.waited = 0; }
+    else cur.waited += clamp(now - cur.checkedAt, 0, MAX_STEP_MS);
+    cur.checkedAt = now;
+    if (p.heard && now - cur.movedAt < STALL_MS) { this.markSounding(cur); return; }
+    this.why = 'starting';
+    if (cur.waited < NO_SOUND_MS) return;
+    const loading = player.report().playback === 'loading';
+    if (loading) player.forget?.();
+    const reason = loading ? 'The voice did not arrive in time.' : p.heard ? 'The sound stopped and did not come back.' : 'No sound came out of the browser.';
+    this.endCurrent('failed', { rendered: p.heard, reason }, true);
   }
 
   snapshot(): DeckState {
@@ -371,6 +411,7 @@ class WebDeckImpl implements WebDeck {
     const startAt = kind === 'audio' ? (item.seconds > 0 ? item.seconds : (item.start > 0 ? item.start : 0)) : 0;
     const cur: Current = {
       item, kind,
+      seen: 0, movedAt: -Infinity, checkedAt: 0, waited: 0,
       duration: kind === 'speech' ? estimateSpeechSeconds(item.paragraphs, item.seconds) : 0,
       elapsed: kind === 'audio' ? startAt : 0,
       since: null,
@@ -395,7 +436,8 @@ class WebDeckImpl implements WebDeck {
     notifyBeforePlay();
     cur.pending = false;
     cur.since = this.now();
-    this.why = 'playing';
+    cur.checkedAt = cur.since;
+    this.why = 'starting';
     this.emit('started', cur, { block: cur.item.block || 0, seconds: cur.kind === 'audio' ? cur.startAt : 0, final: 0, rendered: false });
     if (cur.kind === 'speech') this.startSpeech(cur);
     else this.startAudio(cur);
@@ -426,13 +468,15 @@ class WebDeckImpl implements WebDeck {
     if (!cur || cur.token !== token || cur.kind !== 'speech') return;
     if (outcome === 'cancelled') return;
     if (outcome === 'ended') {
-      if (!cur.rendered) this.markSounding(cur);
-      this.endCurrent('finished', { rendered: true, seconds: this.elapsedOf(cur) }, true);
+      // An end with nothing heard is no end: never finished, never rendered.
+      if (!this.heardOf(cur)) { this.endCurrent('failed', { rendered: false, reason: 'The voice made no sound.' }, true); return; }
+      this.markSounding(cur);
+      this.endCurrent('finished', { rendered: true, seconds: cur.duration }, true);
       return;
     }
     const message = why || cur.speech?.report().message || '';
     this.endCurrent('failed', {
-      rendered: cur.rendered,
+      rendered: this.heardOf(cur),
       seconds: this.elapsedOf(cur),
       reason: message || (outcome === 'unavailable' ? 'the voice is not available here' : 'the voice failed'),
     }, true);
@@ -526,7 +570,7 @@ class WebDeckImpl implements WebDeck {
     if (this.current !== cur) return;
     // A pause during a pending el.play() rejects it with AbortError; that is the listener's pause, not a failed item.
     if ((e as { name?: unknown } | null)?.name === 'AbortError') return;
-    if (this.why !== 'playing') return;
+    if (!deckRunning(this.why)) return;
     this.endCurrent('failed', { rendered: cur.rendered, seconds: this.elapsedOf(cur), reason: reasonOf(e) || 'the audio could not play' }, true);
   }
 
@@ -535,7 +579,7 @@ class WebDeckImpl implements WebDeck {
   state(): Promise<DeckState> { return Promise.resolve(this.snapshot()); }
 
   play(item: DeckItem): Promise<DeckState> {
-    if (this.current) this.endCurrent('replaced', { rendered: this.current.rendered, seconds: this.elapsedOf(this.current) }, false);
+    if (this.current) this.endCurrent('replaced', { rendered: this.heardOf(this.current), seconds: this.elapsedOf(this.current) }, false);
     this.silentRun = 0;
     this.startItem(item);
     return Promise.resolve(this.snapshot());
@@ -570,10 +614,13 @@ class WebDeckImpl implements WebDeck {
           this.emit('remote', cur, { command: 'play', seconds: this.elapsedOf(cur) });
           break;
         }
-        if (this.why !== 'playing') {
+        if (!deckRunning(this.why)) {
           if (!this.audioReady()) { this.why = 'paused_listener'; break; }
           notifyBeforePlay();
           cur.since = this.now();
+          cur.movedAt = cur.since; cur.checkedAt = cur.since; cur.waited = 0;
+          // Heard before the pause: playing at once, and `listenToSpeech` takes the word back if the sound does not move.
+          this.why = cur.rendered ? 'playing' : 'starting';
           if (cur.kind === 'speech') { try { cur.speech?.resume(); } catch { /* gone */ } }
           else {
             try {
@@ -582,54 +629,34 @@ class WebDeckImpl implements WebDeck {
                 () => { if (this.current === cur) this.markSounding(cur); },
                 (e) => this.audioFailed(cur, e),
               );
+              else this.markSounding(cur);
             } catch (e) { this.audioFailed(cur, e); }
           }
-          this.why = 'playing';
           this.emit('remote', cur, { command: 'play', seconds: this.elapsedOf(cur) });
         }
         break;
       }
       case 'stop': {
-        if (cur) this.endCurrent('stopped', { rendered: cur.rendered, seconds: this.elapsedOf(cur) }, false);
+        if (cur) this.endCurrent('stopped', { rendered: this.heardOf(cur), seconds: this.elapsedOf(cur) }, false);
         this.held = [];
         this.why = 'stopped';
         break;
       }
       case 'skip': {
-        if (cur) this.endCurrent('skipped', { rendered: cur.rendered, seconds: this.elapsedOf(cur) }, false);
+        if (cur) this.endCurrent('skipped', { rendered: this.heardOf(cur), seconds: this.elapsedOf(cur) }, false);
         this.advance();
         break;
       }
-      case 'seekTo': {
-        if (!cur) break;
-        const target = Math.max(0, v);
-        if (cur.kind === 'audio') {
-          const dur = this.durationOf(cur);
-          const t = dur > 0 ? Math.min(target, dur) : target;
-          try { if (cur.audio) cur.audio.currentTime = t; } catch { /* not seekable */ }
-          cur.elapsed = t;
-          if (cur.since !== null) cur.since = this.now();
-        } else {
-          const dur = cur.duration;
-          cur.elapsed = dur > 0 ? Math.min(target, dur) : target;
-          cur.since = this.why === 'playing' ? this.now() : null;
-        }
-        break;
-      }
+      // Speech has no seek: its position is the audio played, and the voice is not moved by moving a number.
+      case 'seekTo':
       case 'seekBy': {
-        if (!cur) break;
-        const target = Math.max(0, this.elapsedOf(cur) + v);
-        if (cur.kind === 'audio') {
-          const dur = this.durationOf(cur);
-          const t = dur > 0 ? Math.min(target, dur) : target;
-          try { if (cur.audio) cur.audio.currentTime = t; } catch { /* not seekable */ }
-          cur.elapsed = t;
-          if (cur.since !== null) cur.since = this.now();
-        } else {
-          const dur = cur.duration;
-          cur.elapsed = dur > 0 ? Math.min(target, dur) : target;
-          cur.since = this.why === 'playing' ? this.now() : null;
-        }
+        if (!cur || cur.kind !== 'audio') break;
+        const target = Math.max(0, op === 'seekTo' ? v : this.elapsedOf(cur) + v);
+        const dur = this.durationOf(cur);
+        const t = dur > 0 ? Math.min(target, dur) : target;
+        try { if (cur.audio) cur.audio.currentTime = t; } catch { /* not seekable */ }
+        cur.elapsed = t;
+        if (cur.since !== null) cur.since = this.now();
         break;
       }
       case 'trim': {

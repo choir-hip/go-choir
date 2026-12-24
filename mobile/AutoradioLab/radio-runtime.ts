@@ -16,7 +16,7 @@ import { audioSpec, displayTitle, estimateSeconds, kindWord, videoOf, videoPubli
 import type { AudioTwin } from './shows-normalize.ts';
 import { clockLabel } from './radio-model.ts';
 import { clock, now as clockNow } from './clock.ts';
-import { item as deckItem, DECK_HELD_MAX, type DeckEvent, type DeckItem, type DeckPort, type DeckState } from './deck.ts';
+import { item as deckItem, deckRunning, DECK_HELD_MAX, type DeckEvent, type DeckItem, type DeckPort, type DeckState } from './deck.ts';
 import { syncHeld } from './deck-ops.ts';
 import { stripCitations } from './citation-text.ts';
 import { parseEpisodeKey } from './podcast-model.ts';
@@ -90,7 +90,7 @@ export type DeskState = { notice: string; writing: boolean; dry: boolean };
 
 /** What the screens read of the queue (queue.contract's `QueueInfo`), and what the bar's overlay and the Autoradio page read besides. */
 export type QueueView = {
-  onAir: boolean; current: string; currentKind: string; audio: boolean; playing: boolean; paused: boolean; waiting: boolean; clip: boolean;
+  onAir: boolean; current: string; currentKind: string; audio: boolean; playing: boolean; starting: boolean; paused: boolean; waiting: boolean; clip: boolean;
   keepTitle: string; canOpenEpisode: boolean; elapsed: number; spokenElapsed: number; duration: number; elapsedLabel: string; remainingLabel: string; fraction: number;
   message: string; notice: string; writing: boolean; dry: boolean;
 };
@@ -265,7 +265,7 @@ export class RadioRuntime {
       return 'resumed';
     }
     if (air) {
-      if (st.why === 'playing') { this.note('pause', air.id, 'listener'); this.pauseEpoch += 1; this.listenerPaused = true; this.pauseStamp = undefined; this.restoredPause = undefined; this.livePauseAt = undefined; await this.deck.act('pause'); return 'paused'; }
+      if (deckRunning(st.why)) { this.note('pause', air.id, 'listener'); this.pauseEpoch += 1; this.listenerPaused = true; this.pauseStamp = undefined; this.restoredPause = undefined; this.livePauseAt = undefined; await this.deck.act('pause'); return 'paused'; }
       this.note('resume', air.id, 'listener');
       this.pauseEpoch += 1; this.listenerPaused = false; this.pauseStamp = undefined; this.restoredPause = undefined; this.livePauseAt = undefined;
       await this.deck.act('resume'); return 'resumed';
@@ -278,7 +278,7 @@ export class RadioRuntime {
     const air = this.store.onAir();
     if (!air || this.parked === air.id) return false;
     const st = await this.deck.state(); this.deckState = st;
-    if (st.why !== 'playing') return false;
+    if (!deckRunning(st.why)) return false;
     const nowAir = this.store.onAir();
     if (!nowAir || this.parked === nowAir.id) return false;
     this.note('pause', nowAir.id, 'listener');
@@ -345,7 +345,7 @@ export class RadioRuntime {
     const elapsed = duration > 0 ? Math.min(raw, duration) : raw;       // the audio's place can run a moment past its length before the deck ends it: never shown past the end
     return {
       onAir: air !== undefined, current: air ? displayTitle(air) : '', currentKind: air ? kindWord(air) : '', audio: spec !== undefined,
-      playing: air !== undefined && why === 'playing', paused: air !== undefined && (why === 'paused_listener' || why === 'paused_system' || this.parked === air.id), waiting: why === 'held_session',
+      playing: air !== undefined && why === 'playing', starting: air !== undefined && why === 'starting', paused: air !== undefined && (why === 'paused_listener' || why === 'paused_system' || this.parked === air.id), waiting: why === 'held_session',
       clip: (spec?.is_clip ?? false) && !(air && this.kept.has(air.id)), keepTitle: air && spec ? (spec.show === '' ? spec.title : `${spec.title} (${spec.show})`) : '', canOpenEpisode: spec?.episode_id !== undefined && parseEpisodeKey(spec.episode_id) !== null,
       elapsed, spokenElapsed: air && !spec && this.spoken.id === air.id ? Math.floor(this.spoken.ms / 1000) : 0, duration, elapsedLabel: air && spec ? clockLabel(elapsed) : '',
       remainingLabel: air && spec && duration > 0 ? '-' + clockLabel(Math.max(0, duration - elapsed)) : '', fraction: spec && duration > 0 ? Math.min(1, Math.max(0, elapsed / duration)) : 0,
@@ -396,7 +396,7 @@ export class RadioRuntime {
     if (st.why !== this.lastWhy || st.item !== this.lastWhyItem) {
       const prev = this.lastWhy;
       if (st.why === 'held_session' || st.why === 'held_engine') this.note('hold', st.item || this.store.onAir()?.id || '', st.why);
-      else if (st.why === 'paused_listener' && prev === 'playing') this.note('pause', st.item || this.store.onAir()?.id || '', 'deck_paused');
+      else if (st.why === 'paused_listener' && prev !== undefined && deckRunning(prev)) this.note('pause', st.item || this.store.onAir()?.id || '', 'deck_paused');
       else if (st.why === 'playing' && (prev === 'held_session' || prev === 'held_engine')) this.note('recover', st.item || this.store.onAir()?.id || '', 'hold_ended');
       this.lastWhy = st.why; this.lastWhyItem = st.item;
     }
@@ -450,7 +450,8 @@ export class RadioRuntime {
         if (l.end === 'finished' && l.rendered) {
           if (this.director.playingDocument === undefined) this.director.started(l.item, known.document || undefined);
           if (known.kind === 'audio') this.director.remoteEnded(this.director.generation, report); else this.director.documentEnded(known.document, true, report);
-        } else if (l.end === 'failed' || (l.end === 'finished' && !l.rendered)) this.director.failedToStart(l.item, l.reason);
+        } else if (l.end === 'failed' && known.kind === 'speech' && this.deck.saysWhy) this.director.failedToSpeak(l.item, l.reason);
+        else if (l.end === 'failed' || (l.end === 'finished' && !l.rendered)) this.director.failedToStart(l.item, l.reason);
         // skipped, replaced, stopped: the director caused them; nothing to report
         break;
       }
@@ -898,7 +899,7 @@ export class RadioRuntime {
   async replayOnAir(opts?: { freshDeck?: boolean }): Promise<void> {
     const air = this.store.onAir();
     if (!air || this.director.playingId !== air.id || this.parked === air.id) return;
-    if (this.isVideoPlayer(air)) { if (this.deckState && this.deckState.why === 'playing' && !this.starting.has(air.id)) await this.stopForVideo(air); return; }      // the deck has nothing of a video: only a sound that is still going stops
+    if (this.isVideoPlayer(air)) { if (this.deckState && deckRunning(this.deckState.why) && !this.starting.has(air.id)) await this.stopForVideo(air); return; }      // the deck has nothing of a video: only a sound that is still going stops
     if (this.facts.turnOpen) return;                       // the listener is speaking: an entry that ended waits for the turn, and so does its replay
     if (this.inPump || this.starting.has(air.id) || this.pendingStarts.some((e) => e.id === air.id)) return;   // a pump is already starting it (a screen verb's own pump)
     if (opts?.freshDeck && !this.deckDirty && (this.deckState?.item === air.id || this.leadOn(this.deckState))) return;
@@ -977,7 +978,7 @@ export class RadioRuntime {
     const air = this.store.onAir();
     const parked = Boolean(air && this.parked === air.id);
     const why = this.deckState?.why;
-    if (this.isVideoPlayer(air)) { if (why === 'playing' && !this.starting.has(air!.id)) return true; }       // a video on air: the deck is silent; a sound still going is stopped (`replayOnAir`)
+    if (this.isVideoPlayer(air)) { if (why !== undefined && deckRunning(why) && !this.starting.has(air!.id)) return true; }       // a video on air: the deck is silent; a sound still going is stopped (`replayOnAir`)
     else if (air && !parked && this.deckState && this.deckState.item !== air.id && !this.leadOn(this.deckState) && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
     if (this.deckState?.journal.some((l) => l.seq > this.lastSeq)) return true;               // lines the deck wrote that the pump has not read
     if (this.leadOn(this.deckState)) return false;      // the welcome-back line speaks with the entry held right behind it: the held list is not the sheet's next entries until the entry plays

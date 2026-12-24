@@ -28,7 +28,7 @@ export type RadioSlide = { url: string; alt: string; credit: string; title: stri
 export type PageRow = { n: number; id: string; kind: string; title: string; length: string; by: string; byWord: string; note: string; builtOn: BuiltOn[] };
 export type HeardRow = { n: number; id: string; kind: string; title: string; outcome: string; builtOn: BuiltOn[]; publisher: string };
 export type PageInfo = {
-  state: string; statusLine: string; dim: boolean; playing: boolean; dateLine: string;
+  state: string; statusLine: string; dim: boolean; playing: boolean; /** On the deck and meant to play, no sound yet: the button says Pause, nothing says On air. */ starting: boolean; dateLine: string;
   onAir: boolean; kindLabel: string; stageBadge: string; title: string; source: string; published: string; sentence: string; liveQuote: string;
   elapsed: string; remaining: string; fraction: number; thenBack: string; openAddress: string; openLabel: string; why: string; forecast: string; canWhy: boolean;
   cannotSpeak: string; action: string; heardWords: string; greeting: string; ahead: PageRow[]; aheadMore: number; writing: boolean; emptyNote: string;
@@ -72,7 +72,7 @@ export type PageInput = {
   sheet: Sheet;
   /** `BarInfo.state`: idle | playing | paused | listening | talking | heard | holding | revised | error */
   barState?: string;
-  heardWords?: string; playing?: boolean; sentence?: string;
+  heardWords?: string; playing?: boolean; starting?: boolean; sentence?: string;
   /** 0...1 through the entry on air. */
   progress?: number;
   /** Remote audio's own labels ("1:12", "-3:40"); the entry is not spoken. */
@@ -316,9 +316,9 @@ export function make(i: PageInput): PageInfo {
   const air = onAirEntry(i.sheet);
   const ahead = aheadOf(i.sheet).filter((e) => e.kind !== 'transition');
   const tail = i.sheet.entries.filter((e) => isTail(e) && e.kind !== 'transition');
-  const playing = i.playing ?? false, notice = i.notice ?? '', writing = i.writing ?? false;
+  const starting = i.starting ?? false, playing = i.playing ?? false, notice = i.notice ?? '', writing = i.writing ?? false;
   const o: PageInfo = {
-    state: 'ready', statusLine: '', dim: false, playing: air !== undefined && playing, dateLine: i.now > 0 ? dateLine(i.now, off) : '', onAir: false, kindLabel: '', stageBadge: '', title: '',
+    state: 'ready', statusLine: '', dim: false, playing: air !== undefined && playing, starting: air !== undefined && starting, dateLine: i.now > 0 ? dateLine(i.now, off) : '', onAir: false, kindLabel: '', stageBadge: '', title: '',
     source: '', published: '', sentence: '', liveQuote: '', elapsed: '', remaining: '', fraction: 0, thenBack: '', openAddress: '', openLabel: '',
     why: '', forecast: '', canWhy: false, cannotSpeak: '', action: '', heardWords: '', greeting: '', ahead: [], aheadMore: 0, writing, emptyNote: '', notice,
     heard: [], builtOn: [], related: [], nextHeight: 64, heardHeight: 52, canPlay: true, takePublisher: '', takeID: '', takeTranscript: '', takeRecord: '',
@@ -434,12 +434,14 @@ export function make(i: PageInput): PageInfo {
   // the status line, one state at a time; the first that is true wins
   // (the greeting is not offered while the radio cannot speak: it would say "Press play" over the reason)
   const listening = ['listening', 'talking', 'heard'].includes(i.barState ?? 'idle');
-  const failure = playing ? '' : (i.message ?? '').trim();
+  const failure = playing || o.starting ? '' : (i.message ?? '').trim();
   if (i.now > 0 && !air && failure === '' && ahead.length > 0) o.greeting = greeting(ahead, i.now, off);
   if (listening) {
     o.state = 'listening'; o.statusLine = 'Listening'; o.dim = true;
     const w = (i.heardWords ?? '').trim();
     o.heardWords = w === 'Listening…' ? '' : w;
+  } else if (o.starting) {
+    o.state = 'starting'; o.statusLine = 'Starting';
   } else if (failure !== '') {
     let why = failure;
     for (const p of ['Can’t speak: ', "Can't speak: "]) if (why.startsWith(p)) why = why.slice(p.length);

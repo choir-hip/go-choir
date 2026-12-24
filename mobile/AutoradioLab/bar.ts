@@ -95,6 +95,7 @@ export function barInfo(rawFacts: unknown, rawEntries: unknown, now?: number): B
   else if (phase === 'acknowledging' || phase === 'holding') { b.state = 'holding'; b.text = str(f.holding) || 'On it…'; }
   else if (phase === 'revised' || left(revisedAt, REVISED_WINDOW) > 0) { b.state = 'revised'; b.text = 'Revised · Show'; }
   else if (ran && bool(f.playing)) { b.state = 'playing'; b.text = title; }
+  else if (title !== '' && ran && bool(f.starting)) { b.state = 'starting'; b.text = title; }       // on the deck and no sound yet
   else if (title !== '' && ran && (bool(f.paused) || bool(f.waiting))) { b.state = 'paused'; b.text = title; }       // paused by the listener or the system, or held for the audio session: the deck's own word, never a guess
 
   // The answer card: the latest entry that is not cancelled, unless the listener closed it. A cancelled entry is skipped and the answer before it shows only if it was not closed.

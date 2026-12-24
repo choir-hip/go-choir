@@ -116,7 +116,7 @@ describe('V17 replacement ordering', () => {
     onDeskListenStart(() => { listenStopped += 1; });
     const d = createWebDeck({
       audioReady: () => true,
-      player: { play: () => Promise.resolve('ended'), pause: () => undefined, resume: () => undefined, stop: () => undefined, report: () => ({ availability: 'ready', playback: 'idle', message: '' }) },
+      player: { play: () => Promise.resolve('ended'), pause: () => undefined, resume: () => undefined, stop: () => undefined, report: () => ({ availability: 'ready', playback: 'idle', message: '' }), progress: () => ({ heard: true, samples: 1, at: 0 }) },
     });
     await d.play({ id: 'i1', kind: 'speech', url: '', paragraphs: 'Hello.', block: 0, start: 0, end: 0, seconds: 0, title: '', show: '', requiresPreviousHeard: false });
     expect(deckStopped).toBeGreaterThan(0);

@@ -411,6 +411,12 @@ export class Director {
   /** The start of the playing entry made its document (the deck's id for what it is speaking). */
   started(entryId: string, document?: string): void { if (entryId === this.playingId) { this.playingDocument = document; this.silent = 0; this.message = ''; this.messageAt = 0; this.changed(); } }
 
+  /** A spoken entry nobody could hear: the page says why, until something sounds (`started`). */
+  failedToSpeak(id: string, why: string): void {
+    if (this.playingId === id && why !== '') { this.message = `Can’t speak: ${why}`; this.messageAt = 0; }
+    this.failedToStart(id, why);
+  }
+
   /** What cannot play is skipped, once, and the radio goes on. Two in a row that made no sound stop it. */
   failedToStart(id: string, why: string): void {
     this.silent += 1;
