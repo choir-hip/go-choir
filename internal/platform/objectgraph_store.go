@@ -311,8 +311,8 @@ func (o *ObjectGraphStore) DeleteObject(ctx context.Context, id string) error {
 		return fmt.Errorf("platform objectgraph: delete object: %w", err)
 	}
 	if o.store.retrievalState.lookupKeysReady.Load() {
-		if _, err := o.store.corpus().ExecContext(ctx, `DELETE FROM og_lookup_keys WHERE canonical_id = ?`, id); err != nil {
-			return fmt.Errorf("platform objectgraph: delete lookup key: %w", err)
+		if err := o.store.deleteLookupKeys(ctx, o.store.corpus(), id); err != nil {
+			return fmt.Errorf("platform objectgraph: %w", err)
 		}
 	}
 	o.store.unindexCapture(ctx, id)
@@ -606,9 +606,13 @@ func (o *ObjectGraphStore) Close() error {
 // ogLookupKeyMaxIDs bounds the objects one key seek names.
 const ogLookupKeyMaxIDs = 1000
 
-// lookupKeySeekSQL names the objects holding one key. The plan tests
-// explain this text.
+// lookupKeySeekSQL names the objects holding one primary-field key. The plan
+// tests explain this text.
 const lookupKeySeekSQL = `SELECT canonical_id FROM og_lookup_keys WHERE object_kind = ? AND lookup_key = ? LIMIT ?`
+
+// lookupFieldKeySeekSQL names the objects holding one extra-field key. The
+// plan tests explain this text.
+const lookupFieldKeySeekSQL = `SELECT canonical_id FROM og_lookup_field_keys WHERE object_kind = ? AND lookup_field = ? AND lookup_key = ? LIMIT ?`
 
 // jsonPathArg is a "$.a.b" JSON path as the text[] literal {"a","b"} that
 // metadataJSONEq's #>> operator takes. Every segment is quoted, so a field
@@ -647,12 +651,21 @@ const metadataJSONEq = `((metadata::jsonb) #>> ?::text[]) = ?`
 // key names no object (the lookup finds nothing without a second query).
 func (o *ObjectGraphStore) metadataPredicate(ctx context.Context, kind, jsonPath, value string) (where string, args []any, shape string, none bool, err error) {
 	const jsonEq = metadataJSONEq
-	if !o.store.retrievalState.lookupKeyLive.Load() || !lookupKeyFor(kind, jsonPath) {
+	field := lookupKeyPathField(jsonPath)
+	legacy, keyed := lookupKeyTarget(kind, field)
+	if !keyed || !o.store.lookupKeyLiveFor(kind, field) {
 		return `object_kind = ? AND ` + jsonEq, []any{kind, jsonPathArg(jsonPath), value}, "json_scan", false, nil
 	}
-	rows, err := o.store.corpus().QueryContext(ctx,
-		lookupKeySeekSQL,
-		kind, lookupKeyValue(value), ogLookupKeyMaxIDs)
+	var rows *sql.Rows
+	if legacy {
+		rows, err = o.store.corpus().QueryContext(ctx,
+			lookupKeySeekSQL,
+			kind, lookupKeyValue(value), ogLookupKeyMaxIDs)
+	} else {
+		rows, err = o.store.corpus().QueryContext(ctx,
+			lookupFieldKeySeekSQL,
+			kind, field, lookupKeyValue(value), ogLookupKeyMaxIDs)
+	}
 	if err != nil {
 		return "", nil, "lookup_key", false, fmt.Errorf("platform objectgraph: lookup key: %w", err)
 	}
@@ -872,17 +885,22 @@ func metadataPageSQL(kind, jsonPath, value, ownerID, afterCanonicalID string, li
 		 ORDER BY canonical_id ASC LIMIT ?`, append(args, afterCanonicalID, objectgraph.NormalizedLimit(limit))
 }
 
-// lookupKeyPageSQL is one keyset page of a registered lookup key, in its
-// primary key's order (object_kind, lookup_key, canonical_id): the engine
+// lookupKeyPageSQL is one keyset page of a registered primary-field key, in
+// its primary key's order (object_kind, lookup_key, canonical_id): the engine
 // seeks the key and reads limit index entries in order, with no sort. The
 // plan test explains this text.
 const lookupKeyPageSQL = `SELECT canonical_id FROM og_lookup_keys WHERE object_kind = ? AND lookup_key = ? AND canonical_id > ? ORDER BY object_kind ASC, lookup_key ASC, canonical_id ASC LIMIT ?`
+
+// lookupFieldKeyPageSQL is one keyset page of a registered extra-field key,
+// in og_lookup_field_keys' primary key order.
+const lookupFieldKeyPageSQL = `SELECT canonical_id FROM og_lookup_field_keys WHERE object_kind = ? AND lookup_field = ? AND lookup_key = ? AND canonical_id > ? ORDER BY object_kind ASC, lookup_field ASC, lookup_key ASC, canonical_id ASC LIMIT ?`
 
 // errLookupKeysNotLive: the lookup keys are not backfilled yet, so a keyed
 // read cannot answer; the caller fails narrow rather than scan.
 var errLookupKeysNotLive = errors.New("platform objectgraph: lookup keys are not live yet")
 
-// LookupKeysLive reports whether every registered object has its key row.
+// LookupKeysLive reports whether every registered object has its primary key
+// row (the single-field lookup keys packages and listings rely on).
 func (o *ObjectGraphStore) LookupKeysLive() bool {
 	return o != nil && o.store != nil && o.store.retrievalState.lookupKeyLive.Load()
 }
@@ -900,15 +918,22 @@ func (o *ObjectGraphStore) ListKeyedObjectsPage(ctx context.Context, kind, jsonP
 	if o == nil || o.store == nil || o.store.db == nil {
 		return nil, "", fmt.Errorf("platform objectgraph: nil store")
 	}
-	if !lookupKeyFor(kind, jsonPath) {
+	field := lookupKeyPathField(jsonPath)
+	legacy, ok := lookupKeyTarget(kind, field)
+	if !ok {
 		return nil, "", fmt.Errorf("platform objectgraph: (%s, %s) is not a registered lookup key", kind, jsonPath)
 	}
-	if !o.LookupKeysLive() {
+	if !o.store.lookupKeyLiveFor(kind, field) {
 		return nil, "", errLookupKeysNotLive
 	}
 	done := o.store.retrievalTimer(retrievalListByMetadata)
 	defer func() { done("lookup_key_page", len(out), err) }()
-	rows, err := o.store.corpus().QueryContext(ctx, lookupKeyPageSQL, kind, lookupKeyValue(value), afterCanonicalID, objectgraph.NormalizedLimit(limit))
+	var rows *sql.Rows
+	if legacy {
+		rows, err = o.store.corpus().QueryContext(ctx, lookupKeyPageSQL, kind, lookupKeyValue(value), afterCanonicalID, objectgraph.NormalizedLimit(limit))
+	} else {
+		rows, err = o.store.corpus().QueryContext(ctx, lookupFieldKeyPageSQL, kind, field, lookupKeyValue(value), afterCanonicalID, objectgraph.NormalizedLimit(limit))
+	}
 	if err != nil {
 		return nil, "", fmt.Errorf("platform objectgraph: lookup key page: %w", err)
 	}

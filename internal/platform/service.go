@@ -164,6 +164,10 @@ type Service struct {
 	captureBodies *CaptureBodyStore
 	// vecIdle is what the last complete vector story walk saw (vector_worker.go).
 	vecIdle vecIdleMark
+	// storySweepAt and storySweepMark schedule the story vector sweep: it runs
+	// hourly or when the story mark changed (vector_worker.go).
+	storySweepAt   time.Time
+	storySweepMark storyMarkT
 	// overlay supplies the live check overlay served beside a version.
 	overlayMu sync.RWMutex
 	overlay   CheckOverlayProvider

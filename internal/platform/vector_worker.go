@@ -62,6 +62,9 @@ var (
 	// vectorIdleInterval is how long a worker with nothing to do waits before
 	// it looks again (a kick ends the wait).
 	vectorIdleInterval = 5 * time.Minute
+	// vectorStorySweepInterval is how long the story-vector sweep waits when
+	// no publication or version changed; a changed story mark runs it sooner.
+	vectorStorySweepInterval = time.Hour
 	// vectorProgressEvery is how often a pass logs progress.
 	vectorProgressEvery = 30 * time.Second
 	// vectorBackoffStart and vectorBackoffMax bound the wait after a failed pass.
@@ -128,6 +131,21 @@ func (s *Service) storyMark(ctx context.Context) (storyMarkT, error) {
 	}
 	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM vec_story_passages WHERE model = ?`, embedder.ModelHash).Scan(&m.held)
 	return m, err
+}
+
+// sameStoryChange compares the publication/version part of two marks (held
+// rows are not a reason to sweep: they are the sweeper's own output).
+func (m storyMarkT) sameStoryChange(o storyMarkT) bool {
+	return m.newest.Equal(o.newest) && m.pubs == o.pubs && m.versions == o.versions && m.latest.Equal(o.latest)
+}
+
+// storySweepDue reports whether the story-vector sweep should run now: once on
+// a fresh process, hourly, or when the story mark changed.
+func (s *Service) storySweepDue(mark storyMarkT) bool {
+	if s.storySweepAt.IsZero() {
+		return true
+	}
+	return time.Since(s.storySweepAt) >= vectorStorySweepInterval || !mark.sameStoryChange(s.storySweepMark)
 }
 
 // errEmbedderDown marks a pass that stopped because the embedder cannot answer.
@@ -310,6 +328,14 @@ func (s *Service) loadStoryVersionText(ctx context.Context, og *ObjectGraphStore
 // reading of the edges as publishedVersions: first edge of a revision wins,
 // revision above zero), not one query a publication. Whether a version's
 // access policy is public is read when it is embedded.
+//
+// This still walks every publication whenever the story mark moved, and a new
+// story or version moves it. Making it incremental is not a small query: a
+// minor version update deliberately leaves the publication's updated_at alone
+// (2026-12-22), tombstone/state changes touch versions and publications, and a
+// policy object is another row. It needs a durable change feed (or a dirty
+// set written with the objects and edges) plus a reconciliation walk; see
+// docs/problems/corpusd-three-repeated-full-scans-2026-12-24.md.
 func (s *Service) eligibleStoryVersions(ctx context.Context) ([]storyVersionRef, error) {
 	if s.ogStore() == nil {
 		return nil, errors.New("object graph store unavailable")
@@ -587,13 +613,23 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 	if err := s.store.ensureVectorTables(ctx); err != nil && (!s.store.VectorsReady() || s.store.vec.unsupportedReason() != "") {
 		return res, err
 	}
-	// The sweep comes first and needs no embedder: a vector whose text is no
-	// longer public is gone before anything else runs, whether or not the
-	// embedder is up.
-	removed, err := s.store.sweepVectors(ctx)
+	// The story mark decides whether the story sweep is due and is reused by
+	// the story walk below.
+	mark, err := s.storyMark(ctx)
+	if err != nil {
+		return res, fmt.Errorf("vectors: story mark: %w", err)
+	}
+	// The capture sweep runs every pass; the story sweep runs hourly or when
+	// the story mark changed. Neither needs the embedder.
+	sweepStories := s.storySweepDue(mark)
+	removed, err := s.store.sweepVectors(ctx, sweepStories)
 	res.Removed += removed
 	if err != nil {
 		return res, err
+	}
+	if sweepStories {
+		s.storySweepAt = time.Now()
+		s.storySweepMark = mark
 	}
 	emb := s.store.embedder()
 	if emb == nil {
@@ -628,10 +664,6 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 	// what the last complete walk saw, the walk (a publication's edge read each)
 	// is not repeated. The mark is a hint derived from the tables and held in
 	// this process only; a restart walks once.
-	mark, err := s.storyMark(ctx)
-	if err != nil {
-		return res, fmt.Errorf("vectors: story mark: %w", err)
-	}
 	refusedStories, refusedCaptures, err := s.store.vectorRefusedCounts(ctx, model)
 	if err != nil {
 		return res, err
@@ -1126,7 +1158,7 @@ var (
 		AND NOT o.tombstone AND COALESCE(o.superseded_by, '') = '' AND o.owner_id = v.owner_id AND o.computer_id = v.computer_id AND v.owner_id <> '' AND v.computer_id <> ''
 		AND position('` + types.LabelOwnerPrivatePrefix + `' in o.metadata) = 0 OFFSET 0)`
 	vecStoryEligibleSQL = `(EXISTS (SELECT 1 FROM og_objects ver WHERE ver.canonical_id = v.version_id AND NOT ver.tombstone)
-		AND EXISTS (SELECT 1 FROM og_objects pub WHERE pub.canonical_id = v.story_id AND NOT pub.tombstone
+		AND EXISTS (SELECT 1 FROM og_objects pub WHERE pub.canonical_id = v.story_id AND pub.object_kind = 'choir.publication' AND NOT pub.tombstone
 			AND pub.metadata::jsonb->>'state' = 'published' AND btrim(COALESCE(pub.metadata::jsonb->>'route_path', '')) <> '')
 		AND NOT EXISTS (SELECT 1 FROM og_edges pe JOIN og_objects po ON po.canonical_id = pe.to_id
 			WHERE pe.from_id = v.version_id AND pe.kind = 'has_policy' AND NOT pe.tombstone
@@ -1134,7 +1166,7 @@ var (
 				WHEN NOT pg_input_is_valid(COALESCE(po.metadata::jsonb->>'access_policy_json', ''), 'jsonb') THEN true
 				WHEN COALESCE(po.metadata::jsonb->>'access_policy_json', '') = '' THEN true
 				ELSE NOT (lower(btrim(COALESCE((po.metadata::jsonb->>'access_policy_json')::jsonb->>'visibility', ''))) = 'public'
-					AND lower(btrim(COALESCE((po.metadata::jsonb->>'access_policy_json')::jsonb->>'route', ''))) IN ('', 'public')) END))`
+					AND lower(btrim(COALESCE((po.metadata::jsonb->>'access_policy_json')::jsonb->>'route', ''))) IN ('', 'public')) END OFFSET 0))`
 )
 
 // sqlEligibleCaptures returns which of objs satisfy vecCaptureEligibleSQL, the
@@ -1205,18 +1237,36 @@ func (s *Store) sqlEligibleStoryVersions(ctx context.Context, refs []storyVersio
 	return out, nil
 }
 
-// sweepVectors deletes the vectors whose text is no longer public, of both
-// kinds, and returns the rows deleted.
-func (s *Store) sweepVectors(ctx context.Context) (n int, err error) {
+// storyVectorSweepDeleteSQL is the story vector sweep's statement. pub's
+// object_kind lets idx_og_objects_kind_owner serve the publication check, and
+// the policy subquery's OFFSET 0 keeps it a probe per version through
+// idx_og_edges_from rather than a hashed SubPlan over every og_edges row.
+func storyVectorSweepDeleteSQL() string {
+	return `DELETE FROM ` + vecStoryTable + ` v WHERE NOT ` + vecStoryEligibleSQL
+}
+
+// sweepVectors deletes the vectors whose text is no longer public, of the
+// scheduled kinds, and returns the rows deleted. sweepStories is scheduled by
+// the caller (hourly or when the story mark changed); the capture sweep runs
+// each pass.
+func (s *Store) sweepVectors(ctx context.Context, sweepStories bool) (n int, err error) {
 	done := s.retrievalTimer(retrievalVectorSweep)
-	defer func() { done("both", n, err) }()
+	shape := "captures"
+	if sweepStories {
+		shape = "both"
+	}
+	defer func() { done(shape, n, err) }()
 	removed := 0
-	for _, q := range []struct{ table, pred string }{
-		{vecStoryTable, vecStoryEligibleSQL}, {vecCaptureTable, vecCaptureEligibleSQL},
+	for _, q := range []struct{ name, sql string }{
+		{vecStoryTable, storyVectorSweepDeleteSQL()},
+		{vecCaptureTable, `DELETE FROM ` + vecCaptureTable + ` v WHERE NOT ` + vecCaptureEligibleSQL},
 	} {
-		res, err := s.corpus().ExecContext(ctx, `DELETE FROM `+q.table+` v WHERE NOT `+q.pred)
+		if q.name == vecStoryTable && !sweepStories {
+			continue
+		}
+		res, err := s.corpus().ExecContext(ctx, q.sql)
 		if err != nil {
-			return removed, fmt.Errorf("vectors: sweep %s: %w", q.table, err)
+			return removed, fmt.Errorf("vectors: sweep %s: %w", q.name, err)
 		}
 		if n, err := res.RowsAffected(); err == nil {
 			removed += int(n)

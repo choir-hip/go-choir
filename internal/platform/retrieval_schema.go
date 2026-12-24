@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -36,6 +37,11 @@ const (
 	// because the registered kinds are small (publications, routes, checks,
 	// proposals) and the seek is a primary-key range.
 	ogLookupKeysTable = "og_lookup_keys"
+	// ogLookupFieldKeysTable holds the extra metadata fields of a kind whose
+	// key is not its single primary field (choir.publication's source_doc_id
+	// and merged_into). It is separate so adding fields never rewrites the
+	// 1.4M rows already in og_lookup_keys.
+	ogLookupFieldKeysTable = "og_lookup_field_keys"
 	// ogLookupKeyChars bounds the key. A longer value is truncated in the
 	// key; the lookup still compares the full JSON value, so truncation
 	// narrows the seek and never changes an answer.
@@ -52,6 +58,17 @@ CREATE TABLE IF NOT EXISTS og_lookup_keys (
 CREATE INDEX IF NOT EXISTS idx_og_lookup_keys_object ON og_lookup_keys(canonical_id);
 `
 
+const ogLookupFieldKeysDDL = `
+CREATE TABLE IF NOT EXISTS og_lookup_field_keys (
+	object_kind  TEXT NOT NULL,
+	lookup_field TEXT COLLATE "C" NOT NULL,
+	lookup_key   TEXT COLLATE "C" NOT NULL,
+	canonical_id TEXT COLLATE "C" NOT NULL,
+	PRIMARY KEY (object_kind, lookup_field, lookup_key, canonical_id)
+);
+CREATE INDEX IF NOT EXISTS idx_og_lookup_field_keys_object ON og_lookup_field_keys(canonical_id);
+`
+
 // metadataLookupKey is one (kind, JSON path) pair served by the lookup key.
 type metadataLookupKey struct {
 	Kind string
@@ -60,14 +77,22 @@ type metadataLookupKey struct {
 }
 
 // metadataLookupKeys are the Store B lookups by metadata value (B6, B7, B9
-// of the research note's inventory, and the two publish lookups). A kind
-// appears once: the key holds one field per kind.
+// of the research note's inventory, the two publish lookups, and the
+// publication object's source_doc_id and merged_into lookups). A kind's first
+// registered field is its primary field in og_lookup_keys (one row per
+// object); any further fields of the same kind live in og_lookup_field_keys,
+// one row per field and object.
 var metadataLookupKeys = []metadataLookupKey{
 	{Kind: "choir.public_route", Field: "route_path"},
 	{Kind: "choir.publication_check", Field: "publication_version_id"},
 	{Kind: "choir.publication_proposal", Field: "proposal_id"},
 	{Kind: "choir.publication", Field: "publication_id"},
 	{Kind: "choir.publication_version", Field: "publication_version_id"},
+	// image_editorial.go finds another owner's publication by source_doc_id;
+	// publication_merge.go checks merge chains by merged_into. Neither is the
+	// publication's primary key.
+	{Kind: "choir.publication", Field: "source_doc_id"},
+	{Kind: "choir.publication", Field: "merged_into"},
 	// The Library (S3, review 291 F1 and F2): a package release is found
 	// by its id on another owner's read, and every listing version (keyed
 	// by record_kind; a published release is public, owner 2026-11-03) is
@@ -80,20 +105,46 @@ var metadataLookupKeys = []metadataLookupKey{
 	{Kind: "choir.entity", Field: "normalized"},
 }
 
-// lookupKeyField returns the keyed field of kind, if any.
-func lookupKeyField(kind string) (string, bool) {
+// lookupKeyFields returns the registered fields of kind in registration order;
+// the first is the legacy single-field key.
+func lookupKeyFields(kind string) []string {
+	var out []string
 	for _, k := range metadataLookupKeys {
 		if k.Kind == kind {
-			return k.Field, true
+			out = append(out, k.Field)
 		}
 	}
-	return "", false
+	return out
 }
 
-// lookupKeyFor reports whether (kind, jsonPath) is served by the lookup key.
+// lookupKeyField returns the primary keyed field of kind, if any.
+func lookupKeyField(kind string) (string, bool) {
+	fields := lookupKeyFields(kind)
+	if len(fields) == 0 {
+		return "", false
+	}
+	return fields[0], true
+}
+
+// lookupKeyTarget reports whether (kind, field) is registered, and whether it
+// lives in the legacy single-field table (the kind's primary field).
+func lookupKeyTarget(kind, field string) (legacy, ok bool) {
+	for i, f := range lookupKeyFields(kind) {
+		if f == field {
+			return i == 0, true
+		}
+	}
+	return false, false
+}
+
+func lookupKeyPathField(jsonPath string) string {
+	return strings.TrimPrefix(strings.TrimSpace(jsonPath), "$.")
+}
+
+// lookupKeyFor reports whether (kind, jsonPath) is served by a lookup key.
 func lookupKeyFor(kind, jsonPath string) bool {
-	field, ok := lookupKeyField(kind)
-	return ok && field == strings.TrimPrefix(strings.TrimSpace(jsonPath), "$.")
+	_, ok := lookupKeyTarget(kind, lookupKeyPathField(jsonPath))
+	return ok
 }
 
 // lookupKeyValue is value as the lookup key holds it.
@@ -104,27 +155,41 @@ func lookupKeyValue(value string) string {
 	return string([]rune(value)[:ogLookupKeyChars])
 }
 
-// objectLookupKey is an object's key, as metadataJSONEq reads the field: a string's text, any other value's JSON
-// text. ok is false for an unregistered kind, unreadable metadata, or a
-// missing or null field.
+// objectLookupKeys returns each registered field's key as metadataJSONEq
+// reads the field: a string's text, any other value's JSON text. A missing,
+// null or unreadable field has no key.
+func objectLookupKeys(kind string, metadata []byte) map[string]string {
+	fields := lookupKeyFields(kind)
+	if len(fields) == 0 {
+		return nil
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(metadata, &all); err != nil {
+		return nil
+	}
+	out := make(map[string]string)
+	for _, field := range fields {
+		raw, ok := all[field]
+		if !ok || len(raw) == 0 || string(raw) == "null" {
+			continue
+		}
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			text = string(raw)
+		}
+		out[field] = lookupKeyValue(text)
+	}
+	return out
+}
+
+// objectLookupKey is the primary field's key.
 func objectLookupKey(kind string, metadata []byte) (string, bool) {
 	field, ok := lookupKeyField(kind)
 	if !ok {
 		return "", false
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(metadata, &fields); err != nil {
-		return "", false
-	}
-	raw, ok := fields[field]
-	if !ok || len(raw) == 0 || string(raw) == "null" {
-		return "", false
-	}
-	var text string
-	if err := json.Unmarshal(raw, &text); err != nil {
-		text = string(raw)
-	}
-	return lookupKeyValue(text), true
+	key, ok := objectLookupKeys(kind, metadata)[field]
+	return key, ok
 }
 
 // sqlExecer is a *sql.DB or a *sql.Tx.
@@ -132,26 +197,51 @@ type sqlExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// writeLookupKey replaces an object's key row, in the object's own
-// transaction. It is a no-op for an unregistered kind and until the table
-// exists.
+// deleteLookupKeys removes every key row of an object from both key tables,
+// in the object's own transaction.
+func (s *Store) deleteLookupKeys(ctx context.Context, x sqlExecer, canonicalID string) error {
+	for _, table := range []string{ogLookupKeysTable, ogLookupFieldKeysTable} {
+		if _, err := x.ExecContext(ctx, `DELETE FROM `+table+` WHERE canonical_id = ?`, canonicalID); err != nil {
+			return fmt.Errorf("clear lookup key %s: %w", table, err)
+		}
+	}
+	return nil
+}
+
+// writeLookupKey replaces an object's key rows, in the object's own
+// transaction. It is a no-op for an unregistered kind and until the tables
+// exist.
 func (s *Store) writeLookupKey(ctx context.Context, x sqlExecer, obj objectgraph.Object) error {
 	if s == nil || !s.retrievalState.lookupKeysReady.Load() {
 		return nil
 	}
-	if _, registered := lookupKeyField(string(obj.ObjectKind)); !registered {
+	kind := string(obj.ObjectKind)
+	if _, registered := lookupKeyField(kind); !registered {
 		return nil
 	}
-	if _, err := x.ExecContext(ctx, `DELETE FROM og_lookup_keys WHERE canonical_id = ?`, obj.CanonicalID); err != nil {
-		return fmt.Errorf("clear lookup key: %w", err)
+	if err := s.deleteLookupKeys(ctx, x, obj.CanonicalID); err != nil {
+		return err
 	}
-	key, ok := objectLookupKey(string(obj.ObjectKind), obj.Metadata)
-	if !ok {
+	keys := objectLookupKeys(kind, obj.Metadata)
+	if len(keys) == 0 {
 		return nil
 	}
-	if _, err := x.ExecContext(ctx, `INSERT INTO og_lookup_keys (object_kind, lookup_key, canonical_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
-		string(obj.ObjectKind), key, obj.CanonicalID); err != nil {
-		return fmt.Errorf("write lookup key: %w", err)
+	primary, _ := lookupKeyField(kind)
+	if key, ok := keys[primary]; ok {
+		if _, err := x.ExecContext(ctx, `INSERT INTO og_lookup_keys (object_kind, lookup_key, canonical_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
+			kind, key, obj.CanonicalID); err != nil {
+			return fmt.Errorf("write lookup key: %w", err)
+		}
+	}
+	for _, field := range lookupKeyFields(kind)[1:] {
+		key, ok := keys[field]
+		if !ok {
+			continue
+		}
+		if _, err := x.ExecContext(ctx, `INSERT INTO og_lookup_field_keys (object_kind, lookup_field, lookup_key, canonical_id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			kind, field, key, obj.CanonicalID); err != nil {
+			return fmt.Errorf("write field lookup key: %w", err)
+		}
 	}
 	return nil
 }
@@ -159,11 +249,17 @@ func (s *Store) writeLookupKey(ctx context.Context, x sqlExecer, obj objectgraph
 // retrievalSchemaState records which retrieval shapes are live. Reads are
 // lock-free; the migration goroutine sets each flag once its step lands.
 type retrievalSchemaState struct {
-	// lookupKeysReady: the key table exists (object writes maintain it).
+	// lookupKeysReady: the key tables exist (object writes maintain them).
 	lookupKeysReady atomic.Bool
-	// lookupKeyLive: every registered object has its key row (lookups
-	// seek it).
+	// lookupKeyLive: every object of every legacy (primary) field has its
+	// row in og_lookup_keys (lookups seek it).
 	lookupKeyLive atomic.Bool
+	// fieldLookupLive holds the extra fields whose backfill has completed,
+	// keyed by kind+"\x00"+field; a field absent here is read by the JSON
+	// comparison. A field is set only after its whole backfill finished, so
+	// a half-filled key is never read as no match.
+	lookupLiveMu    sync.Mutex
+	fieldLookupLive map[string]bool
 	// captureIndexReady: the capture projection tables exist (capture
 	// writes maintain them).
 	captureIndexReady atomic.Bool
@@ -300,7 +396,7 @@ func (s *Store) RetrievalLive() map[string]bool {
 		return map[string]bool{}
 	}
 	return map[string]bool{
-		"lookup_keys":               s.retrievalState.lookupKeyLive.Load(),
+		"lookup_keys":               s.allLookupKeysLive(),
 		"capture_index":             s.retrievalState.captureIndexReady.Load(),
 		"capture_index_complete":    s.retrievalState.captureIndexComplete.Load(),
 		"capture_fulltext":          s.fullText.Load() != nil,
@@ -340,100 +436,291 @@ func (s *Store) ensureCorpusIndex(ctx context.Context, table, index, columns str
 	return nil
 }
 
-// ensureLookupKeys creates the key table, turns on key writes, backfills
-// every registered object's key from og_objects (idempotent; the kinds are
-// small), and then switches lookups to it.
+// ensureLookupKeys creates the key tables, turns on key writes, backfills
+// every registered key in bounded batches, and switches each key on only
+// after its backfill finished. An interrupted backfill is simply run again:
+// existing rows make completed batches no-ops, and while a key is off its
+// lookups use the JSON comparison rather than read a half-filled table as no
+// match.
 func (s *Store) ensureLookupKeys(ctx context.Context) error {
 	if _, err := s.corpus().ExecContext(ctx, ogLookupKeysDDL); err != nil {
 		return err
 	}
+	if _, err := s.corpus().ExecContext(ctx, ogLookupFieldKeysDDL); err != nil {
+		return err
+	}
 	s.retrievalState.lookupKeysReady.Store(true)
+	s.retrievalState.lookupKeyLive.Store(false)
+	s.clearExtraLookupKeysLive()
 	start := time.Now()
 	written := 0
-	for _, k := range metadataLookupKeys {
-		n, err := s.backfillLookupKeys(ctx, k.Kind)
+	// The primary fields keep the old all-or-nothing legacy switch.
+	for _, kind := range lookupKeyKinds() {
+		field, _ := lookupKeyField(kind)
+		n, err := s.backfillLookupKey(ctx, kind, field)
 		written += n
 		if err != nil {
 			return err
 		}
 	}
+	s.retrievalState.lookupKeyLive.Store(true)
+	// Each extra field switches on alone when its backfill is complete.
+	for _, k := range metadataLookupKeys {
+		if primary, _ := lookupKeyField(k.Kind); k.Field == primary {
+			continue
+		}
+		n, err := s.backfillLookupKey(ctx, k.Kind, k.Field)
+		written += n
+		if err != nil {
+			return err
+		}
+		s.setFieldLookupLive(k.Kind, k.Field)
+	}
 	if written > 0 {
 		log.Printf("corpusd retrieval migrate lookup_keys backfilled=%d ms=%d", written, time.Since(start).Milliseconds())
 	}
-	s.retrievalState.lookupKeyLive.Store(true)
 	return nil
 }
 
-// backfillLookupKeys writes the key row of every object of kind whose row
-// is missing or stale.
-func (s *Store) backfillLookupKeys(ctx context.Context, kind string) (int, error) {
-	have := map[string]string{}
-	rows, err := s.corpus().QueryContext(ctx, `SELECT canonical_id, lookup_key FROM og_lookup_keys WHERE object_kind = ?`, kind)
-	if err != nil {
-		return 0, err
-	}
-	for rows.Next() {
-		var id, key string
-		if err := rows.Scan(&id, &key); err != nil {
-			_ = rows.Close()
-			return 0, err
+// lookupKeyKinds returns the registered kinds in registration order, once.
+func lookupKeyKinds() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, k := range metadataLookupKeys {
+		if seen[k.Kind] {
+			continue
 		}
-		have[id] = key
+		seen[k.Kind] = true
+		out = append(out, k.Kind)
 	}
-	err = rows.Err()
-	_ = rows.Close()
-	if err != nil {
-		return 0, err
-	}
-	rows, err = s.corpus().QueryContext(ctx, `SELECT canonical_id, metadata FROM og_objects WHERE object_kind = ?`, kind)
-	if err != nil {
-		return 0, err
-	}
-	// Missing keys are inserted in multi-row statements (one round trip
-	// per lookupKeysPerInsert on a sql-server); a stale or unreadable one
-	// is replaced row by row (rare: the keyed fields are ids).
-	var missing []any
-	var stale []objectgraph.Object
-	for rows.Next() {
-		obj := objectgraph.Object{ObjectKind: objectgraph.ObjectKind(kind)}
-		var metadata string
-		if err := rows.Scan(&obj.CanonicalID, &metadata); err != nil {
-			_ = rows.Close()
-			return 0, err
-		}
-		obj.Metadata = json.RawMessage(metadata)
-		key, ok := objectLookupKey(kind, obj.Metadata)
-		current, present := have[obj.CanonicalID]
-		switch {
-		case ok == present && (!ok || key == current):
-		case ok && !present:
-			missing = append(missing, kind, key, obj.CanonicalID)
-		default:
-			stale = append(stale, obj)
-		}
-	}
-	err = rows.Err()
-	_ = rows.Close()
-	if err != nil {
-		return 0, err
-	}
-	for start := 0; start < len(missing); start += 3 * lookupKeysPerInsert {
-		chunk := missing[start:min(start+3*lookupKeysPerInsert, len(missing))]
-		values := strings.TrimSuffix(strings.Repeat("(?, ?, ?), ", len(chunk)/3), ", ")
-		if _, err := s.corpus().ExecContext(ctx, `INSERT INTO og_lookup_keys (object_kind, lookup_key, canonical_id) VALUES `+values+` ON CONFLICT DO NOTHING`, chunk...); err != nil {
-			return 0, err
-		}
-	}
-	for _, obj := range stale {
-		if err := s.writeLookupKey(ctx, s.corpus(), obj); err != nil {
-			return 0, err
-		}
-	}
-	return len(missing)/3 + len(stale), nil
+	return out
 }
+
+func lookupKeyLiveKey(kind, field string) string { return kind + "\x00" + field }
+
+// lookupKeyLiveFor reports whether this key's backfill completed and lookups
+// may seek its table; until then they use the JSON comparison.
+func (s *Store) lookupKeyLiveFor(kind, field string) bool {
+	primary, ok := lookupKeyField(kind)
+	if !ok {
+		return false
+	}
+	if field == primary {
+		return s.retrievalState.lookupKeyLive.Load()
+	}
+	s.retrievalState.lookupLiveMu.Lock()
+	defer s.retrievalState.lookupLiveMu.Unlock()
+	return s.retrievalState.fieldLookupLive[lookupKeyLiveKey(kind, field)]
+}
+
+func (s *Store) setFieldLookupLive(kind, field string) {
+	s.retrievalState.lookupLiveMu.Lock()
+	defer s.retrievalState.lookupLiveMu.Unlock()
+	if s.retrievalState.fieldLookupLive == nil {
+		s.retrievalState.fieldLookupLive = map[string]bool{}
+	}
+	s.retrievalState.fieldLookupLive[lookupKeyLiveKey(kind, field)] = true
+}
+
+func (s *Store) clearExtraLookupKeysLive() {
+	s.retrievalState.lookupLiveMu.Lock()
+	s.retrievalState.fieldLookupLive = nil
+	s.retrievalState.lookupLiveMu.Unlock()
+}
+
+// allLookupKeysLive reports whether every registered key is live.
+func (s *Store) allLookupKeysLive() bool {
+	if s == nil {
+		return false
+	}
+	for _, k := range metadataLookupKeys {
+		if !s.lookupKeyLiveFor(k.Kind, k.Field) {
+			return false
+		}
+	}
+	return true
+}
+
+// lookupKeyBackfillBatch is how many objects one backfill statement reads.
+var lookupKeyBackfillBatch = 1000
+
+// lookupKeyBackfillAfterBatch is a test seam: it runs after each batch
+// commits, while no lock or transaction is held.
+var lookupKeyBackfillAfterBatch func(kind, field string)
 
 // lookupKeysPerInsert bounds one backfill statement.
 const lookupKeysPerInsert = 500
+
+// backfillLookupKey writes the key row of every object of kind in bounded
+// batches, restoring missing or stale rows. It is restartable: a second run
+// leaves matching rows alone.
+func (s *Store) backfillLookupKey(ctx context.Context, kind, field string) (int, error) {
+	legacy, registered := lookupKeyTarget(kind, field)
+	if !registered {
+		return 0, fmt.Errorf("lookup key (%s, %s) is not registered", kind, field)
+	}
+	prefix := "obj:" + kind + ":"
+	end := "obj:" + kind + ";"
+	after := prefix
+	written := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return written, err
+		}
+		n, last, more, err := s.backfillLookupKeyBatchRetry(ctx, kind, field, legacy, prefix, end, after)
+		written += n
+		if err != nil {
+			return written, err
+		}
+		if lookupKeyBackfillAfterBatch != nil {
+			lookupKeyBackfillAfterBatch(kind, field)
+		}
+		if !more {
+			return written, nil
+		}
+		after = last
+	}
+}
+
+func (s *Store) backfillLookupKeyBatchRetry(ctx context.Context, kind, field string, legacy bool, prefix, end, after string) (int, string, bool, error) {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		n, last, more, err := s.backfillLookupKeyBatch(ctx, kind, field, legacy, prefix, end, after)
+		if err == nil {
+			return n, last, more, nil
+		}
+		lastErr = err
+		if !isRetryableLookupBackfillErr(err) || ctx.Err() != nil {
+			return n, last, more, err
+		}
+	}
+	return 0, "", false, lastErr
+}
+
+func isRetryableLookupBackfillErr(err error) bool {
+	var pgErr interface{ SQLState() string }
+	return errors.As(err, &pgErr) && (pgErr.SQLState() == "40001" || pgErr.SQLState() == "40P01")
+}
+
+// backfillLookupKeyBatch processes one bounded page under row locks held for
+// that page only, so a write either completes before the page reads it or
+// waits for the commit and then writes its own key rows.
+func (s *Store) backfillLookupKeyBatch(ctx context.Context, kind, field string, legacy bool, prefix, end, after string) (written int, last string, more bool, err error) {
+	tx, err := s.corpus().BeginTx(ctx, nil)
+	if err != nil {
+		return 0, "", false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx, `SELECT canonical_id, metadata FROM og_objects
+		WHERE canonical_id >= ? AND canonical_id < ? AND canonical_id > ? AND object_kind = ?
+		ORDER BY canonical_id LIMIT ? FOR SHARE`, prefix, end, after, kind, lookupKeyBackfillBatch)
+	if err != nil {
+		return 0, "", false, err
+	}
+	type objRow struct{ id, metadata string }
+	var objs []objRow
+	for rows.Next() {
+		var o objRow
+		if err := rows.Scan(&o.id, &o.metadata); err != nil {
+			_ = rows.Close()
+			return 0, "", false, err
+		}
+		objs = append(objs, o)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil || len(objs) == 0 {
+		return 0, "", false, err
+	}
+	last = objs[len(objs)-1].id
+	more = len(objs) == lookupKeyBackfillBatch
+	ids := make([]any, 0, len(objs))
+	ph := make([]byte, 0, 2*len(objs))
+	for i, o := range objs {
+		ids = append(ids, o.id)
+		if i > 0 {
+			ph = append(ph, ',')
+		}
+		ph = append(ph, '?')
+	}
+	existing := map[string][]string{}
+	var keyRows *sql.Rows
+	if legacy {
+		keyRows, err = tx.QueryContext(ctx, `SELECT canonical_id, lookup_key FROM og_lookup_keys WHERE canonical_id IN (`+string(ph)+`) AND object_kind = ?`, append(ids, kind)...)
+	} else {
+		keyRows, err = tx.QueryContext(ctx, `SELECT canonical_id, lookup_key FROM og_lookup_field_keys WHERE canonical_id IN (`+string(ph)+`) AND object_kind = ? AND lookup_field = ?`, append(ids, kind, field)...)
+	}
+	if err != nil {
+		return 0, "", false, err
+	}
+	for keyRows.Next() {
+		var id, key string
+		if err := keyRows.Scan(&id, &key); err != nil {
+			_ = keyRows.Close()
+			return 0, "", false, err
+		}
+		existing[id] = append(existing[id], key)
+	}
+	err = keyRows.Err()
+	_ = keyRows.Close()
+	if err != nil {
+		return 0, "", false, err
+	}
+	deleteRow := func(id string) error {
+		var derr error
+		if legacy {
+			_, derr = tx.ExecContext(ctx, `DELETE FROM og_lookup_keys WHERE canonical_id = ? AND object_kind = ?`, id, kind)
+		} else {
+			_, derr = tx.ExecContext(ctx, `DELETE FROM og_lookup_field_keys WHERE canonical_id = ? AND object_kind = ? AND lookup_field = ?`, id, kind, field)
+		}
+		return derr
+	}
+	type addRow struct{ kind, field, key, id string }
+	var adds []addRow
+	for _, o := range objs {
+		keys := objectLookupKeys(kind, []byte(o.metadata))
+		key, hasKey := keys[field]
+		cur := existing[o.id]
+		if hasKey && len(cur) == 1 && cur[0] == key {
+			continue
+		}
+		if len(cur) > 0 {
+			if err := deleteRow(o.id); err != nil {
+				return 0, "", false, err
+			}
+		}
+		if hasKey {
+			adds = append(adds, addRow{kind: kind, field: field, key: key, id: o.id})
+		}
+		written++
+	}
+	for start := 0; start < len(adds); start += lookupKeysPerInsert {
+		chunk := adds[start:min(start+lookupKeysPerInsert, len(adds))]
+		if legacy {
+			values := strings.TrimSuffix(strings.Repeat("(?, ?, ?), ", len(chunk)), ", ")
+			args := make([]any, 0, 3*len(chunk))
+			for _, a := range chunk {
+				args = append(args, a.kind, a.key, a.id)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO og_lookup_keys (object_kind, lookup_key, canonical_id) VALUES `+values+` ON CONFLICT DO NOTHING`, args...); err != nil {
+				return 0, "", false, err
+			}
+		} else {
+			values := strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?), ", len(chunk)), ", ")
+			args := make([]any, 0, 4*len(chunk))
+			for _, a := range chunk {
+				args = append(args, a.kind, a.field, a.key, a.id)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO og_lookup_field_keys (object_kind, lookup_field, lookup_key, canonical_id) VALUES `+values+` ON CONFLICT DO NOTHING`, args...); err != nil {
+				return 0, "", false, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, "", false, err
+	}
+	return written, last, more, nil
+}
 
 // captureReads counts the rows and statements of a corpus search's term half.
 type captureReads struct {

@@ -277,6 +277,7 @@ func TestVectorSweepRemovesAWithdrawnStory(t *testing.T) {
 	if _, err := f.store.corpus().Exec(`UPDATE og_objects SET metadata = jsonb_set(metadata::jsonb, '{state}', '"withdrawn"')::text WHERE canonical_id = ?`, ident.CanonicalID); err != nil {
 		t.Fatal(err)
 	}
+	f.svc.storySweepAt = time.Time{} // the hourly story sweep is due now
 	res := f.pass(t)
 	if res.Removed != 4 || f.count(t, "vec_story_passages") != 4 {
 		t.Fatalf("withdrawn story: %+v rows %d", res, f.count(t, "vec_story_passages"))
@@ -1091,7 +1092,9 @@ func TestVectorSearchNeverReturnsATextThatStoppedBeingPublicAndTheSweepNeedsNoEm
 	if held != 4+8 {
 		t.Fatalf("rows %d: the search should not have deleted anything", held)
 	}
-	// The sweep removes them with the embedder down.
+	// The sweep removes them with the embedder down. The tombstoned version
+	// changed the story mark, so the story sweep is due; force it for clarity.
+	f.svc.storySweepAt = time.Time{}
 	f.emb.Down.Store(true)
 	pass, err := f.svc.RunVectorPass(ctx)
 	if !errors.Is(err, errEmbedderDown) {
@@ -1606,6 +1609,7 @@ func TestVectorStoryPredicateReadsThePolicyObjectAndAMalformedOneExcludes(t *tes
 	}
 	setPolicy(vPriv, `{"visibility":"private"}`)
 	setPolicy(vBad, `{not json`)
+	f.svc.storySweepAt = time.Time{} // policy metadata moves neither the mark nor the hour
 	res, err := f.store.SearchVectors(ctx, VectorSearchRequest{Vector: embedder.FakeVector("ledger"), StoryLimit: 50})
 	if err != nil {
 		t.Fatalf("a malformed policy object failed the search: %v", err)
