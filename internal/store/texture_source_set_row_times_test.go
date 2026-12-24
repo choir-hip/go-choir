@@ -103,28 +103,6 @@ func TestTextureSourceSetRetireAcceptsRowsStampedBeforeTheirRevision(t *testing.
 
 func TestTextureSourceSetRetireStillSparesOtherRowTimes(t *testing.T) {
 	withRetireKnobs(t)
-	entity := func(g *TextureSourceGraphWriteSet) {
-		e := &g.SourceEntities[0]
-		var meta map[string]any
-		if json.Unmarshal(e.Metadata, &meta) != nil {
-			t.Fatal("entity metadata")
-		}
-		meta["note"] = "x"
-		raw, _ := json.Marshal(meta)
-		old := e.VersionID
-		normal, err := normalizeTextureSourceEntityGraphRecord(TextureSourceEntityGraphRecord{
-			CanonicalID: e.CanonicalID, LegacySourceEntityID: e.LegacySourceEntityID, Body: e.Body, Metadata: raw, CreatedAt: e.CreatedAt,
-		}, e.OwnerID, e.ComputerID, e.CreatedAt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		*e = normal
-		for i := range g.SourceRefs {
-			if g.SourceRefs[i].SourceEntityVersionID == old {
-				g.SourceRefs[i].SourceEntityVersionID, g.SourceRefs[i].VersionID, g.SourceRefs[i].ContentHash = normal.VersionID, "", ""
-			}
-		}
-	}
 	other := func(g *TextureSourceGraphWriteSet) {
 		g.SourceRefs[0].DisplayMode, g.SourceRefs[0].VersionID, g.SourceRefs[0].ContentHash = "expanded_ref", "", ""
 	}
@@ -135,7 +113,6 @@ func TestTextureSourceSetRetireStillSparesOtherRowTimes(t *testing.T) {
 		"later refs":                      {ref: time.Millisecond},
 		"later entities":                  {ref: -time.Second, entity: time.Millisecond},
 		"earlier with another difference": {ref: -time.Second, entity: -time.Second, also: other},
-		"earlier entity that differs":     {ref: -time.Second, entity: -time.Second, also: entity},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, start, caller, rev := seedRowTimes(t, "rev-other", tc.ref, tc.entity, tc.also)
@@ -155,6 +132,30 @@ func TestTextureSourceSetRetireStillSparesOtherRowTimes(t *testing.T) {
 	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	if got := textureRetireWantTime(at, time.Time{}, true); !got.Equal(at) {
 		t.Fatalf("a row without a time was excused: %v", got)
+	}
+}
+
+// The stored entity row is changed in place, so its object id still answers the
+// projection and only the field comparison can refuse it.
+func TestTextureSourceSetRetireSparesAnEarlierEntityThatDiffers(t *testing.T) {
+	withRetireKnobs(t)
+	ctx := context.Background()
+	h, start, caller, rev := seedRowTimes(t, "rev-entity", -time.Second, -time.Second, nil)
+	res, err := h.live.db.ExecContext(ctx, `UPDATE og_bodies SET body = json_set(CAST(body AS TEXT), '$.legacy_source_entity_id', 'src-other')
+		WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE object_kind = ? ORDER BY canonical_id LIMIT 1)`, string(TextureSourceEntityObjectKind))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatalf("setup changed %d entity rows, want 1", n)
+	}
+	pass, err := h.live.retireTextureSourceSetsPass(ctx)
+	if err != nil || pass.ops != 0 || pass.spared["entity_field_entity"] != 1 {
+		t.Fatalf("pass = %+v, %v, want the revision spared as entity_field_entity", pass, err)
+	}
+	appendRowTimesOp(t, h.live, start, caller, rev, true)
+	if refs, _ := sourceRowCount(t, h.live, start.OwnerID, start.ComputerID); refs != 3 {
+		t.Fatalf("refs = %d after a flagged op, want all 3 kept", refs)
 	}
 }
 

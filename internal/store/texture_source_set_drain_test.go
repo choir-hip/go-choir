@@ -249,6 +249,13 @@ func TestTextureRetireNamesTheFieldOfWriterMadeRows(t *testing.T) {
 			t.Errorf("reason = %q, want %q", got, want)
 		}
 	}
+	// A ref that differs in its metadata misses the object id lookup; an excused
+	// time must not be named in place of what refused it.
+	if got := reason(true, func(r *TextureSourceRefGraphRecord) {
+		r.CreatedAt, r.DisplayMode, r.VersionID = r.CreatedAt.Add(-time.Minute), "expanded_ref", strings.Repeat("0", 64)
+	}); got != "ref_field_content_hash" && got != "ref_field_display_mode" {
+		t.Errorf("an earlier ref that differs elsewhere: reason = %q", got)
+	}
 	// With the op's flag only an earlier time gets past the time check (and is
 	// then refused here for its outer metadata, which this row does not have).
 	for want, at := range map[textureRetireSpareReason]time.Time{

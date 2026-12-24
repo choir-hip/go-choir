@@ -963,6 +963,7 @@ func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, r
 			// The object id hashes the ref's metadata, so a row that differs
 			// there misses the lookup. The ref of the same occurrence says how.
 			if same, ok := expectedByCanonical[row.Record.CanonicalID]; ok {
+				same.CreatedAt = textureRetireWantTime(same.CreatedAt, row.Record.CreatedAt, earlierRowTimes)
 				return textureRetirePrepared{}, textureRetireRefFieldReason(row.Record, same)
 			}
 			return textureRetirePrepared{}, textureRetireSpareRefIdentity

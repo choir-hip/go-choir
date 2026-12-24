@@ -40,9 +40,11 @@ Replaced: the exact `created_at` comparison, for new ops.
 
 Undo: once the drain has written such an op, do not revert the whole commit. Stop
 the planner setting the flag (or stop the drain) and keep the apply that honours
-it. A build without that apply, whether by revert or by a rollback to an older
-release, still serves the live store correctly, because it reads the marker form.
+it. A build without that apply, whether by revert or by a rollback to a release
+between `14d829f50` and this change, still serves the live store correctly, because it reads the marker form.
 But it replays these ops without retiring the rows, so a restore from a base older
 than the drain to a checkpoint after it is refused for a different witness. It
-ignores the flag silently; nothing on the tape stops it. The tape loses nothing: a
+ignores the flag silently; nothing on the tape stops it. A release older than
+`14d829f50` does not know the op and refuses the batch, and one older than
+`09668398b` cannot read the retired revisions at all. The tape loses nothing: a
 build with this apply restores it. Before the first such op, revert the commit.
