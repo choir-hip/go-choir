@@ -156,16 +156,19 @@ func lookupKeyValue(value string) string {
 }
 
 // objectLookupKeys returns each registered field's key as metadataJSONEq
-// reads the field: a string's text, any other value's JSON text. A missing,
-// null or unreadable field has no key.
-func objectLookupKeys(kind string, metadata []byte) map[string]string {
+// reads the field from JSON text: a string's decoded text, any other value's
+// raw token text (the JSON type keeps the number spelling and object/array
+// spacing, so Go and (#>> on json) agree; jsonb would normalize 1e2 to 100
+// and an object's spacing). A missing or null field has no key. Unicode NUL
+// is refused: PostgreSQL text/json cannot hold it, so Go must refuse it too.
+func objectLookupKeys(kind string, metadata []byte) (map[string]string, error) {
 	fields := lookupKeyFields(kind)
 	if len(fields) == 0 {
-		return nil
+		return nil, nil
 	}
 	var all map[string]json.RawMessage
 	if err := json.Unmarshal(metadata, &all); err != nil {
-		return nil
+		return nil, fmt.Errorf("read metadata for lookup key: %w", err)
 	}
 	out := make(map[string]string)
 	for _, field := range fields {
@@ -173,13 +176,20 @@ func objectLookupKeys(kind string, metadata []byte) map[string]string {
 		if !ok || len(raw) == 0 || string(raw) == "null" {
 			continue
 		}
-		var text string
-		if err := json.Unmarshal(raw, &text); err != nil {
-			text = string(raw)
+		text := string(raw)
+		if raw[0] == '"' {
+			var s string
+			if err := json.Unmarshal(raw, &s); err != nil {
+				return nil, fmt.Errorf("read metadata field %s for lookup key: %w", field, err)
+			}
+			if strings.IndexByte(s, 0) >= 0 {
+				return nil, fmt.Errorf("metadata field %s holds NUL, which PostgreSQL text cannot hold", field)
+			}
+			text = s
 		}
 		out[field] = lookupKeyValue(text)
 	}
-	return out
+	return out, nil
 }
 
 // objectLookupKey is the primary field's key.
@@ -188,13 +198,22 @@ func objectLookupKey(kind string, metadata []byte) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	key, ok := objectLookupKeys(kind, metadata)[field]
+	keys, err := objectLookupKeys(kind, metadata)
+	if err != nil {
+		return "", false
+	}
+	key, ok := keys[field]
 	return key, ok
 }
 
 // sqlExecer is a *sql.DB or a *sql.Tx.
 type sqlExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// sqlQueryer is a *sql.DB or a *sql.Tx.
+type sqlQueryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
 // deleteLookupKeys removes every key row of an object from both key tables,
@@ -222,7 +241,10 @@ func (s *Store) writeLookupKey(ctx context.Context, x sqlExecer, obj objectgraph
 	if err := s.deleteLookupKeys(ctx, x, obj.CanonicalID); err != nil {
 		return err
 	}
-	keys := objectLookupKeys(kind, obj.Metadata)
+	keys, err := objectLookupKeys(kind, obj.Metadata)
+	if err != nil {
+		return err
+	}
 	if len(keys) == 0 {
 		return nil
 	}
@@ -260,6 +282,10 @@ type retrievalSchemaState struct {
 	// a half-filled key is never read as no match.
 	lookupLiveMu    sync.Mutex
 	fieldLookupLive map[string]bool
+	// primaryBackfillDone records the legacy kinds whose primary keys
+	// finished backfilling in this process, so a retry after a later kind or
+	// step failed skips them while lookupKeyLive is still off.
+	primaryBackfillDone map[string]bool
 	// captureIndexReady: the capture projection tables exist (capture
 	// writes maintain them).
 	captureIndexReady atomic.Bool
@@ -437,11 +463,15 @@ func (s *Store) ensureCorpusIndex(ctx context.Context, table, index, columns str
 }
 
 // ensureLookupKeys creates the key tables, turns on key writes, backfills
-// every registered key in bounded batches, and switches each key on only
-// after its backfill finished. An interrupted backfill is simply run again:
-// existing rows make completed batches no-ops, and while a key is off its
-// lookups use the JSON comparison rather than read a half-filled table as no
-// match.
+// every registered key, and switches each key on only after its backfill
+// finished. It never clears a flag that is already live in this process and a
+// retry does only the fields that are not live yet; a page that already has
+// its key row is read without locking or writing it. An interrupted backfill
+// is simply run again, and while a key is off its lookups use the JSON
+// comparison rather than read a half-filled table as no match. Completion is
+// held only in these in-memory flags (no persisted marker): rolling back to
+// an older binary ignores extra key tables and scans JSON, and rolling
+// forward re-runs only what is not live.
 func (s *Store) ensureLookupKeys(ctx context.Context) error {
 	if _, err := s.corpus().ExecContext(ctx, ogLookupKeysDDL); err != nil {
 		return err
@@ -450,24 +480,38 @@ func (s *Store) ensureLookupKeys(ctx context.Context) error {
 		return err
 	}
 	s.retrievalState.lookupKeysReady.Store(true)
-	s.retrievalState.lookupKeyLive.Store(false)
-	s.clearExtraLookupKeysLive()
 	start := time.Now()
 	written := 0
 	// The primary fields keep the old all-or-nothing legacy switch.
-	for _, kind := range lookupKeyKinds() {
-		field, _ := lookupKeyField(kind)
-		n, err := s.backfillLookupKey(ctx, kind, field)
-		written += n
-		if err != nil {
-			return err
+	if !s.retrievalState.lookupKeyLive.Load() {
+		for _, kind := range lookupKeyKinds() {
+			if s.primaryBackfillKindDone(kind) {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			field, _ := lookupKeyField(kind)
+			n, err := s.backfillLookupKey(ctx, kind, field)
+			written += n
+			if err != nil {
+				return err
+			}
+			s.setPrimaryBackfillKindDone(kind)
 		}
+		s.retrievalState.lookupKeyLive.Store(true)
 	}
-	s.retrievalState.lookupKeyLive.Store(true)
-	// Each extra field switches on alone when its backfill is complete.
+	// Each extra field switches on alone when its backfill is complete and is
+	// skipped on a retry once live.
 	for _, k := range metadataLookupKeys {
 		if primary, _ := lookupKeyField(k.Kind); k.Field == primary {
 			continue
+		}
+		if s.lookupKeyLiveFor(k.Kind, k.Field) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		n, err := s.backfillLookupKey(ctx, k.Kind, k.Field)
 		written += n
@@ -522,6 +566,21 @@ func (s *Store) setFieldLookupLive(kind, field string) {
 	s.retrievalState.fieldLookupLive[lookupKeyLiveKey(kind, field)] = true
 }
 
+func (s *Store) primaryBackfillKindDone(kind string) bool {
+	s.retrievalState.lookupLiveMu.Lock()
+	defer s.retrievalState.lookupLiveMu.Unlock()
+	return s.retrievalState.primaryBackfillDone[kind]
+}
+
+func (s *Store) setPrimaryBackfillKindDone(kind string) {
+	s.retrievalState.lookupLiveMu.Lock()
+	defer s.retrievalState.lookupLiveMu.Unlock()
+	if s.retrievalState.primaryBackfillDone == nil {
+		s.retrievalState.primaryBackfillDone = map[string]bool{}
+	}
+	s.retrievalState.primaryBackfillDone[kind] = true
+}
+
 func (s *Store) clearExtraLookupKeysLive() {
 	s.retrievalState.lookupLiveMu.Lock()
 	s.retrievalState.fieldLookupLive = nil
@@ -541,19 +600,45 @@ func (s *Store) allLookupKeysLive() bool {
 	return true
 }
 
-// lookupKeyBackfillBatch is how many objects one backfill statement reads.
+// lookupKeyBackfillBatch is how many objects one backfill page reads.
 var lookupKeyBackfillBatch = 1000
 
-// lookupKeyBackfillAfterBatch is a test seam: it runs after each batch
-// commits, while no lock or transaction is held.
+// lookupKeyBackfillAfterBatch is a test seam: it runs after each page's
+// repairs commit, while no lock or transaction is held.
 var lookupKeyBackfillAfterBatch func(kind, field string)
 
-// lookupKeysPerInsert bounds one backfill statement.
+// lookupKeyBackfillBeforeRepair is a test seam: it runs after a page was read
+// without locks and its missing or wrong rows found, before any repair
+// transaction starts.
+var lookupKeyBackfillBeforeRepair func(kind, field string)
+
+// lookupKeyRepairBatch bounds one repair transaction's candidate rows.
+var lookupKeyRepairBatch = 100
+
+// lookupKeysPerInsert bounds one backfill insert statement.
 const lookupKeysPerInsert = 500
 
-// backfillLookupKey writes the key row of every object of kind in bounded
-// batches, restoring missing or stale rows. It is restartable: a second run
-// leaves matching rows alone.
+// lookupKeyBackfillPageSQL is one page of a key backfill: a primary-key walk
+// of the id range obj:<kind>: .. obj:<kind>; (prefix .. end), strictly after
+// the previous page, read without any row lock. The inner query has no kind
+// filter, so the generic planner cannot lower its row estimate below LIMIT
+// and choose a bitmap plus sort; it seeks og_objects_pkey in canonical_id
+// order and stops at LIMIT. The kind test is an expression on object_kind
+// with an empty-string suffix, evaluated on the page rows, so no index on
+// object_kind can serve it (the old text's object_kind = ? picked a bitmap
+// over the kind index and a sort of the whole kind on Node B: 43.5 s and a
+// 391 MB spill per page). Every row read advances the page, even one whose
+// kind test is false, which the caller skips. The plan test explains this
+// text.
+const lookupKeyBackfillPageSQL = `SELECT canonical_id, metadata, ((s.object_kind || '') = ?) FROM (
+	SELECT canonical_id, metadata, object_kind FROM og_objects
+	WHERE canonical_id >= ? AND canonical_id < ? AND canonical_id > ?
+	ORDER BY canonical_id LIMIT ?
+) s`
+
+// backfillLookupKey writes the key row of every object of kind that is
+// missing or wrong, in bounded pages, restoring stale rows. It is restartable:
+// a second run leaves matching rows and valid keys alone.
 func (s *Store) backfillLookupKey(ctx context.Context, kind, field string) (int, error) {
 	legacy, registered := lookupKeyTarget(kind, field)
 	if !registered {
@@ -602,70 +687,184 @@ func isRetryableLookupBackfillErr(err error) bool {
 	return errors.As(err, &pgErr) && (pgErr.SQLState() == "40001" || pgErr.SQLState() == "40P01")
 }
 
-// backfillLookupKeyBatch processes one bounded page under row locks held for
-// that page only, so a write either completes before the page reads it or
-// waits for the commit and then writes its own key rows.
-func (s *Store) backfillLookupKeyBatch(ctx context.Context, kind, field string, legacy bool, prefix, end, after string) (written int, last string, more bool, err error) {
-	tx, err := s.corpus().BeginTx(ctx, nil)
-	if err != nil {
-		return 0, "", false, err
+// lookupKeyRowsByCanonicalID reads the current key rows of ids, without a
+// lock. Callers that will change them read them again under the object row
+// lock inside the repair transaction.
+func lookupKeyRowsByCanonicalID(ctx context.Context, q sqlQueryer, kind, field string, legacy bool, ids []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(ids) == 0 {
+		return out, nil
 	}
-	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT canonical_id, metadata FROM og_objects
-		WHERE canonical_id >= ? AND canonical_id < ? AND canonical_id > ? AND object_kind = ?
-		ORDER BY canonical_id LIMIT ? FOR SHARE`, prefix, end, after, kind, lookupKeyBackfillBatch)
-	if err != nil {
-		return 0, "", false, err
-	}
-	type objRow struct{ id, metadata string }
-	var objs []objRow
-	for rows.Next() {
-		var o objRow
-		if err := rows.Scan(&o.id, &o.metadata); err != nil {
-			_ = rows.Close()
-			return 0, "", false, err
-		}
-		objs = append(objs, o)
-	}
-	err = rows.Err()
-	_ = rows.Close()
-	if err != nil || len(objs) == 0 {
-		return 0, "", false, err
-	}
-	last = objs[len(objs)-1].id
-	more = len(objs) == lookupKeyBackfillBatch
-	ids := make([]any, 0, len(objs))
-	ph := make([]byte, 0, 2*len(objs))
-	for i, o := range objs {
-		ids = append(ids, o.id)
+	args := make([]any, 0, len(ids)+2)
+	ph := make([]byte, 0, 2*len(ids))
+	for i, id := range ids {
+		args = append(args, id)
 		if i > 0 {
 			ph = append(ph, ',')
 		}
 		ph = append(ph, '?')
 	}
-	existing := map[string][]string{}
-	var keyRows *sql.Rows
+	var query string
 	if legacy {
-		keyRows, err = tx.QueryContext(ctx, `SELECT canonical_id, lookup_key FROM og_lookup_keys WHERE canonical_id IN (`+string(ph)+`) AND object_kind = ?`, append(ids, kind)...)
+		query = `SELECT canonical_id, lookup_key FROM og_lookup_keys WHERE canonical_id IN (` + string(ph) + `) AND object_kind = ?`
+		args = append(args, kind)
 	} else {
-		keyRows, err = tx.QueryContext(ctx, `SELECT canonical_id, lookup_key FROM og_lookup_field_keys WHERE canonical_id IN (`+string(ph)+`) AND object_kind = ? AND lookup_field = ?`, append(ids, kind, field)...)
+		query = `SELECT canonical_id, lookup_key FROM og_lookup_field_keys WHERE canonical_id IN (` + string(ph) + `) AND object_kind = ? AND lookup_field = ?`
+		args = append(args, kind, field)
 	}
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, key string
+		if err := rows.Scan(&id, &key); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], key)
+	}
+	return out, rows.Err()
+}
+
+// backfillLookupKeyBatch reads one page without locks, selects the rows
+// whose key is missing or wrong, and repairs only those in short
+// transactions that lock and re-read each object row in primary-key order.
+//
+// Why a writer racing with the backfill cannot leave a wrong or missing key:
+// every object write, update and delete keeps its key rows in the object's
+// own transaction (execObjectWrite, DeleteObject), so a committed writer has
+// already written or removed its key. A page read sees one committed state;
+// if a writer commits between that read and the repair, the repair locks the
+// object row (FOR UPDATE), re-reads its current metadata and its current key
+// rows in the same transaction, and writes only if they still differ. A
+// writer that starts after the repair lock waits for the commit and then
+// writes its own metadata and key in its own transaction. A row deleted
+// before the lock is simply absent and receives no key; a row already
+// matching costs no lock at all, which is why a retry walks the table without
+// dirtying its pages.
+func (s *Store) backfillLookupKeyBatch(ctx context.Context, kind, field string, legacy bool, prefix, end, after string) (written int, last string, more bool, err error) {
+	rows, err := s.corpus().QueryContext(ctx, lookupKeyBackfillPageSQL, kind, prefix, end, after, lookupKeyBackfillBatch)
 	if err != nil {
 		return 0, "", false, err
 	}
-	for keyRows.Next() {
-		var id, key string
-		if err := keyRows.Scan(&id, &key); err != nil {
-			_ = keyRows.Close()
+	type objRow struct {
+		id, metadata string
+		match        bool
+	}
+	var all []objRow
+	var objs []objRow
+	for rows.Next() {
+		var o objRow
+		if err := rows.Scan(&o.id, &o.metadata, &o.match); err != nil {
+			_ = rows.Close()
 			return 0, "", false, err
 		}
-		existing[id] = append(existing[id], key)
+		all = append(all, o)
+		if o.match {
+			objs = append(objs, o)
+		}
 	}
-	err = keyRows.Err()
-	_ = keyRows.Close()
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil || len(all) == 0 {
+		return 0, "", false, err
+	}
+	last = all[len(all)-1].id
+	more = len(all) == lookupKeyBackfillBatch
+	if len(objs) == 0 {
+		return 0, last, more, nil
+	}
+
+	ids := make([]string, len(objs))
+	for i, o := range objs {
+		ids[i] = o.id
+	}
+	existing, err := lookupKeyRowsByCanonicalID(ctx, s.corpus(), kind, field, legacy, ids)
 	if err != nil {
 		return 0, "", false, err
 	}
+	var candidates []string
+	for _, o := range objs {
+		keys, err := objectLookupKeys(kind, []byte(o.metadata))
+		if err != nil {
+			return 0, "", false, err
+		}
+		expected, hasKey := keys[field]
+		cur := existing[o.id]
+		if hasKey && len(cur) == 1 && cur[0] == expected {
+			continue
+		}
+		if !hasKey && len(cur) == 0 {
+			continue
+		}
+		candidates = append(candidates, o.id)
+	}
+	if lookupKeyBackfillBeforeRepair != nil {
+		lookupKeyBackfillBeforeRepair(kind, field)
+	}
+	for start := 0; start < len(candidates); start += lookupKeyRepairBatch {
+		chunk := candidates[start:min(start+lookupKeyRepairBatch, len(candidates))]
+		n, err := s.repairLookupKeys(ctx, kind, field, legacy, chunk)
+		written += n
+		if err != nil {
+			return written, last, more, err
+		}
+	}
+	return written, last, more, nil
+}
+
+type lookupKeyRepairRow struct{ kind, field, key, id string }
+
+// repairLookupKeys locks the candidate object rows of one short transaction
+// in primary-key order, re-reads their metadata and keys, and writes only the
+// rows that still differ.
+func (s *Store) repairLookupKeys(ctx context.Context, kind, field string, legacy bool, ids []string) (written int, err error) {
+	tx, err := s.corpus().BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	args := make([]any, len(ids))
+	ph := make([]byte, 0, 2*len(ids))
+	for i, id := range ids {
+		args[i] = id
+		if i > 0 {
+			ph = append(ph, ',')
+		}
+		ph = append(ph, '?')
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT canonical_id, object_kind, metadata FROM og_objects WHERE canonical_id IN (`+string(ph)+`) ORDER BY canonical_id FOR UPDATE`, args...)
+	if err != nil {
+		return 0, err
+	}
+	type lockedObj struct{ id, kind, metadata string }
+	var locked []lockedObj
+	for rows.Next() {
+		var o lockedObj
+		if err := rows.Scan(&o.id, &o.kind, &o.metadata); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		locked = append(locked, o)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return 0, err
+	}
+	if len(locked) == 0 {
+		return 0, tx.Commit()
+	}
+	lockedIDs := make([]string, len(locked))
+	for i, o := range locked {
+		lockedIDs[i] = o.id
+	}
+	existing, err := lookupKeyRowsByCanonicalID(ctx, tx, kind, field, legacy, lockedIDs)
+	if err != nil {
+		return 0, err
+	}
+	var adds []lookupKeyRepairRow
 	deleteRow := func(id string) error {
 		var derr error
 		if legacy {
@@ -675,22 +874,29 @@ func (s *Store) backfillLookupKeyBatch(ctx context.Context, kind, field string, 
 		}
 		return derr
 	}
-	type addRow struct{ kind, field, key, id string }
-	var adds []addRow
-	for _, o := range objs {
-		keys := objectLookupKeys(kind, []byte(o.metadata))
-		key, hasKey := keys[field]
+	for _, o := range locked {
+		if o.kind != kind {
+			continue
+		}
+		keys, err := objectLookupKeys(kind, []byte(o.metadata))
+		if err != nil {
+			return 0, err
+		}
+		expected, hasKey := keys[field]
 		cur := existing[o.id]
-		if hasKey && len(cur) == 1 && cur[0] == key {
+		if hasKey && len(cur) == 1 && cur[0] == expected {
+			continue
+		}
+		if !hasKey && len(cur) == 0 {
 			continue
 		}
 		if len(cur) > 0 {
 			if err := deleteRow(o.id); err != nil {
-				return 0, "", false, err
+				return 0, err
 			}
 		}
 		if hasKey {
-			adds = append(adds, addRow{kind: kind, field: field, key: key, id: o.id})
+			adds = append(adds, lookupKeyRepairRow{kind: kind, field: field, key: expected, id: o.id})
 		}
 		written++
 	}
@@ -703,7 +909,7 @@ func (s *Store) backfillLookupKeyBatch(ctx context.Context, kind, field string, 
 				args = append(args, a.kind, a.key, a.id)
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO og_lookup_keys (object_kind, lookup_key, canonical_id) VALUES `+values+` ON CONFLICT DO NOTHING`, args...); err != nil {
-				return 0, "", false, err
+				return 0, err
 			}
 		} else {
 			values := strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?), ", len(chunk)), ", ")
@@ -712,14 +918,14 @@ func (s *Store) backfillLookupKeyBatch(ctx context.Context, kind, field string, 
 				args = append(args, a.kind, a.field, a.key, a.id)
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO og_lookup_field_keys (object_kind, lookup_field, lookup_key, canonical_id) VALUES `+values+` ON CONFLICT DO NOTHING`, args...); err != nil {
-				return 0, "", false, err
+				return 0, err
 			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, "", false, err
+		return 0, err
 	}
-	return written, last, more, nil
+	return written, nil
 }
 
 // captureReads counts the rows and statements of a corpus search's term half.

@@ -306,13 +306,28 @@ func (o *ObjectGraphStore) DeleteObject(ctx context.Context, id string) error {
 	if o == nil || o.store == nil || o.store.db == nil {
 		return fmt.Errorf("platform objectgraph: nil store")
 	}
-	_, err := o.store.corpus().ExecContext(ctx, `DELETE FROM og_objects WHERE canonical_id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("platform objectgraph: delete object: %w", err)
-	}
 	if o.store.retrievalState.lookupKeysReady.Load() {
-		if err := o.store.deleteLookupKeys(ctx, o.store.corpus(), id); err != nil {
+		// The object row and both key tables commit together: a key lock held
+		// by another transaction holds the object delete open too, so a reader
+		// can never observe a live object whose lookup key is gone (or the
+		// reverse).
+		tx, err := o.store.corpus().BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("platform objectgraph: delete object: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, `DELETE FROM og_objects WHERE canonical_id = ?`, id); err != nil {
+			return fmt.Errorf("platform objectgraph: delete object: %w", err)
+		}
+		if err := o.store.deleteLookupKeys(ctx, tx, id); err != nil {
 			return fmt.Errorf("platform objectgraph: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("platform objectgraph: delete object: %w", err)
+		}
+	} else {
+		if _, err := o.store.corpus().ExecContext(ctx, `DELETE FROM og_objects WHERE canonical_id = ?`, id); err != nil {
+			return fmt.Errorf("platform objectgraph: delete object: %w", err)
 		}
 	}
 	o.store.unindexCapture(ctx, id)
@@ -640,8 +655,22 @@ func objectTime(t time.Time) time.Time {
 }
 
 // metadataJSONEq is the metadata comparison every lookup by value applies:
-// the text at the path (a string's text, any other value's JSON text).
-const metadataJSONEq = `((metadata::jsonb) #>> ?::text[]) = ?`
+// the text at the path (a string's text, any other value's JSON text). It
+// casts to json, not jsonb: json keeps a number's spelling (1e2) and an
+// object's raw spacing, matching objectLookupKeys's key form, while jsonb
+// would normalize them (100, spaces after colons) and disagree with the key.
+// A NUL escape fails this comparison in PostgreSQL (unsupported Unicode
+// escape); objectLookupKeys refuses the same value before a key is written.
+const metadataJSONEq = `((metadata::json) #>> ?::text[]) = ?`
+
+// checkLookupValue refuses a NUL byte in a lookup value in Go: PostgreSQL
+// text cannot hold one, so the JSON comparison and a key seek both refuse it.
+func checkLookupValue(value string) error {
+	if strings.IndexByte(value, 0) >= 0 {
+		return fmt.Errorf("platform objectgraph: lookup value holds NUL, which PostgreSQL text cannot hold")
+	}
+	return nil
+}
 
 // metadataPredicate is the WHERE clause of a lookup by metadata value. A
 // registered (kind, path) seeks og_lookup_keys once it is live and reads
@@ -651,6 +680,9 @@ const metadataJSONEq = `((metadata::jsonb) #>> ?::text[]) = ?`
 // key names no object (the lookup finds nothing without a second query).
 func (o *ObjectGraphStore) metadataPredicate(ctx context.Context, kind, jsonPath, value string) (where string, args []any, shape string, none bool, err error) {
 	const jsonEq = metadataJSONEq
+	if err := checkLookupValue(value); err != nil {
+		return "", nil, "", false, err
+	}
 	field := lookupKeyPathField(jsonPath)
 	legacy, keyed := lookupKeyTarget(kind, field)
 	if !keyed || !o.store.lookupKeyLiveFor(kind, field) {
@@ -844,6 +876,9 @@ func (o *ObjectGraphStore) ListObjectsByMetadataPage(ctx context.Context, kind, 
 	}
 	done := o.store.retrievalTimer(retrievalListByMetadata)
 	defer func() { done("json_page", len(out), err) }()
+	if err := checkLookupValue(value); err != nil {
+		return nil, err
+	}
 	query, args := metadataPageSQL(kind, jsonPath, value, ownerID, afterCanonicalID, limit)
 	rows, err := o.store.corpus().QueryContext(ctx, query, args...)
 	if err != nil {
@@ -917,6 +952,9 @@ func (o *ObjectGraphStore) LookupKeysLive() bool {
 func (o *ObjectGraphStore) ListKeyedObjectsPage(ctx context.Context, kind, jsonPath, value, afterCanonicalID string, limit int) (out []objectgraph.Object, next string, err error) {
 	if o == nil || o.store == nil || o.store.db == nil {
 		return nil, "", fmt.Errorf("platform objectgraph: nil store")
+	}
+	if err := checkLookupValue(value); err != nil {
+		return nil, "", err
 	}
 	field := lookupKeyPathField(jsonPath)
 	legacy, ok := lookupKeyTarget(kind, field)

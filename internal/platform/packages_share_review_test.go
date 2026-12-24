@@ -133,6 +133,9 @@ func TestBackfillRekeysListingsFiledUnderTheOldKey(t *testing.T) {
 	if got := tracks(); got != "" {
 		t.Fatalf("the catalog before the backfill = %q, want nothing (the old keys)", got)
 	}
+	// At boot the live flags are off; the test template marks them live, so
+	// put this process in the boot state before the backfill runs.
+	og.store.retrievalState.lookupKeyLive.Store(false)
 	if err := og.store.ensureLookupKeys(ctx); err != nil {
 		t.Fatal(err)
 	}
