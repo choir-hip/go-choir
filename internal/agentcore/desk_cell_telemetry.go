@@ -600,34 +600,42 @@ func classifyDeskCellFailureDetail(o deskCellOutcome, class deskCellClass, desk 
 }
 
 const (
-	deskCellSigWords  = 4 // words in one hash
-	deskCellSigHashes = 3
+	deskCellSigMinWords = 4  // a shorter message is not signed
+	deskCellSigMaxWords = 16 // words signed
 )
 
-var deskCellSigRE = regexp.MustCompile(`^[0-9a-f]{6}(\.[0-9a-f]{6}){0,2}$`)
+var deskCellSigRE = regexp.MustCompile(`^[0-9a-f]{4,16}$`)
 
-// deskCellSig names a refusal no code matches without copying it: short hashes
-// of its first runs of four words, taken before the first quote mark (what is
-// quoted is the story's or the model's) and without any word that holds a digit
-// (an id, a count). scripts/match-cell-sig finds the messages in the source
-// that hold the same words.
+// deskCellSig names a refusal no code matches without copying it: one hex digit
+// of the hash of each of its first words, taken before the first quote mark
+// (what is quoted is the story's or the model's) and without any word that
+// holds a digit (an id, a count). scripts/match-cell-sig finds the messages in
+// the source whose words fit it in order. Each word has its own digit so that a
+// value the message was filled with, or the seam of a wrapped error, costs the
+// match that word and not its neighbours. One digit on purpose: a refusal may
+// print the model's words unquoted, and a sixteenth of all words share each
+// digit, so a guess at a word is not confirmed, while the many fixed words of a
+// message in the source together are.
 func deskCellSig(msg string) string {
 	if i := strings.IndexAny(msg, "\"'`“‘"); i >= 0 {
 		msg = msg[:i]
 	}
-	var words []string
+	var out strings.Builder
+	words := 0
 	for _, w := range strings.Fields(strings.ToLower(msg)) {
-		if !strings.ContainsAny(w, "0123456789") {
-			words = append(words, w)
+		if strings.ContainsAny(w, "0123456789") {
+			continue
+		}
+		sum := sha256.Sum256([]byte(w))
+		out.WriteString(hex.EncodeToString(sum[:1])[:1])
+		if words++; words == deskCellSigMaxWords {
+			break
 		}
 	}
-	var out []string
-	for len(words) >= deskCellSigWords && len(out) < deskCellSigHashes {
-		sum := sha256.Sum256([]byte(strings.Join(words[:deskCellSigWords], " ")))
-		out = append(out, hex.EncodeToString(sum[:3]))
-		words = words[deskCellSigWords:]
+	if words < deskCellSigMinWords {
+		return ""
 	}
-	return strings.Join(out, ".")
+	return out.String()
 }
 
 // deskCellTelemetryEvent is one cell's log record. callArgsBytes is the
@@ -654,7 +662,7 @@ type deskCellTelemetryEvent struct {
 
 // formatDeskCellLine formats the design's per-cell line:
 //
-//	runtime: cell run=<id> desk=<d> class=ok|compile|runtime|timeout|poisoned|reduce_refused ms=<n> out_bytes=<n> role=<r> reason=<code> verb=<Name> got=<t> want=<t> cause=<c> sig=<h.h.h>
+//	runtime: cell run=<id> desk=<d> class=ok|compile|runtime|timeout|poisoned|reduce_refused ms=<n> out_bytes=<n> role=<r> reason=<code> verb=<Name> got=<t> want=<t> cause=<c> sig=<hex>
 //
 // The keys keep this order, so a reader's prefix match holds; an absent field
 // is left out and an ok cell ends at role.
