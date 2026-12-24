@@ -210,9 +210,10 @@ func parseSegName(name string) (segno uint64, ext string, ok bool) {
 		}
 		n = n*10 + uint64(c-'0')
 	}
-	// Only the canonical spelling names a segment, so one segment has one
-	// pair of file names.
-	if name != SegmentFileName(n) && name != IndexFileName(n) {
+	// Only the canonical spelling (%08d: eight digits, or more with no leading
+	// zero) names a segment, so one segment has one pair of file names. This
+	// runs per directory entry per lookup, so it formats nothing.
+	if len(digits) > 8 && digits[0] == '0' {
 		return 0, "", false
 	}
 	return n, ext, true

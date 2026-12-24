@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -233,8 +234,15 @@ func (r *Reader) listNames(computerID string) (string, []segFiles, []string, err
 		names[i] = entry.Name()
 	}
 	byNo := map[uint64]*segFiles{}
+	tiered := map[uint64]struct{}{}
 	for _, entry := range entries {
 		if entry.IsDir() {
+			continue
+		}
+		if base, isSidecar := strings.CutSuffix(entry.Name(), TieredSidecarSuffix); isSidecar {
+			if segno, ext, ok := parseSegName(base); ok && ext == "seg" && entry.Type().IsRegular() {
+				tiered[segno] = struct{}{}
+			}
 			continue
 		}
 		segno, ext, ok := parseSegName(entry.Name())
@@ -254,7 +262,18 @@ func (r *Reader) listNames(computerID string) (string, []segFiles, []string, err
 	}
 	segs := make([]segFiles, 0, len(byNo))
 	for _, f := range byNo {
-		if f.hasIdx && !f.hasSeg {
+		if _, ok := tiered[f.segno]; ok && f.hasIdx && !f.hasSeg {
+			// The sidecar's name is enough to list the segment as tiered. Its
+			// contents are checked where they are used: openSealed validates
+			// them when this reader first opens a tiered segment, and
+			// openSealedSegFile before it fetches one that was local then. So
+			// a damaged sidecar is ErrCorrupt until the segment is cached;
+			// after that a miss is still proved by the validated index, and
+			// the damage shows when a lookup needs the segment itself. The
+			// listing runs on every point lookup; parsing every sidecar here
+			// cost corpusd half a core on a computer with 2,847 of them.
+			f.hasTiered = true
+		} else if f.hasIdx && !f.hasSeg {
 			// A listing is not a snapshot: compaction renames a fresh copy
 			// over a sealed segment while readers list, and a readdir that
 			// runs across that rename may return neither name (btrfs stops
@@ -262,7 +281,9 @@ func (r *Reader) listNames(computerID string) (string, []segFiles, []string, err
 			// one; POSIX leaves it unspecified). rename(2) keeps the path
 			// itself resolving to the old file or the new one throughout,
 			// so the path decides; only a segment the path cannot find (and
-			// that has no valid .tiered.json sidecar) is corruption.
+			// that has no valid .tiered.json sidecar) is corruption. Tiering
+			// and rehydration swap the .seg and its sidecar the same way, so
+			// a listing that ran across one may hold neither name.
 			segPath := filepath.Join(dir, SegmentFileName(f.segno))
 			present, err := segmentPresent(segPath)
 			if err != nil {
