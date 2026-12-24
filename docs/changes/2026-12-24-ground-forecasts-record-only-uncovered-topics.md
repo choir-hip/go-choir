@@ -39,8 +39,10 @@ the front and of a beat, closed forecasts, dormant beats, the bound, and the tim
 The stop on a cancelled context has no test. The cause was read live. Not proved: the effect on the Paper
 (`docs/calibration/claims/20261224T1450Z-ground-forecast-stops-holding-the-paper-writer.md`).
 
-Proof: `internal/agentcore/wm_ground_forecast_delta_test.go`; the deployed effect
-is not proved yet.
+Proof: on the Paper, from its boot at 16:49:48Z on 2026-12-24 for three hours, 26
+forecast writes, the slowest 1.7 s (17 to 35 s before); claim
+`20261224T1450Z-ground-forecast-stops-holding-the-paper-writer`, settled true. The
+daily renewal at 00:00Z is not seen yet.
 
 Replaced: `newsroomGroundPriorActive`, the exact comparison of topic lists, and
 `ensureNewsroomGroundForecast`, which nothing called.

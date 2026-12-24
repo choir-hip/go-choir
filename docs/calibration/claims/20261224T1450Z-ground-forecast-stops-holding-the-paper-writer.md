@@ -6,7 +6,11 @@ kind: deployed-proof
 p: 0.8
 settle_by: 2026-12-31T14:50Z
 evidence_source: the Paper's guest console on Node B
-status: open
+status: settled
+settled: 2026-12-24T19:51Z
+outcome: true
+evidence: the Paper's console, boot 2026-12-24T16:49:48Z to 19:49:48Z: 26 lines, slowest_ms 525 to 1698, none at 5000 or above; the boot time was unchanged at 19:50Z
+brier: 0.04
 ---
 In the first three hours after the Paper boots the release that records only the
 uncovered topics of a ground forecast, its console has at least 5 lines

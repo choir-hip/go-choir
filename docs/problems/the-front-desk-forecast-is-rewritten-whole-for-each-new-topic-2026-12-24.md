@@ -1,6 +1,7 @@
 # The front desk's forecast is rewritten whole for each new topic, and holds the Paper's writer (2026-12-24)
 
-Status: open; cause read live, no fix built. Mutation class of a fix: red
+Status: fixed by `b2c65853c`, proved on the Paper (2026-12-24: 26 writes in three
+hours, the slowest 1.7 s). Mutation class of a fix: red
 (learning records).
 
 ## Problem
@@ -39,8 +40,7 @@ not read, nor whether every sweep's promotion adds a topic.
 
 ## Remaining error
 
-Not fixed. Candidate: record a forecast for only the entities that no open
-forecast of that desk covers, which keeps the coverage and makes the write as
-large as the change. It changes how many forecasts settle and with which
-entities, so the learning-record owner decides. A separate, general cost stays:
+The fix records a forecast for only the entities that no open forecast of that
+desk covers. Not seen yet: the renewal at 00:00Z, when every forecast of the day
+ends at once and about 130 pieces are written. A separate, general cost stays:
 a batch is applied once to be rolled back and once for real, both under the lock.
