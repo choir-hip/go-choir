@@ -7,6 +7,15 @@ Standing: undecided | kind: happened | settled-by: a playback report from the ow
 The owner reports that on Android Chrome at `/exact/` playback advances with no
 sound.
 
+## Correction (owner, 2026-12-24): the car's volume was down
+
+The owner first said speech played on the phone and not in the car, over
+Bluetooth or USB, then found the car's volume turned down. With it up, a test
+page's Web Audio sound, made the way the site makes speech, plays in the car. So
+Android playback was not broken there. The defects below were found on the way;
+they were real and stay fixed. A change that moved Android speech to an `<audio>`
+element was built and dropped (`e2da27e67`, never on main).
+
 ## Found
 
 An investigation could not reproduce silence in emulated Chromium or WebKit
@@ -41,12 +50,8 @@ reason in place of "Paused".
 A voice that takes more than 120 s to load is dropped and begins again, so a
 link slower than about 50 KB/s still never plays.
 
-**Silence on a real Android phone is still unexplained.** Nothing here shows the
-phone was waiting on a voice. A web page cannot see media volume at zero or a
-muted tab, so those stay possible and the page will say "On air" for them. If the
-phone now says "Starting" or gives a reason, that names the failure; if it says
-"On air", moves and is silent, the samples reached the browser's output and the
-cause is past it.
+A web page cannot see media volume at zero, a muted tab or a car's volume, so it
+says "On air" for them.
 
 Not handled: a Choir Desk "Listen" whose voice never arrives still depends on the
 refusable timer; "previous" does not restart spoken words on the web (speech has

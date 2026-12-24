@@ -12,6 +12,14 @@ first Android build hit a type mismatch in upstream `host/painted/src/canvas/rea
 and `0004` apply cleanly, `contract build app.contract --errors-only` passes, iOS `lab-one` builds and runs on `autoradio-slim`, and Android
 `lab-one` builds the release APK cleanly.
 
+## 0005 (added 2026-12-24): a web `pan` keeps its touch on iPhone and iPad
+
+`host/web/input-glue.js`, `outside`: a `pointerout` with no `relatedTarget` ends a pan, as the pointer leaving the page. Safari on iOS and
+iPadOS also sends one to the pressed child when the pan's own node takes the capture from it, so every pan that began on a child of its node
+stopped after about 5 points (window title bars, story swipes). The patch ignores it when it is sent to another element and the pan's
+node holds the capture, which is `pointer.js`'s rule already. A case in `host/web/tests/pan-release.test.mjs` sends that event. Record:
+`docs/problems/exact-web-window-drag-stops-on-ios-2026-12-24.md`. Not reported upstream yet; drop it when upstream has the rule.
+
 ## 0004 (added 2026-12-10): match arm unit type in Android `host/painted/src/canvas/reader.rs`
 
 Upstream `0aaf1c792` calls `self.configure(&d, fine_pointer)` (returns `bool`) in one arm of `match configured` in `CanvasHost::adopt`

@@ -1,0 +1,36 @@
+diff --git a/host/web/input-glue.js b/host/web/input-glue.js
+index bcdd987c6..cae64cf44 100644
+--- a/host/web/input-glue.js
++++ b/host/web/input-glue.js
+@@ -1424,6 +1424,9 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
+         if (contact.mouse || (contact.nested && !source)) e.preventDefault();
+       });
+       const outside = e => {
++        // Not a finger leaving: Safari on iPhone and iPad sends this to the pressed child, with no `relatedTarget`, when
++        // this node takes the capture from it.
++        if (contact && e.type === "pointerout" && e.target !== el && el.hasPointerCapture(contact.pointer)) return;
+         if (!contact || (e.type === "blur" ? e.target !== window : e.pointerId !== contact.pointer || (e.relatedTarget && e.relatedTarget.localName !== "iframe"))) return;
+         suppressPointerClick(contact.pointer);
+         if (el.hasPointerCapture(contact.pointer)) el.releasePointerCapture(contact.pointer);
+diff --git a/host/web/tests/pan-release.test.mjs b/host/web/tests/pan-release.test.mjs
+index 34481ca53..cfd8e8ce9 100644
+--- a/host/web/tests/pan-release.test.mjs
++++ b/host/web/tests/pan-release.test.mjs
+@@ -169,6 +169,17 @@ check('a pan that began releases once with its velocity; a tap none; a cancel at
+     expect(await evaluate('document.getElementById("card").hasPointerCapture(heldId)')).toBe(false);
+     // The journal names the browser takeover and the touch-action that prevents it.
+     expect(log.filter(([kind]) => kind === 'journal').map(([, line]) => line)).toEqual([expect.stringMatching(/^pan cancelled: the browser took the touch contact .*touch-action="none"/)]);
++    // Safari on iPhone and iPad sends the pressed child a `pointerout` with no `relatedTarget` when the pan's own node
++    // takes the capture from it. No finger left: the pan goes on.
++    const [cx, cy] = await evaluate(`(() => { const c = document.getElementById('child'), r = c.getBoundingClientRect(); c.addEventListener('pointerdown', e => { window.childId = e.pointerId; }); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
++    await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: cy }] });
++    await call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx + 20, y: cy }] }); await frame();
++    expect(await evaluate('document.getElementById("nested").hasPointerCapture(childId)')).toBe(true);
++    await evaluate('document.getElementById("child").dispatchEvent(new PointerEvent("pointerout", { pointerId: childId, pointerType: "touch", bubbles: true, relatedTarget: null }))');
++    await call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx + 90, y: cy }] }); await frame();
++    await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await frame();
++    log = await take();
++    expect(log.filter(([kind]) => kind === 'pan').reduce((sum, [, , p]) => sum + Number(p.split(',')[0]), 0)).toBeCloseTo(90, 3);
+   } finally {
+     await suite.close();
+     server.close();

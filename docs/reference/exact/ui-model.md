@@ -145,7 +145,10 @@ tablist must be pushed, not selected.
 **Drag events.** A `pan` event supplies the delta since the last event, not the
 total from the press (`docs/contract-grammar.md:1862-1863` [src]); accumulate
 into state or decide in `panrelease`, which appends release velocity. See
-`rendering-and-motion.md` section 3. **Horizontal axes (2026-12-20, built in
+`rendering-and-motion.md` section 3. On iPhone and iPad Safari a pan that
+began on a child of its node was cancelled after about 5 points until local patch
+0005 (2026-12-24, [run] in the iPad simulator; Playwright's WebKit does not show
+it). **Horizontal axes (2026-12-20, built in
 `mobile/AutoradioLab/axis.contract`, proved by `axis.test.contract` on the web
 host):** `AxisView` binds `pan`/`panrelease` only on its clipped viewport and
 keeps the accumulated raw delta from the press (an unlocked drag must pass 8

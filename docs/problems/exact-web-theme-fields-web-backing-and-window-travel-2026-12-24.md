@@ -1,6 +1,6 @@
 # Exact Web: flat dock tiles on several themes, web blur backing, short-landscape window travel and first-frame Reduce Motion (2026-12-24)
 
-Status: fixed in lane `exact-web-theme-parity`; not landed or deployed.
+Status: fixed and deployed 2026-12-24 (`420e80815`), checked on the live site in WebKit and Chromium; no real iPhone or iPad yet.
 Mutation class: orange.
 
 ## Problem
@@ -69,7 +69,8 @@ An installed theme whose text only just clears 4.5:1 on its paper, and whose
 which cannot be seen. No bundled theme does; before this change such a theme
 had the same flat colour.
 
-Not proved on a physical iPhone or iPad, nor deployed on staging. The iPad
-stutter was not reproduced on a Mac and its cause remains unproven; the
-device's Reduce Motion setting is unknown. Browser proof is Playwright WebKit
-and Chromium on a Mac against a local build.
+Not proved on a physical iPhone or iPad. The iPad
+stutter had another cause, found later the same day: Safari cancelled the drag
+([record](exact-web-window-drag-stops-on-ios-2026-12-24.md)). Neither blur nor
+Reduce Motion had anything to do with it. Browser proof is Playwright WebKit
+and Chromium on a Mac, against a local build and then the live site.

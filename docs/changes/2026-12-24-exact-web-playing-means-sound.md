@@ -7,7 +7,7 @@ What: the browser deck says "starting" until a non-silent sample has begun to pl
 
 Why: the page said "On air" and ran its clock with no sound (docs/problems/exact-web-says-on-air-with-no-sound-2026-12-24.md).
 
-Proof: the whole AutoradioLab suite (3353 pass; one new test ran past its 5 s limit and passes, 27 of 27 in its file, with larger clock steps), the bar, bar-address and web-speed web contract tests, `deck-web-audible.test.ts`; a local web build in Playwright Chromium (Pixel 5) and WebKit (iPhone 13), normal, voice delayed 8 s and voice withheld: no "On air" before the first audible sample. Not proved: a real phone. The owner's silent Android playback is not reproduced or explained.
+Proof: the whole AutoradioLab suite (3353 pass; one new test ran past its 5 s limit and passes, 27 of 27 in its file, with larger clock steps), the bar, bar-address and web-speed web contract tests, `deck-web-audible.test.ts`; a local web build in Playwright Chromium (Pixel 5) and WebKit (iPhone 13), normal, voice delayed 8 s and voice withheld: no "On air" before the first audible sample. The same check on choir.news/exact after the deploy of `420e80815`, normal and with the voice delayed 8 s, agreed. Not proved: a real phone. The owner's silent Android playback is not reproduced or explained.
 
 Replaced: a wall clock standing in for audio; `why='playing'` from the start of loading; speech "seek", which moved the number and not the voice.
 
