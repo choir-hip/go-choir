@@ -104,7 +104,7 @@ timeout_args=(-timeout=60m)
 # name (one shard for every split package that has it) goes, heaviest first,
 # to the shard where that estimate ends lowest, ties to the lighter total and
 # then the lower index. Weights come from scripts/go-test-split-weights
-# ("<seconds> <package>:<Test>", unlisted weighs 1; "@whole <seconds>" is the
+# ("<tenths of a second> <package>:<Test>", unlisted weighs 1; "@whole <tenths>" is the
 # load the two whole-package shards start with). Every shard plans the same
 # deal from the same discovery and weights.
 plan_split() {

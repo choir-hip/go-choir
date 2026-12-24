@@ -22,8 +22,8 @@ weights_list="$(dirname "$0")/go-test-runtime-weights"
 
 # plan_deal reads "<package> <Test>" lines (discovery order) and prints the
 # ones shard $1 of $2 runs. The deal is heaviest first by
-# scripts/go-test-runtime-weights ("<seconds> <package>:<Test>"; an unlisted
-# test weighs 1): each test goes to the shard with the least load so far, the
+# scripts/go-test-runtime-weights ("<tenths of a second> <package>:<Test>"; an
+# unlisted test weighs 1): each test goes to the shard with the least load so far, the
 # lower index on a tie. A shard runs its packages one after the other, so the
 # load is the sum over both packages. Every shard computes the same plan from
 # the same discovery and weights, so each test runs exactly once; a stale or
