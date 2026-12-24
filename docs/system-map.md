@@ -372,7 +372,10 @@ Not true, though a reader would assume it:
 ## 5. The Autopaper pipeline [4]
 
 The flow is in section 1. Corpus search is FTS5 text plus pgvector plus
-graph rank; vectors: 38,519 stories and 250,822 captures, none pending [4].
+graph rank; vectors: 38,519 stories and 250,822 captures, none pending [4]. As of 2026-12-24, the vector worker's story sweep
+runs hourly or when the publication/version mark changes (the capture sweep
+runs each pass), and `choir.publication` lookups by `source_doc_id` and
+`merged_into` seek field lookup keys rather than scan `og_objects`.
 Entities: 78 export lines in 3.6 h, a hand read found 29% not entities and
 24% duplicates [4]. Publishing: about 40 publishes an hour; in 3.6 h there
 were 144 publishes of 70 stories and 173 holds, about 84 of them for fewer

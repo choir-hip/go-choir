@@ -286,6 +286,11 @@ func clonePlatformTemplates(t testing.TB) (string, string) {
 func markPlatformTemplateRetrievalLive(ctx context.Context, s *Store) {
 	s.retrievalState.lookupKeysReady.Store(true)
 	s.retrievalState.lookupKeyLive.Store(true)
+	for _, k := range metadataLookupKeys {
+		if primary, _ := lookupKeyField(k.Kind); k.Field != primary {
+			s.setFieldLookupLive(k.Kind, k.Field)
+		}
+	}
 	s.retrievalState.captureIndexReady.Store(true)
 	s.retrievalState.captureResolutionReady.Store(true)
 	s.retrievalState.captureIndexComplete.Store(true)
@@ -417,13 +422,13 @@ func TestPlatformColdOpenStillRunsMigrations(t *testing.T) {
 			t.Fatalf("control table %s present=%v err=%v", table, ok, err)
 		}
 	}
-	for _, table := range []string{"og_objects", "og_lookup_keys", "proj_capture_index", "platform_texture_documents"} {
+	for _, table := range []string{"og_objects", "og_lookup_keys", "og_lookup_field_keys", "proj_capture_index", "platform_texture_documents"} {
 		var ok bool
 		if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass(?) IS NOT NULL`, table).Scan(&ok); err != nil || !ok {
 			t.Fatalf("graph table %s present=%v err=%v", table, ok, err)
 		}
 	}
-	for _, index := range []string{idxObjectsKindOwnerComputerUpdated, idxEdgesToKind, "idx_og_lookup_keys_object"} {
+	for _, index := range []string{idxObjectsKindOwnerComputerUpdated, idxEdgesToKind, "idx_og_lookup_keys_object", "idx_og_lookup_field_keys_object"} {
 		ok, err := dbx.IndexExists(ctx, s.corpus(), dbx.Postgres, index)
 		if err != nil || !ok {
 			t.Fatalf("graph migration index %s present=%v err=%v", index, ok, err)
