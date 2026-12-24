@@ -1,0 +1,1121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Choir — Rothko Design System Prototype (2026-12-24)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    font-family: ui-serif, 'Iowan Old Style', Charter, Georgia, serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    background: var(--ds-r0);
+    color: var(--ds-fg);
+    transition: background-color 180ms ease, color 180ms ease;
+    position: relative;
+  }
+  /* T3 world-space continuous medium canvas (static analytical grain rendered once per resize/theme, 0 rAF when idle) */
+  #t3-medium {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    pointer-events: none;
+    z-index: 999;
+    mix-blend-mode: overlay;
+    opacity: 0;
+  }
+  body[data-tier="T3"] #t3-medium {
+    opacity: 1;
+  }
+  .page {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 28px 32px 64px;
+    position: relative;
+    z-index: 1;
+  }
+  .masthead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px 28px;
+    margin-bottom: 24px;
+  }
+  .title {
+    margin: 0;
+    font-family: ui-serif, 'Iowan Old Style', Charter, Georgia, serif;
+    font-size: 32px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+  }
+  .subtitle {
+    margin: 6px 0 0;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 14px;
+    color: var(--ds-muted);
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px 20px;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 13px;
+  }
+  .ctrl-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ctrl-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ds-muted);
+  }
+  select {
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 6px 10px;
+    color: var(--ds-fg);
+    background: var(--ds-r1);
+    border: 0;
+    cursor: pointer;
+  }
+  .choice-row {
+    display: inline-flex;
+    gap: 12px;
+  }
+  .choice-word {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    padding: 6px 2px;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ds-muted);
+    cursor: pointer;
+    position: relative;
+  }
+  .choice-word[aria-pressed="true"] {
+    color: var(--ds-fg);
+  }
+  .choice-word::after {
+    content: "";
+    display: block;
+    width: 20px;
+    height: 2px;
+    margin-top: 3px;
+    background: transparent;
+  }
+  .choice-word[aria-pressed="true"]::after {
+    background: var(--ds-accent);
+  }
+  .section-head {
+    margin: 34px 0 18px;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    color: var(--ds-muted);
+  }
+  /* Rothko Field host: zero border, zero radius, zero box-shadow */
+  .rf-box {
+    position: relative;
+    isolation: isolate;
+    z-index: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+  .rf-plate {
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    overflow: visible;
+  }
+  .rf-plate svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+  .role-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 36px 34px;
+  }
+  @media (max-width: 960px) {
+    .role-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    .role-grid { grid-template-columns: 1fr; }
+  }
+  .card-pad {
+    padding: 22px 24px;
+    min-height: 146px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .kicker {
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ds-muted);
+  }
+  .card-title {
+    margin: 0;
+    font-family: ui-serif, 'Iowan Old Style', Charter, Georgia, serif;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.18;
+  }
+  .card-body {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.48;
+  }
+  .metric-line {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--ds-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .accent-card .kicker,
+  .accent-card .metric-line {
+    color: var(--ds-on-accent);
+    opacity: 0.88;
+  }
+  .accent-card .card-title,
+  .accent-card .card-body {
+    color: var(--ds-on-accent);
+    font-family: system-ui, -apple-system, sans-serif;
+    font-weight: 600;
+  }
+  .states-row {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 28px 24px;
+  }
+  .state-tile {
+    padding: 16px 18px;
+    min-height: 92px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .state-name {
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .neighbors-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 32px 30px;
+  }
+  .neighbor-card {
+    padding: 20px 22px;
+    min-height: 128px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .neighbor-quote {
+    margin: 0;
+    font-style: italic;
+    font-size: 14.5px;
+    line-height: 1.42;
+  }
+  .tier-compare-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 32px 26px;
+  }
+  .theme-matrix {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 26px;
+  }
+  .theme-specimen {
+    padding: 22px 22px 26px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    position: relative;
+  }
+  .specimen-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .specimen-name {
+    font-family: ui-serif, Georgia, serif;
+    font-size: 18px;
+    font-weight: 700;
+    margin: 0;
+  }
+  .specimen-scheme {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 11px;
+  }
+  .specimen-roles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+  }
+  .mini-field {
+    padding: 12px 14px;
+    min-height: 62px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .mini-label {
+    font-family: system-ui, sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .mini-hex {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 10.5px;
+  }
+  .media-demo {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 34px;
+    align-items: center;
+  }
+  .masked-photo {
+    width: 320px;
+    height: 180px;
+    background:
+      radial-gradient(circle at 28% 36%, #e8a45a 0%, #a83c24 44%, #3c1016 100%);
+    position: relative;
+  }
+  .summary-bar {
+    margin-top: 10px;
+    padding: 14px 18px;
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body data-tier="T2">
+<canvas id="t3-medium" aria-hidden="true"></canvas>
+<div class="page">
+  <header class="masthead">
+    <div>
+      <h1 class="title">Choir — Rothko Design System</h1>
+      <p class="subtitle">Content-addressed fields across every colorway and GPU tier · reuses <code>frontend/src/lib/surface/{digest,color,geometry}.js</code></p>
+    </div>
+    <div class="controls">
+      <div class="ctrl-group">
+        <span class="ctrl-label">View</span>
+        <div class="choice-row" id="view-choices">
+          <button class="choice-word" data-view="single" aria-pressed="true">Single Theme</button>
+          <button class="choice-word" data-view="tiers" aria-pressed="false">All Tiers (T0–T3)</button>
+          <button class="choice-word" data-view="themes" aria-pressed="false">All Themes Matrix</button>
+        </div>
+      </div>
+      <div class="ctrl-group" id="theme-ctrl">
+        <label class="ctrl-label" for="theme-select">Theme</label>
+        <select id="theme-select"></select>
+      </div>
+      <div class="ctrl-group" id="tier-ctrl">
+        <span class="ctrl-label">Tier</span>
+        <div class="choice-row" id="tier-choices">
+          <button class="choice-word" data-tier="T0" aria-pressed="false">T0 E-Ink</button>
+          <button class="choice-word" data-tier="T1" aria-pressed="false">T1 Low</button>
+          <button class="choice-word" data-tier="T2" aria-pressed="true">T2 Vector</button>
+          <button class="choice-word" data-tier="T3" aria-pressed="false">T3 GPU</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="stage"></main>
+</div>
+
+<script type="module">
+import { sha256Bytes, sha256Hex, digestWord, fieldSeed, clamp } from '../../frontend/src/lib/surface/digest.js';
+import {
+  srgbToLinearRgb, linearRgbToOklab, oklabToOklch, gamutMapOklch,
+  hexToRgb01, rgb01ToHex, contrastRatio, relativeLuminance,
+  fieldIdentity, selectIdentityGamut, sampleRothkoGamut,
+} from '../../frontend/src/lib/surface/color.js';
+import { rothkoContour, contourPath, fieldBrush, rothkoMask } from '../../frontend/src/lib/surface/geometry.js';
+
+// ---- Bundled Choir themes (from mobile/themes/*.json + web extras) ----
+const THEMES = [
+  { id: 'rothko', name: 'Rothko Triad', scheme: 'dark', paper: '#3A070B', paper2: '#560D13', fg: '#F4ECE2', muted: '#D6BEA6', accent: '#27B2AA', accent2: '#E8C67D', onAccent: '#072221', fieldElevated: '#6B131A', underpaintingGlow: '#DFAC54' },
+  { id: 'rothko-daylight', name: 'Rothko Daylight', scheme: 'light', paper: '#ECD5A4', paper2: '#FBF1DC', fg: '#2B0709', muted: '#63221B', accent: '#076362', accent2: '#9C1D15', onAccent: '#FBF1DC', fieldElevated: '#FFF7E8', underpaintingGlow: '#C94B2B' },
+  { id: 'liquid-metal', name: 'Liquid Metal', scheme: 'dark', paper: '#1C242E', paper2: '#1A222B', fg: '#F5F8FA', muted: '#B3BFCB', accent: '#65C5D8', accent2: '#9FE3EE', onAccent: '#0B1116' },
+  { id: 'gzhel', name: 'Gzhel', scheme: 'light', paper: '#F9FAFD', paper2: '#ECF2FA', fg: '#101E3A', muted: '#364B6E', accent: '#1440A6', accent2: '#0C2A73', onAccent: '#FFFFFF' },
+  { id: 'gzhel', name: 'Gzhel', scheme: 'dark', paper: '#0A1324', paper2: '#12203B', fg: '#F3F7FD', muted: '#A8BFE0', accent: '#74B0FF', accent2: '#B2D4FF', onAccent: '#081122' },
+  { id: 'depth', name: 'Depth', scheme: 'light', paper: '#FFF7FE', paper2: '#FBEFFA', fg: '#20143A', muted: '#55396F', accent: '#A60072', accent2: '#7A0A57', onAccent: '#FFFFFF' },
+  { id: 'depth', name: 'Depth', scheme: 'dark', paper: '#120D17', paper2: '#1C1523', fg: '#F3ECF6', muted: '#B9A8C7', accent: '#F263B9', accent2: '#FF9BD6', onAccent: '#120D17' },
+  { id: 'lantern', name: 'Lantern', scheme: 'light', paper: '#FBF1E1', paper2: '#F3E3CB', fg: '#2B1B0E', muted: '#6A4C33', accent: '#B5470F', accent2: '#7E2F06', onAccent: '#FFFFFF' },
+  { id: 'lantern', name: 'Lantern', scheme: 'dark', paper: '#1D140D', paper2: '#2A1D13', fg: '#F7E9D3', muted: '#CDB598', accent: '#F29A4B', accent2: '#FFC48E', onAccent: '#1D140D' },
+  { id: 'newsprint', name: 'Newsprint', scheme: 'light', paper: '#F7F5F0', paper2: '#EDEAE2', fg: '#111111', muted: '#555555', accent: '#B3261E', accent2: '#7F1A15', onAccent: '#FFFFFF' },
+  { id: 'newsprint', name: 'Newsprint', scheme: 'dark', paper: '#0E0E0E', paper2: '#1A1A1A', fg: '#EDEDED', muted: '#A3A3A3', accent: '#FF6E5E', accent2: '#FFA095', onAccent: '#0E0E0E' },
+  { id: 'chrome-pastel', name: 'Chrome Pastel', scheme: 'light', paper: '#F7FBFE', paper2: '#EAF4FA', fg: '#16232E', muted: '#41596B', accent: '#1F6E8C', accent2: '#2F6F8F', onAccent: '#FFFFFF' },
+  { id: 'signal', name: 'Signal', scheme: 'light', paper: '#FFFFFF', paper2: '#F0F0F0', fg: '#000000', muted: '#3A3A3A', accent: '#0033CC', accent2: '#001F7A', onAccent: '#FFFFFF' },
+  { id: 'signal', name: 'Signal', scheme: 'dark', paper: '#000000', paper2: '#141414', fg: '#FFFFFF', muted: '#D0D0D0', accent: '#FFD60A', accent2: '#FFE866', onAccent: '#000000' },
+  { id: 'futuristic-noir', name: 'Futuristic Noir (Web)', scheme: 'dark', paper: '#050912', paper2: '#0D1628', fg: '#F7FAFF', muted: '#9AA9C0', accent: '#6D8DFF', accent2: '#45D7FF', onAccent: '#FFFFFF' },
+  { id: 'user-eink-mono', name: 'User E-Ink Mono (Custom)', scheme: 'light', paper: '#FFFFFF', paper2: '#FFFFFF', fg: '#000000', muted: '#525252', accent: '#111111', accent2: '#444444', onAccent: '#FFFFFF' },
+];
+
+// ---- APCA W3 0.0.98G-4g ----
+function apcaY(rgb) {
+  let Y = 0.2126729 * (rgb.r ** 2.4) + 0.7151522 * (rgb.g ** 2.4) + 0.0721750 * (rgb.b ** 2.4);
+  if (Y < 0.022) Y += (0.022 - Y) ** 1.414;
+  return Y;
+}
+function apcaContrast(txt, bg) {
+  const Yt = apcaY(typeof txt === 'string' ? hexToRgb01(txt) : txt);
+  const Yb = apcaY(typeof bg === 'string' ? hexToRgb01(bg) : bg);
+  if (Math.abs(Yb - Yt) < 0.0005) return 0;
+  if (Yb > Yt) {
+    const s = ((Yb ** 0.56) - (Yt ** 0.57)) * 1.14;
+    return (s < 0.1 ? 0 : s - 0.027) * 100;
+  }
+  const s = ((Yb ** 0.65) - (Yt ** 0.62)) * 1.14;
+  return (s > -0.1 ? 0 : s + 0.027) * 100;
+}
+
+const rgbToOklch = (rgb) => oklabToOklch(linearRgbToOklab(srgbToLinearRgb(rgb)));
+function mixOklab(rgbA, rgbB, t) {
+  const a = linearRgbToOklab(srgbToLinearRgb(rgbA));
+  const b = linearRgbToOklab(srgbToLinearRgb(rgbB));
+  return gamutMapOklch(oklabToOklch({ l: a.l + (b.l - a.l) * t, a: a.a + (b.a - a.a) * t, b: a.b + (b.b - a.b) * t }));
+}
+function glazeOklch(groundRgb, pigmentRgb, tL, chromaFactor) {
+  const g = rgbToOklch(groundRgb);
+  const p = rgbToOklch(pigmentRgb);
+  return gamutMapOklch({ l: clamp(g.l + (p.l - g.l) * tL, 0.08, 0.96), c: clamp(p.c * chromaFactor, 0, 0.19), h: p.c > 0.005 ? p.h : g.h });
+}
+const wrapHue = (h) => ((h % 360) + 360) % 360;
+const scaleRgb01 = (rgb, f) => ({ r: clamp(rgb.r * f, 0, 1), g: clamp(rgb.g * f, 0, 1), b: clamp(rgb.b * f, 0, 1) });
+
+function solveInkAcross(inkRgb, surfaces, minW, minA, dir) {
+  const start = rgbToOklch(inkRgb);
+  let color = gamutMapOklch(start);
+  const evalS = (c) => ({
+    minW: Math.min(...surfaces.map((s) => contrastRatio(c.rgb01, s))),
+    minA: Math.min(...surfaces.map((s) => Math.abs(apcaContrast(c.rgb01, s)))),
+  });
+  let ev = evalS(color);
+  if (ev.minW >= minW && ev.minA >= minA) return color;
+  let best = color, bestA = ev.minA;
+  for (let step = 1; step <= 80; step += 1) {
+    color = gamutMapOklch({ l: clamp(start.l + dir * step * 0.01, 0.01, 0.995), c: start.c * Math.max(0.4, 1 - step * 0.008), h: start.h });
+    ev = evalS(color);
+    if (ev.minW >= minW && ev.minA >= minA) return color;
+    if (ev.minA > bestA) { best = color; bestA = ev.minA; }
+  }
+  return best;
+}
+function solveOnAccent(onAccentRgb, accentRgb) {
+  if (contrastRatio(onAccentRgb, accentRgb) >= 4.5 && Math.abs(apcaContrast(onAccentRgb, accentRgb)) >= 45) {
+    return gamutMapOklch(rgbToOklch(onAccentRgb));
+  }
+  const lch = rgbToOklch(onAccentRgb);
+  const cands = [gamutMapOklch({ l: 0.99, c: 0.004, h: lch.h }), gamutMapOklch({ l: 0.05, c: 0.008, h: lch.h })];
+  for (const dir of [-1, 1]) for (let s = 1; s <= 40; s++) cands.push(gamutMapOklch({ l: clamp(lch.l + dir * s * 0.02, 0.02, 0.995), c: lch.c * 0.6, h: lch.h }));
+  let best = cands[0], bestScore = -1;
+  for (const c of cands) {
+    const w = contrastRatio(c.rgb01, accentRgb), a = Math.abs(apcaContrast(c.rgb01, accentRgb));
+    const sc = (w >= 4.5 && a >= 45 ? 100 : 0) + Math.min(w / 4.5, a / 45) * 10 + Math.min(w, 12) * 0.1 + a * 0.01;
+    if (sc > bestScore) { bestScore = sc; best = c; }
+  }
+  return best;
+}
+
+function resolveTheme(seed) {
+  const paperRgb = hexToRgb01(seed.paper);
+  const paper2Rgb = hexToRgb01(seed.paper2 || seed.paper);
+  const fgRgb = hexToRgb01(seed.fg);
+  const mutedRgb = hexToRgb01(seed.muted);
+  const accentRgb = hexToRgb01(seed.accent);
+  const accent2Rgb = hexToRgb01(seed.accent2 || seed.accent);
+  const onAccentRgb = hexToRgb01(seed.onAccent);
+  const elevRaw = seed.fieldElevated ? hexToRgb01(seed.fieldElevated) : null;
+  const pLch = rgbToOklch(paperRgb), p2Lch = rgbToOklch(paper2Rgb);
+  const isLight = relativeLuminance(paperRgb) > 0.35;
+  const brightLight = isLight && pLch.l >= 0.935;
+
+  const r0 = gamutMapOklch(pLch);
+  const r2 = Math.abs(p2Lch.l - pLch.l) >= 0.035
+    ? gamutMapOklch(p2Lch)
+    : gamutMapOklch({ l: clamp(pLch.l + (!isLight ? 0.055 : (brightLight ? -0.045 : 0.050)), 0.08, 0.985), c: p2Lch.c, h: p2Lch.h });
+  const r1L = !isLight
+    ? (pLch.l < 0.08 ? clamp(r2.oklch.l - 0.055, 0.06, 0.90) : clamp(Math.min(pLch.l, r2.oklch.l) - 0.042, 0.05, 0.90))
+    : (brightLight ? clamp(Math.min(pLch.l, r2.oklch.l) - 0.035, 0.78, 0.94) : clamp(pLch.l - 0.040, 0.72, 0.94));
+  const r1 = gamutMapOklch({ l: r1L, c: pLch.c * 0.92, h: pLch.h });
+  let r3Lch;
+  if (elevRaw && Math.abs(rgbToOklch(elevRaw).l - r2.oklch.l) >= 0.030) r3Lch = rgbToOklch(elevRaw);
+  else if (!isLight) r3Lch = { l: clamp(Math.max(pLch.l, r2.oklch.l) + 0.045, 0.14, 0.42), c: Math.min(0.18, r2.oklch.c * 1.05), h: r2.oklch.h };
+  else if (brightLight) r3Lch = { l: clamp(Math.max(pLch.l, 0.988), 0.985, 0.996), c: pLch.c * 0.55, h: pLch.h };
+  else r3Lch = { l: clamp(Math.max(pLch.l, r2.oklch.l) + 0.032, 0.85, 0.990), c: r2.oklch.c * 0.85, h: r2.oklch.h };
+  const r3 = gamutMapOklch(r3Lch);
+  const r4 = gamutMapOklch(rgbToOklch(accentRgb));
+
+  const surfs = [r0.rgb01, r1.rgb01, r2.rgb01, r3.rgb01];
+  const fgSolved = solveInkAcross(fgRgb, surfs, 4.5, 75, isLight ? -1 : 1);
+  const mutedSolved = solveInkAcross(mutedRgb, surfs, 4.5, 60, isLight ? -1 : 1);
+  const onAccentSolved = solveOnAccent(onAccentRgb, r4.rgb01);
+
+  const glowRaw = seed.underpaintingGlow ? hexToRgb01(seed.underpaintingGlow) : accent2Rgb;
+  const underCool = glazeOklch(paperRgb, accentRgb, isLight ? 0.30 : 0.40, isLight ? 0.65 : 0.78);
+  const underWarm = glazeOklch(paperRgb, glowRaw, isLight ? 0.30 : 0.40, isLight ? 0.65 : 0.78);
+  const deepCool = glazeOklch(paperRgb, accentRgb, isLight ? 0.45 : 0.58, isLight ? 0.80 : 0.92);
+  const deepWarm = glazeOklch(paperRgb, glowRaw, isLight ? 0.45 : 0.58, isLight ? 0.80 : 0.92);
+  const halo = mixOklab(r2.rgb01, r0.rgb01, 0.45);
+  const haloFloat = glazeOklch(r3.rgb01, glowRaw, isLight ? 0.14 : 0.22, isLight ? 0.45 : 0.60);
+
+  return {
+    seed, isLight, brightLight,
+    R0: r0, R1: r1, R2: r2, R3: r3, R4: r4,
+    fg: fgSolved, muted: mutedSolved, onAccent: onAccentSolved,
+    accent: r4, accent2: gamutMapOklch(rgbToOklch(accent2Rgb)),
+    projection: { halo, haloFloat, underCool, underWarm, deepCool, deepWarm },
+    states: {
+      rest: r2,
+      hover: mixOklab(r2.rgb01, isLight ? fgRgb : accent2Rgb, isLight ? 0.05 : 0.07),
+      press: mixOklab(r2.rgb01, isLight ? fgRgb : accent2Rgb, isLight ? 0.09 : 0.12),
+      selected: mixOklab(r2.rgb01, accentRgb, isLight ? 0.09 : 0.14),
+    },
+  };
+}
+
+function resolveTransclusion(identity, content, resolved) {
+  const { seed, isLight, fg, muted, R2 } = resolved;
+  const idKey = fieldIdentity(identity);
+  const isRothkoDark = seed.id === 'rothko';
+  const isRothkoLight = seed.id === 'rothko-daylight';
+  let spec;
+  if (isRothkoDark) spec = selectIdentityGamut(idKey, 'rothko-triad-cinnabar');
+  else if (isRothkoLight) spec = selectIdentityGamut(idKey, 'rothko-daylight-ochre');
+  else {
+    const a1 = rgbToOklch(hexToRgb01(seed.accent));
+    const a2 = rgbToOklch(hexToRgb01(seed.accent2 || seed.accent));
+    const slot = digestWord(sha256Bytes(idKey), 0) % 6;
+    const offsets = [-28, -10, 0, 14, 30, 180];
+    spec = {
+      name: `Neighbor ${slot + 1}`,
+      base: {
+        l: isLight ? clamp(R2.oklch.l - 0.02 - (slot % 3) * 0.015, 0.82, 0.94) : clamp(R2.oklch.l + 0.04 + (slot % 3) * 0.015, 0.18, 0.36),
+        c: clamp(Math.min(Math.max(a1.c, a2.c), 0.14) * (isLight ? 0.40 : 0.55), 0.025, 0.11),
+        h: wrapHue((slot % 2 === 0 ? a1.h : a2.h) + offsets[slot]),
+      },
+      range: { l: 0.065, c: 0.022, h: 8 },
+      mode: 'tonal',
+    };
+  }
+  const minW = isRothkoDark ? 7.0 : 4.5;
+  const dir = isLight ? 1 : -1;
+  const sample = (d, s) => {
+    const g = sampleRothkoGamut(d, s);
+    if (g.body.oklch.l >= 0.62) {
+      const undercoat = gamutMapOklch({ l: clamp(g.body.oklch.l + 0.02, 0.03, 0.97), c: clamp(g.body.oklch.c * 1.08 + 0.01, 0, 0.22), h: g.body.oklch.h });
+      return { ...g, undercoat, coats: [undercoat, g.body, g.halo, g.band] };
+    }
+    return g;
+  };
+  const ok = (g) => g.coats.every((c) => {
+    const w = contrastRatio(c.rgb01, fg.rgb01), a = Math.abs(apcaContrast(fg.rgb01, c.rgb01));
+    const sw = Math.min(contrastRatio(scaleRgb01(c.rgb01, 0.85), fg.rgb01), contrastRatio(scaleRgb01(c.rgb01, 1.15), fg.rgb01));
+    const sa = Math.min(Math.abs(apcaContrast(fg.rgb01, scaleRgb01(c.rgb01, 0.85))), Math.abs(apcaContrast(fg.rgb01, scaleRgb01(c.rgb01, 1.15))));
+    const mu = !isRothkoDark || (contrastRatio(c.rgb01, muted.rgb01) >= 4.5 && Math.abs(apcaContrast(muted.rgb01, c.rgb01)) >= 60);
+    return w >= minW && a >= 75 && sw >= minW && sa >= 65 && mu;
+  });
+  let cur = { ...spec, base: { ...spec.base }, range: { ...spec.range } };
+  const dig = sha256Hex(content);
+  let gamut = sample(dig, cur);
+  for (let i = 0; i < 64 && !ok(gamut); i++) {
+    cur = { ...cur, base: { ...cur.base, l: clamp(cur.base.l + dir * 0.015, 0.02, 0.985) }, range: { ...cur.range, l: cur.range.l * 0.92, c: cur.range.c * 0.96 } };
+    gamut = sample(dig, cur);
+  }
+  return { family: spec.name, gamut };
+}
+
+// ---- Role brush & tier compression (C7 + C10) ----
+const ROLE_BRUSH = {
+  R1: { ampScale: 0.85, reachScale: 0.55, projBoost: 0.85 },
+  R2: { ampScale: 1.00, reachScale: 1.00, projBoost: 1.00 },
+  R3: { ampScale: 1.05, reachScale: 1.35, projBoost: 1.35 },
+  R4: { ampScale: 0.90, reachScale: 0.75, projBoost: 1.10 },
+  R5: { ampScale: 1.05, reachScale: 1.15, projBoost: 1.15 },
+};
+
+const PROJECTION_T2 = [
+  ['undercoat', 0.95, 1.9, 0.08],
+  ['undercoat', 0.72, 1.7, 0.10],
+  ['undercoat', 0.52, 1.5, 0.13],
+  ['halo', 0.38, 1.4, 0.16],
+];
+const RIM_T2 = [
+  ['body', 0.28, 1.7, 0.16],
+  ['body', 0.19, 1.5, 0.26],
+  ['body', 0.11, 1.3, 0.38],
+  ['body', 0.05, 1.15, 0.55],
+];
+
+function buildTierFieldSvg(content, width, height, roleKey, tier, colors, { identity, focusRing = false, projMul = 1 } = {}) {
+  const w = Math.max(16, Math.round(width));
+  const h = Math.max(16, Math.round(height));
+  const seed = fieldSeed(content, identity);
+  const rb = ROLE_BRUSH[roleKey] || ROLE_BRUSH.R2;
+  const baseBrush = fieldBrush(w, h);
+  const amp = baseBrush.amp * rb.ampScale;
+  const reach = baseBrush.reach * rb.reachScale;
+  const bleed = Math.ceil(reach + amp * 4.4);
+  const baseStep = clamp((w + h) / 200, 3.5, 9);
+  const around = (grow) => [bleed - grow, bleed - grow, bleed + w + grow, bleed + h + grow];
+  const pMul = rb.projBoost * projMul;
+
+  const paths = [];
+  let coatIdx = 0;
+  const add = (fill, opacity, box, opts, extra = '') => {
+    coatIdx += 1;
+    const d = contourPath(rothkoContour(seed, box, { coat: coatIdx, amp, ...opts }));
+    paths.push(`<path fill="${fill}" fill-opacity="${opacity.toFixed(3)}" d="${d}"${extra}/>`);
+  };
+
+  if (tier === 'T0') {
+    // T0 E-Ink / SSR / Forced-Colors: single opaque content-addressed body coat, coarse step, crisp contour stroke if monochrome.
+    if (focusRing) {
+      const df = contourPath(rothkoContour(seed, around(Math.max(4, reach * 0.35)), { coat: 14, amp, loose: 1.05, step: baseStep * 1.8 }));
+      paths.push(`<path fill="none" stroke="${colors.focus}" stroke-width="2.5" d="${df}"/>`);
+    }
+    const d = contourPath(rothkoContour(seed, around(0), { coat: 9, amp, step: baseStep * 2.0, keep: true }));
+    const stroke = colors.t0Stroke ? ` stroke="${colors.t0Stroke}" stroke-width="1.25"` : '';
+    paths.push(`<path fill="${colors.body}" fill-opacity="1" d="${d}"${stroke}/>`);
+  } else if (tier === 'T1') {
+    // T1 Compressed Vector: 4 coats (1 undercoat + 1 rim + 1 body + 1 scumble), coarser step.
+    const step = baseStep * 1.4;
+    if (focusRing) {
+      const df = contourPath(rothkoContour(seed, around(reach * 0.50), { coat: 14, amp, loose: 1.15, step }));
+      paths.push(`<path fill="${colors.focus}" fill-opacity="0.22" d="${df}"/>`);
+    }
+    add(colors.undercoat, Math.min(0.45, 0.20 * pMul), around(reach * 0.72), { loose: 1.6, step: step * 1.4 });
+    add(colors.body, 0.42, around(reach * 0.18), { loose: 1.4, step });
+    const dBody = contourPath(rothkoContour(seed, around(0), { coat: 9, amp, step, keep: true }));
+    paths.push(`<path fill="${colors.body}" fill-opacity="1" d="${dBody}"/>`);
+    add(colors.halo, 0.11, [bleed + w * 0.06, bleed + h * 0.14, bleed + w * 0.94, bleed + h * 0.46], { loose: 1.4, step: step * 1.5 });
+    if (focusRing) {
+      const df2 = contourPath(rothkoContour(seed, around(reach * 0.28), { coat: 15, amp, loose: 1.1, step }));
+      paths.push(`<path fill="none" stroke="${colors.focus}" stroke-width="2.5" stroke-opacity="0.95" d="${df2}"/>`);
+    }
+  } else {
+    // T2 Canonical Vector & T3 GPU Optical Pigment (exact 13-coat geometry; T3 adds fine optical grain & world-space medium)
+    const step = tier === 'T3' ? baseStep * 0.85 : baseStep;
+    if (focusRing) {
+      // Focus veil sits BEHIND the opaque body so body interior contrast is never diluted.
+      const df = contourPath(rothkoContour(seed, around(reach * 0.62), { coat: 14, amp, loose: 1.2, step }));
+      paths.push(`<path fill="${colors.focus}" fill-opacity="0.26" d="${df}"/>`);
+    }
+    for (const [role, far, loose, opacity] of PROJECTION_T2) {
+      add(colors[role], Math.min(0.45, opacity * pMul), around(reach * far), { loose, step: step * 1.6 });
+    }
+    for (const [role, far, loose, opacity] of RIM_T2) {
+      add(colors[role], opacity, around(reach * far), { loose, step });
+    }
+    add(colors.body, 1, around(0), { step, keep: true });
+    // Two scumble bands inside the body (4 coats)
+    const sRng = (n) => ((Math.imul(seed ^ (n * 0x9e3779b1), 0x45d9f3b) >>> 0) / 4294967296);
+    for (let i = 0; i < 2; i += 1) {
+      const top = h * (i === 0 ? 0.06 + sRng(1 + i) * 0.2 : 0.5 + sRng(3 + i) * 0.2);
+      const tall = h * (0.16 + sRng(5 + i) * 0.2);
+      const l = w * (0.03 + sRng(7 + i) * 0.12);
+      const r = w * (0.03 + sRng(9 + i) * 0.12);
+      for (const [inset, op] of [[0, 0.10], [Math.min(4, tall * 0.2), 0.12]]) {
+        add(colors.halo, op, [bleed + l + inset, bleed + top + inset, bleed + w - r - inset, bleed + top + tall - inset], { loose: 1.5, step: step * 1.6 });
+      }
+    }
+    if (focusRing) {
+      const df2 = contourPath(rothkoContour(seed, around(reach * 0.25), { coat: 15, amp, loose: 1.1, step }));
+      paths.push(`<path fill="none" stroke="${colors.focus}" stroke-width="2.5" stroke-opacity="0.95" d="${df2}"/>`);
+    }
+  }
+
+  return {
+    bleed,
+    coatCount: paths.length,
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w + 2 * bleed} ${h + 2 * bleed}" preserveAspectRatio="none" aria-hidden="true">${paths.join('')}</svg>`,
+  };
+}
+
+/** Paint analytical world-space canvas grain once at T3 (0 rAF frames when idle). */
+function paintT3Medium(isLight) {
+  const cv = document.getElementById('t3-medium');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.min(window.innerWidth, 1440);
+  const h = Math.min(window.innerHeight, 900);
+  cv.width = Math.round(w * dpr * 0.5);
+  cv.height = Math.round(h * dpr * 0.5);
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(cv.width, cv.height);
+  const d = img.data;
+  // Analytical paper/linen tooth in world coordinates: subtle <= 2.5% luminance amplitude, non-periodic hash
+  for (let y = 0; y < cv.height; y++) {
+    for (let x = 0; x < cv.width; x++) {
+      let n = Math.imul(x ^ 0x27d4eb2d, 0x165667b1) ^ Math.imul(y ^ 0x9e3779b9, 0x85ebca6b);
+      n = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d);
+      const grain = ((n >>> 24) / 255 - 0.5) * 28;
+      // Subtle linen weave anisotropy
+      const weave = (Math.sin(x * 0.9) * 3 + Math.cos(y * 1.1) * 3);
+      const v = clamp(128 + grain + weave, 0, 255);
+      const idx = (y * cv.width + x) * 4;
+      d[idx] = v; d[idx + 1] = v; d[idx + 2] = v;
+      d[idx + 3] = isLight ? 16 : 18; // ~2.5% luminance ceiling
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function attachField(el, opts) {
+  el.classList.add('rf-box');
+  let plate = el.querySelector(':scope > .rf-plate');
+  if (!plate) {
+    plate = document.createElement('span');
+    plate.className = 'rf-plate';
+    plate.setAttribute('aria-hidden', 'true');
+    el.insertBefore(plate, el.firstChild);
+  }
+  const rect = el.getBoundingClientRect();
+  const built = buildTierFieldSvg(opts.content, rect.width || 240, rect.height || 100, opts.role, opts.tier, opts.colors, opts);
+  plate.style.inset = `${-built.bleed}px`;
+  plate.innerHTML = built.svg;
+  return built;
+}
+
+// ---- App state & URL query support (?theme=rothko-daylight:light&tier=T2&view=single) ----
+const params = new URLSearchParams(location.search);
+let state = {
+  themeIdx: 0,
+  tier: params.get('tier') || 'T2',
+  view: params.get('view') || 'single',
+};
+if (params.get('theme')) {
+  const want = params.get('theme');
+  const idx = THEMES.findIndex((t) => `${t.id}:${t.scheme}` === want || t.id === want);
+  if (idx >= 0) state.themeIdx = idx;
+}
+
+const themeSelect = document.getElementById('theme-select');
+THEMES.forEach((t, i) => {
+  const opt = document.createElement('option');
+  opt.value = String(i);
+  opt.textContent = `${t.name} (${t.scheme})`;
+  if (i === state.themeIdx) opt.selected = true;
+  themeSelect.appendChild(opt);
+});
+
+function applyRootVars(res) {
+  const s = document.documentElement.style;
+  s.setProperty('--ds-r0', res.R0.hex);
+  s.setProperty('--ds-r1', res.R1.hex);
+  s.setProperty('--ds-r2', res.R2.hex);
+  s.setProperty('--ds-r3', res.R3.hex);
+  s.setProperty('--ds-r4', res.R4.hex);
+  s.setProperty('--ds-fg', res.fg.hex);
+  s.setProperty('--ds-muted', res.muted.hex);
+  s.setProperty('--ds-accent', res.accent.hex);
+  s.setProperty('--ds-on-accent', res.onAccent.hex);
+  document.body.dataset.tier = state.tier;
+  if (state.tier === 'T3') paintT3Medium(res.isLight);
+}
+
+function fmtMetrics(inkRgb, bgRgb) {
+  const w = contrastRatio(inkRgb, bgRgb).toFixed(2);
+  const a = Math.abs(apcaContrast(inkRgb, bgRgb)).toFixed(1);
+  return `WCAG ${w}:1 · APCA ${a} Lc`;
+}
+
+function renderSingleView(stage, res, tier) {
+  const toPaint = [];
+  const t0Stroke = res.seed.id === 'user-eink-mono' ? res.fg.hex : undefined;
+
+  // Section 1: All 6 Surface Roles (R0..R5)
+  const h1 = document.createElement('h2');
+  h1.className = 'section-head';
+  h1.textContent = `1. Surface Roles (R0–R5) · ${res.seed.name} (${res.seed.scheme}) · Tier ${tier}`;
+  stage.appendChild(h1);
+
+  const grid = document.createElement('div');
+  grid.className = 'role-grid';
+
+  const roleCards = [
+    { role: 'R0', title: 'R0 · Ground', kicker: 'Substrate · Base Canvas', body: 'Continuous atmospheric canvas beneath every field. Full-bleed; never a bounded box.', hex: res.R0.hex, col: res.R0, isGround: true },
+    { role: 'R1', title: 'R1 · Well', kicker: 'Recessed · Inputs & Code Mats', body: 'Taut projection (0.55× reach) recessed below the card plane; focus uses caret + underline.', hex: res.R1.hex, col: res.R1, content: 'rothko_field|well|ask-input|1|', under: res.projection.underCool.hex, halo: res.projection.halo.hex },
+    { role: 'R2', title: 'R2 · Field', kicker: 'Primary Content · Cards & Lists', body: 'Canonical 1.0× brush and reach. Every story, list group, and reading block sits here.', hex: res.R2.hex, col: res.R2, content: 'rothko_field|story|pub_901|4|', under: res.projection.underCool.hex, halo: res.projection.halo.hex },
+    { role: 'R3', title: 'R3 · Float', kicker: 'Elevated · Sheets, Bar & Desk Windows', body: 'Replaces 5-layer drop shadows with tonal step + 1.35× projection reach + deeper underpainting.', hex: res.R3.hex, col: res.R3, content: 'rothko_field|sheet|launcher-menu|1|', under: res.projection.deepWarm.hex, halo: res.projection.haloFloat.hex },
+    { role: 'R4', title: 'R4 · Accent', kicker: 'The One Action · Primary Flow CTA', body: 'Single primary flow action. Semibold Action face over theme accent; solved onAccent contrast.', hex: res.R4.hex, col: res.R4, content: 'rothko_field|cta|compose||', under: res.projection.deepCool.hex, halo: res.R4.hex, isAccent: true },
+  ];
+
+  for (const rc of roleCards) {
+    const el = document.createElement('article');
+    el.className = `card-pad${rc.isAccent ? ' accent-card' : ''}`;
+    const inkRgb = rc.isAccent ? res.onAccent.rgb01 : res.fg.rgb01;
+    const muLine = rc.isAccent ? '' : ` · muted ${contrastRatio(res.muted.rgb01, rc.col.rgb01).toFixed(1)}/${Math.abs(apcaContrast(res.muted.rgb01, rc.col.rgb01)).toFixed(0)}`;
+    el.innerHTML = `
+      <div>
+        <div class="kicker">${rc.kicker}</div>
+        <h3 class="card-title">${rc.title}</h3>
+      </div>
+      <p class="card-body">${rc.body}</p>
+      <div class="metric-line">${rc.hex} · L=${rc.col.oklch.l.toFixed(3)} · ${fmtMetrics(inkRgb, rc.col.rgb01)}${muLine}</div>
+    `;
+    grid.appendChild(el);
+    if (!rc.isGround) {
+      toPaint.push({
+        el,
+        opts: {
+          content: rc.content,
+          role: rc.role,
+          tier,
+          colors: { body: rc.hex, undercoat: rc.under, halo: rc.halo, focus: res.accent.hex, t0Stroke },
+        },
+      });
+    }
+  }
+
+  // R5 Transclusion summary card
+  const trEx = resolveTransclusion('reuters.com', 'Central banks held rates steady through the fourth quarter.', res);
+  const trEl = document.createElement('article');
+  trEl.className = 'card-pad';
+  trEl.innerHTML = `
+    <div>
+      <div class="kicker">R5 · Transclusion · ${trEx.family}</div>
+      <h3 class="card-title">R5 · Neighbor Field</h3>
+    </div>
+    <p class="card-body">Identity-addressed single-tone family (${trEx.family}). Color variety emerges only across neighboring fields.</p>
+    <div class="metric-line">${trEx.gamut.body.hex} · ${fmtMetrics(res.fg.rgb01, trEx.gamut.body.rgb01)}</div>
+  `;
+  grid.appendChild(trEl);
+  toPaint.push({
+    el: trEl,
+    opts: {
+      content: 'Central banks held rates steady through the fourth quarter.',
+      identity: 'reuters.com',
+      role: 'R5',
+      tier,
+      colors: { body: trEx.gamut.body.hex, undercoat: trEx.gamut.undercoat.hex, halo: trEx.gamut.halo.hex, focus: res.accent.hex, t0Stroke },
+    },
+  });
+  stage.appendChild(grid);
+
+  // Section 2: Interaction States (OKLab Pigment Blending + Contour Focus Veil)
+  const h2 = document.createElement('h2');
+  h2.className = 'section-head';
+  h2.textContent = '2. Interaction States (C6) — OKLab Pigment Bloom & Organic Contour Focus (Zero Drop Shadows or Box Outlines)';
+  stage.appendChild(h2);
+
+  const statesRow = document.createElement('div');
+  statesRow.className = 'states-row';
+  const stateDefs = [
+    { name: 'Rest', note: '0% blend · 1.0× proj', col: res.states.rest, projMul: 1.0, under: res.projection.underCool.hex, focusRing: false },
+    { name: 'Hover', note: 'OKLab bloom · 1.25× proj', col: res.states.hover, projMul: 1.25, under: res.projection.underWarm.hex, focusRing: false },
+    { name: 'Press', note: 'Deeper pigment · 1.35× proj', col: res.states.press, projMul: 1.35, under: res.projection.deepWarm.hex, focusRing: false },
+    { name: 'Focus', note: 'Ragged contour focus veil', col: res.states.rest, projMul: 1.15, under: res.projection.underCool.hex, focusRing: true },
+    { name: 'Selected', note: 'Accent underpaint + glaze', col: res.states.selected, projMul: 1.30, under: res.accent.hex, focusRing: false },
+  ];
+  for (const st of stateDefs) {
+    const el = document.createElement('div');
+    el.className = 'state-tile';
+    el.innerHTML = `
+      <div class="state-name">${st.name}</div>
+      <div class="metric-line">${st.note}<br/>${st.col.hex} · ${contrastRatio(res.fg.rgb01, st.col.rgb01).toFixed(1)}:1 / ${Math.abs(apcaContrast(res.fg.rgb01, st.col.rgb01)).toFixed(0)} Lc</div>
+    `;
+    statesRow.appendChild(el);
+    toPaint.push({
+      el,
+      opts: {
+        content: `rothko_field|state|demo-card|1|`,
+        role: 'R2',
+        tier,
+        focusRing: st.focusRing,
+        projMul: st.projMul,
+        colors: { body: st.col.hex, undercoat: st.under, halo: res.projection.halo.hex, focus: res.accent.hex, t0Stroke },
+      },
+    });
+  }
+  stage.appendChild(statesRow);
+
+  // Section 3: Six Neighboring Transclusion Fields (P7)
+  const h3 = document.createElement('h2');
+  h3.className = 'section-head';
+  h3.textContent = '3. Neighboring Single-Tone Transclusion Fields (P7 + C4) — Multi-Color Comes Only From Neighbors';
+  stage.appendChild(h3);
+
+  const nGrid = document.createElement('div');
+  nGrid.className = 'neighbors-grid';
+  const sources = [
+    { id: 'politico.com', quote: '“Committee chairs reached an overnight text ahead of the Thursday markup.”' },
+    { id: 'reuters.com', quote: '“Central banks held rates steady through the fourth quarter while watching core services.”' },
+    { id: 'nature.com', quote: '“Measured optical depth matched the three-coat silicate model within two percent.”' },
+    { id: 'arxiv.org', quote: '“Deterministic content-addressed polygons eliminate cross-device geometry drift.”' },
+    { id: 'ft.com', quote: '“Grid storage tenders cleared below forty dollars per megawatt-hour in three regions.”' },
+    { id: 'texture:doc_alpha@rev3', quote: '“Live transcluded Texture: layout is content, updated at the speed of tokens.”' },
+  ];
+  for (const src of sources) {
+    const tr = resolveTransclusion(src.id, src.quote, res);
+    const el = document.createElement('article');
+    el.className = 'neighbor-card';
+    el.innerHTML = `
+      <div class="kicker" style="color:${res.fg.hex}">${src.id} · ${tr.family}</div>
+      <p class="neighbor-quote">${src.quote}</p>
+      <div class="metric-line" style="color:${res.fg.hex};opacity:0.86">${tr.gamut.body.hex} · ${fmtMetrics(res.fg.rgb01, tr.gamut.body.rgb01)}</div>
+    `;
+    nGrid.appendChild(el);
+    toPaint.push({
+      el,
+      opts: {
+        content: src.quote,
+        identity: src.id,
+        role: 'R5',
+        tier,
+        colors: { body: tr.gamut.body.hex, undercoat: tr.gamut.undercoat.hex, halo: tr.gamut.halo.hex, focus: res.accent.hex, t0Stroke },
+      },
+    });
+  }
+  stage.appendChild(nGrid);
+
+  // Section 4: Media Masking (C9)
+  const h4 = document.createElement('h2');
+  h4.className = 'section-head';
+  h4.textContent = '4. Media Masking (C9) — Photographs Dissolve Into Ground With the Same Content-Addressed Hand';
+  stage.appendChild(h4);
+
+  const mediaWrap = document.createElement('div');
+  mediaWrap.className = 'media-demo';
+  const photo = document.createElement('div');
+  photo.className = 'masked-photo';
+  const maskUrl = rothkoMask('rothko_field|figure|pub_901|4|', 320, 180);
+  photo.style.maskImage = maskUrl;
+  photo.style.webkitMaskImage = maskUrl;
+  photo.style.maskSize = '100% 100%';
+  photo.style.webkitMaskSize = '100% 100%';
+  const caption = document.createElement('div');
+  caption.className = 'card-pad';
+  caption.style.minHeight = '120px';
+  caption.innerHTML = `
+    <div class="kicker">C9 · Picture Mask & Mat</div>
+    <p class="card-body">Images use <code>rothkoMask(content, w, h)</code> (landing) or sit square and unrounded inside an <code>R2 Field</code> mat (app). Never rounded corners, never stroked frames.</p>
+    <div class="metric-line">mask seed: ${fieldSeed('rothko_field|figure|pub_901|4|')} · zero CSS filter · zero border-radius</div>
+  `;
+  mediaWrap.appendChild(photo);
+  mediaWrap.appendChild(caption);
+  stage.appendChild(mediaWrap);
+  toPaint.push({
+    el: caption,
+    opts: {
+      content: 'rothko_field|caption|pub_901|4|',
+      role: 'R2',
+      tier,
+      colors: { body: res.R2.hex, undercoat: res.projection.underWarm.hex, halo: res.projection.halo.hex, focus: res.accent.hex, t0Stroke },
+    },
+  });
+
+  // Paint all plates after layout
+  requestAnimationFrame(() => {
+    for (const item of toPaint) attachField(item.el, item.opts);
+  });
+}
+
+function renderTiersView(stage, res) {
+  const h = document.createElement('h2');
+  h.className = 'section-head';
+  h.textContent = `Progressive Complexity Compression (T0 → T3) · ${res.seed.name} (${res.seed.scheme}) · Identical Content, Seed, Role & Contrast`;
+  stage.appendChild(h);
+
+  const grid = document.createElement('div');
+  grid.className = 'tier-compare-grid';
+  const tiers = [
+    { id: 'T0', label: 'T0 · E-Ink / SSR / Forced-Colors', desc: '1 opaque content-addressed body coat (2× step). Zero alpha haze, zero motion. Still not a plain rect.' },
+    { id: 'T1', label: 'T1 · Low Power / Reduced Motion', desc: '4 coats (1 undercoat, 1 rim, 1 body, 1 scumble; 1.4× step). 3× fewer SVG commands, instant transitions.' },
+    { id: 'T2', label: 'T2 · Canonical Vector (Baseline)', desc: 'Full 13-coat SVG path stack (4 proj + 4 rim + 1 body + 4 scumble). Zero GPU context, 0 rAF when idle.' },
+    { id: 'T3', label: 'T3 · Full GPU / Optical Pigment', desc: 'T2 geometry + world-space analytical grain (<=2.5% L) + digest micro-morph on update. 0 rAF when idle.' },
+  ];
+  const toPaint = [];
+  for (const t of tiers) {
+    const r2El = document.createElement('article');
+    r2El.className = 'card-pad';
+    r2El.innerHTML = `
+      <div>
+        <div class="kicker">${t.label}</div>
+        <h3 class="card-title">R2 · Story Field</h3>
+      </div>
+      <p class="card-body">${t.desc}</p>
+      <div class="metric-line" data-coat-info>seed ${fieldSeed('rothko_field|story|pub_901|4|')} · ${fmtMetrics(res.fg.rgb01, res.R2.rgb01)}</div>
+    `;
+    grid.appendChild(r2El);
+    toPaint.push({
+      el: r2El,
+      opts: {
+        content: 'rothko_field|story|pub_901|4|',
+        role: 'R2',
+        tier: t.id,
+        colors: { body: res.R2.hex, undercoat: res.projection.underCool.hex, halo: res.projection.halo.hex, focus: res.accent.hex },
+      },
+    });
+  }
+  for (const t of tiers) {
+    const r3El = document.createElement('article');
+    r3El.className = 'card-pad';
+    r3El.style.minHeight = '106px';
+    r3El.innerHTML = `
+      <div class="kicker">R3 · Float (${t.id})</div>
+      <p class="card-body">Elevated sheet with 1.35× projection reach and deeper warm underpainting.</p>
+      <div class="metric-line">${res.R3.hex} · ${fmtMetrics(res.fg.rgb01, res.R3.rgb01)}</div>
+    `;
+    grid.appendChild(r3El);
+    toPaint.push({
+      el: r3El,
+      opts: {
+        content: 'rothko_field|sheet|launcher-menu|1|',
+        role: 'R3',
+        tier: t.id,
+        colors: { body: res.R3.hex, undercoat: res.projection.deepWarm.hex, halo: res.projection.haloFloat.hex, focus: res.accent.hex },
+      },
+    });
+  }
+  for (const t of tiers) {
+    const r4El = document.createElement('div');
+    r4El.className = 'card-pad accent-card';
+    r4El.style.minHeight = '64px';
+    r4El.style.padding = '14px 18px';
+    r4El.innerHTML = `<div class="card-title" style="font-size:15px">R4 · Compose (${t.id})</div>`;
+    grid.appendChild(r4El);
+    toPaint.push({
+      el: r4El,
+      opts: {
+        content: 'rothko_field|cta|compose||',
+        role: 'R4',
+        tier: t.id,
+        colors: { body: res.R4.hex, undercoat: res.projection.deepCool.hex, halo: res.R4.hex, focus: res.accent.hex },
+      },
+    });
+  }
+  stage.appendChild(grid);
+  paintT3Medium(res.isLight);
+  requestAnimationFrame(() => {
+    for (const item of toPaint) {
+      const built = attachField(item.el, item.opts);
+      const info = item.el.querySelector('[data-coat-info]');
+      if (info) info.textContent = `${built.coatCount} coat(s) · bleed ${built.bleed}px · ${info.textContent}`;
+    }
+  });
+}
+
+function renderThemesMatrix(stage, tier) {
+  const h = document.createElement('h2');
+  h.className = 'section-head';
+  h.textContent = `Every Bundled Choir Colorway (Light & Dark + Custom E-Ink) · Tier ${tier} · Computed Roles & Dual Contrast`;
+  stage.appendChild(h);
+
+  const matrix = document.createElement('div');
+  matrix.className = 'theme-matrix';
+  const toPaint = [];
+
+  // Show 12 diverse colorways covering all 9 bundled themes (light + dark) + web + custom
+  const pickIdx = [0, 1, 2, 3, 4, 6, 7, 9, 11, 12, 13, 14];
+  for (const idx of pickIdx) {
+    const th = THEMES[idx];
+    const r = resolveTheme(th);
+    const box = document.createElement('section');
+    box.className = 'theme-specimen';
+    box.style.background = r.R0.hex;
+    box.style.color = r.fg.hex;
+    const minW = Math.min(...[r.R0, r.R1, r.R2, r.R3].map((c) => contrastRatio(r.fg.rgb01, c.rgb01))).toFixed(1);
+    const minA = Math.min(...[r.R0, r.R1, r.R2, r.R3].map((c) => Math.abs(apcaContrast(r.fg.rgb01, c.rgb01)))).toFixed(0);
+    box.innerHTML = `
+      <div class="specimen-head">
+        <h3 class="specimen-name">${th.name}</h3>
+        <span class="specimen-scheme" style="color:${r.muted.hex}">${th.scheme} · fg ≥ ${minW}:1 / ${minA}Lc</span>
+      </div>
+      <div class="specimen-roles"></div>
+    `;
+    const rWrap = box.querySelector('.specimen-roles');
+    const tr = resolveTransclusion('reuters.com', 'Rate decision', r);
+    const minis = [
+      { role: 'R1', label: 'R1 Well', col: r.R1, text: r.fg.hex, under: r.projection.underCool.hex, halo: r.projection.halo.hex, c: `rothko_field|well|${th.id}|1|` },
+      { role: 'R2', label: 'R2 Field', col: r.R2, text: r.fg.hex, under: r.projection.underWarm.hex, halo: r.projection.halo.hex, c: `rothko_field|card|${th.id}|1|` },
+      { role: 'R3', label: 'R3 Float', col: r.R3, text: r.fg.hex, under: r.projection.deepWarm.hex, halo: r.projection.haloFloat.hex, c: `rothko_field|float|${th.id}|1|` },
+      { role: 'R4', label: 'R4 Accent', col: r.R4, text: r.onAccent.hex, under: r.projection.deepCool.hex, halo: r.R4.hex, c: `rothko_field|cta|${th.id}|1|` },
+    ];
+    for (const m of minis) {
+      const el = document.createElement('div');
+      el.className = 'mini-field';
+      el.style.color = m.text;
+      el.innerHTML = `<span class="mini-label">${m.label}</span><span class="mini-hex">${m.col.hex}</span>`;
+      rWrap.appendChild(el);
+      toPaint.push({ el, opts: { content: m.c, role: m.role, tier, colors: { body: m.col.hex, undercoat: m.under, halo: m.halo, focus: r.accent.hex } } });
+    }
+    const r5 = document.createElement('div');
+    r5.className = 'mini-field';
+    r5.style.gridColumn = '1 / -1';
+    r5.style.minHeight = '48px';
+    r5.style.color = r.fg.hex;
+    r5.innerHTML = `<span class="mini-label">R5 Transclusion · ${tr.family}</span><span class="mini-hex">${tr.gamut.body.hex} · ${fmtMetrics(r.fg.rgb01, tr.gamut.body.rgb01)}</span>`;
+    rWrap.appendChild(r5);
+    toPaint.push({ el: r5, opts: { content: 'Rate decision', identity: 'reuters.com', role: 'R5', tier, colors: { body: tr.gamut.body.hex, undercoat: tr.gamut.undercoat.hex, halo: tr.gamut.halo.hex, focus: r.accent.hex } } });
+
+    matrix.appendChild(box);
+  }
+  stage.appendChild(matrix);
+  requestAnimationFrame(() => {
+    for (const item of toPaint) attachField(item.el, item.opts);
+  });
+}
+
+function render() {
+  const res = resolveTheme(THEMES[state.themeIdx]);
+  applyRootVars(res);
+  document.getElementById('theme-ctrl').style.display = state.view === 'themes' ? 'none' : 'flex';
+  document.getElementById('tier-ctrl').style.display = state.view === 'tiers' ? 'none' : 'flex';
+  document.querySelectorAll('#view-choices button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
+  document.querySelectorAll('#tier-choices button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tier === state.tier)));
+
+  const stage = document.getElementById('stage');
+  stage.innerHTML = '';
+  if (state.view === 'single') renderSingleView(stage, res, state.tier);
+  else if (state.view === 'tiers') renderTiersView(stage, res);
+  else renderThemesMatrix(stage, state.tier);
+}
+
+themeSelect.addEventListener('change', (e) => { state.themeIdx = Number(e.target.value); render(); });
+document.querySelectorAll('#view-choices button').forEach((b) => b.addEventListener('click', () => { state.view = b.dataset.view; render(); }));
+document.querySelectorAll('#tier-choices button').forEach((b) => b.addEventListener('click', () => { state.tier = b.dataset.tier; render(); }));
+window.addEventListener('resize', () => render());
+
+render();
+</script>
+</body>
+</html>
