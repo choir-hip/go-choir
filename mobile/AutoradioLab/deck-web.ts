@@ -23,8 +23,8 @@ export type SpeechPlayer = {
   stop(): void;
   report(): MesmReport;
   progress(): MesmProgress;
-  /** Drop a voice whose load never answered. */
-  forget?(): void;
+  /** The voice's load missed its deadline: kept once, dropped the second time. */
+  loadWasLate?(): void;
   setSpeed?(speed: number): void;
 };
 
@@ -372,7 +372,7 @@ class WebDeckImpl implements WebDeck {
     this.why = 'starting';
     if (cur.waited < NO_SOUND_MS) return;
     const loading = player.report().playback === 'loading';
-    if (loading) player.forget?.();
+    if (loading) player.loadWasLate?.();
     const reason = loading ? 'The voice did not arrive in time.' : p.heard ? 'The sound stopped and did not come back.' : 'No sound came out of the browser.';
     this.endCurrent('failed', { rendered: p.heard, reason }, true);
   }

@@ -30,7 +30,15 @@ The defect above matches the report's symptom: a slow or failed voice looked
 like silent playback. Fixed in shared code (see the change entry of the same
 date).
 
+Found in review and fixed before landing: the first item's reason was hidden
+behind the next item's "Starting" for another minute; a slow voice was dropped at
+60 s, so each try began from nothing; a speed change while the last audible words
+played out failed the item.
+
 ## Remaining error
+
+A voice that takes more than 120 s to load is dropped and begins again, so a
+link slower than about 50 KB/s still never plays.
 
 **Silence on a real Android phone is still unexplained.** Nothing here shows the
 phone was waiting on a voice. A web page cannot see media volume at zero or a

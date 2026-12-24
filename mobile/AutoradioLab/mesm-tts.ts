@@ -242,7 +242,7 @@ function channelYield(): Promise<void> {
 export class MesmTtsPlayer {
   private token = 0;
   private turn: Turn | null = null;
-  private held: { id: string; engine: Promise<MesmEngine> } | null = null;
+  private held: { id: string; engine: Promise<MesmEngine>; late: number } | null = null;
   private availability: MesmAvailability = 'unavailable';
   private message = '';
   private speed = 1;
@@ -272,8 +272,8 @@ export class MesmTtsPlayer {
     const at = t.total > 0 ? ((t.before[p.sentence] ?? 0) + p.fraction * (t.lengths[p.sentence] ?? 0)) / t.total : 0;
     return { heard: p.audible, samples: p.samples, at: Math.min(1, Math.max(0, at)) };
   }
-  /** Drop the held voice, so the next play loads it again: for a load that never answered. */
-  forget(): void { this.held = null; }
+  /** The load missed its deadline. A slow load is kept once, so the next play goes on waiting for it and not from nothing; one that is late twice is dropped and loaded again. */
+  loadWasLate(): void { if (this.held && ++this.held.late >= 2) this.held = null; }
   pause(): void { if (this.turn) { this.turn.paused = true; try { this.turn.out.pause(); } catch { /* the device is gone */ } } }
   resume(): void { if (this.turn) { this.turn.paused = false; try { this.turn.out.resume(); } catch { /* the device is gone */ } } }
   stop(): void {
@@ -315,11 +315,13 @@ export class MesmTtsPlayer {
       } finally { clearTimer(timer); }
     };
     const deadline = this.seams.deadlineMs ?? 60_000;
+    let loading = true;
     try {
       let loaded = await wait(this.engine(v), deadline);
       while (loaded === RETUNE) { armRetune(t); loaded = await wait(this.engine(v), deadline); }   // nothing is queued yet
       if (loaded === CANCELLED) return 'cancelled';
       const engine = loaded;
+      loading = false;
       this.availability = 'ready'; this.message = '';
       const audio = (raw: Float32Array, n: number): Float32Array => joinSentence(raw, n, n === sentences.length - 1, v);
       let applied = 0;                                         // the speed change the queued audio reflects
@@ -368,7 +370,11 @@ export class MesmTtsPlayer {
         if (raw === RETUNE || t.speedVersion !== applied) continue;
         if (firstLoud(raw) < 0) {
           if (hasWords(sentences[next]) && ++silent >= SILENT_RUN) {
-            if (sounded && (await wait(out.drain())) === CANCELLED) return 'cancelled';   // what did sound is heard out first
+            if (sounded) {                                     // what did sound is heard out first, at a new speed if one is chosen meanwhile
+              const drained = await wait(out.drain());
+              if (drained === CANCELLED) return 'cancelled';
+              if (drained === RETUNE) continue;
+            }
             throw new Error(NO_SOUND);
           }
           next += 1;
@@ -388,7 +394,7 @@ export class MesmTtsPlayer {
       }
     } catch (e) {
       if (t.token !== this.token) return 'cancelled';
-      this.held = null;                                        // load afresh next time
+      if (loading) this.loadWasLate(); else this.held = null;  // a load that failed has dropped itself; a broken voice is loaded afresh next time
       return this.failed(e);
     } finally {
       if (this.turn === t) { if (this.last.at < 1) this.last = this.read(t); this.turn = null; try { out.stop(); } catch { /* already closed */ } }
@@ -405,7 +411,7 @@ export class MesmTtsPlayer {
   private engine(v: Voice): Promise<MesmEngine> {
     if (this.held?.id === v.id) return this.held.engine;
     const engine = Promise.resolve().then(() => this.seams.load(v));
-    const held = { id: v.id, engine };
+    const held = { id: v.id, engine, late: 0 };
     this.held = held;
     engine.catch(() => { if (this.held === held) this.held = null; });
     return engine;
