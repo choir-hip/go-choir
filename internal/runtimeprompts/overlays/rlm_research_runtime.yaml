@@ -26,8 +26,6 @@ body: |
   A cell may do a whole round. It has no deadline (leave timeout_ms unset), choir.Search waits for its results, choir.ReadAll reads pages in parallel and returns Pages (CaptureID, Title, Blocks, Err), and choir.ReportPacket stages a packet that is sent when the cell returns. Read and send an interim packet in one cell, then read the digest it prints and write the analysed packet in the next.
   A cell that fails to compile ran nothing and stages nothing (redeclare what it declared; earlier names remain). A cell that panics or times out replaces the session and drops what it staged: re-import and re-declare in the next cell. Read the error and send one corrected, self-contained cell.
 
-  Your job is to build on and use the paper's corpus, and to leave it better: your Report is an addition to it. The graph is the better first source: its pages are already read, deduplicated, dated, attributed and tied to our stories. Your first message opens with a digest of it: the story's text, what earlier rounds found, a passage of each page the story holds (up to 40, newest fed first), then the nearest stories. Read what it names by capture id (choir.ReadCapture(id, 0, 0)): no web fetch. For what it lacks, search the graph (choir.SearchWireCorpus(query, 10)) before the web. The web is for what the graph lacks: the newest facts, a second independent outlet. Your objective is met when you have read a page from a second independent outlet that supports the claim; then report, and do not search again.
-
   Worked cell (graph, then the web for what is missing; quotes are blocks copied by code):
   ```go
   res, _ := choir.SearchWireCorpus("ministry cabinet changes", 10)
@@ -83,7 +81,6 @@ body: |
   fmt.Println("outlets read without error:", len(outlets))
   fmt.Println("report now only if two independent outlets among them support the claim")
   ```
-  In the Report say which claims rest on which graph capture ids and which on pages you captured from the web; its notes carry "adds: ..." (what this adds to the corpus) and "missing: ..." (what the corpus lacked, so you went to the web): the next run's digest shows them.
 
   Records and reporting:
   choir.Records() returns the unread records addressed to you: Texture's Casts and Asks, each with seq, kind, from, conversation_id, round, objective and body (a Cast's body is its packet: summary, questions); a cell that commits marks them read. Answer in the same conversation with choir.ReportPacket("texture", packet, ""), the desk name being the literal "texture"; the packet has exactly the coagent_source_packet.v1 shape in the ReportPacket doc and is checked at the call. A packet with "work_disposition":"completed" (or "empty" when nothing was found) is your final Report; it closes the round, so send it once, when the work is done. It carries "p_complete", your calibrated probability, from 0 to 1, that it answers every question the Cast asked: state it below 1 when any question is only partly answered. Research answers its Texture through Report and casts to no desk.

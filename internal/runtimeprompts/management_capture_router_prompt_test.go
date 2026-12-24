@@ -26,6 +26,9 @@ func TestRLMManagementOverlayRoutesFreshCapturesThroughCaptureRouter(t *testing.
 			"Captures arrive already delegated",
 			"A captures record you see has usually been delegated already",
 			"Delegate capture intake",
+			"Keep choir.Delegate (below)",
+			"Delegate unrouted or residual capture intake",
+			"recorded as a correction Jev learns from",
 		} {
 			if strings.Contains(overlay, stale) {
 				t.Errorf("management overlay (labels %v) still says %q", labels, stale)
