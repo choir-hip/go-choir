@@ -899,7 +899,6 @@ func TestOpenCodeProviderUsesFrozenWireShapesAndSessionHeaders(t *testing.T) {
 		{name: "step-5-preview-free", path: "/chat/completions"},
 		{name: "muse-spark-1.3-contributor", path: "/responses"},
 		{name: "muse-spark-1.3-contributor-free", path: "/responses"},
-		{name: "subq-savant-1.4-free", path: "/responses"},
 		{name: "qwen3.7-max", path: "/messages"},
 	}
 	for _, tt := range tests {
@@ -1105,13 +1104,13 @@ func TestRequiredOutputBudgetIsTheModelsMaximum(t *testing.T) {
 	}
 }
 
-// N15 (owner ruling 2026-12-09): SubQ Savant 1.4 Free on opencode-go is served
-// on the Responses wire (the vendor's Go list: recommended_api responses), and
-// its tool_choice is "auto" or "none" only. This goes through Call and asserts
-// the JSON body that reaches the server: the path, and tool_choice for each
-// choice (a forced one never reaches it; the tool loop decides from the
-// response, see the toolregistry test); a model without that limit keeps it.
-func TestOpenCodeSubQSavantResponsesWireBodyAndToolChoice(t *testing.T) {
+// Retired 2026-12-24: opencode-go/subq-savant-1.4-free answers 410
+// ModelDeprecated and leaves the OpenCode wire switch, while active Responses
+// models keep standard tool_choice forwarding.
+func TestOpenCodeRetiredSubQSavantRefusedAndActiveResponsesKeepToolChoice(t *testing.T) {
+	if _, err := openCodeWireShapeForModel("subq-savant-1.4-free"); err == nil {
+		t.Fatal("retired subq-savant-1.4-free still accepted by openCodeWireShapeForModel")
+	}
 	var path string
 	var raw map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1123,38 +1122,23 @@ func TestOpenCodeSubQSavantResponsesWireBodyAndToolChoice(t *testing.T) {
 		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"model\":\"m\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n")
 	}))
 	defer server.Close()
-	p, err := NewOpenCodeProvider(OpenCodeConfig{APIKey: "test-key", BaseURL: server.URL, ModelID: "subq-savant-1.4-free"})
+	p, err := NewOpenCodeProvider(OpenCodeConfig{APIKey: "test-key", BaseURL: server.URL, ModelID: "muse-spark-1.3-contributor"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	p.httpClient = server.Client()
 	tools := []ToolDef{{Name: "t", Description: "d", InputSchema: map[string]any{"type": "object"}}}
-	for _, c := range []struct {
-		model, choice string
-		want          any
-	}{
-		{"subq-savant-1.4-free", "required", nil},
-		{"subq-savant-1.4-free", "function:t", nil},
-		{"subq-savant-1.4-free", "any", nil},
-		{"subq-savant-1.4-free", "", nil},
-		{"subq-savant-1.4-free", "auto", "auto"},
-		{"subq-savant-1.4-free", "none", "none"},
-		{"subq-savant-1.4-free", " Auto ", "auto"},
-		// A model without that limit keeps a forced choice, as before.
-		{"muse-spark-1.3-contributor", "required", "required"},
-	} {
-		if _, err := p.Call(context.Background(), LLMRequest{Model: c.model, ConversationID: "run-subq", Tools: tools, ToolChoice: c.choice,
-			Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "x"}}}}}); err != nil {
-			t.Fatalf("%s %q: %v", c.model, c.choice, err)
-		}
-		if path != "/responses" {
-			t.Fatalf("%s: path %q", c.model, path)
-		}
-		if got := raw["tool_choice"]; got != c.want {
-			t.Fatalf("%s choice %q: tool_choice = %v, want %v", c.model, c.choice, got, c.want)
-		}
-		if raw["tools"] == nil {
-			t.Fatalf("%s: tools dropped", c.model)
-		}
+	if _, err := p.Call(context.Background(), LLMRequest{Model: "muse-spark-1.3-contributor", ConversationID: "run-muse", Tools: tools, ToolChoice: "required",
+		Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "x"}}}}}); err != nil {
+		t.Fatalf("muse-spark-1.3-contributor: %v", err)
+	}
+	if path != "/responses" {
+		t.Fatalf("path %q, want /responses", path)
+	}
+	if got := raw["tool_choice"]; got != "required" {
+		t.Fatalf("tool_choice = %v, want required", got)
+	}
+	if raw["tools"] == nil {
+		t.Fatal("tools dropped")
 	}
 }

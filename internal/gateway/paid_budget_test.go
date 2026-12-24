@@ -283,6 +283,10 @@ func TestPaidSpendPricesFreeRequestsByTheAskedIDNotTheServedID(t *testing.T) {
 	}{
 		{"openrouter", "~recursive/flint-latest:free", "recursive/flint-v1.1", 0},
 		{"openrouter", "~recursive/flint-latest:free", "recursive/flint-v1.1:free", 0},
+		{"openrouter", "prime-intellect/intellect-4:free", "prime-intellect/intellect-4-20261218", 0},
+		{"openrouter", "prime-intellect/intellect-4:free", "prime-intellect/intellect-4", 0},
+		{"openrouter", "prime-intellect/intellect-4:free", "prime-intellect/intellect-4:free", 0},
+		{"openrouter", "prime-intellect/intellect-4", "prime-intellect/intellect-4-20261218", 1}, // paid: not the free row
 		{"openrouter", "meta/muse-ember-1.1:free", "meta/muse-ember-1.1", 0},
 		{"openrouter", "meta/muse-ember-1.1:free", "meta/muse-ember-1.1:free", 0},
 		{"opencode-go", "subq-savant-1.4-free", "subq-savant-1.4", 0},

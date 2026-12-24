@@ -459,6 +459,33 @@ func TestOpenRouterOwnerModelsRequestBody(t *testing.T) {
 			}
 		}
 	}
+	// prime-intellect/intellect-4:free (and its canonical slug variants) supports
+	// tool_choice and mandatory reasoning with supported_efforts [max, high, low]
+	// (default max), per OpenRouter /api/v1/models (2026-12-24).
+	for _, m := range []string{
+		"prime-intellect/intellect-4:free",
+		"prime-intellect/intellect-4",
+		"prime-intellect/intellect-4-20261218",
+		"prime-intellect/intellect-4-20261218:free",
+	} {
+		for in, wantEff := range map[string]string{
+			"":        "",
+			"none":    "low",
+			"off":     "low",
+			"minimal": "low",
+			"low":     "low",
+			"medium":  "high",
+			"high":    "high",
+			"xhigh":   "max",
+			"max":     "max",
+			"turbo":   "",
+		} {
+			cases = append(cases, struct {
+				model, choice, effort string
+				want                  want
+			}{m, "required", in, want{"required", true, wantEff}})
+		}
+	}
 	for _, c := range cases {
 		_, err := p.Call(context.Background(), LLMRequest{Model: c.model, Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "x"}}}}, Tools: tools, ToolChoice: c.choice, ReasoningEffort: c.effort})
 		if err != nil {

@@ -176,6 +176,9 @@ func TestOwnerModelsPriced(t *testing.T) {
 func TestServedPricingModel(t *testing.T) {
 	for _, c := range []struct{ provider, requested, served, want string }{
 		{"openrouter", "~recursive/flint-latest:free", "recursive/flint-v1.1", "~recursive/flint-latest:free"},
+		{"openrouter", "prime-intellect/intellect-4:free", "prime-intellect/intellect-4-20261218", "prime-intellect/intellect-4:free"},
+		{"openrouter", "prime-intellect/intellect-4:free", "prime-intellect/intellect-4", "prime-intellect/intellect-4:free"},
+		{"openrouter", "prime-intellect/intellect-4", "prime-intellect/intellect-4-20261218", "prime-intellect/intellect-4-20261218"},
 		{"openrouter", "meta/muse-ember-1.1:free", "meta/muse-ember-1.1", "meta/muse-ember-1.1:free"},
 		{"opencode-go", "subq-savant-1.4-free", "subq-savant-1.4", "subq-savant-1.4-free"},
 		// A paid request keeps the served id, so a paid Muse is not the free row.
@@ -192,11 +195,25 @@ func TestServedPricingModel(t *testing.T) {
 	}
 }
 
-// SubQ Savant 1.4 Free on opencode-go: listed at price 0 (vendor's Go list,
-// 2026-12-09), free "for a limited time" with no end date.
-func TestSubQSavantFreeIsPricedAtZero(t *testing.T) {
+// SubQ Savant 1.4 Free on opencode-go (retired 2026-12-24): zero-rate row stays
+// so historical calls still price at $0. INTELLECT-4 Free on OpenRouter
+// (added 2026-12-24): listed at price 0/0 while paid prime-intellect/intellect-4
+// does not match the :free zero row.
+func TestSubQSavantAndIntellect4FreeArePricedAtZero(t *testing.T) {
 	got := EstimateProviderCallWithCache("opencode-go", "subq-savant-1.4-free", 1_000_000, 500_000, 1_000_000)
 	if !got.Found || got.USD != 0 || got.Provider != "opencode-go" {
 		t.Fatalf("subq = %+v", got)
+	}
+	intellect := EstimateProviderCallWithCache("openrouter", "prime-intellect/intellect-4:free", 1_000_000, 500_000, 1_000_000)
+	if !intellect.Found || intellect.USD != 0 || intellect.Provider != "openrouter" {
+		t.Fatalf("intellect-4:free = %+v", intellect)
+	}
+	paid := EstimateProviderCallWithCache("openrouter", "prime-intellect/intellect-4", 1_000_000, 0, 1_000_000)
+	if paid.Found {
+		t.Fatalf("paid prime-intellect/intellect-4 matched free row: %+v", paid)
+	}
+	canonical := EstimateProviderCallWithCache("openrouter", "prime-intellect/intellect-4-20261218", 1_000_000, 0, 1_000_000)
+	if canonical.Found {
+		t.Fatalf("paid prime-intellect/intellect-4-20261218 matched free row: %+v", canonical)
 	}
 }

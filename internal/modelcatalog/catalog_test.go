@@ -311,12 +311,13 @@ func TestAutoradioPool(t *testing.T) {
 	}
 }
 
-// N15 (owner 2026-12-09): the catalogue carries the owner's models, each
-// from the vendor's public listing fetched 2026-12-09. Ways it could fail: an
-// id is absent or spelt differently from the vendor's; a window or output
-// figure is the guess instead of the listing; flint-latest (text only) may
-// receive an image; a retired free slug comes back (meta/muse-ember-1.1:free
-// answered 404 on 2026-12-17; flint-v1.0 removed 2026-12-10).
+// N15 (owner 2026-12-09, updated 2026-12-24): the catalogue carries the
+// owner's models, each from the vendor's public listing. Ways it could fail:
+// an id is absent or spelt differently from the vendor's; a window or output
+// figure is a guess instead of the listing; a text-only model (flint-latest,
+// intellect-4:free) may receive an image; a retired free slug comes back
+// (meta/muse-ember-1.1:free answered 404 on 2026-12-17; flint-v1.0 removed
+// 2026-12-10; subq-savant-1.4-free answered 410 ModelDeprecated on 2026-12-23).
 func TestOwnerModelsCatalogued(t *testing.T) {
 	cases := []struct {
 		provider, id string
@@ -324,6 +325,7 @@ func TestOwnerModelsCatalogued(t *testing.T) {
 		image        bool
 	}{
 		{"openrouter", "~recursive/flint-latest:free", 262144, 235929, false},
+		{"openrouter", "prime-intellect/intellect-4:free", 1048576, 131072, false},
 		{"synthetic", "hf:thinkingmachines/Inkling-2-Mini", 1000000, 65536, true},
 	}
 	for _, c := range cases {
@@ -340,27 +342,18 @@ func TestOwnerModelsCatalogued(t *testing.T) {
 	}
 	// flint-v1.0:free answered 404 on OpenRouter from 2026-12-09 and was
 	// removed on 2026-12-10 (owner); meta/muse-ember-1.1:free answered 404
-	// "unavailable for free" on 2026-12-17 and was removed that day.
-	for _, dead := range [][2]string{{"openrouter", "recursive/flint-v1.0:free"}, {"openrouter", "meta/muse-ember-1.1:free"}} {
+	// "unavailable for free" on 2026-12-17 and was removed that day;
+	// opencode-go/subq-savant-1.4-free answered 410 ModelDeprecated on
+	// 2026-12-23 and was replaced by prime-intellect/intellect-4:free (owner 2026-12-24).
+	for _, dead := range [][2]string{
+		{"openrouter", "recursive/flint-v1.0:free"},
+		{"openrouter", "meta/muse-ember-1.1:free"},
+		{"opencode-go", "subq-savant-1.4-free"},
+		{"opencode-go", "beam-free"},
+	} {
 		if _, ok := Lookup(dead[0], dead[1]); ok {
 			t.Fatalf("%s/%s is catalogued again", dead[0], dead[1])
 		}
-	}
-}
-
-// Owner ruling 2026-12-09 ("add subq as well; accept account risk"): SubQ
-// Savant 1.4 Free on the OpenCode Go route, from the vendor's public Go models
-// list (GET, no key) that day. beam-free answered 410 and was removed on 2026-12-10.
-func TestSubQSavantCataloguedOnOpenCodeGo(t *testing.T) {
-	info, ok := Lookup("opencode-go", "subq-savant-1.4-free")
-	if !ok {
-		t.Fatal("subq-savant-1.4-free not catalogued")
-	}
-	if info.ContextWindowTokens != 4194304 || info.MaxOutputTokens != 4194304 || !SupportsImage(info.ID) {
-		t.Fatalf("subq = %+v", info)
-	}
-	if _, ok := Lookup("opencode-go", "beam-free"); ok {
-		t.Fatal("beam-free is catalogued again")
 	}
 	if _, ok := Lookup("opencode-go", "iceman-contributor-free"); !ok {
 		t.Fatal("iceman dropped")

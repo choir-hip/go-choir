@@ -152,8 +152,9 @@ var pricingTable = []ModelPricing{
 	// unknown; a 429 fails the thread over to the next pool member.
 	{Provider: "opencode-go", Model: "iceman-contributor-free", InputPerMillion: 0, OutputPerMillion: 0},
 	{Provider: "opencode-go", Model: "beam-free", InputPerMillion: 0, OutputPerMillion: 0},
-	// SubQ Savant 1.4 Free: listed at price 0, cache read 0 (vendor's public
-	// Go models list, 2026-12-09); free for a limited time, no end date.
+	// SubQ Savant 1.4 Free: retired from the catalogue on 2026-12-24 (410
+	// ModelDeprecated); its zero-rate row stays so historical calls still
+	// price at $0.
 	{Provider: "opencode-go", Model: "subq-savant-1.4-free", InputPerMillion: 0, OutputPerMillion: 0},
 	// Devin SWE models: the two rows below are kept only so past calls still
 	// price at zero. Devin was removed as a provider on 2026-12-10 (owner;
@@ -182,6 +183,12 @@ var pricingTable = []ModelPricing{
 	// for a path that has only the served id (the cost ledger), where a paid
 	// direct flint-v1.1 request, if one exists, would also read as free.
 	{Provider: "openrouter", Model: "flint-v1.1", InputPerMillion: 0, OutputPerMillion: 0},
+	// Prime Intellect INTELLECT-4 (free) on OpenRouter (owner 2026-12-24),
+	// listing price 0/0. Paid prime-intellect/intellect-4 and its dated
+	// canonical slug prime-intellect/intellect-4-20261218 lack the ":free"
+	// suffix and do not match this row; ServedPricingModel prices a free
+	// request by the requested ":free" id.
+	{Provider: "openrouter", Model: "intellect-4:free", InputPerMillion: 0, OutputPerMillion: 0},
 }
 
 // ServedPricingModel is the model id a finished call is priced by. A request

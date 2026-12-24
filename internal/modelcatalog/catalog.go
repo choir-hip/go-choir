@@ -62,16 +62,17 @@ const (
 func TextOnlyModels() map[string]string {
 	const unverified = "UNVERIFIED: no doc or code confirms image input through OpenCode for this model"
 	return map[string]string{
-		"glm-5.3-flash":                   unverified,
-		"muse-spark-1.3-contributor":      unverified,
-		"muse-spark-1.3-contributor-free": unverified,
-		"hy3":                             unverified,
-		"qwen3.7-max":                     unverified,
-		"cat-jam-free":                    unverified,
-		"longcat-2.5-preview-free":        unverified,
-		"step-5-preview-free":             unverified,
-		"iceman-contributor-free":         unverified,
-		"~recursive/flint-latest:free":    "text-only: the OpenRouter listing gives text input only (2026-12-09)",
+		"glm-5.3-flash":                    unverified,
+		"muse-spark-1.3-contributor":       unverified,
+		"muse-spark-1.3-contributor-free":  unverified,
+		"hy3":                              unverified,
+		"qwen3.7-max":                      unverified,
+		"cat-jam-free":                     unverified,
+		"longcat-2.5-preview-free":         unverified,
+		"step-5-preview-free":              unverified,
+		"iceman-contributor-free":          unverified,
+		"~recursive/flint-latest:free":     "text-only: the OpenRouter listing gives text input only (2026-12-09)",
+		"prime-intellect/intellect-4:free": "text-only: the OpenRouter listing gives text input only (2026-12-24)",
 	}
 }
 
@@ -233,25 +234,11 @@ func SupportedModels() []ModelInfo {
 			ContextWindowTokens: 262144,
 		},
 
-		// SubQ Savant 1.4 Free on opencode-go (owner ruling 2026-12-09: "Keep
-		// using it in lead lane, and add subq as well; accept account risk;"),
-		// from the vendor's public Go models list (plain GET, no key) that
-		// day: id subq-savant-1.4-free, 4194304-token window and 4194304
-		// output, text, PNG, JPEG, WebP and PDF input, tools, reasoning
-		// efforts low, high, max (default high), structured output, implicit
-		// cache, tool choice auto and none only, recommended API responses,
-		// status beta, price 0 (free "for a limited time", no end date), Go
-		// training false. Served on the Responses wire with no forced tool
-		// choice (provider.go). UNPROVED by a call. The risk the owner
-		// accepted is in docs/changes/2026-12-09-the-catalogue-knows-the-
-		// owners-models.md.
-		{
-			ID:                  "subq-savant-1.4-free",
-			DisplayName:         "SubQ Savant 1.4 Free (OpenCode Go)",
-			Provider:            "opencode-go",
-			MaxOutputTokens:     4194304,
-			ContextWindowTokens: 4194304,
-		},
+		// opencode-go/subq-savant-1.4-free was catalogued from 2026-12-09 until
+		// 2026-12-24, when OpenCode Go answered 410 ModelDeprecated ("Model
+		// subq-savant-1.4-free has been deprecated. Use subq-savant-1.5
+		// instead."). Removed from the catalogue and the OpenCode wire switch
+		// (owner 2026-12-24: replace with prime-intellect/intellect-4:free).
 
 		// Synthetic (synthetic.new), probed 2026-10-22 before any traffic:
 		// the window is 524288 tokens (512 Ki, prompt plus completion; a
@@ -347,6 +334,20 @@ func SupportedModels() []ModelInfo {
 			Provider:            "openrouter",
 			MaxOutputTokens:     235929,
 			ContextWindowTokens: 262144,
+		},
+		// Prime Intellect INTELLECT-4 (free) on OpenRouter (owner 2026-12-24:
+		// replace retired opencode-go/subq-savant-1.4-free). Public
+		// /api/v1/models and /endpoints listing (2026-12-24): canonical_slug
+		// prime-intellect/intellect-4-20261218, 1048576-token window, 131072
+		// max completion, text-only input, tools and tool_choice supported,
+		// reasoning mandatory with supported_efforts [max, high, low] (default
+		// max; mapped in internal/provider/openrouter.go), price 0/0.
+		{
+			ID:                  "prime-intellect/intellect-4:free",
+			DisplayName:         "INTELLECT-4 (OpenRouter free)",
+			Provider:            "openrouter",
+			MaxOutputTokens:     131072,
+			ContextWindowTokens: 1048576,
 		},
 
 		// No DeepSeek through OpenRouter (owner, 2026-11-04: "only use Jev

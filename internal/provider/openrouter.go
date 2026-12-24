@@ -211,6 +211,20 @@ func openRouterIsFlint(model string) bool {
 	return false
 }
 
+// openRouterIsIntellect4 is Prime Intellect's INTELLECT-4 on OpenRouter
+// (free slug and canonical slug variants). Its listing (2026-12-24) makes
+// reasoning mandatory with supported_efforts [max, high, low] and default max.
+func openRouterIsIntellect4(model string) bool {
+	switch strings.ToLower(strings.TrimSpace(model)) {
+	case "prime-intellect/intellect-4:free",
+		"prime-intellect/intellect-4",
+		"prime-intellect/intellect-4-20261218",
+		"prime-intellect/intellect-4-20261218:free":
+		return true
+	}
+	return false
+}
+
 // openRouterRateLimitIsQuota reports whether an OpenRouter 429 is a spent
 // allowance: the shared quota markers, or OpenRouter's daily free-model cap
 // (code "free-models-per-day"). Its per-minute cap ("free-models-per-min")
@@ -255,7 +269,7 @@ func openRouterReasoningEffort(model, effort string) string {
 		return ""
 	}
 	e := strings.ToLower(strings.TrimSpace(effort))
-	if strings.HasPrefix(strings.ToLower(model), "deepseek/") {
+	if strings.HasPrefix(strings.ToLower(model), "deepseek/") || openRouterIsIntellect4(model) {
 		switch e {
 		case "low", "high", "max":
 			return e

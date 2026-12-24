@@ -22,8 +22,8 @@ import (
 
 var ownerModels = []string{
 	"openrouter/~recursive/flint-latest:free",
+	"openrouter/prime-intellect/intellect-4:free",
 	"synthetic/hf:thinkingmachines/Inkling-2-Mini",
-	"opencode-go/subq-savant-1.4-free",
 }
 
 func TestPolicyCanNameTheOwnersModelsAsPoolMembersAndPins(t *testing.T) {
@@ -48,8 +48,11 @@ func TestPolicyRefusesAMisspeltOwnerModel(t *testing.T) {
 	for _, member := range []string{
 		"openrouter/recursive/flint-latest:free",
 		"openrouter/~recursive/flint-latest",
+		"openrouter/prime-intellect/intellect-4",
+		"openrouter/prime-intellect/intellect-4-20261218:free",
 		"synthetic/hf:thinkingmachines/inkling-2-mini",
 		"synthetic/thinkingmachines/Inkling-2-Mini",
+		"opencode-go/subq-savant-1.4-free",
 		"opencode-go/subq-savant-1.4",
 	} {
 		provider, model, _ := strings.Cut(member, "/")

@@ -35,7 +35,7 @@ that day are the sources.
   Terms (Aug 31, 2026) 5.1 allow use "to the extent you incorporate the Service
   into your own products"; automated use and resale are not addressed.
 
-## The catalogued owner models (public list, 2026-12-09; Muse Ember free retired 2026-12-17)
+## The catalogued owner models (public list, 2026-12-09; Muse Ember free retired 2026-12-17; INTELLECT-4 free added 2026-12-24)
 
 - `meta/muse-ember-1.1:free` was catalogued from 2026-12-09 until 2026-12-17,
   when OpenRouter answered it HTTP 404 "This model is unavailable for free.
@@ -53,6 +53,20 @@ that day are the sources.
   resolved id `recursive/flint-v1.1`, with or without `:free`, and the same
   request rules apply to it. `recursive/flint-v1.0:free` is gone from
   the list and answers 404 on every call (495 of 495 in 7 days).
+- `prime-intellect/intellect-4:free` (owner 2026-12-24, replacing retired
+  `opencode-go/subq-savant-1.4-free`): OpenRouter public `/api/v1/models` and
+  `/api/v1/models/prime-intellect/intellect-4-20261218/endpoints` (fetched
+  2026-12-24): canonical slug `prime-intellect/intellect-4-20261218`,
+  1,048,576 context, 131,072 max completion tokens, text-only input (opted out
+  of image input in `TextOnlyModels`), `tools` and `tool_choice` supported,
+  reasoning mandatory with `supported_efforts: ["max", "high", "low"]` and
+  `default_effort: "max"` (`openRouterReasoningEffort` maps `none`/`minimal`/
+  `off`/`disabled`/`false` to `low`, `medium` to `high`, `xhigh` to `max`),
+  price 0/0 (paid `prime-intellect/intellect-4` lists $0.10/M in, $0.01/M cache
+  read, $0.40/M out and does not match the `:free` pricing row). Shares the
+  OpenRouter account's free-model daily allowance (`free-models-per-day`); a
+  429 quota refusal trips the model's circuit breaker immediately and fails
+  over to the next pool member (`chatgpt/gpt-6-luna`).
 - Synthetic `hf:thinkingmachines/Inkling-2-Mini`: public `GET /openai/v1/models`:
   always on, Beta, context_length 1,024,000 on the endpoint while the models page says "1000k"; we store the lower, 1,000,000, max output
   65,536, text and image in, tools, json_mode, structured_outputs, reasoning;
@@ -62,12 +76,11 @@ that day are the sources.
 
 ## OpenCode Go free models (owner ruling 2026-12-09, accepted risk)
 
-- `opencode-go/subq-savant-1.4-free`: the vendor's public Go models list
-  (plain GET, no key, 2026-12-09): 4,194,304 context and output, text, image
-  and PDF in, tools, efforts low, high, max, tool choice auto and none only,
-  Responses API, beta, price 0 ("free for a limited time", no end date), no
-  training, requests retained and may be reviewed. Served on the Responses
-  wire with no forced tool choice. UNPROVED by a call.
+- `opencode-go/subq-savant-1.4-free`: retired on 2026-12-24 after OpenCode Go
+  answered HTTP 410 `ModelDeprecated` ("Model subq-savant-1.4-free has been
+  deprecated. Use subq-savant-1.5 instead."). Removed from the catalogue and
+  the OpenCode wire switch (historical $0 pricing row kept); replaced in the
+  paper's free-lead spread by `openrouter/prime-intellect/intellect-4:free`.
 - `opencode-go/iceman-contributor-free`: free in exchange for permission to
   use prompts and completions to improve the model; listing 262,144 context,
   131,072 output.
