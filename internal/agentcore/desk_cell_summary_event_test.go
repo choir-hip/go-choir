@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -132,7 +133,7 @@ func TestDeskCellSummaryEventIsDurableBatchedTelemetry(t *testing.T) {
 	if ev.OwnerID != rec.OwnerID || ev.AgentID != rec.AgentID || ev.ChannelID != rec.ChannelID || ev.RunID != rec.RunID {
 		t.Fatalf("summary event identity = %+v, want the run's", ev)
 	}
-	if len(ev.Payload) > 320 {
+	if len(ev.Payload) > 512 {
 		t.Errorf("summary payload is %d bytes, want a compact one: %s", len(ev.Payload), ev.Payload)
 	}
 	for _, leak := range append(secrets, "undefinedSummarySymbol", "not-a-real-desk", "choir.Cast", "Println") {
@@ -144,7 +145,7 @@ func TestDeskCellSummaryEventIsDurableBatchedTelemetry(t *testing.T) {
 	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
 		t.Fatalf("payload: %v: %s", err, ev.Payload)
 	}
-	wantKeys := []string{"call_args_bytes", "cells", "compile", "desk", "ms", "ok", "out_bytes", "poisoned", "prose_chars", "reduce_refused", "retries", "role", "runtime", "timeout"}
+	wantKeys := []string{"call_args_bytes", "cells", "compile", "desk", "ms", "ok", "out_bytes", "poisoned", "prose_chars", "reasons", "reduce_refused", "retries", "role", "runtime", "timeout"}
 	var keys []string
 	for k := range payload {
 		keys = append(keys, k)
@@ -156,15 +157,19 @@ func TestDeskCellSummaryEventIsDurableBatchedTelemetry(t *testing.T) {
 	if payload["desk"] != agentprofile.Management || payload["role"] != agentprofile.Management {
 		t.Fatalf("payload desk/role = %v/%v", payload["desk"], payload["role"])
 	}
-	// Every other field is an integer.
+	// Every other field is an integer except the fixed reason counters.
 	for k, v := range payload {
-		if k == "desk" || k == "role" {
+		if k == "desk" || k == "role" || k == "reasons" {
 			continue
 		}
 		n, ok := v.(float64)
 		if !ok || n < 0 || n != float64(int64(n)) {
 			t.Fatalf("payload %s = %v, want a non-negative integer", k, v)
 		}
+	}
+	reasons, ok := payload["reasons"].(map[string]any)
+	if !ok || len(reasons) != 2 || reasons["undefined_name"] != float64(1) || reasons["address_not_allowed"] != float64(1) {
+		t.Fatalf("payload reasons = %v, want one undefined_name and one address_not_allowed", payload["reasons"])
 	}
 	for key, want := range map[string]float64{
 		"cells": 3, "ok": 1, "compile": 1, "runtime": 0, "timeout": 0,
@@ -204,7 +209,7 @@ func TestObservabilityServesDeskCells(t *testing.T) {
 	resp := httptest.NewRecorder()
 	(&APIHandler{rt: rt}).HandleGuestObservability(resp, req)
 	var obs struct {
-		DeskCells map[string]map[string]int64 `json:"desk_cells"`
+		DeskCells map[string]map[string]any `json:"desk_cells"`
 	}
 	if err := json.Unmarshal(resp.Body.Bytes(), &obs); err != nil {
 		t.Fatalf("observability = %d %v %s", resp.Code, err, resp.Body.String())
@@ -213,7 +218,7 @@ func TestObservabilityServesDeskCells(t *testing.T) {
 	if !ok {
 		t.Fatalf("desk_cells lacks %s: %s", agentprofile.Management, resp.Body.String())
 	}
-	wantKeys := []string{"call_args_bytes", "cells", "compile", "ok", "poisoned", "prose_chars", "reduce_refused", "retries", "runs_completed", "runs_with_failures", "runtime", "timeout", "total_ms", "total_out_bytes"}
+	wantKeys := []string{"call_args_bytes", "cells", "compile", "ok", "poisoned", "prose_chars", "reasons", "reduce_refused", "retries", "runs_completed", "runs_with_failures", "runtime", "timeout", "total_ms", "total_out_bytes"}
 	var keys []string
 	for k := range got {
 		keys = append(keys, k)
@@ -222,13 +227,17 @@ func TestObservabilityServesDeskCells(t *testing.T) {
 	if strings.Join(keys, ",") != strings.Join(wantKeys, ",") {
 		t.Fatalf("desk_cells keys = %v, want %v", keys, wantKeys)
 	}
-	for key, want := range map[string]int64{
+	for key, want := range map[string]float64{
 		"cells": 3, "ok": 1, "compile": 1, "reduce_refused": 1, "retries": 1,
 		"runs_completed": 1, "runs_with_failures": 1,
 	} {
 		if got[key] != want {
-			t.Errorf("desk_cells[%s] = %d, want %d", key, got[key], want)
+			t.Errorf("desk_cells[%s] = %v, want %v", key, got[key], want)
 		}
+	}
+	reasons, ok := got["reasons"].(map[string]any)
+	if !ok || reasons["undefined_name"] != float64(1) || reasons["address_not_allowed"] != float64(1) {
+		t.Errorf("desk_cells reasons = %v, want undefined_name=1 and address_not_allowed=1", got["reasons"])
 	}
 	for _, leak := range secrets {
 		if strings.Contains(resp.Body.String(), leak) {
@@ -292,12 +301,12 @@ fmt.Println("parent")`)
 	stats := rt.DeskCellTelemetryStats()
 	got := stats[research]
 	got.TotalMS, got.TotalOutBytes, got.CallArgsBytes = 0, 0, 0
-	if want := (DeskCellStats{Cells: 1, OK: 1, ProseChars: 31, RunsCompleted: 1, RunsWithFailures: 1}); got != want {
+	if want := (DeskCellStats{Cells: 1, OK: 1, ProseChars: 31, RunsCompleted: 1, RunsWithFailures: 1}); !reflect.DeepEqual(got, want) {
 		t.Errorf("%s = %+v, want %+v", research, got, want)
 	}
 	got = stats[researchWebRole]
 	got.TotalMS, got.TotalOutBytes, got.CallArgsBytes = 0, 0, 0
-	if want := (DeskCellStats{Cells: 1, Compile: 1}); got != want {
+	if want := (DeskCellStats{Cells: 1, Compile: 1, Reasons: map[string]int64{"undefined_name": 1}}); !reflect.DeepEqual(got, want) {
 		t.Errorf("%s = %+v, want %+v", researchWebRole, got, want)
 	}
 

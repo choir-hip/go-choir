@@ -172,7 +172,7 @@ func TestDeskCellTelemetryLinesAndSummaryTotals(t *testing.T) {
 		rt.logDeskCell(ev)
 	}
 
-	lineRe := regexp.MustCompile(`^runtime: cell run=(\S+) desk=(\S+) class=([a-z_]+) ms=([0-9]+) out_bytes=([0-9]+) role=(\S+)$`)
+	lineRe := regexp.MustCompile(`^runtime: cell run=(\S+) desk=(\S+) class=([a-z_]+) ms=([0-9]+) out_bytes=([0-9]+) role=(\S+)(?: reason=([a-z_]+))?(?: verb=(\S+))?$`)
 	lines := telemetryLines(logs.String(), "runtime: cell run=")
 	if len(lines) != len(events) {
 		t.Fatalf("got %d per-cell lines, want %d:\n%s", len(lines), len(events), logs.String())
@@ -185,6 +185,13 @@ func TestDeskCellTelemetryLinesAndSummaryTotals(t *testing.T) {
 		}
 		if m[1] != "run-1" || m[2] != "texture" || m[3] != string(events[i].class) || m[6] != "texture" {
 			t.Fatalf("line %d fields = %v, want class %s:", i, m, events[i].class)
+		}
+		if events[i].class == deskCellClassOK {
+			if m[7] != "" || m[8] != "" {
+				t.Fatalf("ok line %d gained reason/verb: %q", i, line)
+			}
+		} else if m[7] == "" {
+			t.Fatalf("failed line %d lacks a reason: %q", i, line)
 		}
 		fields := floorTelemetryFields(t, line)
 		if ms := nonNegativeField(t, fields, "ms", line); ms != events[i].ms {
