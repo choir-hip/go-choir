@@ -585,7 +585,11 @@ type Runtime struct {
 	// liveCapsules is /health's cached, single-flight capsule count (density D3a).
 	liveCapsules liveCapsuleCache
 	// persistentDisk is /health's cached, single-flight statfs.
-	persistentDisk        persistentDiskCache
+	persistentDisk persistentDiskCache
+	// diskRefusal is whether the persistent disk refuses writes.
+	diskRefusal diskRefusalCache
+	// diskQuestion is the host's question about that disk, one at a time.
+	diskQuestion          diskQuestion
 	capsuleBuilder        *transaction.TransactionBuilder
 	eventAppender         *computerevent.ComputerEventAppender
 	selfdevOperations     *selfdev.Store

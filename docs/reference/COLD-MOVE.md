@@ -619,6 +619,37 @@ the guests that run and forgets the dead one), and call the restart again.
 Drilled on 2026-12-05 after that fix: a re-adopted guest killed on Node A
 was running again 19 seconds later from one call.
 
+## A guest whose persistent disk refuses writes
+
+A guest whose data disk is read-only (as after its host's disk filled) cannot
+write its planned-restart marker, so a refresh in place or a move of it fails.
+It says so in `/health` (`persistent_disk_refuses_writes: "EROFS"`). ENOSPC
+inside the guest is not this case, and neither is EIO, which can be one failed
+operation.
+
+The watcher reads that through the site at each look. On two ticks in a row at
+one boot it asks the site to stop the computer. The site asks the guest with
+`GET` on the planned-restart route, which writes no marker, and stops it only on
+the typed answer; the restart rule above then starts it (a crash boot: open work
+is closed as interrupted, a candidate awaiting a decision included), under the
+same hold and the same three restarts in an hour (counted in memory, per vmctl
+process, while the computer stays watched). Past the bound it logs
+`SITE-COMPUTER-DISK-UNWRITABLE`, leaves the guest running and counts it with the
+computers the site cannot settle. Look at the site's disk.
+
+The guest is left running when it defers (`409`: a release apply is running, or
+a planned-restart marker could still plan its boot; both end by themselves) or
+cannot tell (`503`: the write has not answered, the updater's state cannot be
+read, or an updater from before the per-key lock left an unfinished apply
+journal). The watcher logs `the stop of ... failed` with the reason.
+
+A guest on a release before this one says nothing: end its VM's process on the
+site, and the watcher starts it. Once restarted, a computer is refreshed or
+moved like any other. With home and a site on different releases, an older site
+refuses the `only_unwritable` request (an unknown field), so nothing is stopped.
+Home's own computers need none of this: the operator's restart in place already
+proceeds for a guest that gives no usable answer.
+
 ## Back: the site to Node B
 
 ```

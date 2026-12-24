@@ -188,6 +188,10 @@ type runtimeHealthResponse struct {
 	// presents, as the host last answered it; a mismatch degrades the body
 	// (docs/problems/verifier-key-regenerated-locks-out-checkpoints-2026-11-02.md).
 	VerifierKey *VerifierKeyHealth `json:"verifier_key,omitempty"`
+	// PersistentDiskRefusesWrites is "EROFS" while the persistent disk is
+	// read-only (disk_refusal.go); the site watch restarts such a computer.
+	// The JSON name is persistentdisk.HealthRefusalField.
+	PersistentDiskRefusesWrites string `json:"persistent_disk_refuses_writes,omitempty"`
 }
 
 // APIHandler provides HTTP handlers for the runtime API endpoints.
@@ -710,6 +714,7 @@ func (h *APIHandler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 				BudgetMS:   healthStoreBudget.Milliseconds(),
 			},
 		}
+		stalled.PersistentDiskRefusesWrites = reads.diskRefusal
 		if guard != "" {
 			stalled.Status = "layering_bootguard"
 			stalled.LayeringBootguard = guard
@@ -751,6 +756,7 @@ func (h *APIHandler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		status := persistentdisk.StatusFromGuestUsage(*usage)
 		resp.PersistentDisk = &status
 	}
+	resp.PersistentDiskRefusesWrites = reads.diskRefusal
 	resp.EffectiveRelease = &reads.identity
 	if verifier := h.rt.verifierKeyHealth(); verifier != nil {
 		resp.VerifierKey = verifier
@@ -778,6 +784,10 @@ type runtimeHealthStalledResponse struct {
 	Build             buildinfo.Info           `json:"build"`
 	LayeringBootguard string                   `json:"layering_bootguard,omitempty"`
 	StoreStalled      healthStoreStalled       `json:"store_stalled"`
+	// PersistentDiskRefusesWrites is "EROFS" while the persistent disk is
+	// read-only (disk_refusal.go); the site watch restarts such a computer.
+	// The JSON name is persistentdisk.HealthRefusalField.
+	PersistentDiskRefusesWrites string `json:"persistent_disk_refuses_writes,omitempty"`
 }
 
 // healthStoreStalled names the reads that missed. The write connection can be
@@ -797,8 +807,10 @@ type healthStoreReads struct {
 	identity     EffectiveRelease
 	// disk is nil when statfs failed or did not answer in budget; it is never
 	// unanswered, so a slow statfs does not turn /health into a 503.
-	disk       *persistentdisk.Usage
-	unanswered []string
+	disk *persistentdisk.Usage
+	// diskRefusal is "" also when the write did not answer in budget.
+	diskRefusal string
+	unanswered  []string
 }
 
 // readHealthStore runs /health's store reads concurrently and gives up
@@ -847,6 +859,12 @@ func (rt *Runtime) readHealthStore(parent context.Context, budget time.Duration)
 		disk <- nil
 	}()
 
+	refusal := make(chan string, 1)
+	go func() {
+		errno, _ := rt.diskWriteRefusal(ctx, diskRefusalHealthTTL)
+		refusal <- errno
+	}()
+
 	var out healthStoreReads
 	awaitInt := func(name string, done chan answer[int]) int {
 		select {
@@ -877,6 +895,7 @@ func (rt *Runtime) readHealthStore(parent context.Context, budget time.Duration)
 	}
 	// Returns by the deadline: the read waits on ctx itself.
 	out.disk = <-disk
+	out.diskRefusal = <-refusal
 	return out
 }
 

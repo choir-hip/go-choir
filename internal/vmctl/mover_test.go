@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
@@ -282,6 +283,11 @@ func newMoveWorld(t *testing.T) *moveWorld {
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	w.pub, w.signer = pub, NewInstructionSigner(priv)
 	w.siteH = newFakeSiteHost()
+	// The site watch reads its guest's /health: a guest address that answers
+	// nothing would hold each look for the whole probe timeout.
+	quiet := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(quiet.Close)
+	atGuestAddress(t, quiet.URL)
 	site, err := NewSiteController(SiteConfig{SiteID: "node-a", StateDir: filepath.Join(w.dir, "site"), Verifier: NewInstructionVerifier(pub, "node-a"), Host: w.siteH,
 		FreeDisk: func(string) (uint64, error) { return 1 << 40, nil }, FreeMemMiB: func() (int, error) { return 1 << 20, nil },
 		Marker: fakeMarker{}, HasRelease: func(string) bool { return true }, StateFile: filepath.Join(w.dir, "site-state.json"),

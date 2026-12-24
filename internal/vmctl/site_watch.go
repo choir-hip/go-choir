@@ -37,6 +37,10 @@ import (
 // Mover.BindInPlace, which starts nothing, at the next look and every look after
 // until it takes.
 //
+// A computer that runs but whose guest says, on two looks, that its persistent
+// disk refuses writes is stopped for a restart (unwritable_disk.go), under the
+// same hold and the same bound; the restart is then the ordinary one above.
+//
 // A computer under a maintenance hold (Held; an operator's or the crash-loop
 // bound's) is not refreshed and not restarted, and is not counted toward the
 // bound or the alarm. A bind is still done (see Tick). The operator's own acts
@@ -54,11 +58,11 @@ import (
 // (it is moved, or a move marks its row). That is a bound on a crash loop.
 type SiteWatcher struct {
 	Mover       *Mover
-	Interval    time.Duration // between ticks (default one minute)
-	CallTimeout time.Duration // one status call (default 20 s)
-	ActTimeout  time.Duration // one restart in place, start to bound address (default 15 minutes)
-	MaxRestarts int           // restarts of one computer inside Window (default 3)
-	Window      time.Duration // default one hour
+	Interval    time.Duration                // between ticks (default one minute)
+	CallTimeout time.Duration                // one status call (default 20 s)
+	ActTimeout  time.Duration                // one restart in place, start to bound address (default 15 minutes)
+	MaxRestarts int                          // restarts of one computer inside Window (default 3)
+	Window      time.Duration                // default one hour
 	Held        func(computerID string) bool // home's maintenance hold; nil: nothing is held
 
 	mu       sync.Mutex
@@ -69,9 +73,11 @@ type SiteWatcher struct {
 	homeErr  string                 // the last error reading home, logged once
 	bindErr  map[string]string      // computer -> the last refused bind, logged once for each message
 	waiting  map[string]string      // computer -> the release its refresh was last logged as waiting for (busy)
-	heldSaid map[string]bool         // computer -> a hold was logged for it and has not lifted
+	heldSaid map[string]bool        // computer -> a hold was logged for it and has not lifted
 	gaveUp   map[string]*SiteUnsure // computer -> proven down, and the watcher has stopped restarting it (the cap)
 	unsure   map[string]*SiteUnsure // computer -> consecutive looks at which the site neither said up nor proved down
+
+	unwritable map[string]int64 // computer -> boot epoch whose disk refused writes at the last tick
 
 	pubMu     sync.Mutex
 	published []SiteUnsure // the computers at SiteUnsureLooks or more, as of the last tick
@@ -144,7 +150,7 @@ type SiteWatchAct struct {
 	ComputerID string
 	Site       string
 	Epoch      int64
-	Act        string // "seen down", "stopped by instruction", "restarted", "already running", "not restarted", "restart failed", "gave up", "refreshed", "already current", "refresh waits", "refresh failed", "bound", "bind waits", "bind failed"
+	Act        string // "seen down", "stopped by instruction", "restarted", "already running", "not restarted", "restart failed", "gave up", "seen unwritable", "stopped unwritable", "stop failed", "refreshed", "already current", "refresh waits", "refresh failed", "bound", "bind waits", "bind failed"
 	Err        error
 }
 
@@ -213,6 +219,10 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 		w.heldSaid = map[string]bool{}
 	}
 	defer w.publishUnsure()
+	// Only the last tick's looks count: a tick that learns nothing about a
+	// computer (no answer, unknown, held, home not ready) forgets its look.
+	seenUnwritable := w.unwritable
+	w.unwritable = map[string]int64{}
 	if m.Ready != nil && m.Ready() != nil {
 		// Home cannot act on a placement now; what was seen before is stale.
 		// The counts are kept across a tick that learns nothing: wiping them would
@@ -270,7 +280,11 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			m.logf("site watch: no endpoint for %s: %v", p.SiteID, err)
 			continue
 		}
-		st, err := ep.Status(sctx, c, p.Epoch)
+		status := ep.Status
+		if asker, ok := ep.(guestHealthStatuser); ok {
+			status = asker.StatusWithGuestHealth
+		}
+		st, err := status(sctx, c, p.Epoch)
 		cancel()
 		if err != nil {
 			// The site did not answer: nothing is known about any computer on it.
@@ -290,7 +304,8 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			w.lookUnsure(p, "") // up, or proven down: the site can say
 		}
 		if st.Unknown || st.Running {
-			if st.Running {
+			refusing := st.Running && st.GuestHealth != nil && st.GuestHealth.DiskRefusal == "EROFS"
+			if st.Running && !refusing {
 				delete(w.gaveUp, p.ComputerID) // it runs again; a silent site or an unreadable table keeps the count
 			}
 			delete(w.seenDown, p.ComputerID)
@@ -303,6 +318,11 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			// is unreachable, so the hold does not block it.
 			if w.held(p) {
 				acts = append(acts, SiteWatchAct{ComputerID: p.ComputerID, Site: p.SiteID, Epoch: p.Epoch, Act: "held"})
+				continue
+			}
+			// Ahead of the refresh: a refresh would stop it on one look.
+			if refusing {
+				acts = append(acts, w.stopUnwritable(ctx, p, st, seenUnwritable, actTimeout))
 				continue
 			}
 			if a, ok := w.refresh(ctx, p, st, actTimeout); ok {
@@ -341,13 +361,7 @@ func (w *SiteWatcher) Tick(ctx context.Context) []SiteWatchAct {
 			acts = append(acts, act)
 			continue
 		}
-		now := m.now()
-		recent := w.restarts[p.ComputerID][:0]
-		for _, at := range w.restarts[p.ComputerID] {
-			if now.Sub(at) < window {
-				recent = append(recent, at)
-			}
-		}
+		recent := restartsInWindow(w.restarts[p.ComputerID], m.now(), window)
 		w.restarts[p.ComputerID] = recent
 		if len(recent) >= max {
 			// Two fresh looks are needed again once the window has passed.

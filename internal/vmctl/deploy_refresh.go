@@ -49,6 +49,9 @@ const (
 	guestMarkUnsupported
 	// guestMarkUnavailable: no usable answer; never kill blind.
 	guestMarkUnavailable
+	// guestMarkDiskUnwritable: the guest's persistent disk is read-only. Only
+	// the site watch's question answers it (unwritable_disk.go), never mark.
+	guestMarkDiskUnwritable
 )
 
 func (o guestMarkOutcome) String() string {
@@ -61,6 +64,8 @@ func (o guestMarkOutcome) String() string {
 		return "unsupported"
 	case guestMarkUnavailable:
 		return "unavailable"
+	case guestMarkDiskUnwritable:
+		return "disk unwritable"
 	}
 	return "unknown"
 }

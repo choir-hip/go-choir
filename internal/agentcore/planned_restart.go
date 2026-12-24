@@ -165,6 +165,8 @@ func WritePlannedRestartMarker(storePath string, marker PlannedRestart) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("planned restart marker: install: %w", err)
 	}
+	// From the rename on, the next boot can read it, whatever fails below.
+	noteMarker(path, marker.RequestedAt)
 	return syncParentDir(path)
 }
 
@@ -175,7 +177,10 @@ func ClearPlannedRestartMarker(storePath string) error {
 	if path == "" {
 		return nil
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	switch err := os.Remove(path); {
+	case err == nil:
+		noteMarker(path, time.Now().UTC())
+	case !errors.Is(err, os.ErrNotExist):
 		return fmt.Errorf("planned restart marker: remove: %w", err)
 	}
 	return syncParentDir(path)
@@ -737,7 +742,7 @@ func plannedRestartAllowBusy(r *http.Request) bool {
 // this binary's work-state epoch, so a boot onto a binary of another epoch is
 // still a crash boot (D7).
 func (h *APIHandler) HandleInternalPlannedRestart(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost && r.Method != http.MethodDelete {
+	if r.Method != http.MethodPost && r.Method != http.MethodDelete && r.Method != http.MethodGet {
 		writeAPIJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
 		return
 	}
@@ -750,6 +755,13 @@ func (h *APIHandler) HandleInternalPlannedRestart(w http.ResponseWriter, r *http
 		return
 	}
 	storePath := h.rt.cfg.StorePath
+	// GET asks only whether the disk is read-only and may be stopped for it
+	// (disk_refusal.go). It writes no marker and notes no waiting refresh. A
+	// guest built before it answers 405 and writes nothing either.
+	if r.Method == http.MethodGet {
+		h.answerDiskQuestion(w, r.Context())
+		return
+	}
 	if r.Method == http.MethodDelete {
 		// The host did not restart after all: telemetry queues again once
 		// the marker is gone.

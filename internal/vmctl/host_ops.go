@@ -841,6 +841,23 @@ func (h *HostController) Stop(vmID, computerID string, epoch int64) error {
 // a restart in place, so without this a delayed or repeated instruction
 // would stop the computer the restart had just started.
 func (h *HostController) StopForRestart(ctx context.Context, vmID, computerID string, epoch, bootEpoch int64, target string, allowBusy bool) error {
+	return h.stopBoot(ctx, vmID, computerID, epoch, bootEpoch, func(marker guestPlannedRestartMarker, own VMOwnership) (bool, error) {
+		switch outcome, detail := marker.mark(ctx, own, target, allowBusy); outcome {
+		case guestMarkWritten:
+			return true, nil
+		case guestMarkBusy:
+			return false, hErr(http.StatusConflict, ErrComputerBusy, "%s", detail)
+		default:
+			return false, hErr(http.StatusBadGateway, nil, "the guest could not write its planned-restart marker (%s): %s", outcome, detail)
+		}
+	})
+}
+
+// stopBoot stops the one boot named for a restart, leaving no floor. The VM's
+// gate is held from the check of that boot through the question to the guest
+// to the stop, so no other boot can begin in between. ask decides whether it may
+// stop, and reports whether it left a marker for the next boot.
+func (h *HostController) stopBoot(ctx context.Context, vmID, computerID string, epoch, bootEpoch int64, ask func(guestPlannedRestartMarker, VMOwnership) (wroteMarker bool, err error)) error {
 	if bootEpoch <= 0 {
 		return hErr(http.StatusBadRequest, nil, "a stop for a restart names the boot epoch it stops")
 	}
@@ -878,17 +895,16 @@ func (h *HostController) StopForRestart(ctx context.Context, vmID, computerID st
 		marker = httpGuestMarker{}
 	}
 	own := VMOwnership{VMID: vmID, ComputerURL: vm.HostURL}
-	switch outcome, detail := marker.mark(ctx, own, target, allowBusy); outcome {
-	case guestMarkWritten:
-	case guestMarkBusy:
-		return hErr(http.StatusConflict, ErrComputerBusy, "%s", detail)
-	default:
-		return hErr(http.StatusBadGateway, nil, "the guest could not write its planned-restart marker (%s): %s", outcome, detail)
+	wroteMarker, err := ask(marker, own)
+	if err != nil {
+		return err
 	}
 	if err := h.stopVM(vmID); err != nil {
 		// It still runs: a marker left behind would let a later crash resume
 		// as if it had been planned (the deploy's refresh clears it the same way).
-		marker.clear(ctx, own)
+		if wroteMarker {
+			marker.clear(ctx, own)
+		}
 		return err
 	}
 	if err := h.provenDown(vmID); err != nil {

@@ -387,6 +387,13 @@ func (c *SiteClient) StopForRestart(ctx context.Context, mc MoveComputer, epoch,
 	return nil
 }
 
+// StopIfUnwritable is StopForRestart of a guest that answers that its disk is
+// read-only, and of no other. A site built before it refuses the request (and
+// reports no such disk).
+func (c *SiteClient) StopIfUnwritable(ctx context.Context, mc MoveComputer, epoch, bootEpoch int64) error {
+	return c.json(ctx, "stop_for_restart", http.MethodPost, "/internal/site/stop-for-restart", nil, mc, epoch, siteVMRequest{VMID: mc.VMID, BootEpoch: bootEpoch, OnlyUnwritable: true}, nil)
+}
+
 func (c *SiteClient) Supersede(ctx context.Context, mc MoveComputer, epoch int64) error {
 	return c.json(ctx, "supersede", http.MethodPost, "/internal/site/supersede", nil, mc, epoch, siteVMRequest{VMID: mc.VMID}, nil)
 }

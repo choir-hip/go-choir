@@ -1,6 +1,23 @@
 # A full host disk left three computers unwritable, and a site computer in that state has no restart (2026-12-24)
 
-Status: open. No fix is built.
+Status: open. A fix is built and not proved on a host
+([the change entry](../changes/2026-12-24-a-computer-with-an-unwritable-disk-is-restarted.md)):
+the site watch stops a guest that confirms its disk is read-only, and restarts
+it. A guest on an earlier release needs its VM ended by hand. The three guests
+below were restarted that way on 2026-12-24, 07:20Z to 07:28Z, and are
+recovered.
+
+## Structural assessment (2026-12-24, after three blocked reviews)
+
+The outage was on a site, where nothing can restart a running computer that
+cannot write its marker. Home already can: the operator's restart in place
+proceeds without one when the guest gives no usable answer. The first fix put a
+site repair into the shared marker request and home's refresh, and every
+blocking finding was there: home's stop is not bound to the boot it asked
+([separate record](a-markerless-stop-at-home-is-not-bound-to-the-boot-asked-2026-12-24.md)),
+and a disk probe ahead of the marker request's busy gate could turn a refusal
+during an apply into no answer. The fix is now site only, asked with a request
+that writes no marker.
 
 ## Problem
 

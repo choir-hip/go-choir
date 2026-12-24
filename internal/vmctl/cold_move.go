@@ -1098,13 +1098,8 @@ func (m *Mover) RestartInPlace(ctx context.Context, computerID string, expectedE
 	}
 	// Still ours, and still the row that was read: the lock is held, and the
 	// row is read again after the site's answer.
-	if err := run.alive(); err != nil {
+	if err := run.stillPlaced(ctx, p); err != nil {
 		return MoveReceipt{}, err
-	}
-	if cur, err := m.Store.GetComputer(ctx, computerID); err != nil {
-		return MoveReceipt{}, err
-	} else if cur.Epoch != p.Epoch || cur.State != placement.StatePlaced || cur.SiteID != p.SiteID || cur.Stuck != "" {
-		return MoveReceipt{}, fmt.Errorf("%w (now %s on %s at epoch %d)", ErrRowChanged, cur.State, cur.SiteID, cur.Epoch)
 	}
 	m.logf("restart in place of %s on %s at placement epoch %d", c.ComputerID, p.SiteID, p.Epoch)
 	if err := run.restartSource(ctx, p); err != nil {
@@ -1177,6 +1172,9 @@ func (m *Mover) BindInPlace(ctx context.Context, computerID string, expectedEpoc
 // computers).
 type restartStopper interface {
 	StopForRestart(ctx context.Context, c MoveComputer, placementEpoch, bootEpoch int64, target string, allowBusy bool) error
+	// StopIfUnwritable stops only a guest that answers that its disk is
+	// read-only.
+	StopIfUnwritable(ctx context.Context, c MoveComputer, placementEpoch, bootEpoch int64) error
 }
 
 // RefreshInPlace gives a computer that runs on a site the guest release home
@@ -1251,13 +1249,8 @@ func (m *Mover) RefreshInPlace(ctx context.Context, computerID string, expectedE
 		run.rc.FinishedAt = m.now()
 		return run.rc, nil
 	}
-	if err := run.alive(); err != nil {
+	if err := run.stillPlaced(ctx, p); err != nil {
 		return MoveReceipt{}, err
-	}
-	if cur, err := m.Store.GetComputer(ctx, computerID); err != nil {
-		return MoveReceipt{}, err
-	} else if cur.Epoch != p.Epoch || cur.State != placement.StatePlaced || cur.SiteID != p.SiteID || cur.Stuck != "" {
-		return MoveReceipt{}, fmt.Errorf("%w (now %s on %s at epoch %d)", ErrRowChanged, cur.State, cur.SiteID, cur.Epoch)
 	}
 	m.logf("refresh in place of %s on %s at placement epoch %d: from release %q to %q (home is on %q)", c.ComputerID, p.SiteID, p.Epoch, st.RunningRelease, st.LaunchRelease, target)
 	// The stop first, the address after it. A refusal (a busy guest, a boot
@@ -1376,6 +1369,23 @@ func (r *moveRun) alive() error {
 	if err := r.lock.Alive(ctx); err != nil {
 		r.lost = true
 		return fmt.Errorf("%w: %v", ErrLockLost, err)
+	}
+	return nil
+}
+
+// stillPlaced is the last look before a stop or a start of a computer that
+// stays where it is: the lock is still held, and the row, read again after the
+// site's answer, is the one that was read.
+func (r *moveRun) stillPlaced(ctx context.Context, p placement.Placement) error {
+	if err := r.alive(); err != nil {
+		return err
+	}
+	cur, err := r.m.Store.GetComputer(ctx, p.ComputerID)
+	if err != nil {
+		return err
+	}
+	if cur.Epoch != p.Epoch || cur.State != placement.StatePlaced || cur.SiteID != p.SiteID || cur.Stuck != "" {
+		return fmt.Errorf("%w (now %s on %s at epoch %d)", ErrRowChanged, cur.State, cur.SiteID, cur.Epoch)
 	}
 	return nil
 }

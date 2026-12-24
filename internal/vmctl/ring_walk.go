@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/persistentdisk"
 )
 
 // Ring-ordered deploys and automatic code rollback
@@ -199,6 +201,9 @@ type ringHealth struct {
 	// Unprobed: the probe never ran (no slot before the tick deadline, or the
 	// deadline cut it). It is neither healthy nor a readiness strike.
 	Unprobed bool `json:"unprobed,omitempty"`
+	// DiskRefusal is the errno the guest's persistent disk refuses writes
+	// with, or "". Not a ring signal: unwritable_disk.go acts on it.
+	DiskRefusal string `json:"disk_refusal,omitempty"`
 }
 
 // ringInactiveHold bounds how long a ring waits on a member that was asked
@@ -221,6 +226,7 @@ func parseRingHealth(status int, body []byte) ringHealth {
 		}
 		return h
 	}
+	_ = json.Unmarshal(parsed[persistentdisk.HealthRefusalField], &h.DiskRefusal)
 	if raw, ok := parsed["projection_repair_required"]; ok && string(raw) != "null" {
 		h.Wedged = true
 		var w struct {

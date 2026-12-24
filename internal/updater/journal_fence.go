@@ -59,6 +59,55 @@ func lockApplyKey(root, idempotencyKey string, wait bool) (unlock func(), acquir
 	return func() { release(); f.Close() }, true, nil
 }
 
+// ApplyInFlight reports whether an Apply for any key is running now. err says
+// that cannot be known: the state is unreadable, or an unfinished journal was
+// left where the updater predates the per-key lock (arbitrate). It writes
+// nothing, so it answers on a read-only disk, where an updater that outlived
+// its runtime can still be inside an apply.
+func ApplyInFlight(root string) (bool, error) {
+	entries, err := os.ReadDir(operationsDir(root))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var journals []string
+	for _, entry := range entries {
+		if name, ok := strings.CutSuffix(entry.Name(), ".json"); ok {
+			journals = append(journals, name)
+		}
+		if !strings.HasSuffix(entry.Name(), ".lock") {
+			continue
+		}
+		f, err := os.Open(filepath.Join(operationsDir(root), entry.Name()))
+		if err != nil {
+			return false, err
+		}
+		release, acquired, err := lockFile(f, false)
+		if acquired {
+			release()
+		}
+		f.Close()
+		if err != nil {
+			return false, err
+		}
+		if !acquired {
+			return true, nil
+		}
+	}
+	for _, name := range journals {
+		hold := &ApplyKeyHold{root: root}
+		if err := hold.arbitrate(name); err != nil {
+			return false, err
+		}
+		if hold.Verdict == VerdictLockUnproven {
+			return false, fmt.Errorf("an unfinished apply journal, and %s", hold.Cause)
+		}
+	}
+	return false, nil
+}
+
 // ApplyVerdict is what the journal of one apply key, arbitrated on `current`
 // when it is dead, proves.
 type ApplyVerdict string
@@ -161,46 +210,59 @@ func HoldApplyKey(root, idempotencyKey string) (*ApplyKeyHold, error) {
 		return &ApplyKeyHold{Verdict: VerdictInFlight}, nil
 	}
 	hold := &ApplyKeyHold{root: root, key: idempotencyKey, unlock: unlock}
-	raw, readErr := os.ReadFile(filepath.Join(operationsDir(root), safeName(idempotencyKey)+".json"))
+	if err := hold.arbitrate(safeName(idempotencyKey)); err != nil {
+		hold.Release()
+		return nil, err
+	}
+	if hold.Verdict == VerdictLockUnproven {
+		hold.Release()
+		return &ApplyKeyHold{Verdict: VerdictLockUnproven, Cause: hold.Cause}, nil
+	}
+	return hold, nil
+}
+
+// arbitrate sets the verdict of the journal named name, for a key whose lock no
+// Apply of this build holds. It writes nothing.
+func (h *ApplyKeyHold) arbitrate(name string) error {
+	raw, readErr := os.ReadFile(filepath.Join(operationsDir(h.root), name+".json"))
 	found := readErr == nil
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		hold.Release()
-		return nil, readErr
+		return readErr
 	}
 	corrupt := false
 	if found {
-		if err := json.Unmarshal(raw, &hold.journal); err != nil {
-			corrupt, hold.journal = true, operationJournal{}
-		} else if hold.journal.Result.Outcome != "" {
-			hold.Outcome = outcomeOf(hold.journal)
-			hold.Verdict = VerdictFailed
-			if hold.journal.Result.Outcome == "applied" {
-				hold.Verdict = VerdictApplied
+		if err := json.Unmarshal(raw, &h.journal); err != nil {
+			corrupt, h.journal = true, operationJournal{}
+		} else if h.journal.Result.Outcome != "" {
+			h.Outcome = outcomeOf(h.journal)
+			h.Verdict = VerdictFailed
+			if h.journal.Result.Outcome == "applied" {
+				h.Verdict = VerdictApplied
 			}
-			return hold, nil
+			return nil
 		}
 	}
-	if _, err := os.Stat(filepath.Join(operationsDir(root), keyLockMarker)); err != nil {
-		hold.Release()
-		return &ApplyKeyHold{Verdict: VerdictLockUnproven, Cause: "the updater daemon predates the per-key lock"}, nil
+	if _, err := os.Stat(filepath.Join(operationsDir(h.root), keyLockMarker)); err != nil {
+		h.Verdict, h.Cause = VerdictLockUnproven, "the updater daemon predates the per-key lock"
+		return nil
 	}
-	current, _, currentErr := currentReleaseOf(root)
-	hold.Current, hold.Prior, hold.Target = current, hold.journal.PriorReleaseDigest, hold.journal.TargetReleaseDigest
+	current, _, currentErr := currentReleaseOf(h.root)
+	h.Current, h.Prior, h.Target = current, h.journal.PriorReleaseDigest, h.journal.TargetReleaseDigest
 	switch {
 	case !found:
-		hold.Verdict, hold.Cause = VerdictNothingInstalled, "no journal: the updater never started"
+		h.Verdict, h.Cause = VerdictNothingInstalled, "no journal: the updater never started"
 	case corrupt:
-		hold.Verdict, hold.Cause = VerdictUnknown, "the journal is corrupt"
+		h.Verdict, h.Cause = VerdictUnknown, "the journal is corrupt"
 	case currentErr != nil:
-		hold.Verdict, hold.Cause = VerdictUnknown, "the current release pointer is unreadable: "+currentErr.Error()
-	case current == hold.Prior || hold.Prior == hold.Target:
-		hold.Verdict, hold.Cause = VerdictNothingInstalled, "current is the journal's prior release "+short(current)
-	case current == hold.Target:
-		hold.Verdict, hold.Cause = VerdictInstalled, "current is the journal's target release "+short(current)
+		h.Verdict, h.Cause = VerdictUnknown, "the current release pointer is unreadable: "+currentErr.Error()
+	case current == h.Prior || h.Prior == h.Target:
+		h.Verdict, h.Cause = VerdictNothingInstalled, "current is the journal's prior release "+short(current)
+	case current == h.Target:
+		h.Verdict, h.Cause = VerdictInstalled, "current is the journal's target release "+short(current)
 	default:
-		hold.Verdict, hold.Cause = VerdictUnknown, fmt.Sprintf("current %s is neither the journal's prior %s nor its target %s", short(current), short(hold.Prior), short(hold.Target))
+		h.Verdict, h.Cause = VerdictUnknown, fmt.Sprintf("current %s is neither the journal's prior %s nor its target %s", short(current), short(h.Prior), short(h.Target))
 	}
-	return hold, nil
+	return nil
 }
 
 func short(digest string) string {

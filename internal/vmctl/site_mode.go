@@ -395,6 +395,9 @@ type siteVMRequest struct {
 	Target string `json:"target,omitempty"`
 	// BootEpoch, on a stop for a restart, is the one boot it stops.
 	BootEpoch int64 `json:"boot_epoch,omitempty"`
+	// OnlyUnwritable, on a stop for a restart, stops only a guest that answers
+	// that its disk is read-only.
+	OnlyUnwritable bool `json:"only_unwritable,omitempty"`
 }
 
 func (s *SiteController) quiesce(w http.ResponseWriter, r *http.Request, in SiteInstruction, body []byte) {
@@ -431,7 +434,13 @@ func (s *SiteController) stopForRestart(w http.ResponseWriter, r *http.Request, 
 	if !decodeBody(w, body, &req) {
 		return
 	}
-	if err := s.hc.StopForRestart(r.Context(), req.VMID, in.ComputerID, in.PlacementEpoch, req.BootEpoch, req.Target, req.AllowBusy); err != nil {
+	var err error
+	if req.OnlyUnwritable {
+		err = s.hc.StopIfUnwritable(r.Context(), req.VMID, in.ComputerID, in.PlacementEpoch, req.BootEpoch)
+	} else {
+		err = s.hc.StopForRestart(r.Context(), req.VMID, in.ComputerID, in.PlacementEpoch, req.BootEpoch, req.Target, req.AllowBusy)
+	}
+	if err != nil {
 		reply(w, err)
 		return
 	}

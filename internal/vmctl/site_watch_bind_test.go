@@ -518,6 +518,10 @@ func TestAnEpochBumpBetweenTheLookAndTheActBindsNothing(t *testing.T) {
 	}
 }
 
+func (s *statusCut) StopIfUnwritable(ctx context.Context, c MoveComputer, placementEpoch, bootEpoch int64) error {
+	return s.MoveEndpoint.(restartStopper).StopIfUnwritable(ctx, c, placementEpoch, bootEpoch)
+}
+
 func (s *statusCut) StopForRestart(ctx context.Context, c MoveComputer, placementEpoch, bootEpoch int64, target string, allowBusy bool) error {
 	return s.MoveEndpoint.(restartStopper).StopForRestart(ctx, c, placementEpoch, bootEpoch, target, allowBusy)
 }
