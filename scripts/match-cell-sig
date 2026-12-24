@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Find the source messages behind a cell line's sig=<h.h.h>.
+
+Usage: scripts/match-cell-sig <sig> [<sig> ...]
+
+The runtime logs a refusal it has no code for as hashes of four words each
+(deskCellSig, internal/agentcore/desk_cell_telemetry.go). This hashes every four
+words in a row of every string literal in internal/ the same way and prints the
+places that match, most matches first. Words come from a wrapped message too, so
+two hashes of one signature may name two places. A %s is tried empty (an id is
+not signed) and as each intent kind and desk name; any other value it held is
+not guessed, and nor are four words that cross into a wrapped error. Exit 1:
+nothing matched, which does not mean the message is not in the source.
+"""
+import collections
+import hashlib
+import pathlib
+import re
+import sys
+
+WORDS = 4
+LITERALS = re.compile(r'(?:"(?:[^"\\\n]|\\.)*"(?:\s*\+\s*)?)+|`[^`]*`')
+PART = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+
+
+VERB = re.compile(r"%[sv]")
+# Where the names a refusal is filled with are declared.
+NAMES = {
+    "internal/yaegikernel/intent.go": re.compile(r'\bIntent\w+\s*=\s*"([a-z_]+)"'),
+    "internal/agentprofile/agentprofile.go": re.compile(r'^\s*[A-Z]\w+\s*=\s*"([a-z_]+)"', re.M),
+}
+
+
+def runs(text, names):
+    """Every four signed words in a row, with at most one value filled in."""
+    tokens = [w for w in text.lower().split() if not re.search(r"[0-9]", w)]
+    fixed = [None if "%" in w else w for w in tokens]
+    out = set()
+
+    def add(ws):
+        ws = [w for w in ws if w]
+        out.update(" ".join(ws[i : i + WORDS]) for i in range(len(ws) - WORDS + 1))
+
+    add(fixed)
+    for i, w in enumerate(tokens):
+        filled = VERB.sub("\0", w)
+        if filled.count("\0") == 1 and "%" not in filled:
+            for name in names:
+                add(fixed[:i] + [filled.replace("\0", name)] + fixed[i + 1 :])
+    return out
+
+
+def main(args):
+    wanted = {h for sig in args for h in sig.removeprefix("sig=").split(".") if h}
+    if not wanted:
+        print(__doc__, file=sys.stderr)
+        return 2
+    root = pathlib.Path(__file__).resolve().parent.parent
+    names = set()
+    for file, declared in NAMES.items():
+        got = declared.findall((root / file).read_text())
+        if not got:
+            print(f"{file}: no names found; NAMES is out of date", file=sys.stderr)
+            return 2
+        names.update(got)
+    found = collections.defaultdict(set)
+    text = {}
+    for path in sorted((root / "internal").rglob("*.go")):
+        if path.name.endswith("_test.go"):
+            continue
+        source = path.read_text(errors="replace")
+        for m in LITERALS.finditer(source):
+            raw = m[0]
+            literal = raw[1:-1] if raw[0] == "`" else "".join(PART.findall(raw)).replace('\\"', '"')
+            # The runtime stops at the first quote mark; a literal may go on
+            # after one, and those words are never signed.
+            for run in runs(re.split("[\"'`\u201c\u2018]", literal)[0], names):
+                h = hashlib.sha256(run.encode()).hexdigest()[:6]
+                if h in wanted:
+                    place = f"{path.relative_to(root)}:{source.count(chr(10), 0, m.start()) + 1}"
+                    found[place].add(h)
+                    text[place] = literal[:160]
+    for place, hashes in sorted(found.items(), key=lambda kv: -len(kv[1])):
+        print(f"{len(hashes)}/{len(wanted)} {place}: {text[place]}")
+    return 0 if found else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

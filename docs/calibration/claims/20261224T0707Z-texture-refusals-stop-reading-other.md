@@ -6,7 +6,11 @@ kind: runtime
 p: 0.75
 settle_by: 2026-12-25T06:00Z
 evidence_source: counts of reason= tokens on live Paper console runtime: cell lines with desk=texture class=reduce_refused
-status: open
+status: settled
+settled: 2026-12-24T13:00Z
+outcome: false
+evidence: live Paper console, desk=texture class=reduce_refused lines 09:50Z to 12:50Z on 2026-12-24 - 26 lines, 11 other (42%), 8 quote_not_found, 7 citation_unresolved; 10 of the 11 are one length, 161 bytes, and name no verb, so probably one message no code matches; the text is not logged and it was not found by reading the code
+brier: 0.5625
 ---
 In the first three hours after the nine new refusal codes are live on the
 Paper, at most 25% of Texture's `class=reduce_refused` lines carry

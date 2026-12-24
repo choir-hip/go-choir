@@ -950,7 +950,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 					rt.logDeskCell(deskCellTelemetryEvent{
 						runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
 						class: deskCellClassReduceRefused, ms: time.Since(evalStart).Milliseconds(), outBytes: len(rerr.Error()), callArgsBytes: callArgsBytes, loop: workers,
-						reason: reduceDetail.reason, verb: reduceDetail.verb, got: reduceDetail.got, want: reduceDetail.want, cause: reduceDetail.cause,
+						reason: reduceDetail.reason, verb: reduceDetail.verb, got: reduceDetail.got, want: reduceDetail.want, cause: reduceDetail.cause, sig: reduceDetail.sig,
 					})
 					return "", rerr
 				}

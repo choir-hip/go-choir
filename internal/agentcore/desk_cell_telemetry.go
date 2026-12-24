@@ -2,6 +2,8 @@ package agentcore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -95,7 +97,8 @@ var deskCellReasons = []deskCellReason{
 
 // Fixed detail tables for a failed cell's console line. Only these tokens
 // leave the process; any type, count or panic text is mapped into one of them
-// and the message itself is never copied.
+// and the message itself is never copied. The one other token is sig, hashes of
+// a refusal that no code matches (deskCellSig).
 var deskCellTypeTokens = []string{
 	"string", "strings", "int", "float", "bool", "map", "map_string_any",
 	"slice_any", "error", "nil", "func", "record", "records", "choir_type", "other",
@@ -547,6 +550,8 @@ func deskCellVerbFromSourceLine(msg, desk string) string {
 type deskCellFailureDetail struct {
 	reason                 deskCellReason
 	verb, got, want, cause string
+	// sig is deskCellSig's, for a refusal whose reason is "other".
+	sig string
 }
 
 func classifyDeskCellFailure(o deskCellOutcome, class deskCellClass, desk string) (deskCellReason, string) {
@@ -587,8 +592,42 @@ func classifyDeskCellFailureDetail(o deskCellOutcome, class deskCellClass, desk 
 		d.verb = deskCellSurfaceVerb(src, desk)
 	} else if class == deskCellClassReduceRefused {
 		d.verb = deskCellSurfaceVerb(first, desk)
+		if reason == deskCellReasonOther {
+			d.sig = deskCellSig(first)
+		}
 	}
 	return d
+}
+
+const (
+	deskCellSigWords  = 4 // words in one hash
+	deskCellSigHashes = 3
+)
+
+var deskCellSigRE = regexp.MustCompile(`^[0-9a-f]{6}(\.[0-9a-f]{6}){0,2}$`)
+
+// deskCellSig names a refusal no code matches without copying it: short hashes
+// of its first runs of four words, taken before the first quote mark (what is
+// quoted is the story's or the model's) and without any word that holds a digit
+// (an id, a count). scripts/match-cell-sig finds the messages in the source
+// that hold the same words.
+func deskCellSig(msg string) string {
+	if i := strings.IndexAny(msg, "\"'`“‘"); i >= 0 {
+		msg = msg[:i]
+	}
+	var words []string
+	for _, w := range strings.Fields(strings.ToLower(msg)) {
+		if !strings.ContainsAny(w, "0123456789") {
+			words = append(words, w)
+		}
+	}
+	var out []string
+	for len(words) >= deskCellSigWords && len(out) < deskCellSigHashes {
+		sum := sha256.Sum256([]byte(strings.Join(words[:deskCellSigWords], " ")))
+		out = append(out, hex.EncodeToString(sum[:3]))
+		words = words[deskCellSigWords:]
+	}
+	return strings.Join(out, ".")
 }
 
 // deskCellTelemetryEvent is one cell's log record. callArgsBytes is the
@@ -606,6 +645,8 @@ type deskCellTelemetryEvent struct {
 	reason          deskCellReason
 	verb, got, want string
 	cause           string
+	// sig is a refusal's word hashes when its reason is "other" (deskCellSig).
+	sig string
 	// loop is the tool loop's own worker set, so a retry is a cell after a
 	// failed one of the same loop, not of a sibling research child.
 	loop *deskSessionWorkers
@@ -613,7 +654,7 @@ type deskCellTelemetryEvent struct {
 
 // formatDeskCellLine formats the design's per-cell line:
 //
-//	runtime: cell run=<id> desk=<d> class=ok|compile|runtime|timeout|poisoned|reduce_refused ms=<n> out_bytes=<n> role=<r> reason=<code> verb=<Name> got=<t> want=<t> cause=<c>
+//	runtime: cell run=<id> desk=<d> class=ok|compile|runtime|timeout|poisoned|reduce_refused ms=<n> out_bytes=<n> role=<r> reason=<code> verb=<Name> got=<t> want=<t> cause=<c> sig=<h.h.h>
 //
 // The keys keep this order, so a reader's prefix match holds; an absent field
 // is left out and an ok cell ends at role.
@@ -631,7 +672,7 @@ func formatDeskCellLine(ev deskCellTelemetryEvent) string {
 		return line
 	}
 	line += " reason=" + string(ev.reason)
-	for _, f := range [][2]string{{"verb", ev.verb}, {"got", ev.got}, {"want", ev.want}, {"cause", ev.cause}} {
+	for _, f := range [][2]string{{"verb", ev.verb}, {"got", ev.got}, {"want", ev.want}, {"cause", ev.cause}, {"sig", ev.sig}} {
 		if f[1] != "" {
 			line += " " + f[0] + "=" + f[1]
 		}
@@ -676,7 +717,7 @@ func deskCellCountFixed(tok string) bool {
 
 func normalizeDeskCellEvent(ev deskCellTelemetryEvent) deskCellTelemetryEvent {
 	if ev.class == deskCellClassOK {
-		ev.reason, ev.verb, ev.got, ev.want, ev.cause = "", "", "", "", ""
+		ev.reason, ev.verb, ev.got, ev.want, ev.cause, ev.sig = "", "", "", "", "", ""
 		return ev
 	}
 	if !deskCellReasonIsFixed(ev.reason) {
@@ -686,6 +727,9 @@ func normalizeDeskCellEvent(ev deskCellTelemetryEvent) deskCellTelemetryEvent {
 		ev.verb = ""
 	}
 	ev.got, ev.want, ev.cause = deskCellFixedDetail(ev.reason, ev.got, ev.want, ev.cause)
+	if ev.reason != deskCellReasonOther || ev.class != deskCellClassReduceRefused || !deskCellSigRE.MatchString(ev.sig) {
+		ev.sig = ""
+	}
 	return ev
 }
 
