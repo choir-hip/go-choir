@@ -90,7 +90,7 @@ pub_span AS (
   FROM og_objects m
   JOIN og_edges e ON e.to_id = m.canonical_id AND e.kind = 'has_manifest'
   JOIN pub_vers pv ON pv.canonical_id = e.from_id
-  WHERE m.body::text LIKE '%publication_span%'
+  WHERE m.body IS NOT NULL AND convert_from(m.body, 'UTF8') LIKE '%publication_span%'
 ),
 relies AS (
   SELECT count(*)::bigint AS n
@@ -101,9 +101,10 @@ own_caps AS (
   SELECT count(*)::bigint AS n
   FROM og_objects o
   WHERE o.object_kind = 'choir.web_capture' AND NOT o.tombstone {since_clause}
+    AND o.metadata LIKE '{{%'
     AND (
-      o.metadata->>'url' LIKE '%choir.news/pub/texture/%'
-      OR o.metadata->>'url' LIKE '%choir.news/api/platform/publications/export%'
+      o.metadata::jsonb->>'url' LIKE '%choir.news/pub/texture/%'
+      OR o.metadata::jsonb->>'url' LIKE '%choir.news/api/platform/publications/export%'
     )
 )
 SELECT json_build_object(
@@ -113,10 +114,12 @@ SELECT json_build_object(
   'duplicate_own_story_web_captures', (SELECT n FROM own_caps)
 );
 """
-    cmd = ["ssh", host, "sudo -u postgres psql -d choir_corpus -t -A -v ON_ERROR_STOP=1"]
+    cmd = ["ssh", host, "sudo -u postgres psql -d graph -t -A -v ON_ERROR_STOP=1"]
     proc = subprocess.run(cmd, input=sql, text=True, capture_output=True, timeout=60)
     if proc.returncode != 0:
-        return {"error": proc.stderr.strip() or f"ssh exit {proc.returncode}"}
+        msg = proc.stderr.strip() or f"ssh exit {proc.returncode}"
+        print(f"error: ssh/psql query failed: {msg}", file=sys.stderr)
+        sys.exit(1)
     line = proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else "{}"
     return json.loads(line)
 
