@@ -17,13 +17,20 @@ What changes for a damaged index: once a reader has opened an index, a digest th
 index did not hold is answered from memory, so damage to the file after that is no
 longer reported by such a lookup. The answer is still right, because it comes from
 the validated entries. A digest it does hold still reads the file, and a damaged
-file is still `ErrCorrupt`. As before, a reader assumes that a sealed index never
-changes: compaction, tiering and rehydration rewrite only the segment.
+file is still `ErrCorrupt`, for the entries the lookup reads. As before, a reader assumes
+that a sealed index never changes: compaction, tiering and rehydration rewrite only
+the segment. Breaking that assumption used to fail loudly most of the time and now
+gives silent "not found" answers: after putting other files in a computer's segment
+directory under a running corpusd, restart corpusd. The filters of a purged computer
+stay in memory until the next restart.
 
 Proof: `internal/tapestore/digest_filter_test.go`; the lookup test fails without
 the filter. `BenchmarkLookupAbsent`, 300 segments of 5,000 entries: 7.2 ms and
-8,597 allocations before, 0.7 ms and 1,606 after. Not proved on staging: claim
-`20261224T0950Z-corpusd-cpu-after-tape-digest-filter`.
+8,597 allocations before, 0.7 ms and 1,606 after. On Node B at 12:36Z on
+2026-12-24, 22 minutes after a restart, reading indexes took 0.6% of a core (49%
+before) and corpusd 6.2% in all (129% before, under more load): claim
+`20261224T0950Z-corpusd-cpu-after-tape-digest-filter`. RSS was 889 MB (634 MB
+before the change).
 
 Conjecture delta: corpusd's tape cost is proving absence, not reading records.
 

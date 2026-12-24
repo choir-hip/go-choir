@@ -1,6 +1,6 @@
 # The Paper's source-set drain retires nothing, and does not say why
 
-Date: 2026-12-24. State: the loop and the missing reasons are fixed and deployed (`5b819da66`). The live line named the cause; its fix is built, not deployed.
+Date: 2026-12-24. State: the loop and the missing reasons are fixed and deployed (`5b819da66`). The live line named the cause; its fix is deployed (`f909623db`) and rows retire since 12:30Z; the disk is not measured yet.
 
 ## Evidence
 

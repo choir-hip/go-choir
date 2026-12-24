@@ -46,7 +46,9 @@ The smallest route using an authority already present is the WireGuard tunnel:
 home reads Node A's status from the site's tunnel address and the existing
 failed-unit mail path does the mailing.
 
-Proof: Not proved on staging or on the hosts (not deployed). Failure lists were
+Proof: deployed 2026-12-24. Node B's poll read Node A's status at 12:07Z ("host
+disk ok: free 666 GiB, btrfs unallocated 176 GiB") and Node A's own alarm ran from
+its timer by 12:36Z; no failing reading has been seen live. Failure lists were
 written first in the three new test files and seen failing before the scripts
 and Nix wiring existed. Local checks: `bash
 scripts/test-node-b-host-disk-status.sh` (15 passed), `bash
@@ -70,9 +72,7 @@ send one recovery and one alert; a disk that is low for under three readings at 
 time is never mailed; while the unit is failed, a home switch that runs the poll may need
 its retry, and `scripts/node_b_host_reboot.py` reports it as a failed unit; Node A
 has no `go-choir-btrfs-headroom` unit (175 GiB was unallocated at 09:02Z on
-2026-12-24, over the 40 GiB line). Deployed proof owed: on both hosts after deploy, Node A's
-`go-choir-host-disk-alarm` journal line and Node B's
-`go-choir-site-disk-alarm` successful read; a low/unreadable simulated status
+2026-12-24, over the 40 GiB line). Deployed proof still owed: a low/unreadable simulated status
 makes the home unit fail and the next host alert sweep mail once. Node A's
 private configuration was not evaluated (not in this repository); only the
 stand-in shared modules were.

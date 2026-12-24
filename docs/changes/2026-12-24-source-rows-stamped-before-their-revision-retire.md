@@ -19,8 +19,11 @@ alone, so none of the 16 to 20 GiB of historical rows went. See
 [the problem](../problems/paper-source-set-drain-retires-nothing-and-does-not-say-why-2026-12-24.md).
 
 Proof: `internal/store/texture_source_set_row_times_test.go`, which fails when the
-planner is strict, when any time is excused, or when apply ignores the flag. Not
-proved on the live Paper
+planner is strict, when any time is excused, or when apply ignores the flag. The
+live Paper appended its first such ops from 12:30Z on 2026-12-24: 32 ops, 611
+revisions by 12:37Z, where none had retired before. One op took 16.9 s, the
+others at most about 1 s; whether it waited for the writer or worked was not
+measured. Whether the disk falls is still open
 ([claim](../calibration/claims/20261224T0922Z-paper-source-rows-retire-and-disk-falls.md)).
 
 Conjecture delta: the refusal was a comparison stricter than the readers need.
@@ -38,7 +41,8 @@ Heresy delta: none introduced. Adds no switch: the flag records what the op mean
 
 Replaced: the exact `created_at` comparison, for new ops.
 
-Undo: once the drain has written such an op, do not revert the whole commit. Stop
+Undo: the drain has written such ops on the Paper since 12:30Z on 2026-12-24, so the
+commit must not be reverted whole there. Once such an op is written, do not revert the whole commit. Stop
 the planner setting the flag (or stop the drain) and keep the apply that honours
 it. A build without that apply, whether by revert or by a rollback to a release
 between `14d829f50` and this change, still serves the live store correctly, because it reads the marker form.
