@@ -1,6 +1,6 @@
 # Untitled posts are never searched and are retried for ever (2026-12-24)
 
-Status: fixed in lane `router-untitled-search`; not landed or deployed.
+Status: fix deployed (`14985165c`, 13:11Z on 2026-12-24); its effect is not measured yet.
 Mutation class: orange.
 
 ## Problem

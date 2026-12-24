@@ -59,7 +59,10 @@ without `Seq Scan` on `og_objects`/`og_edges`, the new predicate deletes the
 same rows as the old predicate on every eligibility case, scheduling skips
 within the hour while running on a changed mark, and a story-mark error still
 runs the capture sweep. `GOFLAGS=-mod=readonly go test ./internal/platform`
-passes uncached; not proved on staging or Node B yet.
+passes uncached. On Node B at 13:20Z on 2026-12-24, ten minutes after the first start
+on it (`14985165c`), all 18,795 publications had a `source_doc_id` key, keyed
+lookups took 0.3 to 2 ms and the log had no database error. Its effect on
+Postgres's CPU is not measured.
 
 Limits: metadata of a keyed kind that is not a JSON object, or a key value
 holding a NUL, is refused when written. One such row already stored would keep
