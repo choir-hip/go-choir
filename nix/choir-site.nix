@@ -119,6 +119,34 @@ let
   nixRetention = pkgs.writeShellScript "go-choir-nix-retention"
     (builtins.readFile ../scripts/node-b-nix-retention);
 
+  # Host disk alarm, shared by both servers (scripts/node-b-host-disk-alarm;
+  # tests: scripts/test-node-b-host-disk-alarm.sh). Node B's 476 GiB state
+  # disk keeps its 60/20 GiB warning and 24/10 GiB error lines (10 GiB above
+  # the 50 GiB deploy floor, nix min-free 24, go-choir-btrfs-headroom 30).
+  # A site's root is 953 GiB (Node A on 2026-12-23; 863 GiB of unpruned guest
+  # releases at 17 GiB free before it filled), so the same fractions of disk
+  # are 120/40 and 48/20 GiB: the warning fires about a day and a half before
+  # full at the ~65 GiB/day the 3.26 GiB release-per-deploy leak grew, and
+  # the error still leaves time for the 30-minute release retention and a
+  # deploy. The thresholds are environment values, never script copies.
+  hostDiskThresholds = if cfg.isHome then [
+    "HOST_DISK_WARN_FREE_GIB=60"
+    "HOST_DISK_WARN_UNALLOC_GIB=20"
+    "HOST_DISK_ERR_FREE_GIB=24"
+    "HOST_DISK_ERR_UNALLOC_GIB=10"
+  ] else [
+    "HOST_DISK_WARN_FREE_GIB=120"
+    "HOST_DISK_WARN_UNALLOC_GIB=40"
+    "HOST_DISK_ERR_FREE_GIB=48"
+    "HOST_DISK_ERR_UNALLOC_GIB=20"
+  ];
+  hostDiskToolsPath = lib.makeBinPath [ pkgs.coreutils pkgs.gawk pkgs.btrfs-progs ];
+  hostDiskAlarmScript = pkgs.writeShellScript "go-choir-host-disk-alarm"
+    (builtins.readFile ../scripts/node-b-host-disk-alarm);
+  hostDiskAlarmEnvironment = [ "PATH=${hostDiskToolsPath}" ] ++ hostDiskThresholds;
+  siteDiskStatusScript = pkgs.writeShellScript "go-choir-site-disk-status"
+    (builtins.readFile ../scripts/node-b-host-disk-status);
+
   # Service VMs (station S4, docs/design/service-vm-build-plan-2026-12-06.md).
   # The images are built from the revisions flake.lock pins (nix/service-images.nix),
   # never from this host's nixpkgs, so every host computes one release id per
@@ -440,6 +468,18 @@ in
       readOnly = true;
       default = serviceIngressEdgeHosts;
       description = "Read-only map of publicHost -> ingress metadata for services running on this host that declare httpIngress.publicHost.";
+    };
+    hostDiskStatusPort = lib.mkOption {
+      type = lib.types.port;
+      readOnly = true;
+      default = 8095;
+      description = ''
+        The TCP port on a site's tunnel address where it answers the home's
+        host disk status read (go-choir-site-disk-status). One constant so the
+        site's socket, the site's tunnel firewall rule and the home's poll URL
+        cannot disagree; never a relay, ingress or vmctl port. Node B's home
+        poll reads it over the tunnel; a site's own units never call it.
+      '';
     };
     serviceBudget = {
       memMiB = lib.mkOption { type = lib.types.ints.positive; default = 8192; description = "The sum of MemMiB plus the VMM overhead over starting and running services."; };
@@ -1147,6 +1187,45 @@ in
   '';
     }
 
+    (lib.mkIf (!cfg.isHome) {
+      # A site answers the home's disk check on its tunnel address only. The
+      # request runs the shared alarm script (HOST_DISK_ALARM with the site's
+      # thresholds); it carries no credential and writes nothing. The seam's
+      # firewall admits this one extra port from the home's tunnel address and
+      # from no other interface; a guest packet to the tunnel address is
+      # dropped by the seam's guard (choirSeam.extraPeerTcpPorts).
+      choirSeam.extraPeerTcpPorts = [ cfg.hostDiskStatusPort ];
+      systemd.sockets.go-choir-site-disk-status = {
+        description = "go-choir site host disk status socket (tunnel address only)";
+        wantedBy = [ "sockets.target" ];
+        after = [ "wireguard-wg-choir.service" ];
+        requires = [ "wireguard-wg-choir.service" ];
+        socketConfig = {
+          ListenStream = "${config.choirSeam.siteAddress}:${toString cfg.hostDiskStatusPort}";
+          Accept = true;
+        };
+      };
+      systemd.services."go-choir-site-disk-status@" = {
+        description = "go-choir site host disk status responder (one request)";
+        serviceConfig = {
+          Type = "oneshot";
+          StandardInput = "socket";
+          StandardOutput = "socket";
+          TimeoutStartSec = "10s";
+          Environment = hostDiskAlarmEnvironment ++ [ "HOST_DISK_ALARM=${hostDiskAlarmScript}" ];
+          ExecStart = siteDiskStatusScript;
+          NoNewPrivileges = true;
+          ProtectSystem = "strict";
+          ProtectHome = "tmpfs";
+          PrivateTmp = true;
+          ProtectKernelModules = true;
+          ProtectKernelTunables = true;
+          ProtectControlGroups = true;
+          CapabilityBoundingSet = "";
+        };
+      };
+    })
+
     # A site that is not home has no node-b.nix to lay its state out, nor to
     # generate its secrets. Generated on the host, never in the repository
     # or the store; root 0600.
@@ -1321,6 +1400,35 @@ in
           OnCalendar = "*:0/30";
           RandomizedDelaySec = "2m";
           Persistent = true;
+        };
+      };
+    }
+
+    # Host disk alarm on every host that runs computers: one journal line
+    # every 15 minutes with root free space, btrfs unallocated space and
+    # metadata use (scripts/node-b-host-disk-alarm, read-only, always exits
+    # 0). On home this is the same unit as before; a site's thresholds are
+    # hostDiskThresholds above.
+    {
+      systemd.services.go-choir-host-disk-alarm = {
+        description = "go-choir host disk alarm (free space, btrfs unallocated)";
+        serviceConfig = {
+          Type = "oneshot";
+          Nice = 19;
+          IOSchedulingClass = "idle";
+          TimeoutStartSec = "1min";
+          Environment = hostDiskAlarmEnvironment;
+          ExecStart = hostDiskAlarmScript;
+        };
+      };
+
+      systemd.timers.go-choir-host-disk-alarm = {
+        description = "go-choir host disk alarm every 15 minutes";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "*:0/15";
+          # A missed reading is not resumed; the next one is current.
+          Persistent = false;
         };
       };
     }

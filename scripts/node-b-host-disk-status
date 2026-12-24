@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# The site's host disk status responder: one HTTP response per connection,
+# run by the systemd socket go-choir-site-disk-status.socket (Accept=yes) on
+# the site's tunnel address only. It reads the request line and the headers,
+# runs the SAME scripts/node-b-host-disk-alarm (configured by Nix as
+# HOST_DISK_ALARM, with the site's thresholds in the environment) and answers
+# text/plain with that one line. It copies no disk-reading logic and writes no
+# file. Only GET /disk is answered: 405 for another method, 404 for another
+# path.
+#
+# A check that cannot run (the alarm exits nonzero, or prints nothing) answers
+# 200 with a <3>host disk ERROR: line, exactly as an unreadable df or btrfs
+# does, so the home poll fails its unit and the alarm stays visible.
+#
+# Tests: scripts/test-node-b-host-disk-status.sh
+set -u
+
+respond() { # status-code reason body
+  local code="$1" reason="$2" body="$3" len
+  len="$(printf '%s\n' "$body" | wc -c | tr -d ' ')"
+  printf 'HTTP/1.1 %s %s\r\n' "$code" "$reason"
+  printf 'Content-Type: text/plain; charset=utf-8\r\n'
+  printf 'Content-Length: %s\r\n' "$len"
+  printf 'Connection: close\r\n\r\n'
+  printf '%s\n' "$body"
+}
+
+request=""
+IFS= read -r request || true
+request="${request%$'\r'}"
+# Drain the bounded request headers up to the blank line. The request body is
+# not read: only GET is routed here and a client's body is at most headers.
+headers=0
+while IFS= read -r header && [ "$headers" -lt 64 ]; do
+  header="${header%$'\r'}"
+  [ -n "$header" ] && { headers=$((headers + 1)); continue; }
+  break
+done
+
+if [ -z "$request" ]; then
+  respond 400 "Bad Request" "bad request"
+  exit 0
+fi
+method="${request%% *}"
+rest="${request#* }"
+target="${rest%% *}"
+path="${target%%\?*}"
+
+if [ "$method" != "GET" ]; then
+  respond 405 "Method Not Allowed" "method not allowed"
+  exit 0
+fi
+if [ "$path" != "/disk" ]; then
+  respond 404 "Not Found" "not found"
+  exit 0
+fi
+
+alarm="${HOST_DISK_ALARM:-}"
+if [ -z "$alarm" ] || [ ! -x "$alarm" ]; then
+  respond 200 "OK" "<3>host disk ERROR: the disk alarm check is not configured (HOST_DISK_ALARM is not an executable)"
+  exit 0
+fi
+body="$("$alarm" 2>&1)"
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  body="<3>host disk ERROR: the disk alarm check failed (exit $rc)"
+elif [ -z "$body" ]; then
+  body="<3>host disk ERROR: the disk alarm check printed nothing"
+fi
+respond 200 "OK" "$body"
+exit 0

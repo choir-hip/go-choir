@@ -434,6 +434,9 @@ run bash scripts/test-node-b-deploy-disk-preflight.sh
 run bash scripts/test-node-b-disk-forecast.sh
 # the host alert sweeper that mails the owner (fake systemctl, journalctl and curl; about 3 s)
 run bash scripts/test-node-b-host-alerts.sh
+# the site disk status responder and the home check that fails a unit the sweeper mails
+run bash scripts/test-node-b-host-disk-status.sh
+run bash scripts/test-node-b-site-disk-alarm.sh
 # the paper health probe and live health gate (offline fake journalctl, local HTTP, rotated console logs)
 run python3 -I scripts/test_paper_liveness_probe.py
 run python3 -I scripts/test_check_live_paper_health.py
@@ -539,6 +542,12 @@ run python3 -I scripts/test-choir-witness-eval.py
 gate_tag nix
 gate_tag serial
 run python3 -I scripts/test-s3-backup-eval.py
+# the site host disk alarm on both servers: the shared alarm, its site thresholds,
+# the tunnel-only status socket on Node A and the home poll unit that fails a unit
+# the host alert sweep mails; needs nix
+gate_tag nix
+gate_tag serial
+run python3 -I scripts/test-site-disk-alarm-eval.py
 # The Jev entry-point gate CI's Vocabulary Gates job runs: a file that calls Jev
 # directly and is not on scripts/jev-entry-baseline.txt, or a list that grew
 # against the base, is refused (owner, 2026-11-15).

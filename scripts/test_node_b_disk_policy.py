@@ -117,19 +117,31 @@ class NixPolicy(unittest.TestCase):
 
     def test_n5_host_disk_alarm(self):
         src = nix_src()
-        svc = block(src, "systemd.services.go-choir-host-disk-alarm =")
-        timer = block(src, "systemd.timers.go-choir-host-disk-alarm =")
-        self.assertIn("../scripts/node-b-host-disk-alarm", svc)
-        self.assertIn('"HOST_DISK_WARN_FREE_GIB=60"', svc)
-        self.assertIn('"HOST_DISK_WARN_UNALLOC_GIB=20"', svc)
-        self.assertIn('"HOST_DISK_ERR_FREE_GIB=24"', svc)
-        self.assertIn('"HOST_DISK_ERR_UNALLOC_GIB=10"', svc)
+        site = site_src()
+        # The alarm is shared (nix/choir-site.nix) so Node A has it too; it is
+        # defined once, not in node-b.nix, and each host states its own lines.
+        self.assertNotIn("systemd.services.go-choir-host-disk-alarm =", src)
+        svc = block(site, "systemd.services.go-choir-host-disk-alarm =")
+        timer = block(site, "systemd.timers.go-choir-host-disk-alarm =")
+        self.assertIn("../scripts/node-b-host-disk-alarm", site)
+        for line in ('"HOST_DISK_WARN_FREE_GIB=60"', '"HOST_DISK_WARN_UNALLOC_GIB=20"',
+                     '"HOST_DISK_ERR_FREE_GIB=24"', '"HOST_DISK_ERR_UNALLOC_GIB=10"',
+                     '"HOST_DISK_WARN_FREE_GIB=120"', '"HOST_DISK_WARN_UNALLOC_GIB=40"',
+                     '"HOST_DISK_ERR_FREE_GIB=48"', '"HOST_DISK_ERR_UNALLOC_GIB=20"'):
+            self.assertIn(line, site)
+        self.assertIn("hostDiskThresholds = if cfg.isHome then [", site)
+        self.assertIn("hostDiskToolsPath = lib.makeBinPath", site)
+        self.assertRegex(svc, r"ExecStart\s*=\s*hostDiskAlarmScript;")
         self.assertRegex(timer, r'OnCalendar\s*=\s*"\*:0/15";')
         self.assertRegex(timer, r"Persistent\s*=\s*false;")
         # The free warning is an early warning line above the deploy floor
         # (60 GiB against 50 GiB since 2026-12-03): it fires before a deploy
-        # would be refused.
+        # would be refused. Node A's 120 GiB warning is above the 2026-12-23
+        # 863 GiB-release fill on its 953 GiB root and its 48 GiB error leaves
+        # time for the 30-minute retention unit and a deploy.
         self.assertGreater(60 * GiB, preflight_floor_bytes())
+        self.assertGreater(120, 48)
+        self.assertGreater(48, 24)
 
     def test_n6_retention_observe(self):
         src = nix_src()

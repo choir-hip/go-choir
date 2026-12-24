@@ -408,11 +408,12 @@ in
     };
   };
 
-  # Guest release retention, the Nix store retention unit, its 4-hour timer
-  # and the post-deploy activation script are in nix/choir-site.nix so every
-  # host that runs computers (Node B and Node A) prunes its release
-  # directories and old system generations alike. Only the daily disk sweep
-  # below is this machine's own.
+  # Guest release retention, the host disk alarm, the Nix store retention
+  # unit, their timers and the post-deploy activation script are in
+  # nix/choir-site.nix so every host that runs computers (Node B and Node A)
+  # prunes its release directories and old system generations alike and checks
+  # its disk with its own thresholds. Only the daily disk sweep below is this
+  # machine's own.
   systemd.timers.go-choir-disk-gc = {
     description = "Daily go-choir disk retention sweep";
     wantedBy = [ "timers.target" ];
@@ -457,45 +458,6 @@ in
       OnCalendar = "daily";
       RandomizedDelaySec = "1h";
       Persistent = true;
-    };
-  };
-
-  # Host disk alarm (scripts/node-b-host-disk-alarm; tests:
-  # scripts/test-node-b-host-disk-alarm.sh;
-  # docs/problems/node-b-nix-store-and-host-disk-policy-2026-10-22.md). Every
-  # 15 minutes, one journal line with root free space, btrfs unallocated
-  # space and metadata use: priority warning under 60 GiB free (10 GiB above the 50 GiB deploy floor)
-  # or 20 GiB unallocated (go-choir-btrfs-headroom balances under 30), error
-  # under nix min-free (24 GiB) or 10 GiB unallocated, or when a reading
-  # fails. Read-only; always exits 0. See alarms:
-  #   journalctl -u go-choir-host-disk-alarm -p warning
-  # Rollback: remove this service and timer.
-  systemd.services.go-choir-host-disk-alarm = {
-    description = "go-choir host disk alarm (free space, btrfs unallocated)";
-    serviceConfig = {
-      Type = "oneshot";
-      Nice = 19;
-      IOSchedulingClass = "idle";
-      TimeoutStartSec = "1min";
-      Environment = [
-        "PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gawk pkgs.btrfs-progs ]}"
-        "HOST_DISK_WARN_FREE_GIB=60"
-        "HOST_DISK_WARN_UNALLOC_GIB=20"
-        "HOST_DISK_ERR_FREE_GIB=24"
-        "HOST_DISK_ERR_UNALLOC_GIB=10"
-      ];
-      ExecStart = pkgs.writeShellScript "go-choir-host-disk-alarm"
-        (builtins.readFile ../scripts/node-b-host-disk-alarm);
-    };
-  };
-
-  systemd.timers.go-choir-host-disk-alarm = {
-    description = "go-choir host disk alarm every 15 minutes";
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*:0/15";
-      # A missed reading is not resumed; the next one is current.
-      Persistent = false;
     };
   };
 
