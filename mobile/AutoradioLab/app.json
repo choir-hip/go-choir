@@ -32,7 +32,8 @@
     },
     "web": {
       "head": [
-        { "script": { "text": "window.choirWeb={href:()=>location.href,replace:(u)=>history.replaceState(history.state,'',u),push:(u)=>history.pushState(null,'',u),base:()=>document.querySelector('base[href]')?new URL(document.baseURI).pathname:'/',onPop:(f)=>addEventListener('popstate',()=>f())}" } }
+        { "script": { "text": "window.choirWeb={href:()=>location.href,replace:(u)=>history.replaceState(history.state,'',u),push:(u)=>history.pushState(null,'',u),base:()=>document.querySelector('base[href]')?new URL(document.baseURI).pathname:'/',onPop:(f)=>addEventListener('popstate',()=>f())}" } },
+        { "script": { "text": "{const s=document.createElement('style');s.textContent=\"button,a[data-view],[data-exact-on~='press']{--exact-hover-wash:none}@media(any-hover:hover){html:not([data-exact-input='touch']) #exact-root button:hover:not(:disabled,:has(button:hover)){opacity:.84}}\";document.head.append(s)}" } }
       ]
     },
     "android": {}

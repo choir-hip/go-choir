@@ -229,11 +229,9 @@ export function digestWord(bytes: Uint8Array, offset = 0): number {
   return ((at(0) << 24) | (at(1) << 16) | (at(2) << 8) | at(3)) >>> 0;
 }
 
-/** The seed of a field: its content's digest, mixed with the identity's digest when there is one. */
+/** The seed of a field: its content's digest; with an identity, the digest of the two as one string (never an XOR, which is 0 when they are equal). */
 export function fieldSeed(content: string, identity?: string): number {
-  const c = digestWord(sha256Bytes(content), 0);
-  const i = identity === undefined || identity === null || identity === '' ? 0 : digestWord(sha256Bytes(identity), 0);
-  return (c ^ i) >>> 0;
+  return digestWord(sha256Bytes(identity ? `${identity}\n${content}` : content), 0);
 }
 
 // ---- OKLCH / OKLab / sRGB color math (ported from frontend/src/lib/surface/color.js)
@@ -989,12 +987,19 @@ export function groundTones(theme: FieldTheme): GroundTones {
   const paper2 = themeRgb01(theme.paper2 || theme.paper, '#560D13');
   const accent = themeRgb01(theme.accent || theme.accent2, '#27B2AA');
   const accent2 = themeRgb01(theme.accent2 || theme.accent, '#E8C67D');
+  // Lightness and chroma move toward the pigment; the hue is the pigment's from the first drop. A straight line through OKLab
+  // passes near grey when the two are complements (Rothko's crimson and teal gave #4e4c45, a mud).
   const mix = (a: Rgb01, b: Rgb01, t: number): string => {
     const x = linearRgbToOklab(srgbToLinearRgb(a));
     const y = linearRgbToOklab(srgbToLinearRgb(b));
     return gamutMapOklch(oklabToOklch({ l: x.l + (y.l - x.l) * t, a: x.a + (y.a - x.a) * t, b: x.b + (y.b - x.b) * t })).hex;
   };
-  return { halo: mix(paper2, paper, 0.5), glow: mix(paper, accent, 0.4), glowWarm: mix(paper, accent2, 0.4), deep: mix(paper, accent, 0.5), deepWarm: mix(paper, accent2, 0.5) };
+  const glaze = (a: Rgb01, pigment: Rgb01, t: number): string => {
+    const x = oklabToOklch(linearRgbToOklab(srgbToLinearRgb(a)));
+    const y = oklabToOklch(linearRgbToOklab(srgbToLinearRgb(pigment)));
+    return gamutMapOklch({ l: x.l + (y.l - x.l) * t, c: x.c + (y.c - x.c) * t, h: y.c > 0.005 ? y.h : x.h }).hex;
+  };
+  return { halo: mix(paper2, paper, 0.5), glow: glaze(paper, accent, 0.4), glowWarm: glaze(paper, accent2, 0.4), deep: glaze(paper, accent, 0.5), deepWarm: glaze(paper, accent2, 0.5) };
 }
 
 /** A theme's colour, in any form themes.ts accepts (hex of 3, 4, 6 or 8 digits, rgb(), rgba()). */

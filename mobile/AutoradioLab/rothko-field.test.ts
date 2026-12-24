@@ -285,6 +285,20 @@ describe('F6 the ground every surface stands on', () => {
       for (const body of [t.paper, t.paper2]) expect(contrastRatio(over(body), fg)).toBeGreaterThanOrEqual(Math.min(7, contrastRatio(hexToRgb01(body), fg) * 0.9));
     }
   });
+  test('an undercoat keeps the hue of its pigment: crimson and teal make a dark teal, not a grey mud', () => {
+    const hue = (hex: string): { c: number; h: number } => oklabToOklch(linearRgbToOklab(srgbToLinearRgb(hexToRgb01(hex))));
+    for (const raw of Object.values(BUNDLED)) for (const scheme of ['light', 'dark']) {
+      const t = resolve(decode(raw), scheme, false);
+      const tones = groundTones(t);
+      for (const [glow, pigment] of [[tones.glow, t.accent], [tones.glowWarm, t.accent2], [tones.deep, t.accent], [tones.deepWarm, t.accent2]]) {
+        const g = hue(glow), p = hue(pigment);
+        if (p.c < 0.03 || g.c < 0.02) continue;                                  // a grey has no hue to keep
+        expect(Math.abs(((g.h - p.h + 540) % 360) - 180)).toBeLessThan(12);
+      }
+    }
+    const rothko = resolve(decode(BUNDLED.rothko), 'dark', false);
+    expect(hue(groundTones(rothko).glow).c).toBeGreaterThan(0.04);
+  });
   test('an undercoat is between the page and the accent, never darker than both: a glaze, not a shadow', () => {
     for (const raw of Object.values(BUNDLED)) for (const scheme of ['light', 'dark']) {
       const t = resolve(decode(raw), scheme, false);

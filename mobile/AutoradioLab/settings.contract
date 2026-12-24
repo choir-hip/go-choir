@@ -290,6 +290,8 @@ component AppearanceScreen
               FieldWell(seed="settings-theme-doc", tone="card")
                 input value=themeDoc input=editThemeDoc placeholder="Theme Texture id" aria-label="Theme Texture id" testId="settings-theme-doc" width="100%" box-sizing="border-box" min-width=0
                   font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 16px" border-width=0 background-color="transparent"
+                  ::placeholder
+                    color=th.muted
             button press=loadThemeDoc testId="settings-theme-load" appearance="none"
               Btn(label="Add", primary=false, wide=false)
           if tc.status != ""

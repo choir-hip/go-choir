@@ -7,6 +7,7 @@
 //  R6 a radio drawn as a glyph (● or ○).
 //  R7 a filled primary block (`primary=true`) outside the flow pages: every other action is an accent text action (Reader's Add, Reply, Sign in).
 //  R8 a filled box with a radius or a shadow, or a plain box in a card's tone: every filled surface is a Rothko field (owner, 2026-12-24).
+//  R9 a full-width padded row is wider than its parent and lies over the button beside it (a window's tile button could not be clicked, 2026-12-24).
 //  R4 ui.contract itself draws no capsule or outline.
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -89,6 +90,19 @@ describe('design rules', () => {
       if (/background-color=(\(.*)?\b(th|t)\.paper2?\b/.test(e.text) && !plain[e.file]?.test(e.text)) bad.push(`${e.file}:${e.line} a plain fill: ${trim(e.text).slice(0, 90)}`);
     }
     expect(bad).toEqual([]);
+  });
+
+  test('R9 a full-width box with side padding counts the padding in its width', () => {
+    const bad: string[] = []; let seen = 0;
+    for (const els of allElements()) for (const e of els) {
+      if (!/^\s*(row|column|box) /.test(e.text) || !e.text.includes('width="100%"')) continue;
+      const pad = e.text.match(/ padding="([^"]*)"/)?.[1].trim().split(/\s+/);
+      const side = pad ? parseFloat(pad[3] ?? pad[1] ?? pad[0]) + parseFloat(pad[1] ?? pad[0]) : parseFloat(e.text.match(/ padding-(?:left|right)=(\d+)/)?.[1] ?? '0');
+      if (!(side > 0)) continue;
+      seen++;
+      if (!e.text.includes('box-sizing="border-box"')) bad.push(`${e.file}:${e.line} ${trim(e.text).slice(0, 90)}`);
+    }
+    expect(bad).toEqual([]); expect(seen).toBeGreaterThan(20);
   });
 
   // R7: a flat accent block is for a page whose whole job is one action in a sequence.

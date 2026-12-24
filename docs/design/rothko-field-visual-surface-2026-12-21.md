@@ -32,9 +32,9 @@ A field's edge is what a hand leaves, not a function plotted along a line. Each 
 
 Rules:
 
-1. **Content-addressed.** The seed is SHA-256 of the content, mixed with the identity's digest when there is one. The same content at the same size is the same contour on every device. One byte changes it.
+1. **Content-addressed.** The seed is SHA-256 of the content, or of the identity and the content as one string when there is an identity (not an XOR of two digests, which is 0 when they are equal). The same content at the same size is the same contour on every device. One byte changes it.
 2. **Four independent sides.** Every side, coat and feature has its own random stream, so no two edges sway together.
-3. **Real length.** Feature sizes are in points. A small button is painted with a somewhat finer brush than a window; it is never the window's drawing scaled down.
+3. **Real length.** Feature sizes are in points. A small button is painted with a somewhat finer brush than a window; it is never the window's drawing scaled down. A window-sized piece (shorter side past 480 points) is painted with half the reach and half the swing, or its edge would crowd its neighbours. The box is rounded up to 4 points, never down.
 4. **Growth extends, it does not redraw.** Features are drawn in order from the side's first corner, so a card that grows by a line keeps the edge it had.
 5. **The irregularity lives outside the box.** The opaque body always covers the element's own box except at the worn corners; the rim, bites and glazes are outside it. So padding is always text margin, at every size, and content inside the box never needs clipping.
 
@@ -55,7 +55,8 @@ There is no blur, no turbulence and no GPU context. The softness is in the geome
 
 Colour:
 
-- One field, one tone. On the app the body of an ordinary surface is exactly the theme's own `paper2` (cards), `paper` (windows, bar, sheet) or `accent` (the one action), so every text contrast the theme guarantees still holds. Undercoat and halo are mixed from the theme's own accents; content picks between the two accents.
+- Each coat carries its transparency as `opacity`, never `fill-opacity` or an alpha colour: with those, WebKit sometimes painted a window's coat in the fill of another drawing (7 of 54 loads; 0 of 135 with `opacity`).
+- One field, one tone. On the app the body of an ordinary surface is exactly the theme's own `paper2` (cards), `paper` (windows, bar, sheet) or `accent` (the one action), so every text contrast the theme guarantees still holds. The undercoat takes the accent's own hue while its lightness and chroma stand between the page and the accent. A straight line between crimson and teal passes through grey, which is a mud. Content picks between the theme's two accents.
 - Transclusion fields and dock buttons keep the tonal families of 2026-12-23 (`fieldPaint`), with every coat held at 4.5:1 or better.
 - On the landing page the coats are fitted to WCAG AA against every ink, as before.
 
@@ -67,15 +68,17 @@ Colour:
 | Colour | `frontend/src/lib/surface/color.js` |
 | Landing page | `frontend/src/lib/surface/field-surface.js` (Svelte action `rothkoField`), `PublicLanding.svelte` |
 | App, generator and colour | `mobile/AutoradioLab/rothko-field.ts` (a port; a test holds the two byte for byte) |
-| App, component | `mobile/AutoradioLab/ground.contract` (`Ground`), `members-ground.contract` |
+| App, components | `mobile/AutoradioLab/ground.contract`: `Ground` (a theme tone), `FieldWell` (around a text input), `FieldGround` (any colours); `members-ground.contract` |
 
 On the app a surface puts `Ground(seed=..., tone=...)` first inside itself. `Ground` learns its own size from the element resize event and asks the root for a contour at that size; until the answer comes (one frame) it shows the plain tone. The answers are kept by seed and size, and the oldest are dropped past a bound.
+
+Inside a desk window a page paints no ground of its own; the window's field shows through, so its worn edge is not covered by a square. Only the window's body clips. A pointer resting on a button thins its paint (`app.json`, web only) in place of Exact's own rectangle of wash, and the outline of a resize is a field of reading ink.
 
 ## 6. What must be a field, and what is not
 
 Every filled surface is a field: cards, lists, wells, the menu sheet, the bar, desk windows, text inputs, the accent action, dock buttons, transclusions, reader notices, toasts. Photographs keep their pixels and sit inside a field as in a mat, square and unrounded (on the landing page they are masked by the field).
 
-Not fields: full-screen pages (they are the ground), the traffic lights, progress tracks, accent marks a few points wide, and loading bars standing for lines of text.
+Not fields: the native glass sheet and bar on iPhone and Android where a theme asks for glass (the platform draws it), full-screen pages (they are the ground), the traffic lights, progress tracks, accent marks a few points wide, and loading bars standing for lines of text.
 
 ## 7. The landing page's margins
 

@@ -96,6 +96,8 @@ component DocExpanded
             FieldWell(seed="doc-find", tone="card")
               input type="search" value=ldFindDraft input=ldEditFind submit=ldDoFind placeholder="Find in this document" aria-label="Find in this document" testId="doc-find" width="100%" box-sizing="border-box"
                 enterkeyhint="search" min-width=0 font-family=th.fontText font-size=16 color=th.fg min-height=44 padding="10px 16px" border-width=0 background-color="transparent"
+                ::placeholder
+                  color=th.muted
           if ldFind != ""
             button press=ldClearFind testId="doc-find-clear" appearance="none" aria-label="Clear the search"
               ChipFace(label="Clear", selected=false)
@@ -176,6 +178,8 @@ component TextureExpanded
             FieldWell(seed="texture-link-url", tone="card")
               input id="texture-link-url" value=edUrl input=edUrlChanged submit=edApplyLink aria-label="Link address" placeholder="https://" testId="texture-link-url" width="100%" box-sizing="border-box"
                 min-width=0 font-family=th.fontLabel font-size=16 color=th.fg min-height=44 padding="10px 16px" border-width=0 background-color="transparent"
+                ::placeholder
+                  color=th.muted
           button press=edApplyLink retainFocus=true testId="texture-link-apply" appearance="none" aria-label="Apply the link"
             ChipFace(label="Apply", selected=false)
 
@@ -222,7 +226,7 @@ component ContentRow
           WebExpanded()
       row testId="content-line" width="100%" align-items="center" gap=4 min-height=36
         button press=ctlToggle testId="content-toggle" appearance="none" flex=1 min-width=0 aria-label=(ctlUp ? "Fewer controls" : "More controls for this page")
-          row width="100%" align-items="center" gap=8 min-height=36 padding-left=4
+          row width="100%" box-sizing="border-box" align-items="center" gap=8 min-height=36 padding-left=4
             text ctlTitle testId=((ctlMode == "doc" or ctlMode == "texture") ? "content-title" : `${pre}-host`) font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg flex=1 min-width=0 line-clamp=1 text-align="left"
             if ctlBusy
               progress aria-label="Busy" width=16 height=16 color=th.accent

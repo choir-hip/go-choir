@@ -138,11 +138,9 @@ export function digestWord(bytes, offset = 0) {
 }
 
 /**
- * The seed of a field: its content's digest, mixed with the identity's digest when there is one.
+ * The seed of a field: its content's digest; with an identity, the digest of the two as one string (never an XOR, which is 0 when they are equal).
  * Same content and identity, same field, on every device.
  */
 export function fieldSeed(content, identity) {
-  const c = digestWord(sha256Bytes(content), 0);
-  const i = identity === undefined || identity === null || identity === '' ? 0 : digestWord(sha256Bytes(identity), 0);
-  return (c ^ i) >>> 0;
+  return digestWord(sha256Bytes(identity ? `${identity}\n${content}` : content), 0);
 }
