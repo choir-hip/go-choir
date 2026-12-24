@@ -192,6 +192,7 @@ in {
   nixGcEnv = c.systemd.services.go-choir-nix-gc.serviceConfig.Environment;
   vmctlRuntimeDir = c.systemd.services.go-choir-vmctl.serviceConfig.RuntimeDirectory;
   vmctlRuntimeMode = c.systemd.services.go-choir-vmctl.serviceConfig.RuntimeDirectoryMode;
+  vmctlEnv = c.systemd.services.go-choir-vmctl.serviceConfig.Environment;
   tmpfiles = c.systemd.tmpfiles.rules;
   tcp = c.networking.firewall.allowedTCPPorts;
   users = builtins.attrNames c.users.users;
@@ -202,7 +203,6 @@ in {
 with_home = ev(fresh(False, None) + SITEVIEW + '''
   policy = c.choirHome.computerPolicy; up = c.choirHome.edgeUpstreams;
   ingress = c.choirSeam.ingress;
-  vmctlEnv = c.systemd.services.go-choir-vmctl.serviceConfig.Environment;
   vmctlRW = c.systemd.services.go-choir-vmctl.serviceConfig.ReadWritePaths;
 }''')
 without_home = ev(fresh(False, None, import_home=False) + SITEVIEW + "}")
@@ -228,6 +228,12 @@ check("F19 a non-home site's retention reads vmctl's host-local unix socket (nev
       and "CHOIR_INTERNAL_AUTH_MODE=enforce" in with_home["vmctlEnv"]
       and with_home["vmctlRuntimeDir"] == "go-choir-vmctl" and with_home["vmctlRuntimeMode"] == "0700",
       (without_home["retentionText"][-400:], with_home["vmctlEnv"], with_home["vmctlRuntimeDir"], with_home["vmctlRuntimeMode"]))
+check("F20 a site without the home module gets VM_BALLOON_FREE_PAGE_REPORTING=1 in vmctl's environment, once",
+      without_home["vmctlEnv"].count("VM_BALLOON_FREE_PAGE_REPORTING=1") == 1,
+      [e for e in without_home["vmctlEnv"] if "BALLOON" in e])
+check("F20 a site that also imports the home module has the same one setting, once",
+      with_home["vmctlEnv"].count("VM_BALLOON_FREE_PAGE_REPORTING=1") == 1,
+      [e for e in with_home["vmctlEnv"] if "BALLOON" in e])
 check("F13 on a site the module sets no choirSeam.ingress", with_home["ingress"] == {"environment": [], "loadCredential": [], "after": [], "requires": []}, with_home["ingress"])
 check("F18 a site's vmctl has no VMCTL_RECORDS_DIR (its records stay in VM_STATE_DIR) and no extra writable path",
       not [e for e in with_home["vmctlEnv"] if e.startswith("VMCTL_RECORDS_DIR")] and with_home["vmctlRW"] == ["/var/lib/go-choir", "/var/lib/go-choir/vm-state"], (with_home["vmctlEnv"], with_home["vmctlRW"]))
@@ -271,8 +277,12 @@ in {
   extNames = builtins.attrNames e.config.systemd.services;
   extLogAge = e.config.systemd.services.go-choir-log-age.after;
   extLogEnv = builtins.attrNames e.config.systemd.services.go-choir-log-age.environment;
+  vmctlEnv = b.config.systemd.services.go-choir-vmctl.serviceConfig.Environment;
 }""")
 check("F9 with edge = caddy the module enables Caddy", home["caddy"] is True)
+check("F20 Node B gets VM_BALLOON_FREE_PAGE_REPORTING=1 in vmctl's environment, once",
+      home["vmctlEnv"].count("VM_BALLOON_FREE_PAGE_REPORTING=1") == 1,
+      [e for e in home["vmctlEnv"] if "BALLOON" in e])
 check("F8 with edge = external Caddy is not enabled, has no unit, no user, no group", home["extCaddy"] is False and "caddy" not in home["extNames"]
       and home["extUserCaddy"] is False and home["extGroupCaddy"] is False, home)
 check("F8 edge = external: the log-age job neither orders after Caddy nor names its log directory",

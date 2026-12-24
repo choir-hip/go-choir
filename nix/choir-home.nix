@@ -1457,7 +1457,9 @@ in
         "VMCTL_BASE_BLOB_ROOT=${platformArtifactsDir}/computer-inputs/blobs"
         "VMCTL_PROMOTION_AUTHORITY_PUBLIC_KEY=oEdoKFfUCLiOsxNX5J8bT3PQDrjqjVeuU8usTLHSYZ4="
       ];
-      environmentTail = [
+      # The entries before choir-site.nix's shared balloon line. Splitting the
+      # old tail here keeps Node B's evaluated vmctl Environment byte-identical.
+      environmentBeforeShared = [
         "VM_CPU_COUNT=${toString config.choirHome.vm.cpuCount}"
         "VM_MEM_MIB=${toString config.choirHome.vm.memMib}"
         # A computer made for a new account is 4 GiB (owner, 2026-11-24); the
@@ -1497,11 +1499,8 @@ in
         # allows 120-1500s; the ceiling gives a legitimate commit room while
         # still failing a truly frozen replay inside the 30m boot window.
         "VM_REPLAY_STALL_TIMEOUT=1500s"
-        # Free page reporting (virtio balloon, never inflated): freed guest
-        # memory returns to the host while the guest runs. Applies at each
-        # computer's next cold boot. Rollback: delete this line
-        # (docs/archive/reports/lr-guest-memory-return-2026-10-14.md).
-        "VM_BALLOON_FREE_PAGE_REPORTING=1"
+      ];
+      environmentTail = [
         # RES-10 balloon statistics (internal/vmmanager/balloon_stats.go):
         # staged per computer like the FP8 features. Step 1 (W2, FP0 under the
         # owner's switch delegation, 2026-10-24): one test computer, b@c.
