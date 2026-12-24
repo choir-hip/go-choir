@@ -461,6 +461,9 @@ type Tray struct {
 	// writeRefused holds the refusal of this cell's Write, if one was
 	// refused; Done refuses after it (choir.go).
 	writeRefused string
+	// castRefused holds the refusal of this cell's latest Cast, and is empty
+	// once a later Cast stages; Done refuses while it is set (choir.go).
+	castRefused string
 }
 
 // Complete stages the assignment verdict. At most one complete intent is
@@ -644,7 +647,9 @@ func (t *Tray) InstallVerdict(release, packetRef string, pWithinCeiling float64,
 
 // Cast stages delegated admission: open a downstream assignment for
 // (desk, objective) under the delegated-cast admission authority. Spec is an
-// optional structured payload (JSON) the assignment binds.
+// optional structured payload (JSON) the assignment binds. The packet passes
+// the reducer's own types.ParseCastBody check here, so a packet the commit
+// would refuse never stages a turn.
 func (t *Tray) Cast(desk, objective, spec string, req *types.RequestFields) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -652,6 +657,9 @@ func (t *Tray) Cast(desk, objective, spec string, req *types.RequestFields) (str
 		return "", fmt.Errorf("tray: cast requires a desk and objective")
 	}
 	if err := types.ValidateRequestFields(types.RequestCast, req); err != nil {
+		return "", fmt.Errorf("tray: %w", err)
+	}
+	if _, err := types.ParseCastBody(spec); err != nil {
 		return "", fmt.Errorf("tray: %w", err)
 	}
 	return t.stage(StagedIntent{Kind: IntentCast, ToDesk: desk, Objective: objective, Statement: spec, Req: req})
@@ -744,6 +752,9 @@ func (t *Tray) TaskDone(note string, lesson ...*types.WorldModelLesson) (string,
 		if in.Kind == IntentTaskDone {
 			return "", fmt.Errorf("tray: Done once per cell")
 		}
+	}
+	if err := t.doneAfterRefusedCast(); err != nil {
+		return "", err
 	}
 	var l *types.WorldModelLesson
 	if len(lesson) > 1 {
@@ -981,6 +992,26 @@ func (t *Tray) noteWriteRefused(reason string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.writeRefused = reason
+}
+
+// noteCast remembers how this cell's latest Cast ended (choir.Cast): a nil
+// err is a staged Cast.
+func (t *Tray) noteCast(err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.castRefused = ""
+	if err != nil {
+		t.castRefused = err.Error()
+	}
+}
+
+// doneAfterRefusedCast refuses a Done that would close the work with its
+// dispatch lost. The caller holds t.mu.
+func (t *Tray) doneAfterRefusedCast() error {
+	if t.castRefused == "" {
+		return nil
+	}
+	return fmt.Errorf("choir: Done refused, nothing staged: this cell's Cast was refused (%s); fix the Cast and call it again, then Done, or call Done in the next cell if the work needs no Cast", t.castRefused)
 }
 
 // Drain returns the staged intents exactly once. Reduction ships the drained

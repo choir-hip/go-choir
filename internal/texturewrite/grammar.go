@@ -382,13 +382,15 @@ func parseBody(lines []Line, errs *Errors) []BodyBlock {
 var frameHandleRE = regexp.MustCompile(`^r[1-9][0-9]*\.c[1-9][0-9]*$`)
 
 // Check is the synchronous check a cell runs before staging a Write: the
-// grammar, the aliases against a document of blockCount top-level blocks,
-// and frame handles against the handles the frame showed. Capture handles
-// and quotes are checked when the turn commits (Apply).
-func Check(script string, blockCount int, frameHandles map[string]bool) error {
+// grammar, the aliases against the document's top-level blocks, @section
+// against which of those blocks are headings, and frame handles against the
+// handles the frame showed. Capture handles and quotes are checked when the
+// turn commits (Apply). The aliases, headings and @section rule are the same
+// ones Apply's plan uses, on the same blocks the commit gets as its base.
+func Check(script string, base []Block, frameHandles map[string]bool) error {
 	var errs Errors
 	ops := parse(script, &errs)
-	checkOps(ops, blockCount, nil, &errs)
+	checkOps(ops, len(base), baseHeadings(base), &errs)
 	for _, op := range ops {
 		for _, b := range op.Body {
 			if b.Kind == "code_block" {
@@ -412,6 +414,19 @@ func Check(script string, blockCount int, frameHandles map[string]bool) error {
 		return errs.sorted()
 	}
 	return nil
+}
+
+// baseHeadings says which base block aliases are headings. Check and plan
+// both use it, so the cell and the commit agree on which blocks @section
+// may name.
+func baseHeadings(base []Block) map[string]bool {
+	headings := map[string]bool{}
+	for _, b := range base {
+		if b.Kind == "heading" {
+			headings[b.Alias] = true
+		}
+	}
+	return headings
 }
 
 // checkOps checks aliases, claims and @all exclusivity. headings, when set,

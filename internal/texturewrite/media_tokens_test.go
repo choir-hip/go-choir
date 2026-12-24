@@ -118,7 +118,7 @@ func TestImageTokenRefusals(t *testing.T) {
 	if _, err := applyMedia(t, base, "@insert end\n{{image Reports/chart.png \"c\" \"a\"}}", nil); err == nil || !strings.Contains(err.Error(), "not reachable") {
 		t.Fatalf("path without media: %v", err)
 	}
-	if err := Check("@insert end\nSee {{file Reports/a.pdf \"t\"}} here.", 1, nil); err == nil || !strings.Contains(err.Error(), "block of its own") {
+	if err := Check("@insert end\nSee {{file Reports/a.pdf \"t\"}} here.", DocBlocks(base), nil); err == nil || !strings.Contains(err.Error(), "block of its own") {
 		t.Fatalf("Check on inline file token: %v", err)
 	}
 }

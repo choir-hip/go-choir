@@ -1575,9 +1575,10 @@ func (s *ChoirScope) ReadDoc() DocSnapshot {
 
 // Write stages the cell's revision of the bound document: edits is a script
 // of directives on the frame's block aliases (see texturewrite), why says
-// what the revision does. The grammar, aliases and frame handles are checked
-// now and a refusal names its script line; capture handles and quotes are
-// checked when the turn commits after the cell, with the same line numbers.
+// what the revision does. The grammar, aliases, @section headings and frame
+// handles are checked now and a refusal names its script line; capture handles
+// and quotes are checked when the turn commits after the cell, with the same
+// line numbers.
 // One Write per cell. An optional third argument, pSupported, is the
 // Write's self-score: the probability that the judge finds each new
 // citation's passage supports its sentence. A refused Write is remembered
@@ -1732,7 +1733,7 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, opts []any) (string,
 	for _, src := range s.doc.Sources {
 		handles[src.Handle] = true
 	}
-	if err := texturewrite.Check(edits, len(s.doc.Blocks), handles); err != nil {
+	if err := texturewrite.Check(edits, s.doc.Blocks, handles); err != nil {
 		return "", fmt.Errorf("choir: Write refused, nothing staged: %w", err)
 	}
 	return t.TextureTurn(s.doc.RevisionID, func(turn *TextureTurn) error {
@@ -1782,6 +1783,8 @@ func (s *ChoirScope) Done(why string, lesson ...any) (string, error) {
 		// directly.
 		case turn.Write == nil && s.tray.Load().writeRefused != "":
 			return fmt.Errorf("choir: Done refused, nothing staged: this cell's Write was refused (%s); fix the script and call Write again, then Done", s.tray.Load().writeRefused)
+		case s.tray.Load().castRefused != "":
+			return s.tray.Load().doneAfterRefusedCast()
 		case turn.Done != "":
 			return fmt.Errorf("choir: Done once per cell")
 		case turn.Wait != "" && turn.Write == nil:
@@ -1953,11 +1956,21 @@ func (s *ChoirScope) boundTray(op string) (*Tray, error) {
 // The last argument is the request's stated fields (MA1.3), required:
 // {"p_success": 0.8, "weight": 0.3, "settlement": "recipient"}. The reducer
 // stamps provenance and freezes the materiality procedure; a cell cannot.
+//
+// A refused Cast is remembered on the cell's tray, so a Done after it in the
+// same cell is refused too, unless a later Cast staged, rather than closing
+// the work with its dispatch lost.
 func (s *ChoirScope) Cast(desk, objective string, spec any, req ...any) (string, error) {
 	t, err := s.boundTray("cast")
 	if err != nil {
 		return "", err
 	}
+	id, err := s.stageCast(t, desk, objective, spec, req)
+	t.noteCast(err)
+	return id, err
+}
+
+func (s *ChoirScope) stageCast(t *Tray, desk, objective string, spec any, req []any) (string, error) {
 	specJSON, err := jsonCellArg(spec)
 	if err != nil {
 		return "", err

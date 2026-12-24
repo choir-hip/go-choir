@@ -483,10 +483,8 @@ func TestDeskCellReasonCodesReducerRefusalsFromRealPaths(t *testing.T) {
 	check("citation_unresolved", `choir.Write("@replace b2\nClaim {{cite https://example.org/missing \"words\"}}.", "cite")`,
 		deskCellReasonCitationUnresolved, "Write")
 	com.captures = nil
-	check("write_script", `choir.Write("@section b2\nNew text.", "change")`,
+	check("write_script", `choir.Write("@section b1\n## New section\n\nNew text.\n\n@replace b2\nChanged.", "change")`,
 		deskCellReasonWriteScript, "Write")
-	check("other", `choir.Cast("research", "cover chips", "not-an-object", map[string]any{"p_success": 0.8, "weight": 0.3, "settlement": "recipient"})`,
-		deskCellReasonOther, "")
 	com.stale = true
 	check("stale_base", `choir.Write("@replace b2\nNew text.", "change")`, deskCellReasonStaleBase, "")
 	com.stale = false
@@ -523,6 +521,9 @@ func TestDeskCellReasonCodesReducerRefusalsFromRealPaths(t *testing.T) {
 	check("request_fields",
 		`choir.Precommit(map[string]any{"question": "", "p": 0.5, "resolver": "research"})`,
 		deskCellReasonRequestFields, "")
+	check("other",
+		`choir.Cast("texture:new", "Open the story", map[string]any{"summary": "no main point"}, map[string]any{"p_success": 0.8, "weight": 0.3, "settlement": "recipient"})`,
+		deskCellReasonOther, "")
 
 	// A labelled Texture run's Cast to management is a disclosure sink: under
 	// enforce, the real System 1 gate refuses it before the turn commits.

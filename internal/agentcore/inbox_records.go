@@ -419,7 +419,7 @@ func buildInboxRecordForIntent(scope ReductionScope, in yaegikernel.StagedIntent
 	case yaegikernel.IntentCast:
 		// Texture's Cast to research carries a packet as its third
 		// argument; hypotheses in it become the Cast's typed hypotheses.
-		cast, err := castBodyFromPacket(in.Statement)
+		cast, err := types.ParseCastBody(in.Statement)
 		if err != nil {
 			return types.CommitmentRecord{}, fmt.Errorf("reduce: %s: %w", in.LocalID, err)
 		}
@@ -462,45 +462,6 @@ func outwardSender(scope ReductionScope) string {
 		return persistentManagementAgentID(scope.OwnerID)
 	}
 	return strings.TrimSpace(scope.DeskAgentID)
-}
-
-// castBodyFromPacket lifts hypotheses a Cast's packet names into the typed
-// Cast body. A packet without hypotheses is an empty Cast body; the packet
-// itself stays the record's directive body.
-func castBodyFromPacket(raw string) (*types.CommitmentCast, error) {
-	raw = strings.TrimSpace(raw)
-	cast := &types.CommitmentCast{}
-	if raw == "" || raw == "null" {
-		return cast, nil
-	}
-	var probe struct {
-		Hypotheses    []types.CastHypothesis  `json:"hypotheses"`
-		Uncertainties []types.CastUncertainty `json:"uncertainties"`
-		Revisions     []types.CastRevision    `json:"revisions"`
-		Withdrawals   []types.CastWithdrawal  `json:"withdrawals"`
-		Captures      []string                `json:"captures"`
-		Publish       string                  `json:"publish"`
-		MainPoint     string                  `json:"main_point"`
-		Succeeds      string                  `json:"succeeds"`
-	}
-	if err := json.Unmarshal([]byte(raw), &probe); err != nil {
-		return nil, fmt.Errorf("a Cast's packet is not JSON: %w", err)
-	}
-	cast.Hypotheses, cast.Uncertainties, cast.Revisions, cast.Withdrawals = probe.Hypotheses, probe.Uncertainties, probe.Revisions, probe.Withdrawals
-	// The opening-Cast fields (A6'): capture ids and the publish mode.
-	for _, id := range probe.Captures {
-		if id = strings.TrimSpace(id); id != "" {
-			cast.Captures = append(cast.Captures, id)
-		}
-	}
-	cast.MainPoint, cast.Succeeds = strings.TrimSpace(probe.MainPoint), strings.TrimSpace(probe.Succeeds)
-	switch publish := strings.TrimSpace(probe.Publish); publish {
-	case "", types.CastPublishAuto:
-		cast.Publish = publish
-	default:
-		return nil, fmt.Errorf("a Cast's publish is %q; the only publish mode is %q", publish, types.CastPublishAuto)
-	}
-	return cast, nil
 }
 
 // reportSelfScore reads a Report packet's p_complete: the desk's own

@@ -275,19 +275,41 @@ func TestRefusalsAreLineLocated(t *testing.T) {
 	}
 }
 
-// Check is the synchronous worker-side subset: grammar, aliases and frame
-// handles, with no capture store.
+// Check is the synchronous worker-side subset: grammar, aliases, @section
+// headings and frame handles, with no capture store.
 func TestCheckRefusesBadAliasAndUnknownFrameHandle(t *testing.T) {
-	if err := Check("@replace b2\nx", 3, map[string]bool{"r1.c1": true}); err != nil {
+	blocks := []Block{{Alias: "b1"}, {Alias: "b2"}, {Alias: "b3"}}
+	if err := Check("@replace b2\nx", blocks, map[string]bool{"r1.c1": true}); err != nil {
 		t.Fatalf("valid script refused: %v", err)
 	}
-	err := Check("@replace b4\nx", 3, nil)
+	err := Check("@replace b4\nx", blocks, nil)
 	if err == nil || lineOf(t, err) != 1 || !strings.Contains(err.Error(), "b4") {
 		t.Fatalf("bad alias = %v", err)
 	}
-	err = Check("@insert end\nok\n\nX {{cite r2.c1 \"q\"}}", 3, map[string]bool{"r1.c1": true})
+	err = Check("@insert end\nok\n\nX {{cite r2.c1 \"q\"}}", blocks, map[string]bool{"r1.c1": true})
 	if err == nil || lineOf(t, err) != 4 || !strings.Contains(err.Error(), "r2.c1") {
 		t.Fatalf("unknown frame handle = %v", err)
+	}
+}
+
+// Check and Apply run the same @section rule on the same base blocks: the
+// cell refuses a non-heading target with the commit's own words.
+func TestCheckRefusesSectionOnANonHeadingLikeApply(t *testing.T) {
+	base := baseDoc(heading("h1", 1, "Title"), paragraph("p1", "Body."))
+	blocks := DocBlocks(base)
+	err := Check("@section b2\nx", blocks, nil)
+	if err == nil || !strings.Contains(err.Error(), "line 1: @section b2: b2 is not a heading; use @replace for a single block") {
+		t.Fatalf("Check on a paragraph = %v", err)
+	}
+	_, applyErr := Apply(context.Background(), Input{OwnerID: "owner", DocID: "doc", Seed: "rev-check", Base: base, Script: "@section b2\nx", Resolver: newFakeCaptures()})
+	if applyErr == nil || applyErr.Error() != err.Error() {
+		t.Fatalf("Apply refusal = %v, Check refusal = %v, want the same refusal", applyErr, err)
+	}
+	if err := Check("@section b1\n## New\n\nText.", blocks, nil); err != nil {
+		t.Fatalf("Check refused @section on a heading: %v", err)
+	}
+	if err := Check("@replace b2\nNew text.", blocks, nil); err != nil {
+		t.Fatalf("Check refused @replace on a paragraph: %v", err)
 	}
 }
 

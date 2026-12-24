@@ -106,13 +106,7 @@ type Result struct {
 func plan(ctx context.Context, in Input, base []Block, guard func([]Block, []Op, *Errors), taken ...string) (*writer, []Op, []texturedoc.Node, error) {
 	var errs Errors
 	ops := parse(in.Script, &errs)
-	headings := map[string]bool{}
-	for _, b := range base {
-		if b.Kind == "heading" {
-			headings[b.Alias] = true
-		}
-	}
-	checkOps(ops, len(base), headings, &errs)
+	checkOps(ops, len(base), baseHeadings(base), &errs)
 	if len(errs) == 0 && guard != nil {
 		guard(base, ops, &errs)
 	}
