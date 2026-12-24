@@ -23,8 +23,7 @@ ink 4.50:1, worst act or focus mark 3.06:1, least distance between two tones
 opaque under its words and 0.58 to 0.72 opaque at its edge, in every bundled
 theme. Of 4,000 random
 themes 3,997 solve and three are refused with a reason. Claude Opus and Gemini
-Neon both signed the base text on 2026-12-24; the veil
-amendment awaits Neon's signature. In a
+Neon both signed the base text and the veil amendment on 2026-12-24. In a
 10-brief blind test across four models (Opus's key, Gemini Neon, Claude Sonnet
 5.6, DeepSeek v4.1 Flash) all four picked the same role in 10 of 10 briefs (with
 one content divergence on a menu, fixed in `SKILL.md`). The prototype was viewed

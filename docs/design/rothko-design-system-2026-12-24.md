@@ -1,6 +1,6 @@
 # The Rothko design system
 
-Standing: undecided | kind: wanted | settled-by: the owner's verdict on the points in section 9 (base signed by both designers 2026-12-24; veil amendment C13 drafted by Gemini Neon, revised by Claude Opus, awaiting Neon's signature) | note: the one merged design of 2026-12-24, written from two independent designs and signed by both, amended on 2026-12-24 with the veil (C13) after the owner retired N6; it builds on the governing [Rothko field design](rothko-field-visual-surface-2026-12-21.md) and does not replace it
+Standing: undecided | kind: wanted | settled-by: the owner's verdict on the points in section 9 (base and veil amendment C13 both signed by Claude Opus and Gemini Neon on 2026-12-24) | note: the one merged design of 2026-12-24, written from two independent designs and signed by both, amended on 2026-12-24 with the veil (C13) after the owner retired N6; it builds on the governing [Rothko field design](rothko-field-visual-surface-2026-12-21.md) and does not replace it
 
 Every filled rectangle in Choir is a Rothko field. The governing design says how a field is drawn. This one says which field to use where, how its colours follow from any theme, and how it gets simpler on a weaker machine and stays the same field.
 
@@ -92,8 +92,8 @@ Colours are opaque sRGB. L, C, hue and distance are OKLCH and OKLab. Coats are l
 **C13. Veil.** A field that lies over other content lets that content show through its paint: every `float`, and a `plane` that content scrolls under (`over`: the bar). `ground`, `card`, `well`, `act` and a window on its desk are never veils; `over` on another role is refused. A veil is thinner paint and nothing else: no blur, no filter, no new hue, only the opacity of coats that exist.
 
 - **Opaque under the words.** The last coat of a veil is its body at opacity 1, inset by *m* = max(0, pad − 2*a*). A `keep` coat wears in by at most 1.52*a* and words stand at least *pad* inside the box (C11), so every word stands on solid paint. No ink depends on what is behind it, the tone and ink rules hold unchanged, and no theme has to fall back. The owner's complaint of 2026-12-23, that the page read through the menu, cannot return.
-- **Thin at the margin.** Outside that inset are only the projection, the rim and the body's own outline. They hold no words, so what shows there competes with nothing, as long as it stays weaker than a mark: the solver takes the thinnest paint at which any two of the theme's tones or inks, seen through it, differ by less than **3:1** (the gate for a mark), at rest and in every state. Across the bundled themes the edge is 0.58 to 0.72 opaque, so 28% to 42% of the page shows. The paint thickens in one step at T2 (half opaque, at *m*/2) and at T1 goes straight to opaque.
-- **When.** T2 and T1. Opaque at T0, when the reader asks for less transparency, under forced colours, on a grey panel, and when `disabled`.
+- **Thin at the margin.** Outside that inset are only the projection, the rim and the body's own outline. They hold no words, so what shows there competes with nothing, as long as it stays weaker than a mark: the solver takes the thinnest body opacity (down to 0.30) at which any two of the theme's tones or inks, seen through it, differ by less than **3:1** (the gate for a mark), at rest and in every state. Across the bundled themes the edge is 0.58 to 0.72 opaque, so 28% to 42% of the page shows. The paint thickens in one step at T2 (half opaque, at *m*/2) and at T1 goes straight to opaque.
+- **When.** T2 and T1, where the box has room past its padding (short side over 2 × pad). Opaque at T0, when the reader asks for less transparency, under forced colours, on a grey panel, when `disabled`, and when `focus` (whose opaque coat already sits under the margin).
 
 ## 3. Tiers
 
@@ -118,7 +118,7 @@ Rules for a renderer, learned from the build:
 - Put `opacity` on the path, never `fill-opacity`. With `fill-opacity` WebKit painted a coat in another drawing's fill in 7 of 54 loads; with `opacity`, in 0 of 135.
 - In Exact, take contours from one list at the root. Exact refuses a component with its own `resource` under a `for`.
 
-## 4. The five decisions
+## 4. The six decisions
 
 1. **Six roles.** The desk, window, menu, story, transclusion, dock tile, input and button each reach one line of P5. `desk` differs from `ground` only by a fact the page already knows, that windows lie on it, and a dock tile is no one's idea of a "source", so neither word helps a second model choose.
 2. **Small dark inks: the gate is 4.5:1 and the solver aims at 5.5:1.** Over the 11 dark sides the aim raises the weakest small ink from APCA Lc 51 to 60, every theme reaches it, and no ink moves more than 0.15 in lightness.
@@ -187,7 +187,7 @@ Printed by `node skills/rothko-surfaces/cli.mjs veil`: the opacity at the box ed
 
 | Theme | Float | Bar plane |
 | --- | --- | --- |
-| chrome-pastel/light | 0.582 (2.95) | 0.582 (2.86) |
+| chrome-pastel/light | 0.576 (2.99) | 0.576 (2.90) |
 | depth/light | 0.601 (2.97) | 0.589 (2.95) |
 | depth/dark | 0.691 (2.98) | 0.691 (2.92) |
 | gzhel/light | 0.589 (2.98) | 0.582 (2.96) |
@@ -206,11 +206,11 @@ Printed by `node skills/rothko-surfaces/cli.mjs veil`: the opacity at the box ed
 | web:futuristic-noir | 0.710 (2.93) | 0.703 (2.98) |
 | web:carbon-fiber-kintsugi | 0.697 (2.95) | 0.691 (3.00) |
 | web:london-salmon | 0.582 (3.00) | 0.582 (2.97) |
-| web:frutiger-aero | 0.582 (2.71) | 0.582 (2.68) |
+| web:frutiger-aero | 0.576 (2.76) | 0.576 (2.72) |
 | web:vector-heart | 0.595 (2.97) | 0.589 (2.99) |
 | web:liquid-metal | 0.691 (2.99) | 0.697 (2.94) |
 | web:aero-chrome-heart | 0.607 (2.95) | 0.601 (2.94) |
-| web:chrome-pastel.hybrid | 0.582 (2.98) | 0.582 (2.93) |
+| web:chrome-pastel.hybrid | 0.582 (2.98) | 0.576 (2.97) |
 
 ## 7. What the current code should change
 
@@ -235,7 +235,7 @@ Each source was read by one of the two designers and not again for this merge, e
 
 - Pablo's [Design system foundations for the AI era](https://pastebin.com/raw/m0SM7srx): roles instead of colours, solved text, and rules shipped as a skill. Its elevation shadow and lightness borders are what P8 replaces.
 - [Tate Papers 23](https://www.tate.org.uk/research/tate-papers/23/conserving-mark-rothkos-black-on-maroon-1958-the-construction-of-a-representative-sample-and-the-removal-of-graffiti-ink) on *Black on Maroon*: thin glazes, and an undocumented orange layer seen only at the feathered edges. That is the projection, and focus.
-- [Oklab](https://bottosson.github.io/posts/oklab/) for distance, [Media Queries 5](https://www.w3.org/TR/mediaqueries-5/) for what a host can say of itself, Legge, Rubin & Luebker (1987, *Vision Research* 27(7)) for the contrast threshold of unblurred reading, and [Perrig and Song](https://www.netsec.ethz.ch/publications/papers/validation.pdf) for the limit of shapes made from digests: people notice a change, but a shape is never proof of identity.
+- [Oklab](https://bottosson.github.io/posts/oklab/) for distance, [Media Queries 5](https://www.w3.org/TR/mediaqueries-5/) for what a host can say of itself, and [Perrig and Song](https://www.netsec.ethz.ch/publications/papers/validation.pdf) for the limit of shapes made from digests: people notice a change, but a shape is never proof of identity.
 
 ## 9. What two models agreed, and what is the owner's to settle
 
@@ -247,7 +247,7 @@ Claude Opus and Gemini Neon each designed a system alone, then read the other's.
 
 **Blind role-choice test (2026-12-24).** Opus's key, Gemini Neon, Claude Sonnet 5.6 and DeepSeek v4.1 Flash chose the same role in ten of ten briefs. Every printed seed, body, ink and edge was the same except one (Sonnet used a menu's words, not its accessible name, as content), and DeepSeek did not print brief 1's values. The wording fixes in `SKILL.md` address those gaps.
 
-**Veil amendment (C13, and N6 removed; 2026-12-24).** Gemini Neon drafted it: thin paint everywhere, 3% to 5% of the page showing under the words and 14% to 18% at the edge, with ten light menus falling back to opaque. Claude Opus objected from the renders: letters behind the menu could still be read on Rothko Daylight at 5%, against the rule's own claim, while the edge was too solid to look translucent, and ten themes got nothing. The revision is above: solid under the words, two to three times as much of the page at the margin, the same rule in every theme. **It awaits Gemini Neon's signature.**
+**Veil amendment (C13, and N6 removed; 2026-12-24).** Gemini Neon drafted it: thin paint everywhere, 3% to 5% of the page showing under the words and 14% to 18% at the edge, with ten light menus falling back to opaque. Claude Opus objected from the renders: letters behind the menu could still be read on Rothko Daylight at 5%, against the rule's own claim, while the edge was too solid to look translucent, and ten themes got nothing. The revision is above: solid under the words, two to three times as much of the page at the margin, the same rule in every theme. Gemini Neon reviewed the revision, verified Opus's renders against the earlier ones, stressed small fields, extreme aspect ratios, `hover`/`press`/`focus` states, float-on-float and random themes, and fixed three edge-case faults directly with tests: (1) a focused veil is now opaque at the body outline so C8's opaque focus coat stays outside the box instead of bleeding across the inner margin; (2) a field whose short side is at most `2 × pad` stays opaque instead of passing an inverted or empty inset box to `rothkoContour`; (3) `solveVeil` now steps over integers to avoid floating-point drift skipping `0.30` and computes worst contrast via `relativeLuminance` (cutting the solver test suite from 37 s to 12 s). **Claude Opus and Gemini Neon both sign the veil amendment on 2026-12-24.**
 
 **The owner's to settle:**
 

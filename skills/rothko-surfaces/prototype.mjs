@@ -54,11 +54,11 @@ const SCENES = {
       ['Autoradio', 24, 92, 'read', 'row'], ['Paper', 132, 92, 'read', 'row'], ['Textures', 222, 92, 'read', 'row'],
       ['Files', 24, 128, 'read', 'row'], ['Mail', 132, 128, 'read', 'row'], ['Shows', 222, 128, 'read', 'row'],
       ['Choir Desk', 24, 174, 'read', 'row'], ['The campaign, the paper and the plan', 24, 194, 'quiet', 'label'],
-      ['Edit my edition', 24, 226, 'press', 'action'], ['Sign out', 232, 226, 'danger', 'action'],
+      ['Edit my edition', 24, 220, 'press', 'action'], ['Sign out', 232, 220, 'danger', 'action'],
     ] },
     { role: 'well', on: 'float', content: 'Search', box: [44, 154, 284, 40], words: [['Search the paper and your pages', 14, 25, 'quiet', 'text']] },
     { role: 'plane', on: 'ground', over: true, content: 'Prompt bar', box: [16, 434, 340, 72], words: [
-      ['On: Front page · 7 in the deck', 16, 22, 'quiet', 'label'],
+      ['On: Front page · 7 in the deck', 16, 26, 'quiet', 'label'],
       ['Ask the radio or type a note…', 16, 52, 'read', 'text'], ['Play', 292, 52, 'press', 'action'],
     ] },
   ] },

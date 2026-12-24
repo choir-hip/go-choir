@@ -2,7 +2,7 @@
 // Pure, no DOM. Where the document's words could be read two ways, this is what they mean. The contour is the repo's own generator.
 import { createPrng, sha256Bytes, digestWord } from '../../frontend/src/lib/surface/digest.js';
 import { rothkoContour, contourPath, fieldBrush } from '../../frontend/src/lib/surface/geometry.js';
-import { contrastRatio, fieldIdentity, gamutMapOklch, hexToRgb01, linearRgbToOklab, oklabToOklch, rgb01ToHex, selectIdentityGamut, srgbToLinearRgb } from '../../frontend/src/lib/surface/color.js';
+import { contrastRatio, fieldIdentity, gamutMapOklch, hexToRgb01, linearRgbToOklab, oklabToOklch, relativeLuminance, rgb01ToHex, selectIdentityGamut, srgbToLinearRgb } from '../../frontend/src/lib/surface/color.js';
 
 export const ROLES = ['ground', 'plane', 'card', 'well', 'float', 'act'];
 export const JND = 0.02;                                   // one just noticeable difference in OKLab (CSS Color 4, section 14.2)
@@ -133,12 +133,19 @@ function solve(t, side) {
 function solveVeil(tones, under, wash, ink, role) {
   const behinds = [...Object.values(tones), ...Object.values(ink).map((i) => i.hex)], rest = role === 'plane' ? tones.ground : tones[role];
   const bodies = [rest, ...Object.values(wash).map((a) => over(ink.read.hex, rest, a))];
-  const strongest = (alpha) => Math.max(...[under.warm.hex, under.cool.hex].flatMap((u) => bodies.map((b) => {
-    const seen = behinds.map((x) => over(b, over(u, x, MERGED.projection.alpha), alpha));
-    return Math.max(...seen.flatMap((x) => seen.map((y) => contrastRatio(x, y))));
-  })));
+  const undered = [under.warm.hex, under.cool.hex].map((u) => behinds.map((x) => over(u, x, MERGED.projection.alpha)));
+  const strongest = (alpha) => {
+    let worst = 1;
+    for (const us of undered) for (const b of bodies) {
+      let lo = Infinity, hi = -Infinity;
+      for (const u of us) { const l = relativeLuminance(over(b, u, alpha)); if (l < lo) lo = l; if (l > hi) hi = l; }
+      const cr = (hi + 0.05) / (lo + 0.05);
+      if (cr > worst) worst = cr;
+    }
+    return worst;
+  };
   let body = 0.95;
-  for (let a = 0.94; a >= 0.3 && strongest(a) < VEIL_CAP; a -= 0.01) body = +a.toFixed(2);
+  for (let n = 94; n >= 30 && strongest(n / 100) < VEIL_CAP; n -= 1) body = n / 100;
   return { body, edge: +(1 - (1 - MERGED.projection.alpha) * (1 - body)).toFixed(3), shows: strongest(body) };
 }
 function solveInks(t, backs, dark) {
@@ -223,7 +230,7 @@ export function fieldCoats(content, width, height, { role = 'card', on = 'ground
   const coats = [], add = (kind, opacity, points) => coats.push({ kind, opacity, points });
   const out = () => ({ seed, w, h, amp, reach, bleed: Math.ceil(reach + amp * 4.4), coats });
   if (role === 'ground') return out();
-  const full = tier === 2 && Math.min(w, h) >= SMALL, thin = !!veil && tier > 0;
+  const full = tier === 2 && Math.min(w, h) >= SMALL, thin = !!veil && tier > 0 && !focus && Math.min(w, h) > 2 * padOf(w, h);
   if (focus) {
     if (tier > 0) add('focus', 0.35, lay(15, 3 * amp + 2 + reach * 0.4, { loose: 1.7 }));
     add('focus', 1, lay(10, 3 * amp + 2, { loose: 1.3, keep: true }));
@@ -262,7 +269,8 @@ export function surface(s, { role, on = 'ground', content = '', identity, width 
   if (identity && role !== 'card') throw new Error('only a card has an identity');
   if (scrolls && role !== 'plane' && role !== 'float') throw new Error('only a float or plane can lie over scrolling content');
   const rest = !identity ? toneOf(s, role, on, windows) : s.theme ? identityTone(s, identity, parent ?? toneOf(s, on, 'ground', windows), families) : toneOf(s, 'well', on);
-  const wantsVeil = tier > 0 && state !== 'disabled' && (role === 'float' || (role === 'plane' && scrolls));
+  const w = bucket(width), h = bucket(height);
+  const wantsVeil = tier > 0 && state !== 'disabled' && state !== 'focus' && Math.min(w, h) > 2 * padOf(w, h) && (role === 'float' || (role === 'plane' && scrolls));
   const veil = wantsVeil ? s.veil?.[role] ?? null : null;
   const g = fieldCoats(content, width, height, { role, on, tier, focus: state === 'focus', veil });
   const ink = identity && s.theme ? solveInks(s.theme, backsOf(rest, s.ink.read.hex, s.wash.press, s.glazes), isDark(rest)) : s.ink;
