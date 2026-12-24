@@ -201,8 +201,20 @@ func (w *packageOpWorld) appendConsensusDecision(t *testing.T, operation selfdev
 		{Content: []byte(`{"mode":"apply"}`), MediaType: "application/vnd.choir.mode-receipt+json", PrivacyClass: "owner", Direction: computerevent.EventPayloadInput},
 		{Content: receiptBytes, MediaType: "application/vnd.choir.consensus-decision-receipt+json", PrivacyClass: "owner", Direction: computerevent.EventPayloadInput},
 	}
-	if _, _, err := w.fx.appender.AppendNewPayloadSet(context.Background(), decision, computerevent.TransitionInput{TargetStateCommitment: computerevent.DigestBytes(target)}, payloads, nil); err != nil {
-		t.Fatal(err)
+	// A quiet head is not a still one: a background append can land between the
+	// read and this append. Only that refusal is retried, on a fresh head.
+	for attempt := 1; ; attempt++ {
+		_, _, err := w.fx.appender.AppendNewPayloadSet(context.Background(), decision, computerevent.TransitionInput{TargetStateCommitment: computerevent.DigestBytes(target)}, payloads, nil)
+		if err == nil {
+			return
+		}
+		if attempt == 5 || err.Error() != "computer event appender: expected canonical event head changed" {
+			t.Fatal(err)
+		}
+		head = w.fx.waitForStableHead(t)
+		decision.PreviousHead = head.CanonicalEventHead
+		decision.ExpectedDesiredEventHead, decision.ExpectedEffectiveEventHead = head.DesiredEventHead, head.EffectiveEventHead
+		decision.ExpectedDesiredStateCommitment, decision.ExpectedEffectiveStateCommitment = head.DesiredStateCommitment, head.EffectiveStateCommitment
 	}
 }
 
