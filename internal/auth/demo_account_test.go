@@ -51,7 +51,9 @@ func demoEnv(t *testing.T) *demoEnvT {
 	cfg.DemoAccountID = u.ID
 	cfg.DemoCredentialFile = file
 	h.config = &cfg
-	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	// Today: the gate's clock stamps a key's expiry, and the bearer checks read
+	// the real clock. A fixed date fails once DemoKeyTTL has passed since it.
+	now := time.Now().UTC().Truncate(time.Second)
 	e := &demoEnvT{h: h, uid: u.ID, file: file, now: &now}
 	h.demoGate = newDemoGate(func() time.Time { return *e.now })
 	return e
