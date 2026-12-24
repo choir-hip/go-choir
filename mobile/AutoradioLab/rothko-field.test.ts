@@ -7,20 +7,23 @@
 //     content + identity pick the organic boundary.
 //  F4 a field falls below the contrast gates: on dark Rothko every one of the four coats clears ivory 7:1 and sand
 //     4.5:1 under the worst-case grain endpoints; on Daylight and other color-field themes every coat clears fg 4.5:1;
-//     non-field themes keep flat paper2 with fg >= 4.5:1.
+//     a theme without a field block paints the organic field in one tonal family from its own paper2, accent and accent2,
+//     stands out from paper and paper2 (body >= 1.45:1) and keeps fg >= 4.5:1 on every coat in light and dark.
 //  F5 one rectangle carries a second contrasting hue: every coat stays within +-range.h of its single family base hue,
 //     neighbouring identities span all six tonal families, and the contract has no FieldBand or stripe bands.
-//  F6 one content byte does not change the organic boundary, or the boundary collapses to a sharp rectangle, cancels flat,
+//  F6 one content byte does not change the organic boundary, or the boundary collapses to a sharp rectangle,
 //     loses corner asymmetry or leaves its viewBox (preview 640x220, expanded 720x900; default params 320x200).
 //  F7 two citations on one page share SVG <defs> ids.
 //  F8 text padding no longer clears the feathered organic edge (including blur + displacement) at any preview or expanded
 //     card size (320x120 up to 840x900 and 320x1200), and the undercoat halo clips flat against the viewBox.
+//  F9 a theme without a field block paints a sharp rectangle or a flat block, gives all neighbours the same tone, or
+//     ignores its own paper2/accent/accent2 tokens.
 import { describe, expect, test } from 'bun:test';
 import {
   FIELD_MIN_CONTRAST, IVORY, ROTHKO_NEIGHBOR_FAMILIES, ROTHKO_FIELD_THEMES, SAND,
   contrast, contrastRatio, digestWord, fieldIdentity, fieldPaint, fieldPaintForCite,
   fitGamutToInks, generateRothkoFieldPath, generateRothkoUndercoatPath, hexToRgb01,
-  linearRgbToOklab, oklabToOklch, rothkoFieldParams, sampleRothkoGamut,
+  linearRgbToOklab, oklabToOklch, rgb01ToHex, rothkoFieldParams, sampleRothkoGamut,
   selectIdentityGamut, sha256Hex, srgbToLinearRgb, worstInkContrast,
   type FieldPaint, type GamutSpec, type Rgb01,
 } from './rothko-field.ts';
@@ -128,7 +131,6 @@ describe('F3 the canonical digest engine and stable single-tone families', () =>
         const hue = oklabToOklch(linearRgbToOklab(srgbToLinearRgb(hexToRgb01(hex)))).h;
         expect(hueDelta(hue, fam.base.h)).toBeLessThanOrEqual(fam.range.h! + 0.5);
       }
-      expect(p.flat).toBe(false);
       expect(p.path.startsWith('M')).toBe(true);
       expect(p.path.endsWith('Z')).toBe(true);
       expect(p.path.includes('C')).toBe(true);
@@ -138,7 +140,6 @@ describe('F3 the canonical digest engine and stable single-tone families', () =>
     for (let i = 0; i < 60; i++) {
       const p = fieldPaint(`host-${i}.example`, 'q', redTheme);
       expect(fieldPaint(`host-${i}.example`, 'q', redTheme)).toEqual(p);
-      expect(p.flat).toBe(false);
     }
   });
 
@@ -200,7 +201,6 @@ describe('F5 one rectangle is one colour tone: same-tone painterly coats, no str
             expect(hueDelta(hues[i], hues[j])).toBeLessThanOrEqual(2 * family.range.h! + 1e-6);
           }
           const paint = fieldPaint(id, content, theme);
-          expect(paint.flat).toBe(false);
           expect([paint.undercoat, paint.body, paint.halo, paint.band])
             .toEqual(fit.gamut.coats.map((c) => c.hex));
         }
@@ -248,20 +248,48 @@ describe('F4 every single-tone family clears its contrast gates', () => {
           expect(fit.passed).toBe(true);
           expect(worstInkContrast(fit.gamut, fg)).toBeGreaterThanOrEqual(4.5);
           const p = fieldPaint(id, content, theme as never);
-          expect(p.flat).toBe(false);
           for (const c of paintColors(p)) expect(contrastRatio(c, fg)).toBeGreaterThanOrEqual(4.5);
         }
       }
     }
   });
 
-  test('a theme without field gets one flat square block in paper2 with no SVG paths or filters', () => {
-    const t = { id: 'newsprint', paper2: '#EDEAE2', accent2: '#7F1A15', fieldMode: '' };
+  test('a theme without a field block paints the same organic geometry in one tonal family from its own tokens', () => {
+    // The old design gave a theme without `field` one flat paper2 square. The owner's report (dock tiles as plain sharp
+    // rectangles on Chrome Pastel) replaces it: every theme paints the content-addressed organic field.
+    const t = { id: 'newsprint', scheme: 'light', paper: '#F7F5F0', paper2: '#EDEAE2', fg: '#111111', accent: '#B3261E', accent2: '#7F1A15', fieldMode: '' };
     const p = fieldPaint('politico.com', 'quote', t);
-    expect(p.flat).toBe(true);
-    expect(p.body).toBe('#EDEAE2');
-    expect([p.undercoat, p.halo, p.band, p.path, p.underPath, p.filterId]).toEqual(['#EDEAE2', '#EDEAE2', '#EDEAE2', '', '', '']);
-    expect(contrastRatio(hexToRgb01('#1A1210'), hexToRgb01(p.body))).toBeGreaterThanOrEqual(4.5);
+    const g = fieldPaint('politico.com', 'quote', redTheme);
+    expect(p.path.length).toBeGreaterThan(100);
+    expect(p.path.startsWith('M')).toBe(true);
+    expect(p.path.endsWith('Z')).toBe(true);
+    expect(p.path.includes('C')).toBe(true);
+    expect(p.path).toBe(g.path);
+    expect(p.tallPath).toBe(g.tallPath);
+    expect(p.underPath).toBe(g.underPath);
+    expect(p.tallUnderPath).toBe(g.tallUnderPath);
+    expect(p.filterId).toMatch(/^rf-f-[0-9a-f]{8}$/);
+    expect(p.haloFilterId).toMatch(/^rf-h-[0-9a-f]{8}$/);
+    expect(p.washId).toMatch(/^rf-w-[0-9a-f]{8}$/);
+    expect(p).not.toHaveProperty('flat');
+    // One tonal family: all four coats stay within the field's hue envelope.
+    const hues = paintColors(p).map((c) => oklabToOklch(linearRgbToOklab(srgbToLinearRgb(c))).h);
+    const baseHue = hues[1];
+    for (const hue of hues) expect(hueDelta(hue, baseHue)).toBeLessThanOrEqual(6);
+    // The shape stands out from both the page (paper) and a card (paper2), and fg is readable on every coat.
+    expect(contrastRatio(p.body, hexToRgb01(t.paper))).toBeGreaterThanOrEqual(1.45);
+    expect(contrastRatio(p.body, hexToRgb01(t.paper2))).toBeGreaterThanOrEqual(1.45);
+    for (const c of paintColors(p)) expect(contrastRatio(c, hexToRgb01(t.fg))).toBeGreaterThanOrEqual(4.5);
+    // Deterministic per identity, and neighbours differ in tone.
+    expect(fieldPaint('politico.com', 'quote', t)).toEqual(p);
+    expect(fieldPaint('reuters.com', 'quote', t).body).not.toBe(p.body);
+    // Its family comes from its own tokens: a different accent hue moves the coats.
+    const blue = fieldPaint('politico.com', 'quote', { ...t, accent: '#1440A6', accent2: '#0C2A73' });
+    expect(paintColors(blue).some((c, i) => rgb01ToHex(c) !== rgb01ToHex(paintColors(p)[i]))).toBe(true);
+    // A theme without `fieldMode: color-field` still keeps its page ground (fieldMode is not set to color-field).
+    expect(t.fieldMode).toBe('');
+    // fieldPaintForCite forwards the same full theme tokens.
+    expect(fieldPaintForCite('pub:/story-b|c1', [], t)).toEqual(fieldPaint('pub:/story-b', '', t, 'pub:/story-b|c1'));
   });
 
   test('every bundled theme keeps fg >= 4.5:1 on every painted coat (>= 7:1 on dark Rothko)', () => {
@@ -273,15 +301,14 @@ describe('F4 every single-tone family clears its contrast gates', () => {
         for (const id of ['politico.com', 'reuters.com', 'apnews.com', 'texture:doc-1']) {
           for (let i = 0; i < 6; i++) {
             const p = fieldPaint(id, `quote-${i}`, theme);
-            if (theme.fieldMode === 'color-field') {
-              expect(p.flat).toBe(false);
-              expect(p.path.length).toBeGreaterThan(100);
-              const gate = theme.id === 'rothko' ? 7.0 : 4.5;
-              for (const c of paintColors(p)) expect(contrastRatio(c, fg)).toBeGreaterThanOrEqual(gate);
-            } else {
-              expect(p.flat).toBe(true);
-              expect(p.body).toBe(theme.paper2);
-              expect(contrastRatio(fg, hexToRgb01(p.body))).toBeGreaterThanOrEqual(4.5);
+            expect(p.path.length).toBeGreaterThan(100);
+            expect(p.path.startsWith('M')).toBe(true);
+            expect(p.path.endsWith('Z')).toBe(true);
+            const gate = theme.id === 'rothko' ? 7.0 : 4.5;
+            for (const c of paintColors(p)) expect(contrastRatio(c, fg)).toBeGreaterThanOrEqual(gate);
+            if (theme.fieldMode !== 'color-field') {
+              expect(contrastRatio(p.body, hexToRgb01(theme.paper))).toBeGreaterThanOrEqual(1.45);
+              expect(contrastRatio(p.body, hexToRgb01(theme.paper2))).toBeGreaterThanOrEqual(1.45);
             }
           }
         }
@@ -404,7 +431,6 @@ describe('F7 SVG defs ids are unique per citation and deterministic per identity
     expect(new Set(allIds).size).toBe(allIds.length);
     // Fallback (no document answer) also carries unique ids for its key.
     const fallback = fieldPaintForCite('pub:/missing|b2-c1', docs, redTheme);
-    expect(fallback.flat).toBe(false);
     expect(fallback.filterId).toMatch(/^rf-f-[0-9a-f]{8}$/);
   });
 });
@@ -421,7 +447,7 @@ describe('F8 the RothkoField contract: organic single-tone inline SVG, no FieldB
       'washId: string', 'bloomId: string', 'seed: number', 'dispScale: number',
       'blur: number', 'haloBlur: number', 'undercoat: string', 'body: string',
       'halo: string', 'band: string', 'washCx: string', 'washCy: string',
-      'bloomCx: string', 'bloomCy: string', 'flat: bool',
+      'bloomCx: string', 'bloomCy: string',
     ]) expect(types).toContain(f);
     for (const bad of ['top: string', 'seam: string', 'glow: string', 'shade: string', 'topPct: number', 'seamPct: number']) {
       expect(types).not.toContain(bad);
@@ -438,7 +464,8 @@ describe('F8 the RothkoField contract: organic single-tone inline SVG, no FieldB
     }
     expect(body).toContain('break-inside="avoid"');
     expect(body).toContain('padding=pad');
-    expect(body).toContain('background-color=paint.body');
+    expect(body).not.toContain('paint.flat');
+    expect(body).not.toContain('background-color=paint.body');
     expect(body).toContain('svg testId=`${testId}-svg` position="absolute" inset=0 width="100%" height="100%" viewBox=(tall ? "0 0 720 900" : "0 0 640 220") preserveAspectRatio="none"');
     expect(body).toContain('filter id=paint.filterId testId=paint.filterId');
     expect(body).toContain('filter id=paint.haloFilterId testId=paint.haloFilterId');
@@ -560,7 +587,9 @@ describe('F8 the RothkoField contract: organic single-tone inline SVG, no FieldB
   });
 
   test('reader.contract default paint uses the organic FieldPaint shape and no stripe fields remain', () => {
-    expect(reader).toContain('FieldPaint(path="", tallPath="", underPath="", tallUnderPath="", filterId="", haloFilterId="", washId="", bloomId="", seed=1, dispScale=2, blur=1.2, haloBlur=2.4, undercoat="#241A1B", body="#241A1B", halo="#241A1B", band="#241A1B", washCx="36%", washCy="28%", bloomCx="70%", bloomCy="74%", flat=true)');
+    expect(reader).toContain('FieldPaint(path="", tallPath="", underPath="", tallUnderPath="", filterId="", haloFilterId="", washId="", bloomId="", seed=1, dispScale=2, blur=1.2, haloBlur=2.4, undercoat="#241A1B", body="#241A1B", halo="#241A1B", band="#241A1B", washCx="36%", washCy="28%", bloomCx="70%", bloomCy="74%")');
+    expect(reader).not.toContain('flat=true');
+    expect(sourceField).not.toContain('paint.flat');
     expect(reader).not.toContain('seamPct');
     expect(reader).not.toContain('topPct');
   });

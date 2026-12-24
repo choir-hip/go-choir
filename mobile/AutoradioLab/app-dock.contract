@@ -6,7 +6,7 @@
 //                   nothing is minimized, and gives way to the open pages while the menu is open. The desk keeps
 //                   deskDockSpace (members-deskstage.contract) clear for it, from the lens's measured height.
 // Each button is one RothkoField whose paint comes whole from fieldPaint(address, title, theme): neighbours make the colours, and
-// this file names no field of the paint. The words sit over the paint in th.fg; a plain tile stands in until the paint answers.
+// this file names no field of the paint. The words sit over the paint in th.fg; a rounded tonal tile stands in until the paint answers.
 // testIds: launcher-deck-card, launcher-open-<address>, launcher-close-<address>, desk-minimized-dock-wrap, desk-minimized-dock,
 // desk-restore-<address>, dock-scroll, dock-field-<address>, dock-here-<address>.
 use Theme, PageList from "@choir/autoradio"
@@ -40,7 +40,7 @@ component DockTile
   derive mine = dockPaints.filter(p => p.address == address).slice(0, 1)
   view
     row position="relative" height=52 min-width=76 max-width="12rem" flex-shrink=0 align-items="center"
-      box position="absolute" inset=0 pointer-events="none" aria-hidden=true background-color=(mine.length == 0 ? th.paper2 : "transparent")
+      box position="absolute" inset=0 pointer-events="none" aria-hidden=true border-radius=(mine.length == 0 ? th.radiusControl : 0) background-color=(mine.length == 0 ? th.paper2 : "transparent")
         for p in mine key=p.address
           RothkoField(paint=p.paint, testId=`dock-field-${p.address}`, fill=true, tall=false, pad="0px")
       children

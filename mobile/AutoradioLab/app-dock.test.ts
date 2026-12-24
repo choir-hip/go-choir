@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { dockPaintFor } from './app-dock.ts';
-import { fieldPaint } from './rothko-field.ts';
+import { contrastRatio, fieldPaint, hexToRgb01 } from './rothko-field.ts';
 
 const read = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
 const theme = { id: 'rothko', paper2: '#560D13', fieldMode: 'color-field' };
@@ -19,6 +19,14 @@ describe('App Dock', () => {
     expect(dockPaintFor('radio:', 'Autoradio', theme)).toEqual(dockPaintFor('radio:', 'Autoradio', theme));
     const paints = ['radio:', 'paper:front', 'textures:', 'file:/', 'mailbox:inbox', 'settings:root'].map((a) => JSON.stringify(dockPaintFor(a, a, theme).paint));
     expect(new Set(paints).size).toBeGreaterThan(2);
+  });
+  test('D1b a no-field theme dock paint receives its paper/accent tokens and paints the organic field', () => {
+    const t = { id: 'newsprint', scheme: 'light', paper: '#F7F5F0', paper2: '#EDEAE2', fg: '#111111', accent: '#B3261E', accent2: '#7F1A15', fieldMode: '' };
+    const p = dockPaintFor('radio:', 'Autoradio', t).paint;
+    expect(p.path.startsWith('M')).toBe(true);
+    expect(p.path.length).toBeGreaterThan(100);
+    expect(contrastRatio(p.body, hexToRgb01(t.paper))).toBeGreaterThanOrEqual(1.45);
+    expect(contrastRatio(p.body, hexToRgb01(t.paper2))).toBeGreaterThanOrEqual(1.45);
   });
   test('D2 the paint goes to RothkoField whole', () => {
     expect(dock).toContain('RothkoField(paint=p.paint,');

@@ -34,32 +34,29 @@ component RothkoField
   slot
   view
     view testId=testId position="relative" width="100%" box-sizing="border-box" break-inside="avoid" padding=pad height=(fill ? "100%" : "auto")
-      if paint.flat
-        box position="absolute" inset=0 pointer-events="none" aria-hidden=true background-color=paint.body
-      else
-        svg testId=`${testId}-svg` position="absolute" inset=0 width="100%" height="100%" viewBox=(tall ? "0 0 720 900" : "0 0 640 220") preserveAspectRatio="none" pointer-events="none" aria-hidden=true
-          defs
-            filter id=paint.filterId testId=paint.filterId x="-22%" y="-22%" width="144%" height="144%" color-interpolation-filters="sRGB"
-              feTurbulence type="fractalNoise" baseFrequency="0.022 0.26" numOctaves="3" seed=paint.seed result="bristle"
-              feDisplacementMap in="SourceGraphic" in2="bristle" feScale=paint.dispScale xChannelSelector="R" yChannelSelector="G" result="dragged"
-              feGaussianBlur in="dragged" stdDeviation=paint.blur
-            filter id=paint.haloFilterId testId=paint.haloFilterId x="-26%" y="-26%" width="152%" height="152%" color-interpolation-filters="sRGB"
-              feTurbulence type="fractalNoise" baseFrequency="0.018 0.20" numOctaves="2" seed=paint.seed result="veil"
-              feDisplacementMap in="SourceGraphic" in2="veil" feScale=paint.dispScale xChannelSelector="R" yChannelSelector="G" result="veilDrag"
-              feGaussianBlur in="veilDrag" stdDeviation=paint.haloBlur
-            radialGradient id=paint.washId cx=paint.washCx cy=paint.washCy r="76%"
-              stop offset="0%" stop-color=paint.halo stop-opacity=0.55
-              stop offset="55%" stop-color=paint.band stop-opacity=0.28
-              stop offset="100%" stop-color=paint.body stop-opacity=0
-            radialGradient id=paint.bloomId cx=paint.bloomCx cy=paint.bloomCy r="70%"
-              stop offset="0%" stop-color=paint.undercoat stop-opacity=0.52
-              stop offset="65%" stop-color=paint.body stop-opacity=0.18
-              stop offset="100%" stop-color=paint.body stop-opacity=0
-          path d=(tall ? paint.tallUnderPath : paint.underPath) fill=paint.undercoat fill-opacity=0.92 filter=`url(#${paint.haloFilterId})`
-          g testId=`${testId}-body` filter=`url(#${paint.filterId})`
-            path d=(tall ? paint.tallPath : paint.path) fill=paint.body
-            path d=(tall ? paint.tallPath : paint.path) fill=`url(#${paint.washId})`
-            path d=(tall ? paint.tallPath : paint.path) fill=`url(#${paint.bloomId})`
+      svg testId=`${testId}-svg` position="absolute" inset=0 width="100%" height="100%" viewBox=(tall ? "0 0 720 900" : "0 0 640 220") preserveAspectRatio="none" pointer-events="none" aria-hidden=true
+        defs
+          filter id=paint.filterId testId=paint.filterId x="-22%" y="-22%" width="144%" height="144%" color-interpolation-filters="sRGB"
+            feTurbulence type="fractalNoise" baseFrequency="0.022 0.26" numOctaves="3" seed=paint.seed result="bristle"
+            feDisplacementMap in="SourceGraphic" in2="bristle" feScale=paint.dispScale xChannelSelector="R" yChannelSelector="G" result="dragged"
+            feGaussianBlur in="dragged" stdDeviation=paint.blur
+          filter id=paint.haloFilterId testId=paint.haloFilterId x="-26%" y="-26%" width="152%" height="152%" color-interpolation-filters="sRGB"
+            feTurbulence type="fractalNoise" baseFrequency="0.018 0.20" numOctaves="2" seed=paint.seed result="veil"
+            feDisplacementMap in="SourceGraphic" in2="veil" feScale=paint.dispScale xChannelSelector="R" yChannelSelector="G" result="veilDrag"
+            feGaussianBlur in="veilDrag" stdDeviation=paint.haloBlur
+          radialGradient id=paint.washId cx=paint.washCx cy=paint.washCy r="76%"
+            stop offset="0%" stop-color=paint.halo stop-opacity=0.55
+            stop offset="55%" stop-color=paint.band stop-opacity=0.28
+            stop offset="100%" stop-color=paint.body stop-opacity=0
+          radialGradient id=paint.bloomId cx=paint.bloomCx cy=paint.bloomCy r="70%"
+            stop offset="0%" stop-color=paint.undercoat stop-opacity=0.52
+            stop offset="65%" stop-color=paint.body stop-opacity=0.18
+            stop offset="100%" stop-color=paint.body stop-opacity=0
+        path d=(tall ? paint.tallUnderPath : paint.underPath) fill=paint.undercoat fill-opacity=0.92 filter=`url(#${paint.haloFilterId})`
+        g testId=`${testId}-body` filter=`url(#${paint.filterId})`
+          path d=(tall ? paint.tallPath : paint.path) fill=paint.body
+          path d=(tall ? paint.tallPath : paint.path) fill=`url(#${paint.washId})`
+          path d=(tall ? paint.tallPath : paint.path) fill=`url(#${paint.bloomId})`
       column width="100%" position="relative" gap=8
         children
 

@@ -35,9 +35,9 @@ fn tint(c: string, a: string): string = c.length == 7 ? `${c}${a}` : c
 fn ckey(address: string, anchor: string): string = `${address}|${anchor}`
 fn clip(s: string, n: number): string = s.length > n ? `${s.slice(0, n)}…` : s
 
-// A source field's paint from the resource list `rpaint`, keyed by "<address>|<anchor>" in `openCites` order; a neutral flat paint before it answers.
+// A source field's paint from the resource list `rpaint`, keyed by "<address>|<anchor>" in `openCites` order; an empty paint (no path or box, so no sharp rectangle) before it answers.
 fn paintAt(paints: FieldPaint[], open: string[], address: string, anchor: string): FieldPaint =
-  match paints.at(open.indexOf(ckey(address, anchor))) { case some(p) => p, case none => FieldPaint(path="", tallPath="", underPath="", tallUnderPath="", filterId="", haloFilterId="", washId="", bloomId="", seed=1, dispScale=2, blur=1.2, haloBlur=2.4, undercoat="#241A1B", body="#241A1B", halo="#241A1B", band="#241A1B", washCx="36%", washCy="28%", bloomCx="70%", bloomCy="74%", flat=true) }
+  match paints.at(open.indexOf(ckey(address, anchor))) { case some(p) => p, case none => FieldPaint(path="", tallPath="", underPath="", tallUnderPath="", filterId="", haloFilterId="", washId="", bloomId="", seed=1, dispScale=2, blur=1.2, haloBlur=2.4, undercoat="#241A1B", body="#241A1B", halo="#241A1B", band="#241A1B", washCx="36%", washCy="28%", bloomCx="70%", bloomCy="74%") }
 
 // The zero document, and the lookup that gives each Reader window its own document by address.
 fn blankReaderDoc(): ReaderDoc = ReaderDoc(address="", status="", message="", title="", kicker="", dek="", byline="", meta="", kind="", disclosure="", blocks=[], cites=[], sources=[], versions=[], related=[], refs=[], revision=0, latest=0, newer=false, historical=false, revising=false, revisingNote="", trajectory="", permalink="", plain="", textBlocks=0, markdown="", editable=false, source="", docId="", imageUrl="", imageAlt="", imageCredit="", pictures=[])

@@ -76,9 +76,9 @@ component CardFill
       children
 
 // On the web (inBrowser) there is no UIGlassEffect: a "glass" node with a transparent background showed the windows straight through the menu (owner QA, 2026-12-23).
-// So the web sheet names no material, blurs what is behind it (backdrop-filter) and carries a nearly opaque page-colour backing on every theme (0.98: in the browser the blur was seen to do
-// nothing under the menu's enter animation, so legibility does not rest on it). The sheet is
-// separated by its backing and its shadow, never a line (the design rule, RT3). Native is as it was.
+// So the web sheet names no material and carries a fully opaque page-colour backing on every theme. A 20px backdrop-filter blur behind a 0.98 backing was removed on 2026-12-24:
+// it had to be recomputed whenever a window moved beneath the sheet, a likely contributor to iPad stutter, NOT a proven cause (on a Mac the frame times are the same with and
+// without it). The sheet is separated by its backing and its shadow, never a line (the design rule, RT3). Native is as it was.
 component Layer
   inject
     th: Theme
@@ -92,12 +92,11 @@ component Layer
       border-radius=(th.radiusCard * 1.6)
       backgroundMaterial=(nativeGlass and inBrowser == false ? "glass" : "none")
       background-color=(nativeGlass ? "transparent" : th.paper2)
-      backdrop-filter=(inBrowser ? "blur(20px)" : "none")
       // the same floating shadow as the bar's lens (bar.contract), so the sheet and the dock read as one glass; Color Field themes use their warm theme shadow3 instead of black/navy
       box-shadow=(th.fieldMode == "color-field" ? th.shadow3 : (th.scheme == "dark" ? "0 14px 36px rgba(0,0,0,0.44)" : "0 12px 32px rgba(14,38,64,0.14)"))
       // only a whisper of the page colour under the glass, as the lens has (owner, 2026-12-18: "the menu that opens when you hit the tetramark should have the same kind of glassy background as the bottom input area"):
       // the native glass refracts the page, and the text on it stays legible. A theme that asks for the opaque style (lensStyle B, no native glass in the lens either) keeps its full backing, th.layerBacking.
-      box position="absolute" inset=0 pointer-events="none" z-index=-1 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none") opacity=(th.lensStyle == "B" ? th.layerBacking : (inBrowser ? 0.98 : (th.scheme == "dark" ? 0.14 : 0.10)))
+      box position="absolute" inset=0 pointer-events="none" z-index=-1 background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldSheetCrown : "none") opacity=(inBrowser ? 1 : (th.lensStyle == "B" ? th.layerBacking : (th.scheme == "dark" ? 0.14 : 0.10)))
         border-radius=(th.radiusCard * 1.6)
       children
 

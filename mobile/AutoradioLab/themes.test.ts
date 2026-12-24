@@ -481,6 +481,15 @@ describe('the first frame (P1)', () => {
     expect(read('spine.contract')).toContain(`as shape Theme else ${empty({ ...light0 })}`);
     expect(read('members-settings.contract')).toContain(`as shape ThemeExtras else ${empty({ ...T.defaultExtras() })}`);
   });
+  test('P1b the first-frame theme respects vp.prefersReducedMotion so launch and page animations do not start under Reduce Motion', () => {
+    const spine = read('spine.contract');
+    expect(spine).toContain('resource thLoaded = theme(vp.prefersColorScheme, vp.prefersReducedMotion) as shape Theme else empty(');
+    expect(spine).toContain('derive th = pending(thLoaded) ? firstTheme(vp.prefersReducedMotion) : thLoaded');
+    expect(spine).toContain('fn firstTheme(reduced: bool): Theme = Theme(');
+    expect(spine).toContain('reducedMotion=reduced');
+    expect(spine).toContain('motionEnterMs=(reduced ? 0 : 320)');
+    expect(spine).toContain('mutation thm as shape SettingsAck refreshes thLoaded, thl, tc, tx');
+  });
 });
 
 describe('the host facts (H1)', () => {
