@@ -2,6 +2,7 @@ package agentcore
 
 import (
 	"fmt"
+	"reflect"
 	"sync"
 	"testing"
 )
@@ -59,23 +60,26 @@ func TestDeskCellTelemetryStatsAggregatePerDesk(t *testing.T) {
 	}
 	wantResearch := DeskCellStats{
 		Cells: 7, OK: 2, Compile: 1, Runtime: 1, Timeout: 1, Poisoned: 1, ReduceRefused: 1,
+		Reasons: map[string]int64{"other": 5},
 		Retries: 4, TotalMS: 28, TotalOutBytes: 280, ProseChars: 40, CallArgsBytes: 2800,
 		RunsCompleted: 2, RunsWithFailures: 1,
 	}
-	if got := stats["research"]; got != wantResearch {
+	if got := stats["research"]; !reflect.DeepEqual(got, wantResearch) {
 		t.Fatalf("research = %+v, want %+v", got, wantResearch)
 	}
 	wantTexture := DeskCellStats{
-		Cells: 2, OK: 1, Compile: 1, Retries: 1, TotalMS: 17, TotalOutBytes: 170,
+		Cells: 2, OK: 1, Compile: 1, Reasons: map[string]int64{"other": 1},
+		Retries: 1, TotalMS: 17, TotalOutBytes: 170,
 		CallArgsBytes: 1700, RunsCompleted: 1, RunsWithFailures: 1,
 	}
-	if got := stats["texture"]; got != wantTexture {
+	if got := stats["texture"]; !reflect.DeepEqual(got, wantTexture) {
 		t.Fatalf("texture = %+v, want %+v", got, wantTexture)
 	}
 
-	// The snapshot is a copy.
+	// The snapshot is a copy, including its reason map.
+	stats["research"].Reasons["other"] = 999
 	stats["research"] = DeskCellStats{}
-	if got := rt.DeskCellTelemetryStats()["research"]; got != wantResearch {
+	if got := rt.DeskCellTelemetryStats()["research"]; !reflect.DeepEqual(got, wantResearch) {
 		t.Fatalf("editing a snapshot changed the runtime's counters: %+v", got)
 	}
 
@@ -117,11 +121,12 @@ func TestDeskCellTelemetryStatsAreSafeForConcurrentUse(t *testing.T) {
 	for _, desk := range []string{"research", "texture"} {
 		got := rt.DeskCellTelemetryStats()[desk]
 		want := DeskCellStats{
-			Cells: runs / 2 * cells, Compile: runs / 2 * cells, Retries: runs / 2 * (cells - 1),
+			Cells: runs / 2 * cells, Compile: runs / 2 * cells, Reasons: map[string]int64{"other": runs / 2 * cells},
+			Retries: runs / 2 * (cells - 1),
 			TotalMS: runs / 2 * cells, ProseChars: runs / 2 * cells,
 			RunsCompleted: runs / 2, RunsWithFailures: runs / 2,
 		}
-		if got != want {
+		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s = %+v, want %+v", desk, got, want)
 		}
 	}
