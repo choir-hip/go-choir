@@ -871,6 +871,16 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 				decision.DeltaCaptureIDs = nil
 				decision.StoryDoc = ""
 				needsSideEffect = false
+			} else if decision.Action == captureRouteSearch1Source && routerHasSettledMember(view) &&
+				rt.corroborationSearchQuery(ctx, view, metaCache) == "" {
+				// The members were just read and are public, so a retry would
+				// find no words either. Parking settles this membership only;
+				// a new member makes a new generation, which is routed again.
+				decision.Action = captureRoutePark
+				decision.Reason = routerParkNoSearchText
+				decision.DeltaCaptureIDs = nil
+				decision.StoryDoc = ""
+				needsSideEffect = false
 			}
 		}
 		decision.DecisionID = routerDecisionID(view, decision)
@@ -1923,6 +1933,20 @@ func viewOriginSets(view eventShadowView) (origins, publishers map[string]bool) 
 		}
 	}
 	return origins, publishers
+}
+
+// routerParkNoSearchText is why an event with nothing to search for is parked.
+const routerParkNoSearchText = "no_public_text_to_search_for"
+
+// routerHasSettledMember is true when the visibility check read a member: it
+// passes a view of tentative members without reading any.
+func routerHasSettledMember(view eventShadowView) bool {
+	for _, m := range view.Members {
+		if !m.Tentative && strings.TrimSpace(m.CaptureID) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) LearningOutcome {

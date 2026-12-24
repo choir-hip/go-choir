@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/store"
@@ -415,7 +416,60 @@ func (rt *Runtime) corroborationSearchQuery(ctx context.Context, view eventShado
 			}
 		}
 	}
+	// Social posts have text and no title; the same public check covers it.
+	for _, m := range view.Members {
+		if m.Tentative {
+			continue
+		}
+		if meta := rt.readRouterCaptureMeta(ctx, m.CaptureID, metaCache); meta.Verified && meta.Public {
+			if q := corroborationLeadQuery(meta.Lead); q != "" {
+				return q
+			}
+		}
+	}
 	return ""
+}
+
+// corroborationQueryRunes bounds a query made from a post's text to about a
+// long headline, so the search is about the post's first statement.
+const corroborationQueryRunes = 160
+
+// corroborationLeadQuery is a post's opening words: without hashtags, and up
+// to its first link. The stored text can hold a link with spaces inside it, so
+// when the link comes first the pieces that follow it are left out too. It is
+// empty when no letter is left.
+func corroborationLeadQuery(lead string) string {
+	var words []string
+	runes, letters, afterLink := 0, false, false
+	for _, w := range strings.Fields(lead) {
+		if strings.HasPrefix(w, "https://") || strings.HasPrefix(w, "http://") {
+			if letters {
+				break
+			}
+			afterLink = true
+			continue
+		}
+		linkPiece := afterLink && (strings.Contains(w, "/") || strings.Contains(strings.TrimRight(w, "."), "."))
+		if linkPiece || strings.HasPrefix(w, "#") {
+			continue
+		}
+		wr := []rune(w)
+		if runes+len(wr) > corroborationQueryRunes {
+			// Text in a script without spaces is one long word.
+			if len(words) == 0 {
+				words = append(words, string(wr[:corroborationQueryRunes]))
+				letters = letters || strings.IndexFunc(words[0], unicode.IsLetter) >= 0
+			}
+			break
+		}
+		runes += len(wr) + 1
+		letters = letters || strings.IndexFunc(w, unicode.IsLetter) >= 0
+		words = append(words, w)
+	}
+	if !letters {
+		return ""
+	}
+	return strings.Join(words, " ")
 }
 
 // scheduleCorroborationSearchLocked performs the eligibility/claim/register
