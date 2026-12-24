@@ -25,7 +25,7 @@ import { join } from 'node:path';
 import {
   FIELD_MIN_CONTRAST, IVORY, ROTHKO_NEIGHBOR_FAMILIES, ROTHKO_FIELD_THEMES, SAND,
   contrast, contrastRatio, digestWord, fieldIdentity, fieldPaint, fieldPaintForCite,
-  fitGamutToInks, groundPaint, groundTones, hexToRgb01,
+  fitGamutToInks, groundPaint, groundTones, VEIL_CAP, hexToRgb01,
   linearRgbToOklab, oklabToOklch, relativeLuminance, rgb01ToHex,
   selectIdentityGamut, sha256Hex, srgbToLinearRgb, worstInkContrast,
   type FieldPaint, type GamutSpec, type Rgb01,
@@ -288,7 +288,8 @@ describe('F6 the ground every surface stands on', () => {
     for (const raw of Object.values(BUNDLED)) for (const scheme of ['light', 'dark']) {
       const t = resolve(decode(raw), scheme, false);
       const tones = groundTones(t);
-      for (const hex of Object.values(tones)) expect(hex).toMatch(/^#[0-9a-f]{6}$/);
+      const { veil: _veil, ...hexes } = tones;
+      for (const hex of Object.values(hexes)) expect(hex).toMatch(/^#[0-9a-f]{6}$/);
       // The halo is laid inside the body at 0.1 and 0.12: text on it loses almost nothing.
       const over = (body: string): Rgb01 => { const b = hexToRgb01(rgb01ToHex(hexToRgb01(body))), h = hexToRgb01(tones.halo), a = 0.21; return { r: b.r * (1 - a) + h.r * a, g: b.g * (1 - a) + h.g * a, b: b.b * (1 - a) + h.b * a }; };
       const fg = hexToRgb01(t.fg);
@@ -318,6 +319,58 @@ describe('F6 the ground every surface stands on', () => {
         expect(y(glow)).toBeGreaterThanOrEqual(Math.min(y(t.paper), y(accent)) - 0.02);
       }
     }
+  });
+});
+
+// A veil, the field of the menu sheet and the bar (docs/design/rothko-design-system-2026-12-24.md, C13). Written before the code:
+//  V1 words lie on the page's words: the solid coat is missing, is not the last, or starts inside the padding.
+//  V2 the margin shows something as strong as a mark, or shows next to nothing, in some theme.
+//  V3 the veil has another outline than the field, or a hue of its own, or more than thirteen coats.
+//  V5 a sheet smaller than its margins has a coat with no points, and the page fails.
+//  V4 a person who asked for less transparency gets it anyway; before the theme answers the page shows through the middle.
+describe('V a veil is solid under its words and lets the page through its margin', () => {
+  test('V1 V3 the last coat is solid and covers the box inside the padding; the outline is the field\'s own', () => {
+    for (const [w, h, x, y] of [[372, 64, 14, 8], [372, 120, 14, 8], [1160, 138, 14, 8], [372, 528, 20, 12], [900, 480, 20, 12]]) for (let n = 0; n < 30; n += 1) {
+      const v = groundPaint(`menu ${n}|${w}x${h}~${x}x${y}`), g = groundPaint(`menu ${n}|${w}x${h}`), last = v.coats.at(-1)!;
+      expect(v.coats.length).toBe(11); expect([last.role, last.opacity]).toEqual(['body', 1]);
+      expect(v.coats.slice(0, 9)).toEqual(g.coats.slice(0, 9)); expect(v.seed).toBe(`menu ${n}`);
+      // every point of the solid coat's edge lies outside the box the words may use
+      let px = 0, py = 0;
+      last.d.slice(1, -1).split('l').flatMap((s) => s.trim().split(' ').map(Number)).forEach((c, i, all) => {
+        if (i % 2) return;
+        px += c; py += all[i + 1];
+        const cx = px - v.bleed, cy = py - v.bleed;
+        if (cx > x && cx < w - x && cy > y && cy < h - y) throw new Error(`${w}x${h} menu ${n}: the edge comes in to ${cx},${cy}`);
+      });
+    }
+  });
+  test('V5 a sheet smaller than its own margins, as it opens, still has a drawing', () => {
+    for (const size of ['8x8', '8x528', '372x8', '24x24', '40x20']) for (let n = 0; n < 50; n += 1) for (const c of groundPaint(`menu ${n}|${size}~20x12`).coats) expect(c.d).toMatch(/^M[-\d.]+ [-\d.]+l[-\d. ]+z$/);
+  });
+  test('V2 in every bundled theme the margin shows a sixth of the page or more, and nothing in it is as strong as a mark', () => {
+    // the last one is a theme a person could install, whose halo is far from its undercoats
+    const installed = { paper: '#1c75ae', paper2: '#652135', fg: '#ffffff', muted: '#ffffff', accent: '#8adc8e', accent2: '#e4f045', onAccent: '#000000', success: '#ffffff', danger: '#ffffff' };
+    for (const t of [...Object.values(BUNDLED).flatMap((raw) => ['light', 'dark'].map((scheme) => resolve(decode(raw), scheme, false))), installed]) {
+      const tones = groundTones(t), o = tones.veil;
+      expect(o.length).toBe(11); expect(o.at(-1)).toBe(1); expect(o.every((v) => v > 0 && v <= 1)).toBe(true);
+      expect(o.slice(0, 9).reduce((p, v) => p * (1 - v), 1)).toBeGreaterThan(1 / 6);
+      const mix = (a: Rgb01, b: Rgb01, k: number): Rgb01 => ({ r: a.r * k + b.r * (1 - k), g: a.g * k + b.g * (1 - k), b: a.b * k + b.b * (1 - k) });
+      for (const under of [tones.deep, tones.deepWarm]) {
+        const seen = [t.paper, t.paper2, t.fg, t.muted, t.accent, t.accent2, t.onAccent, t.success, t.danger].map((c) => o.slice(0, 9).reduce((bg, k, i) => mix(hexToRgb01(i < 3 ? under : i === 3 ? tones.halo : t.paper), bg, k), hexToRgb01(c)));
+        for (const a of seen) for (const b of seen) expect(contrastRatio(a, b)).toBeLessThan(VEIL_CAP + 0.01);
+      }
+    }
+  });
+  test('V4 opaque for a person who asked for less transparency, and only the sheet and the bar are veils', () => {
+    const read = (f: string): string => readFileSync(join(import.meta.dir, f), 'utf8');
+    expect(read('members-ground.contract')).toContain('derive veiled = vp.prefersReducedTransparency == false');
+    expect(read('ground.contract')).toMatch(/if veiled\n +FieldGround\([^\n]*room=room\)\n +else\n +FieldGround\([^\n]*room=""\)/);
+    expect(read('app-dock.contract')).toContain('box-sizing="border-box"'); expect(read('app-dock.contract')).toMatch(/testId="launcher-deck-card"[^\n]*padding="2px 20px 0px 20px"/);
+    expect(read('ui.contract').match(/\bVeil\(/g)?.length).toBe(1); expect(read('ui.contract')).toContain('Veil(seed=testId, room="~20x12")');
+    expect(read('bar.contract').match(/\bVeil\(/g)?.length).toBe(1);
+    // the padding each one names is the padding it has
+    expect(read('ui.contract')).toMatch(/padding="12px 0px" box-sizing="border-box"\n      Veil/); expect(read('bar.contract')).toContain('padding="8px 14px 8px 14px"');
+    expect(groundPaint('menu|372x528~20x12').coats.slice(4, 9).map((c) => c.opacity)).toEqual(groundPaint('menu|372x528').coats.slice(4, 9).map((c) => c.opacity));
   });
 });
 

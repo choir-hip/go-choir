@@ -30,7 +30,7 @@ use StackVp from "./ui.contract"
 use ContentRow from "./content.contract"
 use SignedOutBanner from "./signedout.contract"
 use tRiseInOf, tRiseOutOf, tOut from "./transitions.contract"
-use Ground, FieldGround from "./ground.contract"
+use Ground, Veil, FieldGround from "./ground.contract"
 
 keyframes barPulse
   50% scale=1.16 opacity=0.5
@@ -71,6 +71,7 @@ component BarGlyph
 component BarShell
   inject
     th: Theme
+    veiled: bool
     simplexOn: bool
     launchLoading: bool
     authOpen: bool
@@ -188,10 +189,13 @@ component BarShell
       column testId="bar" resize=barSized position="relative" z-index=0 width="100%" box-sizing="border-box" gap=4 pointer-events="auto"
         padding="8px 14px 8px 14px"
         background-color="transparent"
-        Ground(seed="bar", tone="paper")
+        Veil(seed="bar", room="~14x8")
         // the state's tint, on the same contour as the lens
         box position="absolute" inset=0 pointer-events="none" z-index=-1 opacity=tintOn transition=`opacity ${th.motionFastMs * calm}ms ease`
-          FieldGround(seed="bar", body=tint, halo=tint, under=tint, underWarm=tint, live=true)
+          if veiled
+            FieldGround(seed="bar", body=tint, halo=tint, under=tint, underWarm=tint, live=true, room="~14x8")
+          else
+            FieldGround(seed="bar", body=tint, halo=tint, under=tint, underWarm=tint, live=true, room="")
         // oxidized verdigris radiance blooming from the left Simplex along the dock edge during listening or thinking (Color Field; scales with stateBloom and drops to 0 under Reduce Motion)
         box position="absolute" inset=0 pointer-events="none" z-index=-1
           background-image=(th.fieldMode == "color-field" ? th.fieldDockGlow : "none")

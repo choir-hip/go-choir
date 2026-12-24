@@ -1,4 +1,4 @@
-// The Autoradio root: the page stage (full bleed; each surface owns its Gzhel horizontal axes), the glass bar over its bottom edge, and the sheets that rise from the bar.
+// The Autoradio root: the page stage (full bleed; each surface owns its Gzhel horizontal axes), the bar over its bottom edge, and the sheets that rise from the bar.
 // Everything else lives in other files. SHARED FILE: lanes edit this file in exactly two places, each a band of
 // their own, one line each: the `members` line (already present for every lane) and their `provide` band.
 // Nothing else here is a lane's to change (the spine owns the view).
@@ -718,6 +718,7 @@ component Autoradio
     grounds
     groundAsk
     groundAgain
+    veiled
     tones
     barSized
     deskTiled
@@ -772,7 +773,7 @@ component Autoradio
         ChatSurface()
       // the page's heading, shown again when full-screen reading is left scrolled down (reading.contract); it takes no taps
       ReadingChrome()
-      // elevation 2: the glass bar, always on top, with the launcher and the player rising from it
+      // elevation 2: the bar, always on top, with the launcher and the player rising from it
       BarShell()
       // The sheet in front of a signed-out ask (consent.contract).
       GateSheet()

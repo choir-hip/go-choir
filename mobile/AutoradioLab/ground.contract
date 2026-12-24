@@ -5,6 +5,7 @@
 //   tone "card"    th.paper2: cards, lists, wells, text inputs
 //   tone "paper"   th.paper: windows, the bar, the sheet, and a control that stands on a card
 //   tone "accent"  th.accent: the one action (text in th.onAccent)
+// What lies over the page (the menu sheet, the bar) stands on a `Veil` instead: the same paper field, thin at its margin.
 // Until the contour answers (one frame) the plain tone stands in, so words are never bare.
 use Theme from "@choir/autoradio"
 use GroundPaint, GroundTones from "./ground-types.contract"
@@ -20,7 +21,27 @@ component Ground
   view
     FieldGround(seed=seed, body=body, halo=(tone == "accent" ? th.accent : (tones.halo == "" ? body : tones.halo)),
       under=(tones.glow == "" ? body : (tone == "card" ? tones.glow : tones.deep)),
-      underWarm=(tones.glow == "" ? body : (tone == "accent" ? tones.deep : (tone == "card" ? tones.glowWarm : tones.deepWarm))), live=true)
+      underWarm=(tones.glow == "" ? body : (tone == "accent" ? tones.deep : (tone == "card" ? tones.glowWarm : tones.deepWarm))), live=true, room="")
+
+// The field of what lies over the page: the menu sheet and the bar (owner, 2026-12-24: "we can have translucent Rothko fields as well"). The page shows through its
+// margin; from `room` inward it is solid, so words never lie on the page's words. `room` is "~<x>x<y>": the padding that no word enters, also while a scroller moves.
+// Opaque when the person asked the system for less transparency. No blur: that is recomputed whenever something moves beneath it.
+fn veilOf(veil: number[], id: number, plain: number): number = match veil.at(id) { case some(o) => o, case none => plain }
+component Veil
+  inject
+    th: Theme
+    tones: GroundTones
+    veiled: bool
+  props
+    seed: string
+    room: string
+  derive body = th.paper
+  view
+    // two fields, not one whose room changes: a field asks for its contour when it is laid out, so a change of the preference must lay out another
+    if veiled
+      FieldGround(seed=seed, body=body, halo=(tones.halo == "" ? body : tones.halo), under=(tones.deep == "" ? body : tones.deep), underWarm=(tones.deepWarm == "" ? body : tones.deepWarm), live=true, room=room)
+    else
+      FieldGround(seed=seed, body=body, halo=(tones.halo == "" ? body : tones.halo), under=(tones.deep == "" ? body : tones.deep), underWarm=(tones.deepWarm == "" ? body : tones.deepWarm), live=true, room="")
 
 // A text input's surface: the field, and the input (transparent, its own padding) on it.
 component FieldWell
@@ -41,6 +62,7 @@ component FieldGround
     grounds: GroundPaint[]
     groundAsk: action
     groundAgain: action
+    tones: GroundTones
   props
     seed: string
     body: string
@@ -48,24 +70,25 @@ component FieldGround
     under: string
     underWarm: string
     live: bool
+    room: string
   state w = 0
   state h = 0
   action sized(nw: number, nh: number)
     w = ceil(nw / 4) * 4
     h = ceil(nh / 4) * 4
-    if nw > 0 and nh > 0 and (live or grounds.filter(g => g.seed == seed).length == 0)
-      groundAsk(seed, `${ceil(nw / 4) * 4}x${ceil(nh / 4) * 4}`)
+    if nw > 0 and nh > 0 and (live or grounds.filter(g => g.seed == seed and g.veil == (room != "")).length == 0)
+      groundAsk(seed, `${ceil(nw / 4) * 4}x${ceil(nh / 4) * 4}${room}`)
   // The contour at this size; while a new size is asked for, the last one of the same content, stretched.
-  derive exact = grounds.filter(g => g.key == `${seed}|${w}x${h}`).slice(0, 1)
-  derive mine = exact.length > 0 ? exact : grounds.filter(g => g.seed == seed).slice(0 - 1)
+  derive exact = grounds.filter(g => g.key == `${seed}|${w}x${h}${room}`).slice(0, 1)
+  derive mine = exact.length > 0 ? exact : grounds.filter(g => g.seed == seed and g.veil == (room != "")).slice(0 - 1)
   // Laid out only when there is no contour: a surface that asked long ago (the bar) and whose contour was dropped asks again.
   action lost(nw: number, nh: number)
-    groundAgain(seed, `${w}x${h}`)
+    groundAgain(seed, `${w}x${h}${room}`)
   view
     box resize=sized position="absolute" inset=0 z-index=-1 pointer-events="none" aria-hidden=true background-color=(mine.length == 0 ? body : "transparent")
       if mine.length == 0 and w > 0 and h > 0
         box resize=lost position="absolute" inset=0 pointer-events="none"
       for g in mine key=g.seed
-        svg position="absolute" left=(0 - g.bleed) top=(0 - g.bleed) width=`calc(100% + ${g.bleed * 2}px)` height=`calc(100% + ${g.bleed * 2}px)` viewBox=`0 0 ${g.fullWidth} ${g.fullHeight}` preserveAspectRatio="none" pointer-events="none"
+        svg testId=(g.veil ? `veil-${seed}` : "field") position="absolute" left=(0 - g.bleed) top=(0 - g.bleed) width=`calc(100% + ${g.bleed * 2}px)` height=`calc(100% + ${g.bleed * 2}px)` viewBox=`0 0 ${g.fullWidth} ${g.fullHeight}` preserveAspectRatio="none" pointer-events="none"
           for c in g.coats key=c.id
-            path d=c.d opacity=c.opacity fill=(c.role == "body" ? body : (c.role == "halo" ? halo : (g.warm ? underWarm : under)))
+            path d=c.d opacity=(room == "" ? c.opacity : veilOf(tones.veil, c.id, c.opacity)) fill=(c.role == "body" ? body : (c.role == "halo" ? halo : (g.warm ? underWarm : under)))

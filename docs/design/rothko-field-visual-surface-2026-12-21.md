@@ -78,6 +78,8 @@ Inside a desk window a page paints no ground of its own; the window's field show
 
 Every filled surface is a field: cards, lists, wells, the menu sheet, the bar, desk windows, text inputs, the accent action, dock buttons, transclusions, reader notices, toasts. Photographs keep their pixels and sit inside a field as in a mat, square and unrounded (on the landing page they are masked by the field).
 
+What lies over the page, the menu sheet and the bar, is a `Veil`: the same paper field, thin at its margin and solid under its words (owner, 2026-12-24: "we can have translucent Rothko fields as well"). Its content stays inside the padding it names, also while it scrolls.
+
 Not fields: a video and the frame of a mail's original page (their content fills them), full-screen pages (they are the ground), the traffic lights, progress tracks, accent marks a few points wide, and loading bars standing for lines of text.
 
 ## 7. The landing page's margins

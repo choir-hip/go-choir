@@ -967,21 +967,57 @@ export function rothkoGround(content: string, width: number, height: number, { i
   return { seed, width: w, height: h, bleed, fullWidth: w + 2 * bleed, fullHeight: h + 2 * bleed, coats };
 }
 
-/** The contour of one mounted surface, asked by "<seed>|<width>x<height>" (members-ground.contract). */
-export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; coats: (GroundCoat & { id: number })[] };
+/**
+ * A veil (docs/design/rothko-design-system-2026-12-24.md, C13): the field of something that lies over the page, the menu sheet and the bar. The same outline as
+ * `rothkoGround`, thin where it holds no words, and solid from `roomX` and `roomY` inward (the padding, less the 1.6 amplitudes a kept edge can wear in).
+ * No scumble: eleven coats. The opacities are the theme's (`veilOpacity`); here the thin coats carry the ordinary ones, so before the theme answers it is opaque.
+ */
+export function rothkoVeil(content: string, width: number, height: number, roomX: number, roomY: number) {
+  const g = rothkoGround(content, width, height);
+  const { amp } = fieldBrush(g.width, g.height);
+  const step = clamp((g.width + g.height) / 200, 3.5, 9);
+  // a sheet that is still growing can be smaller than its own margins: the solid part never turns inside out
+  const within = (room: number, side: number): number => Math.max(0, Math.min(room - 1.6 * amp, (side - 8) / 2));
+  const x = within(roomX, g.width), y = within(roomY, g.height);
+  const inner = (coat: number, k: number, opacity: number): GroundCoat => ({ role: 'body', opacity, d: contourPath(rothkoContour(g.seed, [g.bleed + x * k, g.bleed + y * k, g.bleed + g.width - x * k, g.bleed + g.height - y * k], { coat, amp, step, keep: true })) });
+  return { ...g, coats: [...g.coats.slice(0, PROJECTION.length + RIM.length + 1), inner(11, 0.5, 0.5), inner(12, 1, 1)] };
+}
+/** What shows through the thin margin of a veil stays under the contrast of a mark. */
+export const VEIL_CAP = 3;
+/** The opacity of each coat of a veil over a page of this theme: the thinnest paint at which no two of the theme's colours behind it differ by VEIL_CAP or more. */
+export function veilOpacity(theme: FieldTheme, unders: string[], halo: string): number[] {
+  const t = theme as Record<string, string | undefined>;
+  const paper = themeRgb01(theme.paper || theme.paper2, '#3A070B');
+  const behind = ['paper', 'paper2', 'fg', 'muted', 'accent', 'accent2', 'onAccent', 'success', 'danger'].map((k) => (t[k] ? themeRgb01(t[k], '#000000') : paper));
+  const over = (a: Rgb01, b: Rgb01, o: number): Rgb01 => ({ r: a.r * o + b.r * (1 - o), g: a.g * o + b.g * (1 - o), b: a.b * o + b.b * (1 - o) });
+  const joint = (coats: [CoatRole, number, number, number][]): number => 1 - coats.reduce((p, c) => p * (1 - c[3]), 1);
+  const through = unders.map((u) => behind.map((c) => PROJECTION.reduce((bg, coat) => over(hexToRgb01(coat[0] === 'halo' ? halo : u), bg, coat[3]), c)));
+  const strongest = (o: number): number => Math.max(...through.map((set) => {
+    const y = set.map((c) => relativeLuminance(over(paper, c, o)));
+    return (Math.max(...y) + 0.05) / (Math.min(...y) + 0.05);
+  }));
+  let body = 0.95;
+  for (let o = 94; o >= 30 && strongest(o / 100) < VEIL_CAP; o -= 1) body = o / 100;
+  const tau = -Math.log(1 - body), k = tau / 2 / -Math.log(1 - joint(RIM));
+  return [...PROJECTION.map((c) => c[3]), ...RIM.map((c) => 1 - (1 - c[3]) ** k), 1 - Math.exp(-tau / 2), 0.5, 1];
+}
+
+/** The contour of one mounted surface, asked by "<seed>|<width>x<height>", or for a veil "<seed>|<width>x<height>~<roomX>x<roomY>" (members-ground.contract). */
+export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; veil: boolean; coats: (GroundCoat & { id: number })[] };
 export function groundPaint(key: string): GroundPaint {
   const at = key.lastIndexOf('|');
   const seed = key.slice(0, at);
-  const [w, h] = key.slice(at + 1).split('x').map(Number);
-  const g = rothkoGround(seed, w || 8, h || 8);
-  return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, coats: g.coats.map((c, id) => ({ id, ...c })) };
+  const [size, room] = key.slice(at + 1).split('~').map((s) => s.split('x').map(Number));
+  const w = size[0] || 8, h = size[1] || 8;
+  const g = room ? rothkoVeil(seed, w, h, room[0], room[1]) : rothkoGround(seed, w, h);
+  return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, veil: room !== undefined, coats: g.coats.map((c, id) => ({ id, ...c })) };
 }
 
 /**
  * What an ordinary surface's projection is made of. Its body is the theme's own token (paper2, paper, accent), so the
  * theme's text contrast stands; the undercoats are its paper with one accent or the other ground into it.
  */
-export type GroundTones = { halo: string; glow: string; glowWarm: string; deep: string; deepWarm: string };
+export type GroundTones = { halo: string; glow: string; glowWarm: string; deep: string; deepWarm: string; veil: number[] };
 export function groundTones(theme: FieldTheme): GroundTones {
   const paper = themeRgb01(theme.paper || theme.paper2, '#3A070B');
   const paper2 = themeRgb01(theme.paper2 || theme.paper, '#560D13');
@@ -999,7 +1035,9 @@ export function groundTones(theme: FieldTheme): GroundTones {
     const y = oklabToOklch(linearRgbToOklab(srgbToLinearRgb(pigment)));
     return gamutMapOklch({ l: x.l + (y.l - x.l) * t, c: x.c + (y.c - x.c) * t, h: y.c > 0.005 ? y.h : x.h }).hex;
   };
-  return { halo: mix(paper2, paper, 0.5), glow: glaze(paper, accent, 0.4), glowWarm: glaze(paper, accent2, 0.4), deep: glaze(paper, accent, 0.5), deepWarm: glaze(paper, accent2, 0.5) };
+  const deep = glaze(paper, accent, 0.5), deepWarm = glaze(paper, accent2, 0.5);
+  const halo = mix(paper2, paper, 0.5);
+  return { halo, glow: glaze(paper, accent, 0.4), glowWarm: glaze(paper, accent2, 0.4), deep, deepWarm, veil: veilOpacity(theme, [deep, deepWarm], halo) };
 }
 
 /** A theme's colour, in any form themes.ts accepts (hex of 3, 4, 6 or 8 digits, rgb(), rgba()). */

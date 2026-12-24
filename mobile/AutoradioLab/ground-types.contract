@@ -12,6 +12,7 @@ shape GroundPaint
   fullWidth: number
   fullHeight: number
   warm: bool
+  veil: bool
   coats: GroundCoat[]
 shape GroundTones
   halo: string
@@ -19,3 +20,4 @@ shape GroundTones
   glowWarm: string
   deep: string
   deepWarm: string
+  veil: number[]

@@ -189,7 +189,7 @@ component SheetFrame
       column position="absolute" left=0 right=0 bottom=0 height=pct
         Layer(testId=`${testId}-layer`)
           scroll overflow-x="hidden" flex=1 min-height=0
-            column width="100%" box-sizing="border-box" min-width=0 padding=20 gap=10
+            column width="100%" box-sizing="border-box" min-width=0 padding="8px 20px 20px 20px" gap=10
               children
               BarClear()
 

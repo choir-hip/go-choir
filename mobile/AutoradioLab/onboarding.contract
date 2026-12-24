@@ -216,7 +216,7 @@ component TopicRowItem
           animation=((sub and th.reducedMotion == false) ? "obReveal 220ms ease-out" : "none")
           box position="absolute" inset=0 z-index=0 pointer-events="none" opacity=wash transition=`opacity ${th.motionFastMs}ms ease`
             if selected
-              FieldGround(seed=label, body=th.accent, halo=th.accent, under=th.accent, underWarm=th.accent, live=true)
+              FieldGround(seed=label, body=th.accent, halo=th.accent, under=th.accent, underWarm=th.accent, live=true, room="")
           // the leading column: the chevron of a category that opens, the guide of a subtopic, or nothing
           if kind == "category" and expandable
             button press=obExpandTopic(label) testId=`ob-topic-open-${label}` appearance="none" aria-label=discLabel width=48 height=52

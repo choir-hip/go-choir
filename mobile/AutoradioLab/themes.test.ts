@@ -4,7 +4,7 @@
 //  D1-D12 the default pair (Rothko in light and in dark: Cinnabar, Verdigris, Chardonnay), an explicit mode, a chosen theme that survives a relaunch, the default never stored as a choice, removing the chosen theme,
 //         nothing shadows a bundled theme, a single-scheme theme locks the mode, the Default card previews the pair and is first.
 //  F1-F7  the contrast gate, faces, CSS in a value, a missing role or wrong version, the type scale, reduced motion, a dark-only theme never shown light, an install that survives a relaunch and writes nothing when refused, problems not duplicated.
-//  L1-L3  the lens.   S1 S2 the bundled six load in both schemes; an unreadable theme is refused.   R1 the radius rule.   T8 the role faces.
+//  L1 L2  no lens and no native glass.   S1 S2 the bundled six load in both schemes; an unreadable theme is refused.   R1 the radius rule.   T8 the role faces.
 //  M1  every file in mobile/themes is imported by themes-bundled.ts (a new theme file is not silently left out).
 //  H1  the host facts decide: the system scheme and Reduce Motion come in as arguments; Android (no native handle) gets the same themes.
 //  K1  the choice is kept in app:/data (a relaunch finds it); the default writes no theme; a removed theme clears it; a file dropped in the folder is read.
