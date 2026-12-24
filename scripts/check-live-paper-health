@@ -5,7 +5,9 @@ Run from the Mac (or the lead's host) after every deploy, after the minute-7
 sweep when guest runtime changed, and before starting any new feature wave.
 Reads over one `ssh node-b` call plus the two public choir.news routes:
 
-  - staging deploy commit vs the Paper VM /health build.commit;
+  - staging deploy commit vs the Paper VM /health build.commit; when the deploy
+    receipt says that release left computers alone (guest runtime unchanged),
+    the Paper must run the release the receipt carried forward;
   - Paper VM /health HTTP 200 and status == ready (no 503 store_stalled);
   - current-boot console.log (and rotated console.log.1..4) has 0 kernel OOM kills;
   - that boot's console shows the event layer or Capture Router getting
@@ -109,6 +111,7 @@ from concurrent.futures import ThreadPoolExecutor
 VM_ID = __VM_ID__
 OWNERSHIPS_FILE = __OWNERSHIPS__
 VMCTL_RECORDS_DIR = __RECORDS__
+DEPLOY_RECEIPT = __RECEIPT__
 ALERT_STATE_DIR = __ALERTS_DIR__
 TIMEOUT = __TIMEOUT__
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -316,6 +319,15 @@ def read_alerts():
     return {"ok": True, "open": opened}
 
 
+def read_deploy_receipt():
+    try:
+        with open(DEPLOY_RECEIPT) as f:
+            d = json.load(f)
+        return {"deployed_commit": d.get("deployed_commit"), "active_computers": (d.get("artifacts") or {}).get("active_computers")}
+    except Exception as exc:
+        return {"error": type(exc).__name__}
+
+
 def main():
     row = select_row(VM_ID)
     if not row:
@@ -334,6 +346,7 @@ def main():
         "procmem": procmem,
         "console": read_console(vm_id),
         "alerts": read_alerts(),
+        "deploy_receipt": read_deploy_receipt(),
     }
 
 
@@ -389,6 +402,16 @@ def _num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+def carried_forward_commit(receipt, staging_commit):
+    """The release computers stay on when this deploy selected no refresh, else None."""
+    if not isinstance(receipt, dict) or receipt.get("deployed_commit") != staging_commit:
+        return None
+    entry = receipt.get("active_computers")
+    if not isinstance(entry, dict) or not entry.get("commit") or entry.get("carried_forward_from") != entry.get("commit"):
+        return None
+    return entry["commit"]
+
+
 def evaluate(facts):
     now = facts.get("now") or time.time()
     failures = []
@@ -423,7 +446,10 @@ def evaluate(facts):
             failures.append("paper /health status=%s" % pbody.get("status"))
 
     if staging_commit and paper_commit:
-        if staging_commit != paper_commit:
+        carried = carried_forward_commit(facts.get("deploy_receipt"), staging_commit)
+        if staging_commit != paper_commit and carried == paper_commit:
+            summary.append("deploy: staging %s left computers on %s (guest runtime unchanged), as the paper is" % (staging_commit[:12], paper_commit[:12]))
+        elif staging_commit != paper_commit:
             failures.append("deploy commit mismatch: staging=%s paper=%s" % (staging_commit[:12], paper_commit[:12]))
             summary.append("deploy: staging %s != paper %s" % (staging_commit[:12], paper_commit[:12]))
         else:
@@ -602,12 +628,14 @@ def fetch_public(url, timeout):
 
 
 def remote_script(vm_id, timeout, ownerships="/var/lib/go-choir/vm-state/ownerships.json",
-                  records="/var/lib/go-choir/vm-state", alerts="/var/lib/go-choir/alerts"):
+                  records="/var/lib/go-choir/vm-state", alerts="/var/lib/go-choir/alerts",
+                  receipt="/var/lib/go-choir/deploy-receipt.json"):
     return (REMOTE_SCRIPT
             .replace("__VM_ID__", json.dumps(vm_id or ""))
             .replace("__OWNERSHIPS__", json.dumps(ownerships))
             .replace("__RECORDS__", json.dumps(records))
             .replace("__ALERTS_DIR__", json.dumps(alerts))
+            .replace("__RECEIPT__", json.dumps(receipt))
             .replace("__TIMEOUT__", repr(float(timeout)))
             .replace("__ROUTING_FACTS__", inspect.getsource(routing_facts)))
 
@@ -653,6 +681,7 @@ def collect_and_evaluate(args):
         facts["procmem"] = remote.get("procmem") or {"ok": False, "body": None, "error": "missing"}
         facts["console"] = remote.get("console") or {"ok": False, "text": None, "error": "missing"}
         facts["alerts"] = remote.get("alerts") or {"ok": False, "open": [], "error": "missing"}
+        facts["deploy_receipt"] = remote.get("deploy_receipt")
     return evaluate(facts)
 
 

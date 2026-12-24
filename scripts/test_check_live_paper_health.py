@@ -130,6 +130,40 @@ class PureChecks(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertTrue(any("commit" in x for x in res["failures"]), res["failures"])
 
+    # A release that does not touch the guest runtime leaves the Paper on the
+    # last one that did; the deploy receipt says which (2026-12-24).
+    def host_only_facts(self, **computers):
+        f = healthy_facts()
+        f["paper_health"]["body"]["build"]["commit"] = "a" * 40
+        entry = {"commit": "a" * 40, "status": "ring_held_unproven", "carried_forward_from": "a" * 40}
+        entry.update(computers)
+        f["deploy_receipt"] = {"deployed_commit": COMMIT, "active_computers": entry}
+        return f
+
+    def test_release_that_left_computers_alone_is_not_a_mismatch(self):
+        res = M.evaluate(self.host_only_facts())
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(any("left computers on" in x for x in res["summary"]), res["summary"])
+
+    def test_receipt_does_not_excuse_a_paper_on_another_release(self):
+        f = self.host_only_facts()
+        f["paper_health"]["body"]["build"]["commit"] = "b" * 40
+        self.assertFalse(M.evaluate(f)["ok"])
+
+    def test_receipt_of_a_selected_refresh_still_fails(self):
+        f = self.host_only_facts(commit=COMMIT, carried_forward_from=None)
+        self.assertFalse(M.evaluate(f)["ok"])
+        f = self.host_only_facts(carried_forward_from=None)
+        self.assertFalse(M.evaluate(f)["ok"])
+
+    def test_receipt_of_another_deploy_or_malformed_still_fails(self):
+        f = self.host_only_facts()
+        f["deploy_receipt"]["deployed_commit"] = "c" * 40
+        self.assertFalse(M.evaluate(f)["ok"])
+        for bad in (None, {}, "x", {"deployed_commit": COMMIT, "active_computers": "x"}, {"error": "missing"}):
+            f["deploy_receipt"] = bad
+            self.assertFalse(M.evaluate(f)["ok"], bad)
+
     def test_health_503_store_stalled_fails(self):
         f = healthy_facts()
         f["paper_health"] = {"http_status": 503, "error": None, "body": {"status": "store_stalled"}}
