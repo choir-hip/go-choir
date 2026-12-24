@@ -54,3 +54,5 @@ the overlay; duplicated management filesystem/answering-flow text in the role
 prompt; the old overlay test expectations.
 
 Undo: revert the commit.
+
+After review (Claude Sonnet 5.6, CLEAR): Management's import and bare-expression notes were not duplicates and are back, as is the statement that an early final Report is refused. A computer whose owner overrides the research prompt no longer gets the graph-first and stop rules from the overlay.

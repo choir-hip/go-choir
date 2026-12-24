@@ -114,9 +114,9 @@ body: |
     fetch is not missing: a search result from the official site, or two
     independent reports, confirms it.
   - Stop when another round would not change the picture, and say what
-    remains open. For a claim (not a survey question), it is supported once
-    you have read a page from a second independent outlet that supports it:
-    report it and do not search again.
+    remains open. A claim is supported once you have read a page from a second
+    independent outlet that supports it: report it and do not search again.
+    A survey question also needs the sources named above.
 
   Keep findings in named variables, because your Go session usually
   continues between runs. choir.Research runs child researchers in parallel

@@ -74,6 +74,14 @@ func TestDeskPromptsNameOnlyTheReceivingDesksChoirVerbs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The scan proves nothing about a prompt that did not load, or an
+			// intake block that did not follow its setting.
+			if tc.name != "conductor" && len(verbRE.FindAllString(prompt, -1)) < 10 {
+				t.Fatalf("%s prompt names almost no choir verb; its role prompt or overlay did not load", tc.name)
+			}
+			if strings.HasPrefix(tc.name, "management.") && strings.Contains(prompt, "Intake tasks are retired") != tc.labels {
+				t.Fatalf("%s: the intake block does not follow intake.labels=%v", tc.name, tc.labels)
+			}
 			seen := map[string]bool{}
 			for _, m := range verbRE.FindAllStringSubmatch(prompt, -1) {
 				name := m[1]
