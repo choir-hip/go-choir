@@ -28,6 +28,8 @@
 // bristle-drag turbulence/displacement/blur filters. Every rectangle is one OKLCH tone: undercoat, body, halo and band
 // coats stay inside one family's narrow hue envelope.
 
+import { rgb } from './themes.ts';
+
 export type Oklch = { l: number; c: number; h: number };
 export type Rgb01 = { r: number; g: number; b: number };
 export type Rgb255 = [number, number, number];
@@ -972,6 +974,8 @@ export function fitGamutToInks(
   presetOrSpec: string | GamutSpec,
   inks: any[],
   minRatio: number | number[] = FIELD_MIN_CONTRAST,
+  /** Which way the coats move to clear the inks: -1 darker, 1 lighter. Absent: from the inks' own lightness. */
+  toward?: -1 | 1,
 ) {
   const preset = typeof presetOrSpec === 'string'
     ? (ROTHKO_GAMUT_PRESETS[presetOrSpec] || ROTHKO_GAMUT_PRESETS['rothko-triad-cinnabar'])
@@ -987,7 +991,7 @@ export function fitGamutToInks(
   }));
   const inkRgb = inks.map(toRgb01);
   const meanInkL = inkRgb.reduce((s, c) => s + (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b), 0) / inkRgb.length;
-  const direction = meanInkL > 0.5 ? -1 : 1;
+  const direction = toward ?? (meanInkL > 0.5 ? -1 : 1);
   const clears = (g: Gamut): boolean => gates.every((gate) => worstInkContrast(g, gate.ink) >= gate.min);
   let steps = 0;
   let worst = worstCoatContrast(gamut, inks);
@@ -1294,27 +1298,10 @@ function pct(value: number): string {
   return `${Math.round(clamp(value, 8, 92))}%`;
 }
 
+/** A theme's colour, in any form themes.ts accepts (hex of 3, 4, 6 or 8 digits, rgb(), rgba()). */
 function themeRgb01(value: string | undefined, fallback: string): Rgb01 {
-  const raw = typeof value === 'string' ? value.trim() : '';
-  if (raw.startsWith('#')) {
-    try { return hexToRgb01(raw); } catch { return hexToRgb01(fallback); }
-  }
-  const m = /^rgba?\(([^)]+)\)$/i.exec(raw);
-  if (m) {
-    const parts = m[1].replace(/\//g, ' ').split(/[\s,]+/).filter(Boolean);
-    if (parts.length >= 3) {
-      const chan = (t: string): number => {
-        const pct = t.endsWith('%');
-        const n = parseFloat(pct ? t.slice(0, -1) : t);
-        return Number.isFinite(n) ? clamp01(pct ? n / 100 : n / 255) : NaN;
-      };
-      const r = chan(parts[0]);
-      const g = chan(parts[1]);
-      const b = chan(parts[2]);
-      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) return { r: clamp01(r), g: clamp01(g), b: clamp01(b) };
-    }
-  }
-  return hexToRgb01(fallback);
+  const c = rgb(value ?? '');
+  return c ? { r: c[0] / 255, g: c[1] / 255, b: c[2] / 255 } : hexToRgb01(fallback);
 }
 
 function oklchOfRgb(rgb: Rgb01): Oklch {
@@ -1327,12 +1314,10 @@ function oklchOfRgb(rgb: Rgb01): Oklch {
  * they do in Rothko. fitGamutToInks keeps fg >= 4.5:1 on every coat.
  */
 function themeFieldGamut(theme: FieldTheme, identityKey: string): GamutSpec {
-  const paper2Hex = theme.paper2 || '#3A070B';
-  const paper2 = oklchOfRgb(themeRgb01(paper2Hex, '#3A070B'));
-  const paperRgb = themeRgb01(theme.paper, paper2Hex);
-  const accentHex = theme.accent || theme.accent2 || '#27B2AA';
-  const accent = oklchOfRgb(themeRgb01(accentHex, '#27B2AA'));
-  const accent2 = oklchOfRgb(themeRgb01(theme.accent2, accentHex));
+  const paper2 = oklchOfRgb(themeRgb01(theme.paper2, '#3A070B'));
+  const paperRgb = themeRgb01(theme.paper || theme.paper2, '#3A070B');
+  const accent = oklchOfRgb(themeRgb01(theme.accent || theme.accent2, '#27B2AA'));
+  const accent2 = oklchOfRgb(themeRgb01(theme.accent2 || theme.accent, '#27B2AA'));
   const light = relativeLuminance(paperRgb) > 0.5;
   const bytes = sha256Bytes(identityKey);
   const u1 = digestWord(bytes, 0) / 0xffffffff;
@@ -1355,11 +1340,11 @@ function themeFieldGamut(theme: FieldTheme, identityKey: string): GamutSpec {
 
 /** The paint of a source field: `fieldPaint(identity, content, theme)`. */
 export function fieldPaint(identity: string, content: string, theme: FieldTheme, idSalt = ''): FieldPaint {
-  const paper2 = theme.paper2 || '#3A070B';
+  const paper2 = themeRgb01(theme.paper2, '#3A070B');
   const isColorField = theme.fieldMode === 'color-field';
   const id = theme.id ?? '';
   const darkRothko = id === 'rothko' || id === '';
-  const lightPaper = relativeLuminance(hexToRgb01(paper2)) > 0.5;
+  const lightPaper = relativeLuminance(paper2) > 0.5;
   const preset = id === 'rothko-daylight'
     ? 'rothko-daylight-ochre'
     : darkRothko
@@ -1386,9 +1371,12 @@ export function fieldPaint(identity: string, content: string, theme: FieldTheme,
   });
   const inks = isColorField && darkRothko
     ? [hexToRgb01(IVORY), hexToRgb01(SAND)]
-    : [hexToRgb01(theme.fg || (lightPaper ? '#1A1210' : IVORY))];
+    : [themeRgb01(theme.fg, lightPaper ? '#1A1210' : IVORY)];
   const minRatio: number | number[] = isColorField && darkRothko ? [7.0, 4.5] : FIELD_MIN_CONTRAST;
-  const fit = fitGamutToInks(spec.digest, gamutSpec, inks, minRatio);
+  // The coats move away from the text on the side its paper already is, so a saturated text colour (red on black) is never chased. A theme's own
+  // text clears 4.5:1 on paper2 (themes.ts), so a field that cannot be made readable is painted in paper2 itself.
+  const fit = fitGamutToInks(spec.digest, gamutSpec, inks, minRatio, relativeLuminance(paper2) < relativeLuminance(inks[0]) ? -1 : 1);
+  const coat = (c: { hex: string }): string => (fit.passed ? c.hex : rgb01ToHex(paper2));
   const traced = generateRothkoFieldPath(spec, { samplesPerEdge: 24, precision: 1 });
   const tall = generateRothkoFieldPath(tallSpec, { samplesPerEdge: 24, precision: 1 });
   const underPath = generateRothkoUndercoatPath(spec, { samplesPerEdge: 24, precision: 1 });
@@ -1412,10 +1400,10 @@ export function fieldPaint(identity: string, content: string, theme: FieldTheme,
     dispScale: round2(clamp((1.8 + 1.2 * irr) * filterScale, 0.6, 4)),
     blur: round2(Math.max(0.2, (1.0 + 0.4 * irr) * filterScale)),
     haloBlur: round2(Math.max(0.3, (1.5 + 0.5 * irr) * filterScale)),
-    undercoat: fit.gamut.undercoat.hex,
-    body: fit.gamut.body.hex,
-    halo: fit.gamut.halo.hex,
-    band: fit.gamut.band.hex,
+    undercoat: coat(fit.gamut.undercoat),
+    body: coat(fit.gamut.body),
+    halo: coat(fit.gamut.halo),
+    band: coat(fit.gamut.band),
     washCx: pct(36 + offH.dx * 100 + band.tilt * 10),
     washCy: pct(28 + offH.dy * 100 + (band.center - 0.5) * 20),
     bloomCx: pct(70 + offU.dx * 100),

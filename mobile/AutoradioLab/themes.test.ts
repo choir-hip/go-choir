@@ -478,13 +478,19 @@ describe('the first frame (P1)', () => {
   const read = (f: string): string => readFileSync(new URL(`./${f}`, import.meta.url).pathname, 'utf8');
   test('P1 spine.contract and members-settings.contract carry the full default theme and extras as their placeholders', () => {
     const light0 = new T.ThemeStore().current({ scheme: 'light', reduceMotion: false });
-    expect(read('spine.contract')).toContain(`as shape Theme else ${empty({ ...light0 })}`);
+    const still = new T.ThemeStore().current({ scheme: 'light', reduceMotion: true });
+    const first = Object.entries(light0).map(([k, v]) => {
+      const w = (still as Record<string, unknown>)[k], lit = (x: unknown): string => (typeof x === 'string' ? JSON.stringify(x) : String(x));
+      return `${k}=${k === 'reducedMotion' ? 'reduced' : v === w ? lit(v) : `(reduced ? ${lit(w)} : ${lit(v)})`}`;
+    }).join(', ');
+    expect(read('spine.contract')).toContain(`fn firstTheme(reduced: bool): Theme = Theme(${first})`);
     expect(read('members-settings.contract')).toContain(`as shape ThemeExtras else ${empty({ ...T.defaultExtras() })}`);
   });
   test('P1b the first-frame theme respects vp.prefersReducedMotion so launch and page animations do not start under Reduce Motion', () => {
     const spine = read('spine.contract');
-    expect(spine).toContain('resource thLoaded = theme(vp.prefersColorScheme, vp.prefersReducedMotion) as shape Theme else empty(');
-    expect(spine).toContain('derive th = pending(thLoaded) ? firstTheme(vp.prefersReducedMotion) : thLoaded');
+    expect(spine).toContain('resource thLoaded = theme(vp.prefersColorScheme, vp.prefersReducedMotion) as shape Theme else empty()');
+    // Not `pending(thLoaded)`: a refresh sets that too, and every theme change would flash the default theme.
+    expect(spine).toContain('derive th = thLoaded.id == "" ? firstTheme(vp.prefersReducedMotion) : thLoaded');
     expect(spine).toContain('fn firstTheme(reduced: bool): Theme = Theme(');
     expect(spine).toContain('reducedMotion=reduced');
     expect(spine).toContain('motionEnterMs=(reduced ? 0 : 320)');

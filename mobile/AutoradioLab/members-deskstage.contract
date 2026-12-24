@@ -28,7 +28,7 @@ fn deskClampFrame(f: DeskFrame, vw: number, vh: number): DeskFrame =
 fn deskIsReaderAddr(address: string): bool = address.startsWith("pub:") or address.startsWith("texture:") or address.startsWith("doc:")
 fn deskDefW(vw: number, address: string): number =
   deskIsReaderAddr(address) ? deskClamp(min(688, deskAvailW(vw)), deskMinW(vw), deskAvailW(vw)) : deskClamp(round(deskAvailW(vw) * 0.64), deskMinW(vw), deskAvailW(vw))
-fn deskDefH(vh: number, address: string): number = deskClamp(deskMinH(vh) < 240 ? min(round(deskAvailH(vh) * (deskIsReaderAddr(address) ? 0.86 : 0.68)), deskMinH(vh)) : round(deskAvailH(vh) * (deskIsReaderAddr(address) ? 0.86 : 0.68)), deskMinH(vh), deskAvailH(vh))
+fn deskDefH(vh: number, address: string): number = deskClamp(min(round(deskAvailH(vh) * (deskIsReaderAddr(address) ? 0.86 : 0.68)), deskMinH(vh) + 2 * max(0, deskAvailH(vh) - 360)), deskMinH(vh), deskAvailH(vh))
 fn deskSpanX(vw: number, address: string): number = max(0, deskAvailW(vw) - deskDefW(vw, address))
 fn deskSpanY(vh: number, address: string): number = max(0, deskAvailH(vh) - deskDefH(vh, address))
 fn deskStepsX(vw: number, address: string): number = max(1, floor(deskSpanX(vw, address) / 28) + 1)
