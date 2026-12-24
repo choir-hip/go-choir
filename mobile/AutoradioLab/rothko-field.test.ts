@@ -364,7 +364,7 @@ describe('V a veil is solid under its words and lets the page through its margin
   test('V4 opaque for a person who asked for less transparency, and only the sheet and the bar are veils', () => {
     const read = (f: string): string => readFileSync(join(import.meta.dir, f), 'utf8');
     expect(read('members-ground.contract')).toContain('derive veiled = vp.prefersReducedTransparency == false');
-    expect(read('ground.contract')).toMatch(/if veiled\n +FieldGround\([^\n]*room=room, inks=""\)\n +else\n +FieldGround\([^\n]*room="", inks=""\)/);
+    expect(read('ground.contract')).toMatch(/if veiled\n +FieldGround\([^\n]*room=room, inks="", brush=\(tones\.deep != ""\)\)\n +else\n +FieldGround\([^\n]*room="", inks="", brush=\(tones\.deep != ""\)\)/);
     expect(read('app-dock.contract')).toContain('box-sizing="border-box"'); expect(read('app-dock.contract')).toMatch(/testId="launcher-deck-card"[^\n]*padding="2px 20px 0px 20px"/);
     expect(read('ui.contract').match(/\bVeil\(/g)?.length).toBe(1); expect(read('ui.contract')).toContain('Veil(seed=testId, room="~20x12")');
     expect(read('bar.contract').match(/\bVeil\(/g)?.length).toBe(1);

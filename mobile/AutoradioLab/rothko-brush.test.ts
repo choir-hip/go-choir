@@ -136,7 +136,7 @@ describe('the brushwork inside a field', () => {
     expect(readFileSync(here('members-ground.contract'), 'utf8')).toContain('derive brushed = tones.brushed and vp.prefersReducedTransparency == false');
   });
 
-  test('B7 after a change of theme, brushPaint recomputes strokes for the new theme and its inks', () => {
+  test('B7 after a change of theme, brushPaint recomputes strokes (including body == under), and ground.contract guards empty tiles and churn', () => {
     const dark = resolve(decode((BUNDLED as Record<string, never>).rothko), 'dark', false);
     const day = resolve(decode((BUNDLED as Record<string, never>)['rothko-daylight']), 'light', false);
     const dg = groundTones(dark as never), lg = groundTones(day as never);
@@ -147,6 +147,15 @@ describe('the brushwork inside a field', () => {
     const sameKey1 = brushPaint('#777777|#555555|', { fg: '#ffffff' });
     const sameKey2 = brushPaint('#777777|#555555|', { fg: '#000000' });
     expect(sameKey2.coats).not.toEqual(sameKey1.coats);
+    // Monochrome body == under still paints visible contrast-safe brushwork.
+    const mono = brushPaint('#ffffff|#ffffff|', { fg: '#000000' }).coats.map((c) => c.tint);
+    expect(mono.length).toBe(3);
+    expect(far(mono[1]!, mono[2]!)).toBeGreaterThanOrEqual(0.03);
+    for (const c of mono) expect(contrastRatio(c, '#000000')).toBeGreaterThanOrEqual(4.5);
+    const groundC = readFileSync(here('ground.contract'), 'utf8');
+    expect(groundC).not.toContain('body !=');
+    expect(groundC).toContain('if g.tiles.length > 0\n          for b in strokes key=b.key');
+    expect(groundC).toContain('if brushTried != brushKey');
     expect(readFileSync(here('members-ground.contract'), 'utf8')).toContain('resource brushes = brushPaint(k, th) for k in brushKeys key=k as shape BrushPaint');
   });
 });

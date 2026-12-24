@@ -193,9 +193,9 @@ component BarShell
         // the state's tint, on the same contour as the lens
         box position="absolute" inset=0 pointer-events="none" z-index=-1 opacity=tintOn transition=`opacity ${th.motionFastMs * calm}ms ease`
           if veiled
-            FieldGround(seed="bar", body=tint, halo=tint, under=tint, underWarm=tint, live=true, room="~14x8", inks="")
+            FieldGround(seed="bar", body=tint, halo=tint, under=tint, underWarm=tint, live=true, room="~14x8", inks="", brush=false)
           else
-            FieldGround(seed="bar", body=tint, halo=tint, under=tint, underWarm=tint, live=true, room="", inks="")
+            FieldGround(seed="bar", body=tint, halo=tint, under=tint, underWarm=tint, live=true, room="", inks="", brush=false)
         // oxidized verdigris radiance blooming from the left Simplex along the dock edge during listening or thinking (Color Field; scales with stateBloom and drops to 0 under Reduce Motion)
         box position="absolute" inset=0 pointer-events="none" z-index=-1
           background-image=(th.fieldMode == "color-field" ? th.fieldDockGlow : "none")

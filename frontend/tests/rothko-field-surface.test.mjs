@@ -243,6 +243,26 @@ test('a field is brushed inside its own edge, in tones that keep every ink, and 
   assert.equal((node.children[0].innerHTML.match(/rf-strokes/g) ?? []).length, 1);
   mgr.dispose();
   assert.equal(mq.listeners.size, 0);
+
+  // B7: switching themes repaints .rf-strokes with the new theme's brush tones and clears them on non-Rothko themes.
+  const tEnv = fakeEnv({ themeId: 'rothko' });
+  const tMgr = createFieldSurfaceManager(tEnv), tNode = fakeNode('li');
+  tMgr.register(tNode, { content: 'pub_1|3' });
+  tEnv.drain();
+  const tonesOf = () => [...tNode.children[0].innerHTML.matchAll(/background:(#[0-9a-f]{6})/g)].map((m) => m[1]);
+  const darkTones = tonesOf();
+  assert.equal(darkTones.length, 3);
+  tEnv.root.setAttribute('data-theme-id', 'rothko-daylight');
+  tMgr.repaintAll();
+  tEnv.drain();
+  const lightTones = tonesOf();
+  assert.equal(lightTones.length, 3);
+  assert.notDeepEqual(lightTones, darkTones);
+  tEnv.root.setAttribute('data-theme-id', 'london-salmon');
+  tMgr.repaintAll();
+  tEnv.drain();
+  assert.equal(tNode.children.length, 0);
+  tMgr.dispose();
 });
 
 // ---- manager --------------------------------------------------------------

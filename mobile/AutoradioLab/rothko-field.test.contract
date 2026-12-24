@@ -51,3 +51,24 @@ test "the fields are brushed, and flat for a person who asked for less transpare
   expect state brushed == false
   expect tree missing "field-strokes"
   expect no failures
+
+test "B7 switching themes in Settings requests new brushwork coats and keeps field-strokes rendered"
+  prefer prefers-reduced-transparency no-preference
+  clock data
+  clock settle
+  tap "bar-mark"
+  clock settle
+  tap "place-settings"
+  clock data
+  clock settle
+  expect state th.id == "rothko"
+  expect state brushed == true
+  expect tree has "field-strokes"
+  tap "settings-theme-rothko-daylight"
+  clock data
+  clock settle
+  expect state th.id == "rothko-daylight"
+  expect state brushed == true
+  expect tree has "field-strokes"
+  expect state brushes.length >= 2
+  expect no failures

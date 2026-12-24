@@ -120,4 +120,4 @@ component DeskResizeGhost
     if deskDragAddr != "" and deskDragMode != "move"
       box testId="desk-resize-ghost" position="absolute" left=deskDragTo.x top=deskDragTo.y width=deskDragTo.w height=deskDragTo.h z-index=60
         opacity=0.16 pointer-events="none" aria-hidden=true
-        FieldGround(seed=deskDragAddr, body=th.fg, halo=th.fg, under=th.fg, underWarm=th.fg, live=false, room="", inks="")
+        FieldGround(seed=deskDragAddr, body=th.fg, halo=th.fg, under=th.fg, underWarm=th.fg, live=false, room="", inks="", brush=false)
