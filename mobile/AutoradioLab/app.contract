@@ -63,8 +63,17 @@ component Autoradio
     mdUse
     mdRemove
     mdTest
-    mdTab
-    mdTabTo
+    mdOpen
+    mdConfirm
+    mdToggle
+    mdAskRemove
+    mdKeep
+    mdRemoveUnused
+    mdAllDownload
+    mdAllDownloadMobile
+    mdMic
+    mdMicStop
+    ovoice
     lrn
     lrnPress
     lrnLeaveFlow
@@ -140,6 +149,7 @@ component Autoradio
     canAsk
     canHandsFree
     canTalkCancel
+    canMic
     sendOffered
     radioPlay
     playStory

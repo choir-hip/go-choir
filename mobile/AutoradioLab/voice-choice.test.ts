@@ -166,18 +166,18 @@ describe('the Settings voice picker', () => {
     await wipeAll(m.storage, undefined, WIPES.filter((w) => w.name === 'voice-choice'));
     expect(chosen(await voicePickerView(m.storage))).toEqual(['heart']);
   });
-  test('V14 Settings draws the web speaking voice section inside Voice and models (inBrowser only) and keeps native tabs off-web', () => {
+  test('V14 Settings draws the web speaking voice section inside Voice and models (inBrowser only) and keeps the phone page off-web', () => {
     const read = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
     const page = read('./settings.contract'), models = read('./models.contract'), members = read('./members-settings.contract'), app = read('./app.ts');
     expect(page).not.toContain('settings-nav-reading-voice');
     expect(page).toContain('NavRow(address="settings:voice", title="Voice and models", subtitle="Voices, hearing, and on-device models", testId="settings-nav-voice")');
-    expect(page).toMatch(/component VoiceScreen[\s\S]*if inBrowser\n\s+ReadingVoiceSection\(\)\n\s+else[\s\S]*ModelsTabBar\(\)\n\s+ModelsTabBody\(\)/);
+    expect(page).toMatch(/component VoiceScreen[\s\S]*if inBrowser\n\s+ReadingVoiceSection\(\)\n\s+else\n\s+ModelsHome\(\)/);
     expect(models).toContain('testId="settings-voice-section"');
     expect(models).toContain('testId=`settings-voice-${v.id}`');
     expect(models).toContain('component ReadingVoiceSection');
-    const tabBody = models.slice(models.indexOf('component ModelsTabBody'));
-    expect(tabBody).not.toContain('ReadingVoiceSection');
-    expect(tabBody).toContain('VoiceRows()');
+    const home = models.slice(models.indexOf('component ModelsStatus'));
+    expect(home).not.toContain('ReadingVoiceSection');
+    expect(models).toContain('VoiceRows()');
     expect(members).toContain('resource vpk = voicePicker(signedOutTick) when pg.top == "settings:voice" or pg.top == "settings:reading-voice"');
     expect(members).toContain('mutation vpkm as shape VoicePicker refreshes vpk');
     expect(app).toContain('voicePickerView(');

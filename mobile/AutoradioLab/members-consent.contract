@@ -32,13 +32,35 @@ members Autoradio
     send signedOpen = signInOpen()
     sivTick = sivTick + 1
 
-  // Settings > Voice and models (models.ts): asked again when the voice side's facts change (ovoice) or an agreement is recorded. Each press is one row's: Download is the agreement to that model's files and starts it.
-  resource dl = modelsPage(ovoice, cons.rev) as shape ModelsView else empty(tabs=[], jobs=[], rev=0, voiceReady=false, hearingReady=false, setupTotal="", voiceNote="", deviceTierLabel="", deviceNote="", storageWarning="", canStartSetup=true, lines=[], voiceOffer=[])
+  // Settings > Voice and models (models.ts): asked again when the voice side's facts change (ovoice) or an agreement is recorded. Each press is one row's, or the one button's: the press is the agreement to the files listed with it.
+  resource dl = modelsPage(ovoice, cons.rev) as shape ModelsView else empty(jobs=[], rev=0, voiceReady=false, hearingReady=false, setupTotal="", voiceNote="", deviceNote="", storageWarning="", lines=[], voiceOffer=[], state="none", status="Checking this phone.", statusNote="", need=[], needIds="", needLabel="", needSource="", needMobile="", needBlocked="", storageLine="", unused=[], unusedIds="", unusedLabel="")
   mutation dlm as shape ModelsView refreshes dl
-  // The tab of Settings > Voice and models: one tab per kind of model (hearing, voice, answering, deciding, search, your voice).
-  state mdTab = "hearing"
-  action mdTabTo(tab: string)
-    mdTab = tab
+  // "All models" is closed at first; the removal confirmation holds the ids it listed, so a list that changes takes the question away.
+  state mdOpen = false
+  state mdConfirm = ""
+  // The microphone check this page started: stopped when the page is left.
+  state mdMicOn = false
+  action mdToggle
+    mdOpen = mdOpen == false
+  action mdAskRemove(ids: string)
+    mdConfirm = ids
+  action mdKeep
+    mdConfirm = ""
+  action mdRemoveUnused(ids: string)
+    mdConfirm = ""
+    send dlm = modelsAct("removeUnused", "", ids, ovoice)
+  action mdAllDownload(ids: string)
+    send dlm = modelsAct("downloadAll", "", ids, ovoice)
+  action mdAllDownloadMobile(ids: string)
+    send dlm = modelsAct("downloadAllMobile", "", ids, ovoice)
+  action mdMic
+    mdMicOn = true
+    send dlm = modelsAct("mic", "", "", ovoice)
+  action mdMicStop
+    mdMicOn = false
+    send dlm = modelsAct("micStop", "", "", ovoice)
+  task mdMicLeft when mdMicOn and pg.top != "settings:voice" and pg.top != "settings:reading-voice"
+    after(1, mdMicStop)
   action mdDownload(section: string, id: string)
     send dlm = modelsAct("download", section, id, ovoice)
   action mdDownloadMobile(section: string, id: string)

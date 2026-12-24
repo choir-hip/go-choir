@@ -1,11 +1,11 @@
-// Settings > Voice and models: every model of every job on one page (models.ts). A section per job; a row per option of the model list: its name and size, who it comes from and its licence line, whether it is recommended
-// for this phone, its true state (not downloaded, downloading with its progress, on the phone, in use, failed), and the buttons that fit the state: Download (the press IS the agreement to that model's files), Use, Test, Remove.
-// A test result shows under its row. Nothing downloads without a press on a row.
-// testIds: md-<section>, md-<section>-<id>, md-name-<section>-<id>, md-line-<section>-<id>, md-credit-<section>-<id>, md-note-<section>-<id>, md-mobile-<section>-<id>, md-space-<section>-<id>, md-download-<section>-<id>,
-//   md-use-<section>-<id>, md-test-<section>-<id>, md-remove-<section>-<id>, md-test-result-<section>-<id>, md-device-note, md-storage-warning, md-offer-storage-warning, md-offer-space-<id>; the first run: md-first-lines, md-first-line-<id>, md-first-total, md-voice-offer-<id>.
+// Settings > Voice and models (models.ts): one page. The top says whether voice works and has one button for what is missing; then the voice, the microphone check, the storage, and, closed at first, "All models": one list
+// by job where every model has its name and size, licence line, state, and Download, Use, Test and Remove. Nothing downloads without a press. A test result shows under its row.
+// testIds: mv-home, mv-status, mv-status-note, mv-need-<id>, mv-need-mobile, mv-need-space, mv-download-all, mv-voice-heading, mv-voice-pick-<id>, mv-mic, mv-mic-stop, mv-mic-result, mv-storage, mv-remove-unused,
+//   mv-unused-<id>, mv-remove-confirm, mv-remove-keep, mv-all-toggle; rows: md-<section>, md-<section>-<id>, md-name-/md-line-/md-credit-/md-note-/md-mobile-/md-space-/md-download-/md-use-/md-test-/md-remove-/md-test-result-<section>-<id>;
+//   mv-voices, mv-voice-<id>, voice-group-<model>; the first run: md-first-lines, md-first-line-<id>, md-first-total, md-device-note, md-storage-warning, md-voice-offer-<id>, md-offer-storage-warning, md-offer-space-<id>.
 use Theme from "@choir/autoradio"
 use ModelsView from "./models-types.contract"
-use VoiceCards, VoiceCard from "@choir/autoradio"
+use VoiceCards, VoiceCard, ChoirAuth, VoiceSetupFacts from "@choir/autoradio"
 use VoicePicker from "./settings-types.contract"
 use Btn, ChoiceWord, SelectMark from "./ui.contract"
 
@@ -81,6 +81,8 @@ component ModelsSection
           text s.why font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.muted
           for o in s.options key=o.id
             ModelRowFace(section=s.section, id=o.id)
+          if s.section == "voice"
+            VoiceRows()
 
 // The first run's lines: what its one press fetches, each with its size, and the total. The models are changed on Settings, Voice and models.
 component ModelsFirstLines
@@ -125,9 +127,7 @@ component ModelsVoiceOffer
           button press=mdDownloadMobile("voice", o.id) testId=`md-offer-download-${o.id}` appearance="none"
             Btn(label=o.downloadLabel, primary=false, wide=true)
 
-// ---- Settings > Voice and models: the tab bar and one tab's body. Every tab draws the same row (ModelRowFace); the voices of the speaking tab are rows of the same shape.
-// testIds: mv-tabs, mv-tab-<id>, mv-body-<id>, mv-voice-<id>, mv-voice-name-<id>, mv-voice-line-<id>, mv-voice-test-<id>, mv-voice-use-<id>, mv-voice-tap-<id>,
-//   settings-voice-section, settings-voice-<id>, settings-voice-message.
+// ---- the phone's page.
 
 // The ten speaking voices (voice-choice.ts, mesm-tts.ts): listening to Autoradio and documents. Selecting one saves it and plays a sample in that voice.
 component ReadingVoiceSection
@@ -148,18 +148,6 @@ component ReadingVoiceSection
               SelectMark(state=(v.selected ? "on" : "none"))
       if vpk.message != ""
         text vpk.message testId="settings-voice-message" role="status" font-family=th.fontLabel font-size="-exact-footnote" color=th.danger
-
-component ModelsTabBar
-  inject
-    th: Theme
-    dl: ModelsView
-    mdTab: string
-    mdTabTo: action
-  view
-    row testId="mv-tabs" width="100%" gap=16 flex-wrap="wrap" box-sizing="border-box"
-      for t in dl.tabs key=t.id
-        button press=mdTabTo(t.id) testId=`mv-tab-${t.id}` role="tab" aria-selected=(mdTab == t.id) appearance="none"
-          ChoiceWord(label=t.title, selected=(mdTab == t.id))
 
 // One voice, in the shape of every other row: its name and what it sounds like, its state, and Test (hear it, choose nothing) and Use (choose it).
 component VoiceRowFace
@@ -207,15 +195,132 @@ component VoiceRows
               text c.credit testId=`voice-credit-${c.model}` font-family=th.fontLabel font-size="-exact-caption2" line-height=1.35 color=th.muted
         VoiceRowFace(c=c)
 
-component ModelsTabBody
+// The sentence at the top, and the one button with the files it fetches listed above it: the press is the agreement to exactly those.
+component ModelsStatus
   inject
     th: Theme
     dl: ModelsView
-    mdTab: string
+    mdAllDownload: action
+    mdAllDownloadMobile: action
   view
-    column testId=`mv-body-${mdTab}` width="100%" gap=4
-      for s in dl.jobs key=s.section
-        if s.tab == mdTab
-          ModelsSection(section=s.section)
-      if mdTab == "voice"
-        VoiceRows()
+    column width="100%" gap=8 min-width=0
+      text dl.status testId="mv-status" role="status" font-family=th.fontHead font-size="-exact-title3" font-weight=600 line-height=1.3 color=(dl.state == "failed" ? th.danger : dl.state == "ready" ? th.success : th.fg)
+      if dl.statusNote != ""
+        text dl.statusNote testId="mv-status-note" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.muted
+      if dl.need.length > 0
+        column width="100%" gap=4 padding="6px 0px 0px"
+          for l in dl.need key=l.id
+            text l.text testId=`mv-need-${l.id}` font-family=th.fontText font-size="-exact-body" color=th.fg
+          text dl.needSource font-family=th.fontLabel font-size="-exact-caption1" line-height=1.35 color=th.muted
+          if dl.needMobile != ""
+            text dl.needMobile testId="mv-need-mobile" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
+          if dl.needBlocked != ""
+            text dl.needBlocked testId="mv-need-space" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
+          if dl.needIds != "" and dl.needMobile == ""
+            button press=mdAllDownload(dl.needIds) testId="mv-download-all" appearance="none" align-self="flex-start"
+              Btn(label=dl.needLabel, primary=false, wide=false)
+          if dl.needIds != "" and dl.needMobile != ""
+            button press=mdAllDownloadMobile(dl.needIds) testId="mv-download-all" appearance="none" align-self="flex-start"
+              Btn(label=dl.needLabel, primary=false, wide=false)
+
+// The voices on this phone: one tap chooses and plays it; a tap on the chosen one plays it again. Voices not on the phone are under All models, with their credits.
+component ModelsVoiceChoice
+  inject
+    th: Theme
+    vc: VoiceCards
+    vcTap: action
+  derive here = vc.cards.filter(c => c.state == "ready")
+  view
+    if here.length > 0
+      column width="100%" gap=4 min-width=0
+        text "Voice" testId="mv-voice-heading" role="heading" aria-level=2 font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
+        text "Tap a voice to choose it and hear it." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+        row width="100%" gap=16 flex-wrap="wrap" box-sizing="border-box" role="radiogroup" aria-label="Voice"
+          for c in here key=c.id
+            button press=vcTap(c.id, c.selected) testId=`mv-voice-pick-${c.id}` role="radio" aria-checked=c.selected appearance="none"
+              ChoiceWord(label=c.name, selected=c.selected)
+        for c in here key=c.id
+          if c.selected
+            text (c.playing ? `${c.blurb} · Playing` : c.blurb) font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+
+// Can the phone hear you? Native runs one check (the microphone) and says what it heard. Only signed in: the microphone is never asked for otherwise.
+component ModelsMicCheck
+  inject
+    th: Theme
+    ovoice: VoiceSetupFacts
+    mdMic: action
+    mdMicStop: action
+  view
+    column width="100%" gap=6 min-width=0
+      text "Microphone" role="heading" aria-level=2 font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
+      if ovoice.mic == "checking"
+        text "Listening. Say something." testId="mv-mic-result" role="status" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
+        column height=4 width="100%" background-color=th.rule
+          box height=4 background-color=th.accent width=`${floor(ovoice.level * 100)}%`
+        button press=mdMicStop testId="mv-mic-stop" appearance="none" align-self="flex-start"
+          Btn(label="Stop", primary=false, wide=false)
+      if ovoice.mic != "checking"
+        if ovoice.mic == "heard"
+          text (ovoice.heard == "" ? "Your microphone is working." : `Heard: ${ovoice.heard}`) testId="mv-mic-result" font-family=th.fontLabel font-size="-exact-footnote" color=th.success
+        if ovoice.mic == "silent"
+          text "I could not hear anything." testId="mv-mic-result" font-family=th.fontLabel font-size="-exact-footnote" color=th.danger
+        if ovoice.mic == "refused"
+          text "The microphone is off for Autoradio 1. You can turn it on in your phone's Settings." testId="mv-mic-result" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
+        if ovoice.mic == "unasked"
+          text "Autoradio needs your microphone to hear you." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+        button press=mdMic testId="mv-mic" appearance="none" align-self="flex-start"
+          Btn(label="Check the microphone", primary=false, wide=false)
+
+// What the models take, and the one removal of those nothing needs, confirmed with their names.
+component ModelsStorage
+  inject
+    th: Theme
+    dl: ModelsView
+    mdConfirm: string
+    mdAskRemove: action
+    mdKeep: action
+    mdRemoveUnused: action
+  view
+    if dl.storageLine != ""
+      column width="100%" gap=6 min-width=0
+        text "Storage" role="heading" aria-level=2 font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
+        text dl.storageLine testId="mv-storage" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+        if dl.unused.length > 0 and mdConfirm != dl.unusedIds
+          button press=mdAskRemove(dl.unusedIds) testId="mv-remove-unused" appearance="none" align-self="flex-start"
+            Btn(label=dl.unusedLabel, primary=false, wide=false)
+        if dl.unused.length > 0 and mdConfirm == dl.unusedIds
+          text "These will be removed from this phone:" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
+          for l in dl.unused key=l.id
+            text l.text testId=`mv-unused-${l.id}` font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
+          row gap=20
+            button press=mdRemoveUnused(dl.unusedIds) testId="mv-remove-confirm" appearance="none"
+              text "Remove these" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.danger
+            button press=mdKeep testId="mv-remove-keep" appearance="none"
+              Btn(label="Keep them", primary=false, wide=false)
+
+component ModelsHome
+  inject
+    th: Theme
+    dl: ModelsView
+    au: ChoirAuth
+    canMic: bool
+    mdOpen: bool
+    mdToggle: action
+  view
+    column testId="mv-home" width="100%" gap=24 min-width=0
+      ModelsStatus()
+      ModelsVoiceChoice()
+      if canMic and au.signedIn
+        ModelsMicCheck()
+      ModelsStorage()
+      if dl.jobs.length > 0
+        column width="100%" gap=4 min-width=0
+          button press=mdToggle testId="mv-all-toggle" appearance="none" width="100%" aria-expanded=mdOpen
+            row width="100%" min-height=44 gap=8 align-items="center"
+              column flex=1 min-width=0 align-items="flex-start"
+                text "All models" role="heading" aria-level=2 font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
+              text (mdOpen ? "Hide" : "Show") font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent
+          if mdOpen
+            text "Every model for each job, with its licence. A model is fetched only when you press Download." font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.muted
+            for s in dl.jobs key=s.section
+              ModelsSection(section=s.section)

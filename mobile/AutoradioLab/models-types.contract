@@ -22,13 +22,8 @@ shape ModelRow
   testing: bool
   testLine: string
 
-shape ModelTab
-  id: string
-  title: string
-
 shape ModelSection
   section: string
-  tab: string
   job: string
   title: string
   why: string
@@ -40,16 +35,26 @@ shape FirstLine
   credit: string
 
 shape ModelsView
-  tabs: ModelTab[]
   jobs: ModelSection[]
   rev: number
   voiceReady: bool
   hearingReady: bool
   setupTotal: string
   voiceNote: string
-  deviceTierLabel: string
   deviceNote: string
   storageWarning: string
-  canStartSetup: bool
   lines: FirstLine[]
   voiceOffer: ModelRow[]
+  state: string
+  status: string
+  statusNote: string
+  need: FirstLine[]
+  needIds: string
+  needLabel: string
+  needSource: string
+  needMobile: string
+  needBlocked: string
+  storageLine: string
+  unused: FirstLine[]
+  unusedIds: string
+  unusedLabel: string

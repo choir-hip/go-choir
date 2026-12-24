@@ -45,6 +45,7 @@ members Autoradio
   derive canHandsFree = nans.known and opAnswered(nans.all, nans.ops, "choirHandsFreeToggle")
   derive inBrowser = hpg.platform == "web"             // no native module: a take cannot be signed for or sent
   derive canTalkCancel = nans.known and opAnswered(nans.all, nans.ops, "choirTalkCancel")
+  derive canMic = nans.known and opAnswered(nans.all, nans.ops, "obMicStart")
   // Send is offered for a question only if something answers it; an address is opened by shared code whatever the module answers.
   derive sendOffered = canAsk or askUrl != ""
   // Is there a native package? (host.ts: decided once from the native handle, never from what the native set holds). "none" is Android; "" (not decided) and "native" are iOS.
