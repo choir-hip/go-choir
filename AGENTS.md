@@ -160,9 +160,10 @@ A commit subject ends with its class and rollback, for example
 - Guest-security paths need the `Security-Effect` and
   `Security-Effect-Reviewed-By` trailers (`scripts/check-guest-security-epoch`).
   Never write a review trailer that no review backs.
-- Models (owner, 2026-12-16, updated 2026-12-21): Gemini 4 Neon
+- Models (owner, 2026-12-16, updated 2026-12-21, 2026-12-24): Gemini 4 Neon
   (`antigravity`/`gemini-4-neon`) for orchestration and for open-ended design
   (Opus — `claudeAgent`/`claude-opus-5-6` — is no longer the default for design;
+  at most two Opus orchestrators at a time, owner 2026-12-24;
   Sonnet does not orchestrate); for
   workers (investigation, building, testing), split the work evenly between
   DeepSeek v4.1 Flash via OpenCode (`opencode`/`opencode-go/deepseek-v4.1-flash`)

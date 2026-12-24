@@ -124,6 +124,10 @@ most threads or the architecture cuts calls/tokens per story. Free OpenRouter
     goes through a normal lane and review.
   - Lead: owner liaison, program priority, collisions, deploy/throughput
     coordination, lane/checkout hygiene, and final reports.
+- **Model cap (owner, 2026-12-24):** at most **two Opus orchestrators at a time**
+  from now on; the existing Opus orchestrators were moved to Gemini 4 Neon
+  after Claude rate limits. Prefer Gemini 4 Neon for orchestration; do not
+  spawn a third Opus orchestrator.
 
 ## 4. Documentation workflow (and eventual Exact Textures)
 

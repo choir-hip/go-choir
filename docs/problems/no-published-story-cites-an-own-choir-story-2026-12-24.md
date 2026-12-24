@@ -60,12 +60,18 @@ Paper throughput (more citations/events/calls) is to be measured once live.
 
 ## Fix direction
 
-1. Citations that work end to end: capture and pin a cited related story to
-   its published version when Texture reads or cites it; the frame shows the
-   headline and exact cite form; the Exact reader turns a server-validated
-   `target_route` into `kind=texture` / `target pub:<route>` so the expanded
-   field shows the live story one level deep. Rerunnable proof counts
-   own-story references in published bundles (baseline 0) and opens one in
-   the reader.
+Owner clarification (2026-12-24): existing own Textures/stories are already
+saved in the corpus and must **not** be redundantly captured/pinned like web
+pages that need a capture. Only genuinely external web sources use capture.
+
+1. Citations that work end to end, corpus-native: resolve a cited related own
+   story directly against the stored published revision/route in the corpus
+   (no duplicate capture rows; quote checks against stored revision blocks;
+   source entity/target kind names the corpus texture/publication directly);
+   the frame shows the headline and exact cite form; the Exact reader turns a
+   server-validated own-story reference into `kind=texture` /
+   `target pub:<route>` so the expanded field shows the live story one level
+   deep. Rerunnable proof counts own-story references in published bundles
+   (baseline 0) and opens one in the reader.
 2. Then the typed `BlockTransclusion` / `texture_ref` in texturedoc v2 (red,
    two seats; v2 lock change), after 1 is live.

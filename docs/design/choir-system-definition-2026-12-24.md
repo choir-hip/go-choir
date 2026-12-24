@@ -245,8 +245,11 @@ chat. Do not model Level 3 as or force it into a conversational UI.
   already parse `responds_to`/`parents` metadata, which is the seed for
   response textures.
 - Own-story transclusion is not yet wired: no published story cites an own
-  Choir story (0 of ~89,600 published source entities; Texture cannot capture
-  an own page), so the reader's nested live Texture field never fires. See
+  Choir story (0 of ~89,600 published source entities; Texture has no own-page
+  reference path), so the reader's nested live Texture field never fires.
+  Own Textures/stories are already saved in the corpus: do not redundantly
+  capture them like web pages; cite/transclude them directly from corpus
+  (owner, 2026-12-24). See
   [no-published-story-cites-an-own-choir-story-2026-12-24.md](../problems/no-published-story-cites-an-own-choir-story-2026-12-24.md)
   and `lane/story-transclusion`.
 
