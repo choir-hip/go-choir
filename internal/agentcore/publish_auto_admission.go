@@ -26,7 +26,8 @@ import (
 //     outward Cast is stamped with the admitter, outwardSender), or by the
 //     owner;
 //  3. every capture the Cast names resolves, through the arrival records, to
-//     its source: the story is sourced.
+//     its source: the story is sourced. A Cast the Capture Router authored
+//     resolves by the captures' own stored records instead (routerCastSources).
 //
 // Any break in the walk refuses the admission, and the publish asks as before.
 // The schedule that polled a source is not checked (owner, 2026-11-08: "The
@@ -143,10 +144,58 @@ func (rt *Runtime) publishAutoProvenance(ctx context.Context, ownerID, computerI
 	return true, ""
 }
 
-// castCaptureSources resolves every capture the Cast names to its source: from
-// the arrival records the Cast relates, else from the admitter's inbox. Every
-// capture must resolve, and an event record's member resolves by the member's
-// own source.
+// routerCastSources resolves every capture of a Cast the Capture Router authored
+// by the capture's own stored record. Half of what the router opens stories on
+// is pages the host itself read (its corroboration search, a Research read),
+// which no poll brought and no arrival record names. Each record is read again
+// and must pass the check the router made before it opened the story: labels
+// served and well formed, none owner-private. That is as strong as the labels
+// captures are stored with; a page nothing labelled counts as public. Arrival
+// records are not consulted, so none can stand in for a record that fails. The
+// first failure ends the walk.
+func (rt *Runtime) routerCastSources(ctx context.Context, want map[string]bool) (map[string]bool, error) {
+	sources := map[string]bool{}
+	for id := range want {
+		rec, labels, ok := rt.readStoredCapture(ctx, id)
+		if !ok {
+			return nil, fmt.Errorf("the stored record of capture %s could not be read or verified", id)
+		}
+		if labels.OwnerPrivate() {
+			return nil, fmt.Errorf("capture %s is owner-private", id)
+		}
+		source := strings.TrimSpace(rec.SourceID)
+		if source == "" || strings.HasPrefix(source, "event:") {
+			return nil, fmt.Errorf("the stored record of capture %s names no source", id)
+		}
+		sources[source] = true
+	}
+	return sources, nil
+}
+
+// readStoredCapture reads one capture's record and its verified labels.
+func (rt *Runtime) readStoredCapture(ctx context.Context, id string) (routerCaptureRecord, types.LabelSet, bool) {
+	if rt == nil || rt.researchDeps == nil || rt.researchDeps.Captures == nil {
+		return routerCaptureRecord{}, nil, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, eventPeerMetaTimeout)
+	defer cancel()
+	raw, err := rt.researchDeps.Captures.ReadCapture(ctx, id, 0, eventPeerLeadReadChars)
+	if err != nil {
+		return routerCaptureRecord{}, nil, false
+	}
+	rec, ok := parseRouterCaptureRecord(raw)
+	if !ok {
+		return routerCaptureRecord{}, nil, false
+	}
+	labels, ok := verifiedRouterCaptureLabels(rec)
+	return rec, labels, ok
+}
+
+// castCaptureSources resolves every capture the Cast names to its source. On
+// the router's own Cast that is routerCastSources; on any other, the arrival
+// records the Cast relates, else those its task was given, else the admitter's
+// inbox. Every capture must resolve, and an event record's member resolves by
+// the member's own source.
 func (rt *Runtime) castCaptureSources(ctx context.Context, ownerID, computerID string, cast types.CommitmentRecord) (map[string]bool, error) {
 	want := map[string]bool{}
 	for _, id := range cast.Cast.Captures {
@@ -156,6 +205,9 @@ func (rt *Runtime) castCaptureSources(ctx context.Context, ownerID, computerID s
 	}
 	if len(want) == 0 {
 		return nil, fmt.Errorf("the opening Cast names no capture")
+	}
+	if isRouterOpeningCast(cast) {
+		return rt.routerCastSources(ctx, want)
 	}
 	found := map[string]string{}
 	take := func(rec *types.CommitmentRecord) {

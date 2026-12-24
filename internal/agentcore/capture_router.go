@@ -1823,8 +1823,17 @@ func (rt *Runtime) storyOpenRecordExists(ctx context.Context, ownerID, computerI
 	return err == nil && exists
 }
 
+// captureRouterOpenRecordPrefix starts the id of every opening Cast the router
+// authors. A cell's records carry ids the host mints from the cell's own.
+const captureRouterOpenRecordPrefix = "capture-router:open:"
+
+// isRouterOpeningCast reports whether the host's Capture Router authored rec.
+func isRouterOpeningCast(rec types.CommitmentRecord) bool {
+	return rec.Provenance.Origin == types.OriginSystem && strings.HasPrefix(rec.RecordID, captureRouterOpenRecordPrefix)
+}
+
 func (rt *Runtime) openStoryFromRouter(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) (string, bool, error) {
-	recordID := "capture-router:open:" + view.EventID
+	recordID := captureRouterOpenRecordPrefix + view.EventID
 	if rt.storyOpenRecordExists(ctx, ownerID, computerID, recordID) {
 		return "", false, nil
 	}

@@ -2,13 +2,17 @@ package agentcore
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
 	"github.com/yusefmosiah/go-choir/internal/disclosure"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/researchtools"
 	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
@@ -197,5 +201,138 @@ func TestASourcedStoryIsAdmittedWhateverItsSchedule(t *testing.T) {
 	unsourced := f.openStory(t, manager, types.CastPublishAuto, []string{"cap-pc-1", "cap-pc-nowhere"}, nil, types.CommitmentEmitterAgent)
 	if !f.asks(t, unsourced, agentprofile.Texture, capture) {
 		t.Error("a story with an unsourced capture was admitted")
+	}
+}
+
+// storedCaptures answers ReadCapture from raw records and counts the reads.
+type storedCaptures struct {
+	researchtools.CaptureSink
+	raw   map[string]string
+	reads int
+}
+
+func (s *storedCaptures) ReadCapture(ctx context.Context, id string, _, _ int) (json.RawMessage, error) {
+	s.reads++
+	raw, ok := s.raw[id]
+	switch {
+	case raw == "hang":
+		<-ctx.Done()
+		return nil, ctx.Err()
+	case !ok:
+		return nil, errors.New("capture not found")
+	}
+	return json.RawMessage(raw), nil
+}
+
+// The Paper, 2026-12-24: the router opens a story on two outlets, and the
+// second is mostly a page its own corroboration search captured. No poll
+// brought that page, so no arrival record names it, and every such story was
+// refused publication: 0 first publications in the hours read.
+//
+// Failure list, written first:
+//  1. a story openStoryFromRouter opened on a polled capture and a searched one
+//     is refused;
+//  2. the fix admits a page whose stored record is owner-private, has absent or
+//     malformed labels, names no source, or cannot be read, also when an
+//     arrival record names that page;
+//  3. a failed read is remembered, or the walk reads on after one;
+//  4. the fix admits an untraced capture on a Cast the router did not author.
+func TestARouterStoryOnACaptureItsSearchFoundIsAdmitted(t *testing.T) {
+	f := newPublishAutoFixture(t, "pa4", 62864)
+	defer disclosure.SetModeForTest(disclosure.ModeEnforce)()
+	record := func(source, labels string) string {
+		return `{"source_id":"` + source + `",` + labels + `"title":"Harbor reopens","url":"https://b.example/h","blocks":[{"kind":"paragraph","text":"The harbor reopened."}]}`
+	}
+	// What corpusd serves for a page nothing labelled.
+	const public = `"labels":[],`
+	sink := &storedCaptures{raw: map[string]string{}}
+	f.rt.researchDeps = &researchtools.Dependencies{Captures: sink}
+	capture := types.OwnerPrivateLabel("capture")
+	ctx := context.Background()
+	n := 0
+	open := func() (doc, polled, searched string) {
+		t.Helper()
+		n++
+		polled, searched = fmt.Sprintf("cap-%d-polled", n), fmt.Sprintf("cap-%d-searched", n)
+		sink.raw[polled], sink.raw[searched] = record("rss:pa-router", public), record("web:read", public)
+		f.arrival(t, "rss:pa-router", polled)
+		view := eventShadowView{EventID: fmt.Sprintf("ev-pa4-%d", n), Headline: "Harbor reopens", OpenedBy: polled, Members: []store.EventMembership{
+			{CaptureID: polled, Title: "Harbor reopens", URL: "https://a.example/h", Outlet: "a.example", Origin: "a.example", SourceID: "rss:pa-router"},
+			{CaptureID: searched, Title: "Harbor reopens", URL: "https://b.example/h", Outlet: "b.example", Origin: "b.example", SourceID: "web:read", SearchDiscovered: true},
+		}}
+		doc, opened, err := f.rt.openStoryFromRouter(ctx, f.owner, f.computer, view, captureRouteDecision{DecisionID: fmt.Sprintf("d-%d", n)}, nil)
+		if err != nil || !opened || doc == "" {
+			t.Fatalf("openStoryFromRouter = %q %v %v", doc, opened, err)
+		}
+		return doc, polled, searched
+	}
+	doc, polled, searched := open()
+	if f.asks(t, doc, agentprofile.Texture, capture) {
+		t.Fatal("a router story on a public page its search captured was refused")
+	}
+
+	for name, raw := range map[string]string{
+		"owner-private": record("web:read", `"labels":["owner_private:mail"],`),
+		"no labels":     record("web:read", ""),
+		"null labels":   record("web:read", `"labels":null,`),
+		"bad labels":    record("web:read", `"labels":["no such label!"],`),
+		"no source":     record("", public),
+		"event source":  record("event:ev-1", public),
+		"unreadable":    "",
+	} {
+		// The searched page has no arrival record; the polled one has.
+		for which, id := range map[string]string{"searched": searched, "polled": polled} {
+			good := sink.raw[id]
+			if raw == "" {
+				delete(sink.raw, id)
+			} else {
+				sink.raw[id] = raw
+			}
+			if !f.asks(t, doc, agentprofile.Texture, capture) {
+				t.Errorf("%s: a router story was admitted on its %s page", name, which)
+			}
+			sink.raw[id] = good
+			if f.asks(t, doc, agentprofile.Texture, capture) {
+				t.Errorf("%s: the refusal over the %s page was remembered after it could be read again", name, which)
+			}
+		}
+	}
+
+	// An arrival record for every page does not stand in for one that fails.
+	f.arrival(t, "rss:pa-router-2", searched)
+	good := sink.raw[searched]
+	sink.raw[searched] = record("web:read", `"labels":["owner_private:mail"],`)
+	if !f.asks(t, doc, agentprofile.Texture, capture) {
+		t.Error("a router story was admitted on a private page because every page has an arrival record")
+	}
+	sink.raw[searched] = good[:len(good)/2]
+	if !f.asks(t, doc, agentprofile.Texture, capture) {
+		t.Error("a router story was admitted on a record that was cut off")
+	}
+
+	// A read that hangs refuses, and the walk stops there.
+	sink.raw[polled], sink.raw[searched] = "hang", "hang"
+	sink.reads = 0
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if ok, why := f.rt.publishAutoProvenance(short, f.owner, f.computer, doc); ok || sink.reads != 1 {
+		t.Errorf("a hanging capture read: admitted %v after %d reads (%s), want a refusal after one", ok, sink.reads, why)
+	}
+
+	// Another author's Cast still needs an arrival record.
+	_, polled2, searched2 := open()
+	cast := types.CommitmentRecord{RecordID: captureRouterOpenRecordPrefix + "ev-x", Cast: &types.CommitmentCast{Captures: []string{polled2, searched2}}}
+	for name, change := range map[string]func(*types.CommitmentRecord){
+		"a desk's Cast under a router id": func(r *types.CommitmentRecord) { r.Provenance.Origin = types.OriginDeskRun },
+		"a task's Cast under a router id": func(r *types.CommitmentRecord) { r.Provenance.Origin = types.OriginTask },
+		"a system Cast not the router's": func(r *types.CommitmentRecord) {
+			r.Provenance.Origin, r.RecordID = types.OriginSystem, "other:open:ev-x"
+		},
+	} {
+		rec := cast
+		change(&rec)
+		if _, err := f.rt.castCaptureSources(withKernelReader(ctx), f.owner, f.computer, rec); err == nil {
+			t.Errorf("%s was traced through a stored capture", name)
+		}
 	}
 }
