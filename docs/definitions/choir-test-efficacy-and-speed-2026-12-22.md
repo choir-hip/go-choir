@@ -91,7 +91,7 @@ stations:
     class: orange
     review: one-seat
     depends_on: [TE1]
-    carrier: 'TE2a e67d355b4 and TE2b 4d98d0f51 on origin/main; the rest planned'
+    carrier: 'TE2a e67d355b4, TE2b 4d98d0f51 and template-DB cloning 16d66a5b9 on origin/main (about 5% less Go CI runner time, so migrations are not the main cost); waits and t.Parallel() planned'
     status: working
   - id: TE3
     name: Kill-preserving test consolidation and brittle source-text deletion
@@ -109,7 +109,7 @@ owner_rulings:
     read_as: 'Create dedicated mission K22 (`TE0`-`TE3`) executing Slice 1 (six executable production invariants + historical escape counterexample harness), Slice 2 (template-DB cloning, fake clocks, global-state removal, `t.Parallel()`), and Slice 3 (kill-preserving consolidation & deletion of 70-140k redundant/brittle test lines).'
 now:
   status: working
-  slice: 'TE1 (bd0c32193), TE2a (e67d355b4) and TE2b (4d98d0f51) are on origin/main. After TE2b, scripts/land took 56s for bcca62ac9 and 48s for d0ae2c171 (gates 13s) against 1,568s (gates 1,511s) before. Template-DB cloning, virtual clocks, t.Parallel() and TE3 are not started.'
+  slice: 'TE1 (bd0c32193), TE2a (e67d355b4) and TE2b (4d98d0f51) are on origin/main. After TE2b, scripts/land took 56s for bcca62ac9 and 48s for d0ae2c171 (gates 13s) against 1,568s (gates 1,511s) before. Template-DB cloning landed as 16d66a5b9. Virtual clocks, t.Parallel() and TE3 are not started.'
   source_ref: origin/main d0ae2c171
   deploy_identity: 'staging d0ae2c171aad'
   candidate:
@@ -142,7 +142,7 @@ now:
     main_uncertainty: 'How much hidden global state exists across `agentcore` and `platform` tests when `t.Parallel()` and `-shuffle=on` are enabled in TE2, and how much runner-queue variance masks test-execution speedup on GitHub Actions.'
     next_observation: 'CI wall-clock time after template-DB cloning and t.Parallel().'
   blocker_or_risk: 'The CI wall-clock target (claim 20261222T0732Z) is untouched by the landing speedup and still unmeasured.'
-  next_action: '1) Execute TE2 template-DB cloning and t.Parallel(); 2) TE3 kill-preserving consolidation.'
+  next_action: '1) Measure where Go CI time goes per test (waits, compile, fsync) before the next TE2 slice; 2) t.Parallel() where that shows waiting; 3) TE3 kill-preserving consolidation.'
 receipts:
   - id: TE0-audit-2026-12-22
     boundary: define
