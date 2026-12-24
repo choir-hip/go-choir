@@ -1,5 +1,6 @@
 // The deck on Exact Web: the browser's DeckPort, in shared code. Speech goes through mesm-tts (self-hosted Apache-2.0 voices at /mesm-tts/,
-// in the listener's chosen voice, voice-choice.ts); podcast episodes and clips go through an HTML audio element. Nothing here is native:
+// in the listener's chosen voice, voice-choice.ts), heard by WebAudio or, on Android, by an HTML audio element (mesm-tts.ts createSpeechOutput);
+// podcast episodes and clips go through that same shared element. Nothing here is native:
 // on iPhone and Android `isWebDeckHost()` is false (no AudioContext) and deck-native.ts keeps the native package deck.
 //
 // Exact Web hides `window`, `location` and the DOM from app code and exposes the browser's own constructors (AudioContext, Audio) through
@@ -9,9 +10,9 @@
 // "playing" is a claim about sound: speech is "starting" until a non-silent sample has begun to play by the context's own clock, and again when that clock stops moving;
 // its position is the share of the words whose audio has played, never the wall clock. A voice that gets no sound out fails with a reason, judged at each read of the state
 // (Exact Web refuses timers). What a page cannot know, a volume at zero or a muted tab, it does not claim to.
-// Failure list: deck-web.test.ts (W1 to W8), deck-web-audible.test.ts (A1 to A12).
+// Failure list: deck-web.test.ts (W1 to W9), deck-web-audible.test.ts (A1 to A15, E1 to E11).
 import { DECK_HELD_MAX, NO_PLACE, deckRunning, type DeckEnd, type DeckEvent, type DeckItem, type DeckOp, type DeckPlace, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
-import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, resetSharedWebAudioForTest, unlockWebAudio as unlockAudioContext, webAudioAudible, type MesmOutcome, type MesmProgress, type MesmReport } from './mesm-tts.ts';
+import { createSpeechOutput, createWebMesmLoader, MesmTtsPlayer, resetSharedWebAudioForTest, speechElement, unlockSpeechElement, unlockWebAudio as unlockSpeechAudio, webAudioAudible, type MesmOutcome, type MesmProgress, type MesmReport, type WebAudioElement } from './mesm-tts.ts';
 import { currentVoiceId } from './voice-choice.ts';
 import { currentWebSpeed, snapWebSpeed } from './web-speed.ts';
 
@@ -28,22 +29,7 @@ export type SpeechPlayer = {
   setSpeed?(speed: number): void;
 };
 
-/** What the deck needs of an HTML audio element: the browser's Audio is one, a test passes a fake. */
-export type WebAudioElement = {
-  src: string;
-  currentTime: number;
-  duration: number;
-  playbackRate?: number;
-  preservesPitch?: boolean;
-  mozPreservesPitch?: boolean;
-  webkitPreservesPitch?: boolean;
-  ended?: boolean;
-  preload?: string;
-  play(): Promise<void> | void;
-  pause(): void;
-  addEventListener?(type: string, listener: () => void): void;
-  removeEventListener?(type: string, listener: () => void): void;
-};
+export { SILENT_WAV, type WebAudioElement } from './mesm-tts.ts';
 
 export type WebDeckDeps = {
   /** A speech player (or one made on first speech). */
@@ -132,52 +118,23 @@ function applyAudioSpeed(el: WebAudioElement, speed: number): void {
   try { el.playbackRate = speed; } catch { /* not settable */ }
 }
 
-// One HTML audio element for every `audio` item: a browser unlocks it inside the first user gesture; a fresh element per item stayed blocked.
-let sharedAudioElement: WebAudioElement | undefined;
-/** Eight silent samples. It must hold some: WebKit cannot decode a WAV whose data is empty. */
-export const SILENT_WAV = 'data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YRAAAAAAAAAAAAAAAAAAAAAAAAAA';
-
-function sharedWebAudioElement(): WebAudioElement | null {
-  if (sharedAudioElement) return sharedAudioElement;
-  try {
-    const Ctor = (globalThis as { Audio?: new () => WebAudioElement }).Audio;
-    if (typeof Ctor !== 'function') return null;
-    const el = new Ctor();
-    el.preload = 'auto';
-    sharedAudioElement = el;
-    return el;
-  } catch { return null; }
-}
-
-function unlockSharedAudioElement(): void {
-  const el = sharedWebAudioElement();
-  if (!el) return;
-  try {
-    if (!el.src) {
-      el.src = SILENT_WAV;
-      const p = el.play();
-      if (p && typeof (p as Promise<void>).catch === 'function') (p as Promise<void>).catch(() => undefined);
-    }
-  } catch { /* unlock is best-effort */ }
-}
-
-/** Creates/resumes the shared browser AudioContext (and unlocks the shared HTML audio element) synchronously inside a user gesture.
+/** Allows browser audio synchronously inside a user gesture: speech's route, and the shared HTML audio element of podcasts.
  *  Call it at the very start of a user-initiated play action, before any await. */
 export function unlockWebAudio(): boolean {
-  const running = unlockAudioContext();
-  unlockSharedAudioElement();
+  const running = unlockSpeechAudio();
+  unlockSpeechElement('deck');
   return running;
 }
 
 function defaultCreateAudio(url: string): WebAudioElement | null {
-  const el = sharedWebAudioElement();
+  const el = speechElement('deck');
   if (!el) return null;
   try { el.pause(); } catch { /* gone */ }
   try { el.preload = 'auto'; el.src = url; } catch { /* a fake may not keep it */ }
   return el;
 }
 
-/** Off a browser host (tests, a phone with the native deck) audio is ready; on a browser host it is ready only once a gesture unlocked the shared context. */
+/** Off a browser host (tests, a phone with the native deck) audio is ready; on a browser host it is ready only once a gesture unlocked speech's route. */
 function defaultAudioReady(): boolean {
   return !isWebDeckHost() || webAudioAudible();
 }
@@ -201,7 +158,7 @@ function installGestureUnlock(): void {
 }
 
 function defaultPlayer(): SpeechPlayer {
-  return new MesmTtsPlayer({ load: createWebMesmLoader(), open: () => createWebAudioOutput() });
+  return new MesmTtsPlayer({ load: createWebMesmLoader(), open: () => createSpeechOutput() });
 }
 
 const reasonOf = (e: unknown): string => (e instanceof Error ? e.message : typeof e === 'string' ? e : '');
@@ -230,6 +187,8 @@ type Current = {
   startAt: number;
   /** Waiting for browser audio to be unlocked (no media started yet, why paused_listener). */
   pending?: boolean;
+  /** Speech the car or the system paused: shown paused, and playing again if they resume it. */
+  interrupted?: boolean;
   cleanup?: () => void;
 };
 
@@ -342,7 +301,8 @@ class WebDeckImpl implements WebDeck {
   /** Hold the item where it is without claiming playing while the browser's audio is suspended. */
   private holdCurrent(cur: Current): void {
     if (cur.pending) { this.why = 'paused_listener'; return; }
-    if (deckRunning(this.why)) {
+    if (deckRunning(this.why) || cur.interrupted) {
+      cur.interrupted = false;                                 // the listener's pause now holds it, whatever the system does
       cur.elapsed = this.elapsedOf(cur);
       cur.since = null;
       if (cur.kind === 'speech') { try { cur.speech?.pause(); } catch { /* gone */ } }
@@ -356,6 +316,9 @@ class WebDeckImpl implements WebDeck {
     const cur = this.current;
     if (!cur) return;
     if (!this.audioReady()) { this.holdCurrent(cur); return; }
+    if (cur.interrupted && !cur.speech?.progress().interrupted) {   // resumed by whatever paused it
+      cur.interrupted = false; cur.checkedAt = this.now(); cur.waited = 0; this.why = 'starting';
+    }
     if (cur.kind === 'speech') { this.listenToSpeech(cur); return; }
     if (deckRunning(this.why)) this.checkAudioEnd(cur);
   }
@@ -365,6 +328,7 @@ class WebDeckImpl implements WebDeck {
     const player = cur.speech;
     if (!player || !deckRunning(this.why)) return;
     const now = this.now(), p = player.progress();
+    if (p.interrupted) { cur.interrupted = true; this.why = 'paused_listener'; return; }
     if (p.samples > cur.seen) { cur.seen = p.samples; cur.movedAt = now; cur.waited = 0; }
     else cur.waited += clamp(now - cur.checkedAt, 0, MAX_STEP_MS);
     cur.checkedAt = now;
@@ -617,6 +581,7 @@ class WebDeckImpl implements WebDeck {
         if (!deckRunning(this.why)) {
           if (!this.audioReady()) { this.why = 'paused_listener'; break; }
           notifyBeforePlay();
+          cur.interrupted = false;
           cur.since = this.now();
           cur.movedAt = cur.since; cur.checkedAt = cur.since; cur.waited = 0;
           // Heard before the pause: playing at once, and `listenToSpeech` takes the word back if the sound does not move.
@@ -736,7 +701,6 @@ export function setWebDeckForTest(deck: WebDeck | undefined): void {
   forTest = deck;
   if (deck === undefined) {
     singleton = undefined;
-    sharedAudioElement = undefined;
     resetSharedWebAudioForTest();
   }
 }

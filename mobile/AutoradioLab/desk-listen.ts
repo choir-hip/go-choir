@@ -3,13 +3,13 @@
 // The answer stays open until the speech ends, because the player's timers belong to it; Stop is another answer. Failure list: desk-listen.test.ts.
 import type { Storage } from './app.contract.d.ts';
 import { loadVoiceChoice } from './voice-choice.ts';
-import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, unlockWebAudio } from './mesm-tts.ts';
+import { createSpeechOutput, createWebMesmLoader, MesmTtsPlayer, unlockWebAudio } from './mesm-tts.ts';
 
 export type ChoirListen = { state: string; message: string; ref: string };
 
 let shared: MesmTtsPlayer | undefined;
 /** Made on first use: the loader probes WebAssembly, which app launch has no need of. */
-const player = (): MesmTtsPlayer => (shared ??= new MesmTtsPlayer({ load: createWebMesmLoader(), open: () => createWebAudioOutput() }));
+const player = (): MesmTtsPlayer => (shared ??= new MesmTtsPlayer({ load: createWebMesmLoader(), open: () => createSpeechOutput('aside') }));
 /** Counts Listen and Stop presses, so a Stop that comes while the chosen voice is still being read is obeyed. */
 let asked = 0;
 
@@ -20,7 +20,7 @@ export function onDeskListenStart(fn: () => void): void {
 }
 
 export async function deskListen(ref: string, words: string, storage: Storage | undefined, p: MesmTtsPlayer = player()): Promise<ChoirListen> {
-  unlockWebAudio();                                              // the browser AudioContext must resume inside this tap, before any await
+  unlockWebAudio();                                              // the browser allows sound only inside this tap, before any await
   for (const fn of beforeListenHooks) { try { fn(); } catch { /* ignored */ } }
   const turn = ++asked;
   p.stop();

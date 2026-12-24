@@ -1,5 +1,5 @@
 // Speech in the browser with self-hosted mesm-tts (docs/reference/MESM-TTS.md): sentences, the publisher's joins and levels, a player whose Stop is final,
-// the pinned asset list, and the two browser seams (loader, audio). Everything outside the seams is pure. One call site (desk-listen.ts); the assets are not deployed.
+// the pinned asset list, and the two browser seams (loader, audio). The audio seam has two outputs, WebAudio and (Android) an <audio> element; createSpeechOutput picks. Everything outside the seams is pure.
 //
 // The assets are the publisher's `web/` folder served under one same-origin path (MESM_ASSET_BASE), with LICENSE and NOTICE beside it. Heart runs on the
 // v3 engine; the nine Phonon voices run on the `pv` engine. Both take their phoneme ids from the v3 front end, which needs no eSpeak NG. The publisher's own
@@ -156,7 +156,7 @@ export type MesmLoader = (voice: Voice) => Promise<MesmEngine>;
 export type MesmWriteMeta = { sentence: number; totalSamples: number; offsetSamples: number };
 export type MesmPlayed = { samples: number; audible: boolean; sentence: number; fraction: number };
 /** How far an item has been heard: `heard` once a non-silent sample has begun to play, `samples` rises only while audio plays, `at` is the share (0..1) of the item's words whose audio has played. */
-export type MesmProgress = { heard: boolean; samples: number; at: number };
+export type MesmProgress = { heard: boolean; samples: number; at: number; interrupted?: boolean };
 const NO_PROGRESS: MesmProgress = { heard: false, samples: 0, at: 0 };
 export type MesmAudioOutput = {
   /** Queue after what is already queued, always played at its own sample rate. A promise holds the writer back while the queue is long. */
@@ -174,6 +174,8 @@ export type MesmAudioOutput = {
   replace?(): void;
   /** False while the browser's audio context is suspended (autoplay policy): nothing written can be heard. */
   audible?: () => boolean;
+  /** The car or the system paused what this output was playing, or the browser would not start it: held until it plays again. Element output only. */
+  interrupted?(): boolean;
 };
 
 const clampPlayback = (speed: unknown): number => {
@@ -270,7 +272,7 @@ export class MesmTtsPlayer {
     const p = t.out.played?.();
     if (!p) return NO_PROGRESS;
     const at = t.total > 0 ? ((t.before[p.sentence] ?? 0) + p.fraction * (t.lengths[p.sentence] ?? 0)) / t.total : 0;
-    return { heard: p.audible, samples: p.samples, at: Math.min(1, Math.max(0, at)) };
+    return { heard: p.audible, samples: p.samples, at: Math.min(1, Math.max(0, at)), ...(t.out.interrupted?.() ? { interrupted: true } : {}) };
   }
   /** Nothing came of the voice in time. A slow load is kept once, so the next play goes on waiting for it and not from nothing; one that is late twice, or a loaded voice that hangs, is dropped and loaded again. */
   loadWasLate(): void { if (this.held && (this.held.loaded || ++this.held.late >= 2)) this.held = null; }
@@ -532,14 +534,20 @@ export function sharedWebAudioContext(Ctor: WebContextCtor | undefined = audioCo
     return ctx;
   } catch { return null; }
 }
-/** True once the shared browser audio context exists and is not suspended: speech may start and is audible. */
+/** True once speech may start and be heard: on the element route, a tap has allowed the elements; else the shared context exists and is not suspended. */
 export function webAudioAudible(): boolean {
+  if (speechPlaysThroughElement()) return elementsUnlocked;
   const Ctor = audioContextCtor();
   if (!Ctor || !sharedContext || sharedCtor !== Ctor) return false;
   return !contextSuspended(sharedContext);
 }
 /** Creates/resumes the shared AudioContext synchronously inside a user gesture. Returns whether audio is running now. */
 export function unlockWebAudio(): boolean {
+  if (speechPlaysThroughElement()) {
+    unlockSpeechElement('deck'); unlockSpeechElement('aside');
+    if (pageValue('navigator.userActivation && navigator.userActivation.hasBeenActive') !== false) elementsUnlocked = true;
+    return elementsUnlocked;
+  }
   const Ctor = audioContextCtor();
   if (!Ctor) return false;
   const ctx = sharedWebAudioContext(Ctor);
@@ -553,6 +561,17 @@ export function unlockWebAudio(): boolean {
 /** Tests: forget the shared context so a new fake AudioContext is constructed. */
 export function resetSharedWebAudioForTest(): void {
   sharedContext = undefined; sharedCtor = undefined;
+  elements.clear(); elementsUnlocked = false;
+}
+
+type Chunk = MesmWriteMeta & { samples: Float32Array };
+/** Counts `played` samples of a chunk into what has been heard. `loud` is its first audible sample, or -1. */
+function tally(into: MesmPlayed, chunk: Chunk & { loud: number }, played: number): void {
+  if (played <= 0) return;
+  into.samples += played;
+  if (chunk.loud >= 0 && played > chunk.loud) into.audible = true;
+  into.sentence = chunk.sentence;
+  into.fraction = chunk.totalSamples > 0 ? Math.min(1, (chunk.offsetSamples + played) / chunk.totalSamples) : 0;
 }
 
 /** WebAudio: buffers scheduled end to end on the one shared AudioContext, each at its own sample rate: a source's playbackRate is never
@@ -565,7 +584,6 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
   if (!ctx) return null;
   const quiet = (run: () => Promise<void>): void => { try { const p = run(); p?.catch?.(() => undefined); } catch { /* gone */ } };
   quiet(() => ctx.resume());
-  type Chunk = MesmWriteMeta & { samples: Float32Array };
   type Scheduled = Chunk & { startAt: number; duration: number; source: WebSource; loud: number };
   let end = 0, stopped = false, paused = false;
   const scheduled: Scheduled[] = [];
@@ -590,13 +608,6 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
     Math.min(entry.samples.length, Math.max(0, Math.round((now - entry.startAt) * SAMPLE_RATE)));
   // What has played of sources that are gone: ended, or dropped by a pause, a replace or a stop.
   const gone: MesmPlayed = { samples: 0, audible: false, sentence: 0, fraction: 0 };
-  const tally = (into: MesmPlayed, entry: Scheduled, played: number): void => {
-    if (played <= 0) return;
-    into.samples += played;
-    if (entry.loud >= 0 && played > entry.loud) into.audible = true;
-    into.sentence = entry.sentence;
-    into.fraction = entry.totalSamples > 0 ? Math.min(1, (entry.offsetSamples + played) / entry.totalSamples) : 0;
-  };
   const schedule = (chunk: Chunk): void => {
     if (stopped || paused || !chunk.samples.length) return;
     const duration = chunk.samples.length / SAMPLE_RATE;
@@ -685,4 +696,245 @@ export function createWebAudioOutput(Context: WebContextCtor | undefined = audio
     },
     audible: () => !contextSuspended(ctx),
   };
+}
+
+// ---- The <audio> element (Android) ---------------------------------------------------------------------------------------
+// Chromium on Android can send Web Audio to the phone's own speaker while Bluetooth is connected (issue 40479730; the owner, 2026-12-24: speech
+// is heard on the phone, not in the car). An <audio> element is media playback, which the system routes to the car. So there, and only there,
+// speech is WAV files on an element; iPhone, iPad and desktop keep WebAudio, which works there. Not a MediaStreamAudioDestinationNode, which
+// still depends on the AudioContext. Failure list: deck-web-audible.test.ts (E1 to E11).
+
+/** What speech and the deck need of an HTML audio element: the browser's Audio is one, a test passes a fake. */
+export type WebAudioElement = {
+  src: string;
+  currentTime: number;
+  duration: number;
+  playbackRate?: number;
+  preservesPitch?: boolean;
+  mozPreservesPitch?: boolean;
+  webkitPreservesPitch?: boolean;
+  paused?: boolean;
+  ended?: boolean;
+  preload?: string;
+  play(): Promise<void> | void;
+  pause(): void;
+  load?(): void;
+  removeAttribute?(name: string): void;
+  addEventListener?(type: string, listener: () => void): void;
+  removeEventListener?(type: string, listener: () => void): void;
+};
+
+/** A value from the page's own realm. Exact Web hides `navigator` from app code; a function's own constructor runs in the page (as importServed does). */
+function pageValue(expression: string): unknown {
+  try {
+    const make = (() => undefined).constructor as unknown as (body: string) => () => unknown;
+    return make(`return ${expression}`)();
+  } catch { return undefined; }
+}
+/** The one platform rule: Android speaks through an element. A browser there asked for the "desktop site" says Linux, and keeps WebAudio. */
+export function speechPlaysThroughElement(userAgent: string = String(pageValue('navigator.userAgent'))): boolean {
+  return /\bAndroid\b/.test(userAgent);
+}
+
+/** Eight silent samples. It must hold some: WebKit cannot decode a WAV whose data is empty. */
+export const SILENT_WAV = 'data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YRAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+/** `deck` is the one element of speech and podcasts, so it stays unlocked across items; `aside` is Listen's and the voice sample's, so they never
+ *  take the source or place from a paused radio. A browser unlocks an element inside a tap; a fresh element per item stayed blocked. */
+type ElementSlot = 'deck' | 'aside';
+const elements = new Map<ElementSlot, WebAudioElement>();
+let elementsUnlocked = false;
+export function speechElement(slot: ElementSlot = 'deck'): WebAudioElement | null {
+  const made = elements.get(slot);
+  if (made) return made;
+  try {
+    const Ctor = (globalThis as { Audio?: new () => WebAudioElement }).Audio;
+    if (typeof Ctor !== 'function') return null;
+    const el = new Ctor();
+    el.preload = 'auto';
+    elements.set(slot, el);
+    return el;
+  } catch { return null; }
+}
+/** Elements a tap has already played: once is enough, and another silent play after every Stop would duck other sound. */
+const tapped = new WeakSet<WebAudioElement>();
+/** Call inside a tap. An element with a source is left alone; a refused unlock is tried at the next tap. */
+export function unlockSpeechElement(slot: ElementSlot = 'deck'): void {
+  const el = speechElement(slot);
+  if (!el || tapped.has(el)) return;
+  try {
+    if (!el.src) {
+      el.src = SILENT_WAV;
+      tapped.add(el);
+      const p = el.play();
+      if (p && typeof (p as Promise<void>).catch === 'function') (p as Promise<void>).catch((e: unknown) => {
+        if ((e as { name?: unknown } | null)?.name !== 'NotAllowedError') return;   // a new source cut the silent file short: the tap still counted
+        tapped.delete(el);
+        if (el.src === SILENT_WAV) el.removeAttribute?.('src');
+      });
+    }
+  } catch { tapped.delete(el); }
+}
+
+function wavOf(chunks: Chunk[], length: number): Blob {
+  const bytes = new DataView(new ArrayBuffer(44 + length * 2));
+  const tag = (at: number, text: string): void => { for (let i = 0; i < 4; i++) bytes.setUint8(at + i, text.charCodeAt(i)); };
+  tag(0, 'RIFF'); bytes.setUint32(4, 36 + length * 2, true); tag(8, 'WAVE'); tag(12, 'fmt ');
+  bytes.setUint32(16, 16, true); bytes.setUint16(20, 1, true); bytes.setUint16(22, 1, true);             // PCM, mono
+  bytes.setUint32(24, SAMPLE_RATE, true); bytes.setUint32(28, SAMPLE_RATE * 2, true); bytes.setUint16(32, 2, true); bytes.setUint16(34, 16, true);
+  tag(36, 'data'); bytes.setUint32(40, length * 2, true);
+  let at = 44;
+  for (const chunk of chunks) for (let i = 0; i < chunk.samples.length; i++, at += 2) {
+    const v = chunk.samples[i];
+    bytes.setInt16(at, Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(1, v)) * 32767) : 0, true);
+  }
+  return new Blob([bytes.buffer], { type: 'audio/wav' });
+}
+
+/** A file whose element makes no progress for this long, while meant to play, has failed (the deck judges sooner by its own reads). */
+const ELEMENT_STUCK_MS = 65_000;
+type Waiter = { done: () => void; fail: (e: Error) => void };
+
+/** The element output: one WAV at a time, made of all the sentences that were ready when the last one ended (the first of the first alone, so
+ *  sound starts early). The only gaps are between files, at sentence ends. Its clock is the element's currentTime; playbackRate stays 1. */
+export function createElementAudioOutput(slot: ElementSlot = 'deck'): MesmAudioOutput | null {
+  const el = speechElement(slot);
+  if (!el || typeof URL?.createObjectURL !== 'function' || typeof Blob !== 'function') return null;
+  type Held = Chunk & { loud: number };
+  let held: Held[] = [];
+  let file: { url: string; chunks: Held[]; length: number } | null = null;
+  let stopped = false, paused = false, interrupted = false, used = false;
+  let failure: Error | null = null;
+  let room: Waiter[] = [], empty: Waiter[] = [];
+  let watch: Timer | undefined;
+  const gone: MesmPlayed = { samples: 0, audible: false, sentence: 0, fraction: 0 };
+  const listened: [string, () => void][] = [];
+  const at = (): number => {
+    const t = Number(el.currentTime);
+    return file && Number.isFinite(t) ? Math.min(file.length, Math.max(0, Math.round(t * SAMPLE_RATE))) : 0;
+  };
+  const tallyFile = (into: MesmPlayed, played: number): void => {
+    let before = 0;
+    for (const chunk of file?.chunks ?? []) { tally(into, chunk, Math.min(chunk.samples.length, played - before)); before += chunk.samples.length; }
+  };
+  const retire = (played: number): void => {
+    if (!file) return;
+    tallyFile(gone, played);
+    try { URL.revokeObjectURL(file.url); } catch { /* gone */ }
+    file = null;
+    clearTimer(watch);
+  };
+  const release = (): void => {
+    const ahead = (file ? file.length - at() : 0) + held.reduce((n, c) => n + c.samples.length, 0);
+    if (stopped || (!paused && !interrupted && ahead <= AHEAD_S * SAMPLE_RATE)) room.splice(0).forEach((w) => w.done());
+    if (stopped || (!paused && !file && !held.length)) empty.splice(0).forEach((w) => w.done());
+  };
+  const fail = (message: string): void => {
+    if (stopped || failure) return;
+    failure = new Error(message);
+    retire(at()); held = [];
+    try { el.pause(); } catch { /* gone */ }
+    for (const w of [...room.splice(0), ...empty.splice(0)]) w.fail(failure);
+  };
+  const watchProgress = (from: number): void => {
+    clearTimer(watch);
+    watch = armTimer(() => {
+      if (!file) return;
+      if (!paused && !interrupted && at() <= from) fail('No sound came out of the browser.'); else watchProgress(at());
+    }, ELEMENT_STUCK_MS);
+  };
+  const playFile = (): void => {
+    const url = file?.url;
+    const refused = (e: unknown): void => {
+      if (stopped || paused || file?.url !== url) return;
+      const name = (e as { name?: unknown } | null)?.name;
+      if (name === 'AbortError') return;                        // a pause or a new source came first
+      if (name !== 'NotAllowedError') fail('The audio could not play.');
+      else if (slot === 'deck') interrupted = true;             // the deck shows "paused" and its tap plays it
+      else fail('The browser did not let the sound play.');
+    };
+    watchProgress(at());
+    try { const p = el.play(); if (p && typeof p.then === 'function') p.then(undefined, refused); } catch (e) { refused(e); }
+  };
+  const start = (): void => {
+    if (stopped || paused || interrupted || failure || file || !held.length) return;
+    const chunks = held;
+    held = [];
+    const length = chunks.reduce((n, c) => n + c.samples.length, 0);
+    try {
+      file = { url: URL.createObjectURL(wavOf(chunks, length)), chunks, length };
+      used = true;
+      el.src = file.url;
+      el.playbackRate = 1; el.preservesPitch = true;
+    } catch { fail('The audio could not play.'); return; }
+    playFile();
+  };
+  const on = (type: string, fn: () => void): void => {
+    const run = (): void => { if (!stopped && file) fn(); };
+    el.addEventListener?.(type, run);
+    listened.push([type, run]);
+  };
+  on('timeupdate', () => release());
+  on('ended', () => { if (el.ended === false) return; retire(file!.length); start(); release(); });
+  on('error', () => fail('The audio could not play.'));
+  // A pause we did not ask for (the car's button, a call, a navigation prompt), and the end of it.
+  on('pause', () => { if (!paused && el.paused === true && el.ended !== true) interrupted = true; });
+  on('play', () => { if (paused) el.pause(); else interrupted = false; });
+  const settle = (list: Waiter[]): Promise<void> => new Promise<void>((done, reject) => { list.push({ done, fail: reject }); });
+  return {
+    write(samples, meta) {
+      if (failure) throw failure;
+      if (stopped || !samples.length) return;
+      held.push({ samples, sentence: meta?.sentence ?? 0, totalSamples: meta?.totalSamples ?? samples.length, offsetSamples: meta?.offsetSamples ?? 0, loud: firstLoud(samples) });
+      start();
+      if (failure) throw failure;
+      const ahead = (file ? file.length - at() : 0) + held.reduce((n, c) => n + c.samples.length, 0);
+      if (ahead > AHEAD_S * SAMPLE_RATE) return settle(room);
+    },
+    drain: () => (failure ? Promise.reject(failure) : stopped || (!paused && !file && !held.length) ? Promise.resolve() : settle(empty)),
+    pause: () => {
+      if (stopped || paused) return;
+      paused = true;
+      if (file) try { el.pause(); } catch { /* gone */ }
+    },
+    resume: () => {
+      if (stopped || (!paused && !interrupted)) return;
+      paused = false; interrupted = false;
+      if (file) playFile(); else start();
+      release();
+    },
+    position: () => {
+      if (stopped) return null;
+      let left = at();
+      for (const chunk of file?.chunks ?? []) {
+        if (left < chunk.samples.length) return chunk.totalSamples > 0 ? { sentence: chunk.sentence, fraction: Math.min(1, (chunk.offsetSamples + left) / chunk.totalSamples) } : null;
+        left -= chunk.samples.length;
+      }
+      const next = held[0];
+      return next && next.totalSamples > 0 ? { sentence: next.sentence, fraction: Math.min(1, next.offsetSamples / next.totalSamples) } : null;
+    },
+    played: () => { const so = { ...gone }; tallyFile(so, at()); return so; },
+    replace: () => {
+      if (stopped) return;
+      const was = file;
+      retire(at()); held = [];
+      if (was) try { el.pause(); } catch { /* gone */ }
+      room.splice(0).forEach((w) => w.done());
+    },
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      retire(at()); held = [];
+      for (const [type, run] of listened) el.removeEventListener?.(type, run);
+      // Only an element this output used: another may have had it since it was opened.
+      if (used) try { el.pause(); el.removeAttribute?.('src'); el.load?.(); } catch { /* gone */ }
+      release();
+    },
+    interrupted: () => interrupted,
+  };
+}
+
+/** The speech output of this browser: the <audio> element on Android, else WebAudio. */
+export function createSpeechOutput(slot: ElementSlot = 'deck'): MesmAudioOutput | null {
+  return speechPlaysThroughElement() ? createElementAudioOutput(slot) : createWebAudioOutput();
 }

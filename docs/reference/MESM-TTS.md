@@ -84,6 +84,25 @@ A browser heap and a device's resident memory measure different things.
   the pinned WASM engine on 2026-12-23: `speed > 1` is faster; Phonon voices
   (e.g. Miles) reach ~2.87× at setting 3×, while Heart tops out near ~2.17×
   effective rate at setting 3× (1.83× at setting 2×, 0.50× at 0.5×).
+- **Where speech is heard** (2026-12-24, `createSpeechOutput` in `mesm-tts.ts`).
+  iPhone, iPad and desktop: WebAudio, one shared `AudioContext`. **Android** (the
+  user agent says `Android`; a browser asked for the desktop site says Linux and
+  keeps WebAudio): WAV blob URLs on an HTML `<audio>` element, because Chromium
+  there can send Web Audio to the phone's speaker while Bluetooth is connected
+  ([issue 40479730](https://issues.chromium.org/issues/40479730)). That the
+  element reaches the owner's car is **not confirmed**. The radio's speech shares
+  the podcasts' element; Listen and the voice sample have a second one, so they
+  never take a paused radio's source. A tap unlocks each once. The first sentence
+  is its own file; each later file joins the sentences that were ready, under the
+  same ~4 s lookahead. Position and "On air" come from the element's
+  `currentTime`; `playbackRate` stays 1. A pause from the car or the system shows
+  "paused". Measured in headless Chromium with a Pixel 7 user agent on an Apple
+  Silicon Mac: from one file's end to the next file playing, 9 to 37 ms within an
+  item (about 20 swaps over four runs), and 284 to 333 ms between items, where the next item's first
+  sentence is still to be made. Not measured on an Android phone, with the
+  screen off, or over Bluetooth. Exact Web hides `navigator` from app code, so
+  the user agent is read through a function's own constructor, as the served
+  `.mjs` files are imported.
 - `internal/proxy/mesm_tts.go`: the read-only `/mesm-tts/` route. It opens
   `PROXY_MESM_TTS_ROOT` (default `/var/www/go-choir/mesm-tts-current`) with
   `os.OpenRoot` and serves only the 27 paths in `MESM_ASSETS`, with exact media

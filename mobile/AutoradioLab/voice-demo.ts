@@ -1,7 +1,7 @@
 // A short spoken sample when a speaking voice is chosen (voice-choice.ts voicePickerChoose): every one of the ten mesm-tts voices
 // is demoed in its own voice. The unlock and the stop of a previous demo happen synchronously inside the tap turn; playback runs on
 // after the picker answers and never blocks or throws into it. Failure list: voice-demo.test.ts.
-import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, unlockWebAudio, type MesmOutcome } from './mesm-tts.ts';
+import { createSpeechOutput, createWebMesmLoader, MesmTtsPlayer, unlockWebAudio, type MesmOutcome } from './mesm-tts.ts';
 import { deckRunning } from './deck.ts';
 import { isWebDeckHost, onWebDeckStart, webDeck } from './deck-web.ts';
 import { deskHush, onDeskListenStart } from './desk-listen.ts';
@@ -81,11 +81,11 @@ function bindStopHooks(): void {
   onDeskListenStart(() => { defaultVoicePreviewer.stop(); });
 }
 
-/** The browser's demo: the shared AudioContext, unlocked now, one preview player for every selection. */
+/** The browser's demo: speech's own route, unlocked now, one preview player for every selection. */
 export const defaultVoicePreviewer: VoicePreviewer = createVoicePreviewer({
   isHost: () => isWebDeckHost(),
   unlock: () => unlockWebAudio(),
-  createPlayer: () => new MesmTtsPlayer({ load: createWebMesmLoader(), open: () => createWebAudioOutput() }),
+  createPlayer: () => new MesmTtsPlayer({ load: createWebMesmLoader(), open: () => createSpeechOutput('aside') }),
   pauseRadio: hushRadio,
   onArm: bindStopHooks,
 });

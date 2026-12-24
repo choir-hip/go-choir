@@ -415,3 +415,231 @@ describe('A12 the unlock file', () => {
     expect(view.getUint32(4, true)).toBe(b.length - 8);
   });
 });
+
+// ---- Android: speech through an <audio> element, so it reaches a car ----------------------------------------------------
+// Chromium on Android sends Web Audio to the phone's own speaker while Bluetooth is connected (issue 40479730), so there speech is WAV files on an <audio>
+// element. Written before the change. The real player and output run over a fake element whose clock the test moves.
+//  E1 Android speech still goes to an AudioContext, or the platform rule sends iPhone, iPad or desktop to the element.
+//  E2 "playing" before the element's own clock has moved; a clock that stands still counts as sound or never fails.
+//  E3 ready-to-play depends on an AudioContext there, or claims unlocked before any tap.
+//  E4 the sentences are not joined (a gap at every one), the first sound waits for more than one sentence, the lookahead runs away, or words are lost or repeated.
+//  E5 pause and resume make a new file or lose the place.
+//  E6 a speed change sets playbackRate, or drops or repeats audio.
+//  E7 items do not auto-advance, or each needs a new element (a new gesture).
+//  E8 speech and podcast swap on the one element and leave the other's source, events, rate or place behind.
+//  E9 a blob URL is never revoked.
+//  E10 a refused play(), an AbortError or an `error` hangs or gives no reason.
+//  E11 a pause by the car or the system reads as a broken voice, or the next item starts sound over it.
+import { fakeElements, type FakeElements } from './fake-audio-element.ts';
+import { createSpeechOutput, speechPlaysThroughElement, webAudioAudible } from './mesm-tts.ts';
+
+describe('Android: speech through an audio element', () => {
+  let els: FakeElements;
+  beforeEach(() => { els = fakeElements(); resetSharedWebAudioForTest(); ctx.state.run = 'suspended'; });
+  afterEach(() => { setWebDeckForTest(undefined); resetSharedWebAudioForTest(); els.restore(); });
+
+  function android(load: (n: number) => Promise<MesmEngine> = ready(), tap = true) {
+    if (tap) unlockWebAudio();
+    let ms = 1000, loads = 0;
+    const deck = createWebDeck({ createPlayer: () => new MesmTtsPlayer({ load: () => load(++loads), open: () => createSpeechOutput() }), now: () => ms });
+    const run = async (seconds: number, step = 0.25): Promise<DeckState> => {
+      await settle();
+      let st = deck.snapshot();
+      for (let t = 0; t < seconds - 1e-9; t += step) { ms += step * 1000; els.advance(step); await settle(); st = deck.snapshot(); }
+      return st;
+    };
+    return { deck, run, el: () => els.wavElements()[0]! };
+  }
+  const uas = {
+    'Android Chrome': ['Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36', true],
+    'Android Firefox': ['Mozilla/5.0 (Android 14; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0', true],
+    'iPhone': ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1', false],
+    'iPad': ['Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1', false],
+    'desktop Chrome': ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', false],
+  } as const;
+  for (const [name, [ua, element]] of Object.entries(uas)) test(`E1 ${name} speaks through ${element ? 'an audio element' : 'WebAudio'}`, () => { expect(speechPlaysThroughElement(ua)).toBe(element); });
+
+  test('E1 E2 nothing is scheduled on an AudioContext, and "playing" waits for the element\'s clock', async () => {
+    const r = android();
+    await r.deck.play(speech('s1'));
+    await settle();
+    expect(r.deck.snapshot()).toMatchObject({ why: 'starting', seconds: 0 });
+    const st = await r.run(1);
+    expect(st.why).toBe('playing');
+    expect(st.journal.map((l) => l.type)).toEqual(['started', 'sounding']);
+    expect(st.seconds).toBeGreaterThan(0);
+    expect(ctx.state.sources).toHaveLength(0);
+    expect(r.el().playbackRate).toBe(1);
+  });
+  test('E2 a clock that stands still is never playing, then fails with a reason', async () => {
+    els.state.frozen = true;
+    const r = android();
+    await r.deck.play(speech('s1'));
+    const st = await r.run(10, 1);
+    expect(st).toMatchObject({ why: 'starting', seconds: 0 });
+    expect(ended(await r.run(60, 1), 's1')).toMatchObject({ end: 'failed', rendered: false, reason: 'No sound came out of the browser.' });
+  });
+  test('E3 no tap: paused, tap to play; after it, ready whatever the AudioContext does', async () => {
+    els.state.activated = false;
+    const r = android(ready(), false);
+    expect(webAudioAudible()).toBe(false);
+    expect((await r.deck.play(speech('s1'))).why).toBe('paused_listener');
+    els.state.activated = true;
+    unlockWebAudio();
+    expect(webAudioAudible()).toBe(true);
+    await r.deck.act('resume');
+    expect((await r.run(1)).why).toBe('playing');
+  });
+  test('E4 E9 one sentence starts at once, what is ready is joined, the place rises, and every URL is revoked', async () => {
+    const made: number[] = [];
+    const r = android(ready(voice((s) => { made.push(made.length); return tone(1.5); })));
+    await r.deck.play(speech('s1', 'One here. Two here. Three here. Four here. Five here. Six here. Seven here. Eight here.'));
+    await settle();
+    expect(els.made).toHaveLength(1);
+    expect((await els.samples(els.made[0])).length).toBeLessThan(2.5 * RATE);
+    expect(made.length).toBeLessThan(8);                                     // the lookahead holds the voice back
+    let last = 0, st = r.deck.snapshot();
+    for (let i = 0; i < 80 && st.item === 's1'; i++) { st = await r.run(0.25); if (st.item === 's1') { expect(st.seconds).toBeGreaterThanOrEqual(last); last = st.seconds; } }
+    expect(ended(st, 's1')).toMatchObject({ end: 'finished', rendered: true });
+    expect(made).toHaveLength(8);
+    expect(els.made.length).toBeLessThanOrEqual(5);                          // joined: fewer files than sentences
+    let total = 0;
+    for (const url of els.made) total += (await els.samples(url)).length;
+    expect(total / RATE).toBeGreaterThanOrEqual(8 * 1.5);                    // all eight, with their joins
+    expect(total / RATE).toBeLessThan(8 * 2.5);
+    expect(els.leaked()).toEqual([]);
+  });
+  test('E5 pause and resume keep the file and the place', async () => {
+    const r = android();
+    await r.deck.play(speech('s1'));
+    const before = await r.run(2);
+    const src = r.el().src, files = els.made.length, at = r.el().currentTime;
+    await r.deck.act('pause');
+    const held = await r.run(90, 2);
+    expect(held).toMatchObject({ why: 'paused_listener', item: 's1' });
+    expect(held.seconds).toBeCloseTo(before.seconds, 5);
+    expect(r.el().paused).toBe(true);
+    await r.deck.act('resume');
+    expect([r.el().src, els.made.length, r.el().currentTime]).toEqual([src, files, at]);
+    const after = await r.run(0.5);
+    expect(after.why).toBe('playing');
+    expect(after.seconds).toBeGreaterThan(before.seconds);
+  });
+  test('E6 E9 a speed change says the rest again from the same place, at playbackRate 1', async () => {
+    const said: number[] = [];
+    const r = android(ready(voice((_s, speed = 1) => { said.push(speed); return tone(4 / speed); })));
+    await r.deck.play(speech('s1'));
+    const a = await r.run(2);
+    r.deck.setSpeed(2);
+    await settle();
+    expect(r.deck.snapshot().seconds).toBeCloseTo(a.seconds, 1);
+    expect(r.el().playbackRate).toBe(1);
+    expect((await els.samples(r.el().src)).length / RATE).toBeLessThan(2);
+    expect(said).toContain(2);
+    const done = await r.run(10);
+    expect(ended(done, 's1')).toMatchObject({ end: 'finished' });
+    expect(els.leaked()).toEqual([]);
+  });
+  test('E7 E9 two items advance on the one element with no new tap, and Stop leaves it usable', async () => {
+    const r = android(ready(voice(() => tone(2))));
+    await r.deck.enqueue(speech('s2', 'Two here. And more.'));
+    await r.deck.play(speech('s1', 'One here. And more.'));
+    const count = els.all.length;
+    const st = await r.run(12);
+    expect(ended(st, 's1')).toMatchObject({ end: 'finished' });
+    expect(ended(st, 's2')).toMatchObject({ end: 'finished' });
+    expect(els.all.length).toBe(count);
+    expect(els.wavElements()).toHaveLength(1);
+    await r.deck.play(speech('s3'));
+    await r.run(1);
+    await r.deck.act('stop');
+    expect(r.el().src).toBe('');
+    expect(r.el().count('ended')).toBe(0);
+    await r.deck.play(speech('s4'));
+    expect((await r.run(1)).why).toBe('playing');
+    await r.deck.act('stop');
+    expect(els.leaked()).toEqual([]);
+  });
+  test('E8 speech then podcast then speech leaves nothing of one with the other', async () => {
+    const r = android();
+    r.deck.setSpeed(1.5);
+    await r.deck.play(speech('s1'));
+    await r.run(1);
+    const el = r.el();
+    await r.deck.play(item({ id: 'p', kind: 'audio', url: 'https://example.test/p.mp3' }));
+    await settle();
+    expect([el.src, el.playbackRate, el.currentTime, el.paused]).toEqual(['https://example.test/p.mp3', 1.5, 0, false]);
+    expect(el.count('pause')).toBe(0);                                         // none of speech's listeners
+    el.advance(5);
+    expect(r.deck.snapshot()).toMatchObject({ item: 'p', seconds: 5 });
+    await r.deck.play(speech('s2'));
+    await settle();
+    expect(el.src).toStartWith('blob:');
+    expect([el.playbackRate, el.count('loadedmetadata'), el.count('ended')]).toEqual([1, 0, 1]);
+    expect((await r.run(1)).why).toBe('playing');
+  });
+  for (const [name, reason, expected] of [['NotSupportedError', 'no decoder', 'The audio could not play.'], ['SecurityError', 'blocked', 'The audio could not play.']] as const) {
+    test(`E10 play() refused with ${name} fails with a reason`, async () => {
+      const r = android();
+      els.state.playResult = () => Promise.reject(Object.assign(new Error(reason), { name }));
+      await r.deck.play(speech('s1'));
+      await settle();
+      expect(ended(r.deck.snapshot(), 's1')).toMatchObject({ end: 'failed', rendered: false, reason: expected });
+      expect(els.leaked()).toEqual([]);
+    });
+  }
+  test('E10 an AbortError is not a failure', async () => {
+    const r = android();
+    els.state.playResult = () => Promise.reject(Object.assign(new Error('interrupted'), { name: 'AbortError' }));
+    await r.deck.play(speech('s1'));
+    await settle();
+    expect(r.deck.snapshot()).toMatchObject({ item: 's1' });
+  });
+  test('E10 a play() the browser does not allow waits as paused, and the tap plays it', async () => {
+    const r = android();
+    els.state.playResult = () => Promise.reject(Object.assign(new Error('gesture'), { name: 'NotAllowedError' }));
+    await r.deck.play(speech('s1'));
+    const held = await r.run(90, 2);
+    expect(held).toMatchObject({ why: 'paused_listener', item: 's1' });
+    els.state.playResult = undefined;
+    unlockWebAudio();
+    await r.deck.act('resume');
+    expect((await r.run(1)).why).toBe('playing');
+  });
+  test('E10 an element `error` part way fails with a reason', async () => {
+    const r = android();
+    await r.deck.play(speech('s1'));
+    await r.run(1);
+    r.el().emit('error');
+    await settle();
+    expect(ended(r.deck.snapshot(), 's1')).toMatchObject({ end: 'failed', rendered: true, reason: 'The audio could not play.' });
+    expect(els.leaked()).toEqual([]);
+  });
+  test('E11 a pause from the car is a pause: no failure, nothing restarts, and resume goes on', async () => {
+    const r = android();
+    await r.deck.play(speech('s1'));
+    const before = await r.run(2);
+    r.el().pause();
+    await settle();
+    const held = await r.run(90, 2);
+    expect(held).toMatchObject({ why: 'paused_listener', item: 's1' });
+    expect(held.seconds).toBeCloseTo(before.seconds, 1);
+    expect(r.el().paused).toBe(true);
+    await r.deck.act('resume');
+    expect((await r.run(0.5)).why).toBe('playing');
+  });
+  test('E11 the system resuming what it paused is playing again; a pause by the listener stays one', async () => {
+    const r = android();
+    await r.deck.play(speech('s1'));
+    await r.run(2);
+    r.el().pause(); await settle();
+    expect(r.deck.snapshot().why).toBe('paused_listener');
+    await r.el().play(); r.el().emit('play'); await settle();
+    expect((await r.run(0.5)).why).toBe('playing');
+    await r.deck.act('pause');
+    await r.el().play(); r.el().emit('play'); await settle();                  // the car's play button while the radio says paused
+    expect(r.el().paused).toBe(true);
+    r.el().pause();
+    expect((await r.run(2)).why).toBe('paused_listener');
+  });
+});

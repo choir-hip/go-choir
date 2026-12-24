@@ -1,6 +1,6 @@
 # Exact Web says "On air" and its clock runs when there is no sound
 
-Standing: undecided | kind: happened | settled-by: a playback report from the owner's Android phone on the deployed fix
+Standing: undecided | kind: happened | settled-by: a playback report from the owner's car on the deployed element route
 
 ## Seen
 
@@ -36,17 +36,35 @@ behind the next item's "Starting" for another minute; a slow voice was dropped a
 played out failed the item; pausing the item after a failed one showed the old
 reason in place of "Paused".
 
+## Correction (owner, 2026-12-24): sound plays on the phone, not in the car
+
+The report was not silence. On Android Chrome at `https://choir.news/exact/`
+speech is heard through the phone's own speaker and not through the car, over
+Bluetooth or USB. So the defect is output routing, not silence or a locked
+element. The defects found above were real and stay fixed; they were not this one.
+
+Speech was scheduled on a bare `AudioContext` connected to `ctx.destination`;
+podcast items used an HTML `<audio>` element. The web app never calls
+`getUserMedia`. [Chromium issue 40479730](https://issues.chromium.org/issues/40479730)
+reports Web Audio going to the phone speaker while Bluetooth is connected.
+**Not confirmed:** that an `<audio>` element reaches the owner's car. The owner
+has been asked (for a podcast episode) and has not answered. On Android, speech
+now plays through an element (the change entry of the same date).
+
 ## Remaining error
 
-A voice that takes more than 120 s to load is dropped and begins again, so a
-link slower than about 50 KB/s still never plays.
+**The car is not known to be fixed.** It rests on the Chromium report and on the
+ordinary behaviour of media elements, not on a test in a car. If speech is still
+only on the phone, ask first whether a podcast episode is heard in the car: if
+it is not, the cause is past the page (the phone's media routing).
 
-**Silence on a real Android phone is still unexplained.** Nothing here shows the
-phone was waiting on a voice. A web page cannot see media volume at zero or a
-muted tab, so those stay possible and the page will say "On air" for them. If the
-phone now says "Starting" or gives a reason, that names the failure; if it says
-"On air", moves and is silent, the samples reached the browser's output and the
-cause is past it.
+A car's or headset's pause now stops speech and shows "paused". A podcast paused
+that way still shows playing, as before this change. Next and previous buttons
+in a car do nothing: no `MediaSession` handlers are set.
+
+A voice that takes more than 120 s to load is dropped and begins again, so a
+link slower than about 50 KB/s still never plays. A web page cannot see media
+volume at zero or a muted tab, so it says "On air" for them.
 
 Not handled: a Choir Desk "Listen" whose voice never arrives still depends on the
 refusable timer; "previous" does not restart spoken words on the web (speech has

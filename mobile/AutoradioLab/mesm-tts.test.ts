@@ -611,3 +611,39 @@ describe('constant pitch', () => {
     expect(o.position!()).toBeNull();
   });
 });
+
+// The element output (Android; deck-web-audible.test.ts E1 to E11 drive it through the deck). Here: the file it makes, and the aside element Listen and the sample use.
+import { fakeElements } from './fake-audio-element.ts';
+import { createSpeechOutput, unlockWebAudio as unlockSpeech } from './mesm-tts.ts';
+
+describe('the element audio', () => {
+  test('a 24 kHz mono 16-bit WAV of the samples, clipped to range, and Listen on its own element', async () => {
+    const els = fakeElements();
+    try {
+      resetSharedWebAudioForTest();
+      unlockSpeech();
+      const deckOut = createSpeechOutput()!, aside = createSpeechOutput('aside')!;
+      await deckOut.write(new Float32Array([0, 0.5, -0.5, 2, -2]));
+      await aside.write(new Float32Array(10).fill(0.5));
+      expect(els.wavElements()).toHaveLength(2);
+      const b = new DataView(await els.blobs.get(els.made[0])!.arrayBuffer());
+      expect([b.getUint16(20, true), b.getUint16(22, true), b.getUint32(24, true), b.getUint16(34, true), b.getUint32(40, true)]).toEqual([1, 1, 24000, 16, 10]);
+      expect([...(await els.samples(els.made[0]))]).toEqual([0, 16384, -16383, 32767, -32767]);
+      expect(els.blobs.get(els.made[0])!.type).toBe('audio/wav');
+      deckOut.stop(); aside.stop();
+      expect(els.leaked()).toEqual([]);
+    } finally { resetSharedWebAudioForTest(); els.restore(); }
+  });
+  test('an aside element that may not play fails the turn with a reason (Listen has no play button)', async () => {
+    const els = fakeElements();
+    try {
+      resetSharedWebAudioForTest();
+      unlockSpeech();
+      els.state.playResult = () => Promise.reject(Object.assign(new Error('gesture'), { name: 'NotAllowedError' }));
+      const p = new MesmTtsPlayer({ load: async () => engine(), open: () => createSpeechOutput('aside') });
+      expect(await p.play(two, 'heart')).toBe('error');
+      expect(p.report().message).toBe('The browser did not let the sound play.');
+      expect(els.leaked()).toEqual([]);
+    } finally { resetSharedWebAudioForTest(); els.restore(); }
+  });
+});

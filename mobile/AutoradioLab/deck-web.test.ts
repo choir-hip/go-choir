@@ -19,6 +19,7 @@ import { currentVoiceId, forgetVoiceChoice, saveVoiceChoice, wipeVoiceChoice } f
 import { forgetWebSpeed, saveWebSpeed } from './web-speed.ts';
 import { createWebAudioOutput, MesmTtsPlayer, resetSharedWebAudioForTest, type MesmOutcome, type MesmReport } from './mesm-tts.ts';
 import { radioMove, resetRadio } from './radio-bridge.ts';
+import { fakeElements } from './fake-audio-element.ts';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -606,5 +607,24 @@ describe('W9 playback speed', () => {
     expect(el.playbackRate).toBe(0.5);
     await deck.wipe();
     expect(deck.speed()).toBe(1);
+  });
+});
+
+// W10 (Android, speech on <audio> elements): a tap after Stop replays the silent unlock file, which ducks other audio in a car each time;
+//     or an unlock the browser refused is never tried again.
+describe('W10 the element unlock', () => {
+  test('each element is unlocked once, and again only if the browser refused', async () => {
+    const els = fakeElements();
+    try {
+      resetSharedWebAudioForTest();
+      els.state.playResult = () => Promise.reject(Object.assign(new Error('gesture'), { name: 'NotAllowedError' }));
+      unlockWebAudio();
+      await tick();
+      els.state.playResult = undefined;
+      unlockWebAudio();
+      for (const el of els.all) { el.removeAttribute('src'); }
+      unlockWebAudio(); unlockWebAudio();
+      expect(els.all.map((e) => e.plays)).toEqual([2, 2]);
+    } finally { setWebDeckForTest(undefined); resetSharedWebAudioForTest(); els.restore(); }
   });
 });
