@@ -72,6 +72,11 @@ type deployRefreshPendingEntry struct {
 	// The guest bounds each episode of the hold (a held round starts after
 	// 20 minutes); an old guest omits the field and keeps the backoff.
 	GuestHoldsNewWork bool `json:"guest_holds_new_work,omitempty"`
+	// Restart: an operator asked for a restart (operatorRestartInPlace), so
+	// running the current content under another id does not settle the entry.
+	// Serving the target commit still does, and the retry is an ordinary one
+	// (docs/problems/a-deferred-operator-restart-is-dropped-2026-12-24.md).
+	Restart bool `json:"restart,omitempty"`
 }
 
 // A computer still deferred after deployRefreshRetryBackoffAfter attempts
@@ -416,6 +421,7 @@ func (t *deployRefreshTracker) settle(req deployRefreshRequest, resp deployRefre
 	entry.VMID, entry.ComputerID = resp.VMID, resp.ComputerID
 	entry.LastAttemptAt, entry.LastReason, entry.BusyAllowed = now, resp.Reason, resp.BusyAllowed
 	entry.GuestHoldsNewWork = resp.GuestHoldsNewWork
+	entry.Restart = entry.Restart || req.RestartInPlace
 	entry.Attempts++
 	if entry.Attempts == deployRefreshRetryBackoffAfter {
 		log.Printf("vmctl: deploy refresh of %s to %s still deferred after %d attempts since %s: %q; asking with a growing gap up to %s",
@@ -568,10 +574,12 @@ func (h *Handler) SweepDeployRefreshPending(ctx context.Context) {
 		if entry.Kind == deployRefreshKindWokeBehind && eligible {
 			// The release this computer launches now: a computer the ring walk
 			// holds on an earlier release is not behind it (ring_walk.go).
+			// A computer on another id with the same guest content is not
+			// behind either.
 			currentID, commit := h.guestReleaseFor(stableComputerID(own.UserID, own.DesktopID, own.ComputerID))
 			if currentID != "" {
-				if running := h.instanceGuestRelease(own.VMID); running != "" && running == currentID {
-					log.Printf("vmctl: deploy refresh retry: %s runs the current release %s; forgotten", own.VMID, currentID)
+				if running := h.instanceGuestRelease(own.VMID); (running != "" && running == currentID) || h.runsLaunchContentUnderAnotherID(own) {
+					log.Printf("vmctl: deploy refresh retry: %s runs the current release %s or its content; forgotten", own.VMID, currentID)
 					h.deployRefreshState().forget(entry.UserID, entry.DesktopID)
 					continue
 				}
@@ -584,6 +592,13 @@ func (h *Handler) SweepDeployRefreshPending(ctx context.Context) {
 		if eligible {
 			if served := h.servedCommit(ctx, *own); served != "" && served == entry.Target {
 				log.Printf("vmctl: deploy refresh retry: %s already serves %s; forgotten", own.VMID, entry.Target)
+				h.deployRefreshState().forget(entry.UserID, entry.DesktopID)
+				continue
+			} else if served != "" && !entry.Restart && h.ringGate(own, entry.Target) == "" && h.runsLaunchContentUnderAnotherID(own) {
+				// It answers, its ring is open, and a refresh would boot the
+				// guest it already runs. A guest that does not answer is not
+				// excused: the restart may be what heals it.
+				log.Printf("vmctl: deploy refresh retry: %s serves %s, whose guest content is the current release's; forgotten", own.VMID, served)
 				h.deployRefreshState().forget(entry.UserID, entry.DesktopID)
 				continue
 			}

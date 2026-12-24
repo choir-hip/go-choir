@@ -17,13 +17,14 @@ package vmmanager
 //   - no self-development operation is active (selfdev_active_operations);
 //     vmctl also refuses a live engineering capsule before it asks (its
 //     /health live_capsules), since prepare does not count capsules;
-//   - the guest runs the current guest release. A snapshot of any other
-//     release would be refused at wake, so it is not written.
+//   - the guest runs the current guest release, or another id with its
+//     content. A snapshot of any other release would be refused at wake, so it is not written.
 //
 // Otherwise the guest is left running, exactly as a busy idle hibernate is,
 // and the host stop takes it down as today: a crash, closed at the next boot.
 //
 // At wake a busy snapshot loads only onto the release it was captured from
+// and only while that is current or has the current content
 // (busySnapshotRefusal): a guest code update cold boots instead, and that
 // cold boot is a crash boot unless a planned-restart marker is present. It
 // is consumed before it loads, as every snapshot, so it resumes at most once:
@@ -87,14 +88,15 @@ func (m *Manager) busyCaptureRefusal(cfg VMConfig, resp guestHibernatePrepareRes
 	if resp.Outcome != "busy" || resp.Reason != "" {
 		return busyRefusedReason
 	}
-	if cfg.GuestRelease == "" || cfg.GuestRelease != m.currentReleaseIDFor(cfg.ComputerID) {
+	if !m.runsCurrentGuest(cfg.GuestRelease, cfg.ComputerID) {
 		return busyRefusedRelease
 	}
 	return ""
 }
 
 // busySnapshotRefusal is validateSnapshot's extra rule for a busy snapshot:
-// it loads only onto its own, still current, release, within its own age.
+// it loads only onto its own release while that is still current, or has the
+// current one's content, within its own age.
 func (m *Manager) busySnapshotRefusal(meta *SnapshotMeta, now time.Time) string {
 	if !meta.BusyHostStop {
 		return ""
@@ -102,7 +104,7 @@ func (m *Manager) busySnapshotRefusal(meta *SnapshotMeta, now time.Time) string 
 	if !now.Before(meta.CreatedAt.Add(m.busyHibernateMaxAge())) {
 		return snapshotReasonBusyMaxAge
 	}
-	if meta.GuestRelease == "" || meta.GuestRelease != m.currentReleaseIDFor(meta.ComputerID) {
+	if !m.runsCurrentGuest(meta.GuestRelease, meta.ComputerID) {
 		return snapshotReasonBusyReleaseChanged
 	}
 	return ""

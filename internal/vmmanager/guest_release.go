@@ -352,6 +352,23 @@ func (m *Manager) ReleaseContentKey(id string) string {
 	return rel.Policy.ContentDigest
 }
 
+// releaseBehind reports whether a computer running release id is behind current:
+// another release, whose content is different or cannot be said.
+func (m *Manager) releaseBehind(id, current string) bool {
+	if current == "" || id == current {
+		return false
+	}
+	content := m.ReleaseContentKey(id)
+	return content == "" || content != m.ReleaseContentKey(current)
+}
+
+// runsCurrentGuest reports whether release id is what a cold boot of the
+// computer would launch now, or has its content; false when either is unknown.
+func (m *Manager) runsCurrentGuest(id, computerID string) bool {
+	current := m.currentReleaseIDFor(computerID)
+	return id != "" && current != "" && !m.releaseBehind(id, current)
+}
+
 // refreshLaunchArtifacts re-chooses the boot artifacts and kernel parameters of
 // a computer that boots again from its stored config (a cold ResumeVM, a
 // RecoverVM). The stored values were filled at its original launch: after a
@@ -482,8 +499,8 @@ func (m *Manager) releaseRefusal(meta *SnapshotMeta, now time.Time) string {
 	if rel.Policy.GuestABI < cur.Policy.GuestABIMin || rel.Policy.GuestABI > cur.Policy.GuestABI {
 		return snapshotReasonReleaseABI // R5
 	}
-	if rel.ID != cur.ID && now.Sub(rel.FirstCurrentAt) > m.releaseSupportWindow() {
-		return snapshotReasonReleaseOutOfSupport // R6; the current release never ages out
+	if now.Sub(rel.FirstCurrentAt) > m.releaseSupportWindow() && m.releaseBehind(rel.ID, cur.ID) {
+		return snapshotReasonReleaseOutOfSupport // R6; the current release, or another id with its content, never ages out
 	}
 	return ""
 }
@@ -594,8 +611,8 @@ type GuestReleaseVMState struct {
 func (m *Manager) GuestReleaseHealth() (string, map[string]GuestReleaseVMState) {
 	current := m.currentReleaseID()
 	out := map[string]GuestReleaseVMState{}
+	launches := map[string]string{}
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	for vmID, inst := range m.vms {
 		rel := inst.Config.GuestRelease
 		if rel == "" || inst.State != StateRunning {
@@ -603,8 +620,14 @@ func (m *Manager) GuestReleaseHealth() (string, map[string]GuestReleaseVMState) 
 		}
 		// The release this computer would launch now: the pin and the
 		// layered ring included, so a pinned computer is not "behind".
-		cur := m.currentReleaseIDFor(inst.Config.ComputerID)
-		out[vmID] = GuestReleaseVMState{GuestRelease: rel, Behind: cur != "" && cur != rel}
+		launches[vmID] = m.currentReleaseIDFor(inst.Config.ComputerID)
+		out[vmID] = GuestReleaseVMState{GuestRelease: rel}
+	}
+	m.mu.RUnlock()
+	// The contents are compared outside the lock.
+	for vmID, st := range out {
+		st.Behind = m.releaseBehind(st.GuestRelease, launches[vmID])
+		out[vmID] = st
 	}
 	return current, out
 }

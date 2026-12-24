@@ -808,7 +808,7 @@ func (m *Manager) ResumeVMFromSnapshot(vmID string, expect VMConfig, issue Resum
 	if meta.GuestRelease != "" {
 		snap.GuestRelease = meta.GuestRelease
 		snap.CurrentRelease = m.currentReleaseIDFor(meta.ComputerID)
-		snap.Behind = snap.CurrentRelease != "" && snap.CurrentRelease != meta.GuestRelease
+		snap.Behind = m.releaseBehind(meta.GuestRelease, snap.CurrentRelease)
 		m.mu.Lock()
 		inst.Behind = snap.Behind
 		m.mu.Unlock()

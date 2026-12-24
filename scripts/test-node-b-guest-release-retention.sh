@@ -163,6 +163,19 @@ untouched "$d" "404"
 [ $fail -eq $f0 ] && ok "404 deletes nothing: only a parsed 200 is an answer (review 331: a vmctl rollback while release-bound VMs run)"
 stop_stub
 
+# M35 a release past the support window that vmctl lists for a loadable snapshot (its content is the current one's)
+# must stay, with a complete answer or not: deleted, a computer a host stop captured cold boots and loses its runs
+for c in true false; do
+	f0=$fail
+	d="$root/t5s-$c"; fixture "$d"; answer "$c"
+	jq --arg r "$OOS" '.in_use += [{id:$r,running:[],snapshots:["vm-paper"]}]' "$root/answer.json" >"$root/answer2.json" && mv "$root/answer2.json" "$root/answer.json"
+	start_stub 200 "$root/answer.json"
+	run_retention "$d" "$URL"
+	expect_kept "$d" "old release with a loadable snapshot, complete:$c" $CUR $YOUNG $MID $USED $OOSRUN $OLD $OOS
+	[ $fail -eq $f0 ] && ok "a release past the window stays while vmctl lists a loadable snapshot on it (complete:$c)"
+	stop_stub
+done
+
 # no count cap: with the old KEEP_MAX=1 nothing extra is deleted
 f0=$fail
 d="$root/t6"; fixture "$d"; answer true; start_stub 200 "$root/answer.json"

@@ -26,6 +26,66 @@ type ringReleaseReader interface {
 	GuestLayeredComputer(computerID string) bool
 }
 
+// releaseContentReader is the capability of a manager that can say what a
+// release runs without its build commit (vmmanager ReleaseContentKey).
+type releaseContentReader interface {
+	ReleaseContentKey(id string) string
+}
+
+// releaseContent is what release id runs, "" when it cannot be said.
+func (h *Handler) releaseContent(id string) string {
+	reader, ok := h.registry.VMManagerHandle().(releaseContentReader)
+	if !ok || reader == nil || id == "" {
+		return ""
+	}
+	return reader.ReleaseContentKey(id)
+}
+
+// runsLaunchContentUnderAnotherID reports whether the live VM of own runs
+// another release than a boot of it would launch now (its ring pin and the
+// layered ring included), with the same known guest content: a refresh would
+// boot the guest it already runs. A content that cannot be said is never the
+// same. False for the same release id: what such a computer serves decides.
+func (h *Handler) runsLaunchContentUnderAnotherID(own *VMOwnership) bool {
+	running := h.instanceGuestRelease(own.VMID)
+	launch, _ := h.guestReleaseFor(stableComputerID(own.UserID, own.DesktopID, own.ComputerID))
+	return running != launch && h.sameGuestContent(running, launch)
+}
+
+// sameGuestContent reports whether two releases are one id, or two ids with the
+// same known content. It reads release files: call it under no lock.
+func (h *Handler) sameGuestContent(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	content := h.releaseContent(a)
+	return content != "" && content == h.releaseContent(b)
+}
+
+// observedRelease is the release the walk counts a local computer as running.
+// A deploy that changes no guest content still mints new ids and is walked, so
+// a computer left on other content by an earlier walk is still caught up; one
+// that runs the target's content under another id is counted on the target
+// (the site's rule, observeSiteComputer) and not restarted. In a rolled-back
+// walk the release returned to comes first: a computer on its content has
+// returned.
+func (h *Handler) observedRelease(running string, layered bool) string {
+	from, to, rolledBack, ok := h.ringWalkRunner().walkReleases()
+	if !ok {
+		return running
+	}
+	if back := from.releaseFor(layered); rolledBack && h.sameGuestContent(running, back) {
+		return back
+	}
+	if target := to.releaseFor(layered); h.sameGuestContent(running, target) {
+		return target
+	}
+	return running
+}
+
 // ringR0EnrollGrace: the CI deploy refreshes R0 itself right after the link
 // moves; the walk enrolls an R0 computer the deploy did not reach only after
 // this long, so d@e is not refreshed twice for one deploy.
@@ -173,7 +233,7 @@ func (h *Handler) ringObservations(ctx context.Context, sample bool) []ringMembe
 			Unobserved: unreadable,
 		}
 		if o.Active {
-			o.Release = byVM[own.VMID].GuestRelease
+			o.Release = h.observedRelease(byVM[own.VMID].GuestRelease, o.Layered)
 		}
 		o.Pending, o.FailedTarget = h.deployRefreshState().pendingAndFailed(own.UserID, own.DesktopID)
 		o.Deferred = h.deployRefreshState().deferredBusy(own.UserID, own.DesktopID)

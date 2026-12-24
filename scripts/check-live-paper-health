@@ -7,7 +7,9 @@ Reads over one `ssh node-b` call plus the two public choir.news routes:
 
   - staging deploy commit vs the Paper VM /health build.commit; when the deploy
     receipt says that release left computers alone (guest runtime unchanged),
-    the Paper must run the release the receipt carried forward;
+    the Paper must run the release the receipt carried forward, or an image
+    whose guest content is the current image's (a deploy that changes no guest
+    content does not restart it, so its commit stays old on purpose);
   - Paper VM /health HTTP 200 and status == ready (no 503 store_stalled);
   - current-boot console.log (and rotated console.log.1..4) has 0 kernel OOM kills;
   - that boot's console shows the event layer or Capture Router getting
@@ -112,6 +114,8 @@ VM_ID = __VM_ID__
 OWNERSHIPS_FILE = __OWNERSHIPS__
 VMCTL_RECORDS_DIR = __RECORDS__
 DEPLOY_RECEIPT = __RECEIPT__
+GUEST_STATE_DIR = __GUEST_STATE__
+VMCTL_HEALTH = __VMCTL_HEALTH__
 ALERT_STATE_DIR = __ALERTS_DIR__
 TIMEOUT = __TIMEOUT__
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -319,6 +323,29 @@ def read_alerts():
     return {"ok": True, "open": opened}
 
 
+def read_release_policy(path):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        return {"commit": d.get("build_commit"), "content": d.get("content_digest")}
+    except Exception:
+        return None
+
+
+def read_guest_images(vm_id):
+    """The image the VM runs (vmctl's word for its id) and the current images."""
+    _, body, err = get_json(VMCTL_HEALTH)
+    rows = body.get("guest_releases") if isinstance(body, dict) else None
+    mine = [r for r in rows or [] if isinstance(r, dict) and r.get("vm_id") == vm_id]
+    running = None
+    if len(mine) == 1 and re.match(r"^[a-z0-9]{32}$", mine[0].get("guest_release") or ""):
+        running = read_release_policy(os.path.join(GUEST_STATE_DIR, "guest-releases", mine[0]["guest_release"], "release.json"))
+        if running:
+            running["behind"] = mine[0].get("behind")
+    current = [read_release_policy(os.path.join(GUEST_STATE_DIR, link, "release.json")) for link in ("guest", "guest-layered")]
+    return {"running": running, "current": [c for c in current if c], "error": err}
+
+
 def read_deploy_receipt():
     try:
         with open(DEPLOY_RECEIPT) as f:
@@ -347,6 +374,7 @@ def main():
         "console": read_console(vm_id),
         "alerts": read_alerts(),
         "deploy_receipt": read_deploy_receipt(),
+        "guest_images": read_guest_images(vm_id),
     }
 
 
@@ -412,6 +440,25 @@ def carried_forward_commit(receipt, staging_commit):
     return entry["commit"]
 
 
+def runs_current_guest_content(images, paper_commit, staging_commit, receipt):
+    """The Paper runs an image built from paper_commit whose guest content is a current image's.
+
+    A current image counts when staging's own deploy built it, or when that deploy
+    selected no guest refresh: one that did and left the image link behind fails."""
+    if not isinstance(images, dict) or not isinstance(images.get("running"), dict):
+        return False
+    running = images["running"]
+    content = running.get("content")
+    # behind is vmctl's word on the image the Paper would launch (single or layered).
+    if running.get("behind") is not False or running.get("commit") != paper_commit or not re.match(r"^sha256:[0-9a-f]{64}$", content if isinstance(content, str) else ""):
+        return False
+    current = images.get("current")
+    carried = isinstance(receipt, dict) and receipt.get("deployed_commit") == staging_commit and \
+        isinstance(receipt.get("active_computers"), dict) and bool(receipt["active_computers"].get("carried_forward_from"))
+    return isinstance(current, list) and any(
+        isinstance(c, dict) and c.get("content") == content and (carried or c.get("commit") == staging_commit) for c in current)
+
+
 def evaluate(facts):
     now = facts.get("now") or time.time()
     failures = []
@@ -449,6 +496,9 @@ def evaluate(facts):
         carried = carried_forward_commit(facts.get("deploy_receipt"), staging_commit)
         if staging_commit != paper_commit and carried == paper_commit:
             summary.append("deploy: staging %s left computers on %s (guest runtime unchanged), as the paper is" % (staging_commit[:12], paper_commit[:12]))
+        elif staging_commit != paper_commit and runs_current_guest_content(
+                facts.get("guest_images"), paper_commit, staging_commit, facts.get("deploy_receipt")):
+            summary.append("deploy: paper %s runs the guest content staging %s has now" % (paper_commit[:12], staging_commit[:12]))
         elif staging_commit != paper_commit:
             failures.append("deploy commit mismatch: staging=%s paper=%s" % (staging_commit[:12], paper_commit[:12]))
             summary.append("deploy: staging %s != paper %s" % (staging_commit[:12], paper_commit[:12]))
@@ -629,13 +679,16 @@ def fetch_public(url, timeout):
 
 def remote_script(vm_id, timeout, ownerships="/var/lib/go-choir/vm-state/ownerships.json",
                   records="/var/lib/go-choir/vm-state", alerts="/var/lib/go-choir/alerts",
-                  receipt="/var/lib/go-choir/deploy-receipt.json"):
+                  receipt="/var/lib/go-choir/deploy-receipt.json", guest_state="/var/lib/go-choir",
+                  vmctl_health="http://127.0.0.1:8083/health"):
     return (REMOTE_SCRIPT
             .replace("__VM_ID__", json.dumps(vm_id or ""))
             .replace("__OWNERSHIPS__", json.dumps(ownerships))
             .replace("__RECORDS__", json.dumps(records))
             .replace("__ALERTS_DIR__", json.dumps(alerts))
             .replace("__RECEIPT__", json.dumps(receipt))
+            .replace("__GUEST_STATE__", json.dumps(guest_state))
+            .replace("__VMCTL_HEALTH__", json.dumps(vmctl_health))
             .replace("__TIMEOUT__", repr(float(timeout)))
             .replace("__ROUTING_FACTS__", inspect.getsource(routing_facts)))
 
@@ -682,6 +735,7 @@ def collect_and_evaluate(args):
         facts["console"] = remote.get("console") or {"ok": False, "text": None, "error": "missing"}
         facts["alerts"] = remote.get("alerts") or {"ok": False, "open": [], "error": "missing"}
         facts["deploy_receipt"] = remote.get("deploy_receipt")
+        facts["guest_images"] = remote.get("guest_images")
     return evaluate(facts)
 
 

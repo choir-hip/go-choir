@@ -22,10 +22,12 @@
 #   - any release under 2 hours old (a launch that resolved just before a switch);
 #   - every release a running VM uses (vmctl's in_use answer, or a live
 #     Firecracker whose fc-config.json names it): never deleted by any rule;
-#   - every release an unconsumed snapshot or hibernation names (vmctl's
-#     in_use answer) or that a VM's guest-release.json / stopped fc-config.json
-#     names, until it is past the support window (R6: older snapshots refuse
-#     at wake, so their bytes serve nothing);
+#   - every release vmctl's in_use answer lists for a snapshot, at any age:
+#     vmctl leaves out a snapshot that can never load, so one it lists can,
+#     also on a release past the support window whose content is the current
+#     one's (R6; a deploy that changes no guest content restarts nobody);
+#   - every release a VM's guest-release.json / stopped fc-config.json names,
+#     until it is past the support window;
 #   - a hard minimum of 2 releases, the newest ones.
 # Delete: every other real directory named like a release id. There is no
 # count cap: a release stays exactly while something can use it.
@@ -50,7 +52,8 @@
 #   no answer (connection error, 5xx, unparsable)  delete nothing
 #   404 (an older or rolled-back vmctl)  delete nothing; only a parsed 200 is an answer
 #   complete:false on home (an unreadable snapshot root or VM release)  delete only
-#       past-window releases the answer does not list as running
+#       past-window releases the answer does not list as running or for a
+#       snapshot
 #   complete:false on a site  the inventory is untrusted: delete NO releases,
 #       bases, tools or jails (fail closed)
 # Symlinks, odd names and .tmp-* trees are never touched.
@@ -219,13 +222,13 @@ for id in "${ids[@]}"; do
 	newer=false
 	if [ "${first_at[$id]}" -gt "$cur_at" ] && ! is_aside "$id"; then newer=true; fi
 	if [ "$id" = "$current" ] || [ "$id" = "$previous" ] || [ "$id" = "$rollback" ] || [ "$newer" = true ] || [ "$id" = "$layered_current" ] \
-		|| in_list "$id" "$running" || in_list "$id" "$fs_hard" || [ "$age" -lt "$young_s" ] || [ "$tmp_active" = true ] || [ "$site_incomplete" = true ]; then
+		|| in_list "$id" "$running" || in_list "$id" "$snapshots" || in_list "$id" "$fs_hard" || [ "$age" -lt "$young_s" ] || [ "$tmp_active" = true ] || [ "$site_incomplete" = true ]; then
 		remaining+=("$id")
 		continue
 	fi
 	if [ "$age" -gt "$window_s" ]; then
-		delete=true # past the support window: no snapshot can resume on it (R6)
-	elif [ "$complete" = true ] && ! in_list "$id" "$snapshots" && ! in_list "$id" "$fs_soft"; then
+		delete=true # past the support window, and vmctl lists no loadable snapshot on it (R6)
+	elif [ "$complete" = true ] && ! in_list "$id" "$fs_soft"; then
 		delete=true
 	else
 		delete=false

@@ -164,6 +164,44 @@ class PureChecks(unittest.TestCase):
             f["deploy_receipt"] = bad
             self.assertFalse(M.evaluate(f)["ok"], bad)
 
+    # A host deploy with no guest change mints a new image and leaves the Paper
+    # on the older one with the same content (2026-12-24).
+    def content_facts(self, running="a", current=("b", "a"), image_commit="a" * 40):
+        f = healthy_facts()
+        f["paper_health"]["body"]["build"]["commit"] = "a" * 40
+        digest = lambda c: c and "sha256:" + c * 64
+        f["guest_images"] = {"running": {"commit": image_commit, "content": digest(running), "behind": False},
+                             "current": [{"commit": COMMIT, "content": digest(c)} for c in current]}
+        return f
+
+    def test_paper_on_an_image_with_the_current_content_is_not_a_mismatch(self):
+        res = M.evaluate(self.content_facts())
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(any("runs the guest content" in x for x in res["summary"]), res["summary"])
+
+    def test_an_older_current_image_counts_only_when_no_refresh_was_selected(self):
+        f = self.content_facts()
+        for c in f["guest_images"]["current"]:
+            c["commit"] = "c" * 40
+        self.assertFalse(M.evaluate(f)["ok"])
+        f["deploy_receipt"] = {"deployed_commit": COMMIT, "active_computers": {"commit": "d" * 40, "carried_forward_from": "d" * 40}}
+        self.assertTrue(M.evaluate(f)["ok"])
+        f["deploy_receipt"]["active_computers"] = {"commit": COMMIT, "status": "pending"}
+        self.assertFalse(M.evaluate(f)["ok"])
+
+    def test_other_or_unknown_guest_content_still_fails(self):
+        for f in (self.content_facts(current=("b", "c")), self.content_facts(running=None, current=(None, None)),
+                  self.content_facts(current=()), self.content_facts(image_commit="d" * 40)):
+            self.assertFalse(M.evaluate(f)["ok"], f["guest_images"])
+        for behind in (True, None):  # current, but not the image this computer launches
+            f = self.content_facts()
+            f["guest_images"]["running"]["behind"] = behind
+            self.assertFalse(M.evaluate(f)["ok"], behind)
+        for bad in (None, {}, "x", {"running": None, "current": []}, {"running": {"commit": "a" * 40, "content": 5, "behind": False}, "current": [{"content": 5}]}):
+            f = self.content_facts()
+            f["guest_images"] = bad
+            self.assertFalse(M.evaluate(f)["ok"], bad)
+
     def test_health_503_store_stalled_fails(self):
         f = healthy_facts()
         f["paper_health"] = {"http_status": 503, "error": None, "body": {"status": "store_stalled"}}
@@ -337,10 +375,22 @@ class RouterStall(unittest.TestCase):
                 f.write("capture router: event=old action=open\n" + BOOT_BANNER + "\n" + intake(10) + "\n")
             with open(os.path.join(vm, "console.log"), "w") as f:
                 f.write(intake(1000) + "\n")
-            script = M.remote_script("vm-1", 1.0, ownerships=owned, records=d, alerts=os.path.join(d, "alerts"))
+            rel = "a" * 32
+            for path, commit in (("guest-releases/" + rel, "old"), ("guest", "new"), ("guest-layered", "new")):
+                os.makedirs(os.path.join(d, path))
+                with open(os.path.join(d, path, "release.json"), "w") as f:
+                    json.dump({"build_commit": commit, "content_digest": "x"}, f)
+            vmctl = os.path.join(d, "vmctl.json")
+            with open(vmctl, "w") as f:
+                json.dump({"guest_releases": [{"vm_id": "vm-2", "guest_release": "b" * 32}, {"vm_id": "vm-1", "guest_release": rel, "behind": False}]}, f)
+            script = M.remote_script("vm-1", 1.0, ownerships=owned, records=d, alerts=os.path.join(d, "alerts"),
+                                     guest_state=d, vmctl_health="file://" + vmctl)
             p = subprocess.run([sys.executable, "-I", "-"], input=script, capture_output=True, text=True, timeout=20)
             self.assertEqual(p.returncode, 0, p.stderr)
-            console = json.loads(p.stdout.splitlines()[-1])["console"]
+            remote = json.loads(p.stdout.splitlines()[-1])
+            console = remote["console"]
+        self.assertEqual(remote["guest_images"], {"running": {"commit": "old", "content": "x", "behind": False},
+                                                  "current": [{"commit": "new", "content": "x"}] * 2, "error": None})
         self.assertEqual(console["routing"], {
             "boot_at": int(BOOT_EPOCH), "intake_flushes": 2, "intake_first": int(BOOT_EPOCH) + 10,
             "intake_last": int(BOOT_EPOCH) + 1000, "progress_lines": 0})

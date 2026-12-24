@@ -796,6 +796,11 @@ func (a *vmManagerAdapter) LayeredGuestReleaseInfo() (string, string) {
 	return a.mgr.LayeredGuestReleaseInfo()
 }
 
+// ReleaseContentKey implements the vmctl releaseContentReader capability.
+func (a *vmManagerAdapter) ReleaseContentKey(id string) string {
+	return a.mgr.ReleaseContentKey(id)
+}
+
 // GuestReleaseInfoFor implements the vmctl ringReleaseReader capability.
 func (a *vmManagerAdapter) GuestReleaseInfoFor(computerID string) (string, string) {
 	return a.mgr.GuestReleaseInfoFor(computerID)

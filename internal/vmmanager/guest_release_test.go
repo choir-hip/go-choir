@@ -1,6 +1,7 @@
 package vmmanager
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -692,6 +693,99 @@ func TestReleaseContentKeyIsTheContentDigest(t *testing.T) {
 	if got := f.mgr.ReleaseContentKey(relR1); got != "" {
 		t.Fatalf("with release retention off: %q", got)
 	}
+}
+
+// A computer on another release id is behind unless both contents are known and
+// equal.
+func TestReleaseBehindComparesContent(t *testing.T) {
+	// The health reader uses the rule.
+	r := newReleaseFixture(t)
+	policy := defaultRelPolicy(time.Hour)
+	policy.Content = testContentDigest("a")
+	writeTestRelease(t, r.mgr.cfg.GuestReleasesDir, relR1, policy)
+	writeTestRelease(t, r.mgr.cfg.GuestReleasesDir, relR2, policy)
+	r.point(t, relR2)
+	r.mgr.mu.Lock()
+	r.inst.State, r.inst.Config.GuestRelease = StateRunning, relR1
+	r.mgr.mu.Unlock()
+	if _, byVM := r.mgr.GuestReleaseHealth(); byVM[r.vmID].GuestRelease != relR1 || byVM[r.vmID].Behind {
+		t.Errorf("health of a computer on the current content: %+v", byVM[r.vmID])
+	}
+	f := newSnapshotFixture(t)
+	f.mgr.cfg.SnapshotReleaseRetain = true
+	f.mgr.cfg.GuestReleasesDir = filepath.Join(f.mgr.cfg.StateDir, "guest-releases")
+	for id, content := range map[string]string{relR1: testContentDigest("a"), relR2: testContentDigest("a"), relR3: ""} {
+		policy.Content = content
+		writeTestRelease(t, f.mgr.cfg.GuestReleasesDir, id, policy)
+	}
+	const gone = "66666666666666666666666666666666"
+	for _, tc := range []struct {
+		running, current string
+		behind           bool
+	}{{relR1, relR1, false}, {relR1, relR2, false}, {relR1, relR3, true}, {relR3, relR1, true}, {gone, relR1, true}, {relR3, relR3, false}, {relR1, "", false}} {
+		if got := f.mgr.releaseBehind(tc.running, tc.current); got != tc.behind {
+			t.Errorf("running %s, current %s: behind=%v", tc.running, tc.current, got)
+		}
+	}
+}
+
+// sameContent gives R1 and R2 one content, both first current long ago.
+func sameContent(t *testing.T, r *releaseFixture, age time.Duration) {
+	t.Helper()
+	p := defaultRelPolicy(age)
+	p.Content = testContentDigest("a")
+	for _, id := range []string{relR1, relR2} {
+		if err := os.RemoveAll(filepath.Join(r.releases, id)); err != nil {
+			t.Fatal(err)
+		}
+		writeTestRelease(t, r.releases, id, p)
+	}
+}
+
+// A computer left running on an older id with the current content (a deploy
+// that changed no guest content) keeps what a computer on the current id has: a
+// busy capture at a host stop, that capture's wake, and snapshots that do not
+// age out of support.
+func TestSnapshotsOnAnotherIDWithTheCurrentContent(t *testing.T) {
+	t.Run("busy", func(t *testing.T) {
+		r := hostStopReleaseFixture(t)
+		sameContent(t, r, time.Hour)
+		r.point(t, relR2)
+		if err := r.mgr.HibernateVMForHostStop(context.Background(), r.vmID, true); err != nil {
+			t.Fatalf("the busy capture was refused: %v", err)
+		}
+		dir := r.mgr.snapshotDir(r.vmID)
+		meta, err := readSnapshotMeta(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if meta.GuestRelease != relR1 || !meta.BusyHostStop {
+			t.Fatalf("meta = %+v, want a busy capture on R1", meta)
+		}
+		if got := r.validate(dir, meta); got != "" {
+			t.Errorf("the wake refuses it: %q", got)
+		}
+		if got := r.mgr.snapshotNeverResumable(meta, time.Now()); got != "" {
+			t.Errorf("the sweep calls it dead: %q", got)
+		}
+	})
+	t.Run("idle, past the support window", func(t *testing.T) {
+		r := newReleaseFixture(t)
+		sameContent(t, r, 169*time.Hour)
+		dir, meta := r.hibernate(t)
+		r.point(t, relR2)
+		if got := r.validate(dir, meta); got != "" {
+			t.Fatalf("validate = %q, want a pass", got)
+		}
+		var args []string
+		r.restoreStarter(t, &fakeFirecrackerAPI{}, &args)
+		if _, err := r.mgr.ResumeVMFromSnapshot(r.vmID, r.expect, nil); err != nil {
+			t.Fatal(err)
+		}
+		if tl, _ := r.mgr.BootTimelineForVM(r.vmID); tl.Snapshot == nil || tl.Snapshot.Behind || tl.Snapshot.CurrentRelease != relR2 {
+			t.Fatalf("the resume says behind: %+v", tl.Snapshot)
+		}
+	})
 }
 
 func testContentDigest(c string) string { return "sha256:" + strings.Repeat(c, 64) }

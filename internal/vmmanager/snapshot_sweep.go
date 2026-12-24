@@ -74,10 +74,10 @@ func (m *Manager) snapshotNeverResumable(meta *SnapshotMeta, now time.Time) stri
 		if !now.Before(meta.CreatedAt.Add(m.busyHibernateMaxAge())) {
 			return snapshotReasonBusyMaxAge
 		}
-		// A busy snapshot loads only onto the current release; an
+		// A busy snapshot loads only onto the current guest content; an
 		// unknown current release is not "changed".
 		if meta.GuestRelease != "" {
-			if cur := m.currentReleaseIDFor(meta.ComputerID); cur != "" && cur != meta.GuestRelease {
+			if m.releaseBehind(meta.GuestRelease, m.currentReleaseIDFor(meta.ComputerID)) {
 				return snapshotReasonBusyReleaseChanged
 			}
 		}

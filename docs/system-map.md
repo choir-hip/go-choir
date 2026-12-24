@@ -248,7 +248,9 @@ Not true, though a reader would assume it:
 - The host does not write the planned-restart marker; the guest does, at
   vmctl's request [1].
 - CLAUDE.md's "deploys refresh idle computers" omits the ring walk, which
-  decides what a deploy may touch [1].
+  decides what a deploy may touch [1]. At home and on the sites a
+  computer whose guest content the deploy did not change is left running on
+  its older image and commit (`content_digest`, 2026-12-24).
 
 ## 3. The store, tape and snapshots [2]
 

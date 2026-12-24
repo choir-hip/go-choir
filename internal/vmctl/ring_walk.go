@@ -1378,6 +1378,18 @@ func (r *ringWalkRunner) pinnedReleases() []string {
 	return out
 }
 
+// walkReleases are the releases of the walk that is walking or rolled back;
+// ok is false when there is none.
+func (r *ringWalkRunner) walkReleases() (from, to ringReleasePair, rolledBack, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w := r.state.Walk
+	if w == nil || (w.Status != ringWalkWalking && w.Status != ringWalkRolledBack) {
+		return ringReleasePair{}, ringReleasePair{}, false, false
+	}
+	return w.From, w.To, w.Status == ringWalkRolledBack, true
+}
+
 func (r *ringWalkRunner) gate(computerID string, class WarmnessClass, target string, layered bool) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
