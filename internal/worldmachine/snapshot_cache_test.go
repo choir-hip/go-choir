@@ -24,6 +24,15 @@ type countingSnapshotStore struct {
 	// landing in between is absent from them.
 	readDone chan struct{}
 	publish  chan struct{}
+	// failCommit, when set, is returned by the next conditional writes.
+	failCommit error
+}
+
+func (s *countingSnapshotStore) PutBatchConditional(ctx context.Context, conditions []objectgraph.ObjectCondition, batch objectgraph.Batch) error {
+	if s.failCommit != nil {
+		return s.failCommit
+	}
+	return s.SQLStore.PutBatchConditional(ctx, conditions, batch)
 }
 
 func (s *countingSnapshotStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, computerID string, kinds []objectgraph.ObjectKind, keep func(kind objectgraph.ObjectKind, metadata json.RawMessage) bool) ([]objectgraph.Object, error) {
@@ -567,5 +576,62 @@ func TestBootstrapNewsroomTreeSkipsScopeLoad(t *testing.T) {
 	}
 	if got := counted.loads.Load(); got != 0 {
 		t.Fatalf("scope loads = %d, want 0", got)
+	}
+}
+
+// Failure list (from the Paper, 2026-12-24: 98 "begin condition tx: context
+// deadline exceeded" lines in three hours, each followed by a full reload):
+//  1. A commit whose context has already ended drops the cached snapshot, so
+//     every other caller waits for a full reload although nothing was written.
+//  2. A commit that fails before its write starts does the same.
+//  3. A commit that may have written still serves the old snapshot.
+func TestSnapshotCacheF7OnlyAWriteThatMayHaveLandedDropsIt(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		fail  error
+		ended bool
+		loads int32
+	}{
+		{name: "ended context", ended: true, loads: 1},
+		{name: "write not started", fail: fmt.Errorf("begin: %w: %w", objectgraph.ErrWriteNotStarted, context.DeadlineExceeded), loads: 1},
+		{name: "unknown outcome", fail: context.DeadlineExceeded, loads: 2},
+		{name: "conflict", fail: objectgraph.ErrConflict, loads: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wm, counted, _ := newCacheTestStore(t)
+			if _, err := wm.Snapshot(ctx); err != nil {
+				t.Fatal(err)
+			}
+			writeCtx := ctx
+			if tc.ended {
+				ended, cancel := context.WithCancel(ctx)
+				cancel()
+				writeCtx = ended
+			}
+			counted.failCommit = tc.fail
+			if err := wm.commitConditional(writeCtx, nil, objectgraph.Batch{}); err == nil {
+				t.Fatal("the commit succeeded")
+			}
+			counted.failCommit = nil
+			if _, err := wm.Snapshot(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := counted.loads.Load(); got != tc.loads {
+				t.Fatalf("scope loads = %d, want %d", got, tc.loads)
+			}
+			// The kept snapshot still takes the next write.
+			if err := wm.PutEntity(ctx, Entity{ID: "ent-f7", Kind: EntityOther, Label: "f7", CreatedAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			snap, err := wm.Snapshot(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := snap.Entities["ent-f7"]; !ok {
+				t.Fatal("the next write is missing from the snapshot")
+			}
+		})
 	}
 }

@@ -132,6 +132,34 @@ func BeatLifecycle(snap *Snapshot, beatID string) BeatLifecycleState {
 	return idx.beatLifecycleFor(canon)
 }
 
+// BeatLifecycles returns, for every newsroom beat ID in snap, what
+// BeatLifecycle returns for it, from at most one index build. A caller that
+// reads more than one beat uses this: BeatLifecycle builds the whole index on
+// each call. As there, an ID that is not in canonical form is answered by its
+// canonical entity, and is "" when snap has none.
+func BeatLifecycles(snap *Snapshot) map[string]BeatLifecycleState {
+	out := make(map[string]BeatLifecycleState)
+	if snap == nil {
+		return out
+	}
+	var idx *newsroomIndex
+	for id := range snap.Entities {
+		if !IsNewsroomBeat(id) {
+			continue
+		}
+		canon := canonicalNewsroomDeskID(id)
+		if _, ok := snap.Entities[canon]; !ok || !IsNewsroomBeat(canon) {
+			out[id] = ""
+			continue
+		}
+		if idx == nil {
+			idx = buildNewsroomIndex(snap)
+		}
+		out[id] = idx.beatLifecycleFor(canon)
+	}
+	return out
+}
+
 // beatLifecycleFor returns the precomputed lifecycle state for canon.
 func (idx *newsroomIndex) beatLifecycleFor(beatID string) BeatLifecycleState {
 	if idx == nil {

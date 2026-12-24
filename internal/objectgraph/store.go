@@ -9,6 +9,9 @@ import (
 var (
 	ErrNotFound = errors.New("objectgraph: not found")
 	ErrConflict = errors.New("objectgraph: conditional write conflict")
+	// ErrWriteNotStarted marks a conditional write that failed before anything
+	// was sent to be written, so the stored scope is as it was.
+	ErrWriteNotStarted = errors.New("objectgraph: write not started")
 )
 
 type Store interface {

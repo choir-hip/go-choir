@@ -3,8 +3,10 @@ package worldmachine
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // OutcomeView is the pure computed summary of a source-backed outcome event
@@ -194,13 +196,11 @@ func sourceMatchesForecast(fc Event, src Source) bool {
 	return hasIntersection(fc.Envelope.JoinedEntities, src.Mentions)
 }
 
+// hasIntersection compares pairwise: both lists are a handful of entity IDs,
+// and callers run it once per candidate source, so it must not allocate.
 func hasIntersection(a, b []string) bool {
-	set := make(map[string]struct{}, len(a))
-	for _, x := range a {
-		set[x] = struct{}{}
-	}
 	for _, y := range b {
-		if _, ok := set[y]; ok {
+		if slices.Contains(a, y) {
 			return true
 		}
 	}
@@ -229,30 +229,88 @@ func intersection(a, b []string) []string {
 	return out
 }
 
+// attachedSource is what a forecast check reads of one attached source.
 type attachedSource struct {
-	src     Source
-	eventID string
+	arrivedAt time.Time
+	id        string
+	eventID   string
 }
 
-func buildSourcesByEntity(snap *Snapshot) map[string][]attachedSource {
+// entitySources holds the attached sources mentioning one entity. They are
+// ordered by (arrival, ID) on the first check that reads them: most entities
+// are never asked about.
+type entitySources struct {
+	ordered bool
+	items   []attachedSource
+}
+
+// sourceIndex maps an entity ID to its attached sources. It belongs to one
+// goroutine, because a check may order a list in place.
+type sourceIndex map[string]*entitySources
+
+func buildSourcesByEntity(snap *Snapshot) sourceIndex {
 	if snap == nil || len(snap.Backings) == 0 {
 		return nil
 	}
-	byEnt := make(map[string][]attachedSource)
+	byEnt := make(sourceIndex)
 	for srcID, b := range snap.Backings {
 		src, ok := snap.Sources[srcID]
-		if !ok || len(src.Mentions) == 0 {
+		if !ok {
 			continue
 		}
-		item := attachedSource{src: src, eventID: b.EventID}
+		item := attachedSource{arrivedAt: src.ArrivedAt, id: src.ID, eventID: b.EventID}
 		for _, ent := range src.Mentions {
-			byEnt[ent] = append(byEnt[ent], item)
+			list := byEnt[ent]
+			if list == nil {
+				list = &entitySources{}
+				byEnt[ent] = list
+			}
+			list.items = append(list.items, item)
 		}
 	}
 	return byEnt
 }
 
-func checkForecastIndexed(snap *Snapshot, fc Event, sourcesByEntity map[string][]attachedSource) ForecastCheck {
+func compareAttachedSources(a, b attachedSource) int {
+	if c := a.arrivedAt.Compare(b.arrivedAt); c != 0 {
+		return c
+	}
+	return strings.Compare(a.id, b.id)
+}
+
+// firstWitness returns the earliest-arriving source, then the smallest ID, that
+// mentions ent and arrived inside fc's bounds: the bounds of
+// sourceMatchesForecast, whose entity test the index already answers.
+func (idx sourceIndex) firstWitness(fc Event, ent string) (attachedSource, bool) {
+	list := idx[ent]
+	if list == nil {
+		return attachedSource{}, false
+	}
+	if !list.ordered {
+		slices.SortFunc(list.items, compareAttachedSources)
+		list.ordered = true
+	}
+	created, span, horizon := fc.Envelope.CreatedAt, fc.Envelope.Span, fc.EffectiveHorizon()
+	i := sort.Search(len(list.items), func(i int) bool {
+		at := list.items[i].arrivedAt
+		return at.After(created) && (span.Start.IsZero() || !at.Before(span.Start))
+	})
+	if i == len(list.items) {
+		return attachedSource{}, false
+	}
+	// Every later source arrived no earlier, so if this one is past an upper
+	// bound they all are.
+	first := list.items[i]
+	if !horizon.IsZero() && first.arrivedAt.After(horizon) {
+		return attachedSource{}, false
+	}
+	if !span.End.IsZero() && first.arrivedAt.After(span.End) {
+		return attachedSource{}, false
+	}
+	return first, true
+}
+
+func checkForecastIndexed(snap *Snapshot, fc Event, sources sourceIndex) ForecastCheck {
 	forecastID := fc.Envelope.ID
 	chk := ForecastCheck{ForecastID: forecastID}
 	if supBy := supersederOf(snap, forecastID); supBy != "" {
@@ -260,26 +318,18 @@ func checkForecastIndexed(snap *Snapshot, fc Event, sourcesByEntity map[string][
 		chk.SupersededBy = supBy
 	}
 
-	var witnessSource Source
-	var witnessEventID string
+	var witness attachedSource
 	found := false
 	for _, ent := range fc.Envelope.JoinedEntities {
-		for _, cand := range sourcesByEntity[ent] {
-			if !sourceMatchesForecast(fc, cand.src) {
-				continue
-			}
-			if !found || cand.src.ArrivedAt.Before(witnessSource.ArrivedAt) ||
-				(cand.src.ArrivedAt.Equal(witnessSource.ArrivedAt) && cand.src.ID < witnessSource.ID) {
-				found = true
-				witnessSource = cand.src
-				witnessEventID = cand.eventID
-			}
+		cand, ok := sources.firstWitness(fc, ent)
+		if ok && (!found || compareAttachedSources(cand, witness) < 0) {
+			witness, found = cand, true
 		}
 	}
 	if found {
 		chk.LiveMet = true
-		chk.WitnessSourceID = witnessSource.ID
-		chk.WitnessEventID = witnessEventID
+		chk.WitnessSourceID = witness.id
+		chk.WitnessEventID = witness.eventID
 	}
 
 	if st, settled := snap.Settlements[forecastID]; settled {
@@ -717,7 +767,7 @@ func neighborhoodFiltered(snap *Snapshot, query NeighborhoodQuery, filter func(E
 	if query.Limit > 0 && len(out) > query.Limit {
 		out = out[:query.Limit]
 	}
-	var sourcesByEntity map[string][]attachedSource
+	var sourcesByEntity sourceIndex
 	builtSources := false
 	for i := range out {
 		ev := out[i].Event

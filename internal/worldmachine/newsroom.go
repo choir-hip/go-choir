@@ -983,7 +983,7 @@ type NewsroomCastDecision struct {
 type newsroomIndex struct {
 	snap                 *Snapshot
 	backingsByEvent      map[string][]string
-	sourcesByEntity      map[string][]attachedSource
+	sourcesByEntity      sourceIndex
 	validatedScores      []Event
 	scoresByForecast     map[string][]Event
 	scoresBySubject      map[string][]Event

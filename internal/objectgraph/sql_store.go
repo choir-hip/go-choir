@@ -2089,7 +2089,7 @@ func (s *SQLStore) evaluateConditions(ctx context.Context, conditions []ObjectCo
 	}
 	tx, err := s.readerDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, fmt.Errorf("objectgraph sql: begin condition tx: %w", err)
+		return nil, fmt.Errorf("objectgraph sql: begin condition tx: %w (%w)", err, ErrWriteNotStarted)
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := CheckConditions(ctx, tx, conditions); err != nil {
