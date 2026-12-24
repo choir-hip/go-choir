@@ -20,7 +20,9 @@ import (
 //	   anything but created_at, or replays to another state
 //	T2 a row later than its revision, or without a time, is excused
 //	T3 a row with an earlier time and another difference is excused
-//	T4 an op recorded without the flag retires what it spared when it was made
+//	T4 an op recorded without the flag retires what it spared when it was made,
+//	   live or on replay
+//	T5 a store rebuilt from its tape scans every source_ref row for each op
 
 // seedRowTimes writes one revision whose rows were stamped refOff and entityOff
 // from it.
@@ -101,7 +103,31 @@ func TestTextureSourceSetRetireAcceptsRowsStampedBeforeTheirRevision(t *testing.
 
 func TestTextureSourceSetRetireStillSparesOtherRowTimes(t *testing.T) {
 	withRetireKnobs(t)
-	other := func(g *TextureSourceGraphWriteSet) { g.SourceRefs[0].DisplayMode, g.SourceRefs[0].VersionID, g.SourceRefs[0].ContentHash = "expanded_ref", "", "" }
+	entity := func(g *TextureSourceGraphWriteSet) {
+		e := &g.SourceEntities[0]
+		var meta map[string]any
+		if json.Unmarshal(e.Metadata, &meta) != nil {
+			t.Fatal("entity metadata")
+		}
+		meta["note"] = "x"
+		raw, _ := json.Marshal(meta)
+		old := e.VersionID
+		normal, err := normalizeTextureSourceEntityGraphRecord(TextureSourceEntityGraphRecord{
+			CanonicalID: e.CanonicalID, LegacySourceEntityID: e.LegacySourceEntityID, Body: e.Body, Metadata: raw, CreatedAt: e.CreatedAt,
+		}, e.OwnerID, e.ComputerID, e.CreatedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*e = normal
+		for i := range g.SourceRefs {
+			if g.SourceRefs[i].SourceEntityVersionID == old {
+				g.SourceRefs[i].SourceEntityVersionID, g.SourceRefs[i].VersionID, g.SourceRefs[i].ContentHash = normal.VersionID, "", ""
+			}
+		}
+	}
+	other := func(g *TextureSourceGraphWriteSet) {
+		g.SourceRefs[0].DisplayMode, g.SourceRefs[0].VersionID, g.SourceRefs[0].ContentHash = "expanded_ref", "", ""
+	}
 	for name, tc := range map[string]struct {
 		ref, entity time.Duration
 		also        func(*TextureSourceGraphWriteSet)
@@ -109,14 +135,20 @@ func TestTextureSourceSetRetireStillSparesOtherRowTimes(t *testing.T) {
 		"later refs":                      {ref: time.Millisecond},
 		"later entities":                  {ref: -time.Second, entity: time.Millisecond},
 		"earlier with another difference": {ref: -time.Second, entity: -time.Second, also: other},
+		"earlier entity that differs":     {ref: -time.Second, entity: -time.Second, also: entity},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, start, _, _ := seedRowTimes(t, "rev-other", tc.ref, tc.entity, tc.also)
+			h, start, caller, rev := seedRowTimes(t, "rev-other", tc.ref, tc.entity, tc.also)
 			if ops, err := h.live.RetireTextureSourceSets(context.Background(), time.Now().UTC()); err != nil || ops != 0 {
 				t.Fatalf("ops = %d, err = %v, want none", ops, err)
 			}
 			if refs, _ := sourceRowCount(t, h.live, start.OwnerID, start.ComputerID); refs != 3 {
 				t.Fatalf("refs = %d, want all 3 kept", refs)
+			}
+			// Apply refuses it too when a flagged op names it.
+			appendRowTimesOp(t, h.live, start, caller, rev, true)
+			if refs, _ := sourceRowCount(t, h.live, start.OwnerID, start.ComputerID); refs != 3 {
+				t.Fatalf("refs = %d after a flagged op, want all 3 kept", refs)
 			}
 		})
 	}
@@ -126,30 +158,63 @@ func TestTextureSourceSetRetireStillSparesOtherRowTimes(t *testing.T) {
 	}
 }
 
-func TestTextureSourceSetRetireOpWithoutTheFlagKeepsItsMeaning(t *testing.T) {
-	withRetireKnobs(t)
-	ctx := context.Background()
-	h, start, caller, rev := seedRowTimes(t, "rev-old-op", -time.Second, -time.Second, nil)
+func appendRowTimesOp(t *testing.T, s *Store, start types.StartLifecycleRequest, caller types.RunRecord, rev types.Revision, earlier bool) {
+	t.Helper()
 	canonicalID, err := lifecycleCanonicalID(ogKindTexRev, start.OwnerID, start.ComputerID, rev.RevisionID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	body, err := json.Marshal(computerevent.TextureSourceSetRetireProjection{
+		Revisions:             []computerevent.TextureSourceSetRetireEntry{{RevisionCanonicalID: canonicalID, RunID: caller.RunID}},
+		AcceptEarlierRowTimes: earlier,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendProjectionOps(context.Background(), []computerevent.ProjectionOp{{Kind: computerevent.ProjectionOpTextureSourceSetRetire, Body: body}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTextureSourceSetRetireOpWithoutTheFlagKeepsItsMeaning(t *testing.T) {
+	withRetireKnobs(t)
+	h, start, caller, rev := seedRowTimes(t, "rev-old-op", -time.Second, -time.Second, nil)
 	for _, tc := range []struct {
 		earlier bool
 		refs    int
 	}{{false, 3}, {true, 0}} {
-		body, err := json.Marshal(computerevent.TextureSourceSetRetireProjection{
-			Revisions:             []computerevent.TextureSourceSetRetireEntry{{RevisionCanonicalID: canonicalID, RunID: caller.RunID}},
-			AcceptEarlierRowTimes: tc.earlier,
-		})
-		if err != nil {
+		appendRowTimesOp(t, h.live, start, caller, rev, tc.earlier)
+		replay := openProjectStore(t)
+		if err := h.appender.ReconstructInto(context.Background(), replay); err != nil {
 			t.Fatal(err)
 		}
-		if err := h.live.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{Kind: computerevent.ProjectionOpTextureSourceSetRetire, Body: body}}); err != nil {
-			t.Fatal(err)
+		for name, s := range map[string]*Store{"live": h.live, "replay": replay} {
+			if refs, _ := sourceRowCount(t, s, start.OwnerID, start.ComputerID); refs != tc.refs {
+				t.Fatalf("%s: op with earlier=%v left %d refs, want %d", name, tc.earlier, refs, tc.refs)
+			}
 		}
-		if refs, _ := sourceRowCount(t, h.live, start.OwnerID, start.ComputerID); refs != tc.refs {
-			t.Fatalf("op with earlier=%v left %d refs, want %d", tc.earlier, refs, tc.refs)
-		}
+	}
+}
+
+func TestReplayValidatesSourceRefKeysOnceBeforeItsFirstRetireOp(t *testing.T) {
+	withRetireKnobs(t)
+	h, start, caller, rev := seedRowTimes(t, "rev-replay-keys", -time.Second, -time.Second, nil)
+	appendRowTimesOp(t, h.live, start, caller, rev, false)
+	appendRowTimesOp(t, h.live, start, caller, rev, true)
+	counts := map[string]int{}
+	textureRetireScanHook = func(phase string, _ int) { counts[phase]++ }
+	t.Cleanup(func() { textureRetireScanHook = nil })
+	replay := openProjectStore(t)
+	if replay.textureSourceSetRetireDerivedKeysValidated() {
+		t.Fatal("setup: a new store is already validated")
+	}
+	if err := h.appender.ReconstructInto(context.Background(), replay); err != nil {
+		t.Fatal(err)
+	}
+	if counts["refs"] != 2 || counts["refs_legacy"] != 0 || counts["refs_legacy_unindexed"] != 0 {
+		t.Fatalf("replay reads = %v, want two indexed reads and no scan", counts)
+	}
+	if !replay.textureSourceSetRetireDerivedKeysValidated() {
+		t.Fatal("the replayed store's keys were not validated")
 	}
 }
