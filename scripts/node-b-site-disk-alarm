@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Home's check of the site host's disk (Node B reading Node A's
+# go-choir-host-disk-alarm line over the WireGuard tunnel). Runs as
+# go-choir-site-disk-alarm.service on a five-minute timer: exits 0 only when the
+# site answered a <6>host disk ok: line; a <4> WARNING or <3> ERROR (including
+# an unreadable disk), an unreachable or malformed answer, or no configured
+# URL exits 1 after printing one priority-prefixed journal line. The unit
+# therefore ENDS FAILED while the site's disk is low or the check cannot be
+# read, and the existing host alert sweep (scripts/node-b-host-alerts) mails
+# the owner once per incident, reminds every 24 h, and mails one recovery when
+# the site answers ok again. It sends no mail itself and reads no credential.
+#
+# SITE_DISK_STATUS_URL is set by nix/choir-home.nix to the site's tunnel
+# address and its status port; the script never prints it (or curl's error
+# text, which would name the address).
+#
+# Tests: scripts/test-node-b-site-disk-alarm.sh
+set -u
+
+url="${SITE_DISK_STATUS_URL:-}"
+if [ -z "$url" ]; then
+  echo "<3>SITE-DISK-ALARM: SITE_DISK_STATUS_URL is not set; the site host disk check is not configured"
+  exit 1
+fi
+
+body="$(curl -fsS --max-time 10 --max-filesize 4096 "$url" 2>/dev/null)"
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "<3>SITE-DISK-ALARM: cannot read the site host disk status (curl exit $rc)"
+  exit 1
+fi
+if [ -z "$body" ]; then
+  echo "<3>SITE-DISK-ALARM: the site host disk status returned nothing"
+  exit 1
+fi
+case "$body" in
+  *$'\n'*|*$'\r'*)
+    echo "<3>SITE-DISK-ALARM: the site host disk status returned more than one line or a carriage return"
+    exit 1 ;;
+esac
+case "$body" in
+  '<6>host disk ok:'*)
+    printf '%s\n' "$body"
+    exit 0 ;;
+  '<4>host disk WARNING:'*|'<3>host disk ERROR:'*)
+    printf '%s\n' "$body"
+    exit 1 ;;
+  *)
+    safe="$(printf '%s' "${body:0:200}" | tr -d '\000-\010\013\014\016-\037\177')"
+    echo "<3>SITE-DISK-ALARM: the site host disk status returned an unrecognized line: $safe"
+    exit 1 ;;
+esac

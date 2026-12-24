@@ -1985,8 +1985,11 @@ in
   # unset, maild answers 503 and the unit fails with a journal line at err.
   # Same host-credential pattern as go-choir-digest. Send a test mail:
   #   systemctl start go-choir-host-alerts-test.service
-  # Gap, named: go-choir-host-disk-alarm only writes journal lines and does not
-  # mail. Rollback: remove these two services and the timer.
+  # Gap, named: a home's go-choir-host-disk-alarm only writes journal lines and
+  # does not mail. A site's disk reaches this sweep through
+  # go-choir-site-disk-alarm.service failing while it is low or unreadable (the
+  # site's socket runs the same alarm script; the home reads it over the tunnel).
+  # Rollback: remove these two services and the timer.
   systemd.services.go-choir-host-alerts = {
     description = "go-choir host alerts sweep (failed units, provider payment refusal, model supply; mails the owner)";
     after = [ "go-choir-maild.service" ];
@@ -2024,6 +2027,45 @@ in
       InaccessiblePaths = hiddenSecretsExcept [ ];
       ExecStart = "${pkgs.writeShellScript "go-choir-host-alerts-test"
         (builtins.readFile ../scripts/node-b-host-alerts)} test";
+    };
+  };
+
+  # The site host disk check: reads the site's go-choir-host-disk-alarm line
+  # over the tunnel (go-choir-site-disk-status.socket on the site, port
+  # choirSite.hostDiskStatusPort) and EXITS NONZERO on a warning or error or
+  # when the answer cannot be read, so this oneshot ends failed and the host
+  # alert sweep above mails the owner once per incident, reminds every 24 h,
+  # and mails one recovery when the site answers ok again. No mail code or
+  # credential lives here; the site's own mail path stays absent.
+  # scripts/node-b-site-disk-alarm; tests: scripts/test-node-b-site-disk-alarm.sh.
+  systemd.services.go-choir-site-disk-alarm = {
+    description = "go-choir site host disk alarm (fails while the site's disk is low or its check cannot be read)";
+    after = [ "network-online.target" "wireguard-wg-choir.service" ];
+    wants = [ "network-online.target" ];
+    serviceConfig = commonServiceHardening // {
+      Type = "oneshot";
+      Nice = 10;
+      TimeoutStartSec = "30s";
+      Environment = [
+        "PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.curl ]}"
+        "SITE_DISK_STATUS_URL=http://${config.choirSeam.siteAddress}:${toString config.choirSite.hostDiskStatusPort}/disk"
+      ];
+      InaccessiblePaths = hiddenSecretsExcept [ ];
+      ExecStart = pkgs.writeShellScript "go-choir-site-disk-alarm"
+        (builtins.readFile ../scripts/node-b-site-disk-alarm);
+    };
+  };
+
+  systemd.timers.go-choir-site-disk-alarm = {
+    description = "go-choir site host disk alarm every 5 minutes";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      # Wait for the site to follow the deploy that added its socket before
+      # the first read; then every 5 minutes. A missed run is not replayed.
+      OnActiveSec = "10min";
+      OnUnitActiveSec = "5min";
+      AccuracySec = "10s";
+      Persistent = false;
     };
   };
 
