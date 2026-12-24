@@ -27,7 +27,7 @@ function rig(o: { load?: () => Promise<never>; open?: () => MesmAudioOutput | nu
   const held = new Promise<void>((r) => { release = r; });
   const out: MesmAudioOutput = { write: () => undefined, drain: () => (o.hold ? held : Promise.resolve()), pause: () => undefined, resume: () => undefined, stop: () => { log.push('stop'); release(); } };
   const player = new MesmTtsPlayer({
-    load: o.load ?? (async (v) => { voices.push(v.id); return { synth: async (s: string) => { said.push(s); return new Float32Array(480); } }; }),
+    load: o.load ?? (async (v) => { voices.push(v.id); return { synth: async (s: string) => { said.push(s); return new Float32Array(480).fill(0.3); } }; }),
     open: o.open ?? (() => out),
   });
   return { player, voices, said, log };

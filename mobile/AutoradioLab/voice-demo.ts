@@ -2,6 +2,7 @@
 // is demoed in its own voice. The unlock and the stop of a previous demo happen synchronously inside the tap turn; playback runs on
 // after the picker answers and never blocks or throws into it. Failure list: voice-demo.test.ts.
 import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, unlockWebAudio, type MesmOutcome } from './mesm-tts.ts';
+import { deckRunning } from './deck.ts';
 import { isWebDeckHost, onWebDeckStart, webDeck } from './deck-web.ts';
 import { deskHush, onDeskListenStart } from './desk-listen.ts';
 import type { Voice } from './voice-choice.ts';
@@ -64,7 +65,7 @@ export function createVoicePreviewer(deps: VoicePreviewDeps): VoicePreviewer {
 function hushRadio(): void {
   try {
     const d = webDeck();
-    if (d.snapshot().why === 'playing') {
+    if (deckRunning(d.snapshot().why)) {
       const p = d.act('pause');
       if (p && typeof (p as Promise<unknown>).catch === 'function') (p as Promise<unknown>).catch(() => undefined);
     }

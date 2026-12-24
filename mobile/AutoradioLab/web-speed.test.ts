@@ -3,7 +3,7 @@
 //  W2 the speed does not persist at app:/data/web-speed.json, an unreadable or wrong file is not 1, a failed write claims saved,
 //     a stale generation write lands after sign-out, or currentWebSpeed is not synchronous under the account generation.
 //  W3 sign-out does not wipe the file or reset the speed to 1, or the grants do not name it.
-//  W4 the browser deck does not start at the saved speed, does not pass it to speech, does not scale elapsed by speed,
+//  W4 the browser deck does not start at the saved speed, does not pass it to speech, takes elapsed from anywhere but the audio heard,
 //     does not set playbackRate on audio elements and live setSpeed, lets an audio element change pitch with speed, or does not reset to 1 on wipe.
 //  W5 radioPage prefers the stale static radioView speed on web instead of the live facts speed, or loses native rawSpeed precedence;
 //     radio-bridge facts on web do not carry currentWebSpeed.
@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { bindNative, nextGeneration, resetSeam } from './api.ts';
 import { WIPES, wipeAll, wipedPaths } from './account.ts';
-import { createWebDeck, setWebDeckForTest, type SpeechPlayer, type WebAudioElement } from './deck-web.ts';
+import { createWebDeck, estimateSpeechSeconds, setWebDeckForTest, type SpeechPlayer, type WebAudioElement } from './deck-web.ts';
 import { item, type DeckItem } from './deck.ts';
 import { EMPTY_FACTS, radioPage } from './radio-page.ts';
 import { getRadio, radioPageFacts, resetRadio } from './radio-bridge.ts';
@@ -121,18 +121,20 @@ describe('W3 sign-out wipe and grants', () => {
 function fakeSpeech() {
   const calls: { text: string; voice: string; speed?: number }[] = [];
   const setSpeeds: number[] = [];
+  let heard = { media: 0, samples: 0, words: '' };
   const log: string[] = [];
   let finish: ((o: 'ended' | 'cancelled' | 'unavailable' | 'error') => void) | undefined;
   let report = { availability: 'ready' as const, playback: 'idle' as const, message: '' };
   const player: SpeechPlayer = {
-    play(text, voice, speed) { calls.push({ text, voice, speed }); log.push('play'); report = { ...report, playback: 'playing' }; return new Promise((r) => { finish = r; }); },
+    play(text, voice, speed) { calls.push({ text, voice, speed }); heard = { media: 0, samples: 1, words: text }; log.push('play'); report = { ...report, playback: 'playing' }; return new Promise((r) => { finish = r; }); },
     pause() { log.push('pause'); report = { ...report, playback: 'paused' }; },
     resume() { log.push('resume'); report = { ...report, playback: 'playing' }; },
     stop() { log.push('stop'); report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
     setSpeed(speed) { setSpeeds.push(speed); },
     report: () => report,
+    progress: () => ({ heard: heard.samples > 0, samples: heard.samples, at: heard.samples > 0 ? Math.min(1, heard.media / estimateSpeechSeconds(heard.words)) : 0 }),
   };
-  return { player, calls, setSpeeds, log, finish: (o: 'ended' = 'ended') => { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.(o); } };
+  return { player, calls, setSpeeds, log, hear: (media: number) => { heard = { ...heard, media: heard.media + media, samples: heard.samples + 24000 }; }, finish: (o: 'ended' = 'ended') => { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.(o); } };
 }
 
 class FakeAudio implements WebAudioElement {
@@ -154,7 +156,7 @@ const speech = (id: string, text = 'One two three four five six seven eight nine
 const audio = (id: string): DeckItem => item({ id, kind: 'audio', title: id, url: `https://example.test/${id}.mp3` });
 
 describe('W4 browser deck speed', () => {
-  test('speech starts at the saved speed, scales elapsed, and live setSpeed keeps elapsed honest', async () => {
+  test('speech starts at the saved speed, and elapsed is what the player says was heard', async () => {
     const m = mem();
     expect(await saveWebSpeed(m.storage, 2)).toBe(true);
     let now = 0;
@@ -164,10 +166,13 @@ describe('W4 browser deck speed', () => {
     await deck.play(speech('s1'));
     expect(f.calls[0].speed).toBe(2);
     now += 1000;
+    expect((await deck.state()).seconds).toBe(0);                            // the clock alone moves nothing
+    f.hear(2);                                                               // the player: two media seconds of audio played
     expect((await deck.state()).seconds).toBeCloseTo(2, 2);
     deck.setSpeed(1.5);
     expect(deck.speed()).toBe(1.5);
     expect(f.setSpeeds).toContain(1.5);
+    f.hear(1.5);
     now += 1000;
     expect((await deck.state()).seconds).toBeCloseTo(3.5, 2);
     await deck.act('pause');

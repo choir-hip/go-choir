@@ -13,7 +13,7 @@
 //     persisted voice choice is loaded after a page reload before speaking.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { item, type DeckItem } from './deck.ts';
-import { createWebDeck, isWebDeckHost, setWebDeckForTest, unlockWebAudio, webDeck, type SpeechPlayer, type WebAudioElement } from './deck-web.ts';
+import { createWebDeck, estimateSpeechSeconds, isWebDeckHost, setWebDeckForTest, unlockWebAudio, webDeck, type SpeechPlayer, type WebAudioElement } from './deck-web.ts';
 import { deckPort, effectiveDeckState } from './deck-native.ts';
 import { currentVoiceId, forgetVoiceChoice, saveVoiceChoice, wipeVoiceChoice } from './voice-choice.ts';
 import { forgetWebSpeed, saveWebSpeed } from './web-speed.ts';
@@ -26,11 +26,13 @@ function fakeSpeech() {
   const calls: { text: string; voice: string; speed?: number }[] = [];
   const setSpeeds: number[] = [];
   const log: string[] = [];
+  // What has been heard, as media seconds of the text: a sample is heard as soon as play is called; `hear` moves it on.
+  let heard = { media: 0, samples: 0, words: '' };
   let finish: ((o: MesmOutcome) => void) | undefined;
   let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
   const player: SpeechPlayer = {
     play(text, voice, speed) {
-      calls.push({ text, voice, speed }); log.push('play');
+      calls.push({ text, voice, speed }); heard = { media: 0, samples: 1, words: text }; log.push('play');
       report = { ...report, playback: 'playing' };
       return new Promise<MesmOutcome>((r) => { finish = r; });
     },
@@ -39,9 +41,11 @@ function fakeSpeech() {
     stop() { log.push('stop'); report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
     setSpeed(speed) { setSpeeds.push(speed); },
     report: () => report,
+    progress: () => ({ heard: heard.samples > 0, samples: heard.samples, at: heard.samples > 0 ? Math.min(1, heard.media / estimateSpeechSeconds(heard.words)) : 0 }),
   };
   return {
     player, calls, setSpeeds, log,
+    hear: (media: number) => { heard = { ...heard, media: heard.media + media, samples: heard.samples + 24000 }; },
     finish: (o: MesmOutcome = 'ended') => { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.(o); },
   };
 }
@@ -107,6 +111,7 @@ describe('W1 speech playback', () => {
     expect(s.place.entry).toBe('s1');
     expect(s.place.digest).toMatch(/^\d+:[0-9a-f]{8}$/);
     expect(s.place.length).toBe(speech('s1').paragraphs.length);
+    f.hear(2);
     now += 2000;
     const s2 = await deck.state();
     expect(s2.seconds).toBeCloseTo(2, 1);
@@ -120,6 +125,7 @@ describe('W2 pause and resume', () => {
     const f = fakeSpeech();
     const deck = createWebDeck({ player: f.player, now: () => now });
     await deck.play(speech('s1'));
+    f.hear(1);
     now += 1000;
     const paused = await deck.act('pause');
     expect(paused.why).toBe('paused_listener');
@@ -131,6 +137,7 @@ describe('W2 pause and resume', () => {
     const resumed = await deck.act('resume');
     expect(resumed.why).toBe('playing');
     expect(f.log).toContain('resume');
+    f.hear(1);
     now += 1000;
     expect((await deck.state()).seconds).toBeCloseTo(frozen + 1, 1);
   });
@@ -353,7 +360,7 @@ describe('W8 browser audio unlock, shared context and pause races', () => {
     expect(unlockWebAudio()).toBe(true);
     expect(made).toBe(1);
     const engine = {
-      synth: (sentence: string) => sentence.startsWith('Two') ? new Promise<Float32Array>(() => undefined) : Promise.resolve(new Float32Array(240)),
+      synth: (sentence: string) => sentence.startsWith('Two') ? new Promise<Float32Array>(() => undefined) : Promise.resolve(new Float32Array(240).fill(0.3)),
     };
     const deck = createWebDeck({
       createPlayer: () => new MesmTtsPlayer({ load: async () => engine, open: () => createWebAudioOutput() }),
@@ -364,7 +371,7 @@ describe('W8 browser audio unlock, shared context and pause races', () => {
     for (let i = 0; i < 100 && (await deck.state()).item !== 'b'; i++) await new Promise((r) => setTimeout(r, 5));
     const st = await deck.state();
     expect(st.item).toBe('b');
-    expect(st.why).toBe('playing');
+    expect(st.why).toBe('starting');                                        // b's words are still being made
     expect(st.journal.find((l) => l.type === 'ended' && l.item === 'a')).toMatchObject({ end: 'finished', rendered: true });
     expect(made).toBe(1);                                                   // the second item reused the first context
     expect(closed).toBe(0);
@@ -505,7 +512,7 @@ describe('W8 browser audio unlock, shared context and pause races', () => {
     resetSharedWebAudioForTest();
     expect(unlockWebAudio()).toBe(true);
     const engine = {
-      synth: (sentence: string) => sentence.startsWith('Two') ? new Promise<Float32Array>(() => undefined) : Promise.resolve(new Float32Array(24000)),
+      synth: (sentence: string) => sentence.startsWith('Two') ? new Promise<Float32Array>(() => undefined) : Promise.resolve(new Float32Array(24000).fill(0.3)),
     };
     const deck = createWebDeck({
       createPlayer: () => new MesmTtsPlayer({ load: async () => engine, open: () => createWebAudioOutput() }),
@@ -528,14 +535,14 @@ describe('W8 browser audio unlock, shared context and pause races', () => {
     expect(started.length).toBe(1);
     // Explicit resume reschedules the remaining speech, plays to completion, and advances to b:
     const resumed = await deck.act('resume');
-    expect(resumed.why).toBe('playing');
+    expect(resumed.why).toBe('starting');                                   // the context's clock has not moved: nothing has been heard
     expect(resumed.item).toBe('a');
     expect(started.length).toBe(2);
     started[1].onended?.();
     for (let i = 0; i < 100 && (await deck.state()).item !== 'b'; i++) await new Promise((r) => setTimeout(r, 5));
     const next = await deck.state();
     expect(next.item).toBe('b');
-    expect(next.why).toBe('playing');
+    expect(next.why).toBe('starting');                                      // b's words are still being made
     await deck.act('stop');
   });
 
@@ -555,7 +562,7 @@ describe('W8 browser audio unlock, shared context and pause races', () => {
 });
 
 describe('W9 playback speed', () => {
-  test('speech starts at the saved web speed, passes it to play, scales elapsed, and live setSpeed keeps elapsed honest', async () => {
+  test('speech starts at the saved web speed, passes it to play, and elapsed is what the player says was heard', async () => {
     const m = mem();
     expect(await saveWebSpeed(m.storage, 2)).toBe(true);
     let now = 0;
@@ -565,10 +572,13 @@ describe('W9 playback speed', () => {
     await deck.play(speech('s1'));
     expect(f.calls[0]).toMatchObject({ voice: 'heart', speed: 2 });
     now += 1000;
+    expect((await deck.state()).seconds).toBe(0);                            // the clock alone moves nothing
+    f.hear(2);                                                               // the player: two media seconds of audio played
     expect((await deck.state()).seconds).toBeCloseTo(2, 2);
     deck.setSpeed(1.5);
     expect(deck.speed()).toBe(1.5);
     expect(f.setSpeeds).toContain(1.5);
+    f.hear(1.5);
     now += 1000;
     expect((await deck.state()).seconds).toBeCloseTo(3.5, 2);
     const paused = await deck.act('pause');

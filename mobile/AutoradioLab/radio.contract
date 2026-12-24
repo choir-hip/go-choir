@@ -134,7 +134,7 @@ component TransportDeck
     pips: PiPState
     radioPipToggle: action
     pipNote: string
-  derive playLabel = rp.playing ? "Pause the radio" : "Play the radio"
+  derive playLabel = (rp.playing or rp.starting) ? "Pause the radio" : "Play the radio"
   derive pipOn = pips.active or pips.pending
   view
     row align-items="center" gap=6 flex-wrap="wrap" width="100%" testId="radio-transport"
@@ -145,7 +145,7 @@ component TransportDeck
       if rp.canPlay
         button press=radioPlay testId="radio-play" appearance="none" height=48 aria-label=playLabel
           row min-height=48 padding="0px 10px" align-items="center" justify-content="center" gap=6 background-color="transparent" pointer-events="none"
-            if rp.playing
+            if rp.playing or rp.starting
               image "symbol:pause-fill" width=24 height=24 color=th.accent pointer-events="none"
               text "Pause" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent pointer-events="none"
             else

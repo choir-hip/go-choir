@@ -143,7 +143,7 @@ component BarShell
   derive onSetup = pg.top == "onboarding:setup"
   derive setupLine = ob.step == "topics" ? "Choose your topics" : (ob.step == "setup" ? "Setting up the voice…" : (ob.step == "mic" ? "Check the microphone" : (ob.step == "hearing" ? "Check that you can hear me" : (ob.step == "ready" ? "Voice is set up" : (ob.step == "writing" ? "Writing your edition…" : (ob.step == "done" ? "Your edition is ready" : "Voice setup"))))))
   // What the line above the controls shows. On the Autoradio page the now-playing line is redundant (the page is what it opens), so it is not drawn there.
-  derive lineMode = heardNow ? "listen" : (st == "heard" ? "heard" : (st == "holding" ? "holding" : (st == "revised" ? "revised" : (st == "error" ? "error" : (typing ? "aim" : (st == "playing" ? (topAddr == "radio:" ? "none" : "playing") : (st == "paused" ? (topAddr == "radio:" ? "none" : "paused") : (onSetup ? "setup" : "none"))))))))
+  derive lineMode = heardNow ? "listen" : (st == "heard" ? "heard" : (st == "holding" ? "holding" : (st == "revised" ? "revised" : (st == "error" ? "error" : (typing ? "aim" : (st == "playing" ? (topAddr == "radio:" ? "none" : "playing") : (st == "paused" ? (topAddr == "radio:" ? "none" : "paused") : (st == "starting" ? (topAddr == "radio:" ? "none" : "starting") : (onSetup ? "setup" : "none")))))))))
   derive loaded = bi.text
   derive yielded = ri.level != "play" and heardNow
   derive tint = st == "error" ? th.danger : (st == "revised" ? th.success : (st == "playing" ? th.accent2 : th.accent))
@@ -259,16 +259,18 @@ component BarShell
           text `The radio answers aloud, from ${aimTitle}. Try “Summarize this” or “Who is involved?”` testId="bar-aim" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted line-clamp=2 padding-left=4 animation=enter -exact-exit-animation=leave
         if lineMode == "setup"
           text setupLine testId="bar-setup" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg line-clamp=1 padding-left=4 animation=enter -exact-exit-animation=leave
-        if lineMode == "playing" or lineMode == "paused"
+        if lineMode == "playing" or lineMode == "paused" or lineMode == "starting"
           column gap=4 animation=enter -exact-exit-animation=leave padding="2px 4px" box-sizing="border-box" width="100%"
-            button press=openPage("radio:", "Autoradio") testId="bar-now" appearance="none" width="100%" aria-label=`${lineMode == "playing" ? "Now playing" : "Paused"}, ${loaded}. Open the Autoradio page`
+            button press=openPage("radio:", "Autoradio") testId="bar-now" appearance="none" width="100%" aria-label=`${lineMode == "playing" ? "Now playing" : (lineMode == "starting" ? "Starting" : "Paused")}, ${loaded}. Open the Autoradio page`
               row gap=8 align-items="center" width="100%" min-height=30 testId="bar-text"
                 if lineMode == "playing"
                   image "symbol:waveform" color=th.accent
                 if lineMode == "paused"
                   image "symbol:pause" color=th.accent
+                if lineMode == "starting"
+                  image "symbol:waveform" color=th.muted
                 column flex=1 min-width=0 gap=1 align-items="flex-start"
-                  text (lineMode == "playing" ? "NOW PLAYING" : "PAUSED") font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=(lineMode == "playing" ? th.accent : th.muted)
+                  text (lineMode == "playing" ? "NOW PLAYING" : (lineMode == "starting" ? "STARTING" : "PAUSED")) font-family=th.fontLabel font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=(lineMode == "playing" ? th.accent : th.muted)
                   text loaded font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1 text-align="left"
                 image "symbol:forward-chevron" color=th.muted
             box testId="bar-progress" height=3 background-color=th.rule opacity=(ri.level == "play" ? 1 : 0.4) transition=`opacity ${th.motionFastMs}ms ease`

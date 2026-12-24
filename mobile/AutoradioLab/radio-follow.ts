@@ -2,7 +2,7 @@
 // Native reports WHERE it is in the text shared code handed it (an entry id, a digest of that text, the unit's range, the seconds). Everything made from that is here, on both platforms.
 // Every function is pure: every value it reads is an argument (the deck's state, the on-air entry, the text handed to the deck, the page's block ids and texts). No module state, no cache, no clock.
 // A sentence is lit only when the ids and the digest agree; otherwise nothing is, which is the safe direction (one beat of nothing at a change of entry).
-import { NO_PLACE, type DeckPlace, type DeckState, type DeckWhy } from './deck.ts';
+import { NO_PLACE, deckRunning, type DeckPlace, type DeckState, type DeckWhy } from './deck.ts';
 import { readState } from './deck-native.ts';
 import { MAX_SENTENCE_CHARS, sentenceEnds } from './reader-parse.ts';
 
@@ -155,23 +155,23 @@ export function followOf(rawDeck: unknown, rawAir: unknown, address: string, ids
 /** The Autoradio page's sentence line and the entry's progress. Shown while the entry on air is the deck's and the deck is playing or paused (the place stands); the station's own words (no address) show too. Progress is the unit's start plus its share, over the entry's length. */
 export function nowOf(rawDeck: unknown, rawAir: unknown): { sentence: string; progress: number } {
   const ds = readState(rawDeck), air = readAir(rawAir), p = ds.place;
-  if (!owns(ds, air, ['playing', 'paused_listener', 'paused_system']) || unitOf(p, air.handedText) === '') return { sentence: '', progress: 0 };
+  if (!owns(ds, air, ['playing', 'starting', 'paused_listener', 'paused_system']) || unitOf(p, air.handedText) === '') return { sentence: '', progress: 0 };
   const share = Number.isFinite(p.seconds) && p.total > 0 ? Math.min(1, Math.max(0, p.seconds / p.total)) : 0;
   return { sentence: sayingOf(p, air.handedText)?.text ?? '', progress: Math.min(1, (p.start + share * p.length) / air.handedText.length) };
 }
 
 /** What the bar says is playing, from ONE snapshot: the deck's state and the on-air entry as `radioAir` made it (its id, title, whether it is audio and the text handed to the deck, all from one instant). It reads nothing else.
  *  The deck speaks for the entry on air only when its item IS that entry's id: any other pairing (a skip or a revision that reached one of the two first, an entry that just ended) shows no title, no progress and nothing
- *  playing on the bar's state, never one entry's title with another's place. `sounding` says the deck is audibly playing something, whatever it is: the play button says Pause then, because a tap pauses the deck
- *  (radio-runtime.ts `toggle` reads the deck's own state). Progress: audio is the seconds over its length; spoken words are the place's share of the text handed over (`nowOf`). Nothing is kept. */
-export function runOf(rawDeck: unknown, rawAir: unknown): { ready: boolean; onAir: boolean; waiting: boolean; playing: boolean; sounding: boolean; paused: boolean; title: string; progress: number } {
+ *  playing on the bar's state, never one entry's title with another's place. `sounding` says the deck is playing something or starting to, whatever it is: the play button says Pause then, because a tap pauses the deck
+ *  (radio-runtime.ts `toggle` reads the deck's own state). `starting`: the entry on air is on the deck and no sound is coming out yet (the browser deck only). Progress: audio is the seconds over its length; spoken words are the place's share of the text handed over (`nowOf`). Nothing is kept. */
+export function runOf(rawDeck: unknown, rawAir: unknown): { ready: boolean; onAir: boolean; waiting: boolean; starting: boolean; playing: boolean; sounding: boolean; paused: boolean; title: string; progress: number } {
   const ds = readState(rawDeck), air = readAir(rawAir);
   const on = air.id !== '' && ds.item === air.id;
-  const playing = on && ds.why === 'playing', paused = on && (ds.why === 'paused_listener' || ds.why === 'paused_system'), waiting = on && ds.why === 'held_session';
+  const playing = on && ds.why === 'playing', paused = on && (ds.why === 'paused_listener' || ds.why === 'paused_system'), waiting = on && ds.why === 'held_session', starting = on && ds.why === 'starting';
   let progress = 0;
   if (on && air.audio === true) progress = ds.duration > 0 && Number.isFinite(ds.seconds) ? Math.min(1, Math.max(0, ds.seconds / ds.duration)) : 0;
   else if (on) progress = nowOf(rawDeck, rawAir).progress;
-  return { ready: true, onAir: air.id !== '', waiting, playing, sounding: ds.why === 'playing', paused, title: on ? str(air.title) : '', progress };
+  return { ready: true, onAir: air.id !== '', waiting, starting, playing, sounding: deckRunning(ds.why), paused, title: on ? str(air.title) : '', progress };
 }
 
 export { NO_PLACE };

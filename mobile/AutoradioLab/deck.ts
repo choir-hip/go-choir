@@ -25,7 +25,11 @@ export type DeckItem = {
   clipRecord: string;
 };
 
-export type DeckWhy = 'playing' | 'paused_listener' | 'paused_system' | 'held_session' | 'held_engine' | 'stopped' | 'empty';
+/** `starting`: an item is on the deck and meant to play, but no sound is coming out yet (or has stopped coming out). Only the browser deck says it (deck-web.ts); the native decks never do. */
+export type DeckWhy = 'playing' | 'starting' | 'paused_listener' | 'paused_system' | 'held_session' | 'held_engine' | 'stopped' | 'empty';
+
+/** The deck is on an item and not paused: a tap pauses it, whether or not sound has begun. */
+export const deckRunning = (why: DeckWhy): boolean => why === 'playing' || why === 'starting';
 
 export type DeckEnd = 'finished' | 'skipped' | 'replaced' | 'stopped' | 'failed';
 
@@ -84,6 +88,8 @@ export type DeckPort = {
   /** True once a call found no deck package on this host: nothing will ever play. */
   absent?(): boolean;
   state(): Promise<DeckState>;
+  /** This deck's `failed` reasons for speech are words for the listener, shown on the page (the browser deck). */
+  saysWhy?: boolean;
   /** Play this item now, cutting what is playing (its end is "replaced"). */
   play(item: DeckItem): Promise<DeckState>;
   /**

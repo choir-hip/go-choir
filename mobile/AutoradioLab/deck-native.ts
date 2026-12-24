@@ -7,7 +7,7 @@ import { isWebDeckHost, webDeck, webDeckSnapshot } from './deck-web.ts';
 
 type PackageCall = (name: string, args: Record<string, unknown>, onAbsent?: () => void) => Promise<unknown>;
 
-const WHYS: readonly string[] = ['playing', 'paused_listener', 'paused_system', 'held_session', 'held_engine', 'stopped', 'empty'];
+const WHYS: readonly string[] = ['playing', 'starting', 'paused_listener', 'paused_system', 'held_session', 'held_engine', 'stopped', 'empty'];
 const obj = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);

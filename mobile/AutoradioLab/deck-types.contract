@@ -62,7 +62,7 @@ shape DeckPlace
   total: number
 
 // Why the deck is silent (or not), one word, never a set of flags: "playing", "paused_listener", "paused_system", "held_session",
-// "held_engine", "stopped", "empty".
+// "held_engine", "stopped", "empty". The browser deck (deck-web.ts, shared code, no native) also says "starting": on an item, meant to play, no sound coming out.
 shape DeckState
   why: string
   item: string
