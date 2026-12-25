@@ -1,7 +1,9 @@
 # EXACT: the reference for building Autoradio's app on Exact
 
-Pinned: `expo/exact` at commit `0aaf1c7924f8e912208c3bc02447da2c58ce5e30`
-(upstream `main`, 2026-12-09 21:37 -0800; `mobile/exact.pin`), moved on 2026-12-10 from
+Pinned: `expo/exact` at commit `69f7664971408e43c69ccf5613ce195e65bc3f61`
+(upstream `exact2-release`, 2026-12-24 22:29 -0500; `mobile/exact.pin`), moved on 2026-12-25 from
+`0aaf1c7924f8e912208c3bc02447da2c58ce5e30`: see [Pin move, 2026-12-25](#pin-move-2026-12-25-0aaf1c792-to-69f766497).
+**No iOS or Android build has been made at this pin.** The earlier pin, `0aaf1c792` (upstream `main`, 2026-12-09), moved on 2026-12-10 from
 `8552d20f9b50a013fc19d5fc9298ff149d8b2dc5` (2026-11-26, built on 2026-11-28), 2,494 commits, read only: see
 [Pin move, 2026-12-10](#pin-move-2026-12-10-8552d20f9-to-0aaf1c792). **The 2026-12-10 move is read, not built**: patch 0001 was dropped,
 0002 re-made, and the Swift and Kotlin deck adapters changed for two seam changes; until the lead's build passes, treat the pin line as a
@@ -248,6 +250,22 @@ body is unchanged and is not an authorization. See
 [exact/passkeys.md](exact/passkeys.md) for the derivation and evidence marks.
 Staging and the physical biometric/device-credential action are [unrun]; A1 is
 not complete.
+
+## Pin move, 2026-12-25 (0aaf1c792 to 69f766497)
+
+Upstream branch `exact2-release` at `69f766497`, read and tested in a scratch clone removed afterwards. Taken for Android: edge to edge
+without the three-button navigation scrim, and armv7 Hermes.
+
+- **System bars [src].** `11671d385`: on Android 15 and later `prepareEdgeToEdge` (`host/android/canvas/.../BarAppearance.kt`, called from
+  `ExactActivity`) sets `window.isNavigationBarContrastEnforced = false`; older releases use AndroidX Core 1.17's `enableEdgeToEdge`.
+  `status-bar-style` and `navigation-bar-style` take `light-content`, `dark-content` or `auto` (both exist at `0aaf1c792` too).
+  `app.contract` now sets both from the theme's scheme.
+- **armv7 [src].** `754005f955` accepts `-linux-androideabi` in `hermes-lean-sys`; `d7f43bab3a` selects local bundles by ABI. `--abis
+  arm64-v8a,armeabi-v7a` is an Exact flag. No armv7 Hermes bundle is published.
+- **Patches [run].** 0002, 0003, 0005, 0006 re-made; 0004 dropped (fixed upstream). `mobile/exact-patches/README.md`.
+- **Contract [run].** `bun exact.mjs contract build app.contract --json --errors-only` returns `[]`.
+- **Locks [src].** `androidx.core:core` is 1.17.0; our `gradle.lockfile` says 1.15.0, so an Android build needs `--write-locks` first.
+- **Not read here:** the rest of the range. Nothing was built or run on iOS or Android.
 
 ## Pin move, 2026-12-10 (8552d20f9 to 0aaf1c792)
 

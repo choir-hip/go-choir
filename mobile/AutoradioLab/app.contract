@@ -755,6 +755,8 @@ component Autoradio
     main testId="app" width="100%" height="100%" position="relative" z-index=0 overflow="clip" box-sizing="border-box"
       viewport-fit="cover" interactive-widget="resizes-content"
       background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none") color=th.fg font-family=th.fontText
+      // the system bars' icons follow the app's theme, not the phone's light or dark setting: light icons on a dark theme's paper
+      status-bar-style=(th.scheme == "dark" ? "light-content" : "dark-content") navigation-bar-style=(th.scheme == "dark" ? "light-content" : "dark-content")
       // the painted ground, once for the whole app and still: pages and the desk stand on it and paint none of their own, so a page that steps back shows no edge
       PageField()
       // elevation 0: the page stage (one page at a time, each surface owning its Gzhel horizontal axes), full bleed; it steps back when a sheet is up

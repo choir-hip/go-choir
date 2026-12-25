@@ -1,7 +1,8 @@
 diff --git a/scripts/android-manifest.mjs b/scripts/android-manifest.mjs
+index 217c492aa..80799d968 100644
 --- a/scripts/android-manifest.mjs
 +++ b/scripts/android-manifest.mjs
-@@ -545,9 +545,11 @@
+@@ -864,9 +864,11 @@ export function composeArgs(uses, appDir, bound, env) {
  export const systemWidgets = manifest => (manifest.widgets ?? []).filter(row => row.families?.some(f => f.startsWith('system')));
  
  /** The modules selected for the APK also select the classpaths its lock report resolves. An unlocked development
@@ -12,6 +13,6 @@ diff --git a/scripts/android-manifest.mjs b/scripts/android-manifest.mjs
  export function androidLibraryArgs(app, bound, uses, env, liveVideo = false) {
 -  return [...composeArgs(uses, app.dir, bound, env), ...(uses.includes('video') || liveVideo ? ['-Pvideo=1'] : []),
 +  return [...composeArgs(uses, app.dir, bound, env), ...(uses.includes('video') || app.manifest?.audio_session === 'playback' || liveVideo ? ['-Pvideo=1'] : []),
+     ...(uses.includes('photoLocation') ? ['-PphotoLocation=1'] : []),
      ...(uses.includes('videoPictureInPicture') || liveVideo ? ['-PvideoPictureInPicture=1'] : []),
      ...(systemWidgets(app.manifest).length ? ['-Pwidgets=1'] : []), `-PcarAppService=${carAppService(bound)?.name ?? ''}`];
- }

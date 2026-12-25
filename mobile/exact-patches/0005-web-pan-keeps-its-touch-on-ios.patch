@@ -1,8 +1,8 @@
 diff --git a/host/web/input-glue.js b/host/web/input-glue.js
-index bcdd987c6..cae64cf44 100644
+index dd6ac3104..a6f685e7b 100644
 --- a/host/web/input-glue.js
 +++ b/host/web/input-glue.js
-@@ -1424,6 +1424,9 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
+@@ -1438,6 +1438,9 @@ export function createInputHandlers(opts) {
          if (contact.mouse || (contact.nested && !source)) e.preventDefault();
        });
        const outside = e => {
@@ -13,7 +13,7 @@ index bcdd987c6..cae64cf44 100644
          suppressPointerClick(contact.pointer);
          if (el.hasPointerCapture(contact.pointer)) el.releasePointerCapture(contact.pointer);
 diff --git a/host/web/tests/pan-release.test.mjs b/host/web/tests/pan-release.test.mjs
-index 34481ca53..cfd8e8ce9 100644
+index 66719846c..a556d5c73 100644
 --- a/host/web/tests/pan-release.test.mjs
 +++ b/host/web/tests/pan-release.test.mjs
 @@ -169,6 +169,17 @@ check('a pan that began releases once with its velocity; a tap none; a cancel at

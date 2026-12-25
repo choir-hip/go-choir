@@ -57,6 +57,7 @@ exact_run() {
     [ -z "${ANDROID_SERIAL:-}" ] || set -- "$@" "ANDROID_SERIAL=$ANDROID_SERIAL"
     [ -z "${ANDROID_NDK_HOME:-}" ] || set -- "$@" "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
     [ -z "${ALLOW_NO_MODELS:-}" ] || set -- "$@" "ALLOW_NO_MODELS=$ALLOW_NO_MODELS"   # the one model-less escape, read again by the app's launcher
+    [ -z "${HERMES_LEAN_SYS_DIR_armv7_linux_androideabi:-}" ] || set -- "$@" "HERMES_LEAN_SYS_DIR_armv7_linux_androideabi=$HERMES_LEAN_SYS_DIR_armv7_linux_androideabi"
   fi
   [ -z "${EXACT_SIM:-}" ] || set -- "$@" "EXACT_SIM=$EXACT_SIM"            # one argument each, whatever the value holds (a simulator name has spaces)
   [ -z "$_variant" ] || set -- "$@" "EXACT_VARIANT=$_variant"

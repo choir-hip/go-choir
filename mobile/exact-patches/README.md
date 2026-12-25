@@ -1,10 +1,38 @@
 # Local patches to Exact
 
-`mobile/.exact-src` is a gitignored checkout of `expo/exact` at the pin in `mobile/exact.pin` (`0aaf1c792`, upstream `main`, 2026-12-09 21:37 -0800, since 2026-12-10). We carry **no fork**. Anything we change in it
+`mobile/.exact-src` is a gitignored checkout of `expo/exact` at the pin in `mobile/exact.pin` (`69f766497`, upstream `exact2-release`, 2026-12-24 22:29 -0500, since 2026-12-25). We carry **no fork**. Anything we change in it
 is a patch here, applied in file-name order by `scripts/setup-exact.sh` after it checks out the pin (a patch that is already applied is skipped;
 one that does not apply stops the script, so a pin move cannot silently lose it). Each patch says what it changes and why, below and in
 `docs/reference/exact/capabilities.md`; the aim is to upstream it or drop it. The numbers are kept when a patch is dropped, so 0001 is gone and
 0002 and 0003 keep their names.
+
+**2026-12-25, pin `0aaf1c792` to `69f766497` (`exact2-release`):** 0002, 0003, 0005 and 0006 are kept and re-made against the new files
+(0003 by hand: upstream added a `photoLocation` argument beside its line; the others by a three-way apply). **0004 is dropped**: upstream's
+`CanvasHost::adopt` (`host/painted/src/canvas/reader.rs`) now discards the value in both arms. **0007 is not carried**: it was made on the
+armv7 spike branch (`c96b8ed9f`), never on this one, and upstream `754005f955` does the same (`receipt_schema::is_android_target` accepts
+`-linux-android` and `-linux-androideabi` at every site it patched); `d7f43bab3a` also selects a local Android Hermes bundle by ABI. No Ibex
+release publishes an armv7 bundle: build one with `scripts/hermes-armv7-ibex2.patch` applied to Ibex, install it as `.exact-src`'s
+`host/android/PACKAGING.md` says (`scripts/hermes-android.mjs`), or name it in `HERMES_LEAN_SYS_DIR_armv7_linux_androideabi`, which
+`scripts/exact-env.sh` passes to Android builds. Checked on a scratch clone of the pin (deleted afterwards): the four patches pass
+`git apply --check`, apply and reverse in order; `app.contract` compiles; `drag-timeline-flag.test.mjs` and `pan-release.test.mjs` pass with
+the patches applied. Nothing was built for iOS or Android.
+
+## Moving the build tree from `0aaf1c792` (the lead, once)
+
+`setup-exact.sh` takes off only patches that match the files in this tree, so take the old ones off with the copies in git first
+(`OLD=239d46bdd`, the commit before this change; not run here):
+
+```sh
+for P in 0006-web-no-timeline-search-without-a-drag-timeline 0005-web-pan-keeps-its-touch-on-ios \
+         0004-android-painted-reader-match-unit 0003-media-player-for-background-playback 0002-android-package-shared-libraries; do
+  git show "$OLD:mobile/exact-patches/$P.patch" | git -C mobile/.exact-src apply -R
+done
+git -C mobile/.exact-src status --short        # empty
+```
+
+If the spike's 0007 is still applied there, take it off too: `git show c96b8ed9f:mobile/exact-patches/0007-android-armv7-hermes-bundle.patch |
+git -C mobile/.exact-src apply -R`. The pin also moves `androidx.core` to 1.17.0, so `AutoradioLab/gradle.lockfile` and
+`gradle-verification.xml` must be regenerated (`--write-locks`) and reviewed before the first Android build.
 
 **2026-12-10, pin `8552d20f9` to `0aaf1c792` (2,494 upstream commits):** 0001 dropped (upstream hides Markdown syntax on Apple now, below);
 0002 re-made (its anchors in `scripts/agent-android.mjs` and `host/android/app/build.gradle.kts` moved); 0003 unchanged; 0004 added after the
@@ -30,12 +58,9 @@ node holds the capture. `pointer.js` and its copy in `input-glue.js` have the sa
 pan; no page of ours has one, so they are not patched. A case in `host/web/tests/pan-release.test.mjs` sends that event. Record:
 `docs/problems/exact-web-window-drag-stops-on-ios-2026-12-24.md`. Not reported upstream yet; drop it when upstream has the rule.
 
-## 0004 (added 2026-12-10): match arm unit type in Android `host/painted/src/canvas/reader.rs`
+## 0004 (added 2026-12-10, dropped 2026-12-25): match arm unit type in `host/painted/src/canvas/reader.rs`
 
-Upstream `0aaf1c792` calls `self.configure(&d, fine_pointer)` (returns `bool`) in one arm of `match configured` in `CanvasHost::adopt`
-(`host/painted/src/canvas/reader.rs:68`) and `{ self.set_fine_pointer(fine_pointer); }` (returns `()`) in the `None` arm, failing
-`aarch64-linux-android` compilation of `exact-painted` with `E0308`. Wrapping the `Some(d)` call in `{ ...; }` discards the unused `bool`
-just like the `None` arm. Drop this patch on the next pin bump once upstream fixes `reader.rs`.
+`0aaf1c792` did not compile for `aarch64-linux-android` (`E0308`). Fixed upstream at `69f766497`.
 
 ## 0001 (dropped 2026-12-10): the Markdown editor hid all syntax on iOS
 

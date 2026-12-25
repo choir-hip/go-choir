@@ -1,16 +1,16 @@
 diff --git a/host/web-js/build.mjs b/host/web-js/build.mjs
-index 911af3be7..7bea1ed9b 100644
+index 724d64271..c0bfb8642 100644
 --- a/host/web-js/build.mjs
 +++ b/host/web-js/build.mjs
-@@ -728,6 +728,8 @@ vgen.write('main.js', [
+@@ -733,6 +733,8 @@ vgen.write('main.js', [
    `for (const name of __EXACT_DEFERRED_CHUNKS__) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href: new URL(name, import.meta.url).href }));`,
  ].join('\n'));
  for (const f of ['agent.js', 'boot-fonts.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'rust-host.js', 'rust-link.js', 'canvas-capture.js', 'list.js', 'list-reveal.js', 'list-slack.js', 'list-visible.js', 'list-text.js', 'served-keys.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
 +// A drag timeline is a style of the plan's own elements (rows.rs, style.rs): no hatch or module view declares one.
 +flagFalse('motion.js', [['DRAG_TIMELINES', plan.includes('--exact-drag-timeline')]]);
  vgen.bindConstants([['modules.js', 'APP_ASSETS', appAssets]]);
+ flagFalse('modules.js', unusedModuleForms(parsedPlan().program).map(name => [name, false]));
  const checkpointSource = hostSrc(resolve(here, 'page-checkpoint.js')), checkpointFaultImport = "import { checkpointFaults } from '../web/faults.js';";
- if (!checkpointSource.includes(checkpointFaultImport)) throw new Error('page-checkpoint.js no longer imports checkpointFaults');
 diff --git a/host/web-js/drag-timeline-flag.test.mjs b/host/web-js/drag-timeline-flag.test.mjs
 new file mode 100644
 index 000000000..9567f3895
@@ -56,7 +56,7 @@ index 000000000..9567f3895
 +  expect(follows(app(''))).toBe(false);
 +}, 120000);
 diff --git a/host/web-js/motion.js b/host/web-js/motion.js
-index 9ca049b17..ac4bb8c5a 100644
+index 4083bdc33..03f3742d6 100644
 --- a/host/web-js/motion.js
 +++ b/host/web-js/motion.js
 @@ -12,6 +12,10 @@ import { transformDrags } from './transform.js';
@@ -79,7 +79,7 @@ index 9ca049b17..ac4bb8c5a 100644
      }
    };
    const watchRem = () => {
-@@ -298,7 +302,7 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight
+@@ -300,7 +304,7 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight
      return true;
    };
    globalThis.exact.settleAt = () => { const t = w.m_settle(); return t < 0 ? null : t * 1000; };
@@ -88,7 +88,7 @@ index 9ca049b17..ac4bb8c5a 100644
    const prevOnRoot = globalThis.exact.onRootFontSize;
    globalThis.exact.onRootFontSize = () => {
      prevOnRoot?.();
-@@ -307,13 +311,13 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight
+@@ -309,13 +313,13 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight
    // The tree this piece arrives after is followed now, not at the next
    // commit: a scroll or view timeline's name is handed to the browser
    // (LLP 1057.003 D5), a drag timeline's consumer held where its source is.

@@ -60,7 +60,7 @@ export const DEFAULT_DARK_ID = 'rothko';
 export const DEFAULT_CHOICE = 'default';
 
 export const defaultTheme = (): Theme => ({
-  id: '', name: '', scheme: 'light', schemes: 'light,dark',
+  id: '', name: '', scheme: 'dark', schemes: 'light,dark',
   paper: '#3A070B', paper2: '#560D13', fg: '#F4ECE2', muted: '#D6BEA6', accent: '#27B2AA', accent2: '#E8C67D', success: '#35BCB4', danger: '#FF8577', onAccent: '#072221', rule: 'rgba(223,172,84,0.18)', scrim: 'rgba(26,4,6,0.88)', onScrim: '#F4ECE2',
   fontRead: 'ui-serif', fontUi: 'system-ui', fontMono: 'ui-monospace', fontHead: 'ui-serif', fontText: 'ui-serif', fontLabel: 'system-ui', fontAction: 'system-ui', scale: 'editorial',
   radiusCard: 12, radiusControl: 6, radiusPill: 6, radiusRules: 0,

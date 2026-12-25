@@ -25,7 +25,7 @@ class RuntimeManifestTest(unittest.TestCase):
     def test_exact_pin_and_android_toolchain_are_unchanged(self):
         self.assertEqual(
             (MOBILE / "exact.pin").read_text().strip(),
-            "0aaf1c7924f8e912208c3bc02447da2c58ce5e30",
+            "69f7664971408e43c69ccf5613ce195e65bc3f61",
         )
         self.assertEqual(self.manifest["ndk"], {"version": "r27d", "revision": "27.3.13750724"})
         self.assertEqual(self.manifest["api"], 34)

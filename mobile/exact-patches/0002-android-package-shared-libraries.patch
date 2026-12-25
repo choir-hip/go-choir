@@ -1,8 +1,8 @@
 diff --git a/host/android/app/build.gradle.kts b/host/android/app/build.gradle.kts
-index cd99a7cbc..b0e6115c7 100644
+index 6c8bc4d3b..028452bef 100644
 --- a/host/android/app/build.gradle.kts
 +++ b/host/android/app/build.gradle.kts
-@@ -150,6 +150,9 @@ android {
+@@ -155,6 +155,9 @@ android {
      // `agent-android.mjs` writes (`-PextensionDirs`).
      val extensionDirs = providers.gradleProperty("extensionDirs").orNull?.split(',')?.filter { it.isNotEmpty() }.orEmpty()
      extensionDirs.forEach { sourceSets["main"].kotlin.directories.add(it) }
@@ -13,7 +13,7 @@ index cd99a7cbc..b0e6115c7 100644
      // components its packages' manifest fragments declare (`-PmanifestFragment`, checked and written by
      // scripts/android-manifest.mjs, LLP 1133.030 D9, LLP 1133.026 D19 item 3; with the share target's filters on the
 diff --git a/scripts/agent-android.mjs b/scripts/agent-android.mjs
-index e645bc1b9..b52e67180 100644
+index f7949695d..6eba7fdab 100644
 --- a/scripts/agent-android.mjs
 +++ b/scripts/agent-android.mjs
 @@ -18,7 +18,7 @@ import { writeFormaNames } from './forma-names.mjs';
@@ -25,7 +25,7 @@ index e645bc1b9..b52e67180 100644
  import { createConnection } from 'node:net';
  import { homedir, tmpdir, userInfo } from 'node:os';
  import { basename, dirname, resolve } from 'node:path';
-@@ -1341,11 +1341,48 @@ export function extensionArgs(app, out, config, bound, firebase, development) {
+@@ -1348,11 +1348,48 @@ export function extensionArgs(app, out, config, bound, firebase, development) {
    const fragment = withAuthCallbacks(withAssetStatements(withAppLinks(withProtocolHandlers(withMetaData(manifestFragment(bound, { appQueries: app.manifest?.host?.android?.queries, appRemoveProviders: app.manifest?.host?.android?.removeProviders, appCallbacks: app.manifest?.host?.android?.callbacks, applicationId: androidPackageId(app.manifest ?? { app }), privacyPolicy: app.manifest?.privacy_policy ?? null }), [...configMetaData(config), ...(androidShareActivity(app.manifest?.share_target) ?? []), ...(notify ? CHANNELS_RECEIVER : [])]), app.manifest, !development), links), webCredentials), callbacks, app.manifest), fragmentFile = resolve(apkDirs(app).app, 'manifest-fragment.xml');
    rmSync(fragmentFile, { force: true });
    if (fragment) { mkdirSync(dirname(fragmentFile), { recursive: true }); writeFileSync(fragmentFile, fragment); }
