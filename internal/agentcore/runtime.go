@@ -143,6 +143,13 @@ type Runtime struct {
 	// (run id -> *runLabelAccumulator, run_labels.go): the union of the
 	// labels of everything the run read, host-side, never in the cell.
 	runLabels sync.Map
+	// frameLabelsSynced names the runs whose latest Texture frame this
+	// process has folded into the labels and flushed to the run record (and
+	// re-registered its capture-trust spot checks). A frame mark in run
+	// memory is not proof the labels persisted: the old build wrote the mark
+	// without flushing them, so the first unchanged turn in a process folds
+	// them again when this map has no entry.
+	frameLabelsSynced sync.Map
 	// wmCaptureReads holds each running run's compressed-vs-raw capture read
 	// tracker for WM4 Texture capture-compression scoring (wm_capture.go).
 	wmCaptureReads sync.Map

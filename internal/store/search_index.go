@@ -36,12 +36,51 @@ type searchIndex struct {
 	headReads atomic.Uint64
 }
 
+// searchTerm is one distinct term in a searchTermIndex: the end offset of the
+// term in the packed term string and how often it occurred.
+type searchTerm struct {
+	end   uint32
+	count uint32
+}
+
+// searchTermIndex stores a head's distinct terms packed into one string with
+// end offsets and counts, sorted by term for binary-search lookup. It holds no
+// map buckets and keeps no second copy of the lowercased head text alive.
+type searchTermIndex struct {
+	data  string
+	terms []searchTerm
+}
+
+func (x searchTermIndex) termAt(i int) string {
+	start := 0
+	if i > 0 {
+		start = int(x.terms[i-1].end)
+	}
+	return x.data[start:int(x.terms[i].end)]
+}
+
+func (x searchTermIndex) count(term string) int {
+	i := sort.Search(len(x.terms), func(i int) bool { return x.termAt(i) >= term })
+	if i < len(x.terms) && x.termAt(i) == term {
+		return int(x.terms[i].count)
+	}
+	return 0
+}
+
+func (x searchTermIndex) weightedLength(weight int) int {
+	n := 0
+	for _, t := range x.terms {
+		n += int(t.count) * weight
+	}
+	return n
+}
+
 type searchEntry struct {
 	revisionID string
 	// version is the revision's VersionNumber (the story library's
 	// summaries read it here too).
 	version int
-	terms   map[string]int
+	terms   searchTermIndex
 	length  int
 	content string
 }
@@ -88,15 +127,35 @@ func searchTokens(text string) []string {
 	return out
 }
 
-func searchTermCounts(text string) (map[string]int, int) {
+func searchTermCounts(text string) (searchTermIndex, int) {
 	tokens := searchTokens(text)
-	// Unsized: a map sized for every token occurrence, not every distinct
-	// term, kept about 2.2x the heap per cached entry (measured 2026-11-01).
-	counts := make(map[string]int)
-	for _, t := range tokens {
-		counts[t]++
+	sort.Strings(tokens)
+	// Packed sorted terms, not a map: the map's buckets were 230 MB in use on
+	// the live Paper (2026-12-25 heap profile), and only query terms are ever
+	// looked up, by binary search over the packed term string.
+	distinct, dataBytes := 0, 0
+	for i, t := range tokens {
+		if i == 0 || t != tokens[i-1] {
+			distinct++
+			dataBytes += len(t)
+		}
 	}
-	return counts, len(tokens)
+	var packed strings.Builder
+	packed.Grow(dataBytes)
+	terms := make([]searchTerm, 0, distinct)
+	for i, t := range tokens {
+		if i > 0 && t == tokens[i-1] {
+			terms[len(terms)-1].count++
+			continue
+		}
+		packed.WriteString(t)
+		terms = append(terms, searchTerm{end: uint32(packed.Len()), count: 1})
+	}
+	return searchTermIndex{data: packed.String(), terms: terms}, len(tokens)
+}
+
+func searchTermCount(terms searchTermIndex, term string) int {
+	return terms.count(term)
 }
 
 // searchEntries returns each listed document's entry, reading the heads the
@@ -185,23 +244,22 @@ func rankDocuments(query string, docs []types.Document, entries []*searchEntry, 
 		score   float64
 		inTitle bool
 	}
-	titles := make([]map[string]int, len(docs))
+	titles := make([]searchTermIndex, len(docs))
 	lengths := make([]float64, len(docs))
 	total := 0.0
 	df := make(map[string]int, len(terms))
 	for i, doc := range docs {
 		titles[i], _ = searchTermCounts(doc.Title)
-		n := 0
-		for _, c := range titles[i] {
-			n += c * searchTitleWeight
-		}
+		n := titles[i].weightedLength(searchTitleWeight)
 		if e := entries[i]; e != nil {
 			n += e.length
 		}
 		lengths[i] = float64(n)
 		total += float64(n)
 		for _, t := range terms {
-			if titles[i][t] > 0 || (entries[i] != nil && entries[i].terms[t] > 0) {
+			if count := searchTermCount(titles[i], t); count > 0 {
+				df[t]++
+			} else if entries[i] != nil && searchTermCount(entries[i].terms, t) > 0 {
 				df[t]++
 			}
 		}
@@ -215,12 +273,13 @@ func rankDocuments(query string, docs []types.Document, entries []*searchEntry, 
 	for i := range docs {
 		score, inTitle := 0.0, false
 		for _, t := range terms {
-			tf := float64(titles[i][t] * searchTitleWeight)
-			if titles[i][t] > 0 {
+			titleCount := searchTermCount(titles[i], t)
+			tf := float64(titleCount * searchTitleWeight)
+			if titleCount > 0 {
 				inTitle = true
 			}
 			if entries[i] != nil {
-				tf += float64(entries[i].terms[t])
+				tf += float64(searchTermCount(entries[i].terms, t))
 			}
 			if tf == 0 {
 				continue
@@ -327,7 +386,7 @@ func (s *Store) StoryLibraryIDF(ctx context.Context, ownerID string) (func(strin
 		}
 		df := 0
 		for _, e := range live {
-			if e.terms[term] > 0 {
+			if searchTermCount(e.terms, term) > 0 {
 				df++
 			}
 		}

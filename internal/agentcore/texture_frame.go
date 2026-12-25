@@ -63,36 +63,37 @@ func (rt *Runtime) textureFrameMarkForRun(ctx context.Context, rec *types.RunRec
 	return textureFrameMarkFromMemory(entries)
 }
 
-// textureRunRevision loads a Texture run's document and one revision of it
-// (the head when revisionID is empty), plus the head's parent.
-func (rt *Runtime) textureRunRevision(ctx context.Context, rec *types.RunRecord, revisionID string) (types.Document, types.Revision, *types.Revision, error) {
+// textureRunDocument loads a Texture run's document: the lifecycle document
+// when its agent is lifecycle-scoped, the legacy one otherwise.
+func (rt *Runtime) textureRunDocument(ctx context.Context, rec *types.RunRecord) (types.Document, error) {
 	docID := strings.TrimSpace(metadataStringValue(rec.Metadata, "doc_id"))
 	if docID == "" {
 		docID = strings.TrimSpace(rec.ChannelID)
 	}
 	if docID == "" {
-		return types.Document{}, types.Revision{}, nil, fmt.Errorf("texture frame: run %s has no document", rec.RunID)
+		return types.Document{}, fmt.Errorf("texture frame: run %s has no document", rec.RunID)
 	}
 	ownerID, computerID := strings.TrimSpace(rec.OwnerID), strings.TrimSpace(rec.ComputerID)
 	// MA3.7c: the host builds a Texture run's frame on Texture's behalf; the
 	// document and its revisions are read as their custodian, where the call
 	// carries no reader of its own.
 	ctx = withKindReader(ctx, "choir.texture_document")
-	var doc types.Document
-	var err error
 	if subject, subErr := rt.store.GetAgentByScope(ctx, ownerID, computerID, rec.AgentID); subErr == nil && subject.LifecycleVersion > 0 {
-		doc, err = rt.store.GetLifecycleDocument(ctx, ownerID, computerID, docID)
-	} else {
-		doc, err = rt.store.GetDocument(ctx, docID, ownerID)
+		return rt.store.GetLifecycleDocument(ctx, ownerID, computerID, docID)
 	}
-	if err != nil {
-		return types.Document{}, types.Revision{}, nil, err
-	}
+	return rt.store.GetDocument(ctx, docID, ownerID)
+}
+
+// textureRunRevisionFromDoc loads one revision of a run's document (the head
+// when revisionID is empty) plus that revision's parent.
+func (rt *Runtime) textureRunRevisionFromDoc(ctx context.Context, rec *types.RunRecord, doc types.Document, revisionID string) (types.Revision, *types.Revision, error) {
+	ownerID, computerID := strings.TrimSpace(rec.OwnerID), strings.TrimSpace(rec.ComputerID)
+	ctx = withKindReader(ctx, "choir.texture_document")
 	if strings.TrimSpace(revisionID) == "" {
 		revisionID = doc.CurrentRevisionID
 	}
 	if strings.TrimSpace(revisionID) == "" {
-		return types.Document{}, types.Revision{}, nil, fmt.Errorf("texture frame: document %s has no revision", docID)
+		return types.Revision{}, nil, fmt.Errorf("texture frame: document %s has no revision", doc.DocID)
 	}
 	get := func(id string) (types.Revision, error) {
 		if strings.TrimSpace(doc.TrajectoryID) != "" {
@@ -102,13 +103,27 @@ func (rt *Runtime) textureRunRevision(ctx context.Context, rec *types.RunRecord,
 	}
 	rev, err := get(revisionID)
 	if err != nil {
-		return types.Document{}, types.Revision{}, nil, err
+		return types.Revision{}, nil, err
 	}
 	var parent *types.Revision
 	if id := strings.TrimSpace(rev.ParentRevisionID); id != "" {
 		if p, perr := get(id); perr == nil {
 			parent = &p
 		}
+	}
+	return rev, parent, nil
+}
+
+// textureRunRevision loads a Texture run's document and one revision of it
+// (the head when revisionID is empty), plus the head's parent.
+func (rt *Runtime) textureRunRevision(ctx context.Context, rec *types.RunRecord, revisionID string) (types.Document, types.Revision, *types.Revision, error) {
+	doc, err := rt.textureRunDocument(ctx, rec)
+	if err != nil {
+		return types.Document{}, types.Revision{}, nil, err
+	}
+	rev, parent, err := rt.textureRunRevisionFromDoc(ctx, rec, doc, revisionID)
+	if err != nil {
+		return types.Document{}, types.Revision{}, nil, err
 	}
 	return doc, rev, parent, nil
 }
@@ -125,21 +140,64 @@ func textureRecordInputs(view []yaegikernel.InboxRecord) []texturewrite.RecordIn
 	return out
 }
 
-// currentTextureFrame is a run's frame now: the head and the records past
-// the cursor.
-func (rt *Runtime) currentTextureFrame(ctx context.Context, rec *types.RunRecord) (texturewrite.Frame, error) {
-	doc, rev, parent, err := rt.textureRunRevision(ctx, rec, "")
+// textureFrameBase is the cheap part of a frame: the head revision, its
+// parent, the aliased blocks and the records past the cursor. It is also what
+// identifies a frame (revision id and through seq), so an unchanged turn can
+// compare its mark and skip the world-model and capture-trust reads entirely.
+type textureFrameBase struct {
+	doc     types.Document
+	rev     types.Revision
+	parent  *types.Revision
+	base    texturedoc.StructuredTextureDoc
+	records cellRecords
+}
+
+// textureFrameIdentityForRun reads only what identifies the frame a run would
+// see now: the document's head revision id and the cursor's through seq. It
+// skips the revision bodies, block parsing, world-model snapshot and
+// capture-trust budget, so an unchanged turn can compare its mark cheaply.
+func (rt *Runtime) textureFrameIdentityForRun(ctx context.Context, rec *types.RunRecord) (types.Document, cellRecords, error) {
+	doc, err := rt.textureRunDocument(ctx, rec)
 	if err != nil {
-		return texturewrite.Frame{}, err
+		return types.Document{}, cellRecords{}, err
 	}
-	base, _, err := texturewrite.Base(rev)
-	if err != nil {
-		return texturewrite.Frame{}, err
+	if strings.TrimSpace(doc.CurrentRevisionID) == "" {
+		return types.Document{}, cellRecords{}, fmt.Errorf("texture frame: document %s has no revision", doc.DocID)
 	}
 	records, err := rt.loadCellRecords(ctx, rec.OwnerID, rec.ComputerID, strings.TrimSpace(rec.AgentID), "")
 	if err != nil {
-		return texturewrite.Frame{}, err
+		return types.Document{}, cellRecords{}, err
 	}
+	return doc, records, nil
+}
+
+// textureFrameBaseFrom completes a frame base from the document and records
+// the identity read already loaded.
+func (rt *Runtime) textureFrameBaseFrom(ctx context.Context, rec *types.RunRecord, doc types.Document, records cellRecords) (textureFrameBase, error) {
+	rev, parent, err := rt.textureRunRevisionFromDoc(ctx, rec, doc, "")
+	if err != nil {
+		return textureFrameBase{}, err
+	}
+	base, _, err := texturewrite.Base(rev)
+	if err != nil {
+		return textureFrameBase{}, err
+	}
+	return textureFrameBase{doc: doc, rev: rev, parent: parent, base: base, records: records}, nil
+}
+
+func (rt *Runtime) textureFrameBaseForRun(ctx context.Context, rec *types.RunRecord) (textureFrameBase, error) {
+	doc, records, err := rt.textureFrameIdentityForRun(ctx, rec)
+	if err != nil {
+		return textureFrameBase{}, err
+	}
+	return rt.textureFrameBaseFrom(ctx, rec, doc, records)
+}
+
+// buildTextureFrame renders the whole frame from its base: the document
+// blocks, records, reader request, candidate state, world-model context and
+// capture-trust budget. It runs only when a frame is actually shown.
+func (rt *Runtime) buildTextureFrame(ctx context.Context, rec *types.RunRecord, b textureFrameBase) texturewrite.Frame {
+	doc, rev, parent, base, records := b.doc, b.rev, b.parent, b.base, b.records
 	frame := texturewrite.Frame{
 		DocID: doc.DocID, RevisionID: rev.RevisionID, Blocks: texturewrite.DocBlocks(base),
 		Dropped: texturewrite.DroppedFrom(rev), Records: texturewrite.RecordsFrom(textureRecordInputs(records.view)),
@@ -175,7 +233,17 @@ func (rt *Runtime) currentTextureFrame(ctx context.Context, rec *types.RunRecord
 	if len(wmLabels) > 0 && rec != nil {
 		rt.taintRun(rec.RunID, wmLabels)
 	}
-	return frame, nil
+	return frame
+}
+
+// currentTextureFrame is a run's frame now: the head and the records past
+// the cursor.
+func (rt *Runtime) currentTextureFrame(ctx context.Context, rec *types.RunRecord) (texturewrite.Frame, error) {
+	base, err := rt.textureFrameBaseForRun(ctx, rec)
+	if err != nil {
+		return texturewrite.Frame{}, err
+	}
+	return rt.buildTextureFrame(ctx, rec, base), nil
 }
 
 // heldHeadReason is why the publish check holds the head revision of the run's
@@ -222,14 +290,38 @@ func (rt *Runtime) textureFrameInjector(rec *types.RunRecord) toolregistry.Injec
 	}
 	return func(bool) ([]json.RawMessage, error) {
 		ctx := context.Background()
-		frame, err := rt.currentTextureFrame(ctx, rec)
+		// Compare the run's last frame mark before rendering: an unchanged
+		// revision and cursor have nothing new to inject, so revision bodies,
+		// world-model context and the capture-trust budget are not recomputed
+		// every turn. The labels of the frame that was shown are persisted on
+		// the run record before the frame and its mark are written, and any
+		// mark this process has not yet reconciled (a frame shown before a
+		// restart, including one the old build never flushed labels for) has
+		// its labels folded and flushed once per process.
+		doc, records, err := rt.textureFrameIdentityForRun(ctx, rec)
 		if err != nil {
 			// A run without a readable document has no frame; the turn
 			// still runs on its prompt.
 			return nil, nil
 		}
 		mark := rt.textureFrameMarkForRun(ctx, rec)
-		if mark.ok && mark.revisionID == frame.RevisionID && mark.through == frame.ThroughSeq {
+		markMatches := mark.ok && mark.revisionID == doc.CurrentRevisionID && mark.through == records.through
+		if markMatches && rt.textureFrameLabelsSynced(rec.RunID) {
+			return nil, nil
+		}
+		base, err := rt.textureFrameBaseFrom(ctx, rec, doc, records)
+		if err != nil {
+			return nil, nil
+		}
+		frame := rt.buildTextureFrame(ctx, rec, base)
+		if _, err := rt.flushRunLabels(ctx, rec.OwnerID, rec.ComputerID, rec.RunID); err != nil {
+			return nil, fmt.Errorf("texture frame: persist the run's labels: %w", err)
+		}
+		rt.markTextureFrameLabelsSynced(rec.RunID)
+		if markMatches {
+			// The labels and spot-check requirements of a frame already
+			// shown were folded and persisted for this process; the
+			// unchanged frame is not injected again.
 			return nil, nil
 		}
 		frame.Held = rt.heldHeadReason(ctx, rec)
@@ -241,6 +333,25 @@ func (rt *Runtime) textureFrameInjector(rec *types.RunRecord) toolregistry.Injec
 			return nil, err
 		}
 		return []json.RawMessage{msg}, nil
+	}
+}
+
+// textureFrameLabelsSynced reports whether this process has already folded
+// and flushed the labels of the run's latest Texture frame.
+func (rt *Runtime) textureFrameLabelsSynced(runID string) bool {
+	if rt == nil {
+		return false
+	}
+	_, ok := rt.frameLabelsSynced.Load(strings.TrimSpace(runID))
+	return ok
+}
+
+func (rt *Runtime) markTextureFrameLabelsSynced(runID string) {
+	if rt == nil {
+		return
+	}
+	if runID = strings.TrimSpace(runID); runID != "" {
+		rt.frameLabelsSynced.Store(runID, struct{}{})
 	}
 }
 

@@ -154,10 +154,10 @@ func TestAFrameSaysWhyThePublishCheckHoldsItsVersion(t *testing.T) {
 		if turns := agentcore.TextureFrameTurnsForTest(t, core, &rec); turns != 0 {
 			t.Fatalf("an unchanged frame was shown again (%d turns)", turns)
 		}
-		// Building the frame reads the opening record's one capture; the
-		// publish check would read the cited one twice more.
-		if n := captures.reads.Load() - before; n != 1 { // H4
-			t.Fatalf("an unchanged frame read %d captures, want 1", n)
+		// Building the frame for an unchanged turn now reads no captures:
+		// the mark check runs before any frame work (H4).
+		if n := captures.reads.Load() - before; n != 0 { // H4
+			t.Fatalf("an unchanged frame read %d captures, want 0", n)
 		}
 	}
 }
