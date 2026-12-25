@@ -194,7 +194,7 @@ describe('D8, D9 purity and wiring', () => {
   test('the contracts wire the page, the menu entry and the six views', () => {
     expect(read('./app.contract')).toContain('members "./members-choirdesk.contract"');
     expect(read('./pages.contract')).toContain('ChoirDeskPage(address=address, title=title)');
-    expect(read('./launcher.contract')).toContain('PlaceRow(slug="choir-desk", name="Choir Desk", address="choir-desk:"');
+    expect(read('./launcher.contract')).toContain('KeyGlyph(slug="choir-desk", name="Choir Desk", address="choir-desk:"');
     const page = read('./choir-desk.contract');
     for (const id of ['choir-desk-tabs', 'choir-desk-overview', 'choir-desk-live', 'choir-desk-campaign', 'choir-desk-learning', 'choir-desk-architecture', 'choir-desk-docs', 'choir-desk-origin', 'choir-desk-refresh']) expect(page).toContain(id);
     for (const id of ['ChoirTab(id="live", label="Live")', 'choir-desk-live-health', 'choir-desk-live-computers-empty', 'choir-desk-live-activity-empty', 'ChoirGraphView(g=chd.pipelineGraph)']) expect(page).toContain(id);

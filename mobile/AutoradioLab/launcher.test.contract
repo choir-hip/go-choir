@@ -3,6 +3,8 @@
 //  L1 the launcher opens from the mark with the key page glyphs and Open pages, and has no Mode heading/card or menu-mode-* rows
 //     (no Manual chat, Live voice, Radio or Rooms stub).
 //  L2 less transparency is asked for, or no longer, while the menu is open: the sheet has no contour of the kind it now needs, and stretches the other kind.
+//  L3 the Choir Desk is a row of its own and not an icon (owner, 2026-12-24), or the second page of icons cannot be reached without a swipe, or the marks do not say
+//     which page is shown.
 test "L1 the launcher shows the key pages and no Mode band or stubs"
   clock data
   tap "bar-mark"
@@ -41,4 +43,19 @@ test "L2 the open menu gets the contour it needs when the person changes the tra
   clock settle
   expect tree missing "veil-launcher-layer"
   expect tree missing "veil-bar"
+  expect no failures
+
+test "L3 the Choir Desk is an icon on the second page, reached by its mark"
+  clock data
+  tap "bar-mark"
+  clock settle
+  clock data
+  expect tree has "place-choir-desk"
+  expect tree missing "launcher-desk-card"
+  expect tree has "launcher-page-1"
+  tap "launcher-page-2"
+  clock settle
+  tap "place-choir-desk"
+  clock settle
+  expect tree has "choir-desk-tabs"
   expect no failures

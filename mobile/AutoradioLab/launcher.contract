@@ -82,11 +82,29 @@ component KeyGlyph
           if slug == "podcasts"
             rect x=9 y=3 width=6 height=11 rx=3
             path d="M6 11a6 6 0 0 0 12 0M12 17.5v3.5M9 21h6"
+          if slug == "choir-desk"
+            circle cx=12 cy=5.5 r=2.2
+            circle cx=5.5 cy=17.5 r=2.2
+            circle cx=18.5 cy=17.5 r=2.2
+            path d="M10.9 7.5l-4.3 8M13.1 7.5l4.3 8M7.7 17.5h8.6"
           if slug == "settings"
             path d="M4 8h16M4 16h16"
             circle cx=9 cy=8 r=2.2
             circle cx=15 cy=16 r=2.2
         text name testId=`place-label-${slug}` aria-hidden=true font-family=th.fontLabel font-size="-exact-footnote" color=th.fg text-align="center" pointer-events="none"
+
+// Which page of the grid is shown, and the way to it by a tap, a key or a screen reader. The target is 44 by 44; the mark itself is small (N4 of the design system).
+component PageMark
+  inject
+    th: Theme
+  props
+    n: number
+    on: bool
+    turn: action
+  view
+    button press=turn(n) testId=`launcher-page-${n + 1}` role="tab" aria-selected=on aria-label=`Page ${n + 1} of 2` appearance="none" width=44 height=44
+      row width=44 height=44 align-items="center" justify-content="center" pointer-events="none"
+        box width=(on ? 18 : 7) height=4 background-color=(on ? th.accent : th.muted)
 
 component Launcher
   inject
@@ -98,6 +116,16 @@ component Launcher
     lq: string
     editLq: action
     openPage: action
+  state iconPage = 0
+  state pageWide = 0
+  action widened(w: number, h: number)
+    pageWide = w
+  action turned(x: number, y: number)
+    if pageWide > 0
+      iconPage = round(x / pageWide)
+  action turnTo(n: number)
+    // "nearest": with "start" the menu's own scroller moves sideways too, by its padding
+    scrollIntoView(`icons-${n}`, block="nearest", inline="nearest", behavior="smooth")
   view
     Layer(testId="launcher-layer")
       scroll testId="launcher-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%"
@@ -131,21 +159,28 @@ component Launcher
               text "Nothing found." testId="launcher-nohits" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted
           if lnc.hasQuery == false
             LauncherWell(testId="launcher-key-card", minHeight=0)
-              row flex-wrap="wrap" gap=0 width="100%" padding="8px 4px" box-sizing="border-box" testId="launcher-key-pages"
+              column width="100%" padding="8px 4px 0px 4px" box-sizing="border-box" testId="launcher-key-pages"
                 // nine glyphs: a row holds `cols` of them (3), so three even rows
-                KeyGlyph(slug="radio", name="Autoradio", address="radio:", cols=3)
-                KeyGlyph(slug="notebook", name="My notebook", address="notebook:", cols=3)
-                KeyGlyph(slug="paper", name="Paper", address="paper:front", cols=3)
-                KeyGlyph(slug="textures", name="Textures", address="textures:", cols=3)
-                KeyGlyph(slug="files", name="Files", address="file:/", cols=3)
-                KeyGlyph(slug="mail", name="Mail", address="mailbox:inbox", cols=3)
-                KeyGlyph(slug="imported", name="Imported documents", address="imported:", cols=3)
-                KeyGlyph(slug="podcasts", name="Shows", address="shows:", cols=3)           // the old Podcasts square: same slot, glyph and test id (place-podcasts); `podcasts:` still resolves to shows:
-                KeyGlyph(slug="settings", name="Settings", address="settings:root", cols=3)
-            // the desk, one tap from the menu on every width (owner, 2026-12-22)
-            LauncherWell(testId="launcher-desk-card", minHeight=0)
-              column width="100%" padding="6px 18px" box-sizing="border-box" gap=0
-                PlaceRow(slug="choir-desk", name="Choir Desk", address="choir-desk:", line="The campaign, the paper and the plan")
+                // the pages of the grid: the key pages, then the desks. Each holds nine at most; one more desk is one more glyph, and a tenth starts another page.
+                scroll testId="launcher-icon-pages" scroll=turned resize=widened overflow-x="auto" overflow-y="hidden" scrollbar-width="none" scroll-snap-type="x mandatory" width="100%" flex-shrink=0
+                  row width="100%" align-items="flex-start"
+                    row id="icons-0" flex-shrink=0 flex-wrap="wrap" gap=0 width="100%" scroll-snap-align="start" scroll-snap-stop="always"
+                      // nine glyphs: a row holds `cols` of them (3), so three even rows
+                      KeyGlyph(slug="radio", name="Autoradio", address="radio:", cols=3)
+                      KeyGlyph(slug="notebook", name="My notebook", address="notebook:", cols=3)
+                      KeyGlyph(slug="paper", name="Paper", address="paper:front", cols=3)
+                      KeyGlyph(slug="textures", name="Textures", address="textures:", cols=3)
+                      KeyGlyph(slug="files", name="Files", address="file:/", cols=3)
+                      KeyGlyph(slug="mail", name="Mail", address="mailbox:inbox", cols=3)
+                      KeyGlyph(slug="imported", name="Imported documents", address="imported:", cols=3)
+                      KeyGlyph(slug="podcasts", name="Shows", address="shows:", cols=3)           // the old Podcasts square: same slot, glyph and test id (place-podcasts); `podcasts:` still resolves to shows:
+                      KeyGlyph(slug="settings", name="Settings", address="settings:root", cols=3)
+                    row id="icons-1" flex-shrink=0 flex-wrap="wrap" gap=0 width="100%" scroll-snap-align="start" scroll-snap-stop="always"
+                      KeyGlyph(slug="choir-desk", name="Choir Desk", address="choir-desk:", cols=3)
+              // a mark for each page: where one is, and the way across without a swipe
+              row width="100%" justify-content="center" padding="0px 0px 4px 0px"
+                PageMark(n=0, on=(iconPage == 0), turn=turnTo)
+                PageMark(n=1, on=(iconPage == 1), turn=turnTo)
             CeramicOrnament()
             SectionHeader(label="More")
             LauncherWell(testId="launcher-more-card", minHeight=0)
