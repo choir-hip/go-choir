@@ -32,6 +32,34 @@ leave the other document, scroll position and Markdown preview intact.
 | Consolidate in [Choir Desk](choir-desk-rlm-api-v0-2026-12-22.md) | Changelog becomes Activity, Compute Monitor becomes Computers, Pulse becomes Health with separate public and operator access, and live Choir-in-Choir telemetry becomes Live. |
 | Drop | Leave out Web Lens, Calendar and Slides. Exact Textures can eventually present slides. Calendar can be written afresh in Exact if needed. |
 
+## December 25: what is left before Exact replaces the desktop
+
+Asked by the owner (relayed, 2026-12-24): Exact replaces the desktop embedded in the landing page, Autoradio joins the landing page as Autopaper has, with an easy way over to the whole Autoradio page, and passkeys work in the browser. This table replaces the dates of section 4; section 4 keeps the detail.
+
+| # | Gap | What is true now | What closes it | Waits for |
+| --- | --- | --- | --- | --- |
+| A1 | Sign in and create an account in the browser | A session made at `/` already signs `/exact/` in, for both use the same HttpOnly cookie. `/exact/` itself offers no sign-in: `account-state.ts` answers `noSignIn`. The phone's path would leave a long-lived key in `localStorage`; it must not be used on the web | The web's own begin and finish routes with cookies, behind the same screen; no key is asked for or kept. Building (lane `exact-web-signin`, red) | two reviews |
+| A2 | Sign-in with no e-mail typed | The web route needs the address; only the app's route is discoverable, and it answers a key | A cookie finish for a discoverable passkey (server, red) | A1 |
+| A3 | Safari | No tool here drives a passkey sheet in Safari | One person signs in at `choir.news/exact/` on an iPhone and a Mac with the passkey they have | A1 live; **the owner** |
+| B1 | One landing page over the Exact app | `PublicLanding.svelte` mounts the Svelte `Desktop` when it nears the view | The same place holds one same-origin frame of `/exact/` (below) | A1 |
+| B2 | Autoradio on the landing page | One paragraph and a link to the App Store | A section with the story on air and Play, which plays in that same frame | B1 |
+| C1 | `/` for a signed-in person | The Svelte desktop | The Exact app at `/`, addresses `/p/...` and `/pub/texture/...` | A1, D |
+| C2 | `/pub/texture/...` | The proxy serves the story as HTML with the Svelte shell | The same HTML with the Exact app as its script; no second template | C1 |
+| C3 | Deploy | `/exact/` is installed by hand (`scripts/deploy-exact-web`), so it can lag main | CI builds it and the deploy installs it with the commit it came from; `--rollback` stays | nothing |
+| D | What the Svelte desktop does and Exact does not | Mail approval, Texture's editorial actions, PDF, EPUB and packages in Library | Page by page, each proved before its Svelte page goes | see the survey |
+
+### The frame (B1, B2)
+
+One frame, one running app. Two copies would play over each other and write the same stored queue. The landing page stays light (350 KB compressed on 2026-12-25); the frame costs about 1.4 MB compressed and is loaded when it nears the view, or when Play is pressed. A slow phone loads it only on a press.
+
+**Going to the whole Autoradio is the frame growing to fill the window**, with the address changed to the app's own. Nothing is loaded again, so what is playing plays on, and Back shrinks it again. A reload at that address opens the app by itself.
+
+Tried on the live site, 2026-12-25 (`scripts/proofs/exact-embed-on-the-landing.mjs`; Chromium and WebKit, 1440 and 390 points wide): a press on a button of the landing page started speech in the frame, and its audio clock ran on while the frame grew from 1160 to 1440 and from 358 to 390 points. Ready after 1.5 to 4.3 s. Not tried: a press before the frame is loaded (a browser may then ask for a second one), a real iPhone, and Back.
+
+### Order
+
+A1, C3 and the survey for D at once; then B1 with B2, which a visitor sees and which leaves the signed-in desktop alone; then D; then C1 and C2 together, last, for they take the old desktop away. A change under `frontend/` restarts the Paper once, so B1 and B2 land together.
+
 ## 1. What works in Exact Web today
 
 ### 1.1 Autoradio 1 builds and boots for web **[run]**
