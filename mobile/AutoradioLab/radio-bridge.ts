@@ -360,7 +360,7 @@ function syncSeenFromSheet(state: Radio): void {
 
 async function ensureTasteLoaded(r: Radio, storage: Store | undefined): Promise<void> {
   const curSurveySeq = surveyWriteSeq();
-  const needSurvey = !r.surveyLoaded || r.surveyPicks.length === 0 || r.surveySeq !== curSurveySeq;
+  const needSurvey = !r.surveyLoaded || r.surveySeq !== curSurveySeq;
   if (r.tasteLoaded && !needSurvey) return;
   const gen = accountGeneration();
   if (!r.tasteLoaded) {
@@ -387,6 +387,7 @@ async function ensureTasteLoaded(r: Radio, storage: Store | undefined): Promise<
       r.surveyLoaded = true;
       r.surveySeq = curSurveySeq;
     } else {
+      const readSeq = surveyWriteSeq();
       try {
         const raw = new TextDecoder().decode(await storage.fs.readFile(SURVEY_FILE));
         if (radio !== r || gen !== accountGeneration()) return;
@@ -394,14 +395,14 @@ async function ensureTasteLoaded(r: Radio, storage: Store | undefined): Promise<
         const changed = picks.length !== r.surveyPicks.length || picks.some((p, i) => p.label !== r.surveyPicks[i]?.label || p.level !== r.surveyPicks[i]?.level);
         r.surveyPicks = picks;
         r.surveyLoaded = true;
-        r.surveySeq = surveyWriteSeq();
+        r.surveySeq = readSeq;
         if (changed) r.frontOrderDirty = true;
       } catch (e) {
         if (radio !== r || gen !== accountGeneration()) return;
         if (absent(e)) {
           if (r.surveyPicks.length > 0) { r.surveyPicks = []; r.frontOrderDirty = true; }
           r.surveyLoaded = true;
-          r.surveySeq = surveyWriteSeq();
+          r.surveySeq = readSeq;
         }
       }
     }

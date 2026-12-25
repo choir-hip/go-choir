@@ -111,7 +111,9 @@ export async function wipeSurvey(storage: Storage | undefined): Promise<void> {
   forgetSurvey();
   writeSeq += 1;
   if (!storage) return;
-  try { await storage.fs.rm(SURVEY_FILE); } catch (e) { try { await storage.fs.stat(SURVEY_FILE); } catch { return; } throw e; }
+  try { await storage.fs.rm(SURVEY_FILE); }
+  catch (e) { try { await storage.fs.stat(SURVEY_FILE); } catch { return; } throw e; }
+  finally { writeSeq += 1; }
 }
 
 async function isOut(env: Env): Promise<boolean> { try { return env.signedOut ? await env.signedOut() : true; } catch { return true; } }

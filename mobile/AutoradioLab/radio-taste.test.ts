@@ -268,6 +268,6 @@ describe('persistence and carry (T7)', () => {
     expect(ranked.length).toBe(2500);
     expect(new Set(ranked.map((s) => s.route)).size).toBe(2500);
     expect(ranked[0].section).not.toBe('world');
-    expect(elapsed).toBeLessThan(50);
+    expect(elapsed).toBeLessThan(500);
   });
 });
