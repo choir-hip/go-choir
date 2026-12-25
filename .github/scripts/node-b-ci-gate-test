@@ -604,6 +604,13 @@ ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_ba
 ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
 printf '{"base":"/exact/"}\n' >"$ew_bad/routes.json"
 ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted missing routes.json files"
+ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
+python3 -c 'import sys; sys.stdout.write("[" * 20000 + "]" * 20000)' >"$ew_bad/routes.json"
+status=0
+ew_err=$(ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" 2>&1) || status=$?
+[ "$status" -ne 0 ] || fail "exactweb accepted deeply nested routes.json"
+grep -Fq "Traceback" <<<"$ew_err" && fail "deeply nested routes.json emitted a traceback: $ew_err"
+grep -Fq "refused: routes.json is not valid UTF-8 JSON" <<<"$ew_err" || fail "deeply nested routes.json did not hit clean JSON refusal: $ew_err"
 # Missing .wasm.
 ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"; rm -f "$ew_bad/assets/a.wasm"
 ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted missing wasm"
@@ -749,5 +756,7 @@ grep -Fq 'if [ "$verb" = deploy ] || [ "$verb" = exactweb ]; then' <<<"$run_body
 grep -Fq '[ "$verb" = deploy ] && advance_floor "$repo" "$commit" "$checked_floor"' <<<"$run_body" || fail "advance_floor must run only for deploy"
 epoch_body=$(sed -n '/^epoch_gate() {/,/^}/p' "$gate")
 grep -F 'bash "$copy"' <<<"$epoch_body" | grep -Fq '9>&-' || fail "epoch_gate child inherits lock fd 9"
+deployed_base_body=$(sed -n '/^deployed_base() {/,/^}/p' "$gate")
+grep -F 'cat-file' <<<"$deployed_base_body" | grep -Fq '9>&-' || fail "deployed_base git call inherits lock fd 9"
 
 echo "node-b-ci-gate tests passed"

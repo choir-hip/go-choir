@@ -86,7 +86,7 @@ deployed_base() {
   local floor="$2"
   local base
   base=$(sed -n 's/.*"deployed_commit"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' "$receipt" 2>/dev/null | head -n 1)
-  if [ -n "$base" ] && git -C "$repo" cat-file -e "${base}^{commit}" 2>/dev/null; then
+  if [ -n "$base" ] && git -C "$repo" cat-file -e "${base}^{commit}" 2>/dev/null 9>&-; then
     printf '%s\n' "$base"
   else
     printf '%s\n' "$floor"
