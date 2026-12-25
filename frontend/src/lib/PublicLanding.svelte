@@ -607,7 +607,6 @@
         if (appOpen && returningToLanding) setTimeout(step, 0);
       };
       const onPop = (): void => finish();
-      const timer = setTimeout(finish, 400);
       const cleanup = (): void => {
         if (settled) return;
         settled = true;
@@ -615,6 +614,12 @@
         window.removeEventListener('popstate', onPop);
         try { fw?.removeEventListener('popstate', onPop); } catch (_err) { /* detached */ }
       };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        cleanup();
+        window.history.replaceState(window.history.state, '', '/');
+        leaveApp();
+      }, 400);
       backCleanup = cleanup;
       window.addEventListener('popstate', onPop);
       try { fw?.addEventListener('popstate', onPop); } catch (_err) { /* cross-origin or detached */ }

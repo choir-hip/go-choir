@@ -20,22 +20,20 @@ function uniqueEmail() {
 
 // ---------------------------------------------------------------
 async function openAuthOverlay(page) {
-  await page.locator('[data-desk-menu-button]').click();
-  await page.locator('[data-prompt-surface-login]').click();
+  await page.locator('[data-landing-signin]').first().click();
   await page.locator('[data-auth-overlay]').waitFor({ state: 'visible' });
 }
 
 // ---------------------------------------------------------------
-// Test: signed-out root shows public desktop, not the old placeholder
+// Test: signed-out root shows public landing page, not the old placeholder
 // ---------------------------------------------------------------
-test('signed-out root shows public desktop instead of placeholder', async ({
+test('signed-out root shows public landing page instead of placeholder', async ({
   page,
 }) => {
   // Navigate to root with no auth cookies.
   await page.goto(BASE_URL);
 
-  const desktop = page.locator('[data-desktop]');
-  await expect(desktop).toBeVisible();
+  await expect(page.locator('[data-public-landing]')).toBeVisible();
   await expect(page.locator('[data-auth-entry]')).toHaveCount(0);
 
   await openAuthOverlay(page);
@@ -170,11 +168,8 @@ test('signed-out root shows public shell without signed-in controls', async ({
 }) => {
   await page.goto(BASE_URL);
 
-  const shell = page.locator('[data-shell]');
-  await expect(shell).toBeVisible();
-
-  await page.locator('[data-desk-menu-button]').click();
-  await expect(page.locator('[data-prompt-surface-login]')).toBeVisible();
+  await expect(page.locator('[data-public-landing]')).toBeVisible();
+  await expect(page.locator('[data-landing-signin]').first()).toBeVisible();
   await expect(page.locator('[data-prompt-surface-logout]')).toHaveCount(0);
 });
 
@@ -189,7 +184,7 @@ test('signed-out prompt intent opens auth overlay without prompt-bar mutation', 
     }
   });
 
-  await page.goto(BASE_URL);
+  await page.goto(`${BASE_URL}/autopaper`);
   await page.locator('[data-desktop]').waitFor({ state: 'visible' });
   await page.locator('[data-prompt-input]').fill('Draft a public desktop proof note');
   await page.locator('[data-prompt-input]').press('ControlOrMeta+Enter');
@@ -202,8 +197,8 @@ test('signed-out prompt intent opens auth overlay without prompt-bar mutation', 
 test('signed-out Texture publish intent uses Texture-named auth intent', async ({
   page,
 }) => {
-  await page.goto(BASE_URL);
-  // The logged-out home opens Autopaper; Texture opens from its desktop icon.
+  await page.goto(`${BASE_URL}/autopaper`);
+  // The logged-out Svelte desktop opens Autopaper; Texture opens from its desktop icon.
   await page.locator('[data-desktop-icon-id="texture"]').dblclick();
   const texture = page.locator('[data-texture-editor]').first();
   await expect(texture).toBeVisible({ timeout: 15000 });
@@ -234,7 +229,7 @@ test('signed-out prompt survives registration and resumes through product prompt
       request.headers()['x-choir-client-lifecycle-stage'] === 'post-auth-prewarm';
   }, { timeout: 30000 });
 
-  await page.goto(BASE_URL);
+  await page.goto(`${BASE_URL}/autopaper`);
   await page.locator('[data-desktop]').waitFor({ state: 'visible' });
   await page.locator('[data-prompt-input]').fill(prompt);
   await page.locator('[data-prompt-input]').press('ControlOrMeta+Enter');
