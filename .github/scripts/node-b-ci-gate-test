@@ -487,7 +487,8 @@ node_file="$root/nix/node-b.nix"
 root_keys=$(sed -n '/users\.users\.root\.openssh\.authorizedKeys\.keys = \[/,/\];/p' "$node_file")
 [ -n "$root_keys" ] || fail "nix/node-b.nix: root's key list not found"
 grep -Eq 'ciDeployKey|github-actions-deploy' <<<"$root_keys" && fail "root still accepts the CI deploy key"
-[ "$(grep -c 'github-actions-deploy@go-choir' "$nix_file")" -eq 1 ] || fail "the CI key must appear once, in ciDeployKey"
+[ "$(grep -c 'github-actions-deploy@go-choir' "$nix_file")" -eq 0 ] || fail "retired CI key github-actions-deploy@go-choir must not remain in nix/choir-host.nix"
+[ "$(grep -c 'github-actions-deploy-2026-12@go-choir' "$nix_file")" -eq 1 ] || fail "the active production-env CI key must appear once, in ciDeployKey"
 
 # Step 3 also removes the floor bootstrap activation (re-review F2): no
 # commit at or above step 3 can write the marker, so a lost floor refuses.

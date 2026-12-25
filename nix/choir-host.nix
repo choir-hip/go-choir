@@ -42,12 +42,13 @@ let
   # logs in as choir-deploy with one forced command, which can only run the
   # gate as root. The gate accepts four verbs (receipt, prebuild, deploy, exactweb)
   # with typed values and runs the deploy program read from a commit on main.
-  ciDeployKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHR2N41wH+Uw3BFTbgThe4f4PGnODEcm6nVI6aPN2ugf github-actions-deploy@go-choir";
-  # The replacement deploy key (2026-12-02). Its private half exists only as
-  # the OVH_DEPLOY_SSH_KEY secret of the GitHub environment "production",
-  # which GitHub gives only to runs on main. Both keys are accepted until a
-  # deploy has succeeded with the new one; then ciDeployKey above is removed.
-  ciDeployKeyNext = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE7iua6bFECMzTk6SP6Xg+rgkqJtJQ+arx+2dlUV0MKJ github-actions-deploy-2026-12@go-choir";
+  # Active production-environment deploy key (rotated 2026-12-02; pre-2026-12
+  # key SHA256:P+Sfor/+3+OIcRgqzEqvp+OQs3s2Yr39tSu3OdImk9o retired 2026-12-25
+  # per owner sign-off after verifying 10/10 recent Node B sshd accepts used
+  # SHA256:hOaJLbmf+Cm4thk6yyr62twDphe4df75mWLsaHQdbxI). Its private half
+  # exists only as the OVH_DEPLOY_SSH_KEY secret of the GitHub environment
+  # "production", which GitHub gives only to runs on main.
+  ciDeployKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE7iua6bFECMzTk6SP6Xg+rgkqJtJQ+arx+2dlUV0MKJ github-actions-deploy-2026-12@go-choir";
   ciDeployGate = pkgs.writeShellScript "go-choir-ci-deploy-gate"
     (builtins.readFile ../scripts/node-b-ci-gate);
   ciDeployForcedCommand = pkgs.writeShellScript "go-choir-ci-deploy-forced-command" ''
@@ -163,8 +164,8 @@ in
     ciKeys = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       readOnly = true;
-      default = [ ciDeployKey ciDeployKeyNext ];
-      description = "The CI deploy key pair (public halves), for a host that lets CI's key follow too.";
+      default = [ ciDeployKey ];
+      description = "The CI deploy key (public half), for a host that lets CI's key follow too.";
     };
     isHome = lib.mkOption {
       type = lib.types.bool;
@@ -199,8 +200,8 @@ in
         description = ''
           Not a home: the public keys that may start the follow unit through the
           forced command, each as `ssh-ed25519 AAAA… comment`. No default: a
-          site says outright whose keys they are (`config.choirHost.ciKeys` is
-          the CI deploy pair). Required on a site (an assertion names it).
+          site says outright whose keys they are (`config.choirHost.ciKeys` holds
+          the active CI deploy key). Required on a site (an assertion names it).
         '';
       };
       statePath = lib.mkOption {
@@ -275,7 +276,6 @@ in
         useDefaultShell = true;
         openssh.authorizedKeys.keys = [
           ''restrict,command="${ciDeployForcedCommand}" ${ciDeployKey}''
-          ''restrict,command="${ciDeployForcedCommand}" ${ciDeployKeyNext}''
         ];
       };
       security.sudo.extraRules = [
@@ -313,7 +313,7 @@ in
         }
         {
           assertion = cfg.follow.authorizedKeys != null && cfg.follow.authorizedKeys != [ ];
-          message = "choirHost.follow.authorizedKeys is not set: a site says outright which keys may start its follow unit (config.choirHost.ciKeys is the CI pair).";
+          message = "choirHost.follow.authorizedKeys is not set: a site says outright which keys may start its follow unit (config.choirHost.ciKeys holds the active CI key).";
         }
         {
           # A second definition of the follow user (Node A's own, before it drops it) merges

@@ -249,7 +249,7 @@ check("H11 its facts are in the unit's environment", fo["env"]["CHOIR_FOLLOW_HOM
 check("H11 the follow user's sudo rules are two exact commands, no wildcard: start the unit, and the journal reader that takes no argument",
       len(sw["sudo"]) == 2 and any(c.endswith("systemctl start choir-follow-home.service") for c in sw["sudo"])
       and any(re.fullmatch(r"/nix/store/[0-9a-z]{32}-choir-follow-journal", c) for c in sw["sudo"]) and not any("*" in c for c in sw["sudo"]), sw["sudo"])
-check("H11 the follow keys carry the forced command that starts the unit", len(sw["followKeys"]) == 2 and all("choir-follow-forced-command" in k for k in sw["followKeys"]), sw["followKeys"])
+check("H11 the follow keys carry the forced command that starts the unit", len(sw["followKeys"]) == 1 and all("choir-follow-forced-command" in k for k in sw["followKeys"]), sw["followKeys"])
 home_sweep = ev(PRE + r'''
   c = b.config;
 ''' + UNITVIEW + r'''
@@ -321,8 +321,8 @@ nb_home = ev(PRE + 'in { t = b.config.services.caddy.virtualHosts."choir.news".e
 check("H4 the stand-in's route text equals the text choir-home.nix writes for Node B (comments aside)", norm(sa_home["caddyText"]) == norm(nb_home["t"]),
       f"\n--- stand-in\n{norm(sa_home['caddyText'])}\n--- node b\n{norm(nb_home['t'])}")
 check("H4 the redirect block equals too", norm(sa_home["redirText"]) == norm(nb_home["r"]), (sa_home["redirText"], nb_home["r"]))
-check("H8 the follow user and the deploy user take the same two keys, each with its own forced command",
-      len(sa_home["deployKeys"]) == 2 and all("ci-deploy-forced-command" in k for k in sa_home["deployKeys"]), sa_home["deployKeys"])
+check("H8 the follow user and the deploy user take the same active CI key, each with its own forced command",
+      len(sa_home["deployKeys"]) == 1 and all("ci-deploy-forced-command" in k for k in sa_home["deployKeys"]), sa_home["deployKeys"])
 
 sa_site = ev(stand(view=SA), "head")
 sa_site_no_svc = ev(stand(extra="choirSite.services = lib.mkForce { };\n", view=SA), "head")
@@ -335,7 +335,7 @@ check("H5 the stand-in under node-b home is a site: follow user and rule, no dep
       and sa_site_no_svc["caddyOn"] is False and "caddy" not in sa_site_no_svc["names"],
       (sa_site["sudoUsers"], sorted(set(sa_site["names"]) & set(HOME_ONLY)), sa_site["caddyVhosts"], sa_site_no_svc["caddyOn"]))
 check("H8 the follow keys carry the follow forced command, not the deploy gate's",
-      len(sa_site["followKeys"]) == 2 and all("follow-forced-command" in k and "ci-deploy" not in k for k in sa_site["followKeys"]), sa_site["followKeys"])
+      len(sa_site["followKeys"]) == 1 and all("follow-forced-command" in k and "ci-deploy" not in k for k in sa_site["followKeys"]), sa_site["followKeys"])
 
 def must_fail(label, expr, needle, root):
     r = run(expr, root)

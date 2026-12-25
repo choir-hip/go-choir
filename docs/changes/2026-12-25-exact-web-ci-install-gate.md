@@ -35,16 +35,18 @@ swaps only `exact-current`/`exact-previous` (compatible with
 `scripts/deploy-exact-web --rollback`), never advances `ci-gate-floor`, never
 touches `frontend-current`, and restarts no service.
 
-Phase 2 trust boundary (must be settled before enabling CI upload): because
+Phase 2 trust boundary (owner sign-off recorded 2026-12-25): because
 `SHELL_SHA` and `ROUTES_SHA` come from the CI caller (and are not tied to
 `DEPLOY_COMMIT`) and `/exact/` is same-origin with `/api/*`, `exactweb` trusts
 the `production`-environment CI key to publish static JS/WASM on the product
-origin. Note that the Phase 2 hold is procedural only — once Node B activates
-Phase 1, `exactweb` accepts uploads from any authorized key in
-`nix/choir-host.nix`. Before or alongside Phase 1/2 activation, the owner must
-accept this trust boundary, retire any old CI key in `nix/choir-host.nix`, and
-serialize `exact-web.yml` `main` upload concurrency so an older build cannot
-overwrite a newer one.
+origin. On 2026-12-25 the owner signed off on activating Phase 1/2 on Node B
+under that trust boundary and retiring the pre-2026-12 key
+`github-actions-deploy@go-choir` in `nix/choir-host.nix` (verified unused in
+Node B `journalctl -u sshd` across `06:28Z–08:17Z`, 10/10 deploys using
+`SHA256:hOaJLbmf+Cm4thk6yyr62twDphe4df75mWLsaHQdbxI`), leaving only
+`github-actions-deploy-2026-12@go-choir` (`production` environment) authorized.
+Phase 2 also serializes `exact-web.yml` `main` upload concurrency so an older
+build cannot overwrite a newer one.
 
 Proof: built and tested locally; both RED review seats passed (Seat 1 DeepSeek
 on `e7b4033ec` and Seat 2 Claude Sonnet 5.6 on `b914c1cee`). Not yet deployed
