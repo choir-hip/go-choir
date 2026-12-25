@@ -41,7 +41,7 @@ import { textureSource } from './content.ts';
 import { textureWriteAutomatic } from './texture-edit.ts';
 import { decodeSheet, ahead as aheadOf, type Entry, type Sheet } from './runsheet-model.ts';
 import { levelOf, clampLevel, readSurvey, recordTopics, tidyLabel, type Env as SurveyEnv } from './onboarding-survey.ts';
-import { learnedInterestsForCarry, readTaste } from './radio-taste.ts';
+import { canonicalSectionId, learnedInterestsForCarry, readTaste } from './radio-taste.ts';
 
 export const CARRY_FILE = 'app:/data/state-carry.json';
 /** The run sheet's file (radio-bridge.ts SHEET_FILE; state-carry.test.ts keeps the two equal). Only read here. */
@@ -87,7 +87,7 @@ export function boundSnapshot(s: Snapshot): Snapshot {
   const seen = new Set<string>();
   const interests: Interest[] = [];
   for (const i of s.interests) {
-    const label = cleanTitle(tidyLabel(i.label)); const k = topicKey(label);
+    const label = cleanTitle(tidyLabel(i.label)); const k = canonicalSectionId(label) || topicKey(label);
     if (k === '' || seen.has(k)) continue;
     seen.add(k); interests.push({ label, level: clampLevel(i.level) });
     if (interests.length >= LIMITS.interests) break;
@@ -144,7 +144,8 @@ export async function readSnapshot(storage: Storage | undefined, signedIn = fals
   const survey = await readSurvey(storage);
   const sheet = sheetTitles(await readText(storage, SHEET_PATH));
   const explicit = survey.origin === 'signedOut' || signedIn ? survey.picks.map((p) => ({ label: p.label, level: p.level })) : [];
-  const learned = learnedInterestsForCarry(await readTaste(storage));
+  const explicitIds = new Set(explicit.map((p) => canonicalSectionId(p.label)).filter((x) => x !== ''));
+  const learned = learnedInterestsForCarry(await readTaste(storage)).filter((p) => !explicitIds.has(canonicalSectionId(p.label)));
   return { interests: [...explicit, ...learned], queue: sheet.queue, heard: sheet.heard };
 }
 

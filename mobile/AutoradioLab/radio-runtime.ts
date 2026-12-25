@@ -112,6 +112,8 @@ export type RuntimeDeps = {
   place?: Storage;
   /** Listener and playback outcome signals forwarded to the local taste model (radio-taste.ts). */
   onListenerSignal?: (ev: { kind: 'heard' | 'skipped' | 'failed' | 'removed' | 'cleared' | 'kept'; entry: Entry; report?: AirReport }) => void;
+  /** An entry just went on air: record its pre-outcome engagement forecast. */
+  onEntryStarted?: (entry: Entry) => void;
 };
 
 const SPEAKS = new Set<Entry['kind']>(['opening', 'transition', 'story', 'answer', 'result']);
@@ -206,6 +208,7 @@ export class RadioRuntime {
       aheadChanged: () => { this.chain = this.chain.then(() => this.keepHeld()).then(() => undefined, () => undefined); },       // in the pump's chain: the answer that pumps waits for it (a native call started outside an answer is never run)
       onChange: () => this.onChange?.(),
       onListenerSignal: d.onListenerSignal,
+      onEntryStarted: d.onEntryStarted,
       fill: d.fill,
     });
     this.director.onCommand = (c) => this.command(c);

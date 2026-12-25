@@ -45,7 +45,7 @@ export type StoryMeta = {
   kind?: string;
   show?: string;
 };
-export type FeatureStat = { score: number; pos: number; neg: number; updatedAt: number };
+export type FeatureStat = { score: number; pos: number; neg: number; settled?: number; updatedAt: number };
 export type SeenEntry = { key: string; at: number; outcome: SeenOutcome };
 export type TasteState = {
   v: 1;
@@ -65,10 +65,33 @@ export type SignalEvent = {
   block?: number;
   estSeconds?: number;
   survey?: readonly SurveyPick[];
+  /** Engagement probability predicted when playback started (used to settle Brier calibration). */
+  predictedProb?: number;
+  /** True when the outcome had no pre-start forecast (e.g. recovered without one): update weights, skip calibration. */
+  skipCalibration?: boolean;
 };
 
 const VALID_OUTCOMES = new Set<SeenOutcome>(['heard', 'skipped', 'removed', 'failed']);
-const HOUSE_KEY_BY_LABEL = new Map(HOUSE.map((h) => [topicKey(h.label), topicKey(h.id)] as const));
+const HOUSE_ID_BY_KEY = new Map<string, string>();
+const HOUSE_LABEL_BY_KEY = new Map<string, string>();
+for (const h of HOUSE) {
+  HOUSE_ID_BY_KEY.set(topicKey(h.id), h.id);
+  HOUSE_ID_BY_KEY.set(topicKey(h.label), h.id);
+  HOUSE_LABEL_BY_KEY.set(topicKey(h.id), h.label);
+  HOUSE_LABEL_BY_KEY.set(topicKey(h.label), h.label);
+  HOUSE_LABEL_BY_KEY.set(h.id, h.label);
+}
+export function canonicalSectionId(raw: string): string {
+  const k = topicKey(raw);
+  if (k === '') return '';
+  return HOUSE_ID_BY_KEY.get(k) ?? k;
+}
+export function sectionDisplayLabel(raw: string): string {
+  const k = topicKey(raw);
+  if (k === '') return '';
+  return HOUSE_LABEL_BY_KEY.get(k) ?? display(raw);
+}
+const sectionNorm = canonicalSectionId;
 const SURVEY_BIAS: Record<number, number> = { 0: -4.0, 1: -0.35, 2: 0.35, 3: 1.1 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -78,11 +101,6 @@ const timeVal = (v: unknown): number => (typeof v === 'number' && Number.isFinit
 const safeKey = (raw: string): string => {
   const k = raw.trim().slice(0, 260);
   return k;
-};
-const sectionNorm = (raw: string): string => {
-  const k = topicKey(raw);
-  if (k === '') return '';
-  return HOUSE_KEY_BY_LABEL.get(k) ?? k;
 };
 
 export const freshTaste = (): TasteState => ({
@@ -104,8 +122,9 @@ function parseStatMap(raw: unknown, max: number): Record<string, FeatureStat> {
     const score = clamp(typeof v.score === 'number' ? v.score : 0, SCORE_MIN, SCORE_MAX);
     const pos = nonNegInt(v.pos);
     const neg = nonNegInt(v.neg);
+    const settled = nonNegInt(v.settled);
     const updatedAt = timeVal(v.updatedAt);
-    entries.push([clean, { score, pos, neg, updatedAt }]);
+    entries.push([clean, { score, pos, neg, ...(settled > 0 ? { settled } : {}), updatedAt }]);
   }
   if (entries.length > max) {
     entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
@@ -136,7 +155,25 @@ export function parseTaste(text: string | undefined): TasteState {
       list.sort((a, b) => b.at - a.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
       out.seen = list.slice(0, MAX_SEEN);
     }
-    out.sections = parseStatMap(o.sections, MAX_SECTIONS);
+    const rawSections = parseStatMap(o.sections, MAX_SECTIONS * 2);
+    const mergedSections: Record<string, FeatureStat> = {};
+    for (const [k, st] of Object.entries(rawSections)) {
+      const ck = canonicalSectionId(k) || k;
+      const prev = mergedSections[ck];
+      if (!prev) mergedSections[ck] = st;
+      else {
+        const settled = (prev.settled ?? 0) + (st.settled ?? 0);
+        const newest = st.updatedAt >= prev.updatedAt ? st : prev;
+        mergedSections[ck] = {
+          score: clamp(newest.score, SCORE_MIN, SCORE_MAX),
+          pos: prev.pos + st.pos,
+          neg: prev.neg + st.neg,
+          ...(settled > 0 ? { settled } : {}),
+          updatedAt: Math.max(prev.updatedAt, st.updatedAt),
+        };
+      }
+    }
+    out.sections = pruneMap(mergedSections, MAX_SECTIONS);
     out.entities = parseStatMap(o.entities, MAX_ENTITIES);
     out.kinds = parseStatMap(o.kinds, MAX_KINDS);
     out.shows = parseStatMap(o.shows, MAX_SHOWS);
@@ -281,8 +318,12 @@ function predictMetaProb(meta: StoryMeta, taste: TasteState, survey: readonly Su
 }
 
 /** Forecasted engagement probability in [0.05, 0.95] from local taste stats and onboarding survey picks. */
+export function predictMetaEngagement(meta: StoryMeta, taste: TasteState, survey: readonly SurveyPick[] = [], now = 0): number {
+  return predictMetaProb(meta, taste, survey, now).prob;
+}
+
 export function predictEngageProb(story: Story, taste: TasteState, survey: readonly SurveyPick[] = [], now = 0): number {
-  return predictMetaProb(storyMetaOf(story), taste, survey, now).prob;
+  return predictMetaEngagement(storyMetaOf(story), taste, survey, now);
 }
 
 function pruneMap(m: Record<string, FeatureStat>, max: number): Record<string, FeatureStat> {
@@ -298,10 +339,12 @@ function bumpFeature(m: Record<string, FeatureStat>, k: string, delta: number, p
   if (k === '' || delta === 0) return;
   const prev = m[k];
   const base = prev ? prev.score * decayFactor(prev.updatedAt, now) : 0;
+  const settledCount = (prev?.settled ?? 0) + (settled ? 1 : 0);
   m[k] = {
     score: clamp(base + delta, SCORE_MIN, SCORE_MAX),
-    pos: (prev?.pos ?? 0) + (settled && positive ? 1 : !settled && positive ? 1 : 0),
-    neg: (prev?.neg ?? 0) + (settled && !positive ? 1 : !settled && !positive ? 1 : 0),
+    pos: (prev?.pos ?? 0) + (positive ? 1 : 0),
+    neg: (prev?.neg ?? 0) + (positive ? 0 : 1),
+    ...(settledCount > 0 ? { settled: settledCount } : {}),
     updatedAt: Math.max(prev?.updatedAt ?? 0, timeVal(now)),
   };
 }
@@ -328,7 +371,11 @@ function signalDelta(ev: SignalEvent): { base: number; positive: boolean; seenOu
 export function recordSignal(taste: TasteState, ev: SignalEvent): TasteState {
   const key = safeKey(ev.meta.key);
   const { base, positive, seenOutcome, settled } = signalDelta(ev);
-  const pPred = settled ? predictMetaProb(ev.meta, taste, ev.survey ?? [], ev.now).prob : 0.5;
+  const pPred = settled
+    ? (ev.predictedProb !== undefined && Number.isFinite(ev.predictedProb)
+      ? clamp(ev.predictedProb, 0.05, 0.95)
+      : predictMetaProb(ev.meta, taste, ev.survey ?? [], ev.now).prob)
+    : 0.5;
   const sections = { ...taste.sections };
   const entities = { ...taste.entities };
   const kinds = { ...taste.kinds };
@@ -345,7 +392,7 @@ export function recordSignal(taste: TasteState, ev: SignalEvent): TasteState {
     if (seen.length > MAX_SEEN) seen = seen.slice(0, MAX_SEEN);
   }
 
-  if (settled) {
+  if (settled && !ev.skipCalibration) {
     const y = positive ? 1 : 0;
     calibration.total += 1;
     calibration.heard += y;
@@ -449,13 +496,13 @@ export function rankStoriesForListening(
 export function learnedInterestsForCarry(taste: TasteState): { label: string; level: number }[] {
   const out: { label: string; level: number; strength: number; key: string }[] = [];
   for (const [k, st] of Object.entries(taste.sections)) {
-    if (st.pos + st.neg < 2) continue;
+    if ((st.settled ?? 0) < 2) continue;
     let level = -1;
     if (st.score <= -1.5) level = 0;
     else if (st.score >= 1.5) level = 3;
     else if (st.score >= 0.7) level = 2;
     if (level < 0) continue;
-    const label = display(k);
+    const label = sectionDisplayLabel(k);
     if (label === '') continue;
     out.push({ label, level, strength: Math.abs(st.score), key: k });
   }

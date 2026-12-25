@@ -6,6 +6,7 @@
 // every op carries an op_id made from it); an op the sheet refuses is refused loudly (counted, a line in `refused`, a line in the log); a garbled op stops no other.
 import { audioSpec, bookOf, cutBytes, displayTitle, paperRoute, paperStory, book as bookEntry, audio as audioEntry, webPage, webURL } from './runsheet-entries.ts';
 import { apply as reduce, type Entry, type Op } from './runsheet-model.ts';
+import { NO_REPORT, type AirReport } from './runsheet-store.ts';
 import type { RadioRuntime } from './radio-runtime.ts';
 
 const bytes = (s: string): number => new TextEncoder().encode(s).length;
@@ -117,8 +118,13 @@ export const resetTurnLog = (): void => { turnLog.length = 0; sentLists.length =
 
 /** What the turn route answered (the `queue_ops` event, JSON text). The old rebase rule holds by the reducer's own rules: an op that names an entry applies only while that entry is ahead; additions
  *  always apply; `clear` and `previous` only when the sheet is still at `base_version`. */
+export type TurnOpApplied =
+  | { kind: 'skipped'; entry: Entry; report: AirReport }
+  | { kind: 'removed'; entry: Entry }
+  | { kind: 'cleared'; entry: Entry };
+
 export type TurnOpsResult = { applied: number; dropped: number; /** One plain line for each op that did not apply: which op, which entry, why. Also logged. */ refused: string[] };
-export function applyTurnOps(rt: RadioRuntime, text: string): TurnOpsResult {
+export function applyTurnOps(rt: RadioRuntime, text: string, onApplied?: (ev: TurnOpApplied) => void): TurnOpsResult {
   let json: unknown;
   try { json = JSON.parse(text); } catch { return { applied: 0, dropped: 0, refused: [] }; }
   const o = Array.isArray(json) ? { ops: json } : obj(json);
@@ -143,6 +149,7 @@ export function applyTurnOps(rt: RadioRuntime, text: string): TurnOpsResult {
     const id = typeof d.id === 'string' ? d.id : undefined;
     const op_id = turn === '' ? store.mintOpId() : `t-${turn}-${n}`.slice(0, 64);
     let op: Op | undefined;
+    let skippedAir: Entry | undefined, skippedReport: AirReport | undefined, removedEntry: Entry | undefined, clearedEntries: Entry[] | undefined;
     switch (d.op) {
       case 'play_now': case 'play_next': case 'enqueue': {
         const item = obj(d.item), e = item ? entryFromWire(item) : undefined;
@@ -152,7 +159,7 @@ export function applyTurnOps(rt: RadioRuntime, text: string): TurnOpsResult {
         op = { op_id, by: 'desk', op: 'place', at, entry: e, reason, base_version: 0 };
         break;
       }
-      case 'remove': if (!id) { refuse(named, 'it names no entry'); return; } op = { op_id, by: 'desk', op: 'remove', id, reason, base_version: 0 }; break;
+      case 'remove': if (!id) { refuse(named, 'it names no entry'); return; } removedEntry = store.entry(id); op = { op_id, by: 'desk', op: 'remove', id, reason, base_version: 0 }; break;
       case 'move': {
         const to = typeof d.to_index === 'number' ? Math.trunc(d.to_index) : undefined;
         if (!id || to === undefined) { refuse(named, 'a move needs an entry and a place'); return; }
@@ -171,19 +178,29 @@ export function applyTurnOps(rt: RadioRuntime, text: string): TurnOpsResult {
         const air = store.onAir();
         if (!air) { refuse(named, 'nothing is on air'); return; }
         if (id !== undefined && id !== air.id) { refuse(named, `it is not what is on air (${air.id})`); return; }
+        skippedAir = air;
+        skippedReport = rt.airReport();
         op = { op_id, by: 'desk', op: 'skip', id: air.id, ended: { outcome: 'skipped', at: '', last_block: 0 }, reason, base_version: 0 };
         break;
       }
       case 'previous': case 'clear': {
         const want = typeof d.base_version === 'number' ? d.base_version : base;
         if (want !== undefined && want !== store.sheet.version) { refuse(named, `the queue changed since the desk saw it (version ${want}, now ${store.sheet.version})`); return; }
+        if (d.op === 'clear') clearedEntries = store.ahead();
         op = { op_id, by: 'desk', op: d.op, base_version: store.sheet.version, reason };
         break;
       }
       default: refuse(named, 'not an op the phone knows'); return;
     }
     const r = store.applyFromDesk(op);
-    if (r.applied) applied += 1; else refuse(named, r.dropped ?? 'the run sheet refused it');
+    if (r.applied) {
+      applied += 1;
+      if (onApplied) {
+        if (skippedAir) onApplied({ kind: 'skipped', entry: store.entry(skippedAir.id) ?? skippedAir, report: skippedReport ?? NO_REPORT });
+        if (removedEntry) onApplied({ kind: 'removed', entry: removedEntry });
+        if (clearedEntries) for (const e of clearedEntries) onApplied({ kind: 'cleared', entry: e });
+      }
+    } else refuse(named, r.dropped ?? 'the run sheet refused it');
   });
   return { applied, dropped, refused };
 }

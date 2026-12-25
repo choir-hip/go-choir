@@ -196,10 +196,14 @@ export type WriterDeps = {
   mode?(): Promise<'desk' | 'listening'>;
   /** Persistent canonical seen keys (`radio-taste.ts`), merged with `toldCanonicalRoutes(sheet.entries)` in listening mode so repeats cannot return after `trimTail` or relaunch. */
   seenRoutes?(): ReadonlySet<string>;
+  /** Whether the persistent seen ledger has finished loading (false on a refused/failed read): listening mode defers automatic placement until true. */
+  seenReady?(): boolean;
   /** Local taste + survey + diversity ranker for listening mode (defaults to `rankStoriesForRadio`). */
   rankListening?(stories: Story[], now: number): Story[];
   /** Paginate Autopaper (`next_cursor` and Magazine) when unseen stories in the current pool drop below `minUnseen`. */
   moreFront?(minUnseen: number): Promise<Story[]>;
+  /** Whether pagination still has an available cursor after `moreFront` hit its per-write fetch budget (false on genuine exhaustion or fetch error). */
+  hasMoreFront?(): boolean;
 };
 /** Listening only: how many of the paper's stories one ask places, and the length each is reckoned at (a story's real length is not known before it is read; the writer asks again when about one is left). */
 export const LISTEN_BATCH = 4, LISTEN_STORY_SECONDS = 180;
@@ -300,20 +304,48 @@ export class Writer {
     this.lastId = fl.id; this.flights.push(fl); this.asks.push(cause); this.publish(true);
     const live = (): boolean => gen === this.d.generation() && stops === this.stops && this.flights.includes(fl);
     fl.task = (async () => {
-      let sig = '', fkey = '', unchanged = false, listeningDone = false;
+      let sig = '', fkey = '', unchanged = false, listeningDone = false, listeningOffline = false;
       let added = 0, received = 0, dropped = 0, firstAt: number | undefined, failure: { kind: 'cancelled' | 'empty' | 'signedOut' | 'transport' | 'other' } | undefined;
+      const currentSkipping = (): Set<string> => {
+        const s = toldCanonicalRoutes(store.sheet.entries);
+        if (this.d.seenRoutes) for (const k of this.d.seenRoutes()) { const c = canonicalRoute(k); if (c !== '') s.add(c); }
+        return s;
+      };
       try {
         const now = this.d.now();
         const skipping = cause === 'open' ? new Set<string>() : toldRoutes(store.sheet.entries);
-        const front = await this.d.front();
-        await yieldTurn('after the front list');
-        const listening = (await this.d.mode?.().catch(() => 'desk' as const)) === 'listening';                          // the front list's decoding and the candidates below are not one turn (the proof's radioWrite took 146 ms and was refused: no desk entries followed)
+        const listening = (await this.d.mode?.().catch(() => 'desk' as const)) === 'listening';                          // decide mode before fetching front so offline listening never emits a desk error
         if (listening) {
-          const currentSkipping = (): Set<string> => {
-            const s = toldCanonicalRoutes(store.sheet.entries);
-            if (this.d.seenRoutes) for (const k of this.d.seenRoutes()) { const c = canonicalRoute(k); if (c !== '') s.add(c); }
-            return s;
-          };
+          if (this.d.seenReady && !this.d.seenReady()) {
+            this.drop(fl); this.dry = false; this.reasked = false;
+            this.failures = 0; this.holdUntil = 0; this.dryAt = -1; this.notice = '';
+            this.publish(false);
+            return;
+          }
+          let front: unknown;
+          try {
+            front = await this.d.front();
+            await yieldTurn('after the front list');
+          } catch {
+            front = undefined;
+          }
+          if (front === undefined) {
+            if (this.d.offlineFill) {
+              const fill = await this.d.offlineFill();
+              if (!live()) return;
+              for (const e of fill) {
+                if (!live()) return;
+                const ck = canonicalRoute(e.source?.ref ?? '');
+                if (ck !== '' && currentSkipping().has(ck)) continue;
+                const r = store.place(e, 'end', { by: 'phone', reason: 'listening offline: a story held on this phone' });
+                if (r?.applied) { added += 1; received += 1; this.applied += 1; } else dropped += 1;
+                await yieldTurn('after placing an offline story');
+              }
+            }
+            listeningDone = true;
+            listeningOffline = true;
+            console.log(`writer: listening offline: ${added} held story/stories placed, no desk request`);
+          } else {
           const pool: Story[] = [];
           const poolSeen = new Set<string>();
           const addStories = (stories: Story[]): void => {
@@ -355,7 +387,10 @@ export class Writer {
             listeningDone = true;
             console.log(`writer: listening only: ${added} of the paper's stories placed, no desk request`);
           }
+          }
         } else {
+        const front = await this.d.front();
+        await yieldTurn('after the front list');
         let items = fromFront(front, now.getTime(), skipping);
         if (items.length === 0 && skipping.size > 0) items = fromFront(front, now.getTime());   // everything told: the desk is still asked, with the whole list
         if (items.length === 0) { failure = { kind: 'empty' }; throw new Error('no story to tell'); }
@@ -406,6 +441,14 @@ export class Writer {
       if (firstAt !== undefined) this.latency = Math.max(0.5, (firstAt - started) / 1000);
       const t = this.nowMs();
       if (listeningDone && added === 0) {
+        const morePending = !listeningOffline && this.d.hasMoreFront?.() === true;
+        if (morePending) {
+          // Cursor remains after hitting the per-write fetch budget: keep wouldAsk() true even when clock is 0 so the next write continues paginating.
+          this.drop(fl); this.dry = false; this.reasked = false;
+          this.failures = 0; this.holdUntil = 0; this.dryAt = -1; this.notice = '';
+          this.publish(false);
+          return;
+        }
         // Listening mode exhausted unseen stories cleanly: never show a desk error notice or trigger title-only offlineFill repeats.
         this.drop(fl); this.dry = true; this.reasked = false;
         this.failures = 0; this.holdUntil = 0; this.dryAt = Math.max(0, t); this.dryChecked = this.dryAt; this.notice = '';
@@ -428,7 +471,11 @@ export class Writer {
       if (added === 0 && failure && this.d.offlineFill && store.ahead().filter((e) => e.kind !== 'transition').length < 2) {
         const fill = await this.d.offlineFill();
         if (gen !== this.d.generation() || stops !== this.stops) return;                       // another account or a stop while the store was read
-        for (const e of fill) store.place(e, 'end', { by: 'phone', reason: 'the desk could not be reached: a story held on this phone' });
+        for (const e of fill) {
+          const ck = canonicalRoute(e.source?.ref ?? '');
+          if (ck !== '' && currentSkipping().has(ck)) continue;
+          store.place(e, 'end', { by: 'phone', reason: 'the desk could not be reached: a story held on this phone' });
+        }
       }
     })();
   }

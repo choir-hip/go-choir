@@ -12,15 +12,18 @@ import {
   SCORE_MAX,
   SCORE_MIN,
   TASTE_FILE,
+  canonicalSectionId,
   freshTaste,
   learnedInterestsForCarry,
   markSeenOnly,
   parseTaste,
   predictEngageProb,
+  predictMetaEngagement,
   rankStoriesForListening,
   readTaste,
   readTasteStrict,
   recordSignal,
+  sectionDisplayLabel,
   seenRouteSet,
   storyMetaOf,
   wipeTaste,
@@ -269,5 +272,52 @@ describe('persistence and carry (T7)', () => {
     expect(new Set(ranked.map((s) => s.route)).size).toBe(2500);
     expect(ranked[0].section).not.toBe('world');
     expect(elapsed).toBeLessThan(500);
+  });
+
+  test('T10 canonicalSectionId/settled gating prevent contradictory carry; predictedProb and skipCalibration govern Brier settlement', async () => {
+    const { boundSnapshot, buildStateCarryText } = await import('./state-carry.ts');
+    expect(canonicalSectionId('tech_ai')).toBe('tech_ai');
+    expect(canonicalSectionId('Technology')).toBe('tech_ai');
+    expect(sectionDisplayLabel('tech_ai')).toBe('Technology');
+    expect(sectionDisplayLabel('techai')).toBe('Technology');
+
+    // Two unsettled queues on tech_ai must NOT emit any learned notebook preference.
+    let queued = freshTaste();
+    queued = recordSignal(queued, { kind: 'queued', meta: { key: 'p/t1', section: 'tech_ai' }, now: NOW });
+    queued = recordSignal(queued, { kind: 'queued', meta: { key: 'p/t2', section: 'tech_ai' }, now: NOW });
+    expect(queued.calibration.total).toBe(0);
+    expect(learnedInterestsForCarry(queued)).toEqual([]);
+
+    // Legacy 'techai' key normalizes to 'tech_ai' on parseTaste.
+    const legacyParsed = parseTaste(JSON.stringify({
+      v: 1, seen: [], entities: {}, kinds: {}, shows: {},
+      sections: { techai: { score: 2.2, pos: 2, neg: 0, settled: 2, updatedAt: NOW } },
+      calibration: { total: 2, heard: 2, brierSum: 0.5 },
+    }));
+    expect(legacyParsed.sections.tech_ai).toBeDefined();
+    expect(legacyParsed.sections.techai).toBeUndefined();
+    expect(learnedInterestsForCarry(legacyParsed)).toEqual([{ label: 'Technology', level: 3 }]);
+
+    // Explicit Technology: skip wins over learned Technology (no Techai: deep contradiction).
+    const snap = boundSnapshot({
+      interests: [{ label: 'Technology', level: 0 }, ...learnedInterestsForCarry(legacyParsed)],
+      queue: [],
+      heard: [],
+    });
+    expect(buildStateCarryText(snap)).toBe('## Interests & intensity\n- Technology: skip\n');
+
+    // predictedProb settles the original pre-start forecast (0.5 -> Brier 0.25), not the drifted score.
+    let drifted = freshTaste();
+    drifted = recordSignal(drifted, { kind: 'queued', meta: { key: 'p/w2', section: 'world' }, now: NOW });
+    expect(predictMetaEngagement({ key: 'p/w1', section: 'world' }, drifted, [], NOW)).toBeGreaterThan(0.7);
+    const settled = recordSignal(drifted, { kind: 'heard', meta: { key: 'p/w1', section: 'world' }, now: NOW, predictedProb: 0.5 });
+    expect(settled.calibration.total).toBe(1);
+    expect(settled.calibration.brierSum).toBeCloseTo(0.25, 6);
+
+    // skipCalibration keeps calibration untouched while still recording weight & seen.
+    const noCal = recordSignal(freshTaste(), { kind: 'heard', meta: { key: 'p/w3', section: 'world' }, now: NOW, skipCalibration: true });
+    expect(noCal.calibration.total).toBe(0);
+    expect(seenRouteSet(noCal).has('p/w3')).toBe(true);
+    expect(noCal.sections.world.settled).toBe(1);
   });
 });

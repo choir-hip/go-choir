@@ -97,6 +97,8 @@ export type Hooks = {
   /** The writer wants to know the time ahead may be short. */
   aheadChanged?: () => void;
   onChange?: () => void;
+  /** An entry just went on air (`onCommand({ kind: 'start', ... })`): record its pre-outcome engagement forecast. */
+  onEntryStarted?: (entry: Entry) => void;
   /** An entry ended (heard or skipped): the host writes ahead. */
   onEntryEnded?: (e: Entry, played: boolean) => void;
   /** Listener and playback outcome signals for the local taste model (radio-taste.ts). */
@@ -402,6 +404,7 @@ export class Director {
       const press = this.pressPending;
       this.generation += 1;
       this.onCommand({ kind: 'start', entry: air, press });
+      this.hooks.onEntryStarted?.(air);
       return;
     }
     if (this.playingId !== undefined) {          // what was on air was skipped, cut or taken off: its sound stops
