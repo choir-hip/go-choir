@@ -774,7 +774,7 @@ describe('S10-S12 address-scoped window resources and desk-only background lists
     expect(reader).toContain('mutation rack as shape ReaderAck refreshes tlist, rdoc, rdocs');
     const files = read('./members-files.contract');
     expect(files).toContain('derive fileBgAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and a.startsWith("file:") and a.endsWith("/") == false).slice(0, 15) : []');
-    expect(files).toContain('resource fvInfos = fileWindowInfo(a, acs.state) for a in fileBgAddrs as shape FileInfo');
+    expect(files).toContain('resource fvInfos = fileWindowInfo(a, acs.state, fvReload) for a in fileBgAddrs as shape FileInfo');
     expect(files).toContain('mutation fsM as shape FileListing refreshes fsList, fvInfo, fvInfos');
     const mail = read('./members-mail.contract');
     expect(mail).toContain('derive mailBgAddrs = deskOn ? deskOpenAddrs.filter(');
@@ -783,7 +783,7 @@ describe('S10-S12 address-scoped window resources and desk-only background lists
     // app.ts answers the three background window sources.
     const app = read('./app.ts');
     expect(app).toContain('readerWindowDoc: ([address, acc]) => readerWindowDoc(');
-    expect(app).toContain('fileWindowInfo: ([address, _acct], _s, storage) => fileWindowInfo(');
+    expect(app).toContain('fileWindowInfo: ([address, _acct, _tick], _s, storage) => fileWindowInfo(');
     expect(app).toContain('mailWindowMessage: ([address, _acct], _store, storage) => mail.mailWindowMessage(');
   });
 

@@ -5,11 +5,11 @@
 //  F5 sorting is total: folders first, natural numbers, case ignored, ties by path, desc flips the key only.   F6 CSV: quotes, doubled quotes, CRLF, ragged rows.
 //  F7 the root listing of the real shape: sorted rows, labels, dates from the server's clock.   F8 a missing folder, a refused key, an unreachable computer: an error status with one plain sentence.
 //  F9 search walks folders, bounded.   F10 opening: image, table and audio are brought and described; other kinds are facts only; a file too large is refused before any download; a missing file says so.
-//  F11 a PDF or an e-book is read by the listener's computer (D4) and opens as its texture: page; text, Markdown and code are sent as the web sends them; a failure says why and is asked again next time.
+//  F11 a PDF or an e-book resolves to its own file page and fileOpen copies the original to the cache; Markdown, text and code are sent to the computer as the web sends them; a failure says why and is asked again next time.
 //  F12 the changes use the right verbs and answer the refreshed listing; a folder is not renamed to nothing.   F13 an upload sends the picked file's bytes to the computer.
 //  F14 recents: newest first, capped at 30, kept on the phone, dropped when the file is gone.
 //  F18 a big file (60 MB) is written to disk by the host with no bytes in JavaScript: the signed-in reply is never read, the file system is never asked to read it back.
-//  F19 the caps are the Swift app's (800 MB video, 300 MB audio, 60 MB images); one byte over is refused before any download.
+//  F19 the caps are 800 MB video, 300 MB audio, 60 MB images (the Swift app's) and 100 MB for other files/PDFs, 32 MB for an EPUB; one byte over is refused before any download.
 //  F20 a failed download leaves no file that a later open takes for whole; a file of the wrong size is fetched again.
 //  F21 the signed-in download (api.ts authedToFile): the body goes to the named app file, a refusal or a sign-out leaves none, a host that wrote nothing is an error.
 //  F22 audio from Files reaches the run sheet: the Play and Add to queue chips send queueAdd (kind file) with the app file the page brought, which the interface declares.
@@ -17,6 +17,7 @@
 //  W2  sign-out / account generation clears the per-window FileInfo cache and drops a stale in-flight completion (address "", status "empty").
 //  W3  forget clears the window cache.
 //  F16 no word "Loading" in what the source answers.   F17 the grants cover the paths the module touches.
+//  F23 a PDF or EPUB from Files resolves to its own page and fileOpen copies the original to the cache; an unsupported kind also copies its bytes for Download/Share (no FileWaiting).
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import * as F from './files.ts';
 import * as M from './files-model.ts';
@@ -183,8 +184,11 @@ describe('F10 opening what the phone shows', () => {
     const fetched = calls.filter((c) => c.query).length; await open('file:/card.png'); expect(calls.filter((c) => c.query).length).toBe(fetched);
     expect(fetched).toBe(1);
   });
-  test('other kinds are facts only, a folder is a folder, a missing file says so', async () => {
-    const o = await open('file:/mystery.dat'); expect(o).toMatchObject({ status: 'ready', kind: 'other', src: '' }); expect(calls.every((c) => !c.query)).toBe(true);
+  test('other kinds are copied for Download/Share, a folder is a folder, a missing file says so', async () => {
+    blobs['/mystery.dat'] = enc('opaque bytes');
+    tree['/'] = [{ name: 'mystery.dat', type: 'file', size: 12, modified: '2026-11-18T08:00:00Z' }];
+    const o = await open('file:/mystery.dat'); expect(o).toMatchObject({ status: 'ready', kind: 'other' });
+    expect(o.src).toMatch(/mystery\.dat$/); expect(new TextDecoder().decode(files.get(o.src))).toBe('opaque bytes');
     expect((await open('file:/Documents/')).address).toBe('file:/Documents/'); expect((await open('file:/Documents/')).status).toBe('empty');
     const gone = await open('file:/ghost.png'); expect(gone).toMatchObject({ status: 'notfound', message: 'That file is not there any more.' });
     expect((await open('pub:x')).status).toBe('empty');
@@ -250,6 +254,7 @@ describe('W multi-window address-scoped FileInfo (desk stage)', () => {
       { name: 'a.dat', type: 'file', size: 4, modified: '2026-11-18T08:00:00Z' },
       { name: 'b.dat', type: 'file', size: 5, modified: '2026-11-18T08:00:00Z' },
     ];
+    blobs['/a.dat'] = enc('aaaa'); blobs['/b.dat'] = enc('bbbbb');
   };
   test('W1 two addresses keep distinct FileInfo; a cached background ask makes no request', async () => {
     twoFiles();
@@ -296,21 +301,26 @@ describe('W multi-window address-scoped FileInfo (desk stage)', () => {
 });
 
 describe('F11 a file that is another page\'s document', () => {
-  // Owner, 2026-11-18: "all files (PDF) must load". Every kind the Swift app opened still opens; a PDF is read by the listener's computer.
-  test('"all files (PDF) must load": a PDF is opened by the computer and becomes its texture: page', async () => {
-    const i = await open('file:/Lantern report.pdf');
-    const post = calls.find((c) => c.path === '/api/texture/files/open')!;
-    expect(post.method).toBe('POST'); expect(post.body).toEqual({ source_path: 'Lantern report.pdf', title: 'Lantern report.pdf', initial_content: '' });
-    expect(calls.some((c) => c.query)).toBe(false);                 // the phone downloads nothing: the computer reads the PDF
-    expect(i).toMatchObject({ status: 'ready', kind: 'pdf', target: 'texture:doc-8f3a1c' });
+  // Owner, 2026-11-18: "all files (PDF) must load". A PDF and an EPUB open as their own Files page with the original copied;
+  // Markdown, text and code keep opening as a Texture document (decision D4).
+  test('a PDF resolves to its own file page and is copied to the cache', async () => {
+    blobs['/Lantern report.pdf'] = enc('%PDF-1.4 test');
     const r = await F.fileResolve({ address: 'file:/Lantern report.pdf', title: 'x' }, storage, net);
-    expect(r).toEqual({ address: 'file:/Lantern report.pdf', target: 'texture:doc-8f3a1c', title: 'Lantern report.pdf', status: 'ready', message: '' });
-    expect(calls.filter((c) => c.path === '/api/texture/files/open').length).toBe(1);   // one ask per file version
+    expect(r).toEqual({ address: 'file:/Lantern report.pdf', target: 'file:/Lantern report.pdf', title: 'x', status: 'ready', message: '' });
+    expect(calls.filter((c) => c.path === '/api/texture/files/open').length).toBe(0);
+    const i = await open('file:/Lantern report.pdf');
+    expect(i).toMatchObject({ status: 'ready', kind: 'pdf', target: '', name: 'Lantern report.pdf' });
+    expect(i.src).toMatch(/Lantern-report\.pdf$/); expect(files.get(i.src)?.length).toBe(13);
+    expect(calls.filter((c) => c.path === '/api/texture/files/open').length).toBe(0);
   });
-  test('an e-book in a folder is asked with its path, no leading slash', async () => {
+  test('an e-book in a folder resolves to its own path, no leading slash sent anywhere', async () => {
     tree['/Documents'].push({ name: 'The Lantern Keeper.epub', type: 'file', size: 5000, modified: '2026-11-01T00:00:00Z' });
+    blobs['/Documents/The Lantern Keeper.epub'] = enc('epub bytes');
     const r = await F.fileResolve({ address: 'file:/Documents/The Lantern Keeper.epub', title: '' }, storage, net);
-    expect(r.target).toBe('texture:doc-8f3a1c'); expect(calls.find((c) => c.path === '/api/texture/files/open')!.body).toMatchObject({ source_path: 'Documents/The Lantern Keeper.epub', initial_content: '' });
+    expect(r.target).toBe('file:/Documents/The Lantern Keeper.epub');
+    expect(calls.some((c) => c.path === '/api/texture/files/open')).toBe(false);
+    const i = await open('file:/Documents/The Lantern Keeper.epub');
+    expect(i).toMatchObject({ status: 'ready', kind: 'epub' }); expect(i.src).toMatch(/The-Lantern-Keeper\.epub$/);
   });
   test('Markdown is sent as the web sends it: its text, the path without a slash', async () => {
     const r = await F.fileResolve({ address: 'file:/Harbor.md', title: 'Harbor.md' }, storage, net);
@@ -319,9 +329,9 @@ describe('F11 a file that is another page\'s document', () => {
   });
   test('a failed open says why, opens nothing, and is asked again next time', async () => {
     fail = (c) => (c.path === '/api/texture/files/open' ? Object.assign(new Error('x'), { status: 502 }) : null);
-    const r = await F.fileResolve({ address: 'file:/Lantern report.pdf', title: '' }, storage, net);
-    expect(r).toMatchObject({ target: '', status: 'error' }); expect(r.message).toBe('Lantern report.pdf could not be opened. Could not read your files. Tap the file to try again.');
-    fail = null; const again = await F.fileResolve({ address: 'file:/Lantern report.pdf', title: '' }, storage, net); expect(again.status).toBe('ready');
+    const r = await F.fileResolve({ address: 'file:/Harbor.md', title: '' }, storage, net);
+    expect(r).toMatchObject({ target: '', status: 'error' }); expect(r.message).toBe('Harbor.md could not be opened. Could not read your files. Tap the file to try again.');
+    fail = null; const again = await F.fileResolve({ address: 'file:/Harbor.md', title: '' }, storage, net); expect(again.status).toBe('ready');
   });
   test('a file that is not there, a text over 1 MB and a binary named .txt each end in a stated error', async () => {
     expect((await F.fileResolve({ address: 'file:/ghost.pdf', title: '' }, storage, net)).message).toBe('ghost.pdf could not be opened. That file is not there any more. Tap the file to try again.');
@@ -333,9 +343,12 @@ describe('F11 a file that is another page\'s document', () => {
   test('any other file resolves to its own address, so the deck opens it as a file page', async () => {
     expect(await F.fileResolve({ address: 'file:/readings.csv', title: 'T' }, storage, net)).toEqual({ address: 'file:/readings.csv', target: 'file:/readings.csv', title: 'T', status: 'ready', message: '' });
   });
-  test('fileOpen of a PDF page answers the same target, and the page can show an error', async () => {
-    fail = (c) => (c.path === '/api/texture/files/open' ? new SignedOutError('x') : null);
-    const i = await open('file:/Lantern report.pdf'); expect(i.status).toBe('error'); expect(i.message).toContain('Sign in');
+  test('fileOpen of a PDF page copied its original, and a signed-out page says sign in', async () => {
+    blobs['/Lantern report.pdf'] = enc('%PDF-1.4 test');
+    tree['/'] = [{ name: 'Lantern report.pdf', type: 'file', size: 15, modified: '2026-11-18T08:00:00Z' }];
+    const i = await open('file:/Lantern report.pdf'); expect(i).toMatchObject({ status: 'ready', kind: 'pdf' }); expect(i.src).toMatch(/Lantern-report\.pdf$/);
+    fail = () => new SignedOutError('x');
+    const out = await open('file:/Lantern report.pdf'); expect(out.status).toBe('error'); expect(out.message).toContain('Sign in');
   });
 });
 
@@ -427,6 +440,7 @@ describe('F12 to F14 changes, uploads and recents', () => {
   });
   test('F14 recents: newest first, capped, kept, dropped when the file is gone or deleted', async () => {
     tree['/'] = Array.from({ length: 35 }, (_, i) => ({ name: `f${i}.dat`, type: 'file', size: i, modified: '2026-11-18T08:00:00Z' }));
+    for (let i = 0; i < 35; i++) blobs[`/f${i}.dat`] = new Uint8Array(i);
     for (let i = 0; i < 35; i++) await open(`file:/f${i}.dat`);
     let l = await list({ mode: 'recent' });
     expect(l.mode).toBe('recent'); expect(l.title).toBe('Recent'); expect(l.count).toBe(F.RECENT_LIMIT); expect(l.rows[0].name).toBe('f34.dat'); expect(l.rows[0].place).toBe('Files');

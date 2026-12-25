@@ -25,6 +25,7 @@ import * as F from './files.ts';
 import * as FM from './files-model.ts';
 import { textureSource } from './content.ts';
 import * as M from './imported-model.ts';
+import { EpubError, parseEpub } from './epub.ts';
 import { lapYield } from './lap.ts';
 /** Ends the turn between slices of a long read (Exact's scheduler.yield; a no-op under Bun). */
 const lapTick = (): Promise<void> => lapYield('imported');
@@ -41,6 +42,9 @@ export const PLACES_FILE = 'app:/data/imported-places.json';
 export const UPLOAD_MAX = FM.MEMORY_MAX;
 /** The most the phone keeps a copy of, for the page view and the share sheet. A bigger document is still read (its text is the computer's). */
 export const COPY_MAX = 100_000_000;
+/** The most of an EPUB read into JavaScript to parse its chapters and pictures (the engine heap is 64 MiB). */
+export const EPUB_MAX = 32_000_000;
+const CACHE_VERSION = 2;
 const OPEN_DOCUMENTS = 3;
 /**
  * THE CACHE RULE (app:/cache/files, where the Files page keeps its own copies too). For imported documents: the original is kept for the COPY_KEEP documents opened last (it can be tens of megabytes),
@@ -48,7 +52,7 @@ const OPEN_DOCUMENTS = 3;
  * so the Files wipe removes it with the rest.
  */
 export const COPY_KEEP = 6;
-export const LRU_FILE = `${F.CACHE_DIR}/imported-lru.json`;
+export const LRU_FILE = 'app:/cache/files/imported-lru.json';
 const LRU_MAX = 200;
 
 const NO_PLAY = { op: '', id: '', title: '', at: 0, text: '' };
@@ -116,6 +120,31 @@ async function setPlace(storage: Storage | undefined, id: string, block: number,
   await writeCurrent(gen, storage, PLACES_FILE, new TextEncoder().encode(JSON.stringify(all)));
 }
 
+// ---------------------------------------------------------------- addresses (Imported documents or any Files document)
+
+/** A document address: `doc:<id>[@block]` in the Imported documents folder, or `file:/path` anywhere in Files. */
+type DocAddress = { kind: 'doc' | 'file'; id: string; key: string; path: string; block: number | null };
+function docAddress(address: string): DocAddress | null {
+  const parsed = M.parseAddress(address);
+  if (parsed) {
+    const name = M.nameOfId(parsed.id);
+    if (name === null || !FM.validName(name)) return null;
+    return { kind: 'doc', id: parsed.id, key: parsed.id, path: FM.join(M.FOLDER, name), block: parsed.block };
+  }
+  const file = FM.fromAddress(address);
+  if (file && !file.isDirectory) {
+    const name = FM.nameOf(file.path);
+    if (name === '' || M.kindOfName(name) === null) return null;
+    return { kind: 'file', id: address, key: 'file:' + file.path, path: file.path, block: null };
+  }
+  return null;
+}
+async function entryOfAddress(d: DocAddress, net: F.Net, refresh = false): Promise<FM.Entry | null> {
+  if (d.kind === 'doc') return entryOf(d.id, net, refresh);
+  const listed = await F.fileEntries(FM.parent(d.path), net);
+  return listed.entries.find((e) => e.path === d.path && !e.isDirectory) ?? null;
+}
+
 // ---------------------------------------------------------------- the computer's folder
 
 const say = F.say;
@@ -162,6 +191,54 @@ async function computerText(e: FM.Entry, kind: M.DocKind, storage: Storage | und
     return { ok: false, message: say(err) };
   }
 }
+async function readEpubBytes(e: FM.Entry, storage: Storage | undefined, net: F.Net, copy: string): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; message: string }> {
+  if (e.size > EPUB_MAX) return { ok: false, message: `This EPUB is ${FM.sizeLabel(e.size)}, too large to open on this phone.` };
+  let bytes: Uint8Array | null = null;
+  if (copy !== '' && storage) {
+    try {
+      const b = await storage.fs.readFile(copy);
+      bytes = b instanceof Uint8Array ? b : new Uint8Array(b as ArrayBuffer);
+    } catch { /* fetched directly below */ }
+  }
+  if (!bytes) {
+    if (e.size > FM.MEMORY_MAX) return { ok: false, message: `This EPUB is ${FM.sizeLabel(e.size)}, too large to open on this phone.` };
+    try { bytes = await F.fileBytes(e.path, storage, net); } catch (err) { return { ok: false, message: say(err) }; }
+  }
+  if (bytes.length > EPUB_MAX) return { ok: false, message: `This EPUB is ${FM.sizeLabel(bytes.length)}, too large to open on this phone.` };
+  return { ok: true, bytes };
+}
+async function epubText(e: FM.Entry, kind: M.DocKind, storage: Storage | undefined, net: F.Net, key: string, gen: number): Promise<{ ok: true; text: M.DocText } | { ok: false; status: 'error' | 'empty'; message: string }> {
+  const copy = await copyOf(e, storage, net);
+  const read = await readEpubBytes(e, storage, net, copy);
+  if (!read.ok) return { ok: false, status: 'error', message: read.message };
+  let book;
+  try { book = await parseEpub(read.bytes, lapTick); }
+  catch (err) { return { ok: false, status: 'error', message: err instanceof EpubError ? err.message : say(err) }; }
+  const images = new Map<string, string>();
+  if (storage && gen === accountGeneration()) {
+    let n = 0;
+    for (const [path, img] of Object.entries(book.images)) {
+      n++;
+      const dest = `${F.CACHE_DIR}/${key}/epub-${n}.${img.ext}`;
+      try {
+        await storage.fs.mkdir(`${F.CACHE_DIR}/${key}`).catch(() => {});
+        if (await writeCurrent(gen, storage, dest, img.bytes)) images.set(path, dest);
+      } catch { /* a missing picture falls back to its alt text */ }
+    }
+  }
+  const blocks: M.Block[] = [];
+  const sections: M.Section[] = [];
+  for (const ch of book.chapters) {
+    const start = blocks.length;
+    for (const b of ch.blocks) {
+      blocks.push({ kind: b.kind, level: b.level, text: b.text, marker: b.marker, section: sections.length, image: b.kind === 'image' ? (images.get(b.image) ?? '') : '' });
+    }
+    if (blocks.length > start) sections.push({ title: ch.title, start, count: blocks.length - start });
+  }
+  if (blocks.length === 0) return { ok: false, status: 'empty', message: NO_TEXT[kind] };
+  return { ok: true, text: { sections, blocks } };
+}
+
 async function textOf(e: FM.Entry, storage: Storage | undefined, net: F.Net): Promise<Text> {
   sync();
   const gen = accountGeneration();
@@ -173,12 +250,18 @@ async function textOf(e: FM.Entry, storage: Storage | undefined, net: F.Net): Pr
     try {
       const v = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(file)));
       await lapTick();
-      if (Array.isArray(v?.sections) && Array.isArray(v?.blocks) && v.blocks.length > 0) return { status: 'ready', message: '', doc: remember({ key, text: v as M.DocText, index: null }, gen) };
+      if ((kind !== 'epub' || v?.v === CACHE_VERSION) && Array.isArray(v?.sections) && Array.isArray(v?.blocks) && v.blocks.length > 0) {
+        return { status: 'ready', message: '', doc: remember({ key, text: { sections: v.sections, blocks: v.blocks }, index: null }, gen) };
+      }
     } catch { /* not kept yet */ }
   }
   try {
     let text: M.DocText | null = null;
-    if (M.isDirectTextName(e.name) && e.size <= FM.MEMORY_MAX) {
+    if (kind === 'epub') {
+      const r = await epubText(e, kind, storage, net, key, gen);
+      if (!r.ok) return { status: r.status, message: r.message };
+      text = r.text;
+    } else if (M.isDirectTextName(e.name) && e.size <= FM.MEMORY_MAX) {
       try {
         const raw = new TextDecoder('utf-8', { fatal: true }).decode(await F.fileBytes(e.path, storage, net));
         text = kind === 'md' ? await M.fromMarkdownAsync(raw, lapTick) : await M.fromPlainTextAsync(raw, lapTick);
@@ -192,7 +275,7 @@ async function textOf(e: FM.Entry, storage: Storage | undefined, net: F.Net): Pr
     if (text.blocks.length === 0) return { status: 'empty', message: NO_TEXT[kind] };
     await lapTick();
     if (storage && gen === accountGeneration()) {
-      try { await storage.fs.mkdir(`${F.CACHE_DIR}/${key}`).catch(() => {}); await writeCurrent(gen, storage, file, new TextEncoder().encode(JSON.stringify(text))); } catch { /* a full disk loses only the copy */ }
+      try { await storage.fs.mkdir(`${F.CACHE_DIR}/${key}`).catch(() => {}); await writeCurrent(gen, storage, file, new TextEncoder().encode(JSON.stringify(kind === 'epub' ? { v: CACHE_VERSION, ...text } : text))); } catch { /* a full disk loses only the copy */ }
     }
     console.log(`imported: text kind=${kind} blocks=${text.blocks.length} sections=${text.sections.length}`);
     return { status: 'ready', message: '', doc: remember({ key, text, index: null }, gen) };
@@ -268,27 +351,37 @@ export async function importedList(at: string, storage?: Storage, net: F.Net = F
 // ---------------------------------------------------------------- a document
 
 const blankInfo = (address: string): ImportedDocInfo => ({
-  address, id: '', title: '', kind: '', kindLabel: '', status: 'loading', message: '', src: '', shareSrc: '', sections: [], blockCount: 0, position: 0, resumeSection: 0, resumeBlock: -1,
+  address, id: '', title: '', fileName: '', kind: '', kindLabel: '', status: 'loading', message: '', src: '', shareSrc: '', sections: [], blockCount: 0, position: 0, resumeSection: 0, resumeBlock: -1,
 });
 
 export async function importedDoc(address: string, storage?: Storage, net: F.Net = F.realNet): Promise<ImportedDocInfo> {
-  const parsed = M.parseAddress(address);
+  const parsed = docAddress(address);
   if (!parsed) return blankInfo(address);
   const gen = accountGeneration();
   const base = { ...blankInfo(address), id: parsed.id };
-  const e = await entryOf(parsed.id, net, true).catch((err): Error => (err instanceof Error ? err : new Error('read')));
+  const e = await entryOfAddress(parsed, net, true).catch((err): Error => (err instanceof Error ? err : new Error('read')));
   if (e instanceof Error) return { ...base, status: 'error', message: say(e) };
-  if (!e) return { ...base, status: 'notfound', message: GONE };
+  if (!e) return { ...base, status: 'notfound', message: parsed.kind === 'file' ? 'That file is not there any more.' : GONE };
   const kind = M.kindOfName(e.name)!;
-  const [t, copy] = await Promise.all([textOf(e, storage, net), copyOf(e, storage, net)]);
+  const copy = await copyOf(e, storage, net);
+  const t = await textOf(e, storage, net);
   await keepCache(e, storage, gen);
-  const head = { ...base, title: M.titleOf(e.name), kind, kindLabel: M.kindLabel(kind) };
-  if (t.status !== 'ready' || !t.doc) return { ...head, status: t.status === 'empty' ? 'empty' : 'error', message: t.message, shareSrc: copy };
+  const head = { ...base, title: M.titleOf(e.name), fileName: e.name, kind, kindLabel: M.kindLabel(kind) };
+  if (t.status !== 'ready' || !t.doc) {
+    // A PDF whose original is here still shows its pages when the computer has no text for it.
+    if (kind === 'pdf' && copy !== '') {
+      return {
+        ...head, status: 'ready', message: t.status === 'empty' ? NO_TEXT.pdf : (t.message || ''), src: copy, shareSrc: copy,
+        sections: [{ index: 0, title: 'Page 1' }], blockCount: 0, position: 0, resumeSection: 0, resumeBlock: -1,
+      };
+    }
+    return { ...head, status: t.status === 'empty' ? 'empty' : 'error', message: t.message, shareSrc: copy };
+  }
   const text = t.doc.text;
   const p = await loadPlaces(storage);
-  if (parsed.block !== null) await setPlace(storage, parsed.id, parsed.block, text.blocks.length, gen);
-  else if (p[parsed.id] && p[parsed.id].length !== text.blocks.length) await setPlace(storage, parsed.id, p[parsed.id].block, text.blocks.length, gen);
-  const position = M.clampBlock((await loadPlaces(storage))[parsed.id]?.block ?? 0, text.blocks.length);
+  if (parsed.block !== null) await setPlace(storage, parsed.key, parsed.block, text.blocks.length, gen);
+  else if (p[parsed.key] && p[parsed.key].length !== text.blocks.length) await setPlace(storage, parsed.key, p[parsed.key].block, text.blocks.length, gen);
+  const position = M.clampBlock((await loadPlaces(storage))[parsed.key]?.block ?? 0, text.blocks.length);
   const src = kind === 'pdf' ? copy : '';
   return {
     ...head, status: 'ready', message: kind === 'pdf' && src === '' ? 'The original PDF could not be shown, so its text is here.' : '', src, shareSrc: copy,
@@ -296,13 +389,13 @@ export async function importedDoc(address: string, storage?: Storage, net: F.Net
   };
 }
 
-async function held(address: string, storage: Storage | undefined, net: F.Net): Promise<{ id: string; e: FM.Entry; d: Loaded } | null> {
-  const parsed = M.parseAddress(address);
+async function held(address: string, storage: Storage | undefined, net: F.Net): Promise<{ id: string; key: string; e: FM.Entry; d: Loaded } | null> {
+  const parsed = docAddress(address);
   if (!parsed) return null;
-  const e = await entryOf(parsed.id, net).catch(() => null);
+  const e = await entryOfAddress(parsed, net).catch(() => null);
   if (!e) return null;
   const t = await textOf(e, storage, net);
-  return t.doc ? { id: parsed.id, e, d: t.doc } : null;
+  return t.doc ? { id: parsed.kind === 'doc' ? parsed.id : address, key: parsed.key, e, d: t.doc } : null;
 }
 
 export async function importedSection(address: string, index: number, storage?: Storage, net: F.Net = F.realNet): Promise<ImportedSection> {
@@ -311,7 +404,7 @@ export async function importedSection(address: string, index: number, storage?: 
   if (!h || h.d.text.sections.length === 0) return none;
   const t = h.d.text;
   const i = Math.min(Math.max(Math.trunc(index) || 0, 0), t.sections.length - 1), s = t.sections[i];
-  const blocks = t.blocks.slice(s.start, s.start + s.count).map((b, k) => ({ n: s.start + k, kind: b.kind, level: b.level, text: b.text, marker: b.marker }));
+  const blocks = t.blocks.slice(s.start, s.start + s.count).map((b, k) => ({ n: s.start + k, kind: b.kind, level: b.level, text: b.text, marker: b.marker, image: b.image ?? '' }));
   // A PDF's section is titled "Page N" with N the real page (pages without text are not sections).
   const page = parseInt(s.title.replace('Page ', ''), 10);
   return { index: i, count: t.sections.length, title: s.title, start: s.start, page: Number.isFinite(page) ? page : i + 1, status: 'ready', blocks };
@@ -335,7 +428,7 @@ export async function importedPlace(a: { address: string; section: number; block
   if (!h) return ack(false, GONE);
   const t = h.d.text;
   const b = a.block >= 0 ? a.block : (t.sections.length === 0 ? 0 : t.sections[Math.min(Math.max(Math.trunc(a.section), 0), t.sections.length - 1)].start);
-  await setPlace(storage, h.id, b, t.blocks.length, gen);
+  await setPlace(storage, h.key, b, t.blocks.length, gen);
   return ack(true, '');
 }
 
@@ -352,7 +445,7 @@ export const importedQueue = (a: { address: string; section: number; block: numb
 /** Spoken words for an imported document from block `at`, used by the radio runtime when a persisted `document` entry starts without in-memory `provided` words (e.g. after relaunch or sync). */
 export async function importedWords(id: string, at: number, storage?: Storage, net: F.Net = F.realNet): Promise<{ title: string; paragraphs: string[] } | undefined> {
   if (id === '') return undefined;
-  const h = await held(M.addressOf(id), storage, net);
+  const h = await held(id.startsWith('file:') ? id : M.addressOf(id), storage, net);
   if (!h) return undefined;
   const paragraphs = M.spokenFrom(h.d.text, at);
   if (paragraphs.length === 0) return undefined;
@@ -361,7 +454,6 @@ export async function importedWords(id: string, at: number, storage?: Storage, n
 
 // ---------------------------------------------------------------- importing
 
-/** Put a picked file on the person's computer, in the Imported documents folder, through the Files client. `from` is the system picker's copy under app:/tmp/picked. Answers the list. */
 export async function importedAdd(a: { from: string; name: string }, storage?: Storage, net: F.Net = F.realNet): Promise<ImportedList> {
   const again = (message: string): Promise<ImportedList> => importedList(PLACE, storage, net, message);
   clearLastList();

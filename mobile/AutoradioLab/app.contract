@@ -268,7 +268,13 @@ component Autoradio
     lbEditPasteBody
     lbImportText
     ldInfo
+    ldDocs
     ldChap
+    ldChaps
+    docBgAddrs
+    docViews
+    ldRetry
+    ldAgain
     ldFound
     ldHanded
     ldAcked
@@ -390,6 +396,10 @@ component Autoradio
     fvGeometry
     fvRelease
     fvShare
+    fvOpen
+    fvSave
+    fvAgain
+    fvReload
     fvPlayed
     fvPausedEv
     fvEnded

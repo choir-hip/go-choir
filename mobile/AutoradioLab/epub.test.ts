@@ -1,0 +1,178 @@
+// The EPUB archive reader (epub.ts) under bun test. The failure list, written before the code:
+//  E1 not a ZIP, truncated, corrupt deflate, wrong CRC, missing/wrong local header: a typed EpubError with one plain sentence, never a crash or out-of-bounds read.
+//  E2 encryption.xml naming a DRM method refuses as protected; only the two font-obfuscation algorithms are allowed; an EncryptedData without a method is protected too.
+//  E3 a ZIP64 marker, an encrypted entry, a method other than stored/deflate, more than 5000 entries, an entry over 32 MB, or declared uncompressed data over the total bound:
+//     a plain too-large/unsupported message. An entry that inflates past its declared size is stopped while inflating.
+//  E4 archive entries with "..", a leading "/" or backslash traversal are never looked up; an image href that climbs above the root, an absolute/scheme/remote URL
+//     or a non-raster type is refused (no remote load, no SVG/script), while a "../images/x.png" inside the root resolves.
+//  E5 chapters come from the OPF spine in order; titles come from the EPUB 3 nav toc or the EPUB 2 NCX, then the chapter heading, then <title>, then "Chapter N";
+//     a nav document is not a chapter; an empty spine or missing package is an error and a missing chapter is skipped with the rest readable.
+//  E6 scripts, styles, SVG and MathML content never becomes text; entities decode; headings, paragraphs, quotes, list items, code, rules and breaks become blocks;
+//     malformed XHTML keeps the blocks read.
+//  E7 a safe raster <img> in XHTML becomes an image block naming its archive path and its bytes are loaded once into images (PNG/JPEG/GIF/WebP only);
+//     missing or refused images leave the alt text as a paragraph instead of a block with bytes.
+//  E8 only referenced images are inflated; more than the image count/byte bounds refuses the book with a plain message; duplicate references share one entry.
+//  E9 at most 400 chapters are read; a book with no blocks in its chapters yields no chapters.
+import { describe, expect, test } from 'bun:test';
+import { EpubError, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, parseEpub } from './epub.ts';
+import { PNG, book, makeZip } from './test-epub.ts';
+const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+
+describe('E1 ZIP and corruption errors', () => {
+  test('not a ZIP, empty and truncated files give one plain sentence', async () => {
+    for (const data of [new Uint8Array(), enc('not a zip'), enc('PK\u0003\u0004 short')]) {
+      await expect(parseEpub(data)).rejects.toBeInstanceOf(EpubError);
+      const e = await parseEpub(data).catch((x) => x);
+      expect(e.message).toMatch(/e-book/i);
+    }
+  });
+  test('a corrupted deflate stream, wrong CRC, bad local header and truncated archive are errors, never garble', async () => {
+    // flip a byte inside the compressed content.opf entry that the reader must open
+    const zip = book();
+    const at = new TextDecoder().decode(zip).indexOf('OEBPS/content.opf');
+    expect(at).toBeGreaterThan(0);
+    const entryStart = at - 5;                 // local header name field begins shortly before the OPF name
+    const nameLen = 30;                        // local header fixed length
+    const nameOffset = zip.findIndex((_, i) => zip[i] === 0x4f && new TextDecoder().decode(zip.subarray(i, i + 16)) === 'OEBPS/content.opf');
+    const local = nameOffset - 30;
+    const nl = zip[local + 26] | (zip[local + 27] << 8), el = zip[local + 28] | (zip[local + 29] << 8);
+    const dataAt = local + 30 + nl + el;
+    const corrupted = zip.slice(); corrupted[dataAt + 2] ^= 0xff;
+    await expect(parseEpub(corrupted)).rejects.toBeInstanceOf(EpubError);
+    const wrongCrc = makeZip([{ name: 'mimetype', data: 'application/epub+zip', method: 0 }, { name: 'META-INF/container.xml', data: 'x', method: 0, crc: 123 }]);
+    await expect(parseEpub(wrongCrc)).rejects.toBeInstanceOf(EpubError);
+    const badLocal = makeZip([{ name: 'mimetype', data: 'x', method: 0 }, { name: 'META-INF/container.xml', data: 'x', method: 0, badLocal: true }]);
+    await expect(parseEpub(badLocal)).rejects.toBeInstanceOf(EpubError);
+    const truncated = zip.slice(0, 30);
+    await expect(parseEpub(truncated)).rejects.toBeInstanceOf(EpubError);
+    expect(entryStart).toBeGreaterThan(0); expect(nameLen).toBeGreaterThan(0);
+  });
+});
+
+describe('E2 and E3 bounded and protected archives', () => {
+  test('DRM encryption refuses; font obfuscation alone is allowed', async () => {
+    const drm = book({ encryption: '<encryption><EncryptedData><EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/></EncryptedData></encryption>' });
+    await expect(parseEpub(drm)).rejects.toThrow(/protected/i);
+    const font = book({ encryption: '<encryption><EncryptedData><EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/></EncryptedData></encryption>' });
+    const b = await parseEpub(font);
+    expect(b.chapters.length).toBe(2);
+    const unparsed = book({ encryption: '<encryption><EncryptedData/></encryption>' });
+    await expect(parseEpub(unparsed)).rejects.toThrow(/protected/i);
+  });
+  test('encrypted entries, unknown methods, ZIP64 markers, too many entries and oversized entries have plain refusals', async () => {
+    const encrypted = book({ extra: [] });
+    // mark the first local/central entry encrypted (flags bit 0) by building directly
+    const encZip = makeZip([{ name: 'mimetype', data: 'x', method: 0 }, { name: 'META-INF/container.xml', data: 'x', flags: 1 }]);
+    await expect(parseEpub(encZip)).rejects.toThrow(/encrypted/i);
+    const weird = makeZip([{ name: 'mimetype', data: 'x', method: 0 }, { name: 'META-INF/container.xml', data: 'x', method: 99 }]);
+    await expect(parseEpub(weird)).rejects.toThrow(/compression/i);
+    const many = makeZip(Array.from({ length: MAX_ENTRIES + 1 }, (_, i) => ({ name: `f${i}`, data: 'x', method: 0 })));
+    await expect(parseEpub(many)).rejects.toThrow(/too large|too many/i);
+    const huge = makeZip([{ name: 'mimetype', data: 'x', method: 0 }, { name: 'META-INF/container.xml', data: 'x', declaredSize: MAX_ENTRY_BYTES + 1 }]);
+    await expect(parseEpub(huge)).rejects.toThrow(/too large/i);
+    const total = makeZip([
+      { name: 'mimetype', data: 'x', method: 0, declaredSize: MAX_ENTRY_BYTES },
+      { name: 'META-INF/container.xml', data: 'x', method: 0, declaredSize: MAX_ENTRY_BYTES },
+      { name: 'z', data: 'x', method: 0, declaredSize: MAX_TOTAL_BYTES },
+    ]);
+    await expect(parseEpub(total)).rejects.toThrow(/too large/i);
+    const bomb = makeZip([
+      { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+      { name: 'META-INF/container.xml', data: '<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>' },
+      { name: 'OEBPS/content.opf', data: 'a'.repeat(2_000_000), method: 8, declaredSize: 64 },
+    ]);
+    await expect(parseEpub(bomb)).rejects.toThrow(/inflates past/i);
+    expect(encrypted.length).toBeGreaterThan(0);
+  });
+});
+
+describe('E4 to E8 chapters, content and pictures', () => {
+  test('chapters follow the spine, carry nav toc titles, and skip a nav document and missing chapter', async () => {
+    const b = await parseEpub(book());
+    expect(b.title).toBe('A Test Book'); expect(b.author).toBe('Ada Writer'); expect(b.language).toBe('en');
+    expect(b.chapters.map((c) => [c.id, c.title])).toEqual([['c1', 'First Chapter'], ['c2', 'Second Chapter']]);
+    expect(b.chapters[0].blocks.map((x) => `${x.kind}:${x.text}`)).toEqual(['heading:One', 'paragraph:The lantern was lit.', 'paragraph:The harbour at dawn.']);
+    expect(b.chapters[1].blocks.map((x) => x.text)).toEqual(['Two', 'Quoted words here.']);
+    const missing = book({ chapters: [
+      { id: 'c1', file: 'missing.xhtml', xhtml: '<body><p>x</p></body>', missing: true },
+      { id: 'c2', file: 'ch2.xhtml', xhtml: '<body><p>Here.</p></body>' },
+    ], nav: '<nav epub:type="toc"><a href="ch2.xhtml">Only</a></nav>' });
+    const m = await parseEpub(missing);
+    expect(m.chapters.length).toBe(1); expect(m.chapters[0].title).toBe('Only'); expect(m.warnings.length).toBeGreaterThan(0);
+    const noContainer = book({ container: false });
+    await expect(parseEpub(noContainer)).rejects.toThrow(/missing|incomplete/i);
+    await expect(parseEpub(book({ opf: '<package><manifest></manifest><spine></spine></package>' }))).rejects.toThrow(/incomplete|reading order/i);
+  });
+  test('EPUB 2 NCX titles are read too', async () => {
+    const ncx = '<ncx><navMap><navPoint id="p1"><navLabel><text>Opening</text></navLabel><content src="ch1.xhtml"/></navPoint><navPoint id="p2"><navLabel><text>Close</text></navLabel><content src="ch2.xhtml#x"/></navPoint></navMap></ncx>';
+    const b = await parseEpub(book({
+      extra: [{ name: 'OEBPS/toc.ncx', data: ncx }],
+      opf: '<package><metadata><title>N</title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="ncx"><itemref idref="c1"/><itemref idref="c2"/></spine></package>',
+    }));
+    expect(b.chapters.map((c) => c.title)).toEqual(['Opening', 'Close']);
+  });
+  test('scripts, styles, SVG, MathML and remote links never become text; entities and block kinds survive malformed XHTML', async () => {
+    const xhtml = '<html><head><title>T</title><script>alert("boom")</script><style>p{color:red}</style></head><body><h2>Head &amp; Tail</h2><p>One <em>two</em> <strong>three</strong> &nbsp; <em>four</em><br/>five &mdash; six</p><blockquote>Quoted.</blockquote><ul><li>Apples</li><li>Pears</li></ul><ol><li>First</li></ol><pre>  a\n  b</pre><hr/><svg><text>SVG words</text></svg><math><mi>x</mi></math><p>After <b>bold</b></p></body></html>';
+    const b = await parseEpub(book({ chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml }], nav: '<nav epub:type="toc"><a href="ch1.xhtml">T</a></nav>' }));
+    const blocks = b.chapters[0].blocks;
+    expect(blocks.map((x) => x.kind)).toContain('heading'); expect(blocks.map((x) => x.kind)).toContain('quote');
+    expect(blocks.map((x) => x.kind)).toContain('item'); expect(blocks.map((x) => x.kind)).toContain('code');
+    const text = blocks.map((x) => x.text).join('\n');
+    expect(text).not.toContain('alert'); expect(text).not.toContain('color:red'); expect(text).not.toContain('SVG words');
+    expect(blocks.some((b) => b.text === 'x')).toBe(false);
+    expect(text).toContain('Head & Tail'); expect(text).toContain('One two three four'); expect(text).toContain('five — six');
+    expect(blocks.filter((x) => x.kind === 'item').map((x) => x.marker + x.text)).toEqual(['• Apples', '• Pears', '1. First']);
+    expect(blocks.find((x) => x.kind === 'code')?.text).toContain('a');
+    const malformed = await parseEpub(book({ chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><p>Before <b>unclosed</p><p>After</p></body>' }], nav: '<nav epub:type="toc"><a href="ch1.xhtml">M</a></nav>' }));
+    expect(malformed.chapters[0].blocks.map((x) => x.text).join(' ')).toContain('Before');
+    expect(malformed.chapters[0].blocks.map((x) => x.text).join(' ')).toContain('After');
+  });
+  test('a local raster picture becomes an image block and bytes load once; remote, SVG, data and traversal are refused', async () => {
+    const xhtml = `<body><h1>Pics</h1><p>Before</p><img src="../images/Pic%201.png" alt="A lamp"/><img src="../images/Pic%201.png" alt="again"/><img src="https://evil.example/x.png" alt="remote"/><img src="//evil.example/y.png" alt="scheme"/><img src="data:image/png;base64,AAAA" alt="data"/><img src="../../../secret.png" alt="escape"/><img src="../images/evil.svg" alt="vector"/><p>After</p></body>`;
+    const b = await parseEpub(book({
+      chapters: [{ id: 'c1', file: 'chapters/ch1.xhtml', xhtml }],
+      nav: '<nav epub:type="toc"><a href="chapters/ch1.xhtml">Pics</a></nav>',
+      extra: [
+        { name: 'OEBPS/images/Pic 1.png', data: PNG },
+        { name: 'OEBPS/images/evil.svg', data: '<svg><script>alert(1)</script></svg>' },
+        { name: 'secret.png', data: PNG },
+        { name: '../escape.png', data: PNG },
+      ],
+    }));
+    const blocks = b.chapters[0].blocks;
+    const images = blocks.filter((x) => x.kind === 'image');
+    expect(images.map((x) => x.image)).toEqual(['OEBPS/images/Pic 1.png', 'OEBPS/images/Pic 1.png']);
+    expect(images[0].text).toBe('A lamp');
+    expect(Object.keys(b.images)).toEqual(['OEBPS/images/Pic 1.png']);
+    expect(b.images['OEBPS/images/Pic 1.png'].mime).toBe('image/png');
+    expect(Array.from(b.images['OEBPS/images/Pic 1.png'].bytes)).toEqual(Array.from(PNG));
+    const fallback = blocks.filter((x) => x.kind === 'paragraph').map((x) => x.text).join('\n');
+    expect(fallback).toContain('[image: remote]'); expect(fallback).toContain('[image: escape]'); expect(fallback).toContain('[image: vector]');
+    expect(b.chapters[0].blocks.map((x) => x.text).join(' ')).not.toContain('alert');
+  });
+  test('only referenced images are loaded and the image bounds refuse with a plain message', async () => {
+    const extra = [{ name: 'OEBPS/images/unused.png', data: PNG }, { name: 'OEBPS/images/pic.png', data: PNG }];
+    const b = await parseEpub(book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><img src="images/pic.png" alt="x"/></body>' }],
+      nav: '<nav epub:type="toc"><a href="ch1.xhtml">Pic</a></nav>',
+      extra,
+    }));
+    expect(Object.keys(b.images)).toEqual(['OEBPS/images/pic.png']);
+    const huge = PNG.slice(); // declared size over the entry bound for a referenced image
+    const big = book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><img src="images/big.png" alt="x"/></body>' }],
+      nav: '<nav epub:type="toc"><a href="ch1.xhtml">Big</a></nav>',
+      extra: [{ name: 'OEBPS/images/big.png', data: huge, method: 0, declaredSize: MAX_ENTRY_BYTES + 1 }],
+    });
+    await expect(parseEpub(big)).rejects.toThrow(/too large/i);
+    expect(huge.length).toBe(PNG.length);
+  });
+  test('at most 400 chapters are read; a book whose chapters have no blocks has none', async () => {
+    const chapters = Array.from({ length: 405 }, (_, i) => ({ id: `c${i}`, file: `c${i}.xhtml`, xhtml: i < 400 ? `<body><p>${i}</p></body>` : '<body></body>' }));
+    const big = book({ chapters, nav: '<nav epub:type="toc"><a href="c0.xhtml">0</a></nav>', opf: undefined });
+    const parsed = await parseEpub(big);
+    expect(parsed.chapters.length).toBe(400);
+    const empty = await parseEpub(book({ chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><script>x</script></body>' }], nav: '<nav epub:type="toc"><a href="ch1.xhtml">E</a></nav>' }));
+    expect(empty.chapters.length).toBe(0);
+  });
+});

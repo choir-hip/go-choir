@@ -8,7 +8,7 @@ import * as F from './files-model.ts';
 export const FOLDER = '/Imported documents';
 
 export type DocKind = 'pdf' | 'epub' | 'docx' | 'pptx' | 'html' | 'md' | 'txt';
-export type Block = { kind: 'heading' | 'paragraph' | 'quote' | 'item' | 'code'; level: number; text: string; marker: string; section: number };
+export type Block = { kind: 'heading' | 'paragraph' | 'quote' | 'item' | 'code' | 'rule' | 'image'; level: number; text: string; marker: string; section: number; image?: string };
 export type Section = { title: string; start: number; count: number };
 export type DocText = { sections: Section[]; blocks: Block[] };
 
@@ -334,7 +334,7 @@ export const clampBlock = (block: number, length: number): number => Math.min(Ma
 /** The words to read aloud from `block` to the end, one line per block. */
 export function spokenFrom(t: DocText, block: number): string[] {
   if (t.blocks.length === 0) return [];
-  return t.blocks.slice(clampBlock(block, t.blocks.length)).map((b) => b.text.replace(/\s*\n\s*/g, ' '));
+  return t.blocks.slice(clampBlock(block, t.blocks.length)).filter((b) => b.kind !== 'image').map((b) => b.text.replace(/\s*\n\s*/g, ' '));
 }
 /** Where reading aloud starts: the chosen block when it lies in the section on screen, else that section's first block; null when there is nothing to read. */
 export function startBlock(t: DocText, section: number, block: number): number | null {

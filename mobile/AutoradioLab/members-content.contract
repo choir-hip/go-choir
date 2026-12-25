@@ -10,6 +10,7 @@
 use readerOpenExternal from "@choir/autoradio"
 use TextureEditInfo from "./textedit-types.contract"
 use TextureMade from "./textures-types.contract"
+use DocView, docPageAddress, docViewAt, docViewOf, docSecAt, docBlockAt from "./imported-types.contract"
 
 members Autoradio
   state ctlOpen = false
@@ -52,7 +53,7 @@ members Autoradio
     after(30000, edAsk)
   derive edReady = topAddr.startsWith("texture:") and rdoc.address == topAddr and rdoc.status == "ready" and rdoc.editable and edInfo.writable
 
-  derive ctlMode = qv.webUrl != "" ? "barweb" : ((webUrl != "" and webFor == topAddr) ? "web" : ((topAddr.startsWith("doc:") and ldInfo.address == topAddr and ldInfo.status == "ready") ? "doc" : (edReady ? "texture" : "")))
+  derive ctlMode = qv.webUrl != "" ? "barweb" : ((webUrl != "" and webFor == topAddr) ? "web" : ((docPageAddress(topAddr) and ldInfo.address == topAddr and ldInfo.status == "ready") ? "doc" : (edReady ? "texture" : "")))
   derive ctlKey = ctlMode == "barweb" ? qv.webUrl : (ctlMode == "web" ? webUrl : topAddr)
   derive ctlUp = ctlMode != "" and ctlOpen and ctlFor == ctlKey
   derive ctlClear = ctlMode == "" ? 0 : (bi.state == "idle" ? 118 : 162)
@@ -83,32 +84,37 @@ members Autoradio
   action ctlShare
     ctlOpen = false
     ctlPanel = ""
-    share(title=ldInfo.title, files=[ldInfo.shareSrc])
+    if ldInfo.shareSrc != ""
+      share(title=(ldInfo.fileName != "" ? ldInfo.fileName : ldInfo.title), files=[ldInfo.shareSrc])
   action ctlGo(n: number)
     let secNext = max(0, min(n, max(0, ldInfo.sections.length - 1)))
-    ldSec = secNext
+    let cur = docViewAt(docViews, pg.top)
+    let textCur = cur.address != "" ? cur.text : false
+    docViews = docViewOf(docViews, DocView(address=pg.top, section=secNext, block=-1, text=textCur))
     ldToc = false
-    ldBlock = -1
     ctlOpen = false
     ctlPanel = ""
     send ldAck = importedPlace(pg.top, secNext, -1)
   action ctlStep(n: number)
     let secNext = max(0, min(n, max(0, ldInfo.sections.length - 1)))
-    ldSec = secNext
+    let cur = docViewAt(docViews, pg.top)
+    let textCur = cur.address != "" ? cur.text : false
+    docViews = docViewOf(docViews, DocView(address=pg.top, section=secNext, block=-1, text=textCur))
     ldToc = false
-    ldBlock = -1
     send ldAck = importedPlace(pg.top, secNext, -1)
   action ctlJump(section: number, block: number)
-    ldSec = section
-    ldBlock = block
+    let cur = docViewAt(docViews, pg.top)
+    let textCur = cur.address != "" ? cur.text : false
+    docViews = docViewOf(docViews, DocView(address=pg.top, section=section, block=block, text=true))
     ldScrollTo = block
     ldToc = false
-    ldText = true
     ctlOpen = false
     ctlPanel = ""
     send ldAck = importedPlace(pg.top, section, block)
   action ctlSetText(on: bool)
-    ldText = on
+    let secCur = docSecAt(docViews, pg.top, ldInfo)
+    let blockCur = docBlockAt(docViews, pg.top, ldInfo)
+    docViews = docViewOf(docViews, DocView(address=pg.top, section=secCur, block=blockCur, text=on))
     ctlOpen = false
     ctlPanel = ""
   action ctlCloseDoc

@@ -18,3 +18,17 @@ test "a page that is not a file answers an empty record, never a waiting one"
   clock data
   expect state fvInfo.status == "empty"
   expect state fvInfo.kind == "other"
+
+test "a file page that fails to load says so once and offers Try again, never a stuck skeleton"
+  at "/?page=file//Documents/report.pdf"
+  clock data
+  clock settle
+  expect state pg.top == "file:/Documents/report.pdf"
+  expect state fvInfo.status == "error"
+  expect state fvInfo.message == "Sign in to see your files."
+  expect tree missing "file-skeleton"
+  expect tree missing "doc-skeleton"
+  expect tree has "nopreview-message"
+  expect text "nopreview-message" == "Sign in to see your files."
+  expect tree has "nopreview-retry"
+  expect no failures

@@ -54,7 +54,7 @@ From a survey of both code bases (2026-12-25, read from source, not exercised si
 
 | # | Work | What is true now | Needed before C1 |
 | --- | --- | --- | --- |
-| D1 | PDF and EPUB opened from Files | The page shows a loading skeleton that never ends (`files.contract`, `FileWaiting`). Imported documents do show a PDF, and an EPUB as text without its pictures | yes, rule |
+| D1 | PDF and EPUB opened from Files | Done in shared Exact code (2026-12-25, lane `exact-files-documents`, not yet on main): a PDF or EPUB opened from Files uses the shared document reader. The PDF shows its pages, with Open, Download and Share always, and its extracted text; the EPUB is parsed in shared TypeScript with chapters, table of contents, pictures kept under the app cache and read-aloud; places survive a reload; an unsupported file says why in one sentence with Download and Share, a failed read offers Try again. Imported books share the same parser and now show their pictures. Not proved on a phone or staging; the Svelte app still draws its own pages until the other D rows and A1 are done | yes, rule (done for Exact Web) |
 | D2 | Library: list, install, update and remove packages | No such page | yes, rule |
 | D3 | Texture: publish, publish as opinion, derivative and proposal; ask the desk to revise; source diagnosis; model provenance; copy and download | Reading, versions, restore, stop, and a Markdown editor with autosave are there. A rich editor is not | yes, rule |
 | D4 | Asking the computer from the bar | A signed-in person can type, and nothing sends it: the browser answers no `choirAsk` (`native-answers.ts`) | yes, ours: a desktop that cannot be asked is not a replacement |

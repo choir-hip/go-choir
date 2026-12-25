@@ -8,7 +8,7 @@
 //   video  `video` with native controls (AVPlayer): scrub, full screen, picture in picture
 //   audio  `audio` with native controls and `metadata=` for Now Playing and the lock screen
 //   PDF    `iframe` on a local .pdf shows PDFKit's PDFView: its own scrolling and pinch, page set by `#page=N` in src
-//   e-book chapters become Markdown for `text markup="markdown"` (no EPUB element in Exact; Kit/Epub.swift parses the book)
+//   e-book and PDF pages open in the shared document reader (DocPage in imported-docs.contract; epub.ts parses an EPUB's chapters and pictures)
 use Theme, PageList from "@choir/autoradio"
 use FileInfo from "./files-types.contract"
 use PageScroll, Card, PlainList from "./ui.contract"
@@ -192,6 +192,10 @@ component FileWaiting
 component NoPreview
   inject
     th: Theme
+    fvAgain: action
+    fvOpen: action
+    fvSave: action
+    fvShare: action
   props
     address: string
     title: string
@@ -202,9 +206,18 @@ component NoPreview
       text (info.address == address and info.name.length > 0 ? info.name : title) role="heading" aria-level=1 testId="page-title" font-size="-exact-title1" font-weight=700 font-family=th.fontHead
       Card(level=1, testId="nopreview-card", minHeight=0)
         column padding=18 gap=14
+          if info.address == address and info.src != ""
+            input type="file" id=`file-save-${address}` testId=`file-save-${address}` display="none" aria-hidden=true
           row gap=14 align-items="center"
             image (info.address == address ? "symbol:document" : "symbol:sf/hourglass") width=40 height=40 color=th.muted
             text message testId="nopreview-message" font-family=th.fontLabel font-size="-exact-callout" color=th.fg flex=1 min-width=0
+          if info.address == address and (info.status == "error" or info.status == "notfound" or info.status == "toolarge")
+            row gap=4 flex-wrap="wrap" align-items="center"
+              Chip(label="Try again", active=false, testId="nopreview-retry", press=fvAgain)
+          if info.address == address and info.src != ""
+            row gap=4 flex-wrap="wrap" align-items="center"
+              Chip(label="Download", active=false, testId="nopreview-download", press=fvSave(`file-save-${address}`, info.name, info.src))
+              Chip(label="Share", active=false, testId="nopreview-share", press=fvShare(info.name, info.src))
           if info.address == address and info.name.length > 0
             FactRow(label="Type", value=info.kindLabel)
             FactRow(label="Size", value=info.sizeLabel)

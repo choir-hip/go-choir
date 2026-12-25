@@ -10,6 +10,7 @@ use FileListing, FileInfo, FileRow from "./files-types.contract"
 use PageScroll, Card, PlainList from "./ui.contract"
 use Swap, SkeletonRows, SkeletonBody from "./transitions.contract"
 use Chip, ChoiceChip, NoPreview, FileWaiting, ImageViewer, VideoViewer, AudioViewer, CsvViewer from "./viewers.contract"
+use DocPage from "./imported-docs.contract"
 use Ground, FieldWell from "./ground.contract"
 
 // The empty FileInfo (matching files-model.ts `emptyInfo`) and the lookup that gives each File window its own file by address.
@@ -35,12 +36,10 @@ component FilePage
       VideoViewer(info=info)
     else if info.kind == "audio"
       AudioViewer(info=info)
-    else if info.kind == "pdf" or info.kind == "epub"
-      FileWaiting(address=address, title=title)
     else if info.kind == "csv"
       CsvViewer(info=info)
-    else if info.kind == "markdown" or info.kind == "text" or info.kind == "code"
-      FileWaiting(address=address, title=title)
+    else if info.kind == "pdf" or info.kind == "epub" or info.kind == "markdown" or info.kind == "text" or info.kind == "code"
+      DocPage(address=address, title=title)
     else
       NoPreview(address=address, title=title, message="There is no viewer for this kind of file yet, so it cannot be previewed here.", info=info)
 

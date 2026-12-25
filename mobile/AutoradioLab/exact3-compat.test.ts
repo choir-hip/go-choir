@@ -57,7 +57,7 @@ describe('Contract spellings that compile on Exact 2 and Exact 3', () => {
     expect(body('members-stack.contract', 'openPage')).toContain('let waitFor =');
     expect(body('members-stack.contract', 'openPage')).not.toMatch(/\n    if awaiting != ""/);       // the file open asks fileResolve by the value just chosen
     expect(body('members-reader.contract', 'readerAxisJump')).toContain('let goTitle =');
-    expect(body('members-imported.contract', 'ldGo')).toContain('importedPlace(pg.top, secNext, -1)');
+    expect(body('members-imported.contract', 'ldGo')).toContain('importedPlace(address, secNext, -1)');
     expect(body('members-content.contract', 'ctlGo')).toContain('importedPlace(pg.top, secNext, -1)');
     expect(body('members-content.contract', 'ctlStep')).toContain('importedPlace(pg.top, secNext, -1)');
     expect(body('members-content.contract', 'edInput')).toContain('textureEdit(edFor, value, was)');   // the base text is the draft BEFORE the keystroke, on purpose

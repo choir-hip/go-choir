@@ -2,7 +2,7 @@
 // shapes in imported-types.contract): a document is a file on the person's computer, listed, opened and imported through the Files client; a web address is parsed by the
 // computer and pasted text is saved as Markdown there too. Reading aloud hands the words to the shared radio (radioHandWords); no name here is the Swift package's.
 // Every name a child component injects is in the reader-documents band of the `provide` list in app.contract. Prefixes: lb = the place, ld = one document.
-use ImportedList, ImportedDocInfo, ImportedSection, ImportedFind, ImportedAck, ImportedHanded from "./imported-types.contract"
+use ImportedList, ImportedDocInfo, ImportedSection, ImportedFind, ImportedAck, ImportedHanded, DocView, docViewAt, docViewOf, docSecAt, docBlockAt, docTextAt, docInfoAt, docPageAddress from "./imported-types.contract"
 
 members Autoradio
   // ------------------------------------------------------------------ the imported documents place (imported:)
@@ -39,12 +39,24 @@ members Autoradio
       lbPasteBody = ""
       lbPasteOpen = false
 
-  // ------------------------------------------------------------------ one document (doc:<id>)
-  // Asked for every page; the source answers an empty "loading" record for any address that is not a document.
-  resource ldInfo = importedDoc(pg.top, acs.state) as shape ImportedDocInfo else empty()
+  // ------------------------------------------------------------------ one document (doc:<id> or a document file from Files)
+  // Asked for every page; the source answers an empty "loading" record for any address that is not a document. `ldRetry` asks again after a failed load.
+  state ldRetry = 0
+  action ldAgain
+    ldRetry = ldRetry + 1
+  resource ldInfo = importedDoc(pg.top, acs.state, ldRetry) as shape ImportedDocInfo else empty()
+  // Wide-web desk windows: every other open document window resolves its own document by address.
+  derive docBgAddrs = deskOn ? deskOpenAddrs.filter(a => a != pg.top and docPageAddress(a)).slice(0, 15) : []
+  resource ldDocs = importedDoc(a, acs.state, ldRetry) for a in docBgAddrs as shape ImportedDocInfo
+  // The current chapter/page of every open document window (keyed by address).
+  state docViews: DocView[] = []
+  derive ldSec = docSecAt(docViews, pg.top, ldInfo)
+  derive ldBlock = docBlockAt(docViews, pg.top, ldInfo)
+  derive ldText = docTextAt(docViews, pg.top)
   // The chapter or page on screen as blocks, and what the find box found: asked only once the document is known.
-  resource ldChap = importedSection(ldInfo.id != "" ? pg.top : "", ldSec, acs.state) as shape ImportedSection else empty()
-  resource ldFound = importedFind(ldInfo.id != "" ? pg.top : "", ldFind) as shape ImportedFind else empty()
+  resource ldChap = importedSection(ldInfo.address != "" ? pg.top : "", ldSec, acs.state, ldRetry) as shape ImportedSection else empty()
+  resource ldChaps = importedSection(a, docSecAt(docViews, a, docInfoAt(ldDocs, a)), acs.state, ldRetry) for a in docBgAddrs as shape ImportedSection
+  resource ldFound = importedFind(ldInfo.address != "" ? pg.top : "", ldFind, ldRetry) as shape ImportedFind else empty()
   // The answer of a place, a read aloud or a queue: a read aloud or queue answers the words, and the player is handed them.
   mutation ldAck as shape ImportedAck then ldAcked
   mutation ldHanded as shape ImportedHanded refreshes rpulse
@@ -57,11 +69,7 @@ members Autoradio
     if ldPlayOp != "" and ldPlayText != ""
       send ldHanded = radioHandWords(ldPlayOp, ldPlayId, ldPlayTitle, ldPlayAt, ldPlayText)
 
-  state ldSec = 0
   // The block the listener chose (tap a paragraph); -1 for none. Reading aloud starts here.
-  state ldBlock = -1
-  // A PDF is shown as its pages by default; true shows its text as blocks instead (an e-book always shows text).
-  state ldText = false
   state ldToc = false
   state ldFindDraft = ""
   state ldFind = ""
@@ -71,43 +79,52 @@ members Autoradio
   derive ldShowPages = ldInfo.kind == "pdf" and ldText == false and ldInfo.src != ""
 
   // A different document starts where the listener left it.
-  task ldSeenTask when ldInfo.address != ldSeen
+  task ldSeenTask when ldInfo.address != ldSeen and ldInfo.status != ""
     after(10, ldReset)
   action ldReset
-    ldSeen = ldInfo.address
-    ldSec = ldInfo.resumeSection
-    ldBlock = ldInfo.position > 0 ? ldInfo.position : -1
-    ldText = false
+    let info = ldInfo
+    let next = DocView(address=info.address, section=info.resumeSection, block=(info.position > 0 ? info.position : -1), text=false)
+    docViews = docViewOf(docViews, next)
+    ldSeen = info.address
     ldToc = false
     ldFindDraft = ""
     ldFind = ""
-    ldScrollTo = ldInfo.position > 0 ? ldInfo.position : -1
+    ldScrollTo = info.position > 0 ? info.position : -1
   task ldScrollTask when ldScrollTo >= 0 and ldChap.status == "ready" and ldScrollTo >= ldChap.start and ldScrollTo < ldChap.start + ldChap.blocks.length
     after(60, ldScrollGo)
   action ldScrollGo
     scrollIntoView(`doc-block-${ldScrollTo.toFixed(0)}`)
     ldScrollTo = -1
 
-  action ldGo(n: number)
-    let secNext = max(0, min(n, max(0, ldInfo.sections.length - 1)))
-    ldSec = secNext
-    ldToc = false
-    ldBlock = -1
-    send ldAck = importedPlace(pg.top, secNext, -1)
-  action ldJump(section: number, block: number)
-    ldSec = section
-    ldBlock = block
-    ldScrollTo = block
-    ldToc = false
-    ldText = true
-    send ldAck = importedPlace(pg.top, section, block)
-  action ldPlace(n: number)
-    ldBlock = n
-    send ldAck = importedPlace(pg.top, ldSec, n)
+  action ldGo(address: string, n: number)
+    let info = docInfoAt([ldInfo].concat(ldDocs), address)
+    let cur = docViewAt(docViews, address)
+    let textCur = cur.address != "" ? cur.text : false
+    let secNext = max(0, min(n, max(0, info.sections.length - 1)))
+    docViews = docViewOf(docViews, DocView(address=address, section=secNext, block=-1, text=textCur))
+    if address == pg.top
+      ldToc = false
+    send ldAck = importedPlace(address, secNext, -1)
+  action ldJump(address: string, section: number, block: number)
+    docViews = docViewOf(docViews, DocView(address=address, section=section, block=block, text=true))
+    if address == pg.top
+      ldToc = false
+      ldScrollTo = block
+    send ldAck = importedPlace(address, section, block)
+  action ldPlace(address: string, n: number)
+    let info = docInfoAt([ldInfo].concat(ldDocs), address)
+    let cur = docViewAt(docViews, address)
+    let secCur = docSecAt(docViews, address, info)
+    let textCur = cur.address != "" ? cur.text : false
+    docViews = docViewOf(docViews, DocView(address=address, section=secCur, block=n, text=textCur))
+    send ldAck = importedPlace(address, secCur, n)
   action ldTocToggle
     ldToc = not ldToc
-  action ldSetText(on: bool)
-    ldText = on
+  action ldSetText(address: string, on: bool)
+    let info = docInfoAt([ldInfo].concat(ldDocs), address)
+    let secCur = docSecAt(docViews, address, info)
+    let blockCur = docBlockAt(docViews, address, info)
+    docViews = docViewOf(docViews, DocView(address=address, section=secCur, block=blockCur, text=on))
   action ldEditFind(v: string)
     ldFindDraft = v
   action ldDoFind

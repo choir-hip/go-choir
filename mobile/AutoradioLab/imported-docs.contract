@@ -9,7 +9,7 @@
 // reader-list, reader-row-<id>, reader-empty, reader-error, reader-note, reader-skeleton, doc-block-<n>, doc-frame, doc-pages, doc-prev-end, doc-next-end;
 // page-title on the places and on a document that is opening or missing.
 use Theme, PageList from "@choir/autoradio"
-use ImportedList, ImportedDocInfo, ImportedSection, ImportedBlock from "./imported-types.contract"
+use ImportedList, ImportedDocInfo, ImportedSection, ImportedBlock, DocView, docInfoAt, docSecAt, docBlockAt, docTextAt, docChapFor from "./imported-types.contract"
 use SkeletonBody, SkeletonRows from "./transitions.contract"
 use PageScroll, BarClear, Emerge, PageHeader, SectionHeader, PlainList, LineRow, ChipFace, Btn, EmptyState, dyn from "./ui.contract"
 use Ground, FieldWell from "./ground.contract"
@@ -95,69 +95,103 @@ component ImportedDocsPage
 component DocBlockView
   inject
     th: Theme
-    pg: PageList
-    ldBlock: number
     ldPlace: action
   props
     b: ImportedBlock
-  derive lit = b.n == ldBlock
+    address: string
+    lit: bool
   derive isHead = b.kind == "heading"
   view
-    button press=ldPlace(b.n) testId=`doc-block-${b.n}` appearance="none" width="100%"
+    button press=ldPlace(address, b.n) testId=`doc-block-${b.n}` appearance="none" width="100%"
       column id=`doc-block-${b.n}` width="100%" box-sizing="border-box" padding="8px 10px" position="relative" z-index=0
         if lit
           Ground(seed=b.text, tone="card")
-        text (b.kind == "item" ? `${b.marker}${b.text}` : b.text) font-family=(isHead ? th.fontHead : th.fontText) font-size=dyn((isHead ? 22 : 19))
-          font-weight=(isHead ? 700 : 400) line-height=(isHead ? 1.25 : 1.65) color=(b.kind == "quote" ? th.muted : th.fg) text-align="left"
+        if b.kind == "image"
+          if b.image != ""
+            image b.image width="100%" height=240 max-height=360 object-fit="contain" testId=`doc-image-${b.n}` aria-label=(b.text == "" ? "Document picture" : b.text)
+          else
+            text (b.text == "" ? "[image]" : `[image: ${b.text}]`) font-family=th.fontText font-size=dyn(19) line-height=1.65 color=th.muted text-align="left"
+        else if b.kind == "rule"
+          text b.text font-family=th.fontText font-size=dyn(19) line-height=1.65 color=th.muted text-align="center"
+        else
+          text (b.kind == "item" ? `${b.marker}${b.text}` : b.text) font-family=(isHead ? th.fontHead : th.fontText) font-size=dyn((isHead ? 22 : 19))
+            font-weight=(isHead ? 700 : 400) line-height=(isHead ? 1.25 : 1.65) color=(b.kind == "quote" ? th.muted : th.fg) text-align="left"
 
 // A document fills the screen from the status bar down to the top of the bar's lens (owner, 2026-11-16). Nothing sits above it: no title block,
 // tabs, actions, find field or stepper. They are the content row in the lens (content.contract); Contents and Find results open there too.
 component DocPage
   inject
     th: Theme
+    pg: PageList
     ldInfo: ImportedDocInfo
+    ldDocs: ImportedDocInfo[]
     ldChap: ImportedSection
-    ldSec: number
-    ldShowPages: bool
-    ldGo: action
+    ldChaps: ImportedSection[]
+    docBgAddrs: string[]
+    docViews: DocView[]
     ctlClear: number
+    ldGo: action
+    ldAgain: action
+    fvOpen: action
+    fvSave: action
+    fvShare: action
   props
     address: string
     title: string
-  derive pdf = ldInfo.kind == "pdf"
-  derive unitWord = pdf ? "Page" : (ldInfo.kind == "pptx" ? "Slide" : (ldInfo.kind == "epub" ? "Chapter" : "Section"))
+  derive info = docInfoAt([ldInfo].concat(ldDocs), address)
+  derive chap = docChapFor(address, pg.top, ldChap, docBgAddrs, ldChaps)
+  derive sec = docSecAt(docViews, address, info)
+  derive block = docBlockAt(docViews, address, info)
+  derive textMode = docTextAt(docViews, address)
+  derive showPages = info.kind == "pdf" and textMode == false and info.src != ""
+  derive pdf = info.kind == "pdf"
+  derive unitWord = pdf ? "Page" : (info.kind == "pptx" ? "Slide" : (info.kind == "epub" ? "Chapter" : "Section"))
   view
-    if ldInfo.address != address or ldInfo.status == "loading"
+    if info.address != address or info.status == "" or info.status == "loading"
       PageScroll(id="doc-loading")
         Emerge(delay=0)
           PageHeader(title=title, subtitle="", subId="doc-sub")
         SkeletonBody(testId="doc-skeleton")
-    else if ldInfo.status != "ready"
+    else if info.status != "ready"
       PageScroll(id="doc-missing")
         Emerge(delay=0)
           PageHeader(title=title, subtitle="", subId="doc-sub")
-        EmptyState(message=ldInfo.message, detail="", testId="doc-missing")
-    else if ldShowPages
+        EmptyState(message=info.message, detail="", testId="doc-missing")
+        if info.status == "error" or info.status == "notfound" or info.status == "empty"
+          row width="100%" box-sizing="border-box" padding="0 20px"
+            button press=ldAgain testId="doc-missing-retry" appearance="none" aria-label="Try again"
+              Btn(label="Try again", primary=false, wide=false)
+    else if showPages
       // The PDF as its pages: the Files viewer's frame (PDFKit in an iframe), one page at a time, re-created on a page change. The frame
       // starts under the status bar and stops at the top of the lens (ctlClear: the lens and the content row).
       column flex=1 min-height=0 width="100%" testId="doc-pages" padding-top="env(safe-area-inset-top)" box-sizing="border-box"
+        input type="file" id=`file-save-${address}` testId=`file-save-${address}` display="none" aria-hidden=true
+        // Opening, downloading and sharing work in every browser and on every phone, including ones whose frame shows no PDF.
+        row gap=8 padding="8px 12px" align-items="center" flex-wrap="wrap" flex-shrink=0 testId="doc-pdf-actions"
+          button press=fvOpen((info.fileName != "" ? info.fileName : info.title), info.src) testId="doc-open-pdf" appearance="none" aria-label="Open PDF"
+            ChipFace(label="Open", selected=false)
+          button press=fvSave(`file-save-${address}`, (info.fileName != "" ? info.fileName : info.title), (info.shareSrc != "" ? info.shareSrc : info.src)) testId="doc-download-pdf" appearance="none" aria-label="Download PDF"
+            ChipFace(label="Download", selected=false)
+          button press=fvShare((info.fileName != "" ? info.fileName : info.title), (info.shareSrc != "" ? info.shareSrc : info.src)) testId="doc-share-pdf" appearance="none" aria-label="Share PDF"
+            ChipFace(label="Share", selected=false)
+          text "If the PDF does not appear here, open it in your browser." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted flex=1 min-width=0
         column flex=1 min-height=0 margin-bottom=`calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + ${ctlClear}px)` overflow="hidden"
-          for n in [ldChap.page] key=n
-            iframe src=`${ldInfo.src}#page=${ldChap.page.toFixed(0)}` testId="doc-frame" aria-label=ldInfo.title width="100%" flex=1 min-height=0
+          for n in [chap.page] key=n
+            iframe src=`${info.src}#page=${chap.page.toFixed(0)}` testId="doc-frame" aria-label=info.title width="100%" flex=1 min-height=0
     else
       PageScroll(id="doc")
-        SectionHeader(label=ldChap.title)
-        if ldInfo.message != ""
-          text ldInfo.message testId="doc-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+        SectionHeader(label=chap.title)
+        if info.message != ""
+          text info.message testId="doc-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
         Emerge(delay=0)
           column width="100%" max-width=620 gap=2
-            for b in ldChap.blocks key=b.n
-              DocBlockView(b=b)
+            for b in chap.blocks key=b.n
+              DocBlockView(b=b, address=address, lit=(b.n == block))
         row gap=8 align-items="center"
-          button press=ldGo(ldSec - 1) testId="doc-prev-end" appearance="none" aria-label=`Previous ${unitWord}`
+          button press=ldGo(address, sec - 1) testId="doc-prev-end" appearance="none" aria-label=`Previous ${unitWord}`
             ChipFace(label="‹ Previous", selected=false)
-          button press=ldGo(ldSec + 1) testId="doc-next-end" appearance="none" aria-label=`Next ${unitWord}`
+          button press=ldGo(address, sec + 1) testId="doc-next-end" appearance="none" aria-label=`Next ${unitWord}`
             ChipFace(label="Next ›", selected=false)
-        if ldInfo.kind == "epub" or ldInfo.kind == "docx" or ldInfo.kind == "pptx"
+        if info.kind == "docx" or info.kind == "pptx"
           text "Pictures in the document are not shown yet." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
         box width="100%" height=44

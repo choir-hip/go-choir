@@ -23,6 +23,7 @@ shape ImportedDocInfo
   address: string
   id: string
   title: string
+  fileName: string
   kind: string
   kindLabel: string
   status: string
@@ -41,6 +42,7 @@ shape ImportedBlock
   level: number
   text: string
   marker: string
+  image: string
 
 shape ImportedSection
   index: number
@@ -79,3 +81,24 @@ shape ImportedAck
   ok: bool
   message: string
   play: ImportedPlay
+
+
+// The reading position of one open document/file window (keyed by its address): its chapter/page, chosen block and text/page mode.
+shape DocView
+  address: string
+  section: number
+  block: number
+  text: bool
+
+fn docViewAt(views: DocView[], address: string): DocView = match views.filter(v => v.address == address).at(0) { case some(v) => v, case none => DocView(address="", section=0, block=-1, text=false) }
+fn docViewOf(views: DocView[], next: DocView): DocView[] = views.filter(v => v.address != next.address).concat([next])
+fn docSecAt(views: DocView[], address: string, info: ImportedDocInfo): number = docViewAt(views, address).address != "" ? docViewAt(views, address).section : info.resumeSection
+fn docBlockAt(views: DocView[], address: string, info: ImportedDocInfo): number = docViewAt(views, address).address != "" ? docViewAt(views, address).block : (info.position > 0 ? info.position : -1)
+fn docTextAt(views: DocView[], address: string): bool = docViewAt(views, address).text
+fn emptyImportedDocInfo(): ImportedDocInfo = ImportedDocInfo(address="", id="", title="", fileName="", kind="", kindLabel="", status="", message="", src="", shareSrc="", sections=[], blockCount=0, position=0, resumeSection=0, resumeBlock=-1)
+fn emptyImportedSection(): ImportedSection = ImportedSection(index=0, count=0, title="", start=0, page=1, status="", blocks=[])
+fn emptyImportedFind(): ImportedFind = ImportedFind(query="", hits=[], message="")
+fn docInfoAt(list: ImportedDocInfo[], address: string): ImportedDocInfo = match list.filter(d => d.address == address).at(0) { case some(d) => d, case none => emptyImportedDocInfo() }
+fn docChapFor(address: string, top: string, topChap: ImportedSection, addrs: string[], chaps: ImportedSection[]): ImportedSection = address == top ? topChap : (addrs.includes(address) ? match chaps.at(addrs.indexOf(address)) { case some(c) => c, case none => emptyImportedSection() } : emptyImportedSection())
+// A page that reads as a document: `doc:<id>` in Imported documents, or a document file opened from Files (PDF, EPUB, text, Markdown and code).
+fn docPageAddress(a: string): bool = a.startsWith("doc:") or (a.startsWith("file:") and a.endsWith("/") == false and a.toLowerCase().endsWith(".csv") == false and a.toLowerCase().endsWith(".tsv") == false)

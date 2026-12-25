@@ -17,6 +17,7 @@
 //  I23 every supported document format can be imported and read (Word, slides, web pages, Markdown and plain text along with PDF and EPUB); plain text and Markdown are read directly from their bytes, rich formats through the computer's extraction, and each has its own kind label and empty-text sentence.
 //  I24 a web address is fetched through POST /api/content/import-url with only its url, its readable text is saved as Markdown in /Imported documents/<Title>.md, a bad address or empty text or failed fetch says why and uploads nothing, a taken title gets a number, and the saved page is listed, read and searched like any other document.
 //  I25 pasted text is saved as Markdown under an explicit title, a leading # heading or its first meaningful line; blank text is refused and a taken title gets a number.
+//  I27 EPUB is read from its own archive bytes by the shared parser (toc, chapters, pictures), not the computer's Markdown; a PDF keeps its pages even when no text was extracted; a malformed/encrypted/oversized EPUB ends in one plain sentence.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import * as I from './imported.ts';
 import * as F from './files.ts';
@@ -28,6 +29,7 @@ import type { Entry } from './runsheet-model.ts';
 import { SignedOutError, nextGeneration, type Reply } from './api.ts';
 import { readFileSync } from 'node:fs';
 import { WIPES, wipedPaths } from './account.ts';
+import { book as makeBook } from './test-epub.ts';
 
 type Call = { method: string; path: string; body?: unknown };
 let calls: Call[] = [];
@@ -103,14 +105,19 @@ let downloads: string[] = [];
   const name = dec(path).replace('/api/files/Imported documents/', '');
   downloads.push(name);
   const v = folder?.get(name); if (!v) throw Object.assign(new Error('nf'), { status: 404 });
-  sizes.set(dest, v.size); return { bytes: v.size, contentType: '' };
+  sizes.set(dest, v.size);
+  const raw = folderBytes.get(name); if (raw) files.set(dest, raw);
+  return { bytes: v.size, contentType: '' };
 };
 const bytes = (n: number): Uint8Array => new Uint8Array(n).fill(7);
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const put = (name: string, size = 100, text = '', modified = '2026-11-20T10:00:00Z'): void => { (folder ??= new Map()).set(name, { size, modified }); texts.set(name, text); };
 const putRaw = (name: string, raw: Uint8Array, text = '', modified = '2026-11-20T10:00:00Z'): void => { (folder ??= new Map()).set(name, { size: raw.length, modified }); folderBytes.set(name, raw); texts.set(name, text); };
+const putBook = (name: string, raw: Uint8Array, modified = '2026-11-20T10:00:00Z'): void => putRaw(name, raw, '', modified);
 const PDF = 'First line\nsecond line\n\nNew paragraph here\f\fThird page text';
 const BOOK = '# One\n\nThe *lantern* was lit.\n\nThe harbour at dawn.\n\n# Two\n\nQuoted words here.\n';
+const BOOK_EPUB = makeBook({ nav: '<nav epub:type="toc"><a href="ch1.xhtml">One</a><a href="ch2.xhtml">Two</a></nav>' });
+const EMPTY_EPUB = makeBook({ chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><script>x</script></body>' }], nav: '<nav epub:type="toc"><a href="ch1.xhtml">E</a></nav>' });
 const id = M.idOf;
 const realSleep = F.retry.sleep;
 afterEach(() => { F.retry.sleep = realSleep; });
@@ -177,10 +184,12 @@ describe('I1 to I6 importing', () => {
     const l = await I.importedAdd({ from: 'app:/tmp/picked/scan.pdf', name: 'scan.pdf' }, storage, net);
     expect(l.message).toBe('“scan” is on your computer. This PDF has no text to read.');
     expect(l.count).toBe(1); expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
-    files.set('app:/tmp/picked/e.epub', bytes(50)); texts.set('e.epub', '![x](y.png)\n');
+    files.set('app:/tmp/picked/e.epub', EMPTY_EPUB); texts.set('e.epub', '');
     expect((await I.importedAdd({ from: 'app:/tmp/picked/e.epub', name: 'e.epub' }, storage, net)).message).toBe('“e” is on your computer. This EPUB has no readable chapters.');
     const d = await open('scan.pdf');
-    expect(d).toMatchObject({ status: 'empty', message: 'This PDF has no text to read.', title: 'scan' });
+    expect(d).toMatchObject({ status: 'ready', message: 'This PDF has no text to read.', title: 'scan' });
+    expect(d.src).toMatch(/scan\.pdf$/);
+    expect(d.sections).toEqual([{ index: 0, title: 'Page 1' }]);
   });
 });
 
@@ -242,7 +251,7 @@ describe('I8 to I10 opening', () => {
 
 describe('I11 to I13 reading, finding, placing and handing words to the player', () => {
   test('I11 a section is its blocks; a PDF section knows its page; find folds; the voice\'s block is placed', async () => {
-    put('b.epub', 500, BOOK); put('r.pdf', 1000, PDF);
+    putBook('b.epub', BOOK_EPUB); put('r.pdf', 1000, PDF);
     const d = await open('b.epub');
     expect(d.sections.map((s) => s.title)).toEqual(['One', 'Two']);
     const s1 = await I.importedSection(d.address, 1, storage, net);
@@ -270,7 +279,7 @@ describe('I11 to I13 reading, finding, placing and handing words to the player',
     expect(WIPES.map((w) => w.name)).toContain('imported-documents'); expect(wipedPaths()).toContain(I.PLACES_FILE);
   });
   test('I13 read aloud and queue hand the words from the chosen block as data for the native player', async () => {
-    put('b.epub', 500, BOOK);
+    putBook('b.epub', BOOK_EPUB);
     const d = await open('b.epub');
     const play = await I.importedReadAloud({ address: d.address, section: 0, block: 2 }, storage, net);
     expect(play).toMatchObject({ ok: true, message: '', play: { op: 'play', id: id('b.epub'), title: 'b', at: 2, text: 'The harbour at dawn.\nTwo\nQuoted words here.' } });
@@ -283,7 +292,7 @@ describe('I11 to I13 reading, finding, placing and handing words to the player',
 
 describe('I14 and I15 the original and the words', () => {
   test('I14 the original is copied under the cache by the host; a large one is not; the share sheet gets the copy of an e-book too', async () => {
-    put('r.pdf', 1000, PDF); put('b.epub', 500, BOOK); put('huge.pdf', I.COPY_MAX + 1, PDF);
+    put('r.pdf', 1000, PDF); putBook('b.epub', BOOK_EPUB); put('huge.pdf', I.COPY_MAX + 1, PDF);
     const pdf = await open('r.pdf');
     expect(pdf.src).toMatch(/^app:\/cache\/files\/[0-9a-f]+\/r\.pdf$/); expect(pdf.shareSrc).toBe(pdf.src); expect(pdf.message).toBe('');
     const epub = await open('b.epub');
@@ -436,7 +445,7 @@ describe('I23 to I25 more formats, a web address and pasted text', () => {
 describe('I16 the search sees the documents the phone holds the text of', () => {
   test('a read document is a Doc with a part per section and the block it starts at; an unread one is not indexed', async () => {
     const S = await import('./imported-search.ts');
-    put('b.epub', 500, BOOK); put('r.pdf', 1000, PDF);
+    putBook('b.epub', BOOK_EPUB); put('r.pdf', 1000, PDF);
     await open('b.epub');
     const docs = await S.importedDocs(storage, net);
     expect(docs.map((d) => d.title)).toEqual(['b']);

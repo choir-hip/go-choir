@@ -420,8 +420,8 @@ const sources: Sources = {
   podcastNow: ([_tick, _pos], _s, storage, native) => podcastNow(storage, native as never),
   // Files (files.ts): the listener's computer's files. Positional arguments.
   fileList: ([path, mode, sort, desc, query, _acct], _s, storage) => fileList({ path, mode, sort, desc, query }, storage),
-  fileOpen: ([address, _acct], _s, storage) => fileOpen({ address, accState: String(_acct ?? '') }, storage),
-  fileWindowInfo: ([address, _acct], _s, storage) => fileWindowInfo({ address: String(address ?? ''), accState: String(_acct ?? '') }, storage),
+  fileOpen: ([address, _acct, _tick], _s, storage) => fileOpen({ address, accState: String(_acct ?? '') }, storage),
+  fileWindowInfo: ([address, _acct, _tick], _s, storage) => fileWindowInfo({ address: String(address ?? ''), accState: String(_acct ?? '') }, storage),
   fileResolve: ([address, title], _s, storage) => fileResolve({ address, title }, storage),
   fileMkdir: ([dir, name], _s, storage) => fileMkdir({ dir, name }, storage),
   fileDelete: ([path], _s, storage) => fileDelete({ path }, storage),
@@ -435,9 +435,9 @@ const sources: Sources = {
   editionAdd: ([text], _s, storage) => picks.addTyped(storage, text),
   // Imported documents (imported.ts): documents, slides, web pages, Markdown and plain text in the listener's computer's Imported documents folder, read directly or through the Files client; web pages and pasted text are saved there as Markdown.
   importedList: ([at, _acct], _s, storage) => imported.importedList(at, storage),
-  importedDoc: ([address, _acct], _s, storage) => imported.importedDoc(address, storage),
-  importedSection: ([address, index, _acct], _s, storage) => imported.importedSection(address, index, storage),
-  importedFind: ([address, query], _s, storage) => imported.importedFind(address, query, storage),
+  importedDoc: ([address, _acct, _tick], _s, storage) => imported.importedDoc(address, storage),
+  importedSection: ([address, index, _acct, _tick], _s, storage) => imported.importedSection(address, index, storage),
+  importedFind: ([address, query, _tick], _s, storage) => imported.importedFind(address, query, storage),
   importedPlace: ([address, section, block], _s, storage) => imported.importedPlace({ address, section, block }, storage),
   importedReadAloud: ([address, section, block], _s, storage) => imported.importedReadAloud({ address, section, block }, storage),
   importedQueue: ([address, section, block], _s, storage) => imported.importedQueue({ address, section, block }, storage),

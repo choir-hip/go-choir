@@ -5,7 +5,8 @@
 //   POST   /api/files/{path}     make a folder         PUT /api/files/{path}   write a file (raw body)
 //   DELETE /api/files/{path}     delete                PATCH /api/files/{path} {"move_to"}   rename a regular file only
 //   POST   /api/texture/files/open {source_path, title, initial_content} -> {doc_id}: the computer opens the file as a Texture document. A PDF or an
-//          e-book is read by the computer (decision D4: it extracts the text; the phone shows and speaks it), text, Markdown and code open the same way.
+//          e-book is opened by the computer as a Texture document, text, Markdown and code open the same way. A PDF or EPUB from Files is shown by the shared
+//          document reader (`imported.ts`), which copies its original and, for an EPUB, parses its chapters and pictures in shared TypeScript.
 // Logs carry counts and kinds, never a file name. No source throws for a failure the page has words for: it answers its own status and message.
 import type { Storage } from './app.contract.d.ts';
 import { WORDS } from './words.ts';
@@ -332,7 +333,6 @@ async function openFileInfo(a: OpenArgs, storage: Storage | undefined, net: Net,
   if (entry.isDirectory) return infoOf(entry, 'folder');
   const kind = M.kindOf(entry.name, false);
   const out = infoOf(entry, 'ready');
-  if (kind === 'other') { await touch(storage, entry, lastNow, gen); return out; }
   if (M.opensElsewhere(kind)) {
     const r = await resolveEntry(entry, storage, net);
     out.target = r.target; out.status = r.status === 'ready' ? 'ready' : 'error'; out.message = r.message;
@@ -399,7 +399,7 @@ export function imageSize(b: Uint8Array): [number, number] {
 
 // ---------------------------------------------------------------- a file that is another page's document
 
-/** Ask the listener's computer to open the file as a Texture document (decision D4: it reads a PDF's or an e-book's text itself); the answer's `target` is the
+/** Ask the listener's computer to open the file as a Texture document (it reads a Markdown, text or code file's text itself); the answer's `target` is the
  * `texture:` page to open. One ask per file version, shared by every caller; a failure is not kept, so a second open asks again. */
 function resolveEntry(entry: Entry, storage: Storage | undefined, net: Net): Promise<FileResolved> {
   const key = `${entry.path}|${entry.size}|${entry.modified ?? ''}`;

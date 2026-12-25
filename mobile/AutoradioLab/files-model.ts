@@ -50,17 +50,22 @@ const SYMBOLS: Record<FileKind, string> = {
 };
 export const symbolOf = (k: FileKind): string => SYMBOLS[k];
 
-/** The kinds that open as another page: a PDF or an e-book is read by the listener's computer (decision D4), text, Markdown and code open in Texture. */
-export const opensElsewhere = (k: FileKind): boolean => k === 'pdf' || k === 'epub' || k === 'markdown' || k === 'text' || k === 'code';
+/** The kinds that open as another page: text, Markdown and code open in Texture; a PDF and an e-book open as their own file page (the shared document reader). */
+export const opensElsewhere = (k: FileKind): boolean => k === 'markdown' || k === 'text' || k === 'code';
 
 /** The most this phone opens of a kind: the Swift app's limits (it streamed to disk; so does this, by the host: `authedToFile`). Text and tables are also
  * read into JavaScript, so they stay small. Beyond a cap the page shows the facts and says why. */
+/** The most of an EPUB read into JavaScript to parse its chapters and pictures. */
+export const EPUB_MAX = 32_000_000;
 export function maxBytes(k: FileKind): number {
   switch (k) {
     case 'markdown': case 'text': case 'code': case 'csv': return 5_000_000;
     case 'image': return 60_000_000;
     case 'audio': return 300_000_000;
     case 'video': return 800_000_000;
+    case 'pdf': return 100_000_000;
+    case 'epub': return EPUB_MAX;
+    case 'other': return 100_000_000;
     default: return 0;
   }
 }

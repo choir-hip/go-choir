@@ -25,7 +25,7 @@ export function docOf(e: FM.Entry, t: M.DocText): Doc | null {
   const word = kind === 'pdf' ? 'page' : (kind === 'epub' ? 'chapter' : (kind === 'pptx' ? 'slide' : 'section'));
   const parts: NonNullable<Doc['parts']> = [];
   t.sections.forEach((s, i) => {
-    const text = t.blocks.slice(s.start, s.start + s.count).filter((b) => b.kind !== 'code' && b.text !== '').map((b) => b.text).join('\n');
+    const text = t.blocks.slice(s.start, s.start + s.count).filter((b) => b.kind !== 'code' && b.kind !== 'image' && b.text !== '').map((b) => b.text).join('\n');
     if (text !== '') parts.push({ label: `${word} ${i + 1}${s.title ? ': ' + s.title : ''}`, text, block: s.start });
   });
   if (parts.length === 0) return null;
