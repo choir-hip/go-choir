@@ -37,6 +37,11 @@ import (
 // for stories of the front updated within 72 hours (podcast_read.go).
 const StoryWindow = 72 * time.Hour
 
+// defaultMatchStories is how many newest front stories Matcher.Run and
+// Repairer.Run request by default when no explicit count is set (~24-30h at
+// ~650 stories/day, covering the 3-24h podcast publication lag).
+const defaultMatchStories = 800
+
 // matcherAlgoVersion is hashed into each story's episode-set digest so an
 // upgrade of the clip extractor or default matcher window/cap re-matches
 // recent transcripts once cleanly.
@@ -227,9 +232,9 @@ func (m *Matcher) Run(ctx context.Context) (MatchReport, error) {
 	rep.Rejected = map[podcastmatch.Rule]int{}
 	limit := m.Stories
 	if limit <= 0 {
-		limit = 100
+		limit = defaultMatchStories
 	}
-	front, err := m.B.Front(ctx, 100)
+	front, err := m.B.Front(ctx, limit)
 	if err != nil {
 		return rep, fmt.Errorf("front list: %w", err)
 	}

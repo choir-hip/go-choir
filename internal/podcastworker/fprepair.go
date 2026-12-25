@@ -120,7 +120,7 @@ func (r *Repairer) Run(ctx context.Context) (RepairReport, error) {
 	if r.skipUntil == nil {
 		r.skipUntil = map[string]time.Time{}
 	}
-	front, err := r.B.Front(ctx, 100)
+	front, err := r.B.Front(ctx, defaultMatchStories)
 	if err != nil {
 		return rep, fmt.Errorf("front list: %w", err)
 	}

@@ -62,6 +62,16 @@ const (
 	podcastSkipLogMax    = 5
 )
 
+// Variables so tests can shrink batch and scan bounds cleanly.
+var (
+	// podcastFrontBatchSize is how many publication metadata rows each
+	// frontPublicationBatch query reads.
+	podcastFrontBatchSize = 500
+	// podcastRecentFrontScanMax caps publication metadata rows scanned while
+	// locating stories inside the requested window (>7 days at ~650/day).
+	podcastRecentFrontScanMax = 5000
+)
+
 // PodcastEpisodeIn is one feed item as the operator's worker reports it.
 type PodcastEpisodeIn struct {
 	FeedURL         string  `json:"feed_url"`
@@ -1372,19 +1382,171 @@ type podcastStory struct {
 	VersionID string
 }
 
+// recentPodcastStoryRoutes scans lightweight choir.publication metadata rows
+// (no version, manifest, hero, or entity queries) inside window, stopping once
+// og_objects.updated_at falls before the cutoff or podcastRecentFrontScanMax
+// rows are scanned.
+func (s *Service) recentPodcastStoryRoutes(ctx context.Context, window time.Duration) ([]string, error) {
+	cutoff := time.Now().Add(-window)
+	batchSize := podcastFrontBatchSize
+	if batchSize < 1 {
+		batchSize = 1
+	}
+	scanMax := podcastRecentFrontScanMax
+	if scanMax < 1 {
+		scanMax = 1
+	}
+	var out []string
+	seen := make(map[string]bool, frontMaxLimit)
+	var after *frontCursor
+	scanned := 0
+	reachedCutoff := false
+	for scanned < scanMax {
+		n := batchSize
+		if left := scanMax - scanned; n > left {
+			n = left
+		}
+		batch, err := s.frontPublicationBatch(ctx, after, n)
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			reachedCutoff = true
+			break
+		}
+		for _, pub := range batch {
+			scanned++
+			after = frontCursorAt(pub)
+			if pub.UpdatedAt.Before(cutoff) {
+				reachedCutoff = true
+				break
+			}
+			var meta frontPublicationMeta
+			if err := json.Unmarshal(pub.Metadata, &meta); err != nil {
+				continue
+			}
+			if meta.State != "published" || strings.TrimSpace(meta.RoutePath) == "" || !s.isAutopaperStory(meta) {
+				continue
+			}
+			effectiveAt := pub.UpdatedAt
+			if meta.FrontUpdatedAt != "" {
+				if parsed, perr := time.Parse(time.RFC3339Nano, meta.FrontUpdatedAt); perr == nil {
+					effectiveAt = parsed.UTC()
+				}
+			}
+			if effectiveAt.Before(cutoff) {
+				continue
+			}
+			route := normalizePublicationRoutePath(meta.RoutePath)
+			if route == "" || seen[route] {
+				continue
+			}
+			seen[route] = true
+			out = append(out, route)
+		}
+		if reachedCutoff || len(batch) < n {
+			reachedCutoff = true
+			break
+		}
+	}
+	if !reachedCutoff && scanned >= scanMax {
+		log.Printf("corpusd: podcast front route scan hit safety cap of %d rows before %s cutoff (%d routes kept)", scanMax, window, len(out))
+	}
+	return out, nil
+}
+
 // recentPodcastStories lists the front stories updated within the window.
 func (s *Service) recentPodcastStories(ctx context.Context, window time.Duration) ([]podcastStory, error) {
-	page, err := s.ListFrontStories(ctx, 100, "")
+	return s.recentPodcastStoriesFor(ctx, window, nil)
+}
+
+// recentPodcastStoriesFor walks lightweight choir.publication metadata rows via
+// frontPublicationBatch up to podcastRecentFrontScanMax rows. When needRoutes
+// is non-empty, s.frontStory is called only for rows whose route matches
+// needRoutes, and scanning stops as soon as every requested route is found.
+func (s *Service) recentPodcastStoriesFor(ctx context.Context, window time.Duration, needRoutes map[string]bool) ([]podcastStory, error) {
+	if needRoutes != nil && len(needRoutes) == 0 {
+		return nil, nil
+	}
+	og, err := s.podcastStore()
 	if err != nil {
 		return nil, err
 	}
 	cutoff := time.Now().Add(-window)
+	batchSize := podcastFrontBatchSize
+	if batchSize < 1 {
+		batchSize = 1
+	}
+	scanMax := podcastRecentFrontScanMax
+	if scanMax < 1 {
+		scanMax = 1
+	}
 	var out []podcastStory
-	for _, st := range page.Stories {
-		if st.Kind == "opinion" || st.UpdatedAt.Before(cutoff) || st.Route.Bare == "" {
-			continue
+	seen := make(map[string]bool, frontMaxLimit)
+	foundNeed := 0
+	var after *frontCursor
+	scanned := 0
+	done := false
+	for scanned < scanMax && !done {
+		n := batchSize
+		if left := scanMax - scanned; n > left {
+			n = left
 		}
-		out = append(out, podcastStory{Route: st.Route.Bare, Title: st.Title, Dek: st.Dek, Revision: st.LatestRevision, Updated: st.UpdatedAt, VersionID: st.latestVersionID})
+		batch, err := s.frontPublicationBatch(ctx, after, n)
+		if err != nil {
+			return nil, err
+		}
+		if len(batch) == 0 {
+			done = true
+			break
+		}
+		for _, pub := range batch {
+			scanned++
+			after = frontCursorAt(pub)
+			if pub.UpdatedAt.Before(cutoff) {
+				done = true
+				break
+			}
+			var meta frontPublicationMeta
+			if err := json.Unmarshal(pub.Metadata, &meta); err != nil {
+				continue
+			}
+			if meta.State != "published" || strings.TrimSpace(meta.RoutePath) == "" || !s.isAutopaperStory(meta) {
+				continue
+			}
+			route := normalizePublicationRoutePath(meta.RoutePath)
+			if route == "" || seen[route] {
+				continue
+			}
+			if len(needRoutes) > 0 && !needRoutes[route] {
+				continue
+			}
+			st, ok, err := s.frontStory(ctx, og, pub)
+			if err != nil {
+				return nil, err
+			}
+			if !ok || st.Kind == "opinion" || st.UpdatedAt.Before(cutoff) || st.Route.Bare == "" {
+				continue
+			}
+			if seen[st.Route.Bare] {
+				continue
+			}
+			seen[st.Route.Bare] = true
+			out = append(out, podcastStory{Route: st.Route.Bare, Title: st.Title, Dek: st.Dek, Revision: st.LatestRevision, Updated: st.UpdatedAt, VersionID: st.latestVersionID})
+			if needRoutes[st.Route.Bare] {
+				foundNeed++
+				if foundNeed == len(needRoutes) {
+					done = true
+					break
+				}
+			}
+		}
+		if !done && len(batch) < n {
+			done = true
+		}
+	}
+	if !done && scanned >= scanMax {
+		log.Printf("corpusd: podcast front story scan hit safety cap of %d rows before %s cutoff (found %d/%d requested routes)", scanMax, window, foundNeed, len(needRoutes))
 	}
 	return out, nil
 }
@@ -1397,7 +1559,13 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 	if len(in) == 0 || len(in) > podcastMaxClipsPerRequest {
 		return 0, podcastInvalid("a request carries 1 to %d clips", podcastMaxClipsPerRequest)
 	}
-	stories, err := s.recentPodcastStories(ctx, 30*24*time.Hour)
+	needRoutes := make(map[string]bool, len(in))
+	for _, c := range in {
+		if r := strings.TrimSpace(c.StoryRoute); r != "" {
+			needRoutes[r] = true
+		}
+	}
+	stories, err := s.recentPodcastStoriesFor(ctx, 30*24*time.Hour, needRoutes)
 	if err != nil {
 		return 0, err
 	}

@@ -30,6 +30,7 @@ const (
 	episodesBeforeStory  = 48 * time.Hour
 	episodesAfterStory   = 48 * time.Hour
 	candidateWindowsKept = 12
+	frontMaxPages        = 10
 )
 
 // FrontStory is a story of the paper's front list.
@@ -83,15 +84,53 @@ type CandidatesFile struct {
 	Candidates  []Candidate `json:"candidates"`
 }
 
-// Front lists the paper's front stories (a public route).
+// Front lists the paper's front stories (a public route), paginating via
+// next_cursor up to frontMaxPages pages when limit exceeds a single 100-story
+// page.
 func (c *Client) Front(ctx context.Context, limit int) ([]FrontStory, error) {
-	var ans struct {
-		Stories []FrontStory `json:"stories"`
+	if limit <= 0 {
+		limit = 100
 	}
-	if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/api/platform/publications/front?limit=%d", limit), nil, &ans); err != nil {
-		return nil, err
+	pageLimit := 100
+	if limit < pageLimit {
+		pageLimit = limit
 	}
-	return ans.Stories, nil
+	out := make([]FrontStory, 0, min(limit, frontMaxPages*100))
+	seen := make(map[string]bool, min(limit, frontMaxPages*100))
+	cursor := ""
+	for page := 0; page < frontMaxPages && len(out) < limit; page++ {
+		q := url.Values{"limit": {fmt.Sprint(pageLimit)}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		var ans struct {
+			Stories    []FrontStory `json:"stories"`
+			NextCursor string       `json:"next_cursor"`
+		}
+		if err := c.do(ctx, http.MethodGet, "/api/platform/publications/front?"+q.Encode(), nil, &ans); err != nil {
+			return nil, err
+		}
+		if len(ans.Stories) == 0 {
+			break
+		}
+		for _, st := range ans.Stories {
+			if st.Route.Bare != "" {
+				if seen[st.Route.Bare] {
+					continue
+				}
+				seen[st.Route.Bare] = true
+			}
+			out = append(out, st)
+			if len(out) == limit {
+				break
+			}
+		}
+		if ans.NextCursor == "" || ans.NextCursor == cursor {
+			break
+		}
+		cursor = ans.NextCursor
+	}
+	return out, nil
 }
 
 // StoryText reads a story's text (a public route).
@@ -204,7 +243,7 @@ func BuildCandidates(ctx context.Context, c *Client, stories, perStory int, logf
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	front, err := c.Front(ctx, 100)
+	front, err := c.Front(ctx, max(100, stories))
 	if err != nil {
 		return nil, fmt.Errorf("front list: %w", err)
 	}
