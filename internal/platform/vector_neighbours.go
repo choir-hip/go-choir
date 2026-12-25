@@ -204,31 +204,56 @@ func (s *Store) CaptureNeighbours(ctx context.Context, req CaptureNeighboursRequ
 	if !since.IsZero() {
 		sinceArg = since.UTC().Format("2006-01-02")
 	}
-	// The same eligibility predicate in the count as in the query, so a scope
-	// full of ineligible vectors is not taken for a large list.
-	countQ := `SELECT COUNT(*) FROM ` + vecCaptureTable + ` v WHERE v.model = ? AND v.owner_id = ?`
+	// The rows of the scope, counted without the eligibility predicate and no
+	// further than the exact bound. Eligible rows are never more than these, so
+	// few rows are an exact list. The predicate is a lookup in og_objects for
+	// every row: asked of the paper's whole scope only to choose a method, it
+	// took 5.9 s of the 8 s a research brief has
+	// (docs/problems/capture-neighbours-count-the-whole-corpus-2026-12-25.md).
+	scope := vecCaptureTable + ` v WHERE v.model = ? AND v.owner_id = ?`
 	countArgs := []any{embedder.ModelHash, owner}
 	if !ownerPool {
-		countQ += ` AND v.computer_id = ?`
+		scope += ` AND v.computer_id = ?`
 		countArgs = append(countArgs, computer)
 	}
 	if sinceArg != "" {
-		countQ += ` AND v.day >= ?::date`
+		scope += ` AND v.day >= ?::date`
 		countArgs = append(countArgs, sinceArg)
 	}
-	var filtered int64
-	if cerr := s.corpus().QueryRowContext(ctx, countQ+` AND v.embedding IS NOT NULL AND `+vecCaptureEligibleSQL, countArgs...).Scan(&filtered); cerr != nil {
+	scope += ` AND v.embedding IS NOT NULL`
+	var held int64
+	if cerr := s.corpus().QueryRowContext(ctx, boundedCountSQL(scope), countArgs...).Scan(&held); cerr != nil {
 		if ctx.Err() == nil {
 			return res, cerr
 		}
 		res.Cut, res.State = len(ids), "partial"
 		return res, nil
 	}
-	exact := filtered <= int64(vectorExactMaxRows) && filtered*int64(len(ids)) <= neighboursExactWork
-	state := "exact"
-	if !exact {
-		state = "approximate"
+	exact := neighbourReadIsExact(len(ids), held)
+	// eligible is how many rows of the scope an exact read would keep, bounded
+	// alike. Only a list the index left short asks for it, once: a scope whose
+	// rows are mostly ineligible (the sweep has not removed them yet) is small
+	// after all.
+	eligibleRows := int64(-1)
+	eligible := func() (int64, error) {
+		if eligibleRows >= 0 {
+			return eligibleRows, nil
+		}
+		tx, terr := s.beginVectorRead(ctx)
+		if terr != nil {
+			return 0, terr
+		}
+		defer func() { _ = tx.Rollback() }()
+		vectorWholeTableQueries.Add(1)
+		var n int64
+		if terr := tx.QueryRowContext(ctx, boundedCountSQL(scope+` AND `+vecCaptureEligibleSQL), countArgs...).Scan(&n); terr != nil {
+			return 0, terr
+		}
+		eligibleRows = n
+		return n, nil
 	}
+	state := "exact"
+	fromIndex := 0 // lists answered by the index and not read again
 
 	answered := map[string]bool{}
 	cut := map[string]bool{}
@@ -266,29 +291,29 @@ func (s *Store) CaptureNeighbours(ctx context.Context, req CaptureNeighboursRequ
 			// rows (filters apply after an approximate scan): read those
 			// again exactly.
 			var short []string
+			asked := 0
 			for _, id := range group {
-				if answered[id] && len(lists[id]) < limit && filtered > int64(limit) {
+				if !answered[id] {
+					continue
+				}
+				asked++
+				if len(lists[id]) < limit {
 					short = append(short, id)
 				}
 			}
-			// Only within the exact bounds: past them a full pool is a scan that
-			// meets the statement timeout, and the index's list stands.
-			if len(short) > 0 && neighbourRereadIsExact(len(short), filtered) {
-				again, aerr := s.neighbourStatement(ctx, owner, computer, sinceArg, short, limit, true, ownerPool)
-				if aerr != nil {
+			fromIndex += asked
+			if len(short) > 0 {
+				again, reread, aerr := s.rereadShort(ctx, owner, computer, sinceArg, short, limit, ownerPool, eligible)
+				switch {
+				case aerr != nil:
 					if ctx.Err() == nil && !isStatementTimeout(aerr) {
 						return res, aerr
 					}
 					state = "partial"
-				} else {
-					fixed := map[string][]CaptureNeighbour{}
-					for _, r := range again {
-						if r.has {
-							fixed[r.id] = append(fixed[r.id], CaptureNeighbour{CaptureID: r.neighbour, Score: r.score})
-						}
-					}
+				case reread:
+					fromIndex -= len(short)
 					for _, id := range short {
-						lists[id] = fixed[id]
+						lists[id] = again[id]
 					}
 				}
 			}
@@ -297,6 +322,10 @@ func (s *Store) CaptureNeighbours(ctx context.Context, req CaptureNeighboursRequ
 			res.Neighbours[id] = list
 			rows += len(list)
 		}
+	}
+
+	if state == "exact" && fromIndex > 0 {
+		state = "approximate"
 	}
 
 	// Why the rest got no answer: an eligible capture with no vector yet is
@@ -345,11 +374,32 @@ func (s *Store) CaptureNeighbours(ctx context.Context, req CaptureNeighboursRequ
 	return res, nil
 }
 
-// neighbourRereadIsExact is whether short lists may be read again exactly: the
-// scope is within the exact row bound and the work (rows times lists) within
-// the exact work bound, the same as the first choice of mode.
-func neighbourRereadIsExact(short int, filtered int64) bool {
-	return filtered <= int64(vectorExactMaxRows) && filtered*int64(short) <= neighboursExactWork
+// neighbourReadIsExact is whether lists over a scope of rows may be read
+// exactly: within the exact row bound and the exact work bound (rows times
+// lists). Past either a full pool is a scan that meets the statement timeout.
+func neighbourReadIsExact(lists int, rows int64) bool {
+	return rows <= int64(vectorExactMaxRows) && rows*int64(lists) <= neighboursExactWork
+}
+
+// rereadShort reads the lists the index left short again exactly, when the
+// eligible rows are few enough; otherwise the index's lists stand (reread is
+// false).
+func (s *Store) rereadShort(ctx context.Context, owner, computer, sinceArg string, short []string, limit int, ownerPool bool, eligible func() (int64, error)) (lists map[string][]CaptureNeighbour, reread bool, err error) {
+	rows, err := eligible()
+	if err != nil || !neighbourReadIsExact(len(short), rows) {
+		return nil, false, err
+	}
+	again, err := s.neighbourStatement(ctx, owner, computer, sinceArg, short, limit, true, ownerPool)
+	if err != nil {
+		return nil, false, err
+	}
+	lists = map[string][]CaptureNeighbour{}
+	for _, r := range again {
+		if r.has {
+			lists[r.id] = append(lists[r.id], CaptureNeighbour{CaptureID: r.neighbour, Score: r.score})
+		}
+	}
+	return lists, true, nil
 }
 
 // isStatementTimeout is the database's own cut: SQLSTATE 57014 ("canceling

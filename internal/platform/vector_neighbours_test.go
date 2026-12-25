@@ -383,8 +383,36 @@ func TestCaptureNeighboursRereadsExactlyOnlyWithinTheExactBounds(t *testing.T) {
 		filtered int64
 		want     bool
 	}{{2, 400, true}, {3, 400, false}, {1, 501, false}, {1, 500, true}, {0, 10, true}} {
-		if got := neighbourRereadIsExact(c.short, c.filtered); got != c.want {
+		if got := neighbourReadIsExact(c.short, c.filtered); got != c.want {
 			t.Errorf("short %d filtered %d: %v, want %v", c.short, c.filtered, got, c.want)
+		}
+	}
+}
+
+// A scope past the exact bound is answered by the index without asking the
+// eligibility predicate of every row of the scope: on the paper that count was
+// 5.9 s of the 8 s a research brief has, and the brief went without its
+// neighbours. Only a list the index left short asks for the count, once for
+// the whole request.
+func TestCaptureNeighboursLargeScopeIsNotCountedByEligibility(t *testing.T) {
+	f := newVecFixture(t)
+	ids := f.captures(t, "o1", "c1", "s", 12, time.Now().UTC().Add(-48*time.Hour), func(i int) string { return fmt.Sprintf("alpha common words number%d", i%3) }, time.Minute)
+	f.pass(t)
+	old := vectorExactMaxRows
+	vectorExactMaxRows = 3
+	t.Cleanup(func() { vectorExactMaxRows = old })
+	for _, c := range []struct {
+		name  string
+		limit int
+		want  int64
+	}{{"full lists", 5, 0}, {"short lists", 20, 1}} {
+		before := vectorWholeTableQueries.Load()
+		res, err := f.store.CaptureNeighbours(context.Background(), CaptureNeighboursRequest{OwnerID: "o1", ComputerID: "c1", CaptureIDs: ids[:4], Limit: c.limit})
+		if err != nil || res.State != "approximate" || len(res.Neighbours) != 4 {
+			t.Fatalf("%s: state %q, %d lists, %v", c.name, res.State, len(res.Neighbours), err)
+		}
+		if got := vectorWholeTableQueries.Load() - before; got != c.want {
+			t.Errorf("%s: %d eligibility counts of the scope, want %d", c.name, got, c.want)
 		}
 	}
 }
@@ -392,7 +420,7 @@ func TestCaptureNeighboursRereadsExactlyOnlyWithinTheExactBounds(t *testing.T) {
 // The call site of the exact re-read gate (CaptureNeighbours, after an index
 // list comes back short). The failure list this test must catch:
 //
-//	F1 the call site stops applying neighbourRereadIsExact (the gate is
+//	F1 the call site stops applying neighbourReadIsExact (the gate is
 //	   deleted, inverted or replaced by a different bound), so an index
 //	   answer past the exact work bound is read again with an exact scan;
 //	F2 the gate is applied but a refused re-read is still run once, so the
