@@ -1,0 +1,80 @@
+# Many open windows poison the Exact 2 web runner with `IterationLimit` (2026-12-25)
+
+Standing: governing | kind: happened | settled-by: live Playwright sweep of `https://choir.news/exact/` in Chromium and WebKit (6-window tile/resize and 16-window maximize) showing zero `poisoned|IterationLimit|refused advance` journal entries after Wave R1 (`groundRoomedWith`) ships
+
+## Problem
+
+Opening many windows on `https://choir.news/exact/` and tiling, resizing, or
+maximizing them freezes the entire app until the page is reloaded. It is not a
+browser crash, OOM, WASM trap, or `pageerror`: Exact 2's Contract runner traps
+with `IterationLimit` and permanently poisons the session, refusing every
+subsequent action, reply, and advance.
+
+## Evidence
+
+Live Playwright reproduction against `x-choir-build-commit:
+239d46bdd96bef56928f255201f96e7043e19f7c` (pre-Wave-R1, viewport `1440×900`,
+artifacts under `/tmp/choir-many-windows-repro/`):
+
+- **Chromium & WebKit progressive sweep (`resize-6`, 6 windows):**
+  `poisoned (sized): Instance(Trap(IterationLimit { pc: 3 })) in site 10 when subject: past the 65,536 list steps one evaluation may take`
+- **Chromium & WebKit open-only sweep (`maximize-16`, 16 windows):**
+  same `IterationLimit` trap (`pc: 3`, site 10). Sampled peak DOM/SVG/heap at 16
+  windows: 4,763 DOM nodes, 144 SVGs, 896 `<path>` elements, 360 `<img>`
+  elements, ~73.6–83.2 MB Chromium JS heap.
+- **Minimal 6-window tile probe:** both Chromium (`poisoned (sized)`) and
+  WebKit (`poisoned (deskTile)`) trap on `pc: 171`, site 929, then emit
+  `refused action: the runner is poisoned; reload` and `refused advance:
+  Poisoned`.
+- At open-6 before poison, both browsers also showed ~1.6–2.6 s main-thread
+  stalls. Zero `page.crash`, `target closed`, `pageerror`, or OOM events
+  occurred in either browser.
+
+## Root cause
+
+1. **Quadratic `groundRoomed` hits Exact's 65,536 list-step limit.**
+   `mobile/AutoradioLab/members-ground.contract:9-10` nested `keys.filter(...)`
+   inside `keys.filter(...)`, giving O(N²) list work per contour ask (~90,000
+   steps at default room 300, and worse if `groundAgain` grows the room to
+   1200).
+2. **Burst contour asks on mount, tile, resize, and maximize.**
+   `FieldGround.sized` (`ground.contract:82-92`) fires `groundAsk(seed, size)`
+   on mount and on every 4 px quantized size change across 56 fields (6 windows)
+   to 70+ fields (16 windows).
+3. **Bounded non-trap helpers.** Desk window helpers (`deskRanked`,
+   `deskReconcileFrames`, `deskFrameAt`) are O(N²) with `MAX_WINDOWS = 16`
+   (<256 ops), so they do not trigger the trap.
+
+## Fix (Wave R1)
+
+Wave R1 linearizes `groundRoomed` via `groundRoomedWith` (computing the seed's
+newest 5 keys once, then filtering once: O(N), roughly ~2N steps even at room
+1200), unifies `PageFrame`/`PageHost`, replaces quiet `Btn` instances with
+`TextBtn`, flattens `FieldGround` washes (`app.plan` 4.61 MB -> 2.69 MB,
+`app.js` 4.11 MB -> 3.29 MB, `FieldGround` 777 -> 298), and guards against
+nested `keys.filter` in `mobile/AutoradioLab/perf-budgets.test.ts` (`P3`).
+
+## Remaining error & Exact 3 regression invariants
+
+- **Still unproved on staging:** rerun the 6-window tile/resize and 16-window
+  maximize Playwright sweep on `https://choir.news/exact/` after Wave R1
+  publishes.
+- **Residual scaling at 10–16 windows (latency/heap, not the trap):**
+  - `groundKeys` can still grow from 300 toward 1200 via `groundAgain`, and
+    `FieldGround.exact` / `mine` still filter the full `grounds` list per
+    mounted field (O(fields × keys)).
+  - 16 open windows keep 16 full page DOM trees mounted simultaneously
+    (4,763 nodes / 144 SVGs / ~74–83 MB heap in Chromium).
+  - Unmounting minimized windows (`pages.contract:142`) causes contour churn on
+    restore.
+- **Exact 3 regression gates required:**
+  1. Playwright E2E sweep (Chromium & WebKit, `1440×900`, 2→16 windows +
+     tile/float/drag/resize/min/max/scroll/Settings) failing on any
+     `poisoned|IterationLimit|Trap\(|runner is poisoned|refused reply|refused
+     action|refused advance` journal line, crash, or `pageerror`.
+  2. Contract list-step budget invariant forbidding nested list filters
+     reachable from `sized`/`groundAsk`/`deskTile` and keeping `groundRoomed`
+     at room 1200 comfortably under Exact's step cap.
+  3. Exact 3 runtime invariant: an evaluation overrun should fail the offending
+     action/resource cleanly with error/retry rather than poisoning the whole
+     app permanently.
