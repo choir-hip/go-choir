@@ -29,6 +29,17 @@ var ErrHeldChunksUnsupported = errors.New("the host has no batch held-chunks rou
 // (the batch form of HEAD on a chunk; the host claims each held chunk), in
 // requests of HeldChunksBatch digests. The result lists the held ones.
 func HeldChunks(ctx context.Context, client *http.Client, baseURL, computerID, bearer string, digests []string) (map[string]bool, error) {
+	return heldChunks(ctx, client, baseURL, computerID, bearer, digests, "")
+}
+
+// RestorableChunks is HeldChunks for a restore: it also counts the chunks the
+// host can read back from S3 (an older restore point). An uploader must not use
+// it. A host that does not know the question answers with what it holds.
+func RestorableChunks(ctx context.Context, client *http.Client, baseURL, computerID, bearer string, digests []string) (map[string]bool, error) {
+	return heldChunks(ctx, client, baseURL, computerID, bearer, digests, "?cold=1")
+}
+
+func heldChunks(ctx context.Context, client *http.Client, baseURL, computerID, bearer string, digests []string, query string) (map[string]bool, error) {
 	held := make(map[string]bool)
 	for start := 0; start < len(digests); start += HeldChunksBatch {
 		end := min(start+HeldChunksBatch, len(digests))
@@ -36,7 +47,7 @@ func HeldChunks(ctx context.Context, client *http.Client, baseURL, computerID, b
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+"/internal/computers/files/held-chunks", bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+"/internal/computers/files/held-chunks"+query, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
@@ -70,6 +81,7 @@ func HeldChunks(ctx context.Context, client *http.Client, baseURL, computerID, b
 		}
 		var out struct {
 			Held []string `json:"held"`
+			Cold []string `json:"cold"`
 		}
 		if err := json.Unmarshal(data, &out); err != nil {
 			return nil, fmt.Errorf("held chunks: %w", err)
@@ -78,7 +90,7 @@ func HeldChunks(ctx context.Context, client *http.Client, baseURL, computerID, b
 		for _, d := range digests[start:end] {
 			asked[d] = struct{}{}
 		}
-		for _, d := range out.Held {
+		for _, d := range append(out.Held, out.Cold...) {
 			if _, ok := asked[d]; ok { // an extra the host lists is ignored
 				held[d] = true
 			}

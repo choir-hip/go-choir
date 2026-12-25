@@ -113,3 +113,28 @@ func TestHeldChunksIgnoresDigestsTheHostListsThatWereNotAsked(t *testing.T) {
 		t.Fatalf("%v %v: want only the asked and listed digest", held, err)
 	}
 }
+
+// A restore counts what the host can read back from S3; an upload never does,
+// and an older host that ignores the question still answers what it holds.
+func TestOnlyARestoreCountsArchivedChunks(t *testing.T) {
+	newHost := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		out := map[string][]string{"held": {digestN(1)}}
+		if newHost && r.URL.Query().Get("cold") == "1" {
+			out["cold"] = []string{digestN(2), digestN(9)}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	defer server.Close()
+	ask := []string{digestN(1), digestN(2), digestN(3)}
+	if got, err := HeldChunks(context.Background(), server.Client(), server.URL, "c1", "", ask); err != nil || len(got) != 1 || !got[digestN(1)] {
+		t.Fatalf("held: %v %v", got, err)
+	}
+	if got, err := RestorableChunks(context.Background(), server.Client(), server.URL, "c1", "", ask); err != nil || len(got) != 2 || !got[digestN(2)] {
+		t.Fatalf("restorable: %v %v", got, err)
+	}
+	newHost = false
+	if got, err := RestorableChunks(context.Background(), server.Client(), server.URL, "c1", "", ask); err != nil || len(got) != 1 {
+		t.Fatalf("older host: %v %v", got, err)
+	}
+}

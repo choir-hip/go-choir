@@ -636,3 +636,7 @@ func TestReplayCompletenessCapturesHeadAndStateTogether(t *testing.T) {
 		t.Fatalf("live head did not advance past the capture: %+v", now)
 	}
 }
+
+func (f *restoreTapeFake) RestorableChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return f.HoldsChunks(ctx, digests)
+}

@@ -385,3 +385,7 @@ func TestRestoreMaxSequenceSkipsNewerSnapshots(t *testing.T) {
 		t.Fatal("Restore took a snapshot above the restore point")
 	}
 }
+
+func (m *memChunks) RestorableChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return m.HoldsChunks(ctx, digests)
+}

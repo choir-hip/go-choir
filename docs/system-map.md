@@ -99,6 +99,11 @@ not released [6][CH].
   everything from the oldest named root up stay (K11 D3c, deployed & proved
   live on staging 2026-12-17: 16.35M rows archived, table compacted 30 GB to
   4.0 GB; `choir-cold-tier rehydrate-receipts` undoes it).
+  Restore points (snapshot roots) past a computer's newest two are copied to
+  S3 (`choir-cold/snapshot-roots/<computer>/<root>/<n>.tar`, tracked in
+  `computer_snapshot_root_archives` and `_packs`), read back by corpusd when a
+  restore asks, and hidden when their root goes (built 2026-12-24, not proved live;
+  the local copies still stay).
 
 ### One thing through the system: a source to a spoken sentence
 

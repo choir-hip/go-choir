@@ -351,3 +351,7 @@ func TestSecondSnapshotOfTheRealStoreIsIncremental(t *testing.T) {
 		t.Fatalf("restored rows = %d, %v", rows, err)
 	}
 }
+
+func (s *streamTape) RestorableChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return s.HoldsChunks(ctx, digests)
+}

@@ -377,3 +377,7 @@ func TestTheHeldChunksProbeOf21000DigestsIsBatchedWithAProgressStepEach(t *testi
 	}
 	// Worst case at 25 ms a round trip: 21 requests, 0.5 s, far under one step timeout.
 }
+
+func (s *slowHolds) RestorableChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return s.HoldsChunks(ctx, digests)
+}

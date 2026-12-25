@@ -375,6 +375,59 @@ func (c *Client) headOnce(ctx context.Context, u *url.URL) (ObjectMeta, bool, er
 	}, false, nil
 }
 
+// DeleteObject removes key; an absent object is not an error. The bucket is
+// versioned and the host's key may not erase a version, so this only hides the
+// object; erasing it needs a lifecycle rule on the bucket.
+func (c *Client) DeleteObject(ctx context.Context, key string) error {
+	if c == nil || c.cfg == nil {
+		return errors.New("s3cold: nil client")
+	}
+	u, err := c.objectURL(key)
+	if err != nil {
+		return err
+	}
+	var lastErr error
+	for attempt := 0; attempt < c.maxAttempts; attempt++ {
+		if attempt > 0 {
+			if err := sleepBackoff(ctx, c.baseBackoff, attempt-1); err != nil {
+				return c.cfg.redactErr(err)
+			}
+		}
+		retryable, err := c.deleteOnce(ctx, u)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !retryable {
+			break
+		}
+	}
+	return c.cfg.redactErr(lastErr)
+}
+
+func (c *Client) deleteOnce(ctx context.Context, u *url.URL) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u.String(), nil)
+	if err != nil {
+		return false, fmt.Errorf("s3cold: build delete request: %w", err)
+	}
+	req.URL = u
+	req.Host = u.Host
+	if err := SignRequest(req, c.cfg, EmptyPayloadSHA256, c.now()); err != nil {
+		return false, err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return ctx.Err() == nil, fmt.Errorf("s3cold: delete object: %w", err)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusNoContent, http.StatusNotFound:
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBodyBytes))
+		return false, nil
+	}
+	return isRetryableStatus(resp.StatusCode), httpStatusError("delete object", resp)
+}
+
 // GetToFile downloads key to a temporary file beside dstPath, hashes the stream
 // with SHA-256, removes the temp file on any error or mismatch against
 // expectedSHA256, and atomically renames into dstPath on exact match.

@@ -60,6 +60,11 @@ func (p platformRestoreTape) HoldsChunks(ctx context.Context, digests []string) 
 	return p.chunks.HoldsChunks(ctx, digests)
 }
 
+// RestorableChunks is what the install asks: held, or on S3.
+func (p platformRestoreTape) RestorableChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return p.chunks.RestorableChunks(ctx, digests)
+}
+
 // newPlatformRestoreTape is the one construction of the production restore tape
 // (the runtime and the tests through the production wiring both use it).
 func newPlatformRestoreTape(client *computerevent.HTTPClient, computerID string) platformRestoreTape {

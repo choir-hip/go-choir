@@ -53,13 +53,24 @@ func (s *Service) GetFileChunk(ctx context.Context, computerID, digest string) (
 	if err != nil {
 		return nil, err
 	}
+	data, err := s.readBlob(ref)
+	if !errors.Is(err, os.ErrNotExist) {
+		return data, err
+	}
+	// Not on the host: an older restore point's chunk may be on S3
+	// (snapshot_root_cold.go). Its whole pack comes back.
+	if err := s.rehydrateSnapshotChunk(ctx, computerID, digest); err != nil {
+		return nil, err
+	}
 	return s.readBlob(ref)
 }
 
 // ClaimFileChunk reports whether the computer's namespace holds a non-empty
 // chunk for digest and, when it does, refreshes its mtime so the artifact GC's
 // grace window protects it until a root that names it commits. The namespace
-// is the computer's own: another computer's chunk is never found. The chunk's
+// is the computer's own: another computer's chunk is never found. A chunk only
+// S3 holds is not held: a new root must not rest on an object that expires with
+// an older one. The chunk's
 // bytes are not read (they were verified against their address when stored
 // and are written by rename, never torn).
 func (s *Service) ClaimFileChunk(ctx context.Context, computerID, digest string) (bool, error) {

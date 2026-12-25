@@ -78,7 +78,25 @@ func (h *Handler) HandleFileCASHeldChunks(w http.ResponseWriter, r *http.Request
 			held = append(held, digest)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string][]string{"held": held})
+	answer := map[string][]string{"held": held}
+	// A restore also asks which it could read back from S3, in a list of its
+	// own: an uploader must send those again.
+	if r.URL.Query().Get("cold") == "1" && len(held) < len(asked) {
+		for _, digest := range held {
+			delete(asked, digest)
+		}
+		missing := make([]string, 0, len(asked))
+		for digest := range asked {
+			missing = append(missing, digest)
+		}
+		cold, err := h.service.coldSnapshotChunks(r.Context(), computerID, missing)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to check archived chunks"})
+			return
+		}
+		answer["cold"] = sortedKeys(cold)
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 type fileCASRootRequest struct {

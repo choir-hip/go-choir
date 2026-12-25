@@ -108,6 +108,16 @@ func (h HTTPChunks) HasChunk(ctx context.Context, digest string) (bool, error) {
 // per request with HEAD, stopping at the first failure. A newer host is asked
 // again at the next call, so a home that is updated is used at once.
 func (h HTTPChunks) HoldsChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return h.askChunks(ctx, digests, filecas.HeldChunks)
+}
+
+// RestorableChunks is HoldsChunks for a restore: it also counts what the host
+// can read back from S3.
+func (h HTTPChunks) RestorableChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return h.askChunks(ctx, digests, filecas.RestorableChunks)
+}
+
+func (h HTTPChunks) askChunks(ctx context.Context, digests []string, ask func(context.Context, *http.Client, string, string, string, []string) (map[string]bool, error)) (map[string]bool, error) {
 	token := ""
 	if h.Capability != nil {
 		var err error
@@ -115,7 +125,7 @@ func (h HTTPChunks) HoldsChunks(ctx context.Context, digests []string) (map[stri
 			return nil, fmt.Errorf("capability: %w", err)
 		}
 	}
-	held, err := filecas.HeldChunks(ctx, h.client(), h.BaseURL, h.ComputerID, token, digests)
+	held, err := ask(ctx, h.client(), h.BaseURL, h.ComputerID, token, digests)
 	if !errors.Is(err, filecas.ErrHeldChunksUnsupported) {
 		return held, err
 	}

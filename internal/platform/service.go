@@ -37,6 +37,9 @@ const (
 
 type Service struct {
 	store *Store
+	// snapshotRootCold reads archived snapshot roots back from S3
+	// (snapshot_root_cold.go); nil without S3 credentials.
+	snapshotRootCold *snapshotRootCold
 	// youtube lets an account purge revoke the YouTube grant upstream before its
 	// rows go (youtube.go); nil still purges the rows.
 	youtube      *YouTubeService
