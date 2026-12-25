@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+"""status-podcast-discourse: read-only coverage reporter for Podcast-as-Discourse.
+
+Follows the fetch/compute separation of scripts/status-vectors and
+scripts/proofs/story-transclusion-corpus.py: fetch_ssh() runs one read-only
+PostgreSQL query on corpusd's graph DB over SSH; compute() is pure.
+
+Usage:
+  scripts/status-podcast-discourse --selftest
+  scripts/status-podcast-discourse --fixture FILE [--json]
+  scripts/status-podcast-discourse --ssh node-b [--window-days 7] [--json]
+
+Exit 0 on success, 2 on fetch failure or invalid arguments.
+"""
+
+import argparse
+import json
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+
+def pct(num, denom):
+    if denom <= 0:
+        return 0.0
+    return round((num * 100.0) / denom, 2)
+
+
+def ratio(num, denom, places=4):
+    if denom <= 0:
+        return 0.0
+    return round(float(num) / float(denom), places)
+
+
+def _int(raw, key):
+    val = raw.get(key, 0)
+    return int(val) if val is not None else 0
+
+
+def compute(raw, window_days=7):
+    """Pure computation over raw object-graph counts."""
+    w = int(raw.get("window_days") or window_days)
+    episodes_total = _int(raw, "episodes_total")
+    episodes_window = _int(raw, "episodes_window")
+    transcripts_total = _int(raw, "transcripts_total")
+    transcripts_window = _int(raw, "transcripts_window")
+    clips_total = _int(raw, "clips_total")
+    clips_window = _int(raw, "clips_window")
+    stories_with_clips_total = _int(raw, "stories_with_clips_total")
+    stories_with_clips_window = _int(raw, "stories_with_clips_window")
+    discourse_objects_total = _int(raw, "discourse_objects_total")
+    discourse_objects_window = _int(raw, "discourse_objects_window")
+    podcast_articles_total = _int(raw, "podcast_articles_total")
+    podcast_articles_window = _int(raw, "podcast_articles_window")
+    podcast_handle_citations_total = _int(raw, "podcast_handle_citations_total")
+    cross_podcast_edges_total = _int(raw, "cross_podcast_edges_total")
+    cross_podcast_edges_window = _int(raw, "cross_podcast_edges_window")
+    world_event_links_total = _int(raw, "world_event_links_total")
+    world_event_links_window = _int(raw, "world_event_links_window")
+    stories_citing_podcast_handles_window = _int(raw, "stories_citing_podcast_handles_window")
+    duplicate_podcast_web_captures = _int(raw, "duplicate_podcast_web_captures")
+    takes_total = _int(raw, "takes_total")
+    takes_window = _int(raw, "takes_window")
+    takes_transcribed_total = _int(raw, "takes_transcribed_total")
+    takes_transcribed_window = _int(raw, "takes_transcribed_window")
+    take_outcomes_total = _int(raw, "take_outcomes_total")
+    take_outcomes_window = _int(raw, "take_outcomes_window")
+    takes_with_discourse_total = _int(raw, "takes_with_discourse_total")
+    takes_with_texture_total = _int(raw, "takes_with_texture_total")
+    discourse_forecasts_total = _int(raw, "discourse_forecasts_total")
+    discourse_forecasts_settled = _int(raw, "discourse_forecasts_settled")
+    image_forecasts_total = _int(raw, "image_forecasts_total")
+    image_forecasts_settled = _int(raw, "image_forecasts_settled")
+
+    return {
+        "captured_at": raw.get("captured_at") or "",
+        "window_days": w,
+        "episodes_total": episodes_total,
+        "episodes_window": episodes_window,
+        "transcripts_total": transcripts_total,
+        "transcripts_window": transcripts_window,
+        "transcribed_pct": pct(transcripts_total, episodes_total),
+        "transcribed_window_pct": pct(transcripts_window, episodes_window),
+        "clips_total": clips_total,
+        "clips_window": clips_window,
+        "stories_with_clips_total": stories_with_clips_total,
+        "stories_with_clips_window": stories_with_clips_window,
+        "clips_per_story_with_clips": ratio(clips_total, stories_with_clips_total),
+        "discourse_objects_total": discourse_objects_total,
+        "discourse_objects_window": discourse_objects_window,
+        "discourse_coverage_pct": pct(discourse_objects_total, transcripts_total),
+        "discourse_window_coverage_pct": pct(discourse_objects_window, transcripts_window),
+        "podcast_articles_total": podcast_articles_total,
+        "podcast_articles_window": podcast_articles_window,
+        "podcast_article_coverage_pct": pct(podcast_articles_total, transcripts_total),
+        "articles_per_podcast": ratio(podcast_articles_total, transcripts_total),
+        "articles_per_podcast_window": ratio(podcast_articles_window, transcripts_window),
+        "podcast_handle_citations_total": podcast_handle_citations_total,
+        "citations_per_article": ratio(podcast_handle_citations_total, podcast_articles_total),
+        "clips_per_article": ratio(clips_total, podcast_articles_total),
+        "cross_podcast_edges_total": cross_podcast_edges_total,
+        "cross_podcast_edges_window": cross_podcast_edges_window,
+        "world_event_links_total": world_event_links_total,
+        "world_event_links_window": world_event_links_window,
+        "stories_citing_podcast_handles_window": stories_citing_podcast_handles_window,
+        "duplicate_podcast_web_captures": duplicate_podcast_web_captures,
+        "takes_total": takes_total,
+        "takes_window": takes_window,
+        "takes_transcribed_total": takes_transcribed_total,
+        "takes_transcribed_window": takes_transcribed_window,
+        "take_outcomes_total": take_outcomes_total,
+        "take_outcomes_window": take_outcomes_window,
+        "takes_with_discourse_total": takes_with_discourse_total,
+        "takes_with_texture_total": takes_with_texture_total,
+        "discourse_forecasts_total": discourse_forecasts_total,
+        "discourse_forecasts_settled": discourse_forecasts_settled,
+        "image_forecasts_total": image_forecasts_total,
+        "image_forecasts_settled": image_forecasts_settled,
+    }
+
+
+def format_report(rep):
+    w = rep["window_days"]
+    at = rep["captured_at"] or "unknown"
+    lines = [
+        f"podcast-discourse coverage (captured_at={at}, window={w}d)",
+        f"  episodes            total={rep['episodes_total']:>7}  last_{w}d={rep['episodes_window']:>6}",
+        f"  transcripts         total={rep['transcripts_total']:>7} ({rep['transcribed_pct']:>6.2f}%)  last_{w}d={rep['transcripts_window']:>6} ({rep['transcribed_window_pct']:>6.2f}%)",
+        f"  clips               total={rep['clips_total']:>7}  last_{w}d={rep['clips_window']:>6}  stories={rep['stories_with_clips_total']} (last_{w}d={rep['stories_with_clips_window']}, clips/story={rep['clips_per_story_with_clips']:.4f})",
+        f"  discourse objects   total={rep['discourse_objects_total']:>7} ({rep['discourse_coverage_pct']:>6.2f}%)  last_{w}d={rep['discourse_objects_window']:>6} ({rep['discourse_window_coverage_pct']:>6.2f}%)",
+        f"  podcast articles    total={rep['podcast_articles_total']:>7} ({rep['podcast_article_coverage_pct']:>6.2f}%)  last_{w}d={rep['podcast_articles_window']:>6}  per_podcast={rep['articles_per_podcast']:.4f} (last_{w}d={rep['articles_per_podcast_window']:.4f})",
+        f"  article density     citations/article={rep['citations_per_article']:.4f}  clips/article={rep['clips_per_article']:.4f}  citations_total={rep['podcast_handle_citations_total']}",
+        f"  cross-podcast edges total={rep['cross_podcast_edges_total']:>7}  last_{w}d={rep['cross_podcast_edges_window']:>6}",
+        f"  world-event links   total={rep['world_event_links_total']:>7}  last_{w}d={rep['world_event_links_window']:>6}",
+        f"  handle-citing pubs  last_{w}d={rep['stories_citing_podcast_handles_window']:>6}",
+        f"  dup web captures    total={rep['duplicate_podcast_web_captures']:>7}",
+        f"  takes               total={rep['takes_total']:>7}  last_{w}d={rep['takes_window']:>6}  transcribed={rep['takes_transcribed_total']} (last_{w}d={rep['takes_transcribed_window']})",
+        f"  take outcomes       total={rep['take_outcomes_total']:>7}  last_{w}d={rep['take_outcomes_window']:>6}  with_discourse={rep['takes_with_discourse_total']}  with_texture={rep['takes_with_texture_total']}",
+        f"  discourse forecasts total={rep['discourse_forecasts_total']:>7}  settled={rep['discourse_forecasts_settled']:>6}",
+        f"  image forecasts     total={rep['image_forecasts_total']:>7}  settled={rep['image_forecasts_settled']:>6}",
+    ]
+    return "\n".join(lines)
+
+
+def build_sql(window_days):
+    if not isinstance(window_days, int) or window_days < 1 or window_days > 365:
+        raise ValueError(f"window_days must be an integer between 1 and 365, got {window_days!r}")
+    interval = f"interval '{window_days} days'"
+    return f"""
+WITH params AS (
+  SELECT now() - {interval} AS cutoff
+),
+eps AS (
+  SELECT
+    count(*)::bigint AS total,
+    count(*) FILTER (WHERE o.created_at >= p.cutoff)::bigint AS win
+  FROM og_objects o, params p
+  WHERE o.object_kind = 'choir.podcast_episode' AND NOT o.tombstone
+),
+trs AS (
+  SELECT
+    count(*)::bigint AS total,
+    count(*) FILTER (WHERE o.created_at >= p.cutoff)::bigint AS win
+  FROM og_objects o, params p
+  WHERE o.object_kind = 'choir.podcast_transcript' AND NOT o.tombstone
+),
+clip_rows AS (
+  SELECT
+    o.created_at,
+    COALESCE(
+      CASE
+        WHEN o.metadata IS NOT NULL AND left(o.metadata, 1) = '{{'
+          THEN nullif(trim(o.metadata::jsonb->>'story_route'), '')
+        ELSE NULL
+      END,
+      CASE
+        WHEN o.body IS NOT NULL AND left(convert_from(o.body, 'UTF8'), 1) = '{{'
+          THEN nullif(trim(convert_from(o.body, 'UTF8')::jsonb->>'story_route'), '')
+        ELSE NULL
+      END
+    ) AS story_route
+  FROM og_objects o
+  WHERE o.object_kind = 'choir.podcast_clip' AND NOT o.tombstone
+),
+clips AS (
+  SELECT
+    count(*)::bigint AS total,
+    count(*) FILTER (WHERE c.created_at >= p.cutoff)::bigint AS win,
+    count(DISTINCT c.story_route)::bigint AS stories_total,
+    count(DISTINCT c.story_route) FILTER (WHERE c.created_at >= p.cutoff)::bigint AS stories_win
+  FROM clip_rows c, params p
+),
+disc AS (
+  SELECT
+    count(*)::bigint AS total,
+    count(*) FILTER (WHERE o.created_at >= p.cutoff)::bigint AS win
+  FROM og_objects o, params p
+  WHERE o.object_kind = 'choir.podcast_discourse' AND NOT o.tombstone
+),
+arts AS (
+  SELECT
+    count(DISTINCT e.to_id)::bigint AS total,
+    count(DISTINCT e.to_id) FILTER (WHERE e.created_at >= p.cutoff)::bigint AS win
+  FROM og_edges e, params p
+  WHERE e.kind = 'covers_podcast' AND NOT e.tombstone
+),
+xpod AS (
+  SELECT
+    count(*)::bigint AS total,
+    count(*) FILTER (WHERE e.created_at >= p.cutoff)::bigint AS win
+  FROM og_edges e, params p
+  WHERE e.kind IN ('discourse_links_podcast', 'shares_topic') AND NOT e.tombstone
+),
+wev AS (
+  SELECT
+    count(*)::bigint AS total,
+    count(*) FILTER (WHERE e.created_at >= p.cutoff)::bigint AS win
+  FROM og_edges e, params p
+  WHERE e.kind = 'discourse_links_story' AND NOT e.tombstone
+),
+pub_vers_win AS (
+  SELECT o.canonical_id
+  FROM og_objects o, params p
+  WHERE o.object_kind = 'choir.publication_version' AND NOT o.tombstone AND o.created_at >= p.cutoff
+),
+handle_pubs AS (
+  SELECT count(DISTINCT pv.canonical_id)::bigint AS win
+  FROM pub_vers_win pv
+  JOIN og_edges e ON e.from_id = pv.canonical_id AND e.kind = 'has_manifest' AND NOT e.tombstone
+  JOIN og_objects m ON m.canonical_id = e.to_id AND NOT m.tombstone
+  WHERE m.body IS NOT NULL
+    AND (
+      convert_from(m.body, 'UTF8') LIKE '%podcast_clip%'
+      OR convert_from(m.body, 'UTF8') LIKE '%podcast_transcript%'
+    )
+),
+dup_caps AS (
+  SELECT count(*)::bigint AS total
+  FROM og_objects o
+  WHERE o.object_kind = 'choir.web_capture' AND NOT o.tombstone
+    AND o.metadata LIKE '{{%'
+    AND o.metadata::jsonb->>'url' ILIKE 'podcast:%'
+),
+handle_cites_total AS (
+  SELECT count(DISTINCT (e.from_id, e.to_id))::bigint AS total
+  FROM og_edges e
+  JOIN og_objects a ON a.canonical_id = e.to_id AND NOT a.tombstone
+  WHERE e.kind = 'covers_podcast' AND NOT e.tombstone
+    AND a.body IS NOT NULL
+    AND (
+      convert_from(a.body, 'UTF8') LIKE '%podcast_clip%'
+      OR convert_from(a.body, 'UTF8') LIKE '%podcast_transcript%'
+    )
+),
+takes AS (
+  SELECT
+    count(*)::bigint AS total,
+    count(*) FILTER (WHERE o.created_at >= p.cutoff)::bigint AS win,
+    count(*) FILTER (
+      WHERE (
+        (o.metadata IS NOT NULL AND left(o.metadata, 1) = '{{' AND coalesce(nullif(trim(o.metadata::jsonb->>'transcript'), ''), '') <> '')
+        OR (o.body IS NOT NULL AND left(convert_from(o.body, 'UTF8'), 1) = '{{' AND coalesce(nullif(trim(convert_from(o.body, 'UTF8')::jsonb->>'transcript'), ''), '') <> '')
+      )
+    )::bigint AS tx_total,
+    count(*) FILTER (
+      WHERE o.created_at >= p.cutoff AND (
+        (o.metadata IS NOT NULL AND left(o.metadata, 1) = '{{' AND coalesce(nullif(trim(o.metadata::jsonb->>'transcript'), ''), '') <> '')
+        OR (o.body IS NOT NULL AND left(convert_from(o.body, 'UTF8'), 1) = '{{' AND coalesce(nullif(trim(convert_from(o.body, 'UTF8')::jsonb->>'transcript'), ''), '') <> '')
+      )
+    )::bigint AS tx_win
+  FROM og_objects o, params p
+  WHERE o.object_kind = 'choir.take' AND NOT o.tombstone
+),
+take_outs AS (
+  SELECT
+    count(*)::bigint AS total,
+    count(*) FILTER (WHERE o.created_at >= p.cutoff)::bigint AS win
+  FROM og_objects o, params p
+  WHERE o.object_kind = 'choir.take_outcome' AND NOT o.tombstone
+),
+take_edges AS (
+  SELECT
+    count(DISTINCT e.to_id) FILTER (WHERE e.kind = 'discourse_for')::bigint AS with_discourse,
+    count(DISTINCT e.to_id) FILTER (WHERE e.kind IN ('covers_take', 'responds_to'))::bigint AS with_texture
+  FROM og_edges e
+  JOIN og_objects t ON t.canonical_id = e.to_id AND t.object_kind = 'choir.take' AND NOT t.tombstone
+  WHERE NOT e.tombstone
+),
+disc_fc AS (
+  SELECT
+    count(*)::bigint AS total,
+    count(*) FILTER (
+      WHERE (
+        (o.metadata IS NOT NULL AND left(o.metadata, 1) = '{{' AND (
+          coalesce(nullif(trim(o.metadata::jsonb->>'settled_at'), ''), '') <> ''
+          OR o.metadata::jsonb->>'status' = 'settled'
+        ))
+        OR (o.body IS NOT NULL AND left(convert_from(o.body, 'UTF8'), 1) = '{{' AND (
+          coalesce(nullif(trim(convert_from(o.body, 'UTF8')::jsonb->>'settled_at'), ''), '') <> ''
+          OR convert_from(o.body, 'UTF8')::jsonb->>'status' = 'settled'
+        ))
+      )
+    )::bigint AS settled
+  FROM og_objects o
+  WHERE o.object_kind = 'choir.discourse_forecast' AND NOT o.tombstone
+),
+img_fc AS (
+  SELECT
+    count(*)::bigint AS total,
+    count(*) FILTER (
+      WHERE (
+        (o.metadata IS NOT NULL AND left(o.metadata, 1) = '{{' AND (
+          coalesce(nullif(trim(o.metadata::jsonb->>'settled_at'), ''), '') <> ''
+          OR o.metadata::jsonb->>'status' = 'settled'
+        ))
+        OR (o.body IS NOT NULL AND left(convert_from(o.body, 'UTF8'), 1) = '{{' AND (
+          coalesce(nullif(trim(convert_from(o.body, 'UTF8')::jsonb->>'settled_at'), ''), '') <> ''
+          OR convert_from(o.body, 'UTF8')::jsonb->>'status' = 'settled'
+        ))
+      )
+    )::bigint AS settled
+  FROM og_objects o
+  WHERE o.object_kind = 'choir.image_forecast' AND NOT o.tombstone
+)
+SELECT json_build_object(
+  'captured_at', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+  'window_days', {window_days},
+  'episodes_total', (SELECT total FROM eps),
+  'episodes_window', (SELECT win FROM eps),
+  'transcripts_total', (SELECT total FROM trs),
+  'transcripts_window', (SELECT win FROM trs),
+  'clips_total', (SELECT total FROM clips),
+  'clips_window', (SELECT win FROM clips),
+  'stories_with_clips_total', (SELECT stories_total FROM clips),
+  'stories_with_clips_window', (SELECT stories_win FROM clips),
+  'discourse_objects_total', (SELECT total FROM disc),
+  'discourse_objects_window', (SELECT win FROM disc),
+  'podcast_articles_total', (SELECT total FROM arts),
+  'podcast_articles_window', (SELECT win FROM arts),
+  'podcast_handle_citations_total', (SELECT total FROM handle_cites_total),
+  'cross_podcast_edges_total', (SELECT total FROM xpod),
+  'cross_podcast_edges_window', (SELECT win FROM xpod),
+  'world_event_links_total', (SELECT total FROM wev),
+  'world_event_links_window', (SELECT win FROM wev),
+  'stories_citing_podcast_handles_window', (SELECT win FROM handle_pubs),
+  'duplicate_podcast_web_captures', (SELECT total FROM dup_caps),
+  'takes_total', (SELECT total FROM takes),
+  'takes_window', (SELECT win FROM takes),
+  'takes_transcribed_total', (SELECT tx_total FROM takes),
+  'takes_transcribed_window', (SELECT tx_win FROM takes),
+  'take_outcomes_total', (SELECT total FROM take_outs),
+  'take_outcomes_window', (SELECT win FROM take_outs),
+  'takes_with_discourse_total', (SELECT with_discourse FROM take_edges),
+  'takes_with_texture_total', (SELECT with_texture FROM take_edges),
+  'discourse_forecasts_total', (SELECT total FROM disc_fc),
+  'discourse_forecasts_settled', (SELECT settled FROM disc_fc),
+  'image_forecasts_total', (SELECT total FROM img_fc),
+  'image_forecasts_settled', (SELECT settled FROM img_fc)
+);
+"""
+
+
+def fetch_ssh(host, window_days):
+    sql = build_sql(window_days)
+    cmd = ["ssh", host, "sudo -u postgres psql -d graph -t -A -v ON_ERROR_STOP=1"]
+    try:
+        proc = subprocess.run(cmd, input=sql, text=True, capture_output=True, timeout=60)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise RuntimeError(f"ssh/psql failed: {exc}") from exc
+    if proc.returncode != 0:
+        msg = proc.stderr.strip() or f"ssh exit {proc.returncode}"
+        raise RuntimeError(f"ssh/psql exit {proc.returncode}: {msg}")
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    if not lines:
+        raise RuntimeError("ssh/psql returned empty output")
+    return json.loads(lines[-1])
+
+
+def run_selftest():
+    # (a) Empty / zero-denominator input: no ZeroDivisionError, all percentages 0.0.
+    empty = compute({})
+    for k in (
+        "transcribed_pct", "transcribed_window_pct",
+        "discourse_coverage_pct", "discourse_window_coverage_pct",
+        "podcast_article_coverage_pct",
+        "articles_per_podcast", "articles_per_podcast_window",
+        "citations_per_article", "clips_per_article", "clips_per_story_with_clips",
+    ):
+        assert empty[k] == 0.0, f"expected 0.0 for {k}, got {empty[k]}"
+    assert "window=7d" in format_report(empty)
+    assert "discourse forecasts total=      0  settled=     0" in format_report(empty)
+
+    # (b) Realistic baseline: transcripts + clips present, 0 discourse objects and 0 articles.
+    base = compute({
+        "captured_at": "2026-12-25T11:12:00Z",
+        "window_days": 7,
+        "episodes_total": 10000,
+        "episodes_window": 400,
+        "transcripts_total": 5555,
+        "transcripts_window": 200,
+        "clips_total": 1855,
+        "clips_window": 90,
+        "stories_with_clips_total": 820,
+        "stories_with_clips_window": 45,
+        "discourse_objects_total": 0,
+        "discourse_objects_window": 0,
+        "podcast_articles_total": 0,
+        "podcast_articles_window": 0,
+        "cross_podcast_edges_total": 0,
+        "cross_podcast_edges_window": 0,
+        "world_event_links_total": 0,
+        "world_event_links_window": 0,
+        "stories_citing_podcast_handles_window": 0,
+        "duplicate_podcast_web_captures": 0,
+    })
+    assert base["transcribed_pct"] == 55.55, base
+    assert base["transcribed_window_pct"] == 50.0, base
+    assert base["discourse_coverage_pct"] == 0.0, base
+    assert base["podcast_article_coverage_pct"] == 0.0, base
+    assert base["clips_per_story_with_clips"] == round(1855 / 820, 4), base
+
+    # (c) Active discourse with articles, takes, forecasts, cross-podcast edges, world-event links, and handle citations.
+    active = compute({
+        "captured_at": "2026-12-28T00:00:00Z",
+        "window_days": 7,
+        "episodes_total": 200,
+        "episodes_window": 50,
+        "transcripts_total": 160,
+        "transcripts_window": 40,
+        "clips_total": 300,
+        "clips_window": 80,
+        "stories_with_clips_total": 120,
+        "stories_with_clips_window": 35,
+        "discourse_objects_total": 120,
+        "discourse_objects_window": 36,
+        "podcast_articles_total": 80,
+        "podcast_articles_window": 30,
+        "podcast_handle_citations_total": 240,
+        "cross_podcast_edges_total": 140,
+        "cross_podcast_edges_window": 42,
+        "world_event_links_total": 95,
+        "world_event_links_window": 28,
+        "stories_citing_podcast_handles_window": 18,
+        "duplicate_podcast_web_captures": 0,
+        "takes_total": 25,
+        "takes_window": 10,
+        "takes_transcribed_total": 20,
+        "takes_transcribed_window": 9,
+        "take_outcomes_total": 60,
+        "take_outcomes_window": 24,
+        "takes_with_discourse_total": 15,
+        "takes_with_texture_total": 12,
+        "discourse_forecasts_total": 160,
+        "discourse_forecasts_settled": 80,
+        "image_forecasts_total": 40,
+        "image_forecasts_settled": 30,
+    })
+    assert active["transcribed_pct"] == 80.0, active
+    assert active["discourse_coverage_pct"] == 75.0, active
+    assert active["discourse_window_coverage_pct"] == 90.0, active
+    assert active["podcast_article_coverage_pct"] == 50.0, active
+    assert active["articles_per_podcast"] == 0.5, active
+    assert active["articles_per_podcast_window"] == 0.75, active
+    assert active["citations_per_article"] == 3.0, active
+    assert active["clips_per_article"] == 3.75, active
+    assert active["clips_per_story_with_clips"] == 2.5, active
+    assert active["cross_podcast_edges_window"] == 42, active
+    assert active["world_event_links_window"] == 28, active
+    assert active["stories_citing_podcast_handles_window"] == 18, active
+    assert active["takes_total"] == 25 and active["takes_transcribed_total"] == 20, active
+    assert active["take_outcomes_total"] == 60 and active["takes_with_texture_total"] == 12, active
+    assert active["discourse_forecasts_settled"] == 80 and active["image_forecasts_settled"] == 30, active
+    rep = format_report(active)
+    assert "discourse objects   total=    120 ( 75.00%)" in rep
+    assert "citations/article=3.0000  clips/article=3.7500" in rep
+    assert "image forecasts     total=     40  settled=    30" in rep
+    sql = build_sql(7)
+    assert "interval '7 days'" in sql
+    assert "choir.take_outcome" in sql and "choir.discourse_forecast" in sql and "choir.image_forecast" in sql
+    try:
+        build_sql(0)
+        raise AssertionError("expected ValueError for window_days=0")
+    except ValueError:
+        pass
+    print("selftest: OK (3/3 cases passed)")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Read-only Podcast-as-Discourse coverage reporter.")
+    ap.add_argument("--selftest", action="store_true", help="Run pure unit self-tests without network.")
+    ap.add_argument("--fixture", default="", help="Read raw counts JSON from file instead of SSH.")
+    ap.add_argument("--ssh", default="node-b", help="SSH host for read-only corpusd Postgres counts (default: node-b).")
+    ap.add_argument("--window-days", type=int, default=7, help="Rolling window in days, 1..365 (default: 7).")
+    ap.add_argument("--json", action="store_true", help="Print JSON instead of human-readable report.")
+    args = ap.parse_args()
+
+    if args.selftest:
+        run_selftest()
+        return
+
+    if args.window_days < 1 or args.window_days > 365:
+        print(f"error: --window-days must be between 1 and 365, got {args.window_days}", file=sys.stderr)
+        sys.exit(2)
+
+    try:
+        if args.fixture:
+            with open(args.fixture, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+        else:
+            raw = fetch_ssh(args.ssh, args.window_days)
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
+
+    rep = compute(raw, window_days=args.window_days)
+    if args.json:
+        print(json.dumps(rep, indent=2, sort_keys=True))
+    else:
+        print(format_report(rep))
+
+
+if __name__ == "__main__":
+    main()
