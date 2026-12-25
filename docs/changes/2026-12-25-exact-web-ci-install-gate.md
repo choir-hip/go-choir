@@ -5,7 +5,7 @@ class: red
 ---
 What: added the `exactweb` verb to `scripts/node-b-ci-gate` and its root-side
 installer `.github/scripts/node-b-ci-exactweb` (Phase 1 of item C3), alongside
-the existing `.github/workflows/exact-web.yml` build workflow (`6ac796c8f`,
+the existing `.github/workflows/exact-web.yml` build workflow (`a3358ff9a`,
 GitHub Actions run `51717812184` green in 4m18s). The workflow stays build-only
 until Node B deploys the new gate verb; Phase 2 enables the upload step once the
 verb is live on Node B.
@@ -39,13 +39,20 @@ Phase 2 trust boundary (must be settled before enabling CI upload): because
 `SHELL_SHA` and `ROUTES_SHA` come from the CI caller (and are not tied to
 `DEPLOY_COMMIT`) and `/exact/` is same-origin with `/api/*`, `exactweb` trusts
 the `production`-environment CI key to publish static JS/WASM on the product
-origin. Before Phase 2 enables the upload step, the owner must accept this
-trust boundary, retire any old CI key in `nix/choir-host.nix`, and serialize
-`exact-web.yml` `main` upload concurrency so an older build cannot overwrite a
-newer one.
+origin. Note that the Phase 2 hold is procedural only — once Node B activates
+Phase 1, `exactweb` accepts uploads from any authorized key in
+`nix/choir-host.nix`. Before or alongside Phase 1/2 activation, the owner must
+accept this trust boundary, retire any old CI key in `nix/choir-host.nix`, and
+serialize `exact-web.yml` `main` upload concurrency so an older build cannot
+overwrite a newer one.
 
-Proof: built and tested locally; not yet deployed on Node B or cleared by Seat 2
-re-review. `.github/scripts/node-b-ci-gate-test` (including section 12 tests for
+Proof: built and tested locally; both RED review seats passed (Seat 1 DeepSeek
+on `e7b4033ec` and Seat 2 Claude Sonnet 5.6 on `b914c1cee`). Not yet deployed
+on Node B. Follow-up after Seat 2 and CI run `51723451164` moved `program` and
+`stream_file` out of `local` in `run()` so bash 5.x EXIT traps always clean up
+`/run/go-choir-ci-exactweb.*` on `set -e` failures, and allowed Python 3.14's
+clean `routes.json has invalid or wrong base` refusal alongside Python 3.12's
+`is not valid UTF-8 JSON` refusal in the deeply nested JSON test. `.github/scripts/node-b-ci-gate-test` (including section 12 tests for
 valid installs, gzip refusal, well-formed PAX 0.1 sparse refusal, old GNU sparse
 type `S` refusal, global PAX sparse metadata refusal, malformed PAX sparse map,
 3000 chained PAX headers, huge GNU longname `2**80`/`2**62` sizes, deeply nested

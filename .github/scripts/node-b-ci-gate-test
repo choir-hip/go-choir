@@ -610,7 +610,7 @@ status=0
 ew_err=$(ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" 2>&1) || status=$?
 [ "$status" -ne 0 ] || fail "exactweb accepted deeply nested routes.json"
 grep -Fq "Traceback" <<<"$ew_err" && fail "deeply nested routes.json emitted a traceback: $ew_err"
-grep -Fq "refused: routes.json is not valid UTF-8 JSON" <<<"$ew_err" || fail "deeply nested routes.json did not hit clean JSON refusal: $ew_err"
+grep -Eq 'refused: routes\.json (is not valid UTF-8 JSON|has invalid or wrong base)' <<<"$ew_err" || fail "deeply nested routes.json did not hit clean JSON refusal: $ew_err"
 # Missing .wasm.
 ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"; rm -f "$ew_bad/assets/a.wasm"
 ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted missing wasm"
@@ -825,5 +825,6 @@ timeout_line_nc=$(grep -vE '^[[:space:]]*#' <<<"$run_body" | grep -nF 'timeout 3
 [ -n "$timeout_line_nc" ] || fail "exactweb stdin read lacks timeout 300"
 [ "$timeout_line_nc" -lt "$lock_line_nc" ] || fail "exactweb stdin read (${timeout_line_nc}) must happen before lock_gate (${lock_line_nc})"
 [ "$(grep -vE '^[[:space:]]*#' <<<"$run_body" | grep -c 'check_freeze' || true)" -ge 2 ] || fail "run() must re-check freeze after acquiring the lock"
+grep -Eq '^[[:space:]]*local[[:space:]].*(stream_file|program)' <<<"$run_body" && fail "run() declares stream_file/program as local, which breaks EXIT trap cleanup on bash 5.x"
 
 echo "node-b-ci-gate tests passed"

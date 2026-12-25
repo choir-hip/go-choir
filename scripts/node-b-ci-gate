@@ -44,6 +44,10 @@ umask 022
 
 repo_url=https://github.com/choir-hip/go-choir.git
 receipt=/var/lib/go-choir/deploy-receipt.json
+# Kept at top level (never local to run()) so bash 5.x EXIT traps see them
+# even when set -e aborts inside run().
+program=""
+stream_file=""
 # The host floor (SEC-14; bunch 4b B1, re-review F1 and F2). Prebuild and
 # deploy refuse a commit that does not descend from the floor. Commits below
 # it may put the CI key back on root (the deploy-1 and deploy-2 commits do).
@@ -339,7 +343,8 @@ run() {
   local commit
   commit=$(env_val DEPLOY_COMMIT)
 
-  local program="" stream_file=""
+  program=""
+  stream_file=""
   trap 'rm -f ${program:+"$program"} ${stream_file:+"$stream_file"}' EXIT
 
   # Buffer exactweb stdin with a bounded size and timeout BEFORE taking the
