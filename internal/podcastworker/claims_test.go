@@ -344,10 +344,10 @@ func TestContentV2InvalidatesPersistedV1WrittenStateAndUpgradesSameStartClip(t *
 	}
 }
 
-// TestFullSegmentV3InvalidatesPersistedContentV2State proves that bumping
-// matcherAlgoVersion from "content-v2" to "full-segment-v3" forces recent
-// stories to re-match once so legacy 30-60 s and 240 s-capped clips upgrade.
-func TestFullSegmentV3InvalidatesPersistedContentV2State(t *testing.T) {
+// TestFullSegmentV4InvalidatesPersistedFullSegmentV3State proves that bumping
+// matcherAlgoVersion from "full-segment-v3" to "full-segment-v4" forces recent
+// stories to re-match once under the 48h post-update window and 6-clip cap.
+func TestFullSegmentV4InvalidatesPersistedFullSegmentV3State(t *testing.T) {
 	b := newFakeMatch()
 	statePath := t.TempDir() + "/match-state.json"
 	m := &Matcher{B: b, Params: podcastmatch.DefaultParams, StatePath: statePath, Logf: func(string, ...any) {}, Now: func() time.Time { return matchNow }}
@@ -358,9 +358,9 @@ func TestFullSegmentV3InvalidatesPersistedContentV2State(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	persisted := strings.Replace(string(raw), `"algo_version": "full-segment-v3"`, `"algo_version": "content-v2"`, 1)
+	persisted := strings.Replace(string(raw), `"algo_version": "full-segment-v4"`, `"algo_version": "full-segment-v3"`, 1)
 	if persisted == string(raw) {
-		t.Fatalf("state file did not carry full-segment-v3: %s", raw)
+		t.Fatalf("state file did not carry full-segment-v4: %s", raw)
 	}
 	if err := os.WriteFile(statePath, []byte(persisted), 0o600); err != nil {
 		t.Fatal(err)
@@ -372,11 +372,11 @@ func TestFullSegmentV3InvalidatesPersistedContentV2State(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rep.Unchanged != 0 || rep.Stories == 0 || rep.Written == 0 {
-		t.Fatalf("full-segment-v3 did not invalidate content-v2 state: %+v", rep)
+		t.Fatalf("full-segment-v4 did not invalidate full-segment-v3 state: %+v", rep)
 	}
 	rewritten, err := os.ReadFile(statePath)
-	if err != nil || !strings.Contains(string(rewritten), `"algo_version": "full-segment-v3"`) {
-		t.Fatalf("state was not rewritten with full-segment-v3: %s (%v)", rewritten, err)
+	if err != nil || !strings.Contains(string(rewritten), `"algo_version": "full-segment-v4"`) {
+		t.Fatalf("state was not rewritten with full-segment-v4: %s (%v)", rewritten, err)
 	}
 }
 

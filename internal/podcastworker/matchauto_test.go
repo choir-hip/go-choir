@@ -438,15 +438,15 @@ func TestB1_ARestartWithNoStateDoesNotWriteWhatTheServerHolds(t *testing.T) {
 	}
 }
 
-func TestB1_TheServersThreeClipsFillTheStory(t *testing.T) {
+func TestB1_TheServersSixClipsFillTheStory(t *testing.T) {
 	b := newFakeMatch()
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 6; i++ {
 		b.held = append(b.held, HeldClip{Route: "/pub/texture/ferry", FeedURL: "f", GUID: fmt.Sprintf("other-%d", i), Quote: fmt.Sprintf("something else entirely %d", i)})
 	}
 	var logs []string
 	rep, _ := newMatcher(b, &logs).Run(context.Background())
 	if rep.Written != 0 || len(b.puts) != 0 {
-		t.Fatalf("B1: a fourth clip: %+v", rep)
+		t.Fatalf("B1: a seventh clip: %+v", rep)
 	}
 }
 

@@ -74,14 +74,21 @@ func TestH1_CapsCountWhatTheServerHolds(t *testing.T) {
 	if len(res.Accepted) != 0 {
 		t.Fatalf("H1: a second clip from an episode the story has: %v", res.Accepted)
 	}
-	// Three held clips fill the story.
-	other := []Held{{AudioKey: "x", Text: "one"}, {AudioKey: "y", Text: "two"}, {AudioKey: "z", Text: "three"}}
+	// Six held clips fill the story (DefaultParams.PerStory == 6).
+	other := []Held{
+		{AudioKey: "x1", Text: "one"},
+		{AudioKey: "x2", Text: "two"},
+		{AudioKey: "x3", Text: "three"},
+		{AudioKey: "x4", Text: "four"},
+		{AudioKey: "x5", Text: "five"},
+		{AudioKey: "x6", Text: "six"},
+	}
 	res = runWith(t, map[string][]Held{"ferry": other}, a)
 	if len(res.Accepted) != 0 || res.Rejected[RuleCap] == 0 {
-		t.Fatalf("H1: a fourth clip: %+v", res)
+		t.Fatalf("H1: a seventh clip: %+v", res)
 	}
-	// Two held leave one slot.
-	res = runWith(t, map[string][]Held{"ferry": other[:2]}, a, withKey(base, "ep-b", "b", 3))
+	// Five held leave one slot.
+	res = runWith(t, map[string][]Held{"ferry": other[:5]}, a, withKey(base, "ep-b", "b", 3))
 	if len(res.Accepted) != 1 {
 		t.Fatalf("H1: %d accepted with one slot", len(res.Accepted))
 	}

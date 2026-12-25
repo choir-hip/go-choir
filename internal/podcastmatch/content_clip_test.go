@@ -218,7 +218,7 @@ func TestCD4_LongContentDrivenClipFingerprintsCleanly(t *testing.T) {
 
 func TestCD5_ShortHeldClipUpgradesWithoutExceedingCap(t *testing.T) {
 	// Episode has a 104 s sustained discussion; server currently holds a cramped 28.5 s clip
-	// plus 2 other clips (total 3 == PerStory). Upgrading the cramped clip replaces it in place.
+	// plus 5 other clips (total 6 == PerStory). Upgrading the cramped clip replaces it in place.
 	discussion := buildTimedSegs(20, 7.5, 0.5, []string{
 		"Federal judges in Wilmington struck down the Hargreaves semiconductor tariff on imported wafers.",
 		"They ruled the commerce office bypassed the statutory comment period for industrial wafers.",
@@ -250,6 +250,9 @@ func TestCD5_ShortHeldClipUpgradesWithoutExceedingCap(t *testing.T) {
 			{AudioKey: "https://cdn.example/long.mp3", Text: "Federal judges in Wilmington struck down the Hargreaves tariff.", Duration: 28.5},
 			{AudioKey: "https://cdn.example/other1.mp3", Text: "Other show one.", Duration: 95.0},
 			{AudioKey: "https://cdn.example/other2.mp3", Text: "Other show two.", Duration: 110.0},
+			{AudioKey: "https://cdn.example/other3.mp3", Text: "Other show three.", Duration: 95.0},
+			{AudioKey: "https://cdn.example/other4.mp3", Text: "Other show four.", Duration: 100.0},
+			{AudioKey: "https://cdn.example/other5.mp3", Text: "Other show five.", Duration: 105.0},
 		},
 	}
 	res, err := MatchSubjects(context.Background(), []Story{story}, map[string]bool{story.ID: true}, held, append(baseEps, ep), DefaultParams)

@@ -97,9 +97,9 @@ type Params struct {
 
 // DefaultParams are the shipped thresholds.
 var DefaultParams = Params{
-	Before: 48 * time.Hour, After: 6 * time.Hour,
+	Before: 48 * time.Hour, After: 48 * time.Hour,
 	MinScore: 0.15, MinMargin: 0.5, MinEntities: 2, MinEntityShare: 0.3, MinNameShare: 0.4, MinTopic: 1, MinFocus: 0.4,
-	RareDF: 0.05, RareTermDF: 0.03, MaxOthers: 1, PerStory: 3, TopK: 12,
+	RareDF: 0.05, RareTermDF: 0.03, MaxOthers: 1, PerStory: 6, TopK: 24,
 }
 
 // StrictParams refuses more than DefaultParams.
@@ -224,9 +224,63 @@ func sameWords(a, b string) bool {
 	return float64(in)/float64(len(ta)) >= 0.9
 }
 
+// PassageHint names a candidate transcript span discovered outside BM25 top-K
+// (for example, by semantic search over vec_podcast_passages). Valid hints are
+// merged after BM25 hits, deduplicated by (episode, first segment, last
+// segment), and judged through the exact same clip-shaping, boundary, ad,
+// score, entity, margin, and cap gates. Callers providing only StartSec and
+// EndSec must pass FirstSeg: -1 and LastSeg: -1 (zero values select segment 0).
+type PassageHint struct {
+	EpisodeKey string
+	FirstSeg   int
+	LastSeg    int
+	StartSec   float64
+	EndSec     float64
+	Score      float64
+}
+
+// resolveHintWindow maps a PassageHint onto valid segment indices of segs.
+// Segment indices take precedence when non-negative; negative indices fall
+// back to StartSec/EndSec overlap only when both indices are negative.
+func resolveHintWindow(epKey string, segs []Segment, h PassageHint) (Window, bool) {
+	if len(segs) == 0 {
+		return Window{}, false
+	}
+	first, last := -1, -1
+	switch {
+	case h.FirstSeg >= 0 || h.LastSeg >= 0:
+		if h.FirstSeg < 0 || h.LastSeg < h.FirstSeg || h.LastSeg >= len(segs) {
+			return Window{}, false
+		}
+		first, last = h.FirstSeg, h.LastSeg
+	case h.EndSec > h.StartSec:
+		for i, sg := range segs {
+			if sg.End > h.StartSec && sg.Start < h.EndSec {
+				if first < 0 {
+					first = i
+				}
+				last = i
+			}
+		}
+	default:
+		return Window{}, false
+	}
+	if first < 0 || last < first {
+		return Window{}, false
+	}
+	return Window{Key: epKey, First: first, Last: last, Start: segs[first].Start, End: segs[last].End}, true
+}
+
 // MatchSubjects is Match for the stories named in subjects only (nil means all
 // of them); the others still count as competitors for the margin rule.
 func MatchSubjects(ctx context.Context, stories []Story, subjects map[string]bool, held map[string][]Held, eps []Episode, p Params) (Result, error) {
+	return MatchSubjectsWithHints(ctx, stories, subjects, held, eps, nil, p)
+}
+
+// MatchSubjectsWithHints is MatchSubjects with optional extra candidate spans
+// per story ID merged into the candidate list after BM25 top-K. Hinted spans
+// pass through every rule in judge and the per-story/per-episode caps.
+func MatchSubjectsWithHints(ctx context.Context, stories []Story, subjects map[string]bool, held map[string][]Held, eps []Episode, hints map[string][]PassageHint, p Params) (Result, error) {
 	res := Result{Rejected: map[Rule]int{}}
 	byKey := map[string]*Episode{}
 	gists := make([]string, len(stories))
@@ -311,6 +365,41 @@ func MatchSubjects(ctx context.Context, stories []Story, subjects map[string]boo
 			continue
 		}
 		hits := top[i]
+		if rawHints := hints[st.ID]; len(rawHints) > 0 {
+			type winKey struct {
+				key         string
+				first, last int
+			}
+			seen := make(map[winKey]bool, len(hits)+len(rawHints))
+			for _, h := range hits {
+				if h.Window != nil {
+					seen[winKey{h.Window.Key, h.Window.First, h.Window.Last}] = true
+				}
+			}
+			ordered := append([]PassageHint(nil), rawHints...)
+			sort.SliceStable(ordered, func(a, b int) bool { return ordered[a].Score > ordered[b].Score })
+			for _, ph := range ordered {
+				ep := byKey[ph.EpisodeKey]
+				if ep == nil {
+					continue
+				}
+				segs, err := ep.segments()
+				if err != nil {
+					return res, fmt.Errorf("transcript %s: %w", ep.Key, err)
+				}
+				w, ok := resolveHintWindow(ep.Key, segs, ph)
+				if !ok {
+					continue
+				}
+				wk := winKey{w.Key, w.First, w.Last}
+				if seen[wk] {
+					continue
+				}
+				seen[wk] = true
+				win := w
+				hits = append(hits, Hit{QueryID: st.ID, Window: &win, Score: ph.Score})
+			}
+		}
 		res.Candidates += len(hits)
 		taken := map[string]bool{}
 		upgradeable := map[string]float64{} // audio key -> held clip duration (< ClipMaxSeconds)

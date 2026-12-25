@@ -38,8 +38,9 @@ import (
 const StoryWindow = 72 * time.Hour
 
 // matcherAlgoVersion is hashed into each story's episode-set digest so an
-// upgrade of the clip extractor re-matches recent transcripts once cleanly.
-const matcherAlgoVersion = "full-segment-v3"
+// upgrade of the clip extractor or default matcher window/cap re-matches
+// recent transcripts once cleanly.
+const matcherAlgoVersion = "full-segment-v4"
 
 // MatchBackend is all the matcher can reach: platform reads and the clips write.
 type MatchBackend interface {
