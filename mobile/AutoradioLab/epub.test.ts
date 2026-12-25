@@ -279,12 +279,12 @@ describe('E10 and E11 hostile EPUB bounds and linear XML scanning', () => {
     expect(bTd.chapters[0].blocks.length).toBe(1);
     expect(bTd.chapters[0].blocks[0].text.startsWith('a | a')).toBe(true);
 
-    // (b) 100k unresolved <img alt="x"/>
-    const bImg = await timed('100k unresolved <img>', book({
+    // (b) 100k unresolved <img alt="x"/> hits MAX_IMG_TAGS quickly
+    const tImg = Date.now();
+    await expect(parseEpub(book({
       chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: `<body><p>${'<img alt="x"/>'.repeat(100_000)}</p></body>` }],
-    }));
-    expect(bImg.chapters[0].blocks.length).toBe(1);
-    expect(bImg.chapters[0].blocks[0].text.startsWith('[image: x] [image: x]')).toBe(true);
+    }))).rejects.toThrow(/too large/i);
+    expect(Date.now() - tImg).toBeLessThan(1500);
 
     // (c) 200 manifest items pointing at one nav file
     const navItems = Array.from({ length: 200 }, (_, i) => `<item id="n${i}" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>`).join('');
@@ -401,5 +401,27 @@ describe('E10 and E11 hostile EPUB bounds and linear XML scanning', () => {
       chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><p>a</p><style></x</style><p>b</p></body>' }],
     }));
     expect(bStyle.chapters[0].blocks.map((x) => x.text)).toEqual(['a', 'b']);
+
+    // R1: stray '<' tokens count against MAX_TAGS
+    const tStray = Date.now();
+    await expect(parseEpub(book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: `<body>${'<'.repeat(2_000_000)}</body>` }],
+    }))).rejects.toThrow(/too large/i);
+    expect(Date.now() - tStray).toBeLessThan(1500);
+
+    // N2: duplicate localOffset across central-directory entries is refused
+    const overlap = makeZip([
+      { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+      { name: 'META-INF/container.xml', data: '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>' },
+    ]);
+    const dv = new DataView(overlap.buffer, overlap.byteOffset, overlap.byteLength);
+    const eocd = overlap.length - 22;
+    const cdOff = dv.getUint32(eocd + 16, true);
+    const firstNl = dv.getUint16(cdOff + 28, true);
+    const firstEl = dv.getUint16(cdOff + 30, true);
+    const firstCl = dv.getUint16(cdOff + 32, true);
+    const secondCd = cdOff + 46 + firstNl + firstEl + firstCl;
+    dv.setUint32(secondCd + 42, dv.getUint32(cdOff + 42, true), true);
+    await expect(parseEpub(overlap)).rejects.toThrow(/damaged|overlapping/i);
   });
 });

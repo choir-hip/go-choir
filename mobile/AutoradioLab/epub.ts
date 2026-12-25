@@ -16,12 +16,13 @@ export const MAX_IMAGES = 300;
 export const MAX_IMAGE_BYTES = 48_000_000;
 export const MAX_PATH_BYTES = 1024;
 export const MAX_TAGS = 1_500_000;
+export const MAX_IMG_TAGS = 20_000;
 const MAX_ATTR_CHARS = 1024;
 const MAX_META_CHARS = 8192;
 const MAX_NAV_LABEL_CHARS = 1024;
 const MAX_TOC_ENTRIES = MAX_ENTRIES;
 const MAX_WARNINGS = 100;
-type ParseBudget = { tags: number };
+type ParseBudget = { tags: number; imgTags: number };
 
 export type EpubBlock = { kind: 'heading' | 'paragraph' | 'quote' | 'item' | 'code' | 'rule' | 'image'; level: number; text: string; marker: string; image: string };
 export type EpubChapter = { id: string; href: string; title: string; blocks: EpubBlock[] };
@@ -157,12 +158,15 @@ class Zip {
     if (total > MAX_ENTRIES) throw new EpubError('tooLarge', `${total} files inside`);
     if (cdOff + cdSize > d.length) throw new EpubError('truncated', '');
     const entries: ZipEntry[] = [];
+    const seenOffsets = new Set<number>();
     let p = cdOff, totalDeclared = 0;
     for (let i = 0; i < total; i++) {
       if (u32(d, p) !== 0x02014b50) throw new EpubError('truncated', '');
       const flags = u16(d, p + 8), method = u16(d, p + 10), crc = u32(d, p + 16);
       const cs = u32(d, p + 20), us = u32(d, p + 24), nl = u16(d, p + 28), el = u16(d, p + 30), cl = u16(d, p + 32), lo = u32(d, p + 42);
       if (flags === null || method === null || crc === null || cs === null || us === null || nl === null || el === null || cl === null || lo === null || p + 46 + nl > d.length) throw new EpubError('truncated', '');
+      if (seenOffsets.has(lo)) throw new EpubError('corrupt', 'overlapping archive entries');
+      seenOffsets.add(lo);
       const name = nl > MAX_PATH_BYTES ? '' : enc.decode(d.subarray(p + 46, p + 46 + nl)).replaceAll('\\', '/');
       totalDeclared += us;
       if (totalDeclared > MAX_TOTAL_BYTES) throw new EpubError('tooLarge', 'it has too much uncompressed data');
@@ -367,6 +371,7 @@ function scanTokens(src: string, budget?: ParseBudget): (Tag | { text: string })
     // Start or end tag: skip quoted strings when locating '>' so title="<script" cannot break parsing.
     const nextChar = i + 1 < len ? src.charCodeAt(i + 1) : 0;
     if (nextChar !== 47 && !isNameStart(nextChar)) {
+      hitTag();
       if (skipStack.length === 0) out.push({ text: '<' });
       i++;
       continue;
@@ -527,6 +532,7 @@ function parseXhtml(src: string, chapterPath: string, zip: Zip, maxBlocks = MAX_
     pushBlock({ kind: k, level: l, text, marker: mk, image: '' });
   };
   const addImage = (full: string): void => {
+    if (budget && ++budget.imgTags > MAX_IMG_TAGS) throw new EpubError('tooLarge', 'it has too many picture tags to open');
     const srcAttr = attr(full, 'src', MAX_PATH_BYTES, true);
     const alt = attr(full, 'alt', MAX_ATTR_CHARS, false).replace(/\s+/g, ' ').trim();
     let entry: ZipEntry | null = null;
@@ -734,7 +740,7 @@ export async function parseEpub(data: Uint8Array, tick?: () => Promise<void>): P
     if (e.size > maxBytes) throw new EpubError('tooLarge', `${p} is too big`);
     return enc.decode(await zip.read(e));
   };
-  const budget: ParseBudget = { tags: 0 };
+  const budget: ParseBudget = { tags: 0, imgTags: 0 };
   const encEntry = find('META-INF/encryption.xml');
   if (encEntry) {
     if (encEntry.size > MAX_CONTAINER_BYTES) throw new EpubError('tooLarge', 'META-INF/encryption.xml is too big');
