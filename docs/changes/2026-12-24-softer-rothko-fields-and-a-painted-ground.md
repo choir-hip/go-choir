@@ -9,7 +9,7 @@ Two faults were found on the way and corrected ([record](../problems/brush-pictu
 
 Why: Owner, 2026-12-24, on the live fields: the mottled backgrounds are too much, "make them Rothko-like again, with LESS visible brush strokes"; the window's background "should also be a Rothko field"; the line above the App Dock is sharp; the window dots should be "blended layered dots of paint rather than plain circles".
 
-Proof: seen in the built app in Chromium and WebKit at 2000 by 1070 and 390 by 844, dark and light, with the menu closed and open. Tests: B1 to B9 in `rothko-brush.test.ts`, `rothko-dab.test.ts`, S3 in `slow-host.test.ts`, the solver's twenty. Not proved: the owner's eye; the iPhone and Android apps, which need a new build.
+Proof: seen in the built app in Chromium and WebKit at 2000 by 1070 and 390 by 844, dark and light, with the menu closed and open. Tests: B1 to B11 in `rothko-brush.test.ts`, D1 to D6 in `rothko-dab.test.ts`, S3 in `slow-host.test.ts`, the solver's twenty. Not proved: the owner's eye; the iPhone and Android apps, which need a new build.
 
 Replaced: the stroke pictures and their tiling (`brush.mjs`, `brushTiles`), `frontend/src/lib/surface/brush/*.png` (now `brush-pictures.js`), each page's own ground, the plain window circles.
 

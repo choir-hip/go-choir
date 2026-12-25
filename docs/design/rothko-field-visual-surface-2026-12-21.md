@@ -60,9 +60,9 @@ Colour:
 - Transclusion fields and dock buttons keep the tonal families of 2026-12-23 (`fieldPaint`), with every coat held at 4.5:1 or better.
 - On the landing page the coats are fitted to WCAG AA against every ink, as before.
 
-### 4.1 Mottled brushwork interior (T2) and flat floor (T1/T0)
+### 4.1 The interior: soft washes, or flat
 
-On full-resource devices (T2), every field with a short side of at least 40 pt overlays three shared 320×320 toroidal opacity-only PNG coats (`pigment`, `light`, `dark`), tinted per body/underpainting/ink set within `BRUSH_DEPTH = 0.055` OKLCH lightness and `BRUSH_PIGMENT = 0.275` ground share while keeping every ink above its contrast gate across every mixture of the coats. Tiles cover both the box and its solid-contour margin (`ceil(2.9 * amp)`, keeping phone cards and the fixed bar single-tiled) on integer coordinates so no seam or cutoff appears, and the stack is clipped to the solid contour (the body's edge, or the innermost solid coat of a veil so strokes never enter a veil's translucent margin). On low-memory (`deviceMemory <= 2`), data-saving (`connection.saveData === true`), `prefers-reduced-transparency: reduce`, disabled, ground, tiny (< 40 pt), or T1/T0 surfaces, the interior stays flat.
+At full resources a field with a short side of at least 40 points carries three soft pictures, each laid once over it, cut along its solid paint; elsewhere the interior is flat. The page's ground is painted too. The rules and the numbers are in one place only, the design system: [C12, C14 and C16](rothko-design-system-2026-12-24.md).
 
 ## 5. Where it is
 
@@ -85,7 +85,7 @@ Every filled surface is a field: cards, lists, wells, the menu sheet, the bar, d
 
 What lies over the page, the menu sheet and the bar, is a `Veil`: the same paper field, thin at its margin and solid under its words (owner, 2026-12-24: "we can have translucent Rothko fields as well"). Its content stays inside the padding it names, also while it scrolls.
 
-Not fields: a video and the frame of a mail's original page (their content fills them), full-screen pages (they are the ground), the traffic lights, progress tracks, accent marks a few points wide, and loading bars standing for lines of text.
+Not fields: a video and the frame of a mail's original page (their content fills them), full-screen pages (they are the ground, which is painted once behind everything: C16), a window's three controls (dabs of paint: C18), progress tracks, accent marks a few points wide, and loading bars standing for lines of text.
 
 ## 7. The landing page's margins
 

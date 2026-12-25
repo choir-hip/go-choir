@@ -1,4 +1,4 @@
-// The brushwork inside a field. The failure list B1 to B7 is at the head of rothko-brush.ts.
+// The brushwork inside a field. The failure list B1 to B11 is at the head of rothko-brush.ts.
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -150,6 +150,14 @@ describe('the brushwork inside a field', () => {
     expect(readFileSync(here('ui.contract'), 'utf8')).toContain('room="~20x');
     const inset = Number(/FieldSeam\(body=th\.paper, inset=(\d+)\)/.exec(readFileSync(here('launcher.contract'), 'utf8'))![1]);
     for (const [w, h] of [[390, 500], [2000, 680]]) expect(inset).toBeGreaterThanOrEqual(20 - 1.6 * fieldBrush(w, h).amp);
+    // each coat under its own condition: a slow machine draws the 0.3 and the solid one, a person who asked for less transparency the solid one alone
+    const under: [string, number][] = [];
+    let when = '';
+    for (const line of seam.split('\n')) {
+      const cond = /^        if (\w+)$/.exec(line), coat = /^( +)path .* opacity=([\d.]+)$/.exec(line);
+      if (cond) when = cond[1]; else if (coat) under.push([coat[1].length === 10 ? when : 'always', Number(coat[2])]);
+    }
+    expect(under).toEqual([['brushed', 0.14], ['brushed', 0.2], ['veiled', 0.3], ['brushed', 0.45], ['brushed', 0.7], ['always', 1]]);
     const coats = [...seam.matchAll(/path d="M([^"]+)z"/g)].map((m) => m[1].split('L').map((q) => q.split(' ').map(Number)));
     expect(coats).toHaveLength(6);
     const left = coats.map((k) => Math.min(...k.map((q) => q[0]))), right = coats.map((k) => Math.max(...k.map((q) => q[0])));
@@ -166,6 +174,9 @@ describe('the brushwork inside a field', () => {
     expect(groundPaint('a|300x56').tiles).toHaveLength(3);
     expect(groundPaint('a|300x36').tiles).toHaveLength(0);
     expect(groundPaint('a|300x60').coats).toHaveLength(9);
+    // a veil keeps as many coats as the theme gives opacities, at any size
+    const veils = groundTones(resolve(decode((BUNDLED as Record<string, never>).rothko), 'dark', false) as never, 2).veil;
+    for (const size of ['350x56', '350x64']) expect(groundPaint(`bar|${size}~14x8`, 2).coats).toHaveLength(veils.length);
     const surface = readFileSync(join(import.meta.dir, '../../frontend/src/lib/surface/field-surface.js'), 'utf8');
     expect(surface).toContain('tier: Math.min(bucket.width, bucket.height) < SMALL ? Math.min(tier, 1) : tier');
     expect(surface).toContain('const SMALL = 60;');
