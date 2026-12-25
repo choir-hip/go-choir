@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"math"
 	"math/rand"
 	"os"
 	"strings"
@@ -179,13 +180,62 @@ func ingestBatch(g ingestGen, batch, n int) []CaptureIngestInput {
 	return out
 }
 
+func normalizeDigestJSON(t testing.TB, v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			x[k] = normalizeDigestJSON(t, val)
+		}
+		if env, ok := x["envelope"].(map[string]any); ok && x["payload"] != nil {
+			if pd, ok := env["payload_digest"].(string); ok && strings.HasPrefix(pd, "sha256:") {
+				raw, err := json.Marshal(x["payload"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				sum := sha256.Sum256(raw)
+				env["payload_digest"] = "sha256:" + hex.EncodeToString(sum[:])
+			}
+		}
+		return x
+	case []any:
+		for i, val := range x {
+			x[i] = normalizeDigestJSON(t, val)
+		}
+		return x
+	case float64:
+		if math.Abs(x) < 1e3 && x != math.Trunc(x) {
+			r := math.Round(x*1e12) / 1e12
+			if r == 0 {
+				return 0.0
+			}
+			return r
+		}
+		return x
+	default:
+		return v
+	}
+}
+
+// ingestDigest rounds small fractional float64 values to 12 decimal places and
+// recomputes envelope.payload_digest from the normalized payload (since
+// computePayloadDigest hashes raw float64 payload bytes) so arm64 fused
+// multiply-add (FMADDD/FMSUBD) and amd64 GOAMD64=v1 non-FMA 1-ULP differences
+// in CosineSimilarity/classify do not change the golden digest.
 func ingestDigest(t testing.TB, v any) string {
 	t.Helper()
 	raw, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(raw)
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	canon, err := json.Marshal(normalizeDigestJSON(t, decoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(canon)
 	return hex.EncodeToString(sum[:8])
 }
 
