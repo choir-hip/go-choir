@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -189,6 +190,11 @@ func TestRestartInPlaceKeepsTheGuestCorrectnessRefusals(t *testing.T) {
 			if len(mgr.refreshes) != 0 {
 				t.Fatalf("restarted despite the refusal: %v", mgr.refreshes)
 			}
+			// Nor is it queued: a restart happens when it is asked for or not
+			// at all.
+			if pending := h.pendingDeployRefreshes(); len(pending) != 0 {
+				t.Fatalf("a deferred restart left a pending entry: %+v", pending)
+			}
 			// A refusal restarted nothing: it is not charged to the bound, and
 			// once the guest settles the next ask goes through.
 			*now = now.Add(time.Second)
@@ -327,5 +333,31 @@ func TestRestartInPlaceRateRefusalNeverProbesTheGuest(t *testing.T) {
 	}
 	if probes != 0 || len(fake.marks) != marks {
 		t.Fatalf("a refused call reached the guest: probes=%d marks=%v", probes, fake.marks)
+	}
+}
+
+// A deploy's own pending update of the computer survives a deferred restart,
+// unchanged: the restart neither replaces it nor counts as one of its attempts.
+func TestADeferredRestartLeavesADeploysPendingUpdateAlone(t *testing.T) {
+	h, _, fake, _ := currentFixture(t)
+	fake.outcome, fake.detail = guestMarkBusy, `{"outcome":"busy","live_capsules":1}`
+	req := deployRefreshRequest{UserID: "owner-up", DesktopID: "primary", Target: "an-earlier-target"}
+	h.deployRefreshState().settle(req, deployRefreshResponse{Outcome: deployRefreshDeferred, Reason: "busy"}, time.Now().UTC().Add(-time.Hour), false)
+	before := h.pendingDeployRefreshes()
+	if code, resp := postRestartInPlace(t, h, "owner-up"); code != http.StatusConflict || resp.Outcome != deployRefreshDeferred {
+		t.Fatalf("%d %+v", code, resp)
+	}
+	if after := h.pendingDeployRefreshes(); len(before) != 1 || !reflect.DeepEqual(before, after) {
+		t.Fatalf("pending was %+v, is %+v", before, after)
+	}
+}
+
+// A restart that nothing will retry must not say something will.
+func TestADeferredRestartNeverPromisesARetry(t *testing.T) {
+	h, mgr, _, _ := currentFixture(t)
+	mgr.refreshError = errLifecycleBusy
+	code, resp := postRestartInPlace(t, h, "owner-up")
+	if code != http.StatusConflict || resp.Outcome != deployRefreshDeferred || strings.Contains(resp.Reason, "sweep") || !strings.HasSuffix(resp.Reason, "ask again") {
+		t.Fatalf("%d %+v", code, resp)
 	}
 }

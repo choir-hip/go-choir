@@ -577,12 +577,12 @@ func (h *Handler) deployRefreshWith(ctx context.Context, req deployRefreshReques
 		}
 		if errors.Is(err, errLifecycleBusy) {
 			// Another start of this computer holds it; nothing was killed.
-			return reply(deployRefreshDeferred, err.Error()+"; the retry sweep asks again", http.StatusConflict)
+			return reply(deployRefreshDeferred, err.Error()+deployRefreshAsksAgain, http.StatusConflict)
 		}
 		if refusal := RecoveryRefusalFrom(err); refusal != nil && refusal.Kind == RecoveryRefusalPlacementUnavailable {
 			// The control database did not answer; nothing was killed and the
 			// retry sweep asks again.
-			return reply(deployRefreshDeferred, err.Error()+"; the retry sweep asks again", http.StatusConflict)
+			return reply(deployRefreshDeferred, err.Error()+deployRefreshAsksAgain, http.StatusConflict)
 		}
 		status := http.StatusInternalServerError
 		if RecoveryRefusalFrom(err) != nil {
@@ -641,7 +641,7 @@ func (h *Handler) deployRescue(ctx context.Context, req deployRefreshRequest, ow
 		// reach: the caller re-reads and continues with its ordinary checks.
 		return deployRefreshResponse{}, 0, false
 	case rescueBusy:
-		resp, status := reply(deployRefreshDeferred, "another start or refresh of this computer is in flight; the retry sweep asks again", http.StatusConflict)
+		resp, status := reply(deployRefreshDeferred, "another start or refresh of this computer is in flight"+deployRefreshAsksAgain, http.StatusConflict)
 		return resp, status, true
 	}
 	defer reg.releaseRescue(req.UserID, req.DesktopID)
@@ -675,7 +675,7 @@ func (h *Handler) deployRescue(ctx context.Context, req deployRefreshRequest, ow
 	if err != nil {
 		if transientStartRefusal(err) {
 			reg.refundFailureWarm(own.VMID, receipt)
-			resp, status := reply(deployRefreshDeferred, "start refused, retried by the sweep: "+err.Error(), http.StatusConflict)
+			resp, status := reply(deployRefreshDeferred, "start refused: "+err.Error()+deployRefreshAsksAgain, http.StatusConflict)
 			return resp, status, true
 		}
 		// A hard failure keeps the retry spent, and a stop by a vmctl restart

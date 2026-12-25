@@ -8,9 +8,7 @@ its id. A new release is still walked ring by ring, but the walk counts a
 computer whose image has the target's content as on the target and does not
 restart it; one that an earlier walk left on other content is still caught up.
 The retry sweep and the owner's update leave a computer on equal content
-running, and the update notice is not shown; neither
-drops a deferred operator restart of it for that reason (what is still wrong
-with those: `docs/problems/a-deferred-operator-restart-is-dropped-2026-12-24.md`). Its snapshots, the busy ones of a host
+running, and the update notice is not shown. Its snapshots, the busy ones of a host
 stop included, are judged by content too, and do not age out of support while
 that content is current; the release clean-up keeps any release vmctl lists for
 a snapshot that can still load, at any age. A release whose content cannot be
@@ -29,8 +27,7 @@ Proof: not proved live yet; claim
 Replaced: the comparison of release ids at home. The sites (Node A) have
 compared content since 2026-12-08.
 
-Undo: revert the commit. The one new stored field
-(`restart` in the pending refreshes) is ignored by the older vmctl. The next deploy then restarts
+Undo: revert the commit. The next deploy then restarts
 computers as before.
 
 Limits: a computer left running keeps the launch settings it booted with

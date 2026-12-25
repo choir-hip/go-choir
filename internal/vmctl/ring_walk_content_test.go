@@ -278,32 +278,3 @@ func TestRingObservedReleaseOfALayeredComputer(t *testing.T) {
 		t.Fatalf("a layered computer on the single image is observed on %q, want r1", got[f.de.VMID])
 	}
 }
-
-// An operator's restart the guest deferred is asked again: that the computer
-// runs the current content does not answer it.
-func TestSweepKeepsADeferredOperatorRestart(t *testing.T) {
-	f := contentFixture(t, map[string]string{"r1": "a", "r2": "a"})
-	f.h.guestServedCommit = func(context.Context, VMOwnership) string { return "commit-r1" }
-	f.deploy("r2", "commit-r2")
-	r := f.h.ringWalkRunner()
-	r.mu.Lock()
-	r.state.Baseline, r.state.Walk = f.h.currentReleasePair(), nil
-	r.mu.Unlock()
-	tr := f.h.deployRefreshState()
-	past := time.Now().Add(-time.Hour)
-	deferred := deployRefreshResponse{Outcome: deployRefreshDeferred, VMID: f.o3.VMID}
-	req := deployRefreshRequest{UserID: "ring-other", DesktopID: "primary", Target: "commit-r2", RestartInPlace: true}
-	tr.settle(req, deferred, past, false)
-	req.RestartInPlace = false
-	tr.settle(req, deferred, past, true) // the sweep's own retry keeps it
-	f.h.SweepDeployRefreshPending(context.Background())
-	if len(f.mgr.refreshes) != 1 {
-		t.Fatalf("refreshes %v, want the restart; pending %+v", f.mgr.refreshes, f.h.pendingDeployRefreshes())
-	}
-	// An owner's update that comes first carries it out too, and does not drop it
-	// as "current".
-	tr.settle(deployRefreshRequest{UserID: "ring-other", DesktopID: "primary", Target: "commit-r2", RestartInPlace: true}, deferred, past, false)
-	if resp, _ := f.h.ownerUpdate(context.Background(), deployRefreshRequest{UserID: "ring-other", DesktopID: "primary"}); resp.Outcome == deployRefreshCurrent || len(f.mgr.refreshes) != 2 {
-		t.Fatalf("owner update: %q, refreshes %v; want the pending restart carried out", resp.Outcome, f.mgr.refreshes)
-	}
-}
