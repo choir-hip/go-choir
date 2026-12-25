@@ -16,6 +16,7 @@
   rendering at 22px, left-aligned inside a 116px box.)
 -->
 <script lang="ts">
+  import { isSlowHost } from './slow-host.js';
   import { onDestroy, onMount } from 'svelte';
   import { onIdleChange } from './idle';
   import {
@@ -41,6 +42,9 @@
   let reducedMotion = false;
   let pageIdle = false;
   let pageHidden = false;
+  let offScreen = false;
+  let svg: SVGSVGElement | null = null;
+  let seen: IntersectionObserver | null = null;
   let media: MediaQueryList | null = null;
   let onMediaChange: (() => void) | null = null;
   let onVisibilityChange: (() => void) | null = null;
@@ -61,7 +65,12 @@
   }
 
   function tick(now: number) {
-    if (reducedMotion || pageIdle || pageHidden) {
+    if (!reducedMotion && isSlowHost()) {
+      reducedMotion = true; // found slow while the page was open (slow-host.js)
+      syncLoop();
+      return;
+    }
+    if (reducedMotion || pageIdle || pageHidden || offScreen) {
       stopLoop();
       return;
     }
@@ -83,7 +92,7 @@
       strokes = simplexRestStrokes();
       return;
     }
-    if (pageIdle || pageHidden) {
+    if (pageIdle || pageHidden || offScreen) {
       stopLoop();
       return;
     }
@@ -95,10 +104,10 @@
 
   onMount(() => {
     media = window.matchMedia?.('(prefers-reduced-motion: reduce)') || null;
-    reducedMotion = Boolean(media?.matches);
+    reducedMotion = Boolean(media?.matches) || isSlowHost();
     pageHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const applyMedia = () => {
-      reducedMotion = Boolean(media?.matches);
+      reducedMotion = Boolean(media?.matches) || isSlowHost();
       syncLoop();
     };
     const applyVisibility = () => {
@@ -113,11 +122,20 @@
       pageIdle = idle;
       syncLoop();
     });
+    // Scrolled away, it draws nothing: on the landing page it cost most of what a scroll did.
+    if (svg && typeof IntersectionObserver === 'function') {
+      seen = new IntersectionObserver((entries) => {
+        offScreen = !entries[entries.length - 1].isIntersecting;
+        syncLoop();
+      });
+      seen.observe(svg);
+    }
     syncLoop();
   });
 
   onDestroy(() => {
     stopLoop();
+    seen?.disconnect();
     if (media && onMediaChange) media.removeEventListener?.('change', onMediaChange);
     if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
     unsubscribeIdle?.();
@@ -125,6 +143,7 @@
 </script>
 
 <svg
+  bind:this={svg}
   class="tetra-mark simplex-mark"
   viewBox={SIMPLEX_VIEWBOX}
   role="img"

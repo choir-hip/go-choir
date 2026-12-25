@@ -1,0 +1,106 @@
+diff --git a/host/web-js/build.mjs b/host/web-js/build.mjs
+index 911af3be7..7bea1ed9b 100644
+--- a/host/web-js/build.mjs
++++ b/host/web-js/build.mjs
+@@ -728,6 +728,8 @@ vgen.write('main.js', [
+   `for (const name of __EXACT_DEFERRED_CHUNKS__) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href: new URL(name, import.meta.url).href }));`,
+ ].join('\n'));
+ for (const f of ['agent.js', 'boot-fonts.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'rust-host.js', 'rust-link.js', 'canvas-capture.js', 'list.js', 'list-reveal.js', 'list-slack.js', 'list-visible.js', 'list-text.js', 'served-keys.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
++// A drag timeline is a style of the plan's own elements (rows.rs, style.rs): no hatch or module view declares one.
++flagFalse('motion.js', [['DRAG_TIMELINES', plan.includes('--exact-drag-timeline')]]);
+ vgen.bindConstants([['modules.js', 'APP_ASSETS', appAssets]]);
+ const checkpointSource = hostSrc(resolve(here, 'page-checkpoint.js')), checkpointFaultImport = "import { checkpointFaults } from '../web/faults.js';";
+ if (!checkpointSource.includes(checkpointFaultImport)) throw new Error('page-checkpoint.js no longer imports checkpointFaults');
+diff --git a/host/web-js/drag-timeline-flag.test.mjs b/host/web-js/drag-timeline-flag.test.mjs
+new file mode 100644
+index 000000000..9567f3895
+--- /dev/null
++++ b/host/web-js/drag-timeline-flag.test.mjs
+@@ -0,0 +1,38 @@
++// A plan with no drag timeline searches no inline styles after a commit (build.mjs DRAG_TIMELINES); one with a drag timeline still follows it.
++import { afterAll, expect, test } from 'bun:test';
++import { spawnSync } from 'node:child_process';
++import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++
++const root = resolve(import.meta.dir, '../..'), dirs = [];
++afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
++function follows(source) {
++  mkdirSync(resolve(root, 'target'), { recursive: true });
++  const dir = mkdtempSync(resolve(root, 'target/drag-timeline-flag-')); dirs.push(dir);
++  writeFileSync(resolve(dir, 'app.contract'), source);
++  const built = spawnSync('bun', [resolve(import.meta.dir, 'build.mjs'), dir, '--production', '--out', resolve(dir, 'out')], { encoding: 'utf8' });
++  expect(built.status, built.stderr).toBe(0);
++  const code = readdirSync(resolve(dir, 'out')).filter((f) => /^motion.*\.js$/.test(f)).map((f) => readFileSync(resolve(dir, 'out', f), 'utf8')).join('\n');
++  expect(code).toContain('followTimelines');
++  return /\.commit\(\)[,;]\s*\w+\.followTimelines\(/.test(code);
++}
++// A spring needs the motion piece in both.
++const app = (extra) => `keyframes fade
++  from opacity=0
++  to opacity=1
++
++component Springs
++  state on = false
++  action flip
++    on = on == false
++  view
++    column
++      view testId="drag" width=10 height=10${extra}
++      button press=flip translate=(on ? "10px 0px" : "0px 0px") transition="translate -exact-spring(200, 20, 1)"
++        text "Move"
++      view testId="follows" width=10 height=10 animation="fade 1s linear both" animation-timeline="--drag"
++`;
++test('only a plan with a drag timeline follows timelines after a commit', () => {
++  expect(follows(app(' -exact-drag-timeline="--drag y"'))).toBe(true);
++  expect(follows(app(''))).toBe(false);
++}, 120000);
+diff --git a/host/web-js/motion.js b/host/web-js/motion.js
+index 9ca049b17..ac4bb8c5a 100644
+--- a/host/web-js/motion.js
++++ b/host/web-js/motion.js
+@@ -12,6 +12,10 @@ import { transformDrags } from './transform.js';
+ import { arrangeDrags } from './arrange.js';
+ import { dragTarget } from './drag-target.js';
+ 
++// Whether the plan declares a drag timeline (build.mjs). Without one every timeline is the browser's own row (timelines.rs), and
++// `followTimelines` would only search the whole document's inline styles, four times after each commit.
++const DRAG_TIMELINES = true;
++
+ export async function engine({ clock, wall, views, viewId, hooks, say, inflight }) {
+   const bytes = globalThis.__files ? globalThis.__files('motion.wasm') : await fetch(new URL('motion.wasm', document.baseURI)).then(r => r.arrayBuffer());
+   const made = await WebAssembly.instantiate(bytes, {}), w = (made.instance ?? made).exports;
+@@ -92,7 +96,7 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight
+       lastRootPx = nextRoot;
+       lastVpW = nextW;
+       lastVpH = nextH;
+-      api.followTimelines();
++      if (DRAG_TIMELINES) api.followTimelines();
+     }
+   };
+   const watchRem = () => {
+@@ -298,7 +302,7 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight
+     return true;
+   };
+   globalThis.exact.settleAt = () => { const t = w.m_settle(); return t < 0 ? null : t * 1000; };
+-  globalThis.exact.synced = () => api.followTimelines();
++  globalThis.exact.synced = () => { if (DRAG_TIMELINES) api.followTimelines(); };
+   const prevOnRoot = globalThis.exact.onRootFontSize;
+   globalThis.exact.onRootFontSize = () => {
+     prevOnRoot?.();
+@@ -307,13 +311,13 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight
+   // The tree this piece arrives after is followed now, not at the next
+   // commit: a scroll or view timeline's name is handed to the browser
+   // (LLP 1057.003 D5), a drag timeline's consumer held where its source is.
+-  api.followTimelines();
++  if (DRAG_TIMELINES) api.followTimelines();
+   return {
+     api, request, now,
+     observe,
+     // After each commit's tree: lower what it changed, then retire what no
+     // longer qualifies (glue.js `applyBatch`'s tail).
+-    flush() { A.before(); reconcileHeights(); applyBatch(ops([...T.reconcile(), ...lower()])); api.commit(); api.followTimelines(); A.reconcile(); notifyAgentMotion(); },
++    flush() { A.before(); reconcileHeights(); applyBatch(ops([...T.reconcile(), ...lower()])); api.commit(); if (DRAG_TIMELINES) api.followTimelines(); A.reconcile(); notifyAgentMotion(); },
+     reorderHandle(el) { A.handle(el); A.reconcile(); },
+     transformDrag(el) { T.attach(el); T.reconcile(); },
+     heightDrag(el) {

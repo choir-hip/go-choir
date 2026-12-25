@@ -24,6 +24,7 @@
 import type { Storage } from './app.contract.d.ts';
 import { authedJSON, HTTPError, type Reply, isSignedOut } from './api.ts';
 import { WORDS } from './words.ts';
+import { isSlowHost } from './slow-host.ts';
 import { BUNDLED } from './themes-bundled.ts';
 
 export type Theme = {
@@ -312,7 +313,8 @@ export function limited(wanted: string, d: ThemeDoc | undefined): string {
   return sides.includes(wanted) ? wanted : sides[0] ?? 'light';
 }
 
-export function resolve(d: ThemeDoc, scheme: string, reduced: boolean): Theme {
+export function resolve(d: ThemeDoc, scheme: string, reduceMotion: boolean): Theme {
+  const reduced = reduceMotion || isSlowHost();   // a slow machine moves as under Reduce Motion
   const t = defaultTheme();
   t.id = d.id; t.name = d.name; t.scheme = scheme; t.schemes = sidesOf(d).join(',');
   const c = (k: string, fallback: string): string => { const v = d.colors[k]; return v ? (scheme === 'dark' ? v.dark : v.light) : fallback; };
@@ -400,7 +402,8 @@ export function resolve(d: ThemeDoc, scheme: string, reduced: boolean): Theme {
   return t;
 }
 
-export function resolveExtras(d: ThemeDoc, _scheme: string, reduced: boolean): ThemeExtras {
+export function resolveExtras(d: ThemeDoc, _scheme: string, reduceMotion: boolean): ThemeExtras {
+  const reduced = reduceMotion || isSlowHost();   // a slow machine moves as under Reduce Motion
   const x = defaultExtras();
   const s = TYPE_SCALES[d.type?.scale ?? 'editorial'];
   if (s) { x.sizeNameplate = s.nameplate; x.sizeHeadline = s.headline; x.sizeH2 = s.h2; x.sizeBody = s.body; x.sizeLabel = s.label; x.sizeMeta = s.meta; x.lineBody = s.lineBody; }

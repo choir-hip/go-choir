@@ -10,7 +10,8 @@
 //   - only the Rothko themes carry fields; every other theme is left alone.
 
 import { sha256Hex } from './digest.js';
-import { brushClip, brushRoom, brushTiles, brushTones } from './brush.js';
+import { isSlowHost } from '../slow-host.js';
+import { brushClip, brushTiles, brushTones } from './brush.js';
 import {
   ROTHKO_GAMUT_PRESETS,
   contrastRatio,
@@ -197,16 +198,16 @@ const ACCENT_COLORS = Object.freeze({
  */
 export function createFieldPlanner({ maxEntries = 192 } = {}) {
   const cache = createFieldCache({ maxEntries });
-  function plan({ content, width, height, themeId, inks = [], tone = 'field', mode = 'plate', act = null, brushed = false }) {
+  function plan({ content, width, height, themeId, inks = [], tone = 'field', mode = 'plate', act = null, brushed = false, tier = 2 }) {
     const preset = ROTHKO_FIELD_THEMES[themeId];
     if (!preset) return null;
     const bucket = fieldBucket(width, height);
     const inkKey = [...inks, ...(act ?? [])].map((c) => [c.r, c.g, c.b].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')).join('.');
-    const key = `${themeId}|${inkKey}|${tone}|${mode}|${brushed ? 'strokes' : 'flat'}|${makeFieldCacheKey(String(content), bucket.width, bucket.height, preset)}`;
+    const key = `${themeId}|${inkKey}|${tone}|${mode}|${brushed ? 'strokes' : 'flat'}|${tier}|${makeFieldCacheKey(String(content), bucket.width, bucket.height, preset)}`;
     return cache.getOrCompute(key, () => {
       const digest = sha256Hex(String(content));
       if (mode === 'mask') return { key, bucket, digest, mask: rothkoMask(String(content), bucket.width, bucket.height) };
-      const ground = rothkoGround(String(content), bucket.width, bucket.height);
+      const ground = rothkoGround(String(content), bucket.width, bucket.height, { tier });
       const strokes = (body, under, over) => (brushed ? fieldStrokes(ground, body, under, over.map(rgb01ToHex)) : '');
       if (tone === 'accent') return { key, bucket, digest, ground, svg: fieldSvg(ground, ACCENT_COLORS), strokes: act ? strokes(rgb01ToHex(act[0]), rgb01ToHex(act[1]), act.slice(2)) : '' };
       const fit = fitGamutToInks(digest, preset, inks);
@@ -261,8 +262,9 @@ export function createFieldSurfaceManager(env = {}) {
     return act.every(Boolean) ? act : null;
   }
 
-  // Asked at each paint: the flat body where there is little room, or when the person asked for less transparency.
-  const brushed = () => brushRoom(win?.navigator ?? {}) && !win?.matchMedia?.('(prefers-reduced-transparency: reduce)')?.matches;
+  // Asked at each paint: fewer coats and a flat body on a slow machine (slow-host.js); the flat body also when the person asked for less transparency.
+  const tier = () => (isSlowHost(doc) ? 1 : 2);
+  const brushed = () => tier() === 2 && !win?.matchMedia?.('(prefers-reduced-transparency: reduce)')?.matches;
 
   function ensurePlate(entry) {
     if (entry.plate) return entry.plate;
@@ -380,6 +382,7 @@ export function createFieldSurfaceManager(env = {}) {
       mode: options.mode,
       act: options.tone === 'accent' ? readAct(node) : null,
       brushed: options.mode !== 'mask' && brushed(),
+      tier: tier(),
     });
     if (!planned) return;
     const paintKey = `${planned.key}|${options.mode}`;
@@ -441,10 +444,10 @@ export function createFieldSurfaceManager(env = {}) {
     if (typeof win?.MutationObserver === 'function' || typeof MutationObserver === 'function') {
       const MO = win?.MutationObserver ?? MutationObserver;
       const mo = new MO((records) => {
-        if (records.some((r) => r.attributeName === 'data-theme-id')) repaintAll();
+        if (records.some((r) => r.attributeName !== 'data-idle')) repaintAll();
         else wake();
       });
-      mo.observe(root(), { attributes: true, attributeFilter: ['data-theme-id', 'data-idle'] });
+      mo.observe(root(), { attributes: true, attributeFilter: ['data-theme-id', 'data-idle', 'data-slow'] });
       observers.push(() => mo.disconnect());
     }
     const mq = win?.matchMedia?.('(prefers-reduced-transparency: reduce)');

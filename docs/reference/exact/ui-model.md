@@ -148,7 +148,9 @@ into state or decide in `panrelease`, which appends release velocity. See
 `rendering-and-motion.md` section 3. On iPhone and iPad Safari a pan that
 began on a child of its node was cancelled after about 5 points until local patch
 0005 (2026-12-24, [run] in the iPad simulator; Playwright's WebKit does not show
-it). **Horizontal axes (2026-12-20, built in
+it). Local patch 0006 (2026-12-24) drops the engine's search for timelines after
+each commit in an app without `-exact-drag-timeline`; an app that adds one pays
+for it again (four searches of the whole page). **Horizontal axes (2026-12-20, built in
 `mobile/AutoradioLab/axis.contract`, proved by `axis.test.contract` on the web
 host):** `AxisView` binds `pan`/`panrelease` only on its clipped viewport and
 keeps the accumulated raw delta from the press (an unlocked drag must pass 8

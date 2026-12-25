@@ -12,6 +12,15 @@ first Android build hit a type mismatch in upstream `host/painted/src/canvas/rea
 and `0004` apply cleanly, `contract build app.contract --errors-only` passes, iOS `lab-one` builds and runs on `autoradio-slim`, and Android
 `lab-one` builds the release APK cleanly.
 
+## 0006 (added 2026-12-24): no timeline search in an app without a drag timeline
+
+`host/web-js/motion.js` called `followTimelines` after every commit. It searches the whole document four times for inline styles that name a
+timeline, and a browser writes out each changed `style` attribute to answer. In an app without a drag timeline it can find nothing to do: every
+timeline there is the browser's own (`host/web-js/src/timelines.rs`). In ours it was 480 ms of the Autopaper front page's start and 360 ms of
+opening the menu, on a Mac at a sixth of its speed. The build now sets `DRAG_TIMELINES` false when the plan writes no `--exact-drag-timeline`, as
+it does for the runtime's other unused parts, and the calls go. `host/web-js/drag-timeline-flag.test.mjs` builds an app with one and an app
+without. Not reported upstream yet; drop it when upstream has the rule.
+
 ## 0005 (added 2026-12-24): a web `pan` keeps its touch on iPhone and iPad
 
 `host/web/input-glue.js`, `outside`: a `pointerout` with no `relatedTarget` ends a pan, as the pointer leaving the page. Safari on iOS and

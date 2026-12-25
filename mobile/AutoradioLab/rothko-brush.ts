@@ -81,20 +81,6 @@ export function brushTones(body: string, under: string, inks: readonly string[])
   return { light: rgb01ToHex(up), dark: rgb01ToHex(down), pigment: rgb01ToHex(pigment) };
 }
 
-type BrushNav = { deviceMemory?: number; connection?: { saveData?: boolean } };
-/** Exact Web hides `navigator` from data modules, so app.json's `window.choirWeb.nav()` carries only deviceMemory and saveData. */
-function hostNav(): BrushNav | undefined {
-  try {
-    const bridged = (globalThis as { choirWeb?: { nav?: () => BrushNav } }).choirWeb?.nav?.();
-    if (bridged && typeof bridged === 'object') return bridged;
-  } catch { /* fall back to global navigator */ }
-  return (globalThis as { navigator?: BrushNav }).navigator;
-}
-/** Whether this machine has room for the strokes: not when it says it has little memory or that the person is saving data. A host that says nothing has room. */
-export function brushRoom(nav: BrushNav | undefined = hostNav()): boolean {
-  return !((nav?.deviceMemory ?? 8) <= 2 || nav?.connection?.saveData === true);
-}
-
 /** The strokes of one body in a theme, asked by "<body>|<under>|<inks>"; `inks`, parted by ";" with the reading ink first, only where they are not the theme's own (a theme's sample in Settings). */
 export type BrushPaint = { key: string; coats: { id: number; tint: string }[] };
 export function brushPaint(key: string, theme: object): BrushPaint {

@@ -49,6 +49,7 @@ test('canonical frontend surface and Exact rothko-field.ts agree byte-for-byte o
   for (const [w, h] of [[8, 8], [108, 52], [350, 56], [340, 380], [960, 640]]) {
     for (const id of identities) {
       assert.deepEqual(mobile.rothkoGround(`q ${id}`, w, h, { identity: id }), rothkoGround(`q ${id}`, w, h, { identity: id }), `${w}x${h} ${id}`);
+      assert.deepEqual(mobile.rothkoGround(`q ${id}`, w, h, { identity: id, tier: 1 }), rothkoGround(`q ${id}`, w, h, { identity: id, tier: 1 }), `tier 1 ${w}x${h} ${id}`);
     }
   }
   // Daylight luminous undercoat parity between the Svelte surface and the Exact port.

@@ -5,7 +5,9 @@ import { exposeBuildInfo } from './lib/build-info.js';
 import { installTetraMarkFavicon } from './lib/tetramark';
 
 import { installIdleWatcher } from './lib/idle';
+import { slowHost } from './lib/slow-host.js';
 
+slowHost(window);
 exposeBuildInfo();
 installIdleWatcher();
 installTetraMarkFavicon();

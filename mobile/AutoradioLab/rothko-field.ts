@@ -13,7 +13,8 @@
 //  F5 one field carries a second contrasting hue.
 //  F6 an ordinary surface's projection is the ground's own colour (nothing floats) or black (a drop shadow).
 
-import { brushClip, brushRoom, brushTiles, type BrushTile } from './rothko-brush.ts';
+import { brushClip, brushTiles, type BrushTile } from './rothko-brush.ts';
+import { fieldTier } from './slow-host.ts';
 import { rgb } from './themes.ts';
 
 export type Oklch = { l: number; c: number; h: number };
@@ -936,12 +937,18 @@ const RIM: [CoatRole, number, number, number][] = [
   ['body', 0.11, 1.3, 0.38],
   ['body', 0.05, 1.15, 0.55],
 ];
+/** Coats that lie together laid as one, at their mean reach and joint opacity, with the contour of the innermost (tier T1, design system section 3). `at` is the first one's place. */
+const merged = (list: [CoatRole, number, number, number][], at: number) => {
+  const sum = list.reduce((s, c) => s + c[3], 0), last = list[list.length - 1];
+  return { coat: at + list.length, role: last[0], far: list.reduce((s, c) => s + c[1] * c[3], 0) / sum, loose: last[2], opacity: 1 - list.reduce((p, c) => p * (1 - c[3]), 1) };
+};
+const FAR = merged(PROJECTION.slice(0, 2), 0), NEAR = merged(PROJECTION.slice(2), 2), EDGE = merged(RIM, 4);
 
 /**
  * A field for a box of `width` by `height` points: the coats, bottom first, in a drawing `bleed` points larger on every side.
- * The body covers the box (except the worn corners); rim and projection lie outside it.
+ * The body covers the box (except the worn corners); rim and projection lie outside it. At tier 1 (a slow machine) the same body on three coats in place of eight, and no scumble.
  */
-export function rothkoGround(content: string, width: number, height: number, { identity }: { identity?: string } = {}) {
+export function rothkoGround(content: string, width: number, height: number, { identity, tier = 2 }: { identity?: string; tier?: number } = {}) {
   const w = Math.max(8, width);
   const h = Math.max(8, height);
   const seed = fieldSeed(content, identity);
@@ -950,7 +957,12 @@ export function rothkoGround(content: string, width: number, height: number, { i
   const step = clamp((w + h) / 200, 3.5, 9);
   const around = (grow: number): number[] => [bleed - grow, bleed - grow, bleed + w + grow, bleed + h + grow];
   const coats: GroundCoat[] = [];
-  const lay = (role: CoatRole, opacity: number, box: number[], opts: Omit<Brush, 'coat' | 'amp'>): number => coats.push({ role, opacity, d: contourPath(rothkoContour(seed, box, { coat: coats.length + 1, amp, ...opts })) });
+  const lay = (role: CoatRole, opacity: number, box: number[], opts: Omit<Brush, 'coat' | 'amp'> & { coat?: number }): number => coats.push({ role, opacity, d: contourPath(rothkoContour(seed, box, { coat: coats.length + 1, amp, ...opts })) });
+  if (tier < 2) {
+    for (const c of [FAR, NEAR, EDGE]) lay(c.role, c.opacity, around(reach * c.far), { coat: c.coat, loose: c.loose, step: c === EDGE ? step : step * 1.6 });
+    lay('body', 1, around(0), { coat: PROJECTION.length + RIM.length + 1, step, keep: true });
+    return { seed, width: w, height: h, bleed, fullWidth: w + 2 * bleed, fullHeight: h + 2 * bleed, coats };
+  }
   for (const [role, far, loose, opacity] of PROJECTION) lay(role, opacity, around(reach * far), { loose, step: step * 1.6 });
   for (const [role, far, loose, opacity] of RIM) lay(role, opacity, around(reach * far), { loose, step });
   lay('body', 1, around(0), { step, keep: true });
@@ -971,22 +983,23 @@ export function rothkoGround(content: string, width: number, height: number, { i
 /**
  * A veil (docs/design/rothko-design-system-2026-12-24.md, C13): the field of something that lies over the page, the menu sheet and the bar. The same outline as
  * `rothkoGround`, thin where it holds no words, and solid from `roomX` and `roomY` inward (the padding, less the 1.6 amplitudes a kept edge can wear in).
- * No scumble: eleven coats. The opacities are the theme's (`veilOpacity`); here the thin coats carry the ordinary ones, so before the theme answers it is opaque.
+ * No scumble: eleven coats, or five at tier 1. The opacities are the theme's (`veilOpacity`); here the thin coats carry the ordinary ones, so before the theme answers it is opaque.
  */
-export function rothkoVeil(content: string, width: number, height: number, roomX: number, roomY: number) {
-  const g = rothkoGround(content, width, height);
+export function rothkoVeil(content: string, width: number, height: number, roomX: number, roomY: number, tier = 2) {
+  const g = rothkoGround(content, width, height, { tier });
   const { amp } = fieldBrush(g.width, g.height);
   const step = clamp((g.width + g.height) / 200, 3.5, 9);
   // a sheet that is still growing can be smaller than its own margins: the solid part never turns inside out
   const within = (room: number, side: number): number => Math.max(0, Math.min(room - 1.6 * amp, (side - 8) / 2));
   const x = within(roomX, g.width), y = within(roomY, g.height);
   const inner = (coat: number, k: number, opacity: number): GroundCoat => ({ role: 'body', opacity, d: contourPath(rothkoContour(g.seed, [g.bleed + x * k, g.bleed + y * k, g.bleed + g.width - x * k, g.bleed + g.height - y * k], { coat, amp, step, keep: true })) });
+  if (tier < 2) return { ...g, coats: [...g.coats, inner(12, 1, 1)] };
   return { ...g, coats: [...g.coats.slice(0, PROJECTION.length + RIM.length + 1), inner(11, 0.5, 0.5), inner(12, 1, 1)] };
 }
 /** What shows through the thin margin of a veil stays under the contrast of a mark. */
 export const VEIL_CAP = 3;
 /** The opacity of each coat of a veil over a page of this theme: the thinnest paint at which no two of the theme's colours behind it differ by VEIL_CAP or more. */
-export function veilOpacity(theme: FieldTheme, unders: string[], halo: string): number[] {
+export function veilOpacity(theme: FieldTheme, unders: string[], halo: string, tier = 2): number[] {
   const t = theme as Record<string, string | undefined>;
   const paper = themeRgb01(theme.paper || theme.paper2, '#3A070B');
   const behind = ['paper', 'paper2', 'fg', 'muted', 'accent', 'accent2', 'onAccent', 'success', 'danger'].map((k) => (t[k] ? themeRgb01(t[k], '#000000') : paper));
@@ -1000,19 +1013,20 @@ export function veilOpacity(theme: FieldTheme, unders: string[], halo: string): 
   let body = 0.95;
   for (let o = 94; o >= 30 && strongest(o / 100) < VEIL_CAP; o -= 1) body = o / 100;
   const tau = -Math.log(1 - body), k = tau / 2 / -Math.log(1 - joint(RIM));
+  if (tier < 2) return [FAR.opacity, NEAR.opacity, 1 - (1 - EDGE.opacity) ** k, 1 - Math.exp(-tau / 2), 1];
   return [...PROJECTION.map((c) => c[3]), ...RIM.map((c) => 1 - (1 - c[3]) ** k), 1 - Math.exp(-tau / 2), 0.5, 1];
 }
 
 /** The contour of one mounted surface, asked by "<seed>|<width>x<height>", or for a veil "<seed>|<width>x<height>~<roomX>x<roomY>" (members-ground.contract). */
 export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; veil: boolean; clip: string; cell: number; tiles: BrushTile[]; coats: (GroundCoat & { id: number })[] };
-export function groundPaint(key: string): GroundPaint {
+export function groundPaint(key: string, tier = fieldTier()): GroundPaint {
   const at = key.lastIndexOf('|');
   const seed = key.slice(0, at);
   const [size, room] = key.slice(at + 1).split('~').map((s) => s.split('x').map(Number));
   const w = size[0] || 8, h = size[1] || 8;
-  const g = room ? rothkoVeil(seed, w, h, room[0], room[1]) : rothkoGround(seed, w, h);
+  const g = room ? rothkoVeil(seed, w, h, room[0], room[1], tier) : rothkoGround(seed, w, h, { tier });
   const margin = Math.ceil(2.9 * fieldBrush(g.width, g.height).amp);
-  const { cell, tiles } = brushTiles(g.seed, g.width, g.height, margin), solid = g.coats.filter((c) => c.opacity === 1).at(-1)!;
+  const { cell, tiles } = tier < 2 ? { cell: 0, tiles: [] } : brushTiles(g.seed, g.width, g.height, margin), solid = g.coats.filter((c) => c.opacity === 1).at(-1)!;
   return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, veil: room !== undefined, clip: tiles.length ? brushClip(solid.d, g.fullWidth, g.fullHeight) : 'none', cell, tiles, coats: g.coats.map((c, id) => ({ id, ...c })) };
 }
 
@@ -1021,7 +1035,7 @@ export function groundPaint(key: string): GroundPaint {
  * theme's text contrast stands; the undercoats are its paper with one accent or the other ground into it.
  */
 export type GroundTones = { halo: string; glow: string; glowWarm: string; deep: string; deepWarm: string; veil: number[]; brushed: boolean };
-export function groundTones(theme: FieldTheme): GroundTones {
+export function groundTones(theme: FieldTheme, tier = fieldTier()): GroundTones {
   const paper = themeRgb01(theme.paper || theme.paper2, '#3A070B');
   const paper2 = themeRgb01(theme.paper2 || theme.paper, '#560D13');
   const accent = themeRgb01(theme.accent || theme.accent2, '#27B2AA');
@@ -1040,7 +1054,7 @@ export function groundTones(theme: FieldTheme): GroundTones {
   };
   const deep = glaze(paper, accent, 0.5), deepWarm = glaze(paper, accent2, 0.5);
   const halo = mix(paper2, paper, 0.5);
-  return { halo, glow: glaze(paper, accent, 0.4), glowWarm: glaze(paper, accent2, 0.4), deep, deepWarm, veil: veilOpacity(theme, [deep, deepWarm], halo), brushed: brushRoom() };
+  return { halo, glow: glaze(paper, accent, 0.4), glowWarm: glaze(paper, accent2, 0.4), deep, deepWarm, veil: veilOpacity(theme, [deep, deepWarm], halo, tier), brushed: tier === 2 };
 }
 
 /** A theme's colour, in any form themes.ts accepts (hex of 3, 4, 6 or 8 digits, rgb(), rgba()). */

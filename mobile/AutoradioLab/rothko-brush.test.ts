@@ -2,7 +2,8 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BRUSH_LEAST, brushClip, brushPaint, brushRoom, brushTiles, brushTones } from './rothko-brush.ts';
+import { BRUSH_LEAST, brushClip, brushPaint, brushTiles, brushTones } from './rothko-brush.ts';
+import { isSlowHost } from './slow-host.ts';
 import { contrastRatio, fieldBrush, fieldPaint, groundPaint, groundTones, hexToRgb01, linearRgbToOklab, srgbToLinearRgb, type Rgb01 } from './rothko-field.ts';
 import { BUNDLED } from './themes-bundled.ts';
 import { decode, resolve, type Theme } from './themes.ts';
@@ -114,26 +115,35 @@ describe('the brushwork inside a field', () => {
     }
   });
 
-  test('B6 little memory, saving data, or less transparency: the flat body (including through choirWeb.nav when navigator is hidden)', () => {
-    expect([brushRoom(undefined), brushRoom({}), brushRoom({ deviceMemory: 4 }), brushRoom({ connection: { saveData: false } })]).toEqual([true, true, true, true]);
-    expect([brushRoom({ deviceMemory: 2 }), brushRoom({ connection: { saveData: true } })]).toEqual([false, false]);
-    const g = globalThis as { choirWeb?: unknown; navigator?: unknown };
-    const prevWeb = g.choirWeb, prevNav = g.navigator;
+  test('B6 a slow machine, or less transparency asked for: the flat body; the machine is asked once, so a page keeps its tier', () => {
+    const g = globalThis as { choirWeb?: unknown }, before = g.choirWeb;
+    const theme = resolve(decode((BUNDLED as Record<string, never>).rothko), 'dark', false);
     try {
-      delete g.navigator;
-      g.choirWeb = { nav: () => ({ deviceMemory: 2, connection: { saveData: false } }) };
-      expect(brushRoom()).toBe(false);
-      g.choirWeb = { nav: () => ({ deviceMemory: 4, connection: { saveData: true } }) };
-      expect(brushRoom()).toBe(false);
-      g.choirWeb = { nav: () => ({ deviceMemory: 4, connection: { saveData: false } }) };
-      expect(brushRoom()).toBe(true);
-      g.choirWeb = { nav: () => { throw new Error('blocked'); } };
-      expect(brushRoom()).toBe(true);
+      for (const [web, slow] of [[undefined, false], [{}, false], [{ slow: () => false }, false], [{ slow: () => { throw new Error('blocked'); } }, false], [{ slow: () => true }, true]] as const) {
+        g.choirWeb = web;
+        expect(isSlowHost(true)).toBe(slow); expect(groundTones(theme).brushed).toBe(!slow); expect(groundPaint('a|340x260').tiles.length > 0).toBe(!slow);
+      }
+      g.choirWeb = { slow: () => false };
+      expect([isSlowHost(), groundTones(theme).brushed]).toEqual([true, false]);
+      expect(resolve(decode((BUNDLED as Record<string, never>).rothko), 'dark', false).reducedMotion).toBe(true);
     } finally {
-      if (prevWeb === undefined) delete g.choirWeb; else g.choirWeb = prevWeb;
-      if (prevNav === undefined) delete g.navigator; else g.navigator = prevNav;
+      if (before === undefined) delete g.choirWeb; else g.choirWeb = before;
+      isSlowHost(true);
     }
     expect(readFileSync(here('members-ground.contract'), 'utf8')).toContain('derive brushed = tones.brushed and vp.prefersReducedTransparency == false');
+  });
+
+  test('B8 tier 1 is the same body on fewer coats: the contour, the size and the solid part of a veil do not change, and each coat has its opacity', () => {
+    const theme = resolve(decode((BUNDLED as Record<string, never>).rothko), 'dark', false);
+    for (const key of ['s|340x260', 's|108x52', 'bar|360x64', 'menu|340x560~20x20']) {
+      const full = groundPaint(key, 2), few = groundPaint(key, 1), body = (g: typeof few) => g.coats.filter((c) => c.opacity === 1).at(-1)!.d;
+      expect(few.coats).toHaveLength(key.includes('~') ? 5 : 4); expect(few.tiles).toEqual([]);
+      expect(body(few)).toBe(body(full)); expect([few.bleed, few.fullWidth, few.fullHeight, few.warm, few.veil]).toEqual([full.bleed, full.fullWidth, full.fullHeight, full.warm, full.veil]);
+      expect(JSON.stringify(few.coats).length).toBeLessThan(JSON.stringify(full.coats).length * 0.55);
+    }
+    const veil = groundTones(theme, 1).veil;
+    expect(veil).toHaveLength(5); expect(veil[4]).toBe(1); for (const o of veil.slice(0, 4)) { expect(o).toBeGreaterThan(0); expect(o).toBeLessThan(1); }
+    expect(1 - (1 - veil[2]) * (1 - veil[3])).toBeCloseTo(1 - groundTones(theme, 2).veil.slice(4, 9).reduce((p, o) => p * (1 - o), 1), 6);
   });
 
   test('B7 after a change of theme, brushPaint recomputes strokes (including body == under), and ground.contract guards empty tiles and churn', () => {

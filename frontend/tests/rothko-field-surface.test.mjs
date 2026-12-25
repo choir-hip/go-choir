@@ -93,10 +93,12 @@ function fakeEnv({ themeId = 'rothko' } = {}) {
     removeEventListener() { listeners.docRemove += 1; },
   };
   const inkValues = { ...(THEME_CSS_INKS[themeId] || THEME_CSS_INKS.rothko) };
+  let changed = () => {};
   const windowFake = {
     devicePixelRatio: 2,
     MutationObserver: class {
-      observe() {}
+      constructor(fn) { changed = fn; }
+      observe(_, { attributeFilter }) { listeners.watched = attributeFilter; }
       disconnect() { listeners.moDisconnect += 1; }
     },
     ResizeObserver: class {
@@ -118,6 +120,10 @@ function fakeEnv({ themeId = 'rothko' } = {}) {
     schedule: (fn) => queue.push(fn),
     drain() {
       while (queue.length) queue.shift()();
+    },
+    slow() {
+      root.setAttribute('data-slow', '');
+      if (listeners.watched.includes('data-slow')) changed([{ attributeName: 'data-slow' }]);
     },
   };
   return env;
@@ -212,13 +218,25 @@ test('a field is brushed inside its own edge, in tones that keep every ink, and 
     for (const [, tone] of brushed.strokes.matchAll(/background:(#[0-9a-f]{6})/g)) for (const ink of args.inks) assert.ok(contrastRatio(parseCssColor(tone), ink) >= 4.5, `${themeId} ${tone}`);
     assert.equal(createFieldPlanner().plan({ ...args, height: 36, brushed: true }).strokes, '');
   }
-  for (const [win, count] of [[{}, 1], [{ navigator: { deviceMemory: 1 } }, 0], [{ matchMedia: () => ({ matches: true }) }, 0]]) {
+  for (const [win, count] of [[{}, 1], [{ matchMedia: () => ({ matches: true }) }, 0]]) {
     const env = fakeEnv();
     Object.assign(env.window, win);
     const mgr = createFieldSurfaceManager(env), node = fakeNode('li');
     mgr.register(node, { content: 'pub_1|3' });
     env.drain();
     assert.equal((node.children[0].innerHTML.match(/rf-strokes/g) ?? []).length, count);
+  }
+  // A machine found slow while the page is open: the same body on four coats, no strokes, at once.
+  {
+    const env = fakeEnv(), mgr = createFieldSurfaceManager(env), node = fakeNode('li');
+    mgr.register(node, { content: 'pub_1|3' });
+    env.drain();
+    const body = (html) => html.match(/opacity="1" d="([^"]+)"/)[1], full = node.children[0].innerHTML;
+    env.slow();
+    env.drain();
+    const few = node.children[0].innerHTML;
+    assert.equal((full.match(/<path /g) ?? []).length, 13); assert.equal((few.match(/<path /g) ?? []).length, 4);
+    assert.equal(body(few), body(full)); assert.doesNotMatch(few, /rf-strokes/);
   }
   // Toggling prefers-reduced-transparency live removes and restores strokes, and detaches on dispose.
   const env = fakeEnv();

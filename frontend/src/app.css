@@ -864,3 +864,27 @@ body {
 :root[data-idle] *::after {
   animation-play-state: paused !important;
 }
+
+/* A slow machine (set by lib/slow-host.js): what repaints or blends large areas on every frame is left out. What was glass over other
+   content becomes solid, so words never lie on words; nothing moves at rest, and a change of state is immediate. */
+:root[data-slow] *,
+:root[data-slow] *::before,
+:root[data-slow] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-slow] {
+  --choir-shadow-soft: none;
+  --choir-shadow-floating: none;
+}
+
+:root[data-slow] :is([data-prompt-surface], [data-desk-sheet], .window, .floating-window, [data-window-titlebar]) {
+  background-color: var(--choir-bg) !important;
+}

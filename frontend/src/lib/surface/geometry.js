@@ -155,12 +155,18 @@ const RIM = [
   ['body', 0.11, 1.3, 0.38],
   ['body', 0.05, 1.15, 0.55],
 ];
+/** Coats that lie together laid as one, at their mean reach and joint opacity, with the contour of the innermost (tier T1, design system section 3). `at` is the first one's place. */
+const merged = (list, at) => {
+  const sum = list.reduce((s, c) => s + c[3], 0), last = list[list.length - 1];
+  return { coat: at + list.length, role: last[0], far: list.reduce((s, c) => s + c[1] * c[3], 0) / sum, loose: last[2], opacity: 1 - list.reduce((p, c) => p * (1 - c[3]), 1) };
+};
+const FAR = merged(PROJECTION.slice(0, 2), 0), NEAR = merged(PROJECTION.slice(2), 2), EDGE = merged(RIM, 4);
 
 /**
  * A field for a box of `width` by `height` points: the coats, bottom first, in a drawing `bleed` points larger on every side.
- * The body covers the box (except the worn corners); rim and projection lie outside it.
+ * The body covers the box (except the worn corners); rim and projection lie outside it. At tier 1 (a slow machine) the same body on three coats in place of eight, and no scumble.
  */
-export function rothkoGround(content, width, height, { identity } = {}) {
+export function rothkoGround(content, width, height, { identity, tier = 2 } = {}) {
   const w = Math.max(8, width);
   const h = Math.max(8, height);
   const seed = fieldSeed(content, identity);
@@ -170,6 +176,11 @@ export function rothkoGround(content, width, height, { identity } = {}) {
   const around = (grow) => [bleed - grow, bleed - grow, bleed + w + grow, bleed + h + grow];
   const coats = [];
   const lay = (role, opacity, box, opts) => coats.push({ role, opacity, d: contourPath(rothkoContour(seed, box, { coat: coats.length + 1, amp, ...opts })) });
+  if (tier < 2) {
+    for (const c of [FAR, NEAR, EDGE]) lay(c.role, c.opacity, around(reach * c.far), { coat: c.coat, loose: c.loose, step: c === EDGE ? step : step * 1.6 });
+    lay('body', 1, around(0), { coat: PROJECTION.length + RIM.length + 1, step, keep: true });
+    return { seed, width: w, height: h, bleed, fullWidth: w + 2 * bleed, fullHeight: h + 2 * bleed, coats };
+  }
   for (const [role, far, loose, opacity] of PROJECTION) lay(role, opacity, around(reach * far), { loose, step: step * 1.6 });
   for (const [role, far, loose, opacity] of RIM) lay(role, opacity, around(reach * far), { loose, step });
   lay('body', 1, around(0), { step, keep: true });

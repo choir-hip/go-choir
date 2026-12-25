@@ -67,8 +67,3 @@ export function brushTones(body, under, inks) {
   return { light: rgb01ToHex(up), dark: rgb01ToHex(down), pigment: rgb01ToHex(pigment) };
 }
 
-/** Whether this machine has room for the strokes: not when it says it has little memory or that the person is saving data. A host that says nothing has room. */
-export function brushRoom(nav = globalThis.navigator) {
-  return !((nav?.deviceMemory ?? 8) <= 2 || nav?.connection?.saveData === true);
-}
-

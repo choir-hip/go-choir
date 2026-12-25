@@ -488,11 +488,11 @@
 
   onMount(() => {
     media = window.matchMedia?.('(prefers-reduced-motion: reduce)') || null;
-    reducedMotion = Boolean(media?.matches);
+    reducedMotion = Boolean(media?.matches) || document.documentElement.hasAttribute('data-slow');   // a slow machine (lib/slow-host.js)
     pageIdle = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-idle');
     pageHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const applyMedia = () => {
-      reducedMotion = Boolean(media?.matches);
+      reducedMotion = Boolean(media?.matches) || document.documentElement.hasAttribute('data-slow');   // a slow machine (lib/slow-host.js)
       syncLoop();
     };
     const applyVisibility = () => {
@@ -505,9 +505,10 @@
     if (typeof MutationObserver !== 'undefined') {
       idleObserver = new MutationObserver(() => {
         pageIdle = document.documentElement.hasAttribute('data-idle');
+        applyMedia();
         syncLoop();
       });
-      idleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-idle'] });
+      idleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-idle', 'data-slow'] });
     }
     syncLoop();
   });

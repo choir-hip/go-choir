@@ -193,7 +193,17 @@ function installGestureUnlock(): void {
   const target = win && typeof win.addEventListener === 'function' ? win : (typeof g.addEventListener === 'function' ? g : undefined);
   if (!target || typeof target.addEventListener !== 'function' || gestureTargets.has(target)) return;
   gestureTargets.add(target);
-  const unlock = (): void => { unlockWebAudio(); };
+  // Opening the audio output holds the page still (60 ms on a fast Mac, 370 ms at a sixth of its speed), and the first press is mostly not for sound. Where
+  // the browser tells when it is idle (Chrome, Firefox), it is opened then: there, one press allows sound for the whole visit, and a press that plays
+  // something still opens it itself, at once. Safari allows sound only inside the press and has no such call, so there nothing changes.
+  const idle = (globalThis as { requestIdleCallback?: (fn: () => void, options: { timeout: number }) => number }).requestIdleCallback;
+  let asked = false;
+  const unlock = (): void => {
+    if (typeof idle !== 'function') { unlockWebAudio(); return; }
+    if (asked) return;
+    asked = true;
+    idle(() => { asked = false; unlockWebAudio(); }, { timeout: 2000 });
+  };
   for (const type of ['pointerdown', 'keydown']) {
     try { target.addEventListener(type, unlock, { capture: true, passive: true }); }
     catch { try { target.addEventListener(type, unlock, true); } catch { /* no gesture listener */ } }

@@ -17,6 +17,7 @@
   and whenever prefers-reduced-motion asks for stillness.
 -->
 <script lang="ts">
+  import { isSlowHost } from './slow-host.js';
   import { isIdle, onIdleChange } from './idle';
   import { onDestroy, onMount } from 'svelte';
 
@@ -196,6 +197,11 @@
   let lastFrame = 0;
   let lastTick = 0;
   function frame(now: number) {
+    if (isSlowHost()) {
+      reduced = true; // found slow while the page was open (slow-host.js)
+      raf = 0;
+      return;
+    }
     raf = requestAnimationFrame(frame);
     if (now - lastFrame < FRAME_MS - 1) return;
     lastFrame = now;
@@ -323,9 +329,9 @@
     ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    reduced = mq.matches;
+    reduced = mq.matches || isSlowHost();
     mq.addEventListener?.('change', (ev) => {
-      reduced = ev.matches;
+      reduced = ev.matches || isSlowHost();
       if (reduced) {
         stop();
         render(performance.now());
