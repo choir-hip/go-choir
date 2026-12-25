@@ -8,13 +8,11 @@ test.beforeEach(async ({ page }) => {
     contentType: 'application/json',
     body: JSON.stringify({ authenticated: false }),
   }));
-  await page.goto(BASE_URL);
-  await expect(page.locator('[data-desktop]')).toBeVisible();
 });
 
 test('generic sign-in explains the passkey and the next step in plain language', async ({ page }) => {
-  await page.locator('[data-desk-menu-button]').click();
-  await page.locator('[data-prompt-surface-login]').click();
+  await page.goto(BASE_URL);
+  await page.locator('[data-landing-signin]').first().click();
 
   const auth = page.locator('[data-auth-entry]');
   await expect(auth).toContainText('Sign in. Pick up where you left off.');
@@ -25,6 +23,8 @@ test('generic sign-in explains the passkey and the next step in plain language',
 });
 
 test('prompt sign-in names the interrupted action without flooding the dialog', async ({ page }) => {
+  await page.goto(`${BASE_URL}/autopaper`);
+  await expect(page.locator('[data-desktop]')).toBeVisible();
   const promptText = `Draft a briefing ${'with supporting context '.repeat(12)}`;
   const prompt = page.locator('[data-prompt-input]');
   await prompt.fill(promptText);

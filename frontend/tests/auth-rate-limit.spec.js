@@ -61,8 +61,7 @@ test.describe('auth rate limit is a wait', () => {
     await context.route('**/auth/login/begin', (route) =>
       json(route, { error: 'too many auth requests from this address', retry_after: 17 }, 429, { 'Retry-After': '17' }));
     await page.goto(BASE_URL);
-    await page.locator('[data-desk-menu-button]').click();
-    await page.locator('[data-prompt-surface-login]').click();
+    await page.locator('[data-landing-signin]').first().click();
     const overlay = page.locator('[data-auth-overlay]');
     await overlay.waitFor({ state: 'visible' });
     const toggle = overlay.locator('[data-login-toggle]');

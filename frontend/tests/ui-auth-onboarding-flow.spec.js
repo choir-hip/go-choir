@@ -12,8 +12,7 @@ async function mockSignedOut(page) {
 
 async function openAuth(page) {
   await page.goto(BASE_URL);
-  await page.locator('[data-desk-menu-button]').click();
-  await page.locator('[data-prompt-surface-login]').click();
+  await page.locator('[data-landing-signin]').first().click();
   await expect(page.locator('[data-auth-overlay]')).toBeVisible();
 }
 

@@ -12,14 +12,16 @@ async function mockSignedOut(page) {
 
 async function openAuth(page) {
   await page.goto(BASE_URL);
-  await page.locator('[data-desk-menu-button]').click();
-  await page.locator('[data-prompt-surface-login]').click();
+  await page.locator('[data-landing-signin]').first().click();
   await expect(page.getByRole('dialog', { name: 'Sign in to Choir' })).toBeVisible();
 }
 
 test('Escape closes sign-in and returns focus to the desktop prompt', async ({ page }) => {
   await mockSignedOut(page);
-  await openAuth(page);
+  await page.goto(`${BASE_URL}/autopaper`);
+  await page.locator('[data-desk-menu-button]').click();
+  await page.locator('[data-prompt-surface-login]').click();
+  await expect(page.getByRole('dialog', { name: 'Sign in to Choir' })).toBeVisible();
 
   await page.keyboard.press('Escape');
 
