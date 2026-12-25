@@ -220,6 +220,12 @@ func egressDisclosure(action yaegikernel.BrokerAction, payload json.RawMessage) 
 			return "", "", false
 		}
 		return "corpusd and wikimedia commons", "image search " + p.Query, true
+	case yaegikernel.ActionViewImage:
+		var p yaegikernel.ViewImagePayload
+		if json.Unmarshal(payload, &p) != nil {
+			return "", "", false
+		}
+		return "corpusd and wikimedia commons", "view editorial images " + strings.Join(p.CandidateIDs, ", "), true
 	case yaegikernel.ActionSelectStoryImage:
 		var p yaegikernel.SelectStoryImagePayload
 		if json.Unmarshal(payload, &p) != nil {

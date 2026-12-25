@@ -13,6 +13,7 @@ package platform
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,9 +30,13 @@ import (
 )
 
 const (
-	ImageSearchPath       = "/internal/platform/images/search"
-	PublicationImagePath  = "/internal/platform/publications/image"
-	storyImageChoiceLabel = "File photo"
+	ImageSearchPath                 = "/internal/platform/images/search"
+	ImageViewPath                   = "/internal/platform/images/view"
+	PublicationImagePath            = "/internal/platform/publications/image"
+	storyImageChoiceLabel           = "File photo"
+	editorialImageViewMax           = 6
+	editorialImageViewMaxItemBytes  = 2 << 20
+	editorialImageViewMaxTotalBytes = 8 << 20
 	// storyEditorialPendingSubject is the document-scoped editorial choice or
 	// refusal keyed by (owner_id, computer_id, doc_id) until the story's next
 	// published version exists (first publication included).
@@ -82,6 +87,41 @@ type ImageSearchRequest struct {
 	Query      string   `json:"query"`
 	Entities   []string `json:"entities,omitempty"`
 	Limit      int      `json:"limit,omitempty"`
+}
+
+type ImageViewRequest struct {
+	OwnerID      string   `json:"owner_id"`
+	ComputerID   string   `json:"computer_id"`
+	CandidateIDs []string `json:"candidate_ids"`
+}
+
+type ImageViewItem struct {
+	CandidateID   string `json:"candidate_id"`
+	CorpusImageID string `json:"corpus_image_id"`
+	Title         string `json:"title"`
+	Description   string `json:"description,omitempty"`
+	Caption       string `json:"caption,omitempty"`
+	Alt           string `json:"alt,omitempty"`
+	Width         int    `json:"width,omitempty"`
+	Height        int    `json:"height,omitempty"`
+	Rights        string `json:"rights"`
+	License       string `json:"license,omitempty"`
+	LicenseURL    string `json:"license_url,omitempty"`
+	Attribution   string `json:"attribution"`
+	Creator       string `json:"creator,omitempty"`
+	SourceURL     string `json:"source_url,omitempty"`
+	MIMEType      string `json:"mime_type"`
+	DataBase64    string `json:"data_base64"`
+}
+
+type ImageViewError struct {
+	CandidateID string `json:"candidate_id"`
+	Error       string `json:"error"`
+}
+
+type ImageViewResult struct {
+	Items  []ImageViewItem  `json:"items"`
+	Errors []ImageViewError `json:"errors,omitempty"`
 }
 
 type ImageSearchCandidate struct {
@@ -1144,6 +1184,172 @@ func (h *ObjectGraphHandler) HandleImageSearch(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// HandleImageView serves POST /internal/platform/images/view for a bound
+// guest's owner and computer, or a host-internal caller. It returns the web
+// variant bytes (base64) and verified metadata for 1..6 rights-permitted,
+// non-AI photographs so Research and Texture desks can visually inspect
+// candidates in their next model turn.
+func (h *ObjectGraphHandler) HandleImageView(w http.ResponseWriter, r *http.Request) {
+	var req ImageViewRequest
+	if !decodeEditorialImageRequest(w, r, &req) {
+		return
+	}
+	req.OwnerID, req.ComputerID = strings.TrimSpace(req.OwnerID), strings.TrimSpace(req.ComputerID)
+	if req.OwnerID == "" || req.ComputerID == "" {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "owner_id and computer_id are required"})
+		return
+	}
+	if err := h.requireInternalOrBoundGuest(r, req.OwnerID, req.ComputerID, false); err != nil {
+		writeJSON(w, http.StatusForbidden, apiError{Error: err.Error()})
+		return
+	}
+	if h.readyService == nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "image view unavailable"})
+		return
+	}
+	res, err := h.readyService.ViewEditorialImages(r.Context(), req)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, errStoryImageForbidden) {
+			status = http.StatusForbidden
+		}
+		log.Printf("corpusd: image view failed owner=%s computer=%s err=%v", req.OwnerID, req.ComputerID, err)
+		writeJSON(w, status, apiError{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func validateAndDedupeImageViewRequest(req ImageViewRequest) ([]string, error) {
+	if !validEditorialID(req.OwnerID, editorialMaxIDRunes) || !validEditorialID(req.ComputerID, editorialMaxIDRunes) {
+		return nil, fmt.Errorf("%w: owner_id and computer_id are required and bounded", errStoryImageUnavailable)
+	}
+	if len(req.CandidateIDs) == 0 || len(req.CandidateIDs) > editorialImageViewMax {
+		return nil, fmt.Errorf("%w: candidate_ids must hold between 1 and %d entries", errStoryImageUnavailable, editorialImageViewMax)
+	}
+	seen := make(map[string]bool, len(req.CandidateIDs))
+	ids := make([]string, 0, len(req.CandidateIDs))
+	for _, raw := range req.CandidateIDs {
+		cid := strings.TrimSpace(raw)
+		if cid == "" {
+			continue
+		}
+		if !validEditorialText(cid, editorialMaxCandidateRunes) {
+			return nil, fmt.Errorf("%w: candidate_id is too long or malformed", errStoryImageUnavailable)
+		}
+		if seen[cid] {
+			continue
+		}
+		seen[cid] = true
+		ids = append(ids, cid)
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%w: candidate_ids must hold at least one candidate", errStoryImageUnavailable)
+	}
+	return ids, nil
+}
+
+// ViewEditorialImages resolves 1..6 vetted non-AI corpus or Wikimedia Commons
+// image candidates and returns their web variant bytes plus verified metadata.
+// Per-candidate refusals or caps are reported in Errors without failing other
+// eligible images.
+func (s *Service) ViewEditorialImages(ctx context.Context, req ImageViewRequest) (ImageViewResult, error) {
+	ids, err := validateAndDedupeImageViewRequest(req)
+	if err != nil {
+		return ImageViewResult{}, err
+	}
+	if err := s.requireEditorialPlatformTier(req.ComputerID); err != nil {
+		return ImageViewResult{}, err
+	}
+	out := ImageViewResult{Items: []ImageViewItem{}}
+	seenImageID := make(map[string]bool, len(ids))
+	totalBytes := 0
+	for _, cid := range ids {
+		var row editorialCorpusRow
+		resolvedID := cid
+		switch {
+		case strings.HasPrefix(cid, "img-"):
+			row, err = s.readEditorialImageRecord(ctx, cid)
+			if err != nil {
+				out.Errors = append(out.Errors, ImageViewError{CandidateID: cid, Error: err.Error()})
+				continue
+			}
+			resolvedID = row.imageID
+		case strings.HasPrefix(cid, "commons:"):
+			row, resolvedID, err = s.selectCommonsCandidate(ctx, PublicationImageRequest{CandidateID: cid})
+			if err != nil {
+				out.Errors = append(out.Errors, ImageViewError{CandidateID: cid, Error: err.Error()})
+				continue
+			}
+		default:
+			out.Errors = append(out.Errors, ImageViewError{CandidateID: cid, Error: "candidate_id must name a corpus image (img-...) or Commons file (commons:File:...)"})
+			continue
+		}
+		if seenImageID[row.imageID] {
+			continue
+		}
+		seenImageID[row.imageID] = true
+		item, err := s.readCorpusImage(ctx, row.imageID)
+		if err != nil {
+			out.Errors = append(out.Errors, ImageViewError{CandidateID: cid, Error: "image record unavailable"})
+			continue
+		}
+		v, ok := item.Asset.Variants["web"]
+		if !ok || v.Digest == "" {
+			v, ok = item.Asset.Variants["full"]
+		}
+		if !ok || v.Digest == "" {
+			out.Errors = append(out.Errors, ImageViewError{CandidateID: cid, Error: "image variant unavailable"})
+			continue
+		}
+		if v.Bytes > editorialImageViewMaxItemBytes {
+			out.Errors = append(out.Errors, ImageViewError{CandidateID: cid, Error: fmt.Sprintf("image exceeds %d byte item limit", editorialImageViewMaxItemBytes)})
+			continue
+		}
+		data, mime, err := s.imageCAS().Get("artifact:sha256:" + v.Digest)
+		if err != nil || mime != v.MIME || len(data) != v.Bytes {
+			out.Errors = append(out.Errors, ImageViewError{CandidateID: cid, Error: "image bytes unavailable"})
+			continue
+		}
+		if len(data) > editorialImageViewMaxItemBytes {
+			out.Errors = append(out.Errors, ImageViewError{CandidateID: cid, Error: fmt.Sprintf("image exceeds %d byte item limit", editorialImageViewMaxItemBytes)})
+			continue
+		}
+		if totalBytes+len(data) > editorialImageViewMaxTotalBytes {
+			out.Errors = append(out.Errors, ImageViewError{CandidateID: cid, Error: fmt.Sprintf("total image bytes exceed %d byte limit", editorialImageViewMaxTotalBytes)})
+			continue
+		}
+		totalBytes += len(data)
+		alt, caption := strings.TrimSpace(row.alt), strings.TrimSpace(row.caption)
+		w, h := v.Width, v.Height
+		if w <= 0 {
+			w = row.width
+		}
+		if h <= 0 {
+			h = row.height
+		}
+		out.Items = append(out.Items, ImageViewItem{
+			CandidateID:   resolvedID,
+			CorpusImageID: row.imageID,
+			Title:         clipEditorialRunes(firstNonEmpty(caption, alt, "Untitled image"), 200),
+			Description:   clipEditorialRunes(firstNonEmpty(alt, caption), 500),
+			Caption:       clipEditorialRunes(caption, 500),
+			Alt:           clipEditorialRunes(alt, 500),
+			Width:         w,
+			Height:        h,
+			Rights:        clipEditorialRunes(row.rights, 40),
+			License:       clipEditorialRunes(row.license, 80),
+			LicenseURL:    clipEditorialRunes(row.licenseURL, 512),
+			Attribution:   clipEditorialRunes(row.attribution, 240),
+			Creator:       clipEditorialRunes(row.creator, 160),
+			SourceURL:     clipEditorialRunes(row.sourceURL, 512),
+			MIMEType:      mime,
+			DataBase64:    base64.StdEncoding.EncodeToString(data),
+		})
+	}
+	return out, nil
 }
 
 // HandlePublicationImage serves POST /internal/platform/publications/image:

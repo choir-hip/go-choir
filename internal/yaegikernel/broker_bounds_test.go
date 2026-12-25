@@ -210,7 +210,7 @@ var actionPayloads = map[BrokerAction]any{
 	ActionRequestLease: RequestLeasePayload{}, ActionObjectGet: ObjectGetPayload{}, ActionObjectList: ObjectListPayload{}, ActionReadMail: ReadMailPayload{}, ActionWorldView: WorldViewPayload{},
 	ActionCorpusCaptures: CorpusCapturesPayload{}, ActionCorpusTexts: CorpusTextsPayload{}, ActionCorpusNear: CorpusNearPayload{}, ActionCorpusEdges: CorpusEdgesPayload{},
 	ActionEntityVisual: EntityVisualPayload{}, ActionWikiQuery: WikiQueryPayload{},
-	ActionImageSearch: ImageSearchPayload{}, ActionSelectStoryImage: SelectStoryImagePayload{}, ActionRefuseStoryImage: RefuseStoryImagePayload{},
+	ActionImageSearch: ImageSearchPayload{}, ActionViewImage: ViewImagePayload{}, ActionSelectStoryImage: SelectStoryImagePayload{}, ActionRefuseStoryImage: RefuseStoryImagePayload{},
 }
 
 // boundElsewhere names the payload fields whose bound is not in the

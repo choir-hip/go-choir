@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/capsule"
 	"github.com/yusefmosiah/go-choir/internal/capsule/transaction"
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/modelcatalog"
 	"github.com/yusefmosiah/go-choir/internal/provider"
 	"github.com/yusefmosiah/go-choir/internal/selfdev"
@@ -68,7 +68,16 @@ const (
 // candidates (deskmanifest grants.go); no code here names that desk.
 const grantShots = "assignment.shots"
 
+// grantImageSearch is held by Research and Texture so they can search and
+// visually inspect rights-permitted editorial images via choir.ViewImage.
+const grantImageSearch = "image.search"
+
 func holdsShotGrant(desk string) bool { return deskmanifest.Holds(canonicalDeskName(desk), grantShots) }
+
+func holdsImageViewGrant(desk string) bool {
+	canonical := canonicalDeskName(desk)
+	return deskmanifest.Holds(canonical, grantShots) || deskmanifest.Holds(canonical, grantImageSearch)
+}
 
 // shotJudgeDesk is the desk the registry says holds the shot verbs.
 func shotJudgeDesk() string {
@@ -285,13 +294,13 @@ const shotsOwedProcedure = "The host build is done and the swap waits for your s
 	"A BEFORE image cannot show the requested change: judge it on q1, q3, q4 and q6. A change with nothing visible (a log string, server code, a test) leaves the AFTER image matching the BEFORE: that is q2 yes, not a missing change. For the AFTER image of a visible change, q2 is no when the requested change is missing, or when anything outside the change the request describes was lost, moved, broken or restyled (reflow or wrapping that comes from a changed string is not). A no on q1, q2, q3 or q6 is a fail verdict, naming the shot and what is wrong. " +
 	"A package candidate carries the engineer's screens in its bundle instead: choir.Screens(operationID) queues them for you the same way (look next turn), then Verify with a pass needs one finding per screen, attached by calling choir.VerifyFindings(findings) after choir.Verify in the same cell, in a cell after the one you looked in. A platform bundle that carries screens and no plan is refused at Verify, and a plan of more than 10 views is refused."
 
-// managementCanSeeImages asks whether any member of management's model chain
-// may take an image (§3.2 step 2). It never waits on a judge that cannot look.
-func (rt *Runtime) managementCanSeeImages(ctx context.Context) (bool, string) {
+// deskCanSeeImages asks whether any member of deskRole's model chain may take
+// an image. It never waits on or queues pixels for a chain with no vision model.
+func (rt *Runtime) deskCanSeeImages(ctx context.Context, ownerID, deskRole string) (bool, string) {
 	if rt == nil || rt.modelPolicy == nil {
-		return false, "management's model chain cannot be resolved on this computer, so nothing can judge the shots; set a model policy for management that includes an image-capable model"
+		return false, fmt.Sprintf("%s's model chain cannot be resolved on this computer, so it cannot view images; set a model policy for %s that includes an image-capable model", deskRole, deskRole)
 	}
-	chain := rt.modelPolicy.RoleChain(ctx, rt.shotsOwnerID(), shotJudgeDesk())
+	chain := rt.modelPolicy.RoleChain(ctx, ownerID, deskRole)
 	var names []string
 	for _, member := range chain {
 		if modelcatalog.SupportsImage(member.Model) {
@@ -299,7 +308,20 @@ func (rt *Runtime) managementCanSeeImages(ctx context.Context) (bool, string) {
 		}
 		names = append(names, member.Provider+"/"+member.Model)
 	}
-	return false, fmt.Sprintf("management's model chain has no image-capable model (%s), so nothing can judge the shots; change the management role in the model policy to include one", strings.Join(names, ", "))
+	return false, fmt.Sprintf("%s's model chain has no image-capable model (%s), so it cannot view images; change the %s role in the model policy to include one", deskRole, strings.Join(names, ", "), deskRole)
+}
+
+// managementCanSeeImages asks whether any member of management's model chain
+// may take an image (§3.2 step 2). It never waits on a judge that cannot look.
+func (rt *Runtime) managementCanSeeImages(ctx context.Context) (bool, string) {
+	if rt == nil || rt.modelPolicy == nil {
+		return false, "management's model chain cannot be resolved on this computer, so nothing can judge the shots; set a model policy for management that includes an image-capable model"
+	}
+	ok, why := rt.deskCanSeeImages(ctx, rt.shotsOwnerID(), shotJudgeDesk())
+	if !ok {
+		return false, strings.Replace(why, "so it cannot view images", "so nothing can judge the shots", 1)
+	}
+	return true, ""
 }
 
 // ---- ShotStart and ShotWait -------------------------------------------------
@@ -575,10 +597,11 @@ func imageBlockCount(messages []json.RawMessage) int {
 	return n
 }
 
-// shotImageInjector hands the queued images to the tool loop after the cell
-// that called ShotWait, so the verdict comes in a later cell.
+// shotImageInjector hands queued images (management candidate shots and
+// Research/Texture editorial images from choir.ViewImage) to the tool loop
+// after the cell that queued them, so the model looks in the next turn.
 func (rt *Runtime) shotImageInjector(rec *types.RunRecord) toolregistry.InjectUserTurnsFunc {
-	if rt == nil || rec == nil || !holdsShotGrant(agentProfileForRun(rec)) {
+	if rt == nil || rec == nil || !holdsImageViewGrant(agentProfileForRun(rec)) {
 		return nil
 	}
 	return func(bool) ([]json.RawMessage, error) {

@@ -27,6 +27,13 @@ type SelectStoryImagePayload struct {
 	Label       string `json:"label,omitempty"`
 }
 
+// ViewImagePayload defines ActionViewImage: 1..6 vetted candidate IDs
+// (corpus img-... or commons:File:...) to load into the desk's next turn as
+// labelled image blocks.
+type ViewImagePayload struct {
+	CandidateIDs []string `json:"candidate_ids"`
+}
+
 // RefuseStoryImagePayload defines ActionRefuseStoryImage: Texture's explicit
 // "no image" for its story version.
 type RefuseStoryImagePayload struct {
@@ -52,6 +59,27 @@ func (s *ChoirScope) SearchImages(query string, entities string, limit int) (JSO
 	}
 	var out JSON
 	err := s.call(ActionImageSearch, ImageSearchPayload{Query: strings.TrimSpace(query), Entities: list, Limit: limit}, &out)
+	return out, err
+}
+
+// ViewImage loads 1..6 vetted editorial photographs (corpus img-... ids or
+// commons:File:... titles returned by SearchImages or EntityVisual) into this
+// desk's image store and queues labelled image blocks into the next turn so
+// the model can visually judge relevance, framing, and quality before calling
+// SelectStoryImage, placing inline Figure blocks, or calling RefuseStoryImage.
+func (s *ChoirScope) ViewImage(candidateIDs ...string) (JSON, error) {
+	seen := make(map[string]bool, len(candidateIDs))
+	ids := make([]string, 0, len(candidateIDs))
+	for _, raw := range candidateIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	var out JSON
+	err := s.call(ActionViewImage, ViewImagePayload{CandidateIDs: ids}, &out)
 	return out, err
 }
 
@@ -81,7 +109,8 @@ func (s *ChoirScope) RefuseStoryImage(reason string) (JSON, error) {
 }
 
 func init() {
-	choirFunctionDocs["SearchImages"] = FunctionDoc{Args: []string{"query", "entities", "limit"}, Summary: "Searches vetted non-AI corpus and Wikimedia Commons (CC0/CC BY/CC BY-SA) for editorial photos; entities is comma-separated, limit 0->6 (max 12). Returns JSON with candidate_id for SelectStoryImage.", Example: "r, err := choir.SearchImages(\"harbor solar array\", \"Harbor Authority\", 6)"}
+	choirFunctionDocs["SearchImages"] = FunctionDoc{Args: []string{"query", "entities", "limit"}, Summary: "Searches vetted non-AI corpus and Wikimedia Commons (CC0/CC BY/CC BY-SA) for editorial photos; entities is comma-separated, limit 0->6 (max 12). Returns JSON with candidate_id for ViewImage / SelectStoryImage.", Example: "r, err := choir.SearchImages(\"harbor solar array\", \"Harbor Authority\", 6)"}
+	choirFunctionDocs["ViewImage"] = FunctionDoc{Args: []string{"candidateIDs"}, Summary: "Queues 1..6 vetted non-AI images (corpus img-... or commons:File:...) as labelled image blocks in your next turn so you can visually judge relevance, framing, and whether 2+ photos fit before choosing hero or Figure blocks.", Example: "r, err := choir.ViewImage(\"img-0123...\", \"commons:File:Harbor.jpg\")"}
 	choirFunctionDocs["SelectStoryImage"] = FunctionDoc{Args: []string{"candidateID", "altText", "caption", "label"}, Summary: "Attaches a vetted SearchImages candidate_id (img-... or commons:File:...) as this story's hero with honest altText, caption and label (\"File photo\" when archival); saved pending if not yet published.", Example: "r, err := choir.SelectStoryImage(\"commons:File:Harbor.jpg\", \"Harbor solar array\", \"\", \"File photo\")"}
 	choirFunctionDocs["RefuseStoryImage"] = FunctionDoc{Args: []string{"reason"}, Summary: "Records explicit \"no image\" for this story (suppressing fallback hero across publishes) with a brief reason.", Example: "r, err := choir.RefuseStoryImage(\"no candidate honestly fits\")"}
 }
