@@ -85,15 +85,20 @@ describe('installWebEmbed', () => {
     expect(read('./web-embed.ts')).toContain("testId = 'bar-play'");
     const clicked: string[] = [];
     const el = { click: () => clicked.push('bar-play') };
+    const other = { click: () => clicked.push('other') };
     const window: { choirWeb?: { press: (id: string) => boolean; embed: unknown } } = {};
-    const document = { querySelector: (q: string) => (q === '[data-testid="bar-play"]' ? el : null) };
+    const document = {
+      querySelector: (q: string) => (q === '[data-testid="bar-play"]' ? el : q === '[data-testid="settings-signout"]' ? other : null),
+    };
     new Function(
       'window', 'location', 'history', 'document', 'addEventListener', 'navigator', 'requestIdleCallback',
       script,
     )(window, { href: 'https://choir.news/exact/' }, { replaceState: () => {}, pushState: () => {}, state: null }, document, () => {}, {}, () => {});
     expect(window.choirWeb!.press('bar-play')).toBe(true);
     expect(clicked).toEqual(['bar-play']);
+    expect(window.choirWeb!.press('settings-signout')).toBe(false);
     expect(window.choirWeb!.press('missing')).toBe(false);
+    expect(clicked).toEqual(['bar-play']);
     expect('embed' in window.choirWeb!).toBe(true);
   });
 

@@ -47,10 +47,9 @@ async function expectNoHorizontalScroll(page) {
 }
 
 async function openRecoveryFromSignIn(page) {
-  // Signed out, `/` is the public landing page; the desktop is below it (/#desktop opens there).
-  await page.goto('/#desktop');
-  await page.locator('[data-desk-menu-button]').click();
-  await page.locator('[data-prompt-surface-login]').click();
+  // Signed out, `/` is the public landing page; Sign in opens the auth modal directly.
+  await page.goto('/');
+  await page.locator('[data-landing-signin]').first().click();
   await expect(page.locator('[data-auth-entry]')).toBeVisible();
   await page.locator('[data-login-toggle]').click();
   await page.locator('[data-recovery-toggle]').click();

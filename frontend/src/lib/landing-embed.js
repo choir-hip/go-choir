@@ -13,8 +13,21 @@
 /** The address the app opens at for the desktop: the logged-out home, Autopaper. */
 export const EMBED_FRAME_SRC = '/exact/?page=paper/front';
 
+/** The address the app opens at for Autoradio: the app root under /exact/. */
+export const EMBED_AUTORADIO_SRC = '/exact/';
+
 /** What the one line says when /exact/ does not answer. */
 export const EMBED_ERROR_TEXT = 'The app could not open here.';
+
+/** What the one line says when Play is pressed against an /exact/ build without the landing hook. */
+export const EMBED_NO_HOOK_TEXT = 'Open Autoradio to listen.';
+
+/** Check a loaded frame's choirWeb bridge: an older /exact/ build without `press` still works
+ * when opened (only `href` is required); `hasPress` gates the landing Play/Pause hook. */
+export function inspectEmbedBridge(bridge) {
+  const ok = !!bridge && typeof bridge === 'object' && typeof bridge.href === 'function';
+  return { ok, hasPress: ok && typeof bridge.press === 'function' };
+}
 
 /** Whether this trigger creates the frame. `trigger` is one of `autoradio-near`, `desktop-near`,
  * `desktop-reached` (the section itself is in view), `play`, `open`. */

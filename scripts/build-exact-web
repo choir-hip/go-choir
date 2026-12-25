@@ -1,8 +1,8 @@
 #!/bin/sh
 # Build the Exact Web app (mobile/AutoradioLab) into a static site.
 #
-#   scripts/build-exact-web [--out DIR]                  the /exact/ site
-#   scripts/build-exact-web [--out DIR] --local ORIGIN   a site at / whose API is ORIGIN (scripts/exact-web-local)
+#   scripts/build-exact-web [--out DIR] [--base PATH]               the /exact/ site (or PATH)
+#   scripts/build-exact-web [--out DIR] --local ORIGIN [--base PATH] a site whose API is ORIGIN (scripts/exact-web-local)
 #
 # The build runs on a temporary copy of mobile/ and writes nothing into the checkout. The /exact/ build sets
 # host.web.base and drops the two Google sign-in grant lines (app.ts) from that copy only; it fails if
@@ -12,14 +12,21 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EXACT2="${EXACT2:-/Users/wiz/Dev/go-choir/.lane/trees/qa-mac/mobile/.exact-src}"
 OUT="${TMPDIR:-/tmp}/choir-exact-web/dist"
 LOCAL=""
+BASE=""
 die() { echo "build-exact-web: $*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) [ $# -ge 2 ] || die "--out needs a directory"; OUT="$2"; shift 2 ;;
     --local) [ $# -ge 2 ] || die "--local needs an origin"; LOCAL="$2"; shift 2 ;;
+    --base) [ $# -ge 2 ] || die "--base needs a path"; BASE="$2"; shift 2 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
+TARGET_BASE="$BASE"
+if [ -z "$LOCAL" ] && [ -z "$TARGET_BASE" ]; then
+  TARGET_BASE="/exact/"
+fi
+case "$TARGET_BASE" in ""|/*) ;; *) die "--base must start with /" ;; esac
 [ -f "$EXACT2/scripts/app-cli.mjs" ] || die "EXACT2=$EXACT2 is not an Exact checkout"
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 mkdir -p "$(dirname "$OUT")"
@@ -60,9 +67,9 @@ ln -s "$EXACT2" "$WORK/mobile/.exact-src"
 APP="$WORK/mobile/AutoradioLab"
 BUILD_INFO_OUT="$APP/build-info.gen.ts" "$ROOT/mobile/scripts/gen-build-info.sh"   # the commit of $ROOT, written into the copy
 
-if [ -z "$LOCAL" ]; then
+if [ -z "$LOCAL" ] || [ "$TARGET_BASE" = "/exact/" ]; then
   /usr/bin/python3 -I - "$APP" <<'PY'
-import json, pathlib, sys
+import pathlib, sys
 app = pathlib.Path(sys.argv[1])
 source = app / "app.ts"
 lines = source.read_text().split("\n")
@@ -72,9 +79,15 @@ for grant in ("auth.session https://accounts.google.com", "auth.callback https:/
         sys.exit(f"build-exact-web: expected exactly one line {grant!r} in app.ts, found {len(found)}; update scripts/build-exact-web")
     del lines[found[0]]
 source.write_text("\n".join(lines))
-manifest = app / "app.json"
+PY
+fi
+
+if [ -n "$TARGET_BASE" ]; then
+  /usr/bin/python3 -I - "$APP/app.json" "$TARGET_BASE" <<'PY'
+import json, pathlib, sys
+manifest = pathlib.Path(sys.argv[1])
 data = json.loads(manifest.read_text())
-data["host"]["web"]["base"] = "/exact/"
+data["host"]["web"]["base"] = sys.argv[2]
 manifest.write_text(json.dumps(data, indent=2) + "\n")
 PY
 fi
