@@ -311,19 +311,20 @@ func (rt *Runtime) askJevForSupport(ctx context.Context, owner, runID string, pe
 	// readPassage reads one cited block through the capture store, checked
 	// against the Ref's hash. ok is false when it cannot be read or changed.
 	readPassage := func(ref types.Ref) (passage, source string, ok bool) {
-		capture, have := byDoc[ref.Doc]
+		lookup := texturewrite.PodcastLookupKey(ref.Doc, ref.URI)
+		capture, have := byDoc[lookup]
 		if !have {
-			if err, bad := unreadable[ref.Doc]; bad {
-				log.Printf("support judge: read the cited capture %s: %v", ref.Doc, err)
+			if err, bad := unreadable[lookup]; bad {
+				log.Printf("support judge: read the cited capture %s: %v", lookup, err)
 				return "", "", false
 			}
 			var err error
-			if capture, err = captures.CaptureBlocks(ctx, owner, ref.Doc); err != nil {
-				unreadable[ref.Doc] = err
-				log.Printf("support judge: read the cited capture %s: %v", ref.Doc, err)
+			if capture, err = captures.CaptureBlocks(ctx, owner, lookup); err != nil {
+				unreadable[lookup] = err
+				log.Printf("support judge: read the cited capture %s: %v", lookup, err)
 				return "", "", false
 			}
-			byDoc[ref.Doc] = capture
+			byDoc[lookup] = capture
 		}
 		for _, b := range capture.Blocks {
 			if b.ID == ref.CID {
@@ -332,7 +333,7 @@ func (rt *Runtime) askJevForSupport(ctx context.Context, owner, runID string, pe
 			}
 		}
 		if passage == "" || texturewrite.TextHash(passage) != ref.Hash {
-			log.Printf("support judge: the cited block %s of %s is gone or changed since it was cited", ref.CID, ref.Doc)
+			log.Printf("support judge: the cited block %s of %s is gone or changed since it was cited", ref.CID, lookup)
 			return "", "", false
 		}
 		return passage, firstNonEmpty(capture.Title, capture.URL), true
@@ -385,19 +386,20 @@ func (rt *Runtime) askJevForSupport(ctx context.Context, owner, runID string, pe
 			questions[name] = raw
 			continue
 		}
-		if err, bad := unreadable[pair.Cited.Doc]; bad {
-			log.Printf("support judge: pair %s stays pending: read the cited capture %s: %v", pair.Key, pair.Cited.Doc, err)
+		lookup := texturewrite.PodcastLookupKey(pair.Cited.Doc, pair.Cited.URI)
+		if err, bad := unreadable[lookup]; bad {
+			log.Printf("support judge: pair %s stays pending: read the cited capture %s: %v", pair.Key, lookup, err)
 			continue
 		}
-		capture, ok := byDoc[pair.Cited.Doc]
+		capture, ok := byDoc[lookup]
 		if !ok {
 			var err error
-			if capture, err = captures.CaptureBlocks(ctx, owner, pair.Cited.Doc); err != nil {
-				unreadable[pair.Cited.Doc] = err
-				log.Printf("support judge: pair %s stays pending: read the cited capture %s: %v", pair.Key, pair.Cited.Doc, err)
+			if capture, err = captures.CaptureBlocks(ctx, owner, lookup); err != nil {
+				unreadable[lookup] = err
+				log.Printf("support judge: pair %s stays pending: read the cited capture %s: %v", pair.Key, lookup, err)
 				continue
 			}
-			byDoc[pair.Cited.Doc] = capture
+			byDoc[lookup] = capture
 		}
 		passage := ""
 		for _, b := range capture.Blocks {
@@ -407,7 +409,7 @@ func (rt *Runtime) askJevForSupport(ctx context.Context, owner, runID string, pe
 			}
 		}
 		if passage == "" || texturewrite.TextHash(passage) != pair.Cited.Hash {
-			log.Printf("support judge: pair %s stays pending: the cited block %s of %s is gone or changed since it was cited", pair.Key, pair.Cited.CID, pair.Cited.Doc)
+			log.Printf("support judge: pair %s stays pending: the cited block %s of %s is gone or changed since it was cited", pair.Key, pair.Cited.CID, lookup)
 			continue
 		}
 		name := fmt.Sprintf("p%d", len(names)+1)

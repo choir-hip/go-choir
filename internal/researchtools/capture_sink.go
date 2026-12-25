@@ -146,6 +146,16 @@ func (c *CorpusdCaptureSink) ReadCapture(ctx context.Context, captureID string, 
 		}
 		return raw, nil
 	}
+	if pref, ok := texturewrite.ParsePublishedPodcastRef(captureID); ok {
+		if fromBlock > 0 {
+			return nil, fmt.Errorf("capture reader: podcast handles do not support from_block pagination; narrow the #t=<start_ms>-<end_ms> timestamp window instead")
+		}
+		_, raw, err := c.ReadPublishedPodcast(ctx, pref, maxChars)
+		if err != nil {
+			return nil, fmt.Errorf("capture reader: %w", err)
+		}
+		return raw, nil
+	}
 	query := url.Values{}
 	if fromBlock > 0 {
 		query.Set("from_block", strconv.Itoa(fromBlock))

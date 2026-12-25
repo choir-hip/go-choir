@@ -360,7 +360,7 @@ func (rt *Runtime) citedOutletsInScope(ctx context.Context, ownerID, computerID,
 // detection as well as the lead.
 func (rt *Runtime) citedProvenanceInScope(ctx context.Context, ownerID, computerID, excludeDocID string, rev types.Revision) (publishers, origins, linkOnly []string, err error) {
 	excludeDocID = firstNonEmpty(strings.TrimSpace(excludeDocID), strings.TrimSpace(rev.DocID))
-	docs, err := texturewrite.CitedCaptures(rev)
+	refs, err := texturewrite.CitedCaptureRefs(rev)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -403,13 +403,33 @@ func (rt *Runtime) citedProvenanceInScope(ctx context.Context, ownerID, computer
 		seenOrigin[origin] = true
 	}
 
-	for _, doc := range docs {
-		capture, err := captures.CaptureBlocks(ctx, ownerID, doc)
+	for _, ref := range refs {
+		lookup := texturewrite.PodcastLookupKey(ref.Doc, ref.URI)
+		capture, err := captures.CaptureBlocks(ctx, ownerID, lookup)
 		if err != nil {
-			log.Printf("story publish: cited capture %s does not count toward outlets: %v", doc, err)
+			log.Printf("story publish: cited capture %s does not count toward outlets: %v", lookup, err)
 			continue
 		}
 		lead := captureLeadText(capture.Blocks)
+		if capture.IsPublishedPodcast() {
+			provURL := firstNonEmpty(capture.PodcastFeedURL, capture.PodcastAudioURL)
+			if provURL == "" {
+				continue
+			}
+			prov := captureProvenanceForRecord(provURL, "", capture.Title, lead)
+			if prov.ChoirOwned || prov.Publisher == "" {
+				continue
+			}
+			if captureHoldsOnlyLinks(capture.Blocks) {
+				if !seenLinkOnly[prov.Publisher] {
+					seenLinkOnly[prov.Publisher] = true
+					linkOnly = append(linkOnly, prov.Publisher)
+				}
+				continue
+			}
+			addOrigin(prov.Publisher, prov.Origin)
+			continue
+		}
 		prov := captureProvenanceForRecord(capture.URL, "", capture.Title, lead)
 		if capture.IsPublishedStory() || prov.ChoirOwned {
 			if captureHoldsOnlyLinks(capture.Blocks) {

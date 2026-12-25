@@ -1077,8 +1077,8 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 		if json.Unmarshal(out, &rec) != nil {
 			return
 		}
-		// Never audit corpus publication reads as external capture-desk compressions.
-		if rec.SourceKind == "publication_version" || strings.TrimSpace(rec.PublicationVersionID) != "" {
+		// Never audit corpus publication or podcast reads as external capture-desk compressions.
+		if rec.SourceKind == "publication_version" || rec.SourceKind == "podcast_clip" || rec.SourceKind == "podcast_transcript" || strings.TrimSpace(rec.PublicationVersionID) != "" {
 			return
 		}
 		// Never cross-contaminate across owners.
@@ -1089,7 +1089,10 @@ func (rt *Runtime) observeCaptureEgressWorldMachine(_ context.Context, deskRole 
 		if capID == "" {
 			capID = strings.TrimSpace(req.CaptureID)
 		}
-		if capID == "" || strings.HasPrefix(capID, "obj:choir.publication_version:") {
+		if capID == "" || strings.HasPrefix(capID, "obj:choir.publication_version:") ||
+			strings.HasPrefix(capID, "obj:choir.podcast_clip:") ||
+			strings.HasPrefix(capID, "obj:choir.podcast_transcript:") ||
+			strings.HasPrefix(capID, "podcast:") {
 			return
 		}
 		blockTexts := make([]string, len(rec.Blocks))

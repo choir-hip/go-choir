@@ -1112,9 +1112,13 @@ func (rt *Runtime) emitTextureRevisionCitations(
 	}
 
 	if committedRev != nil {
-		if docs, derr := texturewrite.CitedCaptures(*committedRev); derr == nil {
-			for _, doc := range docs {
-				addRef(doc, handleURLByCapture[strings.TrimSpace(doc)])
+		if crefs, derr := texturewrite.CitedCaptureRefs(*committedRev); derr == nil {
+			for _, cref := range crefs {
+				uri := firstNonEmpty(strings.TrimSpace(cref.URI), handleURLByCapture[strings.TrimSpace(cref.Doc)])
+				if strings.TrimSpace(cref.Doc) != "" && uri != "" && handleURLByCapture[strings.TrimSpace(cref.Doc)] == "" {
+					handleURLByCapture[strings.TrimSpace(cref.Doc)] = uri
+				}
+				addRef(cref.Doc, uri)
 			}
 		}
 	}
@@ -1124,10 +1128,13 @@ func (rt *Runtime) emitTextureRevisionCitations(
 		capID := ref.id
 		capURL := ref.url
 		isPublishedStory := false
+		isPublishedPodcast := strings.HasPrefix(capID, "obj:choir.podcast_clip:") ||
+			strings.HasPrefix(capID, "obj:choir.podcast_transcript:") ||
+			strings.HasPrefix(strings.ToLower(strings.TrimSpace(capURL)), "podcast:")
 		storyPubID := ""
 		storyRef := ""
 		if captures != nil {
-			lookup := firstNonEmpty(capID, capURL)
+			lookup := texturewrite.PodcastLookupKey(firstNonEmpty(capID, capURL), capURL)
 			if lookup != "" {
 				if capDoc, cerr := captures.CaptureBlocks(ctx, ownerID, lookup); cerr == nil {
 					if strings.TrimSpace(capDoc.Doc) != "" {
@@ -1137,6 +1144,7 @@ func (rt *Runtime) emitTextureRevisionCitations(
 						capURL = strings.TrimSpace(capDoc.URL)
 					}
 					isPublishedStory = capDoc.IsPublishedStory()
+					isPublishedPodcast = isPublishedPodcast || capDoc.IsPublishedPodcast()
 					storyPubID = strings.TrimSpace(capDoc.PublicationID)
 					storyRef = firstNonEmpty(capDoc.Permalink, capDoc.Route, capURL)
 				}
@@ -1145,9 +1153,10 @@ func (rt *Runtime) emitTextureRevisionCitations(
 
 		// Own-host Choir story (corpus publication_span or legacy capture) ->
 		// CiteTranscludes to cited story rev event (never self, never
-		// owner-private, never non-story events).
-		isChoirURL := isPublishedStory || worldmachine.IsChoirOwnedHost(capURL)
-		if !isChoirURL && capURL != "" {
+		// owner-private, never non-story events). Podcast clips/spans are
+		// external featured-feed sources, never Choir-owned stories.
+		isChoirURL := !isPublishedPodcast && (isPublishedStory || worldmachine.IsChoirOwnedHost(capURL))
+		if !isPublishedPodcast && !isChoirURL && capURL != "" {
 			if pubKey, _ := outlet.PublisherKey(capURL); pubKey != "" && worldmachine.IsChoirOwnedHost(pubKey) {
 				isChoirURL = true
 			}
@@ -1165,8 +1174,8 @@ func (rt *Runtime) emitTextureRevisionCitations(
 		}
 
 		// Capture outcome event -> CiteSupports (NEVER Attach, preserving Law L2).
-		// Corpus publication citations have no web_capture outcome event.
-		if !isPublishedStory && capID != "" {
+		// Corpus publication and podcast citations have no web_capture outcome event.
+		if !isPublishedStory && !isPublishedPodcast && capID != "" {
 			var targetEvID string
 			if b, ok := snap.Backings[worldmachine.CaptureSourceID(capID)]; ok && strings.TrimSpace(b.EventID) != "" {
 				targetEvID = b.EventID

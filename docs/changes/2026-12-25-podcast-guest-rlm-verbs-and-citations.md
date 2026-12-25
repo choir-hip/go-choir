@@ -1,0 +1,14 @@
+---
+date: 2026-12-25
+title: corpus-native guest podcast read and cite handles (Wave V-Guest-3)
+class: red
+---
+What: Added corpus-native featured podcast handle parsing (`ParsePublishedPodcastRef`, `PublishedPodcastRef` accepting `podcast:clip:<id>`, `obj:choir.podcast_clip:<owner>:<suffix>`, `podcast:ep:<id>#t=<start_ms>-<end_ms>`, and `podcast:transcript:<id>@<start_sec>-<end_sec>` with exact rational decimal and integer-millisecond 5–900 s and 24 h bounds refusing sub-millisecond rounding bypasses, bare episode/transcript IDs), `PodcastLookupKey`, additive `types.Ref.URI` (`omitempty`) with `internal/deskprotocol` minor bump `26.1.0` → `26.2.0` (`lock/26.2.0.json`), per-span `SourceEntity` hashing (`audio`/`transcript`, `timestamp_range`, canonical IDs/CIDs, zero `web_capture` writes), `Source.Key()` span preference, `PodcastLookupKey` in `tokenOf` (`blocks.go`) and single/grouped `FrameFailure` lines (`frame.go`), and `(Doc, URI)`-keyed `CitedCaptureRefs` in `internal/texturewrite`. Wired `PublishedPodcastReader`, `CorpusdCaptureSink.ReadPublishedPodcast`, `ReadCapture` (refusing nonzero `from_block`), `TextureCaptures.CaptureBlocks` (requesting `max_chars=16384` and surfacing `Truncated`), and `readPage` (returning bounded span URI as `CaptureID`, requesting `max_chars=16384`, erroring on empty blocks) in `internal/researchtools`. Allowed podcast handles through `frameCaptureID` (preferring span URL over unreadable transcript canonical ID) and updated `ReadCapture` surface help in `internal/yaegikernel`. Updated `askJevForSupport` (`support_judge.go`), `heldHeadReason` (`texture_frame.go`), Law L9 provenance (`citedProvenanceInScope`), WM citation emission (`emitTextureRevisionCitations`, with prefix-based podcast exclusion), and capture-desk audit exclusion (`observeCaptureEgressWorldMachine` in `wm_capture.go`) in `internal/agentcore`.
+
+Why: Wave V-Guest-3 lets guest RLM runs and Texture cite featured podcast clips and bounded transcript spans natively against the host's `/internal/platform/published/podcast` endpoint landed in Wave V-Host-2a (`6b8692c78`).
+
+Proof: Not proved live yet. Local tests: `internal/texturewrite/podcast_target_test.go`, `internal/researchtools/published_podcast_test.go`, `internal/yaegikernel/texture_read_capture_test.go`, `internal/agentcore/podcast_citable_e2e_test.go`, `TestPromptCut`, `TestSupportJudge`.
+
+Replaced: Guest cells had no corpus-native handle parser or reader route for featured podcast clips and bounded transcript spans.
+
+Undo: Revert the commit. `types.Ref.URI` is additive `omitempty` (`deskprotocol` `26.2.0`); no stored object schema or host API changes. Caveat: if any revision citing a podcast transcript span has already been stored before revert, reverted guest code will not be able to re-read that canonical transcript ID via `PodcastLookupKey`.

@@ -793,7 +793,7 @@ func (f Frame) renderRecord(b *strings.Builder, r FrameRecord) {
 					if i > 0 {
 						b.WriteString(";")
 					}
-					fmt.Fprintf(b, " %s %s", c.Doc, strconv.Quote(clip(c.Quote, 200)))
+					fmt.Fprintf(b, " %s %s", PodcastLookupKey(c.Doc, c.URI), strconv.Quote(clip(c.Quote, 200)))
 				}
 			} else {
 				fmt.Fprintf(b, "  - %s cites %s %s", where, fail.Doc, strconv.Quote(clip(fail.Quote, 300)))
@@ -912,7 +912,7 @@ func RecordsFrom(in []RecordInput) []FrameRecord {
 				if v.Pair == nil {
 					continue
 				}
-				failure := FrameFailure{BlockID: v.Pair.BlockID, Doc: v.Pair.Cited.Doc, Quote: v.Pair.Cited.Quote, Why: v.Why}
+				failure := FrameFailure{BlockID: v.Pair.BlockID, Doc: PodcastLookupKey(v.Pair.Cited.Doc, v.Pair.Cited.URI), Quote: v.Pair.Cited.Quote, Why: v.Why}
 				if v.Pair.Context != "" || len(v.Pair.Group) > 1 {
 					failure.Text = v.Pair.Text
 				}

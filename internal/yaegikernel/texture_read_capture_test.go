@@ -64,15 +64,18 @@ func TestTextureReadsItsFrameCapturesByHandle(t *testing.T) {
 
 	const opening = "obj:choir.web_capture:abc:key-1"
 	const research = "obj:choir.web_capture:def:key-2"
+	const podCanon = "obj:choir.podcast_transcript:cGxhdGZvcm0:epkey"
+	const podSpan = "podcast:ep:ep-1#t=10000-40000"
 	hooks := scope.BindCell()
 	hooks.Begin(SessionFrame{Doc: &DocSnapshot{DocID: "doc-1", Sources: []texturewrite.Source{
 		{Handle: "r1.c1", CaptureID: opening},
 		{Handle: "r2.c1", URL: "https://example.com/uncaptured"},
 		{Handle: "r2.c2", CaptureID: research, URL: "https://example.com/b"},
+		{Handle: "r3.c1", CaptureID: podCanon, URL: podSpan},
 	}}})
 	defer hooks.End()
 
-	for handle, want := range map[string]string{"r1.c1": opening, " r2.c2 ": research, research: research} {
+	for handle, want := range map[string]string{"r1.c1": opening, " r2.c2 ": research, research: research, "r3.c1": podSpan} {
 		asked = nil
 		out, err := scope.ReadCapture(handle, 3, 500)
 		if err != nil {

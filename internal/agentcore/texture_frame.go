@@ -269,12 +269,12 @@ func (rt *Runtime) heldHeadReason(ctx context.Context, rec *types.RunRecord) str
 		return ""
 	}
 	captures := rt.TextureCaptures()
-	cited, err := texturewrite.CitedCaptures(rev)
+	cited, err := texturewrite.CitedCaptureRefs(rev)
 	if captures == nil || err != nil {
 		return ""
 	}
-	for _, id := range cited {
-		if _, err := captures.CaptureBlocks(ctx, ownerID, id); err != nil {
+	for _, ref := range cited {
+		if _, err := captures.CaptureBlocks(ctx, ownerID, texturewrite.PodcastLookupKey(ref.Doc, ref.URI)); err != nil {
 			return ""
 		}
 	}

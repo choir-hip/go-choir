@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -30,11 +31,21 @@ type Capture struct {
 	URL                  string
 	Title                string
 	Blocks               []quotematch.Block
+	Truncated            bool
 	PublicationID        string
 	PublicationVersionID string
 	Route                string
 	Permalink            string
 	Revision             int
+	PodcastSourceKind    string
+	PodcastClipID        string
+	PodcastEpisodeID     string
+	PodcastShow          string
+	PodcastEpisodeTitle  string
+	PodcastFeedURL       string
+	PodcastAudioURL      string
+	PodcastStartSec      float64
+	PodcastEndSec        float64
 }
 
 // IsPublishedStory reports whether this Capture represents an own Choir
@@ -43,6 +54,22 @@ type Capture struct {
 func (c Capture) IsPublishedStory() bool {
 	return strings.TrimSpace(c.PublicationVersionID) != "" ||
 		strings.HasPrefix(strings.TrimSpace(c.Doc), publicationVersionCanonicalPrefix)
+}
+
+// IsPublishedPodcast reports whether this Capture represents a featured-feed
+// podcast clip or bounded transcript span resolved directly from the corpus.
+func (c Capture) IsPublishedPodcast() bool {
+	k := strings.TrimSpace(c.PodcastSourceKind)
+	d := strings.TrimSpace(c.Doc)
+	return k == "podcast_clip" || k == "podcast_transcript" ||
+		strings.HasPrefix(d, podcastClipCanonicalPrefix) ||
+		strings.HasPrefix(d, podcastTranscriptCanonicalPrefix)
+}
+
+// IsPublishedPodcastClip reports whether this Capture represents a podcast clip.
+func (c Capture) IsPublishedPodcastClip() bool {
+	return strings.TrimSpace(c.PodcastSourceKind) == "podcast_clip" ||
+		strings.HasPrefix(strings.TrimSpace(c.Doc), podcastClipCanonicalPrefix)
 }
 
 // ErrNotCaptured is what a CaptureSource returns when a handle names no
@@ -71,7 +98,7 @@ type Source struct {
 // Key is what a CaptureSource resolves the source by.
 func (s Source) Key() string {
 	if s.CaptureID != "" {
-		return s.CaptureID
+		return PodcastLookupKey(s.CaptureID, s.URL)
 	}
 	return s.URL
 }
@@ -951,6 +978,9 @@ func (w *writer) citation(t Token) (texturedoc.Node, bool) {
 					hint = key
 				}
 				w.errs.add(t.Line, "%s could not be resolved from the corpus: check its exact /pub/texture/... route in Related Choir stories and read it with choir.ReadCapture(%q, 0, 0)", label, hint)
+			} else if pref, ok := ParsePublishedPodcastRef(key); ok {
+				hint := firstNonEmpty(pref.CanonicalURI(), key)
+				w.errs.add(t.Line, "%s could not be resolved from the corpus: check the featured clip or bounded span handle and read it with choir.ReadCapture(%q, 0, 0)", label, hint)
 			} else {
 				w.errs.add(t.Line, "%s is not captured: a citation needs a captured copy of the source to check its quote against. Cite a frame source by its handle (%s), or ask research to Read it", label, w.frameHandleList())
 			}
@@ -966,6 +996,9 @@ func (w *writer) citation(t Token) (texturedoc.Node, bool) {
 		capture.URL = firstNonEmpty(sourceURL, w.frameURLForCapture(capture))
 	}
 	ref := types.Ref{Doc: capture.Doc, Version: capture.Version}
+	if capture.IsPublishedPodcast() && !capture.IsPublishedPodcastClip() {
+		ref.URI = podcastSpanURI(capture)
+	}
 	tier := ""
 	if strings.TrimSpace(t.Quote) != "" {
 		match := quotematch.Match(t.Quote, capture.Blocks)
@@ -1060,6 +1093,9 @@ func quoteRefusal(t Token, label string, c Capture) string {
 	if kept > 1 && inSomeBlock {
 		return fmt.Sprintf("the quote in {{%s %s}} joins words from different blocks of the source with an ellipsis; a citation quotes one block, so split it into two cites, one per passage", t.Kind, t.Handle)
 	}
+	if c.IsPublishedPodcast() && c.Truncated {
+		return fmt.Sprintf("quote %q was not found in the returned blocks of %s (the podcast span hit the 16,384-character cap); narrow the #t=<start_ms>-<end_ms> timestamp window and quote one passage", t.Quote, label)
+	}
 	return fmt.Sprintf("quote %q was not found in the capture of %s; quote the source's own words from one passage", t.Quote, label)
 }
 
@@ -1091,7 +1127,13 @@ func (w *writer) capture(key string) (Capture, error) {
 // entityFor is the document's source entity for a capture: one per
 // captured version, shared by every citation of it.
 func (w *writer) entityFor(c Capture) string {
-	sum := sha256.Sum256([]byte(c.Doc + "\x00" + c.Version))
+	hashInput := c.Doc + "\x00" + c.Version
+	if c.IsPublishedPodcast() && !c.IsPublishedPodcastClip() {
+		if spanURI := podcastSpanURI(c); spanURI != "" {
+			hashInput += "\x00" + spanURI
+		}
+	}
+	sum := sha256.Sum256([]byte(hashInput))
 	id := "src_" + hex.EncodeToString(sum[:8])
 	if _, ok := w.entities[id]; ok {
 		return id
@@ -1149,6 +1191,68 @@ func (w *writer) entityFor(c Capture) string {
 			Selectors:      []texturedoc.SourceSelector{{Kind: sourcecontract.SelectorKindWholeResource}},
 			Display:        texturedoc.SourceDisplay{Mode: "numbered_ref", Title: c.Title},
 			Evidence:       texturedoc.SourceEvidence{State: sourcecontract.EvidenceStateAvailable, OpenSurface: sourcecontract.OpenSurfaceTexture},
+			Provenance:     texturedoc.SourceEntityProvenance{CreatedBy: "texture_write"},
+		}
+		return id
+	}
+	if c.IsPublishedPodcast() {
+		docID := strings.TrimSpace(c.Doc)
+		isClip := c.IsPublishedPodcastClip()
+		kind := sourcecontract.SourceKindTranscript
+		openSurface := sourcecontract.OpenSurfaceTranscript
+		sourceKind := firstNonEmpty(strings.TrimSpace(c.PodcastSourceKind), "podcast_transcript")
+		uri := strings.TrimSpace(c.URL)
+		if isClip {
+			kind = sourcecontract.SourceKindAudio
+			openSurface = sourcecontract.OpenSurfaceAudio
+			sourceKind = "podcast_clip"
+			if uri == "" && strings.TrimSpace(c.PodcastClipID) != "" {
+				uri = "podcast:clip:" + strings.TrimSpace(c.PodcastClipID)
+			}
+		} else if uri == "" && strings.TrimSpace(c.PodcastEpisodeID) != "" && c.PodcastEndSec > c.PodcastStartSec {
+			uri = fmt.Sprintf("podcast:ep:%s#t=%d-%d", strings.TrimSpace(c.PodcastEpisodeID), int(math.Round(c.PodcastStartSec*1000)), int(math.Round(c.PodcastEndSec*1000)))
+		}
+		targetMeta := map[string]any{
+			"source_kind": sourceKind,
+		}
+		if epID := strings.TrimSpace(c.PodcastEpisodeID); epID != "" {
+			targetMeta["episode_id"] = epID
+		}
+		if clipID := strings.TrimSpace(c.PodcastClipID); clipID != "" {
+			targetMeta["clip_id"] = clipID
+		}
+		if show := strings.TrimSpace(c.PodcastShow); show != "" {
+			targetMeta["show"] = show
+		}
+		if epTitle := strings.TrimSpace(c.PodcastEpisodeTitle); epTitle != "" {
+			targetMeta["episode_title"] = epTitle
+		}
+		if feedURL := strings.TrimSpace(c.PodcastFeedURL); feedURL != "" {
+			targetMeta["feed_url"] = feedURL
+		}
+		if audioURL := strings.TrimSpace(c.PodcastAudioURL); audioURL != "" {
+			targetMeta["audio_url"] = audioURL
+		}
+		selectors := []texturedoc.SourceSelector{{Kind: sourcecontract.SelectorKindWholeResource}}
+		if !math.IsNaN(c.PodcastStartSec) && !math.IsInf(c.PodcastStartSec, 0) &&
+			!math.IsNaN(c.PodcastEndSec) && !math.IsInf(c.PodcastEndSec, 0) &&
+			c.PodcastStartSec >= 0 && c.PodcastEndSec > c.PodcastStartSec {
+			targetMeta["start_sec"] = c.PodcastStartSec
+			targetMeta["end_sec"] = c.PodcastEndSec
+			selectors = []texturedoc.SourceSelector{{
+				Kind: sourcecontract.SelectorKindTimestampRange,
+				Data: map[string]any{
+					"start_ms": int(math.Round(c.PodcastStartSec * 1000)),
+					"end_ms":   int(math.Round(c.PodcastEndSec * 1000)),
+				},
+			}}
+		}
+		w.entities[id] = texturedoc.SourceEntity{
+			SourceEntityID: id,
+			Target:         texturedoc.SourceTarget{Kind: kind, URI: uri, ID: docID, Metadata: targetMeta},
+			Selectors:      selectors,
+			Display:        texturedoc.SourceDisplay{Mode: "numbered_ref", Title: c.Title},
+			Evidence:       texturedoc.SourceEvidence{State: sourcecontract.EvidenceStateAvailable, OpenSurface: openSurface},
 			Provenance:     texturedoc.SourceEntityProvenance{CreatedBy: "texture_write"},
 		}
 		return id
@@ -1274,6 +1378,9 @@ func RefSpanOf(match quotematch.Result, text string) *types.RefSpan {
 
 func refAttrValue(ref types.Ref) map[string]any {
 	attrs := map[string]any{"doc": ref.Doc, "version": ref.Version, "cid": ref.CID, "hash": ref.Hash, "quote": ref.Quote}
+	if ref.URI != "" {
+		attrs["uri"] = ref.URI
+	}
 	if ref.Span != nil {
 		// Stored in its decoded JSON form, as the attrs read back after a
 		// revision round-trips.

@@ -273,21 +273,61 @@ func CitesSource(rev types.Revision) (bool, error) {
 	return false, nil
 }
 
+// CitedCaptureRef pairs a cited Write Ref's canonical document id with its
+// source entity's target URI (needed for bounded podcast transcript spans).
+type CitedCaptureRef struct {
+	Doc string
+	URI string
+}
+
+// CitedCaptureRefs returns the distinct capture refs a revision's body cites
+// through Write Refs, in first-citation order, with URI populated from the
+// revision's source entities when present.
+func CitedCaptureRefs(rev types.Revision) ([]CitedCaptureRef, error) {
+	doc, entities, err := Base(rev)
+	if err != nil {
+		return nil, err
+	}
+	uriByEntity := make(map[string]string, len(entities))
+	for _, ent := range entities {
+		if id := strings.TrimSpace(ent.SourceEntityID); id != "" {
+			uriByEntity[id] = strings.TrimSpace(ent.Target.URI)
+		}
+	}
+	var out []CitedCaptureRef
+	seen := map[string]bool{}
+	for _, node := range sourceRefs(doc.Doc) {
+		ref, ok := RefOf(node)
+		if !ok {
+			continue
+		}
+		uri := firstNonEmpty(strings.TrimSpace(ref.URI), uriByEntity[strings.TrimSpace(stringAttr(node, "source_entity_id"))])
+		key := ref.Doc + "\x00" + uri
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, CitedCaptureRef{Doc: ref.Doc, URI: uri})
+	}
+	return out, nil
+}
+
 // CitedCaptures returns the distinct capture ids a revision's body cites
 // through Write Refs, in first-citation order. A citation by source entity
 // alone (made before Write) names no capture, so it is not listed.
 func CitedCaptures(rev types.Revision) ([]string, error) {
-	doc, _, err := Base(rev)
+	refs, err := CitedCaptureRefs(rev)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	seen := map[string]bool{}
-	for _, node := range sourceRefs(doc.Doc) {
-		if ref, ok := RefOf(node); ok && !seen[ref.Doc] {
-			seen[ref.Doc] = true
-			out = append(out, ref.Doc)
+	for _, r := range refs {
+		if seen[r.Doc] {
+			continue
 		}
+		seen[r.Doc] = true
+		out = append(out, r.Doc)
 	}
 	return out, nil
 }

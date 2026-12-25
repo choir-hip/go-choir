@@ -18,6 +18,9 @@ package types
 //     check found it, so a reader marks the exact words without matching
 //     again. Refs written before it have none (H-OG3,
 //     docs/archive/problems/object-graph-registration-and-anchor-gaps-2026-10-14.md).
+//   - URI, when present, is a bounded corpus read handle for sources whose Doc
+//     cannot be fetched standalone (for example podcast:ep:<id>#t=<ms>-<ms>).
+//     Empty for web captures, stories, and podcast clips.
 type Ref struct {
 	Doc     string   `json:"doc"`
 	Version string   `json:"version"`
@@ -25,6 +28,7 @@ type Ref struct {
 	Hash    string   `json:"hash"`
 	Quote   string   `json:"quote"`
 	Span    *RefSpan `json:"span,omitempty"`
+	URI     string   `json:"uri,omitempty"`
 }
 
 // RefSpan locates a Ref's quote in its block (Ref.CID) of the text whose

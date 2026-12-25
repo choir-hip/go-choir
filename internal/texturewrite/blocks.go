@@ -166,7 +166,7 @@ func nodeMarks(n texturedoc.Node) []string {
 // copies back unchanged.
 func tokenOf(n texturedoc.Node) Token {
 	if ref, ok := RefOf(n); ok && strings.TrimSpace(ref.Quote) != "" {
-		return Token{Kind: TokenCite, Handle: ref.Doc, Quote: ref.Quote}
+		return Token{Kind: TokenCite, Handle: PodcastLookupKey(ref.Doc, ref.URI), Quote: ref.Quote}
 	}
 	return Token{Kind: TokenRef, Handle: stringAttr(n, "source_entity_id")}
 }

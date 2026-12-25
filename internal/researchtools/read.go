@@ -142,6 +142,41 @@ func readPage(ctx context.Context, deps Dependencies, ownerID, computerID, targe
 			}, nil
 		}
 	}
+	if pref, ok := texturewrite.ParsePublishedPodcastRef(target); ok {
+		if reader, hasReader := deps.Captures.(PublishedPodcastReader); hasReader {
+			pod, _, rerr := reader.ReadPublishedPodcast(ctx, pref, podcastCitableCapMaxChars)
+			if rerr != nil {
+				return ReadResult{}, fmt.Errorf("read %s: %w", target, rerr)
+			}
+			if pod == nil || len(pod.Blocks) == 0 {
+				return ReadResult{}, fmt.Errorf("read %s: no transcript segments overlap that timestamp window", target)
+			}
+			blocks := make([]ReadBlock, 0, len(pod.Blocks))
+			for _, b := range pod.Blocks {
+				blocks = append(blocks, ReadBlock{ID: b.ID, Kind: b.Kind, Text: b.Text})
+			}
+			spanOrClipURL := firstNonEmptyText(strings.TrimSpace(pod.URL), pref.CanonicalURI())
+			captureID := pod.CanonicalID
+			if !pref.IsClip() {
+				// Transcript canonical IDs cannot be fetched standalone (unbounded);
+				// return the bounded span URI so downstream callers can re-read it.
+				captureID = spanOrClipURL
+			}
+			return ReadResult{
+				CaptureID:  captureID,
+				SourceKind: pod.SourceKind,
+				New:        false,
+				URL:        spanOrClipURL,
+				Title:      formatPodcastCaptureTitle(pod.Show, pod.EpisodeTitle),
+				MediaType:  "application/vnd.choir.podcast+json",
+				Extractor:  "corpus",
+				DocHash:    pod.VersionHash,
+				BlockCount: len(blocks),
+				Blocks:     blocks,
+				Truncated:  pod.Truncated,
+			}, nil
+		}
+	}
 	parsed, err := url.Parse(target)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return ReadResult{}, fmt.Errorf("read: %q is not an http(s) URL", target)

@@ -68,6 +68,11 @@ func (t *TextureCaptures) CaptureBlocks(ctx context.Context, ownerID, handle str
 			return t.readPublishedStory(ctx, reader, ref)
 		}
 	}
+	if pref, ok := texturewrite.ParsePublishedPodcastRef(handle); ok {
+		if reader, hasReader := t.sink.(PublishedPodcastReader); hasReader {
+			return t.readPublishedPodcast(ctx, reader, pref)
+		}
+	}
 	id := handle
 	if kind, _, _, err := objectgraph.ParseCanonicalID(handle); err != nil || kind != objectgraph.WebCaptureObjectKind {
 		found, err := t.newestCaptureOf(ctx, ownerID, handle)
@@ -123,6 +128,40 @@ func (t *TextureCaptures) readPublishedStory(ctx context.Context, reader Publish
 		}
 		from = res.NextBlock
 	}
+}
+
+func (t *TextureCaptures) readPublishedPodcast(ctx context.Context, reader PublishedPodcastReader, ref texturewrite.PublishedPodcastRef) (texturewrite.Capture, error) {
+	res, _, err := reader.ReadPublishedPodcast(ctx, ref, podcastCitableCapMaxChars)
+	if errors.Is(err, ErrCaptureNotFound) {
+		return texturewrite.Capture{}, texturewrite.ErrNotCaptured
+	}
+	if err != nil {
+		return texturewrite.Capture{}, err
+	}
+	if res == nil || len(res.Blocks) == 0 {
+		return texturewrite.Capture{}, texturewrite.ErrNotCaptured
+	}
+	blocks := make([]quotematch.Block, 0, len(res.Blocks))
+	for _, b := range res.Blocks {
+		blocks = append(blocks, quotematch.Block{ID: b.ID, Text: b.Text, Kind: b.Kind})
+	}
+	return texturewrite.Capture{
+		Doc:                 strings.TrimSpace(res.CanonicalID),
+		Version:             strings.TrimSpace(res.VersionHash),
+		URL:                 firstNonEmptyString(strings.TrimSpace(res.URL), ref.CanonicalURI()),
+		Title:               formatPodcastCaptureTitle(res.Show, res.EpisodeTitle),
+		Blocks:              blocks,
+		Truncated:           res.Truncated,
+		PodcastSourceKind:   strings.TrimSpace(res.SourceKind),
+		PodcastClipID:       strings.TrimSpace(res.ClipID),
+		PodcastEpisodeID:    strings.TrimSpace(res.EpisodeID),
+		PodcastShow:         strings.TrimSpace(res.Show),
+		PodcastEpisodeTitle: strings.TrimSpace(res.EpisodeTitle),
+		PodcastFeedURL:      strings.TrimSpace(res.FeedURL),
+		PodcastAudioURL:     strings.TrimSpace(res.AudioURL),
+		PodcastStartSec:     res.StartSec,
+		PodcastEndSec:       res.EndSec,
+	}, nil
 }
 
 // newestCaptureOf finds the newest block capture of a URL among the
