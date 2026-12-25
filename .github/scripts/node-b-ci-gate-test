@@ -20,6 +20,11 @@
 #     or one to eight lower-case user ids (an email, upper case, a stray
 #     comma, a ninth id), or requires it (the workflow sends it only when the
 #     owner set the secret).
+# 12. exactweb verb (C3 Phase 1): accepts only valid DEPLOY_COMMIT, FILE_COUNT
+#     (1..10000), TOTAL_BYTES (1..67108864), SHELL_SHA and ROUTES_SHA (64 hex);
+#     refuses unknown/missing/duplicate keys, oversized values, frozen hosts,
+#     symlinks, hard links, path traversal, wrong count/bytes/sha, missing
+#     wasm/plan/base href, concurrent locks, and never touches frontend-current.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -488,5 +493,128 @@ grep -Eq 'ciDeployKey|github-actions-deploy' <<<"$root_keys" && fail "root still
 # commit at or above step 3 can write the marker, so a lost floor refuses.
 grep -Fq 'github-actions-deploy' "$node_file" && fail "the CI key is written in nix/node-b.nix; it belongs in nix/choir-host.nix"
 grep -Fq 'ci-gate-floor-bootstrap' "$node_file" "$nix_file" && fail "step 3 keeps the floor bootstrap activation"
+
+# 12: exactweb verb (C3 Phase 1) — parser bounds, frozen refusal, and the
+# installer's own verification/swap contract without touching frontend-current.
+ew_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ew_routes="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+ew_ok="exactweb DEPLOY_COMMIT=$sha FILE_COUNT=4 TOTAL_BYTES=1234 SHELL_SHA=$ew_sha ROUTES_SHA=$ew_routes"
+accept "$ew_ok" "verb=exactweb
+repo=/opt/go-choir
+script=.github/scripts/node-b-ci-exactweb
+env=DEPLOY_COMMIT=$sha
+env=FILE_COUNT=4
+env=TOTAL_BYTES=1234
+env=SHELL_SHA=$ew_sha
+env=ROUTES_SHA=$ew_routes"
+# Keys in any order still produce fixed order.
+accept "exactweb ROUTES_SHA=$ew_routes SHELL_SHA=$ew_sha TOTAL_BYTES=1234 FILE_COUNT=4 DEPLOY_COMMIT=$sha" "verb=exactweb
+repo=/opt/go-choir
+script=.github/scripts/node-b-ci-exactweb
+env=DEPLOY_COMMIT=$sha
+env=FILE_COUNT=4
+env=TOTAL_BYTES=1234
+env=SHELL_SHA=$ew_sha
+env=ROUTES_SHA=$ew_routes"
+# Bad commits, counts, sizes, SHAs, extra/missing/duplicate keys.
+refuse "${ew_ok/DEPLOY_COMMIT=$sha/DEPLOY_COMMIT=main}"
+refuse "${ew_ok/FILE_COUNT=4/FILE_COUNT=0}"
+refuse "${ew_ok/FILE_COUNT=4/FILE_COUNT=10001}"
+refuse "${ew_ok/TOTAL_BYTES=1234/TOTAL_BYTES=0}"
+refuse "${ew_ok/TOTAL_BYTES=1234/TOTAL_BYTES=67108865}"
+refuse "${ew_ok/SHELL_SHA=$ew_sha/SHELL_SHA=${ew_sha:0:63}}"
+refuse "${ew_ok/ROUTES_SHA=$ew_routes/ROUTES_SHA=${ew_routes^^}}"
+refuse "$ew_ok EXTRA=1"
+refuse "${ew_ok/ ROUTES_SHA=$ew_routes/}"
+refuse "$ew_ok FILE_COUNT=5"
+# Frozen host refuses exactweb before doing anything.
+status=0; out=$("$gate" --test-frozen "$tmpf/frozen" "$ew_ok" 2>&1) || status=$?
+[ "$status" -eq 2 ] || fail "frozen exactweb: status $status (want 2)"
+case "$out" in *"$tmpf/frozen"*) ;; *) fail "frozen exactweb: refusal does not name the file ($out)" ;; esac
+# Installer refuses unsafe/tampered uploads and preserves frontend-current across swap.
+ew_prog="$root/.github/scripts/node-b-ci-exactweb"
+[ -x "$ew_prog" ] || fail "node-b-ci-exactweb is not executable"
+ew_tmp=$(mktemp -d)
+trap 'rm -rf "$tmpf" "$ew_tmp"' EXIT
+ew_root="$ew_tmp/www"
+mkdir -p "$ew_root/frontend-current"
+printf 'keep-frontend\n' >"$ew_root/frontend-current/index.html"
+ew_make_dist() {
+  local d="$1"
+  rm -rf "$d" && mkdir -p "$d/assets"
+  printf '<!doctype html><base href="/exact/"><title>s</title>\n' >"$d/shell.html"
+  printf '<!doctype html><base href="/exact/"><title>i</title>\n' >"$d/index.html"
+  printf '{"base":"/exact/","files":{"app":"assets/a.wasm"}}\n' >"$d/routes.json"
+  printf 'wasmdata' >"$d/assets/a.wasm"
+  printf 'plandata' >"$d/assets/a.plan"
+}
+ew_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1" | cut -d' ' -f1; else shasum -a 256 <"$1" | cut -d' ' -f1; fi
+}
+ew_run() {
+  local d="$1" fc="$2" tb="$3" ss="$4" rs="$5"
+  (cd "$d" && COPYFILE_DISABLE=1 tar -cf - .) | \
+    env DEPLOY_COMMIT="$sha" FILE_COUNT="$fc" TOTAL_BYTES="$tb" SHELL_SHA="$ss" ROUTES_SHA="$rs" \
+    "$ew_prog" --test-root "$ew_root"
+}
+ew_d1="$ew_tmp/d1"; ew_make_dist "$ew_d1"
+fc1=$(find "$ew_d1" -type f | wc -l | tr -d ' ')
+tb1=$(find "$ew_d1" -type f -exec cat {} + | wc -c | tr -d ' ')
+ss1=$(ew_sha256 "$ew_d1/shell.html")
+rs1=$(ew_sha256 "$ew_d1/routes.json")
+ew_out=$(ew_run "$ew_d1" "$fc1" "$tb1" "$ss1" "$rs1" 2>&1) || fail "exactweb valid install failed: $ew_out"
+grep -Fq "commit $sha" <<<"$ew_out" || fail "exactweb output lacked commit: $ew_out"
+grep -Fq "sha shell.html $ss1" <<<"$ew_out" || fail "exactweb output lacked shell sha: $ew_out"
+[ "$(cat "$ew_root/frontend-current/index.html")" = "keep-frontend" ] || fail "exactweb touched frontend-current"
+# Second install rotates exact-current to exact-previous.
+ew_d2="$ew_tmp/d2"; ew_make_dist "$ew_d2"
+printf '<!doctype html><base href="/exact/"><title>s2</title>\n' >"$ew_d2/shell.html"
+fc2=$(find "$ew_d2" -type f | wc -l | tr -d ' ')
+tb2=$(find "$ew_d2" -type f -exec cat {} + | wc -c | tr -d ' ')
+ss2=$(ew_sha256 "$ew_d2/shell.html")
+rs2=$(ew_sha256 "$ew_d2/routes.json")
+ew_run "$ew_d2" "$fc2" "$tb2" "$ss2" "$rs2" >/dev/null 2>&1 || fail "exactweb second install failed"
+[ "$(ew_sha256 "$ew_root/exact-current/shell.html")" = "$ss2" ] || fail "exact-current was not updated"
+[ "$(ew_sha256 "$ew_root/exact-previous/shell.html")" = "$ss1" ] || fail "exact-previous did not retain first build"
+# Refusals leave exact-current intact.
+ew_run "$ew_d1" "$fc1" "$tb1" "$ew_sha" "$rs1" >/dev/null 2>&1 && fail "exactweb accepted bad shell sha"
+ew_run "$ew_d1" "$fc1" "$tb1" "$ss1" "$ew_routes" >/dev/null 2>&1 && fail "exactweb accepted bad routes sha"
+ew_run "$ew_d1" "$((fc1 + 1))" "$tb1" "$ss1" "$rs1" >/dev/null 2>&1 && fail "exactweb accepted bad file count"
+ew_run "$ew_d1" "$fc1" "$((tb1 + 1))" "$ss1" "$rs1" >/dev/null 2>&1 && fail "exactweb accepted bad byte count"
+# Missing base href.
+ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
+printf '<!doctype html><title>local</title>\n' >"$ew_bad/shell.html"
+ew_run "$ew_bad" "$fc1" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$rs1" >/dev/null 2>&1 && fail "exactweb accepted missing base href"
+# Wrong routes.json base.
+ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
+printf '{"base":"/","files":{"app":"assets/a.wasm"}}\n' >"$ew_bad/routes.json"
+ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted wrong routes.json base"
+# Missing .wasm.
+ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"; rm -f "$ew_bad/assets/a.wasm"
+ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted missing wasm"
+# Symlink refused.
+ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"; ln -s /etc/passwd "$ew_bad/leak"
+ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted symlink"
+# Hard link refused.
+ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"; ln "$ew_bad/shell.html" "$ew_bad/dup.html"
+ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted hard link"
+# Path traversal refused.
+python3 - "$ew_tmp/trav.tar" <<'PY'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w", format=tarfile.GNU_FORMAT) as t:
+    d = b"bad"
+    i = tarfile.TarInfo("../escape")
+    i.size = len(d)
+    t.addfile(i, io.BytesIO(d))
+PY
+env DEPLOY_COMMIT="$sha" FILE_COUNT=1 TOTAL_BYTES=3 SHELL_SHA="$ew_sha" ROUTES_SHA="$ew_routes" \
+  "$ew_prog" --test-root "$ew_root" <"$ew_tmp/trav.tar" >/dev/null 2>&1 && fail "exactweb accepted path traversal"
+# Lock refusal.
+mkdir "$ew_root/.exact-lock"
+ew_run "$ew_d1" "$fc1" "$tb1" "$ss1" "$rs1" >/dev/null 2>&1 && { rmdir "$ew_root/.exact-lock"; fail "exactweb ignored .exact-lock"; }
+rmdir "$ew_root/.exact-lock"
+# Previous refusals left exact-current and frontend-current untouched.
+[ "$(ew_sha256 "$ew_root/exact-current/shell.html")" = "$ss2" ] || fail "refused exactweb changed exact-current"
+[ "$(cat "$ew_root/frontend-current/index.html")" = "keep-frontend" ] || fail "refused exactweb changed frontend-current"
 
 echo "node-b-ci-gate tests passed"

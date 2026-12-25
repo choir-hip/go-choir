@@ -15,6 +15,10 @@
 #            and, optionally, PLATFORM_OPERATOR_USERS=<none | 1 to 8
 #            lower-case user ids, comma-separated>: the accounts that hold
 #            the platform operator role (docs/design/platform-operator-account-2026-11-06.md)
+#   exactweb DEPLOY_COMMIT=<sha> FILE_COUNT=<1..10000> TOTAL_BYTES=<1..67108864>
+#            SHELL_SHA=<64-hex> ROUTES_SHA=<64-hex>
+#            streams the plain tar build on stdin to .github/scripts/node-b-ci-exactweb
+#            (never advances the floor, never touches frontend-current or services)
 #
 # For prebuild and deploy the gate fetches main and the commit, refuses a
 # commit that is not an ancestor of origin/main (GitHub serves fork pull
@@ -124,6 +128,10 @@ deploy_keys=(DEPLOY_COMMIT DEPLOY_RUN_ID DEPLOY_RUN_ATTEMPT DEPLOY_HOST DEPLOY_F
   DEPLOY_VMCTL_RESTART DEPLOY_ACTIVE_VM_REFRESH REFRESH_ACTIVE_COMPUTERS DEPLOY_HOST_OS HOST_SERVICES)
 # Optional deploy keys: absent, the program leaves what they set as it is.
 deploy_optional_keys=(PLATFORM_OPERATOR_USERS)
+exactweb_keys=(DEPLOY_COMMIT FILE_COUNT TOTAL_BYTES SHELL_SHA ROUTES_SHA)
+exactweb_max_files=10000
+exactweb_max_bytes=67108864
+exactweb_max_stream=104857600
 uuid_re='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 
 value_ok() {
@@ -132,6 +140,9 @@ value_ok() {
   case "$key" in
     DEPLOY_COMMIT) [[ "$value" =~ ^[0-9a-f]{40}$ ]] ;;
     DEPLOY_RUN_ID | DEPLOY_RUN_ATTEMPT) [[ "$value" =~ ^[1-9][0-9]{0,19}$ ]] ;;
+    FILE_COUNT) [[ "$value" =~ ^[1-9][0-9]{0,4}$ ]] && ((value <= exactweb_max_files)) ;;
+    TOTAL_BYTES) [[ "$value" =~ ^[1-9][0-9]{0,7}$ ]] && ((value <= exactweb_max_bytes)) ;;
+    SHELL_SHA | ROUTES_SHA) [[ "$value" =~ ^[0-9a-f]{64}$ ]] ;;
     HOST_SERVICES) [[ "$value" =~ ^([a-z][a-z0-9-]{0,39}(,[a-z][a-z0-9-]{0,39}){0,31})?$ ]] ;;
     PLATFORM_OPERATOR_USERS) [[ "$value" =~ ^(none|${uuid_re}(,${uuid_re}){0,7})$ ]] ;;
     *) [[ "$value" == true || "$value" == false ]] ;;
@@ -170,6 +181,10 @@ parse() {
       repo=/opt/go-choir
       keys=("${deploy_keys[@]}")
       optional=("${deploy_optional_keys[@]}")
+      ;;
+    exactweb)
+      repo=/opt/go-choir
+      keys=("${exactweb_keys[@]}")
       ;;
     *) refuse "unknown verb" ;;
   esac
@@ -211,11 +226,11 @@ print_plan() {
   done
 }
 
-commit_from_env() {
-  local entry
+env_val() {
+  local want="$1" entry
   for entry in "${env[@]}"; do
     case "$entry" in
-      DEPLOY_COMMIT=*) printf '%s\n' "${entry#DEPLOY_COMMIT=}" ;;
+      "${want}"=*) printf '%s\n' "${entry#${want}=}" ;;
     esac
   done
 }
@@ -316,14 +331,16 @@ run() {
   fi
   [ "$(id -u)" -eq 0 ] || refuse "the gate runs as root (through sudo)"
   local commit
-  commit=$(commit_from_env)
+  commit=$(env_val DEPLOY_COMMIT)
 
   # A deploy holds the lock from before its first git command through its
   # run: the floor check (F1), and the clone and fetch of /opt/go-choir,
   # which a running deploy's program resets and cleans under the lock
   # (bunch 33). Prebuild only checks: it never activates and never moves
-  # the floor.
+  # the floor. exactweb also shares /opt/go-choir and takes the same lock
+  # so it never races a deploy's git reset or clean (and never moves the floor).
   [ "$verb" = deploy ] && lock_gate
+  [ "$verb" = exactweb ] && lock_gate
 
   export HOME=/root
   # The clone and the fetch do not inherit the lock fd: an automatic gc or
@@ -342,28 +359,47 @@ run() {
   fi
   checked_floor=
   check_floor "$repo" "$commit"
-  if [ "$verb" = deploy ]; then
+  if [ "$verb" = deploy ] || [ "$verb" = exactweb ]; then
     epoch_gate "$repo" "$(deployed_base "$repo" "$checked_floor")" "$commit" "$(epoch_mode)"
   fi
 
-  local program
+  local program stream_file=""
   program=$(mktemp /run/go-choir-ci-gate.XXXXXX)
-  trap 'rm -f "$program"' EXIT
+  trap 'rm -f "$program" ${stream_file:+"$stream_file"}' EXIT
   git -C "$repo" show "${commit}:${script}" >"$program" ||
     refuse "commit ${commit} has no ${script}"
   [ "$verb" = deploy ] && advance_floor "$repo" "$commit" "$checked_floor"
 
   echo "node-b-ci-gate: ${verb} ${commit} as root from ${script}" >&2
   # A clean root environment, as a NixOS root login would have it, plus the
-  # typed values. The program runs from its file with stdin closed, so no
-  # command in it can read its later lines; the child does not inherit the
-  # lock fd, so nothing it leaves running can hold the lock.
+  # typed values. deploy/prebuild run with stdin closed; exactweb receives a
+  # strictly bounded copy of stdin (never more than its manifest plus slack,
+  # capped at 100 MiB). The child does not inherit the lock fd, so nothing it
+  # leaves running can hold the lock.
   local status=0
-  env -i HOME=/root USER=root LOGNAME=root SHELL=/run/current-system/sw/bin/bash \
-    PATH=/run/wrappers/bin:/run/current-system/sw/bin "${env[@]}" \
-    /run/current-system/sw/bin/bash -c \
-    'if [ -r /etc/set-environment ]; then . /etc/set-environment; fi; exec /run/current-system/sw/bin/bash "$1"' \
-    node-b-ci-program "$program" <"/dev/null" 9>&- || status=$?
+  if [ "$verb" = exactweb ]; then
+    local fc tb max_stream got_bytes
+    fc=$(env_val FILE_COUNT)
+    tb=$(env_val TOTAL_BYTES)
+    max_stream=$((tb + fc * 1024 + 1048576))
+    ((max_stream > exactweb_max_stream)) && max_stream=$exactweb_max_stream
+    stream_file=$(mktemp /run/go-choir-ci-exactweb.XXXXXX)
+    head -c "$((max_stream + 1))" >"$stream_file" 9>&- || refuse "could not read exactweb upload"
+    got_bytes=$(wc -c <"$stream_file" | tr -d ' ')
+    ((got_bytes > 0)) || refuse "exactweb upload is empty"
+    ((got_bytes <= max_stream)) || refuse "exactweb upload exceeds bound (${max_stream} bytes)"
+    env -i HOME=/root USER=root LOGNAME=root SHELL=/run/current-system/sw/bin/bash \
+      PATH=/run/wrappers/bin:/run/current-system/sw/bin "${env[@]}" \
+      /run/current-system/sw/bin/bash -c \
+      'if [ -r /etc/set-environment ]; then . /etc/set-environment; fi; exec /run/current-system/sw/bin/bash "$1"' \
+      node-b-ci-program "$program" <"$stream_file" 9>&- || status=$?
+  else
+    env -i HOME=/root USER=root LOGNAME=root SHELL=/run/current-system/sw/bin/bash \
+      PATH=/run/wrappers/bin:/run/current-system/sw/bin "${env[@]}" \
+      /run/current-system/sw/bin/bash -c \
+      'if [ -r /etc/set-environment ]; then . /etc/set-environment; fi; exec /run/current-system/sw/bin/bash "$1"' \
+      node-b-ci-program "$program" <"/dev/null" 9>&- || status=$?
+  fi
   exit "$status"
 }
 

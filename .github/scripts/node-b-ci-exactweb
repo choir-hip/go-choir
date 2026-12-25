@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# Installs a CI-built Exact Web site into /var/www/go-choir/exact-current on Node B.
+# Run as root by scripts/node-b-ci-gate (`exactweb` verb), read from DEPLOY_COMMIT,
+# with the plain tar of the build on stdin and only the gate's typed values in the
+# environment:
+#   DEPLOY_COMMIT  40-hex commit (ancestor of origin/main)
+#   FILE_COUNT     1..10000 regular files
+#   TOTAL_BYTES    1..67108864 total bytes across those files
+#   SHELL_SHA      64-hex SHA-256 of shell.html
+#   ROUTES_SHA     64-hex SHA-256 of routes.json
+#
+# Compatible with scripts/deploy-exact-web: takes the same .exact-lock, writes only
+# exact-current, exact-previous, and .exact-* staging names, and never touches
+# frontend-current or restarts any service. Rollback is `scripts/deploy-exact-web --rollback`.
+#
+# Test mode (never as root):
+#   .github/scripts/node-b-ci-exactweb --test-root <dir>
+set -euo pipefail
+umask 022
+
+die() {
+  echo "node-b-ci-exactweb: refused: $*" >&2
+  exit 1
+}
+
+sha() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum <"$1" | cut -d' ' -f1
+  else
+    shasum -a 256 <"$1" | cut -d' ' -f1
+  fi
+}
+
+regular() { [ -f "$1" ] && [ ! -L "$1" ]; }
+
+root=/var/www/go-choir
+if [ "${1:-}" = "--test-root" ]; then
+  [ "$(id -u)" -ne 0 ] || die "--test-root never runs as root"
+  [ "$#" -eq 2 ] || die "usage: node-b-ci-exactweb --test-root <dir>"
+  [ -n "$2" ] || die "--test-root requires a directory"
+  root="$2"
+elif [ "$#" -ne 0 ]; then
+  die "unexpected arguments"
+fi
+
+# Defense in depth: re-validate every typed value even though the gate already did.
+[[ "${DEPLOY_COMMIT:-}" =~ ^[0-9a-f]{40}$ ]] || die "invalid DEPLOY_COMMIT"
+[[ "${FILE_COUNT:-}" =~ ^[1-9][0-9]{0,4}$ ]] && ((FILE_COUNT <= 10000)) || die "invalid FILE_COUNT"
+[[ "${TOTAL_BYTES:-}" =~ ^[1-9][0-9]{0,7}$ ]] && ((TOTAL_BYTES <= 67108864)) || die "invalid TOTAL_BYTES"
+[[ "${SHELL_SHA:-}" =~ ^[0-9a-f]{64}$ ]] || die "invalid SHELL_SHA"
+[[ "${ROUTES_SHA:-}" =~ ^[0-9a-f]{64}$ ]] || die "invalid ROUTES_SHA"
+
+# Refuse a tar stream larger than the manifest could honestly produce (headers + slack, capped at 100 MiB).
+max_stream=$((TOTAL_BYTES + FILE_COUNT * 1024 + 1048576))
+if ((max_stream > 104857600)); then
+  max_stream=104857600
+fi
+
+current="$root/exact-current"
+previous="$root/exact-previous"
+id="ci-$$-$(date +%s)"
+next="$root/.exact-next.$id"
+lock="$root/.exact-lock"
+tarball="$root/.exact-upload.$id.tar"
+
+mkdir -p "$root"
+mkdir "$lock" 2>/dev/null || die "$lock exists: another deploy is running"
+moved=""
+cleanup() {
+  if [ -n "$moved" ] && [ ! -e "$current" ] && [ -d "$moved" ]; then
+    mv "$moved" "$current" || true
+  fi
+  rm -rf "$next" "$tarball"
+  rmdir "$lock" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+
+head -c "$((max_stream + 1))" >"$tarball" || die "could not read upload"
+stream_bytes=$(wc -c <"$tarball" | tr -d ' ')
+((stream_bytes > 0)) || die "empty upload"
+((stream_bytes <= max_stream)) || die "upload stream exceeds bound (${max_stream} bytes)"
+
+mkdir "$next"
+# Reject tar entries with absolute paths, parent traversal, links, or special files before extracting.
+listing=$(tar -tvf "$tarball" 2>/dev/null) || die "upload is not a readable tar archive"
+while IFS= read -r entry; do
+  [ -n "$entry" ] || continue
+  typechar="${entry:0:1}"
+  case "$typechar" in
+    d | -) ;;
+    *) die "upload holds a link or special entry" ;;
+  esac
+done <<<"$listing"
+names=$(tar -tf "$tarball" 2>/dev/null) || die "upload listing failed"
+while IFS= read -r name; do
+  [ -n "$name" ] || continue
+  case "$name" in
+    /* | .. | ../* | */../* | */..) die "upload holds an unsafe path: $name" ;;
+  esac
+done <<<"$names"
+
+tar -xf "$tarball" --no-same-owner --no-same-permissions -C "$next" || die "the upload did not unpack"
+rm -f "$tarball"
+
+for f in shell.html index.html routes.json; do
+  regular "$next/$f" || die "the upload has no $f"
+done
+[ -z "$(find "$next" ! -type f ! -type d)" ] || die "the upload holds a link or special file"
+[ -z "$(find "$next" -type f -links +1)" ] || die "the upload holds a hard link"
+
+got_count=$(find "$next" -type f | wc -l | tr -d ' ')
+[ "$got_count" = "$FILE_COUNT" ] || die "file count mismatch: got ${got_count}, want ${FILE_COUNT}"
+
+got_bytes=$(find "$next" -type f -exec cat {} + | wc -c | tr -d ' ')
+[ "$got_bytes" = "$TOTAL_BYTES" ] || die "total byte mismatch: got ${got_bytes}, want ${TOTAL_BYTES}"
+
+grep -Fq '<base href="/exact/">' "$next/shell.html" || die "shell.html does not have base /exact/"
+grep -Fq '<base href="/exact/">' "$next/index.html" || die "index.html does not have base /exact/"
+
+command -v jq >/dev/null 2>&1 || die "jq is required to validate routes.json"
+jq -e '.base == "/exact/" and (.files | type == "object" and length > 0)' "$next/routes.json" >/dev/null ||
+  die "routes.json is invalid or has wrong base"
+
+[ "$(sha "$next/shell.html")" = "$SHELL_SHA" ] || die "shell.html sha256 mismatch"
+[ "$(sha "$next/routes.json")" = "$ROUTES_SHA" ] || die "routes.json sha256 mismatch"
+
+[ -n "$(find "$next" -type f -name '*.wasm' | head -n 1)" ] || die "the upload has no .wasm file"
+[ -n "$(find "$next" -type f -name '*.plan' | head -n 1)" ] || die "the upload has no .plan file"
+
+find "$next" -type d -exec chmod 0755 {} +
+find "$next" -type f -exec chmod 0644 {} +
+
+rm -rf "$previous"
+if [ -e "$current" ]; then
+  moved="$previous"
+  mv "$current" "$previous"
+fi
+mv "$next" "$current"
+moved=""
+
+echo "commit ${DEPLOY_COMMIT}"
+for f in index.html shell.html; do
+  if regular "$current/$f"; then echo "sha $f $(sha "$current/$f")"; fi
+done
+for ext in wasm plan; do
+  f=$(cd "$current" && find . -type f -name "*.$ext" | LC_ALL=C sort | head -n 1)
+  if [ -n "$f" ]; then echo "$ext ${f#./}"; fi
+done
