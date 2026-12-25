@@ -710,12 +710,12 @@ class WebDeckImpl implements WebDeck {
       if (!this.heardOf(cur)) {
         if (this.recoverAutoVoice(cur)) return;
         this.endCurrent('failed', { rendered: false, reason: 'The voice made no sound.' }, running);
-        if (!running && this.held.length > 0) this.why = heldWhy;
+        if (!running) this.why = heldWhy;
         return;
       }
       this.markSounding(cur);
       this.endCurrent('finished', { rendered: true, seconds: cur.duration }, running);
-      if (!running && this.held.length > 0) this.why = heldWhy;
+      if (!running) this.why = heldWhy;
       return;
     }
     if (this.recoverAutoVoice(cur)) return;
@@ -725,7 +725,7 @@ class WebDeckImpl implements WebDeck {
       seconds: this.elapsedOf(cur),
       reason: message || (outcome === 'unavailable' ? 'the voice is not available here' : 'the voice failed'),
     }, running);
-    if (!running && this.held.length > 0) this.why = heldWhy;
+    if (!running) this.why = heldWhy;
   }
 
   private startAudio(cur: Current): void {

@@ -59,7 +59,9 @@ in one default or pinned voice.
 Proof: `bun test voice-choice.test.ts voice-demo.test.ts deck-web.test.ts
 deck-web-audible.test.ts telemetry.test.ts settings.test.ts account.test.ts
 mesm-tts.test.ts desk-listen.test.ts` in `mobile/AutoradioLab` at this HEAD:
-281 pass, 0 fail, 2287 expect() calls, Ran 281 tests across 10 files.
+283 pass, 0 fail, 2315 expect() calls, Ran 283 tests across 10 files;
+`bun test radio-runtime.test.ts radio.test.ts`: 111 pass, 0 fail, 827
+expect() calls, Ran 111 tests across 2 files.
 Review-fix tests cover rotated-voice fallback (B1), stable per-item voice
 (R1), superseded fetch abort + loader shared/runtime reuse (R2), data-saver/2g
 Heart budget (R3), play-then-enqueue prefetch dedupe (R4), first-sound-onset

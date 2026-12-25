@@ -30,6 +30,8 @@ import { currentVoiceId, forgetVoiceChoice, saveVoiceChoice, wipeVoiceChoice } f
 import { forgetWebSpeed, saveWebSpeed } from './web-speed.ts';
 import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, resetSharedWebAudioForTest, type MesmOutcome, type MesmReport } from './mesm-tts.ts';
 import { radioMove, resetRadio } from './radio-bridge.ts';
+import { RadioRuntime } from './radio-runtime.ts';
+import type { Entry } from './runsheet-model.ts';
 import { resetTelemetryForTest, voiceRotationStats } from './telemetry.ts';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -1207,6 +1209,93 @@ describe('W11 review fixes', () => {
     const resumed = await deck.state();
     expect(resumed.item).toBe('c');
     expect(calls).toEqual(['heart', 'miles', 'heart', 'maeve']);
+  });
+
+  test('paused failure and audible ended with nothing held keep paused_listener on the deck (B1/R1)', async () => {
+    for (const mode of ['error', 'ended'] as const) {
+      resetTelemetryForTest();
+      let heard = false, samples = 0;
+      let finish: ((o: MesmOutcome) => void) | undefined;
+      let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
+      const player: SpeechPlayer = {
+        play() {
+          heard = mode === 'ended'; samples = mode === 'ended' ? 1 : 0;
+          report = { ...report, availability: 'ready', playback: mode === 'ended' ? 'playing' : 'loading', message: '' };
+          return new Promise<MesmOutcome>((r) => { finish = r; });
+        },
+        pause() { report = { ...report, playback: 'paused' }; },
+        resume() { report = { ...report, playback: 'playing' }; },
+        stop() { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
+        setSpeed() {},
+        report: () => report,
+        progress: () => ({ heard, samples, at: heard ? 0.5 : 0 }),
+      };
+      const deck = createWebDeck({ player, now: () => 0, prefetch: () => undefined });
+      await deck.play(seg('a', 'opening'));
+      expect((await deck.state()).held).toEqual([]);
+      expect((await deck.act('pause')).why).toBe('paused_listener');
+      const f = finish; finish = undefined; f?.(mode);
+      await tick(); await tick();
+      const st = await deck.state();
+      expect(st.why).toBe('paused_listener');
+      expect(st.item).toBe('');
+    }
+  });
+
+  test('RadioRuntime with nothing held stays silent when paused speech fails or ends, then Play starts the queued page (B1/R1)', async () => {
+    for (const mode of ['error', 'ended'] as const) {
+      resetTelemetryForTest();
+      const calls: string[] = [];
+      let heard = false, samples = 0;
+      let finish: ((o: MesmOutcome) => void) | undefined;
+      let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
+      const player: SpeechPlayer = {
+        play(text, voice) {
+          calls.push(`${voice}:${text.slice(0, 14)}`);
+          const isAudible = mode === 'ended' && calls.length === 1;
+          heard = isAudible; samples = isAudible ? 1 : 0;
+          report = { ...report, availability: 'ready', playback: isAudible ? 'playing' : 'loading', message: '' };
+          return new Promise<MesmOutcome>((r) => { finish = r; });
+        },
+        pause() { report = { ...report, playback: 'paused' }; },
+        resume() { report = { ...report, playback: 'playing' }; },
+        stop() { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
+        setSpeed() {},
+        report: () => report,
+        progress: () => ({ heard, samples, at: heard ? 0.5 : 0 }),
+      };
+      const deck = createWebDeck({ player, now: () => 0, prefetch: () => undefined });
+      let file = '';
+      const rt = new RadioRuntime({
+        deck,
+        storage: { read: async () => file, write: async (t) => { file = t; }, remove: async () => { file = ''; } },
+        resolvers: { webPage: async () => ({ title: 'T b', paragraphs: ['Fetched page words for b.'] }) },
+        now: () => new Date('2023-11-14T22:00:00Z'),
+      });
+      const storyA: Entry = { id: 'a', kind: 'story', placed_by: 'listener', state: 'ahead', title: 'T a', text: 'Words of a, said aloud.', est_seconds: 10, revision: 0 };
+      const pageB: Entry = { id: 'b', kind: 'page', placed_by: 'listener', state: 'ahead', title: 'T b', text: '', est_seconds: 10, revision: 0, source: { ref: 'url:https://example.test/b', label: 'b', url: 'https://example.test/b' } };
+      rt.play(storyA);
+      rt.queue(pageB);
+      await rt.pump();
+      await tick(); await tick();
+      await rt.pump();
+      expect((await deck.state()).held).toEqual([]);
+      expect(rt.store.ahead().map((e) => e.id)).toEqual(['b']);
+      expect(await rt.toggle()).toBe('paused');
+      const f = finish; finish = undefined; f?.(mode);
+      await tick(); await tick();
+      await rt.pump(); await rt.pump();
+      const paused = await deck.state();
+      expect(paused.why).toBe('paused_listener');
+      expect(paused.item).toBe('');
+      expect(rt.store.onAir()).toBeUndefined();
+      expect(calls.length).toBe(1);
+      expect(await rt.toggle()).toBe('started');
+      await rt.pump();
+      await tick(); await tick();
+      expect(rt.store.onAir()?.id).toBe('b');
+      expect(calls.length).toBe(2);
+    }
   });
 
   test('N2 a transient Heart failure never removes Heart from the session cast', async () => {
