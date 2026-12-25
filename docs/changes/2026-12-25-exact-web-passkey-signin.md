@@ -26,7 +26,8 @@ cancelled or superseded finish whose cookie arrives later is still logged out
 even when Exact drops the old continuation (`WATCH_MS` tightened from 30 s to
 16 s, `CEREMONY_TIMEOUT_MS + 1 s`); `finally { watch.answered(); }` plus
 closing the watch when a cancelled finish's late session read finds no session
-so a thrown/cancelled finish cannot block the next sign-in for 30 s;
+so a thrown/cancelled finish cannot block the next sign-in until `WATCH_MS`
+(16 s; previously 30 s);
 `WebRefused.unsent` keeping a deletion-cancel `offer` across pre-send refusals
 (and explicitly refusing `already` signed in during `signInCancelDeletion`); and
 checking `before.email` on `mode === 'signin'` so trying to sign in as a
@@ -46,7 +47,8 @@ hit hardcoded `ORIGIN` on non-443 local builds, fired duplicate boot
 waiting WebAuthn prompt, and had the cancel-cleanup/watch/offer/email-mismatch
 and proof portability gaps caught in Seat 1 review.
 
-Proof: built and proved locally; **not proved on staging**. The prior full
+Proof: built and proved locally; **not proved on staging**. Seat 1 RED
+re-review (DeepSeek) passed `0dfdb2035`. The prior full
 166-file `bun test` ran 3,422 pass / 1 fail (3,423 tests, 538.78s), where the
 sole failure was `origin.test.ts` `O4` before moving `apiOrigin()` onto
 `WebSignIn.origin` and restoring `app.ts:178` to literal `ORIGIN`. After the
