@@ -1,8 +1,8 @@
 {
  "schemaVersion": "choir.desk.snapshot.v0",
  "meta": {
-  "generatedAt": "2026-12-22T09:00:44Z",
-  "repoHead": "4bb3d9ca5",
+  "generatedAt": "2026-12-25T07:38:32Z",
+  "repoHead": "cac9ac0ed",
   "deploySha": "",
   "paperSha": "",
   "appStoreVersion": "1.1",
@@ -10,12 +10,12 @@
  },
  "paper": {
   "measured": true,
-  "healthStatus": "broken",
+  "healthStatus": "ok",
   "httpStatus": -1,
   "oomKills": -1,
   "rssGiB": -1,
   "memAvailGiB": -1,
-  "newestStoryMin": 0.9,
+  "newestStoryMin": 2.0,
   "readPoolWaitMs": -1,
   "openAlerts": [],
   "reasons": [],
@@ -47,7 +47,7 @@
   ]
  },
  "campaign": {
-  "focus": "One-System Platform Consolidation & P0 Paper Stability Sprint (origin/main at b427430de)",
+  "focus": "Score the disk claim after K23-A and K23-B2; owner check of Exact Web; measure desk learning against useful publication throughput.",
   "stations": [
    {
     "id": "K9",
@@ -297,73 +297,73 @@
    }
   ],
   "calibration": {
-   "settledCount": 134,
-   "openCount": 40,
-   "meanBrier": 0.2328,
+   "settledCount": 164,
+   "openCount": 66,
+   "meanBrier": 0.2392,
    "recentClaims": [
     {
-     "id": "20261222T0732Z-k22-test-efficacy-3slice-catches-6-escapes-and-cuts-ci-wall-time",
-     "p": 0.72,
-     "status": "open",
-     "outcome": "",
-     "brier": -1,
-     "summary": "Executing K22 (TE1–TE3: six executable production invariants, template-DB cloning + virtual clocks + t.Parallel(), and kill-preserving test consolidation) will: 1. Reproduce and catch all six December 2026 production es…"
-    },
-    {
-     "id": "20261222T0721Z-p0-sqlite-health-read-pool-and-pk-redrive-clears-store-stalled",
-     "p": 0.78,
-     "status": "open",
-     "outcome": "",
-     "brier": -1,
-     "summary": "After deploying p0-sqlite-health-read-pool-and-pk-redrive (moving /health's three SQLite probes and read-only store queries off s.db onto s.readDB, adding partial index idx_texture_mutations_pending, and rewriting SQLit…"
-    },
-    {
-     "id": "20261222T0608Z-train-slice1b-slice2-clears-snapshot-timeouts-and-raises-recall",
-     "p": 0.7,
-     "status": "settled",
-     "outcome": "true",
-     "brier": 0.09,
-     "summary": "Deploying train-slice1b-slice2 (a8a9dd8f1: detached 90s write-through SnapshotCache + idle surprise-routing skip + event_layer strict Law L9, unmapped peer lead recall, shadow-router logging, and 1-batch wm_bundle egres…"
-    },
-    {
-     "id": "20261222T0448Z-paper-trajectory-run-and-story-index-cache-clears-stall",
-     "p": 0.85,
-     "status": "settled",
-     "outcome": "false",
-     "brier": 0.7225,
-     "summary": "Landing the textureowner trajectory-index run lookup (no ListLifecycleRunsByChannel full choir.run scans in wake paths) and the generation-invalidated story-index cache/singleflight makes scripts/check-live-paper-health…"
-    },
-    {
-     "id": "20261222T0339Z-paper-zero-rescan-clears-store-stalled",
-     "p": 0.85,
-     "status": "settled",
-     "outcome": "false",
-     "brier": 0.7225,
-     "summary": "Deploying train-p0-health-zero-rescan-w6a (PromoteEmergentBeatWithSnapshot, Store.GetEntity, dedup-before-materialize, default SQLite WAL readConns=12, and P0 paper health checks) makes scripts/check-live-paper-health e…"
-    },
-    {
-     "id": "20261222T0135Z-paper-oom-rescue-and-publish-recovery",
+     "id": "20261225T0740Z-choir-desk-public-live-health",
      "p": 0.9,
-     "status": "settled",
-     "outcome": "false",
-     "brier": 0.81,
-     "summary": "Deploying the Paper VM rescue train (streaming worldmachine.detectEmergentBeatsIndexed, read-pool/singleflighted SnapshotCache + serialized ReadObjectSnapshotFiltered, indexed RetireTelemetry jump without skip cap, acto…"
+     "status": "open",
+     "outcome": "",
+     "brier": -1,
+     "summary": "Coarse public Choir Desk telemetry (GET/HEAD /api/desk/choir/public-telemetry) and the stale-snapshot guard land host-only with zero Paper VM restart, serve coarse live paper health to signed-out /exact/ callers with ze…"
     },
     {
-     "id": "20261221T1738Z-k21-free-tier-onboarding-no-cloud-vm",
+     "id": "20261225T0538Z-podcast-guest-rlm-lands-healthy",
+     "p": 0.85,
+     "status": "open",
+     "outcome": "",
+     "brier": -1,
+     "summary": "Wave V-Guest-3 (lane/podcast-guest-rlm, corpus-native featured podcast clip and bounded transcript span read/cite handles, deskprotocol 26.2.0) passes attempt-1 CI, deploys to staging and refreshes the Paper VM cleanly,…"
+    },
+    {
+     "id": "20261225T0452Z-block-transclusion-v3-lands-healthy",
+     "p": 0.85,
+     "status": "open",
+     "outcome": "",
+     "brier": -1,
+     "summary": "Stage 2 BlockTransclusion (lane/block-transclusion-v3, choir.texture_doc.v2 lock 3.0.0, Go + web reader + Exact reader) passes attempt-1 CI, deploys to staging and refreshes the Paper VM cleanly, and passes check-live-p…"
+    },
+    {
+     "id": "20261225T0317Z-small-neighbour-lookups-answer-in-time",
+     "p": 0.8,
+     "status": "open",
+     "outcome": "",
+     "brier": -1,
+     "summary": "Neighbour lookups that name at most four captures no longer run out of time. Baseline, 24 hours to 2026-12-25 03:16Z: the 57 of them that used the index or ended partial took a mean of 4.4 s, and 8 of the 57 were partia…"
+    },
+    {
+     "id": "20261225T0315Z-podcast-citable-sources-host-only-lands-zero-restart",
+     "p": 0.85,
+     "status": "open",
+     "outcome": "",
+     "brier": -1,
+     "summary": "Wave V-Host-2a (lane/podcast-citable-sources) lands cleanly on origin/main after c7d3da757, passes staging deploy and check-live-paper-health with zero Paper VM restart (zero touched files in nix/guest-floor-paths.txt),…"
+    },
+    {
+     "id": "20261225T0310Z-paper-story-open-and-frame-cpu-drop",
      "p": 0.75,
      "status": "open",
      "outcome": "",
      "brier": -1,
-     "summary": "Autoradio 1.4 delivers a unified Free Tier and Onboarding flow (K21) where free accounts provision zero cloud Firecracker VMs on Node B, device-aware model selection configures on-device voice and local <2B models durin…"
+     "summary": "Story opens no longer list every story row, unchanged Texture turns no longer rebuild the frame's world-model and capture-trust context, and search term counts no longer keep a map per head. Baseline: the 30 s CPU profi…"
     },
     {
-     "id": "20261221T0630Z-image-corpus-gpt6-luna-live",
-     "p": 0.9,
-     "status": "settled",
-     "outcome": "true",
-     "brier": 0.01,
-     "summary": "After deploying the multi-provider image pool configured to chatgpt/gpt-6-luna (medium) and the corpusd publish-draft coordination and carryover fix, Node B generates and stores real ready images in image_corpus_items a…"
+     "id": "20261225T0306Z-ingest-leaves-the-paper-profile",
+     "p": 0.55,
+     "status": "open",
+     "outcome": "",
+     "brier": -1,
+     "summary": "In a 30 s CPU profile of the live Paper taken after the deploy, while captures are arriving, agentcore.runWMCaptureIngestBatch is below 15% of samples (38% at 2026-12-25 02:35Z). The batch sizes on the live Paper are no…"
+    },
+    {
+     "id": "20261225T0252Z-story-vector-search-finds-stories",
+     "p": 0.85,
+     "status": "open",
+     "outcome": "",
+     "brier": -1,
+     "summary": "Story vector search answers inside its deadline. Baseline: 40 lines from 00:30Z to 02:20Z had a mean of 3,139 ms, and every one read had rows=0. Test: over the first 40 such lines that are not err=context_canceled, star…"
     }
    ]
   }
@@ -461,39 +461,39 @@
   ],
   "deletions": [
    {
-    "path": "internal/agentcore/intake_labels.go",
+    "path": "intake_labels.go",
     "replacement": "event_layer.go",
-    "status": "still in tree"
+    "status": "deleted"
    },
    {
-    "path": "internal/agentcore/intake_job.go",
+    "path": "intake_job.go",
     "replacement": "capture_router.go",
-    "status": "still in tree"
+    "status": "deleted"
    },
    {
-    "path": "internal/agentcore/intake_shadow.go",
+    "path": "intake_shadow.go",
     "replacement": "capture_router.go",
-    "status": "still in tree"
+    "status": "deleted"
    },
    {
-    "path": "internal/agentcore/intake_overrides.go",
+    "path": "intake_overrides.go",
     "replacement": "capture_router.go",
-    "status": "still in tree"
+    "status": "deleted"
    },
    {
-    "path": "internal/agentcore/arrival_task.go",
+    "path": "arrival_task.go",
     "replacement": "capture_ready.go",
-    "status": "still in tree"
+    "status": "deleted"
    },
    {
-    "path": "internal/agentcore/management_opening_page.go",
+    "path": "management_opening_page.go",
     "replacement": "capture_router.go",
-    "status": "still in tree"
+    "status": "deleted"
    },
    {
-    "path": "internal/agentcore/management_candidates.go",
+    "path": "management_candidates.go",
     "replacement": "capture_router.go",
-    "status": "still in tree"
+    "status": "deleted"
    }
   ]
  },
@@ -649,7 +649,7 @@
    },
    {
     "level": "Level 4",
-    "name": "Autocapital",
+    "name": "Autocapital (parked)",
     "detail": "K20: shadow metering of compute cost and source attribution (K9 and Law L9 supply the attribution), then the contributor thin-client voice pool and a double-entry ledger behind the voice-is-biometric wall, then the source-provider portal. Payouts wait for an owner ruling and counsel."
    }
   ]
@@ -659,68 +659,68 @@
   "status": "",
   "stories": [
    {
-    "title": "South Korea's National Assembly votes to impeach Supreme Court Chief Justice Cho Hee-dae",
-    "dek": "South Korea's Democratic Party on November 20 formally adopted the impeachment of Supreme Court Chief Justice Cho Hee-dae as official party policy, escalating its confrontation with the judiciary to…",
+    "title": "INEC warns Nigeria’s journalists that election misinformation could fuel violence",
+    "dek": "INEC warned journalists that unverified reports and fake news could trigger violence and undermine public confidence in Nigeria’s 2027 general elections.",
     "section": "world",
-    "updatedAt": "2026-12-22T08:59:48.811778146Z",
-    "sources": 76,
-    "route": "/pub/texture/south-koreas-ruling-democrats-adopt-impeachment-of-supreme-court-chief-justice-targeting-vote-be-pub385e487a5"
-   },
-   {
-    "title": "South Korea's fabricated-indictment special prosecutor faces obstacles probing current and former prosecutors",
-    "dek": "South Korea's National Assembly passed a bill on November 6 creating a special prosecutor to investigate allegations that prosecutors under the previous Yoon Suk Yeol administration fabricated cases…",
-    "section": "world",
-    "updatedAt": "2026-12-22T08:58:58.372732641Z",
-    "sources": 25,
-    "route": "/pub/texture/south-koreas-fabricated-indictment-special-prosecutor-faces-obstacles-probing-current-and-former-pubc9d6e80fb"
-   },
-   {
-    "title": "Japan approves overhaul of three security documents after coalition backing",
-    "dek": "Japan on Friday, Dec. 18, approved a sweeping overhaul of its security strategy a year ahead of schedule, citing a “strong sense of crisis” over its ability to safeguard national interests in a rapid…",
-    "section": "world",
-    "updatedAt": "2026-12-22T08:56:55.55982398Z",
-    "sources": 5,
-    "route": "/pub/texture/japans-ruling-coalition-approves-changes-to-three-key-security-documents-cabinet-approval-expect-pub045515a4e"
-   },
-   {
-    "title": "‘We have lived the same stories’: Gisèle Pelicot and Joanne Young meet for the first time",
-    "dek": "Gisèle Pelicot and Joanne Young, who were both drugged by their husbands and sexually abused, met for the first time to discuss their ordeal . They met in Paris in early December, brought together by…",
-    "section": "world",
-    "updatedAt": "2026-12-22T08:54:34.746384082Z",
-    "sources": 4,
-    "route": "/pub/texture/we-have-lived-the-same-stories-gisèle-pelicot-and-joanne-young-meet-for-the-first-time-pub07cd118c7"
-   },
-   {
-    "title": "Four men convicted of raping a woman her husband drugged and sold to strangers",
-    "dek": "The Crown Prosecution Service has announced that four men were convicted of sexual offences against Joanne Young whose ex-husband Philip Young drugged her and arranged for strangers to sexually abuse…",
-    "section": "world",
-    "updatedAt": "2026-12-22T08:45:50.162301419Z",
-    "sources": 20,
-    "route": "/pub/texture/four-men-convicted-of-raping-a-woman-her-husband-drugged-and-sold-to-strangers-pubf7643be09"
-   },
-   {
-    "title": "House passes revised college sports bill, Senate fate uncertain",
-    "dek": "The House passed a revised Protect College Sports Act 218-205 on Dec. 15, sending it back to the Senate after an earlier procedural setback. Earlier, House Republicans had blocked a procedural rule o…",
-    "section": "us",
-    "updatedAt": "2026-12-22T08:43:17.534782335Z",
+    "updatedAt": "2026-12-25T07:36:32.028905258Z",
     "sources": 2,
-    "route": "/pub/texture/house-blocks-college-sports-nil-bill-likely-ending-yearslong-effort-pubd27c63b61"
+    "route": "/pub/texture/inec-warns-nigerias-journalists-that-election-misinformation-could-fuel-violence-pub99a2d9264"
    },
    {
-    "title": "Protests halt felling for 3,000 MW hydropower storage project in India's Western Ghats",
-    "dek": "Tree felling for a 3,000 megawatt pumped-storage hydropower project in India's Western Ghats was halted in late October after protests, with thousands of trees already cut from forest the authorities…",
+    "title": "India extends full-capacity order for Tata Power’s Mundra plant through May 2027",
+    "dek": "India’s Ministry of Power has extended directions requiring Tata Power’s 4,000-megawatt imported-coal plant at Mundra, Gujarat, to operate at full capacity through May 31, 2027. The directions, issue…",
     "section": "world",
-    "updatedAt": "2026-12-22T08:34:58.315575737Z",
-    "sources": 3,
-    "route": "/pub/texture/protests-halt-felling-for-3000-mw-hydropower-storage-project-in-indias-western-ghats-puba903adf89"
+    "updatedAt": "2026-12-25T07:35:21.145565173Z",
+    "sources": 2,
+    "route": "/pub/texture/india-extends-full-capacity-order-for-tata-powers-mundra-plant-through-may-2027-pubdedac06e1"
    },
    {
-    "title": "Trump administration advances nearly $7 billion arms sale to Israel",
-    "dek": "The Trump administration is advancing a proposed arms sale to Israel valued at nearly $7 billion. The package was reported to include nearly $7 billion in offensive weapons and was moving ahead despi…",
-    "section": "politics",
-    "updatedAt": "2026-12-22T08:27:57.33389327Z",
+    "title": "EU proposal leaves gaps in protections against workplace algorithms",
+    "dek": "The Commission says decisions with far-reaching consequences, such as dismissal or serious disciplinary measures, must be made by people. The proposal also leaves decisions on contract renewal, pay,…",
+    "section": "world",
+    "updatedAt": "2026-12-25T07:34:57.833454221Z",
+    "sources": 2,
+    "route": "/pub/texture/eu-proposal-leaves-gaps-in-protections-against-workplace-algorithms-pub7c72409db"
+   },
+   {
+    "title": "Centén sets a European auction record at $3.49 million",
+    "dek": "A 1609 gold coin minted for Spain’s King Philip III became Europe’s most valuable coin after selling at an auction in Switzerland, according to Reuters.",
+    "section": "business",
+    "updatedAt": "2026-12-25T07:33:42.642388281Z",
     "sources": 4,
-    "route": "/pub/texture/trump-administration-advances-nearly-7-billion-arms-sale-to-israel-pubc63f7559b"
+    "route": "/pub/texture/a-1609-spanish-gold-coin-sets-a-european-auction-record-pub7f1964deb"
+   },
+   {
+    "title": "Crimean Bridge traffic reported under temporary scheme",
+    "dek": "A post said cars had begun moving along one of the railway tracks on the arch of the Crimean Bridge.",
+    "section": "world",
+    "updatedAt": "2026-12-25T07:33:09.817412061Z",
+    "sources": 2,
+    "route": "/pub/texture/cars-move-on-crimean-bridge-railway-track-under-temporary-traffic-scheme-pub11a2bd478"
+   },
+   {
+    "title": "Tokyo University review finds no suspected impropriety in presidential selection",
+    "dek": "Tokyo University says a review of the selection process for its next president found no suspected impropriety, according to the university’s December 25 announcement. NHK also reported that the revie…",
+    "section": "world",
+    "updatedAt": "2026-12-25T07:32:43.308470774Z",
+    "sources": 2,
+    "route": "/pub/texture/tokyo-university-review-finds-no-suspected-impropriety-in-presidential-selection-pub1a9cb36ad"
+   },
+   {
+    "title": "Juab students transform hospital room for young patients",
+    "dek": "KSL describes the room's scenes: there is a rooster in Room 125, a pig, a pirate ship and children riding bicycles, fishing, feeding ducks and swimming.",
+    "section": "us",
+    "updatedAt": "2026-12-25T07:30:03.640632873Z",
+    "sources": 2,
+    "route": "/pub/texture/juab-students-transform-hospital-room-for-young-patients-pub71def7ca5"
+   },
+   {
+    "title": "Squishies surge as toy sales reach $671 million by September",
+    "dek": "According to Bloomberg News, squishy sales reached $671 million through September 2026, six times the year-earlier level, citing market researcher Circana. Circana separately reported that U.S. toy-m…",
+    "section": "business",
+    "updatedAt": "2026-12-25T07:28:21.251377821Z",
+    "sources": 2,
+    "route": "/pub/texture/squishies-surge-puts-pressure-on-toy-giants-as-sales-jump-sixfold-puba1edb933d"
    }
   ]
  }

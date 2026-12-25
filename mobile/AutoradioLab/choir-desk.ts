@@ -1,9 +1,10 @@
 // The Choir Desk's data: `choir.desk.snapshot.v0` (choir-desk-types.contract, docs/design/choir-desk-rlm-api-v0-2026-12-22.md).
 // The shipped snapshot (written by scripts/choir-desk-snapshot.py) answers on open, offline included. A refresh asks the desk route a
 // future RLM would serve (it does not exist yet) and keeps the shipped data when the answer fails or is another shape. The front page is
-// the public route, read live. No sign-in, no key, no clock, no randomness. Failure list: choir-desk.test.ts.
+// the public route, read live. No sign-in, no key, no randomness; staleness reads only the `clock.ms` fact and server Date header. Failure list: choir-desk.test.ts.
 import shipped from './choir-desk-snapshot.json';
 import { getJSON } from './api.ts';
+import { clock } from './clock.ts';
 import { localPageWithoutAPI } from './origin.ts';
 import { layoutChoirGraph, pipelineGraphFromSnapshot, type ChoirGraphLayout } from './choir-desk-graph.ts';
 
@@ -210,9 +211,31 @@ export function deskTextureRef(doc: ChoirDoc): ChoirTextureRef {
   return { ref: `choir:desk:${path}`, kind: TEXTURE_REF_KIND, title, standing, role, transcludable: DOC_PATH.test(path) && title !== '', spokenText: clipSpoken(spoken) };
 }
 
-export function deskKpis(p: ChoirPaper): ChoirKpi[] {
-  const health = p.measured ? p.healthStatus : 'not measured';
+const SNAPSHOT_STALE_AFTER_MS = 10 * 60 * 1000;
+const SNAPSHOT_FUTURE_SKEW_MS = 60 * 1000;
+
+const parseSnapshotTimestamp = (value: unknown): number | null => {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (text === '' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/.test(text)) return null;
+  const ms = Date.parse(text);
+  return Number.isFinite(ms) ? ms : null;
+};
+
+/** Fail-closed snapshot staleness: missing/unparseable timestamp, no usable nowMs, future-dated past skew, or older than 10 minutes is stale. */
+export function isSnapshotStale(generatedAt: string, nowMs: number): boolean {
+  const at = parseSnapshotTimestamp(generatedAt);
+  if (at === null || !Number.isFinite(nowMs) || nowMs <= 0) return true;
+  if (at - nowMs > SNAPSHOT_FUTURE_SKEW_MS) return true;
+  return nowMs - at > SNAPSHOT_STALE_AFTER_MS;
+}
+
+export function deskKpis(p: ChoirPaper, generatedAt?: string, nowMs?: number): ChoirKpi[] {
   const kpi = (id: string, label: string, value: string, tone = 'neutral'): ChoirKpi => ({ id, label, value, tone });
+  if (generatedAt !== undefined && isSnapshotStale(generatedAt, nowMs ?? 0)) {
+    return [kpi('health', 'Paper health', 'stale (unmeasured)', 'neutral')];
+  }
+  const health = p.measured ? p.healthStatus : 'not measured';
   // An unmeasured figure is left out: the public tier carries none of the exact operations figures.
   return [
     kpi('health', 'Paper health', health, p.measured ? HEALTH_TONE[p.healthStatus] ?? 'neutral' : 'neutral'),
@@ -245,9 +268,10 @@ const shippedDoc = (): ChoirDeskSnapshot => normalizeSnapshot(shipped) ?? fail()
 
 let lastLive: ChoirStory[] = [];
 let server: ChoirDeskSnapshot | null = null;
+let serverClockMs = 0;
 
 /** Tests, and nothing else: forget what was read from the network. */
-export function forgetChoirDesk(): void { lastLive = []; server = null; }
+export function forgetChoirDesk(): void { lastLive = []; server = null; serverClockMs = 0; }
 
 /** Why the front page is not live: said plainly on a local web page, which choir.news does not let read it. */
 const unread = (): string => (localPageWithoutAPI()
@@ -271,15 +295,22 @@ export async function choirDesk(filter: string, tick: number): Promise<ChoirDesk
   let note = '';
   if (tick > 0) {
     let next: ChoirDeskSnapshot | null = null;
-    try { next = normalizeSnapshot((await getJSON(SNAPSHOT_PATH, {}, DEADLINE_MS)).body); } catch { /* no such route yet, or offline */ }
+    try {
+      const reply = await getJSON(SNAPSHOT_PATH, {}, DEADLINE_MS);
+      if (typeof reply.serverTime === 'number' && Number.isFinite(reply.serverTime) && reply.serverTime > 0) {
+        serverClockMs = Math.max(serverClockMs, reply.serverTime);
+      }
+      next = normalizeSnapshot(reply.body);
+    } catch { /* no such route yet, or offline */ }
     if (next) server = next;
     else note = 'No newer desk data from the server.';
   }
   const doc = server ?? shippedDoc();
+  const refNow = Math.max(Number.isFinite(clock.ms) && clock.ms > 0 ? clock.ms : 0, serverClockMs);
   return {
     origin: server ? 'server' : 'snapshot',
     note,
-    kpis: deskKpis(doc.paper),
+    kpis: deskKpis(doc.paper, doc.meta.generatedAt, refNow),
     recentBrier: Math.round(meanBrier(doc.learning.calibration.recentClaims) * 10000) / 10000,
     snapshot: { ...doc, campaign: { ...doc.campaign, stations: filterStations(doc.campaign.stations, filter) } },
     pipelineGraph: layoutChoirGraph(pipelineGraphFromSnapshot(doc)),

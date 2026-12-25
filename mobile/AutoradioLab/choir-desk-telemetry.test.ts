@@ -10,13 +10,14 @@
 //  T8 account generation resets the cached live reading (same account may see its last live read on offline; another account or sign-out never can).
 //  T9 no clock or randomness is read in the module.
 //  T10 B1: staleness covers every source's own measuredAt and the contract never tones a stale computer green; clock selection prefers the later of the radio clock and the server Date with 60s of future-skew tolerance.
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { bindStore, HTTPError, nextGeneration, resetSeam, SignedOutError } from './api.ts';
+import { clock } from './clock.ts';
 import { normalizeSnapshot } from './choir-desk.ts';
 import {
-  choirTelemetry, fetchChoirTelemetry, forgetChoirTelemetry, healthTone, healthWordOf, isStaleTimestamp, normalizeTelemetry,
-  STALE_AFTER_MS, TELEMETRY_PATH, TELEMETRY_SCHEMA_VERSION, telemetryFromSnapshot, telemetryView, type TelemetryNet,
+  choirTelemetry, fetchChoirTelemetry, fetchPublicChoirTelemetry, forgetChoirTelemetry, healthTone, healthToneOf, healthWordOf, isStaleTimestamp, normalizeTelemetry,
+  PUBLIC_TELEMETRY_PATH, STALE_AFTER_MS, TELEMETRY_PATH, TELEMETRY_SCHEMA_VERSION, telemetryFromSnapshot, telemetryView, type TelemetryNet,
 } from './choir-desk-telemetry.ts';
 import shipped from './choir-desk-snapshot.json';
 import { code } from './contract-rules.ts';
@@ -63,7 +64,8 @@ const zeroOwner = (v: { computers: unknown[]; health: { diskUsedPct: number; wal
   expect(v.health.lastFlushAt).toBe('');
 };
 
-beforeEach(() => { resetSeam(); forgetChoirTelemetry(); });
+beforeEach(() => { clock.ms = 0; resetSeam(); forgetChoirTelemetry(); });
+afterEach(() => { clock.ms = 0; });
 
 describe('T1, T2 the choir.telemetry.v0 schema', () => {
   test('T1 a complete document validates and unknown fields are dropped', () => {
@@ -153,16 +155,27 @@ describe('T4 staleness and health helpers', () => {
 });
 
 describe('T5 telemetryFromSnapshot', () => {
-  test('builds a safe public-tier view with the shipped health and release activity', () => {
-    const v = telemetryFromSnapshot(snapshot, NOW);
+  test('builds a safe public-tier view and never reports Broken from a stale snapshot', () => {
+    const staleSnap = copy(snapshot);
+    staleSnap.meta.generatedAt = '2026-12-22T09:00:44Z';
+    staleSnap.paper.measured = true;
+    staleSnap.paper.healthStatus = 'broken';
+    staleSnap.paper.newestStoryMin = 0.9;
+    const v = telemetryFromSnapshot(staleSnap, NOW);
     expect(v.origin).toBe('snapshot');
     expect(v.source).toBe('snapshot');
     expect(v.tier).toBe('public');
     expect(v.schemaVersion).toBe('choir.telemetry.v0');
-    expect(v.measuredAt).toBe(snapshot.meta.generatedAt);
-    expect(v.stale).toBe(true);              // shipped 2026-12-22T09:00:44Z, older than 10 minutes at noon
-    expect(v.health.status).toBe(snapshot.paper.healthStatus);
-    expect(v.health.newestStoryMin).toBe(snapshot.paper.newestStoryMin);
+    expect(v.measuredAt).toBe(staleSnap.meta.generatedAt);
+    expect(v.stale).toBe(true);
+    expect(v.health.status).toBe('unknown');
+    expect(v.health.newestStoryMin).toBe(-1);
+    expect(v.healthTone).toBe('neutral');
+    expect(v.healthWord).toBe('Unmeasured');
+    expect(v.healthWord).not.toContain('Broken');
+    expect(v.measureWord).toBe('Stale snapshot');
+    expect(healthToneOf(true, 'broken', 'snapshot')).toBe('neutral');
+    expect(healthWordOf(true, 'broken', 'snapshot')).toBe('Unmeasured');
     zeroOwner(v);
     expect(v.activity.length).toBe(snapshot.campaign.releases.length);
     expect(v.activity[0].kind).toBe('release');
@@ -170,10 +183,12 @@ describe('T5 telemetryFromSnapshot', () => {
     expect(v.activity[0].commit).toBe('');
     expect(v.sources.some((s) => s.name.includes('snapshot') && s.status === 'stale')).toBe(true);
     expect(v.sources.some((s) => s.name.includes('live') && s.status === 'unavailable')).toBe(true);
-    expect(v.healthTone).not.toBe('ok');
-    const fresh = telemetryFromSnapshot(snapshot, Date.parse(snapshot.meta.generatedAt) + 60_000);
+    const fresh = telemetryFromSnapshot(staleSnap, Date.parse(staleSnap.meta.generatedAt) + 60_000);
     expect(fresh.stale).toBe(false);
-    expect(fresh.health.status).toBe(snapshot.paper.healthStatus);
+    expect(fresh.health.status).toBe('broken');
+    expect(fresh.health.newestStoryMin).toBe(0.9);
+    expect(fresh.healthTone).toBe('bad');
+    expect(fresh.healthWord).toBe('Broken');
     const unmeasured = copy(snapshot); unmeasured.paper.measured = false;
     const u = telemetryFromSnapshot(unmeasured, NOW);
     expect(u.health.status).toBe('unknown');
@@ -182,8 +197,9 @@ describe('T5 telemetryFromSnapshot', () => {
     expect(u.health.newestStoryMin).toBe(-1);
     const blank = copy(snapshot); blank.meta.generatedAt = '';
     expect(telemetryFromSnapshot(blank, NOW).stale).toBe(true);
-    expect(telemetryFromSnapshot(blank, NOW).healthTone).not.toBe('ok');
-    expect(telemetryFromSnapshot(snapshot).stale).toBe(true);  // no nowMs: fail closed
+    expect(telemetryFromSnapshot(blank, NOW).healthTone).toBe('neutral');
+    expect(telemetryFromSnapshot(staleSnap).stale).toBe(true);  // no nowMs: fail closed
+    expect(telemetryFromSnapshot(staleSnap).health.status).toBe('unknown');
   });
 });
 
@@ -227,14 +243,16 @@ describe('T6 the live read', () => {
 });
 
 describe('T7 fail-closed fallbacks', () => {
-  test('signed out sends no request and shows only the public snapshot, with zero owner figures', async () => {
-    let asked = 0;
-    const net: TelemetryNet = async () => { asked++; return { body: ownerRaw(), serverTime: NOW }; };
-    const v = await choirTelemetry({ signedIn: false, tick: 0 }, net);
-    expect(asked).toBe(0);
+  test('signed out never calls the owner route and falls back to stale-safe public snapshot when public live fails', async () => {
+    let ownerAsked = 0;
+    const net: TelemetryNet = async () => { ownerAsked++; return { body: ownerRaw(), serverTime: NOW }; };
+    const offlinePublic: TelemetryNet = async () => { throw new Error('offline'); };
+    const v = await choirTelemetry({ signedIn: false, tick: 0 }, net, snapshot, offlinePublic);
+    expect(ownerAsked).toBe(0);
     expect(v.origin).toBe('snapshot');
     expect(v.tier).toBe('public');
     zeroOwner(v);
+    expect(v.healthWord).not.toContain('Broken');
     expect(v.sources.some((s) => s.status === 'unavailable')).toBe(true);
     expect(v.note).toContain('signed out');
   });
@@ -356,6 +374,75 @@ describe('T10 B1 source staleness, contract tone, and clock selection', () => {
     expect(isStaleTimestamp('2026-12-22T12:00:30Z', NOW)).toBe(false);
     expect(isStaleTimestamp('2026-12-22T12:01:00Z', NOW)).toBe(false);
     expect(isStaleTimestamp('2026-12-22T12:01:01Z', NOW)).toBe(true);
+  });
+});
+
+describe('T11 public live paper health read', () => {
+  test('signed out reads /api/desk/choir/public-telemetry without calling owner route, keeps zero owner data, and rejects non-public tier', async () => {
+    expect(PUBLIC_TELEMETRY_PATH).toBe('/api/desk/choir/public-telemetry');
+    let ownerAsked = 0;
+    const publicAsked: string[] = [];
+    const ownerNet: TelemetryNet = async () => { ownerAsked++; return { body: ownerRaw(), serverTime: NOW }; };
+    const pubNet: TelemetryNet = async (path) => {
+      publicAsked.push(path);
+      return { body: publicRaw({ activity: [] }), serverTime: NOW };
+    };
+    const v = await choirTelemetry({ signedIn: false, tick: 0 }, ownerNet, snapshot, pubNet);
+    expect(ownerAsked).toBe(0);
+    expect(publicAsked).toEqual(['/api/desk/choir/public-telemetry']);
+    expect(v.origin).toBe('live');
+    expect(v.tier).toBe('public');
+    expect(v.healthTone).toBe('ok');
+    expect(v.healthWord).toBe('Healthy');
+    expect(v.health.newestStoryMin).toBe(2.5);
+    expect(v.activity.length).toBe(snapshot.campaign.releases.length);
+    zeroOwner(v);
+
+    // Explicit clock.ms staleness check (guards against global clock leaks).
+    clock.ms = NOW;
+    const freshClockView = await choirTelemetry({ signedIn: false, tick: 0 }, ownerNet, snapshot, pubNet);
+    expect(freshClockView.stale).toBe(false);
+    expect(freshClockView.healthTone).toBe('ok');
+    clock.ms = NOW + STALE_AFTER_MS + 1000;
+    const staleClockView = await choirTelemetry({ signedIn: false, tick: 0 }, ownerNet, snapshot, pubNet);
+    expect(staleClockView.stale).toBe(true);
+    expect(staleClockView.healthTone).toBe('neutral');
+    clock.ms = 0;
+
+    // A public endpoint response falsely claiming tier=owner is rejected fail-closed.
+    const badTier = await fetchPublicChoirTelemetry(NOW, async () => ({ body: ownerRaw(), serverTime: NOW }), snapshot);
+    expect(badTier.origin).toBe('snapshot');
+    expect(badTier.tier).toBe('public');
+    zeroOwner(badTier);
+
+    // Signed-in non-owner (403 on owner route) falls back to live public telemetry with zero owner diagnostics.
+    const nonOwner = await choirTelemetry(
+      { signedIn: true, tick: 0 },
+      async () => { throw new HTTPError(403, 'forbidden'); },
+      snapshot,
+      pubNet,
+    );
+    expect(nonOwner.origin).toBe('live');
+    expect(nonOwner.tier).toBe('public');
+    expect(nonOwner.healthWord).toBe('Healthy');
+    zeroOwner(nonOwner);
+  });
+
+  test('default public net calls GET /api/desk/choir/public-telemetry without Authorization', async () => {
+    const calls: Array<{ url: string; auth: string | null }> = [];
+    const before = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      calls.push({ url: String(input), auth: headers.get('authorization') });
+      return new Response(JSON.stringify(publicRaw()), { status: 200, headers: { 'content-type': 'application/json', date: 'Tue, 22 Dec 2026 12:00:00 GMT' } });
+    }) as typeof fetch;
+    try {
+      const v = await fetchPublicChoirTelemetry(NOW);
+      expect(calls).toEqual([{ url: 'https://choir.news/api/desk/choir/public-telemetry', auth: null }]);
+      expect(v.origin).toBe('live');
+      expect(v.tier).toBe('public');
+      expect(v.healthTone).toBe('ok');
+    } finally { globalThis.fetch = before; }
   });
 });
 

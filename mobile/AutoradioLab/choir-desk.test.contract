@@ -4,6 +4,8 @@ test "the desk opens from the menu, offline, and shows its six views"
   fail fetch "http"
   tap "bar-mark"
   clock settle
+  tap "launcher-page-2"
+  clock settle
   tap "place-choir-desk"
   clock data
   clock settle

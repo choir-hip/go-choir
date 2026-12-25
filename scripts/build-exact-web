@@ -66,6 +66,7 @@ fi
 ln -s "$EXACT2" "$WORK/mobile/.exact-src"
 APP="$WORK/mobile/AutoradioLab"
 BUILD_INFO_OUT="$APP/build-info.gen.ts" "$ROOT/mobile/scripts/gen-build-info.sh"   # the commit of $ROOT, written into the copy
+/usr/bin/python3 -I "$ROOT/scripts/choir-desk-snapshot.py" --root "$ROOT" --preserve-front-from "$APP/choir-desk-snapshot.json" --out "$APP/choir-desk-snapshot.json" >/dev/null
 
 if [ -z "$LOCAL" ] || [ "$TARGET_BASE" = "/exact/" ]; then
   /usr/bin/python3 -I - "$APP" <<'PY'

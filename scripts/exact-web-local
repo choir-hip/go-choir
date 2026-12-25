@@ -17,6 +17,7 @@ PUBLIC_PATHS = {
     "/api/platform/podcast-clips",
     "/api/platform/podcast-feeds",
     "/api/platform/podcast-popular",
+    "/api/desk/choir/public-telemetry",
 }
 PUBLIC_PREFIXES = ("/api/platform/images/", "/api/platform/distribution/cards/")
 for suffix, kind in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".wasm", "application/wasm")):

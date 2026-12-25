@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -28,9 +29,21 @@ import (
 
 const (
 	choirTelemetryPath          = "/api/desk/choir/telemetry"
+	choirPublicTelemetryPath    = "/api/desk/choir/public-telemetry"
 	choirTelemetrySchemaVersion = "choir.telemetry.v0"
 	choirTelemetryTierOwner     = "owner"
+	choirTelemetryTierPublic    = "public"
 )
+
+// choirPublicTelemetryCacheTTL bounds how often unauthenticated callers trigger
+// a coarse live paper probe. A var so tests can shrink it.
+var choirPublicTelemetryCacheTTL = 15 * time.Second
+
+type choirPublicTelemetryEntry struct {
+	body      []byte
+	expiresAt time.Time
+	inflight  chan struct{}
+}
 
 // Staleness bounds match the Exact client's fail-closed ceiling: a reading
 // older than ten minutes, dated more than a minute ahead, or missing its
@@ -106,6 +119,204 @@ type choirTelemetryPaperResult struct {
 	source     choirTelemetrySource
 	reading    *choirTelemetryGuestReading
 	computerID string
+}
+
+// HandleChoirPublicTelemetry serves GET/HEAD /api/desk/choir/public-telemetry.
+// It returns coarse public paper health (status and rounded newest story age)
+// with zero owner diagnostics, build commits, VM/computer IDs, or internal error
+// codes. A short singleflight cache bounds fan-out from unauthenticated callers.
+func (h *Handler) HandleChoirPublicTelemetry(w http.ResponseWriter, r *http.Request) {
+	stripClientSuppliedHeaders(r)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Allow", "GET, HEAD")
+		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=15")
+	body := h.cachedChoirPublicTelemetry(r.Context())
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(body)
+}
+
+func (h *Handler) cachedChoirPublicTelemetry(ctx context.Context) []byte {
+	now := choirTelemetryNow().UTC()
+	for {
+		h.choirPublicTelemetryMu.Lock()
+		if len(h.choirPublicTelemetryCache.body) > 0 && now.Before(h.choirPublicTelemetryCache.expiresAt) {
+			body := h.choirPublicTelemetryCache.body
+			h.choirPublicTelemetryMu.Unlock()
+			return body
+		}
+		if ch := h.choirPublicTelemetryCache.inflight; ch != nil {
+			h.choirPublicTelemetryMu.Unlock()
+			select {
+			case <-ch:
+				now = choirTelemetryNow().UTC()
+				continue
+			case <-ctx.Done():
+				body, _ := json.Marshal(buildChoirPublicUnavailable(choirTelemetryNow().UTC()))
+				return body
+			}
+		}
+		ch := make(chan struct{})
+		h.choirPublicTelemetryCache.inflight = ch
+		h.choirPublicTelemetryMu.Unlock()
+
+		var body []byte
+		var completed bool
+		func() {
+			defer func() {
+				h.choirPublicTelemetryMu.Lock()
+				if completed {
+					h.choirPublicTelemetryCache.body = body
+					h.choirPublicTelemetryCache.expiresAt = choirTelemetryNow().UTC().Add(choirPublicTelemetryCacheTTL)
+				}
+				h.choirPublicTelemetryCache.inflight = nil
+				close(ch)
+				h.choirPublicTelemetryMu.Unlock()
+			}()
+			// Probe with a detached bounded context so one caller cancelling does
+			// not fail siblings waiting on the shared flight.
+			probeCtx, cancel := context.WithTimeout(context.Background(), choirTelemetrySourceTimeout)
+			resp := h.collectChoirPublicTelemetry(probeCtx)
+			cancel()
+			body, _ = json.Marshal(resp)
+			completed = true
+		}()
+		return body
+	}
+}
+
+func buildChoirPublicUnavailable(now time.Time) choirTelemetryResponse {
+	measuredAt := now.UTC().Format(time.RFC3339)
+	return choirTelemetryResponse{
+		SchemaVersion: choirTelemetrySchemaVersion,
+		Tier:          choirTelemetryTierPublic,
+		MeasuredAt:    measuredAt,
+		Stale:         true,
+		Sources: []choirTelemetrySource{
+			{Name: "paper", Status: "unavailable", MeasuredAt: measuredAt, Detail: "Live paper check unavailable."},
+			{Name: "front_page", Status: "unavailable", MeasuredAt: measuredAt, Detail: "Live front page unavailable."},
+		},
+		Health: choirTelemetryHealth{
+			Status: "unknown", Summary: "Live paper status is unknown.",
+			NewestStoryMin: -1, DiskUsedPct: -1, WALMiB: -1, PendingRoutes: -1, LastFlushAt: "",
+		},
+		Computers: []choirTelemetryComputer{},
+		Activity:  []choirTelemetryActivity{},
+	}
+}
+
+func (h *Handler) collectChoirPublicTelemetry(ctx context.Context) choirTelemetryResponse {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	now := choirTelemetryNow().UTC()
+	measuredAt := now.Format(time.RFC3339)
+
+	var (
+		paperRes       choirTelemetryPaperResult
+		newestStoryMin = -1.0
+	)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		srcCtx, cancel := context.WithTimeout(ctx, choirTelemetrySourceTimeout)
+		defer cancel()
+		paperRes = h.probeChoirTelemetryPaper(srcCtx, nil, now)
+	}()
+	go func() {
+		defer wg.Done()
+		srcCtx, cancel := context.WithTimeout(ctx, choirTelemetrySourceTimeout)
+		defer cancel()
+		newestStoryMin = h.probeChoirTelemetryFront(srcCtx, now)
+	}()
+	wg.Wait()
+
+	paperStatus := "unknown"
+	paperDetail := "Live paper check unknown."
+	healthStatus := "unknown"
+	healthSummary := "Live paper status is unknown."
+	switch {
+	case paperRes.source.Status == "ok" && paperRes.reading != nil:
+		if choirTelemetryMeasuredAtStale(paperRes.source.MeasuredAt, now) {
+			paperStatus = "stale"
+			paperDetail = "Live paper check stale."
+			healthStatus = "degraded"
+			healthSummary = "Live paper status is stale."
+			break
+		}
+		paperStatus = "ok"
+		paperDetail = "Coarse live paper check."
+		switch strings.TrimSpace(paperRes.reading.Status) {
+		case "ok":
+			healthStatus = "ok"
+			healthSummary = "Live paper is answering."
+		case "degraded":
+			healthStatus = "degraded"
+			healthSummary = "Live paper is degraded."
+		case "broken":
+			healthStatus = "broken"
+			healthSummary = "Live paper is reporting broken."
+		default:
+			paperStatus = "unknown"
+			paperDetail = "Live paper check unknown."
+		}
+	case paperRes.source.Status == "unavailable":
+		paperStatus = "unavailable"
+		paperDetail = "Live paper check unavailable."
+		healthStatus = "degraded"
+		healthSummary = "Live paper status is unavailable."
+	case paperRes.source.Status == "stale":
+		paperStatus = "stale"
+		paperDetail = "Live paper check stale."
+		healthStatus = "degraded"
+		healthSummary = "Live paper status is unavailable."
+	}
+
+	frontStatus := "unavailable"
+	frontDetail := "Live front page unavailable."
+	roundedStoryMin := -1.0
+	if newestStoryMin >= 0 {
+		frontStatus = "ok"
+		frontDetail = "Coarse front page age."
+		roundedStoryMin = math.Round(newestStoryMin*10) / 10
+	}
+
+	paperMeasuredAt := measuredAt
+	if paperRes.source.Status == "ok" {
+		if at, err := time.Parse(time.RFC3339, strings.TrimSpace(paperRes.source.MeasuredAt)); err == nil {
+			paperMeasuredAt = at.UTC().Format(time.RFC3339)
+		}
+	}
+
+	return choirTelemetryResponse{
+		SchemaVersion: choirTelemetrySchemaVersion,
+		Tier:          choirTelemetryTierPublic,
+		MeasuredAt:    measuredAt,
+		Stale:         choirTelemetryMeasuredAtStale(measuredAt, now),
+		Sources: []choirTelemetrySource{
+			{Name: "paper", Status: paperStatus, MeasuredAt: paperMeasuredAt, Detail: paperDetail},
+			{Name: "front_page", Status: frontStatus, MeasuredAt: measuredAt, Detail: frontDetail},
+		},
+		Health: choirTelemetryHealth{
+			Status:         healthStatus,
+			Summary:        healthSummary,
+			NewestStoryMin: roundedStoryMin,
+			DiskUsedPct:    -1,
+			WALMiB:         -1,
+			PendingRoutes:  -1,
+			LastFlushAt:    "",
+		},
+		Computers: []choirTelemetryComputer{},
+		Activity:  []choirTelemetryActivity{},
+	}
 }
 
 // HandleChoirTelemetry serves GET/HEAD /api/desk/choir/telemetry.

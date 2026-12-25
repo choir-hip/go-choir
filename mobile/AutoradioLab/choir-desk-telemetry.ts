@@ -2,12 +2,13 @@
 // the strict schema, fail-closed staleness (every reading is judged against an explicit `nowMs`, never a clock read here),
 // the public tier fence, the safe public-snapshot fallback and the owner-only live read. Failure list: choir-desk-telemetry.test.ts.
 import shipped from './choir-desk-snapshot.json';
-import { accountGeneration, authedJSON, HTTPError, isSignedOut } from './api.ts';
+import { accountGeneration, authedJSON, getJSON, HTTPError, isSignedOut } from './api.ts';
 import { clock } from './clock.ts';
 import { normalizeSnapshot, type ChoirDeskSnapshot } from './choir-desk.ts';
 
 export const TELEMETRY_SCHEMA_VERSION = 'choir.telemetry.v0';
 export const TELEMETRY_PATH = '/api/desk/choir/telemetry';
+export const PUBLIC_TELEMETRY_PATH = '/api/desk/choir/public-telemetry';
 export const STALE_AFTER_MS = 10 * 60 * 1000;
 /** A reading timestamp slightly ahead of the chosen clock is skew, not a future-dated reading. */
 export const FUTURE_SKEW_MS = 60 * 1000;
@@ -96,6 +97,7 @@ export function normalizeTelemetry(raw: unknown, nowMs: number): ChoirTelemetryD
 
 export function healthToneOf(stale: boolean, status: string, origin = 'live'): string {
   if (origin === 'unavailable' || status === 'unknown') return 'neutral';
+  if (origin === 'snapshot' && stale) return 'neutral';
   if (status === 'broken') return 'bad';
   if (status === 'degraded') return 'warn';
   if (status === 'ok') return stale ? 'neutral' : 'ok';
@@ -104,6 +106,7 @@ export function healthToneOf(stale: boolean, status: string, origin = 'live'): s
 
 export function healthWordOf(stale: boolean, status: string, origin = 'live'): string {
   if (origin === 'unavailable') return 'Unavailable';
+  if (origin === 'snapshot' && stale) return 'Unmeasured';
   if (status === 'broken') return stale ? 'Broken, stale' : 'Broken';
   if (status === 'degraded') return stale ? 'Degraded, stale' : 'Degraded';
   if (status === 'ok') return stale ? 'Stale' : 'Healthy';
@@ -165,16 +168,19 @@ export function unavailableTelemetry(reason = 'Live telemetry is unavailable.'):
   return telemetryView(doc, 0, 'unavailable', reason);
 }
 
-/** The public-tier fallback derived from a `choir.desk.snapshot.v0`: coarse health, newest story age and releases; no exact owner figures. */
+/** The public-tier fallback derived from a `choir.desk.snapshot.v0`: coarse health, newest story age and releases; no exact owner figures.
+ *  A stale snapshot never reports 'broken' or 'ok' — it reports unmeasured/unknown. */
 export function telemetryFromSnapshot(snapshot: ChoirDeskSnapshot, nowMs = 0, note = '', liveDetail = ''): ChoirTelemetryView {
   const measuredAt = snapshot.meta.generatedAt;
   const stale = isStaleTimestamp(measuredAt, nowMs);
-  const measured = snapshot.paper.measured === true;
+  const measured = snapshot.paper.measured === true && !stale;
   const status = measured ? healthStatusOf(snapshot.paper.healthStatus) : 'unknown';
   const newestStoryMin = measured && Number.isFinite(snapshot.paper.newestStoryMin) ? snapshot.paper.newestStoryMin : -1;
-  const summary = !measured
-    ? 'Paper health was not measured in the shipped snapshot.'
-    : `Shipped snapshot health is ${status}${newestStoryMin >= 0 ? `; newest story ${newestStoryMin} min old.` : '.'}`;
+  const summary = stale
+    ? 'Shipped snapshot is stale; live paper health has not been measured.'
+    : !measured
+      ? 'Paper health was not measured in the shipped snapshot.'
+      : `Shipped snapshot health is ${status}${newestStoryMin >= 0 ? `; newest story ${newestStoryMin} min old.` : '.'}`;
   const sources: ChoirTelemetrySourceInfo[] = [
     { name: 'shipped snapshot', status: stale ? 'stale' : 'ok', measuredAt, detail: 'Public tier snapshot shipped with the app; not a live host reading.' },
     { name: 'live telemetry', status: 'unavailable', measuredAt: '', detail: liveDetail || 'The owner live telemetry route is not available in this view.' },
@@ -215,6 +221,11 @@ const shippedSnapshot = (): ChoirDeskSnapshot | null => {
 
 const defaultNet: TelemetryNet = async (path) => {
   const r = await authedJSON(path);
+  return { body: r.body, serverTime: r.serverTime };
+};
+
+const defaultPublicNet: TelemetryNet = async (path) => {
+  const r = await getJSON(path, {}, 8000);
   return { body: r.body, serverTime: r.serverTime };
 };
 
@@ -285,17 +296,77 @@ export async function fetchChoirTelemetry(
   return view;
 }
 
-/** The Choir Desk Live source: signed out never asks the network; signed in reads the owner route with the snapshot fallback. */
+/** Read coarse public live paper health with zero credentials. Rejects non-public replies fail-closed. */
+export async function fetchPublicChoirTelemetry(
+  nowMs: number,
+  publicNet: TelemetryNet = defaultPublicNet,
+  snapshot: ChoirDeskSnapshot | null = shippedSnapshot(),
+  note = '',
+  liveDetail = '',
+  fallbackNote = '',
+): Promise<ChoirTelemetryView> {
+  let reply: TelemetryReply;
+  try {
+    reply = await publicNet(PUBLIC_TELEMETRY_PATH);
+  } catch {
+    return snapshotFallback(
+      snapshot,
+      nowMs,
+      fallbackNote || 'Live paper health could not be reached; showing the public snapshot.',
+      liveDetail || 'Public live paper health could not be reached.',
+    );
+  }
+  const serverTime = typeof reply?.serverTime === 'number' && Number.isFinite(reply.serverTime) && reply.serverTime > 0 ? reply.serverTime : 0;
+  const ref = laterNow(nowMs, serverTime);
+  const doc = normalizeTelemetry(reply?.body, ref);
+  if (!doc || doc.tier !== 'public') {
+    return snapshotFallback(
+      snapshot,
+      nowMs,
+      fallbackNote || 'Live paper health answered an unexpected shape; showing the public snapshot.',
+      liveDetail || 'Public live paper health was not a valid public choir.telemetry.v0 document.',
+    );
+  }
+  const activity = doc.activity.length > 0 || !snapshot
+    ? doc.activity
+    : snapshot.campaign.releases.map((r) => ({
+      at: snapshot.meta.generatedAt,
+      kind: 'release',
+      title: `${r.version} ${r.title}`.trim() || r.version,
+      detail: [r.status, r.client].filter((x) => x !== '').join(' \u00b7 '),
+      commit: '',
+    }));
+  return telemetryView({ ...doc, activity }, ref, 'live', note || 'Public live paper health (sign in as owner for full diagnostics).');
+}
+
+/** The Choir Desk Live source: signed out reads only the public live route (never the owner route); signed in reads the owner route and falls back to public live health when fenced (401/403/404/signed-out). */
 export async function choirTelemetry(
   args: { signedIn: boolean; tick?: number },
   net: TelemetryNet = defaultNet,
   snapshot: ChoirDeskSnapshot | null = shippedSnapshot(),
+  publicNet: TelemetryNet = defaultPublicNet,
 ): Promise<ChoirTelemetryView> {
   const nowMs = clock.ms;
   if (!args.signedIn) {
     cache = null;
-    const detail = 'Sign in to read the owner\u2019s live telemetry.';
-    return snapshotFallback(snapshot, nowMs, 'This phone is signed out: showing the shipped public snapshot.', detail);
+    return fetchPublicChoirTelemetry(
+      nowMs,
+      publicNet,
+      snapshot,
+      'Signed out: showing public live paper health.',
+      'Sign in to read the owner\u2019s live telemetry.',
+      'This phone is signed out: showing the shipped public snapshot.',
+    );
   }
-  return fetchChoirTelemetry(nowMs, net, snapshot);
+  const ownerView = await fetchChoirTelemetry(nowMs, net, snapshot);
+  if (ownerView.origin === 'live' || ownerView.origin === 'cached') return ownerView;
+  const fallbackNote = ownerView.note;
+  return fetchPublicChoirTelemetry(
+    nowMs,
+    publicNet,
+    snapshot,
+    'Showing public live paper health (owner diagnostics unavailable).',
+    ownerView.sources.find((s) => s.name === 'live telemetry')?.detail || 'The owner live telemetry route is not available in this view.',
+    fallbackNote,
+  );
 }
