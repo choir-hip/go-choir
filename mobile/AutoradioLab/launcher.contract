@@ -159,8 +159,9 @@ component Launcher
               text "Nothing found." testId="launcher-nohits" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted
           if lnc.hasQuery == false
             LauncherWell(testId="launcher-key-card", minHeight=0)
-              column width="100%" padding="8px 4px 0px 4px" box-sizing="border-box" testId="launcher-key-pages"
+              column width="100%" padding="8px 20px 0px 20px" box-sizing="border-box" testId="launcher-key-pages"
                 // nine glyphs: a row holds `cols` of them (3), so three even rows
+                // 20 points at the sides: the icons are cut inside the solid paint (C11, C15 of the design system)
                 // the pages of the grid: the key pages, then the desks. Each holds nine at most; one more desk is one more glyph, and a tenth starts another page.
                 scroll testId="launcher-icon-pages" scroll=turned resize=widened overflow-x="auto" overflow-y="hidden" scrollbar-width="none" scroll-snap-type="x mandatory" width="100%" flex-shrink=0
                   row width="100%" align-items="flex-start"
