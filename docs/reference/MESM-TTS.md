@@ -6,9 +6,12 @@ As of 2026-12-23, this is a candidate for immediate browser playback of
 [Choir Desk Textures](../design/choir-desk-rlm-api-v0-2026-12-22.md).
 The shared code has a voice choice, a browser adapter and a Listen call site,
 the proxy serves the pinned assets read-only at `/mesm-tts/`, and
-`scripts/deploy-mesm-tts` installs or rolls them back; no live deployment or
-device benchmark has been proved. Paper delivery, disk space, story clustering
-and Exact Web take priority over voice quality and multi-voice scripting.
+`scripts/deploy-mesm-tts` installs or rolls them back; the `/mesm-tts/` voice
+files were installed on 2026-12-23 and the owner confirmed Heart plays on the
+Galaxy A13 in Chrome (`docs/current-architecture.md`). Formal device benchmarks
+remain unproved. Paper delivery, disk space, story clustering and Exact Web
+still take priority over voice-quality tuning; multi-voice rotation is now a
+K25 lane (see below).
 
 ## What the publisher ships
 
@@ -234,12 +237,20 @@ cannot synthesize.
 
 ### Voice choice now, several voices later
 
-A listener picks one voice; `loadVoiceChoice` keeps it. A later Autoradio desk
-script names speakers, and `resolveSpeakerVoice(speaker, choice, overrides)`
-gives each a catalog voice, falling back to the listener's own. Joins and level
-already belong to the voice, not the player. Still to build when scripts arrive:
-synthesis per speaker turn and holding more than one voice loaded (each Phonon
-voice adds its weights to memory).
+**Updated 2026-12-25:** natural multi-voice DJ rotation is on by default (Phase 1
+lane `t3/autoradio-dj-voice-rotation` `58f3c9af5`, in ORANGE review): the ten
+Apache-2.0 mesm voices rotate across opening/transition/story/answer/result
+boundaries from `DJ_ROTATION_CAST` (compact 4-voice cast on low-memory/fast
+mode), never repeating the previous segment's voice, with Settings → Reading
+voice offering "Natural rotation" as default row 0 plus pinning any voice;
+sign-out resets to auto. Fire-and-forget `.pdn` cache warming avoids loading a
+second engine in RAM. Phase 2 carries the selected voice slot on `DeckItem` into
+iOS `AutoradioKit` and Android `DeckMediaEngine.kt` via `NATIVE_VOICE_MAP`. A
+listener still picks one voice when they want; a desk script names speakers and
+`resolveSpeakerVoice(speaker, choice, overrides)` gives each a catalog voice,
+falling back to the listener's own. Joins and level belong to the voice, not
+the player. Still to build: synthesis per speaker turn and holding more than one
+voice loaded (each Phonon voice adds weights to memory).
 
 The default phonemizer uses US English even for British voices. Check the UK
 Misaki lexicon's Apache-2.0 terms, coverage and pronunciation before promising

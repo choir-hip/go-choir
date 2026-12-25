@@ -24,11 +24,38 @@ directory's README and, for the Markdown editor, in `exact/capabilities.md`).
 **Exact 3 cutover trial, 2026-12-19.** At `956bacbaeced0a8b035e2dbd16f0b9acf733a774`,
 the Rust `exact` and `contract` CLIs use named `app.ts` exports and ibex3.
 The iOS and Web port needs app-owned `local/autoradio` and `local/passkeys`
-providers. Android is on hold until marketing readiness. The Exact 2 pin
-remains in use while the shared runtime boundary is redesigned. The hostless
-probe found fresh module state on each call, no injected storage or secrets,
-no `fetch`, and a rejected `sqlite.open` grant. See the
-[problem record](../problems/autoradio-exact3-named-sources-lose-runtime-state-2026-12-19.md).
+providers. The Exact 2 pin remains in use while the shared runtime boundary
+is redesigned. The hostless probe found fresh module state on each call, no
+injected storage or secrets, no `fetch`, and a rejected `sqlite.open` grant.
+See the [problem record](../problems/autoradio-exact3-named-sources-lose-runtime-state-2026-12-19.md).
+
+**Exact 3 pivot, 2026-12-25.** Owner ruling: Exact 2 is a dead end for Web/iOS;
+stop polishing it there. Upstream `expo/exact` `main` is now Exact 3, a
+**disjoint rewrite** with no common ancestor to Exact 2: `exact2-final` was
+tagged on 2026-12-15 at `6c5aa5ea7c`; Exact 2 continues on `exact2-release`
+(`69f7664971` as fetched 2026-12-24, 124 commits after the tag, with nav
+contrast fix `11671d3855` and armv7 Hermes fixes); upstream Exact 3 main fetched
+at `959050c0a` (Bun 1.4.5). LLP 1177 (2026-11-14) gives the seam-debt reasons
+(6,146 compile errors across 302 files if `NodeView`/`Presenter.views` were made
+private; 130 sync bridge calls; 629 `NodeView` casts; 513 superview walks; ~1,500
+commits/2 weeks) and LLP 1207/1208 the Dec-4 refocus (`engine/core`+`layout`,
+ibex3 replacing Thin Hermes, Exact byte store, Web/iOS/Android beta scope).
+Exact 3 named TS sources are stateless per call by design; `dataActor` is
+dev-only and capped (one source) and has no fetch/sockets/timers, so release
+hosts need app-owned Swift/Kotlin module providers or an accepted stateless
+provider boundary (Design A: native providers ~20–35 agent-days; Design B:
+shared TS bundle in `local/autoradio` via JSC ~10–18 days; hybrid/native core
+if Exact 3 provides a production module/actor primitive). Web is portable via
+`"modules": ["app-sources"]` (generated named exports replacing
+`answer(source, ...)`, storage shim, browser passkeys; no `host.web.base`, so
+root cutover fits, `/exact/` would need a patch). **Android ships on Exact 2
+first then migrates to Exact 3** (pin move to `69f7664971` is in
+`t3/exact2-android-release-chrome`, ORANGE PASS; armv7 A13 spike succeeded;
+Play Console/$25 owner-side). The current `mobile/exact.pin` on main is still
+the Exact 2 pin `0aaf1c7924f8e912208c3bc02447da2c58ce5e30` until the Android
+pin-bump lane lands. See the
+[work plan](../design/choir-work-plan-2026-12-25.md) and
+[K25](../definitions/choir-vision-voice-and-discourse-2026-12-25.md).
 
 Owner ruling (2026-11-10): the app shell is built on Exact, with no SwiftUI
 host ("no swiftui please. lets do all exact"). This page and the subpages are

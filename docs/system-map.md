@@ -1,6 +1,25 @@
 # The system map: what runs today
 
-Standing: governing | kind: exists | settled-by: CLAUDE.md Product, owner 2026-11-22: 'each compaction you lose context on the complex system'
+Standing: governing | kind: exists | settled-by: CLAUDE.md Product, owner 2026-11-22: 'each compaction you lose context on the complex system'; 2026-12-25 corrections settled by docs/current-architecture.md
+
+**2026-12-25 correction — the body below is the 2026-11-22 map and is stale
+where it disagrees with [current-architecture.md](current-architecture.md),
+which is now the live one-page "what exists today".** Facts that changed since
+2026-11-22 include: two hosts (Node B home, Node A site running computers via
+the home seam) plus service VMs; Autoradio 1 is released on the App Store (v1.1,
+2026-12-21); Android has arm64 and armv7 lab builds and ships on Exact 2 first
+for Play then migrates to Exact 3 (owner 2026-12-25); `choir.news` is the Svelte
+landing with `/exact/` Exact Web (sign-in, files, landing embed, Autoradio
+section) and `/pub/texture/...` server HTML; the Paper has a P0 health gate
+(`scripts/check-live-paper-health`) and a single Capture Router; podcast
+transcripts cover ~5,580 episodes across 500 feeds with dual-node workers
+and 1,874 clips; `choir.texture_doc.v2` and
+`BlockTransclusion` 3.0.0 are live, v4 is specified; research/texture RLMs gain
+vision (`choir.ViewImage`) in K25; Kobo and compute credits are parked. Use
+[current-architecture.md](current-architecture.md) and
+[choir-work-plan-2026-12-25.md](design/choir-work-plan-2026-12-25.md) for live
+state and the active plan; keep the body below as the 2026-11-22 map until a
+full rewrite replaces it.
 
 Facts read 2026-11-22 (the paper's store measured 2026-11-23). Numbers in
 brackets are the map each fact comes from, [1] to [8]; [CL] is CLAUDE.md,

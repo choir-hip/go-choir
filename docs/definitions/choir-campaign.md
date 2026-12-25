@@ -15,13 +15,13 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine across one shared hypergraph primitive. As of 2026-12-22 14:15Z: WM0/WM1/WM4/WM9 proved; the 7-day lane-CI clock on d@e scores after 2026-12-24T04:02:10Z. LIVE on origin/main: prominence front loop (`0253e6a3d`; 12/30 front stories with `prominence: 0.5` at 12:46Z, 0 `friedrich-merz` sweep errors, claim 20261222T0745Z true), Paper disk relief (`ae6e46e72`, disk effect unscored), Choir Desk v0 (`b5328d527`), and `cmd/choir` default-computer selection (`e1d4d29e8`). UPDATE 17:09Z: WM10 + TE1 landed solo (`bcca62ac9`, red) and a boot-time stall it introduced was fixed (`d0ae2c171`, `wm_newsroom_bootstrap` 10ms); both deployed, `LIVE PAPER HEALTH: OK`, 0 legacy `management_task` intake runs, 22/30 front stories with prominence. UPDATE 2026-12-23 01:28Z (6d7410ff0): flushes restored (e2f03a868); duplicate-story prevention, version-churn control and empirical Research-gap odds are deployed (df56acf26, 23c71437b, 9ce406f95). Next: measure learning across desks and whether duplicates stop. UPDATE 2026-12-23 09:45Z (14d829f50): WM11 deleted the legacy intake routers (b22cb0f3f); router throughput and origins fixed (58c3ce73b: route_ms 26.3 min to 29-80s, jev_ms 7.3 min to 11-168s); total intake closure (c7eacfe5f) swept all 1,508 retired intake tasks to remaining=0; corroboration searches run off the router guard (9d6372feb). Paper funnel on 09668398b over 79 min: captures=454 events_routed=323 corroboration_started=40 found=40 two_outlet_ready=8 texture_started=8 distinct_published=22 (16.7 distinct stories/hour), 0 OOMs, 0 open alerts. Desk learning against throughput is still to be measured.'
+    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine across one shared hypergraph primitive. As of 2026-12-22 14:15Z: WM0/WM1/WM4/WM9 proved; the 7-day lane-CI clock on d@e scores after 2026-12-24T04:02:10Z. LIVE on origin/main: prominence front loop (`0253e6a3d`; 12/30 front stories with `prominence: 0.5` at 12:46Z, 0 `friedrich-merz` sweep errors, claim 20261222T0745Z true), Paper disk relief (`ae6e46e72`, disk effect unscored), Choir Desk v0 (`b5328d527`), and `cmd/choir` default-computer selection (`e1d4d29e8`). UPDATE 17:09Z: WM10 + TE1 landed solo (`bcca62ac9`, red) and a boot-time stall it introduced was fixed (`d0ae2c171`, `wm_newsroom_bootstrap` 10ms); both deployed, `LIVE PAPER HEALTH: OK`, 0 legacy `management_task` intake runs, 22/30 front stories with prominence. UPDATE 2026-12-23 01:28Z (6d7410ff0): flushes restored (e2f03a868); duplicate-story prevention, version-churn control and empirical Research-gap odds are deployed (df56acf26, 23c71437b, 9ce406f95). Next: measure learning across desks and whether duplicates stop. UPDATE 2026-12-23 09:45Z (14d829f50): WM11 deleted the legacy intake routers (b22cb0f3f); router throughput and origins fixed (58c3ce73b: route_ms 26.3 min to 29-80s, jev_ms 7.3 min to 11-168s); total intake closure (c7eacfe5f) swept all 1,508 retired intake tasks to remaining=0; corroboration searches run off the router guard (9d6372feb). Paper funnel on 09668398b over 79 min: captures=454 events_routed=323 corroboration_started=40 found=40 two_outlet_ready=8 texture_started=8 distinct_published=22 (16.7 distinct stories/hour), 0 OOMs, 0 open alerts. Desk learning against throughput is still to be measured. UPDATE 2026-12-25: paper-train-3 (`b21829d33`, deployed 32fe2e29a803) cut minute-11 total alloc_space 140.30 -> 55.84 GB (2.51x), live heap 1,558 -> 898 MB, detectEmergentBeatsIndexed 39.81 -> 2.36 GB (16.9x), ProminenceCheck 0.024%; claims 20261225T0704Z false and 0717Z true settled. P0 OOM risk remains in `textureSourceSetRetirePlan` (2.44-3.03 GiB during StartTelemetryRetirement); `lane/texture-retire-streaming` streaming fix is both-seat ACCEPT and waiting on CI/P0 slot. Next: land streaming fix, profile Wave P3 (`IngestCapturesBatch`/copyMaps, `json.literalStore`), measure distinct useful stories/hour and desk learning, and add K25 vision/podcast adaptive prioritization.'
   - id: K13
     path: docs/definitions/choir-exact3-simplex-local-autoradio-2026-12-19.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'ACTIVE PARALLEL TRACK 1 (owner, 2026-12-19): Exact 3 iOS+Web cutover (Android parked until marketing readiness), continuous persistent GPU Simplex (`simplex.bin` cross-launch state), streamlined onboarding & on-device model configuration, and signed-out / no-Choir-computer local voice turns and retrieval. Consumes Seam 2 image attachments and emits Seam 1 listener feedback and Seam 3 take drafts. Landed so far: Build 21 `1.1 (508739)` is the phone baseline; the Exact 3 cutover and the onboarding/model-configuration streamlining are not done (onboarding now sequenced right after the thin client works, see Level 3).'
+    note: 'ACTIVE PARALLEL TRACK 1 (owner, 2026-12-19; superseded wording 2026-12-25): Exact 3 Web+iOS cutover and Exact Web parity/default on choir.news; Android ships on Exact 2 first then migrates to Exact 3. Exact 2 polish stopped for Web/iOS (`exact2-release` is maintained for Android Play). Upstream main Exact 3 (959050c0a fetched) is a disjoint rewrite with separate history (`exact2-final` 6c5aa5ea7c on 2026-12-15; `exact2-release` 69f7664971 active): stateless named TS sources, ibex3, app-owned providers; Web portable via modules app-sources, iOS needs a Phase 0 Design A/B spike. Landed: Exact Web signin/files, landing Exact embed + Autoradio section, `exact-mobile-train-1` (Wave R1 bundle/perf + many-windows O(N²) runner-poison fix, Wave R2 session dedup, Android FGS stopgap). Queued behind P0: exact-web-ci, /exact/ publish. Android Play on Exact 2: exact2-release pin bump 69f7664971 + patch re-anchor + dark nav chrome lane (ORANGE PASS); armv7 A13 spike built/installed/ran model-less APK in ~48 min; combined arm64+armv7 AAB pipeline in lane; Play Console/$25 owner-side. Exact 3 Android migration later.'
   - id: K14
     path: docs/definitions/choir-autoradio-desk-learning-2026-12-19.md
     readiness: executable
@@ -81,34 +81,39 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'Delivery and Paper substrate (K23). Routing restored; d@e refreshed unaided on six consecutive deploys. Landed 2026-12-23: resumable derived-key validation (0e13f3b08; all 4 families trusted from head marks at boot), source-ref safety fix (8f43d45c0; newly loaded revisions fallback=0), actor-wake retirement (1eca905b4; 110,000+ rows retired live), v2 source_set reader (09668398b) and historical source-set retirement (14d829f50; deployed, its drain not yet observed). Disk 86.2% at 2026-12-23T09:49Z, above the 85% warning; claim 20261223T0945Z-paper-disk-below-85-after-k23-a-and-b2 predicts under 85% within 24 hours. Next: score it, then measure the store by table on a sealed copy.'
+    note: 'Delivery and Paper substrate (K23). Routing restored; d@e refreshed unaided on six consecutive deploys. Landed 2026-12-23: resumable derived-key validation (0e13f3b08; all 4 families trusted from head marks at boot), source-ref safety fix (8f43d45c0; newly loaded revisions fallback=0), actor-wake retirement (1eca905b4; 110,000+ rows retired live), v2 source_set reader (09668398b) and historical source-set retirement (14d829f50; deployed, its drain not yet observed). Disk 86.2% at 2026-12-23T09:49Z, above the 85% warning; claim 20261223T0945Z-paper-disk-below-85-after-k23-a-and-b2 predicts under 85% within 24 hours. Next: score it, then measure the store by table on a sealed copy. UPDATE 2026-12-25: the permanent streaming fix for historical source-set retirement (`lane/texture-retire-streaming` 90b9c5e94) still pins 2.44-3.03 GiB in `textureSourceSetRetirePlan` until landed; P0 RSS 5.21-5.39 GiB gate BROKEN; disk 81.5-81.6%.'
   - id: K24
     path: docs/definitions/choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md
     readiness: executable
-    status: pending
+    status: working
     depends_on: [K19]
-    note: Prove Exact authoring in Choir Desk first. Coordinate the live Paper cutover with K9 at S4.
+    note: 'Prove Exact authoring in Choir Desk first; Choir Desk conversion to `choir.texture_doc.v4` (chart/graph/scene + StateAt, lock 4.0.0) is the Exact Textures evaluation (V4-0 spec 1ce63e5ec landed; V4-1 code b7de90130 in Round-2 RED). Coordinate the live Paper cutover with K9 at S4.'
+  - id: K25
+    path: docs/definitions/choir-vision-voice-and-discourse-2026-12-25.md
+    readiness: executable
+    status: working
+    depends_on: []
+    note: 'NEW ACTIVE PARALLEL TRACK (owner, 2026-12-25): vision for research/texture RLMs (VIS-1 choir.ViewImage in RED, VIS-2 image_fit forecasts, uncropped/overlapping/multi-picture rendering), podcast density toward 50% of Autoradio airtime with rotating voices (V-Host-1b clipping, dead-clip pruning, feed/transcription scale), every podcast/take as discourse Textures (PD-0..PD-3), and four-stroke adaptive prioritization of images and podcasts. Work plan: docs/design/choir-work-plan-2026-12-25.md.'
 start:
-  captured_at: 2026-12-23T09:45Z
+  captured_at: 2026-12-25T11:45Z
   source:
-    canonical_ref: origin/main 14d829f50
-    deploy_identity: 'staging and Paper VM 14d829f50be5 (scripts/check-live-paper-health 2026-12-23T09:49Z: OK, persistent_disk 86.2% warning; at 09:45Z the Paper was mid ring-walk restart)'
+    canonical_ref: origin/main b06439201
+    deploy_identity: 'staging and Paper VM 32fe2e29a803 (scripts/check-live-paper-health OK at 11:19Z, then BROKEN again during StartTelemetryRetirement with RSS 5.21-5.39 GiB; lane/texture-retire-streaming fix is in RED/CI, all other pushes frozen)'
   what_is_true_now:
-  - 'LIVE on origin/main 14d829f50: the Paper runs one Capture Router with the legacy intake routers deleted, total intake closure (1,508 retired intake tasks swept to 0), corroboration search off the router guard, resumable derived-key validation and tape-backed actor-wake retirement.'
-  - 'Paper funnel on 09668398b over 79 min: 454 captures, 323 events routed, 40 of 40 corroboration searches found, 22 distinct stories published (16.7 per hour), 0 OOMs, 0 open alerts.'
-  - 'Historical Texture source-set retirement (14d829f50, main deploy 51298007807 success) is on the Paper since about 09:45Z; rows retired and disk effect are not yet observed.'
-  - '/exact/ serves the multi-column Autopaper front page (4359ebc64) and Rothko transclusion fields (34e126389), checked in a browser at 1440x900. Browser sign-in and audible speech are not yet proved.'
-  - '4 to 5 of 30 live front stories serve a real File photo (4 at 2026-12-22T17:10Z) and 22 of 30 carry prominence.'
-  - 'Autoradio 1 v1.1 is on the App Store (2026-12-21).'
-  - 'P0 Live Paper Health Gate is live (`d5516f593`): `scripts/check-live-paper-health` gates every deploy and feature wave.'
-  - 'Live missions: K9, K13–K16, K18, K19 and K21–K23. Kobo and compute credits are parked.'
+  - 'origin/main b06439201 carries `paper-train-3` throughput cuts (2.51x lower total alloc_space, 1.74x lower live heap, 16.9x lower emergent-beat allocations on the Paper profile), the landing Exact embed + Autoradio section, `exact-mobile-train-1` (Wave R1 bundle/perf + many-windows runner-poison fix, Wave R2 session-boot dedup, Android FGS stopgap, problem doc), and the fresh current-architecture rewrite (32fe2e29a).'
+  - 'P0 Live Paper Health Gate: 11:19Z OK after deploy 51771405638; at 11:29-11:37Z BROKEN again (RSS 5.21-5.39 GiB, MemAvailable 1.49-1.96 GiB, 0 OOM kills) because `textureSourceSetRetirePlan` still pins 2.44-3.03 GiB (66% of live heap) during `StartTelemetryRetirement`. `lane/texture-retire-streaming` (`90b9c5e94`, both RED seats ACCEPT, CI 51778088596 running) is the permanent streaming fix and is next to land.'
+  - 'Exact Textures: V4-0 v4 spec landed (1ce63e5ec); V4-1 code in Round-2 RED; V-Host-2b vector readers and choir-desk-live-health held for P0; PD-0 baseline lane (3bbe34eeb) says 6,561 podcast episodes, 5,580 transcripts (99.7% of 7d), 1,874 clips, 0 podcast discourse objects/articles, 36 public clips, 3/3 Bloomberg News Now clips dead 404.'
+  - 'Vision: provider/gateway and model catalog support image blocks by default, but no research/texture RLM turn has received pixels; `lane/rlm-image-input` (a88a3fd4b) adds `choir.ViewImage` and deskprotocol 27.0.0 in two-seat RED. No-crop/multi-picture lanes are in flight across Exact, web and iOS artwork.'
+  - 'Exact 3 pivot (owner 2026-12-25): Exact 2 is a dead end for Web/iOS; upstream main Exact 3 is a disjoint rewrite (separate history; stateless named sources; dataActor dev-only), Web portable via modules app-sources, iOS needs a Phase 0 Design A/B spike. Android ships on Exact 2 first (`exact2-release` 69f7664971 pin bump in lane; A13 armv7 spike ~48 min; Motorola arm64) then migrates to Exact 3; Play Console/$25 is owner-side.'
+  - 'Autoradio 1 v1.1 is on the App Store (2026-12-21); v1.2 is not archived. Multi-voice DJ rotation Phase 1 is in ORANGE review (t3/autoradio-dj-voice-rotation 58f3c9af5); picture uncrop + upward overlap + related-story thumbnails are lane work.'
+  - 'Live missions: K9, K13–K16, K18, K19 and K21–K25. Kobo and compute credits are parked.'
   worktrees:
-  - path: .lane/trees/docs-campaign-and-html-surfaces
-    status: clean
+  - path: .lane/trees/docs-work-plan-2026-12-25
+    status: dirty
     class: goal_candidate
-    owner: the lead of this session
+    owner: lead of 2026-12-25 docs sync
     touch: goal_owned
-    recovery: lane rm docs-campaign-and-html-surfaces after it lands
+    recovery: lane rm docs-work-plan-2026-12-25 after landing
   - path: every other lane under .lane/trees
     status: unknown
     class: other_agent_wip
@@ -156,6 +161,26 @@ decisions_for_the_owner:
   options: as drafted; move the vault and backups later; other
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
+- on: 2026-12-25
+  decision: Exact 3 pivot, Exact Web/iOS cutover, and Android Play on Exact 2 first
+  said: 'Exact 3 is a separate rewrite, not a normal bump; Exact 2 is a dead end for Web/iOS, so stop polishing it there and roll a change. Web first, then iOS; Android ships on Exact 2 first to the Play Store, then migrates to Exact 3 later.'
+  read_as: 'Stop Exact 2 polish for Web/iOS; audit the Exact 3 rewrite and cut over Web then iOS (Phase 0 Design A/B spike on iOS); maintain exact2-release for Android Play (pin 69f7664971, FGS/nav stopgaps, arm64+armv7 AAB) and migrate Android to Exact 3 afterward. Play Console/$25 remains owner-side.'
+- on: 2026-12-25
+  decision: Vision for research/texture RLMs, podcast density toward 50% airtime, rotating voices, and adaptive four-stroke predictions
+  said: 'our models dont have vision yet!!! we did everything thus far with blind models. ... we need more podcast density. more podcast frequency. more voice content. more voices. never was it meant to be a single voice. even the ai dj voice should rotate. ... aim for 50% of radio time to be podcast time ... textures write articles on every podcast ... treating them as a discourse, connecting them on shared content and interlinking their topics with world events. ... how do we integrate the learning engine in this? we should be predicting what images to include, what podcasts to listen to and analyze, adaptively.'
+  read_as: 'Add K25 (vision, voice density and adaptive discourse): enable image input for research/texture desks (choir.ViewImage, image_fit forecasts), unify podcast/take/spoken-answer pipelines and scale feeds/transcription/clipping toward 50% airtime with multi-voice DJ rotation, produce discourse Textures for every podcast/take, and use four-stroke forecasts/settlements to choose images and prioritize podcasts adaptively. Work plan: docs/design/choir-work-plan-2026-12-25.md.'
+- on: 2026-12-25
+  decision: Editorial pictures uncropped, overlapping, multiple, and shown with related stories
+  said: 'images extend above, overlapping with the text and metadata above them. currently we are cropping pictures oddly. also, do we ever get multiple pictures per texture? and we should display pictures with related stories if they have pictures ... similar for autoradio. cant crop the photo.'
+  read_as: 'Remove fixed cover crops for story/editorial photos in web/Exact/Autoradio and iOS PiP/Lock Screen artwork; allow upward overlap with title/metadata; support multiple pictures per Texture and related-story thumbnails.'
+- on: 2026-12-25
+  decision: Symbolic program state with embedded content; double down on Exact, keep the semantic core portable
+  said: 'it occurs to me important that the system be symbolically code. the state is a computer program. and you embed the content inside of it. rather than having a chat type that has code embedded inside it. or in other words, the message list of a single agent isnt the user experience model ... openai''s version locks in a chat interface model, while chat is the thing to transcend.'
+  read_as: 'Durable state is a typed symbolic program/Texture with content embedded; chat and voice are inputs; keep domain logic in shared portable contracts while doubling down on Exact.'
+- on: 2026-12-25
+  decision: Document the work plan, update the campaign, and list out-of-date docs
+  said: 'ok, lets make sure we document our work plan. and we should update the campaign shouldnt we. what other docs are out of date?'
+  read_as: 'Author docs/design/choir-work-plan-2026-12-25.md, K25 goal file and claim, refresh campaign now/start/station notes, and list out-of-date docs with owners in the work plan.'
 - on: 2026-12-22
   decision: Add K24 to extend Exact Textures to every desk and retire Markdown authoring
   said: >-
@@ -256,9 +281,9 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'Score the disk claim after K23-A and K23-B2; owner check of Exact Web; measure desk learning against useful publication throughput.'
-  source_ref: origin/main 14d829f50
-  deploy_identity: 'staging and Paper VM 14d829f50be5; Autoradio 1 v1.1 on the App Store.'
+  slice: 'P0 recovery first (lane/texture-retire-streaming); K25 vision/voice/discourse in lanes; queued Exact Web and host-only landings behind P0; work plan docs in docs-work-plan-2026-12-25.'
+  source_ref: origin/main b06439201
+  deploy_identity: 'staging and Paper VM 32fe2e29a803 (health gate BROKEN again during StartTelemetryRetirement; streaming fix awaits CI/landing); Autoradio 1 v1.1 on the App Store.'
   candidate:
     id: none
     state: none
@@ -283,11 +308,11 @@ now:
     evidence_ref: docs/big-picture.md
     owner_ratification_ref: owner rulings 2026-12-19, 2026-12-20, 2026-12-21, and 2026-12-22
   belief:
-    believed_state: 'The Paper publishes through one router with corroboration off its guard, and /exact/ shows the multi-column Autopaper. Disk is 86.2%, above the warning line.'
-    main_uncertainty: 'Whether K23-A and K23-B2 shrink the volume below 85%, and whether the browser app works by hand and by ear.'
-    next_observation: 'Disk readings to 2026-12-24T10:00Z, the owner check of /exact/, and the K9 lane-CI score after 2026-12-24T04:02:10Z.'
-  blocker_or_risk: 'Disk is above the 85% warning line. About 5,900 pre-cutover management intake captures and the duplicate Hokkaido pair wait for owner approval before anyone touches them.'
-  next_action: 'Run the health gate, score the disk claim, take the owner check of /exact/, then measure the store.'
+    believed_state: 'paper-train-3 cut alloc_space 2.51x and emergent-beat allocations 16.9x on the Paper, but the historical texture source-set retirement still pins 2.44-3.03 GiB (66% of live heap) during StartTelemetryRetirement. Podcast transcripts are 99.7% current for 500 feeds while discourse objects/articles and RLM image input are zero and podcast airtime share is far below the 50% target.'
+    main_uncertainty: 'Whether the streaming retirement fix lands before another OOM, and whether vision-aware image choice and value-ranked podcast prioritization improve real listen/citation outcomes without raising Paper load or cost.'
+    next_observation: 'Live health after lane/texture-retire-streaming lands, post-recovery pprof, the first live choir.ViewImage run and podcast-discourse Texture, and measured podcast share/voice rotation after deploy.'
+  blocker_or_risk: 'P0 BROKEN (RSS 5.21-5.39 GiB during StartTelemetryRetirement); all pushes frozen except the reserved streaming fix. Podcast/take vector backfill is pending, Omny 404 clips are dead, and Play Console/$25 remains owner-side.'
+  next_action: 'Land lane/texture-retire-streaming when CI is green; prove health OK; then land exact-web-ci, host-only vectors/live-health lanes, one /exact/ publish; promote V4-1, VIS-1 and PD-0/1; deploy K25 stations.'
 receipts: []
 ---
 
@@ -372,10 +397,20 @@ and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/univer
   Duplicate prevention (`df56acf26`), version-churn control (`23c71437b`) and
   empirical Research-gap odds (`9ce406f95`) are deployed; their effect on
   throughput is not yet measured.
+- **K25 (Level 1/2), Vision, voice density and adaptive discourse:** [K25 goal file](choir-vision-voice-and-discourse-2026-12-25.md).
+  **New active track (owner, 2026-12-25):** VIS-1 `choir.ViewImage` + image
+  input for research/texture RLMs (two-seat RED), uncropped/overlapping
+  multi-picture rendering lanes, Phase 1 natural multi-voice DJ rotation
+  (`58f3c9af5`, ORANGE), podcast density toward 50% of Autoradio airtime
+  (V-Host-1b semantic clipping, dead-clip pruning, feed/transcription priority
+  scale), podcast/take discourse Textures (PD-0 `3bbe34eeb`, PD-1..3), and
+  four-stroke `image_fit`/`discourse_priority` forecast-settlement. Work plan:
+  [choir-work-plan-2026-12-25.md](../design/choir-work-plan-2026-12-25.md).
 - **K16 (Level 2/4), Imagery and Automated Media Team:** [Image Corpus and Automated Media Team](choir-imagery-automated-media-team-2026-12-19.md).
   **Partly live (2026-12-22):** 4 to 5 of 30 front stories serve a real File
   photo from Wikimedia Commons (`78d8d7bd1`, `03bb7ec31`), none AI-generated.
-  Coverage and picture choice are still weak. Distribution drafts remain gated
+  Coverage and picture choice are still weak; K25 vision and no-crop picture
+  work now address choice/quality. Distribution drafts remain gated
   behind owner approval and `DISTRIBUTION_*` credentials (January dogfood track).
 - **K18 (Level 2), Autoradio:** [Gzhel surfaces and full-screen chat](choir-autoradio-gzhel-chat-scripta-2026-12-20.md)
   *(Scripta tabled 2026-12-22: chat inside Autoradio 1 and `choir.news` Exact
@@ -403,8 +438,10 @@ and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/univer
   Yaegi–Exact `TextureCheck`.
 - **K24 (Level 1), [Exact Textures everywhere](choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md).**
   Build on K19 in [Choir Desk](../design/choir-desk-rlm-api-v0-2026-12-22.md).
-  Measure edits from notes to presentations before equipping every desk.
-  Cut over Autopaper with K9 and preserve historical reads and replay.
+  V4-0 spec `1ce63e5ec` landed (`choir.texture_doc.v4`: chart/graph/scene +
+  StateAt, lock 4.0.0; Choir Desk conversion is the evaluation); V4-1 code
+  (`b7de90130`) in Round-2 RED; V4-2 Choir Desk conversion and V4-3 acceptance
+  proof next. Cut over Autopaper with K9 and preserve historical reads/replay.
 - **K21 (Level 3), Free Tier & Onboarding:** [Free Tier and Onboarding](choir-free-tier-and-onboarding-2026-12-21.md).
   All four stations (O1 no-VM free-tier host split `c0d4f149a`, O2 device-aware
   model selection `889b502c5`, O3 signed-out local voice turns `17860f959`, O4
@@ -415,9 +452,11 @@ and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/univer
   Mirror of `desk:autoradio` events into the listener's K9 hypergraph landed
   (`0f9616f8e`); the desk promotion and listener learning stations are pending.
 - **K13 (Level 2/3):** [Exact 3, the Simplex and local voice](choir-exact3-simplex-local-autoradio-2026-12-19.md).
-  The continuous Metal Simplex (`simplex.bin`) landed; the Exact 3 cutover is
-  blocked on the runtime boundary; model configuration and onboarding come
-  after the thin client works (Level 3).
+  The continuous Metal Simplex (`simplex.bin`) landed. **Updated 2026-12-25:**
+  Exact 2 is a dead end for Web/iOS; Exact 3 Web port is portable via
+  `modules: ["app-sources"]` and iOS needs a Phase 0 Design A/B spike;
+  Android Play ships on Exact 2 first (pin `69f7664971` lane, armv7 A13 spike
+  succeeded, combined AAB lane) then migrates. Owner Play Console/$25 pending.
 - **K15 (Level 0):** [sparse adaptive beats and Choir/OSS reporting](choir-sparse-beats-sandbox-reporting-2026-12-19.md).
   The sparse beat lifecycle, the `github_repo` provider and the `oss-reporter`
   desk landed; live beats in d@e are still 0 (see K9).
@@ -461,21 +500,32 @@ can wait. The existing mission numbers below identify the work on hold.
 
 ## Next
 
-- **Immediate (2026-12-23):**
-  1. Owner morning check of [Exact Web](../design/choir-news-exact-wimp-lens-2026-12-21.md)
-     and [Choir Desk](../design/choir-desk-rlm-api-v0-2026-12-22.md): sign-in,
-     windows, the Live tab, document preview and the reading voice by ear
-     ([closing report](../reports/2026-12-23-overnight-campaign-closing-report.md)).
-  2. Owner decisions: clear the pre-cutover management intake captures on Paper
-     or not; merge the duplicate Hokkaido pair or not.
-  3. Measure the restored database and bring Paper below 85% disk. Compare
-     useful stories per hour over full news cycles.
-- **Rest of December (morning QA + App Store 1.2–1.5):**
+- **Immediate (2026-12-25):**
+  1. P0: land `lane/texture-retire-streaming` (`90b9c5e94`) when CI is green,
+     prove `scripts/check-live-paper-health` exit 0 and capture post-recovery
+     pprof; no other pushes until health passes.
+  2. Land queued lanes one push at a time with deploy settle: Exact Web
+     `exact-web-ci` then `/exact/` publish + live 6/16-window verify; Exact
+     Textures host-only `vectors-host-readers` + `choir-desk-live-health`; then
+     this work-plan/campaign docs lane.
+  3. Promote completed reviews: V4-1 Round-2 Seat 2, VIS-1 two-seat RED,
+     `PD-0`/PD-0b, DJ rotation ORANGE, Android AAB hardening; start V4-2
+     Choir Desk conversion, PD-1 discourse ingestion, and exact2 combined AAB
+     proof on Motorola + A13.
+  4. Run the $0 Mac Metal podcast vector backfill (~97k passages) once mobile
+     builds clear the Mac; prune dead 404 clips + ship V-Host-1b semantic
+     clipping and raise programme clip caps toward 50% airtime.
+- **Rest of December (morning QA + App Store 1.2–1.5 + Exact 3 Web):**
   Owner QA pass on 1.1 PiP/YouTube fixes, 1.2 unfolding transclusion/chat,
   1.3 Takes/Magazine, and K21 O2–O4 cold onboarding; TestFlight 1.2 archive;
-  K18 G3 mobile chat client + G4 hybrid-encrypted Matrix VMs; Yaegi–Exact
-  `TextureCheck` & Texture-as-agent-context substrate; and K9 7-day lane-CI
-  Brier scoring after `2026-12-24T04:02:10Z`.
+  K18 G3 mobile chat client + G4 hybrid-encrypted Matrix VMs; K24 V4-2/V4-3;
+  K25 V1–V3 and four-stroke image/podcast prioritization; Exact 3 Web parity
+  then iOS Phase 0 spike; and K9 7-day lane-CI Brier scoring after
+  `2026-12-24T04:02:10Z`.
+- **Out-of-date docs:** the refreshed 2026-12-25 list with owners is in
+  [choir-work-plan-2026-12-25.md](../design/choir-work-plan-2026-12-25.md)
+  §8 (K9, K16, K18, Exact Web cutover table, system definition §7, MESM-TTS,
+  EXACT reference, K13, system-map, K24).
 - **Interactive HTML surfaces (prototype for future Choir-desk Exact Textures):**
   [Campaign, Big Picture & One-System Architecture](../design/choir-campaign-big-picture-and-architecture.html).
 - **January (dogfood on owner/Choir first):** 24/7 interactive Exact+FFmpeg
@@ -501,8 +551,9 @@ K17 `S0`; the Simplex applied-art report). Earlier stations are in
 ## Seam contracts
 
 Three decoupling seam contracts keep the parallel tracks apart (owner roadmap
-ruling of 2026-12-19, [big-picture.md](../big-picture.md)). Android is parked
-until marketing readiness.
+ruling of 2026-12-19, [big-picture.md](../big-picture.md)). Android is no longer
+parked (owner, 2026-12-25): it ships on Exact 2 first and migrates to Exact 3
+later; Play Console/$25 is owner-side.
 
 1. **Listener Feedback Event:** canonical append-only heard/skipped,
    clip-length, and reaction events emitted from the listener path; K14 learns

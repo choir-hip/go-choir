@@ -1,7 +1,7 @@
 ---
 definition_version: 7
 readiness: executable
-authority: 'owner roadmap ruling 2026-12-19: "Android is on hold until marketing readiness"; product sequence to marketing starts with Exact 3 cutover + continuous persistent GPU Simplex (simplex.bin cross-launch state), onboarding and on-device model configuration streamlining, then signed-out / no-Choir-computer local voice turns and retrieval.'
+authority: 'owner roadmap ruling 2026-12-19: "Android is on hold until marketing readiness"; product sequence to marketing starts with Exact 3 cutover + continuous persistent GPU Simplex (simplex.bin cross-launch state), onboarding and on-device model configuration streamlining, then signed-out / no-Choir-computer local voice turns and retrieval. Superseded in part by owner ruling 2026-12-25: Android is no longer parked; it ships on Exact 2 first (Play Store) then migrates to Exact 3; Exact 3 cutover proceeds Web then iOS in parallel.'
 review:
   reviewer: none (owner roadmap ruling 2026-12-19 is the authority; station authored as docs-only registration)
   frozen_ref: none
@@ -18,6 +18,7 @@ start:
     - 'A signed-out voice turn that completes on the phone alone with no Choir computer is not built; turns still depend on account/server paths (TurnGate.swift, POST /api/autoradio/turns, POST /api/system1/judgments).'
     - 'Continuous persistent GPU Simplex carrying state across launches in `simplex.bin` is not built.'
     - 'Android (4 of 28 journeys proved) is parked; no Android work runs in this track.'
+    - 'CORRECTION 2026-12-25: Android is no longer parked. It ships on Exact 2 first to the Play Store (exact2-release pin 69f7664971 lane, armv7 A13 spike succeeded, Motorola arm64 lab build, combined AAB lane) then migrates to Exact 3 later. Exact 3 upstream main is a disjoint rewrite; Web is portable via modules app-sources, iOS needs a Phase 0 Design A/B spike; Play Console/$25 is owner-side. See docs/design/choir-work-plan-2026-12-25.md.'
   worktrees:
     - path: /Users/wiz/Dev/go-choir
       status: unknown
@@ -32,11 +33,11 @@ start:
       touch: goal_owned
       recovery: docs-only plan/campaign lane; commit here, do not push origin/main from this brief
 finish:
-  deliver: 'Autoradio runs Exact 3 on iOS and Web with continuous persistent GPU Simplex state (`simplex.bin`) across launches, streamlined onboarding and on-device model configuration, and signed-out local voice turns plus retrieval with no Choir computer.'
+  deliver: 'Autoradio runs Exact 3 on Web and iOS (Android ships on Exact 2 first, then migrates to Exact 3 later) with continuous persistent GPU Simplex state (`simplex.bin`) across launches, streamlined onboarding and on-device model configuration, and signed-out local voice turns plus retrieval with no Choir computer.'
   artifact: 'Exact 3 iOS+Web cutover commits, persistent GPU Simplex `simplex.bin` cross-launch implementation and tests, streamlined onboarding/model-configuration flow, signed-out local turn/retrieval path with optional state carry into a Choir computer, locked iOS TestFlight build, and staging/device receipts.'
   acceptance:
     - action: cut iOS and Web to Exact 3 at the pinned Exact revision, pass contract/web/bun tests and CI, and build a locked iOS Release archive
-      proves: Autoradio runs the Exact 3 cutover on both active clients while Android remains parked
+      proves: Autoradio runs the Exact 3 cutover on Web and iOS while Android stays on Exact 2 until its later migration
       evidence_class: CI + Exact test suites + locked Mac archive
     - action: run a multi-launch device trace proving continuous persistent GPU Simplex state in `simplex.bin` survives cold launches and foreground/background transitions without corrupting or stalling playback
       proves: persistent GPU Simplex state is continuous across launch boundaries on device
@@ -67,11 +68,11 @@ boundaries:
     - 'Everything shared code can carry stays in Exact; native code only for voice and platform-exclusive GPU/audio seams with a reason beside each file'
     - 'A page moved to Exact starts fresh; no legacy Swift state migration'
     - 'No cloud voice models; signed-out turns and retrieval run locally with no Choir computer'
-    - 'Android stays parked until marketing readiness'
+    - 'Android ships on Exact 2 first then migrates to Exact 3 (owner 2026-12-25); do not fork Web/iOS back onto Exact 2 polish'
     - 'One Mac native build at a time through ~/.cache/autoradio-mac-build.lock; worker lanes never run native builds or setup-exact.sh/build-lab.sh'
     - 'Never submit to App Store Review automatically'
   excluded:
-    - 'Android parity or new Android work (on hold until marketing readiness)'
+    - 'Android Exact 3 migration before the Exact 2 Play release ships; Android Play prep runs in its own track'
     - 'Cloud voice models or requiring a Choir computer for a free listener turn'
     - 'Takes/social distribution (K16), Autoradio desk learning (K14), and sparse beats/media services (K15/K16)'
   protected_surfaces:
@@ -121,15 +122,19 @@ stations:
     status: pending
 decisions_for_the_owner: []
 owner_rulings:
+  - on: 2026-12-25
+    decision: Exact 3 pivot, Web then iOS cutover, Android Play on Exact 2 first then migrate
+    said: 'we get on android store with exact 2 then migrate. ... Exact 3 is a separate rewrite, not a normal bump; Exact 2 is a dead end for Web/iOS, stop polishing it there.'
+    read_as: 'Supersedes the 2026-12-19 Android-on-hold ruling: Android is active on Exact 2 (Play path) and migrates to Exact 3 later; Exact 3 cutover proceeds Web first then iOS (Phase 0 Design A/B spike) with no further Exact 2 polish for Web/iOS.'
   - on: 2026-12-19
     decision: roadmap to marketing, Android on hold, and Track 1 Exact 3 / Simplex / local voice
     said: '"Android is on hold until marketing readiness"; refined product sequence to marketing: Design touches — Exact 3 cutover + continuous persistent GPU Simplex (simplex.bin cross-launch state) -> onboarding and on-device model configuration streamlining -> signed-out / no-Choir-computer local voice turns and retrieval.'
     read_as: 'Android is parked until marketing readiness; Track 1 (K13) executes the Exact 3 iOS+Web cutover, continuous persistent GPU Simplex, streamlined onboarding/model configuration, and signed-out local voice turns and retrieval alongside K9 and K14-K16.'
 now:
   status: working
-  slice: 'K13 Track 1 docs registration complete; E1-E4 pending. Android parked; Build 12 (`1.1 (507362)`, origin/main `b9c5da329`) is the TestFlight baseline.'
-  source_ref: origin/main b9c5da329
-  deploy_identity: 'unknown in this docs-only lane; last recorded staging node-b and node-a on e787bd4d7'
+  slice: 'Exact 3 Web port scoping then iOS Phase 0 Design A/B spike; Exact Web parity/default cutover; Android Play on Exact 2 in a parallel track, migrating later. Build 1.1 is on the App Store (2026-12-21); v1.2 not archived.'
+  source_ref: origin/main b06439201
+  deploy_identity: 'staging and Paper VM 32fe2e29a803 (P0 BROKEN during StartTelemetryRetirement; all pushes frozen except lane/texture-retire-streaming)'
   candidate:
     id: none
     state: none
@@ -148,27 +153,29 @@ now:
     status: proposed
     evidence_refs: []
   decision:
-    what: 'Execute K13 Track 1 after the 2026-12-19 owner roadmap ruling; Android parked.'
+    what: 'Execute Exact 3 cutover Web then iOS with a Phase 0 Design A/B spike; Android ships on Exact 2 Play first then migrates (owner 2026-12-25).'
     kind: architecture
     status: settled
-    evidence_ref: docs/definitions/choir-campaign.md
-    owner_ratification_ref: owner roadmap ruling 2026-12-19
+    evidence_ref: docs/design/choir-work-plan-2026-12-25.md
+    owner_ratification_ref: owner rulings 2026-12-19 and 2026-12-25
   belief:
-    believed_state: 'Build 12 (`1.1 (507362)`, origin/main `b9c5da329`) is the TestFlight baseline; Exact 3 cutover, persistent `simplex.bin` Simplex, streamlined onboarding, and signed-out local voice turns/retrieval are not yet built; Android is on hold.'
-    main_uncertainty: 'Whether continuous persistent GPU Simplex keeps state across cold launches and foreground/background transitions without stalls, and whether signed-out local turns and retrieval meet acceptable latency offline on device.'
-    next_observation: 'Pin Exact 3 and run a multi-launch device trace of `simplex.bin`; measure signed-out turn and retrieval latency with no Choir computer.'
-  blocker_or_risk: 'Broad scope across Exact cutover, GPU persistence, onboarding, and local voice. Implementation requires review seats and locked Mac device builds. Android is intentionally parked; no blocking owner decision recorded.'
-  next_action: 'Begin E1 Exact 3 cutover on iOS+Web and E2 `simplex.bin` cross-launch trace proof; keep Android parked.'
+    believed_state: 'Exact 2 is a dead end for Web/iOS; upstream Exact 3 main (`959050c0a`) is a disjoint rewrite. Exact Web parity/default cutover is in lanes (landing embed, R1 bundle halving, R2 session dedup, many-windows runner-poison fix landed in exact-mobile-train-1); exact-web-ci and /exact/ publish wait behind P0. iOS is the architectural fork: release builds refuse dataActor and named sources are stateless. Android ships on Exact 2 first (pin bump 69f7664971 lane, dark nav chrome, armv7 A13 spike succeeded, combined AAB lane); Play Console/$25 owner-side.'
+    main_uncertainty: 'On iOS: whether Design A (stateless app.ts + native providers, ~20-35 agent-days) or Design B (shared TS bundle in local/autoradio via JSC, ~10-18 days) or a hybrid/native core best fits memory/launch, on-device models, Textures and release simplicity. On Android: Play Console setup and signed AAB proof.'
+    next_observation: 'Phase 0 iOS spike measurement (memory/launch/release archive) and Web Exact 3 cutover proof; combined arm64+armv7 AAB proof on Motorola and A13.'
+  blocker_or_risk: 'Exact Web exact-web-ci/publish wait on P0 recovery; iOS host boundary needs a Phase 0 choice; Android Play Console/$25/signing/service account remains owner-side. Broad scope across cutover, GPU persistence, onboarding and local voice.'
+  next_action: 'After P0 recovery land exact-web-ci and publish /exact/ with R1/R2 landings; run Exact 3 Web port and iOS Phase 0 Design A/B spike; land exact2-release pin bump and prove combined AAB on Motorola + A13.'
 receipts: []
 ---
 
 # K13 — Track 1: Exact 3 iOS+Web Cutover, Continuous Persistent Simplex, Onboarding & Signed-Out Local Voice
 
-Standing: governing | kind: wanted | settled-by: owner roadmap ruling 2026-12-19
+Standing: governing | kind: wanted | settled-by: owner rulings 2026-12-19 and 2026-12-25
 
-Track 1 of the owner's 2026-12-19 product sequence to marketing, run in
-parallel beside K9 and K14-K16. Android is on hold until marketing readiness;
-Build 12 (`b9c5da329`, `1.1 (507362)`) is the TestFlight baseline.
+Track 1 of the owner's product sequence, run in parallel beside K9, K24 and
+K25. **Updated 2026-12-25:** Exact 2 is a dead end for Web/iOS; cut over Exact 3
+Web first then iOS (Phase 0 Design A/B spike). Android is no longer parked: it
+ships on Exact 2 first to the Play Store, then migrates to Exact 3 later.
+Autoradio 1 v1.1 is on the App Store (2026-12-21).
 
 ## Scope and seams
 

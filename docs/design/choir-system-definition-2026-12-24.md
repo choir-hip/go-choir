@@ -381,15 +381,23 @@ Direction:
   routes (separate `choir.take` objects), Choir Desk v0 page + snapshot +
   doc preview/listen, `BlockTransclusion` lock `3.0.0` (`bebdbc0a6`), Rothko
   field visual surface and content-addressed fields on landing/Exact Web.
+- **Specified or in review (2026-12-25):** `choir.texture_doc.v4` (`chart`,
+  `graph`, `scene` + pure `StateAt`, lock `4.0.0`) is specified in
+  [texture-doc-v4-visualizations-2026-12-25.md](texture-doc-v4-visualizations-2026-12-25.md)
+  (`1ce63e5ec`; Choir Desk conversion is the Exact Textures evaluation) with
+  V4-1 code in Round-2 RED; research/texture RLM vision (`choir.ViewImage`,
+  deskprotocol `27.0.0`) is in two-seat RED; podcast discourse baseline
+  (`PD-0`) and podcast density/multi-voice rotation lanes are active. The
+  2026-12-25 work plan is
+  [choir-work-plan-2026-12-25.md](choir-work-plan-2026-12-25.md).
 - **Not built:** global 24/7 stream encoder/segment pool, per-user segment
   assembly/skip/queue, cloud-first prompt bar chat with vertical log and active
   context, server hybrid search with embeddings as a user-facing Level 1
   surface, notebooks/takes as general typed Exact Textures, response textures
-  and addressable authors, external author ingestion, notifications,
-  `choir.texture_doc.v4` (lock `4.0.0`) visualization blocks (`chart`, `graph`,
-  `scene`, `StateAt`), Choir Desk RLM custodian-written v4 Textures/self-texture,
-  repo desks, menu page-2 swipeable grid, account linked inference
-  subscriptions, growth/comms/sales automation.
+  and addressable authors, external author ingestion, notifications, Choir Desk
+  RLM custodian-written v4 Textures/self-texture, repo desks, menu page-2
+  swipeable grid, account linked inference subscriptions, growth/comms/sales
+  automation.
 
 ## 8. Open decisions before SDLC steps
 

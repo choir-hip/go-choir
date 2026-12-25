@@ -30,7 +30,7 @@ Each fact below says how it is known: **measured** (a command was run),
 | Computer | user computers, all on Node B | an organisation computer; a computer on a person's desktop |
 | Host | Node B (production). Node A (a Nix builder, an agents VM, a runner VM and the off-host backup target, all declared in the Mike repository) | Node A as a Choir host; a third machine; a person's desktop |
 | Service | Autopaper; podcast work; mail; the model gateway | a vault; pictures; transcription on a server; builders and landers as VMs the platform places |
-| Client | the web desktop at choir.news; Autoradio on iPhone (App Store, 2026-11-25); Autoradio on Android (4 of 28 journeys proved, read; on hold until marketing readiness, owner 2026-12-19); the `choir` command; `choir mcp`; the Mac app in `cmd/desktop` (a window and a one-way follower; it runs no VM, read) | Mike, as a chat client; outside agents (Claude Code, Codex) through the command and MCP |
+| Client | the web at choir.news (Svelte desktop plus `/exact/` Exact Web, landing Exact embed); Autoradio on iPhone (App Store v1.1, 2026-12-21); Autoradio on Android (Exact 2 first for Play: Motorola arm64 and Galaxy A13 armv7 lab builds, combined AAB lane; migrates to Exact 3 later — owner 2026-12-25; Play Console/$25 owner-side); the `choir` command; `choir mcp`; the Mac app in `cmd/desktop` (a window and a one-way follower; it runs no VM, read) | Mike, as a chat client; outside agents (Claude Code, Codex) through the command and MCP |
 
 A chatbot is one client among several (owner, the 2026-11-27 planning
 session): good for debugging a computer and for using it as a tool, and not
@@ -350,7 +350,10 @@ table above where the two disagree.
 
 ## The product sequence to marketing (owner, 2026-12-19)
 
-**Android is on hold until marketing readiness.** That unblocks the immediate
+**Android is on hold until marketing readiness.** *(Superseded on 2026-12-25:
+Android is no longer parked. It ships on Exact 2 first to the Play Store, then
+migrates to Exact 3; the Exact 3 cutover proceeds Web then iOS in parallel.
+See "Owner direction, 2026-12-25" below.)* That unblocks the immediate
 Exact 3 cutover on iOS and Web. The owner's refined product sequence to
 marketing:
 
@@ -376,6 +379,30 @@ marketing:
 record takes. Automating multi-platform content publishing (X, Bluesky,
 LinkedIn, audiograms, newsletters) turns Choir into a metaplatform and a key
 distribution channel.
+
+## Owner direction, 2026-12-25
+
+- **State is a symbolic program with content embedded in it**, not a chat
+  prompt whose message list is the product model ("the message list of a single
+  agent isnt the user experience model"). Exact's typed state / retained scene
+  is the best bet; keep domain logic in shared portable contracts so Exact 3
+  or another host remains swap-able.
+- **Exact 3 pivot.** Exact 2 is a dead end for Web/iOS; stop polishing it there.
+  Exact 3 is a separate rewrite (`exact2-final` tag, disjoint history, ibex3,
+  stateless named TS sources, app-owned providers). Web is portable via
+  `modules: ["app-sources"]`; iOS needs a Phase 0 Design A/B spike. Android
+  ships on Exact 2 first, then migrates. See
+  [EXACT.md](reference/EXACT.md) and
+  [K25](definitions/choir-vision-voice-and-discourse-2026-12-25.md).
+- **Vision and voice density.** Research and texture RLMs now get image input
+  (`choir.ViewImage`, image-fit forecasts); story/editorial photos are never
+  cropped and may overlap upward; Textures support multiple pictures and
+  related stories show theirs. Autoradio targets about **50% podcast/voice
+  airtime** with more feeds/transcripts/clips, many voices (the AI DJ rotates
+  naturally), every podcast/take processed into discourse Textures, and
+  four-stroke forecasts settling which images and podcasts are chosen.
+- **Working plan:** [choir-work-plan-2026-12-25.md](design/choir-work-plan-2026-12-25.md).
+  **Live mission list:** [the campaign](definitions/choir-campaign.md).
 
 The live campaign tracks this sequence as K13-K16, working in parallel beside
 K9, with three decoupling seams: Listener Feedback Event, Story/Segment Image
