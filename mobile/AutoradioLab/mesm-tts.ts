@@ -1,5 +1,6 @@
 // Speech in the browser with self-hosted mesm-tts (docs/reference/MESM-TTS.md): sentences, the publisher's joins and levels, a player whose Stop is final,
-// the pinned asset list, and the two browser seams (loader, audio). Everything outside the seams is pure. One call site (desk-listen.ts); the assets are not deployed.
+// the pinned asset list, a cache-only voice prefetch helper, and the two browser seams (loader, audio). Everything outside the seams is pure.
+// One call site (desk-listen.ts); the assets are not deployed.
 //
 // The assets are the publisher's `web/` folder served under one same-origin path (MESM_ASSET_BASE), with LICENSE and NOTICE beside it. Heart runs on the
 // v3 engine; the nine Phonon voices run on the `pv` engine. Both take their phoneme ids from the v3 front end, which needs no eSpeak NG. The publisher's own
@@ -134,6 +135,33 @@ export const MESM_ASSETS: readonly MesmAsset[] = [...SHARED, ...PHONON, ...WEIGH
 export function mesmAssetsFor(voiceId: string): MesmAsset[] {
   const own = WEIGHTS.get(resolveVoice(voiceId).id);
   return own ? [...SHARED, ...PHONON, own] : [...SHARED];
+}
+
+export type MesmPrefetchEnv = { fetch?: (url: string) => Promise<{ ok?: boolean; arrayBuffer?: () => Promise<ArrayBuffer> }> };
+function browserPrefetchEnv(): MesmPrefetchEnv {
+  return typeof globalThis.fetch === 'function' ? { fetch: (url) => globalThis.fetch(url) } : {};
+}
+
+/** Warm the browser's HTTP cache for a voice's `.pdn` weights only (no second WASM engine in RAM). Best-effort: never throws,
+ *  gated by the same same-origin asset-base check as the loader, and it only reads the pinned asset paths. */
+export async function prefetchMesmVoice(voiceId: string, env: MesmPrefetchEnv = browserPrefetchEnv(), base: string = MESM_ASSET_BASE): Promise<boolean> {
+  try {
+    if (!verifyMesmAssetBase(base)) return false;
+    const fetchFn = env?.fetch;
+    if (typeof fetchFn !== 'function') return false;
+    const assets = mesmAssetsFor(resolveVoice(voiceId).id).filter((a) => a.path.endsWith('.pdn'));
+    let warmed = false;
+    await Promise.all(assets.map(async (a) => {
+      try {
+        const r = await fetchFn(base + a.path);
+        if (r && r.ok !== false) {
+          if (typeof r.arrayBuffer === 'function') await r.arrayBuffer();
+          warmed = true;
+        }
+      } catch { /* best-effort cache warm */ }
+    }));
+    return warmed;
+  } catch { return false; }
 }
 
 /** An absolute folder path on this origin, spelled plainly: no scheme, host, query, escape or `..`. */

@@ -71,11 +71,19 @@ A browser heap and a device's resident memory measure different things.
 ## What Choir's shared code does
 
 - `mobile/AutoradioLab/voice-choice.ts`: the ten voices with their `gain_db` and
-  join settings, and the listener's choice in `app:/data/voice-choice.json`
-  (removed at sign-out; anything unreadable is Heart). Choosing a voice plays a
-  short sample in it through `voice-demo.ts` (and on native through `voicePick`).
+  join settings, and the listener's preference in `app:/data/voice-choice.json`
+  (removed at sign-out; absent, corrupt or `'auto'` is natural rotation). The
+  default is `'auto'`: DJ segments rotate through `DJ_ROTATION_CAST` (or
+  `COMPACT_ROTATION_CAST` on slow/low-memory web hosts), never repeating the
+  same voice on adjacent segments. Settings > Reading voice row 0 is "Natural
+  rotation" and any of the ten can still be pinned for accessibility (which
+  overrides rotation); choosing a voice plays a short sample in it through
+  `voice-demo.ts` (and on native through `voicePick`). `NATIVE_VOICE_MAP` maps
+  every shared voice to an iOS Kokoro id and Android TTS slot for Phase 2.
 - `mobile/AutoradioLab/mesm-tts.ts`: sentence splitting, the publisher's joins and
-  level rule, a player whose Stop discards stale audio, and a loader that fetches
+  level rule, a player whose Stop discards stale audio, a cache-only
+  `prefetchMesmVoice(voiceId)` helper (same-origin base check only, never loads
+  a second WASM engine), and a loader that fetches
   from `/mesm-tts/` only and checks every file against a pinned size and SHA-256.
   Playback speed (0.5–3×) is passed to the engine's pitch-preserving `synth` rate,
   and nothing else changes speed: an `AudioBufferSourceNode.playbackRate` stays 1,
@@ -235,22 +243,28 @@ files; TinyVoca's 0.40x on Kobo says nothing about these models either way.
 A server copy spends host CPU on every listener. Use it only for a client that
 cannot synthesize.
 
-### Voice choice now, several voices later
+### Voice choice now, natural rotation, several voices later
 
 **Updated 2026-12-25:** natural multi-voice DJ rotation is on by default (Phase 1
-lane `t3/autoradio-dj-voice-rotation` `58f3c9af5`, in ORANGE review): the ten
-Apache-2.0 mesm voices rotate across opening/transition/story/answer/result
-boundaries from `DJ_ROTATION_CAST` (compact 4-voice cast on low-memory/fast
-mode), never repeating the previous segment's voice, with Settings → Reading
-voice offering "Natural rotation" as default row 0 plus pinning any voice;
-sign-out resets to auto. Fire-and-forget `.pdn` cache warming avoids loading a
-second engine in RAM. Phase 2 carries the selected voice slot on `DeckItem` into
-iOS `AutoradioKit` and Android `DeckMediaEngine.kt` via `NATIVE_VOICE_MAP`. A
-listener still picks one voice when they want; a desk script names speakers and
-`resolveSpeakerVoice(speaker, choice, overrides)` gives each a catalog voice,
-falling back to the listener's own. Joins and level belong to the voice, not
-the player. Still to build: synthesis per speaker turn and holding more than one
-voice loaded (each Phonon voice adds weights to memory).
+lane `t3/autoradio-dj-voice-rotation`, K25, ORANGE `PASS`): the ten Apache-2.0
+mesm voices rotate across opening/transition/story/answer/result boundaries from
+`DJ_ROTATION_CAST` (compact 4-voice cast on low-memory/fast mode), never
+repeating the previous segment's voice, with Settings → Reading voice offering
+"Natural rotation" as default row 0 plus pinning any voice; sign-out resets to
+auto. Fire-and-forget `.pdn` cache warming avoids loading a second engine in
+RAM. A listener can pin one of the ten voices with `loadVoiceChoice`, or leave
+the default `'auto'` natural rotation (`pickSegmentVoice` in `voice-choice.ts`,
+driven per segment by `deck-web.ts`). `DJ_ROTATION_CAST` starts on Heart and
+alternates US/UK timbres; adjacent segments never repeat a voice, and the
+telemetry summary (`recordVoiceSegment` / `voiceRotationStats`) measures
+distinct voices, consecutive repeats and voice-switch time with zero PII.
+`resolveSpeakerVoice(speaker, choice, overrides)` still gives a scripted
+speaker a catalog voice (falling back to the listener's pin or Heart). Joins
+and level already belong to the voice, not the player. Still to build when
+scripts arrive: synthesis per speaker turn, holding more than one voice loaded
+(each Phonon voice adds its weights to memory), and the Phase 2 native
+`DeckItem.voice` path into iOS `AutoradioKit` and Android `DeckMediaEngine.kt`
+via `NATIVE_VOICE_MAP`.
 
 The default phonemizer uses US English even for British voices. Check the UK
 Misaki lexicon's Apache-2.0 terms, coverage and pronunciation before promising

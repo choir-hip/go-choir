@@ -37,7 +37,8 @@ export type LapTelemetryEvent = { seq: number; at: number; type: 'lap'; level: '
 export type HttpTelemetryEvent = { seq: number; at: number; type: 'http'; method: (typeof HTTP_METHODS)[number]; route: string; status: number; latency_ms: number; outcome: (typeof HTTP_OUTCOMES)[number] };
 export type CacheTelemetryEvent = { seq: number; at: number; type: 'cache'; name: string; hit: boolean; latency_ms: number };
 export type ReportTelemetryEvent = { seq: number; at: number; type: 'report'; action: 'sent' | 'failed'; status: number; filename: string; bytes: number };
-export type TelemetryEvent = PlaybackTelemetryEvent | LoopTelemetryEvent | LapTelemetryEvent | HttpTelemetryEvent | CacheTelemetryEvent | ReportTelemetryEvent;
+export type VoiceTelemetryEvent = { seq: number; at: number; type: 'voice'; voiceId: string; segment: string; rotated: boolean; distinctVoices: number; switchMs: number };
+export type TelemetryEvent = PlaybackTelemetryEvent | LoopTelemetryEvent | LapTelemetryEvent | HttpTelemetryEvent | CacheTelemetryEvent | ReportTelemetryEvent | VoiceTelemetryEvent;
 
 export type NativeMetricSummary = {
   threadCount?: number; frameCount?: number; exceptionType?: number; exceptionCode?: number; signal?: number;
@@ -123,16 +124,19 @@ export function routeTemplate(path: unknown): string {
 // ---------------------------------------------------------------------------------------------------------------- state and ring buffer
 
 type HistoryEntry = { action: PlaybackAction; entry: string; kind: string; segment: string; at: number; order: number };
+type VoiceRotationState = { segments: number; rotations: number; consecutiveRepeats: number; distinct: Set<string>; lastVoiceId: string; switchMsMax: number };
+const emptyVoiceRotation = (): VoiceRotationState => ({ segments: 0, rotations: 0, consecutiveRepeats: 0, distinct: new Set<string>(), lastVoiceId: '', switchMsMax: 0 });
 type State = {
   loaded: boolean; loading: Promise<void> | null; events: TelemetryEvent[]; bytes: number; nextSeq: number;
   dirty: boolean; urgent: boolean; eventsSinceSave: number; lastSavedAt: number; firstDirtyAt: number;
   saving: Promise<boolean> | null; version: number; epoch: number;
   history: HistoryEntry[]; order: number; loopStamps: Map<string, number>; cycleStamps: Map<string, number>;
+  voice: VoiceRotationState;
 };
 let globalEpoch = 0;
 const freshState = (): State => ({
   loaded: false, loading: null, events: [], bytes: 0, nextSeq: 1, dirty: false, urgent: false, eventsSinceSave: 0, lastSavedAt: 0, firstDirtyAt: 0,
-  saving: null, version: 0, epoch: ++globalEpoch, history: [], order: 0, loopStamps: new Map(), cycleStamps: new Map(),
+  saving: null, version: 0, epoch: ++globalEpoch, history: [], order: 0, loopStamps: new Map(), cycleStamps: new Map(), voice: emptyVoiceRotation(),
 });
 let state: State = freshState();
 let boundStorage: Storage | undefined;
@@ -236,6 +240,14 @@ export function sanitizeEvent(raw: unknown): TelemetryEvent | null {
     const action = o.action === 'sent' || o.action === 'failed' ? o.action : null;
     if (!action) return null;
     return { seq, at, type, action, status: Math.max(0, Math.min(599, intOr(o.status, 0))), filename: safeToken(o.filename, 96), bytes: Math.max(0, Math.min(10_000_000, intOr(o.bytes, 0))) };
+  }
+  if (type === 'voice') {
+    const voiceId = safeToken(o.voiceId, 32);
+    if (voiceId === '') return null;
+    return {
+      seq, at, type, voiceId, segment: safeCode(o.segment, 32), rotated: boolOr(o.rotated, false),
+      distinctVoices: Math.max(0, Math.min(1000, intOr(o.distinctVoices, 0))), switchMs: Math.max(0, Math.min(600_000, intOr(o.switchMs, 0))),
+    };
   }
   return null;
 }
@@ -424,6 +436,34 @@ export function recordReport(action: 'sent' | 'failed', status: number, filename
   if (action === 'failed') state.urgent = true;
   return ev;
 }
+
+// Voice-rotation measurement: zero-PII allowlisted events and a compact summary (reset at sign-out/wipe).
+
+export type VoiceSegmentInfo = { voiceId?: unknown; segment?: unknown; rotated?: unknown; switchMs?: unknown; at?: unknown };
+export type VoiceRotationStats = { segments: number; rotations: number; consecutiveRepeats: number; distinctVoices: number; switchMsMax: number };
+
+export function recordVoiceSegment(info: VoiceSegmentInfo = {}): VoiceTelemetryEvent | null {
+  const voiceId = safeToken(info.voiceId, 32);
+  if (voiceId === '') return null;
+  const segment = safeCode(info.segment, 32);
+  const rotated = info.rotated === true;
+  const switchMs = Math.max(0, Math.min(600_000, Math.round(finiteNum(info.switchMs) ?? 0)));
+  const v = state.voice;
+  v.segments += 1;
+  if (rotated) v.rotations += 1;
+  if (v.lastVoiceId !== '' && v.lastVoiceId === voiceId) v.consecutiveRepeats += 1;
+  v.distinct.add(voiceId);
+  v.lastVoiceId = voiceId;
+  if (switchMs > v.switchMsMax) v.switchMsMax = switchMs;
+  return pushEvent<VoiceTelemetryEvent>({ at: timeOf(info.at), type: 'voice', voiceId, segment, rotated, distinctVoices: v.distinct.size, switchMs });
+}
+
+export function voiceRotationStats(): VoiceRotationStats {
+  const v = state.voice;
+  return { segments: v.segments, rotations: v.rotations, consecutiveRepeats: v.consecutiveRepeats, distinctVoices: v.distinct.size, switchMsMax: v.switchMsMax };
+}
+
+export function resetVoiceRotation(): void { state.voice = emptyVoiceRotation(); }
 
 // ---------------------------------------------------------------------------------------------------------------- loop summary and bundle
 

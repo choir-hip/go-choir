@@ -85,6 +85,7 @@ function rig(load: (n: number) => Promise<MesmEngine>) {
   const deck: WebDeck = createWebDeck({
     createPlayer: () => new MesmTtsPlayer({ load: () => load(++loads), open: () => createWebAudioOutput() }),
     now: () => ms,
+    voice: () => 'heart',                                                     // fixed voice: these tests isolate engine loading from DJ rotation
   });
   const run = async (seconds: number, step = 1): Promise<DeckState> => {
     await settle();

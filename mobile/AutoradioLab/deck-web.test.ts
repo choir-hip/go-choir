@@ -11,6 +11,9 @@
 //  W8 browser audio: one shared AudioContext across auto-advance; a suspended or not-yet-unlocked context never claims
 //     playing nor emits sounding; pause during a pending play() rejection (AbortError) never fails or advances; a
 //     persisted voice choice is loaded after a page reload before speaking.
+//  W10 multi-voice DJ rotation (written before the change): consecutive speech items rotate voices naturally without
+//     repeating, measure switch time, and record diversity metrics; explicit accessibility pins and fixed overrides
+//     stay fixed; compact devices use the four-voice cast; wipe resets cast and metrics; next held speech voice prefetches.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { item, type DeckItem } from './deck.ts';
 import { createWebDeck, estimateSpeechSeconds, isWebDeckHost, setWebDeckForTest, unlockWebAudio, webDeck, type SpeechPlayer, type WebAudioElement } from './deck-web.ts';
@@ -19,10 +22,11 @@ import { currentVoiceId, forgetVoiceChoice, saveVoiceChoice, wipeVoiceChoice } f
 import { forgetWebSpeed, saveWebSpeed } from './web-speed.ts';
 import { createWebAudioOutput, MesmTtsPlayer, resetSharedWebAudioForTest, type MesmOutcome, type MesmReport } from './mesm-tts.ts';
 import { radioMove, resetRadio } from './radio-bridge.ts';
+import { resetTelemetryForTest, voiceRotationStats } from './telemetry.ts';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-function fakeSpeech() {
+function fakeSpeech(onPlay?: () => void) {
   const calls: { text: string; voice: string; speed?: number }[] = [];
   const setSpeeds: number[] = [];
   const log: string[] = [];
@@ -34,6 +38,7 @@ function fakeSpeech() {
     play(text, voice, speed) {
       calls.push({ text, voice, speed }); heard = { media: 0, samples: 1, words: text }; log.push('play');
       report = { ...report, playback: 'playing' };
+      onPlay?.();
       return new Promise<MesmOutcome>((r) => { finish = r; });
     },
     pause() { log.push('pause'); report = { ...report, playback: 'paused' }; },
@@ -630,5 +635,84 @@ describe('W9 playback speed', () => {
     expect(el.playbackRate).toBe(0.5);
     await deck.wipe();
     expect(deck.speed()).toBe(1);
+  });
+});
+
+describe('W10 multi-voice rotation', () => {
+  const segment = (id: string, seg = 'story'): DeckItem =>
+    item({ id, kind: 'speech', title: id, paragraphs: 'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.', segment: seg });
+
+  test('consecutive speech items rotate naturally without repeating, measure switch time and record diversity', async () => {
+    resetTelemetryForTest();
+    let now = 1000;
+    const f = fakeSpeech(() => { now += 40; });
+    const deck = createWebDeck({ player: f.player, now: () => now, prefetch: () => undefined });
+    await deck.play(segment('s1', 'opening'));
+    await deck.enqueue(segment('s2', 'story'));
+    await deck.enqueue(segment('s3', 'story'));
+    await deck.enqueue(segment('s4', 'transition'));
+    for (let i = 0; i < 3; i++) { f.finish('ended'); await tick(); await deck.state(); await tick(); }
+    expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'miles', 'maeve', 'hadley']);
+    for (let i = 1; i < f.calls.length; i++) expect(f.calls[i].voice).not.toBe(f.calls[i - 1].voice);
+    const stats = voiceRotationStats();
+    expect(stats.segments).toBe(4);
+    expect(stats.rotations).toBe(3);
+    expect(stats.consecutiveRepeats).toBe(0);
+    expect(stats.distinctVoices).toBe(4);
+    expect(stats.switchMsMax).toBe(40);
+  });
+
+  test('an explicit accessibility pin overrides rotation for every segment', async () => {
+    resetTelemetryForTest();
+    const m = mem();
+    expect(await saveVoiceChoice(m.storage, 'edwin')).toBe(true);
+    const f = fakeSpeech();
+    const prefetched: string[] = [];
+    const deck = createWebDeck({ player: f.player, now: () => 0, prefetch: (id) => { prefetched.push(id); } });
+    await deck.play(segment('p1'));
+    await deck.enqueue(segment('p2'));
+    f.finish('ended'); await tick(); await deck.state();
+    expect(f.calls.map((c) => c.voice)).toEqual(['edwin', 'edwin']);
+    expect(prefetched).toEqual([]);
+    const stats = voiceRotationStats();
+    expect(stats.segments).toBe(2);
+    expect(stats.rotations).toBe(0);
+    expect(stats.distinctVoices).toBe(1);
+  });
+
+  test('compact devices rotate the four-voice cast and wipe resets cast and metrics', async () => {
+    resetTelemetryForTest();
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => 0, compact: () => true, prefetch: () => undefined });
+    await deck.play(segment('c1', 'opening'));
+    for (const id of ['c2', 'c3', 'c4', 'c5']) await deck.enqueue(segment(id));
+    for (let i = 0; i < 4; i++) { f.finish('ended'); await tick(); await deck.state(); await tick(); }
+    expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'miles', 'maeve', 'hadley', 'heart']);
+    expect(voiceRotationStats().consecutiveRepeats).toBe(0);
+    expect(voiceRotationStats().distinctVoices).toBe(4);
+    await deck.wipe();
+    expect(voiceRotationStats()).toEqual({ segments: 0, rotations: 0, consecutiveRepeats: 0, distinctVoices: 0, switchMsMax: 0 });
+    await deck.play(segment('c6', 'opening'));
+    expect(f.calls.at(-1)!.voice).toBe('heart');
+    expect(voiceRotationStats().segments).toBe(1);
+  });
+
+  test('prefetches the next held speech voice when it differs and keeps a fixed voice override', async () => {
+    resetTelemetryForTest();
+    const prefetched: string[] = [];
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => 0, prefetch: (id) => { prefetched.push(id); } });
+    await deck.enqueue(audio('a1'));
+    await deck.enqueue(segment('a2'));
+    await deck.play(segment('a0', 'opening'));
+    expect(f.calls[0].voice).toBe('heart');
+    expect(prefetched).toEqual(['miles']);
+    const fixed = fakeSpeech();
+    const fixedDeck = createWebDeck({ player: fixed.player, now: () => 0, voice: () => 'wren', prefetch: (id) => { prefetched.push(id); } });
+    await fixedDeck.play(segment('f1'));
+    await fixedDeck.enqueue(segment('f2'));
+    fixed.finish('ended'); await tick(); await fixedDeck.state();
+    expect(fixed.calls.map((c) => c.voice)).toEqual(['wren', 'wren']);
+    expect(prefetched).toEqual(['miles']);
   });
 });

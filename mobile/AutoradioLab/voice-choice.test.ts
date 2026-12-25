@@ -14,12 +14,19 @@
 //  V12 an unknown id or a failed write changes the choice, or says nothing.
 //  V13 sign-out leaves the choice.
 //  V14 Settings does not draw the section, or does not ask again after a choice or a sign-out.
+// Natural multi-voice rotation (written before the change):
+//  V19 the DJ cast is not the frozen ten-voice order starting on Heart, or the compact cast is not its four-voice subset.
+//  V20 NATIVE_VOICE_MAP does not cover every catalog voice with one distinct Kokoro id and Android slot each.
+//  V21 pickSegmentVoice repeats the previous voice, fails to rotate opening/transition into story, ignores script overrides or explicit pins, or breaks on corrupt preferences.
+//  V22 preference is not auto by default and after sign-out/wipe, or a pinned voice is not returned by preference/currentVoiceId/loadVoiceChoice.
+//  V23 the Settings picker's row 0 is not Natural rotation (selected by default), or choosing it does not return to rotation with a Heart sample.
 import { describe, expect, test } from 'bun:test';
 import { nextGeneration } from './api.ts';
 import { WIPES, wipeAll, wipedPaths } from './account.ts';
 import {
-  DEFAULT_VOICE_ID, VOICE_CHOICE_FILE, VOICES, loadVoiceChoice, resolveSpeakerVoice, resolveVoice, saveVoiceChoice, wipeVoiceChoice,
-  voicePickerChoose, voicePickerView, voiceSampleLine,
+  AUTO_VOICE_ID, COMPACT_ROTATION_CAST, DEFAULT_VOICE_ID, DJ_ROTATION_CAST, NATIVE_VOICE_MAP, VOICE_CHOICE_FILE, VOICES,
+  currentVoiceId, currentVoicePreference, ensureVoiceChoice, forgetVoiceChoice, loadVoiceChoice, loadVoicePreference, pickSegmentVoice,
+  resolveSpeakerVoice, resolveVoice, saveVoiceChoice, wipeVoiceChoice, voicePickerChoose, voicePickerView, voiceSampleLine,
 } from './voice-choice.ts';
 import { readFileSync } from 'node:fs';
 
@@ -60,18 +67,30 @@ describe('the voice catalog', () => {
 });
 
 describe('the kept choice', () => {
-  test('V3 absent, corrupt, unknown or unreadable is Heart', async () => {
+  test('V3 absent, corrupt, unknown or unreadable is Heart and auto preference', async () => {
     expect(await loadVoiceChoice(undefined)).toBe('heart');
+    expect(await loadVoicePreference(undefined)).toBe('auto');
     expect(await loadVoiceChoice(mem().storage)).toBe('heart');
+    expect(await loadVoicePreference(mem().storage)).toBe('auto');
     for (const text of ['', 'not json', 'null', '[]', '"wren"', '{}', '{"v":1}', '{"v":2,"voice":"wren"}', '{"v":1,"voice":"nobody"}', '{"v":1,"voice":7}']) {
       const m = mem(); m.files.set(VOICE_CHOICE_FILE, bytes(text));
       expect(await loadVoiceChoice(m.storage)).toBe('heart');
+      expect(await loadVoicePreference(m.storage)).toBe('auto');
     }
+    const auto = mem(); auto.files.set(VOICE_CHOICE_FILE, bytes('{"v":1,"voice":"auto"}'));
+    expect(await loadVoicePreference(auto.storage)).toBe('auto');
+    expect(await loadVoiceChoice(auto.storage)).toBe('heart');
   });
   test('V4 a choice round-trips; an unknown id and a failed write are refused', async () => {
     const m = mem();
+    expect(await saveVoiceChoice(m.storage, 'auto')).toBe(true);
+    expect(await loadVoicePreference(m.storage)).toBe('auto');
+    expect(await loadVoiceChoice(m.storage)).toBe('heart');
+    expect(currentVoicePreference()).toBe('auto');
+    expect(currentVoiceId()).toBe('heart');
     expect(await saveVoiceChoice(m.storage, 'maeve')).toBe(true);
     expect(await loadVoiceChoice(m.storage)).toBe('maeve');
+    expect(await loadVoicePreference(m.storage)).toBe('maeve');
     expect(await saveVoiceChoice(m.storage, 'nobody')).toBe(false);
     expect(await loadVoiceChoice(m.storage)).toBe('maeve');
     expect(await saveVoiceChoice(undefined, 'maeve')).toBe(false);
@@ -134,11 +153,12 @@ describe('per-speaker voices', () => {
 const chosen = (v: { rows: { id: string; selected: boolean }[] }) => v.rows.filter((r) => r.selected).map((r) => r.id);
 
 describe('the Settings voice picker', () => {
-  test('V10 ten rows with name and accent, one chosen: Heart by default', async () => {
+  test('V10 Natural rotation row 0 plus ten voices with name and accent, one chosen: rotation by default', async () => {
     const v = await voicePickerView(mem().storage);
-    expect(v.rows.map((r) => [r.id, r.label])).toEqual(VOICES.map((x) => [x.id, x.label]));
-    expect(v.rows.map((r) => r.accent)).toEqual(VOICES.map((x) => (x.accent === 'uk' ? 'British English' : 'American English')));
-    expect(chosen(v)).toEqual(['heart']);
+    expect(v.rows.map((r) => [r.id, r.label])).toEqual([['auto', 'Natural rotation'], ...VOICES.map((x) => [x.id, x.label])]);
+    expect(v.rows[0].accent).toBe('Rotates across all ten voices');
+    expect(v.rows.slice(1).map((r) => r.accent)).toEqual(VOICES.map((x) => (x.accent === 'uk' ? 'British English' : 'American English')));
+    expect(chosen(v)).toEqual(['auto']);
     expect(v.message).toBe('');
   });
   test('V11 choosing each of the ten persists and is shown', async () => {
@@ -146,6 +166,7 @@ describe('the Settings voice picker', () => {
     for (const x of VOICES) {
       expect(chosen(await voicePickerChoose(x.id, m.storage))).toEqual([x.id]);
       expect(await loadVoiceChoice(m.storage)).toBe(x.id);
+      expect(await loadVoicePreference(m.storage)).toBe(x.id);
       expect(chosen(await voicePickerView(m.storage))).toEqual([x.id]);
     }
   });
@@ -153,18 +174,20 @@ describe('the Settings voice picker', () => {
     const m = mem();
     for (const bad of ['', 'nova', '__proto__']) {
       const v = await voicePickerChoose(bad, m.storage);
-      expect(chosen(v)).toEqual(['heart']); expect(v.message).not.toBe('');
+      expect(chosen(v)).toEqual(['auto']); expect(v.message).not.toBe('');
     }
     expect(m.files.size).toBe(0);
     m.fs.atomicWriteFile = async () => { throw new Error('ENOSPC'); };
     const v = await voicePickerChoose('maeve', m.storage);
-    expect(chosen(v)).toEqual(['heart']); expect(v.message).not.toBe('');
+    expect(chosen(v)).toEqual(['auto']); expect(v.message).not.toBe('');
   });
-  test('V13 sign-out resets to Heart', async () => {
+  test('V13 sign-out resets to Natural rotation', async () => {
     const m = mem();
     await voicePickerChoose('hugh', m.storage);
     await wipeAll(m.storage, undefined, WIPES.filter((w) => w.name === 'voice-choice'));
-    expect(chosen(await voicePickerView(m.storage))).toEqual(['heart']);
+    expect(chosen(await voicePickerView(m.storage))).toEqual(['auto']);
+    expect(await loadVoicePreference(m.storage)).toBe('auto');
+    expect(await loadVoiceChoice(m.storage)).toBe('heart');
   });
   test('V14 Settings draws the web speaking voice section inside Voice and models (inBrowser only) and keeps the phone page off-web', () => {
     const read = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
@@ -226,14 +249,14 @@ describe('the Settings voice picker', () => {
     expect(chosen(latest)).toEqual(['hugh']);
     void write;
   });
-  test('V17 sign-out stops any running preview and resets to Heart', async () => {
+  test('V17 sign-out stops any running preview and resets to Natural rotation', async () => {
     const m = mem();
     let stopped = 0;
     const previewer = { arm: () => undefined, play: () => undefined, stop: () => { stopped += 1; } };
     await voicePickerChoose('hugh', m.storage, previewer);
     await wipeVoiceChoice(m.storage);
     expect(stopped).toBeGreaterThan(0);
-    expect(chosen(await voicePickerView(m.storage))).toEqual(['heart']);
+    expect(chosen(await voicePickerView(m.storage))).toEqual(['auto']);
   });
   test('V18 sign-out stops the default previewer too', () => {
     const read = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
@@ -241,5 +264,140 @@ describe('the Settings voice picker', () => {
     expect(src).toContain('lastPreviewer.stop()');
     expect(src).toContain('previewer.arm()');
     expect(src).toContain('voiceSampleLine(v)');
+  });
+});
+
+describe('natural multi-voice rotation', () => {
+  test('V19 the cast is frozen, starts on Heart, covers every voice and alternates accents; compact is four voices', () => {
+    expect(AUTO_VOICE_ID).toBe('auto');
+    expect(Object.isFrozen(DJ_ROTATION_CAST)).toBe(true);
+    expect([...DJ_ROTATION_CAST]).toEqual(['heart', 'miles', 'maeve', 'hadley', 'edwin', 'wren', 'trevor', 'bryony', 'everly', 'hugh']);
+    expect(new Set(DJ_ROTATION_CAST).size).toBe(VOICES.length);
+    expect([...DJ_ROTATION_CAST].sort()).toEqual(VOICES.map((v) => v.id).sort());
+    expect(DJ_ROTATION_CAST[0]).toBe(DEFAULT_VOICE_ID);
+    const accents = DJ_ROTATION_CAST.map((id) => resolveVoice(id).accent);
+    expect(accents.filter((a) => a === 'us').length).toBe(6);
+    expect(accents.filter((a) => a === 'uk').length).toBe(4);
+    let switches = 0;
+    for (let i = 1; i < accents.length; i++) if (accents[i] !== accents[i - 1]) switches += 1;
+    expect(switches).toBeGreaterThanOrEqual(5);
+    expect(Object.isFrozen(COMPACT_ROTATION_CAST)).toBe(true);
+    expect([...COMPACT_ROTATION_CAST]).toEqual(['heart', 'miles', 'maeve', 'hadley']);
+    expect(COMPACT_ROTATION_CAST.every((id) => DJ_ROTATION_CAST.includes(id))).toBe(true);
+  });
+
+  test('V20 NATIVE_VOICE_MAP maps every catalog voice to unique Kokoro ids and Android slots', () => {
+    const ids = Object.keys(NATIVE_VOICE_MAP);
+    expect(ids.sort()).toEqual(VOICES.map((v) => v.id).sort());
+    const slots = new Set<number>(), kokoro = new Set<string>();
+    for (const v of VOICES) {
+      const m = NATIVE_VOICE_MAP[v.id];
+      expect(m).toBeDefined();
+      expect(m.iosKokoro).toMatch(/^(af|am|bf|bm)_[a-z_]+$/);
+      expect(Number.isInteger(m.androidSlot) && m.androidSlot >= 0 && m.androidSlot < VOICES.length).toBe(true);
+      slots.add(m.androidSlot); kokoro.add(m.iosKokoro);
+    }
+    expect(slots.size).toBe(VOICES.length);
+    expect(kokoro.size).toBe(VOICES.length);
+    expect(NATIVE_VOICE_MAP.heart).toEqual({ iosKokoro: 'af_heart', androidSlot: 0 });
+  });
+
+  test('V21 pickSegmentVoice rotates without repeats and honours script voices and explicit pins', () => {
+    const first = pickSegmentVoice({ itemId: 'a', segment: 'opening', preference: 'auto', lastVoiceId: '', castIndex: 0 });
+    expect(first.voice.id).toBe('heart');
+    expect(first.rotated).toBe(false);
+    expect(first.nextIndex).toBe(1);
+    const second = pickSegmentVoice({ itemId: 'b', segment: 'story', preference: 'auto', lastVoiceId: first.voice.id, castIndex: first.nextIndex });
+    expect(second.voice.id).toBe('miles');
+    expect(second.rotated).toBe(true);
+    expect(second.nextIndex).toBe(2);
+    const transition = pickSegmentVoice({ preference: 'auto', lastVoiceId: 'heart', castIndex: 0 });
+    expect(transition.voice.id).not.toBe('heart');
+    expect(transition.rotated).toBe(true);
+    const skip = pickSegmentVoice({ preference: 'auto', lastVoiceId: 'miles', castIndex: 1 });
+    expect(skip.voice.id).toBe('maeve');
+    expect(skip.rotated).toBe(true);
+    let last = '', idx = 0;
+    const seen: string[] = [];
+    for (let i = 0; i < DJ_ROTATION_CAST.length * 2; i++) {
+      const p = pickSegmentVoice({ preference: 'auto', lastVoiceId: last, castIndex: idx });
+      expect(p.voice.id).not.toBe(last);
+      if (last !== '') expect(p.rotated).toBe(true);
+      seen.push(p.voice.id);
+      last = p.voice.id;
+      idx = p.nextIndex;
+    }
+    expect(new Set(seen.slice(0, DJ_ROTATION_CAST.length))).toEqual(new Set(DJ_ROTATION_CAST));
+    for (let i = 1; i < seen.length; i++) expect(seen[i]).not.toBe(seen[i - 1]);
+    for (const preference of [undefined, '', 'auto', 'nobody', '__proto__']) {
+      const p = pickSegmentVoice({ preference, lastVoiceId: 'bryony', castIndex: 3 });
+      expect(p.voice.id).not.toBe('bryony');
+      expect(p.rotated).toBe(true);
+    }
+    for (const v of VOICES) {
+      const p = pickSegmentVoice({ preference: v.id, lastVoiceId: v.id, castIndex: 5 });
+      expect(p.voice).toBe(v);
+      expect(p.rotated).toBe(false);
+      expect(p.nextIndex).toBe(5);
+    }
+    expect(pickSegmentVoice({ preference: 'maeve', scriptVoice: 'trevor', lastVoiceId: 'trevor', castIndex: 2 }))
+      .toEqual({ voice: resolveVoice('trevor'), rotated: false, nextIndex: 2 });
+    expect(pickSegmentVoice({ scriptVoice: 'nobody', preference: 'auto', lastVoiceId: 'heart', castIndex: 0 }).voice.id).toBe('miles');
+    let compactSeen = new Set<string>();
+    last = ''; idx = 0;
+    for (let i = 0; i < COMPACT_ROTATION_CAST.length; i++) {
+      const p = pickSegmentVoice({ preference: 'auto', lastVoiceId: last, castIndex: idx, compact: true });
+      compactSeen.add(p.voice.id);
+      last = p.voice.id;
+      idx = p.nextIndex;
+    }
+    expect(compactSeen).toEqual(new Set(COMPACT_ROTATION_CAST));
+  });
+
+  test('V22 preference is auto by default, survives pins, and resets after wipe or sign-out', async () => {
+    const m = mem();
+    nextGeneration();
+    expect(currentVoicePreference()).toBe('auto');
+    expect(currentVoiceId()).toBe('heart');
+    expect(await loadVoicePreference(m.storage)).toBe('auto');
+    expect(await loadVoiceChoice(m.storage)).toBe('heart');
+    expect(await saveVoiceChoice(m.storage, 'auto')).toBe(true);
+    expect(await loadVoicePreference(m.storage)).toBe('auto');
+    expect(currentVoiceId()).toBe('heart');
+    expect(await saveVoiceChoice(m.storage, 'wren')).toBe(true);
+    expect(await loadVoicePreference(m.storage)).toBe('wren');
+    expect(await currentVoicePreference()).toBe('wren');
+    expect(currentVoiceId()).toBe('wren');
+    expect(await ensureVoiceChoice(m.storage)).toBe('wren');
+    expect(await saveVoiceChoice(m.storage, 'auto')).toBe(true);
+    forgetVoiceChoice();
+    expect(await loadVoicePreference(m.storage)).toBe('auto');
+    expect(await ensureVoiceChoice(m.storage)).toBe('heart');
+    expect(await currentVoicePreference()).toBe('auto');
+    await saveVoiceChoice(m.storage, 'hugh');
+    await wipeVoiceChoice(m.storage);
+    expect(currentVoicePreference()).toBe('auto');
+    expect(currentVoiceId()).toBe('heart');
+    expect(await loadVoicePreference(m.storage)).toBe('auto');
+    await saveVoiceChoice(m.storage, 'maeve');
+    nextGeneration();
+    expect(currentVoicePreference()).toBe('auto');
+    expect(currentVoiceId()).toBe('heart');
+  });
+
+  test('V23 the picker returns to Natural rotation with a Heart sample', async () => {
+    const m = mem();
+    forgetVoiceChoice();
+    const plays: string[] = [];
+    const previewer = { arm: () => undefined, play: (v: { id: string }) => { plays.push(v.id); }, stop: () => undefined };
+    expect(chosen(await voicePickerChoose('maeve', m.storage, previewer))).toEqual(['maeve']);
+    const back = await voicePickerChoose(AUTO_VOICE_ID, m.storage, previewer);
+    expect(chosen(back)).toEqual(['auto']);
+    expect(back.rows[0]).toMatchObject({ id: 'auto', label: 'Natural rotation', selected: true });
+    expect(await loadVoicePreference(m.storage)).toBe('auto');
+    expect(await loadVoiceChoice(m.storage)).toBe('heart');
+    expect(plays).toEqual(['maeve', 'heart']);
+    expect(back.message).toBe('');
+    expect(voiceSampleLine(resolveVoice('heart'))).toContain('Heart');
   });
 });

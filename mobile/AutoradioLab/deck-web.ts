@@ -1,6 +1,7 @@
 // The deck on Exact Web: the browser's DeckPort, in shared code. Speech goes through mesm-tts (self-hosted Apache-2.0 voices at /mesm-tts/,
-// in the listener's chosen voice, voice-choice.ts); podcast episodes and clips go through an HTML audio element. Nothing here is native:
-// on iPhone and Android `isWebDeckHost()` is false (no AudioContext) and deck-native.ts keeps the native package deck.
+// rotating naturally across segments by default, or in the listener's explicitly pinned voice from voice-choice.ts); podcast episodes and clips
+// go through an HTML audio element. Nothing here is native: on iPhone and Android `isWebDeckHost()` is false (no AudioContext) and
+// deck-native.ts keeps the native package deck.
 //
 // Exact Web hides `window`, `location` and the DOM from app code and exposes the browser's own constructors (AudioContext, Audio) through
 // its app global; AudioContext is the one capability probe (the same one createWebAudioOutput and desk-listen use). A host without it is
@@ -9,10 +10,11 @@
 // "playing" is a claim about sound: speech is "starting" until a non-silent sample has begun to play by the context's own clock, and again when that clock stops moving;
 // its position is the share of the words whose audio has played, never the wall clock. A voice that gets no sound out fails with a reason, judged at each read of the state
 // (Exact Web refuses timers). What a page cannot know, a volume at zero or a muted tab, it does not claim to.
-// Failure list: deck-web.test.ts (W1 to W8), deck-web-audible.test.ts (A1 to A12).
+// Failure list: deck-web.test.ts (W1 to W8, W10), deck-web-audible.test.ts (A1 to A12).
 import { DECK_HELD_MAX, NO_PLACE, deckRunning, type DeckEnd, type DeckEvent, type DeckItem, type DeckOp, type DeckPlace, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
-import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, resetSharedWebAudioForTest, unlockWebAudio as unlockAudioContext, webAudioAudible, type MesmOutcome, type MesmProgress, type MesmReport } from './mesm-tts.ts';
-import { currentVoiceId } from './voice-choice.ts';
+import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, prefetchMesmVoice, resetSharedWebAudioForTest, unlockWebAudio as unlockAudioContext, webAudioAudible, type MesmOutcome, type MesmProgress, type MesmReport } from './mesm-tts.ts';
+import { currentVoicePreference, pickSegmentVoice, resolveVoice } from './voice-choice.ts';
+import { recordVoiceSegment, resetVoiceRotation } from './telemetry.ts';
 import { currentWebSpeed, snapWebSpeed } from './web-speed.ts';
 
 /** What the deck needs of a speech player: MesmTtsPlayer is one, a test passes a fake. */
@@ -51,8 +53,14 @@ export type WebDeckDeps = {
   createPlayer?: () => SpeechPlayer;
   /** An audio element for `kind === 'audio'`; null means the host has none (the item fails and the deck plays on). */
   createAudio?: (url: string) => WebAudioElement | null;
-  /** The listener's chosen voice id, read synchronously when a speech item starts (default currentVoiceId). */
+  /** A fixed voice override for unit tests; when present no rotation happens. Absent: natural rotation or the listener's pin. */
   voice?: () => string;
+  /** The listener's voice preference: 'auto' (natural rotation) or one pinned voice id (default currentVoicePreference). */
+  preference?: () => string;
+  /** Use the four-voice compact cast on low-memory / slow devices (default: choirWeb.slow() === true). */
+  compact?: () => boolean;
+  /** Warm the next held speech voice's files (best-effort; tests pass a spy). Default prefetchMesmVoice. */
+  prefetch?: (voiceId: string) => unknown;
   /** The listener's playback speed, read when the deck is made (default currentWebSpeed). */
   speed?: () => number;
   /** Milliseconds clock for the journal and for how long no sound has come (tests pass a fake). */
@@ -182,6 +190,11 @@ function defaultAudioReady(): boolean {
   return !isWebDeckHost() || webAudioAudible();
 }
 
+/** Compact cast on low-memory or slow devices detected by the web page host (choirWeb.slow). */
+function defaultCompact(): boolean {
+  try { return (globalThis as { choirWeb?: { slow?: () => boolean } }).choirWeb?.slow?.() === true; } catch { return false; }
+}
+
 const gestureTargets = new Set<object>();
 function installGestureUnlock(): void {
   const g = globalThis as {
@@ -245,6 +258,11 @@ type Current = {
   /** Waiting for browser audio to be unlocked (no media started yet, why paused_listener). */
   pending?: boolean;
   cleanup?: () => void;
+  /** Speech: the chosen voice for this segment, whether it rotated from the previous one, when startSpeech began (ms), and whether it was recorded. */
+  voiceId?: string;
+  voiceRotated?: boolean;
+  voiceStartedAt?: number;
+  voiceRecorded?: boolean;
 };
 
 class WebDeckImpl implements WebDeck {
@@ -259,14 +277,23 @@ class WebDeckImpl implements WebDeck {
   private lastHeard = false;
   private speech: SpeechPlayer | undefined;
   private readonly now: () => number;
-  private readonly voice: () => string;
+  private readonly explicitVoice: (() => string) | undefined;
+  private readonly preference: () => string;
+  private readonly compact: () => boolean;
+  private readonly prefetch: (voiceId: string) => unknown;
   private readonly createAudio: (url: string) => WebAudioElement | null;
   private readonly audioReady: () => boolean;
   private curSpeed: number;
+  /** Natural rotation state: the last voice used and the next cast index (both reset on wipe). */
+  private lastSpokenVoice = '';
+  private castIndex = 0;
 
   constructor(private readonly deps: WebDeckDeps) {
     this.now = deps.now ?? (() => Date.now());
-    this.voice = deps.voice ?? currentVoiceId;
+    this.explicitVoice = deps.voice;
+    this.preference = deps.preference ?? currentVoicePreference;
+    this.compact = deps.compact ?? defaultCompact;
+    this.prefetch = deps.prefetch ?? ((id) => prefetchMesmVoice(id));
     this.createAudio = deps.createAudio ?? defaultCreateAudio;
     this.audioReady = deps.audioReady ?? defaultAudioReady;
     this.curSpeed = snapWebSpeed((deps.speed ?? currentWebSpeed)());
@@ -340,7 +367,23 @@ class WebDeckImpl implements WebDeck {
     this.why = 'playing';
     if (cur.rendered) return;
     cur.rendered = true;
+    this.recordVoice(cur);
     this.emit('sounding', cur, { block: 0, seconds: clamp(this.elapsedOf(cur), 0, Math.max(0, this.durationOf(cur)) || Number.MAX_SAFE_INTEGER), final: 0, rendered: true });
+  }
+
+  /** Record the segment's voice, rotation flag and time from startSpeech to first sound (zero-PII, best-effort). */
+  private recordVoice(cur: Current): void {
+    if (cur.kind !== 'speech' || cur.voiceRecorded || !cur.voiceId) return;
+    cur.voiceRecorded = true;
+    const switchMs = Math.max(0, this.now() - (cur.voiceStartedAt ?? this.now()));
+    try { recordVoiceSegment({ voiceId: cur.voiceId, segment: cur.item.segment, rotated: cur.voiceRotated === true, switchMs }); } catch { /* measurement never breaks playback */ }
+  }
+
+  private warmVoice(voiceId: string): void {
+    try {
+      const p = this.prefetch(voiceId);
+      if (p && typeof (p as Promise<unknown>).catch === 'function') (p as Promise<unknown>).catch(() => undefined);
+    } catch { /* prefetch is best-effort */ }
   }
 
   private checkAudioEnd(cur: Current): void {
@@ -458,10 +501,31 @@ class WebDeckImpl implements WebDeck {
   }
 
   private startSpeech(cur: Current): void {
+    cur.voiceStartedAt = this.now();
     let player: SpeechPlayer;
     try { player = this.player(); } catch (e) { this.endCurrent('failed', { rendered: false, seconds: 0, reason: reasonOf(e) || 'the voice could not start' }, true); return; }
     cur.speech = player;
-    const voice = this.voice();
+    const compact = this.compact();
+    const preference = this.explicitVoice ? '' : this.preference();
+    let voice: string;
+    let nextIndex = this.castIndex;
+    if (this.explicitVoice) {
+      voice = resolveVoice(this.explicitVoice()).id;
+    } else {
+      const picked = pickSegmentVoice({ itemId: cur.item.id, segment: cur.item.segment, preference, lastVoiceId: this.lastSpokenVoice, castIndex: this.castIndex, compact });
+      voice = picked.voice.id;
+      nextIndex = picked.nextIndex;
+      cur.voiceRotated = picked.rotated;
+      // Warm the next held speech item's voice in the browser HTTP cache when it differs (best-effort, never loads a second engine).
+      const nextSpeech = this.held.find((h) => h.kind !== 'audio');
+      if (nextSpeech) {
+        const nextPick = pickSegmentVoice({ itemId: nextSpeech.id, segment: nextSpeech.segment, preference, lastVoiceId: voice, castIndex: nextIndex, compact });
+        if (nextPick.voice.id !== voice) this.warmVoice(nextPick.voice.id);
+      }
+    }
+    cur.voiceId = voice;
+    this.lastSpokenVoice = voice;
+    this.castIndex = nextIndex;
     let outcome: Promise<MesmOutcome>;
     try { player.setSpeed?.(this.curSpeed); outcome = player.play(cur.item.paragraphs, voice, this.curSpeed); } catch (e) {
       this.endCurrent('failed', { rendered: false, seconds: 0, reason: reasonOf(e) || 'the voice could not start' }, true);
@@ -711,6 +775,9 @@ class WebDeckImpl implements WebDeck {
     this.why = 'empty';
     this.silentRun = 0;
     this.lastHeard = false;
+    this.lastSpokenVoice = '';
+    this.castIndex = 0;
+    resetVoiceRotation();
     return Promise.resolve(this.snapshot());
   }
 }

@@ -27,6 +27,8 @@
 // T16  ensureTelemetryLoaded racing wipeTelemetry discards old events and never repopulates post-wipe state.
 // T17  getJSON non-JSON response records a single not_json event (never ok + not_json) and drops stale-generation responses after sign-out.
 // T18  flushTelemetry(..., true) racing wipeTelemetry during initial load or an in-flight write never recreates app:/data/telemetry.json.
+// T19  voice-rotation measurement records zero-PII voice events and aggregates segments, rotations, consecutive repeats,
+//      distinct voices and max switch time; sign-out/wipe and reset clear the summary.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { clock } from './clock.ts';
 import { bindNative, getJSON, nextGeneration, resetSeam, ORIGIN } from './api.ts';
@@ -40,6 +42,7 @@ import {
   ensureTelemetryLoaded, flushTelemetry, resetTelemetryForTest, bindTelemetryStorage, wipeTelemetry,
   recordPlayback, recordSlowLap, recordHttp, recordCache, telemetryEvents, loopSummary, routeTemplate,
   sanitizeNativeMetric, sanitizeNativeAudio, sanitizeEvent, buildDiagnosticBundle,
+  recordVoiceSegment, voiceRotationStats, resetVoiceRotation,
 } from './telemetry.ts';
 import {
   sendDiagnosticReport, diagnosticsStatus, wipeDiagnostics, resetDiagnosticReportForTest,
@@ -740,5 +743,36 @@ describe('T13-T16 review regressions: route redaction, nested callStack, cross-a
     await Promise.all([firstSave, queuedForce, wipeP]);
     expect(writeCount).toBe(1);
     expect(filesB.has(TELEMETRY_FILE)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------- T19
+
+describe('T19 voice-rotation measurement', () => {
+  test('records zero-PII voice events, aggregates diversity and switch time, and resets on wipe', async () => {
+    const a = recordVoiceSegment({ voiceId: 'heart', segment: 'opening', rotated: false, switchMs: 0 });
+    expect(a).toMatchObject({ type: 'voice', voiceId: 'heart', segment: 'opening', rotated: false, distinctVoices: 1, switchMs: 0 });
+    recordVoiceSegment({ voiceId: 'miles', segment: 'story', rotated: true, switchMs: 120 });
+    recordVoiceSegment({ voiceId: 'maeve', segment: 'story', rotated: true, switchMs: 80 });
+    expect(voiceRotationStats()).toEqual({ segments: 3, rotations: 2, consecutiveRepeats: 0, distinctVoices: 3, switchMsMax: 120 });
+    recordVoiceSegment({ voiceId: 'maeve', segment: 'story', rotated: true, switchMs: 30 });
+    expect(voiceRotationStats()).toEqual({ segments: 4, rotations: 3, consecutiveRepeats: 1, distinctVoices: 3, switchMsMax: 120 });
+    expect(recordVoiceSegment({ voiceId: 'https://evil?token=SECRET', segment: 'story', rotated: true, switchMs: 1 })).toBeNull();
+    expect(voiceRotationStats().segments).toBe(4);
+    const evs = telemetryEvents().filter((e) => e.type === 'voice');
+    expect(evs).toEqual([
+      expect.objectContaining({ seq: 1, type: 'voice', voiceId: 'heart', segment: 'opening', rotated: false, distinctVoices: 1, switchMs: 0 }),
+      expect.objectContaining({ seq: 2, type: 'voice', voiceId: 'miles', segment: 'story', rotated: true, distinctVoices: 2, switchMs: 120 }),
+      expect.objectContaining({ seq: 3, type: 'voice', voiceId: 'maeve', segment: 'story', rotated: true, distinctVoices: 3, switchMs: 80 }),
+      expect.objectContaining({ seq: 4, type: 'voice', voiceId: 'maeve', segment: 'story', rotated: true, distinctVoices: 3, switchMs: 30 }),
+    ]);
+    expect(JSON.stringify(evs)).not.toContain('SECRET');
+    expect(Object.keys(sanitizeEvent({ ...evs[0], email: 'alice@example.com', note: 'private body' })!).sort())
+      .toEqual(['at', 'distinctVoices', 'rotated', 'segment', 'seq', 'switchMs', 'type', 'voiceId']);
+    await wipeTelemetry();
+    expect(voiceRotationStats()).toEqual({ segments: 0, rotations: 0, consecutiveRepeats: 0, distinctVoices: 0, switchMsMax: 0 });
+    recordVoiceSegment({ voiceId: 'heart', segment: 'story', rotated: false, switchMs: 5 });
+    resetVoiceRotation();
+    expect(voiceRotationStats().segments).toBe(0);
   });
 });
