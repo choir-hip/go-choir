@@ -798,7 +798,7 @@ describe('S10-S12 address-scoped window resources and desk-only background lists
     expect(reader).toContain('windowDocs.clear()');
     expect(reader).toContain('windowDocs.delete(address)');
     const files = read('./files.ts');
-    expect(files).toContain('windowInfos.set(a.address, { info, state: a.accState ?? \'\' }, gen)');
+    expect(files).toContain('windowInfos.set(a.address, { info, state: a.accState ?? \'\', reload: a.reload ?? 0 }, gen)');
     expect(files).toContain('windowInfos.clear()');
     const mail = read('./mail.ts');
     expect(mail).toContain('windowMessages.set(address, { view, state: accState, original: wantOriginal }, gen)');

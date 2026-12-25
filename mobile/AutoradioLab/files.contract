@@ -38,8 +38,10 @@ component FilePage
       AudioViewer(info=info)
     else if info.kind == "csv"
       CsvViewer(info=info)
-    else if info.kind == "pdf" or info.kind == "epub" or info.kind == "markdown" or info.kind == "text" or info.kind == "code"
+    else if info.kind == "pdf" or info.kind == "epub"
       DocPage(address=address, title=title)
+    else if info.target != ""
+      NoPreview(address=address, title=title, message="This file opens in Texture.", info=info)
     else
       NoPreview(address=address, title=title, message="There is no viewer for this kind of file yet, so it cannot be previewed here.", info=info)
 

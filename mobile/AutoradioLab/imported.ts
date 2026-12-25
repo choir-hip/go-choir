@@ -285,18 +285,10 @@ async function textOf(e: FM.Entry, storage: Storage | undefined, net: F.Net): Pr
 }
 const indexOf = async (d: Loaded): Promise<M.Index> => (d.index ??= await M.buildIndexAsync(d.text.blocks, lapTick));
 
-/** The original, for the page view of a PDF and the share sheet: the host writes it under the cache, no bytes in JavaScript. '' when it cannot be had. */
+/** The original, for the page view of a PDF and the share sheet: shares one in-flight download with Files (`files.ts`). '' when it cannot be had. */
 async function copyOf(e: FM.Entry, storage: Storage | undefined, net: F.Net): Promise<string> {
   if (!storage || e.size > COPY_MAX) return '';
-  const dest = `${F.CACHE_DIR}/${cacheKey(e)}/${FM.cacheName(e.name)}`;
-  try { if ((await storage.fs.stat(dest)).size === e.size) return dest; } catch { /* not there */ }
-  try {
-    await storage.fs.mkdir(`${F.CACHE_DIR}/${cacheKey(e)}`).catch(() => {});
-    const n = await F.fileDownload(e.path, dest, storage, net);
-    if (n === e.size) return dest;
-    try { await storage.fs.rm(dest); } catch { /* nothing there */ }
-  } catch { try { await storage.fs.rm(dest); } catch { /* nothing there */ } }
-  return '';
+  try { return await F.ensureCachedCopy(e, storage, net, COPY_MAX); } catch { return ''; }
 }
 
 type Kept = { path: string; key: string; name: string; copy: boolean };
@@ -311,7 +303,7 @@ async function keepCache(e: FM.Entry, storage: Storage | undefined, gen: number)
   list = list.filter((k) => k.key !== key && k.path !== e.path);
   list.push({ path: e.path, key, name: e.name, copy: true });
   while (list.length > LRU_MAX) { const old = list.shift()!; await rm(`${F.CACHE_DIR}/${old.key}`); }
-  for (const k of list.slice(0, Math.max(0, list.length - COPY_KEEP))) if (k.copy) { await rm(`${F.CACHE_DIR}/${k.key}/${FM.cacheName(k.name)}`); k.copy = false; }
+  for (const k of list.slice(0, Math.max(0, list.length - COPY_KEEP))) if (k.copy) { await rm(`${F.CACHE_DIR}/${k.key}/${F.cachedOriginalName(k.name)}`); k.copy = false; }
   if (gen === accountGeneration()) { try { await writeCurrent(gen, storage, LRU_FILE, new TextEncoder().encode(JSON.stringify(list))); } catch { /* the rule runs again next open */ } }
 }
 
@@ -356,7 +348,12 @@ const blankInfo = (address: string): ImportedDocInfo => ({
 
 export async function importedDoc(address: string, storage?: Storage, net: F.Net = F.realNet): Promise<ImportedDocInfo> {
   const parsed = docAddress(address);
-  if (!parsed) return blankInfo(address);
+  if (!parsed) {
+    if (address.startsWith('file:') && !address.endsWith('/')) {
+      return { ...blankInfo(address), status: 'error', message: 'This file cannot be opened in the document reader.' };
+    }
+    return blankInfo(address);
+  }
   const gen = accountGeneration();
   const base = { ...blankInfo(address), id: parsed.id };
   const e = await entryOfAddress(parsed, net, true).catch((err): Error => (err instanceof Error ? err : new Error('read')));

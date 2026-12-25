@@ -136,11 +136,12 @@ let recents: Recent[] | null = null;
 let recentsLoading: Promise<Recent[]> | null = null;
 let lastNow = 0;
 const resolved = new Map<string, Promise<FileResolved>>();
+const downloads = new Map<string, Promise<number>>();
 /** Address-scoped open-file cache (desk stage): each open File window keeps its own FileInfo under the account generation. */
-type WindowInfo = { info: FileInfo; state: string };
+type WindowInfo = { info: FileInfo; state: string; reload: number };
 const windowInfos = new WindowResourceMap<WindowInfo>();
 
-export function forget(): void { recents = null; recentsLoading = null; lastNow = 0; resolved.clear(); windowInfos.clear(); listFlights = new WeakMap(); listCache.clear(); listCacheEpoch++; listCacheGen = accountGeneration(); }
+export function forget(): void { recents = null; recentsLoading = null; lastNow = 0; resolved.clear(); downloads.clear(); windowInfos.clear(); listFlights = new WeakMap(); listCache.clear(); listCacheEpoch++; listCacheGen = accountGeneration(); }
 
 /** Sign-out (account.ts): the recent list, every cached file and the pickers' copies, and what this session holds. Never throws. */
 export async function wipeFiles(storage: Storage | undefined): Promise<void> {
@@ -276,6 +277,35 @@ async function search(backend: Backend, path: string, query: string, sort: M.Sor
 // ---------------------------------------------------------------- opening
 
 const cacheKey = (e: Entry): string => M.hash(`${e.path}|${e.size}|${e.modified ?? ''}`);
+/** Avoid colliding with imported.ts's extracted `text.json` cache file. */
+export const cachedOriginalName = (name: string): string => { const cn = M.cacheName(name); return cn === 'text.json' ? 'orig-text.json' : cn; };
+export const cachedOriginalPath = (e: Entry): string => `${CACHE_DIR}/${cacheKey(e)}/${cachedOriginalName(e.name)}`;
+
+/** Share one in-flight download per cache destination, and never remove a completed copy on another caller's error. */
+export async function ensureCachedCopy(entry: Entry, storage: Storage, net: Net, cap: number): Promise<string> {
+  const dest = cachedOriginalPath(entry);
+  try { if ((await storage.fs.stat(dest)).size === entry.size) return dest; } catch { /* not cached yet */ }
+  let p = downloads.get(dest);
+  if (!p) {
+    const mine = (async () => {
+      await storage.fs.mkdir(`${CACHE_DIR}/${cacheKey(entry)}`).catch(() => {});
+      try {
+        const written = await choirBackend(net).download(entry.path, dest, storage);
+        if (written > cap) throw new FilesError('tooLarge', `It is ${M.sizeLabel(written)}, too large to open on this phone.`);
+        return written;
+      } catch (e) {
+        let intact = false;
+        try { intact = (await storage.fs.stat(dest)).size === entry.size; } catch { intact = false; }
+        if (!intact) { try { await storage.fs.rm(dest); } catch { /* nothing there */ } }
+        throw e;
+      }
+    })().finally(() => { if (downloads.get(dest) === mine) downloads.delete(dest); });
+    downloads.set(dest, mine);
+    p = mine;
+  }
+  await p;
+  return dest;
+}
 
 async function entryAt(backend: Backend, path: string): Promise<Entry | null> {
   const r = await backend.list(M.parent(path));
@@ -291,14 +321,14 @@ function infoOf(e: Entry, status: string, message = ''): FileInfo {
   };
 }
 
-export type OpenArgs = { address: string; accState?: string };
+export type OpenArgs = { address: string; accState?: string; reload?: number };
 
 /** Open the file a `file:` address names: find it in its folder, bring what its viewer needs, and for a file another page reads, ask the computer to open it. */
 export async function fileOpen(a: OpenArgs, storage?: Storage, net: Net = realNet): Promise<FileInfo> {
   const gen = accountGeneration();
   const info = await openFileInfo(a, storage, net, gen);
   if (gen !== accountGeneration()) return { ...M.emptyInfo(), address: '' };
-  windowInfos.set(a.address, { info, state: a.accState ?? '' }, gen);
+  windowInfos.set(a.address, { info, state: a.accState ?? '', reload: a.reload ?? 0 }, gen);
   return info;
 }
 
@@ -309,7 +339,7 @@ export async function fileOpen(a: OpenArgs, storage?: Storage, net: Net = realNe
  */
 export async function fileWindowInfo(a: OpenArgs, storage?: Storage, net: Net = realNet): Promise<FileInfo> {
   const cached = windowInfos.get(a.address);
-  if (cached && cached.state === (a.accState ?? '')) return cached.info;
+  if (cached && cached.state === (a.accState ?? '') && cached.reload === (a.reload ?? 0)) return cached.info;
   return fileOpen(a, storage, net);
 }
 
@@ -341,27 +371,16 @@ async function openFileInfo(a: OpenArgs, storage: Storage | undefined, net: Net,
   const cap = M.maxBytes(kind);
   if (entry.size > cap) { out.status = 'toolarge'; out.message = `It is ${M.sizeLabel(entry.size)}, too large to open on this phone.`; return out; }
   try {
-    const name = M.cacheName(entry.name), key = cacheKey(entry), dest = `${CACHE_DIR}/${key}/${name}`;
+    let dest = '';
     let bytes: Uint8Array | null = null;
-    let have = false;
-    // Whole means the size the listing named: the host stages a download beside the file and puts it in place only when complete, so a file of another
-    // size is a leftover (or a changed file) and is fetched again.
-    if (storage) { try { have = (await storage.fs.stat(dest)).size === entry.size; } catch { have = false; } }
-    if (!have) {
-      if (storage) {
-        // The host writes the body to the file; nothing enters JavaScript (a video of 800 MB costs the same as a note).
-        await storage.fs.mkdir(`${CACHE_DIR}/${key}`).catch(() => {});
-        try {
-          const written = await backend.download(path, dest, storage);
-          if (written > cap) throw new FilesError('tooLarge', `It is ${M.sizeLabel(written)}, too large to open on this phone.`);
-        } catch (e) { try { await storage.fs.rm(dest); } catch { /* nothing there */ } throw e; }
-      } else {
-        // No file system (the web build): the reply is held in memory, so only what fits there.
-        if (entry.size > M.MEMORY_MAX) throw new FilesError('tooLarge', `It is ${M.sizeLabel(entry.size)}, too large to open here.`);
-        bytes = await backend.fetch(path);
-      }
+    if (storage) {
+      dest = await ensureCachedCopy(entry, storage, net, cap);
+      out.local = dest; out.src = dest;
+    } else {
+      // No file system (the web build): the reply is held in memory, so only what fits there.
+      if (entry.size > M.MEMORY_MAX) throw new FilesError('tooLarge', `It is ${M.sizeLabel(entry.size)}, too large to open here.`);
+      bytes = await backend.fetch(path);
     }
-    if (storage) { out.local = dest; out.src = dest; }
     if (kind === 'csv') {
       bytes = bytes ?? new Uint8Array(await storage!.fs.readFile(dest));
       const cut = bytes.length > 256_000;

@@ -5,8 +5,8 @@
 import { createRequire } from 'node:module';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { deflateRawSync } from 'node:zlib';
-import { mkdtempSync, mkdirSync } from 'node:fs';
+import { deflateRawSync, deflateSync } from 'node:zlib';
+import { mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,7 +63,28 @@ function makeZip(entries) {
   const cd = cat(central);
   return cat([...parts, cd, cat([u32(0x06054b50), u16(0), u16(0), u16(entries.length), u16(entries.length), u32(cd.length), u32(offset), u16(0)])]);
 }
-const PNG = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==', 'base64'));
+function makePng(w = 64, h = 64) {
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    raw[y * (w * 4 + 1)] = 0;
+    for (let x = 0; x < w; x++) {
+      const border = x < 4 || y < 4 || x >= w - 4 || y >= h - 4;
+      const o = y * (w * 4 + 1) + 1 + x * 4;
+      raw[o] = border ? 40 : 219; raw[o + 1] = border ? 28 : 184; raw[o + 2] = border ? 20 : 107; raw[o + 3] = 255;
+    }
+  }
+  const chunk = (type, data) => {
+    const t = Buffer.from(type, 'ascii');
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+    const body = Buffer.concat([t, data]);
+    const c = Buffer.alloc(4); c.writeUInt32BE(crc32(body), 0);
+    return Buffer.concat([len, body, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return new Uint8Array(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+}
+const PNG = makePng(64, 64);
 function makeEpub() {
   const nav = '<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="chapters/ch1.xhtml">Lantern Tale</a></li><li><a href="chapters/ch2.xhtml">Harbour Dawn</a></li></ol></nav></body></html>';
   const ch1 = '<html><head><title>One</title><script>alert("should never run")</script></head><body><h1>One</h1><p>The <em>lantern</em> was lit.</p><img src="../images/lamp.png" alt="The lamp"/><img src="https://evil.example/remote.png" alt="Remote"/></body></html>';
@@ -114,14 +135,16 @@ await waitReady(origin + '/');
 
 const now = new Date().toISOString();
 const rootListing = [{ name: 'Documents', type: 'directory', size: 0, modified: now }];
+const PY = enc('print("hello from script.py")\n');
 const docsListing = [
   { name: 'report.pdf', type: 'file', size: PDF.length, modified: now },
   { name: 'book.epub', type: 'file', size: EPUB.length, modified: now },
   { name: 'archive.bin', type: 'file', size: 12, modified: now },
   { name: 'flaky.pdf', type: 'file', size: PDF.length, modified: now },
+  { name: 'script.py', type: 'file', size: PY.length, modified: now },
 ];
-const fileBytes = { 'report.pdf': PDF, 'book.epub': EPUB, 'archive.bin': enc('opaque bytes'), 'flaky.pdf': PDF };
-const mime = { 'report.pdf': 'application/pdf', 'book.epub': 'application/epub+zip', 'archive.bin': 'application/octet-stream', 'flaky.pdf': 'application/pdf' };
+const fileBytes = { 'report.pdf': PDF, 'book.epub': EPUB, 'archive.bin': enc('opaque bytes'), 'flaky.pdf': PDF, 'script.py': PY };
+const mime = { 'report.pdf': 'application/pdf', 'book.epub': 'application/epub+zip', 'archive.bin': 'application/octet-stream', 'flaky.pdf': 'application/pdf', 'script.py': 'text/x-python' };
 let flakyBroken = true;
 const seen = [];
 
@@ -171,9 +194,26 @@ async function handle(route) {
 const results = [];
 const errors = [];
 async function check(cond, msg) { if (!cond) throw new Error(msg); }
+function win(page, width, address) {
+  return width >= 840 ? page.locator(`[data-testid="desk-window-${address}"]`) : page;
+}
+async function assertNoAppScroll(page, label, tag) {
+  const s = await page.evaluate(() => {
+    const pick = (sel) => {
+      const el = document.querySelector(sel);
+      return el ? { scrollLeft: el.scrollLeft, scrollTop: el.scrollTop } : null;
+    };
+    return { app: pick('[data-testid="app"]'), stage: pick('[data-testid="desk-stage"]') };
+  });
+  await check(
+    (!s.app || (s.app.scrollLeft === 0 && s.app.scrollTop === 0)) && (!s.stage || (s.stage.scrollLeft === 0 && s.stage.scrollTop === 0)),
+    `${label} ${tag}: unexpected scroll shift ${JSON.stringify(s)}`,
+  );
+}
 async function scenario(browserName, browserType, width, height) {
   const label = `${browserName}-${width}`;
   flakyBroken = true;
+  const startSeen = seen.length;
   const context = await browserType.newContext({ viewport: { width, height }, acceptDownloads: true });
   await context.route('**/*', handle);
   const page = await context.newPage();
@@ -188,57 +228,93 @@ async function scenario(browserName, browserType, width, height) {
   const remote = [];
   page.on('request', (r) => { if (/evil\.example/.test(r.url())) remote.push(r.url()); });
   try {
-    // ---- Files -> PDF from a row
+    // ---- Files -> PDF from a row (scoped to its own window; exactly 1 GET on first open)
     await page.goto(origin + '/?page=file', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="files-row-/Documents"]', { timeout: 30000 });
     await page.click('[data-testid="files-row-/Documents"]');
     await page.waitForSelector('[data-testid="files-row-/Documents/report.pdf"]', { timeout: 15000 });
+    const beforePdf = seen.length;
     await page.click('[data-testid="files-row-/Documents/report.pdf"]');
-    await page.waitForSelector('[data-testid="doc-pages"]', { timeout: 20000 });
-    await page.waitForSelector('[data-testid="doc-frame"]', { timeout: 10000 });
-    await check(await page.locator('[data-testid="doc-frame"]').count() === 1, 'PDF iframe missing');
-    await check(await page.locator('[data-testid="doc-open-pdf"]').isVisible(), 'PDF Open button missing');
-    await check(await page.locator('[data-testid="doc-download-pdf"]').isVisible(), 'PDF Download button missing');
-    await check(await page.locator('[data-testid="doc-share-pdf"]').isVisible(), 'PDF Share button missing');
-    const pdfSrc = await page.getAttribute('[data-testid="doc-frame"]', 'src');
+    const pdfWin = win(page, width, 'file:/Documents/report.pdf');
+    await pdfWin.locator('[data-testid="doc-pages"]').waitFor({ state: 'visible', timeout: 20000 });
+    await pdfWin.locator('[data-testid="doc-frame"]').waitFor({ state: 'visible', timeout: 10000 });
+    await check(await pdfWin.locator('[data-testid="doc-frame"]').count() === 1, 'PDF iframe missing');
+    await check(await pdfWin.locator('[data-testid="doc-open-pdf"]').isVisible(), 'PDF Open button missing');
+    await check(await pdfWin.locator('[data-testid="doc-download-pdf"]').isVisible(), 'PDF Download button missing');
+    await check(await pdfWin.locator('[data-testid="doc-share-pdf"]').isVisible(), 'PDF Share button missing');
+    const pdfSrc = await pdfWin.locator('[data-testid="doc-frame"]').getAttribute('src');
     await check(!!pdfSrc && pdfSrc.length > 0, 'PDF iframe has no source');
-    await check(seen.some((s) => s.includes('/api/files/Documents/report.pdf')), 'PDF bytes not fetched');
-    await check(await page.locator('[data-testid="file-skeleton"]').count() === 0, 'PDF page still shows a skeleton');
+    const pdfGets = seen.slice(beforePdf).filter((s) => s === 'GET /api/files/Documents/report.pdf').length;
+    await check(pdfGets === 1, `expected exactly 1 GET for report.pdf, got ${pdfGets}`);
+    await check(await pdfWin.locator('[data-testid="file-skeleton"]').count() === 0, 'PDF page still shows a skeleton');
     if (width >= 840) await check(await page.locator('[data-testid="desk-window-file:/Documents/report.pdf"]').count() === 1, 'wide web PDF is not in a desk window');
     else await check(await page.locator('[data-testid="desk-stage"]').count() === 0, 'phone layout has a desk stage');
-    // PDF Open uses the browser's own viewer (new tab with a blob URL)
+    // PDF Open uses the browser's own viewer (new tab with a blob URL; headless Chromium downloads the blob PDF because it has no inline viewer plugin).
     let popup = null;
+    let blobReq = '';
+    let blobNav = '';
+    let blobDl = null;
+    const onPopup = (p) => {
+      p.on('request', (r) => { if (!blobReq && /^blob:/.test(r.url())) blobReq = r.url(); });
+      p.on('framenavigated', (f) => { if (!blobNav && /^blob:/.test(f.url())) blobNav = f.url(); });
+      p.on('download', (d) => { if (!blobDl && /^blob:/.test(d.url())) blobDl = d; });
+    };
+    context.on('page', onPopup);
     try {
-      [popup] = await Promise.all([context.waitForEvent('page', { timeout: 5000 }), page.click('[data-testid="doc-open-pdf"]')]);
-      await check(/^blob:/.test(popup.url() || '') || popup.url() !== '', 'PDF Open opened no blob page');
-      await popup.close().catch(() => {});
+      [popup] = await Promise.all([context.waitForEvent('page', { timeout: 5000 }), pdfWin.locator('[data-testid="doc-open-pdf"]').click()]);
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && !blobNav && !blobDl && !/^blob:/.test(popup.url() || '')) {
+        await page.waitForTimeout(50);
+      }
+      await check(/^blob:/.test(blobReq || blobNav || blobDl?.url() || popup.url() || ''), 'PDF Open did not open a blob URL: ' + JSON.stringify({ url: popup.url(), blobReq, blobNav, blobDl: blobDl?.url() || '' }));
+      if (browserName === 'webkit') {
+        await check(/^blob:/.test(blobNav || popup.url() || ''), 'WebKit PDF Open did not navigate popup to a blob URL: ' + JSON.stringify({ url: popup.url(), blobNav }));
+      } else if (browserName === 'chromium') {
+        if (blobDl) {
+          const dlPath = await blobDl.path();
+          await check(!!dlPath && Buffer.compare(readFileSync(dlPath), Buffer.from(PDF)) === 0, 'Chromium PDF Open download did not match PDF bytes');
+        } else {
+          await check(/^blob:/.test(blobNav || popup.url() || ''), 'Chromium PDF Open neither downloaded nor navigated to a blob URL: ' + JSON.stringify({ url: popup.url(), blobNav }));
+        }
+      }
     } catch (e) {
-      errors.push(`${label} PDF Open popup: ${e.message.slice(0, 120)}`);
+      errors.push(`${label} PDF Open popup: ${e.message.slice(0, 160)}`);
+    } finally {
+      context.off('page', onPopup);
       if (popup) await popup.close().catch(() => {});
     }
+    await assertNoAppScroll(page, label, 'pdf');
     await page.screenshot({ path: join(shots, `${label}-pdf.png`), fullPage: false });
 
-    // ---- EPUB from Files: chapters, TOC, picture, saved place
+    // ---- EPUB from Files: chapters, TOC, picture (shot on Chapter 1), saved place, exactly 1 GET on first open
     await page.goto(origin + '/?page=file', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="files-row-/Documents"]', { timeout: 30000 });
     await page.click('[data-testid="files-row-/Documents"]');
     await page.waitForSelector('[data-testid="files-row-/Documents/book.epub"]', { timeout: 15000 });
+    const beforeEpub = seen.length;
     await page.click('[data-testid="files-row-/Documents/book.epub"]');
-    await page.waitForSelector('[data-testid="doc-block-0"]', { timeout: 20000 });
-    await check((await page.locator('[data-testid="doc-scroll"]').innerText()).includes('The lantern was lit.'), 'EPUB chapter text missing');
-    await check(!(await page.locator('[data-testid="doc-scroll"]').innerText()).includes('should never run'), 'EPUB script text leaked');
-    await page.waitForSelector('[data-testid="doc-image-2"]', { timeout: 10000 });
-    await page.locator('[data-testid="doc-image-2"]').scrollIntoViewIfNeeded();
-    await page.waitForFunction(() => {
-      const img = document.querySelector('[data-testid="doc-image-2"]');
+    const epubWin = win(page, width, 'file:/Documents/book.epub');
+    await epubWin.locator('[data-testid="doc-block-0"]').waitFor({ state: 'visible', timeout: 20000 });
+    const epubGets = seen.slice(beforeEpub).filter((s) => s === 'GET /api/files/Documents/book.epub').length;
+    await check(epubGets === 1, `expected exactly 1 GET for book.epub, got ${epubGets}`);
+    await check((await epubWin.locator('[data-testid="doc-scroll"]').innerText()).includes('The lantern was lit.'), 'EPUB chapter text missing');
+    await check(!(await epubWin.locator('[data-testid="doc-scroll"]').innerText()).includes('should never run'), 'EPUB script text leaked');
+    await epubWin.locator('[data-testid="doc-image-2"]').waitFor({ state: 'visible', timeout: 10000 });
+    await epubWin.locator('[data-testid="doc-image-2"]').scrollIntoViewIfNeeded();
+    await page.waitForFunction((w) => {
+      const scope = w >= 840 ? document.querySelector('[data-testid="desk-window-file:/Documents/book.epub"]') : document;
+      const img = scope?.querySelector('[data-testid="doc-image-2"]');
       return img && img.tagName === 'IMG' && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0;
-    }, null, { timeout: 10000 }).catch(() => {});
-    const imgOk = await page.evaluate(() => {
-      const img = document.querySelector('[data-testid="doc-image-2"]');
+    }, width, { timeout: 10000 }).catch(() => {});
+    const imgOk = await page.evaluate((w) => {
+      const scope = w >= 840 ? document.querySelector('[data-testid="desk-window-file:/Documents/book.epub"]') : document;
+      const img = scope?.querySelector('[data-testid="doc-image-2"]');
       return img && img.tagName === 'IMG' && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0;
-    });
+    }, width);
     await check(imgOk, 'EPUB picture did not load');
     await check(remote.length === 0, 'EPUB requested a remote image');
+    await assertNoAppScroll(page, label, 'epub-pic');
+    await page.screenshot({ path: join(shots, `${label}-epub-pic.png`), fullPage: false });
     // Table of contents
     await page.click('[data-testid="content-toggle"]');
     await page.waitForSelector('[data-testid="doc-toc"]', { timeout: 5000 });
@@ -247,35 +323,59 @@ async function scenario(browserName, browserType, width, height) {
     const tocText = await page.locator('[data-testid="doc-contents"]').innerText();
     await check(tocText.includes('Lantern Tale') && tocText.includes('Harbour Dawn'), 'EPUB TOC titles missing: ' + tocText.replace(/\n/g, ' | '));
     await page.click('[data-testid="doc-chapter-1"]');
-    await page.waitForFunction(() => (document.querySelector('[data-testid="doc-scroll"]')?.textContent || '').includes('The harbour at dawn.'), null, { timeout: 10000 });
+    await page.waitForFunction((w) => {
+      const scope = w >= 840 ? document.querySelector('[data-testid="desk-window-file:/Documents/book.epub"]') : document;
+      return (scope?.querySelector('[data-testid="doc-scroll"]')?.textContent || '').includes('The harbour at dawn.');
+    }, width, { timeout: 10000 });
+    await assertNoAppScroll(page, label, 'epub');
     await page.screenshot({ path: join(shots, `${label}-epub.png`), fullPage: false });
+    // Let async importedPlace persist app:/data/imported-places.json before reloading.
+    await page.waitForTimeout(500);
     // reading place survives a reload
     await page.goto(origin + '/?page=file//Documents/book.epub', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-testid="doc-scroll"]', { timeout: 20000 });
-    await page.waitForFunction(() => (document.querySelector('[data-testid="doc-scroll"]')?.textContent || '').includes('The harbour at dawn.'), null, { timeout: 10000 });
-    await check((await page.locator('[data-testid="doc-missing"]').count()) === 0, 'EPUB page after reload is missing');
+    const epubReloadWin = win(page, width, 'file:/Documents/book.epub');
+    await epubReloadWin.locator('[data-testid="doc-scroll"]').waitFor({ state: 'visible', timeout: 20000 });
+    await page.waitForFunction((w) => {
+      const scope = w >= 840 ? document.querySelector('[data-testid="desk-window-file:/Documents/book.epub"]') : document;
+      return (scope?.querySelector('[data-testid="doc-scroll"]')?.textContent || '').includes('The harbour at dawn.');
+    }, width, { timeout: 10000 });
+    await check((await epubReloadWin.locator('[data-testid="doc-missing"]').count()) === 0, 'EPUB page after reload is missing');
+
+    // ---- direct link to code file: NoPreview with Open in Texture, never an endless skeleton
+    await page.goto(origin + '/?page=file//Documents/script.py', { waitUntil: 'domcontentloaded' });
+    const pyWin = win(page, width, 'file:/Documents/script.py');
+    await pyWin.locator('[data-testid="nopreview-card"]').waitFor({ state: 'visible', timeout: 20000 });
+    await check(await pyWin.locator('[data-testid="nopreview-open-target"]').isVisible(), 'script.py Open in Texture missing');
+    await check(await pyWin.locator('[data-testid="doc-skeleton"]').count() === 0, 'script.py shows doc-skeleton');
+    await check(await pyWin.locator('[data-testid="file-skeleton"]').count() === 0, 'script.py shows file-skeleton');
 
     // ---- unsupported kind: one sentence + Download/Share
     await page.goto(origin + '/?page=file//Documents/archive.bin', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-testid="nopreview-card"]', { timeout: 20000 });
-    const note = await page.locator('[data-testid="nopreview-message"]').innerText();
+    const binWin = win(page, width, 'file:/Documents/archive.bin');
+    await binWin.locator('[data-testid="nopreview-card"]').waitFor({ state: 'visible', timeout: 20000 });
+    const note = await binWin.locator('[data-testid="nopreview-message"]').innerText();
     await check(note === 'There is no viewer for this kind of file yet, so it cannot be previewed here.', 'unsupported message: ' + note);
-    await check(await page.locator('[data-testid="nopreview-download"]').isVisible(), 'unsupported Download missing');
-    await check(await page.locator('[data-testid="nopreview-share"]').isVisible(), 'unsupported Share missing');
-    await check(await page.locator('[data-testid="nopreview-download"]').count() === 1, 'unsupported Download count');
+    await check(await binWin.locator('[data-testid="nopreview-download"]').isVisible(), 'unsupported Download missing');
+    await check(await binWin.locator('[data-testid="nopreview-share"]').isVisible(), 'unsupported Share missing');
+    await check(await binWin.locator('[data-testid="nopreview-download"]').count() === 1, 'unsupported Download count');
+    await assertNoAppScroll(page, label, 'other');
     await page.screenshot({ path: join(shots, `${label}-other.png`), fullPage: false });
 
-    // ---- a file that fails to load ends in a sentence and Try again
+    // ---- a file that fails to load ends in a sentence and Try again (strictly scoped to flaky.pdf's window)
     await page.goto(origin + '/?page=file//Documents/flaky.pdf', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-testid="nopreview-card"]', { timeout: 20000 });
-    await check(await page.locator('[data-testid="nopreview-retry"]').isVisible(), 'retry button missing on failed file');
-    const failNote = await page.locator('[data-testid="nopreview-message"]').innerText();
+    const flakyWin = win(page, width, 'file:/Documents/flaky.pdf');
+    await flakyWin.locator('[data-testid="nopreview-card"]').waitFor({ state: 'visible', timeout: 20000 });
+    await check(await flakyWin.locator('[data-testid="nopreview-retry"]').isVisible(), 'retry button missing on failed file');
+    const failNote = await flakyWin.locator('[data-testid="nopreview-message"]').innerText();
     await check(failNote === 'Could not read your files.', 'failed file message: ' + failNote);
     flakyBroken = false;
-    await page.click('[data-testid="nopreview-retry"]');
-    await page.waitForSelector('[data-testid="doc-pages"]', { timeout: 20000 });
-    await check(await page.locator('[data-testid="doc-frame"]').count() === 1, 'retried PDF has no frame');
+    await flakyWin.locator('[data-testid="nopreview-retry"]').click();
+    await flakyWin.locator('[data-testid="doc-pages"]').waitFor({ state: 'visible', timeout: 20000 });
+    await flakyWin.locator('[data-testid="doc-frame"]').waitFor({ state: 'visible', timeout: 20000 });
+    await check(await flakyWin.locator('[data-testid="doc-frame"]').count() === 1, 'retried flaky.pdf has no frame in its own window');
+    await assertNoAppScroll(page, label, 'retry');
     await page.screenshot({ path: join(shots, `${label}-retry.png`), fullPage: false });
+    void startSeen;
 
     // ---- wide web desk: two file windows at once, each showing its own document (address-keyed state/info)
     if (width >= 840) {
@@ -291,7 +391,7 @@ async function scenario(browserName, browserType, width, height) {
       await page.waitForSelector('[data-testid="desk-window-file:/Documents/book.epub"]', { timeout: 20000 });
       await page.waitForSelector('[data-testid="desk-window-file:/Documents/report.pdf"]', { timeout: 10000 });
       await page.waitForSelector('[data-testid="desk-window-file:/Documents/report.pdf"] [data-testid="doc-frame"]', { timeout: 10000, state: 'visible' });
-      await page.waitForSelector('[data-testid="desk-window-file:/Documents/book.epub"] [data-testid="doc-block-0"]', { timeout: 10000, state: 'visible' });
+      await page.waitForSelector('[data-testid="desk-window-file:/Documents/book.epub"] [data-testid="doc-scroll"]', { timeout: 10000, state: 'visible' });
       await page.waitForFunction(() => (document.querySelector('[data-testid="desk-window-file:/Documents/book.epub"] [data-testid="doc-scroll"]')?.textContent || '').includes('The harbour at dawn.'), null, { timeout: 10000 });
       await check((await page.locator('[data-testid="desk-window-file:/Documents/report.pdf"] [data-testid="doc-frame"]').count()) === 1, 'PDF desk window lost its frame');
       await check(!(await page.locator('[data-testid="desk-window-file:/Documents/report.pdf"]').innerText()).includes('The harbour at dawn.'), 'PDF desk window shows the EPUB text');

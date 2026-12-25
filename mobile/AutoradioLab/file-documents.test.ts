@@ -231,25 +231,58 @@ describe('D6 Files route and download', () => {
     expect(FM.maxBytes('pdf')).toBeGreaterThan(0); expect(FM.maxBytes('epub')).toBeGreaterThan(0); expect(FM.maxBytes('other')).toBeGreaterThan(0);
     expect(FM.opensElsewhere('pdf')).toBe(false); expect(FM.opensElsewhere('epub')).toBe(false);
   });
+  test('fileOpen and importedDoc share one download GET and text.json never collides with extracted text cache', async () => {
+    calls = [];
+    const [pdfOpen, pdfDoc] = await Promise.all([
+      F.fileOpen({ address: 'file:/Docs/report.pdf' }, storage, net),
+      I.importedDoc('file:/Docs/report.pdf', storage, net),
+    ]);
+    expect(pdfOpen.status).toBe('ready');
+    expect(pdfDoc.status).toBe('ready');
+    expect(calls.filter((c) => c.method === 'GET' && decodeURIComponent(c.path) === '/api/files/Docs/report.pdf').length).toBe(1);
+
+    calls = [];
+    const [epubOpen, epubDoc] = await Promise.all([
+      F.fileOpen({ address: 'file:/Docs/book.epub' }, storage, net),
+      I.importedDoc('file:/Docs/book.epub', storage, net),
+    ]);
+    expect(epubOpen.status).toBe('ready');
+    expect(epubDoc.status).toBe('ready');
+    expect(calls.filter((c) => c.method === 'GET' && decodeURIComponent(c.path) === '/api/files/Docs/book.epub').length).toBe(1);
+
+    putFile('/Docs', 'text.json', enc('{"raw":true}'));
+    const origPath = F.cachedOriginalPath({ path: '/Docs/text.json', name: 'text.json', size: 12, modified: null, isDirectory: false });
+    expect(origPath.endsWith('/orig-text.json')).toBe(true);
+    expect(origPath.endsWith('/text.json')).toBe(false);
+  });
+  test('importedDoc fails cleanly on unsupported direct file extensions instead of loading forever', async () => {
+    for (const ext of ['py', 'js', 'ts', 'go', 'swift', 'sh', 'yaml', 'toml', 'xml', 'css', 'sql', 'log', 'svg']) {
+      const d = await I.importedDoc(`file:/Docs/x.${ext}`, storage, net);
+      expect(d.status).toBe('error');
+    }
+  });
 });
 
 describe('D7 pages reuse the one document reader', () => {
   const src = (f: string): string => readFileSync(new URL('./' + f, import.meta.url), 'utf8');
-  test('FilePage sends PDF, EPUB, Markdown, text and code to DocPage and never to FileWaiting', () => {
+  test('FilePage sends PDF and EPUB to DocPage and direct text/code targets to NoPreview with Open in Texture', () => {
     const files = src('files.contract');
     expect(files).toContain('use DocPage from "./imported-docs.contract"');
-    expect(files).toContain('else if info.kind == "pdf" or info.kind == "epub" or info.kind == "markdown" or info.kind == "text" or info.kind == "code"\n      DocPage(address=address, title=title)');
+    expect(files).toContain('else if info.kind == "pdf" or info.kind == "epub"\n      DocPage(address=address, title=title)');
+    expect(files).toContain('else if info.target != ""\n      NoPreview(address=address, title=title, message="This file opens in Texture.", info=info)');
     expect(files).not.toContain('kind == "pdf" or info.kind == "epub"\n      FileWaiting');
     expect(files).not.toContain('kind == "markdown" or info.kind == "text" or info.kind == "code"\n      FileWaiting');
     expect(files).toContain('NoPreview(address=address, title=title, message="There is no viewer for this kind of file yet, so it cannot be previewed here.", info=info)');
   });
-  test('DocPage draws EPUB pictures, PDF Open/Download/Share and a retry after failure; NoPreview offers Download/Share and Try again', () => {
+  test('DocPage draws EPUB pictures, PDF Open/Download/Share and a retry after failure; NoPreview offers Open in Texture, Download/Share and Try again', () => {
     const doc = src('imported-docs.contract');
     for (const s of ['doc-image-', 'doc-open-pdf', 'doc-download-pdf', 'doc-share-pdf', 'doc-missing-retry', 'ldAgain', 'DocBlockView(b=b, address=address, lit=(b.n == block))']) expect(doc).toContain(s);
     expect(doc).toContain('image b.image width="100%" height=240 max-height=360 object-fit="contain"');
     const viewers = src('viewers.contract');
-    for (const s of ['nopreview-download', 'nopreview-share', 'nopreview-retry', 'fvSave(`file-save-${address}`', 'fvAgain']) expect(viewers).toContain(s);
+    for (const s of ['nopreview-open-target', 'nopreview-download', 'nopreview-share', 'nopreview-retry', 'fvSave(`file-save-${address}`', 'fvAgain']) expect(viewers).toContain(s);
     const members = src('members-files.contract');
     for (const s of ['fvOpen(name: string, src: string)', 'fvSave(id: string, name: string, src: string)', 'fvAgain', 'fvReload']) expect(members).toContain(s);
+    const importedMembers = src('members-imported.contract');
+    expect(importedMembers).toContain('task ldSeenTask when ldInfo.address != ldSeen and ldInfo.status == "ready"');
   });
 });

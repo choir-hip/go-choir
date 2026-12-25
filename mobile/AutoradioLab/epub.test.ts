@@ -14,7 +14,7 @@
 //  E8 only referenced images are inflated; more than the image count/byte bounds refuses the book with a plain message; duplicate references share one entry.
 //  E9 at most 400 chapters are read; a book with no blocks in its chapters yields no chapters.
 import { describe, expect, test } from 'bun:test';
-import { EpubError, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, parseEpub } from './epub.ts';
+import { EpubError, MAX_BLOCKS, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_META_BYTES, MAX_TOTAL_BYTES, parseEpub } from './epub.ts';
 import { PNG, book, makeZip } from './test-epub.ts';
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 
@@ -174,5 +174,79 @@ describe('E4 to E8 chapters, content and pictures', () => {
     expect(parsed.chapters.length).toBe(400);
     const empty = await parseEpub(book({ chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><script>x</script></body>' }], nav: '<nav epub:type="toc"><a href="ch1.xhtml">E</a></nav>' }));
     expect(empty.chapters.length).toBe(0);
+  });
+});
+
+describe('E10 and E11 hostile EPUB bounds and linear XML scanning', () => {
+  test('E10 repeated spine entries are deduplicated, block cap and metadata byte cap refuse', async () => {
+    const ch = `<body>${'<p>line</p>'.repeat(500)}</body>`;
+    const spine = '<itemref idref="c1"/>'.repeat(400);
+    const opf = `<package><metadata><title>Dup</title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine>${spine}</spine></package>`;
+    const start = Date.now();
+    const dup = await parseEpub(book({ chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: ch }], opf }));
+    expect(Date.now() - start).toBeLessThan(1500);
+    expect(dup.chapters.length).toBe(1);
+    expect(dup.chapters[0].blocks.length).toBe(500);
+
+    const tooManyBlocks = `<body>${'<p>x</p>'.repeat(MAX_BLOCKS + 5)}</body>`;
+    await expect(parseEpub(book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: tooManyBlocks }],
+      nav: '<nav epub:type="toc"><a href="ch1.xhtml">Big</a></nav>',
+    }))).rejects.toThrow(/too large|too many/i);
+
+    const bigOpf = makeZip([
+      { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+      { name: 'META-INF/container.xml', data: '<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>' },
+      { name: 'OEBPS/content.opf', data: 'x', method: 0, declaredSize: MAX_META_BYTES + 1 },
+    ]);
+    await expect(parseEpub(bigOpf)).rejects.toThrow(/too large/i);
+  });
+
+  test('E11 unclosed comments, scripts, dc:title, and items parse linearly without hanging', async () => {
+    const cases: [string, Uint8Array][] = [
+      ['50k unclosed <!--', book({ chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: `<body><p>ok</p>${'<!--'.repeat(50_000)}</body>` }] })],
+      ['30k unclosed <script>', book({ chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: `<body><p>ok</p>${'<script>'.repeat(30_000)}</body>` }] })],
+      ['50k unclosed <dc:title>', book({
+        chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><p>ok</p></body>' }],
+        opf: `<package><metadata>${'<dc:title>'.repeat(50_000)}</metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>`,
+      })],
+      ['50k unclosed <item ', book({
+        chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><p>ok</p></body>' }],
+        opf: `<package><metadata><title>t</title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>${'<item '.repeat(50_000)}</manifest><spine><itemref idref="c1"/></spine></package>`,
+      })],
+    ];
+    for (const [label, data] of cases) {
+      const t0 = Date.now();
+      const b = await parseEpub(data);
+      const ms = Date.now() - t0;
+      expect(ms, `${label} took ${ms}ms`).toBeLessThan(1500);
+      expect(b.chapters.length).toBe(1);
+    }
+  });
+
+  test('E11 prefixed/nested skipped tags, script comments, attr quotes, CDATA, and prototype entities behave cleanly', async () => {
+    const xhtml = [
+      '<body>',
+      '<h:script>secret-prefixed</h:script>',
+      '<svg><svg><text>nested-a</text></svg><text>nested-b</text></svg>',
+      '<script>var a="<!--"</script>',
+      '<p>Kept</p>',
+      '<p title="<script">Kept2</p>',
+      '<p><![CDATA[raw <text>]]></p>',
+      '<p>Proto: &constructor; &toString; end</p>',
+      '</body>',
+    ].join('');
+    const b = await parseEpub(book({ chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml }], nav: '<nav epub:type="toc"><a href="ch1.xhtml">Clean</a></nav>' }));
+    const text = b.chapters[0].blocks.map((x) => x.text).join('\n');
+    expect(text).not.toContain('secret-prefixed');
+    expect(text).not.toContain('nested-a');
+    expect(text).not.toContain('nested-b');
+    expect(text).not.toContain('var a=');
+    expect(text).not.toContain(']]>');
+    expect(text).not.toContain('function Object');
+    expect(text).not.toContain('function toString');
+    expect(text).toContain('Kept');
+    expect(text).toContain('Kept2');
+    expect(text).toContain('raw <text>');
   });
 });

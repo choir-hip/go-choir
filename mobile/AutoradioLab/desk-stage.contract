@@ -43,7 +43,7 @@ component DeskStage
     th: Theme
   slot
   view
-    column testId="desk-stage" position="absolute" inset=0 overflow="hidden" background-color="transparent"
+    column testId="desk-stage" position="absolute" inset=0 overflow="clip" background-color="transparent"
       children
 
 // A window's control: a dab of paint in four coats, thin at the rim and full at the heart (rothko-dab.ts; owner, 2026-12-24: "blended layered dots of paint rather

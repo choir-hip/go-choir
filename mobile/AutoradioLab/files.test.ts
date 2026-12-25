@@ -298,6 +298,18 @@ describe('W multi-window address-scoped FileInfo (desk stage)', () => {
     await F.fileWindowInfo({ address: 'file:/a.dat', accState: 'signedIn' }, storage, net);
     expect(calls.length).toBeGreaterThan(before);
   });
+  test('W4 fileWindowInfo re-fetches when reload tick increments after a cached error', async () => {
+    twoFiles();
+    const realJson = net.json;
+    (net as { json: F.Net['json'] }).json = async () => { throw Object.assign(new Error('down'), { status: 500 }); };
+    const first = await F.fileWindowInfo({ address: 'file:/a.dat', accState: 'signedIn', reload: 0 }, storage, net);
+    expect(first.status).toBe('error');
+    (net as { json: F.Net['json'] }).json = realJson;
+    // Same reload tick returns cached error.
+    expect((await F.fileWindowInfo({ address: 'file:/a.dat', accState: 'signedIn', reload: 0 }, storage, net)).status).toBe('error');
+    // Incremented reload tick re-fetches and succeeds.
+    expect((await F.fileWindowInfo({ address: 'file:/a.dat', accState: 'signedIn', reload: 1 }, storage, net)).status).toBe('ready');
+  });
 });
 
 describe('F11 a file that is another page\'s document', () => {

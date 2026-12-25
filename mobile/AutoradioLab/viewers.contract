@@ -196,6 +196,7 @@ component NoPreview
     fvOpen: action
     fvSave: action
     fvShare: action
+    openPage: action
   props
     address: string
     title: string
@@ -211,6 +212,9 @@ component NoPreview
           row gap=14 align-items="center"
             image (info.address == address ? "symbol:document" : "symbol:sf/hourglass") width=40 height=40 color=th.muted
             text message testId="nopreview-message" font-family=th.fontLabel font-size="-exact-callout" color=th.fg flex=1 min-width=0
+          if info.address == address and info.target != ""
+            row gap=4 flex-wrap="wrap" align-items="center"
+              Chip(label="Open in Texture", active=false, testId="nopreview-open-target", press=openPage(info.target, info.name))
           if info.address == address and (info.status == "error" or info.status == "notfound" or info.status == "toolarge")
             row gap=4 flex-wrap="wrap" align-items="center"
               Chip(label="Try again", active=false, testId="nopreview-retry", press=fvAgain)

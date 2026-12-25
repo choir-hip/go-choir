@@ -420,8 +420,8 @@ const sources: Sources = {
   podcastNow: ([_tick, _pos], _s, storage, native) => podcastNow(storage, native as never),
   // Files (files.ts): the listener's computer's files. Positional arguments.
   fileList: ([path, mode, sort, desc, query, _acct], _s, storage) => fileList({ path, mode, sort, desc, query }, storage),
-  fileOpen: ([address, _acct, _tick], _s, storage) => fileOpen({ address, accState: String(_acct ?? '') }, storage),
-  fileWindowInfo: ([address, _acct, _tick], _s, storage) => fileWindowInfo({ address: String(address ?? ''), accState: String(_acct ?? '') }, storage),
+  fileOpen: ([address, _acct, _tick], _s, storage) => fileOpen({ address, accState: String(_acct ?? ''), reload: Number(_tick ?? 0) }, storage),
+  fileWindowInfo: ([address, _acct, _tick], _s, storage) => fileWindowInfo({ address: String(address ?? ''), accState: String(_acct ?? ''), reload: Number(_tick ?? 0) }, storage),
   fileResolve: ([address, title], _s, storage) => fileResolve({ address, title }, storage),
   fileMkdir: ([dir, name], _s, storage) => fileMkdir({ dir, name }, storage),
   fileDelete: ([path], _s, storage) => fileDelete({ path }, storage),

@@ -79,7 +79,7 @@ members Autoradio
   derive ldShowPages = ldInfo.kind == "pdf" and ldText == false and ldInfo.src != ""
 
   // A different document starts where the listener left it.
-  task ldSeenTask when ldInfo.address != ldSeen and ldInfo.status != ""
+  task ldSeenTask when ldInfo.address != ldSeen and ldInfo.status == "ready"
     after(10, ldReset)
   action ldReset
     let info = ldInfo

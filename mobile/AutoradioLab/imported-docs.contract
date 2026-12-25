@@ -130,6 +130,7 @@ component DocPage
     docBgAddrs: string[]
     docViews: DocView[]
     ctlClear: number
+    deskOn: bool
     ldGo: action
     ldAgain: action
     fvOpen: action
@@ -175,7 +176,7 @@ component DocPage
           button press=fvShare((info.fileName != "" ? info.fileName : info.title), (info.shareSrc != "" ? info.shareSrc : info.src)) testId="doc-share-pdf" appearance="none" aria-label="Share PDF"
             ChipFace(label="Share", selected=false)
           text "If the PDF does not appear here, open it in your browser." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted flex=1 min-width=0
-        column flex=1 min-height=0 margin-bottom=`calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + ${ctlClear}px)` overflow="hidden"
+        column flex=1 min-height=0 margin-bottom=(deskOn ? "0px" : `calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + ${ctlClear}px)`) overflow="hidden"
           for n in [chap.page] key=n
             iframe src=`${info.src}#page=${chap.page.toFixed(0)}` testId="doc-frame" aria-label=info.title width="100%" flex=1 min-height=0
     else
