@@ -99,6 +99,15 @@
   -webkit-box-orient: vertical;
 }
 
+.rendered-doc .reference-credit {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--choir-text-muted, var(--choir-text-primary));
+  font-size: 0.72rem;
+  line-height: 1.3;
+  opacity: 0.82;
+}
+
 .rendered-doc .references-toggle {
   display: block;
   margin: 0.4rem 0 0;

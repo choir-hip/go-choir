@@ -2,7 +2,7 @@
 // `sources` the reader builds from the citations) with the stories the related route answers, so a story that is both cited and related is ONE row (kind "both"). Every row has a headline and a short
 // excerpt, never just a host: a title that is empty or only the host takes its headline from the excerpt, a quote or the URL's slug. The page shows the first COLLAPSED_REFS rows and the rest on a tap;
 // `orderRefs` puts a balanced mix of cited and related rows first so both are in the first view. Failure list: reader-unified-refs.test.ts.
-import { storyImage } from './artwork.ts';
+import { artworkAddress, storyImage } from './artwork.ts';
 
 export const COLLAPSED_REFS = 6;
 /** The most cited rows the collapsed view prefers when both kinds exist; related rows get at least the rest (2 when there are 2). */
@@ -230,7 +230,8 @@ export function mergeRelated(refs: Ref[], related: Related[]): Ref[] {
   for (const x of related) {
     const route = x.address.startsWith('pub:') ? x.address.slice(4) : '';
     if (route === '') continue;
-    put(out, index, entry({ key: `rel-${routeKey(route)}`, kind: 'related', targetKind: 'story', title: clean(x.title), excerpt: cleanExcerpt(x.dek), route, address: x.address, imageUrl: x.imageUrl ?? '', imageAlt: x.imageAlt ?? '', imageCredit: x.imageCredit ?? '' }));
+    const imageUrl = artworkAddress(x.imageUrl);
+    put(out, index, entry({ key: `rel-${routeKey(route)}`, kind: 'related', targetKind: 'story', title: clean(x.title), excerpt: cleanExcerpt(x.dek), route, address: x.address, imageUrl, imageAlt: imageUrl === '' ? '' : (x.imageAlt ?? ''), imageCredit: imageUrl === '' ? '' : (x.imageCredit ?? '') }));
   }
   return finish(out);
 }

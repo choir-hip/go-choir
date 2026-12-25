@@ -136,19 +136,23 @@ test.describe('story pictures', () => {
   const cited = ext(1, { target_kind: 'story', url: '', host: '', title: 'Council votes', route: '/pub/texture/rel-1', publication_id: 'p-rel-1' });
   const withPic = link(1, { image_url: img, image_alt: 'The chamber', image_provenance: { ai_generated: true } });
 
-  test('T1 a related picture is a thumbnail; the "both" row keeps it, from either side', () => {
+  test('T1 a related picture is a thumbnail with escaped credit; the "both" row keeps it, from either side', () => {
     const [r, ...rest] = M.unifyReferences({ references: [cited] }, null, related(withPic));
     expect(rest).toHaveLength(0);
     expect([r.kind, r.imageUrl, r.imageAlt, r.imageCredit]).toEqual(['both', img, 'The chamber', 'AI illustration']);
     const html = M.renderReferencesHTML([r], false);
     expect(html).toContain('class="reference-link reference-link--with-thumb"');
     expect(html).toContain(`<span class="reference-thumb" data-reference-thumb><img src="${img}" alt="The chamber" loading="lazy" decoding="async"></span><span class="reference-body">`);
+    expect(html).toContain('<span class="reference-credit" data-reference-credit>AI illustration</span>');
+    const [escaped] = M.unifyReferences({}, null, related(link(2, { image_url: img, image_provenance: { creator: 'Jane <Photo>', license: 'CC BY 4.0' } })));
+    expect(M.renderReferencesHTML([escaped], false)).toContain('<span class="reference-credit" data-reference-credit>Photo: Jane &lt;Photo&gt; · CC BY 4.0</span>');
     const [own] = M.unifyReferences({ references: [{ ...cited, image_url: img }] }, null, related(link(1)));
     expect([own.kind, own.imageUrl, own.imageAlt]).toEqual(['both', img, 'Council votes']);
+    expect(M.renderReferencesHTML([own], false)).not.toContain('data-reference-credit');
   });
 
   test('T2 unsafe addresses are no image; markup in an address or alt is escaped', () => {
-    for (const bad of ['javascript:alert(1)', 'data:image/png;base64,AAAA', 'http://x.example/a.jpg', 'https://x.example/a\\b.jpg', 'https://x.example/a\u0001.jpg', 'https://', '//x.example/a.jpg']) {
+    for (const bad of ['javascript:alert(1)', 'data:image/png;base64,AAAA', 'http://x.example/a.jpg', 'https://x.example/a\\b.jpg', 'https://x.example/a\u0001.jpg', 'https://x.example/a b.jpg', 'https://x.example/a\u007fb.jpg', 'https://', '//x.example/a.jpg']) {
       const out = M.unifyReferences({ references: [ext(2, { image_url: bad, image_alt: 'x' })] }, null, related(link(3, { image_url: bad, image_alt: 'x' })));
       expect(out.map((r) => [r.imageUrl, r.imageAlt, r.imageCredit]), bad).toEqual([['', '', ''], ['', '', '']]);
       expect(M.renderReferencesHTML(out, false), bad).not.toContain('<img');

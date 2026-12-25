@@ -355,13 +355,16 @@ describe('a story with artwork', () => {
     expect(head).toMatch(/column [^\n]*position="relative" z-index=2/);
     expect(head).toMatch(/if doc\.imageUrl != ""\n\s+column [^\n]*position="relative" z-index=1 margin-top=-28 testId="reader-image"/);
     expect(head.match(/margin-top=-/g)).toHaveLength(1);
+    expect(head).toContain('box testId="reader-image-overlap-veil" position="absolute" top=0 left=0 right=0 height=48 pointer-events="none" aria-hidden=true');
+    expect(head).toContain('background-image=`linear-gradient(180deg, ${th.paper} 0%, ${tint(th.paper, "cc")} 58%, transparent 100%)`');
     expect(c).toContain('if doc.imageCredit != ""');
     expect(c).toContain('testId="reader-image-credit"');
   });
-  test('reader.contract shows source pictures uncropped and a thumbnail only on a related row that has a picture', () => {
+  test('reader.contract shows source pictures uncropped and a thumbnail with credit only on a related row that has a picture', () => {
     const c = require('node:fs').readFileSync(new URL('./reader.contract', import.meta.url), 'utf8') as string;
     expect(c).toContain('image p.url width="100%" height=220 max-height=260 object-fit="contain" aria-label=p.alt');
     expect(c).toMatch(/if r\.imageUrl != ""\n\s+box width=76 height=56 flex-shrink=0 position="relative" z-index=0\n\s+Ground\(seed=r\.imageUrl, tone="card"\)\n\s+image r\.imageUrl width=76 height=56 object-fit="contain" aria-label=\(r\.imageAlt != "" \? r\.imageAlt : r\.title\) testId=`reader-reference-img-\$\{r\.key\}`/);
+    expect(c).toMatch(/if r\.imageUrl != "" and r\.imageCredit != ""\n\s+text r\.imageCredit testId=`reader-reference-credit-\$\{r\.key\}`/);
   });
 });
 

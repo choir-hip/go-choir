@@ -280,7 +280,8 @@ export function renderReferencesHTML(refs: Reference[], expanded: boolean, media
   const shown = expanded ? refs : refs.slice(0, REFERENCES_COLLAPSED);
   const items = shown.map((r) => {
     const label = `<span class="reference-label">${escapeHTML(referenceLabel(r))}</span>`;
-    const words = `${label}<span class="reference-title">${escapeHTML(r.title)}</span>${r.excerpt ? `<span class="reference-excerpt">${escapeHTML(r.excerpt)}</span>` : ''}`;
+    const credit = r.imageUrl && r.imageCredit ? `<span class="reference-credit" data-reference-credit>${escapeHTML(r.imageCredit)}</span>` : '';
+    const words = `${label}<span class="reference-title">${escapeHTML(r.title)}</span>${r.excerpt ? `<span class="reference-excerpt">${escapeHTML(r.excerpt)}</span>` : ''}${credit}`;
     const body = r.imageUrl
       ? `<span class="reference-thumb" data-reference-thumb><img src="${escapeHTML(r.imageUrl)}" alt="${escapeHTML(r.imageAlt || r.title)}" loading="lazy" decoding="async"></span><span class="reference-body">${words}</span>`
       : words;

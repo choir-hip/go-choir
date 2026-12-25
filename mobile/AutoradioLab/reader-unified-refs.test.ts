@@ -210,4 +210,12 @@ describe('U7 pictures', () => {
     const rows = refsFromReferences([ext(1, { image_url: 'javascript:alert(1)' }), ext(2, { image_url: 'data:image/png;base64,AAAA' }), ext(3, { target_kind: 'podcast_clip', clip_id: 'c', image_url: img })], []);
     expect(rows.map(pic)).toEqual([['', '', ''], ['', '', ''], ['', '', '']]);
   });
+  test('mergeRelated re-validates imageUrl and drops unsafe addresses with alt and credit', () => {
+    const unsafe = [
+      { ...relPic, address: 'pub:pub/texture/js', imageUrl: 'javascript:alert(1)' },
+      { ...relPic, address: 'pub:pub/texture/ws', imageUrl: 'https://x.example/a b.jpg' },
+      { ...relPic, address: 'pub:pub/texture/ctrl', imageUrl: 'https://x.example/a\u0007b.jpg' },
+    ];
+    expect(mergeRelated([], unsafe).map(pic)).toEqual([['', '', ''], ['', '', ''], ['', '', '']]);
+  });
 });
