@@ -6,7 +6,11 @@ kind: deployed-proof
 p: 0.72
 settle_by: 2026-12-31T22:41Z
 evidence_source: the Paper's guest console on Node B via scripts/status-paper-throughput and scripts/check-live-paper-health
-status: open
+status: settled
+settled: 2026-12-25T02:00Z
+outcome: false
+evidence: "the boot of 2026-12-24T23:44:09Z (f009643a5, healthy, 0 OOM kills, over 120 minutes). Part 1 holds: 663 of 954 picks had a same result. Part 2 fails: the last funnel line, 2026-12-25T01:46:34Z, has two_outlet_ready=222 over corroboration_started=956, 0.23; and 210 open plus 11 feed over 663 picks with a same result is 0.33. The confirmed pages were filed as new events (docs/problems/paper-corroboration-reads-the-wrong-page-2026-12-24.md)"
+brier: 0.5184
 ---
 After the Paper boots a release holding Wave T1 (`corroboration_pick`,
 `sourcePollLane=12`, `corroborationSearchWorkers=12`, Texture lane `16`) and
