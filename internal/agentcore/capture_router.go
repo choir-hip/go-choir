@@ -35,7 +35,8 @@ import (
 //   - open: a new event with >= 2 independent Law L9 origins and material
 //     scheduled evidence (opens Texture directly corpus-first, zero
 //     management_task LLM call);
-//   - search_1source: a promising single-origin event with positive expected
+//   - search_1source: a promising event with one origin, or none and a post
+//     that leads to it, with positive expected
 //     uplift runs at most one host web search (zero LLM session), with a
 //     durable pre-dispatch CorroborationAttempt (Law L6 at-most-once) and
 //     search-discovered captures stamped search_lineage_id/search_discovered
@@ -201,6 +202,18 @@ func computeRouterPosteriors(view eventShadowView, counts routerPosteriorCounts)
 	return p
 }
 
+// leadSearchPosterior is the learned chance that a lead's search finds the
+// outlets a story needs.
+func leadSearchPosterior(counts routerPosteriorCounts) float64 {
+	return clamp01(float64(2+counts.LeadSearchOK) / float64(4+counts.LeadSearchN))
+}
+
+// corroborationSearchSatisfied reports whether the outlets a search found,
+// with those view already has, are the number a story needs.
+func corroborationSearchSatisfied(view eventShadowView, found map[string]bool) bool {
+	return len(found) > 0 && len(view.Origins)+len(found) >= store.EventMinOrigins
+}
+
 func (p routerPosteriors) expectedSearchUplift() float64 {
 	return (p.Ps-p.P0)*p.Pm*p.Pp - corroborationSearchCost
 }
@@ -218,11 +231,27 @@ func eventLineageKey(view eventShadowView) string {
 	return key
 }
 
-func corroborationAttemptID(lineage string) string {
-	return "attempt:" + captureRouterHash("corroborate", lineage)
+const (
+	corroborationPurposeCorroborate = "corroborate"
+	// corroborationPurposeLead is the search of an event no counted outlet
+	// has reported: a post led to it. It is its own attempt, so an outlet
+	// that reports the event later still gets the event its search.
+	corroborationPurposeLead = "lead"
+)
+
+// corroborationPurpose is why view would be searched.
+func corroborationPurpose(view eventShadowView) string {
+	if len(view.Origins) == 0 {
+		return corroborationPurposeLead
+	}
+	return corroborationPurposeCorroborate
 }
 
-func matchingAttempt(attempts []CorroborationAttempt, lineage, eventID string, searchLineages []string) (CorroborationAttempt, bool) {
+func corroborationAttemptID(purpose, lineage string) string {
+	return "attempt:" + captureRouterHash(purpose, lineage)
+}
+
+func matchingAttempt(attempts []CorroborationAttempt, purpose, lineage, eventID string, searchLineages []string) (CorroborationAttempt, bool) {
 	lineageSet := map[string]bool{}
 	for _, l := range searchLineages {
 		lineageSet[strings.TrimSpace(l)] = true
@@ -230,7 +259,7 @@ func matchingAttempt(attempts []CorroborationAttempt, lineage, eventID string, s
 	var found CorroborationAttempt
 	ok := false
 	for _, a := range attempts {
-		if a.Purpose != "" && a.Purpose != "corroborate" {
+		if firstNonEmpty(a.Purpose, corroborationPurposeCorroborate) != purpose {
 			continue
 		}
 		match := a.Lineage == lineage || (strings.TrimSpace(eventID) != "" && a.EventID == strings.TrimSpace(eventID)) ||
@@ -426,24 +455,30 @@ func (rt *Runtime) evaluateCaptureRouteWithDispositions(ctx context.Context, own
 		}
 		return d, nil
 	}
-	hasScheduled := false
+	// hasScheduled: a scheduled source's own counted report. hasLead: a
+	// scheduled capture that counts as no outlet (a social post, a link page).
+	hasScheduled, hasLead := false, false
 	for _, m := range view.Members {
-		if _, origin := eventMembershipCountedOrigin(m); origin == "" {
+		if m.Tentative || m.Research {
 			continue
 		}
-		if !m.Research {
+		if _, origin := eventMembershipCountedOrigin(m); origin == "" {
+			hasLead = true
+		} else {
 			hasScheduled = true
-			break
 		}
 	}
 	total := len(view.Origins)
-	if total >= store.EventMinOrigins && lawL9Corroborated(view.Publishers, view.Origins) && hasScheduled {
+	// A lead counts as no origin (Law L9). It opens a story only when its own
+	// search found the independent outlets the law asks for.
+	if total >= store.EventMinOrigins && lawL9Corroborated(view.Publishers, view.Origins) &&
+		(hasScheduled || hasLead && len(view.SearchLineages) > 0) {
 		d.Action = captureRouteOpen
 		return d, nil
 	}
-	// Single-origin (or research-only) event: park unless a promising
-	// single-source scheduled event may search once.
-	if total != 1 || !hasScheduled {
+	// One counted report, or a lead with none, may search once; the rest
+	// (research only, or outlets that are not independent) parks.
+	if !(total == 1 && hasScheduled || total == 0 && hasLead) {
 		d.Action = captureRoutePark
 		d.Reason = "not_promising"
 		return d, nil
@@ -453,16 +488,16 @@ func (rt *Runtime) evaluateCaptureRouteWithDispositions(ctx context.Context, own
 		d.Reason = "search_lineage_loop_proof"
 		return d, nil
 	}
-	lineage := eventLineageKey(view)
+	lineage, purpose := eventLineageKey(view), corroborationPurpose(view)
 	// An async corroboration search already in flight for this event/lineage
 	// must not be dispatched again or marked indeterminate while it runs; the
 	// worker completion wakes this deferred view once it is settled.
-	if rt.corroborationSearchActive(ownerID, computerID, corroborationAttemptID(lineage)) {
+	if rt.corroborationSearchActive(ownerID, computerID, corroborationAttemptID(purpose, lineage)) {
 		d.Action = captureRouteWaitSearch
 		d.Reason = "corroboration_search_in_flight"
 		return d, nil
 	}
-	if attempt, exists := matchingAttempt(attempts, lineage, view.EventID, view.SearchLineages); exists {
+	if attempt, exists := matchingAttempt(attempts, purpose, lineage, view.EventID, view.SearchLineages); exists {
 		if attempt.State == types.CorroborationStateClaimed {
 			// Law L6: a claim with no receipt is indeterminate; never blindly
 			// re-dispatch it. Mark it once so the tape carries the verdict.
@@ -480,13 +515,19 @@ func (rt *Runtime) evaluateCaptureRouteWithDispositions(ctx context.Context, own
 		d.Reason = "search_unavailable_fail_closed"
 		return d, nil
 	}
+	if purpose == corroborationPurposeLead {
+		// Leads miss far more often than outlets' reports, so their record is
+		// kept apart: neither may close the other's search.
+		d.Posteriors.Ps = leadSearchPosterior(counts)
+		d.ExpectedUplift = d.Posteriors.Ps*d.Posteriors.Pm*d.Posteriors.Pp - corroborationSearchCost
+	}
 	if d.ExpectedUplift <= 0 {
 		d.Action = captureRoutePark
 		d.Reason = "expected_uplift_not_positive"
 		return d, nil
 	}
 	// A promising single-source event with positive expected uplift searches.
-	attemptID := corroborationAttemptID(lineage)
+	attemptID := corroborationAttemptID(purpose, lineage)
 	d.SearchLineageID = "search:" + attemptID
 	d.Action = captureRouteSearch1Source
 	d.DecisionID = "route:" + captureRouterHash(view.EventID, captureRouteSearch1Source, strings.Join(view.SearchLineages, ","), strings.Join(sortedMemberIDs(view.Members), ","))
@@ -1978,11 +2019,11 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 	lineage := eventLineageKey(view)
 	attemptID := strings.TrimPrefix(d.SearchLineageID, "search:")
 	if attemptID == "" {
-		attemptID = corroborationAttemptID(lineage)
+		attemptID = corroborationAttemptID(corroborationPurpose(view), lineage)
 	}
 	searchLineageID := "search:" + attemptID
 	claim := CorroborationAttempt{
-		AttemptID: attemptID, EventID: view.EventID, Lineage: lineage, Purpose: "corroborate",
+		AttemptID: attemptID, EventID: view.EventID, Lineage: lineage, Purpose: corroborationPurpose(view),
 		State: types.CorroborationStateClaimed, SearchLineageID: searchLineageID,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}
@@ -2003,7 +2044,7 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 	existingOrigins, existingPublishers := viewOriginSets(view)
 	captureIDs, fetchedOrigins, queryUsed, captured, derr := rt.dispatchCorroborationSearch(ioCtx, ownerID, computerID, searchLineageID, query, rt.corroborationSubjectOf(ioCtx, view, query, metaCache), existingOrigins, existingPublishers)
 	if len(captured) > 0 {
-		rt.enqueueEventCaptures(ctx, ownerID, computerID, sourcegraph.ReadSourceID, captured, true)
+		rt.enqueueEventCapturesFor(ctx, ownerID, computerID, sourcegraph.ReadSourceID, view.EventID, captured, true)
 	}
 	receipt := claim
 	receipt.State = types.CorroborationStateCompleted
@@ -2017,7 +2058,7 @@ func (rt *Runtime) performCorroborationSearch(ctx context.Context, ownerID, comp
 		log.Printf("capture router: search receipt %s: %v", attemptID, aerr)
 	}
 	out := LearningOutcome{
-		Verdict: captureRouteSearch1Source, Success: derr == nil && len(fetchedOrigins) > 0,
+		Verdict: captureRouteSearch1Source, Success: derr == nil && corroborationSearchSatisfied(view, fetchedOrigins),
 		SearchDiscovered: true, ResultCaptureIDs: append([]string(nil), captureIDs...),
 		Summary: fmt.Sprintf("one host corroboration search query=%q new_origins=%d captures=%d", queryUsed, len(fetchedOrigins), len(captureIDs)),
 	}
@@ -2120,8 +2161,22 @@ func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, com
 		}
 	}
 	candidates = rt.pickCorroborationResults(searchCtx, subject, searchLineageID, candidates)
+	// A story needs EventMinOrigins outlets. When the results cannot supply
+	// the missing ones, no page is read: a lone page could not open it.
+	need := max(1, store.EventMinOrigins-len(existingOrigins))
+	offered := map[string]bool{}
+	for _, r := range candidates {
+		offered[strictPublisherKey(r.URL, "")] = true
+	}
+	if len(offered) < need {
+		candidates = nil
+	}
 	fetchedPublishers := map[string]bool{}
 	for _, r := range candidates {
+		// A second page from an outlet already read cannot count.
+		if fetchedPublishers[strictPublisherKey(r.URL, "")] {
+			continue
+		}
 		if searchCtx.Err() != nil {
 			if len(fetchedOrigins) > 0 {
 				break
@@ -2172,13 +2227,11 @@ func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, com
 			title = r.Title
 		}
 		prov := captureProvenanceForRecord(pageURL, "", title, summary)
-		newlyFound := false
 		if prov.Publisher != "" && prov.Origin != "" &&
 			!existingPublishers[prov.Publisher] && !fetchedPublishers[prov.Publisher] &&
 			!existingOrigins[prov.Origin] && !fetchedOrigins[prov.Origin] {
 			fetchedOrigins[prov.Origin] = true
 			fetchedPublishers[prov.Publisher] = true
-			newlyFound = true
 		}
 		// The search-discovered capture is enqueued by the caller after any
 		// generation revalidation, never while routerGuard is held and never
@@ -2187,7 +2240,7 @@ func (rt *Runtime) dispatchCorroborationSearch(ctx context.Context, ownerID, com
 			CaptureID: id, Title: title, URL: pageURL,
 			Summary: summary, Metadata: map[string]string{"search_lineage_id": searchLineageID, "search_discovered": "true"},
 		})
-		if newlyFound {
+		if len(fetchedOrigins) >= need {
 			// Objective achieved: stop reading further search results/pages.
 			break
 		}

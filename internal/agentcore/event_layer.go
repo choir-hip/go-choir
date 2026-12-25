@@ -157,6 +157,8 @@ type eventInput struct {
 	// matchedStoryDoc is the held story Jev matched this capture to, set only
 	// between the answer and the membership write.
 	matchedStoryDoc string
+	// AskedBy is the event a corroboration search read this page for.
+	AskedBy string
 }
 
 // eventResolveReport is what one resolution did.
@@ -1300,6 +1302,9 @@ func mergeEventInput(a, b eventInput) eventInput {
 	if strings.TrimSpace(a.SourceDocID) == "" {
 		a.SourceDocID = b.SourceDocID
 	}
+	if a.AskedBy == "" {
+		a.AskedBy = b.AskedBy
+	}
 	if a.At.IsZero() {
 		a.At = b.At
 	}
@@ -1362,6 +1367,13 @@ func eventShortlistFor(idx *eventIndex, vec *eventVectors, chunk []eventInput, n
 	for j, in := range chunk {
 		id := strings.TrimSpace(in.Item.CaptureID)
 		picked := map[*eventView]bool{}
+		// The event a search read this page for comes first. The page has no
+		// vector yet, and by the time its search ends newer events can fill the
+		// recent slot, so nothing else offers the one event it most likely is.
+		if v := idx.events[in.AskedBy]; v != nil && !offered[v] {
+			picked[v] = true
+			c.own[j] = append(c.own[j], v)
+		}
 		for _, nid := range vec.nearOf(id) {
 			if len(c.own[j]) >= eventShortlistVector {
 				break
@@ -1772,7 +1784,7 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, gua
 			}
 			first := universe[openIdx]
 			ev := store.WorldEvent{OwnerID: ownerID, ComputerID: computerID, EventID: eventID(computerID, first.Item.CaptureID),
-				Headline: strings.TrimSpace(first.Item.Title), OpenedBy: first.Item.CaptureID, OpenedOutlet: wmCapturePublisherKey(first.Item.URL, ""), FirstSeen: first.At}
+				Headline: eventHeadlineOf(first.Item), OpenedBy: first.Item.CaptureID, OpenedOutlet: wmCapturePublisherKey(first.Item.URL, ""), FirstSeen: first.At}
 			// A later development links to the earlier event; the
 			// strongest answer in the component names it.
 			best := -1.0
@@ -1827,6 +1839,13 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, gua
 			}
 		}
 	}
+}
+
+// eventHeadlineOf names an event by its opening capture's title. A post has
+// none, and an event with a blank headline can be matched by nothing, so the
+// post's opening words name it, as they do in its search.
+func eventHeadlineOf(item sourcegraph.CapturedItem) string {
+	return firstNonEmpty(strings.TrimSpace(item.Title), corroborationLeadQuery(item.Summary))
 }
 
 // writeMembership writes one capture's membership. ok is false when the
@@ -2098,7 +2117,7 @@ func eventQuestion(chunk []eventInput, cands *eventCandidates, summaryRunes int,
 		entry := map[string]any{"headline": intakeClip(v.ev.Headline, 200), "last_seen": v.last.UTC().Format(time.RFC3339)}
 		var recent []string
 		for _, t := range lastN(v.titles, eventRecentTitles) {
-			if t != v.ev.Headline {
+			if t != "" && t != v.ev.Headline {
 				recent = append(recent, intakeClip(t, 160))
 			}
 		}
@@ -2313,6 +2332,12 @@ func researchSourceDocID(ctx context.Context) string {
 // schedule made (research false) or a research desk's read or poll made
 // (research true: the flush's journal line counts them apart).
 func (rt *Runtime) enqueueEventCaptures(ctx context.Context, ownerID, computerID, sourceID string, captured []sourcegraph.CapturedItem, research bool) bool {
+	return rt.enqueueEventCapturesFor(ctx, ownerID, computerID, sourceID, "", captured, research)
+}
+
+// enqueueEventCapturesFor is enqueueEventCaptures for pages a search read for
+// the event askedBy: its question always offers that event. Jev still decides.
+func (rt *Runtime) enqueueEventCapturesFor(ctx context.Context, ownerID, computerID, sourceID, askedBy string, captured []sourcegraph.CapturedItem, research bool) bool {
 	if rt == nil || len(captured) == 0 {
 		return false
 	}
@@ -2326,7 +2351,7 @@ func (rt *Runtime) enqueueEventCaptures(ctx context.Context, ownerID, computerID
 		if strings.TrimSpace(c.CaptureID) == "" {
 			continue
 		}
-		inputs = append(inputs, eventInput{Item: c, SourceID: sourceID, At: now, Research: research, SourceDocID: sourceDocID})
+		inputs = append(inputs, eventInput{Item: c, SourceID: sourceID, At: now, Research: research, SourceDocID: sourceDocID, AskedBy: strings.TrimSpace(askedBy)})
 	}
 	return rt.enqueueEventInputs(ownerID, computerID, inputs)
 }
@@ -2423,6 +2448,20 @@ func (rt *Runtime) armRouteContinuationLocked(ownerID, computerID string, q *eve
 	})
 }
 
+// leaveRoutingToFlush asks the flush in flight, if there is one, for one more
+// round with its routing pass, and reports whether it will make it. The drain
+// reads routeDue under the same lock before it ends, so the ask is never lost.
+func (rt *Runtime) leaveRoutingToFlush(ownerID, computerID string) bool {
+	rt.events.mu.Lock()
+	defer rt.events.mu.Unlock()
+	q := rt.events.queues[eventKey(ownerID, computerID)]
+	if rt.events.stopped || q == nil || !q.inFlight {
+		return false
+	}
+	q.routeDue = true
+	return true
+}
+
 // drainEventQueue resolves the queue until it is empty or the runtime
 // stops.
 func (rt *Runtime) drainEventQueue(layerCtx context.Context, ownerID, computerID string, q *eventQueue) {
@@ -2437,7 +2476,7 @@ func (rt *Runtime) drainEventQueue(layerCtx context.Context, ownerID, computerID
 			rt.events.mu.Unlock()
 			return
 		}
-		items := q.items
+		items, routing := q.items, q.routeDue
 		q.items = nil
 		q.routeDue = false
 		rt.events.mu.Unlock()
@@ -2448,6 +2487,8 @@ func (rt *Runtime) drainEventQueue(layerCtx context.Context, ownerID, computerID
 		if err != nil {
 			log.Printf("event layer: %d captures unresolved (whole flush failed, requeued with backoff): %v", len(items), err)
 			rt.requeueEventRetries(ownerID, computerID, q, items)
+			// The pass ended before it routed: a later one makes the round.
+			deferred = deferred || routing
 			continue
 		}
 		deferred = report.Deferred > 0

@@ -128,3 +128,41 @@ its 1,000/day cap instead of honoring `x_ratelimit_reset`.
   deployed on staging.
 - Paper restarts from guest-affecting deploys reset boot funnel counters;
   evaluate active-hour rates via `scripts/status-paper-throughput`.
+
+## Second reading: found pages do not reach the event that asked (Wave T1 live)
+
+The first boot with Wave T1 (`f009643a5`, 23:44Z), after 45 feeds started at
+23:47Z. Console of the live Paper, 23:47Z to 00:05Z:
+
+- The pick works: 515 searches judged, 357 had at least one result about the
+  same event (69%); no Jev failure.
+- The found pages were then filed as new events. The flush of 00:02:46Z took 62
+  found pages: 2 joined, **60 minted**. It logged `missing_unembedded=61`: a page
+  just read has no vector, so its question offers only the 30 newest events, and
+  the 545 events of the burst had pushed the asking event out of that slot. The
+  page's search knows which event it was for, and that was not passed on.
+- The same flush waited: `jev_ms=413567` for three Jev calls the gateway timed at
+  under 0.6 s each. The rest was the wait for the router guard. Each finished
+  search started another routing pass (20 to 60 s, up to 48 new searches) ahead
+  of it, while 736 captures queued behind.
+- 944 of about 1,470 events in the ten hours to 22:17Z were led by a post on
+  Bluesky or Mastodon and parked with no search. Found later in review of the
+  code: an event of an untitled post is stored with a blank headline, so no page
+  could be matched to it.
+
+A store write costs three round trips to corpusd under one lock (about 6 writes a
+second at full load; about a tenth of that in normal hours). It lengthens a burst
+and is not the limit in normal hours. Not changed here.
+
+## Fix (Wave T3)
+
+- A page a search read carries the event that asked (`eventInput.AskedBy`), and
+  its question always offers that event. Jev still decides whether it joins.
+- A completion leaves routing to the flush in flight, which routes the waiting
+  events itself, so found pages are filed before new searches start.
+- A post may lead one search, which must find two independent outlets. The post
+  counts as no outlet (Law L9 is unchanged) and research reads alone still open
+  nothing. A lead's claim and its learned success rate are kept apart from those
+  of outlets' reports. When the results name fewer outlets than the story needs,
+  no page is read.
+- An untitled post's opening words are its event's headline.

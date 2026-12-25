@@ -123,7 +123,8 @@ not released [6][CH].
    its own lane. `choir.Delegate` refuses intake and no queued intake task
    starts (`c7eacfe5f`); the live sweep closed all 1,508 retired intake tasks,
    and WM11 deleted the legacy routers. The one search for a second source
-   runs on 4 workers off the router guard (`9d6372feb`). On `09668398b`, 79
+   runs on 12 workers off the router guard (`9d6372feb`, `f009643a5`); an
+   event led only by social posts gets one search that must find two outlets. On `09668398b`, 79
    minutes of serving gave 454 captures, 323 events routed, 40 of 40 searches
    finding a source and 22 distinct stories published (16.7 an hour). Check
    completed flushes as well as guest health

@@ -518,11 +518,11 @@ func (rt *Runtime) scheduleCorroborationSearchLocked(ctx context.Context, ownerI
 	lineage := eventLineageKey(view)
 	attemptID := strings.TrimPrefix(strings.TrimSpace(decision.SearchLineageID), "search:")
 	if attemptID == "" {
-		attemptID = corroborationAttemptID(lineage)
+		attemptID = corroborationAttemptID(corroborationPurpose(view), lineage)
 	}
 	searchLineageID := "search:" + attemptID
 	claim := CorroborationAttempt{
-		AttemptID: attemptID, EventID: view.EventID, Lineage: lineage, Purpose: "corroborate",
+		AttemptID: attemptID, EventID: view.EventID, Lineage: lineage, Purpose: corroborationPurpose(view),
 		State: types.CorroborationStateClaimed, SearchLineageID: searchLineageID,
 		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}
@@ -598,7 +598,7 @@ func (rt *Runtime) runCorroborationSearchJob(poolCtx context.Context, job *corro
 
 	outcome := LearningOutcome{
 		Verdict:          captureRouteSearch1Source,
-		Success:          derr == nil && len(fetchedOrigins) > 0,
+		Success:          derr == nil && corroborationSearchSatisfied(job.view, fetchedOrigins),
 		SearchDiscovered: true,
 		ResultCaptureIDs: append([]string(nil), captureIDs...),
 		Summary:          fmt.Sprintf("one host corroboration search query=%q new_origins=%d captures=%d", queryUsed, len(fetchedOrigins), len(captureIDs)),
@@ -653,7 +653,10 @@ func (rt *Runtime) drainCorroborationCompletions(poolCtx context.Context, ownerI
 		// waiting a full eventFlushInterval.
 		rt.flushEventQueue(ownerID, computerID)
 	}
-	if rt.hasCaptureRouteRetries(ownerID, computerID) {
+	// A flush holds the pages searches found, and a story opens only when it
+	// commits. A pass started here would take the guard before it and dispatch
+	// more searches, so the flush routes the waiting events itself.
+	if rt.hasCaptureRouteRetries(ownerID, computerID) && !rt.leaveRoutingToFlush(ownerID, computerID) {
 		rt.routeTouchedEvents(poolCtx, ownerID, computerID, nil)
 	}
 }
@@ -774,7 +777,7 @@ func (rt *Runtime) finishCorroborationSearch(c *corroborationCompletion) (done, 
 	terminal := viewErr == nil && exists && rt.routerEventDispositionTerminal(writeCtx, ownerID, computerID, currentView)
 	acceptCaptures := viewErr == nil && exists && !terminal && (sameGeneration || len(currentView.Origins) <= 1)
 	if acceptCaptures && !stopping {
-		if rt.enqueueEventCaptures(writeCtx, ownerID, computerID, sourcegraph.ReadSourceID, captured, true) {
+		if rt.enqueueEventCapturesFor(writeCtx, ownerID, computerID, sourcegraph.ReadSourceID, job.eventID, captured, true) {
 			ingested = true
 		}
 	}

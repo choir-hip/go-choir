@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -345,7 +346,11 @@ func TestCorroborationCompletionBetweenChunksNeverRoutesAnObsoleteGeneration(t *
 		"Second harbor report": {target: "First harbor report", p: 0.96},
 	}}
 	rt, owner, computer, client := convoyRuntime(t, judge)
-	// The other event's search is the completion that drains the retries.
+	// The other event's search is the completion that drains the retries. It
+	// finds no page: with one, a flush would be in flight and would route them.
+	rt.researchDeps.HTTP = &http.Client{Transport: routerRoundTrip(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("page fetch refused")
+	})}
 	if _, err := rt.resolveEvents(ctx, owner, computer, singles(1)); err != nil {
 		t.Fatal(err)
 	}

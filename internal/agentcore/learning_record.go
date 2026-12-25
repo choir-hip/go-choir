@@ -66,8 +66,12 @@ type routerPosteriorCounts struct {
 	SearchOK int
 	SearchN  int
 	Dup      int
-	P0Trials int
-	P0OK     int
+	// LeadSearchN and LeadSearchOK are the searches of events no counted
+	// outlet had reported.
+	LeadSearchN  int
+	LeadSearchOK int
+	P0Trials     int
+	P0OK         int
 }
 
 type routerLearningFold struct {
@@ -203,6 +207,13 @@ func (f *routerLearningFold) applyOutcome(rec LearningRecord) {
 			if f.pending[subject] {
 				delete(f.pending, subject)
 			}
+		}
+		if rec.OriginRank == 0 {
+			f.counts.LeadSearchN++
+			if out.Success {
+				f.counts.LeadSearchOK++
+			}
+			return
 		}
 		f.counts.SearchN++
 		if out.Success && out.NewOrigins > 0 && out.SearchDiscoveredOrigins > 0 {

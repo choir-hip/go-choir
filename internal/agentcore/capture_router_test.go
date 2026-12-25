@@ -427,7 +427,7 @@ func TestCaptureRouterCrashAfterClaimMarksIndeterminateAndDoesNotRedispatch(t *t
 	}
 	eventID := eventOf(t, rt, owner, computer, "c1")
 	lineage := "event:" + eventID
-	attemptID := corroborationAttemptID(lineage)
+	attemptID := corroborationAttemptID(corroborationPurposeCorroborate, lineage)
 	if err := rt.appendCorroborationAttempt(ctx, owner, computer, CorroborationAttempt{
 		AttemptID: attemptID, EventID: eventID, Lineage: lineage, Purpose: "corroborate",
 		State: types.CorroborationStateClaimed, SearchLineageID: "search:" + attemptID,

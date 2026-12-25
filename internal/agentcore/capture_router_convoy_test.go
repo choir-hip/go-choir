@@ -463,8 +463,10 @@ func TestOriginParityFromSearchThroughPublishGate(t *testing.T) {
 			}
 			firstID := written.CaptureIDs[0]
 
-			// Search.
-			_, origins, _, captured, err := rt.dispatchCorroborationSearch(ctx, owner, computer, "search:parity", "quake", corroborationSubject{Headline: "quake"}, map[string]bool{}, map[string]bool{})
+			// Search, for an event one other outlet reported: with none, it
+			// would need two outlets and read no lone page.
+			reported := map[string]bool{"example-daily.com": true}
+			_, origins, _, captured, err := rt.dispatchCorroborationSearch(ctx, owner, computer, "search:parity", "quake", corroborationSubject{Headline: "quake"}, reported, reported)
 			if err != nil || len(captured) != 1 {
 				t.Fatalf("captured = %+v, %v", captured, err)
 			}
