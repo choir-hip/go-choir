@@ -720,9 +720,10 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 	// stories, and again between the steps below. What a step cannot embed now
 	// is in the gap the pass derives.
 	served := 0
+	servedSkipped := map[string]bool{}
 	var refusedStories, refusedCaptures int64
 	serve := func() error {
-		n, skipped, nref, err := s.serveNamedCaptures(ctx)
+		n, skipped, nref, err := s.serveNamedCaptures(ctx, servedSkipped)
 		served += n + nref
 		res.Served = served
 		res.Captures += n
@@ -910,8 +911,22 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 				}
 				capHave += int64(all - len(rows))
 			}
+			if len(servedSkipped) > 0 && len(rows) > 0 {
+				var kept []captureGapRow
+				for _, r := range rows {
+					if servedSkipped[r.ID] {
+						capWant--
+						continue
+					}
+					kept = append(kept, r)
+				}
+				rows = kept
+			}
 			batchAt := time.Now()
-			n, skipped, nref, err := s.embedCaptureBatch(ctx, rows)
+			var n, skipped, nref int
+			if len(rows) > 0 {
+				n, skipped, nref, err = s.embedCaptureBatch(ctx, rows, nil)
+			}
 			res.Captures += n
 			res.Skipped += skipped
 			res.Refused += nref
@@ -1045,8 +1060,15 @@ func (s *Store) writeStoryVersionVectors(ctx context.Context, storyID, versionID
 }
 
 // embedCaptureBatch embeds the captures of rows that may have a vector and
-// writes them. skipped counts the ones that may not or could not.
-func (s *Service) embedCaptureBatch(ctx context.Context, rows []captureGapRow) (written, skipped, refused int, err error) {
+// writes them. skipped counts the ones that may not or could not; when
+// skippedOut is non-nil, their capture ids are recorded in it.
+func (s *Service) embedCaptureBatch(ctx context.Context, rows []captureGapRow, skippedOut map[string]bool) (written, skipped, refused int, err error) {
+	markSkipped := func(id string) {
+		skipped++
+		if skippedOut != nil {
+			skippedOut[id] = true
+		}
+	}
 	ids := make([]string, len(rows))
 	for i, r := range rows {
 		ids[i] = r.ID
@@ -1080,7 +1102,7 @@ func (s *Service) embedCaptureBatch(ctx context.Context, rows []captureGapRow) (
 	for _, r := range rows {
 		obj, ok := objs[r.ID]
 		if !ok || !okSQL[r.ID] {
-			skipped++
+			markSkipped(r.ID)
 			continue
 		}
 		title, hash, ok := captureVectorSource(obj)
@@ -1088,13 +1110,13 @@ func (s *Service) embedCaptureBatch(ctx context.Context, rows []captureGapRow) (
 			// The predicate keeps it and the Go reader cannot read its metadata:
 			// unreadable is not an identified refusal, so it is skipped and read
 			// again next pass.
-			skipped++
+			markSkipped(r.ID)
 			log.Printf("corpusd vectors capture=%s skipped: its metadata cannot be read now", r.ID)
 			continue
 		}
 		lead, err := captureLeadPassage(s.captureBodies, hash)
 		if err != nil {
-			skipped++
+			markSkipped(r.ID)
 			log.Printf("corpusd vectors capture=%s skipped: read text: %v", r.ID, err)
 			continue
 		}
@@ -1125,7 +1147,7 @@ func (s *Service) embedCaptureBatch(ctx context.Context, rows []captureGapRow) (
 		if ferr, bad := failed[i]; bad {
 			// Left out of this pass, tried again next: one line per capture per
 			// pass, and passes that do no other work are 5 minutes apart.
-			skipped++
+			markSkipped(it.obj.CanonicalID)
 			log.Printf("corpusd vectors capture=%s could not be embedded now (tried again next pass): %v", it.obj.CanonicalID, ferr)
 			continue
 		}
@@ -1472,11 +1494,11 @@ func (s *Store) sweepVectors(ctx context.Context, sweepStories bool) (n int, err
 // errEmbedderDown; the caller leaves the retry to the full pass and its
 // back-off.
 func (s *Service) runCaptureIDStep(ctx context.Context) (embedded int, err error) {
-	embedded, _, _, err = s.runCaptureIDs(ctx)
+	embedded, _, _, err = s.runCaptureIDs(ctx, nil)
 	return embedded, err
 }
 
-func (s *Service) runCaptureIDs(ctx context.Context) (embedded, skipped, refused int, err error) {
+func (s *Service) runCaptureIDs(ctx context.Context, skippedOut map[string]bool) (embedded, skipped, refused int, err error) {
 	defer func() {
 		if err != nil && ctx.Err() == nil {
 			log.Printf("corpusd vectors ids step err=%v (the full pass takes the retry)", err)
@@ -1504,7 +1526,7 @@ func (s *Service) runCaptureIDs(ctx context.Context) (embedded, skipped, refused
 		if err := ctx.Err(); err != nil {
 			return embedded, skipped, refused, err
 		}
-		n, sk, nref, err := s.embedCaptureBatch(ctx, rows[start:min(start+vectorBatch, len(rows))])
+		n, sk, nref, err := s.embedCaptureBatch(ctx, rows[start:min(start+vectorBatch, len(rows))], skippedOut)
 		embedded += n
 		skipped += sk
 		refused += nref
@@ -1524,14 +1546,14 @@ func (s *Service) runCaptureIDs(ctx context.Context) (embedded, skipped, refused
 // must end the pass: a cancelled context, or an embedder that is down.
 // One look takes the whole set, so under a burst the pass advances a story, or a
 // batch of the backlog, between looks: slower, never stopped.
-func (s *Service) serveNamedCaptures(ctx context.Context) (embedded, skipped, refused int, err error) {
+func (s *Service) serveNamedCaptures(ctx context.Context, skippedOut map[string]bool) (embedded, skipped, refused int, err error) {
 	if err := ctx.Err(); err != nil {
 		return 0, 0, 0, err
 	}
 	if s.store.pendingCaptureCount() == 0 {
 		return 0, 0, 0, nil
 	}
-	embedded, skipped, refused, err = s.runCaptureIDs(ctx)
+	embedded, skipped, refused, err = s.runCaptureIDs(ctx, skippedOut)
 	if ctx.Err() != nil || errors.Is(err, errEmbedderDown) {
 		return embedded, skipped, refused, err
 	}
@@ -1624,7 +1646,7 @@ func (s *Service) StartVectorWorker(ctx context.Context) {
 					// A pass that worked is followed at once by another, which
 					// sweeps and counts first; what was just written goes before
 					// it. An embedder that fails here is the pass's to find.
-					_, _, _, _ = s.serveNamedCaptures(ctx)
+					_, _, _, _ = s.serveNamedCaptures(ctx, nil)
 				}
 				res, err := s.runVectorPass(ctx, checkEvery, idle)
 				if ctx.Err() != nil {

@@ -400,3 +400,51 @@ func TestANamedCaptureThatCannotBeEmbeddedIsCountedSkipped(t *testing.T) { // 12
 		t.Fatalf("%+v (%v), want one skipped", res, err)
 	}
 }
+
+func TestACaptureSkippedByServeIsNotRetriedInTheSamePass(t *testing.T) { // 13
+	f := newVecFixture(t)
+	base := time.Now().UTC().Add(-2 * time.Hour)
+	good := f.capture(t, "o1", "c1", "good", "Good", "good capture text", base, false).CanonicalID
+	if err := f.store.ensureVectorTables(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// Only bad is named; good must be picked up by the gap walk while bad is
+	// tried once by serve() and skipped for the rest of this pass.
+	f.store.takePendingCaptures()
+	bad := f.capture(t, "o1", "c1", "bad", "BADONE", "bad capture text", base.Add(time.Minute), false).CanonicalID
+	r := &refusing{inner: f.emb, net: func(in string) bool { return strings.Contains(in, "BADONE") }}
+	w := &writingEmbedder{inner: r, write: func() {}}
+	f.store.SetEmbedder(w)
+	logs := fullTextLog(t)
+	res, err := f.svc.RunVectorPass(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Captures != 1 || res.Skipped != 1 || f.count(t, "vec_captures") != 1 {
+		t.Fatalf("pass 0: %+v vec_captures=%d, want 1 embedded and 1 skipped", res, f.count(t, "vec_captures"))
+	}
+	// embedInputs tries the batch once and then each item once inside the single
+	// serve() call (2 total); a retry in the gap walk would ask 4 times.
+	if badCalls := len(w.places("BADONE")); badCalls != 2 {
+		t.Fatalf("BADONE asked %d times in one pass, want 2 (1 batch + 1 singleton in serve(); good=%s bad=%s)", badCalls, good, bad)
+	}
+	line := "capture=" + bad + " could not be embedded now"
+	if got := strings.Count(logs.String(), line); got != 1 {
+		t.Fatalf("skip log count %d, want 1:\n%s", got, logs.String())
+	}
+	var last string
+	for _, l := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(l, "op=embed_gap shape=captures") {
+			last = l
+		}
+	}
+	if !strings.Contains(last, " have=1 want=1 remaining=0 ") {
+		t.Fatalf("last gap line %q, want have=1 want=1 remaining=0", last)
+	}
+	// Repaired on the next pass: the capture is tried again and embedded.
+	f.store.SetEmbedder(f.emb)
+	res2, err := f.svc.RunVectorPass(context.Background())
+	if err != nil || res2.Captures != 1 || res2.Skipped != 0 || f.count(t, "vec_captures") != 2 {
+		t.Fatalf("pass 1 after recovery: %+v vec_captures=%d err=%v", res2, f.count(t, "vec_captures"), err)
+	}
+}
