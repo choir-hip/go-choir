@@ -167,23 +167,42 @@ class DeckMediaEngine(
     private fun isCurrent() = !released && itemID.isNotEmpty() && item != null
 
     override suspend fun prepareSession(): Boolean {
-        if (playbackClaim != null && focusClaim != null) return true
-        releaseSession()
-        // The session wraps the deck's forwarding player, so a notification or headset command
-        // reaches the deck (our play/pause/next overrides) rather than ExoPlayer directly.
-        // `lost`: the service dropped every claim (Android refused the foreground service, or it was destroyed). Since upstream
-        // 3f1b2ba7a it no longer pauses the players itself; the deck holds its item and claims again on its retry.
-        var claimed: AutoCloseable? = null
-        val playback = PlaybackService.claim(app, sessionPlayer, artwork) { main.post { if (claimed != null && playbackClaim === claimed) playbackLost() } } ?: return false
-        claimed = playback
-        playbackClaim = playback
-        val focus = context.audioFocus.claim("playback", AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
-            pauseWhenDucked = true) { event -> main.post { focusChanged(event) } }
-        focusClaim = focus
-        if (focus == null) { releaseSession(); return false }
+        if (playbackClaim != null && focusClaim != null && !waitingForFocus) { telemetry("session-reuse"); return true }
+        // A live claim is never closed here: closing it ends the foreground service, and Android 14 refuses to start
+        // another from the background.
+        var made = false
+        if (playbackClaim == null) {
+            // The session wraps the deck's forwarding player, so a notification or headset command
+            // reaches the deck (our play/pause/next overrides) rather than ExoPlayer directly.
+            // `lost`: the service dropped every claim (Android refused the foreground service, or it was destroyed). Since upstream
+            // 3f1b2ba7a it no longer pauses the players itself; the deck holds its item and claims again on its retry.
+            var claimed: AutoCloseable? = null
+            val playback = PlaybackService.claim(app, sessionPlayer, artwork) { main.post { if (claimed != null && playbackClaim === claimed) playbackLost() } }
+            if (playback == null) { telemetry("session-refused service"); return false }
+            claimed = playback
+            playbackClaim = playback
+            made = true
+            telemetry("session-claim")
+        }
+        if (focusClaim == null || waitingForFocus) {
+            focusClaim?.release(); focusClaim = null; waitingForFocus = false
+            val focus = context.audioFocus.claim("playback", AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+                pauseWhenDucked = true) { event -> main.post { focusChanged(event) } }
+            focusClaim = focus
+            if (focus == null) {
+                telemetry("session-refused focus")
+                if (made) releaseSession()
+                return false
+            }
+        }
         return true
     }
+
+    override fun hasLiveSession(): Boolean = playbackClaim != null
+
+    /** Session events only: no titles, text or addresses. */
+    private fun telemetry(event: String) { android.util.Log.i("choir.deck", event) }
 
     private fun focusChanged(event: String) {
         when (event) {
@@ -214,11 +233,13 @@ class DeckMediaEngine(
     private fun playbackLost() {
         val playing = isCurrent() && !shouldPause
         shouldPause = true; expectedPause = true; expectedPauseAt = SystemClock.elapsedRealtime(); exo.pause()
+        telemetry("session-lost")
         releaseSession()
         if (playing) host?.onPausedOutsideDeck(generation, itemID)
     }
 
-    private fun releaseSession() {
+    override fun releaseSession() {
+        if (playbackClaim != null || focusClaim != null) telemetry("session-release")
         focusClaim?.release(); focusClaim = null; waitingForFocus = false
         playbackClaim?.close(); playbackClaim = null
     }
@@ -400,11 +421,12 @@ class DeckMediaEngine(
         }
         shouldPause = false; expectedPause = false; expectedPauseAt = 0; exo.play()
     }
-    override fun stop() {
+    override fun stop() { stopItem(); releaseSession() }
+    override fun stopItem() {
         start?.cancel(); start = null
-        shouldPause = true; expectedPause = true; generation += 1; itemID = ""; item = null; audioItem = null; speechChunks = emptyList(); itemDigest = ""; incompleteItem = null
+        shouldPause = true; expectedPause = true; expectedPauseAt = SystemClock.elapsedRealtime(); generation += 1; itemID = ""; item = null; audioItem = null; speechChunks = emptyList(); itemDigest = ""; incompleteItem = null
         utteranceWaiters.values.forEach { it.complete(false) }; utteranceWaiters.clear()
-        tts?.stop(); exo.stop(); exo.clearMediaItems(); releaseSession()
+        tts?.stop(); exo.playWhenReady = false; exo.stop(); exo.clearMediaItems()
         speechFiles.forEach { it.delete() }; speechFiles = emptyList(); speechDir.deleteRecursively()
         exo.setWakeMode(androidx.media3.common.C.WAKE_MODE_NONE)
     }

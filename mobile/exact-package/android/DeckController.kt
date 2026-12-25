@@ -14,6 +14,9 @@ class DeckController(
     private val scope: CoroutineScope,
     private val sessionReady: (suspend () -> Boolean)? = null,
     private val retryDelays: List<Long> = DeckRules.RETRY_DELAYS_MS,
+    private val isForeground: () -> Boolean = { true },
+    private val sessionGraceMs: Long = DeckRules.SESSION_GRACE_MS,
+    private val log: (String) -> Unit = {},
 ) : DeckEngineHost {
     private val mutex = Mutex()
     var current: DeckItem? = null
@@ -32,6 +35,7 @@ class DeckController(
     private var lastHeard = false
     private var attempts = 0
     private var retryCancel: (() -> Unit)? = null
+    private var sessionGraceCancel: (() -> Unit)? = null
     private var systemCause = ""
     private var systemMayResume = false
 
@@ -68,6 +72,7 @@ class DeckController(
             if (next.size < DeckRules.HELD_MAX) next += item
             held = next
             val playOn = current == null && why != DeckWhy.STOPPED
+            if (playOn) cancelGraceLocked()
             changed()
             playOn
         }
@@ -98,13 +103,14 @@ class DeckController(
         val had = mutex.withLock {
             if (current == null) false else { endLocked(DeckEnd.SKIPPED); true }
         }
-        if (had) engine.stop()
+        if (had) engine.stopItem()
         playOn()
     }
 
     private suspend fun stop() {
         mutex.withLock {
             if (current != null) endLocked(DeckEnd.STOPPED)
+            cancelGraceLocked()
             held = emptyList(); why = DeckWhy.STOPPED; changed()
         }
         engine.stop()
@@ -186,7 +192,7 @@ class DeckController(
             noteLocked("remote", command = "next")
             endLocked(DeckEnd.SKIPPED); changed(); true
         }
-        if (had) { engine.stop(); playOn() }
+        if (had) { engine.stopItem(); playOn() }
     }
 
     suspend fun remotePrevious() {
@@ -221,6 +227,7 @@ class DeckController(
     suspend fun wipe() {
         mutex.withLock {
             retryCancel?.invoke(); retryCancel = null; generation += 1
+            cancelGraceLocked()
             current = null; held = emptyList(); why = DeckWhy.EMPTY; sounded = false; silentRun = 0; lastHeard = false; attempts = 0
             systemCause = ""; systemMayResume = false
             journal.wipe(); changed()
@@ -229,7 +236,7 @@ class DeckController(
     }
 
     suspend fun release() {
-        mutex.withLock { retryCancel?.invoke(); retryCancel = null; generation += 1; current = null; held = emptyList(); why = DeckWhy.EMPTY; changed() }
+        mutex.withLock { retryCancel?.invoke(); retryCancel = null; cancelGraceLocked(); generation += 1; current = null; held = emptyList(); why = DeckWhy.EMPTY; changed() }
         engine.stop(); engine.release()
     }
 
@@ -279,7 +286,7 @@ class DeckController(
             endLocked(end, played = played, reason = reason)
             true
         }
-        if (finish) { engine.stop(); playOn() }
+        if (finish) { engine.stopItem(); playOn() }
     }
 
     private suspend fun holdFromEngine(generation: Long, itemID: String) {
@@ -318,13 +325,36 @@ class DeckController(
         return ok
     }
 
+    /** The activity is back: a held start is tried at once, with the retry delays begun again. */
+    suspend fun foregrounded() {
+        val (item, mine) = mutex.withLock {
+            val item = current
+            if (why != DeckWhy.HELD_SESSION || item == null) return
+            retryCancel?.invoke(); retryCancel = null; attempts = 0
+            item to generation
+        }
+        begin(item, mine)
+    }
+
+    /** Leaving the foreground only drops a retry that cannot succeed. It never touches playback or a live session. */
+    suspend fun backgrounded() {
+        mutex.withLock {
+            if (why != DeckWhy.HELD_SESSION || engine.hasLiveSession()) return@withLock
+            retryCancel?.invoke(); retryCancel = null
+            logLocked("session-retry-paused-bg")
+        }
+    }
+
     private fun holdLocked(item: DeckItem) {
         if (why != DeckWhy.HELD_SESSION) noteLocked("system", command = "session-held")
         why = DeckWhy.HELD_SESSION; attempts += 1; changed()
+        logLocked("session-held")
     }
 
     private fun scheduleRetry(item: DeckItem, mine: Long) {
-        retryCancel?.invoke()
+        retryCancel?.invoke(); retryCancel = null
+        // With no activity and no session, a start is refused every time: wait for the foreground.
+        if (!isForeground() && !engine.hasLiveSession()) { logLocked("session-held-bg-wait"); return }
         val delay = retryDelays[minOf(attempts - 1, retryDelays.lastIndex)]
         retryCancel = scheduler.schedule(delay) {
             retryCancel = null
@@ -332,36 +362,68 @@ class DeckController(
                 val retry = mutex.withLock {
                     if (mine != generation || current?.id != item.id || why != DeckWhy.HELD_SESSION) null else item
                 }
-                if (retry != null) begin(retry, mine)
+                if (retry == null) return@launch
+                if (!isForeground() && !engine.hasLiveSession()) { log("session-retry-paused-bg item=${retry.id}"); return@launch }
+                begin(retry, mine)
             }
         }
     }
 
     private suspend fun playOn() {
+        var release = false
         val next = mutex.withLock {
             if (current != null) return@withLock null
-            if (silentRun >= 2) { why = DeckWhy.STOPPED; changed(); return@withLock null }
+            if (silentRun >= 2) {
+                cancelGraceLocked(); why = DeckWhy.STOPPED; changed(); release = true
+                logLocked("session-end silent-run")
+                return@withLock null
+            }
             while (held.isNotEmpty()) {
                 val item = held.first(); held = held.drop(1)
                 if (item.requiresPreviousHeard && !lastHeard) { changed(); continue }
+                cancelGraceLocked()
                 changed()
                 return@withLock item
             }
-            if (why != DeckWhy.STOPPED) noteLocked("system", command = "held-dry")
+            cancelGraceLocked()
+            val stopped = why == DeckWhy.STOPPED
+            if (!stopped) { noteLocked("system", command = "held-dry"); logLocked("held-dry") }
             why = DeckWhy.EMPTY; changed()
+            if (stopped) release = true else scheduleGraceLocked()
             null
         }
+        if (release) engine.releaseSession()
         if (next != null) {
             val mine = mutex.withLock { startLocked(next) }
             begin(next, mine)
         }
     }
 
+    private fun scheduleGraceLocked() {
+        if (sessionGraceMs <= 0 || !engine.hasLiveSession()) return
+        sessionGraceCancel = scheduler.schedule(sessionGraceMs) {
+            sessionGraceCancel = null
+            scope.launch {
+                val dry = mutex.withLock { current == null && held.isEmpty() && why == DeckWhy.EMPTY }
+                if (dry) { engine.releaseSession(); log("session-grace-released") }
+            }
+        }
+    }
+
+    private fun cancelGraceLocked() { sessionGraceCancel?.invoke(); sessionGraceCancel = null }
+
+    /** One line for logcat: ids and states only, never titles, text or addresses. */
+    private fun logLocked(event: String) {
+        log("$event item=${current?.id ?: ""} kind=${current?.kind ?: ""} why=${why.wire} held=${held.size}")
+    }
+
     private fun startLocked(item: DeckItem): Long {
+        cancelGraceLocked()
         generation += 1
         current = item; sounded = false; why = DeckWhy.PLAYING; attempts = 0; systemCause = ""; systemMayResume = false
         journal.append("started", item.id, item.block, item.seconds)
         changed()
+        logLocked("started")
         return generation
     }
 
@@ -372,6 +434,7 @@ class DeckController(
         val actual = if (end == DeckEnd.FINISHED && !rendered) DeckEnd.FAILED else end
         val fixedReason = if (actual == DeckEnd.FAILED && reason.isEmpty()) "ended with no sound rendered" else reason
         journal.append("ended", item.id, p.block, p.seconds, p.final, rendered, actual.wire, reason = fixedReason)
+        log("ended item=${item.id} kind=${item.kind} end=${actual.wire} reason=$fixedReason held=${held.size}")
         current = null; sounded = false; attempts = 0; generation += 1
         retryCancel?.invoke(); retryCancel = null
         lastHeard = actual == DeckEnd.FINISHED && rendered

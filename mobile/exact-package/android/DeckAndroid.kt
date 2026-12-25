@@ -40,12 +40,24 @@ object DeckAndroid {
         val engine = DeckMediaEngine(context,
             remote = { command, seconds -> scope.launch { if (seconds == null) deck.remoteCommand(command) else deck.remoteSeek(seconds) } },
             focusRegained = { scope.launch { deck.systemMayResume() } })
-        deck = DeckController(DeckJournal(File(context.data, "deck-journal.json")), engine, scheduler, scope)
+        deck = DeckController(DeckJournal(File(context.data, "deck-journal.json")), engine, scheduler, scope,
+            isForeground = { context.foreground || context.visible },
+            log = { message -> android.util.Log.i("choir.deck", message) })
         return Controller(context).also { holder ->
             holder.deck = deck
             holder.published = deck.revision
             deck.onChange = holder::publish
         }
+    }
+
+    /** The activity came to the front or left it. Only the live deck of this context hears it; none is made for it. */
+    fun foregrounded(context: ExtensionContext) {
+        val holder = live ?: return
+        if (holder.context === context) scope.launch { holder.deck.foregrounded() }
+    }
+    fun backgrounded(context: ExtensionContext) {
+        val holder = live ?: return
+        if (holder.context === context) scope.launch { holder.deck.backgrounded() }
     }
 
     fun state(context: ExtensionContext): JSONObject = state(controller(context).snapshot())

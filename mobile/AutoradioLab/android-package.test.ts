@@ -1,6 +1,7 @@
 // Failure list (written before the Android package):
 //  P1 the interface generator drops the Android implementation export.
 //  P2 the Android implementation does not declare the package class and web-page view Exact binds.
+//  P8 an item boundary tears the media service down, a background refusal loops, or the deck says nothing in logcat (2026-12-25).
 //  P3 the package has no Kotlin source for the declared class, or the source accepts non-http(s) in-app pages.
 import { describe, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -89,6 +90,25 @@ describe('the Android Exact package', () => {
     expect(source).toContain('COMMAND_SEEK_TO_NEXT');
     expect(source).toContain('COMMAND_SEEK_TO_PREVIOUS');
     expect(source).not.toContain('stopForeground(STOP_FOREGROUND_REMOVE)');
+  });
+
+  test('P8 the session outlives items, waits out a short gap and follows the foreground', () => {
+    const read = (name: string) => readFileSync(join(PACKAGE, 'android', name), 'utf8');
+    const engine = read('DeckMediaEngine.kt');
+    expect(engine).toContain('override fun stopItem()');
+    expect(engine).toContain('override fun releaseSession()');
+    expect(engine).toContain('override fun hasLiveSession()');
+    expect(engine).toContain('"choir.deck"');
+    const controller = read('DeckController.kt');
+    expect(controller.match(/engine\.stopItem\(\)/g)?.length).toBe(3);
+    expect(controller).toContain('suspend fun foregrounded()');
+    expect(controller).toContain('suspend fun backgrounded()');
+    expect(read('DeckState.kt')).toContain('const val SESSION_GRACE_MS = 60_000L');
+    expect(read('DeckAndroid.kt')).toContain('"choir.deck"');
+    const module = read('AutoradioModule.kt');
+    expect(module).toContain('DeckAndroid.foregrounded(context)');
+    expect(module).toContain('DeckAndroid.backgrounded(context)');
+    expect(module).toContain('override fun resumed()');
   });
 
   test('P7 pinned Exact supplies the media service, focus and manifest assumptions', () => {

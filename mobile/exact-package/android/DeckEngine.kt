@@ -8,6 +8,11 @@ interface DeckEngine {
     fun pause()
     fun resume()
     fun stop()
+    /** Ends the item only: the audio session stays for the next one. */
+    fun stopItem() = stop()
+    /** Gives back the audio session (the foreground media service and audio focus). */
+    fun releaseSession() {}
+    fun hasLiveSession(): Boolean = false
     fun seekTo(seconds: Double)
     fun seekBy(seconds: Double)
     fun clearEnd()

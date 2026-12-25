@@ -101,8 +101,13 @@ class AutoradioModule(context: ExtensionContext) : ExactExtension(context) {
     /** A live source's last reader going does not own the process-wide audio session. */
     override fun release(name: String) { if (name == "deckState") Unit }
 
-    /** Activity visibility never pauses the media service. Focus and noisy-route events do. */
-    override fun foreground(shown: Boolean) = Unit
+    /** Activity visibility never pauses the media service. Focus and noisy-route events do.
+     *  Visibility only decides whether a held start is retried: Android refuses one from the background. */
+    override fun foreground(shown: Boolean) {
+        if (shown) DeckAndroid.foregrounded(context) else DeckAndroid.backgrounded(context)
+    }
+
+    override fun resumed() = DeckAndroid.foregrounded(context)
 
     override fun view(tag: String, session: String, id: String, context: Context, props: JSONObject, emit: (String, String) -> Unit): View {
         if (tag != "web-page") throw IllegalArgumentException("Autoradio serves no view $tag")

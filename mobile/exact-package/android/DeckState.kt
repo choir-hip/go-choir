@@ -73,6 +73,8 @@ object DeckRules {
     const val JOURNAL_MAX = 2000
     val RETRY_DELAYS_MS = listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L)
     const val PREVIOUS_RESTART_SECONDS = 3.0
+    /** How long a dry deck keeps its media session, so shared code can refill it while the app is in the background (Android 14 refuses a new foreground service from there). */
+    const val SESSION_GRACE_MS = 60_000L
 }
 
 /**

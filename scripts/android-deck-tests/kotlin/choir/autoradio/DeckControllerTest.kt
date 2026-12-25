@@ -217,9 +217,152 @@ class DeckControllerTest {
         assertTrue(deck.journal.lines.isEmpty()); assertNull(deck.current)
         assertTrue(engine.calls.contains("stop"))
     }
+
+    // Background playback (2026-12-25). Failure list, written before the code:
+    //  F1 an item boundary (end, one failure, skip, remote next) tears the session down, so Android refuses the next start.
+    //  F2 a brief held-dry gap tears it down, or a refill inside the grace does not cancel the release.
+    //  F3 an empty deck keeps the foreground service for ever.
+    //  F4 stop, wipe, release or two silent items leave a grace timer running or keep the session.
+    //  F5 a backgrounded refusal retries every 15s for ever, or the return to the foreground does not retry.
+    //  F6 going to the background leaves a doomed retry running, or touches live playback.
+    private class Rig(val engine: FakeEngine, val scheduler: FakeScheduler, val deck: DeckController, val logs: List<String>)
+
+    private fun rig(engine: FakeEngine = FakeEngine(), foreground: () -> Boolean = { true }): Rig {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        scopes += scope
+        val scheduler = FakeScheduler()
+        val logs = ArrayList<String>()
+        val deck = DeckController(DeckJournal(), engine, scheduler, scope, isForeground = foreground, log = { logs += it })
+        engine.host = deck
+        return Rig(engine, scheduler, deck, logs)
+    }
+
+    private val teardowns = setOf("stop", "releaseSession", "release")
+
+    @Test fun itemBoundariesKeepTheSession() = runBlocking {
+        val r = rig()
+        assertTrue(r.deck.play(speech("a")))
+        for (id in listOf("b", "c", "d", "e")) r.deck.enqueue(speech(id))
+        r.engine.soundCurrent(); settle(); r.engine.endCurrent(); settle()
+        assertEquals("b", r.deck.snapshot().item)
+        r.engine.failCurrent(); settle()
+        assertEquals("c", r.deck.snapshot().item)
+        r.engine.soundCurrent(); settle(); r.deck.skip()
+        assertEquals("d", r.deck.snapshot().item)
+        r.engine.soundCurrent(); settle(); r.deck.remoteNext()
+        assertEquals("e", r.deck.snapshot().item)
+        assertEquals(4, r.engine.calls.count { it == "stopItem" })
+        assertTrue(r.engine.calls.none { it in teardowns })
+        assertTrue(r.engine.hasLiveSession())
+        assertTrue(r.scheduler.pending.isEmpty())
+    }
+
+    @Test fun aRefillInsideTheGracePlaysInTheLiveSession() = runBlocking {
+        val r = rig()
+        assertTrue(r.deck.play(speech("a")))
+        r.engine.soundCurrent(); settle(); r.engine.endCurrent(); settle()
+        assertEquals(DeckWhy.EMPTY.wire, r.deck.snapshot().why)
+        assertEquals(listOf(60_000L), r.scheduler.pending)
+        assertTrue(r.engine.hasLiveSession())
+        r.deck.enqueue(speech("b"))
+        assertEquals("b", r.deck.snapshot().item)
+        assertTrue(r.scheduler.pending.isEmpty())
+        r.engine.soundCurrent(); settle(); r.deck.skip()
+        assertEquals(listOf(60_000L), r.scheduler.pending)
+        assertTrue(r.deck.play(speech("c")))
+        assertTrue(r.scheduler.pending.isEmpty())
+        r.scheduler.runAll(); settle()
+        assertTrue(r.engine.calls.none { it in teardowns })
+        assertTrue(r.engine.hasLiveSession())
+        assertTrue(r.logs.any { it.startsWith("held-dry") })
+    }
+
+    @Test fun theGraceExpiringOnAnEmptyDeckReleasesTheSession() = runBlocking {
+        val r = rig()
+        assertTrue(r.deck.play(speech("a")))
+        r.engine.soundCurrent(); settle(); r.engine.endCurrent(); settle()
+        r.scheduler.runNext(); settle()
+        assertEquals("releaseSession", r.engine.calls.last())
+        assertFalse(r.engine.hasLiveSession())
+        assertTrue("session-grace-released" in r.logs)
+    }
+
+    @Test fun stopWipeReleaseAndTwoSilentItemsEndTheSessionAtOnce() = runBlocking {
+        val ways = listOf<suspend (DeckController) -> Unit>({ it.act("stop") }, { it.wipe() }, { it.release() })
+        for (end in ways) {
+            val r = rig()
+            assertTrue(r.deck.play(speech("a")))
+            r.engine.soundCurrent(); settle(); r.engine.endCurrent(); settle()
+            assertEquals(1, r.scheduler.pending.size)
+            end(r.deck)
+            assertTrue(r.scheduler.pending.isEmpty())
+            assertFalse(r.engine.hasLiveSession())
+        }
+        val r = rig(FakeEngine(fail = setOf("a", "b")))
+        assertFalse(r.deck.play(speech("a")))
+        r.deck.enqueue(speech("b"))
+        assertEquals(DeckWhy.STOPPED.wire, r.deck.snapshot().why)
+        assertTrue(r.scheduler.pending.isEmpty())
+        assertFalse(r.engine.hasLiveSession())
+        assertEquals("releaseSession", r.engine.calls.last())
+    }
+
+    @Test fun aBackgroundRefusalWaitsForTheForegroundAndThenRetriesOnce() = runBlocking {
+        var fg = false
+        val r = rig(foreground = { fg })
+        r.engine.prepareOk = false
+        assertFalse(r.deck.play(speech("a")))
+        assertEquals(DeckWhy.HELD_SESSION.wire, r.deck.snapshot().why)
+        assertTrue(r.scheduler.delays.isEmpty())
+        r.engine.prepareOk = true; fg = true
+        val before = r.engine.prepares
+        r.deck.foregrounded()
+        assertEquals(before + 1, r.engine.prepares)
+        assertEquals(DeckWhy.PLAYING.wire, r.deck.snapshot().why)
+        assertTrue(r.deck.journal.lines.any { it.command == "session-back" })
+        // A pause from outside the deck that took the session with it waits the same way.
+        fg = false; r.engine.sessionLive = false
+        r.engine.host?.onPausedOutsideDeck(1, "a"); settle()
+        assertEquals(DeckWhy.HELD_SESSION.wire, r.deck.snapshot().why)
+        assertTrue(r.scheduler.delays.isEmpty())
+    }
+
+    @Test fun aLiveSessionStillRetriesInTheBackground() = runBlocking {
+        val r = rig(foreground = { false })
+        assertTrue(r.deck.play(speech("a")))
+        r.engine.host?.onPausedOutsideDeck(1, "a"); settle()
+        assertEquals(listOf(1_000L), r.scheduler.pending)
+        r.scheduler.runNext(); settle()
+        assertEquals(DeckWhy.PLAYING.wire, r.deck.snapshot().why)
+    }
+
+    @Test fun goingToTheBackgroundDropsDoomedRetriesAndLeavesPlayingAlone() = runBlocking {
+        var fg = true
+        val r = rig(foreground = { fg })
+        r.engine.prepareOk = false
+        assertFalse(r.deck.play(speech("a")))
+        assertEquals(listOf(1_000L), r.scheduler.pending)
+        fg = false
+        r.deck.backgrounded()
+        assertTrue(r.scheduler.pending.isEmpty())
+        // A timer the platform delivers without that call still does not start anything.
+        fg = true; r.deck.foregrounded()
+        fg = false
+        val before = r.engine.prepares
+        r.scheduler.runNext(); settle()
+        assertEquals(before, r.engine.prepares)
+        r.engine.prepareOk = true; fg = true; r.deck.foregrounded()
+        fg = false
+        val calls = r.engine.calls.toList()
+        r.deck.backgrounded()
+        assertEquals(DeckWhy.PLAYING.wire, r.deck.snapshot().why)
+        assertEquals(calls, r.engine.calls)
+        assertTrue(r.engine.hasLiveSession())
+    }
 }
 
 private class FakeScheduler : DeckScheduler {
+    val pending: List<Long> get() = tasks.map { it.first }
     private val tasks = ArrayList<Pair<Long, () -> Unit>>()
     val delays = ArrayList<Long>()
     override fun schedule(delayMs: Long, action: () -> Unit): () -> Unit {
@@ -240,7 +383,18 @@ private class FakeEngine(var fail: Set<String> = emptySet()) : DeckEngine {
     private var generation = 0L
     private var current = ""
 
-    override suspend fun prepareSession(): Boolean = true
+    var sessionLive = false
+    var prepareOk = true
+    var prepares = 0
+
+    override suspend fun prepareSession(): Boolean {
+        prepares += 1
+        if (prepareOk) sessionLive = true
+        return prepareOk
+    }
+    override fun hasLiveSession(): Boolean = sessionLive
+    override fun stopItem() { calls += "stopItem"; current = "" }
+    override fun releaseSession() { calls += "releaseSession"; sessionLive = false }
     override suspend fun play(item: DeckItem, generation: Long): Boolean {
         holdPlay?.invoke()
         this.generation = generation; current = item.id
@@ -249,15 +403,16 @@ private class FakeEngine(var fail: Set<String> = emptySet()) : DeckEngine {
     }
     override fun pause() { calls += "pause" }
     override fun resume() { calls += "resume" }
-    override fun stop() { calls += "stop"; current = "" }
+    override fun stop() { calls += "stop"; current = ""; sessionLive = false }
     override fun seekTo(seconds: Double) { calls += "seek:$seconds"; position = position.copy(seconds = seconds) }
     override fun seekBy(seconds: Double) { calls += "seekBy:$seconds"; position = position.copy(seconds = position.seconds + seconds) }
     override fun clearEnd() { calls += "clearEnd" }
     override fun restart() { calls += "restart"; position = DeckPosition(0, 0.0, position.final, position.duration) }
     override fun position(): DeckPosition = position
-    override fun release() { calls += "release" }
+    override fun release() { calls += "release"; sessionLive = false }
     override fun wipeCache() { cache?.deleteRecursively() }
     fun sound(generation: Long) { host?.onSounding(generation, current, position) }
     fun soundCurrent() = sound(generation)
     fun endCurrent() { host?.onEnded(generation, current) }
+    fun failCurrent() { host?.onFailed(generation, current, "engine-error") }
 }
