@@ -36,7 +36,7 @@ const DIVERSITY_PENALTY = 1.4;
 const SKIP_SURVEY_PENALTY = 3.5;
 
 export type SeenOutcome = 'heard' | 'skipped' | 'removed' | 'failed';
-export type SignalKind = 'heard' | 'skipped' | 'removed' | 'cleared' | 'played' | 'replayed' | 'queued' | 'kept' | 'failed';
+export type SignalKind = 'heard' | 'skipped' | 'removed' | 'cleared' | 'played' | 'replayed' | 'queued' | 'kept' | 'failed' | 'cut';
 export type StoryMeta = {
   key: string;
   section?: string;
@@ -319,6 +319,7 @@ function signalDelta(ev: SignalEvent): { base: number; positive: boolean; seenOu
     }
     case 'removed': return { base: -0.8, positive: false, seenOutcome: 'removed', settled: false };
     case 'cleared': return { base: -0.2, positive: false, seenOutcome: 'removed', settled: false };
+    case 'cut': return { base: 0, positive: false, seenOutcome: 'skipped', settled: false };
     case 'failed': return { base: 0, positive: false, seenOutcome: 'failed', settled: false };
   }
 }
@@ -444,10 +445,20 @@ export function learnedInterestsForCarry(taste: TasteState): { label: string; le
 
 // ---- persistence (generation-fenced, zero fire-and-forget) ----
 
+const absentError = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'ENOENT' || /ENOENT|no such file|not found/i.test(String((e as Error)?.message ?? e));
+
+/** Strict read: only ENOENT counts as an empty ledger. Refused/let-go or I/O errors return `ok: false` so callers never overwrite saved history. */
+export async function readTasteStrict(storage: Storage | undefined): Promise<{ state: TasteState; ok: boolean }> {
+  if (!storage) return { state: freshTaste(), ok: true };
+  try { return { state: parseTaste(new TextDecoder().decode(await storage.fs.readFile(TASTE_FILE))), ok: true }; }
+  catch (e) {
+    if (absentError(e)) return { state: freshTaste(), ok: true };
+    return { state: freshTaste(), ok: false };
+  }
+}
+
 export async function readTaste(storage: Storage | undefined): Promise<TasteState> {
-  if (!storage) return freshTaste();
-  try { return parseTaste(new TextDecoder().decode(await storage.fs.readFile(TASTE_FILE))); }
-  catch { return freshTaste(); }
+  return (await readTasteStrict(storage)).state;
 }
 
 export async function writeTaste(gen: number, storage: Storage | undefined, taste: TasteState): Promise<boolean> {

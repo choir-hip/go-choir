@@ -178,6 +178,171 @@ describe('F3 multi-page cursor pagination and Magazine deepening', () => {
     expect(cursorsSeen).toContain('news:cur-3');
     expect(cursorsSeen).toContain('opinion:page1');
     expect(cursorsSeen.filter((c) => c === 'news:cur-2').length).toBe(1);
-    expect(placed).toEqual(['p/n1', 'p/n2', 'p/n3', 'p/n4', 'p/n5', 'p/n6', 'p/mag-1', 'p/mag-2', 'p/mag-3', 'p/mag-4']);
+    // With MAX_DEEPEN_FETCHES = 5, round 2 fetches both news:cur-3 (n5, n6, world) and opinion:page1 (mag-1..4, opinion);
+    // diversity damping breaks the consecutive 'world' streak after n1..n4 with p/mag-1 before playing n5, n6 and the rest.
+    expect(new Set(placed).size).toBe(10);
+    expect(placed).toEqual(['p/n1', 'p/n2', 'p/n3', 'p/n4', 'p/mag-1', 'p/n5', 'p/n6', 'p/mag-2', 'p/mag-3', 'p/mag-4']);
   });
 });
+
+describe('F4 Round-2 durability regressions (B1 read clobber, B2 missed ledger paths, NB1 empty filtered page)', () => {
+  const seedTaste300 = () => JSON.stringify({
+    v: 1,
+    seen: Array.from({ length: 300 }, (_, i) => ({ key: `old/story-${i}`, at: 1_700_000_000_000 - i * 1000, outcome: 'heard' })),
+    sections: {}, entities: {}, kinds: {}, shows: {},
+    calibration: { total: 0, heard: 0, brierSum: 0 },
+  });
+
+  test('B1a refused taste read never overwrites 300 saved entries, and retries cleanly on next mutation', async () => {
+    const { TASTE_FILE, readTaste } = await import('./radio-taste.ts');
+    const { radioPlayStory, radioMove } = await import('./radio-bridge.ts');
+    const files = new Map<string, Uint8Array>([[TASTE_FILE, new TextEncoder().encode(seedTaste300())]]);
+    let refuseTaste = true;
+    const storage = {
+      fs: {
+        readFile: async (p: string) => {
+          if (p === TASTE_FILE && refuseTaste) throw new Error('the answer was let go before this fetch');
+          const b = files.get(p);
+          if (!b) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+          return b;
+        },
+        atomicWriteFile: async (p: string, b: Uint8Array) => { files.set(p, b); },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { if (!files.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return { size: files.get(p)!.length }; },
+      },
+    } as never;
+
+    // Preserve seeded TASTE_FILE without wipeRadio deleting it.
+    const { resetRadio } = await import('./radio-bridge.ts');
+    resetRadio();
+    await radioHold(storage, native as never);
+    await radioPlayStory(storage, native as never, '/p/new-1', 'New 1');
+    await radioMove(storage, native as never, 'next');
+    expect((await parseStoredTasteCount(files.get(TASTE_FILE)!))).toBe(300);
+
+    refuseTaste = false;
+    await radioHold(storage, native as never);
+    const after = await readTaste(storage);
+    expect(after.seen.length).toBe(301);
+    expect(after.seen.some((s) => s.key === 'p/new-1')).toBe(true);
+  });
+
+  test('B1b concurrent play/skip while first taste read is pending never shrinks 300 entries to 1', async () => {
+    const { TASTE_FILE, readTaste } = await import('./radio-taste.ts');
+    const { radioPlayStory, radioMove, resetRadio } = await import('./radio-bridge.ts');
+    const files = new Map<string, Uint8Array>([[TASTE_FILE, new TextEncoder().encode(seedTaste300())]]);
+    let releaseRead!: () => void;
+    let gateReads = true;
+    const readGate = new Promise<void>((r) => { releaseRead = r; });
+    let tasteReadStarted = false;
+    const storage = {
+      fs: {
+        readFile: async (p: string) => {
+          if (p === TASTE_FILE && gateReads) {
+            tasteReadStarted = true;
+            await readGate;
+          }
+          const b = files.get(p);
+          if (!b) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+          return b;
+        },
+        atomicWriteFile: async (p: string, b: Uint8Array) => { files.set(p, b); },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { if (!files.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return { size: files.get(p)!.length }; },
+      },
+    } as never;
+
+    resetRadio();
+    const holdP = radioHold(storage, native as never);
+    for (let i = 0; i < 10 && !tasteReadStarted; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(tasteReadStarted).toBe(true);
+    const playP = radioPlayStory(storage, native as never, '/p/race-1', 'Race 1');
+    const skipP = radioMove(storage, native as never, 'next');
+    await new Promise((r) => setTimeout(r, 5));
+    expect(parseStoredTasteCount(files.get(TASTE_FILE)!)).toBe(300);
+
+    gateReads = false;
+    releaseRead();
+    await Promise.all([holdP, playP, skipP]);
+    const after = await readTaste(storage);
+    expect(after.seen.length).toBe(301);
+    expect(after.seen.some((s) => s.key === 'p/race-1')).toBe(true);
+  });
+
+  test('B2 playNow cut and relaunch journal finish both land in the seen ledger', async () => {
+    const { TASTE_FILE, readTaste, seenRouteSet } = await import('./radio-taste.ts');
+    const { radioPlayStory, resetRadio } = await import('./radio-bridge.ts');
+    const files = new Map<string, Uint8Array>();
+    const storage = {
+      fs: {
+        readFile: async (p: string) => { const b = files.get(p); if (!b) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return b; },
+        atomicWriteFile: async (p: string, b: Uint8Array) => { files.set(p, b); },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { if (!files.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return { size: files.get(p)!.length }; },
+      },
+    } as never;
+
+    await wipeRadio(storage);
+    await radioPlayStory(storage, native as never, '/p/s1', 'S1');
+    await radioPlayStory(storage, native as never, '/p/s2', 'S2');
+    const r1 = await getRadio(storage, native as never, false);
+    const s2Id = r1.rt.store.onAir()!.id;
+    expect(seenRouteSet(await readTaste(storage)).has('p/s1')).toBe(true);
+
+    // Ensure sheet save completes before simulated kill/relaunch.
+    await new Promise((res) => setTimeout(res, 10));
+    resetRadio();
+    line('ended', s2Id, { end: 'finished', rendered: true, seconds: 40 });
+    current = '';
+    await radioHold(storage, native as never);
+    const saved = await readTaste(storage);
+    expect(seenRouteSet(saved).has('p/s1')).toBe(true);
+    expect(seenRouteSet(saved).has('p/s2')).toBe(true);
+    expect(files.has(TASTE_FILE)).toBe(true);
+  });
+
+  test('NB1 empty filtered page with next_cursor still advances instead of exhausting early', async () => {
+    const mk = (id: string) => ({
+      title: `Story ${id}`,
+      dek: `Dek for ${id}.`,
+      route: { bare: `/p/${id}` },
+      section: 'world',
+      importance: 5,
+      updated_at: '2026-11-23T12:00:00Z',
+      version_count: 1,
+    });
+    const { radioWrite } = await import('./radio-bridge.ts');
+    const { clearFrontCache } = await import('./paper.ts');
+    clearFrontCache();
+    const cursors: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const u = new URL(String(input));
+      if (u.pathname.includes('/publications/front')) {
+        const cursor = u.searchParams.get('cursor') ?? '';
+        const section = u.searchParams.get('section') ?? '';
+        cursors.push(`${section || 'news'}:${cursor || 'page1'}`);
+        if (section === 'opinion') return new Response(JSON.stringify({ stories: [] }), { status: 200 });
+        if (cursor === '') return new Response(JSON.stringify({ stories: [mk('a1')], next_cursor: 'empty-mid' }), { status: 200 });
+        if (cursor === 'empty-mid') return new Response(JSON.stringify({ stories: [], next_cursor: 'after-empty' }), { status: 200 });
+        if (cursor === 'after-empty') return new Response(JSON.stringify({ stories: [mk('a2'), mk('a3'), mk('a4')] }), { status: 200 });
+      }
+      if (u.pathname.includes('/publications/resolve')) return new Response(JSON.stringify({ publication: { id: 'p', title: 'Full' }, payload: { revision: 1, text: '# Full\n\nWords.' } }), { status: 200 });
+      return new Response('no desk', { status: 503 });
+    }) as typeof fetch;
+
+    await wipeRadio(undefined);
+    await radioPulse(undefined, native as never);
+    at += 3000;
+    await radioHold(undefined, native as never);
+    await radioWrite(undefined, native as never);
+    const r = await getRadio(undefined, native as never, false);
+    expect(cursors).toContain('news:empty-mid');
+    expect(cursors).toContain('news:after-empty');
+    const refs = r.rt.store.sheet.entries.map((e) => e.source?.ref).filter((x): x is string => Boolean(x));
+    expect(refs).toEqual(['pub:/p/a1', 'pub:/p/a2', 'pub:/p/a3', 'pub:/p/a4']);
+  });
+});
+
+function parseStoredTasteCount(buf: Uint8Array): number {
+  return (JSON.parse(new TextDecoder().decode(buf)) as { seen: unknown[] }).seen.length;
+}

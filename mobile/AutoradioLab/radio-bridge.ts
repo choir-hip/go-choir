@@ -13,8 +13,8 @@ import { refusedHere } from './refused.ts';
 import { RadioRuntime, NO_FACTS, type NativeFacts, type Resolvers } from './radio-runtime.ts';
 import { Writer, ASK_DEADLINE_MS, phoneOpening, PROGRAMME_PATH, frontFill } from './radio-writer.ts';
 import { canonicalRoute, toldCanonicalRoutes } from './programme-model.ts';
-import { freshTaste, parseTaste, rankStoriesForListening, readTaste, recordSignal, seenRouteSet, storyMetaOf, wipeTaste, writeTaste, type SignalKind, type StoryMeta, type TasteState } from './radio-taste.ts';
-import { readSurvey, type Pick as SurveyPick } from './onboarding-survey.ts';
+import { freshTaste, rankStoriesForListening, readTasteStrict, recordSignal, seenRouteSet, storyMetaOf, wipeTaste, writeTaste, type SignalEvent, type SignalKind, type StoryMeta, type TasteState } from './radio-taste.ts';
+import { parseSurvey, SURVEY_FILE, type Pick as SurveyPick } from './onboarding-survey.ts';
 import { applyTurnOps, resetTurnLog, turnQueueJSON } from './voice-queue.ts';
 import { routePoster, signedInRequester } from './runsheet-store.ts';
 import { authedJSON, isSignedOut, isUnreadable } from './api.ts';
@@ -72,7 +72,7 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 /** A mutation in flight (or called for): `due` is a pulse that said the work is due and the mutation not started yet, `running` the mutation's body. Each goes stale (WORK_STALE_MS) so a continuation that never ends cannot stop the radio. */
 type Flag = { phase: 'due' | 'running'; at: number; key?: string };
 type Archive = { stories: Story[]; byRoute: Map<string, Story>; newsCursor: string; newsExhausted: boolean; newsInitialized: boolean; magCursor: string; magExhausted: boolean };
-export type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; lastRadioTick: number; lastHoldDone?: { sig: string; dsSeq: number; at: number }; restoreFails: number; restoreTold: boolean; pulses: number; beatHalfSec: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; images: Map<string, StoryImage>; stories: { route: string; title: string }[] }; archive: Archive; taste: TasteState; tasteLoaded: boolean; tasteDirty: boolean; surveyPicks: SurveyPick[]; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(timeoutMs?: number): Promise<unknown>; native?: NativeReader; bootPreview?: { gen: number; raw: string; sheet: Sheet }; bootPreviewMissing?: number; launchBootNoted: boolean; launchContentNoted: boolean; launchRestoredNoted: boolean };
+export type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; lastRadioTick: number; lastHoldDone?: { sig: string; dsSeq: number; at: number }; restoreFails: number; restoreTold: boolean; pulses: number; beatHalfSec: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; images: Map<string, StoryImage>; stories: { route: string; title: string }[] }; archive: Archive; taste: TasteState; tasteLoaded: boolean; surveyLoaded: boolean; tasteDirty: boolean; frontOrderDirty: boolean; pendingSignals: SignalEvent[]; syncedEntryIds: Set<string>; surveyPicks: SurveyPick[]; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(timeoutMs?: number): Promise<unknown>; native?: NativeReader; bootPreview?: { gen: number; raw: string; sheet: Sheet }; bootPreviewMissing?: number; launchBootNoted: boolean; launchContentNoted: boolean; launchRestoredNoted: boolean };
 let radio: Radio | undefined;
 
 /** Fresh state (tests; a sign-out wipes through `wipeRadio`). */
@@ -296,11 +296,32 @@ function storyMetaOfEntry(state: Radio, entry: Entry): StoryMeta | null {
   return null;
 }
 
+function refreshFrontOrderIfDirty(state: Radio): void {
+  if (!state.frontOrderDirty) return;
+  state.frontOrderDirty = false;
+  refreshFrontOrder(state);
+}
+
+const TERMINAL_SIGNALS = new Set<SignalKind>(['heard', 'skipped', 'failed', 'removed', 'cleared', 'cut']);
+const MAX_PENDING_SIGNALS = 200;
+const MAX_SYNCED_IDS = 400;
+
+function markSyncedId(state: Radio, id: string): void {
+  if (id === '') return;
+  state.syncedEntryIds.delete(id);
+  state.syncedEntryIds.add(id);
+  while (state.syncedEntryIds.size > MAX_SYNCED_IDS) {
+    const oldest = state.syncedEntryIds.values().next().value as string | undefined;
+    if (oldest === undefined) break;
+    state.syncedEntryIds.delete(oldest);
+  }
+}
+
 function recordRadioSignal(state: Radio, kind: SignalKind, entry: Entry | undefined, report?: AirReport): void {
   if (!entry) return;
   const meta = storyMetaOfEntry(state, entry);
   if (!meta) return;
-  state.taste = recordSignal(state.taste, {
+  const ev: SignalEvent = {
     kind,
     meta,
     now: clock.ms,
@@ -308,45 +329,82 @@ function recordRadioSignal(state: Radio, kind: SignalKind, entry: Entry | undefi
     block: report?.block,
     estSeconds: entry.est_seconds,
     survey: state.surveyPicks,
-  });
+  };
+  if (TERMINAL_SIGNALS.has(kind)) markSyncedId(state, entry.id);
+  state.taste = recordSignal(state.taste, ev);
+  if (!state.tasteLoaded) {
+    state.pendingSignals.push(ev);
+    if (state.pendingSignals.length > MAX_PENDING_SIGNALS) state.pendingSignals.splice(0, state.pendingSignals.length - MAX_PENDING_SIGNALS);
+  }
   state.tasteDirty = true;
-  refreshFrontOrder(state);
+  state.frontOrderDirty = true;
+}
+
+/** Catch heard/skipped/cut/failed entries that bypassed director hooks (relaunch journal recovery, playNow cuts, voice-queue ops) before trimTail evicts them. */
+function syncSeenFromSheet(state: Radio): void {
+  for (const e of state.rt.store.sheet.entries) {
+    if (e.state !== 'heard' && e.state !== 'skipped') continue;
+    if (state.syncedEntryIds.has(e.id)) continue;
+    const outcome = e.ended?.outcome;
+    const kind: SignalKind = outcome === 'cut' || outcome === 'left'
+      ? 'cut'
+      : outcome === 'failed'
+        ? 'failed'
+        : e.state === 'skipped'
+          ? 'skipped'
+          : 'heard';
+    recordRadioSignal(state, kind, e, { block: e.ended?.last_block ?? 0, seconds: 0 });
+  }
 }
 
 async function ensureTasteLoaded(r: Radio, storage: Store | undefined): Promise<void> {
-  if (r.tasteLoaded) return;
+  if (r.tasteLoaded && r.surveyLoaded) return;
   const gen = accountGeneration();
-  const [loaded, survey] = await Promise.all([readTaste(storage as never), readSurvey(storage as never)]);
-  if (radio !== r || gen !== accountGeneration()) return;
-  // Preserve any signals recorded in-memory before the read finished (merge seen + prefer loaded stats when memory has none).
-  const hadMem = r.tasteDirty;
-  if (!hadMem) {
-    r.taste = loaded;
-  } else {
-    const mergedSeen = [...r.taste.seen, ...loaded.seen];
-    r.taste = parseTaste(JSON.stringify({
-      v: 1,
-      seen: mergedSeen,
-      sections: { ...loaded.sections, ...r.taste.sections },
-      entities: { ...loaded.entities, ...r.taste.entities },
-      kinds: { ...loaded.kinds, ...r.taste.kinds },
-      shows: { ...loaded.shows, ...r.taste.shows },
-      calibration: r.taste.calibration.total >= loaded.calibration.total ? r.taste.calibration : loaded.calibration,
-    }));
+  if (!r.tasteLoaded) {
+    const res = await readTasteStrict(storage as never);
+    if (radio !== r || gen !== accountGeneration()) return;
+    if (res.ok && !r.tasteLoaded) {
+      const pending = r.pendingSignals.splice(0);
+      let merged = res.state;
+      for (const ev of pending) merged = recordSignal(merged, ev);
+      r.taste = merged;
+      r.tasteLoaded = true;
+      r.frontOrderDirty = true;
+      if (pending.length > 0) r.tasteDirty = true;
+    }
   }
-  r.surveyPicks = survey.picks;
-  r.tasteLoaded = true;
-  refreshFrontOrder(r);
+  if (!r.surveyLoaded) {
+    if (!storage) {
+      r.surveyLoaded = true;
+    } else {
+      try {
+        const raw = new TextDecoder().decode(await storage.fs.readFile(SURVEY_FILE));
+        if (radio !== r || gen !== accountGeneration()) return;
+        if (!r.surveyLoaded) {
+          r.surveyPicks = parseSurvey(raw).picks;
+          r.surveyLoaded = true;
+          r.frontOrderDirty = true;
+        }
+      } catch (e) {
+        if (radio !== r || gen !== accountGeneration()) return;
+        if (absent(e)) r.surveyLoaded = true;
+      }
+    }
+  }
+  refreshFrontOrderIfDirty(r);
 }
 
 async function flushTaste(r: Radio): Promise<void> {
-  if (!r.tasteDirty || !r.storage) return;
+  syncSeenFromSheet(r);
+  refreshFrontOrderIfDirty(r);
+  if (!r.tasteLoaded || !r.tasteDirty || !r.storage) return;
   r.tasteDirty = false;
   const ok = await writeTaste(r.gen, r.storage as never, r.taste);
   if (!ok && radio === r) r.tasteDirty = true;
 }
 
 const MAX_ARCHIVE_STORIES = 2500;
+const MAX_DEEPEN_FETCHES = 5;
 function pruneArchive(archive: Archive, skip: ReadonlySet<string>): void {
   if (archive.stories.length <= MAX_ARCHIVE_STORIES) return;
   const unseen: Story[] = [];
@@ -357,19 +415,24 @@ function pruneArchive(archive: Archive, skip: ReadonlySet<string>): void {
     if (skip.has(ck)) seen.push(s);
     else unseen.push(s);
   }
-  const keepSeen = Math.max(0, MAX_ARCHIVE_STORIES - unseen.length);
-  const kept = [...unseen, ...(keepSeen > 0 ? seen.slice(-keepSeen) : [])];
+  const kept = unseen.length >= MAX_ARCHIVE_STORIES
+    ? unseen.slice(0, MAX_ARCHIVE_STORIES)
+    : [...unseen, ...seen.slice(-(MAX_ARCHIVE_STORIES - unseen.length))];
   archive.stories = kept;
   archive.byRoute = new Map(kept.map((s) => [canonicalRoute(s.route), s]));
 }
 
 async function makeRadio(storage: Store | undefined, native: NativeReader | undefined): Promise<Radio> {
   const archive: Archive = { stories: [], byRoute: new Map(), newsCursor: '', newsExhausted: false, newsInitialized: false, magCursor: '', magExhausted: false };
-  const state: Radio = { frontFresh: false, frontTriedAt: -1, lastRadioTick: 0, restoreFails: 0, restoreTold: false, pulses: 0, beatHalfSec: -1, gen: accountGeneration(), setKey: '', rt: undefined as never, writer: undefined as never, storage, web: { url: '' }, inbox: [], takeList: [], front: { at: 0, published: {}, versions: {}, lines: [], images: new Map(), stories: [] }, archive, taste: freshTaste(), tasteLoaded: !storage, tasteDirty: false, surveyPicks: [], tick: 0, beat: 0, started: false, ready: false, readySince: 0, fetchFront: undefined as never, native, launchBootNoted: false, launchContentNoted: false, launchRestoredNoted: false };
+  const state: Radio = { frontFresh: false, frontTriedAt: -1, lastRadioTick: 0, restoreFails: 0, restoreTold: false, pulses: 0, beatHalfSec: -1, gen: accountGeneration(), setKey: '', rt: undefined as never, writer: undefined as never, storage, web: { url: '' }, inbox: [], takeList: [], front: { at: 0, published: {}, versions: {}, lines: [], images: new Map(), stories: [] }, archive, taste: freshTaste(), tasteLoaded: !storage, surveyLoaded: !storage, tasteDirty: false, frontOrderDirty: false, pendingSignals: [], syncedEntryIds: new Set(), surveyPicks: [], tick: 0, beat: 0, started: false, ready: false, readySince: 0, fetchFront: undefined as never, native, launchBootNoted: false, launchContentNoted: false, launchRestoredNoted: false };
   const rt = new RadioRuntime({
     deck: deckPort(), storage: runStorage(storage), poster: routePoster(signedInRequester(authedJSON)), generation: accountGeneration, resolvers: resolvers(state), hasWords: (route) => wordCache.has(route), prefetchWords: async (route) => { await storyText(route, storage); }, place: placeStorage(storage),
     native: { facts: () => readFacts(state) },
-    fill: (removed) => frontFill(state.front.stories, state.rt.store.sheet.entries, undefined, removed, seenRouteSet(state.taste)),
+    fill: (removed) => {
+      syncSeenFromSheet(state);
+      refreshFrontOrderIfDirty(state);
+      return frontFill(state.front.stories, state.rt.store.sheet.entries, undefined, removed, seenRouteSet(state.taste));
+    },
     onListenerSignal: (ev) => { recordRadioSignal(state, ev.kind, ev.entry, ev.report); },
     onChange: () => { state.tick += 1; },
   });
@@ -413,14 +476,14 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
       }
       return n;
     };
-    for (let fetches = 0; fetches < 3 && countUnseen() < minUnseen; fetches++) {
+    for (let fetches = 0; fetches < MAX_DEEPEN_FETCHES && countUnseen() < minUnseen; fetches++) {
       if (!state.archive.newsExhausted && state.archive.newsCursor !== '') {
         const prev = state.archive.newsCursor;
         try {
           const page = await fetchFrontPage({ limit: LIST_LIMIT, cursor: prev });
           mergeArchive(state.archive, page.stories);
           state.archive.newsCursor = page.nextCursor;
-          if (page.stories.length === 0 || page.nextCursor === '' || page.nextCursor === prev) state.archive.newsExhausted = true;
+          if (page.nextCursor === '' || page.nextCursor === prev) state.archive.newsExhausted = true;
         } catch { break; }
       } else if (!state.archive.magExhausted) {
         const prev = state.archive.magCursor;
@@ -428,7 +491,7 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
           const page = await fetchFrontPage({ limit: LIST_LIMIT, section: MAGAZINE, cursor: prev || undefined });
           mergeArchive(state.archive, page.stories);
           state.archive.magCursor = page.nextCursor;
-          if (page.stories.length === 0 || page.nextCursor === '' || page.nextCursor === prev) state.archive.magExhausted = true;
+          if (page.nextCursor === '' || page.nextCursor === prev) state.archive.magExhausted = true;
         } catch { break; }
       } else break;
     }
@@ -454,7 +517,7 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
     },
     edition: async () => '',
     mode: () => deskMode(),                                          // no account: the paper plays in its own order and nothing goes to a model (consent.ts)
-    seenRoutes: () => seenRouteSet(state.taste),
+    seenRoutes: () => { syncSeenFromSheet(state); return seenRouteSet(state.taste); },
     rankListening: (stories, now) => rankStoriesForListening(stories, now, state.taste, state.surveyPicks, recentSectionsOf(state)),
     moreFront,
     // The offline story fill: the stories the phone holds whole (content-run.ts), as the Swift LocalStories gave them; the entry builder is runsheet-entries.ts.
@@ -549,7 +612,9 @@ async function restoreOf(r: Radio, storage: Store | undefined): Promise<boolean>
   try {
     await r.rt.restore(preloaded);
     r.bootPreview = undefined;
+    syncSeenFromSheet(r);
     await ensureTasteLoaded(r, storage);
+    syncSeenFromSheet(r);
     if (!r.launchRestoredNoted) { r.launchRestoredNoted = true; recordPlayback('recover', { reason: 'launch_restored', at: clock.ms }); }
     return true;
   }
@@ -581,6 +646,7 @@ async function restoreOf(r: Radio, storage: Store | undefined): Promise<boolean>
 async function workRadio(storage: Store | undefined, native: NativeReader | undefined): Promise<Radio> {
   const r = await getRadio(storage, native);
   if (!(await restoreOf(r, storage))) throw new Error('The radio is still reading its list. Try again in a moment.');
+  await ensureTasteLoaded(r, storage);
   await ensureVoiceChoice(r.storage as never);                                // the saved Reading Voice before any speech starts (persisted across a page reload)
   await turnEnd();
   return radio === r ? r : workRadio(storage, native);
@@ -719,6 +785,7 @@ async function holdInner(r: Radio, storage: Store | undefined): Promise<Pulse> {
   lap('hold: start');
   const wasRestored = r.rt.restored;
   if (!(await restoreOf(r, storage))) return { tick: r.tick, write: false, hold: false, live: false, beat: 0, slow: false, refused: rejectedDigest() !== '', refusalSeq: refusalSequence() };       // not read yet: the pulse says hold again
+  await ensureTasteLoaded(r, storage);
   lap('hold: restored');
   if (gone()) return EMPTY_PULSE;
   await ensureVoiceChoice(r.storage as never);                                // speaking starts from the listener's saved voice, loaded before the first deck play
@@ -828,7 +895,15 @@ async function handle(r: Radio, text: string): Promise<void> {
   let m: Record<string, unknown>;
   try { m = obj(JSON.parse(text)); } catch { return; }
   switch (m.verb) {
-    case 'turnOps': applyTurnOps(r.rt, str(m.json)); break;
+    case 'turnOps': {
+      const beforeAhead = r.rt.store.ahead();
+      applyTurnOps(r.rt, str(m.json));
+      for (const e of beforeAhead) {
+        if (!r.rt.store.entry(e.id)) recordRadioSignal(r, 'removed', e);
+      }
+      syncSeenFromSheet(r);
+      break;
+    }
     case 'turnEnded': await r.rt.turnEnded(); break;
     case 'stopAll': {
       await r.rt.signOut();

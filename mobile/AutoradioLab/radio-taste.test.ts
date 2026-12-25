@@ -18,6 +18,7 @@ import {
   predictEngageProb,
   rankStoriesForListening,
   readTaste,
+  readTasteStrict,
   recordSignal,
   seenRouteSet,
   storyMetaOf,
@@ -211,5 +212,35 @@ describe('persistence and carry (T7)', () => {
 
     await wipeTaste(storage);
     expect(files.has(TASTE_FILE)).toBe(false);
+  });
+
+  test('T8 readTasteStrict distinguishes ENOENT from refused/I/O errors, and cut marks seen with zero topic penalty', async () => {
+    const { storage } = memStorage();
+    expect(await readTasteStrict(storage)).toEqual({ state: freshTaste(), ok: true });
+    expect(await readTasteStrict(undefined)).toEqual({ state: freshTaste(), ok: true });
+    const refusedStorage = {
+      fs: {
+        readFile: async () => { throw new Error('the answer was let go before this fetch'); },
+        atomicWriteFile: async () => undefined,
+        rm: async () => undefined,
+        stat: async () => ({ size: 0 }),
+      },
+    } as never;
+    expect(await readTasteStrict(refusedStorage)).toEqual({ state: freshTaste(), ok: false });
+    const ioStorage = {
+      fs: {
+        readFile: async () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }); },
+        atomicWriteFile: async () => undefined,
+        rm: async () => undefined,
+        stat: async () => ({ size: 0 }),
+      },
+    } as never;
+    expect(await readTasteStrict(ioStorage)).toEqual({ state: freshTaste(), ok: false });
+
+    const cut = recordSignal(freshTaste(), { kind: 'cut', meta: { key: 'pub/cut-1', section: 'world' }, now: NOW });
+    expect(seenRouteSet(cut).has('pub/cut-1')).toBe(true);
+    expect(cut.seen[0].outcome).toBe('skipped');
+    expect(cut.sections.world).toBeUndefined();
+    expect(cut.calibration.total).toBe(0);
   });
 });
